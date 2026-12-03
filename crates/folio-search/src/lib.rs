@@ -137,7 +137,13 @@ impl FullTextIndex {
         let searcher = self.reader.searcher();
         let mut parser = QueryParser::for_index(
             &self.index,
-            vec![self.f_title, self.f_authors, self.f_tags, self.f_notes, self.f_body],
+            vec![
+                self.f_title,
+                self.f_authors,
+                self.f_tags,
+                self.f_notes,
+                self.f_body,
+            ],
         );
         parser.set_field_boost(self.f_title, 3.0);
         parser.set_field_boost(self.f_authors, 2.0);
@@ -413,7 +419,8 @@ mod tests {
                 authors: "Jarrett Ye".into(),
                 tags: "memory anki".into(),
                 notes: "".into(),
-                body: "FSRS models memory stability and difficulty to optimize review intervals.".into(),
+                body: "FSRS models memory stability and difficulty to optimize review intervals."
+                    .into(),
                 location: "page:3".into(),
                 year: 2024,
             },

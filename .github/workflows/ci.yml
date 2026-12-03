@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-14, macos-15-intel, ubuntu-latest]
+        os: [windows-latest, macos-15, macos-15-intel, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -42,6 +42,9 @@ jobs:
         run: cargo test --workspace
       - name: Run scale benchmark smoke (10k docs + 10k ink strokes)
         run: cargo run --release -p folio-cli -- bench --docs 10000 --strokes 10000
+      - name: Run Classic Qiqqa golden parity oracle
+        if: matrix.os == 'ubuntu-latest'
+        run: bash oracles/qiqqa-parity/verify_parity.sh ./target/release/folio-cli
 
   desktop-frontend:
     name: Desktop UI Typecheck & Build
@@ -57,3 +60,30 @@ jobs:
           npm ci
           npm run typecheck
           npm run build
+
+  desktop-tauri-check:
+    name: Tauri v2 Desktop Shell Check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            apps/desktop/src-tauri -> apps/desktop/src-tauri/target
+      - name: Build frontend dist assets
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run build
+      - name: Verify Tauri v2 desktop binary compiles cleanly
+        run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml
+

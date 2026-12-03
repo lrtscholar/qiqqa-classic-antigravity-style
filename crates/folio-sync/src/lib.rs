@@ -123,7 +123,11 @@ impl OpLogDir {
 
     /// Reads all valid frames from a log file starting at `from_offset`.
     /// Tolerates a trailing incomplete frame (e.g., partial cloud sync upload) gracefully.
-    pub fn read_frames_from(&self, path: &Path, from_offset: u64) -> Result<(Vec<OpLogEntry>, u64)> {
+    pub fn read_frames_from(
+        &self,
+        path: &Path,
+        from_offset: u64,
+    ) -> Result<(Vec<OpLogEntry>, u64)> {
         let mut file = File::open(path)?;
         let total_len = file.metadata()?.len();
         if from_offset >= total_len {
@@ -144,7 +148,8 @@ impl OpLogDir {
             }
             let mut buf = vec![0u8; len as usize];
             file.read_exact(&mut buf)?;
-            let actual_crc = u32::from_le_bytes(blake3::hash(&buf).as_bytes()[0..4].try_into().unwrap());
+            let actual_crc =
+                u32::from_le_bytes(blake3::hash(&buf).as_bytes()[0..4].try_into().unwrap());
             if actual_crc != expected_crc {
                 return Err(SyncError::CorruptFrame(format!(
                     "{} at offset {cursor}",
@@ -258,7 +263,7 @@ fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
     Ok(())
 }
 
-/// Wire message envelope for direct LAN P2P sync (`iroh` QUIC + `mdns-sd` transport).
+/// Wire message envelope for direct LAN P2P sync (TCP / `iroh` QUIC + `mdns-sd` transport).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum LanSyncMessage {
     Hello {
@@ -277,8 +282,204 @@ pub enum LanSyncMessage {
     },
     BlobResponse {
         blake3: String,
+        ext: String,
         bytes: Vec<u8>,
     },
+    Done,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LanSyncSummary {
+    pub remote_device_id: String,
+    pub op_chunks_received: usize,
+    pub ops_applied: usize,
+    pub blobs_transferred: usize,
+}
+
+fn write_framed_msg<W: Write>(w: &mut W, msg: &LanSyncMessage) -> Result<()> {
+    let payload = serde_json::to_vec(msg)?;
+    let len = payload.len() as u32;
+    w.write_all(&len.to_le_bytes())?;
+    w.write_all(&payload)?;
+    w.flush()?;
+    Ok(())
+}
+
+fn read_framed_msg<R: Read>(r: &mut R) -> Result<LanSyncMessage> {
+    let mut len_buf = [0u8; 4];
+    r.read_exact(&mut len_buf)?;
+    let len = u32::from_le_bytes(len_buf) as usize;
+    if len > 64 * 1024 * 1024 {
+        return Err(SyncError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "LAN sync frame exceeds 64 MB limit",
+        )));
+    }
+    let mut payload = vec![0u8; len];
+    r.read_exact(&mut payload)?;
+    Ok(serde_json::from_slice(&payload)?)
+}
+
+/// Serves a single authenticated Local LAN P2P sync session over TCP:
+/// sends missing op-log tail bytes (`ops-<device>.zlog`) and requested BLAKE3 CAS blobs.
+pub fn serve_lan_sync_once(
+    listener: &std::net::TcpListener,
+    library_id: &str,
+    local_device_id: &str,
+    ops_dir: &OpLogDir,
+    cas: &folio_store::BlobCas,
+) -> Result<String> {
+    let (mut stream, _addr) = listener.accept()?;
+    let hello = read_framed_msg(&mut stream)?;
+    let (remote_dev, peer_watermarks) = match hello {
+        LanSyncMessage::Hello {
+            device_id,
+            watermarks,
+            ..
+        } => (device_id, watermarks),
+        _ => {
+            return Err(SyncError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "expected Hello frame",
+            )));
+        }
+    };
+
+    let wm_map: std::collections::HashMap<String, u64> = peer_watermarks.into_iter().collect();
+    write_framed_msg(
+        &mut stream,
+        &LanSyncMessage::Hello {
+            library_id: library_id.to_string(),
+            device_id: local_device_id.to_string(),
+            watermarks: Vec::new(),
+        },
+    )?;
+
+    // Stream raw tail bytes of every local device log beyond peer's known offset
+    for (dev_id, path) in ops_dir.list_device_logs()? {
+        let from_off = wm_map.get(&dev_id).copied().unwrap_or(0);
+        let raw = fs::read(&path)?;
+        if (raw.len() as u64) > from_off {
+            write_framed_msg(
+                &mut stream,
+                &LanSyncMessage::OpDelta {
+                    device_id: dev_id,
+                    from_offset: from_off,
+                    compressed_chunk: raw[from_off as usize..].to_vec(),
+                },
+            )?;
+        }
+    }
+    write_framed_msg(&mut stream, &LanSyncMessage::Done)?;
+
+    // Fulfill any follow-up CAS blob requests from the peer until Done
+    loop {
+        match read_framed_msg(&mut stream)? {
+            LanSyncMessage::BlobRequest { blake3, ext } => {
+                if let Ok(bytes) = cas.get_verified(&blake3, &ext) {
+                    write_framed_msg(
+                        &mut stream,
+                        &LanSyncMessage::BlobResponse { blake3, ext, bytes },
+                    )?;
+                }
+            }
+            LanSyncMessage::Done => break,
+            _ => break,
+        }
+    }
+    Ok(remote_dev)
+}
+
+/// Connects to a Local LAN peer over TCP, fetches unseen op-log delta chunks, replays them
+/// deterministically into `store`, and pulls any missing BLAKE3 CAS blobs.
+pub fn sync_with_lan_peer(
+    peer_addr: std::net::SocketAddr,
+    library_id: &str,
+    local_ops: &OpLogDir,
+    store: &StudioStore,
+    cas: &folio_store::BlobCas,
+    clock: &mut HlcClock,
+    missing_blobs: &[(String, String)],
+) -> Result<LanSyncSummary> {
+    let mut stream = std::net::TcpStream::connect(peer_addr)?;
+
+    let mut watermarks = Vec::new();
+    for (dev_id, _) in local_ops.list_device_logs()? {
+        let (off, _) = store.get_sync_watermark(&dev_id)?;
+        watermarks.push((dev_id, off));
+    }
+
+    write_framed_msg(
+        &mut stream,
+        &LanSyncMessage::Hello {
+            library_id: library_id.to_string(),
+            device_id: clock.device_id().to_string(),
+            watermarks,
+        },
+    )?;
+
+    let mut summary = LanSyncSummary::default();
+    if let LanSyncMessage::Hello { device_id, .. } = read_framed_msg(&mut stream)? {
+        summary.remote_device_id = device_id;
+    }
+
+    // Receive op-log delta tails and append atomically to corresponding remote device log file
+    loop {
+        match read_framed_msg(&mut stream)? {
+            LanSyncMessage::OpDelta {
+                device_id,
+                from_offset,
+                compressed_chunk,
+            } => {
+                let target_path = local_ops.device_log_path(&device_id);
+                let existing_len = fs::metadata(&target_path).map(|m| m.len()).unwrap_or(0);
+                if from_offset <= existing_len {
+                    let mut f = OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&target_path)?;
+                    let skip = (existing_len - from_offset) as usize;
+                    if skip < compressed_chunk.len() {
+                        f.write_all(&compressed_chunk[skip..])?;
+                        f.sync_data()?;
+                        summary.op_chunks_received += 1;
+                    }
+                }
+            }
+            LanSyncMessage::Done => break,
+            _ => break,
+        }
+    }
+
+    // Request any missing CAS blobs and cryptographically verify BLAKE3 on receipt
+    for (hash, ext) in missing_blobs {
+        if cas.blob_path(hash, ext).is_file() {
+            continue;
+        }
+        write_framed_msg(
+            &mut stream,
+            &LanSyncMessage::BlobRequest {
+                blake3: hash.clone(),
+                ext: ext.clone(),
+            },
+        )?;
+        if let LanSyncMessage::BlobResponse {
+            blake3: resp_hash,
+            ext: resp_ext,
+            bytes,
+        } = read_framed_msg(&mut stream)?
+        {
+            let (stored_hash, _) = cas.put_bytes(&bytes, &resp_ext)?;
+            if stored_hash == resp_hash {
+                summary.blobs_transferred += 1;
+            }
+        }
+    }
+    write_framed_msg(&mut stream, &LanSyncMessage::Done)?;
+
+    let rep = replay_ops_into_store(local_ops, store, clock)?;
+    summary.ops_applied = rep.ops_applied;
+    Ok(summary)
 }
 
 #[cfg(test)]
@@ -362,5 +563,69 @@ mod tests {
         assert_eq!(da.title, db.title);
         assert_eq!(store_a.list_document_tags(&doc_id).unwrap().len(), 2);
         assert_eq!(store_b.list_document_tags(&doc_id).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn live_tcp_lan_sync_transfers_ops_and_verified_cas_blobs() {
+        let dir_server = tempfile::tempdir().unwrap();
+        let dir_client = tempfile::tempdir().unwrap();
+
+        let srv_ops = OpLogDir::open(dir_server.path()).unwrap();
+        let srv_cas = folio_store::BlobCas::open(dir_server.path()).unwrap();
+        let (pdf_hash, _) = srv_cas
+            .put_bytes(b"%PDF-1.7 live LAN sync verified payload", "pdf")
+            .unwrap();
+
+        let mut srv_clock = HlcClock::new("DEV_WIN_DESKTOP");
+        let mut doc = Document::new_minimal("lib-lan", DocKind::Pdf, "LAN Synced Paper");
+        doc.content_blake3 = Some(pdf_hash.clone());
+        let doc_id = doc.id.clone();
+        let sdev = srv_clock.device_id().to_string();
+        srv_ops
+            .append_batch(
+                &sdev,
+                &[OpLogEntry {
+                    hlc: srv_clock.tick(),
+                    library_id: "lib-lan".into(),
+                    payload: OpPayload::UpsertDocument(Box::new(doc)),
+                }],
+            )
+            .unwrap();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv_root = dir_server.path().to_path_buf();
+        let handle = std::thread::spawn(move || {
+            let ops = OpLogDir::open(&srv_root).unwrap();
+            let cas = folio_store::BlobCas::open(&srv_root).unwrap();
+            serve_lan_sync_once(&listener, "lib-lan", "DEV_WIN_DESKTOP", &ops, &cas).unwrap()
+        });
+
+        let cli_ops = OpLogDir::open(dir_client.path()).unwrap();
+        let cli_cas = folio_store::BlobCas::open(dir_client.path()).unwrap();
+        let cli_store = StudioStore::open_in_memory().unwrap();
+        let mut cli_clock = HlcClock::new("DEV_MAC_STUDIO");
+
+        let summary = sync_with_lan_peer(
+            addr,
+            "lib-lan",
+            &cli_ops,
+            &cli_store,
+            &cli_cas,
+            &mut cli_clock,
+            &[(pdf_hash.clone(), "pdf".into())],
+        )
+        .unwrap();
+
+        assert_eq!(handle.join().unwrap(), "DEV_MAC_STUDIO");
+        assert_eq!(summary.remote_device_id, "DEV_WIN_DESKTOP");
+        assert_eq!(summary.ops_applied, 1);
+        assert_eq!(summary.blobs_transferred, 1);
+        assert_eq!(
+            cli_store.get_document(&doc_id).unwrap().unwrap().title,
+            "LAN Synced Paper"
+        );
+        let bytes = cli_cas.get_verified(&pdf_hash, "pdf").unwrap();
+        assert_eq!(bytes, b"%PDF-1.7 live LAN sync verified payload");
     }
 }

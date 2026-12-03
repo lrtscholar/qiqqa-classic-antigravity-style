@@ -5,40 +5,62 @@
 //! Both `apps/cli` (`folio-cli`) and `apps/desktop/src-tauri` (Tauri v2 desktop shell) call
 //! exclusively into [`StudioEngine`], preserving a strict zero-UI core boundary.
 
-use std::collections::{BTreeMap, BinaryHeap};
+pub mod connector;
+
+use std::collections::{BTreeMap, BinaryHeap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use folio_canvas::JsonCanvas;
+use folio_citations::{
+    CLEAN_SHEET_AUTHOR_YEAR_CSL, CLEAN_SHEET_NUMERIC_CSL, export_bibtex, render_csl_bibliography,
+};
+use folio_epub::parse_epub_bytes;
 use folio_graph::{CitationNetworkAnalysis, analyze_citation_network};
-use folio_import_qiqqa::{QiqqaImportReport, import_qiqqa_library};
+use folio_import_qiqqa::{
+    DocxInCiteMigrationReport, QiqqaImportReport, import_qiqqa_library, migrate_legacy_qiqqa_docx,
+};
 use folio_import_zotero::{ZoteroImportReport, import_zotero_directory};
 use folio_ingest::{IngestOutcome, ingest_bytes, scan_watch_folder};
-use folio_ink::{SnappedShape, compute_bbox, encode_points_zstd, recognize_shape};
-use folio_ml::{CpuProfile, ModelPackManager, StaticEmbedder};
+use folio_ink::{
+    SnappedShape, compute_bbox, decode_points_zstd, encode_points_zstd, recognize_shape,
+};
+use folio_ml::{
+    CpuProfile, ModelPackDiagnostic, ModelPackManager, RerankCandidate, StaticEmbedder,
+    curated_model_catalog, diagnose_installed_packs, rerank_passages_cpu,
+};
 use folio_model::{
-    Anchor, AnchorLocator, Annotation, AnnotationKind, CanvasRecord, CitationEdge,
-    Document, EntityId, InkNotebook, InkPoint, InkStrokeRecord, KeysetPage, Library,
-    LibraryQuery, Note, OpLogEntry, OpPayload, PaperMode, PaperTemplate, Portal, SrsCard, SrsDeck,
-    SrsReviewLog, StrokeTool, TagKind, TextQuoteSelector, WatchFolderSpec, new_device_id, new_id,
-    now_ms,
+    Anchor, AnchorLocator, Annotation, AnnotationKind, CanvasRecord, CitationEdge, DocKind,
+    Document, EntityId, InkNotebook, InkPoint, InkStrokeRecord, KeysetPage, Library, LibraryQuery,
+    NormRect, Note, OcrStatus, OpLogEntry, OpPayload, PaperMode, PaperTemplate, Portal, SrsCard,
+    SrsDeck, SrsReviewLog, StrokeTool, TagKind, TextQuoteSelector, WatchFolderSpec, new_device_id,
+    new_id, now_ms,
 };
 use folio_notes::{build_graph_edges_for_note, extract_note_semantics};
+use folio_pdf::{
+    FallbackTileRenderer, PdfVectorStroke, detect_smart_jump_links, export_ink_notebook_pdf,
+    extract_pdf_from_bytes,
+};
 use folio_publish::{
     ReportEntry, SpeedReadFrame, build_annotation_report_entries, build_speedread_frames,
-    generate_typst_manuscript, render_annotation_report_markdown,
+    export_latex_manuscript, export_pandoc_markdown, generate_typst_manuscript,
+    process_docx_incite_citations, render_annotation_report_markdown,
 };
 use folio_review::{
     AutoTagRules, ExpeditionTheme, ScreeningModel, ScreeningRankResult, SparseTfIdfCorpus,
     build_expedition_themes, extract_autotags, rank_active_learning_pool,
 };
 use folio_search::{
-    CompactVectorIndex, FullTextIndex, IndexableChunk, SearchHit, reciprocal_rank_fusion,
+    CompactVectorIndex, FullTextIndex, GroundedExcerpt, IndexableChunk, SearchHit,
+    grounded_extractive_answer, reciprocal_rank_fusion,
 };
 use folio_speech::{TtsSentencePlan, plan_read_aloud};
 use folio_srs::{ReviewRating, SrsScheduler, card_from_highlight};
 use folio_store::{BlobCas, StudioStore};
-use folio_sync::{HlcClock, OpLogDir, SyncReport, replay_ops_into_store};
+use folio_sync::{
+    HlcClock, LanSyncSummary, OpLogDir, SyncReport, replay_ops_into_store, serve_lan_sync_once,
+    sync_with_lan_peer,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -50,12 +72,18 @@ pub enum AppError {
     Sync(#[from] folio_sync::SyncError),
     #[error("ingest error: {0}")]
     Ingest(#[from] folio_ingest::IngestError),
+    #[error("pdf error: {0}")]
+    Pdf(#[from] folio_pdf::PdfError),
+    #[error("epub error: {0}")]
+    Epub(#[from] folio_epub::EpubError),
     #[error("search error: {0}")]
     Search(#[from] folio_search::SearchError),
     #[error("ink error: {0}")]
     Ink(#[from] folio_ink::InkError),
     #[error("srs error: {0}")]
     Srs(#[from] folio_srs::SrsError),
+    #[error("citations error: {0}")]
+    Citations(#[from] folio_citations::CitationError),
     #[error("ml error: {0}")]
     Ml(#[from] folio_ml::MlError),
     #[error("speech error: {0}")]
@@ -204,7 +232,12 @@ impl StudioEngine {
         })
     }
 
-    pub fn enqueue_job(&mut self, priority: JobPriority, kind: impl Into<String>, target_id: EntityId) {
+    pub fn enqueue_job(
+        &mut self,
+        priority: JobPriority,
+        kind: impl Into<String>,
+        target_id: EntityId,
+    ) {
         let seq = self.next_job_seq;
         self.next_job_seq += 1;
         self.jobs.push(BackgroundJob {
@@ -220,7 +253,11 @@ impl StudioEngine {
     }
 
     /// Creates a new research library (or updates an existing one) and logs it to the CRDT op-log.
-    pub fn create_library(&mut self, title: impl Into<String>, description: impl Into<String>) -> Result<Library> {
+    pub fn create_library(
+        &mut self,
+        title: impl Into<String>,
+        description: impl Into<String>,
+    ) -> Result<Library> {
         let lib = Library {
             id: new_id(),
             title: title.into(),
@@ -238,11 +275,15 @@ impl StudioEngine {
         if let Some(first) = existing.into_iter().next() {
             return Ok(first);
         }
-        self.create_library("Research Library", "Default local-first PDF & EPUB studio library")
+        self.create_library(
+            "Research Library",
+            "Default local-first PDF & EPUB studio library",
+        )
     }
 
-    /// Ingests raw PDF or EPUB bytes, indexes full-text & static vectors, extracts AutoTags,
-    /// and appends an immutable CRDT op-log entry.
+    /// Ingests raw PDF or EPUB bytes, runs real PDF (`folio-pdf`) or EPUB 2/3 (`folio-epub`)
+    /// extraction, indexes every page/chapter chunk into Tantivy + static vectors, auto-generates
+    /// Sioyek Smart Jump Portals, extracts YAKE AutoTags, and appends a CRDT op-log entry.
     pub fn ingest_document_bytes(
         &mut self,
         library_id: &str,
@@ -260,25 +301,153 @@ impl StudioEngine {
             None,
             tags,
         )?;
-        if let Some(doc) = self.store.get_document(&outcome.doc_id)? {
-            self.index_document_for_search(&doc, &doc.abstract_text)?;
+        if let Some(mut doc) = self.store.get_document(&outcome.doc_id)? {
+            let mut full_text = String::new();
+            let mut chunks = Vec::new();
+
+            if doc.doc_kind == DocKind::Pdf {
+                if let Ok(pdf) = extract_pdf_from_bytes(bytes) {
+                    if let Some(t) = pdf.title.filter(|s| !s.trim().is_empty()) {
+                        doc.title = t;
+                    }
+                    if let Some(a) = pdf.author.filter(|s| !s.trim().is_empty()) {
+                        doc.authors_display = a;
+                    }
+                    doc.doi = pdf.doi.or(doc.doi);
+                    doc.arxiv_id = pdf.arxiv_id.or(doc.arxiv_id);
+                    doc.page_or_spine_cnt = pdf.page_count;
+                    doc.ocr_status = if pdf.needs_ocr {
+                        OcrStatus::None
+                    } else {
+                        OcrStatus::Embedded
+                    };
+                    for page in &pdf.pages {
+                        full_text.push_str(&page.text);
+                        full_text.push('\n');
+                        chunks.push(IndexableChunk {
+                            chunk_id: format!("{}:p{}", doc.id, page.page),
+                            doc_id: doc.id.clone(),
+                            library_id: doc.library_id.clone(),
+                            doc_kind: doc.doc_kind.as_str().into(),
+                            title: doc.title.clone(),
+                            authors: doc.authors_display.clone(),
+                            tags: tags.join(" "),
+                            notes: String::new(),
+                            body: page.text.clone(),
+                            location: format!("page:{}", page.page),
+                            year: doc.year.unwrap_or(0) as i64,
+                        });
+                    }
+                    // Auto-create Sioyek Smart Jump Portals for figures, tables & equations
+                    for link in detect_smart_jump_links(&pdf.pages) {
+                        let now = now_ms();
+                        let src_a = Anchor {
+                            id: new_id(),
+                            library_id: library_id.to_string(),
+                            target_id: doc.id.clone(),
+                            locator: AnchorLocator::PdfRect {
+                                page: link.source_page,
+                                rect: NormRect::new(0.1, 0.1, 0.8, 0.05),
+                                region_type: "smart_jump_src".into(),
+                            },
+                            quote: None,
+                            created_at_ms: now,
+                            deleted_hlc: None,
+                        };
+                        let dst_a = Anchor {
+                            id: new_id(),
+                            library_id: library_id.to_string(),
+                            target_id: doc.id.clone(),
+                            locator: AnchorLocator::PdfRect {
+                                page: link.target_page,
+                                rect: NormRect::new(0.08, 0.1, 0.84, 0.35),
+                                region_type: link.kind.to_lowercase(),
+                            },
+                            quote: Some(TextQuoteSelector {
+                                exact: link.target_snippet,
+                                prefix: String::new(),
+                                suffix: String::new(),
+                            }),
+                            created_at_ms: now,
+                            deleted_hlc: None,
+                        };
+                        let _ = self.store.upsert_anchor(&src_a);
+                        let _ = self.store.upsert_anchor(&dst_a);
+                        let _ =
+                            self.create_portal(library_id, src_a.id, dst_a.id, link.label, true);
+                    }
+                }
+            } else if matches!(doc.doc_kind, DocKind::EpubReflow | DocKind::EpubFixed)
+                && let Ok(epub) = parse_epub_bytes(bytes)
+            {
+                if !epub.title.trim().is_empty() {
+                    doc.title = epub.title;
+                }
+                if !epub.authors.is_empty() {
+                    doc.authors_display = epub.authors.join("; ");
+                }
+                doc.doc_kind = epub.doc_kind;
+                doc.page_or_spine_cnt = epub.chapters.len() as u32;
+                doc.ocr_status = OcrStatus::Embedded;
+                for ch in &epub.chapters {
+                    full_text.push_str(&ch.plain_text);
+                    full_text.push('\n');
+                    chunks.push(IndexableChunk {
+                        chunk_id: format!("{}:s{}", doc.id, ch.spine_index),
+                        doc_id: doc.id.clone(),
+                        library_id: doc.library_id.clone(),
+                        doc_kind: doc.doc_kind.as_str().into(),
+                        title: doc.title.clone(),
+                        authors: doc.authors_display.clone(),
+                        tags: tags.join(" "),
+                        notes: String::new(),
+                        body: ch.plain_text.clone(),
+                        location: format!("epubcfi(/6/{}!/4)", (ch.spine_index + 1) * 2),
+                        year: doc.year.unwrap_or(0) as i64,
+                    });
+                }
+            }
+
+            if doc.abstract_text.is_empty() && !full_text.trim().is_empty() {
+                doc.abstract_text = full_text.trim().chars().take(500).collect();
+            }
+            self.store.upsert_document(&doc)?;
+
+            if chunks.is_empty() {
+                self.index_document_for_search(&doc, &doc.abstract_text)?;
+            } else {
+                self.search.index_chunks(&chunks)?;
+                for c in &chunks {
+                    let v = self.embedder.embed(&format!("{} {}", c.title, c.body));
+                    self.vectors.insert(c.chunk_id.clone(), &v);
+                }
+            }
+
             let auto = extract_autotags(
-                &format!("{} {}", doc.title, doc.abstract_text),
+                &format!("{} {}", doc.title, full_text),
                 &AutoTagRules::default(),
-                5,
+                6,
             );
             for (kw, score) in auto {
                 self.store
                     .add_document_tag(library_id, &doc.id, &kw, TagKind::Auto, score)?;
             }
             self.append_op(library_id, OpPayload::UpsertDocument(Box::new(doc)))?;
-            self.enqueue_job(JobPriority::P3DiscoveryGraph, "extract_citations", outcome.doc_id.clone());
+            self.enqueue_job(
+                JobPriority::P3DiscoveryGraph,
+                "extract_citations",
+                outcome.doc_id.clone(),
+            );
         }
         Ok(outcome)
     }
 
     /// Scans a Watch Folder (`path;tag1;tag2` semantics) and indexes all new PDF & EPUB documents.
-    pub fn scan_watch_folder(&mut self, library_id: &str, spec: &WatchFolderSpec) -> Result<Vec<IngestOutcome>> {
+    pub fn scan_watch_folder(
+        &mut self,
+        library_id: &str,
+        spec: &WatchFolderSpec,
+    ) -> Result<Vec<IngestOutcome>> {
         let mut seen = std::collections::HashSet::new();
         let outcomes = scan_watch_folder(&self.store, &self.cas, library_id, spec, &mut seen)?;
         for o in &outcomes {
@@ -306,13 +475,21 @@ impl StudioEngine {
             year: doc.year.unwrap_or(0) as i64,
         };
         self.search.index_chunks(&[chunk])?;
-        let vec = self.embedder.embed(&format!("{} {} {}", doc.title, doc.authors_display, body_text));
+        let vec = self.embedder.embed(&format!(
+            "{} {} {}",
+            doc.title, doc.authors_display, body_text
+        ));
         self.vectors.insert(chunk_id, &vec);
         Ok(())
     }
 
     /// Runs hybrid BM25F + static vector Reciprocal Rank Fusion (RRF `k=60`) search.
-    pub fn search_hybrid(&self, _library_id: &str, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
+    pub fn search_hybrid(
+        &self,
+        _library_id: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>> {
         let bm25_hits = self.search.search_bm25(query, limit * 2)?;
         if self.vectors.is_empty() {
             return Ok(bm25_hits.into_iter().take(limit).collect());
@@ -352,7 +529,12 @@ impl StudioEngine {
         Ok(self.store.query_documents_keyset(query)?)
     }
 
-    pub fn pivot_matrix(&self, library_id: &str, row_axis: &str, col_axis: &str) -> Result<BTreeMap<(String, String), u64>> {
+    pub fn pivot_matrix(
+        &self,
+        library_id: &str,
+        row_axis: &str,
+        col_axis: &str,
+    ) -> Result<BTreeMap<(String, String), u64>> {
         Ok(self.store.pivot_counts(library_id, row_axis, col_axis)?)
     }
 
@@ -399,8 +581,14 @@ impl StudioEngine {
         };
         self.store.upsert_anchor(&anchor)?;
         self.store.upsert_annotation(&ann)?;
-        self.append_op(library_id, OpPayload::UpsertAnchor(Box::new(anchor.clone())))?;
-        self.append_op(library_id, OpPayload::UpsertAnnotation(Box::new(ann.clone())))?;
+        self.append_op(
+            library_id,
+            OpPayload::UpsertAnchor(Box::new(anchor.clone())),
+        )?;
+        self.append_op(
+            library_id,
+            OpPayload::UpsertAnnotation(Box::new(ann.clone())),
+        )?;
 
         let card = if let Some(deck_id) = create_flashcard_in_deck {
             let excerpt = quote
@@ -557,7 +745,12 @@ impl StudioEngine {
     }
 
     /// Saves an open **`obsidianmd/jsoncanvas` 1.0** Brainstorm board.
-    pub fn save_canvas(&mut self, library_id: &str, title: String, canvas: &JsonCanvas) -> Result<CanvasRecord> {
+    pub fn save_canvas(
+        &mut self,
+        library_id: &str,
+        title: String,
+        canvas: &JsonCanvas,
+    ) -> Result<CanvasRecord> {
         let blob = serde_json::to_string_pretty(canvas).map_err(|e| AppError::Store(e.into()))?;
         let now = now_ms();
         let rec = CanvasRecord {
@@ -580,7 +773,9 @@ impl StudioEngine {
         rating: ReviewRating,
         duration_ms: u32,
     ) -> Result<SrsReviewLog> {
-        let (updated, log) = self.scheduler.review_card(card, rating, duration_ms, now_ms())?;
+        let (updated, log) = self
+            .scheduler
+            .review_card(card, rating, duration_ms, now_ms())?;
         *card = updated;
         self.store.upsert_srs_card(card)?;
         self.store.insert_srs_review_log(&log)?;
@@ -632,13 +827,21 @@ impl StudioEngine {
     }
 
     /// Analyzes the Local Citation Network (PageRank, co-citation, bibliographic coupling, Leiden communities).
-    pub fn analyze_citations(&self, library_id: &str, max_pairs: usize) -> Result<CitationNetworkAnalysis> {
+    pub fn analyze_citations(
+        &self,
+        library_id: &str,
+        max_pairs: usize,
+    ) -> Result<CitationNetworkAnalysis> {
         let edges: Vec<CitationEdge> = self.store.list_citation_edges(library_id)?;
         Ok(analyze_citation_network(&edges, max_pairs))
     }
 
     /// Builds a Markdown Annotation Report across one or more documents (preserving Qiqqa's `1/30` vertical merge).
-    pub fn generate_annotation_report(&self, title: &str, doc_ids: &[String]) -> Result<(Vec<ReportEntry>, String)> {
+    pub fn generate_annotation_report(
+        &self,
+        title: &str,
+        doc_ids: &[String],
+    ) -> Result<(Vec<ReportEntry>, String)> {
         let mut pairs = Vec::new();
         for doc_id in doc_ids {
             if let Some(doc) = self.store.get_document(doc_id)? {
@@ -656,7 +859,12 @@ impl StudioEngine {
     }
 
     pub fn plan_tts(&self, text: &str, voice_id: &str, speed: f32) -> Result<Vec<TtsSentencePlan>> {
-        Ok(plan_read_aloud(text, voice_id, speed, &self.models.cpu_profile())?)
+        Ok(plan_read_aloud(
+            text,
+            voice_id,
+            speed,
+            &self.models.cpu_profile(),
+        )?)
     }
 
     pub fn build_typst_manuscript(
@@ -671,19 +879,284 @@ impl StudioEngine {
         generate_typst_manuscript(title, &authors, body_markup, bib_filename, csl_style)
     }
 
+    pub fn build_pandoc_manuscript(
+        &self,
+        title: &str,
+        authors: &[String],
+        body_md: &str,
+        bib_filename: &str,
+        csl_filename: &str,
+    ) -> String {
+        export_pandoc_markdown(title, authors, body_md, bib_filename, csl_filename)
+    }
+
+    pub fn build_latex_manuscript(
+        &self,
+        title: &str,
+        authors: &[String],
+        body_md: &str,
+        bib_filename: &str,
+    ) -> String {
+        export_latex_manuscript(title, authors, body_md, bib_filename)
+    }
+
+    /// 3-stage offline CPU retrieval + zero-hallucination grounded extractive QA:
+    /// Tantivy BM25F -> Static Vector RRF -> CPU Cross-Signal Rerank -> Verbatim Grounded Excerpts.
+    pub fn search_and_answer_grounded(
+        &self,
+        library_id: &str,
+        question: &str,
+        max_excerpts: usize,
+    ) -> Result<(Vec<SearchHit>, Vec<GroundedExcerpt>)> {
+        let mut hits = self.search_hybrid(library_id, question, (max_excerpts * 3).max(8))?;
+        let cands: Vec<RerankCandidate> = hits
+            .iter()
+            .map(|h| RerankCandidate {
+                id: h.chunk_id.clone(),
+                text: format!("{} {}", h.title, h.snippet_html),
+                prior_score: h.score,
+            })
+            .collect();
+        let reranked = rerank_passages_cpu(question, &cands, &self.embedder);
+        let score_map: HashMap<String, f32> = reranked
+            .into_iter()
+            .map(|r| (r.id, r.combined_score))
+            .collect();
+        for h in &mut hits {
+            if let Some(&s) = score_map.get(&h.chunk_id) {
+                h.score = s;
+            }
+        }
+        hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+
+        let mut passages = Vec::new();
+        for h in hits.iter().take(6) {
+            if let Ok(Some(doc)) = self.store.get_document(&h.doc_id) {
+                let text = if doc.abstract_text.is_empty() {
+                    doc.title
+                } else {
+                    format!("{}. {}", doc.title, doc.abstract_text)
+                };
+                passages.push((h.doc_id.clone(), h.location.clone(), text));
+            }
+        }
+        let excerpts = grounded_extractive_answer(question, &passages, max_excerpts);
+        Ok((hits, excerpts))
+    }
+
+    /// Renders a PDF document page from BLAKE3 CAS into a crisp offline SVG page tile.
+    pub fn render_pdf_page_svg(
+        &self,
+        doc_id: &str,
+        page_1based: u32,
+        dark_mode: bool,
+    ) -> Result<String> {
+        let doc = self
+            .store
+            .get_document(doc_id)?
+            .ok_or_else(|| AppError::NotFound(format!("document '{doc_id}'")))?;
+        let hash = doc
+            .content_blake3
+            .ok_or_else(|| AppError::NotFound("document has no attached PDF blob".into()))?;
+        let bytes = self.cas.get_verified(&hash, "pdf")?;
+        Ok(FallbackTileRenderer.render_page_svg(&bytes, page_1based, dark_mode)?)
+    }
+
+    /// Exports an `InkNotebook` (all recorded vector ink strokes) into a valid PDF 1.7 file.
+    pub fn export_notebook_pdf(
+        &self,
+        notebook_id: &str,
+        title: &str,
+        page_count: u32,
+    ) -> Result<Vec<u8>> {
+        let mut pages = Vec::new();
+        for p in 0..page_count.max(1) {
+            let strokes = self.store.list_ink_strokes(notebook_id, p)?;
+            let mut vec_strokes = Vec::with_capacity(strokes.len());
+            for s in strokes {
+                if let Ok(pts) = decode_points_zstd(&s.points_zstd) {
+                    let r = ((s.color_argb >> 16) & 0xFF) as f32 / 255.0;
+                    let g = ((s.color_argb >> 8) & 0xFF) as f32 / 255.0;
+                    let b = (s.color_argb & 0xFF) as f32 / 255.0;
+                    vec_strokes.push(PdfVectorStroke {
+                        rgb: [r, g, b],
+                        width_pt: s.base_width,
+                        points_pt: pts.into_iter().map(|pt| (pt.x, pt.y)).collect(),
+                    });
+                }
+            }
+            pages.push(vec_strokes);
+        }
+        Ok(export_ink_notebook_pdf(title, 595.0, 842.0, &pages)?)
+    }
+
+    /// Formats inline citations & appends a Hayagriva CSL 1.0.2 Bibliography inside a `.docx` file.
+    pub fn format_docx_with_csl(
+        &self,
+        library_id: &str,
+        docx_bytes: &[u8],
+        citekeys: &[String],
+        numeric_style: bool,
+    ) -> Result<(Vec<u8>, usize)> {
+        let page = self.store.query_documents_keyset(&LibraryQuery {
+            library_id: library_id.to_string(),
+            limit: 500,
+            ..Default::default()
+        })?;
+        let mut refs = Vec::new();
+        for row in page.rows {
+            if let Ok(Some(doc)) = self.store.get_document(&row.id) {
+                let ck = doc.citekey.clone().unwrap_or_else(|| doc.id.clone());
+                refs.push(folio_citations::ScholarlyReference {
+                    citekey: ck,
+                    entry_type: "article".into(),
+                    title: doc.title,
+                    authors: doc
+                        .authors_display
+                        .split(';')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect(),
+                    year: doc.year,
+                    venue: doc.venue,
+                    doi: doc.doi,
+                    ..Default::default()
+                });
+            }
+        }
+        let bib_src = export_bibtex(&refs);
+        let style_xml = if numeric_style {
+            CLEAN_SHEET_NUMERIC_CSL
+        } else {
+            CLEAN_SHEET_AUTHOR_YEAR_CSL
+        };
+        let key_refs: Vec<&str> = citekeys.iter().map(String::as_str).collect();
+        let (inlines, bib_entries) = render_csl_bibliography(&bib_src, &key_refs, style_xml, &[])?;
+        let mut inline_map = HashMap::new();
+        for (k, formatted) in citekeys.iter().zip(inlines) {
+            inline_map.insert(k.clone(), formatted);
+        }
+        Ok(process_docx_incite_citations(
+            docx_bytes,
+            &inline_map,
+            &bib_entries,
+        )?)
+    }
+
+    /// Serves one incoming Local LAN P2P sync peer over TCP.
+    pub fn serve_lan_sync_once(
+        &self,
+        listener: &std::net::TcpListener,
+        library_id: &str,
+    ) -> Result<String> {
+        Ok(serve_lan_sync_once(
+            listener,
+            library_id,
+            self.clock.device_id(),
+            &self.ops,
+            &self.cas,
+        )?)
+    }
+
+    /// Syncs op-logs & requested BLAKE3 CAS blobs from a Local LAN peer over TCP.
+    pub fn sync_with_lan_peer(
+        &mut self,
+        peer_addr: std::net::SocketAddr,
+        library_id: &str,
+        missing_blobs: &[(String, String)],
+    ) -> Result<LanSyncSummary> {
+        Ok(sync_with_lan_peer(
+            peer_addr,
+            library_id,
+            &self.ops,
+            &self.store,
+            &self.cas,
+            &mut self.clock,
+            missing_blobs,
+        )?)
+    }
+
     /// Migrates a Classic Qiqqa library directory into this Folio Studio library.
-    pub fn import_qiqqa(&mut self, qiqqa_dir: impl AsRef<Path>, library_id: &str) -> Result<QiqqaImportReport> {
-        Ok(import_qiqqa_library(qiqqa_dir, library_id, &self.store, &self.cas)?)
+    pub fn import_qiqqa(
+        &mut self,
+        qiqqa_dir: impl AsRef<Path>,
+        library_id: &str,
+    ) -> Result<QiqqaImportReport> {
+        Ok(import_qiqqa_library(
+            qiqqa_dir,
+            library_id,
+            &self.store,
+            &self.cas,
+        )?)
     }
 
     /// Migrates a local Zotero directory (`zotero.sqlite` + `storage/`) into this library.
-    pub fn import_zotero(&mut self, zotero_dir: impl AsRef<Path>, library_id: &str) -> Result<ZoteroImportReport> {
-        Ok(import_zotero_directory(zotero_dir, library_id, &self.store, &self.cas)?)
+    pub fn import_zotero(
+        &mut self,
+        zotero_dir: impl AsRef<Path>,
+        library_id: &str,
+    ) -> Result<ZoteroImportReport> {
+        Ok(import_zotero_directory(
+            zotero_dir,
+            library_id,
+            &self.store,
+            &self.cas,
+        )?)
     }
 
     /// Replays remote device op-logs synced via Dropbox/iCloud/OneDrive/Syncthing or LAN P2P.
     pub fn sync_replay_ops(&mut self) -> Result<SyncReport> {
-        Ok(replay_ops_into_store(&self.ops, &self.store, &mut self.clock)?)
+        Ok(replay_ops_into_store(
+            &self.ops,
+            &self.store,
+            &mut self.clock,
+        )?)
+    }
+
+    /// Diagnoses all curated CPU-only Model Packs on disk under `<studio>/models/`.
+    pub fn diagnose_model_packs(&self) -> Vec<ModelPackDiagnostic> {
+        let cpu = CpuProfile::detect();
+        let catalog = curated_model_catalog(&cpu);
+        diagnose_installed_packs(&self.root.join("models"), &catalog, &cpu)
+    }
+
+    /// Returns the hardware-verified Kokoro-82M precision variant for this machine's CPU.
+    pub fn recommended_kokoro_precision(&self) -> folio_ml::KokoroPrecision {
+        folio_ml::select_kokoro_variant(&CpuProfile::detect())
+    }
+
+    /// Migrates a legacy Classic Qiqqa Microsoft Word `.docx` containing InCite `MERGEFIELD`
+    /// instructions into portable `[@citekey]` markers using the library's imported fingerprints.
+    pub fn migrate_qiqqa_docx(
+        &self,
+        library_id: &str,
+        docx_bytes: &[u8],
+    ) -> Result<(Vec<u8>, DocxInCiteMigrationReport)> {
+        let page = self.query_library(&LibraryQuery {
+            library_id: library_id.into(),
+            limit: 100_000,
+            ..Default::default()
+        })?;
+        let mut fp_map = HashMap::new();
+        for row in page.rows {
+            if let Ok(Some(doc)) = self.store.get_document(&row.id)
+                && let Some(fp) = doc.legacy_qiqqa_fp
+            {
+                let ck = doc.citekey.unwrap_or(doc.id);
+                fp_map.insert(fp, ck);
+            }
+        }
+        Ok(migrate_legacy_qiqqa_docx(docx_bytes, &fp_map)?)
+    }
+
+    /// Pushes a card live into local Anki Desktop via AnkiConnect v6 (`127.0.0.1:8765`).
+    pub fn push_card_ankiconnect(
+        &self,
+        addr: std::net::SocketAddr,
+        deck_name: &str,
+        card: &SrsCard,
+    ) -> Result<i64> {
+        Ok(folio_srs::push_card_to_ankiconnect(addr, deck_name, card)?)
     }
 
     fn append_op(&mut self, library_id: &str, payload: OpPayload) -> Result<()> {
@@ -710,18 +1183,35 @@ mod tests {
         let mut engine = StudioEngine::open(dir.path()).unwrap();
         let lib = engine.ensure_default_library().unwrap();
 
-        let sample_pdf = b"%PDF-1.7 spaced repetition and active recall longitudinal empirical benchmark study payload 2026";
+        let sample_pdf = export_ink_notebook_pdf(
+            "Active Recall Longitudinal Study",
+            595.0,
+            842.0,
+            &[vec![PdfVectorStroke {
+                rgb: [0.1, 0.1, 0.1],
+                width_pt: 2.0,
+                points_pt: vec![(50.0, 50.0), (200.0, 100.0)],
+            }]],
+        )
+        .unwrap();
         let outcome = engine
             .ingest_document_bytes(
                 &lib.id,
                 "active_recall_study.pdf",
-                sample_pdf,
+                &sample_pdf,
                 &["learning".into()],
             )
             .unwrap();
         assert!(!outcome.was_exact_duplicate);
 
-        let deck = engine.create_srs_deck(&lib.id, "Core Recall".into()).unwrap();
+        let svg = engine
+            .render_pdf_page_svg(&outcome.doc_id, 1, false)
+            .unwrap();
+        assert!(svg.contains("Active Recall Longitudinal Study"));
+
+        let deck = engine
+            .create_srs_deck(&lib.id, "Core Recall".into())
+            .unwrap();
         let (_anchor, _ann, card_opt) = engine
             .create_annotation(
                 &lib.id,
@@ -744,11 +1234,59 @@ mod tests {
             )
             .unwrap();
         let mut card = card_opt.unwrap();
-        let log = engine.review_srs_card(&mut card, ReviewRating::Good, 3200).unwrap();
+        let log = engine
+            .review_srs_card(&mut card, ReviewRating::Good, 3200)
+            .unwrap();
         assert!(log.scheduled_days >= 1.0);
 
-        let hits = engine.search_hybrid(&lib.id, "active recall study", 5).unwrap();
+        let (hits, excerpts) = engine
+            .search_and_answer_grounded(&lib.id, "Active Recall Longitudinal", 3)
+            .unwrap();
         assert!(!hits.is_empty());
+        assert!(!excerpts.is_empty());
+
+        let nb = engine
+            .create_ink_notebook(
+                &lib.id,
+                Some(outcome.doc_id.clone()),
+                "Margin Sketch".into(),
+                PaperMode::Fixed,
+                PaperTemplate::default(),
+            )
+            .unwrap();
+        engine
+            .add_ink_stroke(
+                &lib.id,
+                &nb.id,
+                0,
+                StrokeTool::Fountain,
+                0xFF1B1917,
+                2.5,
+                &[
+                    InkPoint {
+                        x: 40.0,
+                        y: 40.0,
+                        pressure: 0.6,
+                        tilt_x: 0.0,
+                        tilt_y: 0.0,
+                        dt_ms: 0,
+                    },
+                    InkPoint {
+                        x: 180.0,
+                        y: 90.0,
+                        pressure: 0.8,
+                        tilt_x: 0.0,
+                        tilt_y: 0.0,
+                        dt_ms: 16,
+                    },
+                ],
+                true,
+            )
+            .unwrap();
+        let exported_pdf = engine
+            .export_notebook_pdf(&nb.id, "Margin Sketch", 1)
+            .unwrap();
+        assert!(exported_pdf.starts_with(b"%PDF-1.7"));
 
         let (entries, md) = engine
             .generate_annotation_report("Study Report", std::slice::from_ref(&outcome.doc_id))
@@ -758,5 +1296,41 @@ mod tests {
 
         let sync = engine.sync_replay_ops().unwrap();
         assert!(sync.ops_applied >= 3);
+    }
+
+    #[test]
+    fn browser_capture_http_connector_roundtrip() {
+        use std::io::{Read, Write};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = StudioEngine::open(dir.path()).unwrap();
+        let lib = engine.ensure_default_library().unwrap();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client_handle = std::thread::spawn(move || {
+            let mut stream = std::net::TcpStream::connect(addr).unwrap();
+            let body = r#"{"items":[{"title":"Browser Captured FSRS Study","creators":[{"firstName":"Jarrett","lastName":"Ye"}],"date":"2024-03-01","DOI":"10.1145/3534678.3539081"}]}"#;
+            let req = format!(
+                "POST /connector/saveItems HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(req.as_bytes()).unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).unwrap();
+            resp
+        });
+
+        let res = connector::serve_browser_connector_once(&listener, &mut engine, &lib.id).unwrap();
+        let resp = client_handle.join().unwrap();
+        assert!(resp.contains("201 Created"));
+        assert_eq!(res.saved, 1);
+        let saved = engine
+            .store()
+            .get_document(&res.doc_ids[0])
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.title, "Browser Captured FSRS Study");
+        assert_eq!(saved.citekey.as_deref(), Some("ye2024browser"));
     }
 }

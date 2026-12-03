@@ -126,7 +126,9 @@ pub fn ingest_bytes(
         .and_then(|s| s.to_str())
         .unwrap_or("Untitled Document")
         .replace('_', " ");
-    let title = title_hint.filter(|t| !t.trim().is_empty()).unwrap_or(fallback_title);
+    let title = title_hint
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or(fallback_title);
     let abs = abstract_hint.unwrap_or_default();
     let simhash64 = compute_text_simhash(&title, &abs);
 
@@ -347,7 +349,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(v.doc_kind, DocKind::Vanilla);
-        let upgraded = attach_file_to_vanilla(&store, &cas, &v.id, "fsrs.pdf", &[b'%'; 200]).unwrap();
+        let upgraded =
+            attach_file_to_vanilla(&store, &cas, &v.id, "fsrs.pdf", &[b'%'; 200]).unwrap();
         assert_eq!(upgraded.id, v.id);
         assert_eq!(upgraded.doc_kind, DocKind::Pdf);
         assert!(upgraded.content_blake3.is_some());

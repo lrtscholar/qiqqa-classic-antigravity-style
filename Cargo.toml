@@ -89,6 +89,8 @@ folio-model = { path = "crates/folio-model" }
 folio-store = { path = "crates/folio-store" }
 folio-sync = { path = "crates/folio-sync" }
 folio-ingest = { path = "crates/folio-ingest" }
+folio-pdf = { path = "crates/folio-pdf" }
+folio-epub = { path = "crates/folio-epub" }
 folio-search = { path = "crates/folio-search" }
 folio-ink = { path = "crates/folio-ink" }
 folio-notes = { path = "crates/folio-notes" }

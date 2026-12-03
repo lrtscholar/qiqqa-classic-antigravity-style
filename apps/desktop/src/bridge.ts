@@ -55,6 +55,7 @@ export interface InkSample {
 
 export interface InkStrokeItem {
   id: string;
+  layerId?: string;
   tool: 'pen' | 'fountain' | 'highlighter' | 'shape';
   color: string;
   width: number;

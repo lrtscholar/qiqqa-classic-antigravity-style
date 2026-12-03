@@ -10,5 +10,21 @@ export default defineConfig({
     target: 'es2022',
     minify: 'esbuild',
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          codemirror: [
+            'codemirror',
+            '@codemirror/view',
+            '@codemirror/state',
+            '@codemirror/lang-markdown',
+            '@codemirror/autocomplete',
+            '@codemirror/commands',
+          ],
+          katex: ['katex'],
+          ink: ['perfect-freehand'],
+        },
+      },
+    },
   },
 });

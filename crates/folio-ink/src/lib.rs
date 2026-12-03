@@ -306,7 +306,13 @@ impl PageInkIndex {
     }
 
     /// Returns stroke IDs intersecting a visible viewport rectangle.
-    pub fn query_viewport(&self, min_x: f32, min_y: f32, max_x: f32, max_y: f32) -> Vec<&IndexedStroke> {
+    pub fn query_viewport(
+        &self,
+        min_x: f32,
+        min_y: f32,
+        max_x: f32,
+        max_y: f32,
+    ) -> Vec<&IndexedStroke> {
         let env = AABB::from_corners([min_x, min_y], [max_x, max_y]);
         self.tree.locate_in_envelope_intersecting(env).collect()
     }
@@ -536,7 +542,11 @@ pub fn smart_invert_argb_for_dark_mode(argb: u32) -> u32 {
     let (h, s) = if d < 1e-5 {
         (0.0, 0.0)
     } else {
-        let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+        let s = if l > 0.5 {
+            d / (2.0 - max - min)
+        } else {
+            d / (max + min)
+        };
         let h = if (max - r).abs() < 1e-5 {
             ((g - b) / d) + if g < b { 6.0 } else { 0.0 }
         } else if (max - g).abs() < 1e-5 {
@@ -559,21 +569,39 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (f32, f32, f32) {
     if s < 1e-5 {
         return (l, l, l);
     }
-    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
     let p = 2.0 * l - q;
     let hue2rgb = |mut t: f32| {
-        if t < 0.0 { t += 1.0; }
-        if t > 1.0 { t -= 1.0; }
-        if t < 1.0 / 6.0 { return p + (q - p) * 6.0 * t; }
-        if t < 0.5 { return q; }
-        if t < 2.0 / 3.0 { return p + (q - p) * (2.0 / 3.0 - t) * 6.0; }
+        if t < 0.0 {
+            t += 1.0;
+        }
+        if t > 1.0 {
+            t -= 1.0;
+        }
+        if t < 1.0 / 6.0 {
+            return p + (q - p) * 6.0 * t;
+        }
+        if t < 0.5 {
+            return q;
+        }
+        if t < 2.0 / 3.0 {
+            return p + (q - p) * (2.0 / 3.0 - t) * 6.0;
+        }
         p
     };
     (hue2rgb(h + 1.0 / 3.0), hue2rgb(h), hue2rgb(h - 1.0 / 3.0))
 }
 
 /// Renders a digital paper page template + committed vector strokes to clean standalone SVG.
-pub fn export_page_to_svg(template: &PaperTemplate, strokes: &[InkStrokeRecord], dark_mode: bool) -> Result<String> {
+pub fn export_page_to_svg(
+    template: &PaperTemplate,
+    strokes: &[InkStrokeRecord],
+    dark_mode: bool,
+) -> Result<String> {
     let w = template.page_width_pt;
     let h = template.page_height_pt;
     let bg = if dark_mode && template.smart_dark_invert {
@@ -587,7 +615,11 @@ pub fn export_page_to_svg(template: &PaperTemplate, strokes: &[InkStrokeRecord],
         svg,
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}">"#
     );
-    let _ = writeln!(svg, r#"  <rect width="100%" height="100%" fill="{}"/>"#, argb_hex_rgb(bg));
+    let _ = writeln!(
+        svg,
+        r#"  <rect width="100%" height="100%" fill="{}"/>"#,
+        argb_hex_rgb(bg)
+    );
 
     // Digital paper guide pattern
     let guide_color = if dark_mode { "#2f3542" } else { "#dcd6c8" };
@@ -597,23 +629,35 @@ pub fn export_page_to_svg(template: &PaperTemplate, strokes: &[InkStrokeRecord],
         PaperPattern::Ruled | PaperPattern::Cornell => {
             let mut y = step * 2.0;
             while y < h {
-                let _ = writeln!(svg, r#"  <line x1="0" y1="{y}" x2="{w}" y2="{y}" stroke="{guide_color}" stroke-width="0.6"/>"#);
+                let _ = writeln!(
+                    svg,
+                    r#"  <line x1="0" y1="{y}" x2="{w}" y2="{y}" stroke="{guide_color}" stroke-width="0.6"/>"#
+                );
                 y += step;
             }
             if template.pattern == PaperPattern::Cornell {
                 let cue_x = w * 0.28;
-                let _ = writeln!(svg, r##"  <line x1="{cue_x}" y1="0" x2="{cue_x}" y2="{h}" stroke="#b85d4c" stroke-width="0.9" opacity="0.6"/>"##);
+                let _ = writeln!(
+                    svg,
+                    r##"  <line x1="{cue_x}" y1="0" x2="{cue_x}" y2="{h}" stroke="#b85d4c" stroke-width="0.9" opacity="0.6"/>"##
+                );
             }
         }
         PaperPattern::Grid => {
             let mut x = step;
             while x < w {
-                let _ = writeln!(svg, r#"  <line x1="{x}" y1="0" x2="{x}" y2="{h}" stroke="{guide_color}" stroke-width="0.5"/>"#);
+                let _ = writeln!(
+                    svg,
+                    r#"  <line x1="{x}" y1="0" x2="{x}" y2="{h}" stroke="{guide_color}" stroke-width="0.5"/>"#
+                );
                 x += step;
             }
             let mut y = step;
             while y < h {
-                let _ = writeln!(svg, r#"  <line x1="0" y1="{y}" x2="{w}" y2="{y}" stroke="{guide_color}" stroke-width="0.5"/>"#);
+                let _ = writeln!(
+                    svg,
+                    r#"  <line x1="0" y1="{y}" x2="{w}" y2="{y}" stroke="{guide_color}" stroke-width="0.5"/>"#
+                );
                 y += step;
             }
         }
@@ -622,7 +666,10 @@ pub fn export_page_to_svg(template: &PaperTemplate, strokes: &[InkStrokeRecord],
             while y < h {
                 let mut x = step;
                 while x < w {
-                    let _ = writeln!(svg, r#"  <circle cx="{x}" cy="{y}" r="0.8" fill="{guide_color}"/>"#);
+                    let _ = writeln!(
+                        svg,
+                        r#"  <circle cx="{x}" cy="{y}" r="0.8" fill="{guide_color}"/>"#
+                    );
                     x += step;
                 }
                 y += step;
@@ -635,7 +682,11 @@ pub fn export_page_to_svg(template: &PaperTemplate, strokes: &[InkStrokeRecord],
         let pts = decode_points_zstd(&s.points_zstd)?;
         let opts = BrushOptions {
             size: s.base_width as f64,
-            thinning: if s.tool_kind == StrokeTool::Highlighter { 0.0 } else { 0.55 },
+            thinning: if s.tool_kind == StrokeTool::Highlighter {
+                0.0
+            } else {
+                0.55
+            },
             ..Default::default()
         };
         let path = compute_calligraphic_outline(&pts, opts);
@@ -688,7 +739,10 @@ mod tests {
         assert_eq!(dec.len(), line_pts.len());
         assert!((dec[10].x - line_pts[10].x).abs() < 0.02);
 
-        assert!(matches!(recognize_shape(&line_pts), Some(SnappedShape::Line { .. })));
+        assert!(matches!(
+            recognize_shape(&line_pts),
+            Some(SnappedShape::Line { .. })
+        ));
 
         // Circle stroke
         let circle_pts: Vec<InkPoint> = (0..=40)
@@ -704,7 +758,10 @@ mod tests {
                 }
             })
             .collect();
-        assert!(matches!(recognize_shape(&circle_pts), Some(SnappedShape::Circle { .. })));
+        assert!(matches!(
+            recognize_shape(&circle_pts),
+            Some(SnappedShape::Circle { .. })
+        ));
 
         // Spatial R-tree hit-test
         let idx = PageInkIndex::bulk_load(vec![IndexedStroke {
@@ -714,7 +771,10 @@ mod tests {
             points: line_pts,
             audio_offset_ms: Some(12_500),
         }]);
-        assert_eq!(idx.hit_test_eraser(100.0, 50.0, 5.0), vec!["s1".to_string()]);
+        assert_eq!(
+            idx.hit_test_eraser(100.0, 50.0, 5.0),
+            vec!["s1".to_string()]
+        );
         assert!(idx.hit_test_eraser(100.0, 200.0, 5.0).is_empty());
 
         // Smart dark mode ink inversion: pure black -> bright light, preserves blue hue

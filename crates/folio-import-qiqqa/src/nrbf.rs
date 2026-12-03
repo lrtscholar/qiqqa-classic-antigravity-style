@@ -113,17 +113,21 @@ impl NrbfGraph {
             .map(|v| self.resolve(v))
             .unwrap_or(resolved);
 
-        if let NrbfValue::Object { fields: dfields, .. } = dict_val
+        if let NrbfValue::Object {
+            fields: dfields, ..
+        } = dict_val
             && let Some(kvp_arr) = dfields.get("KeyValuePairs").map(|v| self.resolve(v))
-                && let NrbfValue::Array(items) = kvp_arr {
-                    for item in items {
-                        if let NrbfValue::Object { fields: kf, .. } = self.resolve(item)
-                            && let (Some(k), Some(v)) = (kf.get("key"), kf.get("value"))
-                                && let NrbfValue::String(ks) = self.resolve(k) {
-                                    out.insert(ks.clone(), self.resolve(v));
-                                }
-                    }
+            && let NrbfValue::Array(items) = kvp_arr
+        {
+            for item in items {
+                if let NrbfValue::Object { fields: kf, .. } = self.resolve(item)
+                    && let (Some(k), Some(v)) = (kf.get("key"), kf.get("value"))
+                    && let NrbfValue::String(ks) = self.resolve(k)
+                {
+                    out.insert(ks.clone(), self.resolve(v));
                 }
+            }
+        }
         out
     }
 
@@ -153,22 +157,23 @@ impl NrbfGraph {
     /// Formats a .NET `System.Guid` struct (`_a.._k`) into standard canonical hyphenated UUID string.
     pub fn extract_guid(&self, val: &NrbfValue) -> Option<String> {
         if let NrbfValue::Object { class_name, fields } = self.resolve(val)
-            && class_name.contains("Guid") {
-                let a = as_i32(fields.get("_a")?)? as u32;
-                let b = as_i16(fields.get("_b")?)? as u16;
-                let c = as_i16(fields.get("_c")?)? as u16;
-                let d = as_u8(fields.get("_d")?)?;
-                let e = as_u8(fields.get("_e")?)?;
-                let f = as_u8(fields.get("_f")?)?;
-                let g = as_u8(fields.get("_g")?)?;
-                let h = as_u8(fields.get("_h")?)?;
-                let i = as_u8(fields.get("_i")?)?;
-                let j = as_u8(fields.get("_j")?)?;
-                let k = as_u8(fields.get("_k")?)?;
-                return Some(format!(
-                    "{a:08x}-{b:04x}-{c:04x}-{d:02x}{e:02x}-{f:02x}{g:02x}{h:02x}{i:02x}{j:02x}{k:02x}"
-                ));
-            }
+            && class_name.contains("Guid")
+        {
+            let a = as_i32(fields.get("_a")?)? as u32;
+            let b = as_i16(fields.get("_b")?)? as u16;
+            let c = as_i16(fields.get("_c")?)? as u16;
+            let d = as_u8(fields.get("_d")?)?;
+            let e = as_u8(fields.get("_e")?)?;
+            let f = as_u8(fields.get("_f")?)?;
+            let g = as_u8(fields.get("_g")?)?;
+            let h = as_u8(fields.get("_h")?)?;
+            let i = as_u8(fields.get("_i")?)?;
+            let j = as_u8(fields.get("_j")?)?;
+            let k = as_u8(fields.get("_k")?)?;
+            return Some(format!(
+                "{a:08x}-{b:04x}-{c:04x}-{d:02x}{e:02x}-{f:02x}{g:02x}{h:02x}{i:02x}{j:02x}{k:02x}"
+            ));
+        }
         None
     }
 
@@ -342,14 +347,14 @@ impl<'a> Reader<'a> {
                 // ClassWithId
                 let obj_id = self.read_i32()?;
                 let meta_id = self.read_i32()?;
-                let schema = self
-                    .schemas
-                    .get(&meta_id)
-                    .cloned()
-                    .ok_or(NrbfError::InvalidRecordType {
-                        record_type: rec,
-                        offset: self.pos,
-                    })?;
+                let schema =
+                    self.schemas
+                        .get(&meta_id)
+                        .cloned()
+                        .ok_or(NrbfError::InvalidRecordType {
+                            record_type: rec,
+                            offset: self.pos,
+                        })?;
                 let val = self.read_class_members(&schema, depth + 1)?;
                 self.objects.insert(obj_id, val.clone());
                 Ok(val)

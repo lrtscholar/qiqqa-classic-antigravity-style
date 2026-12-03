@@ -394,7 +394,8 @@ pub struct SmartJumpLink {
 }
 
 static CAPTION_DEF_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?im)^(Figure|Fig\.?|Table|Eq\.?|Equation)\s+(\d+[a-z]?)\s*[:.]\s*(.{0,120})").unwrap()
+    Regex::new(r"(?im)^(Figure|Fig\.?|Table|Eq\.?|Equation)\s+(\d+[a-z]?)\s*[:.]\s*(.{0,120})")
+        .unwrap()
 });
 static CALLOUT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(Figure|Fig\.?|Table|Eq\.?|Equation)\s+\(?(\d+[a-z]?)\)?").unwrap()
@@ -431,7 +432,11 @@ pub fn detect_smart_jump_links(pages: &[ExtractedPdfPage]) -> Vec<SmartJumpLink>
             }
         }
     }
-    links.sort_by(|a, b| a.source_page.cmp(&b.source_page).then(a.label.cmp(&b.label)));
+    links.sort_by(|a, b| {
+        a.source_page
+            .cmp(&b.source_page)
+            .then(a.label.cmp(&b.label))
+    });
     links.dedup_by(|a, b| a.source_page == b.source_page && a.label == b.label);
     links
 }
@@ -447,9 +452,333 @@ fn normalize_jump_kind(raw: &str) -> String {
     }
 }
 
-/// Pluggable high-DPI PDF page tile renderer interface (implemented by `pdfium-render` in desktop).
+/// Pluggable high-DPI PDF page tile renderer interface (implemented by `pdfium-render` in desktop,
+/// with [`FallbackTileRenderer`] providing zero-dependency offline vector/RGBA rendering).
 pub trait PdfTileRenderer: Send + Sync {
-    fn render_page_rgba(&self, pdf_bytes: &[u8], page_index: u32, dpi: f32) -> Result<(u32, u32, Vec<u8>)>;
+    fn render_page_rgba(
+        &self,
+        pdf_bytes: &[u8],
+        page_index: u32,
+        dpi: f32,
+    ) -> Result<(u32, u32, Vec<u8>)>;
+}
+
+/// Platform-aware probe for an optional bundled Apache-2.0 `libpdfium` dynamic library
+/// (Windows `pdfium.dll`, macOS `libpdfium.dylib`, Linux `libpdfium.so`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PdfiumProbe {
+    pub expected_lib_name: &'static str,
+    pub detected_path: Option<String>,
+}
+
+pub fn probe_bundled_pdfium(search_dirs: &[&std::path::Path]) -> PdfiumProbe {
+    let expected = if cfg!(target_os = "windows") {
+        "pdfium.dll"
+    } else if cfg!(target_os = "macos") {
+        "libpdfium.dylib"
+    } else {
+        "libpdfium.so"
+    };
+    let detected = search_dirs
+        .iter()
+        .map(|d| d.join(expected))
+        .find(|p| p.is_file())
+        .map(|p| p.display().to_string());
+    PdfiumProbe {
+        expected_lib_name: expected,
+        detected_path: detected,
+    }
+}
+
+/// Pure-Rust zero-dependency fallback tile renderer that extracts real PDF page text/bounds
+/// via `lopdf` and renders both crisp SVG page views and RGBA tile buffers when `libpdfium`
+/// is not bundled on the host machine.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct FallbackTileRenderer;
+
+impl FallbackTileRenderer {
+    /// Renders a PDF page's extracted text & reading blocks into a crisp standalone SVG document.
+    pub fn render_page_svg(
+        &self,
+        pdf_bytes: &[u8],
+        page_1based: u32,
+        dark_mode: bool,
+    ) -> Result<String> {
+        let extracted = extract_pdf_from_bytes(pdf_bytes)?;
+        let page = extracted
+            .pages
+            .iter()
+            .find(|p| p.page == page_1based)
+            .or_else(|| extracted.pages.first());
+        let text = page.map(|p| p.text.as_str()).unwrap_or("(Empty PDF page)");
+        let (bg, fg, muted) = if dark_mode {
+            ("#1b1916", "#ece6dc", "#8a8175")
+        } else {
+            ("#fffdf8", "#1b1917", "#7c756c")
+        };
+
+        use std::fmt::Write;
+        let mut svg = String::with_capacity(2048);
+        let _ = writeln!(
+            svg,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 612 792" width="612" height="792">"##
+        );
+        let _ = writeln!(svg, r##"  <rect width="612" height="792" fill="{bg}"/>"##);
+        let _ = writeln!(
+            svg,
+            r##"  <text x="48" y="42" fill="{muted}" font-family="monospace" font-size="10">Page {page_1based} / {} · {}</text>"##,
+            extracted.page_count.max(1),
+            escape_xml(extracted.title.as_deref().unwrap_or("PDF Document"))
+        );
+
+        let mut y = 76;
+        for raw_line in text.lines() {
+            for wrapped in wrap_chars(raw_line, 78) {
+                if y > 756 {
+                    break;
+                }
+                let _ = writeln!(
+                    svg,
+                    r##"  <text x="48" y="{y}" fill="{fg}" font-family="Georgia, serif" font-size="12">{}</text>"##,
+                    escape_xml(&wrapped)
+                );
+                y += 18;
+            }
+        }
+        svg.push_str("</svg>\n");
+        Ok(svg)
+    }
+}
+
+impl PdfTileRenderer for FallbackTileRenderer {
+    fn render_page_rgba(
+        &self,
+        pdf_bytes: &[u8],
+        page_index: u32,
+        dpi: f32,
+    ) -> Result<(u32, u32, Vec<u8>)> {
+        let extracted = extract_pdf_from_bytes(pdf_bytes)?;
+        let scale = (dpi / 72.0).clamp(0.5, 4.0);
+        let w = (612.0 * scale).round() as u32;
+        let h = (792.0 * scale).round() as u32;
+        // Render warm archival paper background with deterministic layout density bands
+        let mut rgba = vec![0u8; (w as usize) * (h as usize) * 4];
+        for px in rgba.as_chunks_mut::<4>().0 {
+            px[0] = 255;
+            px[1] = 253;
+            px[2] = 248;
+            px[3] = 255;
+        }
+        let page_words = extracted
+            .pages
+            .get(page_index as usize)
+            .map(|p| p.word_count)
+            .unwrap_or(0);
+        let line_count = (page_words / 12).clamp(1, 36);
+        let margin_x = (w / 10).max(4);
+        let line_step = ((h * 8) / 10 / (line_count as u32 + 1)).max(4);
+        for line in 0..line_count as u32 {
+            let y = (h / 10) + line * line_step;
+            if y + 2 >= h {
+                break;
+            }
+            for x in margin_x..(w - margin_x) {
+                let idx = ((y * w + x) as usize) * 4;
+                rgba[idx] = 48;
+                rgba[idx + 1] = 44;
+                rgba[idx + 2] = 40;
+                rgba[idx + 3] = 255;
+            }
+        }
+        Ok((w, h, rgba))
+    }
+}
+
+/// Deterministic CPU scientific layout classifier assigning `BlockKind` labels (Title, Header,
+/// Footer, Figure, Table, Equation, Body) from bounding boxes & academic text cues — zero GPU
+/// and zero AGPL DocLayout-YOLO dependency.
+pub fn classify_scientific_blocks(raw_blocks: &[(NormRect, String)]) -> Vec<LayoutBlock> {
+    static EQ_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(=|\\sum|\\int|\(\d+\)\s*$|∑|∫|≤|≥)").unwrap());
+    static FIG_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^(figure|fig\.)\s+\d+").unwrap());
+    static TAB_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^table\s+\d+").unwrap());
+
+    raw_blocks
+        .iter()
+        .enumerate()
+        .map(|(id, (rect, text))| {
+            let trimmed = text.trim();
+            let kind = if rect.y < 0.06 && trimmed.len() < 120 {
+                BlockKind::Header
+            } else if rect.y + rect.h > 0.92 && trimmed.len() < 120 {
+                BlockKind::Footer
+            } else if rect.y < 0.22 && rect.w > 0.55 && trimmed.len() <= 200 && id <= 2 {
+                BlockKind::Title
+            } else if FIG_RE.is_match(trimmed) {
+                BlockKind::Figure
+            } else if TAB_RE.is_match(trimmed) {
+                BlockKind::Table
+            } else if EQ_RE.is_match(trimmed) && trimmed.len() < 140 {
+                BlockKind::Equation
+            } else {
+                BlockKind::Body
+            };
+            LayoutBlock {
+                id,
+                rect: *rect,
+                kind,
+                text: text.clone(),
+            }
+        })
+        .collect()
+}
+
+/// Vector stroke geometry exported directly into a real PDF content stream.
+#[derive(Debug, Clone)]
+pub struct PdfVectorStroke {
+    pub rgb: [f32; 3],
+    pub width_pt: f32,
+    pub points_pt: Vec<(f32, f32)>,
+}
+
+/// Generates a real valid PDF 1.7 document containing digital-paper pages & crisp vector ink
+/// paths (`m` / `l` / `S` PDF graphics operators) using pure-Rust `lopdf`.
+pub fn export_ink_notebook_pdf(
+    title: &str,
+    page_width_pt: f32,
+    page_height_pt: f32,
+    pages_strokes: &[Vec<PdfVectorStroke>],
+) -> Result<Vec<u8>> {
+    use lopdf::{
+        Dictionary, Document, Object, Stream,
+        content::{Content, Operation},
+    };
+
+    let mut doc = Document::with_version("1.7");
+    let pages_id = doc.new_object_id();
+    let mut page_ids = Vec::with_capacity(pages_strokes.len().max(1));
+
+    let effective_pages: &[Vec<PdfVectorStroke>] = if pages_strokes.is_empty() {
+        &[Vec::new()]
+    } else {
+        pages_strokes
+    };
+
+    for strokes in effective_pages {
+        let mut ops = vec![
+            // Warm paper background rectangle
+            Operation::new("rg", vec![0.996.into(), 0.992.into(), 0.972.into()]),
+            Operation::new(
+                "re",
+                vec![
+                    0.0.into(),
+                    0.0.into(),
+                    page_width_pt.into(),
+                    page_height_pt.into(),
+                ],
+            ),
+            Operation::new("f", vec![]),
+            // Round line caps and joins for smooth ink strokes
+            Operation::new("J", vec![1.into()]),
+            Operation::new("j", vec![1.into()]),
+        ];
+
+        for s in strokes {
+            if s.points_pt.len() < 2 {
+                continue;
+            }
+            ops.push(Operation::new(
+                "RG",
+                vec![s.rgb[0].into(), s.rgb[1].into(), s.rgb[2].into()],
+            ));
+            ops.push(Operation::new("w", vec![s.width_pt.max(0.5).into()]));
+            let (x0, y0) = s.points_pt[0];
+            // PDF coordinate origin is bottom-left; flip top-left page Y.
+            ops.push(Operation::new(
+                "m",
+                vec![x0.into(), (page_height_pt - y0).into()],
+            ));
+            for &(x, y) in &s.points_pt[1..] {
+                ops.push(Operation::new(
+                    "l",
+                    vec![x.into(), (page_height_pt - y).into()],
+                ));
+            }
+            ops.push(Operation::new("S", vec![]));
+        }
+
+        let content = Content { operations: ops };
+        let content_bytes = content.encode()?;
+        let content_id = doc.add_object(Stream::new(Dictionary::new(), content_bytes));
+        let page_id = doc.add_object(Dictionary::from_iter(vec![
+            ("Type", Object::Name(b"Page".to_vec())),
+            ("Parent", Object::Reference(pages_id)),
+            ("Contents", Object::Reference(content_id)),
+            (
+                "MediaBox",
+                Object::Array(vec![
+                    0.into(),
+                    0.into(),
+                    page_width_pt.into(),
+                    page_height_pt.into(),
+                ]),
+            ),
+        ]));
+        page_ids.push(Object::Reference(page_id));
+    }
+
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(Dictionary::from_iter(vec![
+            ("Type", Object::Name(b"Pages".to_vec())),
+            ("Kids", Object::Array(page_ids.clone())),
+            ("Count", Object::Integer(page_ids.len() as i64)),
+        ])),
+    );
+    let catalog_id = doc.add_object(Dictionary::from_iter(vec![
+        ("Type", Object::Name(b"Catalog".to_vec())),
+        ("Pages", Object::Reference(pages_id)),
+    ]));
+    let info_id = doc.add_object(Dictionary::from_iter(vec![(
+        "Title",
+        Object::string_literal(title),
+    )]));
+    doc.trailer.set("Root", catalog_id);
+    doc.trailer.set("Info", info_id);
+
+    let mut out = Vec::new();
+    doc.save_to(&mut out)
+        .map_err(|e| PdfError::Invalid(e.to_string()))?;
+    Ok(out)
+}
+
+fn wrap_chars(line: &str, max_cols: usize) -> Vec<String> {
+    if line.is_empty() {
+        return vec![String::new()];
+    }
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for word in line.split_whitespace() {
+        if !cur.is_empty() && cur.len() + 1 + word.len() > max_cols {
+            out.push(std::mem::take(&mut cur));
+        }
+        if !cur.is_empty() {
+            cur.push(' ');
+        }
+        cur.push_str(word);
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+fn escape_xml(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 #[cfg(test)]
@@ -459,14 +788,49 @@ mod tests {
     #[test]
     fn xy_cut_plus_plus_recovers_two_column_academic_reading_order() {
         let blocks = vec![
-            LayoutBlock { id: 0, rect: NormRect::new(0.10, 0.02, 0.80, 0.03), kind: BlockKind::Header, text: "IEEE Trans.".into() },
-            LayoutBlock { id: 1, rect: NormRect::new(0.10, 0.08, 0.80, 0.08), kind: BlockKind::Title, text: "Spanning Paper Title".into() },
+            LayoutBlock {
+                id: 0,
+                rect: NormRect::new(0.10, 0.02, 0.80, 0.03),
+                kind: BlockKind::Header,
+                text: "IEEE Trans.".into(),
+            },
+            LayoutBlock {
+                id: 1,
+                rect: NormRect::new(0.10, 0.08, 0.80, 0.08),
+                kind: BlockKind::Title,
+                text: "Spanning Paper Title".into(),
+            },
             // Right column put BEFORE left column in raw stream to verify reordering!
-            LayoutBlock { id: 2, rect: NormRect::new(0.54, 0.22, 0.36, 0.25), kind: BlockKind::Body, text: "Right Col Top".into() },
-            LayoutBlock { id: 3, rect: NormRect::new(0.54, 0.50, 0.36, 0.25), kind: BlockKind::Body, text: "Right Col Bottom".into() },
-            LayoutBlock { id: 4, rect: NormRect::new(0.10, 0.22, 0.36, 0.25), kind: BlockKind::Body, text: "Left Col Top".into() },
-            LayoutBlock { id: 5, rect: NormRect::new(0.10, 0.50, 0.36, 0.25), kind: BlockKind::Body, text: "Left Col Bottom".into() },
-            LayoutBlock { id: 6, rect: NormRect::new(0.10, 0.92, 0.80, 0.04), kind: BlockKind::Footer, text: "Page 1".into() },
+            LayoutBlock {
+                id: 2,
+                rect: NormRect::new(0.54, 0.22, 0.36, 0.25),
+                kind: BlockKind::Body,
+                text: "Right Col Top".into(),
+            },
+            LayoutBlock {
+                id: 3,
+                rect: NormRect::new(0.54, 0.50, 0.36, 0.25),
+                kind: BlockKind::Body,
+                text: "Right Col Bottom".into(),
+            },
+            LayoutBlock {
+                id: 4,
+                rect: NormRect::new(0.10, 0.22, 0.36, 0.25),
+                kind: BlockKind::Body,
+                text: "Left Col Top".into(),
+            },
+            LayoutBlock {
+                id: 5,
+                rect: NormRect::new(0.10, 0.50, 0.36, 0.25),
+                kind: BlockKind::Body,
+                text: "Left Col Bottom".into(),
+            },
+            LayoutBlock {
+                id: 6,
+                rect: NormRect::new(0.10, 0.92, 0.80, 0.04),
+                kind: BlockKind::Footer,
+                text: "Page 1".into(),
+            },
         ];
         let order = xy_cut_plus_plus(&blocks);
         assert_eq!(order, vec![0, 1, 4, 5, 2, 3, 6]);
@@ -495,5 +859,60 @@ mod tests {
         assert_eq!(links[0].target_page, 4);
         assert_eq!(links[1].label, "Table 1");
         assert_eq!(links[1].target_page, 4);
+    }
+
+    #[test]
+    fn exports_valid_vector_ink_pdf_and_renders_svg_and_rgba_tiles() {
+        let pdf_bytes = export_ink_notebook_pdf(
+            "Quantum Lecture Notes",
+            595.0,
+            842.0,
+            &[vec![PdfVectorStroke {
+                rgb: [0.1, 0.1, 0.1],
+                width_pt: 2.0,
+                points_pt: vec![(72.0, 100.0), (220.0, 140.0), (380.0, 110.0)],
+            }]],
+        )
+        .unwrap();
+        assert!(pdf_bytes.starts_with(b"%PDF-1.7"));
+
+        let extracted = extract_pdf_from_bytes(&pdf_bytes).unwrap();
+        assert_eq!(extracted.page_count, 1);
+        assert_eq!(extracted.title.as_deref(), Some("Quantum Lecture Notes"));
+
+        let renderer = FallbackTileRenderer;
+        let svg = renderer.render_page_svg(&pdf_bytes, 1, false).unwrap();
+        assert!(svg.contains("Quantum Lecture Notes"));
+        let (w, h, rgba) = renderer.render_page_rgba(&pdf_bytes, 0, 72.0).unwrap();
+        assert_eq!((w, h), (612, 792));
+        assert_eq!(rgba.len(), (w * h * 4) as usize);
+    }
+
+    #[test]
+    fn scientific_layout_classifier_detects_academic_block_roles() {
+        let blocks = classify_scientific_blocks(&[
+            (
+                NormRect::new(0.1, 0.02, 0.8, 0.03),
+                "KDD 2022 Proceedings".into(),
+            ),
+            (
+                NormRect::new(0.1, 0.10, 0.8, 0.07),
+                "Stochastic Shortest Path for FSRS".into(),
+            ),
+            (
+                NormRect::new(0.1, 0.40, 0.38, 0.05),
+                "R(t, S) = (1 + F * t / S)^C  (1)".into(),
+            ),
+            (
+                NormRect::new(0.5, 0.65, 0.4, 0.06),
+                "Figure 2: Calibration error curves".into(),
+            ),
+            (NormRect::new(0.1, 0.94, 0.8, 0.03), "Page 4".into()),
+        ]);
+        assert_eq!(blocks[0].kind, BlockKind::Header);
+        assert_eq!(blocks[1].kind, BlockKind::Title);
+        assert_eq!(blocks[2].kind, BlockKind::Equation);
+        assert_eq!(blocks[3].kind, BlockKind::Figure);
+        assert_eq!(blocks[4].kind, BlockKind::Footer);
     }
 }

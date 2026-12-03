@@ -31,13 +31,30 @@ pub struct JsonCanvas {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FolioNodeMeta {
-    Document { doc_id: EntityId, legacy_fp: Option<String> },
-    Annotation { doc_id: EntityId, anchor_id: EntityId },
-    Tag { name: String },
-    AutoTag { name: String },
-    Theme { topic_id: u32, label: String },
-    Author { name: String },
-    Portal { portal_id: EntityId },
+    Document {
+        doc_id: EntityId,
+        legacy_fp: Option<String>,
+    },
+    Annotation {
+        doc_id: EntityId,
+        anchor_id: EntityId,
+    },
+    Tag {
+        name: String,
+    },
+    AutoTag {
+        name: String,
+    },
+    Theme {
+        topic_id: u32,
+        label: String,
+    },
+    Author {
+        name: String,
+    },
+    Portal {
+        portal_id: EntityId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -126,7 +143,10 @@ impl JsonCanvas {
         let mut ids = HashSet::with_capacity(self.nodes.len());
         for n in &self.nodes {
             if !ids.insert(&n.id) {
-                return Err(CanvasError::Validation(format!("duplicate node id '{}'", n.id)));
+                return Err(CanvasError::Validation(format!(
+                    "duplicate node id '{}'",
+                    n.id
+                )));
             }
         }
         for e in &self.edges {
@@ -188,7 +208,9 @@ impl JsonCanvas {
     pub fn nodes_in_viewport(&self, vx: f64, vy: f64, vw: f64, vh: f64) -> Vec<&CanvasNode> {
         self.nodes
             .iter()
-            .filter(|n| n.x + n.width >= vx && n.x <= vx + vw && n.y + n.height >= vy && n.y <= vy + vh)
+            .filter(|n| {
+                n.x + n.width >= vx && n.x <= vx + vw && n.y + n.height >= vy && n.y <= vy + vh
+            })
             .collect()
     }
 }
@@ -208,6 +230,9 @@ mod tests {
         let parsed = JsonCanvas::from_json(&json).unwrap();
         assert_eq!(parsed.nodes.len(), 2);
         assert_eq!(parsed.edges.len(), 1);
-        assert_eq!(parsed.nodes_in_viewport(-50.0, -50.0, 350.0, 300.0).len(), 1);
+        assert_eq!(
+            parsed.nodes_in_viewport(-50.0, -50.0, 350.0, 300.0).len(),
+            1
+        );
     }
 }

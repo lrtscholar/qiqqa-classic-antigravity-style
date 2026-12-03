@@ -437,7 +437,13 @@ impl StudioStore {
                title = excluded.title,
                description = excluded.description,
                watch_json = excluded.watch_json",
-            params![lib.id, lib.title, lib.description, watch_json, lib.created_at_ms],
+            params![
+                lib.id,
+                lib.title,
+                lib.description,
+                watch_json,
+                lib.created_at_ms
+            ],
         )?;
         Ok(())
     }
@@ -801,7 +807,9 @@ impl StudioStore {
             base_where.push_str(&format!(" AND d.rating >= ?{}", bind_vals.len()));
         }
         if let Some(ref tag) = q.tag_name {
-            join_sql.push_str(" JOIN document_tags dt ON dt.doc_id = d.id JOIN tags t ON t.id = dt.tag_id");
+            join_sql.push_str(
+                " JOIN document_tags dt ON dt.doc_id = d.id JOIN tags t ON t.id = dt.tag_id",
+            );
             bind_vals.push(tag.clone().into());
             base_where.push_str(&format!(" AND t.name = ?{}", bind_vals.len()));
         }
@@ -960,7 +968,11 @@ impl StudioStore {
     pub fn upsert_anchor(&self, anchor: &Anchor) -> Result<()> {
         let loc_json = serde_json::to_string(&anchor.locator)?;
         let (qe, qp, qs) = match &anchor.quote {
-            Some(q) => (Some(q.exact.as_str()), Some(q.prefix.as_str()), Some(q.suffix.as_str())),
+            Some(q) => (
+                Some(q.exact.as_str()),
+                Some(q.prefix.as_str()),
+                Some(q.suffix.as_str()),
+            ),
             None => (None, None, None),
         };
         self.conn.execute(
@@ -1007,7 +1019,11 @@ impl StudioStore {
                 suffix: qs.unwrap_or_default(),
             });
             let locator: AnchorLocator = serde_json::from_str(&loc_s).map_err(|e| {
-                rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
+                rusqlite::Error::FromSqlConversionFailure(
+                    3,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
             })?;
             Ok(Anchor {
                 id: r.get(0)?,
@@ -1083,7 +1099,11 @@ impl StudioStore {
             let qp: Option<String> = r.get(17)?;
             let qs: Option<String> = r.get(18)?;
             let locator: AnchorLocator = serde_json::from_str(&loc_s).map_err(|e| {
-                rusqlite::Error::FromSqlConversionFailure(15, rusqlite::types::Type::Text, Box::new(e))
+                rusqlite::Error::FromSqlConversionFailure(
+                    15,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
             })?;
             let ann = Annotation {
                 id: r.get(0)?,
@@ -1221,7 +1241,11 @@ impl StudioStore {
         Ok(())
     }
 
-    pub fn list_ink_strokes(&self, notebook_id: &str, page_index: u32) -> Result<Vec<InkStrokeRecord>> {
+    pub fn list_ink_strokes(
+        &self,
+        notebook_id: &str,
+        page_index: u32,
+    ) -> Result<Vec<InkStrokeRecord>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, notebook_id, page_index, layer_id, tool_kind, color_argb, base_width,
                     bbox_min_x, bbox_min_y, bbox_max_x, bbox_max_y, points_zstd,
@@ -1405,7 +1429,12 @@ impl StudioStore {
         Ok(())
     }
 
-    pub fn list_due_srs_cards(&self, deck_id: &str, as_of_ms: i64, limit: u32) -> Result<Vec<SrsCard>> {
+    pub fn list_due_srs_cards(
+        &self,
+        deck_id: &str,
+        as_of_ms: i64,
+        limit: u32,
+    ) -> Result<Vec<SrsCard>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, deck_id, source_anchor_id, card_kind, front_md, back_md, occlusion_json,
                     state, stability, difficulty, due_at_ms, last_review_ms, reps, lapses,
@@ -1465,7 +1494,12 @@ impl StudioStore {
             "INSERT INTO citation_edges (library_id, citing_work_key, cited_work_key, source_api)
              VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(library_id, citing_work_key, cited_work_key) DO NOTHING",
-            params![edge.library_id, edge.citing_work_key, edge.cited_work_key, edge.source_api],
+            params![
+                edge.library_id,
+                edge.citing_work_key,
+                edge.cited_work_key,
+                edge.source_api
+            ],
         )?;
         Ok(())
     }
@@ -1540,7 +1574,12 @@ impl StudioStore {
     }
 
     /// Classic Qiqqa Pivot: 2D document-count intersection matrix over reading_stage, rating, year, or doc_kind.
-    pub fn pivot_counts(&self, library_id: &str, row_axis: &str, col_axis: &str) -> Result<BTreeMap<(String, String), u64>> {
+    pub fn pivot_counts(
+        &self,
+        library_id: &str,
+        row_axis: &str,
+        col_axis: &str,
+    ) -> Result<BTreeMap<(String, String), u64>> {
         let axis_expr = |axis: &str| match axis {
             "reading_stage" => "reading_stage",
             "rating" => "CAST(rating AS TEXT)",
@@ -1559,7 +1598,10 @@ impl StudioStore {
         );
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(params![library_id], |r| {
-            Ok(((r.get::<_, String>(0)?, r.get::<_, String>(1)?), r.get::<_, i64>(2)? as u64))
+            Ok((
+                (r.get::<_, String>(0)?, r.get::<_, String>(1)?),
+                r.get::<_, i64>(2)? as u64,
+            ))
         })?;
         let mut out = BTreeMap::new();
         for row in rows {
@@ -1603,7 +1645,10 @@ mod tests {
         let (h2, p2) = cas.put_bytes(b"%PDF-1.7 hello folio", "pdf").unwrap();
         assert_eq!(h1, h2);
         assert_eq!(p1, p2);
-        assert_eq!(cas.get_verified(&h1, "pdf").unwrap(), b"%PDF-1.7 hello folio");
+        assert_eq!(
+            cas.get_verified(&h1, "pdf").unwrap(),
+            b"%PDF-1.7 hello folio"
+        );
     }
 
     #[test]
@@ -1647,6 +1692,9 @@ mod tests {
         let near = store
             .find_simhash_near_duplicates("lib1", target_hash, 1, None)
             .unwrap();
-        assert!(near.iter().any(|(id, dist)| id == &docs[0].id && *dist <= 1));
+        assert!(
+            near.iter()
+                .any(|(id, dist)| id == &docs[0].id && *dist <= 1)
+        );
     }
 }

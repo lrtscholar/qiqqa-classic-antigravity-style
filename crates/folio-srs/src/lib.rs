@@ -22,6 +22,8 @@ pub enum SrsError {
     Io(#[from] std::io::Error),
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("ankiconnect error: {0}")]
+    AnkiConnect(String),
 }
 
 pub type Result<T> = std::result::Result<T, SrsError>;
@@ -378,6 +380,164 @@ pub fn incremental_reading_priority(card: &SrsCard, reading_rating: u8, now_epoc
     overdue_days + rating_boost
 }
 
+/// Clean-sheet Anki `.apkg` exporter with embedded media blobs (e.g., figure crops) and inline
+/// SVG mask overlays for **Image Occlusion** cards so figures render natively in Anki Desktop.
+pub fn export_image_occlusion_cards_apkg(
+    deck_name: &str,
+    cards: &[SrsCard],
+    media_blobs: &[(&str, &[u8])],
+) -> Result<Vec<u8>> {
+    use std::fmt::Write as _;
+
+    let tmp = tempfile::NamedTempFile::new()?;
+    {
+        let conn = Connection::open(tmp.path())?;
+        conn.execute_batch(
+            "CREATE TABLE col (id integer primary key, crt integer, mod integer, scm integer, ver integer, dty integer, usn integer, ls integer, conf text, models text, decks text, dconf text, tags text);
+             CREATE TABLE notes (id integer primary key, guid text not null, mid integer not null, mod integer not null, usn integer not null, tags text not null, flds text not null, sfld integer not null, csum integer not null, flags integer not null, data text not null);
+             CREATE TABLE cards (id integer primary key, nid integer not null, did integer not null, ord integer not null, mod integer not null, usn integer not null, type integer not null, queue integer not null, due integer not null, ivl integer not null, factor integer not null, reps integer not null, lapses integer not null, left integer not null, odue integer not null, odid integer not null, flags integer not null, data text not null);
+             CREATE TABLE revlog (id integer primary key, cid integer not null, usn integer not null, ease integer not null, ivl integer not null, lastIvl integer not null, factor integer not null, time integer not null, type integer not null);
+             CREATE TABLE graves (usn integer not null, oid integer not null, type integer not null);",
+        )?;
+
+        let now_sec = now_ms() / 1000;
+        let deck_id: i64 = 1_700_000_011;
+        let model_id: i64 = 1_700_000_012;
+        let decks_json = serde_json::json!({
+            deck_id.to_string(): { "id": deck_id, "name": deck_name, "mod": now_sec }
+        });
+        let models_json = serde_json::json!({
+            model_id.to_string(): {
+                "id": model_id,
+                "name": "Folio Image Occlusion",
+                "flds": [{"name": "Front", "ord": 0}, {"name": "Back", "ord": 1}],
+                "tmpls": [{"name": "Occlusion 1", "ord": 0, "qfmt": "{{Front}}", "afmt": "{{FrontSide}}<hr id=answer>{{Back}}"}]
+            }
+        });
+        conn.execute(
+            "INSERT INTO col VALUES (1, ?1, ?1, ?1, 11, 0, 0, 0, '{}', ?2, ?3, '{}', '{}')",
+            params![now_sec, models_json.to_string(), decks_json.to_string()],
+        )?;
+
+        for (i, c) in cards.iter().enumerate() {
+            let nid = now_ms() + i as i64;
+            let cid = nid + 100_000;
+            let guid = c.anki_guid.clone().unwrap_or_else(|| c.id.clone());
+            let front_html = if let Some(occ_raw) = &c.occlusion_json
+                && let Ok(mask) = serde_json::from_str::<ImageOcclusionMask>(occ_raw)
+            {
+                let mut svg = String::from(
+                    r##"<div style="position:relative;display:inline-block"><svg viewBox="0 0 100 100" width="420" height="300">"##,
+                );
+                let _ = write!(
+                    svg,
+                    r##"<image href="{}.png" width="100" height="100" preserveAspectRatio="none"/>"##,
+                    mask.image_blob_blake3
+                );
+                for (mi, b) in mask.masks.iter().enumerate() {
+                    let fill = if mi == mask.active_mask_index {
+                        "#b45309"
+                    } else {
+                        "#fde68a"
+                    };
+                    let _ = write!(
+                        svg,
+                        r##"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" fill="{fill}" stroke="#1c1917" stroke-width="0.6"/>"##,
+                        b.rect.x * 100.0,
+                        b.rect.y * 100.0,
+                        b.rect.w * 100.0,
+                        b.rect.h * 100.0
+                    );
+                }
+                svg.push_str("</svg></div>");
+                format!("{}\n{svg}", c.front_md)
+            } else {
+                c.front_md.clone()
+            };
+            let flds = format!("{front_html}\x1f{}", c.back_md);
+            conn.execute(
+                "INSERT INTO notes VALUES (?1, ?2, ?3, ?4, -1, ' folio image-occlusion ', ?5, ?6, 0, 0, '')",
+                params![nid, guid, model_id, now_sec, flds, c.front_md],
+            )?;
+            conn.execute(
+                "INSERT INTO cards VALUES (?1, ?2, ?3, 0, ?4, -1, ?5, ?5, ?6, 0, 2500, ?7, ?8, 0, 0, 0, 0, '')",
+                params![cid, nid, deck_id, now_sec, c.state as i64, i as i64, c.reps as i64, c.lapses as i64],
+            )?;
+        }
+    }
+
+    let db_bytes = std::fs::read(tmp.path())?;
+    let mut media_manifest = serde_json::Map::new();
+    let mut zip_buf = Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut zip_buf);
+        let opts = zip::write::SimpleFileOptions::default();
+        z.start_file("collection.anki2", opts)?;
+        z.write_all(&db_bytes)?;
+        for (idx, (filename, bytes)) in media_blobs.iter().enumerate() {
+            let key = idx.to_string();
+            media_manifest.insert(key.clone(), serde_json::Value::String((*filename).into()));
+            z.start_file(key, opts)?;
+            z.write_all(bytes)?;
+        }
+        z.start_file("media", opts)?;
+        z.write_all(serde_json::to_string(&media_manifest)?.as_bytes())?;
+        z.finish()?;
+    }
+    Ok(zip_buf.into_inner())
+}
+
+/// Zero-dependency pure-std localhost HTTP/1.1 client for **AnkiConnect v6** (`127.0.0.1:8765`),
+/// enabling 1-click live card push without requiring cloud sync or external HTTP crates.
+pub fn send_ankiconnect_request(
+    addr: std::net::SocketAddr,
+    payload: &serde_json::Value,
+) -> Result<serde_json::Value> {
+    use std::net::TcpStream;
+    use std::time::Duration;
+
+    let body = serde_json::to_vec(payload)?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+
+    let req = format!(
+        "POST / HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(req.as_bytes())?;
+    stream.write_all(&body)?;
+    stream.flush()?;
+
+    let mut resp = Vec::new();
+    stream.read_to_end(&mut resp)?;
+    let split = resp
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(|| SrsError::AnkiConnect("malformed HTTP response from AnkiConnect".into()))?;
+    let json_val: serde_json::Value = serde_json::from_slice(&resp[split + 4..])?;
+    if let Some(err) = json_val.get("error").and_then(|v| v.as_str()) {
+        return Err(SrsError::AnkiConnect(err.to_string()));
+    }
+    Ok(json_val
+        .get("result")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null))
+}
+
+/// Pushes a single Folio Studio card directly into a running local Anki Desktop via AnkiConnect v6.
+pub fn push_card_to_ankiconnect(
+    addr: std::net::SocketAddr,
+    deck_name: &str,
+    card: &SrsCard,
+) -> Result<i64> {
+    let payload = build_ankiconnect_add_note_payload(deck_name, card);
+    let result = send_ankiconnect_request(addr, &payload)?;
+    result
+        .as_i64()
+        .ok_or_else(|| SrsError::AnkiConnect("expected numeric Anki note id".into()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -397,17 +557,90 @@ mod tests {
         assert!(preview.easy_days >= preview.good_days);
         assert!(preview.good_days >= preview.again_days);
 
-        let (updated, log) = sched.review_card(&card, ReviewRating::Good, 3200, t0).unwrap();
+        let (updated, log) = sched
+            .review_card(&card, ReviewRating::Good, 3200, t0)
+            .unwrap();
         assert_eq!(updated.reps, 1);
         assert!(updated.stability > 0.0);
         assert!(updated.due_at_ms > t0);
         assert_eq!(log.rating, 3);
 
         // .apkg round-trip
-        let apkg = export_cards_to_apkg_bytes("Folio Research", std::slice::from_ref(&updated)).unwrap();
+        let apkg =
+            export_cards_to_apkg_bytes("Folio Research", std::slice::from_ref(&updated)).unwrap();
         let imported = import_cards_from_apkg_bytes("deck2", &apkg).unwrap();
         assert_eq!(imported.len(), 1);
         assert_eq!(imported[0].front_md, card.front_md);
         assert!(imported[0].back_md.contains("DSR"));
+    }
+
+    #[test]
+    fn ankiconnect_v6_http_client_and_image_occlusion_apkg_work() {
+        // 1. Image Occlusion .apkg export with embedded figure media & SVG mask overlays
+        let mask = ImageOcclusionMask {
+            image_blob_blake3: "fig1hash".into(),
+            masks: vec![
+                OcclusionBox {
+                    label: "Hippocampus".into(),
+                    rect: NormRect {
+                        x: 0.2,
+                        y: 0.3,
+                        w: 0.25,
+                        h: 0.15,
+                    },
+                },
+                OcclusionBox {
+                    label: "Neocortex".into(),
+                    rect: NormRect {
+                        x: 0.55,
+                        y: 0.15,
+                        w: 0.3,
+                        h: 0.2,
+                    },
+                },
+            ],
+            active_mask_index: 0,
+        };
+        let occ_card =
+            card_from_image_occlusion("deck-bio", "anc-fig1", "Figure 1", &mask).unwrap();
+        let apkg = export_image_occlusion_cards_apkg(
+            "Neuroscience",
+            std::slice::from_ref(&occ_card),
+            &[("fig1hash.png", b"\x89PNG\r\n\x1a\nfakepng")],
+        )
+        .unwrap();
+        let mut zin = zip::ZipArchive::new(Cursor::new(&apkg)).unwrap();
+        let mut media_str = String::new();
+        zin.by_name("media")
+            .unwrap()
+            .read_to_string(&mut media_str)
+            .unwrap();
+        assert!(media_str.contains("fig1hash.png"));
+        let imported = import_cards_from_apkg_bytes("deck-bio", &apkg).unwrap();
+        assert_eq!(imported.len(), 1);
+        assert!(imported[0].front_md.contains("<svg"));
+        assert!(imported[0].front_md.contains("#b45309"));
+        assert_eq!(imported[0].back_md, "Hippocampus");
+
+        // 2. Live loopback HTTP test against a mock AnkiConnect v6 server
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = sock.read(&mut buf).unwrap();
+            let req_text = String::from_utf8_lossy(&buf[..n]);
+            assert!(req_text.contains("\"action\":\"addNote\""));
+            let body = r#"{"result":1742000123456,"error":null}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            sock.write_all(resp.as_bytes()).unwrap();
+        });
+
+        let note_id = push_card_to_ankiconnect(addr, "Research Deck", &occ_card).unwrap();
+        assert_eq!(note_id, 1_742_000_123_456);
+        srv.join().unwrap();
     }
 }

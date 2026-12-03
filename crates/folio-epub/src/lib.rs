@@ -306,9 +306,13 @@ fn split_top_level_commas(s: &str) -> Vec<&str> {
 
 fn parse_cfi_path(raw: &str) -> Result<CfiPath> {
     let (path_part, offset_part) = match raw.rsplit_once(':') {
-        Some((p, off)) if off.chars().all(|c| c.is_ascii_digit()) && !off.is_empty() => {
-            (p, Some(off.parse::<u32>().map_err(|_| EpubError::InvalidCfi(raw.into()))?))
-        }
+        Some((p, off)) if off.chars().all(|c| c.is_ascii_digit()) && !off.is_empty() => (
+            p,
+            Some(
+                off.parse::<u32>()
+                    .map_err(|_| EpubError::InvalidCfi(raw.into()))?,
+            ),
+        ),
         _ => (raw, None),
     };
 
@@ -318,7 +322,9 @@ fn parse_cfi_path(raw: &str) -> Result<CfiPath> {
         for piece in seg.split('/').filter(|p| !p.is_empty()) {
             let (num_s, assertion) = match piece.find('[') {
                 Some(idx) => {
-                    let end = piece.rfind(']').ok_or_else(|| EpubError::InvalidCfi(piece.into()))?;
+                    let end = piece
+                        .rfind(']')
+                        .ok_or_else(|| EpubError::InvalidCfi(piece.into()))?;
                     (&piece[..idx], Some(piece[idx + 1..end].to_string()))
                 }
                 None => (piece, None),
@@ -380,7 +386,10 @@ fn cmp_cfi_paths(a: &CfiPath, b: &CfiPath) -> Ordering {
 
 /// Deterministic W3C `TextQuoteSelector` fuzzy re-anchorer.
 /// Returns `(byte_start, byte_end, confidence_0_to_1)` in `chapter_text`.
-pub fn resolve_text_quote(chapter_text: &str, selector: &TextQuoteSelector) -> Option<(usize, usize, f32)> {
+pub fn resolve_text_quote(
+    chapter_text: &str,
+    selector: &TextQuoteSelector,
+) -> Option<(usize, usize, f32)> {
     if selector.exact.is_empty() {
         return None;
     }
@@ -392,7 +401,8 @@ pub fn resolve_text_quote(chapter_text: &str, selector: &TextQuoteSelector) -> O
         let start = search_from + rel;
         let end = start + selector.exact.len();
         let pre_slice = &chapter_text[start.saturating_sub(selector.prefix.len().max(16))..start];
-        let suf_slice = &chapter_text[end..(end + selector.suffix.len().max(16)).min(chapter_text.len())];
+        let suf_slice =
+            &chapter_text[end..(end + selector.suffix.len().max(16)).min(chapter_text.len())];
 
         let mut score = 0.70f32;
         if !selector.prefix.is_empty() && pre_slice.ends_with(&selector.prefix) {

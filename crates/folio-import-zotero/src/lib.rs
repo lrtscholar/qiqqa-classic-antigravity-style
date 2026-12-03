@@ -95,25 +95,24 @@ pub fn import_zotero_directory(
          FROM itemCreators ic
          JOIN creators c ON c.creatorID = ic.creatorID
          ORDER BY ic.itemID, ic.orderIndex ASC",
-    )
-        && let Ok(rows) = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-            ))
-        }) {
-            for r in rows.flatten() {
-                let name = if r.1.trim().is_empty() {
-                    r.2.trim().to_string()
-                } else {
-                    format!("{}, {}", r.2.trim(), r.1.trim())
-                };
-                if !name.is_empty() {
-                    creators_by_item.entry(r.0).or_default().push(name);
-                }
+    ) && let Ok(rows) = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+            r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+        ))
+    }) {
+        for r in rows.flatten() {
+            let name = if r.1.trim().is_empty() {
+                r.2.trim().to_string()
+            } else {
+                format!("{}, {}", r.2.trim(), r.1.trim())
+            };
+            if !name.is_empty() {
+                creators_by_item.entry(r.0).or_default().push(name);
             }
         }
+    }
 
     // 3. Load tags per item.
     let mut tags_by_item: HashMap<i64, Vec<String>> = HashMap::new();
@@ -121,12 +120,12 @@ pub fn import_zotero_directory(
         "SELECT it.itemID, t.name
          FROM itemTags it
          JOIN tags t ON t.tagID = it.tagID",
-    )
-        && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))) {
-            for r in rows.flatten() {
-                tags_by_item.entry(r.0).or_default().push(r.1);
-            }
+    ) && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+    {
+        for r in rows.flatten() {
+            tags_by_item.entry(r.0).or_default().push(r.1);
         }
+    }
 
     // 4. Load collections as hierarchical tag prefixes (`collection:<name>`).
     let mut cols_by_item: HashMap<i64, Vec<String>> = HashMap::new();
@@ -134,12 +133,12 @@ pub fn import_zotero_directory(
         "SELECT ci.itemID, c.collectionName
          FROM collectionItems ci
          JOIN collections c ON c.collectionID = ci.collectionID",
-    )
-        && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))) {
-            for r in rows.flatten() {
-                cols_by_item.entry(r.0).or_default().push(r.1);
-            }
+    ) && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+    {
+        for r in rows.flatten() {
+            cols_by_item.entry(r.0).or_default().push(r.1);
         }
+    }
 
     // 5. Load attachments keyed by parentItemID -> (attachment_key, path, content_type).
     let mut attachments_by_parent: HashMap<i64, Vec<(String, String, String)>> = HashMap::new();
@@ -148,22 +147,21 @@ pub fn import_zotero_directory(
          FROM itemAttachments ia
          JOIN items i ON i.itemID = ia.itemID
          WHERE ia.parentItemID IS NOT NULL",
-    )
-        && let Ok(rows) = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-            ))
-        }) {
-            for r in rows.flatten() {
-                attachments_by_parent
-                    .entry(r.0)
-                    .or_default()
-                    .push((r.1, r.2, r.3));
-            }
+    ) && let Ok(rows) = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+        ))
+    }) {
+        for r in rows.flatten() {
+            attachments_by_parent
+                .entry(r.0)
+                .or_default()
+                .push((r.1, r.2, r.3));
         }
+    }
 
     // 6. Iterate regular (non-attachment, non-note, non-deleted) top-level items.
     let mut stmt = conn.prepare(
@@ -335,10 +333,11 @@ fn extract_year(date_str: &str) -> Option<i32> {
     for win in bytes.windows(4) {
         if win.iter().all(|b| b.is_ascii_digit())
             && let Ok(s) = std::str::from_utf8(win)
-                && let Ok(y) = s.parse::<i32>()
-                    && (1450..=2150).contains(&y) {
-                        return Some(y);
-                    }
+            && let Ok(y) = s.parse::<i32>()
+            && (1450..=2150).contains(&y)
+        {
+            return Some(y);
+        }
     }
     None
 }

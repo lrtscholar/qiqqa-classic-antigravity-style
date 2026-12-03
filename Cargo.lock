@@ -975,6 +975,7 @@ version = "0.1.0"
 dependencies = [
  "folio-canvas",
  "folio-citations",
+ "folio-epub",
  "folio-graph",
  "folio-import-qiqqa",
  "folio-import-zotero",
@@ -983,6 +984,7 @@ dependencies = [
  "folio-ml",
  "folio-model",
  "folio-notes",
+ "folio-pdf",
  "folio-publish",
  "folio-review",
  "folio-search",
@@ -1080,6 +1082,7 @@ dependencies = [
  "sha1",
  "tempfile",
  "thiserror",
+ "zip",
 ]
 
 [[package]]
@@ -1174,6 +1177,7 @@ dependencies = [
  "folio-model",
  "serde",
  "serde_json",
+ "zip",
 ]
 
 [[package]]

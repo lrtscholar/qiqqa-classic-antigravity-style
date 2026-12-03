@@ -33,9 +33,9 @@ use chrono::{NaiveDateTime, TimeZone, Utc};
 use folio_canvas::{CanvasEdge, CanvasNode, CanvasNodeType, EdgeEndCap, FolioNodeMeta, JsonCanvas};
 use folio_ink::encode_points_zstd;
 use folio_model::{
-    Anchor, AnchorLocator, Annotation, AnnotationKind, CanvasRecord, DocKind, Document, InkNotebook,
-    InkPoint, InkStrokeRecord, NormRect, OcrStatus, PaperMode, PaperTemplate, StrokeTool, TagKind,
-    new_id, now_ms,
+    Anchor, AnchorLocator, Annotation, AnnotationKind, CanvasRecord, DocKind, Document,
+    InkNotebook, InkPoint, InkStrokeRecord, NormRect, OcrStatus, PaperMode, PaperTemplate,
+    StrokeTool, TagKind, new_id, now_ms,
 };
 use folio_store::{BlobCas, StudioStore};
 use prost::encoding::{WireType, decode_key, decode_varint};
@@ -49,8 +49,8 @@ type Aes256CbcEnc = cbc::Encryptor<aes::Aes256>;
 
 /// Exact 32-byte AES-256 Key from Classic Qiqqa `Utilities/Encryption/ReversibleEncryption.cs:15-18`.
 pub const QIQQA_REVERSIBLE_KEY: [u8; 32] = [
-    184, 27, 162, 37, 12, 122, 209, 211, 24, 175, 154, 173, 53, 196, 39, 24, 24, 175, 154, 173,
-    53, 196, 39, 24, 26, 77, 218, 231, 236, 23, 209, 66,
+    184, 27, 162, 37, 12, 122, 209, 211, 24, 175, 154, 173, 53, 196, 39, 24, 24, 175, 154, 173, 53,
+    196, 39, 24, 26, 77, 218, 231, 236, 23, 209, 66,
 ];
 
 /// Exact 16-byte AES-CBC IV from Classic Qiqqa `Utilities/Encryption/ReversibleEncryption.cs:20-22`.
@@ -104,7 +104,10 @@ pub fn is_vanilla_reference_fp(fp: &str) -> bool {
 /// Computes Qiqqa's sharded PDF / OCR path component: `documents/<FIRST_CHAR>/<fp>.pdf` or
 /// `ocr/<FIRST_TWO_UPPER>/<fp>.text.<page>.txt`.
 pub fn qiqqa_doc_shard(fp: &str) -> String {
-    fp.chars().next().map(|c| c.to_ascii_uppercase().to_string()).unwrap_or_else(|| "0".into())
+    fp.chars()
+        .next()
+        .map(|c| c.to_ascii_uppercase().to_string())
+        .unwrap_or_else(|| "0".into())
 }
 
 pub fn qiqqa_ocr_shard(fp: &str) -> String {
@@ -138,9 +141,9 @@ pub fn decrypt_qiqqa_reversible(decimal_cipher: &str) -> Result<String> {
     }
     let dec = Aes256CbcDec::new_from_slices(&QIQQA_REVERSIBLE_KEY, &QIQQA_REVERSIBLE_IV)
         .map_err(|e| QiqqaImportError::Crypto(e.to_string()))?;
-    let plain = dec
-        .decrypt_padded_mut::<Pkcs7>(&mut buf)
-        .map_err(|_| QiqqaImportError::Crypto("invalid PKCS7 padding or corrupted ciphertext".into()))?;
+    let plain = dec.decrypt_padded_mut::<Pkcs7>(&mut buf).map_err(|_| {
+        QiqqaImportError::Crypto("invalid PKCS7 padding or corrupted ciphertext".into())
+    })?;
     String::from_utf8(plain.to_vec())
         .map_err(|e| QiqqaImportError::Crypto(format!("decrypted bytes not utf-8: {e}")))
 }
@@ -197,10 +200,16 @@ pub fn parse_qiqqa_color(val: &serde_json::Value) -> Option<u32> {
         if hex.len() == 8 {
             return u32::from_str_radix(hex, 16).ok();
         } else if hex.len() == 6 {
-            return u32::from_str_radix(hex, 16).ok().map(|rgb| 0xFF00_0000 | rgb);
+            return u32::from_str_radix(hex, 16)
+                .ok()
+                .map(|rgb| 0xFF00_0000 | rgb);
         }
     } else if let Some(obj) = val.as_object() {
-        let get_u8 = |k: &str| obj.get(k).and_then(|v| v.as_u64()).map(|n| n.min(255) as u8);
+        let get_u8 = |k: &str| {
+            obj.get(k)
+                .and_then(|v| v.as_u64())
+                .map(|n| n.min(255) as u8)
+        };
         if let (Some(r), Some(g), Some(b)) = (get_u8("R"), get_u8("G"), get_u8("B")) {
             let a = get_u8("A").unwrap_or(255);
             return Some(((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32));
@@ -234,14 +243,18 @@ pub fn parse_qiqqa_timestamp_ms(s: &str) -> Option<i64> {
     if trimmed.is_empty() {
         return None;
     }
-    if trimmed.len() == 17 && trimmed.bytes().all(|b| b.is_ascii_digit())
-        && let Ok(ndt) = NaiveDateTime::parse_from_str(trimmed, "%Y%m%d%H%M%S%3f") {
-            return Some(Utc.from_utc_datetime(&ndt).timestamp_millis());
-        }
-    if trimmed.len() == 14 && trimmed.bytes().all(|b| b.is_ascii_digit())
-        && let Ok(ndt) = NaiveDateTime::parse_from_str(trimmed, "%Y%m%d%H%M%S") {
-            return Some(Utc.from_utc_datetime(&ndt).timestamp_millis());
-        }
+    if trimmed.len() == 17
+        && trimmed.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(ndt) = NaiveDateTime::parse_from_str(trimmed, "%Y%m%d%H%M%S%3f")
+    {
+        return Some(Utc.from_utc_datetime(&ndt).timestamp_millis());
+    }
+    if trimmed.len() == 14
+        && trimmed.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(ndt) = NaiveDateTime::parse_from_str(trimmed, "%Y%m%d%H%M%S")
+    {
+        return Some(Utc.from_utc_datetime(&ndt).timestamp_millis());
+    }
     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
         return Some(dt.timestamp_millis());
     }
@@ -300,48 +313,80 @@ pub fn parse_qiqqa_highlights(data: &[u8]) -> Vec<LegacyHighlight> {
     if let Ok(s) = std::str::from_utf8(data) {
         let trimmed = s.trim_start_matches('\u{FEFF}').trim();
         if (trimmed.starts_with('{') || trimmed.starts_with('['))
-            && let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
-                let arr = val
-                    .as_array()
-                    .or_else(|| val.get("Highlights").and_then(|v| v.as_array()))
-                    .or_else(|| val.get("highlights").and_then(|v| v.as_array()));
-                if let Some(items) = arr {
-                    for item in items {
-                        let p = item.get("P").or_else(|| item.get("Page")).and_then(|v| v.as_u64()).unwrap_or(1) as u32;
-                        let l = item.get("L").or_else(|| item.get("Left")).and_then(|v| v.as_f64()).unwrap_or(0.0);
-                        let t = item.get("T").or_else(|| item.get("Top")).and_then(|v| v.as_f64()).unwrap_or(0.0);
-                        let w = item.get("W").or_else(|| item.get("Width")).and_then(|v| v.as_f64()).unwrap_or(0.0);
-                        let h = item.get("H").or_else(|| item.get("Height")).and_then(|v| v.as_f64()).unwrap_or(0.0);
-                        let c = item.get("C").or_else(|| item.get("ColorNumber")).and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                        // Guard: Drop Qiqqa's zero-area tombstone (`W <= 0 || H <= 0`).
-                        if w > 0.0 && h > 0.0 {
-                            out.push(LegacyHighlight {
-                                page: p,
-                                rect: NormRect::new(l, t, w, h),
-                                color_index: c,
-                            });
-                        }
+            && let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed)
+        {
+            let arr = val
+                .as_array()
+                .or_else(|| val.get("Highlights").and_then(|v| v.as_array()))
+                .or_else(|| val.get("highlights").and_then(|v| v.as_array()));
+            if let Some(items) = arr {
+                for item in items {
+                    let p = item
+                        .get("P")
+                        .or_else(|| item.get("Page"))
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(1) as u32;
+                    let l = item
+                        .get("L")
+                        .or_else(|| item.get("Left"))
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0);
+                    let t = item
+                        .get("T")
+                        .or_else(|| item.get("Top"))
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0);
+                    let w = item
+                        .get("W")
+                        .or_else(|| item.get("Width"))
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0);
+                    let h = item
+                        .get("H")
+                        .or_else(|| item.get("Height"))
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0);
+                    let c = item
+                        .get("C")
+                        .or_else(|| item.get("ColorNumber"))
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0) as u32;
+                    // Guard: Drop Qiqqa's zero-area tombstone (`W <= 0 || H <= 0`).
+                    if w > 0.0 && h > 0.0 {
+                        out.push(LegacyHighlight {
+                            page: p,
+                            rect: NormRect::new(l, t, w, h),
+                            color_index: c,
+                        });
                     }
-                    return out;
                 }
+                return out;
             }
+        }
     }
 
     // Fallback: protobuf-net v2 repeated field 1 (embedded message: 1=P varint, 2=L f64, 3=T f64, 4=W f64, 5=H f64, 6=C varint).
     let mut slice = data;
     while !slice.is_empty() {
-        let Ok((tag, wire)) = decode_key(&mut slice) else { break };
+        let Ok((tag, wire)) = decode_key(&mut slice) else {
+            break;
+        };
         if tag == 1 && wire == WireType::LengthDelimited {
-            let Ok(len) = decode_varint(&mut slice) else { break };
+            let Ok(len) = decode_varint(&mut slice) else {
+                break;
+            };
             let len = len as usize;
             if len > slice.len() {
                 break;
             }
             let mut msg = &slice[..len];
             slice = &slice[len..];
-            let (mut p, mut l, mut t, mut w, mut h, mut c) = (1u32, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0u32);
+            let (mut p, mut l, mut t, mut w, mut h, mut c) =
+                (1u32, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0u32);
             while !msg.is_empty() {
-                let Ok((ftag, fwire)) = decode_key(&mut msg) else { break };
+                let Ok((ftag, fwire)) = decode_key(&mut msg) else {
+                    break;
+                };
                 match (ftag, fwire) {
                     (1, WireType::Varint) => p = decode_varint(&mut msg).unwrap_or(1) as u32,
                     (2, WireType::SixtyFourBit) if msg.len() >= 8 => {
@@ -394,9 +439,12 @@ fn skip_proto_field(wire: WireType, buf: &mut &[u8]) -> Result<()> {
             *buf = &buf[8..];
         }
         WireType::LengthDelimited => {
-            let len = decode_varint(buf).map_err(|e| QiqqaImportError::Protobuf(e.to_string()))? as usize;
+            let len =
+                decode_varint(buf).map_err(|e| QiqqaImportError::Protobuf(e.to_string()))? as usize;
             if buf.len() < len {
-                return Err(QiqqaImportError::Protobuf("eof in length-delimited field".into()));
+                return Err(QiqqaImportError::Protobuf(
+                    "eof in length-delimited field".into(),
+                ));
             }
             *buf = &buf[len..];
         }
@@ -427,9 +475,13 @@ pub fn parse_qiqqa_inks_proto(data: &[u8]) -> HashMap<u32, Vec<u8>> {
     let mut pages = HashMap::new();
     let mut slice = data;
     while !slice.is_empty() {
-        let Ok((tag, wire)) = decode_key(&mut slice) else { break };
+        let Ok((tag, wire)) = decode_key(&mut slice) else {
+            break;
+        };
         if tag == 1 && wire == WireType::LengthDelimited {
-            let Ok(len) = decode_varint(&mut slice) else { break };
+            let Ok(len) = decode_varint(&mut slice) else {
+                break;
+            };
             let len = len as usize;
             if len > slice.len() {
                 break;
@@ -439,7 +491,9 @@ pub fn parse_qiqqa_inks_proto(data: &[u8]) -> HashMap<u32, Vec<u8>> {
             let mut page: Option<u32> = None;
             let mut blob: Option<Vec<u8>> = None;
             while !entry.is_empty() {
-                let Ok((etag, ewire)) = decode_key(&mut entry) else { break };
+                let Ok((etag, ewire)) = decode_key(&mut entry) else {
+                    break;
+                };
                 match (etag, ewire) {
                     (1, WireType::Varint) => {
                         page = Some(decode_varint(&mut entry).unwrap_or(1) as u32);
@@ -472,32 +526,141 @@ pub fn parse_qiqqa_inks_proto(data: &[u8]) -> HashMap<u32, Vec<u8>> {
     pages
 }
 
-/// Best-effort clean-sheet parser for uncompressed WPF ISF stroke packets (tag `0x0A` `TAG_STROKE`)
-/// converting HIMETRIC coordinates to normalized `InkPoint` vectors; raw ISF bytes are ALWAYS
-/// preserved in `InkStrokeRecord.legacy_isf_blob` for 100% lossless archival.
+/// Best-effort clean-sheet parser for Microsoft WPF ISF (`0x00 <size>` header, tag `0x0A` `TAG_STROKE`)
+/// converting HIMETRIC coordinates on Classic Qiqqa's `1000x1000` virtual DIP canvas into normalized
+/// `[0.0, 1.0]` `InkPoint` vectors. Raw ISF bytes are ALWAYS archived losslessly in `legacy_isf_blob`.
 pub fn parse_isf_strokes_best_effort(isf_bytes: &[u8]) -> Vec<Vec<InkPoint>> {
-    // Classic Qiqqa also stores plain JSON stroke arrays in some test fixtures or raw ISF binary (`0x00 <size>`).
+    // 1. JSON stroke fixture shortcut
     if let Ok(s) = std::str::from_utf8(isf_bytes)
-        && let Ok(pts) = serde_json::from_str::<Vec<Vec<[f64; 2]>>>(s.trim()) {
-            return pts
-                .into_iter()
-                .map(|stroke| {
-                    stroke
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, [hx, hy])| InkPoint {
-                            x: isf_himetric_to_normalized(hx),
-                            y: isf_himetric_to_normalized(hy),
-                            pressure: 0.5,
-                            tilt_x: 0.0,
-                            tilt_y: 0.0,
-                            dt_ms: (i as u32) * 8,
-                        })
-                        .collect()
-                })
-                .collect();
+        && let Ok(pts) = serde_json::from_str::<Vec<Vec<[f64; 2]>>>(s.trim())
+    {
+        return pts
+            .into_iter()
+            .map(|stroke| {
+                stroke
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, [hx, hy])| InkPoint {
+                        x: isf_himetric_to_normalized(hx),
+                        y: isf_himetric_to_normalized(hy),
+                        pressure: 0.5,
+                        tilt_x: 0.0,
+                        tilt_y: 0.0,
+                        dt_ms: (i as u32) * 8,
+                    })
+                    .collect()
+            })
+            .collect();
+    }
+
+    // 2. Microsoft Ink Serialized Format (ISF) binary stream:
+    //    Header: 0x00 <multibyte_uint payload_size> followed by tag/payload pairs.
+    //    Tag 0x0A (TAG_STROKE): <byte_len> <point_count> <algo_x> <x_data...> <algo_y> <y_data...>
+    if isf_bytes.len() < 4 || isf_bytes[0] != 0x00 {
+        return Vec::new();
+    }
+    let mut pos = 1usize;
+    let Some(payload_size) = read_isf_uint(isf_bytes, &mut pos) else {
+        return Vec::new();
+    };
+    let end = (pos + payload_size as usize).min(isf_bytes.len());
+    let mut strokes = Vec::new();
+
+    while pos < end {
+        let Some(tag) = read_isf_uint(isf_bytes, &mut pos) else {
+            break;
+        };
+        if tag == 0x0A {
+            // TAG_STROKE: length-prefixed stroke packet block
+            let Some(blk_len) = read_isf_uint(isf_bytes, &mut pos) else {
+                break;
+            };
+            let blk_end = (pos + blk_len as usize).min(end);
+            let block = &isf_bytes[pos..blk_end];
+            pos = blk_end;
+            if let Some(pts) = decode_isf_stroke_block(block) {
+                strokes.push(pts);
+            }
+        } else {
+            // Skip other ISF metadata tags (e.g., TAG_GUID_TABLE, TAG_DRAWING_ATTRIBUTES_TABLE, TAG_METRIC_TABLE)
+            let Some(skip_len) = read_isf_uint(isf_bytes, &mut pos) else {
+                break;
+            };
+            pos = (pos + skip_len as usize).min(end);
         }
-    Vec::new()
+    }
+    strokes
+}
+
+fn read_isf_uint(buf: &[u8], pos: &mut usize) -> Option<u64> {
+    let mut val = 0u64;
+    let mut shift = 0u32;
+    for _ in 0..9 {
+        let b = *buf.get(*pos)?;
+        *pos += 1;
+        val |= ((b & 0x7F) as u64) << shift;
+        if (b & 0x80) == 0 {
+            return Some(val);
+        }
+        shift += 7;
+    }
+    None
+}
+
+fn read_isf_sint(buf: &[u8], pos: &mut usize) -> Option<i64> {
+    let raw = read_isf_uint(buf, pos)?;
+    let sign = (raw & 1) != 0;
+    let mag = (raw >> 1) as i64;
+    Some(if sign { -mag } else { mag })
+}
+
+fn decode_isf_stroke_block(block: &[u8]) -> Option<Vec<InkPoint>> {
+    let mut p = 0usize;
+    let count = read_isf_uint(block, &mut p)? as usize;
+    if count == 0 || count > 100_000 {
+        return None;
+    }
+    // Algorithm byte 0x00 = uncompressed signed varint coordinates; 0x01 = 1st-order delta varints
+    let algo_x = *block.get(p)?;
+    p += 1;
+    let mut xs = Vec::with_capacity(count);
+    let mut acc_x = 0i64;
+    for _ in 0..count {
+        let v = read_isf_sint(block, &mut p)?;
+        if algo_x == 0x01 {
+            acc_x += v;
+            xs.push(acc_x);
+        } else {
+            xs.push(v);
+        }
+    }
+    let algo_y = *block.get(p)?;
+    p += 1;
+    let mut ys = Vec::with_capacity(count);
+    let mut acc_y = 0i64;
+    for _ in 0..count {
+        let v = read_isf_sint(block, &mut p)?;
+        if algo_y == 0x01 {
+            acc_y += v;
+            ys.push(acc_y);
+        } else {
+            ys.push(v);
+        }
+    }
+    Some(
+        xs.into_iter()
+            .zip(ys)
+            .enumerate()
+            .map(|(i, (hx, hy))| InkPoint {
+                x: isf_himetric_to_normalized(hx as f64),
+                y: isf_himetric_to_normalized(hy as f64),
+                pressure: 0.5,
+                tilt_x: 0.0,
+                tilt_y: 0.0,
+                dt_ms: (i as u32) * 8,
+            })
+            .collect(),
+    )
 }
 
 // ============================================================================
@@ -623,6 +786,104 @@ pub fn parse_incite_mergefield(field_code: &str) -> Option<InCiteCluster> {
     })
 }
 
+/// Summary of migrating a legacy Microsoft Word `.docx` containing Classic Qiqqa InCite
+/// `MERGEFIELD .wWw.<hash>.wWw.QIQQA_CLUSTER.oOo....` instructions into portable `[@citekey]` markers.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DocxInCiteMigrationReport {
+    pub clusters_migrated: usize,
+    pub references_mapped: usize,
+    pub unmapped_fingerprints: Vec<String>,
+}
+
+/// Rewrites Classic Qiqqa InCite `MERGEFIELD ...QIQQA_CLUSTER...` Word instructions inside
+/// `word/document.xml` into portable `[@citekey]` / `[@citekey, p. X]` citations ready for Folio
+/// Studio's Hayagriva CSL engine, preserving all other OOXML archive entries verbatim.
+pub fn migrate_legacy_qiqqa_docx(
+    docx_bytes: &[u8],
+    fingerprint_to_citekey: &HashMap<String, String>,
+) -> Result<(Vec<u8>, DocxInCiteMigrationReport)> {
+    use std::io::{Cursor, Read, Write};
+
+    let mut zin = zip::ZipArchive::new(Cursor::new(docx_bytes)).map_err(|e| {
+        QiqqaImportError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            e.to_string(),
+        ))
+    })?;
+    let mut out_buf = Cursor::new(Vec::new());
+    let mut report = DocxInCiteMigrationReport::default();
+
+    {
+        let mut zout = zip::ZipWriter::new(&mut out_buf);
+        let opts = zip::write::SimpleFileOptions::default();
+
+        for i in 0..zin.len() {
+            let mut file = zin
+                .by_index(i)
+                .map_err(|e| QiqqaImportError::Io(std::io::Error::other(e.to_string())))?;
+            let name = file
+                .name()
+                .map_err(|e| QiqqaImportError::Io(std::io::Error::other(e.to_string())))?
+                .into_owned();
+            let mut data = Vec::new();
+            file.read_to_end(&mut data)?;
+
+            if name == "word/document.xml" {
+                let xml = String::from_utf8_lossy(&data).into_owned();
+                let mut rebuilt = String::with_capacity(xml.len());
+                let mut cursor = 0usize;
+                while let Some(rel) = xml[cursor..].find("MERGEFIELD") {
+                    let start = cursor + rel;
+                    rebuilt.push_str(&xml[cursor..start]);
+                    // Scan until closing XML tag '<' (Word stores instruction text inside `<w:instrText>...`)
+                    let end = xml[start..]
+                        .find('<')
+                        .map(|off| start + off)
+                        .unwrap_or(xml.len());
+                    let field_code = &xml[start..end];
+                    if let Some(cluster) = parse_incite_mergefield(field_code) {
+                        report.clusters_migrated += 1;
+                        let mut parts = Vec::new();
+                        for r in &cluster.references {
+                            if let Some(ck) = fingerprint_to_citekey.get(&r.reference_key) {
+                                report.references_mapped += 1;
+                                if let Some(loc) = r
+                                    .attributes
+                                    .get("PAGES")
+                                    .or_else(|| r.attributes.get("SUFFIX"))
+                                {
+                                    parts.push(format!("@{ck}, {loc}"));
+                                } else {
+                                    parts.push(format!("@{ck}"));
+                                }
+                            } else {
+                                report.unmapped_fingerprints.push(r.reference_key.clone());
+                                parts.push(format!("@qiqqa_{}", r.reference_key));
+                            }
+                        }
+                        rebuilt.push('[');
+                        rebuilt.push_str(&parts.join("; "));
+                        rebuilt.push(']');
+                    } else {
+                        rebuilt.push_str(field_code);
+                    }
+                    cursor = end;
+                }
+                rebuilt.push_str(&xml[cursor..]);
+                data = rebuilt.into_bytes();
+            }
+
+            zout.start_file(name, opts)
+                .map_err(|e| QiqqaImportError::Io(std::io::Error::other(e.to_string())))?;
+            zout.write_all(&data)?;
+        }
+        zout.finish()
+            .map_err(|e| QiqqaImportError::Io(std::io::Error::other(e.to_string())))?;
+    }
+
+    Ok((out_buf.into_inner(), report))
+}
+
 // ============================================================================
 // 8. .brain (MS-NRBF) -> obsidianmd/jsoncanvas 1.0 Converter
 // ============================================================================
@@ -652,9 +913,10 @@ pub fn convert_qiqqa_brain_to_jsoncanvas(brain_bytes: &[u8]) -> Result<Converted
     if let Some(meta_val) = root_dict.get("BrainstormMetadata") {
         let meta = graph.extract_dictionary(meta_val);
         if let Some(t) = meta.get("Title").and_then(|v| graph.as_str(v))
-            && !t.trim().is_empty() {
-                title = t.trim().to_string();
-            }
+            && !t.trim().is_empty()
+        {
+            title = t.trim().to_string();
+        }
         if let Some(d) = meta.get("Description").and_then(|v| graph.as_str(v)) {
             description = d.trim().to_string();
         }
@@ -707,53 +969,64 @@ pub fn convert_qiqqa_brain_to_jsoncanvas(brain_bytes: &[u8]) -> Result<Converted
             let top_left_x = cx - (w / 2.0);
             let top_left_y = cy - (h / 2.0);
 
-            let (node_type, text, url, x_folio) = match fields.get("node_content").map(|v| graph.resolve(v)) {
-                Some(nrbf::NrbfValue::Object { class_name, fields: cf }) => {
-                    if class_name.contains("PDFDocumentNodeContent") {
-                        let fp = cf
-                            .get("pdf_document_fingerprint")
-                            .and_then(|v| graph.as_str(v))
-                            .unwrap_or("")
-                            .to_string();
-                        (
-                            CanvasNodeType::Text,
-                            Some(format!("Document: {fp}")),
-                            None,
-                            Some(FolioNodeMeta::Document {
-                                doc_id: fp.clone(),
-                                legacy_fp: Some(fp),
-                            }),
-                        )
-                    } else if class_name.contains("WebsiteNodeContent") {
-                        let u = cf
-                            .get("url")
-                            .or_else(|| cf.get("uri"))
-                            .and_then(|v| graph.as_str(v))
-                            .unwrap_or("https://example.com")
-                            .to_string();
-                        (CanvasNodeType::Link, None, Some(u), None)
-                    } else if class_name.contains("ImageNodeContent") {
-                        let path = cf
-                            .get("image_path")
-                            .and_then(|v| graph.as_str(v))
-                            .unwrap_or("[Embedded Image]")
-                            .to_string();
-                        (CanvasNodeType::Text, Some(format!("Image: {path}")), None, None)
-                    } else {
-                        // StringNodeContent or generic content node
-                        let s = cf
-                            .get("text")
-                            .or_else(|| cf.get("Text"))
-                            .or_else(|| cf.get("content"))
-                            .and_then(|v| graph.as_str(v))
-                            .unwrap_or("")
-                            .to_string();
-                        (CanvasNodeType::Text, Some(s), None, None)
+            let (node_type, text, url, x_folio) =
+                match fields.get("node_content").map(|v| graph.resolve(v)) {
+                    Some(nrbf::NrbfValue::Object {
+                        class_name,
+                        fields: cf,
+                    }) => {
+                        if class_name.contains("PDFDocumentNodeContent") {
+                            let fp = cf
+                                .get("pdf_document_fingerprint")
+                                .and_then(|v| graph.as_str(v))
+                                .unwrap_or("")
+                                .to_string();
+                            (
+                                CanvasNodeType::Text,
+                                Some(format!("Document: {fp}")),
+                                None,
+                                Some(FolioNodeMeta::Document {
+                                    doc_id: fp.clone(),
+                                    legacy_fp: Some(fp),
+                                }),
+                            )
+                        } else if class_name.contains("WebsiteNodeContent") {
+                            let u = cf
+                                .get("url")
+                                .or_else(|| cf.get("uri"))
+                                .and_then(|v| graph.as_str(v))
+                                .unwrap_or("https://example.com")
+                                .to_string();
+                            (CanvasNodeType::Link, None, Some(u), None)
+                        } else if class_name.contains("ImageNodeContent") {
+                            let path = cf
+                                .get("image_path")
+                                .and_then(|v| graph.as_str(v))
+                                .unwrap_or("[Embedded Image]")
+                                .to_string();
+                            (
+                                CanvasNodeType::Text,
+                                Some(format!("Image: {path}")),
+                                None,
+                                None,
+                            )
+                        } else {
+                            // StringNodeContent or generic content node
+                            let s = cf
+                                .get("text")
+                                .or_else(|| cf.get("Text"))
+                                .or_else(|| cf.get("content"))
+                                .and_then(|v| graph.as_str(v))
+                                .unwrap_or("")
+                                .to_string();
+                            (CanvasNodeType::Text, Some(s), None, None)
+                        }
                     }
-                }
-                Some(nrbf::NrbfValue::String(s)) => (CanvasNodeType::Text, Some(s.clone()), None, None),
-                _ => (CanvasNodeType::Text, Some(String::new()), None, None),
-            };
+                    Some(nrbf::NrbfValue::String(s)) => {
+                        (CanvasNodeType::Text, Some(s.clone()), None, None)
+                    }
+                    _ => (CanvasNodeType::Text, Some(String::new()), None, None),
+                };
 
             valid_node_ids.insert(id.clone());
             canvas.nodes.push(CanvasNode {
@@ -787,10 +1060,16 @@ pub fn convert_qiqqa_brain_to_jsoncanvas(brain_bytes: &[u8]) -> Result<Converted
                 skipped_deleted_connectors += 1;
                 continue;
             }
-            let Some(from_id) = fields.get("guid_node_from").and_then(|v| graph.extract_guid(v)) else {
+            let Some(from_id) = fields
+                .get("guid_node_from")
+                .and_then(|v| graph.extract_guid(v))
+            else {
                 continue;
             };
-            let Some(to_id) = fields.get("guid_node_to").and_then(|v| graph.extract_guid(v)) else {
+            let Some(to_id) = fields
+                .get("guid_node_to")
+                .and_then(|v| graph.extract_guid(v))
+            else {
                 continue;
             };
             if !valid_node_ids.contains(&from_id) || !valid_node_ids.contains(&to_id) {
@@ -859,7 +1138,9 @@ pub fn detect_qiqqa_database(qiqqa_dir: &Path) -> Result<(PathBuf, QiqqaDbKind)>
     // Issue #145 guard: prefer populated Intranet DB when present, especially if Qiqqa.library is a stub (<6 KB).
     if intranet_db.is_file() {
         let local_is_stub = !local_db.is_file()
-            || fs::metadata(&local_db).map(|m| m.len() < 6144).unwrap_or(true);
+            || fs::metadata(&local_db)
+                .map(|m| m.len() < 6144)
+                .unwrap_or(true);
         if local_is_stub || qiqqa_dir.join("Qiqqa.LibraryDetail.txt").is_file() {
             return Ok((intranet_db, QiqqaDbKind::IntranetLibrary));
         }
@@ -893,10 +1174,11 @@ pub fn import_qiqqa_library(
     // Decrypt Qiqqa.pwds if present.
     let pwds_path = root.join("Qiqqa.pwds");
     if pwds_path.is_file()
-        && let Ok(raw) = fs::read_to_string(&pwds_path) {
-            let map = parse_qiqqa_pwds(&raw);
-            report.passwords_decrypted = map.len();
-        }
+        && let Ok(raw) = fs::read_to_string(&pwds_path)
+    {
+        let map = parse_qiqqa_pwds(&raw);
+        report.passwords_decrypted = map.len();
+    }
 
     // Load all LibraryItem rows safely in read-only mode, accepting both BLOB and TEXT data affinity.
     let conn = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -960,16 +1242,28 @@ pub fn import_qiqqa_library(
 
         let mut doc = Document::new_minimal(
             library_id,
-            if is_vanilla { DocKind::Vanilla } else { DocKind::Pdf },
+            if is_vanilla {
+                DocKind::Vanilla
+            } else {
+                DocKind::Pdf
+            },
             title,
         );
         doc.legacy_qiqqa_fp = Some(fp.clone());
 
         if let Some(ref m) = meta_json {
-            if let Some(a) = m.get("Authors").or_else(|| m.get("AuthorsSuggested")).and_then(|v| v.as_str()) {
+            if let Some(a) = m
+                .get("Authors")
+                .or_else(|| m.get("AuthorsSuggested"))
+                .and_then(|v| v.as_str())
+            {
                 doc.authors_display = a.to_string();
             }
-            if let Some(y) = m.get("Year").or_else(|| m.get("YearSuggested")).and_then(|v| v.as_str()) {
+            if let Some(y) = m
+                .get("Year")
+                .or_else(|| m.get("YearSuggested"))
+                .and_then(|v| v.as_str())
+            {
                 doc.year = y.trim().parse::<i32>().ok();
             } else if let Some(y) = m.get("Year").and_then(|v| v.as_i64()) {
                 doc.year = Some(y as i32);
@@ -978,10 +1272,15 @@ pub fn import_qiqqa_library(
                 doc.bibtex_raw = clean_qiqqa_bibtex(bib);
             }
             if let Some(stage) = m.get("ReadingStage").and_then(|v| v.as_str())
-                && !stage.trim().is_empty() {
-                    doc.reading_stage = stage.to_string();
-                }
-            if let Some(rating) = m.get("Rating").and_then(|v| v.as_str()).and_then(|s| s.parse::<u8>().ok()) {
+                && !stage.trim().is_empty()
+            {
+                doc.reading_stage = stage.to_string();
+            }
+            if let Some(rating) = m
+                .get("Rating")
+                .and_then(|v| v.as_str())
+                .and_then(|s| s.parse::<u8>().ok())
+            {
                 doc.rating = rating.min(5);
             } else if let Some(rating) = m.get("Rating").and_then(|v| v.as_u64()) {
                 doc.rating = (rating as u8).min(5);
@@ -995,7 +1294,11 @@ pub fn import_qiqqa_library(
             if let Some(cval) = m.get("Color") {
                 doc.color_argb = parse_qiqqa_color(cval);
             }
-            if let Some(added) = m.get("DateAddedToDatabase").and_then(|v| v.as_str()).and_then(parse_qiqqa_timestamp_ms) {
+            if let Some(added) = m
+                .get("DateAddedToDatabase")
+                .and_then(|v| v.as_str())
+                .and_then(parse_qiqqa_timestamp_ms)
+            {
                 doc.added_at_ms = added;
             }
             if let Some(pc) = m.get("PageCount").and_then(|v| v.as_i64()) {
@@ -1009,7 +1312,9 @@ pub fn import_qiqqa_library(
         if !is_vanilla {
             let shard = qiqqa_doc_shard(&fp);
             let candidates = [
-                root.join("documents").join(&shard).join(format!("{fp}.pdf")),
+                root.join("documents")
+                    .join(&shard)
+                    .join(format!("{fp}.pdf")),
                 root.join("documents").join(format!("{fp}.pdf")),
             ];
             for path in candidates {
@@ -1033,11 +1338,16 @@ pub fn import_qiqqa_library(
 
         // Tags (`Tags` semicolon-delimited string) + `AutoTags`.
         if let Some(ref m) = meta_json
-            && let Some(tag_str) = m.get("Tags").and_then(|v| v.as_str()) {
-                for t in tag_str.split(';').map(|s| s.trim()).filter(|s| !s.is_empty()) {
-                    store.add_document_tag(library_id, &doc.id, t, TagKind::Manual, 1.0)?;
-                }
+            && let Some(tag_str) = m.get("Tags").and_then(|v| v.as_str())
+        {
+            for t in tag_str
+                .split(';')
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
+                store.add_document_tag(library_id, &doc.id, t, TagKind::Manual, 1.0)?;
             }
+        }
 
         // Annotations (`.annotations` JSON array or NRBF).
         if let Some(ann_bytes) = extensions.get("annotations") {
@@ -1186,43 +1496,51 @@ pub fn import_qiqqa_library(
         // Count existing OCR WordList v3 pages on disk (`ocr/<XX>/<fp>.text.<page>.txt`).
         let ocr_dir = root.join("ocr").join(qiqqa_ocr_shard(&fp));
         if ocr_dir.is_dir()
-            && let Ok(entries) = fs::read_dir(&ocr_dir) {
-                let prefix = format!("{fp}.text.");
-                for entry in entries.flatten() {
-                    if let Some(name) = entry.file_name().to_str()
-                        && name.starts_with(&prefix) && name.ends_with(".txt")
-                            && let Ok(raw) = fs::read_to_string(entry.path())
-                                && !parse_qiqqa_wordlist_v3(&raw).is_empty() {
-                                    report.ocr_pages_imported += 1;
-                                }
+            && let Ok(entries) = fs::read_dir(&ocr_dir)
+        {
+            let prefix = format!("{fp}.text.");
+            for entry in entries.flatten() {
+                if let Some(name) = entry.file_name().to_str()
+                    && name.starts_with(&prefix)
+                    && name.ends_with(".txt")
+                    && let Ok(raw) = fs::read_to_string(entry.path())
+                    && !parse_qiqqa_wordlist_v3(&raw).is_empty()
+                {
+                    report.ocr_pages_imported += 1;
                 }
             }
+        }
     }
 
     // Convert any `.brain` Brainstorm files located in the library root or `brainstorms/`.
     for search_dir in [root.to_path_buf(), root.join("brainstorms")] {
         if search_dir.is_dir()
-            && let Ok(entries) = fs::read_dir(search_dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("brain"))
-                        && let Ok(bytes) = fs::read(&path)
-                            && let Ok(conv) = convert_qiqqa_brain_to_jsoncanvas(&bytes)
-                                && let Ok(json_blob) = conv.canvas.to_pretty_json() {
-                                    let rec = CanvasRecord {
-                                        id: new_id(),
-                                        library_id: library_id.to_string(),
-                                        title: conv.title,
-                                        jsoncanvas_blob: json_blob,
-                                        created_at_ms: now_ms(),
-                                        modified_at_ms: now_ms(),
-                                        deleted_hlc: None,
-                                    };
-                                    store.upsert_canvas(&rec)?;
-                                    report.brainstorms_converted += 1;
-                                }
+            && let Ok(entries) = fs::read_dir(search_dir)
+        {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("brain"))
+                    && let Ok(bytes) = fs::read(&path)
+                    && let Ok(conv) = convert_qiqqa_brain_to_jsoncanvas(&bytes)
+                    && let Ok(json_blob) = conv.canvas.to_pretty_json()
+                {
+                    let rec = CanvasRecord {
+                        id: new_id(),
+                        library_id: library_id.to_string(),
+                        title: conv.title,
+                        jsoncanvas_blob: json_blob,
+                        created_at_ms: now_ms(),
+                        modified_at_ms: now_ms(),
+                        deleted_hlc: None,
+                    };
+                    store.upsert_canvas(&rec)?;
+                    report.brainstorms_converted += 1;
                 }
             }
+        }
     }
 
     Ok(report)
@@ -1240,30 +1558,32 @@ fn decode_qiqqa_dictionary(bytes: &[u8]) -> Option<serde_json::Map<String, serde
     if let Ok(s) = std::str::from_utf8(bytes) {
         let trimmed = s.trim_start_matches('\u{FEFF}').trim();
         if trimmed.starts_with('{')
-            && let Ok(serde_json::Value::Object(map)) = serde_json::from_str(trimmed) {
-                return Some(map);
-            }
+            && let Ok(serde_json::Value::Object(map)) = serde_json::from_str(trimmed)
+        {
+            return Some(map);
+        }
     }
     // Fallback: legacy pre-v79 MS-NRBF DictionaryBasedObject
     if let Ok(graph) = nrbf::parse_nrbf(bytes)
-        && let Some(root) = graph.root() {
-            let dict = graph.extract_dictionary(root);
-            let mut map = serde_json::Map::new();
-            for (k, v) in dict {
-                let jv = match v {
-                    nrbf::NrbfValue::String(s) => serde_json::Value::String(s.clone()),
-                    nrbf::NrbfValue::Bool(b) => serde_json::Value::Bool(*b),
-                    nrbf::NrbfValue::Int32(n) => serde_json::Value::from(*n),
-                    nrbf::NrbfValue::Int64(n) => serde_json::Value::from(*n),
-                    nrbf::NrbfValue::Double(f) => serde_json::Value::from(*f),
-                    _ => continue,
-                };
-                map.insert(k, jv);
-            }
-            if !map.is_empty() {
-                return Some(map);
-            }
+        && let Some(root) = graph.root()
+    {
+        let dict = graph.extract_dictionary(root);
+        let mut map = serde_json::Map::new();
+        for (k, v) in dict {
+            let jv = match v {
+                nrbf::NrbfValue::String(s) => serde_json::Value::String(s.clone()),
+                nrbf::NrbfValue::Bool(b) => serde_json::Value::Bool(*b),
+                nrbf::NrbfValue::Int32(n) => serde_json::Value::from(*n),
+                nrbf::NrbfValue::Int64(n) => serde_json::Value::from(*n),
+                nrbf::NrbfValue::Double(f) => serde_json::Value::from(*f),
+                _ => continue,
+            };
+            map.insert(k, jv);
         }
+        if !map.is_empty() {
+            return Some(map);
+        }
+    }
     None
 }
 
@@ -1281,20 +1601,34 @@ struct LegacyAnnotation {
 
 fn parse_qiqqa_annotations(bytes: &[u8]) -> Vec<LegacyAnnotation> {
     let mut out = Vec::new();
-    let Ok(s) = std::str::from_utf8(bytes) else { return out };
+    let Ok(s) = std::str::from_utf8(bytes) else {
+        return out;
+    };
     let trimmed = s.trim_start_matches('\u{FEFF}').trim();
     let Ok(serde_json::Value::Array(arr)) = serde_json::from_str(trimmed) else {
         return out;
     };
     for item in arr {
-        if item.get("Deleted").and_then(|v| v.as_bool()).unwrap_or(false) {
+        if item
+            .get("Deleted")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
             continue;
         }
         let page = item.get("Page").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
         let l = item.get("Left").and_then(|v| v.as_f64()).unwrap_or(0.0);
         let t = item.get("Top").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let w = item.get("Width").and_then(|v| v.as_f64()).unwrap_or(0.1).max(0.001);
-        let h = item.get("Height").and_then(|v| v.as_f64()).unwrap_or(0.05).max(0.001);
+        let w = item
+            .get("Width")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.1)
+            .max(0.001);
+        let h = item
+            .get("Height")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.05)
+            .max(0.001);
         let color_argb = item
             .get("Color")
             .and_then(parse_qiqqa_color)
@@ -1401,7 +1735,10 @@ mod tests {
         assert_eq!(cluster.references[0].reference_key, "knuth1984");
         assert_eq!(cluster.references[0].library_hint, "Guest");
         assert_eq!(
-            cluster.references[0].attributes.get("Page").map(|s| s.as_str()),
+            cluster.references[0]
+                .attributes
+                .get("Page")
+                .map(|s| s.as_str()),
             Some("42")
         );
     }
@@ -1411,7 +1748,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // Simulate a 4 KB empty stub Qiqqa.library alongside real Qiqqa.LibraryMetadata.s3db.
         fs::write(dir.path().join("Qiqqa.library"), vec![0u8; 4096]).unwrap();
-        fs::write(dir.path().join("Qiqqa.LibraryMetadata.s3db"), vec![0u8; 32768]).unwrap();
+        fs::write(
+            dir.path().join("Qiqqa.LibraryMetadata.s3db"),
+            vec![0u8; 32768],
+        )
+        .unwrap();
         fs::write(dir.path().join("Qiqqa.LibraryDetail.txt"), "Intranet").unwrap();
 
         let (db_path, kind) = detect_qiqqa_database(dir.path()).unwrap();
@@ -1421,7 +1762,9 @@ mod tests {
 
     #[test]
     fn converts_real_classic_qiqqa_finance_sample_brain_to_jsoncanvas() {
-        let brain_path = Path::new("/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/da6a6e4c-d849-4932-8509-48fd0b28ccd9/scratch/refs/qiqqa-open-source/Qiqqa/SampleMaterial/FinanceSample.brain");
+        let brain_path = Path::new(
+            "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/da6a6e4c-d849-4932-8509-48fd0b28ccd9/scratch/refs/qiqqa-open-source/Qiqqa/SampleMaterial/FinanceSample.brain",
+        );
         if !brain_path.is_file() {
             return;
         }
@@ -1452,12 +1795,20 @@ mod tests {
         let fp = qiqqa_sha1_x1(pdf_bytes);
         let shard = qiqqa_doc_shard(&fp);
         fs::create_dir_all(qdir.join("documents").join(&shard)).unwrap();
-        fs::write(qdir.join("documents").join(&shard).join(format!("{fp}.pdf")), pdf_bytes).unwrap();
+        fs::write(
+            qdir.join("documents")
+                .join(&shard)
+                .join(format!("{fp}.pdf")),
+            pdf_bytes,
+        )
+        .unwrap();
 
         let ocr_shard = qiqqa_ocr_shard(&fp);
         fs::create_dir_all(qdir.join("ocr").join(&ocr_shard)).unwrap();
         fs::write(
-            qdir.join("ocr").join(&ocr_shard).join(format!("{fp}.text.1.txt")),
+            qdir.join("ocr")
+                .join(&ocr_shard)
+                .join(format!("{fp}.text.1.txt")),
             "0.1,0.1,0.2,0.03:Qiqqa\n\n0.3,0.1,0.2,0.03:Legacy\n",
         )
         .unwrap();
@@ -1535,5 +1886,113 @@ mod tests {
         assert_eq!(rep.highlights_imported, 1);
         assert_eq!(rep.ocr_pages_imported, 1);
         assert_eq!(rep.passwords_decrypted, 1);
+    }
+
+    #[test]
+    fn decodes_binary_wpf_isf_strokes_and_protobuf_net_inks_and_template_db() {
+        // Construct binary ISF stream: 0x00 <len> 0x0A <blk_len> <count=2> <algo_x=0> <hx0> <hx1> <algo_y=0> <hy0> <hy1>
+        fn enc_uint(mut v: u64, out: &mut Vec<u8>) {
+            loop {
+                let mut b = (v & 0x7F) as u8;
+                v >>= 7;
+                if v != 0 {
+                    b |= 0x80;
+                }
+                out.push(b);
+                if v == 0 {
+                    break;
+                }
+            }
+        }
+        fn enc_sint(v: i64, out: &mut Vec<u8>) {
+            let raw = if v < 0 {
+                ((-v as u64) << 1) | 1
+            } else {
+                (v as u64) << 1
+            };
+            enc_uint(raw, out);
+        }
+
+        let mut stroke_blk = Vec::new();
+        enc_uint(2, &mut stroke_blk); // 2 points
+        stroke_blk.push(0x00); // raw X
+        enc_sint(2645, &mut stroke_blk); // ~0.10 normalized
+        enc_sint(13229, &mut stroke_blk); // ~0.50 normalized
+        stroke_blk.push(0x00); // raw Y
+        enc_sint(5291, &mut stroke_blk); // ~0.20 normalized
+        enc_sint(10583, &mut stroke_blk); // ~0.40 normalized
+
+        let mut body = Vec::new();
+        enc_uint(0x0A, &mut body); // TAG_STROKE
+        enc_uint(stroke_blk.len() as u64, &mut body);
+        body.extend_from_slice(&stroke_blk);
+
+        let mut isf = vec![0x00];
+        enc_uint(body.len() as u64, &mut isf);
+        isf.extend_from_slice(&body);
+
+        let decoded = parse_isf_strokes_best_effort(&isf);
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded[0].len(), 2);
+        assert!((decoded[0][0].x - 0.10).abs() < 0.01);
+        assert!((decoded[0][1].x - 0.50).abs() < 0.01);
+
+        // Wrap ISF inside protobuf-net v2 Dictionary<int, byte[]> (`1: { 1: page=3, 2: isf }`)
+        let mut entry = Vec::new();
+        entry.push(0x08); // field 1 varint
+        entry.push(3);
+        entry.push(0x12); // field 2 bytes
+        enc_uint(isf.len() as u64, &mut entry);
+        entry.extend_from_slice(&isf);
+        let mut proto = vec![0x0A];
+        enc_uint(entry.len() as u64, &mut proto);
+        proto.extend_from_slice(&entry);
+
+        let pages = parse_qiqqa_inks_proto(&proto);
+        assert_eq!(pages.get(&3).map(Vec::as_slice), Some(isf.as_slice()));
+
+        // Verify exact upstream Library.Template.s3db opens cleanly when copied as Qiqqa.library
+        let tpl = Path::new(
+            "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/da6a6e4c-d849-4932-8509-48fd0b28ccd9/scratch/refs/qiqqa-open-source/Qiqqa/DocumentLibrary/Library.Template.s3db",
+        );
+        if tpl.is_file() {
+            let tmp = tempfile::tempdir().unwrap();
+            fs::copy(tpl, tmp.path().join("Qiqqa.library")).unwrap();
+            let store = StudioStore::open_in_memory().unwrap();
+            let cas = BlobCas::open(tmp.path().join("cas")).unwrap();
+            let rep = import_qiqqa_library(tmp.path(), "lib-tpl", &store, &cas).unwrap();
+            assert_eq!(rep.db_kind, Some(QiqqaDbKind::LocalLibrary));
+            assert_eq!(rep.documents_imported, 0);
+        }
+    }
+
+    #[test]
+    fn migrates_legacy_qiqqa_incite_docx_mergefields_to_portable_citekeys() {
+        use std::io::{Cursor, Read, Write};
+        let mut docx_buf = Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut docx_buf);
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file("word/document.xml", opts).unwrap();
+            z.write_all(
+                br#"<?xml version="1.0"?><w:document><w:body><w:p><w:r><w:instrText>MERGEFIELD .wWw.AB12.wWw.QIQQA_CLUSTER.oOo.CL1.oOo.FP9988.oOo.LibMain.xXx.PAGES.xXx.p. 42.oOo.</w:instrText></w:r></w:p></w:body></w:document>"#,
+            )
+            .unwrap();
+            z.finish().unwrap();
+        }
+        let mut map = HashMap::new();
+        map.insert("FP9988".to_string(), "smith2024memory".to_string());
+        let (migrated, report) = migrate_legacy_qiqqa_docx(&docx_buf.into_inner(), &map).unwrap();
+        assert_eq!(report.clusters_migrated, 1);
+        assert_eq!(report.references_mapped, 1);
+        assert!(report.unmapped_fingerprints.is_empty());
+
+        let mut zin = zip::ZipArchive::new(Cursor::new(migrated)).unwrap();
+        let mut xml = String::new();
+        zin.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        assert!(xml.contains("[@smith2024memory, p. 42]"));
     }
 }

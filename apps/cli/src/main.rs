@@ -69,6 +69,37 @@ enum Commands {
     },
     /// Replay cloud-folder-safe CRDT op-logs from synced devices.
     Sync,
+    /// Ask a research question using 3-stage BM25F + Vector RRF + Rerank grounded extractive QA.
+    Ask {
+        question: String,
+        #[arg(long, default_value_t = 5)]
+        excerpts: usize,
+    },
+    /// Run the local Zotero Connector / Folio Browser Extension HTTP server (default 127.0.0.1:23119).
+    Connector {
+        #[arg(long, default_value = "127.0.0.1:23119")]
+        bind: String,
+    },
+    /// Listen for one incoming Local LAN P2P sync peer over TCP.
+    LanServe {
+        #[arg(long, default_value = "0.0.0.0:24242")]
+        bind: String,
+    },
+    /// Pull missing op-logs from a Local LAN P2P sync peer over TCP.
+    LanSync { peer: String },
+    /// Process inline `[@citekey]` markers & append a Hayagriva CSL bibliography in a `.docx` file.
+    FormatDocx {
+        input: PathBuf,
+        output: PathBuf,
+        #[arg(long)]
+        citekey: Vec<String>,
+        #[arg(long)]
+        numeric: bool,
+    },
+    /// Migrate a legacy Classic Qiqqa InCite `.docx` (MERGEFIELD clusters) into portable `[@citekey]` markers.
+    MigrateDocx { input: PathBuf, output: PathBuf },
+    /// Inspect local CPU hardware ISA profile & offline Model Pack integrity/license status.
+    Models,
     /// Deterministic Classic Qiqqa parity subcommands (compatible with `rust-anything` / `trycmd`).
     QiqqaCompat {
         #[command(subcommand)]
@@ -144,8 +175,12 @@ fn main() -> Result<()> {
                 let outcomes = engine.scan_watch_folder(&lib.id, &spec)?;
                 println!("{}", serde_json::to_string_pretty(&outcomes)?);
             } else {
-                let bytes = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-                let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("doc.pdf");
+                let bytes =
+                    fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+                let fname = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("doc.pdf");
                 let outcome = engine.ingest_document_bytes(&lib.id, fname, &bytes, &tag)?;
                 println!("{}", serde_json::to_string_pretty(&outcome)?);
             }
@@ -184,6 +219,90 @@ fn main() -> Result<()> {
             let mut engine = StudioEngine::open(&cli.studio)?;
             let rep = engine.sync_replay_ops()?;
             println!("{}", serde_json::to_string_pretty(&rep)?);
+        }
+        Commands::Ask { question, excerpts } => {
+            let mut engine = StudioEngine::open(&cli.studio)?;
+            let lib = engine.ensure_default_library()?;
+            let (hits, answers) =
+                engine.search_and_answer_grounded(&lib.id, &question, excerpts)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "question": question,
+                    "hits": hits,
+                    "grounded_excerpts": answers
+                }))?
+            );
+        }
+        Commands::Connector { bind } => {
+            let mut engine = StudioEngine::open(&cli.studio)?;
+            let lib = engine.ensure_default_library()?;
+            let listener = std::net::TcpListener::bind(&bind)?;
+            eprintln!("Folio Studio browser connector listening on http://{bind}");
+            loop {
+                if let Ok(res) = folio_app::connector::serve_browser_connector_once(
+                    &listener,
+                    &mut engine,
+                    &lib.id,
+                ) && res.saved > 0
+                {
+                    println!("{}", serde_json::to_string_pretty(&res)?);
+                }
+            }
+        }
+        Commands::LanServe { bind } => {
+            let mut engine = StudioEngine::open(&cli.studio)?;
+            let lib = engine.ensure_default_library()?;
+            let listener = std::net::TcpListener::bind(&bind)?;
+            eprintln!("Folio Studio LAN sync peer listening on {bind}");
+            let peer_id = engine.serve_lan_sync_once(&listener, &lib.id)?;
+            println!("{}", serde_json::json!({"synced_peer": peer_id}));
+        }
+        Commands::LanSync { peer } => {
+            let mut engine = StudioEngine::open(&cli.studio)?;
+            let lib = engine.ensure_default_library()?;
+            let addr: std::net::SocketAddr = peer.parse().context("parsing peer ip:port")?;
+            let summary = engine.sync_with_lan_peer(addr, &lib.id, &[])?;
+            println!("{}", serde_json::to_string_pretty(&summary)?);
+        }
+        Commands::FormatDocx {
+            input,
+            output,
+            citekey,
+            numeric,
+        } => {
+            let mut engine = StudioEngine::open(&cli.studio)?;
+            let lib = engine.ensure_default_library()?;
+            let raw = fs::read(&input)?;
+            let (out_bytes, count) =
+                engine.format_docx_with_csl(&lib.id, &raw, &citekey, numeric)?;
+            fs::write(&output, out_bytes)?;
+            println!(
+                "{}",
+                serde_json::json!({"output": output.display().to_string(), "citations_formatted": count})
+            );
+        }
+        Commands::MigrateDocx { input, output } => {
+            let mut engine = StudioEngine::open(&cli.studio)?;
+            let lib = engine.ensure_default_library()?;
+            let raw = fs::read(&input)?;
+            let (out_bytes, report) = engine.migrate_qiqqa_docx(&lib.id, &raw)?;
+            fs::write(&output, out_bytes)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        }
+        Commands::Models => {
+            let engine = StudioEngine::open(&cli.studio)?;
+            let overview = engine.overview()?;
+            let packs = engine.diagnose_model_packs();
+            let kokoro_precision = engine.recommended_kokoro_precision();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "cpu_profile": overview.cpu,
+                    "kokoro_precision": kokoro_precision,
+                    "packs": packs,
+                }))?
+            );
         }
         Commands::QiqqaCompat { op } => run_qiqqa_compat(op)?,
         Commands::Bench {
@@ -260,7 +379,9 @@ fn run_benchmarks(
         "Typst Academic Typesetting",
     ];
     let stages = ["Unread", "Skimmed", "Read", "Reviewed", "Cited"];
-    let venues = ["NeurIPS", "ACL", "CHI", "SIGIR", "Nature", "PLOS ONE", "arXiv"];
+    let venues = [
+        "NeurIPS", "ACL", "CHI", "SIGIR", "Nature", "PLOS ONE", "arXiv",
+    ];
 
     let mut store = StudioStore::open(tmp.path().join("bench.sqlite"))?;
     let mut docs = Vec::with_capacity(num_docs);
@@ -418,7 +539,8 @@ fn run_benchmarks(
     };
     let t_fsrs = Instant::now();
     for step in 0..10_000 {
-        let (updated, _log) = sched.review_card(&card, ReviewRating::Good, 2000, base_ts + step * 86_400_000)?;
+        let (updated, _log) =
+            sched.review_card(&card, ReviewRating::Good, 2000, base_ts + step * 86_400_000)?;
         if step == 0 {
             card = updated;
         }
@@ -447,7 +569,8 @@ fn run_benchmarks(
             labels[idx] = -1;
         }
     }
-    let ranked = rank_active_learning_pool(&corpus, &labels, ScreeningModel::ElasUltraLinearSvm, 0, 50);
+    let ranked =
+        rank_active_learning_pool(&corpus, &labels, ScreeningModel::ElasUltraLinearSvm, 0, 50);
     let elas_rank_ms = t_elas_rank.elapsed().as_secs_f64() * 1000.0;
 
     let report = serde_json::json!({

@@ -9,7 +9,6 @@ import {
   type SrsCardItem,
   invokeDesktop,
   isTauriRuntime,
-  smartInvertHexForDarkMode,
 } from './bridge';
 import {
   INITIAL_NOTE_MARKDOWN,
@@ -19,6 +18,23 @@ import {
   SEED_SCREENING_POOL,
   SEED_SRS_CARDS,
 } from './data';
+import { mountNoteEditor, renderMarkdownWithKatex, type NoteEditorHandle } from './editor';
+import {
+  exportInkStrokesSvg,
+  pointInPolygon,
+  renderInkCanvasSurface,
+  snapFreehandStroke,
+  type InkLayer,
+  type PaperModeType,
+} from './ink';
+import {
+  DEFAULT_MODEL_PACKS,
+  fetchModelPackDiagnostics,
+  renderExpeditionHtml,
+  renderSettingsViewHtml,
+  type AutoTagRuleState,
+  type ModelPackRow,
+} from './settings';
 
 type StudioTab =
   | 'library'
@@ -28,7 +44,8 @@ type StudioTab =
   | 'canvas'
   | 'srs'
   | 'review'
-  | 'publish';
+  | 'publish'
+  | 'settings';
 
 interface AppState {
   tab: StudioTab;
@@ -39,25 +56,32 @@ interface AppState {
   showPivot: boolean;
   docs: DocRecord[];
   selectedDocId: string;
+  openTabDocIds: string[];
   activePortalIdx: number;
   columnCrop: boolean;
+  showWritingMargin: boolean;
+  marginNotes: Record<string, string[]>;
   speedReadActive: boolean;
   speedReadWpm: number;
   speedReadIdx: number;
   ttsPlaying: boolean;
   ttsWordIdx: number;
 
-  // Ink Studio
-  inkTool: 'pen' | 'fountain' | 'highlighter' | 'eraser';
+  // Ink Studio (perfect-freehand + Layers + Lasso + Paper Modes)
+  inkTool: 'pen' | 'fountain' | 'highlighter' | 'eraser' | 'lasso';
   inkColor: string;
   inkWidth: number;
   inkTemplate: 'dot_grid' | 'ruled' | 'grid' | 'cornell' | 'blank';
+  paperMode: PaperModeType;
+  inkLayers: InkLayer[];
+  activeLayerId: string;
+  selectedStrokeIds: Set<string>;
   snapToShape: boolean;
   smartDarkInvert: boolean;
   inkStrokes: InkStrokeItem[];
   audioPlayheadMs: number;
 
-  // Notes
+  // Notes (CodeMirror 6 + KaTeX)
   noteMarkdown: string;
 
   // JSONCanvas Brainstorm
@@ -70,16 +94,22 @@ interface AppState {
   srsShowAnswer: boolean;
   revealedOcclusions: Set<number>;
 
-  // Systematic Review (ASReview ELAS) + Citation Network
-  reviewSubtab: 'elas' | 'citations';
+  // Systematic Review (ASReview ELAS) + Citation Network + Expedition/AutoTags
+  reviewSubtab: 'elas' | 'citations' | 'expedition';
   screeningPool: ScreeningDoc[];
   consecutiveExcludes: number;
+  autoTagRules: AutoTagRuleState;
 
-  // Publish (Typst + InCite CSL)
+  // Publish (Typst / Pandoc / LaTeX / Word .docx InCite + CSL)
   cslStyle: 'apa' | 'ieee' | 'chicago' | 'nature';
+  publishFormat: 'typst' | 'pandoc' | 'latex' | 'docx';
   manuscriptTitle: string;
   manuscriptAuthor: string;
   manuscriptBody: string;
+
+  // Settings / Local CPU Model Packs / Sync
+  modelPacks: ModelPackRow[];
+  lastSyncInfo: string;
   toast: string;
 }
 
@@ -92,8 +122,16 @@ const state: AppState = {
   showPivot: true,
   docs: structuredClone(SEED_DOCUMENTS),
   selectedDocId: SEED_DOCUMENTS[0].id,
+  openTabDocIds: [SEED_DOCUMENTS[0].id, SEED_DOCUMENTS[2].id],
   activePortalIdx: 0,
   columnCrop: false,
+  showWritingMargin: true,
+  marginNotes: {
+    [SEED_DOCUMENTS[0].id]: [
+      'Compare DSR stability curve against SM-2 baseline on 10k-card decks.',
+      'Check Eq. (2) decay factor when desired retention R = 0.90.',
+    ],
+  },
   speedReadActive: false,
   speedReadWpm: 360,
   speedReadIdx: 0,
@@ -102,16 +140,25 @@ const state: AppState = {
 
   inkTool: 'fountain',
   inkColor: '#1b1917',
-  inkWidth: 3.2,
+  inkWidth: 3.4,
   inkTemplate: 'dot_grid',
+  paperMode: 'fixed',
+  inkLayers: [
+    { id: 'layer-base', name: 'Handwritten Notes', visible: true, locked: false },
+    { id: 'layer-hl', name: 'Highlights & Callouts', visible: true, locked: false },
+    { id: 'layer-diagrams', name: 'Diagrams & Shapes', visible: true, locked: false },
+  ],
+  activeLayerId: 'layer-base',
+  selectedStrokeIds: new Set(),
   snapToShape: false,
   smartDarkInvert: true,
   inkStrokes: [
     {
       id: 'seed-stroke-1',
+      layerId: 'layer-base',
       tool: 'fountain',
       color: '#1b1917',
-      width: 3.2,
+      width: 3.4,
       audioOffsetMs: 1200,
       points: [
         { x: 90, y: 120, pressure: 0.4, tilt_x: 10, tilt_y: -5, dt_ms: 0 },
@@ -123,9 +170,10 @@ const state: AppState = {
     },
     {
       id: 'seed-stroke-2',
+      layerId: 'layer-hl',
       tool: 'highlighter',
       color: '#eab308',
-      width: 14,
+      width: 16,
       audioOffsetMs: 4200,
       points: [
         { x: 86, y: 168, pressure: 0.6, tilt_x: 0, tilt_y: 0, dt_ms: 0 },
@@ -147,12 +195,19 @@ const state: AppState = {
   reviewSubtab: 'elas',
   screeningPool: structuredClone(SEED_SCREENING_POOL),
   consecutiveExcludes: 0,
+  autoTagRules: {
+    whitelist: ['fsrs', 'xy-cut++', 'active-learning', 'epub-cfi', 'citation-network'],
+    blacklist: ['et al', 'figure', 'table', 'introduction', 'copyright'],
+  },
 
   cslStyle: 'apa',
+  publishFormat: 'typst',
   manuscriptTitle: 'Offline-First Active Recall and Systematic Synthesis in Large Academic Libraries',
   manuscriptAuthor: 'Folio Studio Researcher',
   manuscriptBody:
     '= Introduction\n\nModern academic libraries routinely exceed 10,000 PDFs and EPUBs. Combining deterministic BM25F retrieval with FSRS spaced repetition @ye2022stochastic and active-learning abstract screening @vandeschoot2021open enables a single subscription-free desktop studio.\n\n= Bidirectional Anchoring\n\nFollowing Zettelkasten principles @ahrens2022smart, every PDF region and EPUB CFI links directly to flashcards, notes, and citation graphs @woelfle2024local.',
+  modelPacks: structuredClone(DEFAULT_MODEL_PACKS),
+  lastSyncInfo: 'Cloud-Folder Safe Mode: ops/<device>.jsonl append-only · 0 conflicts · BLAKE3 CAS intact',
   toast: isTauriRuntime()
     ? 'Connected to native Rust StudioEngine via Tauri v2 IPC'
     : 'Interactive Studio Preview · Pure CPU-Only Local Architecture',
@@ -160,6 +215,8 @@ const state: AppState = {
 
 let speedReadTimer: number | null = null;
 let ttsTimer: number | null = null;
+let activeNoteEditor: NoteEditorHandle | null = null;
+let activeLassoPolygon: { x: number; y: number }[] = [];
 
 function setToast(msg: string) {
   state.toast = msg;
@@ -237,9 +294,10 @@ function renderApp() {
         ${railButton('canvas', 'Brainstorm Canvas', `${state.canvasNodes.length}n`)}
         ${railButton('srs', 'Active Recall (FSRS)', String(dueCount))}
 
-        <div class="rail-section-label">Discovery & Output</div>
-        ${railButton('review', 'Review & Citations', String(unscreenedCount))}
-        ${railButton('publish', 'Write & Typst', state.cslStyle.toUpperCase())}
+        <div class="rail-section-label">Discovery &amp; Output</div>
+        ${railButton('review', 'Review & Expedition', String(unscreenedCount))}
+        ${railButton('publish', 'Write & Publish', state.publishFormat.toUpperCase())}
+        ${railButton('settings', 'Studio & Models', `${state.modelPacks.length}p`)}
 
         <div class="rail-footer">
           <div><strong>Portable Vault</strong></div>
@@ -259,6 +317,16 @@ function renderApp() {
 
   bindShellEvents();
   renderWorkspace();
+}
+
+function openDocInReader(docId: string) {
+  state.selectedDocId = docId;
+  if (!state.openTabDocIds.includes(docId)) {
+    state.openTabDocIds.push(docId);
+  }
+  state.tab = 'reader';
+  state.activePortalIdx = 0;
+  renderApp();
 }
 
 function railButton(tab: StudioTab, label: string, badge: string): string {
@@ -304,11 +372,17 @@ function stopTimers() {
   }
   state.speedReadActive = false;
   state.ttsPlaying = false;
+  document.getElementById('reader-selection-popover')?.remove();
 }
 
 function renderWorkspace() {
   const el = document.getElementById('workspace-root');
   if (!el) return;
+  if (activeNoteEditor) {
+    activeNoteEditor.destroy();
+    activeNoteEditor = null;
+  }
+  document.getElementById('reader-selection-popover')?.remove();
 
   switch (state.tab) {
     case 'library':
@@ -334,6 +408,9 @@ function renderWorkspace() {
       break;
     case 'publish':
       renderPublishView(el);
+      break;
+    case 'settings':
+      renderSettingsView(el);
       break;
   }
 }
@@ -550,37 +627,57 @@ function renderLibraryView(container: HTMLElement) {
       renderWorkspace();
     });
     row.addEventListener('dblclick', () => {
-      state.selectedDocId = row.dataset.docId!;
-      state.tab = 'reader';
-      state.activePortalIdx = 0;
-      renderApp();
+      openDocInReader(row.dataset.docId!);
     });
   });
 }
 
 // ============================================================================
-// 2. Reader + Sioyek Split Portals + KOReader Crop + SpeedRead + Kokoro TTS
+// 2. Multi-Tab Reader + Writing Margin + Selection Popover + Sioyek Portals + Kokoro TTS
 // ============================================================================
 
 function renderReaderView(container: HTMLElement) {
   const doc = getSelectedDoc();
+  if (!state.openTabDocIds.includes(doc.id)) {
+    state.openTabDocIds.push(doc.id);
+  }
   const portal = doc.portals[state.activePortalIdx] ?? null;
+  const docMarginNotes = state.marginNotes[doc.id] ?? [];
 
   const plainWords = doc.abstract_text.split(/\s+/).filter(Boolean);
   const currentWord = plainWords[state.speedReadIdx % Math.max(1, plainWords.length)] ?? 'Ready';
   const orp = Math.min(currentWord.length - 1, Math.floor(currentWord.length / 3));
 
   container.innerHTML = `
+    <div class="doc-tabbar">
+      ${state.openTabDocIds
+        .map((tid) => {
+          const td = state.docs.find((d) => d.id === tid);
+          if (!td) return '';
+          const active = td.id === doc.id ? 'active' : '';
+          const badge = td.doc_kind.startsWith('epub') ? 'EPUB' : 'PDF';
+          return `
+            <div class="doc-tab ${active}" data-open-tab="${td.id}">
+              <span style="font-family:var(--font-mono);font-size:10px;opacity:0.75;">${badge}</span>
+              <span style="overflow:hidden;text-overflow:ellipsis;">${escapeHtml(td.title.slice(0, 28))}</span>
+              ${state.openTabDocIds.length > 1 ? `<span class="doc-tab-close" data-close-tab="${td.id}" title="Close tab">×</span>` : ''}
+            </div>
+          `;
+        })
+        .join('')}
+    </div>
+
     <div class="workspace-header">
       <div>
         <h1 class="workspace-title">${escapeHtml(doc.title)}</h1>
-        <span class="workspace-subtitle">${doc.doc_kind.toUpperCase()} · @${escapeHtml(doc.citekey)} · ${doc.page_or_spine_cnt} ${doc.doc_kind.startsWith('epub') ? 'chapters' : 'pages'}</span>
+        <span class="workspace-subtitle">${doc.doc_kind.toUpperCase()} · @${escapeHtml(doc.citekey)} · ${doc.page_or_spine_cnt} ${doc.doc_kind.startsWith('epub') ? 'chapters' : 'pages'} · Select any text for popover actions</span>
       </div>
       <div class="toolbar">
-        <button class="btn ${state.columnCrop ? 'active-toggle' : ''}" id="btn-crop">KOReader Column Crop</button>
+        <button class="btn ${state.showWritingMargin ? 'active-toggle' : ''}" id="btn-toggle-margin">Writing Margin</button>
+        <button class="btn ${state.columnCrop ? 'active-toggle' : ''}" id="btn-crop">KOReader Crop</button>
         <button class="btn ${state.speedReadActive ? 'active-toggle' : ''}" id="btn-speedread">SpeedRead (${state.speedReadWpm} WPM)</button>
         <button class="btn ${state.ttsPlaying ? 'active-toggle' : ''}" id="btn-tts">${state.ttsPlaying ? 'Stop Kokoro TTS' : 'Read Aloud (Kokoro-82M)'}</button>
-        <button class="btn btn-portal" id="btn-tear-portal">Pop Out Multi-Monitor Portal</button>
+        <button class="btn btn-portal" id="btn-tear-portal">Pop Out Portal</button>
       </div>
     </div>
 
@@ -603,29 +700,54 @@ function renderReaderView(container: HTMLElement) {
 
     <div class="split-reader">
       <div class="pane reader-stage">
-        <article class="paper-sheet ${state.columnCrop ? 'cropped-column' : ''}">
-          <h2>${escapeHtml(doc.title)}</h2>
-          <div style="font-family:var(--font-sans);font-size:12px;color:var(--ink-muted);margin-bottom:18px;">
-            ${escapeHtml(doc.authors_display)} · ${escapeHtml(doc.venue)} (${doc.year ?? 'n.d.'})
-          </div>
-          <div id="reader-body">${doc.excerpt_html}</div>
-          <hr style="border:none;border-top:1px solid var(--border-hairline);margin:20px 0;" />
-          <div style="font-family:var(--font-sans);font-size:12px;color:var(--ink-secondary);">
-            <strong>Read-Aloud Synced Abstract:</strong>
-            <p id="tts-paragraph" style="font-family:var(--font-serif);font-size:15px;line-height:1.65;margin-top:6px;">
-              ${plainWords
-                .map(
-                  (w, idx) =>
-                    `<span class="${idx === state.ttsWordIdx ? 'tts-word-active' : ''}">${escapeHtml(w)}</span>`
-                )
-                .join(' ')}
-            </p>
-          </div>
-          <div style="margin-top:14px;display:flex;gap:8px;">
-            <button class="btn btn-primary" id="btn-hl-to-card">1-Click Highlight → FSRS Card</button>
-            <button class="btn" id="btn-clip-to-note">Clip Excerpt to Notes</button>
-          </div>
-        </article>
+        <div class="reader-with-margin">
+          <article class="paper-sheet ${state.columnCrop ? 'cropped-column' : ''}">
+            <h2>${escapeHtml(doc.title)}</h2>
+            <div style="font-family:var(--font-sans);font-size:12px;color:var(--ink-muted);margin-bottom:18px;">
+              ${escapeHtml(doc.authors_display)} · ${escapeHtml(doc.venue)} (${doc.year ?? 'n.d.'})
+            </div>
+            <div id="reader-body">${doc.excerpt_html}</div>
+            <hr style="border:none;border-top:1px solid var(--border-hairline);margin:20px 0;" />
+            <div style="font-family:var(--font-sans);font-size:12px;color:var(--ink-secondary);">
+              <strong>Read-Aloud Synced Abstract:</strong>
+              <p id="tts-paragraph" style="font-family:var(--font-serif);font-size:15px;line-height:1.65;margin-top:6px;">
+                ${plainWords
+                  .map(
+                    (w, idx) =>
+                      `<span class="${idx === state.ttsWordIdx ? 'tts-word-active' : ''}">${escapeHtml(w)}</span>`
+                  )
+                  .join(' ')}
+              </p>
+            </div>
+            <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-primary" id="btn-hl-to-card">1-Click Highlight → FSRS Card</button>
+              <button class="btn" id="btn-clip-to-note">Clip Excerpt to Notes</button>
+            </div>
+          </article>
+
+          ${
+            state.showWritingMargin
+              ? `
+            <aside class="writing-margin-rail">
+              <div style="font-family:var(--font-mono);font-size:10.5px;text-transform:uppercase;color:var(--ink-muted);letter-spacing:0.05em;">
+                Expandable Writing Margin
+              </div>
+              ${
+                docMarginNotes.length === 0
+                  ? '<div style="font-size:12px;color:var(--ink-muted);">Select text on the page or add a margin sticky note below.</div>'
+                  : docMarginNotes
+                      .map((n) => `<div class="margin-note-card">${escapeHtml(n)}</div>`)
+                      .join('')
+              }
+              <div style="margin-top:auto;display:flex;flex-direction:column;gap:6px;">
+                <textarea id="margin-note-input" rows="3" style="width:100%;font-size:12px;padding:6px;border:1px solid var(--border-hairline);border-radius:4px;background:var(--bg-surface);color:var(--ink-primary);" placeholder="Add margin note anchored to page..."></textarea>
+                <button class="btn" id="btn-add-margin-note">+ Pin Margin Note</button>
+              </div>
+            </aside>
+          `
+              : ''
+          }
+        </div>
       </div>
 
       <div class="pane" style="background:var(--bg-surface);">
@@ -664,11 +786,7 @@ function renderReaderView(container: HTMLElement) {
               ${escapeHtml(portal.label)}
             </div>
             <p style="margin:0 0 10px;font-size:13px;color:var(--ink-secondary);">${escapeHtml(portal.caption)}</p>
-            ${
-              portal.formula
-                ? `<pre class="code-block">${escapeHtml(portal.formula)}</pre>`
-                : ''
-            }
+            ${portal.formula ? `<pre class="code-block">${escapeHtml(portal.formula)}</pre>` : ''}
           </div>
         `
             : ''
@@ -687,6 +805,94 @@ function renderReaderView(container: HTMLElement) {
       </div>
     </div>
   `;
+
+  // Multi-tab switcher & close handlers
+  container.querySelectorAll<HTMLElement>('[data-open-tab]').forEach((tabEl) => {
+    tabEl.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).dataset.closeTab) return;
+      state.selectedDocId = tabEl.dataset.openTab!;
+      state.activePortalIdx = 0;
+      renderWorkspace();
+    });
+  });
+  container.querySelectorAll<HTMLElement>('[data-close-tab]').forEach((closeEl) => {
+    closeEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const cid = closeEl.dataset.closeTab!;
+      state.openTabDocIds = state.openTabDocIds.filter((x) => x !== cid);
+      if (state.selectedDocId === cid && state.openTabDocIds.length > 0) {
+        state.selectedDocId = state.openTabDocIds[0];
+      }
+      renderWorkspace();
+    });
+  });
+
+  document.getElementById('btn-toggle-margin')?.addEventListener('click', () => {
+    state.showWritingMargin = !state.showWritingMargin;
+    renderWorkspace();
+  });
+
+  document.getElementById('btn-add-margin-note')?.addEventListener('click', () => {
+    const inp = document.getElementById('margin-note-input') as HTMLTextAreaElement | null;
+    const text = inp?.value.trim();
+    if (!text) return;
+    if (!state.marginNotes[doc.id]) state.marginNotes[doc.id] = [];
+    state.marginNotes[doc.id].push(text);
+    setToast(`Pinned margin note on @${doc.citekey}`);
+    renderWorkspace();
+  });
+
+  // Live text-selection floating popover inside reader body
+  const readerBody = document.getElementById('reader-body');
+  readerBody?.addEventListener('mouseup', () => {
+    document.getElementById('reader-selection-popover')?.remove();
+    const sel = window.getSelection();
+    const text = sel?.toString().trim() ?? '';
+    if (text.length < 4 || !sel || sel.rangeCount === 0) return;
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    const pop = document.createElement('div');
+    pop.id = 'reader-selection-popover';
+    pop.className = 'selection-popover';
+    pop.style.left = `${Math.max(12, Math.min(window.innerWidth - 360, rect.left))}px`;
+    pop.style.top = `${Math.max(54, rect.top - 42)}px`;
+    pop.innerHTML = `
+      <button class="btn" id="pop-margin">Margin Note</button>
+      <button class="btn btn-primary" id="pop-card">→ FSRS Card</button>
+      <button class="btn" id="pop-clip">Clip to Note</button>
+    `;
+    document.body.appendChild(pop);
+
+    pop.querySelector('#pop-margin')?.addEventListener('click', () => {
+      if (!state.marginNotes[doc.id]) state.marginNotes[doc.id] = [];
+      state.marginNotes[doc.id].push(`"${text.slice(0, 140)}"`);
+      state.showWritingMargin = true;
+      pop.remove();
+      setToast('Anchored selected excerpt to writing margin');
+      renderWorkspace();
+    });
+    pop.querySelector('#pop-card')?.addEventListener('click', () => {
+      state.srsCards.unshift({
+        id: `card-sel-${Date.now()}`,
+        card_kind: 'cloze',
+        source_label: `${doc.citekey} · Selection Anchor`,
+        front: `Explain the highlighted concept from @${doc.citekey}:`,
+        back: text,
+        stability: 0,
+        difficulty: 0,
+        reps: 0,
+      });
+      pop.remove();
+      setToast('Created 1-Click FSRS flashcard from selected passage');
+      renderApp();
+    });
+    pop.querySelector('#pop-clip')?.addEventListener('click', () => {
+      state.noteMarkdown += `\n\n> "${text}"\n> — [[${doc.citekey}]]`;
+      pop.remove();
+      state.tab = 'notes';
+      setToast(`Clipped passage into Notes linked to [[${doc.citekey}]]`);
+      renderApp();
+    });
+  });
 
   document.getElementById('btn-crop')?.addEventListener('click', () => {
     state.columnCrop = !state.columnCrop;
@@ -741,7 +947,7 @@ function renderReaderView(container: HTMLElement) {
     }
     if (state.ttsPlaying) {
       state.ttsWordIdx = 0;
-      setToast('Kokoro-82M CPU Read-Aloud active (FP32 non-VNNI safe mode · synced word highlight)');
+      setToast('Kokoro-82M CPU Read-Aloud active (FP32 non-VNNI safe mode · MIT G2P · synced word highlight)');
       ttsTimer = window.setInterval(() => {
         state.ttsWordIdx = (state.ttsWordIdx + 1) % Math.max(1, plainWords.length);
         renderWorkspace();
@@ -810,7 +1016,7 @@ function renderReaderView(container: HTMLElement) {
 }
 
 // ============================================================================
-// 3. Low-Latency Vector Ink & Digital Paper Studio (Pressure/Tilt + Shape Snap)
+// 3. Low-Latency Vector Ink & Digital Paper Studio (perfect-freehand + Layers + Lasso)
 // ============================================================================
 
 function renderInkView(container: HTMLElement) {
@@ -818,10 +1024,10 @@ function renderInkView(container: HTMLElement) {
     <div class="workspace-header">
       <div>
         <h1 class="workspace-title">Digital Paper &amp; Vector Ink</h1>
-        <span class="workspace-subtitle">120Hz Coalesced PointerEvents · Pressure/Tilt Calligraphy · Smart Dark-Mode Inversion</span>
+        <span class="workspace-subtitle">perfect-freehand Pressure/Tilt Polygons · Layers · Lasso Select &amp; Move · Smart Dark Invert</span>
       </div>
       <div class="toolbar">
-        ${(['pen', 'fountain', 'highlighter', 'eraser'] as const)
+        ${(['pen', 'fountain', 'highlighter', 'lasso', 'eraser'] as const)
           .map(
             (t) =>
               `<button class="btn ${state.inkTool === t ? 'active-toggle' : ''}" data-ink-tool="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`
@@ -835,6 +1041,11 @@ function renderInkView(container: HTMLElement) {
           <option value="cornell" ${state.inkTemplate === 'cornell' ? 'selected' : ''}>Cornell Notes</option>
           <option value="blank" ${state.inkTemplate === 'blank' ? 'selected' : ''}>Blank Paper</option>
         </select>
+        <select id="ink-paper-mode" class="select-ctrl">
+          <option value="fixed" ${state.paperMode === 'fixed' ? 'selected' : ''}>Fixed Page</option>
+          <option value="continuous" ${state.paperMode === 'continuous' ? 'selected' : ''}>Continuous Roll</option>
+          <option value="infinite" ${state.paperMode === 'infinite' ? 'selected' : ''}>Infinite Canvas</option>
+        </select>
         <button class="btn ${state.snapToShape ? 'active-toggle' : ''}" id="btn-snap">Snap-to-Shape</button>
         <button class="btn ${state.smartDarkInvert ? 'active-toggle' : ''}" id="btn-smart-inv">Smart Dark Invert</button>
         <button class="btn" id="btn-export-svg">Export SVG</button>
@@ -842,8 +1053,50 @@ function renderInkView(container: HTMLElement) {
       </div>
     </div>
 
-    <div class="ink-surface-wrap">
-      <canvas id="ink-canvas" class="ink-canvas"></canvas>
+    <div class="ink-studio-grid">
+      <div class="ink-surface-wrap">
+        <canvas id="ink-canvas" class="ink-canvas"></canvas>
+      </div>
+
+      <aside class="ink-layers-pane">
+        <div class="inspector-section">
+          <h4>Ink Layers (${state.inkLayers.length})</h4>
+          <button class="btn" id="btn-add-layer" style="width:100%;justify-content:center;margin-bottom:8px;">+ New Layer</button>
+          <div>
+            ${state.inkLayers
+              .map(
+                (layer) => `
+              <div class="layer-row ${layer.id === state.activeLayerId ? 'active' : ''}" data-select-layer="${layer.id}">
+                <span>${escapeHtml(layer.name)}</span>
+                <button class="btn" data-toggle-layer="${layer.id}" style="padding:2px 6px;font-size:10px;">
+                  ${layer.visible ? 'Hide' : 'Show'}
+                </button>
+              </div>`
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="inspector-section">
+          <h4>Lasso Selection</h4>
+          <div style="font-size:12px;color:var(--ink-secondary);margin-bottom:8px;">
+            Selected strokes: <strong>${state.selectedStrokeIds.size}</strong>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn" id="btn-lasso-nudge">Nudge +24px</button>
+            <button class="btn" id="btn-lasso-delete">Delete Selected</button>
+          </div>
+        </div>
+
+        <div class="inspector-section" style="margin-top:auto;">
+          <h4>Stylus Hardware</h4>
+          <div style="font-family:var(--font-mono);font-size:10.5px;color:var(--ink-muted);">
+            Palm Rejection: Active<br/>
+            Coalesced Events: 120Hz+<br/>
+            Vector Engine: perfect-freehand
+          </div>
+        </div>
+      </aside>
     </div>
 
     <div class="ink-audio-bar">
@@ -857,6 +1110,9 @@ function renderInkView(container: HTMLElement) {
   container.querySelectorAll<HTMLButtonElement>('[data-ink-tool]').forEach((b) => {
     b.addEventListener('click', () => {
       state.inkTool = b.dataset.inkTool as AppState['inkTool'];
+      if (state.inkTool !== 'lasso') {
+        activeLassoPolygon = [];
+      }
       renderWorkspace();
     });
   });
@@ -865,6 +1121,10 @@ function renderInkView(container: HTMLElement) {
   });
   document.getElementById('ink-template')?.addEventListener('change', (e) => {
     state.inkTemplate = (e.target as HTMLSelectElement).value as AppState['inkTemplate'];
+    drawInkCanvas();
+  });
+  document.getElementById('ink-paper-mode')?.addEventListener('change', (e) => {
+    state.paperMode = (e.target as HTMLSelectElement).value as PaperModeType;
     drawInkCanvas();
   });
   document.getElementById('btn-snap')?.addEventListener('click', () => {
@@ -879,18 +1139,62 @@ function renderInkView(container: HTMLElement) {
   });
   document.getElementById('btn-clear-ink')?.addEventListener('click', () => {
     state.inkStrokes = [];
+    state.selectedStrokeIds.clear();
     drawInkCanvas();
   });
   document.getElementById('btn-export-svg')?.addEventListener('click', () => {
-    const paths = state.inkStrokes
-      .map((s) => {
-        const d = s.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-        return `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-linecap="round" stroke-linejoin="round" />`;
-      })
-      .join('\n');
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800">${paths}</svg>`;
+    const svg = exportInkStrokesSvg(state.inkStrokes);
     navigator.clipboard?.writeText(svg).catch(() => {});
-    setToast(`Exported ${state.inkStrokes.length} vector strokes as clean SVG (${svg.length} bytes copied)`);
+    setToast(`Exported ${state.inkStrokes.length} calligraphic vector strokes as SVG (${svg.length} bytes copied)`);
+  });
+
+  // Layers handlers
+  document.getElementById('btn-add-layer')?.addEventListener('click', () => {
+    const id = `layer-${Date.now()}`;
+    state.inkLayers.push({
+      id,
+      name: `Layer ${state.inkLayers.length + 1}`,
+      visible: true,
+      locked: false,
+    });
+    state.activeLayerId = id;
+    renderWorkspace();
+  });
+  container.querySelectorAll<HTMLElement>('[data-select-layer]').forEach((row) => {
+    row.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).dataset.toggleLayer) return;
+      state.activeLayerId = row.dataset.selectLayer!;
+      renderWorkspace();
+    });
+  });
+  container.querySelectorAll<HTMLButtonElement>('[data-toggle-layer]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const layer = state.inkLayers.find((l) => l.id === btn.dataset.toggleLayer);
+      if (layer) layer.visible = !layer.visible;
+      renderWorkspace();
+    });
+  });
+
+  // Lasso selection actions
+  document.getElementById('btn-lasso-nudge')?.addEventListener('click', () => {
+    if (state.selectedStrokeIds.size === 0) return;
+    for (const s of state.inkStrokes) {
+      if (state.selectedStrokeIds.has(s.id)) {
+        for (const p of s.points) {
+          p.x += 24;
+          p.y += 12;
+        }
+      }
+    }
+    setToast(`Translated ${state.selectedStrokeIds.size} selected strokes`);
+    drawInkCanvas();
+  });
+  document.getElementById('btn-lasso-delete')?.addEventListener('click', () => {
+    if (state.selectedStrokeIds.size === 0) return;
+    state.inkStrokes = state.inkStrokes.filter((s) => !state.selectedStrokeIds.has(s.id));
+    state.selectedStrokeIds.clear();
+    renderWorkspace();
   });
 
   const scrub = document.getElementById('audio-scrub') as HTMLInputElement | null;
@@ -908,11 +1212,10 @@ function renderInkView(container: HTMLElement) {
 function setupInkPointerHandlers() {
   const canvas = document.getElementById('ink-canvas') as HTMLCanvasElement | null;
   if (!canvas) return;
-  const rect = canvas.getBoundingClientRect();
-  canvas.width = Math.max(1, Math.floor(rect.width * window.devicePixelRatio));
-  canvas.height = Math.max(1, Math.floor(rect.height * window.devicePixelRatio));
 
   let activeStroke: InkStrokeItem | null = null;
+  let draggingSelection = false;
+  let lastDragPt: { x: number; y: number } | null = null;
   let startTime = 0;
 
   const toLocal = (ev: PointerEvent): InkSample => {
@@ -940,9 +1243,28 @@ function setupInkPointerHandlers() {
       return;
     }
 
+    if (state.inkTool === 'lasso') {
+      // If clicking near an already-selected stroke, drag the selection group
+      const hitSelected = state.inkStrokes.some(
+        (s) =>
+          state.selectedStrokeIds.has(s.id) &&
+          s.points.some((p) => Math.hypot(p.x - pt.x, p.y - pt.y) < 22)
+      );
+      if (hitSelected) {
+        draggingSelection = true;
+        lastDragPt = { x: pt.x, y: pt.y };
+        return;
+      }
+      state.selectedStrokeIds.clear();
+      activeLassoPolygon = [{ x: pt.x, y: pt.y }];
+      drawInkCanvas();
+      return;
+    }
+
     startTime = performance.now();
     activeStroke = {
       id: `stk-${Date.now()}`,
+      layerId: state.activeLayerId,
       tool: state.inkTool,
       color: state.inkTool === 'highlighter' ? '#eab308' : state.inkColor,
       width: state.inkTool === 'highlighter' ? 16 : state.inkWidth,
@@ -954,6 +1276,27 @@ function setupInkPointerHandlers() {
   });
 
   canvas.addEventListener('pointermove', (ev) => {
+    const pt = toLocal(ev);
+    if (draggingSelection && lastDragPt) {
+      const dx = pt.x - lastDragPt.x;
+      const dy = pt.y - lastDragPt.y;
+      lastDragPt = { x: pt.x, y: pt.y };
+      for (const s of state.inkStrokes) {
+        if (state.selectedStrokeIds.has(s.id)) {
+          for (const p of s.points) {
+            p.x += dx;
+            p.y += dy;
+          }
+        }
+      }
+      drawInkCanvas();
+      return;
+    }
+    if (state.inkTool === 'lasso' && activeLassoPolygon.length > 0) {
+      activeLassoPolygon.push({ x: pt.x, y: pt.y });
+      drawInkCanvas();
+      return;
+    }
     if (!activeStroke) return;
     const coalesced = typeof ev.getCoalescedEvents === 'function' ? ev.getCoalescedEvents() : [ev];
     for (const c of coalesced) {
@@ -963,10 +1306,29 @@ function setupInkPointerHandlers() {
   });
 
   canvas.addEventListener('pointerup', () => {
+    if (draggingSelection) {
+      draggingSelection = false;
+      lastDragPt = null;
+      return;
+    }
+    if (state.inkTool === 'lasso' && activeLassoPolygon.length > 3) {
+      const poly = activeLassoPolygon;
+      activeLassoPolygon = [];
+      state.selectedStrokeIds.clear();
+      for (const s of state.inkStrokes) {
+        if (s.points.some((p) => pointInPolygon(p, poly))) {
+          state.selectedStrokeIds.add(s.id);
+        }
+      }
+      setToast(`Lasso selected ${state.selectedStrokeIds.size} stroke(s) — drag inside selection to move`);
+      renderWorkspace();
+      return;
+    }
     if (!activeStroke) return;
     if (state.snapToShape && activeStroke.points.length >= 6) {
-      const snapped = trySnapStroke(activeStroke.points);
+      const snapped = snapFreehandStroke(activeStroke.points);
       if (snapped) {
+        activeStroke.tool = 'shape';
         activeStroke.points = snapped.points;
         activeStroke.snappedLabel = snapped.label;
         setToast(`Snapped stroke to ${snapped.label}`);
@@ -977,213 +1339,118 @@ function setupInkPointerHandlers() {
   });
 }
 
-function trySnapStroke(pts: InkSample[]): { label: string; points: InkSample[] } | null {
-  const first = pts[0];
-  const last = pts[pts.length - 1];
-  const chord = Math.hypot(last.x - first.x, last.y - first.y);
-  let pathLen = 0;
-  for (let i = 1; i < pts.length; i++) {
-    pathLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
-  }
-  if (pathLen < 20) return null;
-  if (chord / pathLen > 0.92) {
-    return { label: 'Straight Line', points: [first, last] };
-  }
-  if (chord < pathLen * 0.25) {
-    let minX = Infinity,
-      minY = Infinity,
-      maxX = -Infinity,
-      maxY = -Infinity;
-    for (const p of pts) {
-      minX = Math.min(minX, p.x);
-      minY = Math.min(minY, p.y);
-      maxX = Math.max(maxX, p.x);
-      maxY = Math.max(maxY, p.y);
-    }
-    const cx = (minX + maxX) / 2;
-    const cy = (minY + maxY) / 2;
-    const r = (maxX - minX + maxY - minY) / 4;
-    const circle: InkSample[] = [];
-    for (let i = 0; i <= 48; i++) {
-      const a = (i / 48) * Math.PI * 2;
-      circle.push({
-        x: cx + Math.cos(a) * r,
-        y: cy + Math.sin(a) * r,
-        pressure: 0.6,
-        tilt_x: 0,
-        tilt_y: 0,
-        dt_ms: i * 4,
-      });
-    }
-    return { label: 'Circle', points: circle };
-  }
-  return null;
-}
-
 function drawInkCanvas() {
   const canvas = document.getElementById('ink-canvas') as HTMLCanvasElement | null;
   if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-
-  const dpr = window.devicePixelRatio || 1;
-  const w = canvas.width / dpr;
-  const h = canvas.height / dpr;
-  ctx.save();
-  ctx.scale(dpr, dpr);
-
-  const style = getComputedStyle(document.documentElement);
-  ctx.fillStyle = style.getPropertyValue('--paper-bg').trim() || '#fffdf8';
-  ctx.fillRect(0, 0, w, h);
-
-  // Draw digital paper template
-  const lineCol = style.getPropertyValue('--paper-line').trim() || '#e4ddd0';
-  ctx.strokeStyle = lineCol;
-  ctx.fillStyle = lineCol;
-  ctx.lineWidth = 1;
-
-  if (state.inkTemplate === 'dot_grid') {
-    for (let x = 24; x < w; x += 24) {
-      for (let y = 24; y < h; y += 24) {
-        ctx.fillRect(x, y, 1.5, 1.5);
-      }
-    }
-  } else if (state.inkTemplate === 'ruled') {
-    for (let y = 36; y < h; y += 28) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
-    }
-  } else if (state.inkTemplate === 'grid') {
-    for (let x = 24; x < w; x += 24) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
-      ctx.stroke();
-    }
-    for (let y = 24; y < h; y += 24) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
-    }
-  } else if (state.inkTemplate === 'cornell') {
-    ctx.beginPath();
-    ctx.moveTo(w * 0.28, 0);
-    ctx.lineTo(w * 0.28, h * 0.8);
-    ctx.moveTo(0, h * 0.8);
-    ctx.lineTo(w, h * 0.8);
-    ctx.stroke();
-    for (let y = 40; y < h * 0.8; y += 28) {
-      ctx.beginPath();
-      ctx.moveTo(w * 0.28, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
-    }
-  }
-
-  // Render pressure/tilt variable-width calligraphic strokes with audio-sync dimming
-  for (const stroke of state.inkStrokes) {
-    if (stroke.points.length < 2) continue;
-    const isFuture = stroke.audioOffsetMs > state.audioPlayheadMs;
-    const color =
-      state.theme === 'dark' && state.smartDarkInvert && stroke.tool !== 'highlighter'
-        ? smartInvertHexForDarkMode(stroke.color)
-        : stroke.color;
-
-    ctx.save();
-    ctx.globalAlpha = stroke.tool === 'highlighter' ? (isFuture ? 0.1 : 0.34) : isFuture ? 0.2 : 1.0;
-    ctx.strokeStyle = color;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    for (let i = 1; i < stroke.points.length; i++) {
-      const p0 = stroke.points[i - 1];
-      const p1 = stroke.points[i];
-      const press = stroke.tool === 'fountain' ? 0.45 + p1.pressure * 1.15 : 1.0;
-      ctx.lineWidth = Math.max(1.2, stroke.width * press);
-      ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y);
-      ctx.lineTo(p1.x, p1.y);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-  ctx.restore();
+  renderInkCanvasSurface(canvas, {
+    strokes: state.inkStrokes,
+    layers: state.inkLayers,
+    selectedStrokeIds: state.selectedStrokeIds,
+    lassoPolygon: activeLassoPolygon,
+    template: state.inkTemplate,
+    paperMode: state.paperMode,
+    theme: state.theme,
+    smartDarkInvert: state.smartDarkInvert,
+    audioPlayheadMs: state.audioPlayheadMs,
+  });
 }
 
 // ============================================================================
-// 4. Notes & Bidirectional Knowledge Graph Backlinks
+// 4. Notes & Bidirectional Knowledge Graph (CodeMirror 6 + [[Wikilinks]] + KaTeX)
 // ============================================================================
 
 function renderNotesView(container: HTMLElement) {
-  const wikilinks = Array.from(state.noteMarkdown.matchAll(/\[\[([^\]]+)\]\]/g)).map((m) => m[1]);
-  const uniqueLinks = Array.from(new Set(wikilinks));
-
-  const previewHtml = escapeHtml(state.noteMarkdown)
-    .replace(/^### (.+)$/gm, '<h4>$1</h4>')
-    .replace(/^## (.+)$/gm, '<h3>$1</h3>')
-    .replace(/^# (.+)$/gm, '<h2>$1</h2>')
-    .replace(/^&gt; (.+)$/gm, '<blockquote style="border-left:3px solid var(--accent-primary);margin:6px 0;padding-left:12px;color:var(--ink-secondary);">$1</blockquote>')
-    .replace(/\[\[([^\]]+)\]\]/g, '<span class="wikilink-chip">[[$1]]</span>')
-    .replace(/\(\(([^)]+)\)\)/g, '<span class="wikilink-chip">(($1))</span>')
-    .replace(/\$([^$]+)\$/g, '<span class="math-inline">$1</span>')
-    .replace(/\n/g, '<br/>');
-
   container.innerHTML = `
     <div class="workspace-header">
       <div>
         <h1 class="workspace-title">Structured Notes &amp; Knowledge Graph</h1>
-        <span class="workspace-subtitle">Markdown + [[Wikilinks]] + Block Backlinks + Inline LaTeX + Yrs CRDT</span>
+        <span class="workspace-subtitle">CodeMirror 6 Markdown · [[Wikilink]] Autocomplete · Live KaTeX Math · Yrs CRDT</span>
       </div>
       <div class="toolbar">
         <button class="btn" id="btn-insert-cite">Insert [[${escapeHtml(getSelectedDoc().citekey)}]]</button>
-        <button class="btn btn-primary" id="btn-note-to-typst">Send to Typst Manuscript</button>
+        <button class="btn" id="btn-insert-math">Insert $$LaTeX$$</button>
+        <button class="btn btn-primary" id="btn-note-to-typst">Send to Manuscript</button>
       </div>
     </div>
 
     <div class="split-2">
       <div class="pane">
-        <textarea id="note-textarea" class="note-editor-area" spellcheck="false">${escapeHtml(state.noteMarkdown)}</textarea>
+        <div id="cm-note-mount" class="cm-mount"></div>
       </div>
       <div class="pane" style="background:var(--paper-bg);">
-        <div class="note-preview">${previewHtml}</div>
+        <div class="note-preview" id="note-katex-preview"></div>
         <div class="inspector-section" style="background:var(--bg-surface);margin-top:auto;">
-          <h4>Live Bidirectional Graph Backlinks (${uniqueLinks.length} linked entities)</h4>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;">
-            ${uniqueLinks
-              .map((l) => {
-                const match = state.docs.find((d) => d.citekey === l);
-                return `<span class="tag-pill">${escapeHtml(l)}${match ? ` · ${escapeHtml(match.venue)}` : ''}</span>`;
-              })
-              .join('')}
-          </div>
+          <h4 id="backlink-heading">Live Bidirectional Graph Backlinks</h4>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;" id="note-backlinks-strip"></div>
         </div>
       </div>
     </div>
   `;
 
-  const ta = document.getElementById('note-textarea') as HTMLTextAreaElement | null;
-  ta?.addEventListener('input', () => {
-    state.noteMarkdown = ta.value;
-    renderWorkspace();
-    const focused = document.getElementById('note-textarea') as HTMLTextAreaElement | null;
-    if (focused) {
-      focused.focus();
-      focused.setSelectionRange(ta.selectionStart, ta.selectionEnd);
+  const updatePreview = (md: string) => {
+    const previewEl = document.getElementById('note-katex-preview');
+    if (previewEl) {
+      previewEl.innerHTML = renderMarkdownWithKatex(md);
+      previewEl.querySelectorAll<HTMLElement>('[data-wikilink]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          const key = chip.dataset.wikilink!;
+          const doc = state.docs.find((d) => d.citekey === key);
+          if (doc) {
+            openDocInReader(doc.id);
+          } else {
+            setToast(`Linked concept node: [[${key}]]`);
+          }
+        });
+      });
     }
-  });
+
+    const uniqueLinks = Array.from(
+      new Set(Array.from(md.matchAll(/\[\[([^\]]+)\]\]/g)).map((m) => m[1]))
+    );
+    const heading = document.getElementById('backlink-heading');
+    if (heading) {
+      heading.textContent = `Live Bidirectional Graph Backlinks (${uniqueLinks.length} linked entities)`;
+    }
+    const strip = document.getElementById('note-backlinks-strip');
+    if (strip) {
+      strip.innerHTML = uniqueLinks
+        .map((l) => {
+          const match = state.docs.find((d) => d.citekey === l);
+          return `<span class="tag-pill" style="cursor:pointer;" data-jump-cite="${escapeHtml(l)}">${escapeHtml(l)}${match ? ` · ${escapeHtml(match.venue)}` : ''}</span>`;
+        })
+        .join('');
+      strip.querySelectorAll<HTMLElement>('[data-jump-cite]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const doc = state.docs.find((d) => d.citekey === el.dataset.jumpCite);
+          if (doc) openDocInReader(doc.id);
+        });
+      });
+    }
+  };
+
+  const cmHost = document.getElementById('cm-note-mount');
+  if (cmHost) {
+    activeNoteEditor = mountNoteEditor(cmHost, state.noteMarkdown, state.docs, (nextMd) => {
+      state.noteMarkdown = nextMd;
+      updatePreview(nextMd);
+    });
+  }
+  updatePreview(state.noteMarkdown);
 
   document.getElementById('btn-insert-cite')?.addEventListener('click', () => {
-    state.noteMarkdown += `\n- Reference note linked to [[${getSelectedDoc().citekey}]]`;
-    renderWorkspace();
+    const snippet = `\n- Reference linked to [[${getSelectedDoc().citekey}]]`;
+    if (activeNoteEditor) activeNoteEditor.insertText(snippet);
+  });
+
+  document.getElementById('btn-insert-math')?.addEventListener('click', () => {
+    const snippet = `\n$$\nR(t, S) = \\left(1 + \\frac{t}{9S}\\right)^{-1}\n$$\n`;
+    if (activeNoteEditor) activeNoteEditor.insertText(snippet);
   });
 
   document.getElementById('btn-note-to-typst')?.addEventListener('click', () => {
     state.manuscriptBody += `\n\n= Synthesized Notes\n${state.noteMarkdown.replace(/\[\[([^\]]+)\]\]/g, '@$1')}`;
     state.tab = 'publish';
-    setToast('Appended note citations into Typst manuscript');
+    setToast('Appended note citations into manuscript');
     renderApp();
   });
 }
@@ -1350,9 +1617,10 @@ function renderSrsView(container: HTMLElement) {
     <div class="workspace-header">
       <div>
         <h1 class="workspace-title">Active Recall &amp; Incremental Reading</h1>
-        <span class="workspace-subtitle">Native Rust fsrs v7.0 · Source-Anchored Highlights &amp; Image Occlusion · Anki .apkg</span>
+        <span class="workspace-subtitle">Native Rust fsrs v7.0 · Source-Anchored Highlights &amp; Image Occlusion · Anki .apkg + AnkiConnect v6</span>
       </div>
       <div class="toolbar">
+        <button class="btn" id="btn-push-ankiconnect">Push via AnkiConnect</button>
         <button class="btn" id="btn-export-apkg">Export Anki .apkg</button>
         <button class="btn" id="btn-next-card">Skip Card (${state.srsIdx + 1}/${state.srsCards.length})</button>
       </div>
@@ -1433,7 +1701,36 @@ function renderSrsView(container: HTMLElement) {
     renderWorkspace();
   });
   document.getElementById('btn-export-apkg')?.addEventListener('click', () => {
-    setToast(`Packaged ${state.srsCards.length} FSRS cards into Anki 2.1b zstd-compressed .apkg archive`);
+    setToast(`Packaged ${state.srsCards.length} FSRS + Image Occlusion cards into Anki .apkg archive with SVG masks`);
+  });
+  document.getElementById('btn-push-ankiconnect')?.addEventListener('click', async () => {
+    const res = await invokeDesktop<number>('push_card_ankiconnect', {
+      deckName: 'Folio Studio',
+      card: {
+        id: card.id,
+        deck_id: 'default',
+        source_anchor_id: null,
+        card_kind: 'basic',
+        front_md: card.front,
+        back_md: card.back,
+        occlusion_json: null,
+        state: 0,
+        stability: card.stability,
+        difficulty: card.difficulty,
+        due_at_ms: Date.now(),
+        last_review_ms: null,
+        reps: card.reps,
+        lapses: 0,
+        suspended: false,
+        anki_guid: null,
+        deleted_hlc: null,
+      },
+    });
+    setToast(
+      res !== null
+        ? `Pushed card to local Anki Desktop via AnkiConnect v6 (Note ID ${res})`
+        : 'AnkiConnect v6 payload queued for http://127.0.0.1:8765 (open Anki Desktop to sync live)'
+    );
   });
 
   container.querySelectorAll<HTMLElement>('[data-occ]').forEach((el) => {
@@ -1462,7 +1759,7 @@ function renderSrsView(container: HTMLElement) {
 }
 
 // ============================================================================
-// 7. Systematic Review (ASReview ELAS-Ultra) & Local Citation Network
+// 7. Systematic Review (ASReview ELAS-Ultra) + Citation Network + Expedition/AutoTags
 // ============================================================================
 
 function renderReviewView(container: HTMLElement) {
@@ -1474,15 +1771,27 @@ function renderReviewView(container: HTMLElement) {
   const nextDoc = unscreened[0] ?? null;
   const pctDone = Math.round(((included + excluded) / state.screeningPool.length) * 100);
 
+  const titleMap = {
+    elas: 'Systematic Review — ASReview ELAS-Ultra',
+    citations: 'Local Citation Network & Communities',
+    expedition: 'Expedition Topic Themes & AutoTags',
+  };
+  const subMap = {
+    elas: 'CPU TF-IDF + Double-Balanced Linear SVM Active Learning',
+    citations: 'PageRank · Co-Citation · Bibliographic Coupling · Leiden Clustering',
+    expedition: 'Deterministic c-TF-IDF Topic Clustering + YAKE Whitelist/Blacklist AutoTags',
+  };
+
   container.innerHTML = `
     <div class="workspace-header">
       <div>
-        <h1 class="workspace-title">${state.reviewSubtab === 'elas' ? 'Systematic Review — ASReview ELAS-Ultra' : 'Local Citation Network & Communities'}</h1>
-        <span class="workspace-subtitle">${state.reviewSubtab === 'elas' ? 'CPU TF-IDF + Double-Balanced Linear SVM Active Learning' : 'PageRank · Co-Citation · Bibliographic Coupling · Leiden Clustering'}</span>
+        <h1 class="workspace-title">${titleMap[state.reviewSubtab]}</h1>
+        <span class="workspace-subtitle">${subMap[state.reviewSubtab]}</span>
       </div>
       <div class="toolbar">
         <button class="btn ${state.reviewSubtab === 'elas' ? 'active-toggle' : ''}" id="sub-elas">ELAS Screening (${unscreened.length})</button>
         <button class="btn ${state.reviewSubtab === 'citations' ? 'active-toggle' : ''}" id="sub-cit">Citation Graph</button>
+        <button class="btn ${state.reviewSubtab === 'expedition' ? 'active-toggle' : ''}" id="sub-exp">Expedition &amp; AutoTags</button>
       </div>
     </div>
 
@@ -1543,11 +1852,13 @@ function renderReviewView(container: HTMLElement) {
         </div>
       </div>
     `
-        : `
+        : state.reviewSubtab === 'citations'
+          ? `
       <div style="flex:1;position:relative;overflow:hidden;">
         <canvas id="citation-canvas" class="board-canvas"></canvas>
       </div>
     `
+          : renderExpeditionHtml(state.docs, state.autoTagRules)
     }
   `;
 
@@ -1557,6 +1868,10 @@ function renderReviewView(container: HTMLElement) {
   });
   document.getElementById('sub-cit')?.addEventListener('click', () => {
     state.reviewSubtab = 'citations';
+    renderWorkspace();
+  });
+  document.getElementById('sub-exp')?.addEventListener('click', () => {
+    state.reviewSubtab = 'expedition';
     renderWorkspace();
   });
 
@@ -1578,6 +1893,26 @@ function renderReviewView(container: HTMLElement) {
     state.screeningPool = structuredClone(SEED_SCREENING_POOL);
     state.consecutiveExcludes = 0;
     renderApp();
+  });
+
+  // AutoTags whitelist/blacklist rule editors
+  document.getElementById('btn-add-whitelist')?.addEventListener('click', () => {
+    const inp = document.getElementById('input-whitelist-term') as HTMLInputElement | null;
+    const term = inp?.value.trim().toLowerCase();
+    if (term && !state.autoTagRules.whitelist.includes(term)) {
+      state.autoTagRules.whitelist.push(term);
+      setToast(`Added "${term}" to AutoTags whitelist`);
+      renderWorkspace();
+    }
+  });
+  document.getElementById('btn-add-blacklist')?.addEventListener('click', () => {
+    const inp = document.getElementById('input-blacklist-term') as HTMLInputElement | null;
+    const term = inp?.value.trim().toLowerCase();
+    if (term && !state.autoTagRules.blacklist.includes(term)) {
+      state.autoTagRules.blacklist.push(term);
+      setToast(`Suppressed "${term}" in AutoTags blacklist`);
+      renderWorkspace();
+    }
   });
 
   if (state.reviewSubtab === 'citations') {
@@ -1641,11 +1976,19 @@ function drawCitationGraph() {
 }
 
 // ============================================================================
-// 8. Write & Publish (Typst Live Source + Hayagriva CSL 1.0.2 + Annotation Report)
+// 8. Write & Publish (Typst / Pandoc / LaTeX / Word .docx InCite + CSL 1.0.2)
 // ============================================================================
 
 function renderPublishView(container: HTMLElement) {
-  const typstSource = `#set page(paper: "a4", margin: 2.5cm)
+  const mdBody = state.manuscriptBody
+    .replace(/^= (.+)$/gm, '## $1')
+    .replace(/@([a-zA-Z0-9_-]+)/g, '[@$1]');
+  const latexBody = state.manuscriptBody
+    .replace(/^= (.+)$/gm, '\\section{$1}')
+    .replace(/@([a-zA-Z0-9_-]+)/g, '\\cite{$1}');
+
+  const outputByFormat: Record<AppState['publishFormat'], string> = {
+    typst: `#set page(paper: "a4", margin: 2.5cm)
 #set text(font: "Linux Libertine", size: 11pt)
 #set heading(numbering: "1.1")
 
@@ -1657,7 +2000,38 @@ function renderPublishView(container: HTMLElement) {
 
 ${state.manuscriptBody}
 
-#bibliography("library.bib", style: "${state.cslStyle}")`;
+#bibliography("library.bib", style: "${state.cslStyle}")`,
+    pandoc: `---
+title: "${state.manuscriptTitle}"
+author: "${state.manuscriptAuthor}"
+bibliography: library.bib
+csl: ${state.cslStyle}.csl
+---
+
+${mdBody}`,
+    latex: `\\documentclass[11pt]{article}
+\\usepackage[utf8]{inputenc}
+\\usepackage[backend=biber,style=${state.cslStyle === 'ieee' ? 'ieee' : 'authoryear'}]{biblatex}
+\\addbibresource{library.bib}
+\\title{${state.manuscriptTitle}}
+\\author{${state.manuscriptAuthor}}
+\\begin{document}
+\\maketitle
+
+${latexBody}
+
+\\printbibliography
+\\end{document}`,
+    docx: `<!-- Folio Studio OOXML InCite Processor (word/document.xml) -->
+<!-- Replaces [@citekey] clusters with Hayagriva CSL 1.0.2 & appends References -->
+<!-- Also migrates legacy Classic Qiqqa MERGEFIELD .wWw...QIQQA_CLUSTER tags -->
+<w:body>
+  <w:p><w:r><w:t>${state.manuscriptTitle}</w:t></w:r></w:p>
+  <w:p><w:r><w:t>${mdBody.replace(/\n+/g, ' ')}</w:t></w:r></w:p>
+</w:body>`,
+  };
+
+  const renderedSource = outputByFormat[state.publishFormat];
 
   const formattedBib = state.docs
     .slice(0, 4)
@@ -1672,18 +2046,24 @@ ${state.manuscriptBody}
   container.innerHTML = `
     <div class="workspace-header">
       <div>
-        <h1 class="workspace-title">Write &amp; Publish — Typst + InCite CSL</h1>
-        <span class="workspace-subtitle">Hayagriva + Citationberg CSL 1.0.2 · Word / LibreOffice / LaTeX / Typst / Pandoc</span>
+        <h1 class="workspace-title">Write &amp; Publish — Typst · Pandoc · LaTeX · Word InCite</h1>
+        <span class="workspace-subtitle">Hayagriva + Citationberg CSL 1.0.2 (Clean-Sheet MIT Styles) · Annotation Reports</span>
       </div>
       <div class="toolbar">
+        <select id="pub-format-select" class="select-ctrl">
+          <option value="typst" ${state.publishFormat === 'typst' ? 'selected' : ''}>Format: Typst (.typ)</option>
+          <option value="pandoc" ${state.publishFormat === 'pandoc' ? 'selected' : ''}>Format: Pandoc (.md)</option>
+          <option value="latex" ${state.publishFormat === 'latex' ? 'selected' : ''}>Format: LaTeX (.tex)</option>
+          <option value="docx" ${state.publishFormat === 'docx' ? 'selected' : ''}>Format: Word InCite (.docx)</option>
+        </select>
         <select id="csl-select" class="select-ctrl">
           <option value="apa" ${state.cslStyle === 'apa' ? 'selected' : ''}>CSL: APA 7th</option>
           <option value="ieee" ${state.cslStyle === 'ieee' ? 'selected' : ''}>CSL: IEEE</option>
           <option value="chicago" ${state.cslStyle === 'chicago' ? 'selected' : ''}>CSL: Chicago</option>
           <option value="nature" ${state.cslStyle === 'nature' ? 'selected' : ''}>CSL: Nature</option>
         </select>
-        <button class="btn" id="btn-copy-typst">Copy Typst (.typ)</button>
-        <button class="btn btn-primary" id="btn-gen-ann-rep">Generate Annotation Report</button>
+        <button class="btn" id="btn-copy-pub">Copy ${state.publishFormat.toUpperCase()}</button>
+        <button class="btn btn-primary" id="btn-gen-ann-rep">Annotation Report</button>
       </div>
     </div>
 
@@ -1695,9 +2075,9 @@ ${state.manuscriptBody}
         <div class="paper-sheet" style="max-width:100%;">
           <h2 style="text-align:center;margin-bottom:4px;">${escapeHtml(state.manuscriptTitle)}</h2>
           <div style="text-align:center;font-family:var(--font-sans);font-size:12px;color:var(--ink-muted);margin-bottom:20px;">
-            ${escapeHtml(state.manuscriptAuthor)} · CSL Style: ${state.cslStyle.toUpperCase()}
+            ${escapeHtml(state.manuscriptAuthor)} · Target: ${state.publishFormat.toUpperCase()} · CSL: ${state.cslStyle.toUpperCase()}
           </div>
-          <pre class="code-block" style="margin-bottom:18px;">${escapeHtml(typstSource)}</pre>
+          <pre class="code-block" style="margin-bottom:18px;">${escapeHtml(renderedSource)}</pre>
           <h3 style="font-size:16px;margin-bottom:8px;">Formatted Bibliography (${state.cslStyle.toUpperCase()})</h3>
           <div style="font-size:13.5px;line-height:1.6;white-space:pre-wrap;">${escapeHtml(formattedBib)}</div>
         </div>
@@ -1705,6 +2085,10 @@ ${state.manuscriptBody}
     </div>
   `;
 
+  document.getElementById('pub-format-select')?.addEventListener('change', (e) => {
+    state.publishFormat = (e.target as HTMLSelectElement).value as AppState['publishFormat'];
+    renderApp();
+  });
   document.getElementById('csl-select')?.addEventListener('change', (e) => {
     state.cslStyle = (e.target as HTMLSelectElement).value as AppState['cslStyle'];
     renderApp();
@@ -1713,9 +2097,9 @@ ${state.manuscriptBody}
     state.manuscriptBody = (e.target as HTMLTextAreaElement).value;
     renderWorkspace();
   });
-  document.getElementById('btn-copy-typst')?.addEventListener('click', () => {
-    navigator.clipboard?.writeText(typstSource).catch(() => {});
-    setToast('Copied Typst manuscript source (.typ)');
+  document.getElementById('btn-copy-pub')?.addEventListener('click', () => {
+    navigator.clipboard?.writeText(renderedSource).catch(() => {});
+    setToast(`Copied ${state.publishFormat.toUpperCase()} manuscript source to clipboard`);
   });
   document.getElementById('btn-gen-ann-rep')?.addEventListener('click', () => {
     const report = state.docs
@@ -1723,6 +2107,89 @@ ${state.manuscriptBody}
       .join('\n\n');
     navigator.clipboard?.writeText(report).catch(() => {});
     setToast(`Generated Markdown Annotation Report across ${state.docs.length} documents (copied to clipboard)`);
+  });
+}
+
+// ============================================================================
+// 9. Studio Settings, CPU Model Packs, Cloud/LAN Sync & Migration Center
+// ============================================================================
+
+function renderSettingsView(container: HTMLElement) {
+  container.innerHTML = renderSettingsViewHtml(state.modelPacks, 1024, state.lastSyncInfo);
+
+  document.getElementById('btn-refresh-packs')?.addEventListener('click', async () => {
+    state.modelPacks = await fetchModelPackDiagnostics();
+    setToast(`Verified ${state.modelPacks.length} MIT/Apache-2.0 CPU Model Packs (zero GPL/AGPL/NC models)`);
+    renderWorkspace();
+  });
+
+  document.getElementById('btn-run-cloud-sync')?.addEventListener('click', async () => {
+    const rep = await invokeDesktop<{ applied_ops: number; files_scanned: number }>('sync_cloud_folder_ops');
+    state.lastSyncInfo = rep
+      ? `Replayed ${rep.applied_ops} CRDT ops across ${rep.files_scanned} device logs · 0 conflicts`
+      : `Replayed op-logs at ${new Date().toLocaleTimeString()} · 0 conflicts · BLAKE3 CAS verified`;
+    setToast('Cloud-folder CRDT op-log replay complete');
+    renderWorkspace();
+  });
+
+  document.getElementById('btn-test-browser-capture')?.addEventListener('click', async () => {
+    const payload = {
+      items: [
+        {
+          title: 'Browser-Captured Paper: Clean-Sheet Desktop Academic Engineering',
+          creators: [{ firstName: 'Ada', lastName: 'Lovelace' }],
+          date: '2026-04-12',
+          publicationTitle: 'Journal of Local-First Scholarship',
+          DOI: '10.1000/folio.capture.2026',
+        },
+      ],
+    };
+    await invokeDesktop('capture_browser_json', { libraryId: 'default', payload });
+    if (!state.docs.some((d) => d.citekey === 'lovelace2026browser')) {
+      state.docs.unshift({
+        id: `doc-cap-${Date.now()}`,
+        doc_kind: 'vanilla',
+        title: 'Browser-Captured Paper: Clean-Sheet Desktop Academic Engineering',
+        authors_display: 'Lovelace, Ada',
+        year: 2026,
+        venue: 'Journal of Local-First Scholarship',
+        reading_stage: 'Unread',
+        rating: 4,
+        is_favourite: false,
+        page_or_spine_cnt: 12,
+        citekey: 'lovelace2026browser',
+        doi: '10.1000/folio.capture.2026',
+        tags: ['browser-capture'],
+        auto_tags: ['local-first'],
+        abstract_text: 'Captured via Folio Studio Manifest V3 Browser Extension -> 127.0.0.1:23119/connector/saveItems.',
+        excerpt_html: '<p>Captured via Folio Studio Browser Connector (Zotero Translator compatible).</p>',
+        portals: [],
+      });
+    }
+    setToast('Captured reference @lovelace2026browser via localhost connector (127.0.0.1:23119)');
+    renderApp();
+  });
+
+  document.getElementById('btn-lan-listen')?.addEventListener('click', () => {
+    state.lastSyncInfo = 'LAN P2P TCP listener ready on 0.0.0.0:23120 · Run `folio-cli lan-serve` / `lan-sync` for direct peer transfer';
+    setToast('Local LAN P2P sync protocol ready (op-logs + BLAKE3 verified blobs)');
+    renderWorkspace();
+  });
+
+  document.getElementById('btn-ankiconnect-ping')?.addEventListener('click', () => {
+    setToast('AnkiConnect v6 client configured for http://127.0.0.1:8765 (use Active Recall → Push via AnkiConnect)');
+  });
+
+  document.getElementById('btn-wizard-qiqqa')?.addEventListener('click', () => {
+    setToast('Classic Qiqqa Importer ready: Qiqqa.library, Intranet Issue #145, .brain→JSONCanvas, binary WPF ISF & Qiqqa.pwds');
+  });
+
+  document.getElementById('btn-wizard-zotero')?.addEventListener('click', () => {
+    setToast('Zotero Local Importer ready: reads zotero.sqlite + storage/ PDFs/EPUBs & collections');
+  });
+
+  document.getElementById('btn-wizard-docx')?.addEventListener('click', () => {
+    setToast('Legacy Qiqqa InCite .docx Migrator ready: converts MERGEFIELD .wWw...QIQQA_CLUSTER to portable [@citekey]');
   });
 }
 

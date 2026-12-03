@@ -43,7 +43,10 @@ pub struct CitationNetworkAnalysis {
 
 /// Builds a directed citation graph, runs PageRank, Leiden community detection, co-citation,
 /// bibliographic coupling, and computes deterministic 2D layout coordinates.
-pub fn analyze_citation_network(edges: &[CitationEdge], max_pairs: usize) -> CitationNetworkAnalysis {
+pub fn analyze_citation_network(
+    edges: &[CitationEdge],
+    max_pairs: usize,
+) -> CitationNetworkAnalysis {
     let mut g: DiGraph<String, ()> = DiGraph::new();
     let mut key_to_idx: HashMap<String, NodeIndex> = HashMap::new();
     let mut idx_to_key: Vec<String> = Vec::new();
@@ -151,7 +154,11 @@ pub fn analyze_citation_network(edges: &[CitationEdge], max_pairs: usize) -> Cit
         let rvec: Vec<usize> = refs.iter().copied().collect();
         for i in 0..rvec.len() {
             for j in (i + 1)..rvec.len() {
-                let pair = if rvec[i] < rvec[j] { (rvec[i], rvec[j]) } else { (rvec[j], rvec[i]) };
+                let pair = if rvec[i] < rvec[j] {
+                    (rvec[i], rvec[j])
+                } else {
+                    (rvec[j], rvec[i])
+                };
                 *cocite_counts.entry(pair).or_default() += 1;
             }
         }
@@ -164,7 +171,11 @@ pub fn analyze_citation_network(edges: &[CitationEdge], max_pairs: usize) -> Cit
         let cvec: Vec<usize> = citers.iter().copied().collect();
         for i in 0..cvec.len() {
             for j in (i + 1)..cvec.len() {
-                let pair = if cvec[i] < cvec[j] { (cvec[i], cvec[j]) } else { (cvec[j], cvec[i]) };
+                let pair = if cvec[i] < cvec[j] {
+                    (cvec[i], cvec[j])
+                } else {
+                    (cvec[j], cvec[i])
+                };
                 *coupling_counts.entry(pair).or_default() += 1;
             }
         }
@@ -202,7 +213,8 @@ fn top_related_pairs(
     idx_to_key: &[String],
     limit: usize,
 ) -> Vec<RelatedWorkPair> {
-    let mut vec: Vec<((usize, usize), usize)> = counts.into_iter().filter(|(_, c)| *c >= 1).collect();
+    let mut vec: Vec<((usize, usize), usize)> =
+        counts.into_iter().filter(|(_, c)| *c >= 1).collect();
     vec.sort_by_key(|a| std::cmp::Reverse(a.1));
     vec.into_iter()
         .take(limit)
@@ -258,11 +270,36 @@ mod tests {
     #[test]
     fn citation_network_computes_pagerank_cocitation_coupling_and_leiden() {
         let edges = vec![
-            CitationEdge { library_id: "l1".into(), citing_work_key: "A".into(), cited_work_key: "Core1".into(), source_api: "openalex".into() },
-            CitationEdge { library_id: "l1".into(), citing_work_key: "A".into(), cited_work_key: "Core2".into(), source_api: "openalex".into() },
-            CitationEdge { library_id: "l1".into(), citing_work_key: "B".into(), cited_work_key: "Core1".into(), source_api: "openalex".into() },
-            CitationEdge { library_id: "l1".into(), citing_work_key: "B".into(), cited_work_key: "Core2".into(), source_api: "openalex".into() },
-            CitationEdge { library_id: "l1".into(), citing_work_key: "C".into(), cited_work_key: "Core1".into(), source_api: "openalex".into() },
+            CitationEdge {
+                library_id: "l1".into(),
+                citing_work_key: "A".into(),
+                cited_work_key: "Core1".into(),
+                source_api: "openalex".into(),
+            },
+            CitationEdge {
+                library_id: "l1".into(),
+                citing_work_key: "A".into(),
+                cited_work_key: "Core2".into(),
+                source_api: "openalex".into(),
+            },
+            CitationEdge {
+                library_id: "l1".into(),
+                citing_work_key: "B".into(),
+                cited_work_key: "Core1".into(),
+                source_api: "openalex".into(),
+            },
+            CitationEdge {
+                library_id: "l1".into(),
+                citing_work_key: "B".into(),
+                cited_work_key: "Core2".into(),
+                source_api: "openalex".into(),
+            },
+            CitationEdge {
+                library_id: "l1".into(),
+                citing_work_key: "C".into(),
+                cited_work_key: "Core1".into(),
+                source_api: "openalex".into(),
+            },
         ];
         let res = analyze_citation_network(&edges, 5);
         assert_eq!(res.nodes.len(), 5);

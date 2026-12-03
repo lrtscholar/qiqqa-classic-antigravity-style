@@ -71,7 +71,10 @@ pub fn parse_bibtex_entries(bib_src: &str) -> Result<Vec<ScholarlyReference>> {
             .unwrap_or_default();
         let year = entry.date().ok().and_then(|d| match d {
             biblatex::PermissiveType::Typed(biblatex::Date {
-                value: biblatex::DateValue::At(dt) | biblatex::DateValue::After(dt) | biblatex::DateValue::Before(dt),
+                value:
+                    biblatex::DateValue::At(dt)
+                    | biblatex::DateValue::After(dt)
+                    | biblatex::DateValue::Before(dt),
                 ..
             }) => Some(dt.year),
             biblatex::PermissiveType::Typed(biblatex::Date {
@@ -169,12 +172,21 @@ pub fn render_csl_bibliography(
 
 /// JabRef-inspired deterministic citation-key generator (`[auth][year][shorttitle]`)
 /// with collision disambiguation (`ye2024fsrs`, `ye2024fsrsb`, ...).
-pub fn generate_jabref_citekey(ref_item: &ScholarlyReference, existing_keys: &HashSet<String>) -> String {
+pub fn generate_jabref_citekey(
+    ref_item: &ScholarlyReference,
+    existing_keys: &HashSet<String>,
+) -> String {
     let first_author = ref_item
         .authors
         .first()
         .map(|a| {
-            let surname = a.split(',').next().unwrap_or(a).split_whitespace().last().unwrap_or("anon");
+            let surname = a
+                .split(',')
+                .next()
+                .unwrap_or(a)
+                .split_whitespace()
+                .last()
+                .unwrap_or("anon");
             surname
                 .to_lowercase()
                 .chars()
@@ -189,7 +201,9 @@ pub fn generate_jabref_citekey(ref_item: &ScholarlyReference, existing_keys: &Ha
         .map(|y| y.to_string())
         .unwrap_or_else(|| "nd".into());
 
-    const STOPWORDS: &[&str] = &["a", "an", "the", "of", "on", "in", "for", "to", "and", "with"];
+    const STOPWORDS: &[&str] = &[
+        "a", "an", "the", "of", "on", "in", "for", "to", "and", "with",
+    ];
     let short_title = ref_item
         .title
         .split(|c: char| !c.is_alphanumeric())
@@ -423,7 +437,9 @@ pub fn extract_scholarly_meta_from_html(html: &str) -> ScholarlyReference {
                 r.venue = val.to_string();
             }
             "citation_doi" | "dc.identifier" if r.doi.is_none() && val.contains("10.") => {
-                let clean = val.trim_start_matches("doi:").trim_start_matches("https://doi.org/");
+                let clean = val
+                    .trim_start_matches("doi:")
+                    .trim_start_matches("https://doi.org/");
                 r.doi = Some(clean.to_string());
             }
             "citation_arxiv_id" => r.arxiv_id = Some(val.to_string()),
@@ -478,6 +494,372 @@ pub fn parse_openalex_work_json(val: &serde_json::Value) -> (ScholarlyReference,
     (r, refs)
 }
 
+/// Parses a Crossref REST API Work JSON response (`https://api.crossref.org/works/<doi>`).
+pub fn parse_crossref_work_json(val: &serde_json::Value) -> (ScholarlyReference, Vec<String>) {
+    let msg = val.get("message").unwrap_or(val);
+    let title = msg["title"]
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let authors: Vec<String> = msg["author"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|a| {
+                    let fam = a["family"].as_str()?;
+                    let giv = a["given"].as_str().unwrap_or("");
+                    if giv.is_empty() {
+                        Some(fam.to_string())
+                    } else {
+                        Some(format!("{fam}, {giv}"))
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let year = msg["issued"]["date-parts"][0][0]
+        .as_i64()
+        .or_else(|| msg["published-print"]["date-parts"][0][0].as_i64())
+        .map(|y| y as i32);
+    let venue = msg["container-title"]
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let doi = msg["DOI"].as_str().map(String::from);
+    let ref_dois: Vec<String> = msg["reference"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|r| r["DOI"].as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut r = ScholarlyReference {
+        entry_type: "article".into(),
+        title,
+        authors,
+        year,
+        venue,
+        doi,
+        volume: msg["volume"].as_str().map(String::from),
+        issue: msg["issue"].as_str().map(String::from),
+        pages: msg["page"].as_str().map(String::from),
+        ..Default::default()
+    };
+    r.citekey = generate_jabref_citekey(&r, &HashSet::new());
+    (r, ref_dois)
+}
+
+/// Parses a Semantic Scholar Academic Graph API Paper JSON payload (`fields=title,authors,year,venue,externalIds,abstract,references,citations`).
+pub fn parse_semantic_scholar_json(
+    val: &serde_json::Value,
+) -> (ScholarlyReference, Vec<String>, Vec<String>) {
+    let title = val["title"].as_str().unwrap_or_default().to_string();
+    let authors: Vec<String> = val["authors"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|a| a["name"].as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    let year = val["year"].as_i64().map(|y| y as i32);
+    let venue = val["venue"].as_str().unwrap_or_default().to_string();
+    let doi = val["externalIds"]["DOI"].as_str().map(String::from);
+    let arxiv_id = val["externalIds"]["ArXiv"].as_str().map(String::from);
+    let abstract_text = val["abstract"].as_str().map(String::from);
+
+    let extract_ids = |key: &str| -> Vec<String> {
+        val[key]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| {
+                        x["externalIds"]["DOI"]
+                            .as_str()
+                            .or_else(|| x["paperId"].as_str())
+                            .map(String::from)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let references = extract_ids("references");
+    let citations = extract_ids("citations");
+
+    let mut r = ScholarlyReference {
+        entry_type: "article".into(),
+        title,
+        authors,
+        year,
+        venue,
+        doi,
+        arxiv_id,
+        abstract_text,
+        ..Default::default()
+    };
+    r.citekey = generate_jabref_citekey(&r, &HashSet::new());
+    (r, references, citations)
+}
+
+/// Parses an OpenCitations COCI JSON array (`[{"citing":"10...","cited":"10..."}]`).
+pub fn parse_opencitations_json(val: &serde_json::Value) -> Vec<(String, String)> {
+    val.as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let citing = item["citing"].as_str()?.trim();
+                    let cited = item["cited"].as_str()?.trim();
+                    if citing.is_empty() || cited.is_empty() {
+                        None
+                    } else {
+                        Some((citing.to_string(), cited.to_string()))
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Parses an arXiv Atom XML API entry (`http://export.arxiv.org/api/query?id_list=...`).
+pub fn parse_arxiv_atom_xml(xml: &str) -> Option<ScholarlyReference> {
+    static ENTRY_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?s)<entry>(.*?)</entry>").unwrap());
+    static TITLE_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?s)<title>(.*?)</title>").unwrap());
+    static SUMMARY_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?s)<summary>(.*?)</summary>").unwrap());
+    static AUTHOR_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?s)<author>\s*<name>(.*?)</name>").unwrap());
+    static ID_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"<id>https?://arxiv\.org/abs/([^<]+)</id>").unwrap());
+    static PUB_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<published>(\d{4})-").unwrap());
+
+    let entry = ENTRY_RE.captures(xml)?.get(1)?.as_str();
+    let title = TITLE_RE
+        .captures(entry)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().split_whitespace().collect::<Vec<_>>().join(" "))
+        .unwrap_or_default();
+    let abstract_text = SUMMARY_RE
+        .captures(entry)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().split_whitespace().collect::<Vec<_>>().join(" "));
+    let authors: Vec<String> = AUTHOR_RE
+        .captures_iter(entry)
+        .filter_map(|c| c.get(1).map(|m| m.as_str().trim().to_string()))
+        .collect();
+    let arxiv_id = ID_RE
+        .captures(entry)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().trim().to_string());
+    let year = PUB_RE
+        .captures(entry)
+        .and_then(|c| c.get(1))
+        .and_then(|m| m.as_str().parse::<i32>().ok());
+
+    let mut r = ScholarlyReference {
+        entry_type: "article".into(),
+        title,
+        authors,
+        year,
+        venue: "arXiv".into(),
+        arxiv_id,
+        abstract_text,
+        ..Default::default()
+    };
+    r.citekey = generate_jabref_citekey(&r, &HashSet::new());
+    Some(r)
+}
+
+/// Serializes normalized scholarly references to canonical JabRef-friendly BibTeX.
+pub fn export_bibtex(refs: &[ScholarlyReference]) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let mut seen = HashSet::new();
+    for r in refs {
+        let key = if r.citekey.trim().is_empty() {
+            generate_jabref_citekey(r, &seen)
+        } else {
+            r.citekey.clone()
+        };
+        seen.insert(key.clone());
+        let etype = if r.entry_type.is_empty() {
+            "article"
+        } else {
+            r.entry_type.as_str()
+        };
+        let _ = writeln!(out, "@{etype}{{{key},");
+        if !r.title.is_empty() {
+            let _ = writeln!(out, "  title = {{{}}},", r.title);
+        }
+        if !r.authors.is_empty() {
+            let _ = writeln!(out, "  author = {{{}}},", r.authors.join(" and "));
+        }
+        if let Some(y) = r.year {
+            let _ = writeln!(out, "  year = {{{y}}},");
+        }
+        if !r.venue.is_empty() {
+            let field = if etype == "inproceedings" {
+                "booktitle"
+            } else {
+                "journal"
+            };
+            let _ = writeln!(out, "  {field} = {{{}}},", r.venue);
+        }
+        if let Some(ref v) = r.volume {
+            let _ = writeln!(out, "  volume = {{{v}}},");
+        }
+        if let Some(ref p) = r.pages {
+            let _ = writeln!(out, "  pages = {{{p}}},");
+        }
+        if let Some(ref d) = r.doi {
+            let _ = writeln!(out, "  doi = {{{d}}},");
+        }
+        if let Some(ref a) = r.arxiv_id {
+            let _ = writeln!(out, "  eprint = {{{a}}},");
+        }
+        if let Some(ref u) = r.url {
+            let _ = writeln!(out, "  url = {{{u}}},");
+        }
+        out.push_str("}\n\n");
+    }
+    out
+}
+
+/// Parses a Zotero Connector (`POST /connector/saveItems`) or Folio Browser Extension capture
+/// JSON payload into normalized [`ScholarlyReference`] records.
+pub fn parse_browser_capture_payload(payload: &serde_json::Value) -> Vec<ScholarlyReference> {
+    let items = payload["items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_else(|| vec![payload.clone()]);
+    let mut out = Vec::new();
+    for item in items {
+        let title = item["title"]
+            .as_str()
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if title.is_empty() {
+            continue;
+        }
+        let mut authors = Vec::new();
+        if let Some(creators) = item["creators"].as_array() {
+            for c in creators {
+                if let Some(last) = c["lastName"].as_str() {
+                    let first = c["firstName"].as_str().unwrap_or("");
+                    authors.push(if first.is_empty() {
+                        last.to_string()
+                    } else {
+                        format!("{last}, {first}")
+                    });
+                } else if let Some(name) = c["name"].as_str() {
+                    authors.push(name.to_string());
+                }
+            }
+        } else if let Some(arr) = item["authors"].as_array() {
+            for a in arr {
+                if let Some(s) = a.as_str() {
+                    authors.push(s.to_string());
+                }
+            }
+        }
+        let year = item["year"].as_i64().map(|y| y as i32).or_else(|| {
+            item["date"]
+                .as_str()
+                .and_then(|d| d.get(0..4))
+                .and_then(|y| y.parse::<i32>().ok())
+        });
+        let mut r = ScholarlyReference {
+            entry_type: "article".into(),
+            title,
+            authors,
+            year,
+            venue: item["publicationTitle"]
+                .as_str()
+                .or_else(|| item["venue"].as_str())
+                .unwrap_or_default()
+                .to_string(),
+            doi: item["DOI"]
+                .as_str()
+                .or_else(|| item["doi"].as_str())
+                .map(String::from),
+            arxiv_id: item["arxivId"].as_str().map(String::from),
+            url: item["pdfUrl"]
+                .as_str()
+                .or_else(|| item["url"].as_str())
+                .map(String::from),
+            abstract_text: item["abstractNote"]
+                .as_str()
+                .or_else(|| item["abstract"].as_str())
+                .map(String::from),
+            ..Default::default()
+        };
+        r.citekey = generate_jabref_citekey(&r, &HashSet::new());
+        out.push(r);
+    }
+    out
+}
+
+/// Clean-sheet MIT/Apache-2.0 minimal Author-Year CSL 1.0.2 style (avoids CC-BY-SA archive).
+pub const CLEAN_SHEET_AUTHOR_YEAR_CSL: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">
+  <info>
+    <title>Folio Author-Year</title>
+    <id>http://folio-studio.local/styles/author-year</id>
+    <updated>2026-01-01T00:00:00+00:00</updated>
+  </info>
+  <citation>
+    <layout prefix="(" suffix=")" delimiter="; ">
+      <group delimiter=", ">
+        <names variable="author"><name form="short" and="symbol"/></names>
+        <date variable="issued"><date-part name="year"/></date>
+      </group>
+    </layout>
+  </citation>
+  <bibliography>
+    <layout suffix=".">
+      <group delimiter=". ">
+        <names variable="author"><name name-as-sort-order="all" and="symbol" delimiter=", "/></names>
+        <date variable="issued" prefix="(" suffix=")"><date-part name="year"/></date>
+        <text variable="title"/>
+        <text variable="container-title" font-style="italic"/>
+      </group>
+    </layout>
+  </bibliography>
+</style>"#;
+
+/// Clean-sheet MIT/Apache-2.0 minimal Numeric (IEEE-like) CSL 1.0.2 style.
+pub const CLEAN_SHEET_NUMERIC_CSL: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">
+  <info>
+    <title>Folio Numeric</title>
+    <id>http://folio-studio.local/styles/numeric</id>
+    <updated>2026-01-01T00:00:00+00:00</updated>
+  </info>
+  <citation>
+    <layout prefix="[" suffix="]" delimiter=", ">
+      <text variable="citation-number"/>
+    </layout>
+  </citation>
+  <bibliography>
+    <layout suffix=".">
+      <text variable="citation-number" prefix="[" suffix="] "/>
+      <group delimiter=", ">
+        <names variable="author"><name delimiter=", "/></names>
+        <text variable="title" quotes="true"/>
+        <text variable="container-title" font-style="italic"/>
+        <date variable="issued"><date-part name="year"/></date>
+      </group>
+    </layout>
+  </bibliography>
+</style>"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -500,7 +882,13 @@ mod tests {
         let k1 = generate_jabref_citekey(&parsed[0], &used);
         assert_eq!(k1, "ye2024stochastic");
         used.insert(k1);
-        assert_eq!(generate_jabref_citekey(&parsed[0], &used), "ye2024stochasticb");
+        assert_eq!(
+            generate_jabref_citekey(&parsed[0], &used),
+            "ye2024stochasticb"
+        );
+
+        let exported_bib = export_bibtex(&parsed);
+        assert!(exported_bib.contains("@article{ye2024fsrs,"));
 
         let ris = export_ris(&parsed);
         let back = parse_ris(&ris);
@@ -516,5 +904,82 @@ mod tests {
         assert_eq!(meta.title, "XY-Cut++: Advanced Layout Ordering");
         assert_eq!(meta.doi.as_deref(), Some("10.48550/arXiv.2504.10258"));
         assert_eq!(meta.citekey, "liu2025cut");
+    }
+
+    #[test]
+    fn parses_crossref_semantic_scholar_opencitations_arxiv_browser_and_renders_csl() {
+        let cr = serde_json::json!({
+            "message": {
+                "title": ["Active Learning Reviews"],
+                "author": [{"family": "van de Schoot", "given": "Rens"}],
+                "issued": {"date-parts": [[2021]]},
+                "container-title": ["Nature Machine Intelligence"],
+                "DOI": "10.1038/s42256-020-00287-7",
+                "reference": [{"DOI": "10.1000/ref1"}]
+            }
+        });
+        let (cr_ref, cr_refs) = parse_crossref_work_json(&cr);
+        assert_eq!(cr_ref.year, Some(2021));
+        assert_eq!(cr_refs, vec!["10.1000/ref1"]);
+
+        let s2 = serde_json::json!({
+            "title": "FSRS Scheduling",
+            "authors": [{"name": "Jarrett Ye"}],
+            "year": 2022,
+            "venue": "KDD",
+            "externalIds": {"DOI": "10.1145/3534678.3539081", "ArXiv": "2206.00001"},
+            "references": [{"externalIds": {"DOI": "10.1000/wozniak"}}],
+            "citations": [{"paperId": "s2-cite-1"}]
+        });
+        let (s2_ref, refs, cits) = parse_semantic_scholar_json(&s2);
+        assert_eq!(s2_ref.arxiv_id.as_deref(), Some("2206.00001"));
+        assert_eq!(refs, vec!["10.1000/wozniak"]);
+        assert_eq!(cits, vec!["s2-cite-1"]);
+
+        let oc = serde_json::json!([{"citing": "10.1/a", "cited": "10.1/b"}]);
+        assert_eq!(
+            parse_opencitations_json(&oc),
+            vec![("10.1/a".into(), "10.1/b".into())]
+        );
+
+        let atom = r#"<feed><entry>
+            <id>http://arxiv.org/abs/2504.10258v1</id>
+            <published>2025-04-14T12:00:00Z</published>
+            <title>XY-Cut++: Layout Ordering</title>
+            <summary>Multi-column PDF ordering.</summary>
+            <author><name>Wei Liu</name></author>
+        </entry></feed>"#;
+        let ax = parse_arxiv_atom_xml(atom).unwrap();
+        assert_eq!(ax.arxiv_id.as_deref(), Some("2504.10258v1"));
+        assert_eq!(ax.year, Some(2025));
+
+        let cap = serde_json::json!({
+            "items": [{
+                "title": "Browser Captured Paper",
+                "creators": [{"firstName": "Ada", "lastName": "Lovelace"}],
+                "date": "2025-01-10",
+                "DOI": "10.1000/browser.1"
+            }]
+        });
+        let captured = parse_browser_capture_payload(&cap);
+        assert_eq!(captured.len(), 1);
+        assert_eq!(captured[0].citekey, "lovelace2025browser");
+
+        // End-to-end Hayagriva + Citationberg CSL 1.0.2 rendering with clean-sheet MIT styles!
+        let ck = cr_ref.citekey.clone();
+        let bib = export_bibtex(&[cr_ref]);
+        let (inlines, bib_entries) =
+            render_csl_bibliography(&bib, &[ck.as_str()], CLEAN_SHEET_AUTHOR_YEAR_CSL, &[])
+                .unwrap();
+        assert_eq!(inlines.len(), 1);
+        assert!(inlines[0].contains("2021"));
+        assert_eq!(bib_entries.len(), 1);
+        assert!(bib_entries[0].contains("Active Learning Reviews"));
+
+        let (num_inlines, num_bib) =
+            render_csl_bibliography(&bib, &[ck.as_str()], CLEAN_SHEET_NUMERIC_CSL, &[]).unwrap();
+        assert_eq!(num_inlines.len(), 1);
+        assert!(num_inlines[0].contains('1'));
+        assert_eq!(num_bib.len(), 1);
     }
 }

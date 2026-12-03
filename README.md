@@ -10,12 +10,12 @@ All domain logic lives in a strictly UI-agnostic headless Rust workspace (`crate
 
 | Layer | Crates | Key Capabilities |
 |---|---|---|
-| **1. Core Model, Storage & Sync** | `folio-model`, `folio-store`, `folio-sync` | Shared UUIDv7 IDs & `UniversalAnchor`, 15-table WAL SQLite + 4×16-bit SimHash LSH bands + covering keyset pagination, immutable BLAKE3 blob CAS, cloud-folder-safe `ops/ops-<device>.zlog` CRDT op-logs + LAN P2P wire framing |
-| **2. Ingestion, PDF, EPUB & Search** | `folio-ingest`, `folio-pdf`, `folio-epub`, `folio-search` | Watch Folders (`path;tag1;tag2`), exact BLAKE3 + SimHash near-dedup, Vanilla References, XY-Cut++ multi-column reading order, KOReader smart crop, Sioyek Smart Jump, EPUB 2/3 CFI + W3C `TextQuoteSelector`, Tantivy BM25F + quantized I8 vector RRF hybrid search & grounded extractive QA |
-| **3. Ink, Notes & Brainstorm** | `folio-ink`, `folio-notes`, `folio-canvas` | Calligraphic pressure/tilt `kurbo` outlines, delta-quantized `zstd` strokes, `rstar` R-tree hit-testing/lasso, deterministic snap-to-shape, Saber-style smart HSL dark-mode inversion, SVG export, `comrak` + `yrs` CRDT notes with `[[wikilinks]]`/backlinks, `obsidianmd/jsoncanvas` 1.0 codec |
-| **4. Recall, Review, Citations & Output** | `folio-srs`, `folio-citations`, `folio-review`, `folio-graph`, `folio-publish` | Native `fsrs` v7.0 (zero Burn/GPU), 1-click highlight & image-occlusion cards, Anki `.apkg` + AnkiConnect, `hayagriva` + `citationberg` CSL 1.0.2 + JabRef citekeys/linting + RIS/BibTeX/OpenAlex, YAKE AutoTags + Expedition clustering + ASReview ELAS-Ultra SVM screening, `petgraph` PageRank + co-citation + bibliographic coupling + `leiden-rs` communities, Annotation Reports, SpeedRead RSVP, Typst manuscripts & InCite Word clusters |
-| **5. Local CPU ML, Speech & Importers** | `folio-ml`, `folio-speech`, `folio-import-qiqqa`, `folio-import-zotero` | Verified CPU Model-Pack SPDX/BLAKE3/LRU RAM governance + Kokoro non-VNNI INT8 guardrail + pure-Rust static embeddings, Kokoro word-timed read-aloud + audio-synced ink sessions, complete Classic Qiqqa importer (12 audited legacy quirks + pure-Rust MS-NRBF `.brain` -> JSONCanvas 1.0), safe read-only `zotero.sqlite` + storage importer |
-| **6. Facade, CLI & Desktop Shell** | `folio-app`, `apps/cli`, `apps/desktop` | `StudioEngine` coordinator + P0–P4 priority scheduler, `folio-cli` (`init`, `ingest`, `import-qiqqa`, `import-zotero`, `search`, `report`, `sync`, `qiqqa-compat`, `bench`), and Tauri v2 + TypeScript desktop studio with multi-window Portals & `studio-pdf://` protocol |
+| **1. Core Model, Storage & Sync** | `folio-model`, `folio-store`, `folio-sync` | Shared UUIDv7 IDs & `UniversalAnchor`, 15-table WAL SQLite + 4×16-bit SimHash LSH bands + covering keyset pagination, immutable BLAKE3 blob CAS, cloud-folder-safe `ops/ops-<device>.zlog` CRDT op-logs + **live TCP Local LAN P2P sync** (`serve_lan_sync_once` / `sync_with_lan_peer`) |
+| **2. Ingestion, PDF, EPUB & Search** | `folio-ingest`, `folio-pdf`, `folio-epub`, `folio-search` | Watch Folders (`path;tag1;tag2`), exact BLAKE3 + SimHash near-dedup, Vanilla References, real PDF (`lopdf`) & EPUB 2/3 (`epubcfi`) ingestion, XY-Cut++ multi-column ordering, deterministic scientific layout classifier, KOReader smart crop, Sioyek Smart Jump, vector-ink PDF 1.7 writer & offline SVG/RGBA page tile renderer, Tantivy BM25F + quantized I8 vector RRF + 3rd-stage CPU reranker & grounded extractive QA |
+| **3. Ink, Notes & Brainstorm** | `folio-ink`, `folio-notes`, `folio-canvas` | Calligraphic pressure/tilt `kurbo` + `perfect-freehand` outlines, delta-quantized `zstd` strokes, `rstar` R-tree hit-testing/lasso, layers, deterministic snap-to-shape, Saber-style smart HSL dark-mode inversion, SVG & vector PDF export, `comrak` + `yrs` CRDT notes with `[[wikilinks]]`/backlinks & KaTeX math, `obsidianmd/jsoncanvas` 1.0 codec |
+| **4. Recall, Review, Citations & Output** | `folio-srs`, `folio-citations`, `folio-review`, `folio-graph`, `folio-publish` | Native `fsrs` v7.0 (zero Burn/GPU), 1-click highlight & SVG **Image Occlusion `.apkg`** + live **AnkiConnect v6** client (`127.0.0.1:8765`), `hayagriva` + `citationberg` CSL 1.0.2 with clean-sheet MIT styles, Crossref/OpenAlex/Semantic Scholar/OpenCitations/arXiv parsers + JabRef citekeys, YAKE AutoTags + Expedition clustering + ASReview ELAS-Ultra SVM screening, `petgraph` PageRank + co-citation + bibliographic coupling + `leiden-rs` communities, Annotation Reports, SpeedRead RSVP, **Typst / Pandoc / LaTeX / OOXML Word `.docx` InCite** |
+| **5. Local CPU ML, Speech & Importers** | `folio-ml`, `folio-speech`, `folio-import-qiqqa`, `folio-import-zotero` | Verified CPU Model-Pack SPDX/BLAKE3/LRU RAM governance + disk health diagnostics + Kokoro non-VNNI FP32 guardrail + pure-Rust **SafeTensors Model2Vec** loader + Whisper/OCR CPU dispatch planners, clean-sheet **MIT English G2P phonemizer** + 24 kHz PCM WAV encoder + audio-synced ink sessions, complete **Classic Qiqqa importer** (12 audited legacy quirks, binary WPF ISF stroke decoder, MS-NRBF `.brain` → JSONCanvas 1.0, and **legacy Word `.docx` InCite `MERGEFIELD` migrator**), safe read-only `zotero.sqlite` + storage importer |
+| **6. Facade, CLI, Extension & Desktop Shell** | `folio-app`, `apps/cli`, `apps/desktop`, `extensions/browser-capture` | `StudioEngine` coordinator + localhost HTTP browser capture server (`127.0.0.1:23119`), `folio-cli` (`init`, `ingest`, `import-qiqqa`, `import-zotero`, `search`, `ask`, `report`, `sync`, `lan-serve`, `lan-sync`, `connector`, `format-docx`, `migrate-docx`, `models`, `qiqqa-compat`, `bench`), Manifest V3 Browser Extension, and **Tauri v2 + TypeScript desktop studio** (CodeMirror 6 + KaTeX + `perfect-freehand` + multi-tab reader + writing margin + `studio-pdf://` protocol + multi-monitor Portals) |
 
 ---
 
@@ -23,6 +23,7 @@ All domain logic lives in a strictly UI-agnostic headless Rust workspace (`crate
 
 ### 1. Run Rust Tests, Lints & Classic Qiqqa Parity Gates
 ```bash
+cargo fmt --all -- --check
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 bash oracles/qiqqa-parity/verify_parity.sh
@@ -33,20 +34,37 @@ bash oracles/qiqqa-parity/verify_parity.sh
 cargo run --release -p folio-cli -- bench --docs 100000 --tantivy-docs 10000 --strokes 10000 --elas-docs 2000
 ```
 
-### 3. Migrate a Classic Qiqqa or Zotero Library via CLI
+### 3. CLI Research, Migration, Sync & Publishing Workflows
 ```bash
-# Classic Qiqqa (supports Qiqqa.library, Intranet Issue #145, .brain, ISF inks, OCR WordList v3, Qiqqa.pwds)
-cargo run --release -p folio-cli -- --studio ./my-studio import-qiqqa /path/to/QiqqaLibrary
+# Migrate a Classic Qiqqa library (Qiqqa.library, Intranet Issue #145, .brain, binary WPF ISF, OCR WordList v3, Qiqqa.pwds)
+folio-cli --studio ./my-studio import-qiqqa /path/to/QiqqaLibrary
 
-# Zotero (read-only zotero.sqlite + storage/ PDF & EPUB attachments)
-cargo run --release -p folio-cli -- --studio ./my-studio import-zotero /path/to/Zotero
+# Migrate legacy Classic Qiqqa Word .docx InCite MERGEFIELD clusters into portable [@citekey] citations
+folio-cli --studio ./my-studio migrate-docx paper_old.docx paper_migrated.docx
+
+# Format inline [@citekey] citations & append clean-sheet CSL bibliography inside a Word .docx
+folio-cli --studio ./my-studio format-docx draft.docx formatted.docx --citekey ye2022stochastic
+
+# Migrate a local Zotero library (read-only zotero.sqlite + storage/ PDF & EPUB attachments)
+folio-cli --studio ./my-studio import-zotero /path/to/Zotero
+
+# Grounded extractive QA over your local library (zero cloud LLMs)
+folio-cli --studio ./my-studio ask "How does FSRS update memory stability?"
+
+# Inspect local CPU ISA profile, Kokoro FP32/INT8 guardrail & offline Model Pack BLAKE3 status
+folio-cli --studio ./my-studio models
+
+# Start local browser capture connector (for extensions/browser-capture/) or LAN P2P sync peer
+folio-cli --studio ./my-studio connector --bind 127.0.0.1:23119
+folio-cli --studio ./my-studio lan-serve --bind 0.0.0.0:23120
 ```
 
 ### 4. Build Desktop Shell (Windows x64 & macOS Apple Silicon / Intel)
 ```bash
-# Frontend assets
+# Frontend assets (CodeMirror 6 + KaTeX + perfect-freehand)
 cd apps/desktop
-npm install
+npm ci
+npm run typecheck
 npm run build
 
 # Native Tauri v2 desktop bundle (run on Windows x64 or macOS host with Tauri CLI v2)
@@ -56,6 +74,7 @@ cargo tauri build
 ---
 
 ## License Hygiene
-Core workspace crates are dual-licensed under **MIT OR Apache-2.0** and audited against `deny.toml`:
-- Zero GPL/AGPL/Non-Commercial crate dependencies (`mupdf-sys`, `espeak-rs`, and `hayagriva/archive` CC-BY-SA styles are explicitly excluded).
+Core workspace crates are dual-licensed under **MIT OR Apache-2.0** and audited against [`deny.toml`](deny.toml):
+- Zero GPL/AGPL/LGPL/Non-Commercial/CC-BY-SA crate or npm dependencies (`mupdf-sys`, `espeak-rs`, and `hayagriva/archive` CC-BY-SA styles are explicitly excluded; clean-sheet MIT CSL 1.0.2 XML styles and MIT G2P phonemization are embedded directly).
 - Copyleft academic tools (Zotero, Anki, Xournal++, Rnote, Saber, Sioyek, KOReader, JabRef, Logseq) are integrated strictly via open format interoperability or clean-sheet Rust re-implementation.
+

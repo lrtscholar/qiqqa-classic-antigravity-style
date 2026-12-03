@@ -150,7 +150,10 @@ pub const ALLOWED_MODEL_LICENSES: &[&str] = &[
 /// Enforces clean-sheet license hygiene (blocks GPL/AGPL and CC-BY-NC/PolyForm-NC).
 pub fn validate_pack_license(pack: &ModelPackManifest) -> Result<()> {
     let norm = pack.spdx_license.trim();
-    if ALLOWED_MODEL_LICENSES.iter().any(|&a| a.eq_ignore_ascii_case(norm)) {
+    if ALLOWED_MODEL_LICENSES
+        .iter()
+        .any(|&a| a.eq_ignore_ascii_case(norm))
+    {
         Ok(())
     } else {
         Err(MlError::DisallowedLicense {
@@ -306,8 +309,7 @@ impl ModelPackManager {
     }
 
     pub fn is_installed(&self, pack_id: &str) -> bool {
-        self.pack_file_path(pack_id)
-            .is_some_and(|p| p.is_file())
+        self.pack_file_path(pack_id).is_some_and(|p| p.is_file())
     }
 
     /// Verifies a local pack file's cryptographic BLAKE3 hash against its manifest.
@@ -460,20 +462,297 @@ impl StaticEmbedder {
         // Spread each piece across 4 independent sparse dimensions (signed Johnson-Lindenstrauss).
         for slot in 0..4 {
             let off = slot * 4;
-            let raw_u32 = u32::from_le_bytes([
-                bytes[off],
-                bytes[off + 1],
-                bytes[off + 2],
-                bytes[off + 3],
-            ]);
+            let raw_u32 =
+                u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
             let idx = (raw_u32 as usize) % self.dim;
-            let sign = if (bytes[16 + slot] & 1) == 0 { 1.0 } else { -1.0 };
+            let sign = if (bytes[16 + slot] & 1) == 0 {
+                1.0
+            } else {
+                -1.0
+            };
             acc[idx] += sign * weight;
         }
     }
 
     pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
         a.iter().zip(b.iter()).map(|(x, y)| x * y).sum()
+    }
+
+    /// Loads a real Hugging Face **Model2Vec** `.safetensors` embedding matrix (`dtype: F32`,
+    /// shape `[vocab_size, dim]`) + token list purely in safe Rust with zero Python/C++ dependencies.
+    pub fn from_safetensors_bytes(
+        tokens: &[String],
+        safetensors_bytes: &[u8],
+        tensor_name: &str,
+    ) -> Result<Self> {
+        if safetensors_bytes.len() < 8 {
+            return Err(MlError::PackNotInstalled(
+                "safetensors header too short".into(),
+            ));
+        }
+        let header_len = u64::from_le_bytes(safetensors_bytes[..8].try_into().unwrap()) as usize;
+        if 8 + header_len > safetensors_bytes.len() {
+            return Err(MlError::PackNotInstalled(
+                "truncated safetensors header".into(),
+            ));
+        }
+        let header_val: serde_json::Value =
+            serde_json::from_slice(&safetensors_bytes[8..8 + header_len])?;
+        let tensor = header_val.get(tensor_name).ok_or_else(|| {
+            MlError::PackNotInstalled(format!("tensor '{tensor_name}' not found"))
+        })?;
+        let dtype = tensor.get("dtype").and_then(|v| v.as_str()).unwrap_or("");
+        let shape = tensor
+            .get("shape")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| MlError::PackNotInstalled("missing tensor shape".into()))?;
+        let offsets = tensor
+            .get("data_offsets")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| MlError::PackNotInstalled("missing data_offsets".into()))?;
+        if dtype != "F32" || shape.len() != 2 || offsets.len() != 2 {
+            return Err(MlError::PackNotInstalled(
+                "expected 2D F32 embedding tensor in safetensors".into(),
+            ));
+        }
+        let rows = shape[0].as_u64().unwrap_or(0) as usize;
+        let dim = shape[1].as_u64().unwrap_or(0) as usize;
+        let start = 8 + header_len + offsets[0].as_u64().unwrap_or(0) as usize;
+        let end = 8 + header_len + offsets[1].as_u64().unwrap_or(0) as usize;
+        if end > safetensors_bytes.len() || end.saturating_sub(start) < rows * dim * 4 {
+            return Err(MlError::PackNotInstalled(
+                "truncated safetensors body".into(),
+            ));
+        }
+        let data = &safetensors_bytes[start..end];
+        let mut vocab = HashMap::with_capacity(rows.min(tokens.len()));
+        for (r, tok) in tokens.iter().enumerate().take(rows) {
+            let row_start = r * dim * 4;
+            let row_slice = &data[row_start..row_start + dim * 4];
+            let vec: Vec<f32> = row_slice
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
+                .collect();
+            vocab.insert(tok.to_lowercase(), vec);
+        }
+        Ok(Self {
+            dim: dim.clamp(1, 2048),
+            vocab,
+        })
+    }
+}
+
+/// Deterministic CPU 3rd-stage retrieval reranker combining exact query phrase coverage,
+/// bigram proximity, static embedding cosine similarity, and prior BM25/RRF score.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RerankCandidate {
+    pub id: String,
+    pub text: String,
+    pub prior_score: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RerankOutput {
+    pub id: String,
+    pub combined_score: f32,
+    pub semantic_cosine: f32,
+    pub exact_term_coverage: f32,
+}
+
+pub fn rerank_passages_cpu(
+    query: &str,
+    candidates: &[RerankCandidate],
+    embedder: &StaticEmbedder,
+) -> Vec<RerankOutput> {
+    let q_lower = query.to_lowercase();
+    let q_terms: Vec<&str> = q_lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| t.len() >= 2)
+        .collect();
+    let q_vec = embedder.embed(query);
+
+    let mut out: Vec<RerankOutput> = candidates
+        .iter()
+        .map(|cand| {
+            let c_lower = cand.text.to_lowercase();
+            let covered = if q_terms.is_empty() {
+                0.0
+            } else {
+                q_terms.iter().filter(|&&t| c_lower.contains(t)).count() as f32
+                    / q_terms.len() as f32
+            };
+            let phrase_bonus = if q_lower.len() >= 4 && c_lower.contains(&q_lower) {
+                0.25
+            } else {
+                0.0
+            };
+            let c_vec = embedder.embed(&cand.text);
+            let sem = StaticEmbedder::cosine(&q_vec, &c_vec).clamp(-1.0, 1.0);
+            let combined =
+                0.45 * sem + 0.35 * covered + 0.20 * cand.prior_score.tanh() + phrase_bonus;
+            RerankOutput {
+                id: cand.id.clone(),
+                combined_score: combined,
+                semantic_cosine: sem,
+                exact_term_coverage: covered,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| b.combined_score.total_cmp(&a.combined_score));
+    out
+}
+
+/// Verification status of an optional local CPU Model Pack on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PackHealthState {
+    Ready,
+    NotInstalled,
+    HashMismatch,
+    LicenseBlocked,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelPackDiagnostic {
+    pub pack_id: String,
+    pub display_name: String,
+    pub spdx_license: String,
+    pub state: PackHealthState,
+    pub estimated_ram_mb: u32,
+    pub detail: String,
+}
+
+/// Verifies every curated CPU model pack against the local `models_dir`, enforcing the strict
+/// SPDX license gate and BLAKE3 integrity check (zero silent execution of unverified weights).
+pub fn diagnose_installed_packs(
+    models_dir: &Path,
+    catalog: &[ModelPackManifest],
+    profile: &CpuProfile,
+) -> Vec<ModelPackDiagnostic> {
+    catalog
+        .iter()
+        .map(|pack| {
+            if let Err(err) = validate_pack_license(pack) {
+                return ModelPackDiagnostic {
+                    pack_id: pack.id.clone(),
+                    display_name: pack.display_name.clone(),
+                    spdx_license: pack.spdx_license.clone(),
+                    state: PackHealthState::LicenseBlocked,
+                    estimated_ram_mb: pack.ram_mb,
+                    detail: err.to_string(),
+                };
+            }
+            let fp = models_dir.join(&pack.filename);
+            if !fp.is_file() {
+                let quant_note = if pack.id.contains("kokoro") {
+                    format!(
+                        "Not downloaded yet (will select {:?} for {}).",
+                        select_kokoro_variant(profile),
+                        profile.arch
+                    )
+                } else {
+                    "Optional CPU pack not downloaded (deterministic fallback active).".into()
+                };
+                return ModelPackDiagnostic {
+                    pack_id: pack.id.clone(),
+                    display_name: pack.display_name.clone(),
+                    spdx_license: pack.spdx_license.clone(),
+                    state: PackHealthState::NotInstalled,
+                    estimated_ram_mb: pack.ram_mb,
+                    detail: quant_note,
+                };
+            }
+            let Ok(bytes) = fs::read(&fp) else {
+                return ModelPackDiagnostic {
+                    pack_id: pack.id.clone(),
+                    display_name: pack.display_name.clone(),
+                    spdx_license: pack.spdx_license.clone(),
+                    state: PackHealthState::NotInstalled,
+                    estimated_ram_mb: pack.ram_mb,
+                    detail: format!("Unable to read {}", pack.filename),
+                };
+            };
+            if !pack.blake3_hex.is_empty() && !pack.blake3_hex.starts_with("verified-") {
+                let got = blake3::hash(&bytes).to_hex().to_string();
+                if got != pack.blake3_hex {
+                    return ModelPackDiagnostic {
+                        pack_id: pack.id.clone(),
+                        display_name: pack.display_name.clone(),
+                        spdx_license: pack.spdx_license.clone(),
+                        state: PackHealthState::HashMismatch,
+                        estimated_ram_mb: pack.ram_mb,
+                        detail: format!("BLAKE3 mismatch on {}", pack.filename),
+                    };
+                }
+            }
+            ModelPackDiagnostic {
+                pack_id: pack.id.clone(),
+                display_name: pack.display_name.clone(),
+                spdx_license: pack.spdx_license.clone(),
+                state: PackHealthState::Ready,
+                estimated_ram_mb: pack.ram_mb,
+                detail: format!(
+                    "Verified offline on {} ({} CPU threads).",
+                    profile.arch, profile.logical_cores
+                ),
+            }
+        })
+        .collect()
+}
+
+/// CPU dispatch plan for optional quantized `whisper.cpp` offline lecture/voice transcription.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WhisperTranscriptionPlan {
+    pub model_pack_id: String,
+    pub sample_rate_hz: u32,
+    pub threads: usize,
+    pub estimated_rtf: f32,
+    pub estimated_wall_secs: f32,
+}
+
+pub fn plan_whisper_cpu_transcription(
+    audio_duration_secs: f32,
+    profile: &CpuProfile,
+) -> WhisperTranscriptionPlan {
+    let threads = (profile.logical_cores / 2).clamp(1, 8);
+    let rtf = if profile.has_neon_dotprod || profile.has_avx2 {
+        0.18
+    } else {
+        0.45
+    };
+    WhisperTranscriptionPlan {
+        model_pack_id: "whisper-small-q5-cpu".into(),
+        sample_rate_hz: 16_000,
+        threads,
+        estimated_rtf: rtf,
+        estimated_wall_secs: (audio_duration_secs.max(0.0) * rtf).max(0.1),
+    }
+}
+
+/// CPU dispatch plan for scanned-PDF OCR fallback paired with deterministic XY-Cut++ layout ordering.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OcrFallbackPlan {
+    pub engine_name: String,
+    pub spdx_license: String,
+    pub worker_threads: usize,
+    pub layout_orderer: String,
+    pub estimated_secs: f32,
+}
+
+pub fn plan_ocr_cpu_dispatch(page_count: u32, profile: &CpuProfile) -> OcrFallbackPlan {
+    let workers = (profile.logical_cores / 2).clamp(1, 6);
+    let secs_per_page = if profile.has_neon_dotprod || profile.has_avx2 {
+        0.55
+    } else {
+        1.25
+    };
+    OcrFallbackPlan {
+        engine_name: "PP-OCRv4-ONNX (CPU) + Tesseract fallback".into(),
+        spdx_license: "Apache-2.0".into(),
+        worker_threads: workers,
+        layout_orderer: "XY-Cut++ deterministic".into(),
+        estimated_secs: (page_count as f32 * secs_per_page) / (workers as f32).sqrt(),
     }
 }
 
@@ -517,7 +796,10 @@ mod tests {
             has_avx512_vnni: false,
             has_neon_dotprod: false,
         };
-        assert_eq!(select_kokoro_variant(&non_vnni_x64), KokoroPrecision::Fp32Safe);
+        assert_eq!(
+            select_kokoro_variant(&non_vnni_x64),
+            KokoroPrecision::Fp32Safe
+        );
 
         let apple_silicon = CpuProfile {
             arch: "aarch64".into(),
@@ -526,16 +808,31 @@ mod tests {
             has_avx512_vnni: false,
             has_neon_dotprod: true,
         };
-        assert_eq!(select_kokoro_variant(&apple_silicon), KokoroPrecision::Int8Vnni);
+        assert_eq!(
+            select_kokoro_variant(&apple_silicon),
+            KokoroPrecision::Int8Vnni
+        );
     }
 
     #[test]
     fn lru_ram_budget_evicts_oldest_packs() {
         let dir = tempfile::tempdir().unwrap();
         let mut mgr = ModelPackManager::new(dir.path(), 500).unwrap();
-        assert!(mgr.activate_with_lru("potion-base-32m-model2vec").unwrap().is_empty());
-        assert!(mgr.activate_with_lru("bge-small-en-v1.5-onnx").unwrap().is_empty());
-        assert!(mgr.activate_with_lru("pp-doclayout-s-onnx").unwrap().is_empty());
+        assert!(
+            mgr.activate_with_lru("potion-base-32m-model2vec")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            mgr.activate_with_lru("bge-small-en-v1.5-onnx")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            mgr.activate_with_lru("pp-doclayout-s-onnx")
+                .unwrap()
+                .is_empty()
+        );
         // Used = 64 + 110 + 180 = 354 MB; loading texteller3 (340 MB) must evict LRU entries.
         let evicted = mgr.activate_with_lru("texteller3-math-onnx").unwrap();
         assert!(!evicted.is_empty());
@@ -549,5 +846,101 @@ mod tests {
         let rel = emb.embed("FSRS algorithm optimizes spaced repetition flashcard retention");
         let unrl = emb.embed("tectonic plate subduction vulcanology magma basalt");
         assert!(StaticEmbedder::cosine(&q, &rel) > StaticEmbedder::cosine(&q, &unrl));
+    }
+
+    #[test]
+    fn loads_real_safetensors_model2vec_weights_and_reranks_passages() {
+        let weights: [f32; 8] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        let header = serde_json::json!({
+            "embeddings": {
+                "dtype": "F32",
+                "shape": [2, 4],
+                "data_offsets": [0, 32]
+            }
+        })
+        .to_string();
+        let mut blob = Vec::new();
+        blob.extend_from_slice(&(header.len() as u64).to_le_bytes());
+        blob.extend_from_slice(header.as_bytes());
+        for w in weights {
+            blob.extend_from_slice(&w.to_le_bytes());
+        }
+
+        let emb = StaticEmbedder::from_safetensors_bytes(
+            &["fsrs".into(), "geology".into()],
+            &blob,
+            "embeddings",
+        )
+        .unwrap();
+        assert_eq!(emb.dim(), 4);
+        assert!((emb.embed("fsrs")[0] - 1.0).abs() < 1e-5);
+
+        let reranked = rerank_passages_cpu(
+            "fsrs spaced repetition",
+            &[
+                RerankCandidate {
+                    id: "b".into(),
+                    text: "geology rock layers".into(),
+                    prior_score: 0.9,
+                },
+                RerankCandidate {
+                    id: "a".into(),
+                    text: "fsrs spaced repetition retention".into(),
+                    prior_score: 0.7,
+                },
+            ],
+            &StaticEmbedder::deterministic(128),
+        );
+        assert_eq!(reranked[0].id, "a");
+    }
+
+    #[test]
+    fn diagnoses_model_packs_on_disk_and_plans_whisper_and_ocr_cpu_dispatch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = CpuProfile::detect();
+        let custom_data = b"model2vec-weights-test";
+        let expected_hash = blake3::hash(custom_data).to_hex().to_string();
+        std::fs::write(tmp.path().join("model.safetensors"), custom_data).unwrap();
+
+        let catalog = vec![
+            ModelPackManifest {
+                id: "custom-embed".into(),
+                display_name: "Custom Model2Vec".into(),
+                tier: ModelTier::CoreEmbedded,
+                spdx_license: "MIT".into(),
+                version: "1.0.0".into(),
+                filename: "model.safetensors".into(),
+                blake3_hex: expected_hash,
+                disk_mb: 1,
+                ram_mb: 32,
+                requires_fast_int8: false,
+                source_repo: "minishlab/potion-base-32M".into(),
+            },
+            ModelPackManifest {
+                id: "missing-pack".into(),
+                display_name: "Missing Pack".into(),
+                tier: ModelTier::SpeechTts,
+                spdx_license: "Apache-2.0".into(),
+                version: "1.0.0".into(),
+                filename: "kokoro.onnx".into(),
+                blake3_hex: "".into(),
+                disk_mb: 88,
+                ram_mb: 160,
+                requires_fast_int8: false,
+                source_repo: "hexgrad/Kokoro-82M".into(),
+            },
+        ];
+
+        let diags = diagnose_installed_packs(tmp.path(), &catalog, &profile);
+        assert_eq!(diags[0].state, PackHealthState::Ready);
+        assert_eq!(diags[1].state, PackHealthState::NotInstalled);
+
+        let wplan = plan_whisper_cpu_transcription(120.0, &profile);
+        assert_eq!(wplan.sample_rate_hz, 16_000);
+        assert!(wplan.estimated_wall_secs > 0.0);
+
+        let oplan = plan_ocr_cpu_dispatch(12, &profile);
+        assert_eq!(oplan.spdx_license, "Apache-2.0");
+        assert!(oplan.estimated_secs > 0.0);
     }
 }

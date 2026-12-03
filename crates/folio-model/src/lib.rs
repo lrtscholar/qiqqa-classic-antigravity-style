@@ -45,7 +45,10 @@ impl HlcTimestamp {
 
     /// Lexicographically sortable canonical wire string (`{wall:016x}-{counter:04x}-{device}`).
     pub fn to_sortable_string(&self) -> String {
-        format!("{:016x}-{:04x}-{}", self.wall_ms, self.counter, self.device_id)
+        format!(
+            "{:016x}-{:04x}-{}",
+            self.wall_ms, self.counter, self.device_id
+        )
     }
 
     pub fn parse(s: &str) -> Option<Self> {
@@ -182,7 +185,11 @@ pub struct Document {
 }
 
 impl Document {
-    pub fn new_minimal(library_id: impl Into<String>, doc_kind: DocKind, title: impl Into<String>) -> Self {
+    pub fn new_minimal(
+        library_id: impl Into<String>,
+        doc_kind: DocKind,
+        title: impl Into<String>,
+    ) -> Self {
         let now = now_ms();
         Self {
             id: new_id(),
@@ -800,8 +807,15 @@ pub struct OpLogEntry {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum OpPayload {
     UpsertDocument(Box<Document>),
-    SoftDeleteDocument { doc_id: EntityId },
-    AddTag { doc_id: EntityId, name: String, kind: TagKind, score: f32 },
+    SoftDeleteDocument {
+        doc_id: EntityId,
+    },
+    AddTag {
+        doc_id: EntityId,
+        name: String,
+        kind: TagKind,
+        score: f32,
+    },
     UpsertAnchor(Box<Anchor>),
     UpsertAnnotation(Box<Annotation>),
     UpsertPortal(Box<Portal>),

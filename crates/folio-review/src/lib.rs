@@ -42,7 +42,9 @@ pub fn extract_autotags(text: &str, rules: &AutoTagRules, top_n: usize) -> Vec<(
     for tok in text.split(|c: char| !c.is_alphanumeric()) {
         if tok.len() >= 2
             && tok.len() <= 8
-            && tok.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+            && tok
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
             && tok.chars().any(|c| c.is_ascii_uppercase())
         {
             let low = tok.to_lowercase();
@@ -104,10 +106,8 @@ impl SparseTfIdfCorpus {
 
         // Keep terms appearing in at least 1 doc (or >=2 for larger corpora), capped at max_features
         let min_df = if n_docs >= 20 { 2 } else { 1 };
-        let mut terms: Vec<(String, usize)> = df
-            .into_iter()
-            .filter(|(_, c)| *c >= min_df)
-            .collect();
+        let mut terms: Vec<(String, usize)> =
+            df.into_iter().filter(|(_, c)| *c >= min_df).collect();
         terms.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         terms.truncate(max_features);
 
@@ -158,7 +158,9 @@ fn tokenize_academic(text: &str) -> Vec<String> {
     ];
     text.split(|c: char| !c.is_alphanumeric())
         .map(|w| w.to_lowercase())
-        .filter(|w| w.len() >= 3 && !STOP.contains(&w.as_str()) && !w.chars().all(|c| c.is_ascii_digit()))
+        .filter(|w| {
+            w.len() >= 3 && !STOP.contains(&w.as_str()) && !w.chars().all(|c| c.is_ascii_digit())
+        })
         .collect()
 }
 
@@ -172,7 +174,11 @@ pub struct ExpeditionTheme {
 }
 
 /// Replaces legacy single-threaded Gibbs LDA with deterministic spherical k-means++ + c-TF-IDF labeling.
-pub fn build_expedition_themes(documents: &[String], num_themes: usize, max_iters: usize) -> Vec<ExpeditionTheme> {
+pub fn build_expedition_themes(
+    documents: &[String],
+    num_themes: usize,
+    max_iters: usize,
+) -> Vec<ExpeditionTheme> {
     if documents.is_empty() {
         return Vec::new();
     }
@@ -381,7 +387,8 @@ pub fn rank_active_learning_pool(
             let mut step = 1.0f32;
 
             for _epoch in 0..25 {
-                let mut pairs: Vec<(usize, f32, f32)> = Vec::with_capacity(pos_idx.len() + neg_idx.len());
+                let mut pairs: Vec<(usize, f32, f32)> =
+                    Vec::with_capacity(pos_idx.len() + neg_idx.len());
                 for &i in &pos_idx {
                     pairs.push((i, 1.0, pos_weight));
                 }
@@ -442,7 +449,9 @@ pub fn rank_active_learning_pool(
                 .map(|i| {
                     let mut ll_ratio = 0.0f32;
                     for &(tid, val) in &corpus.rows[i] {
-                        ll_ratio += val * ((pos_sum[tid].ln() - log_pos_tot) - (neg_sum[tid].ln() - log_neg_tot));
+                        ll_ratio += val
+                            * ((pos_sum[tid].ln() - log_pos_tot)
+                                - (neg_sum[tid].ln() - log_neg_tot));
                     }
                     let prob = 1.0 / (1.0 + (-ll_ratio).exp());
                     (i, prob)
@@ -510,8 +519,14 @@ mod tests {
         let corpus = SparseTfIdfCorpus::build(&docs, true, 2000);
         // Seed 1 relevant (doc 0) + 1 irrelevant (doc 3); expect docs 1 & 2 ranked ABOVE docs 4 & 5!
         let labels = vec![1, 0, 0, -1, 0, 0];
-        let res = rank_active_learning_pool(&corpus, &labels, ScreeningModel::ElasUltraLinearSvm, 0, 50);
-        let top2: HashSet<usize> = res.ranked_unlabeled.iter().take(2).map(|(i, _)| *i).collect();
+        let res =
+            rank_active_learning_pool(&corpus, &labels, ScreeningModel::ElasUltraLinearSvm, 0, 50);
+        let top2: HashSet<usize> = res
+            .ranked_unlabeled
+            .iter()
+            .take(2)
+            .map(|(i, _)| *i)
+            .collect();
         assert!(top2.contains(&1) && top2.contains(&2), "got top2={top2:?}");
     }
 }

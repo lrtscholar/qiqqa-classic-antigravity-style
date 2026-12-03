@@ -17,10 +17,8 @@ static BLOCKREF_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\(\(([A-Za-z0-9_-]{4,64})\)\)").unwrap());
 static TAG_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:^|\s)#([A-Za-z][A-Za-z0-9_/-]{1,48})").unwrap());
-static MATH_BLOCK_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?s)\$\$(.+?)\$\$").unwrap());
-static MATH_INLINE_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\$([^$\n]+?)\$").unwrap());
+static MATH_BLOCK_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)\$\$(.+?)\$\$").unwrap());
+static MATH_INLINE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$([^$\n]+?)\$").unwrap());
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wikilink {
