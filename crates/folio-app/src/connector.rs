@@ -23,7 +23,17 @@ pub fn serve_browser_connector_once(
     engine: &mut StudioEngine,
     library_id: &str,
 ) -> Result<CaptureResult> {
-    let (mut stream, _) = listener.accept()?;
+    let (stream, _) = listener.accept()?;
+    handle_browser_connector_stream(stream, engine, library_id)
+}
+
+/// Handles an already-accepted TCP stream for the Browser Capture Connector so background
+/// desktop daemons can call `listener.accept()` without holding the `StudioEngine` lock.
+pub fn handle_browser_connector_stream(
+    mut stream: std::net::TcpStream,
+    engine: &mut StudioEngine,
+    library_id: &str,
+) -> Result<CaptureResult> {
     let mut reader = BufReader::new(stream.try_clone()?);
 
     let mut request_line = String::new();

@@ -1,9 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default desktop capabilities for Folio Studio main window and multi-monitor Sioyek Portal windows",
+  "description": "Default desktop capabilities for Folio Studio main window, multi-monitor Sioyek Portal windows, and native file/folder dialogs",
   "windows": ["main", "portal_*"],
   "permissions": [
-    "core:default"
+    "core:default",
+    "dialog:default"
   ]
 }

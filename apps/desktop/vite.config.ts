@@ -23,6 +23,7 @@ export default defineConfig({
           ],
           katex: ['katex'],
           ink: ['perfect-freehand'],
+          pdfjs: ['pdfjs-dist'],
         },
       },
     },

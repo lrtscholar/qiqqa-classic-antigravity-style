@@ -98,6 +98,12 @@ enum Commands {
     },
     /// Migrate a legacy Classic Qiqqa InCite `.docx` (MERGEFIELD clusters) into portable `[@citekey]` markers.
     MigrateDocx { input: PathBuf, output: PathBuf },
+    /// Live online scholarly metadata enrichment (Crossref / OpenAlex / Semantic Scholar / arXiv) by DOI or arXiv ID.
+    Enrich { identifier: String },
+    /// Compile a Typst manuscript in-process (pure Rust Typst v0.15 + live `library.bib`) to a real PDF file.
+    CompileTypst { input: PathBuf, output_pdf: PathBuf },
+    /// Download and BLAKE3-verify a curated MIT/Apache-2.0 CPU Model Pack into `<studio>/models/`.
+    DownloadModel { pack_id: String, url: String },
     /// Inspect local CPU hardware ISA profile & offline Model Pack integrity/license status.
     Models,
     /// Deterministic Classic Qiqqa parity subcommands (compatible with `rust-anything` / `trycmd`).
@@ -289,6 +295,38 @@ fn main() -> Result<()> {
             let (out_bytes, report) = engine.migrate_qiqqa_docx(&lib.id, &raw)?;
             fs::write(&output, out_bytes)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
+        }
+        Commands::Enrich { identifier } => {
+            let mut engine = StudioEngine::open(&cli.studio)?;
+            let lib = engine.ensure_default_library()?;
+            let doc = engine.enrich_document_by_identifier(&lib.id, None, &identifier)?;
+            println!("{}", serde_json::to_string_pretty(&doc)?);
+        }
+        Commands::CompileTypst { input, output_pdf } => {
+            use base64::Engine as _;
+            let mut engine = StudioEngine::open(&cli.studio)?;
+            let lib = engine.ensure_default_library()?;
+            let src = fs::read_to_string(&input)
+                .with_context(|| format!("reading Typst source {}", input.display()))?;
+            let compiled = engine.compile_typst_for_library(&lib.id, &src)?;
+            let pdf_bytes = base64::engine::general_purpose::STANDARD
+                .decode(&compiled.pdf_base64)
+                .context("decoding compiled Typst PDF bytes")?;
+            fs::write(&output_pdf, &pdf_bytes)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "output_pdf": output_pdf.display().to_string(),
+                    "page_count": compiled.page_count,
+                    "pdf_bytes": pdf_bytes.len(),
+                    "warnings": compiled.warnings,
+                }))?
+            );
+        }
+        Commands::DownloadModel { pack_id, url } => {
+            let engine = StudioEngine::open(&cli.studio)?;
+            let receipt = engine.download_model_pack_by_id(&pack_id, &url)?;
+            println!("{}", serde_json::to_string_pretty(&receipt)?);
         }
         Commands::Models => {
             let engine = StudioEngine::open(&cli.studio)?;

@@ -20,6 +20,8 @@ pub enum CitationError {
     CslStyle(String),
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("http fetch error: {0}")]
+    Http(String),
 }
 
 pub type Result<T> = std::result::Result<T, CitationError>;
@@ -521,7 +523,9 @@ pub fn parse_crossref_work_json(val: &serde_json::Value) -> (ScholarlyReference,
         .unwrap_or_default();
     let year = msg["issued"]["date-parts"][0][0]
         .as_i64()
+        .or_else(|| msg["published"]["date-parts"][0][0].as_i64())
         .or_else(|| msg["published-print"]["date-parts"][0][0].as_i64())
+        .or_else(|| msg["published-online"]["date-parts"][0][0].as_i64())
         .map(|y| y as i32);
     let venue = msg["container-title"]
         .as_array()
@@ -860,6 +864,110 @@ pub const CLEAN_SHEET_NUMERIC_CSL: &str = r#"<?xml version="1.0" encoding="utf-8
   </bibliography>
 </style>"#;
 
+fn scholarly_http_agent() -> ureq::Agent {
+    let cfg = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(12)))
+        .user_agent("FolioStudio/0.1 (Clean-Sheet Local Research Manager)")
+        .build();
+    cfg.into()
+}
+
+/// Fetches JSON from a scholarly HTTP endpoint with clean timeout and User-Agent header.
+pub fn fetch_json_url(url: &str) -> Result<serde_json::Value> {
+    let agent = scholarly_http_agent();
+    let body = agent
+        .get(url)
+        .call()
+        .map_err(|e| CitationError::Http(e.to_string()))?
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| CitationError::Http(e.to_string()))?;
+    Ok(serde_json::from_str(&body)?)
+}
+
+/// Fetches raw UTF-8 text (e.g., Atom XML / BibTeX) from a scholarly HTTP endpoint.
+pub fn fetch_text_url(url: &str) -> Result<String> {
+    let agent = scholarly_http_agent();
+    agent
+        .get(url)
+        .call()
+        .map_err(|e| CitationError::Http(e.to_string()))?
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| CitationError::Http(e.to_string()))
+}
+
+/// Live Crossref REST lookup by DOI returning normalized metadata + cited reference DOIs.
+pub fn fetch_crossref_by_doi(doi: &str) -> Result<(ScholarlyReference, Vec<String>)> {
+    let clean = doi.trim().trim_start_matches("https://doi.org/");
+    let val = fetch_json_url(&format!("https://api.crossref.org/works/{clean}"))?;
+    Ok(parse_crossref_work_json(&val))
+}
+
+/// Live OpenAlex REST lookup by DOI returning normalized metadata + referenced work IDs.
+pub fn fetch_openalex_by_doi(doi: &str) -> Result<(ScholarlyReference, Vec<String>)> {
+    let clean = doi.trim().trim_start_matches("https://doi.org/");
+    let val = fetch_json_url(&format!(
+        "https://api.openalex.org/works/https://doi.org/{clean}"
+    ))?;
+    Ok(parse_openalex_work_json(&val))
+}
+
+/// Live Semantic Scholar Graph API lookup returning metadata, backward references, and forward citations.
+pub fn fetch_semantic_scholar_by_doi(
+    doi: &str,
+) -> Result<(ScholarlyReference, Vec<String>, Vec<String>)> {
+    let clean = doi.trim().trim_start_matches("https://doi.org/");
+    let val = fetch_json_url(&format!(
+        "https://api.semanticscholar.org/graph/v1/paper/DOI:{clean}?fields=title,authors,year,venue,abstract,externalIds,references.externalIds,citations.externalIds"
+    ))?;
+    Ok(parse_semantic_scholar_json(&val))
+}
+
+/// Live OpenCitations COCI lookup returning `(citing_doi, cited_doi)` edges.
+pub fn fetch_opencitations_links(doi: &str) -> Result<Vec<(String, String)>> {
+    let clean = doi.trim().trim_start_matches("https://doi.org/");
+    let val = fetch_json_url(&format!(
+        "https://opencitations.net/index/api/v2/citations/doi:{clean}"
+    ))?;
+    Ok(parse_opencitations_json(&val))
+}
+
+/// Live arXiv Atom API lookup by arXiv identifier (e.g., `2504.10258` or `arXiv:2504.10258`).
+pub fn fetch_arxiv_by_id(arxiv_id: &str) -> Result<ScholarlyReference> {
+    let clean = arxiv_id
+        .trim()
+        .trim_start_matches("arXiv:")
+        .trim_start_matches("arxiv:");
+    let xml = fetch_text_url(&format!(
+        "https://export.arxiv.org/api/query?id_list={clean}"
+    ))?;
+    parse_arxiv_atom_xml(&xml)
+        .ok_or_else(|| CitationError::Http(format!("arXiv entry not found for {clean}")))
+}
+
+/// Smart live online resolver accepting either a DOI (`10.xxxx/...`) or arXiv ID (`2504.10258`),
+/// cascading Crossref → OpenAlex → Semantic Scholar cleanly so references enrich reliably.
+pub fn enrich_reference_online(identifier: &str) -> Result<(ScholarlyReference, Vec<String>)> {
+    let trimmed = identifier.trim();
+    if trimmed.to_lowercase().starts_with("arxiv:")
+        || (trimmed.contains('.')
+            && !trimmed.contains('/')
+            && trimmed.chars().take(4).all(|c| c.is_ascii_digit()))
+    {
+        let r = fetch_arxiv_by_id(trimmed)?;
+        return Ok((r, Vec::new()));
+    }
+    if let Ok(res) = fetch_crossref_by_doi(trimmed) {
+        return Ok(res);
+    }
+    if let Ok(res) = fetch_openalex_by_doi(trimmed) {
+        return Ok(res);
+    }
+    let (r, refs, _cits) = fetch_semantic_scholar_by_doi(trimmed)?;
+    Ok((r, refs))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -981,5 +1089,51 @@ mod tests {
         assert_eq!(num_inlines.len(), 1);
         assert!(num_inlines[0].contains('1'));
         assert_eq!(num_bib.len(), 1);
+    }
+
+    #[test]
+    fn live_http_fetch_parses_crossref_and_arxiv_from_loopback() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 2048];
+                let n = sock.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let (ct, body) = if req.contains("/crossref") {
+                    (
+                        "application/json",
+                        r#"{"message":{"title":["Live Crossref Paper"],"author":[{"given":"Grace","family":"Hopper"}],"published":{"date-parts":[[2024]]},"container-title":["ACM Computing"],"DOI":"10.1000/live.1","reference":[{"DOI":"10.1000/ref.0"}]}}"#,
+                    )
+                } else {
+                    (
+                        "application/atom+xml",
+                        r#"<feed><entry><id>http://arxiv.org/abs/2504.10258v1</id><published>2025-04-14T00:00:00Z</published><title>XY-Cut++ Live</title><summary>Layout.</summary><author><name>Wei Liu</name></author></entry></feed>"#,
+                    )
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                sock.write_all(resp.as_bytes()).unwrap();
+            }
+        });
+
+        let cr_json = fetch_json_url(&format!("http://{addr}/crossref")).unwrap();
+        let (cr_ref, cr_refs) = parse_crossref_work_json(&cr_json);
+        assert_eq!(cr_ref.title, "Live Crossref Paper");
+        assert_eq!(cr_ref.year, Some(2024));
+        assert_eq!(cr_refs, vec!["10.1000/ref.0".to_string()]);
+
+        let ax_xml = fetch_text_url(&format!("http://{addr}/arxiv")).unwrap();
+        let ax_ref = parse_arxiv_atom_xml(&ax_xml).unwrap();
+        assert_eq!(ax_ref.title, "XY-Cut++ Live");
+        assert_eq!(ax_ref.arxiv_id.as_deref(), Some("2504.10258v1"));
+
+        srv.join().unwrap();
     }
 }

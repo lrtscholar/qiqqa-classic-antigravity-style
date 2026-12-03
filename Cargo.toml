@@ -83,6 +83,14 @@ prost = "0.14"
 regex = "1.11"
 unicode-normalization = "0.1"
 clap = { version = "4.5", features = ["derive"] }
+ureq = { version = "3.5", default-features = false, features = ["native-tls", "gzip", "json"] }
+base64 = "0.22"
+typst = "0.15"
+typst-layout = "0.15"
+typst-svg = "0.15"
+typst-pdf = "0.15"
+typst-assets = { version = "0.15", features = ["fonts"] }
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic"] }
 
 # Internal workspace crates
 folio-model = { path = "crates/folio-model", version = "0.1.0" }

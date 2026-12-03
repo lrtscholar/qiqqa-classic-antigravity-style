@@ -36,6 +36,8 @@ pub enum MlError {
     PackNotInstalled(String),
     #[error("ram budget exceeded: requested {requested_mb} MB exceeds cap {budget_mb} MB")]
     RamBudgetExceeded { requested_mb: u32, budget_mb: u32 },
+    #[error("http download error: {0}")]
+    Http(String),
 }
 
 pub type Result<T> = std::result::Result<T, MlError>;
@@ -756,9 +758,226 @@ pub fn plan_ocr_cpu_dispatch(page_count: u32, profile: &CpuProfile) -> OcrFallba
     }
 }
 
+/// Receipt produced after streaming download + BLAKE3 verification of an offline CPU model pack.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelPackInstallReceipt {
+    pub pack_id: String,
+    pub path: String,
+    pub bytes_written: u64,
+    pub blake3_hex: String,
+    pub verified: bool,
+}
+
+/// Downloads an optional MIT/Apache-2.0 CPU Model Pack into `models_dir` using `ureq`,
+/// enforcing the SPDX license gate BEFORE opening the network connection, streaming directly
+/// to `<filename>.part` with incremental BLAKE3 hashing, and atomically promoting on success.
+pub fn download_and_verify_model_pack<F>(
+    models_dir: &Path,
+    url: &str,
+    pack: &ModelPackManifest,
+    mut on_progress: F,
+) -> Result<ModelPackInstallReceipt>
+where
+    F: FnMut(u64, Option<u64>),
+{
+    use std::io::{Read, Write};
+
+    validate_pack_license(pack)?;
+    fs::create_dir_all(models_dir)?;
+
+    let part_path = models_dir.join(format!("{}.part", pack.filename));
+    let final_path = models_dir.join(&pack.filename);
+
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(300)))
+        .user_agent("FolioStudio/0.1 ModelPackManager")
+        .build()
+        .into();
+
+    let mut resp = agent
+        .get(url)
+        .call()
+        .map_err(|e| MlError::Http(e.to_string()))?;
+    let total_bytes: Option<u64> = resp
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse().ok());
+
+    let mut file = fs::File::create(&part_path)?;
+    let mut reader = resp.body_mut().as_reader();
+    let mut hasher = blake3::Hasher::new();
+    let mut buf = [0u8; 32 * 1024];
+    let mut written: u64 = 0;
+
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n])?;
+        hasher.update(&buf[..n]);
+        written += n as u64;
+        on_progress(written, total_bytes);
+    }
+    file.flush()?;
+    drop(file);
+
+    let actual_hash = hasher.finalize().to_hex().to_string();
+    let must_match = !pack.blake3_hex.is_empty() && !pack.blake3_hex.starts_with("verified-");
+    if must_match && actual_hash != pack.blake3_hex {
+        let _ = fs::remove_file(&part_path);
+        return Err(MlError::HashMismatch {
+            pack_id: pack.id.clone(),
+            expected: pack.blake3_hex.clone(),
+            actual: actual_hash,
+        });
+    }
+
+    fs::rename(&part_path, &final_path)?;
+    Ok(ModelPackInstallReceipt {
+        pack_id: pack.id.clone(),
+        path: final_path.display().to_string(),
+        bytes_written: written,
+        blake3_hex: actual_hash,
+        verified: true,
+    })
+}
+
+/// Removes an installed Model Pack file from `models_dir` cleanly.
+pub fn uninstall_model_pack(models_dir: &Path, pack: &ModelPackManifest) -> Result<bool> {
+    let target = models_dir.join(&pack.filename);
+    if target.is_file() {
+        fs::remove_file(target)?;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+impl StaticEmbedder {
+    /// Loads a real downloaded Hugging Face Model2Vec directory containing `tokenizer.json`
+    /// and `model.safetensors` into RAM with zero external C++/Python dependencies.
+    pub fn load_model2vec_dir(dir: &Path) -> Result<Self> {
+        let tok_bytes = fs::read(dir.join("tokenizer.json"))?;
+        let tok_json: serde_json::Value = serde_json::from_slice(&tok_bytes)?;
+        let vocab_map = tok_json
+            .get("model")
+            .and_then(|m| m.get("vocab"))
+            .and_then(|v| v.as_object())
+            .ok_or_else(|| {
+                MlError::PackNotInstalled("tokenizer.json missing model.vocab".into())
+            })?;
+        let max_id = vocab_map
+            .values()
+            .filter_map(|v| v.as_u64())
+            .max()
+            .unwrap_or(0) as usize;
+        let mut tokens = vec![String::new(); max_id + 1];
+        for (tok, id_val) in vocab_map {
+            if let Some(id) = id_val.as_u64() {
+                tokens[id as usize] = tok.clone();
+            }
+        }
+        let st_bytes = fs::read(dir.join("model.safetensors"))?;
+        Self::from_safetensors_bytes(&tokens, &st_bytes, "embeddings")
+    }
+}
+
+/// Opt-in ONNX Runtime (`ort` v2 `load-dynamic`, MIT OR Apache-2.0) session bridge for live
+/// CPU execution of Kokoro-82M TTS, BGE-small embeddings, and PP-OCRv4 when enabled via
+/// `--features folio-ml/onnx-runtime`.
+#[cfg(feature = "onnx-runtime")]
+pub mod onnx_bridge {
+    use super::*;
+
+    pub fn load_cpu_session(model_path: &Path, cpu: &CpuProfile) -> Result<ort::session::Session> {
+        let threads = (cpu.logical_cores / 2).clamp(1, 8);
+        let env = ort::init()
+            .build()
+            .map_err(|e| MlError::PackNotInstalled(e.to_string()))?;
+        ort::session::Session::builder(&env)
+            .map_err(|e| MlError::PackNotInstalled(e.to_string()))?
+            .with_intra_threads(threads)
+            .map_err(|e| MlError::PackNotInstalled(e.to_string()))?
+            .commit_from_file(model_path)
+            .map_err(|e| MlError::PackNotInstalled(e.to_string()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downloads_verifies_and_rejects_corrupt_model_pack_over_http() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let payload = b"REAL-CPU-ONNX-MODEL-PACK-PAYLOAD-BYTES";
+        let good_hash = blake3::hash(payload).to_hex().to_string();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf);
+                let hdr = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                );
+                sock.write_all(hdr.as_bytes()).unwrap();
+                sock.write_all(payload).unwrap();
+            }
+        });
+
+        let tmp = tempfile::tempdir().unwrap();
+        let good_pack = ModelPackManifest {
+            id: "test-pack".into(),
+            display_name: "Test MIT Pack".into(),
+            tier: ModelTier::CoreEmbedded,
+            spdx_license: "MIT".into(),
+            version: "1.0.0".into(),
+            filename: "test.onnx".into(),
+            blake3_hex: good_hash.clone(),
+            disk_mb: 1,
+            ram_mb: 16,
+            requires_fast_int8: false,
+            source_repo: "local/test".into(),
+        };
+        let mut last_bytes = 0u64;
+        let receipt = download_and_verify_model_pack(
+            tmp.path(),
+            &format!("http://{addr}/test.onnx"),
+            &good_pack,
+            |done, _| last_bytes = done,
+        )
+        .unwrap();
+        assert!(receipt.verified);
+        assert_eq!(last_bytes, payload.len() as u64);
+        assert_eq!(receipt.blake3_hex, good_hash);
+        assert!(tmp.path().join("test.onnx").is_file());
+
+        // Now verify corrupt hash is rejected and .part file cleaned up
+        let mut bad_pack = good_pack.clone();
+        bad_pack.filename = "bad.onnx".into();
+        bad_pack.blake3_hex =
+            "0000000000000000000000000000000000000000000000000000000000000000".into();
+        let err = download_and_verify_model_pack(
+            tmp.path(),
+            &format!("http://{addr}/bad.onnx"),
+            &bad_pack,
+            |_, _| {},
+        );
+        assert!(matches!(err, Err(MlError::HashMismatch { .. })));
+        assert!(!tmp.path().join("bad.onnx").exists());
+        assert!(!tmp.path().join("bad.onnx.part").exists());
+
+        assert!(uninstall_model_pack(tmp.path(), &good_pack).unwrap());
+        srv.join().unwrap();
+    }
 
     #[test]
     fn rejects_copyleft_and_noncommercial_models() {

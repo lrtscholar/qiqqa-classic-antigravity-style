@@ -329,7 +329,18 @@ pub fn serve_lan_sync_once(
     ops_dir: &OpLogDir,
     cas: &folio_store::BlobCas,
 ) -> Result<String> {
-    let (mut stream, _addr) = listener.accept()?;
+    let (stream, _addr) = listener.accept()?;
+    serve_lan_sync_stream(stream, library_id, local_device_id, ops_dir, cas)
+}
+
+/// Serves a single already-accepted LAN P2P sync peer TCP stream without blocking on `accept()`.
+pub fn serve_lan_sync_stream(
+    mut stream: std::net::TcpStream,
+    library_id: &str,
+    local_device_id: &str,
+    ops_dir: &OpLogDir,
+    cas: &folio_store::BlobCas,
+) -> Result<String> {
     let hello = read_framed_msg(&mut stream)?;
     let (remote_dev, peer_watermarks) = match hello {
         LanSyncMessage::Hello {

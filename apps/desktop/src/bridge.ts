@@ -1,5 +1,11 @@
-// Dual-mode bridge: calls native Tauri v2 Rust commands when inside the desktop binary
-// and degrades smoothly to local TypeScript mirrors when previewed in a plain browser.
+// Dual-mode bridge: calls native Tauri v2 Rust commands, native OS file dialogs, and
+// Tauri background daemon events when inside the desktop binary, and degrades cleanly to
+// local browser preview helpers when opened outside Tauri.
+
+import { listen } from '@tauri-apps/api/event';
+import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
+import type { EpubChapterPayload } from './epub_reader';
+import type { ModelPackRow } from './settings';
 
 export interface DocRecord {
   id: string;
@@ -18,11 +24,16 @@ export interface DocRecord {
   auto_tags: string[];
   abstract_text: string;
   excerpt_html: string;
-  portals: { id: string; label: string; target: string; caption: string; formula?: string }[];
+  portals: { id: string; label: string; target: string; page?: number; caption: string; formula?: string }[];
+  content_blake3?: string | null;
+  localPdfBytes?: Uint8Array;
+  epubChapters?: EpubChapterPayload[];
 }
 
 export interface SrsCardItem {
   id: string;
+  deck_id?: string;
+  source_anchor_id?: string | null;
   card_kind: 'basic' | 'cloze' | 'image_occlusion' | 'math_formula';
   source_label: string;
   front: string;
@@ -30,6 +41,9 @@ export interface SrsCardItem {
   stability: number;
   difficulty: number;
   reps: number;
+  lapses?: number;
+  state?: number;
+  due_at_ms?: number;
   occlusion_labels?: string[];
 }
 
@@ -83,6 +97,106 @@ export interface CanvasBoardEdge {
   label?: string;
 }
 
+export interface WatchFolderItem {
+  path: string;
+  auto_tags: string[];
+  recursive: boolean;
+}
+
+export interface AudioRecordingItem {
+  id: string;
+  library_id: string;
+  blob_blake3: string;
+  duration_ms: number;
+  created_at_ms: number;
+}
+
+export interface StylusTelemetrySnapshot {
+  total_samples: number;
+  buffered_samples: number;
+  estimated_hz: number;
+  avg_pressure: number;
+  max_tilt_deg: number;
+  palm_rejections: number;
+}
+
+export interface CompiledTypstResult {
+  page_count: number;
+  svg_pages: string[];
+  pdf_base64: string;
+  warnings: string[];
+}
+
+export interface SynthesizedAudioResult {
+  wav_base64: string;
+  ipa_phonemes: string;
+  word_cues: { word: string; start_ms: number; end_ms: number; char_offset: number }[];
+}
+
+export interface NativeDocumentDto {
+  id: string;
+  library_id: string;
+  doc_kind: 'pdf' | 'epub_reflow' | 'epub_fixed' | 'vanilla' | 'vanilla_reference';
+  content_blake3: string | null;
+  page_or_spine_cnt: number;
+  title: string;
+  authors_display: string;
+  year: number | null;
+  venue: string;
+  doi: string | null;
+  arxiv_id: string | null;
+  citekey: string | null;
+  abstract_text: string;
+  reading_stage: string;
+  rating: number;
+  is_favourite: boolean;
+}
+
+export interface NativeBootstrapPayload {
+  active_library_id: string;
+  default_notebook_id: string;
+  documents: { document: NativeDocumentDto; tags: [string, string, number][] }[];
+  notes: { id: string; title: string; markdown_cache: string }[];
+  canvases: { id: string; title: string; jsoncanvas_blob: string }[];
+  due_cards: {
+    id: string;
+    deck_id: string;
+    source_anchor_id: string | null;
+    card_kind: 'basic' | 'cloze' | 'image_occlusion' | 'math_formula';
+    front_md: string;
+    back_md: string;
+    state: number;
+    stability: number;
+    difficulty: number;
+    due_at_ms: number;
+    reps: number;
+    lapses: number;
+  }[];
+  ink_strokes: {
+    id: string;
+    layer_id: string;
+    tool_kind: string;
+    color_argb: number;
+    base_width: number;
+    audio_offset_ms: number | null;
+    points: InkSample[];
+  }[];
+  watch_folders: WatchFolderItem[];
+  model_packs: ModelPackRow[];
+  audio_recordings: AudioRecordingItem[];
+}
+
+export interface NativeDocDetailPayload {
+  document: NativeDocumentDto;
+  tags: [string, string, number][];
+  annotations: [
+    { id: string; body_md: string; color_argb: number },
+    { id: string; quote: { exact: string } | null; locator: Record<string, unknown> }
+  ][];
+  portals: { id: string; label: string; target_anchor_id: string }[];
+  epub_chapters: EpubChapterPayload[];
+}
+
 declare global {
   interface Window {
     __TAURI_INTERNALS__?: {
@@ -101,9 +215,171 @@ export async function invokeDesktop<T>(cmd: string, args?: Record<string, unknow
   }
   try {
     return await window.__TAURI_INTERNALS__!.invoke<T>(cmd, args);
+  } catch (err) {
+    console.warn(`[Folio IPC] ${cmd} failed:`, err);
+    return null;
+  }
+}
+
+export async function invokeDesktopOrThrow<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (!isTauriRuntime()) {
+    throw new Error('Not running inside native Tauri v2 shell');
+  }
+  return await window.__TAURI_INTERNALS__!.invoke<T>(cmd, args);
+}
+
+export async function listenDesktopEvent<T>(
+  eventName: string,
+  handler: (payload: T) => void
+): Promise<(() => void) | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    const unlisten = await listen<T>(eventName, (ev) => handler(ev.payload));
+    return unlisten;
   } catch {
     return null;
   }
+}
+
+export async function pickNativeFiles(opts: {
+  title: string;
+  multiple?: boolean;
+  extensions: string[];
+}): Promise<string[] | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    const res = await openDialog({
+      title: opts.title,
+      multiple: opts.multiple ?? false,
+      directory: false,
+      filters: [{ name: opts.title, extensions: opts.extensions }],
+    });
+    if (!res) return null;
+    return Array.isArray(res) ? res : [res];
+  } catch {
+    return null;
+  }
+}
+
+export async function pickNativeFolder(title: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    const res = await openDialog({ title, directory: true, multiple: false });
+    if (!res) return null;
+    return Array.isArray(res) ? (res[0] ?? null) : res;
+  } catch {
+    return null;
+  }
+}
+
+export async function pickNativeSavePath(opts: {
+  title: string;
+  defaultPath: string;
+  extensions: string[];
+}): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    const res = await saveDialog({
+      title: opts.title,
+      defaultPath: opts.defaultPath,
+      filters: [{ name: opts.title, extensions: opts.extensions }],
+    });
+    return res ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/// Converts a browser `Uint8Array` to base64 safely (chunked to avoid call-stack limits).
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+export function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+/// Triggers an offline file download in browser preview mode (or when user exports outside dialog).
+export function triggerBrowserDownload(filename: string, bytes: Uint8Array, mime: string) {
+  const copy = new Uint8Array(bytes.length);
+  copy.set(bytes);
+  const blob = new Blob([copy.buffer], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+export function hexToArgb(hex: string): number {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return 0xff1b1917;
+  return (0xff000000 | parseInt(clean, 16)) >>> 0;
+}
+
+export function argbToHex(argb: number): string {
+  const rgb = (argb & 0x00ffffff) >>> 0;
+  return `#${rgb.toString(16).padStart(6, '0')}`;
+}
+
+export function mapNativeDocToRecord(
+  dto: NativeDocumentDto,
+  tags: [string, string, number][]
+): DocRecord {
+  const userTags = tags.filter(([, k]) => k !== 'auto').map(([n]) => n);
+  const autoTags = tags.filter(([, k]) => k === 'auto').map(([n]) => n);
+  const kind: DocRecord['doc_kind'] =
+    dto.doc_kind === 'vanilla_reference' ? 'vanilla' : dto.doc_kind;
+  return {
+    id: dto.id,
+    doc_kind: kind,
+    title: dto.title || 'Untitled Document',
+    authors_display: dto.authors_display || 'Unknown Author',
+    year: dto.year,
+    venue: dto.venue || 'Local Vault',
+    reading_stage: dto.reading_stage || 'Unread',
+    rating: dto.rating ?? 0,
+    is_favourite: dto.is_favourite ?? false,
+    page_or_spine_cnt: dto.page_or_spine_cnt || 1,
+    citekey: dto.citekey || dto.id.slice(0, 12),
+    doi: dto.doi,
+    tags: userTags,
+    auto_tags: autoTags,
+    abstract_text:
+      dto.abstract_text ||
+      'Stored in local BLAKE3 CAS and indexed in Tantivy BM25F + SQLite WAL.',
+    excerpt_html: `<p>${(dto.abstract_text || 'Open in the Reader to inspect full pages, create highlights, or pin Sioyek Portals.').replaceAll('<', '&lt;')}</p>`,
+    portals:
+      kind === 'pdf' && (dto.page_or_spine_cnt || 1) > 1
+        ? [
+            {
+              id: `p-fig-${dto.id}`,
+              label: 'Page 2 Preview Portal',
+              target: 'Page 2',
+              page: 2,
+              caption: 'Live synchronized Sioyek Portal rendering target page directly from local PDF.',
+            },
+          ]
+        : [],
+    content_blake3: dto.content_blake3,
+  };
+}
+
+/// Builds the custom `studio-pdf://` URL for zero-copy streaming of verified CAS blobs in Tauri v2.
+export function studioCasUrl(blake3: string, ext: string): string {
+  const isWin = typeof navigator !== 'undefined' && navigator.userAgent.includes('Windows');
+  return isWin ? `http://studio-pdf.localhost/${blake3}.${ext}` : `studio-pdf://localhost/${blake3}.${ext}`;
 }
 
 /// Pure-TypeScript mirror of `folio-ink::smart_invert_argb_for_dark_mode` (Saber-inspired HSL).

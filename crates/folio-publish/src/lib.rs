@@ -409,6 +409,156 @@ fn escape_xml_text(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// Output from the embedded pure-Rust **Typst v0.15** typesetting engine (`typst` + `typst-svg` +
+/// `typst-pdf` + embedded `typst-assets` academic fonts — zero external CLI required).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompiledTypstOutput {
+    pub page_count: usize,
+    pub svg_pages: Vec<String>,
+    pub pdf_bytes: Vec<u8>,
+    pub warnings: Vec<String>,
+}
+
+struct FolioTypstWorld {
+    library: typst::utils::LazyHash<typst::Library>,
+    book: typst::utils::LazyHash<typst::text::FontBook>,
+    fonts: Vec<typst::text::Font>,
+    main_id: typst::syntax::FileId,
+    main_source: typst::syntax::Source,
+    virtual_files: std::collections::HashMap<String, Vec<u8>>,
+}
+
+impl FolioTypstWorld {
+    fn new(source: &str, virtual_files: std::collections::HashMap<String, Vec<u8>>) -> Self {
+        use typst::LibraryExt;
+        use typst::foundations::Bytes;
+        use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
+        use typst::text::{Font, FontBook};
+
+        let mut fonts = Vec::new();
+        for data in typst_assets::fonts() {
+            let bytes = Bytes::new(data);
+            for font in Font::iter(bytes) {
+                fonts.push(font);
+            }
+        }
+        let book = FontBook::from_fonts(&fonts);
+        let vpath = VirtualPath::new("main.typ").expect("valid virtual main path");
+        let main_id = FileId::new(RootedPath::new(VirtualRoot::Project, vpath));
+        let main_source = Source::new(main_id, source.to_string());
+        let library = typst::Library::default();
+
+        Self {
+            library: typst::utils::LazyHash::new(library),
+            book: typst::utils::LazyHash::new(book),
+            fonts,
+            main_id,
+            main_source,
+            virtual_files,
+        }
+    }
+}
+
+impl typst::World for FolioTypstWorld {
+    fn library(&self) -> &typst::utils::LazyHash<typst::Library> {
+        &self.library
+    }
+
+    fn book(&self) -> &typst::utils::LazyHash<typst::text::FontBook> {
+        &self.book
+    }
+
+    fn main(&self) -> typst::syntax::FileId {
+        self.main_id
+    }
+
+    fn source(&self, id: typst::syntax::FileId) -> typst::diag::FileResult<typst::syntax::Source> {
+        if id == self.main_id {
+            return Ok(self.main_source.clone());
+        }
+        let key = id.vpath().get_without_slash().replace('\\', "/");
+        let bytes = self
+            .virtual_files
+            .get(&key)
+            .ok_or_else(|| typst::diag::FileError::NotFound(std::path::PathBuf::from(&key)))?;
+        let text =
+            String::from_utf8(bytes.clone()).map_err(|_| typst::diag::FileError::InvalidUtf8)?;
+        Ok(typst::syntax::Source::new(id, text))
+    }
+
+    fn file(
+        &self,
+        id: typst::syntax::FileId,
+    ) -> typst::diag::FileResult<typst::foundations::Bytes> {
+        if id == self.main_id {
+            return Ok(typst::foundations::Bytes::from_string(
+                self.main_source.text().to_string(),
+            ));
+        }
+        let key = id.vpath().get_without_slash().replace('\\', "/");
+        let bytes = self
+            .virtual_files
+            .get(&key)
+            .ok_or_else(|| typst::diag::FileError::NotFound(std::path::PathBuf::from(&key)))?;
+        Ok(typst::foundations::Bytes::new(bytes.clone()))
+    }
+
+    fn font(&self, index: usize) -> Option<typst::text::Font> {
+        self.fonts.get(index).cloned()
+    }
+
+    fn today(
+        &self,
+        _offset: Option<typst::foundations::Duration>,
+    ) -> Option<typst::foundations::Datetime> {
+        use chrono::Datelike;
+        let now = chrono::Utc::now();
+        typst::foundations::Datetime::from_ymd(now.year(), now.month() as u8, now.day() as u8)
+    }
+}
+
+/// Compiles a Typst manuscript + virtual bibliography/asset files directly in-process in pure
+/// Rust into live vector SVG pages AND a real standards-compliant PDF byte stream!
+pub fn compile_typst_to_svg_and_pdf(
+    source: &str,
+    virtual_files: std::collections::HashMap<String, Vec<u8>>,
+) -> Result<CompiledTypstOutput, String> {
+    let world = FolioTypstWorld::new(source, virtual_files);
+    let warned = typst::compile::<typst_layout::PagedDocument>(&world);
+    let warnings: Vec<String> = warned
+        .warnings
+        .into_iter()
+        .map(|w| w.message.to_string())
+        .collect();
+    let doc = warned.output.map_err(|errs| {
+        errs.into_iter()
+            .map(|e| e.message.to_string())
+            .collect::<Vec<_>>()
+            .join("; ")
+    })?;
+
+    let svg_opts = typst_svg::SvgOptions::default();
+    let svg_pages: Vec<String> = doc
+        .pages()
+        .iter()
+        .map(|p| typst_svg::svg(p, &svg_opts))
+        .collect();
+    let pdf_opts = typst_pdf::PdfOptions::default();
+    let pdf_bytes = typst_pdf::pdf(&doc, &pdf_opts).map_err(|errs| {
+        errs.into_iter()
+            .map(|e| e.message.to_string())
+            .collect::<Vec<_>>()
+            .join("; ")
+    })?;
+
+    Ok(CompiledTypstOutput {
+        page_count: svg_pages.len(),
+        svg_pages,
+        pdf_bytes,
+        warnings,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -491,5 +641,35 @@ mod tests {
         );
         assert!(tex.contains("\\section{Results}"));
         assert!(tex.contains("\\parencite{ye2022stochastic}"));
+    }
+
+    #[test]
+    fn compiles_real_academic_typst_manuscript_to_valid_svg_and_pdf() {
+        let mut files = std::collections::HashMap::new();
+        files.insert(
+            "library.bib".into(),
+            br#"@inproceedings{ye2022stochastic,
+  author = {Ye, Jarrett},
+  title = {A Stochastic Shortest Path Algorithm for Optimizing Spaced Repetition Scheduling},
+  booktitle = {Proceedings of ACM KDD},
+  year = {2022}
+}"#
+            .to_vec(),
+        );
+        let src = r#"
+#set page(paper: "a4", margin: 2cm)
+#set text(size: 11pt)
+
+= Active Recall in Local Libraries
+
+Spaced repetition scheduling via FSRS @ye2022stochastic improves long-term retention.
+
+#bibliography("library.bib")
+"#;
+        let compiled = compile_typst_to_svg_and_pdf(src, files).unwrap();
+        assert!(compiled.page_count >= 1);
+        assert!(compiled.svg_pages[0].contains("<svg"));
+        assert!(compiled.pdf_bytes.starts_with(b"%PDF-1."));
+        assert!(compiled.pdf_bytes.len() > 2000);
     }
 }

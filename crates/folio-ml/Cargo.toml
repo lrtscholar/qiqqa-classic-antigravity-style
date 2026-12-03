@@ -11,6 +11,12 @@ serde_json.workspace = true
 thiserror.workspace = true
 blake3.workspace = true
 unicode-normalization.workspace = true
+ureq.workspace = true
+ort = { workspace = true, optional = true }
+
+[features]
+default = []
+onnx-runtime = ["dep:ort"]
 
 [dev-dependencies]
 tempfile.workspace = true

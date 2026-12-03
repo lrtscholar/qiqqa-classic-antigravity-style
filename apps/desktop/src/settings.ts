@@ -1,4 +1,4 @@
-import { invokeDesktop, isTauriRuntime, type DocRecord } from './bridge';
+import { invokeDesktop, isTauriRuntime, type DocRecord, type WatchFolderItem } from './bridge';
 
 export interface ModelPackRow {
   pack_id: string;
@@ -7,12 +7,26 @@ export interface ModelPackRow {
   state: 'Ready' | 'NotInstalled' | 'HashMismatch' | 'LicenseBlocked';
   estimated_ram_mb: number;
   detail: string;
+  default_url?: string;
 }
 
 export interface AutoTagRuleState {
   whitelist: string[];
   blacklist: string[];
 }
+
+export const DEFAULT_MODEL_PACK_URLS: Record<string, string> = {
+  'model2vec-potion-32m':
+    'https://huggingface.co/minishlab/potion-base-32M/resolve/main/model.safetensors',
+  'kokoro-82m-cpu':
+    'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model.onnx',
+  'bge-small-en-v1.5-q8':
+    'https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/main/onnx/model_quantized.onnx',
+  'pp-ocrv4-cpu':
+    'https://huggingface.co/monkt/paddleocr-onnx/resolve/main/detection/v4/det.onnx',
+  'whisper-small-q5-cpu':
+    'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin',
+};
 
 export const DEFAULT_MODEL_PACKS: ModelPackRow[] = [
   {
@@ -72,21 +86,27 @@ export function renderExpeditionHtml(docs: DocRecord[], rules: AutoTagRuleState)
       name: 'Spaced Repetition & Cognitive Memory',
       cTfIdf: ['fsrs', 'retrievability', 'stability', 'incremental-reading'],
       docs: docs.filter((d) =>
-        `${d.title} ${d.tags.join(' ')} ${d.auto_tags.join(' ')}`.toLowerCase().match(/fsrs|memory|smart notes|spaced|anki/)
+        `${d.title} ${d.tags.join(' ')} ${d.auto_tags.join(' ')}`
+          .toLowerCase()
+          .match(/fsrs|memory|smart notes|spaced|anki/)
       ),
     },
     {
       name: 'Systematic Review & Citation Networks',
       cTfIdf: ['active-learning', 'asreview', 'citation-graph', 'leiden'],
       docs: docs.filter((d) =>
-        `${d.title} ${d.tags.join(' ')} ${d.auto_tags.join(' ')}`.toLowerCase().match(/review|citation|elas|screening|network/)
+        `${d.title} ${d.tags.join(' ')} ${d.auto_tags.join(' ')}`
+          .toLowerCase()
+          .match(/review|citation|elas|screening|network/)
       ),
     },
     {
       name: 'Document Layout, Reading & Digital Ink',
       cTfIdf: ['xy-cut++', 'pdf-layout', 'epub-cfi', 'vector-ink'],
       docs: docs.filter((d) =>
-        `${d.title} ${d.tags.join(' ')} ${d.auto_tags.join(' ')}`.toLowerCase().match(/layout|xy-cut|epub|ink|pdf|typeset/)
+        `${d.title} ${d.tags.join(' ')} ${d.auto_tags.join(' ')}`
+          .toLowerCase()
+          .match(/layout|xy-cut|epub|ink|pdf|typeset/)
       ),
     },
   ];
@@ -113,7 +133,10 @@ export function renderExpeditionHtml(docs: DocRecord[], rules: AutoTagRuleState)
                 <div style="font-size:12px;color:var(--ink-secondary);display:flex;flex-direction:column;gap:4px;">
                   ${c.docs
                     .slice(0, 4)
-                    .map((d) => `<div>• <strong>${escapeHtml(d.title.slice(0, 50))}</strong> <code>@${escapeHtml(d.citekey)}</code></div>`)
+                    .map(
+                      (d) =>
+                        `<div>• <strong>${escapeHtml(d.title.slice(0, 50))}</strong> <code>@${escapeHtml(d.citekey)}</code></div>`
+                    )
                     .join('')}
                 </div>
               </div>
@@ -132,7 +155,10 @@ export function renderExpeditionHtml(docs: DocRecord[], rules: AutoTagRuleState)
           </p>
           <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">
             ${rules.whitelist
-              .map((w) => `<span class="tag-pill" style="background:var(--accent-success-soft);color:var(--accent-success);">+ ${escapeHtml(w)}</span>`)
+              .map(
+                (w) =>
+                  `<span class="tag-pill" style="background:var(--accent-success-soft);color:var(--accent-success);">+ ${escapeHtml(w)}</span>`
+              )
               .join('')}
           </div>
           <div style="display:flex;gap:6px;">
@@ -145,7 +171,10 @@ export function renderExpeditionHtml(docs: DocRecord[], rules: AutoTagRuleState)
           <h4>AutoTags Blacklist (Always Suppress)</h4>
           <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">
             ${rules.blacklist
-              .map((b) => `<span class="tag-pill" style="text-decoration:line-through;opacity:0.75;">− ${escapeHtml(b)}</span>`)
+              .map(
+                (b) =>
+                  `<span class="tag-pill" style="text-decoration:line-through;opacity:0.75;">− ${escapeHtml(b)}</span>`
+              )
               .join('')}
           </div>
           <div style="display:flex;gap:6px;">
@@ -164,8 +193,14 @@ export async function fetchModelPackDiagnostics(): Promise<ModelPackRow[]> {
   return DEFAULT_MODEL_PACKS;
 }
 
-/// Renders the Studio System, Local CPU Model Packs, Sync & Importers dashboard.
-export function renderSettingsViewHtml(packs: ModelPackRow[], ramBudgetMb: number, lastSyncInfo: string): string {
+/// Renders the Studio System, Local CPU Model Packs, Watch Folders, Sync & Importers dashboard.
+export function renderSettingsViewHtml(
+  packs: ModelPackRow[],
+  ramBudgetMb: number,
+  lastSyncInfo: string,
+  watchFolders: WatchFolderItem[],
+  daemonStatus: { browserCapture: string; lanListener: string }
+): string {
   const activeRam = packs
     .filter((p) => p.state === 'Ready')
     .reduce((acc, p) => acc + p.estimated_ram_mb, 0);
@@ -174,20 +209,20 @@ export function renderSettingsViewHtml(packs: ModelPackRow[], ramBudgetMb: numbe
   return `
     <div class="workspace-header">
       <div>
-        <h1 class="workspace-title">Studio Settings, CPU Model Packs &amp; Sync</h1>
-        <span class="workspace-subtitle">Zero Cloud LLMs · SPDX License Gate (MIT/Apache-2.0 Only) · Cloud-Folder Op-Logs &amp; LAN P2P</span>
+        <h1 class="workspace-title">Studio Settings, CPU Model Packs &amp; Daemons</h1>
+        <span class="workspace-subtitle">Zero Cloud LLMs · SPDX License Gate (MIT/Apache-2.0 Only) · Auto-Spawned Watch &amp; Capture Daemons</span>
       </div>
       <div class="toolbar">
         <button class="btn" id="btn-refresh-packs">Verify Model Packs (BLAKE3)</button>
         <button class="btn" id="btn-run-cloud-sync">Replay Cloud-Folder Op-Logs</button>
-        <button class="btn btn-primary" id="btn-test-browser-capture">Simulate Browser Capture (127.0.0.1:23119)</button>
+        <button class="btn btn-primary" id="btn-test-browser-capture">Test Browser Capture (127.0.0.1:23119)</button>
       </div>
     </div>
 
     <div class="split-2">
       <div class="pane" style="padding:18px 22px;">
         <div class="inspector-section" style="padding:0 0 14px;">
-          <h4>Local CPU Model Pack Registry &amp; LRU RAM Budget</h4>
+          <h4>Local CPU Model Pack Registry &amp; Streaming BLAKE3 Installer</h4>
           <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:11px;margin-bottom:6px;">
             <span>Active Model RAM: <strong>${activeRam} MB / ${ramBudgetMb} MB</strong></span>
             <span>Runtime: ${isTauriRuntime() ? 'Native Rust Tauri v2' : 'Interactive Studio Shell'}</span>
@@ -203,6 +238,7 @@ export function renderSettingsViewHtml(packs: ModelPackRow[], ramBudgetMb: numbe
                     : p.state === 'LicenseBlocked' || p.state === 'HashMismatch'
                       ? 'kind-pdf'
                       : 'kind-vanilla';
+                const defaultUrl = p.default_url || DEFAULT_MODEL_PACK_URLS[p.pack_id] || '';
                 return `
                 <div class="portal-figure-card" style="margin:0;padding:12px 14px;">
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
@@ -212,7 +248,15 @@ export function renderSettingsViewHtml(packs: ModelPackRow[], ramBudgetMb: numbe
                       <span class="kind-chip ${badgeCls}">${escapeHtml(p.state)}</span>
                     </div>
                   </div>
-                  <div style="font-size:12px;color:var(--ink-secondary);margin-bottom:4px;">${escapeHtml(p.detail)}</div>
+                  <div style="font-size:12px;color:var(--ink-secondary);margin-bottom:6px;">${escapeHtml(p.detail)}</div>
+                  <div style="display:flex;gap:6px;align-items:center;margin-bottom:4px;">
+                    <input class="enrich-input" data-pack-url="${escapeHtml(p.pack_id)}" value="${escapeHtml(defaultUrl)}" placeholder="HTTPS model artifact URL (BLAKE3 verified)..." />
+                    ${
+                      p.state === 'Ready'
+                        ? `<button class="btn" data-uninstall-pack="${escapeHtml(p.pack_id)}">Remove</button>`
+                        : `<button class="btn btn-primary" data-download-pack="${escapeHtml(p.pack_id)}">Download</button>`
+                    }
+                  </div>
                   <div style="font-family:var(--font-mono);font-size:10.5px;color:var(--ink-muted);">
                     Pack ID: ${escapeHtml(p.pack_id)} · Est. RAM: ${p.estimated_ram_mb} MB · Verified Permissive Only
                   </div>
@@ -226,29 +270,50 @@ export function renderSettingsViewHtml(packs: ModelPackRow[], ramBudgetMb: numbe
 
       <div class="pane" style="background:var(--bg-surface);padding:18px 22px;">
         <div class="inspector-section" style="padding:0 0 14px;">
-          <h4>Portable Vault Sync &amp; Local LAN P2P</h4>
-          <div style="font-size:12.5px;color:var(--ink-secondary);margin-bottom:10px;">
-            Folio Studio stores immutable BLAKE3 blobs (<code>blobs/</code>) and per-device append-only CRDT op-logs (<code>ops/&lt;device&gt;.jsonl</code>) so Dropbox, iCloud Drive, OneDrive, and Syncthing never corrupt your SQLite database.
+          <h4>Local Watch Folders (Auto-Polling Daemon)</h4>
+          <div style="font-size:12px;color:var(--ink-secondary);margin-bottom:8px;">
+            Managed background watcher scans every 15s for new PDFs &amp; EPUBs with BLAKE3 + 64-bit SimHash dedup.
           </div>
-          <div class="code-block" style="margin-bottom:10px;">${escapeHtml(lastSyncInfo)}</div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn" id="btn-lan-listen">Start LAN P2P Peer (TCP)</button>
-            <button class="btn" id="btn-ankiconnect-ping">Test AnkiConnect v6 (127.0.0.1:8765)</button>
+          <div style="display:flex;flex-direction:column;gap:4px;margin-bottom:8px;">
+            ${
+              watchFolders.length === 0
+                ? '<div style="font-family:var(--font-mono);font-size:11px;color:var(--ink-muted);">No watch folders registered yet. Add one below.</div>'
+                : watchFolders
+                    .map(
+                      (wf) =>
+                        `<div class="code-block" style="padding:6px 8px;">${escapeHtml(wf.path)}${wf.auto_tags.length ? `  [${escapeHtml(wf.auto_tags.join(', '))}]` : ''}</div>`
+                    )
+                    .join('')
+            }
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-primary" id="btn-add-watch-folder">+ Add Watch Folder</button>
+            <button class="btn" id="btn-scan-watch-folders">Scan Now</button>
           </div>
         </div>
 
         <div class="inspector-section" style="padding:14px 0;">
-          <h4>Browser Capture Connector (Zotero Translator Compatible)</h4>
-          <div style="font-size:12.5px;color:var(--ink-secondary);margin-bottom:8px;">
-            Load <code>extensions/browser-capture/</code> in Chrome, Edge, Brave, or Firefox to capture Highwire/DC/PRISM/DOI/arXiv citations &amp; PDFs straight into <code>http://127.0.0.1:23119/connector/saveItems</code>.
+          <h4>Portable Vault Sync &amp; Local LAN P2P</h4>
+          <div class="code-block" style="margin-bottom:8px;">${escapeHtml(lastSyncInfo)}</div>
+          <div style="font-family:var(--font-mono);font-size:11px;color:var(--ink-muted);margin-bottom:8px;">
+            Browser Capture Daemon: <strong>${escapeHtml(daemonStatus.browserCapture)}</strong><br/>
+            LAN P2P Listener: <strong>${escapeHtml(daemonStatus.lanListener)}</strong>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+            <button class="btn" id="btn-lan-listen">Start LAN P2P Peer (:24242)</button>
+            <button class="btn" id="btn-ankiconnect-ping">Test AnkiConnect (:8765)</button>
+          </div>
+          <div class="enrich-bar">
+            <input id="input-lan-peer" class="enrich-input" placeholder="Sync with LAN peer (e.g. 192.168.1.42:24242)" />
+            <button class="btn" id="btn-lan-sync-peer">Pull Peer Ops</button>
           </div>
         </div>
 
         <div class="inspector-section" style="padding:14px 0 0;border-bottom:none;">
-          <h4>Migration Wizards (Lossless Local Importers)</h4>
+          <h4>Migration Wizards (Native OS Pickers)</h4>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
-            <button class="btn" id="btn-wizard-qiqqa">Import Classic Qiqqa Library (.library / .brain / ISF)</button>
-            <button class="btn" id="btn-wizard-zotero">Import Zotero Local (zotero.sqlite)</button>
+            <button class="btn" id="btn-wizard-qiqqa">Import Classic Qiqqa Library</button>
+            <button class="btn" id="btn-wizard-zotero">Import Zotero Local</button>
             <button class="btn" id="btn-wizard-docx">Migrate Classic Qiqqa InCite .docx</button>
           </div>
         </div>

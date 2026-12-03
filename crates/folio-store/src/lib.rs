@@ -1472,6 +1472,44 @@ impl StudioStore {
         Ok(out)
     }
 
+    pub fn list_all_srs_cards(&self, limit: u32) -> Result<Vec<SrsCard>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, deck_id, source_anchor_id, card_kind, front_md, back_md, occlusion_json,
+                    state, stability, difficulty, due_at_ms, last_review_ms, reps, lapses,
+                    suspended, anki_guid, deleted_hlc
+             FROM srs_cards
+             WHERE suspended = 0 AND deleted_hlc IS NULL
+             ORDER BY due_at_ms ASC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |r| {
+            let ck: String = r.get(3)?;
+            Ok(SrsCard {
+                id: r.get(0)?,
+                deck_id: r.get(1)?,
+                source_anchor_id: r.get(2)?,
+                card_kind: CardKind::parse(&ck),
+                front_md: r.get(4)?,
+                back_md: r.get(5)?,
+                occlusion_json: r.get(6)?,
+                state: r.get::<_, i64>(7)? as u8,
+                stability: r.get::<_, f64>(8)? as f32,
+                difficulty: r.get::<_, f64>(9)? as f32,
+                due_at_ms: r.get(10)?,
+                last_review_ms: r.get(11)?,
+                reps: r.get::<_, i64>(12)? as u32,
+                lapses: r.get::<_, i64>(13)? as u32,
+                suspended: r.get::<_, i32>(14)? != 0,
+                anki_guid: r.get(15)?,
+                deleted_hlc: r.get(16)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
     pub fn insert_srs_review_log(&self, log: &SrsReviewLog) -> Result<()> {
         self.conn.execute(
             "INSERT OR REPLACE INTO srs_review_logs (id, card_id, rating, elapsed_days, scheduled_days, duration_ms, reviewed_at_ms)
@@ -1630,6 +1668,158 @@ impl StudioStore {
             params![device_id, offset as i64, last_hlc],
         )?;
         Ok(())
+    }
+
+    /// Updates user reading stage, star rating, and favourite flag on an existing document.
+    pub fn update_document_reading_meta(
+        &self,
+        doc_id: &str,
+        reading_stage: &str,
+        rating: u8,
+        is_favourite: bool,
+        modified_at_ms: i64,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE documents
+             SET reading_stage = ?2, rating = ?3, is_favourite = ?4, modified_at_ms = ?5
+             WHERE id = ?1",
+            params![
+                doc_id,
+                reading_stage,
+                rating.min(5) as i64,
+                i32::from(is_favourite),
+                modified_at_ms,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_notes(&self, library_id: &str) -> Result<Vec<Note>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, library_id, attached_doc_id, title, markdown_cache, yrs_state, created_at_ms, modified_at_ms, deleted_hlc
+             FROM notes WHERE library_id = ?1 AND deleted_hlc IS NULL ORDER BY modified_at_ms DESC",
+        )?;
+        let rows = stmt.query_map(params![library_id], |r| {
+            Ok(Note {
+                id: r.get(0)?,
+                library_id: r.get(1)?,
+                attached_doc_id: r.get(2)?,
+                title: r.get(3)?,
+                markdown_cache: r.get(4)?,
+                yrs_state: r.get(5)?,
+                created_at_ms: r.get(6)?,
+                modified_at_ms: r.get(7)?,
+                deleted_hlc: r.get(8)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn list_canvases(&self, library_id: &str) -> Result<Vec<CanvasRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, library_id, title, jsoncanvas_blob, created_at_ms, modified_at_ms, deleted_hlc
+             FROM canvases WHERE library_id = ?1 AND deleted_hlc IS NULL ORDER BY modified_at_ms DESC",
+        )?;
+        let rows = stmt.query_map(params![library_id], |r| {
+            Ok(CanvasRecord {
+                id: r.get(0)?,
+                library_id: r.get(1)?,
+                title: r.get(2)?,
+                jsoncanvas_blob: r.get(3)?,
+                created_at_ms: r.get(4)?,
+                modified_at_ms: r.get(5)?,
+                deleted_hlc: r.get(6)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn list_portals_for_document(&self, doc_id: &str) -> Result<Vec<Portal>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.id, p.library_id, p.source_anchor_id, p.target_anchor_id, p.label, p.auto_generated, p.created_at_ms, p.deleted_hlc
+             FROM portals p
+             JOIN anchors a ON a.id = p.source_anchor_id
+             WHERE a.target_id = ?1 AND p.deleted_hlc IS NULL
+             ORDER BY p.created_at_ms ASC",
+        )?;
+        let rows = stmt.query_map(params![doc_id], |r| {
+            Ok(Portal {
+                id: r.get(0)?,
+                library_id: r.get(1)?,
+                source_anchor_id: r.get(2)?,
+                target_anchor_id: r.get(3)?,
+                label: r.get(4)?,
+                auto_generated: r.get::<_, i32>(5)? != 0,
+                created_at_ms: r.get(6)?,
+                deleted_hlc: r.get(7)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn soft_delete_ink_stroke(&self, stroke_id: &str, hlc: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE ink_strokes SET deleted_hlc = ?2 WHERE id = ?1",
+            params![stroke_id, hlc],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_review_decisions(&self, project_id: &str) -> Result<Vec<ReviewDecision>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT project_id, doc_id, decision, predicted_score, decided_at_ms, reason
+             FROM review_decisions WHERE project_id = ?1 ORDER BY decided_at_ms DESC",
+        )?;
+        let rows = stmt.query_map(params![project_id], |r| {
+            Ok(ReviewDecision {
+                project_id: r.get(0)?,
+                doc_id: r.get(1)?,
+                decision: r.get::<_, i64>(2)? as i8,
+                predicted_score: r.get::<_, f64>(3)? as f32,
+                decided_at_ms: r.get(4)?,
+                reason: r.get(5)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn list_audio_recordings(&self, library_id: &str) -> Result<Vec<AudioRecording>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, library_id, blob_blake3, duration_ms, transcript_json, created_at_ms, deleted_hlc
+             FROM audio_recordings WHERE library_id = ?1 AND deleted_hlc IS NULL ORDER BY created_at_ms DESC",
+        )?;
+        let rows = stmt.query_map(params![library_id], |r| {
+            Ok(AudioRecording {
+                id: r.get(0)?,
+                library_id: r.get(1)?,
+                blob_blake3: r.get(2)?,
+                duration_ms: r.get::<_, i64>(3)? as u64,
+                transcript_json: r.get(4)?,
+                created_at_ms: r.get(5)?,
+                deleted_hlc: r.get(6)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 }
 

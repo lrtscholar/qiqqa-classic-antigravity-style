@@ -398,6 +398,97 @@ pub fn encode_pcm16_wav(samples: &[i16], sample_rate_hz: u32) -> Vec<u8> {
     out
 }
 
+/// Decodes a mono 16-bit PCM RIFF WAVE (`.wav`) buffer into `(sample_rate_hz, samples)`.
+pub fn decode_pcm16_wav(wav: &[u8]) -> Option<(u32, Vec<i16>)> {
+    if wav.len() < 44 || &wav[0..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return None;
+    }
+    let sample_rate = u32::from_le_bytes(wav[24..28].try_into().ok()?);
+    let mut pos = 12usize;
+    while pos + 8 <= wav.len() {
+        let tag = &wav[pos..pos + 4];
+        let sz = u32::from_le_bytes(wav[pos + 4..pos + 8].try_into().ok()?) as usize;
+        pos += 8;
+        if tag == b"data" {
+            let end = (pos + sz).min(wav.len());
+            let samples = wav[pos..end]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| i16::from_le_bytes(*b))
+                .collect();
+            return Some((sample_rate, samples));
+        }
+        pos = pos.saturating_add(sz);
+    }
+    None
+}
+
+/// Linearly resamples mono 16-bit PCM audio from `src_hz` to 16,000 Hz normalized `f32` samples
+/// (`[-1.0, 1.0]`) ready for quantized offline `whisper.cpp` CPU transcription.
+pub fn resample_to_16khz_mono(samples: &[i16], src_hz: u32) -> Vec<f32> {
+    if samples.is_empty() || src_hz == 0 {
+        return Vec::new();
+    }
+    if src_hz == 16_000 {
+        return samples.iter().map(|&s| s as f32 / 32768.0).collect();
+    }
+    let ratio = src_hz as f64 / 16_000.0;
+    let out_len = ((samples.len() as f64) / ratio).ceil().max(1.0) as usize;
+    let mut out = Vec::with_capacity(out_len);
+    for i in 0..out_len {
+        let src_pos = i as f64 * ratio;
+        let idx = (src_pos.floor() as usize).min(samples.len() - 1);
+        let next = (idx + 1).min(samples.len() - 1);
+        let frac = (src_pos - idx as f64) as f32;
+        let a = samples[idx] as f32 / 32768.0;
+        let b = samples[next] as f32 / 32768.0;
+        out.push(a + (b - a) * frac);
+    }
+    out
+}
+
+/// Deterministic offline 24 kHz mono PCM WAV synthesizer driven by the clean-sheet MIT IPA
+/// phonemizer (`text_to_ipa_phonemes`), providing immediate zero-download audio cues when
+/// Kokoro-82M ONNX weights are not yet installed (and replaced seamlessly by Kokoro when ready).
+pub fn synthesize_offline_prosody_wav(text: &str, speed: f32) -> Vec<u8> {
+    let ipa = text_to_ipa_phonemes(text);
+    let sample_rate: u32 = 24_000;
+    let spd = speed.clamp(0.5, 2.5);
+    let mut samples: Vec<i16> = Vec::new();
+    let mut phase = 0.0_f32;
+    let mut phase2 = 0.0_f32;
+
+    for ch in ipa.chars().take(600) {
+        let (dur_ms, f0, f1, amp) = match ch {
+            'a' | 'æ' | 'ɑ' | 'ʌ' => (62.0, 150.0, 720.0, 0.22),
+            'e' | 'ɛ' | 'ə' | 'ɪ' | 'i' => (58.0, 165.0, 480.0, 0.20),
+            'o' | 'ɔ' | 'u' | 'ʊ' => (64.0, 140.0, 390.0, 0.21),
+            ' ' => (35.0, 0.0, 0.0, 0.0),
+            '.' | '!' | '?' => (140.0, 0.0, 0.0, 0.0),
+            ',' | ';' | ':' => (75.0, 0.0, 0.0, 0.0),
+            c if c.is_alphabetic() => (34.0, 128.0, 960.0, 0.09),
+            _ => (18.0, 0.0, 0.0, 0.0),
+        };
+        let n = ((sample_rate as f32) * (dur_ms / 1000.0) / spd).round() as usize;
+        for i in 0..n {
+            if amp <= 0.0 {
+                samples.push(0);
+                continue;
+            }
+            let env = {
+                let t = i as f32 / n.max(1) as f32;
+                (std::f32::consts::PI * t).sin().powf(0.6)
+            };
+            phase += 2.0 * std::f32::consts::PI * f0 / sample_rate as f32;
+            phase2 += 2.0 * std::f32::consts::PI * f1 / sample_rate as f32;
+            let wave = (0.65 * phase.sin() + 0.35 * phase2.sin()) * env * amp;
+            samples.push((wave * 32767.0).clamp(-32767.0, 32767.0) as i16);
+        }
+    }
+    encode_pcm16_wav(&samples, sample_rate)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,5 +558,16 @@ mod tests {
         assert_eq!(&wav[0..4], b"RIFF");
         assert_eq!(&wav[8..12], b"WAVE");
         assert_eq!(wav.len(), 44 + 8);
+
+        let (sr, dec) = decode_pcm16_wav(&wav).unwrap();
+        assert_eq!(sr, 24_000);
+        assert_eq!(dec, vec![0, 1200, -1200, 0]);
+
+        let synth = synthesize_offline_prosody_wav("Active recall works.", 1.0);
+        let (sr2, pcm) = decode_pcm16_wav(&synth).unwrap();
+        assert_eq!(sr2, 24_000);
+        assert!(pcm.len() > 2_000);
+        let resampled = resample_to_16khz_mono(&pcm, sr2);
+        assert!(resampled.len() > 1_000 && resampled.len() < pcm.len());
     }
 }
