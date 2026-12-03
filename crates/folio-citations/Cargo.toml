@@ -1,0 +1,18 @@
+[package]
+name = "folio-citations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+hayagriva.workspace = true
+citationberg.workspace = true
+biblatex.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

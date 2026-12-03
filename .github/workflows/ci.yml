@@ -1,0 +1,59 @@
+name: CI (Windows x64, macOS Universal, Linux)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  license-and-lint:
+    name: License Gate & Rust Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Clippy check
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: License hygiene gate
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses bans
+
+  test-matrix:
+    name: Core Tests & 100k Scale Smoke (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-14, macos-15-intel, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run workspace unit & integration tests
+        run: cargo test --workspace
+      - name: Run scale benchmark smoke (10k docs + 10k ink strokes)
+        run: cargo run --release -p folio-cli -- bench --docs 10000 --strokes 10000
+
+  desktop-frontend:
+    name: Desktop UI Typecheck & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install & verify frontend
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build

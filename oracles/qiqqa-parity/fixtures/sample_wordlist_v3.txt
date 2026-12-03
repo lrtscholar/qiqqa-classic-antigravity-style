@@ -1,0 +1,7 @@
+0.10,0.12,0.18,0.025:https://doi.org/10.1145/3534678.3539081:primary
+
+0.30,0.12,0.10,0.025:*QiqqaOCRFailedFakedWord.0*
+
+0.45,0.12,0.14,0.025:FSRS-7
+
+0.60,0.12,0.12,0.025:*QiqqaOCRFailedFakedWord.1*

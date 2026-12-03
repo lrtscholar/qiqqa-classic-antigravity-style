@@ -1,0 +1,31 @@
+[package]
+name = "folio-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "folio-cli"
+path = "src/main.rs"
+
+[dependencies]
+folio-model.workspace = true
+folio-store.workspace = true
+folio-app.workspace = true
+folio-ingest.workspace = true
+folio-search.workspace = true
+folio-ink.workspace = true
+folio-srs.workspace = true
+folio-review.workspace = true
+folio-graph.workspace = true
+folio-import-qiqqa.workspace = true
+folio-import-zotero.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

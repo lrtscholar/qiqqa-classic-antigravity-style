@@ -1,0 +1,17 @@
+[package]
+name = "folio-ink"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+folio-model.workspace = true
+kurbo.workspace = true
+rstar.workspace = true
+zstd.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
