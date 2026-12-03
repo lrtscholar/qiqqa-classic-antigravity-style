@@ -505,8 +505,10 @@ pub fn send_ankiconnect_request(
         "POST / HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
-    stream.write_all(req.as_bytes())?;
-    stream.write_all(&body)?;
+    let mut wire = Vec::with_capacity(req.len() + body.len());
+    wire.extend_from_slice(req.as_bytes());
+    wire.extend_from_slice(&body);
+    stream.write_all(&wire)?;
     stream.flush()?;
 
     let mut resp = Vec::new();
@@ -627,9 +629,37 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let srv = std::thread::spawn(move || {
             let (mut sock, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 4096];
-            let n = sock.read(&mut buf).unwrap();
-            let req_text = String::from_utf8_lossy(&buf[..n]);
+            let mut raw = Vec::new();
+            let mut chunk = [0u8; 1024];
+            let mut expected_total = None;
+            loop {
+                let n = sock.read(&mut chunk).unwrap();
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&chunk[..n]);
+                if expected_total.is_none()
+                    && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+                {
+                    let hdr = String::from_utf8_lossy(&raw[..pos]);
+                    let cl: usize = hdr
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    expected_total = Some(pos + 4 + cl);
+                }
+                if let Some(tot) = expected_total
+                    && raw.len() >= tot
+                {
+                    break;
+                }
+            }
+            let req_text = String::from_utf8_lossy(&raw);
             assert!(req_text.contains("\"action\":\"addNote\""));
             let body = r#"{"result":1742000123456,"error":null}"#;
             let resp = format!(

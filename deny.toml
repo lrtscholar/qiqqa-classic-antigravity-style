@@ -40,6 +40,7 @@ yanked = "warn"
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"
+allow-wildcard-paths = true
 deny = [
     { name = "mupdf-sys", reason = "AGPL-3.0 — use pdfium-render (BSD/Apache) + pdf_oxide/lopdf (MIT) instead" },
     { name = "espeak-rs", reason = "GPL-3.0 — use loqui-g2p (MIT) GPL-free English G2P instead" },
