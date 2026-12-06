@@ -1,0 +1,449 @@
+// 1-for-1 Clean-Sheet Port of Classic Qiqqa Utilities/GUI/DualTabbedLayout.cs + ItemHeader.xaml.cs
+// + CrossLibrarySearchControl.xaml
+// Implements Qiqqa's signature top DockingManager where Home (F1) is pinned on the left,
+// QiqqaTopLogoControl sits on the right, and right-clicking ANY tab header docks that tab into
+// Top-Left, Top-Right, Bottom-Left, Bottom-Right (2x2 Quarters), or a Floating OS Window!
+
+import type { DocRecord, GroundedExcerptDto, SearchHitDto } from './bridge';
+import { icon, type IconName } from './icons';
+import { escapeHtml, openPopupMenuAt, type PopupMenuEntry } from './qiqqa_widgets';
+
+export type DockLocation = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+
+export type DockTabKind =
+  | 'start'
+  | 'library'
+  | 'reader'
+  | 'incite'
+  | 'expedition'
+  | 'canvas'
+  | 'web'
+  | 'sniffer'
+  | 'pivot'
+  | 'duplicates'
+  | 'annreport'
+  | 'crosssearch'
+  | 'settings'
+  | 'word'
+  | 'sheet'
+  | 'ink'
+  | 'notes'
+  | 'srs'
+  | 'review'
+  | 'publish'
+  | 'workspace';
+
+export interface DockTab {
+  id: string;
+  kind: DockTabKind;
+  title: string;
+  iconName: IconName;
+  canClose: boolean;
+  location: DockLocation;
+  libraryId?: string;
+  docId?: string;
+  badge?: string;
+  tintColor?: string;
+}
+
+export interface DockLayoutState {
+  tabs: DockTab[];
+  activeTabByGroup: Record<DockLocation, string>;
+  focusedGroup: DockLocation;
+  topSplitRatio: number; // 0.18 .. 0.82
+  bottomSplitRatio: number; // 0.18 .. 0.82
+  rowSplitRatio: number; // 0.20 .. 0.80
+}
+
+export function createInitialDockLayoutState(): DockLayoutState {
+  return {
+    tabs: [
+      {
+        id: 'start',
+        kind: 'start',
+        title: 'Home (F1)',
+        iconName: 'home',
+        canClose: false,
+        location: 'top-left',
+      },
+      {
+        id: 'library',
+        kind: 'library',
+        title: 'Research Library',
+        iconName: 'library',
+        canClose: true,
+        location: 'top-left',
+        libraryId: 'default',
+      },
+    ],
+    activeTabByGroup: {
+      'top-left': 'start',
+      'top-right': '',
+      'bottom-left': '',
+      'bottom-right': '',
+    },
+    focusedGroup: 'top-left',
+    topSplitRatio: 0.52,
+    bottomSplitRatio: 0.5,
+    rowSplitRatio: 0.56,
+  };
+}
+
+export function normalizeDockActiveTabs(d: DockLayoutState) {
+  const locs: DockLocation[] = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
+  for (const loc of locs) {
+    const groupTabs = d.tabs.filter((t) => t.location === loc);
+    if (groupTabs.length === 0) {
+      d.activeTabByGroup[loc] = '';
+    } else if (!groupTabs.some((t) => t.id === d.activeTabByGroup[loc])) {
+      d.activeTabByGroup[loc] = groupTabs[groupTabs.length - 1].id;
+    }
+  }
+  if (!d.activeTabByGroup[d.focusedGroup]) {
+    d.focusedGroup =
+      locs.find((loc) => Boolean(d.activeTabByGroup[loc])) ?? 'top-left';
+  }
+}
+
+export interface DualTabbedLayoutCallbacks {
+  isTauri: boolean;
+  onActivateTab: (tab: DockTab) => void;
+  onMoveTab: (tabId: string, dest: DockLocation) => void;
+  onFloatTab: (tab: DockTab) => void;
+  onCloneTab: (tab: DockTab) => void;
+  onSplitDocRefs: (tab: DockTab) => void;
+  onCloseTab: (tabId: string) => void;
+  onCloseOtherTabs: (keepTabId: string) => void;
+  onRenderPaneContent: (paneEl: HTMLElement, tab: DockTab) => void;
+}
+
+export function renderDualTabbedLayout(
+  host: HTMLElement,
+  d: DockLayoutState,
+  cb: DualTabbedLayoutCallbacks
+) {
+  normalizeDockActiveTabs(d);
+  const tl = d.tabs.filter((t) => t.location === 'top-left');
+  const tr = d.tabs.filter((t) => t.location === 'top-right');
+  const bl = d.tabs.filter((t) => t.location === 'bottom-left');
+  const br = d.tabs.filter((t) => t.location === 'bottom-right');
+
+  const hasTopRow = tl.length > 0 || tr.length > 0;
+  const hasBottomRow = bl.length > 0 || br.length > 0;
+
+  const renderGroupHtml = (loc: DockLocation, groupTabs: DockTab[], showLogo: boolean, flexBasisPct: number) => {
+    const activeId = d.activeTabByGroup[loc];
+    return `
+      <div class="dtl-group" data-dtl-group="${loc}" style="flex:${flexBasisPct} 1 0%;">
+        <div class="dtl-tabstrip">
+          ${groupTabs
+            .map((t) => {
+              const isActive = t.id === activeId;
+              const tintStyle = t.tintColor
+                ? `border-top:3px solid ${escapeHtml(t.tintColor)};`
+                : '';
+              return `
+                <div class="dtl-tab ${isActive ? 'active' : ''}" data-dtl-tab="${escapeHtml(t.id)}" style="${tintStyle}" title="${escapeHtml(t.title)} — Right-click to split Left/Right/Bottom or Float">
+                  ${icon(t.iconName, 14)}
+                  <span class="dtl-tab-title">${escapeHtml(t.title)}</span>
+                  ${t.badge ? `<span class="qiqqa-logo-sub" style="padding:0 4px;">${escapeHtml(t.badge)}</span>` : ''}
+                  ${
+                    t.canClose
+                      ? `<button class="dtl-tab-close" data-dtl-close="${escapeHtml(t.id)}" title="Close pane (Ctrl+W)">✕</button>`
+                      : ''
+                  }
+                </div>`;
+            })
+            .join('')}
+          ${
+            showLogo
+              ? `
+            <div class="qiqqa-top-logo" title="Qiqqa Classic · Clean-Sheet Rust Studio (Right-click any tab to split or float!)">
+              <span class="qiqqa-logo-wordmark">Qiqqa</span>
+              <span class="qiqqa-logo-sub">${cb.isTauri ? 'Rust · Desktop' : 'Rust · Local'}</span>
+            </div>`
+              : ''
+          }
+        </div>
+        <div class="dtl-content" data-dtl-content="${loc}"></div>
+      </div>`;
+  };
+
+  const topRowHtml = (() => {
+    if (!hasTopRow) return '';
+    const rowPct = hasBottomRow ? d.rowSplitRatio * 100 : 100;
+    const showLogoOnLeft = tr.length === 0;
+    const leftPct = tr.length > 0 ? d.topSplitRatio * 100 : 100;
+    const rightPct = tl.length > 0 ? (1 - d.topSplitRatio) * 100 : 100;
+    return `
+      <div class="dtl-row" id="dtl-row-top" style="flex:${rowPct} 1 0%;">
+        ${tl.length > 0 ? renderGroupHtml('top-left', tl, showLogoOnLeft, leftPct) : ''}
+        ${tl.length > 0 && tr.length > 0 ? `<div class="dtl-splitter-v" id="dtl-split-top-v" title="Drag to resize left/right split"></div>` : ''}
+        ${tr.length > 0 ? renderGroupHtml('top-right', tr, true, rightPct) : ''}
+      </div>`;
+  })();
+
+  const bottomRowHtml = (() => {
+    if (!hasBottomRow) return '';
+    const rowPct = hasTopRow ? (1 - d.rowSplitRatio) * 100 : 100;
+    const leftPct = br.length > 0 ? d.bottomSplitRatio * 100 : 100;
+    const rightPct = bl.length > 0 ? (1 - d.bottomSplitRatio) * 100 : 100;
+    return `
+      <div class="dtl-row" id="dtl-row-bottom" style="flex:${rowPct} 1 0%;">
+        ${bl.length > 0 ? renderGroupHtml('bottom-left', bl, !hasTopRow && br.length === 0, leftPct) : ''}
+        ${bl.length > 0 && br.length > 0 ? `<div class="dtl-splitter-v" id="dtl-split-bot-v" title="Drag to resize bottom split"></div>` : ''}
+        ${br.length > 0 ? renderGroupHtml('bottom-right', br, !hasTopRow, rightPct) : ''}
+      </div>`;
+  })();
+
+  host.innerHTML = `
+    ${topRowHtml}
+    ${hasTopRow && hasBottomRow ? `<div class="dtl-splitter-h" id="dtl-split-row-h" title="Drag to resize top/bottom split"></div>` : ''}
+    ${bottomRowHtml}
+  `;
+
+  // Wire tab click, middle-click close, close button, and right-click ItemHeader docking menu
+  host.querySelectorAll<HTMLElement>('[data-dtl-tab]').forEach((tabEl) => {
+    const tabId = tabEl.dataset.dtlTab!;
+    const tab = d.tabs.find((x) => x.id === tabId);
+    if (!tab) return;
+
+    tabEl.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('[data-dtl-close]')) return;
+      cb.onActivateTab(tab);
+    });
+
+    tabEl.addEventListener('auxclick', (e) => {
+      if (e.button === 1 && tab.canClose) {
+        e.preventDefault();
+        cb.onCloseTab(tab.id);
+      }
+    });
+
+    tabEl.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      const entries: PopupMenuEntry[] = [
+        { kind: 'header', label: 'Classic Qiqqa DualTabbedLayout Docking' },
+        {
+          label: 'Move pane to top-left-hand group',
+          iconName: 'dock_left',
+          checked: tab.location === 'top-left',
+          onClick: () => cb.onMoveTab(tab.id, 'top-left'),
+        },
+        {
+          label: 'Move pane to top-right-hand group (Split Side-by-Side)',
+          iconName: 'dock_right',
+          checked: tab.location === 'top-right',
+          onClick: () => cb.onMoveTab(tab.id, 'top-right'),
+        },
+        {
+          label: 'Move pane to bottom-left group (Split Top/Bottom)',
+          iconName: 'dock_bottom',
+          checked: tab.location === 'bottom-left',
+          onClick: () => cb.onMoveTab(tab.id, 'bottom-left'),
+        },
+        {
+          label: 'Move pane to bottom-right group (2×2 Quarters)',
+          iconName: 'split',
+          checked: tab.location === 'bottom-right',
+          onClick: () => cb.onMoveTab(tab.id, 'bottom-right'),
+        },
+        {
+          label: 'Move pane to a floating window (Multi-Monitor)',
+          iconName: 'dock_float',
+          onClick: () => cb.onFloatTab(tab),
+        },
+      ];
+      if (tab.kind === 'reader') {
+        entries.push(
+          { kind: 'separator' },
+          {
+            label: 'Open in another tab (Clone PDF/EPUB)',
+            iconName: 'copy',
+            onClick: () => cb.onCloneTab(tab),
+          },
+          {
+            label: 'Split Same Paper + References Section',
+            iconName: 'split',
+            onClick: () => cb.onSplitDocRefs(tab),
+          }
+        );
+      }
+      if (tab.canClose) {
+        entries.push(
+          { kind: 'separator' },
+          {
+            label: 'Close pane (Ctrl+W)',
+            iconName: 'close',
+            onClick: () => cb.onCloseTab(tab.id),
+          },
+          {
+            label: 'Close all other panes',
+            onClick: () => cb.onCloseOtherTabs(tab.id),
+          }
+        );
+      }
+      openPopupMenuAt(e.clientX, e.clientY, entries);
+    });
+  });
+
+  host.querySelectorAll<HTMLButtonElement>('[data-dtl-close]').forEach((btn) =>
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      cb.onCloseTab(btn.dataset.dtlClose!);
+    })
+  );
+
+  // Wire draggable vertical & horizontal splitters
+  const bindVerticalSplitter = (splitterId: string, rowId: string, key: 'topSplitRatio' | 'bottomSplitRatio') => {
+    const sp = host.querySelector<HTMLElement>(splitterId);
+    const row = host.querySelector<HTMLElement>(rowId);
+    if (!sp || !row) return;
+    sp.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      sp.setPointerCapture(ev.pointerId);
+      const onMove = (me: PointerEvent) => {
+        const rect = row.getBoundingClientRect();
+        const ratio = Math.min(0.82, Math.max(0.18, (me.clientX - rect.left) / Math.max(1, rect.width)));
+        d[key] = ratio;
+        const groups = row.querySelectorAll<HTMLElement>(':scope > .dtl-group');
+        if (groups[0] && groups[1]) {
+          groups[0].style.flex = `${ratio * 100} 1 0%`;
+          groups[1].style.flex = `${(1 - ratio) * 100} 1 0%`;
+        }
+      };
+      const onUp = () => {
+        sp.removeEventListener('pointermove', onMove);
+        sp.removeEventListener('pointerup', onUp);
+      };
+      sp.addEventListener('pointermove', onMove);
+      sp.addEventListener('pointerup', onUp);
+    });
+  };
+  bindVerticalSplitter('#dtl-split-top-v', '#dtl-row-top', 'topSplitRatio');
+  bindVerticalSplitter('#dtl-split-bot-v', '#dtl-row-bottom', 'bottomSplitRatio');
+
+  const rowSp = host.querySelector<HTMLElement>('#dtl-split-row-h');
+  if (rowSp) {
+    rowSp.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      rowSp.setPointerCapture(ev.pointerId);
+      const onMove = (me: PointerEvent) => {
+        const rect = host.getBoundingClientRect();
+        const ratio = Math.min(0.8, Math.max(0.2, (me.clientY - rect.top) / Math.max(1, rect.height)));
+        d.rowSplitRatio = ratio;
+        const topRow = host.querySelector<HTMLElement>('#dtl-row-top');
+        const botRow = host.querySelector<HTMLElement>('#dtl-row-bottom');
+        if (topRow && botRow) {
+          topRow.style.flex = `${ratio * 100} 1 0%`;
+          botRow.style.flex = `${(1 - ratio) * 100} 1 0%`;
+        }
+      };
+      const onUp = () => {
+        rowSp.removeEventListener('pointermove', onMove);
+        rowSp.removeEventListener('pointerup', onUp);
+      };
+      rowSp.addEventListener('pointermove', onMove);
+      rowSp.addEventListener('pointerup', onUp);
+    });
+  }
+
+  // Render each visible group's active tab content
+  const locs: DockLocation[] = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
+  for (const loc of locs) {
+    const paneEl = host.querySelector<HTMLElement>(`[data-dtl-content="${loc}"]`);
+    const activeId = d.activeTabByGroup[loc];
+    const activeTab = d.tabs.find((t) => t.id === activeId);
+    if (paneEl && activeTab) {
+      paneEl.addEventListener('pointerdown', () => {
+        d.focusedGroup = loc;
+      });
+      cb.onRenderPaneContent(paneEl, activeTab);
+    }
+  }
+}
+
+export function renderCrossLibrarySearchView(
+  container: HTMLElement,
+  query: string,
+  hits: SearchHitDto[],
+  excerpts: GroundedExcerptDto[],
+  docs: DocRecord[],
+  onRunSearch: (q: string) => void,
+  onOpenDoc: (docId: string) => void
+) {
+  container.innerHTML = `
+    <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
+      <div class="aug-toolbar-tray">
+        <div class="aug-toolbar-left" style="gap:8px;flex:1;">
+          <strong>Cross-Library Full-Text &amp; Grounded Search:</strong>
+          <input id="cls-input" type="text" value="${escapeHtml(query)}" style="flex:1;max-width:460px;padding:4px 8px;border:1px solid var(--q-veryverydark);background:var(--q-surface);" placeholder="Search across all libraries..." />
+          <button class="aug-small-btn primary" id="cls-go">Search All Libraries</button>
+        </div>
+      </div>
+
+      <div style="flex:1;overflow-y:auto;padding:12px;background:var(--q-surface);">
+        ${
+          excerpts.length > 0
+            ? `
+          <div style="padding:10px 12px;margin-bottom:12px;background:#fff8c5;border:1px solid #d4b106;color:#111827;">
+            <div style="font-weight:700;margin-bottom:6px;">Grounded Extractive Passages (${excerpts.length}):</div>
+            ${excerpts
+              .map(
+                (ex) => `
+              <div style="margin-bottom:6px;padding-bottom:6px;border-bottom:1px dashed rgba(0,0,0,0.15);">
+                <div>"${escapeHtml(ex.sentence)}"</div>
+                <div style="font-size:11px;margin-top:2px;">
+                  <button class="q-hyperlink" data-cls-open="${escapeHtml(ex.doc_id)}"><strong>${escapeHtml(ex.title ?? ex.location)}</strong></button>
+                  · Score ${Math.round(ex.score * 100)}%
+                </div>
+              </div>`
+              )
+              .join('')}
+          </div>`
+            : ''
+        }
+
+        <div style="font-weight:700;margin-bottom:8px;">Matching Documents (${hits.length}):</div>
+        ${
+          hits.length === 0
+            ? `<div style="padding:32px;text-align:center;color:var(--q-muted);">Enter a query above to search across all indexed PDFs, EPUBs, BibTeX fields, and annotations.</div>`
+            : hits
+                .map((h) => {
+                  const d = docs.find((x) => x.id === h.doc_id);
+                  return `
+                    <div class="q-cat-item" data-cls-open="${escapeHtml(h.doc_id)}" style="cursor:pointer;">
+                      <span class="q-cat-score-btn">${Math.min(99, Math.max(12, Math.round(h.score * 100)))}%</span>
+                      <div class="q-cat-center">
+                        <div class="q-cat-line1">
+                          <span class="q-cat-title">${escapeHtml(d?.title ?? h.title)}</span>
+                          <span class="q-cat-year">${d?.year ?? ''}</span>
+                        </div>
+                        <div class="q-cat-line2">
+                          <span class="q-cat-authors">${escapeHtml(d?.authors_display ?? h.location)}</span>
+                          <span class="q-cat-pub">${escapeHtml(d?.venue ?? '')}</span>
+                        </div>
+                        <div class="q-cat-line3">
+                          <span>${escapeHtml(h.snippet_html.replace(/<[^>]+>/g, ''))}</span>
+                        </div>
+                      </div>
+                    </div>`;
+                })
+                .join('')
+        }
+      </div>
+    </div>
+  `;
+
+  const inp = container.querySelector<HTMLInputElement>('#cls-input');
+  const go = () => {
+    if (inp) onRunSearch(inp.value);
+  };
+  inp?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') go();
+  });
+  container.querySelector('#cls-go')?.addEventListener('click', go);
+  container.querySelectorAll<HTMLElement>('[data-cls-open]').forEach((el) =>
+    el.addEventListener('click', () => onOpenDoc(el.dataset.clsOpen!))
+  );
+}

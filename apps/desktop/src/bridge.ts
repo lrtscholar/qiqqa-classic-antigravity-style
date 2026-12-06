@@ -88,6 +88,7 @@ export interface CanvasBoardNode {
   text: string;
   kindTag: string;
   color?: string;
+  file?: string;
 }
 
 export interface CanvasBoardEdge {
@@ -267,13 +268,15 @@ export interface CitationNetworkDto {
   labels: Record<string, string>;
 }
 
+export interface ExpeditionThemeDto {
+  theme_id: number;
+  label: string;
+  top_terms: [string, number][];
+  doc_indices: number[];
+}
+
 export interface ExpeditionDto {
-  themes: {
-    theme_id: number;
-    label: string;
-    top_terms: [string, number][];
-    doc_indices: number[];
-  }[];
+  themes: ExpeditionThemeDto[];
   doc_order: string[];
   doc_lookup: Record<string, [string, string]>;
   tags_updated: number;

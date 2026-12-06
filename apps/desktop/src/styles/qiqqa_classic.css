@@ -1,0 +1,1286 @@
+/* ============================================================================
+ * Classic Qiqqa (jimmejardine/qiqqa-open-source) 1-for-1 Visual Stylesheet
+ * Clean-sheet CSS implementation of Utilities/GUI/ThemeColours.cs,
+ * DualTabbedLayout, AugmentedToolBarTray, CollapsibleRegion,
+ * AugmentedInfoBarItemControl, LibraryCatalogOverviewControl, & BibTeXEditor.
+ * ============================================================================ */
+
+:root,
+[data-qtheme="blue"] {
+  --q-base: #e2e8f0;
+  --q-light: #eef3f8;
+  --q-verylight: #f7fafd;
+  --q-verydark: #bcc8d6;
+  --q-veryverydark: #8fa2b7;
+  --q-link: #163a63;
+  --q-text: #111827;
+  --q-muted: #475569;
+  --q-surface: #ffffff;
+  --q-bibtex-ok: #d6ffd1;
+  --q-bibtex-missing: #fff9db;
+  --q-bibtex-err: #ffdbdb;
+}
+
+[data-qtheme="silver"] {
+  --q-base: #eaeaea;
+  --q-light: #f4f4f4;
+  --q-verylight: #fafafa;
+  --q-verydark: #c6c6c6;
+  --q-veryverydark: #9e9e9e;
+  --q-link: #1c3d6e;
+  --q-text: #141414;
+  --q-muted: #525252;
+  --q-surface: #ffffff;
+}
+
+[data-qtheme="rose"] {
+  --q-base: #eee6ea;
+  --q-light: #f6f1f4;
+  --q-verylight: #fcf9fb;
+  --q-verydark: #cfc1c8;
+  --q-veryverydark: #ab96a1;
+  --q-link: #581c3c;
+  --q-text: #1c1418;
+  --q-muted: #5c4b53;
+  --q-surface: #ffffff;
+}
+
+[data-qtheme="sage"] {
+  --q-base: #eaece6;
+  --q-light: #f3f5f0;
+  --q-verylight: #fafbf8;
+  --q-verydark: #c5cabf;
+  --q-veryverydark: #9ba392;
+  --q-link: #254728;
+  --q-text: #161a14;
+  --q-muted: #4c5448;
+  --q-surface: #ffffff;
+}
+
+[data-qtheme="sand"] {
+  --q-base: #eeeae6;
+  --q-light: #f6f3f0;
+  --q-verylight: #fcfaf8;
+  --q-verydark: #cfc7bf;
+  --q-veryverydark: #aa9e92;
+  --q-link: #5c3415;
+  --q-text: #1c1814;
+  --q-muted: #595047;
+  --q-surface: #ffffff;
+}
+
+[data-qtheme="mint"] {
+  --q-base: #e6eeea;
+  --q-light: #f0f6f3;
+  --q-verylight: #f8fcfa;
+  --q-verydark: #bfcfc7;
+  --q-veryverydark: #92aa9e;
+  --q-link: #144936;
+  --q-text: #131c18;
+  --q-muted: #465950;
+  --q-surface: #ffffff;
+}
+
+[data-qtheme="lavender"] {
+  --q-base: #eae6ee;
+  --q-light: #f3f0f6;
+  --q-verylight: #faf8fc;
+  --q-verydark: #c7bfcf;
+  --q-veryverydark: #9e92aa;
+  --q-link: #341c5c;
+  --q-text: #17141c;
+  --q-muted: #4f4759;
+  --q-surface: #ffffff;
+}
+
+[data-theme="dark"] {
+  --q-base: #1f2733;
+  --q-light: #263040;
+  --q-verylight: #1b222d;
+  --q-verydark: #131922;
+  --q-veryverydark: #3a495e;
+  --q-link: #7cb5ff;
+  --q-text: #e6edf5;
+  --q-muted: #98a8bc;
+  --q-surface: #18202b;
+  --q-bibtex-ok: #173620;
+  --q-bibtex-missing: #383015;
+  --q-bibtex-err: #3d1a1a;
+}
+
+/* MainWindow.xaml: ONLY DockingManager + StatusBar (zero web-app chrome) */
+.qiqqa-main-window {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  width: 100%;
+  height: 100%;
+  background: var(--q-light);
+  color: var(--q-text);
+  font-family: "Segoe UI", Tahoma, -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 12px;
+  user-select: none;
+  overflow: hidden;
+}
+
+.qiqqa-main-window input,
+.qiqqa-main-window textarea,
+.qiqqa-main-window pre,
+.qiqqa-selectable {
+  user-select: text;
+}
+
+/* DualTabbedLayout Docking Grid (Top-Left, Top-Right, Bottom-Left, Bottom-Right) */
+.dtl-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.dtl-row {
+  display: flex;
+  flex-direction: row;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.dtl-group {
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  min-height: 140px;
+  overflow: hidden;
+  background: var(--q-light);
+}
+
+.dtl-splitter-v {
+  width: 4px;
+  background: var(--q-veryverydark);
+  cursor: col-resize;
+  flex-shrink: 0;
+  transition: background 90ms ease;
+}
+
+.dtl-splitter-h {
+  height: 4px;
+  background: var(--q-veryverydark);
+  cursor: row-resize;
+  flex-shrink: 0;
+  transition: background 90ms ease;
+}
+
+.dtl-splitter-v:hover,
+.dtl-splitter-h:hover {
+  background: var(--q-link);
+}
+
+[data-touch="true"] .dtl-splitter-v {
+  width: 11px;
+}
+
+[data-touch="true"] .dtl-splitter-h {
+  height: 11px;
+}
+
+/* MainWindow ObjTabBackground + ThemeTabItem */
+.dtl-tabstrip {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  min-height: 36px;
+  padding: 5px 6px 0 6px;
+  background: linear-gradient(180deg, var(--q-verydark) 0%, var(--q-base) 100%);
+  border-bottom: 1px solid var(--q-veryverydark);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  flex-shrink: 0;
+}
+
+.dtl-tabstrip::-webkit-scrollbar {
+  display: none;
+}
+
+.dtl-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 29px;
+  max-width: 245px;
+  padding: 0 8px 0 9px;
+  border: 1px solid var(--q-veryverydark);
+  border-bottom: none;
+  border-radius: 4px 4px 0 0;
+  background: var(--q-base);
+  color: var(--q-text);
+  font-size: 12px;
+  cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.dtl-tab:hover {
+  background: var(--q-light);
+}
+
+.dtl-tab.active {
+  height: 31px;
+  position: relative;
+  top: 1px;
+  background: var(--q-light);
+  font-weight: 700;
+  box-shadow: inset 0 2px 0 var(--q-link);
+}
+
+.dtl-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 185px;
+}
+
+.dtl-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--q-muted);
+  cursor: pointer;
+  padding: 0;
+}
+
+.dtl-tab-close:hover {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+/* QiqqaTopLogoControl on far right of main tab bar */
+.qiqqa-top-logo {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px 4px 12px;
+  flex-shrink: 0;
+}
+
+.qiqqa-logo-wordmark {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 17px;
+  font-weight: 700;
+  font-style: italic;
+  letter-spacing: -0.02em;
+  color: var(--q-link);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+[data-theme="dark"] .qiqqa-logo-wordmark {
+  text-shadow: none;
+}
+
+.qiqqa-logo-sub {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--q-veryverydark);
+  background: var(--q-light);
+  color: var(--q-muted);
+}
+
+.dtl-content {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--q-light);
+}
+
+/* AugmentedToolBarTray & AugmentedToolBarButton */
+.aug-toolbar-tray {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 8px;
+  background: linear-gradient(180deg, var(--q-light) 0%, var(--q-base) 100%);
+  border-bottom: 1px solid var(--q-veryverydark);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.aug-toolbar-left,
+.aug-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+
+.aug-spacer {
+  width: 1px;
+  height: 36px;
+  background: var(--q-veryverydark);
+  margin: 0 4px;
+  opacity: 0.7;
+}
+
+.aug-btn-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.aug-tb-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 54px;
+  min-height: 48px;
+  padding: 3px 7px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--q-text);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.12;
+  text-align: center;
+  cursor: pointer;
+}
+
+.aug-tb-btn.icon-only {
+  min-width: 30px;
+  min-height: 28px;
+  padding: 4px 6px;
+  flex-direction: row;
+}
+
+.aug-tb-btn:hover,
+.aug-tb-btn.open {
+  background: linear-gradient(180deg, var(--q-verylight) 0%, var(--q-light) 100%);
+  border-color: var(--q-veryverydark);
+}
+
+.aug-tb-btn.checked {
+  background: var(--q-verydark);
+  border-color: var(--q-link);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.14);
+  font-weight: 600;
+}
+
+.aug-tb-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.aug-tb-caption {
+  white-space: pre-line;
+}
+
+.qiqqa-hide-captions .aug-tb-btn:not(.force-caption) .aug-tb-caption {
+  display: none;
+}
+
+.qiqqa-hide-captions .aug-tb-btn:not(.force-caption) {
+  min-width: 34px;
+  min-height: 32px;
+}
+
+/* AugmentedPopup (Dropdown & Context Menus) */
+.aug-popup-menu {
+  position: fixed;
+  z-index: 9500;
+  min-width: 235px;
+  max-width: 360px;
+  max-height: 82vh;
+  overflow-y: auto;
+  padding: 3px;
+  background: var(--q-surface);
+  border: 1px solid var(--q-veryverydark);
+  box-shadow: 2px 4px 12px rgba(0, 0, 0, 0.22);
+  border-radius: 2px;
+}
+
+.aug-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 10px 5px 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--q-text);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+.aug-menu-item:hover {
+  background: var(--q-base);
+  border-color: var(--q-verydark);
+}
+
+.aug-menu-item.checked {
+  background: var(--q-verydark);
+  font-weight: 600;
+}
+
+.aug-menu-sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--q-verydark);
+}
+
+.aug-menu-header {
+  padding: 4px 8px 2px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--q-muted);
+}
+
+/* AugmentedSearchBox & Lucene Help */
+.aug-search-border {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 4px 2px 7px;
+  background: var(--q-surface);
+  border: 1px solid var(--q-veryverydark);
+  border-radius: 2px;
+}
+
+.aug-search-input {
+  width: 205px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--q-text);
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.aug-small-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 2px 7px;
+  min-height: 22px;
+  border: 1px solid var(--q-veryverydark);
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--q-verylight), var(--q-base));
+  color: var(--q-text);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.aug-small-btn:hover {
+  background: var(--q-light);
+  border-color: var(--q-link);
+}
+
+.aug-small-btn.primary {
+  border-color: var(--q-link);
+  font-weight: 700;
+}
+
+/* CollapsibleRegion (Left / Right / Bottom edge collapse gripper) */
+.collapsible-region {
+  display: flex;
+  flex-direction: row;
+  min-height: 0;
+  flex-shrink: 0;
+  background: var(--q-light);
+}
+
+.collapsible-edge {
+  width: 9px;
+  background: linear-gradient(180deg, var(--q-base), var(--q-verydark));
+  border-left: 1px solid var(--q-veryverydark);
+  border-right: 1px solid var(--q-veryverydark);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--q-link);
+  font-size: 10px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.collapsible-edge:hover {
+  background: var(--q-verydark);
+}
+
+/* DualTabbedLayout Side-Rotated Tabs (TabPosition = Sides, e.g. LibraryFilterControl) */
+.side-tabbed-layout {
+  display: flex;
+  flex-direction: row;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 1px solid var(--q-veryverydark);
+  background: var(--q-surface);
+}
+
+.side-tab-strip {
+  display: flex;
+  flex-direction: column;
+  width: 25px;
+  background: var(--q-verydark);
+  border-right: 1px solid var(--q-veryverydark);
+  overflow-y: auto;
+  scrollbar-width: none;
+  flex-shrink: 0;
+}
+
+.side-tab-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.side-tab-btn {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  padding: 7px 3px;
+  border: none;
+  border-top: 1px solid var(--q-veryverydark);
+  background: var(--q-base);
+  color: var(--q-text);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.side-tab-btn:hover {
+  background: var(--q-light);
+}
+
+.side-tab-btn.active {
+  background: var(--q-surface);
+  color: var(--q-link);
+  font-weight: 700;
+}
+
+.side-tab-body {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--q-surface);
+}
+
+/* GenericLibraryExplorerControl (AND / OR / NOT / Sort? + List + Bottom Search) */
+.explorer-bool-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 4px 5px;
+  background: var(--q-light);
+  border-bottom: 1px solid var(--q-verydark);
+  font-size: 11px;
+}
+
+.explorer-bool-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.explorer-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.explorer-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--q-text);
+  font-family: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.explorer-item:hover {
+  background: var(--q-light);
+}
+
+.explorer-item.selected {
+  background: linear-gradient(180deg, var(--q-base), var(--q-verydark));
+  border-color: var(--q-veryverydark);
+  font-weight: 700;
+}
+
+.explorer-bottom-filter {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-top: 1px solid var(--q-verydark);
+  background: var(--q-light);
+}
+
+.explorer-bottom-filter input {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 5px;
+  border: 1px solid var(--q-veryverydark);
+  background: var(--q-surface);
+  color: var(--q-text);
+  font-size: 11px;
+}
+
+/* LibraryFilterControl_Sort */
+.sort-menu-list {
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sort-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--q-text);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sort-menu-item:hover {
+  background: var(--q-light);
+}
+
+.sort-menu-item.active {
+  background: var(--q-base);
+  border-color: var(--q-veryverydark);
+  font-weight: 700;
+  color: var(--q-link);
+}
+
+/* StartPage WebLibraryDetailControl Banners */
+.weblib-list-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--q-verylight);
+}
+
+.weblib-banner {
+  border: 1px solid var(--q-veryverydark);
+  background: linear-gradient(180deg, var(--q-light) 0%, var(--q-base) 100%);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.weblib-title-panel {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  background: linear-gradient(180deg, var(--q-verydark) 0%, var(--q-base) 100%);
+  cursor: pointer;
+  border-bottom: 1px solid var(--q-veryverydark);
+}
+
+.weblib-title-panel:hover {
+  background: linear-gradient(180deg, var(--q-light) 0%, var(--q-verylight) 100%);
+}
+
+.weblib-icon-box {
+  width: 44px;
+  height: 44px;
+  border-radius: 4px;
+  background: var(--q-surface);
+  border: 1px solid var(--q-veryverydark);
+  color: var(--q-link);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.weblib-header-title {
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--q-text);
+  line-height: 1.2;
+}
+
+.weblib-links-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 3px;
+  font-size: 11.5px;
+}
+
+.q-hyperlink {
+  border: none;
+  background: transparent;
+  color: var(--q-link);
+  text-decoration: underline;
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+  padding: 0 3px;
+}
+
+.q-hyperlink:hover {
+  opacity: 0.8;
+}
+
+.weblib-rec-area {
+  padding: 10px 14px;
+  background: var(--q-surface);
+}
+
+.weblib-rec-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.weblib-rec-card {
+  padding: 8px 10px;
+  border: 1px solid var(--q-verydark);
+  background: linear-gradient(180deg, var(--q-verylight), var(--q-light));
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+.weblib-rec-card:hover {
+  border-color: var(--q-link);
+}
+
+/* LibraryCatalogControl & LibraryCatalogOverviewControl (1-for-1 Row!) */
+.q-filter-overview-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 5px 10px;
+  background: #fff8c5;
+  color: #1f2937;
+  border-bottom: 1px solid #d4b106;
+  font-size: 12px;
+}
+
+[data-theme="dark"] .q-filter-overview-banner {
+  background: #362e12;
+  color: #fef08a;
+}
+
+.q-catalog-listview {
+  flex: 1;
+  overflow-y: auto;
+  background: var(--q-surface);
+}
+
+.q-cat-item {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--q-verydark);
+  background: linear-gradient(180deg, var(--q-light) 0%, var(--q-verylight) 100%);
+  color: var(--q-text);
+  cursor: default;
+}
+
+.q-cat-item:hover {
+  background: var(--q-base);
+}
+
+.q-cat-item.selected {
+  background: linear-gradient(
+    180deg,
+    var(--q-base) 0%,
+    var(--q-verydark) 12%,
+    var(--q-verydark) 88%,
+    var(--q-base) 100%
+  );
+}
+
+.q-cat-score-btn {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  background: #ffd700;
+  color: #111111;
+  border: 1px solid #b59400;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 2px;
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+.q-cat-open-btn {
+  width: 30px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--q-link);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.q-cat-open-btn:hover {
+  background: var(--q-surface);
+  border-color: var(--q-veryverydark);
+}
+
+.q-cat-center {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.q-cat-line1,
+.q-cat-line2,
+.q-cat-line3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.q-cat-title {
+  font-weight: 700;
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.q-cat-year {
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.q-cat-authors {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--q-text);
+}
+
+.q-cat-pub {
+  font-style: italic;
+  color: var(--q-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 42%;
+}
+
+.q-cat-line3 {
+  font-size: 11px;
+  color: var(--q-muted);
+}
+
+.q-cat-left-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.q-cat-tags {
+  color: var(--q-link);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.q-cat-right-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.q-theme-swatch-bar {
+  width: 20px;
+  border: 1px solid var(--q-veryverydark);
+  border-radius: 2px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.q-closable-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  background: linear-gradient(180deg, var(--q-light), var(--q-base));
+  border-top: 1px solid var(--q-veryverydark);
+  font-size: 11.5px;
+}
+
+/* AugmentedInfoBarItemControl & DocumentMetadataControlsPanel */
+.doc-meta-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--q-surface);
+  border-left: 1px solid var(--q-veryverydark);
+}
+
+.q-sub-tabs {
+  display: flex;
+  background: var(--q-verydark);
+  border-bottom: 1px solid var(--q-veryverydark);
+  padding: 3px 4px 0;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.q-sub-tab {
+  padding: 4px 10px;
+  border: 1px solid var(--q-veryverydark);
+  border-bottom: none;
+  border-radius: 3px 3px 0 0;
+  background: var(--q-base);
+  color: var(--q-text);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.q-sub-tab.active {
+  background: var(--q-surface);
+  font-weight: 700;
+  color: var(--q-link);
+  position: relative;
+  top: 1px;
+}
+
+.infobar-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.infobar-item {
+  border: 1px solid var(--q-veryverydark);
+  background: var(--q-surface);
+  border-radius: 2px;
+}
+
+.infobar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 4px 7px;
+  border: none;
+  background: linear-gradient(180deg, var(--q-verydark), var(--q-base));
+  color: var(--q-text);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.infobar-body {
+  padding: 6px;
+  border-top: 1px solid var(--q-verydark);
+}
+
+/* QuickMetadataControl borderless inputs */
+.qm-title-input {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--q-text);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  padding: 2px 3px;
+}
+
+.qm-sub-input {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--q-text);
+  font-family: inherit;
+  font-size: 12px;
+  padding: 2px 3px;
+}
+
+.qm-title-input:focus,
+.qm-sub-input:focus {
+  border-color: var(--q-veryverydark);
+  background: var(--q-verylight);
+  outline: none;
+}
+
+/* BibTeXEditorControl (#BEFFB7 green when populated!) */
+.bibtex-editor-box {
+  border: 1px solid var(--q-veryverydark);
+  padding: 5px;
+  margin: 4px 0;
+  min-height: 195px;
+  background: var(--q-bibtex-ok);
+}
+
+.bibtex-editor-box.missing {
+  background: var(--q-bibtex-missing);
+}
+
+.bibtex-editor-box.error {
+  background: var(--q-bibtex-err);
+}
+
+.bibtex-grid-row {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 4px;
+  align-items: center;
+  margin-bottom: 2px;
+}
+
+.bibtex-grid-row label {
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bibtex-grid-row input,
+.bibtex-grid-row select {
+  width: 100%;
+  border: 1px solid rgba(0, 0, 0, 0.16);
+  background: rgba(255, 255, 255, 0.72);
+  color: #111827;
+  font-size: 11.5px;
+  padding: 2px 4px;
+}
+
+[data-theme="dark"] .bibtex-grid-row input,
+[data-theme="dark"] .bibtex-grid-row select {
+  background: rgba(0, 0, 0, 0.3);
+  color: var(--q-text);
+}
+
+/* PDFReadingControl Center Stage, Floating Tool Palettes & Box Annotations */
+.pdf-reading-stage {
+  flex: 1;
+  position: relative;
+  overflow: auto;
+  background: linear-gradient(180deg, var(--q-base), var(--q-verydark));
+  padding: 14px;
+}
+
+.pdf-floating-palette {
+  position: sticky;
+  top: 6px;
+  left: 6px;
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  background: var(--q-surface);
+  border: 1px solid var(--q-veryverydark);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  border-radius: 3px;
+  margin-bottom: 8px;
+}
+
+.q-hl-swatch {
+  width: 22px;
+  height: 22px;
+  border: 1px solid #475569;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.q-hl-swatch.active {
+  outline: 2px solid #111827;
+  outline-offset: 1px;
+}
+
+.pdf-pages-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 14px;
+}
+
+.pdf-page-sheet {
+  position: relative;
+  background: #ffffff;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
+  border: 1px solid #64748b;
+}
+
+.pdf-page-sheet.negative {
+  filter: invert(0.92) hue-rotate(180deg);
+}
+
+.pdf-box-annotation {
+  position: absolute;
+  border: 2px solid #0284c7;
+  background: rgba(135, 206, 235, 0.28);
+  padding: 3px;
+  display: flex;
+  flex-direction: column;
+  cursor: move;
+}
+
+.pdf-box-annotation textarea {
+  flex: 1;
+  width: 100%;
+  border: none;
+  background: transparent;
+  font-size: 11px;
+  resize: none;
+  outline: none;
+  color: #0f172a;
+}
+
+/* Qiqqa Hover Preview Popup (LibraryIndexHoverPopup) */
+.qiqqa-hover-popup {
+  position: fixed;
+  z-index: 9000;
+  width: 420px;
+  max-width: 90vw;
+  background: var(--q-surface);
+  border: 1px solid var(--q-veryverydark);
+  box-shadow: 2px 6px 18px rgba(0, 0, 0, 0.26);
+  pointer-events: none;
+}
+
+.qiqqa-hover-head {
+  padding: 6px 8px;
+  background: linear-gradient(180deg, var(--q-light), var(--q-base));
+  border-bottom: 1px solid var(--q-verydark);
+}
+
+/* Modal Windows (SpeedRead, AnnotationReportOptions, BlackWhiteList, CameraChooser, PopupInCite) */
+.qiqqa-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9200;
+  background: rgba(15, 23, 42, 0.42);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.qiqqa-modal-window {
+  background: var(--q-light);
+  border: 1px solid var(--q-veryverydark);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.34);
+  border-radius: 3px;
+  display: flex;
+  flex-direction: column;
+  max-width: 94vw;
+  max-height: 90vh;
+  overflow: hidden;
+}
+
+.qiqqa-modal-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  background: linear-gradient(180deg, var(--q-verydark), var(--q-base));
+  border-bottom: 1px solid var(--q-veryverydark);
+  font-weight: 700;
+}
+
+/* SpeedReadControl (#FFFFEE cream 3-col RSVP) */
+.speedread-cream-stage {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 10px;
+  min-height: 150px;
+  padding: 18px 20px;
+  background: #ffffee;
+  color: #111111;
+  border-top: 1px solid var(--q-veryverydark);
+  border-bottom: 1px solid var(--q-veryverydark);
+  font-family: "Times New Roman", Georgia, serif;
+}
+
+/* StatusBar.xaml & StatusBarItem.xaml */
+.qiqqa-statusbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 23px;
+  padding: 1px 6px;
+  background: linear-gradient(180deg, var(--q-light) 0%, var(--q-base) 100%);
+  border-top: 1px solid var(--q-veryverydark);
+  font-size: 11px;
+  overflow-x: auto;
+}
+
+.qiqqa-status-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border: 1px solid var(--q-veryverydark);
+  background: var(--q-verylight);
+  border-radius: 2px;
+  white-space: nowrap;
+}

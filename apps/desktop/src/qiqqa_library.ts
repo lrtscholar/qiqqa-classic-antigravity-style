@@ -1,452 +1,541 @@
-// Authentic Classic Qiqqa 3-Column Library Screen:
-//   Top:    Classic Qiqqa Grouped Icon-Above-Label Ribbon
-//   Left:   Collapsible Filter Explorer Accordion (Stages, Tags, AutoTags, Authors, Venues, Years, Ratings/Formats)
-//   Center: Search + Sort Bar, Active Filter Chips, Rich Classic Document Catalog (or Pivot Matrix), QA & Dedup Drawers
-//   Right:  Tabbed Document Inspector (Overview | BibTeX | Annotations)
+// 1-for-1 Port of Qiqqa/DocumentLibrary/LibraryControl.xaml:
+// - Top AugmentedToolBarTray (Add PDFs ▾, Sync ▾ | BibTeX Sniffer, Annotation Report, Explore ▾,
+//   Find References, Find Duplicates | Export ▾ | Tutorial + Right Quick Search & ? Help)
+// - Left CollapsibleRegion (250px): LibraryFilterControl with 10 Vertical Side-Tabs (Sort, Tags,
+//   AutoTags, Author, Publication, Stage, Year, Rating, Theme, Type) + AND / OR / NOT boolean explorer
+// - Center: LibraryFilterOverviewControl + LibraryCatalogOverviewControl rows (Gold % score + Look Inside,
+//   CheckBox multi-select, Theme Swatch, Hover Preview Popup, Right-Click LibraryCatalogPopup)
+// - Right CollapsibleRegion (300px): DocumentMetadataControlsPanel (Properties | Annotations | Preview)
+//   OR MultipleDocumentsSelectedPanel when 2+ documents are checked!
 
 import type {
   DocRecord,
-  DuplicateClusterDto,
+  ExpeditionThemeDto,
   GroundedExcerptDto,
   LibraryRecord,
 } from './bridge';
 import { icon } from './icons';
+import {
+  escapeHtml,
+  getDocThemeSwatchGradient,
+  openLibraryCatalogContextMenu,
+  openLuceneSearchHelpModal,
+  openPopupBelowButton,
+  QIQQA_READING_STAGES,
+  renderDocumentMetadataControlsPanel,
+  renderMultipleDocumentsSelectedPanel,
+  renderToolbarButtonHtml,
+  type CatalogContextActions,
+  type DocExtraUserMeta,
+  type DocumentMetadataPanelState,
+} from './qiqqa_widgets';
 
-function escapeHtml(s: string): string {
-  return s
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
+export type FilterExplorerTab =
+  | 'sort'
+  | 'tags'
+  | 'autotags'
+  | 'author'
+  | 'publication'
+  | 'stage'
+  | 'year'
+  | 'rating'
+  | 'theme'
+  | 'type';
+
+export type QiqqaSortField =
+  | 'score'
+  | 'title'
+  | 'author'
+  | 'year'
+  | 'rating'
+  | 'favourite'
+  | 'stage'
+  | 'last_read'
+  | 'added'
+  | 'cited'
+  | 'has_pdf'
+  | 'has_bibtex'
+  | 'pages';
+
+export interface ExplorerFacetSelection {
+  selected: string[];
+  op: 'AND' | 'OR';
+  negate: boolean;
+  sortAlpha: boolean;
+  termFilter: string;
 }
 
 export interface LibraryFilterState {
-  stage: string;
-  tag: string;
-  autoTag: string;
-  author: string;
-  venue: string;
-  year: string;
-  kind: 'all' | 'pdf' | 'epub' | 'vanilla';
-  minRating: number;
-  favouritesOnly: boolean;
-  sortBy: 'year_desc' | 'year_asc' | 'title_asc' | 'rating_desc' | 'stage';
-  collapsedGroups: Record<string, boolean>;
-  showLeftFilters: boolean;
-  showRightInspector: boolean;
-  inspectorTab: 'overview' | 'bibtex' | 'annotations';
+  activeSideTab: FilterExplorerTab;
+  sortField: QiqqaSortField;
+  sortAsc: boolean;
+  leftCollapsed: boolean;
+  rightCollapsed: boolean;
+  hideEmptyBanner: boolean;
+  hideMissingBibBanner: boolean;
+  expandedLookInsideIds: string[];
+  checkedDocIds: string[];
+  facets: Record<Exclude<FilterExplorerTab, 'sort'>, ExplorerFacetSelection>;
+  metaPanel: DocumentMetadataPanelState;
+}
+
+function emptyFacet(): ExplorerFacetSelection {
+  return { selected: [], op: 'OR', negate: false, sortAlpha: false, termFilter: '' };
 }
 
 export function createDefaultLibraryFilters(): LibraryFilterState {
   return {
-    stage: 'all',
-    tag: '',
-    autoTag: '',
-    author: '',
-    venue: '',
-    year: '',
-    kind: 'all',
-    minRating: 0,
-    favouritesOnly: false,
-    sortBy: 'year_desc',
-    collapsedGroups: {
-      authors: true,
-      venues: true,
+    activeSideTab: 'stage',
+    sortField: 'year',
+    sortAsc: false,
+    leftCollapsed: false,
+    rightCollapsed: false,
+    hideEmptyBanner: false,
+    hideMissingBibBanner: false,
+    expandedLookInsideIds: [],
+    checkedDocIds: [],
+    facets: {
+      tags: emptyFacet(),
+      autotags: emptyFacet(),
+      author: emptyFacet(),
+      publication: emptyFacet(),
+      stage: emptyFacet(),
+      year: emptyFacet(),
+      rating: emptyFacet(),
+      theme: emptyFacet(),
+      type: emptyFacet(),
     },
-    showLeftFilters: true,
-    showRightInspector: true,
-    inspectorTab: 'overview',
+    metaPanel: {
+      activeTab: 'properties',
+      bibtexRawMode: false,
+      collapsedPassword: true,
+      previewPage: 1,
+    },
   };
+}
+
+function docFacetValues(
+  d: DocRecord,
+  docIdx: number,
+  tab: Exclude<FilterExplorerTab, 'sort'>,
+  extra: DocExtraUserMeta,
+  themes: ExpeditionThemeDto[] | undefined
+): string[] {
+  switch (tab) {
+    case 'tags':
+      return d.tags.length > 0 ? d.tags : ['(untagged)'];
+    case 'autotags':
+      return d.auto_tags.length > 0 ? d.auto_tags : ['(none)'];
+    case 'author':
+      return d.authors_display
+        .split(/;| and /i)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    case 'publication':
+      return [d.venue?.trim() || '(unknown venue)'];
+    case 'stage':
+      return [d.reading_stage?.trim() || '(unassigned)'];
+    case 'year':
+      return [d.year ? String(d.year) : '(unknown)'];
+    case 'rating': {
+      const vals = [d.rating > 0 ? `${d.rating} ★` : 'Unrated'];
+      if (d.is_favourite) vals.push('★ Favourite');
+      return vals;
+    }
+    case 'theme': {
+      if (!themes || themes.length === 0) return ['(run Expedition)'];
+      const matched = themes
+        .filter((t) => t.doc_indices.includes(docIdx))
+        .map((t, i) => `${i + 1}. ${t.label}`);
+      return matched.length > 0 ? matched : ['(unassigned)'];
+    }
+    case 'type':
+      if (d.doc_kind === 'vanilla') return ['vanilla_reference'];
+      if (d.doc_kind.startsWith('epub')) return ['epub'];
+      return [extra.bibType || 'article'];
+  }
+}
+
+function scoreDocQuery(d: DocRecord, query: string): number {
+  const q = query.trim().toLowerCase();
+  if (!q) return 100;
+  // Support Qiqqa field syntax: author:foo year:2024 tag:bar
+  const tokens = q.split(/\s+/).filter(Boolean);
+  let matched = 0;
+  for (const tok of tokens) {
+    if (tok === 'and' || tok === 'or' || tok === 'not') {
+      matched += 1;
+      continue;
+    }
+    if (tok.startsWith('author:')) {
+      if (d.authors_display.toLowerCase().includes(tok.slice(7))) matched += 1;
+    } else if (tok.startsWith('year:')) {
+      if (String(d.year ?? '').includes(tok.slice(5))) matched += 1;
+    } else if (tok.startsWith('tag:')) {
+      const tv = tok.slice(4);
+      if (d.tags.some((t) => t.toLowerCase().includes(tv)) || d.auto_tags.some((t) => t.toLowerCase().includes(tv))) {
+        matched += 1;
+      }
+    } else if (tok.startsWith('title:')) {
+      if (d.title.toLowerCase().includes(tok.slice(6))) matched += 1;
+    } else if (tok.startsWith('venue:')) {
+      if (d.venue.toLowerCase().includes(tok.slice(6))) matched += 1;
+    } else {
+      const clean = tok.replace(/^"+|"+$/g, '');
+      const hay = `${d.title} ${d.authors_display} ${d.venue} ${d.citekey} ${d.doi ?? ''} ${d.tags.join(' ')} ${d.auto_tags.join(' ')} ${d.abstract_text}`.toLowerCase();
+      if (hay.includes(clean)) matched += 1;
+    }
+  }
+  if (matched === 0) return 0;
+  return Math.round((matched / tokens.length) * 100);
 }
 
 export function applyLibraryFilters(
   docs: DocRecord[],
   query: string,
-  f: LibraryFilterState
-): DocRecord[] {
-  const q = query.trim().toLowerCase();
-  const filtered = docs.filter((d) => {
-    if (f.kind === 'pdf' && d.doc_kind !== 'pdf') return false;
-    if (f.kind === 'epub' && !d.doc_kind.startsWith('epub')) return false;
-    if (f.kind === 'vanilla' && d.doc_kind !== 'vanilla') return false;
-    if (f.stage !== 'all' && d.reading_stage !== f.stage) return false;
-    if (f.tag && !d.tags.includes(f.tag)) return false;
-    if (f.autoTag && !d.auto_tags.includes(f.autoTag)) return false;
-    if (f.author && !d.authors_display.toLowerCase().includes(f.author.toLowerCase())) return false;
-    if (f.venue && d.venue !== f.venue) return false;
-    if (f.year && String(d.year ?? '') !== f.year) return false;
-    if (f.minRating > 0 && d.rating < f.minRating) return false;
-    if (f.favouritesOnly && !d.is_favourite) return false;
-    if (q) {
-      const hay = `${d.title} ${d.authors_display} ${d.venue} ${d.citekey} ${d.doi ?? ''} ${d.tags.join(' ')} ${d.auto_tags.join(' ')} ${d.abstract_text}`.toLowerCase();
-      if (!hay.includes(q)) return false;
+  f: LibraryFilterState,
+  getExtra: (d: DocRecord) => DocExtraUserMeta,
+  themes?: ExpeditionThemeDto[]
+): { doc: DocRecord; score: number; origIdx: number }[] {
+  const facetKeys = Object.keys(f.facets) as Exclude<FilterExplorerTab, 'sort'>[];
+  const out: { doc: DocRecord; score: number; origIdx: number }[] = [];
+
+  docs.forEach((d, origIdx) => {
+    const extra = getExtra(d);
+    for (const fk of facetKeys) {
+      const sel = f.facets[fk];
+      if (sel.selected.length === 0) continue;
+      const docVals = docFacetValues(d, origIdx, fk, extra, themes);
+      const rawMatch =
+        sel.op === 'AND'
+          ? sel.selected.every((s) => docVals.includes(s))
+          : sel.selected.some((s) => docVals.includes(s));
+      const pass = sel.negate ? !rawMatch : rawMatch;
+      if (!pass) return;
     }
-    return true;
+    const sc = scoreDocQuery(d, query);
+    if (query.trim() && sc <= 0) return;
+    out.push({ doc: d, score: sc, origIdx });
   });
 
-  return [...filtered].sort((a, b) => {
-    switch (f.sortBy) {
-      case 'year_asc':
-        return (a.year ?? 0) - (b.year ?? 0);
-      case 'title_asc':
-        return a.title.localeCompare(b.title);
-      case 'rating_desc':
-        return b.rating - a.rating || (b.year ?? 0) - (a.year ?? 0);
+  const dir = f.sortAsc ? 1 : -1;
+  out.sort((a, b) => {
+    const da = a.doc;
+    const db = b.doc;
+    let cmp = 0;
+    switch (f.sortField) {
+      case 'score':
+        cmp = a.score - b.score;
+        break;
+      case 'title':
+        cmp = da.title.localeCompare(db.title);
+        break;
+      case 'author':
+        cmp = da.authors_display.localeCompare(db.authors_display);
+        break;
+      case 'year':
+        cmp = (da.year ?? 0) - (db.year ?? 0);
+        break;
+      case 'rating':
+        cmp = da.rating - db.rating;
+        break;
+      case 'favourite':
+        cmp = Number(da.is_favourite) - Number(db.is_favourite);
+        break;
       case 'stage':
-        return a.reading_stage.localeCompare(b.reading_stage) || a.title.localeCompare(b.title);
-      case 'year_desc':
+        cmp = (da.reading_stage || '').localeCompare(db.reading_stage || '');
+        break;
+      case 'has_pdf':
+        cmp = Number(da.doc_kind !== 'vanilla') - Number(db.doc_kind !== 'vanilla');
+        break;
+      case 'has_bibtex':
+        cmp = Number(Boolean(da.citekey && da.year)) - Number(Boolean(db.citekey && db.year));
+        break;
+      case 'pages':
+        cmp = da.page_or_spine_cnt - db.page_or_spine_cnt;
+        break;
+      case 'last_read':
+      case 'added':
+      case 'cited':
       default:
-        return (b.year ?? 0) - (a.year ?? 0) || a.title.localeCompare(b.title);
+        cmp = (da.year ?? 0) - (db.year ?? 0);
+        break;
     }
+    return cmp * dir || da.title.localeCompare(db.title);
   });
-}
 
-function countBy(items: string[]): [string, number][] {
-  const map = new Map<string, number>();
-  for (const raw of items) {
-    const val = raw.trim();
-    if (!val) continue;
-    map.set(val, (map.get(val) ?? 0) + 1);
-  }
-  return Array.from(map.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  return out;
 }
 
 export interface QiqqaLibraryCtx {
+  isNovice: boolean;
   activeLibrary: LibraryRecord | undefined;
   allDocs: DocRecord[];
   selectedDocId: string;
   searchQuery: string;
   filters: LibraryFilterState;
-  showPivot: boolean;
+  themes: ExpeditionThemeDto[] | undefined;
   groundedDrawerOpen: boolean;
   groundedExcerpts: GroundedExcerptDto[];
-  duplicateDrawerOpen: boolean;
-  duplicateClusters: DuplicateClusterDto[];
   marginNotes: Record<string, string[]>;
+  getExtra: (d: DocRecord) => DocExtraUserMeta;
 
+  onRerender: () => void;
   onSearchChange: (q: string) => void;
-  onRunGroundedQa: () => void;
+  onRunGroundedQa: (q?: string) => void;
   onCloseQa: () => void;
-  onCloseDuplicates: () => void;
-  onFilterMutated: () => void;
   onSelectDoc: (docId: string) => void;
-  onOpenDocTab: (docId: string) => void;
-  onOpenDocSplit: (docId: string) => void;
-  onOpenDocRefsSplit: (docId: string) => void;
-  onTogglePivot: () => void;
+  onOpenDocTab: (docId: string, page?: number) => void;
+  onMutateDoc: (doc: DocRecord, addTags?: string[]) => void;
 
-  // Ribbon & Inspector actions
+  // Toolbar & Popup actions
   onAddFiles: () => void;
+  onAddFolder: () => void;
+  onAddWatchFolder: () => void;
   onAddVanilla: () => void;
-  onImportBibRis: () => void;
-  onExportBibRis: () => void;
-  onEnrichDoi: (doc?: DocRecord) => void;
-  onRunDuplicateAudit: () => void;
-  onOpenAnnotationReport: () => void;
-  onOpenExpedition: () => void;
-  onOpenBrainstorm: () => void;
-  onOpenCitations: () => void;
-  onOpenSplitStudio: () => void;
-  onOpenWordInCite: () => void;
-  onOpenExcelMatrix: () => void;
-
-  // Document mutations
-  onUpdateStage: (doc: DocRecord, stage: string) => void;
-  onUpdateRating: (doc: DocRecord, rating: number) => void;
-  onToggleFavourite: (doc: DocRecord) => void;
-  onAddTag: (doc: DocRecord) => void;
+  onImportThirdParty: () => void;
+  onSyncLibrary: (full: boolean) => void;
+  onOpenSyncDetails: () => void;
+  onEditLibrary: () => void;
+  onDeleteLibrary: () => void;
+  onOpenSniffer: (doc?: DocRecord) => void;
+  onOpenAnnotationReportModal: (docs: DocRecord[]) => void;
+  onOpenExpedition: (doc?: DocRecord) => void;
+  onOpenBrainstorm: (docs?: DocRecord[]) => void;
+  onOpenPivot: () => void;
+  onOpenCitationGraph: () => void;
+  onOpenSystematicReview: () => void;
+  onFindReferences: () => void;
+  onOpenDuplicateChecker: () => void;
+  onExportBibtex: () => void;
+  onExportRis: () => void;
+  onExportWordDocx: () => void;
+  onExportCitationMatrixExcel: () => void;
+  onExportAnnotationsJson: () => void;
+  onRefreshAutoTags: () => void;
+  onOpenAutoTagListsModal: () => void;
   onAttachFileToVanilla: (doc: DocRecord) => void;
-  onDeleteDoc: (doc: DocRecord) => void;
-  onRemoveDuplicateDoc: (docId: string) => void;
-  onCopyText: (label: string, text: string) => void;
-  onCreateFlashcardFromDoc: (doc: DocRecord) => void;
+  onAutoFindBibtex: (doc: DocRecord) => void;
+  onToast: (msg: string) => void;
+
+  // Right-click context menu delegation
+  catalogActions: CatalogContextActions;
 }
 
 export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibraryCtx) {
   const f = ctx.filters;
-  const filtered = applyLibraryFilters(ctx.allDocs, ctx.searchQuery, f);
+  const rows = applyLibraryFilters(
+    ctx.allDocs,
+    ctx.searchQuery,
+    f,
+    ctx.getExtra,
+    ctx.themes
+  );
+  const filteredDocs = rows.map((r) => r.doc);
   const sel =
-    filtered.find((d) => d.id === ctx.selectedDocId) ??
+    filteredDocs.find((d) => d.id === ctx.selectedDocId) ??
     ctx.allDocs.find((d) => d.id === ctx.selectedDocId) ??
-    filtered[0] ??
+    filteredDocs[0] ??
     null;
 
-  const stages = ['Top Priority', 'Unread', 'Skimmed', 'Read', 'Reviewed', 'Cited'];
-  const stageCounts = new Map<string, number>();
-  for (const d of ctx.allDocs) {
-    stageCounts.set(d.reading_stage, (stageCounts.get(d.reading_stage) ?? 0) + 1);
+  const checkedSet = new Set(f.checkedDocIds);
+  const checkedDocs = ctx.allDocs.filter((d) => checkedSet.has(d.id));
+
+  const activeFilterParts: string[] = [];
+  if (ctx.searchQuery.trim()) activeFilterParts.push(`Query "${ctx.searchQuery.trim()}"`);
+  for (const [k, v] of Object.entries(f.facets)) {
+    if (v.selected.length > 0) {
+      activeFilterParts.push(
+        `${v.negate ? 'NOT ' : ''}${k}: ${v.selected.join(` ${v.op} `)}`
+      );
+    }
   }
-  const tagCounts = countBy(ctx.allDocs.flatMap((d) => d.tags));
-  const autoTagCounts = countBy(ctx.allDocs.flatMap((d) => d.auto_tags));
-  const authorCounts = countBy(
-    ctx.allDocs.flatMap((d) =>
-      d.authors_display
-        .split(/;| and |,/i)
-        .map((s) => s.trim())
-        .filter((s) => s.length > 2)
-    )
-  ).slice(0, 18);
-  const venueCounts = countBy(ctx.allDocs.map((d) => d.venue)).slice(0, 15);
-  const yearCounts = countBy(ctx.allDocs.map((d) => (d.year ? String(d.year) : ''))).sort((a, b) =>
-    b[0].localeCompare(a[0])
-  );
 
-  const activeChips: { label: string; clearKey: string }[] = [];
-  if (f.stage !== 'all') activeChips.push({ label: `Stage: ${f.stage}`, clearKey: 'stage' });
-  if (f.tag) activeChips.push({ label: `Tag: #${f.tag}`, clearKey: 'tag' });
-  if (f.autoTag) activeChips.push({ label: `AutoTag: ${f.autoTag}`, clearKey: 'autoTag' });
-  if (f.author) activeChips.push({ label: `Author: ${f.author}`, clearKey: 'author' });
-  if (f.venue) activeChips.push({ label: `Venue: ${f.venue}`, clearKey: 'venue' });
-  if (f.year) activeChips.push({ label: `Year: ${f.year}`, clearKey: 'year' });
-  if (f.kind !== 'all') activeChips.push({ label: `Format: ${f.kind.toUpperCase()}`, clearKey: 'kind' });
-  if (f.minRating > 0) activeChips.push({ label: `Rating: ≥${f.minRating}★`, clearKey: 'rating' });
-  if (f.favouritesOnly) activeChips.push({ label: `Favourites Only`, clearKey: 'fav' });
+  const missingBibCount = ctx.allDocs.filter((d) => !d.citekey || !d.year).length;
 
-  const ribbonBtn = (id: string, ic: Parameters<typeof icon>[0], label: string, primary = false, active = false) => `
-    <button class="q-ribbon-btn ${primary ? 'primary' : ''} ${active ? 'active' : ''}" id="${id}" title="${escapeHtml(label)}">
-      <span class="q-ribbon-ic">${icon(ic, 17)}</span>
-      <span class="q-ribbon-lbl">${escapeHtml(label)}</span>
-    </button>
-  `;
-
-  const accordionGroup = (key: string, title: string, count: number, bodyHtml: string) => {
-    const collapsed = !!f.collapsedGroups[key];
-    return `
-      <div class="q-acc-group ${collapsed ? 'collapsed' : ''}">
-        <button class="q-acc-header" data-acc-toggle="${key}">
-          <span class="q-acc-caret">${icon('chevron', 13)}</span>
-          <span class="q-acc-title">${escapeHtml(title)}</span>
-          <span class="q-acc-count">${count}</span>
-        </button>
-        ${collapsed ? '' : `<div class="q-acc-body">${bodyHtml}</div>`}
-      </div>
-    `;
-  };
-
-  const bibtexForDoc = (d: DocRecord) => `@article{${d.citekey},
-  title = {${d.title}},
-  author = {${d.authors_display || 'Unknown'}},
-  year = {${d.year ?? ''}},
-  journal = {${d.venue || ''}},${d.doi ? `\n  doi = {${d.doi}},` : ''}
-}`;
+  const sideTabs: { id: FilterExplorerTab; label: string }[] = [
+    { id: 'sort', label: 'Sort' },
+    { id: 'tags', label: 'Tags' },
+    { id: 'autotags', label: 'AutoTags' },
+    { id: 'author', label: 'Author' },
+    { id: 'publication', label: 'Publication' },
+    { id: 'stage', label: 'Stage' },
+    { id: 'year', label: 'Year' },
+    { id: 'rating', label: 'Rating' },
+    { id: 'theme', label: 'Theme' },
+    { id: 'type', label: 'Type' },
+  ];
 
   container.innerHTML = `
-    <div class="q-lib-screen">
-      <!-- Classic Qiqqa Grouped Icon Ribbon -->
-      <div class="q-ribbon">
-        <div class="q-ribbon-group">
-          ${ribbonBtn('ql-add-files', 'plus', 'Add PDFs', true)}
-          ${ribbonBtn('ql-add-vanilla', 'vanilla', 'Add Vanilla')}
-          ${ribbonBtn('ql-import-bib', 'import', 'Import Bib/RIS')}
-          ${ribbonBtn('ql-enrich-doi', 'globe', 'Enrich DOI')}
+    <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
+      <!-- LibraryControl.xaml: Top AugmentedToolBarTray -->
+      <div class="aug-toolbar-tray">
+        <div class="aug-toolbar-left">
+          ${renderToolbarButtonHtml({
+            id: 'lc-btn-add',
+            iconName: 'plus',
+            caption: 'Add PDFs\nor References',
+            tooltip: 'Click here to add PDFs, EPUBs, folders, or vanilla references to your library.',
+            hasDropdown: true,
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'lc-btn-sync',
+            iconName: 'sync',
+            caption: 'Sync\nLibrary',
+            tooltip: 'Synchronize your library over shared folder or LAN P2P.',
+            hasDropdown: true,
+          })}
+          <div class="aug-spacer"></div>
+          ${renderToolbarButtonHtml({
+            id: 'lc-btn-sniffer',
+            iconName: 'sniffer',
+            caption: 'BibTeX\nSniffer',
+            tooltip: 'Fire up the Qiqqa BibTeX Sniffer (Ctrl+B) to locate missing reference metadata.',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'lc-btn-report',
+            iconName: 'report',
+            caption: 'Annotation\nReport',
+            tooltip: 'Create a report with the annotations you have made to your documents.',
+          })}
+          ${
+            !ctx.isNovice
+              ? renderToolbarButtonHtml({
+                  id: 'lc-btn-explore',
+                  iconName: 'expedition',
+                  caption: 'Explore\nLibrary',
+                  tooltip: 'Explore your library in Expedition, Brainstorm, Pivot, or Citation Graph.',
+                  hasDropdown: true,
+                })
+              : ''
+          }
+          ${
+            !ctx.isNovice
+              ? renderToolbarButtonHtml({
+                  id: 'lc-btn-refs',
+                  iconName: 'citations',
+                  caption: 'Find\nReferences',
+                  tooltip: 'Find cross-references & enrich citations between documents in your library.',
+                })
+              : ''
+          }
+          ${
+            !ctx.isNovice
+              ? renderToolbarButtonHtml({
+                  id: 'lc-btn-dups',
+                  iconName: 'duplicate',
+                  caption: 'Find\nDuplicates',
+                  tooltip: 'Find exact and near-SimHash duplicate documents in your library.',
+                })
+              : ''
+          }
+          <div class="aug-spacer"></div>
+          ${
+            !ctx.isNovice
+              ? renderToolbarButtonHtml({
+                  id: 'lc-btn-export',
+                  iconName: 'export',
+                  caption: 'Export\nLibrary',
+                  tooltip: 'Export BibTeX, RIS, Word .docx, Citation Matrix (.xlsx), Linked Docs, or Annotations.',
+                  hasDropdown: true,
+                })
+              : ''
+          }
         </div>
-        <div class="q-ribbon-sep"></div>
-        <div class="q-ribbon-group">
-          ${ribbonBtn('ql-report', 'report', 'Annotations')}
-          ${ribbonBtn('ql-pivot', 'pivot', 'Pivot', false, ctx.showPivot)}
-          ${ribbonBtn('ql-expedition', 'expedition', 'Expedition')}
-          ${ribbonBtn('ql-brainstorm', 'brainstorm', 'Brainstorm')}
-          ${ribbonBtn('ql-citations', 'citations', 'Citation Map')}
-          ${ribbonBtn('ql-duplicates', 'duplicate', 'Duplicates')}
-        </div>
-        <div class="q-ribbon-sep"></div>
-        <div class="q-ribbon-group">
-          ${ribbonBtn('ql-split', 'split', 'Split Studio')}
-          ${ribbonBtn('ql-word', 'word', 'InCite / Word')}
-          ${ribbonBtn('ql-excel', 'sheet', 'Excel Matrix')}
-          ${ribbonBtn('ql-export-bib', 'export', 'Export Bib')}
-        </div>
-        <div class="q-ribbon-right">
-          <button class="btn ${f.showLeftFilters ? 'active-toggle' : ''}" id="ql-toggle-left" title="Toggle Left Filter Explorer">${icon('filter', 14)} Filters</button>
-          <button class="btn ${f.showRightInspector ? 'active-toggle' : ''}" id="ql-toggle-right" title="Toggle Right Metadata Inspector">${icon('notes', 14)} Details</button>
+
+        <div class="aug-toolbar-right">
+          <div class="aug-search-border">
+            ${icon('search', 14)}
+            <input
+              id="lc-quick-search"
+              class="aug-search-input"
+              type="text"
+              value="${escapeHtml(ctx.searchQuery)}"
+              placeholder="Search ${escapeHtml(ctx.activeLibrary?.title || 'library')} (Ctrl+F)..."
+            />
+            <button class="aug-small-btn" id="lc-ask-qa" title="Grounded Extractive Q&amp;A across library" style="padding:1px 6px;">Ask</button>
+            <button class="aug-small-btn" id="lc-search-help" title="Search Syntax Help" style="padding:1px 5px;">?</button>
+            ${
+              ctx.searchQuery || activeFilterParts.length > 0
+                ? `<button class="aug-small-btn" id="lc-reset-all" style="padding:1px 6px;">Reset</button>`
+                : ''
+            }
+          </div>
         </div>
       </div>
 
-      <!-- Classic Qiqqa 3-Column Library Body -->
-      <div class="q-lib-columns ${!f.showLeftFilters ? 'no-left' : ''} ${!f.showRightInspector ? 'no-right' : ''}">
-        <!-- LEFT: Classic Qiqqa Filter Explorer Accordion -->
-        ${
-          f.showLeftFilters
-            ? `
-        <aside class="q-filter-sidebar">
-          <div class="q-sidebar-top">
-            <span class="q-sidebar-heading">${icon('filter', 14)} Library Explorer</span>
-            ${
-              activeChips.length > 0
-                ? `<button class="q-link-btn" id="ql-clear-filters">Reset</button>`
-                : `<span class="q-muted-mini">${ctx.allDocs.length} total</span>`
-            }
-          </div>
-
-          <div class="q-acc-scroll">
-            ${accordionGroup(
-              'stages',
-              'Reading Stage',
-              stages.filter((s) => (stageCounts.get(s) ?? 0) > 0).length,
-              `<button class="q-filter-row ${f.stage === 'all' ? 'active' : ''}" data-f-stage="all"><span>All Stages</span><span>${ctx.allDocs.length}</span></button>` +
-                stages
-                  .map(
-                    (st) =>
-                      `<button class="q-filter-row ${f.stage === st ? 'active' : ''}" data-f-stage="${escapeHtml(st)}"><span>${escapeHtml(st)}</span><span>${stageCounts.get(st) ?? 0}</span></button>`
-                  )
-                  .join('')
-            )}
-
-            ${accordionGroup(
-              'tags',
-              'Tags',
-              tagCounts.length,
-              tagCounts.length === 0
-                ? `<div class="q-empty-mini">No manual tags yet. Select a paper and click + Tag.</div>`
-                : tagCounts
-                    .slice(0, 24)
-                    .map(
-                      ([t, c]) =>
-                        `<button class="q-filter-row ${f.tag === t ? 'active' : ''}" data-f-tag="${escapeHtml(t)}"><span># ${escapeHtml(t)}</span><span>${c}</span></button>`
-                    )
-                    .join('')
-            )}
-
-            ${accordionGroup(
-              'autotags',
-              'AutoTags',
-              autoTagCounts.length,
-              autoTagCounts.length === 0
-                ? `<div class="q-empty-mini">Run Expedition to extract YAKE AutoTags.</div>`
-                : autoTagCounts
-                    .slice(0, 24)
-                    .map(
-                      ([t, c]) =>
-                        `<button class="q-filter-row ${f.autoTag === t ? 'active' : ''}" data-f-autotag="${escapeHtml(t)}"><span>✦ ${escapeHtml(t)}</span><span>${c}</span></button>`
-                    )
-                    .join('')
-            )}
-
-            ${accordionGroup(
-              'format',
-              'Format & Rating',
-              3,
-              `
-                <div class="q-pill-grid">
-                  ${(['all', 'pdf', 'epub', 'vanilla'] as const)
-                    .map(
-                      (k) =>
-                        `<button class="q-mini-pill ${f.kind === k ? 'active' : ''}" data-f-kind="${k}">${k === 'all' ? 'All' : k.toUpperCase()}</button>`
-                    )
+      <!-- LibraryControl.xaml: Left Collapsible Filter + Center Catalog + Right Collapsible Metadata -->
+      <div style="flex:1;min-height:0;display:flex;flex-direction:row;overflow:hidden;">
+        <!-- LEFT: LibraryFilterControl (Width=250, DualTabTags TabPosition=Sides) -->
+        <div class="collapsible-region">
+          ${
+            f.leftCollapsed
+              ? ''
+              : `
+            <div style="width:248px;display:flex;flex-direction:column;min-height:0;">
+              <div class="side-tabbed-layout" style="border-left:none;border-top:none;border-bottom:none;">
+                <div class="side-tab-strip">
+                  ${sideTabs
+                    .map((st) => {
+                      const hasFilter =
+                        st.id !== 'sort' && f.facets[st.id].selected.length > 0;
+                      return `<button class="side-tab-btn ${f.activeSideTab === st.id ? 'active' : ''}" data-lf-tab="${st.id}">${escapeHtml(st.label)}${hasFilter ? ' •' : ''}</button>`;
+                    })
                     .join('')}
                 </div>
-                <button class="q-filter-row ${f.favouritesOnly ? 'active' : ''}" data-f-fav="1"><span>★ Favourites Only</span><span>${ctx.allDocs.filter((d) => d.is_favourite).length}</span></button>
-                ${[5, 4, 3]
-                  .map(
-                    (r) =>
-                      `<button class="q-filter-row ${f.minRating === r ? 'active' : ''}" data-f-rating="${r}"><span>${'★'.repeat(r)}${'☆'.repeat(5 - r)} &amp; up</span><span>${ctx.allDocs.filter((d) => d.rating >= r).length}</span></button>`
-                  )
-                  .join('')}
-              `
-            )}
-
-            ${accordionGroup(
-              'years',
-              'Publication Year',
-              yearCounts.length,
-              yearCounts
-                .slice(0, 14)
-                .map(
-                  ([yr, c]) =>
-                    `<button class="q-filter-row ${f.year === yr ? 'active' : ''}" data-f-year="${escapeHtml(yr)}"><span>${escapeHtml(yr)}</span><span>${c}</span></button>`
-                )
-                .join('')
-            )}
-
-            ${accordionGroup(
-              'authors',
-              'Authors',
-              authorCounts.length,
-              authorCounts
-                .map(
-                  ([au, c]) =>
-                    `<button class="q-filter-row ${f.author === au ? 'active' : ''}" data-f-author="${escapeHtml(au)}"><span>${escapeHtml(au)}</span><span>${c}</span></button>`
-                )
-                .join('')
-            )}
-
-            ${accordionGroup(
-              'venues',
-              'Publications / Venues',
-              venueCounts.length,
-              venueCounts
-                .map(
-                  ([v, c]) =>
-                    `<button class="q-filter-row ${f.venue === v ? 'active' : ''}" data-f-venue="${escapeHtml(v)}"><span>${escapeHtml(v)}</span><span>${c}</span></button>`
-                )
-                .join('')
-            )}
+                <div class="side-tab-body" id="lf-explorer-body">
+                  ${renderActiveFilterTabHtml(f, ctx)}
+                </div>
+              </div>
+            </div>`
+          }
+          <div class="collapsible-edge" id="lc-toggle-left" title="${f.leftCollapsed ? 'Expand Library Filter Explorer' : 'Collapse Filter Explorer'}">
+            ${f.leftCollapsed ? '›' : '‹'}
           </div>
-        </aside>`
-            : ''
-        }
+        </div>
 
-        <!-- CENTER: Classic Qiqqa Search Bar + Document Catalog (or Pivot Matrix) -->
-        <section class="q-catalog-pane">
-          <div class="q-catalog-bar">
-            <div class="q-catalog-search-box">
-              ${icon('search', 14)}
-              <input
-                id="ql-search-input"
-                type="text"
-                value="${escapeHtml(ctx.searchQuery)}"
-                placeholder="Search ${escapeHtml(ctx.activeLibrary?.title || 'library')} — title, author, tag, full text, or question (Enter)..."
-              />
-            </div>
-            <button class="btn btn-primary" id="ql-ask-qa">${icon('sparkles', 14)} Ask Library</button>
-            <select id="ql-sort-select" class="select-ctrl">
-              <option value="year_desc" ${f.sortBy === 'year_desc' ? 'selected' : ''}>Sort: Year (Newest)</option>
-              <option value="year_asc" ${f.sortBy === 'year_asc' ? 'selected' : ''}>Sort: Year (Oldest)</option>
-              <option value="title_asc" ${f.sortBy === 'title_asc' ? 'selected' : ''}>Sort: Title (A–Z)</option>
-              <option value="rating_desc" ${f.sortBy === 'rating_desc' ? 'selected' : ''}>Sort: Highest Rated</option>
-              <option value="stage" ${f.sortBy === 'stage' ? 'selected' : ''}>Sort: Reading Stage</option>
-            </select>
-            <span class="q-result-count">${filtered.length} / ${ctx.allDocs.length}</span>
-          </div>
-
+        <!-- CENTER: LibraryFilterOverviewControl + LibraryCatalogControl + Closable Banners -->
+        <div style="flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;" id="lc-catalog-zone" tabindex="0">
           ${
-            activeChips.length > 0
-              ? `<div class="q-chips-bar">
-                  ${activeChips
-                    .map(
-                      (c) =>
-                        `<button class="q-filter-chip" data-clear-chip="${c.clearKey}">${escapeHtml(c.label)} ×</button>`
-                    )
-                    .join('')}
-                  <button class="q-link-btn" id="ql-clear-chips-all">Clear all</button>
-                </div>`
+            activeFilterParts.length > 0
+              ? `
+            <div class="q-filter-overview-banner">
+              <div>
+                Showing <strong>${rows.length}</strong> of <strong>${ctx.allDocs.length}</strong> documents — ${escapeHtml(activeFilterParts.join(' · '))}
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button class="q-hyperlink" id="lc-ov-expedition">Expedition</button>
+                <span>·</span>
+                <button class="q-hyperlink" id="lc-ov-brainstorm">Brainstorm</button>
+                <span>·</span>
+                <button class="q-hyperlink" id="lc-ov-pivot">Pivot</button>
+                <span>·</span>
+                <button class="aug-small-btn" id="lc-ov-clear">Clear Filter</button>
+              </div>
+            </div>`
               : ''
           }
 
           ${
             ctx.groundedDrawerOpen
               ? `
-            <div class="q-inline-drawer">
-              <div class="q-drawer-head">
-                <strong>${icon('sparkles', 14)} Grounded Extractive Q&amp;A (Zero Cloud LLMs) — "${escapeHtml(ctx.searchQuery)}"</strong>
-                <button class="btn" id="ql-close-qa">Close</button>
+            <div style="padding:8px 12px;background:var(--q-light);border-bottom:1px solid var(--q-veryverydark);max-height:190px;overflow-y:auto;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+                <strong>Grounded Extractive Passages for "${escapeHtml(ctx.searchQuery)}"</strong>
+                <button class="aug-small-btn" id="lc-close-qa">Close</button>
               </div>
               ${
                 ctx.groundedExcerpts.length === 0
-                  ? `<div class="q-empty-mini">No indexed full-text passages matched yet.</div>`
+                  ? `<div style="color:var(--q-muted);">No matching indexed passages yet.</div>`
                   : ctx.groundedExcerpts
                       .map((ex) => {
-                        const docTitle =
+                        const dt =
                           ex.title ||
                           ctx.allDocs.find((d) => d.id === ex.doc_id)?.title ||
                           ex.doc_id;
-                        return `
-                        <div class="qa-answer-card">
-                          <div class="qa-sentence">"${escapeHtml(ex.sentence)}"</div>
-                          <div class="qa-meta">
-                            <span><strong>${escapeHtml(docTitle)}</strong> · ${escapeHtml(ex.location)} · ${(ex.score * 100).toFixed(0)}%</span>
-                            <button class="btn" data-qa-open="${escapeHtml(ex.doc_id)}" style="padding:2px 8px;font-size:11px;">Open</button>
-                          </div>
+                        return `<div style="padding:5px 8px;margin-bottom:4px;background:var(--q-surface);border:1px solid var(--q-verydark);display:flex;justify-content:space-between;gap:8px;align-items:center;">
+                          <div>"${escapeHtml(ex.sentence)}" <span style="color:var(--q-muted);">— <strong>${escapeHtml(dt)}</strong> (${escapeHtml(ex.location)})</span></div>
+                          <button class="aug-small-btn" data-qa-open="${escapeHtml(ex.doc_id)}">Open</button>
                         </div>`;
                       })
                       .join('')
@@ -455,483 +544,607 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
               : ''
           }
 
-          ${
-            ctx.duplicateDrawerOpen
-              ? `
-            <div class="q-inline-drawer">
-              <div class="q-drawer-head">
-                <strong>${icon('duplicate', 14)} Duplicate Audit (${ctx.duplicateClusters.length} match cluster(s))</strong>
-                <button class="btn" id="ql-close-dups">Close</button>
-              </div>
-              ${
-                ctx.duplicateClusters.length === 0
-                  ? `<div class="q-empty-mini" style="color:var(--accent-success);">Clean library — zero exact DOI or near-SimHash duplicates detected.</div>`
-                  : ctx.duplicateClusters
-                      .map(
-                        (dup) => `
-                    <div class="qa-answer-card">
-                      <div style="font-size:12px;"><strong>${escapeHtml(dup.reason)}</strong> (Hamming ${dup.hamming_distance})</div>
-                      <div style="font-size:11.5px;color:var(--ink-secondary);margin:3px 0;">
-                        Keep: <strong>${escapeHtml(dup.primary_title)}</strong><br/>
-                        Duplicate: ${escapeHtml(dup.duplicate_title)}
+          <!-- LibraryCatalogControl ListView -->
+          <div class="q-catalog-listview" id="lc-listview">
+            ${rows
+              .map(({ doc: d, score, origIdx }) => {
+                const isSel = sel?.id === d.id;
+                const isChecked = checkedSet.has(d.id);
+                const lookOpen = f.expandedLookInsideIds.includes(d.id);
+                const swatch = getDocThemeSwatchGradient(origIdx, ctx.themes);
+                const docIcon = d.doc_kind.startsWith('epub')
+                  ? 'epub'
+                  : d.doc_kind === 'vanilla'
+                    ? 'vanilla'
+                    : 'pdf';
+                const extra = ctx.getExtra(d);
+                return `
+                  <div>
+                    <div
+                      class="q-cat-item ${isSel ? 'selected' : ''}"
+                      data-cat-id="${escapeHtml(d.id)}"
+                      style="${extra.colour ? `border-left:4px solid ${escapeHtml(extra.colour)};` : ''}"
+                    >
+                      ${
+                        ctx.searchQuery.trim()
+                          ? `<button class="q-cat-score-btn" data-look-inside="${escapeHtml(d.id)}" title="Click to look inside matching passages (${score}%)">${score}%</button>`
+                          : ''
+                      }
+                      <button class="q-cat-open-btn" data-cat-open="${escapeHtml(d.id)}" title="Open '${escapeHtml(d.title)}' (${d.doc_kind.toUpperCase()})">
+                        ${icon(docIcon, 19)}
+                      </button>
+
+                      <div class="q-cat-center">
+                        <div class="q-cat-line1">
+                          <span class="q-cat-title">${escapeHtml(d.title)}</span>
+                          <span class="q-cat-year">${d.year ?? ''}</span>
+                        </div>
+                        <div class="q-cat-line2">
+                          <span class="q-cat-authors">${escapeHtml(d.authors_display || 'Unknown authors')}</span>
+                          <span class="q-cat-pub">${escapeHtml(d.venue || '')}</span>
+                        </div>
+                        <div class="q-cat-line3">
+                          <div class="q-cat-left-meta">
+                            <input type="checkbox" data-cat-chk="${escapeHtml(d.id)}" ${isChecked ? 'checked' : ''} title="Select for batch operations (Ctrl+A selects all)" />
+                            <span class="q-cat-tags" title="Tags">${escapeHtml([...d.tags, ...d.auto_tags.slice(0, 2).map((a) => `✦${a}`)].join('; '))}</span>
+                          </div>
+                          <div class="q-cat-right-meta">
+                            <span title="Reading stage">${escapeHtml(d.reading_stage || 'Unread')}</span>
+                            <span>-</span>
+                            <span title="BibTeX Key">${escapeHtml(d.citekey || 'nokey')}</span>
+                            ${d.rating > 0 ? `<span>-</span><span style="color:#b45309;" title="Rating">${'★'.repeat(d.rating)}</span>` : ''}
+                            <span>-</span>
+                            <span title="Page count">${d.page_or_spine_cnt} pp</span>
+                            <button data-cat-fav="${escapeHtml(d.id)}" style="border:none;background:none;cursor:pointer;font-size:13px;padding:0 2px;color:${d.is_favourite ? '#d97706' : 'var(--q-muted)'};" title="Toggle Favourite">${d.is_favourite ? '★' : '☆'}</button>
+                          </div>
+                        </div>
                       </div>
-                      <button class="btn" data-remove-dup="${escapeHtml(dup.duplicate_id)}" style="font-size:11px;padding:2px 8px;">Remove Duplicate</button>
-                    </div>`
-                      )
-                      .join('')
-              }
-            </div>`
-              : ''
-          }
 
-          ${
-            ctx.showPivot
-              ? renderPivotMatrixHtml(filtered, stages)
-              : `
-            <div class="q-doc-list-scroll">
-              ${
-                filtered.length === 0
-                  ? `<div class="q-empty-catalog">
-                      <div style="font-size:15px;font-weight:600;margin-bottom:6px;">No matching documents</div>
-                      <div style="color:var(--ink-muted);margin-bottom:12px;">Drag &amp; drop PDF or EPUB files anywhere onto this window, or clear active filters.</div>
-                      <button class="btn btn-primary" id="ql-empty-add">${icon('plus', 14)} Add PDFs / EPUBs</button>
-                    </div>`
-                  : filtered
-                      .map((d) => {
-                        const isSel = sel && d.id === sel.id;
-                        const kindCls = d.doc_kind.startsWith('epub')
-                          ? 'epub'
-                          : d.doc_kind === 'vanilla'
-                            ? 'vanilla'
-                            : 'pdf';
-                        const kindLbl = d.doc_kind.startsWith('epub')
-                          ? 'EPUB'
-                          : d.doc_kind === 'vanilla'
-                            ? 'REF'
-                            : 'PDF';
-                        return `
-                        <div class="q-doc-row ${isSel ? 'selected' : ''}" data-doc-id="${escapeHtml(d.id)}">
-                          <div class="q-doc-row-left">
-                            <span class="q-kind-badge ${kindCls}">${kindLbl}</span>
-                            <button class="q-fav-btn ${d.is_favourite ? 'on' : ''}" data-row-fav="${escapeHtml(d.id)}" title="Toggle Favourite">${d.is_favourite ? '★' : '☆'}</button>
-                          </div>
-                          <div class="q-doc-row-main">
-                            <div class="q-doc-row-title">${escapeHtml(d.title)}</div>
-                            <div class="q-doc-row-sub">
-                              <span>${escapeHtml(d.authors_display || 'Unknown author')}</span>
-                              <span>·</span>
-                              <span>${d.year ?? 'n.d.'}</span>
-                              ${d.venue ? `<span>·</span><span>${escapeHtml(d.venue)}</span>` : ''}
-                              <span>·</span>
-                              <span class="q-citekey-inline">@${escapeHtml(d.citekey)}</span>
-                            </div>
-                            <div class="q-doc-row-pills">
-                              <span class="q-stage-pill">${escapeHtml(d.reading_stage)}</span>
-                              <span class="q-stars-inline">${'★'.repeat(d.rating)}${'☆'.repeat(5 - d.rating)}</span>
-                              ${d.tags
-                                .slice(0, 4)
-                                .map((t) => `<span class="tag-pill">#${escapeHtml(t)}</span>`)
-                                .join('')}
-                              ${d.auto_tags
-                                .slice(0, 3)
-                                .map((t) => `<span class="tag-pill auto">✦ ${escapeHtml(t)}</span>`)
-                                .join('')}
-                            </div>
-                          </div>
-                          <div class="q-doc-row-actions">
-                            <button class="btn" data-row-open="${escapeHtml(d.id)}" title="Open in Document Tab">Read</button>
-                            <button class="btn" data-row-split="${escapeHtml(d.id)}" title="Open in Split Studio">Split</button>
-                          </div>
-                        </div>`;
-                      })
-                      .join('')
-              }
-            </div>`
-          }
-        </section>
-
-        <!-- RIGHT: Classic Qiqqa Tabbed Document Inspector -->
-        ${
-          f.showRightInspector
-            ? `
-        <aside class="q-inspector-sidebar">
-          ${
-            !sel
-              ? `<div class="q-empty-hint" style="padding:24px;">Select a document to inspect metadata, BibTeX, tags, and annotations.</div>`
-              : `
-            <div class="q-insp-tabs">
-              <button class="q-insp-tab ${f.inspectorTab === 'overview' ? 'active' : ''}" data-insp-tab="overview">Overview</button>
-              <button class="q-insp-tab ${f.inspectorTab === 'bibtex' ? 'active' : ''}" data-insp-tab="bibtex">BibTeX</button>
-              <button class="q-insp-tab ${f.inspectorTab === 'annotations' ? 'active' : ''}" data-insp-tab="annotations">Annotations (${(ctx.marginNotes[sel.id] ?? []).length + sel.portals.length})</button>
-            </div>
-            <div class="q-insp-scroll">
-              ${
-                f.inspectorTab === 'overview'
-                  ? `
-                <div class="q-insp-block">
-                  <div class="q-insp-title">${escapeHtml(sel.title)}</div>
-                  <div class="q-insp-authors">${escapeHtml(sel.authors_display || 'Unknown author')}</div>
-                  <div class="q-insp-meta-line">
-                    <span>${sel.year ?? 'n.d.'}</span>
-                    ${sel.venue ? `<span>· ${escapeHtml(sel.venue)}</span>` : ''}
-                    <span>· ${sel.page_or_spine_cnt} pp.</span>
-                  </div>
-                  <div class="q-insp-primary-actions">
-                    <button class="btn btn-primary" id="qi-open-tab">${icon('book', 14)} Open Tab</button>
-                    <button class="btn" id="qi-open-split">${icon('split', 14)} Split</button>
-                    <button class="btn" id="qi-open-refs">Refs Split</button>
-                  </div>
-                </div>
-
-                <div class="q-insp-block">
-                  <div class="q-insp-label">Reading Stage &amp; Rating</div>
-                  <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;">
-                    <select id="qi-stage-sel" class="select-ctrl" style="flex:1;">
-                      ${stages
-                        .map(
-                          (st) =>
-                            `<option value="${escapeHtml(st)}" ${sel.reading_stage === st ? 'selected' : ''}>${escapeHtml(st)}</option>`
-                        )
-                        .join('')}
-                    </select>
-                    <button class="btn ${sel.is_favourite ? 'active-toggle' : ''}" id="qi-fav-btn">${sel.is_favourite ? '★ Fav' : '☆ Fav'}</button>
-                  </div>
-                  <div class="q-star-picker">
-                    ${[1, 2, 3, 4, 5]
-                      .map(
-                        (r) =>
-                          `<button class="q-star-btn ${r <= sel.rating ? 'on' : ''}" data-qi-rate="${r}" title="Rate ${r} stars">★</button>`
-                      )
-                      .join('')}
-                  </div>
-                </div>
-
-                <div class="q-insp-block">
-                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                    <span class="q-insp-label" style="margin:0;">Tags &amp; AutoTags</span>
-                    <button class="q-link-btn" id="qi-add-tag">+ Add Tag</button>
-                  </div>
-                  <div style="display:flex;flex-wrap:wrap;gap:4px;">
-                    ${sel.tags.map((t) => `<span class="tag-pill">#${escapeHtml(t)}</span>`).join('')}
-                    ${sel.auto_tags.map((t) => `<span class="tag-pill auto">✦ ${escapeHtml(t)}</span>`).join('')}
-                    ${sel.tags.length === 0 && sel.auto_tags.length === 0 ? `<span class="q-muted-mini">No tags assigned</span>` : ''}
-                  </div>
-                </div>
-
-                <div class="q-insp-block">
-                  <div class="q-insp-label">Abstract</div>
-                  <div class="q-insp-abstract">${escapeHtml(sel.abstract_text || 'No abstract captured yet. Click Enrich DOI below to fetch scholarly metadata.')}</div>
-                </div>
-
-                <div class="q-insp-block">
-                  <div class="q-insp-label">Document Actions</div>
-                  <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                      <div
+                        class="q-theme-swatch-bar"
+                        data-cat-swatch="${escapeHtml(d.id)}"
+                        style="background:${swatch};"
+                        title="Expedition Theme Distribution — click to inspect in Expedition"
+                      ></div>
+                    </div>
                     ${
-                      sel.doc_kind === 'vanilla'
-                        ? `<button class="btn btn-primary" id="qi-attach-file">Attach PDF / EPUB</button>`
+                      lookOpen
+                        ? `<div style="padding:6px 12px 6px 44px;background:var(--q-verylight);border-bottom:1px solid var(--q-verydark);font-size:11.5px;">
+                            <strong>Look Inside (${escapeHtml(d.citekey)}):</strong> ${escapeHtml(d.abstract_text.slice(0, 280))}...
+                            <button class="q-hyperlink" data-cat-open="${escapeHtml(d.id)}">Open Document →</button>
+                          </div>`
                         : ''
                     }
-                    <button class="btn" id="qi-enrich-one">Enrich DOI</button>
-                    <button class="btn" id="qi-make-card">+ FSRS Card</button>
-                    <button class="btn" id="qi-copy-cite">Copy @${escapeHtml(sel.citekey)}</button>
-                    <button class="btn" id="qi-delete-doc" style="color:var(--accent-danger);">Delete</button>
                   </div>
-                </div>
-              `
-                  : f.inspectorTab === 'bibtex'
-                    ? `
-                <div class="q-insp-block">
-                  <div class="q-insp-label">Citation Key &amp; Identifiers</div>
-                  <div style="font-family:var(--font-mono);font-size:12px;margin-bottom:8px;">
-                    Key: <strong>@${escapeHtml(sel.citekey)}</strong><br/>
-                    DOI: ${escapeHtml(sel.doi || 'Not set')}
-                  </div>
-                  <div style="display:flex;gap:6px;margin-bottom:10px;">
-                    <button class="btn btn-primary" id="qi-copy-bibtex">Copy BibTeX</button>
-                    <button class="btn" id="qi-copy-cite2">Copy [@${escapeHtml(sel.citekey)}]</button>
-                  </div>
-                  <pre class="q-bibtex-pre">${escapeHtml(bibtexForDoc(sel))}</pre>
-                </div>
-              `
-                    : `
-                <div class="q-insp-block">
-                  <div class="q-insp-label">Margin Notes &amp; Highlights (${(ctx.marginNotes[sel.id] ?? []).length})</div>
-                  ${
-                    (ctx.marginNotes[sel.id] ?? []).length === 0
-                      ? `<div class="q-empty-mini">No highlights yet. Open the document and select any text to highlight or create an FSRS flashcard.</div>`
-                      : (ctx.marginNotes[sel.id] ?? [])
-                          .map((n) => `<div class="margin-note-card" style="margin-bottom:6px;">${escapeHtml(n)}</div>`)
-                          .join('')
-                  }
-                </div>
-                <div class="q-insp-block">
-                  <div class="q-insp-label">Smart Jump &amp; Sioyek Portals (${sel.portals.length})</div>
-                  ${
-                    sel.portals.length === 0
-                      ? `<div class="q-empty-mini">Open this PDF to auto-detect Figure/Table portals or pin custom portals.</div>`
-                      : sel.portals
-                          .slice(0, 8)
-                          .map(
-                            (p) =>
-                              `<div class="q-portal-mini-item"><strong>${escapeHtml(p.label)}</strong> · ${escapeHtml(p.target)}<div class="q-muted-mini">${escapeHtml(p.caption.slice(0, 90))}</div></div>`
-                          )
-                          .join('')
-                  }
-                </div>
-              `
-              }
-            </div>
-          `
+                `;
+              })
+              .join('')}
+          </div>
+
+          ${
+            ctx.allDocs.length === 0 && !f.hideEmptyBanner
+              ? `
+            <div class="q-closable-banner">
+              <div>
+                <strong>Welcome to your new Library!</strong> To start adding documents you can:
+                (1) Click <strong>Add PDFs or References</strong> in the toolbar above,
+                (2) Drag and drop PDF or EPUB files directly into the white area above, or
+                (3) Import your Classic Qiqqa, Zotero, BibTeX, or RIS library.
+              </div>
+              <button class="aug-small-btn" id="lc-hide-empty">✕</button>
+            </div>`
+              : ''
           }
-        </aside>`
-            : ''
-        }
+
+          ${
+            ctx.allDocs.length > 0 && missingBibCount > 0 && !f.hideMissingBibBanner
+              ? `
+            <div class="q-closable-banner">
+              <div>
+                <strong>${missingBibCount} document(s)</strong> have incomplete BibTeX metadata. Run the <button class="q-hyperlink" id="lc-banner-sniffer">BibTeX Sniffer</button> from the toolbar to quickly associate verified BibTeX with your remaining papers.
+              </div>
+              <button class="aug-small-btn" id="lc-hide-bibbanner">✕</button>
+            </div>`
+              : ''
+          }
+        </div>
+
+        <!-- RIGHT: CollapsibleRegion (Width=300) -> DocumentMetadataControlsPanel OR MultipleDocumentsSelectedPanel -->
+        <div class="collapsible-region">
+          <div class="collapsible-edge" id="lc-toggle-right" title="${f.rightCollapsed ? 'Expand Document Metadata Panel' : 'Collapse Metadata Panel'}">
+            ${f.rightCollapsed ? '‹' : '›'}
+          </div>
+          ${
+            f.rightCollapsed
+              ? ''
+              : `<div style="width:302px;display:flex;flex-direction:column;min-height:0;" id="lc-right-meta-host"></div>`
+          }
+        </div>
       </div>
     </div>
   `;
 
-  // Wire Ribbon
-  container.querySelector('#ql-add-files')?.addEventListener('click', ctx.onAddFiles);
-  container.querySelector('#ql-add-vanilla')?.addEventListener('click', ctx.onAddVanilla);
-  container.querySelector('#ql-import-bib')?.addEventListener('click', ctx.onImportBibRis);
-  container.querySelector('#ql-enrich-doi')?.addEventListener('click', () => ctx.onEnrichDoi(sel ?? undefined));
-  container.querySelector('#ql-report')?.addEventListener('click', ctx.onOpenAnnotationReport);
-  container.querySelector('#ql-pivot')?.addEventListener('click', ctx.onTogglePivot);
-  container.querySelector('#ql-expedition')?.addEventListener('click', ctx.onOpenExpedition);
-  container.querySelector('#ql-brainstorm')?.addEventListener('click', ctx.onOpenBrainstorm);
-  container.querySelector('#ql-citations')?.addEventListener('click', ctx.onOpenCitations);
-  container.querySelector('#ql-duplicates')?.addEventListener('click', ctx.onRunDuplicateAudit);
-  container.querySelector('#ql-split')?.addEventListener('click', ctx.onOpenSplitStudio);
-  container.querySelector('#ql-word')?.addEventListener('click', ctx.onOpenWordInCite);
-  container.querySelector('#ql-excel')?.addEventListener('click', ctx.onOpenExcelMatrix);
-  container.querySelector('#ql-export-bib')?.addEventListener('click', ctx.onExportBibRis);
-
-  container.querySelector('#ql-toggle-left')?.addEventListener('click', () => {
-    f.showLeftFilters = !f.showLeftFilters;
-    ctx.onFilterMutated();
-  });
-  container.querySelector('#ql-toggle-right')?.addEventListener('click', () => {
-    f.showRightInspector = !f.showRightInspector;
-    ctx.onFilterMutated();
-  });
-
-  // Wire Filter Accordion
-  container.querySelectorAll<HTMLButtonElement>('[data-acc-toggle]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const k = btn.dataset.accToggle!;
-      f.collapsedGroups[k] = !f.collapsedGroups[k];
-      ctx.onFilterMutated();
-    });
-  });
-
-  const resetAllFilters = () => {
-    f.stage = 'all';
-    f.tag = '';
-    f.autoTag = '';
-    f.author = '';
-    f.venue = '';
-    f.year = '';
-    f.kind = 'all';
-    f.minRating = 0;
-    f.favouritesOnly = false;
-    ctx.onFilterMutated();
-  };
-  container.querySelector('#ql-clear-filters')?.addEventListener('click', resetAllFilters);
-  container.querySelector('#ql-clear-chips-all')?.addEventListener('click', resetAllFilters);
-
-  container.querySelectorAll<HTMLButtonElement>('[data-clear-chip]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const k = btn.dataset.clearChip;
-      if (k === 'stage') f.stage = 'all';
-      else if (k === 'tag') f.tag = '';
-      else if (k === 'autoTag') f.autoTag = '';
-      else if (k === 'author') f.author = '';
-      else if (k === 'venue') f.venue = '';
-      else if (k === 'year') f.year = '';
-      else if (k === 'kind') f.kind = 'all';
-      else if (k === 'rating') f.minRating = 0;
-      else if (k === 'fav') f.favouritesOnly = false;
-      ctx.onFilterMutated();
-    });
-  });
-
-  container.querySelectorAll<HTMLButtonElement>('[data-f-stage]').forEach((b) =>
-    b.addEventListener('click', () => {
-      f.stage = b.dataset.fStage || 'all';
-      ctx.onFilterMutated();
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-f-tag]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const v = b.dataset.fTag || '';
-      f.tag = f.tag === v ? '' : v;
-      ctx.onFilterMutated();
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-f-autotag]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const v = b.dataset.fAutotag || '';
-      f.autoTag = f.autoTag === v ? '' : v;
-      ctx.onFilterMutated();
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-f-kind]').forEach((b) =>
-    b.addEventListener('click', () => {
-      f.kind = (b.dataset.fKind as LibraryFilterState['kind']) || 'all';
-      ctx.onFilterMutated();
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-f-fav]').forEach((b) =>
-    b.addEventListener('click', () => {
-      f.favouritesOnly = !f.favouritesOnly;
-      ctx.onFilterMutated();
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-f-rating]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const r = Number(b.dataset.fRating || '0');
-      f.minRating = f.minRating === r ? 0 : r;
-      ctx.onFilterMutated();
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-f-year]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const v = b.dataset.fYear || '';
-      f.year = f.year === v ? '' : v;
-      ctx.onFilterMutated();
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-f-author]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const v = b.dataset.fAuthor || '';
-      f.author = f.author === v ? '' : v;
-      ctx.onFilterMutated();
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-f-venue]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const v = b.dataset.fVenue || '';
-      f.venue = f.venue === v ? '' : v;
-      ctx.onFilterMutated();
-    })
-  );
-
-  // Wire Search & Sort
-  const sInput = container.querySelector<HTMLInputElement>('#ql-search-input');
-  sInput?.addEventListener('input', () => ctx.onSearchChange(sInput.value));
-  sInput?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') ctx.onRunGroundedQa();
-  });
-  container.querySelector('#ql-ask-qa')?.addEventListener('click', ctx.onRunGroundedQa);
-  container.querySelector('#ql-sort-select')?.addEventListener('change', (e) => {
-    f.sortBy = (e.target as HTMLSelectElement).value as LibraryFilterState['sortBy'];
-    ctx.onFilterMutated();
-  });
-
-  container.querySelector('#ql-close-qa')?.addEventListener('click', ctx.onCloseQa);
-  container.querySelector('#ql-close-dups')?.addEventListener('click', ctx.onCloseDuplicates);
-  container.querySelector('#ql-empty-add')?.addEventListener('click', ctx.onAddFiles);
-
-  container.querySelectorAll<HTMLButtonElement>('[data-qa-open]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const id = b.dataset.qaOpen;
-      if (id) ctx.onOpenDocTab(id);
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-remove-dup]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const id = b.dataset.removeDup;
-      if (id) ctx.onRemoveDuplicateDoc(id);
-    })
-  );
-
-  // Wire Document Rows
-  container.querySelectorAll<HTMLElement>('.q-doc-row').forEach((row) => {
-    const id = row.dataset.docId!;
-    row.addEventListener('click', () => ctx.onSelectDoc(id));
-    row.addEventListener('dblclick', () => ctx.onOpenDocTab(id));
-  });
-  container.querySelectorAll<HTMLButtonElement>('[data-row-open]').forEach((b) =>
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      ctx.onOpenDocTab(b.dataset.rowOpen!);
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-row-split]').forEach((b) =>
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      ctx.onOpenDocSplit(b.dataset.rowSplit!);
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-row-fav]').forEach((b) =>
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const d = ctx.allDocs.find((x) => x.id === b.dataset.rowFav);
-      if (d) ctx.onToggleFavourite(d);
-    })
-  );
-
-  // Wire Right Inspector
-  container.querySelectorAll<HTMLButtonElement>('[data-insp-tab]').forEach((b) =>
-    b.addEventListener('click', () => {
-      f.inspectorTab = b.dataset.inspTab as LibraryFilterState['inspectorTab'];
-      ctx.onFilterMutated();
-    })
-  );
-  if (sel) {
-    container.querySelector('#qi-open-tab')?.addEventListener('click', () => ctx.onOpenDocTab(sel.id));
-    container.querySelector('#qi-open-split')?.addEventListener('click', () => ctx.onOpenDocSplit(sel.id));
-    container.querySelector('#qi-open-refs')?.addEventListener('click', () => ctx.onOpenDocRefsSplit(sel.id));
-    container.querySelector('#qi-stage-sel')?.addEventListener('change', (e) =>
-      ctx.onUpdateStage(sel, (e.target as HTMLSelectElement).value)
-    );
-    container.querySelector('#qi-fav-btn')?.addEventListener('click', () => ctx.onToggleFavourite(sel));
-    container.querySelectorAll<HTMLButtonElement>('[data-qi-rate]').forEach((b) =>
-      b.addEventListener('click', () => ctx.onUpdateRating(sel, Number(b.dataset.qiRate || '3')))
-    );
-    container.querySelector('#qi-add-tag')?.addEventListener('click', () => ctx.onAddTag(sel));
-    container.querySelector('#qi-attach-file')?.addEventListener('click', () => ctx.onAttachFileToVanilla(sel));
-    container.querySelector('#qi-enrich-one')?.addEventListener('click', () => ctx.onEnrichDoi(sel));
-    container.querySelector('#qi-make-card')?.addEventListener('click', () => ctx.onCreateFlashcardFromDoc(sel));
-    container.querySelector('#qi-copy-cite')?.addEventListener('click', () =>
-      ctx.onCopyText(`@${sel.citekey}`, `[@${sel.citekey}]`)
-    );
-    container.querySelector('#qi-copy-cite2')?.addEventListener('click', () =>
-      ctx.onCopyText(`[@${sel.citekey}]`, `[@${sel.citekey}]`)
-    );
-    container.querySelector('#qi-copy-bibtex')?.addEventListener('click', () =>
-      ctx.onCopyText('BibTeX', bibtexForDoc(sel))
-    );
-    container.querySelector('#qi-delete-doc')?.addEventListener('click', () => ctx.onDeleteDoc(sel));
+  // Mount Right Panel (Single Doc vs Multi-Select)
+  const rightHost = container.querySelector<HTMLElement>('#lc-right-meta-host');
+  if (rightHost) {
+    if (checkedDocs.length >= 2) {
+      renderMultipleDocumentsSelectedPanel(rightHost, checkedDocs, (mutator, summary) => {
+        for (const d of checkedDocs) {
+          const added = mutator(d);
+          ctx.onMutateDoc(d, Array.isArray(added) ? added : undefined);
+        }
+        ctx.onToast(summary);
+        ctx.onRerender();
+      });
+    } else {
+      renderDocumentMetadataControlsPanel(rightHost, sel, f.metaPanel, {
+        getExtra: ctx.getExtra,
+        marginNotes: ctx.marginNotes,
+        onMutateDoc: (d, tags) => {
+          ctx.onMutateDoc(d, tags);
+          ctx.onRerender();
+        },
+        onOpenSniffer: (d) => ctx.onOpenSniffer(d),
+        onAutoFindBibtex: (d) => ctx.onAutoFindBibtex(d),
+        onOpenAnnotationReport: (d) => ctx.onOpenAnnotationReportModal([d]),
+        onAttachFileToVanilla: ctx.onAttachFileToVanilla,
+        onOpenDocAtPage: (id, p) => ctx.onOpenDocTab(id, p),
+        onToast: ctx.onToast,
+      });
+    }
   }
+
+  // Toolbar popups (1-for-1 with LibraryControl.xaml)
+  const btnAdd = container.querySelector<HTMLElement>('#lc-btn-add');
+  btnAdd?.addEventListener('click', () => {
+    openPopupBelowButton(btnAdd, [
+      { label: 'Add non-PDF Reference', iconName: 'vanilla', onClick: ctx.onAddVanilla },
+      { label: 'Add PDF / EPUB Documents...', iconName: 'plus', onClick: ctx.onAddFiles },
+      { label: 'Add Folder...', iconName: 'folder', onClick: ctx.onAddFolder },
+      { label: 'Watch Folder...', iconName: 'folder', onClick: ctx.onAddWatchFolder },
+      {
+        label: 'Import from another Reference Manager...',
+        iconName: 'import',
+        onClick: ctx.onImportThirdParty,
+      },
+      {
+        label: 'Recover unregistered PDFs in this library',
+        iconName: 'sync',
+        onClick: () => ctx.onSyncLibrary(true),
+      },
+    ]);
+  });
+
+  const btnSync = container.querySelector<HTMLElement>('#lc-btn-sync');
+  btnSync?.addEventListener('click', () => {
+    openPopupBelowButton(btnSync, [
+      { label: 'Full Sync (Metadata + Documents)', iconName: 'sync', onClick: () => ctx.onSyncLibrary(true) },
+      { label: 'Partial Sync (Metadata Only)', iconName: 'sync', onClick: () => ctx.onSyncLibrary(false) },
+      { label: 'Sync Details (Cloud-Folder & LAN P2P)', iconName: 'settings', onClick: ctx.onOpenSyncDetails },
+      { kind: 'separator' },
+      { label: 'Edit Library Details', iconName: 'notes', onClick: ctx.onEditLibrary },
+      { label: 'Delete Library', iconName: 'trash', onClick: ctx.onDeleteLibrary },
+    ]);
+  });
+
+  container.querySelector('#lc-btn-sniffer')?.addEventListener('click', () => ctx.onOpenSniffer(sel ?? undefined));
+  container.querySelector('#lc-banner-sniffer')?.addEventListener('click', () => ctx.onOpenSniffer(sel ?? undefined));
+  container.querySelector('#lc-btn-report')?.addEventListener('click', () =>
+    ctx.onOpenAnnotationReportModal(checkedDocs.length > 0 ? checkedDocs : filteredDocs)
+  );
+
+  const btnExplore = container.querySelector<HTMLElement>('#lc-btn-explore');
+  btnExplore?.addEventListener('click', () => {
+    openPopupBelowButton(btnExplore, [
+      {
+        label: 'Explore this library using Qiqqa Expedition',
+        iconName: 'expedition',
+        onClick: () => ctx.onOpenExpedition(),
+      },
+      {
+        label: 'Explore this library in a Brainstorm',
+        iconName: 'brainstorm',
+        onClick: () => ctx.onOpenBrainstorm(checkedDocs.length > 0 ? checkedDocs : filteredDocs),
+      },
+      {
+        label: 'Explore this library in a Pivot',
+        iconName: 'pivot',
+        onClick: ctx.onOpenPivot,
+      },
+      { kind: 'separator' },
+      {
+        label: 'Explore Interactive Citation Network',
+        iconName: 'citations',
+        onClick: ctx.onOpenCitationGraph,
+      },
+      {
+        label: 'Screen Abstracts in Systematic Review (ELAS)',
+        iconName: 'review',
+        onClick: ctx.onOpenSystematicReview,
+      },
+    ]);
+  });
+
+  container.querySelector('#lc-btn-refs')?.addEventListener('click', ctx.onFindReferences);
+  container.querySelector('#lc-btn-dups')?.addEventListener('click', ctx.onOpenDuplicateChecker);
+
+  const btnExport = container.querySelector<HTMLElement>('#lc-btn-export');
+  btnExport?.addEventListener('click', () => {
+    openPopupBelowButton(btnExport, [
+      { label: 'Export BibTeX records (.bib)', iconName: 'export', onClick: ctx.onExportBibtex },
+      { label: 'Export RIS records (.ris)', iconName: 'export', onClick: ctx.onExportRis },
+      { label: 'Export Refs to Word (.docx)', iconName: 'word', onClick: ctx.onExportWordDocx },
+      {
+        label: 'Export Citation / Evidence Matrix (IronCalc .xlsx)',
+        iconName: 'sheet',
+        onClick: ctx.onExportCitationMatrixExcel,
+      },
+      {
+        label: 'Export Code Annotations (.json)',
+        iconName: 'report',
+        onClick: ctx.onExportAnnotationsJson,
+      },
+    ]);
+  });
+
+  // Search & Filter Overview
+  const qInput = container.querySelector<HTMLInputElement>('#lc-quick-search');
+  qInput?.addEventListener('input', () => ctx.onSearchChange(qInput.value));
+  qInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') ctx.onRunGroundedQa(qInput.value);
+  });
+  container.querySelector('#lc-ask-qa')?.addEventListener('click', () => ctx.onRunGroundedQa(qInput?.value));
+  container.querySelector('#lc-search-help')?.addEventListener('click', () =>
+    openLuceneSearchHelpModal((q) => ctx.onRunGroundedQa(q))
+  );
+
+  const resetAll = () => {
+    for (const k of Object.keys(f.facets) as Exclude<FilterExplorerTab, 'sort'>[]) {
+      f.facets[k].selected = [];
+      f.facets[k].negate = false;
+    }
+    ctx.onSearchChange('');
+    ctx.onRerender();
+  };
+  container.querySelector('#lc-reset-all')?.addEventListener('click', resetAll);
+  container.querySelector('#lc-ov-clear')?.addEventListener('click', resetAll);
+  container.querySelector('#lc-ov-expedition')?.addEventListener('click', () => ctx.onOpenExpedition());
+  container.querySelector('#lc-ov-brainstorm')?.addEventListener('click', () => ctx.onOpenBrainstorm(filteredDocs));
+  container.querySelector('#lc-ov-pivot')?.addEventListener('click', ctx.onOpenPivot);
+  container.querySelector('#lc-close-qa')?.addEventListener('click', ctx.onCloseQa);
+  container.querySelectorAll<HTMLButtonElement>('[data-qa-open]').forEach((b) =>
+    b.addEventListener('click', () => ctx.onOpenDocTab(b.dataset.qaOpen!))
+  );
+
+  // Left & Right Collapsible edges
+  container.querySelector('#lc-toggle-left')?.addEventListener('click', () => {
+    f.leftCollapsed = !f.leftCollapsed;
+    ctx.onRerender();
+  });
+  container.querySelector('#lc-toggle-right')?.addEventListener('click', () => {
+    f.rightCollapsed = !f.rightCollapsed;
+    ctx.onRerender();
+  });
+  container.querySelector('#lc-hide-empty')?.addEventListener('click', () => {
+    f.hideEmptyBanner = true;
+    ctx.onRerender();
+  });
+  container.querySelector('#lc-hide-bibbanner')?.addEventListener('click', () => {
+    f.hideMissingBibBanner = true;
+    ctx.onRerender();
+  });
+
+  // Wire Left Side-Tabs & Explorer Controls
+  container.querySelectorAll<HTMLButtonElement>('[data-lf-tab]').forEach((b) =>
+    b.addEventListener('click', () => {
+      f.activeSideTab = b.dataset.lfTab as FilterExplorerTab;
+      ctx.onRerender();
+    })
+  );
+  wireFilterExplorerEvents(container, f, ctx);
+
+  // Wire Catalog Rows (click, dblclick, right-click context menu, hover preview popup, Ctrl+A)
+  let hoverTimer: number | null = null;
+  const removeHoverPopup = () => {
+    if (hoverTimer !== null) {
+      window.clearTimeout(hoverTimer);
+      hoverTimer = null;
+    }
+    document.getElementById('qiqqa-row-hover-popup')?.remove();
+  };
+
+  container.querySelectorAll<HTMLElement>('[data-cat-id]').forEach((rowEl) => {
+    const id = rowEl.dataset.catId!;
+    const doc = ctx.allDocs.find((x) => x.id === id);
+    if (!doc) return;
+
+    rowEl.addEventListener('click', (ev) => {
+      if ((ev.target as HTMLElement).tagName === 'INPUT') return;
+      if (ev.ctrlKey || ev.metaKey) {
+        if (checkedSet.has(id)) f.checkedDocIds = f.checkedDocIds.filter((x) => x !== id);
+        else f.checkedDocIds.push(id);
+        ctx.onRerender();
+        return;
+      }
+      f.metaPanel.previewPage = 1;
+      ctx.onSelectDoc(id);
+    });
+    rowEl.addEventListener('dblclick', () => {
+      removeHoverPopup();
+      ctx.onOpenDocTab(id);
+    });
+    rowEl.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      removeHoverPopup();
+      ctx.onSelectDoc(id);
+      openLibraryCatalogContextMenu(ev.clientX, ev.clientY, doc, ctx.catalogActions);
+    });
+
+    rowEl.addEventListener('mouseenter', (ev) => {
+      removeHoverPopup();
+      const mx = ev.clientX;
+      const my = ev.clientY;
+      hoverTimer = window.setTimeout(() => {
+        showLibraryIndexHoverPopup(mx, my, doc);
+      }, 520);
+    });
+    rowEl.addEventListener('mouseleave', removeHoverPopup);
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-cat-open]').forEach((b) =>
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      removeHoverPopup();
+      ctx.onOpenDocTab(b.dataset.catOpen!);
+    })
+  );
+  container.querySelectorAll<HTMLInputElement>('[data-cat-chk]').forEach((chk) =>
+    chk.addEventListener('change', (e) => {
+      e.stopPropagation();
+      const id = chk.dataset.catChk!;
+      if (chk.checked) {
+        if (!f.checkedDocIds.includes(id)) f.checkedDocIds.push(id);
+      } else {
+        f.checkedDocIds = f.checkedDocIds.filter((x) => x !== id);
+      }
+      ctx.onRerender();
+    })
+  );
+  container.querySelectorAll<HTMLButtonElement>('[data-cat-fav]').forEach((b) =>
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const d = ctx.allDocs.find((x) => x.id === b.dataset.catFav);
+      if (d) {
+        d.is_favourite = !d.is_favourite;
+        ctx.onMutateDoc(d);
+        ctx.onRerender();
+      }
+    })
+  );
+  container.querySelectorAll<HTMLElement>('[data-cat-swatch]').forEach((sw) =>
+    sw.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const d = ctx.allDocs.find((x) => x.id === sw.dataset.catSwatch);
+      ctx.onOpenExpedition(d);
+    })
+  );
+  container.querySelectorAll<HTMLButtonElement>('[data-look-inside]').forEach((b) =>
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = b.dataset.lookInside!;
+      if (f.expandedLookInsideIds.includes(id)) {
+        f.expandedLookInsideIds = f.expandedLookInsideIds.filter((x) => x !== id);
+      } else {
+        f.expandedLookInsideIds.push(id);
+      }
+      ctx.onRerender();
+    })
+  );
+
+  // Ctrl+A in catalog selects all filtered documents
+  container.querySelector<HTMLElement>('#lc-catalog-zone')?.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      f.checkedDocIds = filteredDocs.map((d) => d.id);
+      ctx.onToast(`Selected all ${filteredDocs.length} documents in view`);
+      ctx.onRerender();
+    }
+  });
 }
 
-function renderPivotMatrixHtml(docs: DocRecord[], stages: string[]): string {
+function renderActiveFilterTabHtml(f: LibraryFilterState, ctx: QiqqaLibraryCtx): string {
+  if (f.activeSideTab === 'sort') {
+    const sortItems: { key: QiqqaSortField; label: string }[] = [
+      { key: 'score', label: 'Search Score' },
+      { key: 'title', label: 'Title' },
+      { key: 'author', label: 'Author' },
+      { key: 'year', label: 'Year' },
+      { key: 'rating', label: 'Rating' },
+      { key: 'favourite', label: 'Favourite' },
+      { key: 'stage', label: 'Reading Stage' },
+      { key: 'last_read', label: 'Date Last Read' },
+      { key: 'added', label: 'Date Added' },
+      { key: 'cited', label: 'Date Last Cited' },
+      { key: 'has_pdf', label: 'Has PDF' },
+      { key: 'has_bibtex', label: 'Has BibTeX' },
+      { key: 'pages', label: 'Page Count' },
+    ];
+    return `
+      <div style="padding:6px 8px;font-weight:700;border-bottom:1px solid var(--q-verydark);background:var(--q-light);">
+        Sort your library by:
+      </div>
+      <div class="sort-menu-list">
+        ${sortItems
+          .map((it) => {
+            const active = f.sortField === it.key;
+            return `<button class="sort-menu-item ${active ? 'active' : ''}" data-sort-key="${it.key}">
+              <span>${escapeHtml(it.label)}</span>
+              <span>${active ? (f.sortAsc ? '▲' : '▼') : ''}</span>
+            </button>`;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
+  const tab = f.activeSideTab;
+  const facet = f.facets[tab];
+  const counts = new Map<string, number>();
+  if (tab === 'stage') {
+    for (const st of QIQQA_READING_STAGES) counts.set(st, 0);
+  }
+  ctx.allDocs.forEach((d, idx) => {
+    const vals = docFacetValues(d, idx, tab, ctx.getExtra(d), ctx.themes);
+    for (const v of vals) {
+      counts.set(v, (counts.get(v) ?? 0) + 1);
+    }
+  });
+
+  let entries = Array.from(counts.entries());
+  if (facet.termFilter.trim()) {
+    const needles = facet.termFilter
+      .toLowerCase()
+      .split(';')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    entries = entries.filter(([k]) => needles.some((n) => k.toLowerCase().includes(n)));
+  }
+  entries.sort((a, b) =>
+    facet.sortAlpha ? a[0].localeCompare(b[0]) : b[1] - a[1] || a[0].localeCompare(b[0])
+  );
+
   return `
-    <div class="q-pivot-wrap">
-      <h3 style="margin:0 0 10px;font-size:15px;">Classic Qiqqa Pivot Table — Reading Stage × Document Format (${docs.length} docs)</h3>
-      <table class="pivot-table">
-        <thead>
-          <tr>
-            <th>Reading Stage</th>
-            <th>PDF</th>
-            <th>EPUB</th>
-            <th>Vanilla Ref</th>
-            <th>Total</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${stages
-            .map((st) => {
-              const row = docs.filter((d) => d.reading_stage === st);
-              const pdf = row.filter((d) => d.doc_kind === 'pdf').length;
-              const epub = row.filter((d) => d.doc_kind.startsWith('epub')).length;
-              const van = row.filter((d) => d.doc_kind === 'vanilla').length;
-              return `<tr><td><strong>${escapeHtml(st)}</strong></td><td>${pdf}</td><td>${epub}</td><td>${van}</td><td><strong>${row.length}</strong></td></tr>`;
-            })
-            .join('')}
-        </tbody>
-      </table>
+    <div class="explorer-bool-bar">
+      <button class="aug-small-btn" id="exp-refresh" style="padding:1px 4px;" title="Refresh explorer">↻</button>
+      <label><input type="radio" name="exp-op" value="AND" ${facet.op === 'AND' ? 'checked' : ''}/>AND</label>
+      <label><input type="radio" name="exp-op" value="OR" ${facet.op === 'OR' ? 'checked' : ''}/>OR</label>
+      <label><input type="checkbox" id="exp-not" ${facet.negate ? 'checked' : ''}/>NOT</label>
+      <label><input type="checkbox" id="exp-sort" ${facet.sortAlpha ? 'checked' : ''}/>A–Z</label>
+    </div>
+    ${
+      tab === 'autotags'
+        ? `<div style="display:flex;gap:3px;padding:3px 4px;border-bottom:1px solid var(--q-verydark);">
+            <button class="aug-small-btn" id="exp-at-regen" style="flex:1;font-size:10.5px;">Refresh AutoTags</button>
+            <button class="aug-small-btn" id="exp-at-lists" style="flex:1;font-size:10.5px;">Black/Whitelist</button>
+          </div>`
+        : ''
+    }
+    <div class="explorer-list">
+      ${entries
+        .map(([val, cnt]) => {
+          const isSel = facet.selected.includes(val);
+          return `<button class="explorer-item ${isSel ? 'selected' : ''}" data-exp-val="${escapeHtml(val)}" title="Click to filter; Ctrl+Click to combine multiple terms">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(val)}</span>
+            <span style="color:var(--q-muted);font-size:10.5px;">(${cnt})</span>
+          </button>`;
+        })
+        .join('')}
+    </div>
+    <div class="explorer-bottom-filter">
+      <input id="exp-term-filter" value="${escapeHtml(facet.termFilter)}" placeholder="Filter list (e.g. fsrs;ocr)..." />
+      ${
+        facet.selected.length > 0
+          ? `<button class="aug-small-btn" id="exp-clear-tab" style="padding:1px 5px;font-size:10.5px;">Clr</button>`
+          : ''
+      }
     </div>
   `;
+}
+
+function wireFilterExplorerEvents(
+  container: HTMLElement,
+  f: LibraryFilterState,
+  ctx: QiqqaLibraryCtx
+) {
+  container.querySelectorAll<HTMLButtonElement>('[data-sort-key]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const k = b.dataset.sortKey as QiqqaSortField;
+      if (f.sortField === k) f.sortAsc = !f.sortAsc;
+      else {
+        f.sortField = k;
+        f.sortAsc = k === 'title' || k === 'author';
+      }
+      ctx.onRerender();
+    })
+  );
+
+  if (f.activeSideTab === 'sort') return;
+  const facet = f.facets[f.activeSideTab];
+
+  container.querySelector('#exp-refresh')?.addEventListener('click', () => ctx.onRerender());
+  container.querySelectorAll<HTMLInputElement>('input[name="exp-op"]').forEach((r) =>
+    r.addEventListener('change', () => {
+      facet.op = r.value as 'AND' | 'OR';
+      ctx.onRerender();
+    })
+  );
+  container.querySelector<HTMLInputElement>('#exp-not')?.addEventListener('change', (e) => {
+    facet.negate = (e.target as HTMLInputElement).checked;
+    ctx.onRerender();
+  });
+  container.querySelector<HTMLInputElement>('#exp-sort')?.addEventListener('change', (e) => {
+    facet.sortAlpha = (e.target as HTMLInputElement).checked;
+    ctx.onRerender();
+  });
+  container.querySelector('#exp-at-regen')?.addEventListener('click', ctx.onRefreshAutoTags);
+  container.querySelector('#exp-at-lists')?.addEventListener('click', ctx.onOpenAutoTagListsModal);
+
+  container.querySelectorAll<HTMLButtonElement>('[data-exp-val]').forEach((btn) =>
+    btn.addEventListener('click', (ev) => {
+      const val = btn.dataset.expVal!;
+      if (ev.ctrlKey || ev.metaKey) {
+        if (facet.selected.includes(val)) {
+          facet.selected = facet.selected.filter((x) => x !== val);
+        } else {
+          facet.selected.push(val);
+        }
+      } else {
+        if (facet.selected.length === 1 && facet.selected[0] === val) {
+          facet.selected = [];
+        } else {
+          facet.selected = [val];
+        }
+      }
+      ctx.onRerender();
+    })
+  );
+
+  const tf = container.querySelector<HTMLInputElement>('#exp-term-filter');
+  tf?.addEventListener('input', () => {
+    facet.termFilter = tf.value;
+    ctx.onRerender();
+    const nextTf = container.querySelector<HTMLInputElement>('#exp-term-filter');
+    if (nextTf) {
+      nextTf.focus();
+      nextTf.setSelectionRange(facet.termFilter.length, facet.termFilter.length);
+    }
+  });
+  container.querySelector('#exp-clear-tab')?.addEventListener('click', () => {
+    facet.selected = [];
+    facet.negate = false;
+    ctx.onRerender();
+  });
+}
+
+function showLibraryIndexHoverPopup(x: number, y: number, doc: DocRecord) {
+  document.getElementById('qiqqa-row-hover-popup')?.remove();
+  const pop = document.createElement('div');
+  pop.id = 'qiqqa-row-hover-popup';
+  pop.className = 'qiqqa-hover-popup';
+  pop.innerHTML = `
+    <div class="qiqqa-hover-head">
+      <div style="font-weight:700;font-size:12.5px;">${escapeHtml(doc.title)}</div>
+      <div style="font-size:11px;margin-top:2px;">
+        <strong>${doc.year ?? 'n.d.'}</strong> · ${escapeHtml(doc.authors_display)}
+      </div>
+      ${doc.venue ? `<div style="font-style:italic;font-size:11px;color:var(--q-muted);">${escapeHtml(doc.venue)}</div>` : ''}
+    </div>
+    <div style="padding:8px 10px;font-size:11.5px;line-height:1.45;max-height:180px;overflow:hidden;">
+      ${escapeHtml((doc.abstract_text || 'No abstract captured yet.').slice(0, 420))}
+    </div>
+  `;
+  document.body.appendChild(pop);
+  const r = pop.getBoundingClientRect();
+  pop.style.left = `${Math.min(x + 18, window.innerWidth - r.width - 12)}px`;
+  pop.style.top = `${Math.min(y + 14, window.innerHeight - r.height - 12)}px`;
 }

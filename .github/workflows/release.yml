@@ -92,7 +92,7 @@ jobs:
             TAG="${{ github.event.inputs.tag_name }}"
           fi
           if [[ -z "${TAG}" || "${TAG}" == "main" ]]; then
-            TAG="v0.4.0"
+            TAG="v0.5.0"
           fi
           FILES=()
           while IFS= read -r -d '' f; do
@@ -106,6 +106,6 @@ jobs:
             gh release upload "$TAG" "${FILES[@]}" --clobber
           else
             gh release create "$TAG" "${FILES[@]}" \
-              --title "Folio Studio ${TAG} — Classic Qiqqa Modern Desktop UI (Windows x64 & macOS)" \
-              --notes "Clean-sheet Rust rewrite of Classic Qiqqa (Wave 6 / ${TAG}): Complete Classic Qiqqa Modern Desktop UI overhaul — replaces the generic left sidebar rail with Classic Qiqqa's unmistakable Top Command Bar + Top MDI Open-Tab Strip (pinned Start Page & My Library + closable PDF/EPUB document tabs & tool tabs), authentic Classic Qiqqa Start Page (My Libraries cards, Classic Qiqqa Tools, Modern Research & Office Power Tools, Recently Opened & Unread Queue), Classic Qiqqa 3-Column Library Screen (Grouped Icon-Above-Label Ribbon, Left Collapsible Filter Explorer Accordion for Stages/Tags/AutoTags/Format/Rating/Years/Authors/Venues with live counts & filter chips, Center Rich Document Catalog + Pivot toggle, Right Tabbed Document Inspector with Overview/BibTeX/Annotations), crisp Classic Qiqqa Steel-Blue desktop theme (plus Warm Parchment & Dark Slate), and standalone Word (.docx) & IronCalc Excel (.xlsx) MDI tabs — preserving 100% of Wave 1-5 Split Studio, Multi-Monitor Pop-Outs, Stylus Ink, FSRS, ELAS-Ultra, Citation Map, Typst v0.15, and CPU Model Packs."
+              --title "Folio Studio ${TAG} — 1-for-1 Classic Qiqqa UI & Workflow Port + Rust Studio Extensions (Windows x64 & macOS)" \
+              --notes "Clean-sheet Rust rewrite of Classic Qiqqa (Wave 7 / ${TAG}): True 1-for-1 visual layout, control placement, and interaction port of jimmejardine/qiqqa-open-source with modern Rust Studio capabilities layered seamlessly on top — featuring Qiqqa's exact 2-row MainWindow (DualTabbedLayout + StatusBar, zero wasted web-app header bars), right-click tab docking into Top-Left / Top-Right / Bottom-Left / Bottom-Right (2x2 Quarters) / Floating Multi-Monitor Windows, all 7 ThemeColours.cs desktop swatches, Home (F1) StartPageControl with stacked WebLibraryDetailControl banners & right collapsible side-tabs, 3-Column LibraryControl with 10 vertical rotated side-tabs (Sort [13 keys], Tags, AutoTags, Author, Publication, Stage, Year, Rating, Theme, Type — each with AND/OR/NOT), LibraryCatalogOverviewControl rows (% score + Look Inside, CheckBox batch edit, Favourite star, 20px Expedition Theme Swatch, right-click LibraryCatalogPopup), 3-tab DocumentMetadataControlsPanel (Properties with #D6FFD1 green Form/Raw BibTeX editor, Annotations, and live inline PDF Preview) + MultipleDocumentsSelectedPanel, full PDFReadingControl (+ EPUB 2/3, 6 tool modes, 5 Qiqqa highlight colors, 14-item PDFTextSelectPopup, Camera Snapshot -> Excel/Occlusion, 9-accordion left InfoBar), Qiqqa InCite (+ Ctrl+Shift+Z PopupInCite, Cluster Editor & CSL Editor), BibTeX Sniffer (Ctrl+B), Expedition (+ Black/Whitelist modal & Theme Pie Chart), Brainstorm (Gold resize handles, Alt+Click connectors & A/T/G/M/I/O/S/D auto-explore keys), Web Browser (12 scholarly searchers), Pivot, Annotation Report, #FFFFEE cream SpeedRead, and Configuration (Shift+F1) — plus built-in Word (.docx), pure-Rust IronCalc Excel (.xlsx), Stylus Ink, Notes, FSRS v7, ELAS-Ultra, Typst v0.15, and CPU Model Packs."
           fi

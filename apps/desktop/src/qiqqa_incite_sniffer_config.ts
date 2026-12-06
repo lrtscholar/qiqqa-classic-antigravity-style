@@ -1,0 +1,2574 @@
+// 1-for-1 Clean-Sheet Port of Classic Qiqqa Subsystems:
+// 1. Qiqqa InCite (`InCiteControl.xaml` + `PopupInCiteControl.xaml` + `ClusterEditorControl.xaml` + `CSLEditorControl.xaml`)
+// 2. Qiqqa BibTeX Sniffer (`GoogleBibTexSnifferControl.xaml`, Ctrl+B)
+// 3. Qiqqa Web Browser & 12 Scholarly Searchers (`WebBrowserHostControl.xaml` + `WebSearcherPreferenceControl.xaml`)
+// 4. Qiqqa Annotation Report Options & Viewer (`AnnotationReportOptionsWindow.xaml`)
+// 5. Qiqqa SpeedRead (`SpeedReadControl.xaml` — #FFFFEE cream RSVP with WPM/CPM & 1..9 font sizes)
+// 6. Qiqqa Configuration (`ConfigurationControl.xaml`, Shift+F1 — all 9 Classic sections + CPU Model Packs & Daemons)
+
+import {
+  isTauriRuntime,
+  studioCasUrl,
+  type DocRecord,
+  type LibraryRecord,
+  type WatchFolderItem,
+} from './bridge';
+import { icon } from './icons';
+import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
+import {
+  escapeHtml,
+  formatDocBibtex,
+  openPopupBelowButton,
+  QIQQA_READING_STAGES,
+  renderDocumentMetadataControlsPanel,
+  renderToolbarButtonHtml,
+  type DocExtraUserMeta,
+  type DocumentMetadataPanelState,
+} from './qiqqa_widgets';
+import { DEFAULT_MODEL_PACK_URLS, type ModelPackRow } from './settings';
+
+export type QiqqaThemeSwatch =
+  | 'blue'
+  | 'silver'
+  | 'rose'
+  | 'sage'
+  | 'sand'
+  | 'mint'
+  | 'lavender';
+
+// ============================================================================
+// 1. QIQQA INCITE (`InCiteControl.xaml` + `PopupInCite` + `ClusterEditor` + `CSLEditor`)
+// ============================================================================
+
+export const CSL_LOCATOR_TYPES = [
+  'page',
+  'section',
+  'chapter',
+  'column',
+  'figure',
+  'folio',
+  'issue',
+  'line',
+  'note',
+  'opus',
+  'paragraph',
+  'part',
+  'sub verbo',
+  'verse',
+  'volume',
+] as const;
+
+export interface CitationClusterItem {
+  docId: string;
+  citekey: string;
+  locatorType: string;
+  locatorValue: string;
+  prefix: string;
+  suffix: string;
+  suppressAuthor: boolean;
+}
+
+export interface QiqqaInCiteState {
+  subTab: 'library' | 'recommended' | 'cluster' | 'csl_editor';
+  searchQuery: string;
+  selectedDocId: string;
+  checkedDocIds: Set<string>;
+  useAbbreviations: boolean;
+  usedCitationsOnly: boolean;
+  separateAuthorDate: boolean;
+  clusterItems: CitationClusterItem[];
+  activeClusterIdx: number;
+  customCslName: string | null;
+  customCslXml: string;
+  rightCollapsed: boolean;
+  metaPanel: DocumentMetadataPanelState;
+}
+
+const DEFAULT_CSL_SAMPLE_XML = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0.2">
+  <info>
+    <title>Qiqqa Clean-Sheet Academic Author-Date (CSL 1.0.2)</title>
+    <id>http://www.zotero.org/styles/apa</id>
+    <category citation-format="author-date"/>
+  </info>
+  <citation et-al-min="3" et-al-use-first="1" disambiguate-add-year-suffix="true">
+    <layout prefix="(" suffix=")" delimiter="; ">
+      <names variable="author"><name form="short" and="symbol"/></names>
+      <date variable="issued" prefix=", "><date-part name="year"/></date>
+      <text variable="locator" prefix=", p. "/>
+    </layout>
+  </citation>
+</style>`;
+
+export function createDefaultInCiteState(firstDocId: string): QiqqaInCiteState {
+  return {
+    subTab: 'library',
+    searchQuery: '',
+    selectedDocId: firstDocId,
+    checkedDocIds: new Set<string>(),
+    useAbbreviations: false,
+    usedCitationsOnly: false,
+    separateAuthorDate: false,
+    clusterItems: [],
+    activeClusterIdx: 0,
+    customCslName: null,
+    customCslXml: DEFAULT_CSL_SAMPLE_XML,
+    rightCollapsed: false,
+    metaPanel: {
+      activeTab: 'properties',
+      bibtexRawMode: false,
+      collapsedPassword: true,
+      previewPage: 1,
+    },
+  };
+}
+
+export function formatSingleAuthorShort(authorsDisplay: string): string {
+  const parts = authorsDisplay
+    .split(/;| and /i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return 'Anon.';
+  const first = parts[0];
+  const surname = first.includes(',') ? first.split(',')[0].trim() : first.split(/\s+/).pop() || first;
+  if (parts.length === 1) return surname;
+  if (parts.length === 2) {
+    const sec = parts[1];
+    const surname2 = sec.includes(',') ? sec.split(',')[0].trim() : sec.split(/\s+/).pop() || sec;
+    return `${surname} & ${surname2}`;
+  }
+  return `${surname} et al.`;
+}
+
+export function formatClusterPreview(
+  items: CitationClusterItem[],
+  docs: DocRecord[],
+  cslStyle: 'apa' | 'ieee' | 'chicago' | 'nature',
+  separateAuthorDate: boolean
+): string {
+  if (items.length === 0) return '(Select one or more papers to build a citation cluster)';
+  if (cslStyle === 'ieee' || cslStyle === 'nature') {
+    const nums = items.map((it) => {
+      const idx = Math.max(1, docs.findIndex((d) => d.id === it.docId) + 1);
+      const loc = it.locatorValue ? `, ${it.locatorType} ${it.locatorValue}` : '';
+      return `${it.prefix ? `${it.prefix} ` : ''}[${idx}${loc}]${it.suffix || ''}`;
+    });
+    return nums.join(', ');
+  }
+  if (separateAuthorDate && items.length === 1) {
+    const it = items[0];
+    const d = docs.find((x) => x.id === it.docId);
+    const auth = d ? formatSingleAuthorShort(d.authors_display) : it.citekey;
+    const yr = d?.year ?? 'n.d.';
+    const loc = it.locatorValue ? `, ${it.locatorType} ${it.locatorValue}` : '';
+    return `${auth} (${it.prefix ? `${it.prefix} ` : ''}${yr}${loc}${it.suffix || ''})`;
+  }
+  const inner = items
+    .map((it) => {
+      const d = docs.find((x) => x.id === it.docId);
+      const auth = d ? formatSingleAuthorShort(d.authors_display) : it.citekey;
+      const yr = d?.year ?? 'n.d.';
+      const loc = it.locatorValue ? `, ${it.locatorType === 'page' ? 'p.' : it.locatorType} ${it.locatorValue}` : '';
+      const core = it.suppressAuthor ? `${yr}${loc}` : `${auth}, ${yr}${loc}`;
+      return `${it.prefix ? `${it.prefix} ` : ''}${core}${it.suffix || ''}`;
+    })
+    .join('; ');
+  return `(${inner})`;
+}
+
+export interface QiqqaInCiteCtx {
+  iState: QiqqaInCiteState;
+  activeLibrary: LibraryRecord | undefined;
+  libraries: LibraryRecord[];
+  docs: DocRecord[];
+  cslStyle: 'apa' | 'ieee' | 'chicago' | 'nature';
+  manuscriptContextText: string;
+  rustBibLines: string[];
+  marginNotes: Record<string, string[]>;
+  getExtra: (d: DocRecord) => DocExtraUserMeta;
+
+  onRerender: () => void;
+  onChangeCslStyle: (style: 'apa' | 'ieee' | 'chicago' | 'nature') => void;
+  onSwitchLibrary: (libraryId: string) => void;
+  onInsertCitationIntoWord: (formattedCitation: string, citekeys: string[]) => void;
+  onAppendBibliographyToWord: () => void;
+  onReformatManuscript: () => void;
+  onFormatExternalDocx: () => void;
+  onMigrateLegacyQiqqaDocx: () => void;
+  onOpenWordTab: () => void;
+  onOpenTypstPublisher: () => void;
+  onOpenPopupInCite: () => void;
+  onOpenDocTab: (docId: string, page?: number) => void;
+  onMutateDoc: (doc: DocRecord, addTags?: string[]) => void;
+  onOpenSniffer: (doc: DocRecord) => void;
+  onAutoFindBibtex: (doc: DocRecord) => void;
+  onOpenAnnotationReport: (doc: DocRecord) => void;
+  onToast: (msg: string) => void;
+}
+
+export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCtx) {
+  const st = ctx.iState;
+  const targetDocs = (() => {
+    const q = st.searchQuery.trim().toLowerCase();
+    return ctx.docs.filter((d) => {
+      if (st.usedCitationsOnly && !ctx.manuscriptContextText.includes(d.citekey)) {
+        return false;
+      }
+      if (!q) return true;
+      return `${d.title} ${d.authors_display} ${d.year ?? ''} ${d.citekey} ${d.venue} ${d.tags.join(' ')}`
+        .toLowerCase()
+        .includes(q);
+    });
+  })();
+
+  const selDoc =
+    ctx.docs.find((d) => d.id === st.selectedDocId) ?? targetDocs[0] ?? ctx.docs[0] ?? null;
+
+  // Build active target docs for 1-click cite (checked rows, or currently selected row)
+  const activeCiteDocs: DocRecord[] =
+    st.checkedDocIds.size > 0
+      ? ctx.docs.filter((d) => st.checkedDocIds.has(d.id))
+      : selDoc
+        ? [selDoc]
+        : [];
+
+  const ensureClusterFromSelection = (): CitationClusterItem[] => {
+    if (st.clusterItems.length > 0 && st.subTab === 'cluster') {
+      return st.clusterItems;
+    }
+    return activeCiteDocs.map((d) => ({
+      docId: d.id,
+      citekey: d.citekey,
+      locatorType: 'page',
+      locatorValue: '',
+      prefix: '',
+      suffix: '',
+      suppressAuthor: false,
+    }));
+  };
+
+  // Context-scored recommendations from active Word/Typst manuscript text
+  const ctxTerms = Array.from(
+    new Set(
+      ctx.manuscriptContextText
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 4)
+    )
+  );
+  const recommended = ctx.docs
+    .map((d) => {
+      const hay = `${d.title} ${d.abstract_text} ${d.tags.join(' ')} ${d.auto_tags.join(' ')}`.toLowerCase();
+      let hits = 0;
+      const matched: string[] = [];
+      for (const t of ctxTerms) {
+        if (hay.includes(t)) {
+          hits += 1;
+          if (matched.length < 4) matched.push(t);
+        }
+      }
+      return { doc: d, score: hits, matched };
+    })
+    .sort((a, b) => b.score - a.score || (b.doc.rating ?? 0) - (a.doc.rating ?? 0));
+
+  const styleDisplayName = st.customCslName
+    ? st.customCslName
+    : ctx.cslStyle === 'apa'
+      ? 'APA 7th Ed.'
+      : ctx.cslStyle === 'ieee'
+        ? 'IEEE Numeric'
+        : ctx.cslStyle === 'chicago'
+          ? 'Chicago 17th'
+          : 'Nature';
+
+  container.innerHTML = `
+    <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
+      <!-- InCiteControl.xaml: Top AugmentedToolBarTray -->
+      <div class="aug-toolbar-tray">
+        <div class="aug-toolbar-left">
+          ${renderToolbarButtonHtml({
+            id: 'inc-copy-snippet',
+            iconName: 'copy',
+            caption: 'Copy\nSnippet',
+            tooltip: 'Copy formatted citation snippet to clipboard for pasting into any editor.',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'inc-add-paren',
+            iconName: 'quote',
+            caption: 'Add Citation\n(Author, Year)',
+            tooltip: 'Insert parenthetical citation cluster into built-in Word (.docx) & Typst manuscript.',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'inc-add-narrative',
+            iconName: 'quote',
+            caption: 'Add Citation\nAuthor (Year)',
+            tooltip: 'Insert narrative Author (Year) citation into built-in Word (.docx) & Typst manuscript.',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'inc-add-bib',
+            iconName: 'book',
+            caption: 'Add\nBibliography',
+            tooltip: 'Append formatted Hayagriva CSL References section to active Word (.docx) document.',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'inc-reformat',
+            iconName: 'sync',
+            caption: 'Reformat\nDocument',
+            tooltip: 'Refresh all citations and CSL bibliography in the active manuscript.',
+          })}
+          <span class="aug-spacer"></span>
+
+          <div style="display:flex;flex-direction:column;justify-content:center;padding:0 8px;gap:2px;font-size:11px;">
+            <div>Style: <button class="q-hyperlink" id="inc-style-link"><strong>${escapeHtml(styleDisplayName)}</strong></button></div>
+            <div>Library: <button class="q-hyperlink" id="inc-lib-link"><strong>${escapeHtml(ctx.activeLibrary?.title ?? 'My Library')}</strong></button></div>
+          </div>
+
+          ${renderToolbarButtonHtml({
+            id: 'inc-style-menu',
+            iconName: 'sparkles',
+            caption: 'Citation\nStyle',
+            hasDropdown: true,
+            tooltip: 'Choose CSL 1.0.2 citation style or open Qiqqa CSL Editor.',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'inc-tools-menu',
+            iconName: 'settings',
+            caption: 'Tools',
+            hasDropdown: true,
+            tooltip: 'InCite Popup (Ctrl+Shift+Z), Abbreviations, External Word .docx Formatter & Migration.',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'inc-open-word',
+            iconName: 'word',
+            caption: 'Open Word\n(.docx) Tab',
+            tooltip: 'Open built-in Word (.docx) processor side-by-side or in tab.',
+          })}
+        </div>
+
+        <div class="aug-toolbar-right">
+          <div class="aug-search-border">
+            <input id="inc-search-input" class="aug-search-input" type="text" value="${escapeHtml(st.searchQuery)}" placeholder="Search papers to cite..." />
+            ${st.searchQuery ? `<button class="aug-small-btn" id="inc-search-clear" title="Clear">✕</button>` : ''}
+          </div>
+        </div>
+      </div>
+
+      <!-- Main Split: Left 3-Tab Qiqqa InCite Area | Right Collapsible DocumentMetadataControlsPanel -->
+      <div style="flex:1;min-height:0;display:flex;flex-direction:row;overflow:hidden;">
+        <div style="flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden;background:var(--q-surface);">
+          <div class="q-sub-tabs">
+            <button class="q-sub-tab ${st.subTab === 'library' ? 'active' : ''}" data-inc-tab="library">Cite papers from your library (${targetDocs.length})</button>
+            <button class="q-sub-tab ${st.subTab === 'recommended' ? 'active' : ''}" data-inc-tab="recommended">Cite papers recommended by Qiqqa InCite</button>
+            <button class="q-sub-tab ${st.subTab === 'cluster' ? 'active' : ''}" data-inc-tab="cluster">Edit current citation cluster (${st.clusterItems.length || activeCiteDocs.length})</button>
+            <button class="q-sub-tab ${st.subTab === 'csl_editor' ? 'active' : ''}" data-inc-tab="csl_editor">Qiqqa CSL Editor</button>
+          </div>
+
+          <div style="flex:1;min-height:0;overflow-y:auto;">
+            ${
+              st.subTab === 'library'
+                ? `
+              <div style="padding:5px 10px;background:var(--q-light);border-bottom:1px solid var(--q-verydark);display:flex;justify-content:space-between;align-items:center;font-size:11.5px;">
+                <span>Double-click any paper to insert <strong>(Author, Year)</strong> immediately, or check multiple boxes to cite a multi-paper cluster.</span>
+                ${
+                  st.checkedDocIds.size > 0
+                    ? `<button class="aug-small-btn" id="inc-clear-checks">Clear ${st.checkedDocIds.size} checked</button>`
+                    : ''
+                }
+              </div>
+              <div class="q-catalog-listview">
+                ${targetDocs
+                  .map((d) => {
+                    const isSel = selDoc?.id === d.id;
+                    const isChk = st.checkedDocIds.has(d.id);
+                    return `
+                      <div class="q-cat-item ${isSel ? 'selected' : ''}" data-inc-doc="${escapeHtml(d.id)}">
+                        <div style="display:flex;align-items:center;padding:0 4px;">
+                          <input type="checkbox" data-inc-chk="${escapeHtml(d.id)}" ${isChk ? 'checked' : ''} title="Include in citation cluster" />
+                        </div>
+                        <div class="q-cat-center">
+                          <div class="q-cat-line1">
+                            <span class="q-cat-title">${escapeHtml(d.title)}</span>
+                            <span class="q-cat-year">${d.year ?? 'n.d.'}</span>
+                          </div>
+                          <div class="q-cat-line2">
+                            <span class="q-cat-authors">${escapeHtml(d.authors_display)}</span>
+                            <span class="q-cat-pub">${escapeHtml(st.useAbbreviations ? abbreviateVenue(d.venue) : d.venue)}</span>
+                          </div>
+                          <div class="q-cat-line3">
+                            <span class="q-cat-tags">@${escapeHtml(d.citekey)}${d.tags.length ? ` · ${escapeHtml(d.tags.join('; '))}` : ''}</span>
+                            <span style="display:inline-flex;gap:4px;">
+                              <button class="aug-small-btn" data-inc-quick-cite="${escapeHtml(d.id)}">Cite (${escapeHtml(formatSingleAuthorShort(d.authors_display))}, ${d.year ?? 'n.d.'})</button>
+                              <button class="aug-small-btn" data-inc-edit-cluster="${escapeHtml(d.id)}">p. / Prefix…</button>
+                            </span>
+                          </div>
+                        </div>
+                      </div>`;
+                  })
+                  .join('')}
+              </div>`
+                : st.subTab === 'recommended'
+                  ? `
+              <div style="padding:8px 12px;background:var(--q-light);border-bottom:1px solid var(--q-verydark);font-size:11.5px;">
+                <strong>Qiqqa InCite Contextual Recommender:</strong> Ranked automatically against the current text in your built-in Word (.docx) &amp; Typst manuscript (100% local lexical + tag overlap).
+              </div>
+              <div style="padding:8px;">
+                ${recommended
+                  .slice(0, 15)
+                  .map(
+                    ({ doc: d, score, matched }) => `
+                  <div class="q-cat-item ${selDoc?.id === d.id ? 'selected' : ''}" data-inc-doc="${escapeHtml(d.id)}" style="margin-bottom:6px;border:1px solid var(--q-verydark);">
+                    <span class="q-cat-score-btn">${Math.min(99, 35 + score * 12)}%</span>
+                    <div class="q-cat-center">
+                      <div class="q-cat-line1">
+                        <span class="q-cat-title">${escapeHtml(d.title)}</span>
+                        <span class="q-cat-year">${d.year ?? 'n.d.'}</span>
+                      </div>
+                      <div class="q-cat-line2">
+                        <span class="q-cat-authors">${escapeHtml(d.authors_display)}</span>
+                        <span class="q-cat-pub">${escapeHtml(d.venue)}</span>
+                      </div>
+                      <div class="q-cat-line3">
+                        <span>Matched manuscript terms: <strong>${matched.length > 0 ? escapeHtml(matched.join(', ')) : 'general topic'}</strong></span>
+                        <button class="aug-small-btn primary" data-inc-quick-cite="${escapeHtml(d.id)}">+ Add Citation</button>
+                      </div>
+                    </div>
+                  </div>`
+                  )
+                  .join('')}
+              </div>`
+                  : st.subTab === 'cluster'
+                    ? renderClusterEditorHtml(st, ctx, ensureClusterFromSelection())
+                    : renderCslEditorHtml(st, ctx)
+            }
+          </div>
+        </div>
+
+        <!-- Right Collapsible DocumentMetadataControlsPanel -->
+        <div class="collapsible-region" style="${st.rightCollapsed ? 'width:11px;' : 'width:305px;'}">
+          <div class="collapsible-edge" id="inc-collapse-right" title="Toggle Document Metadata Panel">${st.rightCollapsed ? '◀' : '▶'}</div>
+          <div id="inc-meta-host" style="${st.rightCollapsed ? 'display:none;' : 'flex:1;min-width:0;height:100%;'}"></div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  // Mount right metadata panel
+  const metaHost = container.querySelector<HTMLElement>('#inc-meta-host');
+  if (metaHost && selDoc && !st.rightCollapsed) {
+    renderDocumentMetadataControlsPanel(metaHost, selDoc, st.metaPanel, {
+      getExtra: ctx.getExtra,
+      marginNotes: ctx.marginNotes,
+      onMutateDoc: (d, addTags) => {
+        ctx.onMutateDoc(d, addTags);
+        ctx.onRerender();
+      },
+      onOpenSniffer: ctx.onOpenSniffer,
+      onAutoFindBibtex: ctx.onAutoFindBibtex,
+      onOpenDocAtPage: (docId, page) => ctx.onOpenDocTab(docId, page),
+      onOpenAnnotationReport: ctx.onOpenAnnotationReport,
+      onToast: ctx.onToast,
+    });
+  }
+
+  // Wire toolbar & subtabs
+  container.querySelector('#inc-collapse-right')?.addEventListener('click', () => {
+    st.rightCollapsed = !st.rightCollapsed;
+    ctx.onRerender();
+  });
+
+  const searchInp = container.querySelector<HTMLInputElement>('#inc-search-input');
+  searchInp?.addEventListener('input', () => {
+    st.searchQuery = searchInp.value;
+    ctx.onRerender();
+  });
+  container.querySelector('#inc-search-clear')?.addEventListener('click', () => {
+    st.searchQuery = '';
+    ctx.onRerender();
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-inc-tab]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.incTab as QiqqaInCiteState['subTab'];
+      if (next === 'cluster' && st.clusterItems.length === 0) {
+        st.clusterItems = ensureClusterFromSelection();
+      }
+      st.subTab = next;
+      ctx.onRerender();
+    })
+  );
+
+  const openStylePopup = (anchor: HTMLElement) => {
+    openPopupBelowButton(anchor, [
+      { kind: 'header', label: 'Standard CSL 1.0.2 Styles' },
+      {
+        label: 'APA 7th Edition (Author-Date)',
+        checked: !st.customCslName && ctx.cslStyle === 'apa',
+        onClick: () => {
+          st.customCslName = null;
+          ctx.onChangeCslStyle('apa');
+        },
+      },
+      {
+        label: 'IEEE Transactions ([1] Numeric)',
+        checked: !st.customCslName && ctx.cslStyle === 'ieee',
+        onClick: () => {
+          st.customCslName = null;
+          ctx.onChangeCslStyle('ieee');
+        },
+      },
+      {
+        label: 'Chicago Manual of Style 17th',
+        checked: !st.customCslName && ctx.cslStyle === 'chicago',
+        onClick: () => {
+          st.customCslName = null;
+          ctx.onChangeCslStyle('chicago');
+        },
+      },
+      {
+        label: 'Nature Journal',
+        checked: !st.customCslName && ctx.cslStyle === 'nature',
+        onClick: () => {
+          st.customCslName = null;
+          ctx.onChangeCslStyle('nature');
+        },
+      },
+      { kind: 'separator' },
+      {
+        label: 'Open Qiqqa CSL Editor...',
+        iconName: 'sparkles',
+        onClick: () => {
+          st.subTab = 'csl_editor';
+          ctx.onRerender();
+        },
+      },
+    ]);
+  };
+
+  container.querySelector<HTMLElement>('#inc-style-menu')?.addEventListener('click', (e) =>
+    openStylePopup(e.currentTarget as HTMLElement)
+  );
+  container.querySelector<HTMLElement>('#inc-style-link')?.addEventListener('click', (e) =>
+    openStylePopup(e.currentTarget as HTMLElement)
+  );
+  container.querySelector<HTMLElement>('#inc-lib-link')?.addEventListener('click', (e) =>
+    openPopupBelowButton(
+      e.currentTarget as HTMLElement,
+      ctx.libraries.map((l) => ({
+        label: l.title,
+        checked: l.id === ctx.activeLibrary?.id,
+        iconName: 'library',
+        onClick: () => ctx.onSwitchLibrary(l.id),
+      }))
+    )
+  );
+
+  container.querySelector<HTMLElement>('#inc-tools-menu')?.addEventListener('click', (e) => {
+    openPopupBelowButton(e.currentTarget as HTMLElement, [
+      {
+        label: 'Open InCite Popup (Ctrl+Shift+Z)',
+        iconName: 'quote',
+        onClick: ctx.onOpenPopupInCite,
+      },
+      {
+        label: 'Use Journal Abbreviations',
+        checked: st.useAbbreviations,
+        onClick: () => {
+          st.useAbbreviations = !st.useAbbreviations;
+          ctx.onRerender();
+        },
+      },
+      {
+        label: 'Show Used Citations Only',
+        checked: st.usedCitationsOnly,
+        onClick: () => {
+          st.usedCitationsOnly = !st.usedCitationsOnly;
+          ctx.onRerender();
+        },
+      },
+      { kind: 'separator' },
+      {
+        label: 'Open Built-In Word (.docx) Editor Tab',
+        iconName: 'word',
+        onClick: ctx.onOpenWordTab,
+      },
+      {
+        label: 'Format External Word (.docx) Manuscript...',
+        iconName: 'export',
+        onClick: ctx.onFormatExternalDocx,
+      },
+      {
+        label: 'Migrate Legacy Classic Qiqqa MERGEFIELD .docx...',
+        iconName: 'import',
+        onClick: ctx.onMigrateLegacyQiqqaDocx,
+      },
+      {
+        label: 'Open Typst v0.15 PDF Typesetter Tab',
+        iconName: 'pdf',
+        onClick: ctx.onOpenTypstPublisher,
+      },
+    ]);
+  });
+
+  container.querySelector('#inc-open-word')?.addEventListener('click', ctx.onOpenWordTab);
+
+  const fireInsert = (narrative: boolean, copyOnly = false) => {
+    const items = ensureClusterFromSelection();
+    if (items.length === 0) {
+      ctx.onToast('Select at least one reference to cite');
+      return;
+    }
+    const formatted = formatClusterPreview(items, ctx.docs, ctx.cslStyle, narrative);
+    const keys = items.map((i) => i.citekey);
+    navigator.clipboard?.writeText(formatted).catch(() => {});
+    if (copyOnly) {
+      ctx.onToast(`Copied citation snippet "${formatted}" to clipboard`);
+    } else {
+      ctx.onInsertCitationIntoWord(formatted, keys);
+    }
+  };
+
+  container.querySelector('#inc-copy-snippet')?.addEventListener('click', () => fireInsert(false, true));
+  container.querySelector('#inc-add-paren')?.addEventListener('click', () => fireInsert(false, false));
+  container.querySelector('#inc-add-narrative')?.addEventListener('click', () => fireInsert(true, false));
+  container.querySelector('#inc-add-bib')?.addEventListener('click', ctx.onAppendBibliographyToWord);
+  container.querySelector('#inc-reformat')?.addEventListener('click', ctx.onReformatManuscript);
+
+  container.querySelector('#inc-clear-checks')?.addEventListener('click', () => {
+    st.checkedDocIds.clear();
+    ctx.onRerender();
+  });
+
+  // Catalog row interactions
+  container.querySelectorAll<HTMLInputElement>('[data-inc-chk]').forEach((chk) =>
+    chk.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = chk.dataset.incChk!;
+      if (chk.checked) st.checkedDocIds.add(id);
+      else st.checkedDocIds.delete(id);
+      ctx.onRerender();
+    })
+  );
+
+  container.querySelectorAll<HTMLElement>('[data-inc-doc]').forEach((row) => {
+    const id = row.dataset.incDoc!;
+    row.addEventListener('click', () => {
+      st.selectedDocId = id;
+      ctx.onRerender();
+    });
+    row.addEventListener('dblclick', () => {
+      st.selectedDocId = id;
+      const d = ctx.docs.find((x) => x.id === id);
+      if (!d) return;
+      const formatted = formatClusterPreview(
+        [
+          {
+            docId: d.id,
+            citekey: d.citekey,
+            locatorType: 'page',
+            locatorValue: '',
+            prefix: '',
+            suffix: '',
+            suppressAuthor: false,
+          },
+        ],
+        ctx.docs,
+        ctx.cslStyle,
+        false
+      );
+      ctx.onInsertCitationIntoWord(formatted, [d.citekey]);
+    });
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-inc-quick-cite]').forEach((btn) =>
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const d = ctx.docs.find((x) => x.id === btn.dataset.incQuickCite);
+      if (!d) return;
+      const formatted = formatClusterPreview(
+        [
+          {
+            docId: d.id,
+            citekey: d.citekey,
+            locatorType: 'page',
+            locatorValue: '',
+            prefix: '',
+            suffix: '',
+            suppressAuthor: false,
+          },
+        ],
+        ctx.docs,
+        ctx.cslStyle,
+        false
+      );
+      ctx.onInsertCitationIntoWord(formatted, [d.citekey]);
+    })
+  );
+
+  container.querySelectorAll<HTMLButtonElement>('[data-inc-edit-cluster]').forEach((btn) =>
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const d = ctx.docs.find((x) => x.id === btn.dataset.incEditCluster);
+      if (!d) return;
+      if (!st.clusterItems.some((c) => c.docId === d.id)) {
+        st.clusterItems.push({
+          docId: d.id,
+          citekey: d.citekey,
+          locatorType: 'page',
+          locatorValue: '',
+          prefix: '',
+          suffix: '',
+          suppressAuthor: false,
+        });
+      }
+      st.activeClusterIdx = Math.max(0, st.clusterItems.findIndex((c) => c.docId === d.id));
+      st.subTab = 'cluster';
+      ctx.onRerender();
+    })
+  );
+
+  // Cluster Editor events
+  if (st.subTab === 'cluster') {
+    bindClusterEditorEvents(container, st, ctx);
+  }
+  if (st.subTab === 'csl_editor') {
+    bindCslEditorEvents(container, st, ctx);
+  }
+}
+
+function abbreviateVenue(venue: string): string {
+  return venue
+    .replace(/\bJournal of\b/gi, 'J.')
+    .replace(/\bProceedings of the\b/gi, 'Proc.')
+    .replace(/\bInternational\b/gi, 'Int.')
+    .replace(/\bConference\b/gi, 'Conf.')
+    .replace(/\bTransactions on\b/gi, 'Trans.')
+    .replace(/\bAssociation\b/gi, 'Assoc.');
+}
+
+function renderClusterEditorHtml(
+  st: QiqqaInCiteState,
+  ctx: QiqqaInCiteCtx,
+  items: CitationClusterItem[]
+): string {
+  st.clusterItems = items;
+  st.activeClusterIdx = Math.min(Math.max(0, st.activeClusterIdx), Math.max(0, items.length - 1));
+  const cur = items[st.activeClusterIdx] ?? null;
+  const preview = formatClusterPreview(items, ctx.docs, ctx.cslStyle, st.separateAuthorDate);
+
+  return `
+    <div style="padding:12px;display:flex;flex-direction:column;gap:10px;">
+      <div style="padding:10px 12px;background:var(--q-bibtex-ok);border:1px solid var(--q-veryverydark);display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <div>
+          <div style="font-size:11px;color:var(--q-muted);">Live Formatted Citation Cluster Preview:</div>
+          <div style="font-size:15px;font-weight:700;margin-top:2px;">${escapeHtml(preview)}</div>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button class="aug-small-btn primary" id="clus-apply-btn">Insert / Apply Cluster</button>
+          <button class="aug-small-btn" id="clus-revert-btn">Reset Cluster</button>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:250px minmax(0,1fr);gap:12px;">
+        <!-- Left: Papers in Cluster -->
+        <div style="border:1px solid var(--q-veryverydark);background:var(--q-light);padding:8px;display:flex;flex-direction:column;gap:6px;">
+          <div style="font-weight:700;">Papers in Citation Cluster (${items.length})</div>
+          <div style="display:flex;flex-direction:column;gap:3px;">
+            ${
+              items.length === 0
+                ? `<div style="color:var(--q-muted);padding:8px;">No papers in cluster yet. Add one below:</div>`
+                : items
+                    .map((it, idx) => {
+                      const d = ctx.docs.find((x) => x.id === it.docId);
+                      return `
+                        <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 6px;border:1px solid var(--q-verydark);background:${idx === st.activeClusterIdx ? 'var(--q-surface)' : 'transparent'};cursor:pointer;" data-clus-sel="${idx}">
+                          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:${idx === st.activeClusterIdx ? '700' : '400'};">@${escapeHtml(it.citekey)} (${d?.year ?? 'n.d.'})</span>
+                          <button class="aug-small-btn" data-clus-rm="${idx}" title="Remove from cluster">✕</button>
+                        </div>`;
+                    })
+                    .join('')
+            }
+          </div>
+          <select id="clus-add-paper" style="margin-top:4px;padding:3px;border:1px solid var(--q-veryverydark);">
+            <option value="">+ Add another paper to cluster...</option>
+            ${ctx.docs
+              .map(
+                (d) =>
+                  `<option value="${escapeHtml(d.id)}">@${escapeHtml(d.citekey)} — ${escapeHtml(d.title.slice(0, 36))}</option>`
+              )
+              .join('')}
+          </select>
+        </div>
+
+        <!-- Right: Exact Qiqqa ClusterEditorControl fields -->
+        <div style="border:1px solid var(--q-veryverydark);background:var(--q-surface);padding:10px;display:flex;flex-direction:column;gap:8px;">
+          <div style="font-weight:700;border-bottom:1px solid var(--q-verydark);padding-bottom:4px;">
+            Cluster Item Options ${cur ? `(@${escapeHtml(cur.citekey)})` : ''}
+          </div>
+          ${
+            cur
+              ? `
+            <div class="bibtex-grid-row" style="grid-template-columns:145px minmax(0,1fr);">
+              <label>Locator Type:</label>
+              <select id="clus-loc-type">
+                ${CSL_LOCATOR_TYPES.map((lt) => `<option value="${lt}" ${cur.locatorType === lt ? 'selected' : ''}>${lt}</option>`).join('')}
+              </select>
+            </div>
+            <div class="bibtex-grid-row" style="grid-template-columns:145px minmax(0,1fr);">
+              <label>Location (e.g. 42-45):</label>
+              <input id="clus-loc-val" type="text" value="${escapeHtml(cur.locatorValue)}" placeholder="e.g. 14-18" />
+            </div>
+            <div class="bibtex-grid-row" style="grid-template-columns:145px minmax(0,1fr);">
+              <label>Prefix (before):</label>
+              <input id="clus-prefix" type="text" value="${escapeHtml(cur.prefix)}" placeholder="e.g. see also" />
+            </div>
+            <div class="bibtex-grid-row" style="grid-template-columns:145px minmax(0,1fr);">
+              <label>Suffix (after):</label>
+              <input id="clus-suffix" type="text" value="${escapeHtml(cur.suffix)}" placeholder="e.g. , emphasis added" />
+            </div>
+            <label style="display:inline-flex;align-items:center;gap:6px;margin-top:2px;">
+              <input type="checkbox" id="clus-suppress-author" ${cur.suppressAuthor ? 'checked' : ''} />
+              Suppress Author (render year &amp; page only)
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;">
+              <input type="checkbox" id="clus-sep-author-date" ${st.separateAuthorDate ? 'checked' : ''} />
+              Separate Author and Date — <em>Author (Year)</em>
+            </label>`
+              : `<div style="color:var(--q-muted);">Select or add a reference on the left to edit page numbers, prefixes, and suffixes.</div>`
+          }
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function bindClusterEditorEvents(container: HTMLElement, st: QiqqaInCiteState, ctx: QiqqaInCiteCtx) {
+  container.querySelectorAll<HTMLElement>('[data-clus-sel]').forEach((el) =>
+    el.addEventListener('click', () => {
+      st.activeClusterIdx = Number(el.dataset.clusSel);
+      ctx.onRerender();
+    })
+  );
+  container.querySelectorAll<HTMLButtonElement>('[data-clus-rm]').forEach((btn) =>
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      st.clusterItems.splice(Number(btn.dataset.clusRm), 1);
+      ctx.onRerender();
+    })
+  );
+  container.querySelector<HTMLSelectElement>('#clus-add-paper')?.addEventListener('change', (e) => {
+    const id = (e.target as HTMLSelectElement).value;
+    const d = ctx.docs.find((x) => x.id === id);
+    if (!d) return;
+    st.clusterItems.push({
+      docId: d.id,
+      citekey: d.citekey,
+      locatorType: 'page',
+      locatorValue: '',
+      prefix: '',
+      suffix: '',
+      suppressAuthor: false,
+    });
+    st.activeClusterIdx = st.clusterItems.length - 1;
+    ctx.onRerender();
+  });
+
+  const cur = st.clusterItems[st.activeClusterIdx];
+  if (cur) {
+    container.querySelector<HTMLSelectElement>('#clus-loc-type')?.addEventListener('change', (e) => {
+      cur.locatorType = (e.target as HTMLSelectElement).value;
+      ctx.onRerender();
+    });
+    container.querySelector<HTMLInputElement>('#clus-loc-val')?.addEventListener('input', (e) => {
+      cur.locatorValue = (e.target as HTMLInputElement).value;
+      ctx.onRerender();
+    });
+    container.querySelector<HTMLInputElement>('#clus-prefix')?.addEventListener('input', (e) => {
+      cur.prefix = (e.target as HTMLInputElement).value;
+      ctx.onRerender();
+    });
+    container.querySelector<HTMLInputElement>('#clus-suffix')?.addEventListener('input', (e) => {
+      cur.suffix = (e.target as HTMLInputElement).value;
+      ctx.onRerender();
+    });
+    container
+      .querySelector<HTMLInputElement>('#clus-suppress-author')
+      ?.addEventListener('change', (e) => {
+        cur.suppressAuthor = (e.target as HTMLInputElement).checked;
+        ctx.onRerender();
+      });
+    container
+      .querySelector<HTMLInputElement>('#clus-sep-author-date')
+      ?.addEventListener('change', (e) => {
+        st.separateAuthorDate = (e.target as HTMLInputElement).checked;
+        ctx.onRerender();
+      });
+  }
+
+  container.querySelector('#clus-apply-btn')?.addEventListener('click', () => {
+    if (st.clusterItems.length === 0) return;
+    const formatted = formatClusterPreview(
+      st.clusterItems,
+      ctx.docs,
+      ctx.cslStyle,
+      st.separateAuthorDate
+    );
+    ctx.onInsertCitationIntoWord(
+      formatted,
+      st.clusterItems.map((i) => i.citekey)
+    );
+  });
+  container.querySelector('#clus-revert-btn')?.addEventListener('click', () => {
+    st.clusterItems = [];
+    ctx.onRerender();
+  });
+}
+
+function renderCslEditorHtml(st: QiqqaInCiteState, ctx: QiqqaInCiteCtx): string {
+  const sampleItems: CitationClusterItem[] = ctx.docs.slice(0, 2).map((d) => ({
+    docId: d.id,
+    citekey: d.citekey,
+    locatorType: 'page',
+    locatorValue: '42',
+    prefix: '',
+    suffix: '',
+    suppressAuthor: false,
+  }));
+  const sampleInText = formatClusterPreview(sampleItems, ctx.docs, ctx.cslStyle, false);
+  const sampleBib =
+    ctx.rustBibLines.length > 0
+      ? ctx.rustBibLines.slice(0, 4).join('\n\n')
+      : ctx.docs
+          .slice(0, 3)
+          .map(
+            (d) =>
+              `${d.authors_display} (${d.year ?? 'n.d.'}). ${d.title}. ${d.venue}.${d.doi ? ` https://doi.org/${d.doi}` : ''}`
+          )
+          .join('\n\n');
+
+  return `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:10px;height:100%;">
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong>CSL 1.0.2 XML Style Definition (Citationberg / Hayagriva)</strong>
+          <button class="aug-small-btn primary" id="csl-apply-xml">Apply Custom Style</button>
+        </div>
+        <textarea id="csl-xml-area" spellcheck="false" style="flex:1;min-height:280px;font-family:Consolas,monospace;font-size:11.5px;padding:8px;border:1px solid var(--q-veryverydark);">${escapeHtml(st.customCslXml)}</textarea>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px;border:1px solid var(--q-veryverydark);background:var(--q-light);padding:10px;overflow-y:auto;">
+        <div style="font-weight:700;">Live Sample In-Text Citation:</div>
+        <div style="padding:8px;background:var(--q-surface);border:1px solid var(--q-verydark);font-family:Georgia,serif;font-size:13.5px;">
+          Recent local-first studies confirm sub-millisecond retrieval ${escapeHtml(sampleInText)}.
+        </div>
+        <div style="font-weight:700;margin-top:6px;">Live Sample Formatted Bibliography:</div>
+        <div style="padding:8px;background:var(--q-surface);border:1px solid var(--q-verydark);font-family:Georgia,serif;font-size:12.5px;white-space:pre-wrap;line-height:1.55;">${escapeHtml(sampleBib)}</div>
+      </div>
+    </div>
+  `;
+}
+
+function bindCslEditorEvents(container: HTMLElement, st: QiqqaInCiteState, ctx: QiqqaInCiteCtx) {
+  container.querySelector<HTMLTextAreaElement>('#csl-xml-area')?.addEventListener('input', (e) => {
+    st.customCslXml = (e.target as HTMLTextAreaElement).value;
+  });
+  container.querySelector('#csl-apply-xml')?.addEventListener('click', () => {
+    const titleMatch = st.customCslXml.match(/<title>([^<]+)<\/title>/i);
+    st.customCslName = titleMatch ? titleMatch[1].trim().slice(0, 28) : 'Custom CSL 1.0.2';
+    ctx.onToast(`Activated custom CSL style "${st.customCslName}"`);
+    ctx.onRerender();
+  });
+}
+
+// Ctrl+Shift+Z PopupInCiteControl Modal
+export function openPopupInCiteModal(
+  docs: DocRecord[],
+  cslStyle: 'apa' | 'ieee' | 'chicago' | 'nature',
+  onCite: (formatted: string, citekeys: string[]) => void
+) {
+  document.getElementById('qiqqa-popup-incite')?.remove();
+  const backdrop = document.createElement('div');
+  backdrop.id = 'qiqqa-popup-incite';
+  backdrop.className = 'qiqqa-modal-backdrop';
+
+  let query = '';
+  let selIdx = 0;
+  let separateAuthor = false;
+
+  const renderModal = () => {
+    const q = query.trim().toLowerCase();
+    const hits = docs
+      .filter((d) =>
+        !q
+          ? true
+          : `${d.title} ${d.authors_display} ${d.year ?? ''} ${d.citekey}`.toLowerCase().includes(q)
+      )
+      .slice(0, 12);
+    selIdx = Math.min(Math.max(0, selIdx), Math.max(0, hits.length - 1));
+
+    backdrop.innerHTML = `
+      <div class="qiqqa-modal-window" style="width:660px;">
+        <div class="qiqqa-modal-titlebar">
+          <span>${icon('quote', 14)} Qiqqa Popup InCite (Ctrl+Shift+Z) — Quick Citation Insertion</span>
+          <button class="dtl-tab-close" id="pop-inc-close">✕</button>
+        </div>
+        <div style="padding:10px;display:flex;flex-direction:column;gap:8px;background:var(--q-light);">
+          <div style="display:flex;gap:6px;align-items:center;">
+            <input id="pop-inc-input" type="text" value="${escapeHtml(query)}" placeholder="Type author, title, year, or @citekey and press Enter..." style="flex:1;padding:6px 8px;border:1px solid var(--q-veryverydark);font-size:13px;" />
+            <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;">
+              <input type="checkbox" id="pop-inc-narr" ${separateAuthor ? 'checked' : ''} /> Author (Year)
+            </label>
+          </div>
+          <div style="max-height:280px;overflow-y:auto;border:1px solid var(--q-veryverydark);background:var(--q-surface);">
+            ${hits
+              .map(
+                (d, idx) => `
+              <div data-pop-idx="${idx}" style="padding:6px 10px;border-bottom:1px solid var(--q-verydark);cursor:pointer;background:${idx === selIdx ? 'var(--q-verydark)' : 'transparent'};">
+                <div style="font-weight:700;">${escapeHtml(d.title)} (${d.year ?? 'n.d.'})</div>
+                <div style="font-size:11px;color:var(--q-muted);">${escapeHtml(d.authors_display)} · <strong>@${escapeHtml(d.citekey)}</strong></div>
+              </div>`
+              )
+              .join('')}
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--q-muted);">
+            <span>↑/↓ select · Enter insert citation · Esc close</span>
+            <button class="aug-small-btn primary" id="pop-inc-go">Insert Selected Citation</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const commit = (d: DocRecord | undefined) => {
+      if (!d) return;
+      const formatted = formatClusterPreview(
+        [
+          {
+            docId: d.id,
+            citekey: d.citekey,
+            locatorType: 'page',
+            locatorValue: '',
+            prefix: '',
+            suffix: '',
+            suppressAuthor: false,
+          },
+        ],
+        docs,
+        cslStyle,
+        separateAuthor
+      );
+      navigator.clipboard?.writeText(formatted).catch(() => {});
+      onCite(formatted, [d.citekey]);
+      backdrop.remove();
+    };
+
+    backdrop.querySelector('#pop-inc-close')?.addEventListener('click', () => backdrop.remove());
+    backdrop.querySelector<HTMLInputElement>('#pop-inc-narr')?.addEventListener('change', (e) => {
+      separateAuthor = (e.target as HTMLInputElement).checked;
+    });
+    const inp = backdrop.querySelector<HTMLInputElement>('#pop-inc-input');
+    inp?.focus();
+    inp?.setSelectionRange(inp.value.length, inp.value.length);
+    inp?.addEventListener('input', () => {
+      query = inp.value;
+      selIdx = 0;
+      renderModal();
+    });
+    inp?.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        selIdx = Math.min(hits.length - 1, selIdx + 1);
+        renderModal();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        selIdx = Math.max(0, selIdx - 1);
+        renderModal();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        commit(hits[selIdx]);
+      } else if (e.key === 'Escape') {
+        backdrop.remove();
+      }
+    });
+    backdrop.querySelector('#pop-inc-go')?.addEventListener('click', () => commit(hits[selIdx]));
+    backdrop.querySelectorAll<HTMLElement>('[data-pop-idx]').forEach((row) => {
+      row.addEventListener('click', () => commit(hits[Number(row.dataset.popIdx)]));
+    });
+  };
+
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) backdrop.remove();
+  });
+  document.body.appendChild(backdrop);
+  renderModal();
+}
+
+// ============================================================================
+// 2. QIQQA BIBTEX SNIFFER (`GoogleBibTexSnifferControl.xaml`, Ctrl+B)
+// ============================================================================
+
+export interface ScholarlySniffCandidate {
+  title: string;
+  authors: string;
+  year: number | null;
+  venue: string;
+  doi: string | null;
+  citekey: string;
+  bibtex: string;
+  source: string;
+}
+
+export interface QiqqaSnifferState {
+  currentDocId: string;
+  pdfPage: number;
+  rawMode: boolean;
+  wizardAutoForward: boolean;
+  poolMissing: boolean;
+  poolSkipped: boolean;
+  poolValidated: boolean;
+  poolHasPdfOnly: boolean;
+  skippedDocIds: Set<string>;
+  validatedDocIds: Set<string>;
+  query: string;
+  loading: boolean;
+  candidates: ScholarlySniffCandidate[];
+}
+
+export function createDefaultSnifferState(firstDocId: string, initialQuery = ''): QiqqaSnifferState {
+  return {
+    currentDocId: firstDocId,
+    pdfPage: 1,
+    rawMode: false,
+    wizardAutoForward: true,
+    poolMissing: true,
+    poolSkipped: false,
+    poolValidated: true,
+    poolHasPdfOnly: false,
+    skippedDocIds: new Set<string>(),
+    validatedDocIds: new Set<string>(),
+    query: initialQuery,
+    loading: false,
+    candidates: [],
+  };
+}
+
+export async function queryCrossrefCandidates(query: string): Promise<ScholarlySniffCandidate[]> {
+  const q = query.trim();
+  if (!q) return [];
+  try {
+    const url = `https://api.crossref.org/works?query=${encodeURIComponent(q)}&rows=6`;
+    const resp = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (!resp.ok) return [];
+    const data = (await resp.json()) as {
+      message?: {
+        items?: {
+          title?: string[];
+          author?: { family?: string; given?: string }[];
+          issued?: { 'date-parts'?: number[][] };
+          'container-title'?: string[];
+          DOI?: string;
+        }[];
+      };
+    };
+    const items = data.message?.items ?? [];
+    return items.map((it) => {
+      const title = it.title?.[0] ?? 'Untitled Scholarly Record';
+      const authors =
+        (it.author ?? [])
+          .map((a) => (a.family && a.given ? `${a.family}, ${a.given}` : a.family || 'Unknown'))
+          .join(' and ') || 'Unknown Author';
+      const year = it.issued?.['date-parts']?.[0]?.[0] ?? null;
+      const venue = it['container-title']?.[0] ?? 'Scholarly Venue';
+      const doi = it.DOI ?? null;
+      const firstSurname = (it.author?.[0]?.family ?? 'ref').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const citekey = `${firstSurname || 'ref'}${year ?? ''}`;
+      const bibtex = `@article{${citekey},\n  title = {${title}},\n  author = {${authors}},\n  journal = {${venue}},\n  year = {${year ?? ''}}${doi ? `,\n  doi = {${doi}}` : ''}\n}`;
+      return {
+        title,
+        authors: authors.replace(/ and /g, '; '),
+        year,
+        venue,
+        doi,
+        citekey,
+        bibtex,
+        source: 'Crossref Live API',
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+export interface QiqqaSnifferCtx {
+  snState: QiqqaSnifferState;
+  docs: DocRecord[];
+  getExtra: (d: DocRecord) => DocExtraUserMeta;
+  onRerender: () => void;
+  onMutateDoc: (doc: DocRecord) => void;
+  onAutoEnrichDoi: (doc: DocRecord, identifier: string) => void;
+  onOpenDocTab: (docId: string) => void;
+  onToast: (msg: string) => void;
+}
+
+export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaSnifferCtx) {
+  const st = ctx.snState;
+  const pool = ctx.docs.filter((d) => {
+    if (st.poolHasPdfOnly && d.doc_kind !== 'pdf') return false;
+    const isSkipped = st.skippedDocIds.has(d.id);
+    const isValidated = st.validatedDocIds.has(d.id);
+    const isMissing = !d.citekey || !d.year || d.authors_display === 'Unknown Author';
+    if (isSkipped) return st.poolSkipped;
+    if (isMissing) return st.poolMissing;
+    return st.poolValidated || isValidated;
+  });
+  const effectivePool = pool.length > 0 ? pool : ctx.docs;
+  let poolIdx = effectivePool.findIndex((d) => d.id === st.currentDocId);
+  if (poolIdx < 0) {
+    poolIdx = 0;
+    if (effectivePool[0]) st.currentDocId = effectivePool[0].id;
+  }
+  const doc = effectivePool[poolIdx] ?? ctx.docs[0] ?? null;
+  if (!doc) {
+    container.innerHTML = `<div style="padding:32px;text-align:center;color:var(--q-muted);">No documents in library to sniff.</div>`;
+    return;
+  }
+
+  if (!st.query) {
+    st.query = `${doc.title} ${doc.authors_display.split(';')[0] ?? ''}`.trim();
+  }
+  const extra = ctx.getExtra(doc);
+  const rawBib = extra.rawBibtexOverride || formatDocBibtex(doc, extra);
+  const bibComplete = Boolean(doc.title && doc.authors_display && doc.year && doc.citekey);
+
+  const advanceNext = () => {
+    const nextDoc = effectivePool[(poolIdx + 1) % effectivePool.length];
+    if (nextDoc) {
+      st.currentDocId = nextDoc.id;
+      st.pdfPage = 1;
+      st.query = `${nextDoc.title} ${nextDoc.authors_display.split(';')[0] ?? ''}`.trim();
+      st.candidates = [];
+    }
+    ctx.onRerender();
+  };
+
+  container.innerHTML = `
+    <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
+      <!-- Top Sniffer Wizard Bar -->
+      <div class="aug-toolbar-tray">
+        <div class="aug-toolbar-left">
+          ${renderToolbarButtonHtml({
+            id: 'snf-prev',
+            iconName: 'arrow_left',
+            caption: 'Prev\nDoc',
+            tooltip: 'Previous document in Sniffer pool.',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'snf-next',
+            iconName: 'arrow_right',
+            caption: 'Next\nDoc',
+            tooltip: 'Next document in Sniffer pool.',
+          })}
+          <div style="padding:0 10px;display:flex;flex-direction:column;justify-content:center;">
+            <div style="font-weight:700;">Document ${poolIdx + 1} of ${effectivePool.length} in Sniffer Pool</div>
+            <div style="font-size:11px;color:var(--q-muted);">Select any title/author text on the left to auto-sniff BibTeX below!</div>
+          </div>
+          <span class="aug-spacer"></span>
+          ${renderToolbarButtonHtml({
+            id: 'snf-wizard-toggle',
+            iconName: 'wizard',
+            caption: 'Wizard\nAuto-Next',
+            checked: st.wizardAutoForward,
+            tooltip: 'Automatically advance to the next paper as soon as you import or validate BibTeX.',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'snf-validate',
+            iconName: 'review',
+            caption: 'Validate\n& Next',
+            tooltip: 'Mark BibTeX validated and advance.',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'snf-skip',
+            iconName: 'close',
+            caption: 'Skip\nForever (#)',
+            tooltip: 'Mark BibTeX skipped (#) so Sniffer skips this PDF on future passes.',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'snf-clear',
+            iconName: 'trash',
+            caption: 'Clear\nBibTeX',
+            tooltip: 'Clear current BibTeX fields.',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'snf-open-doc',
+            iconName: 'pdf',
+            caption: 'Open Full\nReader',
+            tooltip: 'Open this document in full PDF/EPUB Reading Control.',
+          })}
+        </div>
+
+        <div class="aug-toolbar-right" style="gap:8px;font-size:11px;">
+          <label><input type="checkbox" id="snf-f-missing" ${st.poolMissing ? 'checked' : ''} /> Missing</label>
+          <label><input type="checkbox" id="snf-f-valid" ${st.poolValidated ? 'checked' : ''} /> Populated</label>
+          <label><input type="checkbox" id="snf-f-skip" ${st.poolSkipped ? 'checked' : ''} /> Skipped (#)</label>
+          <label><input type="checkbox" id="snf-f-pdf" ${st.poolHasPdfOnly ? 'checked' : ''} /> Has PDF</label>
+        </div>
+      </div>
+
+      <!-- Upper Half: PDF Header/Text Selector (Left) | Goodness-of-Fit Green BibTeX Editor (Right) -->
+      <div style="flex:1.15;min-height:0;display:grid;grid-template-columns:1.1fr 0.9fr;border-bottom:2px solid var(--q-veryverydark);overflow:hidden;">
+        <!-- Upper-Left: PDF Page + Selectable Text (Selecting text auto-queries Sniffer!) -->
+        <div style="display:flex;flex-direction:column;border-right:1px solid var(--q-veryverydark);overflow:hidden;background:var(--q-base);">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 8px;background:var(--q-light);border-bottom:1px solid var(--q-verydark);font-size:11px;">
+            <span><strong>Step 1:</strong> Highlight any title / author / DOI phrase below to auto-query Scholarly BibTeX:</span>
+            <span style="display:inline-flex;gap:4px;align-items:center;">
+              <button class="aug-small-btn" id="snf-pg-prev">◀</button>
+              <span>p. ${st.pdfPage}</span>
+              <button class="aug-small-btn" id="snf-pg-next">▶</button>
+            </span>
+          </div>
+          <div style="flex:1;overflow:auto;padding:8px;display:grid;grid-template-columns:minmax(180px,auto) 1fr;gap:10px;align-items:start;">
+            <canvas id="snf-pdf-canvas" style="background:#fff;border:1px solid #64748b;max-width:260px;box-shadow:0 2px 6px rgba(0,0,0,0.18);"></canvas>
+            <div id="snf-selectable-text" class="qiqqa-selectable" style="padding:10px;background:var(--q-surface);border:1px solid var(--q-veryverydark);line-height:1.55;font-size:12.5px;">
+              <div style="font-size:15px;font-weight:700;margin-bottom:4px;">${escapeHtml(doc.title)}</div>
+              <div style="color:var(--q-link);margin-bottom:6px;">${escapeHtml(doc.authors_display)} (${doc.year ?? 'n.d.'}) — <em>${escapeHtml(doc.venue)}</em></div>
+              ${doc.doi ? `<div style="font-family:Consolas,monospace;font-size:11.5px;margin-bottom:6px;">DOI: ${escapeHtml(doc.doi)}</div>` : ''}
+              <p style="margin:0;">${escapeHtml(doc.abstract_text)}</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Upper-Right: Goodness-of-Fit Green BibTeXEditorControl -->
+        <div style="display:flex;flex-direction:column;overflow:auto;padding:8px;background:var(--q-surface);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+            <strong>Step 2: BibTeX Record (${bibComplete ? 'Valid — Goodness-of-Fit OK' : 'Incomplete Metadata'})</strong>
+            <button class="aug-small-btn" id="snf-toggle-raw">${st.rawMode ? 'Switch to Form Grid' : 'Switch to Raw BibTeX'}</button>
+          </div>
+          <div class="bibtex-editor-box ${bibComplete ? '' : 'missing'}" style="flex:1;display:flex;flex-direction:column;">
+            ${
+              st.rawMode
+                ? `<textarea id="snf-raw-bib" spellcheck="false" style="flex:1;width:100%;font-family:Consolas,monospace;font-size:11.5px;background:transparent;border:none;resize:none;">${escapeHtml(rawBib)}</textarea>`
+                : `
+              <div class="bibtex-grid-row"><label>CiteKey</label><input id="snf-f-key" value="${escapeHtml(doc.citekey)}" /></div>
+              <div class="bibtex-grid-row"><label>Title</label><input id="snf-f-title" value="${escapeHtml(doc.title)}" /></div>
+              <div class="bibtex-grid-row"><label>Author</label><input id="snf-f-author" value="${escapeHtml(doc.authors_display)}" /></div>
+              <div class="bibtex-grid-row"><label>Year</label><input id="snf-f-year" value="${doc.year ?? ''}" /></div>
+              <div class="bibtex-grid-row"><label>Publication</label><input id="snf-f-venue" value="${escapeHtml(doc.venue)}" /></div>
+              <div class="bibtex-grid-row"><label>DOI</label><input id="snf-f-doi" value="${escapeHtml(doc.doi ?? '')}" /></div>`
+            }
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Half: Live Crossref / OpenAlex / DOI Scholarly BibTeX Search & 1-Click Import -->
+      <div style="flex:0.95;min-height:0;display:flex;flex-direction:column;background:var(--q-verylight);overflow:hidden;">
+        <div style="display:flex;gap:6px;align-items:center;padding:6px 10px;background:var(--q-base);border-bottom:1px solid var(--q-veryverydark);">
+          <strong>Scholarly Sniffer Query:</strong>
+          <input id="snf-query-input" type="text" value="${escapeHtml(st.query)}" style="flex:1;padding:4px 7px;border:1px solid var(--q-veryverydark);background:var(--q-surface);" placeholder="Title, authors, DOI, or arXiv ID..." />
+          <button class="aug-small-btn primary" id="snf-run-search">${st.loading ? 'Sniffing…' : 'Search Crossref & Scholar'}</button>
+          <button class="aug-small-btn" id="snf-enrich-doi" title="Run Rust TLS Crossref/OpenAlex/S2/arXiv identifier resolver">Resolve Exact DOI/arXiv</button>
+        </div>
+
+        <div style="flex:1;overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:6px;">
+          ${
+            st.candidates.length === 0
+              ? `<div style="padding:18px;text-align:center;color:var(--q-muted);">
+                  Click <strong>Search Crossref &amp; Scholar</strong> (or select text on the PDF above) to fetch live BibTeX candidates for <em>${escapeHtml(doc.title)}</em>.
+                </div>`
+              : st.candidates
+                  .map(
+                    (c, idx) => `
+                <div style="display:grid;grid-template-columns:1fr auto;gap:10px;padding:8px 10px;border:1px solid var(--q-veryverydark);background:var(--q-surface);align-items:start;">
+                  <div>
+                    <div style="font-weight:700;font-size:12.5px;">${escapeHtml(c.title)} (${c.year ?? 'n.d.'}) <span style="font-size:10.5px;color:var(--q-link);">[${escapeHtml(c.source)}]</span></div>
+                    <div style="font-size:11.5px;color:var(--q-muted);margin-bottom:4px;">${escapeHtml(c.authors)} — <em>${escapeHtml(c.venue)}</em> ${c.doi ? `· DOI: ${escapeHtml(c.doi)}` : ''}</div>
+                    <pre style="margin:0;padding:5px;background:var(--q-light);border:1px solid var(--q-verydark);font-size:10.5px;white-space:pre-wrap;">${escapeHtml(c.bibtex)}</pre>
+                  </div>
+                  <button class="aug-small-btn primary" data-snf-import="${idx}" style="padding:6px 10px;">Import into BibTeX ↑</button>
+                </div>`
+                  )
+                  .join('')
+          }
+        </div>
+      </div>
+    </div>
+  `;
+
+  // Render PDF Page 1 thumbnail if available
+  const canvas = container.querySelector<HTMLCanvasElement>('#snf-pdf-canvas');
+  if (canvas && doc.doc_kind === 'pdf' && (doc.localPdfBytes || (isTauriRuntime() && doc.content_blake3))) {
+    void (async () => {
+      try {
+        const handle = await loadPdfDocument(
+          doc.id,
+          doc.localPdfBytes
+            ? { data: doc.localPdfBytes }
+            : { url: studioCasUrl(doc.content_blake3!, 'pdf') }
+        );
+        const pg = Math.min(handle.numPages, Math.max(1, st.pdfPage));
+        await renderPdfPageToCanvas(handle.doc, pg, canvas, { scale: 0.45 });
+      } catch {
+        // Fallback placeholder
+      }
+    })();
+  } else if (canvas) {
+    const g = canvas.getContext('2d');
+    canvas.width = 210;
+    canvas.height = 270;
+    if (g) {
+      g.fillStyle = '#ffffff';
+      g.fillRect(0, 0, 210, 270);
+      g.fillStyle = '#1e3a8a';
+      g.font = 'bold 12px sans-serif';
+      g.fillText(doc.doc_kind.toUpperCase(), 14, 26);
+      g.fillStyle = '#111827';
+      g.font = '11px serif';
+      const words = doc.title.split(' ');
+      let line = '';
+      let y = 52;
+      for (const w of words) {
+        if ((line + w).length > 26) {
+          g.fillText(line, 14, y);
+          line = `${w} `;
+          y += 16;
+        } else {
+          line += `${w} `;
+        }
+      }
+      if (line) g.fillText(line, 14, y);
+    }
+  }
+
+  // Selecting text in Upper-Left automatically triggers query update + search!
+  const runSniffQuery = async () => {
+    st.loading = true;
+    ctx.onRerender();
+    const remote = await queryCrossrefCandidates(st.query);
+    st.loading = false;
+    st.candidates = remote;
+    if (remote.length === 0) {
+      ctx.onToast('No remote Crossref matches — try selecting a shorter title phrase or exact DOI');
+    }
+    ctx.onRerender();
+  };
+
+  container.querySelector('#snf-selectable-text')?.addEventListener('mouseup', () => {
+    const sel = window.getSelection()?.toString().trim() ?? '';
+    if (sel.length >= 4) {
+      st.query = sel.slice(0, 140);
+      void runSniffQuery();
+    }
+  });
+
+  container.querySelector('#snf-prev')?.addEventListener('click', () => {
+    const prev = effectivePool[(poolIdx - 1 + effectivePool.length) % effectivePool.length];
+    if (prev) {
+      st.currentDocId = prev.id;
+      st.query = `${prev.title} ${prev.authors_display.split(';')[0] ?? ''}`.trim();
+      st.candidates = [];
+      ctx.onRerender();
+    }
+  });
+  container.querySelector('#snf-next')?.addEventListener('click', advanceNext);
+  container.querySelector('#snf-pg-prev')?.addEventListener('click', () => {
+    st.pdfPage = Math.max(1, st.pdfPage - 1);
+    ctx.onRerender();
+  });
+  container.querySelector('#snf-pg-next')?.addEventListener('click', () => {
+    st.pdfPage += 1;
+    ctx.onRerender();
+  });
+
+  container.querySelector('#snf-wizard-toggle')?.addEventListener('click', () => {
+    st.wizardAutoForward = !st.wizardAutoForward;
+    ctx.onRerender();
+  });
+  container.querySelector('#snf-validate')?.addEventListener('click', () => {
+    st.validatedDocIds.add(doc.id);
+    ctx.onMutateDoc(doc);
+    ctx.onToast(`Validated BibTeX for @${doc.citekey}`);
+    if (st.wizardAutoForward) advanceNext();
+    else ctx.onRerender();
+  });
+  container.querySelector('#snf-skip')?.addEventListener('click', () => {
+    st.skippedDocIds.add(doc.id);
+    ctx.onToast(`Marked "${doc.title.slice(0, 30)}" skipped (#) in BibTeX Sniffer`);
+    advanceNext();
+  });
+  container.querySelector('#snf-clear')?.addEventListener('click', () => {
+    doc.citekey = '';
+    doc.venue = '';
+    doc.doi = null;
+    extra.rawBibtexOverride = '';
+    ctx.onMutateDoc(doc);
+    ctx.onRerender();
+  });
+  container.querySelector('#snf-open-doc')?.addEventListener('click', () => ctx.onOpenDocTab(doc.id));
+  container.querySelector('#snf-toggle-raw')?.addEventListener('click', () => {
+    st.rawMode = !st.rawMode;
+    ctx.onRerender();
+  });
+
+  // Pool checkboxes
+  const bindPoolChk = (id: string, key: 'poolMissing' | 'poolValidated' | 'poolSkipped' | 'poolHasPdfOnly') => {
+    container.querySelector<HTMLInputElement>(id)?.addEventListener('change', (e) => {
+      st[key] = (e.target as HTMLInputElement).checked;
+      ctx.onRerender();
+    });
+  };
+  bindPoolChk('#snf-f-missing', 'poolMissing');
+  bindPoolChk('#snf-f-valid', 'poolValidated');
+  bindPoolChk('#snf-f-skip', 'poolSkipped');
+  bindPoolChk('#snf-f-pdf', 'poolHasPdfOnly');
+
+  // Form edits
+  const bindField = (id: string, apply: (v: string) => void) => {
+    container.querySelector<HTMLInputElement>(id)?.addEventListener('change', (e) => {
+      apply((e.target as HTMLInputElement).value.trim());
+      ctx.onMutateDoc(doc);
+      ctx.onRerender();
+    });
+  };
+  bindField('#snf-f-key', (v) => (doc.citekey = v));
+  bindField('#snf-f-title', (v) => (doc.title = v || doc.title));
+  bindField('#snf-f-author', (v) => (doc.authors_display = v));
+  bindField('#snf-f-year', (v) => (doc.year = Number(v) || null));
+  bindField('#snf-f-venue', (v) => (doc.venue = v));
+  bindField('#snf-f-doi', (v) => (doc.doi = v || null));
+
+  container.querySelector<HTMLTextAreaElement>('#snf-raw-bib')?.addEventListener('change', (e) => {
+    extra.rawBibtexOverride = (e.target as HTMLTextAreaElement).value;
+    ctx.onMutateDoc(doc);
+  });
+
+  const qInp = container.querySelector<HTMLInputElement>('#snf-query-input');
+  qInp?.addEventListener('input', () => {
+    st.query = qInp.value;
+  });
+  qInp?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') void runSniffQuery();
+  });
+  container.querySelector('#snf-run-search')?.addEventListener('click', () => void runSniffQuery());
+  container.querySelector('#snf-enrich-doi')?.addEventListener('click', () => {
+    ctx.onAutoEnrichDoi(doc, doc.doi || st.query);
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-snf-import]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const c = st.candidates[Number(btn.dataset.snfImport)];
+      if (!c) return;
+      doc.title = c.title;
+      doc.authors_display = c.authors;
+      doc.year = c.year;
+      doc.venue = c.venue;
+      doc.doi = c.doi;
+      doc.citekey = c.citekey;
+      extra.rawBibtexOverride = c.bibtex;
+      st.validatedDocIds.add(doc.id);
+      ctx.onMutateDoc(doc);
+      ctx.onToast(`Imported BibTeX @${c.citekey} from ${c.source}!`);
+      if (st.wizardAutoForward) advanceNext();
+      else ctx.onRerender();
+    })
+  );
+}
+
+// ============================================================================
+// 3. QIQQA WEB BROWSER & 12 SCHOLARLY SEARCHERS (`WebBrowserHostControl.xaml`)
+// ============================================================================
+
+export interface WebSearcherDef {
+  id: string;
+  title: string;
+  urlTemplate: string;
+  enabled: boolean;
+}
+
+export const DEFAULT_QIQQA_WEB_SEARCHERS: WebSearcherDef[] = [
+  { id: 'crossref', title: 'Crossref Live API', urlTemplate: 'https://search.crossref.org/?q={0}', enabled: true },
+  { id: 'scholar', title: 'Google Scholar', urlTemplate: 'https://scholar.google.com/scholar?q={0}', enabled: true },
+  { id: 'pubmed', title: 'PubMed / NCBI', urlTemplate: 'https://pubmed.ncbi.nlm.nih.gov/?term={0}', enabled: true },
+  { id: 'arxiv', title: 'arXiv.org Preprints', urlTemplate: 'https://arxiv.org/search/?query={0}&searchtype=all', enabled: true },
+  { id: 'openalex', title: 'OpenAlex Works', urlTemplate: 'https://openalex.org/works?search={0}', enabled: true },
+  { id: 's2', title: 'Semantic Scholar', urlTemplate: 'https://www.semanticscholar.org/search?q={0}', enabled: true },
+  { id: 'ieee', title: 'IEEE Xplore', urlTemplate: 'https://ieeexplore.ieee.org/search/searchresult.jsp?newsearch=true&queryText={0}', enabled: false },
+  { id: 'acm', title: 'ACM Digital Library', urlTemplate: 'https://dl.acm.org/action/doSearch?AllField={0}', enabled: false },
+  { id: 'jstor', title: 'JSTOR', urlTemplate: 'https://www.jstor.org/action/doBasicSearch?Query={0}', enabled: false },
+  { id: 'dblp', title: 'DBLP CS Bibliography', urlTemplate: 'https://dblp.org/search?q={0}', enabled: true },
+  { id: 'wiki', title: 'Wikipedia', urlTemplate: 'https://en.wikipedia.org/w/index.php?search={0}', enabled: true },
+  { id: 'dict', title: 'Dictionary / Wiktionary', urlTemplate: 'https://en.wiktionary.org/wiki/{0}', enabled: false },
+];
+
+export interface QiqqaWebBrowserState {
+  activeTabId: string; // 'prefs' or searcher id
+  addressUrl: string;
+  searchQuery: string;
+  ezProxyPrefix: string;
+  searchers: WebSearcherDef[];
+  liveResults: ScholarlySniffCandidate[];
+  loading: boolean;
+}
+
+export function createDefaultWebBrowserState(initialQuery = ''): QiqqaWebBrowserState {
+  return {
+    activeTabId: 'crossref',
+    addressUrl: 'https://scholar.google.com',
+    searchQuery: initialQuery || 'local-first research active recall FSRS',
+    ezProxyPrefix: '',
+    searchers: DEFAULT_QIQQA_WEB_SEARCHERS.map((s) => ({ ...s })),
+    liveResults: [],
+    loading: false,
+  };
+}
+
+export function renderQiqqaWebBrowserView(
+  container: HTMLElement,
+  wState: QiqqaWebBrowserState,
+  onRerender: () => void,
+  onImportCandidateToLibrary: (cand: ScholarlySniffCandidate) => void,
+  onResolveIdentifierToLibrary: (ident: string) => void,
+  onToast: (msg: string) => void
+) {
+  const enabledSearchers = wState.searchers.filter((s) => s.enabled);
+  const activeSearcher = enabledSearchers.find((s) => s.id === wState.activeTabId) ?? enabledSearchers[0];
+  const resolvedUrl = activeSearcher
+    ? (wState.ezProxyPrefix ? wState.ezProxyPrefix : '') +
+      activeSearcher.urlTemplate.replace('{0}', encodeURIComponent(wState.searchQuery))
+    : wState.addressUrl;
+
+  container.innerHTML = `
+    <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
+      <!-- WebBrowserHostControl.xaml: Top Navigation & Searcher Bar -->
+      <div class="aug-toolbar-tray">
+        <div class="aug-toolbar-left" style="flex:1;gap:6px;">
+          ${renderToolbarButtonHtml({
+            id: 'web-run-live',
+            iconName: 'search',
+            caption: 'Search\nScholar',
+            tooltip: 'Execute scholarly search across active Qiqqa Web Searchers.',
+          })}
+          <div style="display:flex;flex-direction:column;gap:3px;flex:1;min-width:260px;">
+            <div style="display:flex;gap:4px;align-items:center;">
+              <span style="width:95px;font-weight:600;">Search Query:</span>
+              <input id="web-q-input" type="text" value="${escapeHtml(wState.searchQuery)}" style="flex:1;padding:3px 6px;border:1px solid var(--q-veryverydark);background:var(--q-surface);" placeholder="Enter paper title, topic, author, DOI, or arXiv ID..." />
+            </div>
+            <div style="display:flex;gap:4px;align-items:center;">
+              <span style="width:95px;color:var(--q-muted);">Web Address:</span>
+              <input id="web-url-input" type="text" value="${escapeHtml(resolvedUrl)}" style="flex:1;padding:2px 6px;border:1px solid var(--q-verydark);background:var(--q-surface);font-size:11px;" />
+              <button class="aug-small-btn" id="web-open-ext" title="Open URL in system browser">Open External ↗</button>
+            </div>
+          </div>
+          <span class="aug-spacer"></span>
+          ${renderToolbarButtonHtml({
+            id: 'web-grab-doi',
+            iconName: 'import',
+            caption: 'Grab DOI /\narXiv to Lib',
+            tooltip: 'Capture a DOI or arXiv identifier directly into your active Qiqqa library.',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'web-print',
+            iconName: 'print',
+            caption: 'Print',
+            tooltip: 'Print current Web Searcher results.',
+          })}
+        </div>
+      </div>
+
+      <!-- Searcher Tab Strip (Cog Preferences + Enabled Qiqqa Web Searchers) -->
+      <div class="q-sub-tabs">
+        <button class="q-sub-tab ${wState.activeTabId === 'prefs' ? 'active' : ''}" data-web-tab="prefs" title="Configure Qiqqa Web Searchers & University EZProxy">⚙ Searcher Preferences</button>
+        ${enabledSearchers
+          .map(
+            (s) =>
+              `<button class="q-sub-tab ${wState.activeTabId === s.id ? 'active' : ''}" data-web-tab="${s.id}">${escapeHtml(s.title)}</button>`
+          )
+          .join('')}
+      </div>
+
+      <!-- Tab Content -->
+      <div style="flex:1;overflow-y:auto;padding:12px;background:var(--q-surface);">
+        ${
+          wState.activeTabId === 'prefs'
+            ? `
+          <div style="max-width:740px;display:flex;flex-direction:column;gap:10px;">
+            <div style="font-size:14px;font-weight:700;">Qiqqa Web Searcher Preferences &amp; University EZProxy</div>
+            <div style="padding:8px 10px;border:1px solid var(--q-veryverydark);background:var(--q-light);">
+              <label style="font-weight:700;display:block;margin-bottom:4px;">University Library EZProxy Prefix (optional):</label>
+              <input id="web-ezproxy" type="text" value="${escapeHtml(wState.ezProxyPrefix)}" placeholder="e.g. https://ezproxy.university.edu/login?url=" style="width:100%;padding:4px 6px;border:1px solid var(--q-veryverydark);" />
+            </div>
+            <div style="border:1px solid var(--q-veryverydark);padding:8px;">
+              <div style="font-weight:700;margin-bottom:6px;">Active Web Searcher Tabs (12 Classic Qiqqa Engines):</div>
+              ${wState.searchers
+                .map(
+                  (s, idx) => `
+                <label style="display:flex;justify-content:space-between;align-items:center;padding:4px 6px;border-bottom:1px solid var(--q-light);">
+                  <span><input type="checkbox" data-web-toggle="${idx}" ${s.enabled ? 'checked' : ''} /> <strong>${escapeHtml(s.title)}</strong></span>
+                  <code style="font-size:10.5px;color:var(--q-muted);">${escapeHtml(s.urlTemplate)}</code>
+                </label>`
+                )
+                .join('')}
+            </div>
+          </div>`
+            : `
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;margin-bottom:10px;background:var(--q-light);border:1px solid var(--q-veryverydark);">
+            <div>
+              <strong>${escapeHtml(activeSearcher?.title ?? 'Scholarly Search')}</strong> — Target URL:
+              <a href="${escapeHtml(resolvedUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--q-link);">${escapeHtml(resolvedUrl.slice(0, 82))}…</a>
+            </div>
+            <a href="${escapeHtml(resolvedUrl)}" target="_blank" rel="noopener noreferrer" class="aug-small-btn">Launch in Browser ↗</a>
+          </div>
+          ${
+            wState.loading
+              ? `<div style="padding:28px;text-align:center;color:var(--q-muted);">Querying live scholarly index for "${escapeHtml(wState.searchQuery)}"…</div>`
+              : wState.liveResults.length === 0
+                ? `<div style="padding:24px;text-align:center;color:var(--q-muted);">
+                    Press <strong>Search Scholar</strong> (or Enter in Search Query) to pull live bibliographic records with 1-click import into your Qiqqa Library!
+                  </div>`
+                : wState.liveResults
+                    .map(
+                      (r, i) => `
+                  <div style="padding:10px 12px;margin-bottom:8px;border:1px solid var(--q-veryverydark);background:var(--q-verylight);display:flex;justify-content:space-between;gap:12px;align-items:center;">
+                    <div>
+                      <div style="font-weight:700;font-size:13px;color:var(--q-link);">${escapeHtml(r.title)} (${r.year ?? 'n.d.'})</div>
+                      <div style="font-size:11.5px;margin-top:2px;">${escapeHtml(r.authors)} — <em>${escapeHtml(r.venue)}</em></div>
+                      ${r.doi ? `<div style="font-size:11px;color:var(--q-muted);font-family:Consolas,monospace;">DOI: ${escapeHtml(r.doi)} · @${escapeHtml(r.citekey)}</div>` : ''}
+                    </div>
+                    <button class="aug-small-btn primary" data-web-import="${i}">+ Grab into Qiqqa Library</button>
+                  </div>`
+                    )
+                    .join('')
+          }`
+        }
+      </div>
+    </div>
+  `;
+
+  const execSearch = async () => {
+    wState.loading = true;
+    onRerender();
+    wState.liveResults = await queryCrossrefCandidates(wState.searchQuery);
+    wState.loading = false;
+    onToast(`Found ${wState.liveResults.length} scholarly record(s) for "${wState.searchQuery}"`);
+    onRerender();
+  };
+
+  const qInput = container.querySelector<HTMLInputElement>('#web-q-input');
+  qInput?.addEventListener('input', () => {
+    wState.searchQuery = qInput.value;
+  });
+  qInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') void execSearch();
+  });
+  container.querySelector('#web-run-live')?.addEventListener('click', () => void execSearch());
+  container.querySelector('#web-open-ext')?.addEventListener('click', () => {
+    window.open(resolvedUrl, '_blank', 'noopener,noreferrer');
+  });
+  container.querySelector('#web-print')?.addEventListener('click', () => window.print());
+  container.querySelector('#web-grab-doi')?.addEventListener('click', () => {
+    const ident = window.prompt(
+      'Enter DOI (e.g. 10.1145/3534678.3539081) or arXiv ID (e.g. 2504.10258) to grab into your Qiqqa Library:',
+      wState.searchQuery
+    );
+    if (ident?.trim()) onResolveIdentifierToLibrary(ident.trim());
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-web-tab]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      wState.activeTabId = btn.dataset.webTab!;
+      onRerender();
+    })
+  );
+  container.querySelector<HTMLInputElement>('#web-ezproxy')?.addEventListener('change', (e) => {
+    wState.ezProxyPrefix = (e.target as HTMLInputElement).value.trim();
+    onRerender();
+  });
+  container.querySelectorAll<HTMLInputElement>('[data-web-toggle]').forEach((chk) =>
+    chk.addEventListener('change', () => {
+      const idx = Number(chk.dataset.webToggle);
+      if (wState.searchers[idx]) wState.searchers[idx].enabled = chk.checked;
+      onRerender();
+    })
+  );
+  container.querySelectorAll<HTMLButtonElement>('[data-web-import]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const cand = wState.liveResults[Number(btn.dataset.webImport)];
+      if (cand) onImportCandidateToLibrary(cand);
+    })
+  );
+}
+
+// ============================================================================
+// 4. QIQQA ANNOTATION REPORT OPTIONS MODAL & VIEWER TAB
+// ============================================================================
+
+export interface AnnotationReportConfig {
+  includeHighlights: boolean;
+  includeBoxNotes: boolean;
+  includeComments: boolean;
+  includeAbstract: boolean;
+  includeBibtex: boolean;
+  onlyFavourites: boolean;
+  minRating: number;
+  stageFilter: string;
+  selectedTags: Set<string>;
+}
+
+export function openAnnotationReportOptionsModal(
+  docs: DocRecord[],
+  onGenerateReportTab: (filteredDocs: DocRecord[], cfg: AnnotationReportConfig) => void
+) {
+  document.getElementById('qiqqa-annrep-modal')?.remove();
+  const allTags = Array.from(new Set(docs.flatMap((d) => d.tags))).sort();
+  const cfg: AnnotationReportConfig = {
+    includeHighlights: true,
+    includeBoxNotes: true,
+    includeComments: true,
+    includeAbstract: true,
+    includeBibtex: false,
+    onlyFavourites: false,
+    minRating: 0,
+    stageFilter: '',
+    selectedTags: new Set<string>(),
+  };
+
+  const backdrop = document.createElement('div');
+  backdrop.id = 'qiqqa-annrep-modal';
+  backdrop.className = 'qiqqa-modal-backdrop';
+  backdrop.innerHTML = `
+    <div class="qiqqa-modal-window" style="width:650px;">
+      <div class="qiqqa-modal-titlebar">
+        <span>${icon('report', 14)} Qiqqa Annotation Report Options (${docs.length} document${docs.length === 1 ? '' : 's'} in scope)</span>
+        <button class="dtl-tab-close" id="ar-close">✕</button>
+      </div>
+      <div style="padding:12px;display:grid;grid-template-columns:1fr 1fr;gap:10px;background:var(--q-light);overflow-y:auto;">
+        <div style="border:1px solid var(--q-veryverydark);background:var(--q-surface);padding:8px;">
+          <div style="font-weight:700;margin-bottom:6px;">1. Annotation &amp; Tag Filters</div>
+          <label style="display:block;margin-bottom:3px;"><input type="checkbox" id="ar-hl" checked /> *Highlights* &amp; Excerpts</label>
+          <label style="display:block;margin-bottom:3px;"><input type="checkbox" id="ar-box" checked /> *Box Annotations* &amp; Inks</label>
+          <label style="display:block;margin-bottom:6px;"><input type="checkbox" id="ar-com" checked /> *User Review Comments*</label>
+          ${
+            allTags.length > 0
+              ? `<div style="font-size:11px;color:var(--q-muted);margin-bottom:3px;">Restrict to specific tags (leave empty for all):</div>
+                 <div style="max-height:95px;overflow-y:auto;border:1px solid var(--q-verydark);padding:4px;">
+                   ${allTags.map((t) => `<label style="display:block;font-size:11px;"><input type="checkbox" data-ar-tag="${escapeHtml(t)}" /> ${escapeHtml(t)}</label>`).join('')}
+                 </div>`
+              : ''
+          }
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <div style="border:1px solid var(--q-veryverydark);background:var(--q-surface);padding:8px;">
+            <div style="font-weight:700;margin-bottom:6px;">2. Other Filters</div>
+            <div class="bibtex-grid-row" style="grid-template-columns:95px 1fr;">
+              <label>Reading Stage:</label>
+              <select id="ar-stage">
+                <option value="">(Any Stage)</option>
+                ${QIQQA_READING_STAGES.filter(Boolean).map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="bibtex-grid-row" style="grid-template-columns:95px 1fr;margin-top:4px;">
+              <label>Min Rating:</label>
+              <select id="ar-rating">
+                <option value="0">Any Rating</option>
+                <option value="3">3+ Stars</option>
+                <option value="4">4+ Stars</option>
+                <option value="5">5 Stars Only</option>
+              </select>
+            </div>
+            <label style="display:block;margin-top:5px;"><input type="checkbox" id="ar-fav" /> Only Favourite (★) papers</label>
+          </div>
+
+          <div style="border:1px solid var(--q-veryverydark);background:var(--q-surface);padding:8px;">
+            <div style="font-weight:700;margin-bottom:6px;">3. Document Details</div>
+            <label style="display:block;margin-bottom:3px;"><input type="checkbox" id="ar-abs" checked /> Include Abstract</label>
+            <label style="display:block;"><input type="checkbox" id="ar-bib" /> Include Raw BibTeX Block</label>
+          </div>
+        </div>
+      </div>
+      <div style="padding:8px 12px;border-top:1px solid var(--q-veryverydark);background:var(--q-base);display:flex;justify-content:flex-end;gap:8px;">
+        <button class="aug-small-btn" id="ar-cancel">Cancel</button>
+        <button class="aug-small-btn primary" id="ar-generate">Generate Annotation Report</button>
+      </div>
+    </div>
+  `;
+
+  backdrop.querySelector('#ar-close')?.addEventListener('click', () => backdrop.remove());
+  backdrop.querySelector('#ar-cancel')?.addEventListener('click', () => backdrop.remove());
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) backdrop.remove();
+  });
+
+  backdrop.querySelector('#ar-generate')?.addEventListener('click', () => {
+    cfg.includeHighlights = (backdrop.querySelector('#ar-hl') as HTMLInputElement).checked;
+    cfg.includeBoxNotes = (backdrop.querySelector('#ar-box') as HTMLInputElement).checked;
+    cfg.includeComments = (backdrop.querySelector('#ar-com') as HTMLInputElement).checked;
+    cfg.includeAbstract = (backdrop.querySelector('#ar-abs') as HTMLInputElement).checked;
+    cfg.includeBibtex = (backdrop.querySelector('#ar-bib') as HTMLInputElement).checked;
+    cfg.onlyFavourites = (backdrop.querySelector('#ar-fav') as HTMLInputElement).checked;
+    cfg.minRating = Number((backdrop.querySelector('#ar-rating') as HTMLSelectElement).value) || 0;
+    cfg.stageFilter = (backdrop.querySelector('#ar-stage') as HTMLSelectElement).value;
+    backdrop.querySelectorAll<HTMLInputElement>('[data-ar-tag]:checked').forEach((c) => {
+      cfg.selectedTags.add(c.dataset.arTag!);
+    });
+
+    const filtered = docs.filter((d) => {
+      if (cfg.onlyFavourites && !d.is_favourite) return false;
+      if ((d.rating ?? 0) < cfg.minRating) return false;
+      if (cfg.stageFilter && d.reading_stage !== cfg.stageFilter) return false;
+      if (cfg.selectedTags.size > 0 && !d.tags.some((t) => cfg.selectedTags.has(t))) return false;
+      return true;
+    });
+
+    backdrop.remove();
+    onGenerateReportTab(filtered, cfg);
+  });
+
+  document.body.appendChild(backdrop);
+}
+
+export function renderAnnotationReportViewerTab(
+  container: HTMLElement,
+  reportDocs: DocRecord[],
+  cfg: AnnotationReportConfig,
+  marginNotes: Record<string, string[]>,
+  getExtra: (d: DocRecord) => DocExtraUserMeta,
+  onOpenDocAtPage: (docId: string, page: number) => void,
+  onExportMarkdown: () => void,
+  onSendToWord: (docs: DocRecord[]) => void
+) {
+  container.innerHTML = `
+    <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
+      <div class="aug-toolbar-tray">
+        <div class="aug-toolbar-left">
+          ${renderToolbarButtonHtml({ id: 'rep-print', iconName: 'print', caption: 'Print /\nSave PDF', tooltip: 'Print or save Annotation Report as PDF.' })}
+          ${renderToolbarButtonHtml({ id: 'rep-word', iconName: 'word', caption: 'Send to\nWord (.docx)', tooltip: 'Open this Annotation Report inside the built-in Word (.docx) editor!' })}
+          ${renderToolbarButtonHtml({ id: 'rep-md', iconName: 'export', caption: 'Save\nMarkdown', tooltip: 'Export Markdown Annotation Report via Rust core.' })}
+        </div>
+      </div>
+
+      <div class="qiqqa-selectable" style="flex:1;overflow-y:auto;padding:24px;background:var(--q-verylight);">
+        <div style="max-width:860px;margin:0 auto;background:var(--q-surface);border:1px solid var(--q-veryverydark);padding:28px 34px;box-shadow:0 2px 8px rgba(0,0,0,0.08);">
+          <h1 style="margin:0 0 4px;font-size:21px;color:var(--q-link);">Qiqqa Annotation Report</h1>
+          <div style="font-size:11.5px;color:var(--q-muted);border-bottom:2px solid var(--q-veryverydark);padding-bottom:10px;margin-bottom:18px;">
+            Generated ${new Date().toLocaleString()} · ${reportDocs.length} document(s)
+          </div>
+
+          ${reportDocs
+            .map((d) => {
+              const ex = getExtra(d);
+              const notes = marginNotes[d.id] ?? [];
+              return `
+                <div style="margin-bottom:22px;padding-bottom:16px;border-bottom:1px solid var(--q-verydark);">
+                  <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;">
+                    <h2 style="margin:0;font-size:15.5px;">${escapeHtml(d.title)} (${d.year ?? 'n.d.'})</h2>
+                    <button class="q-hyperlink" data-rep-open="${escapeHtml(d.id)}" data-rep-page="1">Open Document ↗</button>
+                  </div>
+                  <div style="font-size:12px;color:var(--q-muted);margin:2px 0 6px;">
+                    ${escapeHtml(d.authors_display)} — <em>${escapeHtml(d.venue)}</em> · <strong>@${escapeHtml(d.citekey)}</strong> · Stage: ${escapeHtml(d.reading_stage)} · ${'★'.repeat(d.rating || 0)}
+                  </div>
+                  ${
+                    d.tags.length > 0
+                      ? `<div style="font-size:11px;color:var(--q-link);margin-bottom:6px;">Tags: ${escapeHtml(d.tags.join('; '))}</div>`
+                      : ''
+                  }
+                  ${
+                    cfg.includeComments && ex.comments
+                      ? `<div style="padding:6px 10px;background:var(--q-light);border-left:3px solid var(--q-link);margin-bottom:6px;"><strong>Review Comments:</strong> ${escapeHtml(ex.comments)}</div>`
+                      : ''
+                  }
+                  ${
+                    cfg.includeAbstract && d.abstract_text
+                      ? `<div style="font-size:12px;line-height:1.55;margin-bottom:8px;"><strong>Abstract:</strong> ${escapeHtml(d.abstract_text)}</div>`
+                      : ''
+                  }
+                  ${
+                    cfg.includeHighlights && notes.length > 0
+                      ? `<div style="margin-top:6px;">
+                          <div style="font-weight:700;font-size:11.5px;margin-bottom:4px;">Highlights &amp; Margin Notes (${notes.length}):</div>
+                          ${notes
+                            .map(
+                              (n) =>
+                                `<div style="padding:5px 9px;margin-bottom:4px;background:#fffef0;border-left:4px solid #ffd700;color:#111827;font-size:12px;">${escapeHtml(n)}</div>`
+                            )
+                            .join('')}
+                        </div>`
+                      : ''
+                  }
+                  ${
+                    cfg.includeBoxNotes && ex.boxAnnotations.length > 0
+                      ? `<div style="margin-top:6px;">
+                          <div style="font-weight:700;font-size:11.5px;margin-bottom:4px;">Box Annotations (${ex.boxAnnotations.length}):</div>
+                          ${ex.boxAnnotations
+                            .map(
+                              (b) =>
+                                `<div style="padding:5px 9px;margin-bottom:4px;background:#f0f9ff;border-left:4px solid ${escapeHtml(b.color)};color:#111827;font-size:12px;display:flex;justify-content:space-between;">
+                                  <span>${escapeHtml(b.text || '(Box region)')}</span>
+                                  <button class="q-hyperlink" data-rep-open="${escapeHtml(d.id)}" data-rep-page="${b.page}">Page ${b.page}</button>
+                                </div>`
+                            )
+                            .join('')}
+                        </div>`
+                      : ''
+                  }
+                  ${
+                    cfg.includeBibtex
+                      ? `<pre style="margin:6px 0 0;padding:6px;background:var(--q-bibtex-ok);border:1px solid var(--q-verydark);font-size:10.5px;white-space:pre-wrap;">${escapeHtml(formatDocBibtex(d, ex))}</pre>`
+                      : ''
+                  }
+                </div>`;
+            })
+            .join('')}
+        </div>
+      </div>
+    </div>
+  `;
+
+  container.querySelector('#rep-print')?.addEventListener('click', () => window.print());
+  container.querySelector('#rep-md')?.addEventListener('click', onExportMarkdown);
+  container.querySelector('#rep-word')?.addEventListener('click', () => onSendToWord(reportDocs));
+  container.querySelectorAll<HTMLButtonElement>('[data-rep-open]').forEach((btn) =>
+    btn.addEventListener('click', () =>
+      onOpenDocAtPage(btn.dataset.repOpen!, Number(btn.dataset.repPage) || 1)
+    )
+  );
+}
+
+// ============================================================================
+// 5. QIQQA SPEEDREAD MODAL (`SpeedReadControl.xaml` — #FFFFEE Cream RSVP)
+// ============================================================================
+
+export function openSpeedReadModal(rawText: string, docTitle: string) {
+  document.getElementById('qiqqa-speedread-modal')?.remove();
+  const words = rawText
+    .replace(/<[^>]+>/g, ' ')
+    .split(/\s+/)
+    .map((w) => w.trim())
+    .filter(Boolean);
+  if (words.length === 0) return;
+
+  let idx = 0;
+  let playing = false;
+  let mode: 'wpm' | 'cpm' = 'wpm';
+  let wpm = 380;
+  let cpm = 2100;
+  let fontSizePt = 42;
+  let showContext = true;
+  let timer: number | null = null;
+
+  const backdrop = document.createElement('div');
+  backdrop.id = 'qiqqa-speedread-modal';
+  backdrop.className = 'qiqqa-modal-backdrop';
+
+  const clearTick = () => {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const scheduleNext = () => {
+    clearTick();
+    if (!playing) return;
+    const curWord = words[idx] ?? '';
+    let delayMs =
+      mode === 'wpm'
+        ? Math.max(45, Math.round(60000 / Math.max(60, wpm)))
+        : Math.max(45, Math.round((Math.max(3, curWord.length) * 60000) / Math.max(300, cpm)));
+    if (/[.!?;:]$/.test(curWord)) delayMs = Math.round(delayMs * 1.45);
+    timer = window.setTimeout(() => {
+      if (idx < words.length - 1) {
+        idx += 1;
+        updateStageOnly();
+        scheduleNext();
+      } else {
+        playing = false;
+        renderModal();
+      }
+    }, delayMs);
+  };
+
+  const updateStageOnly = () => {
+    const preEl = backdrop.querySelector<HTMLElement>('#sr-pre');
+    const curEl = backdrop.querySelector<HTMLElement>('#sr-cur');
+    const postEl = backdrop.querySelector<HTMLElement>('#sr-post');
+    const slider = backdrop.querySelector<HTMLInputElement>('#sr-slider');
+    const prog = backdrop.querySelector<HTMLElement>('#sr-prog');
+    if (preEl) preEl.textContent = showContext ? words.slice(Math.max(0, idx - 3), idx).join(' ') : '';
+    if (curEl) {
+      const w = words[idx] ?? '';
+      const orp = Math.min(w.length - 1, Math.floor(w.length * 0.35));
+      curEl.innerHTML =
+        w.length > 1
+          ? `${escapeHtml(w.slice(0, orp))}<span style="color:#dc2626;">${escapeHtml(w[orp])}</span>${escapeHtml(w.slice(orp + 1))}`
+          : escapeHtml(w);
+      curEl.style.fontSize = `${fontSizePt}px`;
+    }
+    if (postEl) postEl.textContent = showContext ? words.slice(idx + 1, idx + 4).join(' ') : '';
+    if (slider) slider.value = String(idx);
+    if (prog) prog.textContent = `Word ${idx + 1} of ${words.length}`;
+  };
+
+  const closeAll = () => {
+    playing = false;
+    clearTick();
+    window.removeEventListener('keydown', onKey);
+    backdrop.remove();
+  };
+
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      closeAll();
+    } else if (e.key === ' ') {
+      e.preventDefault();
+      playing = !playing;
+      renderModal();
+      if (playing) scheduleNext();
+    } else if (e.key === 'Backspace') {
+      e.preventDefault();
+      idx = Math.max(0, idx - 100);
+      updateStageOnly();
+    } else if (/^[1-9]$/.test(e.key)) {
+      fontSizePt = 22 + (Number(e.key) - 1) * 9;
+      updateStageOnly();
+    }
+  };
+  window.addEventListener('keydown', onKey);
+
+  const renderModal = () => {
+    backdrop.innerHTML = `
+      <div class="qiqqa-modal-window" style="width:720px;">
+        <div class="qiqqa-modal-titlebar">
+          <span>${icon('play', 13)} Qiqqa SpeedRead — ${escapeHtml(docTitle.slice(0, 62))}</span>
+          <button class="dtl-tab-close" id="sr-close">✕</button>
+        </div>
+
+        <!-- Top Word Position Slider -->
+        <div style="padding:6px 12px;display:flex;align-items:center;gap:10px;background:var(--q-light);">
+          <input id="sr-slider" type="range" min="0" max="${words.length - 1}" value="${idx}" style="flex:1;" />
+          <span id="sr-prog" style="font-size:11.5px;font-weight:700;min-width:125px;text-align:right;">Word ${idx + 1} of ${words.length}</span>
+        </div>
+
+        <!-- Classic Qiqqa #FFFFEE Cream 3-Column RSVP Stage -->
+        <div class="speedread-cream-stage">
+          <div id="sr-pre" style="text-align:right;color:#9ca3af;font-size:16px;overflow:hidden;white-space:nowrap;"></div>
+          <div id="sr-cur" style="font-weight:700;text-align:center;padding:0 10px;white-space:nowrap;"></div>
+          <div id="sr-post" style="text-align:left;color:#9ca3af;font-size:16px;overflow:hidden;white-space:nowrap;"></div>
+        </div>
+
+        <!-- SpeedRead Controls -->
+        <div style="padding:10px 12px;background:var(--q-base);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
+          <div style="display:flex;gap:5px;align-items:center;">
+            <button class="aug-small-btn primary" id="sr-play" style="min-width:95px;">${playing ? '⏸ Stop (Space)' : '▶ Play (Space)'}</button>
+            <button class="aug-small-btn" id="sr-rew100" title="Backspace">⏮ -100</button>
+            <button class="aug-small-btn" id="sr-slower">-20</button>
+            <button class="aug-small-btn" id="sr-faster">+20</button>
+          </div>
+
+          <div style="display:flex;gap:10px;align-items:center;font-size:11.5px;">
+            <label><input type="radio" name="sr-mode" value="wpm" ${mode === 'wpm' ? 'checked' : ''} /> <strong>${wpm} WPM</strong></label>
+            <label><input type="radio" name="sr-mode" value="cpm" ${mode === 'cpm' ? 'checked' : ''} /> <strong>${cpm} CPM</strong> (length-weighted)</label>
+            <label><input type="checkbox" id="sr-ctx" ${showContext ? 'checked' : ''} /> Preamble/Postamble</label>
+          </div>
+        </div>
+        <div style="padding:4px 12px;background:var(--q-light);font-size:10.5px;color:var(--q-muted);border-top:1px solid var(--q-verydark);">
+          Shortcuts: <strong>Space</strong> Play/Pause · <strong>Backspace</strong> Rewind 100 words · Keys <strong>1–9</strong> Font Size (22pt–94pt) · <strong>Esc</strong> Close
+        </div>
+      </div>
+    `;
+
+    updateStageOnly();
+
+    backdrop.querySelector('#sr-close')?.addEventListener('click', closeAll);
+    backdrop.querySelector('#sr-play')?.addEventListener('click', () => {
+      playing = !playing;
+      renderModal();
+      if (playing) scheduleNext();
+    });
+    backdrop.querySelector('#sr-rew100')?.addEventListener('click', () => {
+      idx = Math.max(0, idx - 100);
+      updateStageOnly();
+    });
+    backdrop.querySelector('#sr-slower')?.addEventListener('click', () => {
+      if (mode === 'wpm') wpm = Math.max(80, wpm - 20);
+      else cpm = Math.max(400, cpm - 120);
+      renderModal();
+      if (playing) scheduleNext();
+    });
+    backdrop.querySelector('#sr-faster')?.addEventListener('click', () => {
+      if (mode === 'wpm') wpm = Math.min(1000, wpm + 20);
+      else cpm = Math.min(7000, cpm + 120);
+      renderModal();
+      if (playing) scheduleNext();
+    });
+    backdrop.querySelector<HTMLInputElement>('#sr-slider')?.addEventListener('input', (e) => {
+      idx = Number((e.target as HTMLInputElement).value);
+      updateStageOnly();
+    });
+    backdrop.querySelectorAll<HTMLInputElement>('input[name="sr-mode"]').forEach((r) =>
+      r.addEventListener('change', () => {
+        mode = r.value as 'wpm' | 'cpm';
+        renderModal();
+        if (playing) scheduleNext();
+      })
+    );
+    backdrop.querySelector<HTMLInputElement>('#sr-ctx')?.addEventListener('change', (e) => {
+      showContext = (e.target as HTMLInputElement).checked;
+      updateStageOnly();
+    });
+  };
+
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) closeAll();
+  });
+  document.body.appendChild(backdrop);
+  renderModal();
+}
+
+// ============================================================================
+// 6. QIQQA CONFIGURATION (`ConfigurationControl.xaml`, Shift+F1)
+// ============================================================================
+
+export interface QiqqaConfigurationState {
+  isNovice: boolean;
+  hideToolbarCaptions: boolean;
+  qtheme: QiqqaThemeSwatch;
+  darkMode: boolean;
+  smartDarkInvert: boolean;
+  autoParsePdfOnImport: boolean;
+  autoRunAutoTags: boolean;
+  ocrPaused: boolean;
+  ezProxyPrefix: string;
+  restoreTabsOnStartup: boolean;
+  collapsedSections: Record<string, boolean>;
+}
+
+export function createDefaultQiqqaConfigState(): QiqqaConfigurationState {
+  return {
+    isNovice: false,
+    hideToolbarCaptions: false,
+    qtheme: 'blue',
+    darkMode: false,
+    smartDarkInvert: true,
+    autoParsePdfOnImport: true,
+    autoRunAutoTags: true,
+    ocrPaused: false,
+    ezProxyPrefix: '',
+    restoreTabsOnStartup: true,
+    collapsedSections: {},
+  };
+}
+
+export interface QiqqaConfigurationCtx {
+  cfg: QiqqaConfigurationState;
+  touchMode: boolean;
+  activeLibraryId: string;
+  docsCount: number;
+  modelPacks: ModelPackRow[];
+  watchFolders: WatchFolderItem[];
+  lastSyncInfo: string;
+  daemonStatus: { browserCapture: string; lanListener: string };
+
+  onRerender: () => void;
+  onApplyAppearance: () => void;
+  onToggleTouchMode: () => void;
+  onResetDismissedBanners: () => void;
+
+  // Troubleshooting & Daemons
+  onImportQiqqa: () => void;
+  onImportZotero: () => void;
+  onMigrateQiqqaDocx: () => void;
+  onRefreshExpedition: () => void;
+  onAddWatchFolder: () => void;
+  onScanWatchFolders: () => void;
+  onRunCloudSync: () => void;
+  onStartLanListener: () => void;
+  onSyncLanPeer: (peerAddr: string) => void;
+  onTestBrowserCapture: () => void;
+  onPingAnkiConnect: () => void;
+  onRefreshModelPacks: () => void;
+  onDownloadModelPack: (packId: string, url: string) => void;
+  onUninstallModelPack: (packId: string) => void;
+  onToast: (msg: string) => void;
+}
+
+export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaConfigurationCtx) {
+  const c = ctx.cfg;
+  const swatches: { id: QiqqaThemeSwatch; label: string; color: string }[] = [
+    { id: 'blue', label: 'Powder Blue (Qiqqa Default)', color: '#cfdbe8' },
+    { id: 'silver', label: 'Classic Silver', color: '#e0e0e0' },
+    { id: 'rose', label: 'Rose Quartz', color: '#eadce3' },
+    { id: 'sage', label: 'Sage Leaf', color: '#e2e7dc' },
+    { id: 'sand', label: 'Warm Sand', color: '#ebe4dc' },
+    { id: 'mint', label: 'Mint Glass', color: '#dcebe4' },
+    { id: 'lavender', label: 'Lavender Mist', color: '#e4dceb' },
+  ];
+
+  const section = (id: string, title: string, bodyHtml: string) => {
+    const collapsed = Boolean(c.collapsedSections[id]);
+    return `
+      <div class="infobar-item" style="margin-bottom:8px;">
+        <button class="infobar-header" data-cfg-sec="${id}">
+          <span>${escapeHtml(title)}</span>
+          <span>${collapsed ? '▸' : '▾'}</span>
+        </button>
+        ${collapsed ? '' : `<div class="infobar-body" style="padding:10px 12px;">${bodyHtml}</div>`}
+      </div>`;
+  };
+
+  container.innerHTML = `
+    <div style="flex:1;height:100%;overflow-y:auto;padding:16px;background:var(--q-base);">
+      <div style="max-width:820px;margin:0 auto;background:var(--q-surface);border:1px solid var(--q-veryverydark);padding:16px 20px;box-shadow:0 2px 10px rgba(0,0,0,0.1);">
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid var(--q-veryverydark);padding-bottom:8px;margin-bottom:12px;">
+          <div>
+            <div style="font-size:18px;font-weight:700;color:var(--q-link);">Qiqqa Configuration (Shift+F1)</div>
+            <div style="font-size:11.5px;color:var(--q-muted);">Classic Qiqqa System Preferences + Local CPU Model Packs, Watch Folders &amp; Sync Daemons</div>
+          </div>
+          <span class="qiqqa-logo-sub">v0.5.0 · 0 Cloud LLMs</span>
+        </div>
+
+        ${section(
+          'novice',
+          '1. Novice / Expert User Interface & Touchscreen Mode',
+          `
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <label><input type="checkbox" id="cfg-novice" ${c.isNovice ? 'checked' : ''} /> <strong>Use Novice Mode</strong> (hide advanced expert buttons on Library &amp; Reader toolbars)</label>
+            <label><input type="checkbox" id="cfg-hide-cap" ${c.hideToolbarCaptions ? 'checked' : ''} /> <strong>Hide toolbar button captions</strong> (compact icon-only toolbars for maximum vertical space)</label>
+            <label><input type="checkbox" id="cfg-touch" ${ctx.touchMode ? 'checked' : ''} /> <strong>Touchscreen &amp; Stylus Tablet Mode</strong> (wider splitters, larger hit targets, strict palm rejection)</label>
+          </div>`
+        )}
+
+        ${section(
+          'appearance',
+          '2. Appearance & Classic Qiqqa ThemeColours',
+          `
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <div style="font-weight:600;">Classic Qiqqa Desktop Gradient Swatches (<code>ThemeColours.cs</code>):</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              ${swatches
+                .map(
+                  (s) => `
+                <button class="aug-small-btn ${!c.darkMode && c.qtheme === s.id ? 'primary' : ''}" data-cfg-swatch="${s.id}" style="padding:5px 9px;">
+                  <span style="display:inline-block;width:13px;height:13px;background:${s.color};border:1px solid #475569;border-radius:2px;"></span>
+                  ${escapeHtml(s.label)}
+                </button>`
+                )
+                .join('')}
+            </div>
+            <div style="display:flex;gap:16px;margin-top:4px;">
+              <label><input type="checkbox" id="cfg-dark" ${c.darkMode ? 'checked' : ''} /> <strong>Dark Slate Mode</strong></label>
+              <label><input type="checkbox" id="cfg-invert" ${c.smartDarkInvert ? 'checked' : ''} /> Smart dark-mode ink &amp; paper inversion</label>
+            </div>
+          </div>`
+        )}
+
+        ${section(
+          'premium',
+          '3. Classic Qiqqa Premium & Champion Features (100% Free & Subscription-Free)',
+          `
+          <div style="font-size:12px;color:var(--q-muted);line-height:1.5;">
+            All capabilities that required Qiqqa Premium or Champion in legacy Qiqqa—<strong>Intranet/LAN Sync</strong>, <strong>Auto-Sync</strong>, <strong>Expedition Theme Swatches</strong>, <strong>InCite Word &amp; Typst</strong>, and <strong>Unlimited Local Libraries</strong>—are permanently unlocked in this clean-sheet <code>MIT OR Apache-2.0</code> Rust edition with zero accounts, zero telemetry, and zero cloud LLMs.
+          </div>`
+        )}
+
+        ${section(
+          'metadata',
+          '4. Automated Metadata Discovery, AutoTags & OCR',
+          `
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <label><input type="checkbox" id="cfg-autoparse" ${c.autoParsePdfOnImport ? 'checked' : ''} /> Automatically extract PDF title, authors &amp; DOI on ingestion</label>
+            <label><input type="checkbox" id="cfg-autotags" ${c.autoRunAutoTags ? 'checked' : ''} /> Automatically refresh RAKE/TF-IDF AutoTags when new papers arrive</label>
+            <label><input type="checkbox" id="cfg-ocrpause" ${c.ocrPaused ? 'checked' : ''} /> Pause background OCR &amp; text extraction queue</label>
+          </div>`
+        )}
+
+        ${section(
+          'network',
+          '5. Network, University EZProxy & Browser Capture Connector',
+          `
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <div class="bibtex-grid-row" style="grid-template-columns:180px 1fr;">
+              <label>University EZProxy Prefix:</label>
+              <input id="cfg-ezproxy" type="text" value="${escapeHtml(c.ezProxyPrefix)}" placeholder="https://ezproxy.university.edu/login?url=" />
+            </div>
+            <div style="font-size:11.5px;color:var(--q-muted);">
+              Localhost Zotero-Compatible Browser Connector: <strong>${escapeHtml(ctx.daemonStatus.browserCapture)}</strong>
+              <button class="aug-small-btn" id="cfg-test-cap" style="margin-left:8px;">Test Capture</button>
+            </div>
+          </div>`
+        )}
+
+        ${section(
+          'startup',
+          '6. Startup, Shutdown & Notices',
+          `
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <label><input type="checkbox" id="cfg-restore" ${c.restoreTabsOnStartup ? 'checked' : ''} /> Restore open DualTabbedLayout panes on startup</label>
+            <button class="aug-small-btn" id="cfg-reset-banners">Reset Dismissed Catalog &amp; Tutorial Banners</button>
+          </div>`
+        )}
+
+        ${section(
+          'system',
+          '7. System Storage, Vault & Watch Folders',
+          `
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <div style="font-size:11.5px;">Active Library ID: <code>${escapeHtml(ctx.activeLibraryId)}</code> · Indexed Documents: <strong>${ctx.docsCount}</strong> · Storage: Portable SQLite WAL + BLAKE3 CAS + Tantivy BM25F</div>
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <strong>Local Watch Folders (${ctx.watchFolders.length}):</strong>
+              <span style="display:inline-flex;gap:6px;">
+                <button class="aug-small-btn primary" id="cfg-add-watch">+ Add Watch Folder</button>
+                <button class="aug-small-btn" id="cfg-scan-watch">Scan Watch Folders Now</button>
+              </span>
+            </div>
+            ${
+              ctx.watchFolders.length === 0
+                ? `<div style="color:var(--q-muted);font-size:11.5px;">No Watch Folders configured yet. Drop PDFs/EPUBs into a watched folder for automatic ingestion.</div>`
+                : ctx.watchFolders
+                    .map(
+                      (wf) =>
+                        `<div style="padding:4px 8px;background:var(--q-light);border:1px solid var(--q-verydark);font-family:Consolas,monospace;font-size:11px;">${escapeHtml(wf.path)} (tags: ${escapeHtml(wf.auto_tags.join(', '))})</div>`
+                    )
+                    .join('')
+            }
+          </div>`
+        )}
+
+        ${section(
+          'sync',
+          '8. Cloud-Folder Safe Sync & LAN Peer-to-Peer Sync',
+          `
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <div style="font-size:11.5px;">Last Sync Status: <strong>${escapeHtml(ctx.lastSyncInfo)}</strong> · LAN Listener: <code>${escapeHtml(ctx.daemonStatus.lanListener)}</code></div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+              <button class="aug-small-btn primary" id="cfg-cloud-sync">Replay Cloud-Folder CRDT Op-Logs</button>
+              <button class="aug-small-btn" id="cfg-lan-start">Start LAN TCP Listener (:24242)</button>
+              <input id="cfg-lan-peer" type="text" placeholder="192.168.1.42:24242" style="padding:3px 6px;border:1px solid var(--q-veryverydark);width:155px;" />
+              <button class="aug-small-btn" id="cfg-lan-pull">Pull from LAN Peer</button>
+            </div>
+          </div>`
+        )}
+
+        ${section(
+          'troubleshooting',
+          '9. Troubleshooting, Importers & Interoperability (2×4 Support Grid)',
+          `
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+            <button class="aug-small-btn" id="cfg-imp-qiqqa">${icon('import', 13)} Import Classic Qiqqa Library</button>
+            <button class="aug-small-btn" id="cfg-imp-zotero">${icon('import', 13)} Import Zotero Data Directory</button>
+            <button class="aug-small-btn" id="cfg-mig-docx">${icon('word', 13)} Migrate Qiqqa InCite .docx</button>
+            <button class="aug-small-btn" id="cfg-rebuild-exp">${icon('expedition', 13)} Rebuild Expedition &amp; AutoTags</button>
+            <button class="aug-small-btn" id="cfg-ping-anki">${icon('cards', 13)} Ping AnkiConnect (127.0.0.1:8765)</button>
+            <button class="aug-small-btn" id="cfg-refresh-packs">${icon('sparkles', 13)} Verify Local CPU Model Packs</button>
+          </div>`
+        )}
+
+        ${section(
+          'models',
+          '10. Optional Local CPU Model Packs (Permissive MIT / Apache-2.0 Hugging Face ONNX)',
+          `
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <div style="font-size:11px;color:var(--q-muted);">100% offline CPU inference with BLAKE3 integrity verification (EmbeddingGemma, ModernBERT-embed, Granite-Docling, PaddleOCR-VL, Kokoro-82M TTS):</div>
+            ${ctx.modelPacks
+              .map((p) => {
+                const url = p.default_url ?? DEFAULT_MODEL_PACK_URLS[p.pack_id] ?? '';
+                return `
+              <div style="padding:6px 8px;border:1px solid var(--q-verydark);background:var(--q-verylight);display:flex;flex-direction:column;gap:4px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <span><strong>${escapeHtml(p.display_name)}</strong> <span style="font-size:10.5px;color:var(--q-link);">[${escapeHtml(p.spdx_license)}]</span> — ${p.estimated_ram_mb} MB RAM</span>
+                  <span style="font-weight:700;font-size:11px;">${escapeHtml(p.state)}</span>
+                </div>
+                <div style="font-size:11px;color:var(--q-muted);">${escapeHtml(p.detail)}</div>
+                <div style="display:flex;gap:4px;">
+                  <input data-cfg-pack-url="${escapeHtml(p.pack_id)}" type="text" value="${escapeHtml(url)}" style="flex:1;padding:2px 5px;border:1px solid var(--q-verydark);font-size:10.5px;" />
+                  <button class="aug-small-btn primary" data-cfg-dl-pack="${escapeHtml(p.pack_id)}">Download &amp; Verify</button>
+                  ${p.state === 'Ready' ? `<button class="aug-small-btn" data-cfg-rm-pack="${escapeHtml(p.pack_id)}">Uninstall</button>` : ''}
+                </div>
+              </div>`;
+              })
+              .join('')}
+          </div>`
+        )}
+      </div>
+    </div>
+  `;
+
+  container.querySelectorAll<HTMLButtonElement>('[data-cfg-sec]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.cfgSec!;
+      c.collapsedSections[id] = !c.collapsedSections[id];
+      ctx.onRerender();
+    })
+  );
+
+  container.querySelector<HTMLInputElement>('#cfg-novice')?.addEventListener('change', (e) => {
+    c.isNovice = (e.target as HTMLInputElement).checked;
+    ctx.onApplyAppearance();
+  });
+  container.querySelector<HTMLInputElement>('#cfg-hide-cap')?.addEventListener('change', (e) => {
+    c.hideToolbarCaptions = (e.target as HTMLInputElement).checked;
+    ctx.onApplyAppearance();
+  });
+  container.querySelector<HTMLInputElement>('#cfg-touch')?.addEventListener('change', () => {
+    ctx.onToggleTouchMode();
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-cfg-swatch]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      c.qtheme = btn.dataset.cfgSwatch as QiqqaThemeSwatch;
+      c.darkMode = false;
+      ctx.onApplyAppearance();
+    })
+  );
+  container.querySelector<HTMLInputElement>('#cfg-dark')?.addEventListener('change', (e) => {
+    c.darkMode = (e.target as HTMLInputElement).checked;
+    ctx.onApplyAppearance();
+  });
+  container.querySelector<HTMLInputElement>('#cfg-invert')?.addEventListener('change', (e) => {
+    c.smartDarkInvert = (e.target as HTMLInputElement).checked;
+    ctx.onApplyAppearance();
+  });
+
+  container.querySelector<HTMLInputElement>('#cfg-autoparse')?.addEventListener('change', (e) => {
+    c.autoParsePdfOnImport = (e.target as HTMLInputElement).checked;
+  });
+  container.querySelector<HTMLInputElement>('#cfg-autotags')?.addEventListener('change', (e) => {
+    c.autoRunAutoTags = (e.target as HTMLInputElement).checked;
+  });
+  container.querySelector<HTMLInputElement>('#cfg-ocrpause')?.addEventListener('change', (e) => {
+    c.ocrPaused = (e.target as HTMLInputElement).checked;
+    ctx.onApplyAppearance();
+  });
+  container.querySelector<HTMLInputElement>('#cfg-ezproxy')?.addEventListener('change', (e) => {
+    c.ezProxyPrefix = (e.target as HTMLInputElement).value.trim();
+  });
+  container.querySelector<HTMLInputElement>('#cfg-restore')?.addEventListener('change', (e) => {
+    c.restoreTabsOnStartup = (e.target as HTMLInputElement).checked;
+  });
+  container.querySelector('#cfg-reset-banners')?.addEventListener('click', ctx.onResetDismissedBanners);
+
+  container.querySelector('#cfg-test-cap')?.addEventListener('click', ctx.onTestBrowserCapture);
+  container.querySelector('#cfg-add-watch')?.addEventListener('click', ctx.onAddWatchFolder);
+  container.querySelector('#cfg-scan-watch')?.addEventListener('click', ctx.onScanWatchFolders);
+  container.querySelector('#cfg-cloud-sync')?.addEventListener('click', ctx.onRunCloudSync);
+  container.querySelector('#cfg-lan-start')?.addEventListener('click', ctx.onStartLanListener);
+  container.querySelector('#cfg-lan-pull')?.addEventListener('click', () => {
+    const addr = (container.querySelector('#cfg-lan-peer') as HTMLInputElement | null)?.value.trim() ?? '';
+    ctx.onSyncLanPeer(addr);
+  });
+
+  container.querySelector('#cfg-imp-qiqqa')?.addEventListener('click', ctx.onImportQiqqa);
+  container.querySelector('#cfg-imp-zotero')?.addEventListener('click', ctx.onImportZotero);
+  container.querySelector('#cfg-mig-docx')?.addEventListener('click', ctx.onMigrateQiqqaDocx);
+  container.querySelector('#cfg-rebuild-exp')?.addEventListener('click', ctx.onRefreshExpedition);
+  container.querySelector('#cfg-ping-anki')?.addEventListener('click', ctx.onPingAnkiConnect);
+  container.querySelector('#cfg-refresh-packs')?.addEventListener('click', ctx.onRefreshModelPacks);
+
+  container.querySelectorAll<HTMLButtonElement>('[data-cfg-dl-pack]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.cfgDlPack!;
+      const url =
+        container.querySelector<HTMLInputElement>(`input[data-cfg-pack-url="${id}"]`)?.value.trim() ?? '';
+      ctx.onDownloadModelPack(id, url);
+    })
+  );
+  container.querySelectorAll<HTMLButtonElement>('[data-cfg-rm-pack]').forEach((btn) =>
+    btn.addEventListener('click', () => ctx.onUninstallModelPack(btn.dataset.cfgRmPack!))
+  );
+}
