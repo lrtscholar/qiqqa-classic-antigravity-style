@@ -623,6 +623,9 @@ export interface DocumentMetadataPanelState {
   bibtexRawMode: boolean;
   collapsedPassword: boolean;
   previewPage: number;
+  previewCols?: 1 | 2 | 4;
+  previewFilterAnnotated?: boolean;
+  abstractExpanded?: boolean;
 }
 
 export interface DocumentMetadataPanelCallbacks {
@@ -634,8 +637,29 @@ export interface DocumentMetadataPanelCallbacks {
   onOpenAnnotationReport: (doc: DocRecord) => void;
   onAttachFileToVanilla?: (doc: DocRecord) => void;
   onOpenDocAtPage?: (docId: string, page: number) => void;
+  onSelectPreviewPage?: (page: number) => void;
   onToast: (msg: string) => void;
   visibleTabs?: ('properties' | 'annotations' | 'preview')[];
+}
+
+const PREVIEW_COLS_STORAGE_KEY = 'folio_dm_preview_cols_v1';
+
+function loadSavedPreviewCols(): 1 | 2 | 4 {
+  try {
+    const v = Number(localStorage.getItem(PREVIEW_COLS_STORAGE_KEY));
+    if (v === 1 || v === 2 || v === 4) return v;
+  } catch {
+    // ignore storage errors
+  }
+  return 1;
+}
+
+function savePreviewCols(cols: 1 | 2 | 4) {
+  try {
+    localStorage.setItem(PREVIEW_COLS_STORAGE_KEY, String(cols));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function formatDocBibtex(doc: DocRecord, extra: DocExtraUserMeta): string {
@@ -671,14 +695,28 @@ export function renderDocumentMetadataControlsPanel(
   pState: DocumentMetadataPanelState,
   cb: DocumentMetadataPanelCallbacks
 ) {
+  const hostWithCleanup = host as HTMLElement & {
+    __dmPrevCleanup?: () => void;
+    __dmPrevToken?: number;
+  };
+  hostWithCleanup.__dmPrevCleanup?.();
+  hostWithCleanup.__dmPrevCleanup = undefined;
+  const renderToken = (hostWithCleanup.__dmPrevToken ?? 0) + 1;
+  hostWithCleanup.__dmPrevToken = renderToken;
+
   if (!doc) {
     host.innerHTML = `
       <div class="doc-meta-panel" style="align-items:center;justify-content:center;padding:24px;text-align:center;color:var(--q-muted);">
-        No document(s) selected. Click any row in the Library to inspect its Properties, Annotations, and Live Preview.
+        No document(s) selected. Click any row in the Library to inspect its Properties, Annotations, and Live Multi-Page Preview.
       </div>
     `;
     return;
   }
+
+  if (!pState.previewCols) {
+    pState.previewCols = loadSavedPreviewCols();
+  }
+  const previewCols: 1 | 2 | 4 = pState.previewCols;
 
   const extra = ensureDocExtraNormalized(cb.getExtra(doc));
   const rawBib = formatDocBibtex(doc, extra);
@@ -691,6 +729,14 @@ export function renderDocumentMetadataControlsPanel(
     (n) => !docHighlights.some((hl) => hl.text && n.includes(hl.text.slice(0, 28)))
   );
   const totalAnnCount = docHighlights.length + extra.boxAnnotations.length + docNotes.length;
+
+  const annotatedPageSet = new Set<number>();
+  for (const h of docHighlights) if (h.page >= 1) annotatedPageSet.add(h.page);
+  for (const b of extra.boxAnnotations) if (b.page >= 1) annotatedPageSet.add(b.page);
+  for (const [pk, strokes] of Object.entries(extra.inkStrokes ?? {})) {
+    if (strokes && strokes.length > 0 && Number(pk) >= 1) annotatedPageSet.add(Number(pk));
+  }
+  const estTotalPages = Math.max(1, doc.page_or_spine_cnt || 1);
 
   const allowedTabs: ('properties' | 'annotations' | 'preview')[] =
     cb.visibleTabs && cb.visibleTabs.length > 0
@@ -718,7 +764,7 @@ export function renderDocumentMetadataControlsPanel(
           .join('')}
       </div>
 
-      <div class="infobar-scroll">
+      <div class="infobar-scroll ${pState.activeTab === 'preview' ? 'preview-tab-active' : ''}">
         ${
           pState.activeTab === 'properties'
             ? `
@@ -961,27 +1007,65 @@ export function renderDocumentMetadataControlsPanel(
           </div>
         `
               : `
-          <div class="infobar-item">
-            <div class="infobar-header"><span>Abstract</span></div>
-            <div class="infobar-body">
-              <textarea id="dm-abstract" style="width:100%;min-height:92px;border:1px solid var(--q-veryverydark);padding:4px;font-family:inherit;font-size:11.5px;line-height:1.45;">${escapeHtml(doc.abstract_text)}</textarea>
-            </div>
-          </div>
+          <div class="dm-preview-panel-fill">
+            <details class="dm-abstract-details" id="dm-abstract-details" ${pState.abstractExpanded ? 'open' : ''}>
+              <summary>
+                <span>Abstract &amp; Summary</span>
+                <span style="font-size:10px;font-weight:400;color:var(--q-muted);">${doc.abstract_text ? `${Math.min(999, doc.abstract_text.trim().split(/\s+/).length)} words` : 'Empty'}</span>
+              </summary>
+              <div style="padding:5px;">
+                <textarea id="dm-abstract" style="width:100%;min-height:76px;border:1px solid var(--q-veryverydark);padding:4px;font-family:inherit;font-size:11.5px;line-height:1.42;">${escapeHtml(doc.abstract_text)}</textarea>
+              </div>
+            </details>
 
-          <div class="infobar-item">
-            <div class="infobar-header">
-              <span>Document Preview (p.${pState.previewPage} / ${Math.max(1, doc.page_or_spine_cnt)})</span>
-            </div>
-            <div class="infobar-body" style="text-align:center;">
-              <div style="display:flex;justify-content:center;align-items:center;gap:5px;margin-bottom:6px;">
-                <button class="aug-small-btn" id="dm-prev-p">◀</button>
-                <span style="font-size:11px;">Page ${pState.previewPage} of ${Math.max(1, doc.page_or_spine_cnt)}</span>
-                <button class="aug-small-btn" id="dm-next-p">▶</button>
-                <button class="aug-small-btn primary" id="dm-open-full">Open Tab</button>
+            <div class="dm-preview-shell">
+              <div class="dm-preview-toolbar" id="dm-preview-toolbar">
+                <div class="dm-preview-col-seg" role="group" aria-label="Preview pages per row">
+                  <button
+                    class="aug-small-btn ${previewCols === 1 ? 'primary' : ''}"
+                    id="dm-prev-cols-1"
+                    data-dm-prev-cols="1"
+                    title="1-Up: Scroll continuously down through full-width pages"
+                  >1-Up</button>
+                  <button
+                    class="aug-small-btn ${previewCols === 2 ? 'primary' : ''}"
+                    id="dm-prev-cols-2"
+                    data-dm-prev-cols="2"
+                    title="2-Up: Show 2 pages side-by-side per row"
+                  >2-Up</button>
+                  <button
+                    class="aug-small-btn ${previewCols === 4 ? 'primary' : ''}"
+                    id="dm-prev-cols-4"
+                    data-dm-prev-cols="4"
+                    title="4-Up: Show 4 pages side-by-side contact sheet"
+                  >4-Up</button>
+                  ${
+                    annotatedPageSet.size > 0
+                      ? `<button
+                          class="aug-small-btn ${pState.previewFilterAnnotated ? 'primary' : ''}"
+                          id="dm-prev-filter-ann"
+                          title="Filter preview to pages with highlights, box notes, or ink (${annotatedPageSet.size} annotated)"
+                        >★ ${annotatedPageSet.size}</button>`
+                      : ''
+                  }
+                </div>
+                <div style="display:inline-flex;align-items:center;gap:4px;">
+                  <span style="font-size:10.5px;color:var(--q-muted);">p.</span>
+                  <input
+                    id="dm-prev-jump"
+                    value="${Math.max(1, Math.min(estTotalPages, pState.previewPage || 1))}"
+                    title="Type page number and press Enter to scroll preview"
+                    style="width:32px;text-align:center;padding:1px 3px;font-size:11px;font-variant-numeric:tabular-nums;"
+                  />
+                  <span id="dm-prev-total-lbl" style="font-size:10.5px;color:var(--q-muted);font-variant-numeric:tabular-nums;">/ ${estTotalPages}</span>
+                  <button class="aug-small-btn primary" id="dm-open-full" title="Open document in full Reader at selected page">Open Tab</button>
+                </div>
               </div>
-              <div id="dm-mini-pdf-host" style="background:var(--q-base);padding:6px;border:1px solid var(--q-veryverydark);min-height:180px;display:flex;align-items:center;justify-content:center;cursor:pointer;" title="Click to open document at this page">
-                <canvas id="dm-mini-pdf-canvas" style="max-width:100%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,0.2);"></canvas>
-              </div>
+              <div
+                class="dm-preview-scroll-grid cols-${previewCols}"
+                id="dm-preview-scroll-grid"
+                data-preview-cols="${previewCols}"
+              ></div>
             </div>
           </div>
         `
@@ -1307,68 +1391,309 @@ export function renderDocumentMetadataControlsPanel(
     })
   );
 
-  // Preview tab bindings (Live Inline PDF.js Preview for ALL PDFs!)
+  // Multi-Page Continuous-Scrolling Document Preview bindings (1-Up, 2-Up, 4-Up + Lazy PDF.js Grid)
+  const absDetails = host.querySelector<HTMLDetailsElement>('#dm-abstract-details');
+  absDetails?.addEventListener('toggle', () => {
+    pState.abstractExpanded = absDetails.open;
+  });
   bindChange('#dm-abstract', (v) => {
     doc.abstract_text = v;
     cb.onMutateDoc(doc);
   });
-  host.querySelector('#dm-prev-p')?.addEventListener('click', () => {
-    pState.previewPage = Math.max(1, pState.previewPage - 1);
+
+  host.querySelectorAll<HTMLButtonElement>('[data-dm-prev-cols]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const nextCols = Number(btn.dataset.dmPrevCols) as 1 | 2 | 4;
+      if (nextCols === 1 || nextCols === 2 || nextCols === 4) {
+        pState.previewCols = nextCols;
+        savePreviewCols(nextCols);
+        rerender();
+      }
+    })
+  );
+
+  host.querySelector('#dm-prev-filter-ann')?.addEventListener('click', () => {
+    pState.previewFilterAnnotated = !pState.previewFilterAnnotated;
     rerender();
   });
-  host.querySelector('#dm-next-p')?.addEventListener('click', () => {
-    pState.previewPage = Math.min(Math.max(1, doc.page_or_spine_cnt), pState.previewPage + 1);
-    rerender();
-  });
+
   host.querySelector('#dm-open-full')?.addEventListener('click', () => {
-    cb.onOpenDocAtPage?.(doc.id, pState.previewPage);
-  });
-  host.querySelector('#dm-mini-pdf-host')?.addEventListener('click', () => {
-    cb.onOpenDocAtPage?.(doc.id, pState.previewPage);
+    cb.onOpenDocAtPage?.(doc.id, Math.max(1, pState.previewPage || 1));
   });
 
   if (pState.activeTab === 'preview') {
-    const canvas = host.querySelector<HTMLCanvasElement>('#dm-mini-pdf-canvas');
-    const isSeedDemo = doc.id.startsWith('doc-');
-    if (canvas && doc.doc_kind === 'pdf' && (doc.localPdfBytes || (isTauriRuntime() && doc.content_blake3) || isSeedDemo)) {
-      const src = doc.localPdfBytes
-        ? { data: doc.localPdfBytes, password: extra.pdfPassword }
-        : isTauriRuntime() && doc.content_blake3
-          ? { url: studioCasUrl(doc.content_blake3, 'pdf'), blake3: doc.content_blake3, ext: 'pdf', password: extra.pdfPassword }
-          : { data: getOrBuildSyntheticPdfBytes(doc), password: extra.pdfPassword };
-      void loadPdfDocument(`mini-${doc.id}`, src)
-        .then((h) => {
-          const p = Math.min(h.numPages, Math.max(1, pState.previewPage));
-          return renderPdfPageToCanvas(h.doc, p, canvas, { scale: 0.42 });
-        })
-        .catch(() => {});
-    } else if (canvas) {
-      const ctx2d = canvas.getContext('2d');
-      canvas.width = 230;
-      canvas.height = 290;
-      if (ctx2d) {
-        ctx2d.fillStyle = '#ffffff';
-        ctx2d.fillRect(0, 0, 230, 290);
-        ctx2d.fillStyle = '#1e3a5f';
-        ctx2d.font = 'bold 11px Segoe UI, sans-serif';
-        ctx2d.fillText(doc.title.slice(0, 32), 12, 26);
-        ctx2d.fillStyle = '#475569';
-        ctx2d.font = '10px Segoe UI, sans-serif';
-        ctx2d.fillText(`${doc.authors_display.slice(0, 34)} (${doc.year ?? 'n.d.'})`, 12, 44);
-        const words = (doc.abstract_text || 'Click Open Tab to view full document.').split(/\s+/);
-        let line = '';
-        let y = 70;
-        for (const w of words) {
-          if ((line + w).length > 34) {
-            ctx2d.fillText(line, 12, y);
-            line = w + ' ';
-            y += 14;
-            if (y > 272) break;
-          } else {
-            line += w + ' ';
+    const scrollGrid = host.querySelector<HTMLElement>('#dm-preview-scroll-grid');
+    const jumpIn = host.querySelector<HTMLInputElement>('#dm-prev-jump');
+    const totalLbl = host.querySelector<HTMLElement>('#dm-prev-total-lbl');
+
+    if (scrollGrid) {
+      let currentTotalPages = estTotalPages;
+
+      const setActiveCardInPlace = (p: number, notifySelect = false) => {
+        const clamped = Math.max(1, Math.min(currentTotalPages, p));
+        pState.previewPage = clamped;
+        if (jumpIn && document.activeElement !== jumpIn) {
+          jumpIn.value = String(clamped);
+        }
+        scrollGrid.querySelectorAll<HTMLElement>('[data-dm-page-card]').forEach((c) => {
+          c.classList.toggle('active', Number(c.dataset.dmPageCard) === clamped);
+        });
+        if (notifySelect) {
+          cb.onSelectPreviewPage?.(clamped);
+        }
+      };
+
+      const scrollToPreviewCard = (p: number, smooth = true) => {
+        const clamped = Math.max(1, Math.min(currentTotalPages, p));
+        setActiveCardInPlace(clamped, true);
+        const card = scrollGrid.querySelector<HTMLElement>(`[data-dm-page-card="${clamped}"]`);
+        if (card) {
+          card.scrollIntoView({ block: 'nearest', behavior: smooth ? 'smooth' : 'auto' });
+        }
+      };
+
+      const commitJumpInput = () => {
+        if (!jumpIn) return;
+        const n = Number(jumpIn.value);
+        if (Number.isFinite(n) && n >= 1) {
+          scrollToPreviewCard(Math.round(n), true);
+        } else {
+          jumpIn.value = String(pState.previewPage || 1);
+        }
+      };
+      jumpIn?.addEventListener('change', commitJumpInput);
+      jumpIn?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitJumpInput();
+        }
+      });
+
+      const buildPageList = (totalP: number): number[] => {
+        if (pState.previewFilterAnnotated && annotatedPageSet.size > 0) {
+          return Array.from(annotatedPageSet)
+            .filter((p) => p >= 1 && p <= totalP)
+            .sort((a, b) => a - b);
+        }
+        const arr: number[] = [];
+        for (let p = 1; p <= totalP; p++) arr.push(p);
+        return arr;
+      };
+
+      const renderCardsIntoGrid = (totalP: number, kind: 'pdf' | 'epub') => {
+        currentTotalPages = Math.max(1, totalP);
+        if (totalLbl) totalLbl.textContent = `/ ${currentTotalPages}`;
+        const pages = buildPageList(currentTotalPages);
+
+        scrollGrid.innerHTML = pages
+          .map((p) => {
+            const pHls = docHighlights.filter((h) => h.page === p);
+            const pBoxes = extra.boxAnnotations.filter((b) => b.page === p);
+            const pInks = extra.inkStrokes?.[p]?.length ?? 0;
+            const annCnt = pHls.length + pBoxes.length + (pInks > 0 ? 1 : 0);
+            const hlOverlays = pHls
+              .flatMap((h) =>
+                h.rects.map(
+                  (r) =>
+                    `<div class="dm-preview-mini-hl" style="left:${(r.left * 100).toFixed(1)}%;top:${(r.top * 100).toFixed(1)}%;width:${(r.width * 100).toFixed(1)}%;height:${(r.height * 100).toFixed(1)}%;background:${escapeHtml(h.color)};"></div>`
+                )
+              )
+              .join('');
+            const boxOverlays = pBoxes
+              .map(
+                (b) =>
+                  `<div class="dm-preview-mini-box" style="left:${(b.left * 100).toFixed(1)}%;top:${(b.top * 100).toFixed(1)}%;width:${(b.width * 100).toFixed(1)}%;height:${(b.height * 100).toFixed(1)}%;border-color:${escapeHtml(b.color)};"></div>`
+              )
+              .join('');
+
+            return `
+              <div
+                class="dm-preview-page-card ${p === (pState.previewPage || 1) ? 'active' : ''}"
+                data-dm-page-card="${p}"
+                title="${kind === 'epub' ? 'Chapter' : 'Page'} ${p} of ${currentTotalPages} — Click to select/jump, Double-click (or click Open ↗) to open in Reader"
+              >
+                <div class="dm-preview-canvas-stage">
+                  ${
+                    kind === 'pdf'
+                      ? `<canvas data-dm-page-canvas="${p}"></canvas>${hlOverlays}${boxOverlays}`
+                      : `<div style="padding:10px 8px;text-align:left;font-size:${previewCols === 4 ? '8.5px' : '10.5px'};line-height:1.35;color:#1e293b;width:100%;height:100%;overflow:hidden;background:#fffdf8;">
+                          <div style="font-weight:700;color:#0f172a;margin-bottom:4px;border-bottom:1px solid #e2e8f0;padding-bottom:3px;">Ch. ${p}</div>
+                          <div style="font-weight:600;margin-bottom:4px;">${escapeHtml(doc.title.slice(0, 48))}</div>
+                          <div style="color:#475569;">${escapeHtml((doc.abstract_text || 'Reflowable EPUB 3 chapter section.').slice(0, previewCols === 4 ? 55 : 140))}</div>
+                        </div>`
+                  }
+                </div>
+                <div class="dm-preview-card-footer">
+                  <span>${kind === 'epub' ? `ch.${p}` : `p.${p}`}${annCnt > 0 ? ` · ★${annCnt}` : ''}</span>
+                  <button class="dm-preview-open-pill" data-dm-open-p="${p}" title="Open Reader at ${kind === 'epub' ? 'chapter' : 'page'} ${p}">Open ↗</button>
+                </div>
+              </div>`;
+          })
+          .join('');
+
+        scrollGrid.querySelectorAll<HTMLElement>('[data-dm-page-card]').forEach((card) => {
+          const p = Number(card.dataset.dmPageCard) || 1;
+          card.addEventListener('click', (ev) => {
+            if ((ev.target as HTMLElement).closest('[data-dm-open-p]')) return;
+            setActiveCardInPlace(p, true);
+          });
+          card.addEventListener('dblclick', () => {
+            setActiveCardInPlace(p, false);
+            cb.onOpenDocAtPage?.(doc.id, p);
+          });
+        });
+
+        scrollGrid.querySelectorAll<HTMLButtonElement>('[data-dm-open-p]').forEach((btn) => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const p = Number(btn.dataset.dmOpenP) || 1;
+            setActiveCardInPlace(p, false);
+            cb.onOpenDocAtPage?.(doc.id, p);
+          });
+        });
+
+        if ((pState.previewPage || 1) > 1) {
+          const initCard = scrollGrid.querySelector<HTMLElement>(
+            `[data-dm-page-card="${pState.previewPage}"]`
+          );
+          if (initCard) {
+            scrollGrid.scrollTop = Math.max(0, initCard.offsetTop - 8);
           }
         }
-        if (y <= 272 && line) ctx2d.fillText(line, 12, y);
+      };
+
+      // Scroll-spy so scrolling down through pages automatically tracks the current visible page
+      let rafScroll = false;
+      scrollGrid.addEventListener(
+        'scroll',
+        () => {
+          if (rafScroll) return;
+          rafScroll = true;
+          window.requestAnimationFrame(() => {
+            rafScroll = false;
+            if (!scrollGrid.isConnected) return;
+            const gRect = scrollGrid.getBoundingClientRect();
+            const probeY = gRect.top + Math.min(90, gRect.height * 0.25);
+            let bestP = pState.previewPage || 1;
+            let bestDist = Infinity;
+            scrollGrid.querySelectorAll<HTMLElement>('[data-dm-page-card]').forEach((c) => {
+              const r = c.getBoundingClientRect();
+              const d =
+                probeY >= r.top && probeY <= r.bottom
+                  ? 0
+                  : Math.min(Math.abs(r.top - probeY), Math.abs(r.bottom - probeY));
+              if (d < bestDist) {
+                bestDist = d;
+                bestP = Number(c.dataset.dmPageCard) || 1;
+              }
+            });
+            if (bestP !== pState.previewPage) {
+              setActiveCardInPlace(bestP, false);
+            }
+          });
+        },
+        { passive: true }
+      );
+
+      const isSeedDemo = doc.id.startsWith('doc-');
+      const hasPdfBytes =
+        doc.doc_kind === 'pdf' &&
+        Boolean(doc.localPdfBytes || (isTauriRuntime() && doc.content_blake3) || isSeedDemo);
+
+      if (hasPdfBytes) {
+        renderCardsIntoGrid(estTotalPages, 'pdf');
+        const src = doc.localPdfBytes
+          ? { data: doc.localPdfBytes, password: extra.pdfPassword }
+          : isTauriRuntime() && doc.content_blake3
+            ? {
+                url: studioCasUrl(doc.content_blake3, 'pdf'),
+                blake3: doc.content_blake3,
+                ext: 'pdf',
+                password: extra.pdfPassword,
+              }
+            : { data: getOrBuildSyntheticPdfBytes(doc), password: extra.pdfPassword };
+
+        let disposed = false;
+        let io: IntersectionObserver | null = null;
+        hostWithCleanup.__dmPrevCleanup = () => {
+          disposed = true;
+          io?.disconnect();
+          io = null;
+        };
+
+        void loadPdfDocument(`mini-${doc.id}`, src)
+          .then((h) => {
+            if (disposed || hostWithCleanup.__dmPrevToken !== renderToken || !scrollGrid.isConnected) {
+              return;
+            }
+            if (h.numPages !== currentTotalPages) {
+              renderCardsIntoGrid(h.numPages, 'pdf');
+            }
+            const targetScale = previewCols === 1 ? 0.62 : previewCols === 2 ? 0.38 : 0.25;
+            const renderedSet = new Set<number>();
+            const renderingSet = new Set<number>();
+
+            const hydrateThumb = async (pNum: number) => {
+              if (disposed || renderedSet.has(pNum) || renderingSet.has(pNum)) return;
+              const cv = scrollGrid.querySelector<HTMLCanvasElement>(`[data-dm-page-canvas="${pNum}"]`);
+              if (!cv) return;
+              renderingSet.add(pNum);
+              try {
+                await renderPdfPageToCanvas(h.doc, pNum, cv, { scale: targetScale });
+                renderedSet.add(pNum);
+              } catch {
+                // ignore cancelled canvas render
+              } finally {
+                renderingSet.delete(pNum);
+              }
+            };
+
+            // Immediately render initial visible batch for instant perceived speed
+            const eagerCount = previewCols === 4 ? 12 : previewCols === 2 ? 6 : 3;
+            const startPage = Math.max(1, pState.previewPage || 1);
+            const allCards = Array.from(scrollGrid.querySelectorAll<HTMLElement>('[data-dm-page-card]'));
+            const startIdx = Math.max(
+              0,
+              allCards.findIndex((c) => Number(c.dataset.dmPageCard) >= startPage)
+            );
+            for (const c of allCards.slice(startIdx, startIdx + eagerCount)) {
+              void hydrateThumb(Number(c.dataset.dmPageCard) || 1);
+            }
+
+            if (typeof IntersectionObserver !== 'undefined') {
+              io = new IntersectionObserver(
+                (entries) => {
+                  for (const ent of entries) {
+                    if (ent.isIntersecting) {
+                      const pNum = Number((ent.target as HTMLElement).dataset.dmPageCard) || 1;
+                      void hydrateThumb(pNum);
+                    }
+                  }
+                },
+                { root: scrollGrid, rootMargin: '420px 0px' }
+              );
+              allCards.forEach((c) => io?.observe(c));
+            }
+          })
+          .catch(() => {});
+      } else if (doc.doc_kind.startsWith('epub')) {
+        renderCardsIntoGrid(estTotalPages, 'epub');
+      } else {
+        scrollGrid.className = 'dm-preview-scroll-grid cols-1';
+        scrollGrid.innerHTML = `
+          <div style="padding:14px;background:var(--q-surface);border:1px solid var(--q-veryverydark);border-radius:4px;font-size:11.5px;line-height:1.5;">
+            <div style="font-weight:700;margin-bottom:4px;">${escapeHtml(doc.title)}</div>
+            <div style="color:var(--q-muted);margin-bottom:8px;">${escapeHtml(doc.authors_display)} (${doc.year ?? 'n.d.'})</div>
+            <div style="margin-bottom:10px;">${escapeHtml(doc.abstract_text || 'Bibliographic reference record without an attached local PDF yet.')}</div>
+            ${
+              cb.onAttachFileToVanilla
+                ? `<button class="aug-small-btn primary" id="dm-prev-attach-vanilla" style="width:100%;">Attach Local PDF / EPUB…</button>`
+                : ''
+            }
+          </div>`;
+        scrollGrid.querySelector('#dm-prev-attach-vanilla')?.addEventListener('click', () => {
+          cb.onAttachFileToVanilla?.(doc);
+        });
       }
     }
   }

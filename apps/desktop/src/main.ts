@@ -1837,8 +1837,8 @@ function renderApp() {
 
       <!-- Row 2: Classic Qiqqa StatusBar.xaml & StatusBarItem boxes -->
       <footer class="qiqqa-statusbar">
-        <button class="aug-small-btn" id="sb-version-btn" title="Click for v0.8.0 Manual &amp; Guide, or Shift+F1 for Configuration">
-          <strong>Qiqqa · Folio v0.8.0</strong>
+        <button class="aug-small-btn" id="sb-version-btn" title="Click for v0.9.0 Manual &amp; Guide, or Shift+F1 for Configuration">
+          <strong>Qiqqa · Folio v0.9.0</strong>
         </button>
         <button class="aug-small-btn" id="sb-cmdk-btn" title="Universal Command, Option, Theme &amp; Paper Finder (Ctrl+K)">
           ${icon('command', 12)} <strong>Ctrl+K</strong>
@@ -1887,7 +1887,7 @@ function renderApp() {
   });
   document.getElementById('sb-dark-btn')?.addEventListener('click', () => {
     const cur = loadAppearanceSettings();
-    cur.themeId = activePalette.scheme === 'dark' ? 'qiqqa-blue' : 'dark-slate';
+    cur.themeId = activePalette.scheme === 'dark' ? 'looseleaf' : 'dark-slate';
     saveAppearanceSettings(cur);
     state.appearance = cur;
     renderApp();
@@ -3262,7 +3262,7 @@ function renderQiqqaStartTab(container: HTMLElement) {
     onOpenManualTab: () => openToolMdiTab('manual', 'The Qiqqa Manual', 'book'),
     onOpenAbout: () => {
       window.alert(
-        'Qiqqa Classic · Folio Studio v0.8.0\n\nClean-sheet Rust + Tauri v2 Customizable Research OS with full Qiqqa Manual parity + 2026 Scholarly Workflow Suite.\n\n• 100% Local-First (0 Cloud LLMs, 0 Proprietary Web Storage)\n• Calibrated PDF.js 6 Text Selection, 12-Colour Highlighting, Dynamic Full-Width Reflow & Local CPU OCR (Windows Native + WASM Tesseract)\n• 16 Curated Themes + Custom Palette + Reshapable/Movable Sidebars (Left/Right/Bottom/Float)\n• Inspiring Home Hub, Literature Synthesis Matrix, Discourse QCE/CiTO Ledger, JabRef BibTeX Linter & Universal Ctrl+K Command Finder\n• Dual-Licensed MIT OR Apache-2.0'
+        'Qiqqa Classic · Folio Studio v0.9.0\n\nClean-sheet Rust + Tauri v2 Customizable Research OS with full Qiqqa Manual parity + Looseleaf Hand-Drawn Paper & Ink Default Theme + 2026 Scholarly Workflow Suite.\n\n• 100% Local-First (0 Cloud LLMs, 0 Proprietary Web Storage)\n• Continuous Multi-Page Document Preview (1-Up, 2-Up & 4-Up Side-by-Side) + Dynamic Full-Width PDF Reflow\n• Calibrated PDF.js 6 Text Selection, 12-Colour Highlighting & Local CPU OCR (Windows Native + WASM Tesseract)\n• 17 Curated Themes (Looseleaf Default + Classic Qiqqa Powder Blue + Dark/OLED) + Reshapable/Movable Sidebars\n• Dual-Licensed MIT OR Apache-2.0 (Looseleaf design & Kevin Sans MIT by Kevin T. Ngo)'
       );
     },
     onOpenWordEditor: () => openToolMdiTab('word'),

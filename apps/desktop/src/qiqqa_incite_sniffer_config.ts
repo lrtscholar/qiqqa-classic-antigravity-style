@@ -2855,7 +2855,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
     const checked = (e.target as HTMLInputElement).checked;
     c.darkMode = checked;
     const cur = loadAppearanceSettings();
-    cur.themeId = checked ? 'dark-slate' : 'qiqqa-blue';
+    cur.themeId = checked ? 'dark-slate' : 'looseleaf';
     saveAppearanceSettings(cur);
     ctx.onApplyAppearance();
   });

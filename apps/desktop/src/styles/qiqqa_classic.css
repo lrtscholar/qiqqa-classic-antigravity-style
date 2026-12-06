@@ -2776,3 +2776,481 @@ select option {
   gap: 4px !important;
 }
 
+/* ============================================================================
+   4-Up Side-by-Side PDF Reader Grid + Multi-Page Scrollable Document Preview Tab
+   ============================================================================ */
+.pdf-pages-grid.layout-4up {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  justify-content: safe center;
+  align-items: start;
+  gap: 12px;
+}
+
+.infobar-scroll.preview-tab-active {
+  overflow: hidden;
+}
+
+.dm-preview-panel-fill {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-height: 0;
+  gap: 6px;
+}
+
+.dm-abstract-details {
+  border: 1px solid var(--q-verydark);
+  border-radius: 4px;
+  background: var(--q-surface);
+  flex-shrink: 0;
+}
+
+.dm-abstract-details > summary {
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  background: var(--q-light);
+  color: var(--q-text);
+  user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.dm-preview-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-height: 280px;
+  border: 1px solid var(--q-veryverydark);
+  border-radius: 4px;
+  background: var(--q-surface);
+  overflow: hidden;
+}
+
+.dm-preview-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 5px 7px;
+  background: var(--q-light);
+  border-bottom: 1px solid var(--q-verydark);
+  flex-shrink: 0;
+}
+
+.dm-preview-col-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.dm-preview-scroll-grid {
+  flex: 1 1 0%;
+  min-height: 240px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px;
+  background: var(--q-base);
+  display: grid;
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: 8px;
+}
+
+.dm-preview-scroll-grid.cols-1 {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.dm-preview-scroll-grid.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.dm-preview-scroll-grid.cols-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.dm-preview-page-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: max-content;
+  background: var(--q-surface);
+  border: 1.5px solid var(--q-veryverydark);
+  border-radius: 3px;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.14);
+  transition: transform 0.1s ease, border-color 0.1s ease, box-shadow 0.1s ease;
+}
+
+.dm-preview-page-card:hover {
+  border-color: var(--q-link);
+  box-shadow: 0 3px 9px rgba(15, 23, 42, 0.22);
+}
+
+.dm-preview-page-card.active {
+  border-color: var(--q-link);
+  box-shadow: 0 0 0 2px var(--q-link), 0 3px 8px rgba(15, 23, 42, 0.2);
+}
+
+.dm-preview-canvas-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 612 / 792;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.dm-preview-canvas-stage canvas {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+  object-fit: contain;
+}
+
+.dm-preview-mini-hl {
+  position: absolute;
+  pointer-events: none;
+  mix-blend-mode: multiply;
+  opacity: 0.55;
+  border-radius: 1px;
+}
+
+.dm-preview-mini-box {
+  position: absolute;
+  pointer-events: none;
+  border: 1.5px solid #2563eb;
+  background: rgba(59, 130, 246, 0.14);
+  border-radius: 1px;
+}
+
+.dm-preview-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 2px 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: var(--q-verylight);
+  color: var(--q-text);
+  border-top: 1px solid var(--q-verydark);
+}
+
+.dm-preview-scroll-grid.cols-4 .dm-preview-card-footer {
+  padding: 1px 3px;
+  font-size: 9.5px;
+}
+
+.dm-preview-open-pill {
+  border: none;
+  background: transparent;
+  color: var(--q-link);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.dm-preview-open-pill:hover {
+  text-decoration: underline;
+}
+
+/* ============================================================================
+   LOOSELEAF THEME ("shadcn/ui, drawn by hand" — MIT, Kevin T. Ngo)
+   Authentic paper stocks, fountain-pen outlines, yellow highlighter swipes,
+   terracotta marker buttons, sage desk mat & bundled MIT Kevin Sans typeface.
+   ============================================================================ */
+@font-face {
+  font-family: "Kevin Sans";
+  src: url("/fonts/KevinSans-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Kevin Sans";
+  src: url("/fonts/KevinSans-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Kevin Sans Hand";
+  src: url("/fonts/KevinSans-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  size-adjust: 90%;
+  ascent-override: 118%;
+  descent-override: 56%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Kevin Sans Hand";
+  src: url("/fonts/KevinSans-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  size-adjust: 90%;
+  ascent-override: 118%;
+  descent-override: 56%;
+  line-gap-override: 0%;
+}
+
+[data-q-theme="looseleaf"] {
+  --ll-desk: #a8c8bb;
+  --ll-desk-deep: #93b4a7;
+  --ll-paper: #f8f5ee;
+  --ll-paper-shade: #ece6da;
+  --ll-slip: #fbf8f1;
+  --ll-card: #fbf6e9;
+  --ll-pad: #f8f2de;
+  --ll-photo: #fffdf6;
+  --ll-check: #dfe9d8;
+  --ll-rule-blue: #8fb0d4;
+  --ll-rule-red: #d9776a;
+  --ll-pad-rule: #b2c3dc;
+  --ll-ink: #2a2420;
+  --ll-ink-soft: #4a423b;
+  --ll-ink-you: #2c4f9e;
+  --ll-pencil-mark: #6b6660;
+  --ll-marker: #df6b3c;
+  --ll-hi: #f8dc4c;
+  --ll-sticky-yellow: #f7e38a;
+  --ll-radius-hand: 3px 8px 4px 7px / 7px 4px 8px 3px;
+  --ll-radius-card: 4px 9px 5px 8px / 8px 5px 9px 4px;
+  --ll-shadow-ink: 1.5px 2px 0 rgba(42, 36, 32, 0.2);
+  --ll-shadow-card: 2px 2.5px 0 rgba(42, 36, 32, 0.16), 0 8px 18px -6px rgba(58, 44, 30, 0.18);
+  --ll-shadow-paper: 0 1px 1.5px rgba(58, 44, 30, 0.22), 0 12px 24px -8px rgba(58, 44, 30, 0.24);
+}
+
+/* Sage Desk Mat backdrop on top tab bar, reading stage & bottom status strip */
+[data-q-theme="looseleaf"] .qiqqa-main-window {
+  background-color: var(--ll-desk);
+  background-image: radial-gradient(ellipse 120% 100% at 50% 40%, transparent 58%, rgba(58, 44, 30, 0.07));
+  color: var(--ll-ink);
+}
+
+[data-q-theme="looseleaf"] .dtl-tabbar {
+  background: linear-gradient(180deg, #9fc0b3 0%, #a8c8bb 100%) !important;
+  border-bottom: 1.8px solid var(--ll-ink) !important;
+  padding-top: 4px;
+}
+
+[data-q-theme="looseleaf"] .dtl-tab {
+  background: var(--ll-slip) !important;
+  color: var(--ll-ink-soft) !important;
+  border: 1.5px solid var(--ll-pencil-mark) !important;
+  border-bottom: none !important;
+  border-radius: 5px 9px 0 0 / 8px 4px 0 0 !important;
+  margin-right: 3px;
+}
+
+[data-q-theme="looseleaf"] .dtl-tab:hover {
+  background: #fdf6d8 !important;
+  color: var(--ll-ink) !important;
+  border-color: var(--ll-ink) !important;
+}
+
+[data-q-theme="looseleaf"] .dtl-tab.active {
+  background: linear-gradient(104deg, rgba(248, 220, 76, 0.35) 0%, rgba(248, 220, 76, 0.88) 8%, rgba(248, 220, 76, 0.76) 92%, rgba(248, 220, 76, 0.3) 100%), var(--ll-paper) !important;
+  color: var(--ll-ink) !important;
+  border: 1.8px solid var(--ll-ink) !important;
+  border-bottom-color: var(--ll-paper) !important;
+  font-weight: 700;
+  box-shadow: 2px -1px 0 rgba(42, 36, 32, 0.14);
+}
+
+/* Toolbars & Ribbons as Crisp Warm Paper Strips with Pen Borders */
+[data-q-theme="looseleaf"] .augmented-toolbar,
+[data-q-theme="looseleaf"] .q-ribbon,
+[data-q-theme="looseleaf"] .pdf-subtoolbar-strip,
+[data-q-theme="looseleaf"] .q-sub-tabs {
+  background: var(--ll-paper) !important;
+  border-bottom: 1.6px solid var(--ll-ink) !important;
+}
+
+/* Hand-Drawn Ink Buttons + Misregistered Marker & Highlighter States */
+[data-q-theme="looseleaf"] .aug-small-btn,
+[data-q-theme="looseleaf"] .dtl-quick-btn,
+[data-q-theme="looseleaf"] .q-sb-hdr-btn {
+  background: var(--ll-slip);
+  color: var(--ll-ink);
+  border: 1.5px solid var(--ll-ink);
+  border-radius: var(--ll-radius-hand);
+  box-shadow: var(--ll-shadow-ink);
+  transition: transform 0.09s ease, background-color 0.12s ease, box-shadow 0.09s ease;
+}
+
+[data-q-theme="looseleaf"] .aug-small-btn:hover,
+[data-q-theme="looseleaf"] .dtl-quick-btn:hover {
+  background: #fdf2ba;
+  color: var(--ll-ink);
+  transform: translate(-0.5px, -0.5px);
+}
+
+[data-q-theme="looseleaf"] .aug-small-btn:active,
+[data-q-theme="looseleaf"] .dtl-quick-btn:active {
+  transform: translateY(1px);
+  box-shadow: 0.5px 0.5px 0 rgba(42, 36, 32, 0.24);
+}
+
+/* Terracotta / Warm Marker Primary Button (WCAG AAA 8.1:1 dark ink on warm marker wash) */
+[data-q-theme="looseleaf"] .aug-small-btn.primary,
+[data-q-theme="looseleaf"] .q-home-hero-btn.primary,
+[data-q-theme="looseleaf"] .dtl-unsplit-pill {
+  background: linear-gradient(104deg, #f8be9f 0%, #f4a57e 52%, #f9cb97 100%) !important;
+  color: var(--ll-ink) !important;
+  border: 1.7px solid var(--ll-ink) !important;
+  border-radius: var(--ll-radius-hand) !important;
+  box-shadow: 2px 2px 0 rgba(42, 36, 32, 0.26) !important;
+  font-weight: 700 !important;
+}
+
+[data-q-theme="looseleaf"] .aug-small-btn.primary:hover,
+[data-q-theme="looseleaf"] .q-home-hero-btn.primary:hover,
+[data-q-theme="looseleaf"] .dtl-unsplit-pill:hover {
+  background: linear-gradient(104deg, #fad0b8 0%, #f7b391 52%, #fbe09c 100%) !important;
+  filter: none !important;
+}
+
+/* Highlighter-Pressed Checked Toolbar Buttons & Sub-Tabs */
+[data-q-theme="looseleaf"] .aug-toolbar-btn,
+[data-q-theme="looseleaf"] .q-ribbon-btn {
+  border-radius: var(--ll-radius-hand);
+  color: var(--ll-ink);
+}
+
+[data-q-theme="looseleaf"] .aug-toolbar-btn:hover,
+[data-q-theme="looseleaf"] .q-ribbon-btn:hover {
+  background: rgba(248, 220, 76, 0.42) !important;
+  border: 1.5px solid var(--ll-ink) !important;
+}
+
+[data-q-theme="looseleaf"] .aug-toolbar-btn.checked,
+[data-q-theme="looseleaf"] .q-sub-tab.active,
+[data-q-theme="looseleaf"] .q-preset-card.active,
+[data-q-theme="looseleaf"] .q-theme-card-btn.active {
+  background: var(--ll-hi) !important;
+  color: var(--ll-ink) !important;
+  border: 1.7px solid var(--ll-ink) !important;
+  border-radius: var(--ll-radius-hand) !important;
+  box-shadow: 1.5px 2px 0 rgba(42, 36, 32, 0.22) !important;
+  font-weight: 700;
+}
+
+/* Legal Order Pad Sidebars with Ruled Notebook Lines & Red Left Margin Rule */
+[data-q-theme="looseleaf"] .q-adaptive-sidebar-pane,
+[data-q-theme="looseleaf"] .doc-meta-panel {
+  background-color: var(--ll-pad);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 23px,
+    rgba(143, 176, 212, 0.22) 23px,
+    rgba(143, 176, 212, 0.22) 24px
+  );
+  box-shadow: inset 3px 0 0 rgba(217, 119, 106, 0.42);
+}
+
+/* Index Cards, Home Hub Widgets, Modals & Drawers */
+[data-q-theme="looseleaf"] .q-home-card,
+[data-q-theme="looseleaf"] .infobar-item,
+[data-q-theme="looseleaf"] .qiqqa-modal-card,
+[data-q-theme="looseleaf"] .q-appearance-drawer,
+[data-q-theme="looseleaf"] .q-floating-sidebar-win {
+  background: var(--ll-slip);
+  border: 1.6px solid var(--ll-ink) !important;
+  border-radius: var(--ll-radius-card) !important;
+  box-shadow: var(--ll-shadow-card) !important;
+}
+
+[data-q-theme="looseleaf"] .infobar-header,
+[data-q-theme="looseleaf"] .q-sb-custom-hdr {
+  background: var(--ll-paper-shade) !important;
+  color: var(--ll-ink) !important;
+  border-bottom: 1.4px solid var(--ll-ink) !important;
+}
+
+/* Sticky Note Wisdom Quote Banner on Home Hub */
+[data-q-theme="looseleaf"] .q-home-quote-banner {
+  background: linear-gradient(180deg, #f9ea9a 0%, var(--ll-sticky-yellow) 100%) !important;
+  color: var(--ll-ink) !important;
+  border: 1.6px solid var(--ll-ink) !important;
+  border-radius: var(--ll-radius-card) !important;
+  box-shadow: 2px 4px 0 rgba(58, 44, 30, 0.18), 0 10px 14px -8px rgba(58, 44, 30, 0.28) !important;
+}
+
+/* Library Catalog Rows & Highlighter Selection */
+[data-q-theme="looseleaf"] .q-cat-item {
+  background: var(--ll-paper);
+  border-bottom: 1px dashed rgba(107, 102, 96, 0.45);
+}
+
+[data-q-theme="looseleaf"] .q-cat-item:hover {
+  background: #fbf4da;
+}
+
+[data-q-theme="looseleaf"] .q-cat-item.selected {
+  background: #fcefad !important;
+  border-left: 4px solid var(--ll-marker) !important;
+  color: var(--ll-ink) !important;
+}
+
+/* Fountain-Pen Inputs & Focus Rings (never touches .pdf-page-sheet or .pdf-text-layer!) */
+[data-q-theme="looseleaf"] input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]),
+[data-q-theme="looseleaf"] select,
+[data-q-theme="looseleaf"] textarea {
+  background-color: var(--ll-photo);
+  color: var(--ll-ink);
+  border: 1.5px solid var(--ll-pencil-mark);
+  border-radius: 3px 6px 3px 5px / 5px 3px 6px 3px;
+}
+
+[data-q-theme="looseleaf"] input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):focus,
+[data-q-theme="looseleaf"] select:focus,
+[data-q-theme="looseleaf"] textarea:focus {
+  border-color: var(--ll-ink-you);
+  outline: 2px solid rgba(44, 79, 158, 0.28);
+  outline-offset: 1px;
+}
+
+/* PDF Stage as Looseleaf Sage Desk Mat with Crisp Untouched Paper Sheets */
+[data-q-theme="looseleaf"] .pdf-reading-stage,
+[data-q-theme="looseleaf"] .dm-preview-scroll-grid {
+  background-color: var(--ll-desk);
+  background-image: radial-gradient(ellipse 115% 95% at 50% 42%, transparent 55%, rgba(58, 44, 30, 0.1));
+}
+
+[data-q-theme="looseleaf"] .pdf-page-sheet {
+  border: 1.5px solid var(--ll-ink);
+  box-shadow: var(--ll-shadow-paper);
+}
+
+[data-q-theme="looseleaf"] .qiqqa-statusbar {
+  background: #96b8aa !important;
+  color: var(--ll-ink) !important;
+  border-top: 1.6px solid var(--ll-ink) !important;
+}
+
+[data-q-theme="looseleaf"] .status-pill-btn {
+  background: var(--ll-slip) !important;
+  color: var(--ll-ink) !important;
+  border: 1.3px solid var(--ll-ink) !important;
+  border-radius: var(--ll-radius-hand) !important;
+}
+
+

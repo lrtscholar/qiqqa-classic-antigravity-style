@@ -57,7 +57,7 @@ import {
 } from './theme_and_layout';
 
 export type PdfToolMode = 'hand' | 'annotation' | 'highlight' | 'ink' | 'select' | 'camera';
-export type PdfZoomLayout = '1up' | '2up' | 'nup' | 'whole';
+export type PdfZoomLayout = '1up' | '2up' | '4up' | 'nup' | 'whole';
 export type InlinePdfSplitMode = 'none' | 'vertical' | 'horizontal';
 export type PdfFitMode = 'width' | 'page' | 'manual';
 
@@ -265,22 +265,30 @@ function computeTargetScaleForStage(
   const stageH = stageEl.clientHeight;
   if (stageW < 120) return manualScale;
 
-  const cols = pane === 'primary' && rs.zoomLayout === '2up' ? 2 : 1;
-  const colGap = cols === 2 ? 16 : 0;
-  // Account for 32px stage padding + 2px sheet border + 8px scrollbar/rounding headroom = 42px
-  const horizPad = 42;
+  const cols =
+    pane === 'primary'
+      ? rs.zoomLayout === '4up'
+        ? 4
+        : rs.zoomLayout === '2up'
+          ? 2
+          : 1
+      : 1;
+  const colGap = cols === 4 ? 36 : cols === 2 ? 16 : 0;
+  // Account for 32px stage padding + 2px per-sheet border + 8px scrollbar/rounding headroom
+  const horizPad = 40 + cols * 2;
   const vertPad = rs.continuousScroll ? 40 : 44;
   const cropMul = rs.columnCrop ? 1.14 : 1.0;
+  const minScale = cols > 1 ? 0.18 : 0.42;
 
   if (fitMode === 'page' || (pane === 'primary' && rs.zoomLayout === 'whole' && fitMode !== 'manual')) {
     const sw = (stageW - horizPad - colGap) / (cols * Math.max(1, baseW) * cropMul);
     const sh = stageH > 120 ? (stageH - vertPad) / (Math.max(1, baseH) * cropMul) : sw;
-    return Number(Math.max(0.4, Math.min(4.2, Math.min(sw, sh))).toFixed(3));
+    return Number(Math.max(minScale, Math.min(4.2, Math.min(sw, sh))).toFixed(3));
   }
 
   if (fitMode === 'width') {
     const sw = (stageW - horizPad - colGap) / (cols * Math.max(1, baseW) * cropMul);
-    return Number(Math.max(0.42, Math.min(4.5, sw)).toFixed(3));
+    return Number(Math.max(minScale, Math.min(4.5, sw)).toFixed(3));
   }
 
   return manualScale;
@@ -499,6 +507,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
       onAutoFindBibtex: ctx.onAutoFindBibtex,
       onOpenAnnotationReport: ctx.onOpenAnnotationReport,
       onOpenDocAtPage: (_id, p) => scrollReaderToPage(p, 'primary'),
+      onSelectPreviewPage: (p) => scrollReaderToPage(p, 'primary'),
       onToast: ctx.onToast,
     });
   };
@@ -686,6 +695,9 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
             <button class="aug-small-btn" id="pr-btn-zin" title="Zoom In (Ctrl+=)" style="padding:2px 6px;font-weight:700;">+</button>
             <button class="aug-small-btn ${rs.fitMode === 'width' ? 'primary' : ''}" id="pr-btn-fit-width" title="Dynamically fit PDF page to full available stage width (W or Ctrl+0)">Fit Width</button>
             <button class="aug-small-btn ${rs.fitMode === 'page' ? 'primary' : ''}" id="pr-btn-fit-page" title="Fit whole page inside viewport height &amp; width (F)">Fit Page</button>
+            <button class="aug-small-btn ${rs.zoomLayout === '1up' && rs.continuousScroll ? 'primary' : ''}" id="pr-layout-1up" title="1-Up: 1 page across continuous scroll">1p</button>
+            <button class="aug-small-btn ${rs.zoomLayout === '2up' ? 'primary' : ''}" id="pr-layout-2up" title="2-Up: 2 pages side-by-side continuous scroll">2p</button>
+            <button class="aug-small-btn ${rs.zoomLayout === '4up' ? 'primary' : ''}" id="pr-layout-4up" title="4-Up: 4 pages side-by-side overview scroll">4p</button>
           </div>
 
           <div class="aug-spacer" style="height:24px;"></div>
@@ -828,7 +840,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
               tabindex="0"
               style="outline:none;flex:${rs.inlineSplitMode !== 'none' ? `${rs.inlineSplitRatio * 100} 1 0%` : '1 1 0%'};"
             >
-              <div class="pdf-pages-grid ${rs.zoomLayout === '2up' ? 'layout-2up' : rs.zoomLayout === 'nup' ? 'layout-nup' : 'layout-1up'}" id="pr-pages-host">
+              <div class="pdf-pages-grid ${rs.zoomLayout === '4up' ? 'layout-4up' : rs.zoomLayout === '2up' ? 'layout-2up' : rs.zoomLayout === 'nup' ? 'layout-nup' : 'layout-1up'}" id="pr-pages-host">
                 ${
                   isEpub
                     ? renderEpubReaderCardHtml(doc, rs, epubChapters)
@@ -1725,8 +1737,8 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   };
   const applyFitWidthNow = () => {
     rs.fitMode = 'width';
-    const layoutChanged = rs.zoomLayout === 'whole' || rs.zoomLayout === 'nup' || !rs.continuousScroll;
-    if (rs.zoomLayout === 'whole' || rs.zoomLayout === 'nup') rs.zoomLayout = '1up';
+    const layoutChanged = rs.zoomLayout !== '1up' || !rs.continuousScroll;
+    rs.zoomLayout = '1up';
     rs.continuousScroll = true;
     if (!layoutChanged && primaryViewportCtrl) {
       primaryViewportCtrl.rescaleInPlace();
@@ -1752,6 +1764,15 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   container.querySelector('#pr-btn-zin')?.addEventListener('click', () => applyZoomDelta(0.15));
   container.querySelector('#pr-btn-fit-width')?.addEventListener('click', applyFitWidthNow);
   container.querySelector('#pr-btn-fit-page')?.addEventListener('click', applyFitPageNow);
+  const applyPageColsNow = (layout: '1up' | '2up' | '4up') => {
+    rs.zoomLayout = layout;
+    rs.continuousScroll = true;
+    rs.fitMode = 'width';
+    ctx.onRerender();
+  };
+  container.querySelector('#pr-layout-1up')?.addEventListener('click', () => applyPageColsNow('1up'));
+  container.querySelector('#pr-layout-2up')?.addEventListener('click', () => applyPageColsNow('2up'));
+  container.querySelector('#pr-layout-4up')?.addEventListener('click', () => applyPageColsNow('4up'));
 
   const btnOcr = container.querySelector<HTMLElement>('#pr-btn-ocr');
   btnOcr?.addEventListener('click', () => {
@@ -2058,9 +2079,19 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
       {
         label: '2 Pages Across — Continuous Spread Scroll',
         checked: rs.zoomLayout === '2up' && rs.continuousScroll,
-        shortcut: 'Alt+2',
         onClick: () => {
           rs.zoomLayout = '2up';
+          rs.fitMode = 'width';
+          rs.continuousScroll = true;
+          ctx.onRerender();
+        },
+      },
+      {
+        label: '4 Pages Across — Continuous 4-Up Overview Scroll',
+        checked: rs.zoomLayout === '4up' && rs.continuousScroll,
+        onClick: () => {
+          rs.zoomLayout = '4up';
+          rs.fitMode = 'width';
           rs.continuousScroll = true;
           ctx.onRerender();
         },

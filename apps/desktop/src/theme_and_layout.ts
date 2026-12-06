@@ -17,6 +17,7 @@ function escapeHtml(s: string): string {
 // ============================================================================
 
 export type ThemeId =
+  | 'looseleaf'
   | 'qiqqa-blue'
   | 'qiqqa-silver'
   | 'daylight-ivory'
@@ -35,7 +36,7 @@ export type ThemeId =
   | 'hc-dark'
   | 'custom';
 
-export type UiFontFamilyId = 'system' | 'humanist' | 'serif' | 'mono' | 'dyslexic';
+export type UiFontFamilyId = 'system' | 'looseleaf' | 'humanist' | 'serif' | 'mono' | 'dyslexic';
 export type UiDensityId = 'compact' | 'comfortable' | 'spacious';
 export type PdfPaperTintId =
   | 'white'
@@ -68,7 +69,25 @@ export interface ThemePaletteTokens {
 }
 
 export const CURATED_THEMES: ThemePaletteTokens[] = [
-  // Classic & Daylight (5)
+  // Classic & Daylight (6 — Looseleaf Default + Classic Qiqqa)
+  {
+    id: 'looseleaf',
+    name: 'Looseleaf — Hand-Drawn Paper (Default)',
+    category: 'Classic & Daylight',
+    scheme: 'light',
+    base: '#a8c8bb',
+    light: '#f8f2de',
+    verylight: '#fbf8f1',
+    verydark: '#d8d0c0',
+    veryverydark: '#2a2420',
+    surface: '#f8f5ee',
+    text: '#2a2420',
+    muted: '#4a433c',
+    link: '#2c4f9e',
+    bibtexOk: '#dfe9d8',
+    bibtexMissing: '#ece6da',
+    bibtexErr: '#f6b8b0',
+  },
   {
     id: 'qiqqa-blue',
     name: 'Classic Qiqqa Powder Blue',
@@ -385,15 +404,16 @@ export interface AppearanceSettings {
 }
 
 const APPEARANCE_STORAGE_KEY = 'folio_appearance_v7';
+const LOOSELEAF_DEFAULT_MIGRATION_KEY = 'folio_looseleaf_default_v090';
 
 export function createDefaultAppearanceSettings(): AppearanceSettings {
   return {
-    themeId: 'qiqqa-blue',
+    themeId: 'looseleaf',
     customColors: {
-      base: '#dde7f0',
-      surface: '#ffffff',
-      text: '#111827',
-      accent: '#0b5394',
+      base: '#a8c8bb',
+      surface: '#f8f5ee',
+      text: '#2a2420',
+      accent: '#df6b3c',
     },
     uiFontFamily: 'system',
     uiScalePct: 100,
@@ -409,13 +429,24 @@ export function loadAppearanceSettings(): AppearanceSettings {
   const def = createDefaultAppearanceSettings();
   try {
     const raw = localStorage.getItem(APPEARANCE_STORAGE_KEY);
-    if (!raw) return def;
+    if (!raw) {
+      localStorage.setItem(LOOSELEAF_DEFAULT_MIGRATION_KEY, '1');
+      return def;
+    }
     const parsed = JSON.parse(raw) as Partial<AppearanceSettings>;
-    return {
+    const merged: AppearanceSettings = {
       ...def,
       ...parsed,
       customColors: { ...def.customColors, ...(parsed.customColors ?? {}) },
     };
+    if (!localStorage.getItem(LOOSELEAF_DEFAULT_MIGRATION_KEY)) {
+      localStorage.setItem(LOOSELEAF_DEFAULT_MIGRATION_KEY, '1');
+      if (!parsed.themeId || parsed.themeId === 'qiqqa-blue') {
+        merged.themeId = 'looseleaf';
+        saveAppearanceSettings(merged);
+      }
+    }
+    return merged;
   } catch {
     return def;
   }
@@ -424,6 +455,7 @@ export function loadAppearanceSettings(): AppearanceSettings {
 export function saveAppearanceSettings(s: AppearanceSettings) {
   try {
     localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(s));
+    localStorage.setItem(LOOSELEAF_DEFAULT_MIGRATION_KEY, '1');
   } catch {
     // ignore storage quota errors
   }
@@ -493,6 +525,8 @@ export function resolveActivePalette(s: AppearanceSettings): ThemePaletteTokens 
 const FONT_STACKS: Record<UiFontFamilyId, string> = {
   system:
     "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', Roboto, 'Helvetica Neue', Arial, sans-serif",
+  looseleaf:
+    "'Kevin Sans Hand', 'Kevin Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
   humanist: "'Calibri', 'Optima', 'Candara', 'Segoe UI', sans-serif",
   serif: "'Georgia', 'Cambria', 'Charter', 'Times New Roman', serif",
   mono: "'JetBrains Mono', 'Cascadia Code', 'Fira Code', 'Consolas', monospace",
@@ -505,6 +539,7 @@ export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   root.setAttribute('data-theme', pal.scheme === 'dark' ? 'dark' : 'qiqqa');
   root.setAttribute('data-color-scheme', pal.scheme);
   root.setAttribute('data-v7-theme', pal.id);
+  root.setAttribute('data-q-theme', pal.id);
   root.setAttribute('data-density', s.uiDensity);
   root.setAttribute('data-paper-tint', s.pdfPaperTint);
   root.style.colorScheme = pal.scheme;
@@ -546,10 +581,13 @@ export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   root.style.setProperty('--accent-success', pal.scheme === 'dark' ? '#4ade80' : '#15803d');
   root.style.setProperty('--accent-danger', pal.scheme === 'dark' ? '#f87171' : '#b91c1c');
 
-  // Typography & Scale
-  const fontStack = FONT_STACKS[s.uiFontFamily] ?? FONT_STACKS.system;
+  // Typography & Scale (auto-selects Looseleaf's hand-lettered Kevin Sans when Looseleaf theme is active & font is Default)
+  const effectiveFontId: UiFontFamilyId =
+    s.themeId === 'looseleaf' && s.uiFontFamily === 'system' ? 'looseleaf' : s.uiFontFamily;
+  const fontStack = FONT_STACKS[effectiveFontId] ?? FONT_STACKS.system;
   const scale = Math.max(0.9, Math.min(1.25, (s.uiScalePct || 100) / 100));
   root.style.setProperty('--ui-font-sans', fontStack);
+  root.style.setProperty('--font-sans', fontStack);
   root.style.setProperty('--ui-scale', String(scale));
   root.style.setProperty('--ui-base-px', `${(12 * scale).toFixed(2)}px`);
   return pal;
@@ -1487,9 +1525,30 @@ export function openQuickAppearanceDrawer(opts: {
             </div>
           </div>
 
-          <!-- 16 Curated Themes -->
+          <!-- 17 Curated Themes (Looseleaf Default + Classic Qiqqa + 15 Scholarly) -->
           <div class="q-drawer-section">
-            <div class="q-drawer-sec-title">Curated Qiqqa &amp; Scholarly Themes (16 Built-In + Custom)</div>
+            <div class="q-drawer-sec-title">Primary Theme Switcher (Looseleaf Default ↔ Classic Qiqqa)</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
+              <button
+                class="q-preset-card ${a.themeId === 'looseleaf' ? 'active' : ''}"
+                data-qad-theme="looseleaf"
+                id="qad-featured-looseleaf"
+                style="text-align:left;"
+              >
+                <div style="font-weight:700;font-size:11.5px;">✎ Looseleaf (Default)</div>
+                <div style="font-size:10.5px;color:var(--q-muted);">Hand-drawn paper, ink &amp; highlighter</div>
+              </button>
+              <button
+                class="q-preset-card ${a.themeId === 'qiqqa-blue' ? 'active' : ''}"
+                data-qad-theme="qiqqa-blue"
+                id="qad-featured-qiqqa"
+                style="text-align:left;"
+              >
+                <div style="font-weight:700;font-size:11.5px;">🏛 Classic Qiqqa Blue</div>
+                <div style="font-size:10.5px;color:var(--q-muted);">Original WPF Powder Blue chrome</div>
+              </button>
+            </div>
+            <div class="q-drawer-sec-title">All Curated Themes (17 Built-In + Custom)</div>
             ${categories
               .map(
                 (cat) => `
@@ -1533,11 +1592,12 @@ export function openQuickAppearanceDrawer(opts: {
           <div class="q-drawer-section">
             <div class="q-drawer-sec-title">Typography, UI Density &amp; Scale</div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
-              <label style="font-size:11px;display:flex;flex-direction:column;gap:3px;">
+              <label style="font-size:11px;display:flex;flex-direction:column;gap:3px;min-width:0;">
                 <span>Interface Font</span>
-                <select id="qad-font" style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);">
-                  <option value="system" ${a.uiFontFamily === 'system' ? 'selected' : ''}>System Sans (Default)</option>
-                  <option value="humanist" ${a.uiFontFamily === 'humanist' ? 'selected' : ''}>Humanist Academic</option>
+                <select id="qad-font" style="width:100%;min-width:0;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);">
+                  <option value="system" ${a.uiFontFamily === 'system' ? 'selected' : ''}>Theme Default (Auto)</option>
+                  <option value="looseleaf" ${a.uiFontFamily === 'looseleaf' ? 'selected' : ''}>Looseleaf Hand (Kevin Sans)</option>
+                  <option value="humanist" ${a.uiFontFamily === 'humanist' ? 'selected' : ''}>Clean System / Humanist Sans</option>
                   <option value="serif" ${a.uiFontFamily === 'serif' ? 'selected' : ''}>Editorial Serif (Georgia/Charter)</option>
                   <option value="mono" ${a.uiFontFamily === 'mono' ? 'selected' : ''}>Technical Mono</option>
                   <option value="dyslexic" ${a.uiFontFamily === 'dyslexic' ? 'selected' : ''}>High-Legibility Wide</option>
