@@ -44,6 +44,13 @@ import {
   type PdfHighlightItem,
 } from './qiqqa_widgets';
 import { getOrBuildSyntheticPdfBytes } from './synthetic_pdf';
+import {
+  loadAppearanceSettings,
+  mountAdaptiveSidebarStage,
+  orderAndFilterSections,
+  saveAppearanceSettings,
+  type SidebarSectionMeta,
+} from './theme_and_layout';
 
 export type PdfToolMode = 'hand' | 'annotation' | 'highlight' | 'ink' | 'select' | 'camera';
 export type PdfZoomLayout = '1up' | '2up' | 'nup' | 'whole';
@@ -219,8 +226,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   const isEpub = doc.doc_kind.startsWith('epub');
   const isPdf = doc.doc_kind === 'pdf';
 
-  const leftVis = !rs.fullScreen && !rs.leftCollapsed;
-  const rightVis = !rs.fullScreen && !rs.rightCollapsed;
+  const appAppearance = loadAppearanceSettings();
 
   // Compute Left Discovery InfoBar Accordions (1-for-1 with PDFReadingControl.xaml Exhibit image006)
   const firstAuthorSurname = (doc.authors_display.split(/[,; ]/)[0] || '').toLowerCase();
@@ -311,7 +317,46 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
     `;
   })();
 
+  const refreshAnnotationMinimapInPlace = () => {
+    const gutter = container.querySelector<HTMLElement>('#pr-minimap-gutter');
+    if (!gutter) return;
+    const curApp = loadAppearanceSettings();
+    if (!curApp.minimapEnabled || isEpub) {
+      gutter.style.display = 'none';
+      return;
+    }
+    gutter.style.display = 'block';
+    const exNow = ensureDocExtraNormalized(ctx.getExtra(doc));
+    const ticks: string[] = [];
+    for (const hl of exNow.highlights ?? []) {
+      const yMid = hl.rects[0] ? hl.rects[0].top + hl.rects[0].height * 0.5 : 0.4;
+      const pct = Math.min(98, Math.max(1.5, ((hl.page - 1 + yMid) / Math.max(1, totalPages)) * 100));
+      ticks.push(
+        `<button class="q-minimap-tick" data-mm-page="${hl.page}" style="top:${pct.toFixed(2)}%;background:${escapeHtml(hl.color)};" title="p.${hl.page} Highlight (${escapeHtml(hl.semanticLabel || 'Highlight')}): ${escapeHtml(hl.text.slice(0, 64))}"></button>`
+      );
+    }
+    for (const bx of exNow.boxAnnotations ?? []) {
+      const yMid = bx.top + bx.height * 0.5;
+      const pct = Math.min(98, Math.max(1.5, ((bx.page - 1 + yMid) / Math.max(1, totalPages)) * 100));
+      ticks.push(
+        `<button class="q-minimap-tick box-tick" data-mm-page="${bx.page}" style="top:${pct.toFixed(2)}%;background:${escapeHtml(bx.color)};" title="p.${bx.page} Box Note: ${escapeHtml((bx.text || bx.extractedText || 'Snapshot').slice(0, 64))}"></button>`
+      );
+    }
+    const curPct = Math.min(96, Math.max(1, ((rs.page - 0.5) / Math.max(1, totalPages)) * 100));
+    gutter.innerHTML = `
+      <div class="q-minimap-cur-indicator" style="top:${curPct.toFixed(2)}%;" title="Current Page ${rs.page} / ${totalPages}"></div>
+      ${ticks.join('')}
+    `;
+    gutter.querySelectorAll<HTMLButtonElement>('[data-mm-page]').forEach((btn) =>
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        scrollReaderToPage(Number(btn.dataset.mmPage) || 1, 'primary');
+      })
+    );
+  };
+
   const refreshRightMetadataInPlace = () => {
+    refreshAnnotationMinimapInPlace();
     const rightMeta = container.querySelector<HTMLElement>('#pr-right-meta');
     if (!rightMeta) return;
     renderDocumentMetadataControlsPanel(rightMeta, doc, rs.metaPanel, {
@@ -319,6 +364,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
       marginNotes: ctx.marginNotes,
       onMutateDoc: (d, tags) => {
         ctx.onMutateDoc(d, tags);
+        refreshAnnotationMinimapInPlace();
       },
       onOpenSniffer: (d) => ctx.onOpenSniffer(d),
       onAutoFindBibtex: ctx.onAutoFindBibtex,
@@ -326,6 +372,130 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
       onOpenDocAtPage: (_id, p) => scrollReaderToPage(p, 'primary'),
       onToast: ctx.onToast,
     });
+  };
+
+  const readerLeftSectionsMeta: SidebarSectionMeta[] = [
+    { id: 'duplicates', label: `Duplicates (${duplicateDocs.length})` },
+    { id: 'online', label: 'Online Databases' },
+    { id: 'linked', label: 'Linked Docs' },
+    { id: 'citations', label: `Citations (${outboundDocs.length + inboundDocs.length})` },
+    { id: 'also_by', label: `Also by (${alsoByDocs.length})` },
+    { id: 'keywords', label: 'Keywords' },
+    { id: 'themes', label: 'Themes Pie Chart' },
+    { id: 'relevant', label: 'Relevant other PDFs' },
+    { id: 'portals', label: `Sioyek Portals (${doc.portals.length})` },
+  ];
+
+  const readerAccordionMap: Record<string, string> = {
+    duplicates: infoAcc(
+      'duplicates',
+      `Duplicates (${duplicateDocs.length})`,
+      duplicateDocs.length === 0
+        ? `<span style="color:var(--q-muted);">No duplicates detected.</span>`
+        : duplicateDocs
+            .map(
+              (d) =>
+                `<div style="padding:3px;background:#fff3cd;"><button class="q-hyperlink" data-open-other="${escapeHtml(d.id)}">${escapeHtml(d.title.slice(0, 45))}</button></div>`
+            )
+            .join('')
+    ),
+    online: infoAcc(
+      'online',
+      'Online Databases',
+      `<div style="display:flex;flex-direction:column;gap:4px;">
+        <button class="aug-small-btn" id="pr-db-scholar">Google Scholar / Crossref</button>
+        <button class="aug-small-btn" id="pr-db-pubmed">PubMed</button>
+        <button class="aug-small-btn" id="pr-db-arxiv">arXiv.org</button>
+      </div>`
+    ),
+    linked: infoAcc(
+      'linked',
+      'Linked Docs',
+      `
+        <select id="pr-link-doc-sel" style="width:100%;font-size:11px;margin-bottom:4px;">
+          <option value="">Link another paper...</option>
+          ${ctx.allDocs
+            .filter((d) => d.id !== doc.id)
+            .map(
+              (d) =>
+                `<option value="${escapeHtml(d.id)}">@${escapeHtml(d.citekey)} — ${escapeHtml(d.title.slice(0, 32))}</option>`
+            )
+            .join('')}
+        </select>
+        <button class="aug-small-btn" id="pr-link-doc-btn" style="width:100%;">+ Link Bi-Directionally</button>
+      `
+    ),
+    citations: infoAcc(
+      'citations',
+      `Citations (${outboundDocs.length + inboundDocs.length})`,
+      `
+        <div style="font-weight:700;margin-bottom:2px;">Outbound (${outboundDocs.length})</div>
+        ${
+          outboundDocs.length === 0
+            ? `<div style="color:var(--q-muted);margin-bottom:5px;">(none)</div>`
+            : outboundDocs
+                .map(
+                  (d) =>
+                    `<div><button class="q-hyperlink" data-open-other="${escapeHtml(d.id)}" style="text-align:left;">• ${escapeHtml(d.title.slice(0, 46))}</button></div>`
+                )
+                .join('')
+        }
+        <div style="font-weight:700;margin-top:4px;">Inbound (${inboundDocs.length})</div>
+        ${
+          inboundDocs.length === 0
+            ? `<div style="color:var(--q-muted);">(none)</div>`
+            : inboundDocs
+                .map(
+                  (d) =>
+                    `<div><button class="q-hyperlink" data-open-other="${escapeHtml(d.id)}" style="text-align:left;">• ${escapeHtml(d.title.slice(0, 46))}</button></div>`
+                )
+                .join('')
+        }
+      `
+    ),
+    also_by: infoAcc(
+      'also_by',
+      `Also by (${alsoByDocs.length})`,
+      alsoByDocs.length === 0
+        ? `<span style="color:var(--q-muted);">No other papers by ${escapeHtml(firstAuthorSurname || 'this author')}.</span>`
+        : alsoByDocs
+            .map(
+              (d) =>
+                `<div style="margin-bottom:4px;"><button class="q-hyperlink" data-open-other="${escapeHtml(d.id)}" style="text-align:left;">(${d.year ?? 'n.d.'}) ${escapeHtml(d.title.slice(0, 52))}</button></div>`
+            )
+            .join('')
+    ),
+    keywords: infoAcc(
+      'keywords',
+      'Keywords',
+      `<div style="display:flex;flex-wrap:wrap;gap:4px;align-items:baseline;">
+        ${keywords
+          .map(
+            (kw, i) =>
+              `<button class="q-hyperlink" data-kw-search="${escapeHtml(kw)}" style="font-size:${Math.max(10.5, 15.5 - i * 0.25)}px;font-weight:${i < 3 ? '700' : '400'};text-decoration:none;">${escapeHtml(kw)}</button>`
+          )
+          .join(' ')}
+      </div>`
+    ),
+    themes: infoAcc('themes', 'Themes', themesBodyHtml),
+    relevant: infoAcc(
+      'relevant',
+      'Relevant other PDFs',
+      relevantDocs
+        .map(
+          (d) =>
+            `<div style="margin-bottom:4px;"><button class="q-hyperlink" data-open-other="${escapeHtml(d.id)}" style="text-align:left;">${escapeHtml(d.title.slice(0, 50))}</button></div>`
+        )
+        .join('')
+    ),
+    portals: infoAcc(
+      'portals',
+      `Sioyek Portals (${doc.portals.length})`,
+      `<div style="display:flex;flex-direction:column;gap:4px;">
+        <button class="aug-small-btn ${rs.showPortalSplit ? 'primary' : ''}" id="pr-toggle-portal">${rs.showPortalSplit ? 'Hide Portal Preview' : 'Show Split Portal'}</button>
+        <button class="aug-small-btn" id="pr-popout-portal">Pop Out Portal Window</button>
+      </div>`
+    ),
   };
 
   container.innerHTML = `
@@ -417,6 +587,13 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
             iconOnly: true,
           })}
           ${renderToolbarButtonHtml({
+            id: 'pr-btn-ruler',
+            iconName: 'ruler',
+            tooltip: 'Toggle Sioyek Visual Focus Reading Ruler (tracks cursor line across equations & dense columns).',
+            checked: appAppearance.readingRulerEnabled,
+            iconOnly: true,
+          })}
+          ${renderToolbarButtonHtml({
             id: 'pr-btn-bookmarks',
             iconName: 'bookmark',
             tooltip: 'Set Bookmarks (1..5) and Jump to Paper Sections / References.',
@@ -456,7 +633,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
           ${renderToolbarButtonHtml({
             id: 'pr-btn-misc',
             iconName: 'settings',
-            tooltip: 'PDF Tools: SpeedRead, Read Out Loud, Negative Mode, Annotation Report, Print.',
+            tooltip: 'PDF Tools: Reading Ruler, Annotation Minimap, SpeedRead, Read Out Loud, Negative Mode, Annotation Report, Print.',
             hasDropdown: true,
             iconOnly: true,
           })}
@@ -482,154 +659,31 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
         </div>
       </div>
 
-      <!-- Main 3-Column + Optional Inline Split + Bottom Search Hits Body -->
-      <div style="flex:1;min-height:0;display:flex;flex-direction:row;overflow:hidden;">
-        <!-- VISUAL LEFT: Discovery InfoBar Accordions (Exhibit image006 #3) -->
-        ${
-          rs.fullScreen
-            ? ''
-            : `
-          <div class="collapsible-region">
-            ${
-              leftVis
-                ? `
-              <div style="width:208px;display:flex;flex-direction:column;min-height:0;background:var(--q-surface);border-right:1px solid var(--q-veryverydark);">
-                <div class="infobar-scroll">
-                  ${infoAcc(
-                    'duplicates',
-                    `Duplicates (${duplicateDocs.length})`,
-                    duplicateDocs.length === 0
-                      ? `<span style="color:var(--q-muted);">No duplicates detected.</span>`
-                      : duplicateDocs
-                          .map(
-                            (d) =>
-                              `<div style="padding:3px;background:#fff3cd;"><button class="q-hyperlink" data-open-other="${escapeHtml(d.id)}">${escapeHtml(d.title.slice(0, 45))}</button></div>`
-                          )
-                          .join('')
-                  )}
+      <!-- Adaptive Reshapable & Movable Reader Stage (Left InfoBar | Center PDF/EPUB + Minimap + Ruler | Right Metadata) -->
+      <div id="pr-adaptive-stage" style="flex:1;min-height:0;overflow:hidden;"></div>
+    </div>
+  `;
 
-                  ${infoAcc(
-                    'online',
-                    'Online Databases',
-                    `<div style="display:flex;flex-direction:column;gap:4px;">
-                      <button class="aug-small-btn" id="pr-db-scholar">Google Scholar / Crossref</button>
-                      <button class="aug-small-btn" id="pr-db-pubmed">PubMed</button>
-                      <button class="aug-small-btn" id="pr-db-arxiv">arXiv.org</button>
-                    </div>`
-                  )}
-
-                  ${infoAcc(
-                    'linked',
-                    'Linked Docs',
-                    `
-                      <select id="pr-link-doc-sel" style="width:100%;font-size:11px;margin-bottom:4px;">
-                        <option value="">Link another paper...</option>
-                        ${ctx.allDocs
-                          .filter((d) => d.id !== doc.id)
-                          .map(
-                            (d) =>
-                              `<option value="${escapeHtml(d.id)}">@${escapeHtml(d.citekey)} — ${escapeHtml(d.title.slice(0, 32))}</option>`
-                          )
-                          .join('')}
-                      </select>
-                      <button class="aug-small-btn" id="pr-link-doc-btn" style="width:100%;">+ Link Bi-Directionally</button>
-                    `
-                  )}
-
-                  ${infoAcc(
-                    'citations',
-                    `Citations (${outboundDocs.length + inboundDocs.length})`,
-                    `
-                      <div style="font-weight:700;margin-bottom:2px;">Outbound (${outboundDocs.length})</div>
-                      ${
-                        outboundDocs.length === 0
-                          ? `<div style="color:var(--q-muted);margin-bottom:5px;">(none)</div>`
-                          : outboundDocs
-                              .map(
-                                (d) =>
-                                  `<div><button class="q-hyperlink" data-open-other="${escapeHtml(d.id)}" style="text-align:left;">• ${escapeHtml(d.title.slice(0, 46))}</button></div>`
-                              )
-                              .join('')
-                      }
-                      <div style="font-weight:700;margin-top:4px;">Inbound (${inboundDocs.length})</div>
-                      ${
-                        inboundDocs.length === 0
-                          ? `<div style="color:var(--q-muted);">(none)</div>`
-                          : inboundDocs
-                              .map(
-                                (d) =>
-                                  `<div><button class="q-hyperlink" data-open-other="${escapeHtml(d.id)}" style="text-align:left;">• ${escapeHtml(d.title.slice(0, 46))}</button></div>`
-                              )
-                              .join('')
-                      }
-                    `
-                  )}
-
-                  ${infoAcc(
-                    'also_by',
-                    `Also by (${alsoByDocs.length})`,
-                    alsoByDocs.length === 0
-                      ? `<span style="color:var(--q-muted);">No other papers by ${escapeHtml(firstAuthorSurname || 'this author')}.</span>`
-                      : alsoByDocs
-                          .map(
-                            (d) =>
-                              `<div style="margin-bottom:4px;"><button class="q-hyperlink" data-open-other="${escapeHtml(d.id)}" style="text-align:left;">(${d.year ?? 'n.d.'}) ${escapeHtml(d.title.slice(0, 52))}</button></div>`
-                          )
-                          .join('')
-                  )}
-
-                  ${infoAcc(
-                    'keywords',
-                    'Keywords',
-                    `<div style="display:flex;flex-wrap:wrap;gap:4px;align-items:baseline;">
-                      ${keywords
-                        .map(
-                          (kw, i) =>
-                            `<button class="q-hyperlink" data-kw-search="${escapeHtml(kw)}" style="font-size:${Math.max(10.5, 15.5 - i * 0.25)}px;font-weight:${i < 3 ? '700' : '400'};text-decoration:none;">${escapeHtml(kw)}</button>`
-                        )
-                        .join(' ')}
-                    </div>`
-                  )}
-
-                  ${infoAcc('themes', 'Themes', themesBodyHtml)}
-
-                  ${infoAcc(
-                    'relevant',
-                    'Relevant other PDFs',
-                    relevantDocs
-                      .map(
-                        (d) =>
-                          `<div style="margin-bottom:4px;"><button class="q-hyperlink" data-open-other="${escapeHtml(d.id)}" style="text-align:left;">${escapeHtml(d.title.slice(0, 50))}</button></div>`
-                      )
-                      .join('')
-                  )}
-
-                  ${infoAcc(
-                    'portals',
-                    `Sioyek Portals (${doc.portals.length})`,
-                    `<div style="display:flex;flex-direction:column;gap:4px;">
-                      <button class="aug-small-btn ${rs.showPortalSplit ? 'primary' : ''}" id="pr-toggle-portal">${rs.showPortalSplit ? 'Hide Portal Preview' : 'Show Split Portal'}</button>
-                      <button class="aug-small-btn" id="pr-popout-portal">Pop Out Portal Window</button>
-                    </div>`
-                  )}
-                </div>
-              </div>`
-                : ''
-            }
-            <div class="collapsible-edge" id="pr-toggle-left" title="${leftVis ? 'Collapse Discovery InfoBar' : 'Expand Discovery InfoBar'}">
-              ${leftVis ? '‹' : '›'}
-            </div>
-          </div>`
-        }
-
-        <!-- CENTER: Continuous Scrollable PDF/EPUB Viewport + Optional Dual-Viewport Split + Bottom Search Hits -->
+  const adaptiveHost = container.querySelector<HTMLElement>('#pr-adaptive-stage')!;
+  mountAdaptiveSidebarStage(adaptiveHost, {
+    viewKind: 'reader',
+    onLayoutMutated: () => ctx.onRerender(),
+    mountCenter: (centerHost) => {
+      centerHost.innerHTML = `
         <div style="flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;">
           ${renderFloatingSubToolbarHtml(rs)}
 
           <div
             id="pr-dual-split-wrap"
-            style="flex:1;min-height:0;display:flex;flex-direction:${rs.inlineSplitMode === 'horizontal' ? 'column' : 'row'};overflow:hidden;"
+            style="position:relative;flex:1;min-height:0;display:flex;flex-direction:${rs.inlineSplitMode === 'horizontal' ? 'column' : 'row'};overflow:hidden;"
           >
+            <!-- Sioyek Visual Focus Reading Ruler -->
+            <div
+              id="pr-reading-ruler"
+              class="q-reading-focus-ruler"
+              style="display:${appAppearance.readingRulerEnabled ? 'block' : 'none'};top:38%;"
+            ></div>
+
             <!-- PRIMARY CONTINUOUS SCROLLABLE STAGE -->
             <div
               class="pdf-reading-stage ${rs.toolMode === 'hand' ? 'hand-cursor' : rs.toolMode === 'annotation' || rs.toolMode === 'camera' ? 'crosshair-cursor' : ''}"
@@ -644,6 +698,9 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
                 }
               </div>
             </div>
+
+            <!-- Chartero-Style Scrollbar Annotation Minimap Gutter -->
+            <div id="pr-minimap-gutter" class="q-pdf-minimap-gutter" title="Annotation Minimap — Click any colour tick or bar position to jump to that page!"></div>
 
             ${
               rs.inlineSplitMode !== 'none' && !isEpub
@@ -728,28 +785,56 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
               : ''
           }
         </div>
-
-        <!-- VISUAL RIGHT: DocumentMetadataControlsPanel (Properties | Annotations | Preview) -->
-        ${
-          rs.fullScreen
-            ? ''
-            : `
-          <div class="collapsible-region">
-            <div class="collapsible-edge" id="pr-toggle-right" title="${rightVis ? 'Collapse Document Metadata' : 'Expand Document Metadata'}">
-              ${rightVis ? '›' : '‹'}
-            </div>
-            ${
-              rightVis
-                ? `<div style="width:268px;display:flex;flex-direction:column;min-height:0;" id="pr-right-meta"></div>`
-                : ''
-            }
-          </div>`
-        }
-      </div>
-    </div>
-  `;
+      `;
+    },
+    sidebars: [
+      {
+        id: 'reader_left',
+        toggleBtnId: 'pr-toggle-left',
+        forceHidden: rs.fullScreen,
+        availableSections: readerLeftSectionsMeta,
+        mountContent: (bodyHost, cfg) => {
+          const ordered = orderAndFilterSections(readerLeftSectionsMeta, cfg);
+          bodyHost.innerHTML = `<div class="infobar-scroll" style="height:100%;">${ordered
+            .map((s) => readerAccordionMap[s.id] ?? '')
+            .join('')}</div>`;
+        },
+      },
+      {
+        id: 'reader_right',
+        toggleBtnId: 'pr-toggle-right',
+        forceHidden: rs.fullScreen,
+        availableSections: [
+          { id: 'properties', label: 'Properties & BibTeX' },
+          { id: 'annotations', label: 'Highlights & Box Notes' },
+          { id: 'preview', label: 'Page Thumbnail & Abstract' },
+        ],
+        mountContent: (bodyHost) => {
+          bodyHost.innerHTML = `<div style="width:100%;height:100%;display:flex;flex-direction:column;min-height:0;" id="pr-right-meta"></div>`;
+        },
+      },
+    ],
+  });
 
   refreshRightMetadataInPlace();
+
+  // Wire Sioyek Focus Reading Ruler pointer tracking & Chartero Minimap bar click-to-jump
+  const rulerStageWrap = container.querySelector<HTMLElement>('#pr-dual-split-wrap');
+  const rulerEl = container.querySelector<HTMLElement>('#pr-reading-ruler');
+  rulerStageWrap?.addEventListener('pointermove', (ev) => {
+    if (!rulerEl || rulerEl.style.display === 'none') return;
+    const rect = rulerStageWrap.getBoundingClientRect();
+    const y = Math.max(0, Math.min(rect.height - 28, ev.clientY - rect.top - 14));
+    rulerEl.style.top = `${y}px`;
+  });
+  const minimapEl = container.querySelector<HTMLElement>('#pr-minimap-gutter');
+  minimapEl?.addEventListener('click', (ev) => {
+    if ((ev.target as HTMLElement).closest('[data-mm-page]')) return;
+    const rect = minimapEl.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(0.999, (ev.clientY - rect.top) / Math.max(1, rect.height)));
+    const targetP = Math.max(1, Math.min(totalPages, Math.floor(frac * totalPages) + 1));
+    scrollReaderToPage(targetP, 'primary');
+  });
 
   // Smooth Page Jump helper (works on continuous scroll OR single-page mode!)
   const scrollReaderToPage = (targetPage: number, pane: 'primary' | 'secondary' = 'primary') => {
@@ -1279,6 +1364,13 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
     ctx.onRerender();
   });
 
+  container.querySelector('#pr-btn-ruler')?.addEventListener('click', () => {
+    const cur = loadAppearanceSettings();
+    cur.readingRulerEnabled = !cur.readingRulerEnabled;
+    saveAppearanceSettings(cur);
+    ctx.onRerender();
+  });
+
   const btnBm = container.querySelector<HTMLElement>('#pr-btn-bookmarks');
   btnBm?.addEventListener('click', () => {
     openPopupBelowButton(btnBm, [
@@ -1346,11 +1438,32 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
 
   const btnMisc = container.querySelector<HTMLElement>('#pr-btn-misc');
   btnMisc?.addEventListener('click', () => {
+    const curApp = loadAppearanceSettings();
     openPopupBelowButton(btnMisc, [
       {
         label: 'Annotation Report (This Document / Library)',
         iconName: 'report',
         onClick: () => ctx.onOpenAnnotationReport(doc),
+      },
+      { kind: 'separator' },
+      {
+        label: 'Sioyek Visual Focus Reading Ruler',
+        iconName: 'ruler',
+        checked: curApp.readingRulerEnabled,
+        onClick: () => {
+          curApp.readingRulerEnabled = !curApp.readingRulerEnabled;
+          saveAppearanceSettings(curApp);
+          ctx.onRerender();
+        },
+      },
+      {
+        label: 'Scrollbar Annotation Minimap Gutter',
+        checked: curApp.minimapEnabled,
+        onClick: () => {
+          curApp.minimapEnabled = !curApp.minimapEnabled;
+          saveAppearanceSettings(curApp);
+          ctx.onRerender();
+        },
       },
       { kind: 'separator' },
       {
@@ -1481,15 +1594,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
     })
   );
 
-  // Left & Right collapse + Left accordions
-  container.querySelector('#pr-toggle-left')?.addEventListener('click', () => {
-    rs.leftCollapsed = !rs.leftCollapsed;
-    ctx.onRerender();
-  });
-  container.querySelector('#pr-toggle-right')?.addEventListener('click', () => {
-    rs.rightCollapsed = !rs.rightCollapsed;
-    ctx.onRerender();
-  });
+  // Left accordions (edge toggles are managed by mountAdaptiveSidebarStage)
   container.querySelectorAll<HTMLButtonElement>('[data-pr-acc]').forEach((b) =>
     b.addEventListener('click', () => {
       const k = b.dataset.prAcc!;

@@ -15,6 +15,7 @@ import type {
   LibraryRecord,
 } from './bridge';
 import { icon } from './icons';
+import { mountAdaptiveSidebarStage, orderAndFilterSections } from './theme_and_layout';
 import {
   escapeHtml,
   getDocThemeSwatchGradient,
@@ -291,6 +292,10 @@ export interface QiqqaLibraryCtx {
   onExportAnnotationsJson: () => void;
   onExportBundleLibrary?: () => void;
   onOpenManualTab?: () => void;
+  onOpenSynthesisMatrix?: () => void;
+  onOpenDiscourseLedger?: () => void;
+  onOpenBibLinter?: () => void;
+  onOpenJournalsTab?: () => void;
   onRefreshAutoTags: () => void;
   onOpenAutoTagListsModal: () => void;
   onAttachFileToVanilla: (doc: DocRecord) => void;
@@ -409,6 +414,18 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
               : ''
           }
           <div class="aug-spacer"></div>
+          ${renderToolbarButtonHtml({
+            id: 'lc-btn-matrix',
+            iconName: 'matrix',
+            caption: 'Synthesis\nMatrix',
+            tooltip: 'Compare papers side-by-side in the Literature Synthesis Matrix (export to Excel, Word, Markdown, LaTeX, Typst).',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'lc-btn-linter',
+            iconName: 'lint',
+            caption: 'Lint\nBibTeX',
+            tooltip: 'Run JabRef 6-style Bibliography Integrity Linter & 1-Click Auto-Fixer.',
+          })}
           ${
             !ctx.isNovice
               ? renderToolbarButtonHtml({
@@ -443,38 +460,13 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         </div>
       </div>
 
-      <!-- LibraryControl.xaml: Left Collapsible Filter + Center Catalog + Right Collapsible Metadata -->
-      <div style="flex:1;min-height:0;display:flex;flex-direction:row;overflow:hidden;">
-        <!-- LEFT: LibraryFilterControl (Width=250, DualTabTags TabPosition=Sides) -->
-        <div class="collapsible-region">
-          ${
-            f.leftCollapsed
-              ? ''
-              : `
-            <div style="width:248px;display:flex;flex-direction:column;min-height:0;">
-              <div class="side-tabbed-layout" style="border-left:none;border-top:none;border-bottom:none;">
-                <div class="side-tab-strip">
-                  ${sideTabs
-                    .map((st) => {
-                      const hasFilter =
-                        st.id !== 'sort' && f.facets[st.id].selected.length > 0;
-                      return `<button class="side-tab-btn ${f.activeSideTab === st.id ? 'active' : ''}" data-lf-tab="${st.id}">${escapeHtml(st.label)}${hasFilter ? ' •' : ''}</button>`;
-                    })
-                    .join('')}
-                </div>
-                <div class="side-tab-body" id="lf-explorer-body">
-                  ${renderActiveFilterTabHtml(f, ctx)}
-                </div>
-              </div>
-            </div>`
-          }
-          <div class="collapsible-edge" id="lc-toggle-left" title="${f.leftCollapsed ? 'Expand Library Filter Explorer' : 'Collapse Filter Explorer'}">
-            ${f.leftCollapsed ? '›' : '‹'}
-          </div>
-        </div>
+      <!-- Adaptive Reshapable / Movable 3-Pane Library Stage -->
+      <div id="lc-adaptive-stage" style="flex:1;min-height:0;"></div>
+    </div>
+  `;
 
-        <!-- CENTER: LibraryFilterOverviewControl + LibraryCatalogControl + Closable Banners -->
-        <div style="flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;" id="lc-catalog-zone" tabindex="0">
+  const centerCatalogHtml = `
+        <div style="flex:1;width:100%;height:100%;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;" id="lc-catalog-zone" tabindex="0">
           ${
             activeFilterParts.length > 0
               ? `
@@ -627,51 +619,90 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
               : ''
           }
         </div>
-
-        <!-- RIGHT: CollapsibleRegion (Width=300) -> DocumentMetadataControlsPanel OR MultipleDocumentsSelectedPanel -->
-        <div class="collapsible-region">
-          <div class="collapsible-edge" id="lc-toggle-right" title="${f.rightCollapsed ? 'Expand Document Metadata Panel' : 'Collapse Metadata Panel'}">
-            ${f.rightCollapsed ? '‹' : '›'}
-          </div>
-          ${
-            f.rightCollapsed
-              ? ''
-              : `<div style="width:302px;display:flex;flex-direction:column;min-height:0;" id="lc-right-meta-host"></div>`
-          }
-        </div>
-      </div>
-    </div>
   `;
 
-  // Mount Right Panel (Single Doc vs Multi-Select)
-  const rightHost = container.querySelector<HTMLElement>('#lc-right-meta-host');
-  if (rightHost) {
-    if (checkedDocs.length >= 2) {
-      renderMultipleDocumentsSelectedPanel(rightHost, checkedDocs, (mutator, summary) => {
-        for (const d of checkedDocs) {
-          const added = mutator(d);
-          ctx.onMutateDoc(d, Array.isArray(added) ? added : undefined);
-        }
-        ctx.onToast(summary);
-        ctx.onRerender();
-      });
-    } else {
-      renderDocumentMetadataControlsPanel(rightHost, sel, f.metaPanel, {
-        getExtra: ctx.getExtra,
-        marginNotes: ctx.marginNotes,
-        onMutateDoc: (d, tags) => {
-          ctx.onMutateDoc(d, tags);
-          ctx.onRerender();
+  const stageRoot = container.querySelector<HTMLElement>('#lc-adaptive-stage')!;
+  mountAdaptiveSidebarStage(stageRoot, {
+    viewKind: 'library',
+    onLayoutMutated: ctx.onRerender,
+    mountCenter: (centerHost) => {
+      centerHost.innerHTML = centerCatalogHtml;
+    },
+    sidebars: [
+      {
+        id: 'library_left',
+        toggleBtnId: 'lc-toggle-left',
+        availableSections: sideTabs.map((t) => ({ id: t.id, label: `Filter Tab: ${t.label}` })),
+        mountContent: (bodyHost, sbCfg) => {
+          const orderedTabs = orderAndFilterSections(sideTabs, sbCfg);
+          if (!orderedTabs.some((t) => t.id === f.activeSideTab)) {
+            f.activeSideTab = orderedTabs[0].id;
+          }
+          const stripOnRight = sbCfg.dock === 'right';
+          const stripHtml = `
+            <div class="side-tab-strip" style="${
+              stripOnRight
+                ? 'border-right:none;border-left:1px solid var(--q-veryverydark);'
+                : ''
+            }">
+              ${orderedTabs
+                .map((st) => {
+                  const hasFilter =
+                    st.id !== 'sort' && f.facets[st.id].selected.length > 0;
+                  return `<button class="side-tab-btn ${f.activeSideTab === st.id ? 'active' : ''}" data-lf-tab="${st.id}">${escapeHtml(st.label)}${hasFilter ? ' •' : ''}</button>`;
+                })
+                .join('')}
+            </div>`;
+          const explorerHtml = `
+            <div class="side-tab-body" id="lf-explorer-body">
+              ${renderActiveFilterTabHtml(f, ctx)}
+            </div>`;
+          bodyHost.innerHTML = `
+            <div class="side-tabbed-layout" style="border:none;">
+              ${stripOnRight ? explorerHtml + stripHtml : stripHtml + explorerHtml}
+            </div>`;
         },
-        onOpenSniffer: (d) => ctx.onOpenSniffer(d),
-        onAutoFindBibtex: (d) => ctx.onAutoFindBibtex(d),
-        onOpenAnnotationReport: (d) => ctx.onOpenAnnotationReportModal([d]),
-        onAttachFileToVanilla: ctx.onAttachFileToVanilla,
-        onOpenDocAtPage: (id, p) => ctx.onOpenDocTab(id, p),
-        onToast: ctx.onToast,
-      });
-    }
-  }
+      },
+      {
+        id: 'library_right',
+        toggleBtnId: 'lc-toggle-right',
+        availableSections: [
+          { id: 'properties', label: 'Properties & BibTeX Tab' },
+          { id: 'annotations', label: 'Annotations & Tags Tab' },
+          { id: 'preview', label: 'Abstract & Live PDF Preview Tab' },
+        ],
+        mountContent: (bodyHost) => {
+          bodyHost.innerHTML = `<div style="width:100%;height:100%;display:flex;flex-direction:column;min-height:0;" id="lc-right-meta-host"></div>`;
+          const rightHost = bodyHost.querySelector<HTMLElement>('#lc-right-meta-host')!;
+          if (checkedDocs.length >= 2) {
+            renderMultipleDocumentsSelectedPanel(rightHost, checkedDocs, (mutator, summary) => {
+              for (const d of checkedDocs) {
+                const added = mutator(d);
+                ctx.onMutateDoc(d, Array.isArray(added) ? added : undefined);
+              }
+              ctx.onToast(summary);
+              ctx.onRerender();
+            });
+          } else {
+            renderDocumentMetadataControlsPanel(rightHost, sel, f.metaPanel, {
+              getExtra: ctx.getExtra,
+              marginNotes: ctx.marginNotes,
+              onMutateDoc: (d, tags) => {
+                ctx.onMutateDoc(d, tags);
+                ctx.onRerender();
+              },
+              onOpenSniffer: (d) => ctx.onOpenSniffer(d),
+              onAutoFindBibtex: (d) => ctx.onAutoFindBibtex(d),
+              onOpenAnnotationReport: (d) => ctx.onOpenAnnotationReportModal([d]),
+              onAttachFileToVanilla: ctx.onAttachFileToVanilla,
+              onOpenDocAtPage: (id, p) => ctx.onOpenDocTab(id, p),
+              onToast: ctx.onToast,
+            });
+          }
+        },
+      },
+    ],
+  });
 
   // Toolbar popups (1-for-1 with LibraryControl.xaml + v80-v89 Manual)
   const btnAdd = container.querySelector<HTMLElement>('#lc-btn-add');
@@ -716,6 +747,8 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
 
   container.querySelector('#lc-btn-sniffer')?.addEventListener('click', () => ctx.onOpenSniffer(sel ?? undefined));
   container.querySelector('#lc-banner-sniffer')?.addEventListener('click', () => ctx.onOpenSniffer(sel ?? undefined));
+  container.querySelector('#lc-btn-matrix')?.addEventListener('click', () => ctx.onOpenSynthesisMatrix?.());
+  container.querySelector('#lc-btn-linter')?.addEventListener('click', () => ctx.onOpenBibLinter?.());
   container.querySelector('#lc-btn-report')?.addEventListener('click', () =>
     ctx.onOpenAnnotationReportModal(checkedDocs.length > 0 ? checkedDocs : filteredDocs)
   );
@@ -737,6 +770,27 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         label: 'Explore this library in a Pivot',
         iconName: 'pivot',
         onClick: ctx.onOpenPivot,
+      },
+      { kind: 'separator' },
+      {
+        label: 'Build Literature Synthesis & Comparison Matrix',
+        iconName: 'matrix',
+        onClick: () => ctx.onOpenSynthesisMatrix?.(),
+      },
+      {
+        label: 'Open Questions–Claims–Evidence (QCE) Discourse Ledger',
+        iconName: 'discourse',
+        onClick: () => ctx.onOpenDiscourseLedger?.(),
+      },
+      {
+        label: 'Crossref Top Journals & Field Alerts',
+        iconName: 'journal',
+        onClick: () => ctx.onOpenJournalsTab?.(),
+      },
+      {
+        label: 'Audit & Fix Records in BibTeX Integrity Linter',
+        iconName: 'lint',
+        onClick: () => ctx.onOpenBibLinter?.(),
       },
       { kind: 'separator' },
       {
@@ -827,16 +881,6 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   container.querySelectorAll<HTMLButtonElement>('[data-qa-open]').forEach((b) =>
     b.addEventListener('click', () => ctx.onOpenDocTab(b.dataset.qaOpen!))
   );
-
-  // Left & Right Collapsible edges
-  container.querySelector('#lc-toggle-left')?.addEventListener('click', () => {
-    f.leftCollapsed = !f.leftCollapsed;
-    ctx.onRerender();
-  });
-  container.querySelector('#lc-toggle-right')?.addEventListener('click', () => {
-    f.rightCollapsed = !f.rightCollapsed;
-    ctx.onRerender();
-  });
   container.querySelector('#lc-hide-empty')?.addEventListener('click', () => {
     f.hideEmptyBanner = true;
     ctx.onRerender();

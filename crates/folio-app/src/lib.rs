@@ -1689,6 +1689,24 @@ impl StudioEngine {
         doi: Option<String>,
         bibtex_raw: &str,
     ) -> Result<Document> {
+        self.create_vanilla_reference_with_abstract(
+            library_id, title, authors, year, venue, doi, bibtex_raw, None,
+        )
+    }
+
+    /// Creates a Vanilla Reference carrying an optional cleaned abstract (e.g. from Crossref Journal Watch).
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_vanilla_reference_with_abstract(
+        &mut self,
+        library_id: &str,
+        title: &str,
+        authors: &str,
+        year: Option<i32>,
+        venue: &str,
+        doi: Option<String>,
+        bibtex_raw: &str,
+        abstract_text: Option<&str>,
+    ) -> Result<Document> {
         let mut doc = folio_ingest::create_vanilla_reference(
             &self.store,
             library_id,
@@ -1699,6 +1717,11 @@ impl StudioEngine {
         )?;
         doc.venue = venue.to_string();
         doc.doi = doi;
+        if let Some(abs) = abstract_text
+            && !abs.trim().is_empty()
+        {
+            doc.abstract_text = abs.trim().to_string();
+        }
         let first_author = authors
             .split([',', ';', ' '])
             .find(|s| !s.trim().is_empty())

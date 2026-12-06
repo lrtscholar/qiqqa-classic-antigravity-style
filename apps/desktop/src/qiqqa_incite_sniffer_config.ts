@@ -29,6 +29,13 @@ import {
 } from './qiqqa_widgets';
 import { DEFAULT_MODEL_PACK_URLS, type ModelPackRow } from './settings';
 import { getOrBuildSyntheticPdfBytes } from './synthetic_pdf';
+import {
+  CURATED_THEMES,
+  loadAppearanceSettings,
+  resetAllSidebarLayouts,
+  saveAppearanceSettings,
+  type ThemeId,
+} from './theme_and_layout';
 
 export type QiqqaThemeSwatch =
   | 'blue'
@@ -2479,20 +2486,13 @@ export interface QiqqaConfigurationCtx {
   onRefreshModelPacks: () => void;
   onDownloadModelPack: (packId: string, url: string) => void;
   onUninstallModelPack: (packId: string) => void;
+  onOpenAppearanceDrawer?: () => void;
   onToast: (msg: string) => void;
 }
 
 export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaConfigurationCtx) {
   const c = ctx.cfg;
-  const swatches: { id: QiqqaThemeSwatch; label: string; color: string }[] = [
-    { id: 'blue', label: 'Powder Blue (Qiqqa Default)', color: '#cfdbe8' },
-    { id: 'silver', label: 'Classic Silver', color: '#e0e0e0' },
-    { id: 'rose', label: 'Rose Quartz', color: '#eadce3' },
-    { id: 'sage', label: 'Sage Leaf', color: '#e2e7dc' },
-    { id: 'sand', label: 'Warm Sand', color: '#ebe4dc' },
-    { id: 'mint', label: 'Mint Glass', color: '#dcebe4' },
-    { id: 'lavender', label: 'Lavender Mist', color: '#e4dceb' },
-  ];
+  const appSettings = loadAppearanceSettings();
 
   const section = (id: string, title: string, bodyHtml: string) => {
     const collapsed = Boolean(c.collapsedSections[id]);
@@ -2508,13 +2508,13 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
 
   container.innerHTML = `
     <div style="flex:1;height:100%;overflow-y:auto;padding:16px;background:var(--q-base);">
-      <div style="max-width:820px;margin:0 auto;background:var(--q-surface);border:1px solid var(--q-veryverydark);padding:16px 20px;box-shadow:0 2px 10px rgba(0,0,0,0.1);">
+      <div style="max-width:860px;margin:0 auto;background:var(--q-surface);border:1px solid var(--q-veryverydark);padding:16px 20px;box-shadow:0 2px 10px rgba(0,0,0,0.1);">
         <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid var(--q-veryverydark);padding-bottom:8px;margin-bottom:12px;">
           <div>
             <div style="font-size:18px;font-weight:700;color:var(--q-link);">Qiqqa Configuration (Shift+F1)</div>
-            <div style="font-size:11.5px;color:var(--q-muted);">Classic Qiqqa System Preferences + Local CPU Model Packs, Watch Folders &amp; Sync Daemons</div>
+            <div style="font-size:11.5px;color:var(--q-muted);">Classic Qiqqa System Preferences + 16-Theme Studio, Reshapable Sidebars, CPU Model Packs &amp; Sync Daemons</div>
           </div>
-          <span class="qiqqa-logo-sub">v0.5.0 · 0 Cloud LLMs</span>
+          <span class="qiqqa-logo-sub">v0.7.0 · 0 Cloud LLMs</span>
         </div>
 
         ${section(
@@ -2530,23 +2530,27 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
 
         ${section(
           'appearance',
-          '2. Appearance & Classic Qiqqa ThemeColours',
+          '2. Appearance, 16 Curated Scholarly Themes & Reshapable Sidebars',
           `
-          <div style="display:flex;flex-direction:column;gap:8px;">
-            <div style="font-weight:600;">Classic Qiqqa Desktop Gradient Swatches (<code>ThemeColours.cs</code>):</div>
-            <div style="display:flex;flex-wrap:wrap;gap:6px;">
-              ${swatches
-                .map(
-                  (s) => `
-                <button class="aug-small-btn ${!c.darkMode && c.qtheme === s.id ? 'primary' : ''}" data-cfg-swatch="${s.id}" style="padding:5px 9px;">
-                  <span style="display:inline-block;width:13px;height:13px;background:${s.color};border:1px solid #475569;border-radius:2px;"></span>
-                  ${escapeHtml(s.label)}
-                </button>`
-                )
-                .join('')}
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+              <div style="font-weight:600;">16 Curated Desktop &amp; Reading Themes (Classic, Parchment, Botanical, Low-Light &amp; High-Contrast):</div>
+              <div style="display:flex;gap:6px;">
+                <button class="aug-small-btn primary" id="cfg-open-theme-drawer">${icon('palette', 13)} Open Live Custom Theme &amp; Sidebar Studio</button>
+                <button class="aug-small-btn" id="cfg-reset-sidebars">↺ Reset All Sidebar Sizes &amp; Positions</button>
+              </div>
             </div>
-            <div style="display:flex;gap:16px;margin-top:4px;">
-              <label><input type="checkbox" id="cfg-dark" ${c.darkMode ? 'checked' : ''} /> <strong>Dark Slate Mode</strong></label>
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(185px,1fr));gap:6px;">
+              ${CURATED_THEMES.map(
+                (t) => `
+                <button class="aug-small-btn ${appSettings.themeId === t.id ? 'primary' : ''}" data-cfg-theme-id="${t.id}" style="padding:5px 8px;justify-content:flex-start;">
+                  <span style="display:inline-block;width:13px;height:13px;background:${t.base};border:1.5px solid ${t.link};border-radius:2px;flex-shrink:0;"></span>
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(t.name)}</span>
+                </button>`
+              ).join('')}
+            </div>
+            <div style="display:flex;gap:16px;margin-top:2px;flex-wrap:wrap;">
+              <label><input type="checkbox" id="cfg-dark" ${appSettings.themeId.includes('dark') || appSettings.themeId === 'oled-midnight' || appSettings.themeId === 'nord-polar' ? 'checked' : ''} /> <strong>Dark Slate Mode</strong></label>
               <label><input type="checkbox" id="cfg-invert" ${c.smartDarkInvert ? 'checked' : ''} /> Smart dark-mode ink &amp; paper inversion</label>
             </div>
           </div>`
@@ -2703,15 +2707,31 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
     ctx.onToggleTouchMode();
   });
 
-  container.querySelectorAll<HTMLButtonElement>('[data-cfg-swatch]').forEach((btn) =>
+  container.querySelector('#cfg-open-theme-drawer')?.addEventListener('click', () => {
+    ctx.onOpenAppearanceDrawer?.();
+  });
+  container.querySelector('#cfg-reset-sidebars')?.addEventListener('click', () => {
+    resetAllSidebarLayouts();
+    ctx.onToast('Reset all Home, Library & Reader sidebars to default widths and dock positions');
+    ctx.onApplyAppearance();
+  });
+  container.querySelectorAll<HTMLButtonElement>('[data-cfg-theme-id]').forEach((btn) =>
     btn.addEventListener('click', () => {
-      c.qtheme = btn.dataset.cfgSwatch as QiqqaThemeSwatch;
-      c.darkMode = false;
+      const nextId = btn.dataset.cfgThemeId as ThemeId;
+      const cur = loadAppearanceSettings();
+      cur.themeId = nextId;
+      saveAppearanceSettings(cur);
+      c.darkMode =
+        nextId.includes('dark') || nextId === 'oled-midnight' || nextId === 'nord-polar';
       ctx.onApplyAppearance();
     })
   );
   container.querySelector<HTMLInputElement>('#cfg-dark')?.addEventListener('change', (e) => {
-    c.darkMode = (e.target as HTMLInputElement).checked;
+    const checked = (e.target as HTMLInputElement).checked;
+    c.darkMode = checked;
+    const cur = loadAppearanceSettings();
+    cur.themeId = checked ? 'dark-slate' : 'qiqqa-blue';
+    saveAppearanceSettings(cur);
     ctx.onApplyAppearance();
   });
   container.querySelector<HTMLInputElement>('#cfg-invert')?.addEventListener('change', (e) => {

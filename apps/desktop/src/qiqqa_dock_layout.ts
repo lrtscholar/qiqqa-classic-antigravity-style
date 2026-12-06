@@ -6,7 +6,7 @@
 
 import type { DocRecord, GroundedExcerptDto, SearchHitDto } from './bridge';
 import { icon, type IconName } from './icons';
-import { escapeHtml, openPopupMenuAt, type PopupMenuEntry } from './qiqqa_widgets';
+import { escapeHtml, openPopupBelowButton, openPopupMenuAt, type PopupMenuEntry } from './qiqqa_widgets';
 
 export type DockLocation = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
@@ -32,7 +32,10 @@ export type DockTabKind =
   | 'srs'
   | 'review'
   | 'publish'
-  | 'workspace';
+  | 'workspace'
+  | 'journals'
+  | 'matrix'
+  | 'discourse';
 
 export interface DockTab {
   id: string;
@@ -116,6 +119,8 @@ export interface DualTabbedLayoutCallbacks {
   onCloseTab: (tabId: string) => void;
   onCloseOtherTabs: (keepTabId: string) => void;
   onRenderPaneContent: (paneEl: HTMLElement, tab: DockTab) => void;
+  onOpenCommandPalette?: () => void;
+  onOpenAppearanceDrawer?: () => void;
 }
 
 export function renderDualTabbedLayout(
@@ -159,9 +164,20 @@ export function renderDualTabbedLayout(
           ${
             showLogo
               ? `
-            <div class="qiqqa-top-logo" title="Qiqqa Classic · Clean-Sheet Rust Studio (Right-click any tab to split or float!)">
-              <span class="qiqqa-logo-wordmark">Qiqqa</span>
-              <span class="qiqqa-logo-sub">${cb.isTauri ? 'Rust · Desktop' : 'Rust · Local'}</span>
+            <div class="dtl-quick-actions-cluster">
+              <button class="dtl-top-pill" id="dtl-btn-cmdk" title="Find Any Command, Option, Theme, Tag, or Paper (Ctrl+K / Cmd+K)">
+                ${icon('command', 13)} <span>Find &amp; Commands</span> <kbd>Ctrl+K</kbd>
+              </button>
+              <button class="dtl-top-pill" id="dtl-btn-quick-split" title="Split or Dock the Active Tab Side-by-Side, Top/Bottom, 2×2 Quarters, or Floating">
+                ${icon('split', 13)} <span>Split ▾</span>
+              </button>
+              <button class="dtl-top-pill" id="dtl-btn-themes" title="16 Curated Themes, Custom Palette, Reshapable Sidebars &amp; Workspace Presets">
+                ${icon('palette', 13)} <span>Themes</span>
+              </button>
+              <div class="qiqqa-top-logo" title="Qiqqa Classic · Clean-Sheet Rust Studio (Right-click any tab to split or float!)">
+                <span class="qiqqa-logo-wordmark">Qiqqa</span>
+                <span class="qiqqa-logo-sub">${cb.isTauri ? 'Rust · Desktop' : 'Rust · Local'}</span>
+              </div>
             </div>`
               : ''
           }
@@ -294,6 +310,70 @@ export function renderDualTabbedLayout(
       cb.onCloseTab(btn.dataset.dtlClose!);
     })
   );
+
+  host.querySelector('#dtl-btn-cmdk')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    cb.onOpenCommandPalette?.();
+  });
+  host.querySelector('#dtl-btn-themes')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    cb.onOpenAppearanceDrawer?.();
+  });
+  const btnQuickSplit = host.querySelector<HTMLElement>('#dtl-btn-quick-split');
+  btnQuickSplit?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const activeId = d.activeTabByGroup[d.focusedGroup];
+    const activeTab = d.tabs.find((x) => x.id === activeId) ?? d.tabs[d.tabs.length - 1];
+    if (!activeTab) return;
+    const entries: PopupMenuEntry[] = [
+      { kind: 'header', label: `Split / Dock "${activeTab.title}"` },
+      {
+        label: 'Dock Top-Left (Primary Pane)',
+        iconName: 'dock_left',
+        checked: activeTab.location === 'top-left',
+        onClick: () => cb.onMoveTab(activeTab.id, 'top-left'),
+      },
+      {
+        label: 'Split Side-by-Side (Dock Top-Right)',
+        iconName: 'dock_right',
+        checked: activeTab.location === 'top-right',
+        onClick: () => cb.onMoveTab(activeTab.id, 'top-right'),
+      },
+      {
+        label: 'Split Top / Bottom (Dock Bottom-Left)',
+        iconName: 'dock_bottom',
+        checked: activeTab.location === 'bottom-left',
+        onClick: () => cb.onMoveTab(activeTab.id, 'bottom-left'),
+      },
+      {
+        label: 'Dock 2×2 Quarters (Bottom-Right)',
+        iconName: 'split',
+        checked: activeTab.location === 'bottom-right',
+        onClick: () => cb.onMoveTab(activeTab.id, 'bottom-right'),
+      },
+      {
+        label: 'Pop Out to Floating Multi-Monitor Window ↗',
+        iconName: 'dock_float',
+        onClick: () => cb.onFloatTab(activeTab),
+      },
+    ];
+    if (activeTab.kind === 'reader') {
+      entries.push(
+        { kind: 'separator' },
+        {
+          label: 'Clone Paper into Side-by-Side Tab',
+          iconName: 'copy',
+          onClick: () => cb.onCloneTab(activeTab),
+        },
+        {
+          label: 'Split Same Paper + References Section',
+          iconName: 'split',
+          onClick: () => cb.onSplitDocRefs(activeTab),
+        }
+      );
+    }
+    openPopupBelowButton(btnQuickSplit, entries);
+  });
 
   // Wire draggable vertical & horizontal splitters
   const bindVerticalSplitter = (splitterId: string, rowId: string, key: 'topSplitRatio' | 'bottomSplitRatio') => {

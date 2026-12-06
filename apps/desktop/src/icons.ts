@@ -67,7 +67,18 @@ export type IconName =
   | 'dock_float'
   | 'eraser'
   | 'arrow_left'
-  | 'arrow_right';
+  | 'arrow_right'
+  | 'palette'
+  | 'command'
+  | 'swap_h'
+  | 'todo'
+  | 'timer'
+  | 'journal'
+  | 'matrix'
+  | 'discourse'
+  | 'lint'
+  | 'ruler'
+  | 'shuffle';
 
 const PATHS: Record<IconName, string> = {
   home: '<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9.5 20v-6h5v6"/>',
@@ -166,6 +177,23 @@ const PATHS: Record<IconName, string> = {
     '<path d="M20 20H7L3 16a2 2 0 0 1 0-2.8L13.6 2.6a2 2 0 0 1 2.8 0L21 7.2a2 2 0 0 1 0 2.8L11 20"/>',
   arrow_left: '<path d="M19 12H5M12 19l-7-7 7-7"/>',
   arrow_right: '<path d="M5 12h14M12 5l7 7-7 7"/>',
+  palette:
+    '<path d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 0-4H12a2 2 0 0 1 0-4h4a5 5 0 0 0 5-5c0-2.8-4-5-9-5Z"/><circle cx="7.5" cy="10.5" r="1"/><circle cx="10.5" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/>',
+  command:
+    '<path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 0 0 0-6Z"/>',
+  swap_h: '<path d="M7 16l-4-4 4-4M3 12h18M17 8l4 4-4 4"/>',
+  todo: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l2 2 4-4M7 15h10"/>',
+  timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6M12 2v3"/>',
+  journal:
+    '<path d="M4 4h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4Z"/><path d="M8 4v17M11 8h6M11 12h6M11 16h4"/>',
+  matrix:
+    '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>',
+  discourse:
+    '<path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8M8 13h5"/>',
+  lint: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/>',
+  ruler: '<rect x="2" y="8" width="20" height="8" rx="1.5"/><path d="M6 8v3M10 8v5M14 8v3M18 8v5"/>',
+  shuffle:
+    '<path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',
 };
 
 export function icon(name: IconName, size = 16, cls = ''): string {

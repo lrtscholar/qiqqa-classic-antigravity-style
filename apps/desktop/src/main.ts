@@ -157,6 +157,27 @@ import {
   renderQiqqaManualView,
   saveIntranetConfigs,
 } from './synthetic_pdf';
+import { openUniversalCommandPalette, type PaletteActionItem } from './command_palette';
+import { renderJournalAlertsTab, type JournalWorkItemDto } from './journal_alerts';
+import {
+  openBibtexLinterModal,
+  renderDiscourseLedgerTab,
+  renderSynthesisMatrixTab,
+} from './research_power_tools';
+import {
+  applyAppearanceSettingsToDom,
+  CURATED_THEMES,
+  getSidebarLayouts,
+  loadAppearanceSettings,
+  openQuickAppearanceDrawer,
+  resetAllSidebarLayouts,
+  resolveActivePalette,
+  saveAppearanceSettings,
+  saveSidebarLayouts,
+  swapViewSidebars,
+  type AppearanceSettings,
+  type WorkspacePresetId,
+} from './theme_and_layout';
 
 const manualViewState = { activeChapterId: 'ch1', filterQuery: '' };
 
@@ -175,6 +196,7 @@ function loadSavedDocExtras(): Record<string, DocExtraUserMeta> {
 interface AppState {
   tab: DockTabKind;
   dockLayout: DockLayoutState;
+  appearance: AppearanceSettings;
   qConfig: QiqqaConfigurationState;
   startPage: StartPageState;
   readerStateByTab: Record<string, PdfReaderTabState>;
@@ -304,6 +326,7 @@ interface AppState {
 const state: AppState = {
   tab: 'start',
   dockLayout: createInitialDockLayoutState(),
+  appearance: loadAppearanceSettings(),
   qConfig: createDefaultQiqqaConfigState(),
   startPage: createDefaultStartPageState(),
   readerStateByTab: {},
@@ -846,6 +869,9 @@ const DOCK_TAB_DEFAULTS: Record<
   review: { title: 'Systematic Review & Graph', iconName: 'citations' },
   publish: { title: 'Typst & DOCX Publisher', iconName: 'pdf' },
   workspace: { title: 'Multi-Pane Workspace', iconName: 'split' },
+  journals: { title: 'Crossref Top Journals', iconName: 'journal' },
+  matrix: { title: 'Synthesis Matrix', iconName: 'matrix' },
+  discourse: { title: 'Discourse QCE Ledger', iconName: 'discourse' },
 };
 
 function getDocExtra(doc: DocRecord): DocExtraUserMeta {
@@ -1156,12 +1182,472 @@ function cloneDocTab(docId: string, targetLocation: DockLocation, initialPage?: 
   renderApp();
 }
 
-function renderApp() {
-  document.documentElement.setAttribute(
-    'data-theme',
-    state.qConfig.darkMode ? 'dark' : 'qiqqa'
+async function importCrossrefJournalWork(work: JournalWorkItemDto) {
+  const existing = state.docs.find(
+    (d) => (d.doi ?? '').toLowerCase() === work.doi.toLowerCase()
   );
-  document.documentElement.setAttribute('data-qtheme', state.qConfig.qtheme);
+  if (existing) {
+    openDocInReader(existing.id);
+    return;
+  }
+  const yearNum = Number((work.published_date || '').slice(0, 4)) || new Date().getFullYear();
+  const nativeDoc = await invokeDesktop<NativeDocumentDto>('create_vanilla_reference', {
+    libraryId: state.activeLibraryId,
+    title: work.title,
+    authors: work.authors_display,
+    year: yearNum,
+    venue: work.venue,
+    doi: work.doi,
+    bibtexRaw: work.bibtex,
+    abstractText: work.abstract_text,
+  });
+  if (nativeDoc) {
+    await hydrateFromNativeDesktop(true);
+    state.selectedDocId = nativeDoc.id;
+  } else {
+    const id = `doc-jwatch-${Date.now()}`;
+    state.docs.unshift({
+      id,
+      doc_kind: 'vanilla',
+      title: work.title,
+      authors_display: work.authors_display,
+      year: yearNum,
+      venue: work.venue,
+      reading_stage: 'Top Priority',
+      rating: 0,
+      is_favourite: false,
+      page_or_spine_cnt: 1,
+      citekey: work.citekey,
+      doi: work.doi,
+      tags: [
+        'journal-watch',
+        ...(work.venue ? [work.venue.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24)] : []),
+      ],
+      auto_tags: [],
+      abstract_text:
+        work.abstract_text ||
+        `Published in ${work.venue} (${work.published_date}). DOI: ${work.doi}.`,
+      excerpt_html: `<p>${escapeHtml(work.abstract_text || work.title)}</p>`,
+      portals: [],
+    });
+    state.selectedDocId = id;
+  }
+  setToast(`Added "${work.title.slice(0, 42)}…" (@${work.citekey}) to Research Library!`);
+  renderApp();
+}
+
+function applyWorkspacePresetNow(preset: WorkspacePresetId) {
+  state.appearance = loadAppearanceSettings();
+  state.appearance.activePreset = preset;
+  const layouts = getSidebarLayouts();
+
+  if (preset === 'balanced') {
+    state.appearance.readingRulerEnabled = false;
+    layouts.library_left.collapsed = false;
+    layouts.library_right.collapsed = false;
+    layouts.reader_left.collapsed = false;
+    layouts.reader_right.collapsed = false;
+    saveSidebarLayouts();
+    saveAppearanceSettings(state.appearance);
+    setToast('Applied Workspace Preset 1: Balanced Classic Qiqqa 3-Column Layout');
+    renderApp();
+  } else if (preset === 'zen_reading') {
+    state.appearance.readingRulerEnabled = true;
+    layouts.reader_left.collapsed = true;
+    layouts.reader_right.collapsed = true;
+    saveSidebarLayouts();
+    saveAppearanceSettings(state.appearance);
+    openDocInReader(state.selectedDocId || state.docs[0]?.id || '');
+    setToast('Applied Workspace Preset 2: Deep Reading Zen (Collapsed Sidebars + Focus Ruler)');
+  } else if (preset === 'synthesis_matrix') {
+    saveAppearanceSettings(state.appearance);
+    openToolMdiTab('library', undefined, undefined, 'top-left');
+    openToolMdiTab('matrix', 'Synthesis Matrix', 'matrix', 'top-right');
+    setToast('Applied Workspace Preset 3: Synthesis Studio (Library + Literature Matrix Split)');
+  } else if (preset === 'drafting_split') {
+    layouts.reader_left.collapsed = true;
+    saveSidebarLayouts();
+    saveAppearanceSettings(state.appearance);
+    if (state.docs[0]) {
+      openDocInReader(state.selectedDocId || state.docs[0].id, undefined, 'top-left');
+    }
+    openToolMdiTab('word', 'Word (.docx)', 'word', 'top-right');
+    setToast('Applied Workspace Preset 4: Manuscript Split (PDF Reader + Word .docx)');
+  }
+}
+
+function openBibtexLinterNow() {
+  openBibtexLinterModal({
+    docs: state.docs,
+    getExtra: getDocExtra,
+    onMutateAll: () => {
+      saveDocExtrasToStorage();
+      renderWorkspace();
+    },
+    onOpenSniffer: (doc) => openSnifferForDoc(doc),
+    onToast: setToast,
+  });
+}
+
+function openQuickAppearanceDrawerNow() {
+  state.appearance = loadAppearanceSettings();
+  openQuickAppearanceDrawer({
+    appearance: state.appearance,
+    isNovice: state.qConfig.isNovice,
+    touchMode: state.touchMode,
+    onApplyAppearance: (next) => {
+      state.appearance = next;
+      const pal = resolveActivePalette(next);
+      state.qConfig.darkMode = pal.scheme === 'dark';
+      state.theme = pal.scheme === 'dark' ? 'dark' : 'qiqqa';
+      renderApp();
+    },
+    onApplyPreset: (preset) => applyWorkspacePresetNow(preset),
+    onToggleNovice: () => {
+      state.qConfig.isNovice = !state.qConfig.isNovice;
+      renderApp();
+    },
+    onToggleTouch: () => {
+      state.touchMode = !state.touchMode;
+      state.inkPenOnly = state.touchMode;
+      renderApp();
+    },
+    onOpenFullConfig: () => openToolMdiTab('settings', 'Configuration (Shift-F1)', 'settings'),
+    onRerender: () => renderApp(),
+  });
+}
+
+function openUniversalCommandPaletteNow(initialQuery?: string) {
+  const actions: PaletteActionItem[] = [
+    {
+      id: 'nav:home',
+      category: 'Quick Navigation',
+      title: 'Go to Inspiring Research Home Hub (Quotes, To-Dos & Crossref Watch)',
+      subtitle: 'Dashboard, Focus Sprint Timer, Smart Reading Queue & Top Journals',
+      shortcut: 'F1',
+      iconName: 'home',
+      onExecute: () => openToolMdiTab('start'),
+    },
+    {
+      id: 'nav:library',
+      category: 'Quick Navigation',
+      title: 'Open Active Research Library Catalog & Facet Explorer',
+      subtitle: `${state.docs.length} papers · Tags, Reading Stages, Authors, AutoTags`,
+      iconName: 'library',
+      onExecute: () => openToolMdiTab('library'),
+    },
+    {
+      id: 'power:journals',
+      category: 'Research Power Tools',
+      title: 'Open Crossref Top Journals & Field Alerts Feed',
+      subtitle: 'Check new peer-reviewed papers across 28 flagship journals in 7 disciplines',
+      keywords: 'crossref nature science lancet neurips ieee acm issn alerts rss',
+      iconName: 'journal',
+      onExecute: () => openToolMdiTab('journals', 'Crossref Top Journals', 'journal'),
+    },
+    {
+      id: 'power:matrix',
+      category: 'Research Power Tools',
+      title: 'Build Literature Synthesis & Comparison Matrix',
+      subtitle: 'Auto-extract Methods, Datasets & Findings · Export Excel, Word, LaTeX, Typst, Markdown',
+      keywords: 'table comparison systematic review synthesis matrix excel word latex typst',
+      iconName: 'matrix',
+      onExecute: () => openToolMdiTab('matrix', 'Synthesis Matrix', 'matrix'),
+    },
+    {
+      id: 'power:discourse',
+      category: 'Research Power Tools',
+      title: 'Open Questions–Claims–Evidence (QCE) & CiTO Citation-Intent Ledger',
+      subtitle: 'Map Supporting vs Contrasting evidence & send structured outline to Word (.docx)',
+      keywords: 'discourse graph claims evidence cito supports contrasts critiques argument',
+      iconName: 'discourse',
+      onExecute: () => openToolMdiTab('discourse', 'Discourse QCE Ledger', 'discourse'),
+    },
+    {
+      id: 'power:linter',
+      category: 'Research Power Tools',
+      title: 'Audit & Auto-Fix Library in JabRef-Style BibTeX Integrity Linter',
+      subtitle: 'Normalize DOI prefixes, page ranges (--), {Acronym} braces & duplicate keys',
+      keywords: 'bibtex lint fix doi acronyms pages jabref quality',
+      iconName: 'lint',
+      onExecute: () => openBibtexLinterNow(),
+    },
+    {
+      id: 'nav:incite',
+      category: 'Quick Navigation',
+      title: 'Open Qiqqa InCite Citation Manager & CSL Editor',
+      subtitle: 'APA, IEEE, Chicago, Nature citations for Word (.docx) & Typst',
+      shortcut: 'Ctrl+Shift+Z',
+      iconName: 'quote',
+      onExecute: () => openToolMdiTab('incite'),
+    },
+    {
+      id: 'nav:sniffer',
+      category: 'Quick Navigation',
+      title: 'Open Qiqqa BibTeX Sniffer Wizard',
+      subtitle: 'Live Crossref & DOI metadata verification with Goodness-of-Fit highlights',
+      shortcut: 'Ctrl+B',
+      iconName: 'sniffer',
+      onExecute: () => openSnifferForDoc(getSelectedDoc()),
+    },
+    {
+      id: 'nav:expedition',
+      category: 'Quick Navigation',
+      title: 'Open Qiqqa Expedition Topic Map & AutoTags',
+      subtitle: 'CPU-local thematic clustering across your library',
+      iconName: 'expedition',
+      onExecute: () => openToolMdiTab('expedition'),
+    },
+    {
+      id: 'nav:brainstorm',
+      category: 'Quick Navigation',
+      title: 'Open Infinite Brainstorm Canvas',
+      subtitle: 'Visual concept mapping with live PDF & citation nodes',
+      iconName: 'brainstorm',
+      onExecute: () => openToolMdiTab('canvas'),
+    },
+    {
+      id: 'nav:word',
+      category: 'Quick Navigation',
+      title: 'Open Built-In Word (.docx) Manuscript Editor',
+      subtitle: 'Rich academic drafting with InCite citations & tables',
+      iconName: 'word',
+      onExecute: ({ shiftKey }) =>
+        openToolMdiTab('word', undefined, 'word', shiftKey ? 'top-right' : undefined),
+    },
+    {
+      id: 'nav:sheet',
+      category: 'Quick Navigation',
+      title: 'Open Pure-Rust IronCalc Excel (.xlsx) Spreadsheet',
+      subtitle: 'Formula engine & evidence matrices',
+      iconName: 'sheet',
+      onExecute: ({ shiftKey }) =>
+        openToolMdiTab('sheet', undefined, 'sheet', shiftKey ? 'top-right' : undefined),
+    },
+    {
+      id: 'nav:ink',
+      category: 'Quick Navigation',
+      title: 'Open Stylus Vector Ink & Digital Paper Notebook',
+      subtitle: 'Pressure-sensitive pen, Cornell/Dot-Grid paper & SVG export',
+      iconName: 'ink',
+      onExecute: () => openToolMdiTab('ink'),
+    },
+    {
+      id: 'nav:notes',
+      category: 'Quick Navigation',
+      title: 'Open Markdown Research Notes & [[Wikilinks]]',
+      subtitle: 'KaTeX equations + bidirectional backlinks',
+      iconName: 'notes',
+      onExecute: ({ shiftKey }) =>
+        openToolMdiTab('notes', undefined, 'notes', shiftKey ? 'top-right' : undefined),
+    },
+    {
+      id: 'nav:srs',
+      category: 'Quick Navigation',
+      title: 'Open FSRS v7 Active Recall Flashcards',
+      subtitle: `${state.srsCards.length} cards in deck · AnkiConnect compatible`,
+      iconName: 'cards',
+      onExecute: () => openToolMdiTab('srs'),
+    },
+    {
+      id: 'nav:review',
+      category: 'Quick Navigation',
+      title: 'Open Systematic Review (ELAS) & Citation Network Graph',
+      subtitle: 'Active-learning abstract screening + interactive citation map',
+      iconName: 'citations',
+      onExecute: () => openToolMdiTab('review'),
+    },
+    {
+      id: 'nav:manual',
+      category: 'Quick Navigation',
+      title: 'Read Built-In Qiqqa Manual & Shortcut Guide',
+      subtitle: 'Complete offline guide to every feature',
+      iconName: 'book',
+      onExecute: () => openToolMdiTab('manual'),
+    },
+    {
+      id: 'nav:settings',
+      category: 'Quick Navigation',
+      title: 'Open Full Qiqqa Configuration & CPU Model Packs',
+      subtitle: 'All 10 system preference sections',
+      shortcut: 'Shift+F1',
+      iconName: 'settings',
+      onExecute: () => openToolMdiTab('settings'),
+    },
+    // Reader & Split View Commands
+    {
+      id: 'split:same-refs',
+      category: 'Reader & Split Views',
+      title: 'Split Paper + References Section Side-by-Side',
+      subtitle: 'Read body on left while scrolling References independently on right',
+      keywords: 'split references dual view side by side',
+      iconName: 'split',
+      onExecute: () => {
+        const doc = getSelectedDoc() ?? state.docs[0];
+        if (doc) void handleOpenDocRefsSplit(doc.id);
+      },
+    },
+    {
+      id: 'split:pdf-word',
+      category: 'Reader & Split Views',
+      title: 'Split PDF Reader + Word (.docx) Side-by-Side',
+      subtitle: 'Read paper on left and write manuscript on right',
+      shortcut: 'Alt+4',
+      iconName: 'split',
+      onExecute: () => applyWorkspacePresetNow('drafting_split'),
+    },
+    {
+      id: 'split:lib-matrix',
+      category: 'Reader & Split Views',
+      title: 'Split Library + Literature Synthesis Matrix Side-by-Side',
+      subtitle: 'Compare papers and verify matrix slots side-by-side',
+      shortcut: 'Alt+3',
+      iconName: 'matrix',
+      onExecute: () => applyWorkspacePresetNow('synthesis_matrix'),
+    },
+    {
+      id: 'split:zen',
+      category: 'Reader & Split Views',
+      title: 'Enter Deep Reading Zen Preset (Collapse Sidebars + Focus Ruler)',
+      subtitle: 'Distraction-free full-bleed PDF reading with Sioyek line ruler',
+      shortcut: 'Alt+2',
+      iconName: 'ruler',
+      onExecute: () => applyWorkspacePresetNow('zen_reading'),
+    },
+    {
+      id: 'reader:toggle-ruler',
+      category: 'Reader & Split Views',
+      title: 'Toggle Sioyek Visual Focus Reading Ruler',
+      subtitle: 'Highlights active horizontal reading band across dense columns',
+      keywords: 'ruler focus line sioyek',
+      iconName: 'ruler',
+      onExecute: () => {
+        const cur = loadAppearanceSettings();
+        cur.readingRulerEnabled = !cur.readingRulerEnabled;
+        saveAppearanceSettings(cur);
+        state.appearance = cur;
+        setToast(`Sioyek Focus Reading Ruler: ${cur.readingRulerEnabled ? 'ON' : 'OFF'}`);
+        renderApp();
+      },
+    },
+    // Sidebars & Layout Customization
+    {
+      id: 'sb:drawer',
+      category: 'Themes & Appearance',
+      title: 'Open Themes, Custom Palette & Sidebar Studio Drawer',
+      subtitle: '16 themes, custom colors, fonts, UI scale, paper tints & sidebar controls',
+      iconName: 'palette',
+      onExecute: () => openQuickAppearanceDrawerNow(),
+    },
+    {
+      id: 'sb:swap-lib',
+      category: 'Sidebars & Layout',
+      title: 'Swap Library Left ↔ Right Sidebars',
+      subtitle: 'Move Filter Explorer to right and Document Metadata to left (or back)',
+      keywords: 'sidebar move swap reshape library left right',
+      iconName: 'swap_h',
+      onExecute: () => {
+        swapViewSidebars('library');
+        openToolMdiTab('library');
+        setToast('Swapped Library Left ↔ Right sidebars');
+      },
+    },
+    {
+      id: 'sb:swap-reader',
+      category: 'Sidebars & Layout',
+      title: 'Swap PDF Reader Left ↔ Right Sidebars',
+      subtitle: 'Swap Discovery InfoBar and Document Metadata / Annotations panel',
+      keywords: 'sidebar move swap reshape reader left right',
+      iconName: 'swap_h',
+      onExecute: () => {
+        swapViewSidebars('reader');
+        renderApp();
+        setToast('Swapped PDF Reader Left ↔ Right sidebars');
+      },
+    },
+    {
+      id: 'sb:reset-all',
+      category: 'Sidebars & Layout',
+      title: 'Reset All Sidebar Widths, Section Orders & Dock Positions',
+      subtitle: 'Restore default Classic Qiqqa sidebar proportions across Home, Library & Reader',
+      keywords: 'sidebar reset default width dock',
+      iconName: 'sync',
+      onExecute: () => {
+        resetAllSidebarLayouts();
+        renderApp();
+        setToast('Reset all sidebars to default widths and positions');
+      },
+    },
+    // Paper Tints
+    ...(
+      [
+        ['white', 'Crisp White Paper'],
+        ['cream', 'Warm Cream Paper Tint'],
+        ['sepia', 'Archival Sepia Paper Tint'],
+        ['sage', 'Eye-Care Botanical Sage Paper Tint'],
+        ['dark_invert', 'Night Inverted PDF Contrast'],
+      ] as const
+    ).map(([tintId, label]) => ({
+      id: `tint:${tintId}`,
+      category: 'Themes & Appearance' as const,
+      title: `Set PDF Paper Comfort: ${label}`,
+      subtitle: 'Reduces glare on PDF pages while preserving highlight legibility',
+      keywords: `paper tint ${tintId} pdf comfort`,
+      iconName: 'palette' as const,
+      onExecute: () => {
+        const cur = loadAppearanceSettings();
+        cur.pdfPaperTint = tintId;
+        saveAppearanceSettings(cur);
+        state.appearance = cur;
+        renderApp();
+        setToast(`Applied ${label}`);
+      },
+    })),
+    // All 16 Curated Themes!
+    ...CURATED_THEMES.map((t) => ({
+      id: `theme:${t.id}`,
+      category: 'Themes & Appearance' as const,
+      title: `Switch Theme: ${t.name}`,
+      subtitle: `${t.category} · ${t.scheme === 'dark' ? 'Dark Low-Light' : 'Daylight / Warm'}`,
+      keywords: `theme color appearance ${t.name.toLowerCase()} ${t.category.toLowerCase()}`,
+      iconName: 'palette' as const,
+      onExecute: () => {
+        const cur = loadAppearanceSettings();
+        cur.themeId = t.id;
+        saveAppearanceSettings(cur);
+        state.appearance = cur;
+        state.qConfig.darkMode = t.scheme === 'dark';
+        state.theme = t.scheme === 'dark' ? 'dark' : 'qiqqa';
+        renderApp();
+        setToast(`Activated Theme: ${t.name}`);
+      },
+    })),
+  ];
+
+  openUniversalCommandPalette({
+    actions,
+    docs: state.docs,
+    initialQuery,
+    onOpenDoc: (docId, splitRight) =>
+      openDocInReader(docId, undefined, splitRight ? 'top-right' : undefined),
+    onCiteDoc: (doc) => {
+      const formatted = `(${doc.authors_display.split(',')[0]}, ${doc.year ?? 'n.d.'})`;
+      insertCitationIntoManuscriptAndWord(formatted, [doc.citekey]);
+    },
+    onFilterTag: (tag) => {
+      state.libFilters.facets.tags.selected = [tag];
+      state.libFilters.activeSideTab = 'tags';
+      openToolMdiTab('library');
+      setToast(`Filtered Library by #${tag}`);
+    },
+  });
+}
+
+function renderApp() {
+  state.appearance = loadAppearanceSettings();
+  const activePalette = applyAppearanceSettingsToDom(state.appearance);
+  state.qConfig.darkMode = activePalette.scheme === 'dark';
+  state.theme = activePalette.scheme === 'dark' ? 'dark' : 'qiqqa';
   document.documentElement.setAttribute('data-touch', String(state.touchMode));
   ensureReadingRulerElement();
 
@@ -1177,23 +1663,26 @@ function renderApp() {
 
       <!-- Row 2: Classic Qiqqa StatusBar.xaml & StatusBarItem boxes -->
       <footer class="qiqqa-statusbar">
-        <button class="aug-small-btn" id="sb-version-btn" title="Click for v0.6.0 Changelog, Manual, or Configuration (Shift+F1)">
-          <strong>Qiqqa · Folio v0.6.0</strong>
+        <button class="aug-small-btn" id="sb-version-btn" title="Click for v0.7.0 Manual &amp; Guide, or Shift+F1 for Configuration">
+          <strong>Qiqqa · Folio v0.7.0</strong>
         </button>
-        <span class="qiqqa-status-item" title="Background PDF/EPUB Text & OCR Queue">
+        <button class="aug-small-btn" id="sb-cmdk-btn" title="Universal Command, Option, Theme &amp; Paper Finder (Ctrl+K)">
+          ${icon('command', 12)} <strong>Ctrl+K</strong>
+        </button>
+        <button class="aug-small-btn" id="sb-theme-btn" title="Switch Theme, Customize Sidebars &amp; Workspace Presets">
+          ${icon('palette', 12)} ${escapeHtml(activePalette.name)}
+        </button>
+        <span class="qiqqa-status-item" title="Background PDF/EPUB Text &amp; OCR Queue">
           OCR/Text: <strong>${state.qConfig.ocrPaused ? 'Paused' : `0 to OCR · ${state.docs.length} searchable`}</strong>
         </span>
-        <span class="qiqqa-status-item" title="RAKE + TF-IDF AutoTags & Expedition">
-          AutoTags: <strong>${state.docs.length} docs</strong>
-        </span>
-        <span class="qiqqa-status-item" title="Local & Intranet Sync-Point Watch Folders">
+        <span class="qiqqa-status-item" title="Local &amp; Intranet Sync-Point Watch Folders">
           Watch: <strong>${state.watchFolders.length} folder(s)</strong>
         </span>
-        <button class="aug-small-btn" id="sb-touch-btn" title="Toggle Touchscreen & Stylus Tablet Mode">
+        <button class="aug-small-btn" id="sb-touch-btn" title="Toggle Touchscreen &amp; Stylus Tablet Mode">
           ${icon('touch', 12)} ${state.touchMode ? 'Touch: ON' : 'Desktop'}
         </button>
-        <button class="aug-small-btn" id="sb-dark-btn" title="Toggle Classic Light / Dark Mode">
-          ${state.qConfig.darkMode ? icon('sun', 12) : icon('moon', 12)}
+        <button class="aug-small-btn" id="sb-dark-btn" title="Quick Toggle Light / Dark Theme">
+          ${activePalette.scheme === 'dark' ? icon('sun', 12) : icon('moon', 12)}
         </button>
         <span id="status-toast" style="margin-left:auto;padding:0 8px;color:var(--q-link);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
           ${escapeHtml(state.toast)}
@@ -1211,14 +1700,22 @@ function renderApp() {
   document.getElementById('sb-version-btn')?.addEventListener('click', () => {
     openToolMdiTab('manual', 'The Qiqqa Manual', 'book');
   });
+  document.getElementById('sb-cmdk-btn')?.addEventListener('click', () => {
+    openUniversalCommandPaletteNow();
+  });
+  document.getElementById('sb-theme-btn')?.addEventListener('click', () => {
+    openQuickAppearanceDrawerNow();
+  });
   document.getElementById('sb-touch-btn')?.addEventListener('click', () => {
     state.touchMode = !state.touchMode;
     state.inkPenOnly = state.touchMode;
     renderApp();
   });
   document.getElementById('sb-dark-btn')?.addEventListener('click', () => {
-    state.qConfig.darkMode = !state.qConfig.darkMode;
-    state.theme = state.qConfig.darkMode ? 'dark' : 'qiqqa';
+    const cur = loadAppearanceSettings();
+    cur.themeId = activePalette.scheme === 'dark' ? 'qiqqa-blue' : 'dark-slate';
+    saveAppearanceSettings(cur);
+    state.appearance = cur;
     renderApp();
   });
 
@@ -2223,6 +2720,8 @@ function renderWorkspace() {
       renderWorkspace();
     },
     onRenderPaneContent: (paneEl, tab) => renderPaneByDockTab(paneEl, tab),
+    onOpenCommandPalette: () => openUniversalCommandPaletteNow(),
+    onOpenAppearanceDrawer: () => openQuickAppearanceDrawerNow(),
   });
 }
 
@@ -2355,6 +2854,77 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         (docId) => openDocInReader(docId)
       );
       break;
+    case 'journals':
+      renderJournalAlertsTab(container, {
+        docs: state.docs,
+        ezProxyPrefix: state.qConfig.ezProxyPrefix,
+        onAddWorkToLibrary: (work) => void importCrossrefJournalWork(work),
+        onOpenExistingDoc: (docId) => openDocInReader(docId),
+        onToast: setToast,
+        onBadgeChanged: () => renderWorkspace(),
+      });
+      break;
+    case 'matrix':
+      renderSynthesisMatrixTab(container, {
+        docs: state.docs,
+        getExtra: getDocExtra,
+        onOpenDoc: (docId) => openDocInReader(docId),
+        onSplitDocBesideMatrix: (docId) => {
+          const layouts = getSidebarLayouts();
+          layouts.reader_left.collapsed = true;
+          layouts.reader_right.collapsed = true;
+          saveSidebarLayouts();
+          const mTab = state.dockLayout.tabs.find((x) => x.kind === 'matrix');
+          if (mTab) mTab.location = 'top-right';
+          openDocInReader(docId, undefined, 'top-left');
+          if (mTab) state.dockLayout.activeTabByGroup['top-right'] = mTab.id;
+          renderWorkspace();
+          setToast('Split PDF Reader (Left) | Synthesis Matrix (Right)');
+        },
+        onSendToIronCalc: (title, rows) => sendMatrixToIronCalcTab(title, rows),
+        onInsertIntoWord: (title, headers, rows, citekeys) => {
+          state.wordDoc.blocks.push(
+            { kind: 'heading', level: 2, text: title },
+            { kind: 'table', rows: [headers, ...rows] }
+          );
+          if (citekeys.length > 0) {
+            state.manuscriptBody += `\n\n// Literature Synthesis Matrix (${citekeys.map((k) => `@${k}`).join(' ')})`;
+          }
+          openToolMdiTab('word', 'Word (.docx)', 'word', 'top-right');
+          setToast(`Inserted ${rows.length}-paper Literature Matrix table into Word (.docx)!`);
+        },
+        onToast: setToast,
+      });
+      break;
+    case 'discourse':
+      renderDiscourseLedgerTab(container, {
+        docs: state.docs,
+        getExtra: getDocExtra,
+        onOpenDoc: (docId) => openDocInReader(docId),
+        onSendOutlineToWord: (markdownOutline, citekeys) => {
+          state.wordDoc.blocks.push({
+            kind: 'heading',
+            level: 2,
+            text: 'Questions–Claims–Evidence (QCE) Argument Outline',
+          });
+          for (const line of markdownOutline.split('\n').filter(Boolean)) {
+            if (line.startsWith('### ')) {
+              state.wordDoc.blocks.push({ kind: 'heading', level: 3, text: line.slice(4) });
+            } else if (line.startsWith('- ')) {
+              state.wordDoc.blocks.push({ kind: 'bullet', text: line.slice(2) });
+            } else {
+              state.wordDoc.blocks.push({ kind: 'paragraph', text: line.replace(/\*\*/g, '') });
+            }
+          }
+          if (citekeys.length > 0) {
+            state.manuscriptBody += `\n\n${markdownOutline}`;
+          }
+          openToolMdiTab('word', 'Word (.docx)', 'word', 'top-right');
+          setToast('Sent Discourse QCE Argument Outline into built-in Word (.docx)!');
+        },
+        onToast: setToast,
+      });
+      break;
     case 'word':
       renderWordTabView(container);
       break;
@@ -2390,6 +2960,9 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
 
 function renderQiqqaStartTab(container: HTMLElement) {
   const unscreened = state.screeningPool.filter((x) => x.decision === 0).length;
+  const wordCount =
+    state.noteMarkdown.split(/\s+/).filter(Boolean).length +
+    state.manuscriptBody.split(/\s+/).filter(Boolean).length;
   renderQiqqaStartPage(container, {
     sState: state.startPage,
     isNovice: state.qConfig.isNovice,
@@ -2399,6 +2972,8 @@ function renderQiqqaStartTab(container: HTMLElement) {
     docs: state.docs,
     dueCardsCount: state.srsCards.length,
     unscreenedCount: unscreened,
+    getDocExtra,
+    totalWordsWritten: wordCount,
     onRerender: () => renderWorkspace(),
     onToggleNovice: () => {
       state.qConfig.isNovice = !state.qConfig.isNovice;
@@ -2473,7 +3048,7 @@ function renderQiqqaStartTab(container: HTMLElement) {
     onOpenManualTab: () => openToolMdiTab('manual', 'The Qiqqa Manual', 'book'),
     onOpenAbout: () => {
       window.alert(
-        'Qiqqa Classic · Folio Studio v0.6.0\n\nClean-sheet Rust + Tauri v2 desktop research studio with full Qiqqa Manual parity + supercharged Studio tools.\n\n• 100% Local-First (0 Cloud LLMs, 0 Proprietary Web Storage)\n• Continuous Multi-Page PDF Scroll, 12 Semantic Highlight Colours + Eraser, Semi-Transparent Resizable Box Annotations & In-Reader Splits\n• Dual-Licensed MIT OR Apache-2.0\n• PDF + EPUB + Word (.docx) + IronCalc Excel (.xlsx) + Stylus Ink + FSRS v7 + ELAS + Typst v0.15'
+        'Qiqqa Classic · Folio Studio v0.7.0\n\nClean-sheet Rust + Tauri v2 Customizable Research OS with full Qiqqa Manual parity + 2026 Scholarly Workflow Suite.\n\n• 100% Local-First (0 Cloud LLMs, 0 Proprietary Web Storage)\n• 16 Curated Themes + Custom Palette + Reshapable/Movable Sidebars (Left/Right/Bottom/Float)\n• Inspiring Home Hub: Daily Scholarly Quotes, Focus Sprint Timer, Research To-Do Tracker & Live Crossref Top Journals\n• Literature Synthesis Matrix, Discourse QCE/CiTO Ledger, JabRef BibTeX Linter & Universal Ctrl+K Command Finder\n• Dual-Licensed MIT OR Apache-2.0'
       );
     },
     onOpenWordEditor: () => openToolMdiTab('word'),
@@ -2487,6 +3062,18 @@ function renderQiqqaStartTab(container: HTMLElement) {
       openToolMdiTab('review', 'Systematic Review (ELAS)', 'review');
     },
     onOpenSplitWorkspace: () => openToolMdiTab('workspace'),
+    onOpenJournalsTab: () => openToolMdiTab('journals', 'Crossref Top Journals', 'journal'),
+    onOpenSynthesisMatrix: () => openToolMdiTab('matrix', 'Synthesis Matrix', 'matrix'),
+    onOpenDiscourseLedger: () => openToolMdiTab('discourse', 'Discourse QCE Ledger', 'discourse'),
+    onOpenBibLinter: () => openBibtexLinterNow(),
+    onOpenAppearanceDrawer: () => openQuickAppearanceDrawerNow(),
+    onOpenCommandPalette: () => openUniversalCommandPaletteNow(),
+    onAddJournalWorkToLibrary: (work) => void importCrossrefJournalWork(work),
+    onAppendQuoteToNotes: (quoteText, author) => {
+      state.noteMarkdown += `\n\n> “${quoteText}”\n> — **${author}**`;
+      scheduleNoteSave();
+      setToast(`Saved quote by ${author} to Research Notes`);
+    },
     onOpenDocTab: (docId) => openDocInReader(docId),
     onOpenDocSplitRight: (docId) => openDocInReader(docId, undefined, 'top-right'),
     onToast: setToast,
@@ -2596,6 +3183,10 @@ function renderQiqqaLibraryTab(container: HTMLElement) {
     onExportAnnotationsJson: () => void handleGenerateAnnotationReport(),
     onExportBundleLibrary: () => exportBundleLibraryNow(),
     onOpenManualTab: () => openToolMdiTab('manual', 'The Qiqqa Manual', 'book'),
+    onOpenSynthesisMatrix: () => openToolMdiTab('matrix', 'Synthesis Matrix', 'matrix'),
+    onOpenDiscourseLedger: () => openToolMdiTab('discourse', 'Discourse QCE Ledger', 'discourse'),
+    onOpenBibLinter: () => openBibtexLinterNow(),
+    onOpenJournalsTab: () => openToolMdiTab('journals', 'Crossref Top Journals', 'journal'),
     onRefreshAutoTags: () => void refreshExpeditionFromRust(state.expeditionState.numThemes),
     onOpenAutoTagListsModal: () =>
       openAutoTagBlackWhiteListModal(state.autoTagRules, (next) => {
@@ -5079,6 +5670,7 @@ function renderQiqqaConfigTab(container: HTMLElement) {
       setToast(`Removed local model pack ${packId}`);
       renderWorkspace();
     },
+    onOpenAppearanceDrawer: () => openQuickAppearanceDrawerNow(),
     onToast: setToast,
   });
 }
@@ -5107,6 +5699,40 @@ if (isPortalWindowMode()) {
         openToolMdiTab('start');
       }
       return;
+    }
+
+    // Ctrl+K / Cmd+K / Ctrl+Shift+P -> Universal Command, Option, Theme & Paper Finder!
+    if (
+      ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'k') ||
+      ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p')
+    ) {
+      e.preventDefault();
+      openUniversalCommandPaletteNow();
+      return;
+    }
+
+    // Alt+1..4 -> 1-Click Workspace Presets!
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !isTyping) {
+      if (e.key === '1') {
+        e.preventDefault();
+        applyWorkspacePresetNow('balanced');
+        return;
+      }
+      if (e.key === '2') {
+        e.preventDefault();
+        applyWorkspacePresetNow('zen_reading');
+        return;
+      }
+      if (e.key === '3') {
+        e.preventDefault();
+        applyWorkspacePresetNow('synthesis_matrix');
+        return;
+      }
+      if (e.key === '4') {
+        e.preventDefault();
+        applyWorkspacePresetNow('drafting_split');
+        return;
+      }
     }
 
     // Ctrl+Shift+Z -> Classic Qiqqa PopupInCite
@@ -5139,14 +5765,15 @@ if (isPortalWindowMode()) {
       return;
     }
 
-    // Ctrl+F / Cmd+K -> Focus active screen's search box
-    if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'f' || e.key.toLowerCase() === 'k')) {
+    // Ctrl+F -> Focus active screen's search box (PDF search, Library quick search, Home search, etc.)
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'f') {
       const searchTarget =
-        (document.getElementById('rdr-pdf-search') as HTMLInputElement | null) ||
-        (document.getElementById('lib-quick-search') as HTMLInputElement | null) ||
+        (document.getElementById('pr-pdf-search') as HTMLInputElement | null) ||
+        (document.getElementById('lc-quick-search') as HTMLInputElement | null) ||
+        (document.getElementById('sm-filter') as HTMLInputElement | null) ||
         (document.getElementById('inc-search-input') as HTMLInputElement | null) ||
         (document.getElementById('web-q-input') as HTMLInputElement | null) ||
-        (document.getElementById('sp-cross-search') as HTMLInputElement | null);
+        (document.getElementById('sp-global-search') as HTMLInputElement | null);
       if (searchTarget) {
         e.preventDefault();
         searchTarget.focus();

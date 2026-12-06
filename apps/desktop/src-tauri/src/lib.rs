@@ -160,10 +160,11 @@ fn create_vanilla_reference(
     venue: String,
     doi: Option<String>,
     bibtex_raw: String,
+    abstract_text: Option<String>,
 ) -> Result<Document, String> {
     let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
     engine
-        .create_vanilla_reference(
+        .create_vanilla_reference_with_abstract(
             &library_id,
             &title,
             &authors,
@@ -171,8 +172,33 @@ fn create_vanilla_reference(
             &venue,
             doi,
             &bibtex_raw,
+            abstract_text.as_deref(),
         )
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn fetch_journal_latest_works(
+    request: folio_citations::JournalFeedQuery,
+) -> Result<Vec<folio_citations::JournalWorkItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        folio_citations::fetch_journal_latest_works(&request).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn search_crossref_journals(
+    query: String,
+    rows: Option<usize>,
+) -> Result<Vec<folio_citations::JournalCatalogHit>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        folio_citations::search_crossref_journals(&query, rows.unwrap_or(10))
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1480,6 +1506,8 @@ pub fn run() {
             get_ink_page_transcript,
             search_ink_notes,
             add_manual_citation_edge,
+            fetch_journal_latest_works,
+            search_crossref_journals,
         ])
         .run(tauri::generate_context!())
         .expect("error running Folio Studio desktop shell");
