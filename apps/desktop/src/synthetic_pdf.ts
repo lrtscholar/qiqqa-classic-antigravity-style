@@ -18,7 +18,7 @@ import { escapeHtml, type DocExtraUserMeta } from './qiqqa_widgets';
 const syntheticPdfCache = new Map<string, Uint8Array>();
 
 function pdfEscape(raw: string): string {
-  // Normalize common Unicode punctuation/math to WinAnsi-safe ASCII for Type1 Base14 fonts
+  // Normalize common Unicode punctuation/math and encode WinAnsi Latin-1 (0xA0..0xFF) as 7-bit PDF octal escapes (\366 = ö)
   const clean = raw
     .replace(/[—–]/g, '-')
     .replace(/[“”]/g, '"')
@@ -30,9 +30,19 @@ function pdfEscape(raw: string): string {
     .replace(/≠/g, '!=')
     .replace(/≈/g, '~=')
     .replace(/∈/g, 'in')
-    .replace(/−/g, '-')
-    .replace(/[^\x20-\x7E]/g, ' ');
-  return clean.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+    .replace(/−/g, '-');
+  let out = '';
+  for (let i = 0; i < clean.length; i++) {
+    const code = clean.charCodeAt(i);
+    const ch = clean[i];
+    if (ch === '\\') out += '\\\\';
+    else if (ch === '(') out += '\\(';
+    else if (ch === ')') out += '\\)';
+    else if (code >= 0x20 && code <= 0x7e) out += ch;
+    else if (code >= 0xa0 && code <= 0xff) out += `\\${code.toString(8).padStart(3, '0')}`;
+    else out += ' ';
+  }
+  return out;
 }
 
 function wrapTextLines(text: string, maxChars: number): string[] {
@@ -94,11 +104,12 @@ function compilePageStream(ops: PdfDrawOp[]): string {
       const [r, g, b] = op.rgb ?? [0.08, 0.1, 0.14];
       const font = op.font ?? 'F1';
       const size = op.size ?? 11;
+      const lineText = op.text.endsWith(' ') ? op.text : `${op.text} `;
       chunks.push('BT');
       chunks.push(`/${font} ${size} Tf`);
       chunks.push(`${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg`);
       chunks.push(`1 0 0 1 ${op.x.toFixed(1)} ${op.y.toFixed(1)} Tm`);
-      chunks.push(`(${pdfEscape(op.text)}) Tj`);
+      chunks.push(`(${pdfEscape(lineText)}) Tj`);
       chunks.push('ET');
     }
   }
@@ -123,7 +134,8 @@ export function getOrBuildSyntheticPdfBytes(doc: DocRecord): Uint8Array {
 
   for (let p = 1; p <= numPages; p++) {
     const ops: PdfDrawOp[] = [];
-    // Running header + subtle divider rule
+    // Running header + subtle divider rule (clamped so it never collides with Page X of Y at x=500)
+    const rawHeader = `${doc.venue || 'Scholarly Research Archive'} (${doc.year ?? 'n.d.'})  |  @${doc.citekey || 'manuscript'}${doc.doi ? `  |  DOI: ${doc.doi}` : ''}`;
     ops.push({
       kind: 'text',
       x: 54,
@@ -131,7 +143,7 @@ export function getOrBuildSyntheticPdfBytes(doc: DocRecord): Uint8Array {
       font: 'F3',
       size: 8.5,
       rgb: [0.38, 0.44, 0.52],
-      text: `${doc.venue || 'Scholarly Research Archive'} (${doc.year ?? 'n.d.'})  |  @${doc.citekey || 'manuscript'}${doc.doi ? `  |  DOI: ${doc.doi}` : ''}`,
+      text: rawHeader.length > 74 ? `${rawHeader.slice(0, 71)}...` : rawHeader,
     });
     ops.push({
       kind: 'text',
@@ -452,6 +464,9 @@ function getFieldTextForDoc(doc: DocRecord, extra: DocExtraUserMeta | undefined,
   const boxText = (extra?.boxAnnotations ?? [])
     .map((b) => `${b.text} ${b.extractedText ?? ''} ${b.tags.join(' ')}`)
     .join(' ');
+  const ocrText = Object.values(extra?.ocrPages ?? {})
+    .map((p) => p.text)
+    .join(' ');
   switch (f) {
     case 'title':
       return doc.title;
@@ -476,6 +491,9 @@ function getFieldTextForDoc(doc: DocRecord, extra: DocExtraUserMeta | undefined,
     case 'annotation':
     case 'annotations':
       return `${hlText} ${boxText}`;
+    case 'ocr':
+    case 'text':
+      return `${doc.abstract_text} ${ocrText}`;
     case 'bibtex':
     case 'key':
     case 'citekey':
@@ -489,7 +507,7 @@ function getFieldTextForDoc(doc: DocRecord, extra: DocExtraUserMeta | undefined,
       // Check custom user BibTeX fields (Qiqqa Manual "Premium Fields", e.g., +jurisdiction:MA)
       const customHit = extra?.customBibFields?.find((cf) => cf.key.toLowerCase() === f);
       if (customHit) return customHit.value;
-      return `${doc.title} ${doc.authors_display} ${doc.year ?? ''} ${doc.venue} ${doc.citekey} ${doc.doi ?? ''} ${doc.tags.join(' ')} ${doc.auto_tags.join(' ')} ${doc.abstract_text} ${extra?.comments ?? ''} ${hlText} ${boxText}`;
+      return `${doc.title} ${doc.authors_display} ${doc.year ?? ''} ${doc.venue} ${doc.citekey} ${doc.doi ?? ''} ${doc.tags.join(' ')} ${doc.auto_tags.join(' ')} ${doc.abstract_text} ${extra?.comments ?? ''} ${hlText} ${boxText} ${ocrText}`;
     }
   }
 }
@@ -1011,13 +1029,16 @@ export function renderQiqqaManualView(
   `;
 
   const sInp = container.querySelector<HTMLInputElement>('#qman-search');
-  sInp?.addEventListener('input', () => {
+  sInp?.addEventListener('input', (ev) => {
+    if ((ev as InputEvent).isComposing) return;
+    const caretStart = sInp.selectionStart ?? sInp.value.length;
+    const caretEnd = sInp.selectionEnd ?? caretStart;
     stateObj.filterQuery = sInp.value;
     onRerender();
-    const nextInp = container.querySelector<HTMLInputElement>('#qman-search');
+    const nextInp = document.getElementById('qman-search') as HTMLInputElement | null;
     if (nextInp) {
       nextInp.focus();
-      nextInp.setSelectionRange(stateObj.filterQuery.length, stateObj.filterQuery.length);
+      nextInp.setSelectionRange(caretStart, caretEnd);
     }
   });
   container.querySelectorAll<HTMLButtonElement>('[data-qman-ch]').forEach((b) =>

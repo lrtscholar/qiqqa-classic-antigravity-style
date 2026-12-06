@@ -152,7 +152,7 @@ function evaluateWorkbookFallback(wb: SpreadsheetWorkbookDto): SpreadsheetWorkbo
         const nums: number[] = [];
         for (let r = Math.min(a[0], b[0]); r <= Math.max(a[0], b[0]); r++) {
           for (let c = Math.min(a[1], b[1]); c <= Math.max(a[1], b[1]); c++) {
-            const raw = map.get(`${r}:${c}`)?.display ?? map.get(`${r}:${c}`)?.input ?? '';
+            const raw = map.get(`${r}:${c}`)?.display || map.get(`${r}:${c}`)?.input || '';
             const n = Number(raw);
             if (raw.trim() !== '' && Number.isFinite(n)) nums.push(n);
           }
@@ -221,9 +221,90 @@ export interface WordPaneContext {
   onToast: (msg: string) => void;
 }
 
+export interface WordCursorState {
+  blockIdx: number;
+  selectionStart: number | null;
+  selectionEnd: number | null;
+  tableRow: number | null;
+  tableCol: number | null;
+}
+
+const lastWordCursorState: WordCursorState = {
+  blockIdx: 1,
+  selectionStart: null,
+  selectionEnd: null,
+  tableRow: null,
+  tableCol: null,
+};
+
+export function insertTextIntoWordModelAtCursor(
+  docModel: WordDocumentModelDto,
+  snippet: string
+) {
+  const idx = Math.max(0, Math.min(lastWordCursorState.blockIdx, docModel.blocks.length - 1));
+  const target = docModel.blocks[idx];
+  if (
+    target &&
+    target.kind === 'table' &&
+    lastWordCursorState.tableRow !== null &&
+    lastWordCursorState.tableCol !== null &&
+    target.rows[lastWordCursorState.tableRow]?.[lastWordCursorState.tableCol] !== undefined
+  ) {
+    const cur = target.rows[lastWordCursorState.tableRow][lastWordCursorState.tableCol];
+    const s =
+      lastWordCursorState.selectionStart !== null
+        ? Math.max(0, Math.min(lastWordCursorState.selectionStart, cur.length))
+        : cur.length;
+    const e =
+      lastWordCursorState.selectionEnd !== null
+        ? Math.max(s, Math.min(lastWordCursorState.selectionEnd, cur.length))
+        : s;
+    const before = cur.slice(0, s);
+    const after = cur.slice(e);
+    const padBefore = before.length > 0 && !/\s$/.test(before) ? ' ' : '';
+    const padAfter = after.length > 0 && !/^[\s.,;:!?)\]]/.test(after) ? ' ' : '';
+    const inserted = `${padBefore}${snippet}${padAfter}`;
+    target.rows[lastWordCursorState.tableRow][lastWordCursorState.tableCol] = `${before}${inserted}${after}`;
+    const newCaret = before.length + inserted.length;
+    lastWordCursorState.selectionStart = newCaret;
+    lastWordCursorState.selectionEnd = newCaret;
+    return;
+  }
+  if (target && target.kind !== 'table') {
+    const cur = target.text;
+    const s =
+      lastWordCursorState.selectionStart !== null
+        ? Math.max(0, Math.min(lastWordCursorState.selectionStart, cur.length))
+        : cur.length;
+    const e =
+      lastWordCursorState.selectionEnd !== null
+        ? Math.max(s, Math.min(lastWordCursorState.selectionEnd, cur.length))
+        : s;
+    const before = cur.slice(0, s);
+    const after = cur.slice(e);
+    const padBefore = before.length > 0 && !/\s$/.test(before) ? ' ' : '';
+    const padAfter = after.length > 0 && !/^[\s.,;:!?)\]]/.test(after) ? ' ' : '';
+    const inserted = `${padBefore}${snippet}${padAfter}`;
+    target.text = `${before}${inserted}${after}`;
+    const newCaret = before.length + inserted.length;
+    lastWordCursorState.selectionStart = newCaret;
+    lastWordCursorState.selectionEnd = newCaret;
+  } else {
+    docModel.blocks.push({ kind: 'paragraph', text: snippet });
+    lastWordCursorState.blockIdx = docModel.blocks.length - 1;
+    lastWordCursorState.tableRow = null;
+    lastWordCursorState.tableCol = null;
+    lastWordCursorState.selectionStart = snippet.length;
+    lastWordCursorState.selectionEnd = snippet.length;
+  }
+}
+
 /// Mounts a full open-source WYSIWYG Word (.docx) document editor inside any host container.
 export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
-  let activeBlockIdx = Math.min(1, Math.max(0, ctx.docModel.blocks.length - 1));
+  let activeBlockIdx = Math.min(
+    Math.max(0, lastWordCursorState.blockIdx),
+    Math.max(0, ctx.docModel.blocks.length - 1)
+  );
   let formatCslOnSave = true;
   let numericStyle = false;
   let cslPreviewLines: string[] = [];
@@ -264,7 +345,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
             <input class="word-doc-title-input" data-wact="doc-title" value="${escapeHtml(model.title)}" placeholder="Document Title" />
             <div class="word-blocks-list">
               ${model.blocks
-                .map((b, idx) => renderWordBlock(b, idx, idx === activeBlockIdx))
+                .map((b, idx) => renderWordBlock(b, idx, idx === activeBlockIdx, model.blocks.length))
                 .join('')}
             </div>
             ${
@@ -289,6 +370,9 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
     const addBlock = (block: WordBlockDto) => {
       ctx.docModel.blocks.splice(activeBlockIdx + 1, 0, block);
       activeBlockIdx += 1;
+      lastWordCursorState.blockIdx = activeBlockIdx;
+      lastWordCursorState.selectionStart = null;
+      lastWordCursorState.selectionEnd = null;
       ctx.onChange(ctx.docModel);
       render();
     };
@@ -322,16 +406,26 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
     citePicker?.addEventListener('change', () => {
       const key = citePicker.value;
       if (!key) return;
-      const target = ctx.docModel.blocks[activeBlockIdx];
-      if (target && target.kind !== 'table') {
-        target.text = `${target.text}${target.text.endsWith(' ') || !target.text ? '' : ' '}[@${key}]`;
-      } else {
-        ctx.docModel.blocks.push({ kind: 'paragraph', text: `See [@${key}].` });
-        activeBlockIdx = ctx.docModel.blocks.length - 1;
-      }
+      lastWordCursorState.blockIdx = activeBlockIdx;
+      insertTextIntoWordModelAtCursor(ctx.docModel, `[@${key}]`);
+      activeBlockIdx = lastWordCursorState.blockIdx;
       ctx.onChange(ctx.docModel);
-      ctx.onToast(`Inserted citation [@${key}] into Word document`);
+      ctx.onToast(`Inserted citation [@${key}] at cursor in Word document`);
       render();
+      const restored = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+        `[data-wblock="${activeBlockIdx}"]`
+      );
+      if (restored && lastWordCursorState.selectionStart !== null) {
+        restored.focus();
+        try {
+          restored.setSelectionRange(
+            lastWordCursorState.selectionStart,
+            lastWordCursorState.selectionEnd ?? lastWordCursorState.selectionStart
+          );
+        } catch {
+          // ignore
+        }
+      }
     });
 
     host.querySelector<HTMLInputElement>('[data-wact="toggle-csl"]')?.addEventListener('change', (e) => {
@@ -386,6 +480,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       if (loaded) {
         ctx.docModel = loaded;
         activeBlockIdx = 0;
+        lastWordCursorState.blockIdx = 0;
         ctx.onChange(loaded);
         ctx.onToast(`Opened Word document: ${loaded.title} (${loaded.blocks.length} blocks)`);
         render();
@@ -414,13 +509,25 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       }
     });
 
-    // Wire editable text blocks
+    // Wire editable text blocks & track cursor position
     host.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>('[data-wblock]').forEach((el) => {
       const idx = Number(el.dataset.wblock);
-      el.addEventListener('focus', () => {
+      const syncCaret = () => {
         activeBlockIdx = idx;
-      });
+        lastWordCursorState.blockIdx = idx;
+        lastWordCursorState.tableRow = null;
+        lastWordCursorState.tableCol = null;
+        lastWordCursorState.selectionStart = el.selectionStart;
+        lastWordCursorState.selectionEnd = el.selectionEnd;
+      };
+      el.addEventListener('focus', syncCaret);
+      el.addEventListener('click', syncCaret);
+      el.addEventListener('mouseup', syncCaret);
+      el.addEventListener('blur', syncCaret);
+      el.addEventListener('keyup', syncCaret);
+      el.addEventListener('select', syncCaret);
       el.addEventListener('input', () => {
+        syncCaret();
         const blk = ctx.docModel.blocks[idx];
         if (blk && blk.kind !== 'table') {
           blk.text = el.value;
@@ -429,12 +536,27 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       });
     });
 
-    // Wire editable table cells
+    // Wire editable table cells & track table cell cursor
     host.querySelectorAll<HTMLInputElement>('[data-wtbl-block]').forEach((el) => {
       const bIdx = Number(el.dataset.wtblBlock);
       const rIdx = Number(el.dataset.wtblRow);
       const cIdx = Number(el.dataset.wtblCol);
+      const syncTblCaret = () => {
+        activeBlockIdx = bIdx;
+        lastWordCursorState.blockIdx = bIdx;
+        lastWordCursorState.tableRow = rIdx;
+        lastWordCursorState.tableCol = cIdx;
+        lastWordCursorState.selectionStart = el.selectionStart;
+        lastWordCursorState.selectionEnd = el.selectionEnd;
+      };
+      el.addEventListener('focus', syncTblCaret);
+      el.addEventListener('click', syncTblCaret);
+      el.addEventListener('mouseup', syncTblCaret);
+      el.addEventListener('blur', syncTblCaret);
+      el.addEventListener('keyup', syncTblCaret);
+      el.addEventListener('select', syncTblCaret);
       el.addEventListener('input', () => {
+        syncTblCaret();
         const blk = ctx.docModel.blocks[bIdx];
         if (blk && blk.kind === 'table' && blk.rows[rIdx]) {
           blk.rows[rIdx][cIdx] = el.value;
@@ -443,13 +565,28 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       });
     });
 
-    // Wire block delete & style toggles
+    // Wire block delete, reorder (↑/↓) & style toggles
+    host.querySelectorAll<HTMLButtonElement>('[data-wmove]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [idxStr, dirStr] = btn.dataset.wmove!.split(':');
+        const idx = Number(idxStr);
+        const targetIdx = idx + Number(dirStr);
+        if (targetIdx < 0 || targetIdx >= ctx.docModel.blocks.length) return;
+        const [moved] = ctx.docModel.blocks.splice(idx, 1);
+        ctx.docModel.blocks.splice(targetIdx, 0, moved);
+        activeBlockIdx = targetIdx;
+        lastWordCursorState.blockIdx = targetIdx;
+        ctx.onChange(ctx.docModel);
+        render();
+      });
+    });
     host.querySelectorAll<HTMLButtonElement>('[data-wdel]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const idx = Number(btn.dataset.wdel);
         if (ctx.docModel.blocks.length <= 1) return;
         ctx.docModel.blocks.splice(idx, 1);
         activeBlockIdx = Math.max(0, Math.min(activeBlockIdx, ctx.docModel.blocks.length - 1));
+        lastWordCursorState.blockIdx = activeBlockIdx;
         ctx.onChange(ctx.docModel);
         render();
       });
@@ -488,6 +625,17 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
         }
       });
     });
+    host.querySelectorAll<HTMLButtonElement>('[data-waddcol]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.waddcol);
+        const blk = ctx.docModel.blocks[idx];
+        if (blk && blk.kind === 'table') {
+          blk.rows.forEach((r, ri) => r.push(ri === 0 ? `Column ${r.length + 1}` : ''));
+          ctx.onChange(ctx.docModel);
+          render();
+        }
+      });
+    });
   };
 
   render();
@@ -496,7 +644,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
 function extractCitekeysFromWord(doc: WordDocumentModelDto): string[] {
   const keys = new Set<string>();
   const scan = (txt: string) => {
-    const matches = txt.matchAll(/\[@([a-zA-Z0-9_:-]+)\]/g);
+    const matches = txt.matchAll(/(?:^|[\[\(;\s])@([a-zA-Z0-9_:-]+)/g);
     for (const m of matches) keys.add(m[1]);
   };
   for (const b of doc.blocks) {
@@ -509,15 +657,22 @@ function extractCitekeysFromWord(doc: WordDocumentModelDto): string[] {
   return Array.from(keys);
 }
 
-function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean): string {
+function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean, totalBlocks = 1): string {
   const activeCls = isActive ? ' active' : '';
+  const moveBtns = `
+    ${idx > 0 ? `<button class="word-mini-btn" data-wmove="${idx}:-1" title="Move block up">↑</button>` : ''}
+    ${idx < totalBlocks - 1 ? `<button class="word-mini-btn" data-wmove="${idx}:1" title="Move block down">↓</button>` : ''}
+  `;
   if (b.kind === 'heading') {
     const size = b.level === 1 ? '21px' : b.level === 2 ? '17px' : '15px';
     return `
       <div class="word-block-row${activeCls}">
         <span class="word-block-badge">H${b.level}</span>
         <input class="word-block-input" data-wblock="${idx}" style="font-family:var(--font-serif);font-size:${size};font-weight:700;" value="${escapeHtml(b.text)}" />
-        <button class="word-mini-btn" data-wdel="${idx}" title="Remove block">×</button>
+        <div class="word-block-actions">
+          ${moveBtns}
+          <button class="word-mini-btn" data-wdel="${idx}" title="Remove block">×</button>
+        </div>
       </div>`;
   }
   if (b.kind === 'paragraph') {
@@ -528,6 +683,7 @@ function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean): strin
         <span class="word-block-badge">¶</span>
         <textarea class="word-block-textarea" data-wblock="${idx}" rows="3" style="font-weight:${weight};font-style:${style};">${escapeHtml(b.text)}</textarea>
         <div class="word-block-actions">
+          ${moveBtns}
           <button class="word-mini-btn${b.bold ? ' on' : ''}" data-wbold="${idx}" title="Bold"><strong>B</strong></button>
           <button class="word-mini-btn${b.italic ? ' on' : ''}" data-witalic="${idx}" title="Italic"><em>I</em></button>
           <button class="word-mini-btn" data-wdel="${idx}" title="Remove">×</button>
@@ -539,7 +695,10 @@ function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean): strin
       <div class="word-block-row${activeCls}">
         <span class="word-block-badge">•</span>
         <input class="word-block-input" data-wblock="${idx}" value="${escapeHtml(b.text)}" />
-        <button class="word-mini-btn" data-wdel="${idx}" title="Remove">×</button>
+        <div class="word-block-actions">
+          ${moveBtns}
+          <button class="word-mini-btn" data-wdel="${idx}" title="Remove">×</button>
+        </div>
       </div>`;
   }
   if (b.kind === 'quote') {
@@ -547,7 +706,10 @@ function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean): strin
       <div class="word-block-row quote${activeCls}">
         <span class="word-block-badge">“”</span>
         <textarea class="word-block-textarea" data-wblock="${idx}" rows="2" style="font-style:italic;border-left:3px solid var(--accent-primary);padding-left:10px;">${escapeHtml(b.text)}</textarea>
-        <button class="word-mini-btn" data-wdel="${idx}" title="Remove">×</button>
+        <div class="word-block-actions">
+          ${moveBtns}
+          <button class="word-mini-btn" data-wdel="${idx}" title="Remove">×</button>
+        </div>
       </div>`;
   }
   return `
@@ -565,9 +727,15 @@ function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean): strin
             )
             .join('')}
         </table>
-        <button class="btn" data-waddrow="${idx}" style="margin-top:4px;font-size:11px;padding:2px 8px;">+ Add Row</button>
+        <div style="display:flex;gap:6px;margin-top:4px;">
+          <button class="btn" data-waddrow="${idx}" style="font-size:11px;padding:2px 8px;">+ Add Row</button>
+          <button class="btn" data-waddcol="${idx}" style="font-size:11px;padding:2px 8px;">+ Add Column</button>
+        </div>
       </div>
-      <button class="word-mini-btn" data-wdel="${idx}" title="Remove table">×</button>
+      <div class="word-block-actions">
+        ${moveBtns}
+        <button class="word-mini-btn" data-wdel="${idx}" title="Remove table">×</button>
+      </div>
     </div>`;
 }
 
@@ -583,6 +751,7 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
   let activeSheetIdx = 0;
   let selRow = 1;
   let selCol = 1;
+  let inlineEditing = false;
 
   const evalAndRender = async () => {
     if (isTauriRuntime()) {
@@ -600,11 +769,6 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
     ctx.workbook = evaluateWorkbookFallback(ctx.workbook);
     ctx.onChange(ctx.workbook);
     render();
-  };
-
-  const getCell = (r: number, c: number): SpreadsheetCellDto | undefined => {
-    const sheet = ctx.workbook.sheets[activeSheetIdx];
-    return sheet?.cells.find((x) => x.row === r && x.col === c);
   };
 
   const setCellInput = async (r: number, c: number, val: string) => {
@@ -626,15 +790,21 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
     const sheet = ctx.workbook.sheets[activeSheetIdx] || ctx.workbook.sheets[0];
     if (!sheet) return;
     const cellMap = new Map<string, SpreadsheetCellDto>();
-    for (const c of sheet.cells) cellMap.set(`${c.row}:${c.col}`, c);
+    let maxPopRow = sheet.rows;
+    let maxPopCol = sheet.cols;
+    for (const c of sheet.cells) {
+      cellMap.set(`${c.row}:${c.col}`, c);
+      if (c.row > maxPopRow) maxPopRow = c.row;
+      if (c.col > maxPopCol) maxPopCol = c.col;
+    }
     const activeCell = cellMap.get(`${selRow}:${selCol}`);
     const refLabel = `${colIndexToLetters(selCol)}${selRow}`;
 
-    const rows = Math.max(12, Math.min(80, sheet.rows));
-    const cols = Math.max(6, Math.min(20, sheet.cols));
+    const rows = Math.max(12, Math.min(2000, maxPopRow));
+    const cols = Math.max(6, Math.min(52, maxPopCol));
 
     host.innerHTML = `
-      <div class="office-pane-shell">
+      <div class="office-pane-shell" tabindex="0" id="sheet-focus-shell" style="outline:none;">
         <div class="office-toolbar">
           <button class="btn btn-primary" data-sact="fill-lib">Fill from Library</button>
           <button class="btn" data-sact="open-xlsx">Open .xlsx / .csv</button>
@@ -672,6 +842,11 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
                     const selected = r === selRow && c === selCol;
                     const isFormula = cell?.input.trim().startsWith('=');
                     const isHdr = r === 1;
+                    if (selected && inlineEditing) {
+                      return `<td class="sheet-cell selected${isHdr ? ' hdr' : ''}" data-sr="${r}" data-sc="${c}" style="padding:0;">
+                        <input id="sheet-inline-editor" value="${escapeHtml(cell?.input || '')}" style="width:100%;height:100%;border:none;outline:2px solid var(--q-accent);padding:3px 6px;background:var(--q-surface);color:var(--q-text);font:inherit;" />
+                      </td>`;
+                    }
                     return `<td class="sheet-cell${selected ? ' selected' : ''}${isFormula ? ' formula' : ''}${isHdr ? ' hdr' : ''}" data-sr="${r}" data-sc="${c}">${escapeHtml(cell?.display || '')}</td>`;
                   }).join('')}
                 </tr>`;
@@ -694,31 +869,116 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
     const fxInput = host.querySelector<HTMLInputElement>('[data-sact="fx-input"]');
     const commitFx = () => {
       if (!fxInput) return;
+      inlineEditing = false;
       void setCellInput(selRow, selCol, fxInput.value);
     };
     host.querySelector('[data-sact="fx-apply"]')?.addEventListener('click', commitFx);
     fxInput?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
-        commitFx();
+        const curR = selRow;
+        const val = fxInput.value;
+        selRow = Math.min(rows, selRow + 1);
+        inlineEditing = false;
+        void setCellInput(curR, selCol, val);
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        const val = fxInput.value;
+        const curC = selCol;
+        selCol = Math.max(1, Math.min(cols, selCol + (e.shiftKey ? -1 : 1)));
+        inlineEditing = false;
+        void setCellInput(selRow, curC, val);
       }
     });
 
+    const inlineInp = host.querySelector<HTMLInputElement>('#sheet-inline-editor');
+    if (inlineInp) {
+      inlineInp.focus();
+      inlineInp.select();
+      let committed = false;
+      const finishInline = (save: boolean, dr = 0, dc = 0) => {
+        if (committed) return;
+        committed = true;
+        const targetR = selRow;
+        const targetC = selCol;
+        const val = inlineInp.value;
+        inlineEditing = false;
+        selRow = Math.max(1, Math.min(rows, selRow + dr));
+        selCol = Math.max(1, Math.min(cols, selCol + dc));
+        if (save) {
+          void setCellInput(targetR, targetC, val).then(() => {
+            host.querySelector<HTMLElement>('#sheet-focus-shell')?.focus({ preventScroll: true });
+          });
+        } else {
+          render();
+          host.querySelector<HTMLElement>('#sheet-focus-shell')?.focus({ preventScroll: true });
+        }
+      };
+      inlineInp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          finishInline(true, 1, 0);
+        } else if (e.key === 'Tab') {
+          e.preventDefault();
+          finishInline(true, 0, e.shiftKey ? -1 : 1);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          finishInline(false);
+        }
+      });
+      inlineInp.addEventListener('blur', () => finishInline(true));
+    }
+
     host.querySelectorAll<HTMLTableCellElement>('.sheet-cell').forEach((td) => {
-      td.addEventListener('click', () => {
+      td.addEventListener('click', (ev) => {
+        if ((ev.target as HTMLElement).id === 'sheet-inline-editor') return;
         selRow = Number(td.dataset.sr);
         selCol = Number(td.dataset.sc);
+        inlineEditing = false;
         render();
-        const input = host.querySelector<HTMLInputElement>('[data-sact="fx-input"]');
-        input?.focus();
+        host.querySelector<HTMLElement>('#sheet-focus-shell')?.focus({ preventScroll: true });
       });
       td.addEventListener('dblclick', () => {
         selRow = Number(td.dataset.sr);
         selCol = Number(td.dataset.sc);
-        const cur = getCell(selRow, selCol)?.input || '';
-        const val = window.prompt(`Edit cell ${colIndexToLetters(selCol)}${selRow} (supports Excel =SUM, =AVERAGE, =IF...)`, cur);
-        if (val !== null) void setCellInput(selRow, selCol, val);
+        inlineEditing = true;
+        render();
       });
+    });
+
+    const focusShell = host.querySelector<HTMLElement>('#sheet-focus-shell');
+    focusShell?.addEventListener('keydown', (e) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        selRow = Math.min(rows, selRow + 1);
+        render();
+        host.querySelector<HTMLElement>('#sheet-focus-shell')?.focus({ preventScroll: true });
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        selRow = Math.max(1, selRow - 1);
+        render();
+        host.querySelector<HTMLElement>('#sheet-focus-shell')?.focus({ preventScroll: true });
+      } else if (e.key === 'ArrowRight' || (e.key === 'Tab' && !e.shiftKey)) {
+        e.preventDefault();
+        selCol = Math.min(cols, selCol + 1);
+        render();
+        host.querySelector<HTMLElement>('#sheet-focus-shell')?.focus({ preventScroll: true });
+      } else if (e.key === 'ArrowLeft' || (e.key === 'Tab' && e.shiftKey)) {
+        e.preventDefault();
+        selCol = Math.max(1, selCol - 1);
+        render();
+        host.querySelector<HTMLElement>('#sheet-focus-shell')?.focus({ preventScroll: true });
+      } else if (e.key === 'Enter' || e.key === 'F2') {
+        e.preventDefault();
+        inlineEditing = true;
+        render();
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        void setCellInput(selRow, selCol, '');
+      }
     });
 
     host.querySelectorAll<HTMLButtonElement>('[data-stab]').forEach((btn) => {
@@ -726,6 +986,7 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
         activeSheetIdx = Number(btn.dataset.stab);
         selRow = 1;
         selCol = 1;
+        inlineEditing = false;
         render();
       });
     });
@@ -817,7 +1078,7 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
       });
       if (!outPath) return;
       const bytes = await invokeDesktop<number>('export_spreadsheet_file', {
-        workbook: ctx.workbook,
+        workbook: { ...ctx.workbook, sheets: [sheet] },
         outputPath: outPath,
       });
       if (bytes !== null) {

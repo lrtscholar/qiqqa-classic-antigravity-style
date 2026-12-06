@@ -232,8 +232,14 @@ export function applyLibraryFilters(
         cmp = da.page_or_spine_cnt - db.page_or_spine_cnt;
         break;
       case 'last_read':
+        cmp = (getExtra(da).dateLastRead || '').localeCompare(getExtra(db).dateLastRead || '');
+        break;
       case 'added':
+        cmp = (getExtra(da).dateAdded || '').localeCompare(getExtra(db).dateAdded || '') || a.origIdx - b.origIdx;
+        break;
       case 'cited':
+        cmp = (getExtra(da).dateLastCited || '').localeCompare(getExtra(db).dateLastCited || '');
+        break;
       default:
         cmp = (da.year ?? 0) - (db.year ?? 0);
         break;
@@ -261,7 +267,7 @@ export interface QiqqaLibraryCtx {
   onSearchChange: (q: string) => void;
   onRunGroundedQa: (q?: string) => void;
   onCloseQa: () => void;
-  onSelectDoc: (docId: string) => void;
+  onSelectDoc: (docId: string, silent?: boolean) => void;
   onOpenDocTab: (docId: string, page?: number) => void;
   onMutateDoc: (doc: DocRecord, addTags?: string[]) => void;
 
@@ -621,6 +627,11 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         </div>
   `;
 
+  let rightVisibleTabs: ('properties' | 'annotations' | 'preview')[] = [
+    'properties',
+    'annotations',
+    'preview',
+  ];
   const stageRoot = container.querySelector<HTMLElement>('#lc-adaptive-stage')!;
   mountAdaptiveSidebarStage(stageRoot, {
     viewKind: 'library',
@@ -671,38 +682,65 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
           { id: 'annotations', label: 'Annotations & Tags Tab' },
           { id: 'preview', label: 'Abstract & Live PDF Preview Tab' },
         ],
-        mountContent: (bodyHost) => {
+        mountContent: (bodyHost, cfg) => {
+          rightVisibleTabs = orderAndFilterSections(
+            [
+              { id: 'properties', label: 'Properties' },
+              { id: 'annotations', label: 'Annotations' },
+              { id: 'preview', label: 'Preview' },
+            ],
+            cfg
+          ).map((s) => s.id as 'properties' | 'annotations' | 'preview');
           bodyHost.innerHTML = `<div style="width:100%;height:100%;display:flex;flex-direction:column;min-height:0;" id="lc-right-meta-host"></div>`;
           const rightHost = bodyHost.querySelector<HTMLElement>('#lc-right-meta-host')!;
-          if (checkedDocs.length >= 2) {
-            renderMultipleDocumentsSelectedPanel(rightHost, checkedDocs, (mutator, summary) => {
-              for (const d of checkedDocs) {
-                const added = mutator(d);
-                ctx.onMutateDoc(d, Array.isArray(added) ? added : undefined);
-              }
-              ctx.onToast(summary);
-              ctx.onRerender();
-            });
-          } else {
-            renderDocumentMetadataControlsPanel(rightHost, sel, f.metaPanel, {
-              getExtra: ctx.getExtra,
-              marginNotes: ctx.marginNotes,
-              onMutateDoc: (d, tags) => {
-                ctx.onMutateDoc(d, tags);
-                ctx.onRerender();
-              },
-              onOpenSniffer: (d) => ctx.onOpenSniffer(d),
-              onAutoFindBibtex: (d) => ctx.onAutoFindBibtex(d),
-              onOpenAnnotationReport: (d) => ctx.onOpenAnnotationReportModal([d]),
-              onAttachFileToVanilla: ctx.onAttachFileToVanilla,
-              onOpenDocAtPage: (id, p) => ctx.onOpenDocTab(id, p),
-              onToast: ctx.onToast,
-            });
-          }
+          mountRightInspector(rightHost, sel);
         },
       },
     ],
   });
+
+  function mountRightInspector(rightHost: HTMLElement | null, targetDoc: DocRecord | null) {
+    if (!rightHost) return;
+    const curChecked = ctx.allDocs.filter((d) => f.checkedDocIds.includes(d.id));
+    if (curChecked.length >= 2) {
+      renderMultipleDocumentsSelectedPanel(rightHost, curChecked, (mutator, summary) => {
+        for (const d of curChecked) {
+          const added = mutator(d);
+          ctx.onMutateDoc(d, Array.isArray(added) ? added : undefined);
+        }
+        ctx.onToast(summary);
+        ctx.onRerender();
+      });
+    } else {
+      renderDocumentMetadataControlsPanel(rightHost, targetDoc, f.metaPanel, {
+        getExtra: ctx.getExtra,
+        marginNotes: ctx.marginNotes,
+        visibleTabs: rightVisibleTabs,
+        onMutateDoc: (d, tags) => {
+          ctx.onMutateDoc(d, tags);
+          ctx.onRerender();
+        },
+        onOpenSniffer: (d) => ctx.onOpenSniffer(d),
+        onAutoFindBibtex: (d) => ctx.onAutoFindBibtex(d),
+        onOpenAnnotationReport: (d) => ctx.onOpenAnnotationReportModal([d]),
+        onAttachFileToVanilla: ctx.onAttachFileToVanilla,
+        onOpenDocAtPage: (id, p) => ctx.onOpenDocTab(id, p),
+        onToast: ctx.onToast,
+      });
+    }
+  }
+
+  let currentSelDoc: DocRecord | null = sel;
+  const selectRowInPlace = (id: string) => {
+    const doc = ctx.allDocs.find((x) => x.id === id) ?? null;
+    currentSelDoc = doc;
+    f.metaPanel.previewPage = 1;
+    container.querySelectorAll<HTMLElement>('[data-cat-id]').forEach((el) => {
+      el.classList.toggle('selected', el.dataset.catId === id);
+    });
+    ctx.onSelectDoc(id, true);
+    mountRightInspector(container.querySelector<HTMLElement>('#lc-right-meta-host'), doc);
+  };
 
   // Toolbar popups (1-for-1 with LibraryControl.xaml + v80-v89 Manual)
   const btnAdd = container.querySelector<HTMLElement>('#lc-btn-add');
@@ -745,8 +783,8 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     ]);
   });
 
-  container.querySelector('#lc-btn-sniffer')?.addEventListener('click', () => ctx.onOpenSniffer(sel ?? undefined));
-  container.querySelector('#lc-banner-sniffer')?.addEventListener('click', () => ctx.onOpenSniffer(sel ?? undefined));
+  container.querySelector('#lc-btn-sniffer')?.addEventListener('click', () => ctx.onOpenSniffer(currentSelDoc ?? undefined));
+  container.querySelector('#lc-banner-sniffer')?.addEventListener('click', () => ctx.onOpenSniffer(currentSelDoc ?? undefined));
   container.querySelector('#lc-btn-matrix')?.addEventListener('click', () => ctx.onOpenSynthesisMatrix?.());
   container.querySelector('#lc-btn-linter')?.addEventListener('click', () => ctx.onOpenBibLinter?.());
   container.querySelector('#lc-btn-report')?.addEventListener('click', () =>
@@ -837,7 +875,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     ]);
   });
 
-  // Search & Persistent Search History
+  // Search & Persistent Search History (preserving focus & caret across workspace renders!)
   const qInput = container.querySelector<HTMLInputElement>('#lc-quick-search');
   if (qInput) {
     const hist = getSearchHistory();
@@ -849,11 +887,31 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
       qInput.parentElement?.appendChild(dl);
     }
   }
-  qInput?.addEventListener('input', () => ctx.onSearchChange(qInput.value));
+  qInput?.addEventListener('input', (e) => {
+    if ((e as InputEvent).isComposing) return;
+    const val = qInput.value;
+    const selStart = qInput.selectionStart ?? val.length;
+    const selEnd = qInput.selectionEnd ?? val.length;
+    ctx.onSearchChange(val);
+    const nextInp = document.getElementById('lc-quick-search') as HTMLInputElement | null;
+    if (nextInp && document.activeElement !== nextInp) {
+      nextInp.focus();
+      try {
+        nextInp.setSelectionRange(selStart, selEnd);
+      } catch {
+        // ignore
+      }
+    }
+  });
   qInput?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       recordSearchHistory(qInput.value);
       ctx.onRunGroundedQa(qInput.value);
+    } else if (e.key === 'ArrowDown' && filteredDocs.length > 0) {
+      e.preventDefault();
+      const catZone = container.querySelector<HTMLElement>('#lc-catalog-zone');
+      catZone?.focus({ preventScroll: true });
+      selectRowInPlace(filteredDocs[0].id);
     }
   });
   container.querySelector('#lc-ask-qa')?.addEventListener('click', () => {
@@ -899,7 +957,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   );
   wireFilterExplorerEvents(container, f, ctx);
 
-  // Wire Catalog Rows (click, Shift+Click range select, Ctrl+Click toggle, dblclick, right-click, hover, Ctrl+A)
+  // Wire Catalog Rows (in-place single click so dblclick ALWAYS fires on 1st double-click!)
   let hoverTimer: number | null = null;
   const removeHoverPopup = () => {
     if (hoverTimer !== null) {
@@ -917,8 +975,8 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     rowEl.addEventListener('click', (ev) => {
       if ((ev.target as HTMLElement).tagName === 'INPUT') return;
       // Qiqqa Manual Ch. 4: Shift+Click selects a contiguous range of documents!
-      if (ev.shiftKey && sel) {
-        const idxA = filteredDocs.findIndex((d) => d.id === sel.id);
+      if (ev.shiftKey && currentSelDoc) {
+        const idxA = filteredDocs.findIndex((d) => d.id === currentSelDoc!.id);
         const idxB = filteredDocs.findIndex((d) => d.id === id);
         if (idxA >= 0 && idxB >= 0) {
           const [lo, hi] = idxA <= idxB ? [idxA, idxB] : [idxB, idxA];
@@ -935,8 +993,8 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         ctx.onRerender();
         return;
       }
-      f.metaPanel.previewPage = 1;
-      ctx.onSelectDoc(id);
+      selectRowInPlace(id);
+      container.querySelector<HTMLElement>('#lc-catalog-zone')?.focus({ preventScroll: true });
     });
     rowEl.addEventListener('dblclick', () => {
       removeHoverPopup();
@@ -945,7 +1003,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     rowEl.addEventListener('contextmenu', (ev) => {
       ev.preventDefault();
       removeHoverPopup();
-      ctx.onSelectDoc(id);
+      selectRowInPlace(id);
       openLibraryCatalogContextMenu(ev.clientX, ev.clientY, doc, ctx.catalogActions);
     });
 
@@ -1011,13 +1069,37 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     })
   );
 
-  // Ctrl+A in catalog selects all filtered documents
+  // Keyboard navigation in catalog: ArrowUp/ArrowDown select rows, Enter opens paper, Ctrl+A selects all
   container.querySelector<HTMLElement>('#lc-catalog-zone')?.addEventListener('keydown', (e) => {
+    const tgtTag = (e.target as HTMLElement | null)?.tagName;
+    if (tgtTag === 'INPUT' || tgtTag === 'TEXTAREA' || tgtTag === 'SELECT') return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
       e.preventDefault();
       f.checkedDocIds = filteredDocs.map((d) => d.id);
       ctx.onToast(`Selected all ${filteredDocs.length} documents in view`);
       ctx.onRerender();
+      return;
+    }
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && filteredDocs.length > 0) {
+      e.preventDefault();
+      const curIdx = currentSelDoc ? filteredDocs.findIndex((d) => d.id === currentSelDoc!.id) : -1;
+      const nextIdx =
+        e.key === 'ArrowDown'
+          ? Math.min(filteredDocs.length - 1, curIdx + 1)
+          : Math.max(0, curIdx <= 0 ? 0 : curIdx - 1);
+      const nextDoc = filteredDocs[nextIdx];
+      if (nextDoc) {
+        selectRowInPlace(nextDoc.id);
+        container
+          .querySelector<HTMLElement>(`[data-cat-id="${CSS.escape(nextDoc.id)}"]`)
+          ?.scrollIntoView({ block: 'nearest' });
+      }
+      return;
+    }
+    if (e.key === 'Enter' && currentSelDoc) {
+      e.preventDefault();
+      removeHoverPopup();
+      ctx.onOpenDocTab(currentSelDoc.id);
     }
   });
 }
@@ -1228,13 +1310,16 @@ function wireFilterExplorerEvents(
   );
 
   const tf = container.querySelector<HTMLInputElement>('#exp-term-filter');
-  tf?.addEventListener('input', () => {
+  tf?.addEventListener('input', (ev) => {
+    if ((ev as InputEvent).isComposing) return;
+    const caretStart = tf.selectionStart ?? tf.value.length;
+    const caretEnd = tf.selectionEnd ?? caretStart;
     facet.termFilter = tf.value;
     ctx.onRerender();
-    const nextTf = container.querySelector<HTMLInputElement>('#exp-term-filter');
+    const nextTf = document.getElementById('exp-term-filter') as HTMLInputElement | null;
     if (nextTf) {
       nextTf.focus();
-      nextTf.setSelectionRange(facet.termFilter.length, facet.termFilter.length);
+      nextTf.setSelectionRange(caretStart, caretEnd);
     }
   });
   container.querySelector('#exp-clear-tab')?.addEventListener('click', () => {

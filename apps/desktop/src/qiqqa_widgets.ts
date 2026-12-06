@@ -292,19 +292,37 @@ export function openLuceneSearchHelpModal(onRunGroundedQa?: (question: string) =
     </div>
   `;
   document.body.appendChild(wrap);
-  wrap.querySelector('#qsh-close')?.addEventListener('click', () => wrap.remove());
-  wrap.addEventListener('click', (e) => {
-    if (e.target === wrap) wrap.remove();
-  });
-  wrap.querySelector('#qsh-qa-run')?.addEventListener('click', () => {
-    const q = (wrap.querySelector('#qsh-qa-input') as HTMLInputElement | null)?.value.trim() || '';
+  const closeHelp = () => {
+    window.removeEventListener('keydown', onEscHelp, true);
     wrap.remove();
+  };
+  const onEscHelp = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      closeHelp();
+    }
+  };
+  window.addEventListener('keydown', onEscHelp, true);
+  wrap.querySelector('#qsh-close')?.addEventListener('click', closeHelp);
+  wrap.addEventListener('click', (e) => {
+    if (e.target === wrap) closeHelp();
+  });
+  const runQa = () => {
+    const q = (wrap.querySelector('#qsh-qa-input') as HTMLInputElement | null)?.value.trim() || '';
+    closeHelp();
     if (q && onRunGroundedQa) onRunGroundedQa(q);
+  };
+  wrap.querySelector('#qsh-qa-run')?.addEventListener('click', runQa);
+  wrap.querySelector<HTMLInputElement>('#qsh-qa-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      runQa();
+    }
   });
 }
 
 // ============================================================================
-// Rich Qiqqa Highlight, Box Annotation & Metadata Models
+// Rich Qiqqa Highlight, Box Annotation, Ink & Local OCR Metadata Models
 // ============================================================================
 
 export interface NormalizedPageRect {
@@ -348,6 +366,17 @@ export interface PdfBoxAnnotationItem {
   createdAt?: string;
 }
 
+export interface PdfInkStrokeItem {
+  color: string;
+  width?: number;
+  points: { x: number; y: number }[];
+}
+
+export interface PersistedOcrPage {
+  text: string;
+  words: { text: string; left: number; top: number; width: number; height: number }[];
+}
+
 export interface DocExtraUserMeta {
   bibType: string;
   volume: string;
@@ -357,11 +386,14 @@ export interface DocExtraUserMeta {
   comments: string;
   colour: string;
   rawBibtexOverride?: string;
+  pdfPassword?: string;
   dateAdded: string;
   dateLastRead: string;
   dateLastCited: string;
   boxAnnotations: PdfBoxAnnotationItem[];
   highlights?: PdfHighlightItem[];
+  inkStrokes?: Record<number, PdfInkStrokeItem[]>;
+  ocrPages?: Record<number, PersistedOcrPage>;
   customBibFields?: { key: string; value: string }[];
 }
 
@@ -369,6 +401,8 @@ export function ensureDocExtraNormalized(ex: DocExtraUserMeta): DocExtraUserMeta
   if (!Array.isArray(ex.boxAnnotations)) ex.boxAnnotations = [];
   if (!Array.isArray(ex.highlights)) ex.highlights = [];
   if (!Array.isArray(ex.customBibFields)) ex.customBibFields = [];
+  if (!ex.inkStrokes || typeof ex.inkStrokes !== 'object') ex.inkStrokes = {};
+  if (!ex.ocrPages || typeof ex.ocrPages !== 'object') ex.ocrPages = {};
   return ex;
 }
 
@@ -389,12 +423,42 @@ export function openQiqqaAnnotationEditorDialog(opts: {
   wrap.id = 'qiqqa-box-annot-editor';
   wrap.className = 'qiqqa-modal-backdrop';
 
-  const renderModalContent = () => {
+  const syncFieldsFromDom = () => {
+    box.text = (wrap.querySelector('#qae-comment') as HTMLTextAreaElement | null)?.value ?? box.text;
+    box.commentAlwaysVisible = Boolean(
+      (wrap.querySelector('#qae-always-vis') as HTMLInputElement | null)?.checked
+    );
+    box.suppressImage = Boolean((wrap.querySelector('#qae-sup-img') as HTMLInputElement | null)?.checked);
+    box.suppressText = Boolean((wrap.querySelector('#qae-sup-txt') as HTMLInputElement | null)?.checked);
+    box.rating = Number((wrap.querySelector('#qae-rating') as HTMLSelectElement | null)?.value || 0);
+    box.followUpDate = (wrap.querySelector('#qae-date') as HTMLInputElement | null)?.value || '';
+  };
+
+  const cleanupAndRemove = () => {
+    window.removeEventListener('keydown', onEscEditor, true);
+    wrap.remove();
+  };
+
+  const finishAndClose = () => {
+    syncFieldsFromDom();
+    opts.onSave();
+    cleanupAndRemove();
+  };
+
+  const onEscEditor = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      finishAndClose();
+    }
+  };
+  window.addEventListener('keydown', onEscEditor, true);
+
+  const renderModalContent = (focusTagInput = false) => {
     wrap.innerHTML = `
       <div class="qiqqa-annot-editor-win">
         <div class="qiqqa-annot-editor-titlebar">
           <span>Edit Annotation (Page ${box.page} · @${escapeHtml(doc.citekey || 'paper')})</span>
-          <button class="qiqqa-annot-close-btn" id="qae-close" title="Close &amp; Save">✕</button>
+          <button class="qiqqa-annot-close-btn" id="qae-close" title="Close &amp; Save (Esc)">✕</button>
         </div>
         <div class="qiqqa-annot-editor-body">
           <div class="qae-section">
@@ -475,7 +539,7 @@ export function openQiqqaAnnotationEditorDialog(opts: {
           </div>
 
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:4px;">
-            <button class="aug-small-btn" id="qae-del" style="color:#b91c1c;border-color:#fca5a5;">✖ Delete annotation</button>
+            <button class="aug-small-btn" id="qae-del" style="color:var(--accent-danger, #b91c1c);">✖ Delete annotation</button>
             <div style="display:flex;gap:6px;">
               ${opts.onCreateFlashcard ? `<button class="aug-small-btn" id="qae-fsrs">+ FSRS Card</button>` : ''}
               <button class="aug-small-btn primary" id="qae-done" style="padding:4px 14px;">Save &amp; Close</button>
@@ -484,17 +548,6 @@ export function openQiqqaAnnotationEditorDialog(opts: {
         </div>
       </div>
     `;
-
-    const syncFieldsFromDom = () => {
-      box.text = (wrap.querySelector('#qae-comment') as HTMLTextAreaElement | null)?.value ?? box.text;
-      box.commentAlwaysVisible = Boolean(
-        (wrap.querySelector('#qae-always-vis') as HTMLInputElement | null)?.checked
-      );
-      box.suppressImage = Boolean((wrap.querySelector('#qae-sup-img') as HTMLInputElement | null)?.checked);
-      box.suppressText = Boolean((wrap.querySelector('#qae-sup-txt') as HTMLInputElement | null)?.checked);
-      box.rating = Number((wrap.querySelector('#qae-rating') as HTMLSelectElement | null)?.value || 0);
-      box.followUpDate = (wrap.querySelector('#qae-date') as HTMLInputElement | null)?.value || '';
-    };
 
     const addTag = () => {
       syncFieldsFromDom();
@@ -505,7 +558,7 @@ export function openQiqqaAnnotationEditorDialog(opts: {
         if (!box.tags.includes(part)) box.tags.push(part);
       }
       opts.onSave();
-      renderModalContent();
+      renderModalContent(true);
     };
 
     wrap.querySelector('#qae-tag-add')?.addEventListener('click', addTag);
@@ -520,7 +573,7 @@ export function openQiqqaAnnotationEditorDialog(opts: {
         syncFieldsFromDom();
         box.tags = box.tags.filter((t) => t !== b.dataset.qaeRmtag);
         opts.onSave();
-        renderModalContent();
+        renderModalContent(false);
       })
     );
     wrap.querySelectorAll<HTMLButtonElement>('[data-qae-col]').forEach((b) =>
@@ -528,14 +581,14 @@ export function openQiqqaAnnotationEditorDialog(opts: {
         syncFieldsFromDom();
         box.color = b.dataset.qaeCol!;
         opts.onSave();
-        renderModalContent();
+        renderModalContent(false);
       })
     );
     wrap.querySelector<HTMLInputElement>('#qae-custom-col')?.addEventListener('change', (e) => {
       syncFieldsFromDom();
       box.color = (e.target as HTMLInputElement).value;
       opts.onSave();
-      renderModalContent();
+      renderModalContent(false);
     });
     wrap.querySelector('#qae-fsrs')?.addEventListener('click', () => {
       syncFieldsFromDom();
@@ -544,29 +597,23 @@ export function openQiqqaAnnotationEditorDialog(opts: {
         box.text || `Explain boxed region on p.${box.page} of @${doc.citekey}:`,
         box.extractedText || doc.title
       );
-      wrap.remove();
+      cleanupAndRemove();
     });
     wrap.querySelector('#qae-del')?.addEventListener('click', () => {
       opts.onDelete();
-      wrap.remove();
+      cleanupAndRemove();
     });
-    const finishAndClose = () => {
-      syncFieldsFromDom();
-      opts.onSave();
-      wrap.remove();
-    };
     wrap.querySelector('#qae-close')?.addEventListener('click', finishAndClose);
     wrap.querySelector('#qae-done')?.addEventListener('click', finishAndClose);
+
+    if (focusTagInput) {
+      wrap.querySelector<HTMLInputElement>('#qae-tag-in')?.focus();
+    }
   };
 
   renderModalContent();
   wrap.addEventListener('click', (e) => {
-    if (e.target === wrap) {
-      const cmt = (wrap.querySelector('#qae-comment') as HTMLTextAreaElement | null)?.value;
-      if (cmt !== undefined) box.text = cmt;
-      opts.onSave();
-      wrap.remove();
-    }
+    if (e.target === wrap) finishAndClose();
   });
   document.body.appendChild(wrap);
 }
@@ -588,6 +635,7 @@ export interface DocumentMetadataPanelCallbacks {
   onAttachFileToVanilla?: (doc: DocRecord) => void;
   onOpenDocAtPage?: (docId: string, page: number) => void;
   onToast: (msg: string) => void;
+  visibleTabs?: ('properties' | 'annotations' | 'preview')[];
 }
 
 export function formatDocBibtex(doc: DocRecord, extra: DocExtraUserMeta): string {
@@ -637,18 +685,37 @@ export function renderDocumentMetadataControlsPanel(
   const hasBib = Boolean(doc.citekey && doc.authors_display && doc.year);
   const parseErr =
     rawBib.trim().length > 0 && (!rawBib.includes('@') || !rawBib.includes('{') || !rawBib.includes('}'));
-  const docNotes = cb.marginNotes[doc.id] ?? [];
+  const rawDocNotes = cb.marginNotes[doc.id] ?? [];
   const docHighlights = extra.highlights ?? [];
+  const docNotes = rawDocNotes.filter(
+    (n) => !docHighlights.some((hl) => hl.text && n.includes(hl.text.slice(0, 28)))
+  );
   const totalAnnCount = docHighlights.length + extra.boxAnnotations.length + docNotes.length;
+
+  const allowedTabs: ('properties' | 'annotations' | 'preview')[] =
+    cb.visibleTabs && cb.visibleTabs.length > 0
+      ? cb.visibleTabs
+      : ['properties', 'annotations', 'preview'];
+  if (!allowedTabs.includes(pState.activeTab)) {
+    pState.activeTab = allowedTabs[0];
+  }
+  const tabLabels: Record<'properties' | 'annotations' | 'preview', string> = {
+    properties: 'Properties',
+    annotations: 'Annotations',
+    preview: 'Preview',
+  };
 
   const rerender = () => renderDocumentMetadataControlsPanel(host, doc, pState, cb);
 
   host.innerHTML = `
     <div class="doc-meta-panel">
       <div class="q-sub-tabs">
-        <button class="q-sub-tab ${pState.activeTab === 'properties' ? 'active' : ''}" data-dm-tab="properties">Properties</button>
-        <button class="q-sub-tab ${pState.activeTab === 'annotations' ? 'active' : ''}" data-dm-tab="annotations">Annotations</button>
-        <button class="q-sub-tab ${pState.activeTab === 'preview' ? 'active' : ''}" data-dm-tab="preview">Preview</button>
+        ${allowedTabs
+          .map(
+            (tid) =>
+              `<button class="q-sub-tab ${pState.activeTab === tid ? 'active' : ''}" data-dm-tab="${tid}">${tabLabels[tid]}</button>`
+          )
+          .join('')}
       </div>
 
       <div class="infobar-scroll">
@@ -681,7 +748,7 @@ export function renderDocumentMetadataControlsPanel(
               <div class="bibtex-editor-box ${parseErr ? 'error' : !hasBib ? 'missing' : ''}">
                 ${
                   pState.bibtexRawMode
-                    ? `<textarea id="dm-bib-raw" style="width:100%;min-height:175px;border:none;background:transparent;font-family:Consolas,monospace;font-size:11px;resize:vertical;outline:none;">${escapeHtml(rawBib)}</textarea>`
+                    ? `<textarea id="dm-bib-raw" style="width:100%;min-height:175px;border:none;background:transparent;color:var(--q-text);font-family:Consolas,monospace;font-size:11px;resize:vertical;outline:none;">${escapeHtml(rawBib)}</textarea>`
                     : `
                   <div class="bibtex-grid-row">
                     <label><strong>Type</strong></label>
@@ -741,12 +808,12 @@ export function renderDocumentMetadataControlsPanel(
                     .join('')}
                   <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;">
                     <button class="aug-small-btn" id="dm-bib-add-custom" style="font-size:10px;padding:1px 6px;" title="Add custom BibTeX field (e.g. jurisdiction, url, archivePrefix)">+ Custom Field</button>
-                    <button class="q-hyperlink" id="dm-bib-inline-swap" title="Switch between Structured Grid and Raw BibTeX" style="font-size:11px;font-weight:700;color:#15803d;text-decoration:none;">⇄ Raw BibTeX</button>
+                    <button class="q-hyperlink" id="dm-bib-inline-swap" title="Switch between Structured Grid and Raw BibTeX" style="font-size:11px;font-weight:700;color:var(--accent-success, #15803d);text-decoration:none;">⇄ Raw BibTeX</button>
                   </div>`
                 }
                 ${
                   !hasBib
-                    ? `<div style="margin-top:6px;font-size:10.5px;color:#5c4800;">Qiqqa has not yet associated full BibTeX with this document. Use <strong>Sniffer</strong> or <strong>Find</strong> above.</div>`
+                    ? `<div style="margin-top:6px;font-size:10.5px;color:var(--q-muted);">Qiqqa has not yet associated full BibTeX with this document. Use <strong>Sniffer</strong> or <strong>Find</strong> above.</div>`
                     : ''
                 }
               </div>
@@ -930,10 +997,18 @@ export function renderDocumentMetadataControlsPanel(
     })
   );
 
-  // Properties bindings
+  // Properties bindings (preserve Tab/focus target if cb.onMutateDoc triggers a workspace rerender!)
   const bindChange = (sel: string, fn: (val: string) => void) => {
     const el = host.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(sel);
-    el?.addEventListener('change', () => fn(el.value));
+    el?.addEventListener('change', () => {
+      const nextFocusedId = document.activeElement?.id || '';
+      fn(el.value);
+      if (nextFocusedId) {
+        window.requestAnimationFrame(() => {
+          document.getElementById(nextFocusedId)?.focus();
+        });
+      }
+    });
   };
   bindChange('#dm-title', (v) => {
     doc.title = v.trim() || doc.title;
@@ -962,10 +1037,40 @@ export function renderDocumentMetadataControlsPanel(
     rerender();
   });
 
-  bindChange('#dm-bib-raw', (v) => {
+  const applyRawBibtexToDoc = (v: string) => {
     extra.rawBibtexOverride = v;
-    const keyMatch = v.match(/@\w+\s*\{\s*([^,\s]+)/);
-    if (keyMatch) doc.citekey = keyMatch[1];
+    const hdrMatch = v.match(/@(\w+)\s*\{\s*([^,\s]+)/);
+    if (hdrMatch) {
+      extra.bibType = hdrMatch[1].toLowerCase();
+      doc.citekey = hdrMatch[2];
+    }
+    const readField = (field: string): string | null => {
+      const rx = new RegExp(`\\b${field}\\s*=\\s*(?:\\{([^}]*)\\}|"([^"]*)")`, 'i');
+      const m = v.match(rx);
+      return m ? (m[1] ?? m[2] ?? '').trim() : null;
+    };
+    const t = readField('title');
+    if (t) doc.title = t.replace(/[{}]/g, '');
+    const a = readField('author');
+    if (a) doc.authors_display = a;
+    const y = readField('year');
+    if (y && /^\d{4}$/.test(y)) doc.year = Number(y);
+    const ven = readField('journal') ?? readField('booktitle');
+    if (ven !== null) doc.venue = ven;
+    const vol = readField('volume');
+    if (vol !== null) extra.volume = vol;
+    const num = readField('number');
+    if (num !== null) extra.number = num;
+    const pgs = readField('pages');
+    if (pgs !== null) extra.pages = pgs;
+    const pub = readField('publisher');
+    if (pub !== null) extra.publisher = pub;
+    const d = readField('doi');
+    if (d !== null) doc.doi = d || null;
+  };
+
+  bindChange('#dm-bib-raw', (v) => {
+    applyRawBibtexToDoc(v);
     cb.onMutateDoc(doc);
   });
   bindChange('#dm-bib-type', (v) => {
@@ -1081,17 +1186,64 @@ export function renderDocumentMetadataControlsPanel(
     cb.onToast(parseErr ? 'BibTeX warning: unbalanced braces or missing @type{key}' : 'BibTeX syntax OK — 0 parse errors');
   });
   host.querySelector('#dm-bib-popup')?.addEventListener('click', () => {
-    pState.bibtexRawMode = true;
-    rerender();
+    document.getElementById('qiqqa-bib-popup-modal')?.remove();
+    const m = document.createElement('div');
+    m.id = 'qiqqa-bib-popup-modal';
+    m.className = 'qiqqa-modal-backdrop';
+    m.innerHTML = `
+      <div class="qiqqa-modal-window" style="width:640px;">
+        <div class="qiqqa-modal-titlebar">
+          <span>BibTeX Source Editor — @${escapeHtml(doc.citekey || 'paper')}</span>
+          <button class="dtl-tab-close" id="qbpm-close">✕</button>
+        </div>
+        <div style="padding:12px;background:var(--q-surface);display:flex;flex-direction:column;gap:8px;">
+          <textarea id="qbpm-ta" style="width:100%;min-height:280px;font-family:Consolas,monospace;font-size:12px;padding:8px;border:1px solid var(--q-veryverydark);border-radius:4px;">${escapeHtml(formatDocBibtex(doc, extra))}</textarea>
+          <div style="display:flex;justify-content:flex-end;gap:6px;">
+            <button class="aug-small-btn" id="qbpm-cancel">Cancel</button>
+            <button class="aug-small-btn primary" id="qbpm-save">Apply BibTeX</button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(m);
+    const closeM = () => {
+      window.removeEventListener('keydown', onEscM, true);
+      m.remove();
+    };
+    const onEscM = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.stopPropagation();
+        closeM();
+      }
+    };
+    window.addEventListener('keydown', onEscM, true);
+    m.querySelector('#qbpm-close')?.addEventListener('click', closeM);
+    m.querySelector('#qbpm-cancel')?.addEventListener('click', closeM);
+    m.addEventListener('click', (ev) => {
+      if (ev.target === m) closeM();
+    });
+    m.querySelector('#qbpm-save')?.addEventListener('click', () => {
+      const nextBib = (m.querySelector('#qbpm-ta') as HTMLTextAreaElement).value;
+      applyRawBibtexToDoc(nextBib);
+      cb.onMutateDoc(doc);
+      closeM();
+      rerender();
+    });
+    (m.querySelector('#qbpm-ta') as HTMLTextAreaElement | null)?.focus();
   });
   host.querySelector('#dm-pwd-hdr')?.addEventListener('click', () => {
     pState.collapsedPassword = !pState.collapsedPassword;
     rerender();
   });
   host.querySelector('#dm-pwd-set')?.addEventListener('click', () => {
+    const pw = (host.querySelector('#dm-pwd-in') as HTMLInputElement | null)?.value || '';
+    extra.pdfPassword = pw;
+    cb.onMutateDoc(doc);
     cb.onToast('Saved encrypted PDF password to local vault keyring');
   });
   host.querySelector('#dm-pwd-clr')?.addEventListener('click', () => {
+    extra.pdfPassword = undefined;
+    cb.onMutateDoc(doc);
     cb.onToast('Cleared stored PDF password');
   });
 
@@ -1125,10 +1277,16 @@ export function renderDocumentMetadataControlsPanel(
     if (!doc.tags.includes(val)) doc.tags.push(val);
     cb.onMutateDoc(doc, [val]);
     rerender();
+    window.requestAnimationFrame(() => {
+      document.getElementById('dm-tag-input')?.focus();
+    });
   };
   host.querySelector('#dm-tag-add')?.addEventListener('click', addTagNow);
   host.querySelector<HTMLInputElement>('#dm-tag-input')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') addTagNow();
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addTagNow();
+    }
   });
   host.querySelectorAll<HTMLButtonElement>('[data-rm-tag]').forEach((b) =>
     b.addEventListener('click', () => {
@@ -1171,12 +1329,13 @@ export function renderDocumentMetadataControlsPanel(
 
   if (pState.activeTab === 'preview') {
     const canvas = host.querySelector<HTMLCanvasElement>('#dm-mini-pdf-canvas');
-    if (canvas && doc.doc_kind === 'pdf') {
+    const isSeedDemo = doc.id.startsWith('doc-');
+    if (canvas && doc.doc_kind === 'pdf' && (doc.localPdfBytes || (isTauriRuntime() && doc.content_blake3) || isSeedDemo)) {
       const src = doc.localPdfBytes
-        ? { data: doc.localPdfBytes }
+        ? { data: doc.localPdfBytes, password: extra.pdfPassword }
         : isTauriRuntime() && doc.content_blake3
-          ? { url: studioCasUrl(doc.content_blake3, 'pdf') }
-          : { data: getOrBuildSyntheticPdfBytes(doc) };
+          ? { url: studioCasUrl(doc.content_blake3, 'pdf'), blake3: doc.content_blake3, ext: 'pdf', password: extra.pdfPassword }
+          : { data: getOrBuildSyntheticPdfBytes(doc), password: extra.pdfPassword };
       void loadPdfDocument(`mini-${doc.id}`, src)
         .then((h) => {
           const p = Math.min(h.numPages, Math.max(1, pState.previewPage));

@@ -92,7 +92,7 @@ export function openAutoTagBlackWhiteListModal(
         <span>Qiqqa AutoTag Whitelist &amp; Blacklist Manager</span>
         <button class="aug-small-btn" id="bwl-close">✕</button>
       </div>
-      <div style="padding:12px;background:var(--q-surface);display:flex;flex-direction:column;gap:10px;">
+      <div style="padding:12px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:10px;">
         <div style="font-size:11.5px;color:var(--q-muted);">Enter one keyword or phrase per line. Whitelisted terms are always promoted to AutoTags; Blacklisted terms are suppressed.</div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
           <div>
@@ -111,8 +111,22 @@ export function openAutoTagBlackWhiteListModal(
       </div>
     </div>
   `;
+  const close = () => {
+    window.removeEventListener('keydown', onEsc, true);
+    m.remove();
+  };
+  const onEsc = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  };
+  window.addEventListener('keydown', onEsc, true);
+  m.addEventListener('click', (e) => {
+    if (e.target === m) close();
+  });
   document.body.appendChild(m);
-  const close = () => m.remove();
   m.querySelector('#bwl-close')?.addEventListener('click', close);
   m.querySelector('#bwl-cancel')?.addEventListener('click', close);
   m.querySelector('#bwl-save')?.addEventListener('click', () => {
@@ -546,7 +560,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
       <div style="flex:1;min-height:0;display:flex;flex-direction:row;overflow:hidden;">
         <div
           id="bs-canvas-viewport"
-          style="flex:1;position:relative;overflow:hidden;background:#ffffff;cursor:${bs.clickMode === 'add_text' ? 'crosshair' : 'grab'};"
+          style="flex:1;position:relative;overflow:hidden;background:var(--bg-canvas, var(--q-verylight));cursor:${bs.clickMode === 'add_text' ? 'crosshair' : 'grab'};"
         >
           <div
             id="bs-world"
@@ -567,7 +581,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
                   const y1 = fn.y + fn.height / 2 + 1000;
                   const x2 = tn.x + tn.width / 2 + 1000;
                   const y2 = tn.y + tn.height / 2 + 1000;
-                  return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#475569" stroke-width="1.8" marker-end="url(#bs-arrow)" />`;
+                  return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#64748b" stroke-width="1.8" marker-end="url(#bs-arrow)" />`;
                 })
                 .join('')}
             </svg>
@@ -581,7 +595,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
                 return `
                   <div
                     data-bs-node="${escapeHtml(n.id)}"
-                    style="position:absolute;left:${n.x}px;top:${n.y}px;width:${n.width}px;min-height:${n.height}px;padding:8px 10px;background:${matched ? '#fef08a' : '#f8fafc'};border:${isSel ? '3px solid #eab308' : '1px solid #64748b'};border-radius:4px;box-shadow:0 2px 6px rgba(0,0,0,0.12);color:#0f172a;font-size:12px;cursor:move;"
+                    style="position:absolute;left:${n.x}px;top:${n.y}px;width:${n.width}px;min-height:${n.height}px;padding:8px 10px;background:${matched ? '#fef08a' : 'var(--q-surface)'};border:${isSel ? '3px solid #eab308' : '1px solid var(--q-veryverydark)'};border-radius:4px;box-shadow:0 2px 6px rgba(0,0,0,0.16);color:${matched ? '#0f172a' : 'var(--q-text)'};font-size:12px;cursor:move;"
                   >
                     <div style="white-space:pre-wrap;word-break:break-word;">${escapeHtml(n.text || n.file || 'Node')}</div>
                     ${
@@ -666,7 +680,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
                       <button class="aug-small-btn" data-bs-exp="S">Similars (S)</button>
                       <button class="aug-small-btn" data-bs-exp="D">Matching Docs (D)</button>
                     </div>
-                    <button class="aug-small-btn" id="bs-del-node" style="color:#b91c1c;">Delete Selected Node (Del)</button>
+                    <button class="aug-small-btn" id="bs-del-node" style="color:var(--accent-danger, #dc2626);">Delete Selected Node (Del)</button>
                     <div id="bs-pdf-meta-slot" style="margin-top:6px;"></div>
                   </div>`
                 }
@@ -1335,7 +1349,7 @@ export function renderMassDuplicateCheckingView(
                   <span>Candidate Duplicate: <button class="q-hyperlink" data-dup-open="${escapeHtml(c.duplicate_id)}">${escapeHtml(c.duplicate_title)}</button></span>
                   <div style="display:flex;gap:5px;">
                     <button class="aug-small-btn primary" data-dup-stage="${escapeHtml(c.duplicate_id)}">Mark Stage = Duplicate</button>
-                    <button class="aug-small-btn" data-dup-del="${escapeHtml(c.duplicate_id)}" style="color:#b91c1c;">Delete (DEL)</button>
+                    <button class="aug-small-btn" data-dup-del="${escapeHtml(c.duplicate_id)}" style="color:var(--accent-danger, #b91c1c);">Delete (DEL)</button>
                   </div>
                 </div>
               </div>`

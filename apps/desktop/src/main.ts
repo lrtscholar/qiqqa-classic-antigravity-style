@@ -73,6 +73,7 @@ import { icon, type IconName } from './icons';
 import {
   createDefaultSpreadsheet,
   createDefaultWordDocument,
+  insertTextIntoWordModelAtCursor,
   mountSpreadsheetPane,
   mountWordEditorPane,
 } from './office_panes';
@@ -191,6 +192,51 @@ function loadSavedDocExtras(): Record<string, DocExtraUserMeta> {
     // ignore
   }
   return {};
+}
+
+const WORD_DOC_STORAGE_KEY = 'folio_word_doc_v8';
+const WORKBOOK_STORAGE_KEY = 'folio_workbook_v8';
+
+function loadSavedWordDoc(docs: DocRecord[]): WordDocumentModelDto {
+  try {
+    const raw = localStorage.getItem(WORD_DOC_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as WordDocumentModelDto;
+      if (parsed && Array.isArray(parsed.blocks) && parsed.blocks.length > 0) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return createDefaultWordDocument(docs);
+}
+
+function saveWordDocToStorage(doc: WordDocumentModelDto) {
+  try {
+    localStorage.setItem(WORD_DOC_STORAGE_KEY, JSON.stringify(doc));
+  } catch {
+    // ignore
+  }
+}
+
+function loadSavedWorkbook(docs: DocRecord[]): SpreadsheetWorkbookDto {
+  try {
+    const raw = localStorage.getItem(WORKBOOK_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as SpreadsheetWorkbookDto;
+      if (parsed && Array.isArray(parsed.sheets) && parsed.sheets.length > 0) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return createDefaultSpreadsheet(docs);
+}
+
+function saveWorkbookToStorage(wb: SpreadsheetWorkbookDto) {
+  try {
+    localStorage.setItem(WORKBOOK_STORAGE_KEY, JSON.stringify(wb));
+  } catch {
+    // ignore
+  }
 }
 
 interface AppState {
@@ -379,8 +425,8 @@ const state: AppState = {
   activeCanvasId: null,
   usingNativeVaultDocs: false,
 
-  wordDoc: createDefaultWordDocument(SEED_DOCUMENTS),
-  workbook: createDefaultSpreadsheet(SEED_DOCUMENTS),
+  wordDoc: loadSavedWordDoc(SEED_DOCUMENTS),
+  workbook: loadSavedWorkbook(SEED_DOCUMENTS),
   splitWorkspace: createDefaultSplitWorkspaceState(
     SEED_DOCUMENTS,
     [
@@ -1015,6 +1061,17 @@ async function persistDocMutation(doc: DocRecord, addTags: string[] = []) {
     isFavourite: doc.is_favourite,
     addTags,
   });
+  await invokeDesktop('update_document_bibliographic_fields', {
+    docId: doc.id,
+    title: doc.title,
+    authorsDisplay: doc.authors_display,
+    year: doc.year,
+    venue: doc.venue,
+    doi: doc.doi,
+    citekey: doc.citekey,
+    abstractText: doc.abstract_text,
+    bibtexRaw: getDocExtra(doc).rawBibtexOverride ?? null,
+  });
 }
 
 function openToolMdiTab(
@@ -1236,6 +1293,31 @@ async function importCrossrefJournalWork(work: JournalWorkItemDto) {
   renderApp();
 }
 
+function unsplitAllPanesNow(silentToast = false) {
+  const keepActiveId =
+    state.dockLayout.activeTabByGroup[state.dockLayout.focusedGroup] ||
+    state.dockLayout.activeTabByGroup['top-left'] ||
+    'start';
+  for (const t of state.dockLayout.tabs) {
+    t.location = 'top-left';
+  }
+  state.dockLayout.activeTabByGroup = {
+    'top-left': keepActiveId,
+    'top-right': '',
+    'bottom-left': '',
+    'bottom-right': '',
+  };
+  state.dockLayout.focusedGroup = 'top-left';
+  for (const rs of Object.values(state.readerStateByTab)) {
+    rs.leftCollapsed = state.qConfig.isNovice;
+    rs.rightCollapsed = false;
+  }
+  if (!silentToast) {
+    setToast('Merged all split panes back into a single full-width workspace');
+  }
+  renderApp();
+}
+
 function applyWorkspacePresetNow(preset: WorkspacePresetId) {
   state.appearance = loadAppearanceSettings();
   state.appearance.activePreset = preset;
@@ -1249,24 +1331,23 @@ function applyWorkspacePresetNow(preset: WorkspacePresetId) {
     layouts.reader_right.collapsed = false;
     saveSidebarLayouts();
     saveAppearanceSettings(state.appearance);
-    setToast('Applied Workspace Preset 1: Balanced Classic Qiqqa 3-Column Layout');
-    renderApp();
+    unsplitAllPanesNow(true);
+    setToast('Applied Workspace Preset 1: Single Full-Width Classic Qiqqa 3-Column Layout');
   } else if (preset === 'zen_reading') {
     state.appearance.readingRulerEnabled = true;
     layouts.reader_left.collapsed = true;
     layouts.reader_right.collapsed = true;
     saveSidebarLayouts();
     saveAppearanceSettings(state.appearance);
-    openDocInReader(state.selectedDocId || state.docs[0]?.id || '');
-    setToast('Applied Workspace Preset 2: Deep Reading Zen (Collapsed Sidebars + Focus Ruler)');
+    unsplitAllPanesNow(true);
+    openDocInReader(state.selectedDocId || state.docs[0]?.id || '', undefined, 'top-left');
+    setToast('Applied Workspace Preset 2: Deep Reading Zen (Full Width + Focus Ruler)');
   } else if (preset === 'synthesis_matrix') {
     saveAppearanceSettings(state.appearance);
     openToolMdiTab('library', undefined, undefined, 'top-left');
     openToolMdiTab('matrix', 'Synthesis Matrix', 'matrix', 'top-right');
     setToast('Applied Workspace Preset 3: Synthesis Studio (Library + Literature Matrix Split)');
   } else if (preset === 'drafting_split') {
-    layouts.reader_left.collapsed = true;
-    saveSidebarLayouts();
     saveAppearanceSettings(state.appearance);
     if (state.docs[0]) {
       openDocInReader(state.selectedDocId || state.docs[0].id, undefined, 'top-left');
@@ -1282,6 +1363,9 @@ function openBibtexLinterNow() {
     getExtra: getDocExtra,
     onMutateAll: () => {
       saveDocExtrasToStorage();
+      for (const d of state.docs) {
+        void persistDocMutation(d);
+      }
       renderWorkspace();
     },
     onOpenSniffer: (doc) => openSnifferForDoc(doc),
@@ -1474,7 +1558,74 @@ function openUniversalCommandPaletteNow(initialQuery?: string) {
       iconName: 'settings',
       onExecute: () => openToolMdiTab('settings'),
     },
-    // Reader & Split View Commands
+    // Reader, Zoom, OCR & Split View Commands
+    {
+      id: 'reader:fit-width',
+      category: 'Reader & Split Views',
+      title: 'Fit PDF to Full Stage Width (Dynamic Reflow)',
+      subtitle: 'Expands PDF dynamically to fill full available stage width across any monitor',
+      keywords: 'fit full width zoom expand page w',
+      shortcut: 'W',
+      iconName: 'zoom_in',
+      onExecute: () => {
+        const btn = document.getElementById('pr-btn-fit-width') as HTMLButtonElement | null;
+        if (btn) btn.click();
+        else {
+          for (const rs of Object.values(state.readerStateByTab)) rs.fitMode = 'width';
+          openDocInReader(state.selectedDocId || state.docs[0]?.id || '');
+        }
+      },
+    },
+    {
+      id: 'reader:fit-page',
+      category: 'Reader & Split Views',
+      title: 'Fit Entire PDF Page Inside Viewport',
+      subtitle: 'Scales full page height & width cleanly inside the stage',
+      keywords: 'fit whole page height zoom f',
+      shortcut: 'F',
+      iconName: 'zoom_out',
+      onExecute: () => {
+        const btn = document.getElementById('pr-btn-fit-page') as HTMLButtonElement | null;
+        if (btn) btn.click();
+        else {
+          for (const rs of Object.values(state.readerStateByTab)) rs.fitMode = 'page';
+          openDocInReader(state.selectedDocId || state.docs[0]?.id || '');
+        }
+      },
+    },
+    {
+      id: 'reader:run-ocr',
+      category: 'Reader & Split Views',
+      title: 'Run Local CPU OCR on Active PDF (Scanned / Image Pages)',
+      subtitle: 'Extracts word bounding boxes locally via Windows Native OCR or WASM Tesseract',
+      keywords: 'ocr scanned pdf recognize text highlightable',
+      iconName: 'search',
+      onExecute: () => {
+        const bannerBtn = document.getElementById('pr-banner-ocr-page') as HTMLButtonElement | null;
+        const tbBtn = document.getElementById('pr-btn-ocr') as HTMLButtonElement | null;
+        if (bannerBtn) bannerBtn.click();
+        else if (tbBtn) tbBtn.click();
+        else {
+          openDocInReader(state.selectedDocId || state.docs[0]?.id || '');
+          setTimeout(() => {
+            const b =
+              (document.getElementById('pr-banner-ocr-page') as HTMLButtonElement | null) ||
+              (document.getElementById('pr-btn-ocr') as HTMLButtonElement | null);
+            b?.click();
+          }, 400);
+        }
+      },
+    },
+    {
+      id: 'split:unsplit',
+      category: 'Reader & Split Views',
+      title: 'Unsplit Workspace (Merge All Panes to Single Full-Width View)',
+      subtitle: 'Returns all split panes back into one clean primary tab group',
+      keywords: 'unsplit single pane merge close split',
+      shortcut: 'Alt+1',
+      iconName: 'dock_left',
+      onExecute: () => unsplitAllPanesNow(),
+    },
     {
       id: 'split:same-refs',
       category: 'Reader & Split Views',
@@ -1578,20 +1729,22 @@ function openUniversalCommandPaletteNow(initialQuery?: string) {
         setToast('Reset all sidebars to default widths and positions');
       },
     },
-    // Paper Tints
+    // Paper Tints (all 7!)
     ...(
       [
         ['white', 'Crisp White Paper'],
         ['cream', 'Warm Cream Paper Tint'],
         ['sepia', 'Archival Sepia Paper Tint'],
         ['sage', 'Eye-Care Botanical Sage Paper Tint'],
+        ['mist', 'Cool Daylight Mist Paper Tint'],
         ['dark_invert', 'Night Inverted PDF Contrast'],
+        ['oled_dim', 'OLED Dimmed Low-Glare Paper'],
       ] as const
     ).map(([tintId, label]) => ({
       id: `tint:${tintId}`,
       category: 'Themes & Appearance' as const,
       title: `Set PDF Paper Comfort: ${label}`,
-      subtitle: 'Reduces glare on PDF pages while preserving highlight legibility',
+      subtitle: 'Reduces glare on PDF pages while preserving true highlight colors',
       keywords: `paper tint ${tintId} pdf comfort`,
       iconName: 'palette' as const,
       onExecute: () => {
@@ -1635,12 +1788,33 @@ function openUniversalCommandPaletteNow(initialQuery?: string) {
       insertCitationIntoManuscriptAndWord(formatted, [doc.citekey]);
     },
     onFilterTag: (tag) => {
-      state.libFilters.facets.tags.selected = [tag];
-      state.libFilters.activeSideTab = 'tags';
+      const isUserTag = state.docs.some((d) => d.tags.includes(tag));
+      if (isUserTag) {
+        state.libFilters.facets.tags.selected = [tag];
+        state.libFilters.activeSideTab = 'tags';
+      } else {
+        state.libFilters.facets.autotags.selected = [tag];
+        state.libFilters.activeSideTab = 'autotags';
+      }
       openToolMdiTab('library');
       setToast(`Filtered Library by #${tag}`);
     },
   });
+}
+
+function computeOcrStatusSummary(): string {
+  if (state.qConfig.ocrPaused) return 'Paused';
+  const pendingOcr = state.docs.filter((d) => {
+    if (d.doc_kind !== 'pdf') return false;
+    const ex = getDocExtra(d);
+    const hasLocalOcr = ex.ocrPages && Object.keys(ex.ocrPages).length > 0;
+    if (hasLocalOcr) return false;
+    return d.ocr_status === 'none' || d.ocr_status === 'failed';
+  }).length;
+  const searchable = Math.max(0, state.docs.length - pendingOcr);
+  return pendingOcr > 0
+    ? `${pendingOcr} need OCR · ${searchable} searchable`
+    : `0 pending OCR · ${searchable} searchable`;
 }
 
 function renderApp() {
@@ -1663,8 +1837,8 @@ function renderApp() {
 
       <!-- Row 2: Classic Qiqqa StatusBar.xaml & StatusBarItem boxes -->
       <footer class="qiqqa-statusbar">
-        <button class="aug-small-btn" id="sb-version-btn" title="Click for v0.7.0 Manual &amp; Guide, or Shift+F1 for Configuration">
-          <strong>Qiqqa · Folio v0.7.0</strong>
+        <button class="aug-small-btn" id="sb-version-btn" title="Click for v0.8.0 Manual &amp; Guide, or Shift+F1 for Configuration">
+          <strong>Qiqqa · Folio v0.8.0</strong>
         </button>
         <button class="aug-small-btn" id="sb-cmdk-btn" title="Universal Command, Option, Theme &amp; Paper Finder (Ctrl+K)">
           ${icon('command', 12)} <strong>Ctrl+K</strong>
@@ -1672,8 +1846,8 @@ function renderApp() {
         <button class="aug-small-btn" id="sb-theme-btn" title="Switch Theme, Customize Sidebars &amp; Workspace Presets">
           ${icon('palette', 12)} ${escapeHtml(activePalette.name)}
         </button>
-        <span class="qiqqa-status-item" title="Background PDF/EPUB Text &amp; OCR Queue">
-          OCR/Text: <strong>${state.qConfig.ocrPaused ? 'Paused' : `0 to OCR · ${state.docs.length} searchable`}</strong>
+        <span class="qiqqa-status-item" id="sb-ocr-item" title="Background PDF/EPUB Text &amp; Local CPU OCR Queue">
+          OCR/Text: <strong>${escapeHtml(computeOcrStatusSummary())}</strong>
         </span>
         <span class="qiqqa-status-item" title="Local &amp; Intranet Sync-Point Watch Folders">
           Watch: <strong>${state.watchFolders.length} folder(s)</strong>
@@ -2184,6 +2358,7 @@ async function handleOpenDocRefsSplit(docId: string) {
 function saveHighlightAndNote(doc: DocRecord, quote: string, colorHex: string, loc: string) {
   if (!state.marginNotes[doc.id]) state.marginNotes[doc.id] = [];
   state.marginNotes[doc.id].push(`[${loc}] "${quote.slice(0, 160)}"`);
+  saveDocExtrasToStorage();
   const pageNum = Number(loc.replace(/[^0-9]/g, '')) || 1;
   if (isTauriRuntime() && state.usingNativeVaultDocs) {
     void invokeDesktop('add_document_annotation', {
@@ -2197,7 +2372,9 @@ function saveHighlightAndNote(doc: DocRecord, quote: string, colorHex: string, l
     });
   }
   setToast(`Saved Qiqqa highlight on @${doc.citekey} (${loc})`);
-  renderWorkspace();
+  if (state.tab !== 'reader') {
+    renderWorkspace();
+  }
 }
 
 async function createFlashcardFromExcerpt(doc: DocRecord, front: string, back: string) {
@@ -2221,16 +2398,15 @@ async function createFlashcardFromExcerpt(doc: DocRecord, front: string, back: s
   setToast(`Created linked FSRS v7 flashcard from @${doc.citekey}`);
 }
 
-async function toggleKokoroReadAloud(doc: DocRecord) {
+async function toggleKokoroReadAloud(doc: DocRecord, fullTextOverride?: string) {
   if (state.ttsPlaying) {
     stopTimers();
     setToast('Stopped Read Out Loud playback');
-    renderWorkspace();
+    if (state.tab !== 'reader') renderWorkspace();
     return;
   }
   state.ttsPlaying = true;
-  renderWorkspace();
-  const speakText = doc.abstract_text || doc.title;
+  const speakText = (fullTextOverride && fullTextOverride.trim()) || doc.abstract_text || doc.title;
   const synth = await invokeDesktop<SynthesizedAudioResult>('synthesize_read_aloud_audio', {
     text: speakText,
     voiceId: 'af_heart',
@@ -2245,7 +2421,7 @@ async function toggleKokoroReadAloud(doc: DocRecord) {
     ttsAudioEl.onended = () => {
       URL.revokeObjectURL(url);
       stopTimers();
-      renderWorkspace();
+      if (state.tab !== 'reader') renderWorkspace();
     };
     void ttsAudioEl.play().catch(() => {});
     setToast(`Reading out loud via local Kokoro TTS (${synth.word_cues.length} word cues)`);
@@ -2253,7 +2429,7 @@ async function toggleKokoroReadAloud(doc: DocRecord) {
     const utt = new SpeechSynthesisUtterance(speakText);
     utt.onend = () => {
       stopTimers();
-      renderWorkspace();
+      if (state.tab !== 'reader') renderWorkspace();
     };
     window.speechSynthesis.speak(utt);
     setToast('Reading out loud via offline OS speech synthesis');
@@ -2281,13 +2457,25 @@ function insertCitationIntoManuscriptAndWord(formatted: string, citekeys: string
 
   const keyTokens = citekeys.map((k) => `@${k}`).join(' ');
   state.manuscriptBody += ` ${keyTokens}`;
-  state.wordDoc.blocks.push({
-    kind: 'paragraph',
-    text: `${formatted} [${citekeys.map((k) => `@${k}`).join('; ')}]`,
-  });
+  const inlineCitationText = `${formatted} ${citekeys.map((k) => `[@${k}]`).join(' ')}`;
+  insertTextIntoWordModelAtCursor(state.wordDoc, inlineCitationText);
+  saveWordDocToStorage(state.wordDoc);
   navigator.clipboard?.writeText(formatted).catch(() => {});
   setToast(`Inserted ${formatted} into Word (.docx) & Typst manuscript (and copied to clipboard)`);
-  renderWorkspace();
+  if (state.tab !== 'reader') {
+    renderWorkspace();
+  } else {
+    // Re-mount any visible split Word pane in-place so split PDF + Word stays 100% live without flashing PDF canvases!
+    const locs: DockLocation[] = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
+    for (const loc of locs) {
+      const actId = state.dockLayout.activeTabByGroup[loc];
+      const actTab = state.dockLayout.tabs.find((t) => t.id === actId);
+      if (actTab?.kind === 'word') {
+        const paneEl = document.querySelector<HTMLElement>(`[data-dtl-content="${loc}"]`);
+        if (paneEl) renderWordTabView(paneEl);
+      }
+    }
+  }
 }
 
 function sendMatrixToIronCalcTab(sheetTitle: string, matrix: string[][]) {
@@ -2297,12 +2485,25 @@ function sendMatrixToIronCalcTab(sheetTitle: string, matrix: string[][]) {
   for (let r = 0; r < matrix.length; r++) {
     for (let c = 0; c < matrix[r].length; c++) {
       const val = matrix[r][c] ?? '';
-      cells.push({ row: r, col: c, input: val, display: val });
+      cells.push({ row: r + 1, col: c + 1, input: val, display: val });
     }
   }
-  state.workbook.sheets.unshift({ name: sheetTitle.slice(0, 24), rows, cols, cells });
+  const cleanBase =
+    sheetTitle
+      .replace(/[:\\/?*[\]]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 24) || 'Matrix';
+  let uniqueName = cleanBase;
+  let suffix = 2;
+  while (state.workbook.sheets.some((s) => s.name.toLowerCase() === uniqueName.toLowerCase())) {
+    uniqueName = `${cleanBase.slice(0, 20)} (${suffix})`;
+    suffix += 1;
+  }
+  state.workbook.sheets.unshift({ name: uniqueName, rows, cols, cells });
+  saveWorkbookToStorage(state.workbook);
   openToolMdiTab('sheet', 'Excel (.xlsx)', 'sheet', 'top-right');
-  setToast(`Sent "${sheetTitle}" into pure-Rust IronCalc Excel (.xlsx) tab!`);
+  setToast(`Sent "${uniqueName}" into pure-Rust IronCalc Excel (.xlsx) tab!`);
 }
 
 function dropDocsIntoBrainstorm(docs: DocRecord[]) {
@@ -2337,6 +2538,7 @@ async function refreshExpeditionFromRust(numThemes: number) {
       numThemes,
       whitelist: state.autoTagRules.whitelist,
       blacklist: state.autoTagRules.blacklist,
+      persistTags: true,
     });
     if (exp) {
       state.liveExpedition = exp;
@@ -2362,15 +2564,17 @@ async function popOutDockTabFloating(tab: DockTab) {
         ? 'note'
         : tab.kind
       : 'citnet';
-  const opened = await invokeDesktop('open_workspace_pane_window', {
+  const opened = await invokeDesktop<boolean>('open_workspace_pane_window', {
     paneId: tab.id,
     kind: paneKind,
     libraryId: state.activeLibraryId,
-    targetId: '',
+    docId: tab.docId ?? null,
     page: 1,
+    noteId: state.activeNoteId ?? null,
+    notebookId: state.activeNotebookId ?? null,
     title: `${tab.title} — Floating Qiqqa Window`,
   });
-  if (!opened) {
+  if (!isTauriRuntime() && !opened) {
     window.open(
       `/?view=pane&kind=${paneKind}&lib=${encodeURIComponent(state.activeLibraryId)}`,
       '_blank',
@@ -2381,17 +2585,19 @@ async function popOutDockTabFloating(tab: DockTab) {
 }
 
 async function popOutDocFloating(doc: DocRecord, page: number) {
-  const opened = await invokeDesktop('open_workspace_pane_window', {
+  const opened = await invokeDesktop<boolean>('open_workspace_pane_window', {
     paneId: `float-${doc.id}`,
     kind: 'doc',
     libraryId: state.activeLibraryId,
-    targetId: doc.id,
+    docId: doc.id,
     page,
+    noteId: null,
+    notebookId: null,
     title: `${doc.title.slice(0, 42)} (p.${page})`,
   });
-  if (!opened) {
+  if (!isTauriRuntime() && !opened) {
     window.open(
-      `/?view=pane&kind=doc&lib=${encodeURIComponent(state.activeLibraryId)}&target=${encodeURIComponent(doc.id)}&page=${page}`,
+      `/?view=pane&kind=doc&lib=${encodeURIComponent(state.activeLibraryId)}&doc=${encodeURIComponent(doc.id)}&page=${page}`,
       '_blank',
       'width=960,height=760'
     );
@@ -2400,13 +2606,13 @@ async function popOutDocFloating(doc: DocRecord, page: number) {
 }
 
 async function popOutPortalWindow(doc: DocRecord, page: number) {
-  const res = await invokeDesktop('open_portal_window', {
+  const res = await invokeDesktop<boolean>('open_portal_window', {
     portalId: `portal-${doc.id}-${page}`,
     title: `${doc.title.slice(0, 38)} (p.${page})`,
     targetDocId: doc.id,
     page,
   });
-  if (!res) {
+  if (!isTauriRuntime() && !res) {
     window.open(
       `/?view=portal&doc=${encodeURIComponent(doc.id)}&page=${page}`,
       '_blank',
@@ -2608,9 +2814,11 @@ function renderSplitStudioView(container: HTMLElement) {
     wsState: state.splitWorkspace,
     onWordChange: (next) => {
       state.wordDoc = next;
+      saveWordDocToStorage(state.wordDoc);
     },
     onWorkbookChange: (next) => {
       state.workbook = next;
+      saveWorkbookToStorage(state.workbook);
     },
     onCitationNetChange: (next) => {
       state.liveCitationNet = next;
@@ -2638,6 +2846,7 @@ function renderWordTabView(container: HTMLElement) {
     docModel: state.wordDoc,
     onChange: (next) => {
       state.wordDoc = next;
+      saveWordDocToStorage(state.wordDoc);
     },
     onToast: (msg) => setToast(msg),
   });
@@ -2649,6 +2858,7 @@ function renderSheetTabView(container: HTMLElement) {
     workbook: state.workbook,
     onChange: (next) => {
       state.workbook = next;
+      saveWorkbookToStorage(state.workbook);
     },
     onToast: (msg) => setToast(msg),
   });
@@ -2696,6 +2906,10 @@ function renderWorkspace() {
       if (tab.kind === 'notes') void refreshNoteBacklinks();
       renderWorkspace();
     },
+    onFocusTab: (tab) => {
+      state.tab = tab.kind;
+      if (tab.docId) state.selectedDocId = tab.docId;
+    },
     onMoveTab: (tabId, dest) => {
       const t = state.dockLayout.tabs.find((x) => x.id === tabId);
       if (!t) return;
@@ -2722,6 +2936,7 @@ function renderWorkspace() {
     onRenderPaneContent: (paneEl, tab) => renderPaneByDockTab(paneEl, tab),
     onOpenCommandPalette: () => openUniversalCommandPaletteNow(),
     onOpenAppearanceDrawer: () => openQuickAppearanceDrawerNow(),
+    onUnsplitAll: () => unsplitAllPanesNow(),
   });
 }
 
@@ -2834,6 +3049,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
               },
             ]),
           ];
+          saveWordDocToStorage(state.wordDoc);
           openToolMdiTab('word');
           setToast('Sent Annotation Report into built-in Word (.docx) editor!');
         }
@@ -2870,10 +3086,6 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         getExtra: getDocExtra,
         onOpenDoc: (docId) => openDocInReader(docId),
         onSplitDocBesideMatrix: (docId) => {
-          const layouts = getSidebarLayouts();
-          layouts.reader_left.collapsed = true;
-          layouts.reader_right.collapsed = true;
-          saveSidebarLayouts();
           const mTab = state.dockLayout.tabs.find((x) => x.kind === 'matrix');
           if (mTab) mTab.location = 'top-right';
           openDocInReader(docId, undefined, 'top-left');
@@ -2887,6 +3099,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
             { kind: 'heading', level: 2, text: title },
             { kind: 'table', rows: [headers, ...rows] }
           );
+          saveWordDocToStorage(state.wordDoc);
           if (citekeys.length > 0) {
             state.manuscriptBody += `\n\n// Literature Synthesis Matrix (${citekeys.map((k) => `@${k}`).join(' ')})`;
           }
@@ -2916,6 +3129,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
               state.wordDoc.blocks.push({ kind: 'paragraph', text: line.replace(/\*\*/g, '') });
             }
           }
+          saveWordDocToStorage(state.wordDoc);
           if (citekeys.length > 0) {
             state.manuscriptBody += `\n\n${markdownOutline}`;
           }
@@ -3048,7 +3262,7 @@ function renderQiqqaStartTab(container: HTMLElement) {
     onOpenManualTab: () => openToolMdiTab('manual', 'The Qiqqa Manual', 'book'),
     onOpenAbout: () => {
       window.alert(
-        'Qiqqa Classic · Folio Studio v0.7.0\n\nClean-sheet Rust + Tauri v2 Customizable Research OS with full Qiqqa Manual parity + 2026 Scholarly Workflow Suite.\n\n• 100% Local-First (0 Cloud LLMs, 0 Proprietary Web Storage)\n• 16 Curated Themes + Custom Palette + Reshapable/Movable Sidebars (Left/Right/Bottom/Float)\n• Inspiring Home Hub: Daily Scholarly Quotes, Focus Sprint Timer, Research To-Do Tracker & Live Crossref Top Journals\n• Literature Synthesis Matrix, Discourse QCE/CiTO Ledger, JabRef BibTeX Linter & Universal Ctrl+K Command Finder\n• Dual-Licensed MIT OR Apache-2.0'
+        'Qiqqa Classic · Folio Studio v0.8.0\n\nClean-sheet Rust + Tauri v2 Customizable Research OS with full Qiqqa Manual parity + 2026 Scholarly Workflow Suite.\n\n• 100% Local-First (0 Cloud LLMs, 0 Proprietary Web Storage)\n• Calibrated PDF.js 6 Text Selection, 12-Colour Highlighting, Dynamic Full-Width Reflow & Local CPU OCR (Windows Native + WASM Tesseract)\n• 16 Curated Themes + Custom Palette + Reshapable/Movable Sidebars (Left/Right/Bottom/Float)\n• Inspiring Home Hub, Literature Synthesis Matrix, Discourse QCE/CiTO Ledger, JabRef BibTeX Linter & Universal Ctrl+K Command Finder\n• Dual-Licensed MIT OR Apache-2.0'
       );
     },
     onOpenWordEditor: () => openToolMdiTab('word'),
@@ -3109,9 +3323,9 @@ function renderQiqqaLibraryTab(container: HTMLElement) {
       state.groundedDrawerOpen = false;
       renderWorkspace();
     },
-    onSelectDoc: (docId) => {
+    onSelectDoc: (docId, silent) => {
       state.selectedDocId = docId;
-      renderWorkspace();
+      if (!silent) renderWorkspace();
     },
     onOpenDocTab: (docId, page) => openDocInReader(docId, page),
     onMutateDoc: (doc, addTags) => void persistDocMutation(doc, addTags),
@@ -3174,10 +3388,12 @@ function renderQiqqaLibraryTab(container: HTMLElement) {
     onExportRis: () => void handleExportBibOrRis('ris'),
     onExportWordDocx: () => {
       state.wordDoc = createDefaultWordDocument(state.docs);
+      saveWordDocToStorage(state.wordDoc);
       openToolMdiTab('word');
     },
     onExportCitationMatrixExcel: () => {
       state.workbook = createDefaultSpreadsheet(state.docs);
+      saveWorkbookToStorage(state.workbook);
       openToolMdiTab('sheet');
     },
     onExportAnnotationsJson: () => void handleGenerateAnnotationReport(),
@@ -3244,8 +3460,15 @@ function renderQiqqaLibraryTab(container: HTMLElement) {
         navigator.clipboard?.writeText(uri).catch(() => {});
         setToast(`Copied ${uri}`);
       },
-      onReindexOcr: (doc) =>
-        setToast(`Queued full-text & OCR verification for "${doc.title.slice(0, 32)}"`),
+      onReindexOcr: (doc) => {
+        openDocInReader(doc.id);
+        setTimeout(() => {
+          const btn =
+            (document.getElementById('pr-banner-ocr-page') as HTMLButtonElement | null) ||
+            (document.getElementById('pr-btn-ocr') as HTMLButtonElement | null);
+          btn?.click();
+        }, 400);
+      },
       onCreateFsrsCard: (doc) => {
         void createFlashcardFromExcerpt(
           doc,
@@ -3304,7 +3527,22 @@ function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
       openToolMdiTab('notes', undefined, 'notes', 'top-right');
     },
     onOpenSpeedRead: (txt, title) => openSpeedReadModal(txt, title),
-    onToggleReadAloud: (d) => void toggleKokoroReadAloud(d),
+    onToggleReadAloud: (d, fullTxt) => void toggleKokoroReadAloud(d, fullTxt),
+    onAttachFileToVanilla: (d) => void attachPdfOrEpubToVanilla(d),
+    onMarkOcrComplete: async (d, ocrTxt) => {
+      d.ocr_status = 'ocr_done';
+      saveDocExtrasToStorage();
+      if (isTauriRuntime() && state.usingNativeVaultDocs) {
+        await invokeDesktop('mark_document_ocr_complete', {
+          docId: d.id,
+          extractedText: ocrTxt,
+        });
+      }
+      const sb = document.getElementById('sb-ocr-item');
+      if (sb) {
+        sb.innerHTML = `OCR/Text: <strong>${escapeHtml(computeOcrStatusSummary())}</strong>`;
+      }
+    },
     onOpenSniffer: (d, initialQuery) => openSnifferForDoc(d, initialQuery),
     onAutoFindBibtex: (d) => void handleEnrichDoi(d),
     onOpenWebSearch: (query, engine) => {
@@ -3341,14 +3579,13 @@ function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
     onSplitWithTool: (target) => {
       rs.leftCollapsed = true;
       rs.rightCollapsed = true;
+      rs.fitMode = 'width';
       if (target === 'quarters') {
-        if (rs.scale > 0.98) rs.scale = 0.94;
         openToolMdiTab('word', undefined, 'word', 'top-right');
         openToolMdiTab('notes', undefined, 'notes', 'bottom-left');
         openToolMdiTab('sheet', undefined, 'sheet', 'bottom-right');
         setToast('Opened 2×2 Quarters Split Workspace (PDF + Word + Notes + Excel)!');
       } else {
-        if (rs.scale > 1.06) rs.scale = 1.02;
         openToolMdiTab(target, undefined, undefined, 'top-right');
         setToast(`Opened side-by-side split with ${target.toUpperCase()}!`);
       }
@@ -3418,31 +3655,53 @@ function renderQiqqaInCiteTab(container: HTMLElement) {
       for (const line of bibLines) {
         state.wordDoc.blocks.push({ kind: 'paragraph', text: line });
       }
+      saveWordDocToStorage(state.wordDoc);
       openToolMdiTab('word', undefined, 'word', 'top-right');
       setToast(`Appended ${bibLines.length} formatted CSL references into built-in Word (.docx)!`);
     },
     onReformatManuscript: () => {
-      // Qiqqa Manual Ch. 9 "Wave the Magic Wand": transform {CiteKey} / [@CiteKey] placeholders in Word blocks!
+      // Qiqqa Manual Ch. 9 "Wave the Magic Wand": format {CiteKey} placeholders while keeping [@CiteKey] tokens intact for re-styling!
       let replacedCount = 0;
+      const citedDocIndices = new Set<number>();
       for (const blk of state.wordDoc.blocks) {
         if ('text' in blk) {
-          blk.text = blk.text.replace(/\{@?([a-zA-Z0-9_:-]+)\}|\[@([a-zA-Z0-9_:-]+)\]/g, (full, k1, k2) => {
-            const key = k1 || k2;
-            const docIdx = state.docs.findIndex((d) => d.citekey.toLowerCase() === String(key).toLowerCase());
+          blk.text = blk.text.replace(/\{@?([a-zA-Z0-9_:-]+)\}/g, (full, key) => {
+            const docIdx = state.docs.findIndex(
+              (d) => d.citekey.toLowerCase() === String(key).toLowerCase()
+            );
             if (docIdx < 0) return full;
             replacedCount += 1;
+            citedDocIndices.add(docIdx);
             const d = state.docs[docIdx];
-            if (state.cslStyle === 'ieee' || state.cslStyle === 'nature') {
-              return `[${docIdx + 1}]`;
-            }
-            const surname = (d.authors_display.split(/[,;]/)[0] || d.citekey).trim();
-            return `(${surname}, ${d.year ?? 'n.d.'})`;
+            const formatted =
+              state.cslStyle === 'ieee' || state.cslStyle === 'nature'
+                ? `[${docIdx + 1}]`
+                : `(${(d.authors_display.split(/[,;]/)[0] || d.citekey).trim()}, ${d.year ?? 'n.d.'})`;
+            return `${formatted} [@${d.citekey}]`;
           });
+          // Also re-style any previously inserted `(Author, Year) [@citekey]` or `[1] [@citekey]` clusters!
+          blk.text = blk.text.replace(
+            /(?:\([^)\n]+\)|\[[0-9,\s–-]+\])\s*\[@([a-zA-Z0-9_:-]+)\]/g,
+            (full, key) => {
+              const docIdx = state.docs.findIndex(
+                (d) => d.citekey.toLowerCase() === String(key).toLowerCase()
+              );
+              if (docIdx < 0) return full;
+              citedDocIndices.add(docIdx);
+              const d = state.docs[docIdx];
+              const formatted =
+                state.cslStyle === 'ieee' || state.cslStyle === 'nature'
+                  ? `[${docIdx + 1}]`
+                  : `(${(d.authors_display.split(/[,;]/)[0] || d.citekey).trim()}, ${d.year ?? 'n.d.'})`;
+              return `${formatted} [@${d.citekey}]`;
+            }
+          );
         }
       }
+      saveWordDocToStorage(state.wordDoc);
       void refreshRustCslBibliography();
       setToast(
-        `Waved the Magic Wand (${state.cslStyle.toUpperCase()} CSL 1.0.2)${replacedCount > 0 ? ` — formatted ${replacedCount} {CiteKey} placeholder(s)` : ''}!`
+        `Waved the Magic Wand (${state.cslStyle.toUpperCase()} CSL 1.0.2)${replacedCount > 0 ? ` — formatted ${replacedCount} {CiteKey} placeholder(s)` : ` — updated ${citedDocIndices.size} in-text citation(s)`}!`
       );
       renderWorkspace();
     },
@@ -5690,6 +5949,62 @@ if (isPortalWindowMode()) {
       activeEl instanceof HTMLSelectElement ||
       (activeEl instanceof HTMLElement && activeEl.isContentEditable);
 
+    const hlPopover = document.getElementById('qiqqa-hl-popover');
+    const popupMenu = document.querySelector('.aug-popup-menu') as HTMLElement | null;
+    const drawerBackdrop = document.querySelector('.q-drawer-backdrop') as HTMLElement | null;
+    const modalBackdrops = Array.from(
+      document.querySelectorAll('.qiqqa-modal-backdrop')
+    ) as HTMLElement[];
+    const topModal = modalBackdrops[modalBackdrops.length - 1] ?? null;
+
+    if (e.key === 'Escape') {
+      if (hlPopover) {
+        e.preventDefault();
+        hlPopover.remove();
+        return;
+      }
+      if (popupMenu) {
+        e.preventDefault();
+        popupMenu.remove();
+        return;
+      }
+      if (topModal) {
+        e.preventDefault();
+        const closeBtn = topModal.querySelector(
+          '[data-close-modal], .qiqqa-modal-close, #cmd-close, #blm-close, #pop-inc-close, #qman-close, #sr-close, #qssm-close, #chm-close, #qae-close, #qsh-close, #bwl-close, #qbpm-close'
+        ) as HTMLButtonElement | null;
+        if (closeBtn) closeBtn.click();
+        else topModal.remove();
+        return;
+      }
+      if (drawerBackdrop) {
+        e.preventDefault();
+        drawerBackdrop.remove();
+        return;
+      }
+    }
+
+    // While a modal dialog or appearance drawer is open, keep Ctrl+K working if user wants Command Palette,
+    // otherwise block background tab/layout shortcuts from mutating the workspace underneath!
+    if (topModal || drawerBackdrop) {
+      if (
+        ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'k') ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p')
+      ) {
+        e.preventDefault();
+        if (topModal) {
+          const closeBtn = topModal.querySelector(
+            '[data-close-modal], .qiqqa-modal-close, #cmd-close, #blm-close, #pop-inc-close, #qman-close, #sr-close, #qssm-close, #chm-close, #qae-close, #qsh-close, #bwl-close, #qbpm-close'
+          ) as HTMLButtonElement | null;
+          if (closeBtn) closeBtn.click();
+          else topModal.remove();
+        }
+        if (drawerBackdrop) drawerBackdrop.remove();
+        openUniversalCommandPaletteNow();
+      }
+      return;
+    }
+
     // F1 -> Home (F1) | Shift+F1 -> Configuration (Shift-F1)
     if (e.key === 'F1') {
       e.preventDefault();
@@ -5753,7 +6068,7 @@ if (isPortalWindowMode()) {
 
     // Ctrl+W or Ctrl+F4 -> Close active closable Qiqqa tab
     if (
-      ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'w') ||
+      ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() && e.key.toLowerCase() === 'w') ||
       (e.ctrlKey && e.key === 'F4')
     ) {
       const focusedTabId = state.dockLayout.activeTabByGroup[state.dockLayout.focusedGroup];
@@ -5765,9 +6080,16 @@ if (isPortalWindowMode()) {
       return;
     }
 
-    // Ctrl+F -> Focus active screen's search box (PDF search, Library quick search, Home search, etc.)
+    // Ctrl+F -> Focus active split group's search box FIRST, then fall back to visible global search box!
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'f') {
+      const focusedHost = document.querySelector(
+        `[data-dtl-content="${state.dockLayout.focusedGroup}"]`
+      ) as HTMLElement | null;
+      const scopedTarget = focusedHost?.querySelector(
+        '#pr-pdf-search, #lc-quick-search, #sm-filter, #inc-search-input, #web-q-input, #sp-global-search'
+      ) as HTMLInputElement | null;
       const searchTarget =
+        scopedTarget ||
         (document.getElementById('pr-pdf-search') as HTMLInputElement | null) ||
         (document.getElementById('lc-quick-search') as HTMLInputElement | null) ||
         (document.getElementById('sm-filter') as HTMLInputElement | null) ||

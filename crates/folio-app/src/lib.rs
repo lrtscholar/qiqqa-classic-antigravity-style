@@ -1296,6 +1296,82 @@ impl StudioEngine {
         Ok(doc)
     }
 
+    /// Persists edited bibliographic metadata (Title, Authors, Year, Venue, DOI, CiteKey, Abstract, BibTeX)
+    /// into SQLite WAL, Tantivy BM25F search index, and the local CRDT op-log.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_document_bibliographic_fields(
+        &mut self,
+        doc_id: &str,
+        title: &str,
+        authors_display: &str,
+        year: Option<i32>,
+        venue: &str,
+        doi: Option<String>,
+        citekey: Option<String>,
+        abstract_text: &str,
+        bibtex_raw: Option<&str>,
+    ) -> Result<Document> {
+        let mut doc = self
+            .store
+            .get_document(doc_id)?
+            .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
+        if !title.trim().is_empty() {
+            doc.title = title.trim().to_string();
+        }
+        doc.authors_display = authors_display.trim().to_string();
+        doc.year = year;
+        doc.venue = venue.trim().to_string();
+        doc.doi = doi.map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
+        if let Some(ck) = citekey
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+        {
+            doc.citekey = Some(ck);
+        }
+        doc.abstract_text = abstract_text.to_string();
+        if let Some(bib) = bibtex_raw.map(str::trim).filter(|b| !b.is_empty()) {
+            doc.bibtex_raw = bib.to_string();
+        }
+        doc.modified_at_ms = now_ms();
+        self.store.upsert_document(&doc)?;
+        let _ = self.index_document_for_search(&doc, &doc.abstract_text);
+        let _ = self.append_op(
+            &doc.library_id,
+            OpPayload::UpsertDocument(Box::new(doc.clone())),
+        );
+        Ok(doc)
+    }
+
+    /// Marks a scanned PDF document as OCR-completed and indexes the newly recognized OCR text in Tantivy.
+    pub fn mark_document_ocr_complete(
+        &mut self,
+        doc_id: &str,
+        extracted_text: &str,
+    ) -> Result<Document> {
+        let mut doc = self
+            .store
+            .get_document(doc_id)?
+            .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
+        doc.ocr_status = OcrStatus::OcrDone;
+        if doc.abstract_text.trim().is_empty() && !extracted_text.trim().is_empty() {
+            doc.abstract_text = extracted_text
+                .chars()
+                .take(600)
+                .collect::<String>()
+                .trim()
+                .to_string();
+        }
+        doc.modified_at_ms = now_ms();
+        self.store.upsert_document(&doc)?;
+        let combined = format!("{}\n{}", doc.abstract_text, extracted_text);
+        let _ = self.index_document_for_search(&doc, &combined);
+        let _ = self.append_op(
+            &doc.library_id,
+            OpPayload::UpsertDocument(Box::new(doc.clone())),
+        );
+        Ok(doc)
+    }
+
     /// Fetches full document details including annotations, portals, tags, PDF smart jumps, and EPUB spine.
     pub fn get_document_detail(&self, doc_id: &str) -> Result<Option<DocumentDetailPayload>> {
         let Some(doc) = self.store.get_document(doc_id)? else {
@@ -2736,17 +2812,24 @@ impl StudioEngine {
                         .collect::<Vec<_>>()
                         .join(" "),
                 };
-                let mut rest = text.as_str();
-                while let Some(start) = rest.find("[@") {
-                    rest = &rest[start + 2..];
-                    if let Some(end) = rest.find(']') {
-                        let candidate = rest[..end].trim();
-                        if !candidate.is_empty() && !keys.iter().any(|k| k == candidate) {
-                            keys.push(candidate.to_string());
-                        }
-                        rest = &rest[end + 1..];
-                    } else {
-                        break;
+                for (idx, _) in text.match_indices('@') {
+                    let prev_ch = text[..idx].chars().next_back().unwrap_or(' ');
+                    if prev_ch != '['
+                        && prev_ch != '('
+                        && prev_ch != ';'
+                        && !prev_ch.is_whitespace()
+                    {
+                        continue;
+                    }
+                    let after = &text[idx + 1..];
+                    let end = after
+                        .find(|c: char| {
+                            !(c.is_ascii_alphanumeric() || c == '_' || c == ':' || c == '-')
+                        })
+                        .unwrap_or(after.len());
+                    let candidate = &after[..end];
+                    if !candidate.is_empty() && !keys.iter().any(|k| k == candidate) {
+                        keys.push(candidate.to_string());
                     }
                 }
             }

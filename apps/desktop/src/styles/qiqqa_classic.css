@@ -108,6 +108,27 @@
   --q-bibtex-err: #3d1a1a;
 }
 
+html,
+body {
+  font-family: var(--ui-font-sans, "Segoe UI Variable Text", "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif);
+  font-size: var(--ui-base-px, 12px);
+}
+
+/* Global theme-safe form controls (prevents 1.00:1 black-on-black or blinding #fff inputs in dark themes) */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+select,
+textarea {
+  background-color: var(--q-surface);
+  color: var(--q-text);
+  border-color: var(--q-veryverydark);
+  font-family: inherit;
+}
+
+select option {
+  background-color: var(--q-surface);
+  color: var(--q-text);
+}
+
 /* MainWindow.xaml: ONLY DockingManager + StatusBar (sleek modern desktop craft) */
 .qiqqa-main-window {
   display: grid;
@@ -208,23 +229,33 @@
   height: 12px;
 }
 
-/* MainWindow ObjTabBackground + ThemeTabItem */
+/* MainWindow ObjTabBackground + ThemeTabItem (Scrollable left tabs + pinned right actions) */
 .dtl-tabstrip {
   display: flex;
   align-items: flex-end;
-  gap: 3px;
+  justify-content: space-between;
+  gap: 6px;
   min-height: 36px;
   padding: 5px 8px 0 8px;
   background: linear-gradient(180deg, var(--q-verydark) 0%, var(--q-base) 100%);
   border-bottom: 1px solid var(--q-veryverydark);
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
+  overflow: hidden;
   flex-shrink: 0;
 }
 
-.dtl-tabstrip::-webkit-scrollbar {
-  display: none;
+.dtl-tabs-scroll {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.dtl-tabs-scroll::-webkit-scrollbar {
+  height: 3px;
 }
 
 .dtl-tab {
@@ -1208,6 +1239,18 @@
   color: #f8fafc;
 }
 
+.q-semantic-pill.erase-active {
+  background: #fee2e2 !important;
+  color: #991b1b !important;
+  border-color: #ef4444;
+}
+
+[data-theme="dark"] .q-semantic-pill.erase-active {
+  background: #451a1a !important;
+  color: #fecaca !important;
+  border-color: #f87171;
+}
+
 .reader-secondary-bar {
   display: flex;
   align-items: center;
@@ -1265,9 +1308,11 @@
 }
 
 .pdf-page-sheet {
+  box-sizing: content-box;
   position: relative;
   margin: 0 auto;
-  background: #ffffff;
+  background: var(--paper-sheet-bg, #ffffff);
+  color: #111827;
   box-shadow: 0 4px 18px rgba(15, 23, 42, 0.22), 0 1px 3px rgba(15, 23, 42, 0.14);
   border: 1px solid #94a3b8;
   border-radius: 2px;
@@ -1275,7 +1320,50 @@
 }
 
 .pdf-page-sheet.negative {
+  background: #14171c;
+}
+
+.pdf-page-sheet.negative canvas[data-pdf-page-canvas] {
   filter: invert(0.92) hue-rotate(180deg);
+}
+
+.pdf-page-sheet.negative .pdf-hl-layer,
+[data-paper-tint="dark_invert"] .pdf-page-sheet .pdf-hl-layer {
+  mix-blend-mode: normal;
+}
+
+.pdf-page-sheet.negative .pdf-hl-rect,
+[data-paper-tint="dark_invert"] .pdf-page-sheet .pdf-hl-rect {
+  opacity: 0.38;
+}
+
+.pdf-paper-tint-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  mix-blend-mode: multiply;
+  background: transparent;
+}
+
+.pdf-search-hit-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.pdf-search-hit-rect {
+  position: absolute;
+  border-radius: 2px;
+  background: rgba(250, 204, 21, 0.45);
+  outline: 1px solid rgba(202, 138, 4, 0.7);
+}
+
+.pdf-search-hit-rect.active {
+  background: rgba(249, 115, 22, 0.55);
+  outline: 2px solid #ea580c;
+  box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.28);
 }
 
 .pdf-page-corner-badge {
@@ -1771,6 +1859,15 @@
   background: var(--q-light);
   border: 1px solid var(--q-verydark);
   color: var(--q-muted);
+}
+
+.dtl-row:has(.dtl-splitter-v) .dtl-quick-actions-cluster .qiqqa-top-logo,
+.dtl-row:has(.dtl-splitter-v) .dtl-quick-actions-cluster .dtl-top-pill kbd {
+  display: none;
+}
+
+.dtl-row:has(.dtl-splitter-v) .dtl-quick-actions-cluster .dtl-top-pill {
+  padding: 0 6px;
 }
 
 /* Adaptive Reshapable, Movable & Floating Sidebar Stage */
@@ -2544,22 +2641,138 @@
   padding: 15px 18px;
 }
 
-[data-paper-tint="cream"] .pdf-page-sheet:not(.negative) canvas {
-  filter: sepia(0.14) brightness(0.985);
+/* True-Colour Paper Comfort Tints (multiply blend over page canvas only — never hue-rotates figures or ink!) */
+[data-paper-tint="cream"] {
+  --paper-sheet-bg: #fbf6e8;
+}
+[data-paper-tint="cream"] .pdf-page-sheet:not(.negative) .pdf-paper-tint-layer {
+  background: #fbf6e8;
 }
 
-[data-paper-tint="sepia"] .pdf-page-sheet:not(.negative) canvas {
-  filter: sepia(0.34) brightness(0.955);
+[data-paper-tint="sepia"] {
+  --paper-sheet-bg: #f1e4c8;
+}
+[data-paper-tint="sepia"] .pdf-page-sheet:not(.negative) .pdf-paper-tint-layer {
+  background: #f1e4c8;
 }
 
-[data-paper-tint="sage"] .pdf-page-sheet:not(.negative) canvas {
-  filter: sepia(0.12) hue-rotate(68deg) saturate(0.75) brightness(0.96);
+[data-paper-tint="sage"] {
+  --paper-sheet-bg: #e5f1e7;
+}
+[data-paper-tint="sage"] .pdf-page-sheet:not(.negative) .pdf-paper-tint-layer {
+  background: #e5f1e7;
 }
 
-[data-paper-tint="mist"] .pdf-page-sheet:not(.negative) canvas {
-  filter: sepia(0.08) hue-rotate(175deg) saturate(0.85) brightness(0.97);
+[data-paper-tint="mist"] {
+  --paper-sheet-bg: #e8eef6;
+}
+[data-paper-tint="mist"] .pdf-page-sheet:not(.negative) .pdf-paper-tint-layer {
+  background: #e8eef6;
+}
+
+[data-paper-tint="oled_dim"] {
+  --paper-sheet-bg: #dfd0b4;
+}
+[data-paper-tint="oled_dim"] .pdf-page-sheet:not(.negative) .pdf-paper-tint-layer {
+  background: #dfd0b4;
 }
 
 [data-paper-tint="dark_invert"] .pdf-page-sheet:not(.negative) {
+  background: #14171c;
+}
+[data-paper-tint="dark_invert"] .pdf-page-sheet:not(.negative) canvas[data-pdf-page-canvas] {
   filter: invert(0.91) hue-rotate(180deg);
 }
+
+/* Native EPUB Paper Contrast in Dark Mode & Tints */
+#pr-epub-host {
+  background: var(--paper-sheet-bg, #ffffff);
+  color: #111827;
+}
+
+[data-theme="dark"][data-paper-tint="white"] #pr-epub-host,
+[data-theme="dark"][data-paper-tint="none"] #pr-epub-host,
+[data-paper-tint="dark_invert"] #pr-epub-host {
+  background: var(--q-surface, #161b24);
+  color: var(--q-text, #e2e8f0);
+  border-color: var(--q-veryverydark, #334155);
+}
+
+/* Collapsed Bottom Bar & Horizontal Side-Tabs When Docked Bottom */
+.q-collapsed-bottom-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 26px;
+  padding: 0 12px;
+  background: var(--q-base);
+  color: var(--q-text);
+  border: none;
+  border-top: 1px solid var(--q-veryverydark);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.q-collapsed-bottom-bar:hover {
+  background: var(--q-verydark);
+}
+
+.q-sidebar-dock-bottom .side-tabbed-layout {
+  flex-direction: column !important;
+}
+
+.q-sidebar-dock-bottom .side-tab-strip {
+  flex-direction: row !important;
+  width: 100% !important;
+  height: auto !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  border-right: none !important;
+  border-bottom: 1px solid var(--q-veryverydark);
+}
+
+.q-sidebar-dock-bottom .side-tab-btn {
+  writing-mode: horizontal-tb !important;
+  transform: none !important;
+  padding: 4px 9px !important;
+  white-space: nowrap;
+}
+
+/* Prominent 1-Click Unsplit Pill & Compact Split Group Actions */
+.dtl-unsplit-pill {
+  background: var(--q-link) !important;
+  color: var(--q-on-link, #ffffff) !important;
+  border-color: var(--q-link) !important;
+  font-weight: 700 !important;
+}
+
+.dtl-unsplit-pill:hover {
+  filter: brightness(1.08);
+}
+
+/* Scanned PDF / Local OCR Notice Strip */
+.pdf-ocr-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 12px;
+  background: var(--q-bibtex-missing);
+  color: var(--q-text);
+  border-bottom: 1px solid var(--q-veryverydark);
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+/* Responsive Toolbar Compaction inside Narrow Split Panes (< 900px) */
+.q-compact-pane .aug-toolbar-btn {
+  flex-direction: row !important;
+  min-height: 28px !important;
+  padding: 2px 6px !important;
+  gap: 4px !important;
+}
+

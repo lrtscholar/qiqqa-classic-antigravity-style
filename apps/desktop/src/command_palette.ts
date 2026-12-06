@@ -262,7 +262,7 @@ export function openUniversalCommandPalette(opts: {
         const chosen = currentMatches[Number(btn.dataset.qcpIdx)];
         if (!chosen) return;
         recordMruId(chosen.id);
-        backdrop.remove();
+        closePalette();
         chosen.onExecute({ shiftKey: ev.shiftKey, altKey: ev.altKey });
       });
     });
@@ -270,6 +270,19 @@ export function openUniversalCommandPalette(opts: {
     const activeRow = resultsEl.querySelector<HTMLElement>(`[data-qcp-idx="${activeIdx}"]`);
     activeRow?.scrollIntoView({ block: 'nearest' });
   };
+
+  const closePalette = () => {
+    window.removeEventListener('keydown', onEscCapture, true);
+    backdrop.remove();
+  };
+  const onEscCapture = (ev: KeyboardEvent) => {
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closePalette();
+    }
+  };
+  window.addEventListener('keydown', onEscCapture, true);
 
   inputEl.addEventListener('input', () => {
     query = inputEl.value;
@@ -280,7 +293,7 @@ export function openUniversalCommandPalette(opts: {
   inputEl.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') {
       ev.preventDefault();
-      backdrop.remove();
+      closePalette();
       return;
     }
     if (ev.key === 'ArrowDown') {
@@ -304,7 +317,7 @@ export function openUniversalCommandPalette(opts: {
       const chosen = currentMatches[activeIdx];
       if (!chosen) return;
       recordMruId(chosen.id);
-      backdrop.remove();
+      closePalette();
       chosen.onExecute({ shiftKey: ev.shiftKey, altKey: ev.altKey });
     }
   });
@@ -320,7 +333,7 @@ export function openUniversalCommandPalette(opts: {
   );
 
   backdrop.addEventListener('click', (ev) => {
-    if (ev.target === backdrop) backdrop.remove();
+    if (ev.target === backdrop) closePalette();
   });
 
   document.body.appendChild(backdrop);

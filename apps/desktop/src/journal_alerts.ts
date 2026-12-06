@@ -514,6 +514,62 @@ function parseCrossrefWebviewPayload(json: unknown): JournalWorkItemDto[] {
   return out;
 }
 
+export async function searchCrossrefJournalByTitle(
+  query: string
+): Promise<{ title: string; issn: string } | null> {
+  const q = query.trim();
+  if (!q || q.length < 4) return null;
+  // 1. Check built-in flagship catalog first
+  const localHit = FLAGSHIP_JOURNALS.find(
+    (j) =>
+      j.title.toLowerCase() === q.toLowerCase() ||
+      j.shortTitle.toLowerCase() === q.toLowerCase()
+  );
+  if (localHit) return { title: localHit.title, issn: localHit.issn };
+
+  // 2. Try native Rust command when in Tauri
+  if (isTauriRuntime()) {
+    const rustHits = await invokeDesktop<{ title: string; issns: string[] }[]>(
+      'search_crossref_journals',
+      { query: q, rows: 3 }
+    );
+    const hit = rustHits?.find(
+      (h) => h.issns.length > 0 && h.title.toLowerCase().includes(q.toLowerCase())
+    );
+    if (hit) return { title: hit.title, issn: hit.issns[0] };
+  }
+
+  // 3. Try Crossref /journals REST endpoint
+  try {
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 4500);
+    const resp = await fetch(
+      `https://api.crossref.org/journals?query=${encodeURIComponent(q)}&rows=3&mailto=polite@foliostudio.org`,
+      { headers: { Accept: 'application/json' }, signal: ctrl.signal }
+    );
+    window.clearTimeout(timer);
+    if (resp.ok) {
+      const data = (await resp.json()) as {
+        message?: { items?: { title?: string; ISSN?: string[] }[] };
+      };
+      const items = data.message?.items ?? [];
+      const exact = items.find(
+        (it) =>
+          it.title &&
+          Array.isArray(it.ISSN) &&
+          it.ISSN.length > 0 &&
+          it.title.toLowerCase().includes(q.toLowerCase())
+      );
+      if (exact && exact.title && exact.ISSN?.[0]) {
+        return { title: exact.title, issn: exact.ISSN[0] };
+      }
+    }
+  } catch {
+    // ignore offline
+  }
+  return null;
+}
+
 export async function fetchJournalFeedSmart(
   st: JournalAlertsPersistedState,
   req: {
@@ -540,6 +596,8 @@ export async function fetchJournalFeedSmart(
   }
 
   const rows = req.rows ?? 14;
+  const untilPubDate = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+
   // 1. Try Native Rust Tauri command first when inside desktop runtime
   if (isTauriRuntime()) {
     const rustItems = await invokeDesktop<JournalWorkItemDto[]>('fetch_journal_latest_works', {
@@ -548,7 +606,7 @@ export async function fetchJournalFeedSmart(
         query: req.query ?? null,
         container_title: null,
         from_pub_date: '2025-01-01',
-        until_pub_date: '2027-06-30',
+        until_pub_date: untilPubDate,
         sort: req.query ? 'relevance' : req.sort ?? 'published',
         rows,
       },
@@ -573,7 +631,7 @@ export async function fetchJournalFeedSmart(
     if (req.issns.length === 1 && !req.query) {
       url = `https://api.crossref.org/journals/${encodeURIComponent(
         req.issns[0]
-      )}/works?filter=type:journal-article,from-pub-date:2025-01-01,until-pub-date:2027-06-30&sort=${
+      )}/works?filter=type:journal-article,from-pub-date:2025-01-01,until-pub-date:${untilPubDate}&sort=${
         req.sort ?? 'published'
       }&order=desc&rows=${rows}&select=${sel}&mailto=polite@foliostudio.org`;
     } else {
@@ -582,7 +640,7 @@ export async function fetchJournalFeedSmart(
         issnFilter,
         'type:journal-article',
         'from-pub-date:2025-01-01',
-        'until-pub-date:2027-06-30',
+        `until-pub-date:${untilPubDate}`,
       ]
         .filter(Boolean)
         .join(',');
@@ -823,10 +881,10 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
                   .join('')}
               </div>
 
-              <!-- Add Custom ISSN or Keyword Alert -->
+              <!-- Add Custom Journal Title, ISSN, or Keyword Alert -->
               <div style="padding:8px;background:var(--q-surface);border:1px solid var(--q-verydark);border-radius:5px;display:flex;flex-direction:column;gap:5px;">
-                <div style="font-weight:700;font-size:11px;">+ Add Custom Journal / Topic Alert</div>
-                <input id="jw-new-input" value="${escapeHtml(draftAlertInput)}" placeholder="ISSN (e.g. 1532-4435) or topic..." style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:11.5px;background:var(--q-verylight);color:var(--q-text);" />
+                <div style="font-weight:700;font-size:11px;">+ Add Journal Name, ISSN, or Topic</div>
+                <input id="jw-new-input" value="${escapeHtml(draftAlertInput)}" placeholder="Journal name, ISSN (1532-4435), or topic..." style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:11.5px;background:var(--q-verylight);color:var(--q-text);" />
                 <button class="aug-small-btn primary" id="jw-add-alert">+ Save Alert &amp; Fetch</button>
               </div>
             </div>
@@ -866,10 +924,10 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
                         const isUnread =
                           !existingDoc && !readSet.has(it.doi.toLowerCase());
                         return `
-                          <div class="q-journal-article-card ${isUnread ? 'unread' : ''}" style="padding:12px 14px;background:var(--q-surface);border:1px solid var(--q-verydark);border-left:4px solid ${existingDoc ? '#16a34a' : isUnread ? 'var(--q-link)' : 'var(--q-verydark)'};border-radius:5px;">
+                          <div class="q-journal-article-card ${isUnread ? 'unread' : ''}" style="padding:12px 14px;background:var(--q-surface);border:1px solid var(--q-verydark);border-left:4px solid ${existingDoc ? 'var(--accent-success, #16a34a)' : isUnread ? 'var(--q-link)' : 'var(--q-verydark)'};border-radius:5px;">
                             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
                               <div style="font-weight:700;font-size:13.5px;line-height:1.35;color:var(--q-text);">
-                                ${isUnread ? `<span style="background:var(--q-link);color:#fff;font-size:9.5px;padding:1px 5px;border-radius:3px;margin-right:5px;vertical-align:middle;">NEW</span>` : ''}
+                                ${isUnread ? `<span style="background:var(--q-link);color:var(--q-on-link, #ffffff);font-size:9.5px;padding:1px 5px;border-radius:3px;margin-right:5px;vertical-align:middle;">NEW</span>` : ''}
                                 ${escapeHtml(it.title)}
                               </div>
                               <span style="font-size:11px;font-weight:700;color:var(--q-muted);white-space:nowrap;">${escapeHtml(it.published_date || String(it.year ?? ''))}</span>
@@ -886,7 +944,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
                             <div style="display:flex;align-items:center;gap:7px;margin-top:9px;flex-wrap:wrap;">
                               ${
                                 existingDoc
-                                  ? `<button class="aug-small-btn" data-jw-open-doc="${escapeHtml(existingDoc.id)}" style="border-color:#16a34a;color:#15803d;font-weight:700;">✓ In Library (@${escapeHtml(existingDoc.citekey)}) — Open</button>`
+                                  ? `<button class="aug-small-btn" data-jw-open-doc="${escapeHtml(existingDoc.id)}" style="border-color:var(--accent-success, #16a34a);color:var(--accent-success, #16a34a);font-weight:700;">✓ In Library (@${escapeHtml(existingDoc.citekey)}) — Open</button>`
                                   : `<button class="aug-small-btn primary" data-jw-grab="${escapeHtml(it.doi)}">+ Add to Library (@${escapeHtml(it.citekey)})</button>`
                               }
                               <button class="aug-small-btn" data-jw-doi="${escapeHtml(it.doi)}">Open DOI ↗ (${escapeHtml(it.doi)})</button>
@@ -973,19 +1031,41 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
     newInputEl?.addEventListener('input', () => {
       draftAlertInput = newInputEl.value;
     });
-    const submitNewAlert = () => {
+    const submitNewAlert = async () => {
       const raw = (newInputEl?.value ?? draftAlertInput).trim();
       if (!raw) return;
       draftAlertInput = '';
       const isIssn = /^\d{4}-\d{3}[\dXx]$/.test(raw);
-      const newAlert: SavedJournalAlert = {
-        id: `al-${Date.now()}`,
-        label: isIssn ? `ISSN ${raw.toUpperCase()}` : `Topic: ${raw}`,
-        kind: isIssn ? 'journal' : 'keyword',
-        issns: isIssn ? [raw.toUpperCase()] : [],
-        query: isIssn ? undefined : raw,
-        createdAtMs: Date.now(),
-      };
+      let newAlert: SavedJournalAlert;
+      if (isIssn) {
+        newAlert = {
+          id: `al-${Date.now()}`,
+          label: `ISSN ${raw.toUpperCase()}`,
+          kind: 'journal',
+          issns: [raw.toUpperCase()],
+          createdAtMs: Date.now(),
+        };
+      } else {
+        const matchedJournal = await searchCrossrefJournalByTitle(raw);
+        if (matchedJournal) {
+          newAlert = {
+            id: `al-${Date.now()}`,
+            label: `${matchedJournal.title} (${matchedJournal.issn})`,
+            kind: 'journal',
+            issns: [matchedJournal.issn],
+            createdAtMs: Date.now(),
+          };
+        } else {
+          newAlert = {
+            id: `al-${Date.now()}`,
+            label: `Topic: ${raw}`,
+            kind: 'keyword',
+            issns: [],
+            query: raw,
+            createdAtMs: Date.now(),
+          };
+        }
+      }
       st.savedAlerts.unshift(newAlert);
       st.activeFieldId = 'saved_alerts';
       st.activeAlertId = newAlert.id;
@@ -994,9 +1074,9 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
       void loadAndPaint(true);
     };
     newInputEl?.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') submitNewAlert();
+      if (e.key === 'Enter') void submitNewAlert();
     });
-    container.querySelector('#jw-add-alert')?.addEventListener('click', submitNewAlert);
+    container.querySelector('#jw-add-alert')?.addEventListener('click', () => void submitNewAlert());
     container.querySelectorAll<HTMLButtonElement>('[data-jw-grab]').forEach((b) =>
       b.addEventListener('click', () => {
         const doi = b.dataset.jwGrab!;
@@ -1038,6 +1118,9 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
       sort: st.sortBy,
       forceRefresh,
     });
+    if (forceRefresh && fresh.source === 'offline-seed') {
+      cb.onToast('Crossref API unreachable right now — displaying verified offline flagship snapshot');
+    }
     if (container.isConnected) {
       renderShell(fresh, false);
     }

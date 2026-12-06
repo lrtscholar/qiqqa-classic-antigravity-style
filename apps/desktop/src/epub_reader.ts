@@ -9,7 +9,7 @@ export interface EpubChapterPayload {
 }
 
 export interface EpubTypographyState {
-  fontFamily: 'serif' | 'sans';
+  fontFamily: 'serif' | 'sans' | 'mono';
   fontSizePx: number;
   lineHeight: number;
 }
@@ -39,7 +39,9 @@ export function renderEpubChapterHtml(
   const family =
     typo.fontFamily === 'serif'
       ? 'var(--font-serif)'
-      : 'var(--font-sans)';
+      : typo.fontFamily === 'mono'
+        ? 'var(--ui-font-mono, monospace)'
+        : 'var(--font-sans)';
   const paras = chapter.plain_text
     .split(/\n{2,}|(?<=[.!?])\s{2,}/)
     .map((p) => p.trim())

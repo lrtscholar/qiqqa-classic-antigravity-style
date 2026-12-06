@@ -1,14 +1,12 @@
-// 1-for-1 Port + Supercharged v0.6.0 Upgrade of Qiqqa PDFReadingControl.xaml + EPUB 2/3 Parity:
-// - True Continuous Multi-Page Vertical Scrolling (1Up Continuous, 2Up Spread Continuous, NUp Grid, Single Page)
-//   powered by IntersectionObserver lazy high-DPI PDF.js canvas + selectable text-layer hydration & 60fps scroll-spy!
-// - 12 Curated Semantic Highlight Colours (2.4x Qiqqa's 5 colours!) + Custom Hex Picker + Eraser + Persistent
-//   mix-blend-mode: multiply Page Highlights with interactive Recolor / Tag / Comment / FSRS / Erase Popover!
-// - Real Rubber-Band Drag-to-Create Semi-Transparent Box Annotations with auto-cropped Canvas PNG Snapshot +
-//   Underlying PDF Text Extraction, 8-Handle Resize, Drag-to-Move, Inline Note Editing, Fade-on-Read, & full
-//   Qiqqa Exhibit image014 "Edit Annotation" Dialog!
-// - Prominent In-Reader Split Engine: Split Same PDF Left|Right or Top/Bottom (Dual Independent Scroll for
-//   reading Paper + References simultaneously!), or Split Side-by-Side with Word (.docx), IronCalc Excel (.xlsx),
-//   Markdown Notes, Stylus Ink, 2x2 Quarters, or Pop-Out Multi-Monitor Window!
+// Clean-Sheet Qiqqa PDFReadingControl + EPUB 2/3 Reader (v0.8.0 Multi-Persona Hardened):
+// - True Dynamic Fit-Width & Fit-Page with ResizeObserver live reflow across any monitor or split pane
+// - Full pdfjs-dist v6.5.438 calibrated TextLayer (--total-scale-factor, --font-height, --scale-x, .endOfContent)
+// - Dual-Tier Local CPU OCR (Windows 10/11 Native OcrEngine + WASM Apache-2.0 tesseract.js) for scanned PDFs
+// - 12 Semantic Highlight Colours + Custom Hex + Eraser + Multi-Page Range Selection + Matrix/QCE Linking
+// - Persisted High-DPI Freehand Stylus Ink (extra.inkStrokes) with Undo (Ctrl+Z)
+// - Visual On-Page Search Highlighting (Ctrl+F) with Match-by-Match Next/Prev (Enter / Shift+Enter)
+// - Immediate Keyboard Navigation (Space, PageDown/Up, Arrows, Home/End, W, F, Ctrl+0, Alt+Left/Right, Esc)
+// - Honest Bibliographic Reference Stage for citation-only Vanilla/Crossref records (zero hallucinated PDFs!)
 
 import type * as pdfjsLib from 'pdfjs-dist';
 import {
@@ -25,7 +23,12 @@ import {
   type EpubTypographyState,
 } from './epub_reader';
 import { icon } from './icons';
-import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
+import {
+  injectOcrWordsIntoTextLayer,
+  loadPdfDocument,
+  renderPdfPageToCanvas,
+  runLocalCanvasOcr,
+} from './pdf_reader';
 import {
   ensureDocExtraNormalized,
   escapeHtml,
@@ -43,6 +46,7 @@ import {
   type PdfBoxAnnotationItem,
   type PdfHighlightItem,
 } from './qiqqa_widgets';
+import { setSynthesisCellValue } from './research_power_tools';
 import { getOrBuildSyntheticPdfBytes } from './synthetic_pdf';
 import {
   loadAppearanceSettings,
@@ -55,12 +59,20 @@ import {
 export type PdfToolMode = 'hand' | 'annotation' | 'highlight' | 'ink' | 'select' | 'camera';
 export type PdfZoomLayout = '1up' | '2up' | 'nup' | 'whole';
 export type InlinePdfSplitMode = 'none' | 'vertical' | 'horizontal';
+export type PdfFitMode = 'width' | 'page' | 'manual';
+
+export interface InPdfMatchItem {
+  page: number;
+  matchIdxOnPage: number;
+  snippet: string;
+}
 
 export interface PdfReaderTabState {
   page: number;
   visitedHistory: number[];
   visitedCursor: number;
   scale: number;
+  fitMode: PdfFitMode;
   zoomLayout: PdfZoomLayout;
   continuousScroll: boolean;
   rotationDeg: number;
@@ -83,7 +95,8 @@ export interface PdfReaderTabState {
   pageInkStrokes: Record<number, { color: string; width?: number; points: { x: number; y: number }[] }[]>;
   bookmarks: Record<number, number>;
   inPdfQuery: string;
-  inPdfHits: { page: number; snippet: string }[];
+  inPdfHits: InPdfMatchItem[];
+  inPdfActiveIdx: number;
   leftOpenAccordions: Record<string, boolean>;
   showPortalSplit: boolean;
   activePortalIdx: number;
@@ -91,9 +104,12 @@ export interface PdfReaderTabState {
   inlineSplitRatio: number;
   secondaryPage: number;
   secondaryScale: number;
+  secondaryFitMode: PdfFitMode;
   epubChapterIdx: number;
   epubTypo: EpubTypographyState;
   metaPanel: DocumentMetadataPanelState;
+  detectedScannedPdf?: boolean;
+  ocrRunning?: boolean;
 }
 
 export function createDefaultPdfReaderTabState(isNovice: boolean): PdfReaderTabState {
@@ -101,7 +117,8 @@ export function createDefaultPdfReaderTabState(isNovice: boolean): PdfReaderTabS
     page: 1,
     visitedHistory: [1],
     visitedCursor: 0,
-    scale: 1.22,
+    scale: 1.25,
+    fitMode: 'width',
     zoomLayout: '1up',
     continuousScroll: true,
     rotationDeg: 0,
@@ -125,13 +142,15 @@ export function createDefaultPdfReaderTabState(isNovice: boolean): PdfReaderTabS
     bookmarks: { 1: 1 },
     inPdfQuery: '',
     inPdfHits: [],
+    inPdfActiveIdx: 0,
     leftOpenAccordions: { duplicates: false, citations: true, keywords: true, themes: true },
     showPortalSplit: false,
     activePortalIdx: 0,
     inlineSplitMode: 'none',
     inlineSplitRatio: 0.52,
     secondaryPage: 1,
-    secondaryScale: 1.05,
+    secondaryScale: 1.0,
+    secondaryFitMode: 'width',
     epubChapterIdx: 0,
     epubTypo: { fontFamily: 'serif', fontSizePx: 17, lineHeight: 1.7 },
     metaPanel: {
@@ -159,7 +178,7 @@ export interface QiqqaReaderCtx {
   onCreateFlashcard: (doc: DocRecord, front: string, back: string) => void;
   onClipToNote: (doc: DocRecord, passage: string, loc: string) => void;
   onOpenSpeedRead: (text: string, title: string) => void;
-  onToggleReadAloud: (doc: DocRecord) => void;
+  onToggleReadAloud: (doc: DocRecord, fullTextOverride?: string) => void;
   onOpenSniffer: (doc: DocRecord, initialQuery?: string) => void;
   onAutoFindBibtex: (doc: DocRecord) => void;
   onOpenWebSearch: (query: string, engine?: 'scholar' | 'pubmed' | 'arxiv' | 'dict') => void;
@@ -177,17 +196,34 @@ export interface QiqqaReaderCtx {
   onLinkTwoDocs: (fromId: string, toId: string) => void;
   onCiteInWord: (doc: DocRecord, separateAuthorYear: boolean) => void;
   onSendTableToExcel: (doc: DocRecord, lines: string[][]) => void;
+  onAttachFileToVanilla?: (doc: DocRecord) => void;
+  onMarkOcrComplete?: (doc: DocRecord, extractedText: string) => void;
   onToast: (msg: string) => void;
 }
 
-// Track active IntersectionObservers per container so re-renders clean up cleanly
-const stageObservers = new WeakMap<HTMLElement, IntersectionObserver[]>();
+interface StageCleanupGroup {
+  container: HTMLElement;
+  disposed: boolean;
+  observers: IntersectionObserver[];
+  resizeObservers: ResizeObserver[];
+  timers: number[];
+}
+
+const activeReaderCleanupGroups = new Set<StageCleanupGroup>();
+
+function disposeCleanupGroup(grp: StageCleanupGroup) {
+  grp.disposed = true;
+  for (const ob of grp.observers) ob.disconnect();
+  for (const ro of grp.resizeObservers) ro.disconnect();
+  for (const tm of grp.timers) window.clearTimeout(tm);
+  activeReaderCleanupGroups.delete(grp);
+}
 
 function cleanupStageObservers(container: HTMLElement) {
-  const prev = stageObservers.get(container);
-  if (prev) {
-    for (const ob of prev) ob.disconnect();
-    stageObservers.delete(container);
+  for (const grp of Array.from(activeReaderCleanupGroups)) {
+    if (grp.container === container || !grp.container.isConnected) {
+      disposeCleanupGroup(grp);
+    }
   }
 }
 
@@ -204,31 +240,117 @@ function getActiveBoxBorderColor(rs: PdfReaderTabState): string {
   return c.borderHex;
 }
 
+function hasGenuineOrSeedPdf(doc: DocRecord): boolean {
+  if (doc.doc_kind !== 'pdf') return false;
+  if (doc.localPdfBytes && doc.localPdfBytes.byteLength > 0) return true;
+  if (isTauriRuntime() && doc.content_blake3) return true;
+  // Built-in Folio Studio demonstration papers use deterministic IDs 'doc-*'
+  if (doc.id.startsWith('doc-')) return true;
+  return false;
+}
+
+function computeTargetScaleForStage(
+  stageEl: HTMLElement,
+  rs: PdfReaderTabState,
+  pane: 'primary' | 'secondary',
+  baseW = 612,
+  baseH = 792
+): number {
+  const fitMode = pane === 'secondary' ? rs.secondaryFitMode : rs.fitMode;
+  const manualScale = pane === 'secondary' ? rs.secondaryScale : rs.scale;
+  if (pane === 'primary' && rs.zoomLayout === 'nup') {
+    return 0.44;
+  }
+  const stageW = stageEl.clientWidth;
+  const stageH = stageEl.clientHeight;
+  if (stageW < 120) return manualScale;
+
+  const cols = pane === 'primary' && rs.zoomLayout === '2up' ? 2 : 1;
+  const colGap = cols === 2 ? 16 : 0;
+  // Account for 32px stage padding + 2px sheet border + 8px scrollbar/rounding headroom = 42px
+  const horizPad = 42;
+  const vertPad = rs.continuousScroll ? 40 : 44;
+  const cropMul = rs.columnCrop ? 1.14 : 1.0;
+
+  if (fitMode === 'page' || (pane === 'primary' && rs.zoomLayout === 'whole' && fitMode !== 'manual')) {
+    const sw = (stageW - horizPad - colGap) / (cols * Math.max(1, baseW) * cropMul);
+    const sh = stageH > 120 ? (stageH - vertPad) / (Math.max(1, baseH) * cropMul) : sw;
+    return Number(Math.max(0.4, Math.min(4.2, Math.min(sw, sh))).toFixed(3));
+  }
+
+  if (fitMode === 'width') {
+    const sw = (stageW - horizPad - colGap) / (cols * Math.max(1, baseW) * cropMul);
+    return Number(Math.max(0.42, Math.min(4.5, sw)).toFixed(3));
+  }
+
+  return manualScale;
+}
+
 export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCtx) {
   document.getElementById('qiqqa-row-hover-popup')?.remove();
   cleanupStageObservers(container);
+
+  const prevActiveEl = document.activeElement as HTMLElement | null;
+  const wasSearchFocused = Boolean(prevActiveEl && container.contains(prevActiveEl) && prevActiveEl.id === 'pr-pdf-search');
+  const prevSearchCaret =
+    wasSearchFocused && prevActiveEl instanceof HTMLInputElement
+      ? [prevActiveEl.selectionStart ?? prevActiveEl.value.length, prevActiveEl.selectionEnd ?? prevActiveEl.value.length]
+      : null;
+
   const { doc, rState: rs } = ctx;
-  // Backfill any newly added state fields on older tab states
   if (rs.continuousScroll === undefined) rs.continuousScroll = true;
+  if (!rs.fitMode) rs.fitMode = 'width';
+  if (!rs.secondaryFitMode) rs.secondaryFitMode = 'width';
   if (!rs.inlineSplitMode) rs.inlineSplitMode = 'none';
   if (!rs.inlineSplitRatio) rs.inlineSplitRatio = 0.52;
   if (!rs.secondaryPage) rs.secondaryPage = Math.max(1, doc.page_or_spine_cnt || 1);
-  if (!rs.secondaryScale) rs.secondaryScale = 1.05;
+  if (!rs.secondaryScale) rs.secondaryScale = 1.0;
   if (rs.boxColorIdx === undefined) rs.boxColorIdx = 4;
-  if (!Array.isArray(rs.visitedHistory)) rs.visitedHistory = [rs.page || 1];
+  if (!Array.isArray(rs.visitedHistory) || rs.visitedHistory.length === 0) rs.visitedHistory = [rs.page || 1];
+  if (rs.visitedCursor === undefined) rs.visitedCursor = rs.visitedHistory.length - 1;
+  if (rs.inPdfActiveIdx === undefined) rs.inPdfActiveIdx = 0;
 
   const extra = ensureDocExtraNormalized(ctx.getExtra(doc));
+  // Migrate any legacy volatile strokes into persistent extra.inkStrokes
+  if (rs.pageInkStrokes && Object.keys(rs.pageInkStrokes).length > 0) {
+    extra.inkStrokes = extra.inkStrokes ?? {};
+    for (const [k, strokes] of Object.entries(rs.pageInkStrokes)) {
+      const pNum = Number(k);
+      if (strokes.length > 0 && (!extra.inkStrokes[pNum] || extra.inkStrokes[pNum].length === 0)) {
+        extra.inkStrokes[pNum] = strokes;
+      }
+    }
+    rs.pageInkStrokes = {};
+  }
   extra.dateLastRead = new Date().toISOString().slice(0, 10);
 
-  const totalPages = Math.max(1, doc.page_or_spine_cnt || 1);
+  const isEpub = doc.doc_kind.startsWith('epub');
+  const hasPdfPayload = hasGenuineOrSeedPdf(doc);
+  const epubChapters: EpubChapterPayload[] =
+    isEpub && doc.epubChapters && doc.epubChapters.length > 0
+      ? doc.epubChapters
+      : isEpub
+        ? [
+            {
+              spine_index: 0,
+              href: 'ch01.xhtml',
+              title: doc.title,
+              plain_text: `${doc.abstract_text}\n\nReflowable EPUB 2/3 chapter rendered with durable EPUB CFI 1.1 anchoring and 12-colour persistent highlights.`,
+              cfi_prefix: '/6/2!',
+            },
+          ]
+        : [];
+
+  let totalPages = isEpub ? Math.max(1, epubChapters.length) : Math.max(1, doc.page_or_spine_cnt || 1);
   rs.page = Math.min(totalPages, Math.max(1, rs.page));
   rs.secondaryPage = Math.min(totalPages, Math.max(1, rs.secondaryPage));
-  const isEpub = doc.doc_kind.startsWith('epub');
-  const isPdf = doc.doc_kind === 'pdf';
+  if (isEpub) {
+    rs.epubChapterIdx = Math.min(epubChapters.length - 1, Math.max(0, rs.epubChapterIdx));
+  }
 
   const appAppearance = loadAppearanceSettings();
 
-  // Compute Left Discovery InfoBar Accordions (1-for-1 with PDFReadingControl.xaml Exhibit image006)
+  // Compute Left Discovery InfoBar Accordions
   const firstAuthorSurname = (doc.authors_display.split(/[,; ]/)[0] || '').toLowerCase();
   const alsoByDocs = ctx.allDocs.filter(
     (d) =>
@@ -277,7 +399,6 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
     `;
   };
 
-  // Build SVG Pie Chart for Themes accordion (Exhibit image006 bottom-left!)
   const themesBodyHtml = (() => {
     if (!ctx.themes || ctx.themes.length === 0) {
       return `<span style="color:var(--q-muted);">Run Expedition to view paper theme pie chart.</span>`;
@@ -321,7 +442,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
     const gutter = container.querySelector<HTMLElement>('#pr-minimap-gutter');
     if (!gutter) return;
     const curApp = loadAppearanceSettings();
-    if (!curApp.minimapEnabled || isEpub) {
+    if (!curApp.minimapEnabled || isEpub || !hasPdfPayload) {
       gutter.style.display = 'none';
       return;
     }
@@ -355,6 +476,12 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
     );
   };
 
+  let readerRightVisibleTabs: ('properties' | 'annotations' | 'preview')[] = [
+    'properties',
+    'annotations',
+    'preview',
+  ];
+
   const refreshRightMetadataInPlace = () => {
     refreshAnnotationMinimapInPlace();
     const rightMeta = container.querySelector<HTMLElement>('#pr-right-meta');
@@ -362,10 +489,12 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
     renderDocumentMetadataControlsPanel(rightMeta, doc, rs.metaPanel, {
       getExtra: ctx.getExtra,
       marginNotes: ctx.marginNotes,
+      visibleTabs: readerRightVisibleTabs,
       onMutateDoc: (d, tags) => {
         ctx.onMutateDoc(d, tags);
         refreshAnnotationMinimapInPlace();
       },
+      onAttachFileToVanilla: ctx.onAttachFileToVanilla,
       onOpenSniffer: (d) => ctx.onOpenSniffer(d),
       onAutoFindBibtex: ctx.onAutoFindBibtex,
       onOpenAnnotationReport: ctx.onOpenAnnotationReport,
@@ -395,7 +524,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
         : duplicateDocs
             .map(
               (d) =>
-                `<div style="padding:3px;background:#fff3cd;"><button class="q-hyperlink" data-open-other="${escapeHtml(d.id)}">${escapeHtml(d.title.slice(0, 45))}</button></div>`
+                `<div style="padding:4px 5px;background:var(--q-bibtex-missing);border:1px solid var(--q-verydark);border-radius:3px;margin-bottom:3px;"><button class="q-hyperlink" data-open-other="${escapeHtml(d.id)}">${escapeHtml(d.title.slice(0, 45))}</button></div>`
             )
             .join('')
     ),
@@ -500,166 +629,173 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
 
   container.innerHTML = `
     <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;" id="pr-root-focus" tabindex="0">
-      <!-- PDFReadingControl.xaml: Top AugmentedToolBarTray -->
+      <!-- PDFReadingControl.xaml: Top AugmentedToolBarTray with Clear Labels & 1-Click Fit Width / OCR -->
       <div class="aug-toolbar-tray">
         <div class="aug-toolbar-left">
           ${renderToolbarButtonHtml({
             id: 'pr-tool-hand',
             iconName: 'hand',
-            tooltip: 'Hand Pan Tool — Drag page to pan smoothly. (Ctrl-M)',
+            caption: 'Hand',
+            tooltip: 'Hand Pan Tool — Drag page to pan smoothly. (Ctrl+M)',
             checked: rs.toolMode === 'hand',
-            iconOnly: true,
-          })}
-          ${renderToolbarButtonHtml({
-            id: 'pr-tool-annot',
-            iconName: 'box_annot',
-            tooltip: 'Box Annotation Tool — Drag a semi-transparent coloured box on any page to add notes, tags & snapshot! (Ctrl-A)',
-            checked: rs.toolMode === 'annotation',
-            iconOnly: true,
-          })}
-          ${renderToolbarButtonHtml({
-            id: 'pr-tool-hl',
-            iconName: 'highlighter',
-            tooltip: 'Highlighter Tool — 12 semantic colours + custom colour + Eraser! Select text to highlight. (Ctrl-H)',
-            checked: rs.toolMode === 'highlight',
-            hasDropdown: true,
-            iconOnly: true,
           })}
           ${renderToolbarButtonHtml({
             id: 'pr-tool-select',
             iconName: 'text_select',
-            tooltip: 'Select Text Tool — Select words for Qiqqa action & 12-colour quick-highlight menu. (Ctrl-S)',
+            caption: 'Select',
+            tooltip: 'Select Text Tool — Select words for quick 12-colour highlight & Qiqqa actions.',
             checked: rs.toolMode === 'select',
-            iconOnly: true,
           })}
           ${renderToolbarButtonHtml({
-            id: 'pr-tool-cam',
-            iconName: 'camera',
-            tooltip: 'Snapshot Camera — Drag an area to copy PNG image, send table to Excel, or create Image Occlusion card. (Ctrl-R)',
-            checked: rs.toolMode === 'camera',
-            iconOnly: true,
+            id: 'pr-tool-hl',
+            iconName: 'highlighter',
+            caption: 'Highlight',
+            tooltip: 'Highlighter Tool — 12 semantic colours + custom colour + Eraser! Drag across text to highlight. (Ctrl+H)',
+            checked: rs.toolMode === 'highlight',
+            hasDropdown: true,
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'pr-tool-annot',
+            iconName: 'box_annot',
+            caption: 'Box',
+            tooltip: 'Box Annotation Tool — Drag a semi-transparent coloured box on any page to add notes, tags & snapshot! (Alt+B)',
+            checked: rs.toolMode === 'annotation',
           })}
           ${renderToolbarButtonHtml({
             id: 'pr-tool-ink',
             iconName: 'ink',
-            tooltip: 'Stylus Freehand Ink — Draw smooth ink annotations or circle equations on any page. (Ctrl-I)',
+            caption: 'Ink',
+            tooltip: 'Stylus Freehand Ink — Draw smooth persisted ink annotations on any page. (Ctrl+I)',
             checked: rs.toolMode === 'ink',
-            iconOnly: true,
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'pr-tool-cam',
+            iconName: 'camera',
+            caption: 'Snap',
+            tooltip: 'Snapshot Camera — Drag an area to copy PNG, extract table to Excel, or create Image Occlusion card. (Ctrl+R)',
+            checked: rs.toolMode === 'camera',
           })}
 
           <div class="aug-spacer" style="height:24px;"></div>
 
+          <div style="display:inline-flex;align-items:center;gap:3px;">
+            <button class="aug-small-btn" id="pr-btn-zout" title="Zoom Out (Ctrl+-)" style="padding:2px 6px;font-weight:700;">−</button>
+            <button class="aug-small-btn" id="pr-btn-zoom" title="Zoom Layout (1Up / 2Up / NUp / Single Page) &amp; Rotate" style="padding:2px 6px;font-variant-numeric:tabular-nums;">
+              <span id="pr-zoom-pct-lbl">${Math.round(rs.scale * 100)}%</span> ▾
+            </button>
+            <button class="aug-small-btn" id="pr-btn-zin" title="Zoom In (Ctrl+=)" style="padding:2px 6px;font-weight:700;">+</button>
+            <button class="aug-small-btn ${rs.fitMode === 'width' ? 'primary' : ''}" id="pr-btn-fit-width" title="Dynamically fit PDF page to full available stage width (W or Ctrl+0)">Fit Width</button>
+            <button class="aug-small-btn ${rs.fitMode === 'page' ? 'primary' : ''}" id="pr-btn-fit-page" title="Fit whole page inside viewport height &amp; width (F)">Fit Page</button>
+          </div>
+
+          <div class="aug-spacer" style="height:24px;"></div>
+
           ${renderToolbarButtonHtml({
-            id: 'pr-btn-incite',
-            iconName: 'quote',
-            tooltip: 'Cite this document in Word (.docx), Typst, or Clipboard.',
-            hasDropdown: true,
-            iconOnly: true,
-          })}
-          ${renderToolbarButtonHtml({
-            id: 'pr-btn-explore',
-            iconName: 'expedition',
-            tooltip: 'Explore this document in Expedition, Brainstorm, or Sioyek Portal.',
-            hasDropdown: true,
-            iconOnly: true,
-          })}
-          ${renderToolbarButtonHtml({
-            id: 'pr-btn-zoom',
-            iconName: 'zoom_in',
-            tooltip: 'Zoom, Continuous Multi-Page Scroll (1Up / 2Up / NUp / Single Page), & Rotate.',
-            hasDropdown: true,
-            iconOnly: true,
+            id: 'pr-btn-ocr',
+            iconName: 'sparkles',
+            caption: rs.ocrRunning ? 'OCR…' : 'OCR',
+            tooltip: 'Run Local CPU OCR on scanned / image-only pages so text can be highlighted & searched!',
+            checked: Boolean(extra.ocrPages && Object.keys(extra.ocrPages).length > 0),
           })}
           ${renderToolbarButtonHtml({
             id: 'pr-btn-split',
             iconName: 'split',
             caption: 'Split',
-            tooltip: 'Split this page (Same PDF Left|Right or Top/Bottom, or Split with Word .docx / Excel .xlsx / Notes / 2x2 Quarters / Pop-Out)!',
+            tooltip: 'Split this page (Same PDF Left|Right or Top/Bottom, or Split with Word .docx / Excel .xlsx / Notes / 2×2 Quarters / Pop-Out)!',
             hasDropdown: true,
             checked: rs.inlineSplitMode !== 'none',
-            iconOnly: true,
           })}
           ${renderToolbarButtonHtml({
-            id: 'pr-btn-fs',
-            iconName: 'fullscreen',
-            tooltip: 'Read this paper in full-screen mode. (F11)',
-            checked: rs.fullScreen,
+            id: 'pr-btn-incite',
+            iconName: 'quote',
+            caption: 'Cite',
+            tooltip: 'Cite this document in Word (.docx), Typst, or Clipboard.',
+            hasDropdown: true,
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'pr-btn-explore',
+            iconName: 'expedition',
+            tooltip: 'Explore in Expedition, Brainstorm, Annotation Report, or Sioyek Portal.',
+            hasDropdown: true,
             iconOnly: true,
           })}
           ${renderToolbarButtonHtml({
             id: 'pr-btn-ruler',
             iconName: 'ruler',
-            tooltip: 'Toggle Sioyek Visual Focus Reading Ruler (tracks cursor line across equations & dense columns).',
+            tooltip: 'Toggle Sioyek Visual Focus Reading Ruler.',
             checked: appAppearance.readingRulerEnabled,
+            iconOnly: true,
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'pr-btn-fs',
+            iconName: 'fullscreen',
+            tooltip: 'Distraction-free full-screen reading mode (F11, Esc to exit).',
+            checked: rs.fullScreen,
+            iconOnly: true,
+          })}
+
+          <div class="aug-spacer" style="height:24px;"></div>
+
+          <button class="aug-small-btn" id="pr-btn-hist-back" title="Jump Back to Previous Visited Page (Alt+Left)" ${rs.visitedCursor <= 0 ? 'disabled' : ''} style="padding:2px 5px;">↶</button>
+          ${renderToolbarButtonHtml({
+            id: 'pr-btn-prev',
+            iconName: 'arrow_left',
+            tooltip: 'Previous page (PageUp).',
+            iconOnly: true,
+          })}
+          <div style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;padding:0 2px;font-variant-numeric:tabular-nums;">
+            <input
+              id="pr-page-input"
+              value="${isEpub ? rs.epubChapterIdx + 1 : rs.page}"
+              style="width:38px;text-align:center;padding:2px 3px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:11.5px;font-weight:600;"
+              title="Type a page number and press ENTER to jump (Ctrl+G)"
+            />
+            <span id="pr-total-pages-lbl">/ ${totalPages}</span>
+          </div>
+          ${renderToolbarButtonHtml({
+            id: 'pr-btn-next',
+            iconName: 'arrow_right',
+            tooltip: 'Next page (PageDown).',
             iconOnly: true,
           })}
           ${renderToolbarButtonHtml({
             id: 'pr-btn-bookmarks',
             iconName: 'bookmark',
-            tooltip: 'Set Bookmarks (1..5) and Jump to Paper Sections / References.',
+            tooltip: 'Bookmarks (1..5) and Jump to Paper Sections / References.',
             hasDropdown: true,
             iconOnly: true,
           })}
-
-          <div class="aug-spacer" style="height:24px;"></div>
-
-          ${renderToolbarButtonHtml({
-            id: 'pr-btn-prev',
-            iconName: 'arrow_left',
-            tooltip: 'Previous page (smooth scroll).',
-            iconOnly: true,
-          })}
-          <div style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;padding:0 3px;font-variant-numeric:tabular-nums;">
-            <span>Page:</span>
-            <input
-              id="pr-page-input"
-              value="${isEpub ? rs.epubChapterIdx + 1 : rs.page}"
-              style="width:40px;text-align:center;padding:2px 3px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:11.5px;font-weight:600;"
-              title="Type a page number and press ENTER to jump (Ctrl+G), or scroll continuously!"
-            />
-            <span id="pr-total-pages-lbl">of ${totalPages}</span>
-          </div>
-          ${renderToolbarButtonHtml({
-            id: 'pr-btn-next',
-            iconName: 'arrow_right',
-            tooltip: 'Next page (smooth scroll).',
-            iconOnly: true,
-          })}
-
-          <div class="aug-spacer" style="height:24px;"></div>
-
-          <span style="font-size:11px;color:var(--q-muted);padding:0 4px;font-variant-numeric:tabular-nums;" id="pr-zoom-pct-lbl" title="Ctrl + MouseWheel to zoom">${Math.round(rs.scale * 100)}%</span>
-
           ${renderToolbarButtonHtml({
             id: 'pr-btn-misc',
             iconName: 'settings',
-            tooltip: 'PDF Tools: Reading Ruler, Annotation Minimap, SpeedRead, Read Out Loud, Negative Mode, Annotation Report, Print.',
+            tooltip: 'PDF Tools: Local OCR, Reading Ruler, Annotation Minimap, SpeedRead, Read Out Loud, Negative Mode, Report, Print.',
             hasDropdown: true,
             iconOnly: true,
           })}
         </div>
 
         <div class="aug-toolbar-right">
-          <div class="aug-search-border">
+          <div class="aug-search-border" style="display:inline-flex;align-items:center;gap:3px;">
             ${icon('search', 13)}
             <input
               id="pr-pdf-search"
               class="aug-search-input"
-              style="width:165px;"
+              style="width:142px;"
               value="${escapeHtml(rs.inPdfQuery)}"
-              placeholder="Search inside PDF..."
-              title="Enter search phrase and press ENTER to find every page match (Ctrl+F)."
+              placeholder="Find in PDF (Ctrl+F)..."
+              title="Type to search across all pages — Enter: Next Match, Shift+Enter: Prev Match, Esc: Clear"
             />
-            ${
-              rs.inPdfHits.length > 0 || rs.inPdfQuery
-                ? `<button class="aug-small-btn" id="pr-clear-search" style="padding:0 4px;">✕</button>`
-                : ''
-            }
+            <span id="pr-search-cnt-badge" style="font-size:10.5px;color:var(--q-muted);font-variant-numeric:tabular-nums;white-space:nowrap;${rs.inPdfHits.length > 0 ? '' : 'display:none;'}">
+              ${rs.inPdfHits.length > 0 ? `${rs.inPdfActiveIdx + 1}/${rs.inPdfHits.length}` : ''}
+            </span>
+            <button class="aug-small-btn" id="pr-search-prev" title="Previous Match (Shift+Enter)" style="padding:0 4px;${rs.inPdfHits.length > 0 ? '' : 'display:none;'}">▲</button>
+            <button class="aug-small-btn" id="pr-search-next" title="Next Match (Enter)" style="padding:0 4px;${rs.inPdfHits.length > 0 ? '' : 'display:none;'}">▼</button>
+            <button class="aug-small-btn" id="pr-clear-search" title="Clear Search (Esc)" style="padding:0 4px;${rs.inPdfHits.length > 0 || rs.inPdfQuery ? '' : 'display:none;'}">✕</button>
           </div>
         </div>
       </div>
 
-      <!-- Adaptive Reshapable & Movable Reader Stage (Left InfoBar | Center PDF/EPUB + Minimap + Ruler | Right Metadata) -->
+      <!-- Adaptive Reshapable & Movable Reader Stage -->
       <div id="pr-adaptive-stage" style="flex:1;min-height:0;overflow:hidden;"></div>
     </div>
   `;
@@ -671,7 +807,8 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
     mountCenter: (centerHost) => {
       centerHost.innerHTML = `
         <div style="flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;">
-          ${renderFloatingSubToolbarHtml(rs)}
+          <div id="pr-subtoolbar-slot">${renderFloatingSubToolbarHtml(rs, isEpub, epubChapters)}</div>
+          <div id="pr-ocr-banner-slot"></div>
 
           <div
             id="pr-dual-split-wrap"
@@ -688,13 +825,16 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
             <div
               class="pdf-reading-stage ${rs.toolMode === 'hand' ? 'hand-cursor' : rs.toolMode === 'annotation' || rs.toolMode === 'camera' ? 'crosshair-cursor' : ''}"
               id="pr-stage"
-              style="flex:${rs.inlineSplitMode !== 'none' ? `${rs.inlineSplitRatio * 100} 1 0%` : '1 1 0%'};"
+              tabindex="0"
+              style="outline:none;flex:${rs.inlineSplitMode !== 'none' ? `${rs.inlineSplitRatio * 100} 1 0%` : '1 1 0%'};"
             >
               <div class="pdf-pages-grid ${rs.zoomLayout === '2up' ? 'layout-2up' : rs.zoomLayout === 'nup' ? 'layout-nup' : 'layout-1up'}" id="pr-pages-host">
                 ${
                   isEpub
-                    ? renderEpubReaderCardHtml(doc, rs, extra)
-                    : renderContinuousPdfPlaceholdersHtml(doc, rs, totalPages, 'primary')
+                    ? renderEpubReaderCardHtml(doc, rs, epubChapters)
+                    : !hasPdfPayload
+                      ? renderVanillaReferenceStageHtml(doc, extra)
+                      : renderContinuousPdfPlaceholdersHtml(rs, totalPages, 'primary')
                 }
               </div>
             </div>
@@ -703,31 +843,32 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
             <div id="pr-minimap-gutter" class="q-pdf-minimap-gutter" title="Annotation Minimap — Click any colour tick or bar position to jump to that page!"></div>
 
             ${
-              rs.inlineSplitMode !== 'none' && !isEpub
+              rs.inlineSplitMode !== 'none' && !isEpub && hasPdfPayload
                 ? `
               <div
                 class="${rs.inlineSplitMode === 'horizontal' ? 'dtl-splitter-h' : 'dtl-splitter-v'}"
                 id="pr-inline-splitter"
-                title="Drag to resize split reader panes"
+                title="Drag to resize split reader panes · Double-click to reset 50/50"
               ></div>
-              <!-- SECONDARY INDEPENDENT CONTINUOUS SCROLLABLE STAGE (Same PDF — e.g. References / Figures!) -->
+              <!-- SECONDARY INDEPENDENT CONTINUOUS SCROLLABLE STAGE -->
               <div style="flex:${(1 - rs.inlineSplitRatio) * 100} 1 0%;min-width:220px;min-height:160px;display:flex;flex-direction:column;overflow:hidden;background:var(--q-base);">
                 <div class="reader-secondary-bar">
                   <span style="font-weight:700;color:var(--q-link);display:inline-flex;align-items:center;gap:4px;">
                     ${icon('split', 13)} Split View (Independent Scroll)
                   </span>
                   <div style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;">
-                    <button class="aug-small-btn" id="pr-sec-jump-refs" title="Scroll right/bottom pane directly to References page">Jump to References (p.${totalPages})</button>
+                    <button class="aug-small-btn" id="pr-sec-jump-refs" title="Scroll right/bottom pane directly to References page">References (p.${totalPages})</button>
                     <button class="aug-small-btn" id="pr-sec-jump-p1" title="Scroll to Page 1">p.1</button>
                     <span style="font-size:11px;font-variant-numeric:tabular-nums;">Page <input id="pr-sec-page-in" value="${rs.secondaryPage}" style="width:34px;text-align:center;padding:1px 2px;border:1px solid var(--q-veryverydark);border-radius:2px;" /> / ${totalPages}</span>
+                    <button class="aug-small-btn ${rs.secondaryFitMode === 'width' ? 'primary' : ''}" id="pr-sec-fitw" title="Fit secondary pane width">Fit W</button>
                     <button class="aug-small-btn" id="pr-sec-zout" title="Zoom out secondary pane">−</button>
                     <button class="aug-small-btn" id="pr-sec-zin" title="Zoom in secondary pane">+</button>
                     <button class="aug-small-btn" id="pr-sec-close" title="Close split pane">✕</button>
                   </div>
                 </div>
-                <div class="pdf-reading-stage" id="pr-stage-secondary" style="flex:1;">
+                <div class="pdf-reading-stage" id="pr-stage-secondary" tabindex="0" style="outline:none;flex:1;">
                   <div class="pdf-pages-grid layout-1up" id="pr-pages-host-secondary">
-                    ${renderContinuousPdfPlaceholdersHtml(doc, rs, totalPages, 'secondary')}
+                    ${renderContinuousPdfPlaceholdersHtml(rs, totalPages, 'secondary')}
                   </div>
                 </div>
               </div>`
@@ -763,27 +904,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
             }
           </div>
 
-          ${
-            rs.inPdfHits.length > 0
-              ? `
-            <div style="height:152px;border-top:2px solid var(--q-veryverydark);background:var(--q-surface);display:flex;flex-direction:column;">
-              <div style="padding:4px 10px;background:var(--q-base);border-bottom:1px solid var(--q-verydark);font-weight:700;display:flex;justify-content:space-between;align-items:center;">
-                <span>Search Results for "${escapeHtml(rs.inPdfQuery)}" (${rs.inPdfHits.length} match${rs.inPdfHits.length === 1 ? '' : 'es'} — click any row to scroll to page)</span>
-                <button class="aug-small-btn" id="pr-close-hits" style="padding:0 5px;">✕</button>
-              </div>
-              <div style="flex:1;overflow-y:auto;">
-                ${rs.inPdfHits
-                  .map(
-                    (h) => `
-                  <div class="explorer-item" data-hit-page="${h.page}" style="border-bottom:1px solid var(--q-light);padding:4px 10px;">
-                    <span><strong>p${h.page}:</strong> ${highlightTermHtml(h.snippet, rs.inPdfQuery)}</span>
-                  </div>`
-                  )
-                  .join('')}
-              </div>
-            </div>`
-              : ''
-          }
+          <div id="pr-search-hits-drawer" style="${rs.inPdfHits.length > 0 ? '' : 'display:none;'}height:142px;border-top:2px solid var(--q-veryverydark);background:var(--q-surface);flex-direction:column;"></div>
         </div>
       `;
     },
@@ -792,6 +913,10 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
         id: 'reader_left',
         toggleBtnId: 'pr-toggle-left',
         forceHidden: rs.fullScreen,
+        autoCollapsedOverride: rs.leftCollapsed,
+        onClearAutoCollapse: () => {
+          rs.leftCollapsed = false;
+        },
         availableSections: readerLeftSectionsMeta,
         mountContent: (bodyHost, cfg) => {
           const ordered = orderAndFilterSections(readerLeftSectionsMeta, cfg);
@@ -804,21 +929,65 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
         id: 'reader_right',
         toggleBtnId: 'pr-toggle-right',
         forceHidden: rs.fullScreen,
+        autoCollapsedOverride: rs.rightCollapsed,
+        onClearAutoCollapse: () => {
+          rs.rightCollapsed = false;
+        },
         availableSections: [
           { id: 'properties', label: 'Properties & BibTeX' },
           { id: 'annotations', label: 'Highlights & Box Notes' },
           { id: 'preview', label: 'Page Thumbnail & Abstract' },
         ],
-        mountContent: (bodyHost) => {
+        mountContent: (bodyHost, cfg) => {
+          readerRightVisibleTabs = orderAndFilterSections(
+            [
+              { id: 'properties', label: 'Properties' },
+              { id: 'annotations', label: 'Annotations' },
+              { id: 'preview', label: 'Preview' },
+            ],
+            cfg
+          ).map((s) => s.id as 'properties' | 'annotations' | 'preview');
           bodyHost.innerHTML = `<div style="width:100%;height:100%;display:flex;flex-direction:column;min-height:0;" id="pr-right-meta"></div>`;
         },
       },
     ],
   });
 
+  // Apply safe DOM TreeWalker highlights inside EPUB card if EPUB
+  if (isEpub) {
+    const epubEl = container.querySelector<HTMLElement>('#pr-epub-host');
+    if (epubEl) {
+      applySafeEpubHighlights(
+        epubEl,
+        extra.highlights ?? [],
+        rs.epubChapterIdx + 1,
+        ctx,
+        extra,
+        refreshRightMetadataInPlace
+      );
+    }
+  }
+
+  // Wire Vanilla Reference Stage buttons if citation-only record
+  if (!isEpub && !hasPdfPayload) {
+    container.querySelector('#pr-vanilla-doi')?.addEventListener('click', () => {
+      if (doc.doi) {
+        window.open(`https://doi.org/${encodeURIComponent(doc.doi.replace(/^https?:\/\/doi\.org\//i, ''))}`, '_blank', 'noopener');
+      } else {
+        ctx.onOpenWebSearch(doc.title, 'scholar');
+      }
+    });
+    container.querySelector('#pr-vanilla-attach')?.addEventListener('click', () => {
+      ctx.onAttachFileToVanilla?.(doc);
+    });
+    container.querySelector('#pr-vanilla-sniffer')?.addEventListener('click', () => {
+      ctx.onOpenSniffer(doc);
+    });
+  }
+
   refreshRightMetadataInPlace();
 
-  // Wire Sioyek Focus Reading Ruler pointer tracking & Chartero Minimap bar click-to-jump
+  // Wire Sioyek Focus Reading Ruler pointer tracking & Chartero Minimap click-to-jump
   const rulerStageWrap = container.querySelector<HTMLElement>('#pr-dual-split-wrap');
   const rulerEl = container.querySelector<HTMLElement>('#pr-reading-ruler');
   rulerStageWrap?.addEventListener('pointermove', (ev) => {
@@ -836,21 +1005,35 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
     scrollReaderToPage(targetP, 'primary');
   });
 
-  // Smooth Page Jump helper (works on continuous scroll OR single-page mode!)
-  const scrollReaderToPage = (targetPage: number, pane: 'primary' | 'secondary' = 'primary') => {
+  const pushVisitedPage = (p: number) => {
+    if (rs.visitedHistory[rs.visitedCursor] === p) return;
+    rs.visitedHistory = rs.visitedHistory.slice(0, rs.visitedCursor + 1);
+    rs.visitedHistory.push(p);
+    if (rs.visitedHistory.length > 50) rs.visitedHistory.shift();
+    rs.visitedCursor = rs.visitedHistory.length - 1;
+    const backBtn = container.querySelector<HTMLButtonElement>('#pr-btn-hist-back');
+    if (backBtn) backBtn.disabled = rs.visitedCursor <= 0;
+  };
+
+  const scrollReaderToPage = (
+    targetPage: number,
+    pane: 'primary' | 'secondary' = 'primary',
+    recordHistory = true
+  ) => {
     const clamped = Math.max(1, Math.min(totalPages, targetPage));
     if (pane === 'secondary') {
       rs.secondaryPage = clamped;
       const secStage = container.querySelector<HTMLElement>('#pr-stage-secondary');
       const secSheet = secStage?.querySelector<HTMLElement>(`[data-page-sheet="${clamped}"]`);
-      if (secSheet) {
-        secSheet.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (secSheet && secStage) {
+        secStage.scrollTo({ top: Math.max(0, secSheet.offsetTop - 8), behavior: 'smooth' });
       }
       const secIn = container.querySelector<HTMLInputElement>('#pr-sec-page-in');
       if (secIn) secIn.value = String(clamped);
       return;
     }
 
+    if (recordHistory && clamped !== rs.page) pushVisitedPage(clamped);
     rs.page = clamped;
     if (!rs.continuousScroll && rs.zoomLayout !== 'nup') {
       ctx.onRerender();
@@ -859,79 +1042,637 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
     const stageEl = container.querySelector<HTMLElement>('#pr-stage');
     const sheetEl = stageEl?.querySelector<HTMLElement>(`[data-page-sheet="${clamped}"]`);
     if (sheetEl && stageEl) {
-      stageEl.scrollTo({ top: Math.max(0, sheetEl.offsetTop - 10), behavior: 'smooth' });
+      stageEl.scrollTo({ top: Math.max(0, sheetEl.offsetTop - 8), behavior: 'smooth' });
       const pageInEl = container.querySelector<HTMLInputElement>('#pr-page-input');
       if (pageInEl) pageInEl.value = String(clamped);
+      refreshAnnotationMinimapInPlace();
     }
   };
 
-  // Mount Continuous Lazy PDF.js Stream on Primary (+ Secondary if split is active!)
+  // Paint visual search highlight overlays on hydrated page sheets!
+  const paintSearchHighlightsOnSheet = (sheet: HTMLElement, pageNum: number) => {
+    const layer = sheet.querySelector<HTMLElement>(`[data-pdf-search-layer="${pageNum}"]`);
+    if (!layer) return;
+    const cleanQ = rs.inPdfQuery.trim().toLowerCase();
+    if (!cleanQ || rs.inPdfHits.length === 0) {
+      layer.innerHTML = '';
+      return;
+    }
+    const activeHit = rs.inPdfHits[rs.inPdfActiveIdx];
+    const spans = Array.from(sheet.querySelectorAll<HTMLElement>(`[data-pdf-text-layer="${pageNum}"] span`));
+    if (spans.length === 0) {
+      layer.innerHTML = '';
+      return;
+    }
+
+    // Build concatenated page text map -> span character ranges so multi-span or single-span matches map to exact Range rects!
+    const segs: { span: HTMLElement; textNode: Text; start: number; end: number }[] = [];
+    let fullText = '';
+    for (const sp of spans) {
+      const tn = Array.from(sp.childNodes).find((n): n is Text => n.nodeType === Node.TEXT_NODE);
+      if (!tn || !tn.nodeValue) continue;
+      const s = fullText.length;
+      fullText += tn.nodeValue;
+      segs.push({ span: sp, textNode: tn, start: s, end: fullText.length });
+      if (!fullText.endsWith(' ')) fullText += ' ';
+    }
+
+    const lowerFull = fullText.toLowerCase();
+    const rectsHtml: string[] = [];
+    let from = 0;
+    let matchCounterOnPage = 0;
+    while (from <= lowerFull.length - cleanQ.length) {
+      const hitPos = lowerFull.indexOf(cleanQ, from);
+      if (hitPos < 0) break;
+      const hitEnd = hitPos + cleanQ.length;
+      from = hitPos + Math.max(1, cleanQ.length);
+
+      const startSeg = segs.find((sg) => sg.end > hitPos);
+      const endSeg = [...segs].reverse().find((sg) => sg.start < hitEnd);
+      if (startSeg && endSeg) {
+        try {
+          const rng = document.createRange();
+          const sOff = Math.max(0, Math.min(startSeg.textNode.length, hitPos - startSeg.start));
+          const eOff = Math.max(0, Math.min(endSeg.textNode.length, hitEnd - endSeg.start));
+          rng.setStart(startSeg.textNode, sOff);
+          rng.setEnd(endSeg.textNode, eOff);
+          const nRects = computeNormalizedRectsOnSheet(rng, sheet);
+          const isActive =
+            Boolean(activeHit) &&
+            activeHit.page === pageNum &&
+            activeHit.matchIdxOnPage === matchCounterOnPage;
+          for (const nr of nRects) {
+            rectsHtml.push(
+              `<div class="pdf-search-hit-rect ${isActive ? 'active' : ''}" style="left:${(nr.left * 100).toFixed(2)}%;top:${(nr.top * 100).toFixed(2)}%;width:${(nr.width * 100).toFixed(2)}%;height:${(nr.height * 100).toFixed(2)}%;"></div>`
+            );
+          }
+        } catch {
+          // ignore malformed text node offset
+        }
+      }
+      matchCounterOnPage += 1;
+    }
+    layer.innerHTML = rectsHtml.join('');
+  };
+
+  const paintAllVisibleSearchHighlights = () => {
+    container.querySelectorAll<HTMLElement>('#pr-stage [data-page-sheet]').forEach((sh) => {
+      const pNum = Number(sh.dataset.pageSheet) || 1;
+      paintSearchHighlightsOnSheet(sh, pNum);
+    });
+  };
+
+  const updateSearchUiInPlace = (jumpToActive = false) => {
+    const cntBadge = container.querySelector<HTMLElement>('#pr-search-cnt-badge');
+    const prevBtn = container.querySelector<HTMLElement>('#pr-search-prev');
+    const nextBtn = container.querySelector<HTMLElement>('#pr-search-next');
+    const clrBtn = container.querySelector<HTMLElement>('#pr-clear-search');
+    const drawer = container.querySelector<HTMLElement>('#pr-search-hits-drawer');
+
+    const hasHits = rs.inPdfHits.length > 0;
+    if (cntBadge) {
+      cntBadge.style.display = hasHits ? '' : 'none';
+      cntBadge.textContent = hasHits ? `${rs.inPdfActiveIdx + 1}/${rs.inPdfHits.length}` : '';
+    }
+    if (prevBtn) prevBtn.style.display = hasHits ? '' : 'none';
+    if (nextBtn) nextBtn.style.display = hasHits ? '' : 'none';
+    if (clrBtn) clrBtn.style.display = hasHits || rs.inPdfQuery ? '' : 'none';
+
+    if (drawer) {
+      if (!hasHits) {
+        drawer.style.display = 'none';
+        drawer.innerHTML = '';
+      } else {
+        drawer.style.display = 'flex';
+        drawer.innerHTML = `
+          <div style="padding:4px 10px;background:var(--q-base);border-bottom:1px solid var(--q-verydark);font-weight:700;display:flex;justify-content:space-between;align-items:center;">
+            <span>Search Matches for "${escapeHtml(rs.inPdfQuery)}" (${rs.inPdfHits.length} total — click any row or press Enter / Shift+Enter)</span>
+            <button class="aug-small-btn" id="pr-close-hits" style="padding:0 5px;">✕</button>
+          </div>
+          <div style="flex:1;overflow-y:auto;">
+            ${rs.inPdfHits
+              .map(
+                (h, idx) => `
+              <div class="explorer-item ${idx === rs.inPdfActiveIdx ? 'selected' : ''}" data-hit-idx="${idx}" style="border-bottom:1px solid var(--q-light);padding:4px 10px;">
+                <span><strong>p.${h.page} (#${h.matchIdxOnPage + 1}):</strong> ${highlightTermHtml(h.snippet, rs.inPdfQuery)}</span>
+              </div>`
+              )
+              .join('')}
+          </div>
+        `;
+        drawer.querySelector('#pr-close-hits')?.addEventListener('click', () => {
+          rs.inPdfHits = [];
+          rs.inPdfQuery = '';
+          const inp = container.querySelector<HTMLInputElement>('#pr-pdf-search');
+          if (inp) inp.value = '';
+          updateSearchUiInPlace(false);
+          paintAllVisibleSearchHighlights();
+        });
+        drawer.querySelectorAll<HTMLElement>('[data-hit-idx]').forEach((row) =>
+          row.addEventListener('click', () => {
+            rs.inPdfActiveIdx = Number(row.dataset.hitIdx) || 0;
+            updateSearchUiInPlace(true);
+          })
+        );
+      }
+    }
+
+    paintAllVisibleSearchHighlights();
+    if (jumpToActive && hasHits) {
+      const active = rs.inPdfHits[rs.inPdfActiveIdx];
+      if (active) {
+        scrollReaderToPage(active.page, 'primary');
+        window.setTimeout(() => {
+          paintAllVisibleSearchHighlights();
+          const activeRect = container.querySelector<HTMLElement>('#pr-stage .pdf-search-hit-rect.active');
+          activeRect?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 140);
+      }
+    }
+  };
+
+  // Mount Continuous Lazy PDF.js Stream + Live ResizeObserver + Local OCR Banner
   let loadedPdfProxy: pdfjsLib.PDFDocumentProxy | null = null;
-  if (!isEpub) {
-    const pdfSource =
-      isPdf && doc.localPdfBytes
-        ? { data: doc.localPdfBytes }
-        : isPdf && isTauriRuntime() && doc.content_blake3
-          ? { url: studioCasUrl(doc.content_blake3, 'pdf') }
-          : { data: getOrBuildSyntheticPdfBytes(doc) };
+  let primaryViewportCtrl: { rescaleInPlace: () => void; forceHydratePage: (p: number) => Promise<void> } | null = null;
+  let secondaryViewportCtrl: { rescaleInPlace: () => void; forceHydratePage: (p: number) => Promise<void> } | null = null;
+  const zeroTextPages = new Set<number>();
 
-    const observers: IntersectionObserver[] = [];
-    stageObservers.set(container, observers);
+  const renderOcrBannerIfNeeded = () => {
+    const slot = container.querySelector<HTMLElement>('#pr-ocr-banner-slot');
+    if (!slot) return;
+    const hasOcrForCurrent = Boolean(extra.ocrPages?.[rs.page]?.words?.length);
+    const currentIsScanned = zeroTextPages.has(rs.page) || (rs.detectedScannedPdf && !hasOcrForCurrent);
+    if (!currentIsScanned || hasOcrForCurrent || isEpub || !hasPdfPayload) {
+      slot.innerHTML = '';
+      return;
+    }
+    slot.innerHTML = `
+      <div class="pdf-ocr-banner">
+        <span><strong>Scanned / Image-Only Page Detected</strong> — No embedded text layer on Page ${rs.page}. Run 100% local CPU OCR to enable text highlighting &amp; search!</span>
+        <div style="display:inline-flex;gap:6px;flex-wrap:wrap;">
+          <button class="aug-small-btn primary" id="pr-banner-ocr-page">${rs.ocrRunning ? 'Running Local OCR…' : `Run Local OCR (Page ${rs.page})`}</button>
+          <button class="aug-small-btn" id="pr-banner-ocr-all" ${rs.ocrRunning ? 'disabled' : ''}>OCR Entire PDF (${totalPages}p)</button>
+          <button class="aug-small-btn" id="pr-banner-box-tool">Switch to Box Note</button>
+        </div>
+      </div>
+    `;
+    slot.querySelector('#pr-banner-ocr-page')?.addEventListener('click', () => void triggerLocalOcr('page'));
+    slot.querySelector('#pr-banner-ocr-all')?.addEventListener('click', () => void triggerLocalOcr('all'));
+    slot.querySelector('#pr-banner-box-tool')?.addEventListener('click', () => {
+      rs.toolMode = 'annotation';
+      ctx.onRerender();
+    });
+  };
 
-    void loadPdfDocument(`reader-v6-${doc.id}`, pdfSource)
+  const triggerLocalOcr = async (scope: 'page' | 'all') => {
+    if (!loadedPdfProxy || rs.ocrRunning) return;
+    rs.ocrRunning = true;
+    renderOcrBannerIfNeeded();
+    const ocrBtnCap = container.querySelector('#pr-btn-ocr .aug-btn-caption');
+    if (ocrBtnCap) ocrBtnCap.textContent = 'OCR…';
+
+    try {
+      const pagesToRun =
+        scope === 'all'
+          ? Array.from({ length: loadedPdfProxy.numPages }, (_, i) => i + 1)
+          : [rs.page];
+      let totalRecognizedWords = 0;
+
+      for (const pNum of pagesToRun) {
+        ctx.onToast(`Running local CPU OCR on Page ${pNum} of ${loadedPdfProxy.numPages}…`);
+        // Render crisp 2.0x offscreen canvas so small academic fonts recognize cleanly!
+        const offCanvas = document.createElement('canvas');
+        await renderPdfPageToCanvas(loadedPdfProxy, pNum, offCanvas, {
+          scale: 2.0,
+          rotation: rs.rotationDeg,
+        });
+        const ocrData = await runLocalCanvasOcr(offCanvas);
+        extra.ocrPages = extra.ocrPages ?? {};
+        extra.ocrPages[pNum] = ocrData;
+        totalRecognizedWords += ocrData.words.length;
+
+        // Immediately inject selectable OCR words into all live page sheets (primary & split secondary)!
+        container
+          .querySelectorAll<HTMLElement>(`[data-page-sheet="${pNum}"]`)
+          .forEach((liveSheet) => {
+            const liveTl = liveSheet.querySelector<HTMLElement>(`[data-pdf-text-layer="${pNum}"]`);
+            if (liveTl) {
+              const sr = liveSheet.getBoundingClientRect();
+              injectOcrWordsIntoTextLayer(liveTl, ocrData, sr.width || 612, sr.height || 792);
+              liveTl.style.pointerEvents =
+                (rs.toolMode === 'select' || rs.toolMode === 'highlight') && !rs.highlightEraseMode
+                  ? 'auto'
+                  : 'none';
+            }
+          });
+      }
+
+      const cumulativePages = Object.keys(extra.ocrPages ?? {})
+        .map((k) => Number(k))
+        .filter((n) => Number.isFinite(n))
+        .sort((a, b) => a - b);
+      const cumulativeOcrText = cumulativePages
+        .map((p) => extra.ocrPages?.[p]?.text || '')
+        .filter(Boolean)
+        .join('\n\n');
+
+      if (scope === 'all' || cumulativePages.length >= loadedPdfProxy.numPages) {
+        doc.ocr_status = 'ocr_done';
+      }
+      ctx.onMutateDoc(doc);
+      if (cumulativeOcrText) {
+        ctx.onMarkOcrComplete?.(doc, cumulativeOcrText);
+      }
+      ctx.onToast(
+        totalRecognizedWords > 0
+          ? `✓ Local OCR recognized ${totalRecognizedWords} words — select any text to highlight or search!`
+          : 'Local OCR finished (0 printed words detected on page image)'
+      );
+    } catch (err) {
+      ctx.onToast(`Local OCR error: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      rs.ocrRunning = false;
+      if (ocrBtnCap) ocrBtnCap.textContent = 'OCR';
+      renderOcrBannerIfNeeded();
+    }
+  };
+
+  if (!isEpub && hasPdfPayload) {
+    const pdfSource = doc.localPdfBytes
+      ? { data: doc.localPdfBytes, password: extra.pdfPassword }
+      : isTauriRuntime() && doc.content_blake3
+        ? {
+            url: studioCasUrl(doc.content_blake3, 'pdf'),
+            blake3: doc.content_blake3,
+            ext: 'pdf',
+            password: extra.pdfPassword,
+          }
+        : { data: getOrBuildSyntheticPdfBytes(doc), password: extra.pdfPassword };
+
+    const cleanupGroup: StageCleanupGroup = {
+      container,
+      disposed: false,
+      observers: [],
+      resizeObservers: [],
+      timers: [],
+    };
+    activeReaderCleanupGroups.add(cleanupGroup);
+
+    void loadPdfDocument(`reader-v8-${doc.id}-${extra.pdfPassword || ''}`, pdfSource)
       .then(async (handle) => {
+        if (cleanupGroup.disposed || !container.isConnected) return;
         loadedPdfProxy = handle.doc;
-        if (doc.page_or_spine_cnt !== handle.numPages && isPdf && doc.localPdfBytes) {
+        if (doc.page_or_spine_cnt !== handle.numPages) {
           doc.page_or_spine_cnt = handle.numPages;
+          totalPages = handle.numPages;
           const totLbl = container.querySelector('#pr-total-pages-lbl');
-          if (totLbl) totLbl.textContent = `of ${handle.numPages}`;
+          if (totLbl) totLbl.textContent = `/ ${handle.numPages}`;
+          const hostEl = container.querySelector<HTMLElement>('#pr-pages-host');
+          if (hostEl && rs.continuousScroll && hostEl.querySelectorAll('[data-page-sheet]').length !== handle.numPages) {
+            hostEl.innerHTML = renderContinuousPdfPlaceholdersHtml(rs, handle.numPages, 'primary');
+          }
+          const secHostEl = container.querySelector<HTMLElement>('#pr-pages-host-secondary');
+          if (secHostEl && secHostEl.querySelectorAll('[data-page-sheet]').length !== handle.numPages) {
+            secHostEl.innerHTML = renderContinuousPdfPlaceholdersHtml(rs, handle.numPages, 'secondary');
+          }
         }
 
-        // Hydrate Primary Stage
         const priStage = container.querySelector<HTMLElement>('#pr-stage');
         if (priStage) {
-          const priObs = await setupLazyPdfViewport({
+          primaryViewportCtrl = await setupLazyPdfViewport({
             stageEl: priStage,
             pdfDoc: handle.doc,
             pane: 'primary',
             ctx,
             extra,
+            cleanupGroup,
             refreshRightMetadataInPlace,
+            paintSearchHighlightsOnSheet,
+            onPageChanged: () => renderOcrBannerIfNeeded(),
+            onPageHydratedInfo: (pNum, textItemCount) => {
+              if (textItemCount === 0 && !extra.ocrPages?.[pNum]?.words?.length) {
+                zeroTextPages.add(pNum);
+                if (pNum === rs.page) {
+                  rs.detectedScannedPdf = true;
+                  renderOcrBannerIfNeeded();
+                }
+              }
+            },
+            onScaleUpdated: (appliedScale) => {
+              const lbl = container.querySelector('#pr-zoom-pct-lbl');
+              if (lbl) lbl.textContent = `${Math.round(appliedScale * 100)}%`;
+            },
             initialPage: rs.page,
           });
-          if (priObs) observers.push(priObs);
         }
 
-        // Hydrate Secondary Split Stage (if active)
         const secStage = container.querySelector<HTMLElement>('#pr-stage-secondary');
-        if (secStage) {
-          const secObs = await setupLazyPdfViewport({
+        if (secStage && !cleanupGroup.disposed && container.isConnected) {
+          secondaryViewportCtrl = await setupLazyPdfViewport({
             stageEl: secStage,
             pdfDoc: handle.doc,
             pane: 'secondary',
             ctx,
             extra,
+            cleanupGroup,
             refreshRightMetadataInPlace,
+            paintSearchHighlightsOnSheet,
             initialPage: rs.secondaryPage,
           });
-          if (secObs) observers.push(secObs);
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (cleanupGroup.disposed || !container.isConnected) return;
+        const hostEl = container.querySelector<HTMLElement>('#pr-pages-host');
+        if (hostEl) {
+          const msg = err instanceof Error ? err.message : String(err);
+          const isPwd = /password/i.test(msg);
+          hostEl.innerHTML = `
+            <div style="max-width:540px;margin:36px auto;padding:20px;background:var(--q-surface);color:var(--q-text);border:1px solid var(--q-veryverydark);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,0.14);">
+              <h3 style="margin:0 0 8px 0;font-size:15px;">${isPwd ? '🔒 Password-Protected PDF' : '⚠ Could Not Render PDF Stream'}</h3>
+              <p style="margin:0 0 12px 0;font-size:12px;color:var(--q-muted);line-height:1.5;">${escapeHtml(msg)}</p>
+              ${
+                isPwd
+                  ? `<div style="display:flex;gap:6px;margin-bottom:10px;">
+                      <input type="password" id="pr-err-pwd" placeholder="Enter PDF password…" style="flex:1;padding:5px 8px;border:1px solid var(--q-veryverydark);border-radius:4px;" />
+                      <button class="aug-small-btn primary" id="pr-err-unlock">Unlock PDF</button>
+                    </div>`
+                  : ''
+              }
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="aug-small-btn primary" id="pr-err-retry">Retry Loading PDF</button>
+                ${ctx.onAttachFileToVanilla ? `<button class="aug-small-btn" id="pr-err-attach">Attach / Re-link Local PDF…</button>` : ''}
+              </div>
+            </div>
+          `;
+          hostEl.querySelector('#pr-err-unlock')?.addEventListener('click', () => {
+            const pw = (hostEl.querySelector('#pr-err-pwd') as HTMLInputElement | null)?.value || '';
+            extra.pdfPassword = pw;
+            ctx.onMutateDoc(doc);
+            ctx.onRerender();
+          });
+          hostEl.querySelector('#pr-err-retry')?.addEventListener('click', () => ctx.onRerender());
+          hostEl.querySelector('#pr-err-attach')?.addEventListener('click', () => ctx.onAttachFileToVanilla?.(doc));
+        }
+      });
   }
 
-  // Tool mode buttons
-  const setMode = (m: PdfToolMode) => {
+  updateSearchUiInPlace(false);
+
+  // Helper: if user already selected text in Select mode and clicks Highlight (or presses Ctrl+H), highlight it immediately!
+  const commitActiveSelectionHighlightIfPresent = (): boolean => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return false;
+    const rawTxt = sel.toString().trim().replace(/\s+/g, ' ');
+    if (rawTxt.length < 2) return false;
+    const range = sel.getRangeAt(0);
+    const priStage = container.querySelector<HTMLElement>('#pr-stage');
+    const secStage = container.querySelector<HTMLElement>('#pr-stage-secondary');
+    const ownerStage =
+      priStage && priStage.contains(range.commonAncestorContainer)
+        ? priStage
+        : secStage && secStage.contains(range.commonAncestorContainer)
+          ? secStage
+          : null;
+    if (!ownerStage) return false;
+
+    const activeCol = getActiveHighlightColor(rs);
+    if (isEpub) {
+      const chNum = rs.epubChapterIdx + 1;
+      const newHl: PdfHighlightItem = {
+        id: `hl-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        page: chNum,
+        rects: [],
+        color: activeCol.hex,
+        semanticLabel: activeCol.label,
+        text: rawTxt,
+        comment: '',
+        tags: [],
+        createdAt: new Date().toISOString(),
+      };
+      extra.highlights = extra.highlights ?? [];
+      extra.highlights.push(newHl);
+      ctx.onSaveHighlight(doc, rawTxt, activeCol.hex, `ch.${chNum}`);
+      ctx.onMutateDoc(doc);
+      sel.removeAllRanges();
+      const epubEl = container.querySelector<HTMLElement>('#pr-epub-host');
+      if (epubEl) {
+        applySafeEpubHighlights(epubEl, [newHl], chNum, ctx, extra, refreshRightMetadataInPlace);
+      }
+      refreshRightMetadataInPlace();
+      return true;
+    }
+
+    const sheets = Array.from(ownerStage.querySelectorAll<HTMLElement>('[data-page-sheet]'));
+    const createdPages: number[] = [];
+    extra.highlights = extra.highlights ?? [];
+    for (const sh of sheets) {
+      const pNum = Number(sh.dataset.pageSheet) || 1;
+      const rects = computeNormalizedRectsOnSheet(range, sh);
+      if (rects.length === 0) continue;
+      extra.highlights.push({
+        id: `hl-${Date.now()}-${pNum}-${Math.floor(Math.random() * 1000)}`,
+        page: pNum,
+        rects,
+        color: activeCol.hex,
+        semanticLabel: activeCol.label,
+        text: rawTxt,
+        comment: '',
+        tags: [],
+        createdAt: new Date().toISOString(),
+      });
+      createdPages.push(pNum);
+      paintPageHighlightsInPlace(sh, pNum, ctx, extra, refreshRightMetadataInPlace);
+    }
+    if (createdPages.length === 0) return false;
+    sel.removeAllRanges();
+    ctx.onSaveHighlight(doc, rawTxt, activeCol.hex, `p.${createdPages[0]}`);
+    ctx.onMutateDoc(doc);
+    refreshRightMetadataInPlace();
+    return true;
+  };
+
+  // Zero-flash in-place tool & sub-toolbar switcher (never destroys rendered PDF canvases!)
+  const wireSubToolbarInPlace = () => {
+    const syncHighlightSubToolbarUi = () => {
+      const activeCol = getActiveHighlightColor(rs);
+      container.querySelectorAll<HTMLButtonElement>('[data-hl-idx]').forEach((sw) => {
+        const idx = Number(sw.dataset.hlIdx);
+        sw.classList.toggle(
+          'active',
+          !rs.highlightEraseMode && !rs.useCustomHighlightHex && rs.highlightColorIdx === idx
+        );
+      });
+      container.querySelector('#pr-hl-eraser')?.classList.toggle('primary', rs.highlightEraseMode);
+      const pill = container.querySelector<HTMLElement>('.pdf-subtoolbar-strip .q-semantic-pill');
+      if (pill) {
+        pill.classList.toggle('erase-active', rs.highlightEraseMode);
+        if (!rs.highlightEraseMode) {
+          pill.style.background = hexToRgba(activeCol.hex, 0.35);
+        }
+        pill.textContent = rs.highlightEraseMode
+          ? '🧹 Click any highlight to erase'
+          : `Active: ${activeCol.label} — Select text on any page`;
+      }
+      container.querySelectorAll<HTMLElement>('[data-pdf-text-layer]').forEach((tl) => {
+        tl.style.pointerEvents =
+          (rs.toolMode === 'select' || rs.toolMode === 'highlight') && !rs.highlightEraseMode
+            ? 'auto'
+            : 'none';
+      });
+    };
+
+    container.querySelectorAll<HTMLButtonElement>('[data-hl-idx]').forEach((b) =>
+      b.addEventListener('mousedown', (ev) => ev.preventDefault())
+    );
+    container.querySelectorAll<HTMLButtonElement>('[data-hl-idx]').forEach((b) =>
+      b.addEventListener('click', () => {
+        rs.highlightColorIdx = Number(b.dataset.hlIdx);
+        rs.useCustomHighlightHex = false;
+        rs.highlightEraseMode = false;
+        syncHighlightSubToolbarUi();
+        commitActiveSelectionHighlightIfPresent();
+      })
+    );
+    container.querySelector<HTMLInputElement>('#pr-hl-custom-col')?.addEventListener('change', (e) => {
+      rs.customHighlightHex = (e.target as HTMLInputElement).value;
+      rs.useCustomHighlightHex = true;
+      rs.highlightEraseMode = false;
+      syncHighlightSubToolbarUi();
+    });
+    container.querySelector('#pr-hl-eraser')?.addEventListener('click', () => {
+      rs.highlightEraseMode = !rs.highlightEraseMode;
+      syncHighlightSubToolbarUi();
+    });
+    container.querySelectorAll<HTMLButtonElement>('[data-box-col-idx]').forEach((b) =>
+      b.addEventListener('click', () => {
+        rs.boxColorIdx = Number(b.dataset.boxColIdx);
+        container.querySelectorAll<HTMLButtonElement>('[data-box-col-idx]').forEach((sw) => {
+          sw.classList.toggle('active', Number(sw.dataset.boxColIdx) === rs.boxColorIdx);
+        });
+      })
+    );
+    container.querySelector('#pr-sub-sel-sent')?.addEventListener('click', () => {
+      rs.selectBlockMode = false;
+      applyToolModeInPlace('select');
+    });
+    container.querySelector('#pr-sub-sel-blk')?.addEventListener('click', () => {
+      rs.selectBlockMode = true;
+      applyToolModeInPlace('select');
+    });
+    container.querySelectorAll<HTMLButtonElement>('[data-ink-swatch]').forEach((b) =>
+      b.addEventListener('click', () => {
+        rs.inkColor = b.dataset.inkSwatch!;
+        rs.inkEraseMode = false;
+        applyToolModeInPlace('ink');
+      })
+    );
+    container.querySelector<HTMLInputElement>('#pr-ink-col')?.addEventListener('change', (e) => {
+      rs.inkColor = (e.target as HTMLInputElement).value;
+      rs.inkEraseMode = false;
+    });
+    container.querySelector('#pr-ink-draw')?.addEventListener('click', () => {
+      rs.inkEraseMode = false;
+      applyToolModeInPlace('ink');
+    });
+    container.querySelector('#pr-ink-erase')?.addEventListener('click', () => {
+      rs.inkEraseMode = true;
+      applyToolModeInPlace('ink');
+    });
+    container.querySelector('#pr-ink-undo')?.addEventListener('click', () => {
+      const strokes = extra.inkStrokes?.[rs.page];
+      if (strokes && strokes.length > 0) {
+        strokes.pop();
+        ctx.onMutateDoc(doc);
+        const sh = container.querySelector<HTMLElement>(`#pr-stage [data-page-sheet="${rs.page}"]`);
+        if (sh) {
+          const sr = sh.getBoundingClientRect();
+          drawPageInkOverlayInSheet(sh, extra, rs.page, sr.width, sr.height);
+        }
+      }
+    });
+    container.querySelector('#pr-ink-clear')?.addEventListener('click', () => {
+      extra.inkStrokes = extra.inkStrokes ?? {};
+      extra.inkStrokes[rs.page] = [];
+      ctx.onMutateDoc(doc);
+      const sh = container.querySelector<HTMLElement>(`#pr-stage [data-page-sheet="${rs.page}"]`);
+      if (sh) {
+        const sr = sh.getBoundingClientRect();
+        drawPageInkOverlayInSheet(sh, extra, rs.page, sr.width, sr.height);
+      }
+    });
+
+    // EPUB Typography Sub-Toolbar bindings
+    container.querySelector<HTMLSelectElement>('#pr-epub-font')?.addEventListener('change', (e) => {
+      rs.epubTypo.fontFamily = (e.target as HTMLSelectElement).value as EpubTypographyState['fontFamily'];
+      ctx.onRerender();
+    });
+    container.querySelector('#pr-epub-fdec')?.addEventListener('click', () => {
+      rs.epubTypo.fontSizePx = Math.max(12, Math.min(28, rs.epubTypo.fontSizePx - 2));
+      ctx.onRerender();
+    });
+    container.querySelector('#pr-epub-finc')?.addEventListener('click', () => {
+      rs.epubTypo.fontSizePx = Math.min(28, rs.epubTypo.fontSizePx + 2);
+      ctx.onRerender();
+    });
+    container.querySelector<HTMLSelectElement>('#pr-epub-ch-sel')?.addEventListener('change', (e) => {
+      rs.epubChapterIdx = Number((e.target as HTMLSelectElement).value) || 0;
+      ctx.onRerender();
+    });
+  };
+
+  const applyToolModeInPlace = (m: PdfToolMode) => {
     rs.toolMode = m;
-    ctx.onRerender();
+    const btnMap: [string, PdfToolMode][] = [
+      ['#pr-tool-hand', 'hand'],
+      ['#pr-tool-select', 'select'],
+      ['#pr-tool-hl', 'highlight'],
+      ['#pr-tool-annot', 'annotation'],
+      ['#pr-tool-ink', 'ink'],
+      ['#pr-tool-cam', 'camera'],
+    ];
+    for (const [selStr, modeVal] of btnMap) {
+      container.querySelector(selStr)?.classList.toggle('checked', m === modeVal);
+    }
+    container.querySelectorAll<HTMLElement>('#pr-stage, #pr-stage-secondary').forEach((st) => {
+      st.classList.toggle('hand-cursor', m === 'hand');
+      st.classList.toggle('crosshair-cursor', m === 'annotation' || m === 'camera');
+    });
+    container.querySelectorAll<HTMLElement>('[data-pdf-text-layer]').forEach((tl) => {
+      tl.style.pointerEvents =
+        (m === 'select' || m === 'highlight') && !rs.highlightEraseMode ? 'auto' : 'none';
+    });
+    container.querySelectorAll<HTMLElement>('[data-pdf-ink-overlay]').forEach((ov) => {
+      ov.style.pointerEvents =
+        m === 'ink' || m === 'annotation' || m === 'camera' ? 'auto' : 'none';
+    });
+    const subSlot = container.querySelector<HTMLElement>('#pr-subtoolbar-slot');
+    if (subSlot) {
+      subSlot.innerHTML = renderFloatingSubToolbarHtml(rs, isEpub, epubChapters);
+      wireSubToolbarInPlace();
+    }
+  };
+
+  const setMode = (m: PdfToolMode) => {
+    if (m === 'highlight') {
+      commitActiveSelectionHighlightIfPresent();
+    }
+    applyToolModeInPlace(m);
   };
   container.querySelector('#pr-tool-hand')?.addEventListener('click', () => setMode('hand'));
   container.querySelector('#pr-tool-annot')?.addEventListener('click', () => setMode('annotation'));
   const btnHl = container.querySelector<HTMLElement>('#pr-tool-hl');
+  btnHl?.addEventListener('mousedown', (ev) => ev.preventDefault());
   btnHl?.addEventListener('click', (ev) => {
-    if (rs.toolMode === 'highlight') {
-      // Clicking again opens quick 12-colour + Eraser dropdown right below the Highlighter button!
+    const clickedArrow = Boolean((ev.target as HTMLElement).closest('.aug-dropdown-arrow'));
+    if (!clickedArrow && commitActiveSelectionHighlightIfPresent()) {
+      rs.highlightEraseMode = false;
+      applyToolModeInPlace('highlight');
+      return;
+    }
+    if (rs.toolMode === 'highlight' || clickedArrow) {
       ev.stopPropagation();
+      applyToolModeInPlace('highlight');
       openPopupBelowButton(btnHl, [
         { kind: 'header', label: '12 Semantic Highlight Colours (Ctrl+H)' },
         ...QIQQA_HIGHLIGHT_COLOURS.map((c) => ({
@@ -942,7 +1683,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
             rs.highlightColorIdx = c.idx;
             rs.useCustomHighlightHex = false;
             rs.highlightEraseMode = false;
-            ctx.onRerender();
+            applyToolModeInPlace('highlight');
           },
         })),
         { kind: 'separator' },
@@ -952,7 +1693,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
           checked: rs.highlightEraseMode,
           onClick: () => {
             rs.highlightEraseMode = !rs.highlightEraseMode;
-            ctx.onRerender();
+            applyToolModeInPlace('highlight');
           },
         },
       ]);
@@ -965,103 +1706,77 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   container.querySelector('#pr-tool-select')?.addEventListener('click', () => setMode('select'));
   container.querySelector('#pr-tool-cam')?.addEventListener('click', () => setMode('camera'));
 
-  // Floating Sub-Toolbar bindings (12 Highlight Colours + Custom Colour + Eraser + 12 Box Colours — in-place zero-flicker update!)
-  const syncHighlightSubToolbarUi = () => {
-    const activeCol = getActiveHighlightColor(rs);
-    container.querySelectorAll<HTMLButtonElement>('[data-hl-idx]').forEach((sw) => {
-      const idx = Number(sw.dataset.hlIdx);
-      sw.classList.toggle(
-        'active',
-        !rs.highlightEraseMode && !rs.useCustomHighlightHex && rs.highlightColorIdx === idx
-      );
-    });
-    container.querySelector('#pr-hl-eraser')?.classList.toggle('primary', rs.highlightEraseMode);
-    const pill = container.querySelector<HTMLElement>('.pdf-subtoolbar-strip .q-semantic-pill');
-    if (pill) {
-      pill.style.background = rs.highlightEraseMode ? '#fee2e2' : hexToRgba(activeCol.hex, 0.35);
-      pill.textContent = rs.highlightEraseMode
-        ? '🧹 Click any highlight to erase'
-        : `Active: ${activeCol.label} — Select text on any page`;
-    }
-    container.querySelectorAll<HTMLElement>('[data-pdf-text-layer]').forEach((tl) => {
-      tl.style.pointerEvents =
-        (rs.toolMode === 'select' || rs.toolMode === 'highlight') && !rs.highlightEraseMode
-          ? 'auto'
-          : 'none';
-    });
-  };
-
-  container.querySelectorAll<HTMLButtonElement>('[data-hl-idx]').forEach((b) =>
-    b.addEventListener('mousedown', (ev) => {
-      // Prevent mousedown from collapsing any active text selection on the PDF page!
-      ev.preventDefault();
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-hl-idx]').forEach((b) =>
-    b.addEventListener('click', () => {
-      rs.highlightColorIdx = Number(b.dataset.hlIdx);
-      rs.useCustomHighlightHex = false;
-      rs.highlightEraseMode = false;
-      syncHighlightSubToolbarUi();
-      // If text is already selected on a page, immediately apply this colour highlight!
-      const sel = window.getSelection();
-      if (sel && sel.rangeCount > 0 && sel.toString().trim().length >= 2) {
-        const priStage = container.querySelector<HTMLElement>('#pr-stage');
-        priStage?.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-      }
-    })
-  );
-  container.querySelector<HTMLInputElement>('#pr-hl-custom-col')?.addEventListener('change', (e) => {
-    rs.customHighlightHex = (e.target as HTMLInputElement).value;
-    rs.useCustomHighlightHex = true;
-    rs.highlightEraseMode = false;
-    syncHighlightSubToolbarUi();
-  });
-  container.querySelector('#pr-hl-eraser')?.addEventListener('click', () => {
-    rs.highlightEraseMode = !rs.highlightEraseMode;
-    syncHighlightSubToolbarUi();
-  });
-  container.querySelectorAll<HTMLButtonElement>('[data-box-col-idx]').forEach((b) =>
-    b.addEventListener('click', () => {
-      rs.boxColorIdx = Number(b.dataset.boxColIdx);
-      container.querySelectorAll<HTMLButtonElement>('[data-box-col-idx]').forEach((sw) => {
-        sw.classList.toggle('active', Number(sw.dataset.boxColIdx) === rs.boxColorIdx);
-      });
-    })
-  );
-  container.querySelector('#pr-sub-sel-sent')?.addEventListener('click', () => {
-    rs.selectBlockMode = false;
-    ctx.onRerender();
-  });
-  container.querySelector('#pr-sub-sel-blk')?.addEventListener('click', () => {
-    rs.selectBlockMode = true;
-    ctx.onRerender();
-  });
-  container.querySelectorAll<HTMLButtonElement>('[data-ink-swatch]').forEach((b) =>
-    b.addEventListener('click', () => {
-      rs.inkColor = b.dataset.inkSwatch!;
-      rs.inkEraseMode = false;
+  // Unified 1-Click Toolbar Zoom, Fit Width (`W` / `Ctrl+0`), Fit Page (`F`) & Local OCR!
+  const applyZoomDelta = (delta: number) => {
+    if (isEpub) {
+      rs.epubTypo.fontSizePx = Math.max(12, Math.min(28, rs.epubTypo.fontSizePx + (delta > 0 ? 2 : -2)));
       ctx.onRerender();
-    })
-  );
-  container.querySelector<HTMLInputElement>('#pr-ink-col')?.addEventListener('change', (e) => {
-    rs.inkColor = (e.target as HTMLInputElement).value;
-    rs.inkEraseMode = false;
-  });
-  container.querySelector('#pr-ink-draw')?.addEventListener('click', () => {
-    rs.inkEraseMode = false;
-    ctx.onRerender();
-  });
-  container.querySelector('#pr-ink-erase')?.addEventListener('click', () => {
-    rs.inkEraseMode = true;
-    ctx.onRerender();
-  });
-  container.querySelector('#pr-ink-clear')?.addEventListener('click', () => {
-    rs.pageInkStrokes[rs.page] = [];
-    ctx.onRerender();
+      return;
+    }
+    rs.fitMode = 'manual';
+    rs.scale = Math.min(4.0, Math.max(0.45, Number((rs.scale + delta).toFixed(2))));
+    if (primaryViewportCtrl) {
+      primaryViewportCtrl.rescaleInPlace();
+      container.querySelector('#pr-btn-fit-width')?.classList.remove('primary');
+      container.querySelector('#pr-btn-fit-page')?.classList.remove('primary');
+    } else {
+      ctx.onRerender();
+    }
+  };
+  const applyFitWidthNow = () => {
+    rs.fitMode = 'width';
+    const layoutChanged = rs.zoomLayout === 'whole' || rs.zoomLayout === 'nup' || !rs.continuousScroll;
+    if (rs.zoomLayout === 'whole' || rs.zoomLayout === 'nup') rs.zoomLayout = '1up';
+    rs.continuousScroll = true;
+    if (!layoutChanged && primaryViewportCtrl) {
+      primaryViewportCtrl.rescaleInPlace();
+      container.querySelector('#pr-btn-fit-width')?.classList.add('primary');
+      container.querySelector('#pr-btn-fit-page')?.classList.remove('primary');
+    } else {
+      ctx.onRerender();
+    }
+  };
+  const applyFitPageNow = () => {
+    rs.fitMode = 'page';
+    const layoutChanged = rs.zoomLayout === 'nup';
+    if (rs.zoomLayout === 'nup') rs.zoomLayout = '1up';
+    if (!layoutChanged && primaryViewportCtrl) {
+      primaryViewportCtrl.rescaleInPlace();
+      container.querySelector('#pr-btn-fit-page')?.classList.add('primary');
+      container.querySelector('#pr-btn-fit-width')?.classList.remove('primary');
+    } else {
+      ctx.onRerender();
+    }
+  };
+  container.querySelector('#pr-btn-zout')?.addEventListener('click', () => applyZoomDelta(-0.15));
+  container.querySelector('#pr-btn-zin')?.addEventListener('click', () => applyZoomDelta(0.15));
+  container.querySelector('#pr-btn-fit-width')?.addEventListener('click', applyFitWidthNow);
+  container.querySelector('#pr-btn-fit-page')?.addEventListener('click', applyFitPageNow);
+
+  const btnOcr = container.querySelector<HTMLElement>('#pr-btn-ocr');
+  btnOcr?.addEventListener('click', () => {
+    if (isEpub || !hasPdfPayload) {
+      ctx.onToast('Local OCR applies to PDF pages.');
+      return;
+    }
+    openPopupBelowButton(btnOcr, [
+      { kind: 'header', label: 'Local CPU Optical Character Recognition (OCR)' },
+      {
+        label: `Run Local OCR on Current Page (p.${rs.page})`,
+        iconName: 'sparkles',
+        onClick: () => void triggerLocalOcr('page'),
+      },
+      {
+        label: `Run Local OCR on Entire PDF (${totalPages} pages)`,
+        iconName: 'sparkles',
+        onClick: () => void triggerLocalOcr('all'),
+      },
+    ]);
   });
 
-  // In-Reader Split Menu (`#pr-btn-split`) + Inline Splitter + Secondary Controls
+  wireSubToolbarInPlace();
+
+  // In-Reader Split Menu + Inline Splitter + Secondary Controls
   const btnSplit = container.querySelector<HTMLElement>('#pr-btn-split');
   btnSplit?.addEventListener('click', () => {
     openPopupBelowButton(btnSplit, [
@@ -1074,11 +1789,9 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
           const turningOn = rs.inlineSplitMode !== 'vertical';
           rs.inlineSplitMode = turningOn ? 'vertical' : 'none';
           if (turningOn) {
-            if (rs.scale > 0.85) rs.scale = 0.78;
-            rs.secondaryScale = 0.78;
-            rs.secondaryPage = totalPages; // Jump right pane directly to References!
-          } else if (rs.scale <= 0.82) {
-            rs.scale = 1.22;
+            rs.fitMode = 'width';
+            rs.secondaryFitMode = 'width';
+            rs.secondaryPage = totalPages;
           }
           ctx.onRerender();
         },
@@ -1089,6 +1802,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
         checked: rs.inlineSplitMode === 'horizontal',
         onClick: () => {
           rs.inlineSplitMode = rs.inlineSplitMode === 'horizontal' ? 'none' : 'horizontal';
+          rs.secondaryFitMode = 'width';
           rs.secondaryPage = totalPages;
           ctx.onRerender();
         },
@@ -1100,7 +1814,6 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
               iconName: 'close' as const,
               onClick: () => {
                 rs.inlineSplitMode = 'none';
-                if (rs.scale <= 0.82) rs.scale = 1.22;
                 ctx.onRerender();
               },
             },
@@ -1152,7 +1865,6 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
     ]);
   });
 
-  // Wire draggable inline splitter for Same-PDF Left|Right or Top/Bottom split
   const inlineSp = container.querySelector<HTMLElement>('#pr-inline-splitter');
   const dualWrap = container.querySelector<HTMLElement>('#pr-dual-split-wrap');
   if (inlineSp && dualWrap) {
@@ -1173,12 +1885,20 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
           sec.style.flex = `${(1 - rs.inlineSplitRatio) * 100} 1 0%`;
         }
       };
-      const onUp = () => {
+      const onDone = () => {
         inlineSp.removeEventListener('pointermove', onMove);
-        inlineSp.removeEventListener('pointerup', onUp);
+        inlineSp.removeEventListener('pointerup', onDone);
+        inlineSp.removeEventListener('pointercancel', onDone);
+        inlineSp.removeEventListener('lostpointercapture', onDone);
       };
       inlineSp.addEventListener('pointermove', onMove);
-      inlineSp.addEventListener('pointerup', onUp);
+      inlineSp.addEventListener('pointerup', onDone);
+      inlineSp.addEventListener('pointercancel', onDone);
+      inlineSp.addEventListener('lostpointercapture', onDone);
+    });
+    inlineSp.addEventListener('dblclick', () => {
+      rs.inlineSplitRatio = 0.5;
+      ctx.onRerender();
     });
   }
 
@@ -1192,17 +1912,37 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   secPageIn?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') scrollReaderToPage(Number(secPageIn.value) || 1, 'secondary');
   });
+  container.querySelector('#pr-sec-fitw')?.addEventListener('click', () => {
+    rs.secondaryFitMode = 'width';
+    if (secondaryViewportCtrl) {
+      secondaryViewportCtrl.rescaleInPlace();
+      container.querySelector('#pr-sec-fitw')?.classList.add('primary');
+    } else {
+      ctx.onRerender();
+    }
+  });
   container.querySelector('#pr-sec-zout')?.addEventListener('click', () => {
-    rs.secondaryScale = Math.max(0.55, Number((rs.secondaryScale - 0.15).toFixed(2)));
-    ctx.onRerender();
+    rs.secondaryFitMode = 'manual';
+    rs.secondaryScale = Math.max(0.5, Number((rs.secondaryScale - 0.15).toFixed(2)));
+    if (secondaryViewportCtrl) {
+      secondaryViewportCtrl.rescaleInPlace();
+      container.querySelector('#pr-sec-fitw')?.classList.remove('primary');
+    } else {
+      ctx.onRerender();
+    }
   });
   container.querySelector('#pr-sec-zin')?.addEventListener('click', () => {
-    rs.secondaryScale = Math.min(2.6, Number((rs.secondaryScale + 0.15).toFixed(2)));
-    ctx.onRerender();
+    rs.secondaryFitMode = 'manual';
+    rs.secondaryScale = Math.min(3.2, Number((rs.secondaryScale + 0.15).toFixed(2)));
+    if (secondaryViewportCtrl) {
+      secondaryViewportCtrl.rescaleInPlace();
+      container.querySelector('#pr-sec-fitw')?.classList.remove('primary');
+    } else {
+      ctx.onRerender();
+    }
   });
   container.querySelector('#pr-sec-close')?.addEventListener('click', () => {
     rs.inlineSplitMode = 'none';
-    if (rs.scale <= 0.82) rs.scale = 1.22;
     ctx.onRerender();
   });
 
@@ -1211,17 +1951,17 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   btnInCite?.addEventListener('click', () => {
     openPopupBelowButton(btnInCite, [
       {
-        label: 'Cite this document in Word - (Author, Date)',
+        label: 'Cite in Word at Cursor — (Author, Year)',
         iconName: 'quote',
         onClick: () => ctx.onCiteInWord(doc, false),
       },
       {
-        label: 'Cite this document in Word - Author (Year)',
+        label: 'Cite in Word at Cursor — Author (Year)',
         iconName: 'quote',
         onClick: () => ctx.onCiteInWord(doc, true),
       },
       {
-        label: 'Cite this using a snippet on the clipboard.',
+        label: 'Copy Formatted Citation Snippet',
         iconName: 'copy',
         onClick: () => {
           const snip = `${doc.authors_display} (${doc.year ?? 'n.d.'}). ${doc.title}. ${doc.venue || ''}`;
@@ -1230,7 +1970,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
         },
       },
       {
-        label: 'Copy BibTeX key to the clipboard.',
+        label: 'Copy BibTeX \\cite{key} to Clipboard',
         iconName: 'copy',
         onClick: () => {
           navigator.clipboard?.writeText(`\\cite{${doc.citekey}}`).catch(() => {});
@@ -1244,12 +1984,12 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   btnExplore?.addEventListener('click', () => {
     openPopupBelowButton(btnExplore, [
       {
-        label: 'Run Qiqqa Expedition on this document.',
+        label: 'Run Qiqqa Expedition on this document',
         iconName: 'expedition',
         onClick: () => ctx.onOpenExpedition(doc),
       },
       {
-        label: 'Explore this document in a brainstorm.',
+        label: 'Explore this document in a Brainstorm',
         iconName: 'brainstorm',
         onClick: () => ctx.onOpenBrainstorm(doc),
       },
@@ -1274,11 +2014,41 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   const btnZoom = container.querySelector<HTMLElement>('#pr-btn-zoom');
   btnZoom?.addEventListener('click', () => {
     openPopupBelowButton(btnZoom, [
+      { kind: 'header', label: 'Dynamic Fit & Zoom' },
+      {
+        label: 'Fit Full Stage Width (Auto-Reflow on Resize)',
+        checked: rs.fitMode === 'width' && rs.zoomLayout !== 'whole',
+        shortcut: 'W / Ctrl+0',
+        onClick: () => {
+          rs.fitMode = 'width';
+          if (rs.zoomLayout === 'whole') rs.zoomLayout = '1up';
+          rs.continuousScroll = true;
+          ctx.onRerender();
+        },
+      },
+      {
+        label: 'Fit Entire Page in Viewport',
+        checked: rs.fitMode === 'page',
+        shortcut: 'F',
+        onClick: () => {
+          rs.fitMode = 'page';
+          ctx.onRerender();
+        },
+      },
+      ...[75, 100, 125, 150, 200].map((pct) => ({
+        label: `Fixed Zoom: ${pct}%`,
+        checked: rs.fitMode === 'manual' && Math.round(rs.scale * 100) === pct,
+        onClick: () => {
+          rs.fitMode = 'manual';
+          rs.scale = pct / 100;
+          ctx.onRerender();
+        },
+      })),
+      { kind: 'separator' },
       { kind: 'header', label: 'Page Flow & Layout' },
       {
         label: '1 Page Across — Continuous Vertical Scroll',
         checked: rs.zoomLayout === '1up' && rs.continuousScroll,
-        shortcut: 'Ctrl+P',
         onClick: () => {
           rs.zoomLayout = '1up';
           rs.continuousScroll = true;
@@ -1288,6 +2058,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
       {
         label: '2 Pages Across — Continuous Spread Scroll',
         checked: rs.zoomLayout === '2up' && rs.continuousScroll,
+        shortcut: 'Alt+2',
         onClick: () => {
           rs.zoomLayout = '2up';
           rs.continuousScroll = true;
@@ -1304,40 +2075,16 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
         },
       },
       {
-        label: 'Single Page Only (Non-Scrolling Classic Fit)',
+        label: 'Single Page Only (Non-Scrolling Fit)',
         checked: !rs.continuousScroll && rs.zoomLayout === 'whole',
         onClick: () => {
           rs.zoomLayout = 'whole';
+          rs.fitMode = 'page';
           rs.continuousScroll = false;
           ctx.onRerender();
         },
       },
       { kind: 'separator' },
-      {
-        label: 'Zoom In (+18%)',
-        iconName: 'zoom_in',
-        shortcut: 'Ctrl++',
-        onClick: () => {
-          rs.scale = Math.min(3.0, Number((rs.scale + 0.18).toFixed(2)));
-          ctx.onRerender();
-        },
-      },
-      {
-        label: 'Zoom Out (-18%)',
-        iconName: 'zoom_out',
-        shortcut: 'Ctrl+-',
-        onClick: () => {
-          rs.scale = Math.max(0.5, Number((rs.scale - 0.18).toFixed(2)));
-          ctx.onRerender();
-        },
-      },
-      {
-        label: 'Fit Page Width (125%)',
-        onClick: () => {
-          rs.scale = 1.25;
-          ctx.onRerender();
-        },
-      },
       {
         label: 'Rotate Page Clockwise (90°)',
         iconName: 'rotate',
@@ -1346,13 +2093,11 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
           ctx.onRerender();
         },
       },
-      { kind: 'separator' },
       {
-        label: 'KOReader Smart Column Zoom',
+        label: 'KOReader Smart Margin Boost',
         checked: rs.columnCrop,
         onClick: () => {
           rs.columnCrop = !rs.columnCrop;
-          rs.scale = rs.columnCrop ? 1.48 : 1.22;
           ctx.onRerender();
         },
       },
@@ -1393,11 +2138,11 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
       { kind: 'header', label: 'Document Sections:' },
       { label: '1. Title & Abstract (p.1)', onClick: () => scrollReaderToPage(1, 'primary') },
       {
-        label: `2. Theoretical Model & Methods (p.${Math.min(totalPages, 2)})`,
+        label: `2. Methods & Architecture (p.${Math.min(totalPages, 2)})`,
         onClick: () => scrollReaderToPage(Math.min(totalPages, 2), 'primary'),
       },
       {
-        label: `3. Empirical Results & Tables (p.${Math.max(1, Math.floor(totalPages * 0.6))})`,
+        label: `3. Results & Tables (p.${Math.max(1, Math.floor(totalPages * 0.6))})`,
         onClick: () => scrollReaderToPage(Math.max(1, Math.floor(totalPages * 0.6)), 'primary'),
       },
       {
@@ -1405,6 +2150,15 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
         onClick: () => scrollReaderToPage(totalPages, 'primary'),
       },
     ]);
+  });
+
+  container.querySelector('#pr-btn-hist-back')?.addEventListener('click', () => {
+    if (rs.visitedCursor > 0) {
+      rs.visitedCursor -= 1;
+      scrollReaderToPage(rs.visitedHistory[rs.visitedCursor] ?? 1, 'primary', false);
+      const backBtn = container.querySelector<HTMLButtonElement>('#pr-btn-hist-back');
+      if (backBtn) backBtn.disabled = rs.visitedCursor <= 0;
+    }
   });
 
   container.querySelector('#pr-btn-prev')?.addEventListener('click', () => {
@@ -1417,7 +2171,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   });
   container.querySelector('#pr-btn-next')?.addEventListener('click', () => {
     if (isEpub) {
-      rs.epubChapterIdx += 1;
+      rs.epubChapterIdx = Math.min(epubChapters.length - 1, rs.epubChapterIdx + 1);
       ctx.onRerender();
     } else {
       scrollReaderToPage(Math.min(totalPages, rs.page + 1), 'primary');
@@ -1426,26 +2180,60 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   const pageIn = container.querySelector<HTMLInputElement>('#pr-page-input');
   pageIn?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
-      scrollReaderToPage(Number(pageIn.value) || 1, 'primary');
-    } else if (e.key === '+') {
-      e.preventDefault();
-      scrollReaderToPage(rs.page + 1, 'primary');
-    } else if (e.key === '-') {
-      e.preventDefault();
-      scrollReaderToPage(rs.page - 1, 'primary');
+      const target = Number(pageIn.value) || 1;
+      if (isEpub) {
+        rs.epubChapterIdx = Math.max(0, Math.min(epubChapters.length - 1, target - 1));
+        ctx.onRerender();
+      } else {
+        scrollReaderToPage(target, 'primary');
+      }
     }
   });
+
+  const extractFullDocumentTextFromProxy = async (): Promise<string> => {
+    if (!loadedPdfProxy) return `${doc.title}\n\n${doc.abstract_text}`;
+    const pagesTxt: string[] = [];
+    for (let p = 1; p <= loadedPdfProxy.numPages; p++) {
+      try {
+        const pageObj = await loadedPdfProxy.getPage(p);
+        const tc = await pageObj.getTextContent();
+        const s = tc.items
+          .map((it) => ('str' in it ? it.str : ''))
+          .join(' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (s) {
+          pagesTxt.push(s);
+        } else if (extra.ocrPages?.[p]?.text) {
+          pagesTxt.push(extra.ocrPages[p].text);
+        }
+      } catch {
+        if (extra.ocrPages?.[p]?.text) pagesTxt.push(extra.ocrPages[p].text);
+      }
+    }
+    return pagesTxt.length > 0 ? pagesTxt.join('\n\n') : `${doc.title}\n\n${doc.abstract_text}`;
+  };
 
   const btnMisc = container.querySelector<HTMLElement>('#pr-btn-misc');
   btnMisc?.addEventListener('click', () => {
     const curApp = loadAppearanceSettings();
     openPopupBelowButton(btnMisc, [
       {
-        label: 'Annotation Report (This Document / Library)',
+        label: `Run Local OCR on Page ${rs.page}`,
+        iconName: 'sparkles',
+        onClick: () => void triggerLocalOcr('page'),
+      },
+      {
+        label: `Run Local OCR on Entire PDF (${totalPages} pages)`,
+        iconName: 'sparkles',
+        onClick: () => void triggerLocalOcr('all'),
+      },
+      { kind: 'separator' },
+      {
+        label: 'Annotation Report (This Document)',
         iconName: 'report',
         onClick: () => ctx.onOpenAnnotationReport(doc),
       },
-      { kind: 'separator' },
       {
         label: 'Sioyek Visual Focus Reading Ruler',
         iconName: 'ruler',
@@ -1471,8 +2259,8 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
         iconName: 'split',
         onClick: () => {
           rs.inlineSplitMode = 'vertical';
-          if (rs.scale > 0.85) rs.scale = 0.78;
-          rs.secondaryScale = 0.78;
+          rs.fitMode = 'width';
+          rs.secondaryFitMode = 'width';
           rs.secondaryPage = totalPages;
           ctx.onRerender();
         },
@@ -1489,23 +2277,27 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
       },
       { kind: 'separator' },
       {
-        label: 'Open the Library that contains this PDF.',
+        label: 'Open Parent Library',
         iconName: 'library',
         onClick: ctx.onOpenParentLibrary,
       },
       {
-        label: 'Speed read this PDF (RSVP).',
+        label: 'Speed Read PDF (RSVP Full Text)',
         iconName: 'play',
-        onClick: () => ctx.onOpenSpeedRead(doc.abstract_text, doc.title),
+        onClick: () => {
+          void extractFullDocumentTextFromProxy().then((txt) => ctx.onOpenSpeedRead(txt, doc.title));
+        },
       },
       {
-        label: ctx.ttsPlaying ? 'Stop reading out loud' : 'Read page out loud.',
+        label: ctx.ttsPlaying ? 'Stop Reading Out Loud' : 'Read Page Out Loud',
         iconName: 'speaker',
         checked: ctx.ttsPlaying,
-        onClick: () => ctx.onToggleReadAloud(doc),
+        onClick: () => {
+          void extractFullDocumentTextFromProxy().then((txt) => ctx.onToggleReadAloud(doc, txt));
+        },
       },
       {
-        label: 'View negative (dark-paper contrast mode).',
+        label: 'View Negative (Dark-Paper Contrast Mode)',
         iconName: 'moon',
         checked: rs.negativeMode,
         onClick: () => {
@@ -1515,86 +2307,140 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
       },
       { kind: 'separator' },
       {
-        label: 'Copy extracted PDF text to Clipboard.',
+        label: 'Copy Full Extracted PDF/OCR Text to Clipboard',
         iconName: 'notes',
         onClick: () => {
-          navigator.clipboard?.writeText(`${doc.title}\n\n${doc.abstract_text}`).catch(() => {});
-          ctx.onToast('Copied extracted document text to clipboard');
+          void extractFullDocumentTextFromProxy().then((txt) => {
+            navigator.clipboard?.writeText(txt).catch(() => {});
+            ctx.onToast('Copied full extracted PDF/OCR text to clipboard');
+          });
         },
       },
       {
-        label: 'Print document.',
+        label: 'Print Document',
         iconName: 'print',
         onClick: () => window.print(),
       },
     ]);
   });
 
-  // Real Multi-Page Full-Text In-PDF Search (scans all pages in PDF.js proxy!)
-  const runInPdfSearch = async (q: string) => {
-    rs.inPdfQuery = q;
+  // Real Multi-Page Full-Text + OCR In-PDF Search (finds ALL occurrences per page, highlights on page & jumps!)
+  const runInPdfSearch = async (q: string, stepDirection: 0 | 1 | -1 = 0) => {
     const clean = q.trim().toLowerCase();
-    if (!clean) {
-      rs.inPdfHits = [];
-      ctx.onRerender();
+    if (stepDirection !== 0 && clean === rs.inPdfQuery.trim().toLowerCase() && rs.inPdfHits.length > 0) {
+      rs.inPdfActiveIdx =
+        (rs.inPdfActiveIdx + stepDirection + rs.inPdfHits.length) % rs.inPdfHits.length;
+      updateSearchUiInPlace(true);
       return;
     }
-    const hits: { page: number; snippet: string }[] = [];
+
+    rs.inPdfQuery = q;
+    rs.inPdfActiveIdx = 0;
+    if (!clean) {
+      rs.inPdfHits = [];
+      updateSearchUiInPlace(false);
+      return;
+    }
+
+    const hits: InPdfMatchItem[] = [];
     if (loadedPdfProxy) {
       for (let p = 1; p <= loadedPdfProxy.numPages; p++) {
+        let pageStr = '';
         try {
           const pageObj = await loadedPdfProxy.getPage(p);
           const tc = await pageObj.getTextContent();
-          const pageStr = tc.items
+          pageStr = tc.items
             .map((it) => ('str' in it ? it.str : ''))
             .join(' ')
-            .replace(/\s+/g, ' ');
-          const idx = pageStr.toLowerCase().indexOf(clean);
-          if (idx >= 0) {
-            const start = Math.max(0, idx - 48);
-            const end = Math.min(pageStr.length, idx + clean.length + 72);
-            hits.push({
-              page: p,
-              snippet: `${start > 0 ? '…' : ''}${pageStr.slice(start, end)}${end < pageStr.length ? '…' : ''}`,
-            });
-          }
+            .replace(/\s+/g, ' ')
+            .trim();
         } catch {
           // ignore
         }
+        if (!pageStr && extra.ocrPages?.[p]?.text) {
+          pageStr = extra.ocrPages[p].text.replace(/\s+/g, ' ').trim();
+        }
+        if (!pageStr) continue;
+
+        const lower = pageStr.toLowerCase();
+        let pos = 0;
+        let matchIdxOnPage = 0;
+        while (pos <= lower.length - clean.length) {
+          const idx = lower.indexOf(clean, pos);
+          if (idx < 0) break;
+          const start = Math.max(0, idx - 44);
+          const end = Math.min(pageStr.length, idx + clean.length + 64);
+          hits.push({
+            page: p,
+            matchIdxOnPage,
+            snippet: `${start > 0 ? '…' : ''}${pageStr.slice(start, end)}${end < pageStr.length ? '…' : ''}`,
+          });
+          matchIdxOnPage += 1;
+          pos = idx + Math.max(1, clean.length);
+        }
       }
-    }
-    if (hits.length === 0) {
-      const sentences = `${doc.title}. ${doc.abstract_text}`.split(/(?<=[.!?])\s+/);
-      sentences.forEach((s, idx) => {
-        if (s.toLowerCase().includes(clean)) {
-          hits.push({ page: Math.min(totalPages, idx + 1), snippet: s });
+    } else if (isEpub) {
+      epubChapters.forEach((ch, chIdx) => {
+        const lower = ch.plain_text.toLowerCase();
+        const idx = lower.indexOf(clean);
+        if (idx >= 0) {
+          hits.push({
+            page: chIdx + 1,
+            matchIdxOnPage: 0,
+            snippet: ch.plain_text.slice(Math.max(0, idx - 40), idx + clean.length + 60),
+          });
         }
       });
     }
+
     if (hits.length === 0) {
       ctx.onToast(`No occurrences of "${q}" found in this document`);
     }
     rs.inPdfHits = hits;
-    ctx.onRerender();
+    rs.inPdfActiveIdx = 0;
+    updateSearchUiInPlace(hits.length > 0);
   };
 
   const pdfS = container.querySelector<HTMLInputElement>('#pr-pdf-search');
+  let searchDebounceTimer = 0;
+  pdfS?.addEventListener('input', (ev) => {
+    if ((ev as InputEvent).isComposing) return;
+    if (searchDebounceTimer) window.clearTimeout(searchDebounceTimer);
+    const val = pdfS.value;
+    if (!val.trim()) {
+      void runInPdfSearch('', 0);
+      return;
+    }
+    searchDebounceTimer = window.setTimeout(() => {
+      void runInPdfSearch(val, 0);
+    }, 150);
+  });
   pdfS?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') void runInPdfSearch(pdfS.value);
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (searchDebounceTimer) window.clearTimeout(searchDebounceTimer);
+      void runInPdfSearch(pdfS.value, e.shiftKey ? -1 : 1);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (searchDebounceTimer) window.clearTimeout(searchDebounceTimer);
+      pdfS.value = '';
+      void runInPdfSearch('', 0);
+      container.querySelector<HTMLElement>('#pr-stage')?.focus({ preventScroll: true });
+    }
   });
-  container.querySelector('#pr-clear-search')?.addEventListener('click', () => void runInPdfSearch(''));
-  container.querySelector('#pr-close-hits')?.addEventListener('click', () => {
-    rs.inPdfHits = [];
-    ctx.onRerender();
+  container.querySelector('#pr-search-prev')?.addEventListener('click', () => {
+    if (pdfS) void runInPdfSearch(pdfS.value, -1);
   });
-  container.querySelectorAll<HTMLElement>('[data-hit-page]').forEach((el) =>
-    el.addEventListener('click', () => {
-      const hp = Number(el.dataset.hitPage) || 1;
-      scrollReaderToPage(hp, 'primary');
-    })
-  );
+  container.querySelector('#pr-search-next')?.addEventListener('click', () => {
+    if (pdfS) void runInPdfSearch(pdfS.value, 1);
+  });
+  container.querySelector('#pr-clear-search')?.addEventListener('click', () => {
+    if (pdfS) pdfS.value = '';
+    void runInPdfSearch('', 0);
+  });
 
-  // Left accordions (edge toggles are managed by mountAdaptiveSidebarStage)
+  // Left accordions & links
   container.querySelectorAll<HTMLButtonElement>('[data-pr-acc]').forEach((b) =>
     b.addEventListener('click', () => {
       const k = b.dataset.prAcc!;
@@ -1606,7 +2452,10 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
     b.addEventListener('click', () => ctx.onOpenOtherDoc(b.dataset.openOther!))
   );
   container.querySelectorAll<HTMLButtonElement>('[data-kw-search]').forEach((b) =>
-    b.addEventListener('click', () => void runInPdfSearch(b.dataset.kwSearch!))
+    b.addEventListener('click', () => {
+      if (pdfS) pdfS.value = b.dataset.kwSearch!;
+      void runInPdfSearch(b.dataset.kwSearch!, 0);
+    })
   );
   container.querySelector('#pr-link-doc-btn')?.addEventListener('click', () => {
     const target = (container.querySelector('#pr-link-doc-sel') as HTMLSelectElement | null)?.value;
@@ -1639,56 +2488,175 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
     })
   );
 
-  // Wire Hand Drag-to-Pan, Ctrl+Wheel Smooth Zoom, Text Highlighting, & EPUB Selection
-  wireStageLevelInteractions(container, ctx, extra, isEpub, refreshRightMetadataInPlace);
+  // Wire Hand Drag-to-Pan, Smooth In-Place Ctrl+Wheel Zoom, Multi-Page Text Highlighting, & EPUB Selection
+  wireStageLevelInteractions(
+    container,
+    ctx,
+    extra,
+    isEpub,
+    refreshRightMetadataInPlace,
+    () => primaryViewportCtrl?.rescaleInPlace()
+  );
 
-  // Reader Keyboard Shortcuts (Ctrl+M, Ctrl+A, Ctrl+H, Ctrl+I, Ctrl+S, Ctrl+R, Ctrl+B, Ctrl+P, F11)
-  container.querySelector<HTMLElement>('#pr-root-focus')?.addEventListener('keydown', (e) => {
+  // Comprehensive Reader Keyboard Navigation & Shortcuts
+  const rootFocus = container.querySelector<HTMLElement>('#pr-root-focus');
+  rootFocus?.addEventListener('keydown', (e) => {
     const tag = (e.target as HTMLElement).tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement).isContentEditable) {
+      return;
+    }
+
+    const priStage = container.querySelector<HTMLElement>('#pr-stage');
+    if (e.key === 'Escape' && rs.fullScreen) {
+      e.preventDefault();
+      rs.fullScreen = false;
+      ctx.onRerender();
+      return;
+    }
     if (e.key === 'F11') {
       e.preventDefault();
       rs.fullScreen = !rs.fullScreen;
       ctx.onRerender();
-    } else if (e.ctrlKey || e.metaKey) {
+      return;
+    }
+
+    // Standard reading navigation (Space, PageDown/Up, Arrows, Home/End, W, F)
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.key === ' ' && priStage) {
+        e.preventDefault();
+        priStage.scrollBy({ top: (e.shiftKey ? -0.85 : 0.85) * priStage.clientHeight, behavior: 'smooth' });
+        return;
+      }
+      if (e.key === 'PageDown') {
+        e.preventDefault();
+        if (rs.continuousScroll && priStage) {
+          priStage.scrollBy({ top: 0.88 * priStage.clientHeight, behavior: 'smooth' });
+        } else {
+          scrollReaderToPage(rs.page + 1, 'primary');
+        }
+        return;
+      }
+      if (e.key === 'PageUp') {
+        e.preventDefault();
+        if (rs.continuousScroll && priStage) {
+          priStage.scrollBy({ top: -0.88 * priStage.clientHeight, behavior: 'smooth' });
+        } else {
+          scrollReaderToPage(rs.page - 1, 'primary');
+        }
+        return;
+      }
+      if (e.key === 'ArrowDown' && priStage) {
+        e.preventDefault();
+        priStage.scrollBy({ top: 76, behavior: 'auto' });
+        return;
+      }
+      if (e.key === 'ArrowUp' && priStage) {
+        e.preventDefault();
+        priStage.scrollBy({ top: -76, behavior: 'auto' });
+        return;
+      }
+      if (e.key === 'Home') {
+        e.preventDefault();
+        scrollReaderToPage(1, 'primary');
+        return;
+      }
+      if (e.key === 'End') {
+        e.preventDefault();
+        scrollReaderToPage(totalPages, 'primary');
+        return;
+      }
+      if (e.key.toLowerCase() === 'w') {
+        e.preventDefault();
+        applyFitWidthNow();
+        return;
+      }
+      if (e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        applyFitPageNow();
+        return;
+      }
+    }
+
+    if (e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (e.key === 'ArrowLeft' && rs.visitedCursor > 0) {
+        e.preventDefault();
+        rs.visitedCursor -= 1;
+        scrollReaderToPage(rs.visitedHistory[rs.visitedCursor] ?? 1, 'primary', false);
+        return;
+      }
+      if (e.key === 'ArrowRight' && rs.visitedCursor < rs.visitedHistory.length - 1) {
+        e.preventDefault();
+        rs.visitedCursor += 1;
+        scrollReaderToPage(rs.visitedHistory[rs.visitedCursor] ?? 1, 'primary', false);
+        return;
+      }
+      if (e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setMode('annotation');
+        return;
+      }
+    }
+
+    if (e.ctrlKey || e.metaKey) {
       const k = e.key.toLowerCase();
       if (k === 'm') {
         e.preventDefault();
         setMode('hand');
-      } else if (k === 'a') {
-        e.preventDefault();
-        setMode('annotation');
       } else if (k === 'h') {
         e.preventDefault();
         setMode('highlight');
       } else if (k === 'i') {
         e.preventDefault();
         setMode('ink');
-      } else if (k === 's') {
-        e.preventDefault();
-        setMode('select');
       } else if (k === 'r') {
         e.preventDefault();
         setMode('camera');
       } else if (k === 'b') {
         e.preventDefault();
         ctx.onOpenSniffer(doc);
-      } else if (k === 'p') {
-        e.preventDefault();
-        rs.zoomLayout = rs.zoomLayout === '1up' ? '2up' : '1up';
-        ctx.onRerender();
       } else if (k === 'g') {
         e.preventDefault();
         pageIn?.focus();
         pageIn?.select();
+      } else if (k === 'z' && rs.toolMode === 'ink') {
+        e.preventDefault();
+        const strokes = extra.inkStrokes?.[rs.page];
+        if (strokes && strokes.length > 0) {
+          strokes.pop();
+          ctx.onMutateDoc(doc);
+          const sh = container.querySelector<HTMLElement>(`#pr-stage [data-page-sheet="${rs.page}"]`);
+          if (sh) {
+            const sr = sh.getBoundingClientRect();
+            drawPageInkOverlayInSheet(sh, extra, rs.page, sr.width, sr.height);
+          }
+        }
+      } else if (k === '0') {
+        e.preventDefault();
+        applyFitWidthNow();
       } else if (k === '=' || k === '+') {
         e.preventDefault();
-        rs.scale = Math.min(3.0, Number((rs.scale + 0.15).toFixed(2)));
-        ctx.onRerender();
+        applyZoomDelta(0.15);
       } else if (k === '-') {
         e.preventDefault();
-        rs.scale = Math.max(0.5, Number((rs.scale - 0.15).toFixed(2)));
-        ctx.onRerender();
+        applyZoomDelta(-0.15);
+      }
+    }
+  });
+
+  // Restore search focus OR automatically focus #pr-stage so keyboard shortcuts & scrolling work immediately!
+  window.requestAnimationFrame(() => {
+    if (wasSearchFocused) {
+      const nextSearch = container.querySelector<HTMLInputElement>('#pr-pdf-search');
+      if (nextSearch) {
+        nextSearch.focus({ preventScroll: true });
+        if (prevSearchCaret) nextSearch.setSelectionRange(prevSearchCaret[0], prevSearchCaret[1]);
+      }
+      return;
+    }
+    const active = document.activeElement;
+    if (!active || active === document.body || !document.querySelector('.qiqqa-modal-backdrop, .q-drawer-backdrop')) {
+      if (!active || active === document.body) {
+        container.querySelector<HTMLElement>('#pr-stage')?.focus({ preventScroll: true });
       }
     }
   });
@@ -1700,11 +2668,37 @@ function highlightTermHtml(snippet: string, term: string): string {
   const rx = new RegExp(`(${clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'ig');
   return escapeHtml(snippet).replace(
     rx,
-    '<strong style="color:#dc2626;background:#fee2e2;padding:0 2px;border-radius:2px;">$1</strong>'
+    '<strong style="color:var(--accent-danger, #dc2626);background:rgba(250,204,21,0.32);padding:0 2px;border-radius:2px;">$1</strong>'
   );
 }
 
-function renderFloatingSubToolbarHtml(rs: PdfReaderTabState): string {
+function renderFloatingSubToolbarHtml(
+  rs: PdfReaderTabState,
+  isEpub: boolean,
+  epubChapters: EpubChapterPayload[]
+): string {
+  if (isEpub) {
+    return `
+      <div class="pdf-subtoolbar-strip">
+        <span style="font-weight:700;font-size:11.5px;">EPUB Typography:</span>
+        <select id="pr-epub-font" style="padding:2px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:11px;">
+          <option value="serif" ${rs.epubTypo.fontFamily === 'serif' ? 'selected' : ''}>Book Serif</option>
+          <option value="sans" ${rs.epubTypo.fontFamily === 'sans' ? 'selected' : ''}>Clean Sans</option>
+          <option value="mono" ${rs.epubTypo.fontFamily === 'mono' ? 'selected' : ''}>Monospace</option>
+        </select>
+        <button class="aug-small-btn" id="pr-epub-fdec">A−</button>
+        <span style="font-size:11px;font-variant-numeric:tabular-nums;">${rs.epubTypo.fontSizePx}px</span>
+        <button class="aug-small-btn" id="pr-epub-finc">A+</button>
+        <select id="pr-epub-ch-sel" style="padding:2px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:11px;max-width:240px;">
+          ${epubChapters
+            .map(
+              (ch, i) =>
+                `<option value="${i}" ${i === rs.epubChapterIdx ? 'selected' : ''}>${i + 1}. ${escapeHtml(ch.title)}</option>`
+            )
+            .join('')}
+        </select>
+      </div>`;
+  }
   if (rs.toolMode === 'highlight') {
     const activeCol = getActiveHighlightColor(rs);
     return `
@@ -1733,7 +2727,7 @@ function renderFloatingSubToolbarHtml(rs: PdfReaderTabState): string {
             title="Toggle Highlighter Eraser — click any highlight on a page to erase it"
           >${icon('eraser', 13)} Eraser</button>
         </div>
-        <span class="q-semantic-pill" style="background:${rs.highlightEraseMode ? '#fee2e2' : hexToRgba(activeCol.hex, 0.35)};">
+        <span class="q-semantic-pill ${rs.highlightEraseMode ? 'erase-active' : ''}" style="background:${rs.highlightEraseMode ? '' : hexToRgba(activeCol.hex, 0.35)};">
           ${rs.highlightEraseMode ? '🧹 Click any highlight to erase' : `Active: ${escapeHtml(activeCol.label)} — Select text on any page`}
         </span>
       </div>`;
@@ -1764,7 +2758,7 @@ function renderFloatingSubToolbarHtml(rs: PdfReaderTabState): string {
       <div class="pdf-subtoolbar-strip">
         <button class="aug-small-btn ${!rs.selectBlockMode ? 'primary' : ''}" id="pr-sub-sel-sent">Sentence Select</button>
         <button class="aug-small-btn ${rs.selectBlockMode ? 'primary' : ''}" id="pr-sub-sel-blk">Block / Table Select</button>
-        <span style="font-size:11px;color:var(--q-muted);">Select text on any page for Qiqqa Action &amp; Quick 12-Colour Highlight Popup · Scroll freely across all pages!</span>
+        <span style="font-size:11px;color:var(--q-muted);">Select text on any page for 12-Colour Quick Highlight &amp; Citation Actions · Press <strong>W</strong> for Full Width!</span>
       </div>`;
   }
   if (rs.toolMode === 'ink') {
@@ -1775,11 +2769,12 @@ function renderFloatingSubToolbarHtml(rs: PdfReaderTabState): string {
         ${inkPalette
           .map(
             (hex) =>
-              `<button class="q-hl-swatch ${!rs.inkEraseMode && rs.inkColor.toLowerCase() === hex ? 'active' : ''}" data-ink-swatch="${hex}" style="background:${hex};border-color:${hex};width:18px;height:18px;"></button>`
+              `<button class="q-hl-swatch ${!rs.inkEraseMode && rs.inkColor.toLowerCase() === hex ? 'active' : ''}" data-ink-swatch="${hex}" style="background:${hex};border-color:#94a3b8;width:18px;height:18px;"></button>`
           )
           .join('')}
         <input type="color" id="pr-ink-col" value="${escapeHtml(rs.inkColor)}" style="width:24px;height:22px;padding:0;border:1px solid var(--q-veryverydark);" title="Custom Ink Colour" />
-        <button class="aug-small-btn ${rs.inkEraseMode ? 'primary' : ''}" id="pr-ink-erase">${icon('eraser', 13)} Stroke Erase</button>
+        <button class="aug-small-btn ${rs.inkEraseMode ? 'primary' : ''}" id="pr-ink-erase">${icon('eraser', 13)} Erase</button>
+        <button class="aug-small-btn" id="pr-ink-undo" title="Undo Last Ink Stroke (Ctrl+Z)">↶ Undo</button>
         <button class="aug-small-btn" id="pr-ink-clear">Clear Page</button>
       </div>`;
   }
@@ -1787,31 +2782,49 @@ function renderFloatingSubToolbarHtml(rs: PdfReaderTabState): string {
     return `
       <div class="pdf-subtoolbar-strip">
         <span style="font-weight:700;font-size:11.5px;">Snapshot Camera (Ctrl+R):</span>
-        <span style="font-size:11px;color:var(--q-muted);">Drag a rectangle over any diagram, equation, or table to capture PNG, send to IronCalc Excel, or create an FSRS Image-Occlusion card.</span>
+        <span style="font-size:11px;color:var(--q-muted);">Drag a rectangle over any diagram, equation, or table to capture PNG, send real table cells to Excel, or create an FSRS card.</span>
       </div>`;
   }
   return '';
 }
 
+function renderVanillaReferenceStageHtml(doc: DocRecord, extra: DocExtraUserMeta): string {
+  return `
+    <div style="max-width:760px;width:94%;margin:24px auto;padding:26px 30px;background:var(--q-surface);color:var(--q-text);border:1px solid var(--q-veryverydark);border-radius:8px;box-shadow:0 4px 18px rgba(0,0,0,0.12);" class="qiqqa-selectable">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+        <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--q-bibtex-missing);border:1px solid var(--q-verydark);">
+          Bibliographic Reference Record (No Local PDF Attached Yet)
+        </span>
+        <span style="font-size:11.5px;color:var(--q-muted);font-family:Consolas,monospace;">@${escapeHtml(doc.citekey)}</span>
+      </div>
+      <h2 style="margin:0 0 8px 0;font-size:19px;line-height:1.35;">${escapeHtml(doc.title)}</h2>
+      <div style="font-size:13px;font-weight:600;color:var(--q-link);margin-bottom:4px;">${escapeHtml(doc.authors_display)}</div>
+      <div style="font-size:12px;color:var(--q-muted);margin-bottom:16px;">
+        ${escapeHtml(doc.venue || 'Journal / Venue')} (${doc.year ?? 'n.d.'})${doc.doi ? ` · DOI: <code>${escapeHtml(doc.doi)}</code>` : ''}
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px;">
+        <button class="aug-small-btn primary" id="pr-vanilla-attach" style="padding:5px 12px;">${icon('import', 13)} Attach Local PDF / EPUB…</button>
+        <button class="aug-small-btn" id="pr-vanilla-doi" style="padding:5px 12px;">${icon('globe', 13)} ${doc.doi ? 'Open Publisher DOI Page ↗' : 'Find Full-Text Online ↗'}</button>
+        <button class="aug-small-btn" id="pr-vanilla-sniffer" style="padding:5px 12px;">Verify in BibTeX Sniffer</button>
+      </div>
+      <div style="padding:14px 16px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:6px;line-height:1.6;font-size:12.5px;">
+        <strong style="display:block;margin-bottom:6px;">Abstract &amp; Notes</strong>
+        <div>${escapeHtml(doc.abstract_text || 'No abstract stored yet. Attach a PDF or run BibTeX Sniffer to enrich.')}</div>
+        ${extra.comments ? `<div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--q-verydark);"><strong>Researcher Notes:</strong> ${escapeHtml(extra.comments)}</div>` : ''}
+      </div>
+    </div>
+  `;
+}
+
 function renderContinuousPdfPlaceholdersHtml(
-  _doc: DocRecord,
   rs: PdfReaderTabState,
   totalPages: number,
   pane: 'primary' | 'secondary'
 ): string {
-  const scale =
-    pane === 'secondary'
-      ? rs.secondaryScale
-      : rs.zoomLayout === '2up'
-        ? rs.scale * 0.76
-        : rs.zoomLayout === 'nup'
-          ? 0.42
-          : rs.zoomLayout === 'whole'
-            ? 0.94
-            : rs.scale;
-
-  const estWidth = Math.round(612 * scale);
-  const estHeight = Math.round(792 * scale);
+  const initScale = pane === 'secondary' ? rs.secondaryScale : rs.zoomLayout === 'nup' ? 0.44 : rs.scale;
+  const isLandscapeRot = rs.rotationDeg === 90 || rs.rotationDeg === 270;
+  const estWidth = Math.round((isLandscapeRot ? 792 : 612) * initScale);
+  const estHeight = Math.round((isLandscapeRot ? 612 : 792) * initScale);
 
   const pageNumbers: number[] = [];
   if (pane === 'primary' && !rs.continuousScroll && rs.zoomLayout === 'whole') {
@@ -1827,14 +2840,16 @@ function renderContinuousPdfPlaceholdersHtml(
         class="pdf-page-sheet ${rs.negativeMode ? 'negative' : ''}"
         data-page-sheet="${pNum}"
         data-pane="${pane}"
-        style="width:${estWidth}px;min-height:${estHeight}px;transform:rotate(${rs.rotationDeg}deg);"
+        style="width:${estWidth}px;min-height:${estHeight}px;"
       >
         <canvas data-pdf-page-canvas="${pNum}" class="pdf-canvas-el" style="width:${estWidth}px;height:${estHeight}px;"></canvas>
+        <div class="pdf-paper-tint-layer"></div>
+        <div data-pdf-search-layer="${pNum}" class="pdf-search-hit-layer"></div>
         <div data-pdf-hl-layer="${pNum}" class="pdf-hl-layer"></div>
         <div
           data-pdf-text-layer="${pNum}"
           class="pdf-text-layer qiqqa-selectable"
-          style="pointer-events:${rs.toolMode === 'select' || rs.toolMode === 'highlight' ? 'auto' : 'none'};"
+          style="pointer-events:${(rs.toolMode === 'select' || rs.toolMode === 'highlight') && !rs.highlightEraseMode ? 'auto' : 'none'};"
         ></div>
         <canvas
           data-pdf-ink-overlay="${pNum}"
@@ -1856,88 +2871,122 @@ async function setupLazyPdfViewport(opts: {
   pane: 'primary' | 'secondary';
   ctx: QiqqaReaderCtx;
   extra: DocExtraUserMeta;
+  cleanupGroup: StageCleanupGroup;
   refreshRightMetadataInPlace: () => void;
+  paintSearchHighlightsOnSheet: (sheet: HTMLElement, pageNum: number) => void;
+  onPageChanged?: (pageNum: number) => void;
+  onPageHydratedInfo?: (pageNum: number, textItemCount: number) => void;
+  onScaleUpdated?: (appliedScale: number) => void;
   initialPage: number;
-}): Promise<IntersectionObserver | null> {
-  const { stageEl, pdfDoc, pane, ctx, extra, refreshRightMetadataInPlace, initialPage } = opts;
+}): Promise<{ rescaleInPlace: () => void; forceHydratePage: (p: number) => Promise<void> }> {
+  const {
+    stageEl,
+    pdfDoc,
+    pane,
+    ctx,
+    extra,
+    cleanupGroup,
+    refreshRightMetadataInPlace,
+    paintSearchHighlightsOnSheet,
+    onPageHydratedInfo,
+    onScaleUpdated,
+    initialPage,
+  } = opts;
   const rs = ctx.rState;
-  const effectiveScale =
-    pane === 'secondary'
-      ? rs.secondaryScale
-      : rs.zoomLayout === '2up'
-        ? rs.scale * 0.76
-        : rs.zoomLayout === 'nup'
-          ? 0.42
-          : rs.zoomLayout === 'whole'
-            ? 0.94
-            : rs.scale;
 
-  // Size sheets accurately from Page 1's actual aspect ratio
+  let basePageWidthPt = 612;
+  let basePageHeightPt = 792;
   try {
     const firstPage = await pdfDoc.getPage(1);
-    const vp1 = firstPage.getViewport({ scale: effectiveScale });
-    const exactW = Math.floor(vp1.width);
-    const exactH = Math.floor(vp1.height);
+    const vpUnit = firstPage.getViewport({
+      scale: 1,
+      rotation: ((firstPage.rotate || 0) + rs.rotationDeg) % 360,
+    });
+    basePageWidthPt = Math.max(72, vpUnit.width);
+    basePageHeightPt = Math.max(72, vpUnit.height);
+  } catch {
+    // keep standard US Letter fallback
+  }
+
+  let effectiveScale = computeTargetScaleForStage(stageEl, rs, pane, basePageWidthPt, basePageHeightPt);
+  if (pane === 'primary') {
+    rs.scale = effectiveScale;
+    onScaleUpdated?.(effectiveScale);
+  } else {
+    rs.secondaryScale = effectiveScale;
+  }
+
+  const renderedAtScale = new Map<number, number>();
+  const renderingPages = new Set<number>();
+
+  const applyPlaceholderGeometry = () => {
+    const exactW = Math.floor(basePageWidthPt * effectiveScale * (rs.columnCrop ? 1.14 : 1));
+    const exactH = Math.floor(basePageHeightPt * effectiveScale * (rs.columnCrop ? 1.14 : 1));
     stageEl.querySelectorAll<HTMLElement>('[data-page-sheet]').forEach((sheet) => {
       sheet.style.width = `${exactW}px`;
       sheet.style.minHeight = `${exactH}px`;
+      const cv = sheet.querySelector<HTMLCanvasElement>('[data-pdf-page-canvas]');
+      if (cv && !renderedAtScale.has(Number(sheet.dataset.pageSheet) || 1)) {
+        cv.style.width = `${exactW}px`;
+        cv.style.height = `${exactH}px`;
+      }
       const pNum = Number(sheet.dataset.pageSheet) || 1;
+      drawPageInkOverlayInSheet(sheet, extra, pNum, exactW, exactH);
       paintPageHighlightsInPlace(sheet, pNum, ctx, extra, refreshRightMetadataInPlace);
       paintPageBoxesInPlace(sheet, pNum, ctx, extra, refreshRightMetadataInPlace);
       wireSingleSheetOverlayEvents(sheet, pNum, ctx, extra, refreshRightMetadataInPlace);
     });
-  } catch {
-    // fallback keeps estimated dimensions
-  }
+  };
 
-  const renderedPages = new Set<number>();
-  const renderingPages = new Set<number>();
+  applyPlaceholderGeometry();
 
-  const hydratePage = async (pNum: number) => {
+  const hydratePage = async (pNum: number, force = false) => {
     if (pNum < 1 || pNum > pdfDoc.numPages) return;
-    if (renderedPages.has(pNum) || renderingPages.has(pNum)) return;
+    if (!force && renderedAtScale.get(pNum) === effectiveScale) return;
+    if (renderingPages.has(pNum)) return;
     const sheet = stageEl.querySelector<HTMLElement>(`[data-page-sheet="${pNum}"]`);
     const cv = sheet?.querySelector<HTMLCanvasElement>(`[data-pdf-page-canvas="${pNum}"]`);
     if (!sheet || !cv) return;
 
+    const targetScaleSnapshot = effectiveScale;
     renderingPages.add(pNum);
     try {
       const textHost = sheet.querySelector<HTMLElement>(`[data-pdf-text-layer="${pNum}"]`);
       const dim = await renderPdfPageToCanvas(pdfDoc, pNum, cv, {
-        scale: effectiveScale,
+        scale: targetScaleSnapshot,
+        rotation: rs.rotationDeg,
         columnCrop: rs.columnCrop,
         textLayerHost: textHost,
+        ocrOverride: extra.ocrPages?.[pNum] ?? null,
       });
       sheet.style.width = `${dim.width}px`;
       sheet.style.minHeight = `${dim.height}px`;
-      drawPageInkOverlayInSheet(sheet, rs, pNum, dim.width, dim.height);
+      drawPageInkOverlayInSheet(sheet, extra, pNum, dim.width, dim.height);
       paintPageHighlightsInPlace(sheet, pNum, ctx, extra, refreshRightMetadataInPlace);
       paintPageBoxesInPlace(sheet, pNum, ctx, extra, refreshRightMetadataInPlace);
-      renderedPages.add(pNum);
+      paintSearchHighlightsOnSheet(sheet, pNum);
+      renderedAtScale.set(pNum, targetScaleSnapshot);
+      onPageHydratedInfo?.(pNum, dim.textItemCount);
     } catch {
-      // ignore cancelled page render
+      // ignore cancelled render
     } finally {
       renderingPages.delete(pNum);
     }
   };
 
-  // Scroll immediately to `initialPage` before user starts scrolling
   if (initialPage > 1) {
     const targetSheet = stageEl.querySelector<HTMLElement>(`[data-page-sheet="${initialPage}"]`);
     if (targetSheet) {
-      stageEl.scrollTop = Math.max(0, targetSheet.offsetTop - 10);
+      stageEl.scrollTop = Math.max(0, targetSheet.offsetTop - 8);
     }
   }
 
-  // Eagerly hydrate initial visible neighborhood
   for (const p of [initialPage - 1, initialPage, initialPage + 1, initialPage + 2]) {
     if (p >= 1 && p <= pdfDoc.numPages) void hydratePage(p);
   }
 
-  // IntersectionObserver for smooth lazy rendering across 1..500+ pages
-  let observer: IntersectionObserver | null = null;
   if (typeof IntersectionObserver !== 'undefined') {
-    observer = new IntersectionObserver(
+    const observer = new IntersectionObserver(
       (entries) => {
         for (const ent of entries) {
           if (ent.isIntersecting) {
@@ -1946,16 +2995,110 @@ async function setupLazyPdfViewport(opts: {
           }
         }
       },
-      { root: stageEl, rootMargin: '950px 0px' }
+      { root: stageEl, rootMargin: '900px 0px' }
     );
     stageEl.querySelectorAll<HTMLElement>('[data-page-sheet]').forEach((sheet) => {
-      observer!.observe(sheet);
+      observer.observe(sheet);
     });
-  } else {
-    for (let p = 1; p <= Math.min(pdfDoc.numPages, 12); p++) void hydratePage(p);
+    cleanupGroup.observers.push(observer);
   }
 
-  // 60fps Scroll-Spy updating Page X of N in the toolbar as user scrolls!
+  // Smooth In-Place Rescale (used by Fit Width, Fit Page, ResizeObserver, +/- Buttons, & Ctrl+Wheel!)
+  let hydrateTimer = 0;
+  const rescaleInPlace = () => {
+    const prevScrollRatio =
+      stageEl.scrollHeight > stageEl.clientHeight
+        ? stageEl.scrollTop / Math.max(1, stageEl.scrollHeight - stageEl.clientHeight)
+        : 0;
+    const nextScale = computeTargetScaleForStage(stageEl, rs, pane, basePageWidthPt, basePageHeightPt);
+    if (Math.abs(nextScale - effectiveScale) < 0.004) return;
+    effectiveScale = nextScale;
+    if (pane === 'primary') {
+      rs.scale = effectiveScale;
+      onScaleUpdated?.(effectiveScale);
+    } else {
+      rs.secondaryScale = effectiveScale;
+    }
+
+    // Instantly CSS-scale existing canvases & sheets so zooming/resizing feels 60fps smooth, then crisp-render visible pages!
+    const exactW = Math.floor(basePageWidthPt * effectiveScale * (rs.columnCrop ? 1.14 : 1));
+    const exactH = Math.floor(basePageHeightPt * effectiveScale * (rs.columnCrop ? 1.14 : 1));
+    stageEl.querySelectorAll<HTMLElement>('[data-page-sheet]').forEach((sheet) => {
+      sheet.style.width = `${exactW}px`;
+      sheet.style.minHeight = `${exactH}px`;
+      const cv = sheet.querySelector<HTMLCanvasElement>('[data-pdf-page-canvas]');
+      if (cv) {
+        cv.style.width = `${exactW}px`;
+        cv.style.height = `${exactH}px`;
+      }
+      const pNum = Number(sheet.dataset.pageSheet) || 1;
+      const tl = sheet.querySelector<HTMLElement>('[data-pdf-text-layer]');
+      if (tl) {
+        if (tl.dataset.ocrLayer === '1' && extra.ocrPages?.[pNum]) {
+          injectOcrWordsIntoTextLayer(tl, extra.ocrPages[pNum], exactW, exactH);
+        } else {
+          tl.style.width = `${exactW}px`;
+          tl.style.height = `${exactH}px`;
+          tl.style.setProperty('--scale-factor', `${effectiveScale * (rs.columnCrop ? 1.14 : 1)}`);
+          tl.style.setProperty('--total-scale-factor', `${effectiveScale * (rs.columnCrop ? 1.14 : 1)}`);
+        }
+      }
+      drawPageInkOverlayInSheet(sheet, extra, pNum, exactW, exactH);
+    });
+
+    if (prevScrollRatio > 0 && stageEl.scrollHeight > stageEl.clientHeight) {
+      stageEl.scrollTop = Math.round(prevScrollRatio * (stageEl.scrollHeight - stageEl.clientHeight));
+    }
+
+    if (hydrateTimer) window.clearTimeout(hydrateTimer);
+    hydrateTimer = window.setTimeout(() => {
+      if (cleanupGroup.disposed || !stageEl.isConnected) return;
+      renderedAtScale.clear();
+      const sRect = stageEl.getBoundingClientRect();
+      const visiblePages = new Set<number>();
+      const curP = pane === 'secondary' ? rs.secondaryPage : rs.page;
+      for (const p of [curP - 1, curP, curP + 1, curP + 2]) {
+        if (p >= 1 && p <= pdfDoc.numPages) visiblePages.add(p);
+      }
+      stageEl.querySelectorAll<HTMLElement>('[data-page-sheet]').forEach((sh) => {
+        const r = sh.getBoundingClientRect();
+        if (r.bottom >= sRect.top - 300 && r.top <= sRect.bottom + 300) {
+          const pn = Number(sh.dataset.pageSheet) || 1;
+          visiblePages.add(pn);
+        }
+      });
+      for (const p of visiblePages) {
+        void hydratePage(p, true);
+      }
+    }, 95);
+    cleanupGroup.timers.push(hydrateTimer);
+  };
+
+  if (typeof ResizeObserver !== 'undefined') {
+    let lastObservedW = stageEl.clientWidth;
+    let lastObservedH = stageEl.clientHeight;
+    const ro = new ResizeObserver(() => {
+      if (cleanupGroup.disposed || !stageEl.isConnected) {
+        ro.disconnect();
+        return;
+      }
+      const fitMode = pane === 'secondary' ? rs.secondaryFitMode : rs.fitMode;
+      if (fitMode === 'manual') return;
+      const wNow = stageEl.clientWidth;
+      const hNow = stageEl.clientHeight;
+      if (wNow < 80) return;
+      if (Math.abs(wNow - lastObservedW) < 4 && (fitMode !== 'page' || Math.abs(hNow - lastObservedH) < 4)) {
+        return;
+      }
+      lastObservedW = wNow;
+      lastObservedH = hNow;
+      rescaleInPlace();
+    });
+    ro.observe(stageEl);
+    cleanupGroup.resizeObservers.push(ro);
+  }
+
+  // 60fps Scroll-Spy updating Page X of N, Minimap indicator, & Multi-Page OCR Banner
   let rafPending = false;
   stageEl.addEventListener(
     'scroll',
@@ -1964,6 +3107,7 @@ async function setupLazyPdfViewport(opts: {
       rafPending = true;
       window.requestAnimationFrame(() => {
         rafPending = false;
+        if (cleanupGroup.disposed || !stageEl.isConnected) return;
         const stageRect = stageEl.getBoundingClientRect();
         const probeY = stageRect.top + Math.min(180, stageRect.height * 0.32);
         let bestPage = pane === 'secondary' ? rs.secondaryPage : rs.page;
@@ -1991,13 +3135,22 @@ async function setupLazyPdfViewport(opts: {
             .closest('#pr-root-focus')
             ?.querySelector<HTMLInputElement>('#pr-page-input');
           if (pageIn && document.activeElement !== pageIn) pageIn.value = String(bestPage);
+          const mmInd = stageEl.parentElement?.querySelector<HTMLElement>('.q-minimap-cur-indicator');
+          if (mmInd) {
+            const curPct = Math.min(96, Math.max(1, ((rs.page - 0.5) / Math.max(1, pdfDoc.numPages)) * 100));
+            mmInd.style.top = `${curPct.toFixed(2)}%`;
+          }
+          opts.onPageChanged?.(bestPage);
         }
       });
     },
     { passive: true }
   );
 
-  return observer;
+  return {
+    rescaleInPlace,
+    forceHydratePage: (p: number) => hydratePage(p, true),
+  };
 }
 
 // ============================================================================
@@ -2024,7 +3177,7 @@ function paintPageHighlightsInPlace(
           class="pdf-hl-rect"
           data-hl-id="${escapeHtml(hl.id)}"
           style="left:${(r.left * 100).toFixed(2)}%;top:${(r.top * 100).toFixed(2)}%;width:${(r.width * 100).toFixed(2)}%;height:${(r.height * 100).toFixed(2)}%;background:${escapeHtml(hl.color)};"
-          title="${escapeHtml(hl.semanticLabel || 'Highlight')}: &quot;${escapeHtml(hl.text.slice(0, 90))}&quot;${hl.comment ? ` — Note: ${escapeHtml(hl.comment)}` : ''} (Click to recolor, note, FSRS, or erase)"
+          title="${escapeHtml(hl.semanticLabel || 'Highlight')}: &quot;${escapeHtml(hl.text.slice(0, 90))}&quot;${hl.comment ? ` — Note: ${escapeHtml(hl.comment)}` : ''} (Click to recolor, note, send to Matrix, FSRS, or erase)"
         >${rIdx === 0 && hl.comment ? `<span class="pdf-hl-note-dot" title="${escapeHtml(hl.comment)}">💬</span>` : ''}</div>`
         )
         .join('')
@@ -2062,6 +3215,10 @@ function paintPageHighlightsInPlace(
           paintPageHighlightsInPlace(sheet, pageNum, ctx, extra, refreshRightMetadataInPlace);
           refreshRightMetadataInPlace();
         },
+        onSendMatrixSlot: (colId, colName) => {
+          setSynthesisCellValue(ctx.doc.id, colId, `[p.${hl.page}] ${hl.text}`, true);
+          ctx.onToast(`Saved passage to Synthesis Matrix → "${colName}" (✓ Verified)`);
+        },
         onMakeCard: () =>
           ctx.onCreateFlashcard(
             ctx.doc,
@@ -2088,6 +3245,7 @@ function openHighlightInspectorPopover(
   cb: {
     onRecolor: (hex: string, label: string) => void;
     onUpdateMeta: (comment: string, tags: string[]) => void;
+    onSendMatrixSlot: (colId: string, colName: string) => void;
     onMakeCard: () => void;
     onClipNote: () => void;
     onDelete: () => void;
@@ -2097,12 +3255,12 @@ function openHighlightInspectorPopover(
   const pop = document.createElement('div');
   pop.id = 'qiqqa-hl-popover';
   pop.className = 'aug-popup-menu';
-  pop.style.width = '310px';
+  pop.style.width = '330px';
   pop.style.padding = '8px';
   pop.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
       <strong style="font-size:11.5px;">Highlight (p.${hl.page} · ${escapeHtml(hl.semanticLabel)})</strong>
-      <button class="dtl-tab-close" id="hlp-close">✕</button>
+      <button class="dtl-tab-close" id="hlp-close" title="Save &amp; Close (Esc)">✕</button>
     </div>
     <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:7px;">
       ${QIQQA_HIGHLIGHT_COLOURS.map(
@@ -2111,11 +3269,22 @@ function openHighlightInspectorPopover(
       ).join('')}
     </div>
     <input id="hlp-comment" value="${escapeHtml(hl.comment)}" placeholder="Add highlight note / comment..." style="width:100%;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:11.5px;margin-bottom:5px;" />
-    <input id="hlp-tags" value="${escapeHtml(hl.tags.join('; '))}" placeholder="Annotation tags (semicolon-separated)..." style="width:100%;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:11px;margin-bottom:7px;" />
+    <input id="hlp-tags" value="${escapeHtml(hl.tags.join('; '))}" placeholder="Annotation tags (semicolon-separated)..." style="width:100%;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:11px;margin-bottom:6px;" />
+    <div style="display:flex;align-items:center;gap:4px;margin-bottom:7px;">
+      <select id="hlp-matrix-col" style="flex:1;font-size:11px;padding:3px 5px;border:1px solid var(--q-veryverydark);border-radius:3px;">
+        <option value="col_objective">Matrix: Research Objective</option>
+        <option value="col_method">Matrix: Methodology / Design</option>
+        <option value="col_dataset">Matrix: Dataset / Sample</option>
+        <option value="col_findings">Matrix: Key Quantitative Metric</option>
+        <option value="col_limits">Matrix: Limitations &amp; Risks</option>
+        <option value="col_code">Matrix: Code / Open Artifacts</option>
+      </select>
+      <button class="aug-small-btn" id="hlp-send-matrix" title="Send highlighted quote directly into this Synthesis Matrix column">→ Matrix</button>
+    </div>
     <div style="display:flex;justify-content:space-between;gap:4px;flex-wrap:wrap;">
       <button class="aug-small-btn" id="hlp-card">+ FSRS Card</button>
       <button class="aug-small-btn" id="hlp-clip">Clip to Note</button>
-      <button class="aug-small-btn" id="hlp-del" style="color:#b91c1c;">Erase</button>
+      <button class="aug-small-btn" id="hlp-del" style="color:var(--accent-danger, #b91c1c);">Erase</button>
       <button class="aug-small-btn primary" id="hlp-save">Save</button>
     </div>
   `;
@@ -2125,8 +3294,8 @@ function openHighlightInspectorPopover(
   pop.style.top = `${Math.max(8, Math.min(y + 10, window.innerHeight - r.height - 10))}px`;
 
   const saveMeta = () => {
-    const cmt = (pop.querySelector('#hlp-comment') as HTMLInputElement).value.trim();
-    const rawTags = (pop.querySelector('#hlp-tags') as HTMLInputElement).value;
+    const cmt = (pop.querySelector('#hlp-comment') as HTMLInputElement | null)?.value.trim() ?? hl.comment;
+    const rawTags = (pop.querySelector('#hlp-tags') as HTMLInputElement | null)?.value ?? '';
     const tags = rawTags
       .split(';')
       .map((s) => s.trim())
@@ -2134,43 +3303,66 @@ function openHighlightInspectorPopover(
     cb.onUpdateMeta(cmt, tags);
   };
 
+  const cleanupPop = () => {
+    window.removeEventListener('mousedown', onOutside, true);
+    window.removeEventListener('keydown', onEscPop, true);
+    pop.remove();
+  };
+
+  const onOutside = (e: MouseEvent) => {
+    if (!pop.contains(e.target as Node)) {
+      saveMeta();
+      cleanupPop();
+    }
+  };
+  const onEscPop = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      saveMeta();
+      cleanupPop();
+    }
+  };
+  window.setTimeout(() => window.addEventListener('mousedown', onOutside, true), 0);
+  window.addEventListener('keydown', onEscPop, true);
+
   pop.querySelectorAll<HTMLButtonElement>('[data-hlp-col]').forEach((b) =>
     b.addEventListener('click', () => {
       saveMeta();
       cb.onRecolor(b.dataset.hlpCol!, b.dataset.hlpLbl!);
-      pop.remove();
+      cleanupPop();
     })
   );
+  pop.querySelector('#hlp-send-matrix')?.addEventListener('click', () => {
+    saveMeta();
+    const sel = pop.querySelector<HTMLSelectElement>('#hlp-matrix-col');
+    if (sel) {
+      const lbl = sel.options[sel.selectedIndex]?.text.replace(/^Matrix:\s*/, '') || sel.value;
+      cb.onSendMatrixSlot(sel.value, lbl);
+    }
+    cleanupPop();
+  });
   pop.querySelector('#hlp-card')?.addEventListener('click', () => {
     saveMeta();
     cb.onMakeCard();
-    pop.remove();
+    cleanupPop();
   });
   pop.querySelector('#hlp-clip')?.addEventListener('click', () => {
     saveMeta();
     cb.onClipNote();
-    pop.remove();
+    cleanupPop();
   });
   pop.querySelector('#hlp-del')?.addEventListener('click', () => {
     cb.onDelete();
-    pop.remove();
+    cleanupPop();
   });
   pop.querySelector('#hlp-save')?.addEventListener('click', () => {
     saveMeta();
-    pop.remove();
+    cleanupPop();
   });
   pop.querySelector('#hlp-close')?.addEventListener('click', () => {
     saveMeta();
-    pop.remove();
+    cleanupPop();
   });
-
-  const onOutside = (e: MouseEvent) => {
-    if (!pop.contains(e.target as Node)) {
-      window.removeEventListener('mousedown', onOutside, true);
-      pop.remove();
-    }
-  };
-  window.setTimeout(() => window.addEventListener('mousedown', onOutside, true), 0);
 }
 
 // ============================================================================
@@ -2181,7 +3373,7 @@ function capturePdfRegionSnapshotAndText(
   sheet: HTMLElement,
   pageNum: number,
   rect: { left: number; top: number; width: number; height: number }
-): { imageDataUrl: string; extractedText: string } {
+): { imageDataUrl: string; extractedText: string; tableRows: string[][] } {
   let imageDataUrl = '';
   const pdfCanvas = sheet.querySelector<HTMLCanvasElement>(`[data-pdf-page-canvas="${pageNum}"]`);
   if (pdfCanvas && pdfCanvas.width > 0 && pdfCanvas.height > 0) {
@@ -2200,13 +3392,12 @@ function capturePdfRegionSnapshotAndText(
     }
   }
 
-  // Extract underlying text spans intersecting the box
   const sheetBounds = sheet.getBoundingClientRect();
   const bx1 = sheetBounds.left + rect.left * sheetBounds.width;
   const by1 = sheetBounds.top + rect.top * sheetBounds.height;
   const bx2 = bx1 + rect.width * sheetBounds.width;
   const by2 = by1 + rect.height * sheetBounds.height;
-  const snippets: string[] = [];
+  const hitSpans: { x: number; y: number; txt: string }[] = [];
   sheet.querySelectorAll<HTMLElement>(`[data-pdf-text-layer="${pageNum}"] span`).forEach((sp) => {
     const sr = sp.getBoundingClientRect();
     if (sr.width <= 0 || sr.height <= 0) return;
@@ -2214,12 +3405,32 @@ function capturePdfRegionSnapshotAndText(
     const cy = (sr.top + sr.bottom) / 2;
     if (cx >= bx1 - 4 && cx <= bx2 + 4 && cy >= by1 - 4 && cy <= by2 + 4) {
       const txt = sp.textContent?.trim();
-      if (txt) snippets.push(txt);
+      if (txt) hitSpans.push({ x: sr.left, y: cy, txt });
     }
   });
+
+  // Group into visual rows & columns so Snapshot Camera extracts REAL tables into Excel!
+  hitSpans.sort((a, b) => (Math.abs(a.y - b.y) < 7 ? a.x - b.x : a.y - b.y));
+  const tableRows: string[][] = [];
+  let curRow: { x: number; y: number; txt: string }[] = [];
+  for (const hs of hitSpans) {
+    if (curRow.length === 0 || Math.abs(hs.y - curRow[0].y) < 8) {
+      curRow.push(hs);
+    } else {
+      curRow.sort((a, b) => a.x - b.x);
+      tableRows.push(curRow.map((c) => c.txt));
+      curRow = [hs];
+    }
+  }
+  if (curRow.length > 0) {
+    curRow.sort((a, b) => a.x - b.x);
+    tableRows.push(curRow.map((c) => c.txt));
+  }
+
   return {
     imageDataUrl,
-    extractedText: snippets.join(' ').replace(/\s+/g, ' ').trim(),
+    extractedText: hitSpans.map((h) => h.txt).join(' ').replace(/\s+/g, ' ').trim(),
+    tableRows,
   };
 }
 
@@ -2266,6 +3477,7 @@ function paintPageBoxesInPlace(
             </div>
             <textarea
               data-box-txt="${escapeHtml(b.id)}"
+              style="background:rgba(255,255,255,0.92);color:#0f172a;"
               placeholder="Type notes inside this box (auto-saved)..."
             >${escapeHtml(b.text)}</textarea>
             ${handles}`
@@ -2286,7 +3498,6 @@ function paintPageBoxesInPlace(
     ta?.focus();
   }
 
-  // Inline note save
   layer.querySelectorAll<HTMLTextAreaElement>('[data-box-txt]').forEach((ta) => {
     ta.addEventListener('pointerdown', (e) => e.stopPropagation());
     ta.addEventListener('input', () => {
@@ -2299,7 +3510,6 @@ function paintPageBoxesInPlace(
     ta.addEventListener('blur', () => refreshRightMetadataInPlace());
   });
 
-  // Pin always-visible toggle
   layer.querySelectorAll<HTMLButtonElement>('[data-box-pin]').forEach((btn) =>
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -2312,7 +3522,6 @@ function paintPageBoxesInPlace(
     })
   );
 
-  // Open full Qiqqa Exhibit image014 Edit Annotation Dialog
   layer.querySelectorAll<HTMLButtonElement>('[data-box-info]').forEach((btn) =>
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -2338,7 +3547,6 @@ function paintPageBoxesInPlace(
     })
   );
 
-  // Delete box
   layer.querySelectorAll<HTMLButtonElement>('[data-box-del]').forEach((btn) =>
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -2350,7 +3558,6 @@ function paintPageBoxesInPlace(
     })
   );
 
-  // Drag-to-Move (Header OR Shift+Drag to resize per Manual Exhibit image014!)
   layer.querySelectorAll<HTMLElement>('[data-box-drag]').forEach((hdr) => {
     hdr.addEventListener('pointerdown', (ev) => {
       if ((ev.target as HTMLElement).closest('button')) return;
@@ -2381,9 +3588,11 @@ function paintPageBoxesInPlace(
         boxEl.style.width = `${(box.width * 100).toFixed(2)}%`;
         boxEl.style.height = `${(box.height * 100).toFixed(2)}%`;
       };
-      const onUp = () => {
+      const onDone = () => {
         hdr.removeEventListener('pointermove', onMove);
-        hdr.removeEventListener('pointerup', onUp);
+        hdr.removeEventListener('pointerup', onDone);
+        hdr.removeEventListener('pointercancel', onDone);
+        hdr.removeEventListener('lostpointercapture', onDone);
         const snap = capturePdfRegionSnapshotAndText(sheet, pageNum, box);
         if (snap.imageDataUrl) box.imageDataUrl = snap.imageDataUrl;
         if (snap.extractedText) box.extractedText = snap.extractedText;
@@ -2391,11 +3600,12 @@ function paintPageBoxesInPlace(
         refreshRightMetadataInPlace();
       };
       hdr.addEventListener('pointermove', onMove);
-      hdr.addEventListener('pointerup', onUp);
+      hdr.addEventListener('pointerup', onDone);
+      hdr.addEventListener('pointercancel', onDone);
+      hdr.addEventListener('lostpointercapture', onDone);
     });
   });
 
-  // 8-Handle Resize (`nw, n, ne, e, se, s, sw, w`)
   layer.querySelectorAll<HTMLElement>('[data-box-resize]').forEach((hEl) => {
     hEl.addEventListener('pointerdown', (ev) => {
       ev.preventDefault();
@@ -2431,9 +3641,11 @@ function paintPageBoxesInPlace(
         boxEl.style.width = `${(box.width * 100).toFixed(2)}%`;
         boxEl.style.height = `${(box.height * 100).toFixed(2)}%`;
       };
-      const onUp = () => {
+      const onDone = () => {
         hEl.removeEventListener('pointermove', onMove);
-        hEl.removeEventListener('pointerup', onUp);
+        hEl.removeEventListener('pointerup', onDone);
+        hEl.removeEventListener('pointercancel', onDone);
+        hEl.removeEventListener('lostpointercapture', onDone);
         const snap = capturePdfRegionSnapshotAndText(sheet, pageNum, box);
         if (snap.imageDataUrl) box.imageDataUrl = snap.imageDataUrl;
         if (snap.extractedText) box.extractedText = snap.extractedText;
@@ -2441,7 +3653,9 @@ function paintPageBoxesInPlace(
         refreshRightMetadataInPlace();
       };
       hEl.addEventListener('pointermove', onMove);
-      hEl.addEventListener('pointerup', onUp);
+      hEl.addEventListener('pointerup', onDone);
+      hEl.addEventListener('pointercancel', onDone);
+      hEl.addEventListener('lostpointercapture', onDone);
     });
   });
 }
@@ -2495,17 +3709,23 @@ function wireSingleSheetOverlayEvents(
     const pt = normPt(e);
     if (rs.toolMode === 'ink') {
       curPoints.push(pt);
-      drawPageInkOverlayInSheet(sheet, rs, pNum, ov.width, ov.height);
+      const cssW = ov.clientWidth || sheet.clientWidth || 612;
+      const cssH = ov.clientHeight || sheet.clientHeight || 792;
+      drawPageInkOverlayInSheet(sheet, extra, pNum, cssW, cssH);
+      const dpr = window.devicePixelRatio || 1;
       const c2 = ov.getContext('2d');
       if (c2 && curPoints.length > 1) {
+        c2.save();
+        c2.scale(dpr, dpr);
         c2.strokeStyle = rs.inkEraseMode ? '#94a3b8' : rs.inkColor;
         c2.lineWidth = rs.inkWidth || 2.6;
         c2.lineCap = 'round';
         c2.lineJoin = 'round';
         c2.beginPath();
-        c2.moveTo(curPoints[0].x * ov.width, curPoints[0].y * ov.height);
-        for (const p of curPoints) c2.lineTo(p.x * ov.width, p.y * ov.height);
+        c2.moveTo(curPoints[0].x * cssW, curPoints[0].y * cssH);
+        for (const p of curPoints) c2.lineTo(p.x * cssW, p.y * cssH);
         c2.stroke();
+        c2.restore();
       }
     } else if (previewBoxEl) {
       const left = Math.min(startNorm.x, pt.x);
@@ -2519,24 +3739,34 @@ function wireSingleSheetOverlayEvents(
     }
   });
 
-  ov.addEventListener('pointerup', (e) => {
+  const finishOverlayGesture = (e: PointerEvent, cancelled: boolean) => {
     if (!dragging) return;
     dragging = false;
     previewBoxEl?.remove();
     previewBoxEl = null;
+    if (cancelled) return;
     const endNorm = normPt(e);
+    const cssW = ov.clientWidth || sheet.clientWidth || 612;
+    const cssH = ov.clientHeight || sheet.clientHeight || 792;
 
     if (rs.toolMode === 'ink') {
-      const list = rs.pageInkStrokes[pNum] ?? [];
+      extra.inkStrokes = extra.inkStrokes ?? {};
+      const list = extra.inkStrokes[pNum] ?? [];
+      const eraseSamples = curPoints.length > 0 ? curPoints : [endNorm];
       if (rs.inkEraseMode) {
-        rs.pageInkStrokes[pNum] = list.filter(
-          (st) => !st.points.some((p) => Math.hypot(p.x - endNorm.x, p.y - endNorm.y) < 0.045)
+        extra.inkStrokes[pNum] = list.filter(
+          (st) =>
+            !st.points.some((p) =>
+              eraseSamples.some((ep) => Math.hypot(p.x - ep.x, p.y - ep.y) < 0.036)
+            )
         );
       } else if (curPoints.length > 1) {
         list.push({ color: rs.inkColor, width: rs.inkWidth, points: curPoints });
-        rs.pageInkStrokes[pNum] = list;
+        extra.inkStrokes[pNum] = list;
+        rs.page = pNum;
       }
-      drawPageInkOverlayInSheet(sheet, rs, pNum, ov.width, ov.height);
+      ctx.onMutateDoc(ctx.doc);
+      drawPageInkOverlayInSheet(sheet, extra, pNum, cssW, cssH);
     } else if (rs.toolMode === 'annotation') {
       const rawW = Math.abs(endNorm.x - startNorm.x);
       const rawH = Math.abs(endNorm.y - startNorm.y);
@@ -2572,29 +3802,41 @@ function wireSingleSheetOverlayEvents(
       refreshRightMetadataInPlace();
       ctx.onToast(`Created Qiqqa Box Annotation on Page ${pNum} — type notes inside or click Info!`);
     } else if (rs.toolMode === 'camera') {
-      const pdfCanvas = sheet.querySelector<HTMLCanvasElement>(`[data-pdf-page-canvas="${pNum}"]`);
-      openCameraActionChooserDialog(ctx.doc, pNum, startNorm, endNorm, pdfCanvas, ctx);
+      const rect = {
+        left: Math.min(startNorm.x, endNorm.x),
+        top: Math.min(startNorm.y, endNorm.y),
+        width: Math.max(0.05, Math.abs(endNorm.x - startNorm.x)),
+        height: Math.max(0.04, Math.abs(endNorm.y - startNorm.y)),
+      };
+      const snap = capturePdfRegionSnapshotAndText(sheet, pNum, rect);
+      openCameraActionChooserDialog(ctx.doc, pNum, snap, ctx);
     }
-  });
+  };
+
+  ov.addEventListener('pointerup', (e) => finishOverlayGesture(e, false));
+  ov.addEventListener('pointercancel', (e) => finishOverlayGesture(e, true));
 }
 
 function drawPageInkOverlayInSheet(
   sheet: HTMLElement,
-  rs: PdfReaderTabState,
+  extra: DocExtraUserMeta,
   pageNum: number,
-  w: number,
-  h: number
+  cssW: number,
+  cssH: number
 ) {
   const ov = sheet.querySelector<HTMLCanvasElement>(`[data-pdf-ink-overlay="${pageNum}"]`);
-  if (!ov) return;
-  ov.width = w;
-  ov.height = h;
-  ov.style.width = `${w}px`;
-  ov.style.height = `${h}px`;
+  if (!ov || cssW <= 0 || cssH <= 0) return;
+  const dpr = window.devicePixelRatio || 1;
+  ov.width = Math.floor(cssW * dpr);
+  ov.height = Math.floor(cssH * dpr);
+  ov.style.width = `${Math.floor(cssW)}px`;
+  ov.style.height = `${Math.floor(cssH)}px`;
   const ctx2d = ov.getContext('2d');
   if (!ctx2d) return;
-  ctx2d.clearRect(0, 0, w, h);
-  const strokes = rs.pageInkStrokes[pageNum] ?? [];
+  ctx2d.save();
+  ctx2d.scale(dpr, dpr);
+  ctx2d.clearRect(0, 0, cssW, cssH);
+  const strokes = extra.inkStrokes?.[pageNum] ?? [];
   for (const st of strokes) {
     if (st.points.length < 2) continue;
     ctx2d.strokeStyle = st.color;
@@ -2602,16 +3844,17 @@ function drawPageInkOverlayInSheet(
     ctx2d.lineCap = 'round';
     ctx2d.lineJoin = 'round';
     ctx2d.beginPath();
-    ctx2d.moveTo(st.points[0].x * w, st.points[0].y * h);
+    ctx2d.moveTo(st.points[0].x * cssW, st.points[0].y * cssH);
     for (let i = 1; i < st.points.length; i++) {
-      ctx2d.lineTo(st.points[i].x * w, st.points[i].y * h);
+      ctx2d.lineTo(st.points[i].x * cssW, st.points[i].y * cssH);
     }
     ctx2d.stroke();
   }
+  ctx2d.restore();
 }
 
 // ============================================================================
-// Stage-Level Hand Pan, Ctrl+Wheel Zoom, & Normalized Selection Highlighting
+// Stage-Level Hand Pan, Smooth Ctrl+Wheel Zoom, & Multi-Page Selection Highlighting
 // ============================================================================
 
 function computeNormalizedRectsOnSheet(range: Range, sheet: HTMLElement): NormalizedPageRect[] {
@@ -2621,9 +3864,9 @@ function computeNormalizedRectsOnSheet(range: Range, sheet: HTMLElement): Normal
   const norm: NormalizedPageRect[] = [];
   for (const r of rawRects) {
     if (r.width < 2 || r.height < 2) continue;
-    // Ensure rect belongs to this page sheet
     const cy = (r.top + r.bottom) / 2;
-    if (cy < sr.top - 4 || cy > sr.bottom + 4) continue;
+    const cx = (r.left + r.right) / 2;
+    if (cy < sr.top - 4 || cy > sr.bottom + 4 || cx < sr.left - 4 || cx > sr.right + 4) continue;
     const left = Math.max(0, Math.min(1, (r.left - sr.left) / sr.width));
     const top = Math.max(0, Math.min(1, (r.top - sr.top) / sr.height));
     const right = Math.max(left, Math.min(1, (r.right - sr.left) / sr.width));
@@ -2632,21 +3875,22 @@ function computeNormalizedRectsOnSheet(range: Range, sheet: HTMLElement): Normal
       norm.push({ left, top, width: right - left, height: bottom - top });
     }
   }
-  // Merge adjacent rects on the same line for clean continuous visual highlights
   norm.sort((a, b) => (Math.abs(a.top - b.top) < 0.008 ? a.left - b.left : a.top - b.top));
   const merged: NormalizedPageRect[] = [];
   for (const cur of norm) {
     const prev = merged[merged.length - 1];
-    if (
-      prev &&
-      Math.abs(prev.top - cur.top) < 0.009 &&
-      Math.abs(prev.height - cur.height) < 0.012 &&
-      cur.left <= prev.left + prev.width + 0.025
-    ) {
+    const prevCenterY = prev ? prev.top + prev.height * 0.5 : 0;
+    const curCenterY = cur.top + cur.height * 0.5;
+    const sameLine =
+      prev && Math.abs(prevCenterY - curCenterY) < Math.max(prev.height, cur.height) * 0.55;
+    // Keep gap <= 0.011 (~6.7pt on 612pt page) so word spaces merge cleanly without ever bridging a 10-18pt two-column gutter!
+    if (prev && sameLine && cur.left <= prev.left + prev.width + 0.011) {
       const newRight = Math.max(prev.left + prev.width, cur.left + cur.width);
-      prev.width = newRight - prev.left;
+      const newBottom = Math.max(prev.top + prev.height, cur.top + cur.height);
+      prev.left = Math.min(prev.left, cur.left);
       prev.top = Math.min(prev.top, cur.top);
-      prev.height = Math.max(prev.height, cur.height);
+      prev.width = newRight - prev.left;
+      prev.height = newBottom - prev.top;
     } else {
       merged.push({ ...cur });
     }
@@ -2659,7 +3903,8 @@ function wireStageLevelInteractions(
   ctx: QiqqaReaderCtx,
   extra: DocExtraUserMeta,
   isEpub: boolean,
-  refreshRightMetadataInPlace: () => void
+  refreshRightMetadataInPlace: () => void,
+  rescalePrimaryInPlace: () => void
 ) {
   const { doc, rState: rs } = ctx;
 
@@ -2667,7 +3912,7 @@ function wireStageLevelInteractions(
     const stageEl = container.querySelector<HTMLElement>(stageSel);
     if (!stageEl) continue;
 
-    // 1. Hand Tool Drag-to-Pan
+    // 1. Hand Tool Drag-to-Pan (skips [data-hl-id] so highlights stay clickable in Hand mode too!)
     let handDragging = false;
     let panStartX = 0;
     let panStartY = 0;
@@ -2675,7 +3920,9 @@ function wireStageLevelInteractions(
     let startScrollTop = 0;
     stageEl.addEventListener('pointerdown', (e) => {
       if (rs.toolMode !== 'hand') return;
-      if ((e.target as HTMLElement).closest('button, input, textarea, .pdf-box-annotation')) return;
+      if ((e.target as HTMLElement).closest('button, input, textarea, .pdf-box-annotation, [data-hl-id]')) {
+        return;
+      }
       handDragging = true;
       panStartX = e.clientX;
       panStartY = e.clientY;
@@ -2684,39 +3931,55 @@ function wireStageLevelInteractions(
       stageEl.setPointerCapture(e.pointerId);
     });
     stageEl.addEventListener('pointermove', (e) => {
-      if (!handDragging) return;
-      stageEl.scrollLeft = startScrollLeft - (e.clientX - panStartX);
-      stageEl.scrollTop = startScrollTop - (e.clientY - panStartY);
+      if (handDragging) {
+        stageEl.scrollLeft = startScrollLeft - (e.clientX - panStartX);
+        stageEl.scrollTop = startScrollTop - (e.clientY - panStartY);
+        return;
+      }
+      // Show pointer cursor when hovering over an existing highlight through the transparent text layer
+      if (rs.toolMode === 'select' || rs.toolMode === 'highlight') {
+        const overHl = document
+          .elementsFromPoint(e.clientX, e.clientY)
+          .some((el) => el instanceof HTMLElement && el.hasAttribute('data-hl-id'));
+        stageEl.style.cursor = overHl ? 'pointer' : '';
+      }
     });
-    stageEl.addEventListener('pointerup', () => {
+    const stopHand = () => {
       handDragging = false;
-    });
+    };
+    stageEl.addEventListener('pointerup', stopHand);
+    stageEl.addEventListener('pointercancel', stopHand);
+    stageEl.addEventListener('lostpointercapture', stopHand);
 
-    // 2. Ctrl + MouseWheel Smooth Zoom
+    // 2. Smooth In-Place Ctrl + MouseWheel Zoom (zero workspace flash!)
     stageEl.addEventListener(
       'wheel',
       (e) => {
         if (!e.ctrlKey && !e.metaKey) return;
         e.preventDefault();
-        const delta = e.deltaY < 0 ? 0.14 : -0.14;
+        const delta = e.deltaY < 0 ? 0.12 : -0.12;
         if (stageSel === '#pr-stage-secondary') {
-          rs.secondaryScale = Math.min(2.8, Math.max(0.55, Number((rs.secondaryScale + delta).toFixed(2))));
+          rs.secondaryFitMode = 'manual';
+          rs.secondaryScale = Math.min(3.5, Math.max(0.45, Number((rs.secondaryScale + delta).toFixed(2))));
+          ctx.onRerender();
         } else {
-          rs.scale = Math.min(3.0, Math.max(0.5, Number((rs.scale + delta).toFixed(2))));
+          rs.fitMode = 'manual';
+          rs.scale = Math.min(4.0, Math.max(0.45, Number((rs.scale + delta).toFixed(2))));
+          container.querySelector('#pr-btn-fit-width')?.classList.remove('primary');
+          container.querySelector('#pr-btn-fit-page')?.classList.remove('primary');
+          rescalePrimaryInPlace();
         }
-        ctx.onRerender();
       },
       { passive: false }
     );
 
-    // 3. Text Selection -> Persistent Visual Highlight OR Qiqqa PDFTextSelectPopup (with 12 Quick-Highlight Colours!)
-    //    Also routes single-clicks through transparent .pdf-text-layer to underlying .pdf-hl-rect!
+    // 3. Text Selection -> Multi-Page Calibrated Visual Highlight OR Qiqqa PDFTextSelectPopup
     stageEl.addEventListener('mouseup', (ev) => {
-      if (rs.toolMode !== 'select' && rs.toolMode !== 'highlight') return;
+      if (rs.toolMode !== 'select' && rs.toolMode !== 'highlight' && rs.toolMode !== 'hand') return;
       const sel = window.getSelection();
-      const text = sel && sel.rangeCount > 0 ? sel.toString().trim() : '';
+      const text = sel && sel.rangeCount > 0 ? sel.toString().replace(/\s+/g, ' ').trim() : '';
 
-      if ((rs.toolMode === 'highlight' && rs.highlightEraseMode) || text.length < 2) {
+      if (rs.toolMode === 'hand' || (rs.toolMode === 'highlight' && rs.highlightEraseMode) || text.length < 2) {
         if (ev.clientX > 0 || ev.clientY > 0) {
           const hitHl = document
             .elementsFromPoint(ev.clientX, ev.clientY)
@@ -2735,44 +3998,78 @@ function wireStageLevelInteractions(
       }
 
       if (!sel || sel.rangeCount === 0) return;
-
       const range = sel.getRangeAt(0);
-      const anchorEl =
-        range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
-          ? (range.commonAncestorContainer as HTMLElement)
-          : range.commonAncestorContainer.parentElement;
-      const sheet = anchorEl?.closest<HTMLElement>('[data-page-sheet]') ?? null;
-      const pageNum = sheet ? Number(sheet.dataset.pageSheet) || rs.page : rs.page;
-      const normRects = sheet && !isEpub ? computeNormalizedRectsOnSheet(range, sheet) : [];
 
+      // Collect normalized rects across ALL intersected PDF page sheets (cleanly supports multi-page selections!)
+      const perSheetRects: { sheet: HTMLElement; pageNum: number; rects: NormalizedPageRect[] }[] = [];
+      if (!isEpub) {
+        stageEl.querySelectorAll<HTMLElement>('[data-page-sheet]').forEach((sh) => {
+          try {
+            if (range.intersectsNode(sh)) {
+              const rList = computeNormalizedRectsOnSheet(range, sh);
+              if (rList.length > 0) {
+                perSheetRects.push({
+                  sheet: sh,
+                  pageNum: Number(sh.dataset.pageSheet) || rs.page,
+                  rects: rList,
+                });
+              }
+            }
+          } catch {
+            // ignore
+          }
+        });
+      }
+
+      const firstPageNum = perSheetRects[0]?.pageNum ?? rs.page;
       const epubHost = container.querySelector<HTMLElement>('#pr-epub-host');
       const cfi =
         isEpub && epubHost
           ? computeEpubCfiFromSelection(epubHost, sel)?.cfi ?? `ch.${rs.epubChapterIdx + 1}`
-          : `p.${pageNum}`;
+          : `p.${firstPageNum}`;
 
       const commitVisualHighlight = (hex: string, semLabel: string) => {
+        if (!isEpub && perSheetRects.length === 0) {
+          ctx.onToast('No selectable text in region — click OCR on the toolbar if this is a scanned PDF!');
+          return;
+        }
         extra.highlights = extra.highlights ?? [];
-        extra.highlights.push({
-          id: `hl-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-          page: isEpub ? rs.epubChapterIdx + 1 : pageNum,
-          cfi: isEpub ? cfi : undefined,
-          rects: normRects.length > 0 ? normRects : [{ left: 0.09, top: 0.22, width: 0.82, height: 0.028 }],
-          color: hex,
-          semanticLabel: semLabel,
-          text,
-          comment: '',
-          tags: [],
-          createdAt: new Date().toISOString().slice(0, 10),
-        });
+        if (isEpub) {
+          extra.highlights.push({
+            id: `hl-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+            page: rs.epubChapterIdx + 1,
+            cfi,
+            rects: [],
+            color: hex,
+            semanticLabel: semLabel,
+            text,
+            comment: '',
+            tags: [],
+            createdAt: new Date().toISOString().slice(0, 10),
+          });
+          ctx.onSaveHighlight(doc, text, hex, cfi);
+          sel.removeAllRanges();
+          ctx.onRerender();
+          return;
+        }
+
+        for (const item of perSheetRects) {
+          extra.highlights.push({
+            id: `hl-${Date.now()}-${item.pageNum}-${Math.floor(Math.random() * 1000)}`,
+            page: item.pageNum,
+            rects: item.rects,
+            color: hex,
+            semanticLabel: semLabel,
+            text,
+            comment: '',
+            tags: [],
+            createdAt: new Date().toISOString().slice(0, 10),
+          });
+          paintPageHighlightsInPlace(item.sheet, item.pageNum, ctx, extra, refreshRightMetadataInPlace);
+        }
         ctx.onSaveHighlight(doc, text, hex, cfi);
         sel.removeAllRanges();
-        if (sheet && !isEpub) {
-          paintPageHighlightsInPlace(sheet, pageNum, ctx, extra, refreshRightMetadataInPlace);
-          refreshRightMetadataInPlace();
-        } else {
-          ctx.onRerender();
-        }
+        refreshRightMetadataInPlace();
       };
 
       if (rs.toolMode === 'highlight') {
@@ -2781,7 +4078,6 @@ function wireStageLevelInteractions(
         return;
       }
 
-      // Open Qiqqa PDFTextSelectPopup (Enhanced with Quick 12-Colour Highlight options!)
       openPopupMenuAt(ev.clientX, ev.clientY + 6, [
         { kind: 'header', label: 'Quick Highlight Selection (12 Semantic Colours)' },
         ...QIQQA_HIGHLIGHT_COLOURS.slice(0, 6).map((c) => ({
@@ -2805,7 +4101,7 @@ function wireStageLevelInteractions(
           },
         },
         { kind: 'separator' },
-        { kind: 'header', label: 'Classic Qiqqa Selection Actions' },
+        { kind: 'header', label: 'Synthesis & Qiqqa Selection Actions' },
         {
           label: 'Copy',
           iconName: 'copy',
@@ -2814,6 +4110,34 @@ function wireStageLevelInteractions(
             ctx.onToast('Copied selected text');
           },
         },
+        {
+          label: 'Send Selection → Matrix (Key Quantitative Metric)',
+          iconName: 'sheet',
+          onClick: () => {
+            setSynthesisCellValue(doc.id, 'col_findings', `[${cfi}] ${text}`, true);
+            ctx.onToast('Saved selection to Synthesis Matrix → Key Quantitative Metric (✓ Verified)');
+          },
+        },
+        {
+          label: 'Send Selection → Matrix (Methodology)',
+          iconName: 'sheet',
+          onClick: () => {
+            setSynthesisCellValue(doc.id, 'col_method', `[${cfi}] ${text}`, true);
+            ctx.onToast('Saved selection to Synthesis Matrix → Methodology (✓ Verified)');
+          },
+        },
+        {
+          label: '+ Create FSRS Flashcard from passage',
+          iconName: 'cards',
+          onClick: () =>
+            ctx.onCreateFlashcard(doc, `Explain key point from @${doc.citekey} (${cfi}):`, text),
+        },
+        {
+          label: 'Clip passage to Markdown Note',
+          iconName: 'notes',
+          onClick: () => ctx.onClipToNote(doc, text, cfi),
+        },
+        { kind: 'separator' },
         {
           label: 'Speed Read Selection',
           iconName: 'play',
@@ -2867,14 +4191,6 @@ function wireStageLevelInteractions(
           },
         },
         {
-          label: 'Append to paper Authors',
-          onClick: () => {
-            doc.authors_display = doc.authors_display ? `${doc.authors_display} and ${text}` : text;
-            ctx.onMutateDoc(doc);
-            refreshRightMetadataInPlace();
-          },
-        },
-        {
           label: 'Use as paper Year',
           onClick: () => {
             const ym = text.match(/\b(19|20)\d{2}\b/);
@@ -2891,88 +4207,133 @@ function wireStageLevelInteractions(
             refreshRightMetadataInPlace();
           },
         },
-        { kind: 'separator' },
-        {
-          label: '+ Create FSRS Flashcard from passage',
-          iconName: 'cards',
-          onClick: () =>
-            ctx.onCreateFlashcard(doc, `Explain key point from @${doc.citekey} (${cfi}):`, text),
-        },
-        {
-          label: 'Clip passage to Markdown Note',
-          iconName: 'notes',
-          onClick: () => ctx.onClipToNote(doc, text, cfi),
-        },
       ]);
     });
   }
 }
 
 function renderEpubReaderCardHtml(
-  doc: DocRecord,
+  _doc: DocRecord,
   rs: PdfReaderTabState,
-  extra: DocExtraUserMeta
+  chapters: EpubChapterPayload[]
 ): string {
-  const chapters: EpubChapterPayload[] =
-    doc.epubChapters && doc.epubChapters.length > 0
-      ? doc.epubChapters
-      : [
-          {
-            spine_index: 0,
-            href: 'ch01.xhtml',
-            title: doc.title,
-            plain_text: `${doc.abstract_text}\n\nReflowable EPUB 2/3 chapter rendered with durable EPUB CFI 1.1 anchoring and 12-colour persistent highlights.`,
-            cfi_prefix: '/6/2!',
-          },
-        ];
-  rs.epubChapterIdx = Math.min(chapters.length - 1, Math.max(0, rs.epubChapterIdx));
-  let html = renderEpubChapterHtml(chapters[rs.epubChapterIdx], rs.epubTypo);
-  // Apply persistent 12-colour highlights inside EPUB HTML
-  for (const hl of extra.highlights ?? []) {
-    if (hl.text.length >= 4) {
-      const safeNeedle = escapeHtml(hl.text);
-      if (html.includes(safeNeedle)) {
-        html = html.replace(
-          safeNeedle,
-          `<mark style="background:${escapeHtml(hl.color)};padding:1px 2px;border-radius:2px;" title="${escapeHtml(hl.semanticLabel)}">${safeNeedle}</mark>`
-        );
-      }
-    }
-  }
+  const ch = chapters[rs.epubChapterIdx] ?? chapters[0];
+  const html = renderEpubChapterHtml(ch, rs.epubTypo);
   return `
-    <div class="pdf-page-sheet qiqqa-selectable ${rs.negativeMode ? 'negative' : ''}" id="pr-epub-host" style="width:700px;min-height:760px;padding:32px 40px;">
+    <div class="pdf-page-sheet qiqqa-selectable" id="pr-epub-host" style="max-width:860px;width:92%;min-height:740px;padding:32px 42px;">
       ${html}
     </div>
   `;
 }
 
+// Safely highlights text inside EPUB DOM Text nodes via TreeWalker without ever corrupting HTML attributes!
+function applySafeEpubHighlights(
+  epubHost: HTMLElement,
+  highlights: PdfHighlightItem[],
+  chapterNum: number,
+  ctx?: QiqqaReaderCtx,
+  extra?: DocExtraUserMeta,
+  refreshRightMetadataInPlace?: () => void
+) {
+  const chHighlights = highlights.filter((h) => h.page === chapterNum && h.text.trim().length >= 3);
+  if (chHighlights.length === 0) return;
+
+  for (const hl of chHighlights) {
+    const needle = hl.text.trim();
+    const walker = document.createTreeWalker(epubHost, NodeFilter.SHOW_TEXT);
+    const textNodes: Text[] = [];
+    let cur = walker.nextNode();
+    while (cur) {
+      if (cur instanceof Text && cur.nodeValue && cur.nodeValue.includes(needle)) {
+        textNodes.push(cur);
+      }
+      cur = walker.nextNode();
+    }
+    for (const tn of textNodes) {
+      const val = tn.nodeValue || '';
+      const idx = val.indexOf(needle);
+      if (idx < 0) continue;
+      const before = document.createTextNode(val.slice(0, idx));
+      const mark = document.createElement('mark');
+      mark.dataset.hlId = hl.id;
+      mark.style.background = hl.color;
+      mark.style.color = '#0f172a';
+      mark.style.padding = '1px 2px';
+      mark.style.borderRadius = '2px';
+      mark.style.cursor = 'pointer';
+      mark.title = `${hl.semanticLabel || 'Highlight'} (click to edit or erase)`;
+      mark.textContent = needle;
+      if (ctx && extra) {
+        mark.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          if (ctx.rState.highlightEraseMode) {
+            extra.highlights = (extra.highlights ?? []).filter((x) => x.id !== hl.id);
+            ctx.onMutateDoc(ctx.doc);
+            mark.replaceWith(document.createTextNode(mark.textContent || ''));
+            refreshRightMetadataInPlace?.();
+            ctx.onToast('Erased EPUB highlight');
+            return;
+          }
+          openHighlightInspectorPopover(ev.clientX, ev.clientY, hl, {
+            onRecolor: (hex, label) => {
+              hl.color = hex;
+              hl.semanticLabel = label;
+              mark.style.background = hex;
+              ctx.onMutateDoc(ctx.doc);
+              refreshRightMetadataInPlace?.();
+            },
+            onUpdateMeta: (comment, tags) => {
+              hl.comment = comment;
+              hl.tags = tags;
+              ctx.onMutateDoc(ctx.doc);
+              refreshRightMetadataInPlace?.();
+              ctx.onToast('Saved EPUB highlight note & tags');
+            },
+            onSendMatrixSlot: (colId, colName) => {
+              setSynthesisCellValue(ctx.doc.id, colId, `[ch.${hl.page}] ${hl.text}`, true);
+              ctx.onToast(`Saved passage to Synthesis Matrix → "${colName}" (✓ Verified)`);
+            },
+            onMakeCard: () =>
+              ctx.onCreateFlashcard(
+                ctx.doc,
+                hl.comment || `Key insight in ch.${hl.page} of @${ctx.doc.citekey}:`,
+                hl.text
+              ),
+            onClipNote: () => ctx.onClipToNote(ctx.doc, hl.text, `ch.${hl.page}`),
+            onDelete: () => {
+              extra.highlights = (extra.highlights ?? []).filter((x) => x.id !== hl.id);
+              ctx.onMutateDoc(ctx.doc);
+              mark.replaceWith(document.createTextNode(mark.textContent || ''));
+              refreshRightMetadataInPlace?.();
+              ctx.onToast('Deleted EPUB highlight');
+            },
+          });
+        });
+      }
+      const after = document.createTextNode(val.slice(idx + needle.length));
+      tn.parentNode?.replaceChild(after, tn);
+      after.parentNode?.insertBefore(mark, after);
+      after.parentNode?.insertBefore(before, mark);
+      break;
+    }
+  }
+}
+
 function openCameraActionChooserDialog(
   doc: DocRecord,
   page: number,
-  p1: { x: number; y: number },
-  p2: { x: number; y: number },
-  pdfCanvas: HTMLCanvasElement | null,
+  snap: { imageDataUrl: string; extractedText: string; tableRows: string[][] },
   ctx: QiqqaReaderCtx
 ) {
-  let dataUrl = '';
-  if (pdfCanvas && pdfCanvas.width > 0) {
-    const sx = Math.floor(Math.min(p1.x, p2.x) * pdfCanvas.width);
-    const sy = Math.floor(Math.min(p1.y, p2.y) * pdfCanvas.height);
-    const sw = Math.max(32, Math.floor(Math.abs(p2.x - p1.x) * pdfCanvas.width));
-    const sh = Math.max(24, Math.floor(Math.abs(p2.y - p1.y) * pdfCanvas.height));
-    const tmp = document.createElement('canvas');
-    tmp.width = sw;
-    tmp.height = sh;
-    tmp.getContext('2d')?.drawImage(pdfCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
-    dataUrl = tmp.toDataURL('image/png');
-  }
-
-  const sampleTabulated = [
-    ['Metric / Factor', 'Paper', 'Page', 'Observation'],
-    ['Snapshot Extract', `@${doc.citekey}`, `p.${page}`, doc.title.slice(0, 38)],
-  ];
-  const tsvText = sampleTabulated.map((r) => r.join('\t')).join('\n');
-  const rawText = `[Snapshot @${doc.citekey} p.${page}] ${doc.abstract_text.slice(0, 220)}`;
+  const realRows =
+    snap.tableRows.length > 0
+      ? snap.tableRows
+      : [
+          ['Metric / Factor', 'Paper', 'Page', 'Observation'],
+          ['Snapshot Extract', `@${doc.citekey}`, `p.${page}`, snap.extractedText || doc.title.slice(0, 48)],
+        ];
+  const tsvText = realRows.map((r) => r.join('\t')).join('\n');
+  const rawText = snap.extractedText || `[Snapshot @${doc.citekey} p.${page}] ${doc.title}`;
 
   document.getElementById('qiqqa-camera-modal')?.remove();
   const modal = document.createElement('div');
@@ -2982,15 +4343,15 @@ function openCameraActionChooserDialog(
     <div class="qiqqa-modal-window" style="width:680px;">
       <div class="qiqqa-modal-titlebar">
         <span>What would you like to do with your snapshot? (Page ${page})</span>
-        <button class="aug-small-btn" id="cam-close">✕</button>
+        <button class="aug-small-btn" id="cam-close" title="Close (Esc)">✕</button>
       </div>
       <div style="padding:12px;display:flex;flex-direction:column;gap:10px;background:var(--q-surface);overflow-y:auto;">
         <div style="display:grid;grid-template-columns:1fr 220px;gap:10px;align-items:center;padding:8px;border:1px solid var(--q-verydark);">
           <div style="text-align:center;background:var(--q-light);padding:6px;">
             ${
-              dataUrl
-                ? `<img src="${dataUrl}" alt="Snapshot" style="max-width:100%;max-height:130px;border:1px solid #64748b;" />`
-                : `<div style="padding:24px;color:var(--q-muted);">Region captured (${Math.round(Math.abs(p2.x - p1.x) * 100)}% × ${Math.round(Math.abs(p2.y - p1.y) * 100)}%)</div>`
+              snap.imageDataUrl
+                ? `<img src="${snap.imageDataUrl}" alt="Snapshot" style="max-width:100%;max-height:140px;border:1px solid #64748b;background:#fff;" />`
+                : `<div style="padding:24px;color:var(--q-muted);">Region captured</div>`
             }
           </div>
           <div style="display:flex;flex-direction:column;gap:5px;">
@@ -3000,56 +4361,68 @@ function openCameraActionChooserDialog(
         </div>
 
         <div style="display:grid;grid-template-columns:1fr 220px;gap:10px;align-items:center;padding:8px;border:1px solid var(--q-verydark);">
-          <pre style="margin:0;padding:6px;background:var(--q-verylight);font-size:11px;overflow:auto;">${escapeHtml(tsvText)}</pre>
+          <pre style="margin:0;padding:6px;background:var(--q-verylight);font-size:11px;overflow:auto;max-height:110px;">${escapeHtml(tsvText)}</pre>
           <div style="display:flex;flex-direction:column;gap:5px;">
             <button class="aug-small-btn" id="cam-copy-tsv">Copy tabulated text for Excel</button>
-            <button class="aug-small-btn primary" id="cam-send-ironcalc">Send to IronCalc Excel Tab</button>
+            <button class="aug-small-btn primary" id="cam-send-ironcalc">Send Table to IronCalc Excel</button>
           </div>
         </div>
 
         <div style="display:grid;grid-template-columns:1fr 220px;gap:10px;align-items:center;padding:8px;border:1px solid var(--q-verydark);">
-          <div style="font-size:11.5px;padding:6px;background:var(--q-verylight);">${escapeHtml(rawText)}</div>
-          <button class="aug-small-btn" id="cam-copy-raw">Copy raw text for Word</button>
+          <div style="font-size:11.5px;padding:6px;background:var(--q-verylight);max-height:90px;overflow:auto;">${escapeHtml(rawText)}</div>
+          <button class="aug-small-btn" id="cam-copy-raw">Copy extracted text for Word</button>
         </div>
       </div>
     </div>
   `;
   document.body.appendChild(modal);
 
-  modal.querySelector('#cam-close')?.addEventListener('click', () => modal.remove());
+  const closeCam = () => {
+    window.removeEventListener('keydown', onEscCam, true);
+    modal.remove();
+  };
+  const onEscCam = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      closeCam();
+    }
+  };
+  window.addEventListener('keydown', onEscCam, true);
+
+  modal.querySelector('#cam-close')?.addEventListener('click', closeCam);
   modal.addEventListener('click', (e) => {
-    if (e.target === modal) modal.remove();
+    if (e.target === modal) closeCam();
   });
   modal.querySelector('#cam-copy-img')?.addEventListener('click', () => {
-    if (dataUrl) {
+    if (snap.imageDataUrl) {
       const a = document.createElement('a');
-      a.href = dataUrl;
+      a.href = snap.imageDataUrl;
       a.download = `${doc.citekey}-p${page}-snapshot.png`;
       a.click();
     }
     ctx.onToast('Saved snapshot PNG');
-    modal.remove();
+    closeCam();
   });
   modal.querySelector('#cam-make-occ')?.addEventListener('click', () => {
     ctx.onCreateFlashcard(
       doc,
-      `[Image Occlusion · @${doc.citekey} p.${page}] Identify masked diagram components:`,
-      doc.title
+      `[Image Occlusion · @${doc.citekey} p.${page}] Identify components in captured figure:`,
+      rawText
     );
-    modal.remove();
+    closeCam();
   });
   modal.querySelector('#cam-copy-tsv')?.addEventListener('click', () => {
     navigator.clipboard?.writeText(tsvText).catch(() => {});
     ctx.onToast('Copied tabulated region text (ready to paste into Excel)');
-    modal.remove();
+    closeCam();
   });
   modal.querySelector('#cam-send-ironcalc')?.addEventListener('click', () => {
-    ctx.onSendTableToExcel(doc, sampleTabulated);
-    modal.remove();
+    ctx.onSendTableToExcel(doc, realRows);
+    closeCam();
   });
   modal.querySelector('#cam-copy-raw')?.addEventListener('click', () => {
     navigator.clipboard?.writeText(rawText).catch(() => {});
-    ctx.onToast('Copied raw region text for Word');
-    modal.remove();
+    ctx.onToast('Copied extracted region text to clipboard');
+    closeCam();
   });
 }

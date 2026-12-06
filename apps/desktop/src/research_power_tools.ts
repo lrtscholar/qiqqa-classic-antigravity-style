@@ -86,6 +86,30 @@ export function saveSynthesisMatrixState(st: SynthesisMatrixPersistedState) {
   }
 }
 
+export function setSynthesisCellValue(
+  docId: string,
+  colId: string,
+  text: string,
+  verified = true
+) {
+  const clean = text.trim();
+  if (!clean) return;
+  const st = loadSynthesisMatrixState();
+  if (!st.cells[docId]) st.cells[docId] = {};
+  const existing = st.cells[docId][colId];
+  const nextVal =
+    existing && existing.verified && !existing.autoExtracted && existing.value.trim() && !existing.value.includes(clean)
+      ? `${existing.value.trim()}\n• ${clean}`
+      : clean;
+  st.cells[docId][colId] = {
+    value: nextVal,
+    verified,
+    autoExtracted: false,
+  };
+  saveSynthesisMatrixState(st);
+}
+
+
 function extractDeterministicSlotsForDoc(
   doc: DocRecord,
   extra: DocExtraUserMeta
@@ -311,7 +335,7 @@ export function renderSynthesisMatrixTab(
                             placeholder="Enter ${escapeHtml(col.label)}..."
                           >${escapeHtml(cell.value)}</textarea>
                           <div style="display:flex;justify-content:space-between;align-items:center;margin-top:3px;">
-                            <span style="font-size:10px;color:var(--q-muted);">${cell.verified ? '✓ Verified by researcher' : '⚙ Auto-extracted'}</span>
+                            <span data-sm-status="1" style="font-size:10px;color:var(--q-muted);">${cell.verified ? '✓ Verified by researcher' : '⚙ Auto-extracted'}</span>
                             <button
                               class="aug-small-btn ${cell.verified ? 'primary' : ''}"
                               data-sm-ver-doc="${escapeHtml(d.id)}"
@@ -332,13 +356,17 @@ export function renderSynthesisMatrixTab(
     `;
 
     container.querySelector<HTMLInputElement>('#sm-filter')?.addEventListener('input', (e) => {
-      st.filterQuery = (e.target as HTMLInputElement).value;
+      if ((e as InputEvent).isComposing) return;
+      const src = e.target as HTMLInputElement;
+      const selStart = src.selectionStart ?? src.value.length;
+      const selEnd = src.selectionEnd ?? src.value.length;
+      st.filterQuery = src.value;
       saveSynthesisMatrixState(st);
       render();
       const inp = container.querySelector<HTMLInputElement>('#sm-filter');
       if (inp) {
         inp.focus();
-        inp.setSelectionRange(st.filterQuery.length, st.filterQuery.length);
+        inp.setSelectionRange(selStart, selEnd);
       }
     });
 
@@ -376,6 +404,13 @@ export function renderSynthesisMatrixTab(
           autoExtracted: false,
         };
         saveSynthesisMatrixState(st);
+        const statusSpan = ta.parentElement?.querySelector<HTMLElement>('[data-sm-status]');
+        if (statusSpan) statusSpan.textContent = '✓ Verified by researcher';
+        const verBtn = ta.parentElement?.querySelector<HTMLButtonElement>('[data-sm-ver-doc]');
+        if (verBtn) {
+          verBtn.textContent = '✓ Verified';
+          verBtn.classList.add('primary');
+        }
       })
     );
 
@@ -572,21 +607,31 @@ export function renderDiscourseLedgerTab(
   const claims = loadDiscourseClaims(opts.docs);
 
   const intentBadgeStyle = (intent: CitationIntentKind): string => {
+    const isDark = document.documentElement.getAttribute('data-color-scheme') === 'dark';
     switch (intent) {
       case 'Supports':
-        return 'background:#dcfce7;color:#166534;border-color:#86efac;';
+        return isDark
+          ? 'background:#14532d;color:#bbf7d0;border-color:#22c55e;'
+          : 'background:#dcfce7;color:#166534;border-color:#86efac;';
       case 'Contrasts':
       case 'Critiques':
-        return 'background:#fee2e2;color:#991b1b;border-color:#fca5a5;';
+        return isDark
+          ? 'background:#7f1d1d;color:#fecaca;border-color:#f87171;'
+          : 'background:#fee2e2;color:#991b1b;border-color:#fca5a5;';
       case 'Extends':
-        return 'background:#dbeafe;color:#1e40af;border-color:#93c5fd;';
+        return isDark
+          ? 'background:#1e3a8a;color:#bfdbfe;border-color:#60a5fa;'
+          : 'background:#dbeafe;color:#1e40af;border-color:#93c5fd;';
       case 'UsesMethod':
       case 'UsesData':
-        return 'background:#fef3c7;color:#92400e;border-color:#fcd34d;';
+        return isDark
+          ? 'background:#78350f;color:#fde68a;border-color:#fbbf24;'
+          : 'background:#fef3c7;color:#92400e;border-color:#fcd34d;';
     }
   };
 
   const render = () => {
+    const isDark = document.documentElement.getAttribute('data-color-scheme') === 'dark';
     container.innerHTML = `
       <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;background:var(--q-verylight);">
         <div class="aug-toolbar-tray" style="justify-content:space-between;">
@@ -595,7 +640,19 @@ export function renderDiscourseLedgerTab(
               ${icon('discourse', 17)} Discourse QCE &amp; CiTO Citation-Intent Ledger
             </span>
             <button class="aug-small-btn primary" id="dl-add-claim">+ New Question / Claim</button>
-            <button class="aug-small-btn" id="dl-harvest-hl">✦ Harvest All Paper Highlights as Evidence</button>
+            ${
+              claims.length > 0
+                ? `<select id="dl-harvest-target" title="Target Claim for Harvested Highlights" style="max-width:210px;padding:2px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:11px;">
+                    ${claims
+                      .map(
+                        (c, i) =>
+                          `<option value="${escapeHtml(c.id)}">Claim ${i + 1}: ${escapeHtml(c.claimText.slice(0, 32))}...</option>`
+                      )
+                      .join('')}
+                  </select>`
+                : ''
+            }
+            <button class="aug-small-btn" id="dl-harvest-hl">✦ Harvest Paper Highlights</button>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button class="aug-small-btn primary" id="dl-send-word">${icon('word', 13)} Send Argument Outline to Word (.docx)</button>
@@ -610,9 +667,9 @@ export function renderDiscourseLedgerTab(
               const conCnt = clm.evidence.filter((e) => e.intent === 'Contrasts' || e.intent === 'Critiques').length;
               const statusBadge =
                 conCnt > 0 && supCnt > 0
-                  ? `<span class="q-semantic-pill" style="background:#fef3c7;color:#92400e;">⚡ Contested (${supCnt} Support · ${conCnt} Contrast)</span>`
+                  ? `<span class="q-semantic-pill" style="${isDark ? 'background:#78350f;color:#fde68a;' : 'background:#fef3c7;color:#92400e;'}">⚡ Contested (${supCnt} Support · ${conCnt} Contrast)</span>`
                   : supCnt >= 1
-                    ? `<span class="q-semantic-pill" style="background:#dcfce7;color:#166534;">✓ Consensus (${supCnt} Supporting)</span>`
+                    ? `<span class="q-semantic-pill" style="${isDark ? 'background:#14532d;color:#bbf7d0;' : 'background:#dcfce7;color:#166534;'}">✓ Consensus (${supCnt} Supporting)</span>`
                     : `<span class="q-semantic-pill" style="background:var(--q-light);color:var(--q-muted);">Needs Evidence</span>`;
 
               return `
@@ -661,7 +718,8 @@ export function renderDiscourseLedgerTab(
                         .map((k) => `<option value="${k}">${k}</option>`)
                         .join('')}
                     </select>
-                    <input data-dl-ev-quote="${escapeHtml(clm.id)}" placeholder="Grounded verbatim quote or finding (p.X)..." style="flex:1;min-width:200px;padding:4px 7px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:11.5px;" />
+                    <input data-dl-ev-loc="${escapeHtml(clm.id)}" value="p.1" title="Page or Section Locator" style="width:62px;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:11.5px;" />
+                    <input data-dl-ev-quote="${escapeHtml(clm.id)}" placeholder="Grounded verbatim quote or finding..." style="flex:1;min-width:190px;padding:4px 7px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:11.5px;" />
                     <button class="aug-small-btn primary" data-dl-add-ev="${escapeHtml(clm.id)}">+ Link Evidence</button>
                   </div>
                 </div>`;
@@ -689,7 +747,8 @@ export function renderDiscourseLedgerTab(
     container.querySelector('#dl-harvest-hl')?.addEventListener('click', () => {
       if (claims.length === 0) return;
       let added = 0;
-      const target = claims[0];
+      const targetId = container.querySelector<HTMLSelectElement>('#dl-harvest-target')?.value;
+      const target = claims.find((c) => c.id === targetId) ?? claims[0];
       for (const d of opts.docs) {
         const ex = opts.getExtra(d);
         for (const hl of ex.highlights ?? []) {
@@ -740,6 +799,8 @@ export function renderDiscourseLedgerTab(
         const docId = (container.querySelector(`[data-dl-ev-doc="${cid}"]`) as HTMLSelectElement).value;
         const intent = (container.querySelector(`[data-dl-ev-intent="${cid}"]`) as HTMLSelectElement)
           .value as CitationIntentKind;
+        const locVal =
+          (container.querySelector(`[data-dl-ev-loc="${cid}"]`) as HTMLInputElement | null)?.value.trim() || 'p.1';
         const quote = (container.querySelector(`[data-dl-ev-quote="${cid}"]`) as HTMLInputElement).value.trim();
         const doc = opts.docs.find((d) => d.id === docId);
         if (!doc || !quote) return;
@@ -747,7 +808,7 @@ export function renderDiscourseLedgerTab(
           id: `ev-${Date.now()}`,
           docId: doc.id,
           citekey: doc.citekey,
-          pageOrLoc: 'p.1',
+          pageOrLoc: locVal,
           quote,
           intent,
         });
@@ -767,7 +828,7 @@ export function renderDiscourseLedgerTab(
           const evLines = c.evidence
             .map((e) => {
               cks.add(e.citekey);
-              return `- [${e.intent}] "${e.quote}" [@${e.citekey}, ${e.pageOrLoc}]`;
+              return `- [${e.intent}] "${e.quote}" (${e.pageOrLoc}) [@${e.citekey}]`;
             })
             .join('\n');
           return `### ${c.questionText}\n**Claim:** ${c.claimText}\n${evLines}`;
@@ -877,7 +938,7 @@ export function scanLibraryBibtexIssues(
         canAutoFix: true,
         applyFix: () => {
           ex.rawBibtexOverride = undefined;
-          // Store protected title inside rawBibtexOverride so UI display stays clean while BibTeX export is protected!
+          // Store protected title inside customBibFields so UI display stays clean while BibTeX export is protected!
           ex.customBibFields = ex.customBibFields ?? [];
           const existingIdx = ex.customBibFields.findIndex((f) => f.key === 'title_braced');
           if (existingIdx >= 0) ex.customBibFields[existingIdx].value = braced;
@@ -927,6 +988,19 @@ export function openBibtexLinterModal(opts: {
   wrap.id = 'qiqqa-bib-linter-modal';
   wrap.className = 'qiqqa-modal-backdrop';
 
+  const closeModal = () => {
+    window.removeEventListener('keydown', onEsc, true);
+    wrap.remove();
+  };
+  const onEsc = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeModal();
+    }
+  };
+  window.addEventListener('keydown', onEsc, true);
+
   const renderModal = () => {
     const findings = scanLibraryBibtexIssues(opts.docs, opts.getExtra);
     const fixable = findings.filter((f) => f.canAutoFix && f.applyFix);
@@ -937,20 +1011,20 @@ export function openBibtexLinterModal(opts: {
           <span>${icon('lint', 15)} Bibliography Integrity &amp; Consistency Linter (${findings.length} Diagnostic${findings.length === 1 ? '' : 's'})</span>
           <button class="aug-small-btn" id="blm-close">✕</button>
         </div>
-        <div style="padding:12px 14px;background:var(--q-surface);display:flex;flex-direction:column;gap:10px;min-height:0;flex:1;">
+        <div style="padding:12px 14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:10px;min-height:0;flex:1;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
             <span style="font-size:12px;color:var(--q-muted);">Audited <strong>${opts.docs.length}</strong> references for DOI hygiene, BibTeX page dashes, acronym bracing, duplicate keys &amp; preprints.</span>
             ${
               fixable.length > 0
                 ? `<button class="aug-small-btn primary" id="blm-fix-all">✦ Auto-Fix All ${fixable.length} Deterministic Issue(s)</button>`
-                : `<span style="color:#15803d;font-weight:700;font-size:12px;">✓ Zero auto-fixable defects remaining!</span>`
+                : `<span style="color:var(--accent-success, #16a34a);font-weight:700;font-size:12px;">✓ Zero auto-fixable defects remaining!</span>`
             }
           </div>
 
           <div style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;">
             ${
               findings.length === 0
-                ? `<div style="padding:24px;text-align:center;color:#15803d;font-weight:700;">All bibliography entries pass JabRef-6 integrity checks!</div>`
+                ? `<div style="padding:24px;text-align:center;color:var(--accent-success, #16a34a);font-weight:700;">All bibliography entries pass JabRef-6 integrity checks!</div>`
                 : findings
                     .map(
                       (f, idx) => `
@@ -977,7 +1051,7 @@ export function openBibtexLinterModal(opts: {
       </div>
     `;
 
-    wrap.querySelector('#blm-close')?.addEventListener('click', () => wrap.remove());
+    wrap.querySelector('#blm-close')?.addEventListener('click', closeModal);
     wrap.querySelector('#blm-fix-all')?.addEventListener('click', () => {
       for (const f of fixable) f.applyFix?.();
       opts.onMutateAll();
@@ -995,7 +1069,7 @@ export function openBibtexLinterModal(opts: {
     wrap.querySelectorAll<HTMLButtonElement>('[data-blm-sniff]').forEach((b) =>
       b.addEventListener('click', () => {
         const doc = opts.docs.find((d) => d.id === b.dataset.blmSniff);
-        wrap.remove();
+        closeModal();
         if (doc) opts.onOpenSniffer(doc);
       })
     );
@@ -1003,7 +1077,7 @@ export function openBibtexLinterModal(opts: {
 
   renderModal();
   wrap.addEventListener('click', (ev) => {
-    if (ev.target === wrap) wrap.remove();
+    if (ev.target === wrap) closeModal();
   });
   document.body.appendChild(wrap);
 }

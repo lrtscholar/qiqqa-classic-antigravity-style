@@ -751,7 +751,7 @@ body,
   font-size: 12px;
   cursor: pointer;
   background: var(--accent-primary);
-  color: #ffffff;
+  color: var(--q-on-link, #ffffff);
   user-select: none;
 }
 
@@ -1082,25 +1082,66 @@ body,
 }
 
 .pdf-text-layer {
+  color-scheme: only light;
   position: absolute;
+  text-align: initial;
   inset: 0;
-  overflow: hidden;
+  overflow: clip;
+  opacity: 1;
   line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
   user-select: text;
   -webkit-user-select: text;
+  --user-unit: 1;
+  --min-font-size: 1;
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  --total-scale-factor: calc(var(--scale-factor, 1) * var(--user-unit, 1));
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
 }
 
-.pdf-text-layer span,
-.pdf-text-layer br {
+.pdf-text-layer .markedContent {
+  display: contents;
+}
+
+.pdf-text-layer :is(span, br):not(.markedContent) {
   color: transparent;
   position: absolute;
   white-space: pre;
   cursor: text;
   transform-origin: 0% 0%;
+  user-select: text;
+  -webkit-user-select: text;
+  z-index: 1;
+  --font-height: 12px;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.pdf-text-layer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pdf-text-layer.selecting .endOfContent {
+  top: 0;
 }
 
 .pdf-text-layer ::selection {
-  background: rgba(154, 52, 18, 0.28);
+  background: rgba(37, 99, 235, 0.28);
 }
 
 .portal-canvas-wrap {
@@ -1579,7 +1620,7 @@ body,
 
 .word-mini-btn.on {
   background: var(--accent-primary);
-  color: #fff;
+  color: var(--q-on-link, #ffffff);
   border-color: var(--accent-primary);
 }
 
@@ -1740,7 +1781,7 @@ body,
 
 .sheet-tab-btn.active {
   background: var(--accent-primary);
-  color: #fff;
+  color: var(--q-on-link, #ffffff);
   border-color: var(--accent-primary);
 }
 
@@ -2074,7 +2115,7 @@ body,
   padding: 2px 7px;
   border-radius: 10px;
   background: var(--accent-primary);
-  color: #ffffff;
+  color: var(--q-on-link, #ffffff);
 }
 
 .q-lib-card-stats {

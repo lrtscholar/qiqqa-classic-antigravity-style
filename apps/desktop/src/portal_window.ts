@@ -125,6 +125,7 @@ export async function mountTearOffPortalWindow() {
         try {
           const handle = await loadPdfDocument(`portal-${docId}`, {
             url: studioCasUrl(blake3, 'pdf'),
+            blake3,
           });
           totalPages = handle.numPages;
           const lbl = document.getElementById('pw-page');
@@ -133,8 +134,11 @@ export async function mountTearOffPortalWindow() {
             scale,
             textLayerHost: textHost,
           });
-        } catch {
-          // Graceful fallback if blob missing
+        } catch (err) {
+          const stg = root.querySelector('.reader-stage');
+          if (stg) {
+            stg.innerHTML = `<div class="paper-sheet"><h3>Unable to load PDF in Tear-Off Portal</h3><p>${escapeHtml(err instanceof Error ? err.message : String(err))}</p></div>`;
+          }
         }
       }
     }

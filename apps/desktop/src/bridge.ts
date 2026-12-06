@@ -26,6 +26,7 @@ export interface DocRecord {
   excerpt_html: string;
   portals: { id: string; label: string; target: string; page?: number; caption: string; formula?: string }[];
   content_blake3?: string | null;
+  ocr_status?: 'none' | 'embedded' | 'ocr_done' | 'failed';
   localPdfBytes?: Uint8Array;
   epubChapters?: EpubChapterPayload[];
 }
@@ -151,6 +152,7 @@ export interface NativeDocumentDto {
   reading_stage: string;
   rating: number;
   is_favourite: boolean;
+  ocr_status?: 'none' | 'embedded' | 'ocr_done' | 'failed';
 }
 
 export interface LibraryRecord {
@@ -546,6 +548,7 @@ export function mapNativeDocToRecord(
           ]
         : [],
     content_blake3: dto.content_blake3,
+    ocr_status: dto.ocr_status,
   };
 }
 

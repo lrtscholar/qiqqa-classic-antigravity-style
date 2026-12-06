@@ -112,7 +112,9 @@ export function normalizeDockActiveTabs(d: DockLayoutState) {
 export interface DualTabbedLayoutCallbacks {
   isTauri: boolean;
   onActivateTab: (tab: DockTab) => void;
+  onFocusTab?: (tab: DockTab) => void;
   onMoveTab: (tabId: string, dest: DockLocation) => void;
+  onUnsplitAll?: () => void;
   onFloatTab: (tab: DockTab) => void;
   onCloneTab: (tab: DockTab) => void;
   onSplitDocRefs: (tab: DockTab) => void;
@@ -134,6 +136,8 @@ export function renderDualTabbedLayout(
   const bl = d.tabs.filter((t) => t.location === 'bottom-left');
   const br = d.tabs.filter((t) => t.location === 'bottom-right');
 
+  const populatedGroupCount = [tl, tr, bl, br].filter((g) => g.length > 0).length;
+  const isSplitView = populatedGroupCount > 1;
   const hasTopRow = tl.length > 0 || tr.length > 0;
   const hasBottomRow = bl.length > 0 || br.length > 0;
 
@@ -142,31 +146,40 @@ export function renderDualTabbedLayout(
     return `
       <div class="dtl-group" data-dtl-group="${loc}" style="flex:${flexBasisPct} 1 0%;">
         <div class="dtl-tabstrip">
-          ${groupTabs
-            .map((t) => {
-              const isActive = t.id === activeId;
-              const tintStyle = t.tintColor
-                ? `border-top:3px solid ${escapeHtml(t.tintColor)};`
-                : '';
-              return `
-                <div class="dtl-tab ${isActive ? 'active' : ''}" data-dtl-tab="${escapeHtml(t.id)}" style="${tintStyle}" title="${escapeHtml(t.title)} — Right-click to split Left/Right/Bottom or Float">
-                  ${icon(t.iconName, 14)}
-                  <span class="dtl-tab-title">${escapeHtml(t.title)}</span>
-                  ${t.badge ? `<span class="qiqqa-logo-sub" style="padding:0 4px;">${escapeHtml(t.badge)}</span>` : ''}
-                  ${
-                    t.canClose
-                      ? `<button class="dtl-tab-close" data-dtl-close="${escapeHtml(t.id)}" title="Close pane (Ctrl+W)">✕</button>`
-                      : ''
-                  }
-                </div>`;
-            })
-            .join('')}
+          <div class="dtl-tabs-scroll">
+            ${groupTabs
+              .map((t) => {
+                const isActive = t.id === activeId;
+                const tintStyle = t.tintColor
+                  ? `border-top:3px solid ${escapeHtml(t.tintColor)};`
+                  : '';
+                return `
+                  <div class="dtl-tab ${isActive ? 'active' : ''}" data-dtl-tab="${escapeHtml(t.id)}" style="${tintStyle}" title="${escapeHtml(t.title)} — Right-click to split Left/Right/Bottom or Float">
+                    ${icon(t.iconName, 14)}
+                    <span class="dtl-tab-title">${escapeHtml(t.title)}</span>
+                    ${t.badge ? `<span class="qiqqa-logo-sub" style="padding:0 4px;">${escapeHtml(t.badge)}</span>` : ''}
+                    ${
+                      t.canClose
+                        ? `<button class="dtl-tab-close" data-dtl-close="${escapeHtml(t.id)}" title="Close pane (Ctrl+W)">✕</button>`
+                        : ''
+                    }
+                  </div>`;
+              })
+              .join('')}
+          </div>
           ${
             showLogo
               ? `
             <div class="dtl-quick-actions-cluster">
+              ${
+                isSplitView && cb.onUnsplitAll
+                  ? `<button class="dtl-top-pill dtl-unsplit-pill" id="dtl-btn-unsplit" title="Merge all split panes back into a single full-width workspace (Alt+1)">
+                      ${icon('close', 12)} <span>Unsplit</span>
+                    </button>`
+                  : ''
+              }
               <button class="dtl-top-pill" id="dtl-btn-cmdk" title="Find Any Command, Option, Theme, Tag, or Paper (Ctrl+K / Cmd+K)">
-                ${icon('command', 13)} <span>Find &amp; Commands</span> <kbd>Ctrl+K</kbd>
+                ${icon('command', 13)} <span>Commands</span> <kbd>Ctrl+K</kbd>
               </button>
               <button class="dtl-top-pill" id="dtl-btn-quick-split" title="Split or Dock the Active Tab Side-by-Side, Top/Bottom, 2×2 Quarters, or Floating">
                 ${icon('split', 13)} <span>Split ▾</span>
@@ -195,7 +208,7 @@ export function renderDualTabbedLayout(
     return `
       <div class="dtl-row" id="dtl-row-top" style="flex:${rowPct} 1 0%;">
         ${tl.length > 0 ? renderGroupHtml('top-left', tl, showLogoOnLeft, leftPct) : ''}
-        ${tl.length > 0 && tr.length > 0 ? `<div class="dtl-splitter-v" id="dtl-split-top-v" title="Drag to resize left/right split"></div>` : ''}
+        ${tl.length > 0 && tr.length > 0 ? `<div class="dtl-splitter-v" id="dtl-split-top-v" title="Drag to resize left/right split (double-click for 50/50)"></div>` : ''}
         ${tr.length > 0 ? renderGroupHtml('top-right', tr, true, rightPct) : ''}
       </div>`;
   })();
@@ -208,14 +221,14 @@ export function renderDualTabbedLayout(
     return `
       <div class="dtl-row" id="dtl-row-bottom" style="flex:${rowPct} 1 0%;">
         ${bl.length > 0 ? renderGroupHtml('bottom-left', bl, !hasTopRow && br.length === 0, leftPct) : ''}
-        ${bl.length > 0 && br.length > 0 ? `<div class="dtl-splitter-v" id="dtl-split-bot-v" title="Drag to resize bottom split"></div>` : ''}
+        ${bl.length > 0 && br.length > 0 ? `<div class="dtl-splitter-v" id="dtl-split-bot-v" title="Drag to resize bottom split (double-click for 50/50)"></div>` : ''}
         ${br.length > 0 ? renderGroupHtml('bottom-right', br, !hasTopRow, rightPct) : ''}
       </div>`;
   })();
 
   host.innerHTML = `
     ${topRowHtml}
-    ${hasTopRow && hasBottomRow ? `<div class="dtl-splitter-h" id="dtl-split-row-h" title="Drag to resize top/bottom split"></div>` : ''}
+    ${hasTopRow && hasBottomRow ? `<div class="dtl-splitter-h" id="dtl-split-row-h" title="Drag to resize top/bottom split (double-click for 50/50)"></div>` : ''}
     ${bottomRowHtml}
   `;
 
@@ -241,6 +254,18 @@ export function renderDualTabbedLayout(
       e.preventDefault();
       const entries: PopupMenuEntry[] = [
         { kind: 'header', label: 'Classic Qiqqa DualTabbedLayout Docking' },
+      ];
+      if (isSplitView && cb.onUnsplitAll) {
+        entries.push(
+          {
+            label: 'Unsplit Workspace (Merge All Panes — Alt+1)',
+            iconName: 'dock_left',
+            onClick: () => cb.onUnsplitAll?.(),
+          },
+          { kind: 'separator' }
+        );
+      }
+      entries.push(
         {
           label: 'Move pane to top-left-hand group',
           iconName: 'dock_left',
@@ -269,8 +294,8 @@ export function renderDualTabbedLayout(
           label: 'Move pane to a floating window (Multi-Monitor)',
           iconName: 'dock_float',
           onClick: () => cb.onFloatTab(tab),
-        },
-      ];
+        }
+      );
       if (tab.kind === 'reader') {
         entries.push(
           { kind: 'separator' },
@@ -311,6 +336,10 @@ export function renderDualTabbedLayout(
     })
   );
 
+  host.querySelector('#dtl-btn-unsplit')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    cb.onUnsplitAll?.();
+  });
   host.querySelector('#dtl-btn-cmdk')?.addEventListener('click', (e) => {
     e.stopPropagation();
     cb.onOpenCommandPalette?.();
@@ -327,6 +356,18 @@ export function renderDualTabbedLayout(
     if (!activeTab) return;
     const entries: PopupMenuEntry[] = [
       { kind: 'header', label: `Split / Dock "${activeTab.title}"` },
+    ];
+    if (isSplitView && cb.onUnsplitAll) {
+      entries.push(
+        {
+          label: 'Unsplit Workspace (Single Full-Width Pane — Alt+1)',
+          iconName: 'close',
+          onClick: () => cb.onUnsplitAll?.(),
+        },
+        { kind: 'separator' }
+      );
+    }
+    entries.push(
       {
         label: 'Dock Top-Left (Primary Pane)',
         iconName: 'dock_left',
@@ -355,8 +396,8 @@ export function renderDualTabbedLayout(
         label: 'Pop Out to Floating Multi-Monitor Window ↗',
         iconName: 'dock_float',
         onClick: () => cb.onFloatTab(activeTab),
-      },
-    ];
+      }
+    );
     if (activeTab.kind === 'reader') {
       entries.push(
         { kind: 'separator' },
@@ -380,9 +421,21 @@ export function renderDualTabbedLayout(
     const sp = host.querySelector<HTMLElement>(splitterId);
     const row = host.querySelector<HTMLElement>(rowId);
     if (!sp || !row) return;
+    sp.addEventListener('dblclick', () => {
+      d[key] = 0.5;
+      const groups = row.querySelectorAll<HTMLElement>(':scope > .dtl-group');
+      if (groups[0] && groups[1]) {
+        groups[0].style.flex = '50 1 0%';
+        groups[1].style.flex = '50 1 0%';
+      }
+    });
     sp.addEventListener('pointerdown', (ev) => {
       ev.preventDefault();
-      sp.setPointerCapture(ev.pointerId);
+      try {
+        sp.setPointerCapture(ev.pointerId);
+      } catch {
+        // ignore synthetic events
+      }
       const onMove = (me: PointerEvent) => {
         const rect = row.getBoundingClientRect();
         const ratio = Math.min(0.82, Math.max(0.18, (me.clientX - rect.left) / Math.max(1, rect.width)));
@@ -396,9 +449,13 @@ export function renderDualTabbedLayout(
       const onUp = () => {
         sp.removeEventListener('pointermove', onMove);
         sp.removeEventListener('pointerup', onUp);
+        sp.removeEventListener('pointercancel', onUp);
+        sp.removeEventListener('lostpointercapture', onUp);
       };
       sp.addEventListener('pointermove', onMove);
       sp.addEventListener('pointerup', onUp);
+      sp.addEventListener('pointercancel', onUp);
+      sp.addEventListener('lostpointercapture', onUp);
     });
   };
   bindVerticalSplitter('#dtl-split-top-v', '#dtl-row-top', 'topSplitRatio');
@@ -406,9 +463,22 @@ export function renderDualTabbedLayout(
 
   const rowSp = host.querySelector<HTMLElement>('#dtl-split-row-h');
   if (rowSp) {
+    rowSp.addEventListener('dblclick', () => {
+      d.rowSplitRatio = 0.5;
+      const topRow = host.querySelector<HTMLElement>('#dtl-row-top');
+      const botRow = host.querySelector<HTMLElement>('#dtl-row-bottom');
+      if (topRow && botRow) {
+        topRow.style.flex = '50 1 0%';
+        botRow.style.flex = '50 1 0%';
+      }
+    });
     rowSp.addEventListener('pointerdown', (ev) => {
       ev.preventDefault();
-      rowSp.setPointerCapture(ev.pointerId);
+      try {
+        rowSp.setPointerCapture(ev.pointerId);
+      } catch {
+        // ignore synthetic events
+      }
       const onMove = (me: PointerEvent) => {
         const rect = host.getBoundingClientRect();
         const ratio = Math.min(0.8, Math.max(0.2, (me.clientY - rect.top) / Math.max(1, rect.height)));
@@ -423,9 +493,13 @@ export function renderDualTabbedLayout(
       const onUp = () => {
         rowSp.removeEventListener('pointermove', onMove);
         rowSp.removeEventListener('pointerup', onUp);
+        rowSp.removeEventListener('pointercancel', onUp);
+        rowSp.removeEventListener('lostpointercapture', onUp);
       };
       rowSp.addEventListener('pointermove', onMove);
       rowSp.addEventListener('pointerup', onUp);
+      rowSp.addEventListener('pointercancel', onUp);
+      rowSp.addEventListener('lostpointercapture', onUp);
     });
   }
 
@@ -438,6 +512,7 @@ export function renderDualTabbedLayout(
     if (paneEl && activeTab) {
       paneEl.addEventListener('pointerdown', () => {
         d.focusedGroup = loc;
+        cb.onFocusTab?.(activeTab);
       });
       cb.onRenderPaneContent(paneEl, activeTab);
     }
@@ -458,21 +533,21 @@ export function renderCrossLibrarySearchView(
       <div class="aug-toolbar-tray">
         <div class="aug-toolbar-left" style="gap:8px;flex:1;">
           <strong>Cross-Library Full-Text &amp; Grounded Search:</strong>
-          <input id="cls-input" type="text" value="${escapeHtml(query)}" style="flex:1;max-width:460px;padding:4px 8px;border:1px solid var(--q-veryverydark);background:var(--q-surface);" placeholder="Search across all libraries..." />
+          <input id="cls-input" type="text" value="${escapeHtml(query)}" style="flex:1;max-width:460px;padding:4px 8px;border:1px solid var(--q-veryverydark);background:var(--q-surface);color:var(--q-text);" placeholder="Search across all libraries..." />
           <button class="aug-small-btn primary" id="cls-go">Search All Libraries</button>
         </div>
       </div>
 
-      <div style="flex:1;overflow-y:auto;padding:12px;background:var(--q-surface);">
+      <div style="flex:1;overflow-y:auto;padding:12px;background:var(--q-surface);color:var(--q-text);">
         ${
           excerpts.length > 0
             ? `
-          <div style="padding:10px 12px;margin-bottom:12px;background:#fff8c5;border:1px solid #d4b106;color:#111827;">
+          <div style="padding:10px 12px;margin-bottom:12px;background:color-mix(in srgb, var(--q-accent) 16%, var(--q-surface));border:1px solid var(--q-accent);border-radius:5px;color:var(--q-text);">
             <div style="font-weight:700;margin-bottom:6px;">Grounded Extractive Passages (${excerpts.length}):</div>
             ${excerpts
               .map(
                 (ex) => `
-              <div style="margin-bottom:6px;padding-bottom:6px;border-bottom:1px dashed rgba(0,0,0,0.15);">
+              <div style="margin-bottom:6px;padding-bottom:6px;border-bottom:1px dashed var(--q-verydark);">
                 <div>"${escapeHtml(ex.sentence)}"</div>
                 <div style="font-size:11px;margin-top:2px;">
                   <button class="q-hyperlink" data-cls-open="${escapeHtml(ex.doc_id)}"><strong>${escapeHtml(ex.title ?? ex.location)}</strong></button>
@@ -528,3 +603,4 @@ export function renderCrossLibrarySearchView(
     el.addEventListener('click', () => onOpenDoc(el.dataset.clsOpen!))
   );
 }
+

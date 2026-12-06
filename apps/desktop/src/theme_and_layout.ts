@@ -507,6 +507,9 @@ export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   root.setAttribute('data-v7-theme', pal.id);
   root.setAttribute('data-density', s.uiDensity);
   root.setAttribute('data-paper-tint', s.pdfPaperTint);
+  root.style.colorScheme = pal.scheme;
+
+  const onLink = relativeLuminance(pal.link) > 0.52 ? '#0f172a' : '#ffffff';
 
   // Classic Qiqqa CSS tokens (--q-*)
   root.style.setProperty('--q-base', pal.base);
@@ -518,17 +521,21 @@ export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   root.style.setProperty('--q-text', pal.text);
   root.style.setProperty('--q-muted', pal.muted);
   root.style.setProperty('--q-link', pal.link);
+  root.style.setProperty('--q-accent', pal.link);
+  root.style.setProperty('--q-on-link', onLink);
   root.style.setProperty('--q-bibtex-ok', pal.bibtexOk);
   root.style.setProperty('--q-bibtex-missing', pal.bibtexMissing);
   root.style.setProperty('--q-bibtex-err', pal.bibtexErr);
 
-  // Studio Extended CSS tokens (--bg-*, --ink-*, --accent-*) so Word, Excel, Notes, Ink & FSRS match seamlessly!
+  // Studio Extended CSS tokens (--bg-*, --ink-*, --accent-*, --paper-*) so Word, Excel, Notes, Ink & FSRS match seamlessly!
   root.style.setProperty('--bg-canvas', pal.verylight);
   root.style.setProperty('--bg-surface', pal.surface);
   root.style.setProperty('--bg-surface-2', pal.light);
   root.style.setProperty('--bg-chrome', pal.base);
   root.style.setProperty('--bg-chrome-hover', pal.verydark);
   root.style.setProperty('--bg-selected', mixHex(pal.link, pal.surface, 0.84));
+  root.style.setProperty('--paper-bg', pal.surface);
+  root.style.setProperty('--paper-line', pal.verydark);
   root.style.setProperty('--border-hairline', pal.verydark);
   root.style.setProperty('--border-strong', pal.veryverydark);
   root.style.setProperty('--ink-primary', pal.text);
@@ -536,6 +543,8 @@ export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   root.style.setProperty('--ink-muted', pal.muted);
   root.style.setProperty('--accent-primary', pal.link);
   root.style.setProperty('--accent-primary-soft', mixHex(pal.link, pal.surface, 0.86));
+  root.style.setProperty('--accent-success', pal.scheme === 'dark' ? '#4ade80' : '#15803d');
+  root.style.setProperty('--accent-danger', pal.scheme === 'dark' ? '#f87171' : '#b91c1c');
 
   // Typography & Scale
   const fontStack = FONT_STACKS[s.uiFontFamily] ?? FONT_STACKS.system;
@@ -918,13 +927,29 @@ export function openSidebarSectionsModal(
       onChanged();
       renderInner();
     });
-    wrap.querySelector('#qssm-close')?.addEventListener('click', () => wrap.remove());
-    wrap.querySelector('#qssm-done')?.addEventListener('click', () => wrap.remove());
+    const closeModal = () => {
+      window.removeEventListener('keydown', onEsc, true);
+      wrap.remove();
+    };
+    wrap.querySelector('#qssm-close')?.addEventListener('click', closeModal);
+    wrap.querySelector('#qssm-done')?.addEventListener('click', closeModal);
   };
+
+  const onEsc = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      window.removeEventListener('keydown', onEsc, true);
+      wrap.remove();
+    }
+  };
+  window.addEventListener('keydown', onEsc, true);
 
   renderInner();
   wrap.addEventListener('click', (ev) => {
-    if (ev.target === wrap) wrap.remove();
+    if (ev.target === wrap) {
+      window.removeEventListener('keydown', onEsc, true);
+      wrap.remove();
+    }
   });
   document.body.appendChild(wrap);
 }
@@ -947,7 +972,7 @@ export function renderSidebarHeaderBarHtml(
         <button class="q-sb-icon-btn ${cfg.dock === 'bottom' ? 'active' : ''}" data-sb-bottom="${sidebarId}" title="${cfg.dock === 'bottom' ? 'Dock back to Side' : 'Dock Sidebar at Bottom'}">${icon('dock_bottom', 12)}</button>
         <button class="q-sb-icon-btn ${cfg.dock === 'float' ? 'active' : ''}" data-sb-float="${sidebarId}" title="${cfg.dock === 'float' ? 'Pin Floating Panel back to Side' : 'Detach as Floating Draggable Panel'}">${icon('dock_float', 12)}</button>
         <button class="q-sb-icon-btn" data-sb-gear="${sidebarId}" title="Reorder or Show/Hide Sections in this Sidebar">${icon('settings', 12)}</button>
-        <button class="q-sb-icon-btn" data-sb-collapse="${sidebarId}" title="Collapse Sidebar">✕</button>
+        <button class="q-sb-icon-btn" data-sb-collapse="${sidebarId}" title="${cfg.dock === 'float' ? 'Dock & Collapse Sidebar' : 'Collapse Sidebar'}">✕</button>
       </span>
     </div>
   `;
@@ -959,7 +984,12 @@ export interface AdaptiveSidebarSlotSpec {
   availableSections: SidebarSectionMeta[];
   mountContent: (bodyHost: HTMLElement, cfg: SidebarPanelConfig) => void;
   forceHidden?: boolean;
+  autoCollapsedOverride?: boolean;
+  onClearAutoCollapse?: () => void;
 }
+
+const splitExpandedOverrides = new Set<SidebarId>();
+const activeStageObservers = new Map<HTMLElement, ResizeObserver>();
 
 /**
  * Mounts a responsive, reshapable, movable multi-sidebar stage around `mountCenter`.
@@ -974,9 +1004,59 @@ export function mountAdaptiveSidebarStage(
     onLayoutMutated: () => void;
   }
 ) {
+  for (const [el, obs] of Array.from(activeStageObservers.entries())) {
+    if (el === stageRoot || !el.isConnected) {
+      obs.disconnect();
+      activeStageObservers.delete(el);
+    }
+  }
+
   const layouts = getSidebarLayouts();
   stageRoot.innerHTML = '';
   stageRoot.className = 'q-adaptive-stage-root';
+
+  const activeDockGroups = document.querySelectorAll('.dtl-group').length;
+  const measuredW = stageRoot.getBoundingClientRect().width;
+  const isNarrowOrSplitPane = activeDockGroups > 1 || (measuredW > 0 && measuredW < 880);
+  if (!isNarrowOrSplitPane && !opts.sidebars.some((s) => s.autoCollapsedOverride)) {
+    splitExpandedOverrides.clear();
+  }
+  if (isNarrowOrSplitPane) {
+    stageRoot.classList.add('q-compact-pane');
+  }
+
+  const isEffectivelyCollapsed = (spec: AdaptiveSidebarSlotSpec, cfg: SidebarPanelConfig): boolean => {
+    if (cfg.collapsed) return true;
+    if (spec.autoCollapsedOverride && !splitExpandedOverrides.has(spec.id)) return true;
+    if (isNarrowOrSplitPane && cfg.dock !== 'float' && !splitExpandedOverrides.has(spec.id)) {
+      return true;
+    }
+    return false;
+  };
+
+  const toggleCollapsedState = (spec: AdaptiveSidebarSlotSpec, cfg: SidebarPanelConfig, expand: boolean) => {
+    if (isNarrowOrSplitPane) {
+      if (expand) {
+        splitExpandedOverrides.add(spec.id);
+        cfg.collapsed = false;
+      } else {
+        splitExpandedOverrides.delete(spec.id);
+      }
+    } else if (spec.autoCollapsedOverride) {
+      if (expand) {
+        spec.onClearAutoCollapse?.();
+        splitExpandedOverrides.add(spec.id);
+        cfg.collapsed = false;
+      } else {
+        splitExpandedOverrides.delete(spec.id);
+        cfg.collapsed = true;
+      }
+    } else {
+      cfg.collapsed = !expand;
+    }
+    saveSidebarLayouts();
+    opts.onLayoutMutated();
+  };
 
   const topRow = document.createElement('div');
   topRow.className = 'q-adaptive-top-row';
@@ -998,12 +1078,14 @@ export function mountAdaptiveSidebarStage(
       } else {
         swapViewSidebars(opts.viewKind);
       }
+      splitExpandedOverrides.add(spec.id);
       opts.onLayoutMutated();
     });
     hostEl.querySelector(`[data-sb-bottom="${spec.id}"]`)?.addEventListener('click', (e) => {
       e.stopPropagation();
       cfg.dock = cfg.dock === 'bottom' ? (spec.id.endsWith('_left') ? 'left' : 'right') : 'bottom';
       cfg.collapsed = false;
+      splitExpandedOverrides.add(spec.id);
       saveSidebarLayouts();
       opts.onLayoutMutated();
     });
@@ -1011,6 +1093,7 @@ export function mountAdaptiveSidebarStage(
       e.stopPropagation();
       cfg.dock = cfg.dock === 'float' ? (spec.id.endsWith('_left') ? 'left' : 'right') : 'float';
       cfg.collapsed = false;
+      splitExpandedOverrides.add(spec.id);
       saveSidebarLayouts();
       opts.onLayoutMutated();
     });
@@ -1020,14 +1103,16 @@ export function mountAdaptiveSidebarStage(
     });
     hostEl.querySelector(`[data-sb-collapse="${spec.id}"]`)?.addEventListener('click', (e) => {
       e.stopPropagation();
-      cfg.collapsed = true;
-      saveSidebarLayouts();
-      opts.onLayoutMutated();
+      if (cfg.dock === 'float') {
+        cfg.dock = spec.id.endsWith('_left') ? 'left' : 'right';
+      }
+      toggleCollapsedState(spec, cfg, false);
     });
   };
 
   const buildSidePanel = (spec: AdaptiveSidebarSlotSpec, side: 'left' | 'right') => {
     const cfg = layouts[spec.id];
+    const collapsedNow = isEffectivelyCollapsed(spec, cfg);
     const region = document.createElement('div');
     region.className = `collapsible-region q-sidebar-dock-${side}`;
     region.dataset.sidebarId = spec.id;
@@ -1035,28 +1120,24 @@ export function mountAdaptiveSidebarStage(
     const edgeStrip = document.createElement('div');
     edgeStrip.className = 'collapsible-edge';
     if (spec.toggleBtnId) edgeStrip.id = spec.toggleBtnId;
-    edgeStrip.title = `${cfg.collapsed ? 'Expand' : 'Collapse'} ${cfg.title} (Right-click for Sidebar Move/Dock options)`;
+    edgeStrip.title = `${collapsedNow ? 'Expand' : 'Collapse'} ${cfg.title} (Right-click for Sidebar Move/Dock options)`;
     edgeStrip.textContent =
-      side === 'left' ? (cfg.collapsed ? '›' : '‹') : cfg.collapsed ? '‹' : '›';
+      side === 'left' ? (collapsedNow ? '›' : '‹') : collapsedNow ? '‹' : '›';
     edgeStrip.addEventListener('click', () => {
-      cfg.collapsed = !cfg.collapsed;
-      saveSidebarLayouts();
-      opts.onLayoutMutated();
+      toggleCollapsedState(spec, cfg, collapsedNow);
     });
     edgeStrip.addEventListener('contextmenu', (ev) => {
       ev.preventDefault();
       openSidebarSectionsModal(spec.id, spec.availableSections, opts.onLayoutMutated);
     });
 
-    if (cfg.collapsed) {
+    if (collapsedNow) {
       const collapsedRail = document.createElement('button');
       collapsedRail.className = 'q-collapsed-sidebar-rail';
       collapsedRail.title = `Click to expand ${cfg.title}`;
       collapsedRail.innerHTML = `<span>${escapeHtml(cfg.title)}</span>`;
       collapsedRail.addEventListener('click', () => {
-        cfg.collapsed = false;
-        saveSidebarLayouts();
-        opts.onLayoutMutated();
+        toggleCollapsedState(spec, cfg, true);
       });
       if (side === 'left') {
         region.appendChild(collapsedRail);
@@ -1071,7 +1152,9 @@ export function mountAdaptiveSidebarStage(
 
     const panelBox = document.createElement('div');
     panelBox.className = 'q-resizable-sidebar-box';
-    panelBox.style.width = `${cfg.widthPx}px`;
+    const maxStageSideW =
+      measuredW > 320 ? Math.max(180, Math.floor(measuredW * 0.44)) : cfg.maxWidthPx;
+    panelBox.style.width = `${Math.min(cfg.widthPx, maxStageSideW)}px`;
     panelBox.innerHTML = renderSidebarHeaderBarHtml(spec.id);
     const bodyHost = document.createElement('div');
     bodyHost.className = 'q-resizable-sidebar-body';
@@ -1086,10 +1169,10 @@ export function mountAdaptiveSidebarStage(
       ev.preventDefault();
       splitter.setPointerCapture(ev.pointerId);
       const startX = ev.clientX;
-      const startW = cfg.widthPx;
+      const startW = panelBox.getBoundingClientRect().width || cfg.widthPx;
       const maxAllowed = Math.min(
         cfg.maxWidthPx,
-        Math.max(cfg.minWidthPx + 40, Math.floor(stageRoot.getBoundingClientRect().width * 0.52))
+        Math.max(cfg.minWidthPx + 30, Math.floor(stageRoot.getBoundingClientRect().width * 0.5))
       );
       const onMove = (me: PointerEvent) => {
         const dx = side === 'left' ? me.clientX - startX : startX - me.clientX;
@@ -1097,13 +1180,17 @@ export function mountAdaptiveSidebarStage(
         cfg.widthPx = nextW;
         panelBox.style.width = `${nextW}px`;
       };
-      const onUp = () => {
+      const onDone = () => {
         splitter.removeEventListener('pointermove', onMove);
-        splitter.removeEventListener('pointerup', onUp);
+        splitter.removeEventListener('pointerup', onDone);
+        splitter.removeEventListener('pointercancel', onDone);
+        splitter.removeEventListener('lostpointercapture', onDone);
         saveSidebarLayouts();
       };
       splitter.addEventListener('pointermove', onMove);
-      splitter.addEventListener('pointerup', onUp);
+      splitter.addEventListener('pointerup', onDone);
+      splitter.addEventListener('pointercancel', onDone);
+      splitter.addEventListener('lostpointercapture', onDone);
     });
     splitter.addEventListener('dblclick', () => {
       cfg.widthPx = cfg.defaultWidthPx;
@@ -1140,16 +1227,16 @@ export function mountAdaptiveSidebarStage(
   for (const s of rightSpecs) buildSidePanel(s, 'right');
 
   // 4. Bottom Docked Sidebars
+  const activeBottomCount = Math.max(1, bottomSpecs.length);
   for (const spec of bottomSpecs) {
     const cfg = layouts[spec.id];
-    if (cfg.collapsed) {
-      const botBar = document.createElement('div');
+    const collapsedNow = isEffectivelyCollapsed(spec, cfg);
+    if (collapsedNow) {
+      const botBar = document.createElement('button');
       botBar.className = 'q-collapsed-bottom-bar';
-      botBar.innerHTML = `<button class="aug-small-btn">▲ Expand ${escapeHtml(cfg.title)}</button>`;
-      botBar.querySelector('button')?.addEventListener('click', () => {
-        cfg.collapsed = false;
-        saveSidebarLayouts();
-        opts.onLayoutMutated();
+      botBar.textContent = `▲ Expand ${cfg.title}`;
+      botBar.addEventListener('click', () => {
+        toggleCollapsedState(spec, cfg, true);
       });
       stageRoot.appendChild(botBar);
       continue;
@@ -1159,8 +1246,10 @@ export function mountAdaptiveSidebarStage(
     hSplitter.className = 'q-sidebar-splitter-h';
     hSplitter.title = `Drag vertically to resize ${cfg.title} · Double-click to reset`;
     const botPane = document.createElement('div');
-    botPane.className = 'q-bottom-sidebar-pane';
-    botPane.style.height = `${cfg.bottomHeightPx}px`;
+    botPane.className = 'q-bottom-sidebar-pane q-sidebar-dock-bottom';
+    const stageH = stageRoot.getBoundingClientRect().height || window.innerHeight;
+    const maxEachH = Math.max(130, Math.floor((stageH * 0.44) / activeBottomCount));
+    botPane.style.height = `${Math.min(cfg.bottomHeightPx, maxEachH)}px`;
     botPane.innerHTML = renderSidebarHeaderBarHtml(spec.id, `${cfg.title} (Bottom Dock)`);
     const bodyHost = document.createElement('div');
     bodyHost.className = 'q-bottom-sidebar-body';
@@ -1170,24 +1259,30 @@ export function mountAdaptiveSidebarStage(
       ev.preventDefault();
       hSplitter.setPointerCapture(ev.pointerId);
       const startY = ev.clientY;
-      const startH = cfg.bottomHeightPx;
+      const startH = botPane.getBoundingClientRect().height || cfg.bottomHeightPx;
       const onMove = (me: PointerEvent) => {
         const dy = startY - me.clientY;
-        const nextH = Math.round(Math.max(130, Math.min(440, startH + dy)));
+        const curStageH = stageRoot.getBoundingClientRect().height || window.innerHeight;
+        const capH = Math.max(130, Math.floor((curStageH * 0.48) / activeBottomCount));
+        const nextH = Math.round(Math.max(120, Math.min(capH, startH + dy)));
         cfg.bottomHeightPx = nextH;
         botPane.style.height = `${nextH}px`;
       };
-      const onUp = () => {
+      const onDone = () => {
         hSplitter.removeEventListener('pointermove', onMove);
-        hSplitter.removeEventListener('pointerup', onUp);
+        hSplitter.removeEventListener('pointerup', onDone);
+        hSplitter.removeEventListener('pointercancel', onDone);
+        hSplitter.removeEventListener('lostpointercapture', onDone);
         saveSidebarLayouts();
       };
       hSplitter.addEventListener('pointermove', onMove);
-      hSplitter.addEventListener('pointerup', onUp);
+      hSplitter.addEventListener('pointerup', onDone);
+      hSplitter.addEventListener('pointercancel', onDone);
+      hSplitter.addEventListener('lostpointercapture', onDone);
     });
     hSplitter.addEventListener('dblclick', () => {
-      cfg.bottomHeightPx = 225;
-      botPane.style.height = '225px';
+      cfg.bottomHeightPx = 215;
+      botPane.style.height = '215px';
       saveSidebarLayouts();
     });
 
@@ -1197,18 +1292,33 @@ export function mountAdaptiveSidebarStage(
     wireHeaderButtons(botPane, spec);
   }
 
-  // 5. Floating Overlay Sidebars
+  // 5. Floating Overlay Sidebars (clamped to stageRoot bounds & kept visible on window resize!)
+  const floatingEls: { el: HTMLElement; cfg: SidebarPanelConfig }[] = [];
+  const clampFloatToStage = (el: HTMLElement, cfg: SidebarPanelConfig) => {
+    const sr = stageRoot.getBoundingClientRect();
+    const sW = sr.width > 120 ? sr.width : window.innerWidth;
+    const sH = sr.height > 120 ? sr.height : window.innerHeight - 60;
+    const w = Math.max(210, Math.min(cfg.floatRect.w, sW - 20));
+    const h = Math.max(180, Math.min(cfg.floatRect.h, sH - 20));
+    const x = Math.max(8, Math.min(cfg.floatRect.x, Math.max(8, sW - w - 8)));
+    const y = Math.max(8, Math.min(cfg.floatRect.y, Math.max(8, sH - Math.min(h, 96))));
+    el.style.width = `${Math.round(w)}px`;
+    el.style.height = `${Math.round(h)}px`;
+    el.style.left = `${Math.round(x)}px`;
+    el.style.top = `${Math.round(y)}px`;
+  };
+
   for (const spec of floatSpecs) {
     const cfg = layouts[spec.id];
-    if (cfg.collapsed) continue;
+    if (cfg.collapsed) {
+      cfg.dock = spec.id.endsWith('_left') ? 'left' : 'right';
+      saveSidebarLayouts();
+      buildSidePanel(spec, cfg.dock);
+      continue;
+    }
     const fl = document.createElement('div');
     fl.className = 'q-floating-sidebar-win';
-    const clampedX = Math.max(12, Math.min(window.innerWidth - 260, cfg.floatRect.x));
-    const clampedY = Math.max(44, Math.min(window.innerHeight - 180, cfg.floatRect.y));
-    fl.style.left = `${clampedX}px`;
-    fl.style.top = `${clampedY}px`;
-    fl.style.width = `${cfg.floatRect.w}px`;
-    fl.style.height = `${cfg.floatRect.h}px`;
+    fl.dataset.sidebarId = spec.id;
     fl.innerHTML = renderSidebarHeaderBarHtml(spec.id, `❐ ${cfg.title}`);
     const bodyHost = document.createElement('div');
     bodyHost.className = 'q-resizable-sidebar-body';
@@ -1219,6 +1329,10 @@ export function mountAdaptiveSidebarStage(
     resizeGrip.title = 'Drag corner to resize floating sidebar';
     fl.appendChild(resizeGrip);
 
+    stageRoot.appendChild(fl);
+    clampFloatToStage(fl, cfg);
+    floatingEls.push({ el: fl, cfg });
+
     const headerEl = fl.querySelector<HTMLElement>(`[data-sb-header="${spec.id}"]`);
     headerEl?.addEventListener('pointerdown', (ev) => {
       if ((ev.target as HTMLElement).closest('button')) return;
@@ -1226,21 +1340,29 @@ export function mountAdaptiveSidebarStage(
       headerEl.setPointerCapture(ev.pointerId);
       const sx = ev.clientX;
       const sy = ev.clientY;
-      const origX = clampedX;
-      const origY = clampedY;
+      const origX = fl.offsetLeft;
+      const origY = fl.offsetTop;
       const onMove = (me: PointerEvent) => {
-        cfg.floatRect.x = Math.max(8, Math.min(window.innerWidth - 180, origX + (me.clientX - sx)));
-        cfg.floatRect.y = Math.max(36, Math.min(window.innerHeight - 120, origY + (me.clientY - sy)));
+        const sr = stageRoot.getBoundingClientRect();
+        const sW = sr.width > 120 ? sr.width : window.innerWidth;
+        const sH = sr.height > 120 ? sr.height : window.innerHeight - 60;
+        const curW = fl.offsetWidth || cfg.floatRect.w;
+        cfg.floatRect.x = Math.round(Math.max(6, Math.min(Math.max(6, sW - curW - 6), origX + (me.clientX - sx))));
+        cfg.floatRect.y = Math.round(Math.max(6, Math.min(Math.max(6, sH - 56), origY + (me.clientY - sy))));
         fl.style.left = `${cfg.floatRect.x}px`;
         fl.style.top = `${cfg.floatRect.y}px`;
       };
-      const onUp = () => {
+      const onDone = () => {
         headerEl.removeEventListener('pointermove', onMove);
-        headerEl.removeEventListener('pointerup', onUp);
+        headerEl.removeEventListener('pointerup', onDone);
+        headerEl.removeEventListener('pointercancel', onDone);
+        headerEl.removeEventListener('lostpointercapture', onDone);
         saveSidebarLayouts();
       };
       headerEl.addEventListener('pointermove', onMove);
-      headerEl.addEventListener('pointerup', onUp);
+      headerEl.addEventListener('pointerup', onDone);
+      headerEl.addEventListener('pointercancel', onDone);
+      headerEl.addEventListener('lostpointercapture', onDone);
     });
 
     resizeGrip.addEventListener('pointerdown', (ev) => {
@@ -1249,26 +1371,49 @@ export function mountAdaptiveSidebarStage(
       resizeGrip.setPointerCapture(ev.pointerId);
       const sx = ev.clientX;
       const sy = ev.clientY;
-      const origW = cfg.floatRect.w;
-      const origH = cfg.floatRect.h;
+      const origW = fl.offsetWidth || cfg.floatRect.w;
+      const origH = fl.offsetHeight || cfg.floatRect.h;
       const onMove = (me: PointerEvent) => {
-        cfg.floatRect.w = Math.max(210, Math.min(620, origW + (me.clientX - sx)));
-        cfg.floatRect.h = Math.max(200, Math.min(820, origH + (me.clientY - sy)));
+        const sr = stageRoot.getBoundingClientRect();
+        const maxW = Math.max(220, (sr.width || window.innerWidth) - fl.offsetLeft - 8);
+        const maxH = Math.max(200, (sr.height || window.innerHeight) - fl.offsetTop - 8);
+        cfg.floatRect.w = Math.round(Math.max(210, Math.min(maxW, origW + (me.clientX - sx))));
+        cfg.floatRect.h = Math.round(Math.max(180, Math.min(maxH, origH + (me.clientY - sy))));
         fl.style.width = `${cfg.floatRect.w}px`;
         fl.style.height = `${cfg.floatRect.h}px`;
       };
-      const onUp = () => {
+      const onDone = () => {
         resizeGrip.removeEventListener('pointermove', onMove);
-        resizeGrip.removeEventListener('pointerup', onUp);
+        resizeGrip.removeEventListener('pointerup', onDone);
+        resizeGrip.removeEventListener('pointercancel', onDone);
+        resizeGrip.removeEventListener('lostpointercapture', onDone);
         saveSidebarLayouts();
       };
       resizeGrip.addEventListener('pointermove', onMove);
-      resizeGrip.addEventListener('pointerup', onUp);
+      resizeGrip.addEventListener('pointerup', onDone);
+      resizeGrip.addEventListener('pointercancel', onDone);
+      resizeGrip.addEventListener('lostpointercapture', onDone);
     });
 
-    stageRoot.appendChild(fl);
     spec.mountContent(bodyHost, cfg);
     wireHeaderButtons(fl, spec);
+  }
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver((entries) => {
+      if (!stageRoot.isConnected) {
+        ro.disconnect();
+        activeStageObservers.delete(stageRoot);
+        return;
+      }
+      const w = entries[0]?.contentRect.width ?? stageRoot.clientWidth;
+      stageRoot.classList.toggle('q-compact-pane', w > 0 && w < 880);
+      for (const item of floatingEls) {
+        clampFloatToStage(item.el, item.cfg);
+      }
+    });
+    ro.observe(stageRoot);
+    activeStageObservers.set(stageRoot, ro);
   }
 }
 
@@ -1425,9 +1570,10 @@ export function openQuickAppearanceDrawer(opts: {
                 [
                   ['white', 'Crisp White', '#ffffff'],
                   ['cream', 'Warm Cream', '#fbf6e8'],
-                  ['sepia', 'Archival Sepia', '#efe2c6'],
-                  ['sage', 'Eye-Care Sage', '#e4f0e6'],
-                  ['mist', 'Nordic Mist', '#e8eef5'],
+                  ['sepia', 'Archival Sepia', '#f1e4c8'],
+                  ['sage', 'Eye-Care Sage', '#e5f1e7'],
+                  ['mist', 'Nordic Mist', '#e8eef6'],
+                  ['oled_dim', 'Night Amber', '#dfd0b4'],
                   ['dark_invert', 'Night Invert', '#18181b'],
                 ] as const
               )
@@ -1476,15 +1622,16 @@ export function openQuickAppearanceDrawer(opts: {
 
     const commit = (patch: Partial<AppearanceSettings>) => {
       const next: AppearanceSettings = { ...opts.appearance, ...patch };
+      opts.appearance = next;
       saveAppearanceSettings(next);
       applyAppearanceSettingsToDom(next);
       opts.onApplyAppearance(next);
       renderDrawer();
     };
 
-    backdrop.querySelector('#qad-close')?.addEventListener('click', () => backdrop.remove());
+    backdrop.querySelector('#qad-close')?.addEventListener('click', closeDrawer);
     backdrop.querySelector('#qad-full-cfg')?.addEventListener('click', () => {
-      backdrop.remove();
+      closeDrawer();
       opts.onOpenFullConfig();
     });
     backdrop.querySelectorAll<HTMLButtonElement>('[data-qad-preset]').forEach((b) =>
@@ -1513,6 +1660,7 @@ export function openQuickAppearanceDrawer(opts: {
           themeId: 'custom',
           customColors: nextCustom,
         };
+        opts.appearance = next;
         saveAppearanceSettings(next);
         applyAppearanceSettingsToDom(next);
         opts.onApplyAppearance(next);
@@ -1567,9 +1715,21 @@ export function openQuickAppearanceDrawer(opts: {
     });
   };
 
+  const closeDrawer = () => {
+    window.removeEventListener('keydown', onEscDrawer, true);
+    backdrop.remove();
+  };
+  const onEscDrawer = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      closeDrawer();
+    }
+  };
+  window.addEventListener('keydown', onEscDrawer, true);
+
   renderDrawer();
   backdrop.addEventListener('click', (ev) => {
-    if (ev.target === backdrop) backdrop.remove();
+    if (ev.target === backdrop) closeDrawer();
   });
   document.body.appendChild(backdrop);
 }

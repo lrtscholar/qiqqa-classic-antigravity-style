@@ -464,22 +464,25 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
   `;
 
   // Mount right metadata panel
-  const metaHost = container.querySelector<HTMLElement>('#inc-meta-host');
-  if (metaHost && selDoc && !st.rightCollapsed) {
-    renderDocumentMetadataControlsPanel(metaHost, selDoc, st.metaPanel, {
-      getExtra: ctx.getExtra,
-      marginNotes: ctx.marginNotes,
-      onMutateDoc: (d, addTags) => {
-        ctx.onMutateDoc(d, addTags);
-        ctx.onRerender();
-      },
-      onOpenSniffer: ctx.onOpenSniffer,
-      onAutoFindBibtex: ctx.onAutoFindBibtex,
-      onOpenDocAtPage: (docId, page) => ctx.onOpenDocTab(docId, page),
-      onOpenAnnotationReport: ctx.onOpenAnnotationReport,
-      onToast: ctx.onToast,
-    });
-  }
+  const mountInCiteMeta = (targetDoc: DocRecord | null) => {
+    const metaHost = container.querySelector<HTMLElement>('#inc-meta-host');
+    if (metaHost && targetDoc && !st.rightCollapsed) {
+      renderDocumentMetadataControlsPanel(metaHost, targetDoc, st.metaPanel, {
+        getExtra: ctx.getExtra,
+        marginNotes: ctx.marginNotes,
+        onMutateDoc: (d, addTags) => {
+          ctx.onMutateDoc(d, addTags);
+          ctx.onRerender();
+        },
+        onOpenSniffer: ctx.onOpenSniffer,
+        onAutoFindBibtex: ctx.onAutoFindBibtex,
+        onOpenDocAtPage: (docId, page) => ctx.onOpenDocTab(docId, page),
+        onOpenAnnotationReport: ctx.onOpenAnnotationReport,
+        onToast: ctx.onToast,
+      });
+    }
+  };
+  mountInCiteMeta(selDoc);
 
   // Wire toolbar & subtabs
   container.querySelector('#inc-collapse-right')?.addEventListener('click', () => {
@@ -488,9 +491,22 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
   });
 
   const searchInp = container.querySelector<HTMLInputElement>('#inc-search-input');
-  searchInp?.addEventListener('input', () => {
-    st.searchQuery = searchInp.value;
+  searchInp?.addEventListener('input', (e) => {
+    if ((e as InputEvent).isComposing) return;
+    const val = searchInp.value;
+    const selStart = searchInp.selectionStart ?? val.length;
+    const selEnd = searchInp.selectionEnd ?? val.length;
+    st.searchQuery = val;
     ctx.onRerender();
+    const nextInp = document.getElementById('inc-search-input') as HTMLInputElement | null;
+    if (nextInp) {
+      nextInp.focus();
+      try {
+        nextInp.setSelectionRange(selStart, selEnd);
+      } catch {
+        // ignore
+      }
+    }
   });
   container.querySelector('#inc-search-clear')?.addEventListener('click', () => {
     st.searchQuery = '';
@@ -649,7 +665,7 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
     ctx.onRerender();
   });
 
-  // Catalog row interactions
+  // Catalog row interactions (in-place single click so first dblclick ALWAYS cites!)
   container.querySelectorAll<HTMLInputElement>('[data-inc-chk]').forEach((chk) =>
     chk.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -664,7 +680,11 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
     const id = row.dataset.incDoc!;
     row.addEventListener('click', () => {
       st.selectedDocId = id;
-      ctx.onRerender();
+      container.querySelectorAll<HTMLElement>('[data-inc-doc]').forEach((r) => {
+        r.classList.toggle('selected', r.dataset.incDoc === id);
+      });
+      const d = ctx.docs.find((x) => x.id === id) ?? null;
+      mountInCiteMeta(d);
     });
     row.addEventListener('dblclick', () => {
       st.selectedDocId = id;
@@ -771,7 +791,7 @@ function renderClusterEditorHtml(
       <div style="padding:10px 12px;background:var(--q-bibtex-ok);border:1px solid var(--q-veryverydark);display:flex;justify-content:space-between;align-items:center;gap:10px;">
         <div>
           <div style="font-size:11px;color:var(--q-muted);">Live Formatted Citation Cluster Preview:</div>
-          <div style="font-size:15px;font-weight:700;margin-top:2px;">${escapeHtml(preview)}</div>
+          <div id="clus-live-preview" style="font-size:15px;font-weight:700;margin-top:2px;">${escapeHtml(preview)}</div>
         </div>
         <div style="display:flex;gap:6px;">
           <button class="aug-small-btn primary" id="clus-apply-btn">Insert / Apply Cluster</button>
@@ -853,6 +873,18 @@ function renderClusterEditorHtml(
 }
 
 function bindClusterEditorEvents(container: HTMLElement, st: QiqqaInCiteState, ctx: QiqqaInCiteCtx) {
+  const refreshLivePreviewOnly = () => {
+    const pv = container.querySelector<HTMLElement>('#clus-live-preview');
+    if (pv) {
+      pv.textContent = formatClusterPreview(
+        st.clusterItems,
+        ctx.docs,
+        ctx.cslStyle,
+        st.separateAuthorDate
+      );
+    }
+  };
+
   container.querySelectorAll<HTMLElement>('[data-clus-sel]').forEach((el) =>
     el.addEventListener('click', () => {
       st.activeClusterIdx = Number(el.dataset.clusSel);
@@ -887,31 +919,31 @@ function bindClusterEditorEvents(container: HTMLElement, st: QiqqaInCiteState, c
   if (cur) {
     container.querySelector<HTMLSelectElement>('#clus-loc-type')?.addEventListener('change', (e) => {
       cur.locatorType = (e.target as HTMLSelectElement).value;
-      ctx.onRerender();
+      refreshLivePreviewOnly();
     });
     container.querySelector<HTMLInputElement>('#clus-loc-val')?.addEventListener('input', (e) => {
       cur.locatorValue = (e.target as HTMLInputElement).value;
-      ctx.onRerender();
+      refreshLivePreviewOnly();
     });
     container.querySelector<HTMLInputElement>('#clus-prefix')?.addEventListener('input', (e) => {
       cur.prefix = (e.target as HTMLInputElement).value;
-      ctx.onRerender();
+      refreshLivePreviewOnly();
     });
     container.querySelector<HTMLInputElement>('#clus-suffix')?.addEventListener('input', (e) => {
       cur.suffix = (e.target as HTMLInputElement).value;
-      ctx.onRerender();
+      refreshLivePreviewOnly();
     });
     container
       .querySelector<HTMLInputElement>('#clus-suppress-author')
       ?.addEventListener('change', (e) => {
         cur.suppressAuthor = (e.target as HTMLInputElement).checked;
-        ctx.onRerender();
+        refreshLivePreviewOnly();
       });
     container
       .querySelector<HTMLInputElement>('#clus-sep-author-date')
       ?.addEventListener('change', (e) => {
         st.separateAuthorDate = (e.target as HTMLInputElement).checked;
-        ctx.onRerender();
+        refreshLivePreviewOnly();
       });
   }
 
@@ -1003,6 +1035,20 @@ export function openPopupInCiteModal(
   let query = '';
   let selIdx = 0;
   let separateAuthor = false;
+  let savedCaret: [number, number] | null = null;
+
+  const closePopup = () => {
+    window.removeEventListener('keydown', onEscGlobal, true);
+    backdrop.remove();
+  };
+  const onEscGlobal = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closePopup();
+    }
+  };
+  window.addEventListener('keydown', onEscGlobal, true);
 
   const renderModal = () => {
     const q = query.trim().toLowerCase();
@@ -1067,17 +1113,20 @@ export function openPopupInCiteModal(
       );
       navigator.clipboard?.writeText(formatted).catch(() => {});
       onCite(formatted, [d.citekey]);
-      backdrop.remove();
+      closePopup();
     };
 
-    backdrop.querySelector('#pop-inc-close')?.addEventListener('click', () => backdrop.remove());
+    backdrop.querySelector('#pop-inc-close')?.addEventListener('click', closePopup);
     backdrop.querySelector<HTMLInputElement>('#pop-inc-narr')?.addEventListener('change', (e) => {
       separateAuthor = (e.target as HTMLInputElement).checked;
     });
     const inp = backdrop.querySelector<HTMLInputElement>('#pop-inc-input');
     inp?.focus();
-    inp?.setSelectionRange(inp.value.length, inp.value.length);
-    inp?.addEventListener('input', () => {
+    const [cs, ce] = savedCaret ?? [inp?.value.length ?? 0, inp?.value.length ?? 0];
+    inp?.setSelectionRange(cs, ce);
+    inp?.addEventListener('input', (ev) => {
+      if ((ev as InputEvent).isComposing) return;
+      savedCaret = [inp.selectionStart ?? inp.value.length, inp.selectionEnd ?? inp.value.length];
       query = inp.value;
       selIdx = 0;
       renderModal();
@@ -1085,17 +1134,20 @@ export function openPopupInCiteModal(
     inp?.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
+        savedCaret = [inp.selectionStart ?? inp.value.length, inp.selectionEnd ?? inp.value.length];
         selIdx = Math.min(hits.length - 1, selIdx + 1);
         renderModal();
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
+        savedCaret = [inp.selectionStart ?? inp.value.length, inp.selectionEnd ?? inp.value.length];
         selIdx = Math.max(0, selIdx - 1);
         renderModal();
       } else if (e.key === 'Enter') {
         e.preventDefault();
         commit(hits[selIdx]);
       } else if (e.key === 'Escape') {
-        backdrop.remove();
+        e.preventDefault();
+        closePopup();
       }
     });
     backdrop.querySelector('#pop-inc-go')?.addEventListener('click', () => commit(hits[selIdx]));
@@ -1105,7 +1157,7 @@ export function openPopupInCiteModal(
   };
 
   backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) backdrop.remove();
+    if (e.target === backdrop) closePopup();
   });
   document.body.appendChild(backdrop);
   renderModal();
@@ -1354,7 +1406,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
           <div class="bibtex-editor-box ${bibComplete ? '' : 'missing'}" style="flex:1;display:flex;flex-direction:column;">
             ${
               st.rawMode
-                ? `<textarea id="snf-raw-bib" spellcheck="false" style="flex:1;width:100%;font-family:Consolas,monospace;font-size:11.5px;background:transparent;border:none;resize:none;">${escapeHtml(rawBib)}</textarea>`
+                ? `<textarea id="snf-raw-bib" spellcheck="false" style="flex:1;width:100%;font-family:Consolas,monospace;font-size:11.5px;background:transparent;color:var(--q-text);border:none;resize:none;">${escapeHtml(rawBib)}</textarea>`
                 : `
               <div class="bibtex-grid-row"><label><strong>CiteKey</strong></label><input id="snf-f-key" value="${escapeHtml(doc.citekey)}" /></div>
               <div class="bibtex-grid-row"><label><strong>Title</strong></label><input id="snf-f-title" value="${escapeHtml(doc.title)}" /></div>
@@ -1401,23 +1453,27 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
     </div>
   `;
 
-  // Render Real PDF Page thumbnail for ALL PDFs (including synthetic PDFs for seed docs!)
+  // Render Real PDF Page thumbnail for ALL PDFs (including synthetic PDFs for seed seed docs!)
   const canvas = container.querySelector<HTMLCanvasElement>('#snf-pdf-canvas');
   if (canvas && doc.doc_kind === 'pdf') {
     const src = doc.localPdfBytes
       ? { data: doc.localPdfBytes }
       : isTauriRuntime() && doc.content_blake3
-        ? { url: studioCasUrl(doc.content_blake3, 'pdf') }
-        : { data: getOrBuildSyntheticPdfBytes(doc) };
-    void (async () => {
-      try {
-        const handle = await loadPdfDocument(`snf-${doc.id}`, src);
-        const pg = Math.min(handle.numPages, Math.max(1, st.pdfPage));
-        await renderPdfPageToCanvas(handle.doc, pg, canvas, { scale: 0.44 });
-      } catch {
-        // Fallback placeholder
-      }
-    })();
+        ? { url: studioCasUrl(doc.content_blake3, 'pdf'), blake3: doc.content_blake3 }
+        : doc.id.startsWith('doc-')
+          ? { data: getOrBuildSyntheticPdfBytes(doc) }
+          : null;
+    if (src) {
+      void (async () => {
+        try {
+          const handle = await loadPdfDocument(`snf-${doc.id}`, src);
+          const pg = Math.min(handle.numPages, Math.max(1, st.pdfPage));
+          await renderPdfPageToCanvas(handle.doc, pg, canvas, { scale: 0.44 });
+        } catch {
+          // Fallback placeholder
+        }
+      })();
+    }
   } else if (canvas) {
     const g = canvas.getContext('2d');
     canvas.width = 210;
@@ -1498,8 +1554,8 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
     ctx.onRerender();
   });
   container.querySelector('#snf-validate')?.addEventListener('click', validateAndAdvance);
-  // Qiqqa Manual Ch. 8: Numpad 5 or Alt+ArrowRight advances & validates immediately!
-  container.addEventListener('keydown', (e) => {
+  // Bind on #snf-focus-zone (freshly created each render) so listeners never accumulate on container!
+  container.querySelector<HTMLElement>('#snf-focus-zone')?.addEventListener('keydown', (e) => {
     const tag = (e.target as HTMLElement).tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     if (e.code === 'Numpad5' || (e.altKey && e.key === 'ArrowRight')) {
@@ -1555,7 +1611,21 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
   bindField('#snf-f-doi', (v) => (doc.doi = v || null));
 
   container.querySelector<HTMLTextAreaElement>('#snf-raw-bib')?.addEventListener('change', (e) => {
-    extra.rawBibtexOverride = (e.target as HTMLTextAreaElement).value;
+    const raw = (e.target as HTMLTextAreaElement).value;
+    extra.rawBibtexOverride = raw;
+    const hdr = raw.match(/@\s*([a-zA-Z]+)\s*\{\s*([^,\s]+)\s*,/);
+    if (hdr?.[2]) doc.citekey = hdr[2].trim();
+    const fieldRx = /\b([a-zA-Z_]+)\s*=\s*(?:\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}|"([^"]*)")/g;
+    for (const m of raw.matchAll(fieldRx)) {
+      const k = m[1].toLowerCase();
+      const val = (m[2] ?? m[3] ?? '').trim();
+      if (!val) continue;
+      if (k === 'title') doc.title = val.replace(/^\{+|\}+$/g, '');
+      else if (k === 'author') doc.authors_display = val.replace(/\s+and\s+/gi, '; ');
+      else if (k === 'year') doc.year = Number(val.match(/\d{4}/)?.[0] ?? '') || doc.year;
+      else if (k === 'journal' || k === 'booktitle') doc.venue = val;
+      else if (k === 'doi') doc.doi = val;
+    }
     ctx.onMutateDoc(doc);
   });
 
@@ -1791,20 +1861,33 @@ export function renderQiqqaWebBrowserView(
     onRerender();
     wState.liveResults = await queryCrossrefCandidates(wState.searchQuery);
     wState.loading = false;
-    onToast(`Found ${wState.liveResults.length} scholarly record(s) for "${wState.searchQuery}"`);
+    const engineLabel = activeSearcher?.title ?? 'Crossref';
+    onToast(
+      activeSearcher && activeSearcher.id !== 'crossref'
+        ? `Fetched ${wState.liveResults.length} scholarly record(s) + ready to launch ${engineLabel}`
+        : `Found ${wState.liveResults.length} scholarly record(s) for "${wState.searchQuery}"`
+    );
     onRerender();
   };
 
   const qInput = container.querySelector<HTMLInputElement>('#web-q-input');
   qInput?.addEventListener('input', () => {
     wState.searchQuery = qInput.value;
+    const nextUrl = activeSearcher
+      ? (wState.ezProxyPrefix ? wState.ezProxyPrefix : '') +
+        activeSearcher.urlTemplate.replace('{0}', encodeURIComponent(wState.searchQuery))
+      : wState.addressUrl;
+    const urlInp = container.querySelector<HTMLInputElement>('#web-url-input');
+    if (urlInp) urlInp.value = nextUrl;
   });
   qInput?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') void execSearch();
   });
   container.querySelector('#web-run-live')?.addEventListener('click', () => void execSearch());
   container.querySelector('#web-open-ext')?.addEventListener('click', () => {
-    window.open(resolvedUrl, '_blank', 'noopener,noreferrer');
+    const curUrl =
+      container.querySelector<HTMLInputElement>('#web-url-input')?.value || resolvedUrl;
+    window.open(curUrl, '_blank', 'noopener,noreferrer');
   });
   container.querySelector('#web-print')?.addEventListener('click', () => window.print());
   container.querySelector('#web-grab-doi')?.addEventListener('click', () => {
@@ -1898,13 +1981,26 @@ export function openAnnotationReportOptionsModal(
   const backdrop = document.createElement('div');
   backdrop.id = 'qiqqa-annrep-modal';
   backdrop.className = 'qiqqa-modal-backdrop';
+  const closeModal = () => {
+    window.removeEventListener('keydown', onEsc, true);
+    backdrop.remove();
+  };
+  const onEsc = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeModal();
+    }
+  };
+  window.addEventListener('keydown', onEsc, true);
+
   backdrop.innerHTML = `
     <div class="qiqqa-modal-window" style="width:720px;">
       <div class="qiqqa-modal-titlebar">
         <span>${icon('report', 14)} Qiqqa Annotation Report Options (${docs.length} document${docs.length === 1 ? '' : 's'} in scope)</span>
         <button class="dtl-tab-close" id="ar-close">✕</button>
       </div>
-      <div style="padding:12px;display:flex;flex-direction:column;gap:10px;background:var(--q-light);overflow-y:auto;max-height:78vh;">
+      <div style="padding:12px;display:flex;flex-direction:column;gap:10px;background:var(--q-light);color:var(--q-text);overflow-y:auto;max-height:78vh;">
         <!-- Section 1: Tag Filters (Exhibit image016 #1) -->
         <div style="border:1px solid var(--q-veryverydark);background:var(--q-surface);padding:9px;">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
@@ -1995,10 +2091,10 @@ export function openAnnotationReportOptionsModal(
   backdrop.querySelector('#ar-sel-none')?.addEventListener('click', () => {
     backdrop.querySelectorAll<HTMLInputElement>('[data-ar-tag]').forEach((c) => (c.checked = false));
   });
-  backdrop.querySelector('#ar-close')?.addEventListener('click', () => backdrop.remove());
-  backdrop.querySelector('#ar-cancel')?.addEventListener('click', () => backdrop.remove());
+  backdrop.querySelector('#ar-close')?.addEventListener('click', closeModal);
+  backdrop.querySelector('#ar-cancel')?.addEventListener('click', closeModal);
   backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) backdrop.remove();
+    if (e.target === backdrop) closeModal();
   });
 
   backdrop.querySelector('#ar-generate')?.addEventListener('click', () => {
@@ -2030,7 +2126,10 @@ export function openAnnotationReportOptionsModal(
       if (getExtra && !cfg.includeAllDocs) {
         const ex = ensureDocExtraNormalized(getExtra(d));
         const hasAny =
-          ex.boxAnnotations.length > 0 || (ex.highlights?.length ?? 0) > 0 || Boolean(ex.comments);
+          ex.boxAnnotations.length > 0 ||
+          (ex.highlights?.length ?? 0) > 0 ||
+          Object.values(ex.inkStrokes ?? {}).some((arr) => arr.length > 0) ||
+          Boolean(ex.comments);
         if (!hasAny) return false;
       }
       if (cfg.selectedTags.size > 0) {
@@ -2045,7 +2144,7 @@ export function openAnnotationReportOptionsModal(
       return true;
     });
 
-    backdrop.remove();
+    closeModal();
     onGenerateReportTab(filtered, cfg);
   });
 
@@ -2073,7 +2172,7 @@ export function renderAnnotationReportViewerTab(
       </div>
 
       <div class="qiqqa-selectable" style="flex:1;overflow-y:auto;padding:24px;background:var(--q-verylight);">
-        <div style="max-width:880px;margin:0 auto;background:var(--q-surface);border:1px solid var(--q-veryverydark);padding:26px 34px;box-shadow:0 3px 12px rgba(0,0,0,0.08);">
+        <div style="max-width:880px;margin:0 auto;background:var(--q-surface);color:var(--q-text);border:1px solid var(--q-veryverydark);padding:26px 34px;box-shadow:0 3px 12px rgba(0,0,0,0.08);">
           <h1 style="margin:0 0 4px;font-size:21px;color:var(--q-link);">Qiqqa Annotation Report</h1>
           <div style="font-size:11.5px;color:var(--q-muted);border-bottom:2px solid var(--q-veryverydark);padding-bottom:10px;margin-bottom:20px;">
             Generated ${new Date().toLocaleString()} · ${reportDocs.length} document(s)
@@ -2083,6 +2182,15 @@ export function renderAnnotationReportViewerTab(
             .map((d) => {
               const ex = ensureDocExtraNormalized(getExtra(d));
               const notes = marginNotes[d.id] ?? [];
+              const inkByPage = ex.inkStrokes ?? {};
+              const inkPages = Object.keys(inkByPage)
+                .map((k) => Number(k))
+                .filter((pg) => (inkByPage[pg]?.length ?? 0) > 0)
+                .sort((a, b) => a - b);
+              const totalInkStrokes = inkPages.reduce(
+                (acc, pg) => acc + (inkByPage[pg]?.length ?? 0),
+                0
+              );
               const visualHls = (ex.highlights ?? []).filter(
                 (h) => cfg.selectedTags.size === 0 || h.tags.some((t) => cfg.selectedTags.has(t)) || d.tags.some((t) => cfg.selectedTags.has(t))
               );
@@ -2171,6 +2279,23 @@ export function renderAnnotationReportViewerTab(
                       : ''
                   }
 
+                  <!-- Stylus / Freehand Ink Strokes Summary -->
+                  ${
+                    cfg.includeInks && totalInkStrokes > 0
+                      ? `<div style="margin-top:10px;padding:8px 12px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:4px;">
+                          <div style="font-weight:700;font-size:12px;margin-bottom:4px;">Freehand Ink Annotations (${totalInkStrokes} stroke${totalInkStrokes === 1 ? '' : 's'} across ${inkPages.length} page${inkPages.length === 1 ? '' : 's'}):</div>
+                          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                            ${inkPages
+                              .map((pg) => {
+                                const cnt = inkByPage[pg]?.length ?? 0;
+                                return `<button class="aug-small-btn" data-rep-open="${escapeHtml(d.id)}" data-rep-page="${pg}">Page ${pg} (${cnt} stroke${cnt === 1 ? '' : 's'})</button>`;
+                              })
+                              .join('')}
+                          </div>
+                        </div>`
+                      : ''
+                  }
+
                   <!-- 12-Colour Persistent Visual Highlights -->
                   ${
                     cfg.includeHighlights && (visualHls.length > 0 || notes.length > 0)
@@ -2194,7 +2319,7 @@ export function renderAnnotationReportViewerTab(
                               ? notes
                                   .map(
                                     (n) =>
-                                      `<div style="padding:5px 9px;margin-bottom:4px;background:#fffef0;border-left:4px solid #ffd700;color:#111827;font-size:12px;">${escapeHtml(n)}</div>`
+                                      `<div style="padding:5px 9px;margin-bottom:4px;background:color-mix(in srgb, #ffd700 18%, var(--q-surface));border-left:4px solid #eab308;color:var(--q-text);font-size:12px;">${escapeHtml(n)}</div>`
                                   )
                                   .join('')
                               : ''

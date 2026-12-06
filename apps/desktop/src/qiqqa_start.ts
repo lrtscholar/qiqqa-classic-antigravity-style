@@ -184,12 +184,14 @@ export interface HomeHubPersistedState {
   focusPresetMinutes: 25 | 50 | 10;
   focusMinutesLoggedToday: number;
   focusSessionsCompleted: number;
+  focusDateYmd?: string;
   homeJournalField: ResearchFieldId;
 }
 
 const HOME_HUB_STORAGE_KEY = 'folio_home_hub_v7';
 
 export function loadHomeHubState(): HomeHubPersistedState {
+  const todayYmd = new Date().toISOString().slice(0, 10);
   const dayOfYear = Math.floor((Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000);
   const def: HomeHubPersistedState = {
     cardOrder: ['quotes', 'libraries', 'todos', 'velocity', 'journal_watch'],
@@ -240,15 +242,20 @@ export function loadHomeHubState(): HomeHubPersistedState {
     focusPresetMinutes: 25,
     focusMinutesLoggedToday: 50,
     focusSessionsCompleted: 2,
+    focusDateYmd: todayYmd,
     homeJournalField: 'cs_ai',
   };
   try {
     const raw = localStorage.getItem(HOME_HUB_STORAGE_KEY);
     if (!raw) return def;
     const parsed = JSON.parse(raw) as Partial<HomeHubPersistedState>;
+    const sameDay = !parsed.focusDateYmd || parsed.focusDateYmd === todayYmd;
     return {
       ...def,
       ...parsed,
+      focusDateYmd: todayYmd,
+      focusMinutesLoggedToday: sameDay ? (parsed.focusMinutesLoggedToday ?? def.focusMinutesLoggedToday) : 0,
+      focusSessionsCompleted: sameDay ? (parsed.focusSessionsCompleted ?? def.focusSessionsCompleted) : 0,
       cardOrder:
         Array.isArray(parsed.cardOrder) && parsed.cardOrder.length > 0
           ? parsed.cardOrder
@@ -1446,7 +1453,7 @@ function renderHomeHubGrid(
             (d) => d.doi && d.doi.toLowerCase() === it.doi.toLowerCase()
           );
           return `
-            <div style="padding:10px 12px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-left:3px solid ${existing ? '#16a34a' : 'var(--q-link)'};border-radius:4px;display:flex;flex-direction:column;gap:4px;">
+            <div style="padding:10px 12px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-left:3px solid ${existing ? 'var(--accent-success, #16a34a)' : 'var(--q-link)'};border-radius:4px;display:flex;flex-direction:column;gap:4px;">
               <div style="font-weight:700;font-size:12px;line-height:1.35;color:var(--q-text);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
                 ${escapeHtml(it.title)}
               </div>
@@ -1456,7 +1463,7 @@ function renderHomeHubGrid(
               <div style="display:flex;gap:5px;margin-top:auto;padding-top:4px;">
                 ${
                   existing
-                    ? `<button class="aug-small-btn" data-sp-jw-existing="${escapeHtml(existing.id)}" style="color:#15803d;border-color:#16a34a;font-weight:700;">✓ In Library (@${escapeHtml(existing.citekey)})</button>`
+                    ? `<button class="aug-small-btn" data-sp-jw-existing="${escapeHtml(existing.id)}" style="color:var(--accent-success, #16a34a);border-color:var(--accent-success, #16a34a);font-weight:700;">✓ In Library (@${escapeHtml(existing.citekey)})</button>`
                     : `<button class="aug-small-btn primary" data-sp-jw-grab="${escapeHtml(it.doi)}">+ Add to Library</button>`
                 }
                 <button class="aug-small-btn" data-sp-jw-doi="${escapeHtml(it.doi)}">DOI ↗</button>
@@ -1494,7 +1501,12 @@ function renderHomeHubGrid(
     });
   }
 
-  host.querySelector('#sp-jw-open-tab')?.addEventListener('click', () => ctx.onOpenJournalsTab?.());
+  host.querySelector('#sp-jw-open-tab')?.addEventListener('click', () => {
+    journalState.activeFieldId = hub.homeJournalField;
+    journalState.selectedJournalIssn = '';
+    saveJournalAlertsState(journalState);
+    ctx.onOpenJournalsTab?.();
+  });
   host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-field]').forEach((b) =>
     b.addEventListener('click', () => {
       hub.homeJournalField = b.dataset.spJwField as ResearchFieldId;
@@ -1509,6 +1521,19 @@ function openCustomizeHomeHubModal(hub: HomeHubPersistedState, onRerender: () =>
   const wrap = document.createElement('div');
   wrap.id = 'qiqqa-customize-hub-modal';
   wrap.className = 'qiqqa-modal-backdrop';
+
+  const closeModal = () => {
+    window.removeEventListener('keydown', onEsc, true);
+    wrap.remove();
+  };
+  const onEsc = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeModal();
+    }
+  };
+  window.addEventListener('keydown', onEsc, true);
 
   const labels: Record<HomeHubCardId, string> = {
     quotes: 'Daily Research Inspiration & Focus Sprint Timer',
@@ -1525,7 +1550,7 @@ function openCustomizeHomeHubModal(hub: HomeHubPersistedState, onRerender: () =>
           <span>Customize Home (F1) Research Hub</span>
           <button class="aug-small-btn" id="chm-close">✕</button>
         </div>
-        <div style="padding:14px;background:var(--q-surface);display:flex;flex-direction:column;gap:8px;">
+        <div style="padding:14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:8px;">
           <div style="font-size:11.5px;color:var(--q-muted);">Show/hide dashboard modules or toggle Half (6-col) vs Full (12-col) width:</div>
           ${hub.cardOrder
             .map((id) => {
@@ -1575,13 +1600,13 @@ function openCustomizeHomeHubModal(hub: HomeHubPersistedState, onRerender: () =>
       onRerender();
       render();
     });
-    wrap.querySelector('#chm-close')?.addEventListener('click', () => wrap.remove());
-    wrap.querySelector('#chm-done')?.addEventListener('click', () => wrap.remove());
+    wrap.querySelector('#chm-close')?.addEventListener('click', closeModal);
+    wrap.querySelector('#chm-done')?.addEventListener('click', closeModal);
   };
 
   render();
   wrap.addEventListener('click', (e) => {
-    if (e.target === wrap) wrap.remove();
+    if (e.target === wrap) closeModal();
   });
   document.body.appendChild(wrap);
 }
