@@ -92,7 +92,7 @@ jobs:
             TAG="${{ github.event.inputs.tag_name }}"
           fi
           if [[ -z "${TAG}" || "${TAG}" == "main" ]]; then
-            TAG="v0.3.0"
+            TAG="v0.4.0"
           fi
           FILES=()
           while IFS= read -r -d '' f; do
@@ -106,6 +106,6 @@ jobs:
             gh release upload "$TAG" "${FILES[@]}" --clobber
           else
             gh release create "$TAG" "${FILES[@]}" \
-              --title "Folio Studio ${TAG} — Windows x64 & macOS Desktop Installers" \
-              --notes "Clean-sheet Rust rewrite of Classic Qiqqa (Wave 5 / ${TAG}): Fully customizable Split Studio (Halves, 3-Pane, Quarters 2x2) with pointer/touch drag-to-resize dividers, Same-Document References Split, and multi-monitor Pop-Out OS windows for ANY pane; embedded pure-Rust IronCalc 0.9 Excel spreadsheet engine (300+ formulas, .xlsx/.csv, Library Evidence Matrix); embedded open-source Word (.docx) WYSIWYG editor with 1-click [@citekey] insertion & Hayagriva CSL 1.0.2 formatting; Touchscreen & Stylus ergonomics (Touch & Pen mode, Pen-Only palm rejection, two-finger pinch-to-zoom, searchable handwritten ink transcripts & instant retrieval); upgraded interactive Citation Mapping & manual paper linking; and 2025-2026 MIT/Apache-2.0 CPU Hugging Face Model Packs (Potion-Retrieval-32M, Potion-Multilingual-128M, PP-DocLayoutV4/PP-OCRv5, LightOnOCR-2-1B, Moonshine-Base, KittenTTS-Nano)."
+              --title "Folio Studio ${TAG} — Classic Qiqqa Modern Desktop UI (Windows x64 & macOS)" \
+              --notes "Clean-sheet Rust rewrite of Classic Qiqqa (Wave 6 / ${TAG}): Complete Classic Qiqqa Modern Desktop UI overhaul — replaces the generic left sidebar rail with Classic Qiqqa's unmistakable Top Command Bar + Top MDI Open-Tab Strip (pinned Start Page & My Library + closable PDF/EPUB document tabs & tool tabs), authentic Classic Qiqqa Start Page (My Libraries cards, Classic Qiqqa Tools, Modern Research & Office Power Tools, Recently Opened & Unread Queue), Classic Qiqqa 3-Column Library Screen (Grouped Icon-Above-Label Ribbon, Left Collapsible Filter Explorer Accordion for Stages/Tags/AutoTags/Format/Rating/Years/Authors/Venues with live counts & filter chips, Center Rich Document Catalog + Pivot toggle, Right Tabbed Document Inspector with Overview/BibTeX/Annotations), crisp Classic Qiqqa Steel-Blue desktop theme (plus Warm Parchment & Dark Slate), and standalone Word (.docx) & IronCalc Excel (.xlsx) MDI tabs — preserving 100% of Wave 1-5 Split Studio, Multi-Monitor Pop-Outs, Stylus Ink, FSRS, ELAS-Ultra, Citation Map, Typst v0.15, and CPU Model Packs."
           fi

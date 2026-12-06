@@ -52,7 +52,7 @@ export async function mountTearOffPortalWindow() {
   const docId = params.get('doc') ?? '';
   let pageNum = Math.max(1, Number(params.get('page') ?? '1') || 1);
   let scale = 1.3;
-  let theme: 'light' | 'dark' = 'light';
+  let theme: 'qiqqa' | 'dark' = 'qiqqa';
   let totalPages = pageNum;
   let docTitle = 'Synchronized Sioyek Portal';
   let blake3: string | null = null;
@@ -82,7 +82,7 @@ export async function mountTearOffPortalWindow() {
             <button class="btn" id="pw-zout">−</button>
             <span style="font-family:var(--font-mono);font-size:11px;">${Math.round(scale * 100)}%</span>
             <button class="btn" id="pw-zin">+</button>
-            <button class="btn" id="pw-theme">${theme === 'light' ? 'Dark' : 'Light'}</button>
+            <button class="btn" id="pw-theme">${theme === 'qiqqa' ? 'Dark' : 'Qiqqa Blue'}</button>
           </div>
         </div>
         <div class="reader-stage" style="text-align:center;">
@@ -112,7 +112,7 @@ export async function mountTearOffPortalWindow() {
       void render();
     });
     document.getElementById('pw-theme')?.addEventListener('click', () => {
-      theme = theme === 'light' ? 'dark' : 'light';
+      theme = theme === 'qiqqa' ? 'dark' : 'qiqqa';
       void render();
     });
 
@@ -189,7 +189,7 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
     citEdgeFilter: 'all',
   };
 
-  let theme: 'light' | 'dark' = 'light';
+  let theme: 'qiqqa' | 'dark' = 'qiqqa';
   let toastText = '';
   let wordDoc = createDefaultWordDocument(docs);
   let workbook = createDefaultSpreadsheet(docs);
@@ -205,21 +205,21 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
           <span>FOLIO STUDIO · POPPED-OUT MONITOR PANE</span>
           <div style="display:flex;gap:8px;align-items:center;">
             ${toastText ? `<span style="font-size:11px;color:var(--accent-primary);">${escapeHtml(toastText)}</span>` : ''}
-            <button class="btn" id="pop-theme">${theme === 'light' ? 'Dark' : 'Light'}</button>
+            <button class="btn" id="pop-theme">${theme === 'qiqqa' ? 'Dark' : 'Qiqqa Blue'}</button>
           </div>
         </div>
         <div id="pop-slot" style="flex:1;min-height:0;display:flex;flex-direction:column;"></div>
       </div>
     `;
     document.getElementById('pop-theme')?.addEventListener('click', () => {
-      theme = theme === 'light' ? 'dark' : 'light';
+      theme = theme === 'qiqqa' ? 'dark' : 'qiqqa';
       renderWindow();
     });
     const slot = document.getElementById('pop-slot');
     if (!slot) return;
     const hostCtx: SplitWorkspaceHostCtx = {
       libraryId,
-      theme,
+      theme: theme === 'dark' ? 'dark' : 'light',
       touchMode: false,
       docs,
       notes,
