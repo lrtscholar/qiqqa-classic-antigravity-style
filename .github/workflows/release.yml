@@ -92,7 +92,7 @@ jobs:
             TAG="${{ github.event.inputs.tag_name }}"
           fi
           if [[ -z "${TAG}" || "${TAG}" == "main" ]]; then
-            TAG="v0.1.0"
+            TAG="v0.2.0"
           fi
           FILES=()
           while IFS= read -r -d '' f; do
@@ -107,5 +107,5 @@ jobs:
           else
             gh release create "$TAG" "${FILES[@]}" \
               --title "Folio Studio ${TAG} — Windows x64 & macOS Desktop Installers" \
-              --notes "Clean-sheet Rust rewrite of Classic Qiqqa with SQLite WAL, BLAKE3 CAS, PDF.js, Reflowable EPUB CFI, Vector Ink, FSRS v7, ASReview ELAS, Local Citation Network, and Embedded Typst v0.15."
+              --notes "Clean-sheet Rust rewrite of Classic Qiqqa (Wave 4 / ${TAG}): Multi-Library management, Grounded Extractive QA drawer, BibTeX/RIS import & export, SimHash/DOI Duplicate Audit, PDF.js + Reflowable EPUB CFI + Sioyek Reading Line + 4-color highlights + Tear-Off Multi-Monitor Portal windows, Multi-Page Zstd Vector Ink Studio with Undo/Redo & Audio Sync, 3-column Zettelkasten Notes with live SQLite graph_edges backlinks, interactive JSONCanvas 1.0 Brainstorm, FSRS v7 with live interval previews & Anki .apkg import/export, live ASReview ELAS-Ultra SVM/NB screening, interactive petgraph/Leiden Local Citation Network + OpenCitations/OpenAlex fetch, real c-TF-IDF Expedition + YAKE AutoTags, Hayagriva CSL 1.0.2 bibliography preview, and embedded pure-Rust Typst v0.15 live SVG/PDF publishing."
           fi

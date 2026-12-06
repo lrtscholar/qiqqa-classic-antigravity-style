@@ -15,20 +15,22 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use folio_app::{
-    CompiledTypstView, DecodedInkStroke, DocumentDetailPayload, StudioBootstrapPayload,
-    StudioEngine, StudioOverview, SynthesizedAudioView,
+    CitationNetworkView, CompiledTypstView, DecodedInkStroke, DocumentDetailPayload,
+    DuplicateCluster, ExpeditionView, ScreeningQueueView, StudioBootstrapPayload, StudioEngine,
+    StudioOverview, SynthesizedAudioView,
 };
 use folio_ingest::IngestOutcome;
 use folio_ink::{SnappedShape, recognize_shape, smart_invert_argb_for_dark_mode};
 use folio_ml::{ModelPackDiagnostic, ModelPackInstallReceipt, ModelPackManifest};
 use folio_model::{
-    Annotation, AnnotationKind, AudioRecording, CanvasRecord, CardKind, Document, InkPoint,
-    KeysetPage, LibraryQuery, Note, SrsCard, StrokeTool, WatchFolderSpec,
+    Annotation, AnnotationKind, AudioRecording, CanvasRecord, CardKind, Document, GraphEdge,
+    InkNotebook, InkPoint, KeysetPage, Library, LibraryQuery, Note, PaperMode, PaperTemplate,
+    Portal, SrsCard, StrokeTool, WatchFolderSpec,
 };
 use folio_publish::SpeedReadFrame;
 use folio_search::{GroundedExcerpt, SearchHit};
 use folio_speech::TtsSentencePlan;
-use folio_srs::ReviewRating;
+use folio_srs::{ReviewRating, SchedulePreview};
 use stylus_bridge::{
     StylusCapabilities, StylusSample, StylusTelemetryRing, StylusTelemetrySnapshot,
     detect_stylus_capabilities,
@@ -51,6 +53,29 @@ fn get_studio_overview(state: State<'_, AppState>) -> Result<StudioOverview, Str
 fn bootstrap_studio_state(state: State<'_, AppState>) -> Result<StudioBootstrapPayload, String> {
     let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
     engine.bootstrap_state().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn bootstrap_library_state(
+    state: State<'_, AppState>,
+    library_id: Option<String>,
+) -> Result<StudioBootstrapPayload, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .bootstrap_library_state(library_id.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_library(
+    state: State<'_, AppState>,
+    title: String,
+    description: String,
+) -> Result<Library, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .create_library(title, description)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -740,6 +765,274 @@ fn push_card_ankiconnect(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn attach_file_to_vanilla(
+    state: State<'_, AppState>,
+    doc_id: String,
+    file_path: String,
+) -> Result<Document, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .attach_file_to_vanilla_doc(&doc_id, &file_path)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn soft_delete_document(state: State<'_, AppState>, doc_id: String) -> Result<(), String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .soft_delete_document(&doc_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_bibliography_file(
+    state: State<'_, AppState>,
+    library_id: String,
+    file_path: String,
+) -> Result<Vec<Document>, String> {
+    let raw = fs::read_to_string(&file_path).map_err(|e| e.to_string())?;
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .import_bibliography_text(&library_id, &file_path, &raw)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_library_bibliography_file(
+    state: State<'_, AppState>,
+    library_id: String,
+    format: String,
+    output_path: String,
+) -> Result<usize, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    let text = if format.eq_ignore_ascii_case("ris") {
+        engine
+            .export_library_ris(&library_id)
+            .map_err(|e| e.to_string())?
+    } else {
+        engine
+            .export_library_bibtex(&library_id)
+            .map_err(|e| e.to_string())?
+    };
+    fs::write(&output_path, text.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(text.len())
+}
+
+#[tauri::command]
+fn find_duplicate_clusters(
+    state: State<'_, AppState>,
+    library_id: String,
+) -> Result<Vec<DuplicateCluster>, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .find_duplicate_clusters(&library_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn pin_document_portal(
+    state: State<'_, AppState>,
+    library_id: String,
+    doc_id: String,
+    source_page: u32,
+    target_page: u32,
+    label: String,
+) -> Result<Portal, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .pin_document_portal(&library_id, &doc_id, source_page, target_page, label)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn generate_annotation_report_md(
+    state: State<'_, AppState>,
+    library_id: String,
+    title: String,
+) -> Result<(usize, String), String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .generate_library_annotation_report(&library_id, &title)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn write_text_file(output_path: String, content: String) -> Result<usize, String> {
+    fs::write(&output_path, content.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(content.len())
+}
+
+#[tauri::command]
+fn read_text_file(input_path: String) -> Result<String, String> {
+    fs::read_to_string(&input_path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_ink_notebook_simple(
+    state: State<'_, AppState>,
+    library_id: String,
+    title: String,
+    attached_doc_id: Option<String>,
+) -> Result<InkNotebook, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .create_ink_notebook(
+            &library_id,
+            attached_doc_id,
+            title,
+            PaperMode::Fixed,
+            PaperTemplate::default(),
+        )
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_notebook_page_strokes(
+    state: State<'_, AppState>,
+    notebook_id: String,
+    page_index: u32,
+) -> Result<Vec<DecodedInkStroke>, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .list_decoded_ink_strokes(&notebook_id, page_index)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_entity_backlinks(
+    state: State<'_, AppState>,
+    entity_id: String,
+) -> Result<Vec<GraphEdge>, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .list_entity_backlinks(&entity_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn preview_srs_card_intervals(
+    state: State<'_, AppState>,
+    card: SrsCard,
+) -> Result<SchedulePreview, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .preview_srs_card_intervals(&card)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_apkg_file(
+    state: State<'_, AppState>,
+    library_id: String,
+    file_path: String,
+) -> Result<Vec<SrsCard>, String> {
+    let raw = fs::read(&file_path).map_err(|e| e.to_string())?;
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .import_apkg_bytes(&library_id, &raw)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn ping_ankiconnect(state: State<'_, AppState>) -> Result<u64, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    let addr: std::net::SocketAddr = "127.0.0.1:8765"
+        .parse()
+        .map_err(|e: std::net::AddrParseError| e.to_string())?;
+    engine.ping_ankiconnect(addr).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_screening_queue(
+    state: State<'_, AppState>,
+    library_id: String,
+    model_preset: String,
+) -> Result<ScreeningQueueView, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .get_screening_queue(&library_id, &model_preset)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn record_screening_decision(
+    state: State<'_, AppState>,
+    library_id: String,
+    doc_id: String,
+    decision: i8,
+    predicted_score: f32,
+    model_preset: String,
+) -> Result<ScreeningQueueView, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .record_screening_decision(
+            &library_id,
+            &doc_id,
+            decision,
+            predicted_score,
+            &model_preset,
+        )
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_citation_network_view(
+    state: State<'_, AppState>,
+    library_id: String,
+) -> Result<CitationNetworkView, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .get_citation_network_view(&library_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn fetch_live_citations_for_doc(
+    state: State<'_, AppState>,
+    library_id: String,
+    doc_id: String,
+) -> Result<usize, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .fetch_live_citations_for_doc(&library_id, &doc_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn run_expedition_and_autotags(
+    state: State<'_, AppState>,
+    library_id: String,
+    whitelist: Vec<String>,
+    blacklist: Vec<String>,
+    num_themes: usize,
+    persist_tags: bool,
+) -> Result<ExpeditionView, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .run_expedition_and_autotags(
+            &library_id,
+            &whitelist,
+            &blacklist,
+            num_themes,
+            persist_tags,
+        )
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn render_library_csl_preview(
+    state: State<'_, AppState>,
+    library_id: String,
+    citekeys: Vec<String>,
+    numeric: bool,
+) -> Result<(Vec<String>, Vec<String>), String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .render_library_csl_preview(&library_id, &citekeys, numeric)
+        .map_err(|e| e.to_string())
+}
+
 /// Opens a tear-off multi-window / multi-monitor Sioyek Portal or side-by-side Reader window.
 #[tauri::command]
 fn open_portal_window(
@@ -749,7 +1042,20 @@ fn open_portal_window(
     target_doc_id: String,
     page: u32,
 ) -> Result<(), String> {
-    let label = format!("portal_{portal_id}");
+    let safe_id: String = portal_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let label = format!(
+        "portal_{}",
+        if safe_id.is_empty() { "view" } else { &safe_id }
+    );
     if let Some(existing) = app.get_webview_window(&label) {
         let _ = existing.set_focus();
         return Ok(());
@@ -900,6 +1206,29 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_studio_overview,
             bootstrap_studio_state,
+            bootstrap_library_state,
+            create_library,
+            attach_file_to_vanilla,
+            soft_delete_document,
+            import_bibliography_file,
+            export_library_bibliography_file,
+            find_duplicate_clusters,
+            pin_document_portal,
+            generate_annotation_report_md,
+            write_text_file,
+            read_text_file,
+            create_ink_notebook_simple,
+            list_notebook_page_strokes,
+            list_entity_backlinks,
+            preview_srs_card_intervals,
+            import_apkg_file,
+            ping_ankiconnect,
+            get_screening_queue,
+            record_screening_decision,
+            get_citation_network_view,
+            fetch_live_citations_for_doc,
+            run_expedition_and_autotags,
+            render_library_csl_preview,
             get_stylus_capabilities,
             push_stylus_batch,
             get_stylus_telemetry,

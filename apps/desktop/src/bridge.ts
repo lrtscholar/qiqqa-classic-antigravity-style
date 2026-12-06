@@ -152,12 +152,141 @@ export interface NativeDocumentDto {
   is_favourite: boolean;
 }
 
+export interface LibraryRecord {
+  id: string;
+  title: string;
+  description: string;
+  watch_folders: WatchFolderItem[];
+  created_at_ms: number;
+}
+
+export interface NoteRecord {
+  id: string;
+  title: string;
+  markdown_cache: string;
+  modified_at_ms?: number;
+}
+
+export interface CanvasBoardRecord {
+  id: string;
+  title: string;
+  jsoncanvas_blob: string;
+}
+
+export interface InkNotebookRecord {
+  id: string;
+  title: string;
+  attached_doc_id: string | null;
+}
+
+export interface DuplicateClusterDto {
+  reason: string;
+  primary_id: string;
+  primary_title: string;
+  duplicate_id: string;
+  duplicate_title: string;
+  hamming_distance: number;
+}
+
+export interface SearchHitDto {
+  chunk_id?: string;
+  doc_id: string;
+  title: string;
+  location: string;
+  snippet_html: string;
+  score: number;
+}
+
+export interface GroundedExcerptDto {
+  doc_id: string;
+  title?: string;
+  location: string;
+  sentence: string;
+  score: number;
+}
+
+export interface SmartJumpDto {
+  label: string;
+  kind: string;
+  source_page: number;
+  target_page: number;
+  target_snippet: string;
+}
+
+export interface SchedulePreviewDto {
+  again_days: number;
+  hard_days: number;
+  good_days: number;
+  easy_days: number;
+}
+
+export interface GraphEdgeDto {
+  id: string;
+  src_kind: string;
+  src_id: string;
+  dst_kind: string;
+  dst_id: string;
+  relation: string;
+}
+
+export interface ScreeningQueueDto {
+  project_id: string;
+  model_preset: string;
+  included_count: number;
+  excluded_count: number;
+  consecutive_irrelevant: number;
+  stopping_suggested: boolean;
+  items: {
+    doc_id: string;
+    title: string;
+    authors: string;
+    year: number;
+    venue: string;
+    abstract_text: string;
+    score: number;
+    decision: -1 | 0 | 1;
+  }[];
+}
+
+export interface CitationNetworkDto {
+  analysis: {
+    nodes: {
+      work_key: string;
+      in_degree: number;
+      out_degree: number;
+      pagerank: number;
+      community_id: number;
+      x: number;
+      y: number;
+    }[];
+    top_cocitations: { work_a: string; work_b: string; shared_count: number }[];
+    top_bib_coupling: { work_a: string; work_b: string; shared_count: number }[];
+    community_count: number;
+  };
+  edges: { citing_work_key: string; cited_work_key: string; source_api: string }[];
+  labels: Record<string, string>;
+}
+
+export interface ExpeditionDto {
+  themes: {
+    theme_id: number;
+    label: string;
+    top_terms: [string, number][];
+    doc_indices: number[];
+  }[];
+  doc_order: string[];
+  doc_lookup: Record<string, [string, string]>;
+  tags_updated: number;
+}
+
 export interface NativeBootstrapPayload {
+  libraries: LibraryRecord[];
   active_library_id: string;
   default_notebook_id: string;
   documents: { document: NativeDocumentDto; tags: [string, string, number][] }[];
-  notes: { id: string; title: string; markdown_cache: string }[];
-  canvases: { id: string; title: string; jsoncanvas_blob: string }[];
+  notes: NoteRecord[];
+  canvases: CanvasBoardRecord[];
+  notebooks: InkNotebookRecord[];
   due_cards: {
     id: string;
     deck_id: string;
@@ -195,6 +324,7 @@ export interface NativeDocDetailPayload {
   ][];
   portals: { id: string; label: string; target_anchor_id: string }[];
   epub_chapters: EpubChapterPayload[];
+  smart_jumps?: SmartJumpDto[];
 }
 
 declare global {

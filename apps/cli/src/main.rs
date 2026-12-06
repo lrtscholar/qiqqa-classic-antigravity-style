@@ -104,6 +104,22 @@ enum Commands {
     CompileTypst { input: PathBuf, output_pdf: PathBuf },
     /// Download and BLAKE3-verify a curated MIT/Apache-2.0 CPU Model Pack into `<studio>/models/`.
     DownloadModel { pack_id: String, url: String },
+    /// Import a BibTeX (`.bib`) or RIS (`.ris`) bibliography file into the default library.
+    ImportBib { file: PathBuf },
+    /// Export the default library bibliography as BibTeX (default) or RIS (`--format ris`).
+    ExportBib {
+        #[arg(long, default_value = "bibtex")]
+        format: String,
+    },
+    /// Audit exact-DOI and 64-bit SimHash near-duplicate clusters in the default library.
+    Duplicates,
+    /// Run Expedition c-TF-IDF topic clustering and YAKE AutoTags extraction on the default library.
+    Expedition {
+        #[arg(long, default_value_t = 4)]
+        themes: usize,
+        #[arg(long)]
+        persist: bool,
+    },
     /// Inspect local CPU hardware ISA profile & offline Model Pack integrity/license status.
     Models,
     /// Deterministic Classic Qiqqa parity subcommands (compatible with `rust-anything` / `trycmd`).
@@ -327,6 +343,46 @@ fn main() -> Result<()> {
             let engine = StudioEngine::open(&cli.studio)?;
             let receipt = engine.download_model_pack_by_id(&pack_id, &url)?;
             println!("{}", serde_json::to_string_pretty(&receipt)?);
+        }
+        Commands::ImportBib { file } => {
+            let mut engine = StudioEngine::open(&cli.studio)?;
+            let lib = engine.ensure_default_library()?;
+            let raw = fs::read_to_string(&file)
+                .with_context(|| format!("reading bibliography {}", file.display()))?;
+            let filename = file
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("import.bib");
+            let imported = engine.import_bibliography_text(&lib.id, filename, &raw)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "imported_count": imported.len(),
+                    "citekeys": imported.iter().map(|d| d.citekey.as_deref().unwrap_or("")).collect::<Vec<_>>(),
+                }))?
+            );
+        }
+        Commands::ExportBib { format } => {
+            let mut engine = StudioEngine::open(&cli.studio)?;
+            let lib = engine.ensure_default_library()?;
+            let out = if format.eq_ignore_ascii_case("ris") {
+                engine.export_library_ris(&lib.id)?
+            } else {
+                engine.export_library_bibtex(&lib.id)?
+            };
+            println!("{out}");
+        }
+        Commands::Duplicates => {
+            let mut engine = StudioEngine::open(&cli.studio)?;
+            let lib = engine.ensure_default_library()?;
+            let clusters = engine.find_duplicate_clusters(&lib.id)?;
+            println!("{}", serde_json::to_string_pretty(&clusters)?);
+        }
+        Commands::Expedition { themes, persist } => {
+            let mut engine = StudioEngine::open(&cli.studio)?;
+            let lib = engine.ensure_default_library()?;
+            let view = engine.run_expedition_and_autotags(&lib.id, &[], &[], themes, persist)?;
+            println!("{}", serde_json::to_string_pretty(&view)?);
         }
         Commands::Models => {
             let engine = StudioEngine::open(&cli.studio)?;

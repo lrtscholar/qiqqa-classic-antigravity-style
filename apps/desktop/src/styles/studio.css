@@ -1122,3 +1122,113 @@ body,
   background: var(--bg-surface);
   color: var(--ink-primary);
 }
+
+/* Multi-Library Switcher in Rail */
+.library-switcher-box {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Sioyek Visual Reading Line Ruler */
+.reading-ruler-line {
+  position: fixed;
+  left: 0;
+  right: 0;
+  height: 26px;
+  pointer-events: none;
+  z-index: 25;
+  background: rgba(234, 179, 8, 0.14);
+  border-top: 1px solid rgba(154, 52, 18, 0.45);
+  border-bottom: 1px solid rgba(154, 52, 18, 0.45);
+  display: none;
+}
+
+/* Highlight Color Swatches in Selection Popover */
+.swatch-btn {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+  padding: 0;
+}
+
+.swatch-btn:hover {
+  transform: scale(1.15);
+}
+
+/* Grounded Q&A & Duplicate Drawer */
+.drawer-panel {
+  border-bottom: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  padding: 12px 18px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.qa-answer-card {
+  padding: 8px 10px;
+  border-left: 3px solid var(--accent-portal);
+  background: var(--paper-bg);
+  border-radius: 3px;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+}
+
+/* Multi-Note Zettelkasten 3-Column Layout */
+.notes-studio-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 210px 1fr 1fr;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.notes-list-pane {
+  background: var(--bg-chrome);
+  border-right: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.note-list-item {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-hairline);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.note-list-item:hover {
+  background: var(--bg-chrome-hover);
+}
+
+.note-list-item.active {
+  background: var(--bg-selected);
+  font-weight: 600;
+}
+
+/* Dedicated Tear-Off Sioyek Portal Window */
+.portal-window-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+}
+
+/* Compact Inline Card Creator */
+.inline-form-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+

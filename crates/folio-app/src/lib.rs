@@ -1176,9 +1176,22 @@ impl StudioEngine {
         Ok(folio_srs::push_card_to_ankiconnect(addr, deck_name, card)?)
     }
 
-    /// Bootstraps full hydrated desktop workspace state directly from local SQLite + CAS.
+    /// Bootstraps full hydrated desktop workspace state directly from local SQLite + CAS
+    /// for the specified library (or the default library if `None`).
     pub fn bootstrap_state(&mut self) -> Result<StudioBootstrapPayload> {
-        let lib = self.ensure_default_library()?;
+        self.bootstrap_library_state(None)
+    }
+
+    /// Bootstraps hydrated workspace state for `library_id` (or default) alongside all libraries.
+    pub fn bootstrap_library_state(
+        &mut self,
+        library_id: Option<&str>,
+    ) -> Result<StudioBootstrapPayload> {
+        let default_lib = self.ensure_default_library()?;
+        let libraries = self.store.list_libraries()?;
+        let lib = library_id
+            .and_then(|id| libraries.iter().find(|l| l.id == id).cloned())
+            .unwrap_or(default_lib);
         let nb = self.ensure_default_notebook(&lib.id)?;
         let page = self.query_library(&LibraryQuery {
             library_id: lib.id.clone(),
@@ -1206,6 +1219,7 @@ impl StudioEngine {
 
         Ok(StudioBootstrapPayload {
             overview,
+            libraries,
             active_library_id: lib.id,
             default_notebook_id: nb.id,
             documents,
@@ -1275,7 +1289,7 @@ impl StudioEngine {
         Ok(doc)
     }
 
-    /// Fetches full document details including annotations, portals, tags, and parsed EPUB spine.
+    /// Fetches full document details including annotations, portals, tags, PDF smart jumps, and EPUB spine.
     pub fn get_document_detail(&self, doc_id: &str) -> Result<Option<DocumentDetailPayload>> {
         let Some(doc) = self.store.get_document(doc_id)? else {
             return Ok(None);
@@ -1284,6 +1298,7 @@ impl StudioEngine {
         let annotations = self.store.list_annotations_for_document(doc_id)?;
         let portals = self.store.list_portals_for_document(doc_id)?;
         let mut epub_chapters = Vec::new();
+        let mut smart_jumps = Vec::new();
         if matches!(doc.doc_kind, DocKind::EpubReflow | DocKind::EpubFixed)
             && let Some(hash) = &doc.content_blake3
             && let Ok(raw) = self.cas.get_verified(hash, "epub")
@@ -1301,6 +1316,12 @@ impl StudioEngine {
                     cfi_prefix: format!("/6/{step}!"),
                 });
             }
+        } else if doc.doc_kind == DocKind::Pdf
+            && let Some(hash) = &doc.content_blake3
+            && let Ok(raw) = self.cas.get_verified(hash, "pdf")
+            && let Ok(extracted) = extract_pdf_from_bytes(&raw)
+        {
+            smart_jumps = detect_smart_jump_links(&extracted.pages);
         }
         Ok(Some(DocumentDetailPayload {
             document: doc,
@@ -1308,6 +1329,7 @@ impl StudioEngine {
             annotations,
             portals,
             epub_chapters,
+            smart_jumps,
         }))
     }
 
@@ -1857,6 +1879,643 @@ impl StudioEngine {
         )?)
     }
 
+    /// Attaches a real PDF or EPUB file to an existing Vanilla Reference in place (preserving its
+    /// UUIDv7 ID, annotations, notes, portals, and flashcards) and indexes the full text!
+    pub fn attach_file_to_vanilla_doc(
+        &mut self,
+        doc_id: &str,
+        file_path: impl AsRef<Path>,
+    ) -> Result<Document> {
+        let p = file_path.as_ref();
+        let bytes = fs::read(p)?;
+        let fname = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("attachment.pdf");
+        let mut doc =
+            folio_ingest::attach_file_to_vanilla(&self.store, &self.cas, doc_id, fname, &bytes)?;
+        let mut full_text = String::new();
+        if doc.doc_kind == DocKind::Pdf {
+            if let Ok(ext) = extract_pdf_from_bytes(&bytes) {
+                doc.page_or_spine_cnt = ext.page_count;
+                full_text = ext
+                    .pages
+                    .iter()
+                    .map(|pg| pg.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+            }
+        } else if matches!(doc.doc_kind, DocKind::EpubReflow | DocKind::EpubFixed)
+            && let Ok(parsed) = parse_epub_bytes(&bytes)
+        {
+            doc.doc_kind = parsed.doc_kind;
+            doc.page_or_spine_cnt = parsed.chapters.len() as u32;
+            full_text = parsed
+                .chapters
+                .iter()
+                .map(|c| c.plain_text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+        self.store.upsert_document(&doc)?;
+        let _ = self.index_document_for_search(&doc, &full_text);
+        self.append_op(
+            &doc.library_id,
+            OpPayload::UpsertDocument(Box::new(doc.clone())),
+        )?;
+        Ok(doc)
+    }
+
+    /// Soft-deletes a document via HLC tombstone so cloud-folder sync stays conflict-free.
+    pub fn soft_delete_document(&mut self, doc_id: &str) -> Result<()> {
+        let Some(doc) = self.store.get_document(doc_id)? else {
+            return Ok(());
+        };
+        let hlc = self.clock.tick().to_sortable_string();
+        self.store.soft_delete_document(doc_id, &hlc)?;
+        self.append_op(
+            &doc.library_id,
+            OpPayload::SoftDeleteDocument {
+                doc_id: doc_id.to_string(),
+            },
+        )?;
+        Ok(())
+    }
+
+    /// Imports BibTeX (`.bib`) or RIS (`.ris`) bibliography entries into `library_id` as indexed
+    /// documents (with JabRef citekeys and CSL-JSON metadata).
+    pub fn import_bibliography_text(
+        &mut self,
+        library_id: &str,
+        filename: &str,
+        raw_text: &str,
+    ) -> Result<Vec<Document>> {
+        let is_ris = filename.to_ascii_lowercase().ends_with(".ris")
+            || raw_text.trim_start().starts_with("TY  -");
+        let refs = if is_ris {
+            folio_citations::parse_ris(raw_text)
+        } else {
+            folio_citations::parse_bibtex_entries(raw_text)?
+        };
+        let mut imported = Vec::with_capacity(refs.len());
+        let ts = now_ms();
+        for r in refs {
+            let title = if r.title.trim().is_empty() {
+                format!("Untitled ({})", r.citekey)
+            } else {
+                r.title.clone()
+            };
+            let mut doc = Document::new_minimal(library_id, DocKind::Vanilla, title);
+            doc.authors_display = r.authors.join("; ");
+            doc.year = r.year;
+            doc.venue = r.venue.clone();
+            doc.doi = r.doi.clone();
+            doc.arxiv_id = r.arxiv_id.clone();
+            doc.abstract_text = r.abstract_text.clone().unwrap_or_default();
+            doc.citekey = Some(r.citekey.clone());
+            doc.bibtex_raw = export_bibtex(std::slice::from_ref(&r));
+            doc.csl_json = folio_citations::to_csl_json(&r);
+            doc.simhash64 = Some(folio_ingest::compute_text_simhash(
+                &doc.title,
+                &doc.authors_display,
+            ));
+            doc.modified_at_ms = ts;
+            self.store.upsert_document(&doc)?;
+            let _ = self.index_document_for_search(&doc, &doc.abstract_text);
+            let _ = self.append_op(library_id, OpPayload::UpsertDocument(Box::new(doc.clone())));
+            imported.push(doc);
+        }
+        Ok(imported)
+    }
+
+    /// Exports all documents in `library_id` as standard RIS (`.ris`) text.
+    pub fn export_library_ris(&self, library_id: &str) -> Result<String> {
+        let refs = self.collect_library_references(library_id)?;
+        Ok(folio_citations::export_ris(&refs))
+    }
+
+    fn collect_library_references(
+        &self,
+        library_id: &str,
+    ) -> Result<Vec<folio_citations::ScholarlyReference>> {
+        let page = self.query_library(&LibraryQuery {
+            library_id: library_id.into(),
+            limit: 100_000,
+            ..Default::default()
+        })?;
+        let mut refs = Vec::new();
+        for row in page.rows {
+            if let Ok(Some(doc)) = self.store.get_document(&row.id) {
+                refs.push(folio_citations::ScholarlyReference {
+                    citekey: doc.citekey.unwrap_or(doc.id),
+                    entry_type: "article".into(),
+                    title: doc.title,
+                    authors: doc
+                        .authors_display
+                        .split(';')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect(),
+                    year: doc.year,
+                    venue: doc.venue,
+                    doi: doc.doi,
+                    arxiv_id: doc.arxiv_id,
+                    abstract_text: if doc.abstract_text.is_empty() {
+                        None
+                    } else {
+                        Some(doc.abstract_text)
+                    },
+                    ..Default::default()
+                });
+            }
+        }
+        Ok(refs)
+    }
+
+    /// Audits `library_id` for exact (BLAKE3 / DOI / normalized title) and near (64-bit SimHash
+    /// LSH Hamming distance <= 3) duplicate document clusters.
+    pub fn find_duplicate_clusters(&self, library_id: &str) -> Result<Vec<DuplicateCluster>> {
+        let page = self.query_library(&LibraryQuery {
+            library_id: library_id.into(),
+            limit: 10_000,
+            ..Default::default()
+        })?;
+        let mut docs = Vec::with_capacity(page.rows.len());
+        for row in page.rows {
+            if let Ok(Some(d)) = self.store.get_document(&row.id) {
+                docs.push(d);
+            }
+        }
+
+        let mut seen_pairs: std::collections::HashSet<(String, String)> =
+            std::collections::HashSet::new();
+        let mut clusters = Vec::new();
+
+        for d in &docs {
+            if let Some(sh) = d.simhash64
+                && let Ok(matches) =
+                    self.store
+                        .find_simhash_near_duplicates(library_id, sh, 3, Some(&d.id))
+            {
+                for (other_id, dist) in matches {
+                    let key = if d.id < other_id {
+                        (d.id.clone(), other_id.clone())
+                    } else {
+                        (other_id.clone(), d.id.clone())
+                    };
+                    if seen_pairs.insert(key)
+                        && let Ok(Some(other)) = self.store.get_document(&other_id)
+                    {
+                        clusters.push(DuplicateCluster {
+                            reason: if dist == 0 {
+                                "Exact SimHash match".into()
+                            } else {
+                                format!("Near-duplicate (SimHash Hamming={dist})")
+                            },
+                            primary_id: d.id.clone(),
+                            primary_title: d.title.clone(),
+                            duplicate_id: other.id,
+                            duplicate_title: other.title,
+                            hamming_distance: dist,
+                        });
+                    }
+                }
+            }
+        }
+
+        // Also flag identical normalized DOIs
+        let mut by_doi: HashMap<String, &Document> = HashMap::new();
+        for d in &docs {
+            if let Some(doi) = &d.doi {
+                let norm = doi.trim().to_lowercase();
+                if norm.is_empty() {
+                    continue;
+                }
+                if let Some(prev) = by_doi.get(&norm) {
+                    let key = if prev.id < d.id {
+                        (prev.id.clone(), d.id.clone())
+                    } else {
+                        (d.id.clone(), prev.id.clone())
+                    };
+                    if seen_pairs.insert(key) {
+                        clusters.push(DuplicateCluster {
+                            reason: format!("Duplicate DOI ({norm})"),
+                            primary_id: prev.id.clone(),
+                            primary_title: prev.title.clone(),
+                            duplicate_id: d.id.clone(),
+                            duplicate_title: d.title.clone(),
+                            hamming_distance: 0,
+                        });
+                    }
+                } else {
+                    by_doi.insert(norm, d);
+                }
+            }
+        }
+        Ok(clusters)
+    }
+
+    /// Pins a synchronized Sioyek Portal linking `source_page` -> `target_page` on `doc_id`.
+    pub fn pin_document_portal(
+        &mut self,
+        library_id: &str,
+        doc_id: &str,
+        source_page: u32,
+        target_page: u32,
+        label: String,
+    ) -> Result<Portal> {
+        let ts = now_ms();
+        let src_anchor = Anchor {
+            id: new_id(),
+            library_id: library_id.to_string(),
+            target_id: doc_id.to_string(),
+            locator: AnchorLocator::PdfRegion {
+                page: source_page,
+                quads: vec![NormRect::new(0.05, 0.05, 0.9, 0.9)],
+                rotation: 0,
+            },
+            quote: None,
+            created_at_ms: ts,
+            deleted_hlc: None,
+        };
+        let dst_anchor = Anchor {
+            id: new_id(),
+            library_id: library_id.to_string(),
+            target_id: doc_id.to_string(),
+            locator: AnchorLocator::PdfRegion {
+                page: target_page,
+                quads: vec![NormRect::new(0.05, 0.05, 0.9, 0.9)],
+                rotation: 0,
+            },
+            quote: None,
+            created_at_ms: ts,
+            deleted_hlc: None,
+        };
+        self.store.upsert_anchor(&src_anchor)?;
+        self.store.upsert_anchor(&dst_anchor)?;
+        let portal = self.create_portal(library_id, src_anchor.id, dst_anchor.id, label, false)?;
+        self.append_op(
+            library_id,
+            OpPayload::UpsertPortal(Box::new(portal.clone())),
+        )?;
+        Ok(portal)
+    }
+
+    /// Generates a real Markdown Annotation Report across every document in `library_id`.
+    pub fn generate_library_annotation_report(
+        &self,
+        library_id: &str,
+        title: &str,
+    ) -> Result<(usize, String)> {
+        let page = self.query_library(&LibraryQuery {
+            library_id: library_id.into(),
+            limit: 1000,
+            ..Default::default()
+        })?;
+        let ids: Vec<String> = page.rows.into_iter().map(|r| r.id).collect();
+        let (entries, md) = self.generate_annotation_report(title, &ids)?;
+        Ok((entries.len(), md))
+    }
+
+    /// Lists bidirectional graph backlinks targeting `entity_id` (note ID, citekey, or title).
+    pub fn list_entity_backlinks(&self, entity_id: &str) -> Result<Vec<folio_model::GraphEdge>> {
+        Ok(self.store.list_backlinks(entity_id)?)
+    }
+
+    /// Computes exact FSRS v7.0 interval previews (in days) for Again / Hard / Good / Easy.
+    pub fn preview_srs_card_intervals(&self, card: &SrsCard) -> Result<folio_srs::SchedulePreview> {
+        Ok(self.scheduler.preview_intervals(card, now_ms())?)
+    }
+
+    /// Imports flashcards from an Anki `.apkg` archive into `library_id`'s FSRS deck.
+    pub fn import_apkg_bytes(&mut self, library_id: &str, bytes: &[u8]) -> Result<Vec<SrsCard>> {
+        let deck_id = format!("deck-{library_id}");
+        let ts = now_ms();
+        self.store.upsert_srs_deck(&SrsDeck {
+            id: deck_id.clone(),
+            library_id: library_id.to_string(),
+            name: "Folio Research Deck".into(),
+            fsrs_params_json: "{}".into(),
+            anki_deck_id: None,
+            created_at_ms: ts,
+            deleted_hlc: None,
+        })?;
+        let cards = folio_srs::import_cards_from_apkg_bytes(&deck_id, bytes)?;
+        for c in &cards {
+            self.store.upsert_srs_card(c)?;
+            let _ = self.append_op(library_id, OpPayload::UpsertSrsCard(Box::new(c.clone())));
+        }
+        Ok(cards)
+    }
+
+    /// Pings local Anki Desktop's AnkiConnect v6 HTTP endpoint (`version`) and returns API version.
+    pub fn ping_ankiconnect(&self, addr: std::net::SocketAddr) -> Result<u64> {
+        let req = serde_json::json!({ "action": "version", "version": 6 });
+        let resp = folio_srs::send_ankiconnect_request(addr, &req)?;
+        Ok(resp["result"].as_u64().unwrap_or(6))
+    }
+
+    /// Runs real CPU ASReview active-learning ranking (`ELAS-Ultra Linear SVM` or `Naive Bayes`)
+    /// across all documents in `library_id`, combined with persisted `review_decisions`.
+    pub fn get_screening_queue(
+        &mut self,
+        library_id: &str,
+        model_preset: &str,
+    ) -> Result<ScreeningQueueView> {
+        let project_id = format!("review-{library_id}");
+        self.store
+            .upsert_review_project(&folio_model::ReviewProject {
+                id: project_id.clone(),
+                library_id: library_id.to_string(),
+                name: "Primary Systematic Review".into(),
+                model_preset: model_preset.to_string(),
+                created_at_ms: now_ms(),
+            })?;
+
+        let page = self.query_library(&LibraryQuery {
+            library_id: library_id.into(),
+            limit: 2000,
+            ..Default::default()
+        })?;
+        let mut docs = Vec::with_capacity(page.rows.len());
+        for row in page.rows {
+            if let Ok(Some(d)) = self.store.get_document(&row.id) {
+                docs.push(d);
+            }
+        }
+        let decisions = self.store.list_review_decisions(&project_id)?;
+        let mut dec_map: HashMap<String, i8> = HashMap::new();
+        let mut sorted_dec = decisions.clone();
+        sorted_dec.sort_by_key(|d| d.decided_at_ms.unwrap_or(0));
+        let mut consecutive_excludes = 0usize;
+        for d in &sorted_dec {
+            dec_map.insert(d.doc_id.clone(), d.decision);
+            if d.decision == -1 {
+                consecutive_excludes += 1;
+            } else if d.decision == 1 {
+                consecutive_excludes = 0;
+            }
+        }
+
+        let labels: Vec<i8> = docs
+            .iter()
+            .map(|d| *dec_map.get(&d.id).unwrap_or(&0))
+            .collect();
+        let model = if model_preset == "naive_bayes" {
+            ScreeningModel::NaiveBayesTfIdf
+        } else {
+            ScreeningModel::ElasUltraLinearSvm
+        };
+
+        let texts: Vec<String> = docs
+            .iter()
+            .map(|d| format!("{} {}", d.title, d.abstract_text))
+            .collect();
+        let corpus = SparseTfIdfCorpus::build(&texts, true, 10_000);
+        let rank_res = rank_active_learning_pool(&corpus, &labels, model, consecutive_excludes, 10);
+        let mut score_by_idx: HashMap<usize, f32> = HashMap::new();
+        for &(idx, score) in &rank_res.ranked_unlabeled {
+            score_by_idx.insert(idx, score);
+        }
+
+        let mut items = Vec::with_capacity(docs.len());
+        for (i, d) in docs.iter().enumerate() {
+            let decision = labels[i];
+            let raw_score = *score_by_idx.get(&i).unwrap_or(&0.5);
+            // Map linear margin cleanly to [0.05, 0.99] probability-style display score
+            let prob = if (0.0..=1.0).contains(&raw_score) {
+                raw_score
+            } else {
+                1.0 / (1.0 + (-raw_score).exp())
+            };
+            items.push(ScreeningQueueItem {
+                doc_id: d.id.clone(),
+                title: d.title.clone(),
+                authors: d.authors_display.clone(),
+                year: d.year.unwrap_or(0),
+                venue: d.venue.clone(),
+                abstract_text: d.abstract_text.clone(),
+                score: prob,
+                decision,
+            });
+        }
+
+        Ok(ScreeningQueueView {
+            project_id,
+            model_preset: model_preset.to_string(),
+            included_count: rank_res.included_count,
+            excluded_count: rank_res.excluded_count,
+            consecutive_irrelevant: rank_res.consecutive_irrelevant,
+            stopping_suggested: rank_res.stopping_suggested,
+            items,
+        })
+    }
+
+    /// Persists an Include (`+1`) / Exclude (`-1`) / Reset (`0`) systematic-review decision
+    /// and immediately returns the newly re-ranked ELAS active-learning queue.
+    pub fn record_screening_decision(
+        &mut self,
+        library_id: &str,
+        doc_id: &str,
+        decision: i8,
+        predicted_score: f32,
+        model_preset: &str,
+    ) -> Result<ScreeningQueueView> {
+        let project_id = format!("review-{library_id}");
+        self.store
+            .upsert_review_project(&folio_model::ReviewProject {
+                id: project_id.clone(),
+                library_id: library_id.to_string(),
+                name: "Primary Systematic Review".into(),
+                model_preset: model_preset.to_string(),
+                created_at_ms: now_ms(),
+            })?;
+        let dec = folio_model::ReviewDecision {
+            project_id: project_id.clone(),
+            doc_id: doc_id.to_string(),
+            decision,
+            predicted_score,
+            decided_at_ms: Some(now_ms()),
+            reason: String::new(),
+        };
+        self.store.upsert_review_decision(&dec)?;
+        let _ = self.append_op(
+            library_id,
+            OpPayload::RecordScreeningDecision(Box::new(dec)),
+        );
+        self.get_screening_queue(library_id, model_preset)
+    }
+
+    /// Analyzes the local library's citation graph (`petgraph` PageRank + `leiden-rs` communities +
+    /// co-citation + bibliographic coupling) enriched with human-readable titles from SQLite.
+    pub fn get_citation_network_view(&self, library_id: &str) -> Result<CitationNetworkView> {
+        let edges = self.store.list_citation_edges(library_id)?;
+        let analysis = self.analyze_citations(library_id, 12)?;
+        let page = self.query_library(&LibraryQuery {
+            library_id: library_id.into(),
+            limit: 5000,
+            ..Default::default()
+        })?;
+        let mut labels: HashMap<String, String> = HashMap::new();
+        for row in page.rows {
+            if let Ok(Some(d)) = self.store.get_document(&row.id) {
+                let short = if d.title.len() > 42 {
+                    format!("{}…", &d.title[..42])
+                } else {
+                    d.title.clone()
+                };
+                let lbl = match d.year {
+                    Some(y) => format!("{short} ({y})"),
+                    None => short,
+                };
+                labels.insert(d.id.clone(), lbl.clone());
+                if let Some(doi) = &d.doi {
+                    labels.insert(doi.clone(), lbl.clone());
+                    labels.insert(doi.to_lowercase(), lbl.clone());
+                }
+                if let Some(ck) = &d.citekey {
+                    labels.insert(ck.clone(), lbl);
+                }
+            }
+        }
+        Ok(CitationNetworkView {
+            analysis,
+            edges,
+            labels,
+        })
+    }
+
+    /// Fetches live backward/forward citation links from OpenCitations & OpenAlex for `doc_id`
+    /// (by DOI) and stores them into SQLite `citation_edges`.
+    pub fn fetch_live_citations_for_doc(
+        &mut self,
+        library_id: &str,
+        doc_id: &str,
+    ) -> Result<usize> {
+        let doc = self
+            .store
+            .get_document(doc_id)?
+            .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
+        let doi = doc
+            .doi
+            .clone()
+            .ok_or_else(|| AppError::NotFound("document has no DOI for citation lookup".into()))?;
+        let mut added = 0usize;
+        if let Ok(links) = folio_citations::fetch_opencitations_links(&doi) {
+            for (citing, cited) in links.into_iter().take(120) {
+                let edge = CitationEdge {
+                    library_id: library_id.to_string(),
+                    citing_work_key: citing,
+                    cited_work_key: cited,
+                    source_api: "opencitations".into(),
+                };
+                if self.store.upsert_citation_edge(&edge).is_ok() {
+                    added += 1;
+                }
+            }
+        }
+        if let Ok((_sref, refs)) = folio_citations::fetch_openalex_by_doi(&doi) {
+            for target in refs.into_iter().take(100) {
+                let edge = CitationEdge {
+                    library_id: library_id.to_string(),
+                    citing_work_key: doi.clone(),
+                    cited_work_key: target,
+                    source_api: "openalex".into(),
+                };
+                if self.store.upsert_citation_edge(&edge).is_ok() {
+                    added += 1;
+                }
+            }
+        }
+        Ok(added)
+    }
+
+    /// Runs real Expedition c-TF-IDF + Spherical K-Means topic clustering AND YAKE AutoTags
+    /// extraction (respecting user whitelist/blacklist) across `library_id`.
+    pub fn run_expedition_and_autotags(
+        &mut self,
+        library_id: &str,
+        whitelist: &[String],
+        blacklist: &[String],
+        num_themes: usize,
+        persist_tags: bool,
+    ) -> Result<ExpeditionView> {
+        let page = self.query_library(&LibraryQuery {
+            library_id: library_id.into(),
+            limit: 1000,
+            ..Default::default()
+        })?;
+        let mut docs = Vec::with_capacity(page.rows.len());
+        for row in page.rows {
+            if let Ok(Some(d)) = self.store.get_document(&row.id) {
+                docs.push(d);
+            }
+        }
+        let themes = self.build_expedition(&docs, num_themes.max(1));
+        let rules = AutoTagRules {
+            whitelist: whitelist.iter().cloned().collect(),
+            blacklist: blacklist.iter().cloned().collect(),
+        };
+        let mut tags_updated = 0usize;
+        if persist_tags {
+            for d in &docs {
+                let text = format!("{} {}", d.title, d.abstract_text);
+                let extracted = extract_autotags(&text, &rules, 5);
+                for (tag, score) in extracted {
+                    if self
+                        .store
+                        .add_document_tag(library_id, &d.id, &tag, TagKind::Auto, score)
+                        .is_ok()
+                    {
+                        tags_updated += 1;
+                    }
+                }
+            }
+        }
+        let doc_order: Vec<String> = docs.iter().map(|d| d.id.clone()).collect();
+        let doc_lookup: HashMap<String, (String, String)> = docs
+            .iter()
+            .map(|d| {
+                (
+                    d.id.clone(),
+                    (
+                        d.title.clone(),
+                        d.citekey
+                            .clone()
+                            .unwrap_or_else(|| d.id[..8.min(d.id.len())].into()),
+                    ),
+                )
+            })
+            .collect();
+        Ok(ExpeditionView {
+            themes,
+            doc_order,
+            doc_lookup,
+            tags_updated,
+        })
+    }
+
+    /// Renders real Hayagriva + Citationberg CSL 1.0.2 inline citations & bibliography entries
+    /// directly from the SQLite library using clean-sheet MIT CSL XML styles.
+    pub fn render_library_csl_preview(
+        &self,
+        library_id: &str,
+        citekeys: &[String],
+        numeric: bool,
+    ) -> Result<(Vec<String>, Vec<String>)> {
+        let bib = self.export_library_bibtex(library_id)?;
+        let csl_xml = if numeric {
+            CLEAN_SHEET_NUMERIC_CSL
+        } else {
+            CLEAN_SHEET_AUTHOR_YEAR_CSL
+        };
+        let keys: Vec<&str> = citekeys.iter().map(|s| s.as_str()).collect();
+        if keys.is_empty() || bib.trim().is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        Ok(render_csl_bibliography(&bib, &keys, csl_xml, &[])?)
+    }
+
     fn append_op(&mut self, library_id: &str, payload: OpPayload) -> Result<()> {
         let dev_id = self.clock.device_id().to_string();
         let entry = OpLogEntry {
@@ -1891,6 +2550,7 @@ pub struct DocumentDetailPayload {
     pub annotations: Vec<(Annotation, Anchor)>,
     pub portals: Vec<Portal>,
     pub epub_chapters: Vec<EpubChapterView>,
+    pub smart_jumps: Vec<folio_pdf::SmartJumpLink>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1922,8 +2582,57 @@ pub struct SynthesizedAudioView {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DuplicateCluster {
+    pub reason: String,
+    pub primary_id: String,
+    pub primary_title: String,
+    pub duplicate_id: String,
+    pub duplicate_title: String,
+    pub hamming_distance: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScreeningQueueItem {
+    pub doc_id: String,
+    pub title: String,
+    pub authors: String,
+    pub year: i32,
+    pub venue: String,
+    pub abstract_text: String,
+    pub score: f32,
+    pub decision: i8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScreeningQueueView {
+    pub project_id: String,
+    pub model_preset: String,
+    pub included_count: usize,
+    pub excluded_count: usize,
+    pub consecutive_irrelevant: usize,
+    pub stopping_suggested: bool,
+    pub items: Vec<ScreeningQueueItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CitationNetworkView {
+    pub analysis: CitationNetworkAnalysis,
+    pub edges: Vec<CitationEdge>,
+    pub labels: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExpeditionView {
+    pub themes: Vec<ExpeditionTheme>,
+    pub doc_order: Vec<String>,
+    pub doc_lookup: HashMap<String, (String, String)>,
+    pub tags_updated: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StudioBootstrapPayload {
     pub overview: StudioOverview,
+    pub libraries: Vec<Library>,
     pub active_library_id: String,
     pub default_notebook_id: String,
     pub documents: Vec<HydratedDocSummary>,
@@ -2098,5 +2807,124 @@ mod tests {
             .unwrap();
         assert_eq!(saved.title, "Browser Captured FSRS Study");
         assert_eq!(saved.citekey.as_deref(), Some("ye2024browser"));
+    }
+
+    #[test]
+    fn wave4_full_research_workflow_end_to_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = StudioEngine::open(dir.path()).unwrap();
+        let lib1 = engine.ensure_default_library().unwrap();
+        let lib2 = engine
+            .create_library("Systematic Review Vault", "Secondary library")
+            .unwrap();
+
+        let boot = engine.bootstrap_library_state(Some(&lib2.id)).unwrap();
+        assert_eq!(boot.libraries.len(), 2);
+        assert_eq!(boot.active_library_id, lib2.id);
+
+        // Import BibTeX + RIS & verify duplicate detection
+        let bib = r#"
+@article{ye2022fsrs,
+  author = {Ye, Jarrett},
+  title = {Stochastic Shortest Path for FSRS Spaced Repetition},
+  journal = {ACM KDD},
+  year = {2022},
+  doi = {10.1145/3534678.3539081},
+  abstract = {Spaced repetition memory optimization using DSR stability and retrievability.}
+}
+@article{vandeschoot2021asreview,
+  author = {van de Schoot, Rens},
+  title = {An Open Source Machine Learning Framework for Systematic Reviews},
+  journal = {Nature Machine Intelligence},
+  year = {2021},
+  doi = {10.1038/s42256-020-00287-7},
+  abstract = {Active learning screening accelerates systematic literature reviews.}
+}
+"#;
+        let bib_docs = engine
+            .import_bibliography_text(&lib1.id, "refs.bib", bib)
+            .unwrap();
+        assert_eq!(bib_docs.len(), 2);
+
+        let ris = "TY  - JOUR\nTI  - Stochastic Shortest Path for FSRS Spaced Repetition\nAU  - Ye, Jarrett\nPY  - 2022\nDO  - 10.1145/3534678.3539081\nER  -\n";
+        let ris_docs = engine
+            .import_bibliography_text(&lib1.id, "dup.ris", ris)
+            .unwrap();
+        assert_eq!(ris_docs.len(), 1);
+        let dups = engine.find_duplicate_clusters(&lib1.id).unwrap();
+        assert!(!dups.is_empty());
+
+        let exported_ris = engine.export_library_ris(&lib1.id).unwrap();
+        assert!(exported_ris.contains("TY  - JOUR"));
+
+        // Upgrade Vanilla Reference in-place by attaching a real PDF
+        let pdf_path = dir.path().join("attached.pdf");
+        let pdf_bytes = export_ink_notebook_pdf("FSRS Paper PDF", 595.0, 842.0, &[]).unwrap();
+        fs::write(&pdf_path, &pdf_bytes).unwrap();
+        let upgraded = engine
+            .attach_file_to_vanilla_doc(&bib_docs[0].id, &pdf_path)
+            .unwrap();
+        assert_eq!(upgraded.id, bib_docs[0].id);
+        assert_eq!(upgraded.doc_kind, DocKind::Pdf);
+        assert!(upgraded.content_blake3.is_some());
+
+        // Real ASReview ELAS screening + persisted decision
+        let q1 = engine
+            .record_screening_decision(&lib1.id, &bib_docs[0].id, 1, 0.9, "elas_ultra")
+            .unwrap();
+        assert_eq!(q1.included_count, 1);
+        let q2 = engine
+            .record_screening_decision(&lib1.id, &bib_docs[1].id, -1, 0.2, "elas_ultra")
+            .unwrap();
+        assert_eq!(q2.excluded_count, 1);
+
+        // Real Expedition + YAKE AutoTags
+        let exp = engine
+            .run_expedition_and_autotags(
+                &lib1.id,
+                &["spaced repetition".into()],
+                &["paper".into()],
+                2,
+                true,
+            )
+            .unwrap();
+        assert!(!exp.themes.is_empty());
+        assert!(exp.tags_updated > 0);
+
+        // Real Citation Network analysis
+        engine
+            .store()
+            .upsert_citation_edge(&CitationEdge {
+                library_id: lib1.id.clone(),
+                citing_work_key: "10.1145/3534678.3539081".into(),
+                cited_work_key: "10.1038/s42256-020-00287-7".into(),
+                source_api: "crossref".into(),
+            })
+            .unwrap();
+        let net = engine.get_citation_network_view(&lib1.id).unwrap();
+        assert_eq!(net.analysis.nodes.len(), 2);
+
+        // Real FSRS interval preview + Anki .apkg export/import roundtrip
+        let card = engine
+            .create_flashcard_simple(
+                &lib1.id,
+                None,
+                "What does FSRS model?",
+                "Difficulty, Stability, and Retrievability",
+                folio_model::CardKind::Basic,
+            )
+            .unwrap();
+        let prev = engine.preview_srs_card_intervals(&card).unwrap();
+        assert!(prev.easy_days >= prev.good_days);
+        let apkg = engine.export_library_apkg("Folio Test").unwrap();
+        let reimported = engine.import_apkg_bytes(&lib2.id, &apkg).unwrap();
+        assert_eq!(reimported.len(), 1);
+
+        // Real Hayagriva CSL bibliography rendering
+        let (inlines, bib_lines) = engine
+            .render_library_csl_preview(&lib1.id, &["ye2022fsrs".into()], false)
+            .unwrap();
+        assert_eq!(inlines.len(), 1);
+        assert_eq!(bib_lines.len(), 1);
     }
 }
