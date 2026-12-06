@@ -1719,6 +1719,30 @@ impl StudioStore {
         Ok(out)
     }
 
+    pub fn get_note(&self, note_id: &str) -> Result<Option<Note>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, library_id, attached_doc_id, title, markdown_cache, yrs_state, created_at_ms, modified_at_ms, deleted_hlc
+             FROM notes WHERE id = ?1 AND deleted_hlc IS NULL",
+        )?;
+        let mut rows = stmt.query_map(params![note_id], |r| {
+            Ok(Note {
+                id: r.get(0)?,
+                library_id: r.get(1)?,
+                attached_doc_id: r.get(2)?,
+                title: r.get(3)?,
+                markdown_cache: r.get(4)?,
+                yrs_state: r.get(5)?,
+                created_at_ms: r.get(6)?,
+                modified_at_ms: r.get(7)?,
+                deleted_hlc: r.get(8)?,
+            })
+        })?;
+        match rows.next() {
+            Some(row) => Ok(Some(row?)),
+            None => Ok(None),
+        }
+    }
+
     pub fn list_canvases(&self, library_id: &str) -> Result<Vec<CanvasRecord>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, library_id, title, jsoncanvas_blob, created_at_ms, modified_at_ms, deleted_hlc

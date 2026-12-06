@@ -21,6 +21,7 @@ folio-citations.workspace = true
 folio-review.workspace = true
 folio-graph.workspace = true
 folio-publish.workspace = true
+folio-office.workspace = true
 folio-ml.workspace = true
 folio-speech.workspace = true
 folio-import-qiqqa.workspace = true

@@ -279,6 +279,46 @@ export interface ExpeditionDto {
   tags_updated: number;
 }
 
+export interface SpreadsheetCellDto {
+  row: number;
+  col: number;
+  input: string;
+  display: string;
+}
+
+export interface SpreadsheetSheetDto {
+  name: string;
+  rows: number;
+  cols: number;
+  cells: SpreadsheetCellDto[];
+}
+
+export interface SpreadsheetWorkbookDto {
+  title: string;
+  sheets: SpreadsheetSheetDto[];
+}
+
+export type WordBlockDto =
+  | { kind: 'heading'; level: number; text: string }
+  | { kind: 'paragraph'; text: string; bold?: boolean; italic?: boolean }
+  | { kind: 'bullet'; text: string }
+  | { kind: 'quote'; text: string }
+  | { kind: 'table'; rows: string[][] };
+
+export interface WordDocumentModelDto {
+  title: string;
+  blocks: WordBlockDto[];
+}
+
+export interface InkNoteHitDto {
+  notebook_id: string;
+  notebook_title: string;
+  page_index: number;
+  snippet: string;
+  stroke_count: number;
+  score: number;
+}
+
 export interface NativeBootstrapPayload {
   libraries: LibraryRecord[];
   active_library_id: string;

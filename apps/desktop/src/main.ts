@@ -25,6 +25,7 @@ import {
   type ExpeditionDto,
   type GraphEdgeDto,
   type GroundedExcerptDto,
+  type InkNoteHitDto,
   type InkNotebookRecord,
   type InkSample,
   type InkStrokeItem,
@@ -37,10 +38,12 @@ import {
   type ScreeningDoc,
   type ScreeningQueueDto,
   type SearchHitDto,
+  type SpreadsheetWorkbookDto,
   type SrsCardItem,
   type StylusTelemetrySnapshot,
   type SynthesizedAudioResult,
   type WatchFolderItem,
+  type WordDocumentModelDto,
 } from './bridge';
 import {
   INITIAL_NOTE_MARKDOWN,
@@ -70,6 +73,7 @@ import {
   type InkLayer,
   type PaperModeType,
 } from './ink';
+import { createDefaultSpreadsheet, createDefaultWordDocument } from './office_panes';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
 import { isPortalWindowMode, mountTearOffPortalWindow } from './portal_window';
 import {
@@ -79,10 +83,16 @@ import {
   type AutoTagRuleState,
   type ModelPackRow,
 } from './settings';
+import {
+  createDefaultSplitWorkspaceState,
+  mountSplitWorkspace,
+  type SplitWorkspaceState,
+} from './split_workspace';
 
 type StudioTab =
   | 'library'
   | 'reader'
+  | 'workspace'
   | 'ink'
   | 'notes'
   | 'canvas'
@@ -94,6 +104,7 @@ type StudioTab =
 interface AppState {
   tab: StudioTab;
   theme: 'light' | 'dark';
+  touchMode: boolean;
   libraries: LibraryRecord[];
   activeLibraryId: string;
   notebooks: InkNotebookRecord[];
@@ -105,6 +116,11 @@ interface AppState {
   canvasesList: CanvasBoardRecord[];
   activeCanvasId: string | null;
   usingNativeVaultDocs: boolean;
+
+  // Wave 5: Split Studio, Word (.docx) & IronCalc Excel (.xlsx) Workspace State
+  wordDoc: WordDocumentModelDto;
+  workbook: SpreadsheetWorkbookDto;
+  splitWorkspace: SplitWorkspaceState;
 
   searchQuery: string;
   groundedDrawerOpen: boolean;
@@ -137,10 +153,14 @@ interface AppState {
   ttsPlaying: boolean;
   ttsWordIdx: number;
 
-  // Ink Studio (Multi-Notebook/Multi-Page + Undo/Redo + Audio Recording + Stylus Hz)
+  // Ink Studio (Multi-Notebook/Multi-Page + Undo/Redo + Audio Recording + Stylus Hz + Searchable Retrieval)
   inkTool: 'pen' | 'fountain' | 'highlighter' | 'eraser' | 'lasso';
   inkColor: string;
   inkWidth: number;
+  inkPenOnly: boolean;
+  inkPageTranscript: string;
+  inkSearchQuery: string;
+  inkSearchHits: InkNoteHitDto[];
   inkTemplate: 'dot_grid' | 'ruled' | 'grid' | 'cornell' | 'blank';
   paperMode: PaperModeType;
   inkLayers: InkLayer[];
@@ -211,6 +231,7 @@ interface AppState {
 const state: AppState = {
   tab: 'library',
   theme: 'light',
+  touchMode: false,
   libraries: [
     {
       id: 'default',
@@ -236,6 +257,20 @@ const state: AppState = {
   canvasesList: [],
   activeCanvasId: null,
   usingNativeVaultDocs: false,
+
+  wordDoc: createDefaultWordDocument(SEED_DOCUMENTS),
+  workbook: createDefaultSpreadsheet(SEED_DOCUMENTS),
+  splitWorkspace: createDefaultSplitWorkspaceState(
+    SEED_DOCUMENTS,
+    [
+      {
+        id: 'seed-note-1',
+        title: 'Research Synthesis Notes',
+        markdown_cache: INITIAL_NOTE_MARKDOWN,
+      },
+    ],
+    [{ id: 'default-notebook', title: 'Research Scratchpad', attached_doc_id: null }]
+  ),
 
   searchQuery: '',
   groundedDrawerOpen: false,
@@ -275,6 +310,10 @@ const state: AppState = {
   inkTool: 'fountain',
   inkColor: '#1b1917',
   inkWidth: 3.4,
+  inkPenOnly: false,
+  inkPageTranscript: '',
+  inkSearchQuery: '',
+  inkSearchHits: [],
   inkTemplate: 'dot_grid',
   paperMode: 'fixed',
   inkLayers: [
@@ -708,6 +747,7 @@ function ensureReadingRulerElement(): HTMLElement {
 
 function renderApp() {
   document.documentElement.setAttribute('data-theme', state.theme);
+  document.documentElement.setAttribute('data-touch', String(state.touchMode));
   ensureReadingRulerElement();
   const root = document.getElementById('app');
   if (!root) return;
@@ -739,6 +779,7 @@ function renderApp() {
             <span class="status-dot"></span>
             CPU-Only · 0 Cloud LLMs
           </span>
+          <button class="btn ${state.touchMode ? 'active-toggle' : ''}" id="btn-touch-mode" title="Enlarge touch targets, drag splitters, and enable Stylus Pen-Only Palm Rejection">${state.touchMode ? 'Touch & Pen ON' : 'Touch & Pen'}</button>
           <button class="btn" id="btn-theme">${state.theme === 'light' ? 'Dark Paper' : 'Warm Parchment'}</button>
         </div>
       </header>
@@ -760,6 +801,7 @@ function renderApp() {
         <div class="rail-section-label">Research Library</div>
         ${railButton('library', 'Library & Pivot', String(state.docs.length))}
         ${railButton('reader', 'Reader & Portals', selDoc?.doc_kind.startsWith('epub') ? 'EPUB' : 'PDF')}
+        ${railButton('workspace', 'Split Studio & Office', state.splitWorkspace.preset === 'quarters' ? '2×2' : state.splitWorkspace.preset === 'triple' ? '1+2' : 'SPLIT')}
 
         <div class="rail-section-label">Thinking &amp; Recall</div>
         ${railButton('ink', 'Stylus Ink Paper', String(state.inkStrokes.length))}
@@ -964,6 +1006,20 @@ function bindShellEvents() {
     }
   });
 
+  document.getElementById('btn-touch-mode')?.addEventListener('click', () => {
+    state.touchMode = !state.touchMode;
+    state.inkPenOnly = state.touchMode;
+    state.splitWorkspace.panes.forEach((p) => {
+      p.penOnly = state.touchMode;
+    });
+    setToast(
+      state.touchMode
+        ? 'Touch & Stylus Mode ON — larger touch targets, wide splitters & Pen-Only palm rejection'
+        : 'Desktop precision mode restored'
+    );
+    renderApp();
+  });
+
   document.getElementById('btn-theme')?.addEventListener('click', () => {
     state.theme = state.theme === 'light' ? 'dark' : 'light';
     renderApp();
@@ -1007,6 +1063,43 @@ function stopTimers() {
   document.getElementById('reader-selection-popover')?.remove();
 }
 
+function renderSplitStudioView(container: HTMLElement) {
+  mountSplitWorkspace(container, {
+    libraryId: state.activeLibraryId,
+    theme: state.theme,
+    touchMode: state.touchMode,
+    docs: state.docs,
+    notes: state.notesList,
+    notebooks: state.notebooks,
+    wordDoc: state.wordDoc,
+    workbook: state.workbook,
+    citationNet: state.liveCitationNet,
+    wsState: state.splitWorkspace,
+    onWordChange: (next) => {
+      state.wordDoc = next;
+    },
+    onWorkbookChange: (next) => {
+      state.workbook = next;
+    },
+    onCitationNetChange: (next) => {
+      state.liveCitationNet = next;
+    },
+    onNoteSaved: (saved) => {
+      const idx = state.notesList.findIndex((n) => n.id === saved.id);
+      if (idx >= 0) state.notesList[idx] = saved;
+      else state.notesList.unshift(saved);
+    },
+    onToast: (msg) => setToast(msg),
+    onPersistState: () => {
+      try {
+        localStorage.setItem('folio_split_workspace_v1', JSON.stringify(state.splitWorkspace));
+      } catch {
+        // Ignore storage quota errors
+      }
+    },
+  });
+}
+
 function renderWorkspace() {
   const el = document.getElementById('workspace-root');
   if (!el) return;
@@ -1023,6 +1116,9 @@ function renderWorkspace() {
       break;
     case 'reader':
       renderReaderView(el);
+      break;
+    case 'workspace':
+      renderSplitStudioView(el);
       break;
     case 'ink':
       renderInkView(el);
@@ -1694,6 +1790,8 @@ function renderReaderView(container: HTMLElement) {
         <span class="workspace-subtitle">${livePdf ? 'LIVE PDF.JS CANVAS + TEXT LAYER' : isEpub ? 'REFLOWABLE EPUB 2/3 + CANONICAL CFI' : doc.doc_kind.toUpperCase()} · @${escapeHtml(doc.citekey)} · Select text for 4-color highlights &amp; FSRS cards</span>
       </div>
       <div class="toolbar">
+        <button class="btn btn-primary" id="btn-open-split-view" title="Open this document in Split Studio alongside Word, Excel, Notes, or another PDF">Split View</button>
+        <button class="btn" id="btn-open-refs-split" title="Open this SAME document side-by-side with Pane 2 jumped straight to its References section">Refs Split</button>
         <button class="btn ${state.readingRulerActive ? 'active-toggle' : ''}" id="btn-reading-ruler">Reading Line</button>
         <button class="btn ${state.showWritingMargin ? 'active-toggle' : ''}" id="btn-toggle-margin">Writing Margin</button>
         <button class="btn ${state.columnCrop ? 'active-toggle' : ''}" id="btn-crop">KOReader Crop</button>
@@ -1920,6 +2018,36 @@ function renderReaderView(container: HTMLElement) {
         setToast(`PDF.js render note: ${String(err)}`);
       });
   }
+
+  document.getElementById('btn-open-split-view')?.addEventListener('click', () => {
+    state.splitWorkspace.preset = 'split-v';
+    state.splitWorkspace.panes[0].kind = 'doc';
+    state.splitWorkspace.panes[0].docId = doc.id;
+    state.splitWorkspace.panes[0].page = state.pdfPageByDoc[doc.id] || 1;
+    state.tab = 'workspace';
+    setToast(`Opened "${doc.title.slice(0, 32)}" in Split Studio — choose Word, Excel, Ink, or another PDF on the right`);
+    renderApp();
+  });
+
+  document.getElementById('btn-open-refs-split')?.addEventListener('click', async () => {
+    state.splitWorkspace.preset = 'split-v';
+    state.splitWorkspace.panes[0].kind = 'doc';
+    state.splitWorkspace.panes[0].docId = doc.id;
+    state.splitWorkspace.panes[0].page = state.pdfPageByDoc[doc.id] || 1;
+    state.splitWorkspace.panes[1].kind = 'doc';
+    state.splitWorkspace.panes[1].docId = doc.id;
+    let refPage = Math.max(1, doc.page_or_spine_cnt || 1);
+    if (isTauriRuntime()) {
+      const detected = await invokeDesktop<number | null>('detect_references_page', {
+        docId: doc.id,
+      });
+      if (detected && detected >= 1) refPage = detected;
+    }
+    state.splitWorkspace.panes[1].page = refPage;
+    state.tab = 'workspace';
+    setToast(`Opened same document side-by-side · Pane 2 jumped to References (p.${refPage})`);
+    renderApp();
+  });
 
   document.getElementById('btn-reading-ruler')?.addEventListener('click', () => {
     state.readingRulerActive = !state.readingRulerActive;
@@ -2343,6 +2471,11 @@ async function loadInkNotebookPage(notebookId: string, pageIndex: number) {
       points: s.points,
       audioOffsetMs: s.audio_offset_ms ?? 0,
     }));
+    const savedTr = await invokeDesktop<string>('get_ink_page_transcript', {
+      notebookId: state.activeNotebookId,
+      pageIndex: state.activeInkPage,
+    });
+    state.inkPageTranscript = savedTr ?? '';
   }
   renderWorkspace();
 }
@@ -2358,7 +2491,7 @@ function renderInkView(container: HTMLElement) {
     <div class="workspace-header">
       <div>
         <h1 class="workspace-title">Digital Paper &amp; Vector Ink</h1>
-        <span class="workspace-subtitle">Multi-Notebook &amp; Multi-Page SQLite zstd Ink · Undo/Redo · Live Lecture Audio Capture</span>
+        <span class="workspace-subtitle">Multi-Notebook &amp; Multi-Page SQLite zstd Ink · Touchscreen/Stylus Palm Rejection · Searchable Ink Retrieval</span>
       </div>
       <div class="toolbar">
         <select id="ink-notebook-select" class="select-ctrl">
@@ -2372,6 +2505,7 @@ function renderInkView(container: HTMLElement) {
         <button class="btn" id="btn-new-notebook">+ Notebook</button>
         <button class="btn" id="btn-ink-prev-page">← p.${state.activeInkPage + 1}</button>
         <button class="btn" id="btn-ink-next-page">p.${state.activeInkPage + 2} →</button>
+        <button class="btn ${state.inkPenOnly ? 'active-toggle' : ''}" id="btn-ink-pen-only" title="Pen-Only locks drawing to Stylus while fingers pan/scroll">${state.inkPenOnly ? 'Pen-Only ON' : 'Pen + Touch'}</button>
         ${(['pen', 'fountain', 'highlighter', 'lasso', 'eraser'] as const)
           .map(
             (t) =>
@@ -2408,6 +2542,29 @@ function renderInkView(container: HTMLElement) {
       </div>
 
       <aside class="ink-layers-pane">
+        <div class="inspector-section">
+          <h4>Retrieve Handwritten Notes</h4>
+          <div style="display:flex;gap:4px;margin-bottom:6px;">
+            <input id="input-ink-search" class="search-input" style="border:1px solid var(--border-hairline);padding:4px 6px;border-radius:4px;font-size:11.5px;min-width:0;flex:1;" value="${escapeHtml(state.inkSearchQuery)}" placeholder="Search ink keywords..." />
+            <button class="btn" id="btn-ink-search" style="padding:3px 7px;font-size:11px;">Find</button>
+          </div>
+          ${
+            state.inkSearchHits.length > 0
+              ? `<div style="display:flex;flex-direction:column;gap:4px;margin-bottom:8px;">
+                  ${state.inkSearchHits
+                    .slice(0, 5)
+                    .map(
+                      (h) =>
+                        `<button class="btn" data-jump-ink-nb="${escapeHtml(h.notebook_id)}" data-jump-ink-pg="${h.page_index}" style="justify-content:flex-start;text-align:left;font-size:10.5px;padding:4px 6px;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(h.notebook_title)} p.${h.page_index + 1} (${h.stroke_count}s)</button>`
+                    )
+                    .join('')}
+                </div>`
+              : ''
+          }
+          <textarea id="input-ink-transcript" rows="3" style="width:100%;border:1px solid var(--border-hairline);border-radius:4px;padding:6px;background:var(--bg-canvas);color:var(--ink-primary);font-size:11.5px;resize:vertical;" placeholder="Keywords or OCR text for p.${state.activeInkPage + 1} so this handwritten page is searchable...">${escapeHtml(state.inkPageTranscript)}</textarea>
+          <button class="btn btn-primary" id="btn-save-ink-transcript" style="width:100%;justify-content:center;margin-top:4px;font-size:11px;">Index Page for Search</button>
+        </div>
+
         <div class="inspector-section">
           <h4>Ink Layers (${state.inkLayers.length})</h4>
           <button class="btn" id="btn-add-layer" style="width:100%;justify-content:center;margin-bottom:8px;">+ New Layer</button>
@@ -2463,6 +2620,60 @@ function renderInkView(container: HTMLElement) {
       }
     </div>
   `;
+
+  document.getElementById('btn-ink-pen-only')?.addEventListener('click', () => {
+    state.inkPenOnly = !state.inkPenOnly;
+    setToast(
+      state.inkPenOnly
+        ? 'Pen-Only Palm Rejection ON — only Stylus writes; fingers pan safely'
+        : 'Pen + Touch drawing enabled for touchscreen computers'
+    );
+    renderWorkspace();
+  });
+
+  document.getElementById('btn-save-ink-transcript')?.addEventListener('click', async () => {
+    const tr = (document.getElementById('input-ink-transcript') as HTMLTextAreaElement | null)?.value.trim() || '';
+    state.inkPageTranscript = tr;
+    if (!tr) return;
+    if (isTauriRuntime()) {
+      await invokeDesktop('upsert_ink_page_transcript', {
+        libraryId: state.activeLibraryId,
+        notebookId: state.activeNotebookId,
+        pageIndex: state.activeInkPage,
+        transcript: tr,
+      });
+    }
+    setToast(`Indexed handwritten page #${state.activeInkPage + 1} in SQLite + Tantivy search`);
+  });
+
+  const runInkSearch = async () => {
+    const q = (document.getElementById('input-ink-search') as HTMLInputElement | null)?.value.trim() || '';
+    state.inkSearchQuery = q;
+    if (isTauriRuntime()) {
+      const hits = await invokeDesktop<InkNoteHitDto[]>('search_ink_notes', {
+        libraryId: state.activeLibraryId,
+        query: q,
+      });
+      if (hits) {
+        state.inkSearchHits = hits;
+        setToast(`Found ${hits.length} matching handwritten page(s)`);
+        renderWorkspace();
+        return;
+      }
+    }
+    setToast('Index handwritten pages below to search & retrieve them instantaneously');
+  };
+  document.getElementById('btn-ink-search')?.addEventListener('click', () => void runInkSearch());
+  document.getElementById('input-ink-search')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') void runInkSearch();
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-jump-ink-nb]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nb = btn.dataset.jumpInkNb || state.activeNotebookId;
+      const pg = Number(btn.dataset.jumpInkPg || '0');
+      void loadInkNotebookPage(nb, pg);
+    });
+  });
 
   document.getElementById('ink-notebook-select')?.addEventListener('change', (e) => {
     void loadInkNotebookPage((e.target as HTMLSelectElement).value, 0);
@@ -2745,7 +2956,7 @@ function setupInkPointerHandlers() {
   };
 
   canvas.addEventListener('pointerdown', (ev) => {
-    if (ev.pointerType === 'touch') {
+    if (ev.pointerType === 'touch' && (state.inkPenOnly || ev.width > 34 || ev.height > 34)) {
       palmCount += 1;
       state.stylusTelemetry.palm_rejections += 1;
       return;
@@ -3860,8 +4071,12 @@ function renderReviewView(container: HTMLElement) {
             : ''
         }
         ${
-          state.reviewSubtab === 'citations' && selDoc
-            ? `<button class="btn btn-primary" id="btn-fetch-live-cits">Fetch Citations for @${escapeHtml(selDoc.citekey)}</button>`
+          state.reviewSubtab === 'citations'
+            ? `<button class="btn" id="btn-link-manual-cit">+ Link Papers</button>${
+                selDoc
+                  ? `<button class="btn btn-primary" id="btn-fetch-live-cits">Fetch Citations for @${escapeHtml(selDoc.citekey)}</button>`
+                  : ''
+              }`
             : ''
         }
         <button class="btn ${state.reviewSubtab === 'elas' ? 'active-toggle' : ''}" id="sub-elas">ELAS Screening (${unscreened.length})</button>
@@ -4035,6 +4250,33 @@ function renderReviewView(container: HTMLElement) {
       triggerBrowserDownload('prisma-screening.csv', new TextEncoder().encode(csv), 'text/csv');
       setToast('Downloaded PRISMA screening CSV');
     }
+  });
+
+  document.getElementById('btn-link-manual-cit')?.addEventListener('click', async () => {
+    const citing = window.prompt(
+      'Citing paper citekey or DOI:',
+      selDoc?.citekey || state.docs[0]?.citekey || 'ye2022fsrs'
+    );
+    if (!citing || !citing.trim()) return;
+    const cited = window.prompt(
+      'Cited paper citekey or DOI:',
+      state.docs[1]?.citekey || 'wozniak1994sm2'
+    );
+    if (!cited || !cited.trim()) return;
+    if (isTauriRuntime()) {
+      const updated = await invokeDesktop<CitationNetworkDto>('add_manual_citation_edge', {
+        libraryId: state.activeLibraryId,
+        citingKey: citing.trim(),
+        citedKey: cited.trim(),
+      });
+      if (updated) {
+        state.liveCitationNet = updated;
+        setToast(`Linked citation relationship: ${citing.trim()} → ${cited.trim()}`);
+        renderWorkspace();
+        return;
+      }
+    }
+    setToast(`Recorded citation relationship: ${citing.trim()} → ${cited.trim()}`);
   });
 
   document.getElementById('btn-fetch-live-cits')?.addEventListener('click', async () => {

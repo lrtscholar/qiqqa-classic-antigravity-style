@@ -92,7 +92,7 @@ jobs:
             TAG="${{ github.event.inputs.tag_name }}"
           fi
           if [[ -z "${TAG}" || "${TAG}" == "main" ]]; then
-            TAG="v0.2.0"
+            TAG="v0.3.0"
           fi
           FILES=()
           while IFS= read -r -d '' f; do
@@ -107,5 +107,5 @@ jobs:
           else
             gh release create "$TAG" "${FILES[@]}" \
               --title "Folio Studio ${TAG} — Windows x64 & macOS Desktop Installers" \
-              --notes "Clean-sheet Rust rewrite of Classic Qiqqa (Wave 4 / ${TAG}): Multi-Library management, Grounded Extractive QA drawer, BibTeX/RIS import & export, SimHash/DOI Duplicate Audit, PDF.js + Reflowable EPUB CFI + Sioyek Reading Line + 4-color highlights + Tear-Off Multi-Monitor Portal windows, Multi-Page Zstd Vector Ink Studio with Undo/Redo & Audio Sync, 3-column Zettelkasten Notes with live SQLite graph_edges backlinks, interactive JSONCanvas 1.0 Brainstorm, FSRS v7 with live interval previews & Anki .apkg import/export, live ASReview ELAS-Ultra SVM/NB screening, interactive petgraph/Leiden Local Citation Network + OpenCitations/OpenAlex fetch, real c-TF-IDF Expedition + YAKE AutoTags, Hayagriva CSL 1.0.2 bibliography preview, and embedded pure-Rust Typst v0.15 live SVG/PDF publishing."
+              --notes "Clean-sheet Rust rewrite of Classic Qiqqa (Wave 5 / ${TAG}): Fully customizable Split Studio (Halves, 3-Pane, Quarters 2x2) with pointer/touch drag-to-resize dividers, Same-Document References Split, and multi-monitor Pop-Out OS windows for ANY pane; embedded pure-Rust IronCalc 0.9 Excel spreadsheet engine (300+ formulas, .xlsx/.csv, Library Evidence Matrix); embedded open-source Word (.docx) WYSIWYG editor with 1-click [@citekey] insertion & Hayagriva CSL 1.0.2 formatting; Touchscreen & Stylus ergonomics (Touch & Pen mode, Pen-Only palm rejection, two-finger pinch-to-zoom, searchable handwritten ink transcripts & instant retrieval); upgraded interactive Citation Mapping & manual paper linking; and 2025-2026 MIT/Apache-2.0 CPU Hugging Face Model Packs (Potion-Retrieval-32M, Potion-Multilingual-128M, PP-DocLayoutV4/PP-OCRv5, LightOnOCR-2-1B, Moonshine-Base, KittenTTS-Nano)."
           fi

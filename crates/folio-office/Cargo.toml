@@ -1,0 +1,17 @@
+[package]
+name = "folio-office"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Open-source Office integration for Folio Studio: pure-Rust IronCalc Excel (.xlsx/.csv) formula engine + rich OOXML Word (.docx) editor engine (MIT OR Apache-2.0)"
+
+[lints]
+workspace = true
+
+[dependencies]
+ironcalc.workspace = true
+zip.workspace = true
+roxmltree.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

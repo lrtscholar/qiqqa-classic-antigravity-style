@@ -1,12 +1,32 @@
-// Dedicated Tear-Off Multi-Window / Multi-Monitor Sioyek Portal Viewer
-// Mounted automatically when window.location.search contains `?view=portal&doc=<id>&page=<n>`.
+// Dedicated Tear-Off Multi-Window / Multi-Monitor Viewer for:
+// 1. Sioyek Portals (`?view=portal&doc=<id>&page=<n>`)
+// 2. Popped-Out Split Workspace Panes (`?view=pane&kind=doc|word|sheet|note|ink|citnet&lib=...`)
 
 import {
   invokeDesktop,
+  isTauriRuntime,
+  mapNativeDocToRecord,
   studioCasUrl,
+  type CitationNetworkDto,
+  type DocRecord,
+  type InkNotebookRecord,
+  type NativeBootstrapPayload,
   type NativeDocDetailPayload,
+  type NoteRecord,
 } from './bridge';
+import { SEED_DOCUMENTS } from './data';
+import {
+  createDefaultSpreadsheet,
+  createDefaultWordDocument,
+} from './office_panes';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
+import {
+  createDefaultSplitWorkspaceState,
+  mountSingleWorkspacePane,
+  type PaneContentKind,
+  type SplitPaneConfig,
+  type SplitWorkspaceHostCtx,
+} from './split_workspace';
 
 function escapeHtml(s: string): string {
   return s
@@ -18,11 +38,17 @@ function escapeHtml(s: string): string {
 
 export function isPortalWindowMode(): boolean {
   const params = new URLSearchParams(window.location.search);
-  return params.get('view') === 'portal';
+  const view = params.get('view');
+  return view === 'portal' || view === 'pane';
 }
 
 export async function mountTearOffPortalWindow() {
   const params = new URLSearchParams(window.location.search);
+  if (params.get('view') === 'pane') {
+    await mountPopOutPaneWindow(params);
+    return;
+  }
+
   const docId = params.get('doc') ?? '';
   let pageNum = Math.max(1, Number(params.get('page') ?? '1') || 1);
   let scale = 1.3;
@@ -113,4 +139,120 @@ export async function mountTearOffPortalWindow() {
   };
 
   await render();
+}
+
+/// Mounts ANY popped-out workspace pane (PDF, EPUB, Word .docx, IronCalc Spreadsheet,
+/// Notes, Stylus Ink, or Citation Map) as a full independent multi-monitor OS window.
+async function mountPopOutPaneWindow(params: URLSearchParams) {
+  const root = document.getElementById('app');
+  if (!root) return;
+
+  const requestedLib = params.get('lib') || undefined;
+  let libraryId = requestedLib || 'demo-lib';
+  let docs: DocRecord[] = [...SEED_DOCUMENTS];
+  let notes: NoteRecord[] = [];
+  let notebooks: InkNotebookRecord[] = [
+    { id: 'nb-default', title: 'Research Scratchpad', attached_doc_id: null },
+  ];
+  let citationNet: CitationNetworkDto | null = null;
+
+  if (isTauriRuntime()) {
+    const boot = await invokeDesktop<NativeBootstrapPayload>('bootstrap_library_state', {
+      libraryId: requestedLib ?? null,
+    });
+    if (boot) {
+      libraryId = boot.active_library_id;
+      docs = boot.documents.map((d) => mapNativeDocToRecord(d.document, d.tags));
+      notes = boot.notes;
+      if (boot.notebooks.length > 0) notebooks = boot.notebooks;
+      citationNet = await invokeDesktop<CitationNetworkDto>('get_citation_network_view', {
+        libraryId,
+      });
+    }
+  }
+
+  const rawKind = (params.get('kind') || 'doc') as PaneContentKind;
+  const kind: PaneContentKind = ['doc', 'word', 'sheet', 'note', 'ink', 'citnet'].includes(rawKind)
+    ? rawKind
+    : 'doc';
+
+  const pane: SplitPaneConfig = {
+    id: 'popout',
+    kind,
+    docId: params.get('doc') || docs[0]?.id || '',
+    page: Math.max(1, Number(params.get('page') || '1') || 1),
+    zoom: 1.2,
+    noteId: params.get('note') || notes[0]?.id || '',
+    notebookId: params.get('notebook') || notebooks[0]?.id || 'nb-default',
+    inkPage: 0,
+    penOnly: false,
+    citEdgeFilter: 'all',
+  };
+
+  let theme: 'light' | 'dark' = 'light';
+  let toastText = '';
+  let wordDoc = createDefaultWordDocument(docs);
+  let workbook = createDefaultSpreadsheet(docs);
+  const wsState = createDefaultSplitWorkspaceState(docs, notes, notebooks);
+  wsState.preset = 'single';
+  wsState.panes[0] = pane;
+
+  const renderWindow = () => {
+    document.documentElement.setAttribute('data-theme', theme);
+    root.innerHTML = `
+      <div class="portal-window-shell">
+        <div class="portal-header">
+          <span>FOLIO STUDIO · POPPED-OUT MONITOR PANE</span>
+          <div style="display:flex;gap:8px;align-items:center;">
+            ${toastText ? `<span style="font-size:11px;color:var(--accent-primary);">${escapeHtml(toastText)}</span>` : ''}
+            <button class="btn" id="pop-theme">${theme === 'light' ? 'Dark' : 'Light'}</button>
+          </div>
+        </div>
+        <div id="pop-slot" style="flex:1;min-height:0;display:flex;flex-direction:column;"></div>
+      </div>
+    `;
+    document.getElementById('pop-theme')?.addEventListener('click', () => {
+      theme = theme === 'light' ? 'dark' : 'light';
+      renderWindow();
+    });
+    const slot = document.getElementById('pop-slot');
+    if (!slot) return;
+    const hostCtx: SplitWorkspaceHostCtx = {
+      libraryId,
+      theme,
+      touchMode: false,
+      docs,
+      notes,
+      notebooks,
+      wordDoc,
+      workbook,
+      citationNet,
+      wsState,
+      onWordChange: (next) => {
+        wordDoc = next;
+      },
+      onWorkbookChange: (next) => {
+        workbook = next;
+      },
+      onCitationNetChange: (next) => {
+        citationNet = next;
+      },
+      onNoteSaved: (saved) => {
+        const idx = notes.findIndex((n) => n.id === saved.id);
+        if (idx >= 0) notes[idx] = saved;
+        else notes.unshift(saved);
+      },
+      onToast: (msg) => {
+        toastText = msg;
+        const hdr = root.querySelector('.portal-header span:last-of-type');
+        if (hdr && hdr.textContent !== 'FOLIO STUDIO · POPPED-OUT MONITOR PANE') {
+          hdr.textContent = msg;
+        }
+      },
+      onPersistState: () => {},
+    };
+    mountSingleWorkspacePane(slot, pane, 0, hostCtx, renderWindow, true);
+  };
+
+  renderWindow();
 }

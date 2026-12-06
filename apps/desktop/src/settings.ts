@@ -16,29 +16,67 @@ export interface AutoTagRuleState {
 }
 
 export const DEFAULT_MODEL_PACK_URLS: Record<string, string> = {
+  'potion-base-32m-model2vec':
+    'https://huggingface.co/minishlab/potion-base-32M/resolve/main/model.safetensors',
   'model2vec-potion-32m':
     'https://huggingface.co/minishlab/potion-base-32M/resolve/main/model.safetensors',
+  'potion-retrieval-32m-model2vec':
+    'https://huggingface.co/minishlab/potion-retrieval-32M/resolve/main/model.safetensors',
+  'potion-multilingual-128m-onnx':
+    'https://huggingface.co/minishlab/potion-multilingual-128m-onnx/resolve/main/onnx/model_quantized.onnx',
+  'kokoro-82m-tts':
+    'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model.onnx',
   'kokoro-82m-cpu':
     'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model.onnx',
+  'kittentts-nano-onnx':
+    'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model_q8f16.onnx',
+  'bge-small-en-v1.5-onnx':
+    'https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/main/onnx/model_quantized.onnx',
   'bge-small-en-v1.5-q8':
     'https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/main/onnx/model_quantized.onnx',
+  'pp-doclayout-s-onnx':
+    'https://huggingface.co/monkt/paddleocr-onnx/resolve/main/detection/v4/det.onnx',
+  'pp-doclayoutv4-ocr-onnx':
+    'https://huggingface.co/PaddlePaddle/PP-DocLayoutV4_onnx/resolve/main/model.onnx',
   'pp-ocrv4-cpu':
     'https://huggingface.co/monkt/paddleocr-onnx/resolve/main/detection/v4/det.onnx',
+  'lightonocr-2-1b-onnx':
+    'https://huggingface.co/lightonai/LightOnOCR-2-1B/resolve/main/model.safetensors',
+  'whisper-small-q5-1-ggml':
+    'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin',
   'whisper-small-q5-cpu':
     'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin',
+  'moonshine-base-onnx':
+    'https://huggingface.co/onnx-community/moonshine-base-ONNX/resolve/main/onnx/encoder_model_quantized.onnx',
 };
 
 export const DEFAULT_MODEL_PACKS: ModelPackRow[] = [
   {
-    pack_id: 'model2vec-potion-32m',
-    display_name: 'Model2Vec potion-base-32M (Static CPU Embeddings)',
+    pack_id: 'potion-base-32m-model2vec',
+    display_name: 'Model2Vec Potion-Base-32M (Static CPU Embeddings)',
     spdx_license: 'MIT',
     state: 'Ready',
-    estimated_ram_mb: 128,
+    estimated_ram_mb: 64,
     detail: 'Bundled deterministic + SafeTensors static lookup (>20,000 sent/s on CPU).',
   },
   {
-    pack_id: 'kokoro-82m-cpu',
+    pack_id: 'potion-retrieval-32m-model2vec',
+    display_name: 'Model2Vec Potion-Retrieval-32M (2025/2026 SOTA Static RAG)',
+    spdx_license: 'MIT',
+    state: 'NotInstalled',
+    estimated_ram_mb: 64,
+    detail: 'Retrieval-tuned static embeddings reaching 81.7% of MiniLM at >20k sent/s on CPU.',
+  },
+  {
+    pack_id: 'potion-multilingual-128m-onnx',
+    display_name: 'Model2Vec Potion-Multilingual-128M (100+ Languages CPU)',
+    spdx_license: 'MIT',
+    state: 'NotInstalled',
+    estimated_ram_mb: 128,
+    detail: 'Multilingual static CPU embeddings (Nov 2026 ONNX release) for non-English papers.',
+  },
+  {
+    pack_id: 'kokoro-82m-tts',
     display_name: 'Kokoro-82M Read-Aloud TTS + Clean-Sheet MIT G2P',
     spdx_license: 'Apache-2.0',
     state: 'NotInstalled',
@@ -46,28 +84,52 @@ export const DEFAULT_MODEL_PACKS: ModelPackRow[] = [
     detail: 'Hardware Guardrail active: selects FP32 on non-VNNI x64 / INT8 on Apple Silicon.',
   },
   {
-    pack_id: 'bge-small-en-v1.5-q8',
+    pack_id: 'kittentts-nano-onnx',
+    display_name: 'KittenTTS-Nano Ultra-Compact CPU Read-Aloud (<25 MB)',
+    spdx_license: 'Apache-2.0',
+    state: 'NotInstalled',
+    estimated_ram_mb: 80,
+    detail: 'Ultra-lightweight CPU read-aloud option for low-RAM laptops & tablets.',
+  },
+  {
+    pack_id: 'bge-small-en-v1.5-onnx',
     display_name: 'BGE-small-en-v1.5 Quantized ONNX Dense Retriever',
     spdx_license: 'MIT',
     state: 'NotInstalled',
-    estimated_ram_mb: 185,
+    estimated_ram_mb: 110,
     detail: 'Optional 2nd-stage dense retrieval upgrade (deterministic BM25F+RRF active).',
   },
   {
-    pack_id: 'pp-ocrv4-cpu',
-    display_name: 'PP-OCRv4 CPU + XY-Cut++ Scientific Layout',
+    pack_id: 'pp-doclayoutv4-ocr-onnx',
+    display_name: 'PP-DocLayoutV4 + PP-OCRv5 Handwriting & PDF Layout (ONNX)',
     spdx_license: 'Apache-2.0',
     state: 'NotInstalled',
-    estimated_ram_mb: 240,
-    detail: 'Zero-AGPL scanned PDF OCR fallback (replaces AGPL DocLayout-YOLO).',
+    estimated_ram_mb: 210,
+    detail: 'Zero-AGPL scanned PDF & stylus handwriting OCR on CPU.',
   },
   {
-    pack_id: 'whisper-small-q5-cpu',
+    pack_id: 'lightonocr-2-1b-onnx',
+    display_name: 'LightOnOCR-2-1B End-to-End Document & Ink OCR (2026)',
+    spdx_license: 'Apache-2.0',
+    state: 'NotInstalled',
+    estimated_ram_mb: 880,
+    detail: 'Apache-2.0 Jan 2026 end-to-end page & handwriting OCR with figure bounding boxes.',
+  },
+  {
+    pack_id: 'moonshine-base-onnx',
+    display_name: 'Moonshine-Base Fast CPU Lecture Transcriber (5x Whisper)',
+    spdx_license: 'MIT',
+    state: 'NotInstalled',
+    estimated_ram_mb: 160,
+    detail: 'Ultra-fast MIT ONNX lecture transcription for audio-synced handwriting notes.',
+  },
+  {
+    pack_id: 'whisper-small-q5-1-ggml',
     display_name: 'Whisper-small Q5_1 CPU Lecture Transcriber',
     spdx_license: 'MIT',
     state: 'NotInstalled',
-    estimated_ram_mb: 340,
-    detail: 'Optional offline 16 kHz audio-synced handwriting transcription.',
+    estimated_ram_mb: 460,
+    detail: 'Offline 16 kHz audio-synced handwriting transcription.',
   },
 ];
 

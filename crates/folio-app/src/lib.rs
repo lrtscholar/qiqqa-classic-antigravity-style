@@ -37,6 +37,11 @@ use folio_model::{
     new_id, now_ms,
 };
 use folio_notes::{build_graph_edges_for_note, extract_note_semantics};
+use folio_office::{
+    SpreadsheetCell, SpreadsheetSheet, SpreadsheetWorkbook, WordBlock, WordDocumentModel,
+    evaluate_workbook, export_docx_bytes, export_sheet_csv, export_xlsx_bytes, import_csv_text,
+    import_docx_bytes, import_xlsx_bytes,
+};
 use folio_pdf::{
     FallbackTileRenderer, PdfVectorStroke, detect_smart_jump_links, export_ink_notebook_pdf,
     extract_pdf_from_bytes,
@@ -88,6 +93,8 @@ pub enum AppError {
     Ml(#[from] folio_ml::MlError),
     #[error("speech error: {0}")]
     Speech(#[from] folio_speech::SpeechError),
+    #[error("office error: {0}")]
+    Office(#[from] folio_office::OfficeError),
     #[error("qiqqa import error: {0}")]
     QiqqaImport(#[from] folio_import_qiqqa::QiqqaImportError),
     #[error("zotero import error: {0}")]
@@ -2516,6 +2523,403 @@ impl StudioEngine {
         Ok(render_csl_bibliography(&bib, &keys, csl_xml, &[])?)
     }
 
+    /// Evaluates all Excel formulas in a [`SpreadsheetWorkbook`] via pure-Rust IronCalc (`MIT OR Apache-2.0`).
+    pub fn evaluate_spreadsheet_workbook(
+        &self,
+        wb: &SpreadsheetWorkbook,
+    ) -> Result<SpreadsheetWorkbook> {
+        Ok(evaluate_workbook(wb)?)
+    }
+
+    /// Imports an Excel `.xlsx` or `.csv` file from disk into an evaluated [`SpreadsheetWorkbook`].
+    pub fn import_spreadsheet_file(&self, path: impl AsRef<Path>) -> Result<SpreadsheetWorkbook> {
+        let p = path.as_ref();
+        let title = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Workbook.xlsx");
+        if title.to_ascii_lowercase().ends_with(".csv") {
+            let text = fs::read_to_string(p)?;
+            Ok(import_csv_text(title, &text)?)
+        } else {
+            let bytes = fs::read(p)?;
+            Ok(import_xlsx_bytes(&bytes, title)?)
+        }
+    }
+
+    /// Exports an evaluated [`SpreadsheetWorkbook`] to `.xlsx` or `.csv` on disk.
+    pub fn export_spreadsheet_file(
+        &self,
+        wb: &SpreadsheetWorkbook,
+        path: impl AsRef<Path>,
+    ) -> Result<usize> {
+        let p = path.as_ref();
+        let lower = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("workbook.xlsx")
+            .to_ascii_lowercase();
+        let bytes = if lower.ends_with(".csv") {
+            let evaluated = evaluate_workbook(wb)?;
+            let first = evaluated
+                .sheets
+                .first()
+                .cloned()
+                .unwrap_or(SpreadsheetSheet {
+                    name: "Sheet1".into(),
+                    rows: 1,
+                    cols: 1,
+                    cells: Vec::new(),
+                });
+            export_sheet_csv(&first).into_bytes()
+        } else {
+            export_xlsx_bytes(wb)?
+        };
+        fs::write(p, &bytes)?;
+        Ok(bytes.len())
+    }
+
+    /// Generates an IronCalc Research Evidence Matrix spreadsheet directly from all papers in `library_id`
+    /// with live Excel formulas (`=COUNTA`, `=AVERAGE`, `=MAX`, `=MIN`) pre-wired.
+    pub fn build_library_evidence_workbook(&self, library_id: &str) -> Result<SpreadsheetWorkbook> {
+        let page = self.query_library(&LibraryQuery {
+            library_id: library_id.into(),
+            limit: 250,
+            ..Default::default()
+        })?;
+        let mut cells = Vec::new();
+        let headers = [
+            "Citekey", "Title", "Authors", "Year", "Venue", "Stage", "Rating", "Pages", "DOI",
+        ];
+        for (c, h) in headers.iter().enumerate() {
+            cells.push(SpreadsheetCell {
+                row: 1,
+                col: (c + 1) as u32,
+                input: (*h).into(),
+                display: String::new(),
+            });
+        }
+
+        let mut row_cursor = 2u32;
+        for row in &page.rows {
+            if let Ok(Some(doc)) = self.store.get_document(&row.id) {
+                let ck = doc
+                    .citekey
+                    .clone()
+                    .unwrap_or_else(|| doc.id[..8.min(doc.id.len())].to_string());
+                let vals = [
+                    ck,
+                    doc.title.clone(),
+                    doc.authors_display.clone(),
+                    doc.year.map(|y| y.to_string()).unwrap_or_default(),
+                    doc.venue.clone(),
+                    doc.reading_stage.clone(),
+                    doc.rating.to_string(),
+                    doc.page_or_spine_cnt.to_string(),
+                    doc.doi.clone().unwrap_or_default(),
+                ];
+                for (c, v) in vals.into_iter().enumerate() {
+                    if !v.is_empty() {
+                        cells.push(SpreadsheetCell {
+                            row: row_cursor,
+                            col: (c + 1) as u32,
+                            input: v,
+                            display: String::new(),
+                        });
+                    }
+                }
+                row_cursor += 1;
+            }
+        }
+
+        let last_data_row = row_cursor.saturating_sub(1).max(2);
+        let summary_row = last_data_row + 1;
+        cells.push(SpreadsheetCell {
+            row: summary_row,
+            col: 1,
+            input: "SUMMARY".into(),
+            display: String::new(),
+        });
+        cells.push(SpreadsheetCell {
+            row: summary_row,
+            col: 2,
+            input: format!("=COUNTA(A2:A{last_data_row})"),
+            display: String::new(),
+        });
+        cells.push(SpreadsheetCell {
+            row: summary_row,
+            col: 4,
+            input: format!("=AVERAGE(D2:D{last_data_row})"),
+            display: String::new(),
+        });
+        cells.push(SpreadsheetCell {
+            row: summary_row,
+            col: 7,
+            input: format!("=AVERAGE(G2:G{last_data_row})"),
+            display: String::new(),
+        });
+        cells.push(SpreadsheetCell {
+            row: summary_row,
+            col: 8,
+            input: format!("=SUM(H2:H{last_data_row})"),
+            display: String::new(),
+        });
+
+        let wb = SpreadsheetWorkbook {
+            title: "LibraryEvidenceMatrix.xlsx".into(),
+            sheets: vec![SpreadsheetSheet {
+                name: "EvidenceMatrix".into(),
+                rows: (summary_row + 6).max(16),
+                cols: 10,
+                cells,
+            }],
+        };
+        evaluate_workbook(&wb).map_err(AppError::from)
+    }
+
+    /// Imports a Microsoft Word `.docx` file from disk into an editable [`WordDocumentModel`].
+    pub fn import_word_docx_file(&self, path: impl AsRef<Path>) -> Result<WordDocumentModel> {
+        let p = path.as_ref();
+        let fallback_title = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Untitled Document");
+        let bytes = fs::read(p)?;
+        Ok(import_docx_bytes(&bytes, fallback_title)?)
+    }
+
+    /// Exports an editable [`WordDocumentModel`] to a real `.docx` file on disk, optionally
+    /// formatting all inline `[@citekey]` citations and appending a Hayagriva CSL 1.0.2 bibliography.
+    pub fn export_word_docx_file(
+        &self,
+        library_id: &str,
+        doc: &WordDocumentModel,
+        format_csl: bool,
+        numeric: bool,
+        path: impl AsRef<Path>,
+    ) -> Result<usize> {
+        let raw_docx = export_docx_bytes(doc)?;
+        let final_bytes = if format_csl {
+            let mut keys: Vec<String> = Vec::new();
+            for block in &doc.blocks {
+                let text = match block {
+                    WordBlock::Heading { text, .. }
+                    | WordBlock::Paragraph { text, .. }
+                    | WordBlock::Bullet { text }
+                    | WordBlock::Quote { text } => text.clone(),
+                    WordBlock::Table { rows } => rows
+                        .iter()
+                        .map(|r| r.join(" "))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                };
+                let mut rest = text.as_str();
+                while let Some(start) = rest.find("[@") {
+                    rest = &rest[start + 2..];
+                    if let Some(end) = rest.find(']') {
+                        let candidate = rest[..end].trim();
+                        if !candidate.is_empty() && !keys.iter().any(|k| k == candidate) {
+                            keys.push(candidate.to_string());
+                        }
+                        rest = &rest[end + 1..];
+                    } else {
+                        break;
+                    }
+                }
+            }
+            if keys.is_empty() {
+                raw_docx
+            } else {
+                match self.format_docx_with_csl(library_id, &raw_docx, &keys, numeric) {
+                    Ok((formatted, _)) => formatted,
+                    Err(_) => raw_docx,
+                }
+            }
+        } else {
+            raw_docx
+        };
+        fs::write(path.as_ref(), &final_bytes)?;
+        Ok(final_bytes.len())
+    }
+
+    /// Detects the 1-based page/chapter number where a PDF or EPUB's "References" / "Bibliography"
+    /// section starts so Split View can jump directly to citations alongside your reading page.
+    pub fn detect_references_page(&self, doc_id: &str) -> Result<Option<u32>> {
+        let Some(doc) = self.store.get_document(doc_id)? else {
+            return Ok(None);
+        };
+        let Some(hash) = doc.content_blake3.as_deref() else {
+            return Ok(None);
+        };
+        match doc.doc_kind {
+            DocKind::Pdf => {
+                let Ok(bytes) = self.cas.get_verified(hash, "pdf") else {
+                    return Ok(None);
+                };
+                let Ok(extracted) = extract_pdf_from_bytes(&bytes) else {
+                    return Ok(None);
+                };
+                for p in extracted.pages.iter().rev() {
+                    let lower = p.text.to_ascii_lowercase();
+                    if lower.contains("references")
+                        || lower.contains("bibliography")
+                        || lower.contains("works cited")
+                    {
+                        return Ok(Some(p.page));
+                    }
+                }
+                Ok(extracted.pages.last().map(|p| p.page))
+            }
+            DocKind::EpubReflow | DocKind::EpubFixed => {
+                let Ok(bytes) = self.cas.get_verified(hash, "epub") else {
+                    return Ok(None);
+                };
+                let Ok(book) = parse_epub_bytes(&bytes) else {
+                    return Ok(None);
+                };
+                for ch in book.chapters.iter().rev() {
+                    let t = format!("{} {}", ch.title.as_deref().unwrap_or(""), ch.plain_text)
+                        .to_ascii_lowercase();
+                    if t.contains("references")
+                        || t.contains("bibliography")
+                        || t.contains("works cited")
+                    {
+                        return Ok(Some(ch.spine_index + 1));
+                    }
+                }
+                Ok(book.chapters.last().map(|c| c.spine_index + 1))
+            }
+            DocKind::Vanilla => Ok(None),
+        }
+    }
+
+    /// Saves searchable handwritten/stylus transcript, keywords, or OCR text for an ink notebook
+    /// page and immediately indexes it into Tantivy so stylus notes can be searched and retrieved.
+    pub fn upsert_ink_page_transcript(
+        &mut self,
+        library_id: &str,
+        notebook_id: &str,
+        page_index: u32,
+        transcript: &str,
+    ) -> Result<Note> {
+        let note_id = format!("ink-transcript:{notebook_id}:{page_index}");
+        let nb_title = self
+            .store
+            .list_notebooks(library_id)?
+            .into_iter()
+            .find(|n| n.id == notebook_id)
+            .map(|n| n.title)
+            .unwrap_or_else(|| "Ink Notebook".into());
+        let title = format!("Ink · {nb_title} · p.{}", page_index + 1);
+        let note = self.save_note_markdown(Some(&note_id), library_id, &title, transcript)?;
+        let chunk = IndexableChunk {
+            chunk_id: note_id.clone(),
+            doc_id: notebook_id.to_string(),
+            library_id: library_id.to_string(),
+            title: title.clone(),
+            authors: "Handwritten Ink".into(),
+            tags: "ink handwriting stylus".into(),
+            notes: transcript.to_string(),
+            location: format!("ink:{notebook_id}:p{page_index}"),
+            body: transcript.to_string(),
+            doc_kind: "ink".into(),
+            year: 0,
+        };
+        let _ = self.search.index_chunks(&[chunk]);
+        let vec = self.embedder.embed(transcript);
+        self.vectors.insert(&note_id, &vec);
+        Ok(note)
+    }
+
+    /// Retrieves the saved searchable transcript / OCR text for an ink notebook page.
+    pub fn get_ink_page_transcript(&self, notebook_id: &str, page_index: u32) -> Result<String> {
+        let note_id = format!("ink-transcript:{notebook_id}:{page_index}");
+        Ok(self
+            .store
+            .get_note(&note_id)?
+            .map(|n| n.markdown_cache)
+            .unwrap_or_default())
+    }
+
+    /// Searches handwritten/stylus ink notebook pages by transcript, keywords, notebook title, or
+    /// attached document, returning direct `(notebook_id, page_index)` retrieval hits.
+    pub fn search_ink_notes(&self, library_id: &str, query: &str) -> Result<Vec<InkNoteHit>> {
+        let q = query.trim().to_ascii_lowercase();
+        let notebooks = self.store.list_notebooks(library_id)?;
+        let nb_titles: HashMap<String, String> = notebooks
+            .iter()
+            .map(|n| (n.id.clone(), n.title.clone()))
+            .collect();
+        let notes = self.store.list_notes(library_id)?;
+        let mut hits = Vec::new();
+
+        for note in notes {
+            let Some(rest) = note.id.strip_prefix("ink-transcript:") else {
+                continue;
+            };
+            let Some((nb_id, page_str)) = rest.rsplit_once(':') else {
+                continue;
+            };
+            let page_index: u32 = page_str.parse().unwrap_or(0);
+            let nb_title = nb_titles
+                .get(nb_id)
+                .cloned()
+                .unwrap_or_else(|| "Ink Notebook".into());
+            let haystack = format!("{} {}", nb_title, note.markdown_cache).to_ascii_lowercase();
+            let score = if q.is_empty() {
+                1.0
+            } else {
+                let terms: Vec<&str> = q.split_whitespace().collect();
+                let matched = terms.iter().filter(|t| haystack.contains(**t)).count();
+                if matched == 0 {
+                    continue;
+                }
+                matched as f32 / terms.len().max(1) as f32
+            };
+            let stroke_count = self
+                .store
+                .list_ink_strokes(nb_id, page_index)
+                .map(|v| v.len())
+                .unwrap_or(0);
+            hits.push(InkNoteHit {
+                notebook_id: nb_id.to_string(),
+                notebook_title: nb_title,
+                page_index,
+                snippet: note.markdown_cache.chars().take(160).collect(),
+                stroke_count,
+                score,
+            });
+        }
+        hits.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| b.stroke_count.cmp(&a.stroke_count))
+        });
+        Ok(hits)
+    }
+
+    /// Manually links a citing paper to a cited paper inside the Local Citation Network
+    /// and immediately returns the recomputed `petgraph` PageRank + Leiden community view.
+    pub fn add_manual_citation_edge(
+        &mut self,
+        library_id: &str,
+        citing_key: &str,
+        cited_key: &str,
+    ) -> Result<CitationNetworkView> {
+        let a = citing_key.trim();
+        let b = cited_key.trim();
+        if !a.is_empty() && !b.is_empty() && !a.eq_ignore_ascii_case(b) {
+            self.store.upsert_citation_edge(&CitationEdge {
+                library_id: library_id.to_string(),
+                citing_work_key: a.to_string(),
+                cited_work_key: b.to_string(),
+                source_api: "manual".into(),
+            })?;
+        }
+        self.get_citation_network_view(library_id)
+    }
+
     fn append_op(&mut self, library_id: &str, payload: OpPayload) -> Result<()> {
         let dev_id = self.clock.device_id().to_string();
         let entry = OpLogEntry {
@@ -2627,6 +3031,16 @@ pub struct ExpeditionView {
     pub doc_order: Vec<String>,
     pub doc_lookup: HashMap<String, (String, String)>,
     pub tags_updated: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InkNoteHit {
+    pub notebook_id: String,
+    pub notebook_title: String,
+    pub page_index: u32,
+    pub snippet: String,
+    pub stroke_count: usize,
+    pub score: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2926,5 +3340,95 @@ mod tests {
             .unwrap();
         assert_eq!(inlines.len(), 1);
         assert_eq!(bib_lines.len(), 1);
+    }
+
+    #[test]
+    fn wave5_office_ink_search_refs_and_citations_end_to_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = StudioEngine::open(dir.path()).unwrap();
+        let lib = engine.ensure_default_library().unwrap();
+
+        let _doc = engine
+            .create_vanilla_reference(
+                &lib.id,
+                "FSRS Memory Stability Model",
+                "Jarrett Ye",
+                Some(2022),
+                "KDD",
+                Some("10.1145/3534678.3539081".into()),
+                "@article{ye2022fsrs, title={FSRS Memory Stability Model}, author={Ye, Jarrett}, year={2022}}",
+            )
+            .unwrap();
+
+        // 1. IronCalc Research Evidence Matrix + xlsx export/import roundtrip
+        let wb = engine.build_library_evidence_workbook(&lib.id).unwrap();
+        assert_eq!(wb.sheets.len(), 1);
+        let xlsx_path = dir.path().join("evidence.xlsx");
+        let n_xlsx = engine.export_spreadsheet_file(&wb, &xlsx_path).unwrap();
+        assert!(n_xlsx > 1500);
+        let re_wb = engine.import_spreadsheet_file(&xlsx_path).unwrap();
+        assert!(
+            re_wb.sheets[0]
+                .cells
+                .iter()
+                .any(|c| c.display.contains("FSRS Memory Stability Model"))
+        );
+
+        // 2. Rich Word .docx export with Hayagriva CSL citation formatting + re-import
+        let word_doc = WordDocumentModel {
+            title: "Draft Synthesis".into(),
+            blocks: vec![
+                WordBlock::Heading {
+                    level: 1,
+                    text: "Draft Synthesis".into(),
+                },
+                WordBlock::Paragraph {
+                    text: "Spaced repetition improves retention [@ye2022fsrs].".into(),
+                    bold: false,
+                    italic: false,
+                },
+            ],
+        };
+        let docx_path = dir.path().join("draft.docx");
+        let n_docx = engine
+            .export_word_docx_file(&lib.id, &word_doc, true, false, &docx_path)
+            .unwrap();
+        assert!(n_docx > 600);
+        let imported_docx = engine.import_word_docx_file(&docx_path).unwrap();
+        assert!(!imported_docx.blocks.is_empty());
+
+        // 3. Searchable Stylus Ink page transcript + retrieval
+        let nb = engine
+            .create_ink_notebook(
+                &lib.id,
+                None,
+                "Lecture 04 Memory Curves".into(),
+                PaperMode::Fixed,
+                PaperTemplate::default(),
+            )
+            .unwrap();
+        engine
+            .upsert_ink_page_transcript(
+                &lib.id,
+                &nb.id,
+                2,
+                "Handwritten derivation of exponential forgetting curve and FSRS retrievability.",
+            )
+            .unwrap();
+        let saved_t = engine.get_ink_page_transcript(&nb.id, 2).unwrap();
+        assert!(saved_t.contains("retrievability"));
+        let ink_hits = engine
+            .search_ink_notes(&lib.id, "forgetting curve")
+            .unwrap();
+        assert_eq!(ink_hits.len(), 1);
+        assert_eq!(ink_hits[0].notebook_id, nb.id);
+        assert_eq!(ink_hits[0].page_index, 2);
+
+        // 4. Manual citation relationship mapping
+        let net = engine
+            .add_manual_citation_edge(&lib.id, "ye2022fsrs", "wozniak1994sm2")
+            .unwrap();
+        assert_eq!(net.analysis.nodes.len(), 2);
+        assert_eq!(net.edges.len(), 1);
     }
 }

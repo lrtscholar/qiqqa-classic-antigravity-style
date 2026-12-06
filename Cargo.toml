@@ -16,6 +16,7 @@ members = [
     "crates/folio-review",
     "crates/folio-graph",
     "crates/folio-publish",
+    "crates/folio-office",
     "crates/folio-ml",
     "crates/folio-speech",
     "crates/folio-import-qiqqa",
@@ -91,6 +92,7 @@ typst-svg = "0.15"
 typst-pdf = "0.15"
 typst-assets = { version = "0.15", features = ["fonts"] }
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic"] }
+ironcalc = "0.9"
 
 # Internal workspace crates
 folio-model = { path = "crates/folio-model", version = "0.1.0" }
@@ -108,6 +110,7 @@ folio-citations = { path = "crates/folio-citations", version = "0.1.0" }
 folio-review = { path = "crates/folio-review", version = "0.1.0" }
 folio-graph = { path = "crates/folio-graph", version = "0.1.0" }
 folio-publish = { path = "crates/folio-publish", version = "0.1.0" }
+folio-office = { path = "crates/folio-office", version = "0.1.0" }
 folio-ml = { path = "crates/folio-ml", version = "0.1.0" }
 folio-speech = { path = "crates/folio-speech", version = "0.1.0" }
 folio-import-qiqqa = { path = "crates/folio-import-qiqqa", version = "0.1.0" }

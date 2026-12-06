@@ -16,8 +16,8 @@ use std::time::Duration;
 use base64::Engine as _;
 use folio_app::{
     CitationNetworkView, CompiledTypstView, DecodedInkStroke, DocumentDetailPayload,
-    DuplicateCluster, ExpeditionView, ScreeningQueueView, StudioBootstrapPayload, StudioEngine,
-    StudioOverview, SynthesizedAudioView,
+    DuplicateCluster, ExpeditionView, InkNoteHit, ScreeningQueueView, StudioBootstrapPayload,
+    StudioEngine, StudioOverview, SynthesizedAudioView,
 };
 use folio_ingest::IngestOutcome;
 use folio_ink::{SnappedShape, recognize_shape, smart_invert_argb_for_dark_mode};
@@ -27,6 +27,7 @@ use folio_model::{
     InkNotebook, InkPoint, KeysetPage, Library, LibraryQuery, Note, PaperMode, PaperTemplate,
     Portal, SrsCard, StrokeTool, WatchFolderSpec,
 };
+use folio_office::{SpreadsheetWorkbook, WordDocumentModel};
 use folio_publish::SpeedReadFrame;
 use folio_search::{GroundedExcerpt, SearchHit};
 use folio_speech::TtsSentencePlan;
@@ -1070,6 +1071,194 @@ fn open_portal_window(
     Ok(())
 }
 
+#[tauri::command]
+fn evaluate_spreadsheet_workbook(
+    state: State<'_, AppState>,
+    workbook: SpreadsheetWorkbook,
+) -> Result<SpreadsheetWorkbook, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .evaluate_spreadsheet_workbook(&workbook)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_spreadsheet_file(
+    state: State<'_, AppState>,
+    file_path: String,
+) -> Result<SpreadsheetWorkbook, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .import_spreadsheet_file(&file_path)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_spreadsheet_file(
+    state: State<'_, AppState>,
+    workbook: SpreadsheetWorkbook,
+    output_path: String,
+) -> Result<usize, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .export_spreadsheet_file(&workbook, &output_path)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn build_library_evidence_workbook(
+    state: State<'_, AppState>,
+    library_id: String,
+) -> Result<SpreadsheetWorkbook, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .build_library_evidence_workbook(&library_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_word_docx_file(
+    state: State<'_, AppState>,
+    file_path: String,
+) -> Result<WordDocumentModel, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .import_word_docx_file(&file_path)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_word_docx_file(
+    state: State<'_, AppState>,
+    library_id: String,
+    document: WordDocumentModel,
+    format_csl: bool,
+    numeric: bool,
+    output_path: String,
+) -> Result<usize, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .export_word_docx_file(&library_id, &document, format_csl, numeric, &output_path)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn detect_references_page(
+    state: State<'_, AppState>,
+    doc_id: String,
+) -> Result<Option<u32>, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .detect_references_page(&doc_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_ink_page_transcript(
+    state: State<'_, AppState>,
+    library_id: String,
+    notebook_id: String,
+    page_index: u32,
+    transcript: String,
+) -> Result<Note, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .upsert_ink_page_transcript(&library_id, &notebook_id, page_index, &transcript)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_ink_page_transcript(
+    state: State<'_, AppState>,
+    notebook_id: String,
+    page_index: u32,
+) -> Result<String, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .get_ink_page_transcript(&notebook_id, page_index)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn search_ink_notes(
+    state: State<'_, AppState>,
+    library_id: String,
+    query: String,
+) -> Result<Vec<InkNoteHit>, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .search_ink_notes(&library_id, &query)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_manual_citation_edge(
+    state: State<'_, AppState>,
+    library_id: String,
+    citing_key: String,
+    cited_key: String,
+) -> Result<CitationNetworkView, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .add_manual_citation_edge(&library_id, &citing_key, &cited_key)
+        .map_err(|e| e.to_string())
+}
+
+/// Pops out ANY studio pane (PDF, EPUB, Word .docx, IronCalc Spreadsheet, Notes, Stylus Ink,
+/// or Citation Map) into an independent multi-monitor OS window (`portal_*` capability).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn open_workspace_pane_window(
+    app: tauri::AppHandle,
+    pane_id: String,
+    kind: String,
+    title: String,
+    library_id: String,
+    doc_id: Option<String>,
+    page: Option<u32>,
+    note_id: Option<String>,
+    notebook_id: Option<String>,
+) -> Result<(), String> {
+    let safe_id: String = pane_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let label = format!(
+        "portal_pane_{}",
+        if safe_id.is_empty() { "0" } else { &safe_id }
+    );
+    if let Some(existing) = app.get_webview_window(&label) {
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+    let mut url = format!("index.html?view=pane&kind={kind}&lib={library_id}");
+    if let Some(d) = doc_id {
+        url.push_str(&format!("&doc={d}"));
+    }
+    if let Some(p) = page {
+        url.push_str(&format!("&page={p}"));
+    }
+    if let Some(n) = note_id {
+        url.push_str(&format!("&note={n}"));
+    }
+    if let Some(nb) = notebook_id {
+        url.push_str(&format!("&notebook={nb}"));
+    }
+    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
+        .title(format!("Folio Studio — {title}"))
+        .inner_size(900.0, 820.0)
+        .resizable(true)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn mime_for_ext(ext: &str) -> &'static str {
     match ext.to_ascii_lowercase().as_str() {
         "pdf" => "application/pdf",
@@ -1279,6 +1468,18 @@ pub fn run() {
             diagnose_model_packs,
             push_card_ankiconnect,
             open_portal_window,
+            open_workspace_pane_window,
+            evaluate_spreadsheet_workbook,
+            import_spreadsheet_file,
+            export_spreadsheet_file,
+            build_library_evidence_workbook,
+            import_word_docx_file,
+            export_word_docx_file,
+            detect_references_page,
+            upsert_ink_page_transcript,
+            get_ink_page_transcript,
+            search_ink_notes,
+            add_manual_citation_edge,
         ])
         .run(tauri::generate_context!())
         .expect("error running Folio Studio desktop shell");
