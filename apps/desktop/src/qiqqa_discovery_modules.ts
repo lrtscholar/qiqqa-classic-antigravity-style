@@ -749,6 +749,15 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
         selNode,
         (ctx.themes ?? []).slice(0, 5).map((t) => `Theme: ${t.label}`)
       );
+    } else if (k === 'S' && (selNode.text || '').startsWith('Theme:')) {
+      // Qiqqa Manual Ch. 15: On a Theme node, 'S' expands the MOST SPECIFIC documents in that theme!
+      const needle = (selNode.text || '').replace(/^Theme:\s*/i, '').split(/[;,]/)[0].trim().toLowerCase();
+      const specific = [...ctx.docs]
+        .filter((d) => `${d.tags.join(' ')} ${d.auto_tags.join(' ')} ${d.title}`.toLowerCase().includes(needle))
+        .sort((a, b) => a.tags.length + a.auto_tags.length - (b.tags.length + b.auto_tags.length))
+        .slice(0, 6)
+        .map((d) => `@${d.citekey} [Specific]: ${d.title.slice(0, 46)}`);
+      spawnChildren(selNode, specific.length > 0 ? specific : ctx.docs.slice(0, 4).map((d) => `@${d.citekey}: ${d.title.slice(0, 46)}`));
     } else if (k === 'S' && doc) {
       spawnChildren(
         selNode,
@@ -773,18 +782,23 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
         ctx.docs.filter((d) => ids.includes(d.id)).map((d) => `@${d.citekey}: ${d.title.slice(0, 48)}`)
       );
     } else if (k === 'D') {
+      // Qiqqa Manual Ch. 15: On a Theme node, 'D' expands the MOST INFLUENTIAL (highest PageRank/rated) documents;
+      // On an Author/Tag/AutoTag node, 'D' expands all matching documents!
+      const isThemeNode = (selNode.text || '').startsWith('Theme:');
       const needle = (selNode.text || '')
         .replace(/^(Author:|Tag: #|AutoTag: ✦ |Theme: )/i, '')
+        .split(/[;,]/)[0]
         .trim()
         .toLowerCase();
-      const matching = ctx.docs
+      const matching = [...ctx.docs]
         .filter((d) =>
           `${d.authors_display} ${d.tags.join(' ')} ${d.auto_tags.join(' ')} ${d.title}`
             .toLowerCase()
             .includes(needle)
         )
+        .sort((a, b) => Number(b.is_favourite) * 10 + (b.rating ?? 0) - (Number(a.is_favourite) * 10 + (a.rating ?? 0)))
         .slice(0, 8)
-        .map((d) => `@${d.citekey}: ${d.title.slice(0, 52)}`);
+        .map((d) => `@${d.citekey}${isThemeNode ? ' [Influential]' : ''}: ${d.title.slice(0, 48)}`);
       spawnChildren(selNode, matching);
     }
   };

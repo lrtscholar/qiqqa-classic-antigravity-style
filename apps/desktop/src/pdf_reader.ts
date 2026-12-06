@@ -70,6 +70,7 @@ export async function renderPdfPageToCanvas(
     opts.textLayerHost.innerHTML = '';
     opts.textLayerHost.style.width = `${Math.floor(viewport.width)}px`;
     opts.textLayerHost.style.height = `${Math.floor(viewport.height)}px`;
+    opts.textLayerHost.style.setProperty('--scale-factor', `${viewport.scale}`);
     try {
       const textContent = await page.getTextContent();
       const textLayer = new pdfjsLib.TextLayer({

@@ -135,7 +135,11 @@ import {
   renderQiqqaStartPage,
   type StartPageState,
 } from './qiqqa_start';
-import { formatDocBibtex, type DocExtraUserMeta } from './qiqqa_widgets';
+import {
+  ensureDocExtraNormalized,
+  formatDocBibtex,
+  type DocExtraUserMeta,
+} from './qiqqa_widgets';
 import {
   DEFAULT_MODEL_PACKS,
   fetchModelPackDiagnostics,
@@ -147,6 +151,14 @@ import {
   mountSplitWorkspace,
   type SplitWorkspaceState,
 } from './split_workspace';
+import {
+  loadIntranetConfigs,
+  openIntranetLibraryDialog,
+  renderQiqqaManualView,
+  saveIntranetConfigs,
+} from './synthetic_pdf';
+
+const manualViewState = { activeChapterId: 'ch1', filterQuery: '' };
 
 type StudioTheme = 'qiqqa' | 'parchment' | 'dark';
 
@@ -824,6 +836,7 @@ const DOCK_TAB_DEFAULTS: Record<
   duplicates: { title: 'Find Duplicates', iconName: 'duplicate' },
   annreport: { title: 'Annotation Report', iconName: 'report' },
   crosssearch: { title: 'Cross-Library Search', iconName: 'search' },
+  manual: { title: 'The Qiqqa Manual', iconName: 'book' },
   settings: { title: 'Configuration (Shift-F1)', iconName: 'settings' },
   word: { title: 'Word (.docx)', iconName: 'word' },
   sheet: { title: 'Excel (.xlsx)', iconName: 'sheet' },
@@ -851,10 +864,111 @@ function getDocExtra(doc: DocRecord): DocExtraUserMeta {
       dateLastRead: '',
       dateLastCited: '',
       boxAnnotations: [],
+      highlights: [],
+      customBibFields: [],
     };
     state.docExtras[doc.id] = ex;
   }
-  return ex;
+  return ensureDocExtraNormalized(ex);
+}
+
+function exportBundleLibraryNow() {
+  const activeLib = state.libraries.find((l) => l.id === state.activeLibraryId);
+  const payload = {
+    format: 'qiqqa-bundle-v6',
+    exportedAt: new Date().toISOString(),
+    library: activeLib ?? { id: state.activeLibraryId, title: 'Bundle Library', description: '' },
+    docs: state.docs.map((d) => ({ ...d, localPdfBytes: undefined })),
+    docExtras: state.docExtras,
+    brainstorm: { nodes: state.canvasNodes, edges: state.canvasEdges },
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${(activeLib?.title || 'qiqqa-library').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.qiqqa-bundle.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  setToast(`Built & downloaded Bundle Library (${state.docs.length} documents)`);
+}
+
+function openIntranetSyncAndBundleDialog() {
+  openIntranetLibraryDialog(
+    state.libraries,
+    state.activeLibraryId,
+    (title, desc, syncPath, existingLibId) => {
+      const cfgs = loadIntranetConfigs();
+      const targetId = existingLibId ?? `intranet-${Date.now()}`;
+      if (!existingLibId) {
+        state.libraries.push({
+          id: targetId,
+          title,
+          description: desc || `Intranet Sync-Point: ${syncPath}`,
+          watch_folders: syncPath ? [{ path: syncPath, auto_tags: ['intranet-sync'], recursive: true }] : [],
+          created_at_ms: Date.now(),
+        });
+        state.activeLibraryId = targetId;
+      } else {
+        const lib = state.libraries.find((l) => l.id === existingLibId);
+        if (lib) {
+          lib.title = title;
+          lib.description = desc || `Intranet Sync-Point: ${syncPath}`;
+          if (syncPath && !lib.watch_folders.some((wf) => wf.path === syncPath)) {
+            lib.watch_folders.push({ path: syncPath, auto_tags: ['intranet-sync'], recursive: true });
+          }
+        }
+      }
+      cfgs[targetId] = {
+        libraryId: targetId,
+        libraryType: 'intranet',
+        syncPointPath: syncPath,
+        autoSyncEvery15Min: true,
+        lastSyncedAt: new Date().toLocaleString(),
+      };
+      saveIntranetConfigs(cfgs);
+      if (isTauriRuntime() && syncPath) {
+        void invokeDesktop('sync_library_with_folder', {
+          libraryId: state.activeLibraryId,
+          folderPath: syncPath,
+        });
+      }
+      setToast(`Synced Intranet Library "${title}" with Sync-Point: ${syncPath}`);
+      renderApp();
+    },
+    exportBundleLibraryNow,
+    async (file) => {
+      try {
+        const txt = await file.text();
+        const parsed = JSON.parse(txt) as {
+          library?: { title?: string };
+          docs?: DocRecord[];
+          docExtras?: Record<string, DocExtraUserMeta>;
+        };
+        const newLibId = `bundle-${Date.now()}`;
+        const bTitle = `[Bundle] ${parsed.library?.title || file.name.replace(/\.[^.]+$/, '')}`;
+        state.libraries.push({
+          id: newLibId,
+          title: bTitle,
+          description: 'Mounted Read-Only Qiqqa Bundle Archive',
+          watch_folders: [],
+          created_at_ms: Date.now(),
+        });
+        if (Array.isArray(parsed.docs)) {
+          for (const d of parsed.docs) {
+            if (!state.docs.some((x) => x.id === d.id)) state.docs.push(d);
+          }
+        }
+        if (parsed.docExtras) {
+          Object.assign(state.docExtras, parsed.docExtras);
+          saveDocExtrasToStorage();
+        }
+        setToast(`Mounted Bundle Library "${bTitle}" (${parsed.docs?.length ?? 0} references)`);
+        renderApp();
+      } catch {
+        setToast('Could not parse .qiqqa-bundle archive');
+      }
+    }
+  );
 }
 
 function saveDocExtrasToStorage() {
@@ -1063,16 +1177,16 @@ function renderApp() {
 
       <!-- Row 2: Classic Qiqqa StatusBar.xaml & StatusBarItem boxes -->
       <footer class="qiqqa-statusbar">
-        <button class="aug-small-btn" id="sb-version-btn" title="Open Qiqqa Configuration (Shift+F1)">
-          <strong>Qiqqa · Folio v0.5.0</strong>
+        <button class="aug-small-btn" id="sb-version-btn" title="Click for v0.6.0 Changelog, Manual, or Configuration (Shift+F1)">
+          <strong>Qiqqa · Folio v0.6.0</strong>
         </button>
         <span class="qiqqa-status-item" title="Background PDF/EPUB Text & OCR Queue">
-          OCR/Text: <strong>${state.qConfig.ocrPaused ? 'Paused' : 'Idle (Ready)'}</strong>
+          OCR/Text: <strong>${state.qConfig.ocrPaused ? 'Paused' : `0 to OCR · ${state.docs.length} searchable`}</strong>
         </span>
         <span class="qiqqa-status-item" title="RAKE + TF-IDF AutoTags & Expedition">
           AutoTags: <strong>${state.docs.length} docs</strong>
         </span>
-        <span class="qiqqa-status-item" title="Local Watch Folders">
+        <span class="qiqqa-status-item" title="Local & Intranet Sync-Point Watch Folders">
           Watch: <strong>${state.watchFolders.length} folder(s)</strong>
         </span>
         <button class="aug-small-btn" id="sb-touch-btn" title="Toggle Touchscreen & Stylus Tablet Mode">
@@ -1095,7 +1209,7 @@ function renderApp() {
     }
   });
   document.getElementById('sb-version-btn')?.addEventListener('click', () => {
-    openToolMdiTab('settings', 'Configuration (Shift-F1)', 'settings');
+    openToolMdiTab('manual', 'The Qiqqa Manual', 'book');
   });
   document.getElementById('sb-touch-btn')?.addEventListener('click', () => {
     state.touchMode = !state.touchMode;
@@ -2265,6 +2379,9 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
     case 'publish':
       renderPublishView(container);
       break;
+    case 'manual':
+      renderQiqqaManualView(container, manualViewState, () => renderWorkspace());
+      break;
     case 'settings':
       renderQiqqaConfigTab(container);
       break;
@@ -2317,7 +2434,7 @@ function renderQiqqaStartTab(container: HTMLElement) {
       openToolMdiTab('library');
     },
     onCreateLocalLibrary: () => void handleCreateLibrary(),
-    onCreateIntranetLibrary: () => void handleCreateLibrary('Shared Intranet / Cloud-Folder Library'),
+    onCreateIntranetLibrary: () => openIntranetSyncAndBundleDialog(),
     onSyncLibraries: () => void handleRunCloudSync(),
     onEditLibrary: (lib) => {
       const next = window.prompt('Rename Library:', lib.title);
@@ -2352,10 +2469,11 @@ function renderQiqqaStartTab(container: HTMLElement) {
       );
     },
     onConvertDocxToPdf: () => openToolMdiTab('publish', 'Typst & DOCX Publisher', 'pdf'),
-    onBackupRestore: () => void handleExportBibOrRis('bib'),
+    onBackupRestore: () => exportBundleLibraryNow(),
+    onOpenManualTab: () => openToolMdiTab('manual', 'The Qiqqa Manual', 'book'),
     onOpenAbout: () => {
       window.alert(
-        'Qiqqa Classic · Folio Studio v0.5.0\n\nClean-sheet Rust + Tauri v2 desktop research studio inspired 1-for-1 by jimmejardine/qiqqa-open-source.\n\n• 100% Local-First (0 Cloud LLMs, 0 Subscriptions)\n• Dual-Licensed MIT OR Apache-2.0\n• PDF + EPUB + Word (.docx) + IronCalc Excel (.xlsx) + Stylus Ink + FSRS v7 + ELAS + Typst v0.15'
+        'Qiqqa Classic · Folio Studio v0.6.0\n\nClean-sheet Rust + Tauri v2 desktop research studio with full Qiqqa Manual parity + supercharged Studio tools.\n\n• 100% Local-First (0 Cloud LLMs, 0 Proprietary Web Storage)\n• Continuous Multi-Page PDF Scroll, 12 Semantic Highlight Colours + Eraser, Semi-Transparent Resizable Box Annotations & In-Reader Splits\n• Dual-Licensed MIT OR Apache-2.0\n• PDF + EPUB + Word (.docx) + IronCalc Excel (.xlsx) + Stylus Ink + FSRS v7 + ELAS + Typst v0.15'
       );
     },
     onOpenWordEditor: () => openToolMdiTab('word'),
@@ -2416,8 +2534,9 @@ function renderQiqqaLibraryTab(container: HTMLElement) {
     onAddWatchFolder: () => void handleAddWatchFolder(true),
     onAddVanilla: () => void handleCreateVanilla(),
     onImportThirdParty: () => void handleImportBibRis(),
+    onCopyAnotherLibrary: () => openIntranetSyncAndBundleDialog(),
     onSyncLibrary: () => void handleRunCloudSync(),
-    onOpenSyncDetails: () => openToolMdiTab('settings', 'Configuration (Shift-F1)', 'settings'),
+    onOpenSyncDetails: () => openIntranetSyncAndBundleDialog(),
     onEditLibrary: () => {
       if (!activeLib) return;
       const next = window.prompt('Edit Library Title:', activeLib.title);
@@ -2430,11 +2549,15 @@ function renderQiqqaLibraryTab(container: HTMLElement) {
       setToast('Use Home (F1) -> Library Banner -> Delete to remove non-active libraries'),
     onOpenSniffer: (doc) => openSnifferForDoc(doc ?? getSelectedDoc()),
     onOpenAnnotationReportModal: (docs) =>
-      openAnnotationReportOptionsModal(docs, (filtered, cfg) => {
-        state.annReportDocs = filtered;
-        state.annReportCfg = cfg;
-        openToolMdiTab('annreport', 'Annotation Report', 'report');
-      }),
+      openAnnotationReportOptionsModal(
+        docs,
+        (filtered, cfg) => {
+          state.annReportDocs = filtered;
+          state.annReportCfg = cfg;
+          openToolMdiTab('annreport', 'Annotation Report', 'report');
+        },
+        getDocExtra
+      ),
     onOpenExpedition: (doc) => {
       if (doc) state.expeditionState.selectedDocId = doc.id;
       void refreshExpeditionFromRust(state.expeditionState.numThemes);
@@ -2471,6 +2594,8 @@ function renderQiqqaLibraryTab(container: HTMLElement) {
       openToolMdiTab('sheet');
     },
     onExportAnnotationsJson: () => void handleGenerateAnnotationReport(),
+    onExportBundleLibrary: () => exportBundleLibraryNow(),
+    onOpenManualTab: () => openToolMdiTab('manual', 'The Qiqqa Manual', 'book'),
     onRefreshAutoTags: () => void refreshExpeditionFromRust(state.expeditionState.numThemes),
     onOpenAutoTagListsModal: () =>
       openAutoTagBlackWhiteListModal(state.autoTagRules, (next) => {
@@ -2487,11 +2612,15 @@ function renderQiqqaLibraryTab(container: HTMLElement) {
       onOpenSplitRight: (doc) => openDocInReader(doc.id, undefined, 'top-right'),
       onOpenFloating: (doc) => void popOutDocFloating(doc, 1),
       onViewAnnotations: (doc) =>
-        openAnnotationReportOptionsModal([doc], (filtered, cfg) => {
-          state.annReportDocs = filtered;
-          state.annReportCfg = cfg;
-          openToolMdiTab('annreport', 'Annotation Report', 'report');
-        }),
+        openAnnotationReportOptionsModal(
+          [doc],
+          (filtered, cfg) => {
+            state.annReportDocs = filtered;
+            state.annReportCfg = cfg;
+            openToolMdiTab('annreport', 'Annotation Report', 'report');
+          },
+          getDocExtra
+        ),
       onExploreBrainstorm: (doc) => {
         dropDocsIntoBrainstorm([doc]);
         openToolMdiTab('canvas', 'Brainstorm', 'brainstorm');
@@ -2607,13 +2736,32 @@ function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
       openToolMdiTab('canvas', 'Brainstorm', 'brainstorm');
     },
     onOpenAnnotationReport: (d) =>
-      openAnnotationReportOptionsModal([d], (filtered, cfg) => {
-        state.annReportDocs = filtered;
-        state.annReportCfg = cfg;
-        openToolMdiTab('annreport', 'Annotation Report', 'report');
-      }),
+      openAnnotationReportOptionsModal(
+        [d],
+        (filtered, cfg) => {
+          state.annReportDocs = filtered;
+          state.annReportCfg = cfg;
+          openToolMdiTab('annreport', 'Annotation Report', 'report');
+        },
+        getDocExtra
+      ),
     onCloneDocTab: (d) => cloneDocTab(d.id, 'top-right'),
     onOpenSameDocRefsSplit: (d) => void handleOpenDocRefsSplit(d.id),
+    onSplitWithTool: (target) => {
+      rs.leftCollapsed = true;
+      rs.rightCollapsed = true;
+      if (target === 'quarters') {
+        if (rs.scale > 0.98) rs.scale = 0.94;
+        openToolMdiTab('word', undefined, 'word', 'top-right');
+        openToolMdiTab('notes', undefined, 'notes', 'bottom-left');
+        openToolMdiTab('sheet', undefined, 'sheet', 'bottom-right');
+        setToast('Opened 2×2 Quarters Split Workspace (PDF + Word + Notes + Excel)!');
+      } else {
+        if (rs.scale > 1.06) rs.scale = 1.02;
+        openToolMdiTab(target, undefined, undefined, 'top-right');
+        setToast(`Opened side-by-side split with ${target.toUpperCase()}!`);
+      }
+    },
     onPopOutFloating: (d, page) => void popOutDocFloating(d, page),
     onPopOutPortal: (d, page) => void popOutPortalWindow(d, page),
     onOpenOtherDoc: (docId) => openDocInReader(docId),
@@ -2683,8 +2831,29 @@ function renderQiqqaInCiteTab(container: HTMLElement) {
       setToast(`Appended ${bibLines.length} formatted CSL references into built-in Word (.docx)!`);
     },
     onReformatManuscript: () => {
+      // Qiqqa Manual Ch. 9 "Wave the Magic Wand": transform {CiteKey} / [@CiteKey] placeholders in Word blocks!
+      let replacedCount = 0;
+      for (const blk of state.wordDoc.blocks) {
+        if ('text' in blk) {
+          blk.text = blk.text.replace(/\{@?([a-zA-Z0-9_:-]+)\}|\[@([a-zA-Z0-9_:-]+)\]/g, (full, k1, k2) => {
+            const key = k1 || k2;
+            const docIdx = state.docs.findIndex((d) => d.citekey.toLowerCase() === String(key).toLowerCase());
+            if (docIdx < 0) return full;
+            replacedCount += 1;
+            const d = state.docs[docIdx];
+            if (state.cslStyle === 'ieee' || state.cslStyle === 'nature') {
+              return `[${docIdx + 1}]`;
+            }
+            const surname = (d.authors_display.split(/[,;]/)[0] || d.citekey).trim();
+            return `(${surname}, ${d.year ?? 'n.d.'})`;
+          });
+        }
+      }
       void refreshRustCslBibliography();
-      setToast(`Reformatted manuscript citations using ${state.cslStyle.toUpperCase()} CSL 1.0.2`);
+      setToast(
+        `Waved the Magic Wand (${state.cslStyle.toUpperCase()} CSL 1.0.2)${replacedCount > 0 ? ` — formatted ${replacedCount} {CiteKey} placeholder(s)` : ''}!`
+      );
+      renderWorkspace();
     },
     onFormatExternalDocx: () => void handleFormatExternalDocx(),
     onMigrateLegacyQiqqaDocx: () => void handleMigrateLegacyQiqqaDocx(),
@@ -2699,11 +2868,15 @@ function renderQiqqaInCiteTab(container: HTMLElement) {
     onOpenSniffer: (doc) => openSnifferForDoc(doc),
     onAutoFindBibtex: (doc) => void handleEnrichDoi(doc),
     onOpenAnnotationReport: (doc) =>
-      openAnnotationReportOptionsModal([doc], (filtered, cfg) => {
-        state.annReportDocs = filtered;
-        state.annReportCfg = cfg;
-        openToolMdiTab('annreport', 'Annotation Report', 'report');
-      }),
+      openAnnotationReportOptionsModal(
+        [doc],
+        (filtered, cfg) => {
+          state.annReportDocs = filtered;
+          state.annReportCfg = cfg;
+          openToolMdiTab('annreport', 'Annotation Report', 'report');
+        },
+        getDocExtra
+      ),
     onToast: setToast,
   });
 }

@@ -108,7 +108,7 @@
   --q-bibtex-err: #3d1a1a;
 }
 
-/* MainWindow.xaml: ONLY DockingManager + StatusBar (zero web-app chrome) */
+/* MainWindow.xaml: ONLY DockingManager + StatusBar (sleek modern desktop craft) */
 .qiqqa-main-window {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
@@ -116,10 +116,27 @@
   height: 100%;
   background: var(--q-light);
   color: var(--q-text);
-  font-family: "Segoe UI", Tahoma, -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: "Segoe UI Variable Text", "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   font-size: 12px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   user-select: none;
   overflow: hidden;
+}
+
+.qiqqa-main-window * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--q-veryverydark) transparent;
+}
+
+.qiqqa-main-window *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.qiqqa-main-window *::-webkit-scrollbar-thumb {
+  background: var(--q-veryverydark);
+  border-radius: 4px;
 }
 
 .qiqqa-main-window input,
@@ -157,19 +174,25 @@
 }
 
 .dtl-splitter-v {
-  width: 4px;
-  background: var(--q-veryverydark);
+  position: relative;
+  width: 5px;
+  background: var(--q-verydark);
+  border-left: 1px solid var(--q-veryverydark);
+  border-right: 1px solid var(--q-veryverydark);
   cursor: col-resize;
   flex-shrink: 0;
-  transition: background 90ms ease;
+  transition: background 120ms ease;
 }
 
 .dtl-splitter-h {
-  height: 4px;
-  background: var(--q-veryverydark);
+  position: relative;
+  height: 5px;
+  background: var(--q-verydark);
+  border-top: 1px solid var(--q-veryverydark);
+  border-bottom: 1px solid var(--q-veryverydark);
   cursor: row-resize;
   flex-shrink: 0;
-  transition: background 90ms ease;
+  transition: background 120ms ease;
 }
 
 .dtl-splitter-v:hover,
@@ -178,20 +201,20 @@
 }
 
 [data-touch="true"] .dtl-splitter-v {
-  width: 11px;
+  width: 12px;
 }
 
 [data-touch="true"] .dtl-splitter-h {
-  height: 11px;
+  height: 12px;
 }
 
 /* MainWindow ObjTabBackground + ThemeTabItem */
 .dtl-tabstrip {
   display: flex;
   align-items: flex-end;
-  gap: 2px;
+  gap: 3px;
   min-height: 36px;
-  padding: 5px 6px 0 6px;
+  padding: 5px 8px 0 8px;
   background: linear-gradient(180deg, var(--q-verydark) 0%, var(--q-base) 100%);
   border-bottom: 1px solid var(--q-veryverydark);
   overflow-x: auto;
@@ -207,23 +230,26 @@
 .dtl-tab {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   height: 29px;
-  max-width: 245px;
-  padding: 0 8px 0 9px;
+  max-width: 250px;
+  padding: 0 9px 0 10px;
   border: 1px solid var(--q-veryverydark);
   border-bottom: none;
-  border-radius: 4px 4px 0 0;
-  background: var(--q-base);
-  color: var(--q-text);
+  border-radius: 6px 6px 0 0;
+  background: linear-gradient(180deg, var(--q-light) 0%, var(--q-base) 100%);
+  color: var(--q-muted);
   font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
   flex-shrink: 0;
   white-space: nowrap;
+  transition: background 110ms ease, color 110ms ease;
 }
 
 .dtl-tab:hover {
-  background: var(--q-light);
+  background: var(--q-verylight);
+  color: var(--q-text);
 }
 
 .dtl-tab.active {
@@ -231,8 +257,9 @@
   position: relative;
   top: 1px;
   background: var(--q-light);
-  font-weight: 700;
-  box-shadow: inset 0 2px 0 var(--q-link);
+  color: var(--q-text);
+  font-weight: 650;
+  box-shadow: inset 0 2.5px 0 var(--q-link), 0 -1px 4px rgba(15, 23, 42, 0.07);
 }
 
 .dtl-tab-title {
@@ -248,11 +275,12 @@
   width: 16px;
   height: 16px;
   border: none;
-  border-radius: 3px;
+  border-radius: 4px;
   background: transparent;
   color: var(--q-muted);
   cursor: pointer;
   padding: 0;
+  transition: background 100ms ease, color 100ms ease;
 }
 
 .dtl-tab-close:hover {
@@ -287,10 +315,10 @@
 .qiqqa-logo-sub {
   font-size: 10px;
   font-weight: 600;
-  padding: 1px 5px;
-  border-radius: 3px;
+  padding: 1px 6px;
+  border-radius: 4px;
   border: 1px solid var(--q-veryverydark);
-  background: var(--q-light);
+  background: var(--q-verylight);
   color: var(--q-muted);
 }
 
@@ -310,9 +338,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 3px 8px;
-  background: linear-gradient(180deg, var(--q-light) 0%, var(--q-base) 100%);
+  padding: 4px 10px;
+  background: linear-gradient(180deg, var(--q-verylight) 0%, var(--q-base) 100%);
   border-bottom: 1px solid var(--q-veryverydark);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   flex-shrink: 0;
   flex-wrap: wrap;
 }
@@ -321,16 +350,16 @@
 .aug-toolbar-right {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
   flex-wrap: wrap;
 }
 
 .aug-spacer {
   width: 1px;
-  height: 36px;
+  height: 32px;
   background: var(--q-veryverydark);
-  margin: 0 4px;
-  opacity: 0.7;
+  margin: 0 5px;
+  opacity: 0.65;
 }
 
 .aug-btn-wrap {
@@ -345,37 +374,42 @@
   justify-content: center;
   gap: 2px;
   min-width: 54px;
-  min-height: 48px;
-  padding: 3px 7px;
+  min-height: 46px;
+  padding: 4px 8px;
   border: 1px solid transparent;
-  border-radius: 3px;
+  border-radius: 5px;
   background: transparent;
   color: var(--q-text);
   font-family: inherit;
   font-size: 11px;
-  line-height: 1.12;
+  font-weight: 500;
+  line-height: 1.14;
   text-align: center;
   cursor: pointer;
+  transition: background 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
 }
 
 .aug-tb-btn.icon-only {
   min-width: 30px;
-  min-height: 28px;
-  padding: 4px 6px;
+  min-height: 29px;
+  padding: 4px 7px;
   flex-direction: row;
+  gap: 4px;
 }
 
 .aug-tb-btn:hover,
 .aug-tb-btn.open {
-  background: linear-gradient(180deg, var(--q-verylight) 0%, var(--q-light) 100%);
+  background: var(--q-surface);
   border-color: var(--q-veryverydark);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
 }
 
 .aug-tb-btn.checked {
-  background: var(--q-verydark);
+  background: linear-gradient(180deg, var(--q-base), var(--q-verydark));
   border-color: var(--q-link);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.14);
-  font-weight: 600;
+  color: var(--q-link);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.12);
+  font-weight: 650;
 }
 
 .aug-tb-btn:disabled {
@@ -400,15 +434,15 @@
 .aug-popup-menu {
   position: fixed;
   z-index: 9500;
-  min-width: 235px;
-  max-width: 360px;
+  min-width: 240px;
+  max-width: 370px;
   max-height: 82vh;
   overflow-y: auto;
-  padding: 3px;
+  padding: 4px;
   background: var(--q-surface);
   border: 1px solid var(--q-veryverydark);
-  box-shadow: 2px 4px 12px rgba(0, 0, 0, 0.22);
-  border-radius: 2px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22), 0 2px 6px rgba(15, 23, 42, 0.1);
+  border-radius: 6px;
 }
 
 .aug-menu-item {
@@ -424,12 +458,12 @@
   font-size: 12px;
   text-align: left;
   cursor: pointer;
-  border-radius: 2px;
+  border-radius: 4px;
+  transition: background 90ms ease;
 }
 
 .aug-menu-item:hover {
   background: var(--q-base);
-  border-color: var(--q-verydark);
 }
 
 .aug-menu-item.checked {
@@ -439,12 +473,12 @@
 
 .aug-menu-sep {
   height: 1px;
-  margin: 3px 4px;
+  margin: 4px 4px;
   background: var(--q-verydark);
 }
 
 .aug-menu-header {
-  padding: 4px 8px 2px;
+  padding: 5px 8px 3px;
   font-size: 10px;
   font-weight: 700;
   text-transform: uppercase;
@@ -456,11 +490,17 @@
 .aug-search-border {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 2px 4px 2px 7px;
+  gap: 4px;
+  padding: 3px 5px 3px 8px;
   background: var(--q-surface);
   border: 1px solid var(--q-veryverydark);
-  border-radius: 2px;
+  border-radius: 5px;
+  transition: border-color 110ms ease, box-shadow 110ms ease;
+}
+
+.aug-search-border:focus-within {
+  border-color: var(--q-link);
+  box-shadow: 0 0 0 2px rgba(22, 58, 99, 0.12);
 }
 
 .aug-search-input {
@@ -478,25 +518,29 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-  padding: 2px 7px;
-  min-height: 22px;
+  padding: 2px 8px;
+  min-height: 23px;
   border: 1px solid var(--q-veryverydark);
-  border-radius: 2px;
-  background: linear-gradient(180deg, var(--q-verylight), var(--q-base));
+  border-radius: 4px;
+  background: linear-gradient(180deg, var(--q-surface), var(--q-light));
   color: var(--q-text);
   font-family: inherit;
   font-size: 11.5px;
+  font-weight: 500;
   cursor: pointer;
+  transition: background 100ms ease, border-color 100ms ease;
 }
 
 .aug-small-btn:hover {
-  background: var(--q-light);
+  background: var(--q-verylight);
   border-color: var(--q-link);
 }
 
 .aug-small-btn.primary {
+  background: linear-gradient(180deg, var(--q-light), var(--q-base));
   border-color: var(--q-link);
-  font-weight: 700;
+  color: var(--q-link);
+  font-weight: 650;
 }
 
 /* CollapsibleRegion (Left / Right / Bottom edge collapse gripper) */
@@ -1117,46 +1161,104 @@
   color: var(--q-text);
 }
 
-/* PDFReadingControl Center Stage, Floating Tool Palettes & Box Annotations */
+/* PDFReadingControl v0.6.0: Continuous Multi-Page Stream, 12-Colour Highlights, Resizable Box Annotations & Splits */
 .pdf-reading-stage {
   flex: 1;
+  min-height: 0;
+  min-width: 0;
   position: relative;
   overflow: auto;
   background: linear-gradient(180deg, var(--q-base), var(--q-verydark));
-  padding: 14px;
+  padding: 16px;
 }
 
-.pdf-floating-palette {
-  position: sticky;
-  top: 6px;
-  left: 6px;
-  z-index: 30;
-  display: inline-flex;
+.pdf-reading-stage.hand-cursor {
+  cursor: grab;
+}
+
+.pdf-reading-stage.hand-cursor:active {
+  cursor: grabbing;
+}
+
+.pdf-reading-stage.crosshair-cursor {
+  cursor: crosshair;
+}
+
+.pdf-subtoolbar-strip {
+  display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 7px;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 5px 12px;
   background: var(--q-surface);
-  border: 1px solid var(--q-veryverydark);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
-  border-radius: 3px;
-  margin-bottom: 8px;
+  border-bottom: 1px solid var(--q-veryverydark);
+  flex-shrink: 0;
+}
+
+.q-semantic-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  color: #0f172a;
+}
+
+[data-theme="dark"] .q-semantic-pill {
+  color: #f8fafc;
+}
+
+.reader-secondary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 4px 10px;
+  background: var(--q-surface);
+  border-bottom: 1px solid var(--q-veryverydark);
+  font-size: 11.5px;
+  flex-shrink: 0;
 }
 
 .q-hl-swatch {
-  width: 22px;
-  height: 22px;
-  border: 1px solid #475569;
-  border-radius: 2px;
+  width: 21px;
+  height: 21px;
+  border: 1.5px solid #475569;
+  border-radius: 4px;
   cursor: pointer;
+  transition: transform 90ms ease, box-shadow 90ms ease;
+}
+
+.q-hl-swatch:hover {
+  transform: translateY(-1px);
 }
 
 .q-hl-swatch.active {
-  outline: 2px solid #111827;
-  outline-offset: 1px;
+  outline: 2px solid var(--q-link);
+  outline-offset: 1.5px;
+  box-shadow: 0 2px 5px rgba(15, 23, 42, 0.2);
 }
 
 .pdf-pages-grid {
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 18px;
+  padding-bottom: 24px;
+}
+
+.pdf-pages-grid.layout-2up {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  justify-content: safe center;
+  align-items: start;
+  gap: 16px;
+}
+
+.pdf-pages-grid.layout-nup {
+  display: flex;
+  flex-direction: row;
   flex-wrap: wrap;
   justify-content: center;
   gap: 14px;
@@ -1164,34 +1266,360 @@
 
 .pdf-page-sheet {
   position: relative;
+  margin: 0 auto;
   background: #ffffff;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
-  border: 1px solid #64748b;
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.22), 0 1px 3px rgba(15, 23, 42, 0.14);
+  border: 1px solid #94a3b8;
+  border-radius: 2px;
+  flex-shrink: 0;
 }
 
 .pdf-page-sheet.negative {
   filter: invert(0.92) hue-rotate(180deg);
 }
 
+.pdf-page-corner-badge {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  z-index: 8;
+  padding: 2px 6px;
+  background: rgba(15, 23, 42, 0.62);
+  color: #f8fafc;
+  font-size: 10px;
+  font-weight: 600;
+  border-radius: 3px;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Persistent 12-Colour Visual Highlight Layer (Multiply Blend over PDF Canvas!) */
+.pdf-hl-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
+.pdf-hl-rect {
+  position: absolute;
+  border-radius: 2px;
+  opacity: 0.56;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: opacity 100ms ease, outline 100ms ease;
+}
+
+.pdf-hl-rect:hover {
+  opacity: 0.78;
+  outline: 1.5px solid rgba(15, 23, 42, 0.55);
+}
+
+.pdf-hl-note-dot {
+  position: absolute;
+  top: -11px;
+  right: -8px;
+  font-size: 11px;
+  line-height: 1;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+}
+
+.pdf-text-layer {
+  z-index: 3;
+}
+
+.pdf-ink-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+}
+
+.pdf-box-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+}
+
+.pdf-rubberband-preview {
+  position: absolute;
+  z-index: 9;
+  border: 2px dashed #0284c7;
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+/* Semi-Transparent Draggable + 8-Handle Resizable Qiqqa Box Annotations */
 .pdf-box-annotation {
   position: absolute;
-  border: 2px solid #0284c7;
-  background: rgba(135, 206, 235, 0.28);
-  padding: 3px;
+  border-radius: 4px;
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
+  box-sizing: border-box;
+  transition: opacity 140ms ease, box-shadow 140ms ease;
+}
+
+.pdf-box-annotation.interactive {
+  pointer-events: auto;
+  border: 2px solid #0284c7;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.16);
+}
+
+.pdf-box-annotation.faded-read-mode {
+  pointer-events: none;
+  border: 1.5px dashed #0284c7;
+}
+
+.pdf-box-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 2px 6px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #0f172a;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(3px);
   cursor: move;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.16);
+  border-radius: 2px 2px 0 0;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.pdf-box-mini-btn {
+  border: 1px solid rgba(15, 23, 42, 0.25);
+  background: rgba(255, 255, 255, 0.92);
+  color: #0f172a;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 0 4px;
+  line-height: 15px;
+  cursor: pointer;
+}
+
+.pdf-box-mini-btn:hover {
+  background: #ffffff;
+}
+
+.pdf-box-mini-btn.danger:hover {
+  background: #dc2626;
+  color: #ffffff;
 }
 
 .pdf-box-annotation textarea {
-  flex: 1;
-  width: 100%;
-  border: none;
-  background: transparent;
+  flex: 0 1 auto;
+  width: calc(100% - 8px);
+  margin: auto 4px 4px 4px;
+  min-height: 36px;
+  max-height: 56%;
+  padding: 4px 7px;
+  border: 1px solid rgba(15, 23, 42, 0.18);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.91);
+  backdrop-filter: blur(4px);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+  font-family: inherit;
   font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
   resize: none;
   outline: none;
   color: #0f172a;
+}
+
+.pdf-box-annotation textarea:placeholder-shown:not(:focus) {
+  background: rgba(255, 255, 255, 0.68);
+  min-height: 26px;
+}
+
+.pdf-box-faded-pill {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  pointer-events: auto;
+  border: none;
+  border-radius: 3px;
+  padding: 1px 5px;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #ffffff;
+  cursor: pointer;
+  opacity: 0.82;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+.pdf-box-faded-pill:hover {
+  opacity: 1;
+}
+
+/* 8-Point Resize Handles on Box Annotations */
+.pdf-box-handle {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background: #ffffff;
+  border: 1.5px solid #0f172a;
+  border-radius: 2px;
+  z-index: 3;
+}
+
+.pdf-box-handle.handle-nw { top: -5px; left: -5px; cursor: nwse-resize; }
+.pdf-box-handle.handle-n  { top: -5px; left: calc(50% - 4px); cursor: ns-resize; }
+.pdf-box-handle.handle-ne { top: -5px; right: -5px; cursor: nesw-resize; }
+.pdf-box-handle.handle-e  { top: calc(50% - 4px); right: -5px; cursor: ew-resize; }
+.pdf-box-handle.handle-se { bottom: -5px; right: -5px; cursor: nwse-resize; }
+.pdf-box-handle.handle-s  { bottom: -5px; left: calc(50% - 4px); cursor: ns-resize; }
+.pdf-box-handle.handle-sw { bottom: -5px; left: -5px; cursor: nesw-resize; }
+.pdf-box-handle.handle-w  { top: calc(50% - 4px); left: -5px; cursor: ew-resize; }
+
+/* Qiqqa Manual Exhibit image014: "Edit Annotation" Dialog */
+.qiqqa-annot-editor-win {
+  width: 460px;
+  max-width: 94vw;
+  max-height: 90vh;
+  background: var(--q-light);
+  border: 2px solid #65a30d;
+  border-radius: 6px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.36);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.qiqqa-annot-editor-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px 7px 14px;
+  background: linear-gradient(180deg, #a3e635 0%, #84cc16 100%);
+  color: #1a2e05;
+  font-size: 13px;
+  font-weight: 700;
+  border-bottom: 1px solid #65a30d;
+}
+
+.qiqqa-annot-close-btn {
+  width: 24px;
+  height: 22px;
+  border: none;
+  border-radius: 3px;
+  background: #dc2626;
+  color: #ffffff;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.qiqqa-annot-editor-body {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.qae-section {
+  background: var(--q-surface);
+  border: 1px solid var(--q-verydark);
+  border-radius: 4px;
+  padding: 8px 10px;
+}
+
+.qae-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.qae-section textarea {
+  width: 100%;
+  border: 1px solid var(--q-veryverydark);
+  border-radius: 3px;
+  padding: 6px;
+  font-family: inherit;
+  font-size: 12px;
+  background: var(--q-verylight);
+  color: var(--q-text);
+  resize: vertical;
+}
+
+.qae-check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.qae-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  background: var(--q-base);
+  border: 1px solid var(--q-veryverydark);
+  border-radius: 999px;
+  font-size: 11px;
+}
+
+.qae-tag-pill button {
+  border: none;
+  background: none;
+  cursor: pointer;
+  padding: 0;
+  color: var(--q-muted);
+  font-weight: 700;
+}
+
+/* Hierarchical Co-Occurring Tag Drill-Down Tree (LibraryFilterControl) */
+.tag-tree-children {
+  margin: 1px 0 3px 12px;
+  padding-left: 6px;
+  border-left: 2px solid var(--q-veryverydark);
+}
+
+.tag-tree-child {
+  font-size: 11px;
+  padding: 2px 6px;
+}
+
+/* Built-In Qiqqa Manual Viewer */
+.q-manual-nav-btn {
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--q-text);
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 100ms ease;
+}
+
+.q-manual-nav-btn:hover {
+  background: var(--q-surface);
+}
+
+.q-manual-nav-btn.active {
+  background: var(--q-surface);
+  border-color: var(--q-link);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+
+.q-manual-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0 14px;
+}
+
+.q-manual-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--q-verydark);
 }
 
 /* Qiqqa Hover Preview Popup (LibraryIndexHoverPopup) */
@@ -1202,22 +1630,25 @@
   max-width: 90vw;
   background: var(--q-surface);
   border: 1px solid var(--q-veryverydark);
-  box-shadow: 2px 6px 18px rgba(0, 0, 0, 0.26);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.24);
   pointer-events: none;
+  overflow: hidden;
 }
 
 .qiqqa-hover-head {
-  padding: 6px 8px;
+  padding: 7px 10px;
   background: linear-gradient(180deg, var(--q-light), var(--q-base));
   border-bottom: 1px solid var(--q-verydark);
 }
 
-/* Modal Windows (SpeedRead, AnnotationReportOptions, BlackWhiteList, CameraChooser, PopupInCite) */
+/* Modal Windows */
 .qiqqa-modal-backdrop {
   position: fixed;
   inset: 0;
   z-index: 9200;
-  background: rgba(15, 23, 42, 0.42);
+  background: rgba(15, 23, 42, 0.44);
+  backdrop-filter: blur(1.5px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1227,8 +1658,8 @@
 .qiqqa-modal-window {
   background: var(--q-light);
   border: 1px solid var(--q-veryverydark);
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.34);
-  border-radius: 3px;
+  box-shadow: 0 14px 38px rgba(15, 23, 42, 0.34);
+  border-radius: 6px;
   display: flex;
   flex-direction: column;
   max-width: 94vw;
@@ -1240,7 +1671,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 10px;
+  padding: 7px 12px;
   background: linear-gradient(180deg, var(--q-verydark), var(--q-base));
   border-bottom: 1px solid var(--q-veryverydark);
   font-weight: 700;
@@ -1265,9 +1696,9 @@
 .qiqqa-statusbar {
   display: flex;
   align-items: center;
-  gap: 4px;
-  min-height: 23px;
-  padding: 1px 6px;
+  gap: 5px;
+  min-height: 25px;
+  padding: 2px 8px;
   background: linear-gradient(180deg, var(--q-light) 0%, var(--q-base) 100%);
   border-top: 1px solid var(--q-veryverydark);
   font-size: 11px;
@@ -1281,6 +1712,6 @@
   padding: 1px 8px;
   border: 1px solid var(--q-veryverydark);
   background: var(--q-verylight);
-  border-radius: 2px;
+  border-radius: 4px;
   white-space: nowrap;
 }

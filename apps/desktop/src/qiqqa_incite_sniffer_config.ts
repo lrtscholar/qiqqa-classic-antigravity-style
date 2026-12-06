@@ -16,8 +16,10 @@ import {
 import { icon } from './icons';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
 import {
+  ensureDocExtraNormalized,
   escapeHtml,
   formatDocBibtex,
+  hexToRgba,
   openPopupBelowButton,
   QIQQA_READING_STAGES,
   renderDocumentMetadataControlsPanel,
@@ -26,6 +28,7 @@ import {
   type DocumentMetadataPanelState,
 } from './qiqqa_widgets';
 import { DEFAULT_MODEL_PACK_URLS, type ModelPackRow } from './settings';
+import { getOrBuildSyntheticPdfBytes } from './synthetic_pdf';
 
 export type QiqqaThemeSwatch =
   | 'blue'
@@ -1281,8 +1284,8 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
           ${renderToolbarButtonHtml({
             id: 'snf-validate',
             iconName: 'review',
-            caption: 'Validate\n& Next',
-            tooltip: 'Mark BibTeX validated and advance.',
+            caption: 'Validate &\nNext (Num5)',
+            tooltip: 'Mark BibTeX validated and advance (Shortcut: Numpad 5 or Alt+Right).',
           })}
           ${renderToolbarButtonHtml({
             id: 'snf-skip',
@@ -1312,12 +1315,12 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
         </div>
       </div>
 
-      <!-- Upper Half: PDF Header/Text Selector (Left) | Goodness-of-Fit Green BibTeX Editor (Right) -->
-      <div style="flex:1.15;min-height:0;display:grid;grid-template-columns:1.1fr 0.9fr;border-bottom:2px solid var(--q-veryverydark);overflow:hidden;">
+      <!-- Upper Half: PDF Header/Text Selector with Surname Goodness-of-Fit Highlights (Left) | Green BibTeX Editor (Right) -->
+      <div style="flex:1.15;min-height:0;display:grid;grid-template-columns:1.1fr 0.9fr;border-bottom:2px solid var(--q-veryverydark);overflow:hidden;" id="snf-focus-zone" tabindex="0">
         <!-- Upper-Left: PDF Page + Selectable Text (Selecting text auto-queries Sniffer!) -->
         <div style="display:flex;flex-direction:column;border-right:1px solid var(--q-veryverydark);overflow:hidden;background:var(--q-base);">
           <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 8px;background:var(--q-light);border-bottom:1px solid var(--q-verydark);font-size:11px;">
-            <span><strong>Step 1:</strong> Highlight any title / author / DOI phrase below to auto-query Scholarly BibTeX:</span>
+            <span><strong>Step 1:</strong> Select title/author text to query · <span style="background:#fecdd3;padding:0 4px;border-radius:2px;color:#881337;">Author Surnames</span> highlight when BibTeX matches!</span>
             <span style="display:inline-flex;gap:4px;align-items:center;">
               <button class="aug-small-btn" id="snf-pg-prev">◀</button>
               <span>p. ${st.pdfPage}</span>
@@ -1327,10 +1330,10 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
           <div style="flex:1;overflow:auto;padding:8px;display:grid;grid-template-columns:minmax(180px,auto) 1fr;gap:10px;align-items:start;">
             <canvas id="snf-pdf-canvas" style="background:#fff;border:1px solid #64748b;max-width:260px;box-shadow:0 2px 6px rgba(0,0,0,0.18);"></canvas>
             <div id="snf-selectable-text" class="qiqqa-selectable" style="padding:10px;background:var(--q-surface);border:1px solid var(--q-veryverydark);line-height:1.55;font-size:12.5px;">
-              <div style="font-size:15px;font-weight:700;margin-bottom:4px;">${escapeHtml(doc.title)}</div>
-              <div style="color:var(--q-link);margin-bottom:6px;">${escapeHtml(doc.authors_display)} (${doc.year ?? 'n.d.'}) — <em>${escapeHtml(doc.venue)}</em></div>
+              <div style="font-size:15px;font-weight:700;margin-bottom:4px;">${highlightGoodnessOfFitHtml(doc.title, doc)}</div>
+              <div style="color:var(--q-link);margin-bottom:6px;">${highlightGoodnessOfFitHtml(doc.authors_display, doc)} (${doc.year ? `<span style="background:#fef08a;padding:0 3px;border-radius:2px;color:#713f12;">${doc.year}</span>` : 'n.d.'}) — <em>${escapeHtml(doc.venue)}</em></div>
               ${doc.doi ? `<div style="font-family:Consolas,monospace;font-size:11.5px;margin-bottom:6px;">DOI: ${escapeHtml(doc.doi)}</div>` : ''}
-              <p style="margin:0;">${escapeHtml(doc.abstract_text)}</p>
+              <p style="margin:0;">${highlightGoodnessOfFitHtml(doc.abstract_text, doc)}</p>
             </div>
           </div>
         </div>
@@ -1338,18 +1341,18 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
         <!-- Upper-Right: Goodness-of-Fit Green BibTeXEditorControl -->
         <div style="display:flex;flex-direction:column;overflow:auto;padding:8px;background:var(--q-surface);">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-            <strong>Step 2: BibTeX Record (${bibComplete ? 'Valid — Goodness-of-Fit OK' : 'Incomplete Metadata'})</strong>
-            <button class="aug-small-btn" id="snf-toggle-raw">${st.rawMode ? 'Switch to Form Grid' : 'Switch to Raw BibTeX'}</button>
+            <strong>Step 2: BibTeX Record (${bibComplete ? '✓ Valid — Goodness-of-Fit Verified' : 'Incomplete Metadata'})</strong>
+            <button class="aug-small-btn" id="snf-toggle-raw">${st.rawMode ? 'Switch to Form Grid' : '⇄ Raw BibTeX'}</button>
           </div>
           <div class="bibtex-editor-box ${bibComplete ? '' : 'missing'}" style="flex:1;display:flex;flex-direction:column;">
             ${
               st.rawMode
                 ? `<textarea id="snf-raw-bib" spellcheck="false" style="flex:1;width:100%;font-family:Consolas,monospace;font-size:11.5px;background:transparent;border:none;resize:none;">${escapeHtml(rawBib)}</textarea>`
                 : `
-              <div class="bibtex-grid-row"><label>CiteKey</label><input id="snf-f-key" value="${escapeHtml(doc.citekey)}" /></div>
-              <div class="bibtex-grid-row"><label>Title</label><input id="snf-f-title" value="${escapeHtml(doc.title)}" /></div>
-              <div class="bibtex-grid-row"><label>Author</label><input id="snf-f-author" value="${escapeHtml(doc.authors_display)}" /></div>
-              <div class="bibtex-grid-row"><label>Year</label><input id="snf-f-year" value="${doc.year ?? ''}" /></div>
+              <div class="bibtex-grid-row"><label><strong>CiteKey</strong></label><input id="snf-f-key" value="${escapeHtml(doc.citekey)}" /></div>
+              <div class="bibtex-grid-row"><label><strong>Title</strong></label><input id="snf-f-title" value="${escapeHtml(doc.title)}" /></div>
+              <div class="bibtex-grid-row"><label><strong>Author</strong></label><input id="snf-f-author" value="${escapeHtml(doc.authors_display)}" /></div>
+              <div class="bibtex-grid-row"><label><strong>Year</strong></label><input id="snf-f-year" value="${doc.year ?? ''}" /></div>
               <div class="bibtex-grid-row"><label>Publication</label><input id="snf-f-venue" value="${escapeHtml(doc.venue)}" /></div>
               <div class="bibtex-grid-row"><label>DOI</label><input id="snf-f-doi" value="${escapeHtml(doc.doi ?? '')}" /></div>`
             }
@@ -1391,19 +1394,19 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
     </div>
   `;
 
-  // Render PDF Page 1 thumbnail if available
+  // Render Real PDF Page thumbnail for ALL PDFs (including synthetic PDFs for seed docs!)
   const canvas = container.querySelector<HTMLCanvasElement>('#snf-pdf-canvas');
-  if (canvas && doc.doc_kind === 'pdf' && (doc.localPdfBytes || (isTauriRuntime() && doc.content_blake3))) {
+  if (canvas && doc.doc_kind === 'pdf') {
+    const src = doc.localPdfBytes
+      ? { data: doc.localPdfBytes }
+      : isTauriRuntime() && doc.content_blake3
+        ? { url: studioCasUrl(doc.content_blake3, 'pdf') }
+        : { data: getOrBuildSyntheticPdfBytes(doc) };
     void (async () => {
       try {
-        const handle = await loadPdfDocument(
-          doc.id,
-          doc.localPdfBytes
-            ? { data: doc.localPdfBytes }
-            : { url: studioCasUrl(doc.content_blake3!, 'pdf') }
-        );
+        const handle = await loadPdfDocument(`snf-${doc.id}`, src);
         const pg = Math.min(handle.numPages, Math.max(1, st.pdfPage));
-        await renderPdfPageToCanvas(handle.doc, pg, canvas, { scale: 0.45 });
+        await renderPdfPageToCanvas(handle.doc, pg, canvas, { scale: 0.44 });
       } catch {
         // Fallback placeholder
       }
@@ -1476,17 +1479,28 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
     ctx.onRerender();
   });
 
+  const validateAndAdvance = () => {
+    st.validatedDocIds.add(doc.id);
+    ctx.onMutateDoc(doc);
+    ctx.onToast(`Validated BibTeX for @${doc.citekey}`);
+    advanceNext();
+  };
+
   container.querySelector('#snf-wizard-toggle')?.addEventListener('click', () => {
     st.wizardAutoForward = !st.wizardAutoForward;
     ctx.onRerender();
   });
-  container.querySelector('#snf-validate')?.addEventListener('click', () => {
-    st.validatedDocIds.add(doc.id);
-    ctx.onMutateDoc(doc);
-    ctx.onToast(`Validated BibTeX for @${doc.citekey}`);
-    if (st.wizardAutoForward) advanceNext();
-    else ctx.onRerender();
+  container.querySelector('#snf-validate')?.addEventListener('click', validateAndAdvance);
+  // Qiqqa Manual Ch. 8: Numpad 5 or Alt+ArrowRight advances & validates immediately!
+  container.addEventListener('keydown', (e) => {
+    const tag = (e.target as HTMLElement).tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (e.code === 'Numpad5' || (e.altKey && e.key === 'ArrowRight')) {
+      e.preventDefault();
+      validateAndAdvance();
+    }
   });
+
   container.querySelector('#snf-skip')?.addEventListener('click', () => {
     st.skippedDocIds.add(doc.id);
     ctx.onToast(`Marked "${doc.title.slice(0, 30)}" skipped (#) in BibTeX Sniffer`);
@@ -1568,6 +1582,31 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
       else ctx.onRerender();
     })
   );
+}
+
+// Qiqqa Exhibit image020 #7: Highlight matched author surnames in warm coral/amber on PDF preview!
+function highlightGoodnessOfFitHtml(raw: string, doc: DocRecord): string {
+  let html = escapeHtml(raw);
+  const surnames = doc.authors_display
+    .split(/;| and /i)
+    .map((part) => {
+      const trimmed = part.trim();
+      if (!trimmed) return '';
+      return trimmed.includes(',') ? trimmed.split(',')[0].trim() : trimmed.split(/\s+/).pop() || '';
+    })
+    .filter((s) => s.length >= 2);
+
+  const palette = ['#fecdd3', '#fde68a', '#bae6fd', '#bbf7d0'];
+  surnames.forEach((surname, idx) => {
+    const safe = escapeHtml(surname).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (!safe) return;
+    const col = palette[idx % palette.length];
+    html = html.replace(
+      new RegExp(`\\b(${safe})\\b`, 'gi'),
+      `<span style="background:${col};padding:0 3px;border-radius:2px;color:#0f172a;font-weight:600;">$1</span>`
+    );
+  });
+  return html;
 }
 
 // ============================================================================
@@ -1801,30 +1840,51 @@ export function renderQiqqaWebBrowserView(
 export interface AnnotationReportConfig {
   includeHighlights: boolean;
   includeBoxNotes: boolean;
+  includeInks?: boolean;
   includeComments: boolean;
   includeAbstract: boolean;
   includeBibtex: boolean;
+  includeAllDocs?: boolean;
   onlyFavourites: boolean;
   minRating: number;
   stageFilter: string;
+  followUpAfter?: string;
+  imageOverride?: 'respect' | 'show_all' | 'hide_all';
+  textOverride?: 'respect' | 'show_all' | 'hide_all';
   selectedTags: Set<string>;
 }
 
 export function openAnnotationReportOptionsModal(
   docs: DocRecord[],
-  onGenerateReportTab: (filteredDocs: DocRecord[], cfg: AnnotationReportConfig) => void
+  onGenerateReportTab: (filteredDocs: DocRecord[], cfg: AnnotationReportConfig) => void,
+  getExtra?: (d: DocRecord) => DocExtraUserMeta
 ) {
   document.getElementById('qiqqa-annrep-modal')?.remove();
-  const allTags = Array.from(new Set(docs.flatMap((d) => d.tags))).sort();
+  const annotTagSet = new Set<string>();
+  for (const d of docs) {
+    for (const t of d.tags) annotTagSet.add(t);
+    if (getExtra) {
+      const ex = ensureDocExtraNormalized(getExtra(d));
+      for (const b of ex.boxAnnotations) for (const t of b.tags) annotTagSet.add(t);
+      for (const h of ex.highlights ?? []) for (const t of h.tags) annotTagSet.add(t);
+    }
+  }
+  const allTags = Array.from(annotTagSet).sort();
+
   const cfg: AnnotationReportConfig = {
     includeHighlights: true,
     includeBoxNotes: true,
+    includeInks: true,
     includeComments: true,
     includeAbstract: true,
     includeBibtex: false,
+    includeAllDocs: true,
     onlyFavourites: false,
     minRating: 0,
     stageFilter: '',
+    followUpAfter: '',
+    imageOverride: 'respect',
+    textOverride: 'respect',
     selectedTags: new Set<string>(),
   };
 
@@ -1832,38 +1892,48 @@ export function openAnnotationReportOptionsModal(
   backdrop.id = 'qiqqa-annrep-modal';
   backdrop.className = 'qiqqa-modal-backdrop';
   backdrop.innerHTML = `
-    <div class="qiqqa-modal-window" style="width:650px;">
+    <div class="qiqqa-modal-window" style="width:720px;">
       <div class="qiqqa-modal-titlebar">
         <span>${icon('report', 14)} Qiqqa Annotation Report Options (${docs.length} document${docs.length === 1 ? '' : 's'} in scope)</span>
         <button class="dtl-tab-close" id="ar-close">✕</button>
       </div>
-      <div style="padding:12px;display:grid;grid-template-columns:1fr 1fr;gap:10px;background:var(--q-light);overflow-y:auto;">
-        <div style="border:1px solid var(--q-veryverydark);background:var(--q-surface);padding:8px;">
-          <div style="font-weight:700;margin-bottom:6px;">1. Annotation &amp; Tag Filters</div>
-          <label style="display:block;margin-bottom:3px;"><input type="checkbox" id="ar-hl" checked /> *Highlights* &amp; Excerpts</label>
-          <label style="display:block;margin-bottom:3px;"><input type="checkbox" id="ar-box" checked /> *Box Annotations* &amp; Inks</label>
-          <label style="display:block;margin-bottom:6px;"><input type="checkbox" id="ar-com" checked /> *User Review Comments*</label>
+      <div style="padding:12px;display:flex;flex-direction:column;gap:10px;background:var(--q-light);overflow-y:auto;max-height:78vh;">
+        <!-- Section 1: Tag Filters (Exhibit image016 #1) -->
+        <div style="border:1px solid var(--q-veryverydark);background:var(--q-surface);padding:9px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <strong>1. Tag Filters (Select ALL or NO tags for complete report)</strong>
+            <span>
+              <button class="q-hyperlink" id="ar-sel-all">Select All</button>
+              <button class="q-hyperlink" id="ar-sel-none">Select None</button>
+            </span>
+          </div>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:6px;">
+            <label><input type="checkbox" id="ar-hl" checked /> <strong>*Highlights*</strong> (12 Colours)</label>
+            <label><input type="checkbox" id="ar-box" checked /> <strong>*Box Annotations*</strong></label>
+            <label><input type="checkbox" id="ar-ink" checked /> <strong>*Inks*</strong></label>
+            <label><input type="checkbox" id="ar-com" checked /> <strong>*Review Comments*</strong></label>
+          </div>
           ${
             allTags.length > 0
-              ? `<div style="font-size:11px;color:var(--q-muted);margin-bottom:3px;">Restrict to specific tags (leave empty for all):</div>
-                 <div style="max-height:95px;overflow-y:auto;border:1px solid var(--q-verydark);padding:4px;">
-                   ${allTags.map((t) => `<label style="display:block;font-size:11px;"><input type="checkbox" data-ar-tag="${escapeHtml(t)}" /> ${escapeHtml(t)}</label>`).join('')}
-                 </div>`
+              ? `<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;max-height:105px;overflow-y:auto;border:1px solid var(--q-verydark);padding:5px;background:var(--q-verylight);">
+                  ${allTags.map((t) => `<label style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><input type="checkbox" data-ar-tag="${escapeHtml(t)}" /> ${escapeHtml(t)}</label>`).join('')}
+                </div>`
               : ''
           }
         </div>
 
-        <div style="display:flex;flex-direction:column;gap:10px;">
-          <div style="border:1px solid var(--q-veryverydark);background:var(--q-surface);padding:8px;">
+        <!-- Section 2: Other Filters & Document Details (Exhibit image016 #2 & #4) -->
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div style="border:1px solid var(--q-veryverydark);background:var(--q-surface);padding:9px;">
             <div style="font-weight:700;margin-bottom:6px;">2. Other Filters</div>
-            <div class="bibtex-grid-row" style="grid-template-columns:95px 1fr;">
+            <div class="bibtex-grid-row" style="grid-template-columns:105px 1fr;">
               <label>Reading Stage:</label>
               <select id="ar-stage">
                 <option value="">(Any Stage)</option>
                 ${QIQQA_READING_STAGES.filter(Boolean).map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('')}
               </select>
             </div>
-            <div class="bibtex-grid-row" style="grid-template-columns:95px 1fr;margin-top:4px;">
+            <div class="bibtex-grid-row" style="grid-template-columns:105px 1fr;margin-top:4px;">
               <label>Min Rating:</label>
               <select id="ar-rating">
                 <option value="0">Any Rating</option>
@@ -1872,13 +1942,36 @@ export function openAnnotationReportOptionsModal(
                 <option value="5">5 Stars Only</option>
               </select>
             </div>
+            <div class="bibtex-grid-row" style="grid-template-columns:105px 1fr;margin-top:4px;">
+              <label>Follow-up From:</label>
+              <input type="date" id="ar-followup" />
+            </div>
             <label style="display:block;margin-top:5px;"><input type="checkbox" id="ar-fav" /> Only Favourite (★) papers</label>
           </div>
 
-          <div style="border:1px solid var(--q-veryverydark);background:var(--q-surface);padding:8px;">
+          <div style="border:1px solid var(--q-veryverydark);background:var(--q-surface);padding:9px;">
             <div style="font-weight:700;margin-bottom:6px;">3. Document Details</div>
-            <label style="display:block;margin-bottom:3px;"><input type="checkbox" id="ar-abs" checked /> Include Abstract</label>
+            <label style="display:block;margin-bottom:4px;"><input type="checkbox" id="ar-all-docs" checked /> Include papers without annotations</label>
+            <label style="display:block;margin-bottom:4px;"><input type="checkbox" id="ar-abs" checked /> Include Document Abstract</label>
             <label style="display:block;"><input type="checkbox" id="ar-bib" /> Include Raw BibTeX Block</label>
+          </div>
+        </div>
+
+        <!-- Section 4: Annotation Image / Text Overrides (Exhibit image016 #3) -->
+        <div style="border:1px solid var(--q-veryverydark);background:var(--q-surface);padding:9px;">
+          <div style="font-weight:700;margin-bottom:4px;">4. Annotation Image / Text Overrides</div>
+          <div style="font-size:11px;color:var(--q-muted);margin-bottom:6px;">
+            Each Box Annotation captures both (i) a cropped PNG image of the PDF region and (ii) the underlying text snippet:
+          </div>
+          <div style="display:grid;grid-template-columns:125px repeat(3,1fr);gap:6px;font-size:11.5px;align-items:center;">
+            <strong>Annotation Image:</strong>
+            <label><input type="radio" name="ar-img-ov" value="respect" checked /> Respect annotation</label>
+            <label><input type="radio" name="ar-img-ov" value="show_all" /> Show all images</label>
+            <label><input type="radio" name="ar-img-ov" value="hide_all" /> Hide all images</label>
+            <strong>Annotation Text:</strong>
+            <label><input type="radio" name="ar-txt-ov" value="respect" checked /> Respect annotation</label>
+            <label><input type="radio" name="ar-txt-ov" value="show_all" /> Show all text</label>
+            <label><input type="radio" name="ar-txt-ov" value="hide_all" /> Hide all text</label>
           </div>
         </div>
       </div>
@@ -1889,6 +1982,12 @@ export function openAnnotationReportOptionsModal(
     </div>
   `;
 
+  backdrop.querySelector('#ar-sel-all')?.addEventListener('click', () => {
+    backdrop.querySelectorAll<HTMLInputElement>('[data-ar-tag]').forEach((c) => (c.checked = true));
+  });
+  backdrop.querySelector('#ar-sel-none')?.addEventListener('click', () => {
+    backdrop.querySelectorAll<HTMLInputElement>('[data-ar-tag]').forEach((c) => (c.checked = false));
+  });
   backdrop.querySelector('#ar-close')?.addEventListener('click', () => backdrop.remove());
   backdrop.querySelector('#ar-cancel')?.addEventListener('click', () => backdrop.remove());
   backdrop.addEventListener('click', (e) => {
@@ -1898,12 +1997,21 @@ export function openAnnotationReportOptionsModal(
   backdrop.querySelector('#ar-generate')?.addEventListener('click', () => {
     cfg.includeHighlights = (backdrop.querySelector('#ar-hl') as HTMLInputElement).checked;
     cfg.includeBoxNotes = (backdrop.querySelector('#ar-box') as HTMLInputElement).checked;
+    cfg.includeInks = (backdrop.querySelector('#ar-ink') as HTMLInputElement).checked;
     cfg.includeComments = (backdrop.querySelector('#ar-com') as HTMLInputElement).checked;
     cfg.includeAbstract = (backdrop.querySelector('#ar-abs') as HTMLInputElement).checked;
     cfg.includeBibtex = (backdrop.querySelector('#ar-bib') as HTMLInputElement).checked;
+    cfg.includeAllDocs = (backdrop.querySelector('#ar-all-docs') as HTMLInputElement).checked;
     cfg.onlyFavourites = (backdrop.querySelector('#ar-fav') as HTMLInputElement).checked;
     cfg.minRating = Number((backdrop.querySelector('#ar-rating') as HTMLSelectElement).value) || 0;
     cfg.stageFilter = (backdrop.querySelector('#ar-stage') as HTMLSelectElement).value;
+    cfg.followUpAfter = (backdrop.querySelector('#ar-followup') as HTMLInputElement).value;
+    cfg.imageOverride =
+      ((backdrop.querySelector('input[name="ar-img-ov"]:checked') as HTMLInputElement | null)
+        ?.value as AnnotationReportConfig['imageOverride']) || 'respect';
+    cfg.textOverride =
+      ((backdrop.querySelector('input[name="ar-txt-ov"]:checked') as HTMLInputElement | null)
+        ?.value as AnnotationReportConfig['textOverride']) || 'respect';
     backdrop.querySelectorAll<HTMLInputElement>('[data-ar-tag]:checked').forEach((c) => {
       cfg.selectedTags.add(c.dataset.arTag!);
     });
@@ -1912,7 +2020,21 @@ export function openAnnotationReportOptionsModal(
       if (cfg.onlyFavourites && !d.is_favourite) return false;
       if ((d.rating ?? 0) < cfg.minRating) return false;
       if (cfg.stageFilter && d.reading_stage !== cfg.stageFilter) return false;
-      if (cfg.selectedTags.size > 0 && !d.tags.some((t) => cfg.selectedTags.has(t))) return false;
+      if (getExtra && !cfg.includeAllDocs) {
+        const ex = ensureDocExtraNormalized(getExtra(d));
+        const hasAny =
+          ex.boxAnnotations.length > 0 || (ex.highlights?.length ?? 0) > 0 || Boolean(ex.comments);
+        if (!hasAny) return false;
+      }
+      if (cfg.selectedTags.size > 0) {
+        const docTags = new Set(d.tags);
+        if (getExtra) {
+          const ex = ensureDocExtraNormalized(getExtra(d));
+          for (const b of ex.boxAnnotations) for (const t of b.tags) docTags.add(t);
+          for (const h of ex.highlights ?? []) for (const t of h.tags) docTags.add(t);
+        }
+        if (!Array.from(cfg.selectedTags).some((t) => docTags.has(t))) return false;
+      }
       return true;
     });
 
@@ -1938,78 +2060,145 @@ export function renderAnnotationReportViewerTab(
       <div class="aug-toolbar-tray">
         <div class="aug-toolbar-left">
           ${renderToolbarButtonHtml({ id: 'rep-print', iconName: 'print', caption: 'Print /\nSave PDF', tooltip: 'Print or save Annotation Report as PDF.' })}
-          ${renderToolbarButtonHtml({ id: 'rep-word', iconName: 'word', caption: 'Send to\nWord (.docx)', tooltip: 'Open this Annotation Report inside the built-in Word (.docx) editor!' })}
+          ${renderToolbarButtonHtml({ id: 'rep-word', iconName: 'word', caption: 'Export to\nWord (.docx)', tooltip: 'Open & export this Annotation Report inside the built-in Word (.docx) editor!' })}
           ${renderToolbarButtonHtml({ id: 'rep-md', iconName: 'export', caption: 'Save\nMarkdown', tooltip: 'Export Markdown Annotation Report via Rust core.' })}
         </div>
       </div>
 
       <div class="qiqqa-selectable" style="flex:1;overflow-y:auto;padding:24px;background:var(--q-verylight);">
-        <div style="max-width:860px;margin:0 auto;background:var(--q-surface);border:1px solid var(--q-veryverydark);padding:28px 34px;box-shadow:0 2px 8px rgba(0,0,0,0.08);">
+        <div style="max-width:880px;margin:0 auto;background:var(--q-surface);border:1px solid var(--q-veryverydark);padding:26px 34px;box-shadow:0 3px 12px rgba(0,0,0,0.08);">
           <h1 style="margin:0 0 4px;font-size:21px;color:var(--q-link);">Qiqqa Annotation Report</h1>
-          <div style="font-size:11.5px;color:var(--q-muted);border-bottom:2px solid var(--q-veryverydark);padding-bottom:10px;margin-bottom:18px;">
+          <div style="font-size:11.5px;color:var(--q-muted);border-bottom:2px solid var(--q-veryverydark);padding-bottom:10px;margin-bottom:20px;">
             Generated ${new Date().toLocaleString()} · ${reportDocs.length} document(s)
           </div>
 
           ${reportDocs
             .map((d) => {
-              const ex = getExtra(d);
+              const ex = ensureDocExtraNormalized(getExtra(d));
               const notes = marginNotes[d.id] ?? [];
+              const visualHls = (ex.highlights ?? []).filter(
+                (h) => cfg.selectedTags.size === 0 || h.tags.some((t) => cfg.selectedTags.has(t)) || d.tags.some((t) => cfg.selectedTags.has(t))
+              );
+              const boxes = ex.boxAnnotations.filter((b) => {
+                if (cfg.followUpAfter && (!b.followUpDate || b.followUpDate < cfg.followUpAfter)) {
+                  return false;
+                }
+                if (cfg.selectedTags.size > 0) {
+                  return b.tags.some((t) => cfg.selectedTags.has(t)) || d.tags.some((t) => cfg.selectedTags.has(t));
+                }
+                return true;
+              });
+
               return `
-                <div style="margin-bottom:22px;padding-bottom:16px;border-bottom:1px solid var(--q-verydark);">
-                  <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;">
-                    <h2 style="margin:0;font-size:15.5px;">${escapeHtml(d.title)} (${d.year ?? 'n.d.'})</h2>
-                    <button class="q-hyperlink" data-rep-open="${escapeHtml(d.id)}" data-rep-page="1">Open Document ↗</button>
+                <div style="margin-bottom:28px;padding-bottom:18px;border-bottom:1px solid var(--q-verydark);">
+                  <!-- Qiqqa Exhibit image017 #1: Centered Silver Document Header Banner -->
+                  <div style="padding:14px 18px;background:linear-gradient(180deg,var(--q-base),var(--q-verylight));border:1px solid var(--q-verydark);text-align:center;border-radius:4px;margin-bottom:12px;">
+                    <h2 style="margin:0 0 4px;font-size:18px;font-weight:600;">${escapeHtml(d.title)}</h2>
+                    <div style="font-size:12.5px;color:var(--q-muted);margin-bottom:8px;">
+                      ${d.year ?? 'n.d.'} · ${escapeHtml(d.authors_display)} ${d.venue ? `· <em>${escapeHtml(d.venue)}</em>` : ''}
+                    </div>
+                    <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:center;">
+                      <button class="aug-small-btn primary" data-rep-open="${escapeHtml(d.id)}" data-rep-page="1">Open</button>
+                      <button class="aug-small-btn" data-rep-copy-cite="(${escapeHtml(formatSingleAuthorShort(d.authors_display))}, ${d.year ?? 'n.d.'})">Cite (Author, Date)</button>
+                      <button class="aug-small-btn" data-rep-copy-cite="${escapeHtml(formatSingleAuthorShort(d.authors_display))} (${d.year ?? 'n.d.'})">Cite Author (Date)</button>
+                    </div>
                   </div>
-                  <div style="font-size:12px;color:var(--q-muted);margin:2px 0 6px;">
-                    ${escapeHtml(d.authors_display)} — <em>${escapeHtml(d.venue)}</em> · <strong>@${escapeHtml(d.citekey)}</strong> · Stage: ${escapeHtml(d.reading_stage)} · ${'★'.repeat(d.rating || 0)}
-                  </div>
-                  ${
-                    d.tags.length > 0
-                      ? `<div style="font-size:11px;color:var(--q-link);margin-bottom:6px;">Tags: ${escapeHtml(d.tags.join('; '))}</div>`
-                      : ''
-                  }
+
                   ${
                     cfg.includeComments && ex.comments
-                      ? `<div style="padding:6px 10px;background:var(--q-light);border-left:3px solid var(--q-link);margin-bottom:6px;"><strong>Review Comments:</strong> ${escapeHtml(ex.comments)}</div>`
+                      ? `<div style="padding:7px 11px;background:var(--q-light);border-left:4px solid var(--q-link);margin-bottom:8px;"><strong>Document Review Comments:</strong> ${escapeHtml(ex.comments)}</div>`
                       : ''
                   }
                   ${
                     cfg.includeAbstract && d.abstract_text
-                      ? `<div style="font-size:12px;line-height:1.55;margin-bottom:8px;"><strong>Abstract:</strong> ${escapeHtml(d.abstract_text)}</div>`
+                      ? `<div style="font-size:12px;line-height:1.55;margin-bottom:10px;color:var(--q-muted);"><strong>Abstract:</strong> ${escapeHtml(d.abstract_text)}</div>`
                       : ''
                   }
+
+                  <!-- Qiqqa Exhibit image017 #2, #3, #4: Box Annotations with Cropped Image Snapshot + Extracted Text -->
                   ${
-                    cfg.includeHighlights && notes.length > 0
-                      ? `<div style="margin-top:6px;">
-                          <div style="font-weight:700;font-size:11.5px;margin-bottom:4px;">Highlights &amp; Margin Notes (${notes.length}):</div>
-                          ${notes
+                    cfg.includeBoxNotes && boxes.length > 0
+                      ? boxes
+                          .map((b) => {
+                            const showImg =
+                              Boolean(b.imageDataUrl) &&
+                              (cfg.imageOverride === 'show_all' ||
+                                (cfg.imageOverride !== 'hide_all' && !b.suppressImage));
+                            const showTxt =
+                              Boolean(b.extractedText) &&
+                              (cfg.textOverride === 'show_all' ||
+                                (cfg.textOverride !== 'hide_all' && !b.suppressText));
+                            return `
+                            <div style="margin:12px 0;padding:12px 14px;border:1px solid var(--q-verydark);background:var(--q-verylight);border-radius:4px;">
+                              <div style="text-align:center;padding-bottom:6px;margin-bottom:8px;border-bottom:1px solid var(--q-verydark);">
+                                <span style="font-weight:700;font-size:13px;">
+                                  <span style="color:${escapeHtml(b.color)};">■</span> Page ${b.page} <span style="color:${escapeHtml(b.color)};">■</span>
+                                </span>
+                                <div style="margin-top:4px;display:inline-flex;gap:5px;margin-left:10px;">
+                                  <button class="aug-small-btn" data-rep-open="${escapeHtml(d.id)}" data-rep-page="${b.page}">Open Page ${b.page}</button>
+                                </div>
+                              </div>
+                              ${b.text ? `<div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">${escapeHtml(b.text)}</div>` : ''}
+                              ${
+                                b.tags.length > 0 || b.rating || b.followUpDate
+                                  ? `<div style="font-size:11px;color:var(--q-link);margin-bottom:8px;">
+                                      ${b.tags.length > 0 ? `Tags: #${b.tags.map(escapeHtml).join(' #')} ` : ''}
+                                      ${b.rating ? `· Rating: ${'★'.repeat(b.rating)} ` : ''}
+                                      ${b.followUpDate ? `· Follow-up: ${escapeHtml(b.followUpDate)}` : ''}
+                                    </div>`
+                                  : ''
+                              }
+                              ${
+                                showImg
+                                  ? `<div style="text-align:center;margin:8px 0;"><img src="${b.imageDataUrl}" alt="Page ${b.page} annotation snapshot" style="max-width:100%;max-height:280px;border:1px solid #94a3b8;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,0.12);" /></div>`
+                                  : ''
+                              }
+                              ${
+                                showTxt
+                                  ? `<div style="font-size:11.5px;color:var(--q-muted);padding:6px 10px;background:var(--q-surface);border-left:3px solid ${escapeHtml(b.color)};line-height:1.5;">${escapeHtml(b.extractedText!)}</div>`
+                                  : ''
+                              }
+                            </div>`;
+                          })
+                          .join('')
+                      : ''
+                  }
+
+                  <!-- 12-Colour Persistent Visual Highlights -->
+                  ${
+                    cfg.includeHighlights && (visualHls.length > 0 || notes.length > 0)
+                      ? `<div style="margin-top:10px;">
+                          <div style="font-weight:700;font-size:12px;margin-bottom:6px;">Highlights (${visualHls.length + notes.length}):</div>
+                          ${visualHls
                             .map(
-                              (n) =>
-                                `<div style="padding:5px 9px;margin-bottom:4px;background:#fffef0;border-left:4px solid #ffd700;color:#111827;font-size:12px;">${escapeHtml(n)}</div>`
+                              (hl) => `
+                            <div style="padding:7px 11px;margin-bottom:6px;background:${hexToRgba(hl.color, 0.2)};border-left:5px solid ${escapeHtml(hl.color)};border-radius:3px;display:flex;justify-content:space-between;gap:10px;align-items:flex-start;">
+                              <div>
+                                <div style="font-size:10.5px;font-weight:700;color:var(--q-muted);">${escapeHtml(hl.semanticLabel || 'Highlight')}${hl.tags.length > 0 ? ` · #${hl.tags.map(escapeHtml).join(' #')}` : ''}</div>
+                                <div style="font-size:12.5px;">"${escapeHtml(hl.text)}"</div>
+                                ${hl.comment ? `<div style="font-size:11.5px;font-style:italic;margin-top:3px;">Note: ${escapeHtml(hl.comment)}</div>` : ''}
+                              </div>
+                              <button class="q-hyperlink" data-rep-open="${escapeHtml(d.id)}" data-rep-page="${hl.page}" style="flex-shrink:0;">Page ${hl.page}</button>
+                            </div>`
                             )
                             .join('')}
+                          ${
+                            visualHls.length === 0
+                              ? notes
+                                  .map(
+                                    (n) =>
+                                      `<div style="padding:5px 9px;margin-bottom:4px;background:#fffef0;border-left:4px solid #ffd700;color:#111827;font-size:12px;">${escapeHtml(n)}</div>`
+                                  )
+                                  .join('')
+                              : ''
+                          }
                         </div>`
                       : ''
                   }
-                  ${
-                    cfg.includeBoxNotes && ex.boxAnnotations.length > 0
-                      ? `<div style="margin-top:6px;">
-                          <div style="font-weight:700;font-size:11.5px;margin-bottom:4px;">Box Annotations (${ex.boxAnnotations.length}):</div>
-                          ${ex.boxAnnotations
-                            .map(
-                              (b) =>
-                                `<div style="padding:5px 9px;margin-bottom:4px;background:#f0f9ff;border-left:4px solid ${escapeHtml(b.color)};color:#111827;font-size:12px;display:flex;justify-content:space-between;">
-                                  <span>${escapeHtml(b.text || '(Box region)')}</span>
-                                  <button class="q-hyperlink" data-rep-open="${escapeHtml(d.id)}" data-rep-page="${b.page}">Page ${b.page}</button>
-                                </div>`
-                            )
-                            .join('')}
-                        </div>`
-                      : ''
-                  }
+
                   ${
                     cfg.includeBibtex
-                      ? `<pre style="margin:6px 0 0;padding:6px;background:var(--q-bibtex-ok);border:1px solid var(--q-verydark);font-size:10.5px;white-space:pre-wrap;">${escapeHtml(formatDocBibtex(d, ex))}</pre>`
+                      ? `<pre style="margin:8px 0 0;padding:8px;background:var(--q-bibtex-ok);border:1px solid var(--q-verydark);font-size:10.5px;white-space:pre-wrap;">${escapeHtml(formatDocBibtex(d, ex))}</pre>`
                       : ''
                   }
                 </div>`;
@@ -2027,6 +2216,11 @@ export function renderAnnotationReportViewerTab(
     btn.addEventListener('click', () =>
       onOpenDocAtPage(btn.dataset.repOpen!, Number(btn.dataset.repPage) || 1)
     )
+  );
+  container.querySelectorAll<HTMLButtonElement>('[data-rep-copy-cite]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      navigator.clipboard?.writeText(btn.dataset.repCopyCite!).catch(() => {});
+    })
   );
 }
 

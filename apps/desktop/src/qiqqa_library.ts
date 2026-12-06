@@ -156,38 +156,14 @@ function docFacetValues(
   }
 }
 
-function scoreDocQuery(d: DocRecord, query: string): number {
-  const q = query.trim().toLowerCase();
-  if (!q) return 100;
-  // Support Qiqqa field syntax: author:foo year:2024 tag:bar
-  const tokens = q.split(/\s+/).filter(Boolean);
-  let matched = 0;
-  for (const tok of tokens) {
-    if (tok === 'and' || tok === 'or' || tok === 'not') {
-      matched += 1;
-      continue;
-    }
-    if (tok.startsWith('author:')) {
-      if (d.authors_display.toLowerCase().includes(tok.slice(7))) matched += 1;
-    } else if (tok.startsWith('year:')) {
-      if (String(d.year ?? '').includes(tok.slice(5))) matched += 1;
-    } else if (tok.startsWith('tag:')) {
-      const tv = tok.slice(4);
-      if (d.tags.some((t) => t.toLowerCase().includes(tv)) || d.auto_tags.some((t) => t.toLowerCase().includes(tv))) {
-        matched += 1;
-      }
-    } else if (tok.startsWith('title:')) {
-      if (d.title.toLowerCase().includes(tok.slice(6))) matched += 1;
-    } else if (tok.startsWith('venue:')) {
-      if (d.venue.toLowerCase().includes(tok.slice(6))) matched += 1;
-    } else {
-      const clean = tok.replace(/^"+|"+$/g, '');
-      const hay = `${d.title} ${d.authors_display} ${d.venue} ${d.citekey} ${d.doi ?? ''} ${d.tags.join(' ')} ${d.auto_tags.join(' ')} ${d.abstract_text}`.toLowerCase();
-      if (hay.includes(clean)) matched += 1;
-    }
-  }
-  if (matched === 0) return 0;
-  return Math.round((matched / tokens.length) * 100);
+import {
+  evaluateQiqqaAdvancedQuery,
+  getSearchHistory,
+  recordSearchHistory,
+} from './synthetic_pdf';
+
+function scoreDocQuery(d: DocRecord, query: string, extra?: DocExtraUserMeta): number {
+  return evaluateQiqqaAdvancedQuery(d, query, extra);
 }
 
 export function applyLibraryFilters(
@@ -213,7 +189,7 @@ export function applyLibraryFilters(
       const pass = sel.negate ? !rawMatch : rawMatch;
       if (!pass) return;
     }
-    const sc = scoreDocQuery(d, query);
+    const sc = scoreDocQuery(d, query, extra);
     if (query.trim() && sc <= 0) return;
     out.push({ doc: d, score: sc, origIdx });
   });
@@ -294,6 +270,7 @@ export interface QiqqaLibraryCtx {
   onAddWatchFolder: () => void;
   onAddVanilla: () => void;
   onImportThirdParty: () => void;
+  onCopyAnotherLibrary?: () => void;
   onSyncLibrary: (full: boolean) => void;
   onOpenSyncDetails: () => void;
   onEditLibrary: () => void;
@@ -312,6 +289,8 @@ export interface QiqqaLibraryCtx {
   onExportWordDocx: () => void;
   onExportCitationMatrixExcel: () => void;
   onExportAnnotationsJson: () => void;
+  onExportBundleLibrary?: () => void;
+  onOpenManualTab?: () => void;
   onRefreshAutoTags: () => void;
   onOpenAutoTagListsModal: () => void;
   onAttachFileToVanilla: (doc: DocRecord) => void;
@@ -694,7 +673,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     }
   }
 
-  // Toolbar popups (1-for-1 with LibraryControl.xaml)
+  // Toolbar popups (1-for-1 with LibraryControl.xaml + v80-v89 Manual)
   const btnAdd = container.querySelector<HTMLElement>('#lc-btn-add');
   btnAdd?.addEventListener('click', () => {
     openPopupBelowButton(btnAdd, [
@@ -706,6 +685,14 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         label: 'Import from another Reference Manager...',
         iconName: 'import',
         onClick: ctx.onImportThirdParty,
+      },
+      {
+        label: 'Copy Another Library...',
+        iconName: 'copy',
+        onClick: () =>
+          ctx.onCopyAnotherLibrary
+            ? ctx.onCopyAnotherLibrary()
+            : ctx.onToast('Select documents in source library and choose Copy to Library'),
       },
       {
         label: 'Recover unregistered PDFs in this library',
@@ -720,7 +707,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     openPopupBelowButton(btnSync, [
       { label: 'Full Sync (Metadata + Documents)', iconName: 'sync', onClick: () => ctx.onSyncLibrary(true) },
       { label: 'Partial Sync (Metadata Only)', iconName: 'sync', onClick: () => ctx.onSyncLibrary(false) },
-      { label: 'Sync Details (Cloud-Folder & LAN P2P)', iconName: 'settings', onClick: ctx.onOpenSyncDetails },
+      { label: 'Create/Join Intranet Sync-Point & LAN P2P', iconName: 'settings', onClick: ctx.onOpenSyncDetails },
       { kind: 'separator' },
       { label: 'Edit Library Details', iconName: 'notes', onClick: ctx.onEditLibrary },
       { label: 'Delete Library', iconName: 'trash', onClick: ctx.onDeleteLibrary },
@@ -784,16 +771,41 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         iconName: 'report',
         onClick: ctx.onExportAnnotationsJson,
       },
+      { kind: 'separator' },
+      {
+        label: 'Build Bundle Library (.qiqqa-bundle)',
+        iconName: 'book',
+        onClick: () =>
+          ctx.onExportBundleLibrary
+            ? ctx.onExportBundleLibrary()
+            : ctx.onExportAnnotationsJson(),
+      },
     ]);
   });
 
-  // Search & Filter Overview
+  // Search & Persistent Search History
   const qInput = container.querySelector<HTMLInputElement>('#lc-quick-search');
+  if (qInput) {
+    const hist = getSearchHistory();
+    if (hist.length > 0) {
+      qInput.setAttribute('list', 'lc-search-history-dl');
+      const dl = document.createElement('datalist');
+      dl.id = 'lc-search-history-dl';
+      dl.innerHTML = hist.map((h) => `<option value="${escapeHtml(h)}"></option>`).join('');
+      qInput.parentElement?.appendChild(dl);
+    }
+  }
   qInput?.addEventListener('input', () => ctx.onSearchChange(qInput.value));
   qInput?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') ctx.onRunGroundedQa(qInput.value);
+    if (e.key === 'Enter') {
+      recordSearchHistory(qInput.value);
+      ctx.onRunGroundedQa(qInput.value);
+    }
   });
-  container.querySelector('#lc-ask-qa')?.addEventListener('click', () => ctx.onRunGroundedQa(qInput?.value));
+  container.querySelector('#lc-ask-qa')?.addEventListener('click', () => {
+    if (qInput?.value) recordSearchHistory(qInput.value);
+    ctx.onRunGroundedQa(qInput?.value);
+  });
   container.querySelector('#lc-search-help')?.addEventListener('click', () =>
     openLuceneSearchHelpModal((q) => ctx.onRunGroundedQa(q))
   );
@@ -843,7 +855,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   );
   wireFilterExplorerEvents(container, f, ctx);
 
-  // Wire Catalog Rows (click, dblclick, right-click context menu, hover preview popup, Ctrl+A)
+  // Wire Catalog Rows (click, Shift+Click range select, Ctrl+Click toggle, dblclick, right-click, hover, Ctrl+A)
   let hoverTimer: number | null = null;
   const removeHoverPopup = () => {
     if (hoverTimer !== null) {
@@ -860,6 +872,19 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
 
     rowEl.addEventListener('click', (ev) => {
       if ((ev.target as HTMLElement).tagName === 'INPUT') return;
+      // Qiqqa Manual Ch. 4: Shift+Click selects a contiguous range of documents!
+      if (ev.shiftKey && sel) {
+        const idxA = filteredDocs.findIndex((d) => d.id === sel.id);
+        const idxB = filteredDocs.findIndex((d) => d.id === id);
+        if (idxA >= 0 && idxB >= 0) {
+          const [lo, hi] = idxA <= idxB ? [idxA, idxB] : [idxB, idxA];
+          const rangeIds = filteredDocs.slice(lo, hi + 1).map((d) => d.id);
+          f.checkedDocIds = Array.from(new Set([...f.checkedDocIds, ...rangeIds]));
+          ctx.onToast(`Selected range of ${rangeIds.length} documents`);
+          ctx.onRerender();
+          return;
+        }
+      }
       if (ev.ctrlKey || ev.metaKey) {
         if (checkedSet.has(id)) f.checkedDocIds = f.checkedDocIds.filter((x) => x !== id);
         else f.checkedDocIds.push(id);
@@ -885,6 +910,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
       const mx = ev.clientX;
       const my = ev.clientY;
       hoverTimer = window.setTimeout(() => {
+        if (!rowEl.isConnected) return;
         showLibraryIndexHoverPopup(mx, my, doc);
       }, 520);
     });
@@ -1013,13 +1039,54 @@ function renderActiveFilterTabHtml(f: LibraryFilterState, ctx: QiqqaLibraryCtx):
     facet.sortAlpha ? a[0].localeCompare(b[0]) : b[1] - a[1] || a[0].localeCompare(b[0])
   );
 
+  // Qiqqa Manual Ch. 4: Hierarchical Co-Occurring Tag Drill-Down Tree!
+  // When a tag is selected, compute co-occurring sub-tags across matching docs and expand indented beneath it.
+  const renderEntryWithSubTree = (val: string, cnt: number): string => {
+    const isSel = facet.selected.includes(val);
+    let childHtml = '';
+    if (isSel && (tab === 'tags' || tab === 'autotags') && val !== '(untagged)' && val !== '(none)') {
+      const coCounts = new Map<string, number>();
+      ctx.allDocs.forEach((d, idx) => {
+        const vals = docFacetValues(d, idx, tab, ctx.getExtra(d), ctx.themes);
+        if (vals.includes(val)) {
+          for (const other of vals) {
+            if (other !== val && other !== '(untagged)' && other !== '(none)') {
+              coCounts.set(other, (coCounts.get(other) ?? 0) + 1);
+            }
+          }
+        }
+      });
+      const coRows = Array.from(coCounts.entries()).sort((a, b) => b[1] - a[1]);
+      if (coRows.length > 0) {
+        childHtml = `<div class="tag-tree-children">
+          ${coRows
+            .map(([subTag, subCnt]) => {
+              const subSel = facet.selected.includes(subTag);
+              return `<button class="explorer-item tag-tree-child ${subSel ? 'selected' : ''}" data-exp-subtag="${escapeHtml(subTag)}" title="Co-occurring sub-tag under '${escapeHtml(val)}' — click to drill down (AND)">
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">↳ ${escapeHtml(subTag)}</span>
+                <span style="color:var(--q-muted);font-size:10px;">(${subCnt})</span>
+              </button>`;
+            })
+            .join('')}
+        </div>`;
+      }
+    }
+    return `
+      <button class="explorer-item ${isSel ? 'selected' : ''}" data-exp-val="${escapeHtml(val)}" title="Click to filter; Ctrl+Click to combine multiple terms">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${isSel && (tab === 'tags' || tab === 'autotags') ? '▾ ' : ''}${escapeHtml(val)}</span>
+        <span style="color:var(--q-muted);font-size:10.5px;">(${cnt})</span>
+      </button>
+      ${childHtml}
+    `;
+  };
+
   return `
     <div class="explorer-bool-bar">
       <button class="aug-small-btn" id="exp-refresh" style="padding:1px 4px;" title="Refresh explorer">↻</button>
       <label><input type="radio" name="exp-op" value="AND" ${facet.op === 'AND' ? 'checked' : ''}/>AND</label>
       <label><input type="radio" name="exp-op" value="OR" ${facet.op === 'OR' ? 'checked' : ''}/>OR</label>
       <label><input type="checkbox" id="exp-not" ${facet.negate ? 'checked' : ''}/>NOT</label>
-      <label><input type="checkbox" id="exp-sort" ${facet.sortAlpha ? 'checked' : ''}/>A–Z</label>
+      <label><input type="checkbox" id="exp-sort" ${facet.sortAlpha ? 'checked' : ''}/>Sort?</label>
     </div>
     ${
       tab === 'autotags'
@@ -1030,18 +1097,10 @@ function renderActiveFilterTabHtml(f: LibraryFilterState, ctx: QiqqaLibraryCtx):
         : ''
     }
     <div class="explorer-list">
-      ${entries
-        .map(([val, cnt]) => {
-          const isSel = facet.selected.includes(val);
-          return `<button class="explorer-item ${isSel ? 'selected' : ''}" data-exp-val="${escapeHtml(val)}" title="Click to filter; Ctrl+Click to combine multiple terms">
-            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(val)}</span>
-            <span style="color:var(--q-muted);font-size:10.5px;">(${cnt})</span>
-          </button>`;
-        })
-        .join('')}
+      ${entries.map(([val, cnt]) => renderEntryWithSubTree(val, cnt)).join('')}
     </div>
     <div class="explorer-bottom-filter">
-      <input id="exp-term-filter" value="${escapeHtml(facet.termFilter)}" placeholder="Filter list (e.g. fsrs;ocr)..." />
+      <input id="exp-term-filter" value="${escapeHtml(facet.termFilter)}" placeholder="Enter keywords to filter..." />
       ${
         facet.selected.length > 0
           ? `<button class="aug-small-btn" id="exp-clear-tab" style="padding:1px 5px;font-size:10.5px;">Clr</button>`
@@ -1104,6 +1163,21 @@ function wireFilterExplorerEvents(
         } else {
           facet.selected = [val];
         }
+      }
+      ctx.onRerender();
+    })
+  );
+
+  // Hierarchical Co-Occurring Sub-Tag Drill-Down click handler!
+  container.querySelectorAll<HTMLButtonElement>('[data-exp-subtag]').forEach((btn) =>
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const sub = btn.dataset.expSubtag!;
+      facet.op = 'AND';
+      if (facet.selected.includes(sub)) {
+        facet.selected = facet.selected.filter((x) => x !== sub);
+      } else {
+        facet.selected.push(sub);
       }
       ctx.onRerender();
     })

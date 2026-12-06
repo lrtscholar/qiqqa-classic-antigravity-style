@@ -23,6 +23,7 @@ export type DockTabKind =
   | 'duplicates'
   | 'annreport'
   | 'crosssearch'
+  | 'manual'
   | 'settings'
   | 'word'
   | 'sheet'
