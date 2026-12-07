@@ -861,6 +861,14 @@ select option {
   cursor: pointer;
   padding: 0 3px;
 }
+/* Link-style buttons outside running text (keyword rows, citekeys, "Open Full Library") are
+   real targets: give them the WCAG 2.5.8 minimum whatever the installed fonts measure. */
+button.q-hyperlink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  vertical-align: middle;
+}
 
 .q-hyperlink:hover {
   opacity: 0.8;
