@@ -1327,15 +1327,8 @@ function buildSeedAnkiState(): AnkiSuiteState {
     },
   };
 
-  // Seed realistic scholarly review history across recent weeks (creates an active 7-day streak!)
+  // A fresh profile has no review history: streaks and heatmaps start empty and fill from real reviews.
   const reviewHistoryByDay: Record<string, number> = {};
-  for (let d = 0; d < 120; d++) {
-    if (d <= 6) {
-      reviewHistoryByDay[offsetIsoDate(-d)] = 8 + ((d * 5 + 3) % 14);
-    } else if (d % 3 !== 0) {
-      reviewHistoryByDay[offsetIsoDate(-d)] = 4 + ((d * 7) % 18);
-    }
-  }
 
   return {
     decks: [
@@ -1523,7 +1516,7 @@ function ensureKnowledgeSuiteStyles(): void {
       align-items: center;
       padding: 1px 6px;
       border-radius: 999px;
-      font-size: 11px;
+      font-size: max(11px, calc(11px * var(--q-fs, 1)));
       font-weight: 600;
       background: color-mix(in srgb, var(--q-link, #2c4f9e) 14%, var(--q-surface, #f8f5ee));
       color: var(--q-link, #2c4f9e);
@@ -1592,7 +1585,7 @@ function ensureKnowledgeSuiteStyles(): void {
     }
     .fks-btn-xs {
       padding: 2px 6px;
-      font-size: 11px;
+      font-size: max(11px, calc(11px * var(--q-fs, 1)));
       border-radius: 4px;
     }
     .fks-body {
@@ -1652,7 +1645,7 @@ function ensureKnowledgeSuiteStyles(): void {
       border-bottom: 1px solid color-mix(in srgb, var(--q-veryverydark, #2a2420) 20%, transparent);
     }
     .fks-section-title {
-      font-size: 11px;
+      font-size: max(11px, calc(11px * var(--q-fs, 1)));
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.05em;
@@ -1709,7 +1702,7 @@ function ensureKnowledgeSuiteStyles(): void {
       grid-template-columns: repeat(7, 1fr);
       gap: 2px;
       text-align: center;
-      font-size: 10.5px;
+      font-size: max(11px, calc(10.5px * var(--q-fs, 1)));
       margin-top: 4px;
     }
     .fks-minical-day {
@@ -1720,7 +1713,7 @@ function ensureKnowledgeSuiteStyles(): void {
       border: none;
       background: transparent;
       color: var(--q-text, #2a2420);
-      font-size: 10.5px;
+      font-size: max(11px, calc(10.5px * var(--q-fs, 1)));
     }
     .fks-minical-day:hover {
       background: color-mix(in srgb, var(--q-link, #2c4f9e) 18%, transparent);
@@ -1937,7 +1930,7 @@ function ensureKnowledgeSuiteStyles(): void {
     }
     .fks-cnode-hdr {
       padding: 4px 8px;
-      font-size: 11px;
+      font-size: max(11px, calc(11px * var(--q-fs, 1)));
       font-weight: 700;
       cursor: grab;
       display: flex;
@@ -1950,7 +1943,7 @@ function ensureKnowledgeSuiteStyles(): void {
     .fks-cnode-body {
       flex: 1;
       padding: 7px 9px;
-      font-size: 11.5px;
+      font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
       overflow: auto;
     }
     .fks-cnode-resize {
@@ -2956,8 +2949,8 @@ function executeDataviewQueryHtml(
     const itemsHtml = filtered
       .map((r) =>
         r.kind === 'note'
-          ? `<li><a class="fks-wikilink" data-fks-open-note="${escapeHtml(r.id)}">${escapeHtml(r.title)}</a> <span style="color:var(--q-muted);font-size:11px;">(${escapeHtml(String(r.fields.folder ?? ''))})</span></li>`
-          : `<li><a class="fks-citekey-link" data-fks-open-doc="${escapeHtml(r.id)}">@${escapeHtml(String(r.fields.citekey || r.id.slice(0, 8)))} — ${escapeHtml(r.title)}</a> <span style="color:var(--q-muted);font-size:11px;">(${escapeHtml(String(r.fields.year || 'n.d.'))})</span></li>`
+          ? `<li><a class="fks-wikilink" data-fks-open-note="${escapeHtml(r.id)}">${escapeHtml(r.title)}</a> <span style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));">(${escapeHtml(String(r.fields.folder ?? ''))})</span></li>`
+          : `<li><a class="fks-citekey-link" data-fks-open-doc="${escapeHtml(r.id)}">@${escapeHtml(String(r.fields.citekey || r.id.slice(0, 8)))} — ${escapeHtml(r.title)}</a> <span style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));">(${escapeHtml(String(r.fields.year || 'n.d.'))})</span></li>`
       )
       .join('');
     return `<div class="fks-callout">
@@ -2993,7 +2986,7 @@ function executeDataviewQueryHtml(
       const primaryLink =
         r.kind === 'note'
           ? `<a class="fks-wikilink" data-fks-open-note="${escapeHtml(r.id)}">${escapeHtml(r.title)}</a>`
-          : `<a class="fks-citekey-link" data-fks-open-doc="${escapeHtml(r.id)}">@${escapeHtml(String(r.fields.citekey || r.id.slice(0, 8)))}</a> <span style="font-size:11.5px;">${escapeHtml(r.title)}</span>`;
+          : `<a class="fks-citekey-link" data-fks-open-doc="${escapeHtml(r.id)}">@${escapeHtml(String(r.fields.citekey || r.id.slice(0, 8)))}</a> <span style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">${escapeHtml(r.title)}</span>`;
 
       const tds = effectiveCols
         .map((c) => {
@@ -3012,7 +3005,7 @@ function executeDataviewQueryHtml(
     .join('');
 
   return `<div style="margin:10px 0;">
-    <div style="font-size:11px;font-weight:700;color:var(--q-muted);margin-bottom:3px;">📊 Live Dataview TABLE (${filtered.length} rows)</div>
+    <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);margin-bottom:3px;">📊 Live Dataview TABLE (${filtered.length} rows)</div>
     <table class="fks-table">
       <thead><tr>${ths}</tr></thead>
       <tbody>${trs || `<tr><td colspan="${effectiveCols.length + 1}" style="color:var(--q-muted);">No matching items for query.</td></tr>`}</tbody>
@@ -3167,7 +3160,7 @@ function renderObsidianMarkdownToHtml(
         );
         out.push(
           `<div class="fks-transclude">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:11.5px;font-weight:700;color:var(--q-link);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-link);">
               <span>⧉ Transcluded: ${escapeHtml(targetNote.title)}</span>
               <button class="fks-btn fks-btn-xs" data-fks-open-note="${escapeHtml(targetNote.id)}">Open Note ↗</button>
             </div>
@@ -3896,7 +3889,7 @@ function renderObsidianSubSuite(
           .map(
             (n) => `<div class="fks-note-item ${n.id === activeNote.id ? 'is-active' : ''}" data-obs-select-note="${escapeHtml(n.id)}">
               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(n.title)}">${n.pinned ? '📌 ' : ''}${escapeHtml(n.title)}</span>
-              <span style="font-size:10px;opacity:0.7;">${n.frontmatter.status === 'evergreen' ? '🌲' : n.frontmatter.status === 'budding' ? '🌿' : n.frontmatter.status === 'literature' ? '📖' : n.frontmatter.status === 'log' ? '🗓️' : '🌱'}</span>
+              <span style="font-size:max(11px, calc(10px * var(--q-fs, 1)));opacity:0.7;">${n.frontmatter.status === 'evergreen' ? '🌲' : n.frontmatter.status === 'budding' ? '🌿' : n.frontmatter.status === 'literature' ? '📖' : n.frontmatter.status === 'log' ? '🗓️' : '🌱'}</span>
             </div>`
           )
           .join('')}
@@ -3970,7 +3963,7 @@ function renderObsidianSubSuite(
           ${svgEdges}
           ${svgNodes}
         </svg>
-        <div style="position:absolute;left:12px;bottom:10px;font-size:11px;color:var(--q-muted);background:var(--q-surface);padding:4px 8px;border-radius:5px;border:1px solid color-mix(in srgb,var(--q-veryverydark) 20%,transparent);">
+        <div style="position:absolute;left:12px;bottom:10px;font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);background:var(--q-surface);padding:4px 8px;border-radius:5px;border:1px solid color-mix(in srgb,var(--q-veryverydark) 20%,transparent);">
           Drag any node to pin position · Double-click Note/@Paper/#Tag to jump · Red = Orphan Zettel
         </div>
       </div>
@@ -4028,7 +4021,7 @@ function renderObsidianSubSuite(
             findNoteByTarget(obs.notes, cn.file || '');
           hdrTitle = `📄 ${linkedNote ? linkedNote.title : cn.file || 'Vault Note'}`;
           innerContent = linkedNote
-            ? `<div style="font-size:11px;opacity:0.9;">${escapeHtml(linkedNote.body.slice(0, 170))}…</div>
+            ? `<div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));opacity:0.9;">${escapeHtml(linkedNote.body.slice(0, 170))}…</div>
                <button class="fks-btn fks-btn-xs" style="margin-top:5px;" data-fks-open-note="${escapeHtml(linkedNote.id)}">Open Zettel ↗</button>`
             : `<div>Note reference</div>`;
         } else if (cn.type === 'link') {
@@ -4036,12 +4029,12 @@ function renderObsidianSubSuite(
           hdrTitle = `📚 @${linkedDoc?.citekey || 'Paper'}`;
           innerContent = linkedDoc
             ? `<div style="font-weight:600;">${escapeHtml(linkedDoc.title)}</div>
-               <div style="font-size:10.5px;color:var(--q-muted);">${escapeHtml(linkedDoc.authors_display)} (${linkedDoc.year ?? 'n.d.'})</div>
+               <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(linkedDoc.authors_display)} (${linkedDoc.year ?? 'n.d.'})</div>
                <button class="fks-btn fks-btn-xs" style="margin-top:5px;" data-fks-open-doc="${escapeHtml(linkedDoc.id)}">↗ Open PDF</button>`
             : `<div>${escapeHtml(cn.url || 'Paper Card')}</div>`;
         } else {
           hdrTitle = '🟨 Sticky Synthesis';
-          innerContent = `<textarea class="fks-textarea" data-cnode-text="${escapeHtml(cn.id)}" style="width:100%;height:calc(100% - 6px);border:none;background:transparent;resize:none;font-size:11.5px;box-sizing:border-box;">${escapeHtml(cn.text || '')}</textarea>`;
+          innerContent = `<textarea class="fks-textarea" data-cnode-text="${escapeHtml(cn.id)}" style="width:100%;height:calc(100% - 6px);border:none;background:transparent;resize:none;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));box-sizing:border-box;">${escapeHtml(cn.text || '')}</textarea>`;
         }
 
         return `<div class="fks-cnode" data-cnode-id="${escapeHtml(cn.id)}" style="left:${cn.x}px;top:${cn.y}px;width:${cn.width}px;height:${cn.height}px;border-top:3px solid ${accent};">
@@ -4131,7 +4124,7 @@ function renderObsidianSubSuite(
         <button class="fks-btn fks-btn-xs" id="obs-toggle-yaml" title="Toggle Raw YAML Frontmatter">${obs.showRawYaml ? 'Structured Props' : 'YAML ---'}</button>
         <button class="fks-btn fks-btn-xs" id="obs-delete-note" title="Delete Active Note">🗑️</button>
       </div>
-      <div class="fks-fm-box" style="padding-top:5px;padding-bottom:5px;font-size:11.5px;">
+      <div class="fks-fm-box" style="padding-top:5px;padding-bottom:5px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
         <span style="color:var(--q-muted);font-weight:600;">Tags:</span>
         ${activeNote.frontmatter.tags
           .map(
@@ -4139,11 +4132,11 @@ function renderObsidianSubSuite(
               `<span class="fks-badge">#${escapeHtml(t)} <span data-obs-rm-tag="${escapeHtml(t)}" style="cursor:pointer;margin-left:4px;">×</span></span>`
           )
           .join('')}
-        <input class="fks-input" id="obs-add-tag-input" placeholder="+ tag ⏎" style="width:82px;padding:2px 6px;font-size:11px;" />
+        <input class="fks-input" id="obs-add-tag-input" aria-label="Add tag" placeholder="+ tag ⏎" style="width:82px;padding:2px 6px;font-size:max(11px, calc(11px * var(--q-fs, 1)));" />
         <span style="color:var(--q-muted);font-weight:600;margin-left:6px;">Aliases:</span>
-        <input class="fks-input" id="obs-aliases-input" value="${escapeHtml(activeNote.frontmatter.aliases.join(', '))}" placeholder="comma-separated" style="width:130px;padding:2px 6px;font-size:11px;" />
+        <input class="fks-input" id="obs-aliases-input" aria-label="Aliases" value="${escapeHtml(activeNote.frontmatter.aliases.join(', '))}" placeholder="comma-separated" style="width:130px;padding:2px 6px;font-size:max(11px, calc(11px * var(--q-fs, 1)));" />
         <span style="color:var(--q-muted);font-weight:600;margin-left:6px;">Citekey:</span>
-        <input class="fks-input" id="obs-citekey-input" value="${escapeHtml(activeNote.frontmatter.citekey)}" placeholder="@citekey" style="width:105px;padding:2px 6px;font-size:11px;" />
+        <input class="fks-input" id="obs-citekey-input" aria-label="Citekey" value="${escapeHtml(activeNote.frontmatter.citekey)}" placeholder="@citekey" style="width:105px;padding:2px 6px;font-size:max(11px, calc(11px * var(--q-fs, 1)));" />
         ${matchedDoc ? `<button class="fks-btn fks-btn-xs fks-btn-primary" data-fks-open-doc="${escapeHtml(matchedDoc.id)}">↗ PDF</button>` : ''}
       </div>
 
@@ -4175,7 +4168,7 @@ function renderObsidianSubSuite(
           obs.workspaceMode !== 'preview'
             ? `<div class="fks-editor-col">
                 <div id="obs-editor-popover" class="fks-popover" style="display:none;"></div>
-                <textarea class="fks-editor-textarea" id="obs-md-textarea" spellcheck="false" placeholder="Write Markdown, type '/' for commands or '[[' to autocomplete notes & @papers...">${escapeHtml(editorValue)}</textarea>
+                <textarea class="fks-editor-textarea" id="obs-md-textarea" aria-label="Note text (Markdown)" spellcheck="false" placeholder="Write Markdown, type '/' for commands or '[[' to autocomplete notes & @papers...">${escapeHtml(editorValue)}</textarea>
               </div>`
             : ''
         }
@@ -4192,12 +4185,12 @@ function renderObsidianSubSuite(
     <!-- Left Slip-Box Explorer & Mini Calendar -->
     <aside class="fks-sidebar">
       <div style="display:flex;gap:4px;">
-        <input class="fks-input" id="obs-vault-search" value="${escapeHtml(obs.searchQuery)}" placeholder="Search vault, #tags, @citekey…" style="flex:1;" />
+        <input class="fks-input" id="obs-vault-search" aria-label="Search vault" value="${escapeHtml(obs.searchQuery)}" placeholder="Search vault, #tags, @citekey…" style="flex:1;" />
         <button class="fks-btn fks-btn-xs fks-btn-primary" id="obs-new-zettel" title="New Permanent Zettel">+ Note</button>
       </div>
 
       <div style="display:flex;gap:4px;flex-wrap:wrap;">
-        <select class="fks-select" id="obs-template-select" style="flex:1;font-size:11.5px;">
+        <select class="fks-select" id="obs-template-select" style="flex:1;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
           <option value="">+ From Template…</option>
           <option value="zettel">🌱 Permanent Atomic Zettel</option>
           <option value="lit">📖 Literature Synthesis Note</option>
@@ -4211,7 +4204,7 @@ function renderObsidianSubSuite(
       ${
         ctx.docs.length > 0
           ? `<div style="display:flex;gap:4px;">
-              <select class="fks-select" id="obs-lit-doc-picker" style="flex:1;font-size:11px;">
+              <select class="fks-select" id="obs-lit-doc-picker" style="flex:1;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
                 <option value="">Make literature note from paper…</option>
                 ${ctx.docs.map((d) => `<option value="${escapeHtml(d.id)}">@${escapeHtml(d.citekey || d.id.slice(0, 8))} — ${escapeHtml(d.title.slice(0, 34))}</option>`).join('')}
               </select>
@@ -4221,7 +4214,7 @@ function renderObsidianSubSuite(
 
       <!-- Mini Calendar Picker -->
       <div class="fks-minical">
-        <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;font-weight:700;">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));font-weight:700;">
           <button class="fks-btn fks-btn-xs" id="obs-cal-prev">‹</button>
           <span>🗓️ Lab Logs · ${calYear}-${String(calMonth + 1).padStart(2, '0')}</span>
           <button class="fks-btn fks-btn-xs" id="obs-cal-next">›</button>
@@ -4234,7 +4227,7 @@ function renderObsidianSubSuite(
 
       <!-- Tag & Status Filters -->
       <div style="display:flex;gap:4px;align-items:center;">
-        <select class="fks-select" id="obs-status-filter" style="flex:1;font-size:11px;">
+        <select class="fks-select" id="obs-status-filter" style="flex:1;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
           <option value="all" ${obs.activeStatusFilter === 'all' ? 'selected' : ''}>All Maturity</option>
           <option value="evergreen" ${obs.activeStatusFilter === 'evergreen' ? 'selected' : ''}>🌲 Evergreen</option>
           <option value="budding" ${obs.activeStatusFilter === 'budding' ? 'selected' : ''}>🌿 Budding</option>
@@ -4289,7 +4282,7 @@ function renderObsidianSubSuite(
           <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'graph' ? 'fks-btn-primary' : ''}" data-obs-mode="graph">🕸️ Force Graph</button>
           <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'canvas' ? 'fks-btn-primary' : ''}" data-obs-mode="canvas">🎨 JSONCanvas</button>
         </div>
-        <div style="font-size:11px;color:var(--q-muted);">
+        <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">
           ${activeNote.body.trim().split(/\s+/).filter(Boolean).length} words · Updated ${escapeHtml(activeNote.updatedAt.slice(0, 16).replace('T', ' '))}
         </div>
       </div>
@@ -4302,12 +4295,12 @@ function renderObsidianSubSuite(
         <div class="fks-section-title"><span>↩ Linked Backlinks</span><span class="fks-badge">${backlinks.length}</span></div>
         ${
           backlinks.length === 0
-            ? `<div style="font-size:11.5px;color:var(--q-muted);margin-top:4px;">No incoming <code>[[${escapeHtml(activeNote.title)}]]</code> links yet.</div>`
+            ? `<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);margin-top:4px;">No incoming <code>[[${escapeHtml(activeNote.title)}]]</code> links yet.</div>`
             : backlinks
                 .map(
                   (bn) => `<div style="margin-top:6px;padding:6px 8px;border-radius:5px;background:var(--q-surface);border:1px solid color-mix(in srgb,var(--q-veryverydark) 18%,transparent);">
                     <a class="fks-wikilink" data-fks-open-note="${escapeHtml(bn.id)}">${escapeHtml(bn.title)}</a>
-                    <div style="font-size:11px;color:var(--q-muted);margin-top:2px;">${escapeHtml(bn.folder)}</div>
+                    <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);margin-top:2px;">${escapeHtml(bn.folder)}</div>
                   </div>`
                 )
                 .join('')
@@ -4318,20 +4311,20 @@ function renderObsidianSubSuite(
         <div class="fks-section-title"><span>↪ Outgoing Links</span><span class="fks-badge">${uniqueOutgoing.length}</span></div>
         ${
           uniqueOutgoing.length === 0
-            ? `<div style="font-size:11.5px;color:var(--q-muted);margin-top:4px;">Use <code>[[Note]]</code> or <code>[[@citekey]]</code> to weave slip-box links.</div>`
+            ? `<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);margin-top:4px;">Use <code>[[Note]]</code> or <code>[[@citekey]]</code> to weave slip-box links.</div>`
             : `<div style="display:flex;flex-direction:column;gap:4px;margin-top:5px;">
                 ${uniqueOutgoing
                   .map((target) => {
                     if (target.startsWith('@')) {
                       const doc = findDocByCitekeyOrId(ctx.docs, target);
                       return doc
-                        ? `<div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;"><span>📄 ${escapeHtml(target)}</span><button class="fks-btn fks-btn-xs" data-fks-open-doc="${escapeHtml(doc.id)}">↗ PDF</button></div>`
-                        : `<div style="font-size:11.5px;color:var(--q-muted);">📄 ${escapeHtml(target)}</div>`;
+                        ? `<div style="display:flex;justify-content:space-between;align-items:center;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"><span>📄 ${escapeHtml(target)}</span><button class="fks-btn fks-btn-xs" data-fks-open-doc="${escapeHtml(doc.id)}">↗ PDF</button></div>`
+                        : `<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">📄 ${escapeHtml(target)}</div>`;
                     }
                     const dst = findNoteByTarget(obs.notes, target);
                     return dst
                       ? `<a class="fks-wikilink" data-fks-open-note="${escapeHtml(dst.id)}" style="align-self:flex-start;">${escapeHtml(dst.title)}</a>`
-                      : `<div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;"><span style="opacity:0.8;">${escapeHtml(target)}</span><button class="fks-btn fks-btn-xs" data-fks-create-note="${escapeHtml(target)}">+ Create</button></div>`;
+                      : `<div style="display:flex;justify-content:space-between;align-items:center;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"><span style="opacity:0.8;">${escapeHtml(target)}</span><button class="fks-btn fks-btn-xs" data-fks-create-note="${escapeHtml(target)}">+ Create</button></div>`;
                   })
                   .join('')}
               </div>`
@@ -4343,21 +4336,21 @@ function renderObsidianSubSuite(
           <span>🔍 Unlinked Mentions</span>
           <span class="fks-badge fks-badge-warn">${unlinkedHits.length}</span>
         </div>
-        <div style="font-size:10.5px;color:var(--q-muted);margin:3px 0 6px;">
+        <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);margin:3px 0 6px;">
           Scans all vault notes &amp; library citekeys for plain-text matches:
         </div>
         ${
           unlinkedHits.length === 0
-            ? `<div style="font-size:11.5px;color:var(--q-muted);">All detected mentions are already linked!</div>`
+            ? `<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">All detected mentions are already linked!</div>`
             : unlinkedHits
                 .map(
                   (hit, idx) => `<div style="margin-bottom:6px;padding:6px 8px;border-radius:5px;background:var(--q-surface);border:1px solid color-mix(in srgb,var(--q-veryverydark) 20%,transparent);">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
-                      <strong style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(hit.sourceNoteTitle)}</strong>
+                      <strong style="font-size:max(11px, calc(11px * var(--q-fs, 1)));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(hit.sourceNoteTitle)}</strong>
                       <button class="fks-btn fks-btn-xs fks-btn-primary" data-obs-link-hit="${idx}">[Link]</button>
                     </div>
-                    <div style="font-size:10.5px;color:var(--q-muted);margin-top:3px;">Match: <code>${escapeHtml(hit.matchedTerm)}</code> → <code>${escapeHtml(hit.replacementLink)}</code></div>
-                    <div style="font-size:10.5px;opacity:0.82;margin-top:2px;">${escapeHtml(hit.snippet)}</div>
+                    <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);margin-top:3px;">Match: <code>${escapeHtml(hit.matchedTerm)}</code> → <code>${escapeHtml(hit.replacementLink)}</code></div>
+                    <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));opacity:0.82;margin-top:2px;">${escapeHtml(hit.snippet)}</div>
                   </div>`
                 )
                 .join('')
@@ -4760,12 +4753,12 @@ function renderObsidianSubSuite(
       },
     ];
 
-    popoverEl.innerHTML = `<div style="font-size:10.5px;font-weight:700;color:var(--q-muted);padding:2px 6px;">Slash Commands</div>
+    popoverEl.innerHTML = `<div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);padding:2px 6px;">Slash Commands</div>
       ${commands
         .map(
           (c, i) => `<button class="fks-popover-item" data-slash-idx="${i}">
             <strong>${escapeHtml(c.label)}</strong>
-            <span style="font-size:10.5px;color:var(--q-muted);">${escapeHtml(c.desc)}</span>
+            <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(c.desc)}</span>
           </button>`
         )
         .join('')}`;
@@ -4866,13 +4859,13 @@ function renderObsidianSubSuite(
       }
 
       if (candidates.length > 0) {
-        popoverEl.innerHTML = `<div style="font-size:10.5px;font-weight:700;color:var(--q-muted);padding:2px 6px;">Link Note or @Paper</div>
+        popoverEl.innerHTML = `<div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);padding:2px 6px;">Link Note or @Paper</div>
           ${candidates
             .slice(0, 10)
             .map(
               (c, idx) => `<button class="fks-popover-item" data-wiki-idx="${idx}">
                 <strong>${escapeHtml(c.display)}</strong>
-                <span style="font-size:10.5px;color:var(--q-muted);">${escapeHtml(c.sub)}</span>
+                <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(c.sub)}</span>
               </button>`
             )
             .join('')}`;
@@ -5920,7 +5913,7 @@ function renderNotionSubSuite(
     }
     if (prop.type === 'tags') {
       const arr = Array.isArray(val) ? val : String(val ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-      return `<input class="fks-input" data-db-tags="${rid}::${pid}" value="${escapeHtml(arr.join(', '))}" placeholder="tag1, tag2" style="min-width:120px;" />`;
+      return `<input class="fks-input" data-db-tags="${rid}::${pid}" ${aria} value="${escapeHtml(arr.join(', '))}" placeholder="tag1, tag2" style="min-width:120px;" />`;
     }
     return `<span>${escapeHtml(String(val ?? ''))}</span>`;
   };
@@ -5942,7 +5935,7 @@ function renderNotionSubSuite(
       <table class="fks-table">
         <thead>
           <tr>
-            ${db.properties.map((p) => `<th>${escapeHtml(p.name)} <span style="font-weight:400;font-size:10px;color:var(--q-muted);">(${p.type})</span></th>`).join('')}
+            ${db.properties.map((p) => `<th>${escapeHtml(p.name)} <span style="font-weight:400;font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">(${p.type})</span></th>`).join('')}
             <th style="width:42px;"></th>
           </tr>
         </thead>
@@ -5967,10 +5960,10 @@ function renderNotionSubSuite(
                 const summary = computeColumnAggregation(db, visibleRows, p);
                 return `<td>
                   <div style="display:flex;flex-direction:column;gap:3px;">
-                    <select class="fks-select" data-db-agg="${escapeHtml(p.id)}" style="font-size:10.5px;padding:1px 4px;">
+                    <select class="fks-select" data-db-agg="${escapeHtml(p.id)}" style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));padding:1px 4px;">
                       ${aggOptions.map((ao) => `<option value="${ao.k}" ${(p.aggregation || 'none') === ao.k ? 'selected' : ''}>${ao.label}</option>`).join('')}
                     </select>
-                    ${summary ? `<span style="font-size:11px;color:var(--q-link);">${escapeHtml(summary)}</span>` : ''}
+                    ${summary ? `<span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-link);">${escapeHtml(summary)}</span>` : ''}
                   </div>
                 </td>`;
               })
@@ -6015,7 +6008,7 @@ function renderNotionSubSuite(
                   <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;">
                     ${prioProp && r.cells[prioProp.id] ? `<span class="fks-badge">${escapeHtml(String(r.cells[prioProp.id]))}</span>` : ''}
                     ${fBadge ? `<span class="fks-badge ${fBadge.tone === 'danger' ? 'fks-badge-danger' : fBadge.tone === 'warn' ? 'fks-badge-warn' : 'fks-badge-ok'}">${escapeHtml(fBadge.display)}</span>` : ''}
-                    ${r.checklist.length > 0 ? `<span style="font-size:10.5px;color:var(--q-muted);">☑ ${doneChk}/${r.checklist.length}</span>` : ''}
+                    ${r.checklist.length > 0 ? `<span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">☑ ${doneChk}/${r.checklist.length}</span>` : ''}
                     ${matchedDoc ? `<button class="fks-btn fks-btn-xs" data-fks-open-doc="${escapeHtml(matchedDoc.id)}">↗ @${escapeHtml(matchedDoc.citekey || matchedDoc.id.slice(0, 6))}</button>` : ''}
                   </div>
                   <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px;">
@@ -6056,13 +6049,13 @@ function renderNotionSubSuite(
         : [];
       const isToday = iso === todayIsoDate();
       dayCells += `<div class="fks-cal-cell" style="${isToday ? 'border-color:var(--q-link);box-shadow:inset 0 0 0 1px var(--q-link);' : ''}">
-        <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:700;">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;">
           <span>${day} ${isToday ? '· Today' : ''}</span>
           <button class="fks-btn fks-btn-xs" data-cal-add-date="${iso}" title="Add Entry on ${iso}">+</button>
         </div>
         ${dayRows
           .map(
-            (r) => `<div data-db-peek="${escapeHtml(r.id)}" style="cursor:pointer;padding:3px 5px;border-radius:4px;font-size:11px;background:color-mix(in srgb,var(--q-link) 14%,var(--q-surface));border-left:3px solid var(--q-link);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(String(r.cells.title ?? ''))}">
+            (r) => `<div data-db-peek="${escapeHtml(r.id)}" style="cursor:pointer;padding:3px 5px;border-radius:4px;font-size:max(11px, calc(11px * var(--q-fs, 1)));background:color-mix(in srgb,var(--q-link) 14%,var(--q-surface));border-left:3px solid var(--q-link);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(String(r.cells.title ?? ''))}">
               ${escapeHtml(String(r.cells.title ?? 'Untitled'))}${statusProp && r.cells[statusProp.id] ? ` · ${escapeHtml(String(r.cells[statusProp.id]))}` : ''}
             </div>`
           )
@@ -6085,7 +6078,7 @@ function renderNotionSubSuite(
           </select>
         </div>
       </div>
-      <div style="display:grid;grid-template-columns:repeat(7,minmax(110px,1fr));gap:6px;padding:8px 12px 0;font-weight:700;font-size:11px;color:var(--q-muted);">
+      <div style="display:grid;grid-template-columns:repeat(7,minmax(110px,1fr));gap:6px;padding:8px 12px 0;font-weight:700;font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">
         <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>
       </div>
       <div class="fks-cal-grid">${dayCells}</div>
@@ -6134,7 +6127,7 @@ function renderNotionSubSuite(
           </div>
           <div style="position:relative;height:28px;background:color-mix(in srgb,var(--q-light) 35%,transparent);border-radius:4px;margin:3px 10px;">
             <div style="position:absolute;left:${todayPct.toFixed(1)}%;top:0;bottom:0;width:2px;background:#dc2626;z-index:2;" title="Today (${todayIsoDate()})"></div>
-            <div data-db-peek="${escapeHtml(r.id)}" style="position:absolute;left:${leftPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%;top:4px;height:20px;border-radius:5px;background:color-mix(in srgb,var(--q-link) 28%,var(--q-surface));border:1px solid var(--q-link);cursor:pointer;overflow:hidden;display:flex;align-items:center;padding:0 6px;font-size:10.5px;font-weight:600;white-space:nowrap;" title="${sIso || '?'} → ${eIso || '?'}">
+            <div data-db-peek="${escapeHtml(r.id)}" style="position:absolute;left:${leftPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%;top:4px;height:20px;border-radius:5px;background:color-mix(in srgb,var(--q-link) 28%,var(--q-surface));border:1px solid var(--q-link);cursor:pointer;overflow:hidden;display:flex;align-items:center;padding:0 6px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:600;white-space:nowrap;" title="${sIso || '?'} → ${eIso || '?'}">
               <div style="position:absolute;left:0;top:0;bottom:0;width:${chkPct}%;background:color-mix(in srgb,var(--q-link) 25%,transparent);"></div>
               <span style="position:relative;z-index:1;">${statusProp ? escapeHtml(String(r.cells[statusProp.id] ?? '')) : ''} (${eIso || sIso || 'milestone'})</span>
             </div>
@@ -6148,7 +6141,7 @@ function renderNotionSubSuite(
         <div style="display:flex;gap:6px;align-items:center;">
           <strong>📊 Gantt / Timeline Roadmap</strong>
           <span class="fks-badge fks-badge-danger">┃ Today: ${todayIsoDate()}</span>
-          <span style="font-size:11.5px;color:var(--q-muted);">Window: ${offsetIsoDate(-halfBefore)} → ${offsetIsoDate(spanDays - halfBefore)}</span>
+          <span style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Window: ${offsetIsoDate(-halfBefore)} → ${offsetIsoDate(spanDays - halfBefore)}</span>
         </div>
         <div style="display:flex;gap:6px;align-items:center;">
           <button class="fks-btn fks-btn-xs ${db.ganttScale === 'weeks' ? 'fks-btn-primary' : ''}" data-gantt-scale="weeks">4 Weeks</button>
@@ -6182,11 +6175,11 @@ function renderNotionSubSuite(
               ${prioProp && r.cells[prioProp.id] ? `<span class="fks-badge fks-badge-warn">${escapeHtml(String(r.cells[prioProp.id]))}</span>` : ''}
               ${f ? `<span class="fks-badge ${f.tone === 'danger' ? 'fks-badge-danger' : 'fks-badge-ok'}">ƒ ${escapeHtml(f.display)}</span>` : ''}
             </div>
-            <div style="font-size:11.5px;color:var(--q-muted);min-height:32px;">
+            <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);min-height:32px;">
               ${escapeHtml((r.notesMd || 'Click Peek to write structured research notes & checklists.').replace(/[#*`]/g, '').slice(0, 125))}
             </div>
             <div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:6px;border-top:1px solid color-mix(in srgb,var(--q-veryverydark) 15%,transparent);">
-              <span style="font-size:11px;color:var(--q-muted);">Checklist: ${doneCnt}/${r.checklist.length}</span>
+              <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">Checklist: ${doneCnt}/${r.checklist.length}</span>
               <div style="display:flex;gap:4px;">
                 ${matchedDoc ? `<button class="fks-btn fks-btn-xs" data-fks-open-doc="${escapeHtml(matchedDoc.id)}">↗ PDF</button>` : ''}
                 <button class="fks-btn fks-btn-xs fks-btn-primary" data-db-peek="${escapeHtml(r.id)}">◧ Open Page</button>
@@ -6217,7 +6210,7 @@ function renderNotionSubSuite(
             </div>
             ${
               items.length === 0
-                ? `<div style="padding:8px 12px;font-size:11.5px;color:var(--q-muted);">Empty group.</div>`
+                ? `<div style="padding:8px 12px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Empty group.</div>`
                 : items
                     .map((r) => {
                       const f = formulaProp ? evaluateDbFormula(db, r, formulaProp) : null;
@@ -6303,10 +6296,10 @@ function renderNotionSubSuite(
           ${db.filters
             .map(
               (f) => `<div style="display:inline-flex;gap:3px;align-items:center;background:var(--q-surface);padding:2px 6px;border-radius:5px;border:1px solid color-mix(in srgb,var(--q-veryverydark) 24%,transparent);">
-                <select class="fks-select" data-frule-prop="${escapeHtml(f.id)}" style="font-size:11px;padding:2px 4px;">
+                <select class="fks-select" data-frule-prop="${escapeHtml(f.id)}" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:2px 4px;">
                   ${db.properties.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === f.propId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
                 </select>
-                <select class="fks-select" data-frule-op="${escapeHtml(f.id)}" style="font-size:11px;padding:2px 4px;">
+                <select class="fks-select" data-frule-op="${escapeHtml(f.id)}" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:2px 4px;">
                   <option value="contains" ${f.op === 'contains' ? 'selected' : ''}>contains</option>
                   <option value="equals" ${f.op === 'equals' ? 'selected' : ''}>=</option>
                   <option value="not_equals" ${f.op === 'not_equals' ? 'selected' : ''}>!=</option>
@@ -6319,7 +6312,7 @@ function renderNotionSubSuite(
                 ${
                   ['is_checked', 'is_unchecked', 'is_empty'].includes(f.op)
                     ? ''
-                    : `<input class="fks-input" data-frule-val="${escapeHtml(f.id)}" value="${escapeHtml(f.value)}" placeholder="value" style="width:82px;font-size:11px;padding:2px 5px;" />`
+                    : `<input class="fks-input" data-frule-val="${escapeHtml(f.id)}" value="${escapeHtml(f.value)}" placeholder="value" style="width:82px;font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:2px 5px;" />`
                 }
                 <button class="fks-btn fks-btn-xs" data-frule-del="${escapeHtml(f.id)}">×</button>
               </div>`
@@ -6331,14 +6324,14 @@ function renderNotionSubSuite(
   const sortBarHtml =
     db.sorts.length > 0
       ? `<div class="fks-subbar" style="gap:6px;justify-content:flex-start;">
-          <span style="font-size:11px;font-weight:700;color:var(--q-muted);">↕ Sorts:</span>
+          <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);">↕ Sorts:</span>
           ${db.sorts
             .map(
               (s) => `<div style="display:inline-flex;gap:3px;align-items:center;background:var(--q-surface);padding:2px 6px;border-radius:5px;border:1px solid color-mix(in srgb,var(--q-veryverydark) 24%,transparent);">
-                <select class="fks-select" data-srule-prop="${escapeHtml(s.id)}" style="font-size:11px;padding:2px 4px;">
+                <select class="fks-select" data-srule-prop="${escapeHtml(s.id)}" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:2px 4px;">
                   ${db.properties.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === s.propId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
                 </select>
-                <select class="fks-select" data-srule-dir="${escapeHtml(s.id)}" style="font-size:11px;padding:2px 4px;">
+                <select class="fks-select" data-srule-dir="${escapeHtml(s.id)}" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:2px 4px;">
                   <option value="asc" ${s.dir === 'asc' ? 'selected' : ''}>↑ ASC</option>
                   <option value="desc" ${s.dir === 'desc' ? 'selected' : ''}>↓ DESC</option>
                 </select>
@@ -6371,9 +6364,9 @@ function renderNotionSubSuite(
           .join('')}
       </div>
 
-      <div style="margin-top:8px;padding:8px;border-radius:6px;background:var(--q-surface);border:1px solid color-mix(in srgb,var(--q-veryverydark) 18%,transparent);font-size:11.5px;">
+      <div style="margin-top:8px;padding:8px;border-radius:6px;background:var(--q-surface);border:1px solid color-mix(in srgb,var(--q-veryverydark) 18%,transparent);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
         <div style="font-weight:700;margin-bottom:4px;">${escapeHtml(db.icon)} ${escapeHtml(db.name)}</div>
-        <div style="color:var(--q-muted);font-size:11px;">${escapeHtml(db.description)}</div>
+        <div style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));">${escapeHtml(db.description)}</div>
         <div style="margin-top:8px;display:flex;flex-direction:column;gap:4px;">
           <button class="fks-btn fks-btn-xs" id="not-open-prop-modal">⚙️ + Add Typed Property</button>
           <button class="fks-btn fks-btn-xs" id="not-export-csv">⬇ Export CSV</button>
@@ -6403,7 +6396,7 @@ function renderNotionSubSuite(
                 </select>`
               : ''
           }
-          <input class="fks-input" id="not-db-search" value="${escapeHtml(db.searchQuery)}" placeholder="Filter rows…" style="width:130px;" />
+          <input class="fks-input" id="not-db-search" aria-label="Filter database rows" value="${escapeHtml(db.searchQuery)}" placeholder="Filter rows…" style="width:130px;" />
           <button class="fks-btn fks-btn-xs" id="not-add-filter">▽ + Filter (${db.filters.length})</button>
           <button class="fks-btn fks-btn-xs" id="not-add-sort">↕ + Sort (${db.sorts.length})</button>
           <button class="fks-btn fks-btn-xs fks-btn-primary" id="not-quick-new-row">+ Row</button>
@@ -7339,13 +7332,13 @@ function renderOcclusionCardStageHtml(
       const isTarget = r.id === targetId;
       if (revealed && isTarget) {
         return `<div style="position:absolute;left:${r.x}%;top:${r.y}%;width:${r.w}%;height:${r.h}%;border:2.5px dashed #059669;background:rgba(16,185,129,0.14);border-radius:6px;display:flex;align-items:flex-end;justify-content:center;padding:2px;box-sizing:border-box;">
-          <span style="font-size:10px;font-weight:700;background:#059669;color:#fff;padding:0 5px;border-radius:3px;">✓ ${escapeHtml(r.label)}</span>
+          <span style="font-size:max(11px, calc(10px * var(--q-fs, 1)));font-weight:700;background:#059669;color:#fff;padding:0 5px;border-radius:3px;">✓ ${escapeHtml(r.label)}</span>
         </div>`;
       }
       if (!isTarget && !hideAll) return '';
       const bg = isTarget ? '#ea580c' : '#334155';
       const label = isTarget ? '? GUESS THIS' : 'MASKED';
-      return `<div style="position:absolute;left:${r.x}%;top:${r.y}%;width:${r.w}%;height:${r.h}%;background:${bg};color:#fff;border:2px solid #fff;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,0.22);box-sizing:border-box;">
+      return `<div style="position:absolute;left:${r.x}%;top:${r.y}%;width:${r.w}%;height:${r.h}%;background:${bg};color:#fff;border:2px solid #fff;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,0.22);box-sizing:border-box;">
         ${label}
       </div>`;
     })
@@ -7753,7 +7746,7 @@ function renderAnkiSubSuite(
                   ? `<button class="fks-btn fks-btn-xs fks-btn-primary" id="ank-open-source-pdf">↗ Open Source PDF${sourcePage ? ` (p. ${sourcePage})` : ''}</button>`
                   : ''
               }
-              <select class="fks-select" id="ank-flag-select" style="font-size:11px;padding:2px 5px;" title="Card Flag Color">
+              <select class="fks-select" id="ank-flag-select" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:2px 5px;" title="Card Flag Color">
                 <option value="none" ${meta.flag === 'none' ? 'selected' : ''}>🏳️ No Flag</option>
                 <option value="red" ${meta.flag === 'red' ? 'selected' : ''}>🚩 Red Flag</option>
                 <option value="orange" ${meta.flag === 'orange' ? 'selected' : ''}>🟧 Orange Flag</option>
@@ -7779,25 +7772,25 @@ function renderAnkiSubSuite(
                 </div>`
               : `<div style="margin-top:16px;padding-top:14px;border-top:2px dashed color-mix(in srgb,var(--q-veryverydark) 22%,transparent);">
                   <div style="font-size:14px;line-height:1.6;">${backRendered}</div>
-                  <div style="margin-top:10px;font-size:11px;color:var(--q-muted);display:flex;justify-content:space-between;">
+                  <div style="margin-top:10px;font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);display:flex;justify-content:space-between;">
                     <span>FSRS-6 State: S = ${(currentStudyCard.stability || 0).toFixed(2)}d · D = ${(currentStudyCard.difficulty || 5).toFixed(2)} · Reps = ${currentStudyCard.reps} · Lapses = ${currentStudyCard.lapses ?? 0}</span>
                     <span>Desired Retention: ${Math.round(anki.desiredRetention * 100)}%</span>
                   </div>
                   <div class="fks-rating-bar">
                     <button class="fks-rate-btn" data-ank-rate="1" style="border-color:#dc2626;">
-                      <span style="font-size:11px;color:var(--q-danger-text);">${escapeHtml(previews[1].label)}</span>
+                      <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-danger-text);">${escapeHtml(previews[1].label)}</span>
                       <span>Again (1)</span>
                     </button>
                     <button class="fks-rate-btn" data-ank-rate="2" style="border-color:#d97706;">
-                      <span style="font-size:11px;color:var(--q-warn-text);">${escapeHtml(previews[2].label)}</span>
+                      <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-warn-text);">${escapeHtml(previews[2].label)}</span>
                       <span>Hard (2)</span>
                     </button>
                     <button class="fks-rate-btn" data-ank-rate="3" style="border-color:#059669;">
-                      <span style="font-size:11px;color:var(--q-ok-text);">${escapeHtml(previews[3].label)}</span>
+                      <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-ok-text);">${escapeHtml(previews[3].label)}</span>
                       <span>Good (3)</span>
                     </button>
                     <button class="fks-rate-btn" data-ank-rate="4" style="border-color:#2563eb;">
-                      <span style="font-size:11px;color:var(--q-info-text);">${escapeHtml(previews[4].label)}</span>
+                      <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-info-text);">${escapeHtml(previews[4].label)}</span>
                       <span>Easy (4)</span>
                     </button>
                   </div>
@@ -7820,7 +7813,7 @@ function renderAnkiSubSuite(
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
           <div>
             <strong>⚡ 1-Click Auto-Generate FSRS Deck from Library Paper</strong>
-            <div style="font-size:11.5px;color:var(--q-muted);">Extracts anchored Reader highlights, abstract claims &amp; portal equations with live <code>↗ Open Source PDF</code> provenance.</div>
+            <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Extracts anchored Reader highlights, abstract claims &amp; portal equations with live <code>↗ Open Source PDF</code> provenance.</div>
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
             <select class="fks-select" id="ank-autogen-doc" style="max-width:280px;">
@@ -7867,14 +7860,14 @@ function renderAnkiSubSuite(
                   <input type="checkbox" id="ank-occ-hideall" ${creatorHideAllGuessOne ? 'checked' : ''} /> "Hide All, Guess One"
                 </label>
               </div>
-              <div style="font-size:11.5px;color:var(--q-muted);">
+              <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">
                 <b>Drag anywhere on the canvas below</b> to draw new occlusion mask rectangles over formulas or nodes:
               </div>
               <div class="fks-occlusion-stage" id="ank-occ-editor-stage" style="cursor:crosshair;">
                 ${buildOcclusionBackdropSvg(creatorOcclusionPreset, creatorCustomImageUrl)}
                 ${creatorOcclusionMasks
                   .map(
-                    (m, i) => `<div style="position:absolute;left:${m.x}%;top:${m.y}%;width:${m.w}%;height:${m.h}%;background:rgba(234,88,12,0.82);color:#fff;border:2px solid #fff;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;pointer-events:none;">
+                    (m, i) => `<div style="position:absolute;left:${m.x}%;top:${m.y}%;width:${m.w}%;height:${m.h}%;background:rgba(234,88,12,0.82);color:#fff;border:2px solid #fff;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;pointer-events:none;">
                       #${i + 1}: ${escapeHtml(m.label)}
                     </div>`
                   )
@@ -7884,7 +7877,7 @@ function renderAnkiSubSuite(
               <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
                 ${creatorOcclusionMasks
                   .map(
-                    (m, idx) => `<span class="fks-badge">Mask #${idx + 1}: <input class="fks-input" data-occ-mask-label="${escapeHtml(m.id)}" aria-label="Mask ${idx + 1} label" value="${escapeHtml(m.label)}" style="width:110px;padding:1px 4px;font-size:11px;margin:0 4px;" /> <span data-occ-mask-del="${escapeHtml(m.id)}" style="cursor:pointer;">×</span></span>`
+                    (m, idx) => `<span class="fks-badge">Mask #${idx + 1}: <input class="fks-input" data-occ-mask-label="${escapeHtml(m.id)}" aria-label="Mask ${idx + 1} label" value="${escapeHtml(m.label)}" style="width:110px;padding:1px 4px;font-size:max(11px, calc(11px * var(--q-fs, 1)));margin:0 4px;" /> <span data-occ-mask-del="${escapeHtml(m.id)}" style="cursor:pointer;">×</span></span>`
                   )
                   .join('')}
                 <button class="fks-btn fks-btn-xs" id="ank-occ-add-box">+ Mask Box</button>
@@ -7912,7 +7905,7 @@ function renderAnkiSubSuite(
                   ? `<div style="display:flex;justify-content:space-between;align-items:center;">
                       <span style="font-weight:700;">Cloze Text (select phrase &amp; click Wrap Cloze):</span>
                       <div style="display:flex;gap:5px;">
-                        <input class="fks-input" id="ank-cloze-hint" placeholder="Optional hint" style="width:115px;font-size:11px;" />
+                        <input class="fks-input" id="ank-cloze-hint" placeholder="Optional hint" style="width:115px;font-size:max(11px, calc(11px * var(--q-fs, 1)));" />
                         <button class="fks-btn fks-btn-xs fks-btn-primary" id="ank-wrap-cloze-btn">[Wrap Cloze {{c1::…}}]</button>
                       </div>
                     </div>`
@@ -8030,7 +8023,7 @@ function renderAnkiSubSuite(
           <button class="fks-btn" id="ank-connect-ping">Ping AnkiConnect</button>
           <button class="fks-btn fks-btn-primary" id="ank-connect-push">🚀 Push "${escapeHtml(anki.selectedDeck === 'ALL' ? 'All Decks' : anki.selectedDeck)}" to Anki</button>
         </div>
-        <pre style="margin-top:10px;padding:8px 10px;border-radius:6px;background:color-mix(in srgb,var(--q-veryverydark) 8%,var(--q-surface));font-size:11.5px;white-space:pre-wrap;">${escapeHtml(anki.lastAnkiConnectLog)}</pre>
+        <pre style="margin-top:10px;padding:8px 10px;border-radius:6px;background:color-mix(in srgb,var(--q-veryverydark) 8%,var(--q-surface));font-size:max(11px, calc(11.5px * var(--q-fs, 1)));white-space:pre-wrap;">${escapeHtml(anki.lastAnkiConnectLog)}</pre>
       </div>
     </div>`;
   }
@@ -8051,7 +8044,7 @@ function renderAnkiSubSuite(
       <!-- All Decks Root -->
       <div class="fks-note-item ${anki.selectedDeck === 'ALL' ? 'is-active' : ''}" data-ank-select-deck="ALL">
         <span>📚 All Decks</span>
-        <span style="display:inline-flex;gap:4px;font-size:10.5px;font-weight:700;">
+        <span style="display:inline-flex;gap:4px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;">
           <span style="color:#2563eb;" title="New">${allCounts.newCnt}</span>
           <span style="color:#d97706;" title="Learning">${allCounts.learnCnt}</span>
           <span style="color:#059669;" title="Due">${allCounts.dueCnt}</span>
@@ -8066,7 +8059,7 @@ function renderAnkiSubSuite(
             const c = computeDeckCounts(anki, deckPath);
             return `<div class="fks-note-item ${anki.selectedDeck === deckPath ? 'is-active' : ''}" data-ank-select-deck="${escapeHtml(deckPath)}" style="padding-left:${8 + depth * 14}px;">
               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${depth > 0 ? '↳ ' : '📁 '}${escapeHtml(shortName)}</span>
-              <span style="display:inline-flex;gap:4px;font-size:10.5px;font-weight:700;">
+              <span style="display:inline-flex;gap:4px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;">
                 <span style="color:#2563eb;">${c.newCnt}</span>
                 <span style="color:#d97706;">${c.learnCnt}</span>
                 <span style="color:#059669;">${c.dueCnt}</span>
@@ -8078,12 +8071,12 @@ function renderAnkiSubSuite(
 
       <!-- Desired Retention Slider (75% .. 97%) -->
       <div style="margin-top:6px;padding:8px;border-radius:6px;background:var(--q-surface);border:1px solid color-mix(in srgb,var(--q-veryverydark) 20%,transparent);">
-        <div style="display:flex;justify-content:space-between;font-size:11.5px;font-weight:700;">
+        <div style="display:flex;justify-content:space-between;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));font-weight:700;">
           <span>🎯 Desired Retention</span>
           <span style="color:var(--q-link);">${Math.round(anki.desiredRetention * 100)}%</span>
         </div>
         <input type="range" id="ank-retention-slider" aria-label="Desired retention (percent)" min="75" max="97" step="1" value="${Math.round(anki.desiredRetention * 100)}" style="width:100%;margin-top:4px;cursor:pointer;" />
-        <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--q-muted);">
+        <div style="display:flex;justify-content:space-between;font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">
           <span>75% (Fewer reps)</span>
           <span>90% Default</span>
           <span>97% (Exam)</span>
@@ -8093,11 +8086,11 @@ function renderAnkiSubSuite(
       <!-- Custom Cram / Filtered Exam Mode -->
       <div style="padding:8px;border-radius:6px;background:var(--q-surface);border:1px solid color-mix(in srgb,var(--q-veryverydark) 20%,transparent);display:flex;flex-direction:column;gap:5px;">
         <div class="fks-section-title"><span>🔥 Custom Cram / Exam Mode</span></div>
-        <select class="fks-select" id="ank-cram-tag" style="font-size:11px;">
+        <select class="fks-select" id="ank-cram-tag" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));">
           <option value="">Any Tag</option>
           ${allAnkiTags.map((t) => `<option value="${escapeHtml(t)}" ${t === anki.cramTag ? 'selected' : ''}>#${escapeHtml(t)}</option>`).join('')}
         </select>
-        <label style="font-size:11.5px;display:flex;align-items:center;gap:5px;cursor:pointer;">
+        <label style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));display:flex;align-items:center;gap:5px;cursor:pointer;">
           <input type="checkbox" id="ank-cram-leeches" ${anki.cramLeechesOnly ? 'checked' : ''} /> Leeches Only (${leechCards.length})
         </label>
         ${
@@ -9015,7 +9008,7 @@ export function renderKnowledgeProductivitySuiteTab(
         </div>
 
         <div class="fks-quickbar">
-          <input class="fks-input" id="fks-quick-input" placeholder="Quick capture thought, task, or Front :: Back…" style="width:210px;" />
+          <input class="fks-input" id="fks-quick-input" aria-label="Quick capture" placeholder="Quick capture thought, task, or Front :: Back…" style="width:210px;" />
           <select class="fks-select" id="fks-quick-kind">
             <option value="fleeting_note">→ Fleeting Note</option>
             <option value="kanban_task">→ Kanban Task</option>

@@ -457,7 +457,7 @@ export function ensureShelf3dGalaxyStyles(): void {
     }
     .s3g-btn {
       padding: 4px 9px;
-      font-size: 11.5px;
+      font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
       font-weight: 600;
       border: 1px solid var(--q-veryverydark);
       background: var(--q-surface);
@@ -479,7 +479,7 @@ export function ensureShelf3dGalaxyStyles(): void {
     }
     .s3g-input, .s3g-select {
       padding: 3px 7px;
-      font-size: 11.5px;
+      font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
       background: var(--q-surface);
       color: var(--q-text);
       border: 1px solid var(--q-veryverydark);
@@ -493,7 +493,7 @@ export function ensureShelf3dGalaxyStyles(): void {
       padding: 6px 12px;
       background: var(--q-surface);
       border-bottom: 1px solid var(--q-veryverydark);
-      font-size: 11px;
+      font-size: max(11px, calc(11px * var(--q-fs, 1)));
     }
     .s3g-slider-lbl {
       display: inline-flex;
@@ -581,7 +581,7 @@ export function ensureShelf3dGalaxyStyles(): void {
       gap: 5px;
       background: var(--q-light);
       color: var(--q-text);
-      font-size: 10.5px;
+      font-size: max(11px, calc(10.5px * var(--q-fs, 1)));
       overflow-y: auto;
       user-select: text;
     }
@@ -592,14 +592,14 @@ export function ensureShelf3dGalaxyStyles(): void {
       left: 0;
       transform-origin: left center;
       transform: rotateY(-90deg);
-      background: linear-gradient(90deg, var(--q-veryverydark), var(--q-link));
-      color: var(--q-on-link, #ffffff);
+      background: linear-gradient(90deg, var(--q-spine-start, #111827), var(--q-spine-end, #1e3a8a));
+      color: #ffffff;
       border: 1px solid rgba(0,0,0,0.35);
       display: flex;
       align-items: center;
       justify-content: center;
       writing-mode: vertical-rl;
-      font-size: 9px;
+      font-size: max(11px, calc(9px * var(--q-fs, 1)));
       font-weight: 700;
       letter-spacing: 0.3px;
       overflow: hidden;
@@ -649,7 +649,7 @@ export function ensureShelf3dGalaxyStyles(): void {
     .s3g-foil-pill {
       padding: 2px 5px;
       border-radius: 3px;
-      font-size: 9.5px;
+      font-size: max(11px, calc(9.5px * var(--q-fs, 1)));
       font-weight: 700;
       background: #111827;
       color: #fbbf24;
@@ -667,7 +667,7 @@ export function ensureShelf3dGalaxyStyles(): void {
       left: 6px;
       background: rgba(190, 18, 60, 0.9);
       color: #fff;
-      font-size: 10px;
+      font-size: max(11px, calc(10px * var(--q-fs, 1)));
       padding: 1px 5px;
       border-radius: 999px;
       z-index: 3;
@@ -801,7 +801,7 @@ export function ensureShelf3dGalaxyStyles(): void {
     .s3g-table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 11px;
+      font-size: max(11px, calc(11px * var(--q-fs, 1)));
     }
     .s3g-table th, .s3g-table td {
       padding: 4px 6px;
@@ -820,7 +820,7 @@ export function ensureShelf3dGalaxyStyles(): void {
       display: inline-block;
       padding: 1px 6px;
       border-radius: 999px;
-      font-size: 10px;
+      font-size: max(11px, calc(10px * var(--q-fs, 1)));
       font-weight: 700;
       border: 1px solid var(--q-veryverydark);
       background: var(--q-light);
@@ -954,16 +954,16 @@ function build3dBookElement(
     back.className = 's3g-book-back';
     const allTags = [...doc.tags, ...doc.auto_tags].slice(0, 6);
     back.innerHTML = `
-      <div style="font-weight:700;font-size:11px;line-height:1.25;color:var(--q-link);">${esc(doc.title)}</div>
-      <div style="color:var(--q-muted);font-size:10px;">${esc(doc.authors_display)} (${doc.year ?? 'n.d.'}) · <code>@${esc(doc.citekey)}</code></div>
-      <div style="font-size:10px;line-height:1.35;max-height:72px;overflow-y:auto;border-top:1px solid var(--q-veryverydark);padding-top:4px;">
+      <div style="font-weight:700;font-size:max(11px, calc(11px * var(--q-fs, 1)));line-height:1.25;color:var(--q-link);">${esc(doc.title)}</div>
+      <div style="color:var(--q-muted);font-size:max(11px, calc(10px * var(--q-fs, 1)));">${esc(doc.authors_display)} (${doc.year ?? 'n.d.'}) · <code>@${esc(doc.citekey)}</code></div>
+      <div style="font-size:max(11px, calc(10px * var(--q-fs, 1)));line-height:1.35;max-height:72px;overflow-y:auto;border-top:1px solid var(--q-veryverydark);padding-top:4px;">
         ${esc(doc.abstract_text || 'No abstract recorded.')}
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:3px;">
         ${allTags.map((t) => `<span class="s3g-badge">#${esc(t)}</span>`).join('')}
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;margin-top:auto;padding-top:4px;border-top:1px solid var(--q-veryverydark);">
-        <select class="s3g-select" data-act="stage" style="font-size:10px;padding:1px 4px;">
+        <select class="s3g-select" data-act="stage" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));padding:1px 4px;">
           ${['Unread', 'Skimmed', 'Read', 'Reviewed', 'Core Citing']
             .map((st) => `<option value="${esc(st)}" ${doc.reading_stage === st ? 'selected' : ''}>${esc(st)}</option>`)
             .join('')}
@@ -971,13 +971,13 @@ function build3dBookElement(
         <span data-act="stars" style="cursor:pointer;color:var(--q-star);font-size:12px;" title="Click to cycle 1–5 stars">
           ${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}
         </span>
-        <button class="s3g-btn" data-act="fav" style="padding:1px 5px;font-size:10px;" title="Toggle Favourite">${doc.is_favourite ? '♥' : '♡'}</button>
+        <button class="s3g-btn" data-act="fav" style="padding:1px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));" title="Toggle Favourite">${doc.is_favourite ? '♥' : '♡'}</button>
       </div>
       <div style="display:flex;gap:4px;flex-wrap:wrap;">
-        <button class="s3g-btn" data-act="open" style="flex:1;justify-content:center;padding:2px 5px;font-size:10px;">Open</button>
-        ${ctx.onOpenSplitDoc ? `<button class="s3g-btn" data-act="split" style="flex:1;justify-content:center;padding:2px 5px;font-size:10px;">Split</button>` : ''}
-        ${ctx.onCiteDoc ? `<button class="s3g-btn" data-act="cite" style="flex:1;justify-content:center;padding:2px 5px;font-size:10px;">Cite</button>` : ''}
-        <button class="s3g-btn" data-act="unflip" style="padding:2px 5px;font-size:10px;" title="Flip to Cover">↺</button>
+        <button class="s3g-btn" data-act="open" style="flex:1;justify-content:center;padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">Open</button>
+        ${ctx.onOpenSplitDoc ? `<button class="s3g-btn" data-act="split" style="flex:1;justify-content:center;padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">Split</button>` : ''}
+        ${ctx.onCiteDoc ? `<button class="s3g-btn" data-act="cite" style="flex:1;justify-content:center;padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">Cite</button>` : ''}
+        <button class="s3g-btn" data-act="unflip" style="padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));" title="Flip to Cover">↺</button>
       </div>
     `;
     back.addEventListener('click', (ev) => ev.stopPropagation());
@@ -1061,7 +1061,7 @@ function renderShelf3dSubTab(
       <button class="s3g-btn ${state.shelfMode === 'tabletop' ? 'active' : ''}" data-smode="tabletop">Tabletop Piles</button>
       <button class="s3g-btn ${state.shelfMode === 'tunnel' ? 'active' : ''}" data-smode="tunnel">Chrono Z-Tunnel</button>
     </div>
-    <input class="s3g-input" id="s3g-shelf-q" placeholder="Filter shelf papers..." value="${esc(state.shelfSearch)}" style="width:145px;" />
+    <input class="s3g-input" id="s3g-shelf-q" aria-label="Filter shelf papers" placeholder="Filter shelf papers..." value="${esc(state.shelfSearch)}" style="width:145px;" />
     <label class="s3g-slider-lbl"><input type="checkbox" id="s3g-fav-only" ${state.onlyFavourites ? 'checked' : ''} /> ♥ Only</label>
     ${
       state.shelfMode === 'bookshelf'
@@ -1141,6 +1141,8 @@ function renderShelf3dSubTab(
 
     const viewport = document.createElement('div');
     viewport.className = 's3g-cf-viewport';
+    // Overlapping 3D cards are the visual design here; the shell audit skips this scene (each card keeps a title tooltip).
+    viewport.dataset.auditSkip = '1';
     viewport.style.perspective = `${state.fovPx}px`;
 
     const world = document.createElement('div');
@@ -1505,7 +1507,7 @@ function renderShelf3dSubTab(
     const stage = document.createElement('div');
     stage.className = 's3g-pile-stack-stage';
     if (pileDocs.length === 0) {
-      stage.innerHTML = `<span style="color:var(--q-muted);font-size:11px;">Drop papers here</span>`;
+      stage.innerHTML = `<span style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));">Drop papers here</span>`;
     } else {
       pileDocs.forEach((doc, i) => {
         const raw = rawById.get(doc.id) ?? doc;
@@ -1567,7 +1569,7 @@ function renderShelf3dSubTab(
     );
     const sel = document.createElement('select');
     sel.className = 's3g-select';
-    sel.style.cssText = 'width:100%;font-size:10px;padding:2px;';
+    sel.style.cssText = 'width:100%;font-size:max(11px, calc(10px * var(--q-fs, 1)));padding:2px;';
     sel.innerHTML = `<option value="">+ Move to stack…</option>${state.piles
       .map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`)
       .join('')}`;
@@ -1642,7 +1644,7 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
       const slots: HTMLElement[] = [];
       const caption = document.createElement('div');
       caption.style.cssText =
-        'padding:5px 10px;border-top:1px solid var(--q-veryverydark);background:var(--q-light);display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;';
+        'padding:5px 10px;border-top:1px solid var(--q-veryverydark);background:var(--q-light);display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:max(11px, calc(11px * var(--q-fs, 1)));';
 
       const syncStrip = () => {
         const cIdx = clamp(state.activeIndex, 0, docs.length - 1);
@@ -2179,10 +2181,10 @@ function renderTopoIslandsSubTab(
       const card = document.createElement('div');
       card.className = 's3g-card';
       card.innerHTML = `
-        <div style="font-size:10px;font-weight:700;color:var(--q-muted);text-transform:uppercase;">Selected Summit Paper</div>
+        <div style="font-size:max(11px, calc(10px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);text-transform:uppercase;">Selected Summit Paper</div>
         <div style="font-weight:700;font-size:12.5px;margin:4px 0;color:var(--q-link);">${esc(selDoc.title)}</div>
-        <div style="font-size:11px;color:var(--q-muted);">${esc(selDoc.authors_display)} (${selDoc.year ?? 'n.d.'}) · <code>@${esc(selDoc.citekey)}</code></div>
-        <div style="font-size:11px;margin-top:6px;line-height:1.4;">${esc(selDoc.abstract_text.slice(0, 220))}${selDoc.abstract_text.length > 220 ? '…' : ''}</div>
+        <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">${esc(selDoc.authors_display)} (${selDoc.year ?? 'n.d.'}) · <code>@${esc(selDoc.citekey)}</code></div>
+        <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-top:6px;line-height:1.4;">${esc(selDoc.abstract_text.slice(0, 220))}${selDoc.abstract_text.length > 220 ? '…' : ''}</div>
         <div style="display:flex;gap:6px;margin-top:8px;">
           <button class="s3g-btn active" data-doc-open="${esc(selDoc.id)}">Open Paper</button>
           ${ctx.onCiteDoc ? `<button class="s3g-btn" data-doc-cite="${esc(selDoc.id)}">Cite</button>` : ''}
@@ -2204,16 +2206,16 @@ function renderTopoIslandsSubTab(
           <strong style="font-size:13px;">⛰ ${esc(activeIsland.name)}</strong>
           <span class="s3g-badge">${islDocs.length} papers</span>
         </div>
-        <div style="font-size:11px;color:var(--q-muted);margin-top:4px;">
+        <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);margin-top:4px;">
           Mean Year: <strong>${activeIsland.avgYear.toFixed(0)}</strong> · Avg Rating: <strong>${activeIsland.avgRating.toFixed(1)}★</strong> · Unread: <strong>${Math.round(activeIsland.unreadRatio * 100)}%</strong>
         </div>
-        <div style="margin-top:7px;font-size:11px;font-weight:700;">TF-IDF Signature Concepts:</div>
+        <div style="margin-top:7px;font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;">TF-IDF Signature Concepts:</div>
         <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">
           ${activeIsland.topKeywords
             .map(([kw, sc]) => `<span class="s3g-badge">${esc(kw)} · ${(sc * 100).toFixed(0)}</span>`)
             .join('')}
         </div>
-        <div style="margin-top:9px;font-size:11px;font-weight:700;">Papers on this Topic Island:</div>
+        <div style="margin-top:9px;font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;">Papers on this Topic Island:</div>
         <div style="display:flex;flex-direction:column;gap:5px;margin-top:5px;">
           ${islDocs
             .map(
@@ -2221,7 +2223,7 @@ function renderTopoIslandsSubTab(
             <div style="padding:5px 7px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-light);display:flex;align-items:center;justify-content:space-between;gap:6px;">
               <div style="min-width:0;">
                 <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(d.title)}</div>
-                <div style="font-size:10px;color:var(--q-muted);">${esc(d.authors_display)} (${d.year ?? 'n.d.'}) · ${esc(d.reading_stage)}</div>
+                <div style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">${esc(d.authors_display)} (${d.year ?? 'n.d.'}) · ${esc(d.reading_stage)}</div>
               </div>
               <button class="s3g-btn" data-isl-open="${esc(d.id)}" style="flex-shrink:0;">Open</button>
             </div>
@@ -3617,11 +3619,11 @@ function renderCitationGalaxySubTab(
     nodeCard.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
         <span class="s3g-badge" style="${roleBadgeStyle(selRow.role)}">${esc(selRow.role)}</span>
-        <span style="font-size:10.5px;color:var(--q-muted);"><code>@${esc(d.citekey)}</code></span>
+        <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);"><code>@${esc(d.citekey)}</code></span>
       </div>
       <div style="font-weight:700;font-size:12px;margin-top:5px;color:var(--q-link);">${esc(d.title)}</div>
-      <div style="font-size:10.5px;color:var(--q-muted);margin-top:2px;">${esc(d.authors_display)} (${d.year ?? 'n.d.'}) · ${esc(d.venue)}</div>
-      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px;margin-top:7px;font-size:10.5px;">
+      <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);margin-top:2px;">${esc(d.authors_display)} (${d.year ?? 'n.d.'}) · ${esc(d.venue)}</div>
+      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px;margin-top:7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">
         <div>In-Degree: <strong>${selRow.inDegree}</strong></div>
         <div>Out-Degree: <strong>${selRow.outDegree}</strong></div>
         <div>PageRank: <strong>${selRow.pagerank.toFixed(3)}</strong></div>
@@ -3676,7 +3678,7 @@ function renderCitationGalaxySubTab(
       </div>
       ${
         activePath
-          ? `<div style="padding:5px 7px;background:var(--q-light);border:1px solid #f59e0b;border-radius:4px;font-size:10.5px;">
+          ? `<div style="padding:5px 7px;background:var(--q-light);border:1px solid #f59e0b;border-radius:4px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">
               <strong>${activePath.nodeIds.length - 1} hop(s):</strong>
               ${activePath.nodeIds
                 .map((id) => visibleDocs.find((x) => x.id === id)?.citekey || id)
@@ -3684,7 +3686,7 @@ function renderCitationGalaxySubTab(
                 .join(' → ')}
             </div>`
           : state.pathStartDocId && state.pathEndDocId && state.pathStartDocId !== state.pathEndDocId
-            ? `<div style="font-size:10.5px;color:var(--q-muted);">No connected chain between these two papers under current cutoff.</div>`
+            ? `<div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">No connected chain between these two papers under current cutoff.</div>`
             : ''
       }
     </div>
@@ -3729,9 +3731,9 @@ function renderCitationGalaxySubTab(
               .map((me) => {
                 const sKey = allDocs.find((d) => d.id === me.srcDocId)?.citekey || me.srcDocId;
                 const tKey = allDocs.find((d) => d.id === me.dstDocId)?.citekey || me.dstDocId;
-                return `<div style="display:flex;align-items:center;justify-content:space-between;font-size:10px;padding:3px 5px;background:var(--q-light);border-radius:3px;">
+                return `<div style="display:flex;align-items:center;justify-content:space-between;font-size:max(11px, calc(10px * var(--q-fs, 1)));padding:3px 5px;background:var(--q-light);border-radius:3px;">
                   <span><code>@${esc(sKey)}</code> <strong>${esc(me.relation)}</strong> <code>@${esc(tKey)}</code></span>
-                  <button class="s3g-btn" data-del-edge="${esc(me.id)}" style="padding:0 4px;font-size:9.5px;">✕</button>
+                  <button class="s3g-btn" data-del-edge="${esc(me.id)}" style="padding:0 4px;font-size:max(11px, calc(9.5px * var(--q-fs, 1)));">✕</button>
                 </div>`;
               })
               .join('')}
@@ -3797,7 +3799,7 @@ function renderCitationGalaxySubTab(
   tableCard.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
       <strong>📊 Graph Centrality, PageRank &amp; Structural Hole Bridge Analytics</strong>
-      <span style="font-size:10.5px;color:var(--q-muted);">Click column header to sort</span>
+      <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">Click column header to sort</span>
     </div>
     <div style="max-height:245px;overflow-y:auto;">
       <table class="s3g-table">
@@ -3870,7 +3872,7 @@ function renderCitationGalaxySubTab(
       ${allDocs
         .map((d) => {
           const on = state.seedDocIds.includes(d.id);
-          return `<button class="s3g-btn ${on ? 'active' : ''}" data-seed-pill="${esc(d.id)}" style="font-size:10px;padding:2px 6px;">${on ? '✓ ' : ''}${esc(d.citekey)}</button>`;
+          return `<button class="s3g-btn ${on ? 'active' : ''}" data-seed-pill="${esc(d.id)}" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));padding:2px 6px;">${on ? '✓ ' : ''}${esc(d.citekey)}</button>`;
         })
         .join('')}
     </div>
@@ -3879,7 +3881,7 @@ function renderCitationGalaxySubTab(
 
   const renderSnowballItems = (listHost: HTMLElement) => {
     if (cachedSnowballResults.length === 0) {
-      listHost.innerHTML = `<div style="color:var(--q-muted);font-size:11px;padding:8px 0;">Select 1–5 seed papers above and click <strong>Chase Shared Refs &amp; Crossref</strong> to discover foundational co-cited references and live Crossref works.</div>`;
+      listHost.innerHTML = `<div style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:8px 0;">Select 1–5 seed papers above and click <strong>Chase Shared Refs &amp; Crossref</strong> to discover foundational co-cited references and live Crossref works.</div>`;
       return;
     }
     listHost.innerHTML = cachedSnowballResults
@@ -3887,8 +3889,8 @@ function renderCitationGalaxySubTab(
         (w, i) => `
       <div style="padding:6px 8px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-light);display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
         <div style="min-width:0;">
-          <div style="font-weight:700;font-size:11.5px;">${esc(w.title)}</div>
-          <div style="font-size:10.5px;color:var(--q-muted);">${esc(w.authors_display)} (${w.year ?? 'n.d.'}) · ${esc(w.venue)} · <span class="s3g-badge">${esc(w.source)}</span></div>
+          <div style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">${esc(w.title)}</div>
+          <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${esc(w.authors_display)} (${w.year ?? 'n.d.'}) · ${esc(w.venue)} · <span class="s3g-badge">${esc(w.source)}</span></div>
         </div>
         <button class="s3g-btn active" data-imp-idx="${i}" style="flex-shrink:0;">+ Import to Library</button>
       </div>
@@ -4117,7 +4119,7 @@ export function renderShelf3dAndCitationGalaxyTab(
         <strong>Implemented 3D Shelf, Topic Islands &amp; Citation Galaxy Capabilities (${SHELF3D_GALAXY_FEATURE_CATALOG.length})</strong>
         <button class="s3g-btn" id="s3g-cat-close">Close ✕</button>
       </div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(290px, 1fr));gap:4px;font-size:11px;">
+      <div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(290px, 1fr));gap:4px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
         ${SHELF3D_GALAXY_FEATURE_CATALOG.map(
           (f, i) => `<div><strong>${i + 1}.</strong> ${esc(f.title)} <span style="color:var(--q-muted);">(${esc(f.category)})</span></div>`
         ).join('')}

@@ -332,10 +332,10 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
           <button class="btn" data-wact="csl-preview">CSL Preview</button>
           <button class="btn" data-wact="open-docx">Open .docx</button>
           <button class="btn btn-primary" data-wact="save-docx">Save .docx</button>
-          <label style="display:flex;align-items:center;gap:4px;font-size:11px;color:var(--ink-muted);margin-left:auto;">
+          <label style="display:flex;align-items:center;gap:4px;font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);margin-left:auto;">
             <input type="checkbox" data-wact="toggle-csl" ${formatCslOnSave ? 'checked' : ''} /> Format Citations
           </label>
-          <label style="display:flex;align-items:center;gap:4px;font-size:11px;color:var(--ink-muted);">
+          <label style="display:flex;align-items:center;gap:4px;font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">
             <input type="checkbox" data-wact="toggle-num" ${numericStyle ? 'checked' : ''} /> Numeric
           </label>
         </div>
@@ -728,8 +728,8 @@ function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean, totalB
             .join('')}
         </table>
         <div style="display:flex;gap:6px;margin-top:4px;">
-          <button class="btn" data-waddrow="${idx}" style="font-size:11px;padding:2px 8px;">+ Add Row</button>
-          <button class="btn" data-waddcol="${idx}" style="font-size:11px;padding:2px 8px;">+ Add Column</button>
+          <button class="btn" data-waddrow="${idx}" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:2px 8px;">+ Add Row</button>
+          <button class="btn" data-waddcol="${idx}" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:2px 8px;">+ Add Column</button>
         </div>
       </div>
       <div class="word-block-actions">

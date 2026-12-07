@@ -329,7 +329,7 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
           })}
           <span class="aug-spacer"></span>
 
-          <div style="display:flex;flex-direction:column;justify-content:center;padding:0 8px;gap:2px;font-size:11px;">
+          <div style="display:flex;flex-direction:column;justify-content:center;padding:0 8px;gap:2px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
             <div>Style: <button class="q-hyperlink" id="inc-style-link"><strong>${escapeHtml(styleDisplayName)}</strong></button></div>
             <div>Library: <button class="q-hyperlink" id="inc-lib-link"><strong>${escapeHtml(ctx.activeLibrary?.title ?? 'My Library')}</strong></button></div>
           </div>
@@ -378,7 +378,7 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
             ${
               st.subTab === 'library'
                 ? `
-              <div style="padding:5px 10px;background:var(--q-light);border-bottom:1px solid var(--q-verydark);display:flex;justify-content:space-between;align-items:center;font-size:11.5px;">
+              <div style="padding:5px 10px;background:var(--q-light);border-bottom:1px solid var(--q-verydark);display:flex;justify-content:space-between;align-items:center;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
                 <span>Double-click any paper to insert <strong>(Author, Year)</strong> immediately, or check multiple boxes to cite a multi-paper cluster.</span>
                 ${
                   st.checkedDocIds.size > 0
@@ -419,7 +419,7 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
               </div>`
                 : st.subTab === 'recommended'
                   ? `
-              <div style="padding:8px 12px;background:var(--q-light);border-bottom:1px solid var(--q-verydark);font-size:11.5px;">
+              <div style="padding:8px 12px;background:var(--q-light);border-bottom:1px solid var(--q-verydark);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
                 <strong>Qiqqa InCite Contextual Recommender:</strong> Ranked automatically against the current text in your built-in Word (.docx) &amp; Typst manuscript (100% local lexical + tag overlap).
               </div>
               <div style="padding:8px;">
@@ -790,7 +790,7 @@ function renderClusterEditorHtml(
     <div style="padding:12px;display:flex;flex-direction:column;gap:10px;">
       <div style="padding:10px 12px;background:var(--q-bibtex-ok);border:1px solid var(--q-veryverydark);display:flex;justify-content:space-between;align-items:center;gap:10px;">
         <div>
-          <div style="font-size:11px;color:var(--q-muted);">Live Formatted Citation Cluster Preview:</div>
+          <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">Live Formatted Citation Cluster Preview:</div>
           <div id="clus-live-preview" style="font-size:15px;font-weight:700;margin-top:2px;">${escapeHtml(preview)}</div>
         </div>
         <div style="display:flex;gap:6px;">
@@ -995,7 +995,7 @@ function renderCslEditorHtml(st: QiqqaInCiteState, ctx: QiqqaInCiteCtx): string 
           <strong>CSL 1.0.2 XML Style Definition (Citationberg / Hayagriva)</strong>
           <button class="aug-small-btn primary" id="csl-apply-xml">Apply Custom Style</button>
         </div>
-        <textarea id="csl-xml-area" spellcheck="false" style="flex:1;min-height:280px;font-family:Consolas,monospace;font-size:11.5px;padding:8px;border:1px solid var(--q-veryverydark);">${escapeHtml(st.customCslXml)}</textarea>
+        <textarea id="csl-xml-area" spellcheck="false" style="flex:1;min-height:280px;font-family:Consolas,monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:8px;border:1px solid var(--q-veryverydark);">${escapeHtml(st.customCslXml)}</textarea>
       </div>
       <div style="display:flex;flex-direction:column;gap:8px;border:1px solid var(--q-veryverydark);background:var(--q-light);padding:10px;overflow-y:auto;">
         <div style="font-weight:700;">Live Sample In-Text Citation:</div>
@@ -1070,7 +1070,7 @@ export function openPopupInCiteModal(
         <div style="padding:10px;display:flex;flex-direction:column;gap:8px;background:var(--q-light);">
           <div style="display:flex;gap:6px;align-items:center;">
             <input id="pop-inc-input" type="text" value="${escapeHtml(query)}" placeholder="Type author, title, year, or @citekey and press Enter..." style="flex:1;padding:6px 8px;border:1px solid var(--q-veryverydark);font-size:13px;" />
-            <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;">
+            <label style="display:inline-flex;align-items:center;gap:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
               <input type="checkbox" id="pop-inc-narr" ${separateAuthor ? 'checked' : ''} /> Author (Year)
             </label>
           </div>
@@ -1080,12 +1080,12 @@ export function openPopupInCiteModal(
                 (d, idx) => `
               <div data-pop-idx="${idx}" style="padding:6px 10px;border-bottom:1px solid var(--q-verydark);cursor:pointer;background:${idx === selIdx ? 'var(--q-verydark)' : 'transparent'};">
                 <div style="font-weight:700;">${escapeHtml(d.title)} (${d.year ?? 'n.d.'})</div>
-                <div style="font-size:11px;color:var(--q-muted);">${escapeHtml(d.authors_display)} · <strong>@${escapeHtml(d.citekey)}</strong></div>
+                <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(d.authors_display)} · <strong>@${escapeHtml(d.citekey)}</strong></div>
               </div>`
               )
               .join('')}
           </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--q-muted);">
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">
             <span>↑/↓ select · Enter insert citation · Esc close</span>
             <button class="aug-small-btn primary" id="pop-inc-go">Insert Selected Citation</button>
           </div>
@@ -1330,7 +1330,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
           })}
           <div style="padding:0 10px;display:flex;flex-direction:column;justify-content:center;">
             <div style="font-weight:700;">Document ${poolIdx + 1} of ${effectivePool.length} in Sniffer Pool</div>
-            <div style="font-size:11px;color:var(--q-muted);">Select any title/author text on the left to auto-sniff BibTeX below!</div>
+            <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">Select any title/author text on the left to auto-sniff BibTeX below!</div>
           </div>
           <span class="aug-spacer"></span>
           ${renderToolbarButtonHtml({
@@ -1366,7 +1366,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
           })}
         </div>
 
-        <div class="aug-toolbar-right" style="gap:8px;font-size:11px;">
+        <div class="aug-toolbar-right" style="gap:8px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
           <label><input type="checkbox" id="snf-f-missing" ${st.poolMissing ? 'checked' : ''} /> Missing</label>
           <label><input type="checkbox" id="snf-f-valid" ${st.poolValidated ? 'checked' : ''} /> Populated</label>
           <label><input type="checkbox" id="snf-f-skip" ${st.poolSkipped ? 'checked' : ''} /> Skipped (#)</label>
@@ -1378,7 +1378,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
       <div style="flex:1.15;min-height:0;display:grid;grid-template-columns:1.1fr 0.9fr;border-bottom:2px solid var(--q-veryverydark);overflow:hidden;" id="snf-focus-zone" tabindex="0">
         <!-- Upper-Left: PDF Page + Selectable Text (Selecting text auto-queries Sniffer!) -->
         <div style="display:flex;flex-direction:column;border-right:1px solid var(--q-veryverydark);overflow:hidden;background:var(--q-base);">
-          <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 8px;background:var(--q-light);border-bottom:1px solid var(--q-verydark);font-size:11px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 8px;background:var(--q-light);border-bottom:1px solid var(--q-verydark);font-size:max(11px, calc(11px * var(--q-fs, 1)));">
             <span><strong>Step 1:</strong> Select title/author text to query · <span style="background:#fecdd3;padding:0 4px;border-radius:2px;color:#881337;">Author Surnames</span> highlight when BibTeX matches!</span>
             <span style="display:inline-flex;gap:4px;align-items:center;">
               <button class="aug-small-btn" id="snf-pg-prev">◀</button>
@@ -1391,7 +1391,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
             <div id="snf-selectable-text" class="qiqqa-selectable" style="padding:10px;background:var(--q-surface);border:1px solid var(--q-veryverydark);line-height:1.55;font-size:12.5px;">
               <div style="font-size:15px;font-weight:700;margin-bottom:4px;">${highlightGoodnessOfFitHtml(doc.title, doc)}</div>
               <div style="color:var(--q-link);margin-bottom:6px;">${highlightGoodnessOfFitHtml(doc.authors_display, doc)} (${doc.year ? `<span style="background:#fef08a;padding:0 3px;border-radius:2px;color:#713f12;">${doc.year}</span>` : 'n.d.'}) — <em>${escapeHtml(doc.venue)}</em></div>
-              ${doc.doi ? `<div style="font-family:Consolas,monospace;font-size:11.5px;margin-bottom:6px;">DOI: ${escapeHtml(doc.doi)}</div>` : ''}
+              ${doc.doi ? `<div style="font-family:Consolas,monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-bottom:6px;">DOI: ${escapeHtml(doc.doi)}</div>` : ''}
               <p style="margin:0;">${highlightGoodnessOfFitHtml(doc.abstract_text, doc)}</p>
             </div>
           </div>
@@ -1406,7 +1406,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
           <div class="bibtex-editor-box ${bibComplete ? '' : 'missing'}" style="flex:1;display:flex;flex-direction:column;">
             ${
               st.rawMode
-                ? `<textarea id="snf-raw-bib" spellcheck="false" style="flex:1;width:100%;font-family:Consolas,monospace;font-size:11.5px;background:transparent;color:var(--q-text);border:none;resize:none;">${escapeHtml(rawBib)}</textarea>`
+                ? `<textarea id="snf-raw-bib" spellcheck="false" style="flex:1;width:100%;font-family:Consolas,monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));background:transparent;color:var(--q-text);border:none;resize:none;">${escapeHtml(rawBib)}</textarea>`
                 : `
               <div class="bibtex-grid-row"><label><strong>CiteKey</strong></label><input id="snf-f-key" value="${escapeHtml(doc.citekey)}" /></div>
               <div class="bibtex-grid-row"><label><strong>Title</strong></label><input id="snf-f-title" value="${escapeHtml(doc.title)}" /></div>
@@ -1439,9 +1439,9 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
                     (c, idx) => `
                 <div style="display:grid;grid-template-columns:1fr auto;gap:10px;padding:8px 10px;border:1px solid var(--q-veryverydark);background:var(--q-surface);align-items:start;">
                   <div>
-                    <div style="font-weight:700;font-size:12.5px;">${escapeHtml(c.title)} (${c.year ?? 'n.d.'}) <span style="font-size:10.5px;color:var(--q-link);">[${escapeHtml(c.source)}]</span></div>
-                    <div style="font-size:11.5px;color:var(--q-muted);margin-bottom:4px;">${escapeHtml(c.authors)} — <em>${escapeHtml(c.venue)}</em> ${c.doi ? `· DOI: ${escapeHtml(c.doi)}` : ''}</div>
-                    <pre style="margin:0;padding:5px;background:var(--q-light);border:1px solid var(--q-verydark);font-size:10.5px;white-space:pre-wrap;">${escapeHtml(c.bibtex)}</pre>
+                    <div style="font-weight:700;font-size:12.5px;">${escapeHtml(c.title)} (${c.year ?? 'n.d.'}) <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-link);">[${escapeHtml(c.source)}]</span></div>
+                    <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);margin-bottom:4px;">${escapeHtml(c.authors)} — <em>${escapeHtml(c.venue)}</em> ${c.doi ? `· DOI: ${escapeHtml(c.doi)}` : ''}</div>
+                    <pre style="margin:0;padding:5px;background:var(--q-light);border:1px solid var(--q-verydark);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));white-space:pre-wrap;">${escapeHtml(c.bibtex)}</pre>
                   </div>
                   <button class="aug-small-btn primary" data-snf-import="${idx}" style="padding:6px 10px;">Import into BibTeX ↑</button>
                 </div>`
@@ -1767,7 +1767,7 @@ export function renderQiqqaWebBrowserView(
             </div>
             <div style="display:flex;gap:4px;align-items:center;">
               <span style="width:95px;color:var(--q-muted);">Web Address:</span>
-              <input id="web-url-input" type="text" value="${escapeHtml(resolvedUrl)}" style="flex:1;padding:2px 6px;border:1px solid var(--q-verydark);background:var(--q-surface);font-size:11px;" />
+              <input id="web-url-input" type="text" value="${escapeHtml(resolvedUrl)}" style="flex:1;padding:2px 6px;border:1px solid var(--q-verydark);background:var(--q-surface);font-size:max(11px, calc(11px * var(--q-fs, 1)));" />
               <button class="aug-small-btn" id="web-open-ext" title="Open URL in system browser">Open External ↗</button>
             </div>
           </div>
@@ -1816,7 +1816,7 @@ export function renderQiqqaWebBrowserView(
                   (s, idx) => `
                 <label style="display:flex;justify-content:space-between;align-items:center;padding:4px 6px;border-bottom:1px solid var(--q-light);">
                   <span><input type="checkbox" data-web-toggle="${idx}" ${s.enabled ? 'checked' : ''} /> <strong>${escapeHtml(s.title)}</strong></span>
-                  <code style="font-size:10.5px;color:var(--q-muted);">${escapeHtml(s.urlTemplate)}</code>
+                  <code style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(s.urlTemplate)}</code>
                 </label>`
                 )
                 .join('')}
@@ -1843,8 +1843,8 @@ export function renderQiqqaWebBrowserView(
                   <div style="padding:10px 12px;margin-bottom:8px;border:1px solid var(--q-veryverydark);background:var(--q-verylight);display:flex;justify-content:space-between;gap:12px;align-items:center;">
                     <div>
                       <div style="font-weight:700;font-size:13px;color:var(--q-link);">${escapeHtml(r.title)} (${r.year ?? 'n.d.'})</div>
-                      <div style="font-size:11.5px;margin-top:2px;">${escapeHtml(r.authors)} — <em>${escapeHtml(r.venue)}</em></div>
-                      ${r.doi ? `<div style="font-size:11px;color:var(--q-muted);font-family:Consolas,monospace;">DOI: ${escapeHtml(r.doi)} · @${escapeHtml(r.citekey)}</div>` : ''}
+                      <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-top:2px;">${escapeHtml(r.authors)} — <em>${escapeHtml(r.venue)}</em></div>
+                      ${r.doi ? `<div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);font-family:Consolas,monospace;">DOI: ${escapeHtml(r.doi)} · @${escapeHtml(r.citekey)}</div>` : ''}
                     </div>
                     <button class="aug-small-btn primary" data-web-import="${i}">+ Grab into Qiqqa Library</button>
                   </div>`
@@ -2019,7 +2019,7 @@ export function openAnnotationReportOptionsModal(
           ${
             allTags.length > 0
               ? `<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;max-height:105px;overflow-y:auto;border:1px solid var(--q-verydark);padding:5px;background:var(--q-verylight);">
-                  ${allTags.map((t) => `<label style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><input type="checkbox" data-ar-tag="${escapeHtml(t)}" /> ${escapeHtml(t)}</label>`).join('')}
+                  ${allTags.map((t) => `<label style="font-size:max(11px, calc(11px * var(--q-fs, 1)));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><input type="checkbox" data-ar-tag="${escapeHtml(t)}" /> ${escapeHtml(t)}</label>`).join('')}
                 </div>`
               : ''
           }
@@ -2063,10 +2063,10 @@ export function openAnnotationReportOptionsModal(
         <!-- Section 4: Annotation Image / Text Overrides (Exhibit image016 #3) -->
         <div style="border:1px solid var(--q-veryverydark);background:var(--q-surface);padding:9px;">
           <div style="font-weight:700;margin-bottom:4px;">4. Annotation Image / Text Overrides</div>
-          <div style="font-size:11px;color:var(--q-muted);margin-bottom:6px;">
+          <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);margin-bottom:6px;">
             Each Box Annotation captures both (i) a cropped PNG image of the PDF region and (ii) the underlying text snippet:
           </div>
-          <div style="display:grid;grid-template-columns:125px repeat(3,1fr);gap:6px;font-size:11.5px;align-items:center;">
+          <div style="display:grid;grid-template-columns:125px repeat(3,1fr);gap:6px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));align-items:center;">
             <strong>Annotation Image:</strong>
             <label><input type="radio" name="ar-img-ov" value="respect" checked /> Respect annotation</label>
             <label><input type="radio" name="ar-img-ov" value="show_all" /> Show all images</label>
@@ -2174,7 +2174,7 @@ export function renderAnnotationReportViewerTab(
       <div class="qiqqa-selectable" style="flex:1;overflow-y:auto;padding:24px;background:var(--q-verylight);">
         <div style="max-width:880px;margin:0 auto;background:var(--q-surface);color:var(--q-text);border:1px solid var(--q-veryverydark);padding:26px 34px;box-shadow:0 3px 12px rgba(0,0,0,0.08);">
           <h1 style="margin:0 0 4px;font-size:21px;color:var(--q-link);">Qiqqa Annotation Report</h1>
-          <div style="font-size:11.5px;color:var(--q-muted);border-bottom:2px solid var(--q-veryverydark);padding-bottom:10px;margin-bottom:20px;">
+          <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);border-bottom:2px solid var(--q-veryverydark);padding-bottom:10px;margin-bottom:20px;">
             Generated ${new Date().toLocaleString()} · ${reportDocs.length} document(s)
           </div>
 
@@ -2256,7 +2256,7 @@ export function renderAnnotationReportViewerTab(
                               ${b.text ? `<div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">${escapeHtml(b.text)}</div>` : ''}
                               ${
                                 b.tags.length > 0 || b.rating || b.followUpDate
-                                  ? `<div style="font-size:11px;color:var(--q-link);margin-bottom:8px;">
+                                  ? `<div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-link);margin-bottom:8px;">
                                       ${b.tags.length > 0 ? `Tags: #${b.tags.map(escapeHtml).join(' #')} ` : ''}
                                       ${b.rating ? `· Rating: ${'★'.repeat(b.rating)} ` : ''}
                                       ${b.followUpDate ? `· Follow-up: ${escapeHtml(b.followUpDate)}` : ''}
@@ -2270,7 +2270,7 @@ export function renderAnnotationReportViewerTab(
                               }
                               ${
                                 showTxt
-                                  ? `<div style="font-size:11.5px;color:var(--q-muted);padding:6px 10px;background:var(--q-surface);border-left:3px solid ${escapeHtml(b.color)};line-height:1.5;">${escapeHtml(b.extractedText!)}</div>`
+                                  ? `<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);padding:6px 10px;background:var(--q-surface);border-left:3px solid ${escapeHtml(b.color)};line-height:1.5;">${escapeHtml(b.extractedText!)}</div>`
                                   : ''
                               }
                             </div>`;
@@ -2306,9 +2306,9 @@ export function renderAnnotationReportViewerTab(
                               (hl) => `
                             <div style="padding:7px 11px;margin-bottom:6px;background:${hexToRgba(hl.color, 0.2)};border-left:5px solid ${escapeHtml(hl.color)};border-radius:3px;display:flex;justify-content:space-between;gap:10px;align-items:flex-start;">
                               <div>
-                                <div style="font-size:10.5px;font-weight:700;color:var(--q-muted);">${escapeHtml(hl.semanticLabel || 'Highlight')}${hl.tags.length > 0 ? ` · #${hl.tags.map(escapeHtml).join(' #')}` : ''}</div>
+                                <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);">${escapeHtml(hl.semanticLabel || 'Highlight')}${hl.tags.length > 0 ? ` · #${hl.tags.map(escapeHtml).join(' #')}` : ''}</div>
                                 <div style="font-size:12.5px;">"${escapeHtml(hl.text)}"</div>
-                                ${hl.comment ? `<div style="font-size:11.5px;font-style:italic;margin-top:3px;">Note: ${escapeHtml(hl.comment)}</div>` : ''}
+                                ${hl.comment ? `<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));font-style:italic;margin-top:3px;">Note: ${escapeHtml(hl.comment)}</div>` : ''}
                               </div>
                               <button class="q-hyperlink" data-rep-open="${escapeHtml(d.id)}" data-rep-page="${hl.page}" style="flex-shrink:0;">Page ${hl.page}</button>
                             </div>`
@@ -2330,7 +2330,7 @@ export function renderAnnotationReportViewerTab(
 
                   ${
                     cfg.includeBibtex
-                      ? `<pre style="margin:8px 0 0;padding:8px;background:var(--q-bibtex-ok);border:1px solid var(--q-verydark);font-size:10.5px;white-space:pre-wrap;">${escapeHtml(formatDocBibtex(d, ex))}</pre>`
+                      ? `<pre style="margin:8px 0 0;padding:8px;background:var(--q-bibtex-ok);border:1px solid var(--q-verydark);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));white-space:pre-wrap;">${escapeHtml(formatDocBibtex(d, ex))}</pre>`
                       : ''
                   }
                 </div>`;
@@ -2468,7 +2468,7 @@ export function openSpeedReadModal(rawText: string, docTitle: string) {
         <!-- Top Word Position Slider -->
         <div style="padding:6px 12px;display:flex;align-items:center;gap:10px;background:var(--q-light);">
           <input id="sr-slider" type="range" min="0" max="${words.length - 1}" value="${idx}" style="flex:1;" />
-          <span id="sr-prog" style="font-size:11.5px;font-weight:700;min-width:125px;text-align:right;">Word ${idx + 1} of ${words.length}</span>
+          <span id="sr-prog" style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));font-weight:700;min-width:125px;text-align:right;">Word ${idx + 1} of ${words.length}</span>
         </div>
 
         <!-- Classic Qiqqa #FFFFEE Cream 3-Column RSVP Stage -->
@@ -2487,13 +2487,13 @@ export function openSpeedReadModal(rawText: string, docTitle: string) {
             <button class="aug-small-btn" id="sr-faster">+20</button>
           </div>
 
-          <div style="display:flex;gap:10px;align-items:center;font-size:11.5px;">
+          <div style="display:flex;gap:10px;align-items:center;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
             <label><input type="radio" name="sr-mode" value="wpm" ${mode === 'wpm' ? 'checked' : ''} /> <strong>${wpm} WPM</strong></label>
             <label><input type="radio" name="sr-mode" value="cpm" ${mode === 'cpm' ? 'checked' : ''} /> <strong>${cpm} CPM</strong> (length-weighted)</label>
             <label><input type="checkbox" id="sr-ctx" ${showContext ? 'checked' : ''} /> Preamble/Postamble</label>
           </div>
         </div>
-        <div style="padding:4px 12px;background:var(--q-light);font-size:10.5px;color:var(--q-muted);border-top:1px solid var(--q-verydark);">
+        <div style="padding:4px 12px;background:var(--q-light);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);border-top:1px solid var(--q-verydark);">
           Shortcuts: <strong>Space</strong> Play/Pause · <strong>Backspace</strong> Rewind 100 words · Keys <strong>1–9</strong> Font Size (22pt–94pt) · <strong>Esc</strong> Close
         </div>
       </div>
@@ -2637,7 +2637,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
         <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid var(--q-veryverydark);padding-bottom:8px;margin-bottom:12px;">
           <div>
             <div style="font-size:18px;font-weight:700;color:var(--q-link);">Qiqqa Configuration (Shift+F1)</div>
-            <div style="font-size:11.5px;color:var(--q-muted);">Preferences for toolbars, themes, sync, importers and optional on-device model packs</div>
+            <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Preferences for toolbars, themes, sync, importers and optional on-device model packs</div>
           </div>
           <span class="qiqqa-logo-sub">v1.1.0 · no cloud services</span>
         </div>
@@ -2708,9 +2708,9 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
           <div style="display:flex;flex-direction:column;gap:6px;">
             <div class="bibtex-grid-row" style="grid-template-columns:180px 1fr;">
               <label>University EZProxy Prefix:</label>
-              <input id="cfg-ezproxy" type="text" value="${escapeHtml(c.ezProxyPrefix)}" placeholder="https://ezproxy.university.edu/login?url=" />
+              <input id="cfg-ezproxy" aria-label="University proxy prefix" type="text" value="${escapeHtml(c.ezProxyPrefix)}" placeholder="https://ezproxy.university.edu/login?url=" />
             </div>
-            <div style="font-size:11.5px;color:var(--q-muted);">
+            <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">
               Localhost Zotero-Compatible Browser Connector: <strong>${escapeHtml(ctx.daemonStatus.browserCapture)}</strong>
               <button class="aug-small-btn" id="cfg-test-cap" style="margin-left:8px;">Test Capture</button>
             </div>
@@ -2732,7 +2732,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
           '7. Storage, vault and watch folders',
           `
           <div style="display:flex;flex-direction:column;gap:8px;">
-            <div style="font-size:11.5px;">Active Library ID: <code>${escapeHtml(ctx.activeLibraryId)}</code> · Indexed Documents: <strong>${ctx.docsCount}</strong> · Storage: Portable SQLite WAL + BLAKE3 CAS + Tantivy BM25F</div>
+            <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">Active Library ID: <code>${escapeHtml(ctx.activeLibraryId)}</code> · Indexed Documents: <strong>${ctx.docsCount}</strong> · Storage: Portable SQLite WAL + BLAKE3 CAS + Tantivy BM25F</div>
             <div style="display:flex;justify-content:space-between;align-items:center;">
               <strong>Local Watch Folders (${ctx.watchFolders.length}):</strong>
               <span style="display:inline-flex;gap:6px;">
@@ -2742,11 +2742,11 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
             </div>
             ${
               ctx.watchFolders.length === 0
-                ? `<div style="color:var(--q-muted);font-size:11.5px;">No Watch Folders configured yet. Drop PDFs/EPUBs into a watched folder for automatic ingestion.</div>`
+                ? `<div style="color:var(--q-muted);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">No Watch Folders configured yet. Drop PDFs/EPUBs into a watched folder for automatic ingestion.</div>`
                 : ctx.watchFolders
                     .map(
                       (wf) =>
-                        `<div style="padding:4px 8px;background:var(--q-light);border:1px solid var(--q-verydark);font-family:Consolas,monospace;font-size:11px;">${escapeHtml(wf.path)} (tags: ${escapeHtml(wf.auto_tags.join(', '))})</div>`
+                        `<div style="padding:4px 8px;background:var(--q-light);border:1px solid var(--q-verydark);font-family:Consolas,monospace;font-size:max(11px, calc(11px * var(--q-fs, 1)));">${escapeHtml(wf.path)} (tags: ${escapeHtml(wf.auto_tags.join(', '))})</div>`
                     )
                     .join('')
             }
@@ -2758,11 +2758,11 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
           '8. Shared-folder sync and LAN sync',
           `
           <div style="display:flex;flex-direction:column;gap:8px;">
-            <div style="font-size:11.5px;">Last Sync Status: <strong>${escapeHtml(ctx.lastSyncInfo)}</strong> · LAN Listener: <code>${escapeHtml(ctx.daemonStatus.lanListener)}</code></div>
+            <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">Last Sync Status: <strong>${escapeHtml(ctx.lastSyncInfo)}</strong> · LAN Listener: <code>${escapeHtml(ctx.daemonStatus.lanListener)}</code></div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
               <button class="aug-small-btn primary" id="cfg-cloud-sync">Sync from shared folder</button>
               <button class="aug-small-btn" id="cfg-lan-start">Start LAN TCP Listener (:24242)</button>
-              <input id="cfg-lan-peer" type="text" placeholder="192.168.1.42:24242" style="padding:3px 6px;border:1px solid var(--q-veryverydark);width:155px;" />
+              <input id="cfg-lan-peer" aria-label="LAN peer address" type="text" placeholder="192.168.1.42:24242" style="padding:3px 6px;border:1px solid var(--q-veryverydark);width:155px;" />
               <button class="aug-small-btn" id="cfg-lan-pull">Pull from LAN Peer</button>
             </div>
           </div>`
@@ -2787,19 +2787,19 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
           '10. Optional on-device model packs (MIT / Apache-2.0 licensed)',
           `
           <div style="display:flex;flex-direction:column;gap:6px;">
-            <div style="font-size:11px;color:var(--q-muted);">Each pack is downloaded only when you click it, checked with a BLAKE3 hash, and then runs offline on your CPU. Its licence is shown beside it:</div>
+            <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">Each pack is downloaded only when you click it, checked with a BLAKE3 hash, and then runs offline on your CPU. Its licence is shown beside it:</div>
             ${ctx.modelPacks
               .map((p) => {
                 const url = p.default_url ?? DEFAULT_MODEL_PACK_URLS[p.pack_id] ?? '';
                 return `
               <div style="padding:6px 8px;border:1px solid var(--q-verydark);background:var(--q-verylight);display:flex;flex-direction:column;gap:4px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;">
-                  <span><strong>${escapeHtml(p.display_name)}</strong> <span style="font-size:10.5px;color:var(--q-link);">[${escapeHtml(p.spdx_license)}]</span> — ${p.estimated_ram_mb} MB RAM</span>
-                  <span style="font-weight:700;font-size:11px;">${escapeHtml(p.state)}</span>
+                  <span><strong>${escapeHtml(p.display_name)}</strong> <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-link);">[${escapeHtml(p.spdx_license)}]</span> — ${p.estimated_ram_mb} MB RAM</span>
+                  <span style="font-weight:700;font-size:max(11px, calc(11px * var(--q-fs, 1)));">${escapeHtml(p.state)}</span>
                 </div>
-                <div style="font-size:11px;color:var(--q-muted);">${escapeHtml(p.detail)}</div>
+                <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(p.detail)}</div>
                 <div style="display:flex;gap:4px;">
-                  <input data-cfg-pack-url="${escapeHtml(p.pack_id)}" type="text" value="${escapeHtml(url)}" style="flex:1;padding:2px 5px;border:1px solid var(--q-verydark);font-size:10.5px;" />
+                  <input data-cfg-pack-url="${escapeHtml(p.pack_id)}" aria-label="Download address for ${escapeHtml(p.display_name)}" type="text" value="${escapeHtml(url)}" style="flex:1;padding:2px 5px;border:1px solid var(--q-verydark);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));" />
                   <button class="aug-small-btn primary" data-cfg-dl-pack="${escapeHtml(p.pack_id)}">Download &amp; Verify</button>
                   ${p.state === 'Ready' ? `<button class="aug-small-btn" data-cfg-rm-pack="${escapeHtml(p.pack_id)}">Uninstall</button>` : ''}
                 </div>

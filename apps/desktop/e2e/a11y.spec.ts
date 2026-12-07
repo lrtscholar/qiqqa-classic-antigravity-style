@@ -1,4 +1,4 @@
-import { audit, boot, expect, test } from './fixtures';
+import { audit, boot, expect, runPaletteAction, test } from './fixtures';
 
 /** Returns a description of the focused element and whether it shows a visible focus indicator. */
 async function focusState(page: import('@playwright/test').Page) {
@@ -72,3 +72,34 @@ test('landmarks, tab roles and live status are exposed to assistive tech', async
   await expect(page.locator('.dtl-tab.active').first()).toContainText(/Home/);
   expect(pageErrors).toEqual([]);
 });
+
+for (const [label, query] of [
+  ['Library', 'Open Active Research Library'],
+  ['Obsidian vault', 'Obsidian'],
+  ['Writer Pro', 'Writer Pro'],
+  ['Submission Desk', 'Submission Desk'],
+  ['Calc statistics', 'Calc'],
+] as const) {
+  test(`keyboard reaches ${label} controls with a visible focus ring`, async ({ page, pageErrors }) => {
+    await boot(page);
+    await runPaletteAction(page, query);
+    await page.waitForTimeout(400);
+    // Start inside the active tab's content, then walk forward.
+    await page.evaluate(() => {
+      const pane = document.querySelector<HTMLElement>('.dtl-pane-body, .dtl-content, #dtl-root');
+      const first = pane?.querySelector<HTMLElement>('.dtl-tab.active') ?? null;
+      first?.focus();
+    });
+    const inside = new Set<string>();
+    for (let i = 0; i < 30; i++) {
+      await page.keyboard.press('Tab');
+      const f = await focusState(page);
+      if (f.tag === 'body') continue;
+      expect(f.ring, `${label}: focused ${f.tag} must show a focus indicator`).toBe(true);
+      expect(f.name, `${label}: focused ${f.tag} must have an accessible name`).not.toBe('');
+      inside.add(f.tag + f.name);
+    }
+    expect(inside.size, `${label}: Tab should reach many controls`).toBeGreaterThan(8);
+    expect(pageErrors).toEqual([]);
+  });
+}

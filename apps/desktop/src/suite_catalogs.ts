@@ -117,19 +117,19 @@ export const CPU_AI_LAB_CATALOG_ITEMS: readonly {
   { id: 'fact-report-export', title: '1-Click Export Claim Verification Ledger to Notes', category: 'Claim Fact-Checker', tool: 'fact_check' },
 
   // Tool 4: Research Gap, Limitations & Future-Work Radar (5)
-  { id: 'gap-limitations-miner', title: 'Automated Limitations, Scope Boundaries & Validity Threat Extractor', category: 'Gap & RQ Radar', tool: 'gaps' },
-  { id: 'gap-future-work-scanner', title: 'Open-Problem & Future-Work Directive Scanner Across Selected Papers', category: 'Gap & RQ Radar', tool: 'gaps' },
-  { id: 'gap-moderator-matrix', title: 'Cross-Paper Method × Domain Coverage & Untested Moderator Detector', category: 'Gap & RQ Radar', tool: 'gaps' },
-  { id: 'gap-rq-generator', title: 'Ranked Candidate Thesis / Paper Research Question Generator', category: 'Gap & RQ Radar', tool: 'gaps' },
-  { id: 'gap-export-actions', title: '1-Click Send Research Questions to Notes & Limitations to Synthesis Matrix', category: 'Gap & RQ Radar', tool: 'gaps' },
+  { id: 'gap-limitations-miner', title: 'Automated Limitations, Scope Boundaries & Validity Threat Extractor', category: 'Research-gap finder', tool: 'gaps' },
+  { id: 'gap-future-work-scanner', title: 'Open-Problem & Future-Work Directive Scanner Across Selected Papers', category: 'Research-gap finder', tool: 'gaps' },
+  { id: 'gap-moderator-matrix', title: 'Cross-Paper Method × Domain Coverage & Untested Moderator Detector', category: 'Research-gap finder', tool: 'gaps' },
+  { id: 'gap-rq-generator', title: 'Ranked Candidate Thesis / Paper Research Question Generator', category: 'Research-gap finder', tool: 'gaps' },
+  { id: 'gap-export-actions', title: '1-Click Send Research Questions to Notes & Limitations to Synthesis Matrix', category: 'Research-gap finder', tool: 'gaps' },
 
   // Tool 5: Reviewer #2 Pre-Submission Manuscript Critic (6)
-  { id: 'rev2-six-axis-scorecard', title: '6-Axis Referee #2 Audit Scorecard (Clarity, Theory, Validity, Hedging, Citations, Rigor)', category: 'Reviewer #2 Critic', tool: 'reviewer2' },
-  { id: 'rev2-causal-validity-audit', title: 'Causal Overclaim & Identification/Validity Threat Auditor', category: 'Reviewer #2 Critic', tool: 'reviewer2' },
-  { id: 'rev2-missing-citekey-suggester', title: 'Forgotten Library Citation Detector Suggesting Uncited @citekey Papers', category: 'Reviewer #2 Critic', tool: 'reviewer2' },
-  { id: 'rev2-hedging-balance', title: 'Epistemic Booster-to-Hedge Tone Balance Meter & Sentence Diagnostics', category: 'Reviewer #2 Critic', tool: 'reviewer2' },
-  { id: 'rev2-clarity-prose-lint', title: 'Academic Prose Linter (Sentence Length, Passive Voice, Nominalizations & Acronyms)', category: 'Reviewer #2 Critic', tool: 'reviewer2' },
-  { id: 'rev2-revision-checklist', title: 'Interactive Checkable Pre-Submission Revision Checklist & Report Export', category: 'Reviewer #2 Critic', tool: 'reviewer2' },
+  { id: 'rev2-six-axis-scorecard', title: '6-Axis Referee #2 Audit Scorecard (Clarity, Theory, Validity, Hedging, Citations, Rigor)', category: 'Draft critique (heuristic)', tool: 'reviewer2' },
+  { id: 'rev2-causal-validity-audit', title: 'Causal Overclaim & Identification/Validity Threat Auditor', category: 'Draft critique (heuristic)', tool: 'reviewer2' },
+  { id: 'rev2-missing-citekey-suggester', title: 'Forgotten Library Citation Detector Suggesting Uncited @citekey Papers', category: 'Draft critique (heuristic)', tool: 'reviewer2' },
+  { id: 'rev2-hedging-balance', title: 'Epistemic Booster-to-Hedge Tone Balance Meter & Sentence Diagnostics', category: 'Draft critique (heuristic)', tool: 'reviewer2' },
+  { id: 'rev2-clarity-prose-lint', title: 'Academic Prose Linter (Sentence Length, Passive Voice, Nominalizations & Acronyms)', category: 'Draft critique (heuristic)', tool: 'reviewer2' },
+  { id: 'rev2-revision-checklist', title: 'Interactive Checkable Pre-Submission Revision Checklist & Report Export', category: 'Draft critique (heuristic)', tool: 'reviewer2' },
 
   // Tool 6: Thematic Related-Work Draft Assembler (5)
   { id: 'rw-paper-multi-select', title: 'Interactive 2–15 Paper Selector with Topic Relevance Auto-Select', category: 'Related-Work Assembler', tool: 'related_work' },

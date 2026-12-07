@@ -182,7 +182,7 @@ export function loadFocusProductivityState(): FocusProductivityPersisted {
   seededActivity[today] = Math.max(6, seededActivity[today] ?? 6);
 
   const def: FocusProductivityPersisted = {
-    sprintIntention: 'Synthesize ABDC A* & Nature/Science findings into Literature Matrix',
+    sprintIntention: '',
     distractionPark: [
       {
         id: 'dp-1',
@@ -274,7 +274,7 @@ export function render365DayContributionHeatmapHtml(
 
   return `
     <div style="padding:8px 10px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:4px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:11px;flex-wrap:wrap;gap:4px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:max(11px, calc(11px * var(--q-fs, 1)));flex-wrap:wrap;gap:4px;">
         <strong>${weeks}-Week Scholarly Contribution Heatmap</strong>
         <span style="color:var(--q-muted);">${activeDays} active days · <strong style="color:var(--q-link);">🔥 ${currentStreak}-day streak</strong></span>
       </div>
@@ -313,9 +313,9 @@ export function openGlobalQuickCaptureModal(opts: {
         <button class="aug-small-btn" id="qcm-close">✕</button>
       </div>
       <div style="padding:12px 14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:9px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:11.5px;color:var(--q-muted);">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">
           <span>Jot fleeting hypotheses, equations, or <code>@citekey</code> notes without leaving your current view. Auto-saved locally.</span>
-          <select id="qcm-insert-cite" style="padding:3px 6px;font-size:11px;max-width:210px;">
+          <select id="qcm-insert-cite" style="padding:3px 6px;font-size:max(11px, calc(11px * var(--q-fs, 1)));max-width:210px;">
             <option value="">+ Insert @citekey…</option>
             ${opts.docs
               .map(
@@ -327,7 +327,7 @@ export function openGlobalQuickCaptureModal(opts: {
         </div>
         <textarea id="qcm-editor" style="width:100%;min-height:210px;padding:10px;font-family:inherit;font-size:12.5px;line-height:1.5;">${escapeHtml(st.quickScratchpad)}</textarea>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-          <span id="qcm-wc" style="font-size:11px;color:var(--q-muted);"></span>
+          <span id="qcm-wc" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);"></span>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button class="aug-small-btn" id="qcm-to-todo">+ Convert Selection/Line to Home To-Do</button>
             <button class="aug-small-btn primary" id="qcm-to-obsidian">💎 Send to Obsidian Vault Daily Note</button>
@@ -413,7 +413,7 @@ const SMART_COLLECTIONS_KEY = 'folio_smart_collections_v10';
 
 export function loadSmartCollections(): SmartLibraryCollection[] {
   const defaults: SmartLibraryCollection[] = [
-    { id: 'sc-recent', name: '🔥 Recent 2025–2026 Flagships', query: '', minYear: 2025 },
+    { id: 'sc-recent', name: '🔥 Recent papers (2025 on)', query: '', minYear: 2025 },
     { id: 'sc-fav', name: '★ Starred Core Canon', query: '', onlyFavourites: true },
     { id: 'sc-unread', name: '📥 Unread Triage Inbox', query: '', stage: 'Unread' },
     { id: 'sc-annot', name: '🖍 Annotated & Highlighted', query: '', onlyAnnotated: true },
@@ -535,7 +535,7 @@ export function openBatchCitekeyFormatterModal(opts: {
               .join('')}
           </div>
           <div style="max-height:260px;overflow-y:auto;border:1px solid var(--q-verydark);border-radius:4px;background:var(--q-verylight);">
-            <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
+            <table style="width:100%;border-collapse:collapse;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
               <thead>
                 <tr style="background:var(--q-light);text-align:left;border-bottom:1px solid var(--q-verydark);">
                   <th style="padding:6px 8px;">Document</th>
@@ -793,7 +793,7 @@ export function openUniversalBibExchangeModal(opts: {
 
         <div>
           <div style="font-weight:700;font-size:12px;margin-bottom:4px;">Import Raw BibTeX / BibLaTeX, RIS, or CSL-JSON Paste</div>
-          <textarea id="ubx-paste" placeholder="Paste @article{...} BibTeX, TY  - JOUR RIS records, or [...] CSL-JSON array here..." style="width:100%;min-height:175px;padding:9px;font-family:monospace;font-size:11.5px;"></textarea>
+          <textarea id="ubx-paste" placeholder="Paste @article{...} BibTeX, TY  - JOUR RIS records, or [...] CSL-JSON array here..." style="width:100%;min-height:175px;padding:9px;font-family:monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"></textarea>
         </div>
 
         <div style="display:flex;justify-content:flex-end;gap:6px;">
@@ -1006,7 +1006,7 @@ export function openReaderProInspectorModal(opts: {
                           (a) => `
                         <div style="padding:8px 10px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:4px;">
                           <strong style="color:var(--q-link);font-size:12.5px;">${escapeHtml(a.acronym)}</strong>
-                          <div style="font-size:11.5px;margin-top:2px;">${escapeHtml(a.expansion)}</div>
+                          <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-top:2px;">${escapeHtml(a.expansion)}</div>
                         </div>`
                         )
                         .join('')}
@@ -1042,7 +1042,7 @@ export function openReaderProInspectorModal(opts: {
                                 ${
                                   hit
                                     ? `<button class="aug-small-btn primary" data-rpm-open="${escapeHtml(hit.id)}">✓ Open @${escapeHtml(hit.citekey)}</button>`
-                                    : `<span style="font-size:11px;color:var(--q-muted);">Not in local library yet</span>`
+                                    : `<span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">Not in local library yet</span>`
                                 }
                               </div>`;
                           })
@@ -1111,7 +1111,7 @@ export const LEAD_CORE_FEATURE_CATALOG: readonly AtlasFeatureItem[] = [
     targetTab: 'appearance_drawer',
   },
   // Downloaded ABDC (A* & A) + Nature & Science Local Pool (14 distinct features)
-  { id: 'ABDC-01', suite: 'ABDC & Nature/Science Pool', title: 'Downloaded ABDC A*, ABDC A, Nature & Science Local Article Pool', detail: 'Persistent local pool filled by Crossref sync across 72 flagship journals with zero-latency local filtering', targetTab: 'journals' },
+  { id: 'ABDC-01', suite: 'ABDC & Nature/Science Pool', title: 'Downloaded ABDC A*, ABDC A, Nature & Science Local Article Pool', detail: 'Saved articles from the ABDC A*/A, Nature and Science journal list, downloaded when you press Sync and filtered offline', targetTab: 'journals' },
   { id: 'ABDC-02', suite: 'ABDC & Nature/Science Pool', title: '0ms In-Memory Tier Filter (All / Nature & Science / ABDC A* / ABDC A)', detail: 'Selects strictly among already-downloaded articles without network round-trips', targetTab: 'journals' },
   { id: 'ABDC-03', suite: 'ABDC & Nature/Science Pool', title: '10 ABDC FoR & Multidisciplinary Field Filters', detail: 'Mgmt, Finance, Accounting, Economics, Marketing, IS, Operations, OB/HR, Entrep/IB, Nature & Science', targetTab: 'journals' },
   { id: 'ABDC-04', suite: 'ABDC & Nature/Science Pool', title: '72-Journal Searchable ABDC A*/A + Nature/Science ISSN Directory', detail: 'Verified ISSNs, publishers, tier badges, and per-journal local pool counts', targetTab: 'journals' },
@@ -1190,7 +1190,7 @@ export function openFeatureAtlasModal(opts: {
             ${suites
               .map(
                 (s) =>
-                  `<button class="aug-small-btn ${activeSuite === s ? 'primary' : ''}" data-fam-suite="${escapeHtml(s)}" style="font-size:10.5px;">${escapeHtml(s)}</button>`
+                  `<button class="aug-small-btn ${activeSuite === s ? 'primary' : ''}" data-fam-suite="${escapeHtml(s)}" style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">${escapeHtml(s)}</button>`
               )
               .join('')}
           </div>
@@ -1200,11 +1200,11 @@ export function openFeatureAtlasModal(opts: {
                 (f, idx) => `
               <div style="padding:8px 10px;background:var(--q-surface);border:1px solid var(--q-verydark);border-radius:5px;display:flex;flex-direction:column;gap:4px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:5px;">
-                  <span style="font-size:10px;font-weight:700;color:var(--q-muted);">${idx + 1}. [${escapeHtml(f.id)}] · ${escapeHtml(f.suite)}</span>
-                  <button class="aug-small-btn primary" data-fam-launch="${escapeHtml(f.targetTab)}" style="padding:1px 6px;font-size:10px;">Open →</button>
+                  <span style="font-size:max(11px, calc(10px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);">${idx + 1}. [${escapeHtml(f.id)}] · ${escapeHtml(f.suite)}</span>
+                  <button class="aug-small-btn primary" data-fam-launch="${escapeHtml(f.targetTab)}" style="padding:1px 6px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">Open →</button>
                 </div>
                 <strong style="font-size:12px;line-height:1.3;">${escapeHtml(f.title)}</strong>
-                <div style="font-size:11px;color:var(--q-muted);line-height:1.38;">${escapeHtml(f.detail)}</div>
+                <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);line-height:1.38;">${escapeHtml(f.detail)}</div>
               </div>`
               )
               .join('')}

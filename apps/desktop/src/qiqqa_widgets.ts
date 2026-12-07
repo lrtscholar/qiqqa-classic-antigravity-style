@@ -175,7 +175,7 @@ export function openPopupMenuAt(x: number, y: number, items: PopupMenuEntry[]) {
           <span style="flex:1;">${escapeHtml(entry.label)}</span>
           ${
             entry.shortcut
-              ? `<span style="font-size:10.5px;color:var(--q-muted);margin-left:10px;">${escapeHtml(entry.shortcut)}</span>`
+              ? `<span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);margin-left:10px;">${escapeHtml(entry.shortcut)}</span>`
               : ''
           }
         </button>`;
@@ -269,7 +269,7 @@ export function openLuceneSearchHelpModal(onRunGroundedQa?: (question: string) =
       </div>
       <div style="padding:14px;overflow-y:auto;background:var(--q-surface);line-height:1.5;">
         <p style="margin-top:0;"><strong>Full Qiqqa Query Syntax (Terms, Fields, Wildcards, Fuzzies, Proximity, Ranges &amp; Boosts):</strong></p>
-        <table style="width:100%;border-collapse:collapse;font-size:11.5px;margin-bottom:12px;">
+        <table style="width:100%;border-collapse:collapse;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-bottom:12px;">
           <tr style="border-bottom:1px solid var(--q-verydark);"><td style="padding:4px 6px;"><code>"active learning"</code></td><td style="padding:4px 6px;">Exact phrase match across PDF/EPUB text, BibTeX &amp; annotations.</td></tr>
           <tr style="border-bottom:1px solid var(--q-verydark);"><td style="padding:4px 6px;"><code>author:ye year:[2020 TO 2025]</code></td><td style="padding:4px 6px;">Fielded search (<code>title:</code>, <code>author:</code>, <code>year:</code>, <code>tag:</code>, <code>annotation:</code>, <code>bibtex:</code>, <code>comment:</code>) + inclusive <code>[A TO B]</code> / exclusive <code>{A TO B}</code> range.</td></tr>
           <tr style="border-bottom:1px solid var(--q-verydark);"><td style="padding:4px 6px;"><code>+jurisdiction:MA</code></td><td style="padding:4px 6px;"><strong>Custom BibTeX Field</strong> search — query any custom field you added in Properties!</td></tr>
@@ -479,10 +479,10 @@ export function openQiqqaAnnotationEditorDialog(opts: {
                     `<span class="qae-tag-pill">${escapeHtml(t)} <button data-qae-rmtag="${escapeHtml(t)}">×</button></span>`
                 )
                 .join('')}
-              ${box.tags.length === 0 ? `<span style="font-size:11px;color:var(--q-muted);">No annotation tags yet</span>` : ''}
+              ${box.tags.length === 0 ? `<span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">No annotation tags yet</span>` : ''}
             </div>
             <div style="display:flex;gap:4px;">
-              <input id="qae-tag-in" placeholder="Add annotation tag (e.g. cite this!; key-figure; method) + Enter" style="flex:1;padding:4px 7px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:11.5px;" />
+              <input id="qae-tag-in" placeholder="Add annotation tag (e.g. cite this!; key-figure; method) + Enter" style="flex:1;padding:4px 7px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" />
               <button class="aug-small-btn" id="qae-tag-add">+ Add</button>
             </div>
           </div>
@@ -513,7 +513,7 @@ export function openQiqqaAnnotationEditorDialog(opts: {
               box.imageDataUrl || box.extractedText
                 ? `<div style="display:grid;grid-template-columns:${box.imageDataUrl ? '120px 1fr' : '1fr'};gap:8px;padding:6px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:3px;max-height:96px;overflow:auto;">
                     ${box.imageDataUrl ? `<img src="${box.imageDataUrl}" alt="Box crop" style="max-width:116px;max-height:80px;border:1px solid #94a3b8;object-fit:contain;background:#fff;" />` : ''}
-                    <div style="font-size:11px;color:var(--q-muted);line-height:1.4;">${escapeHtml((box.extractedText || '(No underlying text detected in box)').slice(0, 260))}</div>
+                    <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);line-height:1.4;">${escapeHtml((box.extractedText || '(No underlying text detected in box)').slice(0, 260))}</div>
                   </div>`
                 : ''
             }
@@ -533,7 +533,7 @@ export function openQiqqaAnnotationEditorDialog(opts: {
             </div>
           </div>
 
-          <div class="qae-section" style="font-size:11px;color:var(--q-muted);line-height:1.45;">
+          <div class="qae-section" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);line-height:1.45;">
             <div><strong>Creator:</strong> ${escapeHtml(box.creator || 'Local Researcher')} · <strong>Created:</strong> ${escapeHtml(box.createdAt || 'Today')}</div>
             <div style="margin-top:3px;">To move an annotation, drag its header/body. To resize it, drag any of its 8 corner/edge handles (or hold <code>SHIFT</code> while dragging).</div>
           </div>
@@ -794,7 +794,7 @@ export function renderDocumentMetadataControlsPanel(
               <div class="bibtex-editor-box ${parseErr ? 'error' : !hasBib ? 'missing' : ''}">
                 ${
                   pState.bibtexRawMode
-                    ? `<textarea id="dm-bib-raw" style="width:100%;min-height:175px;border:none;background:transparent;color:var(--q-text);font-family:Consolas,monospace;font-size:11px;resize:vertical;outline:none;">${escapeHtml(rawBib)}</textarea>`
+                    ? `<textarea id="dm-bib-raw" style="width:100%;min-height:175px;border:none;background:transparent;color:var(--q-text);font-family:Consolas,monospace;font-size:max(11px, calc(11px * var(--q-fs, 1)));resize:vertical;outline:none;">${escapeHtml(rawBib)}</textarea>`
                     : `
                   <div class="bibtex-grid-row">
                     <label><strong>Type</strong></label>
@@ -846,30 +846,30 @@ export function renderDocumentMetadataControlsPanel(
                     .map(
                       (cf, cIdx) => `
                   <div class="bibtex-grid-row" style="grid-template-columns:74px minmax(0,1fr) 18px;">
-                    <input data-dm-cf-key="${cIdx}" value="${escapeHtml(cf.key)}" placeholder="field" title="Custom BibTeX field name (searchable via field:value)" style="font-size:10.5px;padding:1px 3px;" />
+                    <input data-dm-cf-key="${cIdx}" value="${escapeHtml(cf.key)}" placeholder="field" title="Custom BibTeX field name (searchable via field:value)" style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));padding:1px 3px;" />
                     <input data-dm-cf-val="${cIdx}" value="${escapeHtml(cf.value)}" placeholder="value" aria-label="Value for ${escapeHtml(cf.key || 'custom field')}" />
                     <button data-dm-cf-del="${cIdx}" title="Remove custom field" style="border:none;background:none;cursor:pointer;color:var(--q-muted);padding:0;">×</button>
                   </div>`
                     )
                     .join('')}
                   <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;">
-                    <button class="aug-small-btn" id="dm-bib-add-custom" style="font-size:10px;padding:1px 6px;" title="Add custom BibTeX field (e.g. jurisdiction, url, archivePrefix)">+ Custom Field</button>
-                    <button class="q-hyperlink" id="dm-bib-inline-swap" title="Switch between Structured Grid and Raw BibTeX" style="font-size:11px;font-weight:700;color:inherit;text-decoration:underline;">⇄ Raw BibTeX</button>
+                    <button class="aug-small-btn" id="dm-bib-add-custom" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));padding:1px 6px;" title="Add custom BibTeX field (e.g. jurisdiction, url, archivePrefix)">+ Custom Field</button>
+                    <button class="q-hyperlink" id="dm-bib-inline-swap" title="Switch between Structured Grid and Raw BibTeX" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:inherit;text-decoration:underline;">⇄ Raw BibTeX</button>
                   </div>`
                 }
                 ${
                   !hasBib
-                    ? `<div style="margin-top:6px;font-size:10.5px;color:var(--q-muted);">Qiqqa has not yet associated full BibTeX with this document. Use <strong>Sniffer</strong> or <strong>Find</strong> above.</div>`
+                    ? `<div style="margin-top:6px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">Qiqqa has not yet associated full BibTeX with this document. Use <strong>Sniffer</strong> or <strong>Find</strong> above.</div>`
                     : ''
                 }
               </div>
 
               <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:2px;">
-                <button class="aug-small-btn" id="dm-bib-popup" style="padding:2px;font-size:10.5px;">Popup</button>
-                <button class="aug-small-btn" id="dm-bib-toggle" style="padding:2px;font-size:10.5px;" title="Toggle Grid / Raw BibTeX">${pState.bibtexRawMode ? 'Grid' : 'Toggle'}</button>
-                <button class="aug-small-btn" id="dm-bib-err" style="padding:2px;font-size:10.5px;">Errors</button>
-                <button class="aug-small-btn" id="dm-bib-copy" style="padding:2px;font-size:10.5px;">Copy</button>
-                <button class="aug-small-btn" id="dm-bib-clear" style="padding:2px;font-size:10.5px;">Clear</button>
+                <button class="aug-small-btn" id="dm-bib-popup" style="padding:2px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));" title="Open the BibTeX editor in a larger window">Open</button>
+                <button class="aug-small-btn" id="dm-bib-toggle" style="padding:2px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));" title="Toggle Grid / Raw BibTeX">${pState.bibtexRawMode ? 'Grid' : 'Toggle'}</button>
+                <button class="aug-small-btn" id="dm-bib-err" style="padding:2px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));" title="Check this BibTeX entry for missing or malformed fields">Check</button>
+                <button class="aug-small-btn" id="dm-bib-copy" style="padding:2px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">Copy</button>
+                <button class="aug-small-btn" id="dm-bib-clear" style="padding:2px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">Clear</button>
               </div>
             </div>
           </div>
@@ -924,10 +924,10 @@ export function renderDocumentMetadataControlsPanel(
                 <label>Colour</label>
                 <div style="display:flex;gap:4px;align-items:center;">
                   <input type="color" id="dm-rev-col" value="${extra.colour || '#ffffff'}" style="width:28px;height:20px;padding:0;border:1px solid var(--q-veryverydark);" />
-                  <button class="aug-small-btn" id="dm-rev-col-clr" style="font-size:10px;">Clear</button>
+                  <button class="aug-small-btn" id="dm-rev-col-clr" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));">Clear</button>
                 </div>
               </div>
-              <div style="margin-top:6px;padding-top:5px;border-top:1px solid var(--q-verydark);font-size:11px;color:var(--q-muted);">
+              <div style="margin-top:6px;padding-top:5px;border-top:1px solid var(--q-verydark);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">
                 <div>Last Read: <strong style="color:var(--q-text);">${escapeHtml(extra.dateLastRead || 'Today')}</strong></div>
                 <div>Added: <strong style="color:var(--q-text);">${escapeHtml(extra.dateAdded)}</strong></div>
                 <div>Cited: <strong style="color:var(--q-text);">${escapeHtml(extra.dateLastCited || 'Never')}</strong></div>
@@ -942,18 +942,18 @@ export function renderDocumentMetadataControlsPanel(
                 ${doc.tags
                   .map(
                     (t) =>
-                      `<span style="display:inline-flex;align-items:center;gap:3px;padding:1px 5px;background:var(--q-light);border:1px solid var(--q-veryverydark);border-radius:3px;font-size:11px;">${escapeHtml(t)} <button data-rm-tag="${escapeHtml(t)}" style="border:none;background:none;cursor:pointer;padding:0;font-size:11px;color:var(--q-muted);">×</button></span>`
+                      `<span style="display:inline-flex;align-items:center;gap:3px;padding:1px 5px;background:var(--q-light);border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">${escapeHtml(t)} <button data-rm-tag="${escapeHtml(t)}" style="border:none;background:none;cursor:pointer;padding:0;font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">×</button></span>`
                   )
                   .join('')}
-                ${doc.tags.length === 0 ? `<span style="color:var(--q-muted);font-size:11px;">No manual tags</span>` : ''}
+                ${doc.tags.length === 0 ? `<span style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));">No manual tags</span>` : ''}
               </div>
               <div style="display:flex;gap:3px;">
-                <input id="dm-tag-input" placeholder="Add tag (Enter)..." style="flex:1;padding:2px 5px;border:1px solid var(--q-veryverydark);font-size:11.5px;" />
+                <input id="dm-tag-input" placeholder="Add tag (Enter)..." style="flex:1;padding:2px 5px;border:1px solid var(--q-veryverydark);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" />
                 <button class="aug-small-btn" id="dm-tag-add">+</button>
               </div>
               ${
                 doc.auto_tags.length > 0
-                  ? `<div style="margin-top:6px;font-size:10.5px;color:var(--q-muted);">AutoTags: ${doc.auto_tags.map((a) => escapeHtml(a)).join('; ')}</div>`
+                  ? `<div style="margin-top:6px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">AutoTags: ${doc.auto_tags.map((a) => escapeHtml(a)).join('; ')}</div>`
                   : ''
               }
             </div>
@@ -962,7 +962,7 @@ export function renderDocumentMetadataControlsPanel(
           <div class="infobar-item">
             <div class="infobar-header"><span>Comments</span></div>
             <div class="infobar-body">
-              <textarea id="dm-comments" style="width:100%;min-height:72px;border:1px solid var(--q-veryverydark);padding:4px;font-family:inherit;font-size:11.5px;" placeholder="Personal review comments &amp; reading notes...">${escapeHtml(extra.comments)}</textarea>
+              <textarea id="dm-comments" style="width:100%;min-height:72px;border:1px solid var(--q-veryverydark);padding:4px;font-family:inherit;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" placeholder="Personal review comments &amp; reading notes...">${escapeHtml(extra.comments)}</textarea>
             </div>
           </div>
 
@@ -975,31 +975,31 @@ export function renderDocumentMetadataControlsPanel(
               </div>
               ${
                 totalAnnCount === 0
-                  ? `<div style="font-size:11px;color:var(--q-muted);">No highlights or box annotations yet. Open paper and use <strong>Highlighter (Ctrl+H)</strong> or <strong>Box Annotation (Ctrl+A)</strong>!</div>`
+                  ? `<div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">No highlights or box annotations yet. Open paper and use <strong>Highlighter (Ctrl+H)</strong> or <strong>Box Annotation (Ctrl+A)</strong>!</div>`
                   : [
                       ...extra.boxAnnotations.map(
                         (ba) => `
-                        <div class="q-ann-mini" data-jump-p="${ba.page}" style="padding:5px 7px;margin-bottom:5px;border:1px solid var(--q-verydark);border-left:4px solid ${escapeHtml(ba.color)};background:var(--q-verylight);cursor:pointer;font-size:11px;border-radius:2px;">
+                        <div class="q-ann-mini" data-jump-p="${ba.page}" style="padding:5px 7px;margin-bottom:5px;border:1px solid var(--q-verydark);border-left:4px solid ${escapeHtml(ba.color)};background:var(--q-verylight);cursor:pointer;font-size:max(11px, calc(11px * var(--q-fs, 1)));border-radius:2px;">
                           <div style="display:flex;justify-content:space-between;font-weight:700;">
                             <span>■ Page ${ba.page} ■</span>
                             ${ba.rating ? `<span style="color:var(--q-star);">${'★'.repeat(ba.rating)}</span>` : ''}
                           </div>
                           ${ba.text ? `<div style="margin-top:2px;">${escapeHtml(ba.text)}</div>` : ''}
-                          ${ba.tags.length > 0 ? `<div style="font-size:10px;color:var(--q-link);margin-top:2px;">#${ba.tags.map(escapeHtml).join(' #')}</div>` : ''}
+                          ${ba.tags.length > 0 ? `<div style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-link);margin-top:2px;">#${ba.tags.map(escapeHtml).join(' #')}</div>` : ''}
                           ${ba.imageDataUrl && !ba.suppressImage ? `<img src="${ba.imageDataUrl}" alt="Box snapshot" style="max-width:100%;max-height:56px;margin-top:4px;border:1px solid #cbd5e1;" />` : ''}
                         </div>`
                       ),
                       ...docHighlights.map(
                         (hl) => `
-                        <div class="q-ann-mini" data-jump-p="${hl.page}" style="padding:4px 7px;margin-bottom:4px;border-left:4px solid ${escapeHtml(hl.color)};background:${hexToRgba(hl.color, 0.16)};cursor:pointer;font-size:11px;border-radius:2px;">
-                          <div style="font-weight:700;font-size:10px;color:var(--q-muted);">Page ${hl.page} · ${escapeHtml(hl.semanticLabel || 'Highlight')}</div>
+                        <div class="q-ann-mini" data-jump-p="${hl.page}" style="padding:4px 7px;margin-bottom:4px;border-left:4px solid ${escapeHtml(hl.color)};background:${hexToRgba(hl.color, 0.16)};cursor:pointer;font-size:max(11px, calc(11px * var(--q-fs, 1)));border-radius:2px;">
+                          <div style="font-weight:700;font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">Page ${hl.page} · ${escapeHtml(hl.semanticLabel || 'Highlight')}</div>
                           <div>"${escapeHtml(hl.text.slice(0, 125))}${hl.text.length > 125 ? '…' : ''}"</div>
                           ${hl.comment ? `<div style="font-style:italic;margin-top:2px;">Note: ${escapeHtml(hl.comment)}</div>` : ''}
                         </div>`
                       ),
                       ...docNotes.map(
                         (n) =>
-                          `<div style="padding:4px 6px;margin-bottom:4px;border-left:3px solid #eab308;background:var(--q-verylight);font-size:11px;">${escapeHtml(n)}</div>`
+                          `<div style="padding:4px 6px;margin-bottom:4px;border-left:3px solid #eab308;background:var(--q-verylight);font-size:max(11px, calc(11px * var(--q-fs, 1)));">${escapeHtml(n)}</div>`
                       ),
                     ].join('')
               }
@@ -1011,10 +1011,10 @@ export function renderDocumentMetadataControlsPanel(
             <details class="dm-abstract-details" id="dm-abstract-details" ${pState.abstractExpanded ? 'open' : ''}>
               <summary>
                 <span>Abstract &amp; Summary</span>
-                <span style="font-size:10px;font-weight:400;color:var(--q-muted);">${doc.abstract_text ? `${Math.min(999, doc.abstract_text.trim().split(/\s+/).length)} words` : 'Empty'}</span>
+                <span style="font-size:max(11px, calc(10px * var(--q-fs, 1)));font-weight:400;color:var(--q-muted);">${doc.abstract_text ? `${Math.min(999, doc.abstract_text.trim().split(/\s+/).length)} words` : 'Empty'}</span>
               </summary>
               <div style="padding:5px;">
-                <textarea id="dm-abstract" style="width:100%;min-height:76px;border:1px solid var(--q-veryverydark);padding:4px;font-family:inherit;font-size:11.5px;line-height:1.42;">${escapeHtml(doc.abstract_text)}</textarea>
+                <textarea id="dm-abstract" style="width:100%;min-height:76px;border:1px solid var(--q-veryverydark);padding:4px;font-family:inherit;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.42;">${escapeHtml(doc.abstract_text)}</textarea>
               </div>
             </details>
 
@@ -1050,14 +1050,14 @@ export function renderDocumentMetadataControlsPanel(
                   }
                 </div>
                 <div style="display:inline-flex;align-items:center;gap:4px;">
-                  <span style="font-size:10.5px;color:var(--q-muted);">p.</span>
+                  <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">p.</span>
                   <input
                     id="dm-prev-jump"
                     value="${Math.max(1, Math.min(estTotalPages, pState.previewPage || 1))}"
                     title="Type page number and press Enter to scroll preview"
-                    style="width:32px;text-align:center;padding:1px 3px;font-size:11px;font-variant-numeric:tabular-nums;"
+                    style="width:32px;text-align:center;padding:1px 3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));font-variant-numeric:tabular-nums;"
                   />
-                  <span id="dm-prev-total-lbl" style="font-size:10.5px;color:var(--q-muted);font-variant-numeric:tabular-nums;">/ ${estTotalPages}</span>
+                  <span id="dm-prev-total-lbl" style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);font-variant-numeric:tabular-nums;">/ ${estTotalPages}</span>
                   <button class="aug-small-btn primary" id="dm-open-full" title="Open document in full Reader at selected page">Open Tab</button>
                 </div>
               </div>
@@ -1681,7 +1681,7 @@ export function renderDocumentMetadataControlsPanel(
       } else {
         scrollGrid.className = 'dm-preview-scroll-grid cols-1';
         scrollGrid.innerHTML = `
-          <div style="padding:14px;background:var(--q-surface);border:1px solid var(--q-veryverydark);border-radius:4px;font-size:11.5px;line-height:1.5;">
+          <div style="padding:14px;background:var(--q-surface);border:1px solid var(--q-veryverydark);border-radius:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.5;">
             <div style="font-weight:700;margin-bottom:4px;">${escapeHtml(doc.title)}</div>
             <div style="color:var(--q-muted);margin-bottom:8px;">${escapeHtml(doc.authors_display)} (${doc.year ?? 'n.d.'})</div>
             <div style="margin-bottom:10px;">${escapeHtml(doc.abstract_text || 'Bibliographic reference record without an attached local PDF yet.')}</div>
@@ -1711,7 +1711,7 @@ export function renderMultipleDocumentsSelectedPanel(
   host.innerHTML = `
     <div class="doc-meta-panel">
       <div class="infobar-scroll" style="padding:8px;">
-        <div style="padding:8px;background:var(--q-light);border:1px solid var(--q-veryverydark);font-size:11.5px;line-height:1.45;">
+        <div style="padding:8px;background:var(--q-light);border:1px solid var(--q-veryverydark);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.45;">
           You have selected <strong>${docs.length}</strong> documents. Running tools from the toolbar (Annotation Reports, Exports, Brainstorm) will apply to these selected documents.<br/>
           <span style="color:var(--q-muted);">Press <code>Ctrl+A</code> in the catalog to select all filtered documents.</span>
         </div>

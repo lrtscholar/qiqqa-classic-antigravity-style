@@ -37,7 +37,35 @@ test('every suite renders accessibly at this persona viewport', async ({ page, p
     if (r.textOverlapCount) problems.push(`${label}: text drawn over other text ${JSON.stringify(r.textOverlaps)}`);
     if (r.unnamedCount) problems.push(`${label}: controls without accessible names ${JSON.stringify(r.unnamedControls)}`);
     if (r.silentTruncationCount) problems.push(`${label}: truncated text without full-text tooltip ${JSON.stringify(r.silentTruncation)}`);
-    if (process.env.AUDIT_REPORT) console.log('AUDIT', label, JSON.stringify({ aaa: r.aaa, fails: r.failSamples, nodes: r.nodeOverlaps, text: r.textOverlaps, trunc: r.silentTruncation, tc: r.silentTruncationCount, unnamed: r.unnamedControls, uc: r.unnamedCount }));
+    // Re-audit with every scroll area scrolled to the bottom, so content below the fold is checked too.
+    const scrolled = await page.evaluate(() => {
+      let n = 0;
+      for (const el of Array.from(document.querySelectorAll<HTMLElement>('#dtl-root *'))) {
+        const cs = getComputedStyle(el);
+        if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 40 && el.offsetParent) {
+          el.dataset.auditScrollTop = String(el.scrollTop);
+          el.scrollTop = el.scrollHeight;
+          n++;
+        }
+      }
+      return n;
+    });
+    if (scrolled) {
+      await page.waitForTimeout(250);
+      const rb = await audit(page);
+      if (rb.fails) problems.push(`${label} (scrolled): contrast ${JSON.stringify(rb.failSamples)}`);
+      if (rb.clippedCount) problems.push(`${label} (scrolled): clipped ${JSON.stringify(rb.clipped)}`);
+      if (rb.textOverlapCount) problems.push(`${label} (scrolled): text drawn over other text ${JSON.stringify(rb.textOverlaps)}`);
+      if (rb.unnamedCount) problems.push(`${label} (scrolled): controls without accessible names ${JSON.stringify(rb.unnamedControls)}`);
+      if (rb.silentTruncationCount) problems.push(`${label} (scrolled): truncated text without tooltip ${JSON.stringify(rb.silentTruncation)}`);
+      await page.evaluate(() => {
+        for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-audit-scroll-top]'))) {
+          el.scrollTop = Number(el.dataset.auditScrollTop);
+          delete el.dataset.auditScrollTop;
+        }
+      });
+    }
+    if (process.env.AUDIT_REPORT) console.log('AUDIT', label, JSON.stringify({ ph: r.placeholderOnly, phc: r.placeholderOnlyCount, aaa: r.aaa, fails: r.failSamples, nodes: r.nodeOverlaps, text: r.textOverlaps, trunc: r.silentTruncation, tc: r.silentTruncationCount, unnamed: r.unnamedControls, uc: r.unnamedCount }));
   }
   expect(problems).toEqual([]);
   expect(pageErrors).toEqual([]);

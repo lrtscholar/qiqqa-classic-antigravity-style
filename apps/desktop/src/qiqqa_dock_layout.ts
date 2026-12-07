@@ -195,12 +195,12 @@ export function renderDualTabbedLayout(
               <button class="dtl-top-pill" id="dtl-btn-quick-split" title="Split or Dock the Active Tab Side-by-Side, Top/Bottom, 2×2 Quarters, or Floating">
                 ${icon('split', 13)} <span>Split ▾</span>
               </button>
-              <button class="dtl-top-pill" id="dtl-btn-themes" title="16 Curated Themes, Custom Palette, Reshapable Sidebars &amp; Workspace Presets">
+              <button class="dtl-top-pill" id="dtl-btn-themes" title="Themes, custom palette, sidebars and workspace presets">
                 ${icon('palette', 13)} <span>Themes</span>
               </button>
-              <div class="qiqqa-top-logo" title="Qiqqa Classic · Clean-Sheet Rust Studio (Right-click any tab to split or float!)">
+              <div class="qiqqa-top-logo" title="Qiqqa Classic · Folio Studio. Right-click any tab to split or float it.">
                 <span class="qiqqa-logo-wordmark">Qiqqa</span>
-                <span class="qiqqa-logo-sub">${cb.isTauri ? 'Rust · Desktop' : 'Rust · Local'}</span>
+                <span class="qiqqa-logo-sub">${cb.isTauri ? 'Desktop' : 'Browser preview'}</span>
               </div>
             </div>`
               : ''
@@ -573,7 +573,7 @@ export function renderCrossLibrarySearchView(
                 (ex) => `
               <div style="margin-bottom:6px;padding-bottom:6px;border-bottom:1px dashed var(--q-verydark);">
                 <div>"${escapeHtml(ex.sentence)}"</div>
-                <div style="font-size:11px;margin-top:2px;">
+                <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-top:2px;">
                   <button class="q-hyperlink" data-cls-open="${escapeHtml(ex.doc_id)}"><strong>${escapeHtml(ex.title ?? ex.location)}</strong></button>
                   · Score ${Math.round(ex.score * 100)}%
                 </div>

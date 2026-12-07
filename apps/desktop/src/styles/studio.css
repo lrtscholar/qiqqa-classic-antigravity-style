@@ -195,7 +195,7 @@ body,
 
 .brand-tag {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: max(11px, calc(9.5px * var(--q-fs, 1)));
   text-transform: uppercase;
   letter-spacing: 0.06em;
   padding: 2px 6px;
@@ -270,7 +270,7 @@ body,
 
 .kbd-hint {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: max(11px, calc(10px * var(--q-fs, 1)));
   padding: 1px 5px;
   border-radius: 3px;
   border: 1px solid #cbd5e1;
@@ -293,7 +293,7 @@ body,
   border: 1px solid rgba(255, 255, 255, 0.25);
   background: rgba(255, 255, 255, 0.13);
   color: #ffffff;
-  font-size: 11.5px;
+  font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -327,7 +327,7 @@ body,
   align-items: center;
   gap: 5px;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: max(11px, calc(10.5px * var(--q-fs, 1)));
   color: rgba(255, 255, 255, 0.92);
   background: rgba(0, 0, 0, 0.18);
   border: 1px solid rgba(255, 255, 255, 0.18);
@@ -371,7 +371,7 @@ body,
 }
 
 .workspace-subtitle {
-  font-size: 11.5px;
+  font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
   color: var(--ink-muted);
   margin-left: 8px;
 }
@@ -489,7 +489,7 @@ body,
   top: 0;
   z-index: 2;
   text-align: left;
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -525,7 +525,7 @@ body,
 }
 
 .doc-meta-sub {
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   color: var(--ink-muted);
   margin-top: 2px;
 }
@@ -533,7 +533,7 @@ body,
 .kind-chip {
   display: inline-block;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: max(11px, calc(10px * var(--q-fs, 1)));
   font-weight: 600;
   padding: 1px 5px;
   border-radius: 3px;
@@ -557,7 +557,7 @@ body,
 
 .tag-pill {
   display: inline-block;
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   padding: 1px 6px;
   border-radius: 3px;
   background: var(--bg-chrome);
@@ -789,7 +789,7 @@ body,
 
 .rating-btn span {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   color: var(--ink-muted);
 }
 
@@ -845,7 +845,7 @@ body,
 
 .inspector-section h4 {
   margin: 0 0 8px;
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--ink-muted);
@@ -853,7 +853,7 @@ body,
 
 .code-block {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
   line-height: 1.55;
   background: var(--bg-chrome);
   border: 1px solid var(--border-hairline);
@@ -874,7 +874,7 @@ body,
   background: var(--bg-chrome);
   border-top: 1px solid var(--border-hairline);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   color: var(--ink-muted);
 }
 
@@ -1243,7 +1243,7 @@ body,
   width: 100%;
   padding: 6px 8px;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
   border: 1px solid var(--border-hairline);
   border-radius: 4px;
   background: var(--bg-surface);
@@ -1471,7 +1471,7 @@ body,
 
 .split-pane-num {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: max(11px, calc(10px * var(--q-fs, 1)));
   font-weight: 700;
   padding: 2px 5px;
   border-radius: 3px;
@@ -1490,7 +1490,7 @@ body,
 
 .split-popout-btn {
   padding: 3px 8px;
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   margin-left: auto;
 }
 
@@ -1583,7 +1583,7 @@ body,
 
 .word-block-badge {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: max(11px, calc(10px * var(--q-fs, 1)));
   color: var(--ink-muted);
   min-width: 22px;
   padding-top: 6px;
@@ -1613,7 +1613,7 @@ body,
   background: var(--bg-surface);
   color: var(--ink-secondary);
   border-radius: 3px;
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   padding: 2px 6px;
   cursor: pointer;
 }
@@ -1679,7 +1679,7 @@ body,
 
 .sheet-ref-badge {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
   font-weight: 700;
   min-width: 44px;
   text-align: center;
@@ -1775,7 +1775,7 @@ body,
   color: var(--ink-secondary);
   padding: 3px 10px;
   border-radius: 4px;
-  font-size: 11.5px;
+  font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
   cursor: pointer;
 }
 
@@ -1877,7 +1877,7 @@ body,
 
 .q-mdi-badge {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: max(11px, calc(10px * var(--q-fs, 1)));
   font-weight: 600;
   padding: 0 5px;
   border-radius: 9px;
@@ -1931,7 +1931,7 @@ body,
   border: 1px solid var(--border-hairline);
   background: var(--bg-surface);
   color: var(--ink-secondary);
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   font-weight: 600;
   cursor: pointer;
 }
@@ -1987,7 +1987,7 @@ body,
 
 .q-start-eyebrow {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: max(11px, calc(10px * var(--q-fs, 1)));
   font-weight: 700;
   letter-spacing: 0.08em;
   color: var(--accent-primary);
@@ -2042,7 +2042,7 @@ body,
 }
 
 .q-section-hint {
-  font-size: 11.5px;
+  font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
   color: var(--ink-muted);
 }
 
@@ -2101,7 +2101,7 @@ body,
 }
 
 .q-lib-meta {
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   color: var(--ink-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -2110,7 +2110,7 @@ body,
 
 .q-active-pill {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: max(11px, calc(10px * var(--q-fs, 1)));
   font-weight: 700;
   padding: 2px 7px;
   border-radius: 10px;
@@ -2122,7 +2122,7 @@ body,
   display: flex;
   justify-content: space-between;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   color: var(--ink-secondary);
   padding-top: 7px;
   border-top: 1px solid var(--border-hairline);
@@ -2190,7 +2190,7 @@ body,
 
 .q-tile-badge {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: max(11px, calc(10px * var(--q-fs, 1)));
   font-weight: 700;
   padding: 1px 6px;
   border-radius: 9px;
@@ -2199,7 +2199,7 @@ body,
 }
 
 .q-tile-sub {
-  font-size: 11.5px;
+  font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
   color: var(--ink-secondary);
   line-height: 1.35;
 }
@@ -2272,7 +2272,7 @@ body,
 }
 
 .q-recent-meta {
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   color: var(--ink-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -2281,7 +2281,7 @@ body,
 
 .q-mini-action {
   padding: 3px 7px;
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   flex-shrink: 0;
 }
 
@@ -2307,7 +2307,7 @@ body,
 
 .q-queue-stage {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: max(11px, calc(10px * var(--q-fs, 1)));
   font-weight: 700;
   padding: 1px 6px;
   border-radius: 3px;
@@ -2409,7 +2409,7 @@ body,
 }
 
 .q-ribbon-lbl {
-  font-size: 10.5px;
+  font-size: max(11px, calc(10.5px * var(--q-fs, 1)));
   font-weight: 600;
   line-height: 1.1;
   white-space: nowrap;
@@ -2475,7 +2475,7 @@ body,
   border: none;
   background: transparent;
   color: var(--accent-primary);
-  font-size: 11.5px;
+  font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
   font-weight: 600;
   cursor: pointer;
   padding: 0;
@@ -2486,7 +2486,7 @@ body,
 }
 
 .q-muted-mini {
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   color: var(--ink-muted);
 }
 
@@ -2509,7 +2509,7 @@ body,
   border: none;
   background: transparent;
   color: var(--ink-primary);
-  font-size: 11.5px;
+  font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -2536,7 +2536,7 @@ body,
 
 .q-acc-count {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: max(11px, calc(10px * var(--q-fs, 1)));
   color: var(--ink-muted);
 }
 
@@ -2571,7 +2571,7 @@ body,
 
 .q-filter-row span:last-child {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: max(11px, calc(10.5px * var(--q-fs, 1)));
   color: var(--ink-muted);
   flex-shrink: 0;
 }
@@ -2605,7 +2605,7 @@ body,
   background: var(--bg-surface);
   color: var(--ink-secondary);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: max(11px, calc(10.5px * var(--q-fs, 1)));
   font-weight: 600;
   cursor: pointer;
 }
@@ -2618,7 +2618,7 @@ body,
 
 .q-empty-mini {
   padding: 5px 8px;
-  font-size: 11.5px;
+  font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
   color: var(--ink-muted);
 }
 
@@ -2668,7 +2668,7 @@ body,
 
 .q-result-count {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   font-weight: 600;
   color: var(--ink-muted);
 }
@@ -2689,7 +2689,7 @@ body,
   border: 1px solid var(--accent-primary);
   background: var(--bg-surface);
   color: var(--accent-primary);
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   font-weight: 600;
   cursor: pointer;
 }
@@ -2722,7 +2722,7 @@ body,
   align-items: center;
   justify-content: space-between;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   color: var(--ink-muted);
 }
 
@@ -2772,7 +2772,7 @@ body,
   padding: 2px 5px;
   border-radius: 3px;
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: max(11px, calc(9.5px * var(--q-fs, 1)));
   font-weight: 700;
   letter-spacing: 0.04em;
 }
@@ -2833,14 +2833,14 @@ body,
   align-items: center;
   gap: 5px;
   flex-wrap: wrap;
-  font-size: 11.5px;
+  font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
   color: var(--ink-secondary);
   margin-top: 2px;
 }
 
 .q-citekey-inline {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: max(11px, calc(10.5px * var(--q-fs, 1)));
   color: var(--accent-primary);
 }
 
@@ -2854,7 +2854,7 @@ body,
 
 .q-stage-pill {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: max(11px, calc(10px * var(--q-fs, 1)));
   font-weight: 700;
   padding: 1px 6px;
   border-radius: 3px;
@@ -2863,7 +2863,7 @@ body,
 }
 
 .q-stars-inline {
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   color: #d97706;
   letter-spacing: 0.5px;
 }
@@ -2909,7 +2909,7 @@ body,
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--ink-secondary);
-  font-size: 11.5px;
+  font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
   font-weight: 600;
   cursor: pointer;
 }
@@ -2950,7 +2950,7 @@ body,
 
 .q-insp-meta-line {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   color: var(--ink-muted);
   margin: 4px 0 10px;
 }
@@ -2963,7 +2963,7 @@ body,
 
 .q-insp-label {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: max(11px, calc(10.5px * var(--q-fs, 1)));
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -3004,7 +3004,7 @@ body,
   border: 1px solid var(--border-hairline);
   background: var(--bg-surface-2);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;

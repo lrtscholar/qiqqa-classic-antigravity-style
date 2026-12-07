@@ -183,7 +183,7 @@ export function renderExpeditionHtml(docs: DocRecord[], rules: AutoTagRuleState)
               .map(
                 (c, i) => `
               <div class="portal-figure-card" style="margin:0;">
-                <div style="font-family:var(--font-mono);font-size:10px;color:var(--accent-primary);margin-bottom:4px;">
+                <div style="font-family:var(--font-mono);font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--accent-primary);margin-bottom:4px;">
                   THEME CLUSTER #${i + 1} · ${c.docs.length} DOCUMENTS
                 </div>
                 <div style="font-family:var(--font-serif);font-size:16px;font-weight:600;margin-bottom:8px;">
@@ -285,7 +285,7 @@ export function renderSettingsViewHtml(
       <div class="pane" style="padding:18px 22px;">
         <div class="inspector-section" style="padding:0 0 14px;">
           <h4>Local CPU Model Pack Registry &amp; Streaming BLAKE3 Installer</h4>
-          <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:11px;margin-bottom:6px;">
+          <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-bottom:6px;">
             <span>Active Model RAM: <strong>${activeRam} MB / ${ramBudgetMb} MB</strong></span>
             <span>Runtime: ${isTauriRuntime() ? 'Native Rust Tauri v2' : 'Interactive Studio Shell'}</span>
           </div>
@@ -319,7 +319,7 @@ export function renderSettingsViewHtml(
                         : `<button class="btn btn-primary" data-download-pack="${escapeHtml(p.pack_id)}">Download</button>`
                     }
                   </div>
-                  <div style="font-family:var(--font-mono);font-size:10.5px;color:var(--ink-muted);">
+                  <div style="font-family:var(--font-mono);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--ink-muted);">
                     Pack ID: ${escapeHtml(p.pack_id)} · Est. RAM: ${p.estimated_ram_mb} MB · Verified Permissive Only
                   </div>
                 </div>
@@ -339,7 +339,7 @@ export function renderSettingsViewHtml(
           <div style="display:flex;flex-direction:column;gap:4px;margin-bottom:8px;">
             ${
               watchFolders.length === 0
-                ? '<div style="font-family:var(--font-mono);font-size:11px;color:var(--ink-muted);">No watch folders registered yet. Add one below.</div>'
+                ? '<div style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">No watch folders registered yet. Add one below.</div>'
                 : watchFolders
                     .map(
                       (wf) =>
@@ -357,7 +357,7 @@ export function renderSettingsViewHtml(
         <div class="inspector-section" style="padding:14px 0;">
           <h4>Portable Vault Sync &amp; Local LAN P2P</h4>
           <div class="code-block" style="margin-bottom:8px;">${escapeHtml(lastSyncInfo)}</div>
-          <div style="font-family:var(--font-mono);font-size:11px;color:var(--ink-muted);margin-bottom:8px;">
+          <div style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);margin-bottom:8px;">
             Browser Capture Daemon: <strong>${escapeHtml(daemonStatus.browserCapture)}</strong><br/>
             LAN P2P Listener: <strong>${escapeHtml(daemonStatus.lanListener)}</strong>
           </div>

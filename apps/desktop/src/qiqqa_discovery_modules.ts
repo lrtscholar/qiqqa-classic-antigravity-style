@@ -93,15 +93,15 @@ export function openAutoTagBlackWhiteListModal(
         <button class="aug-small-btn" id="bwl-close">✕</button>
       </div>
       <div style="padding:12px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:10px;">
-        <div style="font-size:11.5px;color:var(--q-muted);">Enter one keyword or phrase per line. Whitelisted terms are always promoted to AutoTags; Blacklisted terms are suppressed.</div>
+        <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Enter one keyword or phrase per line. Whitelisted terms are always promoted to AutoTags; Blacklisted terms are suppressed.</div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
           <div>
             <div style="font-weight:700;margin-bottom:4px;">Whitelist (Always Include)</div>
-            <textarea id="bwl-white" style="width:100%;height:240px;font-family:Consolas,monospace;font-size:11.5px;padding:6px;border:1px solid var(--q-veryverydark);">${escapeHtml(rules.whitelist.join('\n'))}</textarea>
+            <textarea id="bwl-white" style="width:100%;height:240px;font-family:Consolas,monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:6px;border:1px solid var(--q-veryverydark);">${escapeHtml(rules.whitelist.join('\n'))}</textarea>
           </div>
           <div>
             <div style="font-weight:700;margin-bottom:4px;">Blacklist (Ignore / Stopwords)</div>
-            <textarea id="bwl-black" style="width:100%;height:240px;font-family:Consolas,monospace;font-size:11.5px;padding:6px;border:1px solid var(--q-veryverydark);">${escapeHtml(rules.blacklist.join('\n'))}</textarea>
+            <textarea id="bwl-black" style="width:100%;height:240px;font-family:Consolas,monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:6px;border:1px solid var(--q-veryverydark);">${escapeHtml(rules.blacklist.join('\n'))}</textarea>
           </div>
         </div>
         <div style="display:flex;justify-content:flex-end;gap:6px;">
@@ -156,7 +156,7 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
       <div class="aug-toolbar-tray">
         <div class="aug-toolbar-left">
           <div style="padding:2px 8px;border:1px solid var(--q-veryverydark);background:var(--q-surface);margin-right:4px;">
-            <div style="font-size:10px;color:var(--q-muted);">Library for Expedition:</div>
+            <div style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">Library for Expedition:</div>
             <div style="font-weight:700;font-size:12px;">${escapeHtml(ctx.libraryTitle)}</div>
           </div>
 
@@ -169,10 +169,10 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
 
           <div style="display:flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--q-veryverydark);background:var(--q-verylight);">
             <div>
-              <div style="font-size:10px;color:var(--q-muted);">Number of themes:</div>
+              <div style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">Number of themes:</div>
               <input id="exp-num-themes" type="number" min="2" max="30" value="${es.numThemes}" style="width:52px;padding:1px 4px;border:1px solid var(--q-veryverydark);" />
             </div>
-            <div style="display:flex;flex-direction:column;gap:2px;font-size:11px;">
+            <div style="display:flex;flex-direction:column;gap:2px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
               <label><input type="checkbox" id="exp-use-at" ${es.useAutoTags ? 'checked' : ''}/> Use AutoTags?</label>
               <label><input type="checkbox" id="exp-use-tags" ${es.useTags ? 'checked' : ''}/> Use Tags?</label>
             </div>
@@ -243,7 +243,7 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
                                 ${topicDocs
                                   .map((td, rank) => {
                                     const pct = Math.max(12, 92 - rank * 9);
-                                    return `<div style="margin-bottom:3px;font-size:11px;">
+                                    return `<div style="margin-bottom:3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
                                       <button class="q-hyperlink" data-exp-pick-doc="${escapeHtml(td.id)}" style="text-align:left;font-weight:${td.id === selDoc?.id ? '700' : '400'};">
                                         ${pct}% - (${td.year ?? 'n.d.'}) ${escapeHtml(td.title.slice(0, 48))}
                                       </button>
@@ -251,8 +251,8 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
                                   })
                                   .join('')}
                                 <div style="display:flex;gap:4px;margin-top:5px;">
-                                  <button class="aug-small-btn" data-exp-more="${idx}" style="flex:1;font-size:10px;">${showMore ? 'Show fewer' : 'Show me more'}</button>
-                                  <button class="aug-small-btn" data-exp-bs="${idx}" style="flex:1;font-size:10px;">In Brainstorm</button>
+                                  <button class="aug-small-btn" data-exp-more="${idx}" style="flex:1;font-size:max(11px, calc(10px * var(--q-fs, 1)));">${showMore ? 'Show fewer' : 'Show me more'}</button>
+                                  <button class="aug-small-btn" data-exp-bs="${idx}" style="flex:1;font-size:max(11px, calc(10px * var(--q-fs, 1)));">In Brainstorm</button>
                                 </div>
                               </div>`
                         }
@@ -278,7 +278,7 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
             <div style="padding:8px 12px;background:var(--q-surface);border:1px solid var(--q-veryverydark);">
               <button class="q-hyperlink" id="exp-open-sel-pdf" style="font-size:15px;font-weight:700;text-align:left;padding:0;">${escapeHtml(selDoc.title)}</button>
               <div style="font-size:12px;margin-top:2px;">${selDoc.year ?? 'n.d.'} · ${escapeHtml(selDoc.authors_display)}</div>
-              <div style="font-style:italic;font-size:11.5px;color:var(--q-muted);">${escapeHtml(selDoc.venue)}</div>
+              <div style="font-style:italic;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(selDoc.venue)}</div>
             </div>
 
             <div style="flex:1;min-height:180px;padding:16px 20px;background:var(--q-surface);border:1px solid var(--q-veryverydark);overflow-y:auto;font-family:Georgia,serif;font-size:13.5px;line-height:1.65;">
@@ -301,7 +301,7 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
                     .slice(0, 12)
                     .map(
                       (d, i) =>
-                        `<div style="margin-bottom:3px;font-size:11.5px;">
+                        `<div style="margin-bottom:3px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
                           <button class="q-hyperlink" data-exp-pick-doc="${escapeHtml(d.id)}" style="text-align:left;">
                             ${Math.max(35, 91 - i * 6)}% - (${d.year ?? 'n.d.'}) ${escapeHtml(d.title.slice(0, 56))}
                           </button>
@@ -436,7 +436,7 @@ function renderPaperThemePieSvg(docIdx: number, themes: ExpeditionDto['themes'])
 
   return `
     <div style="width:76px;height:76px;border-radius:50%;border:1px solid #475569;flex-shrink:0;background:conic-gradient(${stops});"></div>
-    <div style="font-size:11px;display:flex;flex-direction:column;gap:4px;">
+    <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));display:flex;flex-direction:column;gap:4px;">
       ${top3
         .map(
           (s) =>
@@ -538,7 +538,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
           ${renderToolbarButtonHtml({ id: 'bs-add-conn', iconName: 'citations', caption: 'Add\nConnector', tooltip: 'Select FROM node, hold ALT, and click TO node to connect!' })}
           ${renderToolbarButtonHtml({ id: 'bs-auto-arr', iconName: 'sparkles', caption: 'Auto\nArrange', tooltip: 'Run spring/repulsion force-directed layout step.', checked: bs.autoArrange })}
 
-          <div style="display:flex;flex-direction:column;gap:2px;padding:3px 7px;border:1px solid var(--q-veryverydark);background:var(--q-verylight);font-size:10.5px;">
+          <div style="display:flex;flex-direction:column;gap:2px;padding:3px 7px;border:1px solid var(--q-veryverydark);background:var(--q-verylight);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">
             <label><input type="radio" name="bs-pol" value="existing" ${bs.connectExisting ? 'checked' : ''}/> Connect to existing nodes</label>
             <label><input type="radio" name="bs-pol" value="new" ${!bs.connectExisting ? 'checked' : ''}/> Always create new nodes</label>
           </div>
@@ -626,7 +626,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
                 ${
                   bs.rightTab === 'help'
                     ? `
-                  <div style="font-size:11.5px;line-height:1.5;">
+                  <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.5;">
                     <div style="font-weight:700;color:var(--q-link);margin-bottom:6px;">Classic Qiqqa Brainstorm Controls</div>
                     <ul style="padding-left:16px;margin:0 0 10px;">
                       <li><strong>Pan:</strong> Drag empty background</li>
@@ -636,7 +636,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
                       <li><strong>Delete:</strong> <code>Delete</code> key</li>
                     </ul>
                     <div style="font-weight:700;color:var(--q-link);margin-bottom:4px;">Paper Node Auto-Exploration Keys</div>
-                    <div style="background:var(--q-verylight);border:1px solid var(--q-verydark);padding:6px;font-size:11px;">
+                    <div style="background:var(--q-verylight);border:1px solid var(--q-verydark);padding:6px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
                       <code>A</code> Authors · <code>T</code> Tags · <code>G</code> AutoTags<br/>
                       <code>M</code> Expedition Themes · <code>S</code> Similar Papers<br/>
                       <code>I</code> Inbound Citations · <code>O</code> Outbound Citations<br/>
@@ -1228,19 +1228,19 @@ export function renderQiqqaPivotView(
         <div style="width:155px;padding:8px;background:var(--q-surface);border-right:1px solid var(--q-veryverydark);overflow-y:auto;display:flex;flex-direction:column;gap:8px;">
           <div>
             <div style="font-weight:700;margin-bottom:3px;">Rows</div>
-            <select id="piv-row-sel" size="8" style="width:100%;border:1px solid var(--q-veryverydark);font-size:11.5px;">
+            <select id="piv-row-sel" size="8" style="width:100%;border:1px solid var(--q-veryverydark);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
               ${axes.map((a) => `<option value="${a}" ${pState.rowAxis === a ? 'selected' : ''}>${a}</option>`).join('')}
             </select>
           </div>
           <div>
             <div style="font-weight:700;margin-bottom:3px;">Columns</div>
-            <select id="piv-col-sel" size="8" style="width:100%;border:1px solid var(--q-veryverydark);font-size:11.5px;">
+            <select id="piv-col-sel" size="8" style="width:100%;border:1px solid var(--q-veryverydark);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
               ${axes.map((a) => `<option value="${a}" ${pState.colAxis === a ? 'selected' : ''}>${a}</option>`).join('')}
             </select>
           </div>
           <div>
             <div style="font-weight:700;margin-bottom:3px;">Identifier</div>
-            <select id="piv-id-sel" style="width:100%;border:1px solid var(--q-veryverydark);font-size:11.5px;">
+            <select id="piv-id-sel" style="width:100%;border:1px solid var(--q-veryverydark);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
               ${(['Count', 'CiteKey', 'Title'] as const)
                 .map((m) => `<option value="${m}" ${pState.identifier === m ? 'selected' : ''}>${m}</option>`)
                 .join('')}
@@ -1249,7 +1249,7 @@ export function renderQiqqaPivotView(
         </div>
 
         <div style="flex:1;overflow:auto;padding:10px;background:var(--q-surface);">
-          <table style="border-collapse:collapse;font-size:11.5px;min-width:100%;">
+          <table style="border-collapse:collapse;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));min-width:100%;">
             <thead>
               <tr>
                 <th style="border:1px solid var(--q-veryverydark);padding:5px 8px;background:var(--q-base);text-align:left;">${pState.rowAxis} \\ ${pState.colAxis}</th>

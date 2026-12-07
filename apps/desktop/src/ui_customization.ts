@@ -204,6 +204,9 @@ function processToolbar(bar: HTMLElement, mode: ToolbarMode) {
       moveToPanel(vis[vis.length - 1]);
     }
   };
+  // Reserve room for the widest "More (NN) ▾" caption before measuring, so the final label cannot push the row over.
+  const moreCap = wrap.querySelector<HTMLElement>('.aug-tb-caption');
+  if (moreCap) moreCap.textContent = 'More (00) ▾';
   shed();
   // Very narrow panes: drop captions to icons (each button keeps its caption as its accessible name).
   if (bar.scrollWidth > bar.clientWidth + 1) {
@@ -309,6 +312,11 @@ export function installToolbarDisclosureEngine() {
     if (!t.closest('.tb-more-wrap') && !t.closest('.aug-popup-menu')) closeAllMorePanels();
   });
   window.addEventListener('resize', () => scheduleToolbarPass());
+  // Caption widths change once web fonts (e.g. Looseleaf's hand-lettered face) finish loading.
+  if (typeof document !== 'undefined' && document.fonts) {
+    void document.fonts.ready.then(() => scheduleToolbarPass());
+    document.fonts.addEventListener?.('loadingdone', () => scheduleToolbarPass());
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -529,7 +537,7 @@ export function openCustomizeWorkspaceDialog(ctx: CustomizeCtx, initialTab: Cust
               ${SHORTCUT_ACTIONS.map((a) => {
                 const conflicting = conflicts.some((cf) => cf.actions.includes(a.id));
                 return `<tr>
-                  <td>${escapeHtml(a.label)} <span style="color:var(--q-muted);font-size:11px;">${escapeHtml(a.group)}</span></td>
+                  <td>${escapeHtml(a.label)} <span style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));">${escapeHtml(a.group)}</span></td>
                   <td><input aria-label="Shortcuts for ${escapeHtml(a.label)}" data-key-input="${a.id}" value="${escapeHtml(km[a.id].join(', '))}" style="width:100%;padding:3px;border:1px solid ${conflicting ? 'var(--accent-danger)' : 'var(--q-veryverydark)'};border-radius:3px;background:var(--q-surface);color:var(--q-text);" />${conflicting ? '<span class="sr-only">conflict</span>' : ''}</td>
                   <td><button class="aug-small-btn ${recording === a.id ? 'primary' : ''}" data-key-record="${a.id}">${recording === a.id ? 'Press keys…' : 'Record'}</button></td>
                 </tr>`;

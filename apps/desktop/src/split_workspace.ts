@@ -547,10 +547,10 @@ function mountDocSplitPane(
           .join('')}
       </select>
       <button class="btn" data-dprev>←</button>
-      <span style="font-family:var(--font-mono);font-size:11px;min-width:54px;text-align:center;" data-dpagelbl>p.${pane.page}/${total}</span>
+      <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));min-width:54px;text-align:center;" data-dpagelbl>p.${pane.page}/${total}</span>
       <button class="btn" data-dnext>→</button>
       <button class="btn" data-dzout>−</button>
-      <span style="font-family:var(--font-mono);font-size:10.5px;">${Math.round(pane.zoom * 100)}%</span>
+      <span style="font-family:var(--font-mono);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">${Math.round(pane.zoom * 100)}%</span>
       <button class="btn" data-dzin>+</button>
       <button class="btn" data-drefs title="Jump to this document's References / Bibliography section">Refs</button>
       <button class="btn" data-dclone title="Open this same document in the next pane jumped to References">Clone Refs →</button>
@@ -875,7 +875,7 @@ function mountInkSplitPane(
           .join('')}
       </select>
       <button class="btn" data-iprev>←</button>
-      <span style="font-family:var(--font-mono);font-size:11px;">p.${pane.inkPage + 1}</span>
+      <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));">p.${pane.inkPage + 1}</span>
       <button class="btn" data-inext>→</button>
       <button class="btn ${pane.penOnly ? 'btn-primary' : ''}" data-ipenonly title="When ON, only Stylus/Pen writes while finger touches scroll/pan (Palm Rejection)">
         ${pane.penOnly ? 'Pen-Only ON' : 'Pen + Touch'}
@@ -896,7 +896,7 @@ function mountInkSplitPane(
                   .slice(0, 5)
                   .map(
                     (h) =>
-                      `<button class="btn" data-ijump-nb="${escapeHtml(h.notebook_id)}" data-ijump-pg="${h.page_index}" style="font-size:11px;padding:2px 8px;">${escapeHtml(h.notebook_title)} p.${h.page_index + 1}: "${escapeHtml(h.snippet.slice(0, 34))}"</button>`
+                      `<button class="btn" data-ijump-nb="${escapeHtml(h.notebook_id)}" data-ijump-pg="${h.page_index}" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:2px 8px;">${escapeHtml(h.notebook_title)} p.${h.page_index + 1}: "${escapeHtml(h.snippet.slice(0, 34))}"</button>`
                   )
                   .join('')}
               </div>`
@@ -906,7 +906,7 @@ function mountInkSplitPane(
           <canvas data-icanvas style="width:100%;height:100%;display:block;cursor:crosshair;"></canvas>
         </div>
         <div style="display:flex;gap:6px;padding:6px 10px;border-top:1px solid var(--border-hairline);background:var(--bg-surface);align-items:center;">
-          <span style="font-size:11px;color:var(--ink-muted);white-space:nowrap;">Index / OCR:</span>
+          <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);white-space:nowrap;">Index / OCR:</span>
           <input class="search-input" data-itranscript style="flex:1;border:1px solid var(--border-hairline);border-radius:4px;padding:4px 8px;font-size:12px;" value="${escapeHtml(currentTranscript)}" placeholder="Type keywords or OCR transcript for this ink page so you can retrieve it later…" />
           <button class="btn btn-primary" data-isave-tr>Index Page</button>
         </div>
@@ -1099,12 +1099,12 @@ function mountCitationMapSplitPane(
     const selNode = renderedNodes.find((n) => n.work_key === selectedKey) || null;
     bodyEl.innerHTML = `
       <div style="display:flex;flex-direction:column;height:100%;">
-        <div style="display:flex;gap:6px;padding:6px 10px;border-bottom:1px solid var(--border-hairline);background:var(--bg-surface-2);align-items:center;flex-wrap:wrap;font-size:11.5px;">
+        <div style="display:flex;gap:6px;padding:6px 10px;border-bottom:1px solid var(--border-hairline);background:var(--bg-surface-2);align-items:center;flex-wrap:wrap;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
           ${
             selNode
               ? `<span><strong>${escapeHtml(selNode.label)}</strong> · PR ${(selNode.pagerank * 100).toFixed(1)}% · In ${selNode.in_degree} / Out ${selNode.out_degree}</span>
-                 <button class="btn btn-primary" data-ccite style="padding:2px 8px;font-size:11px;margin-left:auto;">Cite in Word/Notes</button>
-                 <button class="btn" data-copen style="padding:2px 8px;font-size:11px;">Open in P1</button>`
+                 <button class="btn btn-primary" data-ccite style="padding:2px 8px;font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-left:auto;">Cite in Word/Notes</button>
+                 <button class="btn" data-copen style="padding:2px 8px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">Open in P1</button>`
               : `<span style="color:var(--ink-muted);">Click any node to inspect citation links, open in Pane 1, or insert a citation into your Word doc.</span>`
           }
         </div>

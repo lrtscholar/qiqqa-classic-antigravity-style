@@ -11,7 +11,8 @@ window.__folioAudit = function () {
   function parse(c){const m=c.match(/rgba?\\(([^)]+)\\)/);if(!m)return null;const p=m[1].split(/[ ,\\/]+/).filter(Boolean).map(Number);return {r:p[0],g:p[1],b:p[2],a:p.length>3?p[3]:1};}
   function lum(c){const f=v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)};return 0.2126*f(c.r)+0.7152*f(c.g)+0.0722*f(c.b);}
   function blend(top,bot){const a=top.a;return {r:top.r*a+bot.r*(1-a),g:top.g*a+bot.g*(1-a),b:top.b*a+bot.b*(1-a),a:1};}
-  function bgOf(el){const stack=[];let e=el;while(e&&e.nodeType===1){const cs=getComputedStyle(e);if(cs.backgroundImage&&cs.backgroundImage!=='none'&&!cs.backgroundImage.startsWith('url'))return null;const c=parse(cs.backgroundColor);if(c&&c.a>0){stack.push(c);if(c.a>=1)break;}e=e.parentElement;}let base={r:255,g:255,b:255,a:1};for(let i=stack.length-1;i>=0;i--)base=blend(stack[i],base);return base;}
+  // All backgrounds the text can sit on: solid layers are composited; CSS gradients contribute each colour stop.
+  function bgsOf(el){const layers=[];let e=el;while(e&&e.nodeType===1){const cs=getComputedStyle(e);const img=cs.backgroundImage;if(img&&img!=='none'){if(img.includes('url('))return null;const stops=(img.match(/rgba?\\([^)]+\\)/g)||[]).map(parse).filter(Boolean);if(stops.length)layers.push(stops);}const c=parse(cs.backgroundColor);if(c&&c.a>0){layers.push([c]);if(c.a>=1&&!(img&&img!=='none'))break;if(c.a>=1)break;}e=e.parentElement;}let bases=[{r:255,g:255,b:255,a:1}];for(let i=layers.length-1;i>=0;i--){const next=[];for(const b of bases)for(const c of layers[i])next.push(blend(c,b));bases=next.slice(0,12);}return bases;}
   let themeId='';try{themeId=JSON.parse(localStorage.getItem('folio_appearance_v7')||'{}').themeId||'';}catch(e){}
   const aaa=themeId.startsWith('hc-');
   const fails=[];let checked=0;const clipped=[];
@@ -21,8 +22,8 @@ window.__folioAudit = function () {
     const cs=getComputedStyle(el); if(cs.visibility==='hidden'||Number(cs.opacity)<0.4) continue;
     if(!Array.from(el.childNodes).some(n=>n.nodeType===3&&n.textContent.trim().length>1)) continue;
     if(el.closest('canvas,svg,.textLayer,.pdf-page,.cm-editor,[data-audit-skip]')) continue;
-    const fg=parse(cs.color); const bg=bgOf(el); if(!fg||!bg) continue;
-    const f=fg.a<1?blend(fg,bg):fg; const L1=lum(f),L2=lum(bg); const ratio=(Math.max(L1,L2)+0.05)/(Math.min(L1,L2)+0.05);
+    const fg=parse(cs.color); const bgs=bgsOf(el); if(!fg||!bgs||!bgs.length) continue;
+    let ratio=Infinity; for(const bg of bgs){const f=fg.a<1?blend(fg,bg):fg; const L1=lum(f),L2=lum(bg); ratio=Math.min(ratio,(Math.max(L1,L2)+0.05)/(Math.min(L1,L2)+0.05));}
     const size=parseFloat(cs.fontSize); const bold=Number(cs.fontWeight)>=700; const large=size>=24||(bold&&size>=18.66);
     const need=aaa?(large?4.5:7):(large?3:4.5); checked++;
     if(ratio<need-0.005 && !el.disabled && !el.closest('[disabled],[aria-disabled="true"]'))
@@ -85,7 +86,7 @@ window.__folioAudit = function () {
         const low=top===A?B:A;
         if(!top){ if(!(A.el.contains(hit)||B.el.contains(hit))) continue; }
         // If anything opaque sits between the upper text and the lower one, the lower text is covered, not overlapping.
-        let e=hit,covered=false; while(e&&!e.contains(low.el)){const bg=getComputedStyle(e).backgroundColor;const m=bg.match(/rgba?\(([^)]+)\)/);if(m){const p=m[1].split(/[ ,\/]+/).filter(Boolean).map(Number);if((p.length<4?1:p[3])>0.5){covered=true;break;}}e=e.parentElement;}
+        let e=hit,covered=false; while(e&&!e.contains(low.el)){const ecs=getComputedStyle(e);if(ecs.backgroundImage&&ecs.backgroundImage!=='none'){covered=true;break;}const bg=ecs.backgroundColor;const m=bg.match(/rgba?\(([^)]+)\)/);if(m){const p=m[1].split(/[ ,\/]+/).filter(Boolean).map(Number);if((p.length<4?1:p[3])>0.5){covered=true;break;}}e=e.parentElement;}
         if(!covered) textOverlaps.push(A.t+' / '+B.t);
         if(textOverlaps.length>20) break;
       }
@@ -101,11 +102,12 @@ window.__folioAudit = function () {
     silentTruncation.push((el.textContent||'').trim().slice(0,40));
   }
   // Every visible interactive control needs an accessible name.
-  const unnamed=[];
+  const unnamed=[];const placeholderOnly=[];
   for(const el of document.querySelectorAll('button,a[href],input:not([type=hidden]),select,textarea,[role=button],[role=tab]')){
     const r=el.getBoundingClientRect(); if(r.width<2||r.height<2||r.bottom<0||r.top>innerHeight) continue;
     if(el.closest('[data-audit-skip],.cm-editor')) continue;
     const name=(el.getAttribute('aria-label')||el.getAttribute('title')||el.getAttribute('placeholder')||(el.labels&&el.labels[0]&&el.labels[0].textContent)||(el.getAttribute('aria-labelledby')&&document.getElementById(el.getAttribute('aria-labelledby'))?.textContent)||(el.tagName==='SELECT'?'':el.textContent)||(el.tagName==='SELECT'&&el.selectedOptions[0]?el.selectedOptions[0].textContent:'')||(el.type==='submit'||el.type==='button'?el.value:'')||'').trim();
+    if(name&&!el.getAttribute('aria-label')&&!el.getAttribute('title')&&!(el.labels&&el.labels[0])&&!el.getAttribute('aria-labelledby')&&el.getAttribute('placeholder')&&name===el.getAttribute('placeholder').trim()) placeholderOnly.push(el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+' '+name.slice(0,30));
     if(!name) unnamed.push(el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(el.className?'.'+String(el.className).split(' ')[0]:''));
   }
   const sb=document.querySelector('.qiqqa-statusbar');
@@ -116,7 +118,7 @@ window.__folioAudit = function () {
     nodeOverlaps:nodeOverlaps.slice(0,10),nodeOverlapCount:nodeOverlaps.length,
     textOverlaps:textOverlaps.slice(0,10),textOverlapCount:textOverlaps.length,
     silentTruncation:silentTruncation.slice(0,10),silentTruncationCount:silentTruncation.length,
-    unnamedControls:unnamed.slice(0,10),unnamedCount:unnamed.length};
+    unnamedControls:unnamed.slice(0,10),unnamedCount:unnamed.length,placeholderOnly:placeholderOnly.slice(0,10),placeholderOnlyCount:placeholderOnly.length};
 };`;
 
 export interface AuditResult {
@@ -138,6 +140,8 @@ export interface AuditResult {
   silentTruncationCount: number;
   unnamedControls: string[];
   unnamedCount: number;
+  placeholderOnly: string[];
+  placeholderOnlyCount: number;
 }
 
 export async function audit(page: Page): Promise<AuditResult> {

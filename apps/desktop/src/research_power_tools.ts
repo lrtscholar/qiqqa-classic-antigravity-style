@@ -265,17 +265,17 @@ export function renderSynthesisMatrixTab(
               ${icon('matrix', 17)} Literature Synthesis &amp; Comparison Matrix
             </span>
             <input
-              id="sm-filter"
+              id="sm-filter" aria-label="Filter matrix rows"
               value="${escapeHtml(st.filterQuery)}"
               placeholder="Filter matrix rows or concepts..."
-              style="width:200px;padding:3px 8px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);font-size:11.5px;"
+              style="width:200px;padding:3px 8px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"
             />
             <button class="aug-small-btn" id="sm-add-col">+ Add Custom Column (e.g. Theory / PICO)</button>
             <button class="aug-small-btn" id="sm-reextract" title="Re-run deterministic CPU slot extractor on unverified cells">↻ Auto-Extract Unverified</button>
           </div>
           <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-            <button class="aug-small-btn primary" id="sm-exp-xlsx">${icon('sheet', 13)} Send to Excel (.xlsx)</button>
-            <button class="aug-small-btn primary" id="sm-exp-docx">${icon('word', 13)} Insert in Word (.docx)</button>
+            <button class="aug-small-btn primary" id="sm-exp-xlsx">${icon('sheet', 13)} Open in Calc sheet</button>
+            <button class="aug-small-btn primary" id="sm-exp-docx">${icon('word', 13)} Insert into Word editor</button>
             <button class="aug-small-btn" id="sm-exp-md">Copy Markdown</button>
             <button class="aug-small-btn" id="sm-exp-tex">Copy LaTeX</button>
             <button class="aug-small-btn" id="sm-exp-typ">Copy Typst</button>
@@ -311,8 +311,8 @@ export function renderSynthesisMatrixTab(
                 <tr>
                   <td style="position:sticky;left:0;z-index:2;background:var(--q-surface);vertical-align:top;border-right:2px solid var(--q-veryverydark);">
                     <div style="font-weight:700;font-size:12px;line-height:1.35;color:var(--q-text);">${escapeHtml(d.title)}</div>
-                    <div style="font-size:11px;color:var(--q-muted);margin-top:2px;">${escapeHtml(d.authors_display)} (${d.year ?? 'n.d.'})</div>
-                    <div style="font-size:10.5px;font-family:monospace;color:var(--q-link);margin-top:2px;">@${escapeHtml(d.citekey)}</div>
+                    <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);margin-top:2px;">${escapeHtml(d.authors_display)} (${d.year ?? 'n.d.'})</div>
+                    <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-family:monospace;color:var(--q-link);margin-top:2px;">@${escapeHtml(d.citekey)}</div>
                     <div style="display:flex;gap:4px;margin-top:6px;flex-wrap:wrap;">
                       <button class="aug-small-btn" data-sm-open="${escapeHtml(d.id)}">Open</button>
                       <button class="aug-small-btn primary" data-sm-split="${escapeHtml(d.id)}" title="Open PDF beside Synthesis Matrix!">Split PDF | Matrix</button>
@@ -332,15 +332,15 @@ export function renderSynthesisMatrixTab(
                             data-sm-doc="${escapeHtml(d.id)}"
                             data-sm-col="${escapeHtml(col.id)}"
                             rows="4"
-                            placeholder="Enter ${escapeHtml(col.label)}..."
+                            placeholder="Enter ${escapeHtml(col.label)}..." aria-label="${escapeHtml(col.label)} for this paper"
                           >${escapeHtml(cell.value)}</textarea>
                           <div style="display:flex;justify-content:space-between;align-items:center;margin-top:3px;">
-                            <span data-sm-status="1" style="font-size:10px;color:var(--q-muted);">${cell.verified ? '✓ Verified by researcher' : '⚙ Auto-extracted'}</span>
+                            <span data-sm-status="1" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">${cell.verified ? '✓ Verified by researcher' : '⚙ Auto-extracted'}</span>
                             <button
                               class="aug-small-btn ${cell.verified ? 'primary' : ''}"
                               data-sm-ver-doc="${escapeHtml(d.id)}"
                               data-sm-ver-col="${escapeHtml(col.id)}"
-                              style="padding:0 5px;font-size:10px;"
+                              style="padding:0 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));"
                             >${cell.verified ? '✓ Verified' : 'Verify'}</button>
                           </div>
                         </td>`;
@@ -642,7 +642,7 @@ export function renderDiscourseLedgerTab(
             <button class="aug-small-btn primary" id="dl-add-claim">+ New Question / Claim</button>
             ${
               claims.length > 0
-                ? `<select id="dl-harvest-target" title="Target Claim for Harvested Highlights" style="max-width:210px;padding:2px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:11px;">
+                ? `<select id="dl-harvest-target" title="Target Claim for Harvested Highlights" style="max-width:210px;padding:2px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:max(11px, calc(11px * var(--q-fs, 1)));">
                     ${claims
                       .map(
                         (c, i) =>
@@ -675,7 +675,7 @@ export function renderDiscourseLedgerTab(
               return `
                 <div style="background:var(--q-surface);border:1px solid var(--q-veryverydark);border-radius:6px;padding:12px 14px;">
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
-                    <span style="font-size:11px;font-weight:700;color:var(--q-link);text-transform:uppercase;">${escapeHtml(clm.questionText)}</span>
+                    <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-link);text-transform:uppercase;">${escapeHtml(clm.questionText)}</span>
                     <div style="display:flex;align-items:center;gap:6px;">
                       ${statusBadge}
                       <button class="aug-small-btn" data-dl-del-clm="${escapeHtml(clm.id)}" title="Delete Claim">✕</button>
@@ -692,7 +692,7 @@ export function renderDiscourseLedgerTab(
                       <div style="padding:8px 10px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:4px;display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
                         <div style="flex:1;">
                           <div style="display:flex;align-items:center;gap:6px;margin-bottom:3px;flex-wrap:wrap;">
-                            <span style="font-size:10.5px;font-weight:700;padding:1px 6px;border-radius:999px;border:1px solid;${intentBadgeStyle(ev.intent)}">cito:${escapeHtml(ev.intent)}</span>
+                            <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;padding:1px 6px;border-radius:999px;border:1px solid;${intentBadgeStyle(ev.intent)}">cito:${escapeHtml(ev.intent)}</span>
                             <button class="q-hyperlink" data-dl-open="${escapeHtml(ev.docId)}" style="font-weight:700;">@${escapeHtml(ev.citekey)} (${escapeHtml(ev.pageOrLoc)})</button>
                           </div>
                           <div style="font-size:12px;font-style:italic;color:var(--q-text);">"${escapeHtml(ev.quote)}"</div>
@@ -705,7 +705,7 @@ export function renderDiscourseLedgerTab(
 
                   <!-- Inline Add Evidence Row -->
                   <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding-top:8px;border-top:1px dashed var(--q-verydark);">
-                    <select data-dl-ev-doc="${escapeHtml(clm.id)}" style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:11px;">
+                    <select data-dl-ev-doc="${escapeHtml(clm.id)}" style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:max(11px, calc(11px * var(--q-fs, 1)));">
                       ${opts.docs
                         .map(
                           (d) =>
@@ -713,13 +713,13 @@ export function renderDiscourseLedgerTab(
                         )
                         .join('')}
                     </select>
-                    <select data-dl-ev-intent="${escapeHtml(clm.id)}" style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:11px;">
+                    <select data-dl-ev-intent="${escapeHtml(clm.id)}" style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:max(11px, calc(11px * var(--q-fs, 1)));">
                       ${(['Supports', 'Contrasts', 'Extends', 'UsesMethod', 'UsesData', 'Critiques'] as CitationIntentKind[])
                         .map((k) => `<option value="${k}">${k}</option>`)
                         .join('')}
                     </select>
-                    <input data-dl-ev-loc="${escapeHtml(clm.id)}" value="p.1" title="Page or Section Locator" style="width:62px;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:11.5px;" />
-                    <input data-dl-ev-quote="${escapeHtml(clm.id)}" placeholder="Grounded verbatim quote or finding..." style="flex:1;min-width:190px;padding:4px 7px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:11.5px;" />
+                    <input data-dl-ev-loc="${escapeHtml(clm.id)}" value="p.1" title="Page or Section Locator" style="width:62px;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" />
+                    <input data-dl-ev-quote="${escapeHtml(clm.id)}" placeholder="Grounded verbatim quote or finding..." style="flex:1;min-width:190px;padding:4px 7px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" />
                     <button class="aug-small-btn primary" data-dl-add-ev="${escapeHtml(clm.id)}">+ Link Evidence</button>
                   </div>
                 </div>`;
@@ -1033,7 +1033,7 @@ export function openBibtexLinterModal(opts: {
                         <div style="font-weight:700;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
                           <code style="color:var(--q-link);">@${escapeHtml(f.citekey || 'nokey')}</code> · ${escapeHtml(f.docTitle)}
                         </div>
-                        <div style="font-size:11.5px;color:var(--q-muted);margin-top:2px;">${escapeHtml(f.message)}</div>
+                        <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);margin-top:2px;">${escapeHtml(f.message)}</div>
                       </div>
                       <div style="display:flex;gap:5px;flex-shrink:0;">
                         ${

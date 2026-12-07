@@ -21,6 +21,7 @@ import {
 import { icon } from './icons';
 import {
   filterDownloadedPoolSync,
+  FLAGSHIP_JOURNALS,
   getSubscribedPreviewItems,
   loadJournalAlertsState,
   RESEARCH_FIELDS,
@@ -580,7 +581,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
                 s.rightSideTab === 'webcasts'
                   ? `
                 <div style="font-weight:700;font-size:12.5px;margin-bottom:8px;color:var(--q-link);">Quick-Start &amp; Power Shortcuts</div>
-                <div style="display:flex;flex-direction:column;gap:7px;font-size:11.5px;line-height:1.45;">
+                <div style="display:flex;flex-direction:column;gap:7px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.45;">
                   <div style="padding:7px;border:1px solid var(--q-verydark);background:var(--q-verylight);border-radius:4px;">
                     <strong>1. Find any tool or paper (<code>Ctrl+K</code>)</strong><br/>
                     Press <code>Ctrl+K</code> anywhere or click <strong>🧭 Feature guide</strong> to launch any tool, 24 Looseleaf palettes, or <code>@paper</code>!
@@ -599,7 +600,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
                 </div>`
                   : `
                 <div style="font-weight:700;font-size:12.5px;margin-bottom:6px;color:var(--q-link);">v1.0.0 Super-Suite Workbenches</div>
-                <div style="font-size:11px;color:var(--q-muted);margin-bottom:8px;">Click any module to open as a dockable/splittable tab:</div>
+                <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);margin-bottom:8px;">Click any module to open as a dockable/splittable tab:</div>
                 <div style="display:flex;flex-direction:column;gap:5px;">
                   <button class="aug-small-btn primary" id="sp-ext-shelf3d" style="justify-content:flex-start;">📚 3D Paper Shelf &amp; Citation Galaxy</button>
                   <button class="aug-small-btn" id="sp-ext-cpu-ai" style="justify-content:flex-start;">🧠 Local CPU Semantic AI &amp; Copilot</button>
@@ -950,7 +951,7 @@ function renderHomeHubGrid(
           <div class="q-quote-grid">
             <div class="q-quote-main">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;flex-wrap:wrap;">
-                <span style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--q-link);display:inline-flex;align-items:center;gap:5px;">
+                <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--q-link);display:inline-flex;align-items:center;gap:5px;">
                   ${icon('sparkles', 13)} Daily Research Inspiration &amp; Intellectual Craft
                 </span>
                 <div style="display:inline-flex;align-items:center;gap:4px;">
@@ -961,19 +962,19 @@ function renderHomeHubGrid(
                 </div>
               </div>
               <blockquote class="q-wisdom-blockquote">“${escapeHtml(q.text)}”</blockquote>
-              <div style="font-size:11.5px;color:var(--q-muted);margin-top:4px;">
+              <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);margin-top:4px;">
                 — <strong style="color:var(--q-text);">${escapeHtml(q.author)}</strong> · <em>${escapeHtml(q.context)}</em>
               </div>
-              <div style="margin-top:7px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;">
+              <div style="margin-top:7px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
                 <strong style="color:var(--q-text);">🎯 Sprint Goal:</strong>
-                <input id="sp-sprint-intention" aria-label="Focus sprint goal" value="${escapeHtml(focusProd.sprintIntention)}" placeholder="Declare your 25m/50m deep-work objective..." style="flex:1;min-width:190px;padding:3px 7px;font-size:11px;" />
+                <input id="sp-sprint-intention" aria-label="Focus sprint goal" value="${escapeHtml(focusProd.sprintIntention)}" placeholder="Declare your 25m/50m deep-work objective..." style="flex:1;min-width:190px;padding:3px 7px;font-size:max(11px, calc(11px * var(--q-fs, 1)));" />
               </div>
             </div>
 
             <!-- Focus Sprint / Pomodoro Timer + Offline WebAudio Soundscapes -->
             <div class="q-focus-sprint-box">
               <div style="display:flex;justify-content:space-between;align-items:center;">
-                <span style="font-size:11px;font-weight:700;color:var(--q-link);display:inline-flex;align-items:center;gap:4px;">
+                <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-link);display:inline-flex;align-items:center;gap:4px;">
                   ${icon('timer', 13)} Focus Sprint &amp; Soundscape
                 </span>
                 ${renderCardHeaderControls(cardId, idx)}
@@ -982,7 +983,7 @@ function renderHomeHubGrid(
                 <div id="sp-pomo-clock" style="font-size:24px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--q-text);letter-spacing:0.02em;">
                   ${formatPomoClock(pomoSecondsRemaining)}
                 </div>
-                <span style="font-size:10.5px;color:var(--q-muted);">${hub.focusMinutesLoggedToday}m · ${hub.focusSessionsCompleted} sprints</span>
+                <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${hub.focusMinutesLoggedToday}m · ${hub.focusSessionsCompleted} sprints</span>
               </div>
               <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px;">
                 <button class="aug-small-btn primary" id="sp-pomo-toggle">${pomoRunning ? '⏸ Pause' : '▶ Start'}</button>
@@ -1005,7 +1006,7 @@ function renderHomeHubGrid(
                 )
                   .map(
                     ([sid, lbl]) =>
-                      `<button class="aug-small-btn ${soundState.mode === sid ? 'primary' : ''}" data-sp-sound="${sid}" style="padding:1px 5px;font-size:10px;" title="Offline WebAudio procedural soundscape">${lbl}</button>`
+                      `<button class="aug-small-btn ${soundState.mode === sid ? 'primary' : ''}" data-sp-sound="${sid}" style="padding:1px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));" title="Offline WebAudio procedural soundscape">${lbl}</button>`
                   )
                   .join('')}
                 <input type="range" id="sp-sound-vol" min="5" max="100" value="${Math.round(soundState.volume * 100)}" title="Focus Soundscape Volume" style="width:54px;margin-left:auto;" />
@@ -1049,14 +1050,14 @@ function renderHomeHubGrid(
                 ['wb-anki', `🃏 Anki & FSRS-6 Studio (${ctx.dueCardsCount} due)`, 'Cloze, Visual Image Occlusion, PDF Highlight Auto-Deck & .apkg'],
                 ['wb-writer', '🖋 LibreOffice Writer / Calc / Slides', 'Track Changes, Journal Templates, OLS Regression & Posters'],
                 ['wb-prisma', '📊 PRISMA & Meta-Analysis Lab', 'PRISMA 2020 SVG Flow, Forest/Funnel Plots & GRIM/StatCheck'],
-                ['wb-abdc', `📰 ABDC A*/A + Nature/Sci (${journalState.localPool.length})`, 'Downloaded local pool across 72 top journals · <1ms filter'],
+                ['wb-abdc', `📰 ABDC A*/A + Nature/Sci (${journalState.localPool.length})`, journalState.localPool.length ? `${journalState.localPool.length} saved articles · filters run offline` : `Not synced yet · ${FLAGSHIP_JOURNALS.length} journals · press Sync`],
               ] as const
             )
               .map(
                 ([wid, title, desc]) => `
                 <button class="q-preset-card" data-sp-wb="${wid}" style="text-align:left;padding:8px 10px;display:flex;flex-direction:column;gap:3px;">
                   <div style="font-weight:700;font-size:12px;color:var(--q-text);">${escapeHtml(title)}</div>
-                  <div style="font-size:10.5px;color:var(--q-muted);line-height:1.35;">${escapeHtml(desc)}</div>
+                  <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);line-height:1.35;">${escapeHtml(desc)}</div>
                 </button>`
               )
               .join('')}
@@ -1087,7 +1088,7 @@ function renderHomeHubGrid(
                     <div style="flex:1;min-width:0;">
                       <div class="weblib-header-title">${escapeHtml(lib.title)}</div>
                       <div style="color:var(--q-muted);font-size:12px;">${escapeHtml(lib.description || 'Local Portable Qiqqa / SQLite Research Library')}</div>
-                      <div style="font-size:11.5px;margin-top:2px;">
+                      <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-top:2px;">
                         ${
                           isActive
                             ? `This library contains <strong>${libDocs.length}</strong> documents (${pdfCnt} PDFs, ${epubCnt} EPUBs, ${vanCnt} Vanilla References) · ${lib.watch_folders.length} Watch Folder(s).`
@@ -1123,7 +1124,7 @@ function renderHomeHubGrid(
                       ? `
                       <div class="weblib-rec-area">
                         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-                          <strong style="font-size:11.5px;color:var(--q-muted);">Smart “What Should I Read Next?” Queue — Ranked by To-Do Links, Stage &amp; Relevance</strong>
+                          <strong style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Smart “What Should I Read Next?” Queue — Ranked by To-Do Links, Stage &amp; Relevance</strong>
                           <button class="q-hyperlink" data-open-lib="${escapeHtml(lib.id)}">Open Full Library →</button>
                         </div>
                         <div class="weblib-rec-cards">
@@ -1131,14 +1132,14 @@ function renderHomeHubGrid(
                             .map(
                               ({ doc: d, score, reasons }) => `
                             <div class="weblib-rec-card" data-rec-doc="${escapeHtml(d.id)}" title="Double-click to read '${escapeHtml(d.title)}'">
-                              <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;">
+                              <div style="display:flex;justify-content:space-between;align-items:center;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">
                                 <span style="font-weight:700;color:var(--q-link);">${score} pts · ${escapeHtml(reasons[0] ?? d.reading_stage)}</span>
                                 <span style="color:var(--q-muted);">${d.year ?? ''} · ${d.doc_kind.toUpperCase()}</span>
                               </div>
                               <div style="font-weight:700;font-size:12px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
                                 ${escapeHtml(d.title)}
                               </div>
-                              <div style="font-size:11px;color:var(--q-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                              <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
                                 ${escapeHtml(d.authors_display)}
                               </div>
                               <div style="display:flex;gap:4px;margin-top:auto;justify-content:flex-end;">
@@ -1182,7 +1183,7 @@ function renderHomeHubGrid(
             <div style="flex:1;height:8px;background:var(--q-light);border:1px solid var(--q-verydark);border-radius:999px;overflow:hidden;">
               <div style="height:100%;width:${pct}%;background:var(--q-link);transition:width 180ms ease;"></div>
             </div>
-            <span style="font-size:11px;font-weight:700;color:var(--q-link);">${pct}% Complete</span>
+            <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-link);">${pct}% Complete</span>
           </div>
 
           <!-- Add New To-Do Row -->
@@ -1196,12 +1197,12 @@ function renderHomeHubGrid(
             <datalist id="sp-citekey-dl">
               ${ctx.docs.map((d) => `<option value="Read @${escapeHtml(d.citekey)} — ${escapeHtml(d.title.slice(0, 36))}"></option>`).join('')}
             </datalist>
-            <select id="sp-todo-prio" style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);font-size:11px;">
+            <select id="sp-todo-prio" style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);font-size:max(11px, calc(11px * var(--q-fs, 1)));">
               <option value="high">High</option>
               <option value="medium" selected>Medium</option>
               <option value="low">Low</option>
             </select>
-            <select id="sp-todo-ms" style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);font-size:11px;">
+            <select id="sp-todo-ms" style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);font-size:max(11px, calc(11px * var(--q-fs, 1)));">
               <option value="Literature Review">Lit Review</option>
               <option value="Methodology">Methodology</option>
               <option value="Experiments">Experiments</option>
@@ -1223,7 +1224,7 @@ function renderHomeHubGrid(
             )
               .map(
                 ([fid, lbl]) =>
-                  `<button class="aug-small-btn ${hub.todoFilter === fid ? 'primary' : ''}" data-todo-flt="${fid}" style="font-size:10.5px;padding:1px 7px;">${lbl}</button>`
+                  `<button class="aug-small-btn ${hub.todoFilter === fid ? 'primary' : ''}" data-todo-flt="${fid}" style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));padding:1px 7px;">${lbl}</button>`
               )
               .join('')}
           </div>
@@ -1231,7 +1232,7 @@ function renderHomeHubGrid(
           <div style="display:flex;flex-direction:column;gap:5px;max-height:230px;overflow-y:auto;">
             ${
               filteredTodos.length === 0
-                ? `<div style="padding:14px;text-align:center;color:var(--q-muted);font-size:11.5px;">No tasks in this filter — add a goal above!</div>`
+                ? `<div style="padding:14px;text-align:center;color:var(--q-muted);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">No tasks in this filter — add a goal above!</div>`
                 : filteredTodos
                     .map((t) => {
                       const prioCol =
@@ -1243,7 +1244,7 @@ function renderHomeHubGrid(
                             <div style="font-size:12px;line-height:1.35;${t.done ? 'text-decoration:line-through;color:var(--q-muted);' : 'color:var(--q-text);font-weight:500;'}">
                               ${escapeHtml(t.text)}
                             </div>
-                            <div style="display:flex;align-items:center;gap:5px;margin-top:3px;flex-wrap:wrap;font-size:10.5px;">
+                            <div style="display:flex;align-items:center;gap:5px;margin-top:3px;flex-wrap:wrap;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">
                               <span style="width:7px;height:7px;border-radius:999px;background:${prioCol};display:inline-block;"></span>
                               <span style="color:var(--q-muted);">${escapeHtml(t.milestone)}</span>
                               ${t.dueDate ? `<span style="color:var(--q-muted);">· Due ${escapeHtml(t.dueDate)}</span>` : ''}
@@ -1253,7 +1254,7 @@ function renderHomeHubGrid(
                                     (d) => d.citekey.toLowerCase() === ck.toLowerCase()
                                   );
                                   return matched
-                                    ? `<button class="q-hyperlink" data-todo-open-doc="${escapeHtml(matched.id)}" style="font-size:10.5px;font-weight:700;" title="Click to open @${escapeHtml(ck)} in Reader">@${escapeHtml(ck)}</button>`
+                                    ? `<button class="q-hyperlink" data-todo-open-doc="${escapeHtml(matched.id)}" style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;" title="Click to open @${escapeHtml(ck)} in Reader">@${escapeHtml(ck)}</button>`
                                     : `<span style="color:var(--q-link);">@${escapeHtml(ck)}</span>`;
                                 })
                                 .join(' ')}
@@ -1370,7 +1371,7 @@ function renderHomeHubGrid(
             type="search"
             value="${escapeHtml(hub.homeJournalQuery)}"
             placeholder="Instant local filter over downloaded pool (0ms)..."
-            style="flex:1;min-width:190px;padding:3px 8px;font-size:11.5px;"
+            style="flex:1;min-width:190px;padding:3px 8px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"
           />
         </div>
 
@@ -1398,10 +1399,10 @@ function renderHomeHubGrid(
               return `
                 <div style="padding:10px 12px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-left:3px solid ${existing ? 'var(--accent-success, #16a34a)' : 'var(--q-link)'};border-radius:4px;display:flex;flex-direction:column;gap:4px;">
                   <div style="font-weight:700;font-size:12px;line-height:1.35;color:var(--q-text);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
-                    <span style="background:${rkBg};color:#fff;font-size:9px;padding:1px 5px;border-radius:3px;margin-right:4px;vertical-align:middle;">${escapeHtml(it.rank ?? 'ABDC A*')}</span>
+                    <span style="background:${rkBg};color:#fff;font-size:max(11px, calc(9px * var(--q-fs, 1)));padding:1px 5px;border-radius:3px;margin-right:4px;vertical-align:middle;">${escapeHtml(it.rank ?? 'ABDC A*')}</span>
                     ${escapeHtml(it.title)}
                   </div>
-                  <div style="font-size:11px;color:var(--q-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                  <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
                     <em>${escapeHtml(it.venue)}</em> · ${escapeHtml(it.published_date || String(it.year ?? ''))} · Cited by ${it.cited_by_count} · ${escapeHtml(it.authors_display)}
                   </div>
                   <div style="display:flex;gap:5px;margin-top:auto;padding-top:4px;">
@@ -1860,7 +1861,7 @@ function openCustomizeHomeHubModal(hub: HomeHubPersistedState, onRerender: () =>
           <button class="aug-small-btn" id="chm-close">✕</button>
         </div>
         <div style="padding:14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:8px;">
-          <div style="font-size:11.5px;color:var(--q-muted);">Show/hide dashboard modules or toggle Half (6-col) vs Full (12-col) width:</div>
+          <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Show/hide dashboard modules or toggle Half (6-col) vs Full (12-col) width:</div>
           ${hub.cardOrder
             .map((id) => {
               const vis = !hub.hiddenCards.includes(id);
@@ -1957,19 +1958,19 @@ function renderLibraryStageChartHtml(docs: DocRecord[]): string {
               (day, i) => `
             <div style="display:flex;flex-direction:column;align-items:center;height:100%;justify-content:flex-end;gap:3px;">
               <div style="width:22px;height:${Math.max(8, Math.round((weekVals[i] / weekMax) * 68))}px;background:linear-gradient(180deg,var(--q-link),var(--q-veryverydark));border:1px solid rgba(0,0,0,0.25);border-radius:2px 2px 0 0;" title="${day}: ${weekVals[i]} interactions"></div>
-              <span style="font-size:10px;color:var(--q-muted);">${day}</span>
+              <span style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">${day}</span>
             </div>`
             )
             .join('')}
         </div>
       </div>
       <div>
-        <div style="font-weight:700;font-size:11.5px;color:var(--q-muted);margin-bottom:8px;">Reading Stage Breakdown</div>
+        <div style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);margin-bottom:8px;">Reading Stage Breakdown</div>
         <div style="display:flex;flex-direction:column;gap:5px;">
           ${rows
             .map(
               ([st, cnt]) => `
-            <div style="display:grid;grid-template-columns:115px 1fr 30px;align-items:center;gap:8px;font-size:11px;">
+            <div style="display:grid;grid-template-columns:115px 1fr 30px;align-items:center;gap:8px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(st)}</span>
               <div style="height:12px;background:var(--q-light);border:1px solid var(--q-verydark);border-radius:2px;overflow:hidden;">
                 <div style="height:100%;width:${Math.round((cnt / max) * 100)}%;background:var(--q-link);"></div>

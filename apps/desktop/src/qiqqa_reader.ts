@@ -408,7 +408,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
           <span>${escapeHtml(title)}</span>
           <span>${open ? '−' : '+'}</span>
         </button>
-        ${open ? `<div class="infobar-body" style="font-size:11px;">${bodyHtml}</div>` : ''}
+        ${open ? `<div class="infobar-body" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));">${bodyHtml}</div>` : ''}
       </div>
     `;
   };
@@ -556,7 +556,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
       'linked',
       'Linked Docs',
       `
-        <select id="pr-link-doc-sel" style="width:100%;font-size:11px;margin-bottom:4px;">
+        <select id="pr-link-doc-sel" style="width:100%;font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-bottom:4px;">
           <option value="">Link another paper...</option>
           ${ctx.allDocs
             .filter((d) => d.id !== doc.id)
@@ -761,15 +761,15 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
             tooltip: 'Previous page (PageUp).',
             iconOnly: true,
           })}
-          <div style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;padding:0 2px;font-variant-numeric:tabular-nums;">
+          <div style="display:inline-flex;align-items:center;gap:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:0 2px;font-variant-numeric:tabular-nums;">
             <input
               id="pr-page-input"
               value="${isEpub ? rs.epubChapterIdx + 1 : rs.page}"
-              style="width:38px;text-align:center;padding:2px 3px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:11.5px;font-weight:600;"
+              style="width:38px;text-align:center;padding:2px 3px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));font-weight:600;"
               title="Type a page number and press ENTER to jump (Ctrl+G)"
             />
             <span id="pr-total-pages-lbl">/ ${totalPages}</span>
-            <span id="pr-reading-eta-pill" style="font-size:10.5px;color:var(--q-muted);margin-left:2px;" title="Reading progress &amp; estimated reading time remaining">(${Math.round(((isEpub ? rs.epubChapterIdx + 1 : rs.page) / Math.max(1, totalPages)) * 100)}% · ~${Math.max(1, Math.round(estimateReadingMinutes(doc) * (1 - ((isEpub ? rs.epubChapterIdx : rs.page - 1) / Math.max(1, totalPages)))))}m left)</span>
+            <span id="pr-reading-eta-pill" style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);margin-left:2px;" title="Reading progress &amp; estimated reading time remaining">(${Math.round(((isEpub ? rs.epubChapterIdx + 1 : rs.page) / Math.max(1, totalPages)) * 100)}% · ~${Math.max(1, Math.round(estimateReadingMinutes(doc) * (1 - ((isEpub ? rs.epubChapterIdx : rs.page - 1) / Math.max(1, totalPages)))))}m left)</span>
           </div>
           ${renderToolbarButtonHtml({
             id: 'pr-btn-next',
@@ -805,7 +805,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
               placeholder="Find in PDF (Ctrl+F)..."
               title="Type to search across all pages — Enter: Next Match, Shift+Enter: Prev Match, Esc: Clear"
             />
-            <span id="pr-search-cnt-badge" style="font-size:10.5px;color:var(--q-muted);font-variant-numeric:tabular-nums;white-space:nowrap;${rs.inPdfHits.length > 0 ? '' : 'display:none;'}">
+            <span id="pr-search-cnt-badge" style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);font-variant-numeric:tabular-nums;white-space:nowrap;${rs.inPdfHits.length > 0 ? '' : 'display:none;'}">
               ${rs.inPdfHits.length > 0 ? `${rs.inPdfActiveIdx + 1}/${rs.inPdfHits.length}` : ''}
             </span>
             <button class="aug-small-btn" id="pr-search-prev" title="Previous Match (Shift+Enter)" style="padding:0 4px;${rs.inPdfHits.length > 0 ? '' : 'display:none;'}">▲</button>
@@ -879,7 +879,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
                   <div style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;">
                     <button class="aug-small-btn" id="pr-sec-jump-refs" title="Scroll right/bottom pane directly to References page">References (p.${totalPages})</button>
                     <button class="aug-small-btn" id="pr-sec-jump-p1" title="Scroll to Page 1">p.1</button>
-                    <span style="font-size:11px;font-variant-numeric:tabular-nums;">Page <input id="pr-sec-page-in" value="${rs.secondaryPage}" style="width:34px;text-align:center;padding:1px 2px;border:1px solid var(--q-veryverydark);border-radius:2px;" /> / ${totalPages}</span>
+                    <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-variant-numeric:tabular-nums;">Page <input id="pr-sec-page-in" value="${rs.secondaryPage}" style="width:34px;text-align:center;padding:1px 2px;border:1px solid var(--q-veryverydark);border-radius:2px;" /> / ${totalPages}</span>
                     <button class="aug-small-btn ${rs.secondaryFitMode === 'width' ? 'primary' : ''}" id="pr-sec-fitw" title="Fit secondary pane width">Fit W</button>
                     <button class="aug-small-btn" id="pr-sec-zout" title="Zoom out secondary pane">−</button>
                     <button class="aug-small-btn" id="pr-sec-zin" title="Zoom in secondary pane">+</button>
@@ -2762,16 +2762,16 @@ function renderFloatingSubToolbarHtml(
   if (isEpub) {
     return `
       <div class="pdf-subtoolbar-strip">
-        <span style="font-weight:700;font-size:11.5px;">EPUB Typography:</span>
-        <select id="pr-epub-font" style="padding:2px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:11px;">
+        <span style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">EPUB Typography:</span>
+        <select id="pr-epub-font" style="padding:2px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
           <option value="serif" ${rs.epubTypo.fontFamily === 'serif' ? 'selected' : ''}>Book Serif</option>
           <option value="sans" ${rs.epubTypo.fontFamily === 'sans' ? 'selected' : ''}>Clean Sans</option>
           <option value="mono" ${rs.epubTypo.fontFamily === 'mono' ? 'selected' : ''}>Monospace</option>
         </select>
         <button class="aug-small-btn" id="pr-epub-fdec">A−</button>
-        <span style="font-size:11px;font-variant-numeric:tabular-nums;">${rs.epubTypo.fontSizePx}px</span>
+        <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-variant-numeric:tabular-nums;">${rs.epubTypo.fontSizePx}px</span>
         <button class="aug-small-btn" id="pr-epub-finc">A+</button>
-        <select id="pr-epub-ch-sel" style="padding:2px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:11px;max-width:240px;">
+        <select id="pr-epub-ch-sel" style="padding:2px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));max-width:240px;">
           ${epubChapters
             .map(
               (ch, i) =>
@@ -2785,7 +2785,7 @@ function renderFloatingSubToolbarHtml(
     const activeCol = getActiveHighlightColor(rs);
     return `
       <div class="pdf-subtoolbar-strip">
-        <span style="font-weight:700;font-size:11.5px;">Highlighter (12 Semantic Colours):</span>
+        <span style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">Highlighter (12 Semantic Colours):</span>
         <div style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;">
           ${QIQQA_HIGHLIGHT_COLOURS.map(
             (c) =>
@@ -2818,7 +2818,7 @@ function renderFloatingSubToolbarHtml(
     const curBoxCol = QIQQA_HIGHLIGHT_COLOURS[rs.boxColorIdx] ?? QIQQA_HIGHLIGHT_COLOURS[4];
     return `
       <div class="pdf-subtoolbar-strip">
-        <span style="font-weight:700;font-size:11.5px;">Box Annotation (12 Colours):</span>
+        <span style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">Box Annotation (12 Colours):</span>
         <div style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;">
           ${QIQQA_HIGHLIGHT_COLOURS.map(
             (c) =>
@@ -2830,7 +2830,7 @@ function renderFloatingSubToolbarHtml(
               ></button>`
           ).join('')}
         </div>
-        <span style="font-size:11px;color:var(--q-muted);">
+        <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">
           Drag anywhere on a PDF page to draw a semi-transparent <strong>${escapeHtml(curBoxCol.name)}</strong> box, type notes inside, or click <strong>Info</strong> for Tags/Rating!
         </span>
       </div>`;
@@ -2840,7 +2840,7 @@ function renderFloatingSubToolbarHtml(
       <div class="pdf-subtoolbar-strip">
         <button class="aug-small-btn ${!rs.selectBlockMode ? 'primary' : ''}" id="pr-sub-sel-sent">Sentence Select</button>
         <button class="aug-small-btn ${rs.selectBlockMode ? 'primary' : ''}" id="pr-sub-sel-blk">Block / Table Select</button>
-        <span style="font-size:11px;color:var(--q-muted);">Select text on any page for 12-Colour Quick Highlight &amp; Citation Actions · Press <strong>W</strong> for Full Width!</span>
+        <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">Select text on any page for 12-Colour Quick Highlight &amp; Citation Actions · Press <strong>W</strong> for Full Width!</span>
       </div>`;
   }
   if (rs.toolMode === 'ink') {
@@ -2863,8 +2863,8 @@ function renderFloatingSubToolbarHtml(
   if (rs.toolMode === 'camera') {
     return `
       <div class="pdf-subtoolbar-strip">
-        <span style="font-weight:700;font-size:11.5px;">Snapshot Camera (Ctrl+R):</span>
-        <span style="font-size:11px;color:var(--q-muted);">Drag a rectangle over any diagram, equation, or table to capture PNG, send real table cells to Excel, or create an FSRS card.</span>
+        <span style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">Snapshot Camera (Ctrl+R):</span>
+        <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">Drag a rectangle over any diagram, equation, or table to capture PNG, send real table cells to Excel, or create an FSRS card.</span>
       </div>`;
   }
   return '';
@@ -2874,10 +2874,10 @@ function renderVanillaReferenceStageHtml(doc: DocRecord, extra: DocExtraUserMeta
   return `
     <div style="max-width:760px;width:94%;margin:24px auto;padding:26px 30px;background:var(--q-surface);color:var(--q-text);border:1px solid var(--q-veryverydark);border-radius:8px;box-shadow:0 4px 18px rgba(0,0,0,0.12);" class="qiqqa-selectable">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
-        <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--q-bibtex-missing);border:1px solid var(--q-verydark);">
+        <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;padding:2px 8px;border-radius:999px;background:var(--q-bibtex-missing);border:1px solid var(--q-verydark);">
           Bibliographic Reference Record (No Local PDF Attached Yet)
         </span>
-        <span style="font-size:11.5px;color:var(--q-muted);font-family:Consolas,monospace;">@${escapeHtml(doc.citekey)}</span>
+        <span style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);font-family:Consolas,monospace;">@${escapeHtml(doc.citekey)}</span>
       </div>
       <h2 style="margin:0 0 8px 0;font-size:19px;line-height:1.35;">${escapeHtml(doc.title)}</h2>
       <div style="font-size:13px;font-weight:600;color:var(--q-link);margin-bottom:4px;">${escapeHtml(doc.authors_display)}</div>
@@ -3341,7 +3341,7 @@ function openHighlightInspectorPopover(
   pop.style.padding = '8px';
   pop.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-      <strong style="font-size:11.5px;">Highlight (p.${hl.page} · ${escapeHtml(hl.semanticLabel)})</strong>
+      <strong style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">Highlight (p.${hl.page} · ${escapeHtml(hl.semanticLabel)})</strong>
       <button class="dtl-tab-close" id="hlp-close" title="Save &amp; Close (Esc)">✕</button>
     </div>
     <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:7px;">
@@ -3350,10 +3350,10 @@ function openHighlightInspectorPopover(
           `<button class="q-hl-swatch ${hl.color.toLowerCase() === c.hex.toLowerCase() ? 'active' : ''}" data-hlp-col="${c.hex}" data-hlp-lbl="${escapeHtml(c.semanticLabel)}" style="background:${c.hex};border-color:${c.borderHex};width:20px;height:20px;" title="${escapeHtml(c.name)} — ${escapeHtml(c.semanticLabel)}"></button>`
       ).join('')}
     </div>
-    <input id="hlp-comment" value="${escapeHtml(hl.comment)}" placeholder="Add highlight note / comment..." style="width:100%;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:11.5px;margin-bottom:5px;" />
-    <input id="hlp-tags" value="${escapeHtml(hl.tags.join('; '))}" placeholder="Annotation tags (semicolon-separated)..." style="width:100%;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:11px;margin-bottom:6px;" />
+    <input id="hlp-comment" value="${escapeHtml(hl.comment)}" placeholder="Add highlight note / comment..." style="width:100%;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-bottom:5px;" />
+    <input id="hlp-tags" value="${escapeHtml(hl.tags.join('; '))}" placeholder="Annotation tags (semicolon-separated)..." style="width:100%;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-bottom:6px;" />
     <div style="display:flex;align-items:center;gap:4px;margin-bottom:7px;">
-      <select id="hlp-matrix-col" style="flex:1;font-size:11px;padding:3px 5px;border:1px solid var(--q-veryverydark);border-radius:3px;">
+      <select id="hlp-matrix-col" style="flex:1;font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:3px 5px;border:1px solid var(--q-veryverydark);border-radius:3px;">
         <option value="col_objective">Matrix: Research Objective</option>
         <option value="col_method">Matrix: Methodology / Design</option>
         <option value="col_dataset">Matrix: Dataset / Sample</option>
@@ -4443,7 +4443,7 @@ function openCameraActionChooserDialog(
         </div>
 
         <div style="display:grid;grid-template-columns:1fr 220px;gap:10px;align-items:center;padding:8px;border:1px solid var(--q-verydark);">
-          <pre style="margin:0;padding:6px;background:var(--q-verylight);font-size:11px;overflow:auto;max-height:110px;">${escapeHtml(tsvText)}</pre>
+          <pre style="margin:0;padding:6px;background:var(--q-verylight);font-size:max(11px, calc(11px * var(--q-fs, 1)));overflow:auto;max-height:110px;">${escapeHtml(tsvText)}</pre>
           <div style="display:flex;flex-direction:column;gap:5px;">
             <button class="aug-small-btn" id="cam-copy-tsv">Copy tabulated text for Excel</button>
             <button class="aug-small-btn primary" id="cam-send-ironcalc">Send Table to IronCalc Excel</button>
@@ -4451,7 +4451,7 @@ function openCameraActionChooserDialog(
         </div>
 
         <div style="display:grid;grid-template-columns:1fr 220px;gap:10px;align-items:center;padding:8px;border:1px solid var(--q-verydark);">
-          <div style="font-size:11.5px;padding:6px;background:var(--q-verylight);max-height:90px;overflow:auto;">${escapeHtml(rawText)}</div>
+          <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:6px;background:var(--q-verylight);max-height:90px;overflow:auto;">${escapeHtml(rawText)}</div>
           <button class="aug-small-btn" id="cam-copy-raw">Copy extracted text for Word</button>
         </div>
       </div>

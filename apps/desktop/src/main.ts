@@ -428,7 +428,7 @@ const state: AppState = {
   tab: 'start',
   dockLayout: createInitialDockLayoutState(),
   appearance: loadAppearanceSettings(),
-  qConfig: createDefaultQiqqaConfigState(),
+  qConfig: loadQiqqaConfig(),
   startPage: createDefaultStartPageState(),
   readerStateByTab: {},
   inCiteState: createDefaultInCiteState(SEED_DOCUMENTS[0].id),
@@ -1811,7 +1811,7 @@ function buildPaletteActions(): PaletteActionItem[] {
     {
       id: 'nav:home',
       category: 'Quick Navigation',
-      title: 'Go to Inspiring Research Home Hub (Quotes, To-Dos & Crossref Watch)',
+      title: 'Go to Home (quotes, to-dos and journal watch)',
       subtitle: 'Dashboard, Focus Sprint Timer, Smart Reading Queue & Top Journals',
       shortcut: 'F1',
       iconName: 'home',
@@ -1947,7 +1947,7 @@ function buildPaletteActions(): PaletteActionItem[] {
       id: 'power:journals',
       category: 'Research Power Tools',
       title: 'ABDC (A* & A) + Nature & Science Downloaded Article Pool',
-      subtitle: 'Instant 0ms local filtering across 72 flagship ABDC A*/A, Nature & Science journals',
+      subtitle: 'Offline filtering of saved articles from ABDC A*/A, Nature and Science journals (sync to download)',
       keywords: 'abdc a* nature science crossref journals local pool issn management finance economics',
       iconName: 'journal',
       onExecute: () => openToolMdiTab('journals', 'ABDC & Nature/Science Pool', 'journal'),
@@ -2711,7 +2711,71 @@ function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' | 'submi
   });
 }
 
+const QCONFIG_KEY = 'folio_qiqqa_config_v1';
+
+/** Classic Configuration (Novice/Expert, captions, startup options) persists across restarts. */
+function loadQiqqaConfig() {
+  const base = createDefaultQiqqaConfigState();
+  try {
+    const raw = localStorage.getItem(QCONFIG_KEY);
+    if (raw) return { ...base, ...(JSON.parse(raw) as Partial<typeof base>) };
+  } catch {
+    /* fall back to defaults */
+  }
+  return base;
+}
+
+function persistQiqqaConfig() {
+  try {
+    const { darkMode: _dark, ...rest } = state.qConfig;
+    localStorage.setItem(QCONFIG_KEY, JSON.stringify(rest));
+  } catch {
+    /* storage full or unavailable: keep the in-memory setting */
+  }
+}
+
+function persistQiqqaConfigIfChosen() {
+  // Save every change once the person has picked a mode (or changed any Configuration option).
+  const strip = (c: typeof state.qConfig) => JSON.stringify({ ...c, darkMode: false });
+  if (hasChosenExperienceMode() || strip(state.qConfig) !== strip(createDefaultQiqqaConfigState())) persistQiqqaConfig();
+}
+
+function hasChosenExperienceMode(): boolean {
+  try {
+    return localStorage.getItem(QCONFIG_KEY) !== null;
+  } catch {
+    return true;
+  }
+}
+
+/** First run only: a short, dismissible choice between Novice (fewer buttons) and Expert (full Classic toolbars). */
+function mountFirstRunModeChoice(container: HTMLElement) {
+  if (hasChosenExperienceMode()) return;
+  const card = document.createElement('section');
+  card.className = 'folio-first-run';
+  card.setAttribute('aria-labelledby', 'folio-first-run-h');
+  card.style.cssText =
+    'margin:8px 10px 0;padding:10px 12px;border:1px solid var(--q-link);border-radius:6px;background:var(--q-verylight);color:var(--q-text);display:flex;gap:12px;align-items:center;flex-wrap:wrap;';
+  card.innerHTML = `
+    <div style="flex:1;min-width:240px;">
+      <strong id="folio-first-run-h">Welcome. How much of the toolbar would you like to see?</strong>
+      <div style="font-size:max(12px, calc(12px * var(--q-fs, 1)));color:var(--q-muted);margin-top:2px;">Novice Mode hides advanced buttons on the Library and Reader toolbars. You can switch any time in Configuration (Shift+F1).</div>
+    </div>
+    <button class="aug-small-btn primary" data-first-run="novice">Start in Novice Mode</button>
+    <button class="aug-small-btn" data-first-run="expert">Show all tools (Expert)</button>`;
+  card.querySelectorAll<HTMLButtonElement>('[data-first-run]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      state.qConfig.isNovice = btn.dataset.firstRun === 'novice';
+      persistQiqqaConfig();
+      setToast(state.qConfig.isNovice ? 'Novice Mode on. Turn it off in Configuration (Shift+F1).' : 'Expert Mode: all tools shown.');
+      renderApp();
+    })
+  );
+  container.prepend(card);
+}
+
 function renderApp() {
+  persistQiqqaConfigIfChosen();
   state.appearance = loadAppearanceSettings();
   const activePalette = applyAppearanceSettingsToDom(state.appearance);
   state.qConfig.darkMode = activePalette.scheme === 'dark';
@@ -3784,6 +3848,7 @@ function renderSheetTabView(container: HTMLElement) {
 }
 
 function renderWorkspace() {
+  persistQiqqaConfigIfChosen();
   const host = document.getElementById('dtl-root');
   if (!host) return;
   if (activeNoteEditor) {
@@ -4380,6 +4445,7 @@ function renderQiqqaStartTab(container: HTMLElement) {
     onOpenDocSplitRight: (docId) => openDocInReader(docId, undefined, 'top-right'),
     onToast: setToast,
   });
+  mountFirstRunModeChoice(container);
 }
 
 function renderQiqqaLibraryTab(container: HTMLElement) {
@@ -5032,8 +5098,8 @@ function renderInkView(container: HTMLElement) {
         <div class="inspector-section">
           <h4>Retrieve Handwritten Notes</h4>
           <div style="display:flex;gap:4px;margin-bottom:6px;">
-            <input id="input-ink-search" class="search-input" style="border:1px solid var(--border-hairline);padding:4px 6px;border-radius:4px;font-size:11.5px;min-width:0;flex:1;" value="${escapeHtml(state.inkSearchQuery)}" placeholder="Search ink keywords..." />
-            <button class="btn" id="btn-ink-search" style="padding:3px 7px;font-size:11px;">Find</button>
+            <input id="input-ink-search" class="search-input" style="border:1px solid var(--border-hairline);padding:4px 6px;border-radius:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));min-width:0;flex:1;" value="${escapeHtml(state.inkSearchQuery)}" placeholder="Search ink keywords..." />
+            <button class="btn" id="btn-ink-search" style="padding:3px 7px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">Find</button>
           </div>
           ${
             state.inkSearchHits.length > 0
@@ -5042,14 +5108,14 @@ function renderInkView(container: HTMLElement) {
                     .slice(0, 5)
                     .map(
                       (h) =>
-                        `<button class="btn" data-jump-ink-nb="${escapeHtml(h.notebook_id)}" data-jump-ink-pg="${h.page_index}" style="justify-content:flex-start;text-align:left;font-size:10.5px;padding:4px 6px;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(h.notebook_title)} p.${h.page_index + 1} (${h.stroke_count}s)</button>`
+                        `<button class="btn" data-jump-ink-nb="${escapeHtml(h.notebook_id)}" data-jump-ink-pg="${h.page_index}" style="justify-content:flex-start;text-align:left;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));padding:4px 6px;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(h.notebook_title)} p.${h.page_index + 1} (${h.stroke_count}s)</button>`
                     )
                     .join('')}
                 </div>`
               : ''
           }
-          <textarea id="input-ink-transcript" rows="3" style="width:100%;border:1px solid var(--border-hairline);border-radius:4px;padding:6px;background:var(--bg-canvas);color:var(--ink-primary);font-size:11.5px;resize:vertical;" placeholder="Keywords or OCR text for p.${state.activeInkPage + 1} so this handwritten page is searchable...">${escapeHtml(state.inkPageTranscript)}</textarea>
-          <button class="btn btn-primary" id="btn-save-ink-transcript" style="width:100%;justify-content:center;margin-top:4px;font-size:11px;">Index Page for Search</button>
+          <textarea id="input-ink-transcript" rows="3" style="width:100%;border:1px solid var(--border-hairline);border-radius:4px;padding:6px;background:var(--bg-canvas);color:var(--ink-primary);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));resize:vertical;" placeholder="Keywords or OCR text for p.${state.activeInkPage + 1} so this handwritten page is searchable...">${escapeHtml(state.inkPageTranscript)}</textarea>
+          <button class="btn btn-primary" id="btn-save-ink-transcript" style="width:100%;justify-content:center;margin-top:4px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">Index Page for Search</button>
         </div>
 
         <div class="inspector-section">
@@ -5061,7 +5127,7 @@ function renderInkView(container: HTMLElement) {
                 (layer) => `
               <div class="layer-row ${layer.id === state.activeLayerId ? 'active' : ''}" data-select-layer="${layer.id}">
                 <span>${escapeHtml(layer.name)}</span>
-                <button class="btn" data-toggle-layer="${layer.id}" style="padding:2px 6px;font-size:10px;">
+                <button class="btn" data-toggle-layer="${layer.id}" style="padding:2px 6px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">
                   ${layer.visible ? 'Hide' : 'Show'}
                 </button>
               </div>`
@@ -5083,7 +5149,7 @@ function renderInkView(container: HTMLElement) {
 
         <div class="inspector-section" style="margin-top:auto;">
           <h4>Live Stylus Telemetry</h4>
-          <div id="stylus-telemetry-box" style="font-family:var(--font-mono);font-size:10.5px;color:var(--ink-muted);line-height:1.6;">
+          <div id="stylus-telemetry-box" style="font-family:var(--font-mono);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--ink-muted);line-height:1.6;">
             Page: #${state.activeInkPage + 1}<br/>
             Cadence: ${Math.round(state.stylusTelemetry.estimated_hz)} Hz<br/>
             Avg Pressure: ${state.stylusTelemetry.avg_pressure.toFixed(2)}<br/>
@@ -5099,11 +5165,11 @@ function renderInkView(container: HTMLElement) {
         ${state.isRecordingAudio ? '<span class="rec-dot"></span> Stop &amp; Save Lecture' : '● Record Lecture'}
       </button>
       <input id="audio-scrub" type="range" min="0" max="${state.audioDurationMs}" step="100" value="${Math.min(state.audioPlayheadMs, state.audioDurationMs)}" style="flex:1;" />
-      <span style="font-family:var(--font-mono);font-size:11px;" id="audio-time-label">${(state.audioPlayheadMs / 1000).toFixed(1)}s / ${(state.audioDurationMs / 1000).toFixed(1)}s</span>
+      <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));" id="audio-time-label">${(state.audioPlayheadMs / 1000).toFixed(1)}s / ${(state.audioDurationMs / 1000).toFixed(1)}s</span>
       ${
         state.recordedAudioUrl
           ? `<audio id="ink-lecture-audio" controls src="${escapeHtml(state.recordedAudioUrl)}" style="height:26px;"></audio>`
-          : `<span style="font-size:11px;color:var(--ink-muted);">Scrub or record audio synced to ink strokes</span>`
+          : `<span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">Scrub or record audio synced to ink strokes</span>`
       }
     </div>
   `;
@@ -5632,7 +5698,7 @@ async function refreshNoteBacklinks() {
     if (strip) {
       strip.innerHTML =
         state.incomingBacklinks.length === 0
-          ? '<span style="font-size:11px;color:var(--ink-muted);">No incoming graph backlinks to this note title yet.</span>'
+          ? '<span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">No incoming graph backlinks to this note title yet.</span>'
           : state.incomingBacklinks
               .map(
                 (e) =>
@@ -5691,7 +5757,7 @@ function renderNotesView(container: HTMLElement) {
             (n) => `
           <div class="note-list-item ${n.id === state.activeNoteId ? 'active' : ''}" data-select-note="${escapeHtml(n.id)}">
             <div>${escapeHtml(n.title || 'Untitled Note')}</div>
-            <div style="font-family:var(--font-mono);font-size:10px;color:var(--ink-muted);margin-top:2px;">
+            <div style="font-family:var(--font-mono);font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--ink-muted);margin-top:2px;">
               ${n.markdown_cache.split(/\s+/).filter(Boolean).length} words
             </div>
           </div>`
@@ -5708,7 +5774,7 @@ function renderNotesView(container: HTMLElement) {
           <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;" id="note-backlinks-strip"></div>
           <h4>Incoming SQLite Graph Backlinks</h4>
           <div style="display:flex;flex-wrap:wrap;gap:6px;" id="incoming-backlinks-strip">
-            <span style="font-size:11px;color:var(--ink-muted);">Querying bidirectional graph_edges...</span>
+            <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">Querying bidirectional graph_edges...</span>
           </div>
         </div>
       </div>
@@ -6032,7 +6098,7 @@ function renderSrsView(container: HTMLElement) {
         <div class="srs-card-box">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
             <span class="kind-chip kind-epub">${card.card_kind.replace('_', ' ')}</span>
-            <span style="font-family:var(--font-mono);font-size:11px;color:var(--accent-portal);">
+            <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--accent-portal);">
               Anchor: ${escapeHtml(card.source_label)}
             </span>
           </div>
@@ -6045,7 +6111,7 @@ function renderSrsView(container: HTMLElement) {
             card.occlusion_labels
               ? `
             <div class="occlusion-diagram">
-              <div style="font-family:var(--font-mono);font-size:11px;color:var(--ink-muted);margin-bottom:10px;">
+              <div style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);margin-bottom:10px;">
                 IMAGE OCCLUSION MASK (Click masked boxes to reveal labels):
               </div>
               <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
@@ -6084,7 +6150,7 @@ function renderSrsView(container: HTMLElement) {
           `
           }
 
-          <div style="margin-top:16px;font-family:var(--font-mono);font-size:11px;color:var(--ink-muted);display:flex;justify-content:space-between;">
+          <div style="margin-top:16px;font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);display:flex;justify-content:space-between;">
             <span>Stability S = ${card.stability.toFixed(1)} d · Difficulty D = ${card.difficulty.toFixed(1)}</span>
             <span>Reps: ${card.reps}</span>
           </div>
@@ -6368,7 +6434,7 @@ function renderReviewView(container: HTMLElement) {
             <div class="srs-card-box">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
                 <span class="kind-chip kind-pdf">ELAS PRIORITY SCORE: ${(nextDoc.score * 100).toFixed(0)}%</span>
-                <span style="font-family:var(--font-mono);font-size:11px;color:var(--ink-muted);">${escapeHtml(nextDoc.venue)} (${nextDoc.year || 'n.d.'})</span>
+                <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">${escapeHtml(nextDoc.venue)} (${nextDoc.year || 'n.d.'})</span>
               </div>
               <h2 style="font-family:var(--font-serif);margin:0 0 6px;">${escapeHtml(nextDoc.title)}</h2>
               <div style="font-size:12px;color:var(--ink-muted);margin-bottom:12px;">${escapeHtml(nextDoc.authors)}</div>
@@ -6393,7 +6459,7 @@ function renderReviewView(container: HTMLElement) {
             <h4>Stopping Rule Diagnostics</h4>
             <div style="margin-bottom:8px;">Screened: <strong>${included + excluded} / ${state.screeningPool.length}</strong> (${pctDone}%)</div>
             <div class="progress-track"><div class="progress-fill" style="width:${pctDone}%"></div></div>
-            <div style="margin-top:10px;font-family:var(--font-mono);font-size:11px;color:var(--ink-secondary);">
+            <div style="margin-top:10px;font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-secondary);">
               <div>Included: ${included} · Excluded: ${excluded}</div>
               <div>Consecutive Excludes: ${state.consecutiveExcludes}${state.stoppingSuggested ? ' (STOPPING RULE REACHED)' : ''}</div>
               <div>Engine: Rust folio-review (${escapeHtml(state.screeningModelPreset)})</div>
@@ -6424,7 +6490,7 @@ function renderReviewView(container: HTMLElement) {
         <div class="pane" style="background:var(--bg-surface);">
           <div class="inspector-section">
             <h4>Citation Graph Summary</h4>
-            <div style="font-family:var(--font-mono);font-size:11px;color:var(--ink-secondary);">
+            <div style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-secondary);">
               Nodes: ${state.liveCitationNet?.analysis.nodes.length ?? 6} · Edges: ${state.liveCitationNet?.edges.length ?? 6} · Leiden Communities: ${state.liveCitationNet?.analysis.community_count ?? 4}
             </div>
           </div>
@@ -6434,7 +6500,7 @@ function renderReviewView(container: HTMLElement) {
             <div class="inspector-section">
               <h4>Selected Node Metrics</h4>
               <div style="font-family:var(--font-serif);font-weight:600;margin-bottom:4px;">${escapeHtml(state.selectedCitationNode.label)}</div>
-              <div style="font-family:var(--font-mono);font-size:11px;color:var(--ink-secondary);">
+              <div style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-secondary);">
                 Key: ${escapeHtml(state.selectedCitationNode.work_key)}<br/>
                 PageRank: ${state.selectedCitationNode.pagerank.toFixed(4)}<br/>
                 In-Degree (Cited By): ${state.selectedCitationNode.in_degree} · Out-Degree: ${state.selectedCitationNode.out_degree}<br/>
@@ -6448,12 +6514,12 @@ function renderReviewView(container: HTMLElement) {
             <h4>Top Co-Citations (Foundational Classics)</h4>
             ${
               (state.liveCitationNet?.analysis.top_cocitations ?? []).length === 0
-                ? '<div style="font-size:11.5px;color:var(--ink-muted);">Enrich papers by DOI or click Fetch Citations above to populate co-citation pairs.</div>'
+                ? '<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--ink-muted);">Enrich papers by DOI or click Fetch Citations above to populate co-citation pairs.</div>'
                 : state.liveCitationNet!.analysis.top_cocitations
                     .slice(0, 5)
                     .map(
                       (p) =>
-                        `<div style="font-size:11.5px;padding:3px 0;">• ${escapeHtml(p.work_a.slice(0, 22))} ↔ ${escapeHtml(p.work_b.slice(0, 22))} (${p.shared_count})</div>`
+                        `<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:3px 0;">• ${escapeHtml(p.work_a.slice(0, 22))} ↔ ${escapeHtml(p.work_b.slice(0, 22))} (${p.shared_count})</div>`
                     )
                     .join('')
             }
@@ -6462,12 +6528,12 @@ function renderReviewView(container: HTMLElement) {
             <h4>Top Bibliographic Coupling</h4>
             ${
               (state.liveCitationNet?.analysis.top_bib_coupling ?? []).length === 0
-                ? '<div style="font-size:11.5px;color:var(--ink-muted);">Papers sharing outgoing references appear here automatically.</div>'
+                ? '<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--ink-muted);">Papers sharing outgoing references appear here automatically.</div>'
                 : state.liveCitationNet!.analysis.top_bib_coupling
                     .slice(0, 5)
                     .map(
                       (p) =>
-                        `<div style="font-size:11.5px;padding:3px 0;">• ${escapeHtml(p.work_a.slice(0, 22))} ↔ ${escapeHtml(p.work_b.slice(0, 22))} (${p.shared_count})</div>`
+                        `<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:3px 0;">• ${escapeHtml(p.work_a.slice(0, 22))} ↔ ${escapeHtml(p.work_b.slice(0, 22))} (${p.shared_count})</div>`
                     )
                     .join('')
             }
@@ -6791,7 +6857,7 @@ function renderPublishView(container: HTMLElement) {
           state.publishFormat === 'typst' && state.compiledTypst
             ? `
           <div class="typst-svg-stack">
-            <div style="font-family:var(--font-mono);font-size:11px;color:var(--accent-success);">
+            <div style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--accent-success);">
               Compiled in-process by embedded Rust Typst v0.15 · ${state.compiledTypst.page_count} page(s) · PDF ready
             </div>
             ${state.compiledTypst.svg_pages

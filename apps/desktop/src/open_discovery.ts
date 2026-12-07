@@ -168,7 +168,7 @@ export function renderOpenDiscoveryTab(container: HTMLElement, ctx: OpenDiscover
       </div>
       <details id="od-email-details" style="padding:4px 10px;font-size:12px;">
         <summary>Unpaywall email (required by Unpaywall’s terms; stored only in your vault, sent only with Unpaywall lookups)</summary>
-        <input id="od-email" type="email" value="${escapeHtml(cache.unpaywallEmail)}" placeholder="you@university.edu" style="margin:4px 0;padding:4px;min-width:240px;" />
+        <input id="od-email" aria-label="Email for Unpaywall" type="email" value="${escapeHtml(cache.unpaywallEmail)}" placeholder="you@university.edu" style="margin:4px 0;padding:4px;min-width:240px;" />
         <button class="aug-small-btn" id="od-email-save">Save</button>
       </details>
       <ol class="od-results" style="list-style:none;margin:0;padding:6px 10px;overflow:auto;flex:1;min-height:0;">
@@ -181,7 +181,7 @@ export function renderOpenDiscoveryTab(container: HTMLElement, ctx: OpenDiscover
                   return `<li class="od-item" style="padding:8px 0;border-bottom:1px dashed var(--q-verydark);">
                   <div style="font-weight:700;font-size:13px;">${escapeHtml(w.title)}</div>
                   <div style="font-size:12px;color:var(--q-muted);">${escapeHtml(w.authors.slice(0, 4).join(', '))}${w.authors.length > 4 ? ' et al.' : ''} · ${escapeHtml(w.venue || '—')} · ${w.year ?? 'n.d.'}${w.citedBy !== null ? ` · cited ${w.citedBy}` : ''}${w.doi ? ` · doi:${escapeHtml(w.doi)}` : ''}</div>
-                  <div style="font-size:11.5px;margin-top:2px;">Sources: ${w.sources.map((s) => `<span class="od-src-chip">${escapeHtml(OPEN_SOURCES.find((x) => x.id === s)?.label ?? s)}</span>`).join(' ')}
+                  <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-top:2px;">Sources: ${w.sources.map((s) => `<span class="od-src-chip">${escapeHtml(OPEN_SOURCES.find((x) => x.id === s)?.label ?? s)}</span>`).join(' ')}
                     ${w.oaPdfUrl ? '<span class="od-src-chip" style="font-weight:700;">Open-access PDF ✓</span>' : ''}</div>
                   ${w.abstract ? `<details style="font-size:12px;margin-top:3px;"><summary>Abstract</summary>${escapeHtml(w.abstract.slice(0, 1600))}</details>` : ''}
                   <div style="display:flex;gap:6px;margin-top:4px;flex-wrap:wrap;">

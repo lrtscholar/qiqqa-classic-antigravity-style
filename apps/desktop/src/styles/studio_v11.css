@@ -16,7 +16,9 @@
 }
 
 /* --- Visible keyboard focus everywhere (WCAG 2.4.7 / 2.4.11) ------------ */
-:where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+/* Date, time and colour inputs move focus into internal sub-fields, so also ring them on :focus-within. */
+:where(button, a, input, select, textarea, summary, [tabindex]):focus-visible,
+:where(input[type='date'], input[type='time'], input[type='datetime-local'], input[type='month'], input[type='week']):focus-within {
   outline: 2px solid var(--q-link, #1d4ed8) !important;
   outline-offset: 2px !important;
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--q-surface, #fff) 85%, transparent) !important;
@@ -92,7 +94,7 @@
   flex-wrap: wrap;
 }
 [data-toolbar-mode='streamlined'] .aug-toolbar-left .aug-tb-caption {
-  font-size: 10.5px;
+  font-size: max(11px, calc(10.5px * var(--q-fs, 1)));
 }
 .tb-more-wrap {
   display: inline-flex;
@@ -348,7 +350,7 @@
 }
 .sd-kind {
   display: inline-block;
-  font-size: 11px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -540,7 +542,7 @@
 @media (max-height: 640px) {
   .side-tab-btn {
     padding: 4px 2px;
-    font-size: 10.5px;
+    font-size: max(11px, calc(10.5px * var(--q-fs, 1)));
   }
   .side-tab-strip {
     scrollbar-width: thin;

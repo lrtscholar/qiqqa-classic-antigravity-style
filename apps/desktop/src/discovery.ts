@@ -203,7 +203,7 @@ export function renderLiveExpeditionHtml(
         .map(
           (t, i) => `
         <div class="portal-figure-card" style="margin:0;">
-          <div style="font-family:var(--font-mono);font-size:10px;color:var(--accent-primary);margin-bottom:4px;">
+          <div style="font-family:var(--font-mono);font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--accent-primary);margin-bottom:4px;">
             RUST c-TF-IDF CLUSTER #${i + 1} · ${t.doc_indices.length} DOCS
           </div>
           <div style="font-family:var(--font-serif);font-size:15.5px;font-weight:600;margin-bottom:8px;">
@@ -259,7 +259,7 @@ export function renderLiveExpeditionHtml(
         .map(
           (c, i) => `
         <div class="portal-figure-card" style="margin:0;">
-          <div style="font-family:var(--font-mono);font-size:10px;color:var(--accent-primary);margin-bottom:4px;">
+          <div style="font-family:var(--font-mono);font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--accent-primary);margin-bottom:4px;">
             THEME CLUSTER #${i + 1} · ${c.docs.length} DOCUMENTS
           </div>
           <div style="font-family:var(--font-serif);font-size:16px;font-weight:600;margin-bottom:8px;">

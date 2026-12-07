@@ -1017,7 +1017,7 @@ function ensureOfficeStatsStyles(): void {
     }
     .aos-btn-sm {
       padding: 3px 7px;
-      font-size: 11px;
+      font-size: max(11px, calc(11px * var(--q-fs, 1)));
     }
     .aos-input, .aos-select, .aos-textarea {
       background: var(--q-surface);
@@ -1068,13 +1068,13 @@ function ensureOfficeStatsStyles(): void {
     }
     .aos-muted {
       color: var(--q-muted);
-      font-size: 11.5px;
+      font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
     }
     .aos-badge {
       display: inline-block;
       padding: 2px 7px;
       border-radius: 999px;
-      font-size: 11px;
+      font-size: max(11px, calc(11px * var(--q-fs, 1)));
       font-weight: 600;
       background: color-mix(in srgb, var(--q-base) 45%, var(--q-surface));
       color: var(--q-text);
@@ -1583,7 +1583,7 @@ interface OlsResult {
   df: number;
 }
 
-function computeOlsRegression(xs: number[], ys: number[]): OlsResult | null {
+export function computeOlsRegression(xs: number[], ys: number[]): OlsResult | null {
   const n = Math.min(xs.length, ys.length);
   if (n < 3) return null;
   const meanX = xs.slice(0, n).reduce((a, b) => a + b, 0) / n;
@@ -1688,7 +1688,7 @@ function splitTopLevelArgs(argStr: string): string[] {
   return out;
 }
 
-function evaluateSpreadsheetGrid(state: CalcState): Record<string, string> {
+export function evaluateSpreadsheetGrid(state: CalcState): Record<string, string> {
   const memo: Record<string, string> = {};
   const visiting = new Set<string>();
 
@@ -2140,7 +2140,7 @@ interface GrimAuditResult {
   nearestPossible: string[];
 }
 
-function checkGrim(n: number, items: number, meanStr: string): GrimAuditResult {
+export function checkGrim(n: number, items: number, meanStr: string): GrimAuditResult {
   const clean = meanStr.trim();
   const dotIdx = clean.indexOf('.');
   const decimals = dotIdx >= 0 ? clean.length - dotIdx - 1 : 0;
@@ -2307,7 +2307,7 @@ interface KappaStats {
   benchmark: string;
 }
 
-function computeCohensKappa(a: number, b: number, c: number, d: number): KappaStats {
+export function computeCohensKappa(a: number, b: number, c: number, d: number): KappaStats {
   const total = Math.max(1, a + b + c + d);
   const po = (a + d) / total;
   const pR1Inc = (a + b) / total;
@@ -3289,7 +3289,7 @@ function renderWriterSubSuite(
         <button class="aos-btn aos-btn-sm" data-wexp="tex">LaTeX .tex</button>
         <button class="aos-btn aos-btn-sm" data-wexp="typ">Typst .typ</button>
         <button class="aos-btn aos-btn-sm" data-wexp="md">Markdown .md</button>
-        ${ctx.onExportToMainWord ? '<button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-w-push-word">Push to Main Word</button>' : ''}
+        ${ctx.onExportToMainWord ? '<button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-w-push-word" title="Copy this manuscript into the Word (.docx) editor tab">Copy to Word editor</button>' : ''}
       </div>
     </div>
 
@@ -3713,7 +3713,7 @@ function renderWriterSubSuite(
           ${renderSentenceSparklineSvg(diag.sentenceWordCounts)}
           ${
             diag.passiveSentences.length > 0
-              ? `<div style="margin-top:7px;font-size:11.5px;"><strong>Passive-Voice Highlights:</strong>
+              ? `<div style="margin-top:7px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"><strong>Passive-Voice Highlights:</strong>
                   <ul style="margin:3px 0 0 16px;padding:0;">
                     ${diag.passiveSentences.slice(0, 3).map((s) => `<li>${escapeHtml(s.slice(0, 95))}${s.length > 95 ? '…' : ''}</li>`).join('')}
                   </ul></div>`
@@ -3721,7 +3721,7 @@ function renderWriterSubSuite(
           }
           ${
             diag.hedgingHits.length > 0
-              ? `<div style="margin-top:7px;font-size:11.5px;"><strong>Weasel / Over-Hedging Detector:</strong>
+              ? `<div style="margin-top:7px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"><strong>Weasel / Over-Hedging Detector:</strong>
                   ${diag.hedgingHits.map((h) => `<div class="aos-muted">• <span class="aos-badge aos-badge-warn">${escapeHtml(h.term)} ×${h.count}</span> ${escapeHtml(h.advice)}</div>`).join('')}
                 </div>`
               : '<div class="aos-muted" style="margin-top:6px;">Zero over-hedging or weasel expressions detected.</div>'
@@ -3738,7 +3738,7 @@ function renderWriterSubSuite(
             ${vaultDocsList
               .map(
                 (d, idx) => `
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:11.5px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
                 <label style="display:flex;align-items:center;gap:5px;cursor:pointer;min-width:0;flex:1;" title="${escapeHtml(d.label)}">
                   <input type="checkbox" class="aos-cite-chk" value="${escapeHtml(d.citekey)}" ${idx === 0 ? 'checked' : ''} />
                   <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">${escapeHtml(d.label)}</span>
@@ -3760,7 +3760,7 @@ function renderWriterSubSuite(
             ${phraseCat.phrases
               .map(
                 (p) =>
-                  `<button class="aos-btn" style="text-align:left;font-size:11.5px;line-height:1.35;" data-phrase="${escapeHtml(p)}">+ ${escapeHtml(p)}</button>`
+                  `<button class="aos-btn" style="text-align:left;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.35;" data-phrase="${escapeHtml(p)}">+ ${escapeHtml(p)}</button>`
               )
               .join('')}
           </div>
@@ -3786,7 +3786,7 @@ function renderWriterSubSuite(
                 : pendingChanges
                     .map(
                       (tc) => `
-                  <div style="border:1px solid rgba(128,128,128,0.22);border-radius:5px;padding:6px 8px;font-size:11.5px;">
+                  <div style="border:1px solid rgba(128,128,128,0.22);border-radius:5px;padding:6px 8px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
                     <div style="display:flex;justify-content:space-between;gap:4px;">
                       <strong>${tc.kind === 'insert' ? 'INSERT' : 'DELETE'} • ${escapeHtml(tc.author)}</strong>
                       <span class="aos-muted">${escapeHtml(tc.createdAt)}</span>
@@ -3822,11 +3822,11 @@ function renderWriterSubSuite(
                 ${mc.replies
                   .map(
                     (rp) =>
-                      `<div style="padding-left:8px;border-left:2px solid var(--q-link);font-size:11.5px;margin-bottom:4px;"><strong>${escapeHtml(rp.author)}:</strong> ${escapeHtml(rp.text)}</div>`
+                      `<div style="padding-left:8px;border-left:2px solid var(--q-link);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-bottom:4px;"><strong>${escapeHtml(rp.author)}:</strong> ${escapeHtml(rp.text)}</div>`
                   )
                   .join('')}
                 <div style="display:flex;gap:4px;margin-top:4px;">
-                  <input class="aos-input" style="flex:1;padding:3px 6px;font-size:11.5px;" placeholder="Reply to thread…" data-mc-reply-in="${mc.id}" />
+                  <input class="aos-input" style="flex:1;padding:3px 6px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" placeholder="Reply to thread…" data-mc-reply-in="${mc.id}" />
                   <button class="aos-btn aos-btn-sm" data-mc-reply-btn="${mc.id}">Reply</button>
                 </div>
               </div>`
@@ -4129,6 +4129,26 @@ const SUMMARY_LABEL_RE = /^(MEAN|MEDIAN|SD|STDEV|OLS|REGRESSION|SUMMARY|TOTAL|TE
  * Last data row of the sheet. The data block ends at the first summary row: a row whose first cell is a
  * summary label, or whose remaining non-empty cells are all formulas.
  */
+/** Groups the data rows by the pivot column and summarises the value column (summary rows are excluded). */
+export function computeCalcPivot(
+  c: Pick<CalcState, 'cells' | 'rowCount' | 'colCount' | 'pivotGroupCol' | 'pivotValueCol'>,
+  evaluated: Record<string, string>
+) {
+  const endDataRow = detectDataEndRow(c);
+  const pivotMap = new Map<string, number[]>();
+  for (let r = 2; r <= endDataRow; r++) {
+    const grp = (evaluated[`${r}:${c.pivotGroupCol}`] ?? '').trim() || '(Blank)';
+    const valStr = evaluated[`${r}:${c.pivotValueCol}`] ?? '';
+    const val = Number(valStr);
+    if (valStr !== '' && Number.isFinite(val)) {
+      const arr = pivotMap.get(grp) ?? [];
+      arr.push(val);
+      pivotMap.set(grp, arr);
+    }
+  }
+  return Array.from(pivotMap.entries()).map(([grp, vals]) => ({ grp, d: computeDescriptives(vals) }));
+}
+
 export function detectDataEndRow(c: Pick<CalcState, 'cells' | 'rowCount' | 'colCount'>): number {
   let maxRow = 1;
   for (let r = 2; r <= c.rowCount; r++) {
@@ -4488,19 +4508,8 @@ function renderCalcSubSuite(
     }
   }
 
-  // Summary Pivot Grouping
-  const pivotMap = new Map<string, number[]>();
-  for (let r = 2; r <= endDataRow; r++) {
-    const grp = (evaluated[`${r}:${c.pivotGroupCol}`] ?? '').trim() || '(Blank)';
-    const valStr = evaluated[`${r}:${c.pivotValueCol}`] ?? '';
-    const val = Number(valStr);
-    if (valStr !== '' && Number.isFinite(val)) {
-      const arr = pivotMap.get(grp) ?? [];
-      arr.push(val);
-      pivotMap.set(grp, arr);
-    }
-  }
-  const pivotRows = Array.from(pivotMap.entries()).map(([grp, vals]) => ({ grp, d: computeDescriptives(vals) }));
+  // Summary Pivot Grouping (data rows only)
+  const pivotRows = computeCalcPivot(c, evaluated);
 
   // Chart SVG & OLS diagnostics
   const chartOut = buildCalcChartSvg(c, evaluated);
@@ -4519,7 +4528,7 @@ function renderCalcSubSuite(
   host.innerHTML = `
     <div class="aos-toolbar">
       <span class="aos-badge" style="font-family:monospace;font-size:12.5px;">${selAddr}</span>
-      <input class="aos-input" id="aos-c-fbar" style="flex:1;min-width:220px;font-family:monospace;" placeholder="Enter value or =SUM(C2:C13), =SLOPE(D2:D13, C2:C13), =T.TEST(...)" value="${escapeHtml(selRaw)}" />
+      <input class="aos-input" id="aos-c-fbar" aria-label="Cell formula" style="flex:1;min-width:220px;font-family:monospace;" placeholder="Enter value or =SUM(C2:C13), =SLOPE(D2:D13, C2:C13), =T.TEST(...)" value="${escapeHtml(selRaw)}" />
       <span class="aos-muted">Value: <strong>${escapeHtml(selEval)}</strong></span>
       <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-c-apply-cell">Apply</button>
       <button class="aos-btn aos-btn-sm" id="aos-c-add-row">+ Row</button>
@@ -4898,7 +4907,7 @@ function collectDeckCitedEntries(slides: SlideItem[], docs: DocRecord[]): Resolv
 function renderSingleSlideCanvasHtml(slide: SlideItem, idx: number, total: number, allSlides: SlideItem[], docs: DocRecord[]): string {
   const header = `
     <div>
-      <div style="font-size:11px;opacity:0.7;text-transform:uppercase;letter-spacing:0.06em;">Slide ${idx + 1} of ${total} • ${slide.layout.toUpperCase()}</div>
+      <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));opacity:0.7;text-transform:uppercase;letter-spacing:0.06em;">Slide ${idx + 1} of ${total} • ${slide.layout.toUpperCase()}</div>
       <h2 style="margin:4px 0 4px;font-size:23px;line-height:1.25;">${formatSlideInlineText(slide.title, docs)}</h2>
       ${slide.subtitle ? `<div style="font-size:14px;opacity:0.82;margin-bottom:14px;">${formatSlideInlineText(slide.subtitle, docs)}</div>` : ''}
     </div>
@@ -4947,7 +4956,7 @@ function renderSingleSlideCanvasHtml(slide: SlideItem, idx: number, total: numbe
             ? slide.figureSvg
             : '<div style="padding:36px 12px;font-size:13px;color:#475569;">[Figure Placeholder — Push any Chart from Calc or Forest/Funnel Plot from PRISMA Lab]</div>'
         }
-        <div style="font-size:11.5px;color:#334155;margin-top:4px;">${escapeHtml(slide.figureCaption)}</div>
+        <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:#334155;margin-top:4px;">${escapeHtml(slide.figureCaption)}</div>
       </div>
       ${
         slide.bullets.length > 0
@@ -4967,7 +4976,7 @@ function renderSingleSlideCanvasHtml(slide: SlideItem, idx: number, total: numbe
           </div>`;
   }
 
-  return `${header}<div style="flex:1;">${body}</div><div style="font-size:11px;opacity:0.65;margin-top:14px;display:flex;justify-content:space-between;"><span>Folio Impress Academic Studio</span><span>Budget: ${slide.targetSec}s${slide.recordedSec > 0 ? ` • Last Lap: ${slide.recordedSec}s` : ''}</span></div>`;
+  return `${header}<div style="flex:1;">${body}</div><div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));opacity:0.65;margin-top:14px;display:flex;justify-content:space-between;"><span>Folio Impress Academic Studio</span><span>Budget: ${slide.targetSec}s${slide.recordedSec > 0 ? ` • Last Lap: ${slide.recordedSec}s` : ''}</span></div>`;
 }
 
 function buildStandaloneHtml5Deck(s: SlidesState, docs: DocRecord[]): string {
@@ -5057,11 +5066,11 @@ function renderPosterMarkup(p: PosterData, docs: DocRecord[]): string {
     <div style="border:2px solid var(--q-link);border-radius:10px;overflow:hidden;background:var(--q-surface);color:var(--q-text);">
       <div style="background:var(--q-link);color:var(--q-on-link,#ffffff);padding:16px 22px;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;">
         <div>
-          <div style="font-size:11.5px;opacity:0.9;text-transform:uppercase;letter-spacing:0.06em;">${escapeHtml(p.conference)}</div>
+          <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));opacity:0.9;text-transform:uppercase;letter-spacing:0.06em;">${escapeHtml(p.conference)}</div>
           <h2 style="margin:4px 0;font-size:20px;">${escapeHtml(p.title)}</h2>
           <div style="font-size:13px;"><strong>${escapeHtml(p.authors)}</strong> • ${escapeHtml(p.institution)}</div>
         </div>
-        <div style="background:rgba(255,255,255,0.16);padding:8px 12px;border-radius:6px;font-size:11.5px;text-align:right;">
+        <div style="background:rgba(255,255,255,0.16);padding:8px 12px;border-radius:6px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));text-align:right;">
           <div style="font-weight:700;">DOI / Preprint QR</div>
           <div>${escapeHtml(p.doiOrUrl)}</div>
         </div>
@@ -5095,7 +5104,7 @@ function renderPosterMarkup(p: PosterData, docs: DocRecord[]): string {
           <div class="aos-card-title"><span>5. Policy &amp; Managerial Takeaways</span></div>
           <div style="white-space:pre-line;margin-bottom:10px;">${formatSlideInlineText(p.col3Takeaways, docs)}</div>
           <div class="aos-card-title"><span>Key References</span></div>
-          <div style="font-size:11.5px;">
+          <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
             ${posterRefs.map((e) => `<div>• ${escapeHtml(e.shortAuthor)} (${escapeHtml(e.year)}). <em>${escapeHtml(e.venue)}</em>.</div>`).join('') || '<div class="aos-muted">Add @citekey in poster text.</div>'}
           </div>
         </div>
@@ -5998,7 +6007,7 @@ function renderPrismaStatsSubSuite(
               )
               .join('')}
             <div class="aos-muted" style="margin-top:6px;"><strong>Synthesized Boolean Search String:</strong></div>
-            <div style="padding:6px 8px;background:var(--q-surface);border-radius:5px;font-family:monospace;font-size:11.5px;margin:4px 0 8px;">${escapeHtml(booleanQuery)}</div>
+            <div style="padding:6px 8px;background:var(--q-surface);border-radius:5px;font-family:monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin:4px 0 8px;">${escapeHtml(booleanQuery)}</div>
             <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-pr-exp-proto">Export Pre-Registration Protocol (.md)</button>
           </div>
         </div>

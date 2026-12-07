@@ -478,7 +478,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
           <div class="aug-search-border">
             ${icon('search', 14)}
             <input
-              id="lc-quick-search"
+              id="lc-quick-search" aria-label="Search the library"
               class="aug-search-input"
               type="text"
               value="${escapeHtml(ctx.searchQuery)}"
@@ -504,21 +504,21 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         <div style="flex:1;width:100%;height:100%;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;" id="lc-catalog-zone" tabindex="0">
           <!-- Smart Dynamic Collections & Quick Batch Tools Bar -->
           <div style="padding:5px 10px;background:var(--q-surface);border-bottom:1px solid var(--q-verydark);display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-            <span style="font-size:10.5px;font-weight:700;color:var(--q-muted);">Smart Views:</span>
+            <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);">Smart Views:</span>
             ${smartCols
               .map(
                 (sc) =>
-                  `<button class="aug-small-btn" data-lc-smart="${escapeHtml(sc.id)}" style="padding:1px 7px;font-size:10.5px;">${escapeHtml(sc.name)}</button>`
+                  `<button class="aug-small-btn" data-lc-smart="${escapeHtml(sc.id)}" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">${escapeHtml(sc.name)}</button>`
               )
               .join('')}
             ${
               ctx.searchQuery.trim()
-                ? `<button class="aug-small-btn primary" id="lc-save-smart" style="padding:1px 7px;font-size:10.5px;">+ Save "${escapeHtml(ctx.searchQuery.trim().slice(0, 18))}"</button>`
+                ? `<button class="aug-small-btn primary" id="lc-save-smart" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">+ Save "${escapeHtml(ctx.searchQuery.trim().slice(0, 18))}"</button>`
                 : ''
             }
             <div style="margin-left:auto;display:inline-flex;gap:4px;">
-              <button class="aug-small-btn" id="lc-batch-citekeys" title="Standardize BibTeX citekey patterns across visible/checked papers" style="padding:1px 7px;font-size:10.5px;">🔑 Format Citekeys</button>
-              <button class="aug-small-btn" id="lc-bib-exchange" title="Paste BibTeX/RIS/CSL-JSON or export Static HTML Portfolio" style="padding:1px 7px;font-size:10.5px;">⇄ Import / HTML Portfolio</button>
+              <button class="aug-small-btn" id="lc-batch-citekeys" title="Standardize BibTeX citekey patterns across visible/checked papers" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">🔑 Format Citekeys</button>
+              <button class="aug-small-btn" id="lc-bib-exchange" title="Paste BibTeX/RIS/CSL-JSON or export Static HTML Portfolio" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">⇄ Import / HTML Portfolio</button>
             </div>
           </div>
 
@@ -636,7 +636,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
                     </div>
                     ${
                       lookOpen
-                        ? `<div style="padding:6px 12px 6px 44px;background:var(--q-verylight);border-bottom:1px solid var(--q-verydark);font-size:11.5px;">
+                        ? `<div style="padding:6px 12px 6px 44px;background:var(--q-verylight);border-bottom:1px solid var(--q-verydark);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
                             <strong>Look Inside (${escapeHtml(d.citekey)}):</strong> ${escapeHtml(d.abstract_text.slice(0, 280))}...
                             <button class="q-hyperlink" data-cat-open="${escapeHtml(d.id)}">Open Document →</button>
                           </div>`
@@ -1383,7 +1383,7 @@ function renderActiveFilterTabHtml(f: LibraryFilterState, ctx: QiqqaLibraryCtx):
               const subSel = facet.selected.includes(subTag);
               return `<button class="explorer-item tag-tree-child ${subSel ? 'selected' : ''}" data-exp-subtag="${escapeHtml(subTag)}" title="Co-occurring sub-tag under '${escapeHtml(val)}' — click to drill down (AND)">
                 <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">↳ ${escapeHtml(subTag)}</span>
-                <span style="color:var(--q-muted);font-size:10px;">(${subCnt})</span>
+                <span style="color:var(--q-muted);font-size:max(11px, calc(10px * var(--q-fs, 1)));">(${subCnt})</span>
               </button>`;
             })
             .join('')}
@@ -1393,7 +1393,7 @@ function renderActiveFilterTabHtml(f: LibraryFilterState, ctx: QiqqaLibraryCtx):
     return `
       <button class="explorer-item ${isSel ? 'selected' : ''}" data-exp-val="${escapeHtml(val)}" title="Click to filter; Ctrl+Click to combine multiple terms">
         <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${isSel && (tab === 'tags' || tab === 'autotags') ? '▾ ' : ''}${escapeHtml(val)}</span>
-        <span style="color:var(--q-muted);font-size:10.5px;">(${cnt})</span>
+        <span style="color:var(--q-muted);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">(${cnt})</span>
       </button>
       ${childHtml}
     `;
@@ -1410,8 +1410,8 @@ function renderActiveFilterTabHtml(f: LibraryFilterState, ctx: QiqqaLibraryCtx):
     ${
       tab === 'autotags'
         ? `<div style="display:flex;gap:3px;padding:3px 4px;border-bottom:1px solid var(--q-verydark);">
-            <button class="aug-small-btn" id="exp-at-regen" style="flex:1;font-size:10.5px;">Refresh AutoTags</button>
-            <button class="aug-small-btn" id="exp-at-lists" style="flex:1;font-size:10.5px;">Black/Whitelist</button>
+            <button class="aug-small-btn" id="exp-at-regen" style="flex:1;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">Refresh AutoTags</button>
+            <button class="aug-small-btn" id="exp-at-lists" style="flex:1;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">Black/Whitelist</button>
           </div>`
         : ''
     }
@@ -1419,10 +1419,10 @@ function renderActiveFilterTabHtml(f: LibraryFilterState, ctx: QiqqaLibraryCtx):
       ${entries.map(([val, cnt]) => renderEntryWithSubTree(val, cnt)).join('')}
     </div>
     <div class="explorer-bottom-filter">
-      <input id="exp-term-filter" value="${escapeHtml(facet.termFilter)}" placeholder="Enter keywords to filter..." />
+      <input id="exp-term-filter" aria-label="Filter Expedition terms" value="${escapeHtml(facet.termFilter)}" placeholder="Enter keywords to filter..." />
       ${
         facet.selected.length > 0
-          ? `<button class="aug-small-btn" id="exp-clear-tab" style="padding:1px 5px;font-size:10.5px;">Clr</button>`
+          ? `<button class="aug-small-btn" id="exp-clear-tab" style="padding:1px 5px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">Clr</button>`
           : ''
       }
     </div>
@@ -1530,12 +1530,12 @@ function showLibraryIndexHoverPopup(x: number, y: number, doc: DocRecord) {
   pop.innerHTML = `
     <div class="qiqqa-hover-head">
       <div style="font-weight:700;font-size:12.5px;">${escapeHtml(doc.title)}</div>
-      <div style="font-size:11px;margin-top:2px;">
+      <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-top:2px;">
         <strong>${doc.year ?? 'n.d.'}</strong> · ${escapeHtml(doc.authors_display)}
       </div>
-      ${doc.venue ? `<div style="font-style:italic;font-size:11px;color:var(--q-muted);">${escapeHtml(doc.venue)}</div>` : ''}
+      ${doc.venue ? `<div style="font-style:italic;font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(doc.venue)}</div>` : ''}
     </div>
-    <div style="padding:8px 10px;font-size:11.5px;line-height:1.45;max-height:180px;overflow:hidden;">
+    <div style="padding:8px 10px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.45;max-height:180px;overflow:hidden;">
       ${escapeHtml((doc.abstract_text || 'No abstract captured yet.').slice(0, 420))}
     </div>
   `;

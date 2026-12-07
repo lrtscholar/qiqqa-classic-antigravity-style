@@ -77,10 +77,10 @@ export async function mountTearOffPortalWindow() {
           <span>SIOYEK TEAR-OFF PORTAL · ${escapeHtml(docTitle.slice(0, 48))}</span>
           <div style="display:flex;gap:6px;align-items:center;">
             <button class="btn" id="pw-prev">←</button>
-            <span style="font-family:var(--font-mono);font-size:11px;" id="pw-page">p.${pageNum} / ${totalPages}</span>
+            <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));" id="pw-page">p.${pageNum} / ${totalPages}</span>
             <button class="btn" id="pw-next">→</button>
             <button class="btn" id="pw-zout">−</button>
-            <span style="font-family:var(--font-mono);font-size:11px;">${Math.round(scale * 100)}%</span>
+            <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));">${Math.round(scale * 100)}%</span>
             <button class="btn" id="pw-zin">+</button>
             <button class="btn" id="pw-theme">${theme === 'qiqqa' ? 'Dark' : 'Qiqqa Blue'}</button>
           </div>
@@ -208,7 +208,7 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
         <div class="portal-header">
           <span>FOLIO STUDIO · POPPED-OUT MONITOR PANE</span>
           <div style="display:flex;gap:8px;align-items:center;">
-            ${toastText ? `<span style="font-size:11px;color:var(--accent-primary);">${escapeHtml(toastText)}</span>` : ''}
+            ${toastText ? `<span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--accent-primary);">${escapeHtml(toastText)}</span>` : ''}
             <button class="btn" id="pop-theme">${theme === 'qiqqa' ? 'Dark' : 'Qiqqa Blue'}</button>
           </div>
         </div>

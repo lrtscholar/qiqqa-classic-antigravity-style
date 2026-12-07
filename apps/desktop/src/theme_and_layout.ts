@@ -2,7 +2,7 @@
 // Typography / Scale / Density / PDF Paper Tint / Sioyek Reading Ruler) &
 // Universal Reshapable, Movable (Swap Left<->Right / Dock Bottom / Float), Reorderable Sidebars.
 
-import { ensureContrast, harmonizePaletteContrast } from './a11y_contrast';
+import { contrastRatio, ensureContrast, harmonizePaletteContrast } from './a11y_contrast';
 import { icon } from './icons';
 
 function escapeHtml(s: string): string {
@@ -829,7 +829,7 @@ export interface AppearanceSettings {
   themeId: ThemeId;
   customColors: CustomThemeColors;
   uiFontFamily: UiFontFamilyId;
-  uiScalePct: number; // 90..120
+  uiScalePct: number; // 90..150
   uiDensity: UiDensityId;
   llRuleStyle: LooseleafRuleStyleId;
   llPenWeight: LooseleafPenWeightId;
@@ -1017,12 +1017,23 @@ export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   root.style.setProperty('--q-muted', pal.muted);
   root.style.setProperty('--q-link', pal.link);
   root.style.setProperty('--q-accent', pal.link);
+  // 3D shelf spines: white lettering on a dark spine tinted with the palette's link colour (≥ 7:1).
+  root.style.setProperty('--q-spine-start', '#111827');
+  root.style.setProperty('--q-spine-end', ensureContrast(mixHex(pal.link, '#111827', 0.55), ['#ffffff'], 7));
+  root.style.setProperty(
+    '--q-wordmark',
+    ensureContrast(
+      pal.link,
+      [pal.base, pal.light, pal.verylight, pal.verydark, pal.surface, mixHex(pal.base, pal.scheme === 'dark' ? '#000000' : '#1f2937', 0.14)],
+      4.5
+    )
+  );
   root.style.setProperty('--q-on-link', onLink);
   root.style.setProperty('--q-bibtex-ok', pal.bibtexOk);
   root.style.setProperty('--q-bibtex-missing', pal.bibtexMissing);
   root.style.setProperty('--q-bibtex-err', pal.bibtexErr);
   // Semantic status inks (ratings, FSRS intervals, pass/warn/fail) tuned to ≥ 4.5:1 on every surface.
-  const statusBgs = [pal.surface, pal.light, pal.verylight, pal.base];
+  const statusBgs = [pal.surface, pal.light, pal.verylight, pal.base, pal.verydark];
   const statusTarget = pal.id.startsWith('hc-') ? 7 : 4.5;
   root.style.setProperty('--q-star', ensureContrast(pal.scheme === 'dark' ? '#fbbf24' : '#b45309', statusBgs, statusTarget));
   root.style.setProperty('--q-danger-text', ensureContrast(pal.scheme === 'dark' ? '#f87171' : '#b91c1c', statusBgs, statusTarget));
@@ -1050,12 +1061,22 @@ export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
     root.style.setProperty('--ll-marker', marker);
     root.style.setProperty('--ll-hi', hi);
     root.style.setProperty('--ll-hover-wash', isDark ? mixHex(hi, pal.surface, 0.38) : mixHex(hi, '#ffffff', 0.55));
-    root.style.setProperty(
-      '--ll-primary-grad',
-      isDark
-        ? `linear-gradient(104deg, ${mixHex(marker, pal.surface, 0.56)} 0%, ${mixHex(marker, pal.surface, 0.44)} 52%, ${mixHex(hi, pal.surface, 0.3)} 100%)`
-        : `linear-gradient(104deg, ${mixHex(marker, '#ffffff', 0.48)} 0%, ${mixHex(marker, '#ffffff', 0.34)} 52%, ${mixHex(hi, '#ffffff', 0.36)} 100%)`
-    );
+    // Every stop of the primary-button marker gradient keeps the ink at ≥ 4.5:1, so button labels stay readable.
+    const towards = isDark ? pal.surface : '#ffffff';
+    const legibleStop = (c: string) => {
+      let w = 0;
+      let out = c;
+      while (contrastRatio(pal.text, out) < 4.6 && w < 1) {
+        w += 0.06;
+        out = mixHex(c, towards, w);
+      }
+      return out;
+    };
+    const stops = isDark
+      ? [mixHex(marker, pal.surface, 0.56), mixHex(marker, pal.surface, 0.44), mixHex(hi, pal.surface, 0.3)]
+      : [mixHex(marker, '#ffffff', 0.48), mixHex(marker, '#ffffff', 0.34), mixHex(hi, '#ffffff', 0.36)];
+    const [g0, g1, g2] = stops.map(legibleStop);
+    root.style.setProperty('--ll-primary-grad', `linear-gradient(104deg, ${g0} 0%, ${g1} 52%, ${g2} 100%)`);
     root.style.setProperty('--ll-sticky-yellow', isDark ? mixHex('#fbbf24', pal.surface, 0.72) : mixHex(hi, '#ffffff', 0.25));
     root.style.setProperty('--ll-rule-blue', pal.llRuleBlue ?? (isDark ? '#3c5a78' : '#8fb0d4'));
     root.style.setProperty('--ll-rule-red', pal.llRuleRed ?? (isDark ? '#9e514b' : '#d9776a'));
@@ -1093,12 +1114,31 @@ export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   const effectiveFontId: UiFontFamilyId =
     isLl && s.uiFontFamily === 'system' ? 'looseleaf' : s.uiFontFamily;
   const fontStack = FONT_STACKS[effectiveFontId] ?? FONT_STACKS.system;
-  const scale = Math.max(0.9, Math.min(1.25, (s.uiScalePct || 100) / 100));
+  const scale = Math.max(0.9, Math.min(1.5, (s.uiScalePct || 100) / 100));
   root.style.setProperty('--ui-font-sans', fontStack);
   root.style.setProperty('--font-sans', fontStack);
   root.style.setProperty('--ui-scale', String(scale));
   root.style.setProperty('--ui-base-px', `${(12 * scale).toFixed(2)}px`);
+  lastUiScale = scale;
+  applyResponsiveTextFactor();
+  if (!textFactorListener && typeof window !== 'undefined') {
+    textFactorListener = true;
+    window.addEventListener('resize', applyResponsiveTextFactor);
+  }
   return pal;
+}
+
+let lastUiScale = 1;
+let textFactorListener = false;
+
+/**
+ * --q-fs multiplies every small inline font size: 1 up to 1600 px wide, growing to 1.3 at 2080 px and above,
+ * times the user's Text & Control Scale. Small text also never drops below 11 px.
+ */
+function applyResponsiveTextFactor() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const widthFactor = Math.max(1, Math.min(1.3, window.innerWidth / 1600));
+  document.documentElement.style.setProperty('--q-fs', (widthFactor * lastUiScale).toFixed(3));
 }
 
 // ============================================================================
@@ -1351,7 +1391,7 @@ export function openSidebarSectionsModal(
         </div>
         <div style="padding:12px 14px;background:var(--q-surface);display:flex;flex-direction:column;gap:10px;">
           <div>
-            <div style="font-weight:700;font-size:11.5px;margin-bottom:5px;">Dock Position &amp; Width</div>
+            <div style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-bottom:5px;">Dock Position &amp; Width</div>
             <div style="display:flex;gap:5px;flex-wrap:wrap;">
               ${(['left', 'right', 'bottom', 'float'] as SidebarDockMode[])
                 .map(
@@ -1372,8 +1412,8 @@ export function openSidebarSectionsModal(
           </div>
 
           <div>
-            <div style="font-weight:700;font-size:11.5px;margin-bottom:4px;">Reorder &amp; Show/Hide Sections</div>
-            <div style="font-size:11px;color:var(--q-muted);margin-bottom:6px;">Use ↑/↓ to reorder sections or uncheck sections you rarely use.</div>
+            <div style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-bottom:4px;">Reorder &amp; Show/Hide Sections</div>
+            <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);margin-bottom:6px;">Use ↑/↓ to reorder sections or uncheck sections you rarely use.</div>
             <div style="display:flex;flex-direction:column;gap:4px;max-height:280px;overflow-y:auto;">
               ${orderedIds
                 .map((id, idx) => {
@@ -2028,8 +2068,8 @@ export function openQuickAppearanceDrawer(opts: {
                 .map(
                   ([id, title, sub]) => `
                   <button class="q-preset-card ${a.activePreset === id ? 'active' : ''}" data-qad-preset="${id}">
-                    <div style="font-weight:700;font-size:11.5px;">${title}</div>
-                    <div style="font-size:10.5px;color:var(--q-muted);">${sub}</div>
+                    <div style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">${title}</div>
+                    <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${sub}</div>
                   </button>`
                 )
                 .join('')}
@@ -2046,8 +2086,8 @@ export function openQuickAppearanceDrawer(opts: {
                 id="qad-featured-looseleaf"
                 style="text-align:left;"
               >
-                <div style="font-weight:700;font-size:11.5px;">✎ Looseleaf (Default)</div>
-                <div style="font-size:10.5px;color:var(--q-muted);">Hand-drawn paper, ink &amp; highlighter</div>
+                <div style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">✎ Looseleaf (Default)</div>
+                <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">Hand-drawn paper, ink &amp; highlighter</div>
               </button>
               <button
                 class="q-preset-card ${a.themeId === 'qiqqa-blue' ? 'active' : ''}"
@@ -2055,21 +2095,21 @@ export function openQuickAppearanceDrawer(opts: {
                 id="qad-featured-qiqqa"
                 style="text-align:left;"
               >
-                <div style="font-weight:700;font-size:11.5px;">🏛 Classic Qiqqa Blue</div>
-                <div style="font-size:10.5px;color:var(--q-muted);">Original WPF Powder Blue chrome</div>
+                <div style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">🏛 Classic Qiqqa Blue</div>
+                <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">Original WPF Powder Blue chrome</div>
               </button>
             </div>
 
             <!-- Looseleaf Stationer Customizer (Paper Rule, Pen Weight, Hand Corners) -->
             <div style="margin-bottom:10px;padding:8px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:5px;">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
-                <strong style="font-size:11.5px;">✎ Looseleaf Stationer Customizer ${activePal.looseleafStyle ? '(Active)' : '(Select a Looseleaf palette)'}</strong>
-                <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;cursor:pointer;">
+                <strong style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">✎ Looseleaf Stationer Customizer ${activePal.looseleafStyle ? '(Active)' : '(Select a Looseleaf palette)'}</strong>
+                <label style="display:inline-flex;align-items:center;gap:5px;font-size:max(11px, calc(11px * var(--q-fs, 1)));cursor:pointer;">
                   <input type="checkbox" id="qad-ll-corners" ${a.llHandCorners !== false ? 'checked' : ''} />
                   <span>Hand-Cut Corners</span>
                 </label>
               </div>
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:10.5px;">
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">
                 <div>
                   <div style="color:var(--q-muted);margin-bottom:3px;font-weight:600;">Sidebar Paper Rule</div>
                   <div style="display:flex;gap:4px;flex-wrap:wrap;">
@@ -2083,7 +2123,7 @@ export function openQuickAppearanceDrawer(opts: {
                     )
                       .map(
                         ([id, lbl]) =>
-                          `<button class="aug-small-btn ${(a.llRuleStyle || 'ruled') === id ? 'primary' : ''}" data-qad-ll-rule="${id}" style="padding:2px 6px;font-size:10.5px;">${lbl}</button>`
+                          `<button class="aug-small-btn ${(a.llRuleStyle || 'ruled') === id ? 'primary' : ''}" data-qad-ll-rule="${id}" style="padding:2px 6px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">${lbl}</button>`
                       )
                       .join('')}
                   </div>
@@ -2100,7 +2140,7 @@ export function openQuickAppearanceDrawer(opts: {
                     )
                       .map(
                         ([id, lbl]) =>
-                          `<button class="aug-small-btn ${(a.llPenWeight || 'fountain') === id ? 'primary' : ''}" data-qad-ll-pen="${id}" style="padding:2px 6px;font-size:10.5px;">${lbl}</button>`
+                          `<button class="aug-small-btn ${(a.llPenWeight || 'fountain') === id ? 'primary' : ''}" data-qad-ll-pen="${id}" style="padding:2px 6px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">${lbl}</button>`
                       )
                       .join('')}
                   </div>
@@ -2112,7 +2152,7 @@ export function openQuickAppearanceDrawer(opts: {
             ${categories
               .map(
                 (cat) => `
-                <div style="font-size:10.5px;font-weight:700;color:var(--q-muted);margin:7px 0 4px 0;text-transform:uppercase;letter-spacing:0.04em;">${escapeHtml(cat)}</div>
+                <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);margin:7px 0 4px 0;text-transform:uppercase;letter-spacing:0.04em;">${escapeHtml(cat)}</div>
                 <div class="q-theme-swatch-grid">
                   ${CURATED_THEMES.filter((t) => t.category === cat)
                     .map(
@@ -2136,16 +2176,16 @@ export function openQuickAppearanceDrawer(opts: {
             <!-- Custom User Palette Builder -->
             <div style="margin-top:8px;padding:8px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:5px;">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px;flex-wrap:wrap;">
-                <strong style="font-size:11.5px;">Custom Theme Palette Builder</strong>
+                <strong style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">Custom Theme Palette Builder</strong>
                 <div style="display:inline-flex;align-items:center;gap:8px;">
-                  <label style="display:inline-flex;align-items:center;gap:4px;font-size:10.5px;cursor:pointer;">
+                  <label style="display:inline-flex;align-items:center;gap:4px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));cursor:pointer;">
                     <input type="checkbox" id="qad-c-llmode" ${a.customColors.looseleafMode !== false ? 'checked' : ''} />
                     <span>Looseleaf Skin</span>
                   </label>
                   <button class="aug-small-btn ${a.themeId === 'custom' ? 'primary' : ''}" id="qad-use-custom">Use Custom</button>
                 </div>
               </div>
-              <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;font-size:10.5px;">
+              <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">
                 <label style="display:flex;flex-direction:column;gap:2px;">Desk/Chrome<input type="color" id="qad-c-base" value="${a.customColors.base}" style="width:100%;height:24px;padding:0;border:1px solid var(--q-veryverydark);" /></label>
                 <label style="display:flex;flex-direction:column;gap:2px;">Paper<input type="color" id="qad-c-surf" value="${a.customColors.surface}" style="width:100%;height:24px;padding:0;border:1px solid var(--q-veryverydark);" /></label>
                 <label style="display:flex;flex-direction:column;gap:2px;">Ink<input type="color" id="qad-c-text" value="${a.customColors.text}" style="width:100%;height:24px;padding:0;border:1px solid var(--q-veryverydark);" /></label>
@@ -2158,7 +2198,7 @@ export function openQuickAppearanceDrawer(opts: {
           <div class="q-drawer-section">
             <div class="q-drawer-sec-title">Typography, UI Density &amp; Scale</div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
-              <label style="font-size:11px;display:flex;flex-direction:column;gap:3px;min-width:0;">
+              <label style="font-size:max(11px, calc(11px * var(--q-fs, 1)));display:flex;flex-direction:column;gap:3px;min-width:0;">
                 <span>Interface Font</span>
                 <select id="qad-font" style="width:100%;min-width:0;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);">
                   <option value="system" ${a.uiFontFamily === 'system' ? 'selected' : ''}>Theme Default (Auto)</option>
@@ -2169,10 +2209,10 @@ export function openQuickAppearanceDrawer(opts: {
                   <option value="dyslexic" ${a.uiFontFamily === 'dyslexic' ? 'selected' : ''}>High-Legibility Wide</option>
                 </select>
               </label>
-              <label style="font-size:11px;display:flex;flex-direction:column;gap:3px;">
+              <label style="font-size:max(11px, calc(11px * var(--q-fs, 1)));display:flex;flex-direction:column;gap:3px;">
                 <span>Text &amp; Control Scale (${a.uiScalePct}%)</span>
                 <select id="qad-scale" style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);">
-                  ${[90, 95, 100, 105, 110, 115, 120]
+                  ${[90, 100, 110, 125, 140, 150]
                     .map((p) => `<option value="${p}" ${a.uiScalePct === p ? 'selected' : ''}>${p}%</option>`)
                     .join('')}
                 </select>
@@ -2211,7 +2251,7 @@ export function openQuickAppearanceDrawer(opts: {
                 )
                 .join('')}
             </div>
-            <div style="display:flex;flex-direction:column;gap:5px;font-size:11.5px;">
+            <div style="display:flex;flex-direction:column;gap:5px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
               <label style="display:flex;align-items:center;gap:7px;cursor:pointer;">
                 <input type="checkbox" id="qad-ruler" ${a.readingRulerEnabled ? 'checked' : ''} />
                 <span><strong>Sioyek Focus Reading Ruler</strong> (highlights active line on PDF pages)</span>
@@ -2231,7 +2271,7 @@ export function openQuickAppearanceDrawer(opts: {
               <button class="aug-small-btn" id="qad-swap-rdr">⇄ Swap Reader Sidebars</button>
               <button class="aug-small-btn" id="qad-reset-sb">↺ Reset All Sidebar Widths &amp; Docks</button>
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;font-size:11.5px;">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
               <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
                 <input type="checkbox" id="qad-expert" ${!opts.isNovice ? 'checked' : ''} />
                 <span>Expert Mode (Show all advanced Qiqqa tools)</span>

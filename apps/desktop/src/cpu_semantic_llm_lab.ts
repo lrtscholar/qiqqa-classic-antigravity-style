@@ -2119,7 +2119,7 @@ function critiqueManuscriptReviewer2(
   if (!clean) {
     return {
       overallScore: 0,
-      recommendation: 'Paste manuscript text to run Reviewer #2 audit',
+      recommendation: 'Paste manuscript text to run the draft critique',
       axes: [],
       boosterCount: 0,
       hedgeCount: 0,
@@ -2698,7 +2698,7 @@ function ensureCpuAiLabStyles(): void {
       flex-wrap: wrap;
     }
     .cai-subtitle {
-      font-size: 11.5px;
+      font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
       color: var(--q-muted);
     }
     .cai-header-actions {
@@ -2741,7 +2741,7 @@ function ensureCpuAiLabStyles(): void {
     }
     .cai-btn-sm {
       padding: 3px 8px;
-      font-size: 11px;
+      font-size: max(11px, calc(11px * var(--q-fs, 1)));
       border-radius: 5px;
     }
     .cai-badge {
@@ -2750,7 +2750,7 @@ function ensureCpuAiLabStyles(): void {
       gap: 4px;
       padding: 2px 7px;
       border-radius: 999px;
-      font-size: 11px;
+      font-size: max(11px, calc(11px * var(--q-fs, 1)));
       font-weight: 600;
       background: var(--q-light);
       color: var(--q-text);
@@ -2864,7 +2864,7 @@ function ensureCpuAiLabStyles(): void {
       flex: 1;
     }
     .cai-slider-group label {
-      font-size: 11px;
+      font-size: max(11px, calc(11px * var(--q-fs, 1)));
       font-weight: 600;
       color: var(--q-muted);
       display: flex;
@@ -2944,7 +2944,7 @@ function ensureCpuAiLabStyles(): void {
       border: 1px solid var(--q-veryverydark);
       border-radius: 999px;
       padding: 2px 9px;
-      font-size: 11px;
+      font-size: max(11px, calc(11px * var(--q-fs, 1)));
       cursor: pointer;
     }
     .cai-chip:hover {
@@ -2953,11 +2953,11 @@ function ensureCpuAiLabStyles(): void {
     }
     .cai-muted {
       color: var(--q-muted);
-      font-size: 11.5px;
+      font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
     }
     .cai-mono {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 11.5px;
+      font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
     }
     .cai-paper-checklist {
       max-height: 175px;
@@ -3134,10 +3134,10 @@ function renderLocalConnectorDrawerHtml(state: CpuAiLabPersistedState): string {
         <div>
           <label class="cai-muted">Temperature (${c.temperature.toFixed(2)}) &amp; Live Flags</label>
           <div class="cai-row" style="margin-top:6px;">
-            <label style="display:flex;align-items:center;gap:4px;font-size:11.5px;cursor:pointer;">
+            <label style="display:flex;align-items:center;gap:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));cursor:pointer;">
               <input type="checkbox" id="cai-conn-enabled" ${c.enabled ? 'checked' : ''} /> Enable Local LLM Upgrade
             </label>
-            <label style="display:flex;align-items:center;gap:4px;font-size:11.5px;cursor:pointer;">
+            <label style="display:flex;align-items:center;gap:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));cursor:pointer;">
               <input type="checkbox" id="cai-conn-live-emb" ${c.useLiveEmbeddings ? 'checked' : ''} /> Live Embed
             </label>
           </div>
@@ -3195,7 +3195,7 @@ function renderFeatureCatalogDrawerHtml(state: CpuAiLabPersistedState): string {
                   : ''
               }
             </div>
-            <div style="font-weight:600;font-size:11.5px;">${idx + 1}. ${escapeHtml(f.title)}</div>
+            <div style="font-weight:600;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">${idx + 1}. ${escapeHtml(f.title)}</div>
           </div>`
           )
           .join('')}
@@ -3239,7 +3239,7 @@ function renderSearchToolHtml(
   return `
     <div class="cai-card cai-card-alt">
       <div class="cai-row" style="flex-wrap:nowrap;">
-        <input type="text" class="cai-input" id="cai-search-input" placeholder="Search by concept, research question, mechanism, or terminology..." value="${escapeHtml(state.searchQuery || defaultQuery)}" />
+        <input type="text" class="cai-input" id="cai-search-input" aria-label="Semantic search query" placeholder="Search by concept, research question, mechanism, or terminology..." value="${escapeHtml(state.searchQuery || defaultQuery)}" />
         <button type="button" class="cai-btn cai-btn-primary" id="cai-btn-run-search">Hybrid Search</button>
       </div>
       <div class="cai-row-between">
@@ -3261,7 +3261,7 @@ function renderSearchToolHtml(
               )
               .join('')}
           </select>
-          <input type="text" class="cai-input" id="cai-search-tag-filter" placeholder="Filter tag..." value="${escapeHtml(state.searchTagFilter)}" style="width:120px;" />
+          <input type="text" class="cai-input" id="cai-search-tag-filter" aria-label="Filter by tag" placeholder="Filter tag..." value="${escapeHtml(state.searchTagFilter)}" style="width:120px;" />
           <select class="cai-select" id="cai-search-topk" style="width:auto;">
             ${[5, 10, 15, 25]
               .map((k) => `<option value="${k}" ${state.engine.topK === k ? 'selected' : ''}>Top-${k}</option>`)
@@ -3429,7 +3429,7 @@ function renderFactCheckToolHtml(state: CpuAiLabPersistedState, ctx: CpuSemantic
                 <button type="button" class="cai-cite-link" data-jump-doc="${escapeHtml(c.docId)}" data-jump-page="${c.page}">@${escapeHtml(c.citekey)} (p.${c.page})</button>
                 <span class="cai-badge">${c.confidencePct}% match</span>
               </div>
-              <div style="font-weight:600;font-size:11.5px;">${escapeHtml(c.title)}</div>
+              <div style="font-weight:600;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">${escapeHtml(c.title)}</div>
               <div class="cai-quote-box">“${escapeHtml(c.quote)}”</div>
               <div class="cai-muted">${escapeHtml(c.rationale)}</div>
             </div>`
@@ -3493,7 +3493,7 @@ function renderGapRadarToolHtml(state: CpuAiLabPersistedState, ctx: CpuSemanticL
         ${ctx.items
           .map((it) => {
             const checked = state.gapSelectedDocIds.includes(it.doc.id);
-            return `<label style="display:flex;align-items:center;gap:5px;font-size:11.5px;cursor:pointer;">
+            return `<label style="display:flex;align-items:center;gap:5px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));cursor:pointer;">
               <input type="checkbox" data-gap-doc="${escapeHtml(it.doc.id)}" ${checked ? 'checked' : ''} />
               <span><strong>@${escapeHtml(safeCitekey(it.doc))}</strong> — ${escapeHtml(it.doc.title.slice(0, 42))}</span>
             </label>`;
@@ -3589,7 +3589,7 @@ function renderReviewer2ToolHtml(state: CpuAiLabPersistedState, ctx: CpuSemantic
   return `
     <div class="cai-card cai-card-alt">
       <div class="cai-row-between">
-        <strong>Reviewer #2 Pre-Submission Manuscript Critic</strong>
+        <strong>Draft critique (heuristic checks on clarity, causal claims, hedging and citations)</strong>
         <div class="cai-row">
           <select class="cai-select" id="cai-rev2-section" style="width:auto;">
             <option value="abstract" ${state.rev2SectionKind === 'abstract' ? 'selected' : ''}>Abstract</option>
@@ -3605,7 +3605,7 @@ function renderReviewer2ToolHtml(state: CpuAiLabPersistedState, ctx: CpuSemantic
       <textarea class="cai-textarea" id="cai-rev2-input" placeholder="Paste your Abstract, Introduction, or Methods section here...">${escapeHtml(effectiveDraft)}</textarea>
       <div class="cai-row-between">
         <span class="cai-muted">Audits clarity, theoretical gap, causal/validity threats, hedging ratio, and uncited <code>@citekey</code> papers in your library.</span>
-        <button type="button" class="cai-btn cai-btn-primary" id="cai-btn-run-rev2">Run Reviewer #2 Audit</button>
+        <button type="button" class="cai-btn cai-btn-primary" id="cai-btn-run-rev2">Critique my draft</button>
       </div>
     </div>
 
@@ -3661,7 +3661,7 @@ function renderReviewer2ToolHtml(state: CpuAiLabPersistedState, ctx: CpuSemantic
                     <button type="button" class="cai-btn cai-btn-sm" data-insert-draft-cite="[@${escapeHtml(mc.citekey)}]">+ Insert [@]</button>
                   </div>
                 </div>
-                <div style="font-weight:600;font-size:11.5px;">${escapeHtml(mc.title)}</div>
+                <div style="font-weight:600;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">${escapeHtml(mc.title)}</div>
                 <div class="cai-muted">${escapeHtml(mc.reason)}</div>
               </div>`
                 )
@@ -3741,7 +3741,7 @@ function renderRelatedWorkToolHtml(state: CpuAiLabPersistedState, ctx: CpuSemant
         ${ctx.items
           .map((it) => {
             const isSel = defaultIds.includes(it.doc.id);
-            return `<label style="display:flex;align-items:center;gap:5px;font-size:11.5px;cursor:pointer;">
+            return `<label style="display:flex;align-items:center;gap:5px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));cursor:pointer;">
               <input type="checkbox" data-rw-doc="${escapeHtml(it.doc.id)}" ${isSel ? 'checked' : ''} />
               <span><strong>@${escapeHtml(safeCitekey(it.doc))}</strong> (${it.doc.year ?? 'n.d.'}) — ${escapeHtml(it.doc.title.slice(0, 38))}</span>
             </label>`;
@@ -3993,8 +3993,8 @@ export function renderCpuSemanticLlmLabTab(
     { id: 'search', label: '1. Semantic Search' },
     { id: 'qa', label: '2. Grounded Q&A' },
     { id: 'fact_check', label: '3. Fact-Checker' },
-    { id: 'gaps', label: '4. Gap & RQ Radar' },
-    { id: 'reviewer2', label: '5. Reviewer #2 Critic' },
+    { id: 'gaps', label: '4. Research-gap finder' },
+    { id: 'reviewer2', label: '5. Draft critique (heuristic)' },
     { id: 'related_work', label: '6. Related-Work Draft' },
     { id: 'brief', label: '7. 7-Slot Paper Brief' },
     { id: 'glossary_refs', label: '8. Glossary & Missing Refs' },
@@ -4433,7 +4433,7 @@ export function renderCpuSemanticLlmLabTab(
         `## Extracted Limitations & Open Problems`,
         ...res.findings.map((f) => `- **[${f.kind}] @${f.citekey} (p.${f.page}):** ${f.excerpt}`),
       ].join('\n\n');
-      if (ctx.onSendToNotes) ctx.onSendToNotes(md, 'Research Gap & RQ Radar');
+      if (ctx.onSendToNotes) ctx.onSendToNotes(md, 'Research-gap finder');
       else copyTextToClipboard(md, ctx.onToast, 'Gap Radar Report');
     });
     container.querySelector('#cai-btn-gap-send-matrix')?.addEventListener('click', () => {
@@ -4491,7 +4491,7 @@ export function renderCpuSemanticLlmLabTab(
     container.querySelector('#cai-btn-rev2-llm')?.addEventListener('click', async () => {
       const ta = container.querySelector<HTMLTextAreaElement>('#cai-rev2-input');
       if (ta) state.rev2ManuscriptText = ta.value;
-      ctx.onToast(`Running Reviewer #2 critique on local CPU LLM (${state.connector.chatModel})...`);
+      ctx.onToast(`Running draft critique with your local model (${state.connector.chatModel})…`);
       const out = await generateLocalCpuLlmText(
         state.connector,
         'You are Reviewer #2 at a top peer-reviewed venue. Provide concise, constructive critiques on clarity, identification/validity threats, overclaiming, and missing methodological details.',
@@ -4501,7 +4501,7 @@ export function renderCpuSemanticLlmLabTab(
         state.rev2LlmReport = out.text;
         ctx.onToast('Local LLM Referee #2 critique complete.');
       } else {
-        ctx.onToast('Local LLM unreachable — deterministic 6-axis Reviewer #2 scorecard active.');
+        ctx.onToast('Local model unreachable. Showing the built-in heuristic critique instead.');
       }
       saveLabState(state);
       renderAll();
@@ -4510,14 +4510,14 @@ export function renderCpuSemanticLlmLabTab(
       const draft = state.rev2ManuscriptText || buildSampleDraftFromCorpus(ctx.items);
       const audit = critiqueManuscriptReviewer2(draft, state.rev2SectionKind, ctx.items, state.engine.dim);
       const md = [
-        `# Reviewer #2 Pre-Submission Audit (${audit.overallScore}/100 — ${audit.recommendation})`,
+        `# Draft critique, heuristic (${audit.overallScore}/100 — ${audit.recommendation})`,
         ...audit.axes.map((a) => `- **${a.label} (${a.score}/100):** ${a.verdict}`),
         `## Forgotten Library Citations`,
         ...audit.missingCitations.map((m) => `- \`@${m.citekey}\` — ${m.title} (${m.reason})`),
         `## Actionable Revision Checklist`,
         ...audit.checklist.map((c) => `- [${state.rev2CheckedIds[c.id] ? 'x' : ' '}] **[${c.severity}] ${c.category}:** ${c.instruction}`),
       ].join('\n');
-      if (ctx.onSendToNotes) ctx.onSendToNotes(md, 'Reviewer #2 Pre-Submission Audit');
+      if (ctx.onSendToNotes) ctx.onSendToNotes(md, 'Draft critique');
       else copyTextToClipboard(md, ctx.onToast, 'Reviewer #2 Report');
     });
 
