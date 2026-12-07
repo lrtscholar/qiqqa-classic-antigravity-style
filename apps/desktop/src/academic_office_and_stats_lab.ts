@@ -331,7 +331,7 @@ function createDefaultCalcCells(): Record<string, string> {
   });
   // Live formula summary block (rows 14-18). Every row label states exactly what its cells compute.
   const cols = ['C', 'D', 'E', 'F', 'G', 'H'];
-  cells['14:1'] = 'MEAN (B = n)';
+  cells['14:1'] = 'Mean (col B: count)';
   cells['14:2'] = '=COUNT(C2:C13)';
   cells['15:1'] = 'SD';
   cells['16:1'] = 'MEDIAN';
@@ -340,7 +340,7 @@ function createDefaultCalcCells(): Record<string, string> {
     cells[`15:${i + 3}`] = `=STDEV(${c}2:${c}13)`;
     cells[`16:${i + 3}`] = `=MEDIAN(${c}2:${c}13)`;
   });
-  cells['17:1'] = 'OLS Log_Patents ~ RD';
+  cells['17:1'] = 'Regression: Log_Patents on RD';
   cells['17:2'] = 'r, slope, intercept, R²';
   cells['17:3'] = '=CORREL(C2:C13, D2:D13)';
   cells['17:4'] = '=SLOPE(D2:D13, C2:C13)';
@@ -3256,12 +3256,12 @@ function renderWriterSubSuite(
       <button class="aos-btn ${w.mode === 'rr_letter' ? 'aos-btn-primary' : ''}" data-wmode="rr_letter">R&amp;R Point-by-Point (${addressedRr}/${w.rrRows.length})</button>
       <button class="aos-btn ${w.mode === 'preview' ? 'aos-btn-primary' : ''}" data-wmode="preview">Typeset &amp; Print Preview</button>
       <span style="flex:1"></span>
-      <label class="aos-muted">Journal Template:</label>
+      <span style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;"><label class="aos-muted" for="aos-w-tpl">Journal template:</label>
       <select class="aos-select" id="aos-w-tpl">
         ${WRITER_TEMPLATES.map((t) => `<option value="${t.id}" ${t.id === w.templateId ? 'selected' : ''}>${escapeHtml(t.label)}</option>`).join('')}
       </select>
-      <button class="aos-btn aos-btn-sm" id="aos-w-apply-tpl" title="Load template section scaffold">Load Scaffold</button>
-      <label class="aos-muted">Cite Style:</label>
+      <button class="aos-btn aos-btn-sm" id="aos-w-apply-tpl" title="Insert the template's section headings">Load Scaffold</button></span>
+      <span style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;"><label class="aos-muted" for="aos-w-cstyle">Citation style:</label>
       <select class="aos-select" id="aos-w-cstyle">
         <option value="apa7" ${w.citationStyle === 'apa7' ? 'selected' : ''}>APA 7th</option>
         <option value="amj" ${w.citationStyle === 'amj' ? 'selected' : ''}>Academy of Management</option>
@@ -3270,7 +3270,7 @@ function renderWriterSubSuite(
         <option value="ieee" ${w.citationStyle === 'ieee' ? 'selected' : ''}>IEEE [1]</option>
         <option value="nature" ${w.citationStyle === 'nature' ? 'selected' : ''}>Nature Superscript</option>
         <option value="biblatex" ${w.citationStyle === 'biblatex' ? 'selected' : ''}>BibLaTeX \\autocite{}</option>
-      </select>
+      </select></span>
     </div>
 
     <div class="aos-toolbar" style="justify-content:space-between;">
@@ -3673,7 +3673,7 @@ function renderWriterSubSuite(
                 .join('')
             ).join('')}
           </div>
-          <input class="aos-input" id="aos-w-ktex-in" style="width:100%;font-family:monospace;margin-bottom:8px;" value="${escapeHtml(w.katexDraft)}" />
+          <input class="aos-input" id="aos-w-ktex-in" aria-label="LaTeX equation source" style="width:100%;font-family:monospace;margin-bottom:8px;" value="${escapeHtml(w.katexDraft)}" />
           <div id="aos-w-ktex-prev" style="padding:8px;background:var(--q-surface);border-radius:6px;text-align:center;overflow-x:auto;">
             ${safeRenderKatex(w.katexDraft, true)}
           </div>

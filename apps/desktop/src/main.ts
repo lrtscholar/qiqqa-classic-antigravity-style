@@ -656,7 +656,10 @@ let renderedCitationNodes: RenderedGraphNode[] = [];
 function setToast(msg: string) {
   state.toast = msg;
   const el = document.getElementById('status-toast');
-  if (el) el.textContent = msg;
+  if (el) {
+    el.textContent = msg;
+    el.title = msg;
+  }
 }
 
 function escapeHtml(s: string): string {
@@ -1065,7 +1068,7 @@ function buildCombinedFeatureAtlasItems(): AtlasFeatureItem[] {
       id: item.id.toUpperCase(),
       suite: `Local CPU Semantic AI & Copilot · ${item.category}`,
       title: item.title,
-      detail: `${item.category} — Deterministic CPU Matryoshka + Optional Local Ollama/llama.cpp`,
+      detail: `${item.category} — runs on your CPU; optional local Ollama/llama.cpp`,
       targetTab: 'cpu_ai',
     });
   }
@@ -1864,7 +1867,7 @@ function buildPaletteActions(): PaletteActionItem[] {
       id: 'suite:cpu-ai',
       category: 'v1.0.0 Indispensable Suites',
       title: 'Local CPU Semantic Search & Copilot',
-      subtitle: '128d–768d MRL + BM25F + RRF + Grounded Q&A + Fact-Checker + Ollama/llama.cpp bridge',
+      subtitle: 'On-device semantic search, answers grounded in your PDFs, a heuristic claim checker, and an optional local Ollama/llama.cpp bridge',
       keywords: 'embeddinggemma matryoshka semantic search llm ollama llamacpp copilot reviewer2',
       iconName: 'sparkles',
       onExecute: ({ shiftKey }) => openCpuAiLabNow(shiftKey ? 'top-right' : undefined),
@@ -2760,7 +2763,7 @@ function renderApp() {
         <button class="aug-small-btn" id="sb-dark-btn" title="Quick Toggle Daylight / Nocturnal Dark Theme">
           ${activePalette.scheme === 'dark' ? icon('sun', 12) : icon('moon', 12)}
         </button>
-        <span id="status-toast" role="status" aria-live="polite">
+        <span id="status-toast" role="status" aria-live="polite" title="${escapeHtml(state.toast)}">
           ${escapeHtml(state.toast)}
         </span>
       </footer>

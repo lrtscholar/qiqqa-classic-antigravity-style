@@ -603,17 +603,17 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
 
                       <div class="q-cat-center">
                         <div class="q-cat-line1">
-                          <span class="q-cat-title">${escapeHtml(d.title)}</span>
+                          <span class="q-cat-title" title="${escapeHtml(d.title)}">${escapeHtml(d.title)}</span>
                           <span class="q-cat-year">${d.year ?? ''}</span>
                         </div>
                         <div class="q-cat-line2">
-                          <span class="q-cat-authors">${escapeHtml(d.authors_display || 'Unknown authors')}</span>
-                          <span class="q-cat-pub">${escapeHtml(d.venue || '')}</span>
+                          <span class="q-cat-authors" title="${escapeHtml(d.authors_display || 'Unknown authors')}">${escapeHtml(d.authors_display || 'Unknown authors')}</span>
+                          <span class="q-cat-pub" title="${escapeHtml(d.venue || '')}">${escapeHtml(d.venue || '')}</span>
                         </div>
                         <div class="q-cat-line3">
                           <div class="q-cat-left-meta">
                             <input type="checkbox" data-cat-chk="${escapeHtml(d.id)}" ${isChecked ? 'checked' : ''} title="Select for batch operations (Ctrl+A selects all)" />
-                            <span class="q-cat-tags" title="Tags">${escapeHtml([...d.tags, ...d.auto_tags.slice(0, 2).map((a) => `✦${a}`)].join('; '))}</span>
+                            <span class="q-cat-tags" title="Tags: ${escapeHtml([...d.tags, ...d.auto_tags.slice(0, 2).map((a) => `✦${a}`)].join('; '))}">${escapeHtml([...d.tags, ...d.auto_tags.slice(0, 2).map((a) => `✦${a}`)].join('; '))}</span>
                           </div>
                           <div class="q-cat-right-meta">
                             <span title="Reading stage">${escapeHtml(d.reading_stage || 'Unread')}</span>

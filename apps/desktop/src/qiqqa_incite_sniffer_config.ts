@@ -2637,25 +2637,25 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
         <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid var(--q-veryverydark);padding-bottom:8px;margin-bottom:12px;">
           <div>
             <div style="font-size:18px;font-weight:700;color:var(--q-link);">Qiqqa Configuration (Shift+F1)</div>
-            <div style="font-size:11.5px;color:var(--q-muted);">Classic Qiqqa System Preferences + Theme Studio, Reshapable Sidebars, CPU Model Packs &amp; Sync Daemons</div>
+            <div style="font-size:11.5px;color:var(--q-muted);">Preferences for toolbars, themes, sync, importers and optional on-device model packs</div>
           </div>
-          <span class="qiqqa-logo-sub">v1.1.0 · 0 Cloud LLMs</span>
+          <span class="qiqqa-logo-sub">v1.1.0 · no cloud services</span>
         </div>
 
         ${section(
           'novice',
-          '1. Novice / Expert User Interface & Touchscreen Mode',
+          '1. Novice or expert mode, and touchscreen mode',
           `
           <div style="display:flex;flex-direction:column;gap:6px;">
             <label><input type="checkbox" id="cfg-novice" ${c.isNovice ? 'checked' : ''} /> <strong>Use Novice Mode</strong> (hide advanced expert buttons on Library &amp; Reader toolbars)</label>
-            <label><input type="checkbox" id="cfg-hide-cap" ${c.hideToolbarCaptions ? 'checked' : ''} /> <strong>Hide toolbar button captions</strong> (compact icon-only toolbars for maximum vertical space)</label>
-            <label><input type="checkbox" id="cfg-touch" ${ctx.touchMode ? 'checked' : ''} /> <strong>Touchscreen &amp; Stylus Tablet Mode</strong> (wider splitters, larger hit targets, strict palm rejection)</label>
+            <label><input type="checkbox" id="cfg-hide-cap" ${c.hideToolbarCaptions ? 'checked' : ''} /> <strong>Hide toolbar button captions</strong> (icon-only toolbars leave more room for documents)</label>
+            <label><input type="checkbox" id="cfg-touch" ${ctx.touchMode ? 'checked' : ''} /> <strong>Touchscreen &amp; Stylus Tablet Mode</strong> (wider splitters, larger buttons, ignores palm touches while inking)</label>
           </div>`
         )}
 
         ${section(
           'appearance',
-          '2. Appearance, Themes & Reshapable Sidebars',
+          '2. Appearance and themes',
           `
           <div style="display:flex;flex-direction:column;gap:10px;">
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
@@ -2670,7 +2670,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
                 (t) => `
                 <button class="aug-small-btn ${appSettings.themeId === t.id ? 'primary' : ''}" data-cfg-theme-id="${t.id}" style="padding:5px 8px;justify-content:flex-start;">
                   <span style="display:inline-block;width:13px;height:13px;background:${t.base};border:1.5px solid ${t.link};border-radius:2px;flex-shrink:0;"></span>
-                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(t.name)}</span>
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</span>
                 </button>`
               ).join('')}
             </div>
@@ -2683,16 +2683,16 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
 
         ${section(
           'premium',
-          '3. Classic Qiqqa Premium & Champion Features (100% Free & Subscription-Free)',
+          '3. Former Qiqqa Premium features (included)',
           `
           <div style="font-size:12px;color:var(--q-muted);line-height:1.5;">
-            All capabilities that required Qiqqa Premium or Champion in legacy Qiqqa—<strong>Intranet/LAN Sync</strong>, <strong>Auto-Sync</strong>, <strong>Expedition Theme Swatches</strong>, <strong>InCite Word &amp; Typst</strong>, and <strong>Unlimited Local Libraries</strong>—are permanently unlocked in this clean-sheet <code>MIT OR Apache-2.0</code> Rust edition with zero accounts, zero telemetry, and zero cloud LLMs.
+            Features that needed Qiqqa Premium in the original app (<strong>LAN sync</strong>, <strong>auto-sync</strong>, <strong>Expedition theme swatches</strong>, <strong>InCite for Word and Typst</strong>, and <strong>any number of local libraries</strong>) are included here. Folio Studio is licensed <code>MIT OR Apache-2.0</code> and needs no account; it sends no telemetry.
           </div>`
         )}
 
         ${section(
           'metadata',
-          '4. Automated Metadata Discovery, AutoTags & OCR',
+          '4. Metadata lookup, AutoTags and OCR',
           `
           <div style="display:flex;flex-direction:column;gap:6px;">
             <label><input type="checkbox" id="cfg-autoparse" ${c.autoParsePdfOnImport ? 'checked' : ''} /> Automatically extract PDF title, authors &amp; DOI on ingestion</label>
@@ -2703,7 +2703,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
 
         ${section(
           'network',
-          '5. Network, University EZProxy & Browser Capture Connector',
+          '5. Network, university proxy and browser capture',
           `
           <div style="display:flex;flex-direction:column;gap:6px;">
             <div class="bibtex-grid-row" style="grid-template-columns:180px 1fr;">
@@ -2719,7 +2719,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
 
         ${section(
           'startup',
-          '6. Startup, Shutdown & Notices',
+          '6. Startup, shutdown and notices',
           `
           <div style="display:flex;justify-content:space-between;align-items:center;">
             <label><input type="checkbox" id="cfg-restore" ${c.restoreTabsOnStartup ? 'checked' : ''} /> Restore open DualTabbedLayout panes on startup</label>
@@ -2729,7 +2729,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
 
         ${section(
           'system',
-          '7. System Storage, Vault & Watch Folders',
+          '7. Storage, vault and watch folders',
           `
           <div style="display:flex;flex-direction:column;gap:8px;">
             <div style="font-size:11.5px;">Active Library ID: <code>${escapeHtml(ctx.activeLibraryId)}</code> · Indexed Documents: <strong>${ctx.docsCount}</strong> · Storage: Portable SQLite WAL + BLAKE3 CAS + Tantivy BM25F</div>
@@ -2755,12 +2755,12 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
 
         ${section(
           'sync',
-          '8. Cloud-Folder Safe Sync & LAN Peer-to-Peer Sync',
+          '8. Shared-folder sync and LAN sync',
           `
           <div style="display:flex;flex-direction:column;gap:8px;">
             <div style="font-size:11.5px;">Last Sync Status: <strong>${escapeHtml(ctx.lastSyncInfo)}</strong> · LAN Listener: <code>${escapeHtml(ctx.daemonStatus.lanListener)}</code></div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-              <button class="aug-small-btn primary" id="cfg-cloud-sync">Replay Cloud-Folder CRDT Op-Logs</button>
+              <button class="aug-small-btn primary" id="cfg-cloud-sync">Sync from shared folder</button>
               <button class="aug-small-btn" id="cfg-lan-start">Start LAN TCP Listener (:24242)</button>
               <input id="cfg-lan-peer" type="text" placeholder="192.168.1.42:24242" style="padding:3px 6px;border:1px solid var(--q-veryverydark);width:155px;" />
               <button class="aug-small-btn" id="cfg-lan-pull">Pull from LAN Peer</button>
@@ -2770,7 +2770,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
 
         ${section(
           'troubleshooting',
-          '9. Troubleshooting, Importers & Interoperability (2×4 Support Grid)',
+          '9. Troubleshooting and importers',
           `
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
             <button class="aug-small-btn" id="cfg-imp-qiqqa">${icon('import', 13)} Import Classic Qiqqa Library</button>
@@ -2784,10 +2784,10 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
 
         ${section(
           'models',
-          '10. Optional Local CPU Model Packs (Permissive MIT / Apache-2.0 Hugging Face ONNX)',
+          '10. Optional on-device model packs (MIT / Apache-2.0 licensed)',
           `
           <div style="display:flex;flex-direction:column;gap:6px;">
-            <div style="font-size:11px;color:var(--q-muted);">100% offline CPU inference with BLAKE3 integrity verification (Model2Vec Potion, BGE-small, PaddleOCR, Kokoro-82M TTS, Whisper; each pack shows its licence):</div>
+            <div style="font-size:11px;color:var(--q-muted);">Each pack is downloaded only when you click it, checked with a BLAKE3 hash, and then runs offline on your CPU. Its licence is shown beside it:</div>
             ${ctx.modelPacks
               .map((p) => {
                 const url = p.default_url ?? DEFAULT_MODEL_PACK_URLS[p.pack_id] ?? '';

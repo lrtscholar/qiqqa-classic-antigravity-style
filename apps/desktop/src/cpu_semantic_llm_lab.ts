@@ -2987,7 +2987,7 @@ function ensureCpuAiLabStyles(): void {
 // ============================================================================
 
 const OLLAMA_CPU_PRESETS: readonly { model: string; role: string }[] = [
-  { model: 'embeddinggemma2', role: 'Apache-2.0 MRL Embedding' },
+  { model: 'embeddinggemma2', role: 'Optional embedding model (Apache-2.0)' },
   { model: 'qwen3:0.6b', role: 'Ultra-Fast CPU Chat (400MB)' },
   { model: 'qwen3:1.7b', role: 'Balanced CPU Reasoning' },
   { model: 'gemma4:e2b', role: 'Edge Scholarly Synthesis' },
@@ -3006,12 +3006,12 @@ function renderEngineAndBenchmarkDrawerHtml(
   return `
     <div class="cai-drawer">
       <div class="cai-row-between">
-        <strong>Local hashed Matryoshka-style embeddings with EmbeddingGemma-style task prefixes &amp; hybrid keyword + vector ranking (BM25F/RRF/MMR)</strong>
-        <span class="cai-badge cai-badge-accent">Active Slice: ${eng.dim}d (${eng.dim * 4} B/vec)</span>
+        <strong title="Hashed Matryoshka-style vectors with task prefixes; ranking blends BM25F keyword scores and vector similarity (RRF), with MMR diversity.">Search engine settings: on-device vectors plus keyword ranking</strong>
+        <span class="cai-badge cai-badge-accent">Vector size: ${eng.dim} numbers (${eng.dim * 4} bytes each)</span>
       </div>
       <div class="cai-row">
         <div>
-          <div class="cai-muted">Matryoshka Dimension</div>
+          <div class="cai-muted" title="Smaller vectors are faster and use less memory; larger ones rank more precisely.">Vector size (smaller = faster)</div>
           <div class="cai-row" style="margin-top:4px;">
             ${([128, 256, 512, 768] as const)
               .map(
@@ -3022,7 +3022,7 @@ function renderEngineAndBenchmarkDrawerHtml(
           </div>
         </div>
         <div>
-          <div class="cai-muted">Task-Steered Prompt Prefix</div>
+          <div class="cai-muted" title="A short prefix tells the encoder what kind of search you are running.">Search purpose</div>
           <select class="cai-select" id="cai-eng-task" style="width:auto;min-width:245px;margin-top:4px;">
             <option value="search" ${eng.task === 'search' ? 'selected' : ''}>task: search result | query: …</option>
             <option value="qa" ${eng.task === 'qa' ? 'selected' : ''}>task: question answering | query: …</option>
@@ -3033,34 +3033,34 @@ function renderEngineAndBenchmarkDrawerHtml(
       </div>
       <div class="cai-row">
         <div class="cai-slider-group">
-          <label><span>BM25F Term Saturation (k1)</span><span id="cai-lbl-k1">${eng.bm25K1.toFixed(2)}</span></label>
+          <label><span title="BM25F k1: how quickly repeated words stop adding to a match">Repeated-word weight (k1)</span><span id="cai-lbl-k1">${eng.bm25K1.toFixed(2)}</span></label>
           <input type="range" id="cai-rng-k1" min="0.5" max="3.0" step="0.05" value="${eng.bm25K1}" />
         </div>
         <div class="cai-slider-group">
-          <label><span>BM25F Length Norm (b)</span><span id="cai-lbl-b">${eng.bm25B.toFixed(2)}</span></label>
+          <label><span title="BM25F b: how much long passages are penalised">Long-passage penalty (b)</span><span id="cai-lbl-b">${eng.bm25B.toFixed(2)}</span></label>
           <input type="range" id="cai-rng-b" min="0" max="1" step="0.05" value="${eng.bm25B}" />
         </div>
         <div class="cai-slider-group">
-          <label><span>RRF Rank Constant (k)</span><span id="cai-lbl-rrf">${eng.rrfK}</span></label>
+          <label><span title="Reciprocal Rank Fusion k: how evenly keyword and vector rankings are blended">Blend keyword + vector (k)</span><span id="cai-lbl-rrf">${eng.rrfK}</span></label>
           <input type="range" id="cai-rng-rrf" min="10" max="120" step="5" value="${eng.rrfK}" />
         </div>
         <div class="cai-slider-group">
-          <label><span>MMR Diversity (λ)</span><span id="cai-lbl-mmr">${eng.mmrLambda.toFixed(2)}</span></label>
+          <label><span title="Maximal Marginal Relevance: 1 = pure relevance, lower = more varied results">Relevance vs. variety</span><span id="cai-lbl-mmr">${eng.mmrLambda.toFixed(2)}</span></label>
           <input type="range" id="cai-rng-mmr" min="0" max="1" step="0.05" value="${eng.mmrLambda}" />
         </div>
       </div>
       <div>
-        <div class="cai-muted" style="margin-bottom:4px;">Live Matryoshka Truncation &amp; Int8 Quantization Benchmark (Current Corpus)</div>
+        <div class="cai-muted" style="margin-bottom:4px;">Speed and memory at each vector size, measured on your library</div>
         <table class="cai-table">
           <thead>
             <tr>
-              <th>MRL Slice</th>
-              <th>FP32 Bytes/Vec</th>
-              <th>Int8 Bytes/Vec</th>
-              <th>Corpus Vector RAM</th>
-              <th>CPU Latency</th>
-              <th>Recall@5 vs 768d</th>
-              <th>Int8 Cosine Fidelity</th>
+              <th>Vector size</th>
+              <th>Bytes per paper chunk</th>
+              <th>Compressed (int8)</th>
+              <th>Memory for library</th>
+              <th>Search time</th>
+              <th title="Share of the top-5 results that match the full 768-number vectors">Top-5 agreement</th>
+              <th title="Cosine similarity between compressed and full vectors">Compression accuracy</th>
             </tr>
           </thead>
           <tbody>
@@ -3270,8 +3270,8 @@ function renderSearchToolHtml(
         </div>
       </div>
       <div class="cai-row-between cai-muted">
-        <span>Scanned <strong>${detailed.totalPassages}</strong> passages in <strong>${detailed.elapsedMs} ms</strong> using <code>${escapeHtml(formatEmbeddingGemmaTaskPrefix(state.engine.task))}</code> (${state.engine.dim}d MRL, MMR λ=${state.engine.mmrLambda.toFixed(2)})</span>
-        <span>${detailed.queryConcepts.length > 0 ? `Expanded Concepts: <strong>${escapeHtml(detailed.queryConcepts.join(' • '))}</strong>` : 'Direct stem + subword trigram + dense MRL projection'}</span>
+        <span>Scanned <strong>${detailed.totalPassages}</strong> passages in <strong>${detailed.elapsedMs} ms</strong> using <code>${escapeHtml(formatEmbeddingGemmaTaskPrefix(state.engine.task))}</code> (${state.engine.dim}-number vectors, variety ${(1 - state.engine.mmrLambda).toFixed(2)})</span>
+        <span>${detailed.queryConcepts.length > 0 ? `Expanded Concepts: <strong>${escapeHtml(detailed.queryConcepts.join(' • '))}</strong>` : 'Matched on word stems, word fragments and vector similarity'}</span>
       </div>
     </div>
 
@@ -4042,15 +4042,15 @@ export function renderCpuSemanticLlmLabTab(
               <span class="cai-badge">${ctx.items.length} Papers • ${totalPassages} Passages (${ramKb} KB)</span>
             </div>
             <div class="cai-subtitle">
-              Local-first hybrid search: BM25F keyword ranking + hashed vectors, fused with RRF and diversified with MMR. Works offline on CPU; connect a local Ollama / llama.cpp model for model-based answers.
+              Search, question-answering and claim checks over your own PDFs, combining keyword matches with on-device vectors. Works offline on your CPU; connect a local Ollama or llama.cpp model if you want model-written answers.
             </div>
           </div>
           <div class="cai-header-actions">
             <button type="button" class="cai-btn ${state.engine.showEngineDrawer ? 'cai-btn-active' : ''}" id="cai-toggle-engine">
-              MRL &amp; BM25F Engine (${state.engine.dim}d)
+              Search engine settings (${state.engine.dim}-number vectors)
             </button>
             <button type="button" class="cai-btn ${state.connector.showConnectorDrawer ? 'cai-btn-active' : ''}" id="cai-toggle-connector">
-              ${state.connector.lastStatus === 'online' ? '● ' : ''}Local CPU LLM Connector
+              ${state.connector.lastStatus === 'online' ? '● ' : ''}Local model connection (optional)
             </button>
             <button type="button" class="cai-btn ${state.showCatalogDrawer ? 'cai-btn-active' : ''}" id="cai-toggle-catalog">
               ${CPU_AI_LAB_FEATURE_CATALOG.length} CPU Features

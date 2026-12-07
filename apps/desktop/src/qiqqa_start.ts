@@ -966,7 +966,7 @@ function renderHomeHubGrid(
               </div>
               <div style="margin-top:7px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;">
                 <strong style="color:var(--q-text);">🎯 Sprint Goal:</strong>
-                <input id="sp-sprint-intention" value="${escapeHtml(focusProd.sprintIntention)}" placeholder="Declare your 25m/50m deep-work objective..." style="flex:1;min-width:190px;padding:3px 7px;font-size:11px;" />
+                <input id="sp-sprint-intention" aria-label="Focus sprint goal" value="${escapeHtml(focusProd.sprintIntention)}" placeholder="Declare your 25m/50m deep-work objective..." style="flex:1;min-width:190px;padding:3px 7px;font-size:11px;" />
               </div>
             </div>
 
@@ -1238,7 +1238,7 @@ function renderHomeHubGrid(
                         t.priority === 'high' ? '#dc2626' : t.priority === 'medium' ? '#d97706' : '#0284c7';
                       return `
                         <div class="q-todo-row ${t.done ? 'done' : ''}">
-                          <input type="checkbox" data-todo-chk="${escapeHtml(t.id)}" ${t.done ? 'checked' : ''} />
+                          <input type="checkbox" data-todo-chk="${escapeHtml(t.id)}" ${t.done ? 'checked' : ''} aria-label="Done: ${escapeHtml(t.text)}" />
                           <div style="flex:1;min-width:0;">
                             <div style="font-size:12px;line-height:1.35;${t.done ? 'text-decoration:line-through;color:var(--q-muted);' : 'color:var(--q-text);font-weight:500;'}">
                               ${escapeHtml(t.text)}

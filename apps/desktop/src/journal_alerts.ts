@@ -1245,7 +1245,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
                       data-jw-alert="${escapeHtml(al.id)}"
                       style="flex:1;min-width:0;overflow:hidden;padding:4px 6px;border-radius:4px;text-align:left;"
                     >
-                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">🔖 ${escapeHtml(al.label)}</span>
+                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(al.label)}">🔖 ${escapeHtml(al.label)}</span>
                     </button>
                     <button class="aug-small-btn" data-jw-del-alert="${escapeHtml(al.id)}" title="Remove saved filter" style="flex-shrink:0;padding:1px 5px;">✕</button>
                   </div>`

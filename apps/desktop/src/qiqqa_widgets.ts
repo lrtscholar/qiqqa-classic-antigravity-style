@@ -803,43 +803,43 @@ export function renderDocumentMetadataControlsPanel(
                     </select>
                   </div>
                   <div class="bibtex-grid-row">
-                    <label><strong>Key</strong></label>
+                    <label for="dm-bib-key"><strong>Key</strong></label>
                     <input id="dm-bib-key" value="${escapeHtml(doc.citekey)}" />
                   </div>
                   <div class="bibtex-grid-row">
-                    <label><strong>title</strong></label>
+                    <label for="dm-bib-f-title"><strong>title</strong></label>
                     <input id="dm-bib-f-title" value="${escapeHtml(doc.title)}" />
                   </div>
                   <div class="bibtex-grid-row">
-                    <label><strong>author</strong></label>
+                    <label for="dm-bib-f-author"><strong>author</strong></label>
                     <input id="dm-bib-f-author" value="${escapeHtml(doc.authors_display)}" />
                   </div>
                   <div class="bibtex-grid-row">
-                    <label><strong>year</strong></label>
+                    <label for="dm-bib-f-year"><strong>year</strong></label>
                     <input id="dm-bib-f-year" value="${doc.year ?? ''}" />
                   </div>
                   <div class="bibtex-grid-row">
-                    <label>${extra.bibType === 'article' || extra.bibType === 'inproceedings' ? `<strong>${extra.bibType === 'inproceedings' ? 'booktitle' : 'journal'}</strong>` : extra.bibType === 'inproceedings' ? 'booktitle' : 'journal'}</label>
+                    <label for="dm-bib-f-venue">${extra.bibType === 'article' || extra.bibType === 'inproceedings' ? `<strong>${extra.bibType === 'inproceedings' ? 'booktitle' : 'journal'}</strong>` : extra.bibType === 'inproceedings' ? 'booktitle' : 'journal'}</label>
                     <input id="dm-bib-f-venue" value="${escapeHtml(doc.venue)}" />
                   </div>
                   <div class="bibtex-grid-row">
-                    <label>volume</label>
+                    <label for="dm-bib-f-vol">volume</label>
                     <input id="dm-bib-f-vol" value="${escapeHtml(extra.volume)}" />
                   </div>
                   <div class="bibtex-grid-row">
-                    <label>number</label>
+                    <label for="dm-bib-f-num">number</label>
                     <input id="dm-bib-f-num" value="${escapeHtml(extra.number)}" />
                   </div>
                   <div class="bibtex-grid-row">
-                    <label>pages</label>
+                    <label for="dm-bib-f-pages">pages</label>
                     <input id="dm-bib-f-pages" value="${escapeHtml(extra.pages)}" />
                   </div>
                   <div class="bibtex-grid-row">
-                    <label>${extra.bibType === 'book' || extra.bibType === 'incollection' ? '<strong>publisher</strong>' : 'publisher'}</label>
+                    <label for="dm-bib-f-pub">${extra.bibType === 'book' || extra.bibType === 'incollection' ? '<strong>publisher</strong>' : 'publisher'}</label>
                     <input id="dm-bib-f-pub" value="${escapeHtml(extra.publisher)}" />
                   </div>
                   <div class="bibtex-grid-row">
-                    <label>doi</label>
+                    <label for="dm-bib-f-doi">doi</label>
                     <input id="dm-bib-f-doi" value="${escapeHtml(doc.doi ?? '')}" />
                   </div>
                   ${(extra.customBibFields ?? [])
@@ -847,7 +847,7 @@ export function renderDocumentMetadataControlsPanel(
                       (cf, cIdx) => `
                   <div class="bibtex-grid-row" style="grid-template-columns:74px minmax(0,1fr) 18px;">
                     <input data-dm-cf-key="${cIdx}" value="${escapeHtml(cf.key)}" placeholder="field" title="Custom BibTeX field name (searchable via field:value)" style="font-size:10.5px;padding:1px 3px;" />
-                    <input data-dm-cf-val="${cIdx}" value="${escapeHtml(cf.value)}" placeholder="value" />
+                    <input data-dm-cf-val="${cIdx}" value="${escapeHtml(cf.value)}" placeholder="value" aria-label="Value for ${escapeHtml(cf.key || 'custom field')}" />
                     <button data-dm-cf-del="${cIdx}" title="Remove custom field" style="border:none;background:none;cursor:pointer;color:var(--q-muted);padding:0;">×</button>
                   </div>`
                     )
@@ -876,7 +876,7 @@ export function renderDocumentMetadataControlsPanel(
 
           <div class="infobar-item">
             <button class="infobar-header" id="dm-pwd-hdr">
-              <span>Password</span>
+              <span>Unlock encrypted PDF</span>
               <span>${pState.collapsedPassword ? '+' : '−'}</span>
             </button>
             ${

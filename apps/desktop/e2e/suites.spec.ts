@@ -32,6 +32,10 @@ test('every suite renders accessibly at this persona viewport', async ({ page, p
     if (r.clippedCount) problems.push(`${label}: clipped ${JSON.stringify(r.clipped)}`);
     if (r.hOverflow) problems.push(`${label}: horizontal page overflow`);
     if (r.statusbarH > 36) problems.push(`${label}: status bar ${r.statusbarH}px`);
+    if (r.svgOverlapCount) problems.push(`${label}: overlapping chart labels ${JSON.stringify(r.svgOverlaps)}`);
+    if (r.unnamedCount) problems.push(`${label}: controls without accessible names ${JSON.stringify(r.unnamedControls)}`);
+    if (r.silentTruncationCount) problems.push(`${label}: truncated text without full-text tooltip ${JSON.stringify(r.silentTruncation)}`);
+    if (process.env.AUDIT_REPORT) console.log('AUDIT', label, JSON.stringify({ trunc: r.silentTruncation, tc: r.silentTruncationCount, unnamed: r.unnamedControls, uc: r.unnamedCount }));
   }
   expect(problems).toEqual([]);
   expect(pageErrors).toEqual([]);

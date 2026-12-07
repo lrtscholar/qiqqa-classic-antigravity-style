@@ -535,3 +535,18 @@
 [data-toolbar-mode='standard'] .aug-toolbar-left .aug-tb-caption {
   white-space: nowrap;
 }
+
+/* Short viewports (e.g. 1024x576 at 125%): keep every Filter Explorer facet tab reachable. */
+@media (max-height: 640px) {
+  .side-tab-btn {
+    padding: 4px 2px;
+    font-size: 10.5px;
+  }
+  .side-tab-strip {
+    scrollbar-width: thin;
+  }
+  .side-tab-strip::-webkit-scrollbar {
+    display: block;
+    width: 4px;
+  }
+}

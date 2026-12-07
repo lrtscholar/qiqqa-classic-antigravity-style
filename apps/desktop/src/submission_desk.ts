@@ -219,7 +219,7 @@ export function renderSubmissionDeskTab(container: HTMLElement, ctx: SubmissionD
       <ul class="sd-checks" style="list-style:none;padding:0;margin:6px 0;">
         ${report.checks
           .map(
-            (c) => `<li class="sd-check sd-${c.status}"><span class="sd-status">${statusGlyph(c.status)}</span> <strong>${escapeHtml(c.label)}</strong><br/><span class="sd-detail">${escapeHtml(c.detail)}</span></li>`
+            (c) => `<li class="sd-check sd-${c.status}" data-check-id="${escapeHtml(c.id)}"><span class="sd-status">${statusGlyph(c.status)}</span> <strong>${escapeHtml(c.label)}</strong><br/><span class="sd-detail">${escapeHtml(c.detail)}</span></li>`
           )
           .join('')}
       </ul>

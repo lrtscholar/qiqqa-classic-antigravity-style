@@ -1224,7 +1224,7 @@ function renderShelf3dSubTab(
     controlsRow.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
     controlsRow.innerHTML = `
       <button class="s3g-btn" data-nav="prev">◀ Prev</button>
-      <input type="range" id="s3g-scrubber" min="0" max="${Math.max(0, orderedDocs.length - 1)}" value="${state.activeIndex}" style="flex:1;min-width:140px;accent-color:var(--q-link);" />
+      <input type="range" id="s3g-scrubber" aria-label="Scroll through shelf" min="0" max="${Math.max(0, orderedDocs.length - 1)}" value="${state.activeIndex}" style="flex:1;min-width:140px;accent-color:var(--q-link);" />
       <button class="s3g-btn" data-nav="next">Next ▶</button>
       <button class="s3g-btn" id="s3g-flip-btn">↺ Flip 3D Card (180°)</button>
       <button class="s3g-btn active" id="s3g-open-btn">Open in Reader</button>
@@ -1662,7 +1662,7 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
         const cur = docs[cIdx];
         if (cur) {
           caption.innerHTML = `
-            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>${esc(cur.title)}</strong> · ${esc(cur.authors_display)} (${cur.year ?? 'n.d.'})</span>
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(`${cur.title} · ${cur.authors_display} (${cur.year ?? 'n.d.'})`)}"><strong>${esc(cur.title)}</strong> · ${esc(cur.authors_display)} (${cur.year ?? 'n.d.'})</span>
             <span style="display:inline-flex;gap:4px;flex-shrink:0;">
               <button class="s3g-btn" data-strip="prev">◀</button>
               <button class="s3g-btn" data-strip="next">▶</button>
@@ -3122,18 +3122,10 @@ function inlineSvgThemeVariables(rawSvg: string): { svgText: string; surfaceBg: 
 }
 
 function roleBadgeStyle(role: PaperRoleBadge): string {
-  switch (role) {
-    case 'Seminal Root':
-      return 'background:#fef3c7;color:#92400e;border-color:#f59e0b;';
-    case 'Research Frontier':
-      return 'background:#dcfce7;color:#166534;border-color:#22c55e;';
-    case 'Structural Bridge':
-      return 'background:#f3e8ff;color:#6b21a8;border-color:#a855f7;';
-    case 'Isolated':
-      return 'background:#f1f5f9;color:#475569;border-color:#94a3b8;';
-    default:
-      return 'background:#dbeafe;color:#1e40af;border-color:#3b82f6;';
-  }
+  // Theme-aware: tint the active surface with the role colour and keep the
+  // palette's own text colour, so the chip stays legible in day and night themes.
+  const c = roleStrokeColor(role);
+  return `background:color-mix(in srgb, ${c} 16%, var(--q-surface));color:var(--q-text);border-color:${c};`;
 }
 
 function roleStrokeColor(role: PaperRoleBadge): string {
@@ -3425,10 +3417,44 @@ function renderCitationGalaxySubTab(
     const yMin = years.length ? Math.min(...years) : 2018;
     const yMax = years.length ? Math.max(...years) : 2026;
 
-    const nodeScreenPos = (r: PaperCentralityRow): [number, number] => [
-      padL + r.xNorm * (svgW - padL - padR),
-      svgH - padB - r.yNorm * (svgH - padT - padB),
-    ];
+    // Nodes keep their year (x) and connectivity (y) positions, then a short relaxation pass pushes
+    // apart circles that would overlap (papers from the same year with similar degree).
+    const nodeRadius = (r: PaperCentralityRow) => clamp(7 + (r.inDegree + r.outDegree) * 1.9 + r.pagerank * 14, 7.5, 20);
+    const relaxed = new Map<string, [number, number]>();
+    for (const r of centralityRows) {
+      relaxed.set(r.doc.id, [padL + r.xNorm * (svgW - padL - padR), svgH - padB - r.yNorm * (svgH - padT - padB)]);
+    }
+    for (let iter = 0; iter < 40; iter++) {
+      let moved = false;
+      for (let a = 0; a < centralityRows.length; a++) {
+        for (let b = a + 1; b < centralityRows.length; b++) {
+          const pa = relaxed.get(centralityRows[a].doc.id)!;
+          const pb = relaxed.get(centralityRows[b].doc.id)!;
+          const minD = nodeRadius(centralityRows[a]) + nodeRadius(centralityRows[b]) + 6;
+          const dx = pb[0] - pa[0];
+          const dy = pb[1] - pa[1];
+          const d = Math.hypot(dx, dy);
+          if (d >= minD) continue;
+          moved = true;
+          const push = (minD - d) / 2 + 0.5;
+          const ux = d > 0.01 ? dx / d : 0;
+          const uy = d > 0.01 ? dy / d : 1;
+          pa[0] -= ux * push * 0.4;
+          pb[0] += ux * push * 0.4;
+          pa[1] -= uy * push;
+          pb[1] += uy * push;
+        }
+      }
+      for (const p of relaxed.values()) {
+        p[0] = clamp(p[0], padL, svgW - padR);
+        p[1] = clamp(p[1], padT + 14, svgH - padB - 6);
+      }
+      if (!moved) break;
+    }
+    const nodeScreenPos = (r: PaperCentralityRow): [number, number] => {
+      const p = relaxed.get(r.doc.id);
+      return p ? [p[0], p[1]] : [padL + r.xNorm * (svgW - padL - padR), svgH - padB - r.yNorm * (svgH - padT - padB)];
+    };
 
     let defs = `<defs>
       <marker id="s3g-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -3477,6 +3503,52 @@ function renderCitationGalaxySubTab(
 
     // Paper Nodes
     let nodesSvg = '';
+    // Collision-aware label placement: labels avoid other labels and every node circle. Each label
+    // tries above, below, right, left, then stepped offsets; if no slot is free it is omitted and the
+    // node keeps its hover title with the full reference.
+    type Box = { x0: number; x1: number; y0: number; y1: number; owner: string };
+    const radOf = nodeRadius;
+    const obstacles: Box[] = centralityRows.map((r) => {
+      const [cx, cy] = nodeScreenPos(r);
+      const rad = radOf(r) + 2;
+      return { x0: cx - rad, x1: cx + rad, y0: cy - rad, y1: cy + rad, owner: r.doc.id };
+    });
+    const labelPos = new Map<string, { x: number; y: number; anchor: 'middle' | 'start' | 'end' }>();
+    const labelOrder = [...centralityRows].sort((a, b) => b.pagerank - a.pagerank);
+    for (const r of labelOrder) {
+      const [cx, cy] = nodeScreenPos(r);
+      const rad = radOf(r);
+      const text = `${r.doc.authors_display.split(/[;,]/)[0].slice(0, 14)} (${r.doc.year ?? 'n.d.'})`;
+      const w = text.length * 5.9 + 6;
+      const h = 12;
+      const cands: { x: number; y: number; anchor: 'middle' | 'start' | 'end' }[] = [
+        { x: cx, y: cy - rad - 5, anchor: 'middle' },
+        { x: cx, y: cy + rad + 13, anchor: 'middle' },
+        { x: cx + rad + 5, y: cy + 4, anchor: 'start' },
+        { x: cx - rad - 5, y: cy + 4, anchor: 'end' },
+        { x: cx, y: cy - rad - 19, anchor: 'middle' },
+        { x: cx, y: cy + rad + 27, anchor: 'middle' },
+        { x: cx + rad + 5, y: cy - rad - 5, anchor: 'start' },
+        { x: cx - rad - 5, y: cy - rad - 5, anchor: 'end' },
+        { x: cx + rad + 5, y: cy + rad + 13, anchor: 'start' },
+        { x: cx - rad - 5, y: cy + rad + 13, anchor: 'end' },
+        { x: cx, y: cy - rad - 33, anchor: 'middle' },
+        { x: cx, y: cy + rad + 41, anchor: 'middle' },
+      ];
+      for (const c of cands) {
+        const x0 = c.anchor === 'middle' ? c.x - w / 2 : c.anchor === 'start' ? c.x : c.x - w;
+        const box: Box = { x0, x1: x0 + w, y0: c.y - h + 2, y1: c.y + 2, owner: r.doc.id };
+        if (box.y0 < padT - 4 || box.y1 > svgH - padB + 4 || box.x0 < 2 || box.x1 > svgW - 2) continue;
+        const hit = obstacles.some(
+          (b) => !(b.owner === r.doc.id && b.y1 - b.y0 > h) && box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0
+        );
+        if (!hit) {
+          obstacles.push(box);
+          labelPos.set(r.doc.id, c);
+          break;
+        }
+      }
+    }
     for (const r of centralityRows) {
       const [cx, cy] = nodeScreenPos(r);
       const deg = r.inDegree + r.outDegree;
@@ -3492,7 +3564,12 @@ function renderCitationGalaxySubTab(
       nodesSvg += `
         <g class="s3g-cit-node" data-doc-id="${esc(r.doc.id)}" style="cursor:pointer;">
           <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${rad.toFixed(1)}" fill="${fill}" fill-opacity="0.88" stroke="${ringStroke}" stroke-width="${ringW}"/>
-          <text x="${cx.toFixed(1)}" y="${(cy - rad - 5).toFixed(1)}" text-anchor="middle" fill="var(--q-text)" font-size="10" font-weight="700">${xmlEsc(shortLabel)}</text>
+          ${(() => {
+            const lp = labelPos.get(r.doc.id);
+            return lp
+              ? `<text x="${lp.x.toFixed(1)}" y="${lp.y.toFixed(1)}" text-anchor="${lp.anchor}" fill="var(--q-text)" font-size="10" font-weight="700" stroke="var(--q-surface, var(--q-verylight))" stroke-width="3" stroke-linejoin="round" paint-order="stroke">${xmlEsc(shortLabel)}</text>`
+              : '';
+          })()}
           <title>${xmlEsc(`${r.doc.title} [${r.role}] · In:${r.inDegree} Out:${r.outDegree} PR:${r.pagerank.toFixed(3)}`)}</title>
         </g>
       `;

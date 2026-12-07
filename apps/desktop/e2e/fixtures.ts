@@ -28,10 +28,38 @@ window.__folioAudit = function () {
     if((cs.overflow==='hidden'||cs.overflowX==='hidden')&&cs.textOverflow!=='ellipsis'&&el.scrollWidth>el.clientWidth+2&&cs.whiteSpace==='nowrap')
       clipped.push({t:el.textContent.trim().slice(0,40),id:el.id,cls:String(el.className||'').slice(0,30)});
   }
+  // SVG labels: visible <text> boxes inside the same <svg> must not overlap each other.
+  const svgOverlaps=[];
+  for(const svg of document.querySelectorAll('svg')){
+    const sr=svg.getBoundingClientRect(); if(sr.width<40||sr.height<40||sr.bottom<0||sr.top>innerHeight) continue;
+    const boxes=[];
+    for(const t of svg.querySelectorAll('text')){const tx=(t.textContent||'').trim(); if(tx.length<2) continue; const cs=getComputedStyle(t); if(cs.visibility==='hidden'||cs.display==='none'||Number(cs.opacity)<0.4) continue; const b=t.getBoundingClientRect(); if(b.width<2) continue; boxes.push({tx,b});}
+    for(let i=0;i<boxes.length;i++)for(let j=i+1;j<boxes.length;j++){const a=boxes[i].b,c=boxes[j].b;const ox=Math.min(a.right,c.right)-Math.max(a.left,c.left);const oy=Math.min(a.bottom,c.bottom)-Math.max(a.top,c.top);if(ox>2&&oy>3)svgOverlaps.push(boxes[i].tx.slice(0,24)+' / '+boxes[j].tx.slice(0,24));}
+  }
+  // Ellipsis-truncated text must expose its full text (title, aria-label or an ancestor's title).
+  const silentTruncation=[];
+  for(const el of document.querySelectorAll('body *')){
+    if(!(el instanceof HTMLElement)) continue; const cs=getComputedStyle(el);
+    if(cs.textOverflow!=='ellipsis'||el.scrollWidth<=el.clientWidth+2) continue;
+    const r=el.getBoundingClientRect(); if(r.width<2||r.bottom<0||r.top>innerHeight) continue;
+    if(!(el.textContent||'').trim()||el.closest('[title],[aria-label],[data-audit-skip],select,option')) continue;
+    silentTruncation.push((el.textContent||'').trim().slice(0,40));
+  }
+  // Every visible interactive control needs an accessible name.
+  const unnamed=[];
+  for(const el of document.querySelectorAll('button,a[href],input:not([type=hidden]),select,textarea,[role=button],[role=tab]')){
+    const r=el.getBoundingClientRect(); if(r.width<2||r.height<2||r.bottom<0||r.top>innerHeight) continue;
+    if(el.closest('[data-audit-skip],.cm-editor')) continue;
+    const name=(el.getAttribute('aria-label')||el.getAttribute('title')||el.getAttribute('placeholder')||(el.labels&&el.labels[0]&&el.labels[0].textContent)||(el.getAttribute('aria-labelledby')&&document.getElementById(el.getAttribute('aria-labelledby'))?.textContent)||(el.tagName==='SELECT'?'':el.textContent)||(el.tagName==='SELECT'&&el.selectedOptions[0]?el.selectedOptions[0].textContent:'')||(el.type==='submit'||el.type==='button'?el.value:'')||'').trim();
+    if(!name) unnamed.push(el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(el.className?'.'+String(el.className).split(' ')[0]:''));
+  }
   const sb=document.querySelector('.qiqqa-statusbar');
   return {checked,fails:fails.length,failSamples:fails.slice(0,10),clipped:clipped.slice(0,10),clippedCount:clipped.length,
     hOverflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+1,
-    statusbarH:sb?Math.round(sb.getBoundingClientRect().height):0};
+    statusbarH:sb?Math.round(sb.getBoundingClientRect().height):0,
+    svgOverlaps:svgOverlaps.slice(0,10),svgOverlapCount:svgOverlaps.length,
+    silentTruncation:silentTruncation.slice(0,10),silentTruncationCount:silentTruncation.length,
+    unnamedControls:unnamed.slice(0,10),unnamedCount:unnamed.length};
 };`;
 
 export interface AuditResult {
@@ -42,6 +70,12 @@ export interface AuditResult {
   clippedCount: number;
   hOverflow: boolean;
   statusbarH: number;
+  svgOverlaps: string[];
+  svgOverlapCount: number;
+  silentTruncation: string[];
+  silentTruncationCount: number;
+  unnamedControls: string[];
+  unnamedCount: number;
 }
 
 export async function audit(page: Page): Promise<AuditResult> {
@@ -49,10 +83,14 @@ export async function audit(page: Page): Promise<AuditResult> {
 }
 
 export function expectAccessible(r: AuditResult, where: string) {
+  if (process.env.AUDIT_REPORT) console.log('AUDIT', where, JSON.stringify({ svg: r.svgOverlaps, trunc: r.silentTruncation, tc: r.silentTruncationCount, unnamed: r.unnamedControls, uc: r.unnamedCount }));
   expect(r.failSamples, `${where}: text below WCAG AA contrast`).toEqual([]);
   expect(r.clipped, `${where}: hard-clipped text`).toEqual([]);
   expect(r.hOverflow, `${where}: page scrolls horizontally`).toBe(false);
   expect(r.statusbarH, `${where}: status bar wrapped to more than one row`).toBeLessThanOrEqual(36);
+  expect(r.svgOverlaps, `${where}: overlapping chart labels`).toEqual([]);
+  expect(r.unnamedControls, `${where}: controls without accessible names`).toEqual([]);
+  expect(r.silentTruncation, `${where}: truncated text without full-text tooltip`).toEqual([]);
 }
 
 /** Opens the command palette and runs the first action matching `query`. */

@@ -43,7 +43,10 @@ test('Submission Desk flags an over-long abstract and identity leaks', async ({ 
   await page.locator('#sd-paste').blur();
   await page.locator('#sd-authors').fill('Jane Doe');
   await page.locator('#sd-authors').blur();
-  await expect(page.locator('.sd-check.sd-fail').first()).toBeVisible();
+  const abstractCheck = page.locator('.sd-check[data-check-id="abstract"]');
+  await expect(abstractCheck).toHaveClass(/sd-fail/);
+  await expect(abstractCheck).toContainText('240 / 200 words');
+  await expect(abstractCheck).toContainText('40 over');
   await expect(page.locator('.sd-findings')).toContainText(/grant|self/i);
   await page.locator('#sd-deadline').fill(new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10));
   await page.locator('#sd-plan-form button[type=submit]').click();
@@ -88,5 +91,45 @@ test('Research Sync panel lists propagation rules', async ({ page, pageErrors })
   await expect(dlg).toContainText(/Obsidian/);
   await expect(dlg).toContainText(/Synthesis Matrix/);
   expectAccessible(await audit(page), 'Research Sync');
+  expect(pageErrors).toEqual([]);
+});
+
+test('Open Discovery parses live OpenAlex results and reports unavailable sources', async ({ page, pageErrors }) => {
+  // Registered after the fixture's offline route, so this one answers OpenAlex; the rest stay offline.
+  await page.route(/^https:\/\/api\.openalex\.org\/works\?search=/, (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        results: [
+          {
+            id: 'https://openalex.org/W1', title: 'Absorptive capacity: A new perspective on learning and innovation',
+            publication_year: 1990, doi: 'https://doi.org/10.2307/2393553', cited_by_count: 50000,
+            authorships: [{ author: { display_name: 'Wesley M. Cohen' } }, { author: { display_name: 'Daniel A. Levinthal' } }],
+            primary_location: { source: { display_name: 'Administrative Science Quarterly' }, landing_page_url: 'https://doi.org/10.2307/2393553' },
+            abstract_inverted_index: { Absorptive: [0], capacity: [1], matters: [2] },
+          },
+          {
+            id: 'https://openalex.org/W2', display_name: 'Dynamic capabilities and strategic management', publication_year: 1997,
+            authorships: [{ author: { display_name: 'David J. Teece' } }], primary_location: { source: { display_name: 'Strategic Management Journal' } },
+            best_oa_location: { pdf_url: 'https://example.org/teece.pdf' },
+          },
+        ],
+      }),
+    })
+  );
+  await boot(page);
+  await runPaletteAction(page, 'Open Discovery');
+  await page.locator('#od-q').fill('capabilities');
+  await page.locator('#od-search-form button[type=submit]').click();
+  const status = page.locator('.od-root [role=status]').first();
+  await expect(status).toContainText('Added 2 new');
+  await expect(status).toContainText(/Unavailable right now: .*Semantic Scholar/);
+  await page.locator('#od-filter').fill('');
+  await expect(page.locator('.od-item')).toHaveCount(2);
+  await expect(page.locator('.od-item').first()).toContainText(/Cohen|Teece/);
+  await expect(page.locator('.od-root')).toContainText('Absorptive capacity matters');
+  await page.locator('#od-oa').check();
+  await expect(page.locator('.od-item')).toHaveCount(1);
+  await expect(page.locator('.od-item')).toContainText('Teece');
   expect(pageErrors).toEqual([]);
 });

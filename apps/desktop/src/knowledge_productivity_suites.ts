@@ -1602,6 +1602,13 @@ function ensureKnowledgeSuiteStyles(): void {
       overflow: hidden;
     }
     /* --- Three-column & Split Panes --- */
+    .fks-sidebar .fks-input,
+    .fks-sidebar .fks-select {
+      min-width: 0;
+      max-width: 100%;
+      text-overflow: ellipsis;
+    }
+    .fks-sidebar > * { min-width: 0; max-width: 100%; }
     .fks-sidebar {
       width: 256px;
       min-width: 215px;
@@ -3273,7 +3280,7 @@ function renderObsidianMarkdownToHtml(
           const isChecked = chk[1].toLowerCase() === 'x';
           items.push(
             `<li style="list-style:none;margin-left:-16px;display:flex;align-items:flex-start;gap:6px;">
-              <input type="checkbox" data-fks-md-line="${lineIndex}" ${isChecked ? 'checked' : ''} style="margin-top:3px;cursor:pointer;" />
+              <input type="checkbox" data-fks-md-line="${lineIndex}" ${isChecked ? 'checked' : ''} aria-label="${escapeHtml(`Task: ${chk[2].replace(/[[\]*_`#]/g, '').slice(0, 120)}`)}" style="margin-top:3px;cursor:pointer;" />
               <span style="${isChecked ? 'text-decoration:line-through;opacity:0.72;' : ''}">${renderInlineAcademicMarkdown(chk[2], vaultNotes, docs)}</span>
             </li>`
           );
@@ -3888,7 +3895,7 @@ function renderObsidianSubSuite(
         ${notesInFolder
           .map(
             (n) => `<div class="fks-note-item ${n.id === activeNote.id ? 'is-active' : ''}" data-obs-select-note="${escapeHtml(n.id)}">
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${n.pinned ? '📌 ' : ''}${escapeHtml(n.title)}</span>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(n.title)}">${n.pinned ? '📌 ' : ''}${escapeHtml(n.title)}</span>
               <span style="font-size:10px;opacity:0.7;">${n.frontmatter.status === 'evergreen' ? '🌲' : n.frontmatter.status === 'budding' ? '🌿' : n.frontmatter.status === 'literature' ? '📖' : n.frontmatter.status === 'log' ? '🗓️' : '🌱'}</span>
             </div>`
           )
@@ -4205,7 +4212,7 @@ function renderObsidianSubSuite(
         ctx.docs.length > 0
           ? `<div style="display:flex;gap:4px;">
               <select class="fks-select" id="obs-lit-doc-picker" style="flex:1;font-size:11px;">
-                <option value="">Sync LitNote from @Paper…</option>
+                <option value="">Make literature note from paper…</option>
                 ${ctx.docs.map((d) => `<option value="${escapeHtml(d.id)}">@${escapeHtml(d.citekey || d.id.slice(0, 8))} — ${escapeHtml(d.title.slice(0, 34))}</option>`).join('')}
               </select>
             </div>`
@@ -4259,7 +4266,7 @@ function renderObsidianSubSuite(
               ${pinnedNotes
                 .map(
                   (n) =>
-                    `<div class="fks-note-item ${n.id === activeNote.id ? 'is-active' : ''}" data-obs-select-note="${escapeHtml(n.id)}"><span>📌 ${escapeHtml(n.title)}</span></div>`
+                    `<div class="fks-note-item ${n.id === activeNote.id ? 'is-active' : ''}" data-obs-select-note="${escapeHtml(n.id)}"><span title="${escapeHtml(n.title)}">📌 ${escapeHtml(n.title)}</span></div>`
                 )
                 .join('')}
             </div>`
@@ -5854,29 +5861,30 @@ function renderNotionSubSuite(
     const val = row.cells[prop.id];
     const rid = escapeHtml(row.id);
     const pid = escapeHtml(prop.id);
+    const aria = `aria-label="${escapeHtml(prop.name)}"`;
 
     if (prop.type === 'title') {
       return `<div style="display:flex;align-items:center;gap:5px;min-width:210px;">
-        <input class="fks-input" data-db-cell="${rid}::${pid}" value="${escapeHtml(String(val ?? ''))}" style="flex:1;font-weight:600;border-color:transparent;background:transparent;" />
+        <input class="fks-input" data-db-cell="${rid}::${pid}" ${aria} value="${escapeHtml(String(val ?? ''))}" style="flex:1;font-weight:600;border-color:transparent;background:transparent;" />
         <button class="fks-btn fks-btn-xs" data-db-peek="${rid}" title="Open Side-Peek Page">◧ Peek</button>
       </div>`;
     }
     if (prop.type === 'status' || prop.type === 'priority' || prop.type === 'select') {
       const opts = prop.options || [];
       const current = String(val ?? '');
-      return `<select class="fks-select" data-db-cell="${rid}::${pid}" style="min-width:115px;">
+      return `<select class="fks-select" data-db-cell="${rid}::${pid}" ${aria} style="min-width:115px;">
         <option value="">—</option>
         ${opts.map((o) => `<option value="${escapeHtml(o)}" ${o === current ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}
       </select>`;
     }
     if (prop.type === 'date') {
-      return `<input type="date" class="fks-input" data-db-cell="${rid}::${pid}" value="${escapeHtml(String(val ?? '').slice(0, 10))}" style="width:128px;" />`;
+      return `<input type="date" class="fks-input" data-db-cell="${rid}::${pid}" ${aria} value="${escapeHtml(String(val ?? '').slice(0, 10))}" style="width:128px;" />`;
     }
     if (prop.type === 'number') {
-      return `<input type="number" step="any" class="fks-input" data-db-cell="${rid}::${pid}" value="${escapeHtml(String(val ?? 0))}" style="width:86px;" />`;
+      return `<input type="number" step="any" class="fks-input" data-db-cell="${rid}::${pid}" ${aria} value="${escapeHtml(String(val ?? 0))}" style="width:86px;" />`;
     }
     if (prop.type === 'checkbox') {
-      return `<div style="text-align:center;"><input type="checkbox" data-db-cell="${rid}::${pid}" ${val === true ? 'checked' : ''} style="cursor:pointer;width:15px;height:15px;" /></div>`;
+      return `<div style="text-align:center;"><input type="checkbox" data-db-cell="${rid}::${pid}" ${aria} ${val === true ? 'checked' : ''} style="cursor:pointer;width:15px;height:15px;" /></div>`;
     }
     if (prop.type === 'rating') {
       const stars = Math.max(0, Math.min(5, Number(val) || 0));
@@ -6246,7 +6254,7 @@ function renderNotionSubSuite(
           <button class="fks-btn fks-btn-xs" id="not-peek-close">Close ×</button>
         </div>
       </div>
-      <input class="fks-input" id="not-peek-title" value="${escapeHtml(String(peekRow.cells.title ?? ''))}" style="font-size:14px;font-weight:700;" />
+      <input class="fks-input" id="not-peek-title" aria-label="Page title" value="${escapeHtml(String(peekRow.cells.title ?? ''))}" style="font-size:14px;font-weight:700;" />
 
       <div style="display:grid;grid-template-columns:125px 1fr;gap:6px;align-items:center;font-size:12px;">
         ${db.properties
@@ -6356,7 +6364,7 @@ function renderNotionSubSuite(
         ${notState.databases
           .map(
             (d) => `<div class="fks-note-item ${d.id === db.id ? 'is-active' : ''}" data-not-select-db="${escapeHtml(d.id)}">
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(d.icon)} ${escapeHtml(d.name)}</span>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(d.name)}">${escapeHtml(d.icon)} ${escapeHtml(d.name)}</span>
               <span class="fks-badge">${d.rows.length}</span>
             </div>`
           )
@@ -6907,10 +6915,10 @@ function renderNotionSubSuite(
           </select>
         </label>
         <label>Select Options (comma-separated, for Select/Status/Priority)<br/>
-          <input class="fks-input" id="modal-prop-opts" value="Option A, Option B, Option C" style="width:100%;box-sizing:border-box;" />
+          <input class="fks-input" id="modal-prop-opts" aria-label="Options, comma separated" value="Option A, Option B, Option C" style="width:100%;box-sizing:border-box;" />
         </label>
         <label>Formula Expression (when Type = Formula)<br/>
-          <input class="fks-input" id="modal-prop-formula" value="daysUntil(Deadline)" style="width:100%;box-sizing:border-box;" />
+          <input class="fks-input" id="modal-prop-formula" aria-label="Formula" value="daysUntil(Deadline)" style="width:100%;box-sizing:border-box;" />
         </label>
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
           <button class="fks-btn" id="modal-prop-cancel">Cancel</button>
@@ -7876,7 +7884,7 @@ function renderAnkiSubSuite(
               <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
                 ${creatorOcclusionMasks
                   .map(
-                    (m, idx) => `<span class="fks-badge">Mask #${idx + 1}: <input class="fks-input" data-occ-mask-label="${escapeHtml(m.id)}" value="${escapeHtml(m.label)}" style="width:110px;padding:1px 4px;font-size:11px;margin:0 4px;" /> <span data-occ-mask-del="${escapeHtml(m.id)}" style="cursor:pointer;">×</span></span>`
+                    (m, idx) => `<span class="fks-badge">Mask #${idx + 1}: <input class="fks-input" data-occ-mask-label="${escapeHtml(m.id)}" aria-label="Mask ${idx + 1} label" value="${escapeHtml(m.label)}" style="width:110px;padding:1px 4px;font-size:11px;margin:0 4px;" /> <span data-occ-mask-del="${escapeHtml(m.id)}" style="cursor:pointer;">×</span></span>`
                   )
                   .join('')}
                 <button class="fks-btn fks-btn-xs" id="ank-occ-add-box">+ Mask Box</button>
@@ -8018,7 +8026,7 @@ function renderAnkiSubSuite(
         <h3 style="margin-top:0;">🔌 AnkiConnect (127.0.0.1:8765) Live JSON-RPC v6 Push</h3>
         <p style="font-size:12px;color:var(--q-muted);">Pushes cards in the selected deck directly to a local Anki Desktop instance running the AnkiConnect add-on (<code>2055492159</code>).</p>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <input class="fks-input" id="ank-connect-url" value="${escapeHtml(anki.ankiConnectUrl)}" style="width:230px;" />
+          <input class="fks-input" id="ank-connect-url" aria-label="AnkiConnect address" value="${escapeHtml(anki.ankiConnectUrl)}" style="width:230px;" />
           <button class="fks-btn" id="ank-connect-ping">Ping AnkiConnect</button>
           <button class="fks-btn fks-btn-primary" id="ank-connect-push">🚀 Push "${escapeHtml(anki.selectedDeck === 'ALL' ? 'All Decks' : anki.selectedDeck)}" to Anki</button>
         </div>
@@ -8074,7 +8082,7 @@ function renderAnkiSubSuite(
           <span>🎯 Desired Retention</span>
           <span style="color:var(--q-link);">${Math.round(anki.desiredRetention * 100)}%</span>
         </div>
-        <input type="range" id="ank-retention-slider" min="75" max="97" step="1" value="${Math.round(anki.desiredRetention * 100)}" style="width:100%;margin-top:4px;cursor:pointer;" />
+        <input type="range" id="ank-retention-slider" aria-label="Desired retention (percent)" min="75" max="97" step="1" value="${Math.round(anki.desiredRetention * 100)}" style="width:100%;margin-top:4px;cursor:pointer;" />
         <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--q-muted);">
           <span>75% (Fewer reps)</span>
           <span>90% Default</span>
