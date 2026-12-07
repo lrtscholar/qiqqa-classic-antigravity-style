@@ -3242,6 +3242,8 @@ function renderSearchToolHtml(
 
   const maxBm25 = Math.max(1e-6, ...detailed.hits.map((h) => h.bm25Score));
   const maxRrf = Math.max(1e-6, ...detailed.hits.map((h) => h.rrfScore));
+  const grouped = groupSearchHitsByPaper(detailed.hits);
+  shownSearchHits = [...grouped.papers, ...grouped.titleOnly];
 
   const sampleChips = [
     'endogeneity and instrumental variable identification',
@@ -3292,8 +3294,8 @@ function renderSearchToolHtml(
     ${
       detailed.hits.length === 0
         ? `<div class="cai-card"><div class="cai-muted">No passage matched these words closely enough. Try other words, clear the filters, or add papers to your library.</div></div>`
-        : detailed.hits
-            .map((h, idx) => {
+        : (() => {
+          const card = (h: (typeof grouped.papers)[number], idx: number) => {
               const densePct = Math.round(Math.min(100, h.denseScore * 100));
               const bm25Pct = Math.round(Math.min(100, (h.bm25Score / maxBm25) * 100));
               const rrfPct = Math.round(Math.min(100, (h.rrfScore / maxRrf) * 100));
@@ -3336,12 +3338,47 @@ function renderSearchToolHtml(
                     .join('')}</div>`
                 : ''
             }
+            ${h.morePassages > 0 ? `<div class="cai-muted">${h.morePassages} more matching passage${h.morePassages === 1 ? '' : 's'} in this paper. Filter to this paper to see them.</div>` : ''}
           </div>`;
-            })
-            .join('')
+          };
+          const main = grouped.papers.map((h, i) => card(h, i)).join('');
+          const off = grouped.papers.length;
+          const extra = grouped.titleOnly.length
+            ? `<details class="cai-card"><summary>${grouped.titleOnly.length} paper${grouped.titleOnly.length === 1 ? '' : 's'} matched only on title or tags (no matching passage)</summary>${grouped.titleOnly.map((h, i) => card(h, off + i)).join('')}</details>`
+            : '';
+          return (main || '<div class="cai-card"><div class="cai-muted">No passage contains these words; see the title and tag matches below.</div></div>') + extra;
+        })()
     }
   `;
 }
+
+/**
+ * One card per paper: its best passage, plus a count of its other matching passages. Papers that
+ * matched only on their title or tags are kept apart so they do not crowd out real passage matches.
+ */
+export function groupSearchHitsByPaper<T extends { docId: string; passageMatched?: boolean }>(
+  hits: T[]
+): { papers: (T & { morePassages: number })[]; titleOnly: (T & { morePassages: number })[] } {
+  const byDoc = new Map<string, T[]>();
+  for (const h of hits) {
+    const list = byDoc.get(h.docId) ?? [];
+    list.push(h);
+    byDoc.set(h.docId, list);
+  }
+  const papers: (T & { morePassages: number })[] = [];
+  const titleOnly: (T & { morePassages: number })[] = [];
+  for (const list of byDoc.values()) {
+    const matched = list.filter((h) => h.passageMatched !== false);
+    const best = matched[0] ?? list[0];
+    const entry = { ...best, morePassages: (matched.length || list.length) - 1 };
+    if (matched.length > 0) papers.push(entry);
+    else titleOnly.push(entry);
+  }
+  return { papers, titleOnly };
+}
+
+/** The search results currently on screen, in the order of their buttons' indexes. */
+let shownSearchHits: SemanticPassageHit[] = [];
 
 function renderGroundedQaToolHtml(state: CpuAiLabPersistedState, ctx: CpuSemanticLlmCtx): string {
   const defaultQ =
@@ -4320,8 +4357,7 @@ export function renderCpuSemanticLlmLabTab(
     container.querySelectorAll<HTMLButtonElement>('[data-hit-note-idx]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const idx = Number(btn.dataset.hitNoteIdx || '0');
-        const q = state.searchQuery || 'concept search';
-        const hit = runHybridSearchDetailed(q, ctx.items, { dim: state.engine.dim, topK: state.engine.topK }).hits[idx];
+        const hit = shownSearchHits[idx];
         if (!hit) return;
         const md = `## Passage Excerpt — @${hit.citekey} (p.${hit.page})\n\n> ${hit.snippet}\n\n- **Source:** ${hit.title} [@${hit.citekey}, p.${hit.page}]\n- **Scores:** Dense=${hit.denseScore}, BM25F=${hit.bm25Score}, RRF=${hit.rrfScore}`;
         if (ctx.onSendToNotes) ctx.onSendToNotes(md, `Excerpt @${hit.citekey} p.${hit.page}`);
@@ -4332,14 +4368,14 @@ export function renderCpuSemanticLlmLabTab(
       btn.addEventListener('click', () => {
         const idx = Number(btn.dataset.hitCardIdx || '0');
         const q = state.searchQuery || 'concept search';
-        const hit = runHybridSearchDetailed(q, ctx.items, { dim: state.engine.dim, topK: state.engine.topK }).hits[idx];
+        const hit = shownSearchHits[idx];
         const docObj = hit ? ctx.items.find((it) => it.doc.id === hit.docId)?.doc : undefined;
         if (!hit || !docObj) return;
         const front = `According to @${hit.citekey} (${hit.title}, p.${hit.page}), what is established regarding "${q}"?`;
         const back = `${hit.snippet} [@${hit.citekey}, p.${hit.page}]`;
         if (ctx.onCreateFlashcard) {
           ctx.onCreateFlashcard(docObj, front, back);
-          ctx.onToast(`Created FSRS flashcard from @${hit.citekey} p.${hit.page}`);
+          ctx.onToast(`Created a flashcard from @${hit.citekey} p.${hit.page}.`);
         } else {
           copyTextToClipboard(`Q: ${front}\nA: ${back}`, ctx.onToast, 'Flashcard');
         }

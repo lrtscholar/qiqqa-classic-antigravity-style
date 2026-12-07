@@ -696,6 +696,7 @@ select option {
   justify-content: space-between;
   gap: 6px;
   width: 100%;
+  min-height: 24px;
   padding: 3px 6px;
   border: 1px solid transparent;
   background: transparent;
@@ -1114,6 +1115,7 @@ select option {
   align-items: center;
   justify-content: space-between;
   width: 100%;
+  min-height: 24px;
   padding: 4px 7px;
   border: none;
   background: linear-gradient(180deg, var(--q-verydark), var(--q-base));
@@ -1975,8 +1977,9 @@ select option {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 19px;
-  height: 19px;
+  /* WCAG 2.5.8 target size: 24 x 24 px minimum. */
+  min-width: 24px;
+  height: 24px;
   padding: 0 3px;
   border: 1px solid transparent;
   border-radius: 3px;
@@ -3321,4 +3324,34 @@ select option {
   flex: 0 0 auto;
   align-self: center;
   white-space: nowrap;
+}
+
+/* Checkboxes and radios: a 16 px box with 4 px margin keeps a 24 px target area clear of neighbours (WCAG 2.5.8). */
+input[type='checkbox'],
+input[type='radio'] {
+  width: 16px;
+  height: 16px;
+  margin: 4px;
+  flex-shrink: 0;
+}
+
+/* Inline link-style actions on library cards: give each a 24 px tall target. */
+.weblib-links-row .q-hyperlink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 4px;
+}
+/* A 24 x 24 px clickable frame around a checkbox that has no text label (WCAG 2.5.8). */
+.q-chk-hit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.q-chk-hit > input[type='checkbox'] {
+  margin: 0;
 }

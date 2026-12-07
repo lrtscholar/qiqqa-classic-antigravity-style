@@ -3883,7 +3883,7 @@ function wireSingleSheetOverlayEvents(
       ctx.onMutateDoc(ctx.doc);
       paintPageBoxesInPlace(sheet, pNum, ctx, extra, refreshRightMetadataInPlace, newId);
       refreshRightMetadataInPlace();
-      ctx.onToast(`Created Qiqqa Box Annotation on Page ${pNum} — type notes inside or click Info!`);
+      ctx.onToast(`Added a box annotation on page ${pNum}. Type a note inside it or click Info.`);
     } else if (rs.toolMode === 'camera') {
       const rect = {
         left: Math.min(startNorm.x, endNorm.x),
@@ -4113,7 +4113,7 @@ function wireStageLevelInteractions(
 
       const commitVisualHighlight = (hex: string, semLabel: string) => {
         if (!isEpub && perSheetRects.length === 0) {
-          ctx.onToast('No selectable text in region — click OCR on the toolbar if this is a scanned PDF!');
+          ctx.onToast('No selectable text in this area. If this is a scanned PDF, click OCR on the toolbar.');
           return;
         }
         extra.highlights = extra.highlights ?? [];

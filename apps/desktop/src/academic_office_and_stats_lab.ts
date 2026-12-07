@@ -1,3 +1,4 @@
+import { localYmdHm } from './date_local';
 import { getBibDetails } from './bib_details';
 // ============================================================================
 // Academic Office Pro & PRISMA / Meta-Analysis / Econometrics Lab
@@ -287,6 +288,11 @@ interface OfficeStatsPersistedState {
   calc: CalcState;
   slides: SlidesState;
   prismaStats: PrismaStatsState;
+  /**
+   * True while the tools hold the shipped sample content. Only the user clears it (or restoring
+   * the samples sets it again); editing the text does not, so exports stay marked as samples.
+   */
+  sampleContent: boolean;
 }
 
 const STORAGE_KEY = 'folio_office_stats_lab_v1';
@@ -374,7 +380,7 @@ function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[]): Sli
         id: uid('sl'), layout: 'title',
         title: 'Algorithmic Knowledge Synthesis & Scientific Productivity',
         subtitle: 'Job Market Paper Seminar — Quasi-Experimental Evidence from 14,200 Research Labs',
-        bullets: ['Dr. Elena Vance • Department of Strategy & Applied Econometrics', '60-Minute Seminar • Questions welcome on clarification throughout'],
+        bullets: ['Sample Author A • Sample Department', '60-Minute Seminar • Questions welcome on clarification throughout'],
         rightColTitle: '', rightColBullets: [], equationTex: '', equationCaption: '', figureSvg: '', figureCaption: '',
         speakerNotes: 'Thank the seminar organizer and state the central causal question within the first 60 seconds.', targetSec: 90, recordedSec: 0,
       },
@@ -426,7 +432,7 @@ function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[]): Sli
         id: uid('sl'), layout: 'title',
         title: 'Doctoral Dissertation Defense: Three Essays on Empirical Synthesis & R&D',
         subtitle: 'Submitted in Partial Fulfillment of the PhD • Committee Examination',
-        bullets: ['Candidate: Elena Vance', 'Committee: Prof. A. Sterling (Chair), Prof. M. Rao, Prof. K. Lindqvist'],
+        bullets: ['Candidate: Sample Author A', 'Committee: Chair and two members (sample names)'],
         rightColTitle: '', rightColBullets: [], equationTex: '', equationCaption: '', figureSvg: '', figureCaption: '',
         speakerNotes: 'Acknowledge committee advisors and outline the 3-chapter arc.', targetSec: 90, recordedSec: 0,
       },
@@ -466,7 +472,7 @@ function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[]): Sli
       id: uid('sl'), layout: 'title',
       title: 'R&D Intensity, Organizational Synthesis & Patent Quality',
       subtitle: '12-Slide Annual Academy / Econometric Society Conference Presentation',
-      bullets: ['Dr. Elena Vance & Co-Authors • Research Strategy Lab'],
+      bullets: ['Sample Author A & co-authors • Sample Department'],
       rightColTitle: '', rightColBullets: [], equationTex: '', equationCaption: '', figureSvg: '', figureCaption: '',
       speakerNotes: 'Welcome audience; hook with the paradox of rising R&D spend vs declining ideas-per-dollar.', targetSec: 60, recordedSec: 0,
     },
@@ -597,6 +603,8 @@ const SAMPLE_MARK_TEXT = 'Sample data: made-up example from Folio Studio, not re
 function sameAsSample<T>(value: T, sample: T): boolean {
   return JSON.stringify(value) === JSON.stringify(sample);
 }
+/** Mirrors the open state's `sampleContent`, so figure and export helpers can read it. */
+let currentSampleContent = true;
 /** Adds a visible "sample data" line at the bottom-right of an SVG figure. */
 export function markSampleSvg(svg: string, isSample: boolean): string {
   if (!isSample) return svg;
@@ -613,8 +621,8 @@ export function markSampleSvg(svg: string, isSample: boolean): string {
     );
 }
 /** File-name prefix for spreadsheet exports while the sheet still holds the sample cells. */
-function calcFilePrefix(c: CalcState, docs: DocRecord[]): string {
-  return sameAsSample(c.cells, createDefaultState(docs).calc.cells) ? 'SAMPLE_DATA_' : '';
+function calcFilePrefix(): string {
+  return currentSampleContent ? 'SAMPLE_DATA_' : '';
 }
 const SAMPLE_MARK_HTML = `<div style="position:fixed;bottom:6px;right:10px;z-index:9;padding:3px 8px;border:1px solid #b91c1c;border-radius:4px;background:#fff;color:#b91c1c;font:700 12px system-ui,sans-serif;">${SAMPLE_MARK_TEXT}</div>`;
 
@@ -654,29 +662,30 @@ function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState {
   return {
     version: 1,
     activeSubSuite: 'writer',
+    sampleContent: true,
     writer: {
       mode: 'manuscript',
       templateId: 'abdc_amj',
       citationStyle: 'apa7',
       title: 'Structured Evidence Synthesis and R&D Productivity: Panel & Meta-Analytic Evidence',
       subtitle: 'Micro-Foundations of Absorptive Capacity in Science-Based Firms',
-      authors: 'Elena Vance, Marcus Sterling, & Priya Nair',
-      affiliation: 'Department of Management & Applied Econometrics, Folio Research Institute',
+      authors: 'Sample Author A, Sample Author B, & Sample Author C',
+      affiliation: 'Sample Department, Sample University',
       abstractText:
-        'Why do organizations with comparable R&D budgets realize sharply divergent scientific returns? Combining a ten-year panel of 420 industrial R&D labs with a quantitative meta-analysis, we show that codified evidence-synthesis routines significantly elevate citation-weighted innovation output.',
+        'Sample abstract with fictional study details: replace it with your own. Why do organizations with comparable R&D budgets see different scientific returns? This made-up example pairs an imaginary panel of R&D labs with a meta-analysis to show how the Writer handles an abstract.',
       keywords: 'R&D productivity; systematic review; absorptive capacity; panel econometrics; meta-analysis',
       targetWords: 8000,
       bodyMarkdown: initialBody,
       baselineSnapshot: initialBody,
       trackChangesEnabled: true,
-      currentAuthor: 'Dr. Elena Vance',
+      currentAuthor: 'Sample Author A',
       trackedChanges: [
         {
           id: uid('tc'),
           kind: 'insert',
           text: 'holding total R&D expenditure constant',
           beforeContext: 'citation-weighted patent output, ',
-          author: 'Prof. M. Sterling (Co-Author)',
+          author: 'Sample Author B (co-author)',
           createdAt: '2026-12-06 14:20',
           status: 'pending',
         },
@@ -685,7 +694,7 @@ function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState {
           kind: 'delete',
           text: 'It might possibly seem that digital search engines have arguably resolved',
           beforeContext: 'Paragraph 2 opening hedge',
-          author: 'Dr. Elena Vance',
+          author: 'Sample Author A',
           createdAt: '2026-12-06 16:05',
           status: 'pending',
         },
@@ -701,7 +710,7 @@ function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState {
           replies: [
             {
               id: uid('mcr'),
-              author: 'Dr. Elena Vance',
+              author: 'Sample Author A',
               text: 'Verified in Table A3: two-way clustered SE increases from 0.073 to 0.078 (p < .001 unchanged).',
               createdAt: '2026-12-06 09:40',
             },
@@ -721,10 +730,10 @@ function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState {
       selectedPhraseCategory: 0,
       rrManuscriptId: 'AMJ-2026-1482.R1',
       rrJournalName: 'Academy of Management Journal',
-      rrEditorName: 'Prof. Hannah Lindqvist (Associate Editor)',
+      rrEditorName: 'Associate Editor (sample)',
       rrRound: 'Major Revision — Round 1',
       rrIntroNote:
-        'We sincerely thank the Associate Editor and the three anonymous reviewers for their constructive, insightful engagement with our manuscript. Below we provide a transparent point-by-point response detailing every theoretical, econometric, and expositional revision.',
+        'Sample response letter: the reviewers, comments and all numbers below are fictional examples showing the layout. We thank the Associate Editor and the three anonymous reviewers for their comments. Below we respond point by point.',
       rrRows: [
         {
           id: uid('rr'),
@@ -793,21 +802,21 @@ function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState {
       slides: createSlideBlueprint('conf_12', docs),
       poster: {
         title: 'Structured Evidence Synthesis & Scientific R&D Productivity: Multi-Cohort Evidence',
-        authors: 'Elena Vance, Marcus Sterling, & Priya Nair',
-        institution: 'Folio Research Institute • Dept. of Strategy & Econometrics',
-        conference: 'Annual Research Symposium 2026 • Poster Board #B-42',
-        doiOrUrl: 'https://doi.org/10.5555/folio.2026.1482',
+        authors: 'Sample Author A, Sample Author B, & Sample Author C',
+        institution: 'Sample University • Sample Department',
+        conference: 'Sample conference • Poster board number',
+        doiOrUrl: '',
         col1Intro:
           'Organizations invest trillions in R&D yet suffer high trial attrition when prior literature is screened narratively rather than quantitatively. We test whether PRISMA-grade internal synthesis lifts patent quality.',
         col1Theory:
           `Building on prior syntheses, precision-weighted evidence tables curb confirmation bias and reallocate lab hours toward high-prior-probability hypotheses.`,
         col2Method:
-          '10-year panel of 420 R&D labs (N = 4,200 unit-years) paired with an 8-cohort internal replication meta-analysis.',
+          'Fictional example: 10-year panel of R&D labs paired with a small replication meta-analysis.',
         col2EquationTex: 'Y_{it} = \\alpha_i + \\lambda_t + \\beta (\\text{RD}_{it} \\times \\text{Synth}_{it}) + \\varepsilon_{it}',
         col2Identification:
           `Two-way fixed effects + staggered event-study pre-trend verification; Oster δ = 2.84 (sample).`,
         col3Results:
-          '• +0.34 SD gain in citation-weighted patents (p < .001)\n• Pooled replication Hedges’ g = 0.46 [0.31, 0.61]\n• 48% reduction in statistical reporting inconsistencies',
+          'Fictional example results (replace with yours):\n• +0.34 SD gain in citation-weighted patents (p < .001)\n• Pooled Hedges’ g = 0.46 [0.31, 0.61]',
         col3Takeaways:
           '1. Mandate structured effect-size tables prior to Stage-Gate R&D capital approval.\n2. Pair qualitative domain expertise with random-effects uncertainty bounds.',
         embeddedSvg: '',
@@ -858,25 +867,25 @@ function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState {
       kappaC: 5,
       kappaD: 160,
       rob2Rows: [
-        { id: uid('rob'), study: 'Vance & Rao (2021)', d1Randomization: 'Low', d2Deviations: 'Low', d3MissingData: 'Low', d4Measurement: 'Low', d5Reporting: 'Low', overall: 'Low' },
-        { id: uid('rob'), study: 'Keller et al. (2022)', d1Randomization: 'SomeConcerns', d2Deviations: 'Low', d3MissingData: 'Low', d4Measurement: 'Low', d5Reporting: 'SomeConcerns', overall: 'SomeConcerns' },
-        { id: uid('rob'), study: 'Takahashi (2022)', d1Randomization: 'Low', d2Deviations: 'Low', d3MissingData: 'Low', d4Measurement: 'Low', d5Reporting: 'Low', overall: 'Low' },
-        { id: uid('rob'), study: 'Morales & Chen (2023)', d1Randomization: 'Low', d2Deviations: 'SomeConcerns', d3MissingData: 'High', d4Measurement: 'Low', d5Reporting: 'SomeConcerns', overall: 'High' },
-        { id: uid('rob'), study: 'Lindqvist et al. (2024)', d1Randomization: 'Low', d2Deviations: 'Low', d3MissingData: 'Low', d4Measurement: 'Low', d5Reporting: 'Low', overall: 'Low' },
-        { id: uid('rob'), study: 'Okafor & Smith (2025)', d1Randomization: 'SomeConcerns', d2Deviations: 'Low', d3MissingData: 'Low', d4Measurement: 'SomeConcerns', d5Reporting: 'Low', overall: 'SomeConcerns' },
+        { id: uid('rob'), study: 'Sample study A (2021)', d1Randomization: 'Low', d2Deviations: 'Low', d3MissingData: 'Low', d4Measurement: 'Low', d5Reporting: 'Low', overall: 'Low' },
+        { id: uid('rob'), study: 'Sample study B (2022)', d1Randomization: 'SomeConcerns', d2Deviations: 'Low', d3MissingData: 'Low', d4Measurement: 'Low', d5Reporting: 'SomeConcerns', overall: 'SomeConcerns' },
+        { id: uid('rob'), study: 'Sample study E (2022)', d1Randomization: 'Low', d2Deviations: 'Low', d3MissingData: 'Low', d4Measurement: 'Low', d5Reporting: 'Low', overall: 'Low' },
+        { id: uid('rob'), study: 'Sample study C (2023)', d1Randomization: 'Low', d2Deviations: 'SomeConcerns', d3MissingData: 'High', d4Measurement: 'Low', d5Reporting: 'SomeConcerns', overall: 'High' },
+        { id: uid('rob'), study: 'Sample study D (2024)', d1Randomization: 'Low', d2Deviations: 'Low', d3MissingData: 'Low', d4Measurement: 'Low', d5Reporting: 'Low', overall: 'Low' },
+        { id: uid('rob'), study: 'Sample study F (2025)', d1Randomization: 'SomeConcerns', d2Deviations: 'Low', d3MissingData: 'Low', d4Measurement: 'SomeConcerns', d5Reporting: 'Low', overall: 'SomeConcerns' },
       ],
       metaModel: 'random_dl',
       metaMeasureLabel: "Hedges' g (SMD)",
       metaNullValue: 0,
       metaStudies: [
-        { id: uid('ms'), studyLabel: 'Vance & Rao', year: 2020, subgroup: 'Biotech', included: true, inputMode: 'raw_means', yi: 0.52, sei: 0.16, m1: 6.42, sd1: 1.48, n1: 84, m2: 5.64, sd2: 1.52, n2: 82 },
-        { id: uid('ms'), studyLabel: 'Keller et al.', year: 2021, subgroup: 'Semiconductors', included: true, inputMode: 'direct', yi: 0.38, sei: 0.12, m1: 0, sd1: 1, n1: 120, m2: 0, sd2: 1, n2: 120 },
-        { id: uid('ms'), studyLabel: 'Takahashi', year: 2022, subgroup: 'Semiconductors', included: true, inputMode: 'raw_means', yi: 0.61, sei: 0.18, m1: 4.95, sd1: 1.21, n1: 65, m2: 4.19, sd2: 1.26, n2: 63 },
-        { id: uid('ms'), studyLabel: 'Morales & Chen', year: 2023, subgroup: 'CleanTech', included: true, inputMode: 'direct', yi: 0.22, sei: 0.15, m1: 0, sd1: 1, n1: 90, m2: 0, sd2: 1, n2: 90 },
-        { id: uid('ms'), studyLabel: 'Lindqvist et al.', year: 2024, subgroup: 'EnterpriseSaaS', included: true, inputMode: 'direct', yi: 0.59, sei: 0.11, m1: 0, sd1: 1, n1: 165, m2: 0, sd2: 1, n2: 160 },
-        { id: uid('ms'), studyLabel: 'Okafor & Smith', year: 2024, subgroup: 'Biotech', included: true, inputMode: 'raw_means', yi: 0.44, sei: 0.19, m1: 7.12, sd1: 1.65, n1: 58, m2: 6.38, sd2: 1.69, n2: 56 },
-        { id: uid('ms'), studyLabel: 'Bergmann & Roy', year: 2025, subgroup: 'CleanTech', included: true, inputMode: 'direct', yi: 0.31, sei: 0.21, m1: 0, sd1: 1, n1: 48, m2: 0, sd2: 1, n2: 48 },
-        { id: uid('ms'), studyLabel: 'Zhao et al.', year: 2025, subgroup: 'EnterpriseSaaS', included: true, inputMode: 'direct', yi: 0.68, sei: 0.14, m1: 0, sd1: 1, n1: 105, m2: 0, sd2: 1, n2: 102 },
+        { id: uid('ms'), studyLabel: 'Sample study A', year: 2020, subgroup: 'Biotech', included: true, inputMode: 'raw_means', yi: 0.52, sei: 0.16, m1: 6.42, sd1: 1.48, n1: 84, m2: 5.64, sd2: 1.52, n2: 82 },
+        { id: uid('ms'), studyLabel: 'Sample study B', year: 2021, subgroup: 'Semiconductors', included: true, inputMode: 'direct', yi: 0.38, sei: 0.12, m1: 0, sd1: 1, n1: 120, m2: 0, sd2: 1, n2: 120 },
+        { id: uid('ms'), studyLabel: 'Sample study E', year: 2022, subgroup: 'Semiconductors', included: true, inputMode: 'raw_means', yi: 0.61, sei: 0.18, m1: 4.95, sd1: 1.21, n1: 65, m2: 4.19, sd2: 1.26, n2: 63 },
+        { id: uid('ms'), studyLabel: 'Sample study C', year: 2023, subgroup: 'CleanTech', included: true, inputMode: 'direct', yi: 0.22, sei: 0.15, m1: 0, sd1: 1, n1: 90, m2: 0, sd2: 1, n2: 90 },
+        { id: uid('ms'), studyLabel: 'Sample study D', year: 2024, subgroup: 'EnterpriseSaaS', included: true, inputMode: 'direct', yi: 0.59, sei: 0.11, m1: 0, sd1: 1, n1: 165, m2: 0, sd2: 1, n2: 160 },
+        { id: uid('ms'), studyLabel: 'Sample study F', year: 2024, subgroup: 'Biotech', included: true, inputMode: 'raw_means', yi: 0.44, sei: 0.19, m1: 7.12, sd1: 1.65, n1: 58, m2: 6.38, sd2: 1.69, n2: 56 },
+        { id: uid('ms'), studyLabel: 'Sample study G', year: 2025, subgroup: 'CleanTech', included: true, inputMode: 'direct', yi: 0.31, sei: 0.21, m1: 0, sd1: 1, n1: 48, m2: 0, sd2: 1, n2: 48 },
+        { id: uid('ms'), studyLabel: 'Sample study H', year: 2025, subgroup: 'EnterpriseSaaS', included: true, inputMode: 'direct', yi: 0.68, sei: 0.14, m1: 0, sd1: 1, n1: 105, m2: 0, sd2: 1, n2: 102 },
       ],
       grimN: 24,
       grimItems: 1,
@@ -910,8 +919,9 @@ function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState {
 
 /** Current Writer Pro manuscript (saved state, or the built-in template when never opened). */
 export function getWriterProSnapshot(docs: DocRecord[]) {
-  const w = loadState(docs).writer;
-  return { title: w.title, authors: w.authors, affiliation: w.affiliation, abstractText: w.abstractText, keywords: w.keywords, bodyMarkdown: w.bodyMarkdown, targetWords: w.targetWords };
+  const st = loadState(docs);
+  const w = st.writer;
+  return { isSample: st.sampleContent, title: w.title, authors: w.authors, affiliation: w.affiliation, abstractText: w.abstractText, keywords: w.keywords, bodyMarkdown: w.bodyMarkdown, targetWords: w.targetWords };
 }
 
 /** v1.0 seeded rows 14-16 with mislabelled summaries (e.g. COUNT under "MEAN"); replace them if untouched. */
@@ -934,8 +944,14 @@ function loadState(docs: DocRecord[]): OfficeStatsPersistedState {
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<OfficeStatsPersistedState>;
     if (!parsed || typeof parsed !== 'object') return fallback;
+    // Older saves have no flag: treat them as samples if any tool still holds sample text.
+    const legacySample =
+      parsed.writer?.title === fallback.writer.title ||
+      parsed.slides?.poster?.title === fallback.slides.poster.title ||
+      sameAsSample(parsed.prismaStats?.prisma, fallback.prismaStats.prisma);
     return {
       version: 1,
+      sampleContent: typeof parsed.sampleContent === 'boolean' ? parsed.sampleContent : legacySample,
       activeSubSuite: parsed.activeSubSuite ?? fallback.activeSubSuite,
       writer: { ...fallback.writer, ...(parsed.writer ?? {}) },
       calc: { ...fallback.calc, ...(parsed.calc ?? {}), cells: migrateSummaryRows(parsed.calc?.cells ?? fallback.calc.cells) },
@@ -958,6 +974,7 @@ function loadState(docs: DocRecord[]): OfficeStatsPersistedState {
 }
 
 function saveState(state: OfficeStatsPersistedState): void {
+  currentSampleContent = state.sampleContent;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
@@ -1077,11 +1094,7 @@ function ensureOfficeStatsStyles(): void {
     }
     .aos-figure-wrap { container-type: inline-size; }
     .aos-fig-scroll-hint { display: none; margin: 4px 0 0; }
-    @container (max-width: 1100px) { .aos-fig-scroll-hint { display: block; } }
-    /* The PRISMA figure needs about 1060px to show its labels at 11px or more; below a two-column fit, the box counts move underneath it. */
-    @container (max-width: 1900px) {
-      .aos-grid-figure { grid-template-columns: 1fr; }
-    }
+    @container (max-width: 1010px) { .aos-fig-scroll-hint { display: block; } }
     /* Dark themes: show white publication figures with inverted colours on screen (downloads keep the original colours). */
     :root[data-color-scheme='dark'] .aos-svg-figure svg { filter: invert(0.9) hue-rotate(180deg); }
     .aos-grid-2 {
@@ -1094,6 +1107,11 @@ function ensureOfficeStatsStyles(): void {
       .aos-grid-2 {
         grid-template-columns: 1fr;
       }
+    }
+    /* Placed after .aos-grid-2 so it wins: the PRISMA figure needs about 980px for 11px labels, so below a
+       two-column fit the box counts move underneath it. */
+    @container (max-width: 1900px) {
+      .aos-grid-2.aos-grid-figure { grid-template-columns: 1fr; }
     }
     .aos-card {
       background: color-mix(in srgb, var(--q-light) 48%, var(--q-surface));
@@ -1264,6 +1282,7 @@ function ensureOfficeStatsStyles(): void {
     .aos-prisma-warn { background: color-mix(in srgb, #dc2626 12%, var(--q-surface)); border: 1px solid #dc2626; }
     .aos-prisma-warn ul { margin: 4px 0 0 18px; padding: 0; }
     .aos-prisma-ok { background: color-mix(in srgb, #16a34a 10%, var(--q-surface)); border: 1px solid #16a34a; }
+    .aos-nowrap { white-space: nowrap; flex-shrink: 0; }
     .aos-sample-notice {
       display: flex;
       align-items: center;
@@ -1290,7 +1309,7 @@ function ensureOfficeStatsStyles(): void {
     /* Publication figures keep their own layout: never shrink below actual size (labels stay >= 11px); scroll instead. */
     .aos-svg-figure svg {
       max-width: none;
-      width: clamp(1060px, 100%, 1300px);
+      width: clamp(980px, 100%, 1300px);
     }
     .aos-slide-stage {
       border-radius: 10px;
@@ -3509,7 +3528,7 @@ function renderWriterSubSuite(
     const oldLines = new Set(w.baselineSnapshot.split('\n').map((s) => s.trim()).filter(Boolean));
     const newLines = new Set(w.bodyMarkdown.split('\n').map((s) => s.trim()).filter(Boolean));
     let added = 0;
-    const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const nowStr = localYmdHm();
     for (const nl of newLines) {
       if (!oldLines.has(nl)) {
         w.trackedChanges.unshift({
@@ -3555,7 +3574,7 @@ function renderWriterSubSuite(
       anchorQuote: selected.slice(0, 80) || 'General Manuscript Note',
       author: w.currentAuthor,
       comment: 'Verify construct validity and cross-check table numbers prior to submission.',
-      createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      createdAt: localYmdHm(),
       resolved: false,
       replies: [],
     });
@@ -3568,8 +3587,7 @@ function renderWriterSubSuite(
   host.querySelectorAll<HTMLButtonElement>('[data-wexp]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const fmt = btn.dataset.wexp;
-      const dw = createDefaultState(ctx.docs).writer;
-      const isSample = sameAsSample([w.title, w.authors, w.abstractText, w.bodyMarkdown], [dw.title, dw.authors, dw.abstractText, dw.bodyMarkdown]);
+      const isSample = currentSampleContent;
       const slug = `${isSample ? 'SAMPLE_' : ''}${w.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 36) || 'manuscript'}`;
       if (fmt === 'fodt') {
         triggerBlobDownload(`${slug}.fodt`, buildWriterFodtXml(w, ctx.docs), 'application/vnd.oasis.opendocument.text+xml');
@@ -3612,7 +3630,7 @@ function renderWriterSubSuite(
     }
     if (curLines.length > 0) blocks.push({ heading: curHeading, body: curLines.join('\n').trim() });
     ctx.onExportToMainWord(blocks);
-    ctx.onToast('Sent manuscript sections to Main Folio Word Studio!');
+    ctx.onToast('Sent manuscript sections to Main Folio Word Studio.');
   });
 
   // --- Sub-view A: R&R Point-by-Point Letter Builder ---
@@ -4008,7 +4026,7 @@ function renderWriterSubSuite(
         text: snippet.trim().slice(0, 100),
         beforeContext: 'Inserted in editor',
         author: w.currentAuthor,
-        createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+        createdAt: localYmdHm(),
         status: 'pending',
       });
     }
@@ -4137,7 +4155,7 @@ function renderWriterSubSuite(
     const txt = w.bodyMarkdown.slice(bodyTa.selectionStart, bodyTa.selectionEnd).trim();
     w.trackedChanges.unshift({
       id: uid('tc'), kind: 'insert', text: txt, beforeContext: 'Manual selection',
-      author: w.currentAuthor, createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '), status: 'pending',
+      author: w.currentAuthor, createdAt: localYmdHm(), status: 'pending',
     });
     saveState(state);
     rerenderAll();
@@ -4151,7 +4169,7 @@ function renderWriterSubSuite(
     const txt = w.bodyMarkdown.slice(bodyTa.selectionStart, bodyTa.selectionEnd).trim();
     w.trackedChanges.unshift({
       id: uid('tc'), kind: 'delete', text: txt, beforeContext: 'Marked deletion',
-      author: w.currentAuthor, createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '), status: 'pending',
+      author: w.currentAuthor, createdAt: localYmdHm(), status: 'pending',
     });
     saveState(state);
     rerenderAll();
@@ -4180,7 +4198,7 @@ function renderWriterSubSuite(
           id: uid('mcr'),
           author: w.currentAuthor,
           text,
-          createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+          createdAt: localYmdHm(),
         });
         saveState(state);
         rerenderAll();
@@ -4915,7 +4933,7 @@ function renderCalcSubSuite(
     c.pivotGroupCol = 1;
     c.pivotValueCol = 4;
     saveState(state);
-    ctx.onToast(`Populated spreadsheet from ${slice.length} vault documents!`);
+    ctx.onToast(`Populated spreadsheet from ${slice.length} vault documents.`);
     rerenderAll();
   });
 
@@ -4961,15 +4979,15 @@ function renderCalcSubSuite(
 
   // Exports
   host.querySelector<HTMLButtonElement>('#aos-c-exp-fods')?.addEventListener('click', () => {
-    triggerBlobDownload(`${calcFilePrefix(c, ctx.docs)}${c.sheetName}.fods`, buildCalcFodsXml(c, evaluated), 'application/vnd.oasis.opendocument.spreadsheet+xml');
+    triggerBlobDownload(`${calcFilePrefix()}${c.sheetName}.fods`, buildCalcFodsXml(c, evaluated), 'application/vnd.oasis.opendocument.spreadsheet+xml');
     ctx.onToast('Exported LibreOffice Calc (.fods) spreadsheet with live formulas');
   });
   host.querySelector<HTMLButtonElement>('#aos-c-exp-csv')?.addEventListener('click', () => {
-    triggerBlobDownload(`${calcFilePrefix(c, ctx.docs)}${c.sheetName}.csv`, buildDelimitedFromCalc(c, evaluated, ','), 'text/csv;charset=utf-8');
+    triggerBlobDownload(`${calcFilePrefix()}${c.sheetName}.csv`, buildDelimitedFromCalc(c, evaluated, ','), 'text/csv;charset=utf-8');
     ctx.onToast('Exported .csv spreadsheet');
   });
   host.querySelector<HTMLButtonElement>('#aos-c-exp-tsv')?.addEventListener('click', () => {
-    triggerBlobDownload(`${calcFilePrefix(c, ctx.docs)}${c.sheetName}.tsv`, buildDelimitedFromCalc(c, evaluated, '\t'), 'text/tab-separated-values;charset=utf-8');
+    triggerBlobDownload(`${calcFilePrefix()}${c.sheetName}.tsv`, buildDelimitedFromCalc(c, evaluated, '\t'), 'text/tab-separated-values;charset=utf-8');
     ctx.onToast('Exported .tsv spreadsheet');
   });
 
@@ -4982,7 +5000,7 @@ function renderCalcSubSuite(
   host.querySelector<HTMLSelectElement>('#aos-c-pval')?.addEventListener('change', (e) => { c.pivotValueCol = Number((e.target as HTMLSelectElement).value); saveState(state); rerenderAll(); });
 
   host.querySelector<HTMLButtonElement>('#aos-c-dl-svg')?.addEventListener('click', () => {
-    triggerBlobDownload(`${calcFilePrefix(c, ctx.docs)}${c.sheetName}_${c.chartKind}.svg`, chartOut.svg, 'image/svg+xml;charset=utf-8');
+    triggerBlobDownload(`${calcFilePrefix()}${c.sheetName}_${c.chartKind}.svg`, chartOut.svg, 'image/svg+xml;charset=utf-8');
     ctx.onToast('Downloaded vector SVG chart');
   });
   host.querySelector<HTMLButtonElement>('#aos-c-dl-png')?.addEventListener('click', () => {
@@ -5003,7 +5021,7 @@ function renderCalcSubSuite(
     }
     state.slides.poster.embeddedSvg = chartOut.svg;
     saveState(state);
-    ctx.onToast('Embedded SVG chart into Impress Slide Deck & Research Poster!');
+    ctx.onToast('Embedded SVG chart into Impress Slide Deck & Research Poster.');
   });
 
   host.querySelector<HTMLButtonElement>('#aos-c-pivot-tex')?.addEventListener('click', () => {
@@ -5013,7 +5031,7 @@ function renderCalcSubSuite(
     const tex = `\\begin{tabular}{lrrrr}\n\\toprule\nGroup & $N$ & Mean & SD & Median \\\\\n\\midrule\n${texRows}\n\\bottomrule\n\\end{tabular}`;
     navigator.clipboard?.writeText(tex).catch(() => {});
     triggerBlobDownload(`${c.sheetName}_pivot.tex`, tex, 'application/x-tex');
-    ctx.onToast('Exported LaTeX booktabs summary pivot table!');
+    ctx.onToast('Exported LaTeX booktabs summary pivot table.');
   });
 }
 
@@ -5353,13 +5371,13 @@ function renderSlidesSubSuite(
   });
 
   host.querySelector<HTMLButtonElement>('#aos-s-exp-html5')?.addEventListener('click', () => {
-    const deckSample = sameAsSample(s.slides, createDefaultState(ctx.docs).slides.slides);
+    const deckSample = currentSampleContent;
     triggerBlobDownload('academic_slide_deck.html', buildStandaloneHtml5Deck(s, ctx.docs).replace('</body>', `${deckSample ? SAMPLE_MARK_HTML : ''}</body>`), 'text/html;charset=utf-8');
     ctx.onToast('Exported standalone keyboard-navigable HTML5 Slide Deck');
   });
 
   host.querySelector<HTMLButtonElement>('#aos-s-exp-handout')?.addEventListener('click', () => {
-    const handoutSample = sameAsSample(s.slides, createDefaultState(ctx.docs).slides.slides);
+    const handoutSample = currentSampleContent;
     triggerBlobDownload('seminar_handout.html', buildPrintableHandoutHtml(s, ctx.docs).replace('</body>', `${handoutSample ? SAMPLE_MARK_HTML : ''}</body>`), 'text/html;charset=utf-8');
     ctx.onToast('Exported printable seminar handout with lined audience note boxes');
   });
@@ -5447,7 +5465,7 @@ function renderSlidesSubSuite(
       const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(p.title)}</title>
       <style>/* Offline maths: show KaTeX's built-in MathML (rendered natively by the browser), no CDN. */ .katex-html{display:none} .katex-display{display:block;text-align:center;margin:0.6em 0}</style>
       <style>body{font-family:system-ui,sans-serif;margin:18px;background:#f8fafc;color:#0f172a;} .aos-poster-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;} .aos-card{background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px;} .aos-card-title{font-weight:700;margin-bottom:6px;color:#1e3a8a;}</style>
-      </head><body>${renderPosterMarkup(p, ctx.docs)}${sameAsSample({ ...p, embeddedSvg: '' }, { ...createDefaultState(ctx.docs).slides.poster, embeddedSvg: '' }) ? SAMPLE_MARK_HTML : ''}</body></html>`;
+      </head><body>${renderPosterMarkup(p, ctx.docs)}${currentSampleContent ? SAMPLE_MARK_HTML : ''}</body></html>`;
       triggerBlobDownload('research_poster_3col.html', html, 'text/html;charset=utf-8');
       ctx.onToast('Exported standalone 3-Column Academic Research Poster (.html)');
     });
@@ -5709,14 +5727,14 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
   const wrapped: string[] = [];
   let shownReasons = 0;
   for (const r of p.exclusionReasons) {
-    const lines = wrapWords(`• ${r.reason} (n = ${r.count})`, 40);
+    const lines = wrapWords(`• ${r.reason} (n = ${r.count})`, 37);
     if (wrapped.length + lines.length > maxReasonLines) break;
     lines.forEach((l, i) => wrapped.push(i === 0 ? l : `   ${l}`));
     shownReasons++;
   }
   if (shownReasons < p.exclusionReasons.length) wrapped.push(`+ ${p.exclusionReasons.length - shownReasons} more reason(s) in the table`);
   const reasonLines = wrapped
-    .map((l, idx) => `<text x="488" y="${388 + idx * 15}" font-size="11.5" fill="#1e293b" xml:space="preserve">${escapeXml(l)}</text>`)
+    .map((l, idx) => `<text x="488" y="${388 + idx * 15}" font-size="12.5" fill="#1e293b" xml:space="preserve">${escapeXml(l)}</text>`)
     .join('');
   const reasonBoxH = Math.max(114, 48 + wrapped.length * 15);
   // The other-methods arrow joins the included box from below, clear of the exclusion-reasons box.
@@ -5733,61 +5751,61 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
 
     <!-- Phase Left Strip -->
     <rect x="14" y="42" width="28" height="122" rx="5" fill="#dbeafe" stroke="#3b82f6"/>
-    <text x="28" y="103" text-anchor="middle" font-size="12" font-weight="700" fill="#1e3a8a" transform="rotate(-90 28 103)">IDENTIFICATION</text>
+    <text x="28" y="103" text-anchor="middle" font-size="13" font-weight="700" fill="#1e3a8a" transform="rotate(-90 28 103)">IDENTIFICATION</text>
 
     <rect x="14" y="176" width="28" height="278" rx="5" fill="#fef3c7" stroke="#f59e0b"/>
-    <text x="28" y="315" text-anchor="middle" font-size="12" font-weight="700" fill="#78350f" transform="rotate(-90 28 315)">SCREENING</text>
+    <text x="28" y="315" text-anchor="middle" font-size="13" font-weight="700" fill="#78350f" transform="rotate(-90 28 315)">SCREENING</text>
 
     <rect x="14" y="466" width="28" height="78" rx="5" fill="#dcfce7" stroke="#22c55e"/>
-    <text x="28" y="505" text-anchor="middle" font-size="12" font-weight="700" fill="#14532d" transform="rotate(-90 28 505)">INCLUDED</text>
+    <text x="28" y="505" text-anchor="middle" font-size="13" font-weight="700" fill="#14532d" transform="rotate(-90 28 505)">INCLUDED</text>
 
     <!-- Box 1L: Identified -->
     <rect x="60" y="46" width="310" height="108" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>
-    <text x="74" y="68" font-size="12" font-weight="700">Records identified from (n = ${totalIdentified}):</text>
-    <text x="80" y="92" font-size="11.5" fill="#1e293b">• Databases (n = ${p.dbCount})</text>
-    <text x="80" y="112" font-size="11.5" fill="#1e293b">• Registers (n = ${p.regCount})</text>
+    <text x="74" y="68" font-size="13" font-weight="700">Records identified from (n = ${totalIdentified}):</text>
+    <text x="80" y="92" font-size="12.5" fill="#1e293b">• Databases (n = ${p.dbCount})</text>
+    <text x="80" y="112" font-size="12.5" fill="#1e293b">• Registers (n = ${p.regCount})</text>
 
     <!-- Box 1R: Removed before screening -->
     <rect x="472" y="46" width="290" height="108" rx="6" fill="#fff7ed" stroke="#ea580c" stroke-width="1.3"/>
-    <text x="486" y="68" font-size="12" font-weight="700" fill="#7c2d12">Removed before screening (n = ${totalPreRemoved}):</text>
-    <text x="490" y="88" font-size="11.5" fill="#1e293b">• Duplicate records (n = ${p.dupRemoved})</text>
-    <text x="490" y="106" font-size="11.5" fill="#1e293b">• Automation ineligible (n = ${p.autoRemoved})</text>
-    <text x="490" y="124" font-size="11.5" fill="#1e293b">• Other reasons (n = ${p.otherPreRemoved})</text>
+    <text x="486" y="68" font-size="13" font-weight="700" fill="#7c2d12">Removed before screening (n = ${totalPreRemoved}):</text>
+    <text x="490" y="88" font-size="12.5" fill="#1e293b">• Duplicate records (n = ${p.dupRemoved})</text>
+    <text x="490" y="106" font-size="12.5" fill="#1e293b">• Automation ineligible (n = ${p.autoRemoved})</text>
+    <text x="490" y="124" font-size="12.5" fill="#1e293b">• Other reasons (n = ${p.otherPreRemoved})</text>
     <line x1="370" y1="100" x2="469" y2="100" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
 
     <!-- Box 2L: Screened -->
     <line x1="215" y1="154" x2="215" y2="178" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
     <rect x="60" y="182" width="310" height="62" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>
-    <text x="74" y="208" font-size="12" font-weight="700">Records screened (title &amp; abstract)</text>
-    <text x="74" y="227" font-size="12" fill="#1e3a8a" font-weight="600">(n = ${recordsScreened})</text>
+    <text x="74" y="208" font-size="13" font-weight="700">Records screened (title &amp; abstract)</text>
+    <text x="74" y="227" font-size="13" fill="#1e3a8a" font-weight="600">(n = ${recordsScreened})</text>
 
     <!-- Box 2R: Excluded at title/abstract -->
     <rect x="472" y="182" width="290" height="62" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>
-    <text x="486" y="208" font-size="12" font-weight="700" fill="#7f1d1d">Records excluded at screening</text>
-    <text x="486" y="227" font-size="11.5" fill="#1e293b">(n = ${p.screenExcluded})</text>
+    <text x="486" y="208" font-size="13" font-weight="700" fill="#7f1d1d">Records excluded at screening</text>
+    <text x="486" y="227" font-size="12.5" fill="#1e293b">(n = ${p.screenExcluded})</text>
     <line x1="370" y1="213" x2="469" y2="213" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
 
     <!-- Box 3L: Sought for retrieval -->
     <line x1="215" y1="244" x2="215" y2="268" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
     <rect x="60" y="272" width="310" height="58" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>
-    <text x="74" y="297" font-size="12" font-weight="700">Reports sought for full-text retrieval</text>
-    <text x="74" y="315" font-size="12" fill="#1e3a8a" font-weight="600">(n = ${reportsSought})</text>
+    <text x="74" y="297" font-size="13" font-weight="700">Reports sought for full-text retrieval</text>
+    <text x="74" y="315" font-size="13" fill="#1e3a8a" font-weight="600">(n = ${reportsSought})</text>
 
     <!-- Box 3R: Not retrieved -->
     <rect x="472" y="272" width="290" height="58" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>
-    <text x="486" y="297" font-size="12" font-weight="700" fill="#7f1d1d">Reports not retrieved</text>
-    <text x="486" y="315" font-size="11.5" fill="#1e293b">(n = ${p.notRetrieved})</text>
+    <text x="486" y="297" font-size="13" font-weight="700" fill="#7f1d1d">Reports not retrieved</text>
+    <text x="486" y="315" font-size="12.5" fill="#1e293b">(n = ${p.notRetrieved})</text>
     <line x1="370" y1="301" x2="469" y2="301" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
 
     <!-- Box 4L: Assessed for eligibility -->
     <line x1="215" y1="330" x2="215" y2="354" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
     <rect x="60" y="358" width="310" height="84" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>
-    <text x="74" y="388" font-size="12" font-weight="700">Full-text reports assessed for eligibility</text>
-    <text x="74" y="408" font-size="12" fill="#1e3a8a" font-weight="600">(n = ${reportsAssessed})</text>
+    <text x="74" y="388" font-size="13" font-weight="700">Full-text reports assessed for eligibility</text>
+    <text x="74" y="408" font-size="13" fill="#1e3a8a" font-weight="600">(n = ${reportsAssessed})</text>
 
     <!-- Box 4R: Excluded with categorized reasons -->
     <rect x="472" y="346" width="290" height="${reasonBoxH}" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>
-    <text x="486" y="366" font-size="12" font-weight="700" fill="#7f1d1d">Reports excluded (Total n = ${totalFullTextExcluded}):</text>
+    <text x="486" y="366" font-size="13" font-weight="700" fill="#7f1d1d">Reports excluded (Total n = ${totalFullTextExcluded}):</text>
     ${reasonLines}
     <line x1="370" y1="400" x2="469" y2="400" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
 
@@ -5795,26 +5813,26 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
     <line x1="215" y1="442" x2="215" y2="468" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
     <rect x="60" y="472" width="310" height="70" rx="6" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.8"/>
     <text x="74" y="497" font-size="12.5" font-weight="700" fill="#14532d">Studies included in review (n = ${p.studiesIncluded})</text>
-    <text x="74" y="518" font-size="11.5" fill="#14532d">Reports of included studies (n = ${p.reportsIncluded})</text>
+    <text x="74" y="518" font-size="12.5" fill="#14532d">Reports of included studies (n = ${p.reportsIncluded})</text>
 
     <!-- Right column: identification via other methods -->
-    <text x="935" y="38" text-anchor="middle" font-size="11.5" font-weight="700" fill="#475569">Other methods</text>
+    <text x="935" y="38" text-anchor="middle" font-size="12.5" font-weight="700" fill="#475569">Other methods</text>
     <rect x="790" y="46" width="290" height="108" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>
-    <text x="804" y="68" font-size="12" font-weight="700">Records identified from:</text>
-    <text x="810" y="92" font-size="11.5" fill="#1e293b">websites, organisations and</text>
-    <text x="810" y="110" font-size="11.5" fill="#1e293b">citation searching (n = ${otherSought})</text>
+    <text x="804" y="68" font-size="13" font-weight="700">Records identified from:</text>
+    <text x="810" y="92" font-size="12.5" fill="#1e293b">websites, organisations and</text>
+    <text x="810" y="110" font-size="12.5" fill="#1e293b">citation searching (n = ${otherSought})</text>
     <line x1="935" y1="154" x2="935" y2="178" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
     <rect x="790" y="182" width="290" height="62" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>
-    <text x="804" y="208" font-size="12" font-weight="700">Reports sought for retrieval</text>
-    <text x="804" y="227" font-size="12" fill="#1e3a8a" font-weight="600">(n = ${otherSought})</text>
+    <text x="804" y="208" font-size="13" font-weight="700">Reports sought for retrieval</text>
+    <text x="804" y="227" font-size="13" fill="#1e3a8a" font-weight="600">(n = ${otherSought})</text>
     <line x1="935" y1="244" x2="935" y2="268" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
     <rect x="790" y="272" width="290" height="58" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>
-    <text x="804" y="297" font-size="12" font-weight="700" fill="#7f1d1d">Reports not retrieved</text>
-    <text x="804" y="315" font-size="11.5" fill="#1e293b">(n = ${otherNotRetrieved})</text>
+    <text x="804" y="297" font-size="13" font-weight="700" fill="#7f1d1d">Reports not retrieved</text>
+    <text x="804" y="315" font-size="12.5" fill="#1e293b">(n = ${otherNotRetrieved})</text>
     <rect x="790" y="358" width="290" height="84" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>
-    <text x="804" y="384" font-size="12" font-weight="700">Reports assessed for eligibility</text>
-    <text x="804" y="402" font-size="12" fill="#1e3a8a" font-weight="600">(n = ${otherAssessed})</text>
-    <text x="804" y="426" font-size="11.5" fill="#7f1d1d">Reports excluded (n = ${otherExcluded})</text>
+    <text x="804" y="384" font-size="13" font-weight="700">Reports assessed for eligibility</text>
+    <text x="804" y="402" font-size="13" fill="#1e3a8a" font-weight="600">(n = ${otherAssessed})</text>
+    <text x="804" y="426" font-size="12.5" fill="#7f1d1d">Reports excluded (n = ${otherExcluded})</text>
     <line x1="935" y1="330" x2="935" y2="354" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
     <path d="M 935 442 L 935 ${joinY} L 215 ${joinY} L 215 546" fill="none" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
   </svg>`;
@@ -6128,8 +6146,7 @@ function renderPrismaStatsSubSuite(
   // --- 4A. PRISMA 2020 Flowchart & PICO / SPIDER / CIMO Protocol ---
   if (ps.subTab === 'prisma_flow') {
     const pr = ps.prisma;
-    const sampleDefaults = createDefaultState(ctx.docs).prismaStats;
-    const prismaSvg = markSampleSvg(buildPrisma2020Svg(pr), sameAsSample(pr, sampleDefaults.prisma));
+    const prismaSvg = markSampleSvg(buildPrisma2020Svg(pr), currentSampleContent);
     const fwKeys: { key: string; label: string }[] =
       ps.protocolFramework === 'PICO'
         ? [
@@ -6422,7 +6439,7 @@ function renderPrismaStatsSubSuite(
   if (ps.subTab === 'meta_analysis') {
     const meta = computeMetaAnalysis(ps);
     const modelLabel = ps.metaModel === 'random_dl' ? 'DerSimonian–Laird Random-Effects' : 'Inverse-Variance Fixed-Effect';
-    const metaIsSample = sameAsSample(ps.metaStudies, createDefaultState(ctx.docs).prismaStats.metaStudies);
+    const metaIsSample = currentSampleContent;
     const forestSvg = markSampleSvg(buildForestPlotSvg(meta, ps.metaMeasureLabel, ps.metaNullValue, modelLabel), metaIsSample);
     const funnelSvg = markSampleSvg(buildContourFunnelPlotSvg(meta), metaIsSample);
 
@@ -6636,7 +6653,7 @@ function renderPrismaStatsSubSuite(
       }
       state.slides.poster.embeddedSvg = forestSvg;
       saveState(state);
-      ctx.onToast('Embedded Forest Plot SVG into Impress Slide Deck & Poster!');
+      ctx.onToast('Embedded Forest Plot SVG into Impress Slide Deck & Poster.');
     });
     stage.querySelector<HTMLButtonElement>('#aos-m-dl-funnel')?.addEventListener('click', () => {
       triggerBlobDownload('contour_funnel_plot.svg', funnelSvg, 'image/svg+xml;charset=utf-8');
@@ -6820,7 +6837,7 @@ function renderPrismaStatsSubSuite(
     } else {
       ps.statCheckInput += '\n' + found.map((f) => f.rawMatch).join('\n');
       saveState(state);
-      ctx.onToast(`Appended ${found.length} APA statistical statement(s) from Vault!`);
+      ctx.onToast(`Appended ${found.length} APA statistical statement(s) from Vault.`);
       rerenderAll();
     }
   });
@@ -6896,20 +6913,13 @@ export function renderAcademicOfficeAndStatsLabTab(
 ): void {
   ensureOfficeStatsStyles();
   const state = loadState(ctx.docs);
+  currentSampleContent = state.sampleContent;
   if (initialSubSuite) {
     state.activeSubSuite = initialSubSuite;
     saveState(state);
   }
 
   let catalogOpen = false;
-  const SAMPLE_NOTICE_KEY = 'folio_office_sample_notice_dismissed_v1';
-  const sampleNoticeDismissed = () => {
-    try {
-      return localStorage.getItem(SAMPLE_NOTICE_KEY) === '1';
-    } catch {
-      return false;
-    }
-  };
   let catalogQuery = '';
 
   const renderShell = () => {
@@ -6951,12 +6961,12 @@ export function renderAcademicOfficeAndStatsLabTab(
           </div>
         </div>
         ${
-          sampleNoticeDismissed()
-            ? ''
-            : `<div class="aos-sample-notice" role="note">
-                <span><strong>Sample data.</strong> These tools open with made-up examples so you can try them: the studies, authors, registration ID, counts and results are fictional. Replace them with your own work before you cite or export anything.</span>
-                <button class="aos-btn aos-btn-sm" id="aos-sample-dismiss">Got it</button>
+          state.sampleContent
+            ? `<div class="aos-sample-notice" role="note">
+                <span><strong>Sample data.</strong> These tools open with made-up examples so you can try them: the authors, studies, registration ID, counts and results are fictional. Figures and exports carry a "Sample data" mark until you replace the examples and remove the marks.</span>
+                <button class="aos-btn aos-btn-sm aos-nowrap" id="aos-sample-clear" title="Use this once Writer, Calc, Slides and PRISMA hold your own work">Remove sample marks</button>
               </div>`
+            : ''
         }
 
         ${
@@ -7018,12 +7028,14 @@ export function renderAcademicOfficeAndStatsLabTab(
       });
     });
 
-    container.querySelector<HTMLButtonElement>('#aos-sample-dismiss')?.addEventListener('click', () => {
-      try {
-        localStorage.setItem(SAMPLE_NOTICE_KEY, '1');
-      } catch {
-        /* storage unavailable: the notice simply shows again */
-      }
+    container.querySelector<HTMLButtonElement>('#aos-sample-clear')?.addEventListener('click', () => {
+      const ok = window.confirm(
+        'Remove the "Sample data" marks from figures and exports? Do this only after you have replaced the example authors, text and numbers with your own work.'
+      );
+      if (!ok) return;
+      state.sampleContent = false;
+      saveState(state);
+      ctx.onToast('Sample marks removed. Restore sample data brings the examples and marks back.');
       renderShell();
     });
 
@@ -7033,11 +7045,6 @@ export function renderAcademicOfficeAndStatsLabTab(
       fresh.activeSubSuite = state.activeSubSuite;
       Object.assign(state, fresh);
       saveState(state);
-      try {
-        localStorage.removeItem(SAMPLE_NOTICE_KEY);
-      } catch {
-        /* ignore */
-      }
       ctx.onToast('Restored the sample data in Writer, Calc, Slides and PRISMA.');
       renderShell();
     });

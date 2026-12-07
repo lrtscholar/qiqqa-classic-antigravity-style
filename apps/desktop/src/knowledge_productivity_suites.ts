@@ -4568,7 +4568,7 @@ function renderObsidianSubSuite(
       const raw = btn.dataset.fksPromoteAnki || '';
       if (raw) {
         appendQuickCaptureToVault(raw, 'anki_card');
-        ctx.onToast('Promoted Callout claim into FSRS-6 Anki Studio!');
+        ctx.onToast('Promoted Callout claim into FSRS-6 Anki Studio.');
       }
     });
   });
@@ -6881,7 +6881,7 @@ function renderNotionSubSuite(
       state.obsidian.activeNoteId = note.id;
       state.activeSubSuite = 'obsidian';
       saveSuiteState(state);
-      ctx.onToast(`Promoted "${rowTitle}" to Obsidian Vault!`);
+      ctx.onToast(`Promoted "${rowTitle}" to Obsidian Vault.`);
       rerender();
     });
   }
@@ -7639,7 +7639,7 @@ function renderAnkiSubSuite(
         anki.cramQueueIds = anki.cramQueueIds.slice(1);
         if (anki.cramQueueIds.length === 0) {
           anki.cramActive = false;
-          ctx.onToast('Completed Custom Cram / Exam Session!');
+          ctx.onToast('Completed Custom Cram / Exam Session.');
         }
       }
     }
@@ -8231,7 +8231,7 @@ function renderAnkiSubSuite(
     anki.subView = 'study';
     studyAnswerRevealedCardId = null;
     saveSuiteState(state);
-    ctx.onToast(`Started Custom Cram Session with ${matching.length} card(s)!`);
+    ctx.onToast(`Started Custom Cram Session with ${matching.length} card(s).`);
     rerender();
   };
 
@@ -8453,9 +8453,9 @@ function renderAnkiSubSuite(
         docPage: docId ? docPage : undefined,
         createdAtMs: now,
       };
-      ctx.onToast('Created both Forward and Reverse cards!');
+      ctx.onToast('Created both Forward and Reverse cards.');
     } else {
-      ctx.onToast('Added card to FSRS-6 deck!');
+      ctx.onToast('Added card to FSRS-6 deck.');
     }
 
     saveSuiteState(state);
@@ -8628,7 +8628,7 @@ function renderAnkiSubSuite(
 
       saveSuiteState(state);
       ctx.onMutateSrsCards?.([...anki.cards]);
-      ctx.onToast(`Generated ${rectsCopy.length} Visual Occlusion card(s)!`);
+      ctx.onToast(`Generated ${rectsCopy.length} Visual Occlusion card(s).`);
       anki.subView = 'study';
       rerender();
     });
@@ -8773,7 +8773,7 @@ function renderAnkiSubSuite(
       }
       saveSuiteState(state);
       ctx.onMutateSrsCards?.([...anki.cards]);
-      ctx.onToast(`Imported ${added} TSV cards!`);
+      ctx.onToast(`Imported ${added} TSV cards.`);
       rerender();
     });
     inp.click();
@@ -8812,7 +8812,7 @@ function renderAnkiSubSuite(
         }
         saveSuiteState(state);
         ctx.onMutateSrsCards?.([...anki.cards]);
-        ctx.onToast(`Imported ${added} card(s) from .apkg-manifest!`);
+        ctx.onToast(`Imported ${added} card(s) from .apkg-manifest.`);
         rerender();
       } catch {
         ctx.onToast('Invalid .apkg.json manifest file.');
@@ -8880,7 +8880,7 @@ function renderAnkiSubSuite(
       const json = (await res.json()) as { result?: (number | null)[]; error?: string | null };
       const createdCnt = (json.result || []).filter((x) => x !== null).length;
       anki.lastAnkiConnectLog = `Pushed ${notesPayload.length} card(s) across ${uniqueDecks.length} deck(s) → ${createdCnt} newly added in Anki Desktop.`;
-      ctx.onToast(`Pushed ${createdCnt} new note(s) to AnkiConnect!`);
+      ctx.onToast(`Pushed ${createdCnt} new note(s) to AnkiConnect.`);
     } catch {
       anki.lastAnkiConnectLog = `Prepared ${notesPayload.length} JSON-RPC v6 note payload(s) for ${endpoint}, but local Anki Desktop is currently closed. Export as TSV/.apkg.json or launch Anki.`;
       ctx.onToast('Anki Desktop not running on 127.0.0.1:8765 — logged RPC payload.');
@@ -9097,7 +9097,7 @@ export function renderKnowledgeProductivitySuiteTab(
           localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, ...parsed, version: 1 }));
           const restored = loadSuiteState();
           ctx.onMutateSrsCards?.([...restored.anki.cards]);
-          ctx.onToast('Restored complete Knowledge Suites snapshot!');
+          ctx.onToast('Restored complete Knowledge Suites snapshot.');
           rerender();
         } else {
           ctx.onToast('Invalid Knowledge Suites backup JSON.');

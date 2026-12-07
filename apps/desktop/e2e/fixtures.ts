@@ -172,8 +172,38 @@ window.__folioAudit = function () {
     if(name&&!el.getAttribute('aria-label')&&!el.getAttribute('title')&&!(el.labels&&el.labels[0])&&!el.getAttribute('aria-labelledby')&&el.getAttribute('placeholder')&&name===el.getAttribute('placeholder').trim()) placeholderOnly.push(el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+' '+name.slice(0,30));
     if(!name) unnamed.push(el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(el.className?'.'+String(el.className).split(' ')[0]:''));
   }
+  // Structural checks in the spirit of axe-core rules (duplicate-id-aria, image-alt, aria-roles,
+  // aria-valid-attr-value, target-size) without adding a dependency.
+  const VALID_ROLES=new Set('alert alertdialog application article banner button cell checkbox columnheader combobox complementary contentinfo definition dialog directory document feed figure form grid gridcell group heading img link list listbox listitem log main marquee math menu menubar menuitem menuitemcheckbox menuitemradio navigation none note option presentation progressbar radio radiogroup region row rowgroup rowheader scrollbar search searchbox separator slider spinbutton status switch tab table tablist tabpanel term textbox timer toolbar tooltip tree treegrid treeitem'.split(' '));
+  const idCount=new Map();for(const el of document.querySelectorAll('[id]')){idCount.set(el.id,(idCount.get(el.id)||0)+1);}
+  const referenced=new Set();for(const el of document.querySelectorAll('[aria-labelledby],[aria-describedby],[aria-controls],label[for]')){for(const a of ['aria-labelledby','aria-describedby','aria-controls','for']){const v=el.getAttribute(a);if(v)for(const id of v.split(/\\s+/))referenced.add(id);}}
+  const dupIds=[...idCount].filter(([id,n])=>n>1&&referenced.has(id)).map(([id])=>id);
+  const brokenRefs=[];for(const el of document.querySelectorAll('[aria-labelledby],[aria-describedby]')){for(const a of ['aria-labelledby','aria-describedby']){const v=el.getAttribute(a);if(v)for(const id of v.split(/\\s+/))if(id&&!document.getElementById(id))brokenRefs.push(a+'→'+id);}}
+  const badRoles=[];for(const el of document.querySelectorAll('[role]')){for(const r of el.getAttribute('role').trim().split(/\\s+/))if(r&&!VALID_ROLES.has(r))badRoles.push(el.tagName.toLowerCase()+'[role='+r+']');}
+  const imgNoAlt=[];for(const el of document.querySelectorAll('img')){const r=el.getBoundingClientRect();if(r.width<2||r.bottom<0||r.top>innerHeight)continue;if(!el.hasAttribute('alt')&&!el.getAttribute('aria-label')&&el.getAttribute('role')!=='presentation')imgNoAlt.push((el.getAttribute('src')||'').slice(0,40));}
+  const smallTargets=[];const wrappedButtons=[];
+  const targetEls=[...document.querySelectorAll('button,a[href],[role=button],[role=tab],select,input:not([type=hidden]),textarea')].filter((el)=>{const r=el.getBoundingClientRect();return r.width>=2&&r.height>=2&&r.bottom>=0&&r.top<=innerHeight&&r.right>=0&&r.left<=innerWidth&&!el.closest('[data-audit-skip],.cm-editor,svg');});
+  // A checkbox or radio with a <label> can be activated through the label, so the label is part of its target.
+  const targetRects=targetEls.map((el)=>{const r=el.getBoundingClientRect();const lb=el.labels&&el.labels[0];if(!lb||!el.matches('input[type=checkbox],input[type=radio]'))return r;const l=lb.getBoundingClientRect();const left=Math.min(r.left,l.left),top=Math.min(r.top,l.top),right=Math.max(r.right,l.right),bottom=Math.max(r.bottom,l.bottom);return {left,top,right,bottom,width:right-left,height:bottom-top};});
+  for(const [i,el] of targetEls.entries()){
+    if(!el.matches('button,[role=button],[role=tab],select,input[type=checkbox],input[type=radio]')) continue;
+    const r=targetRects[i];
+    // WCAG 2.5.8: at least 24 x 24 CSS px, unless a 24 px circle centred on it touches no other target
+    // (spacing exception) or it is a link-like button inside a sentence (inline exception).
+    if(r.width<23.5||r.height<23.5){
+      const cx=r.left+r.width/2,cy=r.top+r.height/2;
+      const crowded=targetRects.some((o,j)=>{if(j===i)return false;const nx=Math.max(o.left,Math.min(cx,o.right)),ny=Math.max(o.top,Math.min(cy,o.bottom));return Math.hypot(nx-cx,ny-cy)<12;});
+      const inline=el.classList.contains('q-hyperlink')&&getComputedStyle(el).display.startsWith('inline');
+      if(crowded&&!inline) smallTargets.push(el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(el.className&&typeof el.className==='string'?'.'+el.className.split(' ')[0]:'')+(el.tagName==='INPUT'&&el.parentElement?'<'+el.parentElement.tagName.toLowerCase()+'.'+String(el.parentElement.className).split(' ')[0]:'')+' '+((el.textContent||el.getAttribute('aria-label')||'').trim().slice(0,20))+' '+Math.round(r.width)+'x'+Math.round(r.height));
+    }
+    if(el.tagName==='BUTTON'){const txt=(el.textContent||'').trim();const words=txt.split(/\\s+/).filter(Boolean).length;
+      if(words>0&&words<=3){const rg=document.createRange();rg.selectNodeContents(el);const tops=new Set();for(const rc of rg.getClientRects()){if(rc.width>1&&rc.height>1)tops.add(Math.round(rc.top/4));}
+        // Two text lines inside a short label means it wrapped (icon-over-label buttons put the icon in an svg, not text).
+        const textTops=new Set();const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;while((n=walker.nextNode())){if(!n.textContent.trim())continue;const r2=document.createRange();r2.selectNodeContents(n);for(const rc of r2.getClientRects())if(rc.width>1)textTops.add(Math.round(rc.top));}
+        const sorted=[...textTops].sort((x,y)=>x-y);if(sorted.length>1&&sorted[sorted.length-1]-sorted[0]>6)wrappedButtons.push(txt.slice(0,30));}}
+  }
   const sb=document.querySelector('.qiqqa-statusbar');
-  return {checked,fails:fails.length,failSamples:fails.slice(0,10),clipped:clipped.slice(0,10),clippedCount:clipped.length,
+  return {dupIds:dupIds.slice(0,10),brokenRefs:brokenRefs.slice(0,10),badRoles:badRoles.slice(0,10),imgNoAlt:imgNoAlt.slice(0,10),smallTargets:smallTargets.slice(0,15),smallTargetCount:smallTargets.length,wrappedButtons:wrappedButtons.slice(0,10),checked,fails:fails.length,failSamples:fails.slice(0,10),clipped:clipped.slice(0,10),clippedCount:clipped.length,
     hOverflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+1,
     statusbarH:sb?Math.round(sb.getBoundingClientRect().height):0,
     svgOverlaps:svgOverlaps.slice(0,10),svgOverlapCount:svgOverlaps.length,aaa,
@@ -186,6 +216,13 @@ window.__folioAudit = function () {
 };`;
 
 export interface AuditResult {
+  dupIds: string[];
+  brokenRefs: string[];
+  badRoles: string[];
+  imgNoAlt: string[];
+  smallTargets: string[];
+  smallTargetCount: number;
+  wrappedButtons: string[];
   checked: number;
   fails: number;
   failSamples: { t: string; ratio: number; cls: string; id: string }[];
@@ -217,7 +254,7 @@ export async function audit(page: Page): Promise<AuditResult> {
 }
 
 export function expectAccessible(r: AuditResult, where: string) {
-  if (process.env.AUDIT_REPORT) console.log('AUDIT', where, JSON.stringify({ aaa: r.aaa, fails: r.failSamples, nodes: r.nodeOverlaps, text: r.textOverlaps, svg: r.svgOverlaps, hclip: r.hiddenClips, hcc: r.hiddenClipCount, small: r.smallSvgText, sc: r.smallSvgTextCount, trunc: r.silentTruncation, tc: r.silentTruncationCount, unnamed: r.unnamedControls, uc: r.unnamedCount }));
+  if (process.env.AUDIT_REPORT) console.log('AUDIT', where, JSON.stringify({ aaa: r.aaa, fails: r.failSamples, nodes: r.nodeOverlaps, text: r.textOverlaps, svg: r.svgOverlaps, hclip: r.hiddenClips, hcc: r.hiddenClipCount, small: r.smallSvgText, sc: r.smallSvgTextCount, trunc: r.silentTruncation, tc: r.silentTruncationCount, unnamed: r.unnamedControls, uc: r.unnamedCount, dup: r.dupIds, refs: r.brokenRefs, roles: r.badRoles, alt: r.imgNoAlt, tgt: r.smallTargets, tgc: r.smallTargetCount, wrap: r.wrappedButtons }));
   expect(r.failSamples, `${where}: text below WCAG ${r.aaa ? 'AAA' : 'AA'} contrast`).toEqual([]);
   expect(r.clipped, `${where}: hard-clipped text`).toEqual([]);
   expect(r.hiddenClips, `${where}: text cut off by a hidden-overflow container`).toEqual([]);
@@ -229,6 +266,12 @@ export function expectAccessible(r: AuditResult, where: string) {
   expect(r.textOverlaps, `${where}: text drawn over other text`).toEqual([]);
   expect(r.unnamedControls, `${where}: controls without accessible names`).toEqual([]);
   expect(r.silentTruncation, `${where}: truncated text without full-text tooltip`).toEqual([]);
+  expect(r.dupIds, `${where}: duplicate ids that ARIA or labels point at`).toEqual([]);
+  expect(r.brokenRefs, `${where}: aria-labelledby/describedby pointing at missing ids`).toEqual([]);
+  expect(r.badRoles, `${where}: invalid ARIA roles`).toEqual([]);
+  expect(r.imgNoAlt, `${where}: images without alt text`).toEqual([]);
+  expect(r.smallTargets, `${where}: controls smaller than 24 x 24 px (WCAG 2.5.8)`).toEqual([]);
+  expect(r.wrappedButtons, `${where}: short button labels wrapped onto several lines`).toEqual([]);
 }
 
 /** Clicks a toolbar button, opening its toolbar's More menu first when the button has been moved there. */

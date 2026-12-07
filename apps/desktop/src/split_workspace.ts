@@ -7,6 +7,7 @@ import { checkCitationLink } from './citation_link';
 import {
   invokeDesktop,
   invokeDesktopOrThrow,
+  desktopStep,
   isTauriRuntime,
   studioCasUrl,
   type CitationNetworkDto,
@@ -797,23 +798,22 @@ function mountNoteSplitPane(
     const title = titleEl?.value.trim() || 'Untitled Note';
     const md = textEl?.value || '';
     if (isTauriRuntime()) {
-      const saved = await invokeDesktop<NoteRecord>('save_note_markdown', {
-        noteId: activeNote.id || null,
-        libraryId: ctx.libraryId,
-        title,
-        markdown: md,
-      });
-      if (saved) {
-        activeNote = saved;
-        pane.noteId = saved.id;
-        ctx.onNoteSaved(saved);
-        ctx.onToast(`Saved "${saved.title}" to SQLite vault`);
-        return;
-      }
+      const res = await desktopStep<NoteRecord>(
+        'save_note_markdown',
+        { noteId: activeNote.id || null, libraryId: ctx.libraryId, title, markdown: md },
+        'save the note',
+        ctx.onToast
+      );
+      if (!res.ok) return;
+      activeNote = res.value;
+      pane.noteId = res.value.id;
+      ctx.onNoteSaved(res.value);
+      ctx.onToast(`Saved note "${res.value.title}".`);
+      return;
     }
     const localNote: NoteRecord = { id: activeNote.id || `note-${Date.now()}`, title, markdown_cache: md };
     ctx.onNoteSaved(localNote);
-    ctx.onToast(`Saved note "${title}"`);
+    ctx.onToast(`Saved note "${title}" in this browser session.`);
   });
 }
 
@@ -977,14 +977,17 @@ function mountInkSplitPane(
       currentTranscript = trEl?.value.trim() || '';
       if (!currentTranscript) return;
       if (isTauriRuntime()) {
-        await invokeDesktop('upsert_ink_page_transcript', {
-          libraryId: ctx.libraryId,
-          notebookId: pane.notebookId,
-          pageIndex: pane.inkPage,
-          transcript: currentTranscript,
-        });
+        const saved = await desktopStep(
+          'upsert_ink_page_transcript',
+          { libraryId: ctx.libraryId, notebookId: pane.notebookId, pageIndex: pane.inkPage, transcript: currentTranscript },
+          'save the page transcript',
+          ctx.onToast
+        );
+        if (!saved.ok) return;
+        ctx.onToast(`Saved the transcript of page ${pane.inkPage + 1}; it is now searchable.`);
+      } else {
+        ctx.onToast(`Kept the transcript of page ${pane.inkPage + 1} for this browser session.`);
       }
-      ctx.onToast(`Indexed handwritten page p.${pane.inkPage + 1} for instant search & retrieval`);
     });
 
     const canvas = bodyEl.querySelector<HTMLCanvasElement>('[data-icanvas]');
@@ -1167,7 +1170,7 @@ function mountCitationMapSplitPane(
       if (navigator.clipboard) {
         void navigator.clipboard.writeText(`[@${citekey}]`).catch(() => {});
       }
-      ctx.onToast(`Inserted [@${citekey}] into Word document & copied to clipboard!`);
+      ctx.onToast(`Inserted [@${citekey}] into Word document & copied to clipboard.`);
       rerenderWorkspace();
     });
 

@@ -378,7 +378,7 @@ export function openGlobalQuickCaptureModal(opts: {
   wrap.querySelector('#qcm-to-obsidian')?.addEventListener('click', () => {
     if (!ed.value.trim()) return;
     opts.onSendToObsidian?.(ed.value.trim());
-    opts.onToast('Appended scratchpad note to Obsidian Knowledge Vault!');
+    opts.onToast('Appended scratchpad note to Obsidian Knowledge Vault.');
     close();
   });
 

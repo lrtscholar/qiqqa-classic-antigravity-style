@@ -496,6 +496,9 @@ pub fn serve_lan_sync_after_handshake(
 
     // Stream raw tail bytes of every local device log beyond peer's known offset
     for (dev_id, path) in ops_dir.list_device_logs()? {
+        if started.elapsed() > LAN_SESSION_LIMIT {
+            return Err(denied("LAN session took too long and was closed"));
+        }
         let from_off = wm_map.get(&dev_id).copied().unwrap_or(0);
         let raw = fs::read(&path)?;
         if (raw.len() as u64) > from_off {
@@ -852,6 +855,31 @@ mod tests {
         let b = new_pairing_code();
         assert_eq!(a.len(), 12);
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn listener_gives_up_on_a_silent_peer_within_the_io_timeout() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        // Connects and then says nothing at all.
+        let silent = std::thread::spawn(move || {
+            let s = std::net::TcpStream::connect(addr).unwrap();
+            std::thread::sleep(LAN_IO_TIMEOUT + std::time::Duration::from_secs(3));
+            drop(s);
+        });
+        let (mut stream, _) = listener.accept().unwrap();
+        let started = std::time::Instant::now();
+        let res = lan_server_handshake(&mut stream, "lib-lan", "ABCDEFGHJKLM", "DEV_A");
+        assert!(
+            res.is_err(),
+            "a silent peer must not complete the handshake"
+        );
+        let waited = started.elapsed();
+        assert!(
+            waited <= LAN_IO_TIMEOUT + std::time::Duration::from_secs(2),
+            "waited {waited:?}"
+        );
+        silent.join().unwrap();
     }
 
     #[test]

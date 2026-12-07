@@ -837,7 +837,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
     ctx.onRerender();
   });
   container.querySelector('#bs-add-conn')?.addEventListener('click', () => {
-    ctx.onToast('To connect nodes: (1) click FROM node, (2) hold ALT + click TO node!');
+    ctx.onToast('To connect nodes: (1) click FROM node, (2) hold ALT + click TO node.');
   });
   container.querySelector('#bs-auto-arr')?.addEventListener('click', () => {
     bs.autoArrange = !bs.autoArrange;
@@ -1333,7 +1333,7 @@ export function renderMassDuplicateCheckingView(
     <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
       <div style="padding:10px 14px;background:var(--q-light);border-bottom:1px solid var(--q-veryverydark);line-height:1.5;">
         The following documents appear to have duplicates in library <strong>${escapeHtml(libraryTitle)}</strong>.
-        Qiqqa recommends marking them as <strong>Duplicate</strong> using the Reading Stage field rather than deleting them so you don't re-import them later — or click Delete to soft-delete via HLC tombstone.
+        Qiqqa recommends marking them as <strong>Duplicate</strong> using the Reading Stage field rather than deleting them so you don't re-import them later — or click Delete to remove the copy from the library.
       </div>
       <div style="flex:1;overflow-y:auto;padding:12px;background:var(--q-surface);">
         ${

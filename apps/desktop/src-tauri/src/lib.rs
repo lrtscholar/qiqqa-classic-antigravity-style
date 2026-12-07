@@ -704,6 +704,7 @@ fn start_lan_sync_listener(
         .spawn(move || {
             let _ = listener.set_nonblocking(true);
             let mut failed_attempts = 0u32;
+            let mut stop_reason = "Stopped.".to_string();
             while active_flag.load(Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((mut stream, _peer)) => {
@@ -720,19 +721,24 @@ fn start_lan_sync_listener(
                                 let synced_peer = engine_arc.lock().ok().and_then(|eng| {
                                     eng.serve_lan_after_handshake(stream, hello).ok()
                                 });
-                                if let Some(peer_id) = synced_peer {
-                                    let _ = handle.emit("folio://lan-peer-synced", peer_id);
-                                }
+                                stop_reason = match synced_peer {
+                                    Some(peer_id) => {
+                                        let _ = handle.emit("folio://lan-peer-synced", &peer_id);
+                                        format!(
+                                            "Stopped after one sync with {peer_id}; the pairing code is used up."
+                                        )
+                                    }
+                                    None => "Stopped: the paired device connected but the sync failed."
+                                        .to_string(),
+                                };
                                 // The pairing code is single-use: stop after one paired session.
                                 break;
                             }
                             Err(_) => {
                                 failed_attempts += 1;
                                 if failed_attempts >= 5 {
-                                    let _ = handle.emit(
-                                        "folio://lan-listener-stopped",
-                                        "Stopped after 5 wrong pairing attempts",
-                                    );
+                                    stop_reason =
+                                        "Stopped after 5 failed pairing attempts.".to_string();
                                     break;
                                 }
                             }
@@ -741,10 +747,17 @@ fn start_lan_sync_listener(
                     Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(180));
                     }
-                    Err(_) => break,
+                    Err(e) => {
+                        stop_reason = format!("Stopped: the network listener failed ({e}).");
+                        break;
+                    }
                 }
             }
-            active_flag.store(false, Ordering::SeqCst);
+            let was_active = active_flag.swap(false, Ordering::SeqCst);
+            // A user-requested stop is already reported by stop_lan_sync_listener.
+            if was_active {
+                let _ = handle.emit("folio://lan-listener-stopped", stop_reason);
+            }
         });
 
     Ok(format!(

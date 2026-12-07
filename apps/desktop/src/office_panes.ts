@@ -3,6 +3,7 @@
 // 2. Pure-Rust IronCalc Excel (.xlsx / .csv) Spreadsheet Engine with 300+ Excel formulas
 
 import {
+  desktopStep,
   invokeDesktop,
   isTauriRuntime,
   pickNativeFiles,
@@ -494,16 +495,16 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
         extensions: ['docx'],
       });
       if (!outPath) return;
-      const bytes = await invokeDesktop<number>('export_word_docx_file', {
+      const bytes = await desktopStep<number>('export_word_docx_file', {
         libraryId: ctx.libraryId,
         document: ctx.docModel,
         formatCsl: formatCslOnSave,
         numeric: numericStyle,
         outputPath: outPath,
-      });
-      if (bytes !== null) {
+      }, 'save the Word file', ctx.onToast);
+      if (bytes.ok) {
         ctx.onToast(
-          `Saved ${outPath} (${(bytes / 1024).toFixed(1)} KB${formatCslOnSave ? ' · CSL formatted' : ''})`
+          `Saved ${outPath} (${(bytes.value / 1024).toFixed(1)} KB${formatCslOnSave ? ' · CSL formatted' : ''})`
         );
       }
     });
@@ -1060,12 +1061,12 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
         extensions: ['xlsx'],
       });
       if (!outPath) return;
-      const bytes = await invokeDesktop<number>('export_spreadsheet_file', {
+      const bytes = await desktopStep<number>('export_spreadsheet_file', {
         workbook: ctx.workbook,
         outputPath: outPath,
-      });
-      if (bytes !== null) {
-        ctx.onToast(`Saved Excel .xlsx (${(bytes / 1024).toFixed(1)} KB) via IronCalc`);
+      }, 'save the spreadsheet', ctx.onToast);
+      if (bytes.ok) {
+        ctx.onToast(`Saved the .xlsx file (${(bytes.value / 1024).toFixed(1)} KB)`);
       }
     });
 
@@ -1076,12 +1077,12 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
         extensions: ['csv'],
       });
       if (!outPath) return;
-      const bytes = await invokeDesktop<number>('export_spreadsheet_file', {
+      const bytes = await desktopStep<number>('export_spreadsheet_file', {
         workbook: { ...ctx.workbook, sheets: [sheet] },
         outputPath: outPath,
-      });
-      if (bytes !== null) {
-        ctx.onToast(`Saved CSV (${(bytes / 1024).toFixed(1)} KB)`);
+      }, 'save the spreadsheet', ctx.onToast);
+      if (bytes.ok) {
+        ctx.onToast(`Saved CSV (${(bytes.value / 1024).toFixed(1)} KB)`);
       }
     });
   };

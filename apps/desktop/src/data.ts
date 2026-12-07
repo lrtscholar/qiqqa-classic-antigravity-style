@@ -14,8 +14,9 @@ export const SEED_DOCUMENTS: DocRecord[] = [
     page_or_spine_cnt: 11,
     citekey: 'ye2022stochastic',
     doi: '10.1145/3534678.3539081',
-    tags: ['spaced-repetition', 'fsrs', 'active-recall'],
-    auto_tags: ['memory-stability', 'retrievability', 'markov-decision'],
+    tags: ['spaced-repetition', 'fsrs', 'active-recall', 'memory-stability', 'retrievability', 'markov-decision'],
+    // Sample records: the app has not analysed these, so their topic words are ordinary tags, not automatic tags.
+    auto_tags: [],
     abstract_text:
       'Treats spaced-repetition scheduling as a stochastic shortest-path problem over a model of each learner’s memory, to cut the cost of reaching a memory target. (Summary written for this sample library, not the published abstract.)',
     excerpt_html: `
@@ -58,8 +59,9 @@ export const SEED_DOCUMENTS: DocRecord[] = [
     page_or_spine_cnt: 9,
     citekey: 'vandeschoot2021open',
     doi: '10.1038/s42256-020-00287-7',
-    tags: ['systematic-review', 'active-learning', 'screening'],
-    auto_tags: ['tf-idf', 'linear-svm', 'double-balance'],
+    tags: ['systematic-review', 'active-learning', 'screening', 'tf-idf', 'linear-svm', 'double-balance'],
+    // Sample records: the app has not analysed these, so their topic words are ordinary tags, not automatic tags.
+    auto_tags: [],
     abstract_text:
       'Presents ASReview, open-source software that uses active learning to show reviewers the records most likely to be relevant first during title and abstract screening. (Summary written for this sample library, not the published abstract.)',
     excerpt_html: `
@@ -88,8 +90,9 @@ export const SEED_DOCUMENTS: DocRecord[] = [
     page_or_spine_cnt: 18,
     citekey: 'ahrens2022smart',
     doi: null,
-    tags: ['zettelkasten', 'writing', 'notes'],
-    auto_tags: ['slip-box', 'backlinks', 'literature-notes'],
+    tags: ['zettelkasten', 'writing', 'notes', 'slip-box', 'backlinks', 'literature-notes'],
+    // Sample records: the app has not analysed these, so their topic words are ordinary tags, not automatic tags.
+    auto_tags: [],
     abstract_text:
       'A guide to the slip-box (Zettelkasten) note-taking method of Niklas Luhmann, applied to reading and writing. (Summary written for this sample library, not the published abstract.)',
     excerpt_html: `
@@ -119,8 +122,9 @@ export const SEED_DOCUMENTS: DocRecord[] = [
     page_or_spine_cnt: 14,
     citekey: 'liu2025xycutpp',
     doi: '10.48550/arXiv.2504.10258',
-    tags: ['pdf-layout', 'reading-order'],
-    auto_tags: ['xy-cut', 'multi-column', 'bounding-box'],
+    tags: ['pdf-layout', 'reading-order', 'xy-cut', 'multi-column', 'bounding-box'],
+    // Sample records: the app has not analysed these, so their topic words are ordinary tags, not automatic tags.
+    auto_tags: [],
     abstract_text:
       'Recovers the reading order of multi-column pages by masking blocks that span columns before recursive XY-Cut splitting, and introduces a benchmark. (Summary written for this sample library, not the published abstract.)',
     excerpt_html: `
@@ -141,8 +145,9 @@ export const SEED_DOCUMENTS: DocRecord[] = [
     page_or_spine_cnt: 0,
     citekey: 'woelfle2019local',
     doi: null,
-    tags: ['citations', 'bibliometrics', 'openalex'],
-    auto_tags: ['citation-network', 'seed-papers', 'open-metadata'],
+    tags: ['citations', 'bibliometrics', 'openalex', 'citation-network', 'seed-papers', 'open-metadata'],
+    // Sample records: the app has not analysed these, so their topic words are ordinary tags, not automatic tags.
+    auto_tags: [],
     abstract_text:
       'Open-source web app that builds a citation network around a set of seed papers from open metadata, to surface foundational works and follow-up studies. (Summary written for this sample library.)',
     excerpt_html: `
@@ -163,8 +168,9 @@ export const SEED_DOCUMENTS: DocRecord[] = [
     page_or_spine_cnt: 197,
     citekey: 'tufte2001visual',
     doi: null,
-    tags: ['visualization', 'hardcopy'],
-    auto_tags: ['chartjunk', 'data-ink-ratio'],
+    tags: ['visualization', 'hardcopy', 'chartjunk', 'data-ink-ratio'],
+    // Sample records: the app has not analysed these, so their topic words are ordinary tags, not automatic tags.
+    auto_tags: [],
     abstract_text:
       'Sample reference with no attached file (a printed book on your shelf). You can cite it, take notes and make cards without a PDF.',
     excerpt_html: `

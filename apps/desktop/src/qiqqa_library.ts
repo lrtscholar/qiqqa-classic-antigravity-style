@@ -621,7 +621,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
                         </div>
                         <div class="q-cat-line3">
                           <div class="q-cat-left-meta">
-                            <input type="checkbox" data-cat-chk="${escapeHtml(d.id)}" ${isChecked ? 'checked' : ''} title="Select for batch operations (Ctrl+A selects all)" />
+                            <label class="q-chk-hit"><input type="checkbox" data-cat-chk="${escapeHtml(d.id)}" ${isChecked ? 'checked' : ''} title="Select for batch operations (Ctrl+A selects all)" /></label>
                             <span class="q-cat-tags" title="Tags: ${escapeHtml([...d.tags, ...d.auto_tags.slice(0, 2).map((a) => `✦${a}`)].join('; '))}">${escapeHtml([...d.tags, ...d.auto_tags.slice(0, 2).map((a) => `✦${a}`)].join('; '))}</span>
                           </div>
                           <div class="q-cat-right-meta">
@@ -1180,7 +1180,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     if (!doc) return;
 
     rowEl.addEventListener('click', (ev) => {
-      if ((ev.target as HTMLElement).tagName === 'INPUT') return;
+      if ((ev.target as HTMLElement).closest('input, .q-chk-hit')) return;
       // Qiqqa Manual Ch. 4: Shift+Click selects a contiguous range of documents!
       if (ev.shiftKey && currentSelDoc) {
         const idxA = filteredDocs.findIndex((d) => d.id === currentSelDoc!.id);

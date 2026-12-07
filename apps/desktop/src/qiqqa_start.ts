@@ -1196,7 +1196,7 @@ function renderHomeHubGrid(
                         t.priority === 'high' ? '#dc2626' : t.priority === 'medium' ? '#d97706' : '#0284c7';
                       return `
                         <div class="q-todo-row ${t.done ? 'done' : ''}">
-                          <input type="checkbox" data-todo-chk="${escapeHtml(t.id)}" ${t.done ? 'checked' : ''} aria-label="Done: ${escapeHtml(t.text)}" />
+                          <label class="q-chk-hit"><input type="checkbox" data-todo-chk="${escapeHtml(t.id)}" ${t.done ? 'checked' : ''} aria-label="Done: ${escapeHtml(t.text)}" /></label>
                           <div style="flex:1;min-width:0;">
                             <div style="font-size:12px;line-height:1.35;${t.done ? 'text-decoration:line-through;color:var(--q-muted);' : 'color:var(--q-text);font-weight:500;'}">
                               ${escapeHtml(t.text)}
@@ -1556,7 +1556,7 @@ function renderHomeHubGrid(
           saveHomeHubState(curHub);
           recordResearchActivityPulse(3);
           pomoSecondsRemaining = curHub.focusPresetMinutes * 60;
-          ctx.onToast(`Completed ${curHub.focusPresetMinutes}m Research Focus Sprint!`);
+          ctx.onToast(`Completed ${curHub.focusPresetMinutes}m Research Focus Sprint.`);
           ctx.onRerender();
         }
       }, 1000);

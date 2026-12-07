@@ -10,6 +10,7 @@ import {
   hexToArgb,
   invokeDesktop,
   invokeDesktopOrThrow,
+  desktopStep,
   isTauriRuntime,
   listenDesktopEvent,
   mapNativeDocToRecord,
@@ -797,17 +798,22 @@ async function hydrateFromNativeDesktop(silent = false, targetLibraryId?: string
 async function setupNativeDaemonListeners() {
   if (!isTauriRuntime()) return;
   await listenDesktopEvent<{ saved: number; doc_ids: string[] }>('folio://capture-received', (cap) => {
-    setToast(`Browser Extension captured ${cap.saved} reference(s) live on 127.0.0.1:23119!`);
+    setToast(`The browser extension added ${cap.saved} reference${cap.saved === 1 ? '' : 's'}.`);
     void hydrateFromNativeDesktop(true);
   });
   await listenDesktopEvent<number>('folio://watch-ingested', (count) => {
-    setToast(`Watch Folder daemon automatically ingested ${count} new document(s)!`);
+    setToast(`Added ${count} new document${count === 1 ? '' : 's'} from your watch folders.`);
     void hydrateFromNativeDesktop(true);
   });
   await listenDesktopEvent<string>('folio://lan-peer-synced', (peerId) => {
-    state.lastSyncInfo = `Synced live over LAN P2P with peer ${peerId} at ${new Date().toLocaleTimeString()}`;
-    setToast(`LAN P2P peer ${peerId} synced!`);
+    state.lastSyncInfo = `Synced over the local network with ${peerId} at ${new Date().toLocaleTimeString()}`;
+    setToast(`Synced with ${peerId} over the local network.`);
     void hydrateFromNativeDesktop(true);
+  });
+  await listenDesktopEvent<string>('folio://lan-listener-stopped', (reason) => {
+    state.daemonStatus.lanListener = `LAN listener: ${reason}`;
+    setToast(state.daemonStatus.lanListener);
+    renderWorkspace();
   });
 }
 
@@ -856,17 +862,24 @@ async function ingestBrowserFileObjects(files: FileList | File[]) {
   }
 
   let lastId: string | null = null;
+  let importedCount = 0;
+  const failedNames: string[] = [];
   for (const file of arr) {
     const buf = new Uint8Array(await file.arrayBuffer());
     const isPdf = file.name.toLowerCase().endsWith('.pdf');
     if (isTauriRuntime()) {
-      const outcome = await invokeDesktop<{ doc_id: string }>('ingest_dropped_bytes', {
-        libraryId: state.activeLibraryId,
-        filename: file.name,
-        bytesBase64: bytesToBase64(buf),
-        tags: ['imported'],
-      });
-      if (outcome) lastId = outcome.doc_id;
+      try {
+        const outcome = await invokeDesktopOrThrow<{ doc_id: string }>('ingest_dropped_bytes', {
+          libraryId: state.activeLibraryId,
+          filename: file.name,
+          bytesBase64: bytesToBase64(buf),
+          tags: ['imported'],
+        });
+        lastId = outcome.doc_id;
+        importedCount += 1;
+      } catch {
+        failedNames.push(file.name);
+      }
     } else {
       const id = `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const cleanTitle = file.name.replace(/\.(pdf|epub)$/i, '').replace(/[_-]+/g, ' ');
@@ -896,20 +909,27 @@ async function ingestBrowserFileObjects(files: FileList | File[]) {
       };
       state.docs.unshift(doc);
       lastId = id;
+      importedCount += 1;
     }
   }
 
   if (isTauriRuntime()) {
     await hydrateFromNativeDesktop(true);
   }
-  if (lastId) {
+  const fileWord = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
+  const failNote = failedNames.length
+    ? ` Could not import ${fileWord(failedNames.length)}: ${failedNames.slice(0, 3).join(', ')}${failedNames.length > 3 ? '…' : ''}.`
+    : '';
+  if (importedCount > 0 || failNote) {
     setToast(
-      isTauriRuntime()
-        ? `Imported ${arr.length} file(s) and checked each with a BLAKE3 hash`
-        : `Imported ${arr.length} file(s) into this browser session`
+      (importedCount > 0
+        ? isTauriRuntime()
+          ? `Imported ${fileWord(importedCount)}.`
+          : `Imported ${fileWord(importedCount)} into this browser session.`
+        : '') + failNote
     );
-    openDocInReader(lastId);
   }
+  if (lastId) openDocInReader(lastId);
 }
 
 function setupGlobalDragAndDrop() {
@@ -1219,7 +1239,7 @@ function openQuickCaptureNow() {
     onSendToObsidian: (md) => {
       appendQuickCaptureToVaultLazy(md, 'fleeting_note');
       recordResearchActivityPulse(2);
-      setToast('Sent Quick-Capture note into Obsidian Vault (00 Inbox / Fleeting)!');
+      setToast('Sent Quick-Capture note into Obsidian Vault (00 Inbox / Fleeting).');
     },
     onAddTodo: (taskText) => {
       const hh = loadHomeHubState();
@@ -1535,14 +1555,15 @@ function saveDocExtrasToStorage() {
 async function persistDocMutation(doc: DocRecord, addTags: string[] = []) {
   saveDocExtrasToStorage();
   if (!isTauriRuntime() || !state.usingNativeVaultDocs) return;
-  await invokeDesktop('update_document_meta', {
+  const metaSaved = await desktopStep('update_document_meta', {
     docId: doc.id,
     readingStage: doc.reading_stage,
     rating: doc.rating,
     isFavourite: doc.is_favourite,
     addTags,
-  });
-  await invokeDesktop('update_document_bibliographic_fields', {
+  }, 'save the change to the library database', setToast);
+  if (!metaSaved.ok) return;
+  await desktopStep('update_document_bibliographic_fields', {
     docId: doc.id,
     title: doc.title,
     authorsDisplay: doc.authors_display,
@@ -1552,7 +1573,7 @@ async function persistDocMutation(doc: DocRecord, addTags: string[] = []) {
     citekey: doc.citekey,
     abstractText: doc.abstract_text,
     bibtexRaw: getDocExtra(doc).rawBibtexOverride ?? null,
-  });
+  }, 'save the reference details to the library database', setToast);
 }
 
 function openToolMdiTab(
@@ -3130,17 +3151,22 @@ async function handleAddFiles() {
       extensions: ['pdf', 'epub'],
     });
     if (!paths || paths.length === 0) return;
-    setToast(`Ingesting ${paths.length} document(s) into BLAKE3 CAS & Tantivy...`);
-    const res = await invokeDesktop<{ doc_id: string }[]>('ingest_local_files', {
-      libraryId: state.activeLibraryId,
-      paths,
-      tags: ['imported'],
-    });
+    setToast(`Adding ${paths.length} document${paths.length === 1 ? '' : 's'}…`);
+    const res = await desktopStep<{ doc_id: string }[]>(
+      'ingest_local_files',
+      { libraryId: state.activeLibraryId, paths, tags: ['imported'] },
+      'add the files',
+      setToast
+    );
+    if (!res.ok) return;
     await hydrateFromNativeDesktop(true);
-    if (res && res.length > 0) {
-      setToast(`Ingested ${res.length} document(s) into SQLite + Tantivy`);
-      openDocInReader(res[res.length - 1].doc_id);
-    }
+    const n = res.value.length;
+    setToast(
+      n === paths.length
+        ? `Added ${n} document${n === 1 ? '' : 's'} to the library.`
+        : `Added ${n} of ${paths.length} documents; the others were already in the library or could not be read.`
+    );
+    if (n > 0) openDocInReader(res.value[n - 1].doc_id);
   } else {
     (document.getElementById('hidden-file-picker') as HTMLInputElement | null)?.click();
   }
@@ -3187,14 +3213,15 @@ async function attachPdfOrEpubToVanilla(doc: DocRecord) {
     extensions: ['pdf', 'epub'],
   });
   if (!files || files.length === 0) return;
-  const upgraded = await invokeDesktop<NativeDocumentDto>('attach_file_to_vanilla', {
-    docId: doc.id,
-    filePath: files[0],
-  });
-  if (upgraded) {
-    await hydrateFromNativeDesktop(true);
-    setToast(`Attached file -> upgraded reference to ${upgraded.doc_kind.toUpperCase()}`);
-  }
+  const upgraded = await desktopStep<NativeDocumentDto>(
+    'attach_file_to_vanilla',
+    { docId: doc.id, filePath: files[0] },
+    'attach the file',
+    setToast
+  );
+  if (!upgraded.ok) return;
+  await hydrateFromNativeDesktop(true);
+  setToast(`Attached the ${upgraded.value.doc_kind === 'pdf' ? 'PDF' : 'EPUB'} to this reference.`);
 }
 
 async function handleImportBibRis() {
@@ -3208,12 +3235,16 @@ async function handleImportBibRis() {
     extensions: ['bib', 'bibtex', 'ris'],
   });
   if (!files || files.length === 0) return;
-  const imported = await invokeDesktop<NativeDocumentDto[]>('import_bibliography_file', {
-    libraryId: state.activeLibraryId,
-    filePath: files[0],
-  });
+  const imported = await desktopStep<NativeDocumentDto[]>(
+    'import_bibliography_file',
+    { libraryId: state.activeLibraryId, filePath: files[0] },
+    'import the bibliography file',
+    setToast
+  );
+  if (!imported.ok) return;
   await hydrateFromNativeDesktop(true);
-  setToast(`Imported ${imported?.length ?? 0} bibliographic reference(s)`);
+  const n = imported.value.length;
+  setToast(`Imported ${n} reference${n === 1 ? '' : 's'}`);
 }
 
 async function handleExportBibOrRis(format: 'bib' | 'ris') {
@@ -3224,12 +3255,14 @@ async function handleExportBibOrRis(format: 'bib' | 'ris') {
       extensions: [format],
     });
     if (!outPath) return;
-    const bytes = await invokeDesktop<number>('export_library_bibliography_file', {
-      libraryId: state.activeLibraryId,
-      format,
-      outputPath: outPath,
-    });
-    setToast(`Exported ${format.toUpperCase()} (${bytes ?? 0} bytes) -> ${outPath}`);
+    const bytes = await desktopStep<number>(
+      'export_library_bibliography_file',
+      { libraryId: state.activeLibraryId, format, outputPath: outPath },
+      `export the ${format.toUpperCase()} file`,
+      setToast
+    );
+    if (!bytes.ok) return;
+    setToast(`Exported ${format.toUpperCase()} (${bytes.value} bytes) to ${outPath}`);
   } else {
     const text = state.docs
       .map((d) =>
@@ -3312,16 +3345,17 @@ async function handleImportQiqqa() {
   }
   const dir = await pickNativeFolder('Select Classic Qiqqa Library Directory');
   if (!dir) return;
-  const rep = await invokeDesktop<{ documents_imported: number; annotations_imported: number }>(
+  const rep = await desktopStep<{ documents_imported: number; annotations_imported: number }>(
     'import_classic_qiqqa',
-    { qiqqaDir: dir, libraryId: state.activeLibraryId }
+    { qiqqaDir: dir, libraryId: state.activeLibraryId },
+    'import the Classic Qiqqa library',
+    setToast
   );
+  if (!rep.ok) return;
   await hydrateFromNativeDesktop(true);
   openToolMdiTab('library');
   setToast(
-    rep
-      ? `Imported ${rep.documents_imported} Classic Qiqqa docs & ${rep.annotations_imported} annotations!`
-      : 'Classic Qiqqa import completed'
+    `Imported ${rep.value.documents_imported} Classic Qiqqa documents and ${rep.value.annotations_imported} annotations.`
   );
 }
 
@@ -3332,21 +3366,28 @@ async function handleImportZotero() {
   }
   const dir = await pickNativeFolder('Select Zotero Data Directory (zotero.sqlite + storage/)');
   if (!dir) return;
-  const rep = await invokeDesktop<{ items_imported: number }>('import_zotero_local', {
-    zoteroDir: dir,
-    libraryId: state.activeLibraryId,
-  });
+  const rep = await desktopStep<{ items_imported: number }>(
+    'import_zotero_local',
+    { zoteroDir: dir, libraryId: state.activeLibraryId },
+    'import the Zotero library',
+    setToast
+  );
+  if (!rep.ok) return;
   await hydrateFromNativeDesktop(true);
   openToolMdiTab('library');
-  setToast(`Imported ${rep?.items_imported ?? 0} Zotero references`);
+  setToast(`Imported ${rep.value.items_imported} Zotero reference${rep.value.items_imported === 1 ? '' : 's'}.`);
 }
 
 async function handleRunDuplicateAudit() {
   if (isTauriRuntime()) {
-    const clusters = await invokeDesktop<DuplicateClusterDto[]>('find_duplicate_clusters', {
-      libraryId: state.activeLibraryId,
-    });
-    state.duplicateClusters = clusters ?? [];
+    const clusters = await desktopStep<DuplicateClusterDto[]>(
+      'find_duplicate_clusters',
+      { libraryId: state.activeLibraryId },
+      'run the duplicate check',
+      setToast
+    );
+    if (!clusters.ok) return;
+    state.duplicateClusters = clusters.value;
   } else {
     state.duplicateClusters = [];
   }
@@ -3366,7 +3407,13 @@ async function handleGenerateAnnotationReport() {
         extensions: ['md'],
       });
       if (outPath) {
-        await invokeDesktop('write_text_file', { outputPath: outPath, content: rep[1] });
+        const wrote = await desktopStep<number>(
+          'write_text_file',
+          { outputPath: outPath, content: rep[1] },
+          'save the file',
+          setToast
+        );
+        if (!wrote.ok) return;
         setToast(`Saved Annotation Report (${rep[0]} entries) -> ${outPath}`);
       } else {
         navigator.clipboard?.writeText(rep[1]).catch(() => {});
@@ -3408,32 +3455,41 @@ function saveHighlightAndNote(doc: DocRecord, quote: string, colorHex: string, l
   saveDocExtrasToStorage();
   const pageNum = Number(loc.replace(/[^0-9]/g, '')) || 1;
   if (isTauriRuntime() && state.usingNativeVaultDocs) {
-    void invokeDesktop('add_document_annotation', {
-      docId: doc.id,
-      kind: 'highlight',
-      page: pageNum,
-      epubCfi: loc.startsWith('epubcfi') ? loc : null,
-      quote,
-      comment: '',
-      colorArgb: hexToArgb(colorHex),
-    });
+    void desktopStep(
+      'add_document_annotation',
+      {
+        docId: doc.id,
+        kind: 'highlight',
+        page: pageNum,
+        epubCfi: loc.startsWith('epubcfi') ? loc : null,
+        quote,
+        comment: '',
+        colorArgb: hexToArgb(colorHex),
+      },
+      'save the highlight to the library database (it is kept in this window\'s notes)',
+      setToast
+    );
   }
-  setToast(`Saved Qiqqa highlight on @${doc.citekey} (${loc})`);
+  setToast(`Saved highlight on @${doc.citekey} (${loc})`);
   if (state.tab !== 'reader') {
     renderWorkspace();
   }
 }
 
 async function createFlashcardFromExcerpt(doc: DocRecord, front: string, back: string) {
-  const saved = await invokeDesktop<{ id: string }>('create_flashcard_simple', {
-    libraryId: state.activeLibraryId,
-    sourceAnchorId: null,
-    front,
-    back,
-    kind: 'basic',
-  });
+  let savedId = `card-${Date.now()}`;
+  if (isTauriRuntime()) {
+    const saved = await desktopStep<{ id: string }>(
+      'create_flashcard_simple',
+      { libraryId: state.activeLibraryId, sourceAnchorId: null, front, back, kind: 'basic' },
+      'save the flashcard',
+      setToast
+    );
+    if (!saved.ok) return;
+    savedId = saved.value.id;
+  }
   state.srsCards.unshift({
-    id: saved?.id ?? `card-${Date.now()}`,
+    id: savedId,
     card_kind: 'basic',
     source_label: `@${doc.citekey}`,
     front,
@@ -3442,7 +3498,7 @@ async function createFlashcardFromExcerpt(doc: DocRecord, front: string, back: s
     difficulty: 5.0,
     reps: 0,
   });
-  setToast(`Created linked FSRS v7 flashcard from @${doc.citekey}`);
+  setToast(`Created a flashcard from @${doc.citekey}.`);
 }
 
 async function toggleKokoroReadAloud(doc: DocRecord, fullTextOverride?: string) {
@@ -3686,14 +3742,20 @@ async function handleFormatExternalDocx() {
     extensions: ['docx'],
   });
   if (!outPath) return;
-  const count = await invokeDesktop<number>('format_docx_file', {
-    libraryId: state.activeLibraryId,
-    inputPath: picked[0],
-    outputPath: outPath,
-    citekeys: state.docs.map((d) => d.citekey),
-    numeric: state.cslStyle === 'ieee' || state.cslStyle === 'nature',
-  });
-  setToast(`Formatted ${count ?? 0} citations & appended CSL bibliography -> ${outPath}`);
+  const count = await desktopStep<number>(
+    'format_docx_file',
+    {
+      libraryId: state.activeLibraryId,
+      inputPath: picked[0],
+      outputPath: outPath,
+      citekeys: state.docs.map((d) => d.citekey),
+      numeric: state.cslStyle === 'ieee' || state.cslStyle === 'nature',
+    },
+    'format the Word file',
+    setToast
+  );
+  if (!count.ok) return;
+  setToast(`Formatted ${count.value} citations and added the reference list in ${outPath}`);
 }
 
 async function handleMigrateLegacyQiqqaDocx() {
@@ -3713,12 +3775,14 @@ async function handleMigrateLegacyQiqqaDocx() {
     extensions: ['docx'],
   });
   if (!outPath) return;
-  const rep = await invokeDesktop<{ clusters_migrated: number }>('migrate_qiqqa_docx_file', {
-    libraryId: state.activeLibraryId,
-    inputPath: files[0],
-    outputPath: outPath,
-  });
-  setToast(`Migrated ${rep?.clusters_migrated ?? 0} Qiqqa MERGEFIELD citation clusters -> ${outPath}`);
+  const rep = await desktopStep<{ clusters_migrated: number }>(
+    'migrate_qiqqa_docx_file',
+    { libraryId: state.activeLibraryId, inputPath: files[0], outputPath: outPath },
+    'convert the Qiqqa Word file',
+    setToast
+  );
+  if (!rep.ok) return;
+  setToast(`Converted ${rep.value.clusters_migrated} Qiqqa citation fields in ${outPath}`);
 }
 
 async function handleAddWatchFolder(recursive = true) {
@@ -3728,19 +3792,25 @@ async function handleAddWatchFolder(recursive = true) {
   }
   const dir = await pickNativeFolder('Choose Local Folder (PDF & EPUB)');
   if (!dir) return;
-  const updated = await invokeDesktop<WatchFolderItem[]>('add_watch_folder', {
-    libraryId: state.activeLibraryId,
-    path: dir,
-    autoTags: ['watch-folder'],
-    recursive,
-  });
-  if (updated) {
-    state.watchFolders = updated;
-    await invokeDesktop<number>('scan_all_watch_folders', { libraryId: state.activeLibraryId });
-    await hydrateFromNativeDesktop(true);
-    setToast(`Watching ${dir} for new PDFs & EPUBs`);
-    renderWorkspace();
+  const updated = await desktopStep<WatchFolderItem[]>(
+    'add_watch_folder',
+    { libraryId: state.activeLibraryId, path: dir, autoTags: ['watch-folder'], recursive },
+    'add the watch folder',
+    setToast
+  );
+  if (!updated.ok) return;
+  state.watchFolders = updated.value;
+  const scanned = await desktopStep<number>(
+    'scan_all_watch_folders',
+    { libraryId: state.activeLibraryId },
+    'scan the watch folder',
+    setToast
+  );
+  await hydrateFromNativeDesktop(true);
+  if (scanned.ok) {
+    setToast(`Watching ${dir}. The first scan added ${scanned.value} new file${scanned.value === 1 ? '' : 's'}.`);
   }
+  renderWorkspace();
 }
 
 async function handleScanWatchFolders() {
@@ -4096,7 +4166,8 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         },
         async (docId) => {
           if (isTauriRuntime() && state.usingNativeVaultDocs) {
-            await invokeDesktop('soft_delete_document', { docId });
+            const del = await desktopStep('soft_delete_document', { docId }, 'remove the duplicate', setToast);
+            if (!del.ok) return;
             await hydrateFromNativeDesktop(true);
           } else {
             state.docs = state.docs.filter((d) => d.id !== docId);
@@ -4104,7 +4175,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           state.duplicateClusters = state.duplicateClusters.filter(
             (c) => c.duplicate_id !== docId && c.primary_id !== docId
           );
-          setToast('Soft-deleted duplicate via HLC tombstone');
+          setToast('Removed the duplicate from the library.');
           renderWorkspace();
         },
         (docId) => openDocInReader(docId)
@@ -4138,7 +4209,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           ];
           saveWordDocToStorage(state.wordDoc);
           openToolMdiTab('word');
-          setToast('Sent Annotation Report into built-in Word (.docx) editor!');
+          setToast('Sent Annotation Report into built-in Word (.docx) editor.');
         }
       );
       break;
@@ -4191,7 +4262,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
             state.manuscriptBody += `\n\n// Literature Synthesis Matrix (${citekeys.map((k) => `@${k}`).join(' ')})`;
           }
           openToolMdiTab('word', 'Word (.docx)', 'word', 'top-right');
-          setToast(`Inserted ${rows.length}-paper Literature Matrix table into Word (.docx)!`);
+          setToast(`Inserted ${rows.length}-paper Literature Matrix table into Word (.docx).`);
         },
         onToast: setToast,
       });
@@ -4221,7 +4292,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
             state.manuscriptBody += `\n\n${markdownOutline}`;
           }
           openToolMdiTab('word', 'Word (.docx)', 'word', 'top-right');
-          setToast('Sent Discourse QCE Argument Outline into built-in Word (.docx)!');
+          setToast('Sent Discourse QCE Argument Outline into built-in Word (.docx).');
         },
         onToast: setToast,
       });
@@ -4291,12 +4362,12 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           state.noteMarkdown += `\n\n## ${title}\n${markdown}`;
           scheduleNoteSave();
           recordResearchActivityPulse(2);
-          setToast(`Saved "${title}" into Obsidian Vault & Research Notes!`);
+          setToast(`Saved "${title}" into Obsidian Vault & Research Notes.`);
         },
         onSendToMatrix: (docId, slot, text) => {
           setSynthesisCellValue(docId, slot, text, true);
           recordResearchActivityPulse(1);
-          setToast(`Pinned "${slot}" finding into Literature Synthesis Matrix!`);
+          setToast(`Pinned "${slot}" finding into Literature Synthesis Matrix.`);
         },
         onCreateFlashcard: (doc, front, back) => {
           void createFlashcardFromExcerpt(doc, front, back);
@@ -4385,7 +4456,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
             saveWordDocToStorage(state.wordDoc);
             recordResearchActivityPulse(2);
             openToolMdiTab('word', 'Word (.docx)', 'word', 'top-right');
-            setToast('Exported Academic Writer Pro manuscript blocks into Main Word (.docx)!');
+            setToast('Exported Academic Writer Pro manuscript blocks into Main Word (.docx).');
           },
           onToast: setToast,
         },
@@ -4735,12 +4806,13 @@ function renderQiqqaLibraryTab(container: HTMLElement) {
       },
       onDelete: async (doc) => {
         if (isTauriRuntime() && state.usingNativeVaultDocs) {
-          await invokeDesktop('soft_delete_document', { docId: doc.id });
+          const del = await desktopStep('soft_delete_document', { docId: doc.id }, 'delete the record', setToast);
+          if (!del.ok) return;
           await hydrateFromNativeDesktop(true);
         } else {
           state.docs = state.docs.filter((d) => d.id !== doc.id);
         }
-        setToast(`Deleted "${doc.title.slice(0, 32)}" (HLC tombstone recorded)`);
+        setToast(`Deleted "${doc.title.slice(0, 32)}" from the library.`);
         renderApp();
       },
     },
@@ -4843,10 +4915,10 @@ function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
         openToolMdiTab('word', undefined, 'word', 'top-right');
         openToolMdiTab('notes', undefined, 'notes', 'bottom-left');
         openToolMdiTab('sheet', undefined, 'sheet', 'bottom-right');
-        setToast('Opened 2×2 Quarters Split Workspace (PDF + Word + Notes + Excel)!');
+        setToast('Opened 2×2 Quarters Split Workspace (PDF + Word + Notes + Excel).');
       } else {
         openToolMdiTab(target, undefined, undefined, 'top-right');
-        setToast(`Opened side-by-side split with ${target.toUpperCase()}!`);
+        setToast(`Opened side-by-side split with ${target.toUpperCase()}.`);
       }
     },
     onPopOutFloating: (d, page) => void popOutDocFloating(d, page),
@@ -4884,7 +4956,7 @@ function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
         const created = k.createOrUpdateLiteratureNoteForDoc(d, hls);
         recordResearchActivityPulse(2);
         openKnowledgeSuiteNow('obsidian', 'top-right');
-        setToast(`Synced "${created.title}" into Obsidian Vault (${hls.length} highlights)!`);
+        setToast(`Synced "${created.title}" into Obsidian Vault (${hls.length} highlights).`);
       });
     },
     onGenerateAnkiFromHighlights: (d) => {
@@ -4901,7 +4973,7 @@ function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
         }
         recordResearchActivityPulse(2);
         openKnowledgeSuiteNow('anki', 'top-right');
-        setToast(`Generated ${newCards.length} FSRS-6 Anki flashcards from @${d.citekey}!`);
+        setToast(`Created ${newCards.length} flashcard${newCards.length === 1 ? '' : 's'} from @${d.citekey}.`);
       });
     },
     onToast: setToast,
@@ -4950,7 +5022,7 @@ function renderQiqqaInCiteTab(container: HTMLElement) {
       }
       saveWordDocToStorage(state.wordDoc);
       openToolMdiTab('word', undefined, 'word', 'top-right');
-      setToast(`Appended ${bibLines.length} formatted CSL references into built-in Word (.docx)!`);
+      setToast(`Appended ${bibLines.length} formatted CSL references into built-in Word (.docx).`);
     },
     onReformatManuscript: () => {
       // Qiqqa Manual Ch. 9 "Wave the Magic Wand": format {CiteKey} placeholders while keeping [@CiteKey] tokens intact for re-styling!
@@ -5291,14 +5363,22 @@ function renderInkView(container: HTMLElement) {
     state.inkPageTranscript = tr;
     if (!tr) return;
     if (isTauriRuntime()) {
-      await invokeDesktop('upsert_ink_page_transcript', {
-        libraryId: state.activeLibraryId,
-        notebookId: state.activeNotebookId,
-        pageIndex: state.activeInkPage,
-        transcript: tr,
-      });
+      const saved = await desktopStep(
+        'upsert_ink_page_transcript',
+        {
+          libraryId: state.activeLibraryId,
+          notebookId: state.activeNotebookId,
+          pageIndex: state.activeInkPage,
+          transcript: tr,
+        },
+        'save the page transcript',
+        setToast
+      );
+      if (!saved.ok) return;
+      setToast(`Saved the transcript of page ${state.activeInkPage + 1}; it is now searchable.`);
+    } else {
+      setToast(`Kept the transcript of page ${state.activeInkPage + 1} for this browser session.`);
     }
-    setToast(`Indexed handwritten page #${state.activeInkPage + 1} in SQLite + Tantivy search`);
   });
 
   const runInkSearch = async () => {
@@ -5336,16 +5416,17 @@ function renderInkView(container: HTMLElement) {
   document.getElementById('btn-new-notebook')?.addEventListener('click', async () => {
     const title = window.prompt('New Digital Paper Notebook Title:', `Lab Notes #${state.notebooks.length + 1}`);
     if (!title || !title.trim()) return;
-    const created = await invokeDesktop<InkNotebookRecord>('create_ink_notebook_simple', {
-      libraryId: state.activeLibraryId,
-      title: title.trim(),
-      attachedDocId: null,
-    });
-    const nb: InkNotebookRecord = created ?? {
-      id: `nb-${Date.now()}`,
-      title: title.trim(),
-      attached_doc_id: null,
-    };
+    let nb: InkNotebookRecord = { id: `nb-${Date.now()}`, title: title.trim(), attached_doc_id: null };
+    if (isTauriRuntime()) {
+      const created = await desktopStep<InkNotebookRecord>(
+        'create_ink_notebook_simple',
+        { libraryId: state.activeLibraryId, title: title.trim(), attachedDocId: null },
+        'create the notebook',
+        setToast
+      );
+      if (!created.ok) return;
+      nb = created.value;
+    }
     state.notebooks.push(nb);
     await loadInkNotebookPage(nb.id, 0);
     setToast(`Created notebook "${nb.title}"`);
@@ -5425,12 +5506,14 @@ function renderInkView(container: HTMLElement) {
         extensions: ['pdf'],
       });
       if (!outPath) return;
-      const bytes = await invokeDesktop<number>('export_ink_notebook_pdf_file', {
-        notebookId: state.activeNotebookId,
-        title: 'Folio Studio Digital Paper',
-        outputPath: outPath,
-      });
-      setToast(`Exported real vector ink PDF (${bytes ?? 0} bytes) -> ${outPath}`);
+      const bytes = await desktopStep<number>(
+        'export_ink_notebook_pdf_file',
+        { notebookId: state.activeNotebookId, title: 'Folio Studio Digital Paper', outputPath: outPath },
+        'export the ink PDF',
+        setToast
+      );
+      if (!bytes.ok) return;
+      setToast(`Exported the ink notebook as a PDF (${bytes.value} bytes) to ${outPath}`);
     } else {
       const svg = exportInkStrokesSvg(state.inkStrokes);
       triggerBrowserDownload('folio-ink-notebook.svg', new TextEncoder().encode(svg), 'image/svg+xml');
@@ -5473,16 +5556,16 @@ function renderInkView(container: HTMLElement) {
 
         if (isTauriRuntime()) {
           const bytes = new Uint8Array(await blob.arrayBuffer());
-          const saved = await invokeDesktop<AudioRecordingItem>('save_audio_recording_bytes', {
-            libraryId: state.activeLibraryId,
-            ext: 'webm',
-            bytesBase64: bytesToBase64(bytes),
-            durationMs,
-          });
-          if (saved) {
-            state.audioRecordings.unshift(saved);
-            state.recordedAudioUrl = studioCasUrl(saved.blob_blake3, 'webm');
-            setToast(`Saved ${(durationMs / 1000).toFixed(1)}s lecture recording to BLAKE3 CAS`);
+          const saved = await desktopStep<AudioRecordingItem>(
+            'save_audio_recording_bytes',
+            { libraryId: state.activeLibraryId, ext: 'webm', bytesBase64: bytesToBase64(bytes), durationMs },
+            'save the recording to the library (it is still playable in this window)',
+            setToast
+          );
+          if (saved.ok) {
+            state.audioRecordings.unshift(saved.value);
+            state.recordedAudioUrl = studioCasUrl(saved.value.blob_blake3, 'webm');
+            setToast(`Saved a ${(durationMs / 1000).toFixed(1)} s recording to the library.`);
             renderWorkspace();
             return;
           }
@@ -6072,7 +6155,13 @@ function renderBrainstormTabView(container: HTMLElement) {
           extensions: ['canvas'],
         });
         if (!outPath) return;
-        await invokeDesktop('write_text_file', { outputPath: outPath, content: payload });
+        const wrote = await desktopStep<number>(
+          'write_text_file',
+          { outputPath: outPath, content: payload },
+          'save the file',
+          setToast
+        );
+        if (!wrote.ok) return;
         setToast(`Saved JSONCanvas 1.0 board -> ${outPath}`);
       } else {
         navigator.clipboard?.writeText(payload).catch(() => {});
@@ -6277,15 +6366,19 @@ function renderSrsView(container: HTMLElement) {
       setToast('Enter both Front and Back for the flashcard');
       return;
     }
-    const saved = await invokeDesktop<{ id: string }>('create_flashcard_simple', {
-      libraryId: state.activeLibraryId,
-      sourceAnchorId: null,
-      front,
-      back,
-      kind,
-    });
+    let savedId = `card-new-${Date.now()}`;
+    if (isTauriRuntime()) {
+      const saved = await desktopStep<{ id: string }>(
+        'create_flashcard_simple',
+        { libraryId: state.activeLibraryId, sourceAnchorId: null, front, back, kind },
+        'save the flashcard',
+        setToast
+      );
+      if (!saved.ok) return;
+      savedId = saved.value.id;
+    }
     state.srsCards.unshift({
-      id: saved?.id ?? `card-new-${Date.now()}`,
+      id: savedId,
       card_kind: kind,
       source_label: 'Custom Studio Card',
       front,
@@ -6319,12 +6412,16 @@ function renderSrsView(container: HTMLElement) {
       extensions: ['apkg'],
     });
     if (!files || files.length === 0) return;
-    const imported = await invokeDesktop<unknown[]>('import_apkg_file', {
-      libraryId: state.activeLibraryId,
-      filePath: files[0],
-    });
+    const imported = await desktopStep<unknown[]>(
+      'import_apkg_file',
+      { libraryId: state.activeLibraryId, filePath: files[0] },
+      'import the Anki deck',
+      setToast
+    );
+    if (!imported.ok) return;
     await hydrateFromNativeDesktop(true);
-    setToast(`Imported ${imported?.length ?? 0} flashcard(s) from Anki .apkg archive!`);
+    const n = imported.value.length;
+    setToast(`Imported ${n} flashcard${n === 1 ? '' : 's'} from the Anki deck.`);
   });
 
   document.getElementById('btn-reveal-ans')?.addEventListener('click', () => {
@@ -6350,27 +6447,32 @@ function renderSrsView(container: HTMLElement) {
         extensions: ['apkg'],
       });
       if (!outPath) return;
-      const sz = await invokeDesktop<number>('export_library_apkg_to_file', {
-        deckName: 'Folio Studio Research',
-        outputPath: outPath,
-      });
-      setToast(`Exported standard Anki .apkg (${sz ?? 0} bytes) -> ${outPath}`);
+      const sz = await desktopStep<number>(
+        'export_library_apkg_to_file',
+        { deckName: 'Folio Studio Research', outputPath: outPath },
+        'export the Anki deck',
+        setToast
+      );
+      if (!sz.ok) return;
+      setToast(`Exported the Anki deck (${sz.value} bytes) to ${outPath}`);
     } else {
-      setToast(`Packaged ${state.srsCards.length} FSRS cards into Anki .apkg archive`);
+      setToast('Anki .apkg export runs in the desktop app; this browser preview cannot write the file.');
     }
   });
 
   if (card) {
     document.getElementById('btn-push-ankiconnect')?.addEventListener('click', async () => {
-      const res = await invokeDesktop<number>('push_card_ankiconnect', {
-        deckName: 'Folio Studio',
-        card: toNativeSrsCard(card),
-      });
-      setToast(
-        res !== null
-          ? `Pushed card to local Anki Desktop via AnkiConnect v6 (Note ID ${res})`
-          : 'AnkiConnect v6 target http://127.0.0.1:8765 unreachable (open Anki Desktop with AnkiConnect add-on)'
+      if (!isTauriRuntime()) {
+        setToast('Sending cards to Anki runs in the desktop app.');
+        return;
+      }
+      const res = await desktopStep<number>(
+        'push_card_ankiconnect',
+        { deckName: 'Folio Studio', card: toNativeSrsCard(card) },
+        'send the card to Anki (open Anki with the AnkiConnect add-on and try again)',
+        setToast
       );
+      if (res.ok) setToast(`Sent the card to Anki (note ID ${res.value}).`);
     });
 
     container.querySelectorAll<HTMLElement>('[data-occ]').forEach((el) => {
@@ -6684,7 +6786,13 @@ function renderReviewView(container: HTMLElement) {
         extensions: ['csv'],
       });
       if (!outPath) return;
-      await invokeDesktop('write_text_file', { outputPath: outPath, content: csv });
+      const wrote = await desktopStep<number>(
+        'write_text_file',
+        { outputPath: outPath, content: csv },
+        'save the file',
+        setToast
+      );
+      if (!wrote.ok) return;
       setToast(`Exported PRISMA CSV (${state.screeningPool.length} records) -> ${outPath}`);
     } else {
       triggerBrowserDownload('prisma-screening.csv', new TextEncoder().encode(csv), 'text/csv');
@@ -6731,7 +6839,7 @@ function renderReviewView(container: HTMLElement) {
         libraryId: state.activeLibraryId,
         docId: selDoc.id,
       });
-      setToast(`Added ${added} real citation edge(s) into SQLite citation graph!`);
+      setToast(`Added ${added} real citation edge(s) to the citation graph.`);
       await refreshReviewTabFromRust();
     } catch (err) {
       setToast(`Citation fetch note: ${String(err)}`);
@@ -6741,14 +6849,21 @@ function renderReviewView(container: HTMLElement) {
   if (nextDoc) {
     const submitDecision = async (dec: 1 | -1) => {
       if (isTauriRuntime() && state.usingNativeVaultDocs) {
-        const updated = await invokeDesktop<ScreeningQueueDto>('record_screening_decision', {
-          libraryId: state.activeLibraryId,
-          docId: nextDoc.id,
-          decision: dec,
-          predictedScore: nextDoc.score,
-          modelPreset: state.screeningModelPreset,
-        });
-        if (updated) {
+        const res = await desktopStep<ScreeningQueueDto>(
+          'record_screening_decision',
+          {
+            libraryId: state.activeLibraryId,
+            docId: nextDoc.id,
+            decision: dec,
+            predictedScore: nextDoc.score,
+            modelPreset: state.screeningModelPreset,
+          },
+          'save the screening decision',
+          setToast
+        );
+        if (!res.ok) return;
+        const updated = res.value;
+        {
           state.screeningPool = updated.items.map((it) => ({
             id: it.doc_id,
             title: it.title,
@@ -6762,7 +6877,7 @@ function renderReviewView(container: HTMLElement) {
           state.consecutiveExcludes = updated.consecutive_irrelevant;
           state.stoppingSuggested = updated.stopping_suggested;
           setToast(
-            `Rust ELAS re-ranked ${state.screeningPool.filter((d) => d.decision === 0).length} unscreened records`
+            `Saved. Re-ranked the ${state.screeningPool.filter((d) => d.decision === 0).length} records still to screen.`
           );
           renderApp();
           return;
@@ -6800,7 +6915,7 @@ function renderReviewView(container: HTMLElement) {
     if (exp) {
       state.liveExpedition = exp;
       await hydrateFromNativeDesktop(true);
-      setToast(`Computed ${exp.themes.length} c-TF-IDF themes & persisted ${exp.tags_updated} YAKE AutoTags!`);
+      setToast(`Found ${exp.themes.length} themes and updated the automatic tags on ${exp.tags_updated} papers.`);
       renderWorkspace();
     }
   });
@@ -7022,7 +7137,7 @@ function renderPublishView(container: HTMLElement) {
           typstSource: buildFullTypstDocument(),
         });
         state.compiledTypst = res;
-        setToast(`Typst v0.15 compiled ${res.page_count} page(s) in-process — click Export PDF to save!`);
+        setToast(`Compiled ${res.page_count} page${res.page_count === 1 ? '' : 's'}. Click Export PDF to save.`);
       } catch (err) {
         state.typstCompileError = String(err);
         setToast(`Typst compile error: ${String(err)}`);
@@ -7042,11 +7157,14 @@ function renderPublishView(container: HTMLElement) {
         extensions: ['pdf'],
       });
       if (!outPath) return;
-      const written = await invokeDesktop<number>('write_base64_file', {
-        outputPath: outPath,
-        bytesBase64: state.compiledTypst.pdf_base64,
-      });
-      setToast(`Saved compiled Typst PDF (${written ?? 0} bytes) -> ${outPath}`);
+      const written = await desktopStep<number>(
+        'write_base64_file',
+        { outputPath: outPath, bytesBase64: state.compiledTypst.pdf_base64 },
+        'save the PDF',
+        setToast
+      );
+      if (!written.ok) return;
+      setToast(`Saved compiled Typst PDF (${written.value} bytes) to ${outPath}`);
     } else {
       triggerBrowserDownload(
         'manuscript.pdf',
@@ -7070,7 +7188,13 @@ function renderPublishView(container: HTMLElement) {
         extensions: [ext],
       });
       if (!outPath) return;
-      await invokeDesktop('write_text_file', { outputPath: outPath, content: renderedSource });
+      const wrote = await desktopStep<number>(
+        'write_text_file',
+        { outputPath: outPath, content: renderedSource },
+        'save the file',
+        setToast
+      );
+      if (!wrote.ok) return;
       setToast(`Saved manuscript source -> ${outPath}`);
     } else {
       navigator.clipboard?.writeText(renderedSource).catch(() => {});
@@ -7096,14 +7220,20 @@ function renderPublishView(container: HTMLElement) {
       extensions: ['docx'],
     });
     if (!outPath) return;
-    const count = await invokeDesktop<number>('format_docx_file', {
-      libraryId: state.activeLibraryId,
-      inputPath: picked[0],
-      outputPath: outPath,
-      citekeys: state.docs.map((d) => d.citekey),
-      numeric: state.cslStyle === 'ieee' || state.cslStyle === 'nature',
-    });
-    setToast(`Formatted ${count ?? 0} citations & appended CSL bibliography -> ${outPath}`);
+    const count = await desktopStep<number>(
+      'format_docx_file',
+      {
+        libraryId: state.activeLibraryId,
+        inputPath: picked[0],
+        outputPath: outPath,
+        citekeys: state.docs.map((d) => d.citekey),
+        numeric: state.cslStyle === 'ieee' || state.cslStyle === 'nature',
+      },
+      'format the Word file',
+      setToast
+    );
+    if (!count.ok) return;
+    setToast(`Formatted ${count.value} citations and added the reference list in ${outPath}`);
   });
 
   document.getElementById('btn-gen-ann-rep')?.addEventListener('click', async () => {
@@ -7119,7 +7249,13 @@ function renderPublishView(container: HTMLElement) {
           extensions: ['md'],
         });
         if (outPath) {
-          await invokeDesktop('write_text_file', { outputPath: outPath, content: rep[1] });
+          const wrote = await desktopStep<number>(
+            'write_text_file',
+            { outputPath: outPath, content: rep[1] },
+            'save the file',
+            setToast
+          );
+          if (!wrote.ok) return;
           setToast(`Saved Rust Annotation Report (${rep[0]} entries) -> ${outPath}`);
         } else {
           navigator.clipboard?.writeText(rep[1]).catch(() => {});
@@ -7219,9 +7355,9 @@ function renderQiqqaConfigTab(container: HTMLElement) {
       }
     },
     onUninstallModelPack: async (packId) => {
-      await invokeDesktop('uninstall_model_pack', { packId });
+      const removed = await desktopStep('uninstall_model_pack', { packId }, 'remove the model pack', setToast);
       state.modelPacks = await fetchModelPackDiagnostics();
-      setToast(`Removed local model pack ${packId}`);
+      if (removed.ok) setToast(`Removed local model pack ${packId}`);
       renderWorkspace();
     },
     onOpenAppearanceDrawer: () => openQuickAppearanceDrawerNow(),

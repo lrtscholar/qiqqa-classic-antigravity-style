@@ -85,14 +85,20 @@ interface WriterProSnapshot {
   keywords: string;
   bodyMarkdown: string;
   targetWords: number;
+  /** True while Writer Pro still holds the shipped sample manuscript. */
+  isSample?: boolean;
 }
 
 let writerProFallback: WriterProSnapshot | null = null;
 
 function loadWriterPro(): WriterProSnapshot | null {
   try {
-    const raw = JSON.parse(localStorage.getItem('folio_office_stats_lab_v1') || 'null') as { writer?: WriterProSnapshot } | null;
-    return raw?.writer ?? writerProFallback;
+    const raw = JSON.parse(localStorage.getItem('folio_office_stats_lab_v1') || 'null') as {
+      writer?: WriterProSnapshot;
+      sampleContent?: boolean;
+    } | null;
+    if (raw?.writer) return { ...raw.writer, isSample: raw.sampleContent ?? writerProFallback?.isSample ?? false };
+    return writerProFallback;
   } catch {
     return writerProFallback;
   }
@@ -110,13 +116,17 @@ export interface SubmissionDeskCtx {
   writerProFallback?: WriterProSnapshot | null;
 }
 
-function manuscriptFor(d: DeskState, ctx: SubmissionDeskCtx): { id: string; label: string; text: string } {
+function manuscriptFor(
+  d: DeskState,
+  ctx: SubmissionDeskCtx
+): { id: string; label: string; text: string; isSample?: boolean } {
   if (d.source === 'writer_pro') {
     const w = loadWriterPro();
     if (w) {
       return {
         id: 'writer_pro',
         label: `Academic Writer Pro · ${w.title || 'Untitled'}`,
+        isSample: w.isSample === true,
         text: `# ${w.title}\n\n## Abstract\n${w.abstractText}\n\nKeywords: ${w.keywords}\n\n${w.bodyMarkdown}`,
       };
     }
@@ -235,6 +245,7 @@ export function renderSubmissionDeskTab(container: HTMLElement, ctx: SubmissionD
   container.innerHTML = `
   <div class="sd-root" style="height:100%;overflow:auto;background:var(--q-surface);color:var(--q-text);padding:10px 12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px;align-content:start;">
     <section class="sd-card" aria-labelledby="sd-h-compliance">
+      ${ms.isSample ? '<p class="sd-nudge" role="note"><strong>Sample manuscript.</strong> Writer Pro still holds the made-up example, so these results describe the sample, not your paper.</p>' : ''}
       <h2 id="sd-h-compliance" class="sd-h">Journal compliance check ${msWords > 0 ? `<span class="sd-score" title="Information-only checks are not graded">${report.checks.filter((c) => c.status === 'pass').length} of ${report.checks.filter((c) => c.status !== 'info').length} graded checks passed</span>` : '<span class="sd-score">No text yet</span>'}</h2>
       <div class="sd-row">
         <label>Manuscript <select id="sd-source">

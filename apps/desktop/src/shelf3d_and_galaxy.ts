@@ -456,6 +456,7 @@ export function ensureShelf3dGalaxyStyles(): void {
       flex-wrap: wrap;
     }
     .s3g-btn {
+      min-height: 24px;
       padding: 4px 9px;
       font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
       font-weight: 600;

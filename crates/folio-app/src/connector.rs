@@ -52,11 +52,48 @@ pub fn connector_origin_allowed(origin: Option<&str>) -> bool {
     }
 }
 
+/// Whole-request time limit: a client that trickles bytes cannot hold the connector thread.
+pub const CONNECTOR_REQUEST_DEADLINE: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Reads from a socket but fails once the request deadline has passed, whatever the per-read timeout.
+struct DeadlineReader {
+    stream: std::net::TcpStream,
+    deadline: std::time::Instant,
+}
+
+impl Read for DeadlineReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self
+            .deadline
+            .saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "connector request took too long",
+            ));
+        }
+        self.stream
+            .set_read_timeout(Some(left.min(std::time::Duration::from_secs(5))))?;
+        self.stream.read(buf)
+    }
+}
+
 /// Like `handle_browser_connector_stream`, but reads and checks the request before calling
 /// `save`, so the caller only needs to lock the engine for a valid save request.
 pub fn handle_browser_connector_stream_with<F>(
+    stream: std::net::TcpStream,
+    save: F,
+) -> Result<CaptureResult>
+where
+    F: FnOnce(&serde_json::Value) -> Result<CaptureResult>,
+{
+    handle_connector_with_deadline(stream, save, CONNECTOR_REQUEST_DEADLINE)
+}
+
+fn handle_connector_with_deadline<F>(
     mut stream: std::net::TcpStream,
     save: F,
+    request_deadline: std::time::Duration,
 ) -> Result<CaptureResult>
 where
     F: FnOnce(&serde_json::Value) -> Result<CaptureResult>,
@@ -64,7 +101,11 @@ where
     let timeout = Some(std::time::Duration::from_secs(5));
     stream.set_read_timeout(timeout)?;
     stream.set_write_timeout(timeout)?;
-    let mut reader = BufReader::new(stream.try_clone()?.take(5 * 1024 * 1024));
+    let deadline_reader = DeadlineReader {
+        stream: stream.try_clone()?,
+        deadline: std::time::Instant::now() + request_deadline,
+    };
+    let mut reader = BufReader::new(deadline_reader.take(5 * 1024 * 1024));
 
     let mut request_line = String::new();
     reader.read_line(&mut request_line)?;
@@ -206,4 +247,62 @@ pub fn capture_browser_items(
         saved: doc_ids.len(),
         doc_ids,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_extension_origins_or_no_origin_are_allowed() {
+        assert!(connector_origin_allowed(None));
+        assert!(connector_origin_allowed(Some("chrome-extension://abcdef")));
+        assert!(connector_origin_allowed(Some("moz-extension://1234")));
+        assert!(connector_origin_allowed(Some("safari-web-extension://x")));
+        assert!(!connector_origin_allowed(Some("https://evil.example")));
+        assert!(!connector_origin_allowed(Some("http://localhost:3000")));
+        assert!(!connector_origin_allowed(Some("null")));
+        // A website cannot pass by putting an extension scheme later in the value.
+        assert!(!connector_origin_allowed(Some(
+            "https://evil.example/chrome-extension://x"
+        )));
+    }
+
+    #[test]
+    fn a_client_that_trickles_bytes_is_cut_off_at_the_deadline() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::thread::spawn(move || {
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            // One byte every 300 ms: each read succeeds, so only the overall deadline stops it.
+            for b in b"POST /connector/saveItems HTTP/1.1\r\nHost: x\r\n"
+                .iter()
+                .cycle()
+                .take(40)
+            {
+                if s.write_all(&[*b]).is_err() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+        });
+        let (stream, _) = listener.accept().unwrap();
+        let started = std::time::Instant::now();
+        let mut saved = false;
+        let res = handle_connector_with_deadline(
+            stream,
+            |_| {
+                saved = true;
+                Ok(CaptureResult {
+                    saved: 1,
+                    doc_ids: Vec::new(),
+                })
+            },
+            std::time::Duration::from_secs(2),
+        );
+        assert!(res.is_err(), "a trickling request must fail");
+        assert!(started.elapsed() < std::time::Duration::from_secs(4));
+        assert!(!saved);
+        let _ = client.join();
+    }
 }

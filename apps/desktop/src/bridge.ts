@@ -1,3 +1,4 @@
+import { runDesktopStep, type DesktopStepResult } from './desktop_step';
 // Dual-mode bridge: calls native Tauri v2 Rust commands, native OS file dialogs, and
 // Tauri background daemon events when inside the desktop binary, and degrades cleanly to
 // local browser preview helpers when opened outside Tauri.
@@ -605,4 +606,14 @@ export function smartInvertHexForDarkMode(hex: string): string {
   const ng = Math.round(hue2rgb(h) * 255);
   const nb = Math.round(hue2rgb(h - 1 / 3) * 255);
   return `#${nr.toString(16).padStart(2, '0')}${ng.toString(16).padStart(2, '0')}${nb.toString(16).padStart(2, '0')}`;
+}
+
+/** A desktop command run for a user action: failures are reported through `report`, never hidden. */
+export function desktopStep<T>(
+  cmd: string,
+  args: Record<string, unknown> | undefined,
+  what: string,
+  report: (message: string) => void
+): Promise<DesktopStepResult<T>> {
+  return runDesktopStep<T>(invokeDesktopOrThrow, cmd, args, what, report);
 }

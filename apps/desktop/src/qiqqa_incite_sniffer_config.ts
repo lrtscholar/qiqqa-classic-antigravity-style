@@ -1630,7 +1630,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
       extra.rawBibtexOverride = c.bibtex;
       st.validatedDocIds.add(doc.id);
       ctx.onMutateDoc(doc);
-      ctx.onToast(`Imported BibTeX @${c.citekey} from ${c.source}!`);
+      ctx.onToast(`Imported BibTeX @${c.citekey} from ${c.source}.`);
       if (st.wizardAutoForward) advanceNext();
       else ctx.onRerender();
     })

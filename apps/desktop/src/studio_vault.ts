@@ -3,7 +3,7 @@ import { localYmd } from './date_local';
 // into the desktop vault (SQLite + portable `studio-suites.json`), and the single-file
 // "Unified Studio Backup" export / restore dialog.
 
-import { invokeDesktop, isTauriRuntime, pickNativeSavePath, triggerBrowserDownload } from './bridge';
+import { desktopStep, invokeDesktop, isTauriRuntime, pickNativeSavePath, triggerBrowserDownload } from './bridge';
 import {
   applyBundleToStore,
   buildStudioBundle,
@@ -181,7 +181,8 @@ export async function exportUnifiedStudioBackup(ctx: UnifiedBackupCtx): Promise<
   if (isTauriRuntime()) {
     const path = await pickNativeSavePath({ title: 'Save Unified Studio Backup', defaultPath: filename, extensions: ['json'] });
     if (!path) return;
-    await invokeDesktop('write_text_file', { path, content: json });
+    const wrote = await desktopStep<number>('write_text_file', { outputPath: path, content: json }, 'save the backup', ctx.onToast);
+    if (!wrote.ok) return;
     ctx.onToast(`Saved unified backup (${Object.keys(studio.entries).length} suites) to ${path}`);
   } else {
     triggerBrowserDownload(filename, new TextEncoder().encode(json), 'application/json');
