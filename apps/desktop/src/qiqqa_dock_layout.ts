@@ -647,7 +647,7 @@ export function renderCrossLibrarySearchView(
                         </div>
                         <div class="q-cat-line2">
                           <span class="q-cat-authors">${escapeHtml(d?.authors_display ?? h.location)}</span>
-                          <span class="q-cat-pub">${escapeHtml(d?.venue ?? '')}</span>
+                          <span class="q-cat-pub" title="${escapeHtml(d?.venue ?? '')}">${escapeHtml(d?.venue ?? '')}</span>
                         </div>
                         <div class="q-cat-line3">
                           <span>${escapeHtml(h.snippet_html.replace(/<[^>]+>/g, ''))}</span>

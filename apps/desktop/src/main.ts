@@ -1,3 +1,4 @@
+import { inferBibType } from './citation_format';
 import { openStudioModal } from './ui_modal';
 import {
   argbToHex,
@@ -1325,19 +1326,20 @@ async function importParsedBibRecordsToLibrary(
   recordResearchActivityPulse(items.length);
 }
 
+/** BibTeX entry type from what the record says about itself; journal article only when nothing else fits. */
 function getDocExtra(doc: DocRecord): DocExtraUserMeta {
   let ex = state.docExtras[doc.id];
   if (!ex) {
     ex = {
-      bibType: doc.doc_kind === 'vanilla' ? 'book' : 'article',
+      bibType: inferBibType(doc.venue || '', doc.doc_kind || ''),
       volume: '',
       number: '',
       pages: '',
-      publisher: '',
+      publisher: /^Self-published/i.test(doc.venue) ? '' : doc.doc_kind === 'vanilla' ? doc.venue : '',
       rawBibtexOverride: undefined,
       comments: '',
       colour: '',
-      dateAdded: '2026-12-01',
+      dateAdded: new Date().toISOString().slice(0, 10),
       dateLastRead: '',
       dateLastCited: '',
       boxAnnotations: [],

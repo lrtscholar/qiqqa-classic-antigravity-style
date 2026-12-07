@@ -19,6 +19,7 @@
 //      Power Curve SVG, Universal Effect-Size Converter, Axial Coding Matrix)
 // ============================================================================
 
+import { formatInTextAuthors, formatReferenceAuthors, parseAuthors, type PersonName } from './citation_format';
 import { countWords as countWordsShared } from './submission_desk_core';
 import type { DocRecord } from './bridge';
 import katex from 'katex';
@@ -335,7 +336,7 @@ export function createDefaultCalcCells(): Record<string, string> {
   cells['19:1'] = 'N (data rows)';
   cells['19:2'] = '=COUNT(C2:C13)';
   cells['15:1'] = 'SD';
-  cells['16:1'] = 'MEDIAN';
+  cells['16:1'] = 'Median';
   cols.forEach((c, i) => {
     cells[`14:${i + 3}`] = `=AVERAGE(${c}2:${c}13)`;
     cells[`15:${i + 3}`] = `=STDEV(${c}2:${c}13)`;
@@ -358,9 +359,8 @@ export function createDefaultCalcCells(): Record<string, string> {
 }
 
 function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[]): SlideItem[] {
-  const c1 = docs[0]?.citekey || 'bloom2013management';
-  const c2 = docs[1]?.citekey || 'angrist2009mostly';
-  const c3 = docs[2]?.citekey || 'dersimonian1986meta';
+  // Sample slides carry fictional results, so they cite no papers from the user's library.
+  void docs;
 
   if (preset === 'jmp_seminar') {
     return [
@@ -377,7 +377,7 @@ function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[]): Sli
         title: '1. Motivation & Central Research Question',
         subtitle: 'Why knowledge synthesis bottlenecks slow cumulative science',
         bullets: [
-          `Scientific output doubles every 9 years, creating severe screening overload @${c1}.`,
+          `Scientific output doubles every 9 years, creating severe screening overload.`,
           'How does structured evidence synthesis affect downstream citation quality and replication fidelity?',
           'Preview of main finding: +0.34 SD increase in novel cross-disciplinary recombinations (p < 0.001).',
         ],
@@ -398,9 +398,9 @@ function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[]): Sli
         id: uid('sl'), layout: 'two_col',
         title: '3. Mechanism: Search Breadth vs. Verification Depth',
         subtitle: 'Decomposing the productivity effect',
-        bullets: ['Search Breadth Channel (+41%)', `Cross-field citation diversity rises sharply @${c2}`, 'Strongest among early-career PIs'],
+        bullets: ['Search Breadth Channel (+41%)', `Cross-field citation diversity rises sharply`, 'Strongest among early-career PIs'],
         rightColTitle: 'Verification Rigor Channel (+59%)',
-        rightColBullets: [`StatCheck reporting errors drop by 48% @${c3}`, 'Pre-registered protocol adherence rises 29 pp', 'Zero dilution in top-decile journal hit rate'],
+        rightColBullets: [`StatCheck reporting errors drop by 48%`, 'Pre-registered protocol adherence rises 29 pp', 'Zero dilution in top-decile journal hit rate'],
         equationTex: '', equationCaption: '', figureSvg: '', figureCaption: '',
         speakerNotes: 'Contrast pure speed gains with verification rigor—the latter drives long-run impact.', targetSec: 180, recordedSec: 0,
       },
@@ -428,9 +428,9 @@ function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[]): Sli
         id: uid('sl'), layout: 'two_col',
         title: 'Unified Theoretical Arc Across Three Chapters',
         subtitle: 'From micro-level researcher cognition to macro-level R&D allocation',
-        bullets: [`Chapter 1: Meta-Analytic Heterogeneity & Publication Bias @${c3}`, `Chapter 2: Quasi-Experimental R&D Spillovers @${c2}`],
+        bullets: [`Chapter 1: Meta-Analytic Heterogeneity & Publication Bias`, `Chapter 2: Quasi-Experimental R&D Spillovers`],
         rightColTitle: 'Chapter 3 & Synthesis',
-        rightColBullets: [`Chapter 3: Organizational Routines in Knowledge-Intensive Firms @${c1}`, 'Unified contribution: verified synthesis lowers epistemic friction'],
+        rightColBullets: [`Chapter 3: Organizational Routines in Knowledge-Intensive Firms`, 'Unified contribution: verified synthesis lowers epistemic friction'],
         equationTex: '', equationCaption: '', figureSvg: '', figureCaption: '',
         speakerNotes: 'Highlight how Chapter 1 builds the measurement tool used in Chapters 2 and 3.', targetSec: 150, recordedSec: 0,
       },
@@ -469,7 +469,7 @@ function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[]): Sli
       title: '1. Research Motivation',
       subtitle: 'The productivity puzzle in knowledge-intensive industries',
       bullets: [
-        `Global R&D intensity reached historic highs while breakthrough patent yield plateaued @${c1}.`,
+        `Global R&D intensity reached historic highs while breakthrough patent yield plateaued.`,
         'Firms struggle to synthesize fragmented prior findings before launching costly trials.',
         'Core question: Does structured internal meta-analysis raise R&D elasticity?',
       ],
@@ -481,8 +481,8 @@ function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[]): Sli
       title: '2. Literature Gap & Positioning',
       subtitle: 'Bridging innovation strategy and meta-science',
       bullets: [
-        `Prior strategy work treats absorptive capacity as a black-box R&D stock @${c1}.`,
-        `Econometric evaluations rarely measure internal evidence-synthesis practices @${c2}.`,
+        `Prior strategy work treats absorptive capacity as a black-box R&D stock.`,
+        `Econometric evaluations rarely measure internal evidence-synthesis practices.`,
         'We introduce direct audit metrics of synthesis rigor across 420 R&D business units.',
       ],
       rightColTitle: '', rightColBullets: [], equationTex: '', equationCaption: '', figureSvg: '', figureCaption: '',
@@ -535,7 +535,7 @@ function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[]): Sli
       title: '7. Meta-Analytic Replication Across 8 Sub-Studies',
       subtitle: 'Synthesizing internal & external replications',
       bullets: [
-        `DerSimonian–Laird pooled Hedges’ g = 0.46 [95% CI: 0.31, 0.61], p < 0.0001 @${c3}.`,
+        `DerSimonian–Laird pooled Hedges’ g = 0.46 [95% CI: 0.31, 0.61], p < 0.0001.`,
         'Moderate heterogeneity (I² = 38.4%), consistent positive direction in all cohorts.',
         'Egger funnel asymmetry p = 0.62 — no evidence of small-study bias.',
       ],
@@ -587,34 +587,36 @@ function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[]): Sli
 }
 
 function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState {
-  const c1 = docs[0]?.citekey || 'bloom2013management';
-  const c2 = docs[1]?.citekey || 'angrist2009mostly';
-  const c3 = docs[2]?.citekey || 'dersimonian1986meta';
+  // Cite a sample paper only for what it is actually about, and only when it is in the library.
+  const cite = (key: string) => (docs.some((d) => d.citekey === key) ? ` [@${key}]` : '');
+  const cAsr = cite('vandeschoot2021open');
+  const cZk = cite('ahrens2022smart');
+  const cSrs = cite('ye2022stochastic');
 
   const initialBody = [
     '# 1. Introduction',
     '',
-    `In recent years, knowledge-intensive organizations have confronted an acute paradox: although research and development expenditure has expanded steadily, the yield of foundational scientific breakthroughs has become increasingly difficult to sustain [@${c1}]. While a growing body of empirical work examines macro-level funding incentives [@${c2}], surprisingly little attention has been paid to how research teams systematically synthesize prior evidence before committing capital.`,
+    `Research teams now have tools that change how prior evidence is gathered and kept. Active-learning software ranks records during systematic-review screening so that likely-relevant studies are read first${cAsr}, note-taking methods such as the slip-box aim to turn reading into reusable written notes${cZk}, and spaced-repetition schedulers decide when to review what has been learned${cSrs}. Surprisingly little attention has been paid to whether such routines change what research teams go on to produce.`,
     '',
-    'It might possibly seem that digital search engines have arguably resolved literature discovery bottlenecks. However, fragmented screening routines frequently lead teams to overlook contradictory findings or replicate underpowered designs. This study addresses this gap by investigating whether structured meta-analytic synthesis routines improve downstream R&D productivity.',
+    'It might possibly seem that digital search engines have arguably resolved literature discovery bottlenecks. However, fragmented screening routines frequently lead teams to overlook contradictory findings or replicate underpowered designs. This sample study asks whether structured evidence-synthesis routines improve downstream R&D productivity.',
     '',
     '# 2. Theoretical Background & Hypotheses',
     '',
-    `Drawing on organizational learning theory and quantitative synthesis methodology [@${c3}], we theorize that codified evidence-appraisal protocols reduce epistemic uncertainty across distributed teams. Specifically, when prior empirical estimates are weighted by precision rather than narrative salience, false-positive dead ends are pruned early in the discovery pipeline.`,
+    'We theorize that codified evidence-appraisal protocols reduce epistemic uncertainty across distributed teams. Specifically, when prior empirical estimates are weighted by precision rather than narrative salience, false-positive dead ends are pruned early in the discovery pipeline.',
     '',
     '**Hypothesis 1 (H1):** *Structured evidence-synthesis intensity is positively associated with forward-citation-weighted patent output, holding total R&D expenditure constant.*',
     '',
     '# 3. Empirical Strategy & Econometric Specification',
     '',
-    'We estimate a two-way fixed-effects panel model across 420 R&D units observed over ten years:',
+    'We estimate a two-way fixed-effects panel model across 420 R&D units observed over ten years (sample data):',
     '',
     '$$Y_{it} = \\alpha_i + \\lambda_t + \\beta D_{it} + \\mathbf{X}^\\prime_{it}\\boldsymbol{\\gamma} + \\varepsilon_{it}$$',
     '',
-    `Following modern econometric identification standards [@${c2}], standard errors are clustered at the firm level, and dynamic event-study leads verify the absence of pre-adoption trends.`,
+    'Standard errors are clustered at the firm level, and dynamic event-study leads check for pre-adoption trends.',
     '',
     '# 4. Results & Discussion',
     '',
-    'Consistent with Hypothesis 1, units adopting structured synthesis exhibit a 0.34 standard-deviation increase in citation-weighted output ($t(419) = 4.62, p < .001$). Across internal replication cohorts, random-effects pooling confirms robust positive transfer ($g = 0.46$). Several limitations warrant consideration and open fruitful avenues for future inquiry.',
+    'In this fictional example, units adopting structured synthesis show a 0.34 standard-deviation increase in citation-weighted output ($t(419) = 4.62, p < .001$), and random-effects pooling across replication cohorts gives $g = 0.46$. Several limitations warrant consideration and open fruitful avenues for future inquiry.',
   ].join('\n');
 
   return {
@@ -749,7 +751,7 @@ function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState {
       chartYCol: 4,
       chartGroupCol: 1,
       histBins: 6,
-      chartTitle: 'R&D Intensity (%) vs. Log Forward-Citation Patents',
+      chartTitle: 'Sample data: R&D intensity (%) vs. log patent count',
     },
     slides: {
       presetId: 'conf_12',
@@ -766,12 +768,12 @@ function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState {
         col1Intro:
           'Organizations invest trillions in R&D yet suffer high trial attrition when prior literature is screened narratively rather than quantitatively. We test whether PRISMA-grade internal synthesis lifts patent quality.',
         col1Theory:
-          `Building on @${c1} and @${c3}, precision-weighted evidence tables curb confirmation bias and reallocate lab hours toward high-prior-probability hypotheses.`,
+          `Building on prior syntheses, precision-weighted evidence tables curb confirmation bias and reallocate lab hours toward high-prior-probability hypotheses.`,
         col2Method:
           '10-year panel of 420 R&D labs (N = 4,200 unit-years) paired with an 8-cohort internal replication meta-analysis.',
         col2EquationTex: 'Y_{it} = \\alpha_i + \\lambda_t + \\beta (\\text{RD}_{it} \\times \\text{Synth}_{it}) + \\varepsilon_{it}',
         col2Identification:
-          `Two-way fixed effects + staggered event-study pre-trend verification @${c2}; Oster δ = 2.84.`,
+          `Two-way fixed effects + staggered event-study pre-trend verification; Oster δ = 2.84 (sample).`,
         col3Results:
           '• +0.34 SD gain in citation-weighted patents (p < .001)\n• Pooled replication Hedges’ g = 0.46 [0.31, 0.61]\n• 48% reduction in statistical reporting inconsistencies',
         col3Takeaways:
@@ -801,7 +803,7 @@ function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState {
       },
       protocolFramework: 'CIMO',
       protocolTitle: 'Structured Knowledge Synthesis Interventions and R&D Innovation Outcomes',
-      protocolRegId: 'OSF-REG-2026-89412',
+      protocolRegId: '',
       protocolFields: {
         P: 'Industrial and academic R&D teams in technology-intensive sectors',
         I: 'Structured systematic review, meta-analysis, or codified evidence-table protocols',
@@ -1039,6 +1041,13 @@ function ensureOfficeStatsStyles(): void {
       overflow: auto;
       padding: 12px 14px 24px;
     }
+    .aos-figure-wrap { container-type: inline-size; }
+    /* The PRISMA figure needs about 800px to show its labels at full size; below that, the box counts move underneath it. */
+    @container (max-width: 1240px) {
+      .aos-grid-figure { grid-template-columns: 1fr; }
+    }
+    /* Dark themes: show white publication figures with inverted colours on screen (downloads keep the original colours). */
+    :root[data-color-scheme='dark'] .aos-svg-figure svg { filter: invert(0.9) hue-rotate(180deg); }
     .aos-grid-2 {
       display: grid;
       grid-template-columns: minmax(0, 1.55fr) minmax(310px, 1fr);
@@ -2081,7 +2090,7 @@ function resolveHedgesGFromRaw(s: MetaStudyRow): { yi: number; sei: number } {
   return { yi: g, sei: seG };
 }
 
-function runPoolCore(
+export function runPoolCore(
   items: { id: string; label: string; subgroup: string; yi: number; sei: number }[],
   model: 'random_dl' | 'fixed_iv',
   nullValue: number
@@ -2585,8 +2594,8 @@ const WRITER_TEMPLATES: readonly WriterTemplateMeta[] = [
     defaultCiteStyle: 'amj',
     latexClass: '\\documentclass[12pt,letterpaper]{article}\n\\usepackage{setspace}\\doublespacing',
     summary: 'Double-spaced serif, strong theoretical tension, explicit H1–H3 hypotheses & managerial implications.',
-    starterSections: (c1, c2) =>
-      `# 1. Introduction\n\nWhy do firms with similar strategic resources diverge in innovation yield [@${c1}]? Addressing this tension...\n\n# 2. Theory and Hypotheses\n\n**Hypothesis 1:** *Codified synthesis intensity positively moderates R&D productivity.*\n\n# 3. Methods & Empirical Sample\n\nFollowing longitudinal panel conventions [@${c2}], we analyze...\n\n# 4. Results\n\n$$Y_{it} = \\alpha_i + \\lambda_t + \\beta D_{it} + \\varepsilon_{it}$$\n\n# 5. Discussion & Managerial Implications\n\nOur findings advance organizational learning theory in three ways.`,
+    starterSections: (_c1, _c2) =>
+      `# 1. Introduction\n\nWhy do firms with similar strategic resources diverge in innovation yield [@citekey]? Addressing this tension...\n\n# 2. Theory and Hypotheses\n\n**Hypothesis 1:** *Codified synthesis intensity positively moderates R&D productivity.*\n\n# 3. Methods & Empirical Sample\n\nFollowing longitudinal panel conventions [@citekey], we analyze...\n\n# 4. Results\n\n$$Y_{it} = \\alpha_i + \\lambda_t + \\beta D_{it} + \\varepsilon_{it}$$\n\n# 5. Discussion & Managerial Implications\n\nOur findings advance organizational learning theory in three ways.`,
   },
   {
     id: 'apa7',
@@ -2595,8 +2604,8 @@ const WRITER_TEMPLATES: readonly WriterTemplateMeta[] = [
     defaultCiteStyle: 'apa7',
     latexClass: '\\documentclass[man,floatsintext]{apa7}',
     summary: 'APA 7th IMRaD structure (Participants, Design, Materials, Procedure, Transparency & Openness).',
-    starterSections: (c1, c2) =>
-      `# Introduction\n\nCognitive load during complex evidence evaluation shapes judgment accuracy [@${c1}].\n\n# Method\n\n## Participants and Power Justification\nA-priori power analysis ($d = 0.50, \\alpha = .05, 1-\\beta = .80$) indicated $N = 128$ [@${c2}].\n\n## Measures and Procedure\nParticipants completed two counterbalanced synthesis tasks.\n\n# Results\n\nStructured tables reduced judgment error, $t(126) = 3.42, p < .001, d = 0.61$.\n\n# Discussion\n\n Constraints on generality and boundary conditions are discussed.`,
+    starterSections: (_c1, _c2) =>
+      `# Introduction\n\nCognitive load during complex evidence evaluation shapes judgment accuracy [@citekey].\n\n# Method\n\n## Participants and Power Justification\nA-priori power analysis ($d = 0.50, \\alpha = .05, 1-\\beta = .80$) indicated $N = 128$ [@citekey].\n\n## Measures and Procedure\nParticipants completed two counterbalanced synthesis tasks.\n\n# Results\n\nStructured tables reduced judgment error, $t(126) = 3.42, p < .001, d = 0.61$.\n\n# Discussion\n\n Constraints on generality and boundary conditions are discussed.`,
   },
   {
     id: 'aer',
@@ -2605,8 +2614,8 @@ const WRITER_TEMPLATES: readonly WriterTemplateMeta[] = [
     defaultCiteStyle: 'chicago',
     latexClass: '\\documentclass[AER]{AEA}',
     summary: 'Identification-first economics structure: Institutional Background, Econometric Model, Main Estimates, Mechanisms.',
-    starterSections: (c1, c2) =>
-      `# I. Introduction\n\nEstimating causal returns to organizational practices requires exogenous variation [@${c1}; @${c2}].\n\n# II. Institutional Setting and Data\n\nWe merge administrative patent records with staggered R&D tax-documentation mandates.\n\n# III. Empirical Framework\n\n$$Y_{it} = \\alpha_i + \\lambda_t + \\sum_{k \\neq -1} \\delta_k \\mathbb{1}[t - E_i = k] + \\varepsilon_{it}$$\n\n# IV. Main Estimates and Event-Study Pre-Trends\n\nPre-treatment coefficients are jointly indistinguishable from zero ($F = 0.48, p = .79$).\n\n# V. Conclusion`,
+    starterSections: (_c1, _c2) =>
+      `# I. Introduction\n\nEstimating causal returns to organizational practices requires exogenous variation [@citekey].\n\n# II. Institutional Setting and Data\n\nWe merge administrative patent records with staggered R&D tax-documentation mandates.\n\n# III. Empirical Framework\n\n$$Y_{it} = \\alpha_i + \\lambda_t + \\sum_{k \\neq -1} \\delta_k \\mathbb{1}[t - E_i = k] + \\varepsilon_{it}$$\n\n# IV. Main Estimates and Event-Study Pre-Trends\n\nPre-treatment coefficients are jointly indistinguishable from zero ($F = 0.48, p = .79$).\n\n# V. Conclusion`,
   },
   {
     id: 'ieee',
@@ -2615,8 +2624,8 @@ const WRITER_TEMPLATES: readonly WriterTemplateMeta[] = [
     defaultCiteStyle: 'ieee',
     latexClass: '\\documentclass[conference]{IEEEtran}',
     summary: 'Live two-column conference layout, Roman section headings, bracketed [1] numbered citations.',
-    starterSections: (c1, c2) =>
-      `# I. Introduction\n\nHigh-throughput literature synthesis pipelines require calibrated retrieval and verification [@${c1}].\n\n# II. System Architecture & Formulation\n\nLet precision weight $w_i = (\\sigma_i^2 + \\hat{\\tau}^2)^{-1}$ [@${c2}]:\n\n$$\\hat{\\theta} = \\frac{\\sum_{i=1}^{k} w_i y_i}{\\sum_{i=1}^{k} w_i}$$\n\n# III. Experimental Evaluation\n\nAcross 12 benchmark corpora, recall@50 improves by 18.4%.\n\n# IV. Conclusion`,
+    starterSections: (_c1, _c2) =>
+      `# I. Introduction\n\nHigh-throughput literature synthesis pipelines require calibrated retrieval and verification [@citekey].\n\n# II. System Architecture & Formulation\n\nLet precision weight $w_i = (\\sigma_i^2 + \\hat{\\tau}^2)^{-1}$ [@citekey]:\n\n$$\\hat{\\theta} = \\frac{\\sum_{i=1}^{k} w_i y_i}{\\sum_{i=1}^{k} w_i}$$\n\n# III. Experimental Evaluation\n\nAcross 12 benchmark corpora, recall@50 improves by 18.4%.\n\n# IV. Conclusion`,
   },
   {
     id: 'nature',
@@ -2625,8 +2634,8 @@ const WRITER_TEMPLATES: readonly WriterTemplateMeta[] = [
     defaultCiteStyle: 'nature',
     latexClass: '\\documentclass[10pt]{article} % Nature Brief',
     summary: 'High-impact concise report: bold summary lead, streamlined main findings, superscript references, Methods last.',
-    starterSections: (c1, c2) =>
-      `# Main Report\n\n**Scientific output expands exponentially, yet quantitative synthesis remains largely manual [@${c1}]. Here we show across 420 laboratories that precision-weighted synthesis protocols elevate citation-weighted discovery yield by 34%.**\n\nAcross eight replication cohorts, pooled transfer effects remain robust [@${c2}].\n\n$$g = J(df) \\cdot \\frac{\\bar{X}_1 - \\bar{X}_2}{s_p}$$\n\n# Methods\n\nLongitudinal fixed-effects and DerSimonian–Laird estimators were pre-registered prior to data lock.`,
+    starterSections: (_c1, _c2) =>
+      `# Main Report\n\n**Scientific output expands exponentially, yet quantitative synthesis remains largely manual [@citekey]. Here we show across 420 laboratories that precision-weighted synthesis protocols elevate citation-weighted discovery yield by 34%.**\n\nAcross eight replication cohorts, pooled transfer effects remain robust [@citekey].\n\n$$g = J(df) \\cdot \\frac{\\bar{X}_1 - \\bar{X}_2}{s_p}$$\n\n# Methods\n\nLongitudinal fixed-effects and DerSimonian–Laird estimators were pre-registered prior to data lock.`,
   },
   {
     id: 'misq',
@@ -2635,8 +2644,8 @@ const WRITER_TEMPLATES: readonly WriterTemplateMeta[] = [
     defaultCiteStyle: 'apa7',
     latexClass: '\\documentclass[12pt]{article} % MISQ Submission',
     summary: 'Sociotechnical IT artifact theorizing, research model, empirical validation & IS design principles.',
-    starterSections: (c1, c2) =>
-      `# 1. Introduction\n\nHow do epistemic IT artifacts reshape collective sensemaking in R&D organizations [@${c1}]?\n\n# 2. Sociotechnical Theoretical Model\n\nWe conceptualize verification-aware synthesis systems as boundary objects [@${c2}].\n\n# 3. Mixed-Methods Research Design\n\nStudy 1 analyzes panel telemetry; Study 2 conducts axial coding across five field sites.\n\n# 4. Implications for IS Theory and Design`,
+    starterSections: (_c1, _c2) =>
+      `# 1. Introduction\n\nHow do epistemic IT artifacts reshape collective sensemaking in R&D organizations [@citekey]?\n\n# 2. Sociotechnical Theoretical Model\n\nWe conceptualize verification-aware synthesis systems as boundary objects [@citekey].\n\n# 3. Mixed-Methods Research Design\n\nStudy 1 analyzes panel telemetry; Study 2 conducts axial coding across five field sites.\n\n# 4. Implications for IS Theory and Design`,
   },
   {
     id: 'phd_chapter',
@@ -2645,8 +2654,8 @@ const WRITER_TEMPLATES: readonly WriterTemplateMeta[] = [
     defaultCiteStyle: 'harvard',
     latexClass: '\\documentclass[12pt,oneside]{book}',
     summary: 'Comprehensive doctoral chapter with Chapter Overview, Exhaustive Literature Matrix, Analytical Model & Chapter Bridge.',
-    starterSections: (c1, c2) =>
-      `# Chapter 2: Quantitative Synthesis and Organizational Absorptive Capacity\n\n> *"Cumulative science depends not merely on generating observations, but on disciplined synthesis."*\n\n## 2.1 Chapter Overview\nThis chapter develops the formal bridge between meta-analytic estimation [@${c1}] and R&D resource allocation [@${c2}].\n\n## 2.2 Critical Synthesis of Prior Streams\nWe synthesize 42 empirical studies spanning 1995–2026.\n\n## 2.3 Formal Analytical Model\n$$Y_{it} = \\alpha_i + \\lambda_t + \\beta D_{it} + \\varepsilon_{it}$$\n\n## 2.4 Summary and Bridge to Chapter 3`,
+    starterSections: (_c1, _c2) =>
+      `# Chapter 2: Quantitative Synthesis and Organizational Absorptive Capacity\n\n> *"Cumulative science depends not merely on generating observations, but on disciplined synthesis."*\n\n## 2.1 Chapter Overview\nThis chapter develops the formal bridge between meta-analytic estimation [@citekey] and R&D resource allocation [@citekey].\n\n## 2.2 Critical Synthesis of Prior Streams\nWe synthesize 42 empirical studies spanning 1995–2026.\n\n## 2.3 Formal Analytical Model\n$$Y_{it} = \\alpha_i + \\lambda_t + \\beta D_{it} + \\varepsilon_{it}$$\n\n## 2.4 Summary and Bridge to Chapter 3`,
   },
 ];
 
@@ -2768,6 +2777,10 @@ const KATEX_PALETTE_GROUPS: readonly { group: string; items: readonly { label: s
 interface ResolvedBibEntry {
   citekey: string;
   docId: string | null;
+  /** Parsed names when known; formatters use these. `authors` is the fallback text. */
+  people?: PersonName[];
+  /** True when the citekey is not in the library and nothing is known about it. */
+  missing?: boolean;
   authors: string;
   shortAuthor: string;
   year: string;
@@ -2807,17 +2820,16 @@ function resolveCitekeyEntry(citekey: string, docs: DocRecord[]): ResolvedBibEnt
   const cleanKey = citekey.replace(/^@/, '').trim();
   const found = docs.find((d) => d.citekey.toLowerCase() === cleanKey.toLowerCase());
   if (found) {
-    const parts = found.authors_display.split(/,|&|and/i).map((s) => s.trim()).filter(Boolean);
-    const firstSurname = parts[0]?.split(/\s+/).pop() || found.authors_display || 'Author';
-    const shortAuthor = parts.length > 2 ? `${firstSurname} et al.` : parts.length === 2 ? `${firstSurname} & ${parts[1].split(/\s+/).pop() || ''}` : firstSurname;
+    const people = parseAuthors(found.authors_display);
     return {
       citekey: found.citekey,
       docId: found.id,
-      authors: found.authors_display || 'Anonymous',
-      shortAuthor,
+      people,
+      authors: found.authors_display,
+      shortAuthor: formatInTextAuthors(people) || found.title.split(/\s+/).slice(0, 3).join(' '),
       year: String(found.year ?? 'n.d.'),
       title: found.title,
-      venue: found.venue || 'Working Paper',
+      venue: found.venue,
       doi: found.doi,
     };
   }
@@ -2825,14 +2837,16 @@ function resolveCitekeyEntry(citekey: string, docs: DocRecord[]): ResolvedBibEnt
   if (fb) {
     return { citekey: cleanKey, docId: null, ...fb };
   }
+  // Unknown key: say so instead of inventing a reference.
   return {
     citekey: cleanKey,
     docId: null,
-    authors: cleanKey.replace(/[0-9_]+/g, '').replace(/^\w/, (c) => c.toUpperCase()) || 'Scholar',
-    shortAuthor: cleanKey.replace(/[0-9_]+/g, '').replace(/^\w/, (c) => c.toUpperCase()) || 'Scholar',
-    year: (/\d{4}/.exec(cleanKey)?.[0]) ?? '2025',
-    title: `Empirical Evidence on ${cleanKey}`,
-    venue: 'Journal of Quantitative Synthesis',
+    missing: true,
+    authors: '',
+    shortAuthor: `@${cleanKey}?`,
+    year: '',
+    title: `Reference not found in your library: @${cleanKey}`,
+    venue: '',
     doi: null,
   };
 }
@@ -2840,7 +2854,8 @@ function resolveCitekeyEntry(citekey: string, docs: DocRecord[]): ResolvedBibEnt
 function extractCitedKeysInOrder(text: string): string[] {
   const seen = new Set<string>();
   const ordered: string[] = [];
-  const re = /@([A-Za-z0-9_:-]+)/g;
+  // A citekey follows "[@", "; @" or a space-preceded "@"; e-mail addresses (name@host) are skipped.
+  const re = /(?:^|[\s[;(])@([A-Za-z0-9_:-]+)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     const k = m[1];
@@ -2861,8 +2876,9 @@ function formatInlineCitationCluster(
   const entries = keys.map((k) => resolveCitekeyEntry(k, docs));
   switch (style) {
     case 'apa7':
+      return `(${entries.map((e) => (e.missing ? e.shortAuthor : `${e.shortAuthor}, ${e.year || 'n.d.'}`)).join('; ')})`;
     case 'harvard':
-      return `(${entries.map((e) => `${e.shortAuthor}, ${e.year}`).join('; ')})`;
+      return `(${entries.map((e) => (e.missing ? e.shortAuthor : `${e.people ? formatInTextAuthors(e.people, 'and') : e.shortAuthor} ${e.year || 'n.d.'}`)).join('; ')})`;
     case 'amj':
       return `(${entries.map((e) => `${e.shortAuthor}, ${e.year}`).join('; ')})`;
     case 'chicago':
@@ -2877,22 +2893,30 @@ function formatInlineCitationCluster(
 }
 
 function formatBibliographyEntryHtml(entry: ResolvedBibEntry, idx: number, style: CitationStyleId): string {
-  const doiSuffix = entry.doi ? ` https://doi.org/${escapeHtml(entry.doi)}` : '';
+  if (entry.missing) return `<span class="aos-ref-missing">${escapeHtml(entry.title)}</span>`;
+  const doiUrl = entry.doi ? `https://doi.org/${escapeHtml(entry.doi)}` : '';
+  const nameStyle = style === 'biblatex' ? 'apa7' : style;
+  const who = entry.people && entry.people.length ? formatReferenceAuthors(entry.people, nameStyle) : entry.authors;
+  const a = escapeHtml(who);
+  const t = escapeHtml(entry.title);
+  const v = entry.venue ? `<em>${escapeHtml(entry.venue)}</em>` : '';
+  const y = escapeHtml(entry.year || 'n.d.');
+  const end = (s: string) => (/[.?!]$/.test(s) ? s : `${s}.`);
   switch (style) {
     case 'apa7':
-      return `${escapeHtml(entry.authors)} (${escapeHtml(entry.year)}). ${escapeHtml(entry.title)}. <em>${escapeHtml(entry.venue)}</em>.${doiSuffix}`;
+      return `${a ? `${end(a)} ` : ''}(${y}). ${end(t)}${v ? ` ${v}.` : ''}${doiUrl ? ` ${doiUrl}` : ''}`;
     case 'amj':
-      return `${escapeHtml(entry.authors)} <strong>${escapeHtml(entry.year)}</strong>. ${escapeHtml(entry.title)}. <em>${escapeHtml(entry.venue)}</em>.${doiSuffix}`;
+      return `${a ? `${end(a)} ` : ''}${y}. ${end(t)}${v ? ` ${v}.` : ''}${doiUrl ? ` ${doiUrl}` : ''}`;
     case 'chicago':
-      return `${escapeHtml(entry.authors)}. ${escapeHtml(entry.year)}. &ldquo;${escapeHtml(entry.title)}.&rdquo; <em>${escapeHtml(entry.venue)}</em>.${doiSuffix}`;
+      return `${a ? `${end(a)} ` : ''}${y}. &ldquo;${end(t)}&rdquo;${v ? ` ${v}.` : ''}${doiUrl ? ` ${doiUrl}.` : ''}`;
     case 'harvard':
-      return `${escapeHtml(entry.authors)} (${escapeHtml(entry.year)}) &lsquo;${escapeHtml(entry.title)}&rsquo;, <em>${escapeHtml(entry.venue)}</em>.${doiSuffix}`;
+      return `${a ? `${a} ` : ''}(${y}) &lsquo;${t}&rsquo;${v ? `, ${v}` : ''}.${doiUrl ? ` doi:${escapeHtml(entry.doi!)}.` : ''}`;
     case 'ieee':
-      return `[${idx}] ${escapeHtml(entry.authors)}, &ldquo;${escapeHtml(entry.title)},&rdquo; <em>${escapeHtml(entry.venue)}</em>, ${escapeHtml(entry.year)}.${doiSuffix}`;
+      return `[${idx}] ${a ? `${a}, ` : ''}&ldquo;${t},&rdquo; ${v ? `${v}, ` : ''}${y}${entry.doi ? `, doi: ${escapeHtml(entry.doi)}` : ''}.`;
     case 'nature':
-      return `${idx}. ${escapeHtml(entry.authors)} ${escapeHtml(entry.title)}. <em>${escapeHtml(entry.venue)}</em> (${escapeHtml(entry.year)}).`;
+      return `${idx}. ${a ? `${a} ` : ''}${end(t)}${v ? ` ${v}` : ''} (${y}).${doiUrl ? ` ${doiUrl}` : ''}`;
     case 'biblatex':
-      return `<code>@article{${escapeHtml(entry.citekey)}, author={${escapeHtml(entry.authors)}}, title={${escapeHtml(entry.title)}}, journal={${escapeHtml(entry.venue)}}, year={${escapeHtml(entry.year)}}}</code>`;
+      return `<code>@misc{${escapeHtml(entry.citekey)}, author={${escapeHtml((entry.people ?? []).map((p) => (p.given ? `${p.family}, ${p.given}` : p.family)).join(' and ') || entry.authors)}}, title={${t}}, howpublished={${escapeHtml(entry.venue)}}, year={${escapeHtml(entry.year)}}${entry.doi ? `, doi={${escapeHtml(entry.doi)}}` : ''}}</code>`;
   }
 }
 
@@ -6039,7 +6063,7 @@ function renderPrismaStatsSubSuite(
       .join(' AND ');
 
     stage.innerHTML = `
-      <div class="aos-grid-2">
+      <div class="aos-figure-wrap"><div class="aos-grid-2 aos-grid-figure">
         <div class="aos-card">
           <div class="aos-card-title">
             <span>Publication-Ready PRISMA 2020 Flowchart SVG</span>
@@ -6103,7 +6127,7 @@ function renderPrismaStatsSubSuite(
             <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-pr-exp-proto">Export Pre-Registration Protocol (.md)</button>
           </div>
         </div>
-      </div>
+      </div></div>
     `;
 
     stage.querySelectorAll<HTMLInputElement>('[data-prf]').forEach((inp) => {

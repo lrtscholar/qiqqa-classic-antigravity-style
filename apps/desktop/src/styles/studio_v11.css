@@ -636,3 +636,8 @@ textarea::placeholder {
     break-inside: avoid;
   }
 }
+
+/* Night themes: page previews outside the Reader follow the dark scheme instead of glaring white. */
+:root[data-color-scheme='dark'] .snf-pdf-canvas {
+  filter: invert(0.9) hue-rotate(180deg);
+}

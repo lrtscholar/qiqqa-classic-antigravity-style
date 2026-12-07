@@ -80,102 +80,55 @@ export interface ResearchQuote {
   context: string;
 }
 
+// Only verbatim quotations with a named, checkable source. Translations are marked as such.
 export const RESEARCH_WISDOM_QUOTES: ResearchQuote[] = [
-  {
-    id: 'q1',
-    text: 'Nothing in life is to be feared, it is only to be understood. Now is the time to understand more, so that we may fear less.',
-    author: 'Marie Skłodowska Curie',
-    context: 'On fearless empirical inquiry',
-  },
-  {
-    id: 'q2',
-    text: 'We do not think ONLY on paper; we think BY writing and structuring connections across what we read.',
-    author: 'Sönke Ahrens',
-    context: 'How to Take Smart Notes',
-  },
   {
     id: 'q3',
     text: 'The first principle is that you must not fool yourself — and you are the easiest person to fool.',
     author: 'Richard P. Feynman',
-    context: 'Cargo Cult Science (1974)',
-  },
-  {
-    id: 'q4',
-    text: 'A problem well stated is a problem half-solved. Isolate the core mechanism before multiplying hypotheses.',
-    author: 'Claude E. Shannon',
-    context: 'Creative Problem Solving in Research',
-  },
-  {
-    id: 'q5',
-    text: 'If you know you are on the right track, if you have this inner knowledge, then nobody can turn you off, no matter what they say.',
-    author: 'Barbara McClintock',
-    context: 'Nobel Laureate in Physiology or Medicine',
-  },
-  {
-    id: 'q6',
-    text: 'Science may set limits to knowledge, but should not set limits to imagination.',
-    author: 'Bertrand Russell',
-    context: 'History of Western Philosophy',
+    context: 'Cargo Cult Science, Caltech commencement address (1974)',
   },
   {
     id: 'q7',
-    text: 'Consider a future device for individual use, which is a sort of mechanized private file and library… in which an individual stores all his books, records, and communications, and which may be consulted with exceeding speed and flexibility.',
+    text: 'Consider a future device for individual use, which is a sort of mechanized private file and library.',
     author: 'Vannevar Bush',
-    context: 'As We May Think (1945)',
-  },
-  {
-    id: 'q8',
-    text: 'It is not the possession of truth, but the persistent and relentlessly critical search for it, that distinguishes the scientist.',
-    author: 'Karl Popper',
-    context: 'The Logic of Scientific Discovery',
+    context: 'As We May Think, The Atlantic (1945)',
   },
   {
     id: 'q9',
-    text: 'The Analytical Engine weaves algebraic patterns just as the Jacquard loom weaves flowers and leaves.',
+    text: 'We may say most aptly that the Analytical Engine weaves algebraical patterns just as the Jacquard-loom weaves flowers and leaves.',
     author: 'Ada Lovelace',
-    context: 'Notes on the Analytical Engine (1843)',
-  },
-  {
-    id: 'q10',
-    text: 'Every great work is the fruit of patience, sustained attention, and returning daily to a worthy question.',
-    author: 'Santiago Ramón y Cajal',
-    context: 'Advice for a Young Investigator',
-  },
-  {
-    id: 'q11',
-    text: 'Programs and papers alike are meant to be read by human beings, and only incidentally for machines to execute.',
-    author: 'Donald E. Knuth',
-    context: 'Literate Scholarship',
-  },
-  {
-    id: 'q12',
-    text: 'Science and everyday life cannot and should not be separated. Data carefully observed speaks clearer than speculation.',
-    author: 'Rosalind Franklin',
-    context: 'Laboratory Correspondence (1953)',
-  },
-  {
-    id: 'q13',
-    text: 'Simplicity is prerequisite for reliability — in theorems, software, and experimental design.',
-    author: 'Edsger W. Dijkstra',
-    context: 'EWD498',
+    context: 'Notes on the Analytical Engine, Note A (1843)',
   },
   {
     id: 'q14',
-    text: 'Thought is only a flash between two long nights, yet this flash is everything.',
+    text: 'Thought is only a flash between two long nights, but this flash is everything.',
     author: 'Henri Poincaré',
-    context: 'The Value of Science',
+    context: 'The Value of Science (1905), English translation',
   },
   {
     id: 'q15',
-    text: 'Read not to contradict and confute, nor to believe and take for granted, but to weigh and consider.',
+    text: 'Read not to contradict and confute; nor to believe and take for granted; nor to find talk and discourse; but to weigh and consider.',
     author: 'Francis Bacon',
-    context: 'Of Studies',
+    context: 'Of Studies, Essays (1625)',
   },
   {
     id: 'q16',
-    text: 'Above all, show the data — maximize the share of ink devoted to new evidence and clear comparison.',
+    text: 'Above all else show the data.',
     author: 'Edward R. Tufte',
-    context: 'The Visual Display of Quantitative Information',
+    context: 'The Visual Display of Quantitative Information (1983)',
+  },
+  {
+    id: 'q17',
+    text: 'If I have seen further it is by standing on the shoulders of Giants.',
+    author: 'Isaac Newton',
+    context: 'Letter to Robert Hooke (1675/76)',
+  },
+  {
+    id: 'q18',
+    text: 'Essentially, all models are wrong, but some are useful.',
+    author: 'George E. P. Box & Norman R. Draper',
+    context: 'Empirical Model-Building and Response Surfaces (1987)',
   },
 ];
 
@@ -229,7 +182,7 @@ export function loadHomeHubState(): HomeHubPersistedState {
       journal_watch: 12,
     },
     quoteIdx: dayOfYear % RESEARCH_WISDOM_QUOTES.length,
-    bookmarkedQuoteIds: ['q1', 'q7'],
+    bookmarkedQuoteIds: [],
     showSavedQuotesOnly: false,
     todos: [
       {
@@ -613,7 +566,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
                   <button class="aug-small-btn" id="sp-ext-cpu-ai" style="justify-content:flex-start;">🧠 Local CPU Semantic AI &amp; Copilot</button>
                   <button class="aug-small-btn" id="sp-ext-obsidian" style="justify-content:flex-start;">💎 Obsidian Vault, Dataview &amp; Canvas</button>
                   <button class="aug-small-btn" id="sp-ext-notion" style="justify-content:flex-start;">🗂 Notion Relational Research Databases</button>
-                  <button class="aug-small-btn" id="sp-ext-anki" style="justify-content:flex-start;">🃏 Anki &amp; FSRS-6 Mastery Studio (${ctx.dueCardsCount} due)</button>
+                  <button class="aug-small-btn" id="sp-ext-anki" style="justify-content:flex-start;">🃏 Anki &amp; FSRS-6 Studio</button>
                   <button class="aug-small-btn" id="sp-ext-writer-pro" style="justify-content:flex-start;">🖋 LibreOffice Writer / Calc / Slides</button>
                   <button class="aug-small-btn" id="sp-ext-prisma" style="justify-content:flex-start;">📊 PRISMA 2020, Meta-Analysis &amp; StatCheck</button>
                   <button class="aug-small-btn" id="sp-ext-journals" style="justify-content:flex-start;">${icon('journal', 14)} ABDC A*/A + Nature/Sci Pool (${journalState.localPool.length})</button>
@@ -718,7 +671,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
         onClick: () => ctx.onOpenKnowledgeSuiteTab?.('notion'),
       },
       {
-        label: `🃏 Anki & FSRS-6 Mastery Studio (Cloze + Image Occlusion) [${ctx.dueCardsCount} due]`,
+        label: `🃏 Anki & FSRS-6 Mastery Studio (Cloze + Image Occlusion)`,
         iconName: 'cards',
         onClick: () => ctx.onOpenKnowledgeSuiteTab?.('anki'),
       },
@@ -1008,7 +961,7 @@ function renderHomeHubGrid(
                     ['off', '🔇 Off'],
                     ['brown_noise', '🌊 Brown'],
                     ['library_rain', '🌧 Rain'],
-                    ['gamma_40hz', '🧠 40Hz'],
+                    ['gamma_40hz', '〰 Hum'],
                   ] as const
                 )
                   .map(
@@ -1054,7 +1007,7 @@ function renderHomeHubGrid(
                 ['wb-cpu-ai', '🧠 Local CPU Semantic AI', 'Keyword and word-overlap search, answers quoted from your PDFs, heuristic writing checks'],
                 ['wb-obsidian', '💎 Obsidian Vault & Canvas', '[[WikiLinks]], Dataview Queries, Force Graph & JSONCanvas 1.0'],
                 ['wb-notion', '🗂 Notion Research Databases', 'Table, Kanban, Gantt Roadmap, Calendar, Formulas & Rollups'],
-                ['wb-anki', `🃏 Anki & FSRS-6 Studio (${ctx.dueCardsCount} due)`, 'Cloze, Visual Image Occlusion, PDF Highlight Auto-Deck & .apkg'],
+                ['wb-anki', `🃏 Anki & FSRS-6 Studio`, 'Cloze, Visual Image Occlusion, PDF Highlight Auto-Deck & .apkg'],
                 ['wb-writer', '🖋 LibreOffice Writer / Calc / Slides', 'Track Changes, Journal Templates, OLS Regression & Posters'],
                 ['wb-prisma', '📊 PRISMA & Meta-Analysis Lab', 'PRISMA 2020 SVG Flow, Forest/Funnel Plots & GRIM/StatCheck'],
                 ['wb-abdc', `📰 ABDC A*/A + Nature/Sci (${journalState.localPool.length})`, journalState.localPool.length ? `${journalState.localPool.length} saved articles · filters run offline` : `Not synced yet · ${FLAGSHIP_JOURNALS.length} journals · press Sync`],

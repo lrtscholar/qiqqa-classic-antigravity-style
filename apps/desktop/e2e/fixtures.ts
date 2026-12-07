@@ -131,6 +131,29 @@ window.__folioAudit = function () {
       }
     }
   }
+  // Text cut off by an overflow:hidden ancestor (no ellipsis, no way to scroll to it) is hard clipping too.
+  const hiddenClips=[];
+  {
+    const walker2=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT); let tn; const rg=document.createRange();
+    while((tn=walker2.nextNode())&&hiddenClips.length<12){
+      const tx=(tn.textContent||'').trim(); if(tx.length<3) continue;
+      const el=tn.parentElement; if(!el||el.closest('svg,canvas,.textLayer,.pdf-page,.pdf-text-layer,.cm-editor,[data-audit-skip],[hidden],option,select,script,style,textarea')) continue;
+      const cs=getComputedStyle(el); if(cs.visibility==='hidden'||Number(cs.opacity)<0.4) continue;
+      rg.selectNodeContents(tn); const rr=rg.getBoundingClientRect(); if(rr.width<3||rr.height<3||rr.bottom<0||rr.top>innerHeight||rr.right<0||rr.left>innerWidth) continue;
+      let a=el, ellipsis=false;
+      while(a&&a!==document.body){
+        const acs=getComputedStyle(a);
+        if(acs.textOverflow==='ellipsis') ellipsis=true;
+        if(acs.overflowX==='auto'||acs.overflowX==='scroll') break;
+        if(acs.overflowX==='hidden'||acs.overflowX==='clip'){
+          const ar=a.getBoundingClientRect();
+          if(!ellipsis&&(rr.right>ar.right+3||rr.left<ar.left-3)&&ar.width>8){hiddenClips.push(tx.slice(0,30)+' ['+(a.id||String(a.className||a.tagName).slice(0,24))+']');}
+          break;
+        }
+        a=a.parentElement;
+      }
+    }
+  }
   // Ellipsis-truncated text must expose its full text (title, aria-label or an ancestor's title).
   const silentTruncation=[];
   for(const el of document.querySelectorAll('body *')){
@@ -157,6 +180,7 @@ window.__folioAudit = function () {
     smallSvgText:smallSvgText.slice(0,10),smallSvgTextCount:smallSvgText.length,
     nodeOverlaps:nodeOverlaps.slice(0,10),nodeOverlapCount:nodeOverlaps.length,
     textOverlaps:textOverlaps.slice(0,10),textOverlapCount:textOverlaps.length,
+    hiddenClips:hiddenClips.slice(0,10),hiddenClipCount:hiddenClips.length,
     silentTruncation:silentTruncation.slice(0,10),silentTruncationCount:silentTruncation.length,
     unnamedControls:unnamed.slice(0,10),unnamedCount:unnamed.length,placeholderOnly:placeholderOnly.slice(0,10),placeholderOnlyCount:placeholderOnly.length};
 };`;
@@ -177,6 +201,8 @@ export interface AuditResult {
   nodeOverlapCount: number;
   textOverlaps: string[];
   textOverlapCount: number;
+  hiddenClips: string[];
+  hiddenClipCount: number;
   svgOverlapCount: number;
   silentTruncation: string[];
   silentTruncationCount: number;
@@ -191,9 +217,10 @@ export async function audit(page: Page): Promise<AuditResult> {
 }
 
 export function expectAccessible(r: AuditResult, where: string) {
-  if (process.env.AUDIT_REPORT) console.log('AUDIT', where, JSON.stringify({ aaa: r.aaa, fails: r.failSamples, nodes: r.nodeOverlaps, text: r.textOverlaps, svg: r.svgOverlaps, small: r.smallSvgText, sc: r.smallSvgTextCount, trunc: r.silentTruncation, tc: r.silentTruncationCount, unnamed: r.unnamedControls, uc: r.unnamedCount }));
+  if (process.env.AUDIT_REPORT) console.log('AUDIT', where, JSON.stringify({ aaa: r.aaa, fails: r.failSamples, nodes: r.nodeOverlaps, text: r.textOverlaps, svg: r.svgOverlaps, hclip: r.hiddenClips, hcc: r.hiddenClipCount, small: r.smallSvgText, sc: r.smallSvgTextCount, trunc: r.silentTruncation, tc: r.silentTruncationCount, unnamed: r.unnamedControls, uc: r.unnamedCount }));
   expect(r.failSamples, `${where}: text below WCAG ${r.aaa ? 'AAA' : 'AA'} contrast`).toEqual([]);
   expect(r.clipped, `${where}: hard-clipped text`).toEqual([]);
+  expect(r.hiddenClips, `${where}: text cut off by a hidden-overflow container`).toEqual([]);
   expect(r.hOverflow, `${where}: page scrolls horizontally`).toBe(false);
   expect(r.statusbarH, `${where}: status bar wrapped to more than one row`).toBeLessThanOrEqual(36);
   expect(r.svgOverlaps, `${where}: overlapping chart labels`).toEqual([]);

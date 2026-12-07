@@ -68,12 +68,13 @@ test('Looseleaf is the default theme and Classic Qiqqa Powder Blue is one click 
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
   await page.goto('/');
-  await page.waitForTimeout(1200);
-  const theme = await page.evaluate(() => JSON.parse(localStorage.getItem('folio_appearance_v7') || '{}').themeId ?? 'looseleaf');
-  expect(theme).toBe('looseleaf');
+  // Assert on the theme actually applied to the page, not on a stored value with a fallback.
+  await expect(page.locator('html')).toHaveAttribute('data-q-theme', /^looseleaf/, { timeout: 10_000 });
   await expect(page.locator('html')).toHaveAttribute('data-ll-style', '1');
   await page.locator('#sb-theme-btn').click();
   await page.locator('#qad-featured-qiqqa').click();
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('folio_appearance_v7') || '{}').themeId)).toBe('qiqqa-blue');
+  await expect(page.locator('html')).toHaveAttribute('data-q-theme', 'qiqqa-blue');
+  await expect(page.locator('html')).toHaveAttribute('data-ll-style', '0');
   await ctx.close();
 });

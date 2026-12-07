@@ -405,7 +405,7 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
                           </div>
                           <div class="q-cat-line2">
                             <span class="q-cat-authors">${escapeHtml(d.authors_display)}</span>
-                            <span class="q-cat-pub">${escapeHtml(st.useAbbreviations ? abbreviateVenue(d.venue) : d.venue)}</span>
+                            <span class="q-cat-pub" title="${escapeHtml(d.venue)}">${escapeHtml(st.useAbbreviations ? abbreviateVenue(d.venue) : d.venue)}</span>
                           </div>
                           <div class="q-cat-line3 inc-line3">
                             <span class="q-cat-tags">@${escapeHtml(d.citekey)}${d.tags.length ? ` · ${escapeHtml(d.tags.join('; '))}` : ''}</span>
@@ -438,7 +438,7 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
                       </div>
                       <div class="q-cat-line2">
                         <span class="q-cat-authors">${escapeHtml(d.authors_display)}</span>
-                        <span class="q-cat-pub">${escapeHtml(d.venue)}</span>
+                        <span class="q-cat-pub" title="${escapeHtml(d.venue)}">${escapeHtml(d.venue)}</span>
                       </div>
                       <div class="q-cat-line3">
                         <span>Matched manuscript terms: <strong>${matched.length > 0 ? escapeHtml(matched.join(', ')) : 'none'}</strong></span>
@@ -1354,9 +1354,9 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
               <button class="aug-small-btn" id="snf-pg-next">▶</button>
             </span>
           </div>
-          <div style="flex:1;overflow:auto;padding:8px;display:grid;grid-template-columns:minmax(180px,auto) 1fr;gap:10px;align-items:start;">
-            <canvas id="snf-pdf-canvas" style="background:#fff;border:1px solid #64748b;max-width:260px;box-shadow:0 2px 6px rgba(0,0,0,0.18);"></canvas>
-            <div id="snf-selectable-text" class="qiqqa-selectable" style="padding:10px;background:var(--q-surface);border:1px solid var(--q-veryverydark);line-height:1.55;font-size:12.5px;">
+          <div class="snf-page-and-text" style="flex:1;overflow:auto;padding:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px;align-items:start;">
+            <canvas id="snf-pdf-canvas" class="snf-pdf-canvas" style="background:#fff;border:1px solid #64748b;max-width:100%;height:auto;box-shadow:0 2px 6px rgba(0,0,0,0.18);"></canvas>
+            <div id="snf-selectable-text" class="qiqqa-selectable" style="min-width:0;overflow-wrap:anywhere;padding:10px;background:var(--q-surface);border:1px solid var(--q-veryverydark);line-height:1.55;font-size:max(12.5px, calc(12.5px * var(--q-fs, 1)));">
               <div style="font-size:15px;font-weight:700;margin-bottom:4px;">${highlightGoodnessOfFitHtml(doc.title, doc)}</div>
               <div style="color:var(--q-link);margin-bottom:6px;">${highlightGoodnessOfFitHtml(doc.authors_display, doc)} (${doc.year ? `<span style="background:#fef08a;padding:0 3px;border-radius:2px;color:#713f12;">${doc.year}</span>` : 'n.d.'}) — <em>${escapeHtml(doc.venue)}</em></div>
               ${doc.doi ? `<div style="font-family:Consolas,monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-bottom:6px;">DOI: ${escapeHtml(doc.doi)}</div>` : ''}
@@ -1436,7 +1436,10 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
         try {
           const handle = await loadPdfDocument(`snf-${doc.id}`, src);
           const pg = Math.min(handle.numPages, Math.max(1, st.pdfPage));
-          await renderPdfPageToCanvas(handle.doc, pg, canvas, { scale: 0.44 });
+          // Render the page large enough to read titles and authors (Sniffer's Step 1), within the pane width.
+          const avail = canvas.parentElement?.clientWidth ?? 600;
+          const scale = Math.max(0.44, Math.min(1.1, (avail >= 520 ? avail * 0.55 : avail - 20) / 612));
+          await renderPdfPageToCanvas(handle.doc, pg, canvas, { scale });
         } catch {
           // Fallback placeholder
         }

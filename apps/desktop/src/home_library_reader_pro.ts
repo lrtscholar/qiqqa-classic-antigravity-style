@@ -123,7 +123,7 @@ export function setFocusSoundscape(mode: FocusSoundscapeId) {
         },
       };
     } else if (mode === 'gamma_40hz') {
-      // Binaural 40Hz Gamma Focus: 200Hz Left ear, 240Hz Right ear
+      // Two-tone hum: 200 Hz left ear, 240 Hz right ear (a background sound; no cognitive benefit is claimed)
       const merger = ctx.createChannelMerger(2);
       const oscL = ctx.createOscillator();
       const oscR = ctx.createOscillator();
@@ -1128,8 +1128,8 @@ export const LEAD_CORE_FEATURE_CATALOG: readonly AtlasFeatureItem[] = [
 
   // Home Command Center, Library Pro & Reader Pro (20 distinct features)
   { id: 'HOME-01', suite: 'Home Command Center Pro', title: 'Embedded 3D Cover-Flow Paper Shelf on Home Hub', detail: 'Interactive perspective 3D paper carousel directly inside Home (F1)', targetTab: 'start' },
-  { id: 'HOME-02', suite: 'Home Command Center Pro', title: '26-Week / 365-Day Scholarly Contribution Heatmap & Streak Tracker', detail: 'GitHub-style daily research cadence grid with active-day & streak telemetry', targetTab: 'start' },
-  { id: 'HOME-03', suite: 'Home Command Center Pro', title: 'Offline WebAudio Focus Soundscapes (Brown Noise, Rain, 40Hz Gamma)', detail: 'Procedural local CPU WebAudio sound generator built into the Pomodoro timer', targetTab: 'start' },
+  { id: 'HOME-02', suite: 'Home Command Center Pro', title: '26-Week / 365-Day Scholarly Contribution Heatmap & Streak Tracker', detail: 'Daily activity grid and streak count, kept only on this computer', targetTab: 'start' },
+  { id: 'HOME-03', suite: 'Home Command Center Pro', title: 'Offline background sounds (brown noise, rain, two-tone hum)', detail: 'Procedural local CPU WebAudio sound generator built into the Pomodoro timer', targetTab: 'start' },
   { id: 'HOME-04', suite: 'Home Command Center Pro', title: 'Focus Sprint Intention & Distraction Parking Lot', detail: 'Declare sprint objective and park stray thoughts without breaking deep reading flow', targetTab: 'start' },
   { id: 'HOME-05', suite: 'Home Command Center Pro', title: 'Global Floating Quick-Capture Scratchpad (Alt+N)', detail: 'Capture fleeting notes with @citekey autocomplete from any tab and send to Obsidian or To-Dos', targetTab: 'quick_capture' },
   { id: 'HOME-06', suite: 'Home Command Center Pro', title: 'Super-Suite Workbench Launcher Grid on Home', detail: '1-click visual cards launching 3D Shelf, CPU AI, Obsidian, Notion, Anki, LibreOffice & PRISMA', targetTab: 'start' },

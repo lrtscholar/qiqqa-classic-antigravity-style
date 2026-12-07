@@ -254,9 +254,10 @@ export function renderSubmissionDeskTab(container: HTMLElement, ctx: SubmissionD
           : `<p class="sd-note">${escapeHtml(profile.note)}</p>`
       }
       <div class="sd-row">
-        <label>Author names to hide <input id="sd-authors" value="${escapeHtml(d.authorNames)}" placeholder="${escapeHtml(d.source === 'writer_pro' && loadWriterPro()?.authors ? `Using Writer Pro: ${loadWriterPro()!.authors}` : 'e.g. Jane Doe, Ali Khan')}"/></label>
-        <label>Affiliations <input id="sd-affs" value="${escapeHtml(d.affiliations)}" placeholder="${escapeHtml(d.source === 'writer_pro' && loadWriterPro()?.affiliation ? `Using Writer Pro: ${loadWriterPro()!.affiliation}` : 'e.g. University of …')}"/></label>
+        <label>Author names to look for <input id="sd-authors" value="${escapeHtml(d.authorNames)}" placeholder="${escapeHtml(d.source === 'writer_pro' && loadWriterPro()?.authors ? 'Empty: the Writer Pro authors below are used' : 'e.g. Jane Doe, Ali Khan')}"/></label>
+        <label>Affiliations to look for <input id="sd-affs" value="${escapeHtml(d.affiliations)}" placeholder="${escapeHtml(d.source === 'writer_pro' && loadWriterPro()?.affiliation ? 'Empty: the Writer Pro affiliation below is used' : 'e.g. University of …')}"/></label>
       </div>
+      ${(() => { const w = d.source === 'writer_pro' ? loadWriterPro() : null; const used = [!d.authorNames.trim() ? w?.authors : '', !d.affiliations.trim() ? w?.affiliation : ''].filter(Boolean); return used.length ? `<p class="sd-note">Checking the blinded text for these Writer Pro details: ${escapeHtml(used.join(' · '))}</p>` : ''; })()}
       <p class="sd-note">${escapeHtml(ms.label)} · ${msWords} words in total (${report.stats.bodyWords} in the main text) · ${report.stats.abstractWords}-word abstract · ${report.stats.keywordCount} keywords · ${report.stats.references > 0 ? `${report.stats.references} references` : citekeyTotal > 0 ? `reference list generated from ${citekeyTotal} @citekey(s)` : 'no reference list yet'}</p>
       ${checksHtml}
       <div class="sd-row"><button class="aug-small-btn" id="sd-open-writer">Open in Writer Pro</button><button class="aug-small-btn primary" id="sd-packet">⬇ Co-author review packet (.html)</button></div>

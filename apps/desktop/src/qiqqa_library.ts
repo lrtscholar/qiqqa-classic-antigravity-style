@@ -629,7 +629,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
                             <span title="BibTeX Key">${escapeHtml(d.citekey || 'nokey')}</span>
                             ${d.rating > 0 ? `<span>-</span><span style="color:var(--q-star);" title="Rating">${'★'.repeat(d.rating)}</span>` : ''}
                             <span>-</span>
-                            <span title="Page count &amp; estimated reading duration">${d.page_or_spine_cnt} pp (~${estMins}m)</span>
+                            ${d.page_or_spine_cnt > 0 ? `<span title="Page count &amp; estimated reading duration">${d.page_or_spine_cnt} pp (~${estMins}m)</span>` : '<span>no pages</span>'}
                             <button data-cat-fav="${escapeHtml(d.id)}" style="border:none;background:none;cursor:pointer;font-size:13px;padding:0 2px;color:${d.is_favourite ? 'var(--q-star)' : 'var(--q-muted)'};" title="Toggle Favourite">${d.is_favourite ? '★' : '☆'}</button>
                           </div>
                         </div>

@@ -7067,7 +7067,7 @@ interface FsrsScheduleOutcome {
   label: string;
 }
 
-function fsrs6Retrievability(elapsedDays: number, stability: number): number {
+export function fsrs6Retrievability(elapsedDays: number, stability: number): number {
   const w20 = FSRS6_WEIGHTS[20];
   const factor = Math.pow(0.9, -1 / w20) - 1;
   const s = Math.max(0.15, stability);
@@ -7075,7 +7075,7 @@ function fsrs6Retrievability(elapsedDays: number, stability: number): number {
   return Math.pow(1 + (factor * t) / s, -w20);
 }
 
-function fsrs6OptimalIntervalDays(stability: number, desiredRetention: number): number {
+export function fsrs6OptimalIntervalDays(stability: number, desiredRetention: number): number {
   const w20 = FSRS6_WEIGHTS[20];
   const factor = Math.pow(0.9, -1 / w20) - 1;
   const r = Math.max(0.75, Math.min(0.97, desiredRetention));
@@ -9024,7 +9024,7 @@ export function renderKnowledgeProductivitySuiteTab(
       <!-- Active Sub-Suite Body -->
       <div class="fks-body" id="fks-subsuite-host"></div>
       <footer class="fks-affiliation-note">
-        Folio Studio's own tools, compatible with Obsidian Markdown, Notion-style databases and Anki decks. Not affiliated with or endorsed by Obsidian, Notion, AFFiNE or Anki; the names belong to their owners.
+        <strong>Sample data:</strong> the starting notes, database rows and cards are made-up examples; edit or delete them. These are Folio Studio's own tools, compatible with Obsidian Markdown, Notion-style databases and Anki decks, and are not affiliated with or endorsed by Obsidian, Notion, AFFiNE or Anki.
       </footer>
     </div>
   `;

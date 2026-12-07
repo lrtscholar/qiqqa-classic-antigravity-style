@@ -35,6 +35,8 @@ export function normalizeSvgText(root: ParentNode = document, minPx = 12) {
       if (Math.abs(units - base) < 0.05) t.style.fontSize = '';
       else t.style.fontSize = `${units.toFixed(2)}px`;
     });
+    // Let charts that place labels by estimate re-check collisions at the final size.
+    svg.dispatchEvent(new CustomEvent('svgtextscaled'));
   });
 }
 

@@ -906,7 +906,7 @@ function build3dBookElement(
   const spine = document.createElement('div');
   spine.className = 's3g-book-spine';
   spine.style.width = `${spinePx}px`;
-  spine.title = `${doc.title} (${doc.page_or_spine_cnt} pp.)`;
+  spine.title = doc.page_or_spine_cnt > 0 ? `${doc.title} (${doc.page_or_spine_cnt} pp.)` : doc.title;
   spine.textContent = `${doc.year ?? ''} · ${doc.title.slice(0, 26)}`;
   flipper.appendChild(spine);
 
@@ -1186,9 +1186,11 @@ function renderShelf3dSubTab(
 
       const activeDoc = orderedDocs[centerIdx];
       if (activeDoc && footerTitle) {
+        const pagesLabel = activeDoc.page_or_spine_cnt > 0 ? ` · ${activeDoc.page_or_spine_cnt} pp.` : '';
+        footerTitle.title = `${activeDoc.title} · ${activeDoc.authors_display} (${activeDoc.year ?? 'n.d.'}) · ${activeDoc.venue}${pagesLabel}`;
         footerTitle.innerHTML = `
           <strong>${esc(activeDoc.title)}</strong>
-          <span style="color:var(--q-muted);margin-left:8px;">${esc(activeDoc.authors_display)} (${activeDoc.year ?? 'n.d.'}) · ${esc(activeDoc.venue)} · ${activeDoc.page_or_spine_cnt} pp. · Stage: <strong>${esc(activeDoc.reading_stage)}</strong></span>
+          <span style="color:var(--q-muted);margin-left:8px;">${esc(activeDoc.authors_display)} (${activeDoc.year ?? 'n.d.'}) · ${esc(activeDoc.venue)}${pagesLabel} · Stage: <strong>${esc(activeDoc.reading_stage)}</strong></span>
         `;
       }
       if (scrubber) scrubber.value = String(centerIdx);
@@ -2401,7 +2403,7 @@ export interface ComputedCitationEdge {
   id: string;
   src: string;
   dst: string;
-  relation: SemanticEdgeRelation | 'bib_coupling' | 'cocitation' | 'coauthorship';
+  relation: SemanticEdgeRelation | 'bib_coupling' | 'cocitation' | 'coauthorship' | 'topic';
   weight: number;
   note: string;
   isManual: boolean;
@@ -2456,6 +2458,8 @@ function edgeRelationColor(rel: ComputedCitationEdge['relation']): string {
       return '#db2777';
     case 'coauthorship':
       return '#4f46e5';
+    case 'topic':
+      return '#64748b';
     default:
       return '#2563eb';
   }
@@ -2519,7 +2523,7 @@ function buildDirectCitationEdges(
           dst: dst.id,
           relation: 'cites',
           weight: 1.5,
-          note: 'Detected bibliographic mention in text/portals',
+          note: 'This paper mentions the other one (citekey, DOI or author name found in its text)',
           isManual: false,
         });
         continue;
@@ -2537,44 +2541,17 @@ function buildDirectCitationEdges(
       const sharedTags = src.tags.filter((t) => dst.tags.includes(t) || dst.auto_tags.includes(t));
       if (sharedTags.length >= 1 || shared >= 3) {
         pairSeen.add(key);
-        const rel: SemanticEdgeRelation =
-          sharedTags.some((t) => t.includes('method') || t.includes('svm') || t.includes('cut'))
-            ? 'uses_method'
-            : shared >= 5
-              ? 'extends'
-              : 'cites';
         out.push({
           id: `auto-topical-${src.id}-${dst.id}`,
           src: src.id,
           dst: dst.id,
-          relation: rel,
+          // Inferred from shared tags or terms. This is topic similarity, not a citation.
+          relation: 'topic',
           weight: 1.0 + shared * 0.15,
           note:
             sharedTags.length > 0
-              ? `Shared tag: ${sharedTags.join(', ')}`
-              : `${shared} shared domain concepts`,
-          isManual: false,
-        });
-      }
-    }
-  }
-
-  // Ensure sparse small vaults still show meaningful chronological backbone links
-  if (out.length < Math.max(1, docs.length - 1) && docs.length >= 2) {
-    const byYear = [...docs].sort((a, b) => (a.year ?? 2020) - (b.year ?? 2020));
-    for (let i = 1; i < byYear.length; i++) {
-      const newer = byYear[i];
-      const older = byYear[i - 1];
-      const key = `${newer.id}->${older.id}`;
-      if (!pairSeen.has(key) && !pairSeen.has(`${older.id}->${newer.id}`)) {
-        pairSeen.add(key);
-        out.push({
-          id: `auto-chain-${newer.id}-${older.id}`,
-          src: newer.id,
-          dst: older.id,
-          relation: 'cites',
-          weight: 0.85,
-          note: 'Chronological field lineage',
+              ? `Topic link (inferred, not a citation): shared tag ${sharedTags.join(', ')}`
+              : `Topic link (inferred, not a citation): ${shared} shared terms`,
           isManual: false,
         });
       }
@@ -3208,7 +3185,7 @@ function renderCitationGalaxySubTab(
   bar.className = 's3g-toolbar';
   bar.innerHTML = `
     <div class="s3g-pill-group">
-      <button class="s3g-btn ${state.citMode === 'direct' ? 'active' : ''}" data-cmode="direct">Direct Citations</button>
+      <button class="s3g-btn ${state.citMode === 'direct' ? 'active' : ''}" data-cmode="direct" title="Citations found in the papers' text, plus dashed topic links inferred from shared tags and terms">Citations &amp; topic links</button>
       <button class="s3g-btn ${state.citMode === 'bib_coupling' ? 'active' : ''}" data-cmode="bib_coupling">Bib. Coupling</button>
       <button class="s3g-btn ${state.citMode === 'cocitation' ? 'active' : ''}" data-cmode="cocitation">Co-Citation</button>
       <button class="s3g-btn ${state.citMode === 'coauthorship' ? 'active' : ''}" data-cmode="coauthorship">Co-Authorship</button>
@@ -3272,6 +3249,22 @@ function renderCitationGalaxySubTab(
   svg.setAttribute('viewBox', `0 0 ${svgW} ${svgH}`);
   svg.setAttribute('xmlns', svgNS);
   svg.style.cssText = 'width:100%;height:100%;min-height:395px;display:block;background:var(--q-surface);';
+  // Node labels are placed by an estimate; once the text scaler has set their final size, hide any
+  // lower-ranked label that still touches another label or a node (its node keeps the hover title).
+  svg.addEventListener('svgtextscaled', () => {
+    const labels = Array.from(svg.querySelectorAll<SVGTextElement>('text.s3g-node-label')).sort((a, b) => Number(b.dataset.pr) - Number(a.dataset.pr));
+    const circles = Array.from(svg.querySelectorAll<SVGCircleElement>('g.s3g-cit-node circle'));
+    const kept: DOMRect[] = [];
+    const circleBoxes = circles.map((c) => ({ g: c.parentNode, r: c.getBoundingClientRect() }));
+    const hits = (a: DOMRect, b: DOMRect) => a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
+    for (const t of labels) {
+      t.style.display = '';
+      const box = t.getBoundingClientRect();
+      const clash = kept.some((k) => hits(box, k)) || circleBoxes.some((c) => c.g !== t.parentNode && hits(box, c.r));
+      if (clash) t.style.display = 'none';
+      else kept.push(box);
+    }
+  });
 
   if (state.citMode === 'coauthorship') {
     // Co-Authorship Collaboration Network SVG
@@ -3478,7 +3471,11 @@ function renderCitationGalaxySubTab(
       gridSvg += `<line x1="${gx.toFixed(1)}" y1="${padT}" x2="${gx.toFixed(1)}" y2="${svgH - padB}" stroke="var(--q-veryverydark)" stroke-opacity="0.28" stroke-dasharray="3 3"/>`;
       gridSvg += `<text x="${gx.toFixed(1)}" y="${svgH - 14}" text-anchor="middle" fill="var(--q-muted)" font-size="10.5" font-weight="600">${yrVal}</text>`;
     }
-    gridSvg += `<text x="16" y="20" fill="var(--q-muted)" font-size="11" font-weight="700">Citation timeline (${esc(state.citMode)} · ${visibleDocs.length} papers, ${modeEdges.length} links)</text>`;
+    gridSvg += `<text x="16" y="20" fill="var(--q-muted)" font-size="11" font-weight="700">${
+      state.citMode === 'direct'
+        ? `${visibleDocs.length} papers · ${modeEdges.filter((e) => e.relation !== 'topic').length} citations found in text · ${modeEdges.filter((e) => e.relation === 'topic').length} dashed topic links (inferred)`
+        : `Citation timeline (${esc(state.citMode)} · ${visibleDocs.length} papers, ${modeEdges.length} links)`
+    }</text>`;
     const yAxisLabel =
       ({ connectivity: 'Links (in + out)', pagerank: 'PageRank', betweenness: 'Betweenness', rating: 'Your rating' } as Record<string, string>)[
         state.citYAxis
@@ -3513,13 +3510,14 @@ function renderCitationGalaxySubTab(
       const stroke = onShortest ? '#f59e0b' : edgeRelationColor(e.relation);
       const sw = onShortest ? 3.4 : clamp(1.2 + e.weight * 0.45, 1.2, 3.0);
       const opacity = activePath ? (onShortest ? '1' : '0.22') : '0.68';
+      const isTopic = e.relation === 'topic';
       const marker =
-        state.citMode === 'direct'
+        state.citMode === 'direct' && !isTopic
           ? onShortest
             ? 'marker-end="url(#s3g-arrow-gold)"'
             : 'marker-end="url(#s3g-arrow)"'
           : '';
-      edgesSvg += `<path d="M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="${stroke}" stroke-width="${sw.toFixed(1)}" stroke-opacity="${opacity}" ${marker}><title>${xmlEsc(`${rSrc.doc.citekey} -> ${rDst.doc.citekey} [${e.relation}] ${e.note}`)}</title></path>`;
+      edgesSvg += `<path d="M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="${stroke}" stroke-width="${sw.toFixed(1)}" stroke-opacity="${opacity}" ${isTopic ? 'stroke-dasharray="5 4"' : ''} ${marker}><title>${xmlEsc(`${rSrc.doc.citekey} -> ${rDst.doc.citekey} [${e.relation}] ${e.note}`)}</title></path>`;
     }
 
     // Paper Nodes
@@ -3588,7 +3586,7 @@ function renderCitationGalaxySubTab(
           ${(() => {
             const lp = labelPos.get(r.doc.id);
             return lp
-              ? `<text x="${lp.x.toFixed(1)}" y="${lp.y.toFixed(1)}" text-anchor="${lp.anchor}" fill="var(--q-text)" font-size="10" font-weight="700" stroke="var(--q-surface, var(--q-verylight))" stroke-width="3" stroke-linejoin="round" paint-order="stroke">${xmlEsc(shortLabel)}</text>`
+              ? `<text class="s3g-node-label" data-pr="${r.pagerank.toFixed(6)}" x="${lp.x.toFixed(1)}" y="${lp.y.toFixed(1)}" text-anchor="${lp.anchor}" fill="var(--q-text)" font-size="10" font-weight="700" stroke="var(--q-surface, var(--q-verylight))" stroke-width="3" stroke-linejoin="round" paint-order="stroke">${xmlEsc(shortLabel)}</text>`
               : '';
           })()}
           <title>${xmlEsc(`${r.doc.title} [${r.role}] · In:${r.inDegree} Out:${r.outDegree} PR:${r.pagerank.toFixed(3)}`)}</title>
@@ -3612,7 +3610,10 @@ function renderCitationGalaxySubTab(
         ([c, label, ring]) =>
           `<span class="s3g-cit-legend-item"><span class="s3g-cit-legend-dot" style="${ring ? `border:2px solid ${c};background:transparent;` : `background:${c};`}"></span>${label}</span>`
       )
-      .join('');
+      .join('') +
+      (state.citMode === 'direct'
+        ? `<span class="s3g-cit-legend-item">— solid arrow: citation found in the paper's text</span><span class="s3g-cit-legend-item">- - dashed: topic link inferred from shared tags or terms, not a citation</span><span class="s3g-cit-legend-item">Roles are computed from all links shown.</span>`
+        : '');
     citLegendForHost = legendEl;
 
     svg.innerHTML = `${defs}${gridSvg}${edgesSvg}${nodesSvg}`;

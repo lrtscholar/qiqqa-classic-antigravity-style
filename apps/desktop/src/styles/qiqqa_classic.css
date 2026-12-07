@@ -668,7 +668,8 @@ select option {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 3px;
+  flex-wrap: wrap;
+  gap: 3px 6px;
   padding: 4px 5px;
   background: var(--q-light);
   border-bottom: 1px solid var(--q-verydark);
@@ -677,6 +678,7 @@ select option {
 
 .explorer-bool-bar label {
   display: inline-flex;
+  white-space: nowrap;
   align-items: center;
   gap: 2px;
   cursor: pointer;
