@@ -202,7 +202,8 @@ export const RESEARCH_FIELDS: ResearchFieldDef[] = [
 // https://abdc.edu.au/wp-content/uploads/2026/03/JQL-Review-2025-report-26.03.26.pdf). The UI says so and links there.
 export const ABDC_EDITION_NOTE =
   'ABDC tiers from the 2022 Journal Quality List. ABDC released a 2025 list in March 2026 that changed some tiers; check the official list before relying on one.';
-export const ABDC_2025_ANNOUNCEMENT_URL = 'https://abdc.edu.au/2026/03/';
+export const ABDC_2025_ANNOUNCEMENT_URL =
+  'https://abdc.edu.au/wp-content/uploads/2026/03/JQL-Review-2025-report-26.03.26.pdf';
 export const FLAGSHIP_JOURNALS: PresetJournalDef[] = [
   // 1. Nature & Science Multidisciplinary
   { id: 'nature', fieldId: 'nature_science', title: 'Nature', shortTitle: 'Nature', issn: '0028-0836', publisher: 'Springer Nature', rank: 'Nature/Science' },
@@ -1099,7 +1100,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
             </button>
           </div>
         </div>
-        <p class="jw-edition-note" style="margin:4px 0 0;padding:0 16px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(ABDC_EDITION_NOTE)} <a class="q-hyperlink" href="${ABDC_2025_ANNOUNCEMENT_URL}" target="_blank" rel="noopener noreferrer" style="color:var(--q-link);">ABDC 2025 list announcement ↗</a></p>
+        <p class="jw-edition-note" style="margin:4px 0 0;padding:0 16px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(ABDC_EDITION_NOTE)} <a class="q-hyperlink" href="${ABDC_2025_ANNOUNCEMENT_URL}" target="_blank" rel="noopener noreferrer" style="color:var(--q-link);">ABDC 2025 review report (PDF) ↗</a></p>
 
         <!-- Instant Local Filter Bar (Selects strictly among already-downloaded articles in < 1ms!) -->
         <div style="padding:7px 12px;background:var(--q-surface);border-bottom:1px solid var(--q-verydark);display:flex;align-items:center;gap:8px;flex-wrap:wrap;">

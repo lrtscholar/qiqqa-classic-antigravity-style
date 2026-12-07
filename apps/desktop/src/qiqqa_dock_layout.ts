@@ -432,17 +432,29 @@ export function renderDualTabbedLayout(
   const pinnedSlot = host.querySelector<HTMLElement>('#dtl-pinned-tools');
   if (pinnedSlot) cb.onMountPinnedTools?.(pinnedSlot);
   // When a group's tabs do not all fit, add a "tab list" button that lists every tab in that group.
-  const syncTabOverflow = () => {
+  // Scroll a strip so its active tab shows whole (after the "more" button has taken its space).
+  const revealActiveTab = (strip: HTMLElement) => {
+    const active = strip.querySelector<HTMLElement>('.dtl-tab.active');
+    if (!active) return;
+    const left = active.offsetLeft - strip.offsetLeft;
+    const right = left + active.offsetWidth;
+    if (left >= strip.scrollLeft - 1 && right <= strip.scrollLeft + strip.clientWidth + 1) return;
+    const room = strip.clientWidth - active.offsetWidth;
+    strip.scrollLeft = room <= 0 ? left : Math.max(0, Math.min(left, right - strip.clientWidth + Math.min(48, room)));
+  };
+  const syncTabOverflow = (reveal = false) => {
     host.querySelectorAll<HTMLElement>('.dtl-tabs-scroll').forEach((strip) => {
       const tabstrip = strip.parentElement;
       if (!tabstrip) return;
       let btn = tabstrip.querySelector<HTMLButtonElement>(':scope > .dtl-tab-list-btn');
       const tabs = Array.from(strip.querySelectorAll<HTMLElement>('.dtl-tab'));
       const overflowing = strip.scrollWidth > strip.clientWidth + 2;
+      strip.classList.toggle('is-overflowing', overflowing && strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 2);
       if (!overflowing) {
         btn?.remove();
         return;
       }
+      if (reveal) revealActiveTab(strip);
       const hidden = tabs.filter((t) => {
         const l = t.offsetLeft - strip.offsetLeft - strip.scrollLeft;
         return l < -2 || l + t.offsetWidth > strip.clientWidth + 2;
@@ -461,30 +473,25 @@ export function renderDualTabbedLayout(
           openPopupBelowButton(btn!, entries);
         });
         strip.insertAdjacentElement('afterend', btn);
+        // The new button narrows the strip, so the active tab may need scrolling again.
+        if (reveal) revealActiveTab(strip);
       }
       btn.textContent = hidden > 0 ? `${hidden} more ▾` : 'Tabs ▾';
       btn.title = `Show all ${tabs.length} tabs in this pane`;
       btn.setAttribute('aria-label', `Show all ${tabs.length} tabs in this pane`);
     });
   };
-  requestAnimationFrame(syncTabOverflow);
+  requestAnimationFrame(() => syncTabOverflow(true));
   host.querySelectorAll<HTMLElement>('.dtl-tabs-scroll').forEach((strip) =>
     strip.addEventListener('scroll', () => syncTabOverflow(), { passive: true })
   );
   tabOverflowObserver?.disconnect();
   if (typeof ResizeObserver !== 'undefined') {
-    tabOverflowObserver = new ResizeObserver(() => syncTabOverflow());
+    tabOverflowObserver = new ResizeObserver(() => syncTabOverflow(true));
     host.querySelectorAll<HTMLElement>('.dtl-tabs-scroll').forEach((strip) => tabOverflowObserver!.observe(strip));
   }
   // Keep each group's active tab visible when its strip has to scroll (narrow windows, many tabs).
-  host.querySelectorAll<HTMLElement>('.dtl-tabs-scroll').forEach((strip) => {
-    const active = strip.querySelector<HTMLElement>('.dtl-tab.active');
-    if (!active) return;
-    const left = active.offsetLeft - strip.offsetLeft;
-    if (left < strip.scrollLeft || left + active.offsetWidth > strip.scrollLeft + strip.clientWidth) {
-      strip.scrollLeft = Math.max(0, left + active.offsetWidth - strip.clientWidth + 8);
-    }
-  });
+  host.querySelectorAll<HTMLElement>('.dtl-tabs-scroll').forEach(revealActiveTab);
 
   // Wire draggable vertical & horizontal splitters
   const bindVerticalSplitter = (splitterId: string, rowId: string, key: 'topSplitRatio' | 'bottomSplitRatio') => {

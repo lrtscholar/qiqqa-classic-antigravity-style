@@ -1,0 +1,167 @@
+// Stored state of the CPU search & research lab (folio_cpu_ai_lab_v1).
+import type { CopilotToolId, MatryoshkaDim, RetrievalTaskKind } from './cpu_lab_types';
+
+// ============================================================================
+// Persisted State (`folio_cpu_ai_lab_v1`)
+// ============================================================================
+
+export const STORAGE_KEY = 'folio_cpu_ai_lab_v1';
+
+export type BriefSlotId =
+  | 'tldr'
+  | 'research_question'
+  | 'theory_mechanism'
+  | 'method_data'
+  | 'key_finding'
+  | 'limitations'
+  | 'citeable_takeaway';
+
+export interface EngineConfigState {
+  dim: MatryoshkaDim;
+  task: RetrievalTaskKind;
+  bm25K1: number;
+  bm25B: number;
+  rrfK: number;
+  mmrLambda: number;
+  topK: number;
+  showEngineDrawer: boolean;
+}
+
+export interface LocalConnectorState {
+  enabled: boolean;
+  provider: 'ollama' | 'openai_compat';
+  endpointUrl: string;
+  chatModel: string;
+  embedModel: string;
+  useLiveEmbeddings: boolean;
+  cpuThreads: number;
+  contextLength: number;
+  temperature: number;
+  discoveredModels: string[];
+  lastPingMs: number | null;
+  lastStatus: 'untested' | 'online' | 'offline';
+  lastStatusMsg: string;
+  showConnectorDrawer: boolean;
+}
+
+export interface CpuAiLabPersistedState {
+  activeTool: CopilotToolId;
+  showCatalogDrawer: boolean;
+  catalogFilter: string;
+  engine: EngineConfigState;
+  connector: LocalConnectorState;
+  searchQuery: string;
+  searchDocFilterId: string;
+  searchTagFilter: string;
+  qaQuestion: string;
+  qaLlmOverride: string;
+  factClaim: string;
+  gapSelectedDocIds: string[];
+  gapFocusQuery: string;
+  rev2SectionKind: 'abstract' | 'introduction' | 'methods' | 'full';
+  rev2ManuscriptText: string;
+  rev2CheckedIds: Record<string, boolean>;
+  rev2LlmReport: string;
+  rwSelectedDocIds: string[];
+  rwCiteStyle: 'apa' | 'author_year' | 'latex';
+  rwClusterCount: 'auto' | 2 | 3 | 4;
+  rwTopicHint: string;
+  rwLlmDraft: string;
+  briefSelectedDocId: string;
+  briefEdits: Record<string, Partial<Record<BriefSlotId, string>>>;
+  glossMode: 'doc' | 'corpus' | 'custom';
+  glossDocId: string;
+  glossCustomText: string;
+  glossFilter: string;
+}
+
+function defaultLabState(): CpuAiLabPersistedState {
+  return {
+    activeTool: 'search',
+    showCatalogDrawer: false,
+    catalogFilter: '',
+    engine: {
+      dim: 256,
+      task: 'search',
+      bm25K1: 1.5,
+      bm25B: 0.75,
+      rrfK: 60,
+      mmrLambda: 0.72,
+      topK: 10,
+      showEngineDrawer: false,
+    },
+    connector: {
+      enabled: false,
+      provider: 'ollama',
+      endpointUrl: 'http://127.0.0.1:11434',
+      chatModel: 'qwen3:0.6b',
+      embedModel: 'embeddinggemma2',
+      useLiveEmbeddings: false,
+      cpuThreads: 6,
+      contextLength: 4096,
+      temperature: 0.15,
+      discoveredModels: [],
+      lastPingMs: null,
+      lastStatus: 'untested',
+      lastStatusMsg: 'Offline fallback active (0ms built-in deterministic CPU NLP engine)',
+      showConnectorDrawer: false,
+    },
+    searchQuery: '',
+    searchDocFilterId: 'all',
+    searchTagFilter: '',
+    qaQuestion: '',
+    qaLlmOverride: '',
+    factClaim: '',
+    gapSelectedDocIds: [],
+    gapFocusQuery: '',
+    rev2SectionKind: 'introduction',
+    rev2ManuscriptText: '',
+    rev2CheckedIds: {},
+    rev2LlmReport: '',
+    rwSelectedDocIds: [],
+    rwCiteStyle: 'author_year',
+    rwClusterCount: 'auto',
+    rwTopicHint: '',
+    rwLlmDraft: '',
+    briefSelectedDocId: '',
+    briefEdits: {},
+    glossMode: 'corpus',
+    glossDocId: '',
+    glossCustomText: '',
+    glossFilter: '',
+  };
+}
+
+export function loadLabState(): CpuAiLabPersistedState {
+  const base = defaultLabState();
+  try {
+    if (typeof localStorage === 'undefined') return base;
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return base;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return base;
+    const rec = parsed as Partial<CpuAiLabPersistedState>;
+    return {
+      ...base,
+      ...rec,
+      engine: { ...base.engine, ...(rec.engine ?? {}) },
+      connector: { ...base.connector, ...(rec.connector ?? {}) },
+      rev2CheckedIds: rec.rev2CheckedIds && typeof rec.rev2CheckedIds === 'object' ? rec.rev2CheckedIds : {},
+      briefEdits: rec.briefEdits && typeof rec.briefEdits === 'object' ? rec.briefEdits : {},
+      gapSelectedDocIds: Array.isArray(rec.gapSelectedDocIds) ? rec.gapSelectedDocIds : [],
+      rwSelectedDocIds: Array.isArray(rec.rwSelectedDocIds) ? rec.rwSelectedDocIds : [],
+    };
+  } catch {
+    return base;
+  }
+}
+
+export function saveLabState(state: CpuAiLabPersistedState): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}

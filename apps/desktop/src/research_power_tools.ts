@@ -4,6 +4,7 @@
 // 3. JabRef 6-Style Deterministic Bibliography Integrity Linter & 1-Click Fixer (`openBibtexLinterModal`)
 // 4. Smart "What Should I Read Next?" Explainable Priority Scorer (`computeSmartReadingQueue`)
 
+import { autoFitTextareas } from './fit_textarea';
 import type { DocRecord } from './bridge';
 import { icon } from './icons';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
@@ -370,6 +371,8 @@ export function renderSynthesisMatrixTab(
       render();
     });
 
+    // Cells show whole lines of their text (4 to 8), never a line cut in half.
+    autoFitTextareas(container, '.q-matrix-cell-ta', 4, 8);
     container.querySelectorAll<HTMLTextAreaElement>('.q-matrix-cell-ta').forEach((ta) =>
       ta.addEventListener('input', () => {
         const dId = ta.dataset.smDoc!;

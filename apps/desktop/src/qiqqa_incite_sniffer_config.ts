@@ -1213,7 +1213,7 @@ export async function searchCrossref(
   if (!q) return { candidates: [], error: null };
   try {
     const url = `https://api.crossref.org/works?query=${encodeURIComponent(q)}&rows=6`;
-    const resp = await fetch(url, { headers: { Accept: 'application/json' } });
+    const resp = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
     if (!resp.ok) return { candidates: [], error: `Crossref answered with HTTP ${resp.status}` };
     const data = (await resp.json()) as { message?: { items?: Parameters<typeof crossrefItemToCandidate>[0][] } };
     const used = new Set(existingCitekeys);
@@ -2622,8 +2622,8 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
   container.innerHTML = `
     <div style="flex:1;height:100%;overflow-y:auto;padding:16px;background:var(--q-base);">
       <div style="max-width:860px;margin:0 auto;background:var(--q-surface);border:1px solid var(--q-veryverydark);padding:16px 20px;box-shadow:0 2px 10px rgba(0,0,0,0.1);">
-        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid var(--q-veryverydark);padding-bottom:8px;margin-bottom:12px;">
-          <div>
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 16px;border-bottom:2px solid var(--q-veryverydark);padding-bottom:8px;margin-bottom:12px;">
+          <div style="flex:1 1 320px;min-width:0;">
             <div style="font-size:18px;font-weight:700;color:var(--q-link);">Qiqqa Configuration (Shift+F1)</div>
             <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Preferences for toolbars, themes, sync, importers and optional on-device model packs</div>
           </div>

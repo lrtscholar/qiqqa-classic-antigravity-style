@@ -249,7 +249,9 @@ where
         }
     }
 
-    let mut body = vec![0u8; content_length.min(4 * 1024 * 1024)];
+    const MAX_BODY: usize = 4 * 1024 * 1024;
+    let too_large = content_length > MAX_BODY;
+    let mut body = vec![0u8; if too_large { 0 } else { content_length }];
     if !body.is_empty() {
         reader.read_exact(&mut body)?;
     }
@@ -321,8 +323,24 @@ where
             stream.write_all(resp.as_bytes())?;
             return Ok(empty);
         }
-        let payload: serde_json::Value =
-            serde_json::from_slice(&body).unwrap_or_else(|_| serde_json::json!({}));
+        if too_large {
+            let msg = "Payload too large: send at most 4 MB per request";
+            let resp = format!(
+                "HTTP/1.1 413 Payload Too Large\r\n{cors}Connection: close\r\nContent-Length: {}\r\n\r\n{msg}",
+                msg.len()
+            );
+            stream.write_all(resp.as_bytes())?;
+            return Ok(empty);
+        }
+        let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&body) else {
+            let msg = "Bad request: the body is not valid JSON";
+            let resp = format!(
+                "HTTP/1.1 400 Bad Request\r\n{cors}Content-Length: {}\r\n\r\n{msg}",
+                msg.len()
+            );
+            stream.write_all(resp.as_bytes())?;
+            return Ok(empty);
+        };
         let res = save(&payload)?;
         let json = serde_json::to_string(&res).unwrap_or_else(|_| "{}".into());
         let resp = format!(
@@ -433,6 +451,36 @@ mod tests {
         let addr = closed.local_addr().unwrap().to_string();
         drop(closed);
         assert!(!ping_connector(&addr, "x").listening);
+    }
+
+    #[test]
+    fn bad_json_gets_400_and_oversized_bodies_get_413() {
+        let settings = ConnectorSettings {
+            token: "ABCDEFGHJKLMNPQRSTUVWXYZ".into(),
+            allow_zotero_connector: false,
+        };
+        for (body, claimed_len, expect) in
+            [("{not json", 9usize, "400"), ("", 5 * 1024 * 1024, "413")]
+        {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let client = std::thread::spawn(move || {
+                let mut s = std::net::TcpStream::connect(addr).unwrap();
+                let req = format!(
+                    "POST /connector/saveItems HTTP/1.1\r\nX-Folio-Connector: 1\r\nX-Folio-Token: ABCDEFGHJKLMNPQRSTUVWXYZ\r\nContent-Type: application/json\r\nContent-Length: {claimed_len}\r\n\r\n{body}"
+                );
+                s.write_all(req.as_bytes()).unwrap();
+                let mut resp = String::new();
+                let _ = s.read_to_string(&mut resp);
+                resp
+            });
+            let (stream, _) = listener.accept().unwrap();
+            let res = handle_browser_connector_stream_with(stream, &settings, |_| unreachable!())
+                .unwrap();
+            assert_eq!(res.saved, 0);
+            let resp = client.join().unwrap();
+            assert!(resp.starts_with(&format!("HTTP/1.1 {expect}")), "{resp}");
+        }
     }
 
     #[test]

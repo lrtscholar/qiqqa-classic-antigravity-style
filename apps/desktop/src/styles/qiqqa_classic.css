@@ -273,9 +273,19 @@ select option {
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  flex-shrink: 0;
+  /* Tabs shrink (titles end in an ellipsis, full title in the tooltip) before the strip has to scroll. */
+  flex: 0 1 auto;
+  min-width: 92px;
   white-space: nowrap;
   transition: background 110ms ease, color 110ms ease;
+}
+.dtl-tab.active,
+.dtl-tab[data-dtl-tab='start'] {
+  flex-shrink: 0;
+}
+/* In a narrow pane the active tab shortens its title rather than run under the strip's edge. */
+.dtl-tab.active {
+  max-width: min(250px, 100%);
 }
 
 .dtl-tab:hover {
@@ -296,7 +306,15 @@ select option {
 .dtl-tab-title {
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
+  flex: 0 1 auto;
   max-width: 185px;
+}
+
+/* When tabs still do not fit, fade the cut edge so a partly shown tab never looks like a whole label. */
+.dtl-tabs-scroll.is-overflowing {
+  mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent);
 }
 
 .dtl-tab-close {
@@ -2576,6 +2594,7 @@ select option {
 
 .q-matrix-cell-ta {
   width: 100%;
+  line-height: 1.45;
   border: 1px solid var(--q-verydark);
   border-radius: 4px;
   padding: 5px 6px;

@@ -1,0 +1,496 @@
+// Meta-analysis (DerSimonian-Laird and fixed effect), Egger's test, GRIM, StatCheck, kappa, power and effect-size conversion.
+import {
+  chi2PValue,
+  computeOlsRegression,
+  correlTwoTailedP,
+  fDistPValue,
+  normCdf,
+  normInv,
+  normTwoTailedP,
+  tCritTwoTailed,
+  tDistTwoTailedP,
+} from './office_math';
+import type { MetaStudyRow, PrismaStatsState } from './office_types';
+
+// ============================================================================
+// Meta-Analysis (DerSimonian-Laird & Fixed), Egger, GRIM, StatCheck, Kappa & Power
+// ============================================================================
+
+interface ResolvedMetaStudy {
+  id: string;
+  label: string;
+  subgroup: string;
+  yi: number;
+  sei: number;
+  ciLow: number;
+  ciHigh: number;
+  weightPct: number;
+}
+
+export interface MetaAnalysisOutput {
+  k: number;
+  studies: ResolvedMetaStudy[];
+  pooled: number;
+  sePooled: number;
+  ciLow: number;
+  ciHigh: number;
+  zStat: number;
+  pValue: number;
+  qStat: number;
+  qDf: number;
+  qPValue: number;
+  i2Pct: number;
+  tau2: number;
+  predLow: number;
+  predHigh: number;
+  eggerIntercept: number;
+  eggerSe: number;
+  eggerT: number;
+  eggerP: number;
+  leaveOneOut: { omittedLabel: string; pooled: number; ciLow: number; ciHigh: number; pValue: number; i2Pct: number; tau2: number }[];
+}
+
+export function resolveHedgesGFromRaw(s: MetaStudyRow): { yi: number; sei: number } {
+  if (s.inputMode === 'direct') {
+    return { yi: s.yi, sei: Math.max(0.001, s.sei) };
+  }
+  const n1 = Math.max(2, s.n1);
+  const n2 = Math.max(2, s.n2);
+  const df = n1 + n2 - 2;
+  const sp = Math.sqrt(((n1 - 1) * s.sd1 * s.sd1 + (n2 - 1) * s.sd2 * s.sd2) / df);
+  if (sp <= 1e-12) return { yi: 0, sei: 0.2 };
+  const d = (s.m1 - s.m2) / sp;
+  const jCorr = 1 - 3 / (4 * df - 1);
+  const g = jCorr * d;
+  const varD = (n1 + n2) / (n1 * n2) + (d * d) / (2 * (n1 + n2));
+  const seG = Math.sqrt(Math.max(1e-8, jCorr * jCorr * varD));
+  return { yi: g, sei: seG };
+}
+
+export function runPoolCore(
+  items: { id: string; label: string; subgroup: string; yi: number; sei: number }[],
+  model: 'random_dl' | 'fixed_iv',
+  nullValue: number
+): Omit<MetaAnalysisOutput, 'eggerIntercept' | 'eggerSe' | 'eggerT' | 'eggerP' | 'leaveOneOut'> {
+  const k = items.length;
+  if (k === 0) {
+    return {
+      k: 0, studies: [], pooled: 0, sePooled: 0, ciLow: 0, ciHigh: 0, zStat: 0, pValue: 1,
+      qStat: 0, qDf: 0, qPValue: 1, i2Pct: 0, tau2: 0, predLow: 0, predHigh: 0,
+    };
+  }
+  const zCrit = 1.959964;
+  const wFixed = items.map((it) => 1 / (it.sei * it.sei));
+  const sumWF = wFixed.reduce((a, b) => a + b, 0);
+  const sumWF2 = wFixed.reduce((a, b) => a + b * b, 0);
+  const thetaFE = items.reduce((acc, it, idx) => acc + wFixed[idx] * it.yi, 0) / sumWF;
+
+  const qStat = items.reduce((acc, it, idx) => acc + wFixed[idx] * Math.pow(it.yi - thetaFE, 2), 0);
+  const qDf = Math.max(0, k - 1);
+  const qPValue = qDf > 0 ? chi2PValue(qStat, qDf) : 1;
+  const i2Pct = qStat > qDf && qStat > 0 ? ((qStat - qDf) / qStat) * 100 : 0;
+  const cConst = sumWF - sumWF2 / sumWF;
+  const tau2DL = qDf > 0 && cConst > 1e-12 ? Math.max(0, (qStat - qDf) / cConst) : 0;
+
+  const tau2Used = model === 'random_dl' ? tau2DL : 0;
+  const wStar = items.map((it) => 1 / (it.sei * it.sei + tau2Used));
+  const sumWStar = wStar.reduce((a, b) => a + b, 0);
+  const pooled = items.reduce((acc, it, idx) => acc + wStar[idx] * it.yi, 0) / sumWStar;
+  const sePooled = 1 / Math.sqrt(sumWStar);
+  const ciLow = pooled - zCrit * sePooled;
+  const ciHigh = pooled + zCrit * sePooled;
+  const zStat = (pooled - nullValue) / sePooled;
+  const pValue = normTwoTailedP(zStat);
+
+  const tPred = k >= 3 ? tCritTwoTailed(0.05, k - 2) : zCrit;
+  const sdPred = Math.sqrt(sePooled * sePooled + tau2DL);
+  const predLow = pooled - tPred * sdPred;
+  const predHigh = pooled + tPred * sdPred;
+
+  const studies: ResolvedMetaStudy[] = items.map((it, idx) => ({
+    id: it.id,
+    label: it.label,
+    subgroup: it.subgroup,
+    yi: it.yi,
+    sei: it.sei,
+    ciLow: it.yi - zCrit * it.sei,
+    ciHigh: it.yi + zCrit * it.sei,
+    weightPct: (wStar[idx] / sumWStar) * 100,
+  }));
+
+  return {
+    k, studies, pooled, sePooled, ciLow, ciHigh, zStat, pValue,
+    qStat, qDf, qPValue, i2Pct, tau2: tau2DL, predLow, predHigh,
+  };
+}
+
+export function computeMetaAnalysis(state: PrismaStatsState): MetaAnalysisOutput {
+  const active = state.metaStudies
+    .filter((s) => s.included)
+    .map((s) => {
+      const r = resolveHedgesGFromRaw(s);
+      return {
+        id: s.id,
+        label: `${s.studyLabel} (${s.year})`,
+        subgroup: s.subgroup,
+        yi: r.yi,
+        sei: r.sei,
+      };
+    });
+
+  const core = runPoolCore(active, state.metaModel, state.metaNullValue);
+
+  // Egger's funnel asymmetry regression: SND_i = yi/sei regressed on Prec_i = 1/sei
+  // Intercept alpha tests asymmetry!
+  let eggerIntercept = 0;
+  let eggerSe = 0;
+  let eggerT = 0;
+  let eggerP = 1;
+  if (active.length >= 3) {
+    const prec = active.map((it) => 1 / it.sei);
+    const snd = active.map((it) => it.yi / it.sei);
+    const ols = computeOlsRegression(prec, snd);
+    if (ols) {
+      eggerIntercept = ols.alpha;
+      eggerSe = ols.seAlpha;
+      eggerT = eggerSe > 1e-12 ? eggerIntercept / eggerSe : 0;
+      eggerP = eggerSe > 1e-12 ? tDistTwoTailedP(eggerT, ols.df) : 1;
+    }
+  }
+
+  // Leave-one-out sensitivity
+  const leaveOneOut = active.length >= 2
+    ? active.map((omitted, idx) => {
+        const subset = active.filter((_, j) => j !== idx);
+        const subRes = runPoolCore(subset, state.metaModel, state.metaNullValue);
+        return {
+          omittedLabel: omitted.label,
+          pooled: subRes.pooled,
+          ciLow: subRes.ciLow,
+          ciHigh: subRes.ciHigh,
+          pValue: subRes.pValue,
+          i2Pct: subRes.i2Pct,
+          tau2: subRes.tau2,
+        };
+      })
+    : [];
+
+  return { ...core, eggerIntercept, eggerSe, eggerT, eggerP, leaveOneOut };
+}
+
+// --- GRIM Granularity Checker (Brown & Heathers 2017) ---
+interface GrimAuditResult {
+  n: number;
+  items: number;
+  reportedMean: string;
+  decimals: number;
+  applicable: boolean;
+  consistent: boolean;
+  matchingSums: number[];
+  nearestPossible: string[];
+}
+
+export function checkGrim(n: number, items: number, meanStr: string): GrimAuditResult {
+  const clean = meanStr.trim();
+  const dotIdx = clean.indexOf('.');
+  const decimals = dotIdx >= 0 ? clean.length - dotIdx - 1 : 0;
+  const val = parseFloat(clean);
+  const denom = Math.max(1, Math.round(n) * Math.max(1, Math.round(items)));
+  const scale = Math.pow(10, decimals);
+  const applicable = denom <= scale;
+  if (!Number.isFinite(val) || n < 1) {
+    return { n, items, reportedMean: clean, decimals, applicable: false, consistent: false, matchingSums: [], nearestPossible: [] };
+  }
+  const centerSum = Math.round(val * denom);
+  const matchingSums: number[] = [];
+  const nearestSet = new Set<string>();
+  for (let s = Math.max(0, centerSum - 2); s <= centerSum + 2; s++) {
+    const exactMean = s / denom;
+    const roundedHalfUp = (Math.round((exactMean + 1e-12) * scale) / scale).toFixed(decimals);
+    const roundedHalfDown = (Math.ceil(exactMean * scale - 0.5 - 1e-12) / scale).toFixed(decimals);
+    nearestSet.add(roundedHalfUp);
+    if (roundedHalfUp === val.toFixed(decimals) || roundedHalfDown === val.toFixed(decimals)) {
+      matchingSums.push(s);
+    }
+  }
+  return {
+    n,
+    items,
+    reportedMean: val.toFixed(decimals),
+    decimals,
+    applicable,
+    consistent: matchingSums.length > 0,
+    matchingSums,
+    nearestPossible: Array.from(nearestSet).slice(0, 4),
+  };
+}
+
+// --- StatCheck Exact p-Value Consistency Auditor ---
+interface StatCheckHit {
+  rawMatch: string;
+  testType: 't' | 'F' | 'r' | 'χ²' | 'z';
+  dfLabel: string;
+  statVal: number;
+  reportedOp: '=' | '<' | '>';
+  reportedP: number;
+  exactP: number;
+  minBoundP: number;
+  maxBoundP: number;
+  verdict: 'Consistent' | 'Minor Discrepancy' | 'GROSS DECISION ERROR';
+}
+
+function countDecimals(numStr: string): number {
+  const clean = numStr.trim().replace(/^[+-]/, '');
+  const idx = clean.indexOf('.');
+  return idx >= 0 ? clean.length - idx - 1 : 0;
+}
+
+export function runStatCheckOnText(text: string): StatCheckHit[] {
+  const hits: StatCheckHit[] = [];
+  const alpha = 0.05;
+
+  const evaluateHit = (
+    rawMatch: string,
+    testType: StatCheckHit['testType'],
+    dfLabel: string,
+    statStr: string,
+    opStr: string,
+    pStr: string,
+    computeP: (statAbs: number) => number
+  ) => {
+    const statVal = parseFloat(statStr);
+    const reportedP = parseFloat(pStr);
+    if (!Number.isFinite(statVal) || !Number.isFinite(reportedP)) return;
+    const dec = countDecimals(statStr);
+    const halfUnit = 0.5 * Math.pow(10, -dec);
+    const absS = Math.abs(statVal);
+    const exactP = computeP(absS);
+    const pLowStat = computeP(Math.max(0, absS - halfUnit));
+    const pHighStat = computeP(absS + halfUnit);
+    const minBoundP = Math.min(pLowStat, pHighStat);
+    const maxBoundP = Math.max(pLowStat, pHighStat);
+
+    const pDec = countDecimals(pStr);
+    const pHalf = 0.5 * Math.pow(10, -pDec);
+    const reportedOp: '=' | '<' | '>' = opStr === '<' ? '<' : opStr === '>' ? '>' : '=';
+
+    let isConsistent = false;
+    if (reportedOp === '=') {
+      isConsistent = reportedP + pHalf >= minBoundP - 1e-6 && reportedP - pHalf <= maxBoundP + 1e-6;
+    } else if (reportedOp === '<') {
+      isConsistent = minBoundP < reportedP + 1e-6;
+    } else {
+      isConsistent = maxBoundP > reportedP - 1e-6;
+    }
+
+    const claimedSig =
+      (reportedOp === '<' && reportedP <= alpha) ||
+      (reportedOp === '=' && reportedP < alpha);
+    const trulySig = exactP < alpha;
+    const decisionFlip = !isConsistent && claimedSig !== trulySig;
+
+    hits.push({
+      rawMatch,
+      testType,
+      dfLabel,
+      statVal,
+      reportedOp,
+      reportedP,
+      exactP,
+      minBoundP,
+      maxBoundP,
+      verdict: isConsistent ? 'Consistent' : decisionFlip ? 'GROSS DECISION ERROR' : 'Minor Discrepancy',
+    });
+  };
+
+  // 1. t(df) = val, p [=< >] pval
+  const tRe = /\bt\s*\(\s*(\d+(?:\.\d+)?)\s*\)\s*=\s*([+-]?\d*\.?\d+)\s*,\s*p\s*([=<>])\s*(\d*\.?\d+)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = tRe.exec(text)) !== null) {
+    const df = parseFloat(m[1]);
+    evaluateHit(m[0], 't', String(df), m[2], m[3], m[4], (s) => tDistTwoTailedP(s, df));
+  }
+
+  // 2. F(df1, df2) = val, p [=< >] pval
+  const fRe = /\bF\s*\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)\s*=\s*(\d*\.?\d+)\s*,\s*p\s*([=<>])\s*(\d*\.?\d+)/gi;
+  while ((m = fRe.exec(text)) !== null) {
+    const df1 = parseFloat(m[1]);
+    const df2 = parseFloat(m[2]);
+    evaluateHit(m[0], 'F', `${df1}, ${df2}`, m[3], m[4], m[5], (s) => fDistPValue(s, df1, df2));
+  }
+
+  // 3. r(df) = val, p [=< >] pval
+  const rRe = /\br\s*\(\s*(\d+)\s*\)\s*=\s*([+-]?\d*\.?\d+)\s*,\s*p\s*([=<>])\s*(\d*\.?\d+)/gi;
+  while ((m = rRe.exec(text)) !== null) {
+    const df = parseInt(m[1], 10);
+    evaluateHit(m[0], 'r', String(df), m[2], m[3], m[4], (s) => correlTwoTailedP(Math.min(0.9999, s), df));
+  }
+
+  // 4. chi2 / χ²(df) = val, p [=< >] pval
+  const chiRe = /(?:χ²|χ2|chi2|chi-square)\s*\(\s*(\d+)(?:\s*,\s*N\s*=\s*\d+)?\s*\)\s*=\s*(\d*\.?\d+)\s*,\s*p\s*([=<>])\s*(\d*\.?\d+)/gi;
+  while ((m = chiRe.exec(text)) !== null) {
+    const df = parseInt(m[1], 10);
+    evaluateHit(m[0], 'χ²', String(df), m[2], m[3], m[4], (s) => chi2PValue(s, df));
+  }
+
+  // 5. z = val, p [=< >] pval
+  const zRe = /\bz\s*=\s*([+-]?\d*\.?\d+)\s*,\s*p\s*([=<>])\s*(\d*\.?\d+)/gi;
+  while ((m = zRe.exec(text)) !== null) {
+    evaluateHit(m[0], 'z', '∞', m[1], m[2], m[3], (s) => normTwoTailedP(s));
+  }
+
+  return hits;
+}
+
+// --- Cohen's Kappa & PABAK ---
+interface KappaStats {
+  total: number;
+  po: number;
+  pe: number;
+  kappa: number;
+  seKappa: number;
+  ciLow: number;
+  ciHigh: number;
+  pabak: number;
+  prevalenceIdx: number;
+  biasIdx: number;
+  benchmark: string;
+}
+
+export function computeCohensKappa(a: number, b: number, c: number, d: number): KappaStats {
+  const total = Math.max(1, a + b + c + d);
+  const po = (a + d) / total;
+  const pR1Inc = (a + b) / total;
+  const pR2Inc = (a + c) / total;
+  const pR1Exc = (c + d) / total;
+  const pR2Exc = (b + d) / total;
+  const pe = pR1Inc * pR2Inc + pR1Exc * pR2Exc;
+  const denom = Math.max(1e-9, 1 - pe);
+  const kappa = pe >= 0.999999 ? 1 : (po - pe) / denom;
+  const seKappa = Math.sqrt(Math.max(0, (po * (1 - po)) / (total * denom * denom)));
+  const ciLow = Math.max(-1, kappa - 1.959964 * seKappa);
+  const ciHigh = Math.min(1, kappa + 1.959964 * seKappa);
+  const pabak = 2 * po - 1;
+  const prevalenceIdx = Math.abs(a - d) / total;
+  const biasIdx = Math.abs(b - c) / total;
+  const benchmark =
+    kappa >= 0.81 ? 'Almost Perfect (0.81–1.00)' :
+    kappa >= 0.61 ? 'Substantial (0.61–0.80)' :
+    kappa >= 0.41 ? 'Moderate (0.41–0.60)' :
+    kappa >= 0.21 ? 'Fair (0.21–0.40)' : 'Slight / Poor (< 0.21)';
+  return { total, po, pe, kappa, seKappa, ciLow, ciHigh, pabak, prevalenceIdx, biasIdx, benchmark };
+}
+
+// --- Statistical Power & A-Priori Sample Size ---
+export function computePowerAtN(
+  kind: 'ttest2' | 'correl' | 'mult_reg',
+  totalN: number,
+  effect: number,
+  alpha: number,
+  predictors: number
+): number {
+  const eff = Math.max(0.01, Math.abs(effect));
+  if (kind === 'ttest2') {
+    const nPerGroup = totalN / 2;
+    if (nPerGroup <= 2) return alpha;
+    const df = Math.max(2, totalN - 2);
+    const tCrit = tCritTwoTailed(alpha, df);
+    const ncp = eff * Math.sqrt(nPerGroup / 2);
+    return Math.min(0.9999, Math.max(alpha, 1 - normCdf(tCrit - ncp) + normCdf(-tCrit - ncp)));
+  }
+  if (kind === 'correl') {
+    if (totalN <= 4) return alpha;
+    const rc = Math.min(0.99, eff);
+    const zr = 0.5 * Math.log((1 + rc) / (1 - rc));
+    const zCrit = Math.abs(normInv(1 - alpha / 2));
+    const ncp = zr * Math.sqrt(totalN - 3);
+    return Math.min(0.9999, Math.max(alpha, 1 - normCdf(zCrit - ncp) + normCdf(-zCrit - ncp)));
+  }
+  // Multiple regression Cohen's f^2 with u predictors
+  const u = Math.max(1, Math.round(predictors));
+  const df2 = totalN - u - 1;
+  if (df2 <= 2) return alpha;
+  const lambda = eff * totalN;
+  // Normal approximation to noncentral F(u, df2, lambda)
+  const zCrit = Math.abs(normInv(1 - alpha));
+  const meanApprox = Math.sqrt(Math.max(0, 2 * (u + lambda) - (u + 2 * lambda) / (u + lambda)));
+  const critApprox = Math.sqrt(Math.max(0, 2 * u - 1)) + zCrit;
+  return Math.min(0.9999, Math.max(alpha, normCdf(meanApprox - critApprox)));
+}
+
+export function solveRequiredSampleSize(
+  kind: 'ttest2' | 'correl' | 'mult_reg',
+  effect: number,
+  alpha: number,
+  targetPower: number,
+  predictors: number
+): number {
+  const minN = kind === 'mult_reg' ? predictors + 6 : 8;
+  for (let n = minN; n <= 5000; n += kind === 'ttest2' ? 2 : 1) {
+    if (computePowerAtN(kind, n, effect, alpha, predictors) >= targetPower) {
+      return n;
+    }
+  }
+  return 5000;
+}
+
+// --- Universal Effect-Size Converter ---
+interface ConvertedEffects {
+  d: number;
+  g: number;
+  r: number;
+  r2: number;
+  or: number;
+  logOr: number;
+  cles: number;
+  nnt: number;
+}
+
+export function convertEffectSizes(
+  sourceKind: PrismaStatsState['convSourceKind'],
+  val: number,
+  sampleN: number
+): ConvertedEffects {
+  const n = Math.max(6, sampleN);
+  const jCorr = 1 - 3 / (4 * (n - 2) - 1);
+  const piOverRoot3 = Math.PI / Math.sqrt(3);
+  let d = 0;
+  switch (sourceKind) {
+    case 'd':
+      d = val;
+      break;
+    case 'g':
+      d = val / jCorr;
+      break;
+    case 'r': {
+      const rc = Math.max(-0.995, Math.min(0.995, val));
+      d = (2 * rc) / Math.sqrt(1 - rc * rc);
+      break;
+    }
+    case 'r2': {
+      const r2c = Math.max(0, Math.min(0.99, val));
+      const rPos = Math.sqrt(r2c);
+      d = (2 * rPos) / Math.sqrt(1 - r2c);
+      break;
+    }
+    case 'or': {
+      const orc = Math.max(0.001, val);
+      d = Math.log(orc) / piOverRoot3;
+      break;
+    }
+    case 'logor':
+      d = val / piOverRoot3;
+      break;
+  }
+  const g = d * jCorr;
+  const r = d / Math.sqrt(d * d + 4);
+  const r2 = r * r;
+  const logOr = d * piOverRoot3;
+  const or = Math.exp(Math.max(-10, Math.min(10, logOr)));
+  const cles = normCdf(d / Math.SQRT2);
+  const cer = 0.2;
+  const eer = normCdf(d + normInv(cer));
+  const ard = Math.abs(eer - cer);
+  const nnt = ard > 1e-5 ? 1 / ard : 999;
+  return { d, g, r, r2, or, logOr, cles, nnt };
+}

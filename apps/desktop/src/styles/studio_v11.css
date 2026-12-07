@@ -573,6 +573,7 @@
 }
 
 .s3g-cit-legend {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   gap: 4px 14px;

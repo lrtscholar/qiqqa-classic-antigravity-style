@@ -1,0 +1,262 @@
+// Data types for the Academic Office & Stats Lab (stored under folio_office_stats_lab_v1).
+import type { DocRecord } from './bridge';
+
+export type OfficeStatsSubSuite = 'writer' | 'calc' | 'slides' | 'prisma_stats';
+
+export interface AcademicOfficeStatsCtx {
+  docs: DocRecord[];
+  onOpenDoc: (docId: string, page?: number) => void;
+  onExportToMainWord?: (blocks: { heading?: string; body: string }[]) => void;
+  onToast: (msg: string) => void;
+}
+// ============================================================================
+// Complete State Interfaces & Persistent Storage (folio_office_stats_lab_v1)
+// ============================================================================
+
+export type WriterTemplateId = 'abdc_amj' | 'apa7' | 'aer' | 'ieee' | 'nature' | 'misq' | 'phd_chapter';
+export type CitationStyleId = 'apa7' | 'amj' | 'chicago' | 'harvard' | 'ieee' | 'nature' | 'biblatex';
+export type WriterModeTab = 'manuscript' | 'rr_letter' | 'preview';
+
+export interface TrackedChangeItem {
+  id: string;
+  kind: 'insert' | 'delete';
+  text: string;
+  beforeContext: string;
+  author: string;
+  createdAt: string;
+  status: 'pending' | 'accepted' | 'rejected';
+}
+
+export interface MarginCommentReply {
+  id: string;
+  author: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface MarginCommentThread {
+  id: string;
+  anchorQuote: string;
+  author: string;
+  comment: string;
+  createdAt: string;
+  resolved: boolean;
+  replies: MarginCommentReply[];
+}
+
+export interface ReviewerResponseRow {
+  id: string;
+  reviewer: 'Editor' | 'Reviewer #1' | 'Reviewer #2' | 'Reviewer #3';
+  code: string;
+  priority: 'Critical' | 'Major' | 'Minor';
+  comment: string;
+  response: string;
+  revisedExcerpt: string;
+  manuscriptLocation: string;
+  status: 'Addressed' | 'Partial' | 'Pending';
+}
+
+export interface WriterState {
+  mode: WriterModeTab;
+  templateId: WriterTemplateId;
+  citationStyle: CitationStyleId;
+  title: string;
+  subtitle: string;
+  authors: string;
+  affiliation: string;
+  abstractText: string;
+  keywords: string;
+  targetWords: number;
+  bodyMarkdown: string;
+  baselineSnapshot: string;
+  trackChangesEnabled: boolean;
+  currentAuthor: string;
+  trackedChanges: TrackedChangeItem[];
+  marginComments: MarginCommentThread[];
+  katexDraft: string;
+  selectedPhraseCategory: number;
+  rrManuscriptId: string;
+  rrJournalName: string;
+  rrEditorName: string;
+  rrRound: string;
+  rrIntroNote: string;
+  rrRows: ReviewerResponseRow[];
+}
+
+export type ColorScaleId = 'none' | 'viridis' | 'coolwarm' | 'gyr';
+export type CalcChartKind = 'scatter_ols' | 'grouped_bar' | 'line_trend' | 'histogram' | 'boxplot';
+
+export interface CalcState {
+  sheetName: string;
+  rowCount: number;
+  colCount: number;
+  cells: Record<string, string>; // key "R:C" (1-indexed) -> raw string or =FORMULA
+  selectedRow: number;
+  selectedCol: number;
+  colorScale: ColorScaleId;
+  colorScaleCol: number; // 0 = all numeric cols, >0 = specific col
+  pivotGroupCol: number;
+  pivotValueCol: number;
+  chartKind: CalcChartKind;
+  chartXCol: number;
+  chartYCol: number;
+  chartGroupCol: number;
+  histBins: number;
+  chartTitle: string;
+}
+
+export type SlideDeckPresetId = 'conf_12' | 'jmp_seminar' | 'thesis_defense' | 'poster_3col';
+export type SlideLayoutId = 'title' | 'bullets' | 'two_col' | 'equation' | 'figure' | 'references';
+export type SlideThemeId = 'looseleaf_paper' | 'oxford_navy' | 'eth_minimal' | 'midnight_keynote';
+
+export interface SlideItem {
+  id: string;
+  layout: SlideLayoutId;
+  title: string;
+  subtitle: string;
+  bullets: string[];
+  rightColTitle: string;
+  rightColBullets: string[];
+  equationTex: string;
+  equationCaption: string;
+  figureSvg: string;
+  figureCaption: string;
+  speakerNotes: string;
+  targetSec: number;
+  recordedSec: number;
+}
+
+export interface PosterData {
+  title: string;
+  authors: string;
+  institution: string;
+  conference: string;
+  doiOrUrl: string;
+  col1Intro: string;
+  col1Theory: string;
+  col2Method: string;
+  col2EquationTex: string;
+  col2Identification: string;
+  col3Results: string;
+  col3Takeaways: string;
+  embeddedSvg: string;
+}
+
+export interface SlidesState {
+  presetId: SlideDeckPresetId;
+  viewMode: 'deck' | 'poster';
+  themeId: SlideThemeId;
+  activeSlideIndex: number;
+  slides: SlideItem[];
+  poster: PosterData;
+}
+
+export type PrismaSubTab = 'prisma_flow' | 'screening_rob2' | 'meta_analysis' | 'statcheck_power';
+export type ProtocolFrameworkId = 'PICO' | 'SPIDER' | 'CIMO';
+export type RoBJudgment = 'Low' | 'SomeConcerns' | 'High';
+
+export interface PrismaExclusionReason {
+  reason: string;
+  count: number;
+}
+
+export interface PrismaCounts {
+  dbCount: number;
+  regCount: number;
+  /** Records identified via other methods (websites, organisations, citation searching): PRISMA 2020 right-hand column. */
+  otherSourceCount: number;
+  /** Other-methods reports not retrieved / excluded after full-text assessment. Optional for older saved states. */
+  otherNotRetrieved?: number;
+  otherExcluded?: number;
+  dupRemoved: number;
+  autoRemoved: number;
+  otherPreRemoved: number;
+  screenExcluded: number;
+  notRetrieved: number;
+  exclusionReasons: PrismaExclusionReason[];
+  studiesIncluded: number;
+  reportsIncluded: number;
+}
+
+export interface RoB2StudyRow {
+  id: string;
+  study: string;
+  d1Randomization: RoBJudgment;
+  d2Deviations: RoBJudgment;
+  d3MissingData: RoBJudgment;
+  d4Measurement: RoBJudgment;
+  d5Reporting: RoBJudgment;
+  overall: RoBJudgment;
+}
+
+export interface MetaStudyRow {
+  id: string;
+  studyLabel: string;
+  year: number;
+  subgroup: string;
+  included: boolean;
+  inputMode: 'direct' | 'raw_means';
+  yi: number;
+  sei: number;
+  m1: number;
+  sd1: number;
+  n1: number;
+  m2: number;
+  sd2: number;
+  n2: number;
+}
+
+export interface AxialCodeRow {
+  id: string;
+  firstOrderConcept: string;
+  secondOrderTheme: string;
+  aggregateDimension: string;
+  caseHits: number[]; // counts across 5 cases/sources
+}
+
+export interface PrismaStatsState {
+  subTab: PrismaSubTab;
+  prisma: PrismaCounts;
+  protocolFramework: ProtocolFrameworkId;
+  protocolTitle: string;
+  protocolRegId: string;
+  protocolFields: Record<string, string>;
+  kappaA: number; // R1 Inc, R2 Inc
+  kappaB: number; // R1 Inc, R2 Exc
+  kappaC: number; // R1 Exc, R2 Inc
+  kappaD: number; // R1 Exc, R2 Exc
+  rob2Rows: RoB2StudyRow[];
+  metaModel: 'random_dl' | 'fixed_iv';
+  metaMeasureLabel: string;
+  metaNullValue: number;
+  metaStudies: MetaStudyRow[];
+  grimN: number;
+  grimItems: number;
+  grimMean: string;
+  grimBatchText: string;
+  statCheckInput: string;
+  powerTestKind: 'ttest2' | 'correl' | 'mult_reg';
+  powerEffect: number;
+  powerAlpha: number;
+  powerTarget: number;
+  powerPredictors: number;
+  convSourceKind: 'd' | 'g' | 'r' | 'r2' | 'or' | 'logor';
+  convSourceVal: number;
+  convSampleN: number;
+  axialCaseNames: string[];
+  axialRows: AxialCodeRow[];
+}
+
+export interface OfficeStatsPersistedState {
+  version: number;
+  activeSubSuite: OfficeStatsSubSuite;
+  writer: WriterState;
+  calc: CalcState;
+  slides: SlidesState;
+  prismaStats: PrismaStatsState;
+  /**
+   * True while the tools hold the shipped sample content. Only the user clears it (or restoring
+   * the samples sets it again); editing the text does not, so exports stay marked as samples.
+   */
+  sampleContent: boolean;
+}

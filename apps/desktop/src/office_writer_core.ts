@@ -1,0 +1,776 @@
+// Academic Writer data and logic: templates, phrasebank, citations, diagnostics and exports.
+import katex from 'katex';
+import { getBibDetails } from './bib_details';
+import type { DocRecord } from './bridge';
+import {
+  formatInTextAuthors,
+  formatReferenceAuthors,
+  inferBibType,
+  parseAuthors,
+  toSentenceCase,
+} from './citation_format';
+import type { PersonName } from './citation_format';
+import type { CitationStyleId, TrackedChangeItem, WriterState, WriterTemplateId } from './office_types';
+import { escapeHtml, escapeXml } from './office_util';
+import { countWords as countWordsShared } from './submission_desk_core';
+
+// ============================================================================
+// Academic Writer Pro: Templates, Phrasebank, Citations, Diagnostics & Exports
+// ============================================================================
+
+interface WriterTemplateMeta {
+  id: WriterTemplateId;
+  label: string;
+  defaultTargetWords: number;
+  defaultCiteStyle: CitationStyleId;
+  latexClass: string;
+  summary: string;
+  starterSections: (c1: string, c2: string) => string;
+}
+
+export const WRITER_TEMPLATES: readonly WriterTemplateMeta[] = [
+  {
+    id: 'abdc_amj',
+    label: 'Academy of Management style (AMJ / AMR)',
+    defaultTargetWords: 10000,
+    defaultCiteStyle: 'amj',
+    latexClass: '\\documentclass[12pt,letterpaper]{article}\n\\usepackage{setspace}\\doublespacing',
+    summary: 'Double-spaced serif, strong theoretical tension, explicit H1–H3 hypotheses & managerial implications.',
+    starterSections: (_c1, _c2) =>
+      `# 1. Introduction\n\nWhy do firms with similar strategic resources diverge in innovation yield [@citekey]? Addressing this tension...\n\n# 2. Theory and Hypotheses\n\n**Hypothesis 1:** *Codified synthesis intensity positively moderates R&D productivity.*\n\n# 3. Methods & Empirical Sample\n\nFollowing longitudinal panel conventions [@citekey], we analyze...\n\n# 4. Results\n\n$$Y_{it} = \\alpha_i + \\lambda_t + \\beta D_{it} + \\varepsilon_{it}$$\n\n# 5. Discussion & Managerial Implications\n\nOur findings advance organizational learning theory in three ways.`,
+  },
+  {
+    id: 'apa7',
+    label: 'APA 7th Edition Psychology',
+    defaultTargetWords: 7500,
+    defaultCiteStyle: 'apa7',
+    latexClass: '\\documentclass[man,floatsintext]{apa7}',
+    summary: 'APA 7th IMRaD structure (Participants, Design, Materials, Procedure, Transparency & Openness).',
+    starterSections: (_c1, _c2) =>
+      `# Introduction\n\nCognitive load during complex evidence evaluation shapes judgment accuracy [@citekey].\n\n# Method\n\n## Participants and Power Justification\nA-priori power analysis ($d = 0.50, \\alpha = .05, 1-\\beta = .80$) indicated $N = 128$ [@citekey].\n\n## Measures and Procedure\nParticipants completed two counterbalanced synthesis tasks.\n\n# Results\n\nStructured tables reduced judgment error, $t(126) = 3.42, p < .001, d = 0.61$.\n\n# Discussion\n\n Constraints on generality and boundary conditions are discussed.`,
+  },
+  {
+    id: 'aer',
+    label: 'American Economic Review (AER)',
+    defaultTargetWords: 11000,
+    defaultCiteStyle: 'chicago',
+    latexClass: '\\documentclass[AER]{AEA}',
+    summary: 'Identification-first economics structure: Institutional Background, Econometric Model, Main Estimates, Mechanisms.',
+    starterSections: (_c1, _c2) =>
+      `# I. Introduction\n\nEstimating causal returns to organizational practices requires exogenous variation [@citekey].\n\n# II. Institutional Setting and Data\n\nWe merge administrative patent records with staggered R&D tax-documentation mandates.\n\n# III. Empirical Framework\n\n$$Y_{it} = \\alpha_i + \\lambda_t + \\sum_{k \\neq -1} \\delta_k \\mathbb{1}[t - E_i = k] + \\varepsilon_{it}$$\n\n# IV. Main Estimates and Event-Study Pre-Trends\n\nPre-treatment coefficients are jointly indistinguishable from zero ($F = 0.48, p = .79$).\n\n# V. Conclusion`,
+  },
+  {
+    id: 'ieee',
+    label: 'IEEE Two-Column Conference / Transactions',
+    defaultTargetWords: 6000,
+    defaultCiteStyle: 'ieee',
+    latexClass: '\\documentclass[conference]{IEEEtran}',
+    summary: 'Live two-column conference layout, Roman section headings, bracketed [1] numbered citations.',
+    starterSections: (_c1, _c2) =>
+      `# I. Introduction\n\nHigh-throughput literature synthesis pipelines require calibrated retrieval and verification [@citekey].\n\n# II. System Architecture & Formulation\n\nLet precision weight $w_i = (\\sigma_i^2 + \\hat{\\tau}^2)^{-1}$ [@citekey]:\n\n$$\\hat{\\theta} = \\frac{\\sum_{i=1}^{k} w_i y_i}{\\sum_{i=1}^{k} w_i}$$\n\n# III. Experimental Evaluation\n\nAcross 12 benchmark corpora, recall@50 improves by 18.4%.\n\n# IV. Conclusion`,
+  },
+  {
+    id: 'nature',
+    label: 'Nature / Science Brief',
+    defaultTargetWords: 3000,
+    defaultCiteStyle: 'nature',
+    latexClass: '\\documentclass[10pt]{article} % Nature Brief',
+    summary: 'High-impact concise report: bold summary lead, streamlined main findings, superscript references, Methods last.',
+    starterSections: (_c1, _c2) =>
+      `# Main Report\n\n**Scientific output expands exponentially, yet quantitative synthesis remains largely manual [@citekey]. Here we show across 420 laboratories that precision-weighted synthesis protocols elevate citation-weighted discovery yield by 34%.**\n\nAcross eight replication cohorts, pooled transfer effects remain robust [@citekey].\n\n$$g = J(df) \\cdot \\frac{\\bar{X}_1 - \\bar{X}_2}{s_p}$$\n\n# Methods\n\nLongitudinal fixed-effects and DerSimonian–Laird estimators were pre-registered prior to data lock.`,
+  },
+  {
+    id: 'misq',
+    label: 'MIS Quarterly (Senior Scholars’ Basket IS)',
+    defaultTargetWords: 9500,
+    defaultCiteStyle: 'apa7',
+    latexClass: '\\documentclass[12pt]{article} % MISQ Submission',
+    summary: 'Sociotechnical IT artifact theorizing, research model, empirical validation & IS design principles.',
+    starterSections: (_c1, _c2) =>
+      `# 1. Introduction\n\nHow do epistemic IT artifacts reshape collective sensemaking in R&D organizations [@citekey]?\n\n# 2. Sociotechnical Theoretical Model\n\nWe conceptualize verification-aware synthesis systems as boundary objects [@citekey].\n\n# 3. Mixed-Methods Research Design\n\nStudy 1 analyzes panel telemetry; Study 2 conducts axial coding across five field sites.\n\n# 4. Implications for IS Theory and Design`,
+  },
+  {
+    id: 'phd_chapter',
+    label: 'PhD Dissertation Monograph Chapter',
+    defaultTargetWords: 14000,
+    defaultCiteStyle: 'harvard',
+    latexClass: '\\documentclass[12pt,oneside]{book}',
+    summary: 'Comprehensive doctoral chapter with Chapter Overview, Exhaustive Literature Matrix, Analytical Model & Chapter Bridge.',
+    starterSections: (_c1, _c2) =>
+      `# Chapter 2: Quantitative Synthesis and Organizational Absorptive Capacity\n\n> *"Cumulative science depends not merely on generating observations, but on disciplined synthesis."*\n\n## 2.1 Chapter Overview\nThis chapter develops the formal bridge between meta-analytic estimation [@citekey] and R&D resource allocation [@citekey].\n\n## 2.2 Critical Synthesis of Prior Streams\nWe synthesize 42 empirical studies spanning 1995–2026.\n\n## 2.3 Formal Analytical Model\n$$Y_{it} = \\alpha_i + \\lambda_t + \\beta D_{it} + \\varepsilon_{it}$$\n\n## 2.4 Summary and Bridge to Chapter 3`,
+  },
+];
+
+export const ACADEMIC_PHRASEBANK: readonly { category: string; phrases: readonly string[] }[] = [
+  {
+    category: '1. Establishing Research Territory',
+    phrases: [
+      'A central question in contemporary strategic and empirical scholarship concerns why organizations vary systematically in ',
+      'Over the past two decades, a burgeoning stream of research has examined the institutional determinants of ',
+      'Recent advances in quasi-experimental econometrics have renewed scholarly interest in the micro-foundations of ',
+      'Understanding how decision-makers aggregate noisy signals lies at the heart of ',
+      'Across science-based industries, resource allocation under epistemic uncertainty represents a foundational challenge.',
+    ],
+  },
+  {
+    category: '2. Identifying a Gap',
+    phrases: [
+      'Despite substantial progress, extant literature remains largely silent on the mechanisms through which ',
+      'However, prior empirical investigations have predominantly relied on cross-sectional proxies, leaving unresolved whether ',
+      'Surprisingly little empirical attention has been devoted to disentangling selection effects from causal treatment gains in ',
+      'Whereas theoretical accounts emphasize variance-weighted updating, empirical studies rarely observe internal synthesis routines directly.',
+      'Consequently, an important tension persists between macro-level productivity trends and micro-level laboratory practices.',
+    ],
+  },
+  {
+    category: '3. Stating Contribution',
+    phrases: [
+      'This study makes three primary contributions to the intersection of innovation strategy and quantitative methodology.',
+      'First, we advance theory by isolating the cognitive and procedural mechanisms linking codified synthesis to ',
+      'Empirically, we assemble a novel longitudinal dataset that overcomes endogeneity limitations in prior work by ',
+      'Our findings Bound and qualify prevailing assumptions by demonstrating when synthesis routines yield diminishing vs. super-additive returns.',
+      'Methodologically, we introduce a reproducible verification protocol combining random-effects pooling with exact test-statistic auditing.',
+    ],
+  },
+  {
+    category: '4. Theorizing & Hypotheses',
+    phrases: [
+      'Building on this logic, we theorize that precision-weighted evidence synthesis attenuates confirmation bias during project selection.',
+      'When environmental turbulence rises, the option value of pruning false-positive research leads increases correspondingly.',
+      'Taken together, these arguments suggest a positive baseline relationship that is amplified in multi-site teams:',
+      'Formally, holding total R&D expenditure and time-invariant firm heterogeneity constant, we hypothesize:',
+      'Conversely, under routine incremental tasks, formalized synthesis overhead may yield negligible marginal benefit.',
+    ],
+  },
+  {
+    category: '5. Describing Empirical Strategy',
+    phrases: [
+      'To identify causal effects net of time-invariant unit heterogeneity and common macroeconomic shocks, we estimate a two-way fixed-effects specification:',
+      'Standard errors are clustered at the firm level to accommodate arbitrary serial correlation within panels.',
+      'We verify the plausibility of the parallel-trends assumption by estimating dynamic event-study leads and lags around adoption.',
+      'To guard against omitted-variable bias from time-varying slack, we instrument adoption using staggered regulatory mandates.',
+      'For meta-analytic pooling across heterogeneous cohorts, we employ the DerSimonian–Laird random-effects estimator alongside 95% prediction intervals.',
+    ],
+  },
+  {
+    category: '6. Discussing Findings',
+    phrases: [
+      'Consistent with Hypothesis 1, the estimated coefficient on synthesis intensity is positive, economically meaningful, and statistically precise.',
+      'In practical terms, a one-standard-deviation increase in synthesis rigor corresponds to a 34% rise in forward-citation-weighted output.',
+      'Notably, placebo regressions on routine administrative filings yield near-zero estimates, bolstering confidence against halo confounds.',
+      'Viewed alongside prior findings, our estimates reconcile why raw R&D spending alone exhibits heterogeneous elasticity.',
+      'Leave-one-out sensitivity checks confirm that no single cohort or industry drives the pooled inference.',
+    ],
+  },
+  {
+    category: '7. Acknowledging Limitations',
+    phrases: [
+      'Several boundary conditions warrant careful interpretation and point toward promising avenues for future inquiry.',
+      'First, because our panel focuses on research-intensive enterprises, caution is warranted when extrapolating to service-oriented SMEs.',
+      'Second, although our instrumental-variable estimates mitigate reverse causality, unobservable managerial foresight cannot be ruled out entirely.',
+      'Future field experiments could fruitfully randomize synthesis templates at the project-intake stage to isolate behavioral micro-mechanisms.',
+      'Finally, extending our protocol to multimodal clinical and qualitative corpora remains an exciting frontier.',
+    ],
+  },
+  {
+    category: '8. Responding Diplomatically to Reviewers',
+    phrases: [
+      'We sincerely thank the Reviewer for this constructive observation, which prompted us to sharpen both our theoretical framing and empirical checks.',
+      'We agree that alternative explanations warrant rigorous testing. Accordingly, in Section 3.4 (Table 5), we estimated ',
+      'Thank you for highlighting this ambiguity. We have rewritten Paragraphs 2–3 on p. 8 to define the construct boundaries explicitly.',
+      'While archival constraints preclude observing individual lab hours directly, we constructed two complementary proxies that corroborate our main result.',
+      'Following your helpful suggestion, we now report exact heterogeneity diagnostics (Q, I², τ², and 95% prediction intervals) across all specifications.',
+    ],
+  },
+];
+
+export const KATEX_PALETTE_GROUPS: readonly { group: string; items: readonly { label: string; tex: string }[] }[] = [
+  {
+    group: 'Greek & Inference',
+    items: [
+      { label: 'α β γ θ', tex: '\\alpha, \\beta, \\gamma, \\theta' },
+      { label: 'ε_it', tex: '\\varepsilon_{it}' },
+      { label: 'σ² / τ²', tex: '\\sigma^2 + \\hat{\\tau}^2_{\\text{DL}}' },
+      { label: 'β̂ ± 1.96 SE', tex: '\\hat{\\beta} \\pm 1.96 \\cdot \\text{SE}(\\hat{\\beta})' },
+      { label: 'Φ(z)', tex: '\\Phi\\left(\\frac{x - \\mu}{\\sigma}\\right)' },
+    ],
+  },
+  {
+    group: 'Sums, Integrals & Matrix',
+    items: [
+      { label: '∑ w_i y_i', tex: '\\frac{\\sum_{i=1}^{k} w_i^* y_i}{\\sum_{i=1}^{k} w_i^*}' },
+      { label: '∫ Density', tex: '\\int_{0}^{\\infty} f(x; \\theta)\\,dx = 1' },
+      { label: 'E[Y | X]', tex: '\\mathbb{E}[Y_{it} \\mid D_{it}, \\mathbf{X}_{it}]' },
+      { label: '2×2 Matrix', tex: '\\boldsymbol{\\Sigma} = \\begin{bmatrix} \\sigma_1^2 & \\rho\\sigma_1\\sigma_2 \\\\ \\rho\\sigma_1\\sigma_2 & \\sigma_2^2 \\end{bmatrix}' },
+    ],
+  },
+  {
+    group: 'Econometric Specifications',
+    items: [
+      { label: 'TWFE DiD', tex: 'Y_{it} = \\alpha_i + \\lambda_t + \\beta D_{it} + \\mathbf{X}^\\prime_{it}\\boldsymbol{\\gamma} + \\varepsilon_{it}' },
+      { label: 'Event-Study', tex: 'Y_{it} = \\alpha_i + \\lambda_t + \\sum_{k \\neq -1} \\delta_k \\mathbb{1}[t - E_i = k] + \\varepsilon_{it}' },
+      { label: '2SLS IV', tex: 'D_i = \\pi_0 + \\pi_1 Z_i + v_i, \\quad Y_i = \\beta_0 + \\beta_{\\text{2SLS}}\\widehat{D}_i + u_i' },
+      { label: 'Hedges’ g', tex: 'g = \\left(1 - \\frac{3}{4(n_1 + n_2 - 2) - 1}\\right)\\frac{\\bar{X}_1 - \\bar{X}_2}{s_p}' },
+      { label: 'Logit Odds', tex: '\\ln\\left(\\frac{P_i}{1 - P_i}\\right) = \\beta_0 + \\sum_{j=1}^{p} \\beta_j X_{ij}' },
+    ],
+  },
+];
+
+export interface ResolvedBibEntry {
+  citekey: string;
+  docId: string | null;
+  /** Parsed names when known; formatters use these. `authors` is the fallback text. */
+  people?: PersonName[];
+  /** True when the citekey is not in the library and nothing is known about it. */
+  missing?: boolean;
+  authors: string;
+  shortAuthor: string;
+  year: string;
+  title: string;
+  venue: string;
+  doi: string | null;
+  volume?: string;
+  issue?: string;
+  pages?: string;
+}
+
+export const FALLBACK_SCHOLARLY_REFS: Record<string, Omit<ResolvedBibEntry, 'citekey' | 'docId'>> = {
+  bloom2013management: {
+    authors: 'Bloom, N., Eifert, B., Mahajan, A., McKenzie, D., & Roberts, J.',
+    shortAuthor: 'Bloom et al.',
+    year: '2013',
+    title: 'Does Management Matter? Evidence from India',
+    venue: 'Quarterly Journal of Economics',
+    volume: '128',
+    issue: '1',
+    pages: '1–51',
+    doi: '10.1093/qje/qjs044',
+  },
+  angrist2009mostly: {
+    authors: 'Angrist, J. D., & Pischke, J.-S.',
+    shortAuthor: 'Angrist & Pischke',
+    year: '2009',
+    title: 'Mostly Harmless Econometrics: An Empiricist’s Companion',
+    venue: 'Princeton University Press',
+    doi: '10.1515/9781400829828',
+  },
+  dersimonian1986meta: {
+    authors: 'DerSimonian, R., & Laird, N.',
+    shortAuthor: 'DerSimonian & Laird',
+    year: '1986',
+    title: 'Meta-Analysis in Clinical Trials',
+    venue: 'Controlled Clinical Trials',
+    volume: '7',
+    issue: '3',
+    pages: '177–188',
+    doi: '10.1016/0197-2456(86)90046-2',
+  },
+};
+
+export function resolveCitekeyEntry(citekey: string, docs: DocRecord[]): ResolvedBibEntry {
+  const cleanKey = citekey.replace(/^@/, '').trim();
+  const found = docs.find((d) => d.citekey.toLowerCase() === cleanKey.toLowerCase());
+  if (found) {
+    const people = parseAuthors(found.authors_display);
+    return {
+      citekey: found.citekey,
+      docId: found.id,
+      people,
+      authors: found.authors_display,
+      shortAuthor: formatInTextAuthors(people) || found.title.split(/\s+/).slice(0, 3).join(' '),
+      year: String(found.year ?? 'n.d.'),
+      title: found.title,
+      venue: found.venue,
+      doi: found.doi,
+      ...(getBibDetails(found.id) ?? {}),
+    };
+  }
+  const fb = FALLBACK_SCHOLARLY_REFS[cleanKey];
+  if (fb) {
+    return { citekey: cleanKey, docId: null, ...fb };
+  }
+  // Unknown key: say so instead of inventing a reference.
+  return {
+    citekey: cleanKey,
+    docId: null,
+    missing: true,
+    authors: '',
+    shortAuthor: `@${cleanKey}?`,
+    year: '',
+    title: `Reference not found in your library: @${cleanKey}`,
+    venue: '',
+    doi: null,
+  };
+}
+
+export function extractCitedKeysInOrder(text: string): string[] {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  // A citekey follows "[@", "; @" or a space-preceded "@"; e-mail addresses (name@host) are skipped.
+  const re = /(?:^|[\s[;(])@([A-Za-z0-9_:-]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const k = m[1];
+    if (!seen.has(k)) {
+      seen.add(k);
+      ordered.push(k);
+    }
+  }
+  return ordered;
+}
+
+function formatInlineCitationCluster(
+  keys: string[],
+  style: CitationStyleId,
+  docs: DocRecord[],
+  keyOrderMap: Map<string, number>
+): string {
+  const entries = keys.map((k) => resolveCitekeyEntry(k, docs));
+  switch (style) {
+    case 'apa7':
+      return `(${entries.map((e) => (e.missing ? e.shortAuthor : `${e.shortAuthor}, ${e.year || 'n.d.'}`)).join('; ')})`;
+    case 'harvard':
+      return `(${entries.map((e) => (e.missing ? e.shortAuthor : `${e.people ? formatInTextAuthors(e.people, 'and') : e.shortAuthor} ${e.year || 'n.d.'}`)).join('; ')})`;
+    case 'amj':
+      return `(${entries.map((e) => `${e.shortAuthor}, ${e.year}`).join('; ')})`;
+    case 'chicago':
+      return `(${entries.map((e) => `${e.shortAuthor} ${e.year}`).join('; ')})`;
+    case 'ieee':
+      return `[${entries.map((e) => keyOrderMap.get(e.citekey) ?? 1).join(', ')}]`;
+    case 'nature':
+      return `<sup>${entries.map((e) => keyOrderMap.get(e.citekey) ?? 1).join(',')}</sup>`;
+    case 'biblatex':
+      return `<code>\\autocite{${entries.map((e) => e.citekey).join(',')}}</code>`;
+  }
+}
+
+function formatBibliographyEntryHtml(entry: ResolvedBibEntry, idx: number, style: CitationStyleId): string {
+  if (entry.missing) return `<span class="aos-ref-missing">${escapeHtml(entry.title)}</span>`;
+  const doiUrl = entry.doi ? `https://doi.org/${escapeHtml(entry.doi)}` : '';
+  const nameStyle = style === 'biblatex' ? 'apa7' : style;
+  const who = entry.people && entry.people.length ? formatReferenceAuthors(entry.people, nameStyle) : entry.authors;
+  const a = escapeHtml(who);
+  const t = escapeHtml(entry.title);
+  const v = entry.venue ? `<em>${escapeHtml(entry.venue)}</em>` : '';
+  const y = escapeHtml(entry.year || 'n.d.');
+  const end = (s: string) => (/[.?!]$/.test(s) ? s : `${s}.`);
+  const vol = escapeHtml(entry.volume || '');
+  const iss = escapeHtml(entry.issue || '');
+  const pg = escapeHtml(entry.pages || '');
+  // APA / Harvard / AMJ: "Venue, 12(3), 45–67"
+  const apaLoc = `${vol ? `, <em>${vol}</em>` : ''}${iss ? `(${iss})` : ''}${pg ? `, ${pg}` : ''}`;
+  const plainLoc = `${vol ? `, ${vol}` : ''}${iss ? `(${iss})` : ''}${pg ? `, ${pg}` : ''}`;
+  switch (style) {
+    case 'apa7':
+      return `${a ? `${end(a)} ` : ''}(${y}). ${end(escapeHtml(toSentenceCase(entry.title)))}${v ? ` ${v}${apaLoc}.` : ''}${doiUrl ? ` ${doiUrl}` : ''}`;
+    case 'amj':
+      return `${a ? `${end(a)} ` : ''}${y}. ${end(t)}${v ? ` ${v}${plainLoc}.` : ''}${doiUrl ? ` ${doiUrl}` : ''}`;
+    case 'chicago':
+      return `${a ? `${end(a)} ` : ''}${y}. &ldquo;${end(t)}&rdquo;${v ? ` ${v}${vol ? ` ${vol}` : ''}${iss ? ` (${iss})` : ''}${pg ? `: ${pg}` : ''}.` : ''}${doiUrl ? ` ${doiUrl}.` : ''}`;
+    case 'harvard':
+      return `${a ? `${a} ` : ''}(${y}) &lsquo;${t}&rsquo;${v ? `, ${v}${plainLoc}` : ''}.${doiUrl ? ` doi:${escapeHtml(entry.doi!)}.` : ''}`;
+    case 'ieee':
+      return `[${idx}] ${a ? `${a}, ` : ''}&ldquo;${t},&rdquo; ${v ? `${v}, ` : ''}${vol ? `vol. ${vol}, ` : ''}${iss ? `no. ${iss}, ` : ''}${pg ? `pp. ${pg}, ` : ''}${y}${entry.doi ? `, doi: ${escapeHtml(entry.doi)}` : ''}.`;
+    case 'nature':
+      return `${idx}. ${a ? `${a} ` : ''}${end(t)}${v ? ` ${v}` : ''}${vol ? ` <strong>${vol}</strong>` : ''}${pg ? `, ${pg}` : ''} (${y}).${doiUrl ? ` ${doiUrl}` : ''}`;
+    case 'biblatex':
+      {
+        const type = inferBibType(entry.venue || '', '');
+        const venueField = type === 'article' ? 'journaltitle' : type === 'inproceedings' ? 'booktitle' : type === 'book' ? 'publisher' : 'howpublished';
+        const author = (entry.people ?? []).map((p) => (p.given ? `${p.family}, ${p.given}` : p.family)).join(' and ') || entry.authors;
+        return `<code>@${type}{${escapeHtml(entry.citekey)}, author={${escapeHtml(author)}}, title={${t}}, ${venueField}={${escapeHtml(entry.venue)}}, date={${escapeHtml(entry.year)}}${vol ? `, volume={${vol}}` : ''}${iss ? `, number={${iss}}` : ''}${pg ? `, pages={${pg.replace('–', '--')}}` : ''}${entry.doi ? `, doi={${escapeHtml(entry.doi)}}` : ''}}</code>`;
+      }
+  }
+}
+
+export function safeRenderKatex(tex: string, displayMode: boolean): string {
+  try {
+    return katex.renderToString(tex.trim(), { displayMode, throwOnError: false, output: 'htmlAndMathml' });
+  } catch {
+    return `<code>${escapeHtml(tex)}</code>`;
+  }
+}
+
+export function renderRichScholarlyMarkdown(
+  md: string,
+  style: CitationStyleId,
+  docs: DocRecord[],
+  trackedChanges: TrackedChangeItem[]
+): { bodyHtml: string; referencesHtml: string; orderedEntries: ResolvedBibEntry[] } {
+  const keys = extractCitedKeysInOrder(md);
+  const orderMap = new Map<string, number>();
+  keys.forEach((k, idx) => orderMap.set(k, idx + 1));
+  const orderedEntries = keys.map((k) => resolveCitekeyEntry(k, docs));
+  if (style === 'apa7' || style === 'amj' || style === 'chicago' || style === 'harvard') {
+    orderedEntries.sort((a, b) => a.authors.localeCompare(b.authors));
+  }
+
+  const formatLineInline = (rawLine: string): string => {
+    // Protect math segments first
+    const mathPlaceholders: string[] = [];
+    const withMathTokens = rawLine.replace(/\$([^$\n]+)\$/g, (_, expr: string) => {
+      const idx = mathPlaceholders.length;
+      mathPlaceholders.push(safeRenderKatex(expr, false));
+      return `@@MATH_${idx}@@`;
+    });
+
+    let html = escapeHtml(withMathTokens);
+    // Bold & Italic
+    html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    html = html.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+
+    // Bracketed citation clusters [@k1; @k2]
+    html = html.replace(/\[((?:@[A-Za-z0-9_:-]+(?:\s*[;,]\s*)?)+)\]/g, (_, inner: string) => {
+      const clusterKeys = Array.from(inner.matchAll(/@([A-Za-z0-9_:-]+)/g)).map((mm) => mm[1]);
+      return formatInlineCitationCluster(clusterKeys, style, docs, orderMap);
+    });
+    // Bare @citekey
+    html = html.replace(/@([A-Za-z0-9_:-]+)/g, (_, key: string) =>
+      formatInlineCitationCluster([key], style, docs, orderMap)
+    );
+
+    // Highlight pending tracked insertions/deletions inline
+    for (const tc of trackedChanges) {
+      if (tc.status !== 'pending' || tc.text.length < 4) continue;
+      const escapedTarget = escapeHtml(tc.text);
+      if (tc.kind === 'insert' && html.includes(escapedTarget)) {
+        html = html.replace(escapedTarget, `<span class="aos-ins" title="Inserted by ${escapeHtml(tc.author)}">${escapedTarget}</span>`);
+      } else if (tc.kind === 'delete' && html.includes(escapedTarget)) {
+        html = html.replace(escapedTarget, `<span class="aos-del" title="Marked for deletion by ${escapeHtml(tc.author)}">${escapedTarget}</span>`);
+      }
+    }
+
+    // Restore math tokens
+    html = html.replace(/@@MATH_(\d+)@@/g, (_, idxStr: string) => mathPlaceholders[Number(idxStr)] ?? '');
+    return html;
+  };
+
+  // Handle display math blocks $$...$$
+  const lines = md.split('\n');
+  const outBlocks: string[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith('$$') && trimmed.endsWith('$$') && trimmed.length > 4) {
+      outBlocks.push(`<div style="margin:12px 0;text-align:center;">${safeRenderKatex(trimmed.slice(2, -2), true)}</div>`);
+    } else if (trimmed.startsWith('### ')) {
+      outBlocks.push(`<h4 style="margin:14px 0 6px;">${formatLineInline(trimmed.slice(4))}</h4>`);
+    } else if (trimmed.startsWith('## ')) {
+      outBlocks.push(`<h3 style="margin:16px 0 7px;">${formatLineInline(trimmed.slice(3))}</h3>`);
+    } else if (trimmed.startsWith('# ')) {
+      outBlocks.push(`<h2 style="margin:18px 0 8px;border-bottom:1px solid rgba(128,128,128,0.25);padding-bottom:3px;">${formatLineInline(trimmed.slice(2))}</h2>`);
+    } else if (trimmed.startsWith('> ')) {
+      outBlocks.push(`<blockquote style="margin:10px 0;padding:6px 12px;border-left:3px solid var(--q-link);opacity:0.92;">${formatLineInline(trimmed.slice(2))}</blockquote>`);
+    } else {
+      outBlocks.push(`<p style="margin:0 0 10px;">${formatLineInline(trimmed)}</p>`);
+    }
+  }
+
+  const referencesHtml =
+    orderedEntries.length === 0
+      ? '<p class="aos-muted">No @citekey citations detected yet in manuscript body.</p>'
+      : orderedEntries
+          .map(
+            (e, i) =>
+              `<div style="margin-bottom:7px;padding-left:22px;text-indent:-22px;font-size:12.5px;">${formatBibliographyEntryHtml(e, i + 1, style)}</div>`
+          )
+          .join('');
+
+  return { bodyHtml: outBlocks.join('\n'), referencesHtml, orderedEntries };
+}
+
+// --- Academic Style, Readability, Passive Voice & Hedging Diagnostics ---
+interface ProseDiagnostics {
+  words: number;
+  chars: number;
+  pagesEst: number;
+  sentences: number;
+  fleschEase: number;
+  fkGrade: number;
+  passiveSentences: string[];
+  hedgingHits: { term: string; count: number; advice: string }[];
+  sentenceWordCounts: number[];
+}
+
+function countEnglishSyllables(word: string): number {
+  const w = word.toLowerCase().replace(/[^a-z]/g, '');
+  if (w.length <= 3) return 1;
+  const trimmed = w.replace(/(?:[^laeiouy]es|ed|[^laeiouy]e)$/, '').replace(/^y/, '');
+  const matches = trimmed.match(/[aeiouy]{1,2}/g);
+  return Math.max(1, matches ? matches.length : 1);
+}
+
+const HEDGING_LEXICON: readonly { term: string; re: RegExp; advice: string }[] = [
+  { term: 'arguably', re: /\barguably\b/gi, advice: 'State the empirical basis directly instead of "arguably".' },
+  { term: 'might possibly', re: /\bmight\s+possibly\b/gi, advice: 'Double hedge—use a single calibrated modal ("may").' },
+  { term: 'somewhat', re: /\bsomewhat\b/gi, advice: 'Quantify the effect size rather than "somewhat".' },
+  { term: 'it seems that', re: /\bit\s+seems\s+that\b/gi, advice: 'Replace with direct evidence ("Estimates indicate that...").' },
+  { term: 'clearly / obviously', re: /\b(?:clearly|obviously)\b/gi, advice: 'Avoid rhetorical boosters; let test statistics speak.' },
+  { term: 'very', re: /\bvery\b/gi, advice: 'Replace "very" with precise academic adjectives or magnitudes.' },
+  { term: 'virtually', re: /\bvirtually\b/gi, advice: 'Specify exact coverage percentage.' },
+];
+
+export function analyzeAcademicProse(markdown: string): ProseDiagnostics {
+  const stripped = markdown
+    .replace(/\$\$[\s\S]*?\$\$/g, ' equation ')
+    .replace(/\$[^$\n]+\$/g, ' formula ')
+    .replace(/^#+\s+/gm, '')
+    .replace(/\[@[A-Za-z0-9_;:\s@-]+\]/g, '');
+  const wordTokens = stripped.match(/[A-Za-z0-9'-]+/g) ?? [];
+  // One shared counter with the Submission Desk so every surface reports the same word count.
+  const words = countWordsShared(markdown);
+  const chars = markdown.length;
+  const pagesEst = Math.max(1, Math.ceil(words / 250));
+
+  // Headings, list markers and blank lines end a sentence; headings are not prose and are skipped.
+  const rawSentences = markdown
+    .replace(/\$\$[\s\S]*?\$\$/g, ' equation ')
+    .replace(/\$[^$\n]+\$/g, ' formula ')
+    .replace(/^#+\s+.*$/gm, '\n')
+    .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, '\n')
+    .replace(/\[@[A-Za-z0-9_;:\s@-]+\]/g, '')
+    .split(/(?<=[.!?])\s+|\n\s*\n/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 6);
+  const sentences = Math.max(1, rawSentences.length);
+  const syllables = wordTokens.reduce((acc, w) => acc + countEnglishSyllables(w), 0);
+  const wps = words / Math.max(1, sentences);
+  const spw = syllables / Math.max(1, words);
+  const fleschEase = words > 0 ? 206.835 - 1.015 * wps - 84.6 * spw : 0;
+  const fkGrade = words > 0 ? Math.max(0, 0.39 * wps + 11.8 * spw - 15.59) : 0;
+
+  const passiveRe = /\b(?:is|are|was|were|been|being|be)\s+(?:\w+ly\s+)?(?:\w+ed|paid|known|shown|found|held|made|given|taken|driven|seen|written)\b/i;
+  const passiveSentences = rawSentences.filter((s) => passiveRe.test(s));
+
+  const hedgingHits: { term: string; count: number; advice: string }[] = [];
+  for (const h of HEDGING_LEXICON) {
+    const matches = stripped.match(h.re);
+    if (matches && matches.length > 0) {
+      hedgingHits.push({ term: h.term, count: matches.length, advice: h.advice });
+    }
+  }
+
+  const sentenceWordCounts = rawSentences.slice(0, 36).map((s) => (s.match(/\S+/g) ?? []).length);
+  return { words, chars, pagesEst, sentences, fleschEase, fkGrade, passiveSentences, hedgingHits, sentenceWordCounts };
+}
+
+export function renderTargetRingSvg(words: number, targetWords: number): string {
+  const pct = Math.min(1, words / Math.max(100, targetWords));
+  const r = 28;
+  const circ = 2 * Math.PI * r;
+  const dash = pct * circ;
+  return `<svg width="74" height="74" viewBox="0 0 74 74" aria-label="Word Target Ring">
+    <circle cx="37" cy="37" r="${r}" fill="none" stroke="rgba(128,128,128,0.22)" stroke-width="6"/>
+    <circle cx="37" cy="37" r="${r}" fill="none" stroke="var(--q-link)" stroke-width="6"
+      stroke-dasharray="${dash.toFixed(1)} ${circ.toFixed(1)}" stroke-linecap="round" transform="rotate(-90 37 37)"/>
+    <text x="37" y="41" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor">${Math.round(pct * 100)}%</text>
+  </svg>`;
+}
+
+export function renderSentenceSparklineSvg(counts: number[]): string {
+  if (counts.length === 0) return '<div class="aos-muted">Write sentences to view rhythm sparkline.</div>';
+  const w = 270;
+  const h = 48;
+  const maxC = Math.max(32, ...counts);
+  const barW = Math.max(4, Math.floor((w - 8) / counts.length) - 2);
+  const bars = counts
+    .map((c, idx) => {
+      const bh = Math.max(3, Math.round((c / maxC) * (h - 10)));
+      const x = 4 + idx * (barW + 2);
+      const y = h - 4 - bh;
+      const color = c > 30 ? '#d97706' : c < 12 ? '#0ea5e9' : '#16a34a';
+      return `<rect x="${x}" y="${y}" width="${barW}" height="${bh}" rx="1.5" fill="${color}"><title>Sentence ${idx + 1}: ${c} words</title></rect>`;
+    })
+    .join('');
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="Sentence length sparkline">${bars}</svg>`;
+}
+
+// --- Multi-Format Exporters (.fodt, .doc/.html, .tex, .typ, .md & R&R Letter) ---
+export function buildWriterFodtXml(w: WriterState, docs: DocRecord[]): string {
+  const rendered = renderRichScholarlyMarkdown(w.bodyMarkdown, w.citationStyle, docs, w.trackedChanges);
+  const paraBlocks = w.bodyMarkdown
+    .split('\n')
+    .filter((l) => l.trim().length > 0)
+    .map((line) => {
+      const t = line.trim();
+      if (t.startsWith('# ')) return `<text:h text:style-name="Heading_20_1" text:outline-level="1">${escapeXml(t.slice(2))}</text:h>`;
+      if (t.startsWith('## ')) return `<text:h text:style-name="Heading_20_2" text:outline-level="2">${escapeXml(t.slice(3))}</text:h>`;
+      return `<text:p text:style-name="Text_20_body">${escapeXml(t)}</text:p>`;
+    })
+    .join('\n      ');
+
+  const bibParas = rendered.orderedEntries
+    .map((e) => `<text:p text:style-name="Text_20_body">${escapeXml(`${e.authors} (${e.year}). ${e.title}. ${e.venue}.`)}</text:p>`)
+    .join('\n      ');
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<office:document
+  xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+  xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+  xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+  xmlns:dc="http://purl.org/dc/elements/1.1/"
+  office:version="1.3"
+  office:mimetype="application/vnd.oasis.opendocument.text">
+  <office:meta>
+    <dc:title>${escapeXml(w.title)}</dc:title>
+    <dc:creator>${escapeXml(w.authors)}</dc:creator>
+  </office:meta>
+  <office:styles>
+    <style:style style:name="Title" style:family="paragraph">
+      <style:text-properties fo:font-size="18pt" fo:font-weight="bold"/>
+    </style:style>
+    <style:style style:name="Heading_20_1" style:family="paragraph">
+      <style:text-properties fo:font-size="14pt" fo:font-weight="bold"/>
+    </style:style>
+    <style:style style:name="Heading_20_2" style:family="paragraph">
+      <style:text-properties fo:font-size="12pt" fo:font-weight="bold"/>
+    </style:style>
+    <style:style style:name="Text_20_body" style:family="paragraph">
+      <style:paragraph-properties fo:line-height="180%" fo:margin-bottom="0.12in"/>
+      <style:text-properties fo:font-family="Liberation Serif" fo:font-size="12pt"/>
+    </style:style>
+  </office:styles>
+  <office:body>
+    <office:text>
+      <text:p text:style-name="Title">${escapeXml(w.title)}</text:p>
+      <text:p text:style-name="Text_20_body">${escapeXml(w.authors)} — ${escapeXml(w.affiliation)}</text:p>
+      <text:h text:style-name="Heading_20_2" text:outline-level="2">Abstract</text:h>
+      <text:p text:style-name="Text_20_body">${escapeXml(w.abstractText)}</text:p>
+      <text:p text:style-name="Text_20_body">Keywords: ${escapeXml(w.keywords)}</text:p>
+      ${paraBlocks}
+      <text:h text:style-name="Heading_20_1" text:outline-level="1">References</text:h>
+      ${bibParas}
+    </office:text>
+  </office:body>
+</office:document>`;
+}
+
+export function buildWriterLatex(w: WriterState, docs: DocRecord[]): string {
+  const tpl = WRITER_TEMPLATES.find((t) => t.id === w.templateId) ?? WRITER_TEMPLATES[0];
+  const keys = extractCitedKeysInOrder(w.bodyMarkdown);
+  const entries = keys.map((k) => resolveCitekeyEntry(k, docs));
+  const texBody = w.bodyMarkdown
+    .replace(/^# (.+)$/gm, '\\section{$1}')
+    .replace(/^## (.+)$/gm, '\\subsection{$1}')
+    .replace(/^### (.+)$/gm, '\\subsubsection{$1}')
+    .replace(/\*\*([^*]+)\*\*/g, '\\textbf{$1}')
+    .replace(/\*([^*]+)\*/g, '\\emph{$1}')
+    .replace(/\[((?:@[A-Za-z0-9_:-]+(?:\s*[;,]\s*)?)+)\]/g, (_, inner: string) => {
+      const ks = Array.from(inner.matchAll(/@([A-Za-z0-9_:-]+)/g)).map((m) => m[1]);
+      return `\\cite{${ks.join(',')}}`;
+    })
+    .replace(/@([A-Za-z0-9_:-]+)/g, '\\cite{$1}');
+
+  const bibItems = entries
+    .map((e) => `\\bibitem{${e.citekey}} ${e.authors} (${e.year}). ${e.title}. \\emph{${e.venue}}.`)
+    .join('\n');
+
+  return `${tpl.latexClass}
+\\usepackage{amsmath,amssymb,booktabs}
+\\title{${w.title}}
+\\author{${w.authors} \\\\ \\small ${w.affiliation}}
+\\date{\\today}
+\\begin{document}
+\\maketitle
+\\begin{abstract}
+${w.abstractText}
+\\end{abstract}
+\\noindent\\textbf{Keywords:} ${w.keywords}
+
+${texBody}
+
+\\begin{thebibliography}{99}
+${bibItems}
+\\end{thebibliography}
+\\end{document}
+`;
+}
+
+export function buildWriterTypst(w: WriterState, docs: DocRecord[]): string {
+  const keys = extractCitedKeysInOrder(w.bodyMarkdown);
+  const entries = keys.map((k) => resolveCitekeyEntry(k, docs));
+  const typBody = w.bodyMarkdown
+    .replace(/^# (.+)$/gm, '= $1')
+    .replace(/^## (.+)$/gm, '== $1')
+    .replace(/^### (.+)$/gm, '=== $1')
+    .replace(/\$\$([\s\S]*?)\$\$/g, '$ $1 $')
+    .replace(/\*\*([^*]+)\*\*/g, '*$1*');
+
+  const refs = entries.map((e) => `- *[@${e.citekey}]* ${e.authors} (${e.year}). "${e.title}." _${e.venue}_.`).join('\n');
+  return `#set page(paper: "us-letter", margin: 1in)
+#set text(font: "Linux Libertine", size: 11pt)
+#set par(justify: true, leading: 0.78em)
+
+#align(center)[
+  #text(17pt, weight: "bold")[${w.title}] \\
+  #v(0.4em)
+  ${w.authors} \\
+  _${w.affiliation}_
+]
+
+*Abstract:* ${w.abstractText}
+
+*Keywords:* ${w.keywords}
+
+${typBody}
+
+= References
+${refs}
+`;
+}
+
+export function buildRrResponseExports(w: WriterState, format: 'md' | 'html' | 'tex' | 'fodt'): string {
+  if (format === 'md') {
+    const items = w.rrRows
+      .map(
+        (r) =>
+          `### [${r.code}] ${r.reviewer} (${r.priority} — ${r.status})\n> **Reviewer Comment:** ${r.comment}\n\n**Author Response:** ${r.response}\n\n*Revised Manuscript Excerpt (${r.manuscriptLocation}):*\n> "${r.revisedExcerpt}"\n`
+      )
+      .join('\n---\n\n');
+    return `# Point-by-Point Response to Reviewers\n**Manuscript ID:** ${w.rrManuscriptId}  \n**Journal:** ${w.rrJournalName}  \n**Editor:** ${w.rrEditorName} (${w.rrRound})\n\n${w.rrIntroNote}\n\n---\n\n${items}`;
+  }
+  if (format === 'tex') {
+    const items = w.rrRows
+      .map(
+        (r) =>
+          `\\subsection*{[${r.code}] ${r.reviewer} (${r.priority} --- ${r.status})}\n\\begin{quote}\\itshape ${r.comment}\\end{quote}\n\\textbf{Response:} ${r.response}\n\n\\noindent\\textbf{Revised Text (${r.manuscriptLocation}):} \\emph{\`\`${r.revisedExcerpt}''}\n`
+      )
+      .join('\n\\bigskip\n');
+    return `\\documentclass[11pt]{article}\n\\usepackage[margin=1in]{geometry}\n\\begin{document}\n\\section*{Response to Reviewers: ${w.rrManuscriptId}}\n\\textbf{Journal:} ${w.rrJournalName} \\quad \\textbf{Editor:} ${w.rrEditorName}\n\n\\medskip\n${w.rrIntroNote}\n\n${items}\n\\end{document}\n`;
+  }
+  if (format === 'fodt') {
+    const paras = w.rrRows
+      .map(
+        (r) =>
+          `<text:h text:style-name="Heading_20_2" text:outline-level="2">[${escapeXml(r.code)}] ${escapeXml(r.reviewer)} (${escapeXml(r.status)})</text:h>
+      <text:p text:style-name="Text_20_body">Comment: ${escapeXml(r.comment)}</text:p>
+      <text:p text:style-name="Text_20_body">Author Response: ${escapeXml(r.response)}</text:p>
+      <text:p text:style-name="Text_20_body">Revised Excerpt (${escapeXml(r.manuscriptLocation)}): "${escapeXml(r.revisedExcerpt)}"</text:p>`
+      )
+      .join('\n      ');
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+  <office:body><office:text>
+    <text:h text:outline-level="1">Response to Reviewers — ${escapeXml(w.rrManuscriptId)}</text:h>
+    <text:p>${escapeXml(w.rrJournalName)} • ${escapeXml(w.rrEditorName)}</text:p>
+    <text:p>${escapeXml(w.rrIntroNote)}</text:p>
+    ${paras}
+  </office:text></office:body>
+</office:document>`;
+  }
+  const rowsHtml = w.rrRows
+    .map(
+      (r) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:12px 15px;margin-bottom:14px;">
+        <div style="font-weight:700;color:#1e3a8a;margin-bottom:6px;">[${escapeHtml(r.code)}] ${escapeHtml(r.reviewer)} • ${escapeHtml(r.priority)} • Status: ${escapeHtml(r.status)}</div>
+        <blockquote style="margin:6px 0;padding:8px 12px;background:#f8fafc;border-left:3px solid #64748b;"><strong>Comment:</strong> ${escapeHtml(r.comment)}</blockquote>
+        <p style="margin:8px 0;"><strong>Author Response:</strong> ${escapeHtml(r.response)}</p>
+        <div style="background:#f0fdf4;padding:8px 12px;border-left:3px solid #16a34a;font-size:13px;"><strong>Revised Excerpt (${escapeHtml(r.manuscriptLocation)}):</strong> &ldquo;${escapeHtml(r.revisedExcerpt)}&rdquo;</div>
+      </div>`
+    )
+    .join('');
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>R&R ${escapeHtml(w.rrManuscriptId)}</title></head><body style="font-family:Georgia,serif;max-width:860px;margin:32px auto;line-height:1.6;color:#111827;">
+    <h1>Point-by-Point Response to Reviewers (${escapeHtml(w.rrManuscriptId)})</h1>
+    <p><strong>${escapeHtml(w.rrJournalName)}</strong> — ${escapeHtml(w.rrEditorName)} (${escapeHtml(w.rrRound)})</p>
+    <p>${escapeHtml(w.rrIntroNote)}</p><hr/>${rowsHtml}</body></html>`;
+}

@@ -465,7 +465,7 @@ export function mountSingleWorkspacePane(
   slotEl.querySelector('[data-popout]')?.addEventListener('click', async () => {
     const title = `${kindLabels[pane.kind]} (Pane ${slotIdx + 1})`;
     if (isTauriRuntime()) {
-      await invokeDesktopReporting('open_workspace_pane_window', {
+      const opened = await invokeDesktopReporting('open_workspace_pane_window', {
         paneId: `${pane.id}_${pane.kind}_${Date.now() % 10000}`,
         kind: pane.kind,
         title,
@@ -475,7 +475,7 @@ export function mountSingleWorkspacePane(
         noteId: pane.noteId || null,
         notebookId: pane.notebookId || null,
       }, ctx.onToast);
-      ctx.onToast(`Popped out ${title} to an independent OS window (drag to another monitor!)`);
+      if (opened !== null) ctx.onToast(`Opened ${title} in its own window.`);
     } else {
       const q = new URLSearchParams({
         view: 'pane',
@@ -486,8 +486,8 @@ export function mountSingleWorkspacePane(
         note: pane.noteId,
         notebook: pane.notebookId,
       });
-      window.open(`${window.location.pathname}?${q.toString()}`, '_blank', 'width=920,height=820');
-      ctx.onToast(`Opened ${title} in pop-out window`);
+      const win = window.open(`${window.location.pathname}?${q.toString()}`, '_blank', 'width=920,height=820');
+      ctx.onToast(win ? `Opened ${title} in a new browser window.` : 'The browser blocked the new window. Allow pop-ups for this page and try again.');
     }
   });
 

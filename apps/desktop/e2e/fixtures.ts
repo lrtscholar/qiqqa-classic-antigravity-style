@@ -183,6 +183,9 @@ window.__folioAudit = function () {
   const brokenRefs=[];for(const el of document.querySelectorAll('[aria-labelledby],[aria-describedby]')){for(const a of ['aria-labelledby','aria-describedby']){const v=el.getAttribute(a);if(v)for(const id of v.split(/\\s+/))if(id&&!document.getElementById(id))brokenRefs.push(a+'→'+id);}}
   const badRoles=[];for(const el of document.querySelectorAll('[role]')){for(const r of el.getAttribute('role').trim().split(/\\s+/))if(r&&!VALID_ROLES.has(r))badRoles.push(el.tagName.toLowerCase()+'[role='+r+']');}
   const imgNoAlt=[];for(const el of document.querySelectorAll('img')){const r=el.getBoundingClientRect();if(r.width<2||r.bottom<0||r.top>innerHeight)continue;if(!el.hasAttribute('alt')&&!el.getAttribute('aria-label')&&el.getAttribute('role')!=='presentation')imgNoAlt.push((el.getAttribute('src')||'').slice(0,40));}
+  // The active tab of every tab strip must be shown whole, never under the strip's edge or the "more" button.
+  const tabsCut=[];
+  for(const strip of document.querySelectorAll('.dtl-tabs-scroll')){const sr=strip.getBoundingClientRect();const a=strip.querySelector('.dtl-tab.active');if(!a||sr.width<40)continue;const ar=a.getBoundingClientRect();if(ar.left<sr.left-1||ar.right>sr.right+1)tabsCut.push((a.textContent||'').trim().slice(0,30));}
   const smallTargets=[];const wrappedButtons=[];
   const targetEls=[...document.querySelectorAll('button,a[href],[role=button],[role=tab],select,input:not([type=hidden]),textarea')].filter((el)=>{const r=el.getBoundingClientRect();return r.width>=2&&r.height>=2&&r.bottom>=0&&r.top<=innerHeight&&r.right>=0&&r.left<=innerWidth&&!el.closest('[data-audit-skip],.cm-editor,svg');});
   // A checkbox or radio with a <label> can be activated through the label, so the label is part of its target.
@@ -206,7 +209,7 @@ window.__folioAudit = function () {
         if(wrapped)wrappedButtons.push(txt.slice(0,30));}}
   }
   const sb=document.querySelector('.qiqqa-statusbar');
-  return {dupIds:dupIds.slice(0,10),brokenRefs:brokenRefs.slice(0,10),badRoles:badRoles.slice(0,10),imgNoAlt:imgNoAlt.slice(0,10),smallTargets:smallTargets.slice(0,15),smallTargetCount:smallTargets.length,wrappedButtons:wrappedButtons.slice(0,10),checked,fails:fails.length,failSamples:fails.slice(0,10),clipped:clipped.slice(0,10),clippedCount:clipped.length,
+  return {dupIds:dupIds.slice(0,10),brokenRefs:brokenRefs.slice(0,10),badRoles:badRoles.slice(0,10),imgNoAlt:imgNoAlt.slice(0,10),smallTargets:smallTargets.slice(0,15),smallTargetCount:smallTargets.length,wrappedButtons:wrappedButtons.slice(0,10),tabsCut,checked,fails:fails.length,failSamples:fails.slice(0,10),clipped:clipped.slice(0,10),clippedCount:clipped.length,
     hOverflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+1,
     statusbarH:sb?Math.round(sb.getBoundingClientRect().height):0,
     svgOverlaps:svgOverlaps.slice(0,10),svgOverlapCount:svgOverlaps.length,aaa,
@@ -226,6 +229,7 @@ export interface AuditResult {
   smallTargets: string[];
   smallTargetCount: number;
   wrappedButtons: string[];
+  tabsCut: string[];
   checked: number;
   fails: number;
   failSamples: { t: string; ratio: number; cls: string; id: string }[];
@@ -274,6 +278,7 @@ export function accessibilityProblems(r: AuditResult, where: string): string[] {
     [r.imgNoAlt, 'images without alt text'],
     [r.smallTargets, 'controls smaller than 24 x 24 px (WCAG 2.5.8)'],
     [r.wrappedButtons, 'short button labels wrapped onto several lines'],
+    [r.tabsCut, 'active tab cut off by the tab strip edge'],
     [r.placeholderOnly, 'fields labelled only by a placeholder'],
   ];
   const out: string[] = [];

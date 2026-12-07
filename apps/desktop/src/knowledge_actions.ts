@@ -1,0 +1,496 @@
+// Programmatic knowledge-suite actions used by the rest of the app: literature notes, Anki decks from highlights, quick capture, summary metrics.
+import type { DocRecord, SrsCardItem } from './bridge';
+import {
+  getActiveMountCtx,
+  loadSuiteState,
+  refreshActiveMountIfConnected,
+  saveSuiteState,
+} from './knowledge_state';
+import type { AnkiCardExtraMeta, DbCellValue, VaultNote } from './knowledge_types';
+import { offsetIsoDate, todayIsoDate, uid } from './knowledge_util';
+
+// ============================================================================
+// REQUIRED PROGRAMMATIC EXPORTS (#4, #5, #6, #7)
+// ============================================================================
+
+/** v1.1.0: true when a literature note already exists for this paper (by docId or citekey). */
+export function hasLiteratureNoteForDoc(doc: DocRecord): boolean {
+  const citekey = (doc.citekey || '').trim().toLowerCase();
+  return loadSuiteState().obsidian.notes.some(
+    (n) => n.frontmatter.docId === doc.id || (citekey.length > 0 && (n.frontmatter.citekey || '').toLowerCase() === citekey)
+  );
+}
+
+export function createOrUpdateLiteratureNoteForDoc(
+  doc: DocRecord,
+  highlights?: { page: number; text: string; semanticLabel?: string; comment?: string; provUrl?: string }[],
+  opts: { silent?: boolean } = {}
+): { noteId: string; title: string } {
+  const state = loadSuiteState();
+  const citekey = (doc.citekey || doc.id.slice(0, 10)).trim();
+  const shortTitle = doc.title.length > 58 ? `${doc.title.slice(0, 55)}...` : doc.title;
+  const targetTitle = `LitNote — @${citekey}: ${shortTitle}`;
+  const nowIso = new Date().toISOString();
+
+  const existing = state.obsidian.notes.find(
+    (n) =>
+      n.frontmatter.docId === doc.id ||
+      (citekey.length > 0 && n.frontmatter.citekey.toLowerCase() === citekey.toLowerCase())
+  );
+
+  const hlLines: string[] = [];
+  if (highlights && highlights.length > 0) {
+    for (const h of highlights) {
+      const label = (h.semanticLabel || 'evidence').toLowerCase();
+      const calloutType =
+        label.includes('claim') || label.includes('hypothes')
+          ? 'claim'
+          : label.includes('warn') || label.includes('limit')
+            ? 'warning'
+            : label.includes('quest')
+              ? 'question'
+              : 'evidence';
+      hlLines.push(
+        `> [!${calloutType}] Highlight (${h.provUrl ? `[p. ${h.page} ↗](${h.provUrl})` : `p. ${h.page}`})${h.semanticLabel ? ` — ${h.semanticLabel}` : ''}\n> "${h.text.trim()}"${h.comment ? `\n> *Reader Commentary*: ${h.comment.trim()}` : ''}`
+      );
+    }
+  } else {
+    hlLines.push(
+      `> [!note] Abstract Excerpt\n> ${(doc.abstract_text || 'Open paper in Reader to extract anchored highlights.').trim()}`
+    );
+  }
+
+  const portalFormulas = (doc.portals || [])
+    .filter((p) => p.formula && p.formula.trim().length > 0)
+    .map((p) => `- **${p.label}** (p. ${p.page ?? 1}):\n$$${p.formula!.trim()}$$`)
+    .join('\n');
+
+  const personalMarker = '## Personal Synthesis & Connections';
+  let preservedPersonal = `${personalMarker}\n- Connects to [[MOC — Scholarly Synthesis & Causal Inference]]\n- [ ] Extract core atomic claim into \`20 Permanent Zettels\``;
+
+  if (existing) {
+    const idx = existing.body.indexOf(personalMarker);
+    if (idx >= 0) {
+      preservedPersonal = existing.body.slice(idx);
+    }
+  }
+
+  const syncedBody = `# ${doc.title}
+
+> [!note] Bibliographic Provenance
+> - **Authors**: ${doc.authors_display || 'Unknown'} (${doc.year ?? 'n.d.'})
+> - **Venue**: ${doc.venue || 'Working Paper'} | **Citekey**: [[@${citekey}]]${doc.doi ? ` | **DOI**: \`${doc.doi}\`` : ''}
+> - **Reading Stage**: ${doc.reading_stage} | **Rating**: ${'★'.repeat(Math.max(0, Math.min(5, doc.rating || 0)))}
+
+## Abstract
+${doc.abstract_text || 'No abstract recorded.'}
+${portalFormulas ? `\n## Key Equations & Portals\n${portalFormulas}\n` : ''}
+## Synced Highlights & Claims (${highlights?.length ?? 0})
+${hlLines.join('\n\n')}
+
+${preservedPersonal}
+`;
+
+  const mergedTags = Array.from(
+    new Set(['literature-note', ...(doc.tags || []), ...(doc.auto_tags || [])].filter(Boolean))
+  );
+
+  if (existing) {
+    existing.title = targetTitle;
+    existing.folder = '10 Literature Notes';
+    existing.frontmatter = {
+      ...existing.frontmatter,
+      tags: mergedTags,
+      aliases: Array.from(new Set([citekey, `@${citekey}`, doc.title])),
+      status: 'literature',
+      citekey,
+      docId: doc.id,
+    };
+    existing.body = syncedBody;
+    existing.updatedAt = nowIso;
+    if (!opts.silent) state.obsidian.activeNoteId = existing.id;
+    saveSuiteState(state);
+    refreshActiveMountIfConnected();
+    return { noteId: existing.id, title: existing.title };
+  }
+
+  const created: VaultNote = {
+    id: uid('litnote'),
+    title: targetTitle,
+    folder: '10 Literature Notes',
+    pinned: false,
+    frontmatter: {
+      tags: mergedTags,
+      aliases: [citekey, `@${citekey}`, doc.title],
+      status: 'literature',
+      citekey,
+      docId: doc.id,
+    },
+    body: syncedBody,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  if (!state.obsidian.folders.includes('10 Literature Notes')) {
+    state.obsidian.folders.push('10 Literature Notes');
+  }
+  state.obsidian.notes.unshift(created);
+  if (!opts.silent) state.obsidian.activeNoteId = created.id;
+  saveSuiteState(state);
+  refreshActiveMountIfConnected();
+  return { noteId: created.id, title: created.title };
+}
+
+export function clozeifySentence(sentence: string): string {
+  const cleaned = sentence.trim();
+  if (/\{\{c\d+::/.test(cleaned)) return cleaned;
+  // Mask the longest informative scholarly noun/phrase token (>= 6 chars)
+  const words = cleaned.split(/\s+/);
+  let bestIdx = -1;
+  let bestLen = 0;
+  for (let i = 0; i < words.length; i++) {
+    const stripped = words[i].replace(/[^a-zA-Z0-9-]/g, '');
+    if (stripped.length >= 6 && stripped.length > bestLen) {
+      bestLen = stripped.length;
+      bestIdx = i;
+    }
+  }
+  if (bestIdx >= 0) {
+    const token = words[bestIdx];
+    const m = /^([^a-zA-Z0-9]*)([a-zA-Z0-9-]+)([^a-zA-Z0-9]*)$/.exec(token);
+    if (m) {
+      words[bestIdx] = `${m[1]}{{c1::${m[2]}::key term}}${m[3]}`;
+      return words.join(' ');
+    }
+  }
+  const pivot = Math.max(1, Math.floor(words.length * 0.65));
+  return `${words.slice(0, pivot).join(' ')} {{c1::${words.slice(pivot).join(' ')}::completion}}`;
+}
+
+export function autoGenerateAnkiDeckFromDocHighlights(
+  doc: DocRecord,
+  highlights: { page: number; text: string; semanticLabel?: string; comment?: string }[]
+): SrsCardItem[] {
+  const state = loadSuiteState();
+  const citekey = doc.citekey || doc.id.slice(0, 10);
+  const now = Date.now();
+  const createdCards: SrsCardItem[] = [];
+  const existingFronts = new Set(state.anki.cards.map((c) => c.front.trim().toLowerCase()));
+
+  const sourceItems: { page: number; text: string; semanticLabel?: string; comment?: string }[] =
+    highlights && highlights.length > 0
+      ? highlights
+      : (doc.abstract_text || doc.title)
+          .split(/(?<=[.!?])\s+/)
+          .filter((s) => s.trim().length > 28)
+          .slice(0, 4)
+          .map((s, idx) => ({
+            page: 1,
+            text: s.trim(),
+            semanticLabel: idx === 0 ? 'Core Claim' : idx === 1 ? 'Methodology' : 'Key Finding',
+          }));
+
+  for (const item of sourceItems) {
+    const sem = (item.semanticLabel || '').toLowerCase();
+    const deck =
+      sem.includes('method') || sem.includes('economet') || sem.includes('model')
+        ? 'Research::Methods & Econometrics'
+        : sem.includes('def') || sem.includes('eq') || sem.includes('math') || item.text.includes('$')
+          ? 'Research::Definitions & Equations'
+          : 'Research::Core Claims';
+
+    if (!state.anki.decks.includes(deck)) {
+      state.anki.decks.push(deck);
+    }
+
+    const clozeFront = `[${doc.authors_display || citekey}, p. ${item.page}] ${clozeifySentence(item.text)}`;
+    if (!existingFronts.has(clozeFront.trim().toLowerCase())) {
+      const cardId = uid('srs-hl');
+      const card: SrsCardItem = {
+        id: cardId,
+        deck_id: deck,
+        source_anchor_id: `${doc.id}#p=${item.page}`,
+        card_kind: item.text.includes('$') ? 'math_formula' : 'cloze',
+        source_label: `@${citekey} (p. ${item.page})`,
+        front: clozeFront,
+        back: `${item.comment ? `**Note**: ${item.comment}\n\n` : ''}*Source*: ${doc.title} (${doc.year ?? 'n.d.'}), p. ${item.page}.`,
+        stability: 0,
+        difficulty: 5.0,
+        reps: 0,
+        lapses: 0,
+        state: 0,
+        due_at_ms: now,
+      };
+      state.anki.cards.unshift(card);
+      state.anki.cardMeta[cardId] = {
+        tags: Array.from(new Set([citekey, ...(doc.tags || []), item.semanticLabel || 'highlight'].filter(Boolean))),
+        flag: 'none',
+        suspended: false,
+        buriedUntilDay: null,
+        docId: doc.id,
+        docPage: item.page,
+        createdAtMs: now,
+      };
+      existingFronts.add(clozeFront.trim().toLowerCase());
+      createdCards.push(card);
+    }
+
+    // If reader added an explicit analytical comment, also generate a targeted Q&A Basic card
+    if (item.comment && item.comment.trim().length > 6) {
+      const qaFront = `According to **@${citekey}** (p. ${item.page}), how does the paper address: *${item.comment.trim()}*?`;
+      if (!existingFronts.has(qaFront.trim().toLowerCase())) {
+        const qaId = uid('srs-qa');
+        const qaCard: SrsCardItem = {
+          id: qaId,
+          deck_id: deck,
+          source_anchor_id: `${doc.id}#p=${item.page}`,
+          card_kind: 'basic',
+          source_label: `@${citekey} (p. ${item.page})`,
+          front: qaFront,
+          back: `"${item.text.trim()}"\n\n— *${doc.title}*, p. ${item.page}`,
+          stability: 0,
+          difficulty: 5.2,
+          reps: 0,
+          lapses: 0,
+          state: 0,
+          due_at_ms: now,
+        };
+        state.anki.cards.unshift(qaCard);
+        state.anki.cardMeta[qaId] = {
+          tags: [citekey, 'comment-qa'],
+          flag: 'none',
+          suspended: false,
+          buriedUntilDay: null,
+          docId: doc.id,
+          docPage: item.page,
+          createdAtMs: now,
+        };
+        existingFronts.add(qaFront.trim().toLowerCase());
+        createdCards.push(qaCard);
+      }
+    }
+  }
+
+  // Also include any formula portals on the document
+  for (const portal of doc.portals || []) {
+    if (portal.formula && portal.formula.trim().length > 0) {
+      const fFront = `State the equation for **${portal.label}** in *@${citekey}* (p. ${portal.page ?? 1}):`;
+      if (!existingFronts.has(fFront.trim().toLowerCase())) {
+        const fId = uid('srs-eq');
+        const eqDeck = 'Research::Definitions & Equations';
+        if (!state.anki.decks.includes(eqDeck)) state.anki.decks.push(eqDeck);
+        const fCard: SrsCardItem = {
+          id: fId,
+          deck_id: eqDeck,
+          source_anchor_id: `${doc.id}#p=${portal.page ?? 1}`,
+          card_kind: 'math_formula',
+          source_label: `@${citekey} (p. ${portal.page ?? 1})`,
+          front: fFront,
+          back: `$$${portal.formula.trim()}$$\n${portal.caption || ''}`,
+          stability: 0,
+          difficulty: 5.4,
+          reps: 0,
+          lapses: 0,
+          state: 0,
+          due_at_ms: now,
+        };
+        state.anki.cards.unshift(fCard);
+        state.anki.cardMeta[fId] = {
+          tags: [citekey, 'formula'],
+          flag: 'none',
+          suspended: false,
+          buriedUntilDay: null,
+          docId: doc.id,
+          docPage: portal.page ?? 1,
+          createdAtMs: now,
+        };
+        existingFronts.add(fFront.trim().toLowerCase());
+        createdCards.push(fCard);
+      }
+    }
+  }
+
+  saveSuiteState(state);
+  const mountedCtx = getActiveMountCtx();
+  if (mountedCtx) {
+    mountedCtx.onMutateSrsCards?.([...state.anki.cards]);
+  }
+  refreshActiveMountIfConnected();
+  return createdCards;
+}
+
+export function appendQuickCaptureToVault(
+  text: string,
+  kind: 'fleeting_note' | 'kanban_task' | 'anki_card'
+): void {
+  const trimmed = text.trim();
+  if (!trimmed) return;
+  const state = loadSuiteState();
+  const nowIso = new Date().toISOString();
+
+  if (kind === 'fleeting_note') {
+    const headline = trimmed.split('\n')[0].slice(0, 48).trim();
+    const newNote: VaultNote = {
+      id: uid('fleeting'),
+      title: `Fleeting — ${headline}`,
+      folder: '00 Inbox / Fleeting',
+      pinned: false,
+      frontmatter: {
+        tags: ['fleeting', 'quick-capture'],
+        aliases: [],
+        status: 'seedling',
+        citekey: '',
+      },
+      body: `# ${headline}\n\n${trimmed}\n\n*Captured ${todayIsoDate()}*`,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    state.obsidian.notes.unshift(newNote);
+    state.obsidian.activeNoteId = newNote.id;
+  } else if (kind === 'kanban_task') {
+    const targetDb =
+      state.notion.databases.find((d) => d.id === state.notion.activeDbId) ?? state.notion.databases[0];
+    if (targetDb) {
+      const statusProp = targetDb.properties.find((p) => p.type === 'status');
+      const prioProp = targetDb.properties.find((p) => p.type === 'priority');
+      const dateProp = targetDb.properties.find((p) => p.type === 'date');
+      const cells: Record<string, DbCellValue> = { title: trimmed };
+      if (statusProp) cells[statusProp.id] = statusProp.options?.[0] ?? 'Todo';
+      if (prioProp) cells[prioProp.id] = 'High';
+      if (dateProp) cells[dateProp.id] = offsetIsoDate(7);
+      targetDb.rows.unshift({
+        id: uid('dbrow'),
+        cells,
+        notesMd: `Quick-captured task on ${todayIsoDate()}.`,
+        checklist: [],
+        createdAt: nowIso,
+      });
+    }
+  } else {
+    const now = Date.now();
+    let front = trimmed;
+    let back = 'Quick-captured active recall card.';
+    let cardKind: SrsCardItem['card_kind'] = 'cloze';
+    if (trimmed.includes('::') && !trimmed.includes('{{c')) {
+      const parts = trimmed.split('::');
+      front = parts[0].trim();
+      back = parts.slice(1).join('::').trim() || back;
+      cardKind = 'basic';
+    } else {
+      front = clozeifySentence(trimmed);
+    }
+    const cid = uid('srs-qc');
+    const card: SrsCardItem = {
+      id: cid,
+      deck_id: 'Research::Core Claims',
+      source_anchor_id: null,
+      card_kind: cardKind,
+      source_label: 'Quick Capture',
+      front,
+      back,
+      stability: 0,
+      difficulty: 5.0,
+      reps: 0,
+      lapses: 0,
+      state: 0,
+      due_at_ms: now,
+    };
+    state.anki.cards.unshift(card);
+    state.anki.cardMeta[cid] = {
+      tags: ['quick-capture'],
+      flag: 'none',
+      suspended: false,
+      buriedUntilDay: null,
+      createdAtMs: now,
+    };
+    const mountedCtx = getActiveMountCtx();
+    if (mountedCtx) {
+      mountedCtx.onMutateSrsCards?.([...state.anki.cards]);
+    }
+  }
+
+  saveSuiteState(state);
+  refreshActiveMountIfConnected();
+}
+
+export function computeAnkiStreakDays(historyByDay: Record<string, number>): number {
+  let streak = 0;
+  let cursorOffset = 0;
+  // If today has 0 reviews so far, allow streak to continue from yesterday
+  if ((historyByDay[offsetIsoDate(0)] ?? 0) === 0) {
+    if ((historyByDay[offsetIsoDate(-1)] ?? 0) === 0) return 0;
+    cursorOffset = -1;
+  }
+  while (cursorOffset > -3660) {
+    const count = historyByDay[offsetIsoDate(cursorOffset)] ?? 0;
+    if (count > 0) {
+      streak++;
+      cursorOffset--;
+    } else {
+      break;
+    }
+  }
+  return streak;
+}
+
+export function isCardDueToday(card: SrsCardItem, meta: AnkiCardExtraMeta | undefined): boolean {
+  if (meta?.suspended) return false;
+  if (meta?.buriedUntilDay && meta.buriedUntilDay >= todayIsoDate()) return false;
+  if ((card.reps ?? 0) === 0 || (card.state ?? 0) === 0) return true;
+  return (card.due_at_ms ?? 0) <= Date.now();
+}
+
+export function getKnowledgeSuiteSummaryMetrics(): {
+  noteCount: number;
+  wikiLinkCount: number;
+  dbRowCount: number;
+  upcomingDeadlines: { title: string; date: string; status: string }[];
+  dueAnkiCount: number;
+  streakDays: number;
+} {
+  const state = loadSuiteState();
+  let wikiLinkCount = 0;
+  const linkRe = /!?\[\[([^\]]+)\]\]/g;
+  for (const n of state.obsidian.notes) {
+    const matches = n.body.match(linkRe);
+    if (matches) wikiLinkCount += matches.length;
+  }
+
+  let dbRowCount = 0;
+  const upcomingDeadlines: { title: string; date: string; status: string }[] = [];
+  const minCutoff = offsetIsoDate(-3);
+
+  for (const db of state.notion.databases) {
+    dbRowCount += db.rows.length;
+    const dateProps = db.properties.filter((p) => p.type === 'date');
+    const preferredDateProp =
+      dateProps.find((p) => /deadline|due/i.test(p.name)) ?? dateProps[dateProps.length - 1];
+    const statusProp = db.properties.find((p) => p.type === 'status');
+    if (!preferredDateProp) continue;
+    for (const row of db.rows) {
+      const dateVal = String(row.cells[preferredDateProp.id] ?? '').trim();
+      if (dateVal && /^\d{4}-\d{2}-\d{2}/.test(dateVal) && dateVal >= minCutoff) {
+        upcomingDeadlines.push({
+          title: `[${db.name}] ${String(row.cells.title ?? 'Untitled')}`,
+          date: dateVal.slice(0, 10),
+          status: statusProp ? String(row.cells[statusProp.id] ?? 'Open') : 'Scheduled',
+        });
+      }
+    }
+  }
+
+  upcomingDeadlines.sort((a, b) => a.date.localeCompare(b.date));
+
+  const dueAnkiCount = state.anki.cards.filter((c) =>
+    isCardDueToday(c, state.anki.cardMeta[c.id])
+  ).length;
+
+  return {
+    noteCount: state.obsidian.notes.length,
+    wikiLinkCount,
+    dbRowCount,
+    upcomingDeadlines: upcomingDeadlines.slice(0, 12),
+    dueAnkiCount,
+    streakDays: computeAnkiStreakDays(state.anki.reviewHistoryByDay),
+  };
+}

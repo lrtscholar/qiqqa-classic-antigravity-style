@@ -634,11 +634,12 @@ const SAVE_WHAT: Record<string, string> = {
   read_text_file: 'read the file',
   run_expedition_and_autotags: 'run Expedition',
 };
-let lastBackgroundFailureMs = 0;
+const lastFailureMsByCmd = new Map<string, number>();
 
 /**
  * Like invokeDesktop (returns null on failure), but tells the user when a save or other change
- * failed. Repeated background failures (for example ink autosave) are reported at most every 20 s.
+ * failed. Repeated failures of the same command (for example ink autosave) are reported at most
+ * every 20 s; a failure of a different command is always reported.
  */
 export async function invokeDesktopReporting<T>(
   cmd: string,
@@ -648,8 +649,8 @@ export async function invokeDesktopReporting<T>(
   if (!isTauriRuntime()) return null;
   const res = await runDesktopStep<T>(invokeDesktopOrThrow, cmd, args, SAVE_WHAT[cmd] ?? cmd.replace(/_/g, ' '), (msg) => {
     const now = Date.now();
-    if (now - lastBackgroundFailureMs < 20_000) return;
-    lastBackgroundFailureMs = now;
+    if (now - (lastFailureMsByCmd.get(cmd) ?? 0) < 20_000) return;
+    lastFailureMsByCmd.set(cmd, now);
     report(msg);
   });
   return res.ok ? res.value : null;

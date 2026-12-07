@@ -1,0 +1,224 @@
+// EPUB reader card, safe EPUB highlights and the camera action chooser.
+import type { DocRecord } from './bridge';
+import { renderEpubChapterHtml } from './epub_reader';
+import type { EpubChapterPayload } from './epub_reader';
+import type { PdfReaderTabState, QiqqaReaderCtx } from './qiqqa_reader';
+import { openHighlightInspectorPopover } from './qiqqa_reader_highlights';
+import { escapeHtml } from './qiqqa_widgets';
+import type { DocExtraUserMeta, PdfHighlightItem } from './qiqqa_widgets';
+import { setSynthesisCellValue } from './research_power_tools';
+
+export function renderEpubReaderCardHtml(
+  _doc: DocRecord,
+  rs: PdfReaderTabState,
+  chapters: EpubChapterPayload[]
+): string {
+  const ch = chapters[rs.epubChapterIdx] ?? chapters[0];
+  const html = renderEpubChapterHtml(ch, rs.epubTypo);
+  return `
+    <div class="pdf-page-sheet qiqqa-selectable" id="pr-epub-host" style="max-width:860px;width:92%;min-height:740px;padding:32px 42px;">
+      ${html}
+    </div>
+  `;
+}
+
+// Safely highlights text inside EPUB DOM Text nodes via TreeWalker without ever corrupting HTML attributes!
+export function applySafeEpubHighlights(
+  epubHost: HTMLElement,
+  highlights: PdfHighlightItem[],
+  chapterNum: number,
+  ctx?: QiqqaReaderCtx,
+  extra?: DocExtraUserMeta,
+  refreshRightMetadataInPlace?: () => void
+) {
+  const chHighlights = highlights.filter((h) => h.page === chapterNum && h.text.trim().length >= 3);
+  if (chHighlights.length === 0) return;
+
+  for (const hl of chHighlights) {
+    const needle = hl.text.trim();
+    const walker = document.createTreeWalker(epubHost, NodeFilter.SHOW_TEXT);
+    const textNodes: Text[] = [];
+    let cur = walker.nextNode();
+    while (cur) {
+      if (cur instanceof Text && cur.nodeValue && cur.nodeValue.includes(needle)) {
+        textNodes.push(cur);
+      }
+      cur = walker.nextNode();
+    }
+    for (const tn of textNodes) {
+      const val = tn.nodeValue || '';
+      const idx = val.indexOf(needle);
+      if (idx < 0) continue;
+      const before = document.createTextNode(val.slice(0, idx));
+      const mark = document.createElement('mark');
+      mark.dataset.hlId = hl.id;
+      mark.style.background = hl.color;
+      mark.style.color = '#0f172a';
+      mark.style.padding = '1px 2px';
+      mark.style.borderRadius = '2px';
+      mark.style.cursor = 'pointer';
+      mark.title = `${hl.semanticLabel || 'Highlight'} (click to edit or erase)`;
+      mark.textContent = needle;
+      if (ctx && extra) {
+        mark.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          if (ctx.rState.highlightEraseMode) {
+            extra.highlights = (extra.highlights ?? []).filter((x) => x.id !== hl.id);
+            ctx.onMutateDoc(ctx.doc);
+            mark.replaceWith(document.createTextNode(mark.textContent || ''));
+            refreshRightMetadataInPlace?.();
+            ctx.onToast('Erased EPUB highlight');
+            return;
+          }
+          openHighlightInspectorPopover(ev.clientX, ev.clientY, hl, {
+            onRecolor: (hex, label) => {
+              hl.color = hex;
+              hl.semanticLabel = label;
+              mark.style.background = hex;
+              ctx.onMutateDoc(ctx.doc);
+              refreshRightMetadataInPlace?.();
+            },
+            onUpdateMeta: (comment, tags) => {
+              hl.comment = comment;
+              hl.tags = tags;
+              ctx.onMutateDoc(ctx.doc);
+              refreshRightMetadataInPlace?.();
+              ctx.onToast('Saved EPUB highlight note & tags');
+            },
+            onSendMatrixSlot: (colId, colName) => {
+              setSynthesisCellValue(ctx.doc.id, colId, `[ch.${hl.page}] ${hl.text}`, true);
+              ctx.onToast(`Saved passage to Synthesis Matrix → "${colName}" (✓ Verified)`);
+            },
+            onMakeCard: () =>
+              ctx.onCreateFlashcard(
+                ctx.doc,
+                hl.comment || `Key insight in ch.${hl.page} of @${ctx.doc.citekey}:`,
+                hl.text
+              ),
+            onClipNote: () => ctx.onClipToNote(ctx.doc, hl.text, `ch.${hl.page}`),
+            onDelete: () => {
+              extra.highlights = (extra.highlights ?? []).filter((x) => x.id !== hl.id);
+              ctx.onMutateDoc(ctx.doc);
+              mark.replaceWith(document.createTextNode(mark.textContent || ''));
+              refreshRightMetadataInPlace?.();
+              ctx.onToast('Deleted EPUB highlight');
+            },
+          });
+        });
+      }
+      const after = document.createTextNode(val.slice(idx + needle.length));
+      tn.parentNode?.replaceChild(after, tn);
+      after.parentNode?.insertBefore(mark, after);
+      after.parentNode?.insertBefore(before, mark);
+      break;
+    }
+  }
+}
+
+export function openCameraActionChooserDialog(
+  doc: DocRecord,
+  page: number,
+  snap: { imageDataUrl: string; extractedText: string; tableRows: string[][] },
+  ctx: QiqqaReaderCtx
+) {
+  const realRows =
+    snap.tableRows.length > 0
+      ? snap.tableRows
+      : [
+          ['Metric / Factor', 'Paper', 'Page', 'Observation'],
+          ['Snapshot Extract', `@${doc.citekey}`, `p.${page}`, snap.extractedText || doc.title.slice(0, 48)],
+        ];
+  const tsvText = realRows.map((r) => r.join('\t')).join('\n');
+  const rawText = snap.extractedText || `[Snapshot @${doc.citekey} p.${page}] ${doc.title}`;
+
+  document.getElementById('qiqqa-camera-modal')?.remove();
+  const modal = document.createElement('div');
+  modal.id = 'qiqqa-camera-modal';
+  modal.className = 'qiqqa-modal-backdrop';
+  modal.innerHTML = `
+    <div class="qiqqa-modal-window" style="width:680px;">
+      <div class="qiqqa-modal-titlebar">
+        <span>What would you like to do with your snapshot? (Page ${page})</span>
+        <button class="aug-small-btn" id="cam-close" title="Close (Esc)">✕</button>
+      </div>
+      <div style="padding:12px;display:flex;flex-direction:column;gap:10px;background:var(--q-surface);overflow-y:auto;">
+        <div style="display:grid;grid-template-columns:1fr 220px;gap:10px;align-items:center;padding:8px;border:1px solid var(--q-verydark);">
+          <div style="text-align:center;background:var(--q-light);padding:6px;">
+            ${
+              snap.imageDataUrl
+                ? `<img src="${snap.imageDataUrl}" alt="Snapshot" style="max-width:100%;max-height:140px;border:1px solid #64748b;background:#fff;" />`
+                : `<div style="padding:24px;color:var(--q-muted);">Region captured</div>`
+            }
+          </div>
+          <div style="display:flex;flex-direction:column;gap:5px;">
+            <button class="aug-small-btn primary" id="cam-copy-img">Save / Download snapshot PNG</button>
+            <button class="aug-small-btn" id="cam-make-occ">+ Create Image-Occlusion FSRS Card</button>
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 220px;gap:10px;align-items:center;padding:8px;border:1px solid var(--q-verydark);">
+          <pre style="margin:0;padding:6px;background:var(--q-verylight);font-size:max(11px, calc(11px * var(--q-fs, 1)));overflow:auto;max-height:110px;">${escapeHtml(tsvText)}</pre>
+          <div style="display:flex;flex-direction:column;gap:5px;">
+            <button class="aug-small-btn" id="cam-copy-tsv">Copy tabulated text for Excel</button>
+            <button class="aug-small-btn primary" id="cam-send-ironcalc">Send Table to IronCalc Excel</button>
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 220px;gap:10px;align-items:center;padding:8px;border:1px solid var(--q-verydark);">
+          <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:6px;background:var(--q-verylight);max-height:90px;overflow:auto;">${escapeHtml(rawText)}</div>
+          <button class="aug-small-btn" id="cam-copy-raw">Copy extracted text for Word</button>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  const closeCam = () => {
+    window.removeEventListener('keydown', onEscCam, true);
+    modal.remove();
+  };
+  const onEscCam = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      closeCam();
+    }
+  };
+  window.addEventListener('keydown', onEscCam, true);
+
+  modal.querySelector('#cam-close')?.addEventListener('click', closeCam);
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) closeCam();
+  });
+  modal.querySelector('#cam-copy-img')?.addEventListener('click', () => {
+    if (snap.imageDataUrl) {
+      const a = document.createElement('a');
+      a.href = snap.imageDataUrl;
+      a.download = `${doc.citekey}-p${page}-snapshot.png`;
+      a.click();
+    }
+    ctx.onToast('Saved snapshot PNG');
+    closeCam();
+  });
+  modal.querySelector('#cam-make-occ')?.addEventListener('click', () => {
+    ctx.onCreateFlashcard(
+      doc,
+      `[Image Occlusion · @${doc.citekey} p.${page}] Identify components in captured figure:`,
+      rawText
+    );
+    closeCam();
+  });
+  modal.querySelector('#cam-copy-tsv')?.addEventListener('click', () => {
+    navigator.clipboard?.writeText(tsvText).catch(() => {});
+    ctx.onToast('Copied tabulated region text (ready to paste into Excel)');
+    closeCam();
+  });
+  modal.querySelector('#cam-send-ironcalc')?.addEventListener('click', () => {
+    ctx.onSendTableToExcel(doc, realRows);
+    closeCam();
+  });
+  modal.querySelector('#cam-copy-raw')?.addEventListener('click', () => {
+    navigator.clipboard?.writeText(rawText).catch(() => {});
+    ctx.onToast('Copied extracted region text to clipboard');
+    closeCam();
+  });
+}
