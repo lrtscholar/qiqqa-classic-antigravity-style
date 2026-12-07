@@ -17,7 +17,6 @@ import {
   loadSuiteState,
   saveSuiteState,
   setActiveMount,
-  takeUnreadableSuiteKey,
 } from './knowledge_state';
 import { ensureKnowledgeSuiteStyles } from './knowledge_styles';
 import type { KnowledgeSubSuite, KnowledgeSuiteCtx, PersistedKnowledgeSuitesState } from './knowledge_types';
@@ -105,12 +104,6 @@ export function renderKnowledgeProductivitySuiteTab(
   ensureKnowledgeSuiteStyles();
   const state = loadSuiteState();
   setActiveMount(container, ctx, renderKnowledgeProductivitySuiteTab);
-  const unreadableKey = takeUnreadableSuiteKey();
-  if (unreadableKey) {
-    ctx.onToast(
-      `Your saved Obsidian, Notion and Anki data could not be read, so the samples are shown. A copy of the unreadable data is kept under "${unreadableKey}"; restore a Vault backup to get it back.`
-    );
-  }
 
   // Apply initialSubSuite when explicitly passed on fresh navigation
   if (initialSubSuite && container.dataset.fksLastInitSuite !== initialSubSuite) {

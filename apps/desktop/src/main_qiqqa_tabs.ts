@@ -26,9 +26,10 @@ import {
 import { renderQiqqaLibraryScreen } from './qiqqa_library';
 import { createDefaultPdfReaderTabState, renderQiqqaReaderView } from './qiqqa_reader';
 import { renderQiqqaStartPage } from './qiqqa_start';
-import { fetchModelPackDiagnostics } from './settings';
+import { checkModelPacks, fetchModelPackDiagnostics } from './settings';
 import { mountSuite, withSuite } from './suite_loader';
 import { openStudioModal } from './ui_modal';
+import { copyTextReporting } from './copy_text';
 
 export function renderQiqqaStartTab(container: HTMLElement) {
   const unscreened = state.screeningPool.filter((x) => x.decision === 0).length;
@@ -335,17 +336,14 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
       },
       onCopySnippet: (doc) => {
         const snippet = `${doc.authors_display} (${doc.year ?? 'n.d.'}). ${doc.title}. ${doc.venue}.`;
-        navigator.clipboard?.writeText(snippet).catch(() => {});
-        setToast(`Copied formatted reference snippet for @${doc.citekey}`);
+        void copyTextReporting(snippet, `Copied formatted reference snippet for @${doc.citekey}`, setToast);
       },
       onCopyBibtexKey: (doc) => {
-        navigator.clipboard?.writeText(doc.citekey).catch(() => {});
-        setToast(`Copied BibTeX key "${doc.citekey}"`);
+        void copyTextReporting(doc.citekey, `Copied BibTeX key "${doc.citekey}"`, setToast);
       },
       onCopyQiqqaUri: (doc) => {
         const uri = `qiqqa://library/${state.activeLibraryId}/doc/${doc.id}`;
-        navigator.clipboard?.writeText(uri).catch(() => {});
-        setToast(`Copied ${uri}`);
+        void copyTextReporting(uri, `Copied ${uri}`, setToast);
       },
       onReindexOcr: (doc) => {
         shell.openDocInReader(doc.id);
@@ -810,8 +808,13 @@ export function renderQiqqaConfigTab(container: HTMLElement) {
     },
     onPingAnkiConnect: () => void shell.handlePingAnkiConnect(),
     onRefreshModelPacks: async () => {
-      state.modelPacks = await fetchModelPackDiagnostics();
-      setToast(`Verified ${state.modelPacks.length} MIT/Apache-2.0 CPU Model Packs`);
+      const checked = await checkModelPacks();
+      state.modelPacks = checked.packs;
+      setToast(
+        checked.checked
+          ? `Checked ${checked.packs.length} MIT/Apache-2.0 CPU Model Packs on this computer`
+          : `Could not check the model packs: ${checked.error}. The list shows the packs Folio Studio knows about, not what is installed.`
+      );
       shell.renderWorkspace();
     },
     onDownloadModelPack: async (packId, url) => {

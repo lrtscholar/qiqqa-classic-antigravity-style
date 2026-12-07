@@ -6,6 +6,8 @@ import { localYmd } from './date_local';
 
 import type { DocRecord } from './bridge';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
+import { copyTextReporting } from './copy_text';
+import { saveLocalJson } from './local_store';
 
 function escapeHtml(s: string): string {
   return (s ?? '')
@@ -214,11 +216,7 @@ export function loadFocusProductivityState(): FocusProductivityPersisted {
 }
 
 export function saveFocusProductivityState(st: FocusProductivityPersisted) {
-  try {
-    localStorage.setItem(FOCUS_PROD_KEY, JSON.stringify(st));
-  } catch {
-    // ignore
-  }
+  saveLocalJson(FOCUS_PROD_KEY, st, 'the focus and sprint data');
 }
 
 export function recordResearchActivityPulse(points = 1) {
@@ -383,8 +381,7 @@ export function openGlobalQuickCaptureModal(opts: {
   });
 
   wrap.querySelector('#qcm-copy')?.addEventListener('click', () => {
-    void navigator.clipboard?.writeText(ed.value);
-    opts.onToast('Copied scratchpad Markdown to clipboard');
+    void copyTextReporting(ed.value, 'Copied scratchpad Markdown to clipboard', opts.onToast);
   });
   wrap.querySelector('#qcm-close')?.addEventListener('click', close);
   wrap.querySelector('#qcm-done')?.addEventListener('click', close);
@@ -430,11 +427,7 @@ export function loadSmartCollections(): SmartLibraryCollection[] {
 }
 
 export function saveSmartCollections(cols: SmartLibraryCollection[]) {
-  try {
-    localStorage.setItem(SMART_COLLECTIONS_KEY, JSON.stringify(cols));
-  } catch {
-    // ignore
-  }
+  saveLocalJson(SMART_COLLECTIONS_KEY, cols, 'the smart collections');
 }
 
 export function estimateReadingMinutes(doc: DocRecord): number {

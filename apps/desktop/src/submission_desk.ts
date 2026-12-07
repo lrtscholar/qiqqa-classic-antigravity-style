@@ -22,6 +22,7 @@ import {
 } from './submission_desk_core';
 import { triggerBrowserDownload } from './bridge';
 import { escapeHtml } from './ui_modal';
+import { saveLocalJson } from './local_store';
 
 const DESK_KEY = 'folio_submission_desk_v1';
 
@@ -70,11 +71,7 @@ export function loadDesk(): DeskState {
 }
 
 function saveDesk(d: DeskState) {
-  try {
-    localStorage.setItem(DESK_KEY, JSON.stringify(d));
-  } catch {
-    // ignore quota
-  }
+  saveLocalJson(DESK_KEY, d, 'the Submission Desk');
 }
 
 interface WriterProSnapshot {

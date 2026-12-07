@@ -1,4 +1,4 @@
-import { invokeDesktop, isTauriRuntime, type DocRecord, type WatchFolderItem } from './bridge';
+import { desktopStep, isTauriRuntime, type WatchFolderItem } from './bridge';
 
 export interface ModelPackRow {
   pack_id: string;
@@ -141,118 +141,22 @@ function escapeHtml(s: string): string {
     .replaceAll('"', '&quot;');
 }
 
-/// Builds deterministic Expedition theme clusters & AutoTags inspector HTML.
-export function renderExpeditionHtml(docs: DocRecord[], rules: AutoTagRuleState): string {
-  const clusters = [
-    {
-      name: 'Spaced Repetition & Cognitive Memory',
-      cTfIdf: ['fsrs', 'retrievability', 'stability', 'incremental-reading'],
-      docs: docs.filter((d) =>
-        `${d.title} ${d.tags.join(' ')} ${d.auto_tags.join(' ')}`
-          .toLowerCase()
-          .match(/fsrs|memory|smart notes|spaced|anki/)
-      ),
-    },
-    {
-      name: 'Systematic Review & Citation Networks',
-      cTfIdf: ['active-learning', 'asreview', 'citation-graph', 'leiden'],
-      docs: docs.filter((d) =>
-        `${d.title} ${d.tags.join(' ')} ${d.auto_tags.join(' ')}`
-          .toLowerCase()
-          .match(/review|citation|elas|screening|network/)
-      ),
-    },
-    {
-      name: 'Document Layout, Reading & Digital Ink',
-      cTfIdf: ['xy-cut++', 'pdf-layout', 'epub-cfi', 'vector-ink'],
-      docs: docs.filter((d) =>
-        `${d.title} ${d.tags.join(' ')} ${d.auto_tags.join(' ')}`
-          .toLowerCase()
-          .match(/layout|xy-cut|epub|ink|pdf|typeset/)
-      ),
-    },
-  ];
-
-  return `
-    <div class="split-library">
-      <div class="pane" style="padding:18px 22px;">
-        <div class="inspector-section" style="padding:0 0 14px;border-bottom:1px solid var(--border-hairline);">
-          <h4>Expedition Topic Themes (c-TF-IDF + Spherical K-Means · Zero Cloud LLMs)</h4>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:10px;">
-            ${clusters
-              .map(
-                (c, i) => `
-              <div class="portal-figure-card" style="margin:0;">
-                <div style="font-family:var(--font-mono);font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--accent-primary);margin-bottom:4px;">
-                  THEME CLUSTER #${i + 1} · ${c.docs.length} DOCUMENTS
-                </div>
-                <div style="font-family:var(--font-serif);font-size:16px;font-weight:600;margin-bottom:8px;">
-                  ${escapeHtml(c.name)}
-                </div>
-                <div style="margin-bottom:10px;">
-                  ${c.cTfIdf.map((kw) => `<span class="tag-pill auto">✦ ${escapeHtml(kw)}</span>`).join('')}
-                </div>
-                <div style="font-size:12px;color:var(--ink-secondary);display:flex;flex-direction:column;gap:4px;">
-                  ${c.docs
-                    .slice(0, 4)
-                    .map(
-                      (d) =>
-                        `<div>• <strong>${escapeHtml(d.title.slice(0, 50))}</strong> <code>@${escapeHtml(d.citekey)}</code></div>`
-                    )
-                    .join('')}
-                </div>
-              </div>
-            `
-              )
-              .join('')}
-          </div>
-        </div>
-      </div>
-
-      <div class="pane" style="background:var(--bg-surface);">
-        <div class="inspector-section">
-          <h4>AutoTags Whitelist (Always Promote)</h4>
-          <p style="margin:0 0 8px;font-size:12px;color:var(--ink-muted);">
-            Classic Qiqqa AutoTags upgraded with YAKE statistical extraction + deterministic domain whitelists.
-          </p>
-          <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">
-            ${rules.whitelist
-              .map(
-                (w) =>
-                  `<span class="tag-pill" style="background:var(--accent-success-soft);color:var(--accent-success);">+ ${escapeHtml(w)}</span>`
-              )
-              .join('')}
-          </div>
-          <div style="display:flex;gap:6px;">
-            <input id="input-whitelist-term" class="search-input" style="border:1px solid var(--border-hairline);padding:5px 8px;border-radius:4px;" placeholder="Add whitelist keyword..." />
-            <button class="btn" id="btn-add-whitelist">Add</button>
-          </div>
-        </div>
-
-        <div class="inspector-section">
-          <h4>AutoTags Blacklist (Always Suppress)</h4>
-          <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">
-            ${rules.blacklist
-              .map(
-                (b) =>
-                  `<span class="tag-pill" style="text-decoration:line-through;opacity:0.75;">− ${escapeHtml(b)}</span>`
-              )
-              .join('')}
-          </div>
-          <div style="display:flex;gap:6px;">
-            <input id="input-blacklist-term" class="search-input" style="border:1px solid var(--border-hairline);padding:5px 8px;border-radius:4px;" placeholder="Suppress noisy term..." />
-            <button class="btn" id="btn-add-blacklist">Suppress</button>
-          </div>
-        </div>
-      </div>
-    </div>
-  `;
+export async function fetchModelPackDiagnostics(): Promise<ModelPackRow[]> {
+  return (await checkModelPacks()).packs;
 }
 
-export async function fetchModelPackDiagnostics(): Promise<ModelPackRow[]> {
-  const native = await invokeDesktop<ModelPackRow[]>('diagnose_model_packs');
-  if (native && native.length > 0) return native;
-  return DEFAULT_MODEL_PACKS;
+/**
+ * Asks the desktop engine which model packs are installed. `checked` is false when nothing was
+ * verified (browser preview, or the command failed), so callers must not report a verification.
+ */
+export async function checkModelPacks(): Promise<{ packs: ModelPackRow[]; checked: boolean; error?: string }> {
+  if (!isTauriRuntime()) {
+    return { packs: DEFAULT_MODEL_PACKS, checked: false, error: 'checking model packs needs the desktop app' };
+  }
+  const res = await desktopStep<ModelPackRow[]>('diagnose_model_packs', undefined, 'check the model packs', () => {});
+  if (!res.ok) return { packs: DEFAULT_MODEL_PACKS, checked: false, error: res.error };
+  if (res.value.length === 0) return { packs: DEFAULT_MODEL_PACKS, checked: false, error: 'the engine listed no model packs' };
+  return { packs: res.value, checked: true };
 }
 
 /// Renders the Studio System, Local CPU Model Packs, Watch Folders, Sync & Importers dashboard.

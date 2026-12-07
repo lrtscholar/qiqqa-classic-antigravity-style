@@ -234,59 +234,16 @@ export function renderLiveExpeditionHtml(
         </div>`
         )
         .join('')
-    : [
-        {
-          name: 'Spaced Repetition & Cognitive Memory',
-          cTfIdf: ['fsrs', 'retrievability', 'stability', 'incremental-reading'],
-          docs: docs.filter((d) =>
-            `${d.title} ${d.tags.join(' ')} ${d.auto_tags.join(' ')}`
-              .toLowerCase()
-              .match(/fsrs|memory|smart notes|spaced|anki/)
-          ),
-        },
-        {
-          name: 'Systematic Review & Citation Networks',
-          cTfIdf: ['active-learning', 'asreview', 'citation-graph', 'leiden'],
-          docs: docs.filter((d) =>
-            `${d.title} ${d.tags.join(' ')} ${d.auto_tags.join(' ')}`
-              .toLowerCase()
-              .match(/review|citation|elas|screening|network/)
-          ),
-        },
-        {
-          name: 'Document Layout, Reading & Digital Ink',
-          cTfIdf: ['xy-cut++', 'pdf-layout', 'epub-cfi', 'vector-ink'],
-          docs: docs.filter((d) =>
-            `${d.title} ${d.tags.join(' ')} ${d.auto_tags.join(' ')}`
-              .toLowerCase()
-              .match(/layout|xy-cut|epub|ink|pdf|typeset/)
-          ),
-        },
-      ]
-        .map(
-          (c, i) => `
-        <div class="portal-figure-card" style="margin:0;">
-          <div style="font-family:var(--font-mono);font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--accent-primary);margin-bottom:4px;">
-            THEME CLUSTER #${i + 1} · ${c.docs.length} DOCUMENTS
-          </div>
-          <div style="font-family:var(--font-serif);font-size:16px;font-weight:600;margin-bottom:8px;">
-            ${escapeHtml(c.name)}
-          </div>
-          <div style="margin-bottom:10px;">
-            ${c.cTfIdf.map((kw) => `<span class="tag-pill auto">✦ ${escapeHtml(kw)}</span>`).join('')}
-          </div>
-          <div style="font-size:12px;color:var(--ink-secondary);display:flex;flex-direction:column;gap:4px;">
-            ${c.docs
-              .slice(0, 4)
-              .map(
-                (d) =>
-                  `<div>• <strong>${escapeHtml(d.title.slice(0, 50))}</strong> <code>@${escapeHtml(d.citekey)}</code></div>`
-              )
-              .join('')}
-          </div>
-        </div>`
-        )
-        .join('');
+    : `<div class="portal-figure-card" style="margin:0;grid-column:1 / -1;" data-expedition-empty>
+        <div style="font-family:var(--font-serif);font-size:15px;font-weight:600;margin-bottom:6px;">No themes computed yet</div>
+        <div style="font-size:12.5px;color:var(--ink-secondary);line-height:1.5;">
+          ${
+            docs.length === 0
+              ? 'Add papers to this library, then press <strong>Recompute Themes &amp; YAKE AutoTags</strong>.'
+              : `Press <strong>Recompute Themes &amp; YAKE AutoTags</strong> to cluster the ${docs.length} paper(s) in this library. Themes come only from that run; nothing is shown until it succeeds.`
+          }
+        </div>
+      </div>`;
 
   return `
     <div class="split-library">

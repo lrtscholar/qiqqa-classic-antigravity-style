@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import { beforeEach, test } from 'node:test';
+import {
+  onLocalStoreProblem,
+  preserveUnreadable,
+  resetLocalStoreForTests,
+  saveLocal,
+  saveLocalJson,
+} from '../../src/local_store';
+
+function memoryStorage(opts: { failWrites?: boolean } = {}) {
+  const data = new Map<string, string>();
+  return {
+    data,
+    getItem: (k: string) => data.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      if (opts.failWrites) {
+        const err = new Error('quota');
+        err.name = 'QuotaExceededError';
+        throw err;
+      }
+      data.set(k, v);
+    },
+  };
+}
+
+beforeEach(() => resetLocalStoreForTests());
+
+test('a successful save stores the text and raises nothing', () => {
+  const store = memoryStorage();
+  const messages: string[] = [];
+  onLocalStoreProblem((m) => messages.push(m));
+  assert.equal(saveLocalJson('k', { a: 1 }, 'the notes', store), true);
+  assert.equal(store.data.get('k'), '{"a":1}');
+  assert.deepEqual(messages, []);
+});
+
+test('a failed save returns false and tells the user in plain words', () => {
+  const messages: string[] = [];
+  onLocalStoreProblem((m) => messages.push(m));
+  assert.equal(saveLocal('k', 'v', 'the notes', memoryStorage({ failWrites: true })), false);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /^Could not save the notes: the storage area is full\./);
+});
+
+test('problems raised before a listener exists are delivered when it registers', () => {
+  saveLocal('k', 'v', 'the notes', null);
+  const messages: string[] = [];
+  onLocalStoreProblem((m) => messages.push(m));
+  assert.deepEqual(messages, ['Could not save the notes: this window has no local storage']);
+});
+
+test('unreadable data is copied to a recovery key before anything can overwrite it', () => {
+  const store = memoryStorage();
+  store.data.set('suite', '{broken');
+  const messages: string[] = [];
+  onLocalStoreProblem((m) => messages.push(m));
+  const kept = preserveUnreadable('suite', 'suite data', store, 42);
+  assert.deepEqual(kept, { recoveryKey: 'suite__unreadable_42', locked: false });
+  assert.equal(store.data.get('suite__unreadable_42'), '{broken');
+  assert.match(messages[0], /suite__unreadable_42/);
+  // The key is not locked, so the next save may replace the unreadable original.
+  assert.equal(saveLocal('suite', '{}', 'suite data', store), true);
+});
+
+test('when the recovery copy fails, the key is locked and the stored data stays untouched', () => {
+  const store = memoryStorage();
+  store.data.set('suite', '{broken');
+  const failing = { getItem: store.getItem, setItem: () => { throw new Error('quota'); } };
+  const messages: string[] = [];
+  onLocalStoreProblem((m) => messages.push(m));
+  const kept = preserveUnreadable('suite', 'suite data', failing, 42);
+  assert.deepEqual(kept, { recoveryKey: null, locked: true });
+  // Even a storage that now accepts writes must not receive the samples over the user's data.
+  assert.equal(saveLocalJson('suite', { sample: true }, 'suite data', store), false);
+  assert.equal(store.data.get('suite'), '{broken');
+  assert.match(messages[0], /left untouched/);
+  assert.match(messages[1], /^Did not save suite data:/);
+});
+
+test('nothing stored means nothing to preserve and no lock', () => {
+  assert.deepEqual(preserveUnreadable('none', 'x', memoryStorage()), { recoveryKey: null, locked: false });
+  assert.equal(saveLocal('none', 'v', 'x', memoryStorage()), true);
+});

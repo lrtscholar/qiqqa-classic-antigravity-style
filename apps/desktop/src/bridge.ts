@@ -655,3 +655,30 @@ export async function invokeDesktopReporting<T>(
   });
   return res.ok ? res.value : null;
 }
+
+export type ReferencesPageLookup =
+  | { found: true; page: number }
+  | { found: false; page: number; reason: string };
+
+/**
+ * Finds the References page of a document for a "jump to References" action. When the desktop
+ * engine finds no heading, or fails, the caller gets the fallback page and the reason, so it can
+ * say that it opened the last page instead of claiming it found the References section.
+ */
+export async function findReferencesPage(docId: string, fallbackPage: number): Promise<ReferencesPageLookup> {
+  const page = Math.max(1, fallbackPage);
+  if (!isTauriRuntime()) {
+    return { found: false, page, reason: 'finding the References heading needs the desktop app' };
+  }
+  const res = await desktopStep<number | null>('detect_references_page', { docId }, 'search for the References page', () => {});
+  if (!res.ok) return { found: false, page, reason: `the search failed (${res.error})` };
+  if (res.value && res.value >= 1) return { found: true, page: res.value };
+  return { found: false, page, reason: 'no References heading was found' };
+}
+
+/** Toast text for a References jump: says plainly when the last page was used instead. */
+export function describeReferencesJump(lookup: ReferencesPageLookup, where: string): string {
+  return lookup.found
+    ? `${where} jumped to References (p.${lookup.page})`
+    : `${where} opened the last page (p.${lookup.page}): ${lookup.reason}`;
+}
