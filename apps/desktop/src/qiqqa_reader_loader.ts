@@ -1,0 +1,149 @@
+// Loads the PDF stream into the primary and split stages and tracks observers/timers per render.
+import { isTauriRuntime, studioCasUrl } from './bridge';
+import { loadPdfDocument } from './pdf_reader';
+import { escapeHtml } from './qiqqa_widgets';
+import { getOrBuildSyntheticPdfBytes } from './synthetic_pdf';
+import { refreshRightMetadataInPlace } from './qiqqa_reader_nav';
+import { renderOcrBannerIfNeeded } from './qiqqa_reader_ocr';
+import { paintSearchHighlightsOnSheet } from './qiqqa_reader_search';
+import { renderContinuousPdfPlaceholdersHtml, setupLazyPdfViewport } from './qiqqa_reader_stage';
+import type { ReaderSession, StageCleanupGroup } from './qiqqa_reader_types';
+
+const activeReaderCleanupGroups = new Set<StageCleanupGroup>();
+
+function disposeCleanupGroup(grp: StageCleanupGroup) {
+  grp.disposed = true;
+  for (const ob of grp.observers) ob.disconnect();
+  for (const ro of grp.resizeObservers) ro.disconnect();
+  for (const tm of grp.timers) window.clearTimeout(tm);
+  activeReaderCleanupGroups.delete(grp);
+}
+
+export function cleanupStageObservers(container: HTMLElement) {
+  for (const grp of Array.from(activeReaderCleanupGroups)) {
+    if (grp.container === container || !grp.container.isConnected) {
+      disposeCleanupGroup(grp);
+    }
+  }
+}
+
+export function mountPdfStream(rv: ReaderSession) {
+  const { container, ctx, doc, rs, extra } = rv;
+  const pdfSource = doc.localPdfBytes
+    ? { data: doc.localPdfBytes, password: extra.pdfPassword }
+    : isTauriRuntime() && doc.content_blake3
+      ? {
+          url: studioCasUrl(doc.content_blake3, 'pdf'),
+          blake3: doc.content_blake3,
+          ext: 'pdf',
+          password: extra.pdfPassword,
+        }
+      : { data: getOrBuildSyntheticPdfBytes(doc), password: extra.pdfPassword };
+
+  const cleanupGroup: StageCleanupGroup = {
+    container,
+    disposed: false,
+    observers: [],
+    resizeObservers: [],
+    timers: [],
+  };
+  activeReaderCleanupGroups.add(cleanupGroup);
+
+  void loadPdfDocument(`reader-v8-${doc.id}-${extra.pdfPassword || ''}`, pdfSource)
+    .then(async (handle) => {
+      if (cleanupGroup.disposed || !container.isConnected) return;
+      rv.loadedPdfProxy = handle.doc;
+      if (doc.page_or_spine_cnt !== handle.numPages) {
+        doc.page_or_spine_cnt = handle.numPages;
+        rv.totalPages = handle.numPages;
+        const totLbl = container.querySelector('#pr-total-pages-lbl');
+        if (totLbl) totLbl.textContent = `/ ${handle.numPages}`;
+        const hostEl = container.querySelector<HTMLElement>('#pr-pages-host');
+        if (hostEl && rs.continuousScroll && hostEl.querySelectorAll('[data-page-sheet]').length !== handle.numPages) {
+          hostEl.innerHTML = renderContinuousPdfPlaceholdersHtml(rs, handle.numPages, 'primary');
+        }
+        const secHostEl = container.querySelector<HTMLElement>('#pr-pages-host-secondary');
+        if (secHostEl && secHostEl.querySelectorAll('[data-page-sheet]').length !== handle.numPages) {
+          secHostEl.innerHTML = renderContinuousPdfPlaceholdersHtml(rs, handle.numPages, 'secondary');
+        }
+      }
+
+      const priStage = container.querySelector<HTMLElement>('#pr-stage');
+      if (priStage) {
+        rv.primaryViewportCtrl = await setupLazyPdfViewport({
+          stageEl: priStage,
+          pdfDoc: handle.doc,
+          pane: 'primary',
+          ctx,
+          extra,
+          cleanupGroup,
+          refreshRightMetadataInPlace: () => refreshRightMetadataInPlace(rv),
+          paintSearchHighlightsOnSheet: (sheet, pageNum) => paintSearchHighlightsOnSheet(rv, sheet, pageNum),
+          onPageChanged: () => renderOcrBannerIfNeeded(rv),
+          onPageHydratedInfo: (pNum, textItemCount) => {
+            if (textItemCount === 0 && !extra.ocrPages?.[pNum]?.words?.length) {
+              rv.zeroTextPages.add(pNum);
+              if (pNum === rs.page) {
+                rs.detectedScannedPdf = true;
+                renderOcrBannerIfNeeded(rv);
+              }
+            }
+          },
+          onScaleUpdated: (appliedScale) => {
+            const lbl = container.querySelector('#pr-zoom-pct-lbl');
+            if (lbl) lbl.textContent = `${Math.round(appliedScale * 100)}%`;
+          },
+          initialPage: rs.page,
+        });
+      }
+
+      const secStage = container.querySelector<HTMLElement>('#pr-stage-secondary');
+      if (secStage && !cleanupGroup.disposed && container.isConnected) {
+        rv.secondaryViewportCtrl = await setupLazyPdfViewport({
+          stageEl: secStage,
+          pdfDoc: handle.doc,
+          pane: 'secondary',
+          ctx,
+          extra,
+          cleanupGroup,
+          refreshRightMetadataInPlace: () => refreshRightMetadataInPlace(rv),
+          paintSearchHighlightsOnSheet: (sheet, pageNum) => paintSearchHighlightsOnSheet(rv, sheet, pageNum),
+          initialPage: rs.secondaryPage,
+        });
+      }
+    })
+    .catch((err) => {
+      if (cleanupGroup.disposed || !container.isConnected) return;
+      const hostEl = container.querySelector<HTMLElement>('#pr-pages-host');
+      if (hostEl) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const isPwd = /password/i.test(msg);
+        hostEl.innerHTML = `
+          <div style="max-width:540px;margin:36px auto;padding:20px;background:var(--q-surface);color:var(--q-text);border:1px solid var(--q-veryverydark);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,0.14);">
+            <h3 style="margin:0 0 8px 0;font-size:15px;">${isPwd ? '🔒 Password-Protected PDF' : '⚠ Could Not Render PDF Stream'}</h3>
+            <p style="margin:0 0 12px 0;font-size:12px;color:var(--q-muted);line-height:1.5;">${escapeHtml(msg)}</p>
+            ${
+              isPwd
+                ? `<div style="display:flex;gap:6px;margin-bottom:10px;">
+                    <input type="password" id="pr-err-pwd" placeholder="Enter PDF password…" style="flex:1;padding:5px 8px;border:1px solid var(--q-veryverydark);border-radius:4px;" />
+                    <button class="aug-small-btn primary" id="pr-err-unlock">Unlock PDF</button>
+                  </div>`
+                : ''
+            }
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="aug-small-btn primary" id="pr-err-retry">Retry Loading PDF</button>
+              ${ctx.onAttachFileToVanilla ? `<button class="aug-small-btn" id="pr-err-attach">Attach / Re-link Local PDF…</button>` : ''}
+            </div>
+          </div>
+        `;
+        hostEl.querySelector('#pr-err-unlock')?.addEventListener('click', () => {
+          const pw = (hostEl.querySelector('#pr-err-pwd') as HTMLInputElement | null)?.value || '';
+          extra.pdfPassword = pw;
+          ctx.onMutateDoc(doc);
+          ctx.onRerender();
+        });
+        hostEl.querySelector('#pr-err-retry')?.addEventListener('click', () => ctx.onRerender());
+        hostEl.querySelector('#pr-err-attach')?.addEventListener('click', () => ctx.onAttachFileToVanilla?.(doc));
+      }
+    });
+}

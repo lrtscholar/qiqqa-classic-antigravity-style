@@ -2,7 +2,7 @@
 import type { DocRecord } from './bridge';
 import { renderEpubChapterHtml } from './epub_reader';
 import type { EpubChapterPayload } from './epub_reader';
-import type { PdfReaderTabState, QiqqaReaderCtx } from './qiqqa_reader';
+import type { PdfReaderTabState, QiqqaReaderCtx } from './qiqqa_reader_types';
 import { openHighlightInspectorPopover } from './qiqqa_reader_highlights';
 import { escapeHtml } from './qiqqa_widgets';
 import type { DocExtraUserMeta, PdfHighlightItem } from './qiqqa_widgets';

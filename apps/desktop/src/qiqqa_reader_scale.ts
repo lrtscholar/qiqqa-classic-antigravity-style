@@ -1,5 +1,5 @@
 // Active highlight/box colours and the page scale for Fit Width, Fit Page and N-Up layouts.
-import type { PdfReaderTabState } from './qiqqa_reader';
+import type { PdfReaderTabState } from './qiqqa_reader_types';
 import { QIQQA_HIGHLIGHT_COLOURS } from './qiqqa_widgets';
 
 export function getActiveHighlightColor(rs: PdfReaderTabState): { hex: string; label: string } {

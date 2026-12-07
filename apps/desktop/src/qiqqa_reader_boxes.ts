@@ -1,7 +1,7 @@
 // Draggable, resizable Qiqqa box annotations, region snapshots and per-page ink overlays.
 import { getActiveBoxBorderColor } from './qiqqa_reader_scale';
 import { localYmd } from './date_local';
-import type { QiqqaReaderCtx } from './qiqqa_reader';
+import type { QiqqaReaderCtx } from './qiqqa_reader_types';
 import { openCameraActionChooserDialog } from './qiqqa_reader_epub';
 import { escapeHtml, hexToRgba, openQiqqaAnnotationEditorDialog } from './qiqqa_widgets';
 import type { DocExtraUserMeta, PdfBoxAnnotationItem } from './qiqqa_widgets';

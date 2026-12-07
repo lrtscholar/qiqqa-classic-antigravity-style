@@ -1,0 +1,187 @@
+// Shared reader types: per-tab reader state, the host callbacks (QiqqaReaderCtx) and the per-render
+// ReaderSession that the qiqqa_reader_* modules receive instead of closing over renderQiqqaReaderView locals.
+import type * as pdfjsLib from 'pdfjs-dist';
+import type { CitationNetworkDto, DocRecord, ExpeditionThemeDto } from './bridge';
+import type { EpubChapterPayload, EpubTypographyState } from './epub_reader';
+import type { DocExtraUserMeta, DocumentMetadataPanelState } from './qiqqa_widgets';
+import type { AppearanceSettings } from './theme_and_layout';
+
+export type PdfToolMode = 'hand' | 'annotation' | 'highlight' | 'ink' | 'select' | 'camera';
+export type PdfZoomLayout = '1up' | '2up' | '4up' | 'nup' | 'whole';
+export type InlinePdfSplitMode = 'none' | 'vertical' | 'horizontal';
+export type PdfFitMode = 'width' | 'page' | 'manual';
+
+export interface InPdfMatchItem {
+  page: number;
+  matchIdxOnPage: number;
+  snippet: string;
+}
+
+export interface PdfReaderTabState {
+  page: number;
+  visitedHistory: number[];
+  visitedCursor: number;
+  scale: number;
+  fitMode: PdfFitMode;
+  zoomLayout: PdfZoomLayout;
+  continuousScroll: boolean;
+  rotationDeg: number;
+  negativeMode: boolean;
+  columnCrop: boolean;
+  fullScreen: boolean;
+  leftCollapsed: boolean;
+  rightCollapsed: boolean;
+  toolMode: PdfToolMode;
+  selectBlockMode: boolean;
+  highlightColorIdx: number;
+  customHighlightHex: string;
+  useCustomHighlightHex: boolean;
+  customSemanticLabel: string;
+  highlightEraseMode: boolean;
+  boxColorIdx: number;
+  inkColor: string;
+  inkWidth: number;
+  inkEraseMode: boolean;
+  pageInkStrokes: Record<number, { color: string; width?: number; points: { x: number; y: number }[] }[]>;
+  bookmarks: Record<number, number>;
+  inPdfQuery: string;
+  inPdfHits: InPdfMatchItem[];
+  inPdfActiveIdx: number;
+  leftOpenAccordions: Record<string, boolean>;
+  showPortalSplit: boolean;
+  activePortalIdx: number;
+  inlineSplitMode: InlinePdfSplitMode;
+  inlineSplitRatio: number;
+  secondaryPage: number;
+  secondaryScale: number;
+  secondaryFitMode: PdfFitMode;
+  epubChapterIdx: number;
+  epubTypo: EpubTypographyState;
+  metaPanel: DocumentMetadataPanelState;
+  detectedScannedPdf?: boolean;
+  ocrRunning?: boolean;
+}
+
+export function createDefaultPdfReaderTabState(isNovice: boolean): PdfReaderTabState {
+  return {
+    page: 1,
+    visitedHistory: [1],
+    visitedCursor: 0,
+    scale: 1.25,
+    fitMode: 'width',
+    zoomLayout: '1up',
+    continuousScroll: true,
+    rotationDeg: 0,
+    negativeMode: false,
+    columnCrop: false,
+    fullScreen: false,
+    leftCollapsed: isNovice,
+    rightCollapsed: false,
+    toolMode: 'select',
+    selectBlockMode: false,
+    highlightColorIdx: 0,
+    customHighlightHex: '#fde047',
+    useCustomHighlightHex: false,
+    customSemanticLabel: 'Custom',
+    highlightEraseMode: false,
+    boxColorIdx: 4,
+    inkColor: '#dc2626',
+    inkWidth: 2.6,
+    inkEraseMode: false,
+    pageInkStrokes: {},
+    bookmarks: { 1: 1 },
+    inPdfQuery: '',
+    inPdfHits: [],
+    inPdfActiveIdx: 0,
+    leftOpenAccordions: { duplicates: false, citations: true, keywords: true, themes: true },
+    showPortalSplit: false,
+    activePortalIdx: 0,
+    inlineSplitMode: 'none',
+    inlineSplitRatio: 0.52,
+    secondaryPage: 1,
+    secondaryScale: 1.0,
+    secondaryFitMode: 'width',
+    epubChapterIdx: 0,
+    epubTypo: { fontFamily: 'serif', fontSizePx: 17, lineHeight: 1.7 },
+    metaPanel: {
+      activeTab: 'annotations',
+      bibtexRawMode: false,
+      collapsedPassword: true,
+      previewPage: 1,
+    },
+  };
+}
+
+export interface QiqqaReaderCtx {
+  doc: DocRecord;
+  allDocs: DocRecord[];
+  rState: PdfReaderTabState;
+  themes: ExpeditionThemeDto[] | undefined;
+  citationNet: CitationNetworkDto | null;
+  marginNotes: Record<string, string[]>;
+  ttsPlaying: boolean;
+  getExtra: (d: DocRecord) => DocExtraUserMeta;
+
+  onRerender: () => void;
+  onMutateDoc: (doc: DocRecord, addTags?: string[]) => void;
+  onSaveHighlight: (doc: DocRecord, quote: string, colorHex: string, pageOrCfi: string) => void;
+  onCreateFlashcard: (doc: DocRecord, front: string, back: string) => void;
+  onClipToNote: (doc: DocRecord, passage: string, loc: string) => void;
+  onOpenSpeedRead: (text: string, title: string) => void;
+  onToggleReadAloud: (doc: DocRecord, fullTextOverride?: string) => void;
+  onOpenSniffer: (doc: DocRecord, initialQuery?: string) => void;
+  onAutoFindBibtex: (doc: DocRecord) => void;
+  onOpenWebSearch: (query: string, engine?: 'scholar' | 'pubmed' | 'arxiv' | 'dict') => void;
+  onSearchLibrary: (query: string) => void;
+  onOpenParentLibrary: () => void;
+  onOpenExpedition: (doc: DocRecord) => void;
+  onOpenBrainstorm: (doc: DocRecord) => void;
+  onOpenAnnotationReport: (doc: DocRecord) => void;
+  onCloneDocTab: (doc: DocRecord) => void;
+  onOpenSameDocRefsSplit: (doc: DocRecord) => void;
+  onSplitWithTool?: (target: 'word' | 'sheet' | 'notes' | 'ink' | 'quarters') => void;
+  onPopOutFloating: (doc: DocRecord, page: number) => void;
+  onPopOutPortal: (doc: DocRecord, page: number) => void;
+  onOpenOtherDoc: (docId: string) => void;
+  onLinkTwoDocs: (fromId: string, toId: string) => void;
+  onCiteInWord: (doc: DocRecord, separateAuthorYear: boolean) => void;
+  onSendTableToExcel: (doc: DocRecord, lines: string[][]) => void;
+  onAttachFileToVanilla?: (doc: DocRecord) => void;
+  onMarkOcrComplete?: (doc: DocRecord, extractedText: string) => void;
+  onSendToObsidianLitNote?: (doc: DocRecord) => void;
+  onGenerateAnkiFromHighlights?: (doc: DocRecord) => void;
+  onToast: (msg: string) => void;
+}
+
+export interface StageCleanupGroup {
+  container: HTMLElement;
+  disposed: boolean;
+  observers: IntersectionObserver[];
+  resizeObservers: ResizeObserver[];
+  timers: number[];
+}
+
+export interface ReaderViewportCtrl {
+  rescaleInPlace: () => void;
+  forceHydratePage: (p: number) => Promise<void>;
+}
+
+/** State shared by the reader modules for one render of renderQiqqaReaderView. */
+export interface ReaderSession {
+  container: HTMLElement;
+  ctx: QiqqaReaderCtx;
+  doc: DocRecord;
+  rs: PdfReaderTabState;
+  extra: DocExtraUserMeta;
+  isEpub: boolean;
+  hasPdfPayload: boolean;
+  epubChapters: EpubChapterPayload[];
+  appAppearance: AppearanceSettings;
+  /** Updated once PDF.js reports the real page count. */
+  totalPages: number;
+  loadedPdfProxy: pdfjsLib.PDFDocumentProxy | null;
+  primaryViewportCtrl: ReaderViewportCtrl | null;
+  secondaryViewportCtrl: ReaderViewportCtrl | null;
+  zeroTextPages: Set<number>;
+  readerRightVisibleTabs: ('properties' | 'annotations' | 'preview')[];
+}

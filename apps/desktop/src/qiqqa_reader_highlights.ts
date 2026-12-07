@@ -1,5 +1,5 @@
 // Persistent 12-colour page highlights, the click inspector and the eraser.
-import type { QiqqaReaderCtx } from './qiqqa_reader';
+import type { QiqqaReaderCtx } from './qiqqa_reader_types';
 import { QIQQA_HIGHLIGHT_COLOURS, escapeHtml } from './qiqqa_widgets';
 import type { DocExtraUserMeta, PdfHighlightItem } from './qiqqa_widgets';
 import { setSynthesisCellValue } from './research_power_tools';
