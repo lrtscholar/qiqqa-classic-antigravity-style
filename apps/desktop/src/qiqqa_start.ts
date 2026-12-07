@@ -482,7 +482,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
             <input
               id="sp-global-search"
               class="aug-search-input"
-              placeholder="Search across all libraries (or Ctrl+K)..."
+              placeholder="Search all libraries" title="Search all libraries (Ctrl+K)"
               title="Enter your search query and press ENTER, or press Ctrl+K for Command Finder!"
             />
             <button class="aug-small-btn" id="sp-search-help" title="Show Search Syntax &amp; Grounded Q&amp;A Help" style="padding:1px 5px;">?</button>
@@ -912,7 +912,7 @@ function renderHomeHubGrid(
             <div class="q-quote-main">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;flex-wrap:wrap;">
                 <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--q-link);display:inline-flex;align-items:center;gap:5px;">
-                  ${icon('sparkles', 13)} Daily Research Inspiration &amp; Intellectual Craft
+                  ${icon('sparkles', 13)} Quotes on research
                 </span>
                 <div style="display:inline-flex;align-items:center;gap:4px;">
                   <button class="aug-small-btn" id="sp-q-shuffle" title="Next / Shuffle research quote">${icon('shuffle', 12)} Shuffle</button>
@@ -1805,7 +1805,7 @@ function openCustomizeHomeHubModal(hub: HomeHubPersistedState, onRerender: () =>
   window.addEventListener('keydown', onEsc, true);
 
   const labels: Record<HomeHubCardId, string> = {
-    quotes: 'Daily Research Inspiration, Focus Sprint & WebAudio Soundscapes',
+    quotes: 'Quotes, focus timer and background sound',
     workbenches: 'Classic Qiqqa 3D Paper Shelf & Open-Source Research Workbenches',
     libraries: 'Classic Qiqqa Library Banners & Smart Reading Queue',
     todos: 'Research To-Do List & Milestone Tracker',

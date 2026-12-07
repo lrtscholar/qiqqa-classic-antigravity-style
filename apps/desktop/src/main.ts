@@ -1090,7 +1090,7 @@ function buildCombinedFeatureAtlasItems(): AtlasFeatureItem[] {
       id: item.id.toUpperCase(),
       suite: `3D Shelf & Citation Galaxy · ${item.category}`,
       title: item.title,
-      detail: `${item.category} — 100% local hardware-accelerated interactive visualization`,
+      detail: `${item.category} — runs locally`,
       targetTab,
     });
   }
@@ -1129,7 +1129,7 @@ function buildCombinedFeatureAtlasItems(): AtlasFeatureItem[] {
       id: item.id.toUpperCase(),
       suite: `Academic Office & Stats · ${item.category}`,
       title: item.title,
-      detail: `${item.category} — Publication-grade drafting, econometrics, slides & meta-analysis`,
+      detail: `${item.category} — writing, statistics, slides and meta-analysis`,
       targetTab,
     });
   }
@@ -1859,7 +1859,7 @@ function buildPaletteActions(): PaletteActionItem[] {
     {
       id: 'power:feature-atlas',
       category: 'Research Suites',
-      title: `Feature Atlas: browse all ${buildCombinedFeatureAtlasItems().length} features`,
+      title: 'Feature list: find a tool by name',
       subtitle: 'Search and launch every capability (all themes together count as one feature)',
       keywords: 'atlas features catalog 300 347 guide help tour',
       iconName: 'sparkles',
@@ -1879,7 +1879,7 @@ function buildPaletteActions(): PaletteActionItem[] {
       id: 'suite:shelf3d',
       category: 'Research Suites',
       title: '3D Paper Shelf, Cover-Flow & Tabletop Stacks',
-      subtitle: 'Hardware-accelerated 3D perspective carousel, spine thickness, card flip & 3D piles',
+      subtitle: '3D shelf with cover flow, card flip and piles',
       keywords: '3d shelf cover flow coverflow stacks tabletop books',
       iconName: 'library',
       onExecute: ({ shiftKey }) =>
@@ -3713,30 +3713,51 @@ async function handleAddWatchFolder(recursive = true) {
 }
 
 async function handleScanWatchFolders() {
-  const added = await invokeDesktop<number>('scan_all_watch_folders', {
-    libraryId: state.activeLibraryId,
-  });
-  if (added && added > 0) await hydrateFromNativeDesktop(true);
-  setToast(`Watch Folder scan complete: ${added ?? 0} new document(s) ingested`);
+  if (!isTauriRuntime()) {
+    setToast('Watch folders are scanned by the desktop app; the browser preview cannot read local folders');
+    return;
+  }
+  try {
+    const added = await invokeDesktopOrThrow<number>('scan_all_watch_folders', { libraryId: state.activeLibraryId });
+    if (added > 0) await hydrateFromNativeDesktop(true);
+    setToast(`Watch folder scan complete: ${added} new document(s) added`);
+  } catch (err) {
+    setToast(`Watch folder scan failed: ${String(err)}`);
+  }
 }
 
 async function handleRunCloudSync() {
-  const rep = await invokeDesktop<{ ops_applied: number; files_scanned: number }>(
-    'sync_cloud_folder_ops'
-  );
-  state.lastSyncInfo = rep
-    ? `Replayed ${rep.ops_applied} CRDT ops across ${rep.files_scanned} device logs · 0 conflicts`
-    : `Synced op-logs at ${new Date().toLocaleTimeString()} · 0 conflicts · BLAKE3 CAS verified`;
+  if (!isTauriRuntime()) {
+    state.lastSyncInfo = 'Not synced: folder sync runs in the desktop app only';
+    setToast(state.lastSyncInfo);
+    renderWorkspace();
+    return;
+  }
+  try {
+    const rep = await invokeDesktopOrThrow<{ ops_applied: number; files_scanned: number }>('sync_cloud_folder_ops');
+    state.lastSyncInfo = `Synced at ${new Date().toLocaleTimeString()}: applied ${rep.ops_applied} change(s) from ${rep.files_scanned} device log(s)`;
+  } catch (err) {
+    state.lastSyncInfo = `Sync failed: ${String(err)}`;
+  }
   setToast(state.lastSyncInfo);
   renderWorkspace();
 }
 
 async function handleStartLanListener() {
-  const msg = await invokeDesktop<string>('start_lan_sync_listener', {
-    libraryId: state.activeLibraryId,
-    bindAddr: '0.0.0.0:24242',
-  });
-  state.daemonStatus.lanListener = msg ?? 'TCP 0.0.0.0:24242 (native Tauri Desktop)';
+  if (!isTauriRuntime()) {
+    setToast('Not started: the LAN listener runs in the desktop app only');
+    return;
+  }
+  try {
+    // Started only on this explicit click; peers on the local network need a reachable address.
+    const msg = await invokeDesktopOrThrow<string>('start_lan_sync_listener', {
+      libraryId: state.activeLibraryId,
+      bindAddr: '0.0.0.0:24242',
+    });
+    state.daemonStatus.lanListener = msg || 'Listening on port 24242 (visible to devices on your local network)';
+  } catch (err) {
+    state.daemonStatus.lanListener = `LAN listener failed to start: ${String(err)}`;
+  }
   state.lastSyncInfo = state.daemonStatus.lanListener;
   setToast(state.daemonStatus.lanListener);
   renderWorkspace();
@@ -4521,6 +4542,7 @@ function renderQiqqaLibraryTab(container: HTMLElement) {
     onImportThirdParty: () => void handleImportBibRis(),
     onCopyAnotherLibrary: () => openIntranetSyncAndBundleDialog(),
     onSyncLibrary: () => void handleRunCloudSync(),
+    onScanWatchFolders: () => void handleScanWatchFolders(),
     onOpenSyncDetails: () => openIntranetSyncAndBundleDialog(),
     onEditLibrary: () => {
       if (!activeLib) return;

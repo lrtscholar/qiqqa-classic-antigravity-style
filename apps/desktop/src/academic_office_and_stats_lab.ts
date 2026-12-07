@@ -19,6 +19,7 @@
 //      Power Curve SVG, Universal Effect-Size Converter, Axial Coding Matrix)
 // ============================================================================
 
+import { niceTicks, tickDecimals } from './chart_ticks';
 import { formatInTextAuthors, formatReferenceAuthors, parseAuthors, type PersonName } from './citation_format';
 import { countWords as countWordsShared } from './submission_desk_core';
 import type { DocRecord } from './bridge';
@@ -194,7 +195,11 @@ interface PrismaExclusionReason {
 interface PrismaCounts {
   dbCount: number;
   regCount: number;
+  /** Records identified via other methods (websites, organisations, citation searching): PRISMA 2020 right-hand column. */
   otherSourceCount: number;
+  /** Other-methods reports not retrieved / excluded after full-text assessment. Optional for older saved states. */
+  otherNotRetrieved?: number;
+  otherExcluded?: number;
   dupRemoved: number;
   autoRemoved: number;
   otherPreRemoved: number;
@@ -586,6 +591,28 @@ function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[]): Sli
   ];
 }
 
+// --- Sample-data marking: figures and exports made from the untouched sample data say so. ---
+const SAMPLE_MARK_TEXT = 'Sample data: made-up example from Folio Studio, not real results';
+function sameAsSample<T>(value: T, sample: T): boolean {
+  return JSON.stringify(value) === JSON.stringify(sample);
+}
+/** Adds a visible "sample data" line at the bottom-right of an SVG figure. */
+export function markSampleSvg(svg: string, isSample: boolean): string {
+  if (!isSample) return svg;
+  const w = Number(/\bwidth="([\d.]+)"/.exec(svg)?.[1] ?? 600);
+  const h = Number(/\bheight="([\d.]+)"/.exec(svg)?.[1] ?? 400);
+  // Grow the canvas by one line so the mark never sits on top of the figure.
+  const H = h + 22;
+  return svg
+    .replace(/\bheight="[\d.]+"/, `height="${H}"`)
+    .replace(/viewBox="0 0 ([\d.]+) [\d.]+"/, `viewBox="0 0 $1 ${H}"`)
+    .replace(
+      /<\/svg>\s*$/,
+      `<text x="${w - 10}" y="${H - 7}" text-anchor="end" font-size="12" font-weight="700" fill="#b91c1c">${SAMPLE_MARK_TEXT}</text></svg>`
+    );
+}
+const SAMPLE_MARK_HTML = `<div style="position:fixed;bottom:6px;right:10px;z-index:9;padding:3px 8px;border:1px solid #b91c1c;border-radius:4px;background:#fff;color:#b91c1c;font:700 12px system-ui,sans-serif;">${SAMPLE_MARK_TEXT}</div>`;
+
 function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState {
   // Cite a sample paper only for what it is actually about, and only when it is in the library.
   const cite = (key: string) => (docs.some((d) => d.citekey === key) ? ` [@${key}]` : '');
@@ -787,10 +814,12 @@ function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState {
         dbCount: 1840,
         regCount: 165,
         otherSourceCount: 42,
+        otherNotRetrieved: 3,
+        otherExcluded: 33,
         dupRemoved: 512,
         autoRemoved: 98,
         otherPreRemoved: 27,
-        screenExcluded: 1194,
+        screenExcluded: 1152,
         notRetrieved: 14,
         exclusionReasons: [
           { reason: 'Non-empirical / conceptual commentary only', count: 68 },
@@ -798,8 +827,8 @@ function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState {
           { reason: 'Insufficient variance / SE statistics for pooling', count: 29 },
           { reason: 'Overlapping cohort with primary report', count: 13 },
         ],
-        studiesIncluded: 42,
-        reportsIncluded: 48,
+        studiesIncluded: 46,
+        reportsIncluded: 54,
       },
       protocolFramework: 'CIMO',
       protocolTitle: 'Structured Knowledge Synthesis Interventions and R&D Innovation Outcomes',
@@ -1042,6 +1071,8 @@ function ensureOfficeStatsStyles(): void {
       padding: 12px 14px 24px;
     }
     .aos-figure-wrap { container-type: inline-size; }
+    .aos-fig-scroll-hint { display: none; margin: 4px 0 0; }
+    @container (max-width: 1140px) { .aos-fig-scroll-hint { display: block; } }
     /* The PRISMA figure needs about 800px to show its labels at full size; below that, the box counts move underneath it. */
     @container (max-width: 1240px) {
       .aos-grid-figure { grid-template-columns: 1fr; }
@@ -1254,7 +1285,7 @@ function ensureOfficeStatsStyles(): void {
     /* Publication figures keep their own layout: never shrink below actual size (labels stay >= 11px); scroll instead. */
     .aos-svg-figure svg {
       max-width: none;
-      width: clamp(780px, 100%, 1040px);
+      width: clamp(1100px, 100%, 1300px);
     }
     .aos-slide-stage {
       border-radius: 10px;
@@ -4341,18 +4372,25 @@ function buildCalcChartSvg(c: CalcState, evaluated: Record<string, string>): { s
       subtitle = `OLS: Ŷ = ${fmtNum(ols.alpha, 2)} + ${fmtNum(ols.beta, 3)}·X | R² = ${fmtNum(ols.r2, 3)} | t(${ols.df}) = ${fmtNum(ols.tStat, 2)}, p ${fmtP(ols.pValue)}`;
     }
 
-    const ticks = [0, 0.25, 0.5, 0.75, 1];
-    const gridMarkup = ticks
-      .map((tk) => {
-        const xv = xMin + tk * (xMax - xMin);
-        const yv = yMin + tk * (yMax - yMin);
-        return `
+    const xTicks = niceTicks(xMin, xMax, 6);
+    const yTicks = niceTicks(yMin, yMax, 6);
+    const xDec = tickDecimals(xTicks);
+    const yDec = tickDecimals(yTicks);
+    const gridMarkup =
+      xTicks
+        .map(
+          (xv) => `
           <line x1="${sx(xv).toFixed(1)}" y1="${padT}" x2="${sx(xv).toFixed(1)}" y2="${padT + plotH}" stroke="#e2e8f0" stroke-dasharray="3 3"/>
-          <text x="${sx(xv).toFixed(1)}" y="${padT + plotH + 17}" text-anchor="middle" font-size="11" fill="#475569">${fmtNum(xv, 1)}</text>
+          <text x="${sx(xv).toFixed(1)}" y="${padT + plotH + 17}" text-anchor="middle" font-size="11" fill="#475569">${xv.toFixed(xDec)}</text>`
+        )
+        .join('') +
+      yTicks
+        .map(
+          (yv) => `
           <line x1="${padL}" y1="${sy(yv).toFixed(1)}" x2="${padL + plotW}" y2="${sy(yv).toFixed(1)}" stroke="#e2e8f0" stroke-dasharray="3 3"/>
-          <text x="${padL - 8}" y="${sy(yv).toFixed(1)}" dominant-baseline="middle" text-anchor="end" font-size="11" fill="#475569">${fmtNum(yv, 1)}</text>`;
-      })
-      .join('');
+          <text x="${padL - 8}" y="${sy(yv).toFixed(1)}" dominant-baseline="middle" text-anchor="end" font-size="11" fill="#475569">${yv.toFixed(yDec)}</text>`
+        )
+        .join('');
 
     const dots = numPairs
       .map(
@@ -5086,7 +5124,7 @@ function buildStandaloneHtml5Deck(s: SlidesState, docs: DocRecord[]): string {
   const fg = s.themeId === 'oxford_navy' || s.themeId === 'midnight_keynote' ? '#f8fafc' : '#1e293b';
 
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Academic Slide Deck</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+  <style>/* Offline maths: show KaTeX's built-in MathML (rendered natively by the browser), no CDN. */ .katex-html{display:none} .katex-display{display:block;text-align:center;margin:0.6em 0}</style>
   <style>
     body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:${bg}; color:${fg}; display:flex; flex-direction:column; min-height:100vh; }
     .slide { flex:1; max-width:1040px; width:92%; margin:28px auto; padding:36px 44px; flex-direction:column; justify-content:space-between; border:1px solid rgba(128,128,128,0.28); border-radius:12px; box-sizing:border-box; }
@@ -5281,12 +5319,14 @@ function renderSlidesSubSuite(
   });
 
   host.querySelector<HTMLButtonElement>('#aos-s-exp-html5')?.addEventListener('click', () => {
-    triggerBlobDownload('academic_slide_deck.html', buildStandaloneHtml5Deck(s, ctx.docs), 'text/html;charset=utf-8');
+    const deckSample = sameAsSample(s.slides, createDefaultState(ctx.docs).slides.slides);
+    triggerBlobDownload('academic_slide_deck.html', buildStandaloneHtml5Deck(s, ctx.docs).replace('</body>', `${deckSample ? SAMPLE_MARK_HTML : ''}</body>`), 'text/html;charset=utf-8');
     ctx.onToast('Exported standalone keyboard-navigable HTML5 Slide Deck');
   });
 
   host.querySelector<HTMLButtonElement>('#aos-s-exp-handout')?.addEventListener('click', () => {
-    triggerBlobDownload('seminar_handout.html', buildPrintableHandoutHtml(s, ctx.docs), 'text/html;charset=utf-8');
+    const handoutSample = sameAsSample(s.slides, createDefaultState(ctx.docs).slides.slides);
+    triggerBlobDownload('seminar_handout.html', buildPrintableHandoutHtml(s, ctx.docs).replace('</body>', `${handoutSample ? SAMPLE_MARK_HTML : ''}</body>`), 'text/html;charset=utf-8');
     ctx.onToast('Exported printable seminar handout with lined audience note boxes');
   });
 
@@ -5371,9 +5411,9 @@ function renderSlidesSubSuite(
     });
     mainArea.querySelector<HTMLButtonElement>('#aos-p-exp-html')?.addEventListener('click', () => {
       const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(p.title)}</title>
-      <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+      <style>/* Offline maths: show KaTeX's built-in MathML (rendered natively by the browser), no CDN. */ .katex-html{display:none} .katex-display{display:block;text-align:center;margin:0.6em 0}</style>
       <style>body{font-family:system-ui,sans-serif;margin:18px;background:#f8fafc;color:#0f172a;} .aos-poster-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;} .aos-card{background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px;} .aos-card-title{font-weight:700;margin-bottom:6px;color:#1e3a8a;}</style>
-      </head><body>${renderPosterMarkup(p, ctx.docs)}</body></html>`;
+      </head><body>${renderPosterMarkup(p, ctx.docs)}${sameAsSample({ ...p, embeddedSvg: '' }, { ...createDefaultState(ctx.docs).slides.poster, embeddedSvg: '' }) ? SAMPLE_MARK_HTML : ''}</body></html>`;
       triggerBlobDownload('research_poster_3col.html', html, 'text/html;charset=utf-8');
       ctx.onToast('Exported standalone 3-Column Academic Research Poster (.html)');
     });
@@ -5585,33 +5625,39 @@ function renderSlidesSubSuite(
 
 /** Derived PRISMA 2020 box totals, plus a plain-language warning when the user's counts do not add up. */
 export function prismaTotals(p: PrismaCounts) {
-  const totalIdentified = p.dbCount + p.regCount + p.otherSourceCount;
+  // Left column: databases and registers. Right column: other methods (PRISMA 2020 template for updated searches).
+  const totalIdentified = p.dbCount + p.regCount;
   const totalPreRemoved = p.dupRemoved + p.autoRemoved + p.otherPreRemoved;
   const recordsScreened = Math.max(0, totalIdentified - totalPreRemoved);
   const reportsSought = Math.max(0, recordsScreened - p.screenExcluded);
   const reportsAssessed = Math.max(0, reportsSought - p.notRetrieved);
   const totalFullTextExcluded = p.exclusionReasons.reduce((acc, r) => acc + r.count, 0);
-  const expectedReportsIncluded = reportsAssessed - totalFullTextExcluded;
+  const otherSought = p.otherSourceCount;
+  const otherNotRetrieved = p.otherNotRetrieved ?? 0;
+  const otherAssessed = Math.max(0, otherSought - otherNotRetrieved);
+  const otherExcluded = p.otherExcluded ?? 0;
+  const expectedReportsIncluded = reportsAssessed - totalFullTextExcluded + (otherAssessed - otherExcluded);
   const problems: string[] = [];
-  if (totalPreRemoved > totalIdentified) problems.push(`More records removed before screening (${totalPreRemoved}) than identified (${totalIdentified}).`);
+  if (totalPreRemoved > totalIdentified) problems.push(`More records removed before screening (${totalPreRemoved}) than identified in databases and registers (${totalIdentified}).`);
   if (p.screenExcluded > recordsScreened) problems.push(`More records excluded at screening (${p.screenExcluded}) than screened (${recordsScreened}).`);
+  if (otherNotRetrieved > otherSought) problems.push(`Other methods: more reports not retrieved (${otherNotRetrieved}) than sought (${otherSought}).`);
+  if (otherExcluded > otherAssessed) problems.push(`Other methods: more reports excluded (${otherExcluded}) than assessed (${otherAssessed}).`);
   if (expectedReportsIncluded !== p.reportsIncluded)
     problems.push(
-      `Reports assessed (${reportsAssessed}) minus reports excluded (${totalFullTextExcluded}) is ${expectedReportsIncluded}, but reports of included studies is ${p.reportsIncluded}.`
+      `Reports included from databases (${reportsAssessed} − ${totalFullTextExcluded}) plus other methods (${otherAssessed} − ${otherExcluded}) is ${expectedReportsIncluded}, but reports of included studies is ${p.reportsIncluded}.`
     );
   if (p.studiesIncluded > p.reportsIncluded) problems.push(`Studies included (${p.studiesIncluded}) is more than reports of included studies (${p.reportsIncluded}).`);
-  return { totalIdentified, totalPreRemoved, recordsScreened, reportsSought, reportsAssessed, totalFullTextExcluded, expectedReportsIncluded, problems };
+  return {
+    totalIdentified, totalPreRemoved, recordsScreened, reportsSought, reportsAssessed, totalFullTextExcluded,
+    otherSought, otherNotRetrieved, otherAssessed, otherExcluded, expectedReportsIncluded, problems,
+  };
 }
 
 export function buildPrisma2020Svg(p: PrismaCounts): string {
-  const totalIdentified = p.dbCount + p.regCount + p.otherSourceCount;
-  const totalPreRemoved = p.dupRemoved + p.autoRemoved + p.otherPreRemoved;
-  const recordsScreened = Math.max(0, totalIdentified - totalPreRemoved);
-  const reportsSought = Math.max(0, recordsScreened - p.screenExcluded);
-  const reportsAssessed = Math.max(0, reportsSought - p.notRetrieved);
-  const totalFullTextExcluded = p.exclusionReasons.reduce((acc, r) => acc + r.count, 0);
+  const { totalIdentified, totalPreRemoved, recordsScreened, reportsSought, reportsAssessed, totalFullTextExcluded, otherSought, otherNotRetrieved, otherAssessed, otherExcluded } =
+    prismaTotals(p);
 
-  const w = 780;
+  const w = 1100;
   // Word-wrap every exclusion reason (never cut mid-word) and grow the box to fit.
   const wrapWords = (text: string, max: number): string[] => {
     const out: string[] = [];
@@ -5639,7 +5685,9 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
     .map((l, idx) => `<text x="488" y="${388 + idx * 15}" font-size="11.5" fill="#1e293b" xml:space="preserve">${escapeXml(l)}</text>`)
     .join('');
   const reasonBoxH = Math.max(114, 48 + wrapped.length * 15);
-  const h = Math.max(560, 346 + reasonBoxH + 14);
+  // The other-methods arrow joins the included box from below, clear of the exclusion-reasons box.
+  const joinY = Math.max(562, 346 + reasonBoxH + 16);
+  const h = joinY + 14;
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="font-family:system-ui,-apple-system,sans-serif;background:#ffffff;color:#0f172a;">
     <defs>
@@ -5661,10 +5709,9 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
 
     <!-- Box 1L: Identified -->
     <rect x="60" y="46" width="310" height="108" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>
-    <text x="74" y="68" font-size="12" font-weight="700">Records identified (Total N = ${totalIdentified}):</text>
-    <text x="80" y="88" font-size="11.5" fill="#1e293b">• Databases (n = ${p.dbCount})</text>
-    <text x="80" y="106" font-size="11.5" fill="#1e293b">• Registers (n = ${p.regCount})</text>
-    <text x="80" y="124" font-size="11.5" fill="#1e293b">• Citation chasing / other (n = ${p.otherSourceCount})</text>
+    <text x="74" y="68" font-size="12" font-weight="700">Records identified from (n = ${totalIdentified}):</text>
+    <text x="80" y="92" font-size="11.5" fill="#1e293b">• Databases (n = ${p.dbCount})</text>
+    <text x="80" y="112" font-size="11.5" fill="#1e293b">• Registers (n = ${p.regCount})</text>
 
     <!-- Box 1R: Removed before screening -->
     <rect x="472" y="46" width="290" height="108" rx="6" fill="#fff7ed" stroke="#ea580c" stroke-width="1.3"/>
@@ -5715,6 +5762,27 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
     <rect x="60" y="472" width="310" height="70" rx="6" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.8"/>
     <text x="74" y="497" font-size="12.5" font-weight="700" fill="#14532d">Studies included in review (n = ${p.studiesIncluded})</text>
     <text x="74" y="518" font-size="11.5" fill="#14532d">Reports of included studies (n = ${p.reportsIncluded})</text>
+
+    <!-- Right column: identification via other methods -->
+    <text x="935" y="38" text-anchor="middle" font-size="11.5" font-weight="700" fill="#475569">Other methods</text>
+    <rect x="790" y="46" width="290" height="108" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>
+    <text x="804" y="68" font-size="12" font-weight="700">Records identified from:</text>
+    <text x="810" y="92" font-size="11.5" fill="#1e293b">websites, organisations and</text>
+    <text x="810" y="110" font-size="11.5" fill="#1e293b">citation searching (n = ${otherSought})</text>
+    <line x1="935" y1="154" x2="935" y2="178" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
+    <rect x="790" y="182" width="290" height="62" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>
+    <text x="804" y="208" font-size="12" font-weight="700">Reports sought for retrieval</text>
+    <text x="804" y="227" font-size="12" fill="#1e3a8a" font-weight="600">(n = ${otherSought})</text>
+    <line x1="935" y1="244" x2="935" y2="268" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
+    <rect x="790" y="272" width="290" height="58" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>
+    <text x="804" y="297" font-size="12" font-weight="700" fill="#7f1d1d">Reports not retrieved</text>
+    <text x="804" y="315" font-size="11.5" fill="#1e293b">(n = ${otherNotRetrieved})</text>
+    <rect x="790" y="358" width="290" height="84" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>
+    <text x="804" y="384" font-size="12" font-weight="700">Reports assessed for eligibility</text>
+    <text x="804" y="402" font-size="12" fill="#1e3a8a" font-weight="600">(n = ${otherAssessed})</text>
+    <text x="804" y="426" font-size="11.5" fill="#7f1d1d">Reports excluded (n = ${otherExcluded})</text>
+    <line x1="935" y1="330" x2="935" y2="354" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
+    <path d="M 935 442 L 935 ${joinY} L 215 ${joinY} L 215 546" fill="none" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
   </svg>`;
 }
 
@@ -5832,7 +5900,8 @@ function buildForestPlotSvg(meta: MetaAnalysisOutput, measureLabel: string, null
   const pR = sx(meta.predHigh);
   const diamondPts = `${dL.toFixed(1)},${sumY} ${poolX.toFixed(1)},${sumY - 7} ${dR.toFixed(1)},${sumY} ${poolX.toFixed(1)},${sumY + 7}`;
 
-  const ticks = [-0.5, 0, 0.5, 1.0].filter((t) => t >= xMin && t <= xMax);
+  const ticks = niceTicks(xMin, xMax, 5);
+  const tickDec = tickDecimals(ticks);
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="font-family:system-ui,-apple-system,sans-serif;background:#ffffff;color:#0f172a;">
     <text x="14" y="22" font-size="14" font-weight="700">Meta-Analysis Forest Plot — ${escapeXml(measureLabel)} (${escapeXml(modelLabel)})</text>
@@ -5858,7 +5927,7 @@ function buildForestPlotSvg(meta: MetaAnalysisOutput, measureLabel: string, null
 
     <!-- X Axis & Heterogeneity Footer -->
     <line x1="${plotL}" y1="${sumY + 18}" x2="${plotR}" y2="${sumY + 18}" stroke="#475569"/>
-    ${ticks.map((tk) => `<text x="${sx(tk).toFixed(1)}" y="${sumY + 32}" text-anchor="middle" font-size="10.5" fill="#475569">${tk}</text>`).join('')}
+    ${ticks.map((tk) => `<text x="${sx(tk).toFixed(1)}" y="${sumY + 32}" text-anchor="middle" font-size="11" fill="#475569">${tk.toFixed(tickDec)}</text>`).join('')}
     <text x="14" y="${h - 12}" font-size="11" fill="#334155">
       Heterogeneity: Q(${meta.qDf}) = ${fmtNum(meta.qStat, 2)} (p ${fmtP(meta.qPValue)}), I² = ${fmtNum(meta.i2Pct, 1)}%, τ² = ${fmtNum(meta.tau2, 4)} | Test of overall effect: z = ${fmtNum(meta.zStat, 2)} (p ${fmtP(meta.pValue)})
     </text>
@@ -6025,7 +6094,8 @@ function renderPrismaStatsSubSuite(
   // --- 4A. PRISMA 2020 Flowchart & PICO / SPIDER / CIMO Protocol ---
   if (ps.subTab === 'prisma_flow') {
     const pr = ps.prisma;
-    const prismaSvg = buildPrisma2020Svg(pr);
+    const sampleDefaults = createDefaultState(ctx.docs).prismaStats;
+    const prismaSvg = markSampleSvg(buildPrisma2020Svg(pr), sameAsSample(pr, sampleDefaults.prisma));
     const fwKeys: { key: string; label: string }[] =
       ps.protocolFramework === 'PICO'
         ? [
@@ -6066,13 +6136,14 @@ function renderPrismaStatsSubSuite(
       <div class="aos-figure-wrap"><div class="aos-grid-2 aos-grid-figure">
         <div class="aos-card">
           <div class="aos-card-title">
-            <span>Publication-Ready PRISMA 2020 Flowchart SVG</span>
+            <span>PRISMA 2020 flow diagram</span>
             <div style="display:flex;gap:5px;">
               <button class="aos-btn aos-btn-sm" id="aos-pr-dl-svg">Download .svg</button>
               <button class="aos-btn aos-btn-sm" id="aos-pr-dl-png">Download 2x .png</button>
             </div>
           </div>
           <div class="aos-svg-frame aos-svg-figure" data-svg-fixed-text>${prismaSvg}</div>
+          <p class="aos-muted aos-fig-scroll-hint">The diagram is wider than this panel: scroll sideways, or use the PNG/SVG export for the full figure.</p>
         </div>
 
         <div>
@@ -6081,7 +6152,9 @@ function renderPrismaStatsSubSuite(
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
               <label class="aos-muted">Databases (n)<br/><input type="number" class="aos-input" style="width:100%" data-prf="dbCount" value="${pr.dbCount}"/></label>
               <label class="aos-muted">Registers (n)<br/><input type="number" class="aos-input" style="width:100%" data-prf="regCount" value="${pr.regCount}"/></label>
-              <label class="aos-muted">Other Sources (n)<br/><input type="number" class="aos-input" style="width:100%" data-prf="otherSourceCount" value="${pr.otherSourceCount}"/></label>
+              <label class="aos-muted">Other methods: identified (n)<br/><input type="number" class="aos-input" style="width:100%" data-prf="otherSourceCount" value="${pr.otherSourceCount}"/></label>
+              <label class="aos-muted">Other methods: not retrieved<br/><input type="number" class="aos-input" style="width:100%" data-prf="otherNotRetrieved" value="${pr.otherNotRetrieved ?? 0}"/></label>
+              <label class="aos-muted">Other methods: excluded<br/><input type="number" class="aos-input" style="width:100%" data-prf="otherExcluded" value="${pr.otherExcluded ?? 0}"/></label>
               <label class="aos-muted">Duplicates Removed<br/><input type="number" class="aos-input" style="width:100%" data-prf="dupRemoved" value="${pr.dupRemoved}"/></label>
               <label class="aos-muted">Automation Excluded<br/><input type="number" class="aos-input" style="width:100%" data-prf="autoRemoved" value="${pr.autoRemoved}"/></label>
               <label class="aos-muted">Removed for Other Reasons<br/><input type="number" class="aos-input" style="width:100%" data-prf="otherPreRemoved" value="${pr.otherPreRemoved}"/></label>
@@ -6315,8 +6388,9 @@ function renderPrismaStatsSubSuite(
   if (ps.subTab === 'meta_analysis') {
     const meta = computeMetaAnalysis(ps);
     const modelLabel = ps.metaModel === 'random_dl' ? 'DerSimonian–Laird Random-Effects' : 'Inverse-Variance Fixed-Effect';
-    const forestSvg = buildForestPlotSvg(meta, ps.metaMeasureLabel, ps.metaNullValue, modelLabel);
-    const funnelSvg = buildContourFunnelPlotSvg(meta);
+    const metaIsSample = sameAsSample(ps.metaStudies, createDefaultState(ctx.docs).prismaStats.metaStudies);
+    const forestSvg = markSampleSvg(buildForestPlotSvg(meta, ps.metaMeasureLabel, ps.metaNullValue, modelLabel), metaIsSample);
+    const funnelSvg = markSampleSvg(buildContourFunnelPlotSvg(meta), metaIsSample);
 
     stage.innerHTML = `
       <div class="aos-kpi-strip">

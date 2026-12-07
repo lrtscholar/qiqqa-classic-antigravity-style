@@ -94,15 +94,15 @@ export const SEED_DOCUMENTS: DocRecord[] = [
       'Applies Niklas Luhmann’s Zettelkasten method to scholarly reading, linking atomic literature excerpts bidirectionally into a compounding research graph.',
     excerpt_html: `
       <p><strong>EPUB CFI Anchor:</strong> <code>epubcfi(/6/14[ch04]!/4/2/8,/1:0,/1:142)</code></p>
-      <p><span class="hl-span" data-hl="hl-3">Every literature note should point directly back to its bibliographic source and durable passage anchor so insights remain verifiable during manuscript drafting.</span></p>
-      <p>Reflowable EPUB chapters adapt typography, margins, and warm sepia/dark themes without invalidating W3C TextQuoteSelector + EPUB CFI highlights (<span class="smart-jump-ref" data-portal="p-cfi">CFI Spec</span>).</p>
+      <p><span class="hl-span" data-hl="hl-3">Sample note (not a quote from the book): keep each literature note linked to its source and page so you can check it while drafting.</span></p>
+      <p>Sample note: highlights in reflowable EPUB chapters are stored as an EPUB CFI plus a text quote, so they survive font-size changes (<span class="smart-jump-ref" data-portal="p-cfi">how anchors work</span>).</p>
     `,
     portals: [
       {
         id: 'p-cfi',
-        label: 'EPUB CFI 1.1 Durable Re-Anchoring Strategy',
+        label: 'Sample note: how EPUB highlights are anchored',
         target: 'Spine Item 4 · Chapter 4',
-        caption: 'Primary structural CFI path paired with fuzzy TextQuoteSelector (prefix + exact + suffix) guarantees survival across font-size reflows.',
+        caption: 'Folio Studio help, not text from the book: each EPUB highlight stores a CFI path plus the quoted text with some words before and after, so it can be found again after the text reflows.',
       },
     ],
   },
@@ -216,7 +216,7 @@ export const SEED_SCREENING_POOL: ScreeningDoc[] = [
     authors: 'Fictional sample record',
     year: 2024,
     venue: 'Sample screening record',
-    abstract_text: 'Proposes the SAFE procedure combining random prior sampling, ELAS linear models, and consecutive-irrelevant stopping heuristics to achieve >95% recall.',
+    abstract_text: 'Fictional practice abstract: compares stopping rules for active-learning screening in a made-up review.',
     score: 0.94,
     decision: 0,
   },
@@ -292,7 +292,7 @@ export const SEED_CANVAS_NODES: CanvasBoardNode[] = [
     y: 200,
     width: 235,
     height: 104,
-    text: 'van de Schoot (2021) — ELAS\nTF-IDF + Linear SVM prioritizes unread abstracts offline on CPU.',
+    text: 'Sample card · van de Schoot et al. (2021)\nASReview ranks unread abstracts with active learning (by default TF-IDF features and a naive Bayes classifier).',
     kindTag: 'PDF · vandeschoot2021',
     color: '#166534',
   },
@@ -321,7 +321,7 @@ export const INITIAL_NOTE_MARKDOWN = `# Local-First Research Synthesis
 ## Active Recall & Reading Loop
 - Convert key PDF highlights from [[ye2022stochastic]] into atomic FSRS cards using retrievability $R(t, S) = (1 + F \\cdot t / S)^C$.
 - Pair with [[ahrens2022smart]] literature notes so every excerpt retains its exact anchor ((anchor-hl-1)).
-- Prioritized reading queue via [[vandeschoot2021open]] ELAS-Ultra Linear SVM screening.
+- Prioritized reading queue via [[vandeschoot2021open]] active-learning screening (sample note).
 
 ## Excerpt Clipped from Reader
 > Example block: select a passage in the Reader and choose Clip to Note to replace this with a real quotation and its page anchor.

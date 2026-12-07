@@ -1786,12 +1786,25 @@ body,
 }
 
 /* Touchscreen & Stylus Ergonomic Mode (`data-touch="true"`) */
-[data-touch="true"] .btn,
-[data-touch="true"] .inline-select,
-[data-touch="true"] .nav-item {
-  min-height: 36px;
+/* Every control reaches a 44×44 px touch target (WCAG 2.5.5 enhanced). */
+[data-touch="true"] :is(button, select, .btn, .inline-select, .nav-item, .aug-small-btn, [role="button"], [role="tab"], summary),
+[data-touch="true"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]) {
+  min-height: 44px;
   padding-top: 6px;
   padding-bottom: 6px;
+}
+[data-touch="true"] :is(button, .aug-small-btn, [role="button"], [role="tab"]) {
+  min-width: 44px;
+}
+[data-touch="true"] input:is([type="checkbox"], [type="radio"]) {
+  width: 22px;
+  height: 22px;
+}
+[data-touch="true"] label:has(> input:is([type="checkbox"], [type="radio"])) {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 [data-touch="true"] .split-divider.vertical {

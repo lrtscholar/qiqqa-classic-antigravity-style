@@ -191,12 +191,15 @@ export const RESEARCH_FIELDS: ResearchFieldDef[] = [
     id: 'abdc_ent_ib',
     label: 'Entrepreneurship, Innovation & Intl Business (ABDC A* & A)',
     shortLabel: 'Entrep & IB',
-    forCode: 'FoR 3507/IB',
+    forCode: 'FoR 3507',
     description: 'JIBS, Journal of Business Venturing, ETP, Research Policy, Strategic Entrepreneurship Journal, JWB, SBE',
   },
 ];
 
-// 72 Verified ABDC A*, ABDC A, Nature, and Science Journals with exact ISSNs
+// ABDC tiers follow the ABDC Journal Quality List 2022. ABDC published a 2025 list in March 2026
+// (e.g. British Journal of Management moved from A to A*); the UI says so and links to the official list.
+export const ABDC_EDITION_NOTE =
+  'ABDC tiers from the 2022 Journal Quality List. ABDC released a 2025 list in March 2026 that changed some tiers; check abdc.edu.au before relying on one.';
 export const FLAGSHIP_JOURNALS: PresetJournalDef[] = [
   // 1. Nature & Science Multidisciplinary
   { id: 'nature', fieldId: 'nature_science', title: 'Nature', shortTitle: 'Nature', issn: '0028-0836', publisher: 'Springer Nature', rank: 'Nature/Science' },
@@ -247,8 +250,8 @@ export const FLAGSHIP_JOURNALS: PresetJournalDef[] = [
   { id: 'restud', fieldId: 'abdc_econ', title: 'Review of Economic Studies', shortTitle: 'REStud', issn: '0034-6527', publisher: 'Oxford', rank: 'ABDC A*' },
   { id: 'restat', fieldId: 'abdc_econ', title: 'The Review of Economics and Statistics', shortTitle: 'REStat', issn: '0034-6535', publisher: 'MIT Press', rank: 'ABDC A*' },
   { id: 'jecon', fieldId: 'abdc_econ', title: 'Journal of Econometrics', shortTitle: 'J. Econom.', issn: '0304-4076', publisher: 'Elsevier', rank: 'ABDC A*' },
-  { id: 'jep', fieldId: 'abdc_econ', title: 'Journal of Economic Perspectives', shortTitle: 'JEP', issn: '0895-3309', publisher: 'AEA', rank: 'ABDC A' },
-  { id: 'ej', fieldId: 'abdc_econ', title: 'The Economic Journal', shortTitle: 'Econ. J.', issn: '0013-0133', publisher: 'Oxford', rank: 'ABDC A' },
+  { id: 'jep', fieldId: 'abdc_econ', title: 'Journal of Economic Perspectives', shortTitle: 'JEP', issn: '0895-3309', publisher: 'AEA', rank: 'ABDC A*' },
+  { id: 'ej', fieldId: 'abdc_econ', title: 'The Economic Journal', shortTitle: 'Econ. J.', issn: '0013-0133', publisher: 'Oxford', rank: 'ABDC A*' },
 
   // 6. Marketing & Consumer Research (ABDC A* & A)
   { id: 'jm', fieldId: 'abdc_mktg', title: 'Journal of Marketing', shortTitle: 'J. Mark.', issn: '0022-2429', publisher: 'SAGE', rank: 'ABDC A*' },
@@ -809,7 +812,7 @@ export async function syncAbdcAndNaturePoolInBackground(
       const sel =
         'DOI,title,author,published,published-online,published-print,issued,container-title,volume,issue,page,abstract,URL,type,is-referenced-by-count,ISSN';
       const issnFilter = batchIssns.map((i) => `issn:${i}`).join(',');
-      const url = `https://api.crossref.org/works?filter=${issnFilter},type:journal-article,from-pub-date:2025-01-01,until-pub-date:${untilPubDate}&sort=published&order=desc&rows=50&select=${sel}&mailto=polite@foliostudio.org`;
+      const url = `https://api.crossref.org/works?filter=${issnFilter},type:journal-article,from-pub-date:2025-01-01,until-pub-date:${untilPubDate}&sort=published&order=desc&rows=50&select=${sel}`;
 
       const ctrl = new AbortController();
       const timer = window.setTimeout(() => ctrl.abort(), 7500);
@@ -1093,6 +1096,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
             </button>
           </div>
         </div>
+        <p class="jw-edition-note" style="margin:4px 0 0;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(ABDC_EDITION_NOTE)}</p>
 
         <!-- Instant Local Filter Bar (Selects strictly among already-downloaded articles in < 1ms!) -->
         <div style="padding:7px 12px;background:var(--q-surface);border-bottom:1px solid var(--q-verydark);display:flex;align-items:center;gap:8px;flex-wrap:wrap;">

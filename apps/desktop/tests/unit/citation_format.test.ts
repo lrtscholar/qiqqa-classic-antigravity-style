@@ -48,3 +48,21 @@ test('BibTeX entry types follow the venue', () => {
   assert.equal(inferBibType('Self-published (2nd ed.)', 'vanilla'), 'book');
   assert.equal(inferBibType('Nature Human Behaviour', 'pdf'), 'article');
 });
+
+test('journals named "Proceedings …" are articles, not conference papers', () => {
+  assert.equal(inferBibType('Proceedings of the National Academy of Sciences', 'pdf'), 'article');
+  assert.equal(inferBibType('Proceedings of the Royal Society B: Biological Sciences', 'pdf'), 'article');
+  assert.equal(inferBibType('Proceedings of the IEEE', 'pdf'), 'article');
+  assert.equal(inferBibType('Proceedings of the Annual Meeting of the ACL', 'pdf'), 'inproceedings');
+});
+
+test('APA-style author lists with initials are parsed into people', () => {
+  assert.deepEqual(parseAuthors('Cohen, W. M., & Levinthal, D. A.'), [
+    { family: 'Cohen', given: 'W. M.' },
+    { family: 'Levinthal', given: 'D. A.' },
+  ]);
+  assert.deepEqual(parseAuthors('Ye, Jarrett; Su, Jingyong'), [
+    { family: 'Ye', given: 'Jarrett' },
+    { family: 'Su', given: 'Jingyong' },
+  ]);
+});

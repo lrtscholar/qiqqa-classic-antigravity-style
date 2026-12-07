@@ -464,16 +464,18 @@ Links back to [[Zettel 20a — Identification vs Estimation]] and [[MOC — Scho
         status: 'literature',
         citekey: 'vaswani2017attention',
       },
-      body: `# Literature Synthesis — Scaled Dot-Product Attention & Grounded Retrieval
+      body: `# Sample literature note — Scaled dot-product attention
+
+> [!note] Sample note. The citekey below is not in your sample library, so it shows as not found.
 
 > [!evidence] Architectural Equation
 > Multi-head attention projects queries $Q$, keys $K$, and values $V$ across $h$ subspaces with scaling factor $1 / \\sqrt{d_k}$:
 
 $$\\mathrm{Attention}(Q, K, V) = \\mathrm{softmax}\\!\\left(\\frac{Q K^T}{\\sqrt{d_k}}\\right) V$$
 
-## Extracted Claims & Commentary
-- Hybrid BM25 lexical + dense cosine retrieval prevents hallucinated citations when paired with verifiable sentence anchors.
-- Connects methodologically to [[MOC — Scholarly Synthesis & Causal Inference]].`,
+## My comments (not claims from the paper)
+- Idea to test: pairing keyword and vector search might make it easier to find the exact passage behind a citation.
+- Connects to [[MOC — Scholarly Synthesis & Causal Inference]].`,
       createdAt: nowIso,
       updatedAt: nowIso,
     },
@@ -1827,6 +1829,11 @@ function ensureKnowledgeSuiteStyles(): void {
       cursor: pointer;
       border-bottom: 1px dashed color-mix(in srgb, var(--q-link, #2c4f9e) 55%, transparent);
     }
+    .fks-citekey-missing {
+      color: var(--q-text);
+      font-weight: 600;
+      margin-left: 6px;
+    }
     .fks-wikilink.is-missing {
       opacity: 0.78;
       border-bottom-style: dotted;
@@ -2857,7 +2864,10 @@ function executeDataviewQueryHtml(
           title: n.title,
           folder: n.folder,
           status: n.frontmatter.status,
-          citekey: n.frontmatter.citekey,
+          citekey:
+            n.frontmatter.citekey && !findDocByCitekeyOrId(docs, n.frontmatter.citekey)
+              ? `${n.frontmatter.citekey} (not in library)`
+              : n.frontmatter.citekey,
           tags: n.frontmatter.tags,
           updatedat: n.updatedAt.slice(0, 10),
           createdat: n.createdAt.slice(0, 10),
@@ -4137,7 +4147,7 @@ function renderObsidianSubSuite(
         <input class="fks-input" id="obs-aliases-input" aria-label="Aliases" value="${escapeHtml(activeNote.frontmatter.aliases.join(', '))}" placeholder="comma-separated" style="width:130px;padding:2px 6px;font-size:max(11px, calc(11px * var(--q-fs, 1)));" />
         <span style="color:var(--q-muted);font-weight:600;margin-left:6px;">Citekey:</span>
         <input class="fks-input" id="obs-citekey-input" aria-label="Citekey" value="${escapeHtml(activeNote.frontmatter.citekey)}" placeholder="@citekey" style="width:105px;padding:2px 6px;font-size:max(11px, calc(11px * var(--q-fs, 1)));" />
-        ${matchedDoc ? `<button class="fks-btn fks-btn-xs fks-btn-primary" data-fks-open-doc="${escapeHtml(matchedDoc.id)}">↗ PDF</button>` : ''}
+        ${matchedDoc ? `<button class="fks-btn fks-btn-xs fks-btn-primary" data-fks-open-doc="${escapeHtml(matchedDoc.id)}">↗ PDF</button>` : activeNote.frontmatter.citekey.trim() ? `<span class="fks-citekey-missing" role="status">⚠ @${escapeHtml(activeNote.frontmatter.citekey.trim())} is not in your library</span>` : ''}
       </div>
 
       <!-- Formatting & Slash Toolbar -->

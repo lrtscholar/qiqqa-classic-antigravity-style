@@ -78,3 +78,22 @@ test('Looseleaf is the default theme and Classic Qiqqa Powder Blue is one click 
   await expect(page.locator('html')).toHaveAttribute('data-ll-style', '0');
   await ctx.close();
 });
+
+test('touchscreen mode gives every visible control a 44px touch target', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Open Active Research Library');
+  await page.evaluate(() => document.documentElement.setAttribute('data-touch', 'true'));
+  await page.waitForTimeout(200);
+  const small = await page.evaluate(() => {
+    const out: string[] = [];
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>('button, select, [role="button"], [role="tab"], .aug-small-btn'))) {
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      if (r.width === 0 || r.height === 0 || cs.visibility === 'hidden' || r.bottom < 0 || r.top > innerHeight) continue;
+      if (r.height < 43.5 || r.width < 43.5) out.push(`${(el.getAttribute('aria-label') || el.textContent || el.id || el.className).trim().slice(0, 30)} ${Math.round(r.width)}x${Math.round(r.height)}`);
+    }
+    return out;
+  });
+  expect(small).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});

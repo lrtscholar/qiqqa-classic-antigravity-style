@@ -10,6 +10,21 @@ export interface PersonName {
 export function parseAuthors(raw: string): PersonName[] {
   const text = (raw || '').trim();
   if (!text) return [];
+  // APA-style list: "Cohen, W. M., & Levinthal, D. A." — surnames alternate with initials.
+  const isInitials = (t: string) => /^(?:[A-Z][a-z]?\.[\s-]*)+$/.test(t);
+  if (!text.includes(';') && !/ and /i.test(text)) {
+    const toks = text.split(',').map((t) => t.trim().replace(/^&\s*/, '')).filter(Boolean);
+    if (toks.length >= 2 && toks.filter(isInitials).length >= Math.floor(toks.length / 2) && toks.some(isInitials)) {
+      const out: PersonName[] = [];
+      for (let i = 0; i < toks.length; i++) {
+        if (i + 1 < toks.length && isInitials(toks[i + 1])) {
+          out.push({ family: toks[i], given: toks[i + 1] });
+          i++;
+        } else out.push({ family: toks[i], given: '' });
+      }
+      return out;
+    }
+  }
   const parts = text.includes(';')
     ? text.split(';')
     : / and /i.test(text)
@@ -99,6 +114,8 @@ export function formatInTextAuthors(people: PersonName[], joiner: '&' | 'and' = 
 /** Picks a BibTeX entry type from a record's venue and document kind. */
 export function inferBibType(venue: string, docKind: string): string {
   const v = venue || '';
+  // Journals whose titles start with "Proceedings" are still journals.
+  if (/proceedings of the (national academy|royal society)|^proc\.? (natl|r\.? soc|ieee)|proceedings of the ieee|^pnas\b/i.test(v)) return 'article';
   if (/proceedings|conference|symposium|workshop|\b(KDD|SIGIR|ECIR|CHI|ACL|EMNLP|NeurIPS|ICML|ICLR)\b/i.test(v)) return 'inproceedings';
   if (/arxiv|preprint|web application|software|github/i.test(v)) return 'misc';
   if (docKind === 'vanilla' || docKind.startsWith('epub') || /press|publishing|self-published/i.test(v)) return 'book';

@@ -288,7 +288,8 @@ export interface QiqqaLibraryCtx {
   onAddVanilla: () => void;
   onImportThirdParty: () => void;
   onCopyAnotherLibrary?: () => void;
-  onSyncLibrary: (full: boolean) => void;
+  onSyncLibrary: () => void;
+  onScanWatchFolders: () => void;
   onOpenSyncDetails: () => void;
   onEditLibrary: () => void;
   onDeleteLibrary: () => void;
@@ -630,17 +631,23 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
                             ${d.rating > 0 ? `<span>-</span><span style="color:var(--q-star);" title="Rating">${'★'.repeat(d.rating)}</span>` : ''}
                             <span>-</span>
                             ${d.page_or_spine_cnt > 0 ? `<span title="Page count &amp; estimated reading duration">${d.page_or_spine_cnt} pp (~${estMins}m)</span>` : '<span>no pages</span>'}
-                            <button data-cat-fav="${escapeHtml(d.id)}" style="border:none;background:none;cursor:pointer;font-size:13px;padding:0 2px;color:${d.is_favourite ? 'var(--q-star)' : 'var(--q-muted)'};" title="Toggle Favourite">${d.is_favourite ? '★' : '☆'}</button>
+                            <button class="q-fav-btn" data-cat-fav="${escapeHtml(d.id)}" aria-pressed="${d.is_favourite ? 'true' : 'false'}" aria-label="Favourite" style="color:${d.is_favourite ? 'var(--q-star)' : 'var(--q-muted)'};" title="Toggle Favourite">${d.is_favourite ? '★' : '☆'}</button>
                           </div>
                         </div>
                       </div>
 
-                      <div
+                      ${
+                        swatch
+                          ? `<button
+                        type="button"
                         class="q-theme-swatch-bar"
                         data-cat-swatch="${escapeHtml(d.id)}"
                         style="background:${swatch};"
-                        title="Expedition Theme Distribution — click to inspect in Expedition"
-                      ></div>
+                        aria-label="Themes this paper belongs to: open in Expedition"
+                        title="Themes this paper belongs to: click to open in Expedition"
+                      ></button>`
+                          : ''
+                      }
                     </div>
                     ${
                       lookOpen
@@ -918,9 +925,9 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
             : ctx.onToast('Select documents in source library and choose Copy to Library'),
       },
       {
-        label: 'Recover unregistered PDFs in this library',
+        label: 'Scan watch folders for new PDFs',
         iconName: 'sync',
-        onClick: () => ctx.onSyncLibrary(true),
+        onClick: () => ctx.onScanWatchFolders(),
       },
     ]);
   });
@@ -928,8 +935,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   const btnSync = container.querySelector<HTMLElement>('#lc-btn-sync');
   btnSync?.addEventListener('click', () => {
     openPopupBelowButton(btnSync, [
-      { label: 'Full Sync (Metadata + Documents)', iconName: 'sync', onClick: () => ctx.onSyncLibrary(true) },
-      { label: 'Partial Sync (Metadata Only)', iconName: 'sync', onClick: () => ctx.onSyncLibrary(false) },
+      { label: 'Sync now (apply changes from your other devices)', iconName: 'sync', onClick: () => ctx.onSyncLibrary() },
       { label: 'Create/Join Intranet Sync-Point & LAN P2P', iconName: 'settings', onClick: ctx.onOpenSyncDetails },
       { kind: 'separator' },
       { label: 'Edit Library Details', iconName: 'notes', onClick: ctx.onEditLibrary },

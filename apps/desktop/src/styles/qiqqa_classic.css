@@ -550,7 +550,7 @@ select option {
   justify-content: center;
   gap: 4px;
   padding: 2px 8px;
-  min-height: 23px;
+  min-height: 24px; /* WCAG 2.5.8 minimum target size */
   border: 1px solid var(--q-veryverydark);
   border-radius: 4px;
   background: linear-gradient(180deg, var(--q-surface), var(--q-light));
@@ -1023,7 +1023,19 @@ select option {
   flex-shrink: 0;
 }
 
+.q-fav-btn {
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-size: max(15px, calc(15px * var(--q-fs, 1)));
+  line-height: 1;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 4px;
+}
+
 .q-theme-swatch-bar {
+  padding: 0;
   width: 20px;
   border: 1px solid var(--q-veryverydark);
   border-radius: 2px;

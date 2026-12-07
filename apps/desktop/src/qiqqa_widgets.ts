@@ -108,19 +108,15 @@ export function getDocThemeSwatchGradient(
   docIndex: number,
   themes: ExpeditionThemeDto[] | undefined
 ): string {
-  if (!themes || themes.length === 0) {
-    return 'linear-gradient(180deg, var(--q-verylight), var(--q-base))';
-  }
+  // No themes computed yet, or the paper belongs to none: no bar (never imply a membership).
+  if (!themes || themes.length === 0) return '';
   const matching: string[] = [];
   themes.forEach((t, idx) => {
     if (t.doc_indices.includes(docIndex)) {
       matching.push(getQiqqaTopicColour(idx, themes.length));
     }
   });
-  if (matching.length === 0) {
-    const fallbackColor = getQiqqaTopicColour(docIndex % themes.length, themes.length);
-    return `linear-gradient(180deg, ${fallbackColor} 0%, ${fallbackColor} 45%, var(--q-verylight) 45%, var(--q-verylight) 100%)`;
-  }
+  if (matching.length === 0) return '';
   const step = 100 / matching.length;
   const stops = matching
     .map((col, idx) => `${col} ${(idx * step).toFixed(1)}%, ${col} ${((idx + 1) * step).toFixed(1)}%`)

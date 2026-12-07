@@ -3,6 +3,7 @@
 // Projections + Hybrid BM25F + RRF + MMR Retrieval + Optional Local Ollama/llama.cpp Bridge
 // + 8 Offline-First Scholarly Research Copilot Tools.
 
+import { checkModelCitations } from './llm_citation_check';
 import type { DocRecord } from './bridge';
 import { CPU_AI_LAB_CATALOG_ITEMS, CPU_AI_LAB_FEATURE_CATALOG } from './suite_catalogs';
 
@@ -1688,7 +1689,7 @@ interface GroundedQaSentence {
   title: string;
   page: number;
   verbatimQuote: string;
-  verificationKind: 'Exact Substring Verified' | 'Token-Grounded';
+  verificationKind: 'Exact quote' | 'Close word match';
   overlapPct: number;
 }
 
@@ -1761,7 +1762,7 @@ function synthesizeGroundedMultiPaperQa(
       title: h.title,
       page: h.page,
       verbatimQuote: verbatim,
-      verificationKind: isSubstring ? 'Exact Substring Verified' : 'Token-Grounded',
+      verificationKind: isSubstring ? 'Exact quote' : 'Close word match',
       overlapPct: isSubstring ? 100 : 94,
     });
   }
@@ -2970,6 +2971,9 @@ function ensureCpuAiLabStyles(): void {
       grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
       gap: 4px 10px;
     }
+    .cai-llm-checks { margin: 6px 0 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: 6px; }
+    .cai-llm-check { line-height: 1.45; }
+    .cai-llm-check .cai-badge { white-space: normal; }
     .cai-quote-box {
       border-left: 3px solid var(--q-link);
       padding: 6px 10px;
@@ -3343,8 +3347,8 @@ function renderGroundedQaToolHtml(state: CpuAiLabPersistedState, ctx: CpuSemanti
   return `
     <div class="cai-card cai-card-alt">
       <div class="cai-row-between">
-        <strong>Strict Grounded Multi-Paper Q&amp;A (Zero-Hallucination Citation Mode)</strong>
-        <span class="cai-badge cai-badge-accent">Every Sentence Carries Verified [@citekey, p.X]</span>
+        <strong>Multi-paper Q&amp;A from cited passages</strong>
+        <span class="cai-badge cai-badge-accent">Each answer line quotes a passage from your library</span>
       </div>
       <div class="cai-row" style="flex-wrap:nowrap;">
         <input type="text" class="cai-input" id="cai-qa-input" placeholder="Ask a cross-paper synthesis question..." value="${escapeHtml(state.qaQuestion || defaultQ)}" />
@@ -3358,10 +3362,24 @@ function renderGroundedQaToolHtml(state: CpuAiLabPersistedState, ctx: CpuSemanti
       state.qaLlmOverride
         ? `<div class="cai-card">
             <div class="cai-row-between">
-              <strong>Live Local CPU LLM Grounded Synthesis (${escapeHtml(state.connector.chatModel)})</strong>
-              <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-clear-qa-llm">Dismiss LLM Layer</button>
+              <strong>Local model answer (${escapeHtml(state.connector.chatModel)}): check each sentence</strong>
+              <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-clear-qa-llm">Dismiss model answer</button>
             </div>
-            <div class="cai-quote-box" style="white-space:pre-wrap;">${escapeHtml(state.qaLlmOverride)}</div>
+            ${(() => {
+              const given = synthesizeGroundedMultiPaperQa(state.qaQuestion, ctx.items, state.engine).hits.slice(0, 6).map((h) => ({ citekey: h.citekey, page: h.page, snippet: h.snippet }));
+              const checks = checkModelCitations(state.qaLlmOverride, given);
+              const label: Record<string, string> = {
+                supported: '✓ Words match the cited passage',
+                weak: '⚠ Cited passage does not say this',
+                'unknown-source': '✗ Cites a passage the model was not given',
+                'no-citation': '✗ No citation',
+              };
+              const ok = checks.filter((c) => c.status === 'supported').length;
+              return `<p class="cai-muted">${ok} of ${checks.length} sentence(s) share most of their words with the passage they cite. Word overlap is a first check, not proof: read the passage before you rely on a sentence.</p>
+                <ol class="cai-llm-checks">${checks
+                  .map((c) => `<li class="cai-llm-check is-${c.status}"><span>${escapeHtml(c.sentence)}</span> <span class="cai-badge">${label[c.status]}${c.status === 'supported' || c.status === 'weak' ? ` (${c.overlapPct}%)` : ''}</span></li>`)
+                  .join('')}</ol>`;
+            })()}
           </div>`
         : ''
     }
@@ -4348,14 +4366,14 @@ export function renderCpuSemanticLlmLabTab(
         .join('\n\n');
       const out = await generateLocalCpuLlmText(
         state.connector,
-        'You are a strict zero-hallucination scholarly Q&A engine. Every single sentence MUST end with an inline citation [@citekey, p.X] taken exclusively from the provided passages.',
+        'Answer only from the provided passages. End every sentence with the citation [@citekey, p.X] of the passage it comes from. If the passages do not answer the question, say so.',
         `Question: ${state.qaQuestion}\n\nRetrieved Passages:\n${contextBlock}`
       );
       if (out.ok && out.text) {
         state.qaLlmOverride = out.text;
-        ctx.onToast('Local CPU LLM grounded synthesis complete.');
+        ctx.onToast('Local model answered. Each sentence is checked against the passage it cites.');
       } else {
-        ctx.onToast(`Local LLM offline (${out.error ?? 'unreachable'}) — deterministic Zero-Hallucination answer active.`);
+        ctx.onToast(`Local LLM offline (${out.error ?? 'unreachable'}) — showing the quoted-passage answer only.`);
       }
       saveLabState(state);
       renderAll();
@@ -4366,13 +4384,22 @@ export function renderCpuSemanticLlmLabTab(
       const md = [
         `---`,
         `title: "Grounded Q&A — ${q.replace(/"/g, "'")}"`,
-        `tags: [folio-ai-lab, zero-hallucination-qa]`,
+        `tags: [folio-ai-lab, cited-qa]`,
         `---`,
         `# ${q}`,
         ``,
-        ...(state.qaLlmOverride ? [`## Local CPU LLM Synthesis\n\n${state.qaLlmOverride}\n`] : []),
-        `## Verified Grounded Claims`,
-        ...sentences.map((s) => `- **${s.section}:** ${s.statement}\n  - *Verified Quote (${s.verificationKind}):* "${s.verbatimQuote}"`),
+        ...(state.qaLlmOverride
+          ? [
+              `## Local model answer (unverified; checked by word overlap)\n`,
+              ...checkModelCitations(
+                state.qaLlmOverride,
+                synthesizeGroundedMultiPaperQa(q, ctx.items, state.engine).hits.slice(0, 6).map((h) => ({ citekey: h.citekey, page: h.page, snippet: h.snippet }))
+              ).map((c) => `- ${c.sentence} — *${c.status === 'supported' ? `matches cited passage (${c.overlapPct}% word overlap)` : c.status === 'weak' ? `cited passage does not say this (${c.overlapPct}% overlap)` : c.status === 'unknown-source' ? 'cites a passage the model was not given' : 'no citation'}*`),
+              ``,
+            ]
+          : []),
+        `## Answer lines quoted from your library`,
+        ...sentences.map((s) => `- **${s.section}:** ${s.statement}\n  - *Quote (${s.verificationKind}):* "${s.verbatimQuote}"`),
       ].join('\n');
       if (ctx.onSendToNotes) {
         ctx.onSendToNotes(md, `Grounded Q&A: ${q.slice(0, 44)}`);
