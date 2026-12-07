@@ -31,6 +31,36 @@ window.__folioAudit = function () {
     if((cs.overflow==='hidden'||cs.overflowX==='hidden')&&cs.textOverflow!=='ellipsis'&&el.scrollWidth>el.clientWidth+2&&cs.whiteSpace==='nowrap')
       clipped.push({t:el.textContent.trim().slice(0,40),id:el.id,cls:String(el.className||'').slice(0,30)});
   }
+  // SVG text contrast: fill against the last opaque shape drawn under its centre (or the page behind the chart).
+  for(const t of document.querySelectorAll('svg text')){
+    const tx=(t.textContent||'').trim(); if(tx.length<2||t.closest('[data-audit-skip]')) continue;
+    const cs=getComputedStyle(t); if(cs.visibility==='hidden'||cs.display==='none'||Number(cs.opacity)<0.4) continue;
+    const b=t.getBoundingClientRect(); if(b.width<2||b.bottom<0||b.top>innerHeight||b.right<0||b.left>innerWidth) continue;
+    const fg=parse(cs.fill); if(!fg||fg.a<0.4) continue;
+    const svg=t.ownerSVGElement; if(!svg) continue;
+    const cx=b.left+b.width/2, cy=b.top+b.height/2; let bg=null;
+    for(const sh of svg.querySelectorAll('rect,circle,ellipse,path,polygon')){
+      if(sh.compareDocumentPosition(t)&Node.DOCUMENT_POSITION_PRECEDING) continue;
+      const sb=sh.getBoundingClientRect(); if(cx<sb.left||cx>sb.right||cy<sb.top||cy>sb.bottom) continue;
+      if(sh.tagName!=='rect'&&sh.tagName!=='circle'&&sh.tagName!=='ellipse') continue;
+      const f=parse(getComputedStyle(sh).fill); const fo=Number(getComputedStyle(sh).fillOpacity||1);
+      if(f&&f.a*fo>=0.9) bg=f;
+    }
+    const bgs=bg?[bg]:bgsOf(svg); if(!bgs||!bgs.length) continue;
+    let ratio=Infinity; for(const g of bgs){const f=fg.a<1?blend(fg,g):fg; const L1=lum(f),L2=lum(g); ratio=Math.min(ratio,(Math.max(L1,L2)+0.05)/(Math.min(L1,L2)+0.05));}
+    const m=t.getScreenCTM(); const px=parseFloat(cs.fontSize)*(m?Math.hypot(m.a,m.b):1); const bold=Number(cs.fontWeight)>=700; const large=px>=24||(bold&&px>=18.66);
+    const need=aaa?(large?4.5:7):(large?3:4.5); checked++;
+    if(ratio<need-0.005) fails.push({t:'svg: '+tx.slice(0,36),ratio:+ratio.toFixed(2),cls:'svg-text',id:''});
+  }
+  // Placeholder text is text too: it must meet the same contrast as the field's normal text.
+  for(const el of document.querySelectorAll('input[placeholder],textarea[placeholder]')){
+    if(el.value||!el.placeholder.trim()||el.closest('[data-audit-skip]')) continue;
+    const r=el.getBoundingClientRect(); if(r.width<2||r.height<2||r.bottom<0||r.top>innerHeight) continue;
+    const fg=parse(getComputedStyle(el,'::placeholder').color); const bgs=bgsOf(el); if(!fg||!bgs||!bgs.length) continue;
+    let ratio=Infinity; for(const g of bgs){const f=fg.a<1?blend(fg,g):fg; const L1=lum(f),L2=lum(g); ratio=Math.min(ratio,(Math.max(L1,L2)+0.05)/(Math.min(L1,L2)+0.05));}
+    const need=aaa?7:4.5; checked++;
+    if(ratio<need-0.005) fails.push({t:'placeholder: '+el.placeholder.slice(0,30),ratio:+ratio.toFixed(2),cls:String(el.className||'').slice(0,30),id:el.id});
+  }
   // SVG labels: visible <text> boxes inside the same <svg> must not overlap each other.
   const svgOverlaps=[];
   for(const svg of document.querySelectorAll('svg')){

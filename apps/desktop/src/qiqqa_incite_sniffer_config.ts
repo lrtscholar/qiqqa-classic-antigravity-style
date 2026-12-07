@@ -6,6 +6,8 @@
 // 5. Qiqqa SpeedRead (`SpeedReadControl.xaml` — #FFFFEE cream RSVP with WPM/CPM & 1..9 font sizes)
 // 6. Qiqqa Configuration (`ConfigurationControl.xaml`, Shift+F1 — all 9 Classic sections + CPU Model Packs & Daemons)
 
+import { crossrefItemToCandidate, type ScholarlySniffCandidate } from './crossref_core';
+export { crossrefItemToCandidate, type ScholarlySniffCandidate } from './crossref_core';
 import {
   isTauriRuntime,
   studioCasUrl,
@@ -368,10 +370,10 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
       <div style="flex:1;min-height:0;display:flex;flex-direction:row;overflow:hidden;">
         <div style="flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden;background:var(--q-surface);">
           <div class="q-sub-tabs">
-            <button class="q-sub-tab ${st.subTab === 'library' ? 'active' : ''}" data-inc-tab="library">Cite papers from your library (${targetDocs.length})</button>
-            <button class="q-sub-tab ${st.subTab === 'recommended' ? 'active' : ''}" data-inc-tab="recommended">Cite papers recommended by Qiqqa InCite</button>
-            <button class="q-sub-tab ${st.subTab === 'cluster' ? 'active' : ''}" data-inc-tab="cluster">Edit current citation cluster (${st.clusterItems.length || activeCiteDocs.length})</button>
-            <button class="q-sub-tab ${st.subTab === 'csl_editor' ? 'active' : ''}" data-inc-tab="csl_editor">Qiqqa CSL Editor</button>
+            <button class="q-sub-tab ${st.subTab === 'library' ? 'active' : ''}" data-inc-tab="library" title="Cite papers from your library">Your library (${targetDocs.length})</button>
+            <button class="q-sub-tab ${st.subTab === 'recommended' ? 'active' : ''}" data-inc-tab="recommended" title="Cite papers recommended by Qiqqa InCite">Recommended</button>
+            <button class="q-sub-tab ${st.subTab === 'cluster' ? 'active' : ''}" data-inc-tab="cluster" title="Edit the current citation cluster">Cluster (${st.clusterItems.length || activeCiteDocs.length})</button>
+            <button class="q-sub-tab ${st.subTab === 'csl_editor' ? 'active' : ''}" data-inc-tab="csl_editor" title="Qiqqa CSL style editor">CSL editor</button>
           </div>
 
           <div style="flex:1;min-height:0;overflow-y:auto;">
@@ -405,9 +407,9 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
                             <span class="q-cat-authors">${escapeHtml(d.authors_display)}</span>
                             <span class="q-cat-pub">${escapeHtml(st.useAbbreviations ? abbreviateVenue(d.venue) : d.venue)}</span>
                           </div>
-                          <div class="q-cat-line3">
+                          <div class="q-cat-line3 inc-line3">
                             <span class="q-cat-tags">@${escapeHtml(d.citekey)}${d.tags.length ? ` · ${escapeHtml(d.tags.join('; '))}` : ''}</span>
-                            <span style="display:inline-flex;gap:4px;">
+                            <span class="inc-row-actions">
                               <button class="aug-small-btn" data-inc-quick-cite="${escapeHtml(d.id)}">Cite (${escapeHtml(formatSingleAuthorShort(d.authors_display))}, ${d.year ?? 'n.d.'})</button>
                               <button class="aug-small-btn" data-inc-edit-cluster="${escapeHtml(d.id)}">p. / Prefix…</button>
                             </span>
@@ -428,7 +430,7 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
                   .map(
                     ({ doc: d, score, matched }) => `
                   <div class="q-cat-item ${selDoc?.id === d.id ? 'selected' : ''}" data-inc-doc="${escapeHtml(d.id)}" style="margin-bottom:6px;border:1px solid var(--q-verydark);">
-                    <span class="q-cat-score-btn">${Math.min(99, 35 + score * 12)}%</span>
+                    <span class="q-cat-score-btn" title="Number of words shared with your manuscript">${score} shared</span>
                     <div class="q-cat-center">
                       <div class="q-cat-line1">
                         <span class="q-cat-title">${escapeHtml(d.title)}</span>
@@ -439,7 +441,7 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
                         <span class="q-cat-pub">${escapeHtml(d.venue)}</span>
                       </div>
                       <div class="q-cat-line3">
-                        <span>Matched manuscript terms: <strong>${matched.length > 0 ? escapeHtml(matched.join(', ')) : 'general topic'}</strong></span>
+                        <span>Matched manuscript terms: <strong>${matched.length > 0 ? escapeHtml(matched.join(', ')) : 'none'}</strong></span>
                         <button class="aug-small-btn primary" data-inc-quick-cite="${escapeHtml(d.id)}">+ Add Citation</button>
                       </div>
                     </div>
@@ -1167,16 +1169,6 @@ export function openPopupInCiteModal(
 // 2. QIQQA BIBTEX SNIFFER (`GoogleBibTexSnifferControl.xaml`, Ctrl+B)
 // ============================================================================
 
-export interface ScholarlySniffCandidate {
-  title: string;
-  authors: string;
-  year: number | null;
-  venue: string;
-  doi: string | null;
-  citekey: string;
-  bibtex: string;
-  source: string;
-}
 
 export interface QiqqaSnifferState {
   currentDocId: string;
@@ -1212,51 +1204,27 @@ export function createDefaultSnifferState(firstDocId: string, initialQuery = '')
   };
 }
 
-export async function queryCrossrefCandidates(query: string): Promise<ScholarlySniffCandidate[]> {
+/** Searches Crossref. `error` is set when Crossref could not be reached, so callers can tell "offline" from "no results". */
+export async function searchCrossref(
+  query: string,
+  existingCitekeys: Iterable<string> = []
+): Promise<{ candidates: ScholarlySniffCandidate[]; error: string | null }> {
   const q = query.trim();
-  if (!q) return [];
+  if (!q) return { candidates: [], error: null };
   try {
     const url = `https://api.crossref.org/works?query=${encodeURIComponent(q)}&rows=6`;
     const resp = await fetch(url, { headers: { Accept: 'application/json' } });
-    if (!resp.ok) return [];
-    const data = (await resp.json()) as {
-      message?: {
-        items?: {
-          title?: string[];
-          author?: { family?: string; given?: string }[];
-          issued?: { 'date-parts'?: number[][] };
-          'container-title'?: string[];
-          DOI?: string;
-        }[];
-      };
-    };
-    const items = data.message?.items ?? [];
-    return items.map((it) => {
-      const title = it.title?.[0] ?? 'Untitled Scholarly Record';
-      const authors =
-        (it.author ?? [])
-          .map((a) => (a.family && a.given ? `${a.family}, ${a.given}` : a.family || 'Unknown'))
-          .join(' and ') || 'Unknown Author';
-      const year = it.issued?.['date-parts']?.[0]?.[0] ?? null;
-      const venue = it['container-title']?.[0] ?? 'Scholarly Venue';
-      const doi = it.DOI ?? null;
-      const firstSurname = (it.author?.[0]?.family ?? 'ref').toLowerCase().replace(/[^a-z0-9]/g, '');
-      const citekey = `${firstSurname || 'ref'}${year ?? ''}`;
-      const bibtex = `@article{${citekey},\n  title = {${title}},\n  author = {${authors}},\n  journal = {${venue}},\n  year = {${year ?? ''}}${doi ? `,\n  doi = {${doi}}` : ''}\n}`;
-      return {
-        title,
-        authors: authors.replace(/ and /g, '; '),
-        year,
-        venue,
-        doi,
-        citekey,
-        bibtex,
-        source: 'Crossref Live API',
-      };
-    });
+    if (!resp.ok) return { candidates: [], error: `Crossref answered with HTTP ${resp.status}` };
+    const data = (await resp.json()) as { message?: { items?: Parameters<typeof crossrefItemToCandidate>[0][] } };
+    const used = new Set(existingCitekeys);
+    return { candidates: (data.message?.items ?? []).map((it) => crossrefItemToCandidate(it, used)), error: null };
   } catch {
-    return [];
+    return { candidates: [], error: 'Crossref could not be reached (offline or blocked)' };
   }
+}
+
+export async function queryCrossrefCandidates(query: string): Promise<ScholarlySniffCandidate[]> {
+  return (await searchCrossref(query)).candidates;
 }
 
 export interface QiqqaSnifferCtx {
@@ -1276,7 +1244,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
     if (st.poolHasPdfOnly && d.doc_kind !== 'pdf') return false;
     const isSkipped = st.skippedDocIds.has(d.id);
     const isValidated = st.validatedDocIds.has(d.id);
-    const isMissing = !d.citekey || !d.year || d.authors_display === 'Unknown Author';
+    const isMissing = !d.citekey || !d.year || (d.authors_display === 'Unknown Author' || !d.authors_display.trim());
     if (isSkipped) return st.poolSkipped;
     if (isMissing) return st.poolMissing;
     return st.poolValidated || isValidated;
@@ -1400,7 +1368,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
         <!-- Upper-Right: Goodness-of-Fit Green BibTeXEditorControl -->
         <div style="display:flex;flex-direction:column;overflow:auto;padding:8px;background:var(--q-surface);">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-            <strong>Step 2: BibTeX Record (${bibComplete ? '✓ Valid — Goodness-of-Fit Verified' : 'Incomplete Metadata'})</strong>
+            <strong>Step 2: BibTeX Record (${bibComplete ? '✓ Key fields filled in' : 'Missing key fields'})</strong>
             <button class="aug-small-btn" id="snf-toggle-raw">${st.rawMode ? 'Switch to Form Grid' : '⇄ Raw BibTeX'}</button>
           </div>
           <div class="bibtex-editor-box ${bibComplete ? '' : 'missing'}" style="flex:1;display:flex;flex-direction:column;">
@@ -1422,9 +1390,9 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
       <!-- Bottom Half: Live Crossref / OpenAlex / DOI Scholarly BibTeX Search & 1-Click Import -->
       <div style="flex:0.95;min-height:0;display:flex;flex-direction:column;background:var(--q-verylight);overflow:hidden;">
         <div style="display:flex;gap:6px;align-items:center;padding:6px 10px;background:var(--q-base);border-bottom:1px solid var(--q-veryverydark);">
-          <strong>Scholarly Sniffer Query:</strong>
-          <input id="snf-query-input" type="text" value="${escapeHtml(st.query)}" style="flex:1;padding:4px 7px;border:1px solid var(--q-veryverydark);background:var(--q-surface);" placeholder="Title, authors, DOI, or arXiv ID..." />
-          <button class="aug-small-btn primary" id="snf-run-search">${st.loading ? 'Sniffing…' : 'Search Crossref & Scholar'}</button>
+          <strong>Crossref search:</strong>
+          <input id="snf-query-input" type="text" aria-label="Crossref search terms" value="${escapeHtml(st.query)}" style="flex:1;padding:4px 7px;border:1px solid var(--q-veryverydark);background:var(--q-surface);" placeholder="Title, authors, DOI, or arXiv ID..." />
+          <button class="aug-small-btn primary" id="snf-run-search">${st.loading ? 'Searching Crossref…' : 'Search Crossref'}</button>
           <button class="aug-small-btn" id="snf-enrich-doi" title="Run Rust TLS Crossref/OpenAlex/S2/arXiv identifier resolver">Resolve Exact DOI/arXiv</button>
         </div>
 
@@ -1432,7 +1400,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
           ${
             st.candidates.length === 0
               ? `<div style="padding:18px;text-align:center;color:var(--q-muted);">
-                  Click <strong>Search Crossref &amp; Scholar</strong> (or select text on the PDF above) to fetch live BibTeX candidates for <em>${escapeHtml(doc.title)}</em>.
+                  Click <strong>Search Crossref</strong> (or select text on the PDF above) to fetch live BibTeX candidates for <em>${escapeHtml(doc.title)}</em>.
                 </div>`
               : st.candidates
                   .map(
@@ -1506,11 +1474,16 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
   const runSniffQuery = async () => {
     st.loading = true;
     ctx.onRerender();
-    const remote = await queryCrossrefCandidates(st.query);
+    const { candidates: remote, error } = await searchCrossref(
+      st.query,
+      ctx.docs.map((d) => d.citekey)
+    );
     st.loading = false;
     st.candidates = remote;
-    if (remote.length === 0) {
-      ctx.onToast('No remote Crossref matches — try selecting a shorter title phrase or exact DOI');
+    if (error) {
+      ctx.onToast(`${error}. Your library is unchanged; try again when you are online.`);
+    } else if (remote.length === 0) {
+      ctx.onToast('Crossref found no matches. Try a shorter title phrase or the exact DOI.');
     }
     ctx.onRerender();
   };
@@ -1859,8 +1832,14 @@ export function renderQiqqaWebBrowserView(
   const execSearch = async () => {
     wState.loading = true;
     onRerender();
-    wState.liveResults = await queryCrossrefCandidates(wState.searchQuery);
+    const res = await searchCrossref(wState.searchQuery);
+    wState.liveResults = res.candidates;
     wState.loading = false;
+    if (res.error) {
+      onToast(`${res.error}. Nothing was imported.`);
+      onRerender();
+      return;
+    }
     const engineLabel = activeSearcher?.title ?? 'Crossref';
     onToast(
       activeSearcher && activeSearcher.id !== 'crossref'
@@ -2665,12 +2644,12 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
                 <button class="aug-small-btn" id="cfg-reset-sidebars">↺ Reset All Sidebar Sizes &amp; Positions</button>
               </div>
             </div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(185px,1fr));gap:6px;">
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:6px;">
               ${CURATED_THEMES.map(
                 (t) => `
-                <button class="aug-small-btn ${appSettings.themeId === t.id ? 'primary' : ''}" data-cfg-theme-id="${t.id}" style="padding:5px 8px;justify-content:flex-start;">
+                <button class="aug-small-btn ${appSettings.themeId === t.id ? 'primary' : ''}" data-cfg-theme-id="${t.id}" aria-pressed="${appSettings.themeId === t.id}" style="padding:5px 8px;justify-content:flex-start;text-align:left;height:auto;min-height:28px;">
                   <span style="display:inline-block;width:13px;height:13px;background:${t.base};border:1.5px solid ${t.link};border-radius:2px;flex-shrink:0;"></span>
-                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</span>
+                  <span style="white-space:normal;overflow-wrap:anywhere;">${escapeHtml(t.name.replace(/^\d+\.\s*/, ''))}</span>
                 </button>`
               ).join('')}
             </div>

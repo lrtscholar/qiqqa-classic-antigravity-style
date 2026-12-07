@@ -191,7 +191,7 @@ export function loadFocusProductivityState(): FocusProductivityPersisted {
       },
     ],
     quickScratchpad:
-      '## Quick Research Scratchpad (Alt+N)\n- Key mechanism in @ye2022stochastic: retrievability decay follows power-law forgetting curve.\n- Compare against local-first citation graph clustering in @woelfle2024local.',
+      '## Quick Research Scratchpad (Alt+N)\n- Key mechanism in @ye2022stochastic: retrievability decay follows power-law forgetting curve.\n- Compare against local-first citation graph clustering in @woelfle2019local.',
     dailyActivityByYmd: seededActivity,
     dailyWritingGoalWords: 500,
   };

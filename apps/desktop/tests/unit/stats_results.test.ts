@@ -21,7 +21,8 @@ function defaultSheet() {
 
 test('Calc summary formulas match independently computed statistics', () => {
   const ev = evaluateSpreadsheetGrid(defaultSheet());
-  assert.equal(Number(ev['14:2']), 12, 'COUNT of data rows');
+  assert.equal(Number(ev['19:2']), 12, 'COUNT of data rows');
+  assert.equal(ev['18:7'], '8', 'a SUM of whole numbers shows no decimals');
   close(Number(ev['14:3']), 14.016667); // AVERAGE(RD_Intensity)
   close(Number(ev['15:3']), 4.394177); // sample STDEV
   close(Number(ev['16:3']), 13.75); // MEDIAN

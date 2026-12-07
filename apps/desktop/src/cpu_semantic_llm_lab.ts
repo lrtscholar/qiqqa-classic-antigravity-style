@@ -3270,7 +3270,7 @@ function renderSearchToolHtml(
         </div>
       </div>
       <div class="cai-row-between cai-muted">
-        <span title="Search purpose prefix: ${escapeHtml(formatEmbeddingGemmaTaskPrefix(state.engine.task).trim())}">Searched <strong>${detailed.totalPassages}</strong> passages in <strong>${detailed.elapsedMs} ms</strong>, matching by meaning and keywords.</span>
+        <span title="Search purpose prefix: ${escapeHtml(formatEmbeddingGemmaTaskPrefix(state.engine.task).trim())}">Searched <strong>${detailed.totalPassages}</strong> passages in <strong>${detailed.elapsedMs} ms</strong>, matching by word overlap (hashed word vectors) and keywords (BM25). No neural model is used.</span>
         <span>${detailed.queryConcepts.length > 0 ? `Also searched for related terms: <strong>${escapeHtml(detailed.queryConcepts.join(' • '))}</strong>` : 'Matched on word stems, word fragments and vector similarity'}</span>
       </div>
     </div>
@@ -3302,15 +3302,15 @@ function renderSearchToolHtml(
             <div class="cai-quote-box">${highlightQueryTermsHtml(h.snippet, defaultQuery)}</div>
             <div class="cai-score-bars">
               <div>
-                <div class="cai-row-between cai-muted"><span title="Cosine similarity of ${state.engine.dim}-number hashed vectors">Meaning match</span><span class="cai-mono">${h.denseScore.toFixed(3)}</span></div>
+                <div class="cai-row-between cai-muted"><span title="Cosine similarity of ${state.engine.dim}-number hashed bag-of-words vectors (0 to 1). This measures shared words and word pieces, not meaning.">Word-vector match</span><span class="cai-mono">${h.denseScore.toFixed(3)}</span></div>
                 <div class="cai-bar-track"><div class="cai-bar-fill" style="width:${densePct}%;"></div></div>
               </div>
               <div>
-                <div class="cai-row-between cai-muted"><span title="BM25F keyword score">Keyword match</span><span class="cai-mono">${h.bm25Score.toFixed(2)}</span></div>
+                <div class="cai-row-between cai-muted"><span title="BM25F keyword score. Bars are scaled to the best result in this list.">Keyword match</span><span class="cai-mono">${h.bm25Score.toFixed(2)}</span></div>
                 <div class="cai-bar-track"><div class="cai-bar-fill-alt" style="width:${bm25Pct}%;"></div></div>
               </div>
               <div>
-                <div class="cai-row-between cai-muted"><span title="Reciprocal Rank Fusion of both rankings">Combined rank</span><span class="cai-mono">${h.rrfScore.toFixed(4)}</span></div>
+                <div class="cai-row-between cai-muted"><span title="Reciprocal Rank Fusion of both rankings. Bars are scaled to the best result in this list.">Combined score (relative to top)</span><span class="cai-mono">${h.rrfScore.toFixed(4)}</span></div>
                 <div class="cai-bar-track"><div class="cai-bar-fill" style="width:${rrfPct}%;"></div></div>
               </div>
             </div>

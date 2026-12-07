@@ -55,6 +55,7 @@ export function drawLiveCitationNetwork(
 
   const rendered: RenderedGraphNode[] = [];
   let edges: [number, number][] = [];
+  let isExampleGraph = false;
 
   if (network && network.analysis.nodes.length > 0) {
     const rawNodes = network.analysis.nodes;
@@ -113,13 +114,14 @@ export function drawLiveCitationNetwork(
       }
     }
   } else {
-    // Clean educational showcase graph when vault has 0 citation edges yet
+    // Example graph when the library has no citation links yet; it is labelled as an example on the canvas.
+    isExampleGraph = true;
     const demo = [
       { key: 'wozniak1994', label: 'Wozniak (1994) SM-2', rx: 0.16, ry: 0.45, rad: 22, c: 0, pr: 0.21, inn: 3, out: 0 },
       { key: 'ye2022', label: 'Ye et al. (2022) FSRS', rx: 0.40, ry: 0.28, rad: 29, c: 0, pr: 0.29, inn: 2, out: 2 },
       { key: 'ahrens2022', label: 'Ahrens (2022) Smart Notes', rx: 0.40, ry: 0.68, rad: 21, c: 1, pr: 0.16, inn: 2, out: 1 },
       { key: 'vandeschoot2021', label: 'van de Schoot (2021) ASReview', rx: 0.66, ry: 0.30, rad: 26, c: 2, pr: 0.18, inn: 2, out: 1 },
-      { key: 'woelfle2024', label: 'Wölfle (2024) Local CitNet', rx: 0.66, ry: 0.68, rad: 23, c: 2, pr: 0.14, inn: 1, out: 2 },
+      { key: 'woelfle2019', label: 'Wölfle (2019) Local CitNet', rx: 0.66, ry: 0.68, rad: 23, c: 2, pr: 0.14, inn: 1, out: 2 },
       { key: 'liu2025', label: 'Liu (2025) XY-Cut++', rx: 0.86, ry: 0.48, rad: 19, c: 3, pr: 0.11, inn: 0, out: 2 },
     ];
     for (const d of demo) {
@@ -186,6 +188,11 @@ export function drawLiveCitationNetwork(
     ctx.fillStyle = ink;
     ctx.font = '600 11.5px Georgia, serif';
     ctx.fillText(n.label, Math.max(8, n.x - n.rad - 12), n.y + n.rad + 16);
+  }
+  if (isExampleGraph) {
+    ctx.fillStyle = ink;
+    ctx.font = '600 12px system-ui, sans-serif';
+    ctx.fillText('Example graph: your library has no citation links yet. Import references to see your own.', 12, 20);
   }
   ctx.restore();
   return rendered;

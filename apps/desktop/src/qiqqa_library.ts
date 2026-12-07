@@ -15,6 +15,9 @@ import type {
   LibraryRecord,
 } from './bridge';
 import { icon } from './icons';
+import { SEED_DOCUMENTS } from './data';
+
+const SEED_DOC_IDS = new Set(SEED_DOCUMENTS.map((d) => d.id));
 import {
   estimateReadingMinutes,
   loadSmartCollections,
@@ -522,6 +525,11 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
             </div>
           </div>
 
+          ${
+            ctx.allDocs.some((d) => SEED_DOC_IDS.has(d.id))
+              ? `<div class="q-sample-library-note" role="note">Sample library: these ${ctx.allDocs.filter((d) => SEED_DOC_IDS.has(d.id)).length} records are real publications with notes, ratings and PDF pages written as examples. The PDF text is placeholder text, not the published paper. Add your own papers with Add PDFs; delete the samples whenever you like.</div>`
+              : ''
+          }
           ${
             activeFilterParts.length > 0
               ? `

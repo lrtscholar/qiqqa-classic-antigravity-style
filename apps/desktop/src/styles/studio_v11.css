@@ -452,7 +452,7 @@
 }
 .qiqqa-statusbar .sb-ellipsis {
   display: inline-block;
-  max-width: 26ch;
+  max-width: 40ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -585,4 +585,54 @@
   height: 10px;
   border-radius: 50%;
   display: inline-block;
+}
+
+.q-sample-library-note {
+  padding: 4px 10px;
+  font-size: max(11.5px, calc(11.5px * var(--q-fs, 1)));
+  color: var(--q-text);
+  background: color-mix(in srgb, var(--q-star, #b45309) 12%, var(--q-surface));
+  border-bottom: 1px solid var(--q-verydark);
+}
+
+/* Placeholder text meets text contrast in every theme (value computed per theme in theme_and_layout.ts). */
+input::placeholder,
+textarea::placeholder {
+  color: var(--q-placeholder, #5b6470) !important;
+  opacity: 1 !important;
+}
+
+/* InCite rows: the cite buttons move under the citekey when the pane is narrow instead of squeezing into tall stacks. */
+.inc-line3 {
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+.inc-row-actions {
+  display: inline-flex;
+  gap: 4px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.inc-row-actions .aug-small-btn {
+  white-space: nowrap;
+}
+.q-sub-tabs {
+  flex-wrap: wrap;
+}
+
+/* Wide screens: the compliance check gets two thirds of the width with its checks in two columns; planner and streak stack beside it. */
+@media (min-width: 1800px) {
+  .sd-root {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) !important;
+  }
+  .sd-root > .sd-card:first-child {
+    grid-row: span 3;
+  }
+  .sd-root .sd-checks {
+    columns: 2;
+    column-gap: 18px;
+  }
+  .sd-root .sd-check {
+    break-inside: avoid;
+  }
 }

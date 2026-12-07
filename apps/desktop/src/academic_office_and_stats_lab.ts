@@ -331,8 +331,9 @@ export function createDefaultCalcCells(): Record<string, string> {
   });
   // Live formula summary block (rows 14-18). Every row label states exactly what its cells compute.
   const cols = ['C', 'D', 'E', 'F', 'G', 'H'];
-  cells['14:1'] = 'Mean (col B: count)';
-  cells['14:2'] = '=COUNT(C2:C13)';
+  cells['14:1'] = 'Mean';
+  cells['19:1'] = 'N (data rows)';
+  cells['19:2'] = '=COUNT(C2:C13)';
   cells['15:1'] = 'SD';
   cells['16:1'] = 'MEDIAN';
   cols.forEach((c, i) => {
@@ -341,7 +342,7 @@ export function createDefaultCalcCells(): Record<string, string> {
     cells[`16:${i + 3}`] = `=MEDIAN(${c}2:${c}13)`;
   });
   cells['17:1'] = 'Regression: Log_Patents on RD';
-  cells['17:2'] = 'r, slope, intercept, R²';
+  cells['17:2'] = 'C: r · D: slope · E: intercept · F: R²';
   cells['17:3'] = '=CORREL(C2:C13, D2:D13)';
   cells['17:4'] = '=SLOPE(D2:D13, C2:C13)';
   cells['17:5'] = '=INTERCEPT(D2:D13, C2:C13)';
@@ -1208,6 +1209,27 @@ function ensureOfficeStatsStyles(): void {
       outline: 2px solid var(--q-link);
       outline-offset: -2px;
     }
+    .aos-prisma-warn, .aos-prisma-ok {
+      margin: 0 0 8px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      color: var(--q-text);
+      font-size: max(12px, calc(12px * var(--q-fs, 1)));
+    }
+    .aos-prisma-warn { background: color-mix(in srgb, #dc2626 12%, var(--q-surface)); border: 1px solid #dc2626; }
+    .aos-prisma-warn ul { margin: 4px 0 0 18px; padding: 0; }
+    .aos-prisma-ok { background: color-mix(in srgb, #16a34a 10%, var(--q-surface)); border: 1px solid #16a34a; }
+    .aos-sample-notice {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 6px 14px;
+      background: color-mix(in srgb, var(--q-star, #b45309) 14%, var(--q-surface));
+      color: var(--q-text);
+      border-bottom: 1px solid color-mix(in srgb, var(--q-text) 20%, transparent);
+      font-size: max(12px, calc(12.5px * var(--q-fs, 1)));
+    }
     .aos-svg-frame {
       background: var(--q-surface);
       border: 1px solid color-mix(in srgb, var(--q-text) 18%, transparent);
@@ -1895,7 +1917,8 @@ export function evaluateSpreadsheetGrid(state: CalcState): Record<string, string
         switch (fn) {
           case 'SUM': {
             const ns = allNums();
-            return fmtNum(ns.reduce((a, b) => a + b, 0), 3);
+            const total = ns.reduce((a, b) => a + b, 0);
+            return Number.isInteger(total) ? String(total) : fmtNum(total, 3);
           }
           case 'COUNT':
           case 'COUNTA': {
@@ -2557,7 +2580,7 @@ interface WriterTemplateMeta {
 const WRITER_TEMPLATES: readonly WriterTemplateMeta[] = [
   {
     id: 'abdc_amj',
-    label: 'ABDC / Academy of Management (AMJ / SMJ)',
+    label: 'Academy of Management style (AMJ / AMR)',
     defaultTargetWords: 10000,
     defaultCiteStyle: 'amj',
     latexClass: '\\documentclass[12pt,letterpaper]{article}\n\\usepackage{setspace}\\doublespacing',
@@ -3756,7 +3779,7 @@ function renderWriterSubSuite(
             diag.passiveSentences.length > 0
               ? `<div style="margin-top:7px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"><strong>Passive-Voice Highlights:</strong>
                   <ul style="margin:3px 0 0 16px;padding:0;">
-                    ${diag.passiveSentences.slice(0, 3).map((s) => `<li>${escapeHtml(s.slice(0, 95))}${s.length > 95 ? '…' : ''}</li>`).join('')}
+                    ${diag.passiveSentences.slice(0, 3).map((raw) => raw.replace(/[*_`#>]+/g, '').replace(/\[@[^\]]+\]/g, '').replace(/\s+/g, ' ').trim()).map((s) => `<li>${escapeHtml(s.slice(0, 95))}${s.length > 95 ? '…' : ''}</li>`).join('')}
                   </ul></div>`
               : ''
           }
@@ -4164,7 +4187,7 @@ function buildDelimitedFromCalc(c: CalcState, evaluated: Record<string, string>,
   return lines.join('\n');
 }
 
-const SUMMARY_LABEL_RE = /^(MEAN|MEDIAN|SD|STDEV|OLS|REGRESSION|SUMMARY|TOTAL|TESTS)\b/i;
+const SUMMARY_LABEL_RE = /^(?:(?:MEAN|MEDIAN|SD|STDEV|OLS|REGRESSION|SUMMARY|TOTAL|TESTS)\b|N \()/i;
 
 /**
  * Last data row of the sheet. The data block ends at the first summary row: a row whose first cell is a
@@ -5536,6 +5559,26 @@ function renderSlidesSubSuite(
 // 13. Sub-Workbench 4: PRISMA 2020, Meta-Analysis & StatCheck SVG Generators
 // ============================================================================
 
+/** Derived PRISMA 2020 box totals, plus a plain-language warning when the user's counts do not add up. */
+export function prismaTotals(p: PrismaCounts) {
+  const totalIdentified = p.dbCount + p.regCount + p.otherSourceCount;
+  const totalPreRemoved = p.dupRemoved + p.autoRemoved + p.otherPreRemoved;
+  const recordsScreened = Math.max(0, totalIdentified - totalPreRemoved);
+  const reportsSought = Math.max(0, recordsScreened - p.screenExcluded);
+  const reportsAssessed = Math.max(0, reportsSought - p.notRetrieved);
+  const totalFullTextExcluded = p.exclusionReasons.reduce((acc, r) => acc + r.count, 0);
+  const expectedReportsIncluded = reportsAssessed - totalFullTextExcluded;
+  const problems: string[] = [];
+  if (totalPreRemoved > totalIdentified) problems.push(`More records removed before screening (${totalPreRemoved}) than identified (${totalIdentified}).`);
+  if (p.screenExcluded > recordsScreened) problems.push(`More records excluded at screening (${p.screenExcluded}) than screened (${recordsScreened}).`);
+  if (expectedReportsIncluded !== p.reportsIncluded)
+    problems.push(
+      `Reports assessed (${reportsAssessed}) minus reports excluded (${totalFullTextExcluded}) is ${expectedReportsIncluded}, but reports of included studies is ${p.reportsIncluded}.`
+    );
+  if (p.studiesIncluded > p.reportsIncluded) problems.push(`Studies included (${p.studiesIncluded}) is more than reports of included studies (${p.reportsIncluded}).`);
+  return { totalIdentified, totalPreRemoved, recordsScreened, reportsSought, reportsAssessed, totalFullTextExcluded, expectedReportsIncluded, problems };
+}
+
 export function buildPrisma2020Svg(p: PrismaCounts): string {
   const totalIdentified = p.dbCount + p.regCount + p.otherSourceCount;
   const totalPreRemoved = p.dupRemoved + p.autoRemoved + p.otherPreRemoved;
@@ -5569,7 +5612,7 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
   }
   if (shownReasons < p.exclusionReasons.length) wrapped.push(`+ ${p.exclusionReasons.length - shownReasons} more reason(s) in the table`);
   const reasonLines = wrapped
-    .map((l, idx) => `<text x="488" y="${388 + idx * 15}" font-size="11.5" fill="#334155" xml:space="preserve">${escapeXml(l)}</text>`)
+    .map((l, idx) => `<text x="488" y="${388 + idx * 15}" font-size="11.5" fill="#1e293b" xml:space="preserve">${escapeXml(l)}</text>`)
     .join('');
   const reasonBoxH = Math.max(114, 48 + wrapped.length * 15);
   const h = Math.max(560, 346 + reasonBoxH + 14);
@@ -5577,7 +5620,7 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="font-family:system-ui,-apple-system,sans-serif;background:#ffffff;color:#0f172a;">
     <defs>
       <marker id="prisma-arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-        <path d="M0,0 L8,4 L0,8 Z" fill="#334155"/>
+        <path d="M0,0 L8,4 L0,8 Z" fill="#1e293b"/>
       </marker>
     </defs>
     <text x="${w / 2}" y="24" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">PRISMA 2020 Systematic Review Flow Diagram</text>
@@ -5587,59 +5630,59 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
     <text x="28" y="103" text-anchor="middle" font-size="11" font-weight="700" fill="#1e3a8a" transform="rotate(-90 28 103)">IDENTIFICATION</text>
 
     <rect x="14" y="176" width="28" height="278" rx="5" fill="#fef3c7" stroke="#f59e0b"/>
-    <text x="28" y="315" text-anchor="middle" font-size="11" font-weight="700" fill="#92400e" transform="rotate(-90 28 315)">SCREENING</text>
+    <text x="28" y="315" text-anchor="middle" font-size="11" font-weight="700" fill="#78350f" transform="rotate(-90 28 315)">SCREENING</text>
 
     <rect x="14" y="466" width="28" height="78" rx="5" fill="#dcfce7" stroke="#22c55e"/>
-    <text x="28" y="505" text-anchor="middle" font-size="11" font-weight="700" fill="#166534" transform="rotate(-90 28 505)">INCLUDED</text>
+    <text x="28" y="505" text-anchor="middle" font-size="11" font-weight="700" fill="#14532d" transform="rotate(-90 28 505)">INCLUDED</text>
 
     <!-- Box 1L: Identified -->
     <rect x="60" y="46" width="310" height="108" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>
     <text x="74" y="68" font-size="12" font-weight="700">Records identified (Total N = ${totalIdentified}):</text>
-    <text x="80" y="88" font-size="11.5" fill="#334155">• Databases (n = ${p.dbCount})</text>
-    <text x="80" y="106" font-size="11.5" fill="#334155">• Registers (n = ${p.regCount})</text>
-    <text x="80" y="124" font-size="11.5" fill="#334155">• Citation chasing / other (n = ${p.otherSourceCount})</text>
+    <text x="80" y="88" font-size="11.5" fill="#1e293b">• Databases (n = ${p.dbCount})</text>
+    <text x="80" y="106" font-size="11.5" fill="#1e293b">• Registers (n = ${p.regCount})</text>
+    <text x="80" y="124" font-size="11.5" fill="#1e293b">• Citation chasing / other (n = ${p.otherSourceCount})</text>
 
     <!-- Box 1R: Removed before screening -->
     <rect x="472" y="46" width="290" height="108" rx="6" fill="#fff7ed" stroke="#ea580c" stroke-width="1.3"/>
-    <text x="486" y="68" font-size="12" font-weight="700" fill="#9a3412">Removed before screening (n = ${totalPreRemoved}):</text>
-    <text x="490" y="88" font-size="11.5" fill="#334155">• Duplicate records (n = ${p.dupRemoved})</text>
-    <text x="490" y="106" font-size="11.5" fill="#334155">• Automation ineligible (n = ${p.autoRemoved})</text>
-    <text x="490" y="124" font-size="11.5" fill="#334155">• Other reasons (n = ${p.otherPreRemoved})</text>
+    <text x="486" y="68" font-size="12" font-weight="700" fill="#7c2d12">Removed before screening (n = ${totalPreRemoved}):</text>
+    <text x="490" y="88" font-size="11.5" fill="#1e293b">• Duplicate records (n = ${p.dupRemoved})</text>
+    <text x="490" y="106" font-size="11.5" fill="#1e293b">• Automation ineligible (n = ${p.autoRemoved})</text>
+    <text x="490" y="124" font-size="11.5" fill="#1e293b">• Other reasons (n = ${p.otherPreRemoved})</text>
     <line x1="370" y1="100" x2="469" y2="100" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
 
     <!-- Box 2L: Screened -->
     <line x1="215" y1="154" x2="215" y2="178" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
     <rect x="60" y="182" width="310" height="62" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>
     <text x="74" y="208" font-size="12" font-weight="700">Records screened (title &amp; abstract)</text>
-    <text x="74" y="227" font-size="12" fill="#1d4ed8" font-weight="600">(n = ${recordsScreened})</text>
+    <text x="74" y="227" font-size="12" fill="#1e3a8a" font-weight="600">(n = ${recordsScreened})</text>
 
     <!-- Box 2R: Excluded at title/abstract -->
     <rect x="472" y="182" width="290" height="62" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>
-    <text x="486" y="208" font-size="12" font-weight="700" fill="#991b1b">Records excluded at screening</text>
-    <text x="486" y="227" font-size="11.5" fill="#334155">(n = ${p.screenExcluded})</text>
+    <text x="486" y="208" font-size="12" font-weight="700" fill="#7f1d1d">Records excluded at screening</text>
+    <text x="486" y="227" font-size="11.5" fill="#1e293b">(n = ${p.screenExcluded})</text>
     <line x1="370" y1="213" x2="469" y2="213" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
 
     <!-- Box 3L: Sought for retrieval -->
     <line x1="215" y1="244" x2="215" y2="268" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
     <rect x="60" y="272" width="310" height="58" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>
     <text x="74" y="297" font-size="12" font-weight="700">Reports sought for full-text retrieval</text>
-    <text x="74" y="315" font-size="12" fill="#1d4ed8" font-weight="600">(n = ${reportsSought})</text>
+    <text x="74" y="315" font-size="12" fill="#1e3a8a" font-weight="600">(n = ${reportsSought})</text>
 
     <!-- Box 3R: Not retrieved -->
     <rect x="472" y="272" width="290" height="58" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>
-    <text x="486" y="297" font-size="12" font-weight="700" fill="#991b1b">Reports not retrieved</text>
-    <text x="486" y="315" font-size="11.5" fill="#334155">(n = ${p.notRetrieved})</text>
+    <text x="486" y="297" font-size="12" font-weight="700" fill="#7f1d1d">Reports not retrieved</text>
+    <text x="486" y="315" font-size="11.5" fill="#1e293b">(n = ${p.notRetrieved})</text>
     <line x1="370" y1="301" x2="469" y2="301" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
 
     <!-- Box 4L: Assessed for eligibility -->
     <line x1="215" y1="330" x2="215" y2="354" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
     <rect x="60" y="358" width="310" height="84" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>
     <text x="74" y="388" font-size="12" font-weight="700">Full-text reports assessed for eligibility</text>
-    <text x="74" y="408" font-size="12" fill="#1d4ed8" font-weight="600">(n = ${reportsAssessed})</text>
+    <text x="74" y="408" font-size="12" fill="#1e3a8a" font-weight="600">(n = ${reportsAssessed})</text>
 
     <!-- Box 4R: Excluded with categorized reasons -->
     <rect x="472" y="346" width="290" height="${reasonBoxH}" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>
-    <text x="486" y="366" font-size="12" font-weight="700" fill="#991b1b">Reports excluded (Total n = ${totalFullTextExcluded}):</text>
+    <text x="486" y="366" font-size="12" font-weight="700" fill="#7f1d1d">Reports excluded (Total n = ${totalFullTextExcluded}):</text>
     ${reasonLines}
     <line x1="370" y1="400" x2="469" y2="400" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
 
@@ -5647,7 +5690,7 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
     <line x1="215" y1="442" x2="215" y2="468" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
     <rect x="60" y="472" width="310" height="70" rx="6" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.8"/>
     <text x="74" y="497" font-size="12.5" font-weight="700" fill="#14532d">Studies included in review (n = ${p.studiesIncluded})</text>
-    <text x="74" y="518" font-size="11.5" fill="#166534">Reports of included studies (n = ${p.reportsIncluded})</text>
+    <text x="74" y="518" font-size="11.5" fill="#14532d">Reports of included studies (n = ${p.reportsIncluded})</text>
   </svg>`;
 }
 
@@ -6017,10 +6060,18 @@ function renderPrismaStatsSubSuite(
               <label class="aos-muted">Other Sources (n)<br/><input type="number" class="aos-input" style="width:100%" data-prf="otherSourceCount" value="${pr.otherSourceCount}"/></label>
               <label class="aos-muted">Duplicates Removed<br/><input type="number" class="aos-input" style="width:100%" data-prf="dupRemoved" value="${pr.dupRemoved}"/></label>
               <label class="aos-muted">Automation Excluded<br/><input type="number" class="aos-input" style="width:100%" data-prf="autoRemoved" value="${pr.autoRemoved}"/></label>
+              <label class="aos-muted">Removed for Other Reasons<br/><input type="number" class="aos-input" style="width:100%" data-prf="otherPreRemoved" value="${pr.otherPreRemoved}"/></label>
               <label class="aos-muted">Title/Abs Excluded<br/><input type="number" class="aos-input" style="width:100%" data-prf="screenExcluded" value="${pr.screenExcluded}"/></label>
               <label class="aos-muted">Reports Not Retrieved<br/><input type="number" class="aos-input" style="width:100%" data-prf="notRetrieved" value="${pr.notRetrieved}"/></label>
               <label class="aos-muted">Studies Included<br/><input type="number" class="aos-input" style="width:100%" data-prf="studiesIncluded" value="${pr.studiesIncluded}"/></label>
+              <label class="aos-muted">Reports of Included Studies<br/><input type="number" class="aos-input" style="width:100%" data-prf="reportsIncluded" value="${pr.reportsIncluded}"/></label>
             </div>
+            ${(() => {
+              const probs = prismaTotals(pr).problems;
+              return probs.length
+                ? `<div class="aos-prisma-warn" role="status"><strong>Counts do not add up:</strong><ul>${probs.map((x) => `<li>${escapeHtml(x)}</li>`).join('')}</ul></div>`
+                : '<div class="aos-prisma-ok" role="status">✓ The counts add up across every box.</div>';
+            })()}
             <div class="aos-muted" style="font-weight:700;margin-bottom:4px;">Full-Text Exclusion Reasons (Reason : Count per line):</div>
             <textarea class="aos-textarea" id="aos-pr-reasons" rows="4" style="width:100%">${escapeHtml(
               pr.exclusionReasons.map((r) => `${r.reason}: ${r.count}`).join('\n')
@@ -6719,6 +6770,14 @@ export function renderAcademicOfficeAndStatsLabTab(
   }
 
   let catalogOpen = false;
+  const SAMPLE_NOTICE_KEY = 'folio_office_sample_notice_dismissed_v1';
+  const sampleNoticeDismissed = () => {
+    try {
+      return localStorage.getItem(SAMPLE_NOTICE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  };
   let catalogQuery = '';
 
   const renderShell = () => {
@@ -6752,20 +6811,28 @@ export function renderAcademicOfficeAndStatsLabTab(
           </div>
           <div style="display:flex;align-items:center;gap:6px;">
             <button class="aos-btn aos-btn-sm" id="aos-toggle-catalog">
-              Feature Catalog (${OFFICE_STATS_FEATURE_CATALOG.length})
+              Feature guide
             </button>
-            <button class="aos-btn aos-btn-sm" id="aos-reset-defaults" title="Restore scholarly demo datasets">
-              Reset Demo Lab
+            <button class="aos-btn aos-btn-sm" id="aos-reset-defaults" title="Replace everything in these four tools with the original sample data">
+              Restore sample data
             </button>
           </div>
         </div>
+        ${
+          sampleNoticeDismissed()
+            ? ''
+            : `<div class="aos-sample-notice" role="note">
+                <span><strong>Sample data.</strong> These tools open with made-up examples so you can try them: the studies, authors, registration ID, counts and results are fictional. Replace them with your own work before you cite or export anything.</span>
+                <button class="aos-btn aos-btn-sm" id="aos-sample-dismiss">Got it</button>
+              </div>`
+        }
 
         ${
           catalogOpen
             ? `<div style="padding:10px 14px;background:var(--q-light);border-bottom:1px solid rgba(128,128,128,0.2);max-height:220px;overflow-y:auto;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
-                  <strong>Implemented Scholarly Feature Registry (${filteredCatalog.length} / ${OFFICE_STATS_FEATURE_CATALOG.length})</strong>
-                  <input class="aos-input" id="aos-cat-q" placeholder="Filter 96 features…" value="${escapeHtml(catalogQuery)}" style="width:240px;"/>
+                  <strong>Feature guide (${filteredCatalog.length} shown)</strong>
+                  <input class="aos-input" id="aos-cat-q" placeholder="Filter features…" value="${escapeHtml(catalogQuery)}" style="width:240px;"/>
                 </div>
                 <div class="aos-pill-list">
                   ${filteredCatalog
@@ -6819,13 +6886,27 @@ export function renderAcademicOfficeAndStatsLabTab(
       });
     });
 
+    container.querySelector<HTMLButtonElement>('#aos-sample-dismiss')?.addEventListener('click', () => {
+      try {
+        localStorage.setItem(SAMPLE_NOTICE_KEY, '1');
+      } catch {
+        /* storage unavailable: the notice simply shows again */
+      }
+      renderShell();
+    });
+
     container.querySelector<HTMLButtonElement>('#aos-reset-defaults')?.addEventListener('click', () => {
       stopRehearsalTimer();
       const fresh = createDefaultState(ctx.docs);
       fresh.activeSubSuite = state.activeSubSuite;
       Object.assign(state, fresh);
       saveState(state);
-      ctx.onToast('Restored default scholarly datasets across all four sub-suites.');
+      try {
+        localStorage.removeItem(SAMPLE_NOTICE_KEY);
+      } catch {
+        /* ignore */
+      }
+      ctx.onToast('Restored the sample data in Writer, Calc, Slides and PRISMA.');
       renderShell();
     });
 

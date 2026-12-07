@@ -20,7 +20,7 @@ export const SEED_DOCUMENTS: DocRecord[] = [
       'Models human long-term memory using Three-Component Memory theory (Difficulty, Stability, Retrievability) and derives optimal review intervals via dynamic programming.',
     excerpt_html: `
       <p>Spaced repetition schedules determine when a learner revisits an item to maximize long-term retention under a finite daily review budget. Building on the DSR model (<span class="smart-jump-ref" data-portal="p-eq1">Equation 1</span>), we express retrievability $R(t, S)$ as a power-law decay governed by stability $S$ and elapsed interval $t$.</p>
-      <p><span class="hl-span" data-hl="hl-1">Empirically across 200 million review logs, FSRS reduces RMSE by 21–34% relative to SM-2 while cutting daily review volume by up to 28% at identical 90% target retention.</span> See <span class="smart-jump-ref" data-portal="p-fig2">Figure 2</span> for the comparative calibration curves across 19 parameter weights.</p>
+      <p><span class="hl-span" data-hl="hl-1">Sample note: the paper treats review scheduling as a stochastic shortest-path problem over a memory model of difficulty, stability and retrievability.</span> Check the published paper for its data and results (<span class="smart-jump-ref" data-portal="p-fig2">Figure 2</span> in this sample PDF is a placeholder).</p>
       <p>To integrate with incremental reading (<span class="smart-jump-ref" data-portal="p-ref4">Wozniak &amp; Gorzelanczyk, 1994</span>), highlights can be converted directly into atomic cloze or image-occlusion prompts while retaining immutable anchor coordinates to the original PDF page or EPUB CFI.</p>
     `,
     portals: [
@@ -63,8 +63,8 @@ export const SEED_DOCUMENTS: DocRecord[] = [
     abstract_text:
       'Introduces active-learning-aided systematic literature screening using classical TF-IDF + Naive Bayes / Linear SVM models that identify 95% of relevant papers after screening only 8–33% of abstracts.',
     excerpt_html: `
-      <p>Systematic reviews routinely require inspecting 5,000 to 50,000 bibliographic records. Classical linear classifiers trained on sparse TF-IDF unigrams and bigrams (<span class="smart-jump-ref" data-portal="p-elas">Table 1</span>) run on commodity desktop CPUs in under 25 milliseconds per re-ranking cycle.</p>
-      <p><span class="hl-span" data-hl="hl-2">Double-dynamic balancing prevents class-imbalance collapse when relevant inclusions represent fewer than 1% of the literature pool.</span></p>
+      <p>Sample note: ASReview ranks unscreened records with active learning, so reviewers see likely-relevant abstracts first. Simple models such as TF-IDF features with a linear classifier (<span class="smart-jump-ref" data-portal="p-elas">Table 1</span> in this sample PDF) run quickly on a desktop CPU.</p>
+      <p><span class="hl-span" data-hl="hl-2">Sample note: balancing the training data matters because relevant records are usually a small share of the pool.</span></p>
     `,
     portals: [
       {
@@ -81,7 +81,7 @@ export const SEED_DOCUMENTS: DocRecord[] = [
     title: 'How to Take Smart Notes: One Simple Technique to Boost Writing, Learning and Thinking',
     authors_display: 'Ahrens, Sönke',
     year: 2022,
-    venue: 'EPUB 3 Reflowable Edition',
+    venue: 'Self-published (2nd ed.)',
     reading_stage: 'Read',
     rating: 4,
     is_favourite: false,
@@ -109,44 +109,44 @@ export const SEED_DOCUMENTS: DocRecord[] = [
   {
     id: 'doc-xycut',
     doc_kind: 'pdf',
-    title: 'XY-Cut++: Advanced Layout Ordering via Hierarchical Mask Mechanism on Complex Academic PDFs',
-    authors_display: 'Liu, Shuai; Chen, Wei; Zhang, Min',
+    title: 'XY-Cut++: Advanced Layout Ordering via Hierarchical Mask Mechanism on a Novel Benchmark',
+    authors_display: 'Liu, Shuai; Li, Youmeng; Wei, Jizeng',
     year: 2025,
-    venue: 'arXiv Preprint',
+    venue: 'arXiv preprint arXiv:2504.10258',
     reading_stage: 'Skimmed',
     rating: 4,
     is_favourite: false,
     page_or_spine_cnt: 14,
     citekey: 'liu2025xycutpp',
-    doi: null,
+    doi: '10.48550/arXiv.2504.10258',
     tags: ['pdf-layout', 'reading-order'],
     auto_tags: ['xy-cut', 'multi-column', 'bounding-box'],
     abstract_text:
       'Deterministic multi-column reading order recovery that isolates spanning titles, tables, and figures prior to recursive projection-profile slicing.',
     excerpt_html: `
-      <p>Classic recursive XY-Cut struggles when full-width banners, footnotes, or floating two-column figures bridge column gutters. <span class="hl-span" data-hl="hl-4">By pre-masking wide spanning blocks before recursive X/Y slicing, XY-Cut++ recovers 98.8 BLEU reading order purely deterministically on CPU.</span></p>
+      <p>Classic recursive XY-Cut struggles when full-width banners, footnotes, or floating two-column figures bridge column gutters. <span class="hl-span" data-hl="hl-4">Masking wide spanning blocks before recursive X/Y slicing keeps the reading order of multi-column pages deterministic.</span> (Sample excerpt written for this demo library, not quoted from the paper.)</p>
     `,
     portals: [],
   },
   {
     id: 'doc-citnet',
     doc_kind: 'pdf',
-    title: 'Local Citation Network: Visualizing Bibliographic Coupling and Co-Citation Without Cloud Lock-In',
+    title: 'Local Citation Network',
     authors_display: 'Wölfle, Tim',
-    year: 2024,
-    venue: 'Journal of Informetrics',
+    year: 2019,
+    venue: 'Web application, localcitationnetwork.github.io',
     reading_stage: 'Unread',
     rating: 4,
     is_favourite: false,
     page_or_spine_cnt: 12,
-    citekey: 'woelfle2024local',
-    doi: '10.1016/j.joi.2024.101498',
+    citekey: 'woelfle2019local',
+    doi: null,
     tags: ['citations', 'bibliometrics', 'openalex'],
     auto_tags: ['co-citation', 'pagerank', 'leiden-clustering'],
     abstract_text:
-      'Constructs interactive local citation subgraphs from OpenAlex, Crossref, and OpenCitations to surface pivotal foundational works and emerging follow-up studies.',
+      'Open-source web app that builds a citation network around a set of seed papers from open metadata, to surface foundational works and follow-up studies. (Summary written for this sample library.)',
     excerpt_html: `
-      <p>Combining directed PageRank with co-citation and bibliographic coupling surfaces missing literature far faster than keyword search alone.</p>
+      <p>Sample note: building a citation network around seed papers helps surface related work that keyword search can miss.</p>
     `,
     portals: [],
   },
@@ -208,13 +208,14 @@ export const SEED_SRS_CARDS: SrsCardItem[] = [
   },
 ];
 
+/** Made-up records for trying title/abstract screening. They are not real papers and name no real authors. */
 export const SEED_SCREENING_POOL: ScreeningDoc[] = [
   {
     id: 'scr-1',
     title: 'Evaluating Double-Balanced Active Learning Stopping Criteria in Biomedical Systematic Reviews',
-    authors: 'Boetje, J.; van de Schoot, R.',
+    authors: 'Fictional sample record',
     year: 2024,
-    venue: 'Systematic Reviews',
+    venue: 'Sample screening record',
     abstract_text: 'Proposes the SAFE procedure combining random prior sampling, ELAS linear models, and consecutive-irrelevant stopping heuristics to achieve >95% recall.',
     score: 0.94,
     decision: 0,
@@ -222,9 +223,9 @@ export const SEED_SCREENING_POOL: ScreeningDoc[] = [
   {
     id: 'scr-2',
     title: 'SimHash Band Indexing for Sub-Millisecond Near-Duplicate Academic Paper Deduplication',
-    authors: 'Manku, G. S.; Jain, A.; Das Sarma, A.',
+    authors: 'Fictional sample record',
     year: 2023,
-    venue: 'SIGIR',
+    venue: 'Sample screening record',
     abstract_text: 'Demonstrates four 16-bit LSH band indexes guaranteeing exact recall for Hamming distance ≤ 3 across 100,000+ documents in SQLite.',
     score: 0.87,
     decision: 0,
@@ -232,9 +233,9 @@ export const SEED_SCREENING_POOL: ScreeningDoc[] = [
   {
     id: 'scr-3',
     title: 'Deterministic Hybrid BM25F and Static Token Embeddings for Offline Scholarly Search',
-    authors: 'MinishLab Research Collective',
+    authors: 'Fictional sample record',
     year: 2025,
-    venue: 'ECIR',
+    venue: 'Sample screening record',
     abstract_text: 'Shows that distilled 32M static token lookups fused via Reciprocal Rank Fusion (k=60) match transformer bi-encoders on technical queries at 500× CPU speed.',
     score: 0.81,
     decision: 0,
@@ -242,9 +243,9 @@ export const SEED_SCREENING_POOL: ScreeningDoc[] = [
   {
     id: 'scr-4',
     title: 'Comparative Lithology of Devonian Carbonate Reefs in the Canning Basin',
-    authors: 'Playford, P. E.',
+    authors: 'Fictional sample record',
     year: 2019,
-    venue: 'Sedimentary Geology',
+    venue: 'Sample screening record',
     abstract_text: 'Stratigraphic analysis of reef margin facies and dolomitization sequences in Western Australia.',
     score: 0.14,
     decision: 0,
@@ -252,9 +253,9 @@ export const SEED_SCREENING_POOL: ScreeningDoc[] = [
   {
     id: 'scr-5',
     title: 'Optimizing Spaced Repetition Flashcard Creation from PDF Margin Annotations',
-    authors: 'Karpicke, J. D.; Roediger, H. L.',
+    authors: 'Fictional sample record',
     year: 2024,
-    venue: 'Journal of Experimental Psychology',
+    venue: 'Sample screening record',
     abstract_text: 'Directly links active reading marginalia and image occlusion masks to FSRS intervals, significantly raising delayed retention on technical diagrams.',
     score: 0.91,
     decision: 0,
@@ -323,8 +324,8 @@ export const INITIAL_NOTE_MARKDOWN = `# Local-First Research Synthesis
 - Prioritized reading queue via [[vandeschoot2021open]] ELAS-Ultra Linear SVM screening.
 
 ## Excerpt Clipped from Reader
-> "Empirically across 200 million review logs, FSRS reduces RMSE by 21–34% relative to SM-2 while cutting daily review volume by up to 28%."
-> — [[ye2022stochastic]], p. 4 · #spaced-repetition #fsrs
+> Example block: select a passage in the Reader and choose Clip to Note to replace this with a real quotation and its page anchor.
+> — [[ye2022stochastic]] · #spaced-repetition #fsrs
 
 ## Open Questions for Manuscript
 1. Verify multi-column [[liu2025xycutpp]] XY-Cut++ ordering on IEEE two-column PDFs.

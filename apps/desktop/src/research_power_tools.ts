@@ -129,52 +129,29 @@ function extractDeterministicSlotsForDoc(
     .filter((s) => s.length > 15);
 
   const usedSentences = new Set<string>();
-  const pickByRegex = (rx: RegExp, fallbackIdx: number, defaultText: string): string => {
+  // Only fill a cell when a sentence actually matches; otherwise leave it empty for the reader to complete.
+  const pickByRegex = (rx: RegExp): string => {
     const hit = sentences.find((s) => rx.test(s) && !usedSentences.has(s));
-    if (hit) {
-      usedSentences.add(hit);
-      return hit.slice(0, 220);
-    }
-    const fb = fallbackIdx >= 0 ? sentences[fallbackIdx] : undefined;
-    if (fb && !usedSentences.has(fb)) {
-      usedSentences.add(fb);
-      return fb.slice(0, 200);
-    }
-    return defaultText;
+    if (!hit) return '';
+    usedSentences.add(hit);
+    return hit.slice(0, 220);
   };
 
-  const objective = pickByRegex(
-    /\b(propose|introduce|investigate|aim|examine|evaluate|present|optimize|boost|visualize|recover)\b/i,
-    0,
-    doc.title
-  );
+  const objective = pickByRegex(/\b(propose|introduce|investigate|aim|examine|evaluate|present|we study|this (paper|article|study))\b/i);
 
   const methodology = pickByRegex(
-    /\b(algorithm|model|framework|using|via|method|active learning|stochastic|projection|network|svm|slip-box|three-component|mask)\b/i,
-    1,
-    doc.auto_tags.length > 0
-      ? `Approach centered on ${doc.auto_tags.slice(0, 3).join(', ')}`
-      : `${doc.venue || 'Empirical / Theoretical'} methodology`
+    /\b(algorithm|model|framework|method|methodology|approach|design|survey|interview|experiment|regression|simulation|case study)\b/i
   );
 
   const dataset = pickByRegex(
-    /\b(\d[\d,]*\s*(million|k|participants|reviews|logs|papers|datasets|studies|cards|columns)|corpus|benchmark|simulation|collection)\b/i,
-    2,
-    `${doc.page_or_spine_cnt} pp (${doc.doc_kind.toUpperCase()}) · ${doc.venue || 'Scholarly corpus'}`
+    /\b(\d[\d,]*\s*(million|thousand|participants|respondents|firms|reviews|logs|papers|articles|datasets|studies|records|interviews|cases)|corpus|benchmark|sample of|data set|dataset)\b/i
   );
 
   const metric = pickByRegex(
-    /\b(\d+(\.\d+)?%|\brmse\b|\brecall\b|\bf1\b|\bauc\b|\bspeedup\b|\bretention\b|\boutperform|\breduc|\bgain|\bsignificant)\b/i,
-    sentences.length - 1,
-    extra.highlights?.[0]?.text?.slice(0, 180) ||
-      `Stage: ${doc.reading_stage} · Rating: ${doc.rating}/5`
+    /\b(\d+(\.\d+)?%|\brmse\b|\brecall\b|\bf1\b|\bauc\b|\bp\s*[<=]|\beffect size\b|\boutperform|\breduc|\bincreas|\bsignificant)\b/i
   );
 
-  const limitations = pickByRegex(
-    /\b(limitation|however|future work|restrict|constraint|offline|cpu|trade-off|assumption|hardcopy)\b/i,
-    -1,
-    extra.comments?.trim() || 'Local CPU / domain-specific scope; verify external generalizability.'
-  );
+  const limitations = pickByRegex(/\b(limitation|limited|future work|future research|caveat|assum)\b/i) || extra.comments?.trim() || '';
 
   const urlMatch = corpus.match(
     /https?:\/\/(github\.com|gitlab\.com|zenodo\.org|huggingface\.co|osf\.io)[^\s)>]+/i
@@ -271,7 +248,7 @@ export function renderSynthesisMatrixTab(
               style="width:200px;padding:3px 8px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"
             />
             <button class="aug-small-btn" id="sm-add-col">+ Add Custom Column (e.g. Theory / PICO)</button>
-            <button class="aug-small-btn" id="sm-reextract" title="Re-run deterministic CPU slot extractor on unverified cells">↻ Auto-Extract Unverified</button>
+            <button class="aug-small-btn" id="sm-reextract" title="Fill unchecked cells again with sentences from each paper's abstract, excerpt and notes that match the column (keyword rules, no AI)">↻ Refill unchecked cells</button>
           </div>
           <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
             <button class="aug-small-btn primary" id="sm-exp-xlsx">${icon('sheet', 13)} Open in Calc sheet</button>
@@ -335,7 +312,7 @@ export function renderSynthesisMatrixTab(
                             placeholder="Enter ${escapeHtml(col.label)}..." aria-label="${escapeHtml(col.label)} for this paper"
                           >${escapeHtml(cell.value)}</textarea>
                           <div style="display:flex;justify-content:space-between;align-items:center;margin-top:3px;">
-                            <span data-sm-status="1" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">${cell.verified ? '✓ Verified by researcher' : '⚙ Auto-extracted'}</span>
+                            <span data-sm-status="1" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">${cell.verified ? '✓ Checked by you' : cell.value.trim() ? 'Suggested by keyword match, check it' : 'No matching sentence found'}</span>
                             <button
                               class="aug-small-btn ${cell.verified ? 'primary' : ''}"
                               data-sm-ver-doc="${escapeHtml(d.id)}"
@@ -405,7 +382,7 @@ export function renderSynthesisMatrixTab(
         };
         saveSynthesisMatrixState(st);
         const statusSpan = ta.parentElement?.querySelector<HTMLElement>('[data-sm-status]');
-        if (statusSpan) statusSpan.textContent = '✓ Verified by researcher';
+        if (statusSpan) statusSpan.textContent = '✓ Checked by you';
         const verBtn = ta.parentElement?.querySelector<HTMLButtonElement>('[data-sm-ver-doc]');
         if (verBtn) {
           verBtn.textContent = '✓ Verified';
@@ -549,7 +526,7 @@ export function loadDiscourseClaims(docs: DocRecord[]): DiscourseClaimItem[] {
       id: 'clm-1',
       questionText: 'RQ1: How do adaptive memory models compare against static spaced-repetition intervals?',
       claimText:
-        'Three-component memory scheduling (Difficulty, Stability, Retrievability) reduces review workload by 20–30% at equal 90% target retention compared to SM-2.',
+        'Sample claim: memory-model scheduling (difficulty, stability, retrievability) can reduce review workload compared with fixed intervals.',
       evidence: fsrs
         ? [
             {
@@ -558,7 +535,7 @@ export function loadDiscourseClaims(docs: DocRecord[]): DiscourseClaimItem[] {
               citekey: fsrs.citekey,
               pageOrLoc: 'p.1',
               quote:
-                'Empirically across 200 million review logs, FSRS reduces RMSE by 21-34% relative to SM-2 while cutting daily review volume by up to 28%.',
+                'Sample note: the paper treats review scheduling as a stochastic shortest-path problem over a memory model of difficulty, stability and retrievability.',
               intent: 'Supports',
             },
           ]
@@ -568,7 +545,7 @@ export function loadDiscourseClaims(docs: DocRecord[]): DiscourseClaimItem[] {
       id: 'clm-2',
       questionText: 'RQ2: Can lightweight CPU classifiers replace cloud LLMs for systematic literature screening?',
       claimText:
-        'TF-IDF + Linear SVM active learning achieves high recall locally with sub-millisecond re-ranking latency and full reproducibility.',
+        'Sample claim: active-learning screening with simple local models can find most relevant records while keeping the process reproducible.',
       evidence: elas
         ? [
             {
@@ -577,7 +554,7 @@ export function loadDiscourseClaims(docs: DocRecord[]): DiscourseClaimItem[] {
               citekey: elas.citekey,
               pageOrLoc: 'p.2',
               quote:
-                'Active learning pipelines prioritize relevant abstracts transparently on local CPU hardware without external API lock-in.',
+                'Sample note: ASReview ranks unscreened records with active learning so likely-relevant abstracts come first.',
               intent: 'UsesMethod',
             },
           ]

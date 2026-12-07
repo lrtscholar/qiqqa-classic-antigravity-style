@@ -135,7 +135,8 @@ export function getOrBuildSyntheticPdfBytes(doc: DocRecord): Uint8Array {
   for (let p = 1; p <= numPages; p++) {
     const ops: PdfDrawOp[] = [];
     // Running header + subtle divider rule (clamped so it never collides with Page X of Y at x=500)
-    const rawHeader = `${doc.venue || 'Scholarly Research Archive'} (${doc.year ?? 'n.d.'})  |  @${doc.citekey || 'manuscript'}${doc.doi ? `  |  DOI: ${doc.doi}` : ''}`;
+    // Every page says plainly that this is placeholder text, not the published work.
+    const rawHeader = `Sample text made by Folio Studio, not the published work  |  @${doc.citekey || 'manuscript'}`;
     ops.push({
       kind: 'text',
       x: 54,
@@ -177,7 +178,7 @@ export function getOrBuildSyntheticPdfBytes(doc: DocRecord): Uint8Array {
         font: 'F3',
         size: 9.5,
         rgb: [0.35, 0.4, 0.48],
-        text: `Published in: ${doc.venue || 'Working Paper Series'} (${doc.year ?? 'n.d.'})   Keywords: ${[...doc.tags, ...doc.auto_tags].join(', ') || 'research, synthesis'}`,
+        text: `Reference: ${doc.venue || 'venue not set'} (${doc.year ?? 'n.d.'})   Keywords: ${[...doc.tags, ...doc.auto_tags].join(', ') || 'none'}`,
       });
       y -= 22;
 
@@ -234,8 +235,8 @@ export function getOrBuildSyntheticPdfBytes(doc: DocRecord): Uint8Array {
         `[2] van de Schoot, R., de Bruin, J., Schram, R., et al. (2021). An open source machine learning framework for efficient and transparent systematic reviews. Nature Machine Intelligence, 3(2), 125-133.`,
         `[3] Ahrens, S. (2022). How to Take Smart Notes: One Simple Technique to Boost Writing, Learning and Thinking (2nd ed.). Sönke Ahrens Publishing.`,
         `[4] Wozniak, P. A., & Gorzelanczyk, E. J. (1994). Optimization of repetition spacing in the practice of learning. Acta Neurobiologiae Experimentalis, 54(1), 59-62.`,
-        `[5] Liu, S., Chen, W., & Zhang, M. (2025). XY-Cut++: Advanced Layout Ordering via Hierarchical Mask Mechanism on Complex Academic PDFs. arXiv Preprint.`,
-        `[6] Wolfle, T. (2024). Local Citation Network: Visualizing Bibliographic Coupling and Co-Citation Without Cloud Lock-In. Journal of Informetrics, 18(3), 101498.`,
+        `[5] Liu, S., Li, Y., & Wei, J. (2025). XY-Cut++: Advanced Layout Ordering via Hierarchical Mask Mechanism on a Novel Benchmark. arXiv:2504.10258.`,
+        `[6] Wolfle, T. (2019). Local Citation Network [Web application]. https://localcitationnetwork.github.io/`,
         `[7] Jardine, J. G., & Teufel, S. (2014). Topical PageRank: A Model of Scientific Expertise for Bibliographic Search. Proceedings of EACL, 501-510.`,
         `[8] Tufte, E. R. (2001). The Visual Display of Quantitative Information (2nd ed.). Cheshire, CT: Graphics Press.`,
       ];

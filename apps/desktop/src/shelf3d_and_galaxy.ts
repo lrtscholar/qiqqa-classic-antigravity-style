@@ -3478,7 +3478,16 @@ function renderCitationGalaxySubTab(
       gridSvg += `<line x1="${gx.toFixed(1)}" y1="${padT}" x2="${gx.toFixed(1)}" y2="${svgH - padB}" stroke="var(--q-veryverydark)" stroke-opacity="0.28" stroke-dasharray="3 3"/>`;
       gridSvg += `<text x="${gx.toFixed(1)}" y="${svgH - 14}" text-anchor="middle" fill="var(--q-muted)" font-size="10.5" font-weight="600">${yrVal}</text>`;
     }
-    gridSvg += `<text x="16" y="20" fill="var(--q-muted)" font-size="11" font-weight="700">Litmaps Timeline (${esc(state.citMode)} · ${visibleDocs.length} papers, ${modeEdges.length} arcs)</text>`;
+    gridSvg += `<text x="16" y="20" fill="var(--q-muted)" font-size="11" font-weight="700">Citation timeline (${esc(state.citMode)} · ${visibleDocs.length} papers, ${modeEdges.length} links)</text>`;
+    const yAxisLabel =
+      ({ connectivity: 'Links (in + out)', pagerank: 'PageRank', betweenness: 'Betweenness', rating: 'Your rating' } as Record<string, string>)[
+        state.citYAxis
+      ] ?? 'Score';
+    const yMidAxis = (padT + svgH - padB) / 2;
+    gridSvg += `<line x1="${padL - 18}" y1="${padT + 4}" x2="${padL - 18}" y2="${svgH - padB}" stroke="var(--q-muted)" stroke-width="1"/>`;
+    gridSvg += `<text x="${padL - 22}" y="${padT + 14}" text-anchor="end" fill="var(--q-muted)" font-size="11" font-weight="600">High</text>`;
+    gridSvg += `<text x="${padL - 22}" y="${svgH - padB}" text-anchor="end" fill="var(--q-muted)" font-size="11" font-weight="600">Low</text>`;
+    gridSvg += `<text x="14" y="${yMidAxis}" text-anchor="middle" fill="var(--q-muted)" font-size="11" font-weight="700" transform="rotate(-90 14 ${yMidAxis})">${esc(yAxisLabel)} ↑</text>`;
 
     // Curved Bezier Citation / Coupling Arcs
     let edgesSvg = '';
@@ -3486,11 +3495,20 @@ function renderCitationGalaxySubTab(
       const rSrc = rowById.get(e.src);
       const rDst = rowById.get(e.dst);
       if (!rSrc || !rDst) continue;
-      const [x1, y1] = nodeScreenPos(rSrc);
-      const [x2, y2] = nodeScreenPos(rDst);
-      const mx = (x1 + x2) / 2;
-      const arcLift = Math.min(72, Math.max(22, Math.abs(x2 - x1) * 0.19));
-      const my = (y1 + y2) / 2 - arcLift;
+      const [cx1, cy1] = nodeScreenPos(rSrc);
+      const [cx2, cy2] = nodeScreenPos(rDst);
+      const mx = (cx1 + cx2) / 2;
+      const arcLift = Math.min(72, Math.max(22, Math.abs(cx2 - cx1) * 0.19));
+      const my = (cy1 + cy2) / 2 - arcLift;
+      // Start and end the arc on each node's rim (not its centre) so arrowheads stay visible.
+      const rim = (px: number, py: number, towardX: number, towardY: number, rad: number): [number, number] => {
+        const dx = towardX - px;
+        const dy = towardY - py;
+        const d = Math.hypot(dx, dy) || 1;
+        return [px + (dx / d) * rad, py + (dy / d) * rad];
+      };
+      const [x1, y1] = rim(cx1, cy1, mx, my, nodeRadius(rSrc) + 1);
+      const [x2, y2] = rim(cx2, cy2, mx, my, nodeRadius(rDst) + 3);
       const onShortest = activePath?.edgeIds.has(e.id) ?? false;
       const stroke = onShortest ? '#f59e0b' : edgeRelationColor(e.relation);
       const sw = onShortest ? 3.4 : clamp(1.2 + e.weight * 0.45, 1.2, 3.0);

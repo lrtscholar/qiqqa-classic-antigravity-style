@@ -636,12 +636,12 @@ const state: AppState = {
   lastSyncInfo:
     'Cloud-Folder Safe Mode: ops/<device>.jsonl append-only · 0 conflicts · BLAKE3 CAS intact',
   daemonStatus: {
-    browserCapture: isTauriRuntime() ? 'Active on http://127.0.0.1:23119' : 'Ready in Tauri Desktop',
+    browserCapture: isTauriRuntime() ? 'Active on http://127.0.0.1:23119' : 'Not available in the browser preview (desktop app only)',
     lanListener: 'Standby (click Start LAN TCP Listener)',
   },
   toast: isTauriRuntime()
-    ? 'Connected to native Rust StudioEngine · Right-click any tab to split or float!'
-    : 'Classic Qiqqa UI Ready · Right-click any tab header to split Left / Right / Bottom or Float!',
+    ? 'Ready. Right-click a tab to split or float it.'
+    : 'Ready (browser preview). Right-click a tab to split it.',
 };
 
 let ttsTimer: number | null = null;
@@ -870,7 +870,7 @@ async function ingestBrowserFileObjects(files: FileList | File[]) {
         id,
         doc_kind: isPdf ? 'pdf' : 'epub_reflow',
         title: cleanTitle,
-        authors_display: 'Author not set',
+        authors_display: '',
         year: null,
         venue: '',
         reading_stage: 'Unread',
@@ -2840,7 +2840,7 @@ function renderApp() {
           ${icon('ruler', 12)} ${escapeHtml(TOOLBAR_MODES.find((m) => m.id === loadUiCustomization().toolbarMode)?.label ?? 'Standard')}
         </button>
         <button class="aug-small-btn" id="sb-theme-btn" data-sb-priority="2" title="Theme: ${escapeHtml(activePalette.name)}. Switch 24 Looseleaf Color Combinations, Customize Sidebars &amp; Workspace Presets">
-          ${icon('palette', 12)} <span class="sb-ellipsis">${escapeHtml(activePalette.name)}</span>
+          ${icon('palette', 12)} <span class="sb-ellipsis">${escapeHtml(activePalette.name.replace(/^\d+\.\s*/, ''))}</span>
         </button>
         <button class="aug-small-btn" id="sb-vault-btn" data-sb-priority="2" title="Unified Studio Vault: backup, restore and persistence status (${escapeHtml(chordLabel('unifiedVault'))})">
           ${icon('lock', 12)} <span id="sb-vault-status">${escapeHtml(describeVaultSyncStatus())}</span>
@@ -3764,25 +3764,21 @@ async function handleSyncLanPeer(peerAddr: string) {
 }
 
 async function handleTestBrowserCapture() {
-  const payload = {
-    items: [
-      {
-        title: 'Browser-Captured Paper: Clean-Sheet Desktop Academic Engineering',
-        creators: [{ firstName: 'Ada', lastName: 'Lovelace' }],
-        date: '2026-04-12',
-        publicationTitle: 'Journal of Local-First Scholarship',
-        DOI: '10.1000/folio.capture.2026',
-      },
-    ],
-  };
+  if (!isTauriRuntime()) {
+    setToast('The browser connector runs only in the desktop app; nothing was tested in this browser preview.');
+    return;
+  }
+  // Sends one clearly labelled test item through the same path a browser extension uses.
   const nativeCap = await invokeDesktop('capture_browser_json', {
     libraryId: state.activeLibraryId,
-    payload,
+    payload: { items: [{ title: 'Folio connector test record (safe to delete)', creators: [], date: '' }] },
   });
   if (nativeCap) {
     await hydrateFromNativeDesktop(true);
+    setToast('Connector works: it added "Folio connector test record". Delete it when you are done.');
+  } else {
+    setToast('The connector did not respond. Restart Folio Studio and try again.');
   }
-  setToast('Verified localhost Zotero-compatible Browser Connector (127.0.0.1:23119)');
   renderApp();
 }
 

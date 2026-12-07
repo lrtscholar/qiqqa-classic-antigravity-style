@@ -254,12 +254,12 @@ export function loadHomeHubState(): HomeHubPersistedState {
       },
       {
         id: 'td-3',
-        text: 'Draft Related Work section on local-first citation graphs (@woelfle2024local)',
+        text: 'Draft Related Work section on local-first citation graphs (@woelfle2019local)',
         done: true,
         priority: 'medium',
         milestone: 'Manuscript Draft',
         dueDate: '',
-        linkedCitekeys: ['woelfle2024local'],
+        linkedCitekeys: ['woelfle2019local'],
         createdAt: '2026-12-04',
       },
     ],
@@ -443,7 +443,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
             id: 'sp-btn-cpu-ai',
             iconName: 'sparkles',
             caption: 'CPU AI',
-            tooltip: 'Search your PDFs by meaning and keywords on your own computer, ask questions answered from your papers, and run heuristic writing checks.',
+            tooltip: 'Search your PDFs by keywords and word overlap on your own computer, ask questions answered from your papers, and run heuristic writing checks.',
           })}
           ${renderToolbarButtonHtml({
             id: 'sp-btn-suites',
@@ -1051,7 +1051,7 @@ function renderHomeHubGrid(
             ${(
               [
                 ['wb-shelf3d', '📚 3D Shelf & Citation Galaxy', 'Cover-Flow, 3D Stacks, Litmaps Timeline & VOSviewer Clusters'],
-                ['wb-cpu-ai', '🧠 Local CPU Semantic AI', 'Meaning + keyword search, answers from your PDFs, heuristic writing checks'],
+                ['wb-cpu-ai', '🧠 Local CPU Semantic AI', 'Keyword and word-overlap search, answers quoted from your PDFs, heuristic writing checks'],
                 ['wb-obsidian', '💎 Obsidian Vault & Canvas', '[[WikiLinks]], Dataview Queries, Force Graph & JSONCanvas 1.0'],
                 ['wb-notion', '🗂 Notion Research Databases', 'Table, Kanban, Gantt Roadmap, Calendar, Formulas & Rollups'],
                 ['wb-anki', `🃏 Anki & FSRS-6 Studio (${ctx.dueCardsCount} due)`, 'Cloze, Visual Image Occlusion, PDF Highlight Auto-Deck & .apkg'],

@@ -31,7 +31,7 @@ export default defineConfig({
           const mod = m[1];
           // Layered so every chunk only imports from layers below it (no circular chunks).
           const layers: [string, string[]][] = [
-            ['shell-core', ['bridge', 'icons', 'data', 'settings', 'qiqqa_widgets', 'synthetic_pdf', 'theme_and_layout', 'a11y_contrast', 'svg_text_scale',
+            ['shell-core', ['bridge', 'icons', 'data', 'settings', 'qiqqa_widgets', 'synthetic_pdf', 'theme_and_layout', 'a11y_contrast', 'svg_text_scale', 'crossref_core',
               'pdf_reader', 'epub_reader', 'office_panes', 'ink', 'discovery']],
             ['shell-services', ['journal_alerts', 'research_power_tools', 'home_library_reader_pro', 'suite_catalogs']],
             ['shell-reader', ['qiqqa_reader', 'split_workspace', 'portal_window']],
