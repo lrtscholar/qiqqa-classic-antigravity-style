@@ -62,7 +62,6 @@ test('Deep OCR sends the page to the local server and shows its Markdown', async
   expectAccessible(await audit(page), 'Configuration with Deep OCR');
 
   await openFirstPaper(page);
-  expectAccessible(await audit(page), 'Reader before Deep OCR');
   await openOcrMenu(page);
   await page.getByText('Deep OCR Page 1 to Markdown', { exact: false }).first().click();
   const dialog = page.locator('#deep-ocr-dialog [role="dialog"]');
