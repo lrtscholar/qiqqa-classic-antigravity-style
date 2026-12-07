@@ -337,14 +337,19 @@ export const test = base.extend<Fixtures>({
     page.on('pageerror', (e) => errs.push(e.message));
     await use(errs);
   },
-  externalRequests: async ({ page }, use) => {
-    const ext: string[] = [];
-    await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => {
-      ext.push(route.request().url());
-      return route.abort('internetdisconnected');
-    });
-    await use(ext);
-  },
+  // Automatic, so every test is offline even when it does not ask for the request log
+  // (CI runners have internet; without this a test could pass or fail on live data).
+  externalRequests: [
+    async ({ page }, use) => {
+      const ext: string[] = [];
+      await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => {
+        ext.push(route.request().url());
+        return route.abort('internetdisconnected');
+      });
+      await use(ext);
+    },
+    { auto: true },
+  ],
   page: async ({ page, themeId }, use) => {
     await page.addInitScript(AUDIT_SCRIPT);
     await page.addInitScript((t) => {
