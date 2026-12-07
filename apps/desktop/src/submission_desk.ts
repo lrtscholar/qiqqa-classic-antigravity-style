@@ -22,6 +22,15 @@ import {
 } from './submission_desk_core';
 import { triggerBrowserDownload } from './bridge';
 import { escapeHtml } from './ui_modal';
+import { ABDC_2025_ANNOUNCEMENT_URL, FLAGSHIP_JOURNALS, RESEARCH_FIELDS } from './journal_alerts';
+import {
+  assessJournalFit,
+  assessReferenceHealth,
+  REFERENCE_PROBLEM_LABELS,
+  shareLabel,
+  type JournalFit,
+  type ReferenceHealth,
+} from './submission_desk_panels';
 
 const DESK_KEY = 'folio_submission_desk_v1';
 
@@ -111,6 +120,8 @@ export interface SubmissionDeskCtx {
   papersReadSince: (isoDate: string) => number;
   onAddTodos: (items: { text: string; due: string }[]) => void;
   onOpenWriterPro: () => void;
+  /** Opens a library record (Reference health "Open" buttons). */
+  onOpenDoc?: (docId: string) => void;
   onToast: (msg: string) => void;
   /** Writer Pro's current manuscript when it has never been saved (the suite's built-in draft). */
   writerProFallback?: WriterProSnapshot | null;
@@ -210,6 +221,57 @@ export function buildReviewPacketHtml(d: DeskState, ctx: SubmissionDeskCtx): str
   <h2>Reviewer notes</h2><p>Add comments below or reply in your usual channel.</p></body></html>`;
 }
 
+/** Reference health card: cited library records with missing metadata, missing text or duplicate DOIs. */
+function referenceHealthHtml(h: ReferenceHealth, msWords: number, isSample: boolean): string {
+  const head = '<h2 id="sd-h-refs" class="sd-h">Reference health</h2>';
+  if (msWords === 0) return `${head}<p class="sd-note">Choose or write a manuscript above to check the library records it cites.</p>`;
+  if (h.citedCount === 0)
+    return `${head}<p class="sd-note">No citations found in this manuscript. Insert @citekeys from your library (or author–year citations such as Smith, 2020) and they are checked here.</p>`;
+  const unresolved = [...h.unknownCitekeys.map((k) => '@' + k), ...h.unmatchedAuthorYear];
+  const unresolvedHtml = unresolved.length
+    ? `<p class="sd-note"><strong>Not in your library (${unresolved.length}):</strong> ${escapeHtml(unresolved.slice(0, 12).join(', '))}${unresolved.length > 12 ? ` and ${unresolved.length - 12} more` : ''}</p>`
+    : '';
+  if (h.resolved.length === 0)
+    return `${head}<p class="sd-note">None of the ${h.citedCount} citation(s) match a record in your library, so their metadata cannot be checked.</p>${unresolvedHtml}`;
+  const summary = `<p class="sd-note">${isSample ? 'Sample manuscript · ' : ''}${h.resolved.length} cited record(s) found in your library · ${shareLabel(h.recentCount, h.datedCount)} from the last five years · ${h.rows.length ? `${h.rows.length} need attention` : 'no problems found'}</p>`;
+  const rows = h.rows
+    .map(
+      (r) => `<li class="sd-ref-row">
+        <div class="sd-ref-main"><strong>@${escapeHtml(r.doc.citekey)}</strong> <span class="sd-detail">${escapeHtml(r.doc.title)}</span></div>
+        <div class="sd-ref-tags">${r.problems
+          .map((p) => `<span class="sd-kind">${escapeHtml(REFERENCE_PROBLEM_LABELS[p])}${p === 'duplicate_doi' ? `: @${escapeHtml(r.duplicates.join(', @'))}` : ''}</span>`)
+          .join(' ')}<button class="aug-small-btn" data-sd-open-doc="${escapeHtml(r.doc.id)}" title="Open ${escapeHtml(r.doc.title)}">Open</button></div>
+      </li>`
+    )
+    .join('');
+  return `${head}${summary}${rows ? `<ul class="sd-refs">${rows}</ul>` : ''}${unresolvedHtml}`;
+}
+
+const FIELD_LABEL = new Map(RESEARCH_FIELDS.map((f) => [f.id as string, f.label]));
+
+/** Target journal fit card: the target's tier and how much of the reference list comes from it and its field. */
+function journalFitHtml(fit: JournalFit, profileName: string, msWords: number): string {
+  const head = '<h2 id="sd-h-fit" class="sd-h">Target journal fit</h2>';
+  const edition = `<p class="sd-note">Tiers come from the ABDC 2022 Journal Quality List. ABDC released a 2025 list that changed some tiers; <a class="q-hyperlink" href="${ABDC_2025_ANNOUNCEMENT_URL}" target="_blank" rel="noopener noreferrer">ABDC 2025 review report (PDF) ↗</a></p>`;
+  const tierLine = fit.target
+    ? `<p><strong>${escapeHtml(fit.target.title)}</strong> · <span class="sd-kind">${escapeHtml(fit.target.rank)}</span> · ${escapeHtml(FIELD_LABEL.get(fit.target.fieldId) ?? '')}</p>`
+    : `<p class="sd-note">${escapeHtml(profileName)} is not in Folio's ABDC A*/A and Nature/Science journal set, so its tier and field are not shown.</p>`;
+  if (msWords === 0) return `${head}${tierLine}<p class="sd-note">Choose or write a manuscript above to compare its references with this journal.</p>${edition}`;
+  if (fit.citedCount === 0)
+    return `${head}${tierLine}<p class="sd-note">No cited records were found in your library, so there is nothing to compare yet.</p>${edition}`;
+  const ranks = Object.entries(fit.byRank)
+    .map(([rank, n]) => `${escapeHtml(rank)}: ${n}`)
+    .join(' · ');
+  const shares = fit.target
+    ? `<div class="sd-stats sd-fit-stats">
+        <div><span class="sd-big">${fit.sameJournal}</span><span class="sd-detail">from ${escapeHtml(fit.target.shortTitle)} itself · ${shareLabel(fit.sameJournal, fit.citedCount)}</span></div>
+        <div><span class="sd-big">${fit.sameField}</span><span class="sd-detail">from its field · ${shareLabel(fit.sameField, fit.citedCount)}</span></div>
+      </div>
+      ${fit.sameJournal === 0 ? `<p class="sd-nudge" role="note">None of your cited library records come from ${escapeHtml(fit.target.shortTitle)}. Editors often read that as a weak fit with the journal's conversation.</p>` : ''}`
+    : '';
+  return `${head}${tierLine}${shares}<p class="sd-note">Cited library records in the ABDC A*/A or Nature/Science set: ${ranks || 'none'} (of ${fit.citedCount}).</p>${edition}`;
+}
+
 export function renderSubmissionDeskTab(container: HTMLElement, ctx: SubmissionDeskCtx) {
   if (ctx.writerProFallback !== undefined) writerProFallback = ctx.writerProFallback;
   logWritingSnapshot(ctx);
@@ -223,6 +285,8 @@ export function renderSubmissionDeskTab(container: HTMLElement, ctx: SubmissionD
   const msWords = countWords(ms.text);
 
   const citekeyTotal = extractCitekeys(splitManuscript(ms.text).body).size;
+  const refHealth = assessReferenceHealth(ms.text, ctx.docs, new Date().getFullYear());
+  const fit = assessJournalFit(profile.name, refHealth.resolved, FLAGSHIP_JOURNALS);
   const checksHtml =
     msWords === 0
       ? `<p class="sd-nudge" role="note"><strong>This manuscript is empty.</strong> Write in ${escapeHtml(ms.label)}, choose another source above, or paste text to run the ${escapeHtml(profile.name)} checks.</p>`
@@ -308,6 +372,10 @@ export function renderSubmissionDeskTab(container: HTMLElement, ctx: SubmissionD
       <span class="sd-detail">${analytics.projectedFinishDate ? `At this pace you reach ${d.targetWords} words by <strong>${analytics.projectedFinishDate}</strong>.` : 'Write a little each day to see a projected finish date.'}</span></div>
       <p class="sd-nudge" role="note"><strong>Reading ↔ writing:</strong> ${escapeHtml(nudge.message)}</p>
     </section>
+
+    <section class="sd-card sd-card-fit" aria-labelledby="sd-h-fit">${journalFitHtml(fit, profile.name, msWords)}</section>
+
+    <section class="sd-card sd-card-refs" aria-labelledby="sd-h-refs">${referenceHealthHtml(refHealth, msWords, ms.isSample === true)}</section>
   </div>`;
 
   const rerender = () => renderSubmissionDeskTab(container, ctx);
@@ -338,6 +406,9 @@ export function renderSubmissionDeskTab(container: HTMLElement, ctx: SubmissionD
     )
   );
   container.querySelector('#sd-open-writer')?.addEventListener('click', () => ctx.onOpenWriterPro());
+  container.querySelectorAll<HTMLButtonElement>('[data-sd-open-doc]').forEach((b) =>
+    b.addEventListener('click', () => ctx.onOpenDoc?.(b.dataset.sdOpenDoc ?? ''))
+  );
   container.querySelector('#sd-packet')?.addEventListener('click', () => {
     const html = buildReviewPacketHtml(loadDesk(), ctx);
     triggerBrowserDownload(`review-packet-${today()}.html`, new TextEncoder().encode(html), 'text/html');
