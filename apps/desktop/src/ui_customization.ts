@@ -151,6 +151,7 @@ function restoreOverflow(bar: HTMLElement) {
     bar.insertBefore(el, after ?? bar.querySelector('.tb-more-wrap'));
   }
   bar.querySelector('.tb-more-wrap')?.remove();
+  bar.classList.remove('tb-icons-only');
 }
 
 let barSeq = 0;
@@ -196,11 +197,23 @@ function processToolbar(bar: HTMLElement, mode: ToolbarMode) {
   overflow.forEach(moveToPanel);
   // Standard (and Streamlined) never wrap: shed trailing buttons until the row fits.
   let guard = 0;
-  while (bar.scrollWidth > bar.clientWidth + 1 && guard++ < 60) {
-    const vis = visibleItems();
-    if (vis.length <= 1) break;
-    const last = vis[vis.length - 1];
-    moveToPanel(last);
+  const shed = () => {
+    while (bar.scrollWidth > bar.clientWidth + 1 && guard++ < 60) {
+      const vis = visibleItems();
+      if (vis.length <= 1) break;
+      moveToPanel(vis[vis.length - 1]);
+    }
+  };
+  shed();
+  // Very narrow panes: drop captions to icons (each button keeps its caption as its accessible name).
+  if (bar.scrollWidth > bar.clientWidth + 1) {
+    bar.classList.add('tb-icons-only');
+    bar.querySelectorAll<HTMLElement>(':scope > .aug-tb-btn, :scope > .tb-more-wrap > .tb-more-btn').forEach((btn) => {
+      const cap = captionOf(btn);
+      if (cap && !btn.getAttribute('aria-label')) btn.setAttribute('aria-label', cap);
+      if (cap && !btn.title) btn.title = cap;
+    });
+    shed();
   }
   // Keep the panel's buttons in original order.
   Array.from(panel.children)

@@ -651,7 +651,7 @@ export function ensureShelf3dGalaxyStyles(): void {
       border-radius: 3px;
       font-size: 9.5px;
       font-weight: 700;
-      background: rgba(17, 24, 39, 0.82);
+      background: #111827;
       color: #fbbf24;
       border: 1px solid rgba(251, 191, 36, 0.55);
       box-shadow: 0 2px 6px rgba(0,0,0,0.35);
@@ -4082,8 +4082,7 @@ export function renderShelf3dAndCitationGalaxyTab(
       <button class="s3g-btn ${state.activeSubTab === 'citation_galaxy' ? 'active' : ''}" data-main-tab="citation_galaxy">🌌 Citation Galaxy &amp; Litmaps Suite</button>
     </div>
     <div style="display:flex;align-items:center;gap:8px;">
-      <span class="s3g-badge" title="All features run 100% locally with zero cloud lock-in">${SHELF3D_GALAXY_FEATURE_CATALOG.length} Interactive Features</span>
-      <button class="s3g-btn" id="s3g-catalog-btn">✦ Feature Catalog</button>
+            <button class="s3g-btn" id="s3g-catalog-btn">✦ Feature Catalog</button>
     </div>
   `;
   root.appendChild(topBar);

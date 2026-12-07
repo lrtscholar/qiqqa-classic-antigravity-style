@@ -5865,8 +5865,8 @@ function renderNotionSubSuite(
 
     if (prop.type === 'title') {
       return `<div style="display:flex;align-items:center;gap:5px;min-width:210px;">
-        <input class="fks-input" data-db-cell="${rid}::${pid}" ${aria} value="${escapeHtml(String(val ?? ''))}" style="flex:1;font-weight:600;border-color:transparent;background:transparent;" />
-        <button class="fks-btn fks-btn-xs" data-db-peek="${rid}" title="Open Side-Peek Page">◧ Peek</button>
+        <input class="fks-input" data-db-cell="${rid}::${pid}" ${aria} value="${escapeHtml(String(val ?? ''))}" title="${escapeHtml(String(val ?? ''))}" style="flex:1;min-width:0;font-weight:600;border-color:transparent;background:transparent;text-overflow:ellipsis;" />
+        <button class="fks-btn fks-btn-xs" data-db-peek="${rid}" title="Open Side-Peek Page" style="flex:0 0 auto;">◧ Peek</button>
       </div>`;
     }
     if (prop.type === 'status' || prop.type === 'priority' || prop.type === 'select') {
@@ -9022,7 +9022,7 @@ export function renderKnowledgeProductivitySuiteTab(
             <option value="anki_card">→ Anki Card</option>
           </select>
           <button class="fks-btn fks-btn-primary" id="fks-quick-submit">Capture ⏎</button>
-          <button class="fks-btn fks-btn-xs" id="fks-open-catalog" title="Inspect All Implemented Suite Features">✨ ${KNOWLEDGE_SUITE_FEATURE_CATALOG.length} Features</button>
+          <button class="fks-btn fks-btn-xs" id="fks-open-catalog" title="Inspect All Implemented Suite Features">✨ Feature guide</button>
           <button class="fks-btn fks-btn-xs" id="fks-backup-export" title="Export Complete Vault + DBs + FSRS Snapshot">⬇ Backup</button>
           <button class="fks-btn fks-btn-xs" id="fks-backup-restore" title="Restore Complete Vault + DBs + FSRS Snapshot">⬆ Restore</button>
         </div>

@@ -304,7 +304,7 @@ function escapeXml(s: string): string {
 // 3. Default Scholarly Seed Factories
 // ============================================================================
 
-function createDefaultCalcCells(): Record<string, string> {
+export function createDefaultCalcCells(): Record<string, string> {
   const headers = ['Sector', 'Firm_Code', 'RD_Intensity', 'Log_Patents', 'ROA_Pct', 'Firm_Age', 'CashFlow_M', 'Policy_Treat'];
   const rows: (string | number)[][] = [
     ['Semiconductors', 'SMC-01', 14.2, 4.35, 16.8, 18, 42.5, 1],
@@ -3241,12 +3241,12 @@ function renderWriterSubSuite(
       ? ctx.docs.slice(0, 24).map((d) => ({
           id: d.id,
           citekey: d.citekey,
-          label: `@${d.citekey} — ${d.title.slice(0, 44)} (${d.year ?? 'n.d.'})`,
+          label: `@${d.citekey} — ${d.title} (${d.year ?? 'n.d.'})`,
         }))
       : Object.entries(FALLBACK_SCHOLARLY_REFS).map(([k, v]) => ({
           id: null,
           citekey: k,
-          label: `@${k} — ${v.title.slice(0, 44)} (${v.year})`,
+          label: `@${k} — ${v.title} (${v.year})`,
         }));
 
   host.innerHTML = `
@@ -3739,9 +3739,9 @@ function renderWriterSubSuite(
               .map(
                 (d, idx) => `
               <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:11.5px;">
-                <label style="display:flex;align-items:center;gap:5px;cursor:pointer;">
+                <label style="display:flex;align-items:center;gap:5px;cursor:pointer;min-width:0;flex:1;" title="${escapeHtml(d.label)}">
                   <input type="checkbox" class="aos-cite-chk" value="${escapeHtml(d.citekey)}" ${idx === 0 ? 'checked' : ''} />
-                  <span>${escapeHtml(d.label)}</span>
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">${escapeHtml(d.label)}</span>
                 </label>
                 ${d.id ? `<button class="aos-btn aos-btn-sm" data-open-doc="${escapeHtml(d.id)}" title="Open PDF in Reader">PDF</button>` : ''}
               </div>`
@@ -4123,14 +4123,23 @@ function buildDelimitedFromCalc(c: CalcState, evaluated: Record<string, string>,
   return lines.join('\n');
 }
 
-function detectDataEndRow(c: CalcState): number {
-  // Exclude bottom summary formula rows (e.g., rows starting with MEAN, MEDIAN, OLS, SUMMARY or formulas in col 2)
+const SUMMARY_LABEL_RE = /^(MEAN|MEDIAN|SD|STDEV|OLS|REGRESSION|SUMMARY|TOTAL|TESTS)\b/i;
+
+/**
+ * Last data row of the sheet. The data block ends at the first summary row: a row whose first cell is a
+ * summary label, or whose remaining non-empty cells are all formulas.
+ */
+export function detectDataEndRow(c: Pick<CalcState, 'cells' | 'rowCount' | 'colCount'>): number {
   let maxRow = 1;
   for (let r = 2; r <= c.rowCount; r++) {
-    const col1 = (c.cells[`${r}:1`] ?? '').trim().toUpperCase();
-    if (col1 === 'MEAN' || col1.startsWith('MEDIAN') || col1.startsWith('OLS') || col1 === 'SUMMARY') {
-      break;
+    const col1 = (c.cells[`${r}:1`] ?? '').trim();
+    if (SUMMARY_LABEL_RE.test(col1)) break;
+    const rest: string[] = [];
+    for (let col = 2; col <= c.colCount; col++) {
+      const raw = (c.cells[`${r}:${col}`] ?? '').trim();
+      if (raw !== '') rest.push(raw);
     }
+    if (col1 !== '' && rest.length > 0 && rest.every((v) => v.startsWith('='))) break;
     let hasRawData = false;
     for (let col = 1; col <= c.colCount; col++) {
       const raw = (c.cells[`${r}:${col}`] ?? '').trim();

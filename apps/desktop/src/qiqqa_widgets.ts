@@ -854,7 +854,7 @@ export function renderDocumentMetadataControlsPanel(
                     .join('')}
                   <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;">
                     <button class="aug-small-btn" id="dm-bib-add-custom" style="font-size:10px;padding:1px 6px;" title="Add custom BibTeX field (e.g. jurisdiction, url, archivePrefix)">+ Custom Field</button>
-                    <button class="q-hyperlink" id="dm-bib-inline-swap" title="Switch between Structured Grid and Raw BibTeX" style="font-size:11px;font-weight:700;color:var(--q-ok-text);text-decoration:none;">⇄ Raw BibTeX</button>
+                    <button class="q-hyperlink" id="dm-bib-inline-swap" title="Switch between Structured Grid and Raw BibTeX" style="font-size:11px;font-weight:700;color:inherit;text-decoration:underline;">⇄ Raw BibTeX</button>
                   </div>`
                 }
                 ${

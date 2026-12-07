@@ -954,13 +954,13 @@ const MANUAL_CHAPTERS: ManualChapter[] = [
     id: 'ch14',
     num: '14–17',
     title: 'Expedition Themes, Brainstorm Mind-Maps, Pivot, Office & Active Recall',
-    summary: 'Topic modeling, Brainstorm keyboard shortcuts (A/T/E/I/O/D/S), 2D Pivot matrices, FSRS v7, and ELAS Screening.',
+    summary: 'Topic modeling, Brainstorm keyboard shortcuts (A/T/E/I/O/D/S), 2D Pivot matrices, FSRS-6, and ELAS Screening.',
     bodyHtml: `
       <h3>Visual Discovery &amp; Studio Extensions</h3>
       <ul>
         <li><strong>Qiqqa Expedition:</strong> Automatically discovers topical themes across your library and colour-codes every paper.</li>
         <li><strong>Qiqqa Brainstorm Shortcuts:</strong> Select a PDF node and press <code>A</code> (Authors), <code>T</code> (Tags), <code>X</code> (AutoTags), <code>E</code> (Themes), <code>I</code> (Inbound citations), <code>O</code> (Outbound citations), or <code>M</code> (Similar papers). On a Theme node, press <code>D</code> for <em>Most Influential</em> papers or <code>S</code> for <em>Most Specific</em> papers!</li>
-        <li><strong>Studio Extensions:</strong> Built-in offline <strong>Word (<code>.docx</code>)</strong> editor, pure-Rust <strong>IronCalc Excel (<code>.xlsx</code>)</strong> engine, <strong>Stylus Digital Ink</strong>, <strong>FSRS v7 Spaced Repetition</strong>, and <strong>ASReview ELAS Systematic Screening</strong>.</li>
+        <li><strong>Studio Extensions:</strong> Built-in offline <strong>Word (<code>.docx</code>)</strong> editor, pure-Rust <strong>IronCalc Excel (<code>.xlsx</code>)</strong> engine, <strong>Stylus Digital Ink</strong>, <strong>FSRS-6 Spaced Repetition</strong>, and <strong>ASReview ELAS Systematic Screening</strong>.</li>
       </ul>
     `,
   },

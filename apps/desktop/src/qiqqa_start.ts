@@ -440,7 +440,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
             id: 'sp-btn-cpu-ai',
             iconName: 'sparkles',
             caption: 'CPU AI',
-            tooltip: 'Local CPU Semantic Search (hashed Matryoshka-style embeddings) & Lightweight Research Copilot (Grounded QA, Gap Radar, Reviewer #2).',
+            tooltip: 'Search your PDFs by meaning and keywords on your own computer, ask questions answered from your papers, and run heuristic writing checks.',
           })}
           ${renderToolbarButtonHtml({
             id: 'sp-btn-suites',
@@ -508,7 +508,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
 
         <div class="aug-toolbar-right">
           <button class="aug-small-btn primary" id="sp-btn-feature-atlas" title="Browse &amp; 1-click launch all 300+ research features" style="padding:3px 8px;">
-            🧭 300+ Features
+            🧭 Feature guide
           </button>
           <button class="aug-small-btn" id="sp-btn-quick-note" title="Open Global Quick-Capture Scratchpad (Alt+N)" style="padding:3px 8px;">
             ⚡ Scratchpad
@@ -582,8 +582,8 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
                 <div style="font-weight:700;font-size:12.5px;margin-bottom:8px;color:var(--q-link);">Quick-Start &amp; Power Shortcuts</div>
                 <div style="display:flex;flex-direction:column;gap:7px;font-size:11.5px;line-height:1.45;">
                   <div style="padding:7px;border:1px solid var(--q-verydark);background:var(--q-verylight);border-radius:4px;">
-                    <strong>1. Find Any of 300+ Options (<code>Ctrl+K</code>)</strong><br/>
-                    Press <code>Ctrl+K</code> anywhere or click <strong>🧭 300+ Features</strong> to launch any tool, 24 Looseleaf palettes, or <code>@paper</code>!
+                    <strong>1. Find any tool or paper (<code>Ctrl+K</code>)</strong><br/>
+                    Press <code>Ctrl+K</code> anywhere or click <strong>🧭 Feature guide</strong> to launch any tool, 24 Looseleaf palettes, or <code>@paper</code>!
                   </div>
                   <div style="padding:7px;border:1px solid var(--q-verydark);background:var(--q-verylight);border-radius:4px;">
                     <strong>2. Quick-Capture Scratchpad (<code>Alt+N</code>)</strong><br/>
@@ -594,7 +594,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
                     Browse papers in 3D Cover-Flow, run local CPU semantic search, or split PDFs with Writer Pro!
                   </div>
                   <button class="aug-small-btn primary" id="sp-quick-add" style="width:100%;margin-top:2px;">+ Add PDF / EPUB Files Now</button>
-                  <button class="aug-small-btn" id="sp-quick-atlas" style="width:100%;">🧭 Browse 300+ Feature Atlas</button>
+                  <button class="aug-small-btn" id="sp-quick-atlas" style="width:100%;">🧭 Browse the feature guide</button>
                   <button class="aug-small-btn" id="sp-quick-cmd" style="width:100%;">⌘K Open Command Finder</button>
                 </div>`
                   : `
@@ -761,9 +761,9 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
   const btnTools = container.querySelector<HTMLElement>('#sp-btn-tools');
   btnTools?.addEventListener('click', () => {
     openPopupBelowButton(btnTools, [
-      { kind: 'header', label: 'v1.0.0 Indispensable Research OS (300+ Features)' },
+      { kind: 'header', label: 'Feature guide' },
       {
-        label: '🧭 Interactive 300+ Feature Atlas & Launcher',
+        label: '🧭 Feature guide and launcher',
         iconName: 'sparkles',
         onClick: () => ctx.onOpenFeatureAtlas?.(),
       },
@@ -858,7 +858,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
   btnHelp?.addEventListener('click', () => {
     openPopupBelowButton(btnHelp, [
       {
-        label: '🧭 Interactive 300+ Feature Atlas & Productivity Guide',
+        label: '🧭 Feature guide',
         iconName: 'sparkles',
         onClick: () => ctx.onOpenFeatureAtlas?.(),
       },
@@ -1043,7 +1043,7 @@ function renderHomeHubGrid(
             ${(
               [
                 ['wb-shelf3d', '📚 3D Shelf & Citation Galaxy', 'Cover-Flow, 3D Stacks, Litmaps Timeline & VOSviewer Clusters'],
-                ['wb-cpu-ai', '🧠 Local CPU Semantic AI', 'Matryoshka 128d–768d Hybrid Search, Grounded QA & Reviewer #2'],
+                ['wb-cpu-ai', '🧠 Local CPU Semantic AI', 'Meaning + keyword search, answers from your PDFs, heuristic writing checks'],
                 ['wb-obsidian', '💎 Obsidian Vault & Canvas', '[[WikiLinks]], Dataview Queries, Force Graph & JSONCanvas 1.0'],
                 ['wb-notion', '🗂 Notion Research Databases', 'Table, Kanban, Gantt Roadmap, Calendar, Formulas & Rollups'],
                 ['wb-anki', `🃏 Anki & FSRS-6 Studio (${ctx.dueCardsCount} due)`, 'Cloze, Visual Image Occlusion, PDF Highlight Auto-Deck & .apkg'],
@@ -1806,9 +1806,11 @@ function renderHomeHubGrid(
     ctx.onToast('Syncing latest ABDC A*/A & Nature/Science Crossref batch into local pool…');
     const res = await syncAbdcAndNaturePoolInBackground(journalState, { force: true });
     ctx.onToast(
-      res.addedCount > 0
-        ? `Added ${res.addedCount} new Crossref articles (${res.totalPool} in local pool)`
-        : `Local pool verified (${res.totalPool} downloaded ABDC & Nature/Science articles)`
+      res.failed
+        ? `Sync failed: Crossref could not be reached. Your saved ${res.totalPool} article(s) are still available.`
+        : res.addedCount > 0
+          ? `Added ${res.addedCount} new Crossref articles (${res.totalPool} in local pool)`
+          : `Local pool up to date (${res.totalPool} saved ABDC & Nature/Science articles)`
     );
     ctx.onRerender();
   });

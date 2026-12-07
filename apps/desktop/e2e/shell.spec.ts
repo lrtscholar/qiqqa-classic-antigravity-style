@@ -65,6 +65,35 @@ test.describe('Classic Qiqqa shell', () => {
     expect(pageErrors).toEqual([]);
   });
 
+  test('split panes keep toolbar captions apart and push extras into More', async ({ page, pageErrors }) => {
+    await boot(page);
+    await runPaletteAction(page, 'Split Library + Literature Synthesis Matrix');
+    await page.waitForTimeout(800);
+    // Each visible toolbar button must be at least as wide as its own caption, and no two may overlap.
+    const issues = await page.evaluate(() => {
+      const out: string[] = [];
+      for (const bar of Array.from(document.querySelectorAll<HTMLElement>('.aug-toolbar-left'))) {
+        if (!bar.offsetParent) continue;
+        const btns = Array.from(bar.querySelectorAll<HTMLElement>(':scope > .aug-tb-btn, :scope > * > .aug-tb-btn')).filter((b) => b.offsetParent && !b.closest('.tb-more-panel'));
+        const rects = btns.map((b) => b.getBoundingClientRect());
+        btns.forEach((b, i) => {
+          const cap = b.querySelector<HTMLElement>('.aug-tb-caption');
+          if (cap && cap.offsetParent && cap.scrollWidth > b.clientWidth + 1) out.push(`caption wider than button: ${cap.textContent?.trim()}`);
+          for (let j = i + 1; j < rects.length; j++) {
+            const a = rects[i], c = rects[j];
+            if (Math.min(a.right, c.right) - Math.max(a.left, c.left) > 1 && Math.min(a.bottom, c.bottom) - Math.max(a.top, c.top) > 1)
+              out.push(`buttons overlap: ${b.textContent?.trim()} / ${btns[j].textContent?.trim()}`);
+          }
+        });
+        if (bar.scrollWidth > bar.clientWidth + 1) out.push('toolbar row overflows its pane');
+      }
+      return out;
+    });
+    expect(issues).toEqual([]);
+    expectAccessible(await audit(page), 'Split Library + Matrix');
+    expect(pageErrors).toEqual([]);
+  });
+
   test('keymap presets: Classic chords, Vim bare keys ignored while typing', async ({ page, pageErrors }) => {
     await boot(page);
     await page.keyboard.press('Control+Alt+j');

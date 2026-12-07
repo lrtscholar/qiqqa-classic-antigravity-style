@@ -1,3 +1,4 @@
+import { openStudioModal } from './ui_modal';
 import {
   argbToHex,
   base64ToBytes,
@@ -1826,7 +1827,7 @@ function buildPaletteActions(): PaletteActionItem[] {
     },
     {
       id: 'power:feature-atlas',
-      category: 'v1.0.0 Indispensable Suites',
+      category: 'Research Suites',
       title: `Feature Atlas: browse all ${buildCombinedFeatureAtlasItems().length} features`,
       subtitle: 'Search and launch every capability (all themes together count as one feature)',
       keywords: 'atlas features catalog 300 347 guide help tour',
@@ -1835,7 +1836,7 @@ function buildPaletteActions(): PaletteActionItem[] {
     },
     {
       id: 'power:quick-capture',
-      category: 'v1.0.0 Indispensable Suites',
+      category: 'Research Suites',
       title: 'Quick-Capture Global Research Scratchpad',
       subtitle: 'Jot fleeting notes with @citekey autocomplete -> Obsidian Vault or Home To-Dos',
       shortcut: 'Alt+N',
@@ -1845,7 +1846,7 @@ function buildPaletteActions(): PaletteActionItem[] {
     },
     {
       id: 'suite:shelf3d',
-      category: 'v1.0.0 Indispensable Suites',
+      category: 'Research Suites',
       title: '3D Paper Shelf, Cover-Flow & Tabletop Stacks',
       subtitle: 'Hardware-accelerated 3D perspective carousel, spine thickness, card flip & 3D piles',
       keywords: '3d shelf cover flow coverflow stacks tabletop books',
@@ -1855,7 +1856,7 @@ function buildPaletteActions(): PaletteActionItem[] {
     },
     {
       id: 'suite:citation-galaxy',
-      category: 'v1.0.0 Indispensable Suites',
+      category: 'Research Suites',
       title: 'Citation Galaxy, Litmaps Timeline & VOSviewer Network',
       subtitle: 'PageRank, Brandes betweenness bridges, snowballing, Topic Islands & GEXF/SVG export',
       keywords: 'citation mapping litmaps researchrabbit vosviewer pagerank betweenness snowballing',
@@ -1865,7 +1866,7 @@ function buildPaletteActions(): PaletteActionItem[] {
     },
     {
       id: 'suite:cpu-ai',
-      category: 'v1.0.0 Indispensable Suites',
+      category: 'Research Suites',
       title: 'Local CPU Semantic Search & Copilot',
       subtitle: 'On-device semantic search, answers grounded in your PDFs, a heuristic claim checker, and an optional local Ollama/llama.cpp bridge',
       keywords: 'embeddinggemma matryoshka semantic search llm ollama llamacpp copilot reviewer2',
@@ -1874,7 +1875,7 @@ function buildPaletteActions(): PaletteActionItem[] {
     },
     {
       id: 'suite:obsidian',
-      category: 'v1.0.0 Indispensable Suites',
+      category: 'Research Suites',
       title: 'Obsidian Vault, Live Dataview Query Engine & JSONCanvas',
       subtitle: 'Zettelkasten folders, Daily Lab Log, [[WikiLinks]], ![[Transclusion]] & Force Graph',
       keywords: 'obsidian zettelkasten dataview jsoncanvas wikilinks transclusion backlinks',
@@ -1884,7 +1885,7 @@ function buildPaletteActions(): PaletteActionItem[] {
     },
     {
       id: 'suite:notion',
-      category: 'v1.0.0 Indispensable Suites',
+      category: 'Research Suites',
       title: 'Notion Relational Research Databases (Kanban, Gantt, Calendar)',
       subtitle: '5 pre-built R&R / Experiments / Grants DBs + custom schemas, formulas & @Paper relations',
       keywords: 'notion affine database kanban gantt calendar gallery roadmap tracker',
@@ -1894,7 +1895,7 @@ function buildPaletteActions(): PaletteActionItem[] {
     },
     {
       id: 'suite:anki',
-      category: 'v1.0.0 Indispensable Suites',
+      category: 'Research Suites',
       title: 'Anki & FSRS-6 Mastery Studio (Cloze & Image Occlusion)',
       subtitle: 'Parent::Child decks, auto-cards from PDF highlights, leech radar, .apkg & AnkiConnect',
       keywords: 'anki fsrs flashcards cloze image occlusion spaced repetition ankiconnect',
@@ -1904,7 +1905,7 @@ function buildPaletteActions(): PaletteActionItem[] {
     },
     {
       id: 'suite:writer-pro',
-      category: 'v1.0.0 Indispensable Suites',
+      category: 'Research Suites',
       title: 'Academic Writer Pro & R&R Letter Studio (LibreOffice-Class)',
       subtitle: '7 journal templates (AMJ, AER, MISQ, Nature), Track Changes, Phrasebank & .fodt/.tex/.typ',
       keywords: 'libreoffice writer word track changes phrasebank reviewer response fodt latex typst',
@@ -1914,7 +1915,7 @@ function buildPaletteActions(): PaletteActionItem[] {
     },
     {
       id: 'suite:calc-stats',
-      category: 'v1.0.0 Indispensable Suites',
+      category: 'Research Suites',
       title: 'Calc Statistical Sheet & OLS Regression Chart Studio',
       subtitle: 'Welch =T.TEST, =CORREL, =SLOPE, Viridis heatmaps, pivot tables & 95% CI SVG charts',
       keywords: 'calc excel spreadsheet regression ols ttest viridis chart fods',
@@ -1924,7 +1925,7 @@ function buildPaletteActions(): PaletteActionItem[] {
     },
     {
       id: 'suite:slides-poster',
-      category: 'v1.0.0 Indispensable Suites',
+      category: 'Research Suites',
       title: 'Impress Academic Slide Deck & 3-Column Research Poster Studio',
       subtitle: 'Conference/JMP/Defense generators, KaTeX slides, rehearsal timer & HTML5/Poster export',
       keywords: 'slides presentation impress poster conference jmp defense timer',
@@ -1934,7 +1935,7 @@ function buildPaletteActions(): PaletteActionItem[] {
     },
     {
       id: 'suite:prisma-stats',
-      category: 'v1.0.0 Indispensable Suites',
+      category: 'Research Suites',
       title: 'PRISMA 2020, Meta-Analysis Forest/Funnel & StatCheck Lab',
       subtitle: 'DerSimonian–Laird random-effects, Egger test, Cochrane RoB 2, GRIM & exact StatCheck p-auditor',
       keywords: 'prisma meta-analysis forest plot funnel egger grim statcheck kappa power',
@@ -2733,8 +2734,8 @@ function renderApp() {
         <button class="aug-small-btn" id="sb-version-btn" title="Click for v1.1.0 Manual &amp; Guide, or Shift+F1 for Configuration">
           <strong>Qiqqa · Folio v1.1.0</strong>
         </button>
-        <button class="aug-small-btn" id="sb-atlas-btn" title="Open the interactive feature atlas (themes count as 1 feature)">
-          ${icon('sparkles', 12)} <strong>${buildCombinedFeatureAtlasItems().length} Features</strong>
+        <button class="aug-small-btn" id="sb-atlas-btn" title="Browse and launch every tool in Folio Studio">
+          ${icon('sparkles', 12)} <strong>Feature guide</strong>
         </button>
         <button class="aug-small-btn sb-compact-hide" id="sb-quicknote-btn" title="Global Quick-Capture Research Scratchpad (${escapeHtml(chordLabel('quickCapture'))})">
           ${icon('plus', 12)} <strong data-chord-for="quickCapture">${escapeHtml(chordLabel('quickCapture'))}</strong>
@@ -4326,9 +4327,23 @@ function renderQiqqaStartTab(container: HTMLElement) {
     onBackupRestore: () => openUnifiedVaultNow(),
     onOpenManualTab: () => openToolMdiTab('manual', 'The Qiqqa Manual', 'book'),
     onOpenAbout: () => {
-      window.alert(
-        `Qiqqa Classic · Folio Studio v1.1.0\n\nIndispensable Local-First Research OS (Rust + Tauri v2) with ${buildCombinedFeatureAtlasItems().length} Verified Scholarly Features (counting all 24 Looseleaf + 16 Classic themes as 1 single feature).\n\n• 24 Matching Looseleaf Hand-Drawn Paper/Desk/Ink Palettes (16 Daylight + 8 Nocturnal) + Ruled/Dot-Grid/Graph Customizers\n• ABDC (A* & A) + Nature & Science Local Pool (72 flagship journals; real Crossref records, filtered offline)\n• 3D Paper Shelf, Cover-Flow, 3D Stacks, Topic Islands & Open-Source Citation Galaxy (Litmaps + VOSviewer + PageRank)\n• Local CPU Semantic Search (hashed Matryoshka-style 128d–768d embeddings + BM25F), Grounded Q&A & Optional Local Ollama/llama.cpp Bridge\n• v1.1: Research event bus with PDF provenance links, Unified Studio Vault, Submission Desk, Open Discovery, customizable toolbars & shortcuts\n• Integrated Obsidian Vault + Dataview + JSONCanvas, Notion Relational DBs, Anki FSRS-6 Studio, LibreOffice Writer/Calc/Impress & PRISMA 2020 / StatCheck Lab\n• Strictly Permissive Dual-License: MIT OR Apache-2.0`
-      );
+      openStudioModal({
+        id: 'folio-about-dialog',
+        title: 'About Folio Studio v1.1.0',
+        width: '560px',
+        render: (body) => {
+          body.innerHTML = `
+            <p style="margin:0 0 8px;">Folio Studio is a local-first reference manager and reading workspace that keeps Classic Qiqqa's layout and shortcuts (F1 Home, Shift+F1 Configuration). It runs on your computer, needs no account and sends no telemetry.</p>
+            <ul style="margin:0 0 8px;padding-left:18px;line-height:1.5;">
+              <li>Library, PDF/EPUB reader with annotations, InCite, Sniffer, Expedition, Brainstorm and Pivot.</li>
+              <li>On-device search over your PDFs (keyword ranking plus hashed vectors) and an optional bridge to a local Ollama or llama.cpp model.</li>
+              <li>Journal watch for ABDC A*/A and Nature/Science titles. New articles are fetched from Crossref when you sync; filtering then runs offline.</li>
+              <li>v1.1: Submission Desk, Open Discovery (OpenAlex, Semantic Scholar, arXiv, PubMed), unified backup and restore, and customizable toolbars, shortcuts and layouts.</li>
+              <li>Obsidian-style notes, Notion-style databases, spaced-repetition flashcards, Writer/Calc and a PRISMA 2020 flow diagram.</li>
+            </ul>
+            <p style="margin:0;color:var(--q-muted);font-size:12px;">Licensed MIT OR Apache-2.0. Optional model packs show their own licence before download.</p>`;
+        },
+      });
     },
     onOpenWordEditor: () => openToolMdiTab('word'),
     onOpenExcelSheet: () => openToolMdiTab('sheet'),

@@ -745,7 +745,7 @@ let activePoolSyncPromise: Promise<{ addedCount: number; totalPool: number; sour
 export async function syncAbdcAndNaturePoolInBackground(
   st: JournalAlertsPersistedState,
   opts?: { force?: boolean; targetIssns?: string[] }
-): Promise<{ addedCount: number; totalPool: number; source: string }> {
+): Promise<{ addedCount: number; totalPool: number; source: string; failed?: boolean }> {
   if (
     !opts?.force &&
     st.localPool.length >= OFFLINE_FLAGSHIP_JOURNAL_SEED.length &&
@@ -845,7 +845,8 @@ export async function syncAbdcAndNaturePoolInBackground(
         }
       }
     } catch {
-      // Offline or rate-limited: keep whatever real records earlier syncs downloaded.
+      // Offline or rate-limited: keep whatever real records earlier syncs downloaded, and tell the caller.
+      return { addedCount: 0, totalPool: st.localPool.length, source: st.lastSyncSource, failed: true };
     }
     return { addedCount: 0, totalPool: st.localPool.length, source: st.lastSyncSource };
   })().finally(() => {
@@ -1301,7 +1302,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
                     </label>
                     <strong style="font-size:13.5px;">Showing ${filtered.length} of ${totalPool} Downloaded Articles</strong>
                   </div>
-                  <span style="font-size:11px;color:var(--q-muted);">Instant local selection · Zero network latency</span>
+                  <span style="font-size:11px;color:var(--q-muted);">Filters run on your saved copy, offline</span>
                 </div>
 
                 ${
@@ -1687,9 +1688,11 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
       syncingNow = false;
       cb.onBadgeChanged?.();
       cb.onToast(
-        res.addedCount > 0
-          ? `Synced ${res.addedCount} new Crossref papers into local pool (${res.totalPool} total)`
-          : `Local pool up to date (${res.totalPool} ABDC A*/A & Nature/Science articles ready)`
+        res.failed
+          ? `Sync failed: Crossref could not be reached. Your saved ${res.totalPool} article(s) are still available.`
+          : res.addedCount > 0
+            ? `Synced ${res.addedCount} new Crossref papers into local pool (${res.totalPool} total)`
+            : `Local pool up to date (${res.totalPool} ABDC A*/A & Nature/Science articles saved)`
       );
       if (container.isConnected) renderInstant();
     });
@@ -1822,12 +1825,6 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
     );
   };
 
-  // Render immediately from pre-downloaded local pool (< 1ms!), and kick off a non-blocking background batch sync once if stale
+  // Render from the saved pool. The network is used only when the user presses Sync.
   renderInstant();
-  void syncAbdcAndNaturePoolInBackground(st, { force: false }).then((res) => {
-    if (res.addedCount > 0 && container.isConnected) {
-      cb.onBadgeChanged?.();
-      renderInstant();
-    }
-  });
 }

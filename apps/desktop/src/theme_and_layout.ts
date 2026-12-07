@@ -1023,11 +1023,12 @@ export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   root.style.setProperty('--q-bibtex-err', pal.bibtexErr);
   // Semantic status inks (ratings, FSRS intervals, pass/warn/fail) tuned to ≥ 4.5:1 on every surface.
   const statusBgs = [pal.surface, pal.light, pal.verylight, pal.base];
-  root.style.setProperty('--q-star', ensureContrast(pal.scheme === 'dark' ? '#fbbf24' : '#b45309', statusBgs, 4.5));
-  root.style.setProperty('--q-danger-text', ensureContrast(pal.scheme === 'dark' ? '#f87171' : '#b91c1c', statusBgs, 4.5));
-  root.style.setProperty('--q-warn-text', ensureContrast(pal.scheme === 'dark' ? '#fbbf24' : '#b45309', statusBgs, 4.5));
-  root.style.setProperty('--q-ok-text', ensureContrast(pal.scheme === 'dark' ? '#4ade80' : '#15803d', statusBgs, 4.5));
-  root.style.setProperty('--q-info-text', ensureContrast(pal.scheme === 'dark' ? '#93c5fd' : '#1d4ed8', statusBgs, 4.5));
+  const statusTarget = pal.id.startsWith('hc-') ? 7 : 4.5;
+  root.style.setProperty('--q-star', ensureContrast(pal.scheme === 'dark' ? '#fbbf24' : '#b45309', statusBgs, statusTarget));
+  root.style.setProperty('--q-danger-text', ensureContrast(pal.scheme === 'dark' ? '#f87171' : '#b91c1c', statusBgs, statusTarget));
+  root.style.setProperty('--q-warn-text', ensureContrast(pal.scheme === 'dark' ? '#fbbf24' : '#b45309', statusBgs, statusTarget));
+  root.style.setProperty('--q-ok-text', ensureContrast(pal.scheme === 'dark' ? '#4ade80' : '#15803d', statusBgs, statusTarget));
+  root.style.setProperty('--q-info-text', ensureContrast(pal.scheme === 'dark' ? '#93c5fd' : '#1d4ed8', statusBgs, statusTarget));
 
   // Looseleaf Stationer CSS tokens (--ll-*) so all 24 Looseleaf combinations render matching paper/desk/ink/marker!
   if (isLl) {

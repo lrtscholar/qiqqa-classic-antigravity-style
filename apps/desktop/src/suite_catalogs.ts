@@ -72,17 +72,17 @@ export const CPU_AI_LAB_CATALOG_ITEMS: readonly {
   readonly category: string;
   readonly tool?: string;
 }[] = [
-  // Matryoshka & Hybrid IR Engine (10)
-  { id: 'mrl-768-projection', title: 'Deterministic 768d Signed Random-Hyperplane CPU Dense Projection', category: 'Matryoshka & Hybrid IR', tool: 'engine' },
-  { id: 'mrl-task-steering', title: 'EmbeddingGemma-style Task-Steered Query & Title/Passage Prefixing', category: 'Matryoshka & Hybrid IR', tool: 'engine' },
-  { id: 'mrl-nested-truncation', title: 'Matryoshka Representation Learning (MRL) Live Truncation (128d/256d/512d/768d)', category: 'Matryoshka & Hybrid IR', tool: 'engine' },
-  { id: 'mrl-concept-thesaurus', title: '16-Domain (180+ Term) Cross-Disciplinary Scholarly Concept Synonym Expansion', category: 'Matryoshka & Hybrid IR', tool: 'search' },
-  { id: 'mrl-stem-trigram-idf', title: 'Scientific Stemmer, Subword Character-Trigram & Smooth IDF Weighting', category: 'Matryoshka & Hybrid IR', tool: 'engine' },
-  { id: 'hybrid-bm25f-sliders', title: 'Multi-Field BM25F (Title/Tags/Body) with Tunable k1 & b Sliders', category: 'Matryoshka & Hybrid IR', tool: 'engine' },
-  { id: 'hybrid-rrf-fusion', title: 'Reciprocal Rank Fusion (RRF) Combining Dense Cosine + BM25F Ranks', category: 'Matryoshka & Hybrid IR', tool: 'engine' },
-  { id: 'hybrid-mmr-diversity', title: 'Maximal Marginal Relevance (MMR λ) Cross-Paper Diversity Reranker', category: 'Matryoshka & Hybrid IR', tool: 'engine' },
-  { id: 'mrl-live-benchmark', title: 'Live CPU Latency (ms/query), Bytes/Vector & Recall@K MRL Benchmark', category: 'Matryoshka & Hybrid IR', tool: 'engine' },
-  { id: 'mrl-int8-quant-sim', title: 'Int8 Scalar Quantization Compression & Cosine Fidelity Inspector', category: 'Matryoshka & Hybrid IR', tool: 'engine' },
+  // Search engine (10)
+  { id: 'mrl-768-projection', title: 'On-device hashed vectors for every passage (no model download)', category: 'Search engine', tool: 'engine' },
+  { id: 'mrl-task-steering', title: 'Search-purpose prefixes (search, Q&A, claim check, clustering)', category: 'Search engine', tool: 'engine' },
+  { id: 'mrl-nested-truncation', title: 'Choose a vector size (128 to 768 numbers) to trade speed for precision', category: 'Search engine', tool: 'engine' },
+  { id: 'mrl-concept-thesaurus', title: '16-Domain (180+ Term) Cross-Disciplinary Scholarly Concept Synonym Expansion', category: 'Search engine', tool: 'search' },
+  { id: 'mrl-stem-trigram-idf', title: 'Word-stem and word-fragment matching, weighted by how rare a term is', category: 'Search engine', tool: 'engine' },
+  { id: 'hybrid-bm25f-sliders', title: 'Keyword ranking across title, tags and text, with adjustable weights', category: 'Search engine', tool: 'engine' },
+  { id: 'hybrid-rrf-fusion', title: 'Combined ranking of keyword and meaning matches', category: 'Search engine', tool: 'engine' },
+  { id: 'hybrid-mmr-diversity', title: 'Relevance-versus-variety slider so results span more papers', category: 'Search engine', tool: 'engine' },
+  { id: 'mrl-live-benchmark', title: 'Live speed and memory benchmark for each vector size', category: 'Search engine', tool: 'engine' },
+  { id: 'mrl-int8-quant-sim', title: 'Compressed-vector accuracy check', category: 'Search engine', tool: 'engine' },
 
   // Local CPU Model Connector (7)
   { id: 'conn-ollama-presets', title: 'Local CPU Ollama Connector (embeddinggemma2, qwen3, gemma4, smollm2)', category: 'Local CPU Connector', tool: 'connector' },
@@ -94,7 +94,7 @@ export const CPU_AI_LAB_CATALOG_ITEMS: readonly {
   { id: 'conn-zero-ms-fallback', title: 'Zero-Failure Seamless Fallback to 0ms Deterministic CPU Scholarly NLP', category: 'Local CPU Connector', tool: 'connector' },
 
   // Tool 1: Semantic Passage & Concept Search (6)
-  { id: 'search-dual-score-bars', title: 'Visual Dense MRL Cosine vs. BM25F Lexical Score Contribution Bars', category: 'Semantic Search', tool: 'search' },
+  { id: 'search-dual-score-bars', title: 'Bars showing how much meaning and keyword matches contributed', category: 'Semantic Search', tool: 'search' },
   { id: 'search-concept-pills', title: 'Matched Academic Concept Expansion Pills & Snippet Highlighting', category: 'Semantic Search', tool: 'search' },
   { id: 'search-pdf-page-jump', title: '1-Click Jump to PDF Page (p.X) Deep Passage Navigation', category: 'Semantic Search', tool: 'search' },
   { id: 'search-corpus-scope', title: 'Document & Tag Scope Filtering + Quick Scholarly Query Chips', category: 'Semantic Search', tool: 'search' },

@@ -234,7 +234,7 @@ export function renderSubmissionDeskTab(container: HTMLElement, ctx: SubmissionD
   container.innerHTML = `
   <div class="sd-root" style="height:100%;overflow:auto;background:var(--q-surface);color:var(--q-text);padding:10px 12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px;align-content:start;">
     <section class="sd-card" aria-labelledby="sd-h-compliance">
-      <h2 id="sd-h-compliance" class="sd-h">Journal compliance check ${msWords > 0 ? `<span class="sd-score" title="Share of graded checks passed (information-only checks are not graded)">${report.score}/100 · ${report.checks.filter((c) => c.status !== 'info').length} graded checks</span>` : '<span class="sd-score">No text yet</span>'}</h2>
+      <h2 id="sd-h-compliance" class="sd-h">Journal compliance check ${msWords > 0 ? `<span class="sd-score" title="Information-only checks are not graded">${report.checks.filter((c) => c.status === 'pass').length} of ${report.checks.filter((c) => c.status !== 'info').length} graded checks passed</span>` : '<span class="sd-score">No text yet</span>'}</h2>
       <div class="sd-row">
         <label>Manuscript <select id="sd-source">
           <option value="writer_pro" ${d.source === 'writer_pro' ? 'selected' : ''}>Academic Writer Pro</option>
@@ -278,7 +278,7 @@ export function renderSubmissionDeskTab(container: HTMLElement, ctx: SubmissionD
               })
               .join('')}</ol>
              <button class="aug-small-btn" id="sd-to-todos">Send to Home research to-dos</button>`
-          : '<p class="sd-note">Pick a deadline to spread seven proven milestones (lit map → submit) backwards across the time you have.</p>'
+          : '<p class="sd-note">Pick a deadline to spread seven milestones (literature map to submission) backwards across the time you have.</p>'
       }
     </section>
 

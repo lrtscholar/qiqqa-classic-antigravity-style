@@ -33,9 +33,11 @@ test('every suite renders accessibly at this persona viewport', async ({ page, p
     if (r.hOverflow) problems.push(`${label}: horizontal page overflow`);
     if (r.statusbarH > 36) problems.push(`${label}: status bar ${r.statusbarH}px`);
     if (r.svgOverlapCount) problems.push(`${label}: overlapping chart labels ${JSON.stringify(r.svgOverlaps)}`);
+    if (r.nodeOverlapCount) problems.push(`${label}: overlapping chart nodes ${JSON.stringify(r.nodeOverlaps)}`);
+    if (r.textOverlapCount) problems.push(`${label}: text drawn over other text ${JSON.stringify(r.textOverlaps)}`);
     if (r.unnamedCount) problems.push(`${label}: controls without accessible names ${JSON.stringify(r.unnamedControls)}`);
     if (r.silentTruncationCount) problems.push(`${label}: truncated text without full-text tooltip ${JSON.stringify(r.silentTruncation)}`);
-    if (process.env.AUDIT_REPORT) console.log('AUDIT', label, JSON.stringify({ trunc: r.silentTruncation, tc: r.silentTruncationCount, unnamed: r.unnamedControls, uc: r.unnamedCount }));
+    if (process.env.AUDIT_REPORT) console.log('AUDIT', label, JSON.stringify({ aaa: r.aaa, fails: r.failSamples, nodes: r.nodeOverlaps, text: r.textOverlaps, trunc: r.silentTruncation, tc: r.silentTruncationCount, unnamed: r.unnamedControls, uc: r.unnamedCount }));
   }
   expect(problems).toEqual([]);
   expect(pageErrors).toEqual([]);

@@ -12,6 +12,8 @@ window.__folioAudit = function () {
   function lum(c){const f=v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)};return 0.2126*f(c.r)+0.7152*f(c.g)+0.0722*f(c.b);}
   function blend(top,bot){const a=top.a;return {r:top.r*a+bot.r*(1-a),g:top.g*a+bot.g*(1-a),b:top.b*a+bot.b*(1-a),a:1};}
   function bgOf(el){const stack=[];let e=el;while(e&&e.nodeType===1){const cs=getComputedStyle(e);if(cs.backgroundImage&&cs.backgroundImage!=='none'&&!cs.backgroundImage.startsWith('url'))return null;const c=parse(cs.backgroundColor);if(c&&c.a>0){stack.push(c);if(c.a>=1)break;}e=e.parentElement;}let base={r:255,g:255,b:255,a:1};for(let i=stack.length-1;i>=0;i--)base=blend(stack[i],base);return base;}
+  let themeId='';try{themeId=JSON.parse(localStorage.getItem('folio_appearance_v7')||'{}').themeId||'';}catch(e){}
+  const aaa=themeId.startsWith('hc-');
   const fails=[];let checked=0;const clipped=[];
   for(const el of document.querySelectorAll('body *')){
     if(!(el instanceof HTMLElement)) continue;
@@ -22,7 +24,7 @@ window.__folioAudit = function () {
     const fg=parse(cs.color); const bg=bgOf(el); if(!fg||!bg) continue;
     const f=fg.a<1?blend(fg,bg):fg; const L1=lum(f),L2=lum(bg); const ratio=(Math.max(L1,L2)+0.05)/(Math.min(L1,L2)+0.05);
     const size=parseFloat(cs.fontSize); const bold=Number(cs.fontWeight)>=700; const large=size>=24||(bold&&size>=18.66);
-    const need=large?3:4.5; checked++;
+    const need=aaa?(large?4.5:7):(large?3:4.5); checked++;
     if(ratio<need-0.005 && !el.disabled && !el.closest('[disabled],[aria-disabled="true"]'))
       fails.push({t:el.textContent.trim().slice(0,40),ratio:+ratio.toFixed(2),cls:String(el.className||'').slice(0,40),id:el.id});
     if((cs.overflow==='hidden'||cs.overflowX==='hidden')&&cs.textOverflow!=='ellipsis'&&el.scrollWidth>el.clientWidth+2&&cs.whiteSpace==='nowrap')
@@ -35,6 +37,59 @@ window.__folioAudit = function () {
     const boxes=[];
     for(const t of svg.querySelectorAll('text')){const tx=(t.textContent||'').trim(); if(tx.length<2) continue; const cs=getComputedStyle(t); if(cs.visibility==='hidden'||cs.display==='none'||Number(cs.opacity)<0.4) continue; const b=t.getBoundingClientRect(); if(b.width<2) continue; boxes.push({tx,b});}
     for(let i=0;i<boxes.length;i++)for(let j=i+1;j<boxes.length;j++){const a=boxes[i].b,c=boxes[j].b;const ox=Math.min(a.right,c.right)-Math.max(a.left,c.left);const oy=Math.min(a.bottom,c.bottom)-Math.max(a.top,c.top);if(ox>2&&oy>3)svgOverlaps.push(boxes[i].tx.slice(0,24)+' / '+boxes[j].tx.slice(0,24));}
+  }
+  // Chart nodes: filled circles in the same <svg> must not sit on top of each other.
+  const nodeOverlaps=[];
+  for(const svg of document.querySelectorAll('svg')){
+    const sr=svg.getBoundingClientRect(); if(sr.width<120||sr.height<80||sr.bottom<0||sr.top>innerHeight) continue;
+    const cs=[...svg.querySelectorAll('circle')].map(c=>{const b=c.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2,r:b.width/2,fill:c.getAttribute('fill')};}).filter(c=>c.r>=6&&c.fill&&c.fill!=='none');
+    for(let i=0;i<cs.length;i++)for(let j=i+1;j<cs.length;j++){const a=cs[i],c=cs[j];const d=Math.hypot(a.x-c.x,a.y-c.y);if(d>1&&d<(a.r+c.r)-2)nodeOverlaps.push(Math.round(a.x)+','+Math.round(a.y)+' / '+Math.round(c.x)+','+Math.round(c.y));}
+  }
+  // HTML text drawn over other visible text (e.g. toolbar captions spilling into neighbours).
+  const textOverlaps=[];
+  {
+    const runs=[];
+    // Visible box of an element after every overflow-clipping ancestor (text past an ellipsis or a scroll edge is not drawn).
+    const clipCache=new Map();
+    const clipOf=(el)=>{
+      if(clipCache.has(el)) return clipCache.get(el);
+      let box={left:0,top:0,right:innerWidth,bottom:innerHeight};
+      const parent=el.parentElement; if(parent&&parent!==document.body){const pb=clipOf(parent); if(!pb){clipCache.set(el,null);return null;} box=pb;}
+      const cs=getComputedStyle(el);
+      if(cs.overflowX!=='visible'||cs.overflowY!=='visible'){const r=el.getBoundingClientRect();box={left:Math.max(box.left,r.left),top:Math.max(box.top,r.top),right:Math.min(box.right,r.right),bottom:Math.min(box.bottom,r.bottom)};}
+      const res=box.right-box.left>1&&box.bottom-box.top>1?box:null; clipCache.set(el,res); return res;
+    };
+    const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+    let n; const range=document.createRange();
+    while((n=walker.nextNode())){
+      if(!n.textContent||n.textContent.trim().length<2) continue;
+      const el=n.parentElement; if(!el||el.closest('svg,canvas,.textLayer,.pdf-page,.cm-editor,[data-audit-skip],[hidden],option,select,script,style')) continue;
+      const cs=getComputedStyle(el); if(cs.visibility==='hidden'||Number(cs.opacity)<0.4) continue;
+      // Text inside a closed <details> (other than its summary) is not drawn.
+      const det=el.closest('details'); if(det&&!det.open&&!el.closest('summary')) continue;
+      range.selectNodeContents(n);
+      const clip=clipOf(el); if(!clip) continue;
+      for(const r0 of range.getClientRects()){ const r={left:Math.max(r0.left,clip.left),right:Math.min(r0.right,clip.right),top:Math.max(r0.top,clip.top),bottom:Math.min(r0.bottom,clip.bottom)}; r.width=r.right-r.left; r.height=r.bottom-r.top; if(r.width<3||r.height<3||r.bottom<0||r.top>innerHeight||r.right<0||r.left>innerWidth) continue; runs.push({el,r,t:n.textContent.trim().slice(0,24)}); }
+      if(runs.length>4000) break;
+    }
+    runs.sort((a,b)=>a.r.left-b.r.left);
+    for(let i=0;i<runs.length;i++){
+      const A=runs[i];
+      for(let j=i+1;j<runs.length&&runs[j].r.left<A.r.right-2;j++){
+        const B=runs[j]; if(A.el===B.el||A.el.contains(B.el)||B.el.contains(A.el)) continue;
+        const ox=Math.min(A.r.right,B.r.right)-Math.max(A.r.left,B.r.left); const oy=Math.min(A.r.bottom,B.r.bottom)-Math.max(A.r.top,B.r.top);
+        if(ox<=2||oy<=Math.min(A.r.height,B.r.height)*0.35) continue;
+        const cx=Math.max(A.r.left,B.r.left)+ox/2, cy=Math.max(A.r.top,B.r.top)+oy/2;
+        const hit=document.elementFromPoint(cx,cy); if(!hit) continue;
+        const top=hit.contains(A.el)||hit===A.el?A:hit.contains(B.el)||hit===B.el?B:null;
+        const low=top===A?B:A;
+        if(!top){ if(!(A.el.contains(hit)||B.el.contains(hit))) continue; }
+        // If anything opaque sits between the upper text and the lower one, the lower text is covered, not overlapping.
+        let e=hit,covered=false; while(e&&!e.contains(low.el)){const bg=getComputedStyle(e).backgroundColor;const m=bg.match(/rgba?\(([^)]+)\)/);if(m){const p=m[1].split(/[ ,\/]+/).filter(Boolean).map(Number);if((p.length<4?1:p[3])>0.5){covered=true;break;}}e=e.parentElement;}
+        if(!covered) textOverlaps.push(A.t+' / '+B.t);
+        if(textOverlaps.length>20) break;
+      }
+    }
   }
   // Ellipsis-truncated text must expose its full text (title, aria-label or an ancestor's title).
   const silentTruncation=[];
@@ -57,7 +112,9 @@ window.__folioAudit = function () {
   return {checked,fails:fails.length,failSamples:fails.slice(0,10),clipped:clipped.slice(0,10),clippedCount:clipped.length,
     hOverflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+1,
     statusbarH:sb?Math.round(sb.getBoundingClientRect().height):0,
-    svgOverlaps:svgOverlaps.slice(0,10),svgOverlapCount:svgOverlaps.length,
+    svgOverlaps:svgOverlaps.slice(0,10),svgOverlapCount:svgOverlaps.length,aaa,
+    nodeOverlaps:nodeOverlaps.slice(0,10),nodeOverlapCount:nodeOverlaps.length,
+    textOverlaps:textOverlaps.slice(0,10),textOverlapCount:textOverlaps.length,
     silentTruncation:silentTruncation.slice(0,10),silentTruncationCount:silentTruncation.length,
     unnamedControls:unnamed.slice(0,10),unnamedCount:unnamed.length};
 };`;
@@ -71,6 +128,11 @@ export interface AuditResult {
   hOverflow: boolean;
   statusbarH: number;
   svgOverlaps: string[];
+  aaa: boolean;
+  nodeOverlaps: string[];
+  nodeOverlapCount: number;
+  textOverlaps: string[];
+  textOverlapCount: number;
   svgOverlapCount: number;
   silentTruncation: string[];
   silentTruncationCount: number;
@@ -83,12 +145,14 @@ export async function audit(page: Page): Promise<AuditResult> {
 }
 
 export function expectAccessible(r: AuditResult, where: string) {
-  if (process.env.AUDIT_REPORT) console.log('AUDIT', where, JSON.stringify({ svg: r.svgOverlaps, trunc: r.silentTruncation, tc: r.silentTruncationCount, unnamed: r.unnamedControls, uc: r.unnamedCount }));
-  expect(r.failSamples, `${where}: text below WCAG AA contrast`).toEqual([]);
+  if (process.env.AUDIT_REPORT) console.log('AUDIT', where, JSON.stringify({ aaa: r.aaa, fails: r.failSamples, nodes: r.nodeOverlaps, text: r.textOverlaps, svg: r.svgOverlaps, trunc: r.silentTruncation, tc: r.silentTruncationCount, unnamed: r.unnamedControls, uc: r.unnamedCount }));
+  expect(r.failSamples, `${where}: text below WCAG ${r.aaa ? 'AAA' : 'AA'} contrast`).toEqual([]);
   expect(r.clipped, `${where}: hard-clipped text`).toEqual([]);
   expect(r.hOverflow, `${where}: page scrolls horizontally`).toBe(false);
   expect(r.statusbarH, `${where}: status bar wrapped to more than one row`).toBeLessThanOrEqual(36);
   expect(r.svgOverlaps, `${where}: overlapping chart labels`).toEqual([]);
+  expect(r.nodeOverlaps, `${where}: overlapping chart nodes`).toEqual([]);
+  expect(r.textOverlaps, `${where}: text drawn over other text`).toEqual([]);
   expect(r.unnamedControls, `${where}: controls without accessible names`).toEqual([]);
   expect(r.silentTruncation, `${where}: truncated text without full-text tooltip`).toEqual([]);
 }

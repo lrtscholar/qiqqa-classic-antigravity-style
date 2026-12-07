@@ -550,3 +550,19 @@
     width: 4px;
   }
 }
+
+/* Toolbar buttons never shrink below their caption width: the disclosure engine measures overflow
+   and moves trailing buttons into "More" instead, so captions cannot draw over each other in split panes. */
+[data-toolbar-mode='streamlined'] .aug-toolbar-left > *,
+[data-toolbar-mode='standard'] .aug-toolbar-left > * {
+  flex-shrink: 0;
+}
+.aug-toolbar-left.tb-icons-only > .aug-tb-btn .aug-tb-caption,
+.aug-toolbar-left.tb-icons-only > .tb-more-wrap .aug-tb-caption {
+  display: none;
+}
+.aug-toolbar-left.tb-icons-only > .aug-tb-btn,
+.aug-toolbar-left.tb-icons-only > .tb-more-wrap > .aug-tb-btn {
+  min-width: 34px;
+  padding: 4px 6px;
+}
