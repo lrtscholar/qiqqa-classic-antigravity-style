@@ -2774,7 +2774,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
               <input id="cfg-lan-code" aria-label="Pairing code shown on the other device" type="text" placeholder="Pairing code" autocomplete="off" style="padding:3px 6px;border:1px solid var(--q-veryverydark);width:110px;" />
               <button class="aug-small-btn" id="cfg-lan-pull">Pull from LAN peer</button>
             </div>
-            <p style="margin:0;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Starting the listener shows a one-time pairing code. A peer must enter it to receive anything, and only for this library. Traffic is not encrypted: use trusted networks only.</p>
+            <p style="margin:0;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Starting the listener shows a one-time pairing code. A peer must enter it to receive anything, and only for this library. Traffic is encrypted with a key that only the two paired devices hold.</p>
           </div>`
         )}
 
