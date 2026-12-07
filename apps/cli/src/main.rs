@@ -86,7 +86,12 @@ enum Commands {
         bind: String,
     },
     /// Pull missing op-logs from a Local LAN P2P sync peer over TCP.
-    LanSync { peer: String },
+    LanSync {
+        peer: String,
+        /// Pairing code printed by `lan-serve` on the other device.
+        #[arg(long)]
+        code: String,
+    },
     /// Process inline `[@citekey]` markers & append a Hayagriva CSL bibliography in a `.docx` file.
     FormatDocx {
         input: PathBuf,
@@ -276,15 +281,18 @@ fn main() -> Result<()> {
             let mut engine = StudioEngine::open(&cli.studio)?;
             let lib = engine.ensure_default_library()?;
             let listener = std::net::TcpListener::bind(&bind)?;
-            eprintln!("Folio Studio LAN sync peer listening on {bind}");
-            let peer_id = engine.serve_lan_sync_once(&listener, &lib.id)?;
+            let code = folio_app::new_pairing_code();
+            eprintln!(
+                "Folio Studio LAN sync peer listening on {bind}. Pairing code: {code} (traffic is not encrypted; use trusted networks only)"
+            );
+            let peer_id = engine.serve_lan_sync_once(&listener, &lib.id, &code)?;
             println!("{}", serde_json::json!({"synced_peer": peer_id}));
         }
-        Commands::LanSync { peer } => {
+        Commands::LanSync { peer, code } => {
             let mut engine = StudioEngine::open(&cli.studio)?;
             let lib = engine.ensure_default_library()?;
             let addr: std::net::SocketAddr = peer.parse().context("parsing peer ip:port")?;
-            let summary = engine.sync_with_lan_peer(addr, &lib.id, &[])?;
+            let summary = engine.sync_with_lan_peer(addr, &lib.id, &code, &[])?;
             println!("{}", serde_json::to_string_pretty(&summary)?);
         }
         Commands::FormatDocx {

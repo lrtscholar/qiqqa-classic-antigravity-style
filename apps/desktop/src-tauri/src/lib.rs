@@ -42,6 +42,7 @@ struct AppState {
     engine: Arc<Mutex<StudioEngine>>,
     stylus: StylusTelemetryRing,
     lan_listener_active: Arc<AtomicBool>,
+    lan_pairing_code: Mutex<String>,
 }
 
 /// Persists the unified studio-suite snapshot (Obsidian vault, Notion DBs, Anki decks, Writer,
@@ -664,8 +665,19 @@ fn start_lan_sync_listener(
     bind_addr: String,
 ) -> Result<String, String> {
     if state.lan_listener_active.swap(true, Ordering::SeqCst) {
-        return Ok(format!("LAN P2P listener already active on {bind_addr}"));
+        let code = state
+            .lan_pairing_code
+            .lock()
+            .map_err(|e| e.to_string())?
+            .clone();
+        return Ok(format!(
+            "Already listening on {bind_addr}. Pairing code: {code}"
+        ));
     }
+    // Peers must type this one-time code; without it they receive nothing.
+    let pairing_code = folio_sync::new_pairing_code();
+    *state.lan_pairing_code.lock().map_err(|e| e.to_string())? = pairing_code.clone();
+    let code_for_thread = pairing_code.clone();
     let listener = match std::net::TcpListener::bind(&bind_addr) {
         Ok(l) => l,
         Err(e) => {
@@ -691,10 +703,10 @@ fn start_lan_sync_listener(
                 match listener.accept() {
                     Ok((stream, _peer)) => {
                         let _ = stream.set_nonblocking(false);
-                        let synced_peer = engine_arc
-                            .lock()
-                            .ok()
-                            .and_then(|eng| eng.serve_lan_sync_stream(stream, &library_id).ok());
+                        let synced_peer = engine_arc.lock().ok().and_then(|eng| {
+                            eng.serve_lan_sync_stream(stream, &library_id, &code_for_thread)
+                                .ok()
+                        });
                         if let Some(peer_id) = synced_peer {
                             let _ = handle.emit("folio://lan-peer-synced", peer_id);
                         }
@@ -708,7 +720,24 @@ fn start_lan_sync_listener(
             active_flag.store(false, Ordering::SeqCst);
         });
 
-    Ok(format!("Listening for LAN peers on {actual_addr}"))
+    Ok(format!(
+        "Listening for LAN peers on {actual_addr}. Pairing code: {pairing_code} (peers need it to sync; traffic is not encrypted, so use trusted networks only)"
+    ))
+}
+
+#[tauri::command]
+fn stop_lan_sync_listener(state: State<'_, AppState>) -> Result<String, String> {
+    let was_active = state.lan_listener_active.swap(false, Ordering::SeqCst);
+    state
+        .lan_pairing_code
+        .lock()
+        .map_err(|e| e.to_string())?
+        .clear();
+    Ok(if was_active {
+        "LAN listener stopped".into()
+    } else {
+        "LAN listener was not running".into()
+    })
 }
 
 #[tauri::command]
@@ -716,13 +745,14 @@ fn sync_with_lan_peer_addr(
     state: State<'_, AppState>,
     library_id: String,
     peer_addr: String,
+    pairing_code: String,
 ) -> Result<folio_sync::LanSyncSummary, String> {
     let addr: std::net::SocketAddr = peer_addr
         .parse()
         .map_err(|e: std::net::AddrParseError| format!("Invalid IP:port ({e})"))?;
     let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
     engine
-        .sync_with_lan_peer(addr, &library_id, &[])
+        .sync_with_lan_peer(addr, &library_id, &pairing_code, &[])
         .map_err(|e| e.to_string())
 }
 
@@ -1578,6 +1608,7 @@ pub fn run() {
                 engine: Arc::clone(&shared_engine),
                 stylus: StylusTelemetryRing::default(),
                 lan_listener_active: Arc::new(AtomicBool::new(false)),
+                lan_pairing_code: Mutex::new(String::new()),
             });
 
             // Background Daemon #1: Auto-spawn localhost Browser Capture Connector (127.0.0.1:23119)
@@ -1688,6 +1719,7 @@ pub fn run() {
             download_model_pack,
             uninstall_model_pack,
             start_lan_sync_listener,
+            stop_lan_sync_listener,
             sync_with_lan_peer_addr,
             export_ink_notebook_pdf_file,
             migrate_qiqqa_docx_file,

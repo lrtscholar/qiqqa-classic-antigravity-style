@@ -2587,7 +2587,8 @@ export interface QiqqaConfigurationCtx {
   onScanWatchFolders: () => void;
   onRunCloudSync: () => void;
   onStartLanListener: () => void;
-  onSyncLanPeer: (peerAddr: string) => void;
+  onStopLanListener: () => void;
+  onSyncLanPeer: (peerAddr: string, pairingCode: string) => void;
   onTestBrowserCapture: () => void;
   onPingAnkiConnect: () => void;
   onRefreshModelPacks: () => void;
@@ -2668,7 +2669,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
           '3. Former Qiqqa Premium features (included)',
           `
           <div style="font-size:12px;color:var(--q-muted);line-height:1.5;">
-            Features that needed Qiqqa Premium in the original app (<strong>LAN sync</strong>, <strong>auto-sync</strong>, <strong>Expedition theme swatches</strong>, <strong>InCite for Word and Typst</strong>, and <strong>any number of local libraries</strong>) are included here. Folio Studio is licensed <code>MIT OR Apache-2.0</code> and needs no account; it sends no telemetry.
+            Features that needed Qiqqa Premium in the original app (<strong>LAN sync</strong>, <strong>shared-folder sync</strong>, <strong>Expedition theme swatches</strong>, <strong>InCite for Word and Typst</strong>, and <strong>any number of local libraries</strong>) are included here. Folio Studio is licensed <code>MIT OR Apache-2.0</code> and needs no account; it sends no telemetry.
           </div>`
         )}
 
@@ -2743,10 +2744,13 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
             <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">Last Sync Status: <strong>${escapeHtml(ctx.lastSyncInfo)}</strong> · LAN Listener: <code>${escapeHtml(ctx.daemonStatus.lanListener)}</code></div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
               <button class="aug-small-btn primary" id="cfg-cloud-sync">Sync from shared folder</button>
-              <button class="aug-small-btn" id="cfg-lan-start">Start LAN TCP Listener (:24242)</button>
+              <button class="aug-small-btn" id="cfg-lan-start">Start LAN listener (:24242)</button>
+              <button class="aug-small-btn" id="cfg-lan-stop">Stop LAN listener</button>
               <input id="cfg-lan-peer" aria-label="LAN peer address" type="text" placeholder="192.168.1.42:24242" style="padding:3px 6px;border:1px solid var(--q-veryverydark);width:155px;" />
-              <button class="aug-small-btn" id="cfg-lan-pull">Pull from LAN Peer</button>
+              <input id="cfg-lan-code" aria-label="Pairing code shown on the other device" type="text" placeholder="Pairing code" autocomplete="off" style="padding:3px 6px;border:1px solid var(--q-veryverydark);width:110px;" />
+              <button class="aug-small-btn" id="cfg-lan-pull">Pull from LAN peer</button>
             </div>
+            <p style="margin:0;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Starting the listener shows a one-time pairing code. A peer must enter it to receive anything, and only for this library. Traffic is not encrypted: use trusted networks only.</p>
           </div>`
         )}
 
@@ -2869,9 +2873,11 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
   container.querySelector('#cfg-scan-watch')?.addEventListener('click', ctx.onScanWatchFolders);
   container.querySelector('#cfg-cloud-sync')?.addEventListener('click', ctx.onRunCloudSync);
   container.querySelector('#cfg-lan-start')?.addEventListener('click', ctx.onStartLanListener);
+  container.querySelector('#cfg-lan-stop')?.addEventListener('click', ctx.onStopLanListener);
   container.querySelector('#cfg-lan-pull')?.addEventListener('click', () => {
     const addr = (container.querySelector('#cfg-lan-peer') as HTMLInputElement | null)?.value.trim() ?? '';
-    ctx.onSyncLanPeer(addr);
+    const code = (container.querySelector('#cfg-lan-code') as HTMLInputElement | null)?.value.trim() ?? '';
+    ctx.onSyncLanPeer(addr, code);
   });
 
   container.querySelector('#cfg-imp-qiqqa')?.addEventListener('click', ctx.onImportQiqqa);

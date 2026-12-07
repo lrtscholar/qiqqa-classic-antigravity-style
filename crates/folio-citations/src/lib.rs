@@ -867,7 +867,7 @@ pub const CLEAN_SHEET_NUMERIC_CSL: &str = r#"<?xml version="1.0" encoding="utf-8
 fn scholarly_http_agent() -> ureq::Agent {
     let cfg = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(12)))
-        .user_agent("FolioStudio/0.7.0 (https://foliostudio.org; mailto:polite@foliostudio.org)")
+        .user_agent(concat!("FolioStudio/", env!("CARGO_PKG_VERSION")))
         .build();
     cfg.into()
 }
@@ -1176,7 +1176,7 @@ pub fn build_crossref_feed_url(req: &JournalFeedQuery, include_from_date: bool) 
 
     if clean_issns.len() == 1 && !has_text_query {
         return format!(
-            "https://api.crossref.org/journals/{}/works?filter={}&sort={}&order=desc&rows={}&select={}&mailto=polite@foliostudio.org",
+            "https://api.crossref.org/journals/{}/works?filter={}&sort={}&order=desc&rows={}&select={}",
             clean_issns[0], filter_str, sort, rows, CROSSREF_WORK_SELECT
         );
     }
@@ -1206,7 +1206,6 @@ pub fn build_crossref_feed_url(req: &JournalFeedQuery, include_from_date: bool) 
     query_parts.push("order=desc".to_string());
     query_parts.push(format!("rows={rows}"));
     query_parts.push(format!("select={CROSSREF_WORK_SELECT}"));
-    query_parts.push("mailto=polite@foliostudio.org".to_string());
     format!("https://api.crossref.org/works?{}", query_parts.join("&"))
 }
 
@@ -1478,7 +1477,7 @@ pub fn search_crossref_journals(query: &str, rows: usize) -> Result<Vec<JournalC
         return Ok(Vec::new());
     }
     let url = format!(
-        "https://api.crossref.org/journals?query={}&rows={}&mailto=polite@foliostudio.org",
+        "https://api.crossref.org/journals?query={}&rows={}",
         percent_encode_query_value(q),
         rows.clamp(1, 25)
     );
@@ -1742,7 +1741,8 @@ mod tests {
             true,
         );
         assert!(single_url.starts_with("https://api.crossref.org/journals/2522-5839/works?"));
-        assert!(single_url.contains("mailto=polite@foliostudio.org"));
+        // No made-up contact address is sent.
+        assert!(!single_url.contains("mailto="));
 
         let multi_url = build_crossref_feed_url(
             &JournalFeedQuery {

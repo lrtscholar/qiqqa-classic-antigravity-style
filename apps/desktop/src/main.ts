@@ -638,7 +638,7 @@ const state: AppState = {
     'Cloud-Folder Safe Mode: ops/<device>.jsonl append-only · 0 conflicts · BLAKE3 CAS intact',
   daemonStatus: {
     browserCapture: isTauriRuntime() ? 'Active on http://127.0.0.1:23119' : 'Not available in the browser preview (desktop app only)',
-    lanListener: 'Standby (click Start LAN TCP Listener)',
+    lanListener: 'Not running',
   },
   toast: isTauriRuntime()
     ? 'Ready. Right-click a tab to split or float it.'
@@ -1397,22 +1397,38 @@ function openIntranetSyncAndBundleDialog() {
           }
         }
       }
+      const prev = cfgs[targetId];
       cfgs[targetId] = {
         libraryId: targetId,
         libraryType: 'intranet',
         syncPointPath: syncPath,
-        autoSyncEvery15Min: true,
-        lastSyncedAt: new Date().toLocaleString(),
+        autoSyncEvery15Min: false,
+        lastSyncedAt: prev?.lastSyncedAt ?? '',
       };
       saveIntranetConfigs(cfgs);
-      if (isTauriRuntime() && syncPath) {
-        void invokeDesktop('sync_library_with_folder', {
-          libraryId: state.activeLibraryId,
-          folderPath: syncPath,
-        });
-      }
-      setToast(`Synced Intranet Library "${title}" with Sync-Point: ${syncPath}`);
       renderApp();
+      if (!syncPath) {
+        setToast(`Saved library "${title}". Add a sync-point folder to sync it.`);
+        return;
+      }
+      if (!isTauriRuntime()) {
+        setToast(`Saved library "${title}". Not synced: folder sync runs in the desktop app only.`);
+        return;
+      }
+      void (async () => {
+        try {
+          await invokeDesktopOrThrow('add_watch_folder', { libraryId: targetId, path: syncPath, autoTags: ['intranet-sync'], recursive: true });
+          const added = await invokeDesktopOrThrow<number>('scan_all_watch_folders', { libraryId: targetId });
+          if (added > 0) await hydrateFromNativeDesktop(true);
+          const after = loadIntranetConfigs();
+          if (after[targetId]) after[targetId].lastSyncedAt = new Date().toLocaleString();
+          saveIntranetConfigs(after);
+          setToast(`Scanned ${syncPath} for "${title}": ${added} new document(s)`);
+        } catch (err) {
+          setToast(`Sync with ${syncPath} failed: ${String(err)}`);
+        }
+        renderApp();
+      })();
     },
     exportBundleLibraryNow,
     async (file) => {
@@ -3749,12 +3765,12 @@ async function handleStartLanListener() {
     return;
   }
   try {
-    // Started only on this explicit click; peers on the local network need a reachable address.
+    // Started only on this explicit click. Peers must enter the pairing code shown in the result.
     const msg = await invokeDesktopOrThrow<string>('start_lan_sync_listener', {
       libraryId: state.activeLibraryId,
       bindAddr: '0.0.0.0:24242',
     });
-    state.daemonStatus.lanListener = msg || 'Listening on port 24242 (visible to devices on your local network)';
+    state.daemonStatus.lanListener = msg;
   } catch (err) {
     state.daemonStatus.lanListener = `LAN listener failed to start: ${String(err)}`;
   }
@@ -3763,9 +3779,27 @@ async function handleStartLanListener() {
   renderWorkspace();
 }
 
-async function handleSyncLanPeer(peerAddr: string) {
+async function handleStopLanListener() {
+  if (!isTauriRuntime()) {
+    setToast('The LAN listener runs in the desktop app only');
+    return;
+  }
+  try {
+    state.daemonStatus.lanListener = await invokeDesktopOrThrow<string>('stop_lan_sync_listener');
+  } catch (err) {
+    state.daemonStatus.lanListener = `Could not stop the LAN listener: ${String(err)}`;
+  }
+  setToast(state.daemonStatus.lanListener);
+  renderWorkspace();
+}
+
+async function handleSyncLanPeer(peerAddr: string, pairingCode: string) {
   if (!peerAddr) {
     setToast('Enter a LAN peer address such as 192.168.1.42:24242');
+    return;
+  }
+  if (!pairingCode) {
+    setToast('Enter the pairing code shown on the other device');
     return;
   }
   if (!isTauriRuntime()) {
@@ -3773,11 +3807,11 @@ async function handleSyncLanPeer(peerAddr: string) {
     return;
   }
   try {
-    const sum = await invokeDesktopOrThrow<{ ops_received: number; blobs_fetched: number }>(
+    const sum = await invokeDesktopOrThrow<{ ops_applied: number; blobs_transferred: number }>(
       'sync_with_lan_peer_addr',
-      { libraryId: state.activeLibraryId, peerAddr }
+      { libraryId: state.activeLibraryId, peerAddr, pairingCode }
     );
-    state.lastSyncInfo = `Pulled ${sum.ops_received} ops & ${sum.blobs_fetched} CAS blobs from ${peerAddr}`;
+    state.lastSyncInfo = `Pulled from ${peerAddr}: applied ${sum.ops_applied} change(s), copied ${sum.blobs_transferred} file(s)`;
     await hydrateFromNativeDesktop(true);
     setToast(state.lastSyncInfo);
     renderWorkspace();
@@ -4806,14 +4840,17 @@ function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
     onPopOutPortal: (d, page) => void popOutPortalWindow(d, page),
     onOpenOtherDoc: (docId) => openDocInReader(docId),
     onLinkTwoDocs: (fromId, toId) => {
-      if (isTauriRuntime()) {
-        void invokeDesktop('add_manual_citation_edge', {
-          libraryId: state.activeLibraryId,
-          citingKey: `local:${fromId}`,
-          citedKey: `local:${toId}`,
-        });
+      if (!isTauriRuntime()) {
+        setToast('Not linked: saving links between documents needs the desktop app');
+        return;
       }
-      setToast('Linked documents in local citation & cross-reference graph');
+      void invokeDesktopOrThrow('add_manual_citation_edge', {
+        libraryId: state.activeLibraryId,
+        citingKey: `local:${fromId}`,
+        citedKey: `local:${toId}`,
+      })
+        .then(() => setToast('Linked the two documents in the citation graph'))
+        .catch((err) => setToast(`Could not link the documents: ${String(err)}`));
     },
     onCiteInWord: (d, narrative) => {
       const formatted = narrative
@@ -7134,7 +7171,8 @@ function renderQiqqaConfigTab(container: HTMLElement) {
     onScanWatchFolders: () => void handleScanWatchFolders(),
     onRunCloudSync: () => void handleRunCloudSync(),
     onStartLanListener: () => void handleStartLanListener(),
-    onSyncLanPeer: (peerAddr) => void handleSyncLanPeer(peerAddr),
+    onStopLanListener: () => void handleStopLanListener(),
+    onSyncLanPeer: (peerAddr, pairingCode) => void handleSyncLanPeer(peerAddr, pairingCode),
     onTestBrowserCapture: () => void handleTestBrowserCapture(),
     onPingAnkiConnect: () => void handlePingAnkiConnect(),
     onRefreshModelPacks: async () => {

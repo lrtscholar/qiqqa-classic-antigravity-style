@@ -66,3 +66,16 @@ test('APA-style author lists with initials are parsed into people', () => {
     { family: 'Su', given: 'Jingyong' },
   ]);
 });
+
+test('APA titles are put in sentence case without breaking acronyms', async () => {
+  const { toSentenceCase } = await import('../../src/citation_format');
+  assert.equal(
+    toSentenceCase('An Open Source Machine Learning Framework for Efficient and Transparent Systematic Reviews'),
+    'An open source machine learning framework for efficient and transparent systematic reviews'
+  );
+  assert.equal(
+    toSentenceCase('XY-Cut++: Advanced Layout Ordering via Hierarchical Mask Mechanism on a Novel Benchmark'),
+    'XY-Cut++: Advanced layout ordering via hierarchical mask mechanism on a novel benchmark'
+  );
+  assert.equal(toSentenceCase('Learning from ASReview Data'), 'Learning from ASReview data');
+});

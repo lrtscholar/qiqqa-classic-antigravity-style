@@ -19,3 +19,8 @@ test('a citation to the right paper but the wrong page is not accepted', () => {
   const r = checkModelCitations('Intervals use a stochastic shortest path algorithm [@ye2022stochastic, p.9].', passages);
   assert.equal(r[0].status, 'unknown-source');
 });
+
+test('a sentence that negates its cited passage is not marked as matching', () => {
+  const r = checkModelCitations('Intervals are not scheduled with a stochastic shortest path algorithm [@ye2022stochastic, p.3].', passages);
+  assert.equal(r[0].status, 'weak');
+});

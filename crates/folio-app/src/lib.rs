@@ -1156,10 +1156,12 @@ impl StudioEngine {
         &self,
         listener: &std::net::TcpListener,
         library_id: &str,
+        pairing_code: &str,
     ) -> Result<String> {
         Ok(serve_lan_sync_once(
             listener,
             library_id,
+            pairing_code,
             self.clock.device_id(),
             &self.ops,
             &self.cas,
@@ -1171,10 +1173,12 @@ impl StudioEngine {
         &self,
         stream: std::net::TcpStream,
         library_id: &str,
+        pairing_code: &str,
     ) -> Result<String> {
         Ok(folio_sync::serve_lan_sync_stream(
             stream,
             library_id,
+            pairing_code,
             self.clock.device_id(),
             &self.ops,
             &self.cas,
@@ -1186,11 +1190,13 @@ impl StudioEngine {
         &mut self,
         peer_addr: std::net::SocketAddr,
         library_id: &str,
+        pairing_code: &str,
         missing_blobs: &[(String, String)],
     ) -> Result<LanSyncSummary> {
         Ok(sync_with_lan_peer(
             peer_addr,
             library_id,
+            pairing_code,
             &self.ops,
             &self.store,
             &self.cas,
@@ -3266,6 +3272,7 @@ pub struct StudioBootstrapPayload {
 }
 
 pub use folio_model::DocKind as StudioDocKind;
+pub use folio_sync::new_pairing_code;
 
 #[cfg(test)]
 mod tests {

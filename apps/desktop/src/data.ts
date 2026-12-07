@@ -17,11 +17,11 @@ export const SEED_DOCUMENTS: DocRecord[] = [
     tags: ['spaced-repetition', 'fsrs', 'active-recall'],
     auto_tags: ['memory-stability', 'retrievability', 'markov-decision'],
     abstract_text:
-      'Models human long-term memory using Three-Component Memory theory (Difficulty, Stability, Retrievability) and derives optimal review intervals via dynamic programming.',
+      'Treats spaced-repetition scheduling as a stochastic shortest-path problem over a model of each learner’s memory, to cut the cost of reaching a memory target. (Summary written for this sample library, not the published abstract.)',
     excerpt_html: `
-      <p>Spaced repetition schedules determine when a learner revisits an item to maximize long-term retention under a finite daily review budget. Building on the DSR model (<span class="smart-jump-ref" data-portal="p-eq1">Equation 1</span>), we express retrievability $R(t, S)$ as a power-law decay governed by stability $S$ and elapsed interval $t$.</p>
+      <p>Sample note: a spaced-repetition scheduler decides when to show a card again. Later FSRS versions model forgetting with a power-law curve (<span class="smart-jump-ref" data-portal="p-eq1">sample formula</span>); this is background, not the paper’s own equation.</p>
       <p><span class="hl-span" data-hl="hl-1">Sample note: the paper treats review scheduling as a stochastic shortest-path problem over a memory model of difficulty, stability and retrievability.</span> Check the published paper for its data and results (<span class="smart-jump-ref" data-portal="p-fig2">Figure 2</span> in this sample PDF is a placeholder).</p>
-      <p>To integrate with incremental reading (<span class="smart-jump-ref" data-portal="p-ref4">Wozniak &amp; Gorzelanczyk, 1994</span>), highlights can be converted directly into atomic cloze or image-occlusion prompts while retaining immutable anchor coordinates to the original PDF page or EPUB CFI.</p>
+      <p>Sample note: in Folio Studio, highlights can become cloze or image-occlusion cards that keep a link to the PDF page (see also <span class="smart-jump-ref" data-portal="p-ref4">Wozniak &amp; Gorzelanczyk, 1994</span>).</p>
     `,
     portals: [
       {
@@ -61,7 +61,7 @@ export const SEED_DOCUMENTS: DocRecord[] = [
     tags: ['systematic-review', 'active-learning', 'screening'],
     auto_tags: ['tf-idf', 'linear-svm', 'double-balance'],
     abstract_text:
-      'Introduces active-learning-aided systematic literature screening using classical TF-IDF + Naive Bayes / Linear SVM models that identify 95% of relevant papers after screening only 8–33% of abstracts.',
+      'Presents ASReview, open-source software that uses active learning to show reviewers the records most likely to be relevant first during title and abstract screening. (Summary written for this sample library, not the published abstract.)',
     excerpt_html: `
       <p>Sample note: ASReview ranks unscreened records with active learning, so reviewers see likely-relevant abstracts first. Simple models such as TF-IDF features with a linear classifier (<span class="smart-jump-ref" data-portal="p-elas">Table 1</span> in this sample PDF) run quickly on a desktop CPU.</p>
       <p><span class="hl-span" data-hl="hl-2">Sample note: balancing the training data matters because relevant records are usually a small share of the pool.</span></p>
@@ -91,7 +91,7 @@ export const SEED_DOCUMENTS: DocRecord[] = [
     tags: ['zettelkasten', 'writing', 'notes'],
     auto_tags: ['slip-box', 'backlinks', 'literature-notes'],
     abstract_text:
-      'Applies Niklas Luhmann’s Zettelkasten method to scholarly reading, linking atomic literature excerpts bidirectionally into a compounding research graph.',
+      'A guide to the slip-box (Zettelkasten) note-taking method of Niklas Luhmann, applied to reading and writing. (Summary written for this sample library, not the published abstract.)',
     excerpt_html: `
       <p><strong>EPUB CFI Anchor:</strong> <code>epubcfi(/6/14[ch04]!/4/2/8,/1:0,/1:142)</code></p>
       <p><span class="hl-span" data-hl="hl-3">Sample note (not a quote from the book): keep each literature note linked to its source and page so you can check it while drafting.</span></p>
@@ -122,7 +122,7 @@ export const SEED_DOCUMENTS: DocRecord[] = [
     tags: ['pdf-layout', 'reading-order'],
     auto_tags: ['xy-cut', 'multi-column', 'bounding-box'],
     abstract_text:
-      'Deterministic multi-column reading order recovery that isolates spanning titles, tables, and figures prior to recursive projection-profile slicing.',
+      'Recovers the reading order of multi-column pages by masking blocks that span columns before recursive XY-Cut splitting, and introduces a benchmark. (Summary written for this sample library, not the published abstract.)',
     excerpt_html: `
       <p>Classic recursive XY-Cut struggles when full-width banners, footnotes, or floating two-column figures bridge column gutters. <span class="hl-span" data-hl="hl-4">Masking wide spanning blocks before recursive X/Y slicing keeps the reading order of multi-column pages deterministic.</span> (Sample excerpt written for this demo library, not quoted from the paper.)</p>
     `,
@@ -153,10 +153,10 @@ export const SEED_DOCUMENTS: DocRecord[] = [
   {
     id: 'doc-vanilla',
     doc_kind: 'vanilla',
-    title: 'The Visual Display of Quantitative Information (2nd Ed. — Hardcopy Desk Reference)',
+    title: 'The Visual Display of Quantitative Information',
     authors_display: 'Tufte, Edward R.',
     year: 2001,
-    venue: 'Graphics Press',
+    venue: 'Graphics Press (2nd ed.)',
     reading_stage: 'Cited',
     rating: 5,
     is_favourite: true,
@@ -166,7 +166,7 @@ export const SEED_DOCUMENTS: DocRecord[] = [
     tags: ['visualization', 'hardcopy'],
     auto_tags: ['chartjunk', 'data-ink-ratio'],
     abstract_text:
-      'Vanilla bibliographic reference (physical hardcopy on shelf) fully indexed for BibTeX/CSL citations, notes, Brainstorm nodes, and flashcards without requiring an attached PDF.',
+      'Sample reference with no attached file (a printed book on your shelf). You can cite it, take notes and make cards without a PDF.',
     excerpt_html: `
       <p><em>Vanilla Reference — No attached PDF/EPUB yet. Drop a scanned PDF onto this record anytime to upgrade while keeping all existing notes, backlinks, and citekeys intact.</em></p>
     `,
@@ -226,7 +226,7 @@ export const SEED_SCREENING_POOL: ScreeningDoc[] = [
     authors: 'Fictional sample record',
     year: 2023,
     venue: 'Sample screening record',
-    abstract_text: 'Demonstrates four 16-bit LSH band indexes guaranteeing exact recall for Hamming distance ≤ 3 across 100,000+ documents in SQLite.',
+    abstract_text: 'Fictional practice abstract: describes a near-duplicate index for a document database.',
     score: 0.87,
     decision: 0,
   },
@@ -236,7 +236,7 @@ export const SEED_SCREENING_POOL: ScreeningDoc[] = [
     authors: 'Fictional sample record',
     year: 2025,
     venue: 'Sample screening record',
-    abstract_text: 'Shows that distilled 32M static token lookups fused via Reciprocal Rank Fusion (k=60) match transformer bi-encoders on technical queries at 500× CPU speed.',
+    abstract_text: 'Fictional practice abstract: compares keyword and word-vector search on technical queries.',
     score: 0.81,
     decision: 0,
   },
@@ -246,7 +246,7 @@ export const SEED_SCREENING_POOL: ScreeningDoc[] = [
     authors: 'Fictional sample record',
     year: 2019,
     venue: 'Sample screening record',
-    abstract_text: 'Stratigraphic analysis of reef margin facies and dolomitization sequences in Western Australia.',
+    abstract_text: 'Fictional practice abstract: a geology study, included as an obviously irrelevant record.',
     score: 0.14,
     decision: 0,
   },
@@ -256,7 +256,7 @@ export const SEED_SCREENING_POOL: ScreeningDoc[] = [
     authors: 'Fictional sample record',
     year: 2024,
     venue: 'Sample screening record',
-    abstract_text: 'Directly links active reading marginalia and image occlusion masks to FSRS intervals, significantly raising delayed retention on technical diagrams.',
+    abstract_text: 'Fictional practice abstract: links reading notes to flashcard scheduling.',
     score: 0.91,
     decision: 0,
   },

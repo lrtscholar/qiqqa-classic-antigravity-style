@@ -23,6 +23,12 @@ function contentWords(s: string): string[] {
   return (s.toLowerCase().match(/[a-z0-9]+(?:[-'][a-z0-9]+)*/g) || []).filter((w) => w.length > 2 && !STOP.has(w));
 }
 
+const NEGATION_RE = /\b(?:not|no|never|none|neither|nor|without|cannot|fails? to|failed to|unable to)\b|n't\b/gi;
+/** Number of negation words, so "X does not improve Y" is not matched to "X improves Y". */
+function negations(s: string): number {
+  return (s.match(NEGATION_RE) || []).length;
+}
+
 const CITE_RE = /\[@([A-Za-z0-9_:-]+)(?:,\s*p\.?\s*(\d+))?\]/g;
 
 /** Splits the answer into sentences and checks each one's citations against the given passages. */
@@ -40,6 +46,9 @@ export function checkModelCitations(answer: string, passages: GivenPassage[], su
     const claim = contentWords(sentence.replace(CITE_RE, ''));
     const source = new Set(cited.flatMap((p) => contentWords(p.snippet)));
     const overlapPct = Math.round((100 * claim.filter((w) => source.has(w)).length) / Math.max(1, claim.length));
-    return { sentence, status: overlapPct >= supportedAt ? 'supported' : 'weak', overlapPct };
+    // A sentence whose negation differs from every cited passage cannot count as supported.
+    const claimNeg = negations(sentence.replace(CITE_RE, '')) % 2;
+    const polarityMatches = cited.some((p) => negations(p.snippet) % 2 === claimNeg);
+    return { sentence, status: overlapPct >= supportedAt && polarityMatches ? 'supported' : 'weak', overlapPct };
   });
 }

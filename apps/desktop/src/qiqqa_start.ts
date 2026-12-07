@@ -1039,7 +1039,6 @@ function renderHomeHubGrid(
               const vanCnt = libDocs.filter((d) => d.doc_kind === 'vanilla').length;
               const showCover = s.openCoverFlowByLib[lib.id] ?? isActive;
               const showChart = !!s.openChartsByLib[lib.id];
-              const autoSync = s.autoSyncByLib[lib.id] ?? true;
 
               return `
                 <div class="weblib-banner" data-lib-banner="${escapeHtml(lib.id)}" style="margin-bottom:8px;">
@@ -1051,7 +1050,7 @@ function renderHomeHubGrid(
                       <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-top:2px;">
                         ${
                           isActive
-                            ? `This library contains <strong>${libDocs.length}</strong> documents (${pdfCnt} PDFs, ${epubCnt} EPUBs, ${vanCnt} Vanilla References) · ${lib.watch_folders.length} Watch Folder(s).`
+                            ? `This library contains <strong>${libDocs.length}</strong> ${libDocs.length === 1 ? 'document' : 'documents'} (${pdfCnt} PDF${pdfCnt === 1 ? '' : 's'}, ${epubCnt} EPUB${epubCnt === 1 ? '' : 's'}, ${vanCnt} reference${vanCnt === 1 ? '' : 's'} without a file) · ${lib.watch_folders.length} watch folder${lib.watch_folders.length === 1 ? '' : 's'}.`
                             : `Click this header to open <strong>${escapeHtml(lib.title)}</strong> (${lib.watch_folders.length} Watch Folder(s)).`
                         }
                       </div>
@@ -1070,7 +1069,6 @@ function renderHomeHubGrid(
 
                     <div style="display:flex;align-items:center;gap:4px;" data-stop-open="1">
                       <button class="aug-tb-btn icon-only" data-lib-ro="${escapeHtml(lib.id)}" title="Read-only status check">${icon('lock', 15)}</button>
-                      <button class="aug-tb-btn icon-only ${autoSync ? 'checked' : ''}" data-lib-autosync="${escapeHtml(lib.id)}" title="Toggle auto-syncing">${icon('sync', 15)}</button>
                       <button class="aug-tb-btn icon-only ${showChart ? 'checked' : ''}" data-lib-charts="${escapeHtml(lib.id)}" title="Toggle Weekly Activity &amp; Reading Stage breakdown">${icon('chart', 15)}</button>
                       <button class="aug-tb-btn icon-only ${showCover ? 'checked' : ''}" data-lib-cover="${escapeHtml(lib.id)}" title="Toggle Smart What-To-Read-Next Queue">${icon('book', 15)}</button>
                       ${libIdx === 0 ? renderCardHeaderControls(cardId, idx) : ''}
@@ -1612,13 +1610,6 @@ function renderHomeHubGrid(
     b.addEventListener('click', () =>
       ctx.onToast('This library is read-write enabled (SQLite WAL + BLAKE3 CAS).')
     )
-  );
-  host.querySelectorAll<HTMLButtonElement>('[data-lib-autosync]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const id = b.dataset.libAutosync!;
-      s.autoSyncByLib[id] = !(s.autoSyncByLib[id] ?? true);
-      ctx.onRerender();
-    })
   );
   host.querySelectorAll<HTMLButtonElement>('[data-lib-charts]').forEach((b) =>
     b.addEventListener('click', () => {

@@ -20,7 +20,7 @@
 // ============================================================================
 
 import { niceTicks, tickDecimals } from './chart_ticks';
-import { formatInTextAuthors, formatReferenceAuthors, parseAuthors, type PersonName } from './citation_format';
+import { formatInTextAuthors, formatReferenceAuthors, inferBibType, parseAuthors, toSentenceCase, type PersonName } from './citation_format';
 import { countWords as countWordsShared } from './submission_desk_core';
 import type { DocRecord } from './bridge';
 import katex from 'katex';
@@ -610,6 +610,10 @@ export function markSampleSvg(svg: string, isSample: boolean): string {
       /<\/svg>\s*$/,
       `<text x="${w - 10}" y="${H - 7}" text-anchor="end" font-size="12" font-weight="700" fill="#b91c1c">${SAMPLE_MARK_TEXT}</text></svg>`
     );
+}
+/** File-name prefix for spreadsheet exports while the sheet still holds the sample cells. */
+function calcFilePrefix(c: CalcState, docs: DocRecord[]): string {
+  return sameAsSample(c.cells, createDefaultState(docs).calc.cells) ? 'SAMPLE_DATA_' : '';
 }
 const SAMPLE_MARK_HTML = `<div style="position:fixed;bottom:6px;right:10px;z-index:9;padding:3px 8px;border:1px solid #b91c1c;border-radius:4px;background:#fff;color:#b91c1c;font:700 12px system-ui,sans-serif;">${SAMPLE_MARK_TEXT}</div>`;
 
@@ -2935,7 +2939,7 @@ function formatBibliographyEntryHtml(entry: ResolvedBibEntry, idx: number, style
   const end = (s: string) => (/[.?!]$/.test(s) ? s : `${s}.`);
   switch (style) {
     case 'apa7':
-      return `${a ? `${end(a)} ` : ''}(${y}). ${end(t)}${v ? ` ${v}.` : ''}${doiUrl ? ` ${doiUrl}` : ''}`;
+      return `${a ? `${end(a)} ` : ''}(${y}). ${end(escapeHtml(toSentenceCase(entry.title)))}${v ? ` ${v}.` : ''}${doiUrl ? ` ${doiUrl}` : ''}`;
     case 'amj':
       return `${a ? `${end(a)} ` : ''}${y}. ${end(t)}${v ? ` ${v}.` : ''}${doiUrl ? ` ${doiUrl}` : ''}`;
     case 'chicago':
@@ -2947,7 +2951,12 @@ function formatBibliographyEntryHtml(entry: ResolvedBibEntry, idx: number, style
     case 'nature':
       return `${idx}. ${a ? `${a} ` : ''}${end(t)}${v ? ` ${v}` : ''} (${y}).${doiUrl ? ` ${doiUrl}` : ''}`;
     case 'biblatex':
-      return `<code>@misc{${escapeHtml(entry.citekey)}, author={${escapeHtml((entry.people ?? []).map((p) => (p.given ? `${p.family}, ${p.given}` : p.family)).join(' and ') || entry.authors)}}, title={${t}}, howpublished={${escapeHtml(entry.venue)}}, year={${escapeHtml(entry.year)}}${entry.doi ? `, doi={${escapeHtml(entry.doi)}}` : ''}}</code>`;
+      {
+        const type = inferBibType(entry.venue || '', '');
+        const venueField = type === 'article' ? 'journaltitle' : type === 'inproceedings' ? 'booktitle' : type === 'book' ? 'publisher' : 'howpublished';
+        const author = (entry.people ?? []).map((p) => (p.given ? `${p.family}, ${p.given}` : p.family)).join(' and ') || entry.authors;
+        return `<code>@${type}{${escapeHtml(entry.citekey)}, author={${escapeHtml(author)}}, title={${t}}, ${venueField}={${escapeHtml(entry.venue)}}, date={${escapeHtml(entry.year)}}${entry.doi ? `, doi={${escapeHtml(entry.doi)}}` : ''}}</code>`;
+      }
   }
 }
 
@@ -3090,8 +3099,14 @@ function analyzeAcademicProse(markdown: string): ProseDiagnostics {
   const chars = markdown.length;
   const pagesEst = Math.max(1, Math.ceil(words / 250));
 
-  const rawSentences = stripped
-    .split(/(?<=[.!?])\s+/)
+  // Headings, list markers and blank lines end a sentence; headings are not prose and are skipped.
+  const rawSentences = markdown
+    .replace(/\$\$[\s\S]*?\$\$/g, ' equation ')
+    .replace(/\$[^$\n]+\$/g, ' formula ')
+    .replace(/^#+\s+.*$/gm, '\n')
+    .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, '\n')
+    .replace(/\[@[A-Za-z0-9_;:\s@-]+\]/g, '')
+    .split(/(?<=[.!?])\s+|\n\s*\n/)
     .map((s) => s.trim())
     .filter((s) => s.length > 6);
   const sentences = Math.max(1, rawSentences.length);
@@ -3536,22 +3551,24 @@ function renderWriterSubSuite(
   host.querySelectorAll<HTMLButtonElement>('[data-wexp]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const fmt = btn.dataset.wexp;
-      const slug = w.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 36) || 'manuscript';
+      const dw = createDefaultState(ctx.docs).writer;
+      const isSample = sameAsSample([w.title, w.authors, w.abstractText, w.bodyMarkdown], [dw.title, dw.authors, dw.abstractText, dw.bodyMarkdown]);
+      const slug = `${isSample ? 'SAMPLE_' : ''}${w.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 36) || 'manuscript'}`;
       if (fmt === 'fodt') {
         triggerBlobDownload(`${slug}.fodt`, buildWriterFodtXml(w, ctx.docs), 'application/vnd.oasis.opendocument.text+xml');
         ctx.onToast('Exported LibreOffice Writer Flat OpenDocument (.fodt)');
       } else if (fmt === 'doc') {
-        const htmlDoc = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>${escapeHtml(w.title)}</title></head><body style="font-family:Georgia,serif;line-height:1.8;max-width:760px;margin:32px auto;"><h1>${escapeHtml(w.title)}</h1><p><strong>${escapeHtml(w.authors)}</strong><br/><em>${escapeHtml(w.affiliation)}</em></p><h3>Abstract</h3><p>${escapeHtml(w.abstractText)}</p><hr/>${renderedPreview.bodyHtml}<h2>References</h2>${renderedPreview.referencesHtml}</body></html>`;
+        const htmlDoc = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>${escapeHtml(w.title)}</title></head><body style="font-family:Georgia,serif;line-height:1.8;max-width:760px;margin:32px auto;">${isSample ? `<p style="color:#b91c1c;font-weight:700;">${SAMPLE_MARK_TEXT}</p>` : ''}<h1>${escapeHtml(w.title)}</h1><p><strong>${escapeHtml(w.authors)}</strong><br/><em>${escapeHtml(w.affiliation)}</em></p><h3>Abstract</h3><p>${escapeHtml(w.abstractText)}</p><hr/>${renderedPreview.bodyHtml}<h2>References</h2>${renderedPreview.referencesHtml}</body></html>`;
         triggerBlobDownload(`${slug}.doc`, htmlDoc, 'application/msword');
         ctx.onToast('Exported Word-compatible .doc manuscript');
       } else if (fmt === 'tex') {
-        triggerBlobDownload(`${slug}.tex`, buildWriterLatex(w, ctx.docs), 'application/x-tex');
+        triggerBlobDownload(`${slug}.tex`, `${isSample ? `% ${SAMPLE_MARK_TEXT}\n` : ''}${buildWriterLatex(w, ctx.docs)}`, 'application/x-tex');
         ctx.onToast('Exported journal-formatted LaTeX (.tex)');
       } else if (fmt === 'typ') {
-        triggerBlobDownload(`${slug}.typ`, buildWriterTypst(w, ctx.docs), 'text/plain;charset=utf-8');
+        triggerBlobDownload(`${slug}.typ`, `${isSample ? `// ${SAMPLE_MARK_TEXT}\n` : ''}${buildWriterTypst(w, ctx.docs)}`, 'text/plain;charset=utf-8');
         ctx.onToast('Exported Typst (.typ) manuscript');
       } else if (fmt === 'md') {
-        const mdOut = `# ${w.title}\n\n**${w.authors}**  \n*${w.affiliation}*\n\n## Abstract\n${w.abstractText}\n\n**Keywords:** ${w.keywords}\n\n${w.bodyMarkdown}\n`;
+        const mdOut = `${isSample ? `> **${SAMPLE_MARK_TEXT}**\n\n` : ''}# ${w.title}\n\n**${w.authors}**  \n*${w.affiliation}*\n\n## Abstract\n${w.abstractText}\n\n**Keywords:** ${w.keywords}\n\n${w.bodyMarkdown}\n`;
         triggerBlobDownload(`${slug}.md`, mdOut, 'text/markdown;charset=utf-8');
         ctx.onToast('Exported Markdown (.md) manuscript');
       }
@@ -4927,15 +4944,15 @@ function renderCalcSubSuite(
 
   // Exports
   host.querySelector<HTMLButtonElement>('#aos-c-exp-fods')?.addEventListener('click', () => {
-    triggerBlobDownload(`${c.sheetName}.fods`, buildCalcFodsXml(c, evaluated), 'application/vnd.oasis.opendocument.spreadsheet+xml');
+    triggerBlobDownload(`${calcFilePrefix(c, ctx.docs)}${c.sheetName}.fods`, buildCalcFodsXml(c, evaluated), 'application/vnd.oasis.opendocument.spreadsheet+xml');
     ctx.onToast('Exported LibreOffice Calc (.fods) spreadsheet with live formulas');
   });
   host.querySelector<HTMLButtonElement>('#aos-c-exp-csv')?.addEventListener('click', () => {
-    triggerBlobDownload(`${c.sheetName}.csv`, buildDelimitedFromCalc(c, evaluated, ','), 'text/csv;charset=utf-8');
+    triggerBlobDownload(`${calcFilePrefix(c, ctx.docs)}${c.sheetName}.csv`, buildDelimitedFromCalc(c, evaluated, ','), 'text/csv;charset=utf-8');
     ctx.onToast('Exported .csv spreadsheet');
   });
   host.querySelector<HTMLButtonElement>('#aos-c-exp-tsv')?.addEventListener('click', () => {
-    triggerBlobDownload(`${c.sheetName}.tsv`, buildDelimitedFromCalc(c, evaluated, '\t'), 'text/tab-separated-values;charset=utf-8');
+    triggerBlobDownload(`${calcFilePrefix(c, ctx.docs)}${c.sheetName}.tsv`, buildDelimitedFromCalc(c, evaluated, '\t'), 'text/tab-separated-values;charset=utf-8');
     ctx.onToast('Exported .tsv spreadsheet');
   });
 
@@ -4948,7 +4965,7 @@ function renderCalcSubSuite(
   host.querySelector<HTMLSelectElement>('#aos-c-pval')?.addEventListener('change', (e) => { c.pivotValueCol = Number((e.target as HTMLSelectElement).value); saveState(state); rerenderAll(); });
 
   host.querySelector<HTMLButtonElement>('#aos-c-dl-svg')?.addEventListener('click', () => {
-    triggerBlobDownload(`${c.sheetName}_${c.chartKind}.svg`, chartOut.svg, 'image/svg+xml;charset=utf-8');
+    triggerBlobDownload(`${calcFilePrefix(c, ctx.docs)}${c.sheetName}_${c.chartKind}.svg`, chartOut.svg, 'image/svg+xml;charset=utf-8');
     ctx.onToast('Downloaded vector SVG chart');
   });
   host.querySelector<HTMLButtonElement>('#aos-c-dl-png')?.addEventListener('click', () => {

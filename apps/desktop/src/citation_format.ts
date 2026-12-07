@@ -121,3 +121,25 @@ export function inferBibType(venue: string, docKind: string): string {
   if (docKind === 'vanilla' || docKind.startsWith('epub') || /press|publishing|self-published/i.test(v)) return 'book';
   return 'article';
 }
+
+/**
+ * APA 7 sentence case: keeps the first word, the first word after a colon, acronyms and
+ * mixed-case words (e.g. "ASReview", "XY-Cut++") and lowercases other capitalised words.
+ * Proper nouns cannot be detected reliably, so they may need a manual fix in the record.
+ */
+export function toSentenceCase(title: string, keep: string[] = []): string {
+  const keepSet = new Set(keep.map((k) => k.toLowerCase()));
+  let startOfClause = true;
+  return title
+    .split(/(\s+)/)
+    .map((tok) => {
+      if (/^\s+$/.test(tok)) return tok;
+      const core = tok.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '');
+      let out = tok;
+      const simpleCap = /^[A-Z][a-z]+(?:-[A-Za-z][a-z]*)*$/.test(core);
+      if (!startOfClause && simpleCap && !keepSet.has(core.toLowerCase())) out = tok.toLowerCase();
+      startOfClause = /[:?!.]$/.test(tok);
+      return out;
+    })
+    .join('');
+}

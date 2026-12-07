@@ -1,7 +1,7 @@
-// Production-Grade CPU Semantic & Local LLM Research Lab (100% MIT/Apache-2.0 Algorithms)
-// Implements EmbeddingGemma 2-style Task-Steered Matryoshka (128d/256d/512d/768d) CPU Dense
-// Projections + Hybrid BM25F + RRF + MMR Retrieval + Optional Local Ollama/llama.cpp Bridge
-// + 8 Offline-First Scholarly Research Copilot Tools.
+// CPU search and research lab. Built-in search combines BM25 keyword ranking with hashed
+// word vectors (no neural model is bundled) using Reciprocal Rank Fusion and MMR diversity.
+// An optional local model (Ollama / llama.cpp, user-configured) can draft answers, which are
+// then checked sentence by sentence against the cited passages (llm_citation_check.ts).
 
 import { checkModelCitations } from './llm_citation_check';
 import type { DocRecord } from './bridge';
@@ -3314,7 +3314,7 @@ function renderSearchToolHtml(
                 <div class="cai-bar-track"><div class="cai-bar-fill-alt" style="width:${bm25Pct}%;"></div></div>
               </div>
               <div>
-                <div class="cai-row-between cai-muted"><span title="Reciprocal Rank Fusion of both rankings. Bars are scaled to the best result in this list.">Combined score (relative to top)</span><span class="cai-mono">${h.rrfScore.toFixed(4)}</span></div>
+                <div class="cai-row-between cai-muted"><span title="Reciprocal Rank Fusion (RRF) of the keyword and word-vector rankings. The bar is scaled to the best result in this list.">Rank-fusion score (bar: share of top result)</span><span class="cai-mono">RRF ${h.rrfScore.toFixed(4)}</span></div>
                 <div class="cai-bar-track"><div class="cai-bar-fill" style="width:${rrfPct}%;"></div></div>
               </div>
             </div>
