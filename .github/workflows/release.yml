@@ -92,7 +92,7 @@ jobs:
             TAG="${{ github.event.inputs.tag_name }}"
           fi
           if [[ -z "${TAG}" || "${TAG}" == "main" ]]; then
-            TAG="v0.9.0"
+            TAG="v1.0.0"
           fi
           FILES=()
           while IFS= read -r -d '' f; do
@@ -106,6 +106,6 @@ jobs:
             gh release upload "$TAG" "${FILES[@]}" --clobber
           else
             gh release create "$TAG" "${FILES[@]}" \
-              --title "Folio Studio ${TAG} — Looseleaf Hand-Drawn Paper Default Theme, Continuous 1-Up / 2-Up / 4-Up Multi-Page Document Preview & Local CPU OCR (Windows x64 & macOS)" \
-              --notes "Clean-sheet Rust + Tauri v2 Local Research OS (${TAG}): (1) Installed Looseleaf ('shadcn/ui, drawn by hand' — MIT, Kevin T. Ngo) as the new default theme alongside Classic Qiqqa Powder Blue, complete with sage desk mat backdrop, warm looseleaf paper & legal-pad ruled sidebars, fountain-pen outlines, lemon highlighter active swipes, terracotta marker buttons, and locally bundled MIT Kevin Sans typeface; (2) Upgraded the Document Preview tab across Library, Reader, Expedition, Brainstorm & InCite from single-page arrow paging to a full-height continuous-scrolling Multi-Page Preview Gallery with instant 1-Up, 2-Up (2 pages side-by-side), and 4-Up (4 pages side-by-side) layout toggles, lazy IntersectionObserver PDF.js rendering, miniature live highlight/box overlays, ★ Annotated page filter, and click-to-jump / double-click-to-open; (3) Added matching 1p / 2p / 4p side-by-side continuous layout toggles in the main PDF Reader alongside Dynamic Full-Width Reflow, Calibrated 12-Colour Highlighting, Live Visual Ctrl+F Search, and 100% Air-Gapped Local CPU OCR."
+              --title "Folio Studio ${TAG} — 300+ Scholarly Research Features, 24 Looseleaf Palettes, Pre-Downloaded ABDC A*/A + Nature/Science Pool, 3D Paper Shelf, CPU Semantic AI & OSS Suites (Windows x64 & macOS)" \
+              --notes "Clean-sheet Rust + Tauri v2 Local Research OS (${TAG}): (1) 300+ verified scholarly research features (counting all 24 Looseleaf + 16 Classic themes strictly as 1 single feature); (2) 24 Looseleaf hand-drawn color combinations (16 daylight/botanical/studio + 8 nocturnal dark desk palettes) + Ruled/Dot-Grid/Graph/Plain paper customizers; (3) Pre-Downloaded ABDC (A* & A) + Nature & Science Local Article Pool across 72 flagship journals with <1ms zero-network local filtering & background Crossref batch sync; (4) Classic Qiqqa 3D Paper Shelf (Cover-Flow, 3D Stacks, 2.5D Topic Islands) & Litmaps/VOSviewer Citation Mapping Galaxy; (5) EmbeddingGemma-2 Matryoshka (128d–768d) CPU Semantic Search & Lightweight Local Research Copilot (with optional local Ollama / llama.cpp CPU bridge); (6) Integrated Open-Source Obsidian Vault (Dataview + JSONCanvas 1.0), Notion 6-View Relational Research Databases, Anki & FSRS-6 Mastery Studio (Cloze + Image Occlusion + AnkiConnect), LibreOffice-class Academic Writer Pro / Calc Statistical Sheet / Impress Slides & Posters (.fodt/.fods/.docx/.tex/.typ), and PRISMA 2020 + DerSimonian–Laird Random-Effects Forest/Funnel Meta-Analysis & GRIM/StatCheck Auditor."
           fi

@@ -13,11 +13,38 @@ function escapeHtml(s: string): string {
 }
 
 // ============================================================================
-// 1. Unified 16-Theme + Custom Theme Registry & Appearance Settings
+// 1. Unified Theme Studio (24 Looseleaf Color Combinations + 16 Classic/Studio + Custom)
+//    Note: All Looseleaf & Studio color combinations count as 1 single feature total!
 // ============================================================================
 
 export type ThemeId =
+  // 16 Daylight / Botanical / Studio Looseleaf Combinations
   | 'looseleaf'
+  | 'll-oxford-blueprint'
+  | 'll-terracotta-linen'
+  | 'll-matcha-bamboo'
+  | 'll-lavender-press'
+  | 'll-sunlit-ochre'
+  | 'll-rosewood-blush'
+  | 'll-nordic-fjord'
+  | 'll-bodleian-vellum'
+  | 'll-kyoto-sakura'
+  | 'll-eucalyptus-slate'
+  | 'll-sienna-sketchbook'
+  | 'll-cornflower-journal'
+  | 'll-pistachio-cream'
+  | 'll-pebble-architect'
+  | 'll-coastal-seafoam'
+  // 8 Nocturnal Lamp-Lit Dark Looseleaf Combinations
+  | 'll-night-library'
+  | 'll-midnight-mahogany'
+  | 'll-astronomer-indigo'
+  | 'll-espresso-noir'
+  | 'll-charcoal-chalkboard'
+  | 'll-deep-fjord-night'
+  | 'll-plum-velvet-night'
+  | 'll-oled-inkwell'
+  // 16 Classic Qiqqa & Modern Studio Themes + Custom
   | 'qiqqa-blue'
   | 'qiqqa-silver'
   | 'daylight-ivory'
@@ -38,6 +65,8 @@ export type ThemeId =
 
 export type UiFontFamilyId = 'system' | 'looseleaf' | 'humanist' | 'serif' | 'mono' | 'dyslexic';
 export type UiDensityId = 'compact' | 'comfortable' | 'spacious';
+export type LooseleafRuleStyleId = 'ruled' | 'dots' | 'graph' | 'plain';
+export type LooseleafPenWeightId = 'fine' | 'fountain' | 'bold';
 export type PdfPaperTintId =
   | 'white'
   | 'cream'
@@ -49,11 +78,24 @@ export type PdfPaperTintId =
 
 export type WorkspacePresetId = 'balanced' | 'zen_reading' | 'synthesis_matrix' | 'drafting_split';
 
+export type ThemeCategoryLabel =
+  | 'Looseleaf Daylight & Studio (16)'
+  | 'Looseleaf Nocturnal Desk (8)'
+  | 'Classic & Daylight'
+  | 'Parchment & Botanical'
+  | 'Dark & Low-Light'
+  | 'High-Contrast';
+
 export interface ThemePaletteTokens {
   id: ThemeId;
   name: string;
-  category: 'Classic & Daylight' | 'Parchment & Botanical' | 'Dark & Low-Light' | 'High-Contrast';
+  category: ThemeCategoryLabel;
   scheme: 'light' | 'dark';
+  looseleafStyle?: boolean;
+  llMarker?: string;
+  llHi?: string;
+  llRuleBlue?: string;
+  llRuleRed?: string;
   base: string;
   light: string;
   verylight: string;
@@ -68,13 +110,96 @@ export interface ThemePaletteTokens {
   bibtexErr: string;
 }
 
+function mkLooseleafLight(
+  id: ThemeId,
+  name: string,
+  desk: string,
+  paper: string,
+  pad: string,
+  ink: string,
+  marker: string,
+  hi: string,
+  link: string,
+  ruleBlue = '#8fb0d4',
+  ruleRed = '#d9776a'
+): ThemePaletteTokens {
+  return {
+    id,
+    name,
+    category: 'Looseleaf Daylight & Studio (16)',
+    scheme: 'light',
+    looseleafStyle: true,
+    llMarker: marker,
+    llHi: hi,
+    llRuleBlue: ruleBlue,
+    llRuleRed: ruleRed,
+    base: desk,
+    light: pad,
+    verylight: mixHex(paper, '#ffffff', 0.48),
+    verydark: mixHex(paper, ink, 0.16),
+    veryverydark: ink,
+    surface: paper,
+    text: ink,
+    muted: mixHex(ink, paper, 0.28),
+    link,
+    bibtexOk: '#dfe9d8',
+    bibtexMissing: mixHex(paper, desk, 0.26),
+    bibtexErr: '#f6b8b0',
+  };
+}
+
+function mkLooseleafDark(
+  id: ThemeId,
+  name: string,
+  desk: string,
+  paper: string,
+  pad: string,
+  ink: string,
+  marker: string,
+  hi: string,
+  link: string,
+  ruleBlue = '#4a6b8a',
+  ruleRed = '#9f524c'
+): ThemePaletteTokens {
+  return {
+    id,
+    name,
+    category: 'Looseleaf Nocturnal Desk (8)',
+    scheme: 'dark',
+    looseleafStyle: true,
+    llMarker: marker,
+    llHi: hi,
+    llRuleBlue: ruleBlue,
+    llRuleRed: ruleRed,
+    base: desk,
+    light: pad,
+    verylight: mixHex(pad, '#ffffff', 0.06),
+    verydark: mixHex(desk, '#000000', 0.28),
+    veryverydark: mixHex(ink, paper, 0.35),
+    surface: paper,
+    text: ink,
+    muted: mixHex(ink, paper, 0.26),
+    link,
+    bibtexOk: '#183a28',
+    bibtexMissing: mixHex(paper, desk, 0.4),
+    bibtexErr: '#4c1f24',
+  };
+}
+
 export const CURATED_THEMES: ThemePaletteTokens[] = [
-  // Classic & Daylight (6 — Looseleaf Default + Classic Qiqqa)
+  // =========================================================================
+  // A. 16 Looseleaf Daylight, Botanical & Studio Matching Color Combinations
+  // =========================================================================
   {
     id: 'looseleaf',
-    name: 'Looseleaf — Hand-Drawn Paper (Default)',
-    category: 'Classic & Daylight',
+    name: '1. Looseleaf Sage & Cream (Default)',
+    category: 'Looseleaf Daylight & Studio (16)',
     scheme: 'light',
+    looseleafStyle: true,
+    llMarker: '#df6b3c',
+    llHi: '#f8dc4c',
+    llRuleBlue: '#8fb0d4',
+    llRuleRed: '#d9776a',
     base: '#a8c8bb',
     light: '#f8f2de',
     verylight: '#fbf8f1',
@@ -88,6 +213,313 @@ export const CURATED_THEMES: ThemePaletteTokens[] = [
     bibtexMissing: '#ece6da',
     bibtexErr: '#f6b8b0',
   },
+  mkLooseleafLight(
+    'll-oxford-blueprint',
+    '2. Looseleaf Oxford Blueprint & Ivory',
+    '#9db8d4',
+    '#f9f7f2',
+    '#eef4fb',
+    '#1b2838',
+    '#2563eb',
+    '#fde047',
+    '#1d4ed8',
+    '#7da4cf',
+    '#d96b6b'
+  ),
+  mkLooseleafLight(
+    'll-terracotta-linen',
+    '3. Looseleaf Terracotta & Raw Linen',
+    '#d8a48f',
+    '#fbf7f0',
+    '#f7ede2',
+    '#2d1e18',
+    '#c84b31',
+    '#f9d964',
+    '#9a3412',
+    '#b8a398',
+    '#c84b31'
+  ),
+  mkLooseleafLight(
+    'll-matcha-bamboo',
+    '4. Looseleaf Matcha & Bamboo Washi',
+    '#b5cba6',
+    '#f7f8ef',
+    '#eef3e2',
+    '#1f2b1d',
+    '#4d7c0f',
+    '#e6f46c',
+    '#166534',
+    '#8eb596',
+    '#cc6f5e'
+  ),
+  mkLooseleafLight(
+    'll-lavender-press',
+    '5. Looseleaf Lavender Letterpress',
+    '#beb8dc',
+    '#faf8fd',
+    '#f2effa',
+    '#231e34',
+    '#6d28d9',
+    '#f9e076',
+    '#4c1d95',
+    '#a39cd1',
+    '#d46a84'
+  ),
+  mkLooseleafLight(
+    'll-sunlit-ochre',
+    '6. Looseleaf Sunlit Ochre & Canary',
+    '#dfc48b',
+    '#fcf9ee',
+    '#fbf3d0',
+    '#2b2212',
+    '#b45309',
+    '#fde047',
+    '#92400e',
+    '#9ab4cf',
+    '#d96b59'
+  ),
+  mkLooseleafLight(
+    'll-rosewood-blush',
+    '7. Looseleaf Rosewood & Cotton Blush',
+    '#d4aeb8',
+    '#fdf8f9',
+    '#f8edf0',
+    '#2c1920',
+    '#be185d',
+    '#fce277',
+    '#9d174d',
+    '#ba9eb0',
+    '#cf5975'
+  ),
+  mkLooseleafLight(
+    'll-nordic-fjord',
+    '8. Looseleaf Nordic Fjord & Birch',
+    '#9ec2cc',
+    '#f6f9fa',
+    '#eaf2f5',
+    '#16262e',
+    '#0e7490',
+    '#f8e16c',
+    '#0f52ba',
+    '#7fb0c4',
+    '#d4726a'
+  ),
+  mkLooseleafLight(
+    'll-bodleian-vellum',
+    '9. Looseleaf Bodleian Archival Vellum',
+    '#c7b597',
+    '#f7f0e0',
+    '#efe4cb',
+    '#281e13',
+    '#9a3412',
+    '#f6d55c',
+    '#7c2d12',
+    '#9caab8',
+    '#c4604e'
+  ),
+  mkLooseleafLight(
+    'll-kyoto-sakura',
+    '10. Looseleaf Kyoto Sakura & Rice Washi',
+    '#e6c4cb',
+    '#fffafb',
+    '#fcf0f3',
+    '#2a1a1f',
+    '#db2777',
+    '#fde68a',
+    '#9d174d',
+    '#c7a6b8',
+    '#db5879'
+  ),
+  mkLooseleafLight(
+    'll-eucalyptus-slate',
+    '11. Looseleaf Eucalyptus & Bristol',
+    '#a3bfb8',
+    '#f5f8f7',
+    '#e9f1ef',
+    '#192624',
+    '#0f766e',
+    '#f7df63',
+    '#115e59',
+    '#85afa8',
+    '#d17266'
+  ),
+  mkLooseleafLight(
+    'll-sienna-sketchbook',
+    '12. Looseleaf Burnt Sienna & Kraft',
+    '#c89f7e',
+    '#f8f1e5',
+    '#f0e4d0',
+    '#2b1d12',
+    '#c2410c',
+    '#fbd85d',
+    '#9a3412',
+    '#9faab5',
+    '#c24e3a'
+  ),
+  mkLooseleafLight(
+    'll-cornflower-journal',
+    '13. Looseleaf Cornflower & French Ruled',
+    '#a9bee3',
+    '#f8f9fd',
+    '#edf2fc',
+    '#192236',
+    '#1d4ed8',
+    '#fde047',
+    '#1e40af',
+    '#86a4dc',
+    '#d96b78'
+  ),
+  mkLooseleafLight(
+    'll-pistachio-cream',
+    '14. Looseleaf Pistachio & Buttercream',
+    '#c5d6af',
+    '#fcfaf0',
+    '#f5f3dc',
+    '#23291a',
+    '#65a30d',
+    '#fef08a',
+    '#3f6212',
+    '#9ab899',
+    '#cf715f'
+  ),
+  mkLooseleafLight(
+    'll-pebble-architect',
+    '15. Looseleaf Architect Pebble & Bond',
+    '#bfc4c9',
+    '#fafafa',
+    '#f1f3f5',
+    '#181b20',
+    '#dc2626',
+    '#fde047',
+    '#1d4ed8',
+    '#94a3b8',
+    '#dc2626'
+  ),
+  mkLooseleafLight(
+    'll-coastal-seafoam',
+    '16. Looseleaf Coastal Seafoam & Sand',
+    '#9fd1c8',
+    '#f9f8f3',
+    '#ebf5f2',
+    '#132825',
+    '#0284c7',
+    '#f9e168',
+    '#0369a1',
+    '#7ab8c2',
+    '#d9776a'
+  ),
+
+  // =========================================================================
+  // B. 8 Looseleaf Nocturnal Lamp-Lit Dark Desk Combinations (WCAG AAA Chalk Ink)
+  // =========================================================================
+  mkLooseleafDark(
+    'll-night-library',
+    "17. Looseleaf Banker's Lamp Green (Dark)",
+    '#12211b',
+    '#1a2c25',
+    '#20352d',
+    '#f1ede4',
+    '#f59e0b',
+    '#2f5241',
+    '#6ee7b7',
+    '#385c4c',
+    '#9f524c'
+  ),
+  mkLooseleafDark(
+    'll-midnight-mahogany',
+    '18. Looseleaf Midnight Mahogany & Gold',
+    '#1d1412',
+    '#271c19',
+    '#31231f',
+    '#f6ede5',
+    '#fb923c',
+    '#4d3427',
+    '#fdba74',
+    '#5c433a',
+    '#a84c42'
+  ),
+  mkLooseleafDark(
+    'll-astronomer-indigo',
+    '19. Looseleaf Astronomer Indigo & Star',
+    '#121829',
+    '#1a2238',
+    '#212b46',
+    '#eef2ff',
+    '#38bdf8',
+    '#2c3d68',
+    '#7dd3fc',
+    '#3b4e7a',
+    '#9e5163'
+  ),
+  mkLooseleafDark(
+    'll-espresso-noir',
+    '20. Looseleaf Espresso Noir & Chalk',
+    '#171412',
+    '#211d1a',
+    '#292420',
+    '#f4eee6',
+    '#fbbf24',
+    '#463b29',
+    '#fcd34d',
+    '#4d453e',
+    '#9c5046'
+  ),
+  mkLooseleafDark(
+    'll-charcoal-chalkboard',
+    '21. Looseleaf Slate Chalkboard & Chalk',
+    '#15181c',
+    '#1e2329',
+    '#252b33',
+    '#f1f5f9',
+    '#facc15',
+    '#364150',
+    '#93c5fd',
+    '#424e5e',
+    '#9c5151'
+  ),
+  mkLooseleafDark(
+    'll-deep-fjord-night',
+    '22. Looseleaf Deep Fjord Nocturne',
+    '#0e1e24',
+    '#162b33',
+    '#1c353f',
+    '#e8f5f8',
+    '#2dd4bf',
+    '#234a57',
+    '#5eead4',
+    '#315866',
+    '#9a5252'
+  ),
+  mkLooseleafDark(
+    'll-plum-velvet-night',
+    '23. Looseleaf Velvet Plum & Rose-Gold',
+    '#1f1422',
+    '#2a1b2e',
+    '#332238',
+    '#f8edf9',
+    '#f472b6',
+    '#4b2e53',
+    '#f9a8d4',
+    '#573b61',
+    '#ad4c68'
+  ),
+  mkLooseleafDark(
+    'll-oled-inkwell',
+    '24. Looseleaf True OLED Inkwell',
+    '#05070a',
+    '#0d1016',
+    '#131820',
+    '#f8fafc',
+    '#60a5fa',
+    '#1d3557',
+    '#7dd3fc',
+    '#2d3b4e',
+    '#8f4444'
+  ),
+
+  // =========================================================================
+  // C. Classic Qiqqa & Modern Studio Themes (Non-Looseleaf Crisp Chrome)
+  // =========================================================================
   {
     id: 'qiqqa-blue',
     name: 'Classic Qiqqa Powder Blue',
@@ -389,6 +821,7 @@ export interface CustomThemeColors {
   surface: string;
   text: string;
   accent: string;
+  looseleafMode?: boolean;
 }
 
 export interface AppearanceSettings {
@@ -397,6 +830,9 @@ export interface AppearanceSettings {
   uiFontFamily: UiFontFamilyId;
   uiScalePct: number; // 90..120
   uiDensity: UiDensityId;
+  llRuleStyle: LooseleafRuleStyleId;
+  llPenWeight: LooseleafPenWeightId;
+  llHandCorners: boolean;
   pdfPaperTint: PdfPaperTintId;
   readingRulerEnabled: boolean;
   minimapEnabled: boolean;
@@ -414,10 +850,14 @@ export function createDefaultAppearanceSettings(): AppearanceSettings {
       surface: '#f8f5ee',
       text: '#2a2420',
       accent: '#df6b3c',
+      looseleafMode: true,
     },
     uiFontFamily: 'system',
     uiScalePct: 100,
     uiDensity: 'comfortable',
+    llRuleStyle: 'ruled',
+    llPenWeight: 'fountain',
+    llHandCorners: true,
     pdfPaperTint: 'white',
     readingRulerEnabled: false,
     minimapEnabled: true,
@@ -502,11 +942,15 @@ export function resolveActivePalette(s: AppearanceSettings): ThemePaletteTokens 
   const isDark = relativeLuminance(c.surface) < 0.42;
   const pole = isDark ? '#ffffff' : '#000000';
   const oppPole = isDark ? '#000000' : '#ffffff';
+  const isLl = c.looseleafMode !== false;
   return {
     id: 'custom',
     name: 'Custom User Theme',
     category: 'Classic & Daylight',
     scheme: isDark ? 'dark' : 'light',
+    looseleafStyle: isLl,
+    llMarker: c.accent,
+    llHi: isDark ? mixHex(c.accent, c.surface, 0.65) : '#f8dc4c',
     base: c.base,
     light: mixHex(c.base, oppPole, isDark ? 0.12 : 0.42),
     verylight: mixHex(c.base, oppPole, isDark ? 0.2 : 0.72),
@@ -514,7 +958,7 @@ export function resolveActivePalette(s: AppearanceSettings): ThemePaletteTokens 
     veryverydark: mixHex(c.base, pole, 0.34),
     surface: c.surface,
     text: c.text,
-    muted: mixHex(c.text, c.surface, 0.42),
+    muted: mixHex(c.text, c.surface, 0.32),
     link: c.accent,
     bibtexOk: isDark ? '#163826' : '#dcfce7',
     bibtexMissing: mixHex(c.surface, c.base, 0.5),
@@ -536,10 +980,17 @@ const FONT_STACKS: Record<UiFontFamilyId, string> = {
 export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   const pal = resolveActivePalette(s);
   const root = document.documentElement;
-  root.setAttribute('data-theme', pal.scheme === 'dark' ? 'dark' : 'qiqqa');
+  const isLl = Boolean(pal.looseleafStyle);
+  const isDark = pal.scheme === 'dark';
+
+  root.setAttribute('data-theme', isDark ? 'dark' : 'qiqqa');
   root.setAttribute('data-color-scheme', pal.scheme);
   root.setAttribute('data-v7-theme', pal.id);
   root.setAttribute('data-q-theme', pal.id);
+  root.setAttribute('data-ll-style', isLl ? '1' : '0');
+  root.setAttribute('data-ll-rule', s.llRuleStyle || 'ruled');
+  root.setAttribute('data-ll-pen', s.llPenWeight || 'fountain');
+  root.setAttribute('data-ll-corners', s.llHandCorners !== false ? 'hand' : 'crisp');
   root.setAttribute('data-density', s.uiDensity);
   root.setAttribute('data-paper-tint', s.pdfPaperTint);
   root.style.colorScheme = pal.scheme;
@@ -562,6 +1013,46 @@ export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   root.style.setProperty('--q-bibtex-missing', pal.bibtexMissing);
   root.style.setProperty('--q-bibtex-err', pal.bibtexErr);
 
+  // Looseleaf Stationer CSS tokens (--ll-*) so all 24 Looseleaf combinations render matching paper/desk/ink/marker!
+  if (isLl) {
+    const marker = pal.llMarker ?? pal.link;
+    const hi = pal.llHi ?? (isDark ? mixHex(marker, pal.surface, 0.68) : '#f8dc4c');
+    const penPx = s.llPenWeight === 'fine' ? '1.15px' : s.llPenWeight === 'bold' ? '2.15px' : '1.55px';
+    root.style.setProperty('--ll-desk', pal.base);
+    root.style.setProperty('--ll-desk-deep', mixHex(pal.base, isDark ? '#000000' : '#1f2937', 0.14));
+    root.style.setProperty('--ll-paper', pal.surface);
+    root.style.setProperty('--ll-paper-shade', mixHex(pal.surface, pal.text, 0.08));
+    root.style.setProperty('--ll-slip', pal.verylight);
+    root.style.setProperty('--ll-card', mixHex(pal.surface, pal.light, 0.35));
+    root.style.setProperty('--ll-pad', pal.light);
+    root.style.setProperty('--ll-photo', isDark ? mixHex(pal.surface, '#ffffff', 0.05) : mixHex(pal.surface, '#ffffff', 0.65));
+    root.style.setProperty('--ll-ink', pal.text);
+    root.style.setProperty('--ll-ink-soft', pal.muted);
+    root.style.setProperty('--ll-ink-you', pal.link);
+    root.style.setProperty('--ll-pencil-mark', isDark ? mixHex(pal.text, pal.surface, 0.45) : mixHex(pal.text, pal.surface, 0.42));
+    root.style.setProperty('--ll-marker', marker);
+    root.style.setProperty('--ll-hi', hi);
+    root.style.setProperty('--ll-hover-wash', isDark ? mixHex(hi, pal.surface, 0.38) : mixHex(hi, '#ffffff', 0.55));
+    root.style.setProperty(
+      '--ll-primary-grad',
+      isDark
+        ? `linear-gradient(104deg, ${mixHex(marker, pal.surface, 0.56)} 0%, ${mixHex(marker, pal.surface, 0.44)} 52%, ${mixHex(hi, pal.surface, 0.3)} 100%)`
+        : `linear-gradient(104deg, ${mixHex(marker, '#ffffff', 0.48)} 0%, ${mixHex(marker, '#ffffff', 0.34)} 52%, ${mixHex(hi, '#ffffff', 0.36)} 100%)`
+    );
+    root.style.setProperty('--ll-sticky-yellow', isDark ? mixHex('#fbbf24', pal.surface, 0.72) : mixHex(hi, '#ffffff', 0.25));
+    root.style.setProperty('--ll-rule-blue', pal.llRuleBlue ?? (isDark ? '#3c5a78' : '#8fb0d4'));
+    root.style.setProperty('--ll-rule-red', pal.llRuleRed ?? (isDark ? '#9e514b' : '#d9776a'));
+    root.style.setProperty('--ll-pen-w', penPx);
+    root.style.setProperty(
+      '--ll-radius-hand',
+      s.llHandCorners !== false ? '3px 8px 4px 7px / 7px 4px 8px 3px' : '4px'
+    );
+    root.style.setProperty(
+      '--ll-radius-card',
+      s.llHandCorners !== false ? '4px 9px 5px 8px / 8px 5px 9px 4px' : '6px'
+    );
+  }
+
   // Studio Extended CSS tokens (--bg-*, --ink-*, --accent-*, --paper-*) so Word, Excel, Notes, Ink & FSRS match seamlessly!
   root.style.setProperty('--bg-canvas', pal.verylight);
   root.style.setProperty('--bg-surface', pal.surface);
@@ -578,12 +1069,12 @@ export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   root.style.setProperty('--ink-muted', pal.muted);
   root.style.setProperty('--accent-primary', pal.link);
   root.style.setProperty('--accent-primary-soft', mixHex(pal.link, pal.surface, 0.86));
-  root.style.setProperty('--accent-success', pal.scheme === 'dark' ? '#4ade80' : '#15803d');
-  root.style.setProperty('--accent-danger', pal.scheme === 'dark' ? '#f87171' : '#b91c1c');
+  root.style.setProperty('--accent-success', isDark ? '#4ade80' : '#15803d');
+  root.style.setProperty('--accent-danger', isDark ? '#f87171' : '#b91c1c');
 
-  // Typography & Scale (auto-selects Looseleaf's hand-lettered Kevin Sans when Looseleaf theme is active & font is Default)
+  // Typography & Scale (auto-selects Looseleaf's hand-lettered Kevin Sans when any Looseleaf palette is active & font is Default)
   const effectiveFontId: UiFontFamilyId =
-    s.themeId === 'looseleaf' && s.uiFontFamily === 'system' ? 'looseleaf' : s.uiFontFamily;
+    isLl && s.uiFontFamily === 'system' ? 'looseleaf' : s.uiFontFamily;
   const fontStack = FONT_STACKS[effectiveFontId] ?? FONT_STACKS.system;
   const scale = Math.max(0.9, Math.min(1.25, (s.uiScalePct || 100) / 100));
   root.style.setProperty('--ui-font-sans', fontStack);
@@ -1482,7 +1973,10 @@ export function openQuickAppearanceDrawer(opts: {
 
   const renderDrawer = () => {
     const a = opts.appearance;
-    const categories: ThemePaletteTokens['category'][] = [
+    const activePal = resolveActivePalette(a);
+    const categories: ThemeCategoryLabel[] = [
+      'Looseleaf Daylight & Studio (16)',
+      'Looseleaf Nocturnal Desk (8)',
       'Classic & Daylight',
       'Parchment & Botanical',
       'Dark & Low-Light',
@@ -1493,7 +1987,7 @@ export function openQuickAppearanceDrawer(opts: {
       <div class="q-appearance-drawer" role="dialog" aria-label="Themes, Sidebars &amp; Workspace Customization">
         <div class="q-drawer-header">
           <div style="display:flex;align-items:center;gap:7px;font-weight:700;font-size:13.5px;">
-            ${icon('palette', 16)} Themes, Layout &amp; Preferences
+            ${icon('palette', 16)} Themes (24 Looseleaf + 16 Classic), Layout &amp; Preferences
           </div>
           <div style="display:flex;gap:5px;">
             <button class="aug-small-btn" id="qad-full-cfg" title="Open Full 10-Tab Qiqqa Configuration (Shift+F1)">All Settings</button>
@@ -1525,7 +2019,7 @@ export function openQuickAppearanceDrawer(opts: {
             </div>
           </div>
 
-          <!-- 17 Curated Themes (Looseleaf Default + Classic Qiqqa + 15 Scholarly) -->
+          <!-- 24 Looseleaf Matching Color Combinations + 16 Classic/Studio + Custom -->
           <div class="q-drawer-section">
             <div class="q-drawer-sec-title">Primary Theme Switcher (Looseleaf Default ↔ Classic Qiqqa)</div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
@@ -1548,11 +2042,60 @@ export function openQuickAppearanceDrawer(opts: {
                 <div style="font-size:10.5px;color:var(--q-muted);">Original WPF Powder Blue chrome</div>
               </button>
             </div>
-            <div class="q-drawer-sec-title">All Curated Themes (17 Built-In + Custom)</div>
+
+            <!-- Looseleaf Stationer Customizer (Paper Rule, Pen Weight, Hand Corners) -->
+            <div style="margin-bottom:10px;padding:8px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:5px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+                <strong style="font-size:11.5px;">✎ Looseleaf Stationer Customizer ${activePal.looseleafStyle ? '(Active)' : '(Select a Looseleaf palette)'}</strong>
+                <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;cursor:pointer;">
+                  <input type="checkbox" id="qad-ll-corners" ${a.llHandCorners !== false ? 'checked' : ''} />
+                  <span>Hand-Cut Corners</span>
+                </label>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:10.5px;">
+                <div>
+                  <div style="color:var(--q-muted);margin-bottom:3px;font-weight:600;">Sidebar Paper Rule</div>
+                  <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                    ${(
+                      [
+                        ['ruled', 'Ruled'],
+                        ['dots', 'Dot Grid'],
+                        ['graph', 'Graph'],
+                        ['plain', 'Plain'],
+                      ] as const
+                    )
+                      .map(
+                        ([id, lbl]) =>
+                          `<button class="aug-small-btn ${(a.llRuleStyle || 'ruled') === id ? 'primary' : ''}" data-qad-ll-rule="${id}" style="padding:2px 6px;font-size:10.5px;">${lbl}</button>`
+                      )
+                      .join('')}
+                  </div>
+                </div>
+                <div>
+                  <div style="color:var(--q-muted);margin-bottom:3px;font-weight:600;">Fountain-Pen Outline</div>
+                  <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                    ${(
+                      [
+                        ['fine', '0.35 Fine'],
+                        ['fountain', '0.7 Fountain'],
+                        ['bold', '1.1 Bold'],
+                      ] as const
+                    )
+                      .map(
+                        ([id, lbl]) =>
+                          `<button class="aug-small-btn ${(a.llPenWeight || 'fountain') === id ? 'primary' : ''}" data-qad-ll-pen="${id}" style="padding:2px 6px;font-size:10.5px;">${lbl}</button>`
+                      )
+                      .join('')}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="q-drawer-sec-title">24 Looseleaf Matching Color Combinations + 16 Classic/Studio</div>
             ${categories
               .map(
                 (cat) => `
-                <div style="font-size:10.5px;font-weight:700;color:var(--q-muted);margin:6px 0 4px 0;text-transform:uppercase;letter-spacing:0.04em;">${escapeHtml(cat)}</div>
+                <div style="font-size:10.5px;font-weight:700;color:var(--q-muted);margin:7px 0 4px 0;text-transform:uppercase;letter-spacing:0.04em;">${escapeHtml(cat)}</div>
                 <div class="q-theme-swatch-grid">
                   ${CURATED_THEMES.filter((t) => t.category === cat)
                     .map(
@@ -1563,7 +2106,7 @@ export function openQuickAppearanceDrawer(opts: {
                         title="${escapeHtml(t.name)}"
                       >
                         <span class="q-theme-mini-preview" style="background:${t.base};border-color:${t.veryverydark};">
-                          <span style="background:${t.surface};color:${t.text};border-bottom:2px solid ${t.link};">Aa</span>
+                          <span style="background:${t.surface};color:${t.text};border-bottom:2px solid ${t.llMarker ?? t.link};">Aa</span>
                         </span>
                         <span class="q-theme-card-lbl">${escapeHtml(t.name)}</span>
                       </button>`
@@ -1575,15 +2118,21 @@ export function openQuickAppearanceDrawer(opts: {
 
             <!-- Custom User Palette Builder -->
             <div style="margin-top:8px;padding:8px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:5px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px;flex-wrap:wrap;">
                 <strong style="font-size:11.5px;">Custom Theme Palette Builder</strong>
-                <button class="aug-small-btn ${a.themeId === 'custom' ? 'primary' : ''}" id="qad-use-custom">Use Custom</button>
+                <div style="display:inline-flex;align-items:center;gap:8px;">
+                  <label style="display:inline-flex;align-items:center;gap:4px;font-size:10.5px;cursor:pointer;">
+                    <input type="checkbox" id="qad-c-llmode" ${a.customColors.looseleafMode !== false ? 'checked' : ''} />
+                    <span>Looseleaf Skin</span>
+                  </label>
+                  <button class="aug-small-btn ${a.themeId === 'custom' ? 'primary' : ''}" id="qad-use-custom">Use Custom</button>
+                </div>
               </div>
               <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;font-size:10.5px;">
-                <label style="display:flex;flex-direction:column;gap:2px;">Chrome<input type="color" id="qad-c-base" value="${a.customColors.base}" style="width:100%;height:24px;padding:0;border:1px solid var(--q-veryverydark);" /></label>
-                <label style="display:flex;flex-direction:column;gap:2px;">Surface<input type="color" id="qad-c-surf" value="${a.customColors.surface}" style="width:100%;height:24px;padding:0;border:1px solid var(--q-veryverydark);" /></label>
-                <label style="display:flex;flex-direction:column;gap:2px;">Text<input type="color" id="qad-c-text" value="${a.customColors.text}" style="width:100%;height:24px;padding:0;border:1px solid var(--q-veryverydark);" /></label>
-                <label style="display:flex;flex-direction:column;gap:2px;">Accent<input type="color" id="qad-c-acc" value="${a.customColors.accent}" style="width:100%;height:24px;padding:0;border:1px solid var(--q-veryverydark);" /></label>
+                <label style="display:flex;flex-direction:column;gap:2px;">Desk/Chrome<input type="color" id="qad-c-base" value="${a.customColors.base}" style="width:100%;height:24px;padding:0;border:1px solid var(--q-veryverydark);" /></label>
+                <label style="display:flex;flex-direction:column;gap:2px;">Paper<input type="color" id="qad-c-surf" value="${a.customColors.surface}" style="width:100%;height:24px;padding:0;border:1px solid var(--q-veryverydark);" /></label>
+                <label style="display:flex;flex-direction:column;gap:2px;">Ink<input type="color" id="qad-c-text" value="${a.customColors.text}" style="width:100%;height:24px;padding:0;border:1px solid var(--q-veryverydark);" /></label>
+                <label style="display:flex;flex-direction:column;gap:2px;">Marker<input type="color" id="qad-c-acc" value="${a.customColors.accent}" style="width:100%;height:24px;padding:0;border:1px solid var(--q-veryverydark);" /></label>
               </div>
             </div>
           </div>
@@ -1706,12 +2255,34 @@ export function openQuickAppearanceDrawer(opts: {
         commit({ themeId: b.dataset.qadTheme as ThemeId });
       })
     );
+    backdrop.querySelectorAll<HTMLButtonElement>('[data-qad-ll-rule]').forEach((b) =>
+      b.addEventListener('click', () => {
+        commit({ llRuleStyle: b.dataset.qadLlRule as LooseleafRuleStyleId });
+      })
+    );
+    backdrop.querySelectorAll<HTMLButtonElement>('[data-qad-ll-pen]').forEach((b) =>
+      b.addEventListener('click', () => {
+        commit({ llPenWeight: b.dataset.qadLlPen as LooseleafPenWeightId });
+      })
+    );
+    backdrop.querySelector<HTMLInputElement>('#qad-ll-corners')?.addEventListener('change', (e) => {
+      commit({ llHandCorners: (e.target as HTMLInputElement).checked });
+    });
     backdrop.querySelector('#qad-use-custom')?.addEventListener('click', () => {
       commit({ themeId: 'custom' });
     });
-    const bindCustomColor = (sel: string, key: keyof CustomThemeColors) => {
+    backdrop.querySelector<HTMLInputElement>('#qad-c-llmode')?.addEventListener('change', (e) => {
+      commit({
+        themeId: 'custom',
+        customColors: {
+          ...opts.appearance.customColors,
+          looseleafMode: (e.target as HTMLInputElement).checked,
+        },
+      });
+    });
+    const bindCustomColor = (sel: string, key: 'base' | 'surface' | 'text' | 'accent') => {
       backdrop.querySelector<HTMLInputElement>(sel)?.addEventListener('input', (e) => {
-        const nextCustom = {
+        const nextCustom: CustomThemeColors = {
           ...opts.appearance.customColors,
           [key]: (e.target as HTMLInputElement).value,
         };

@@ -8,15 +8,26 @@
 // Plus Reshapable / Movable / Floatable Right Sidebar via `mountAdaptiveSidebarStage`.
 
 import type { DocRecord, LibraryRecord } from './bridge';
+import {
+  getFocusSoundscapeState,
+  loadFocusProductivityState,
+  recordResearchActivityPulse,
+  render365DayContributionHeatmapHtml,
+  saveFocusProductivityState,
+  setFocusSoundscape,
+  setFocusSoundscapeVolume,
+  type FocusSoundscapeId,
+} from './home_library_reader_pro';
 import { icon } from './icons';
 import {
-  fetchJournalFeedSmart,
-  FLAGSHIP_JOURNALS,
+  filterDownloadedPoolSync,
   getSubscribedPreviewItems,
   loadJournalAlertsState,
   RESEARCH_FIELDS,
   saveJournalAlertsState,
+  syncAbdcAndNaturePoolInBackground,
   type JournalWorkItemDto,
+  type PoolRankFilter,
   type ResearchFieldId,
 } from './journal_alerts';
 import {
@@ -50,10 +61,16 @@ export function createDefaultStartPageState(): StartPageState {
 }
 
 // ============================================================================
-// Persistent Home Hub State (Quotes, To-Dos, Milestones, Focus Timer & Layout)
+// Persistent Home Hub State (Quotes, 3D Shelf/Workbenches, To-Dos, Velocity & ABDC Pool)
 // ============================================================================
 
-export type HomeHubCardId = 'quotes' | 'libraries' | 'todos' | 'velocity' | 'journal_watch';
+export type HomeHubCardId =
+  | 'quotes'
+  | 'workbenches'
+  | 'libraries'
+  | 'todos'
+  | 'velocity'
+  | 'journal_watch';
 
 export interface ResearchQuote {
   id: string;
@@ -185,19 +202,26 @@ export interface HomeHubPersistedState {
   focusMinutesLoggedToday: number;
   focusSessionsCompleted: number;
   focusDateYmd?: string;
-  homeJournalField: ResearchFieldId;
+  homeJournalField: ResearchFieldId | 'ALL_FIELDS';
+  homeJournalRank: PoolRankFilter;
+  homeJournalQuery: string;
+  showHome3dShelf: boolean;
 }
 
-const HOME_HUB_STORAGE_KEY = 'folio_home_hub_v7';
+const HOME_HUB_STORAGE_KEY = 'folio_home_hub_v10';
+const LEGACY_HOME_HUB_KEY = 'folio_home_hub_v7';
 
 export function loadHomeHubState(): HomeHubPersistedState {
   const todayYmd = new Date().toISOString().slice(0, 10);
-  const dayOfYear = Math.floor((Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000);
+  const dayOfYear = Math.floor(
+    (Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000
+  );
   const def: HomeHubPersistedState = {
-    cardOrder: ['quotes', 'libraries', 'todos', 'velocity', 'journal_watch'],
+    cardOrder: ['quotes', 'workbenches', 'libraries', 'todos', 'velocity', 'journal_watch'],
     hiddenCards: [],
     cardSpans: {
       quotes: 12,
+      workbenches: 12,
       libraries: 12,
       todos: 6,
       velocity: 6,
@@ -243,23 +267,41 @@ export function loadHomeHubState(): HomeHubPersistedState {
     focusMinutesLoggedToday: 50,
     focusSessionsCompleted: 2,
     focusDateYmd: todayYmd,
-    homeJournalField: 'cs_ai',
+    homeJournalField: 'ALL_FIELDS',
+    homeJournalRank: 'ALL',
+    homeJournalQuery: '',
+    showHome3dShelf: true,
   };
   try {
-    const raw = localStorage.getItem(HOME_HUB_STORAGE_KEY);
+    const raw =
+      localStorage.getItem(HOME_HUB_STORAGE_KEY) ?? localStorage.getItem(LEGACY_HOME_HUB_KEY);
     if (!raw) return def;
     const parsed = JSON.parse(raw) as Partial<HomeHubPersistedState>;
     const sameDay = !parsed.focusDateYmd || parsed.focusDateYmd === todayYmd;
+    const order =
+      Array.isArray(parsed.cardOrder) && parsed.cardOrder.length > 0
+        ? [...parsed.cardOrder]
+        : [...def.cardOrder];
+    if (!order.includes('workbenches')) {
+      order.splice(1, 0, 'workbenches');
+    }
+    const validField =
+      parsed.homeJournalField === 'ALL_FIELDS' ||
+      RESEARCH_FIELDS.some((f) => f.id === parsed.homeJournalField)
+        ? parsed.homeJournalField!
+        : 'ALL_FIELDS';
     return {
       ...def,
       ...parsed,
+      homeJournalField: validField,
       focusDateYmd: todayYmd,
-      focusMinutesLoggedToday: sameDay ? (parsed.focusMinutesLoggedToday ?? def.focusMinutesLoggedToday) : 0,
-      focusSessionsCompleted: sameDay ? (parsed.focusSessionsCompleted ?? def.focusSessionsCompleted) : 0,
-      cardOrder:
-        Array.isArray(parsed.cardOrder) && parsed.cardOrder.length > 0
-          ? parsed.cardOrder
-          : def.cardOrder,
+      focusMinutesLoggedToday: sameDay
+        ? (parsed.focusMinutesLoggedToday ?? def.focusMinutesLoggedToday)
+        : 0,
+      focusSessionsCompleted: sameDay
+        ? (parsed.focusSessionsCompleted ?? def.focusSessionsCompleted)
+        : 0,
+      cardOrder: order,
       hiddenCards: Array.isArray(parsed.hiddenCards) ? parsed.hiddenCards : [],
       cardSpans: { ...def.cardSpans, ...(parsed.cardSpans ?? {}) },
       todos: Array.isArray(parsed.todos) ? parsed.todos : def.todos,
@@ -348,6 +390,15 @@ export interface StartPageCtx {
   onAddJournalWorkToLibrary?: (work: JournalWorkItemDto) => void;
   onAppendQuoteToNotes?: (quoteText: string, author: string) => void;
 
+  // v1.0.0 Indispensable Research Workbenches & 3D Shelf
+  onOpenShelf3dTab?: (sub?: 'shelf3d' | 'topo_islands' | 'citation_galaxy') => void;
+  onOpenCpuAiTab?: () => void;
+  onOpenKnowledgeSuiteTab?: (sub: 'obsidian' | 'notion' | 'anki') => void;
+  onOpenOfficeStatsTab?: (sub: 'writer' | 'calc' | 'slides' | 'prisma_stats') => void;
+  onOpenFeatureAtlas?: () => void;
+  onOpenQuickCapture?: () => void;
+  onMountHome3dShelf?: (hostEl: HTMLElement) => void;
+
   // Document open
   onOpenDocTab: (docId: string) => void;
   onOpenDocSplitRight: (docId: string) => void;
@@ -369,7 +420,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
 
   container.innerHTML = `
     <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
-      <!-- StartPageControl.xaml: Top AugmentedToolBarTray + v0.7.0 Discovery & Research Hub Actions -->
+      <!-- StartPageControl.xaml: Top AugmentedToolBarTray + v1.0.0 Indispensable Research Suites -->
       <div class="aug-toolbar-tray">
         <div class="aug-toolbar-left">
           ${renderToolbarButtonHtml({
@@ -380,22 +431,41 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
             hasDropdown: true,
           })}
           ${renderToolbarButtonHtml({
-            id: 'sp-btn-incite',
-            iconName: 'quote',
-            caption: 'InCite',
-            tooltip: 'Open Qiqqa InCite. Automatically generate references and bibliography in Word & Typst.',
+            id: 'sp-btn-shelf3d',
+            iconName: 'book',
+            caption: '3D Shelf',
+            tooltip: 'Classic Qiqqa 3D Paper Shelf, Cover-Flow, Tabletop Stacks & Litmaps/VOSviewer Citation Galaxy!',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'sp-btn-cpu-ai',
+            iconName: 'sparkles',
+            caption: 'CPU AI',
+            tooltip: 'EmbeddingGemma-2 Matryoshka CPU Semantic Search & Lightweight Local Research Copilot (Grounded QA, Gap Radar, Reviewer #2).',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'sp-btn-suites',
+            iconName: 'notes',
+            caption: 'Suites',
+            tooltip: 'Open Obsidian Vault & Canvas, Notion Relational Databases, Anki FSRS-6 Studio, LibreOffice Writer/Calc/Slides & PRISMA Meta-Analysis!',
+            hasDropdown: true,
           })}
           ${renderToolbarButtonHtml({
             id: 'sp-btn-journals',
             iconName: 'journal',
-            caption: unreadJournalCount > 0 ? `Journals (${unreadJournalCount})` : 'Journals',
-            tooltip: 'Live Crossref Top Peer-Reviewed Journals & Field Alerts across 7 major disciplines!',
+            caption: unreadJournalCount > 0 ? `ABDC (${unreadJournalCount})` : 'ABDC Pool',
+            tooltip: 'Pre-Downloaded ABDC (A* & A) + Nature & Science Local Article Pool with <1ms instant filtering!',
           })}
           ${renderToolbarButtonHtml({
             id: 'sp-btn-matrix',
             iconName: 'matrix',
             caption: 'Synthesis',
             tooltip: 'Open Literature Synthesis & Comparison Matrix Builder (export to Excel, Word, Markdown, LaTeX, Typst).',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'sp-btn-incite',
+            iconName: 'quote',
+            caption: 'InCite',
+            tooltip: 'Open Qiqqa InCite. Automatically generate references and bibliography in Word & Typst.',
           })}
           ${
             !ctx.isNovice
@@ -407,38 +477,18 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
                 })
               : ''
           }
-          ${
-            !ctx.isNovice
-              ? renderToolbarButtonHtml({
-                  id: 'sp-btn-brainstorm',
-                  iconName: 'brainstorm',
-                  caption: 'Brainstorm',
-                  tooltip: 'Start a new Brainstorm mind-map.',
-                })
-              : ''
-          }
-          ${
-            !ctx.isNovice
-              ? renderToolbarButtonHtml({
-                  id: 'sp-btn-web',
-                  iconName: 'globe',
-                  caption: 'Web',
-                  tooltip: 'Open a Web Browser & Scholarly Searcher.',
-                })
-              : ''
-          }
           ${renderToolbarButtonHtml({
             id: 'sp-btn-tools',
             iconName: 'settings',
             caption: 'Tools',
-            tooltip: 'All Qiqqa & Studio Power Tools, Discourse Ledger, BibTeX Linter, Configuration, and Backup.',
+            tooltip: 'All 300+ Qiqqa & Studio Power Tools, Discourse Ledger, BibTeX Linter, Configuration, and Backup.',
             hasDropdown: true,
           })}
           ${renderToolbarButtonHtml({
             id: 'sp-btn-themes',
             iconName: 'palette',
             caption: 'Themes',
-            tooltip: 'Customize 16 Qiqqa & Scholarly Themes, Custom Colors, Fonts, UI Scale, Paper Tint & Sidebars!',
+            tooltip: '24 Looseleaf Matching Color Combinations + 16 Classic Themes, Paper Rule, Pen Weight, UI Scale & Sidebars!',
           })}
           ${renderToolbarButtonHtml({
             id: 'sp-btn-expert',
@@ -451,12 +501,18 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
             id: 'sp-btn-help',
             iconName: 'help',
             caption: 'Help',
-            tooltip: 'Access Qiqqa Manual, Customize Home Hub Cards, and About.',
+            tooltip: 'Access 300+ Feature Atlas, Qiqqa Manual, Customize Home Hub Cards, and About.',
             hasDropdown: true,
           })}
         </div>
 
         <div class="aug-toolbar-right">
+          <button class="aug-small-btn primary" id="sp-btn-feature-atlas" title="Browse &amp; 1-click launch all 300+ research features" style="padding:3px 8px;">
+            🧭 300+ Features
+          </button>
+          <button class="aug-small-btn" id="sp-btn-quick-note" title="Open Global Quick-Capture Scratchpad (Alt+N)" style="padding:3px 8px;">
+            ⚡ Scratchpad
+          </button>
           <button class="aug-small-btn" id="sp-btn-customize-hub" title="Show/hide, resize, or reorder Home Hub Dashboard Cards" style="padding:3px 8px;">
             ⚙ Customize Home
           </button>
@@ -526,34 +582,39 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
                 <div style="font-weight:700;font-size:12.5px;margin-bottom:8px;color:var(--q-link);">Quick-Start &amp; Power Shortcuts</div>
                 <div style="display:flex;flex-direction:column;gap:7px;font-size:11.5px;line-height:1.45;">
                   <div style="padding:7px;border:1px solid var(--q-verydark);background:var(--q-verylight);border-radius:4px;">
-                    <strong>1. Find Any Option Instantly (<code>Ctrl+K</code>)</strong><br/>
-                    Press <code>Ctrl+K</code> anywhere to search every command, theme, sidebar action, or <code>@paper</code>!
+                    <strong>1. Find Any of 300+ Options (<code>Ctrl+K</code>)</strong><br/>
+                    Press <code>Ctrl+K</code> anywhere or click <strong>🧭 300+ Features</strong> to launch any tool, 24 Looseleaf palettes, or <code>@paper</code>!
                   </div>
                   <div style="padding:7px;border:1px solid var(--q-verydark);background:var(--q-verylight);border-radius:4px;">
-                    <strong>2. Reshape &amp; Move Sidebars</strong><br/>
-                    Drag any sidebar border to resize, or click <code>⇄</code> / <code>⬓</code> / <code>❐</code> in its header to Swap Left/Right, Dock Bottom, or Float!
+                    <strong>2. Quick-Capture Scratchpad (<code>Alt+N</code>)</strong><br/>
+                    Press <code>Alt+N</code> from any PDF or database to jot fleeting thoughts and send straight to Obsidian!
                   </div>
                   <div style="padding:7px;border:1px solid var(--q-verydark);background:var(--q-verylight);border-radius:4px;">
-                    <strong>3. Split Screen &amp; 12-Colour Notes</strong><br/>
-                    Open any PDF to scroll continuously, highlight in 12 semantic colours, drag semi-transparent Box Notes, or Split Left | Right!
+                    <strong>3. 3D Shelf, CPU Semantic AI &amp; Splits</strong><br/>
+                    Browse papers in 3D Cover-Flow, run EmbeddingGemma-2 Matryoshka CPU search, or split PDFs with Writer Pro!
                   </div>
                   <button class="aug-small-btn primary" id="sp-quick-add" style="width:100%;margin-top:2px;">+ Add PDF / EPUB Files Now</button>
+                  <button class="aug-small-btn" id="sp-quick-atlas" style="width:100%;">🧭 Browse 300+ Feature Atlas</button>
                   <button class="aug-small-btn" id="sp-quick-cmd" style="width:100%;">⌘K Open Command Finder</button>
                 </div>`
                   : `
-                <div style="font-weight:700;font-size:12.5px;margin-bottom:6px;color:var(--q-link);">Research &amp; Studio Power Suite</div>
-                <div style="font-size:11px;color:var(--q-muted);margin-bottom:8px;">Click any module to open it as a dockable/splittable Qiqqa tab:</div>
+                <div style="font-weight:700;font-size:12.5px;margin-bottom:6px;color:var(--q-link);">v1.0.0 Super-Suite Workbenches</div>
+                <div style="font-size:11px;color:var(--q-muted);margin-bottom:8px;">Click any module to open as a dockable/splittable tab:</div>
                 <div style="display:flex;flex-direction:column;gap:5px;">
-                  <button class="aug-small-btn" id="sp-ext-journals" style="justify-content:flex-start;">${icon('journal', 14)} Crossref Top Journals (${unreadJournalCount} new)</button>
+                  <button class="aug-small-btn primary" id="sp-ext-shelf3d" style="justify-content:flex-start;">📚 3D Paper Shelf &amp; Citation Galaxy</button>
+                  <button class="aug-small-btn" id="sp-ext-cpu-ai" style="justify-content:flex-start;">🧠 EmbeddingGemma-2 CPU AI &amp; Copilot</button>
+                  <button class="aug-small-btn" id="sp-ext-obsidian" style="justify-content:flex-start;">💎 Obsidian Vault, Dataview &amp; Canvas</button>
+                  <button class="aug-small-btn" id="sp-ext-notion" style="justify-content:flex-start;">🗂 Notion Relational Research Databases</button>
+                  <button class="aug-small-btn" id="sp-ext-anki" style="justify-content:flex-start;">🃏 Anki &amp; FSRS-6 Mastery Studio (${ctx.dueCardsCount} due)</button>
+                  <button class="aug-small-btn" id="sp-ext-writer-pro" style="justify-content:flex-start;">🖋 LibreOffice Writer / Calc / Slides</button>
+                  <button class="aug-small-btn" id="sp-ext-prisma" style="justify-content:flex-start;">📊 PRISMA 2020, Meta-Analysis &amp; StatCheck</button>
+                  <button class="aug-small-btn" id="sp-ext-journals" style="justify-content:flex-start;">${icon('journal', 14)} ABDC A*/A + Nature/Sci Pool (${journalState.localPool.length})</button>
                   <button class="aug-small-btn" id="sp-ext-matrix" style="justify-content:flex-start;">${icon('matrix', 14)} Literature Synthesis Matrix</button>
                   <button class="aug-small-btn" id="sp-ext-discourse" style="justify-content:flex-start;">${icon('discourse', 14)} Discourse QCE &amp; CiTO Ledger</button>
                   <button class="aug-small-btn" id="sp-ext-linter" style="justify-content:flex-start;">${icon('lint', 14)} BibTeX Integrity Linter</button>
-                  <button class="aug-small-btn" id="sp-ext-word" style="justify-content:flex-start;">${icon('word', 14)} Word (.docx) Manuscript Editor</button>
+                  <button class="aug-small-btn" id="sp-ext-word" style="justify-content:flex-start;">${icon('word', 14)} Classic Word (.docx) Editor</button>
                   <button class="aug-small-btn" id="sp-ext-sheet" style="justify-content:flex-start;">${icon('sheet', 14)} Excel (.xlsx) IronCalc Matrix</button>
                   <button class="aug-small-btn" id="sp-ext-ink" style="justify-content:flex-start;">${icon('ink', 14)} Stylus Ink Digital Paper</button>
-                  <button class="aug-small-btn" id="sp-ext-notes" style="justify-content:flex-start;">${icon('notes', 14)} Markdown Notes &amp; [[Wikilinks]]</button>
-                  <button class="aug-small-btn" id="sp-ext-srs" style="justify-content:flex-start;">${icon('cards', 14)} Active Recall FSRS (${ctx.dueCardsCount} due)</button>
-                  <button class="aug-small-btn" id="sp-ext-elas" style="justify-content:flex-start;">${icon('review', 14)} Systematic Review (${ctx.unscreenedCount} left)</button>
                   <button class="aug-small-btn" id="sp-ext-split" style="justify-content:flex-start;">${icon('split', 14)} 4-Pane Split Workspace</button>
                 </div>`
               }
@@ -570,7 +631,15 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
             })
           );
           bodyHost.querySelector('#sp-quick-add')?.addEventListener('click', ctx.onAddFiles);
+          bodyHost.querySelector('#sp-quick-atlas')?.addEventListener('click', () => ctx.onOpenFeatureAtlas?.());
           bodyHost.querySelector('#sp-quick-cmd')?.addEventListener('click', () => ctx.onOpenCommandPalette?.());
+          bodyHost.querySelector('#sp-ext-shelf3d')?.addEventListener('click', () => ctx.onOpenShelf3dTab?.('shelf3d'));
+          bodyHost.querySelector('#sp-ext-cpu-ai')?.addEventListener('click', () => ctx.onOpenCpuAiTab?.());
+          bodyHost.querySelector('#sp-ext-obsidian')?.addEventListener('click', () => ctx.onOpenKnowledgeSuiteTab?.('obsidian'));
+          bodyHost.querySelector('#sp-ext-notion')?.addEventListener('click', () => ctx.onOpenKnowledgeSuiteTab?.('notion'));
+          bodyHost.querySelector('#sp-ext-anki')?.addEventListener('click', () => ctx.onOpenKnowledgeSuiteTab?.('anki'));
+          bodyHost.querySelector('#sp-ext-writer-pro')?.addEventListener('click', () => ctx.onOpenOfficeStatsTab?.('writer'));
+          bodyHost.querySelector('#sp-ext-prisma')?.addEventListener('click', () => ctx.onOpenOfficeStatsTab?.('prisma_stats'));
           bodyHost.querySelector('#sp-ext-journals')?.addEventListener('click', () => ctx.onOpenJournalsTab?.());
           bodyHost.querySelector('#sp-ext-matrix')?.addEventListener('click', () => ctx.onOpenSynthesisMatrix?.());
           bodyHost.querySelector('#sp-ext-discourse')?.addEventListener('click', () => ctx.onOpenDiscourseLedger?.());
@@ -578,9 +647,6 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
           bodyHost.querySelector('#sp-ext-word')?.addEventListener('click', ctx.onOpenWordEditor);
           bodyHost.querySelector('#sp-ext-sheet')?.addEventListener('click', ctx.onOpenExcelSheet);
           bodyHost.querySelector('#sp-ext-ink')?.addEventListener('click', ctx.onOpenStylusInk);
-          bodyHost.querySelector('#sp-ext-notes')?.addEventListener('click', ctx.onOpenNotes);
-          bodyHost.querySelector('#sp-ext-srs')?.addEventListener('click', ctx.onOpenFsrs);
-          bodyHost.querySelector('#sp-ext-elas')?.addEventListener('click', ctx.onOpenSystematicReview);
           bodyHost.querySelector('#sp-ext-split')?.addEventListener('click', ctx.onOpenSplitWorkspace);
         },
       },
@@ -626,19 +692,81 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
     ]);
   });
 
+  container.querySelector('#sp-btn-shelf3d')?.addEventListener('click', () => ctx.onOpenShelf3dTab?.('shelf3d'));
+  container.querySelector('#sp-btn-cpu-ai')?.addEventListener('click', () => ctx.onOpenCpuAiTab?.());
+
+  const btnSuites = container.querySelector<HTMLElement>('#sp-btn-suites');
+  btnSuites?.addEventListener('click', () => {
+    openPopupBelowButton(btnSuites, [
+      { kind: 'header', label: 'Open-Source Knowledge, Recall & Office Suites' },
+      {
+        label: '💎 Obsidian Vault, Zettelkasten, Dataview & JSONCanvas',
+        iconName: 'notes',
+        onClick: () => ctx.onOpenKnowledgeSuiteTab?.('obsidian'),
+      },
+      {
+        label: '🗂 Notion Relational Research Databases (Table / Kanban / Gantt / Calendar)',
+        iconName: 'matrix',
+        onClick: () => ctx.onOpenKnowledgeSuiteTab?.('notion'),
+      },
+      {
+        label: `🃏 Anki & FSRS-6 Mastery Studio (Cloze + Image Occlusion) [${ctx.dueCardsCount} due]`,
+        iconName: 'cards',
+        onClick: () => ctx.onOpenKnowledgeSuiteTab?.('anki'),
+      },
+      { kind: 'separator' },
+      {
+        label: '🖋 LibreOffice Academic Writer Pro (Track Changes + Journal Templates + .odt/.docx)',
+        iconName: 'word',
+        onClick: () => ctx.onOpenOfficeStatsTab?.('writer'),
+      },
+      {
+        label: '📈 LibreOffice Calc Statistical Sheet (OLS Regression + Pivot + Heatmaps)',
+        iconName: 'sheet',
+        onClick: () => ctx.onOpenOfficeStatsTab?.('calc'),
+      },
+      {
+        label: '📽 Academic Slide Deck & Conference Poster Builder',
+        iconName: 'report',
+        onClick: () => ctx.onOpenOfficeStatsTab?.('slides'),
+      },
+      {
+        label: '📊 PRISMA 2020 Flow, Random-Effects Forest/Funnel Meta-Analysis & StatCheck',
+        iconName: 'review',
+        onClick: () => ctx.onOpenOfficeStatsTab?.('prisma_stats'),
+      },
+      { kind: 'separator' },
+      {
+        label: '📚 3D Paper Shelf, Topographic Islands & Litmaps/VOSviewer Citation Galaxy',
+        iconName: 'book',
+        onClick: () => ctx.onOpenShelf3dTab?.('citation_galaxy'),
+      },
+      {
+        label: '🧠 EmbeddingGemma-2 Matryoshka CPU Semantic Search & Copilot',
+        iconName: 'sparkles',
+        onClick: () => ctx.onOpenCpuAiTab?.(),
+      },
+    ]);
+  });
+
   container.querySelector('#sp-btn-incite')?.addEventListener('click', ctx.onOpenInCite);
   container.querySelector('#sp-btn-journals')?.addEventListener('click', () => ctx.onOpenJournalsTab?.());
   container.querySelector('#sp-btn-matrix')?.addEventListener('click', () => ctx.onOpenSynthesisMatrix?.());
   container.querySelector('#sp-btn-expedition')?.addEventListener('click', ctx.onOpenExpedition);
-  container.querySelector('#sp-btn-brainstorm')?.addEventListener('click', ctx.onOpenBrainstorm);
-  container.querySelector('#sp-btn-web')?.addEventListener('click', ctx.onOpenWebBrowser);
   container.querySelector('#sp-btn-themes')?.addEventListener('click', () => ctx.onOpenAppearanceDrawer?.());
   container.querySelector('#sp-btn-expert')?.addEventListener('click', ctx.onToggleNovice);
+  container.querySelector('#sp-btn-feature-atlas')?.addEventListener('click', () => ctx.onOpenFeatureAtlas?.());
+  container.querySelector('#sp-btn-quick-note')?.addEventListener('click', () => ctx.onOpenQuickCapture?.());
 
   const btnTools = container.querySelector<HTMLElement>('#sp-btn-tools');
   btnTools?.addEventListener('click', () => {
     openPopupBelowButton(btnTools, [
-      { kind: 'header', label: 'v0.7.0 Research & Discovery Power Tools' },
+      { kind: 'header', label: 'v1.0.0 Indispensable Research OS (300+ Features)' },
+      {
+        label: '🧭 Interactive 300+ Feature Atlas & Launcher',
+        iconName: 'sparkles',
+        onClick: () => ctx.onOpenFeatureAtlas?.(),
+      },
       {
         label: 'Command, Option & Paper Finder',
         iconName: 'search',
@@ -646,7 +774,23 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
         onClick: () => ctx.onOpenCommandPalette?.(),
       },
       {
-        label: `Crossref Top Journals & Field Alerts (${unreadJournalCount} new)`,
+        label: '⚡ Global Quick-Capture Research Scratchpad',
+        iconName: 'notes',
+        shortcut: 'Alt+N',
+        onClick: () => ctx.onOpenQuickCapture?.(),
+      },
+      {
+        label: '📚 3D Paper Shelf & Litmaps/VOSviewer Citation Mapping Galaxy',
+        iconName: 'book',
+        onClick: () => ctx.onOpenShelf3dTab?.('shelf3d'),
+      },
+      {
+        label: '🧠 EmbeddingGemma-2 CPU Semantic Search & Research Copilot',
+        iconName: 'sparkles',
+        onClick: () => ctx.onOpenCpuAiTab?.(),
+      },
+      {
+        label: `ABDC (A* & A) + Nature & Science Local Pool (${journalState.localPool.length} downloaded)`,
         iconName: 'journal',
         onClick: () => ctx.onOpenJournalsTab?.(),
       },
@@ -666,31 +810,18 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
         onClick: () => ctx.onOpenBibLinter?.(),
       },
       {
-        label: 'Themes, Fonts, Paper Tint & Sidebars Drawer',
+        label: '24 Looseleaf Palettes + Fonts, Paper Rule & Sidebars Drawer',
         iconName: 'palette',
         onClick: () => ctx.onOpenAppearanceDrawer?.(),
       },
       { kind: 'separator' },
       { kind: 'header', label: 'Classic Qiqqa & Studio Modules' },
+      { label: 'Qiqqa Brainstorm Mind-Map', iconName: 'brainstorm', onClick: ctx.onOpenBrainstorm },
+      { label: 'Scholarly Web Browser', iconName: 'globe', onClick: ctx.onOpenWebBrowser },
       { label: 'Word (.docx) Editor', iconName: 'word', onClick: ctx.onOpenWordEditor },
       { label: 'Excel (.xlsx) IronCalc Matrix', iconName: 'sheet', onClick: ctx.onOpenExcelSheet },
       { label: 'Stylus Ink Paper & Search', iconName: 'ink', onClick: ctx.onOpenStylusInk },
-      { label: 'Markdown Notes & Backlinks', iconName: 'notes', onClick: ctx.onOpenNotes },
-      {
-        label: `Active Recall (FSRS) [${ctx.dueCardsCount}]`,
-        iconName: 'cards',
-        onClick: ctx.onOpenFsrs,
-      },
-      {
-        label: `Systematic Review (ELAS) [${ctx.unscreenedCount}]`,
-        iconName: 'review',
-        onClick: ctx.onOpenSystematicReview,
-      },
-      {
-        label: 'Multi-Pane Split Workspace (2×2)',
-        iconName: 'split',
-        onClick: ctx.onOpenSplitWorkspace,
-      },
+      { label: 'Multi-Pane Split Workspace (2×2)', iconName: 'split', onClick: ctx.onOpenSplitWorkspace },
       { kind: 'separator' },
       {
         label: 'Convert DOC and DOCX files to PDF',
@@ -727,6 +858,11 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
   btnHelp?.addEventListener('click', () => {
     openPopupBelowButton(btnHelp, [
       {
+        label: '🧭 Interactive 300+ Feature Atlas & Productivity Guide',
+        iconName: 'sparkles',
+        onClick: () => ctx.onOpenFeatureAtlas?.(),
+      },
+      {
         label: 'The Qiqqa & Studio Manual (Offline)',
         iconName: 'book',
         onClick: () => {
@@ -745,7 +881,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
         onClick: () => openCustomizeHomeHubModal(hub, ctx.onRerender),
       },
       { label: 'Online Scholarly Search', iconName: 'globe', onClick: ctx.onOpenWebBrowser },
-      { label: 'About Qiqqa (Folio Rust Edition)', iconName: 'help', onClick: ctx.onOpenAbout },
+      { label: 'About Qiqqa (Folio Rust Edition v1.0.0)', iconName: 'help', onClick: ctx.onOpenAbout },
     ]);
   });
 
@@ -777,6 +913,8 @@ function renderHomeHubGrid(
   smartQueue: ReturnType<typeof computeSmartReadingQueue>
 ) {
   const visibleCards = hub.cardOrder.filter((id) => !hub.hiddenCards.includes(id));
+  const focusProd = loadFocusProductivityState();
+  const soundState = getFocusSoundscapeState();
 
   const renderCardHeaderControls = (cardId: HomeHubCardId, idx: number): string => {
     const span = hub.cardSpans[cardId] ?? 12;
@@ -798,7 +936,7 @@ function renderHomeHubGrid(
     const span = hub.cardSpans[cardId] ?? 12;
     const gridColStyle = `grid-column: span ${span};`;
 
-    // 1. Inspiring Research Wisdom + Focus Sprint Timer
+    // 1. Inspiring Research Wisdom + Focus Sprint Timer + WebAudio Focus Soundscapes
     if (cardId === 'quotes') {
       const pool = hub.showSavedQuotesOnly
         ? RESEARCH_WISDOM_QUOTES.filter((q) => hub.bookmarkedQuoteIds.includes(q.id))
@@ -808,10 +946,10 @@ function renderHomeHubGrid(
       const isSaved = hub.bookmarkedQuoteIds.includes(q.id);
 
       return `
-        <section class="q-hub-card q-quote-banner-card" data-hub-card="quotes" style="${gridColStyle}">
+        <section class="q-hub-card q-quote-banner-card q-home-quote-banner" data-hub-card="quotes" style="${gridColStyle}">
           <div class="q-quote-grid">
             <div class="q-quote-main">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;flex-wrap:wrap;">
                 <span style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--q-link);display:inline-flex;align-items:center;gap:5px;">
                   ${icon('sparkles', 13)} Daily Research Inspiration &amp; Intellectual Craft
                 </span>
@@ -826,13 +964,17 @@ function renderHomeHubGrid(
               <div style="font-size:11.5px;color:var(--q-muted);margin-top:4px;">
                 — <strong style="color:var(--q-text);">${escapeHtml(q.author)}</strong> · <em>${escapeHtml(q.context)}</em>
               </div>
+              <div style="margin-top:7px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;">
+                <strong style="color:var(--q-text);">🎯 Sprint Goal:</strong>
+                <input id="sp-sprint-intention" value="${escapeHtml(focusProd.sprintIntention)}" placeholder="Declare your 25m/50m deep-work objective..." style="flex:1;min-width:190px;padding:3px 7px;font-size:11px;" />
+              </div>
             </div>
 
-            <!-- Focus Sprint / Pomodoro Timer -->
+            <!-- Focus Sprint / Pomodoro Timer + Offline WebAudio Soundscapes -->
             <div class="q-focus-sprint-box">
               <div style="display:flex;justify-content:space-between;align-items:center;">
                 <span style="font-size:11px;font-weight:700;color:var(--q-link);display:inline-flex;align-items:center;gap:4px;">
-                  ${icon('timer', 13)} Focus Reading Sprint
+                  ${icon('timer', 13)} Focus Sprint &amp; Soundscape
                 </span>
                 ${renderCardHeaderControls(cardId, idx)}
               </div>
@@ -840,9 +982,9 @@ function renderHomeHubGrid(
                 <div id="sp-pomo-clock" style="font-size:24px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--q-text);letter-spacing:0.02em;">
                   ${formatPomoClock(pomoSecondsRemaining)}
                 </div>
-                <span style="font-size:10.5px;color:var(--q-muted);">${hub.focusMinutesLoggedToday}m · ${hub.focusSessionsCompleted} sprints today</span>
+                <span style="font-size:10.5px;color:var(--q-muted);">${hub.focusMinutesLoggedToday}m · ${hub.focusSessionsCompleted} sprints</span>
               </div>
-              <div style="display:flex;gap:4px;flex-wrap:wrap;">
+              <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px;">
                 <button class="aug-small-btn primary" id="sp-pomo-toggle">${pomoRunning ? '⏸ Pause' : '▶ Start'}</button>
                 <button class="aug-small-btn" id="sp-pomo-reset">↺</button>
                 ${([25, 50, 10] as const)
@@ -852,7 +994,72 @@ function renderHomeHubGrid(
                   )
                   .join('')}
               </div>
+              <div style="display:flex;align-items:center;gap:3px;flex-wrap:wrap;border-top:1px dashed var(--q-verydark);padding-top:5px;">
+                ${(
+                  [
+                    ['off', '🔇 Off'],
+                    ['brown_noise', '🌊 Brown'],
+                    ['library_rain', '🌧 Rain'],
+                    ['gamma_40hz', '🧠 40Hz'],
+                  ] as const
+                )
+                  .map(
+                    ([sid, lbl]) =>
+                      `<button class="aug-small-btn ${soundState.mode === sid ? 'primary' : ''}" data-sp-sound="${sid}" style="padding:1px 5px;font-size:10px;" title="Offline WebAudio procedural soundscape">${lbl}</button>`
+                  )
+                  .join('')}
+                <input type="range" id="sp-sound-vol" min="5" max="100" value="${Math.round(soundState.volume * 100)}" title="Focus Soundscape Volume" style="width:54px;margin-left:auto;" />
+              </div>
             </div>
+          </div>
+        </section>
+      `;
+    }
+
+    // 1B. Classic Qiqqa 3D Paper Shelf Strip + 8 Open-Source Studio Workbenches
+    if (cardId === 'workbenches') {
+      return `
+        <section class="q-hub-card q-home-card" data-hub-card="workbenches" style="${gridColStyle}">
+          <div class="q-hub-card-head">
+            <span class="q-hub-card-title">
+              📚 Classic Qiqqa 3D Paper Shelf &amp; Integrated Open-Source Research Suites
+            </span>
+            <div style="display:inline-flex;align-items:center;gap:6px;">
+              <button class="aug-small-btn ${hub.showHome3dShelf ? 'primary' : ''}" id="sp-toggle-home-3d">
+                ${hub.showHome3dShelf ? '▾ Hide 3D Cover-Flow' : '▸ Show 3D Cover-Flow'}
+              </button>
+              <button class="aug-small-btn primary" id="sp-open-full-3d">Full 3D Shelf &amp; Citation Galaxy →</button>
+              ${renderCardHeaderControls(cardId, idx)}
+            </div>
+          </div>
+
+          ${
+            hub.showHome3dShelf
+              ? `<div id="sp-home-3d-coverflow-host" style="margin-bottom:10px;min-height:190px;border:1px solid var(--q-verydark);border-radius:6px;overflow:hidden;background:var(--q-verylight);"></div>`
+              : ''
+          }
+
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:7px;">
+            ${(
+              [
+                ['wb-shelf3d', '📚 3D Shelf & Citation Galaxy', 'Cover-Flow, 3D Stacks, Litmaps Timeline & VOSviewer Clusters'],
+                ['wb-cpu-ai', '🧠 EmbeddingGemma-2 CPU AI', 'Matryoshka 128d–768d Hybrid Search, Grounded QA & Reviewer #2'],
+                ['wb-obsidian', '💎 Obsidian Vault & Canvas', '[[WikiLinks]], Dataview Queries, Force Graph & JSONCanvas 1.0'],
+                ['wb-notion', '🗂 Notion Research Databases', 'Table, Kanban, Gantt Roadmap, Calendar, Formulas & Rollups'],
+                ['wb-anki', `🃏 Anki & FSRS-6 Studio (${ctx.dueCardsCount} due)`, 'Cloze, Visual Image Occlusion, PDF Highlight Auto-Deck & .apkg'],
+                ['wb-writer', '🖋 LibreOffice Writer / Calc / Slides', 'Track Changes, Journal Templates, OLS Regression & Posters'],
+                ['wb-prisma', '📊 PRISMA & Meta-Analysis Lab', 'PRISMA 2020 SVG Flow, Forest/Funnel Plots & GRIM/StatCheck'],
+                ['wb-abdc', `📰 ABDC A*/A + Nature/Sci (${journalState.localPool.length})`, 'Pre-downloaded local pool across 72 top journals · <1ms filter'],
+              ] as const
+            )
+              .map(
+                ([wid, title, desc]) => `
+                <button class="q-preset-card" data-sp-wb="${wid}" style="text-align:left;padding:8px 10px;display:flex;flex-direction:column;gap:3px;">
+                  <div style="font-weight:700;font-size:12px;color:var(--q-text);">${escapeHtml(title)}</div>
+                  <div style="font-size:10.5px;color:var(--q-muted);line-height:1.35;">${escapeHtml(desc)}</div>
+                </button>`
+              )
+              .join('')}
           </div>
         </section>
       `;
@@ -1062,7 +1269,7 @@ function renderHomeHubGrid(
       `;
     }
 
-    // 4. Research Velocity & Vault Analytics Card
+    // 4. Research Velocity, 26-Week Contribution Heatmap & Vault Analytics Card
     if (cardId === 'velocity') {
       let totalHl = 0;
       let totalBoxes = 0;
@@ -1078,13 +1285,11 @@ function renderHomeHubGrid(
         }
       }
       const words = ctx.totalWordsWritten ?? 485;
-      const bars = [4, 7, 5, 9, 6, 11, 8, 12, 7, 10, 14, 9, 13, Math.max(8, totalHl + totalBoxes + 6)];
-      const maxBar = Math.max(1, ...bars);
 
       return `
-        <section class="q-hub-card" data-hub-card="velocity" style="${gridColStyle}">
+        <section class="q-hub-card q-home-card" data-hub-card="velocity" style="${gridColStyle}">
           <div class="q-hub-card-head">
-            <span class="q-hub-card-title">${icon('chart', 15)} Research Velocity &amp; Synthesis Dashboard</span>
+            <span class="q-hub-card-title">${icon('chart', 15)} Research Velocity, Heatmap &amp; Synthesis Dashboard</span>
             ${renderCardHeaderControls(cardId, idx)}
           </div>
 
@@ -1103,52 +1308,74 @@ function renderHomeHubGrid(
             </div>
             <div class="q-kpi-tile">
               <div class="q-kpi-val">${ctx.dueCardsCount}</div>
-              <div class="q-kpi-lbl">FSRS Recall Due</div>
+              <div class="q-kpi-lbl">Anki / FSRS Due</div>
             </div>
           </div>
 
-          <div style="margin-top:9px;padding:8px 10px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:4px;">
-            <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:5px;">
-              <strong style="color:var(--q-text);">14-Day Reading, Highlighting &amp; Writing Cadence</strong>
-              <span style="color:var(--q-link);font-weight:700;">Active Streak: 6 Days</span>
-            </div>
-            <div style="display:grid;grid-template-columns:repeat(14,1fr);gap:4px;align-items:end;height:52px;">
-              ${bars
-                .map(
-                  (v, bi) =>
-                    `<div style="height:${Math.max(14, Math.round((v / maxBar) * 50))}px;background:${bi === bars.length - 1 ? 'var(--q-link)' : 'var(--q-veryverydark)'};border-radius:2px 2px 0 0;" title="Day ${bi + 1}: ${v} actions"></div>`
-                )
-                .join('')}
-            </div>
+          <div style="margin-top:9px;">
+            ${render365DayContributionHeatmapHtml(focusProd.dailyActivityByYmd, span === 12 ? 38 : 22)}
           </div>
 
           <div style="display:flex;gap:6px;margin-top:9px;flex-wrap:wrap;">
             <button class="aug-small-btn primary" id="sp-vel-matrix">${icon('matrix', 13)} Synthesis Matrix</button>
+            <button class="aug-small-btn" id="sp-vel-cpu-ai">🧠 CPU Semantic AI</button>
             <button class="aug-small-btn" id="sp-vel-discourse">${icon('discourse', 13)} Discourse QCE</button>
             <button class="aug-small-btn" id="sp-vel-linter">${icon('lint', 13)} Lint BibTeX</button>
-            <button class="aug-small-btn" id="sp-vel-themes">${icon('palette', 13)} Themes &amp; Sidebars</button>
+            <button class="aug-small-btn" id="sp-vel-themes">${icon('palette', 13)} 24 Looseleaf Palettes</button>
           </div>
         </section>
       `;
     }
 
-    // 5. Live Crossref Top Journals & Field Watch Card
-    const activeField =
-      RESEARCH_FIELDS.find((f) => f.id === hub.homeJournalField) ?? RESEARCH_FIELDS[0];
+    // 5. Pre-Downloaded ABDC (A* & A) + Nature & Science Instant Local Pool Filter Card
+    const homeFilteredPool = filterDownloadedPoolSync(journalState, ctx.docs, {
+      rankFilter: hub.homeJournalRank,
+      fieldId: hub.homeJournalField,
+      query: hub.homeJournalQuery,
+      sortBy: 'published',
+    });
+    const activeFieldObj = RESEARCH_FIELDS.find((f) => f.id === hub.homeJournalField);
+
     return `
-      <section class="q-hub-card" data-hub-card="journal_watch" style="${gridColStyle}">
+      <section class="q-hub-card q-home-card" data-hub-card="journal_watch" style="${gridColStyle}">
         <div class="q-hub-card-head">
           <span class="q-hub-card-title">
-            ${icon('journal', 15)} Live Crossref Top Journals &amp; Field Watch — <span style="color:var(--q-link);">${escapeHtml(activeField.shortLabel)}</span>
+            ${icon('journal', 15)} ABDC (A* &amp; A) + Nature &amp; Science Pre-Downloaded Pool —
+            <span style="color:var(--q-link);">${escapeHtml(hub.homeJournalRank === 'ALL' ? 'All Tiers' : hub.homeJournalRank)} · ${escapeHtml(activeFieldObj ? activeFieldObj.shortLabel : 'All 10 Fields')} (${homeFilteredPool.length}/${journalState.localPool.length})</span>
           </span>
           <div style="display:inline-flex;align-items:center;gap:6px;">
-            <button class="aug-small-btn" id="sp-jw-refresh">↻ Check Crossref</button>
-            <button class="aug-small-btn primary" id="sp-jw-open-tab">Full Journal Watch →</button>
+            <button class="aug-small-btn" id="sp-jw-refresh" title="Download latest Crossref batch into local pool">↻ Sync Crossref Batch</button>
+            <button class="aug-small-btn primary" id="sp-jw-open-tab">Open Full Pool (${journalState.localPool.length}) →</button>
             ${renderCardHeaderControls(cardId, idx)}
           </div>
         </div>
 
-        <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:9px;">
+        <!-- Instant 0ms Local Tier & Keyword Filter Row -->
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:7px;">
+          ${(
+            [
+              ['ALL', 'All Downloaded'],
+              ['Nature/Science', 'Nature & Science'],
+              ['ABDC A*', 'ABDC A*'],
+              ['ABDC A', 'ABDC A'],
+            ] as const
+          )
+            .map(
+              ([rk, lbl]) =>
+                `<button class="aug-small-btn ${hub.homeJournalRank === rk ? 'primary' : ''}" data-sp-jw-rank="${rk}">${escapeHtml(lbl)}</button>`
+            )
+            .join('')}
+          <input
+            id="sp-jw-instant-q"
+            type="search"
+            value="${escapeHtml(hub.homeJournalQuery)}"
+            placeholder="Instant local filter over downloaded pool (0ms)..."
+            style="flex:1;min-width:190px;padding:3px 8px;font-size:11.5px;"
+          />
+        </div>
+
+        <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:9px;">
+          <button class="aug-small-btn ${hub.homeJournalField === 'ALL_FIELDS' ? 'primary' : ''}" data-sp-jw-field="ALL_FIELDS">All 10 Fields</button>
           ${RESEARCH_FIELDS.map(
             (f) =>
               `<button class="aug-small-btn ${hub.homeJournalField === f.id ? 'primary' : ''}" data-sp-jw-field="${f.id}" title="${escapeHtml(f.description)}">${escapeHtml(f.shortLabel)}</button>`
@@ -1156,7 +1383,38 @@ function renderHomeHubGrid(
         </div>
 
         <div id="sp-jw-cards-host" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:8px;">
-          <div style="padding:12px;color:var(--q-muted);font-size:12px;">Loading latest peer-reviewed publications for ${escapeHtml(activeField.label)}…</div>
+          ${homeFilteredPool
+            .slice(0, 6)
+            .map((it) => {
+              const existing = ctx.docs.find(
+                (d) => d.doi && d.doi.toLowerCase() === it.doi.toLowerCase()
+              );
+              const rkBg =
+                it.rank === 'Nature/Science'
+                  ? '#7c2d12'
+                  : it.rank === 'ABDC A*'
+                    ? '#1e3a8a'
+                    : '#065f46';
+              return `
+                <div style="padding:10px 12px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-left:3px solid ${existing ? 'var(--accent-success, #16a34a)' : 'var(--q-link)'};border-radius:4px;display:flex;flex-direction:column;gap:4px;">
+                  <div style="font-weight:700;font-size:12px;line-height:1.35;color:var(--q-text);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
+                    <span style="background:${rkBg};color:#fff;font-size:9px;padding:1px 5px;border-radius:3px;margin-right:4px;vertical-align:middle;">${escapeHtml(it.rank ?? 'ABDC A*')}</span>
+                    ${escapeHtml(it.title)}
+                  </div>
+                  <div style="font-size:11px;color:var(--q-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                    <em>${escapeHtml(it.venue)}</em> · ${escapeHtml(it.published_date || String(it.year ?? ''))} · Cited by ${it.cited_by_count} · ${escapeHtml(it.authors_display)}
+                  </div>
+                  <div style="display:flex;gap:5px;margin-top:auto;padding-top:4px;">
+                    ${
+                      existing
+                        ? `<button class="aug-small-btn" data-sp-jw-existing="${escapeHtml(existing.id)}" style="color:var(--accent-success, #16a34a);border-color:var(--accent-success, #16a34a);font-weight:700;">✓ In Library (@${escapeHtml(existing.citekey)})</button>`
+                        : `<button class="aug-small-btn primary" data-sp-jw-grab="${escapeHtml(it.doi)}">+ Add to Library</button>`
+                    }
+                    <button class="aug-small-btn" data-sp-jw-doi="${escapeHtml(it.doi)}">DOI ↗</button>
+                  </div>
+                </div>`;
+            })
+            .join('')}
         </div>
       </section>
     `;
@@ -1169,6 +1427,12 @@ function renderHomeHubGrid(
       </div>
     </div>
   `;
+
+  // Mount live 3D Paper Cover-Flow Shelf inside Home Hub if visible
+  const home3dHost = host.querySelector<HTMLElement>('#sp-home-3d-coverflow-host');
+  if (home3dHost && ctx.onMountHome3dShelf) {
+    ctx.onMountHome3dShelf(home3dHost);
+  }
 
   // Wire Card Reordering / Span / Hide Controls
   host.querySelectorAll<HTMLElement>('[data-stop-open]').forEach((el) =>
@@ -1221,7 +1485,7 @@ function renderHomeHubGrid(
     })
   );
 
-  // Quotes & Focus Timer bindings
+  // Quotes, Sprint Intention & WebAudio Focus Soundscapes bindings
   host.querySelector('#sp-q-shuffle')?.addEventListener('click', () => {
     hub.quoteIdx = (hub.quoteIdx + 1) % RESEARCH_WISDOM_QUOTES.length;
     saveHomeHubState(hub);
@@ -1256,6 +1520,61 @@ function renderHomeHubGrid(
       ctx.onToast('Copied quote to clipboard');
     }
   });
+  host.querySelector<HTMLInputElement>('#sp-sprint-intention')?.addEventListener('change', (e) => {
+    const st = loadFocusProductivityState();
+    st.sprintIntention = (e.target as HTMLInputElement).value;
+    saveFocusProductivityState(st);
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-sp-sound]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const mode = b.dataset.spSound as FocusSoundscapeId;
+      setFocusSoundscape(mode);
+      ctx.onRerender();
+    })
+  );
+  host.querySelector<HTMLInputElement>('#sp-sound-vol')?.addEventListener('input', (e) => {
+    setFocusSoundscapeVolume((Number((e.target as HTMLInputElement).value) || 28) / 100);
+  });
+
+  // Workbenches & 3D Shelf Card bindings
+  host.querySelector('#sp-toggle-home-3d')?.addEventListener('click', () => {
+    hub.showHome3dShelf = !hub.showHome3dShelf;
+    saveHomeHubState(hub);
+    ctx.onRerender();
+  });
+  host.querySelector('#sp-open-full-3d')?.addEventListener('click', () => {
+    ctx.onOpenShelf3dTab?.('shelf3d');
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-sp-wb]').forEach((b) =>
+    b.addEventListener('click', () => {
+      switch (b.dataset.spWb) {
+        case 'wb-shelf3d':
+          ctx.onOpenShelf3dTab?.('shelf3d');
+          break;
+        case 'wb-cpu-ai':
+          ctx.onOpenCpuAiTab?.();
+          break;
+        case 'wb-obsidian':
+          ctx.onOpenKnowledgeSuiteTab?.('obsidian');
+          break;
+        case 'wb-notion':
+          ctx.onOpenKnowledgeSuiteTab?.('notion');
+          break;
+        case 'wb-anki':
+          ctx.onOpenKnowledgeSuiteTab?.('anki');
+          break;
+        case 'wb-writer':
+          ctx.onOpenOfficeStatsTab?.('writer');
+          break;
+        case 'wb-prisma':
+          ctx.onOpenOfficeStatsTab?.('prisma_stats');
+          break;
+        case 'wb-abdc':
+          ctx.onOpenJournalsTab?.();
+          break;
+      }
+    })
+  );
 
   host.querySelector('#sp-pomo-toggle')?.addEventListener('click', () => {
     pomoRunning = !pomoRunning;
@@ -1277,6 +1596,7 @@ function renderHomeHubGrid(
           curHub.focusMinutesLoggedToday += curHub.focusPresetMinutes;
           curHub.focusSessionsCompleted += 1;
           saveHomeHubState(curHub);
+          recordResearchActivityPulse(3);
           pomoSecondsRemaining = curHub.focusPresetMinutes * 60;
           ctx.onToast(`Completed ${curHub.focusPresetMinutes}m Research Focus Sprint!`);
           ctx.onRerender();
@@ -1391,6 +1711,7 @@ function renderHomeHubGrid(
       createdAt: new Date().toISOString().slice(0, 10),
     });
     saveHomeHubState(hub);
+    recordResearchActivityPulse(1);
     ctx.onRerender();
   };
   host.querySelector('#sp-todo-add')?.addEventListener('click', addTodoNow);
@@ -1409,6 +1730,7 @@ function renderHomeHubGrid(
       const td = hub.todos.find((x) => x.id === chk.dataset.todoChk);
       if (td) td.done = chk.checked;
       saveHomeHubState(hub);
+      if (chk.checked) recordResearchActivityPulse(2);
       ctx.onRerender();
     })
   );
@@ -1428,92 +1750,76 @@ function renderHomeHubGrid(
 
   // Velocity Quick Actions
   host.querySelector('#sp-vel-matrix')?.addEventListener('click', () => ctx.onOpenSynthesisMatrix?.());
+  host.querySelector('#sp-vel-cpu-ai')?.addEventListener('click', () => ctx.onOpenCpuAiTab?.());
   host.querySelector('#sp-vel-discourse')?.addEventListener('click', () => ctx.onOpenDiscourseLedger?.());
   host.querySelector('#sp-vel-linter')?.addEventListener('click', () => ctx.onOpenBibLinter?.());
   host.querySelector('#sp-vel-themes')?.addEventListener('click', () => ctx.onOpenAppearanceDrawer?.());
 
-  // Live Crossref Top Journals Home Card hydration!
-  const jwCardsHost = host.querySelector<HTMLElement>('#sp-jw-cards-host');
-  if (jwCardsHost) {
-    const hydrateHomeJournalCards = async (forceRefresh: boolean) => {
-      const fieldIssns = FLAGSHIP_JOURNALS.filter((j) => j.fieldId === hub.homeJournalField).map(
-        (j) => j.issn
-      );
-      const feed = await fetchJournalFeedSmart(journalState, {
-        cacheKey: `home:${hub.homeJournalField}`,
-        issns: fieldIssns,
-        rows: 6,
-        forceRefresh,
-      });
-      if (!jwCardsHost.isConnected) return;
-      jwCardsHost.innerHTML = feed.items
-        .slice(0, 4)
-        .map((it) => {
-          const existing = ctx.docs.find(
-            (d) => d.doi && d.doi.toLowerCase() === it.doi.toLowerCase()
-          );
-          return `
-            <div style="padding:10px 12px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-left:3px solid ${existing ? 'var(--accent-success, #16a34a)' : 'var(--q-link)'};border-radius:4px;display:flex;flex-direction:column;gap:4px;">
-              <div style="font-weight:700;font-size:12px;line-height:1.35;color:var(--q-text);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
-                ${escapeHtml(it.title)}
-              </div>
-              <div style="font-size:11px;color:var(--q-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                <em>${escapeHtml(it.venue)}</em> · ${escapeHtml(it.published_date || String(it.year ?? ''))} · ${escapeHtml(it.authors_display)}
-              </div>
-              <div style="display:flex;gap:5px;margin-top:auto;padding-top:4px;">
-                ${
-                  existing
-                    ? `<button class="aug-small-btn" data-sp-jw-existing="${escapeHtml(existing.id)}" style="color:var(--accent-success, #16a34a);border-color:var(--accent-success, #16a34a);font-weight:700;">✓ In Library (@${escapeHtml(existing.citekey)})</button>`
-                    : `<button class="aug-small-btn primary" data-sp-jw-grab="${escapeHtml(it.doi)}">+ Add to Library</button>`
-                }
-                <button class="aug-small-btn" data-sp-jw-doi="${escapeHtml(it.doi)}">DOI ↗</button>
-              </div>
-            </div>`;
-        })
-        .join('');
-
-      jwCardsHost.querySelectorAll<HTMLButtonElement>('[data-sp-jw-grab]').forEach((b) =>
-        b.addEventListener('click', () => {
-          const item = feed.items.find((x) => x.doi === b.dataset.spJwGrab);
-          if (!item) return;
-          if (!journalState.readDois.includes(item.doi.toLowerCase())) {
-            journalState.readDois.push(item.doi.toLowerCase());
-            saveJournalAlertsState(journalState);
-          }
-          ctx.onAddJournalWorkToLibrary?.(item);
-          void hydrateHomeJournalCards(false);
-        })
-      );
-      jwCardsHost.querySelectorAll<HTMLButtonElement>('[data-sp-jw-existing]').forEach((b) =>
-        b.addEventListener('click', () => ctx.onOpenDocTab(b.dataset.spJwExisting!))
-      );
-      jwCardsHost.querySelectorAll<HTMLButtonElement>('[data-sp-jw-doi]').forEach((b) =>
-        b.addEventListener('click', () => {
-          window.open(`https://doi.org/${b.dataset.spJwDoi!}`, '_blank', 'noopener,noreferrer');
-        })
-      );
-    };
-
-    void hydrateHomeJournalCards(false);
-    host.querySelector('#sp-jw-refresh')?.addEventListener('click', () => {
-      jwCardsHost.innerHTML = `<div style="padding:12px;color:var(--q-muted);">Checking Crossref REST API for newly published journal articles…</div>`;
-      void hydrateHomeJournalCards(true);
-    });
-  }
-
-  host.querySelector('#sp-jw-open-tab')?.addEventListener('click', () => {
-    journalState.activeFieldId = hub.homeJournalField;
-    journalState.selectedJournalIssn = '';
-    saveJournalAlertsState(journalState);
-    ctx.onOpenJournalsTab?.();
-  });
-  host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-field]').forEach((b) =>
+  // Instant 0ms Local ABDC A*/A + Nature/Science Home Pool Filter bindings!
+  host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-rank]').forEach((b) =>
     b.addEventListener('click', () => {
-      hub.homeJournalField = b.dataset.spJwField as ResearchFieldId;
+      hub.homeJournalRank = b.dataset.spJwRank as PoolRankFilter;
       saveHomeHubState(hub);
       ctx.onRerender();
     })
   );
+  host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-field]').forEach((b) =>
+    b.addEventListener('click', () => {
+      hub.homeJournalField = b.dataset.spJwField as ResearchFieldId | 'ALL_FIELDS';
+      saveHomeHubState(hub);
+      ctx.onRerender();
+    })
+  );
+  const homeJwSearch = host.querySelector<HTMLInputElement>('#sp-jw-instant-q');
+  homeJwSearch?.addEventListener('input', () => {
+    const pos = homeJwSearch.selectionStart ?? homeJwSearch.value.length;
+    hub.homeJournalQuery = homeJwSearch.value;
+    saveHomeHubState(hub);
+    ctx.onRerender();
+    const nextIn = document.getElementById('sp-jw-instant-q') as HTMLInputElement | null;
+    if (nextIn) {
+      nextIn.focus();
+      nextIn.setSelectionRange(pos, pos);
+    }
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-grab]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const item = journalState.localPool.find((x) => x.doi === b.dataset.spJwGrab);
+      if (!item) return;
+      if (!journalState.readDois.includes(item.doi.toLowerCase())) {
+        journalState.readDois.push(item.doi.toLowerCase());
+        saveJournalAlertsState(journalState);
+      }
+      ctx.onAddJournalWorkToLibrary?.(item);
+      ctx.onRerender();
+    })
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-existing]').forEach((b) =>
+    b.addEventListener('click', () => ctx.onOpenDocTab(b.dataset.spJwExisting!))
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-doi]').forEach((b) =>
+    b.addEventListener('click', () => {
+      window.open(`https://doi.org/${b.dataset.spJwDoi!}`, '_blank', 'noopener,noreferrer');
+    })
+  );
+  host.querySelector('#sp-jw-refresh')?.addEventListener('click', async () => {
+    ctx.onToast('Syncing latest ABDC A*/A & Nature/Science Crossref batch into local pool…');
+    const res = await syncAbdcAndNaturePoolInBackground(journalState, { force: true });
+    ctx.onToast(
+      res.addedCount > 0
+        ? `Added ${res.addedCount} new Crossref articles (${res.totalPool} in local pool)`
+        : `Local pool verified (${res.totalPool} downloaded ABDC & Nature/Science articles)`
+    );
+    ctx.onRerender();
+  });
+  host.querySelector('#sp-jw-open-tab')?.addEventListener('click', () => {
+    journalState.rankFilter = hub.homeJournalRank;
+    journalState.activeFieldId = hub.homeJournalField;
+    journalState.searchQuery = hub.homeJournalQuery;
+    journalState.selectedJournalIssn = '';
+    saveJournalAlertsState(journalState);
+    ctx.onOpenJournalsTab?.();
+  });
 }
 
 function openCustomizeHomeHubModal(hub: HomeHubPersistedState, onRerender: () => void) {
@@ -1536,16 +1842,17 @@ function openCustomizeHomeHubModal(hub: HomeHubPersistedState, onRerender: () =>
   window.addEventListener('keydown', onEsc, true);
 
   const labels: Record<HomeHubCardId, string> = {
-    quotes: 'Daily Research Inspiration & Focus Sprint Timer',
+    quotes: 'Daily Research Inspiration, Focus Sprint & WebAudio Soundscapes',
+    workbenches: 'Classic Qiqqa 3D Paper Shelf & Open-Source Research Workbenches',
     libraries: 'Classic Qiqqa Library Banners & Smart Reading Queue',
     todos: 'Research To-Do List & Milestone Tracker',
-    velocity: 'Research Velocity & Vault Analytics',
-    journal_watch: 'Live Crossref Top Journals & Field Watch',
+    velocity: 'Research Velocity & 26-Week Contribution Heatmap',
+    journal_watch: 'ABDC (A* & A) + Nature & Science Pre-Downloaded Local Pool',
   };
 
   const render = () => {
     wrap.innerHTML = `
-      <div class="qiqqa-modal-window" style="width:480px;">
+      <div class="qiqqa-modal-window" style="width:510px;">
         <div class="qiqqa-modal-titlebar">
           <span>Customize Home (F1) Research Hub</span>
           <button class="aug-small-btn" id="chm-close">✕</button>
@@ -1593,9 +1900,16 @@ function openCustomizeHomeHubModal(hub: HomeHubPersistedState, onRerender: () =>
       })
     );
     wrap.querySelector('#chm-reset')?.addEventListener('click', () => {
-      hub.cardOrder = ['quotes', 'libraries', 'todos', 'velocity', 'journal_watch'];
+      hub.cardOrder = ['quotes', 'workbenches', 'libraries', 'todos', 'velocity', 'journal_watch'];
       hub.hiddenCards = [];
-      hub.cardSpans = { quotes: 12, libraries: 12, todos: 6, velocity: 6, journal_watch: 12 };
+      hub.cardSpans = {
+        quotes: 12,
+        workbenches: 12,
+        libraries: 12,
+        todos: 6,
+        velocity: 6,
+        journal_watch: 12,
+      };
       saveHomeHubState(hub);
       onRerender();
       render();

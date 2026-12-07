@@ -15,6 +15,13 @@ import type {
   LibraryRecord,
 } from './bridge';
 import { icon } from './icons';
+import {
+  estimateReadingMinutes,
+  loadSmartCollections,
+  openBatchCitekeyFormatterModal,
+  openUniversalBibExchangeModal,
+  saveSmartCollections,
+} from './home_library_reader_pro';
 import { mountAdaptiveSidebarStage, orderAndFilterSections } from './theme_and_layout';
 import {
   escapeHtml,
@@ -302,6 +309,19 @@ export interface QiqqaLibraryCtx {
   onOpenDiscourseLedger?: () => void;
   onOpenBibLinter?: () => void;
   onOpenJournalsTab?: () => void;
+  onOpenShelf3dTab?: () => void;
+  onOpenCpuAiTab?: () => void;
+  onOpenKnowledgeSuiteTab?: (sub: 'obsidian' | 'notion' | 'anki') => void;
+  onImportParsedRecords?: (
+    items: {
+      title: string;
+      authors: string[];
+      year: number | null;
+      venue: string;
+      doi: string;
+      abstract_text: string;
+    }[]
+  ) => void;
   onRefreshAutoTags: () => void;
   onOpenAutoTagListsModal: () => void;
   onAttachFileToVanilla: (doc: DocRecord) => void;
@@ -314,6 +334,7 @@ export interface QiqqaLibraryCtx {
 
 export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibraryCtx) {
   const f = ctx.filters;
+  const smartCols = loadSmartCollections();
   const rows = applyLibraryFilters(
     ctx.allDocs,
     ctx.searchQuery,
@@ -365,7 +386,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
             id: 'lc-btn-add',
             iconName: 'plus',
             caption: 'Add PDFs\nor References',
-            tooltip: 'Click here to add PDFs, EPUBs, folders, or vanilla references to your library.',
+            tooltip: 'Click here to add PDFs, EPUBs, folders, raw BibTeX/RIS/CSL-JSON paste, or vanilla references.',
             hasDropdown: true,
           })}
           ${renderToolbarButtonHtml({
@@ -376,6 +397,18 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
             hasDropdown: true,
           })}
           <div class="aug-spacer"></div>
+          ${renderToolbarButtonHtml({
+            id: 'lc-btn-shelf3d',
+            iconName: 'book',
+            caption: '3D Shelf\n& Galaxy',
+            tooltip: 'Browse this library in Classic Qiqqa 3D Cover-Flow, 3D Stacks, Topic Islands & Litmaps/VOSviewer Citation Galaxy!',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'lc-btn-cpu-ai',
+            iconName: 'sparkles',
+            caption: 'CPU AI\nSearch',
+            tooltip: 'EmbeddingGemma-2 Matryoshka CPU Semantic Search & Grounded Research Copilot over this library.',
+          })}
           ${renderToolbarButtonHtml({
             id: 'lc-btn-sniffer',
             iconName: 'sniffer',
@@ -394,7 +427,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
                   id: 'lc-btn-explore',
                   iconName: 'expedition',
                   caption: 'Explore\nLibrary',
-                  tooltip: 'Explore your library in Expedition, Brainstorm, Pivot, or Citation Graph.',
+                  tooltip: 'Explore your library in 3D Shelf, Expedition, Brainstorm, Pivot, Obsidian, Notion, Anki, or Citation Galaxy.',
                   hasDropdown: true,
                 })
               : ''
@@ -429,20 +462,16 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
           ${renderToolbarButtonHtml({
             id: 'lc-btn-linter',
             iconName: 'lint',
-            caption: 'Lint\nBibTeX',
-            tooltip: 'Run JabRef 6-style Bibliography Integrity Linter & 1-Click Auto-Fixer.',
+            caption: 'Lint &\nCitekeys',
+            tooltip: 'Run JabRef 6-style Bibliography Integrity Linter & Batch Citekey Formatter.',
           })}
-          ${
-            !ctx.isNovice
-              ? renderToolbarButtonHtml({
-                  id: 'lc-btn-export',
-                  iconName: 'export',
-                  caption: 'Export\nLibrary',
-                  tooltip: 'Export BibTeX, RIS, Word .docx, Citation Matrix (.xlsx), Linked Docs, or Annotations.',
-                  hasDropdown: true,
-                })
-              : ''
-          }
+          ${renderToolbarButtonHtml({
+            id: 'lc-btn-export',
+            iconName: 'export',
+            caption: 'Export &\nPortfolio',
+            tooltip: 'Export BibTeX, RIS, CSL-JSON, CSV, Interactive Static HTML Portfolio, Word .docx, or Excel Matrix.',
+            hasDropdown: true,
+          })}
         </div>
 
         <div class="aug-toolbar-right">
@@ -473,6 +502,26 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
 
   const centerCatalogHtml = `
         <div style="flex:1;width:100%;height:100%;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;" id="lc-catalog-zone" tabindex="0">
+          <!-- Smart Dynamic Collections & Quick Batch Tools Bar -->
+          <div style="padding:5px 10px;background:var(--q-surface);border-bottom:1px solid var(--q-verydark);display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+            <span style="font-size:10.5px;font-weight:700;color:var(--q-muted);">Smart Views:</span>
+            ${smartCols
+              .map(
+                (sc) =>
+                  `<button class="aug-small-btn" data-lc-smart="${escapeHtml(sc.id)}" style="padding:1px 7px;font-size:10.5px;">${escapeHtml(sc.name)}</button>`
+              )
+              .join('')}
+            ${
+              ctx.searchQuery.trim()
+                ? `<button class="aug-small-btn primary" id="lc-save-smart" style="padding:1px 7px;font-size:10.5px;">+ Save "${escapeHtml(ctx.searchQuery.trim().slice(0, 18))}"</button>`
+                : ''
+            }
+            <div style="margin-left:auto;display:inline-flex;gap:4px;">
+              <button class="aug-small-btn" id="lc-batch-citekeys" title="Standardize BibTeX citekey patterns across visible/checked papers" style="padding:1px 7px;font-size:10.5px;">🔑 Format Citekeys</button>
+              <button class="aug-small-btn" id="lc-bib-exchange" title="Paste BibTeX/RIS/CSL-JSON or export Static HTML Portfolio" style="padding:1px 7px;font-size:10.5px;">⇄ Import / HTML Portfolio</button>
+            </div>
+          </div>
+
           ${
             activeFilterParts.length > 0
               ? `
@@ -535,6 +584,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
                     ? 'vanilla'
                     : 'pdf';
                 const extra = ctx.getExtra(d);
+                const estMins = estimateReadingMinutes(d);
                 return `
                   <div>
                     <div
@@ -571,7 +621,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
                             <span title="BibTeX Key">${escapeHtml(d.citekey || 'nokey')}</span>
                             ${d.rating > 0 ? `<span>-</span><span style="color:#b45309;" title="Rating">${'★'.repeat(d.rating)}</span>` : ''}
                             <span>-</span>
-                            <span title="Page count">${d.page_or_spine_cnt} pp</span>
+                            <span title="Page count &amp; estimated reading duration">${d.page_or_spine_cnt} pp (~${estMins}m)</span>
                             <button data-cat-fav="${escapeHtml(d.id)}" style="border:none;background:none;cursor:pointer;font-size:13px;padding:0 2px;color:${d.is_favourite ? '#d97706' : 'var(--q-muted)'};" title="Toggle Favourite">${d.is_favourite ? '★' : '☆'}</button>
                           </div>
                         </div>
@@ -742,7 +792,97 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     mountRightInspector(container.querySelector<HTMLElement>('#lc-right-meta-host'), doc);
   };
 
-  // Toolbar popups (1-for-1 with LibraryControl.xaml + v80-v89 Manual)
+  const openBibExchangeNow = () => {
+    openUniversalBibExchangeModal({
+      libraryTitle: ctx.activeLibrary?.title || 'Folio Research Library',
+      docs: checkedDocs.length > 0 ? checkedDocs : filteredDocs,
+      getExtra: ctx.getExtra,
+      onImportParsedRecords: (items) => {
+        if (ctx.onImportParsedRecords) {
+          ctx.onImportParsedRecords(items);
+        } else {
+          ctx.onToast(`Parsed ${items.length} bibliography records`);
+        }
+      },
+      onToast: ctx.onToast,
+    });
+  };
+
+  const openCitekeyFormatterNow = () => {
+    openBatchCitekeyFormatterModal({
+      docs: checkedDocs.length > 0 ? checkedDocs : filteredDocs,
+      onApply: (updated) => {
+        for (const { doc, newKey } of updated) {
+          doc.citekey = newKey;
+          ctx.onMutateDoc(doc);
+        }
+        ctx.onRerender();
+      },
+      onToast: ctx.onToast,
+    });
+  };
+
+  // Smart Dynamic Collections bindings
+  container.querySelectorAll<HTMLButtonElement>('[data-lc-smart]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const sc = smartCols.find((x) => x.id === btn.dataset.lcSmart);
+      if (!sc) return;
+      for (const k of Object.keys(f.facets) as Exclude<FilterExplorerTab, 'sort'>[]) {
+        f.facets[k].selected = [];
+        f.facets[k].negate = false;
+      }
+      if (sc.minYear) {
+        const yrs = Array.from(
+          new Set(
+            ctx.allDocs
+              .map((d) => d.year)
+              .filter((y): y is number => typeof y === 'number' && y >= sc.minYear!)
+              .map(String)
+          )
+        );
+        f.facets.year.selected = yrs;
+      }
+      if (sc.onlyFavourites) {
+        f.facets.rating.selected = ['★ Favourite'];
+      }
+      if (sc.stage) {
+        f.facets.stage.selected = [sc.stage];
+      }
+      if (sc.onlyAnnotated) {
+        const annotIds = new Set(
+          ctx.allDocs
+            .filter((d) => {
+              const ex = ctx.getExtra(d);
+              return (ex.highlights?.length ?? 0) + (ex.boxAnnotations?.length ?? 0) > 0;
+            })
+            .map((d) => d.id)
+        );
+        f.checkedDocIds = Array.from(annotIds);
+        ctx.onToast(`Checked ${annotIds.size} annotated documents in library`);
+      }
+      ctx.onSearchChange(sc.query || '');
+      ctx.onRerender();
+    })
+  );
+  container.querySelector('#lc-save-smart')?.addEventListener('click', () => {
+    const q = ctx.searchQuery.trim();
+    if (!q) return;
+    const cols = loadSmartCollections();
+    cols.push({
+      id: `sc-${Date.now()}`,
+      name: `🔖 ${q.slice(0, 22)}`,
+      query: q,
+    });
+    saveSmartCollections(cols);
+    ctx.onToast(`Saved Smart Collection "${q}"`);
+    ctx.onRerender();
+  });
+  container.querySelector('#lc-batch-citekeys')?.addEventListener('click', openCitekeyFormatterNow);
+  container.querySelector('#lc-bib-exchange')?.addEventListener('click', openBibExchangeNow);
+  container.querySelector('#lc-btn-shelf3d')?.addEventListener('click', () => ctx.onOpenShelf3dTab?.());
+  container.querySelector('#lc-btn-cpu-ai')?.addEventListener('click', () => ctx.onOpenCpuAiTab?.());
+
+  // Toolbar popups (1-for-1 with LibraryControl.xaml + v80-v89 Manual + v1.0.0 Suites)
   const btnAdd = container.querySelector<HTMLElement>('#lc-btn-add');
   btnAdd?.addEventListener('click', () => {
     openPopupBelowButton(btnAdd, [
@@ -750,8 +890,14 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
       { label: 'Add PDF / EPUB Documents...', iconName: 'plus', onClick: ctx.onAddFiles },
       { label: 'Add Folder...', iconName: 'folder', onClick: ctx.onAddFolder },
       { label: 'Watch Folder...', iconName: 'folder', onClick: ctx.onAddWatchFolder },
+      { kind: 'separator' },
       {
-        label: 'Import from another Reference Manager...',
+        label: 'Paste Raw BibTeX / BibLaTeX / RIS / CSL-JSON...',
+        iconName: 'import',
+        onClick: openBibExchangeNow,
+      },
+      {
+        label: 'Import from another Reference Manager (Qiqqa / Zotero)...',
         iconName: 'import',
         onClick: ctx.onImportThirdParty,
       },
@@ -795,6 +941,32 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   btnExplore?.addEventListener('click', () => {
     openPopupBelowButton(btnExplore, [
       {
+        label: '📚 Classic Qiqqa 3D Paper Shelf, Stacks & Citation Galaxy',
+        iconName: 'book',
+        onClick: () => ctx.onOpenShelf3dTab?.(),
+      },
+      {
+        label: '🧠 EmbeddingGemma-2 CPU Semantic Search & Copilot',
+        iconName: 'sparkles',
+        onClick: () => ctx.onOpenCpuAiTab?.(),
+      },
+      {
+        label: '💎 Open in Obsidian Knowledge Vault, Dataview & Canvas',
+        iconName: 'notes',
+        onClick: () => ctx.onOpenKnowledgeSuiteTab?.('obsidian'),
+      },
+      {
+        label: '🗂 Open in Notion Relational Research Databases',
+        iconName: 'matrix',
+        onClick: () => ctx.onOpenKnowledgeSuiteTab?.('notion'),
+      },
+      {
+        label: '🃏 Open in Anki & FSRS-6 Mastery Studio',
+        iconName: 'cards',
+        onClick: () => ctx.onOpenKnowledgeSuiteTab?.('anki'),
+      },
+      { kind: 'separator' },
+      {
         label: 'Explore this library using Qiqqa Expedition',
         iconName: 'expedition',
         onClick: () => ctx.onOpenExpedition(),
@@ -821,7 +993,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         onClick: () => ctx.onOpenDiscourseLedger?.(),
       },
       {
-        label: 'Crossref Top Journals & Field Alerts',
+        label: 'ABDC (A* & A) + Nature & Science Local Article Pool',
         iconName: 'journal',
         onClick: () => ctx.onOpenJournalsTab?.(),
       },
@@ -829,6 +1001,11 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         label: 'Audit & Fix Records in BibTeX Integrity Linter',
         iconName: 'lint',
         onClick: () => ctx.onOpenBibLinter?.(),
+      },
+      {
+        label: '🔑 Batch Format BibTeX Citekeys...',
+        iconName: 'quote',
+        onClick: openCitekeyFormatterNow,
       },
       { kind: 'separator' },
       {
@@ -850,6 +1027,22 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   const btnExport = container.querySelector<HTMLElement>('#lc-btn-export');
   btnExport?.addEventListener('click', () => {
     openPopupBelowButton(btnExport, [
+      {
+        label: '🌐 Export Interactive Static HTML Research Portfolio (.html)',
+        iconName: 'globe',
+        onClick: openBibExchangeNow,
+      },
+      {
+        label: '⇄ Export CSL-JSON / CSV Catalog or Paste Import...',
+        iconName: 'import',
+        onClick: openBibExchangeNow,
+      },
+      {
+        label: '🔑 Batch Format BibTeX Citekey Patterns...',
+        iconName: 'quote',
+        onClick: openCitekeyFormatterNow,
+      },
+      { kind: 'separator' },
       { label: 'Export BibTeX records (.bib)', iconName: 'export', onClick: ctx.onExportBibtex },
       { label: 'Export RIS records (.ris)', iconName: 'export', onClick: ctx.onExportRis },
       { label: 'Export Refs to Word (.docx)', iconName: 'word', onClick: ctx.onExportWordDocx },

@@ -16,6 +16,7 @@ function escapeHtml(s: string): string {
 export interface PaletteActionItem {
   id: string;
   category:
+    | 'v1.0.0 Indispensable Suites'
     | 'Quick Navigation'
     | 'Reader & Split Views'
     | 'Research Power Tools'
@@ -240,6 +241,7 @@ export function openUniversalCommandPalette(opts: {
         <button
           class="q-cmd-row ${idx === activeIdx ? 'active' : ''}"
           data-qcp-idx="${idx}"
+          data-qcp-id="${escapeHtml(it.id)}"
         >
           <span class="q-cmd-row-icon">${icon(it.iconName, 16)}</span>
           <span class="q-cmd-row-main">

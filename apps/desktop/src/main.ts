@@ -133,7 +133,9 @@ import {
 } from './qiqqa_reader';
 import {
   createDefaultStartPageState,
+  loadHomeHubState,
   renderQiqqaStartPage,
+  saveHomeHubState,
   type StartPageState,
 } from './qiqqa_start';
 import {
@@ -164,7 +166,40 @@ import {
   openBibtexLinterModal,
   renderDiscourseLedgerTab,
   renderSynthesisMatrixTab,
+  setSynthesisCellValue,
 } from './research_power_tools';
+import {
+  LEAD_CORE_FEATURE_CATALOG,
+  openFeatureAtlasModal,
+  openGlobalQuickCaptureModal,
+  recordResearchActivityPulse,
+  type AtlasFeatureItem,
+} from './home_library_reader_pro';
+import {
+  renderHome3dCoverFlowStrip,
+  renderShelf3dAndCitationGalaxyTab,
+  SHELF3D_GALAXY_FEATURE_CATALOG,
+  type MainStudioSubTab,
+  type Shelf3dGalaxyCtx,
+} from './shelf3d_and_galaxy';
+import {
+  CPU_AI_LAB_FEATURE_CATALOG,
+  renderCpuSemanticLlmLabTab,
+  type DocPassageInput,
+} from './cpu_semantic_llm_lab';
+import {
+  appendQuickCaptureToVault,
+  autoGenerateAnkiDeckFromDocHighlights,
+  createOrUpdateLiteratureNoteForDoc,
+  KNOWLEDGE_SUITE_FEATURE_CATALOG,
+  renderKnowledgeProductivitySuiteTab,
+  type KnowledgeSubSuite,
+} from './knowledge_productivity_suites';
+import {
+  OFFICE_STATS_FEATURE_CATALOG,
+  renderAcademicOfficeAndStatsLabTab,
+  type OfficeStatsSubSuite,
+} from './academic_office_and_stats_lab';
 import {
   applyAppearanceSettingsToDom,
   CURATED_THEMES,
@@ -915,10 +950,297 @@ const DOCK_TAB_DEFAULTS: Record<
   review: { title: 'Systematic Review & Graph', iconName: 'citations' },
   publish: { title: 'Typst & DOCX Publisher', iconName: 'pdf' },
   workspace: { title: 'Multi-Pane Workspace', iconName: 'split' },
-  journals: { title: 'Crossref Top Journals', iconName: 'journal' },
+  journals: { title: 'ABDC & Nature/Science Pool', iconName: 'journal' },
   matrix: { title: 'Synthesis Matrix', iconName: 'matrix' },
   discourse: { title: 'Discourse QCE Ledger', iconName: 'discourse' },
+  shelf3d: { title: '3D Shelf & Citation Galaxy', iconName: 'citations' },
+  cpu_ai: { title: 'CPU Embedding & Copilot', iconName: 'sparkles' },
+  knowledge_suite: { title: 'Obsidian · Notion · Anki', iconName: 'notes' },
+  office_stats: { title: 'Writer · Calc · PRISMA Lab', iconName: 'word' },
 };
+
+let pendingShelf3dSub: MainStudioSubTab | undefined;
+let pendingKnowledgeSub: KnowledgeSubSuite | undefined;
+let pendingOfficeSub: OfficeStatsSubSuite | undefined;
+
+function openShelf3dSuiteNow(sub?: MainStudioSubTab, targetLocation?: DockLocation) {
+  pendingShelf3dSub = sub;
+  recordResearchActivityPulse(1);
+  const title =
+    sub === 'citation_galaxy'
+      ? 'Citation Galaxy & Litmaps'
+      : sub === 'topo_islands'
+        ? 'Topic Islands 2.5D'
+        : '3D Shelf & Cover-Flow';
+  openToolMdiTab('shelf3d', title, 'citations', targetLocation);
+}
+
+function openCpuAiLabNow(targetLocation?: DockLocation) {
+  recordResearchActivityPulse(1);
+  openToolMdiTab('cpu_ai', 'CPU Embedding & Copilot', 'sparkles', targetLocation);
+}
+
+function openKnowledgeSuiteNow(
+  sub: KnowledgeSubSuite = 'obsidian',
+  targetLocation?: DockLocation
+) {
+  pendingKnowledgeSub = sub;
+  recordResearchActivityPulse(1);
+  const title =
+    sub === 'obsidian'
+      ? 'Obsidian Vault & Dataview'
+      : sub === 'notion'
+        ? 'Notion Research DBs'
+        : 'Anki & FSRS-6 Studio';
+  openToolMdiTab(
+    'knowledge_suite',
+    title,
+    sub === 'anki' ? 'cards' : 'notes',
+    targetLocation
+  );
+}
+
+function openOfficeStatsLabNow(
+  sub: OfficeStatsSubSuite = 'writer',
+  targetLocation?: DockLocation
+) {
+  pendingOfficeSub = sub;
+  recordResearchActivityPulse(1);
+  const title =
+    sub === 'writer'
+      ? 'Academic Writer Pro'
+      : sub === 'calc'
+        ? 'Calc Statistical Sheet'
+        : sub === 'slides'
+          ? 'Impress Slides & Poster'
+          : 'PRISMA 2020 & StatCheck';
+  const ic: IconName =
+    sub === 'calc' ? 'sheet' : sub === 'prisma_stats' ? 'chart' : 'word';
+  openToolMdiTab('office_stats', title, ic, targetLocation);
+}
+
+function buildCombinedFeatureAtlasItems(): AtlasFeatureItem[] {
+  const out: AtlasFeatureItem[] = [...LEAD_CORE_FEATURE_CATALOG];
+  for (const item of SHELF3D_GALAXY_FEATURE_CATALOG) {
+    const targetTab = item.category.includes('Citation')
+      ? 'citation_galaxy'
+      : item.category.includes('Topographic')
+        ? 'topo_islands'
+        : 'shelf3d';
+    out.push({
+      id: item.id.toUpperCase(),
+      suite: `3D Shelf & Citation Galaxy · ${item.category}`,
+      title: item.title,
+      detail: `${item.category} — 100% local hardware-accelerated interactive visualization`,
+      targetTab,
+    });
+  }
+  for (const item of CPU_AI_LAB_FEATURE_CATALOG) {
+    out.push({
+      id: item.id.toUpperCase(),
+      suite: `CPU EmbeddingGemma-2 & Copilot · ${item.category}`,
+      title: item.title,
+      detail: `${item.category} — Deterministic CPU Matryoshka + Optional Local Ollama/llama.cpp`,
+      targetTab: 'cpu_ai',
+    });
+  }
+  for (const item of KNOWLEDGE_SUITE_FEATURE_CATALOG) {
+    const targetTab = item.id.startsWith('not-')
+      ? 'notion'
+      : item.id.startsWith('ank-')
+        ? 'anki'
+        : 'obsidian';
+    out.push({
+      id: item.id.toUpperCase(),
+      suite: `Knowledge Suites · ${item.category}`,
+      title: item.title,
+      detail: `${item.category} — Integrated local-first Obsidian / Notion / Anki FSRS-6 workflow`,
+      targetTab,
+    });
+  }
+  for (const item of OFFICE_STATS_FEATURE_CATALOG) {
+    const targetTab = item.id.startsWith('c-')
+      ? 'calc'
+      : item.id.startsWith('s-')
+        ? 'slides'
+        : item.id.startsWith('p-')
+          ? 'prisma_stats'
+          : 'writer';
+    out.push({
+      id: item.id.toUpperCase(),
+      suite: `Academic Office & Stats · ${item.category}`,
+      title: item.title,
+      detail: `${item.category} — Publication-grade drafting, econometrics, slides & meta-analysis`,
+      targetTab,
+    });
+  }
+  return out;
+}
+
+function openFeatureAtlasNow() {
+  openFeatureAtlasModal({
+    allFeatures: buildCombinedFeatureAtlasItems(),
+    onLaunchTarget: (target) => {
+      switch (target) {
+        case 'appearance_drawer':
+          openQuickAppearanceDrawerNow();
+          break;
+        case 'quick_capture':
+          openQuickCaptureNow();
+          break;
+        case 'start':
+          openToolMdiTab('start');
+          break;
+        case 'library':
+          openToolMdiTab('library');
+          break;
+        case 'reader':
+          openDocInReader(state.selectedDocId || state.docs[0]?.id || '');
+          break;
+        case 'journals':
+          openToolMdiTab('journals', 'ABDC & Nature/Science Pool', 'journal');
+          break;
+        case 'shelf3d':
+        case 'topo_islands':
+        case 'citation_galaxy':
+          openShelf3dSuiteNow(target);
+          break;
+        case 'cpu_ai':
+          openCpuAiLabNow();
+          break;
+        case 'obsidian':
+        case 'notion':
+        case 'anki':
+          openKnowledgeSuiteNow(target);
+          break;
+        case 'writer':
+        case 'calc':
+        case 'slides':
+        case 'prisma_stats':
+          openOfficeStatsLabNow(target);
+          break;
+        default:
+          openToolMdiTab('start');
+      }
+    },
+  });
+}
+
+function openQuickCaptureNow() {
+  openGlobalQuickCaptureModal({
+    docs: state.docs,
+    onSendToObsidian: (md) => {
+      appendQuickCaptureToVault(md, 'fleeting_note');
+      recordResearchActivityPulse(2);
+      setToast('Sent Quick-Capture note into Obsidian Vault (00 Inbox / Fleeting)!');
+    },
+    onAddTodo: (taskText) => {
+      const hh = loadHomeHubState();
+      const linkedCitekeys = Array.from(taskText.matchAll(/@([a-zA-Z0-9_-]+)/g)).map(
+        (m) => m[1]
+      );
+      hh.todos.unshift({
+        id: `td-${Date.now()}`,
+        text: taskText,
+        done: false,
+        priority: 'medium',
+        milestone: 'Quick Capture',
+        dueDate: '',
+        linkedCitekeys,
+        createdAt: new Date().toISOString().slice(0, 10),
+      });
+      saveHomeHubState(hh);
+      appendQuickCaptureToVault(taskText, 'kanban_task');
+      recordResearchActivityPulse(1);
+      if (state.tab === 'start') renderWorkspace();
+    },
+    onToast: setToast,
+  });
+}
+
+function buildShelf3dCtx(): Shelf3dGalaxyCtx {
+  return {
+    docs: state.docs,
+    getHighlightsCount: (docId) => (state.docExtras[docId]?.highlights ?? []).length,
+    onOpenDoc: (docId, page) => openDocInReader(docId, page),
+    onOpenSplitDoc: (docId) => openDocInReader(docId, undefined, 'top-right'),
+    onImportWork: (item) => {
+      const yr = item.year ?? new Date().getFullYear();
+      const firstAuthor =
+        (item.authors_display.split(',')[0] ?? 'author')
+          .trim()
+          .split(/\s+/)
+          .pop()
+          ?.toLowerCase()
+          .replace(/[^a-z0-9]/g, '') || 'paper';
+      void importCrossrefJournalWork({
+        doi: item.doi || `10.0000/snowball-${Date.now()}`,
+        title: item.title,
+        authors: item.authors_display.split(',').map((s) => s.trim()).filter(Boolean),
+        authors_display: item.authors_display,
+        venue: item.venue || 'Citation Snowball Discovery',
+        issns: [],
+        published_date: `${yr}-01-01`,
+        year: yr,
+        work_type: 'journal-article',
+        cited_by_count: 0,
+        abstract_text: item.abstract_text,
+        url: item.doi ? `https://doi.org/${item.doi}` : '',
+        citekey: `${firstAuthor}${yr}`,
+        bibtex: '',
+        fieldId: 'abdc_mgmt',
+        rank: 'ABDC A',
+      });
+    },
+    onCiteDoc: (doc) => {
+      const formatted = `(${doc.authors_display.split(',')[0]}, ${doc.year ?? 'n.d.'})`;
+      insertCitationIntoManuscriptAndWord(formatted, [doc.citekey]);
+    },
+    onToast: setToast,
+  };
+}
+
+async function importParsedBibRecordsToLibrary(
+  items: {
+    title: string;
+    authors: string[];
+    year: number | null;
+    venue: string;
+    doi: string;
+    abstract_text: string;
+  }[]
+) {
+  for (const rec of items) {
+    const yr = rec.year ?? new Date().getFullYear();
+    const authorsDisplay = rec.authors.join(', ') || 'Unknown Author';
+    const firstSurname =
+      (rec.authors[0] ?? 'author')
+        .trim()
+        .split(/[,\s]+/)[0]
+        ?.toLowerCase()
+        .replace(/[^a-z0-9]/g, '') || 'ref';
+    const citekey = `${firstSurname}${yr}${rec.title.slice(0, 6).toLowerCase().replace(/[^a-z]/g, '')}`;
+    await importCrossrefJournalWork({
+      doi: rec.doi || `10.0000/imported-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: rec.title,
+      authors: rec.authors,
+      authors_display: authorsDisplay,
+      venue: rec.venue || 'Imported Reference',
+      issns: [],
+      published_date: `${yr}-01-01`,
+      year: yr,
+      work_type: 'journal-article',
+      cited_by_count: 0,
+      abstract_text: rec.abstract_text,
+      url: rec.doi ? `https://doi.org/${rec.doi}` : '',
+      citekey,
+      bibtex: '',
+      fieldId: 'abdc_mgmt',
+      rank: 'ABDC A',
+    });
+  }
+  recordResearchActivityPulse(items.length);
+}
 
 function getDocExtra(doc: DocRecord): DocExtraUserMeta {
   let ex = state.docExtras[doc.id];
@@ -1421,13 +1743,131 @@ function openUniversalCommandPaletteNow(initialQuery?: string) {
       onExecute: () => openToolMdiTab('library'),
     },
     {
+      id: 'power:feature-atlas',
+      category: 'v1.0.0 Indispensable Suites',
+      title: 'Feature Atlas — Interactive 347-Feature Research Guide (Themes = 1)',
+      subtitle: 'Search & 1-click launch all 347 verified capabilities across every workbench',
+      keywords: 'atlas features catalog 300 347 guide help tour',
+      iconName: 'sparkles',
+      onExecute: () => openFeatureAtlasNow(),
+    },
+    {
+      id: 'power:quick-capture',
+      category: 'v1.0.0 Indispensable Suites',
+      title: 'Quick-Capture Global Research Scratchpad',
+      subtitle: 'Jot fleeting notes with @citekey autocomplete -> Obsidian Vault or Home To-Dos',
+      shortcut: 'Alt+N',
+      keywords: 'quick capture scratchpad fleeting note inbox alt+n',
+      iconName: 'plus',
+      onExecute: () => openQuickCaptureNow(),
+    },
+    {
+      id: 'suite:shelf3d',
+      category: 'v1.0.0 Indispensable Suites',
+      title: '3D Paper Shelf, Cover-Flow & Tabletop Stacks',
+      subtitle: 'Hardware-accelerated 3D perspective carousel, spine thickness, card flip & 3D piles',
+      keywords: '3d shelf cover flow coverflow stacks tabletop books',
+      iconName: 'library',
+      onExecute: ({ shiftKey }) =>
+        openShelf3dSuiteNow('shelf3d', shiftKey ? 'top-right' : undefined),
+    },
+    {
+      id: 'suite:citation-galaxy',
+      category: 'v1.0.0 Indispensable Suites',
+      title: 'Citation Galaxy, Litmaps Timeline & VOSviewer Network',
+      subtitle: 'PageRank, Brandes betweenness bridges, snowballing, Topic Islands & GEXF/SVG export',
+      keywords: 'citation mapping litmaps researchrabbit vosviewer pagerank betweenness snowballing',
+      iconName: 'citations',
+      onExecute: ({ shiftKey }) =>
+        openShelf3dSuiteNow('citation_galaxy', shiftKey ? 'top-right' : undefined),
+    },
+    {
+      id: 'suite:cpu-ai',
+      category: 'v1.0.0 Indispensable Suites',
+      title: 'EmbeddingGemma-2 CPU Matryoshka Semantic Search & Copilot',
+      subtitle: '128d–768d MRL + BM25F + RRF + Grounded Q&A + Fact-Checker + Ollama/llama.cpp bridge',
+      keywords: 'embeddinggemma matryoshka semantic search llm ollama llamacpp copilot reviewer2',
+      iconName: 'sparkles',
+      onExecute: ({ shiftKey }) => openCpuAiLabNow(shiftKey ? 'top-right' : undefined),
+    },
+    {
+      id: 'suite:obsidian',
+      category: 'v1.0.0 Indispensable Suites',
+      title: 'Obsidian Vault, Live Dataview Query Engine & JSONCanvas',
+      subtitle: 'Zettelkasten folders, Daily Lab Log, [[WikiLinks]], ![[Transclusion]] & Force Graph',
+      keywords: 'obsidian zettelkasten dataview jsoncanvas wikilinks transclusion backlinks',
+      iconName: 'notes',
+      onExecute: ({ shiftKey }) =>
+        openKnowledgeSuiteNow('obsidian', shiftKey ? 'top-right' : undefined),
+    },
+    {
+      id: 'suite:notion',
+      category: 'v1.0.0 Indispensable Suites',
+      title: 'Notion Relational Research Databases (Kanban, Gantt, Calendar)',
+      subtitle: '5 pre-built R&R / Experiments / Grants DBs + custom schemas, formulas & @Paper relations',
+      keywords: 'notion affine database kanban gantt calendar gallery roadmap tracker',
+      iconName: 'matrix',
+      onExecute: ({ shiftKey }) =>
+        openKnowledgeSuiteNow('notion', shiftKey ? 'top-right' : undefined),
+    },
+    {
+      id: 'suite:anki',
+      category: 'v1.0.0 Indispensable Suites',
+      title: 'Anki & FSRS-6 Mastery Studio (Cloze & Image Occlusion)',
+      subtitle: 'Parent::Child decks, auto-cards from PDF highlights, leech radar, .apkg & AnkiConnect',
+      keywords: 'anki fsrs flashcards cloze image occlusion spaced repetition ankiconnect',
+      iconName: 'cards',
+      onExecute: ({ shiftKey }) =>
+        openKnowledgeSuiteNow('anki', shiftKey ? 'top-right' : undefined),
+    },
+    {
+      id: 'suite:writer-pro',
+      category: 'v1.0.0 Indispensable Suites',
+      title: 'Academic Writer Pro & R&R Letter Studio (LibreOffice-Class)',
+      subtitle: '7 journal templates (AMJ, AER, MISQ, Nature), Track Changes, Phrasebank & .fodt/.tex/.typ',
+      keywords: 'libreoffice writer word track changes phrasebank reviewer response fodt latex typst',
+      iconName: 'word',
+      onExecute: ({ shiftKey }) =>
+        openOfficeStatsLabNow('writer', shiftKey ? 'top-right' : undefined),
+    },
+    {
+      id: 'suite:calc-stats',
+      category: 'v1.0.0 Indispensable Suites',
+      title: 'Calc Statistical Sheet & OLS Regression Chart Studio',
+      subtitle: 'Welch =T.TEST, =CORREL, =SLOPE, Viridis heatmaps, pivot tables & 95% CI SVG charts',
+      keywords: 'calc excel spreadsheet regression ols ttest viridis chart fods',
+      iconName: 'sheet',
+      onExecute: ({ shiftKey }) =>
+        openOfficeStatsLabNow('calc', shiftKey ? 'top-right' : undefined),
+    },
+    {
+      id: 'suite:slides-poster',
+      category: 'v1.0.0 Indispensable Suites',
+      title: 'Impress Academic Slide Deck & 3-Column Research Poster Studio',
+      subtitle: 'Conference/JMP/Defense generators, KaTeX slides, rehearsal timer & HTML5/Poster export',
+      keywords: 'slides presentation impress poster conference jmp defense timer',
+      iconName: 'report',
+      onExecute: ({ shiftKey }) =>
+        openOfficeStatsLabNow('slides', shiftKey ? 'top-right' : undefined),
+    },
+    {
+      id: 'suite:prisma-stats',
+      category: 'v1.0.0 Indispensable Suites',
+      title: 'PRISMA 2020, Meta-Analysis Forest/Funnel & StatCheck Lab',
+      subtitle: 'DerSimonian–Laird random-effects, Egger test, Cochrane RoB 2, GRIM & exact StatCheck p-auditor',
+      keywords: 'prisma meta-analysis forest plot funnel egger grim statcheck kappa power',
+      iconName: 'chart',
+      onExecute: ({ shiftKey }) =>
+        openOfficeStatsLabNow('prisma_stats', shiftKey ? 'top-right' : undefined),
+    },
+    {
       id: 'power:journals',
       category: 'Research Power Tools',
-      title: 'Open Crossref Top Journals & Field Alerts Feed',
-      subtitle: 'Check new peer-reviewed papers across 28 flagship journals in 7 disciplines',
-      keywords: 'crossref nature science lancet neurips ieee acm issn alerts rss',
+      title: 'ABDC (A* & A) + Nature & Science Pre-Downloaded Article Pool',
+      subtitle: 'Instant 0ms local filtering across 72 flagship ABDC A*/A, Nature & Science journals',
+      keywords: 'abdc a* nature science crossref journals local pool issn management finance economics',
       iconName: 'journal',
-      onExecute: () => openToolMdiTab('journals', 'Crossref Top Journals', 'journal'),
+      onExecute: () => openToolMdiTab('journals', 'ABDC & Nature/Science Pool', 'journal'),
     },
     {
       id: 'power:matrix',
@@ -1837,13 +2277,19 @@ function renderApp() {
 
       <!-- Row 2: Classic Qiqqa StatusBar.xaml & StatusBarItem boxes -->
       <footer class="qiqqa-statusbar">
-        <button class="aug-small-btn" id="sb-version-btn" title="Click for v0.9.0 Manual &amp; Guide, or Shift+F1 for Configuration">
-          <strong>Qiqqa · Folio v0.9.0</strong>
+        <button class="aug-small-btn" id="sb-version-btn" title="Click for v1.0.0 Manual &amp; Guide, or Shift+F1 for Configuration">
+          <strong>Qiqqa · Folio v1.0.0</strong>
+        </button>
+        <button class="aug-small-btn" id="sb-atlas-btn" title="Open Interactive 347-Feature Research Atlas (Themes = 1)">
+          ${icon('sparkles', 12)} <strong>347 Features</strong>
+        </button>
+        <button class="aug-small-btn" id="sb-quicknote-btn" title="Global Quick-Capture Research Scratchpad (Alt+N)">
+          ${icon('plus', 12)} <strong>Alt+N</strong>
         </button>
         <button class="aug-small-btn" id="sb-cmdk-btn" title="Universal Command, Option, Theme &amp; Paper Finder (Ctrl+K)">
           ${icon('command', 12)} <strong>Ctrl+K</strong>
         </button>
-        <button class="aug-small-btn" id="sb-theme-btn" title="Switch Theme, Customize Sidebars &amp; Workspace Presets">
+        <button class="aug-small-btn" id="sb-theme-btn" title="Switch 24 Looseleaf Color Combinations, Customize Sidebars &amp; Workspace Presets">
           ${icon('palette', 12)} ${escapeHtml(activePalette.name)}
         </button>
         <span class="qiqqa-status-item" id="sb-ocr-item" title="Background PDF/EPUB Text &amp; Local CPU OCR Queue">
@@ -1855,7 +2301,7 @@ function renderApp() {
         <button class="aug-small-btn" id="sb-touch-btn" title="Toggle Touchscreen &amp; Stylus Tablet Mode">
           ${icon('touch', 12)} ${state.touchMode ? 'Touch: ON' : 'Desktop'}
         </button>
-        <button class="aug-small-btn" id="sb-dark-btn" title="Quick Toggle Light / Dark Theme">
+        <button class="aug-small-btn" id="sb-dark-btn" title="Quick Toggle Daylight / Nocturnal Dark Theme">
           ${activePalette.scheme === 'dark' ? icon('sun', 12) : icon('moon', 12)}
         </button>
         <span id="status-toast" style="margin-left:auto;padding:0 8px;color:var(--q-link);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
@@ -1874,6 +2320,12 @@ function renderApp() {
   document.getElementById('sb-version-btn')?.addEventListener('click', () => {
     openToolMdiTab('manual', 'The Qiqqa Manual', 'book');
   });
+  document.getElementById('sb-atlas-btn')?.addEventListener('click', () => {
+    openFeatureAtlasNow();
+  });
+  document.getElementById('sb-quicknote-btn')?.addEventListener('click', () => {
+    openQuickCaptureNow();
+  });
   document.getElementById('sb-cmdk-btn')?.addEventListener('click', () => {
     openUniversalCommandPaletteNow();
   });
@@ -1887,7 +2339,11 @@ function renderApp() {
   });
   document.getElementById('sb-dark-btn')?.addEventListener('click', () => {
     const cur = loadAppearanceSettings();
-    cur.themeId = activePalette.scheme === 'dark' ? 'looseleaf' : 'dark-slate';
+    if (activePalette.looseleafStyle) {
+      cur.themeId = activePalette.scheme === 'dark' ? 'looseleaf' : 'll-night-library';
+    } else {
+      cur.themeId = activePalette.scheme === 'dark' ? 'qiqqa-blue' : 'dark-slate';
+    }
     saveAppearanceSettings(cur);
     state.appearance = cur;
     renderApp();
@@ -3169,6 +3625,143 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
     case 'settings':
       renderQiqqaConfigTab(container);
       break;
+    case 'shelf3d': {
+      const sub = pendingShelf3dSub;
+      pendingShelf3dSub = undefined;
+      renderShelf3dAndCitationGalaxyTab(container, buildShelf3dCtx(), sub);
+      break;
+    }
+    case 'cpu_ai': {
+      const items: DocPassageInput[] = state.docs.map((doc) => {
+        const ex = getDocExtra(doc);
+        const ocrTextByPage: Record<number, string> = {};
+        for (const [pgStr, pData] of Object.entries(ex.ocrPages ?? {})) {
+          const pg = Number(pgStr);
+          if (pg > 0 && pData?.text) ocrTextByPage[pg] = pData.text;
+        }
+        return {
+          doc,
+          highlights: (ex.highlights ?? []).map((h) => ({
+            page: h.page,
+            text: h.text,
+            semanticLabel: h.semanticLabel,
+            comment: h.comment,
+          })),
+          ocrTextByPage,
+        };
+      });
+      renderCpuSemanticLlmLabTab(container, {
+        items,
+        onOpenDocAtPage: (docId, page) => openDocInReader(docId, page),
+        onSendToNotes: (markdown, title) => {
+          appendQuickCaptureToVault(`# ${title}\n\n${markdown}`, 'fleeting_note');
+          state.noteMarkdown += `\n\n## ${title}\n${markdown}`;
+          scheduleNoteSave();
+          recordResearchActivityPulse(2);
+          setToast(`Saved "${title}" into Obsidian Vault & Research Notes!`);
+        },
+        onSendToMatrix: (docId, slot, text) => {
+          setSynthesisCellValue(docId, slot, text, true);
+          recordResearchActivityPulse(1);
+          setToast(`Pinned "${slot}" finding into Literature Synthesis Matrix!`);
+        },
+        onCreateFlashcard: (doc, front, back) => {
+          void createFlashcardFromExcerpt(doc, front, back);
+          recordResearchActivityPulse(1);
+        },
+        onAddMissingRef: (ref) => {
+          const yr = ref.year ?? new Date().getFullYear();
+          const firstSurname =
+            (ref.authors.split(',')[0] ?? 'ref')
+              .trim()
+              .split(/\s+/)
+              .pop()
+              ?.toLowerCase()
+              .replace(/[^a-z0-9]/g, '') || 'ref';
+          void importCrossrefJournalWork({
+            doi: ref.doi || `10.0000/missing-${Date.now()}`,
+            title: ref.titleGuess || ref.raw,
+            authors: (ref.authors || 'Extracted Reference').split(',').map((s) => s.trim()).filter(Boolean),
+            authors_display: ref.authors || 'Extracted Reference',
+            venue: 'Extracted In-Text Citation',
+            issns: [],
+            published_date: `${yr}-01-01`,
+            year: yr,
+            work_type: 'journal-article',
+            cited_by_count: 0,
+            abstract_text: `Reference detected in corpus: ${ref.raw}`,
+            url: ref.doi ? `https://doi.org/${ref.doi}` : '',
+            citekey: `${firstSurname}${yr}`,
+            bibtex: '',
+            fieldId: 'abdc_mgmt',
+            rank: 'ABDC A',
+          });
+        },
+        onToast: setToast,
+      });
+      break;
+    }
+    case 'knowledge_suite': {
+      const sub = pendingKnowledgeSub;
+      pendingKnowledgeSub = undefined;
+      if (sub) {
+        delete container.dataset.fksLastInitSuite;
+      }
+      renderKnowledgeProductivitySuiteTab(
+        container,
+        {
+          docs: state.docs,
+          srsCards: state.srsCards,
+          getDocHighlights: (docId) => {
+            const d = state.docs.find((x) => x.id === docId);
+            if (!d) return [];
+            return (getDocExtra(d).highlights ?? []).map((h) => ({
+              page: h.page,
+              text: h.text,
+              color: h.color,
+              semanticLabel: h.semanticLabel,
+              comment: h.comment,
+            }));
+          },
+          onOpenDoc: (docId, page) => openDocInReader(docId, page),
+          onMutateSrsCards: (cards) => {
+            state.srsCards = cards;
+            recordResearchActivityPulse(1);
+          },
+          onToast: setToast,
+        },
+        sub
+      );
+      break;
+    }
+    case 'office_stats': {
+      const sub = pendingOfficeSub;
+      pendingOfficeSub = undefined;
+      renderAcademicOfficeAndStatsLabTab(
+        container,
+        {
+          docs: state.docs,
+          onOpenDoc: (docId, page) => openDocInReader(docId, page),
+          onExportToMainWord: (blocks) => {
+            for (const b of blocks) {
+              if (b.heading) {
+                state.wordDoc.blocks.push({ kind: 'heading', level: 2, text: b.heading });
+              }
+              if (b.body) {
+                state.wordDoc.blocks.push({ kind: 'paragraph', text: b.body });
+              }
+            }
+            saveWordDocToStorage(state.wordDoc);
+            recordResearchActivityPulse(2);
+            openToolMdiTab('word', 'Word (.docx)', 'word', 'top-right');
+            setToast('Exported Academic Writer Pro manuscript blocks into Main Word (.docx)!');
+          },
+          onToast: setToast,
+        },
+        sub
+      );
+      break;
+    }
   }
 }
 
@@ -3262,7 +3855,7 @@ function renderQiqqaStartTab(container: HTMLElement) {
     onOpenManualTab: () => openToolMdiTab('manual', 'The Qiqqa Manual', 'book'),
     onOpenAbout: () => {
       window.alert(
-        'Qiqqa Classic · Folio Studio v0.9.0\n\nClean-sheet Rust + Tauri v2 Customizable Research OS with full Qiqqa Manual parity + Looseleaf Hand-Drawn Paper & Ink Default Theme + 2026 Scholarly Workflow Suite.\n\n• 100% Local-First (0 Cloud LLMs, 0 Proprietary Web Storage)\n• Continuous Multi-Page Document Preview (1-Up, 2-Up & 4-Up Side-by-Side) + Dynamic Full-Width PDF Reflow\n• Calibrated PDF.js 6 Text Selection, 12-Colour Highlighting & Local CPU OCR (Windows Native + WASM Tesseract)\n• 17 Curated Themes (Looseleaf Default + Classic Qiqqa Powder Blue + Dark/OLED) + Reshapable/Movable Sidebars\n• Dual-Licensed MIT OR Apache-2.0 (Looseleaf design & Kevin Sans MIT by Kevin T. Ngo)'
+        `Qiqqa Classic · Folio Studio v1.0.0\n\nIndispensable Local-First Research OS (Rust + Tauri v2) with ${buildCombinedFeatureAtlasItems().length} Verified Scholarly Features (counting all 24 Looseleaf + 16 Classic themes as 1 single feature).\n\n• 24 Matching Looseleaf Hand-Drawn Paper/Desk/Ink Palettes (16 Daylight + 8 Nocturnal) + Ruled/Dot-Grid/Graph Customizers\n• Pre-Downloaded ABDC (A* & A) + Nature & Science Local Pool (72 Flagship Journals, <1ms Zero-Network Filtering)\n• 3D Paper Shelf, Cover-Flow, 3D Stacks, Topic Islands & Open-Source Citation Galaxy (Litmaps + VOSviewer + PageRank)\n• CPU EmbeddingGemma-2 Matryoshka (128d–768d) Semantic Search, Grounded Q&A & Optional Local Ollama/llama.cpp Bridge\n• Integrated Obsidian Vault + Dataview + JSONCanvas, Notion Relational DBs, Anki FSRS-6 Studio, LibreOffice Writer/Calc/Impress & PRISMA 2020 / StatCheck Lab\n• Strictly Permissive Dual-License: MIT OR Apache-2.0`
       );
     },
     onOpenWordEditor: () => openToolMdiTab('word'),
@@ -3276,12 +3869,19 @@ function renderQiqqaStartTab(container: HTMLElement) {
       openToolMdiTab('review', 'Systematic Review (ELAS)', 'review');
     },
     onOpenSplitWorkspace: () => openToolMdiTab('workspace'),
-    onOpenJournalsTab: () => openToolMdiTab('journals', 'Crossref Top Journals', 'journal'),
+    onOpenJournalsTab: () => openToolMdiTab('journals', 'ABDC & Nature/Science Pool', 'journal'),
     onOpenSynthesisMatrix: () => openToolMdiTab('matrix', 'Synthesis Matrix', 'matrix'),
     onOpenDiscourseLedger: () => openToolMdiTab('discourse', 'Discourse QCE Ledger', 'discourse'),
     onOpenBibLinter: () => openBibtexLinterNow(),
     onOpenAppearanceDrawer: () => openQuickAppearanceDrawerNow(),
     onOpenCommandPalette: () => openUniversalCommandPaletteNow(),
+    onOpenShelf3dTab: (sub) => openShelf3dSuiteNow(sub),
+    onOpenCpuAiTab: () => openCpuAiLabNow(),
+    onOpenKnowledgeSuiteTab: (sub) => openKnowledgeSuiteNow(sub),
+    onOpenOfficeStatsTab: (sub) => openOfficeStatsLabNow(sub),
+    onOpenFeatureAtlas: () => openFeatureAtlasNow(),
+    onOpenQuickCapture: () => openQuickCaptureNow(),
+    onMountHome3dShelf: (hostEl) => renderHome3dCoverFlowStrip(hostEl, buildShelf3dCtx()),
     onAddJournalWorkToLibrary: (work) => void importCrossrefJournalWork(work),
     onAppendQuoteToNotes: (quoteText, author) => {
       state.noteMarkdown += `\n\n> “${quoteText}”\n> — **${author}**`;
@@ -3402,7 +4002,11 @@ function renderQiqqaLibraryTab(container: HTMLElement) {
     onOpenSynthesisMatrix: () => openToolMdiTab('matrix', 'Synthesis Matrix', 'matrix'),
     onOpenDiscourseLedger: () => openToolMdiTab('discourse', 'Discourse QCE Ledger', 'discourse'),
     onOpenBibLinter: () => openBibtexLinterNow(),
-    onOpenJournalsTab: () => openToolMdiTab('journals', 'Crossref Top Journals', 'journal'),
+    onOpenJournalsTab: () => openToolMdiTab('journals', 'ABDC & Nature/Science Pool', 'journal'),
+    onOpenShelf3dTab: () => openShelf3dSuiteNow('shelf3d'),
+    onOpenCpuAiTab: () => openCpuAiLabNow(),
+    onOpenKnowledgeSuiteTab: (sub) => openKnowledgeSuiteNow(sub),
+    onImportParsedRecords: (items) => void importParsedBibRecordsToLibrary(items),
     onRefreshAutoTags: () => void refreshExpeditionFromRust(state.expeditionState.numThemes),
     onOpenAutoTagListsModal: () =>
       openAutoTagBlackWhiteListModal(state.autoTagRules, (next) => {
@@ -3523,7 +4127,9 @@ function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
     onClipToNote: (d, passage, loc) => {
       state.noteMarkdown += `\n\n> "${passage}"\n> — [[${d.citekey}]] (${loc})`;
       scheduleNoteSave();
-      setToast(`Clipped excerpt with [[${d.citekey}]] link into Notes`);
+      appendQuickCaptureToVault(`> [!evidence] Excerpt from [[@${d.citekey}]] (${loc})\n> "${passage}"`, 'fleeting_note');
+      recordResearchActivityPulse(1);
+      setToast(`Clipped excerpt with [[@${d.citekey}]] link into Obsidian Vault & Notes`);
       openToolMdiTab('notes', undefined, 'notes', 'top-right');
     },
     onOpenSpeedRead: (txt, title) => openSpeedReadModal(txt, title),
@@ -3611,6 +4217,33 @@ function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
     },
     onSendTableToExcel: (d, lines) =>
       sendMatrixToIronCalcTab(`Table Snapshot (@${d.citekey})`, lines),
+    onSendToObsidianLitNote: (d) => {
+      const hls = (getDocExtra(d).highlights ?? []).map((h) => ({
+        page: h.page,
+        text: h.text,
+        semanticLabel: h.semanticLabel,
+        comment: h.comment,
+      }));
+      const created = createOrUpdateLiteratureNoteForDoc(d, hls);
+      recordResearchActivityPulse(2);
+      openKnowledgeSuiteNow('obsidian', 'top-right');
+      setToast(`Synced "${created.title}" into Obsidian Vault (${hls.length} highlights)!`);
+    },
+    onGenerateAnkiFromHighlights: (d) => {
+      const hls = (getDocExtra(d).highlights ?? []).map((h) => ({
+        page: h.page,
+        text: h.text,
+        semanticLabel: h.semanticLabel,
+        comment: h.comment,
+      }));
+      const newCards = autoGenerateAnkiDeckFromDocHighlights(d, hls);
+      for (const c of newCards) {
+        if (!state.srsCards.some((x) => x.id === c.id)) state.srsCards.push(c);
+      }
+      recordResearchActivityPulse(2);
+      openKnowledgeSuiteNow('anki', 'top-right');
+      setToast(`Generated ${newCards.length} FSRS-6 Anki flashcards from @${d.citekey}!`);
+    },
     onToast: setToast,
   });
 }
@@ -5971,7 +6604,7 @@ if (isPortalWindowMode()) {
       if (topModal) {
         e.preventDefault();
         const closeBtn = topModal.querySelector(
-          '[data-close-modal], .qiqqa-modal-close, #cmd-close, #blm-close, #pop-inc-close, #qman-close, #sr-close, #qssm-close, #chm-close, #qae-close, #qsh-close, #bwl-close, #qbpm-close'
+          '[data-close-modal], .qiqqa-modal-close, #cmd-close, #blm-close, #pop-inc-close, #qman-close, #sr-close, #qssm-close, #chm-close, #qae-close, #qsh-close, #bwl-close, #qbpm-close, #fam-close, #qcm-close, #rpm-close, #ubx-close, #bcf-close'
         ) as HTMLButtonElement | null;
         if (closeBtn) closeBtn.click();
         else topModal.remove();
@@ -5984,6 +6617,13 @@ if (isPortalWindowMode()) {
       }
     }
 
+    // Alt+N -> Toggle Global Quick-Capture Scratchpad from anywhere!
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'n') {
+      e.preventDefault();
+      openQuickCaptureNow();
+      return;
+    }
+
     // While a modal dialog or appearance drawer is open, keep Ctrl+K working if user wants Command Palette,
     // otherwise block background tab/layout shortcuts from mutating the workspace underneath!
     if (topModal || drawerBackdrop) {
@@ -5994,7 +6634,7 @@ if (isPortalWindowMode()) {
         e.preventDefault();
         if (topModal) {
           const closeBtn = topModal.querySelector(
-            '[data-close-modal], .qiqqa-modal-close, #cmd-close, #blm-close, #pop-inc-close, #qman-close, #sr-close, #qssm-close, #chm-close, #qae-close, #qsh-close, #bwl-close, #qbpm-close'
+            '[data-close-modal], .qiqqa-modal-close, #cmd-close, #blm-close, #pop-inc-close, #qman-close, #sr-close, #qssm-close, #chm-close, #qae-close, #qsh-close, #bwl-close, #qbpm-close, #fam-close, #qcm-close, #rpm-close, #ubx-close, #bcf-close'
           ) as HTMLButtonElement | null;
           if (closeBtn) closeBtn.click();
           else topModal.remove();

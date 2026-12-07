@@ -49,6 +49,10 @@ import {
 import { setSynthesisCellValue } from './research_power_tools';
 import { getOrBuildSyntheticPdfBytes } from './synthetic_pdf';
 import {
+  estimateReadingMinutes,
+  openReaderProInspectorModal,
+} from './home_library_reader_pro';
+import {
   loadAppearanceSettings,
   mountAdaptiveSidebarStage,
   orderAndFilterSections,
@@ -198,6 +202,8 @@ export interface QiqqaReaderCtx {
   onSendTableToExcel: (doc: DocRecord, lines: string[][]) => void;
   onAttachFileToVanilla?: (doc: DocRecord) => void;
   onMarkOcrComplete?: (doc: DocRecord, extractedText: string) => void;
+  onSendToObsidianLitNote?: (doc: DocRecord) => void;
+  onGenerateAnkiFromHighlights?: (doc: DocRecord) => void;
   onToast: (msg: string) => void;
 }
 
@@ -763,6 +769,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
               title="Type a page number and press ENTER to jump (Ctrl+G)"
             />
             <span id="pr-total-pages-lbl">/ ${totalPages}</span>
+            <span id="pr-reading-eta-pill" style="font-size:10.5px;color:var(--q-muted);margin-left:2px;" title="Reading progress &amp; estimated reading time remaining">(${Math.round(((isEpub ? rs.epubChapterIdx + 1 : rs.page) / Math.max(1, totalPages)) * 100)}% · ~${Math.max(1, Math.round(estimateReadingMinutes(doc) * (1 - ((isEpub ? rs.epubChapterIdx : rs.page - 1) / Math.max(1, totalPages)))))}m left)</span>
           </div>
           ${renderToolbarButtonHtml({
             id: 'pr-btn-next',
@@ -777,10 +784,11 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
             hasDropdown: true,
             iconOnly: true,
           })}
+          <button class="aug-small-btn" id="pr-btn-companion" title="Paper Companion Lab: Auto Acronym Glossary, Paper-vs-Paper Diff Comparator, Cited-Refs Matcher, Send to Obsidian Lit Note &amp; Auto-Build Anki Deck">🔬 Lab</button>
           ${renderToolbarButtonHtml({
             id: 'pr-btn-misc',
             iconName: 'settings',
-            tooltip: 'PDF Tools: Local OCR, Reading Ruler, Annotation Minimap, SpeedRead, Read Out Loud, Negative Mode, Report, Print.',
+            tooltip: 'PDF Tools: Local OCR, Companion Lab, Obsidian Lit Note, Anki Auto-Deck, Reading Ruler, Minimap, SpeedRead, Read Out Loud, Print.',
             hasDropdown: true,
             iconOnly: true,
           })}
@@ -2245,10 +2253,53 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
     return pagesTxt.length > 0 ? pagesTxt.join('\n\n') : `${doc.title}\n\n${doc.abstract_text}`;
   };
 
+  const openCompanionNow = (initialTab: 'diff' | 'glossary' | 'refs' = 'glossary') => {
+    openReaderProInspectorModal({
+      doc,
+      allDocs: ctx.allDocs,
+      getExtra: ctx.getExtra,
+      marginNotes: ctx.marginNotes[doc.id] ?? [],
+      initialTab,
+      onSendToObsidianLitNote: (d) => {
+        if (ctx.onSendToObsidianLitNote) ctx.onSendToObsidianLitNote(d);
+        else ctx.onToast(`Created Obsidian Literature Note for @${d.citekey}`);
+      },
+      onGenerateAnkiFromHighlights: (d) => {
+        if (ctx.onGenerateAnkiFromHighlights) ctx.onGenerateAnkiFromHighlights(d);
+        else ctx.onToast(`Generated Anki FSRS-6 cards from @${d.citekey} highlights`);
+      },
+      onOpenOtherDoc: ctx.onOpenOtherDoc,
+      onToast: ctx.onToast,
+    });
+  };
+  container.querySelector('#pr-btn-companion')?.addEventListener('click', () => openCompanionNow('glossary'));
+
   const btnMisc = container.querySelector<HTMLElement>('#pr-btn-misc');
   btnMisc?.addEventListener('click', () => {
     const curApp = loadAppearanceSettings();
     openPopupBelowButton(btnMisc, [
+      {
+        label: '🔬 Paper Companion Lab (Acronym Glossary, Diff Comparator & Cited Refs)',
+        iconName: 'sparkles',
+        onClick: () => openCompanionNow('glossary'),
+      },
+      {
+        label: '💎 Send Paper + Highlights to Obsidian Literature Note',
+        iconName: 'notes',
+        onClick: () => {
+          if (ctx.onSendToObsidianLitNote) ctx.onSendToObsidianLitNote(doc);
+          else openCompanionNow('glossary');
+        },
+      },
+      {
+        label: '🃏 Auto-Build Anki FSRS-6 Deck from PDF Highlights',
+        iconName: 'cards',
+        onClick: () => {
+          if (ctx.onGenerateAnkiFromHighlights) ctx.onGenerateAnkiFromHighlights(doc);
+          else openCompanionNow('glossary');
+        },
+      },
+      { kind: 'separator' },
       {
         label: `Run Local OCR on Page ${rs.page}`,
         iconName: 'sparkles',

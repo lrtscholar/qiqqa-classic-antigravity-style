@@ -35,7 +35,11 @@ export type DockTabKind =
   | 'workspace'
   | 'journals'
   | 'matrix'
-  | 'discourse';
+  | 'discourse'
+  | 'shelf3d'
+  | 'cpu_ai'
+  | 'knowledge_suite'
+  | 'office_stats';
 
 export interface DockTab {
   id: string;
