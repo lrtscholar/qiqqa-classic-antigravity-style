@@ -273,6 +273,7 @@
 }
 .sd-h {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -302,6 +303,7 @@
 }
 .sd-row input:not([type='checkbox']),
 .sd-row select {
+  min-height: 24px;
   min-width: 0;
   max-width: 100%;
 }
@@ -494,6 +496,10 @@
   .tb-more-panel {
     zoom: 1.2;
   }
+  /* The Submission Desk sets fixed pixel sizes (it does not follow --q-fs), so it scales as a whole. */
+  .sd-root {
+    zoom: 1.25;
+  }
 }
 .sd-row input::placeholder {
   font-style: italic;
@@ -620,14 +626,20 @@ textarea::placeholder {
   flex-wrap: wrap;
 }
 
-/* Wide screens: the compliance check gets two thirds of the width with its checks in two columns; planner and streak stack beside it. */
-@media (min-width: 1800px) {
+/* From laptop widths up: the compliance check gets two thirds of the width; planner and streak stack beside it. */
+@media (min-width: 1100px) {
   .sd-root {
     grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) !important;
   }
   .sd-root > .sd-card:first-child {
     grid-row: span 3;
   }
+}
+.sd-score {
+  white-space: nowrap;
+}
+/* Wide screens: the compliance checks run in two columns. */
+@media (min-width: 1800px) {
   .sd-root .sd-checks {
     columns: 2;
     column-gap: 18px;

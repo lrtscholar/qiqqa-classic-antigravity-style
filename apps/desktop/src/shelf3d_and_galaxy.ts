@@ -3363,13 +3363,14 @@ function renderCitationGalaxySubTab(
     for (const r of centralityRows) {
       relaxed.set(r.doc.id, [padL + r.xNorm * (svgW - padL - padR), svgH - padB - r.yNorm * (svgH - padT - padB)]);
     }
-    for (let iter = 0; iter < 40; iter++) {
+    // The gap leaves room for the selection and seed rings (up to 5px each) plus clear space.
+    for (let iter = 0; iter < 150; iter++) {
       let moved = false;
       for (let a = 0; a < centralityRows.length; a++) {
         for (let b = a + 1; b < centralityRows.length; b++) {
           const pa = relaxed.get(centralityRows[a].doc.id)!;
           const pb = relaxed.get(centralityRows[b].doc.id)!;
-          const minD = nodeRadius(centralityRows[a]) + nodeRadius(centralityRows[b]) + 6;
+          const minD = nodeRadius(centralityRows[a]) + nodeRadius(centralityRows[b]) + 18;
           const dx = pb[0] - pa[0];
           const dy = pb[1] - pa[1];
           const d = Math.hypot(dx, dy);
@@ -3692,7 +3693,7 @@ function renderCitationGalaxySubTab(
         <option value="replicates">replicates findings</option>
       </select>
       <select class="s3g-select" id="s3g-edge-dst">${docOptionsHtml('')}</select>
-      <input class="s3g-input" id="s3g-edge-note" placeholder="Optional note (e.g. Compares calibration on p.7)" />
+      <input class="s3g-input" id="s3g-edge-note" aria-label="Note for this link (optional)" placeholder="Optional note (e.g. Compares calibration on p.7)" />
       <button class="s3g-btn active" id="s3g-edge-add" style="justify-content:center;">+ Link Papers</button>
     </div>
     ${

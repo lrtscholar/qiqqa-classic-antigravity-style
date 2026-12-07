@@ -8,6 +8,7 @@ import {
   invokeDesktop,
   invokeDesktopOrThrow,
   desktopStep,
+  invokeDesktopReporting,
   isTauriRuntime,
   studioCasUrl,
   type CitationNetworkDto,
@@ -464,7 +465,7 @@ export function mountSingleWorkspacePane(
   slotEl.querySelector('[data-popout]')?.addEventListener('click', async () => {
     const title = `${kindLabels[pane.kind]} (Pane ${slotIdx + 1})`;
     if (isTauriRuntime()) {
-      await invokeDesktop('open_workspace_pane_window', {
+      await invokeDesktopReporting('open_workspace_pane_window', {
         paneId: `${pane.id}_${pane.kind}_${Date.now() % 10000}`,
         kind: pane.kind,
         title,
@@ -473,7 +474,7 @@ export function mountSingleWorkspacePane(
         page: pane.page,
         noteId: pane.noteId || null,
         notebookId: pane.notebookId || null,
-      });
+      }, ctx.onToast);
       ctx.onToast(`Popped out ${title} to an independent OS window (drag to another monitor!)`);
     } else {
       const q = new URLSearchParams({
@@ -508,6 +509,7 @@ export function mountSingleWorkspacePane(
     mountSpreadsheetPane(bodyEl, {
       libraryId: ctx.libraryId,
       workbook: ctx.workbook,
+      getLibraryDocs: () => ctx.docs,
       onChange: ctx.onWorkbookChange,
       onToast: ctx.onToast,
     });
@@ -1060,7 +1062,7 @@ function mountInkSplitPane(
       activeStroke = null;
       if (isTauriRuntime() && finished.points.length >= 2) {
         const argb = (0xff000000 | parseInt(finished.color.replace('#', ''), 16)) >>> 0;
-        await invokeDesktop('save_ink_stroke_points', {
+        await invokeDesktopReporting('save_ink_stroke_points', {
           libraryId: ctx.libraryId,
           notebookId: pane.notebookId,
           pageIndex: pane.inkPage,
@@ -1070,7 +1072,7 @@ function mountInkSplitPane(
           baseWidth: finished.width,
           audioOffsetMs: null,
           points: finished.points,
-        });
+        }, ctx.onToast);
       }
     };
     canvas.addEventListener('pointerup', () => void finish());

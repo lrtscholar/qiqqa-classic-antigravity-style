@@ -874,7 +874,7 @@ impl StudioEngine {
         Ok(rec)
     }
 
-    /// Reviews an FSRS v7 spaced-repetition card and logs the review transaction.
+    /// Reviews an FSRS-6 spaced-repetition card and logs the review transaction.
     pub fn review_srs_card(
         &mut self,
         card: &mut SrsCard,
@@ -1188,6 +1188,15 @@ impl StudioEngine {
     /// This device's id in the op logs (needed for the LAN handshake outside the engine lock).
     pub fn lan_device_id(&self) -> String {
         self.clock.device_id().to_string()
+    }
+
+    /// The op-log folder and blob store a LAN peer reads from. Serving a peer from these
+    /// needs no engine lock: the files are append-only and readers skip a partial last frame.
+    pub fn lan_serve_sources(&self) -> LanServeSources {
+        LanServeSources {
+            ops: self.ops.clone(),
+            cas: self.cas.clone(),
+        }
     }
 
     /// Serves a LAN peer that already passed `folio_sync::lan_server_handshake`.
@@ -2409,7 +2418,7 @@ impl StudioEngine {
         Ok(self.store.list_backlinks(entity_id)?)
     }
 
-    /// Computes exact FSRS v7.0 interval previews (in days) for Again / Hard / Good / Easy.
+    /// Computes exact FSRS-6 interval previews (in days) for Again / Hard / Good / Easy.
     pub fn preview_srs_card_intervals(&self, card: &SrsCard) -> Result<folio_srs::SchedulePreview> {
         Ok(self.scheduler.preview_intervals(card, now_ms())?)
     }
@@ -3288,7 +3297,23 @@ pub struct StudioBootstrapPayload {
 }
 
 pub use folio_model::DocKind as StudioDocKind;
-pub use folio_sync::{LanPeerHello, lan_server_handshake, new_pairing_code};
+/// Read-only handles for serving a LAN peer outside the engine lock.
+#[derive(Debug, Clone)]
+pub struct LanServeSources {
+    ops: OpLogDir,
+    cas: folio_store::BlobCas,
+}
+
+impl LanServeSources {
+    /// Sends op-log tails and requested blobs to a peer that passed the handshake.
+    pub fn serve(&self, stream: std::net::TcpStream, hello: LanPeerHello) -> Result<String> {
+        Ok(folio_sync::serve_lan_sync_after_handshake(
+            stream, hello, &self.ops, &self.cas,
+        )?)
+    }
+}
+
+pub use folio_sync::{LanPeerHello, is_pairing_refusal, lan_server_handshake, new_pairing_code};
 
 #[cfg(test)]
 mod tests {
@@ -3465,13 +3490,15 @@ mod tests {
         let mut engine = StudioEngine::open(dir.path()).unwrap();
         let lib = engine.ensure_default_library().unwrap();
 
+        let settings = connector::ConnectorSettings::load_or_create(dir.path()).unwrap();
+        let token = settings.token.clone();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let client_handle = std::thread::spawn(move || {
             let mut stream = std::net::TcpStream::connect(addr).unwrap();
             let body = r#"{"items":[{"title":"Browser Captured FSRS Study","creators":[{"firstName":"Jarrett","lastName":"Ye"}],"date":"2024-03-01","DOI":"10.1145/3534678.3539081"}]}"#;
             let req = format!(
-                "POST /connector/saveItems HTTP/1.1\r\nHost: localhost\r\nOrigin: chrome-extension://abcdef\r\nX-Folio-Connector: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                "POST /connector/saveItems HTTP/1.1\r\nHost: localhost\r\nOrigin: chrome-extension://abcdef\r\nX-Folio-Connector: 1\r\nX-Folio-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
                 body.len()
             );
             stream.write_all(req.as_bytes()).unwrap();
@@ -3480,7 +3507,9 @@ mod tests {
             resp
         });
 
-        let res = connector::serve_browser_connector_once(&listener, &mut engine, &lib.id).unwrap();
+        let res =
+            connector::serve_browser_connector_once(&listener, &settings, &mut engine, &lib.id)
+                .unwrap();
         let resp = client_handle.join().unwrap();
         assert!(resp.contains("201 Created"));
         assert_eq!(res.saved, 1);
@@ -3500,15 +3529,44 @@ mod tests {
         let mut engine = StudioEngine::open(dir.path()).unwrap();
         let lib = engine.ensure_default_library().unwrap();
         let body = r#"{"items":[{"title":"Injected by a web page"}]}"#;
-        for (headers, expect) in [
+        let mut settings = connector::ConnectorSettings::load_or_create(dir.path()).unwrap();
+        let good = settings.token.clone();
+        let cases: Vec<(String, &str, bool)> = vec![
             // A web page: refused whatever it sends.
             (
-                "Origin: https://evil.example\r\nX-Folio-Connector: 1\r\nContent-Type: application/json\r\n",
+                format!("Origin: https://evil.example\r\nX-Folio-Connector: 1\r\nX-Folio-Token: {good}\r\nContent-Type: application/json\r\n"),
                 "403",
+                false,
             ),
             // A plain HTML form post (no custom header, form encoding).
-            ("Content-Type: application/x-www-form-urlencoded\r\n", "400"),
-        ] {
+            ("Content-Type: application/x-www-form-urlencoded\r\n".into(), "400", false),
+            // Another extension or local program without the token.
+            (
+                "Origin: chrome-extension://other\r\nX-Folio-Connector: 1\r\nContent-Type: application/json\r\n".into(),
+                "401",
+                false,
+            ),
+            // A wrong token.
+            (
+                "X-Folio-Connector: 1\r\nX-Folio-Token: WRONGWRONGWRONGWRONGWRON\r\nContent-Type: application/json\r\n".into(),
+                "401",
+                false,
+            ),
+            // The Zotero Connector without the opt-in.
+            (
+                "Origin: chrome-extension://zotero\r\nX-Zotero-Connector-API-Version: 3\r\nContent-Type: application/json\r\n".into(),
+                "401",
+                false,
+            ),
+            // The Zotero Connector once the user has opted in.
+            (
+                "Origin: chrome-extension://zotero\r\nX-Zotero-Connector-API-Version: 3\r\nContent-Type: application/json\r\n".into(),
+                "201",
+                true,
+            ),
+        ];
+        for (headers, expect, allow_zotero) in cases {
+            settings.allow_zotero_connector = allow_zotero;
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let req = format!(
@@ -3523,10 +3581,11 @@ mod tests {
                 resp
             });
             let res =
-                connector::serve_browser_connector_once(&listener, &mut engine, &lib.id).unwrap();
+                connector::serve_browser_connector_once(&listener, &settings, &mut engine, &lib.id)
+                    .unwrap();
             let resp = client.join().unwrap();
             assert!(resp.contains(expect), "{resp}");
-            assert_eq!(res.saved, 0);
+            assert_eq!(res.saved, usize::from(expect == "201"));
         }
     }
 

@@ -303,8 +303,9 @@ select option {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  flex: 0 0 auto;
+  width: 24px; /* WCAG 2.5.8 minimum target size */
+  height: 24px;
   border: none;
   border-radius: 4px;
   background: transparent;
@@ -551,6 +552,7 @@ select option {
   gap: 4px;
   padding: 2px 8px;
   min-height: 24px; /* WCAG 2.5.8 minimum target size */
+  min-width: 24px;
   border: 1px solid var(--q-veryverydark);
   border-radius: 4px;
   background: linear-gradient(180deg, var(--q-surface), var(--q-light));
@@ -962,6 +964,7 @@ select option {
 .q-cat-line1,
 .q-cat-line2,
 .q-cat-line3 {
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -970,7 +973,7 @@ select option {
 
 .q-cat-title {
   font-weight: 700;
-  font-size: 12.5px;
+  font-size: max(12.5px, calc(12.5px * var(--q-fs, 1)));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1077,6 +1080,7 @@ select option {
 
 .q-sub-tab {
   padding: 4px 10px;
+  min-height: 24px;
   border: 1px solid var(--q-veryverydark);
   border-bottom: none;
   border-radius: 3px 3px 0 0;

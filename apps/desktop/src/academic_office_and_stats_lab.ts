@@ -1043,6 +1043,9 @@ function ensureOfficeStatsStyles(): void {
       border-color: var(--q-link);
     }
     .aos-btn {
+      min-height: 24px;
+      min-width: 24px;
+      white-space: nowrap;
       appearance: none;
       border: 1px solid color-mix(in srgb, var(--q-text) 22%, transparent);
       background: var(--q-surface);
@@ -1108,7 +1111,7 @@ function ensureOfficeStatsStyles(): void {
         grid-template-columns: 1fr;
       }
     }
-    /* Placed after .aos-grid-2 so it wins: the PRISMA figure needs about 980px for 11px labels, so below a
+    /* Placed after .aos-grid-2 so it wins: the PRISMA figure needs about 940px for 11px labels, so below a
        two-column fit the box counts move underneath it. */
     @container (max-width: 1900px) {
       .aos-grid-2.aos-grid-figure { grid-template-columns: 1fr; }
@@ -1306,10 +1309,13 @@ function ensureOfficeStatsStyles(): void {
       max-width: 100%;
       height: auto;
     }
-    /* Publication figures keep their own layout: never shrink below actual size (labels stay >= 11px); scroll instead. */
+    /* Publication figures shrink to fit down to 940px, where the 13px labels are still 11px; below that they scroll. */
     .aos-svg-figure svg {
       max-width: none;
-      width: clamp(980px, 100%, 1300px);
+      width: clamp(940px, 100%, 1300px);
+    }
+    @container (max-width: 1000px) {
+      .aos-svg-figure { padding: 4px; }
     }
     .aos-slide-stage {
       border-radius: 10px;
@@ -3821,7 +3827,7 @@ function renderWriterSubSuite(
             <label>Authors<br/><input class="aos-input" id="aos-w-authors" style="width:100%" value="${escapeHtml(w.authors)}" /></label>
             <label>Affiliation &amp; Grant Note<br/><input class="aos-input" id="aos-w-affil" style="width:100%" value="${escapeHtml(w.affiliation)}" /></label>
             <label style="grid-column:1 / -1;">Structured Abstract<br/>
-              <textarea class="aos-textarea" id="aos-w-abs" rows="2" style="width:100%">${escapeHtml(w.abstractText)}</textarea>
+              <textarea class="aos-textarea" id="aos-w-abs" rows="2" style="width:100%;resize:vertical;line-height:1.45;">${escapeHtml(w.abstractText)}</textarea>
             </label>
           </div>
           <div class="aos-muted" style="margin-bottom:5px;">${escapeHtml(tplMeta.summary)}</div>
@@ -3997,7 +4003,7 @@ function renderWriterSubSuite(
                   )
                   .join('')}
                 <div style="display:flex;gap:4px;margin-top:4px;">
-                  <input class="aos-input" style="flex:1;padding:3px 6px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" placeholder="Reply to thread…" data-mc-reply-in="${mc.id}" />
+                  <input class="aos-input" style="flex:1;padding:3px 6px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" placeholder="Reply to thread…" aria-label="Reply to this comment thread" data-mc-reply-in="${mc.id}" />
                   <button class="aos-btn aos-btn-sm" data-mc-reply-btn="${mc.id}">Reply</button>
                 </div>
               </div>`
@@ -4043,7 +4049,21 @@ function renderWriterSubSuite(
   stage.querySelector<HTMLInputElement>('#aos-w-title')?.addEventListener('change', (e) => { w.title = (e.target as HTMLInputElement).value; saveState(state); });
   stage.querySelector<HTMLInputElement>('#aos-w-authors')?.addEventListener('change', (e) => { w.authors = (e.target as HTMLInputElement).value; saveState(state); });
   stage.querySelector<HTMLInputElement>('#aos-w-affil')?.addEventListener('change', (e) => { w.affiliation = (e.target as HTMLInputElement).value; saveState(state); });
-  stage.querySelector<HTMLTextAreaElement>('#aos-w-abs')?.addEventListener('change', (e) => { w.abstractText = (e.target as HTMLTextAreaElement).value; saveState(state); });
+  const absTa = stage.querySelector<HTMLTextAreaElement>('#aos-w-abs');
+  if (absTa) {
+    // Grow the abstract box to whole lines of its text (up to 10), so no line is ever cut in half.
+    const fitAbstract = () => {
+      const cs = getComputedStyle(absTa);
+      const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.4;
+      const chrome = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
+      absTa.style.height = 'auto';
+      const lines = Math.min(10, Math.max(2, Math.ceil((absTa.scrollHeight - chrome + 1) / line)));
+      absTa.style.height = `${Math.round(lines * line + chrome)}px`;
+    };
+    fitAbstract();
+    absTa.addEventListener('input', fitAbstract);
+    absTa.addEventListener('change', () => { w.abstractText = absTa.value; saveState(state); });
+  }
   stage.querySelector<HTMLInputElement>('#aos-w-target')?.addEventListener('change', (e) => {
     w.targetWords = Math.max(250, Number((e.target as HTMLInputElement).value) || 8000);
     saveState(state);
@@ -5734,7 +5754,7 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
   }
   if (shownReasons < p.exclusionReasons.length) wrapped.push(`+ ${p.exclusionReasons.length - shownReasons} more reason(s) in the table`);
   const reasonLines = wrapped
-    .map((l, idx) => `<text x="488" y="${388 + idx * 15}" font-size="12.5" fill="#1e293b" xml:space="preserve">${escapeXml(l)}</text>`)
+    .map((l, idx) => `<text x="488" y="${388 + idx * 15}" font-size="13" fill="#1e293b" xml:space="preserve">${escapeXml(l)}</text>`)
     .join('');
   const reasonBoxH = Math.max(114, 48 + wrapped.length * 15);
   // The other-methods arrow joins the included box from below, clear of the exclusion-reasons box.
@@ -5762,15 +5782,15 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
     <!-- Box 1L: Identified -->
     <rect x="60" y="46" width="310" height="108" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>
     <text x="74" y="68" font-size="13" font-weight="700">Records identified from (n = ${totalIdentified}):</text>
-    <text x="80" y="92" font-size="12.5" fill="#1e293b">• Databases (n = ${p.dbCount})</text>
-    <text x="80" y="112" font-size="12.5" fill="#1e293b">• Registers (n = ${p.regCount})</text>
+    <text x="80" y="92" font-size="13" fill="#1e293b">• Databases (n = ${p.dbCount})</text>
+    <text x="80" y="112" font-size="13" fill="#1e293b">• Registers (n = ${p.regCount})</text>
 
     <!-- Box 1R: Removed before screening -->
     <rect x="472" y="46" width="290" height="108" rx="6" fill="#fff7ed" stroke="#ea580c" stroke-width="1.3"/>
     <text x="486" y="68" font-size="13" font-weight="700" fill="#7c2d12">Removed before screening (n = ${totalPreRemoved}):</text>
-    <text x="490" y="88" font-size="12.5" fill="#1e293b">• Duplicate records (n = ${p.dupRemoved})</text>
-    <text x="490" y="106" font-size="12.5" fill="#1e293b">• Automation ineligible (n = ${p.autoRemoved})</text>
-    <text x="490" y="124" font-size="12.5" fill="#1e293b">• Other reasons (n = ${p.otherPreRemoved})</text>
+    <text x="490" y="88" font-size="13" fill="#1e293b">• Duplicate records (n = ${p.dupRemoved})</text>
+    <text x="490" y="106" font-size="13" fill="#1e293b">• Automation ineligible (n = ${p.autoRemoved})</text>
+    <text x="490" y="124" font-size="13" fill="#1e293b">• Other reasons (n = ${p.otherPreRemoved})</text>
     <line x1="370" y1="100" x2="469" y2="100" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
 
     <!-- Box 2L: Screened -->
@@ -5782,7 +5802,7 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
     <!-- Box 2R: Excluded at title/abstract -->
     <rect x="472" y="182" width="290" height="62" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>
     <text x="486" y="208" font-size="13" font-weight="700" fill="#7f1d1d">Records excluded at screening</text>
-    <text x="486" y="227" font-size="12.5" fill="#1e293b">(n = ${p.screenExcluded})</text>
+    <text x="486" y="227" font-size="13" fill="#1e293b">(n = ${p.screenExcluded})</text>
     <line x1="370" y1="213" x2="469" y2="213" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
 
     <!-- Box 3L: Sought for retrieval -->
@@ -5794,7 +5814,7 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
     <!-- Box 3R: Not retrieved -->
     <rect x="472" y="272" width="290" height="58" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>
     <text x="486" y="297" font-size="13" font-weight="700" fill="#7f1d1d">Reports not retrieved</text>
-    <text x="486" y="315" font-size="12.5" fill="#1e293b">(n = ${p.notRetrieved})</text>
+    <text x="486" y="315" font-size="13" fill="#1e293b">(n = ${p.notRetrieved})</text>
     <line x1="370" y1="301" x2="469" y2="301" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
 
     <!-- Box 4L: Assessed for eligibility -->
@@ -5812,15 +5832,15 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
     <!-- Box 5L: Included -->
     <line x1="215" y1="442" x2="215" y2="468" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
     <rect x="60" y="472" width="310" height="70" rx="6" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.8"/>
-    <text x="74" y="497" font-size="12.5" font-weight="700" fill="#14532d">Studies included in review (n = ${p.studiesIncluded})</text>
-    <text x="74" y="518" font-size="12.5" fill="#14532d">Reports of included studies (n = ${p.reportsIncluded})</text>
+    <text x="74" y="497" font-size="13" font-weight="700" fill="#14532d">Studies included in review (n = ${p.studiesIncluded})</text>
+    <text x="74" y="518" font-size="13" fill="#14532d">Reports of included studies (n = ${p.reportsIncluded})</text>
 
     <!-- Right column: identification via other methods -->
-    <text x="935" y="38" text-anchor="middle" font-size="12.5" font-weight="700" fill="#475569">Other methods</text>
+    <text x="935" y="38" text-anchor="middle" font-size="13" font-weight="700" fill="#475569">Other methods</text>
     <rect x="790" y="46" width="290" height="108" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>
     <text x="804" y="68" font-size="13" font-weight="700">Records identified from:</text>
-    <text x="810" y="92" font-size="12.5" fill="#1e293b">websites, organisations and</text>
-    <text x="810" y="110" font-size="12.5" fill="#1e293b">citation searching (n = ${otherSought})</text>
+    <text x="810" y="92" font-size="13" fill="#1e293b">websites, organisations and</text>
+    <text x="810" y="110" font-size="13" fill="#1e293b">citation searching (n = ${otherSought})</text>
     <line x1="935" y1="154" x2="935" y2="178" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
     <rect x="790" y="182" width="290" height="62" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>
     <text x="804" y="208" font-size="13" font-weight="700">Reports sought for retrieval</text>
@@ -5828,11 +5848,11 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
     <line x1="935" y1="244" x2="935" y2="268" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
     <rect x="790" y="272" width="290" height="58" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>
     <text x="804" y="297" font-size="13" font-weight="700" fill="#7f1d1d">Reports not retrieved</text>
-    <text x="804" y="315" font-size="12.5" fill="#1e293b">(n = ${otherNotRetrieved})</text>
+    <text x="804" y="315" font-size="13" fill="#1e293b">(n = ${otherNotRetrieved})</text>
     <rect x="790" y="358" width="290" height="84" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>
     <text x="804" y="384" font-size="13" font-weight="700">Reports assessed for eligibility</text>
     <text x="804" y="402" font-size="13" fill="#1e3a8a" font-weight="600">(n = ${otherAssessed})</text>
-    <text x="804" y="426" font-size="12.5" fill="#7f1d1d">Reports excluded (n = ${otherExcluded})</text>
+    <text x="804" y="426" font-size="13" fill="#7f1d1d">Reports excluded (n = ${otherExcluded})</text>
     <line x1="935" y1="330" x2="935" y2="354" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
     <path d="M 935 442 L 935 ${joinY} L 215 ${joinY} L 215 546" fill="none" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>
   </svg>`;
@@ -6236,8 +6256,8 @@ function renderPrismaStatsSubSuite(
               </select>
             </div>
             <div style="display:grid;grid-template-columns:2fr 1fr;gap:6px;margin-bottom:6px;">
-              <input class="aos-input" id="aos-pr-ptitle" value="${escapeHtml(ps.protocolTitle)}" placeholder="Protocol Title"/>
-              <input class="aos-input" id="aos-pr-pregid" value="${escapeHtml(ps.protocolRegId)}" placeholder="PROSPERO / OSF ID"/>
+              <input class="aos-input" id="aos-pr-ptitle" value="${escapeHtml(ps.protocolTitle)}" placeholder="Protocol Title" aria-label="Protocol title"/>
+              <input class="aos-input" id="aos-pr-pregid" value="${escapeHtml(ps.protocolRegId)}" placeholder="PROSPERO / OSF ID" aria-label="Protocol registration ID (PROSPERO or OSF)"/>
             </div>
             ${fwKeys
               .map(

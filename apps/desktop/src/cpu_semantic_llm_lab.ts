@@ -2719,6 +2719,9 @@ function ensureCpuAiLabStyles(): void {
       align-items: center;
     }
     .cai-btn {
+      min-height: 24px;
+      min-width: 24px;
+      white-space: nowrap;
       appearance: none;
       background: var(--q-light);
       color: var(--q-text);

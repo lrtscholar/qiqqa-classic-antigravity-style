@@ -617,3 +617,40 @@ export function desktopStep<T>(
 ): Promise<DesktopStepResult<T>> {
   return runDesktopStep<T>(invokeDesktopOrThrow, cmd, args, what, report);
 }
+
+const SAVE_WHAT: Record<string, string> = {
+  save_note_markdown: 'save the note',
+  save_canvas_json: 'save the brainstorm board',
+  save_ink_stroke_points: 'save the ink stroke',
+  delete_ink_stroke: 'delete the ink stroke',
+  push_stylus_batch: 'record stylus input',
+  mark_document_ocr_complete: 'save the OCR text',
+  create_library: 'create the library',
+  generate_annotation_report_md: 'build the annotation report',
+  synthesize_read_aloud_audio: 'generate the read-aloud audio',
+  open_workspace_pane_window: 'open the window',
+  open_portal_window: 'open the portal window',
+  capture_browser_json: 'run the connector test',
+  read_text_file: 'read the file',
+  run_expedition_and_autotags: 'run Expedition',
+};
+let lastBackgroundFailureMs = 0;
+
+/**
+ * Like invokeDesktop (returns null on failure), but tells the user when a save or other change
+ * failed. Repeated background failures (for example ink autosave) are reported at most every 20 s.
+ */
+export async function invokeDesktopReporting<T>(
+  cmd: string,
+  args: Record<string, unknown> | undefined,
+  report: (message: string) => void
+): Promise<T | null> {
+  if (!isTauriRuntime()) return null;
+  const res = await runDesktopStep<T>(invokeDesktopOrThrow, cmd, args, SAVE_WHAT[cmd] ?? cmd.replace(/_/g, ' '), (msg) => {
+    const now = Date.now();
+    if (now - lastBackgroundFailureMs < 20_000) return;
+    lastBackgroundFailureMs = now;
+    report(msg);
+  });
+  return res.ok ? res.value : null;
+}

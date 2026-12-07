@@ -46,7 +46,7 @@ pub struct SchedulePreview {
     pub easy_days: f32,
 }
 
-/// FSRS v7.0 scheduler wrapper with zero Burn/PyTorch runtime overhead.
+/// FSRS-6 scheduler wrapper (fsrs crate 7.x) with zero Burn/PyTorch runtime overhead.
 pub struct SrsScheduler {
     fsrs: FSRS,
     desired_retention: f32,
@@ -54,13 +54,17 @@ pub struct SrsScheduler {
 
 impl Default for SrsScheduler {
     fn default() -> Self {
-        Self::with_defaults(0.90).expect("default FSRS v7 parameters are valid")
+        Self::with_defaults(0.90).expect("default FSRS-6 parameters are valid")
     }
 }
 
 impl SrsScheduler {
+    /// FSRS-6 with its published default weights. `FSRS::default()` in fsrs 7.x would select the
+    /// newer 34-parameter FSRS-7 model; the app, its labels and the browser preview all use FSRS-6,
+    /// which is also what Anki uses.
     pub fn with_defaults(desired_retention: f32) -> Result<Self> {
-        let fsrs = FSRS::default();
+        let fsrs = FSRS::new(&fsrs::FSRS6_DEFAULT_PARAMETERS)
+            .map_err(|e| SrsError::Fsrs(format!("{e:?}")))?;
         Ok(Self {
             fsrs,
             desired_retention: desired_retention.clamp(0.70, 0.98),
@@ -545,7 +549,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fsrs_v7_schedules_and_apkg_roundtrips() {
+    fn fsrs6_schedules_and_apkg_roundtrips() {
         let sched = SrsScheduler::with_defaults(0.90).unwrap();
         let card = card_from_highlight(
             "deck1",
@@ -563,7 +567,13 @@ mod tests {
             .review_card(&card, ReviewRating::Good, 3200, t0)
             .unwrap();
         assert_eq!(updated.reps, 1);
-        assert!(updated.stability > 0.0);
+        // FSRS-6 default weights: a first "Good" review starts at stability w[2] = 2.3065 days,
+        // the same value the browser preview (fsrs6_core.ts) uses.
+        assert!(
+            (updated.stability - 2.3065).abs() < 0.01,
+            "{}",
+            updated.stability
+        );
         assert!(updated.due_at_ms > t0);
         assert_eq!(log.rating, 3);
 

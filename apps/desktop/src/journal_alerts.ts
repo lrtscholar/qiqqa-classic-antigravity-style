@@ -197,10 +197,12 @@ export const RESEARCH_FIELDS: ResearchFieldDef[] = [
   },
 ];
 
-// ABDC tiers follow the ABDC Journal Quality List 2022. ABDC published a 2025 list in March 2026
-// (e.g. British Journal of Management moved from A to A*); the UI says so and links to the official list.
+// ABDC tiers follow the ABDC Journal Quality List 2022. ABDC published the 2025 list in March 2026
+// (announcement: https://abdc.edu.au/2026/03/ ; review report dated 26 March 2026:
+// https://abdc.edu.au/wp-content/uploads/2026/03/JQL-Review-2025-report-26.03.26.pdf). The UI says so and links there.
 export const ABDC_EDITION_NOTE =
-  'ABDC tiers from the 2022 Journal Quality List. ABDC released a 2025 list in March 2026 that changed some tiers; check abdc.edu.au before relying on one.';
+  'ABDC tiers from the 2022 Journal Quality List. ABDC released a 2025 list in March 2026 that changed some tiers; check the official list before relying on one.';
+export const ABDC_2025_ANNOUNCEMENT_URL = 'https://abdc.edu.au/2026/03/';
 export const FLAGSHIP_JOURNALS: PresetJournalDef[] = [
   // 1. Nature & Science Multidisciplinary
   { id: 'nature', fieldId: 'nature_science', title: 'Nature', shortTitle: 'Nature', issn: '0028-0836', publisher: 'Springer Nature', rank: 'Nature/Science' },
@@ -1097,7 +1099,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
             </button>
           </div>
         </div>
-        <p class="jw-edition-note" style="margin:4px 0 0;padding:0 16px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(ABDC_EDITION_NOTE)}</p>
+        <p class="jw-edition-note" style="margin:4px 0 0;padding:0 16px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(ABDC_EDITION_NOTE)} <a class="q-hyperlink" href="${ABDC_2025_ANNOUNCEMENT_URL}" target="_blank" rel="noopener noreferrer" style="color:var(--q-link);">ABDC 2025 list announcement ↗</a></p>
 
         <!-- Instant Local Filter Bar (Selects strictly among already-downloaded articles in < 1ms!) -->
         <div style="padding:7px 12px;background:var(--q-surface);border-bottom:1px solid var(--q-verydark);display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -1169,7 +1171,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
 
         <!-- Main Body: Left ABDC Field & Author Watch Rail + Right Instant View -->
         <div style="flex:1;min-height:0;display:flex;overflow:hidden;">
-          <div style="width:272px;border-right:1px solid var(--q-veryverydark);background:var(--q-base);padding:10px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;flex-shrink:0;">
+          <div style="width:clamp(272px, 16vw, 340px);border-right:1px solid var(--q-veryverydark);background:var(--q-base);padding:10px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;flex-shrink:0;">
             <div>
               <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;text-transform:uppercase;color:var(--q-muted);margin-bottom:5px;">ABDC Fields &amp; Nature/Science</div>
               <div style="display:flex;flex-direction:column;gap:3px;">
@@ -1224,7 +1226,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
                   .join('')}
               </div>
               <div style="display:flex;gap:4px;">
-                <input id="jw-author-input" value="${escapeHtml(draftAuthorWatch)}" placeholder="Add surname (e.g. Teece)..." style="flex:1;min-width:0;padding:3px 6px;font-size:max(11px, calc(11px * var(--q-fs, 1)));" />
+                <input id="jw-author-input" value="${escapeHtml(draftAuthorWatch)}" placeholder="Add surname (e.g. Teece)..." aria-label="Author surname to watch" style="flex:1;min-width:0;padding:3px 6px;font-size:max(11px, calc(11px * var(--q-fs, 1)));" />
                 <button class="aug-small-btn" id="jw-add-author">+</button>
               </div>
             </div>
@@ -1251,7 +1253,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
               </div>
               <div style="padding:8px;background:var(--q-surface);border:1px solid var(--q-verydark);border-radius:5px;display:flex;flex-direction:column;gap:5px;">
                 <div style="font-weight:700;font-size:max(11px, calc(11px * var(--q-fs, 1)));">+ Save Filter or Custom ISSN</div>
-                <input id="jw-new-input" value="${escapeHtml(draftAlertInput)}" placeholder="Topic or ISSN (0001-4273)..." style="padding:4px 6px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" />
+                <input id="jw-new-input" value="${escapeHtml(draftAlertInput)}" placeholder="Topic or ISSN (0001-4273)..." aria-label="Topic or ISSN to watch" style="padding:4px 6px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" />
                 <button class="aug-small-btn primary" id="jw-add-alert">+ Save Filter Preset</button>
               </div>
               ${
@@ -1303,10 +1305,12 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
 
                 ${
                   filtered.length === 0
-                    ? `<div style="padding:28px;text-align:center;color:var(--q-muted);background:var(--q-surface);border:1px dashed var(--q-verydark);border-radius:6px;">
+                    ? `<div style="padding:clamp(28px, 6vh, 72px) 28px;text-align:center;color:var(--q-text);background:var(--q-surface);border:1px dashed var(--q-verydark);border-radius:6px;font-size:max(13px, calc(14px * var(--q-fs, 1)));line-height:1.55;max-width:760px;margin:clamp(12px, 8vh, 120px) auto 0;">
                         ${
                           totalPool === 0
-                            ? 'No articles downloaded yet. Sync once while online to download the latest real Crossref records for these journals; after that every filter here runs offline.'
+                            ? `<div style="font-weight:700;font-size:1.15em;margin-bottom:6px;">No articles downloaded yet</div>
+                               <div style="color:var(--q-muted);margin-bottom:14px;">Sync once while online to download the latest Crossref records for these journals. After that, every filter here runs offline on your saved copy.</div>
+                               <button class="aug-small-btn primary" id="jw-empty-sync" style="font-size:inherit;padding:6px 14px;">${syncingNow ? '↻ Syncing…' : '↻ Sync now'}</button>`
                             : `No downloaded articles match your current filter combination. Click <strong>↺ Clear Filters</strong> to view all ${totalPool} downloaded ABDC A*/A &amp; Nature/Science articles.`
                         }
                       </div>`
@@ -1670,6 +1674,9 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
     });
 
     // Explicit Crossref Batch Sync button (the ONLY place network calls run when user requests fresh sync!)
+    container.querySelector('#jw-empty-sync')?.addEventListener('click', () => {
+      container.querySelector<HTMLButtonElement>('#jw-sync-pool')?.click();
+    });
     container.querySelector('#jw-sync-pool')?.addEventListener('click', async () => {
       if (syncingNow) return;
       syncingNow = true;

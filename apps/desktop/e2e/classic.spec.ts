@@ -95,10 +95,12 @@ test('crowded tab strips offer a list of every tab, and the status bar never cut
     'Open Qiqqa BibTeX Sniffer Wizard',
     'Open Discovery',
     'Open Submission Desk',
-    'Open Citation Galaxy',
+    'Citation Galaxy',
   ]) {
     await runPaletteAction(page, action);
   }
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#qcp-input')).toBeHidden();
   await page.waitForTimeout(400);
   const strip = page.locator('.dtl-tabs-scroll').first();
   const overflowing = await strip.evaluate((el) => el.scrollWidth > el.clientWidth + 2);

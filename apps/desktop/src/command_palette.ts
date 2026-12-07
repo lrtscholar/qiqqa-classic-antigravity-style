@@ -209,24 +209,31 @@ export function openUniversalCommandPalette(opts: {
         .sort((a, b) => (mruBoost.get(b.id) ?? 0) - (mruBoost.get(a.id) ?? 0))
         .slice(0, 32);
     } else {
-      currentMatches = pool
-        .map((item) => {
-          const sTitle = scoreFuzzyCandidate(cleanQ, item.title) * 1.4;
-          const sFull = scoreFuzzyCandidate(
-            cleanQ,
-            `${item.title} ${item.category} ${item.subtitle} ${item.keywords ?? ''}`
-          );
-          const best = Math.max(sTitle, sFull);
-          const total = best > 0 ? best + (mruBoost.get(item.id) ?? 0) * 0.4 : 0;
-          return { item, total };
-        })
-        .filter((x) => x.total > 0)
-        .sort((a, b) => b.total - a.total)
-        .slice(0, 35)
-        .map((x) => x.item);
+      currentMatches = rank(pool, cleanQ);
+      // "Open Citation Galaxy" should find "Citation Galaxy & Litmaps" even if the title has no "Open".
+      const withoutVerb = cleanQ.replace(/^(open|show|go to|launch)\s+/i, '');
+      if (currentMatches.length === 0 && withoutVerb !== cleanQ && withoutVerb) currentMatches = rank(pool, withoutVerb);
     }
     if (activeIdx >= currentMatches.length) activeIdx = 0;
   };
+
+  function rank(pool: typeof allPool, cleanQ: string) {
+    return pool
+      .map((item) => {
+        const sTitle = scoreFuzzyCandidate(cleanQ, item.title) * 1.4;
+        const sFull = scoreFuzzyCandidate(
+          cleanQ,
+          `${item.title} ${item.category} ${item.subtitle} ${item.keywords ?? ''}`
+        );
+        const best = Math.max(sTitle, sFull);
+        const total = best > 0 ? best + (mruBoost.get(item.id) ?? 0) * 0.4 : 0;
+        return { item, total };
+      })
+      .filter((x) => x.total > 0)
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 35)
+      .map((x) => x.item);
+  }
 
   const paintResults = () => {
     computeMatches();

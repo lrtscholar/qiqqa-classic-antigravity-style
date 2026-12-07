@@ -43,6 +43,8 @@ struct AppState {
     stylus: StylusTelemetryRing,
     lan_listener_active: Arc<AtomicBool>,
     lan_pairing_code: Mutex<String>,
+    connector: Arc<Mutex<folio_app::connector::ConnectorSettings>>,
+    data_dir: PathBuf,
 }
 
 /// Persists the unified studio-suite snapshot (Obsidian vault, Notion DBs, Anki decks, Writer,
@@ -691,13 +693,12 @@ fn start_lan_sync_listener(
         .local_addr()
         .map(|a| a.to_string())
         .unwrap_or_else(|_| bind_addr.clone());
-    let engine_arc = Arc::clone(&state.engine);
     let active_flag = Arc::clone(&state.lan_listener_active);
     let handle = app.clone();
-    let local_device = engine_arc
-        .lock()
-        .map_err(|e| e.to_string())?
-        .lan_device_id();
+    let (local_device, sources) = {
+        let eng = state.engine.lock().map_err(|e| e.to_string())?;
+        (eng.lan_device_id(), eng.lan_serve_sources())
+    };
 
     let _ = std::thread::Builder::new()
         .name("folio-lan-sync".into())
@@ -718,9 +719,9 @@ fn start_lan_sync_listener(
                             &local_device,
                         ) {
                             Ok(hello) => {
-                                let synced_peer = engine_arc.lock().ok().and_then(|eng| {
-                                    eng.serve_lan_after_handshake(stream, hello).ok()
-                                });
+                                // Serving reads append-only files, so it needs no engine lock and
+                                // a slow peer cannot freeze the app.
+                                let synced_peer = sources.serve(stream, hello).ok();
                                 stop_reason = match synced_peer {
                                     Some(peer_id) => {
                                         let _ = handle.emit("folio://lan-peer-synced", &peer_id);
@@ -734,6 +735,8 @@ fn start_lan_sync_listener(
                                 // The pairing code is single-use: stop after one paired session.
                                 break;
                             }
+                            // Port scans, dropped and silent connections are not pairing attempts.
+                            Err(e) if !folio_app::is_pairing_refusal(&e) => {}
                             Err(_) => {
                                 failed_attempts += 1;
                                 if failed_attempts >= 5 {
@@ -987,6 +990,54 @@ fn generate_latex_source(
 ) -> Result<String, String> {
     let engine = state.engine.lock().map_err(|e| e.to_string())?;
     Ok(engine.build_latex_manuscript(&title, &authors, &body_md, &bib_filename))
+}
+
+/// Returns the browser connector token and options, for the Settings panel.
+#[tauri::command]
+fn get_connector_settings(
+    state: State<'_, AppState>,
+) -> Result<folio_app::connector::ConnectorSettings, String> {
+    Ok(state.connector.lock().map_err(|e| e.to_string())?.clone())
+}
+
+/// Replaces the connector token; extensions holding the old token can no longer save.
+#[tauri::command]
+fn regenerate_connector_token(
+    state: State<'_, AppState>,
+) -> Result<folio_app::connector::ConnectorSettings, String> {
+    let mut s = state.connector.lock().map_err(|e| e.to_string())?;
+    s.regenerate_token();
+    s.save(&state.data_dir).map_err(|e| e.to_string())?;
+    Ok(s.clone())
+}
+
+/// Turns on or off saving from the Zotero Connector, which cannot send the token.
+#[tauri::command]
+fn set_connector_allow_zotero(
+    state: State<'_, AppState>,
+    allow: bool,
+) -> Result<folio_app::connector::ConnectorSettings, String> {
+    let mut s = state.connector.lock().map_err(|e| e.to_string())?;
+    s.allow_zotero_connector = allow;
+    s.save(&state.data_dir).map_err(|e| e.to_string())?;
+    Ok(s.clone())
+}
+
+/// Checks the running connector on 127.0.0.1:23119 the way the extension does; saves nothing.
+#[tauri::command]
+fn ping_browser_connector(
+    state: State<'_, AppState>,
+) -> Result<folio_app::connector::ConnectorPing, String> {
+    let token = state
+        .connector
+        .lock()
+        .map_err(|e| e.to_string())?
+        .token
+        .clone();
+    Ok(folio_app::connector::ping_connector(
+        "127.0.0.1:23119",
+        &token,
+    ))
 }
 
 #[tauri::command]
@@ -1643,8 +1694,14 @@ pub fn run() {
             let default_lib = engine.ensure_default_library().map_err(|e| e.to_string())?;
             let lib_id = default_lib.id.clone();
 
+            let connector_settings = Arc::new(Mutex::new(
+                folio_app::connector::ConnectorSettings::load_or_create(&data_dir)
+                    .map_err(|e| e.to_string())?,
+            ));
             let shared_engine = Arc::new(Mutex::new(engine));
             app.manage(AppState {
+                connector: Arc::clone(&connector_settings),
+                data_dir: data_dir.clone(),
                 engine: Arc::clone(&shared_engine),
                 stylus: StylusTelemetryRing::default(),
                 lan_listener_active: Arc::new(AtomicBool::new(false)),
@@ -1656,15 +1713,21 @@ pub fn run() {
                 let eng = Arc::clone(&shared_engine);
                 let handle = app.handle().clone();
                 let capture_lib = lib_id.clone();
+                let settings = Arc::clone(&connector_settings);
                 let _ = std::thread::Builder::new()
                     .name("folio-browser-capture".into())
                     .spawn(move || {
                         if let Ok(listener) = std::net::TcpListener::bind("127.0.0.1:23119") {
                             for stream in listener.incoming().flatten() {
+                                // Read the current token for each request, so a new token applies at once.
+                                let Ok(current) = settings.lock().map(|s| s.clone()) else {
+                                    continue;
+                                };
                                 // Read and check the request first; lock the engine only to save.
                                 let res =
                                     folio_app::connector::handle_browser_connector_stream_with(
                                         stream,
+                                        &current,
                                         |payload| {
                                             let mut guard = eng.lock().map_err(|_| {
                                                 folio_app::AppError::Io(std::io::Error::other(
@@ -1787,6 +1850,10 @@ pub fn run() {
             generate_pandoc_source,
             generate_latex_source,
             capture_browser_json,
+            get_connector_settings,
+            ping_browser_connector,
+            regenerate_connector_token,
+            set_connector_allow_zotero,
             import_classic_qiqqa,
             import_zotero_local,
             sync_cloud_folder_ops,

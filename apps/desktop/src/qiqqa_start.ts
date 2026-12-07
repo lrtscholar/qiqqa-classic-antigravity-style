@@ -1147,6 +1147,7 @@ function renderHomeHubGrid(
           <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px;">
             <input
               id="sp-todo-in"
+              aria-label="Add a research task"
               list="sp-citekey-dl"
               placeholder="Add research task (mention @citekey to link paper)..."
               style="flex:1;min-width:170px;padding:5px 8px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-verylight);color:var(--q-text);font-size:12px;"

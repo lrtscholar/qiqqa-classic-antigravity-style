@@ -1745,7 +1745,11 @@ export function mountAdaptiveSidebarStage(
     panelBox.className = 'q-resizable-sidebar-box';
     const maxStageSideW =
       measuredW > 320 ? Math.max(180, Math.floor(measuredW * 0.44)) : cfg.maxWidthPx;
-    panelBox.style.width = `${Math.min(cfg.widthPx, maxStageSideW)}px`;
+    // A sidebar left at its default width grows with the wide-screen text factor, so its larger text still fits.
+    const wideFactor = typeof window === 'undefined' ? 1 : Math.max(1, Math.min(1.4, window.innerWidth / 1600));
+    const effectiveW =
+      cfg.widthPx === cfg.defaultWidthPx ? Math.min(cfg.maxWidthPx, Math.round(cfg.defaultWidthPx * wideFactor)) : cfg.widthPx;
+    panelBox.style.width = `${Math.min(effectiveW, maxStageSideW)}px`;
     panelBox.innerHTML = renderSidebarHeaderBarHtml(spec.id);
     const bodyHost = document.createElement('div');
     bodyHost.className = 'q-resizable-sidebar-body';

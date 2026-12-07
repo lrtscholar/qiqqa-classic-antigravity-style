@@ -1,6 +1,7 @@
 import { setBibDetailsLookup } from './bib_details';
 import { localYmd } from './date_local';
 import { checkCitationLink } from './citation_link';
+import { computeFsrs6PreviewAllRatings } from './fsrs6_core';
 import { inferBibType } from './citation_format';
 import { openStudioModal } from './ui_modal';
 import {
@@ -11,6 +12,7 @@ import {
   invokeDesktop,
   invokeDesktopOrThrow,
   desktopStep,
+  invokeDesktopReporting,
   isTauriRuntime,
   listenDesktopEvent,
   mapNativeDocToRecord,
@@ -427,6 +429,7 @@ interface AppState {
   modelPacks: ModelPackRow[];
   lastSyncInfo: string;
   daemonStatus: { browserCapture: string; lanListener: string };
+  connectorSettings: { token: string; allowZoteroConnector: boolean } | null;
   toast: string;
 }
 
@@ -640,6 +643,7 @@ const state: AppState = {
   modelPacks: structuredClone(DEFAULT_MODEL_PACKS),
   lastSyncInfo:
     'Cloud-Folder Safe Mode: ops/<device>.jsonl append-only · 0 conflicts · BLAKE3 CAS intact',
+  connectorSettings: null,
   daemonStatus: {
     browserCapture: isTauriRuntime() ? 'Active on http://127.0.0.1:23119' : 'Not available in the browser preview (desktop app only)',
     lanListener: 'Not running',
@@ -705,6 +709,8 @@ async function hydrateFromNativeDesktop(silent = false, targetLibraryId?: string
     state.activeInkPage = 0;
   }
   state.watchFolders = boot.watch_folders ?? [];
+  state.connectorSettings =
+    (await invokeDesktop<{ token: string; allowZoteroConnector: boolean }>('get_connector_settings')) ?? state.connectorSettings;
   state.audioRecordings = boot.audio_recordings ?? [];
   if (boot.model_packs && boot.model_packs.length > 0) {
     state.modelPacks = boot.model_packs;
@@ -2180,7 +2186,7 @@ function buildPaletteActions(): PaletteActionItem[] {
     {
       id: 'nav:srs',
       category: 'Quick Navigation',
-      title: 'Open FSRS v7 Active Recall Flashcards',
+      title: 'Open FSRS-6 flashcards',
       subtitle: `${state.srsCards.length} cards in deck · AnkiConnect compatible`,
       iconName: 'cards',
       onExecute: () => openToolMdiTab('srs'),
@@ -3119,10 +3125,10 @@ async function handleCreateLibrary(defaultDesc = 'Local Portable Qiqqa Vault') {
   const name = window.prompt('New Library Name:', 'PhD Systematic Review');
   if (!name || !name.trim()) return;
   if (isTauriRuntime()) {
-    const created = await invokeDesktop<LibraryRecord>('create_library', {
+    const created = await invokeDesktopReporting<LibraryRecord>('create_library', {
       title: name.trim(),
       description: defaultDesc,
-    });
+    }, setToast);
     if (created) {
       await hydrateFromNativeDesktop(false, created.id);
       openToolMdiTab('library');
@@ -3396,10 +3402,10 @@ async function handleRunDuplicateAudit() {
 
 async function handleGenerateAnnotationReport() {
   if (isTauriRuntime()) {
-    const rep = await invokeDesktop<[number, string]>('generate_annotation_report_md', {
+    const rep = await invokeDesktopReporting<[number, string]>('generate_annotation_report_md', {
       libraryId: state.activeLibraryId,
       title: `${state.libraries.find((l) => l.id === state.activeLibraryId)?.title ?? 'Research Library'} — Annotation Report`,
-    });
+    }, setToast);
     if (rep) {
       const outPath = await pickNativeSavePath({
         title: 'Save Markdown Annotation Report',
@@ -3470,7 +3476,7 @@ function saveHighlightAndNote(doc: DocRecord, quote: string, colorHex: string, l
       setToast
     );
   }
-  setToast(`Saved highlight on @${doc.citekey} (${loc})`);
+  setToast(`Highlighted on @${doc.citekey} (${loc}).`);
   if (state.tab !== 'reader') {
     renderWorkspace();
   }
@@ -3510,11 +3516,11 @@ async function toggleKokoroReadAloud(doc: DocRecord, fullTextOverride?: string) 
   }
   state.ttsPlaying = true;
   const speakText = (fullTextOverride && fullTextOverride.trim()) || doc.abstract_text || doc.title;
-  const synth = await invokeDesktop<SynthesizedAudioResult>('synthesize_read_aloud_audio', {
+  const synth = await invokeDesktopReporting<SynthesizedAudioResult>('synthesize_read_aloud_audio', {
     text: speakText,
     voiceId: 'af_heart',
     speed: 1.0,
-  });
+  }, setToast);
   if (synth?.wav_base64) {
     const wavBytes = base64ToBytes(synth.wav_base64);
     const copy = new Uint8Array(wavBytes.length);
@@ -3636,22 +3642,26 @@ function dropDocsIntoBrainstorm(docs: DocRecord[]) {
 async function refreshExpeditionFromRust(numThemes: number) {
   state.expeditionState.numThemes = numThemes;
   if (isTauriRuntime()) {
-    const exp = await invokeDesktop<ExpeditionDto>('run_expedition_and_autotags', {
-      libraryId: state.activeLibraryId,
-      numThemes,
-      whitelist: state.autoTagRules.whitelist,
-      blacklist: state.autoTagRules.blacklist,
-      persistTags: true,
-    });
-    if (exp) {
-      state.liveExpedition = exp;
-      await hydrateFromNativeDesktop(true);
-      setToast(`Refreshed Qiqqa Expedition (${exp.themes.length} themes · ${exp.tags_updated} AutoTags)`);
-      renderWorkspace();
-      return;
-    }
+    const exp = await desktopStep<ExpeditionDto>(
+      'run_expedition_and_autotags',
+      {
+        libraryId: state.activeLibraryId,
+        numThemes,
+        whitelist: state.autoTagRules.whitelist,
+        blacklist: state.autoTagRules.blacklist,
+        persistTags: true,
+      },
+      'run Expedition',
+      setToast
+    );
+    if (!exp.ok) return;
+    state.liveExpedition = exp.value;
+    await hydrateFromNativeDesktop(true);
+    setToast(`Expedition found ${exp.value.themes.length} themes and updated automatic tags on ${exp.value.tags_updated} papers.`);
+    renderWorkspace();
+    return;
   }
-  setToast(`Recomputed Qiqqa Expedition across ${state.docs.length} documents (${numThemes} themes)`);
+  setToast('Expedition runs in the desktop app; nothing was computed in this browser preview.');
   renderWorkspace();
 }
 
@@ -3667,7 +3677,7 @@ async function popOutDockTabFloating(tab: DockTab) {
         ? 'note'
         : tab.kind
       : 'citnet';
-  const opened = await invokeDesktop<boolean>('open_workspace_pane_window', {
+  const opened = await invokeDesktopReporting<boolean>('open_workspace_pane_window', {
     paneId: tab.id,
     kind: paneKind,
     libraryId: state.activeLibraryId,
@@ -3676,7 +3686,7 @@ async function popOutDockTabFloating(tab: DockTab) {
     noteId: state.activeNoteId ?? null,
     notebookId: state.activeNotebookId ?? null,
     title: `${tab.title} — Floating Qiqqa Window`,
-  });
+  }, setToast);
   if (!isTauriRuntime() && !opened) {
     window.open(
       `/?view=pane&kind=${paneKind}&lib=${encodeURIComponent(state.activeLibraryId)}`,
@@ -3688,7 +3698,7 @@ async function popOutDockTabFloating(tab: DockTab) {
 }
 
 async function popOutDocFloating(doc: DocRecord, page: number) {
-  const opened = await invokeDesktop<boolean>('open_workspace_pane_window', {
+  const opened = await invokeDesktopReporting<boolean>('open_workspace_pane_window', {
     paneId: `float-${doc.id}`,
     kind: 'doc',
     libraryId: state.activeLibraryId,
@@ -3697,7 +3707,7 @@ async function popOutDocFloating(doc: DocRecord, page: number) {
     noteId: null,
     notebookId: null,
     title: `${doc.title.slice(0, 42)} (p.${page})`,
-  });
+  }, setToast);
   if (!isTauriRuntime() && !opened) {
     window.open(
       `/?view=pane&kind=doc&lib=${encodeURIComponent(state.activeLibraryId)}&doc=${encodeURIComponent(doc.id)}&page=${page}`,
@@ -3709,12 +3719,12 @@ async function popOutDocFloating(doc: DocRecord, page: number) {
 }
 
 async function popOutPortalWindow(doc: DocRecord, page: number) {
-  const res = await invokeDesktop<boolean>('open_portal_window', {
+  const res = await invokeDesktopReporting<boolean>('open_portal_window', {
     portalId: `portal-${doc.id}-${page}`,
     title: `${doc.title.slice(0, 38)} (p.${page})`,
     targetDocId: doc.id,
     page,
-  });
+  }, setToast);
   if (!isTauriRuntime() && !res) {
     window.open(
       `/?view=portal&doc=${encodeURIComponent(doc.id)}&page=${page}`,
@@ -3910,18 +3920,21 @@ async function handleTestBrowserCapture() {
     setToast('The browser connector runs only in the desktop app; nothing was tested in this browser preview.');
     return;
   }
-  // Sends one clearly labelled test item through the same path a browser extension uses.
-  const nativeCap = await invokeDesktop('capture_browser_json', {
-    libraryId: state.activeLibraryId,
-    payload: { items: [{ title: 'Folio connector test record (safe to delete)', creators: [], date: '' }] },
-  });
-  if (nativeCap) {
-    await hydrateFromNativeDesktop(true);
-    setToast('Connector works: it added "Folio connector test record". Delete it when you are done.');
+  // Asks the running connector over HTTP, the way the extension does; nothing is saved.
+  const step = await desktopStep<{ listening: boolean; tokenAccepted: boolean }>(
+    'ping_browser_connector',
+    {},
+    'check the browser connector',
+    setToast
+  );
+  if (!step.ok) return;
+  if (!step.value.listening) {
+    setToast('The connector is not answering on 127.0.0.1:23119. Another program may be using that port; restart Folio Studio.');
+  } else if (!step.value.tokenAccepted) {
+    setToast('The connector answers but refused the token. Make a new token and paste it into the extension.');
   } else {
-    setToast('The connector did not respond. Restart Folio Studio and try again.');
+    setToast('The connector is listening on 127.0.0.1:23119 and accepts the token shown here.');
   }
-  renderApp();
 }
 
 async function handlePingAnkiConnect() {
@@ -4008,6 +4021,7 @@ function renderSheetTabView(container: HTMLElement) {
   mountSpreadsheetPane(container, {
     libraryId: state.activeLibraryId,
     workbook: state.workbook,
+    getLibraryDocs: () => state.docs,
     onChange: (next) => {
       state.workbook = next;
       saveWorkbookToStorage(state.workbook);
@@ -4362,7 +4376,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           state.noteMarkdown += `\n\n## ${title}\n${markdown}`;
           scheduleNoteSave();
           recordResearchActivityPulse(2);
-          setToast(`Saved "${title}" into Obsidian Vault & Research Notes.`);
+          setToast(`Added "${title}" to your notes.`);
         },
         onSendToMatrix: (docId, slot, text) => {
           setSynthesisCellValue(docId, slot, text, true);
@@ -4608,7 +4622,7 @@ function renderQiqqaStartTab(container: HTMLElement) {
     onAppendQuoteToNotes: (quoteText, author) => {
       state.noteMarkdown += `\n\n> “${quoteText}”\n> — **${author}**`;
       scheduleNoteSave();
-      setToast(`Saved quote by ${author} to Research Notes`);
+      setToast(`Added the quote by ${author} to your notes.`);
     },
     onOpenDocTab: (docId) => openDocInReader(docId),
     onOpenDocSplitRight: (docId) => openDocInReader(docId, undefined, 'top-right'),
@@ -4864,10 +4878,10 @@ function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
       d.ocr_status = 'ocr_done';
       saveDocExtrasToStorage();
       if (isTauriRuntime() && state.usingNativeVaultDocs) {
-        await invokeDesktop('mark_document_ocr_complete', {
+        await invokeDesktopReporting('mark_document_ocr_complete', {
           docId: d.id,
           extractedText: ocrTxt,
-        });
+        }, setToast);
       }
       const sb = document.getElementById('sb-ocr-item');
       if (sb) {
@@ -5487,7 +5501,7 @@ function renderInkView(container: HTMLElement) {
   document.getElementById('btn-clear-ink')?.addEventListener('click', () => {
     pushInkUndoSnapshot();
     for (const s of state.inkStrokes) {
-      void invokeDesktop('delete_ink_stroke', { strokeId: s.id });
+      void invokeDesktopReporting('delete_ink_stroke', { strokeId: s.id }, setToast);
     }
     state.inkStrokes = [];
     state.selectedStrokeIds.clear();
@@ -5647,7 +5661,7 @@ function renderInkView(container: HTMLElement) {
     if (state.selectedStrokeIds.size === 0) return;
     pushInkUndoSnapshot();
     for (const sid of state.selectedStrokeIds) {
-      void invokeDesktop('delete_ink_stroke', { strokeId: sid });
+      void invokeDesktopReporting('delete_ink_stroke', { strokeId: sid }, setToast);
     }
     state.inkStrokes = state.inkStrokes.filter((s) => !state.selectedStrokeIds.has(s.id));
     state.selectedStrokeIds.clear();
@@ -5709,7 +5723,7 @@ function setupInkPointerHandlers() {
       if (removed.length > 0) {
         pushInkUndoSnapshot();
         for (const rem of removed) {
-          void invokeDesktop('delete_ink_stroke', { strokeId: rem.id });
+          void invokeDesktopReporting('delete_ink_stroke', { strokeId: rem.id }, setToast);
         }
         state.inkStrokes = state.inkStrokes.filter((s) => !removed.includes(s));
         drawInkCanvas();
@@ -5813,7 +5827,7 @@ function setupInkPointerHandlers() {
     }
     drawInkCanvas();
 
-    const saved = await invokeDesktop<{ id: string }>('save_ink_stroke_points', {
+    const saved = await invokeDesktopReporting<{ id: string }>('save_ink_stroke_points', {
       libraryId: state.activeLibraryId,
       notebookId: state.activeNotebookId,
       pageIndex: state.activeInkPage,
@@ -5823,11 +5837,11 @@ function setupInkPointerHandlers() {
       baseWidth: finished.width,
       audioOffsetMs: finished.audioOffsetMs,
       points: finished.points,
-    });
+    }, setToast);
     if (saved?.id) finished.id = saved.id;
 
     const baseUs = Math.round(performance.now() * 1000);
-    const snap = await invokeDesktop<StylusTelemetrySnapshot>('push_stylus_batch', {
+    const snap = await invokeDesktopReporting<StylusTelemetrySnapshot>('push_stylus_batch', {
       samples: finished.points.map((p) => ({
         x: p.x,
         y: p.y,
@@ -5838,7 +5852,7 @@ function setupInkPointerHandlers() {
         is_predicted: false,
       })),
       palmRejections: palmCount,
-    });
+    }, setToast);
     palmCount = 0;
     if (snap) {
       state.stylusTelemetry = snap;
@@ -5903,12 +5917,12 @@ function scheduleNoteSave() {
   if (!isTauriRuntime()) return;
   if (noteSaveTimer !== null) window.clearTimeout(noteSaveTimer);
   noteSaveTimer = window.setTimeout(async () => {
-    const saved = await invokeDesktop<NoteRecord>('save_note_markdown', {
+    const saved = await invokeDesktopReporting<NoteRecord>('save_note_markdown', {
       noteId: state.activeNoteId?.startsWith('seed-') ? null : state.activeNoteId,
       libraryId: state.activeLibraryId,
       title: state.activeNoteTitle || 'Untitled Note',
       markdown: state.noteMarkdown,
-    });
+    }, setToast);
     if (saved?.id) {
       if (current) current.id = saved.id;
       state.activeNoteId = saved.id;
@@ -6080,12 +6094,12 @@ function renderNotesView(container: HTMLElement) {
 
 async function persistCanvasToVault() {
   if (!isTauriRuntime()) return;
-  const saved = await invokeDesktop<{ id: string }>('save_canvas_json', {
+  const saved = await invokeDesktopReporting<{ id: string }>('save_canvas_json', {
     canvasId: state.activeCanvasId,
     libraryId: state.activeLibraryId,
     title: 'Research Brainstorm Board',
     jsoncanvasStr: JSON.stringify({ nodes: state.canvasNodes, edges: state.canvasEdges }),
-  });
+  }, setToast);
   if (saved?.id) state.activeCanvasId = saved.id;
 }
 
@@ -6127,7 +6141,7 @@ function renderBrainstormTabView(container: HTMLElement) {
         extensions: ['canvas', 'json'],
       });
       if (!files || files.length === 0) return;
-      const raw = await invokeDesktop<string>('read_text_file', { inputPath: files[0] });
+      const raw = await invokeDesktopReporting<string>('read_text_file', { inputPath: files[0] }, setToast);
       if (!raw) return;
       try {
         const parsed = JSON.parse(raw);
@@ -6188,7 +6202,7 @@ function renderBrainstormTabView(container: HTMLElement) {
 }
 
 // ============================================================================
-// 6. Active Recall (Real Rust FSRS v7 Previews + Card Creator + Anki .apkg Import)
+// 6. Active Recall (FSRS-6 interval previews from the Rust fsrs crate + Card Creator + Anki .apkg Import)
 // ============================================================================
 
 function toNativeSrsCard(c: SrsCardItem) {
@@ -6248,7 +6262,7 @@ function renderSrsView(container: HTMLElement) {
     <div class="workspace-header">
       <div>
         <h1 class="workspace-title">Active Recall &amp; Incremental Reading</h1>
-        <span class="workspace-subtitle">Native Rust fsrs v7.0 · Live Interval Previews · Anki .apkg Import/Export + AnkiConnect v6</span>
+        <span class="workspace-subtitle">FSRS-6 scheduling · interval previews · Anki .apkg import and export · AnkiConnect</span>
       </div>
       <div class="toolbar">
         <button class="btn btn-primary" id="btn-toggle-creator">${state.srsShowCreator ? 'Close Creator' : '+ New Card'}</button>
@@ -6335,7 +6349,7 @@ function renderSrsView(container: HTMLElement) {
               : `
             <div style="margin-top:18px;">
               <button class="btn btn-primary" id="btn-reveal-ans" style="width:100%;justify-content:center;padding:10px;">
-                Show Answer &amp; FSRS v7 Intervals
+                Show answer and FSRS-6 intervals
               </button>
             </div>
           `
@@ -6397,7 +6411,7 @@ function renderSrsView(container: HTMLElement) {
     state.srsIdx = 0;
     state.srsShowCreator = false;
     state.srsShowAnswer = false;
-    setToast('Created & persisted new FSRS flashcard');
+    setToast(isTauriRuntime() ? 'Created a new flashcard.' : 'Created a new flashcard for this browser session.');
     renderApp();
   });
 
@@ -6486,38 +6500,46 @@ function renderSrsView(container: HTMLElement) {
 
     container.querySelectorAll<HTMLButtonElement>('[data-rate]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const r = Number(btn.dataset.rate);
-        const updated = await invokeDesktop<{
-          stability: number;
-          difficulty: number;
-          reps: number;
-          state: number;
-          due_at_ms: number;
-        }>('review_flashcard', {
-          card: toNativeSrsCard(card),
-          rating: r,
-          durationMs: 2400,
-        });
-        if (updated) {
-          card.stability = updated.stability;
-          card.difficulty = updated.difficulty;
-          card.reps = updated.reps;
-          card.state = updated.state;
-          card.due_at_ms = updated.due_at_ms;
-        } else {
-          const mult = r === 1 ? 0.4 : r === 2 ? 1.2 : r === 3 ? 2.2 : 3.4;
-          card.stability = Math.max(0.5, Number(((card.stability || 1.5) * mult).toFixed(1)));
-          card.difficulty = Math.min(
-            10,
-            Math.max(1, Number(((card.difficulty || 5) + (3 - r) * 0.4).toFixed(1)))
+        const r = Number(btn.dataset.rate) as 1 | 2 | 3 | 4;
+        let where = 'in this browser session';
+        if (isTauriRuntime()) {
+          const res = await desktopStep<{
+            stability: number;
+            difficulty: number;
+            reps: number;
+            state: number;
+            due_at_ms: number;
+          }>(
+            'review_flashcard',
+            { card: toNativeSrsCard(card), rating: r, durationMs: 2400 },
+            'save the review',
+            setToast
           );
-          card.reps += 1;
+          if (!res.ok) return;
+          card.stability = res.value.stability;
+          card.difficulty = res.value.difficulty;
+          card.reps = res.value.reps;
+          card.state = res.value.state;
+          card.due_at_ms = res.value.due_at_ms;
+          where = 'to the library';
+        } else {
+          // Same FSRS-6 formulas as the desktop scheduler, kept only for this browser session.
+          const next = computeFsrs6PreviewAllRatings(card, undefined, 0.9)[r];
+          card.stability = next.nextStability;
+          card.difficulty = next.nextDifficulty;
+          card.reps = (card.reps ?? 0) + 1;
+          card.state = next.nextState;
+          card.due_at_ms = next.nextDueMs;
+          card.lapses = next.nextLapses;
         }
         state.srsIdx = (state.srsIdx + 1) % state.srsCards.length;
         state.srsShowAnswer = false;
         state.srsPreview = null;
         state.revealedOcclusions.clear();
-        setToast(`FSRS v7 persisted: next stability ${Math.round(card.stability)} days`);
+        const days = Math.max(0, Math.round((card.due_at_ms ?? Date.now()) - Date.now()) / 86_400_000);
+        setToast(
+          `Review saved ${where}. Next review ${days < 1 ? 'later today' : `in about ${Math.round(days)} day${Math.round(days) === 1 ? '' : 's'}`}.`
+        );
         renderWorkspace();
       });
     });
@@ -6559,13 +6581,13 @@ async function refreshReviewTabFromRust() {
       if (state.tab === 'review') renderWorkspace();
     }
   } else if (state.reviewSubtab === 'expedition') {
-    const exp = await invokeDesktop<ExpeditionDto>('run_expedition_and_autotags', {
+    const exp = await invokeDesktopReporting<ExpeditionDto>('run_expedition_and_autotags', {
       libraryId: state.activeLibraryId,
       whitelist: state.autoTagRules.whitelist,
       blacklist: state.autoTagRules.blacklist,
       numThemes: 3,
       persistTags: false,
-    });
+    }, setToast);
     if (exp) {
       state.liveExpedition = exp;
       if (state.tab === 'review') renderWorkspace();
@@ -6905,13 +6927,13 @@ function renderReviewView(container: HTMLElement) {
       return;
     }
     setToast('Computing c-TF-IDF Expedition clusters & persisting YAKE AutoTags...');
-    const exp = await invokeDesktop<ExpeditionDto>('run_expedition_and_autotags', {
+    const exp = await invokeDesktopReporting<ExpeditionDto>('run_expedition_and_autotags', {
       libraryId: state.activeLibraryId,
       whitelist: state.autoTagRules.whitelist,
       blacklist: state.autoTagRules.blacklist,
       numThemes: 3,
       persistTags: true,
-    });
+    }, setToast);
     if (exp) {
       state.liveExpedition = exp;
       await hydrateFromNativeDesktop(true);
@@ -7238,10 +7260,10 @@ function renderPublishView(container: HTMLElement) {
 
   document.getElementById('btn-gen-ann-rep')?.addEventListener('click', async () => {
     if (isTauriRuntime()) {
-      const rep = await invokeDesktop<[number, string]>('generate_annotation_report_md', {
+      const rep = await invokeDesktopReporting<[number, string]>('generate_annotation_report_md', {
         libraryId: state.activeLibraryId,
         title: `${state.manuscriptTitle} — Annotation Report`,
-      });
+      }, setToast);
       if (rep) {
         const outPath = await pickNativeSavePath({
           title: 'Save Markdown Annotation Report',
@@ -7289,6 +7311,7 @@ function renderQiqqaConfigTab(container: HTMLElement) {
     watchFolders: state.watchFolders,
     lastSyncInfo: state.lastSyncInfo,
     daemonStatus: state.daemonStatus,
+    connector: state.connectorSettings,
 
     onRerender: () => renderWorkspace(),
     onApplyAppearance: () => {
@@ -7324,6 +7347,44 @@ function renderQiqqaConfigTab(container: HTMLElement) {
     onStopLanListener: () => void handleStopLanListener(),
     onSyncLanPeer: (peerAddr, pairingCode) => void handleSyncLanPeer(peerAddr, pairingCode),
     onTestBrowserCapture: () => void handleTestBrowserCapture(),
+    onCopyConnectorToken: () => {
+      const token = state.connectorSettings?.token;
+      if (!token) return;
+      void navigator.clipboard
+        .writeText(token)
+        .then(() => setToast('Copied the connector token. Paste it into the extension.'))
+        .catch(() => setToast('Could not copy. Select the token and copy it by hand.'));
+    },
+    onRegenerateConnectorToken: async () => {
+      if (!window.confirm('Make a new connector token? The extension stops saving until you paste the new token into it.')) return;
+      const step = await desktopStep<{ token: string; allowZoteroConnector: boolean }>(
+        'regenerate_connector_token',
+        {},
+        'make a new connector token',
+        setToast
+      );
+      if (!step.ok) return;
+      state.connectorSettings = step.value;
+      setToast('Made a new connector token. Paste it into the extension.');
+      renderWorkspace();
+    },
+    onSetAllowZoteroConnector: async (allow) => {
+      const step = await desktopStep<{ token: string; allowZoteroConnector: boolean }>(
+        'set_connector_allow_zotero',
+        { allow },
+        'change the Zotero Connector setting',
+        setToast
+      );
+      if (step.ok) state.connectorSettings = step.value;
+      setToast(
+        step.ok
+          ? allow
+            ? 'The connector now also accepts the Zotero Connector.'
+            : 'The connector now accepts only the Folio extension with its token.'
+          : 'The Zotero Connector setting was not changed.'
+      );
+      renderWorkspace();
+    },
     onPingAnkiConnect: () => void handlePingAnkiConnect(),
     onRefreshModelPacks: async () => {
       state.modelPacks = await fetchModelPackDiagnostics();

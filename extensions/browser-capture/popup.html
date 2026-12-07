@@ -9,13 +9,25 @@
     .meta { font-size: 12px; color: #57524b; margin-bottom: 10px; line-height: 1.45; }
     button { width: 100%; padding: 8px 12px; border: none; border-radius: 4px; background: #9a3412; color: #fff; font-weight: 600; cursor: pointer; }
     .status { margin-top: 8px; font-family: monospace; font-size: 11px; color: #166534; }
+    .status.error { color: #9a3412; }
+    details { margin-top: 10px; font-size: 12px; }
+    summary { cursor: pointer; min-height: 24px; line-height: 24px; }
+    label { display: block; margin: 6px 0 4px; font-weight: 600; }
+    input { width: 100%; box-sizing: border-box; padding: 6px; font-family: monospace; border: 1px solid #57524b; border-radius: 4px; }
+    .secondary { margin-top: 6px; background: #f1ebe1; color: #1b1917; border: 1px solid #57524b; }
   </style>
 </head>
 <body>
   <h1>Folio Studio Capture</h1>
   <div id="preview" class="meta">Scanning page metadata...</div>
   <button id="save-btn">Save Reference to Local Library</button>
-  <div id="status" class="status"></div>
+  <div id="status" class="status" role="status"></div>
+  <details id="token-box">
+    <summary>Connector token</summary>
+    <label for="token-input">Paste the token from Folio Studio (Configuration, section 5)</label>
+    <input id="token-input" type="password" autocomplete="off" spellcheck="false" />
+    <button id="token-save" class="secondary">Save token and check</button>
+  </details>
   <script src="popup.js"></script>
 </body>
 </html>

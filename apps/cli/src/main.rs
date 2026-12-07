@@ -265,10 +265,15 @@ fn main() -> Result<()> {
             let mut engine = StudioEngine::open(&cli.studio)?;
             let lib = engine.ensure_default_library()?;
             let listener = std::net::TcpListener::bind(&bind)?;
-            eprintln!("Folio Studio browser connector listening on http://{bind}");
+            let settings = folio_app::connector::ConnectorSettings::load_or_create(&cli.studio)?;
+            eprintln!(
+                "Folio Studio browser connector listening on http://{bind}. Connector token: {} (paste it into the extension)",
+                settings.token
+            );
             loop {
                 if let Ok(res) = folio_app::connector::serve_browser_connector_once(
                     &listener,
+                    &settings,
                     &mut engine,
                     &lib.id,
                 ) && res.saved > 0

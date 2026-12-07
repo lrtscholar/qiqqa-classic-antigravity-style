@@ -324,6 +324,18 @@ pub fn new_pairing_code() -> String {
         .collect()
 }
 
+/// Creates a 24-character secret (120 bits) from the OS random source, for the browser
+/// connector token that the user pastes into the extension once.
+pub fn new_connector_token() -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let mut bytes = [0u8; 24];
+    getrandom::fill(&mut bytes).expect("OS random source unavailable");
+    bytes
+        .iter()
+        .map(|b| ALPHABET[(*b as usize) % ALPHABET.len()] as char)
+        .collect()
+}
+
 fn new_nonce() -> String {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).expect("OS random source unavailable");
@@ -371,6 +383,12 @@ fn denied(msg: &str) -> SyncError {
     ))
 }
 
+/// True when a LAN handshake failed because the peer gave a wrong pairing code or asked for
+/// another library. Timeouts, dropped connections and garbage are not pairing attempts.
+pub fn is_pairing_refusal(err: &SyncError) -> bool {
+    matches!(err, SyncError::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
 fn read_framed_msg<R: Read>(r: &mut R) -> Result<LanSyncMessage> {
     let mut len_buf = [0u8; 4];
     r.read_exact(&mut len_buf)?;
@@ -408,6 +426,7 @@ pub fn serve_lan_sync_once(
 }
 
 /// A LAN peer that has proved it knows the pairing code.
+#[derive(Debug)]
 pub struct LanPeerHello {
     pub remote_device_id: String,
     pub watermarks: Vec<(String, u64)>,
@@ -845,7 +864,8 @@ mod tests {
                 res.is_err(),
                 "client must not get data with code {code} / {lib}"
             );
-            assert!(handle.join().unwrap().is_err());
+            let server_err = handle.join().unwrap().unwrap_err();
+            assert!(is_pairing_refusal(&server_err), "{server_err}");
         }
     }
 
@@ -870,9 +890,10 @@ mod tests {
         let (mut stream, _) = listener.accept().unwrap();
         let started = std::time::Instant::now();
         let res = lan_server_handshake(&mut stream, "lib-lan", "ABCDEFGHJKLM", "DEV_A");
+        let err = res.expect_err("a silent peer must not complete the handshake");
         assert!(
-            res.is_err(),
-            "a silent peer must not complete the handshake"
+            !is_pairing_refusal(&err),
+            "a silent peer is not a pairing attempt: {err}"
         );
         let waited = started.elapsed();
         assert!(

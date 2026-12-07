@@ -1,6 +1,11 @@
-//! Zero-dependency local HTTP/1.1 Browser Capture Connector (`127.0.0.1:23119`)
-//! compatible with Zotero Connector (`GET /connector/ping`, `POST /connector/saveItems`)
-//! and the Folio Studio Manifest V3 browser extension (`extensions/browser-capture/`).
+//! Zero-dependency local HTTP/1.1 Browser Capture Connector (`127.0.0.1:23119`) for the
+//! Folio Studio Manifest V3 browser extension (`extensions/browser-capture/`), with
+//! Zotero-style `GET /connector/ping` and `POST /connector/saveItems` endpoints.
+//!
+//! Saving needs the per-install connector token (`X-Folio-Token`), which the app shows in
+//! Settings. Websites are refused by Origin, and any other extension or local program that
+//! lacks the token is refused too. Users may opt in to accept the Zotero Connector, which
+//! cannot send the token.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -20,23 +25,120 @@ pub struct CaptureResult {
 /// (supports CORS preflight `OPTIONS`, `GET /connector/ping`, and `POST /connector/saveItems`).
 pub fn serve_browser_connector_once(
     listener: &TcpListener,
+    settings: &ConnectorSettings,
     engine: &mut StudioEngine,
     library_id: &str,
 ) -> Result<CaptureResult> {
     let (stream, _) = listener.accept()?;
-    handle_browser_connector_stream(stream, engine, library_id)
+    handle_browser_connector_stream(stream, settings, engine, library_id)
 }
 
 /// Handles an already-accepted TCP stream for the Browser Capture Connector so background
 /// desktop daemons can call `listener.accept()` without holding the `StudioEngine` lock.
 pub fn handle_browser_connector_stream(
     stream: std::net::TcpStream,
+    settings: &ConnectorSettings,
     engine: &mut StudioEngine,
     library_id: &str,
 ) -> Result<CaptureResult> {
-    handle_browser_connector_stream_with(stream, |payload| {
+    handle_browser_connector_stream_with(stream, settings, |payload| {
         capture_browser_items(engine, library_id, payload)
     })
+}
+
+/// File in the app data folder that holds the connector token and options.
+pub const CONNECTOR_SETTINGS_FILE: &str = "browser_connector.json";
+
+/// Per-install connector settings.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorSettings {
+    /// Secret the extension must send in `X-Folio-Token` to save items.
+    pub token: String,
+    /// Also accept saves from the Zotero Connector, which sends no token. Off by default.
+    #[serde(default)]
+    pub allow_zotero_connector: bool,
+}
+
+impl ConnectorSettings {
+    /// Loads the settings from `data_dir`, creating a fresh token on first use or when the
+    /// file is unreadable.
+    pub fn load_or_create(data_dir: &std::path::Path) -> Result<Self> {
+        let path = data_dir.join(CONNECTOR_SETTINGS_FILE);
+        if let Ok(raw) = std::fs::read_to_string(&path)
+            && let Ok(s) = serde_json::from_str::<ConnectorSettings>(&raw)
+            && s.token.len() >= 16
+        {
+            return Ok(s);
+        }
+        let s = ConnectorSettings {
+            token: folio_sync::new_connector_token(),
+            allow_zotero_connector: false,
+        };
+        s.save(data_dir)?;
+        Ok(s)
+    }
+
+    /// Writes the settings to `data_dir`.
+    pub fn save(&self, data_dir: &std::path::Path) -> Result<()> {
+        std::fs::create_dir_all(data_dir)?;
+        let json = serde_json::to_string_pretty(self)
+            .map_err(|e| crate::AppError::Io(std::io::Error::other(e.to_string())))?;
+        std::fs::write(data_dir.join(CONNECTOR_SETTINGS_FILE), json)?;
+        Ok(())
+    }
+
+    /// Replaces the token, so extensions that hold the old one can no longer save.
+    pub fn regenerate_token(&mut self) {
+        self.token = folio_sync::new_connector_token();
+    }
+}
+
+/// Compares two secrets in time that depends only on their lengths.
+fn tokens_match(given: &str, expected: &str) -> bool {
+    let (a, b) = (given.as_bytes(), expected.as_bytes());
+    if a.len() != b.len() || b.is_empty() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Result of checking the running connector the way an extension would.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorPing {
+    pub listening: bool,
+    pub token_accepted: bool,
+}
+
+/// Sends `GET /connector/ping` with `token` to the connector at `addr` and reports whether it
+/// answered and accepted the token. Saves nothing.
+pub fn ping_connector(addr: &str, token: &str) -> ConnectorPing {
+    let not_listening = ConnectorPing {
+        listening: false,
+        token_accepted: false,
+    };
+    let Ok(sock) = addr.parse::<std::net::SocketAddr>() else {
+        return not_listening;
+    };
+    let timeout = std::time::Duration::from_secs(3);
+    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&sock, timeout) else {
+        return not_listening;
+    };
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    let req = format!(
+        "GET /connector/ping HTTP/1.1\r\nHost: {addr}\r\nX-Folio-Token: {token}\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(req.as_bytes()).is_err() {
+        return not_listening;
+    }
+    let mut resp = String::new();
+    let _ = stream.take(64 * 1024).read_to_string(&mut resp);
+    ConnectorPing {
+        listening: resp.starts_with("HTTP/1.1 200") && resp.contains("folio-studio"),
+        token_accepted: resp.contains(r#""tokenAccepted":true"#),
+    }
 }
 
 /// True for browser-extension origins (and for clients that send no Origin, such as curl).
@@ -82,16 +184,18 @@ impl Read for DeadlineReader {
 /// `save`, so the caller only needs to lock the engine for a valid save request.
 pub fn handle_browser_connector_stream_with<F>(
     stream: std::net::TcpStream,
+    settings: &ConnectorSettings,
     save: F,
 ) -> Result<CaptureResult>
 where
     F: FnOnce(&serde_json::Value) -> Result<CaptureResult>,
 {
-    handle_connector_with_deadline(stream, save, CONNECTOR_REQUEST_DEADLINE)
+    handle_connector_with_deadline(stream, settings, save, CONNECTOR_REQUEST_DEADLINE)
 }
 
 fn handle_connector_with_deadline<F>(
     mut stream: std::net::TcpStream,
+    settings: &ConnectorSettings,
     save: F,
     request_deadline: std::time::Duration,
 ) -> Result<CaptureResult>
@@ -116,6 +220,8 @@ where
     let mut content_length: usize = 0;
     let mut origin: Option<String> = None;
     let mut has_connector_header = false;
+    let mut is_zotero = false;
+    let mut token: Option<String> = None;
     let mut is_json = false;
     for _ in 0..100 {
         let mut line = String::new();
@@ -129,9 +235,12 @@ where
             match key.as_str() {
                 "content-length" => content_length = val.parse().unwrap_or(0),
                 "origin" => origin = Some(val.to_string()),
-                "x-folio-connector" | "x-zotero-connector-api-version" => {
-                    has_connector_header = true
+                "x-folio-connector" => has_connector_header = true,
+                "x-zotero-connector-api-version" => {
+                    has_connector_header = true;
+                    is_zotero = true;
                 }
+                "x-folio-token" => token = Some(val.to_string()),
                 "content-type" => {
                     is_json = val.to_ascii_lowercase().starts_with("application/json")
                 }
@@ -152,7 +261,7 @@ where
     let allowed = connector_origin_allowed(origin.as_deref());
     let cors = match (&origin, allowed) {
         (Some(o), true) => format!(
-            "Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-Folio-Connector, X-Zotero-Connector-API-Version\r\n"
+            "Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-Folio-Connector, X-Folio-Token, X-Zotero-Connector-API-Version\r\n"
         ),
         _ => String::new(),
     };
@@ -173,10 +282,16 @@ where
         return Ok(empty);
     }
 
+    let token_ok = token
+        .as_deref()
+        .is_some_and(|t| tokens_match(t, &settings.token));
+
     if method == "GET" && path.starts_with("/connector/ping") {
+        // Tells the extension whether its saved token is right, without revealing the token.
         let json = format!(
-            r#"{{"status":"ok","engine":"folio-studio","version":"{}"}}"#,
-            env!("CARGO_PKG_VERSION")
+            r#"{{"status":"ok","engine":"folio-studio","version":"{}","tokenAccepted":{}}}"#,
+            env!("CARGO_PKG_VERSION"),
+            token_ok
         );
         let resp = format!(
             "HTTP/1.1 200 OK\r\n{cors}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{json}",
@@ -192,6 +307,15 @@ where
             let msg = "Bad request: send JSON with the X-Folio-Connector header";
             let resp = format!(
                 "HTTP/1.1 400 Bad Request\r\n{cors}Content-Length: {}\r\n\r\n{msg}",
+                msg.len()
+            );
+            stream.write_all(resp.as_bytes())?;
+            return Ok(empty);
+        }
+        if !(token_ok || (is_zotero && settings.allow_zotero_connector)) {
+            let msg = "Unauthorized: paste the connector token from Folio Studio Settings into the extension";
+            let resp = format!(
+                "HTTP/1.1 401 Unauthorized\r\n{cors}Content-Length: {}\r\n\r\n{msg}",
                 msg.len()
             );
             stream.write_all(resp.as_bytes())?;
@@ -269,6 +393,49 @@ mod tests {
     }
 
     #[test]
+    fn connector_settings_persist_and_a_new_token_replaces_the_old() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = ConnectorSettings::load_or_create(dir.path()).unwrap();
+        assert_eq!(s.token.len(), 24);
+        assert!(!s.allow_zotero_connector);
+        assert_eq!(ConnectorSettings::load_or_create(dir.path()).unwrap(), s);
+        let old = s.token.clone();
+        s.regenerate_token();
+        s.save(dir.path()).unwrap();
+        let reloaded = ConnectorSettings::load_or_create(dir.path()).unwrap();
+        assert_ne!(reloaded.token, old);
+        assert!(tokens_match(&reloaded.token, &s.token));
+        assert!(!tokens_match(&old, &s.token));
+        assert!(!tokens_match("", ""));
+    }
+
+    #[test]
+    fn ping_reports_whether_the_token_is_accepted() {
+        let settings = ConnectorSettings {
+            token: "ABCDEFGHJKLMNPQRSTUVWXYZ".into(),
+            allow_zotero_connector: false,
+        };
+        for (token, accepted) in [("ABCDEFGHJKLMNPQRSTUVWXYZ", true), ("nope", false)] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap().to_string();
+            let s2 = settings.clone();
+            let server = std::thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                handle_browser_connector_stream_with(stream, &s2, |_| unreachable!()).unwrap()
+            });
+            let ping = ping_connector(&addr, token);
+            server.join().unwrap();
+            assert!(ping.listening);
+            assert_eq!(ping.token_accepted, accepted);
+        }
+        // Nothing listening on a closed port.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = closed.local_addr().unwrap().to_string();
+        drop(closed);
+        assert!(!ping_connector(&addr, "x").listening);
+    }
+
+    #[test]
     fn a_client_that_trickles_bytes_is_cut_off_at_the_deadline() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -289,8 +456,13 @@ mod tests {
         let (stream, _) = listener.accept().unwrap();
         let started = std::time::Instant::now();
         let mut saved = false;
+        let settings = ConnectorSettings {
+            token: "T".repeat(24),
+            allow_zotero_connector: false,
+        };
         let res = handle_connector_with_deadline(
             stream,
+            &settings,
             |_| {
                 saved = true;
                 Ok(CaptureResult {

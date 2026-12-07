@@ -360,7 +360,7 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
 
         <div class="aug-toolbar-right">
           <div class="aug-search-border">
-            <input id="inc-search-input" class="aug-search-input" type="text" value="${escapeHtml(st.searchQuery)}" placeholder="Search papers to cite..." />
+            <input id="inc-search-input" aria-label="Search papers to cite" class="aug-search-input" type="text" value="${escapeHtml(st.searchQuery)}" placeholder="Search papers to cite..." />
             ${st.searchQuery ? `<button class="aug-small-btn" id="inc-search-clear" title="Clear">✕</button>` : ''}
           </div>
         </div>
@@ -2572,6 +2572,8 @@ export interface QiqqaConfigurationCtx {
   watchFolders: WatchFolderItem[];
   lastSyncInfo: string;
   daemonStatus: { browserCapture: string; lanListener: string };
+  /** Connector token and options; null in the browser preview, where no connector runs. */
+  connector: { token: string; allowZoteroConnector: boolean } | null;
 
   onRerender: () => void;
   onApplyAppearance: () => void;
@@ -2590,6 +2592,9 @@ export interface QiqqaConfigurationCtx {
   onStopLanListener: () => void;
   onSyncLanPeer: (peerAddr: string, pairingCode: string) => void;
   onTestBrowserCapture: () => void;
+  onCopyConnectorToken: () => void;
+  onRegenerateConnectorToken: () => void;
+  onSetAllowZoteroConnector: (allow: boolean) => void;
   onPingAnkiConnect: () => void;
   onRefreshModelPacks: () => void;
   onDownloadModelPack: (packId: string, url: string) => void;
@@ -2622,7 +2627,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
             <div style="font-size:18px;font-weight:700;color:var(--q-link);">Qiqqa Configuration (Shift+F1)</div>
             <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Preferences for toolbars, themes, sync, importers and optional on-device model packs</div>
           </div>
-          <span class="qiqqa-logo-sub">v1.1.0 · no cloud services</span>
+          <span class="qiqqa-logo-sub" style="white-space:nowrap;">v1.1.0 · no cloud services</span>
         </div>
 
         ${section(
@@ -2644,16 +2649,16 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
               <div style="font-weight:600;">Themes (24 Looseleaf + 16 Classic: parchment, botanical, low-light &amp; high-contrast):</div>
               <div style="display:flex;gap:6px;">
-                <button class="aug-small-btn primary" id="cfg-open-theme-drawer">${icon('palette', 13)} Open Live Custom Theme &amp; Sidebar Studio</button>
-                <button class="aug-small-btn" id="cfg-reset-sidebars">↺ Reset All Sidebar Sizes &amp; Positions</button>
+                <button class="aug-small-btn primary" id="cfg-open-theme-drawer">${icon('palette', 13)} Theme &amp; Sidebar Studio</button>
+                <button class="aug-small-btn" id="cfg-reset-sidebars" title="Reset every sidebar to its default size and position">↺ Reset sidebars</button>
               </div>
             </div>
             <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:6px;">
               ${CURATED_THEMES.map(
                 (t) => `
-                <button class="aug-small-btn ${appSettings.themeId === t.id ? 'primary' : ''}" data-cfg-theme-id="${t.id}" aria-pressed="${appSettings.themeId === t.id}" style="padding:5px 8px;justify-content:flex-start;text-align:left;height:auto;min-height:28px;">
+                <button class="aug-small-btn ${appSettings.themeId === t.id ? 'primary' : ''}" data-cfg-theme-id="${t.id}" aria-pressed="${appSettings.themeId === t.id}" title="${escapeHtml(t.name.replace(/^\d+\.\s*/, ''))}" style="padding:5px 8px;justify-content:flex-start;text-align:left;height:auto;min-height:28px;min-width:0;">
                   <span style="display:inline-block;width:13px;height:13px;background:${t.base};border:1.5px solid ${t.link};border-radius:2px;flex-shrink:0;"></span>
-                  <span style="white-space:normal;overflow-wrap:anywhere;">${escapeHtml(t.name.replace(/^\d+\.\s*/, ''))}</span>
+                  <span class="q-theme-card-lbl" style="min-width:0;">${escapeHtml(t.name.replace(/^\d+\.\s*/, ''))}</span>
                 </button>`
               ).join('')}
             </div>
@@ -2694,9 +2699,28 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
               <input id="cfg-ezproxy" aria-label="University proxy prefix" type="text" value="${escapeHtml(c.ezProxyPrefix)}" placeholder="https://ezproxy.university.edu/login?url=" />
             </div>
             <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">
-              Localhost Zotero-Compatible Browser Connector: <strong>${escapeHtml(ctx.daemonStatus.browserCapture)}</strong>
-              <button class="aug-small-btn" id="cfg-test-cap" style="margin-left:8px;">Test Capture</button>
+              Browser capture connector: <strong>${escapeHtml(ctx.daemonStatus.browserCapture)}</strong>
+              ${ctx.connector ? '<button class="aug-small-btn" id="cfg-test-cap" style="margin-left:8px;">Check connector</button>' : ''}
             </div>
+            ${
+              ctx.connector
+                ? `<div style="display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:1px solid color-mix(in srgb,var(--q-veryverydark) 30%,transparent);border-radius:4px;">
+              <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
+                The Folio browser extension saves a page only when it sends this token. Paste it once into the extension (click its icon, then <em>Connector token</em>). Websites and other programs without the token cannot add items.
+              </div>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <label for="cfg-conn-token" style="font-weight:600;">Connector token</label>
+                <input id="cfg-conn-token" type="text" readonly value="${escapeHtml(ctx.connector.token)}" style="font-family:var(--font-mono, monospace);width:26ch;max-width:100%;padding:3px 6px;border:1px solid var(--q-veryverydark);background:var(--q-surface);color:var(--q-text);" />
+                <button class="aug-small-btn" id="cfg-conn-copy">Copy</button>
+                <button class="aug-small-btn" id="cfg-conn-new" title="Replace the token. Extensions that hold the old token stop saving until you paste the new one.">New token</button>
+              </div>
+              <label style="display:flex;gap:6px;align-items:center;">
+                <input type="checkbox" id="cfg-conn-zotero" ${ctx.connector.allowZoteroConnector ? 'checked' : ''} />
+                Also accept the Zotero Connector (it cannot send a token, so any local program that claims to be it can save)
+              </label>
+            </div>`
+                : ''
+            }
           </div>`
         )}
 
@@ -2869,6 +2893,11 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
   container.querySelector('#cfg-reset-banners')?.addEventListener('click', ctx.onResetDismissedBanners);
 
   container.querySelector('#cfg-test-cap')?.addEventListener('click', ctx.onTestBrowserCapture);
+  container.querySelector('#cfg-conn-copy')?.addEventListener('click', ctx.onCopyConnectorToken);
+  container.querySelector('#cfg-conn-new')?.addEventListener('click', ctx.onRegenerateConnectorToken);
+  container.querySelector<HTMLInputElement>('#cfg-conn-zotero')?.addEventListener('change', (e) =>
+    ctx.onSetAllowZoteroConnector((e.target as HTMLInputElement).checked)
+  );
   container.querySelector('#cfg-add-watch')?.addEventListener('click', ctx.onAddWatchFolder);
   container.querySelector('#cfg-scan-watch')?.addEventListener('click', ctx.onScanWatchFolders);
   container.querySelector('#cfg-cloud-sync')?.addEventListener('click', ctx.onRunCloudSync);

@@ -138,10 +138,10 @@ export function renderOpenDiscoveryTab(container: HTMLElement, ctx: OpenDiscover
   container.innerHTML = `
     <div class="od-root" style="display:flex;flex-direction:column;height:100%;min-height:0;background:var(--q-surface);color:var(--q-text);">
       <div class="aug-toolbar-tray od-toolbar">
-        <form id="od-search-form" class="od-search" role="search" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;flex:1;min-width:0;">
+        <form id="od-search-form" class="od-search" role="search" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;flex:1 1 340px;min-width:0;max-width:100%;">
           <label for="od-q" class="sr-only">Search open scholarly sources</label>
-          <input id="od-q" value="${escapeHtml(view.query)}" placeholder="Topic, title, author… or a DOI" style="flex:1;min-width:200px;padding:6px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);" />
-          <button type="submit" class="aug-small-btn primary" ${view.busy ? 'disabled' : ''}>${view.busy ? 'Searching…' : 'Search sources'}</button>
+          <input id="od-q" value="${escapeHtml(view.query)}" placeholder="Topic, title, author… or a DOI" style="flex:1 1 200px;min-width:0;padding:6px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);" />
+          <button type="submit" class="aug-small-btn primary" style="white-space:nowrap;" ${view.busy ? 'disabled' : ''}>${view.busy ? 'Searching…' : 'Search sources'}</button>
         </form>
         <div style="display:flex;gap:8px;flex-wrap:wrap;font-size:12px;align-items:center;">
           ${OPEN_SOURCES.map(

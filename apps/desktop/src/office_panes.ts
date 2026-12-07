@@ -60,7 +60,7 @@ export function createDefaultWordDocument(docs: DocRecord[]): WordDocumentModelD
   };
 }
 
-export function createDefaultSpreadsheet(docs: DocRecord[]): SpreadsheetWorkbookDto {
+export function createDefaultSpreadsheet(docs: DocRecord[], maxRows = 6): SpreadsheetWorkbookDto {
   const cells: SpreadsheetCellDto[] = [
     { row: 1, col: 1, input: 'Citekey', display: 'Citekey' },
     { row: 1, col: 2, input: 'Title', display: 'Title' },
@@ -69,7 +69,7 @@ export function createDefaultSpreadsheet(docs: DocRecord[]): SpreadsheetWorkbook
     { row: 1, col: 5, input: 'Pages', display: 'Pages' },
     { row: 1, col: 6, input: 'Stage', display: 'Stage' },
   ];
-  const sample = docs.slice(0, 6);
+  const sample = docs.slice(0, maxRows);
   sample.forEach((d, i) => {
     const r = i + 2;
     cells.push(
@@ -474,9 +474,8 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       });
       const path = paths?.[0];
       if (!path) return;
-      const loaded = await invokeDesktop<WordDocumentModelDto>('import_word_docx_file', {
-        filePath: path,
-      });
+      const res = await desktopStep<WordDocumentModelDto>('import_word_docx_file', { filePath: path }, 'open the Word file', ctx.onToast);
+      const loaded = res.ok ? res.value : null;
       if (loaded) {
         ctx.docModel = loaded;
         activeBlockIdx = 0;
@@ -744,6 +743,8 @@ export interface SpreadsheetPaneContext {
   workbook: SpreadsheetWorkbookDto;
   onChange: (next: SpreadsheetWorkbookDto) => void;
   onToast: (msg: string) => void;
+  /** Documents of the active library, used to fill the matrix when the desktop engine is absent. */
+  getLibraryDocs?: () => DocRecord[];
 }
 
 /// Mounts a full pure-Rust IronCalc Excel (.xlsx / .csv) formula spreadsheet inside any host container.
@@ -1014,19 +1015,30 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
 
     host.querySelector('[data-sact="fill-lib"]')?.addEventListener('click', async () => {
       if (isTauriRuntime()) {
-        const wb = await invokeDesktop<SpreadsheetWorkbookDto>('build_library_evidence_workbook', {
-          libraryId: ctx.libraryId,
-        });
-        if (wb) {
-          ctx.workbook = wb;
-          activeSheetIdx = 0;
-          ctx.onChange(wb);
-          ctx.onToast('Populated live IronCalc Evidence Matrix from SQLite library');
-          render();
-          return;
-        }
+        const step = await desktopStep<SpreadsheetWorkbookDto>(
+          'build_library_evidence_workbook',
+          { libraryId: ctx.libraryId },
+          'fill the matrix from the library',
+          ctx.onToast
+        );
+        if (!step.ok) return;
+        ctx.workbook = step.value;
+        activeSheetIdx = 0;
+        ctx.onChange(step.value);
+        const n = Math.max(0, (step.value.sheets[0]?.cells ?? []).filter((c) => c.col === 1).length - 2);
+        ctx.onToast(`Filled the Evidence Matrix with ${n} document${n === 1 ? '' : 's'} from the library.`);
+        render();
+        return;
       }
-      ctx.onToast('Evidence Matrix synced with active library');
+      const docs = ctx.getLibraryDocs?.() ?? [];
+      if (!docs.length) {
+        ctx.onToast('The library has no documents to fill the matrix with.');
+        return;
+      }
+      const rows = Math.min(docs.length, 250);
+      ctx.workbook = createDefaultSpreadsheet(docs, rows);
+      activeSheetIdx = 0;
+      ctx.onToast(`Filled the Evidence Matrix with ${rows} document${rows === 1 ? '' : 's'} from the library.`);
       await evalAndRender();
     });
 
@@ -1038,16 +1050,15 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
       });
       const path = paths?.[0];
       if (!path) return;
-      const wb = await invokeDesktop<SpreadsheetWorkbookDto>('import_spreadsheet_file', {
-        filePath: path,
-      });
+      const res = await desktopStep<SpreadsheetWorkbookDto>('import_spreadsheet_file', { filePath: path }, 'open the spreadsheet', ctx.onToast);
+      const wb = res.ok ? res.value : null;
       if (wb) {
         ctx.workbook = wb;
         activeSheetIdx = 0;
         selRow = 1;
         selCol = 1;
         ctx.onChange(wb);
-        ctx.onToast(`Loaded ${wb.title} (${wb.sheets.length} sheet(s)) via IronCalc`);
+        ctx.onToast(`Opened ${wb.title} (${wb.sheets.length} sheet${wb.sheets.length === 1 ? '' : 's'}).`);
         render();
       }
     });

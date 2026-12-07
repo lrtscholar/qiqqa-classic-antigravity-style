@@ -944,7 +944,7 @@ export function renderDocumentMetadataControlsPanel(
                 ${doc.tags.length === 0 ? `<span style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));">No manual tags</span>` : ''}
               </div>
               <div style="display:flex;gap:3px;">
-                <input id="dm-tag-input" placeholder="Add tag (Enter)..." style="flex:1;padding:2px 5px;border:1px solid var(--q-veryverydark);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" />
+                <input id="dm-tag-input" aria-label="Add a tag" placeholder="Add tag (Enter)..." style="flex:1;padding:2px 5px;border:1px solid var(--q-veryverydark);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" />
                 <button class="aug-small-btn" id="dm-tag-add">+</button>
               </div>
               ${
@@ -958,7 +958,7 @@ export function renderDocumentMetadataControlsPanel(
           <div class="infobar-item">
             <div class="infobar-header"><span>Comments</span></div>
             <div class="infobar-body">
-              <textarea id="dm-comments" style="width:100%;min-height:72px;border:1px solid var(--q-veryverydark);padding:4px;font-family:inherit;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" placeholder="Personal review comments &amp; reading notes...">${escapeHtml(extra.comments)}</textarea>
+              <textarea id="dm-comments" aria-label="Personal review comments" style="width:100%;min-height:72px;border:1px solid var(--q-veryverydark);padding:4px;font-family:inherit;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" placeholder="Personal review comments &amp; reading notes...">${escapeHtml(extra.comments)}</textarea>
             </div>
           </div>
 

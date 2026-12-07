@@ -82,8 +82,10 @@ window.__folioAudit = function () {
   const nodeOverlaps=[];
   for(const svg of document.querySelectorAll('svg')){
     const sr=svg.getBoundingClientRect(); if(sr.width<120||sr.height<80||sr.bottom<0||sr.top>innerHeight) continue;
-    const cs=[...svg.querySelectorAll('circle')].map(c=>{const b=c.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2,r:b.width/2,fill:c.getAttribute('fill')};}).filter(c=>c.r>=6&&c.fill&&c.fill!=='none');
-    for(let i=0;i<cs.length;i++)for(let j=i+1;j<cs.length;j++){const a=cs[i],c=cs[j];const d=Math.hypot(a.x-c.x,a.y-c.y);if(d>1&&d<(a.r+c.r)-2)nodeOverlaps.push(Math.round(a.x)+','+Math.round(a.y)+' / '+Math.round(c.x)+','+Math.round(c.y));}
+    const scale=svg.viewBox&&svg.viewBox.baseVal&&svg.viewBox.baseVal.width?sr.width/svg.viewBox.baseVal.width:1;
+    // Radius includes half the outline (selection and seed rings), and nodes need 2px of clear space.
+    const cs=[...svg.querySelectorAll('circle')].map(c=>{const b=c.getBoundingClientRect();const sw=getComputedStyle(c).stroke!=='none'?(parseFloat(getComputedStyle(c).strokeWidth)||0)*scale/2:0;return {x:b.left+b.width/2,y:b.top+b.height/2,r:b.width/2+sw,core:b.width/2,fill:c.getAttribute('fill')};}).filter(c=>c.core>=6&&c.fill&&c.fill!=='none');
+    for(let i=0;i<cs.length;i++)for(let j=i+1;j<cs.length;j++){const a=cs[i],c=cs[j];const d=Math.hypot(a.x-c.x,a.y-c.y);if(d>1&&d<(a.r+c.r)+2)nodeOverlaps.push(Math.round(a.x)+','+Math.round(a.y)+' / '+Math.round(c.x)+','+Math.round(c.y));}
   }
   // HTML text drawn over other visible text (e.g. toolbar captions spilling into neighbours).
   const textOverlaps=[];
@@ -197,10 +199,11 @@ window.__folioAudit = function () {
       if(crowded&&!inline) smallTargets.push(el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(el.className&&typeof el.className==='string'?'.'+el.className.split(' ')[0]:'')+(el.tagName==='INPUT'&&el.parentElement?'<'+el.parentElement.tagName.toLowerCase()+'.'+String(el.parentElement.className).split(' ')[0]:'')+' '+((el.textContent||el.getAttribute('aria-label')||'').trim().slice(0,20))+' '+Math.round(r.width)+'x'+Math.round(r.height));
     }
     if(el.tagName==='BUTTON'){const txt=(el.textContent||'').trim();const words=txt.split(/\\s+/).filter(Boolean).length;
-      if(words>0&&words<=3){const rg=document.createRange();rg.selectNodeContents(el);const tops=new Set();for(const rc of rg.getClientRects()){if(rc.width>1&&rc.height>1)tops.add(Math.round(rc.top/4));}
-        // Two text lines inside a short label means it wrapped (icon-over-label buttons put the icon in an svg, not text).
-        const textTops=new Set();const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;while((n=walker.nextNode())){if(!n.textContent.trim())continue;const r2=document.createRange();r2.selectNodeContents(n);for(const rc of r2.getClientRects())if(rc.width>1)textTops.add(Math.round(rc.top));}
-        const sorted=[...textTops].sort((x,y)=>x-y);if(sorted.length>1&&sorted[sorted.length-1]-sorted[0]>6)wrappedButtons.push(txt.slice(0,30));}}
+      if(words>0&&words<=3){
+        // One text run broken over several lines means the label wrapped. Separate runs stacked on purpose
+        // (an interval over a rating, an icon over a label) are not wrapping.
+        const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;let wrapped=false;while((n=walker.nextNode())){if(!n.textContent.trim())continue;const r2=document.createRange();r2.selectNodeContents(n);const tops=[];for(const rc of r2.getClientRects())if(rc.width>1)tops.push(rc.top);if(tops.length>1&&Math.max(...tops)-Math.min(...tops)>6)wrapped=true;}
+        if(wrapped)wrappedButtons.push(txt.slice(0,30));}}
   }
   const sb=document.querySelector('.qiqqa-statusbar');
   return {dupIds:dupIds.slice(0,10),brokenRefs:brokenRefs.slice(0,10),badRoles:badRoles.slice(0,10),imgNoAlt:imgNoAlt.slice(0,10),smallTargets:smallTargets.slice(0,15),smallTargetCount:smallTargets.length,wrappedButtons:wrappedButtons.slice(0,10),checked,fails:fails.length,failSamples:fails.slice(0,10),clipped:clipped.slice(0,10),clippedCount:clipped.length,
@@ -253,25 +256,38 @@ export async function audit(page: Page): Promise<AuditResult> {
   return page.evaluate(() => (window as unknown as { __folioAudit: () => AuditResult }).__folioAudit());
 }
 
+/** Lists every accessibility and layout problem in an audit, one line per kind. */
+export function accessibilityProblems(r: AuditResult, where: string): string[] {
+  const checks: [unknown, string][] = [
+    [r.failSamples, `text below WCAG ${r.aaa ? 'AAA' : 'AA'} contrast`],
+    [r.clipped, 'hard-clipped text'],
+    [r.hiddenClips, 'text cut off by a hidden-overflow container'],
+    [r.svgOverlaps, 'overlapping chart labels'],
+    [r.smallSvgText, 'chart labels smaller than 11px'],
+    [r.nodeOverlaps, 'overlapping chart nodes'],
+    [r.textOverlaps, 'text drawn over other text'],
+    [r.unnamedControls, 'controls without accessible names'],
+    [r.silentTruncation, 'truncated text without full-text tooltip'],
+    [r.dupIds, 'duplicate ids that ARIA or labels point at'],
+    [r.brokenRefs, 'aria-labelledby/describedby pointing at missing ids'],
+    [r.badRoles, 'invalid ARIA roles'],
+    [r.imgNoAlt, 'images without alt text'],
+    [r.smallTargets, 'controls smaller than 24 x 24 px (WCAG 2.5.8)'],
+    [r.wrappedButtons, 'short button labels wrapped onto several lines'],
+    [r.placeholderOnly, 'fields labelled only by a placeholder'],
+  ];
+  const out: string[] = [];
+  for (const [list, what] of checks) {
+    if (Array.isArray(list) && list.length) out.push(`${where}: ${what} ${JSON.stringify(list)}`);
+  }
+  if (r.hOverflow) out.push(`${where}: page scrolls horizontally`);
+  if (r.statusbarH > 36) out.push(`${where}: status bar wrapped to more than one row (${r.statusbarH}px)`);
+  return out;
+}
+
 export function expectAccessible(r: AuditResult, where: string) {
-  if (process.env.AUDIT_REPORT) console.log('AUDIT', where, JSON.stringify({ aaa: r.aaa, fails: r.failSamples, nodes: r.nodeOverlaps, text: r.textOverlaps, svg: r.svgOverlaps, hclip: r.hiddenClips, hcc: r.hiddenClipCount, small: r.smallSvgText, sc: r.smallSvgTextCount, trunc: r.silentTruncation, tc: r.silentTruncationCount, unnamed: r.unnamedControls, uc: r.unnamedCount, dup: r.dupIds, refs: r.brokenRefs, roles: r.badRoles, alt: r.imgNoAlt, tgt: r.smallTargets, tgc: r.smallTargetCount, wrap: r.wrappedButtons }));
-  expect(r.failSamples, `${where}: text below WCAG ${r.aaa ? 'AAA' : 'AA'} contrast`).toEqual([]);
-  expect(r.clipped, `${where}: hard-clipped text`).toEqual([]);
-  expect(r.hiddenClips, `${where}: text cut off by a hidden-overflow container`).toEqual([]);
-  expect(r.hOverflow, `${where}: page scrolls horizontally`).toBe(false);
-  expect(r.statusbarH, `${where}: status bar wrapped to more than one row`).toBeLessThanOrEqual(36);
-  expect(r.svgOverlaps, `${where}: overlapping chart labels`).toEqual([]);
-  expect(r.smallSvgText, `${where}: chart labels smaller than 11px`).toEqual([]);
-  expect(r.nodeOverlaps, `${where}: overlapping chart nodes`).toEqual([]);
-  expect(r.textOverlaps, `${where}: text drawn over other text`).toEqual([]);
-  expect(r.unnamedControls, `${where}: controls without accessible names`).toEqual([]);
-  expect(r.silentTruncation, `${where}: truncated text without full-text tooltip`).toEqual([]);
-  expect(r.dupIds, `${where}: duplicate ids that ARIA or labels point at`).toEqual([]);
-  expect(r.brokenRefs, `${where}: aria-labelledby/describedby pointing at missing ids`).toEqual([]);
-  expect(r.badRoles, `${where}: invalid ARIA roles`).toEqual([]);
-  expect(r.imgNoAlt, `${where}: images without alt text`).toEqual([]);
-  expect(r.smallTargets, `${where}: controls smaller than 24 x 24 px (WCAG 2.5.8)`).toEqual([]);
-  expect(r.wrappedButtons, `${where}: short button labels wrapped onto several lines`).toEqual([]);
+  if (process.env.AUDIT_REPORT) console.log('AUDIT', where, JSON.stringify({ aaa: r.aaa, fails: r.failSamples, nodes: r.nodeOverlaps, text: r.textOverlaps, svg: r.svgOverlaps, hclip: r.hiddenClips, hcc: r.hiddenClipCount, small: r.smallSvgText, sc: r.smallSvgTextCount, trunc: r.silentTruncation, tc: r.silentTruncationCount, unnamed: r.unnamedControls, uc: r.unnamedCount, dup: r.dupIds, refs: r.brokenRefs, roles: r.badRoles, alt: r.imgNoAlt, tgt: r.smallTargets, tgc: r.smallTargetCount, wrap: r.wrappedButtons, ph: r.placeholderOnly }));
+  expect(accessibilityProblems(r, where)).toEqual([]);
 }
 
 /** Clicks a toolbar button, opening its toolbar's More menu first when the button has been moved there. */

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runPoolCore } from '../../src/academic_office_and_stats_lab';
-import { fsrs6OptimalIntervalDays, fsrs6Retrievability } from '../../src/knowledge_productivity_suites';
+import { computeFsrs6PreviewAllRatings, fsrs6OptimalIntervalDays, fsrs6Retrievability } from '../../src/fsrs6_core';
 
 const close = (a: number, b: number, tol = 1e-6) => assert.ok(Math.abs(a - b) < tol, `${a} ≉ ${b}`);
 
@@ -41,4 +41,14 @@ test('FSRS-6: the optimal interval at 90% desired retention equals stability', (
   assert.equal(fsrs6OptimalIntervalDays(12, 0.9), 12);
   assert.ok(fsrs6OptimalIntervalDays(12, 0.95) < 12);
   assert.ok(fsrs6OptimalIntervalDays(12, 0.8) > 12);
+});
+
+test('FSRS-6 schedule: a new card uses the initial stabilities; ratings order the intervals', () => {
+  const fresh = computeFsrs6PreviewAllRatings({ reps: 0, stability: 0 }, undefined, 0.9);
+  close(fresh[3].nextStability, 2.31, 0.01); // w2 = 2.3065
+  assert.ok(fresh[1].intervalDays < 1, 'Again is relearned the same day');
+  const seen = computeFsrs6PreviewAllRatings({ reps: 3, stability: 10, difficulty: 5, lapses: 0 }, { lastReviewMs: Date.now() - 10 * 86_400_000 }, 0.9);
+  assert.ok(seen[2].intervalDays < seen[3].intervalDays && seen[3].intervalDays < seen[4].intervalDays);
+  assert.ok(seen[1].nextStability < 10, 'a lapse lowers stability');
+  assert.equal(seen[1].nextLapses, 1);
 });
