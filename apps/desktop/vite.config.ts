@@ -37,7 +37,8 @@ export default defineConfig({
             ['shell-reader', ['qiqqa_reader', 'qiqqa_reader_scale', 'qiqqa_reader_stage', 'qiqqa_reader_highlights', 'qiqqa_reader_boxes', 'qiqqa_reader_interactions', 'qiqqa_reader_epub',
               'qiqqa_reader_types', 'qiqqa_reader_nav', 'qiqqa_reader_search', 'qiqqa_reader_ocr', 'qiqqa_reader_loader', 'qiqqa_reader_tools',
               'qiqqa_reader_menus', 'qiqqa_reader_sidebar', 'qiqqa_reader_layout', 'qiqqa_reader_keyboard', 'split_workspace', 'portal_window']],
-            ['shell-views', ['qiqqa_start', 'qiqqa_library', 'qiqqa_incite_sniffer_config', 'qiqqa_discovery_modules']],
+            ['shell-views', ['qiqqa_start', 'qiqqa_library', 'qiqqa_incite_sniffer_config', 'qiqqa_incite', 'qiqqa_sniffer', 'qiqqa_web_browser',
+              'qiqqa_annotation_report', 'qiqqa_speed_read', 'qiqqa_configuration', 'qiqqa_discovery_modules']],
           ];
           for (const [chunk, mods] of layers) if (mods.includes(mod)) return chunk;
           return undefined;
