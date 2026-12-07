@@ -61,6 +61,7 @@ export function ensureShelf3dGalaxyStyles(): void {
       border-color: var(--q-link);
     }
     .s3g-input, .s3g-select {
+      min-height: 26px;
       padding: 3px 7px;
       font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
       background: var(--q-surface);
