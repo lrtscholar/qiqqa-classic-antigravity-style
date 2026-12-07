@@ -9023,6 +9023,9 @@ export function renderKnowledgeProductivitySuiteTab(
 
       <!-- Active Sub-Suite Body -->
       <div class="fks-body" id="fks-subsuite-host"></div>
+      <footer class="fks-affiliation-note">
+        Folio Studio's own tools, compatible with Obsidian Markdown, Notion-style databases and Anki decks. Not affiliated with or endorsed by Obsidian, Notion, AFFiNE or Anki; the names belong to their owners.
+      </footer>
     </div>
   `;
 

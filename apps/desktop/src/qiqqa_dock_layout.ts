@@ -6,6 +6,7 @@
 
 import type { DocRecord, GroundedExcerptDto, SearchHitDto } from './bridge';
 import { icon, type IconName } from './icons';
+let tabOverflowObserver: ResizeObserver | null = null;
 import { escapeHtml, openPopupBelowButton, openPopupMenuAt, type PopupMenuEntry } from './qiqqa_widgets';
 
 export type DockLocation = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
@@ -430,6 +431,51 @@ export function renderDualTabbedLayout(
   });
   const pinnedSlot = host.querySelector<HTMLElement>('#dtl-pinned-tools');
   if (pinnedSlot) cb.onMountPinnedTools?.(pinnedSlot);
+  // When a group's tabs do not all fit, add a "tab list" button that lists every tab in that group.
+  const syncTabOverflow = () => {
+    host.querySelectorAll<HTMLElement>('.dtl-tabs-scroll').forEach((strip) => {
+      const tabstrip = strip.parentElement;
+      if (!tabstrip) return;
+      let btn = tabstrip.querySelector<HTMLButtonElement>(':scope > .dtl-tab-list-btn');
+      const tabs = Array.from(strip.querySelectorAll<HTMLElement>('.dtl-tab'));
+      const overflowing = strip.scrollWidth > strip.clientWidth + 2;
+      if (!overflowing) {
+        btn?.remove();
+        return;
+      }
+      const hidden = tabs.filter((t) => {
+        const l = t.offsetLeft - strip.offsetLeft - strip.scrollLeft;
+        return l < -2 || l + t.offsetWidth > strip.clientWidth + 2;
+      }).length;
+      if (!btn) {
+        btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'dtl-top-pill dtl-tab-list-btn';
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const entries: PopupMenuEntry[] = Array.from(strip.querySelectorAll<HTMLElement>('.dtl-tab')).map((t) => ({
+            label: t.querySelector('.dtl-tab-title')?.textContent?.trim() || 'Tab',
+            checked: t.classList.contains('active'),
+            onClick: () => t.click(),
+          }));
+          openPopupBelowButton(btn!, entries);
+        });
+        strip.insertAdjacentElement('afterend', btn);
+      }
+      btn.textContent = hidden > 0 ? `${hidden} more ▾` : 'Tabs ▾';
+      btn.title = `Show all ${tabs.length} tabs in this pane`;
+      btn.setAttribute('aria-label', `Show all ${tabs.length} tabs in this pane`);
+    });
+  };
+  requestAnimationFrame(syncTabOverflow);
+  host.querySelectorAll<HTMLElement>('.dtl-tabs-scroll').forEach((strip) =>
+    strip.addEventListener('scroll', () => syncTabOverflow(), { passive: true })
+  );
+  tabOverflowObserver?.disconnect();
+  if (typeof ResizeObserver !== 'undefined') {
+    tabOverflowObserver = new ResizeObserver(() => syncTabOverflow());
+    host.querySelectorAll<HTMLElement>('.dtl-tabs-scroll').forEach((strip) => tabOverflowObserver!.observe(strip));
+  }
   // Keep each group's active tab visible when its strip has to scroll (narrow windows, many tabs).
   host.querySelectorAll<HTMLElement>('.dtl-tabs-scroll').forEach((strip) => {
     const active = strip.querySelector<HTMLElement>('.dtl-tab.active');

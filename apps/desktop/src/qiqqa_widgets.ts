@@ -923,8 +923,8 @@ export function renderDocumentMetadataControlsPanel(
               <div class="bibtex-grid-row">
                 <label>Colour</label>
                 <div style="display:flex;gap:4px;align-items:center;">
-                  <input type="color" id="dm-rev-col" value="${extra.colour || '#ffffff'}" style="width:28px;height:20px;padding:0;border:1px solid var(--q-veryverydark);" />
-                  <button class="aug-small-btn" id="dm-rev-col-clr" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));">Clear</button>
+                  <input type="color" id="dm-rev-col" aria-label="Document colour" title="Document colour" value="${extra.colour || '#ffffff'}" style="width:28px;height:20px;padding:0;border:1px solid var(--q-veryverydark);" />
+                  <button class="aug-small-btn" id="dm-rev-col-clr" aria-label="Clear document colour" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));">Clear</button>
                 </div>
               </div>
               <div style="margin-top:6px;padding-top:5px;border-top:1px solid var(--q-verydark);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">

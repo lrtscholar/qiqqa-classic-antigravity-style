@@ -210,6 +210,7 @@ import {
   saveNamedLayout,
   saveUiCustomization,
 } from './ui_customization';
+import { installSvgTextScaler } from './svg_text_scale';
 import { nextToolbarMode, sanitizeNamedLayout, TOOLBAR_MODES } from './ui_customization_core';
 import { eventToChord, isBareChord, matchShortcut, type ShortcutActionId } from './keymap_core';
 import {
@@ -806,6 +807,40 @@ async function setupNativeDaemonListeners() {
   });
 }
 
+/**
+ * Keeps the status bar on one row without cutting items off: the least important items
+ * (data-sb-priority 5, then 4, ...) are hidden whole until the rest fit, leaving room for messages.
+ */
+function fitStatusBarByPriority() {
+  const bar = document.querySelector<HTMLElement>('.qiqqa-statusbar');
+  if (!bar) return;
+  const items = Array.from(bar.querySelectorAll<HTMLElement>(':scope > [data-sb-priority]'));
+  items.forEach((el) => (el.hidden = false));
+  const toast = bar.querySelector<HTMLElement>('#status-toast');
+  const minToast = Math.min(260, Math.max(120, bar.clientWidth * 0.18));
+  const fits = () => {
+    const used = items.reduce((w, el) => (el.hidden ? w : w + el.getBoundingClientRect().width + 6), 0);
+    return used + (toast && toast.textContent?.trim() ? minToast : 0) <= bar.clientWidth - 12;
+  };
+  for (let p = 5; p >= 2 && !fits(); p--) {
+    for (const el of items.filter((x) => Number(x.dataset.sbPriority) === p).reverse()) {
+      if (fits()) break;
+      el.hidden = true;
+    }
+  }
+}
+let statusBarResizeBound = false;
+function bindStatusBarResize() {
+  if (statusBarResizeBound) return;
+  statusBarResizeBound = true;
+  let raf = 0;
+  window.addEventListener('resize', () => {
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(fitStatusBarByPriority);
+  });
+  document.fonts?.ready.then(() => fitStatusBarByPriority()).catch(() => {});
+}
+
 async function ingestBrowserFileObjects(files: FileList | File[]) {
   const arr = Array.from(files).filter((f) => {
     const low = f.name.toLowerCase();
@@ -835,9 +870,9 @@ async function ingestBrowserFileObjects(files: FileList | File[]) {
         id,
         doc_kind: isPdf ? 'pdf' : 'epub_reflow',
         title: cleanTitle,
-        authors_display: 'Local Imported Document',
-        year: new Date().getFullYear(),
-        venue: isPdf ? 'PDF File (Live PDF.js)' : 'EPUB File',
+        authors_display: 'Author not set',
+        year: null,
+        venue: '',
         reading_stage: 'Unread',
         rating: 0,
         is_favourite: false,
@@ -850,19 +885,9 @@ async function ingestBrowserFileObjects(files: FileList | File[]) {
         doi: null,
         tags: ['imported'],
         auto_tags: [],
-        abstract_text: `Loaded ${file.name} (${Math.round(buf.length / 1024)} KB) directly in browser memory.`,
+        abstract_text: `Imported ${file.name} (${Math.round(buf.length / 1024)} KB). Open BibTeX Sniffer to add its details.`,
         excerpt_html: `<p>Loaded <strong>${escapeHtml(file.name)}</strong> (${Math.round(buf.length / 1024)} KB).</p>`,
-        portals: isPdf
-          ? [
-              {
-                id: `p-${id}`,
-                label: 'Page 2 Live Portal',
-                target: 'Page 2',
-                page: 2,
-                caption: 'Live synchronized Sioyek Portal rendered directly via PDF.js.',
-              },
-            ]
-          : [],
+        portals: [],
         localPdfBytes: isPdf ? buf : undefined,
       };
       state.docs.unshift(doc);
@@ -874,7 +899,11 @@ async function ingestBrowserFileObjects(files: FileList | File[]) {
     await hydrateFromNativeDesktop(true);
   }
   if (lastId) {
-    setToast(`Ingested ${arr.length} file(s) with BLAKE3 integrity check`);
+    setToast(
+      isTauriRuntime()
+        ? `Imported ${arr.length} file(s) and checked each with a BLAKE3 hash`
+        : `Imported ${arr.length} file(s) into this browser session`
+    );
     openDocInReader(lastId);
   }
 }
@@ -893,7 +922,7 @@ function setupGlobalDragAndDrop() {
             Drop PDF or EPUB into Folio Studio
           </div>
           <div style="font-size:13px;color:var(--ink-secondary);">
-            Computes BLAKE3 content hash + 64-bit SimHash near-duplicate check + full-text Tantivy index.
+            ${isTauriRuntime() ? 'Each file is hashed, checked for near-duplicates and added to the full-text index.' : 'Files open in this browser session; the desktop app also indexes them.'}
           </div>
         </div>`;
       document.body.appendChild(ov);
@@ -2795,37 +2824,37 @@ function renderApp() {
 
       <!-- Row 2: Classic Qiqqa StatusBar.xaml & StatusBarItem boxes -->
       <footer class="qiqqa-statusbar">
-        <button class="aug-small-btn" id="sb-version-btn" title="Click for v1.1.0 Manual &amp; Guide, or Shift+F1 for Configuration">
+        <button class="aug-small-btn" id="sb-version-btn" data-sb-priority="1" title="Click for v1.1.0 Manual &amp; Guide, or Shift+F1 for Configuration">
           <strong>Qiqqa · Folio v1.1.0</strong>
         </button>
-        <button class="aug-small-btn" id="sb-atlas-btn" title="Browse and launch every tool in Folio Studio">
+        <button class="aug-small-btn" id="sb-atlas-btn" data-sb-priority="3" title="Browse and launch every tool in Folio Studio">
           ${icon('sparkles', 12)} <strong>Feature guide</strong>
         </button>
-        <button class="aug-small-btn sb-compact-hide" id="sb-quicknote-btn" title="Global Quick-Capture Research Scratchpad (${escapeHtml(chordLabel('quickCapture'))})">
+        <button class="aug-small-btn" id="sb-quicknote-btn" data-sb-priority="4" title="Global Quick-Capture Research Scratchpad (${escapeHtml(chordLabel('quickCapture'))})">
           ${icon('plus', 12)} <strong data-chord-for="quickCapture">${escapeHtml(chordLabel('quickCapture'))}</strong>
         </button>
-        <button class="aug-small-btn" id="sb-cmdk-btn" title="Universal Command, Option, Theme &amp; Paper Finder (${escapeHtml(chordLabel('palette'))})">
+        <button class="aug-small-btn" id="sb-cmdk-btn" data-sb-priority="1" title="Universal Command, Option, Theme &amp; Paper Finder (${escapeHtml(chordLabel('palette'))})">
           ${icon('command', 12)} <strong data-chord-for="palette">${escapeHtml(chordLabel('palette'))}</strong>
         </button>
-        <button class="aug-small-btn" id="sb-toolbar-mode-btn" aria-haspopup="menu" title="Toolbar density (${escapeHtml(chordLabel('cycleToolbarMode'))}): Streamlined · Standard · Full Expert">
+        <button class="aug-small-btn" id="sb-toolbar-mode-btn" data-sb-priority="3" aria-haspopup="menu" title="Toolbar density (${escapeHtml(chordLabel('cycleToolbarMode'))}): Streamlined · Standard · Full Expert">
           ${icon('ruler', 12)} ${escapeHtml(TOOLBAR_MODES.find((m) => m.id === loadUiCustomization().toolbarMode)?.label ?? 'Standard')}
         </button>
-        <button class="aug-small-btn" id="sb-theme-btn" title="Theme: ${escapeHtml(activePalette.name)}. Switch 24 Looseleaf Color Combinations, Customize Sidebars &amp; Workspace Presets">
+        <button class="aug-small-btn" id="sb-theme-btn" data-sb-priority="2" title="Theme: ${escapeHtml(activePalette.name)}. Switch 24 Looseleaf Color Combinations, Customize Sidebars &amp; Workspace Presets">
           ${icon('palette', 12)} <span class="sb-ellipsis">${escapeHtml(activePalette.name)}</span>
         </button>
-        <button class="aug-small-btn" id="sb-vault-btn" title="Unified Studio Vault: backup, restore and persistence status (${escapeHtml(chordLabel('unifiedVault'))})">
+        <button class="aug-small-btn" id="sb-vault-btn" data-sb-priority="2" title="Unified Studio Vault: backup, restore and persistence status (${escapeHtml(chordLabel('unifiedVault'))})">
           ${icon('lock', 12)} <span id="sb-vault-status">${escapeHtml(describeVaultSyncStatus())}</span>
         </button>
-        <span class="qiqqa-status-item sb-compact-hide" id="sb-ocr-item" title="Background PDF/EPUB Text &amp; Local CPU OCR Queue">
+        <span class="qiqqa-status-item" id="sb-ocr-item" data-sb-priority="5" title="Background PDF/EPUB Text &amp; Local CPU OCR Queue">
           OCR/Text: <strong>${escapeHtml(computeOcrStatusSummary())}</strong>
         </span>
-        <span class="qiqqa-status-item sb-compact-hide" title="Local &amp; Intranet Sync-Point Watch Folders">
+        <span class="qiqqa-status-item" data-sb-priority="5" title="Local &amp; Intranet Sync-Point Watch Folders">
           Watch: <strong>${state.watchFolders.length} folder(s)</strong>
         </span>
-        <button class="aug-small-btn" id="sb-touch-btn" title="Toggle Touchscreen &amp; Stylus Tablet Mode">
+        <button class="aug-small-btn" id="sb-touch-btn" data-sb-priority="4" title="Toggle Touchscreen &amp; Stylus Tablet Mode">
           ${icon('touch', 12)} ${state.touchMode ? 'Touch: ON' : 'Desktop'}
         </button>
-        <button class="aug-small-btn" id="sb-dark-btn" title="Quick Toggle Daylight / Nocturnal Dark Theme">
+        <button class="aug-small-btn" id="sb-dark-btn" data-sb-priority="2" title="Quick Toggle Daylight / Nocturnal Dark Theme">
           ${activePalette.scheme === 'dark' ? icon('sun', 12) : icon('moon', 12)}
         </button>
         <span id="status-toast" role="status" aria-live="polite" title="${escapeHtml(state.toast)}">
@@ -2835,6 +2864,8 @@ function renderApp() {
     </div>
   `;
 
+  fitStatusBarByPriority();
+  bindStatusBarResize();
   const hiddenPicker = document.getElementById('hidden-file-picker') as HTMLInputElement | null;
   hiddenPicker?.addEventListener('change', () => {
     if (hiddenPicker.files && hiddenPicker.files.length > 0) {
@@ -4311,6 +4342,7 @@ function renderQiqqaStartTab(container: HTMLElement) {
   renderQiqqaStartPage(container, {
     sState: state.startPage,
     isNovice: state.qConfig.isNovice,
+    experienceModeChosen: hasChosenExperienceMode(),
     touchMode: state.touchMode,
     libraries: state.libraries,
     activeLibraryId: state.activeLibraryId,
@@ -7217,6 +7249,7 @@ if (isPortalWindowMode()) {
   });
 
   setupGlobalDragAndDrop();
+  installSvgTextScaler();
   mountPendingUnifiedBackupLibrary();
   applyUiCustomizationToDom();
   installToolbarDisclosureEngine();

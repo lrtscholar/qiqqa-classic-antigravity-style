@@ -59,27 +59,14 @@
 }
 .qiqqa-statusbar #sb-vault-status {
   display: inline-block;
-  max-width: 22ch;
+  max-width: 34ch;
   overflow: hidden;
   text-overflow: ellipsis;
   vertical-align: bottom;
 }
-@media (max-width: 1500px) {
-  .qiqqa-statusbar .sb-compact-hide {
-    display: none !important;
-  }
-  .qiqqa-statusbar #sb-theme-btn .sb-ellipsis {
-    max-width: 16ch;
-  }
-}
-@media (max-width: 1100px) {
-  .qiqqa-statusbar #sb-atlas-btn,
-  .qiqqa-statusbar #sb-touch-btn {
-    display: none !important;
-  }
-  .qiqqa-statusbar #sb-vault-status {
-    max-width: 12ch;
-  }
+/* Items that do not fit are hidden whole, lowest priority first (fitStatusBarByPriority in main.ts). */
+.qiqqa-statusbar > [hidden] {
+  display: none !important;
 }
 
 /* --- Toolbar density modes ----------------------------------------------- */
@@ -567,4 +554,35 @@
 .aug-toolbar-left.tb-icons-only > .tb-more-wrap > .aug-tb-btn {
   min-width: 34px;
   padding: 4px 6px;
+}
+
+.fks-affiliation-note {
+  flex: 0 0 auto;
+  padding: 3px 10px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
+  color: var(--q-text);
+  background: var(--q-base);
+  border-top: 1px solid var(--q-veryverydark);
+  white-space: normal;
+}
+
+.s3g-cit-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 4px 10px 6px;
+  font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
+  font-weight: 600;
+  color: var(--q-text);
+}
+.s3g-cit-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.s3g-cit-legend-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
 }

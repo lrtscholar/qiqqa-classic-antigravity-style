@@ -347,8 +347,8 @@ export function createDefaultCalcCells(): Record<string, string> {
   cells['17:5'] = '=INTERCEPT(D2:D13, C2:C13)';
   cells['17:6'] = '=RSQ(C2:C13, D2:D13)';
   cells['18:1'] = 'Tests & finance';
-  cells['18:2'] = 't-test p (RD, rows 2-6 vs 9-11)';
-  cells['18:3'] = '=T.TEST(C2:C6, C9:C11)';
+  cells['18:2'] = 'Welch t-test p, two-tailed (RD rows 2-6 vs 9-11)';
+  cells['18:3'] = '=T.TEST(C2:C6, C9:C11, 2, 3)';
   cells['18:4'] = 'NPV @8% of CashFlow';
   cells['18:5'] = '=NPV(0.08, G2:G13)';
   cells['18:6'] = 'Treated firms';
@@ -1220,6 +1220,11 @@ function ensureOfficeStatsStyles(): void {
       max-width: 100%;
       height: auto;
     }
+    /* Publication figures keep their own layout: never shrink below actual size (labels stay >= 11px); scroll instead. */
+    .aos-svg-figure svg {
+      max-width: none;
+      width: clamp(780px, 100%, 1040px);
+    }
     .aos-slide-stage {
       border-radius: 10px;
       padding: 28px 34px;
@@ -1635,6 +1640,41 @@ function welchTwoSampleTTestP(g1: number[], g2: number[]): { t: number; df: numb
   return { t, df, p: tDistTwoTailedP(t, df) };
 }
 
+/**
+ * Spreadsheet T.TEST(array1, array2, tails, type): tails 1 or 2; type 1 = paired, 2 = equal variance, 3 = Welch.
+ * Returns null when the arguments are invalid (the cell then shows #NUM!).
+ */
+export function spreadsheetTTest(g1: number[], g2: number[], tails: number, type: number): number | null {
+  if (tails !== 1 && tails !== 2) return null;
+  let t: number;
+  let df: number;
+  if (type === 1) {
+    if (g1.length !== g2.length || g1.length < 2) return null;
+    const d = computeDescriptives(g1.map((v, i) => v - g2[i]));
+    if (d.sd <= 1e-14) return null;
+    t = d.mean / (d.sd / Math.sqrt(d.n));
+    df = d.n - 1;
+  } else if (type === 2) {
+    const a = computeDescriptives(g1);
+    const b = computeDescriptives(g2);
+    if (a.n < 2 || b.n < 2) return null;
+    const sp2 = ((a.n - 1) * a.sd * a.sd + (b.n - 1) * b.sd * b.sd) / (a.n + b.n - 2);
+    const se = Math.sqrt(sp2 * (1 / a.n + 1 / b.n));
+    if (se <= 1e-14) return null;
+    t = (a.mean - b.mean) / se;
+    df = a.n + b.n - 2;
+  } else if (type === 3) {
+    const w = welchTwoSampleTTestP(g1, g2);
+    t = w.t;
+    df = w.df;
+    if (g1.length < 2 || g2.length < 2) return null;
+  } else {
+    return null;
+  }
+  const two = tDistTwoTailedP(t, df);
+  return tails === 2 ? two : two / 2;
+}
+
 // ============================================================================
 // 6. Calc Spreadsheet Formula Engine
 // ============================================================================
@@ -1918,11 +1958,12 @@ export function evaluateSpreadsheetGrid(state: CalcState): Record<string, string
           }
           case 'T.TEST':
           case 'TTEST': {
-            if (args.length < 2) return '#ARG!';
+            // Same signature as Excel and LibreOffice: T.TEST(array1, array2, tails, type).
+            if (args.length !== 4) return '#ARG!';
             const g1 = expandNumericRange(args[0]);
             const g2 = expandNumericRange(args[1]);
-            const tt = welchTwoSampleTTestP(g1, g2);
-            return fmtNum(tt.p, 4);
+            const p = spreadsheetTTest(g1, g2, Number(evalExpr(args[2])), Number(evalExpr(args[3])));
+            return p === null ? '#NUM!' : fmtNum(p, 4);
           }
           case 'NPV': {
             if (args.length < 2) return '#ARG!';
@@ -4528,7 +4569,7 @@ function renderCalcSubSuite(
   host.innerHTML = `
     <div class="aos-toolbar">
       <span class="aos-badge" style="font-family:monospace;font-size:12.5px;">${selAddr}</span>
-      <input class="aos-input" id="aos-c-fbar" aria-label="Cell formula" style="flex:1;min-width:220px;font-family:monospace;" placeholder="Enter value or =SUM(C2:C13), =SLOPE(D2:D13, C2:C13), =T.TEST(...)" value="${escapeHtml(selRaw)}" />
+      <input class="aos-input" id="aos-c-fbar" aria-label="Cell formula" style="flex:1;min-width:220px;font-family:monospace;" placeholder="Enter value or =SUM(C2:C13), =SLOPE(D2:D13, C2:C13), =T.TEST(A, B, 2, 3)" value="${escapeHtml(selRaw)}" />
       <span class="aos-muted">Value: <strong>${escapeHtml(selEval)}</strong></span>
       <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-c-apply-cell">Apply</button>
       <button class="aos-btn aos-btn-sm" id="aos-c-add-row">+ Row</button>
@@ -5504,7 +5545,6 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
   const totalFullTextExcluded = p.exclusionReasons.reduce((acc, r) => acc + r.count, 0);
 
   const w = 780;
-  const h = 560;
   // Word-wrap every exclusion reason (never cut mid-word) and grow the box to fit.
   const wrapWords = (text: string, max: number): string[] => {
     const out: string[] = [];
@@ -5522,16 +5562,17 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
   const wrapped: string[] = [];
   let shownReasons = 0;
   for (const r of p.exclusionReasons) {
-    const lines = wrapWords(`• ${r.reason} (n = ${r.count})`, 44);
+    const lines = wrapWords(`• ${r.reason} (n = ${r.count})`, 40);
     if (wrapped.length + lines.length > maxReasonLines) break;
     lines.forEach((l, i) => wrapped.push(i === 0 ? l : `   ${l}`));
     shownReasons++;
   }
   if (shownReasons < p.exclusionReasons.length) wrapped.push(`+ ${p.exclusionReasons.length - shownReasons} more reason(s) in the table`);
   const reasonLines = wrapped
-    .map((l, idx) => `<text x="488" y="${386 + idx * 13}" font-size="10.5" fill="#334155" xml:space="preserve">${escapeXml(l)}</text>`)
+    .map((l, idx) => `<text x="488" y="${388 + idx * 15}" font-size="11.5" fill="#334155" xml:space="preserve">${escapeXml(l)}</text>`)
     .join('');
-  const reasonBoxH = Math.max(114, 46 + wrapped.length * 13);
+  const reasonBoxH = Math.max(114, 48 + wrapped.length * 15);
+  const h = Math.max(560, 346 + reasonBoxH + 14);
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="font-family:system-ui,-apple-system,sans-serif;background:#ffffff;color:#0f172a;">
     <defs>
@@ -5964,7 +6005,7 @@ function renderPrismaStatsSubSuite(
               <button class="aos-btn aos-btn-sm" id="aos-pr-dl-png">Download 2x .png</button>
             </div>
           </div>
-          <div class="aos-svg-frame">${prismaSvg}</div>
+          <div class="aos-svg-frame aos-svg-figure" data-svg-fixed-text>${prismaSvg}</div>
         </div>
 
         <div>

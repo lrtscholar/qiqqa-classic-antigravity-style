@@ -34,6 +34,7 @@ test('every suite renders accessibly at this persona viewport', async ({ page, p
     if (r.statusbarH > 36) problems.push(`${label}: status bar ${r.statusbarH}px`);
     if (r.svgOverlapCount) problems.push(`${label}: overlapping chart labels ${JSON.stringify(r.svgOverlaps)}`);
     if (r.nodeOverlapCount) problems.push(`${label}: overlapping chart nodes ${JSON.stringify(r.nodeOverlaps)}`);
+    if (r.smallSvgTextCount) problems.push(`${label}: chart labels smaller than 11px ${JSON.stringify(r.smallSvgText)}`);
     if (r.textOverlapCount) problems.push(`${label}: text drawn over other text ${JSON.stringify(r.textOverlaps)}`);
     if (r.unnamedCount) problems.push(`${label}: controls without accessible names ${JSON.stringify(r.unnamedControls)}`);
     if (r.silentTruncationCount) problems.push(`${label}: truncated text without full-text tooltip ${JSON.stringify(r.silentTruncation)}`);
@@ -55,6 +56,8 @@ test('every suite renders accessibly at this persona viewport', async ({ page, p
       const rb = await audit(page);
       if (rb.fails) problems.push(`${label} (scrolled): contrast ${JSON.stringify(rb.failSamples)}`);
       if (rb.clippedCount) problems.push(`${label} (scrolled): clipped ${JSON.stringify(rb.clipped)}`);
+      if (rb.smallSvgTextCount) problems.push(`${label} (scrolled): chart labels smaller than 11px ${JSON.stringify(rb.smallSvgText)}`);
+      if (rb.svgOverlapCount) problems.push(`${label} (scrolled): overlapping chart labels ${JSON.stringify(rb.svgOverlaps)}`);
       if (rb.textOverlapCount) problems.push(`${label} (scrolled): text drawn over other text ${JSON.stringify(rb.textOverlaps)}`);
       if (rb.unnamedCount) problems.push(`${label} (scrolled): controls without accessible names ${JSON.stringify(rb.unnamedControls)}`);
       if (rb.silentTruncationCount) problems.push(`${label} (scrolled): truncated text without tooltip ${JSON.stringify(rb.silentTruncation)}`);
@@ -65,7 +68,7 @@ test('every suite renders accessibly at this persona viewport', async ({ page, p
         }
       });
     }
-    if (process.env.AUDIT_REPORT) console.log('AUDIT', label, JSON.stringify({ ph: r.placeholderOnly, phc: r.placeholderOnlyCount, aaa: r.aaa, fails: r.failSamples, nodes: r.nodeOverlaps, text: r.textOverlaps, trunc: r.silentTruncation, tc: r.silentTruncationCount, unnamed: r.unnamedControls, uc: r.unnamedCount }));
+    if (process.env.AUDIT_REPORT) console.log('AUDIT', label, JSON.stringify({ ph: r.placeholderOnly, phc: r.placeholderOnlyCount, aaa: r.aaa, fails: r.failSamples, nodes: r.nodeOverlaps, small: r.smallSvgText, svg: r.svgOverlaps, text: r.textOverlaps, trunc: r.silentTruncation, tc: r.silentTruncationCount, unnamed: r.unnamedControls, uc: r.unnamedCount }));
   }
   expect(problems).toEqual([]);
   expect(pageErrors).toEqual([]);

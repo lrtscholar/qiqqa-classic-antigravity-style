@@ -1132,12 +1132,12 @@ let lastUiScale = 1;
 let textFactorListener = false;
 
 /**
- * --q-fs multiplies every small inline font size: 1 up to 1600 px wide, growing to 1.3 at 2080 px and above,
+ * --q-fs multiplies every small inline font size: 1 up to 1600 px wide, growing to 1.4 at 2240 px and above,
  * times the user's Text & Control Scale. Small text also never drops below 11 px.
  */
 function applyResponsiveTextFactor() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  const widthFactor = Math.max(1, Math.min(1.3, window.innerWidth / 1600));
+  const widthFactor = Math.max(1, Math.min(1.4, window.innerWidth / 1600));
   document.documentElement.style.setProperty('--q-fs', (widthFactor * lastUiScale).toFixed(3));
 }
 

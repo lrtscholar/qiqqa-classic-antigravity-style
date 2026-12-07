@@ -1379,7 +1379,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
         <!-- Upper-Left: PDF Page + Selectable Text (Selecting text auto-queries Sniffer!) -->
         <div style="display:flex;flex-direction:column;border-right:1px solid var(--q-veryverydark);overflow:hidden;background:var(--q-base);">
           <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 8px;background:var(--q-light);border-bottom:1px solid var(--q-verydark);font-size:max(11px, calc(11px * var(--q-fs, 1)));">
-            <span><strong>Step 1:</strong> Select title/author text to query · <span style="background:#fecdd3;padding:0 4px;border-radius:2px;color:#881337;">Author Surnames</span> highlight when BibTeX matches!</span>
+            <span><strong>Step 1:</strong> Select title/author text to query · <span style="background:#fecdd3;padding:0 4px;border-radius:2px;color:#4c0519;">Author Surnames</span> highlight when BibTeX matches!</span>
             <span style="display:inline-flex;gap:4px;align-items:center;">
               <button class="aug-small-btn" id="snf-pg-prev">◀</button>
               <span>p. ${st.pdfPage}</span>
@@ -1408,12 +1408,12 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
               st.rawMode
                 ? `<textarea id="snf-raw-bib" spellcheck="false" style="flex:1;width:100%;font-family:Consolas,monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));background:transparent;color:var(--q-text);border:none;resize:none;">${escapeHtml(rawBib)}</textarea>`
                 : `
-              <div class="bibtex-grid-row"><label><strong>CiteKey</strong></label><input id="snf-f-key" value="${escapeHtml(doc.citekey)}" /></div>
-              <div class="bibtex-grid-row"><label><strong>Title</strong></label><input id="snf-f-title" value="${escapeHtml(doc.title)}" /></div>
-              <div class="bibtex-grid-row"><label><strong>Author</strong></label><input id="snf-f-author" value="${escapeHtml(doc.authors_display)}" /></div>
-              <div class="bibtex-grid-row"><label><strong>Year</strong></label><input id="snf-f-year" value="${doc.year ?? ''}" /></div>
-              <div class="bibtex-grid-row"><label>Publication</label><input id="snf-f-venue" value="${escapeHtml(doc.venue)}" /></div>
-              <div class="bibtex-grid-row"><label>DOI</label><input id="snf-f-doi" value="${escapeHtml(doc.doi ?? '')}" /></div>`
+              <div class="bibtex-grid-row"><label for="snf-f-key"><strong>CiteKey</strong></label><input id="snf-f-key" value="${escapeHtml(doc.citekey)}" /></div>
+              <div class="bibtex-grid-row"><label for="snf-f-title"><strong>Title</strong></label><input id="snf-f-title" value="${escapeHtml(doc.title)}" /></div>
+              <div class="bibtex-grid-row"><label for="snf-f-author"><strong>Author</strong></label><input id="snf-f-author" value="${escapeHtml(doc.authors_display)}" /></div>
+              <div class="bibtex-grid-row"><label for="snf-f-year"><strong>Year</strong></label><input id="snf-f-year" value="${doc.year ?? ''}" /></div>
+              <div class="bibtex-grid-row"><label for="snf-f-venue">Publication</label><input id="snf-f-venue" value="${escapeHtml(doc.venue)}" /></div>
+              <div class="bibtex-grid-row"><label for="snf-f-doi">DOI</label><input id="snf-f-doi" value="${escapeHtml(doc.doi ?? '')}" /></div>`
             }
           </div>
         </div>

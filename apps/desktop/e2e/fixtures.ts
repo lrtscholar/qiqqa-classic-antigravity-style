@@ -21,7 +21,7 @@ window.__folioAudit = function () {
     const r=el.getBoundingClientRect(); if(r.width<2||r.height<2||r.bottom<0||r.top>innerHeight||r.right<0||r.left>innerWidth) continue;
     const cs=getComputedStyle(el); if(cs.visibility==='hidden'||Number(cs.opacity)<0.4) continue;
     if(!Array.from(el.childNodes).some(n=>n.nodeType===3&&n.textContent.trim().length>1)) continue;
-    if(el.closest('canvas,svg,.textLayer,.pdf-page,.cm-editor,[data-audit-skip]')) continue;
+    if(el.closest('canvas,svg,.textLayer,.pdf-page,.pdf-text-layer,.cm-editor,[data-audit-skip]')) continue;
     const fg=parse(cs.color); const bgs=bgsOf(el); if(!fg||!bgs||!bgs.length) continue;
     let ratio=Infinity; for(const bg of bgs){const f=fg.a<1?blend(fg,bg):fg; const L1=lum(f),L2=lum(bg); ratio=Math.min(ratio,(Math.max(L1,L2)+0.05)/(Math.min(L1,L2)+0.05));}
     const size=parseFloat(cs.fontSize); const bold=Number(cs.fontWeight)>=700; const large=size>=24||(bold&&size>=18.66);
@@ -38,6 +38,15 @@ window.__folioAudit = function () {
     const boxes=[];
     for(const t of svg.querySelectorAll('text')){const tx=(t.textContent||'').trim(); if(tx.length<2) continue; const cs=getComputedStyle(t); if(cs.visibility==='hidden'||cs.display==='none'||Number(cs.opacity)<0.4) continue; const b=t.getBoundingClientRect(); if(b.width<2) continue; boxes.push({tx,b});}
     for(let i=0;i<boxes.length;i++)for(let j=i+1;j<boxes.length;j++){const a=boxes[i].b,c=boxes[j].b;const ox=Math.min(a.right,c.right)-Math.max(a.left,c.left);const oy=Math.min(a.bottom,c.bottom)-Math.max(a.top,c.top);if(ox>2&&oy>3)svgOverlaps.push(boxes[i].tx.slice(0,24)+' / '+boxes[j].tx.slice(0,24));}
+  }
+  // Chart and diagram labels must render at a readable size (at least 11 CSS px after viewBox scaling).
+  const smallSvgText=[];
+  for(const t of document.querySelectorAll('svg text')){
+    const tx=(t.textContent||'').trim(); if(tx.length<2||t.closest('[data-audit-skip]')) continue;
+    const cs=getComputedStyle(t); if(cs.visibility==='hidden'||cs.display==='none'||Number(cs.opacity)<0.4) continue;
+    const b=t.getBoundingClientRect(); if(b.width<2||b.bottom<0||b.top>innerHeight||b.right<0||b.left>innerWidth) continue;
+    const m=t.getScreenCTM(); const k=m?Math.hypot(m.a,m.b):1; const px=parseFloat(cs.fontSize)*k;
+    if(px<10.95) smallSvgText.push(tx.slice(0,24)+' @'+px.toFixed(1)+'px');
   }
   // Chart nodes: filled circles in the same <svg> must not sit on top of each other.
   const nodeOverlaps=[];
@@ -64,7 +73,7 @@ window.__folioAudit = function () {
     let n; const range=document.createRange();
     while((n=walker.nextNode())){
       if(!n.textContent||n.textContent.trim().length<2) continue;
-      const el=n.parentElement; if(!el||el.closest('svg,canvas,.textLayer,.pdf-page,.cm-editor,[data-audit-skip],[hidden],option,select,script,style')) continue;
+      const el=n.parentElement; if(!el||el.closest('svg,canvas,.textLayer,.pdf-page,.pdf-text-layer,.cm-editor,[data-audit-skip],[hidden],option,select,script,style')) continue;
       const cs=getComputedStyle(el); if(cs.visibility==='hidden'||Number(cs.opacity)<0.4) continue;
       // Text inside a closed <details> (other than its summary) is not drawn.
       const det=el.closest('details'); if(det&&!det.open&&!el.closest('summary')) continue;
@@ -115,6 +124,7 @@ window.__folioAudit = function () {
     hOverflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+1,
     statusbarH:sb?Math.round(sb.getBoundingClientRect().height):0,
     svgOverlaps:svgOverlaps.slice(0,10),svgOverlapCount:svgOverlaps.length,aaa,
+    smallSvgText:smallSvgText.slice(0,10),smallSvgTextCount:smallSvgText.length,
     nodeOverlaps:nodeOverlaps.slice(0,10),nodeOverlapCount:nodeOverlaps.length,
     textOverlaps:textOverlaps.slice(0,10),textOverlapCount:textOverlaps.length,
     silentTruncation:silentTruncation.slice(0,10),silentTruncationCount:silentTruncation.length,
@@ -130,6 +140,8 @@ export interface AuditResult {
   hOverflow: boolean;
   statusbarH: number;
   svgOverlaps: string[];
+  smallSvgText: string[];
+  smallSvgTextCount: number;
   aaa: boolean;
   nodeOverlaps: string[];
   nodeOverlapCount: number;
@@ -149,16 +161,28 @@ export async function audit(page: Page): Promise<AuditResult> {
 }
 
 export function expectAccessible(r: AuditResult, where: string) {
-  if (process.env.AUDIT_REPORT) console.log('AUDIT', where, JSON.stringify({ aaa: r.aaa, fails: r.failSamples, nodes: r.nodeOverlaps, text: r.textOverlaps, svg: r.svgOverlaps, trunc: r.silentTruncation, tc: r.silentTruncationCount, unnamed: r.unnamedControls, uc: r.unnamedCount }));
+  if (process.env.AUDIT_REPORT) console.log('AUDIT', where, JSON.stringify({ aaa: r.aaa, fails: r.failSamples, nodes: r.nodeOverlaps, text: r.textOverlaps, svg: r.svgOverlaps, small: r.smallSvgText, sc: r.smallSvgTextCount, trunc: r.silentTruncation, tc: r.silentTruncationCount, unnamed: r.unnamedControls, uc: r.unnamedCount }));
   expect(r.failSamples, `${where}: text below WCAG ${r.aaa ? 'AAA' : 'AA'} contrast`).toEqual([]);
   expect(r.clipped, `${where}: hard-clipped text`).toEqual([]);
   expect(r.hOverflow, `${where}: page scrolls horizontally`).toBe(false);
   expect(r.statusbarH, `${where}: status bar wrapped to more than one row`).toBeLessThanOrEqual(36);
   expect(r.svgOverlaps, `${where}: overlapping chart labels`).toEqual([]);
+  expect(r.smallSvgText, `${where}: chart labels smaller than 11px`).toEqual([]);
   expect(r.nodeOverlaps, `${where}: overlapping chart nodes`).toEqual([]);
   expect(r.textOverlaps, `${where}: text drawn over other text`).toEqual([]);
   expect(r.unnamedControls, `${where}: controls without accessible names`).toEqual([]);
   expect(r.silentTruncation, `${where}: truncated text without full-text tooltip`).toEqual([]);
+}
+
+/** Clicks a toolbar button, opening its toolbar's More menu first when the button has been moved there. */
+export async function clickToolbarButton(page: Page, selector: string) {
+  const btn = page.locator(selector).first();
+  if (!(await btn.isVisible())) {
+    const moreWrap = page.locator(`.tb-more-wrap:has(${selector})`).first();
+    await moreWrap.locator('.tb-more-btn').click();
+    await expect(page.locator('.tb-more-panel:not([hidden])')).toBeVisible();
+  }
+  await btn.click();
 }
 
 /** Opens the command palette and runs the first action matching `query`. */

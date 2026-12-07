@@ -337,6 +337,8 @@ function formatPomoClock(sec: number): string {
 export interface StartPageCtx {
   sState: StartPageState;
   isNovice: boolean;
+  /** False until the user has picked Novice or Expert on first run; the toggle then shows no state. */
+  experienceModeChosen?: boolean;
   touchMode: boolean;
   libraries: LibraryRecord[];
   activeLibraryId: string;
@@ -494,9 +496,14 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
           ${renderToolbarButtonHtml({
             id: 'sp-btn-expert',
             iconName: 'wizard',
-            caption: ctx.isNovice ? 'ExpertMode' : 'Expert ON',
-            tooltip: 'Toggle Novice / Expert Mode to show or simplify advanced Qiqqa functionality.',
-            checked: !ctx.isNovice,
+            caption: 'Expert mode',
+            tooltip:
+              ctx.experienceModeChosen === false
+                ? 'Expert mode shows every Library and Reader button. Choose Novice or Expert in the welcome banner.'
+                : ctx.isNovice
+                  ? 'Expert mode is off: advanced buttons are hidden. Click to show all tools.'
+                  : 'Expert mode is on: all tools are shown. Click to switch to Novice mode.',
+            checked: ctx.experienceModeChosen !== false && !ctx.isNovice,
           })}
           ${renderToolbarButtonHtml({
             id: 'sp-btn-help',

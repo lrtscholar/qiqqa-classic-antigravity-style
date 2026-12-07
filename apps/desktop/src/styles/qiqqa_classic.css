@@ -1164,7 +1164,8 @@ select option {
 
 .bibtex-grid-row {
   display: grid;
-  grid-template-columns: 74px minmax(0, 1fr);
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
+  grid-template-columns: minmax(74px, 7.2em) minmax(0, 1fr);
   gap: 4px;
   align-items: center;
   margin-bottom: 2px;
@@ -2408,7 +2409,7 @@ select option {
   grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 10px;
   align-items: start;
-  max-width: 1480px;
+  max-width: max(1480px, calc(1480px * var(--q-fs, 1)));
   margin: 0 auto;
   width: 100%;
 }
@@ -3301,3 +3302,9 @@ select option {
 }
 
 
+
+.dtl-tab-list-btn {
+  flex: 0 0 auto;
+  align-self: center;
+  white-space: nowrap;
+}

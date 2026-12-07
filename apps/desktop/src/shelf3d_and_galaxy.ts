@@ -3259,6 +3259,7 @@ function renderCitationGalaxySubTab(
   mainScroll.appendChild(split);
 
   // Build Primary Interactive SVG Map
+  let citLegendForHost: HTMLElement | null = null;
   const svgW = 880;
   const svgH = 420;
   const padL = 62;
@@ -3577,19 +3578,26 @@ function renderCitationGalaxySubTab(
       `;
     }
 
-    // Legend Strip at bottom-right
-    const legendSvg = `
-      <g transform="translate(${svgW - 430}, ${padT - 18})" font-size="9.5" fill="var(--q-muted)" font-weight="600">
-        <circle cx="0" cy="-3" r="4.5" fill="#d97706"/><text x="8" y="0">Seminal Root</text>
-        <circle cx="92" cy="-3" r="4.5" fill="#16a34a"/><text x="100" y="0">Frontier</text>
-        <circle cx="160" cy="-3" r="4.5" fill="#9333ea"/><text x="168" y="0">Bridge</text>
-        <circle cx="222" cy="-3" r="4.5" fill="#2563eb"/><text x="230" y="0">Core</text>
-        <circle cx="274" cy="-3" r="4.5" fill="#64748b"/><text x="282" y="0">Isolated</text>
-        <circle cx="342" cy="-3" r="4.5" fill="none" stroke="#ec4899" stroke-width="2"/><text x="350" y="0">Snowball Seed</text>
-      </g>
-    `;
+    // Legend sits in HTML under the map so it wraps instead of crowding at narrow widths.
+    const legendEl = document.createElement('div');
+    legendEl.className = 's3g-cit-legend';
+    legendEl.setAttribute('aria-label', 'Node roles');
+    legendEl.innerHTML = [
+      ['#d97706', 'Seminal Root', false],
+      ['#16a34a', 'Frontier', false],
+      ['#9333ea', 'Bridge', false],
+      ['#2563eb', 'Core', false],
+      ['#64748b', 'Isolated', false],
+      ['#ec4899', 'Snowball Seed', true],
+    ]
+      .map(
+        ([c, label, ring]) =>
+          `<span class="s3g-cit-legend-item"><span class="s3g-cit-legend-dot" style="${ring ? `border:2px solid ${c};background:transparent;` : `background:${c};`}"></span>${label}</span>`
+      )
+      .join('');
+    citLegendForHost = legendEl;
 
-    svg.innerHTML = `${defs}${gridSvg}${edgesSvg}${nodesSvg}${legendSvg}`;
+    svg.innerHTML = `${defs}${gridSvg}${edgesSvg}${nodesSvg}`;
     svg.querySelectorAll<SVGGElement>('.s3g-cit-node').forEach((nodeEl) => {
       nodeEl.addEventListener('click', () => {
         const id = nodeEl.dataset.docId;
@@ -3606,6 +3614,7 @@ function renderCitationGalaxySubTab(
   }
 
   svgHost.appendChild(svg);
+  if (citLegendForHost) svgHost.appendChild(citLegendForHost);
 
   // Right Side Inspector: Selected Node + Shortest Citation Path Finder + Manual Semantic Edge Editor
   const selRow =
