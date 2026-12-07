@@ -15,6 +15,7 @@ import {
   type LibraryRecord,
   type WatchFolderItem,
 } from './bridge';
+import { renderDeepOcrConfigHtml, wireDeepOcrConfig } from './deep_ocr_settings_ui';
 import { icon } from './icons';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
 import {
@@ -2686,6 +2687,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
             <label><input type="checkbox" id="cfg-autoparse" ${c.autoParsePdfOnImport ? 'checked' : ''} /> Automatically extract PDF title, authors &amp; DOI on ingestion</label>
             <label><input type="checkbox" id="cfg-autotags" ${c.autoRunAutoTags ? 'checked' : ''} /> Automatically refresh RAKE/TF-IDF AutoTags when new papers arrive</label>
             <label><input type="checkbox" id="cfg-ocrpause" ${c.ocrPaused ? 'checked' : ''} /> Pause background OCR &amp; text extraction queue</label>
+            ${renderDeepOcrConfigHtml()}
           </div>`
         )}
 
@@ -2884,6 +2886,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
     c.ocrPaused = (e.target as HTMLInputElement).checked;
     ctx.onApplyAppearance();
   });
+  wireDeepOcrConfig(container, ctx.onRerender);
   container.querySelector<HTMLInputElement>('#cfg-ezproxy')?.addEventListener('change', (e) => {
     c.ezProxyPrefix = (e.target as HTMLInputElement).value.trim();
   });

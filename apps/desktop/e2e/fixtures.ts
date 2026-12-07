@@ -187,7 +187,9 @@ window.__folioAudit = function () {
   const tabsCut=[];
   for(const strip of document.querySelectorAll('.dtl-tabs-scroll')){const sr=strip.getBoundingClientRect();const a=strip.querySelector('.dtl-tab.active');if(!a||sr.width<40)continue;const ar=a.getBoundingClientRect();if(ar.left<sr.left-1||ar.right>sr.right+1)tabsCut.push((a.textContent||'').trim().slice(0,30));}
   const smallTargets=[];const wrappedButtons=[];
-  const targetEls=[...document.querySelectorAll('button,a[href],[role=button],[role=tab],select,input:not([type=hidden]),textarea')].filter((el)=>{const r=el.getBoundingClientRect();return r.width>=2&&r.height>=2&&r.bottom>=0&&r.top<=innerHeight&&r.right>=0&&r.left<=innerWidth&&!el.closest('[data-audit-skip],.cm-editor,svg');});
+  // While an aria-modal dialog is open, controls behind it cannot be reached, so only the dialog's own targets count.
+  const openModal=[...document.querySelectorAll('[aria-modal="true"]')].filter((m)=>m.getBoundingClientRect().width>0).pop();
+  const targetEls=[...document.querySelectorAll('button,a[href],[role=button],[role=tab],select,input:not([type=hidden]),textarea')].filter((el)=>{const r=el.getBoundingClientRect();return r.width>=2&&r.height>=2&&r.bottom>=0&&r.top<=innerHeight&&r.right>=0&&r.left<=innerWidth&&!el.closest('[data-audit-skip],.cm-editor,svg')&&(!openModal||openModal.contains(el));});
   // A checkbox or radio with a <label> can be activated through the label, so the label is part of its target.
   const targetRects=targetEls.map((el)=>{const r=el.getBoundingClientRect();const lb=el.labels&&el.labels[0];if(!lb||!el.matches('input[type=checkbox],input[type=radio]'))return r;const l=lb.getBoundingClientRect();const left=Math.min(r.left,l.left),top=Math.min(r.top,l.top),right=Math.max(r.right,l.right),bottom=Math.max(r.bottom,l.bottom);return {left,top,right,bottom,width:right-left,height:bottom-top};});
   for(const [i,el] of targetEls.entries()){
