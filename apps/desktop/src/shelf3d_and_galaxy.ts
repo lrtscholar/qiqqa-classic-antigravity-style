@@ -23,7 +23,7 @@ export interface Shelf3dGalaxyCtx {
     venue: string;
     doi: string | null;
     abstract_text: string;
-  }) => void;
+  }) => Promise<boolean>;
   onCiteDoc?: (doc: DocRecord) => void;
   onToast: (msg: string) => void;
 }
@@ -160,7 +160,7 @@ function createDefaultState(): Shelf3dGalaxyState {
     pathStartDocId: '',
     pathEndDocId: '',
     seedDocIds: [],
-    timeCutoffYear: 2026,
+    timeCutoffYear: new Date().getFullYear(),
     citationSortCol: 'pagerank',
   };
 }
@@ -2436,7 +2436,7 @@ export interface DiscoveredSnowballWork {
   venue: string;
   doi: string | null;
   abstract_text: string;
-  source: 'Live Crossref API' | 'Shared Seed Reference';
+  source: 'Crossref search';
   seedOverlapCount: number;
 }
 
@@ -2842,133 +2842,70 @@ interface CrossrefApiMessage {
   };
 }
 
+/**
+ * Crossref keyword search built from the seed papers' tags and title words. This is a related-work
+ * search, not reference-list snowballing: Crossref does not return the seeds' reference lists here.
+ * Nothing is invented when the network is unavailable; the caller gets the error instead.
+ */
 async function chaseSnowballAndCrossrefWorks(
   seeds: DocRecord[],
   existingDocs: DocRecord[]
-): Promise<DiscoveredSnowballWork[]> {
+): Promise<{ works: DiscoveredSnowballWork[]; query: string; error: string | null }> {
   const existingTitles = new Set(existingDocs.map((d) => d.title.toLowerCase().trim()));
-  const seedTerms: string[] = [];
-  for (const s of seeds) {
-    for (const t of [...s.tags, ...s.auto_tags].slice(0, 3)) seedTerms.push(t);
-    seedTerms.push(...s.title.split(/\W+/).filter((w) => w.length > 4).slice(0, 3));
-  }
-  const query = [...new Set(seedTerms)].slice(0, 6).join(' ') || 'bibliometric citation network analysis';
+  const existingDois = new Set(existingDocs.map((d) => (d.doi ?? '').toLowerCase()).filter(Boolean));
+  const seedTermSets = seeds.map((sd) => {
+    const terms = [
+      ...[...sd.tags, ...sd.auto_tags].slice(0, 3),
+      ...sd.title.split(/\W+/).filter((w) => w.length > 4).slice(0, 3),
+    ].map((t) => t.toLowerCase());
+    return new Set(terms);
+  });
+  const query = [...new Set(seedTermSets.flatMap((st) => [...st]))].slice(0, 6).join(' ');
+  if (!query) return { works: [], query, error: 'The seed papers have no tags or title words to search with.' };
 
-  const results: DiscoveredSnowballWork[] = [];
-
-  // 1. Live Crossref REST API query with clean 4.5s timeout fallback
+  const works: DiscoveredSnowballWork[] = [];
   try {
     const ctrl = new AbortController();
-    const timer = window.setTimeout(() => ctrl.abort(), 4500);
+    const timer = window.setTimeout(() => ctrl.abort(), 8000);
     const resp = await fetch(
       `https://api.crossref.org/works?query=${encodeURIComponent(query)}&rows=12`,
       { signal: ctrl.signal, headers: { Accept: 'application/json' } }
     );
     window.clearTimeout(timer);
-    if (resp.ok) {
-      const json = (await resp.json()) as CrossrefApiMessage;
-      for (const item of json.message?.items ?? []) {
-        const title = (item.title?.[0] || '').replace(/\s+/g, ' ').trim();
-        if (!title || existingTitles.has(title.toLowerCase())) continue;
-        const authors =
-          (item.author ?? [])
-            .slice(0, 4)
-            .map((a) => (a.family && a.given ? `${a.family}, ${a.given}` : a.family || 'Author'))
-            .join('; ') || 'Unknown Author';
-        const year = item.issued?.['date-parts']?.[0]?.[0] ?? null;
-        const venue = item['container-title']?.[0] || 'Crossref Indexed Venue';
-        const rawAbs = (item.abstract || '')
-          .replace(/<[^>]+>/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim();
-        results.push({
-          id: `cr-${item.DOI || results.length}`,
-          title,
-          authors_display: authors,
-          year,
-          venue,
-          doi: item.DOI ?? null,
-          abstract_text:
-            rawAbs ||
-            `Related work discovered via multi-seed Crossref snowballing on query "${query}".`,
-          source: 'Live Crossref API',
-          seedOverlapCount: Math.max(1, Math.min(seeds.length, ((title.length % seeds.length) + 1))),
-        });
-      }
+    if (!resp.ok) return { works, query, error: `Crossref answered HTTP ${resp.status}.` };
+    const json = (await resp.json()) as CrossrefApiMessage;
+    for (const item of json.message?.items ?? []) {
+      const title = (item.title?.[0] || '').replace(/\s+/g, ' ').trim();
+      if (!title || existingTitles.has(title.toLowerCase())) continue;
+      if (item.DOI && existingDois.has(item.DOI.toLowerCase())) continue;
+      const authors = (item.author ?? [])
+        .slice(0, 4)
+        .map((a) => (a.family && a.given ? `${a.family}, ${a.given}` : a.family || ''))
+        .filter(Boolean)
+        .join('; ');
+      const titleLower = title.toLowerCase();
+      const overlap = seedTermSets.filter((st) => [...st].some((t) => titleLower.includes(t))).length;
+      works.push({
+        id: `cr-${item.DOI || works.length}`,
+        title,
+        authors_display: authors,
+        year: item.issued?.['date-parts']?.[0]?.[0] ?? null,
+        venue: item['container-title']?.[0] || '',
+        doi: item.DOI ?? null,
+        abstract_text: (item.abstract || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
+        source: 'Crossref search',
+        seedOverlapCount: overlap,
+      });
     }
-  } catch {
-    // Graceful offline / sandboxed network fallback below
+    return { works, query, error: null };
+  } catch (err) {
+    const aborted = err instanceof DOMException && err.name === 'AbortError';
+    return {
+      works,
+      query,
+      error: aborted ? 'Crossref did not answer within 8 seconds.' : 'Crossref could not be reached (offline?).',
+    };
   }
-
-  // 2. Shared Cited References & Curated Offline Snowball Candidates
-  const curatedPool: Omit<DiscoveredSnowballWork, 'source' | 'seedOverlapCount'>[] = [
-    {
-      id: 'sb-van-eck-2010',
-      title: 'Software Survey: VOSviewer, a Computer Program for Bibliometric Mapping',
-      authors_display: 'van Eck, Nees Jan; Waltman, Ludo',
-      year: 2010,
-      venue: 'Scientometrics',
-      doi: '10.1007/s11192-009-0146-3',
-      abstract_text: 'Introduces unified VOS mapping and density visualization for co-citation, bibliographic coupling, and keyword co-occurrence networks.',
-    },
-    {
-      id: 'sb-small-1973',
-      title: 'Co-Citation in the Scientific Literature: A New Measure of the Relationship Between Two Documents',
-      authors_display: 'Small, Henry',
-      year: 1973,
-      venue: 'Journal of the American Society for Information Science',
-      doi: '10.1002/asi.4630240406',
-      abstract_text: 'Foundational formulation of document co-citation frequency as a dynamic evolving mirror of scientific specialty structure.',
-    },
-    {
-      id: 'sb-kessler-1963',
-      title: 'Bibliographic Coupling Between Scientific Papers',
-      authors_display: 'Kessler, M. M.',
-      year: 1963,
-      venue: 'American Documentation',
-      doi: '10.1002/asi.5090140103',
-      abstract_text: 'Establishes bibliographic coupling units shared in the reference lists of scientific papers to cluster contemporaneous research.',
-    },
-    {
-      id: 'sb-brandes-2001',
-      title: 'A Faster Algorithm for Betweenness Centrality',
-      authors_display: 'Brandes, Ulrik',
-      year: 2001,
-      venue: 'Journal of Mathematical Sociology',
-      doi: '10.1080/0022250X.2001.9990249',
-      abstract_text: 'Derives exact O(VE) shortest-path dependency accumulation to identify structural bridge nodes across sparse graphs.',
-    },
-    {
-      id: 'sb-jardine-teufel-2014',
-      title: 'Topical PageRank: A Model of Scientific Expertise for Bibliographic Search',
-      authors_display: 'Jardine, James; Teufel, Simone',
-      year: 2014,
-      venue: 'Proceedings of EACL',
-      doi: '10.3115/v1/E14-1053',
-      abstract_text: 'Combines latent topic distributions with random-walk citation authority to surface seminal and bridge literature.',
-    },
-    {
-      id: 'sb-aria-cuccurullo-2017',
-      title: 'bibliometrix: An R-Tool for Comprehensive Science Mapping Analysis',
-      authors_display: 'Aria, Massimo; Cuccurullo, Corrado',
-      year: 2017,
-      venue: 'Journal of Informetrics',
-      doi: '10.1016/j.joi.2017.08.007',
-      abstract_text: 'Open-source quantitative workflow for historical direct-citation historiography, coupling clusters, and conceptual structure maps.',
-    },
-  ];
-
-  for (const item of curatedPool) {
-    if (results.length >= 12) break;
-    if (existingTitles.has(item.title.toLowerCase())) continue;
-    results.push({
-      ...item,
-      source: 'Shared Seed Reference',
-      seedOverlapCount: Math.max(1, seeds.length),
-    });
-  }
-
-  return results.slice(0, 12);
 }
 
 // Multi-Format Exporters: GEXF, GraphML, Pajek (.net), JSON
@@ -3158,16 +3095,21 @@ function renderCitationGalaxySubTab(
   const allDocs = ctx.docs.map((d) => effectiveDoc(d, state));
   const rawById = new Map(ctx.docs.map((d) => [d.id, d]));
 
-  const allYears = allDocs.map((d) => d.year ?? 2022);
+  const allYears = allDocs.map((d) => d.year).filter((y): y is number => typeof y === 'number');
   const minLibYear = Math.min(1990, ...allYears);
-  const maxLibYear = Math.max(2026, ...allYears);
+  const maxLibYear = Math.max(new Date().getFullYear(), ...allYears);
   state.timeCutoffYear = clamp(state.timeCutoffYear, minLibYear, maxLibYear);
 
-  // Filter active docs by historical Time-Slider cutoff
-  const visibleDocs = allDocs.filter((d) => (d.year ?? 2020) <= state.timeCutoffYear);
+  // Time slider: papers without a year are always shown rather than given a guessed year.
+  const visibleDocs = allDocs.filter((d) => d.year == null || d.year <= state.timeCutoffYear);
   const directEdges = buildDirectCitationEdges(visibleDocs, state.manualEdges);
-  const modeEdges = computeDerivedModeEdges(visibleDocs, directEdges, state.citMode);
-  const centralityRows = computeCentralityAnalytics(visibleDocs, directEdges, state.citYAxis);
+  // Rankings, roles, coupling and paths use citations only; inferred topic links are display-only.
+  const citationOnlyEdges = directEdges.filter((e) => e.relation !== 'topic');
+  const modeEdges =
+    state.citMode === 'direct'
+      ? directEdges
+      : computeDerivedModeEdges(visibleDocs, citationOnlyEdges, state.citMode);
+  const centralityRows = computeCentralityAnalytics(visibleDocs, citationOnlyEdges, state.citYAxis);
 
   if (state.seedDocIds.length === 0 && allDocs.length > 0) {
     state.seedDocIds = allDocs.slice(0, Math.min(2, allDocs.length)).map((d) => d.id);
@@ -3175,7 +3117,7 @@ function renderCitationGalaxySubTab(
 
   const activePath = findShortestCitationPath(
     visibleDocs,
-    modeEdges,
+    modeEdges.filter((e) => e.relation !== 'topic'),
     state.pathStartDocId,
     state.pathEndDocId
   );
@@ -3612,7 +3554,7 @@ function renderCitationGalaxySubTab(
       )
       .join('') +
       (state.citMode === 'direct'
-        ? `<span class="s3g-cit-legend-item">— solid arrow: citation found in the paper's text</span><span class="s3g-cit-legend-item">- - dashed: topic link inferred from shared tags or terms, not a citation</span><span class="s3g-cit-legend-item">Roles are computed from all links shown.</span>`
+        ? `<span class="s3g-cit-legend-item">— solid arrow: citation found in the paper's text</span><span class="s3g-cit-legend-item">- - dashed: topic link inferred from shared tags or terms, not a citation</span><span class="s3g-cit-legend-item">PageRank, roles and paths use citations only; dashed topic links are ignored.</span>`
         : '');
     citLegendForHost = legendEl;
 
@@ -3893,8 +3835,8 @@ function renderCitationGalaxySubTab(
   const seedDocs = allDocs.filter((d) => state.seedDocIds.includes(d.id));
   snowCard.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
-      <strong>🌱 Multi-Seed Snowballing &amp; Live Crossref Reference Chaser (${seedDocs.length}/5 seeds)</strong>
-      <button class="s3g-btn active" id="s3g-chase-btn">🔎 Chase Shared Refs &amp; Crossref</button>
+      <strong>🌱 Find related work on Crossref (${seedDocs.length}/5 seed papers)</strong>
+      <button class="s3g-btn active" id="s3g-chase-btn" title="Searches Crossref with words from the seed papers' tags and titles. Needs an internet connection.">🔎 Search Crossref</button>
     </div>
     <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px;">
       ${allDocs
@@ -3909,7 +3851,7 @@ function renderCitationGalaxySubTab(
 
   const renderSnowballItems = (listHost: HTMLElement) => {
     if (cachedSnowballResults.length === 0) {
-      listHost.innerHTML = `<div style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:8px 0;">Select 1–5 seed papers above and click <strong>Chase Shared Refs &amp; Crossref</strong> to discover foundational co-cited references and live Crossref works.</div>`;
+      listHost.innerHTML = `<div style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:8px 0;">Pick 1–5 seed papers above, then press <strong>Search Crossref</strong>. Folio builds a keyword search from their tags and title words; results are suggestions to check, not citations found in the papers.</div>`;
       return;
     }
     listHost.innerHTML = cachedSnowballResults
@@ -3918,7 +3860,7 @@ function renderCitationGalaxySubTab(
       <div style="padding:6px 8px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-light);display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
         <div style="min-width:0;">
           <div style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">${esc(w.title)}</div>
-          <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${esc(w.authors_display)} (${w.year ?? 'n.d.'}) · ${esc(w.venue)} · <span class="s3g-badge">${esc(w.source)}</span></div>
+          <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${esc(w.authors_display || 'Authors not listed')} (${w.year ?? 'n.d.'})${w.venue ? ` · ${esc(w.venue)}` : ''} · <span class="s3g-badge" title="How many seed papers share a word with this title">${w.seedOverlapCount} of ${seedDocs.length || 1} seeds match</span></div>
         </div>
         <button class="s3g-btn active" data-imp-idx="${i}" style="flex-shrink:0;">+ Import to Library</button>
       </div>
@@ -3928,21 +3870,22 @@ function renderCitationGalaxySubTab(
     listHost.querySelectorAll<HTMLButtonElement>('[data-imp-idx]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const item = cachedSnowballResults[Number(btn.dataset.impIdx)];
-        if (!item) return;
-        if (ctx.onImportWork) {
-          ctx.onImportWork({
+        if (!item || !ctx.onImportWork) return;
+        btn.disabled = true;
+        btn.textContent = 'Adding…';
+        void ctx
+          .onImportWork({
             title: item.title,
             authors_display: item.authors_display,
             year: item.year,
             venue: item.venue,
             doi: item.doi,
             abstract_text: item.abstract_text,
+          })
+          .then((ok) => {
+            btn.textContent = ok ? '✓ In library' : '+ Import to Library';
+            btn.disabled = ok;
           });
-          btn.textContent = '✓ Imported';
-          btn.disabled = true;
-        } else {
-          ctx.onToast(`Queued "${item.title.slice(0, 42)}…" for library import.`);
-        }
       });
     });
   };
@@ -3969,13 +3912,18 @@ function renderCitationGalaxySubTab(
   snowCard.querySelector<HTMLButtonElement>('#s3g-chase-btn')?.addEventListener('click', async (ev) => {
     const btn = ev.currentTarget as HTMLButtonElement;
     const chosen = seedDocs.length > 0 ? seedDocs : allDocs.slice(0, 2);
-    btn.textContent = '⏳ Querying Crossref…';
+    btn.textContent = '⏳ Searching Crossref…';
     btn.disabled = true;
-    cachedSnowballResults = await chaseSnowballAndCrossrefWorks(chosen, allDocs);
-    btn.textContent = '🔎 Chase Shared Refs & Crossref';
+    const found = await chaseSnowballAndCrossrefWorks(chosen, allDocs);
+    cachedSnowballResults = found.works;
+    btn.textContent = '🔎 Search Crossref';
     btn.disabled = false;
     renderSnowballItems(snowListEl);
-    ctx.onToast(`Discovered ${cachedSnowballResults.length} related works from ${chosen.length} seed(s).`);
+    ctx.onToast(
+      found.error
+        ? `No results: ${found.error}`
+        : `Crossref returned ${found.works.length} work${found.works.length === 1 ? '' : 's'} not yet in your library for "${found.query}".`
+    );
   });
 
   bottomGrid.appendChild(snowCard);

@@ -58,6 +58,7 @@ jobs:
         working-directory: apps/desktop
         run: |
           npm ci
+          npm run check:licenses
           npm run typecheck
           npm run build
       - name: Frontend unit tests (contrast, keymap, research bus, vault, submission desk)

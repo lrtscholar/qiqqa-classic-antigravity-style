@@ -54,7 +54,7 @@ export const SHELF3D_GALAXY_FEATURE_CATALOG: readonly {
   { id: 'cit-path-finder', title: 'Shortest Citation & Concept Path Finder (Paper A to Paper B)', category: 'Citation Galaxy Suite' },
   { id: 'cit-snowball-seeds', title: 'Multi-Seed Literature Snowballing Selector (1–5 Seed Papers)', category: 'Citation Galaxy Suite' },
   { id: 'cit-shared-refs', title: 'Local Shared-Reference & Structural Bridge Recommender', category: 'Citation Galaxy Suite' },
-  { id: 'cit-crossref-live', title: 'Live Crossref API Related-Works Chaser with Offline Fallback', category: 'Citation Galaxy Suite' },
+  { id: 'cit-crossref-live', title: 'Find related work on Crossref from seed papers', category: 'Citation Galaxy Suite' },
   { id: 'cit-oneclick-import', title: 'One-Click Import Discovered Works into Library Vault', category: 'Citation Galaxy Suite' },
   { id: 'cit-edge-editor', title: 'Interactive Manual Citation & Typed Semantic Edge Editor', category: 'Citation Galaxy Suite' },
   { id: 'cit-time-slider', title: 'Historical Year-by-Year Time-Slider & Animated Evolution Replay', category: 'Citation Galaxy Suite' },

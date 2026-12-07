@@ -27,6 +27,8 @@ export interface SemanticPassageHit {
   bm25Score: number;
   rrfScore: number;
   matchedConcepts: string[];
+  /** False when the score came only from the paper's title or tags, not from this passage's own words. */
+  passageMatched?: boolean;
 }
 
 export interface ExtractedRefItem {
@@ -1050,9 +1052,14 @@ function runHybridSearchDetailed(
     if (c.rrfScore > maxRrf) maxRrf = c.rrfScore;
   }
 
+  // Relevance floor: a passage with no keyword hit and only a faint word-vector overlap is noise,
+  // so it is left out rather than padded into the list.
+  const MIN_DENSE_WITHOUT_KEYWORDS = 0.15;
+  const relevant = candidates.filter((c) => c.bm25Score > 0 || c.denseScore >= MIN_DENSE_WITHOUT_KEYWORDS);
+
   // Pool top candidates before MMR diversification
-  const poolSize = Math.min(candidates.length, Math.max(topK * 4, 32));
-  const pool = [...candidates].sort((a, b) => b.rrfScore - a.rrfScore).slice(0, poolSize);
+  const poolSize = Math.min(relevant.length, Math.max(topK * 4, 32));
+  const pool = [...relevant].sort((a, b) => b.rrfScore - a.rrfScore).slice(0, poolSize);
 
   const selected: CandidateScore[] = [];
   const remaining = [...pool];
@@ -1085,6 +1092,8 @@ function runHybridSearchDetailed(
     if (picked) selected.push(picked);
   }
 
+  // MMR chooses a varied set; show that set best-first so the order matches the scores.
+  selected.sort((a, b) => b.rrfScore - a.rrfScore);
   const hits: SemanticPassageHit[] = selected.map((c) => ({
     docId: c.passage.docId,
     citekey: c.passage.citekey,
@@ -1095,6 +1104,7 @@ function runHybridSearchDetailed(
     bm25Score: Number(c.bm25Score.toFixed(4)),
     rrfScore: Number(c.rrfScore.toFixed(5)),
     matchedConcepts: c.matchedConcepts,
+    passageMatched: [...qStemSet].some((st) => c.passage.bodyTf.has(st)),
   }));
 
   const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -3281,7 +3291,7 @@ function renderSearchToolHtml(
 
     ${
       detailed.hits.length === 0
-        ? `<div class="cai-card"><div class="cai-muted">No passages available for the current query/scope. Add papers to your library or clear filters.</div></div>`
+        ? `<div class="cai-card"><div class="cai-muted">No passage matched these words closely enough. Try other words, clear the filters, or add papers to your library.</div></div>`
         : detailed.hits
             .map((h, idx) => {
               const densePct = Math.round(Math.min(100, h.denseScore * 100));
@@ -3303,6 +3313,7 @@ function renderSearchToolHtml(
                 <button type="button" class="cai-btn cai-btn-sm" data-hit-card-idx="${idx}">+ Flashcard</button>
               </div>
             </div>
+            ${h.passageMatched === false ? '<div class="cai-muted" style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin:2px 0;">Matched on the paper\'s title or tags; this passage does not itself contain your search words.</div>' : ''}
             <div class="cai-quote-box">${highlightQueryTermsHtml(h.snippet, defaultQuery)}</div>
             <div class="cai-score-bars">
               <div>

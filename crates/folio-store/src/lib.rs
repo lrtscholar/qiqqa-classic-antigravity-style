@@ -820,6 +820,22 @@ impl StudioStore {
         Ok(matches)
     }
 
+    /// Content hashes and file kinds of every live document in a library (used to fetch missing files).
+    pub fn list_content_hashes(&self, library_id: &str) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT content_blake3, doc_kind FROM documents
+             WHERE library_id = ?1 AND content_blake3 IS NOT NULL AND deleted_hlc IS NULL",
+        )?;
+        let rows = stmt.query_map([library_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
     /// Keyset-paginated library query optimized for 100,000+ virtualized desktop rows.
     pub fn query_documents_keyset(&self, q: &LibraryQuery) -> Result<KeysetPage> {
         let limit = q.limit.clamp(1, 500) as i64;

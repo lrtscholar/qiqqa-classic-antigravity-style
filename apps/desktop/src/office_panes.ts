@@ -34,7 +34,7 @@ export function colIndexToLetters(col: number): string {
 }
 
 export function createDefaultWordDocument(docs: DocRecord[]): WordDocumentModelDto {
-  const firstCite = docs[0]?.citekey || 'ye2022fsrs';
+  const firstCite = docs[0]?.citekey || 'citekey';
   return {
     title: 'Research Synthesis Manuscript',
     blocks: [
@@ -43,11 +43,7 @@ export function createDefaultWordDocument(docs: DocRecord[]): WordDocumentModelD
         kind: 'paragraph',
         text: `Draft directly alongside your PDFs, EPUBs, and spreadsheets. Cite any paper in your vault using [@${firstCite}] — Folio Studio formats inline citations and builds a Hayagriva CSL 1.0.2 References section automatically when saving .docx.`,
       },
-      { kind: 'heading', level: 2, text: '1. Key Findings & Evidence' },
-      {
-        kind: 'quote',
-        text: 'Spaced repetition coupled with structured active reading significantly improves long-term knowledge retention.',
-      },
+      { kind: 'heading', level: 2, text: '1. Your first section' },
       {
         kind: 'bullet',
         text: 'Use the "+ Cite @key" picker above to insert citations from your active library.',
@@ -55,8 +51,8 @@ export function createDefaultWordDocument(docs: DocRecord[]): WordDocumentModelD
       {
         kind: 'table',
         rows: [
-          ['Study', 'Method', 'Key Metric', 'Notes'],
-          [`@${firstCite}`, 'FSRS / Active Recall', '0.90 Retention', 'Verified locally'],
+          ['Study', 'Method', 'Key result', 'Notes'],
+          [`@${firstCite}`, '(fill in)', '(fill in)', ''],
         ],
       },
     ],
@@ -78,9 +74,9 @@ export function createDefaultSpreadsheet(docs: DocRecord[]): SpreadsheetWorkbook
     cells.push(
       { row: r, col: 1, input: `@${d.citekey}`, display: `@${d.citekey}` },
       { row: r, col: 2, input: d.title.slice(0, 44), display: d.title.slice(0, 44) },
-      { row: r, col: 3, input: String(d.year || 2024), display: String(d.year || 2024) },
-      { row: r, col: 4, input: String(d.rating || 4), display: String(d.rating || 4) },
-      { row: r, col: 5, input: String(d.page_or_spine_cnt || 12), display: String(d.page_or_spine_cnt || 12) },
+      { row: r, col: 3, input: d.year ? String(d.year) : '', display: d.year ? String(d.year) : '' },
+      { row: r, col: 4, input: d.rating ? String(d.rating) : '', display: d.rating ? String(d.rating) : '' },
+      { row: r, col: 5, input: d.page_or_spine_cnt ? String(d.page_or_spine_cnt) : '', display: d.page_or_spine_cnt ? String(d.page_or_spine_cnt) : '' },
       { row: r, col: 6, input: d.reading_stage, display: d.reading_stage }
     );
   });
@@ -98,15 +94,18 @@ export function createDefaultSpreadsheet(docs: DocRecord[]): SpreadsheetWorkbook
       row: sumRow,
       col: 4,
       input: `=AVERAGE(D2:D${lastRow})`,
-      display: sample.length
-        ? (sample.reduce((a, d) => a + (d.rating || 4), 0) / sample.length).toFixed(2)
-        : '0',
+      display: (() => {
+        const rated = sample.filter((d) => d.rating);
+        return rated.length
+          ? (rated.reduce((a, d) => a + d.rating, 0) / rated.length).toFixed(2)
+          : '';
+      })(),
     },
     {
       row: sumRow,
       col: 5,
       input: `=SUM(E2:E${lastRow})`,
-      display: String(sample.reduce((a, d) => a + (d.page_or_spine_cnt || 12), 0)),
+      display: String(sample.reduce((a, d) => a + (d.page_or_spine_cnt || 0), 0)),
     }
   );
   return {

@@ -1185,6 +1185,22 @@ impl StudioEngine {
         )?)
     }
 
+    /// This device's id in the op logs (needed for the LAN handshake outside the engine lock).
+    pub fn lan_device_id(&self) -> String {
+        self.clock.device_id().to_string()
+    }
+
+    /// Serves a LAN peer that already passed `folio_sync::lan_server_handshake`.
+    pub fn serve_lan_after_handshake(
+        &self,
+        stream: std::net::TcpStream,
+        hello: folio_sync::LanPeerHello,
+    ) -> Result<String> {
+        Ok(folio_sync::serve_lan_sync_after_handshake(
+            stream, hello, &self.ops, &self.cas,
+        )?)
+    }
+
     /// Syncs op-logs & requested BLAKE3 CAS blobs from a Local LAN peer over TCP.
     pub fn sync_with_lan_peer(
         &mut self,
@@ -3272,7 +3288,7 @@ pub struct StudioBootstrapPayload {
 }
 
 pub use folio_model::DocKind as StudioDocKind;
-pub use folio_sync::new_pairing_code;
+pub use folio_sync::{LanPeerHello, lan_server_handshake, new_pairing_code};
 
 #[cfg(test)]
 mod tests {
@@ -3455,7 +3471,7 @@ mod tests {
             let mut stream = std::net::TcpStream::connect(addr).unwrap();
             let body = r#"{"items":[{"title":"Browser Captured FSRS Study","creators":[{"firstName":"Jarrett","lastName":"Ye"}],"date":"2024-03-01","DOI":"10.1145/3534678.3539081"}]}"#;
             let req = format!(
-                "POST /connector/saveItems HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                "POST /connector/saveItems HTTP/1.1\r\nHost: localhost\r\nOrigin: chrome-extension://abcdef\r\nX-Folio-Connector: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
                 body.len()
             );
             stream.write_all(req.as_bytes()).unwrap();
@@ -3475,6 +3491,43 @@ mod tests {
             .unwrap();
         assert_eq!(saved.title, "Browser Captured FSRS Study");
         assert_eq!(saved.citekey.as_deref(), Some("ye2024browser"));
+    }
+
+    #[test]
+    fn browser_connector_refuses_websites_and_plain_form_posts() {
+        use std::io::{Read, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = StudioEngine::open(dir.path()).unwrap();
+        let lib = engine.ensure_default_library().unwrap();
+        let body = r#"{"items":[{"title":"Injected by a web page"}]}"#;
+        for (headers, expect) in [
+            // A web page: refused whatever it sends.
+            (
+                "Origin: https://evil.example\r\nX-Folio-Connector: 1\r\nContent-Type: application/json\r\n",
+                "403",
+            ),
+            // A plain HTML form post (no custom header, form encoding).
+            ("Content-Type: application/x-www-form-urlencoded\r\n", "400"),
+        ] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let req = format!(
+                "POST /connector/saveItems HTTP/1.1\r\nHost: localhost\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let client = std::thread::spawn(move || {
+                let mut stream = std::net::TcpStream::connect(addr).unwrap();
+                stream.write_all(req.as_bytes()).unwrap();
+                let mut resp = String::new();
+                stream.read_to_string(&mut resp).unwrap();
+                resp
+            });
+            let res =
+                connector::serve_browser_connector_once(&listener, &mut engine, &lib.id).unwrap();
+            let resp = client.join().unwrap();
+            assert!(resp.contains(expect), "{resp}");
+            assert_eq!(res.saved, 0);
+        }
     }
 
     #[test]

@@ -1,3 +1,6 @@
+import { setBibDetailsLookup } from './bib_details';
+import { localYmd } from './date_local';
+import { checkCitationLink } from './citation_link';
 import { inferBibType } from './citation_format';
 import { openStudioModal } from './ui_modal';
 import {
@@ -1231,7 +1234,7 @@ function openQuickCaptureNow() {
         milestone: 'Quick Capture',
         dueDate: '',
         linkedCitekeys,
-        createdAt: new Date().toISOString().slice(0, 10),
+        createdAt: localYmd(),
       });
       saveHomeHubState(hh);
       appendQuickCaptureToVaultLazy(taskText, 'kanban_task');
@@ -1249,7 +1252,7 @@ function buildShelf3dCtx(): Shelf3dGalaxyCtx {
     onOpenDoc: (docId, page) => openDocInReader(docId, page),
     onOpenSplitDoc: (docId) => openDocInReader(docId, undefined, 'top-right'),
     onImportWork: (item) => {
-      const yr = item.year ?? new Date().getFullYear();
+      const yr = item.year ?? null;
       const firstAuthor =
         (item.authors_display.split(',')[0] ?? 'author')
           .trim()
@@ -1257,23 +1260,21 @@ function buildShelf3dCtx(): Shelf3dGalaxyCtx {
           .pop()
           ?.toLowerCase()
           .replace(/[^a-z0-9]/g, '') || 'paper';
-      void importCrossrefJournalWork({
-        doi: item.doi || `10.0000/snowball-${Date.now()}`,
+      return importCrossrefJournalWork({
+        doi: item.doi || '',
         title: item.title,
         authors: item.authors_display.split(',').map((s) => s.trim()).filter(Boolean),
         authors_display: item.authors_display,
-        venue: item.venue || 'Citation Snowball Discovery',
+        venue: item.venue || '',
         issns: [],
-        published_date: `${yr}-01-01`,
+        published_date: yr ? `${yr}` : '',
         year: yr,
         work_type: 'journal-article',
         cited_by_count: 0,
         abstract_text: item.abstract_text,
         url: item.doi ? `https://doi.org/${item.doi}` : '',
-        citekey: `${firstAuthor}${yr}`,
+        citekey: `${firstAuthor}${yr ?? 'nd'}`,
         bibtex: '',
-        fieldId: 'abdc_mgmt',
-        rank: 'ABDC A',
       });
     },
     onCiteDoc: (doc) => {
@@ -1294,39 +1295,61 @@ async function importParsedBibRecordsToLibrary(
     abstract_text: string;
   }[]
 ) {
+  let added = 0;
+  let failed = 0;
+  let incomplete = 0;
   for (const rec of items) {
-    const yr = rec.year ?? new Date().getFullYear();
-    const authorsDisplay = rec.authors.join(', ') || 'Unknown Author';
+    const yr = rec.year ?? null;
+    const authorsDisplay = rec.authors.join(', ');
     const firstSurname =
-      (rec.authors[0] ?? 'author')
+      (rec.authors[0] ?? 'anon')
         .trim()
         .split(/[,\s]+/)[0]
         ?.toLowerCase()
-        .replace(/[^a-z0-9]/g, '') || 'ref';
-    const citekey = `${firstSurname}${yr}${rec.title.slice(0, 6).toLowerCase().replace(/[^a-z]/g, '')}`;
-    await importCrossrefJournalWork({
-      doi: rec.doi || `10.0000/imported-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      title: rec.title,
-      authors: rec.authors,
-      authors_display: authorsDisplay,
-      venue: rec.venue || 'Imported Reference',
-      issns: [],
-      published_date: `${yr}-01-01`,
-      year: yr,
-      work_type: 'journal-article',
-      cited_by_count: 0,
-      abstract_text: rec.abstract_text,
-      url: rec.doi ? `https://doi.org/${rec.doi}` : '',
-      citekey,
-      bibtex: '',
-      fieldId: 'abdc_mgmt',
-      rank: 'ABDC A',
-    });
+        .replace(/[^a-z0-9]/g, '') || 'anon';
+    const citekey = `${firstSurname}${yr ?? 'nd'}${rec.title.slice(0, 6).toLowerCase().replace(/[^a-z]/g, '')}`;
+    if (!rec.doi || yr == null || !rec.venue) incomplete += 1;
+    const ok = await importCrossrefJournalWork(
+      {
+        doi: rec.doi || '',
+        title: rec.title,
+        authors: rec.authors,
+        authors_display: authorsDisplay,
+        venue: rec.venue || '',
+        issns: [],
+        published_date: yr ? `${yr}` : '',
+        year: yr,
+        work_type: 'journal-article',
+        cited_by_count: 0,
+        abstract_text: rec.abstract_text,
+        url: rec.doi ? `https://doi.org/${rec.doi}` : '',
+        citekey,
+        bibtex: '',
+      },
+      { quiet: true }
+    );
+    if (ok) added += 1;
+    else failed += 1;
   }
-  recordResearchActivityPulse(items.length);
+  recordResearchActivityPulse(added);
+  const recWord = (n: number) => `${n} reference${n === 1 ? '' : 's'}`;
+  setToast(
+    `Imported ${recWord(added)}` +
+      (failed ? `; ${recWord(failed)} could not be saved` : '') +
+      (incomplete ? `; ${recWord(incomplete)} lack a DOI, year or venue (left blank, not guessed)` : '') +
+      '.'
+  );
+  renderApp();
 }
 
-/** BibTeX entry type from what the record says about itself; journal article only when nothing else fits. */
+setBibDetailsLookup((docId) => {
+  const ex = state.docExtras[docId];
+  if (!ex) return null;
+  const details = { volume: (ex.volume || '').trim(), issue: (ex.number || '').trim(), pages: (ex.pages || '').trim() };
+  return details.volume || details.issue || details.pages ? details : null;
+});
+
+/** The user's extra bibliographic details for a record, created with an inferred BibTeX type on first use. */
 function getDocExtra(doc: DocRecord): DocExtraUserMeta {
   let ex = state.docExtras[doc.id];
   if (!ex) {
@@ -1339,7 +1362,7 @@ function getDocExtra(doc: DocRecord): DocExtraUserMeta {
       rawBibtexOverride: undefined,
       comments: '',
       colour: '',
-      dateAdded: new Date().toISOString().slice(0, 10),
+      dateAdded: localYmd(),
       dateLastRead: '',
       dateLastCited: '',
       boxAnnotations: [],
@@ -1375,14 +1398,27 @@ function openIntranetSyncAndBundleDialog() {
   openIntranetLibraryDialog(
     state.libraries,
     state.activeLibraryId,
-    (title, desc, syncPath, existingLibId) => {
+    (title, desc, syncPath, existingLibId) => void (async () => {
       const cfgs = loadIntranetConfigs();
-      const targetId = existingLibId ?? `intranet-${Date.now()}`;
+      let targetId = existingLibId ?? `intranet-${Date.now()}`;
+      if (!existingLibId && isTauriRuntime()) {
+        // Create the library in the desktop vault first so folder scans have a real library.
+        try {
+          const created = await invokeDesktopOrThrow<LibraryRecord>('create_library', {
+            title,
+            description: desc || `Imports PDFs from the shared folder ${syncPath}`,
+          });
+          targetId = created.id;
+        } catch (err) {
+          setToast(`Could not create library "${title}": ${String(err)}`);
+          return;
+        }
+      }
       if (!existingLibId) {
         state.libraries.push({
           id: targetId,
           title,
-          description: desc || `Intranet Sync-Point: ${syncPath}`,
+          description: desc || `Imports PDFs from the shared folder ${syncPath}`,
           watch_folders: syncPath ? [{ path: syncPath, auto_tags: ['intranet-sync'], recursive: true }] : [],
           created_at_ms: Date.now(),
         });
@@ -1402,7 +1438,6 @@ function openIntranetSyncAndBundleDialog() {
         libraryId: targetId,
         libraryType: 'intranet',
         syncPointPath: syncPath,
-        autoSyncEvery15Min: false,
         lastSyncedAt: prev?.lastSyncedAt ?? '',
       };
       saveIntranetConfigs(cfgs);
@@ -1415,7 +1450,7 @@ function openIntranetSyncAndBundleDialog() {
         setToast(`Saved library "${title}". Not synced: folder sync runs in the desktop app only.`);
         return;
       }
-      void (async () => {
+      {
         try {
           await invokeDesktopOrThrow('add_watch_folder', { libraryId: targetId, path: syncPath, autoTags: ['intranet-sync'], recursive: true });
           const added = await invokeDesktopOrThrow<number>('scan_all_watch_folders', { libraryId: targetId });
@@ -1428,8 +1463,8 @@ function openIntranetSyncAndBundleDialog() {
           setToast(`Sync with ${syncPath} failed: ${String(err)}`);
         }
         renderApp();
-      })();
-    },
+      }
+    })(),
     exportBundleLibraryNow,
     async (file) => {
       try {
@@ -1615,7 +1650,7 @@ function openDocInReader(docId: string, page?: number, targetLocation?: DockLoca
   }
   const doc = state.docs.find((d) => d.id === docId);
   if (doc) {
-    getDocExtra(doc).dateLastRead = new Date().toISOString().slice(0, 10);
+    getDocExtra(doc).dateLastRead = localYmd();
     saveDocExtrasToStorage();
   }
   if (page && page >= 1) {
@@ -1685,58 +1720,84 @@ function cloneDocTab(docId: string, targetLocation: DockLocation, initialPage?: 
   renderApp();
 }
 
-async function importCrossrefJournalWork(work: JournalWorkItemDto) {
-  const existing = state.docs.find(
-    (d) => (d.doi ?? '').toLowerCase() === work.doi.toLowerCase()
+/**
+ * Adds a reference to the library. Missing fields stay missing: no placeholder DOI, year or venue
+ * is ever invented. Returns true only when the reference was really saved.
+ */
+async function importCrossrefJournalWork(
+  work: JournalWorkItemDto,
+  opts: { quiet?: boolean } = {}
+): Promise<boolean> {
+  const doi = (work.doi || '').trim() || null;
+  const titleKey = work.title.trim().toLowerCase();
+  const existing = state.docs.find((d) =>
+    doi
+      ? (d.doi ?? '').toLowerCase() === doi.toLowerCase()
+      : d.title.trim().toLowerCase() === titleKey
   );
   if (existing) {
-    openDocInReader(existing.id);
-    return;
+    if (!opts.quiet) openDocInReader(existing.id);
+    return true;
   }
-  const yearNum = Number((work.published_date || '').slice(0, 4)) || new Date().getFullYear();
-  const nativeDoc = await invokeDesktop<NativeDocumentDto>('create_vanilla_reference', {
-    libraryId: state.activeLibraryId,
-    title: work.title,
-    authors: work.authors_display,
-    year: yearNum,
-    venue: work.venue,
-    doi: work.doi,
-    bibtexRaw: work.bibtex,
-    abstractText: work.abstract_text,
-  });
-  if (nativeDoc) {
-    await hydrateFromNativeDesktop(true);
-    state.selectedDocId = nativeDoc.id;
+  const fromDate = Number((work.published_date || '').slice(0, 4));
+  const yearNum: number | null = work.year ?? (Number.isFinite(fromDate) && fromDate > 0 ? fromDate : null);
+  const venue = (work.venue || '').trim();
+  if (isTauriRuntime()) {
+    try {
+      const nativeDoc = await invokeDesktopOrThrow<NativeDocumentDto>('create_vanilla_reference', {
+        libraryId: state.activeLibraryId,
+        title: work.title,
+        authors: work.authors_display,
+        year: yearNum,
+        venue,
+        doi,
+        bibtexRaw: work.bibtex,
+        abstractText: work.abstract_text || null,
+      });
+      await hydrateFromNativeDesktop(true);
+      state.selectedDocId = nativeDoc.id;
+    } catch (err) {
+      setToast(`Could not add "${work.title.slice(0, 42)}": ${String(err)}`);
+      renderApp();
+      return false;
+    }
   } else {
-    const id = `doc-jwatch-${Date.now()}`;
+    const id = `doc-jwatch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     state.docs.unshift({
       id,
       doc_kind: 'vanilla',
       title: work.title,
       authors_display: work.authors_display,
       year: yearNum,
-      venue: work.venue,
+      venue,
       reading_stage: 'Top Priority',
       rating: 0,
       is_favourite: false,
       page_or_spine_cnt: 1,
       citekey: work.citekey,
-      doi: work.doi,
+      doi,
       tags: [
         'journal-watch',
-        ...(work.venue ? [work.venue.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24)] : []),
+        ...(venue ? [venue.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24)] : []),
       ],
       auto_tags: [],
-      abstract_text:
-        work.abstract_text ||
-        `Published in ${work.venue} (${work.published_date}). DOI: ${work.doi}.`,
+      abstract_text: work.abstract_text || '',
       excerpt_html: `<p>${escapeHtml(work.abstract_text || work.title)}</p>`,
       portals: [],
     });
     state.selectedDocId = id;
   }
-  setToast(`Added "${work.title.slice(0, 42)}…" (@${work.citekey}) to Research Library!`);
-  renderApp();
+  if (!opts.quiet) {
+    const missing = [!doi ? 'DOI' : '', yearNum == null ? 'year' : '', !venue ? 'venue' : '']
+      .filter(Boolean)
+      .join(', ');
+    setToast(
+      `Added "${work.title.slice(0, 42)}" (@${work.citekey}) to the library` +
+        (missing ? `. Missing: ${missing}; add them in the reference details.` : '.')
+    );
+    renderApp();
+  }
+  return true;
 }
 
 function unsplitAllPanesNow(silentToast = false) {
@@ -2072,7 +2133,7 @@ function buildPaletteActions(): PaletteActionItem[] {
     {
       id: 'nav:sheet',
       category: 'Quick Navigation',
-      title: 'Open Pure-Rust IronCalc Excel (.xlsx) Spreadsheet',
+      title: 'Open the spreadsheet (.xlsx)',
       subtitle: 'Formula engine & evidence matrices',
       iconName: 'sheet',
       onExecute: ({ shiftKey }) =>
@@ -2699,14 +2760,14 @@ function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' | 'submi
         ),
         onImport: (w, citekey) => {
           void importCrossrefJournalWork({
-            doi: w.doi || `openwork:${w.key}`,
+            doi: w.doi || '',
             title: w.title,
             authors: w.authors,
             authors_display: w.authors.join(', '),
             venue: w.venue || w.sources.join(', '),
             issns: [],
-            published_date: w.year ? `${w.year}-01-01` : '',
-            year: w.year ?? new Date().getFullYear(),
+            published_date: w.year ? String(w.year) : '',
+            year: w.year ?? null,
             work_type: 'journal-article',
             cited_by_count: w.citedBy ?? 0,
             abstract_text: w.abstract || '',
@@ -2743,7 +2804,7 @@ function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' | 'submi
               milestone: 'Submission plan',
               dueDate: it.due,
               linkedCitekeys: [],
-              createdAt: new Date().toISOString().slice(0, 10),
+              createdAt: localYmd(),
             });
           }
           saveHomeHubState(hh);
@@ -3086,58 +3147,33 @@ async function handleAddFiles() {
 }
 
 async function handleCreateVanilla() {
-  const title = window.prompt(
-    'Non-PDF / Vanilla Reference Title:',
-    'Principles of Neural Science (6th Ed.)'
-  );
+  const title = window.prompt('Title of the reference (book, report, web page…):', '');
   if (!title || !title.trim()) return;
-  const authors =
-    window.prompt('Authors (semicolon separated):', 'Kandel, Eric R.; Koester, John D.') ||
-    'Unknown Author';
-  const yearStr = window.prompt('Publication Year:', String(new Date().getFullYear())) || '';
-  const year = Number(yearStr) || new Date().getFullYear();
-  const citekey =
-    title
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '')
-      .slice(0, 12) + String(year);
-  const nativeDoc = await invokeDesktop<NativeDocumentDto>('create_vanilla_reference', {
-    libraryId: state.activeLibraryId,
+  const authors = (window.prompt('Authors, separated by semicolons (leave blank if unknown):', '') || '').trim();
+  const yearStr = (window.prompt('Publication year (leave blank if unknown):', '') || '').trim();
+  const yearParsed = Number(yearStr);
+  const year = /^\d{3,4}$/.test(yearStr) && yearParsed > 0 ? yearParsed : null;
+  const surname =
+    (authors.split(/[;,]/)[0] ?? '').trim().split(/\s+/)[0]?.toLowerCase().replace(/[^a-z0-9]/g, '') ||
+    title.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 12);
+  const citekey = `${surname}${year ?? 'nd'}`;
+  const bibAuthors = authors ? `, author={${authors.replace(/;\s*/g, ' and ')}}` : '';
+  await importCrossrefJournalWork({
+    doi: '',
     title: title.trim(),
-    authors: authors.trim(),
+    authors: authors.split(';').map((x) => x.trim()).filter(Boolean),
+    authors_display: authors.replace(/;\s*/g, ', '),
+    venue: '',
+    issns: [],
+    published_date: year ? String(year) : '',
     year,
-    venue: 'Vanilla Reference',
-    doi: null,
-    bibtexRaw: `@book{${citekey}, title={${title.trim()}}, author={${authors.trim()}}, year={${year}}}`,
+    work_type: 'book',
+    cited_by_count: 0,
+    abstract_text: '',
+    url: '',
+    citekey,
+    bibtex: `@misc{${citekey}, title={${title.trim()}}${bibAuthors}${year ? `, year={${year}}` : ''}}`,
   });
-  if (nativeDoc) {
-    await hydrateFromNativeDesktop(true);
-    state.selectedDocId = nativeDoc.id;
-  } else {
-    const id = `doc-van-${Date.now()}`;
-    state.docs.unshift({
-      id,
-      doc_kind: 'vanilla',
-      title: title.trim(),
-      authors_display: authors.trim(),
-      year,
-      venue: 'Vanilla Reference',
-      reading_stage: 'Unread',
-      rating: 0,
-      is_favourite: false,
-      page_or_spine_cnt: 0,
-      citekey,
-      doi: null,
-      tags: ['vanilla'],
-      auto_tags: [],
-      abstract_text: 'Created as a Vanilla Reference; attach a PDF or EPUB anytime.',
-      excerpt_html: '<p><em>Vanilla Reference — attach PDF/EPUB anytime.</em></p>',
-      portals: [],
-    });
-    state.selectedDocId = id;
-  }
-  setToast(`Added Vanilla Reference @${citekey}`);
-  renderApp();
 }
 
 async function attachPdfOrEpubToVanilla(doc: DocRecord) {
@@ -3251,43 +3287,22 @@ async function handleEnrichDoi(targetDoc?: DocRecord, overrideIdent?: string) {
 }
 
 async function importSniffCandidateToLibrary(cand: ScholarlySniffCandidate) {
-  const nativeDoc = await invokeDesktop<NativeDocumentDto>('create_vanilla_reference', {
-    libraryId: state.activeLibraryId,
+  await importCrossrefJournalWork({
+    doi: cand.doi || '',
     title: cand.title,
-    authors: cand.authors,
-    year: cand.year ?? new Date().getFullYear(),
-    venue: cand.venue,
-    doi: cand.doi,
-    bibtexRaw: cand.bibtex,
+    authors: cand.authors.split(',').map((x) => x.trim()).filter(Boolean),
+    authors_display: cand.authors,
+    venue: cand.venue || '',
+    issns: [],
+    published_date: cand.year ? String(cand.year) : '',
+    year: cand.year ?? null,
+    work_type: 'journal-article',
+    cited_by_count: 0,
+    abstract_text: '',
+    url: cand.doi ? `https://doi.org/${cand.doi}` : '',
+    citekey: cand.citekey,
+    bibtex: cand.bibtex || '',
   });
-  if (nativeDoc) {
-    await hydrateFromNativeDesktop(true);
-    state.selectedDocId = nativeDoc.id;
-  } else {
-    const id = `doc-web-${Date.now()}`;
-    state.docs.unshift({
-      id,
-      doc_kind: 'vanilla',
-      title: cand.title,
-      authors_display: cand.authors,
-      year: cand.year,
-      venue: cand.venue,
-      reading_stage: 'Unread',
-      rating: 0,
-      is_favourite: false,
-      page_or_spine_cnt: 0,
-      citekey: cand.citekey,
-      doi: cand.doi,
-      tags: ['web-captured'],
-      auto_tags: [],
-      abstract_text: `Captured via Qiqqa Web Searcher (${cand.source}).`,
-      excerpt_html: `<p>${escapeHtml(cand.title)}</p>`,
-      portals: [],
-    });
-    state.selectedDocId = id;
-  }
-  setToast(`Grabbed "${cand.title.slice(0, 38)}" (@${cand.citekey}) into Qiqqa Library!`);
-  renderApp();
 }
 
 async function handleImportQiqqa() {
@@ -3480,7 +3495,7 @@ function openSnifferForDoc(doc?: DocRecord, initialQuery?: string) {
 }
 
 function insertCitationIntoManuscriptAndWord(formatted: string, citekeys: string[]) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localYmd();
   for (const ck of citekeys) {
     const d = state.docs.find((x) => x.citekey === ck);
     if (d) getDocExtra(d).dateLastCited = today;
@@ -3535,7 +3550,7 @@ function sendMatrixToIronCalcTab(sheetTitle: string, matrix: string[][]) {
   state.workbook.sheets.unshift({ name: uniqueName, rows, cols, cells });
   saveWorkbookToStorage(state.workbook);
   openToolMdiTab('sheet', 'Excel (.xlsx)', 'sheet', 'top-right');
-  setToast(`Sent "${uniqueName}" into pure-Rust IronCalc Excel (.xlsx) tab!`);
+  setToast(`Opened "${uniqueName}" as a new sheet in the spreadsheet tab.`);
 }
 
 function dropDocsIntoBrainstorm(docs: DocRecord[]) {
@@ -4288,31 +4303,29 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           recordResearchActivityPulse(1);
         },
         onAddMissingRef: (ref) => {
-          const yr = ref.year ?? new Date().getFullYear();
+          const yr = ref.year ?? null;
           const firstSurname =
-            (ref.authors.split(',')[0] ?? 'ref')
+            (ref.authors.split(',')[0] ?? 'anon')
               .trim()
               .split(/\s+/)
               .pop()
               ?.toLowerCase()
-              .replace(/[^a-z0-9]/g, '') || 'ref';
+              .replace(/[^a-z0-9]/g, '') || 'anon';
           void importCrossrefJournalWork({
-            doi: ref.doi || `10.0000/missing-${Date.now()}`,
+            doi: ref.doi || '',
             title: ref.titleGuess || ref.raw,
-            authors: (ref.authors || 'Extracted Reference').split(',').map((s) => s.trim()).filter(Boolean),
-            authors_display: ref.authors || 'Extracted Reference',
-            venue: 'Extracted In-Text Citation',
+            authors: (ref.authors || '').split(',').map((s) => s.trim()).filter(Boolean),
+            authors_display: ref.authors || '',
+            venue: '',
             issns: [],
-            published_date: `${yr}-01-01`,
+            published_date: yr ? String(yr) : '',
             year: yr,
             work_type: 'journal-article',
             cited_by_count: 0,
-            abstract_text: `Reference detected in corpus: ${ref.raw}`,
+            abstract_text: '',
             url: ref.doi ? `https://doi.org/${ref.doi}` : '',
-            citekey: `${firstSurname}${yr}`,
+            citekey: `${firstSurname}${yr ?? 'nd'}`,
             bibtex: '',
-            fieldId: 'abdc_mgmt',
-            rank: 'ABDC A',
           });
         },
         onToast: setToast,
@@ -6680,30 +6693,31 @@ function renderReviewView(container: HTMLElement) {
   });
 
   document.getElementById('btn-link-manual-cit')?.addEventListener('click', async () => {
-    const citing = window.prompt(
-      'Citing paper citekey or DOI:',
-      selDoc?.citekey || state.docs[0]?.citekey || 'ye2022fsrs'
-    );
+    const citing = window.prompt('Citing paper (citekey or DOI):', selDoc?.citekey || '');
     if (!citing || !citing.trim()) return;
-    const cited = window.prompt(
-      'Cited paper citekey or DOI:',
-      state.docs[1]?.citekey || 'wozniak1994sm2'
-    );
+    const cited = window.prompt('Cited paper (citekey or DOI):', '');
     if (!cited || !cited.trim()) return;
-    if (isTauriRuntime()) {
-      const updated = await invokeDesktop<CitationNetworkDto>('add_manual_citation_edge', {
-        libraryId: state.activeLibraryId,
-        citingKey: citing.trim(),
-        citedKey: cited.trim(),
-      });
-      if (updated) {
-        state.liveCitationNet = updated;
-        setToast(`Linked citation relationship: ${citing.trim()} → ${cited.trim()}`);
-        renderWorkspace();
-        return;
-      }
+    const check = checkCitationLink(state.docs, citing, cited);
+    if (!check.ok) {
+      setToast(check.message);
+      return;
     }
-    setToast(`Recorded citation relationship: ${citing.trim()} → ${cited.trim()}`);
+    if (!isTauriRuntime()) {
+      setToast('Citation links are saved by the desktop app. Nothing was saved in this browser preview.');
+      return;
+    }
+    try {
+      const updated = await invokeDesktopOrThrow<CitationNetworkDto>('add_manual_citation_edge', {
+        libraryId: state.activeLibraryId,
+        citingKey: check.citing.citekey,
+        citedKey: check.cited.citekey,
+      });
+      state.liveCitationNet = updated;
+      setToast(`Saved citation link: @${check.citing.citekey} cites @${check.cited.citekey}`);
+      renderWorkspace();
+    } catch (err) {
+      setToast(`Could not save the citation link: ${String(err)}`);
+    }
   });
 
   document.getElementById('btn-fetch-live-cits')?.addEventListener('click', async () => {

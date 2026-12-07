@@ -86,5 +86,7 @@ Automated cross-platform installers are also built via [`.github/workflows/relea
 ## License Hygiene
 Core workspace crates are dual-licensed under **MIT OR Apache-2.0** and audited against [`deny.toml`](deny.toml):
 - Zero GPL/AGPL/LGPL/Non-Commercial/CC-BY-SA crate or npm dependencies (`mupdf-sys`, `espeak-rs`, and `hayagriva/archive` CC-BY-SA styles are explicitly excluded; clean-sheet MIT CSL 1.0.2 XML styles and MIT G2P phonemization are embedded directly).
+- Shipped npm packages are checked by `npm run check:licenses` (CI fails on anything outside MIT, Apache-2.0, ISC, BSD, 0BSD, Zlib, CC0 or Unlicense).
+- The one exception is the Tauri desktop shell, which includes five unmodified MPL-2.0 crates that Tauri depends on; see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 - Copyleft academic tools (Zotero, Anki, Xournal++, Rnote, Saber, Sioyek, KOReader, JabRef, Logseq) are integrated strictly via open format interoperability or clean-sheet Rust re-implementation.
 

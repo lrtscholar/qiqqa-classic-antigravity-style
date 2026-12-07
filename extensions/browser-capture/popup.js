@@ -23,7 +23,7 @@ document.getElementById('save-btn').addEventListener('click', async () => {
   try {
     const resp = await fetch(CONNECTOR_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Folio-Connector': '1' },
       body: JSON.stringify(capturedPayload),
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);

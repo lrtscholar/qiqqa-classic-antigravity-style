@@ -1,3 +1,4 @@
+import { localYmd } from './date_local';
 // Clean-Sheet Qiqqa PDFReadingControl + EPUB 2/3 Reader (v0.8.0 Multi-Persona Hardened):
 // - True Dynamic Fit-Width & Fit-Page with ResizeObserver live reflow across any monitor or split pane
 // - Full pdfjs-dist v6.5.438 calibrated TextLayer (--total-scale-factor, --font-height, --scale-x, .endOfContent)
@@ -336,7 +337,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
     }
     rs.pageInkStrokes = {};
   }
-  extra.dateLastRead = new Date().toISOString().slice(0, 10);
+  extra.dateLastRead = localYmd();
 
   const isEpub = doc.doc_kind.startsWith('epub');
   const hasPdfPayload = hasGenuineOrSeedPdf(doc);
@@ -3876,7 +3877,7 @@ function wireSingleSheetOverlayEvents(
         creator: 'Local Researcher',
         extractedText: snap.extractedText,
         imageDataUrl: snap.imageDataUrl,
-        createdAt: new Date().toISOString().slice(0, 10),
+        createdAt: localYmd(),
       };
       extra.boxAnnotations.push(newBox);
       ctx.onMutateDoc(ctx.doc);
@@ -4127,7 +4128,7 @@ function wireStageLevelInteractions(
             text,
             comment: '',
             tags: [],
-            createdAt: new Date().toISOString().slice(0, 10),
+            createdAt: localYmd(),
           });
           ctx.onSaveHighlight(doc, text, hex, cfi);
           sel.removeAllRanges();
@@ -4145,7 +4146,7 @@ function wireStageLevelInteractions(
             text,
             comment: '',
             tags: [],
-            createdAt: new Date().toISOString().slice(0, 10),
+            createdAt: localYmd(),
           });
           paintPageHighlightsInPlace(item.sheet, item.pageNum, ctx, extra, refreshRightMetadataInPlace);
         }

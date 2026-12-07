@@ -1,5 +1,8 @@
 # Automated license hygiene gate enforced in CI (`cargo deny check licenses`).
-# Strictly forbids GPL, AGPL, and NonCommercial dependencies in the core Rust workspace.
+# Strictly forbids GPL, AGPL, MPL and NonCommercial dependencies in the core Rust workspace.
+# The Tauri desktop shell (apps/desktop/src-tauri, outside this workspace) pulls in five unmodified
+# MPL-2.0 crates through Tauri itself (cssparser, cssparser-macros, selectors, dtoa-short, option-ext);
+# see THIRD_PARTY_LICENSES.md.
 
 [graph]
 targets = [
@@ -28,7 +31,6 @@ allow = [
     "BSL-1.0",
     "CC0-1.0",
     "Unlicense",
-    "MPL-2.0",
     "CDLA-Permissive-2.0",
 ]
 exceptions = []

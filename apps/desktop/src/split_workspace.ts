@@ -1,3 +1,4 @@
+import { checkCitationLink } from './citation_link';
 // Fully Customizable Multi-Pane Split Workspace (Halves, 3-Pane, Quarters 2x2)
 // with Pointer/Touch Drag-to-Resize Dividers, Multi-Monitor Pop-Out Windows,
 // Same-Doc Reference Split, Embedded Word (.docx) & IronCalc Excel (.xlsx) Panes,
@@ -5,6 +6,7 @@
 
 import {
   invokeDesktop,
+  invokeDesktopOrThrow,
   isTauriRuntime,
   studioCasUrl,
   type CitationNetworkDto,
@@ -1120,25 +1122,32 @@ function mountCitationMapSplitPane(
     });
 
     controlsEl.querySelector('[data-clink-btn]')?.addEventListener('click', async () => {
-      const citing = window.prompt('Citing paper citekey or DOI:', ctx.docs[0]?.citekey || 'ye2022fsrs');
-      if (!citing) return;
-      const cited = window.prompt('Cited paper citekey or DOI:', ctx.docs[1]?.citekey || 'wozniak1994sm2');
-      if (!cited) return;
-      if (isTauriRuntime()) {
-        const net = await invokeDesktop<CitationNetworkDto>('add_manual_citation_edge', {
-          libraryId: ctx.libraryId,
-          citingKey: citing.trim(),
-          citedKey: cited.trim(),
-        });
-        if (net) {
-          ctx.citationNet = net;
-          ctx.onCitationNetChange(net);
-          ctx.onToast(`Mapped citation relationship: ${citing} → ${cited}`);
-          renderMap();
-          return;
-        }
+      const citing = window.prompt('Citing paper (citekey or DOI):', '');
+      if (!citing || !citing.trim()) return;
+      const cited = window.prompt('Cited paper (citekey or DOI):', '');
+      if (!cited || !cited.trim()) return;
+      const check = checkCitationLink(ctx.docs, citing, cited);
+      if (!check.ok) {
+        ctx.onToast(check.message);
+        return;
       }
-      ctx.onToast(`Citation link recorded: ${citing} → ${cited}`);
+      if (!isTauriRuntime()) {
+        ctx.onToast('Citation links are saved by the desktop app. Nothing was saved in this browser preview.');
+        return;
+      }
+      try {
+        const net = await invokeDesktopOrThrow<CitationNetworkDto>('add_manual_citation_edge', {
+          libraryId: ctx.libraryId,
+          citingKey: check.citing.citekey,
+          citedKey: check.cited.citekey,
+        });
+        ctx.citationNet = net;
+        ctx.onCitationNetChange(net);
+        ctx.onToast(`Saved citation link: @${check.citing.citekey} cites @${check.cited.citekey}`);
+        renderMap();
+      } catch (err) {
+        ctx.onToast(`Could not save the citation link: ${String(err)}`);
+      }
     });
 
     bodyEl.querySelector('[data-ccite]')?.addEventListener('click', () => {

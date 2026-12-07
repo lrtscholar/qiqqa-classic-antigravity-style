@@ -1,3 +1,4 @@
+import { getBibDetails } from './bib_details';
 // ============================================================================
 // Academic Office Pro & PRISMA / Meta-Analysis / Econometrics Lab
 // Self-contained scholarly workbench integrating:
@@ -1076,9 +1077,9 @@ function ensureOfficeStatsStyles(): void {
     }
     .aos-figure-wrap { container-type: inline-size; }
     .aos-fig-scroll-hint { display: none; margin: 4px 0 0; }
-    @container (max-width: 1140px) { .aos-fig-scroll-hint { display: block; } }
-    /* The PRISMA figure needs about 800px to show its labels at full size; below that, the box counts move underneath it. */
-    @container (max-width: 1240px) {
+    @container (max-width: 1100px) { .aos-fig-scroll-hint { display: block; } }
+    /* The PRISMA figure needs about 1060px to show its labels at 11px or more; below a two-column fit, the box counts move underneath it. */
+    @container (max-width: 1900px) {
       .aos-grid-figure { grid-template-columns: 1fr; }
     }
     /* Dark themes: show white publication figures with inverted colours on screen (downloads keep the original colours). */
@@ -1289,7 +1290,7 @@ function ensureOfficeStatsStyles(): void {
     /* Publication figures keep their own layout: never shrink below actual size (labels stay >= 11px); scroll instead. */
     .aos-svg-figure svg {
       max-width: none;
-      width: clamp(1100px, 100%, 1300px);
+      width: clamp(1060px, 100%, 1300px);
     }
     .aos-slide-stage {
       border-radius: 10px;
@@ -2822,6 +2823,9 @@ interface ResolvedBibEntry {
   title: string;
   venue: string;
   doi: string | null;
+  volume?: string;
+  issue?: string;
+  pages?: string;
 }
 
 const FALLBACK_SCHOLARLY_REFS: Record<string, Omit<ResolvedBibEntry, 'citekey' | 'docId'>> = {
@@ -2830,7 +2834,10 @@ const FALLBACK_SCHOLARLY_REFS: Record<string, Omit<ResolvedBibEntry, 'citekey' |
     shortAuthor: 'Bloom et al.',
     year: '2013',
     title: 'Does Management Matter? Evidence from India',
-    venue: 'Quarterly Journal of Economics, 128(1), 1–51',
+    venue: 'Quarterly Journal of Economics',
+    volume: '128',
+    issue: '1',
+    pages: '1–51',
     doi: '10.1093/qje/qjs044',
   },
   angrist2009mostly: {
@@ -2846,7 +2853,10 @@ const FALLBACK_SCHOLARLY_REFS: Record<string, Omit<ResolvedBibEntry, 'citekey' |
     shortAuthor: 'DerSimonian & Laird',
     year: '1986',
     title: 'Meta-Analysis in Clinical Trials',
-    venue: 'Controlled Clinical Trials, 7(3), 177–188',
+    venue: 'Controlled Clinical Trials',
+    volume: '7',
+    issue: '3',
+    pages: '177–188',
     doi: '10.1016/0197-2456(86)90046-2',
   },
 };
@@ -2866,6 +2876,7 @@ function resolveCitekeyEntry(citekey: string, docs: DocRecord[]): ResolvedBibEnt
       title: found.title,
       venue: found.venue,
       doi: found.doi,
+      ...(getBibDetails(found.id) ?? {}),
     };
   }
   const fb = FALLBACK_SCHOLARLY_REFS[cleanKey];
@@ -2937,25 +2948,31 @@ function formatBibliographyEntryHtml(entry: ResolvedBibEntry, idx: number, style
   const v = entry.venue ? `<em>${escapeHtml(entry.venue)}</em>` : '';
   const y = escapeHtml(entry.year || 'n.d.');
   const end = (s: string) => (/[.?!]$/.test(s) ? s : `${s}.`);
+  const vol = escapeHtml(entry.volume || '');
+  const iss = escapeHtml(entry.issue || '');
+  const pg = escapeHtml(entry.pages || '');
+  // APA / Harvard / AMJ: "Venue, 12(3), 45–67"
+  const apaLoc = `${vol ? `, <em>${vol}</em>` : ''}${iss ? `(${iss})` : ''}${pg ? `, ${pg}` : ''}`;
+  const plainLoc = `${vol ? `, ${vol}` : ''}${iss ? `(${iss})` : ''}${pg ? `, ${pg}` : ''}`;
   switch (style) {
     case 'apa7':
-      return `${a ? `${end(a)} ` : ''}(${y}). ${end(escapeHtml(toSentenceCase(entry.title)))}${v ? ` ${v}.` : ''}${doiUrl ? ` ${doiUrl}` : ''}`;
+      return `${a ? `${end(a)} ` : ''}(${y}). ${end(escapeHtml(toSentenceCase(entry.title)))}${v ? ` ${v}${apaLoc}.` : ''}${doiUrl ? ` ${doiUrl}` : ''}`;
     case 'amj':
-      return `${a ? `${end(a)} ` : ''}${y}. ${end(t)}${v ? ` ${v}.` : ''}${doiUrl ? ` ${doiUrl}` : ''}`;
+      return `${a ? `${end(a)} ` : ''}${y}. ${end(t)}${v ? ` ${v}${plainLoc}.` : ''}${doiUrl ? ` ${doiUrl}` : ''}`;
     case 'chicago':
-      return `${a ? `${end(a)} ` : ''}${y}. &ldquo;${end(t)}&rdquo;${v ? ` ${v}.` : ''}${doiUrl ? ` ${doiUrl}.` : ''}`;
+      return `${a ? `${end(a)} ` : ''}${y}. &ldquo;${end(t)}&rdquo;${v ? ` ${v}${vol ? ` ${vol}` : ''}${iss ? ` (${iss})` : ''}${pg ? `: ${pg}` : ''}.` : ''}${doiUrl ? ` ${doiUrl}.` : ''}`;
     case 'harvard':
-      return `${a ? `${a} ` : ''}(${y}) &lsquo;${t}&rsquo;${v ? `, ${v}` : ''}.${doiUrl ? ` doi:${escapeHtml(entry.doi!)}.` : ''}`;
+      return `${a ? `${a} ` : ''}(${y}) &lsquo;${t}&rsquo;${v ? `, ${v}${plainLoc}` : ''}.${doiUrl ? ` doi:${escapeHtml(entry.doi!)}.` : ''}`;
     case 'ieee':
-      return `[${idx}] ${a ? `${a}, ` : ''}&ldquo;${t},&rdquo; ${v ? `${v}, ` : ''}${y}${entry.doi ? `, doi: ${escapeHtml(entry.doi)}` : ''}.`;
+      return `[${idx}] ${a ? `${a}, ` : ''}&ldquo;${t},&rdquo; ${v ? `${v}, ` : ''}${vol ? `vol. ${vol}, ` : ''}${iss ? `no. ${iss}, ` : ''}${pg ? `pp. ${pg}, ` : ''}${y}${entry.doi ? `, doi: ${escapeHtml(entry.doi)}` : ''}.`;
     case 'nature':
-      return `${idx}. ${a ? `${a} ` : ''}${end(t)}${v ? ` ${v}` : ''} (${y}).${doiUrl ? ` ${doiUrl}` : ''}`;
+      return `${idx}. ${a ? `${a} ` : ''}${end(t)}${v ? ` ${v}` : ''}${vol ? ` <strong>${vol}</strong>` : ''}${pg ? `, ${pg}` : ''} (${y}).${doiUrl ? ` ${doiUrl}` : ''}`;
     case 'biblatex':
       {
         const type = inferBibType(entry.venue || '', '');
         const venueField = type === 'article' ? 'journaltitle' : type === 'inproceedings' ? 'booktitle' : type === 'book' ? 'publisher' : 'howpublished';
         const author = (entry.people ?? []).map((p) => (p.given ? `${p.family}, ${p.given}` : p.family)).join(' and ') || entry.authors;
-        return `<code>@${type}{${escapeHtml(entry.citekey)}, author={${escapeHtml(author)}}, title={${t}}, ${venueField}={${escapeHtml(entry.venue)}}, date={${escapeHtml(entry.year)}}${entry.doi ? `, doi={${escapeHtml(entry.doi)}}` : ''}}</code>`;
+        return `<code>@${type}{${escapeHtml(entry.citekey)}, author={${escapeHtml(author)}}, title={${t}}, ${venueField}={${escapeHtml(entry.venue)}}, date={${escapeHtml(entry.year)}}${vol ? `, volume={${vol}}` : ''}${iss ? `, number={${iss}}` : ''}${pg ? `, pages={${pg.replace('–', '--')}}` : ''}${entry.doi ? `, doi={${escapeHtml(entry.doi)}}` : ''}}</code>`;
       }
   }
 }
@@ -5716,13 +5733,13 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
 
     <!-- Phase Left Strip -->
     <rect x="14" y="42" width="28" height="122" rx="5" fill="#dbeafe" stroke="#3b82f6"/>
-    <text x="28" y="103" text-anchor="middle" font-size="11" font-weight="700" fill="#1e3a8a" transform="rotate(-90 28 103)">IDENTIFICATION</text>
+    <text x="28" y="103" text-anchor="middle" font-size="12" font-weight="700" fill="#1e3a8a" transform="rotate(-90 28 103)">IDENTIFICATION</text>
 
     <rect x="14" y="176" width="28" height="278" rx="5" fill="#fef3c7" stroke="#f59e0b"/>
-    <text x="28" y="315" text-anchor="middle" font-size="11" font-weight="700" fill="#78350f" transform="rotate(-90 28 315)">SCREENING</text>
+    <text x="28" y="315" text-anchor="middle" font-size="12" font-weight="700" fill="#78350f" transform="rotate(-90 28 315)">SCREENING</text>
 
     <rect x="14" y="466" width="28" height="78" rx="5" fill="#dcfce7" stroke="#22c55e"/>
-    <text x="28" y="505" text-anchor="middle" font-size="11" font-weight="700" fill="#14532d" transform="rotate(-90 28 505)">INCLUDED</text>
+    <text x="28" y="505" text-anchor="middle" font-size="12" font-weight="700" fill="#14532d" transform="rotate(-90 28 505)">INCLUDED</text>
 
     <!-- Box 1L: Identified -->
     <rect x="60" y="46" width="310" height="108" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>

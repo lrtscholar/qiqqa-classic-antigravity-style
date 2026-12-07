@@ -694,21 +694,48 @@ fn start_lan_sync_listener(
     let engine_arc = Arc::clone(&state.engine);
     let active_flag = Arc::clone(&state.lan_listener_active);
     let handle = app.clone();
+    let local_device = engine_arc
+        .lock()
+        .map_err(|e| e.to_string())?
+        .lan_device_id();
 
     let _ = std::thread::Builder::new()
         .name("folio-lan-sync".into())
         .spawn(move || {
             let _ = listener.set_nonblocking(true);
+            let mut failed_attempts = 0u32;
             while active_flag.load(Ordering::SeqCst) {
                 match listener.accept() {
-                    Ok((stream, _peer)) => {
+                    Ok((mut stream, _peer)) => {
                         let _ = stream.set_nonblocking(false);
-                        let synced_peer = engine_arc.lock().ok().and_then(|eng| {
-                            eng.serve_lan_sync_stream(stream, &library_id, &code_for_thread)
-                                .ok()
-                        });
-                        if let Some(peer_id) = synced_peer {
-                            let _ = handle.emit("folio://lan-peer-synced", peer_id);
+                        // The handshake runs without the engine lock and with timeouts, so a
+                        // silent or hostile peer cannot stall the app.
+                        match folio_app::lan_server_handshake(
+                            &mut stream,
+                            &library_id,
+                            &code_for_thread,
+                            &local_device,
+                        ) {
+                            Ok(hello) => {
+                                let synced_peer = engine_arc.lock().ok().and_then(|eng| {
+                                    eng.serve_lan_after_handshake(stream, hello).ok()
+                                });
+                                if let Some(peer_id) = synced_peer {
+                                    let _ = handle.emit("folio://lan-peer-synced", peer_id);
+                                }
+                                // The pairing code is single-use: stop after one paired session.
+                                break;
+                            }
+                            Err(_) => {
+                                failed_attempts += 1;
+                                if failed_attempts >= 5 {
+                                    let _ = handle.emit(
+                                        "folio://lan-listener-stopped",
+                                        "Stopped after 5 wrong pairing attempts",
+                                    );
+                                    break;
+                                }
+                            }
                         }
                     }
                     Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -721,7 +748,7 @@ fn start_lan_sync_listener(
         });
 
     Ok(format!(
-        "Listening for LAN peers on {actual_addr}. Pairing code: {pairing_code} (peers need it to sync; traffic is not encrypted, so use trusted networks only)"
+        "Listening for LAN peers on {actual_addr}. Pairing code: {pairing_code}. It works for one sync; the listener then stops. Traffic is not encrypted, so use trusted networks only."
     ))
 }
 
@@ -1621,14 +1648,24 @@ pub fn run() {
                     .spawn(move || {
                         if let Ok(listener) = std::net::TcpListener::bind("127.0.0.1:23119") {
                             for stream in listener.incoming().flatten() {
-                                let res = eng.lock().ok().and_then(|mut guard| {
-                                    folio_app::connector::handle_browser_connector_stream(
+                                // Read and check the request first; lock the engine only to save.
+                                let res =
+                                    folio_app::connector::handle_browser_connector_stream_with(
                                         stream,
-                                        &mut guard,
-                                        &capture_lib,
+                                        |payload| {
+                                            let mut guard = eng.lock().map_err(|_| {
+                                                folio_app::AppError::Io(std::io::Error::other(
+                                                    "engine lock poisoned",
+                                                ))
+                                            })?;
+                                            folio_app::connector::capture_browser_items(
+                                                &mut guard,
+                                                &capture_lib,
+                                                payload,
+                                            )
+                                        },
                                     )
-                                    .ok()
-                                });
+                                    .ok();
                                 if let Some(cap) = res
                                     && cap.saved > 0
                                 {

@@ -312,43 +312,53 @@ fn write_framed_msg<W: Write>(w: &mut W, msg: &LanSyncMessage) -> Result<()> {
     Ok(())
 }
 
-/// Creates a one-time pairing code (8 characters, about 40 bits) shown on the listening device.
+/// Creates a pairing code (12 characters from a 32-letter alphabet, 60 bits) from the OS
+/// random source. The listening device shows it; the desktop app clears it after one pairing.
 pub fn new_pairing_code() -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    let mut hasher = blake3::Hasher::new();
-    for _ in 0..4 {
-        // RandomState is seeded from the OS random source.
-        use std::hash::{BuildHasher, Hasher};
-        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-        h.write_u64(0x5eed);
-        hasher.update(&h.finish().to_le_bytes());
-    }
-    if let Ok(t) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-        hasher.update(&t.as_nanos().to_le_bytes());
-    }
-    let digest = hasher.finalize();
-    digest.as_bytes()[..8]
+    let mut bytes = [0u8; 12];
+    getrandom::fill(&mut bytes).expect("OS random source unavailable");
+    bytes
         .iter()
         .map(|b| ALPHABET[(*b as usize) % ALPHABET.len()] as char)
         .collect()
 }
 
 fn new_nonce() -> String {
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(new_pairing_code().as_bytes());
-    if let Ok(t) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-        hasher.update(&t.as_nanos().to_le_bytes());
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).expect("OS random source unavailable");
+    blake3::Hash::from(bytes).to_hex().to_string()
+}
+
+/// How long one frame may take before a LAN session is dropped, and the whole-session limit.
+const LAN_IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const LAN_SESSION_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+fn set_lan_timeouts(stream: &std::net::TcpStream) -> Result<()> {
+    stream.set_read_timeout(Some(LAN_IO_TIMEOUT))?;
+    stream.set_write_timeout(Some(LAN_IO_TIMEOUT))?;
+    Ok(())
+}
+
+fn proofs_equal(a: &str, b: &str) -> bool {
+    match (blake3::Hash::from_hex(a), blake3::Hash::from_hex(b)) {
+        // blake3::Hash equality is constant-time.
+        (Ok(x), Ok(y)) => x == y,
+        _ => false,
     }
-    hasher.finalize().to_hex().to_string()
 }
 
 /// Proof that a peer knows the pairing code, bound to this session's nonce, library and device.
 pub fn pairing_proof(code: &str, nonce: &str, library_id: &str, device_id: &str) -> String {
+    role_proof("client", code, nonce, library_id, device_id)
+}
+
+fn role_proof(role: &str, code: &str, nonce: &str, library_id: &str, device_id: &str) -> String {
     let normalized = code.trim().to_uppercase().replace([' ', '-'], "");
-    let key = blake3::derive_key("folio-studio lan pairing v1", normalized.as_bytes());
+    let key = blake3::derive_key("folio-studio lan pairing v2", normalized.as_bytes());
     blake3::keyed_hash(
         &key,
-        format!("{nonce}\n{library_id}\n{device_id}").as_bytes(),
+        format!("{role}\n{nonce}\n{library_id}\n{device_id}").as_bytes(),
     )
     .to_hex()
     .to_string()
@@ -397,25 +407,29 @@ pub fn serve_lan_sync_once(
     )
 }
 
-/// Serves a single already-accepted LAN P2P sync peer TCP stream without blocking on `accept()`.
-pub fn serve_lan_sync_stream(
-    mut stream: std::net::TcpStream,
+/// A LAN peer that has proved it knows the pairing code.
+pub struct LanPeerHello {
+    pub remote_device_id: String,
+    pub watermarks: Vec<(String, u64)>,
+}
+
+/// Listener side of the pairing handshake. Run it before taking any app-wide lock: it only
+/// touches the socket, has per-frame timeouts, and sends nothing from the library.
+pub fn lan_server_handshake(
+    stream: &mut std::net::TcpStream,
     library_id: &str,
     pairing_code: &str,
     local_device_id: &str,
-    ops_dir: &OpLogDir,
-    cas: &folio_store::BlobCas,
-) -> Result<String> {
-    // Nothing from the library is sent until the peer proves it knows the pairing code.
+) -> Result<LanPeerHello> {
+    set_lan_timeouts(stream)?;
     let nonce = new_nonce();
     write_framed_msg(
-        &mut stream,
+        stream,
         &LanSyncMessage::Challenge {
             nonce: nonce.clone(),
         },
     )?;
-    let hello = read_framed_msg(&mut stream)?;
-    let (remote_dev, peer_watermarks) = match hello {
+    let (remote_dev, peer_watermarks) = match read_framed_msg(stream)? {
         LanSyncMessage::Hello {
             library_id: peer_library,
             device_id,
@@ -425,11 +439,8 @@ pub fn serve_lan_sync_stream(
             if peer_library != library_id {
                 return Err(denied("LAN peer asked for a different library"));
             }
-            let expected = pairing_proof(pairing_code, &nonce, library_id, &device_id);
-            let ok = blake3::Hash::from_hex(&proof)
-                .map(|h| h == blake3::Hash::from_hex(&expected).expect("hex"))
-                .unwrap_or(false);
-            if !ok {
+            let expected = role_proof("client", pairing_code, &nonce, library_id, &device_id);
+            if !proofs_equal(&proof, &expected) {
                 return Err(denied("LAN peer did not give the right pairing code"));
             }
             (device_id, watermarks)
@@ -441,17 +452,47 @@ pub fn serve_lan_sync_stream(
             )));
         }
     };
-
-    let wm_map: std::collections::HashMap<String, u64> = peer_watermarks.into_iter().collect();
+    // Prove the code back, so the pulling device knows it is not talking to an impostor.
     write_framed_msg(
-        &mut stream,
+        stream,
         &LanSyncMessage::Hello {
             library_id: library_id.to_string(),
             device_id: local_device_id.to_string(),
             watermarks: Vec::new(),
-            proof: String::new(),
+            proof: role_proof("server", pairing_code, &nonce, library_id, local_device_id),
         },
     )?;
+    Ok(LanPeerHello {
+        remote_device_id: remote_dev,
+        watermarks: peer_watermarks,
+    })
+}
+
+/// Serves an already-accepted LAN peer: handshake, then op-log tails and requested blobs.
+pub fn serve_lan_sync_stream(
+    mut stream: std::net::TcpStream,
+    library_id: &str,
+    pairing_code: &str,
+    local_device_id: &str,
+    ops_dir: &OpLogDir,
+    cas: &folio_store::BlobCas,
+) -> Result<String> {
+    let hello = lan_server_handshake(&mut stream, library_id, pairing_code, local_device_id)?;
+    serve_lan_sync_after_handshake(stream, hello, ops_dir, cas)
+}
+
+/// Sends op-log tails and requested blobs to a peer that passed `lan_server_handshake`.
+pub fn serve_lan_sync_after_handshake(
+    mut stream: std::net::TcpStream,
+    hello: LanPeerHello,
+    ops_dir: &OpLogDir,
+    cas: &folio_store::BlobCas,
+) -> Result<String> {
+    set_lan_timeouts(&stream)?;
+    let started = std::time::Instant::now();
+    let remote_dev = hello.remote_device_id;
+    let peer_watermarks = hello.watermarks;
+    let wm_map: std::collections::HashMap<String, u64> = peer_watermarks.into_iter().collect();
 
     // Stream raw tail bytes of every local device log beyond peer's known offset
     for (dev_id, path) in ops_dir.list_device_logs()? {
@@ -472,6 +513,9 @@ pub fn serve_lan_sync_stream(
 
     // Fulfill any follow-up CAS blob requests from the peer until Done
     loop {
+        if started.elapsed() > LAN_SESSION_LIMIT {
+            return Err(denied("LAN session took too long and was closed"));
+        }
         match read_framed_msg(&mut stream)? {
             LanSyncMessage::BlobRequest { blake3, ext } => {
                 if let Ok(bytes) = cas.get_verified(&blake3, &ext) {
@@ -501,7 +545,8 @@ pub fn sync_with_lan_peer(
     clock: &mut HlcClock,
     missing_blobs: &[(String, String)],
 ) -> Result<LanSyncSummary> {
-    let mut stream = std::net::TcpStream::connect(peer_addr)?;
+    let mut stream = std::net::TcpStream::connect_timeout(&peer_addr, LAN_IO_TIMEOUT)?;
+    set_lan_timeouts(&stream)?;
 
     let mut watermarks = Vec::new();
     for (dev_id, _) in local_ops.list_device_logs()? {
@@ -525,8 +570,20 @@ pub fn sync_with_lan_peer(
     )?;
 
     let mut summary = LanSyncSummary::default();
-    if let LanSyncMessage::Hello { device_id, .. } = read_framed_msg(&mut stream)? {
-        summary.remote_device_id = device_id;
+    match read_framed_msg(&mut stream)? {
+        LanSyncMessage::Hello {
+            library_id: peer_library,
+            device_id: peer_device,
+            proof,
+            ..
+        } => {
+            let expected = role_proof("server", pairing_code, &nonce, library_id, &peer_device);
+            if peer_library != library_id || !proofs_equal(&proof, &expected) {
+                return Err(denied("LAN peer could not prove the pairing code"));
+            }
+            summary.remote_device_id = peer_device;
+        }
+        _ => return Err(denied("LAN peer refused the pairing code or library")),
     }
 
     // Receive op-log delta tails and append atomically to corresponding remote device log file
@@ -557,8 +614,21 @@ pub fn sync_with_lan_peer(
         }
     }
 
-    // Request any missing CAS blobs and cryptographically verify BLAKE3 on receipt
-    for (hash, ext) in missing_blobs {
+    // Apply the received changes, then fetch every document file this library now lacks.
+    let rep = replay_ops_into_store(local_ops, store, clock)?;
+    summary.ops_applied = rep.ops_applied;
+    let mut wanted: Vec<(String, String)> = missing_blobs.to_vec();
+    for (hash, kind) in store.list_content_hashes(library_id)? {
+        let ext = if kind.starts_with("epub") {
+            "epub"
+        } else {
+            "pdf"
+        };
+        if kind != "vanilla" && !wanted.iter().any(|(h, _)| *h == hash) {
+            wanted.push((hash, ext.to_string()));
+        }
+    }
+    for (hash, ext) in &wanted {
         if cas.blob_path(hash, ext).is_file() {
             continue;
         }
@@ -582,9 +652,6 @@ pub fn sync_with_lan_peer(
         }
     }
     write_framed_msg(&mut stream, &LanSyncMessage::Done)?;
-
-    let rep = replay_ops_into_store(local_ops, store, clock)?;
-    summary.ops_applied = rep.ops_applied;
     Ok(summary)
 }
 
@@ -728,7 +795,7 @@ mod tests {
             &cli_store,
             &cli_cas,
             &mut cli_clock,
-            &[(pdf_hash.clone(), "pdf".into())],
+            &[], // the PDF is found from the synced document record, not passed in
         )
         .unwrap();
 
@@ -780,10 +847,54 @@ mod tests {
     }
 
     #[test]
-    fn pairing_codes_are_8_chars_and_differ() {
+    fn pairing_codes_are_12_chars_and_differ() {
         let a = new_pairing_code();
         let b = new_pairing_code();
-        assert_eq!(a.len(), 8);
+        assert_eq!(a.len(), 12);
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn puller_rejects_a_listener_that_does_not_know_the_code() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            write_framed_msg(
+                &mut s,
+                &LanSyncMessage::Challenge {
+                    nonce: "00".repeat(32),
+                },
+            )
+            .unwrap();
+            let _ = read_framed_msg(&mut s);
+            let _ = write_framed_msg(
+                &mut s,
+                &LanSyncMessage::Hello {
+                    library_id: "lib-lan".into(),
+                    device_id: "IMPOSTOR".into(),
+                    watermarks: Vec::new(),
+                    proof: String::new(),
+                },
+            );
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let ops = OpLogDir::open(dir.path()).unwrap();
+        let cas = folio_store::BlobCas::open(dir.path()).unwrap();
+        let store = StudioStore::open_in_memory().unwrap();
+        let mut clock = HlcClock::new("DEV_B");
+        let res = sync_with_lan_peer(
+            addr,
+            "lib-lan",
+            "ABCDEFGHJKLM",
+            &ops,
+            &store,
+            &cas,
+            &mut clock,
+            &[],
+        );
+        assert!(res.is_err());
+        assert!(ops.list_device_logs().unwrap().is_empty());
+        handle.join().unwrap();
     }
 }

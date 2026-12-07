@@ -142,7 +142,7 @@ export const SEED_DOCUMENTS: DocRecord[] = [
     citekey: 'woelfle2019local',
     doi: null,
     tags: ['citations', 'bibliometrics', 'openalex'],
-    auto_tags: ['co-citation', 'pagerank', 'leiden-clustering'],
+    auto_tags: ['citation-network', 'seed-papers', 'open-metadata'],
     abstract_text:
       'Open-source web app that builds a citation network around a set of seed papers from open metadata, to surface foundational works and follow-up studies. (Summary written for this sample library.)',
     excerpt_html: `

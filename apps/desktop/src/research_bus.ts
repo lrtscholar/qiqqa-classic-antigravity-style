@@ -1,3 +1,4 @@
+import { localYmd } from './date_local';
 // v1.1.0 Unified Reactive Research Graph & Event Bus (DOM / suite glue).
 //
 // Observes the research graph after every persisted change, diffs it (research_bus_core.ts) and
@@ -190,7 +191,7 @@ async function propagate(events: ResearchEvent[]) {
   }
 
   // 1b. Reading-stage transitions feed the writing desk's reading→writing nudge.
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localYmd();
   let readLogChanged = false;
   for (const ev of events) {
     if (ev.type === 'doc.stage' && READ_STAGE_RE.test(ev.to.trim())) {

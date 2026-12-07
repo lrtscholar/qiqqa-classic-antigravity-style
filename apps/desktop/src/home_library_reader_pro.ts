@@ -1,3 +1,4 @@
+import { localYmd } from './date_local';
 // v1.0.0 Home Command Center Pro, Library Smart Collections / Batch Citekey / CSL-JSON & HTML Portfolio,
 // PDF/EPUB Reader Pro (Paper Diff Comparator, Acronym Glossary, Missing-Ref Detector, Reading Time),
 // Offline WebAudio Focus Soundscapes (Brown Noise / Library Rain / 40Hz Gamma), Global Quick-Capture (Alt+N),
@@ -169,12 +170,12 @@ export interface FocusProductivityPersisted {
 const FOCUS_PROD_KEY = 'folio_focus_productivity_v10';
 
 export function loadFocusProductivityState(): FocusProductivityPersisted {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localYmd();
   const seededActivity: Record<string, number> = {};
   const nowMs = Date.now();
   // Seed realistic deterministic recent 120-day research cadence so heatmap looks informative out of the box
   for (let d = 120; d >= 0; d--) {
-    const ymd = new Date(nowMs - d * 86400000).toISOString().slice(0, 10);
+    const ymd = localYmd(new Date(nowMs - d * 86400000));
     const dow = new Date(nowMs - d * 86400000).getUTCDay();
     const wave = ((d * 7 + 13) % 11) - (dow === 0 || dow === 6 ? 3 : 0);
     seededActivity[ymd] = Math.max(0, wave);
@@ -222,7 +223,7 @@ export function saveFocusProductivityState(st: FocusProductivityPersisted) {
 
 export function recordResearchActivityPulse(points = 1) {
   const st = loadFocusProductivityState();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localYmd();
   st.dailyActivityByYmd[today] = (st.dailyActivityByYmd[today] ?? 0) + points;
   saveFocusProductivityState(st);
 }
@@ -239,7 +240,7 @@ export function render365DayContributionHeatmapHtml(
   let countingStreak = true;
 
   for (let offset = 0; offset < totalDays; offset++) {
-    const ymd = new Date(nowMs - offset * 86400000).toISOString().slice(0, 10);
+    const ymd = localYmd(new Date(nowMs - offset * 86400000));
     const val = activityByYmd[ymd] ?? 0;
     if (val > 0) {
       activeDays++;
@@ -253,7 +254,7 @@ export function render365DayContributionHeatmapHtml(
     const colCells: string[] = [];
     for (let dow = 6; dow >= 0; dow--) {
       const daysAgo = w * 7 + dow;
-      const ymd = new Date(nowMs - daysAgo * 86400000).toISOString().slice(0, 10);
+      const ymd = localYmd(new Date(nowMs - daysAgo * 86400000));
       const val = activityByYmd[ymd] ?? 0;
       const bg =
         val <= 0

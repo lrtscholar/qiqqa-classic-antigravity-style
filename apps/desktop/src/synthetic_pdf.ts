@@ -323,7 +323,6 @@ export interface IntranetSyncConfig {
   libraryId: string;
   libraryType: 'local' | 'intranet' | 'bundle';
   syncPointPath: string;
-  autoSyncEvery15Min: boolean;
   lastSyncedAt: string;
 }
 

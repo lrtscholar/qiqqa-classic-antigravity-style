@@ -1,3 +1,4 @@
+import { localYmd } from './date_local';
 // v1.1.0 Submission Desk: journal compliance (limits, double-blind audit, citation cross-check),
 // milestone back-planning, writing streak & word-velocity analytics, reading-to-writing nudges and
 // a shareable co-author review packet. Runs 100% offline over your own manuscripts.
@@ -125,7 +126,7 @@ function manuscriptFor(d: DeskState, ctx: SubmissionDeskCtx): { id: string; labe
   return { id: 'paste', label: 'Pasted text', text: d.pasted };
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localYmd();
 
 /** Records today's word count for every manuscript source (called by the shell on saves too). */
 export function logWritingSnapshot(ctx: Pick<SubmissionDeskCtx, 'quickWordText' | 'manuscriptText'>) {
@@ -206,7 +207,7 @@ export function renderSubmissionDeskTab(container: HTMLElement, ctx: SubmissionD
   const { ms, report } = buildReport(d, ctx);
   const profile = profileOf(d);
   const analytics = analyzeWritingLog(d.writingLog, today(), d.targetWords || null);
-  const fourteenAgo = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10);
+  const fourteenAgo = localYmd(new Date(Date.now() - 14 * 86400000));
   const netLast14 = analytics.netWordsByDay.filter((x) => x.date >= fourteenAgo).reduce((s, x) => s + x.words, 0);
   const nudge = readingToWritingNudge(ctx.papersReadSince(fourteenAgo), netLast14);
   const msWords = countWords(ms.text);

@@ -1,3 +1,4 @@
+import { localYmd } from './date_local';
 // v0.7.0 Modular Research Home Hub (`Home F1`) — 1-for-1 Classic Qiqqa StartPageControl +
 // Reorderable/Customizable Research Command Center Cards:
 // 1. Inspiring Research & Knowledge Wisdom Banner + Live Focus Sprint / Pomodoro Timer
@@ -47,7 +48,6 @@ export interface StartPageState {
   ocrPaused: boolean;
   openChartsByLib: Record<string, boolean>;
   openCoverFlowByLib: Record<string, boolean>;
-  autoSyncByLib: Record<string, boolean>;
 }
 
 export function createDefaultStartPageState(): StartPageState {
@@ -57,7 +57,6 @@ export function createDefaultStartPageState(): StartPageState {
     ocrPaused: false,
     openChartsByLib: {},
     openCoverFlowByLib: { default: true },
-    autoSyncByLib: { default: true },
   };
 }
 
@@ -166,7 +165,7 @@ const HOME_HUB_STORAGE_KEY = 'folio_home_hub_v10';
 const LEGACY_HOME_HUB_KEY = 'folio_home_hub_v7';
 
 export function loadHomeHubState(): HomeHubPersistedState {
-  const todayYmd = new Date().toISOString().slice(0, 10);
+  const todayYmd = localYmd();
   const dayOfYear = Math.floor(
     (Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000
   );
@@ -1660,7 +1659,7 @@ function renderHomeHubGrid(
       milestone: ms,
       dueDate: '',
       linkedCitekeys: linked,
-      createdAt: new Date().toISOString().slice(0, 10),
+      createdAt: localYmd(),
     });
     saveHomeHubState(hub);
     recordResearchActivityPulse(1);

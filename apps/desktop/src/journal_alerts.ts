@@ -1,3 +1,4 @@
+import { localYmd } from './date_local';
 // v1.0.0 Pre-Downloaded ABDC (A* & A) + Nature & Science Local Article Pool & Crossref Batch Sync
 // Downloads latest papers from ABDC A*, ABDC A, Nature, and Science journals into a persistent
 // local article pool (`st.localPool`), so EVERY filter (Rank Tier, Field, Venue, Keyword/Boolean,
@@ -756,7 +757,7 @@ export async function syncAbdcAndNaturePoolInBackground(
 
   activePoolSyncPromise = (async () => {
     try {
-      const untilPubDate = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+      const untilPubDate = localYmd(new Date(Date.now() + 30 * 86400000));
       // Representative high-velocity batch across Nature, Science, ABDC A* & ABDC A flagships
       const batchIssns =
         opts?.targetIssns && opts.targetIssns.length > 0
@@ -995,7 +996,7 @@ export function formatPoolAsCsv(items: JournalWorkItemDto[]): string {
 export function formatPoolAsMarkdownDigest(items: JournalWorkItemDto[], label: string): string {
   const lines = [
     `# ABDC (A* / A) & Nature/Science Literature Digest — ${label}`,
-    `Generated: ${new Date().toISOString().slice(0, 10)} · Articles Selected: ${items.length}`,
+    `Generated: ${localYmd()} · Articles Selected: ${items.length}`,
     '',
   ];
   for (const it of items) {
@@ -1096,7 +1097,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
             </button>
           </div>
         </div>
-        <p class="jw-edition-note" style="margin:4px 0 0;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(ABDC_EDITION_NOTE)}</p>
+        <p class="jw-edition-note" style="margin:4px 0 0;padding:0 16px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(ABDC_EDITION_NOTE)}</p>
 
         <!-- Instant Local Filter Bar (Selects strictly among already-downloaded articles in < 1ms!) -->
         <div style="padding:7px 12px;background:var(--q-surface);border-bottom:1px solid var(--q-verydark);display:flex;align-items:center;gap:8px;flex-wrap:wrap;">

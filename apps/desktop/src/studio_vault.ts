@@ -1,3 +1,4 @@
+import { localYmd } from './date_local';
 // v1.1.0 Unified Studio Vault glue: native hydration on boot, debounced autosave of every suite
 // into the desktop vault (SQLite + portable `studio-suites.json`), and the single-file
 // "Unified Studio Backup" export / restore dialog.
@@ -175,7 +176,7 @@ export async function exportUnifiedStudioBackup(ctx: UnifiedBackupCtx): Promise<
     library: ctx.buildLibraryPayload(),
   };
   const json = JSON.stringify(payload, null, 1);
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = localYmd();
   const filename = `folio-studio-backup-${stamp}.json`;
   if (isTauriRuntime()) {
     const path = await pickNativeSavePath({ title: 'Save Unified Studio Backup', defaultPath: filename, extensions: ['json'] });
