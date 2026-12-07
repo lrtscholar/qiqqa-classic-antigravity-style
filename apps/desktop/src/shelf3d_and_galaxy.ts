@@ -5,6 +5,7 @@
 import { studioCasUrl, isTauriRuntime, type DocRecord } from './bridge';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
 import { getOrBuildSyntheticPdfBytes } from './synthetic_pdf';
+import { SHELF3D_GALAXY_FEATURE_CATALOG } from './suite_catalogs';
 
 // ============================================================================
 // 1. PUBLIC TYPES & FEATURE CATALOG (52 REAL, INTERACTIVE FEATURES)
@@ -27,69 +28,7 @@ export interface Shelf3dGalaxyCtx {
   onToast: (msg: string) => void;
 }
 
-export const SHELF3D_GALAXY_FEATURE_CATALOG: readonly {
-  id: string;
-  title: string;
-  category: string;
-}[] = [
-  // A. Classic Qiqqa 3D Paper Shelf & Cover-Flow Studio (18)
-  { id: 'cf-carousel', title: 'Hardware-Accelerated CSS 3D Perspective Cover-Flow Carousel', category: '3D Paper Shelf & Cover-Flow' },
-  { id: 'cf-keyboard-wheel', title: 'Cover-Flow Keyboard (Left/Right/Home/End), Wheel & Scrubber Navigation', category: '3D Paper Shelf & Cover-Flow' },
-  { id: 'cf-pdf-cover', title: 'Lazy Real PDF Page-1 Cover Canvas Thumbnail Renderer', category: '3D Paper Shelf & Cover-Flow' },
-  { id: 'cf-spine-thickness', title: 'Realistic 3D Spine Thickness Scaled by Page/Spine Count', category: '3D Paper Shelf & Cover-Flow' },
-  { id: 'cf-bookshelf-view', title: '3D Library Bookshelf View Grouped by Stage, Year, Tag, Rating, or Venue', category: '3D Paper Shelf & Cover-Flow' },
-  { id: 'cf-tabletop-piles', title: '3D Tabletop Research Desk Piles with Custom Named Stacks', category: '3D Paper Shelf & Cover-Flow' },
-  { id: 'cf-drag-drop-piles', title: 'Drag-and-Drop & Quick-Assign Papers Across Tabletop Stacks', category: '3D Paper Shelf & Cover-Flow' },
-  { id: 'cf-pile-fanout', title: 'Tabletop Pile Compact Stack vs. Radial Fan-Out Spread Toggle', category: '3D Paper Shelf & Cover-Flow' },
-  { id: 'cf-depth-tunnel', title: '3D Isometric Chronological Depth Tunnel (Z-Receding by Year)', category: '3D Paper Shelf & Cover-Flow' },
-  { id: 'cf-card-flip', title: 'Interactive 180-Degree 3D Paper Card Flip Inspector', category: '3D Paper Shelf & Cover-Flow' },
-  { id: 'cf-back-mutations', title: 'Back-of-Card Reading Stage, Star Rating, Favourite & Open/Split/Cite Actions', category: '3D Paper Shelf & Cover-Flow' },
-  { id: 'cf-stage-ribbon', title: 'Reading-Stage Color-Coded 3D Ribbon Bookmark Overlay', category: '3D Paper Shelf & Cover-Flow' },
-  { id: 'cf-foil-badges', title: 'Gold Star Foil Stamp, Highlight-Count Glow Badge & Favourite Heart Pin', category: '3D Paper Shelf & Cover-Flow' },
-  { id: 'cf-camera-fov', title: '3D Camera Rig Perspective FOV (600px–2000px) & Tilt Pitch (-25°..+25°) Controls', category: '3D Paper Shelf & Cover-Flow' },
-  { id: 'cf-spacing-scale', title: '3D Cover Spacing, Cover Scale Sliders & One-Click Camera Reset', category: '3D Paper Shelf & Cover-Flow' },
-  { id: 'cf-reflection-floor', title: 'Glossy 3D Reflection Floor Mirror Toggle', category: '3D Paper Shelf & Cover-Flow' },
-  { id: 'cf-autotour', title: 'Auto-Tour Turntable Continuous 3D Presentation Mode', category: '3D Paper Shelf & Cover-Flow' },
-  { id: 'cf-home-strip', title: 'Embedded Home Hub (F1) Interactive 3D Cover-Flow & Mini-Bookshelf Strip', category: '3D Paper Shelf & Cover-Flow' },
-
-  // B. Classic Qiqqa 2.5D / 3D Topographic Knowledge Landscape (10)
-  { id: 'topo-tfidf-islands', title: 'TF-IDF + Tag Similarity Clustering into Named Topic Island Peaks', category: 'Topographic Topic Islands' },
-  { id: 'topo-contour-canvas', title: 'Shaded Hypsometric Topographic Elevation & Bathymetry Canvas Map', category: 'Topographic Topic Islands' },
-  { id: 'topo-heat-density', title: 'Topographic Elevation Mode: Paper Density Relief', category: 'Topographic Topic Islands' },
-  { id: 'topo-heat-impact', title: 'Topographic Elevation Mode: Average Citation Impact & Star Rating', category: 'Topographic Topic Islands' },
-  { id: 'topo-heat-recency', title: 'Topographic Elevation Mode: Publication Recency Thermal Relief', category: 'Topographic Topic Islands' },
-  { id: 'topo-heat-unread', title: 'Topographic Elevation Mode: Unread Opportunity Peaks', category: 'Topographic Topic Islands' },
-  { id: 'topo-pan-zoom', title: 'Interactive Pan, Wheel Zoom & Fit-to-Islands Viewport Controls', category: 'Topographic Topic Islands' },
-  { id: 'topo-contours-labels', title: 'Contour Isoline Rings Toggle, Peak Elevation Banners & Sea-Level Slider', category: 'Topographic Topic Islands' },
-  { id: 'topo-3d-tilt', title: '2.5D Isometric Horizon Relief Tilt Mode', category: 'Topographic Topic Islands' },
-  { id: 'topo-inspector', title: 'Interactive Peak & Paper Dot Cluster Keyword Inspector', category: 'Topographic Topic Islands' },
-
-  // C. Open-Source Citation Mapping Suite (24)
-  { id: 'cit-litmaps-timeline', title: 'Litmaps Chronological Citation Timeline Scatter-Network', category: 'Citation Galaxy Suite' },
-  { id: 'cit-bezier-arcs', title: 'Curved Directed Bezier Citation & Semantic Relation Arcs', category: 'Citation Galaxy Suite' },
-  { id: 'cit-mode-direct', title: 'Direct Citations & Semantic Graph Visualization Mode', category: 'Citation Galaxy Suite' },
-  { id: 'cit-mode-bibcoupling', title: 'VOSviewer Bibliographic Coupling Network Mode', category: 'Citation Galaxy Suite' },
-  { id: 'cit-mode-cocitation', title: 'VOSviewer Co-Citation Network Mode', category: 'Citation Galaxy Suite' },
-  { id: 'cit-mode-coauthor', title: 'Co-Authorship Collaboration Network Mode', category: 'Citation Galaxy Suite' },
-  { id: 'cit-mode-keyword-heatmap', title: 'VOSviewer Keyword Co-Occurrence Matrix & Heatmap Mode', category: 'Citation Galaxy Suite' },
-  { id: 'cit-analytics-degree', title: 'In-Degree & Out-Degree Citation Analytics Table', category: 'Citation Galaxy Suite' },
-  { id: 'cit-analytics-pagerank', title: 'Power-Iteration PageRank Prestige Centrality Engine', category: 'Citation Galaxy Suite' },
-  { id: 'cit-analytics-betweenness', title: 'Brandes Shortest-Path Betweenness Centrality (Bridge Paper Detector)', category: 'Citation Galaxy Suite' },
-  { id: 'cit-analytics-clustering', title: 'Local Watts-Strogatz Graph Clustering Coefficient Calculator', category: 'Citation Galaxy Suite' },
-  { id: 'cit-path-finder', title: 'Shortest Citation & Concept Path Finder (Paper A to Paper B)', category: 'Citation Galaxy Suite' },
-  { id: 'cit-snowball-seeds', title: 'Multi-Seed Literature Snowballing Selector (1–5 Seed Papers)', category: 'Citation Galaxy Suite' },
-  { id: 'cit-shared-refs', title: 'Local Shared-Reference & Structural Bridge Recommender', category: 'Citation Galaxy Suite' },
-  { id: 'cit-crossref-live', title: 'Live Crossref API Related-Works Chaser with Offline Fallback', category: 'Citation Galaxy Suite' },
-  { id: 'cit-oneclick-import', title: 'One-Click Import Discovered Works into Library Vault', category: 'Citation Galaxy Suite' },
-  { id: 'cit-edge-editor', title: 'Interactive Manual Citation & Typed Semantic Edge Editor', category: 'Citation Galaxy Suite' },
-  { id: 'cit-time-slider', title: 'Historical Year-by-Year Time-Slider & Animated Evolution Replay', category: 'Citation Galaxy Suite' },
-  { id: 'cit-role-classifier', title: 'Seminal Roots vs. Research Frontier vs. Bridge vs. Isolated Classifier', category: 'Citation Galaxy Suite' },
-  { id: 'cit-export-svg', title: 'Publication-Grade Vector SVG Network Exporter', category: 'Citation Galaxy Suite' },
-  { id: 'cit-export-png', title: 'High-DPI PNG Snapshot Network Exporter', category: 'Citation Galaxy Suite' },
-  { id: 'cit-export-gexf', title: 'Gephi GEXF 1.3 XML Graph Exporter', category: 'Citation Galaxy Suite' },
-  { id: 'cit-export-graphml', title: 'Standard GraphML XML Network & Metrics Exporter', category: 'Citation Galaxy Suite' },
-  { id: 'cit-export-pajek-json', title: 'VOSviewer Pajek (.net) & Full JSON Graph Bundle Exporters', category: 'Citation Galaxy Suite' },
-] as const;
+export { SHELF3D_GALAXY_FEATURE_CATALOG };
 
 // ============================================================================
 // 2. PERSISTENT STATE MODEL (`localStorage` key: `folio_shelf3d_galaxy_v1`)
@@ -227,6 +166,11 @@ function createDefaultState(): Shelf3dGalaxyState {
 }
 
 let cachedState: Shelf3dGalaxyState | null = null;
+
+/** v1.1.0: lets the research bus drop this module's cache after rewriting its stored payload. */
+export function invalidateShelf3dCache(): void {
+  cachedState = null;
+}
 
 function loadState(): Shelf3dGalaxyState {
   if (cachedState) return cachedState;
@@ -1024,7 +968,7 @@ function build3dBookElement(
             .map((st) => `<option value="${esc(st)}" ${doc.reading_stage === st ? 'selected' : ''}>${esc(st)}</option>`)
             .join('')}
         </select>
-        <span data-act="stars" style="cursor:pointer;color:#d97706;font-size:12px;" title="Click to cycle 1–5 stars">
+        <span data-act="stars" style="cursor:pointer;color:var(--q-star);font-size:12px;" title="Click to cycle 1–5 stars">
           ${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}
         </span>
         <button class="s3g-btn" data-act="fav" style="padding:1px 5px;font-size:10px;" title="Toggle Favourite">${doc.is_favourite ? '♥' : '♡'}</button>

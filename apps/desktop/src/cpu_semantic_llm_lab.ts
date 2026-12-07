@@ -4,6 +4,7 @@
 // + 8 Offline-First Scholarly Research Copilot Tools.
 
 import type { DocRecord } from './bridge';
+import { CPU_AI_LAB_CATALOG_ITEMS, CPU_AI_LAB_FEATURE_CATALOG } from './suite_catalogs';
 
 // ============================================================================
 // 1. Required Public Interfaces & 56-Feature Catalog
@@ -66,83 +67,9 @@ export interface CatalogFeatureItem {
   readonly tool?: CopilotToolId | 'engine' | 'connector';
 }
 
-const CATALOG_ITEMS: readonly CatalogFeatureItem[] = [
-  // Matryoshka & Hybrid IR Engine (10)
-  { id: 'mrl-768-projection', title: 'Deterministic 768d Signed Random-Hyperplane CPU Dense Projection', category: 'Matryoshka & Hybrid IR', tool: 'engine' },
-  { id: 'mrl-task-steering', title: 'EmbeddingGemma 2 Task-Steered Query & Title/Passage Prefixing', category: 'Matryoshka & Hybrid IR', tool: 'engine' },
-  { id: 'mrl-nested-truncation', title: 'Matryoshka Representation Learning (MRL) Live Truncation (128d/256d/512d/768d)', category: 'Matryoshka & Hybrid IR', tool: 'engine' },
-  { id: 'mrl-concept-thesaurus', title: '16-Domain (180+ Term) Cross-Disciplinary Scholarly Concept Synonym Expansion', category: 'Matryoshka & Hybrid IR', tool: 'search' },
-  { id: 'mrl-stem-trigram-idf', title: 'Scientific Stemmer, Subword Character-Trigram & Smooth IDF Weighting', category: 'Matryoshka & Hybrid IR', tool: 'engine' },
-  { id: 'hybrid-bm25f-sliders', title: 'Multi-Field BM25F (Title/Tags/Body) with Tunable k1 & b Sliders', category: 'Matryoshka & Hybrid IR', tool: 'engine' },
-  { id: 'hybrid-rrf-fusion', title: 'Reciprocal Rank Fusion (RRF) Combining Dense Cosine + BM25F Ranks', category: 'Matryoshka & Hybrid IR', tool: 'engine' },
-  { id: 'hybrid-mmr-diversity', title: 'Maximal Marginal Relevance (MMR λ) Cross-Paper Diversity Reranker', category: 'Matryoshka & Hybrid IR', tool: 'engine' },
-  { id: 'mrl-live-benchmark', title: 'Live CPU Latency (ms/query), Bytes/Vector & Recall@K MRL Benchmark', category: 'Matryoshka & Hybrid IR', tool: 'engine' },
-  { id: 'mrl-int8-quant-sim', title: 'Int8 Scalar Quantization Compression & Cosine Fidelity Inspector', category: 'Matryoshka & Hybrid IR', tool: 'engine' },
+const CATALOG_ITEMS = CPU_AI_LAB_CATALOG_ITEMS as readonly CatalogFeatureItem[];
 
-  // Local CPU Model Connector (7)
-  { id: 'conn-ollama-presets', title: 'Local CPU Ollama Connector (embeddinggemma2, qwen3, gemma4, smollm2)', category: 'Local CPU Connector', tool: 'connector' },
-  { id: 'conn-openai-compat', title: 'OpenAI-Compatible llama.cpp / LM Studio / ONNX Runtime Server Bridge', category: 'Local CPU Connector', tool: 'connector' },
-  { id: 'conn-endpoint-ping', title: '1-Click Local CPU Endpoint Health, Latency & Status Tester', category: 'Local CPU Connector', tool: 'connector' },
-  { id: 'conn-model-discovery', title: 'Automatic Local Model Tag Discovery (/api/tags & /v1/models)', category: 'Local CPU Connector', tool: 'connector' },
-  { id: 'conn-cpu-threads-ctx', title: 'CPU Thread Count, Context Window & Temperature Runtime Controls', category: 'Local CPU Connector', tool: 'connector' },
-  { id: 'conn-live-embed-bridge', title: 'Optional Live Local Embedding Upgrade (/api/embed & /v1/embeddings)', category: 'Local CPU Connector', tool: 'connector' },
-  { id: 'conn-zero-ms-fallback', title: 'Zero-Failure Seamless Fallback to 0ms Deterministic CPU Scholarly NLP', category: 'Local CPU Connector', tool: 'connector' },
-
-  // Tool 1: Semantic Passage & Concept Search (6)
-  { id: 'search-dual-score-bars', title: 'Visual Dense MRL Cosine vs. BM25F Lexical Score Contribution Bars', category: 'Semantic Search', tool: 'search' },
-  { id: 'search-concept-pills', title: 'Matched Academic Concept Expansion Pills & Snippet Highlighting', category: 'Semantic Search', tool: 'search' },
-  { id: 'search-pdf-page-jump', title: '1-Click Jump to PDF Page (p.X) Deep Passage Navigation', category: 'Semantic Search', tool: 'search' },
-  { id: 'search-corpus-scope', title: 'Document & Tag Scope Filtering + Quick Scholarly Query Chips', category: 'Semantic Search', tool: 'search' },
-  { id: 'search-passage-chunker', title: 'Multi-Source Passage Chunker (Abstracts, Highlights, Portals, Chapters & OCR)', category: 'Semantic Search', tool: 'search' },
-  { id: 'search-hit-actions', title: '1-Click Citation Copy, Excerpt-to-Note & Instant Flashcard from Search Hits', category: 'Semantic Search', tool: 'search' },
-
-  // Tool 2: Strict Grounded Multi-Paper Q&A (6)
-  { id: 'qa-zero-hallucination', title: 'Zero-Hallucination Citation Mode (Every Sentence Carries [@citekey, p.X])', category: 'Grounded Q&A', tool: 'qa' },
-  { id: 'qa-quote-verifier', title: 'Verbatim Substring & Token-Overlap Quote Verification Badges', category: 'Grounded Q&A', tool: 'qa' },
-  { id: 'qa-discourse-sections', title: 'Multi-Paper Discourse Synthesis (Consensus, Mechanism, Evidence, Caveats)', category: 'Grounded Q&A', tool: 'qa' },
-  { id: 'qa-citation-click-jump', title: 'Clickable Inline [@citekey, p.X] Citations Opening Exact PDF Page', category: 'Grounded Q&A', tool: 'qa' },
-  { id: 'qa-llm-grounded-upgrade', title: 'Local CPU LLM Q&A Upgrade with Post-Generation Citation Verification', category: 'Grounded Q&A', tool: 'qa' },
-  { id: 'qa-obsidian-export', title: '1-Click Export Grounded Answer + Evidence Table to Obsidian Note', category: 'Grounded Q&A', tool: 'qa' },
-
-  // Tool 3: Claim Verification & Fact-Checker (5)
-  { id: 'fact-tri-stance-classifier', title: 'Three-Way Stance Classifier (Supporting, Contrasting/Boundary, No Direct Evidence)', category: 'Claim Fact-Checker', tool: 'fact_check' },
-  { id: 'fact-polarity-boundary', title: 'Negation, Scope-Condition & Quantitative Polarity Entailment Analyzer', category: 'Claim Fact-Checker', tool: 'fact_check' },
-  { id: 'fact-verbatim-quotes', title: 'Exact Supporting & Contrasting Quote Evidence Cards with Confidence %', category: 'Claim Fact-Checker', tool: 'fact_check' },
-  { id: 'fact-hedged-rewrite', title: 'Calibrated Hedged Manuscript Rewrite with Balanced Library Citations', category: 'Claim Fact-Checker', tool: 'fact_check' },
-  { id: 'fact-report-export', title: '1-Click Export Claim Verification Ledger to Notes', category: 'Claim Fact-Checker', tool: 'fact_check' },
-
-  // Tool 4: Research Gap, Limitations & Future-Work Radar (5)
-  { id: 'gap-limitations-miner', title: 'Automated Limitations, Scope Boundaries & Validity Threat Extractor', category: 'Gap & RQ Radar', tool: 'gaps' },
-  { id: 'gap-future-work-scanner', title: 'Open-Problem & Future-Work Directive Scanner Across Selected Papers', category: 'Gap & RQ Radar', tool: 'gaps' },
-  { id: 'gap-moderator-matrix', title: 'Cross-Paper Method × Domain Coverage & Untested Moderator Detector', category: 'Gap & RQ Radar', tool: 'gaps' },
-  { id: 'gap-rq-generator', title: 'Ranked Candidate Thesis / Paper Research Question Generator', category: 'Gap & RQ Radar', tool: 'gaps' },
-  { id: 'gap-export-actions', title: '1-Click Send Research Questions to Notes & Limitations to Synthesis Matrix', category: 'Gap & RQ Radar', tool: 'gaps' },
-
-  // Tool 5: Reviewer #2 Pre-Submission Manuscript Critic (6)
-  { id: 'rev2-six-axis-scorecard', title: '6-Axis Referee #2 Audit Scorecard (Clarity, Theory, Validity, Hedging, Citations, Rigor)', category: 'Reviewer #2 Critic', tool: 'reviewer2' },
-  { id: 'rev2-causal-validity-audit', title: 'Causal Overclaim & Identification/Validity Threat Auditor', category: 'Reviewer #2 Critic', tool: 'reviewer2' },
-  { id: 'rev2-missing-citekey-suggester', title: 'Forgotten Library Citation Detector Suggesting Uncited @citekey Papers', category: 'Reviewer #2 Critic', tool: 'reviewer2' },
-  { id: 'rev2-hedging-balance', title: 'Epistemic Booster-to-Hedge Tone Balance Meter & Sentence Diagnostics', category: 'Reviewer #2 Critic', tool: 'reviewer2' },
-  { id: 'rev2-clarity-prose-lint', title: 'Academic Prose Linter (Sentence Length, Passive Voice, Nominalizations & Acronyms)', category: 'Reviewer #2 Critic', tool: 'reviewer2' },
-  { id: 'rev2-revision-checklist', title: 'Interactive Checkable Pre-Submission Revision Checklist & Report Export', category: 'Reviewer #2 Critic', tool: 'reviewer2' },
-
-  // Tool 6: Thematic Related-Work Draft Assembler (5)
-  { id: 'rw-paper-multi-select', title: 'Interactive 2–15 Paper Selector with Topic Relevance Auto-Select', category: 'Related-Work Assembler', tool: 'related_work' },
-  { id: 'rw-agglomerative-themes', title: 'Agglomerative Matryoshka Cosine Sub-Theme Clustering & Auto-Naming', category: 'Related-Work Assembler', tool: 'related_work' },
-  { id: 'rw-citation-styles', title: 'Live Inline Citation Formatter (APA, Author-Year [@citekey], LaTeX \\cite{})', category: 'Related-Work Assembler', tool: 'related_work' },
-  { id: 'rw-comparative-prose', title: 'Comparative Literature Review Paragraphs & Gap Transition Synthesizer', category: 'Related-Work Assembler', tool: 'related_work' },
-  { id: 'rw-draft-export', title: '1-Click Copy LaTeX/Markdown Related-Work Draft or Send to Notes', category: 'Related-Work Assembler', tool: 'related_work' },
-
-  // Tool 7 & 8: 7-Slot Brief, Acronym Glossary & Missing-Ref Detector (6)
-  { id: 'brief-seven-slot-extractor', title: 'Structured 7-Slot Paper Brief (TL;DR to Citeable Takeaway) with Inline Edit', category: '7-Slot Paper Brief', tool: 'brief' },
-  { id: 'brief-matrix-sync', title: '1-Click Send Individual or All 7 Slots to Synthesis Matrix', category: '7-Slot Paper Brief', tool: 'brief' },
-  { id: 'brief-fsrs-flashcards', title: '1-Click Generate Q&A and Cloze FSRS Flashcards from Paper Brief', category: '7-Slot Paper Brief', tool: 'brief' },
-  { id: 'gloss-schwartz-hearst', title: 'Bidirectional Schwartz–Hearst Acronym & Expansion Glossary Extractor', category: 'Glossary & Refs', tool: 'glossary_refs' },
-  { id: 'refs-bibliography-parser', title: 'Multi-Format Reference Citation Parser (APA, Numbered, DOI, arXiv, BibTeX)', category: 'Glossary & Refs', tool: 'glossary_refs' },
-  { id: 'refs-missing-detector', title: '3-Tier Library Reference Matcher & 1-Click Add Missing Reference', category: 'Glossary & Refs', tool: 'glossary_refs' },
-];
-
-export const CPU_AI_LAB_FEATURE_CATALOG: readonly { id: string; title: string; category: string }[] = CATALOG_ITEMS;
+export { CPU_AI_LAB_FEATURE_CATALOG };
 
 // ============================================================================
 // 2. Persisted State (`folio_cpu_ai_lab_v1`)
@@ -3079,7 +3006,7 @@ function renderEngineAndBenchmarkDrawerHtml(
   return `
     <div class="cai-drawer">
       <div class="cai-row-between">
-        <strong>EmbeddingGemma 2 Task-Steered Matryoshka (MRL) &amp; Hybrid BM25F/RRF/MMR Engine</strong>
+        <strong>Local hashed Matryoshka-style embeddings with EmbeddingGemma-style task prefixes &amp; hybrid keyword + vector ranking (BM25F/RRF/MMR)</strong>
         <span class="cai-badge cai-badge-accent">Active Slice: ${eng.dim}d (${eng.dim * 4} B/vec)</span>
       </div>
       <div class="cai-row">
@@ -3375,7 +3302,7 @@ function renderSearchToolHtml(
             <div class="cai-quote-box">${highlightQueryTermsHtml(h.snippet, defaultQuery)}</div>
             <div class="cai-score-bars">
               <div>
-                <div class="cai-row-between cai-muted"><span>Dense MRL (${state.engine.dim}d)</span><span class="cai-mono">${h.denseScore.toFixed(3)}</span></div>
+                <div class="cai-row-between cai-muted"><span>Hashed vector (${state.engine.dim}d)</span><span class="cai-mono">${h.denseScore.toFixed(3)}</span></div>
                 <div class="cai-bar-track"><div class="cai-bar-fill" style="width:${densePct}%;"></div></div>
               </div>
               <div>
@@ -3520,7 +3447,7 @@ function renderFactCheckToolHtml(state: CpuAiLabPersistedState, ctx: CpuSemantic
       </div>
       <textarea class="cai-textarea" id="cai-fact-input" style="min-height:66px;" placeholder="Paste a manuscript sentence or empirical claim to verify against your entire library...">${escapeHtml(fallbackClaim)}</textarea>
       <div class="cai-row-between">
-        <span class="cai-muted">Scans all indexed library passages using <code>task: fact verification | query: …</code> + polarity &amp; boundary-cue entailment.</span>
+        <span class="cai-muted">Scans all indexed library passages using <code>task: fact verification | query: …</code> + keyword polarity &amp; boundary cues. This is a heuristic, not a trained entailment model; connect a local Ollama/llama.cpp model for model-based checking.</span>
         <button type="button" class="cai-btn cai-btn-primary" id="cai-btn-run-fact">Verify Claim Across Library</button>
       </div>
     </div>
@@ -4111,11 +4038,11 @@ export function renderCpuSemanticLlmLabTab(
           <div class="cai-title-wrap">
             <div class="cai-title">
               <span>CPU Semantic &amp; Local LLM Research Copilot Lab</span>
-              <span class="cai-badge cai-badge-accent">EmbeddingGemma 2 MRL ${state.engine.dim}d</span>
+              <span class="cai-badge cai-badge-accent">Local hashed embedding · ${state.engine.dim}d</span>
               <span class="cai-badge">${ctx.items.length} Papers • ${totalPassages} Passages (${ramKb} KB)</span>
             </div>
             <div class="cai-subtitle">
-              100% Local-First MIT/Apache-2.0 Hybrid BM25F + Matryoshka Dense + RRF + MMR Engine — Works 0ms Offline on CPU + Upgrades via Local Ollama / llama.cpp
+              Local-first hybrid search: BM25F keyword ranking + hashed vectors, fused with RRF and diversified with MMR. Works offline on CPU; connect a local Ollama / llama.cpp model for model-based answers.
             </div>
           </div>
           <div class="cai-header-actions">

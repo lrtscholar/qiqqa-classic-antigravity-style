@@ -1,0 +1,220 @@
+// v1.1.0 Unified Studio Vault (pure core, no DOM / Tauri imports so it is unit-testable in Node).
+//
+// Every studio suite (Obsidian vault + Dataview + JSONCanvas, Notion databases, Anki/FSRS decks,
+// Academic Writer Pro manuscripts, Calc sheets, PRISMA protocols, Synthesis Matrix, Discourse
+// ledger, 3D shelf, CPU AI lab, journal pool, appearance, keymaps, ...) persists under a `folio_*`
+// key. This module turns that scattered state into ONE versioned, integrity-checked bundle that
+// the desktop shell mirrors into the vault's SQLite + `studio-suites.json`, and that users can
+// export/restore as a single file.
+
+export const STUDIO_BUNDLE_FORMAT = 'folio-studio-suites';
+export const STUDIO_BUNDLE_VERSION = 1;
+export const SUITE_KEY_PREFIX = 'folio_';
+
+/** Keys that are machine-local caches and must never travel between devices. */
+const DEVICE_LOCAL_KEYS = new Set<string>([
+  'folio_palette_mru_v7',
+  'folio_studio_vault_meta_v1',
+  'folio_pending_bundle_mount_v1',
+]);
+
+export interface SuiteRegistryEntry {
+  key: string;
+  label: string;
+  group: 'Library & Reader' | 'Knowledge Suites' | 'Writing & Office' | 'Discovery' | 'Workspace & UI';
+}
+
+/** Human-readable map of known suite payloads (unknown `folio_*` keys are still captured). */
+export const SUITE_REGISTRY: SuiteRegistryEntry[] = [
+  { key: 'folio_qiqqa_doc_extra_v5', label: 'Highlights, ink, box notes, OCR & per-paper metadata', group: 'Library & Reader' },
+  { key: 'folio_smart_collections_v10', label: 'Smart Collections', group: 'Library & Reader' },
+  { key: 'folio_knowledge_suites_v1', label: 'Obsidian vault, Dataview, JSONCanvas, Notion DBs & Anki decks', group: 'Knowledge Suites' },
+  { key: 'folio_synthesis_matrix_v7', label: 'Literature Synthesis Matrix', group: 'Knowledge Suites' },
+  { key: 'folio_discourse_qce_v7', label: 'Discourse QCE / CiTO ledger', group: 'Knowledge Suites' },
+  { key: 'folio_office_stats_lab_v1', label: 'Writer Pro manuscripts, Calc sheets, Slides, PRISMA & meta-analysis', group: 'Writing & Office' },
+  { key: 'folio_word_doc_v8', label: 'Quick Word (.docx) document', group: 'Writing & Office' },
+  { key: 'folio_workbook_v8', label: 'Quick Sheet (.xlsx) workbook', group: 'Writing & Office' },
+  { key: 'folio_submission_desk_v1', label: 'Submission Desk: milestones, writing log & compliance profiles', group: 'Writing & Office' },
+  { key: 'folio_journal_alerts_v10', label: 'ABDC A*/A + Nature/Science local pool & watch lists', group: 'Discovery' },
+  { key: 'folio_open_discovery_v1', label: 'OpenAlex / Semantic Scholar / arXiv / PubMed enrichment cache', group: 'Discovery' },
+  { key: 'folio_shelf3d_galaxy_v1', label: '3D Shelf & Citation Galaxy', group: 'Discovery' },
+  { key: 'folio_cpu_ai_lab_v1', label: 'CPU semantic lab & copilot sessions', group: 'Discovery' },
+  { key: 'folio_home_hub_v10', label: 'Home (F1) hub: to-dos, quotes, focus sprints', group: 'Workspace & UI' },
+  { key: 'folio_focus_productivity_v10', label: 'Focus & productivity log', group: 'Workspace & UI' },
+  { key: 'folio_appearance_v7', label: 'Theme, paper & typography', group: 'Workspace & UI' },
+  { key: 'folio_looseleaf_default_v090', label: 'Looseleaf default-theme setting', group: 'Workspace & UI' },
+  { key: 'folio_sidebar_layouts_v7', label: 'Sidebar layouts', group: 'Workspace & UI' },
+  { key: 'folio_split_workspace_v1', label: 'Split workspace', group: 'Workspace & UI' },
+  { key: 'folio_ui_customization_v1', label: 'Toolbar mode, pinned tools, hidden suites & keymap', group: 'Workspace & UI' },
+  { key: 'folio_named_layouts_v1', label: 'Saved named split layouts', group: 'Workspace & UI' },
+  { key: 'folio_research_bus_v1', label: 'Cross-suite sync rules & provenance journal', group: 'Workspace & UI' },
+];
+
+export interface StudioSuitesBundle {
+  format: string;
+  version: number;
+  device_id: string;
+  hlc: string;
+  saved_at_ms: number;
+  entries: Record<string, string>;
+  /** SHA-256 over the canonical entries (present in exported files, optional from native). */
+  sha256?: string;
+}
+
+export interface KeyValueStore {
+  readonly length: number;
+  key(index: number): string | null;
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export function isSyncableSuiteKey(key: string): boolean {
+  return key.startsWith(SUITE_KEY_PREFIX) && !DEVICE_LOCAL_KEYS.has(key) && /^[A-Za-z0-9_.:-]{1,96}$/.test(key);
+}
+
+/** Captures every syncable `folio_*` payload from a Storage-like object (sorted for stable digests). */
+export function collectSuiteEntries(store: KeyValueStore): Record<string, string> {
+  const keys: string[] = [];
+  for (let i = 0; i < store.length; i++) {
+    const k = store.key(i);
+    if (k && isSyncableSuiteKey(k)) keys.push(k);
+  }
+  keys.sort();
+  const out: Record<string, string> = {};
+  for (const k of keys) {
+    const v = store.getItem(k);
+    if (v !== null) out[k] = v;
+  }
+  return out;
+}
+
+export function canonicalEntriesJson(entries: Record<string, string>): string {
+  const sorted = Object.keys(entries)
+    .sort()
+    .map((k) => [k, entries[k]]);
+  return JSON.stringify(sorted);
+}
+
+export async function sha256Hex(text: string): Promise<string> {
+  const data = new TextEncoder().encode(text);
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export async function buildStudioBundle(
+  entries: Record<string, string>,
+  meta: { deviceId?: string; hlc?: string; nowMs?: number } = {}
+): Promise<StudioSuitesBundle> {
+  return {
+    format: STUDIO_BUNDLE_FORMAT,
+    version: STUDIO_BUNDLE_VERSION,
+    device_id: meta.deviceId ?? 'browser',
+    hlc: meta.hlc ?? '',
+    saved_at_ms: meta.nowMs ?? Date.now(),
+    entries,
+    sha256: await sha256Hex(canonicalEntriesJson(entries)),
+  };
+}
+
+export interface BundleValidation {
+  ok: boolean;
+  errors: string[];
+  bundle?: StudioSuitesBundle;
+}
+
+export async function validateStudioBundle(raw: unknown): Promise<BundleValidation> {
+  const errors: string[] = [];
+  if (!raw || typeof raw !== 'object') return { ok: false, errors: ['Not a JSON object'] };
+  const b = raw as Partial<StudioSuitesBundle>;
+  if (b.format !== STUDIO_BUNDLE_FORMAT) errors.push(`Unexpected format "${String(b.format)}"`);
+  if (typeof b.version !== 'number' || b.version > STUDIO_BUNDLE_VERSION) {
+    errors.push(`Unsupported bundle version ${String(b.version)}`);
+  }
+  if (!b.entries || typeof b.entries !== 'object') {
+    errors.push('Missing entries');
+  } else {
+    for (const [k, v] of Object.entries(b.entries)) {
+      if (!isSyncableSuiteKey(k)) errors.push(`Invalid suite key "${k}"`);
+      if (typeof v !== 'string') errors.push(`Payload for ${k} is not a string`);
+    }
+  }
+  if (errors.length === 0 && b.sha256) {
+    const actual = await sha256Hex(canonicalEntriesJson(b.entries as Record<string, string>));
+    if (actual !== b.sha256) errors.push('Integrity check failed (SHA-256 mismatch)');
+  }
+  return errors.length > 0 ? { ok: false, errors } : { ok: true, errors, bundle: b as StudioSuitesBundle };
+}
+
+/**
+ * Writes bundle entries into storage. `replace` also removes syncable keys absent from the bundle
+ * (full restore); `merge` keeps them. Returns the number of keys written / removed.
+ */
+export function applyBundleToStore(
+  store: KeyValueStore,
+  bundle: Pick<StudioSuitesBundle, 'entries'>,
+  mode: 'merge' | 'replace'
+): { written: number; removed: number } {
+  let written = 0;
+  let removed = 0;
+  if (mode === 'replace') {
+    const existing = Object.keys(collectSuiteEntries(store));
+    for (const k of existing) {
+      if (!(k in bundle.entries)) {
+        store.removeItem(k);
+        removed++;
+      }
+    }
+  }
+  for (const [k, v] of Object.entries(bundle.entries)) {
+    if (!isSyncableSuiteKey(k)) continue;
+    if (store.getItem(k) !== v) {
+      store.setItem(k, v);
+      written++;
+    }
+  }
+  return { written, removed };
+}
+
+export interface SuiteInventoryRow {
+  key: string;
+  label: string;
+  group: SuiteRegistryEntry['group'] | 'Other';
+  bytes: number;
+}
+
+export function summarizeSuiteEntries(entries: Record<string, string>): SuiteInventoryRow[] {
+  return Object.entries(entries)
+    .map(([key, value]) => {
+      const reg = SUITE_REGISTRY.find((r) => r.key === key);
+      return {
+        key,
+        label: reg?.label ?? key,
+        group: reg?.group ?? ('Other' as const),
+        bytes: new TextEncoder().encode(value).length,
+      };
+    })
+    .sort((a, b) => a.group.localeCompare(b.group) || a.key.localeCompare(b.key));
+}
+
+/** In-memory Storage implementation used by tests and by the dry-run restore preview. */
+export class MemoryKeyValueStore implements KeyValueStore {
+  private map = new Map<string, string>();
+  get length() {
+    return this.map.size;
+  }
+  key(index: number): string | null {
+    return Array.from(this.map.keys())[index] ?? null;
+  }
+  getItem(key: string): string | null {
+    return this.map.has(key) ? (this.map.get(key) as string) : null;
+  }
+  setItem(key: string, value: string): void {
+    this.map.set(key, String(value));
+  }
+  removeItem(key: string): void {
+    this.map.delete(key);
+  }
+}

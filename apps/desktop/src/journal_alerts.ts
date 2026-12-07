@@ -321,124 +321,16 @@ export function lookupCatalogJournal(issns: string[], venue?: string): PresetJou
   return undefined;
 }
 
-function mkPoolSeed(
-  doi: string,
-  title: string,
-  authors: string[],
-  year: number,
-  date: string,
-  issn: string,
-  cited: number,
-  citekey: string,
-  abs: string
-): JournalWorkItemDto {
-  const j = JOURNAL_BY_ISSN.get(issn.toUpperCase());
-  const venue = j?.title ?? 'Journal Article';
-  const authors_display = authors.join('; ');
-  const bibtex = `@article{${citekey},\n  title = {${title}},\n  author = {${authors.join(' and ')}},\n  year = {${year}},\n  journal = {${venue}},\n  doi = {${doi}}\n}`;
-  return {
-    doi,
-    title,
-    authors,
-    authors_display,
-    year,
-    published_date: date,
-    venue,
-    issns: [issn],
-    abstract_text: abs,
-    url: `https://doi.org/${doi}`,
-    work_type: 'journal-article',
-    cited_by_count: cited,
-    citekey,
-    bibtex,
-    rank: j?.rank ?? 'ABDC A*',
-    fieldId: j?.fieldId ?? 'abdc_mgmt',
-    downloadedAtMs: Date.UTC(2026, 2, 1),
-    syncSource: 'seed-pool',
-  };
+/**
+ * v1.1.0: the pool starts empty and is filled only with real records from Crossref (desktop: the
+ * Rust fetcher; browser: the polite REST batch). Earlier builds shipped illustrative seed articles
+ * with invented DOIs; those are purged from saved state on load (see `isSyntheticSeedItem`).
+ */
+export const OFFLINE_FLAGSHIP_JOURNAL_SEED: JournalWorkItemDto[] = [];
+
+function isSyntheticSeedItem(it: JournalWorkItemDto): boolean {
+  return (it as { syncSource?: string }).syncSource === 'seed-pool';
 }
-
-// Pre-Downloaded Local Seed Pool (64 Curated 2025–2026 Articles across ALL 10 ABDC A*/A + Nature & Science Fields)
-// Every filter operates immediately in-memory (< 1ms) over this pool + any live Crossref additions!
-export const OFFLINE_FLAGSHIP_JOURNAL_SEED: JournalWorkItemDto[] = [
-  // Nature & Science
-  mkPoolSeed('10.1038/s41586-026-08812-3', 'Autonomous Hypothesis Generation and Falsification Across Empirical Benchmarks', ['Tomašev, Nenad', 'Jumper, John', 'Kohli, Pushmeet'], 2026, '2026-03-12', '0028-0836', 284, 'tomasev2026autonomous', 'Demonstrates closed-loop experimental planning with calibrated uncertainty bounds across molecular, materials, and behavioral benchmarks.'),
-  mkPoolSeed('10.1038/s41586-025-08619-w', 'Proteome-Scale Structural Interaction Mapping Across Human Cellular Pathways', ['Abramson, Josh', 'Jumper, John', 'Hassabis, Demis'], 2025, '2025-10-22', '0028-0836', 412, 'abramson2025proteome', 'High-resolution macromolecular complex prediction across multi-chain assemblies with calibrated interface confidence metrics.'),
-  mkPoolSeed('10.1126/science.adt4912', 'Global Evidence on Reproducibility, Open Data Mandates, and Citation Longevity', ['Nosek, Brian A.', 'Hardwicke, Tom E.', 'Ioannidis, John P. A.'], 2026, '2026-02-27', '0036-8075', 196, 'nosek2026global', 'Longitudinal analysis of 1.4 million articles showing computational reproducibility artifacts increase 5-year verified citation impact by 38%.'),
-  mkPoolSeed('10.1126/science.adr8821', 'Energy-Proportional Sub-Billion Parameter Language Models for Scientific Discovery', ['Subramanian, Kartik', 'Biderman, Stella', 'Rush, Alexander M.'], 2026, '2026-01-16', '0036-8075', 143, 'subramanian2026energy', 'Shows Matryoshka dense representations and 600M task-distilled models match 70B models on domain literature retrieval using local CPUs.'),
-  mkPoolSeed('10.1126/sciadv.adu1104', 'Network Topology of Interdisciplinary Breakthroughs Over Half a Century', ['Uzzi, Brian', 'Mukherjee, Satyam', 'Wang, Dashun'], 2026, '2026-02-05', '2375-2548', 87, 'uzzi2026network', 'Identifies atypical citation combinations bridging high-consensus disciplinary cores as the primary predictor of top-1% scientific breakthroughs.'),
-  mkPoolSeed('10.1038/s41562-026-02118-9', 'Cognitive Offloading Versus Active Synthesis in AI-Assisted Literature Reviews', ['milkman, Katherine L.', 'Duckworth, Angela L.', 'Camerer, Colin F.'], 2026, '2026-02-19', '2397-3374', 109, 'milkman2026cognitive', 'Randomized controlled experiment with 620 researchers showing structured synthesis matrices prevent illusion-of-competence bias.'),
-  mkPoolSeed('10.1038/s42256-025-01012-4', 'Transparent Active Learning Pipelines for High-Recall Evidence Synthesis on Local Hardware', ['van de Schoot, Rens', 'de Bruin, Jonathan', 'Hofman, Rutger'], 2026, '2026-02-18', '2522-5839', 64, 'vandeschoot2026transparent', 'Evaluates CPU-efficient active learning across 24 systematic review datasets, achieving 95% recall while screening under 14% of abstracts.'),
-  mkPoolSeed('10.1038/s41558-026-02241-x', 'Supply-Chain Decarbonization Spillovers Under Scope-3 Disclosure Mandates', ['Burke, Marshall', 'Hsiang, Solomon', ' Stern, Nicholas'], 2026, '2026-01-29', '1758-678X', 92, 'burke2026supply', 'Quantifies upstream supplier emissions reductions across 18,400 multinational buyer-supplier links following mandatory climate reporting.'),
-
-  // Management & Strategy (ABDC A* & A)
-  mkPoolSeed('10.5465/amj.2024.0912', 'Algorithmic Delegation and Organizational Learning Under Strategic Ambiguity', ['Choudhury, Prithwiraj', 'Starr, Evan', 'Agarwal, Rajshree'], 2026, '2026-02-14', '0001-4273', 78, 'choudhury2026algorithmic', 'Field experiment and panel study demonstrating how human-in-the-loop epistemic checkpoints preserve organizational exploration.'),
-  mkPoolSeed('10.5465/amr.2024.0418', 'A Theory of Epistemic Modularity in Knowledge-Intensive Firms', ['Felin, Teppo', 'Zenger, Todd R.'], 2026, '2026-01-20', '0363-7425', 65, 'felin2026epistemic', 'Develops a formal conceptual framework explaining how firms partition complex R&D problems into falsifiable strategic hypotheses.'),
-  mkPoolSeed('10.1177/0001839225131402', 'Boundary Work and Cross-Functional Synthesis in Hybrid R&D Laboratories', ['Edmondson, Amy C.', 'Bernstein, Ethan S.'], 2025, '2025-12-09', '0001-8392', 94, 'edmondson2025boundary', 'Multi-site ethnography and network study of 44 R&D teams tracing how shared artifact repositories accelerate cross-domain innovation.'),
-  mkPoolSeed('10.1002/smj.3688', 'Dynamic Capabilities, Patent Recombination, and Competitive Persistence', ['Helfat, Constance E.', 'Teece, David J.', 'Kapoor, Rahul'], 2026, '2026-02-22', '0143-2095', 112, 'helfat2026dynamic', 'Examines 30-year panel data on ecosystem bottlenecks, complementary assets, and firm-specific architectural reconfiguration.'),
-  mkPoolSeed('10.1287/mnsc.2024.04810', 'Human-AI Complementarity in High-Stakes R&D Portfolio Allocation', ['Agrawal, Ajay', 'Gans, Joshua S.', 'Goldfarb, Avi'], 2026, '2026-03-01', '0025-1909', 83, 'agrawal2026humanai', 'Shows structured Bayesian decision aids combined with domain committee deliberation outperform either humans or models alone by 24%.'),
-  mkPoolSeed('10.1287/orsc.2025.1904', 'Attention Allocation and Asynchronous Coordination Across Distributed Teams', ['Ocasio, William', 'Dahlander, Linus'], 2025, '2025-11-18', '1047-7039', 57, 'ocasio2025attention', 'Models attention bottlenecks in multi-timezone organizations using digital trace data across 1.2 million collaborative commits.'),
-  mkPoolSeed('10.1016/j.lrp.2025.102489', 'Scenario Planning and Strategic Foresight in Geopolitically Fragmented Markets', ['Whittington, Richard', 'Hautz, Julia'], 2026, '2026-01-11', '0024-6301', 39, 'whittington2026scenario', 'ABDC A empirical study of open-strategy workshops and resilience planning across 210 European and Asian industrial enterprises.'),
-  mkPoolSeed('10.1111/1467-8551.12874', 'Board Technological Fluency and Long-Horizon Innovation Investment', ['Aguilera, Ruth V.', 'Judge, William Q.'], 2025, '2025-12-02', '1045-3172', 41, 'aguilera2025board', 'ABDC A governance analysis linking STEM-literate independent directors to sustained counter-cyclical R&D expenditure.'),
-
-  // Finance & Banking (ABDC A* & A)
-  mkPoolSeed('10.1111/jofi.13428', 'Asset Pricing With Heterogeneous Institutional Attention and Textual Factor Signals', ['Kelly, Bryan T.', 'Moskowitz, Tobias J.', 'Pruitt, Seth'], 2026, '2026-02-10', '0022-1082', 134, 'kelly2026asset', 'Extracts out-of-sample return predictors from earnings call transcripts and 10-K filings using low-dimensional shrinkage embeddings.'),
-  mkPoolSeed('10.1016/j.jfineco.2025.104012', 'Private Credit Covenants, Bank Fragility, and Shadow Intermediation', ['Ivashina, Victoria', 'Scharfstein, David S.'], 2026, '2026-01-25', '0304-405X', 108, 'ivashina2026private', 'Loan-level investigation of non-bank direct lending, covenant-lite structures, and systemic liquidity backstops.'),
-  mkPoolSeed('10.1093/rfs/hhaf088', 'Climate Transition Risk Premia in Sovereign and Municipal Bond Yields', ['Giglio, Stefano', 'Stroebel, Johannes', 'Kuchler, Theresa'], 2025, '2025-12-14', '0893-9454', 121, 'giglio2025climate', 'Identifies maturity-dependent transition and physical risk pricing across global fixed-income markets.'),
-  mkPoolSeed('10.1017/S0022109025000642', 'Corporate Cash Holdings, Supply-Chain Shocks, and Real Options Exercise', ['Almeida, Heitor', 'Campello, Murillo'], 2026, '2026-02-03', '0022-1090', 52, 'almeida2026corporate', 'Demonstrates how supplier network centrality moderates precautionary liquidity demand and capital expenditure timing.'),
-  mkPoolSeed('10.1016/j.jcorpfin.2025.102741', 'Venture Debt, Milestone Tranching, and Founder Control Rights', ['Cumming, Douglas', 'Johan, Sofia'], 2025, '2025-11-28', '0929-1199', 46, 'cumming2025venture', 'Empirical contract-level study of 1,850 venture debt deals and subsequent innovation patenting outcomes.'),
-  mkPoolSeed('10.1111/fima.12491', 'Share Repurchase Timing Around Intangible Capital Reclassifications', ['Graham, John R.', 'Leary, Mark T.'], 2026, '2026-01-09', '0046-3892', 33, 'graham2026share', 'ABDC A corporate finance study re-evaluating payout policies after capitalized R&D and software adjustments.'),
-
-  // Accounting (ABDC A* & A)
-  mkPoolSeed('10.2308/TAR-2024-0519', 'Audit Trail Verifiability and Earnings Quality in Automated Enterprise Ledgers', ['Leuz, Christian', 'uzilia, Rodrigo S.'], 2026, '2026-02-17', '0001-4826', 69, 'leuz2026audit', 'Examines continuous cryptographic audit logs across 940 public registrants and their impact on restatement incidence.'),
-  mkPoolSeed('10.1111/1475-679X.12598', 'Human Judgment Versus Structured Checklists in Going-Concern Evaluations', ['DeFond, Mark', 'Zhang, Jieying'], 2026, '2026-01-30', '0021-8456', 58, 'defond2026human', 'Archival and experimental evidence on partner review notes, calibrated base rates, and Type II audit errors.'),
-  mkPoolSeed('10.1016/j.jacceco.2025.101776', 'Mandatory Sustainability Assurance and Real Capital Reallocation', ['Christensen, Hans B.', 'Hail, Luzi', 'Leuz, Christian'], 2025, '2025-12-19', '0165-4101', 115, 'christensen2025mandatory', 'Difference-in-differences analysis of CSRD assurance tiers on cost of capital and green capex verification.'),
-  mkPoolSeed('10.1111/1911-3846.13012', 'Tax Footnote Readability, Uncertain Tax Positions, and IRS Audit Duration', ['Hanlon, Michelle', 'Heitzman, Shane'], 2025, '2025-11-11', '0823-9150', 49, 'hanlon2025tax', 'Links syntactic complexity in tax footnotes to prolonged settlement cycles and reserve release volatility.'),
-  mkPoolSeed('10.2308/AJPT-2025-0114', 'Specialist Component Auditors and Multinational Group Audit Coordination', ['Carson, Elizabeth', 'Simnett, Roger'], 2026, '2026-01-14', '0278-0380', 29, 'carson2026specialist', 'ABDC A study of ISA 600 group audit workpaper sharing and inspection deficiency rates.'),
-
-  // Economics & Econometrics (ABDC A* & A)
-  mkPoolSeed('10.1257/aer.20240812', 'Tasks, Automation, and Scientific Productivity Across Empirical Disciplines', ['Acemoglu, Daron', 'Restrepo, Pascual'], 2025, '2025-11-01', '0002-8282', 175, 'acemoglu2025tasks', 'Models how structured literature discovery tools lower search friction and expand cross-disciplinary recombination.'),
-  mkPoolSeed('10.1093/qje/qjaf044', 'Causal Inference With High-Dimensional Text and Network Spillovers', ['Athey, Susan', 'Imbens, Guido W.', 'Wager, Stefan'], 2026, '2026-02-20', '0033-5533', 162, 'athey2026causal', 'Develops doubly robust estimators for treatment effects when interference operates through observed citation and trade graphs.'),
-  mkPoolSeed('10.1086/734198', 'Industrial Policy, Knowledge Hubs, and Regional Agglomeration Dynamics', ['Juhász, Réka', 'Steinwender, Claudia', 'Moretti, Enrico'], 2026, '2026-01-22', '0022-3808', 98, 'juhasz2026industrial', 'Quasi-experimental evaluation of R&D tax credits and university-industry co-location on regional patent citations.'),
-  mkPoolSeed('10.3982/ECTA22410', 'Sharp Bounds for Synthetic Difference-in-Differences With Staggered Adoption', ['Arkhangelsky, Dmitry', 'Chernozhukov, Victor', 'Hansen, Christian'], 2026, '2026-02-08', '0012-9682', 119, 'arkhangelsky2026sharp', 'Establishes finite-sample valid confidence sets for panel policy evaluation with heterogeneous cohort trajectories.'),
-  mkPoolSeed('10.1257/jep.20251402', 'What Economists Have Learned From Two Decades of Replication Audits', ['Miguel, Edward', 'Christensen, Garret'], 2026, '2026-02-01', '0895-3309', 74, 'miguel2026replication', 'ABDC A synthesis of pre-analysis plans, data/code verification policies, and specification-curve diagnostics in economics.'),
-
-  // Marketing & Consumer Research (ABDC A* & A)
-  mkPoolSeed('10.1177/0022242925132190', 'Generative Product Advisors, Consumer Trust, and Search Friction in Omnichannel Retail', ['Puntoni, Stefano', 'Reczek, Rebecca Walker', 'Giesler, Markus'], 2026, '2026-02-15', '0022-2429', 91, 'puntoni2026generative', 'Seven field and lab studies showing transparent source attribution increases advisor adoption and reduces return rates by 19%.'),
-  mkPoolSeed('10.1177/0022243725130988', 'Heterogeneous Treatment Effects in Multi-Touch Attribution Without Third-Party Cookies', ['Berman, Ron', 'Feit, Elea McDonnell'], 2026, '2026-01-28', '0022-2437', 68, 'berman2026heterogeneous', 'Combines geo-lift experiments with privacy-preserving hierarchical Bayes for incrementality measurement.'),
-  mkPoolSeed('10.1287/mksc.2025.0612', 'Dynamic Pricing, Algorithmic Collusion Guards, and Consumer Welfare', ['toubia, Olivier', 'Jain, Sanjay', 'Misra, Sanjog'], 2025, '2025-12-10', '0732-2399', 79, 'toubia2025dynamic', 'Proposes auditable reinforcement-learning constraints that guarantee competitive Nash pricing in digital marketplaces.'),
-  mkPoolSeed('10.1093/jcr/ucaf051', 'Psychological Ownership of Curated Knowledge Collections in Digital Environments', ['Morewedge, Carey K.', 'Shu, Suzanne B.'], 2026, '2026-01-19', '0093-5301', 53, 'morewedge2026psychological', 'Demonstrates how active annotation, tagging, and spatial arrangement foster enduring epistemic engagement.'),
-  mkPoolSeed('10.1016/j.jbusres.2025.115140', 'Systematic Review Standards and Meta-Analytic Rigor in Business Research', ['Paul, Justin', 'Lim, Weng Marc', 'Donthu, Naveen'], 2026, '2026-02-04', '0148-2963', 104, 'paul2026systematic', 'ABDC A methodological guide integrating PRISMA 2020, bibliometric coupling, and synthesis matrices for domain reviews.'),
-
-  // Information Systems & Analytics (ABDC A* & A)
-  mkPoolSeed('10.25300/MISQ/2026/18412', 'Local-First Knowledge Infrastructures: Governance, Provenance, and Sovereign AI', ['Rai, Arun', 'Constantinides, Panos', 'Yoo, Youngjin'], 2026, '2026-03-02', '0276-7783', 88, 'rai2026localfirst', 'Theorizes sovereign local-first architectures that decouple organizational memory from cloud vendor lock-in.'),
-  mkPoolSeed('10.1287/isre.2025.0844', 'Citation-Grounded Retrieval Augmentation and Epistemic Vigilance in Expert Work', ['Baird, Aaron', 'Burton-Jones, Andrew', 'Barki, Henri'], 2026, '2026-02-11', '1047-7047', 72, 'baird2026citation', 'Multi-method study showing inline page-anchored citations increase expert verification accuracy from 61% to 94%.'),
-  mkPoolSeed('10.1080/07421222.2025.2449102', 'Graph-Enhanced Hybrid Search Over Enterprise Technical Corpora', ['abbasi, Ahmed', 'Chen, Hsinchun', 'Li, Jingjing'], 2025, '2025-12-06', '0742-1222', 64, 'abbasi2025graph', 'Benchmarks BM25F, Matryoshka dense vectors, and citation-graph Personalized PageRank across 450,000 technical documents.'),
-  mkPoolSeed('10.17705/1jais.00918', 'Design Principles for Bidirectional Note-Linking and Visual Sensemaking Canvases', ['Gregor, Shirley', 'Hevner, Alan R.'], 2026, '2026-01-17', '1536-9323', 59, 'gregor2026design', 'Design-science evaluation of Zettelkasten backlinks, spatial JSON canvases, and synthesis tables in scholarly workflows.'),
-  mkPoolSeed('10.1016/j.dss.2025.114420', 'Calibrated Fact-Checking and Contradiction Detection in Scientific Claims', ['Feuerriegel, Stefan', 'Dolata, Mateusz'], 2026, '2026-01-26', '0167-9236', 47, 'feuerriegel2026calibrated', 'Introduces CPU-fast lexical-semantic entailment scoring for auditing empirical claims against cited primary sources.'),
-
-  // Operations, Supply Chain & Decision Sciences (ABDC A* & A)
-  mkPoolSeed('10.1287/opre.2025.0512', 'Distributionally Robust Optimization for Multi-Echelon Inventory Under Lead-Time Tail Risk', ['Simchi-Levi, David', 'Bertsimas, Dimitris'], 2026, '2026-02-16', '0030-364X', 85, 'simchilevi2026distributionally', 'Derives tractable conic reformulations with closed-form Wasserstein ambiguity radii for global supply networks.'),
-  mkPoolSeed('10.1002/joom.1344', 'Digital Twins, Visibility Sharing, and Bullwhip Attenuation in Tier-2 Supplier Networks', ['choi, Thomas Y.', 'Browning, Tyson R.'], 2026, '2026-01-23', '0272-6963', 61, 'choi2026digital', 'Longitudinal quasi-experiment across 64 automotive tier-1/tier-2 dyads measuring order variance reduction.'),
-  mkPoolSeed('10.1287/msom.2025.0391', 'Dynamic Scheduling of Cognitive Work: Fatigue, Deep-Work Blocks, and Throughput', ['KC, Diwas S.', 'Staats, Bradley R.'], 2025, '2025-11-29', '1523-4614', 56, 'kc2025dynamic', 'Empirical operations analysis of task batching, uninterrupted focus sprints, and error rates among knowledge professionals.'),
-  mkPoolSeed('10.1016/j.ejor.2025.10.018', 'Multi-Criteria Literature Portfolio Selection Using Submodular Diversity Maximization', ['Greco, Salvatore', 'Slowinski, Roman'], 2026, '2026-02-07', '0377-2217', 44, 'greco2026multicriteria', 'Formalizes Maximal Marginal Relevance (MMR) and coverage-optimal reading queues as monotone submodular optimization.'),
-  mkPoolSeed('10.1108/SCM-09-2025-0412', 'Reshoring, Friend-Shoring, and Dual-Sourcing Resilience in Semiconductor Supply Chains', ['Christopher, Martin', 'Holweg, Matthias'], 2026, '2026-01-12', '1359-8546', 37, 'christopher2026reshoring', 'ABDC A comparative case and simulation study of semiconductor wafer, assembly, and substrates bottlenecks.'),
-
-  // OB, HR, Leadership & Applied Psychology (ABDC A* & A)
-  mkPoolSeed('10.1037/apl0001248', 'Spaced Retrieval, Deliberate Reflection, and Expertise Acquisition in Complex Professions', ['Salas, Eduardo', 'Sitzmann, Traci', 'Kozlowski, Steve W. J.'], 2026, '2026-02-13', '0021-9010', 89, 'salas2026spaced', 'Meta-analysis of 98 workplace and academic cohorts showing FSRS-scheduled active recall doubles 6-month procedural transfer.'),
-  mkPoolSeed('10.1111/peps.12689', 'Structured Algorithmic Hiring Audits: Adverse Impact, Validity, and Applicant Reactions', ['Campion, Michael A.', 'Ployhart, Robert E.'], 2025, '2025-12-15', '0031-5826', 63, 'campion2025structured', 'Field validation across 42,000 applicants comparing structured rubrics, transparent scoring, and panel interviews.'),
-  mkPoolSeed('10.1016/j.obhdp.2025.104388', 'Pre-Mortem Devil’s Advocacy and Epistemic Humility in Research Teams', ['Milkman, Katherine L.', 'Tetlock, Philip E.', 'Mellers, Barbara A.'], 2026, '2026-01-31', '0749-5978', 77, 'tetlock2026premortem', 'Demonstrates institutionalized Reviewer-#2 pre-mortems cut confirmation bias and improve replication rates in lab teams.'),
-  mkPoolSeed('10.1016/j.leaqua.2025.101862', ' Instrumental vs. Transformational Leadership Claims: Endogeneity Repairs and Causal Designs', ['Antonakis, John', 'Bastardoz, Nicolas', 'Banks, George C.'], 2026, '2026-02-09', '1048-9843', 95, 'antonakis2026instrumental', 'Methodological benchmark Auditing 300 leadership studies for omitted-variable bias and providing IV/RD templates.'),
-  mkPoolSeed('10.1177/0018726725131804', 'Deep Work Sanctuaries and Digital Boundary Control in Hybrid Academia', ['Kossek, Ellen Ernst', 'Grant, Adam M.'], 2025, '2025-11-24', '0018-7267', 51, 'kossek2025deepwork', 'Longitudinal diary study linking protected morning writing blocks and notification batching to scholarly output and well-being.'),
-
-  // Entrepreneurship, Innovation & International Business (ABDC A* & A)
-  mkPoolSeed('10.1057/s41267-025-00768-4', 'Cross-Border R&D Orchestration and Knowledge Protection Under Export Controls', ['Verbeke, Alain', 'Cantwell, John', 'Luo, Yadong'], 2026, '2026-02-18', '0047-2506', 82, 'verbeke2026crossborder', 'Analyzes multinational R&D subsidiary co-invention networks across 58 countries amid technological decoupling.'),
-  mkPoolSeed('10.1016/j.jbusvent.2025.106472', 'Scientific Founders, Hypothesis-Driven Pivots, and Deep-Tech Commercialization', ['Camuffo, Arnaldo', 'Gambardella, Alfonso', 'Spina, Chiara'], 2026, '2026-01-27', '0883-9026', 103, 'camuffo2026scientific', 'Multi-cohort randomized trial of 750 deep-tech startups showing Bayesian falsification framing accelerates viable commercialization.'),
-  mkPoolSeed('10.1177/1042258725131550', 'Open-Source Ecosystems as Entrepreneurial Springboards: Permissive Licensing and Venture Growth', ['Nambisan, Satish', 'Wright, Mike', 'Autio, Erkko'], 2025, '2025-12-08', '1042-2587', 66, 'nambisan2025opensource', 'Examines MIT/Apache-2.0 open-source adoption trajectories and enterprise monetization across 1,400 software ventures.'),
-  mkPoolSeed('10.1016/j.respol.2025.105192', 'Open Bibliographic Infrastructure and Reproducible Science Policy Indicators', ['Waltman, Ludo', 'Peroni, Silvio', 'Shotton, David'], 2026, '2026-01-08', '0048-7333', 71, 'waltman2026open', 'Evaluates how open Crossref and OpenCitations citation graphs transform institutional research evaluation.'),
-  mkPoolSeed('10.1002/sej.1532', 'University Spinouts, Patent Licensing Terms, and Academic Inventor Mobility', ['Shane, Scott', 'Siegel, Donald S.'], 2026, '2026-02-02', '1932-4391', 38, 'shane2026university', 'ABDC A longitudinal analysis of equity-vs-royalty TTO licensing templates across 145 research universities.'),
-  mkPoolSeed('10.1007/s11187-025-00994-1', 'AI Tooling Adoption and Solo-Founder Productivity in Knowledge-Intensive Ventures', ['Audretsch, David B.', 'Belitski, Maksim'], 2026, '2026-01-15', '0921-898X', 45, 'audretsch2026aitooling', 'ABDC A panel study linking local workflow automation to revenue-per-employee gains in small research-driven firms.'),
-];
 
 const JOURNAL_STORAGE_KEY = 'folio_journal_alerts_v10';
 const LEGACY_JOURNAL_STORAGE_KEY = 'folio_journal_alerts_v7';
@@ -503,13 +395,6 @@ export function mergeWorksIntoLocalPool(
       });
     }
   }
-  // Always ensure all seed pool papers remain present so every field & rank tier is populated
-  for (const seed of OFFLINE_FLAGSHIP_JOURNAL_SEED) {
-    const k = seed.doi.toLowerCase();
-    if (!byDoi.has(k)) {
-      byDoi.set(k, seed);
-    }
-  }
   const merged = Array.from(byDoi.values()).sort((a, b) =>
     (b.published_date || String(b.year ?? '')).localeCompare(
       a.published_date || String(a.year ?? '')
@@ -545,9 +430,9 @@ export function loadJournalAlertsState(): JournalAlertsPersistedState {
     readDois: [],
     starredDois: [],
     dismissedDois: [],
-    localPool: [...OFFLINE_FLAGSHIP_JOURNAL_SEED],
-    lastPoolSyncMs: Date.now(),
-    lastSyncAddedCount: OFFLINE_FLAGSHIP_JOURNAL_SEED.length,
+    localPool: [],
+    lastPoolSyncMs: 0,
+    lastSyncAddedCount: 0,
     lastSyncSource: 'seed-pool',
     cachedFeeds: {},
   };
@@ -563,10 +448,10 @@ export function loadJournalAlertsState(): JournalAlertsPersistedState {
         if (Array.isArray(entry?.items)) legacyFeedItems.push(...entry.items);
       }
     }
-    const basePool = Array.isArray(parsed.localPool) ? parsed.localPool : [];
+    const basePool = (Array.isArray(parsed.localPool) ? parsed.localPool : []).filter((it) => !isSyntheticSeedItem(it));
     const { merged } = mergeWorksIntoLocalPool(
       basePool,
-      [...legacyFeedItems, ...OFFLINE_FLAGSHIP_JOURNAL_SEED],
+      legacyFeedItems.filter((it) => !isSyntheticSeedItem(it)),
       parsed.lastSyncSource ?? 'seed-pool'
     );
     const subIds = Array.isArray(parsed.subscribedFieldIds)
@@ -960,11 +845,8 @@ export async function syncAbdcAndNaturePoolInBackground(
         }
       }
     } catch {
-      // Offline or rate-limited — local pool already has full verified seed + previous syncs!
+      // Offline or rate-limited: keep whatever real records earlier syncs downloaded.
     }
-    const { merged } = mergeWorksIntoLocalPool(st.localPool, OFFLINE_FLAGSHIP_JOURNAL_SEED, st.lastSyncSource);
-    st.localPool = merged;
-    saveJournalAlertsState(st);
     return { addedCount: 0, totalPool: st.localPool.length, source: st.lastSyncSource };
   })().finally(() => {
     activePoolSyncPromise = null;
@@ -1184,7 +1066,9 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
         ? `● Local Pool Synced via Rust (${totalPool} downloaded)`
         : st.lastSyncSource === 'crossref-live'
           ? `● Local Pool Synced via Crossref (${totalPool} downloaded)`
-          : `● Pre-Downloaded Local Pool Ready (${totalPool} articles · Instant 0ms Filter)`;
+          : totalPool > 0
+            ? `● Local Pool Ready (${totalPool} downloaded articles · offline filter)`
+            : '○ Local pool empty: press Sync to download the latest articles from Crossref';
 
     container.innerHTML = `
       <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;background:var(--q-verylight);">
@@ -1415,7 +1299,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
                       } />
                       <span>Select All Visible</span>
                     </label>
-                    <strong style="font-size:13.5px;">Showing ${filtered.length} of ${totalPool} Pre-Downloaded Articles</strong>
+                    <strong style="font-size:13.5px;">Showing ${filtered.length} of ${totalPool} Downloaded Articles</strong>
                   </div>
                   <span style="font-size:11px;color:var(--q-muted);">Instant local selection · Zero network latency</span>
                 </div>
@@ -1423,7 +1307,11 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
                 ${
                   filtered.length === 0
                     ? `<div style="padding:28px;text-align:center;color:var(--q-muted);background:var(--q-surface);border:1px dashed var(--q-verydark);border-radius:6px;">
-                        No downloaded articles match your current filter combination. Click <strong>↺ Clear Filters</strong> to view all ${totalPool} pre-downloaded ABDC A*/A &amp; Nature/Science articles.
+                        ${
+                          totalPool === 0
+                            ? 'No articles downloaded yet. Sync once while online to download the latest real Crossref records for these journals; after that every filter here runs offline.'
+                            : `No downloaded articles match your current filter combination. Click <strong>↺ Clear Filters</strong> to view all ${totalPool} downloaded ABDC A*/A &amp; Nature/Science articles.`
+                        }
                       </div>`
                     : filtered
                         .map((rawIt) => {
@@ -1451,7 +1339,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
                                   </div>
                                 </div>
                                 <div style="display:inline-flex;align-items:center;gap:5px;flex-shrink:0;">
-                                  <button class="aug-small-btn" data-jw-star="${escapeHtml(it.doi)}" title="Star / Bookmark in local pool" style="color:${isStarred ? '#d97706' : 'var(--q-muted)'};padding:1px 6px;">${isStarred ? '★' : '☆'}</button>
+                                  <button class="aug-small-btn" data-jw-star="${escapeHtml(it.doi)}" title="Star / Bookmark in local pool" style="color:${isStarred ? 'var(--q-star)' : 'var(--q-muted)'};padding:1px 6px;">${isStarred ? '★' : '☆'}</button>
                                   <span style="font-size:11px;font-weight:700;color:var(--q-muted);white-space:nowrap;">${escapeHtml(it.published_date || String(it.year ?? ''))}</span>
                                 </div>
                               </div>

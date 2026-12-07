@@ -1,0 +1,410 @@
+// v1.1.0 Unified Reactive Research Graph & Event Bus (DOM / suite glue).
+//
+// Observes the research graph after every persisted change, diffs it (research_bus_core.ts) and
+// propagates highlights, box notes, tags, reading stages and citekey renames into the Obsidian
+// literature notes, Synthesis Matrix, Anki/FSRS decks, Notion @Paper relations, Dataview, Citation
+// Galaxy and Writer Pro bibliographies. Every propagated item keeps a folio:// provenance link back
+// to the exact PDF page and bounding box.
+
+import type { DocRecord, SrsCardItem } from './bridge';
+import { loadSynthesisMatrixState, saveSynthesisMatrixState, setSynthesisCellValue } from './research_power_tools';
+import {
+  buildResearchSnapshot,
+  diffResearchSnapshots,
+  matrixColumnForLabel,
+  parseProvenanceUrl,
+  provenanceUrl,
+  removeBulletFromCell,
+  rewriteCitekeyAcrossPayloads,
+  type Provenance,
+  type ResearchEvent,
+  type ResearchSnapshot,
+  type SnapshotExtraInput,
+} from './research_bus_core';
+import { collectSuiteEntries } from './studio_vault_core';
+import { getLoadedSuite, withSuite } from './suite_loader';
+import { escapeHtml, openStudioModal } from './ui_modal';
+
+const BUS_KEY = 'folio_research_bus_v1';
+
+export interface ResearchSyncRules {
+  /** Refresh existing Obsidian literature notes when highlights/box notes/tags/stage change. */
+  litNotesUpdate: boolean;
+  /** Also create a literature note the first time a paper gets a highlight. */
+  litNotesCreate: boolean;
+  /** Route semantically coloured highlights into Synthesis Matrix cells. */
+  matrix: boolean;
+  /** Turn every new highlight into an FSRS cloze card. */
+  anki: boolean;
+  /** Rewrite @citekey references across notes, manuscripts, slides, decks and matrices on rename. */
+  citekeyRewrite: boolean;
+}
+
+export interface JournalEntry {
+  ts: number;
+  summary: string;
+  targets: string[];
+  prov?: Provenance;
+}
+
+interface BusPersisted {
+  version: 1;
+  rules: ResearchSyncRules;
+  journal: JournalEntry[];
+  /** docId → YYYY-MM-DD when the paper last moved into a "read" stage (feeds reading→writing nudges). */
+  readLog: Record<string, string>;
+}
+
+const READ_STAGE_RE = /^(finished reading|read again|skim read|browsed)$/i;
+
+const DEFAULT_RULES: ResearchSyncRules = {
+  litNotesUpdate: true,
+  litNotesCreate: false,
+  matrix: true,
+  anki: false,
+  citekeyRewrite: true,
+};
+
+function loadBus(): BusPersisted {
+  try {
+    const raw = JSON.parse(localStorage.getItem(BUS_KEY) || 'null') as Partial<BusPersisted> | null;
+    if (raw && typeof raw === 'object') {
+      return {
+        version: 1,
+        rules: { ...DEFAULT_RULES, ...(raw.rules ?? {}) },
+        journal: Array.isArray(raw.journal) ? raw.journal.slice(0, 150) : [],
+        readLog: raw.readLog && typeof raw.readLog === 'object' ? raw.readLog : {},
+      };
+    }
+  } catch {
+    // fall through
+  }
+  return { version: 1, rules: { ...DEFAULT_RULES }, journal: [], readLog: {} };
+}
+
+function saveBus(b: BusPersisted) {
+  try {
+    localStorage.setItem(BUS_KEY, JSON.stringify({ ...b, journal: b.journal.slice(0, 150) }));
+  } catch {
+    // ignore quota
+  }
+}
+
+export function getResearchSyncRules(): ResearchSyncRules {
+  return loadBus().rules;
+}
+
+/** Papers that entered a read stage on or after `isoDate` (YYYY-MM-DD). */
+export function countPapersReadSince(isoDate: string): number {
+  return Object.values(loadBus().readLog).filter((d) => d >= isoDate).length;
+}
+
+export interface ResearchBusCtx {
+  getDocs: () => DocRecord[];
+  getExtra: (d: DocRecord) => SnapshotExtraInput & {
+    highlights?: { id: string; page: number; text: string; semanticLabel: string; color: string; comment: string; rects?: { left: number; top: number; width: number; height: number }[] }[];
+  };
+  /** Rewrites citekeys inside the shell's in-memory documents (Quick Word, manuscript, notes). */
+  rewriteInMemoryCitekey: (from: string, to: string) => number;
+  onNewSrsCards: (cards: SrsCardItem[]) => void;
+  /** Re-renders visible suite panes so Notion/Dataview/Galaxy/Writer reflect the change. */
+  onRefreshVisibleSuites: () => void;
+  onOpenProvenance: (prov: Provenance) => void;
+  onToast: (msg: string) => void;
+}
+
+let ctxRef: ResearchBusCtx | null = null;
+let lastSnapshot: ResearchSnapshot | null = null;
+let observeTimer: number | null = null;
+const listeners = new Set<(events: ResearchEvent[]) => void>();
+
+export function onResearchEvents(cb: (events: ResearchEvent[]) => void): () => void {
+  listeners.add(cb);
+  return () => listeners.delete(cb);
+}
+
+function snapshotNow(): ResearchSnapshot {
+  const ctx = ctxRef!;
+  const docs = ctx.getDocs();
+  const byId = new Map(docs.map((d) => [d.id, d]));
+  return buildResearchSnapshot(docs, (id) => {
+    const d = byId.get(id);
+    return d ? ctx.getExtra(d) : undefined;
+  });
+}
+
+export function installResearchBus(ctx: ResearchBusCtx) {
+  ctxRef = ctx;
+  lastSnapshot = snapshotNow();
+  document.addEventListener('click', (e) => {
+    const a = (e.target as HTMLElement).closest<HTMLElement>('[data-folio-prov]');
+    if (!a) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const prov = parseProvenanceUrl(a.dataset.folioProv || '');
+    if (prov) ctx.onOpenProvenance(prov);
+  });
+}
+
+/** Re-baselines without emitting (e.g. after the desktop vault replaces seed documents). */
+export function rebaselineResearchGraph() {
+  if (ctxRef) lastSnapshot = snapshotNow();
+}
+
+/** Schedules a diff of the research graph; call after any persisted mutation. */
+export function observeResearchGraph() {
+  if (!ctxRef) return;
+  if (observeTimer !== null) window.clearTimeout(observeTimer);
+  observeTimer = window.setTimeout(() => {
+    observeTimer = null;
+    const next = snapshotNow();
+    const events = lastSnapshot ? diffResearchSnapshots(lastSnapshot, next) : [];
+    lastSnapshot = next;
+    if (events.length > 0) void propagate(events);
+  }, 350);
+}
+
+async function propagate(events: ResearchEvent[]) {
+  const ctx = ctxRef!;
+  const bus = loadBus();
+  const rules = bus.rules;
+  const docs = ctx.getDocs();
+  const docById = new Map(docs.map((d) => [d.id, d]));
+  const journal: JournalEntry[] = [];
+  let needsSuiteRefresh = false;
+
+  // 1. Citekey renames first so later steps write the new key.
+  for (const ev of events) {
+    if (ev.type !== 'doc.citekey') continue;
+    const targets: string[] = [];
+    if (rules.citekeyRewrite) {
+      const { changed, total } = rewriteCitekeyAcrossPayloads(collectSuiteEntries(localStorage), ev.from, ev.to);
+      for (const [k, v] of Object.entries(changed)) localStorage.setItem(k, v);
+      const mem = ctx.rewriteInMemoryCitekey(ev.from, ev.to);
+      getLoadedSuite('knowledge')?.invalidateKnowledgeSuiteCache();
+      getLoadedSuite('shelf3d')?.invalidateShelf3dCache();
+      if (total + mem > 0) targets.push(`${total + mem} reference(s) in notes, manuscripts, slides, decks & matrix`);
+    }
+    needsSuiteRefresh = true;
+    journal.push({ ts: Date.now(), summary: `@${ev.from} → @${ev.to}`, targets: targets.length ? targets : ['Library'] });
+  }
+
+  // 1b. Reading-stage transitions feed the writing desk's reading→writing nudge.
+  const today = new Date().toISOString().slice(0, 10);
+  let readLogChanged = false;
+  for (const ev of events) {
+    if (ev.type === 'doc.stage' && READ_STAGE_RE.test(ev.to.trim())) {
+      bus.readLog[ev.docId] = today;
+      readLogChanged = true;
+    }
+  }
+  if (readLogChanged) saveBus(bus);
+
+  // 2. Annotation changes → literature notes, matrix, Anki.
+  const touchedDocs = new Set<string>();
+  for (const ev of events) {
+    if (ev.type.startsWith('highlight.') || ev.type.startsWith('box.') || ev.type === 'doc.tags' || ev.type === 'doc.stage') {
+      touchedDocs.add('prov' in ev ? ev.prov.docId : ev.docId);
+    }
+  }
+
+  for (const ev of events) {
+    const targets: string[] = [];
+    if (ev.type === 'highlight.added' && rules.matrix) {
+      const col = matrixColumnForLabel(ev.label);
+      if (col && ev.text.trim()) {
+        setSynthesisCellValue(ev.prov.docId, col, `${ev.text.trim()} (p. ${ev.prov.page})`, true);
+        targets.push(`Synthesis Matrix · ${col}`);
+      }
+    }
+    if (ev.type === 'highlight.removed' && rules.matrix) {
+      const col = matrixColumnForLabel(ev.label);
+      if (col) {
+        const st = loadSynthesisMatrixState();
+        const cell = st.cells[ev.prov.docId]?.[col];
+        if (cell) {
+          const nextVal = removeBulletFromCell(cell.value, `${ev.text.trim()} (p. ${ev.prov.page})`);
+          if (nextVal !== cell.value) {
+            st.cells[ev.prov.docId][col] = { ...cell, value: nextVal };
+            saveSynthesisMatrixState(st);
+            targets.push(`Synthesis Matrix · ${col}`);
+          }
+        }
+      }
+    }
+    if (ev.type === 'highlight.added' && rules.anki && ev.text.trim().length > 12) {
+      const doc = docById.get(ev.prov.docId);
+      if (doc) {
+        const cards = await withSuite('knowledge', (k) =>
+          k.autoGenerateAnkiDeckFromDocHighlights(doc, [{ page: ev.prov.page, text: ev.text, semanticLabel: ev.label, comment: ev.comment }])
+        );
+        if (cards.length) {
+          ctx.onNewSrsCards(cards);
+          targets.push(`Anki · ${cards.length} card(s)`);
+        }
+      }
+    }
+    if (targets.length && ev.type !== 'doc.citekey') {
+      journal.push({ ts: Date.now(), summary: describeEvent(ev), targets, prov: 'prov' in ev ? ev.prov : undefined });
+    }
+  }
+
+  if (rules.litNotesUpdate || rules.litNotesCreate) {
+    for (const docId of touchedDocs) {
+      const doc = docById.get(docId);
+      if (!doc) continue;
+      const k = await withSuite('knowledge', (m) => m);
+      const exists = k.hasLiteratureNoteForDoc(doc);
+      const hasNewHighlight = events.some((e) => e.type === 'highlight.added' && e.prov.docId === docId);
+      if (!exists && !(rules.litNotesCreate && hasNewHighlight)) continue;
+      if (exists && !rules.litNotesUpdate) continue;
+      const extra = ctx.getExtra(doc);
+      const hls = (extra.highlights ?? []).map((h) => ({
+        page: h.page,
+        text: h.text,
+        semanticLabel: h.semanticLabel,
+        comment: h.comment,
+        provUrl: provenanceUrl({
+          docId,
+          citekey: doc.citekey,
+          page: h.page,
+          annotationId: h.id,
+          rect: h.rects?.[0] ? { x: h.rects[0].left ?? 0, y: h.rects[0].top ?? 0, w: h.rects[0].width ?? 0, h: h.rects[0].height ?? 0 } : undefined,
+        }),
+      }));
+      const r = k.createOrUpdateLiteratureNoteForDoc(doc, hls, { silent: true });
+      journal.push({ ts: Date.now(), summary: `@${doc.citekey}: literature note ${exists ? 'refreshed' : 'created'}`, targets: [`Obsidian · ${r.title}`] });
+    }
+  }
+
+  if (events.some((e) => e.type === 'doc.tags' || e.type === 'doc.stage')) {
+    needsSuiteRefresh = true;
+    for (const ev of events) {
+      if (ev.type === 'doc.tags') {
+        journal.push({
+          ts: Date.now(),
+          summary: `@${ev.citekey}: tags ${[...ev.added.map((t) => `+${t}`), ...ev.removed.map((t) => `−${t}`)].join(' ')}`,
+          targets: ['Notion @Paper', 'Dataview', 'Citation Galaxy'],
+        });
+      }
+      if (ev.type === 'doc.stage') {
+        journal.push({ ts: Date.now(), summary: `@${ev.citekey}: ${ev.from} → ${ev.to}`, targets: ['Notion @Paper', 'Dataview', 'Reading queue'] });
+      }
+    }
+  }
+
+  if (journal.length) {
+    const b = loadBus();
+    b.journal = [...journal.reverse(), ...b.journal].slice(0, 150);
+    saveBus(b);
+    const msg = journal[0];
+    ctx.onToast(`Synced ${msg.summary} → ${msg.targets.join(', ')}`);
+  }
+  for (const l of listeners) l(events);
+  if (needsSuiteRefresh || journal.length) ctx.onRefreshVisibleSuites();
+}
+
+function describeEvent(ev: ResearchEvent): string {
+  switch (ev.type) {
+    case 'highlight.added':
+      return `@${ev.prov.citekey} p.${ev.prov.page}: “${ev.text.slice(0, 48)}${ev.text.length > 48 ? '…' : ''}”`;
+    case 'highlight.removed':
+      return `@${ev.prov.citekey} p.${ev.prov.page}: highlight removed`;
+    case 'highlight.edited':
+      return `@${ev.prov.citekey} p.${ev.prov.page}: highlight edited`;
+    case 'box.added':
+      return `@${ev.prov.citekey} p.${ev.prov.page}: box note added`;
+    case 'box.removed':
+      return `@${ev.prov.citekey} p.${ev.prov.page}: box note removed`;
+    case 'doc.tags':
+      return `@${ev.citekey}: tags changed`;
+    case 'doc.stage':
+      return `@${ev.citekey}: ${ev.to}`;
+    case 'doc.citekey':
+      return `@${ev.from} → @${ev.to}`;
+  }
+}
+
+/** Draws a pulsing box over the provenance rectangle once the reader has rendered the page. */
+export function flashProvenanceRect(prov: Provenance, attempts = 30) {
+  const sheet = Array.from(document.querySelectorAll<HTMLElement>(`[data-page-sheet="${prov.page}"]`)).find(
+    (el) => el.offsetParent !== null
+  );
+  if (!sheet) {
+    if (attempts > 0) window.setTimeout(() => flashProvenanceRect(prov, attempts - 1), 120);
+    return;
+  }
+  sheet.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  if (!prov.rect) return;
+  const box = document.createElement('div');
+  box.className = 'folio-prov-flash';
+  box.setAttribute('aria-hidden', 'true');
+  box.style.left = `${prov.rect.x * 100}%`;
+  box.style.top = `${prov.rect.y * 100}%`;
+  box.style.width = `${Math.max(0.02, prov.rect.w) * 100}%`;
+  box.style.height = `${Math.max(0.012, prov.rect.h) * 100}%`;
+  if (getComputedStyle(sheet).position === 'static') sheet.style.position = 'relative';
+  sheet.appendChild(box);
+  window.setTimeout(() => box.remove(), 2600);
+}
+
+export function openResearchSyncPanel() {
+  const ctx = ctxRef;
+  openStudioModal({
+    id: 'research-sync-modal',
+    title: 'Everything talks to everything: cross-suite sync & provenance',
+    width: '820px',
+    render: (body, h) => {
+      const b = loadBus();
+      const rule = (key: keyof ResearchSyncRules, label: string, hint: string) => `
+        <label style="display:flex;gap:8px;align-items:flex-start;font-size:12.5px;margin:4px 0;">
+          <input type="checkbox" data-bus-rule="${key}" ${b.rules[key] ? 'checked' : ''}/>
+          <span><strong>${label}</strong><br/><span style="color:var(--q-muted);">${hint}</span></span>
+        </label>`;
+      body.innerHTML = `
+        <fieldset style="border:1px solid var(--q-verydark);border-radius:4px;padding:8px;">
+          <legend style="font-weight:700;">Sync rules</legend>
+          ${rule('litNotesUpdate', 'Keep Obsidian literature notes in sync', 'Highlights, box notes, tags and stage flow into each paper’s literature note; your “Personal Synthesis” section is never touched.')}
+          ${rule('litNotesCreate', 'Create a literature note on a paper’s first highlight', 'Off by default so the vault only grows when you ask.')}
+          ${rule('matrix', 'Route coloured highlights into the Synthesis Matrix', 'Methodology → Method, Dataset/Code → Data, Result/Evidence/Key Claim → Finding, Critique → Limitations.')}
+          ${rule('anki', 'Turn each new highlight into an FSRS cloze card', 'Off by default; cards land in the Anki deck with a page reference.')}
+          ${rule('citekeyRewrite', 'Rewrite @citekeys everywhere on rename', 'Notes, Writer Pro manuscripts, slides, Quick Word, matrices and decks follow a renamed citekey.')}
+          <p style="font-size:12px;color:var(--q-muted);margin:6px 0 0;">Notion @Paper relations, Dataview queries, Citation Galaxy nodes and Writer Pro bibliographies read papers live, so tags, stages and citekeys update there automatically.</p>
+        </fieldset>
+        <h3 style="font-size:13px;margin:12px 0 6px;">Recent propagation (${b.journal.length})</h3>
+        <ul style="list-style:none;padding:0;margin:0;max-height:300px;overflow:auto;font-size:12.5px;">
+          ${
+            b.journal.length
+              ? b.journal
+                  .map(
+                    (j) => `<li style="padding:5px 0;border-bottom:1px dashed var(--q-verydark);display:flex;gap:8px;justify-content:space-between;align-items:center;">
+                      <span><span style="color:var(--q-muted);">${escapeHtml(new Date(j.ts).toLocaleString())}</span> · ${escapeHtml(j.summary)}<br/><span style="color:var(--q-muted);">→ ${escapeHtml(j.targets.join(' · '))}</span></span>
+                      ${j.prov ? `<button class="aug-small-btn" data-bus-open='${escapeHtml(JSON.stringify(j.prov))}'>Open source ↗</button>` : ''}
+                    </li>`
+                  )
+                  .join('')
+              : '<li style="color:var(--q-muted);">Highlight a passage or edit a citekey to see changes flow across suites.</li>'
+          }
+        </ul>`;
+      body.querySelectorAll<HTMLInputElement>('[data-bus-rule]').forEach((cb) =>
+        cb.addEventListener('change', () => {
+          const cur = loadBus();
+          cur.rules = { ...cur.rules, [cb.dataset.busRule as keyof ResearchSyncRules]: cb.checked };
+          saveBus(cur);
+          h.rerender();
+        })
+      );
+      body.querySelectorAll<HTMLButtonElement>('[data-bus-open]').forEach((btn) =>
+        btn.addEventListener('click', () => {
+          try {
+            const prov = JSON.parse(btn.dataset.busOpen || '{}') as Provenance;
+            h.close();
+            ctx?.onOpenProvenance(prov);
+          } catch {
+            // ignore malformed entry
+          }
+        })
+      );
+    },
+  });
+}

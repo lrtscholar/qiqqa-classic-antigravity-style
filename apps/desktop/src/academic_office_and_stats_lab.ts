@@ -19,8 +19,10 @@
 //      Power Curve SVG, Universal Effect-Size Converter, Axial Coding Matrix)
 // ============================================================================
 
+import { countWords as countWordsShared } from './submission_desk_core';
 import type { DocRecord } from './bridge';
 import katex from 'katex';
+import { OFFICE_STATS_FEATURE_CATALOG } from './suite_catalogs';
 
 // ============================================================================
 // 1. Required Public Exports & 96-Feature Catalog
@@ -35,115 +37,7 @@ export interface AcademicOfficeStatsCtx {
   onToast: (msg: string) => void;
 }
 
-export const OFFICE_STATS_FEATURE_CATALOG: readonly {
-  id: string;
-  title: string;
-  category: string;
-}[] = [
-  // --- Academic Writer Pro (28 features) ---
-  { id: 'w-tpl-abdc', title: 'ABDC / Academy of Management (AMJ/SMJ) Journal Template', category: 'Academic Writer Pro' },
-  { id: 'w-tpl-apa7', title: 'APA 7th Edition Psychology Manuscript Template', category: 'Academic Writer Pro' },
-  { id: 'w-tpl-aer', title: 'American Economic Review (AER) Econometrics Template', category: 'Academic Writer Pro' },
-  { id: 'w-tpl-ieee', title: 'IEEE Two-Column Conference Paper Template & Live Layout', category: 'Academic Writer Pro' },
-  { id: 'w-tpl-nature', title: 'Nature / Science High-Impact Brief Format', category: 'Academic Writer Pro' },
-  { id: 'w-tpl-misq', title: 'MIS Quarterly Information Systems Senior Basket Template', category: 'Academic Writer Pro' },
-  { id: 'w-tpl-phd', title: 'PhD Dissertation Chapter Structured Monograph Template', category: 'Academic Writer Pro' },
-  { id: 'w-track-toggle', title: 'Track Changes Live Recording Mode (Author & Timestamp)', category: 'Academic Writer Pro' },
-  { id: 'w-track-accept-reject', title: 'Individual & Bulk Accept / Reject Tracked Insertions & Deletions', category: 'Academic Writer Pro' },
-  { id: 'w-track-diff-snap', title: 'Manuscript Baseline Snapshot Redline Diff Detector', category: 'Academic Writer Pro' },
-  { id: 'w-margin-comments', title: 'Anchored Reviewer Margin Comment Threads with Reply & Resolve', category: 'Academic Writer Pro' },
-  { id: 'w-phrasebank-8cat', title: '8-Category Scholarly Academic Phrasebank Cursor Inserter', category: 'Academic Writer Pro' },
-  { id: 'w-cite-cluster', title: 'Multi-Paper Live Citation Cluster Picker from Vault Docs', category: 'Academic Writer Pro' },
-  { id: 'w-cite-7styles', title: '7 Live Citation & Auto-Bibliography Styles (APA7, AMJ, Chicago, Harvard, IEEE, Nature, BibLaTeX)', category: 'Academic Writer Pro' },
-  { id: 'w-katex-palette', title: 'Visual KaTeX Equation Builder Palette (Greek, Calculus, Matrices, DiD/2SLS Regressions)', category: 'Academic Writer Pro' },
-  { id: 'w-katex-preview', title: 'Live Typeset Manuscript & KaTeX Print Preview Mode', category: 'Academic Writer Pro' },
-  { id: 'w-diag-ring', title: 'Live Word / Character / Page Target Progress SVG Ring', category: 'Academic Writer Pro' },
-  { id: 'w-diag-flesch', title: 'Flesch Reading Ease & Flesch-Kincaid Grade Level Diagnostics', category: 'Academic Writer Pro' },
-  { id: 'w-diag-passive', title: 'Passive-Voice Sentence Detector & Prose Highlighter', category: 'Academic Writer Pro' },
-  { id: 'w-diag-hedging', title: 'Weasel Word, Over-Hedging & Booster Lexical Auditor', category: 'Academic Writer Pro' },
-  { id: 'w-diag-sparkline', title: 'Sentence-Length Rhythm & Cadence SVG Sparkline', category: 'Academic Writer Pro' },
-  { id: 'w-rr-matrix', title: 'Response-to-Reviewers (R&R) Point-by-Point Structured Matrix (Editor, R1, R2, R3)', category: 'Academic Writer Pro' },
-  { id: 'w-rr-export', title: 'Formatted Point-by-Point R&R Letter Export (.fodt, .html, .md, .tex)', category: 'Academic Writer Pro' },
-  { id: 'w-exp-fodt', title: 'OASIS Flat OpenDocument XML (.fodt / .odt) LibreOffice Writer Export', category: 'Academic Writer Pro' },
-  { id: 'w-exp-doc-html', title: 'Word-Compatible Rich HTML / .doc Manuscript Export', category: 'Academic Writer Pro' },
-  { id: 'w-exp-latex', title: 'Journal-Preamble LaTeX (.tex) Source Export with BibTeX Entries', category: 'Academic Writer Pro' },
-  { id: 'w-exp-typst', title: 'Modern Typst (.typ) Manuscript & Math Source Export', category: 'Academic Writer Pro' },
-  { id: 'w-exp-mainword', title: 'Direct Block Export to Folio Main Word Studio & Markdown (.md)', category: 'Academic Writer Pro' },
-
-  // --- Calc Statistical & Empirical Sheet (22 features) ---
-  { id: 'c-grid-editor', title: 'Interactive Multi-Column Spreadsheet Grid & Live Formula Bar', category: 'Calc Statistical Sheet' },
-  { id: 'c-fn-descriptive', title: 'Core Statistical Cell Formulas (=SUM, =AVERAGE, =MEDIAN, =STDEV, =MIN, =MAX, =COUNT, =SE)', category: 'Calc Statistical Sheet' },
-  { id: 'c-fn-inferential', title: 'Econometric & Financial Cell Formulas (=CORREL, =SLOPE, =INTERCEPT, =RSQ, =T.TEST, =IF, =NPV)', category: 'Calc Statistical Sheet' },
-  { id: 'c-csv-tsv-io', title: 'CSV & TSV Clipboard Paste, File Import & Delimited Export', category: 'Calc Statistical Sheet' },
-  { id: 'c-fods-export', title: 'LibreOffice Calc Flat OpenDocument Spreadsheet (.fods) XML Export', category: 'Calc Statistical Sheet' },
-  { id: 'c-vault-import', title: 'One-Click Vault Document Metadata Table Populator', category: 'Calc Statistical Sheet' },
-  { id: 'c-cond-viridis', title: 'Viridis Perceptually Uniform Numeric Column Heatmap Scale', category: 'Calc Statistical Sheet' },
-  { id: 'c-cond-coolwarm', title: 'Cool-Warm Diverging & Green-Yellow-Red Conditional Color Scales', category: 'Calc Statistical Sheet' },
-  { id: 'c-pivot-summary', title: 'Categorical Group-By Summary Pivot Engine (N, Mean, SD, Median, SE, Min, Max)', category: 'Calc Statistical Sheet' },
-  { id: 'c-pivot-latex', title: 'Pivot Summary APA / LaTeX booktabs Table Exporter', category: 'Calc Statistical Sheet' },
-  { id: 'c-chart-ols', title: 'SVG Scatter Plot with OLS Regression Line, Curved 95% CI Band, Slope, R², t & Exact p', category: 'Calc Statistical Sheet' },
-  { id: 'c-chart-bar-se', title: 'SVG Grouped Bar Chart with ±1 SE Error Whiskers & Sample Labels', category: 'Calc Statistical Sheet' },
-  { id: 'c-chart-line', title: 'SVG Empirical Line Trend Chart with Mean Reference Overlay', category: 'Calc Statistical Sheet' },
-  { id: 'c-chart-hist', title: 'SVG Empirical Histogram with Fitted Gaussian Density Curve', category: 'Calc Statistical Sheet' },
-  { id: 'c-chart-boxplot', title: 'SVG Tukey Box-and-Whisker Plot with IQR Fences, Jittered Points & Outliers', category: 'Calc Statistical Sheet' },
-  { id: 'c-chart-svg-dl', title: 'Crisp Vector SVG Chart Download for LaTeX / LibreOffice Inclusion', category: 'Calc Statistical Sheet' },
-  { id: 'c-chart-png-dl', title: 'High-DPI 2x PNG Chart Rasterizer & Download', category: 'Calc Statistical Sheet' },
-  { id: 'c-chart-slide-push', title: 'One-Click Send Active Chart SVG to Impress Slide Deck', category: 'Calc Statistical Sheet' },
-  { id: 'c-preset-panel', title: 'Preloaded Firm R&D Productivity Panel & Behavioral RCT Datasets', category: 'Calc Statistical Sheet' },
-  { id: 'c-col-stats-strip', title: 'Live Column Descriptive Telemetry Strip (Mean, SD, Skew, IQR, Welch t)', category: 'Calc Statistical Sheet' },
-  { id: 'c-grid-resize', title: 'Dynamic Append Row / Append Column Grid Expansion', category: 'Calc Statistical Sheet' },
-  { id: 'c-ols-diagnostics', title: 'Full OLS Parameter Card (Intercept, Slope SE, Adjusted R², F-Statistic)', category: 'Calc Statistical Sheet' },
-
-  // --- Impress Academic Slide Deck & Poster Studio (19 features) ---
-  { id: 's-gen-conf12', title: '12-Slide Academic Conference Talk Blueprint Generator', category: 'Impress Slide & Poster Studio' },
-  { id: 's-gen-jmp', title: 'Job Market Paper (JMP) Economics / Management Seminar Generator', category: 'Impress Slide & Poster Studio' },
-  { id: 's-gen-defense', title: 'PhD Thesis Defense Committee Presentation Generator', category: 'Impress Slide & Poster Studio' },
-  { id: 's-gen-poster3col', title: '3-Column Academic Research Poster Studio & A0 Canvas Mode', category: 'Impress Slide & Poster Studio' },
-  { id: 's-slide-organizer', title: 'Visual Slide Sorter Strip with Add, Duplicate, Reorder & Delete', category: 'Impress Slide & Poster Studio' },
-  { id: 's-layout-bullets', title: 'Academic Bullet & Two-Column Theory-vs-Empirics Slide Layouts', category: 'Impress Slide & Poster Studio' },
-  { id: 's-layout-eq', title: 'KaTeX Display Equation Spotlight Layout with Intuition Callouts', category: 'Impress Slide & Poster Studio' },
-  { id: 's-layout-fig', title: 'Embedded SVG Figure / Statistical Chart Spotlight Slide Layout', category: 'Impress Slide & Poster Studio' },
-  { id: 's-autobib-slide', title: 'Automatic @citekey Deck Scanner & Formatted Bibliography Slide', category: 'Impress Slide & Poster Studio' },
-  { id: 's-themes-4', title: '4 Scholarly Deck Themes (Looseleaf Paper, Oxford Navy, ETH Minimal, Midnight)', category: 'Impress Slide & Poster Studio' },
-  { id: 's-speaker-notes', title: 'Per-Slide Speaker Notes & Target Seconds Budget Editor', category: 'Impress Slide & Poster Studio' },
-  { id: 's-rehearsal-timer', title: 'Live Presenter Rehearsal Timer with Per-Slide Pace Indicator & Lap Splits', category: 'Impress Slide & Poster Studio' },
-  { id: 's-exp-html5', title: 'Standalone Keyboard-Navigable HTML5 Conference Slide Deck Export', category: 'Impress Slide & Poster Studio' },
-  { id: 's-exp-handout', title: 'Printable Audience Handout Export with Lined Note Boxes & Speaker Notes', category: 'Impress Slide & Poster Studio' },
-  { id: 's-exp-poster-html', title: 'Standalone Printable 3-Column Academic Conference Poster Export', category: 'Impress Slide & Poster Studio' },
-  { id: 's-inline-math-cite', title: 'Inline Slide $LaTeX$ Math & @citekey Live Canvas Renderer', category: 'Impress Slide & Poster Studio' },
-  { id: 's-poster-qr-doi', title: 'Research Poster Institutional Header, DOI Callout & Takeaways Box', category: 'Impress Slide & Poster Studio' },
-  { id: 's-fullscreen-stage', title: 'Distraction-Free Stage Preview Mode with Slide Progress Bar', category: 'Impress Slide & Poster Studio' },
-  { id: 's-vault-cite-insert', title: 'Quick @citekey Inserter for Slide Bullets & Poster Panels', category: 'Impress Slide & Poster Studio' },
-
-  // --- PRISMA 2020, Meta-Analysis & StatCheck Lab (27 features) ---
-  { id: 'p-prisma-editor', title: 'Official PRISMA 2020 3-Phase Identification/Screening/Included Count Editor', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-prisma-reasons', title: 'Categorized Full-Text Exclusion Reasons Editor for PRISMA Box', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-prisma-svg', title: 'Publication-Ready PRISMA 2020 Official Flowchart SVG & PNG Generator', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-protocol-pico', title: 'PICO, SPIDER & CIMO (Management) Systematic Review Protocol Builder', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-boolean-query', title: 'Automated Multi-Database Boolean Search Query Synthesizer & Protocol Export', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-kappa-calc', title: 'Dual-Reviewer 2x2 Screening Agreement, Cohen’s Kappa, 95% CI & PABAK Calculator', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-rob2-matrix', title: 'Interactive Cochrane RoB 2 5-Domain Risk-of-Bias Study Assessment Matrix', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-rob2-svg', title: 'Cochrane RoB 2 Traffic-Light Plot & Weighted Domain Bar Summary SVGs', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-meta-hedgesg', title: 'Automatic Hedges’ g Small-Sample Bias-Corrected SMD Calculator from Raw Means/SDs/Ns', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-meta-dl-re', title: 'DerSimonian–Laird Random-Effects & Inverse-Variance Fixed-Effect Meta-Analysis Engine', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-meta-heterogeneity', title: 'Exact Cochran’s Q, df, p_Q, I²%, H², Tau² & 95% Prediction Interval Computation', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-meta-egger', title: 'Egger’s Funnel Plot Asymmetry Weighted Precision Regression Test', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-meta-loo', title: 'Leave-One-Out Meta-Analytic Sensitivity & Robustness Matrix', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-meta-forest-svg', title: 'Publication Forest Plot SVG with Weight-Proportional Squares & Summary Diamond', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-meta-funnel-svg', title: 'Contour-Enhanced Funnel Plot SVG (p<.01, p<.05, p<.10 Zones & Egger Line)', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-meta-push-slide', title: 'Send Forest or Funnel SVG Directly to Impress Slide Deck', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-grim-auditor', title: 'GRIM (Granularity-Related Inconsistency of Means) Single & Batch Auditor', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-statcheck-engine', title: 'StatCheck APA Test Parser (t, F, r, χ², z) via Exact Lanczos Incomplete Beta & Gamma', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-statcheck-vault', title: 'One-Click StatCheck Batch Scanner Across All Vault Document Abstracts & Notes', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-statcheck-rounding', title: 'Test-Statistic Rounding-Interval Bounds Verification & Decision-Error Flagging', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-power-ttest', title: 'A-Priori Sample Size Solver for Two-Sample Independent t-Tests', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-power-correl-reg', title: 'A-Priori Sample Size Solver for Pearson Correlation r & Multiple Regression f²', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-power-svg', title: 'Interactive Statistical Power Curve SVG (1−β vs Sample Size N)', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-effect-converter', title: 'Universal Effect-Size Converter (d ↔ g ↔ r ↔ R² ↔ OR ↔ Log-OR + CLES & NNT)', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-axial-coding', title: 'Qualitative Open-to-Axial Coding Frequency Matrix Across Cases/Documents', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-gioia-export', title: 'Gioia Data-Structure (1st-Order / 2nd-Order / Aggregate) Markdown Exporter', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-feature-inspector', title: 'Searchable 96-Feature Registry & Sub-Suite Quick-Jump Inspector', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-] as const;
+export { OFFICE_STATS_FEATURE_CATALOG };
 
 // ============================================================================
 // 2. Complete State Interfaces & Persistent Storage (folio_office_stats_lab_v1)
@@ -435,33 +329,30 @@ function createDefaultCalcCells(): Record<string, string> {
       cells[`${rIdx + 2}:${cIdx + 1}`] = String(val);
     });
   });
-  // Live formula summary block (Rows 14-18)
-  cells['14:1'] = 'MEAN';
+  // Live formula summary block (rows 14-18). Every row label states exactly what its cells compute.
+  const cols = ['C', 'D', 'E', 'F', 'G', 'H'];
+  cells['14:1'] = 'MEAN (B = n)';
   cells['14:2'] = '=COUNT(C2:C13)';
-  cells['14:3'] = '=AVERAGE(C2:C13)';
-  cells['14:4'] = '=AVERAGE(D2:D13)';
-  cells['14:5'] = '=AVERAGE(E2:E13)';
-  cells['14:6'] = '=AVERAGE(F2:F13)';
-  cells['14:7'] = '=NPV(0.08, G2:G13)';
-  cells['14:8'] = '=SUM(H2:H13)';
-
-  cells['15:1'] = 'MEDIAN / SD';
-  cells['15:2'] = '=IF(AVERAGE(E2:E13)>12, "High-ROA", "Mod-ROA")';
-  cells['15:3'] = '=MEDIAN(C2:C13)';
-  cells['15:4'] = '=STDEV(D2:D13)';
-  cells['15:5'] = '=STDEV(E2:E13)';
-  cells['15:6'] = '=MIN(F2:F13)';
-  cells['15:7'] = '=MAX(G2:G13)';
-  cells['15:8'] = '=T.TEST(C2:C6, C9:C11)';
-
-  cells['16:1'] = 'OLS (D on C)';
-  cells['16:2'] = 'r / Slope / Int';
-  cells['16:3'] = '=CORREL(C2:C13, D2:D13)';
-  cells['16:4'] = '=SLOPE(D2:D13, C2:C13)';
-  cells['16:5'] = '=INTERCEPT(D2:D13, C2:C13)';
-  cells['16:6'] = '=RSQ(C2:C13, D2:D13)';
-  cells['16:7'] = '=SE(C2:C13)';
-  cells['16:8'] = '=MAX(D2:D13)';
+  cells['15:1'] = 'SD';
+  cells['16:1'] = 'MEDIAN';
+  cols.forEach((c, i) => {
+    cells[`14:${i + 3}`] = `=AVERAGE(${c}2:${c}13)`;
+    cells[`15:${i + 3}`] = `=STDEV(${c}2:${c}13)`;
+    cells[`16:${i + 3}`] = `=MEDIAN(${c}2:${c}13)`;
+  });
+  cells['17:1'] = 'OLS Log_Patents ~ RD';
+  cells['17:2'] = 'r, slope, intercept, R²';
+  cells['17:3'] = '=CORREL(C2:C13, D2:D13)';
+  cells['17:4'] = '=SLOPE(D2:D13, C2:C13)';
+  cells['17:5'] = '=INTERCEPT(D2:D13, C2:C13)';
+  cells['17:6'] = '=RSQ(C2:C13, D2:D13)';
+  cells['18:1'] = 'Tests & finance';
+  cells['18:2'] = 't-test p (RD, rows 2-6 vs 9-11)';
+  cells['18:3'] = '=T.TEST(C2:C6, C9:C11)';
+  cells['18:4'] = 'NPV @8% of CashFlow';
+  cells['18:5'] = '=NPV(0.08, G2:G13)';
+  cells['18:6'] = 'Treated firms';
+  cells['18:7'] = '=SUM(H2:H13)';
   return cells;
 }
 
@@ -980,6 +871,25 @@ function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState {
   };
 }
 
+/** Current Writer Pro manuscript (saved state, or the built-in template when never opened). */
+export function getWriterProSnapshot(docs: DocRecord[]) {
+  const w = loadState(docs).writer;
+  return { title: w.title, authors: w.authors, affiliation: w.affiliation, abstractText: w.abstractText, keywords: w.keywords, bodyMarkdown: w.bodyMarkdown, targetWords: w.targetWords };
+}
+
+/** v1.0 seeded rows 14-16 with mislabelled summaries (e.g. COUNT under "MEAN"); replace them if untouched. */
+function migrateSummaryRows(cells: Record<string, string>): Record<string, string> {
+  if (cells['14:1'] !== 'MEAN' || cells['14:2'] !== '=COUNT(C2:C13)' || cells['15:1'] !== 'MEDIAN / SD') return cells;
+  const fresh = createDefaultCalcCells();
+  const out = { ...cells };
+  for (let r = 14; r <= 18; r++) for (let c = 1; c <= 8; c++) {
+    const k = `${r}:${c}`;
+    if (fresh[k] !== undefined) out[k] = fresh[k];
+    else delete out[k];
+  }
+  return out;
+}
+
 function loadState(docs: DocRecord[]): OfficeStatsPersistedState {
   const fallback = createDefaultState(docs);
   try {
@@ -991,7 +901,7 @@ function loadState(docs: DocRecord[]): OfficeStatsPersistedState {
       version: 1,
       activeSubSuite: parsed.activeSubSuite ?? fallback.activeSubSuite,
       writer: { ...fallback.writer, ...(parsed.writer ?? {}) },
-      calc: { ...fallback.calc, ...(parsed.calc ?? {}), cells: parsed.calc?.cells ?? fallback.calc.cells },
+      calc: { ...fallback.calc, ...(parsed.calc ?? {}), cells: migrateSummaryRows(parsed.calc?.cells ?? fallback.calc.cells) },
       slides: {
         ...fallback.slides,
         ...(parsed.slides ?? {}),
@@ -3056,7 +2966,8 @@ function analyzeAcademicProse(markdown: string): ProseDiagnostics {
     .replace(/^#+\s+/gm, '')
     .replace(/\[@[A-Za-z0-9_;:\s@-]+\]/g, '');
   const wordTokens = stripped.match(/[A-Za-z0-9'-]+/g) ?? [];
-  const words = wordTokens.length;
+  // One shared counter with the Submission Desk so every surface reports the same word count.
+  const words = countWordsShared(markdown);
   const chars = markdown.length;
   const pagesEst = Math.max(1, Math.ceil(words / 250));
 
@@ -5566,7 +5477,7 @@ function renderSlidesSubSuite(
 // 13. Sub-Workbench 4: PRISMA 2020, Meta-Analysis & StatCheck SVG Generators
 // ============================================================================
 
-function buildPrisma2020Svg(p: PrismaCounts): string {
+export function buildPrisma2020Svg(p: PrismaCounts): string {
   const totalIdentified = p.dbCount + p.regCount + p.otherSourceCount;
   const totalPreRemoved = p.dupRemoved + p.autoRemoved + p.otherPreRemoved;
   const recordsScreened = Math.max(0, totalIdentified - totalPreRemoved);
@@ -5576,13 +5487,33 @@ function buildPrisma2020Svg(p: PrismaCounts): string {
 
   const w = 780;
   const h = 560;
-  const reasonLines = p.exclusionReasons
-    .slice(0, 5)
-    .map(
-      (r, idx) =>
-        `<text x="488" y="${386 + idx * 16}" font-size="10.5" fill="#334155">• ${escapeXml(r.reason.slice(0, 34))} (n = ${r.count})</text>`
-    )
+  // Word-wrap every exclusion reason (never cut mid-word) and grow the box to fit.
+  const wrapWords = (text: string, max: number): string[] => {
+    const out: string[] = [];
+    let line = '';
+    for (const word of text.split(/\s+/).filter(Boolean)) {
+      if (line && (line + ' ' + word).length > max) {
+        out.push(line);
+        line = word;
+      } else line = line ? `${line} ${word}` : word;
+    }
+    if (line) out.push(line);
+    return out;
+  };
+  const maxReasonLines = 11;
+  const wrapped: string[] = [];
+  let shownReasons = 0;
+  for (const r of p.exclusionReasons) {
+    const lines = wrapWords(`• ${r.reason} (n = ${r.count})`, 44);
+    if (wrapped.length + lines.length > maxReasonLines) break;
+    lines.forEach((l, i) => wrapped.push(i === 0 ? l : `   ${l}`));
+    shownReasons++;
+  }
+  if (shownReasons < p.exclusionReasons.length) wrapped.push(`+ ${p.exclusionReasons.length - shownReasons} more reason(s) in the table`);
+  const reasonLines = wrapped
+    .map((l, idx) => `<text x="488" y="${386 + idx * 13}" font-size="10.5" fill="#334155" xml:space="preserve">${escapeXml(l)}</text>`)
     .join('');
+  const reasonBoxH = Math.max(114, 46 + wrapped.length * 13);
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="font-family:system-ui,-apple-system,sans-serif;background:#ffffff;color:#0f172a;">
     <defs>
@@ -5648,7 +5579,7 @@ function buildPrisma2020Svg(p: PrismaCounts): string {
     <text x="74" y="408" font-size="12" fill="#1d4ed8" font-weight="600">(n = ${reportsAssessed})</text>
 
     <!-- Box 4R: Excluded with categorized reasons -->
-    <rect x="472" y="346" width="290" height="114" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>
+    <rect x="472" y="346" width="290" height="${reasonBoxH}" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>
     <text x="486" y="366" font-size="12" font-weight="700" fill="#991b1b">Reports excluded (Total n = ${totalFullTextExcluded}):</text>
     ${reasonLines}
     <line x1="370" y1="400" x2="469" y2="400" stroke="#334155" stroke-width="1.5" marker-end="url(#prisma-arr)"/>

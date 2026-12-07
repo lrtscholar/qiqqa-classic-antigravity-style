@@ -1,5 +1,3 @@
-import './styles/studio.css';
-import './styles/qiqqa_classic.css';
 import {
   argbToHex,
   base64ToBytes,
@@ -142,6 +140,7 @@ import {
   ensureDocExtraNormalized,
   formatDocBibtex,
   type DocExtraUserMeta,
+  type PopupMenuEntry,
 } from './qiqqa_widgets';
 import {
   DEFAULT_MODEL_PACKS,
@@ -175,31 +174,51 @@ import {
   recordResearchActivityPulse,
   type AtlasFeatureItem,
 } from './home_library_reader_pro';
-import {
-  renderHome3dCoverFlowStrip,
-  renderShelf3dAndCitationGalaxyTab,
-  SHELF3D_GALAXY_FEATURE_CATALOG,
-  type MainStudioSubTab,
-  type Shelf3dGalaxyCtx,
-} from './shelf3d_and_galaxy';
+import type { MainStudioSubTab, Shelf3dGalaxyCtx } from './shelf3d_and_galaxy';
+import type { DocPassageInput } from './cpu_semantic_llm_lab';
+import type { KnowledgeSubSuite } from './knowledge_productivity_suites';
+import type { OfficeStatsSubSuite } from './academic_office_and_stats_lab';
 import {
   CPU_AI_LAB_FEATURE_CATALOG,
-  renderCpuSemanticLlmLabTab,
-  type DocPassageInput,
-} from './cpu_semantic_llm_lab';
-import {
-  appendQuickCaptureToVault,
-  autoGenerateAnkiDeckFromDocHighlights,
-  createOrUpdateLiteratureNoteForDoc,
   KNOWLEDGE_SUITE_FEATURE_CATALOG,
-  renderKnowledgeProductivitySuiteTab,
-  type KnowledgeSubSuite,
-} from './knowledge_productivity_suites';
-import {
   OFFICE_STATS_FEATURE_CATALOG,
-  renderAcademicOfficeAndStatsLabTab,
-  type OfficeStatsSubSuite,
-} from './academic_office_and_stats_lab';
+  SHELF3D_GALAXY_FEATURE_CATALOG,
+  V11_STUDIO_FEATURE_CATALOG,
+} from './suite_catalogs';
+import { mountSuite, prefetchSuitesWhenIdle, withSuite } from './suite_loader';
+import {
+  consumePendingLibraryMount,
+  describeVaultSyncStatus,
+  onVaultSyncStatus,
+  openStudioVaultDialog,
+} from './studio_vault';
+import {
+  applyUiCustomizationToDom,
+  chordLabel,
+  filterHiddenSuiteActions,
+  getActiveKeymap,
+  installToolbarDisclosureEngine,
+  loadNamedLayouts,
+  loadUiCustomization,
+  mountPinnedToolsBar,
+  onUiCustomizationChange,
+  openCustomizeWorkspaceDialog,
+  openToolbarModeMenu,
+  promptLayoutName,
+  refreshChordLabels,
+  saveNamedLayout,
+  saveUiCustomization,
+} from './ui_customization';
+import { nextToolbarMode, sanitizeNamedLayout, TOOLBAR_MODES } from './ui_customization_core';
+import { eventToChord, isBareChord, matchShortcut, type ShortcutActionId } from './keymap_core';
+import {
+  countPapersReadSince,
+  flashProvenanceRect,
+  installResearchBus,
+  observeResearchGraph,
+  openResearchSyncPanel,
+  rebaselineResearchGraph,
+} from './research_bus';
 import {
   applyAppearanceSettingsToDom,
   CURATED_THEMES,
@@ -763,6 +782,7 @@ async function hydrateFromNativeDesktop(silent = false, targetLibraryId?: string
     );
   }
   renderApp();
+  rebaselineResearchGraph();
 }
 
 async function setupNativeDaemonListeners() {
@@ -957,6 +977,8 @@ const DOCK_TAB_DEFAULTS: Record<
   cpu_ai: { title: 'CPU Embedding & Copilot', iconName: 'sparkles' },
   knowledge_suite: { title: 'Obsidian · Notion · Anki', iconName: 'notes' },
   office_stats: { title: 'Writer · Calc · PRISMA Lab', iconName: 'word' },
+  open_discovery: { title: 'Open Discovery', iconName: 'globe' },
+  submission_desk: { title: 'Submission Desk', iconName: 'lint' },
 };
 
 let pendingShelf3dSub: MainStudioSubTab | undefined;
@@ -1021,6 +1043,9 @@ function openOfficeStatsLabNow(
 
 function buildCombinedFeatureAtlasItems(): AtlasFeatureItem[] {
   const out: AtlasFeatureItem[] = [...LEAD_CORE_FEATURE_CATALOG];
+  for (const item of V11_STUDIO_FEATURE_CATALOG) {
+    out.push({ ...item, suite: 'v1.1.0 Studio & Submission' });
+  }
   for (const item of SHELF3D_GALAXY_FEATURE_CATALOG) {
     const targetTab = item.category.includes('Citation')
       ? 'citation_galaxy'
@@ -1038,7 +1063,7 @@ function buildCombinedFeatureAtlasItems(): AtlasFeatureItem[] {
   for (const item of CPU_AI_LAB_FEATURE_CATALOG) {
     out.push({
       id: item.id.toUpperCase(),
-      suite: `CPU EmbeddingGemma-2 & Copilot · ${item.category}`,
+      suite: `Local CPU Semantic AI & Copilot · ${item.category}`,
       title: item.title,
       detail: `${item.category} — Deterministic CPU Matryoshka + Optional Local Ollama/llama.cpp`,
       targetTab: 'cpu_ai',
@@ -1108,6 +1133,24 @@ function openFeatureAtlasNow() {
         case 'cpu_ai':
           openCpuAiLabNow();
           break;
+        case 'submission_desk':
+          openSubmissionDeskNow();
+          break;
+        case 'open_discovery':
+          openOpenDiscoveryNow();
+          break;
+        case 'vault':
+          openUnifiedVaultNow();
+          break;
+        case 'research_sync':
+          openResearchSyncPanel();
+          break;
+        case 'customize':
+          openCustomizeWorkspaceNow('toolbar');
+          break;
+        case 'shortcuts':
+          openCustomizeWorkspaceNow('shortcuts');
+          break;
         case 'obsidian':
         case 'notion':
         case 'anki':
@@ -1126,11 +1169,18 @@ function openFeatureAtlasNow() {
   });
 }
 
+function appendQuickCaptureToVaultLazy(
+  text: string,
+  kind: Parameters<typeof import('./knowledge_productivity_suites').appendQuickCaptureToVault>[1]
+) {
+  void withSuite('knowledge', (k) => k.appendQuickCaptureToVault(text, kind));
+}
+
 function openQuickCaptureNow() {
   openGlobalQuickCaptureModal({
     docs: state.docs,
     onSendToObsidian: (md) => {
-      appendQuickCaptureToVault(md, 'fleeting_note');
+      appendQuickCaptureToVaultLazy(md, 'fleeting_note');
       recordResearchActivityPulse(2);
       setToast('Sent Quick-Capture note into Obsidian Vault (00 Inbox / Fleeting)!');
     },
@@ -1150,7 +1200,7 @@ function openQuickCaptureNow() {
         createdAt: new Date().toISOString().slice(0, 10),
       });
       saveHomeHubState(hh);
-      appendQuickCaptureToVault(taskText, 'kanban_task');
+      appendQuickCaptureToVaultLazy(taskText, 'kanban_task');
       recordResearchActivityPulse(1);
       if (state.tab === 'start') renderWorkspace();
     },
@@ -1365,12 +1415,35 @@ function openIntranetSyncAndBundleDialog() {
   );
 }
 
+/** Re-mounts library references carried by a restored unified backup (see studio_vault.ts). */
+function mountPendingUnifiedBackupLibrary() {
+  const payload = consumePendingLibraryMount() as
+    | { library?: { title?: string }; docs?: DocRecord[]; docExtras?: Record<string, DocExtraUserMeta> }
+    | undefined;
+  if (!payload || !Array.isArray(payload.docs)) return;
+  let added = 0;
+  for (const d of payload.docs) {
+    if (!state.docs.some((x) => x.id === d.id)) {
+      state.docs.push(d);
+      added++;
+    }
+  }
+  if (payload.docExtras) {
+    for (const [k, v] of Object.entries(payload.docExtras)) {
+      if (!state.docExtras[k]) state.docExtras[k] = v;
+    }
+    saveDocExtrasToStorage();
+  }
+  setToast(`Restored unified backup · re-mounted ${added} library reference(s)`);
+}
+
 function saveDocExtrasToStorage() {
   try {
     localStorage.setItem('folio_qiqqa_doc_extra_v5', JSON.stringify(state.docExtras));
   } catch {
     // ignore storage quota
   }
+  observeResearchGraph();
 }
 
 async function persistDocMutation(doc: DocRecord, addTags: string[] = []) {
@@ -1724,6 +1797,12 @@ function openQuickAppearanceDrawerNow() {
 }
 
 function openUniversalCommandPaletteNow(initialQuery?: string) {
+  const actions = buildPaletteActions();
+  openUniversalCommandPaletteWithActions(actions, initialQuery);
+}
+
+/** Every Ctrl+K action; also feeds the pinned toolbar, hidden-suite filter and keymap customizer. */
+function buildPaletteActions(): PaletteActionItem[] {
   const actions: PaletteActionItem[] = [
     {
       id: 'nav:home',
@@ -1745,8 +1824,8 @@ function openUniversalCommandPaletteNow(initialQuery?: string) {
     {
       id: 'power:feature-atlas',
       category: 'v1.0.0 Indispensable Suites',
-      title: 'Feature Atlas — Interactive 347-Feature Research Guide (Themes = 1)',
-      subtitle: 'Search & 1-click launch all 347 verified capabilities across every workbench',
+      title: `Feature Atlas: browse all ${buildCombinedFeatureAtlasItems().length} features`,
+      subtitle: 'Search and launch every capability (all themes together count as one feature)',
       keywords: 'atlas features catalog 300 347 guide help tour',
       iconName: 'sparkles',
       onExecute: () => openFeatureAtlasNow(),
@@ -1784,7 +1863,7 @@ function openUniversalCommandPaletteNow(initialQuery?: string) {
     {
       id: 'suite:cpu-ai',
       category: 'v1.0.0 Indispensable Suites',
-      title: 'EmbeddingGemma-2 CPU Matryoshka Semantic Search & Copilot',
+      title: 'Local CPU Semantic Search & Copilot',
       subtitle: '128d–768d MRL + BM25F + RRF + Grounded Q&A + Fact-Checker + Ollama/llama.cpp bridge',
       keywords: 'embeddinggemma matryoshka semantic search llm ollama llamacpp copilot reviewer2',
       iconName: 'sparkles',
@@ -1863,7 +1942,7 @@ function openUniversalCommandPaletteNow(initialQuery?: string) {
     {
       id: 'power:journals',
       category: 'Research Power Tools',
-      title: 'ABDC (A* & A) + Nature & Science Pre-Downloaded Article Pool',
+      title: 'ABDC (A* & A) + Nature & Science Downloaded Article Pool',
       subtitle: 'Instant 0ms local filtering across 72 flagship ABDC A*/A, Nature & Science journals',
       keywords: 'abdc a* nature science crossref journals local pool issn management finance economics',
       iconName: 'journal',
@@ -2215,8 +2294,12 @@ function openUniversalCommandPaletteNow(initialQuery?: string) {
         setToast(`Activated Theme: ${t.name}`);
       },
     })),
+    ...buildV11PaletteActions(),
   ];
+  return filterHiddenSuiteActions(actions);
+}
 
+function openUniversalCommandPaletteWithActions(actions: PaletteActionItem[], initialQuery?: string) {
   openUniversalCommandPalette({
     actions,
     docs: state.docs,
@@ -2257,6 +2340,373 @@ function computeOcrStatusSummary(): string {
     : `0 pending OCR · ${searchable} searchable`;
 }
 
+// ============================================================================
+// v1.1.0 Studio unification: vault, open discovery, submission desk, workspace customization
+// ============================================================================
+
+function openUnifiedVaultNow() {
+  openStudioVaultDialog({
+    buildLibraryPayload: () => {
+      const activeLib = state.libraries.find((l) => l.id === state.activeLibraryId);
+      return {
+        format: 'qiqqa-bundle-v6',
+        exportedAt: new Date().toISOString(),
+        library: activeLib ?? { id: state.activeLibraryId, title: 'Bundle Library', description: '' },
+        docs: state.docs.map((d) => ({ ...d, localPdfBytes: undefined })),
+        docExtras: state.docExtras,
+        brainstorm: { nodes: state.canvasNodes, edges: state.canvasEdges },
+      };
+    },
+    librarySummary: () => ({
+      papers: state.docs.length,
+      annotatedPapers: state.docs.filter((d) => {
+        const ex = state.docExtras[d.id] as { highlights?: unknown[]; boxAnnotations?: unknown[]; notes?: string } | undefined;
+        return Boolean(ex && ((ex.highlights?.length ?? 0) > 0 || (ex.boxAnnotations?.length ?? 0) > 0 || (ex.notes ?? '').trim()));
+      }).length,
+    }),
+    onToast: setToast,
+  });
+}
+
+function openOpenDiscoveryNow(targetLocation?: DockLocation) {
+  recordResearchActivityPulse(1);
+  openToolMdiTab('open_discovery', 'Open Discovery', 'globe', targetLocation);
+}
+
+function openSubmissionDeskNow(targetLocation?: DockLocation) {
+  recordResearchActivityPulse(1);
+  openToolMdiTab('submission_desk', 'Submission Desk', 'lint', targetLocation);
+}
+
+function openCustomizeWorkspaceNow(tab: 'toolbar' | 'suites' | 'shortcuts' = 'toolbar') {
+  openCustomizeWorkspaceDialog(
+    { actions: buildPaletteActions(), onChanged: () => renderApp(), onToast: setToast },
+    tab
+  );
+}
+
+function applyNamedLayoutNow(name: string) {
+  const entry = loadNamedLayouts().find((l) => l.name === name);
+  if (!entry) return;
+  const clean = sanitizeNamedLayout(entry.layout, new Set(state.docs.map((d) => d.id)));
+  state.dockLayout = clean as unknown as DockLayoutState;
+  for (const t of state.dockLayout.tabs) {
+    if (t.docId && !state.openTabDocIds.includes(t.docId)) state.openTabDocIds.push(t.docId);
+  }
+  const focusedId = state.dockLayout.activeTabByGroup[state.dockLayout.focusedGroup];
+  state.tab = state.dockLayout.tabs.find((t) => t.id === focusedId)?.kind ?? 'start';
+  renderApp();
+  setToast(`Restored layout "${entry.name}"`);
+}
+
+function saveCurrentLayoutNow() {
+  promptLayoutName((name) => {
+    saveNamedLayout(name, state.dockLayout);
+    setToast(`Saved layout "${name}" · restore it from Split ▾ or the command palette`);
+    renderApp();
+  });
+}
+
+function buildNamedLayoutMenuEntries(): PopupMenuEntry[] {
+  const layouts = loadNamedLayouts();
+  const out: PopupMenuEntry[] = [
+    { kind: 'separator' },
+    { kind: 'header', label: 'Saved layouts' },
+    {
+      label: 'Save current layout as…',
+      iconName: 'bookmark',
+      shortcut: chordLabel('saveNamedLayout'),
+      onClick: () => saveCurrentLayoutNow(),
+    },
+  ];
+  for (const l of layouts) {
+    out.push({ label: `Restore “${l.name}”`, iconName: 'split', onClick: () => applyNamedLayoutNow(l.name) });
+  }
+  return out;
+}
+
+function buildV11PaletteActions(): PaletteActionItem[] {
+  const cat = 'v1.1.0 Studio & Submission' as const;
+  const actions: PaletteActionItem[] = [
+    {
+      id: 'v11:submission-desk',
+      category: cat,
+      title: 'Submission Desk: journal compliance, milestones & writing streaks',
+      subtitle: 'Word/abstract limits, anonymization audit, citation cross-check, back-planned deadlines',
+      keywords: 'journal compliance amr amj smj nature science anonymize word limit abstract deadline streak velocity review packet',
+      shortcut: chordLabel('submissionDesk'),
+      iconName: 'lint',
+      onExecute: (ev) => openSubmissionDeskNow(ev.shiftKey ? 'top-right' : undefined),
+    },
+    {
+      id: 'v11:unified-vault',
+      category: cat,
+      title: 'Unified Studio Vault: backup & restore everything',
+      subtitle: 'One file with library, annotations and every suite (Obsidian, Notion, Anki, Writer, Galaxy…)',
+      keywords: 'backup restore export import vault sqlite persistence bundle',
+      shortcut: chordLabel('unifiedVault'),
+      iconName: 'lock',
+      onExecute: () => openUnifiedVaultNow(),
+    },
+    {
+      id: 'v11:open-discovery',
+      category: cat,
+      title: 'Open Discovery: OpenAlex, Semantic Scholar, arXiv, PubMed, Unpaywall',
+      subtitle: 'Search only on demand; results cached locally and filterable offline',
+      keywords: 'openalex semantic scholar arxiv pubmed unpaywall doi enrich discovery open access',
+      iconName: 'globe',
+      onExecute: (ev) => openOpenDiscoveryNow(ev.shiftKey ? 'top-right' : undefined),
+    },
+    {
+      id: 'v11:research-sync',
+      category: cat,
+      title: 'Research Sync: how highlights, tags & citekeys propagate',
+      subtitle: 'Rules + journal for Obsidian notes, Synthesis Matrix, Anki, Notion and Writer',
+      keywords: 'event bus propagate sync provenance highlight citekey rename literature note',
+      iconName: 'sync',
+      onExecute: () => openResearchSyncPanel(),
+    },
+    {
+      id: 'v11:customize-workspace',
+      category: cat,
+      title: 'Customize Workspace: toolbar, pinned tools, hidden suites',
+      subtitle: 'Streamlined / Standard / Full Expert toolbars and a pinned tools bar',
+      keywords: 'customize toolbar pin hide suites density streamlined expert',
+      shortcut: chordLabel('customizeWorkspace'),
+      iconName: 'settings',
+      onExecute: () => openCustomizeWorkspaceNow('toolbar'),
+    },
+    {
+      id: 'v11:keyboard-shortcuts',
+      category: cat,
+      title: 'Keyboard Shortcuts: presets & conflict check',
+      subtitle: 'Classic Qiqqa, Vim/Sioyek, Obsidian/VS Code or Zotero, plus your own chords',
+      keywords: 'keyboard shortcuts keymap vim obsidian zotero hotkeys rebind',
+      iconName: 'command',
+      onExecute: () => openCustomizeWorkspaceNow('shortcuts'),
+    },
+    {
+      id: 'v11:toolbar-mode',
+      category: cat,
+      title: `Cycle toolbar density (now: ${TOOLBAR_MODES.find((m) => m.id === loadUiCustomization().toolbarMode)?.label ?? 'Standard'})`,
+      subtitle: 'Streamlined → Standard → Full Expert',
+      keywords: 'toolbar density mode streamlined standard expert compact',
+      shortcut: chordLabel('cycleToolbarMode'),
+      iconName: 'ruler',
+      onExecute: () => cycleToolbarModeNow(),
+    },
+    {
+      id: 'v11:save-layout',
+      category: cat,
+      title: 'Save current split layout…',
+      subtitle: 'Name the tabs and splitter positions to restore later',
+      keywords: 'layout save split pane workspace named',
+      shortcut: chordLabel('saveNamedLayout'),
+      iconName: 'bookmark',
+      onExecute: () => saveCurrentLayoutNow(),
+    },
+  ];
+  for (const l of loadNamedLayouts()) {
+    actions.push({
+      id: `v11:layout:${l.name}`,
+      category: cat,
+      title: `Restore layout: ${l.name}`,
+      subtitle: `${l.layout.tabs.length} tab(s) · saved ${new Date(l.savedAt).toLocaleDateString()}`,
+      keywords: `layout restore ${l.name.toLowerCase()}`,
+      iconName: 'split',
+      onExecute: () => applyNamedLayoutNow(l.name),
+    });
+  }
+  return actions;
+}
+
+function cycleToolbarModeNow() {
+  const c = loadUiCustomization();
+  c.toolbarMode = nextToolbarMode(c.toolbarMode);
+  saveUiCustomization(c);
+  renderApp();
+  setToast(`Toolbar: ${TOOLBAR_MODES.find((m) => m.id === c.toolbarMode)?.label}`);
+}
+
+function rewriteCitekeyInMemory(from: string, to: string): number {
+  const re = new RegExp(`@${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_:-])`, 'g');
+  let count = 0;
+  const swap = (t: string) =>
+    t.replace(re, () => {
+      count += 1;
+      return `@${to}`;
+    });
+  state.manuscriptBody = swap(state.manuscriptBody);
+  state.noteMarkdown = swap(state.noteMarkdown);
+  const before = count;
+  for (const b of state.wordDoc.blocks) {
+    if (b.kind === 'table') b.rows = b.rows.map((r) => r.map(swap));
+    else b.text = swap(b.text);
+  }
+  if (count > before) saveWordDocToStorage(state.wordDoc);
+  return count;
+}
+
+function runShortcutAction(action: ShortcutActionId, isTyping: boolean): boolean {
+  switch (action) {
+    case 'palette':
+      openUniversalCommandPaletteNow();
+      return true;
+    case 'home':
+      openToolMdiTab('start');
+      return true;
+    case 'config':
+      openToolMdiTab('settings', 'Configuration (Shift-F1)', 'settings');
+      return true;
+    case 'library':
+      openToolMdiTab('library');
+      return true;
+    case 'quickCapture':
+      openQuickCaptureNow();
+      return true;
+    case 'popupInCite':
+      openPopupInCiteModal(state.docs, state.cslStyle, (formatted, keys) => {
+        insertCitationIntoManuscriptAndWord(formatted, keys);
+      });
+      return true;
+    case 'sniffer':
+      if (isTyping) return false;
+      openSnifferForDoc(getSelectedDoc());
+      return true;
+    case 'closeTab': {
+      const focusedTabId = state.dockLayout.activeTabByGroup[state.dockLayout.focusedGroup];
+      const tabObj = state.dockLayout.tabs.find((t) => t.id === focusedTabId);
+      if (tabObj && tabObj.canClose) {
+        closeDockTab(tabObj.id);
+        return true;
+      }
+      return false;
+    }
+    case 'find':
+      return focusScopedSearchBox();
+    case 'preset1':
+    case 'preset2':
+    case 'preset3':
+    case 'preset4': {
+      if (isTyping) return false;
+      const map: Record<string, WorkspacePresetId> = {
+        preset1: 'balanced',
+        preset2: 'zen_reading',
+        preset3: 'synthesis_matrix',
+        preset4: 'drafting_split',
+      };
+      applyWorkspacePresetNow(map[action]);
+      return true;
+    }
+    case 'unifiedVault':
+      openUnifiedVaultNow();
+      return true;
+    case 'submissionDesk':
+      openSubmissionDeskNow();
+      return true;
+    case 'cycleToolbarMode':
+      cycleToolbarModeNow();
+      return true;
+    case 'customizeWorkspace':
+      openCustomizeWorkspaceNow('toolbar');
+      return true;
+    case 'saveNamedLayout':
+      saveCurrentLayoutNow();
+      return true;
+  }
+  return false;
+}
+
+function focusScopedSearchBox(): boolean {
+  const focusedHost = document.querySelector(
+    `[data-dtl-content="${state.dockLayout.focusedGroup}"]`
+  ) as HTMLElement | null;
+  const sel = '#pr-pdf-search, #lc-quick-search, #sm-filter, #inc-search-input, #web-q-input, #sp-global-search, #od-filter';
+  const searchTarget =
+    (focusedHost?.querySelector(sel) as HTMLInputElement | null) ||
+    (document.querySelector(sel) as HTMLInputElement | null);
+  if (!searchTarget) return false;
+  searchTarget.focus();
+  searchTarget.select();
+  return true;
+}
+
+let v11MountToken = 0;
+function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' | 'submission_desk') {
+  const token = ++v11MountToken;
+  container.dataset.v11Mount = String(token);
+  if (!container.firstChild) {
+    container.innerHTML = '<div class="suite-loading" role="status">Loading…</div>';
+  }
+  const render = async () => {
+    if (kind === 'open_discovery') {
+      const m = await import('./open_discovery');
+      if (container.dataset.v11Mount !== String(token)) return;
+      m.renderOpenDiscoveryTab(container, {
+        libraryDois: new Set(
+          state.docs.map((d) => (d.doi ?? '').toLowerCase().trim()).filter(Boolean)
+        ),
+        onImport: (w, citekey) => {
+          void importCrossrefJournalWork({
+            doi: w.doi || `openwork:${w.key}`,
+            title: w.title,
+            authors: w.authors,
+            authors_display: w.authors.join(', '),
+            venue: w.venue || w.sources.join(', '),
+            issns: [],
+            published_date: w.year ? `${w.year}-01-01` : '',
+            year: w.year ?? new Date().getFullYear(),
+            work_type: 'journal-article',
+            cited_by_count: w.citedBy ?? 0,
+            abstract_text: w.abstract || '',
+            url: w.oaPdfUrl || w.url || (w.doi ? `https://doi.org/${w.doi}` : ''),
+            citekey,
+            bibtex: '',
+          });
+        },
+        onToast: setToast,
+      });
+    } else {
+      const [m, writerProFallback] = await Promise.all([
+        import('./submission_desk'),
+        withSuite('office', (o) => o.getWriterProSnapshot(state.docs)).catch(() => null),
+      ]);
+      if (container.dataset.v11Mount !== String(token)) return;
+      m.renderSubmissionDeskTab(container, {
+        writerProFallback,
+        docs: state.docs,
+        quickWordText: () =>
+          state.wordDoc.blocks
+            .map((b) => (b.kind === 'table' ? b.rows.map((r) => r.join(' ')).join('\n') : b.text))
+            .join('\n\n'),
+        manuscriptText: () => state.manuscriptBody,
+        papersReadSince: (iso) => countPapersReadSince(iso),
+        onAddTodos: (items) => {
+          const hh = loadHomeHubState();
+          for (const it of items.slice().reverse()) {
+            hh.todos.unshift({
+              id: `td-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              text: it.text,
+              done: false,
+              priority: 'medium',
+              milestone: 'Submission plan',
+              dueDate: it.due,
+              linkedCitekeys: [],
+              createdAt: new Date().toISOString().slice(0, 10),
+            });
+          }
+          saveHomeHubState(hh);
+        },
+        onOpenWriterPro: () => openOfficeStatsLabNow('writer'),
+        onToast: setToast,
+      });
+    }
+  };
+  render().catch((err) => {
+    container.innerHTML = `<div class="suite-loading" role="alert">Could not load this tool: ${escapeHtml(String(err))}</div>`;
+  });
+}
+
 function renderApp() {
   state.appearance = loadAppearanceSettings();
   const activePalette = applyAppearanceSettingsToDom(state.appearance);
@@ -2277,25 +2727,31 @@ function renderApp() {
 
       <!-- Row 2: Classic Qiqqa StatusBar.xaml & StatusBarItem boxes -->
       <footer class="qiqqa-statusbar">
-        <button class="aug-small-btn" id="sb-version-btn" title="Click for v1.0.0 Manual &amp; Guide, or Shift+F1 for Configuration">
-          <strong>Qiqqa · Folio v1.0.0</strong>
+        <button class="aug-small-btn" id="sb-version-btn" title="Click for v1.1.0 Manual &amp; Guide, or Shift+F1 for Configuration">
+          <strong>Qiqqa · Folio v1.1.0</strong>
         </button>
-        <button class="aug-small-btn" id="sb-atlas-btn" title="Open Interactive 347-Feature Research Atlas (Themes = 1)">
-          ${icon('sparkles', 12)} <strong>347 Features</strong>
+        <button class="aug-small-btn" id="sb-atlas-btn" title="Open the interactive feature atlas (themes count as 1 feature)">
+          ${icon('sparkles', 12)} <strong>${buildCombinedFeatureAtlasItems().length} Features</strong>
         </button>
-        <button class="aug-small-btn" id="sb-quicknote-btn" title="Global Quick-Capture Research Scratchpad (Alt+N)">
-          ${icon('plus', 12)} <strong>Alt+N</strong>
+        <button class="aug-small-btn sb-compact-hide" id="sb-quicknote-btn" title="Global Quick-Capture Research Scratchpad (${escapeHtml(chordLabel('quickCapture'))})">
+          ${icon('plus', 12)} <strong data-chord-for="quickCapture">${escapeHtml(chordLabel('quickCapture'))}</strong>
         </button>
-        <button class="aug-small-btn" id="sb-cmdk-btn" title="Universal Command, Option, Theme &amp; Paper Finder (Ctrl+K)">
-          ${icon('command', 12)} <strong>Ctrl+K</strong>
+        <button class="aug-small-btn" id="sb-cmdk-btn" title="Universal Command, Option, Theme &amp; Paper Finder (${escapeHtml(chordLabel('palette'))})">
+          ${icon('command', 12)} <strong data-chord-for="palette">${escapeHtml(chordLabel('palette'))}</strong>
         </button>
-        <button class="aug-small-btn" id="sb-theme-btn" title="Switch 24 Looseleaf Color Combinations, Customize Sidebars &amp; Workspace Presets">
-          ${icon('palette', 12)} ${escapeHtml(activePalette.name)}
+        <button class="aug-small-btn" id="sb-toolbar-mode-btn" aria-haspopup="menu" title="Toolbar density (${escapeHtml(chordLabel('cycleToolbarMode'))}): Streamlined · Standard · Full Expert">
+          ${icon('ruler', 12)} ${escapeHtml(TOOLBAR_MODES.find((m) => m.id === loadUiCustomization().toolbarMode)?.label ?? 'Standard')}
         </button>
-        <span class="qiqqa-status-item" id="sb-ocr-item" title="Background PDF/EPUB Text &amp; Local CPU OCR Queue">
+        <button class="aug-small-btn" id="sb-theme-btn" title="Theme: ${escapeHtml(activePalette.name)}. Switch 24 Looseleaf Color Combinations, Customize Sidebars &amp; Workspace Presets">
+          ${icon('palette', 12)} <span class="sb-ellipsis">${escapeHtml(activePalette.name)}</span>
+        </button>
+        <button class="aug-small-btn" id="sb-vault-btn" title="Unified Studio Vault: backup, restore and persistence status (${escapeHtml(chordLabel('unifiedVault'))})">
+          ${icon('lock', 12)} <span id="sb-vault-status">${escapeHtml(describeVaultSyncStatus())}</span>
+        </button>
+        <span class="qiqqa-status-item sb-compact-hide" id="sb-ocr-item" title="Background PDF/EPUB Text &amp; Local CPU OCR Queue">
           OCR/Text: <strong>${escapeHtml(computeOcrStatusSummary())}</strong>
         </span>
-        <span class="qiqqa-status-item" title="Local &amp; Intranet Sync-Point Watch Folders">
+        <span class="qiqqa-status-item sb-compact-hide" title="Local &amp; Intranet Sync-Point Watch Folders">
           Watch: <strong>${state.watchFolders.length} folder(s)</strong>
         </span>
         <button class="aug-small-btn" id="sb-touch-btn" title="Toggle Touchscreen &amp; Stylus Tablet Mode">
@@ -2304,7 +2760,7 @@ function renderApp() {
         <button class="aug-small-btn" id="sb-dark-btn" title="Quick Toggle Daylight / Nocturnal Dark Theme">
           ${activePalette.scheme === 'dark' ? icon('sun', 12) : icon('moon', 12)}
         </button>
-        <span id="status-toast" style="margin-left:auto;padding:0 8px;color:var(--q-link);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+        <span id="status-toast" role="status" aria-live="polite">
           ${escapeHtml(state.toast)}
         </span>
       </footer>
@@ -2329,6 +2785,9 @@ function renderApp() {
   document.getElementById('sb-cmdk-btn')?.addEventListener('click', () => {
     openUniversalCommandPaletteNow();
   });
+  const modeBtn = document.getElementById('sb-toolbar-mode-btn');
+  modeBtn?.addEventListener('click', () => openToolbarModeMenu(modeBtn, () => renderApp()));
+  document.getElementById('sb-vault-btn')?.addEventListener('click', () => openUnifiedVaultNow());
   document.getElementById('sb-theme-btn')?.addEventListener('click', () => {
     openQuickAppearanceDrawerNow();
   });
@@ -3393,7 +3852,11 @@ function renderWorkspace() {
     onOpenCommandPalette: () => openUniversalCommandPaletteNow(),
     onOpenAppearanceDrawer: () => openQuickAppearanceDrawerNow(),
     onUnsplitAll: () => unsplitAllPanesNow(),
+    buildExtraSplitMenuEntries: () => buildNamedLayoutMenuEntries(),
+    onMountPinnedTools: (slot) => mountPinnedToolsBar(slot, buildPaletteActions()),
   });
+  refreshChordLabels(host);
+  observeResearchGraph();
 }
 
 function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
@@ -3628,7 +4091,9 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
     case 'shelf3d': {
       const sub = pendingShelf3dSub;
       pendingShelf3dSub = undefined;
-      renderShelf3dAndCitationGalaxyTab(container, buildShelf3dCtx(), sub);
+      mountSuite(container, 'shelf3d', (m) =>
+        m.renderShelf3dAndCitationGalaxyTab(container, buildShelf3dCtx(), sub)
+      );
       break;
     }
     case 'cpu_ai': {
@@ -3650,11 +4115,11 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           ocrTextByPage,
         };
       });
-      renderCpuSemanticLlmLabTab(container, {
+      mountSuite(container, 'cpu', (cpuMod) => cpuMod.renderCpuSemanticLlmLabTab(container, {
         items,
         onOpenDocAtPage: (docId, page) => openDocInReader(docId, page),
         onSendToNotes: (markdown, title) => {
-          appendQuickCaptureToVault(`# ${title}\n\n${markdown}`, 'fleeting_note');
+          appendQuickCaptureToVaultLazy(`# ${title}\n\n${markdown}`, 'fleeting_note');
           state.noteMarkdown += `\n\n## ${title}\n${markdown}`;
           scheduleNoteSave();
           recordResearchActivityPulse(2);
@@ -3698,7 +4163,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           });
         },
         onToast: setToast,
-      });
+      }));
       break;
     }
     case 'knowledge_suite': {
@@ -3707,7 +4172,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
       if (sub) {
         delete container.dataset.fksLastInitSuite;
       }
-      renderKnowledgeProductivitySuiteTab(
+      mountSuite(container, 'knowledge', (km) => km.renderKnowledgeProductivitySuiteTab(
         container,
         {
           docs: state.docs,
@@ -3731,13 +4196,13 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           onToast: setToast,
         },
         sub
-      );
+      ));
       break;
     }
     case 'office_stats': {
       const sub = pendingOfficeSub;
       pendingOfficeSub = undefined;
-      renderAcademicOfficeAndStatsLabTab(
+      mountSuite(container, 'office', (om) => om.renderAcademicOfficeAndStatsLabTab(
         container,
         {
           docs: state.docs,
@@ -3759,9 +4224,13 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           onToast: setToast,
         },
         sub
-      );
+      ));
       break;
     }
+    case 'open_discovery':
+    case 'submission_desk':
+      mountLazyV11Tab(container, tab.kind);
+      break;
   }
 }
 
@@ -3851,11 +4320,11 @@ function renderQiqqaStartTab(container: HTMLElement) {
       );
     },
     onConvertDocxToPdf: () => openToolMdiTab('publish', 'Typst & DOCX Publisher', 'pdf'),
-    onBackupRestore: () => exportBundleLibraryNow(),
+    onBackupRestore: () => openUnifiedVaultNow(),
     onOpenManualTab: () => openToolMdiTab('manual', 'The Qiqqa Manual', 'book'),
     onOpenAbout: () => {
       window.alert(
-        `Qiqqa Classic · Folio Studio v1.0.0\n\nIndispensable Local-First Research OS (Rust + Tauri v2) with ${buildCombinedFeatureAtlasItems().length} Verified Scholarly Features (counting all 24 Looseleaf + 16 Classic themes as 1 single feature).\n\n• 24 Matching Looseleaf Hand-Drawn Paper/Desk/Ink Palettes (16 Daylight + 8 Nocturnal) + Ruled/Dot-Grid/Graph Customizers\n• Pre-Downloaded ABDC (A* & A) + Nature & Science Local Pool (72 Flagship Journals, <1ms Zero-Network Filtering)\n• 3D Paper Shelf, Cover-Flow, 3D Stacks, Topic Islands & Open-Source Citation Galaxy (Litmaps + VOSviewer + PageRank)\n• CPU EmbeddingGemma-2 Matryoshka (128d–768d) Semantic Search, Grounded Q&A & Optional Local Ollama/llama.cpp Bridge\n• Integrated Obsidian Vault + Dataview + JSONCanvas, Notion Relational DBs, Anki FSRS-6 Studio, LibreOffice Writer/Calc/Impress & PRISMA 2020 / StatCheck Lab\n• Strictly Permissive Dual-License: MIT OR Apache-2.0`
+        `Qiqqa Classic · Folio Studio v1.1.0\n\nIndispensable Local-First Research OS (Rust + Tauri v2) with ${buildCombinedFeatureAtlasItems().length} Verified Scholarly Features (counting all 24 Looseleaf + 16 Classic themes as 1 single feature).\n\n• 24 Matching Looseleaf Hand-Drawn Paper/Desk/Ink Palettes (16 Daylight + 8 Nocturnal) + Ruled/Dot-Grid/Graph Customizers\n• ABDC (A* & A) + Nature & Science Local Pool (72 flagship journals; real Crossref records, filtered offline)\n• 3D Paper Shelf, Cover-Flow, 3D Stacks, Topic Islands & Open-Source Citation Galaxy (Litmaps + VOSviewer + PageRank)\n• Local CPU Semantic Search (hashed Matryoshka-style 128d–768d embeddings + BM25F), Grounded Q&A & Optional Local Ollama/llama.cpp Bridge\n• v1.1: Research event bus with PDF provenance links, Unified Studio Vault, Submission Desk, Open Discovery, customizable toolbars & shortcuts\n• Integrated Obsidian Vault + Dataview + JSONCanvas, Notion Relational DBs, Anki FSRS-6 Studio, LibreOffice Writer/Calc/Impress & PRISMA 2020 / StatCheck Lab\n• Strictly Permissive Dual-License: MIT OR Apache-2.0`
       );
     },
     onOpenWordEditor: () => openToolMdiTab('word'),
@@ -3881,7 +4350,8 @@ function renderQiqqaStartTab(container: HTMLElement) {
     onOpenOfficeStatsTab: (sub) => openOfficeStatsLabNow(sub),
     onOpenFeatureAtlas: () => openFeatureAtlasNow(),
     onOpenQuickCapture: () => openQuickCaptureNow(),
-    onMountHome3dShelf: (hostEl) => renderHome3dCoverFlowStrip(hostEl, buildShelf3dCtx()),
+    onMountHome3dShelf: (hostEl) =>
+      mountSuite(hostEl, 'shelf3d', (m) => m.renderHome3dCoverFlowStrip(hostEl, buildShelf3dCtx())),
     onAddJournalWorkToLibrary: (work) => void importCrossrefJournalWork(work),
     onAppendQuoteToNotes: (quoteText, author) => {
       state.noteMarkdown += `\n\n> “${quoteText}”\n> — **${author}**`;
@@ -4127,7 +4597,7 @@ function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
     onClipToNote: (d, passage, loc) => {
       state.noteMarkdown += `\n\n> "${passage}"\n> — [[${d.citekey}]] (${loc})`;
       scheduleNoteSave();
-      appendQuickCaptureToVault(`> [!evidence] Excerpt from [[@${d.citekey}]] (${loc})\n> "${passage}"`, 'fleeting_note');
+      appendQuickCaptureToVaultLazy(`> [!evidence] Excerpt from [[@${d.citekey}]] (${loc})\n> "${passage}"`, 'fleeting_note');
       recordResearchActivityPulse(1);
       setToast(`Clipped excerpt with [[@${d.citekey}]] link into Obsidian Vault & Notes`);
       openToolMdiTab('notes', undefined, 'notes', 'top-right');
@@ -4224,10 +4694,12 @@ function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
         semanticLabel: h.semanticLabel,
         comment: h.comment,
       }));
-      const created = createOrUpdateLiteratureNoteForDoc(d, hls);
-      recordResearchActivityPulse(2);
-      openKnowledgeSuiteNow('obsidian', 'top-right');
-      setToast(`Synced "${created.title}" into Obsidian Vault (${hls.length} highlights)!`);
+      void withSuite('knowledge', (k) => {
+        const created = k.createOrUpdateLiteratureNoteForDoc(d, hls);
+        recordResearchActivityPulse(2);
+        openKnowledgeSuiteNow('obsidian', 'top-right');
+        setToast(`Synced "${created.title}" into Obsidian Vault (${hls.length} highlights)!`);
+      });
     },
     onGenerateAnkiFromHighlights: (d) => {
       const hls = (getDocExtra(d).highlights ?? []).map((h) => ({
@@ -4236,13 +4708,15 @@ function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
         semanticLabel: h.semanticLabel,
         comment: h.comment,
       }));
-      const newCards = autoGenerateAnkiDeckFromDocHighlights(d, hls);
-      for (const c of newCards) {
-        if (!state.srsCards.some((x) => x.id === c.id)) state.srsCards.push(c);
-      }
-      recordResearchActivityPulse(2);
-      openKnowledgeSuiteNow('anki', 'top-right');
-      setToast(`Generated ${newCards.length} FSRS-6 Anki flashcards from @${d.citekey}!`);
+      void withSuite('knowledge', (k) => {
+        const newCards = k.autoGenerateAnkiDeckFromDocHighlights(d, hls);
+        for (const c of newCards) {
+          if (!state.srsCards.some((x) => x.id === c.id)) state.srsCards.push(c);
+        }
+        recordResearchActivityPulse(2);
+        openKnowledgeSuiteNow('anki', 'top-right');
+        setToast(`Generated ${newCards.length} FSRS-6 Anki flashcards from @${d.citekey}!`);
+      });
     },
     onToast: setToast,
   });
@@ -6617,20 +7091,14 @@ if (isPortalWindowMode()) {
       }
     }
 
-    // Alt+N -> Toggle Global Quick-Capture Scratchpad from anywhere!
-    if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'n') {
-      e.preventDefault();
-      openQuickCaptureNow();
-      return;
-    }
+    // Customizable keymap (Classic Qiqqa by default: F1 Home, Shift+F1 Configuration, Ctrl+K palette…).
+    const chord = eventToChord(e);
+    const action = chord ? matchShortcut(getActiveKeymap(), chord) : null;
 
-    // While a modal dialog or appearance drawer is open, keep Ctrl+K working if user wants Command Palette,
-    // otherwise block background tab/layout shortcuts from mutating the workspace underneath!
+    // While a modal dialog or appearance drawer is open, only the command palette may punch through;
+    // background tab/layout shortcuts must not mutate the workspace underneath.
     if (topModal || drawerBackdrop) {
-      if (
-        ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'k') ||
-        ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p')
-      ) {
+      if (action === 'palette' && !isBareChord(chord)) {
         e.preventDefault();
         if (topModal) {
           const closeBtn = topModal.querySelector(
@@ -6645,101 +7113,11 @@ if (isPortalWindowMode()) {
       return;
     }
 
-    // F1 -> Home (F1) | Shift+F1 -> Configuration (Shift-F1)
-    if (e.key === 'F1') {
-      e.preventDefault();
-      if (e.shiftKey) {
-        openToolMdiTab('settings', 'Configuration (Shift-F1)', 'settings');
-      } else {
-        openToolMdiTab('start');
-      }
-      return;
-    }
-
-    // Ctrl+K / Cmd+K / Ctrl+Shift+P -> Universal Command, Option, Theme & Paper Finder!
-    if (
-      ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'k') ||
-      ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p')
-    ) {
-      e.preventDefault();
-      openUniversalCommandPaletteNow();
-      return;
-    }
-
-    // Alt+1..4 -> 1-Click Workspace Presets!
-    if (e.altKey && !e.ctrlKey && !e.metaKey && !isTyping) {
-      if (e.key === '1') {
+    if (action) {
+      // Bare chords (":" "/" "Shift+L") never fire while the user is typing.
+      if (isTyping && isBareChord(chord)) return;
+      if (runShortcutAction(action, isTyping)) {
         e.preventDefault();
-        applyWorkspacePresetNow('balanced');
-        return;
-      }
-      if (e.key === '2') {
-        e.preventDefault();
-        applyWorkspacePresetNow('zen_reading');
-        return;
-      }
-      if (e.key === '3') {
-        e.preventDefault();
-        applyWorkspacePresetNow('synthesis_matrix');
-        return;
-      }
-      if (e.key === '4') {
-        e.preventDefault();
-        applyWorkspacePresetNow('drafting_split');
-        return;
-      }
-    }
-
-    // Ctrl+Shift+Z -> Classic Qiqqa PopupInCite
-    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'z') {
-      e.preventDefault();
-      openPopupInCiteModal(state.docs, state.cslStyle, (formatted, keys) => {
-        insertCitationIntoManuscriptAndWord(formatted, keys);
-      });
-      return;
-    }
-
-    // Ctrl+B -> Qiqqa BibTeX Sniffer (when not typing inside rich text)
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'b' && !isTyping) {
-      e.preventDefault();
-      openSnifferForDoc(getSelectedDoc());
-      return;
-    }
-
-    // Ctrl+W or Ctrl+F4 -> Close active closable Qiqqa tab
-    if (
-      ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() && e.key.toLowerCase() === 'w') ||
-      (e.ctrlKey && e.key === 'F4')
-    ) {
-      const focusedTabId = state.dockLayout.activeTabByGroup[state.dockLayout.focusedGroup];
-      const tabObj = state.dockLayout.tabs.find((t) => t.id === focusedTabId);
-      if (tabObj && tabObj.canClose) {
-        e.preventDefault();
-        closeDockTab(tabObj.id);
-      }
-      return;
-    }
-
-    // Ctrl+F -> Focus active split group's search box FIRST, then fall back to visible global search box!
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'f') {
-      const focusedHost = document.querySelector(
-        `[data-dtl-content="${state.dockLayout.focusedGroup}"]`
-      ) as HTMLElement | null;
-      const scopedTarget = focusedHost?.querySelector(
-        '#pr-pdf-search, #lc-quick-search, #sm-filter, #inc-search-input, #web-q-input, #sp-global-search'
-      ) as HTMLInputElement | null;
-      const searchTarget =
-        scopedTarget ||
-        (document.getElementById('pr-pdf-search') as HTMLInputElement | null) ||
-        (document.getElementById('lc-quick-search') as HTMLInputElement | null) ||
-        (document.getElementById('sm-filter') as HTMLInputElement | null) ||
-        (document.getElementById('inc-search-input') as HTMLInputElement | null) ||
-        (document.getElementById('web-q-input') as HTMLInputElement | null) ||
-        (document.getElementById('sp-global-search') as HTMLInputElement | null);
-      if (searchTarget) {
-        e.preventDefault();
-        searchTarget.focus();
-        searchTarget.select();
         return;
       }
     }
@@ -6755,7 +7133,46 @@ if (isPortalWindowMode()) {
   });
 
   setupGlobalDragAndDrop();
+  mountPendingUnifiedBackupLibrary();
+  applyUiCustomizationToDom();
+  installToolbarDisclosureEngine();
+  onUiCustomizationChange(() => {
+    applyUiCustomizationToDom();
+    refreshChordLabels();
+  });
+  onVaultSyncStatus((st) => {
+    const el = document.getElementById('sb-vault-status');
+    if (el) el.textContent = describeVaultSyncStatus(st);
+  });
+  installResearchBus({
+    getDocs: () => state.docs,
+    getExtra: (d) => getDocExtra(d),
+    rewriteInMemoryCitekey: (from, to) => rewriteCitekeyInMemory(from, to),
+    onNewSrsCards: (cards) => {
+      state.srsCards = [...cards, ...state.srsCards];
+    },
+    onRefreshVisibleSuites: () => {
+      const visible = Object.values(state.dockLayout.activeTabByGroup)
+        .map((id) => state.dockLayout.tabs.find((t) => t.id === id)?.kind)
+        .filter(Boolean);
+      if (visible.some((k) => k === 'knowledge_suite' || k === 'shelf3d' || k === 'office_stats' || k === 'matrix' || k === 'srs')) {
+        renderWorkspace();
+      }
+    },
+    onOpenProvenance: (prov) => {
+      const doc = state.docs.find((d) => d.id === prov.docId || (prov.citekey && d.citekey === prov.citekey));
+      if (!doc) {
+        setToast(`Source paper @${prov.citekey ?? prov.docId} is not in this library`);
+        return;
+      }
+      openDocInReader(doc.id, prov.page);
+      flashProvenanceRect(prov);
+    },
+    onToast: setToast,
+  });
   renderApp();
+  rebaselineResearchGraph();
   void setupNativeDaemonListeners();
   void hydrateFromNativeDesktop();
+  prefetchSuitesWhenIdle();
 }

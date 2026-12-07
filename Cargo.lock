@@ -1325,7 +1325,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "folio-app"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "base64 0.22.1",
  "folio-canvas",
@@ -1356,7 +1356,7 @@ dependencies = [
 
 [[package]]
 name = "folio-canvas"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "folio-model",
  "serde",
@@ -1366,7 +1366,7 @@ dependencies = [
 
 [[package]]
 name = "folio-citations"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "biblatex",
  "citationberg",
@@ -1380,7 +1380,7 @@ dependencies = [
 
 [[package]]
 name = "folio-cli"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1403,7 +1403,7 @@ dependencies = [
 
 [[package]]
 name = "folio-epub"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "folio-model",
  "roxmltree 0.21.2",
@@ -1414,7 +1414,7 @@ dependencies = [
 
 [[package]]
 name = "folio-graph"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "folio-model",
  "leiden-rs",
@@ -1424,7 +1424,7 @@ dependencies = [
 
 [[package]]
 name = "folio-import-qiqqa"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "aes 0.8.4",
  "cbc 0.1.2",
@@ -1445,7 +1445,7 @@ dependencies = [
 
 [[package]]
 name = "folio-import-zotero"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "folio-citations",
  "folio-model",
@@ -1459,7 +1459,7 @@ dependencies = [
 
 [[package]]
 name = "folio-ingest"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "blake3",
  "folio-model",
@@ -1473,7 +1473,7 @@ dependencies = [
 
 [[package]]
 name = "folio-ink"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "folio-model",
  "kurbo",
@@ -1485,7 +1485,7 @@ dependencies = [
 
 [[package]]
 name = "folio-ml"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "blake3",
  "ort",
@@ -1499,7 +1499,7 @@ dependencies = [
 
 [[package]]
 name = "folio-model"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "chrono",
  "serde",
@@ -1510,7 +1510,7 @@ dependencies = [
 
 [[package]]
 name = "folio-notes"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "comrak",
  "folio-model",
@@ -1521,7 +1521,7 @@ dependencies = [
 
 [[package]]
 name = "folio-office"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "ironcalc",
  "roxmltree 0.21.2",
@@ -1533,7 +1533,7 @@ dependencies = [
 
 [[package]]
 name = "folio-pdf"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "folio-model",
  "lopdf",
@@ -1544,7 +1544,7 @@ dependencies = [
 
 [[package]]
 name = "folio-publish"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "chrono",
  "folio-model",
@@ -1560,7 +1560,7 @@ dependencies = [
 
 [[package]]
 name = "folio-review"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "serde",
  "yake-rust",
@@ -1568,7 +1568,7 @@ dependencies = [
 
 [[package]]
 name = "folio-search"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "serde",
  "tantivy",
@@ -1578,7 +1578,7 @@ dependencies = [
 
 [[package]]
 name = "folio-speech"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "folio-ml",
  "folio-model",
@@ -1589,7 +1589,7 @@ dependencies = [
 
 [[package]]
 name = "folio-srs"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "folio-model",
  "fsrs",
@@ -1604,7 +1604,7 @@ dependencies = [
 
 [[package]]
 name = "folio-store"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "blake3",
  "folio-model",
@@ -1617,7 +1617,7 @@ dependencies = [
 
 [[package]]
 name = "folio-sync"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "blake3",
  "folio-model",

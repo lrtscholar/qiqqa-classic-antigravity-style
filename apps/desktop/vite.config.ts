@@ -12,18 +12,33 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       output: {
-        manualChunks: {
-          codemirror: [
-            'codemirror',
-            '@codemirror/view',
-            '@codemirror/state',
-            '@codemirror/lang-markdown',
-            '@codemirror/autocomplete',
-            '@codemirror/commands',
-          ],
-          katex: ['katex'],
-          ink: ['perfect-freehand'],
-          pdfjs: ['pdfjs-dist'],
+        // Vendor libraries and the statically-imported shell are split into cache-friendly chunks
+        // (all < 500 kB); heavy suites stay behind dynamic import() in suite_loader.ts.
+        manualChunks(id) {
+          const n = id.replace(/\\/g, '/');
+          if (n.includes('/node_modules/')) {
+            // Base layer (no imports from the extension layer) avoids circular chunk initialisation.
+            if (/\/(@codemirror\/(state|view|language)|@lezer\/(common|highlight)|style-mod|w3c-keyname|crelt|@marijn)\//.test(n))
+              return 'cm-base';
+            if (n.includes('/@codemirror/') || n.includes('/codemirror/') || n.includes('/@lezer/')) return 'cm-ext';
+            if (n.includes('/katex/')) return 'katex';
+            if (n.includes('/perfect-freehand/')) return 'ink';
+            if (n.includes('/pdfjs-dist/')) return 'pdfjs';
+            return undefined;
+          }
+          const m = n.match(/\/src\/([a-z0-9_]+)\.ts$/);
+          if (!m) return undefined;
+          const mod = m[1];
+          // Layered so every chunk only imports from layers below it (no circular chunks).
+          const layers: [string, string[]][] = [
+            ['shell-core', ['bridge', 'icons', 'data', 'settings', 'qiqqa_widgets', 'synthetic_pdf', 'theme_and_layout', 'a11y_contrast',
+              'pdf_reader', 'epub_reader', 'office_panes', 'ink', 'discovery']],
+            ['shell-services', ['journal_alerts', 'research_power_tools', 'home_library_reader_pro', 'suite_catalogs']],
+            ['shell-reader', ['qiqqa_reader', 'split_workspace', 'portal_window']],
+            ['shell-views', ['qiqqa_start', 'qiqqa_library', 'qiqqa_incite_sniffer_config', 'qiqqa_discovery_modules']],
+          ];
+          for (const [chunk, mods] of layers) if (mods.includes(mod)) return chunk;
+          return undefined;
         },
       },
     },

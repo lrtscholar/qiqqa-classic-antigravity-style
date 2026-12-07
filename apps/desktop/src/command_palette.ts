@@ -16,6 +16,7 @@ function escapeHtml(s: string): string {
 export interface PaletteActionItem {
   id: string;
   category:
+    | 'v1.1.0 Studio & Submission'
     | 'v1.0.0 Indispensable Suites'
     | 'Quick Navigation'
     | 'Reader & Split Views'

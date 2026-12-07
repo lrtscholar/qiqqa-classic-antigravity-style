@@ -655,7 +655,7 @@ export function exportDocsAsStaticHtmlPortfolio(
 </style></head><body>
 <header>
   <h1 style="margin:0;font-size:21px;">${escapeHtml(libraryTitle)} — Static Literature Portfolio (${docs.length} Papers)</h1>
-  <div style="font-size:12.5px;margin-top:4px;">Generated locally by Folio Studio v1.0.0 · Zero external dependencies</div>
+  <div style="font-size:12.5px;margin-top:4px;">Generated locally by Folio Studio v1.1.0 · Zero external dependencies</div>
   <input id="q" placeholder="Filter portfolio instantaneously by title, author, venue, or tag..." oninput="const v=this.value.toLowerCase();document.querySelectorAll('.card').forEach(c=>c.style.display=c.dataset.search.includes(v)?'':'none')"/>
 </header>
 ${cards}
@@ -1110,8 +1110,8 @@ export const LEAD_CORE_FEATURE_CATALOG: readonly AtlasFeatureItem[] = [
     detail: 'All 24 Looseleaf paper/desk/ink/marker palettes + Rule/Pen customizers counted strictly as 1 single feature!',
     targetTab: 'appearance_drawer',
   },
-  // Pre-Downloaded ABDC (A* & A) + Nature & Science Local Pool (14 distinct features)
-  { id: 'ABDC-01', suite: 'ABDC & Nature/Science Pool', title: 'Pre-Downloaded ABDC A*, ABDC A, Nature & Science Local Article Pool', detail: 'Persistent local pool pre-populated across 72 flagship journals with zero-latency local filtering', targetTab: 'journals' },
+  // Downloaded ABDC (A* & A) + Nature & Science Local Pool (14 distinct features)
+  { id: 'ABDC-01', suite: 'ABDC & Nature/Science Pool', title: 'Downloaded ABDC A*, ABDC A, Nature & Science Local Article Pool', detail: 'Persistent local pool filled by Crossref sync across 72 flagship journals with zero-latency local filtering', targetTab: 'journals' },
   { id: 'ABDC-02', suite: 'ABDC & Nature/Science Pool', title: '0ms In-Memory Tier Filter (All / Nature & Science / ABDC A* / ABDC A)', detail: 'Selects strictly among already-downloaded articles without network round-trips', targetTab: 'journals' },
   { id: 'ABDC-03', suite: 'ABDC & Nature/Science Pool', title: '10 ABDC FoR & Multidisciplinary Field Filters', detail: 'Mgmt, Finance, Accounting, Economics, Marketing, IS, Operations, OB/HR, Entrep/IB, Nature & Science', targetTab: 'journals' },
   { id: 'ABDC-04', suite: 'ABDC & Nature/Science Pool', title: '72-Journal Searchable ABDC A*/A + Nature/Science ISSN Directory', detail: 'Verified ISSNs, publishers, tier badges, and per-journal local pool counts', targetTab: 'journals' },
@@ -1133,7 +1133,7 @@ export const LEAD_CORE_FEATURE_CATALOG: readonly AtlasFeatureItem[] = [
   { id: 'HOME-04', suite: 'Home Command Center Pro', title: 'Focus Sprint Intention & Distraction Parking Lot', detail: 'Declare sprint objective and park stray thoughts without breaking deep reading flow', targetTab: 'start' },
   { id: 'HOME-05', suite: 'Home Command Center Pro', title: 'Global Floating Quick-Capture Scratchpad (Alt+N)', detail: 'Capture fleeting notes with @citekey autocomplete from any tab and send to Obsidian or To-Dos', targetTab: 'quick_capture' },
   { id: 'HOME-06', suite: 'Home Command Center Pro', title: 'Super-Suite Workbench Launcher Grid on Home', detail: '1-click visual cards launching 3D Shelf, CPU AI, Obsidian, Notion, Anki, LibreOffice & PRISMA', targetTab: 'start' },
-  { id: 'HOME-07', suite: 'Home Command Center Pro', title: 'Instant Home ABDC A*/A + Nature/Science Tier Filter Strip', detail: 'Filter pre-downloaded flagship papers directly from Home with 0 network calls', targetTab: 'start' },
+  { id: 'HOME-07', suite: 'Home Command Center Pro', title: 'Instant Home ABDC A*/A + Nature/Science Tier Filter Strip', detail: 'Filter downloaded flagship papers directly from Home with 0 network calls', targetTab: 'start' },
   { id: 'LIB-01', suite: 'Library & Reader Pro', title: 'Smart Dynamic Library Collections (Saved Multi-Facet Views)', detail: '1-click smart folders for Recent Flagships, Starred Canon, Unread Inbox & Annotated Papers', targetTab: 'library' },
   { id: 'LIB-02', suite: 'Library & Reader Pro', title: 'JabRef-Style Batch Citekey Pattern Formatter & Collision Resolver', detail: 'Standardize citekeys across 4 scholarly naming conventions with live preview', targetTab: 'library' },
   { id: 'LIB-03', suite: 'Library & Reader Pro', title: 'Universal Raw Paste Importer (BibTeX / BibLaTeX / RIS / CSL-JSON)', detail: 'Parse and import raw bibliography records directly from clipboard paste', targetTab: 'library' },
@@ -1178,7 +1178,7 @@ export function openFeatureAtlasModal(opts: {
     wrap.innerHTML = `
       <div class="qiqqa-modal-window qiqqa-modal-card" style="width:min(940px,96vw);max-height:90vh;display:flex;flex-direction:column;">
         <div class="qiqqa-modal-titlebar">
-          <span>🧭 Folio Studio v1.0.0 — Interactive ${opts.allFeatures.length}-Feature Atlas (All 24 Looseleaf + 16 Classic Themes Counted as 1 Feature!)</span>
+          <span>🧭 Folio Studio v1.1.0 — Interactive ${opts.allFeatures.length}-Feature Atlas (All 24 Looseleaf + 16 Classic Themes Counted as 1 Feature!)</span>
           <button class="aug-small-btn" id="fam-close">✕</button>
         </div>
         <div style="padding:12px 14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:10px;overflow:hidden;flex:1;">

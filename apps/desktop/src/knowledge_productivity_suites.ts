@@ -8,6 +8,7 @@
 
 import type { DocRecord, SrsCardItem } from './bridge';
 import katex from 'katex';
+import { KNOWLEDGE_SUITE_FEATURE_CATALOG } from './suite_catalogs';
 
 // ============================================================================
 // 1. REQUIRED PUBLIC TYPES & 108-FEATURE CATALOG
@@ -34,125 +35,7 @@ export interface KnowledgeSuiteCtx {
   onToast: (msg: string) => void;
 }
 
-export const KNOWLEDGE_SUITE_FEATURE_CATALOG: readonly {
-  id: string;
-  title: string;
-  category: string;
-}[] = [
-  // --- Obsidian Vault, Zettelkasten, Dataview & JSONCanvas (38 features) ---
-  { id: 'obs-01', title: 'Luhmann Slip-Box Folder Hierarchy (00 Inbox .. 40 Daily Lab Logs)', category: 'Obsidian Vault' },
-  { id: 'obs-02', title: 'Custom Vault Folder Creation & Folder Reassignment', category: 'Obsidian Vault' },
-  { id: 'obs-03', title: 'Note Pinning & Pinned Slip-Box Quick Access', category: 'Obsidian Vault' },
-  { id: 'obs-04', title: '5 Scholarly Note Templates (Atomic Zettel, LitNote, MOC, Protocol, Lab Log)', category: 'Obsidian Vault' },
-  { id: 'obs-05', title: 'Full-Text Vault Search & #Tag / Maturity Status Filtering', category: 'Obsidian Vault' },
-  { id: 'obs-06', title: "Daily Research Note (Today's Lab Log) 1-Click Generator", category: 'Obsidian Vault' },
-  { id: 'obs-07', title: 'Interactive Monthly Mini-Calendar Picker with Lab Log Activity Dots', category: 'Obsidian Vault' },
-  { id: 'obs-08', title: 'Automatic Paper Reading Backlinks in Daily Lab Logs', category: 'Obsidian Vault' },
-  { id: 'obs-09', title: 'Split Live Markdown Editor + Academic Preview Workspace Modes', category: 'Obsidian Vault' },
-  { id: 'obs-10', title: 'Structured YAML Frontmatter Property Editor (tags, aliases, status, citekey)', category: 'Obsidian Vault' },
-  { id: 'obs-11', title: 'Raw YAML Frontmatter Block Bidirectional Sync', category: 'Obsidian Vault' },
-  { id: 'obs-12', title: 'Academic Markdown Formatting Toolbar (Bold, Highlight, Code, Math, Callout)', category: 'Obsidian Vault' },
-  { id: 'obs-13', title: 'Interactive / Slash Command Palette (/callout, /dataview, /math, /cite, /table, /transclude)', category: 'Obsidian Vault' },
-  { id: 'obs-14', title: 'Live [[WikiLinks]] Note & Alias Autocomplete Popover', category: 'Obsidian Vault' },
-  { id: 'obs-15', title: 'Live [[@citekey]] Library Paper Autocomplete & Direct PDF Jump', category: 'Obsidian Vault' },
-  { id: 'obs-16', title: 'Ghost WikiLink Creation (Click Unresolved [[Note]] to Instantiate Zettel)', category: 'Obsidian Vault' },
-  { id: 'obs-17', title: '![[Note Name]] Live Block Transclusion with Recursive Cycle Guard', category: 'Obsidian Vault' },
-  { id: 'obs-18', title: 'Scholarly Callout Blocks (> [!claim], [!evidence], [!warning], [!question], [!note], [!tip])', category: 'Obsidian Vault' },
-  { id: 'obs-19', title: 'Live KaTeX Inline ($...$) & Display ($$...$$) Equation Rendering', category: 'Obsidian Vault' },
-  { id: 'obs-20', title: 'Interactive Preview Task Checklists (- [ ] / - [x] Click-to-Toggle)', category: 'Obsidian Vault' },
-  { id: 'obs-21', title: 'Live Obsidian Dataview TABLE Query Executor over Vault Notes', category: 'Dataview & Graph' },
-  { id: 'obs-22', title: 'Live Obsidian Dataview LIST & TASK Query Executor', category: 'Dataview & Graph' },
-  { id: 'obs-23', title: 'Cross-Corpus Dataview Queries Directly Against Library @Papers (ctx.docs)', category: 'Dataview & Graph' },
-  { id: 'obs-24', title: 'Dataview WHERE Filtering (=, !=, >=, <=, contains) & SORT / LIMIT Clauses', category: 'Dataview & Graph' },
-  { id: 'obs-25', title: 'Backlinks Inspector with Surrounding Context Snippets', category: 'Dataview & Graph' },
-  { id: 'obs-26', title: 'Outgoing Links & Linked @Paper Provenance Inspector', category: 'Dataview & Graph' },
-  { id: 'obs-27', title: 'Unlinked Mentions Detector Across Vault Notes & Paper Citekeys', category: 'Dataview & Graph' },
-  { id: 'obs-28', title: '1-Click [Link] Button Converting Unlinked Text into [[WikiLink]] or [[@citekey]]', category: 'Dataview & Graph' },
-  { id: 'obs-29', title: 'Interactive SVG Force-Directed Graph of Notes + @Papers + #Tags', category: 'Dataview & Graph' },
-  { id: 'obs-30', title: 'Local 1-Hop & 2-Hop Ego-Neighborhood Graph Toggle', category: 'Dataview & Graph' },
-  { id: 'obs-31', title: 'Orphan Zettel Detector & Graph Node Drag/Click Navigation', category: 'Dataview & Graph' },
-  { id: 'obs-32', title: 'JSONCanvas 1.0 Infinite Visual Synthesis Board with Pan & Zoom', category: 'JSONCanvas' },
-  { id: 'obs-33', title: 'Draggable & Corner-Resizable Vault Note Cards & @Paper Cards on Canvas', category: 'JSONCanvas' },
-  { id: 'obs-34', title: '6-Palette Sticky Note Cards & Labeled Group Region Frames on Canvas', category: 'JSONCanvas' },
-  { id: 'obs-35', title: 'Interactive Labeled Directed Edges (supports, contradicts, extends, cites)', category: 'JSONCanvas' },
-  { id: 'obs-36', title: 'JSONCanvas 1.0 (.canvas) Export & Import Compliance', category: 'JSONCanvas' },
-  { id: 'obs-37', title: 'Markdown (.md) Single Note & Multi-Note Vault Bundle Export / Import', category: 'Obsidian Vault' },
-  { id: 'obs-38', title: '1-Click Literature Note Sync from Library Paper & Reader Highlights', category: 'Cross-Suite Bridge' },
-
-  // --- Notion / AFFiNE Relational Research Databases (35 features) ---
-  { id: 'not-01', title: 'Pre-Built Database 1: Publication & Revise-and-Resubmit (R&R) Pipeline', category: 'Notion Databases' },
-  { id: 'not-02', title: 'Pre-Built Database 2: Experiments & Empirical Runs Ledger', category: 'Notion Databases' },
-  { id: 'not-03', title: 'Pre-Built Database 3: Grants, Fellowships & Conference Deadlines', category: 'Notion Databases' },
-  { id: 'not-04', title: 'Pre-Built Database 4: Peer-Review Referee Queue & Scoring Matrix', category: 'Notion Databases' },
-  { id: 'not-05', title: 'Pre-Built Database 5: Qualitative Interview & IRB Case Tracker', category: 'Notion Databases' },
-  { id: 'not-06', title: '+ New Custom Scholarly Database Creator with Custom Schema', category: 'Notion Databases' },
-  { id: 'not-07', title: 'Dynamic Typed Property Schema Builder (+ Add Property Modal)', category: 'Notion Databases' },
-  { id: 'not-08', title: 'Status, Priority & Single-Select Color-Coded Pill Properties', category: 'Notion Databases' },
-  { id: 'not-09', title: 'Multi-Tag Property, Checkbox Property, Date Property & Numeric Property', category: 'Notion Databases' },
-  { id: 'not-10', title: 'Interactive 1-5 Star Scholarly Rating Property', category: 'Notion Databases' },
-  { id: 'not-11', title: '@Paper Relation Property Linking Database Rows Directly to ctx.docs PDFs', category: 'Notion Databases' },
-  { id: 'not-12', title: 'Deterministic Formula Engine: daysUntil(Date) Live Deadline Countdown', category: 'Notion Databases' },
-  { id: 'not-13', title: 'Deterministic Formula Engine: Weighted Score, Lift & Conditional Expressions', category: 'Notion Databases' },
-  { id: 'not-14', title: 'View 1 — Spreadsheet Table Grid with Inline Cell Editing Across All Types', category: 'Database Views' },
-  { id: 'not-15', title: 'Table Footer Column Aggregations (Count, Sum, Avg, Min, Max, % Done)', category: 'Database Views' },
-  { id: 'not-16', title: 'View 2 — Kanban Board Grouped by Status or Priority with Column WIP Counts', category: 'Database Views' },
-  { id: 'not-17', title: 'Kanban HTML5 Card Drag-and-Drop + 1-Click Left/Right Stage Move', category: 'Database Views' },
-  { id: 'not-18', title: 'View 3 — Monthly Calendar Plotting Selectable Date Properties & Day Quick-Add', category: 'Database Views' },
-  { id: 'not-19', title: 'View 4 — Gantt / Timeline Roadmap Bar Chart with Today Marker & Scale', category: 'Database Views' },
-  { id: 'not-20', title: 'View 5 — Scholarly Gallery Cards with Excerpts, Formulas & Checklist Progress', category: 'Database Views' },
-  { id: 'not-21', title: 'View 6 — Collapsible Grouped List View with Group Completion Ratios', category: 'Database Views' },
-  { id: 'not-22', title: 'Multi-Condition Filter Builder (AND / OR Rules Across Typed Columns)', category: 'Database Views' },
-  { id: 'not-23', title: 'Multi-Key Sort Builder (Ascending / Descending Chained Sorts)', category: 'Database Views' },
-  { id: 'not-24', title: 'Instant Database Full-Row Keyword Filter Search', category: 'Database Views' },
-  { id: 'not-25', title: 'Row Side-Peek Page Drawer with Full Property Inspector', category: 'Notion Databases' },
-  { id: 'not-26', title: 'Per-Row Action Sub-Checklist Inside Side-Peek Page Drawer', category: 'Notion Databases' },
-  { id: 'not-27', title: 'Per-Row Rich Markdown & KaTeX Research Memo Inside Side-Peek Drawer', category: 'Notion Databases' },
-  { id: 'not-28', title: '1-Click Promote Database Row & Memo into Linked Obsidian Vault Note', category: 'Cross-Suite Bridge' },
-  { id: 'not-29', title: 'RFC-4180 CSV Database Export & Quoted-Field CSV Import', category: 'Notion Databases' },
-  { id: 'not-30', title: 'GitHub-Flavored Markdown Table Export for Manuscripts', category: 'Notion Databases' },
-  { id: 'not-31', title: 'Full Database Schema + Rows JSON Export & Import', category: 'Notion Databases' },
-  { id: 'not-32', title: 'Row Duplication & Quick-Add inside Any Kanban Column or Calendar Cell', category: 'Database Views' },
-  { id: 'not-33', title: 'Cross-Database Upcoming Deadlines Aggregator for Start/Summary Telemetry', category: 'Cross-Suite Bridge' },
-  { id: 'not-34', title: 'Quick-Capture Kanban Task Injection from Universal Top Bar', category: 'Cross-Suite Bridge' },
-  { id: 'not-35', title: 'Direct Open Linked PDF from Table, Kanban, Gallery & Side-Peek', category: 'Cross-Suite Bridge' },
-
-  // --- Anki & FSRS-6 Spaced-Repetition Mastery Studio (35 features) ---
-  { id: 'ank-01', title: 'Hierarchical Parent::Child Deck Tree Explorer with Subdeck Rollups', category: 'Anki & FSRS-6' },
-  { id: 'ank-02', title: 'Pre-Built Research::Core Claims, Methods & Econometrics, Definitions & Equations Decks', category: 'Anki & FSRS-6' },
-  { id: 'ank-03', title: 'Custom Parent::Child Subdeck Creator & Per-Deck New / Learning / Due Counts', category: 'Anki & FSRS-6' },
-  { id: 'ank-04', title: 'Authentic FSRS-6 21-Weight Power-Law Memory Scheduler (Stability & Difficulty)', category: 'Anki & FSRS-6' },
-  { id: 'ank-05', title: 'Live Desired Retention Slider (75%..97%) Dynamically Rescaling Intervals', category: 'Anki & FSRS-6' },
-  { id: 'ank-06', title: 'Card Creator 1 — Basic Academic Q&A Card with KaTeX Math & Paper Link', category: 'Anki & FSRS-6' },
-  { id: 'ank-07', title: 'Card Creator 2 — Bidirectional Card Maker (Auto-Creates Forward + Reverse Cards)', category: 'Anki & FSRS-6' },
-  { id: 'ank-08', title: 'Card Creator 3 — Cloze Deletion Studio ({{c1::answer::hint}}) with 1-Click Wrap Cloze', category: 'Anki & FSRS-6' },
-  { id: 'ank-09', title: 'Card Creator 4 — Interactive Visual Image / Formula Occlusion Canvas Maker', category: 'Anki & FSRS-6' },
-  { id: 'ank-10', title: 'Rubber-Band Drag Rectangle Mask Drawing Over Diagrams, Causal DAGs & Equations', category: 'Anki & FSRS-6' },
-  { id: 'ank-11', title: '"Hide All, Guess One" Multi-Mask Occlusion Card Generator & Study Renderer', category: 'Anki & FSRS-6' },
-  { id: 'ank-12', title: 'Custom Image Upload for Visual Diagram Occlusion Cards', category: 'Anki & FSRS-6' },
-  { id: 'ank-13', title: '1-Click Auto-Generate Anki Deck from Any Library Paper Highlights & Abstract', category: 'Cross-Suite Bridge' },
-  { id: 'ank-14', title: 'Clickable "↗ Open Source PDF (p. X)" Provenance Jump During Active Review', category: 'Cross-Suite Bridge' },
-  { id: 'ank-15', title: 'Full FSRS Study Session with Again (1), Hard (2), Good (3), Easy (4) Shortcuts', category: 'Anki & FSRS-6' },
-  { id: 'ank-16', title: 'Live Next-Interval Preview Badges on All 4 Rating Buttons', category: 'Anki & FSRS-6' },
-  { id: 'ank-17', title: 'Undo Last Rating (Z) Full FSRS State & Streak Rollback Stack', category: 'Anki & FSRS-6' },
-  { id: 'ank-18', title: 'Bury Card Until Tomorrow (B) & Suspend Card (S) Queue Controls', category: 'Anki & FSRS-6' },
-  { id: 'ank-19', title: '4-Color Card Flagging (Red, Orange, Green, Blue) During Study & Browse', category: 'Anki & FSRS-6' },
-  { id: 'ank-20', title: 'Automatic Leech Detector (lapses >= 4) with Leech Badge & Browser Filter', category: 'Anki & FSRS-6' },
-  { id: 'ank-21', title: 'Custom Cram / Filtered Exam Mode (Study by Deck, Tag, Kind or Leeches Anytime)', category: 'Anki & FSRS-6' },
-  { id: 'ank-22', title: '365-Day Review Contribution Heatmap with Daily Streak & Best Streak', category: 'Anki & FSRS-6' },
-  { id: 'ank-23', title: '30-Day Due Forecast Stacked SVG Bar Chart', category: 'Anki & FSRS-6' },
-  { id: 'ank-24', title: 'Interactive FSRS-6 Retrievability Decay Curve R(t, S) SVG Plot', category: 'Anki & FSRS-6' },
-  { id: 'ank-25', title: 'Full Card Browser with Search, State/Leech/Flag Filters & Inline Editing', category: 'Anki & FSRS-6' },
-  { id: 'ank-26', title: 'Anki Desktop Tab-Separated (.txt) Deck Export & Import', category: 'Anki & FSRS-6' },
-  { id: 'ank-27', title: 'JSON .apkg-Manifest Full FSRS State & Occlusion Package Export / Import', category: 'Anki & FSRS-6' },
-  { id: 'ank-28', title: 'AnkiConnect (127.0.0.1:8765) Live JSON-RPC v6 Deck & Note Push', category: 'Anki & FSRS-6' },
-  { id: 'ank-29', title: 'Bidirectional Sync with Folio Bridge SrsCardItem[] Store (onMutateSrsCards)', category: 'Cross-Suite Bridge' },
-  { id: 'ank-30', title: 'Universal Quick-Capture Bar (Fleeting Note / Kanban Task / Anki Cloze Card)', category: 'Cross-Suite Bridge' },
-  { id: 'ank-31', title: 'Cross-Suite Summary Telemetry API (getKnowledgeSuiteSummaryMetrics)', category: 'Cross-Suite Bridge' },
-  { id: 'ank-32', title: 'Interactive 108-Feature Catalog Inspector & Searchable Suite Audit Modal', category: 'Cross-Suite Bridge' },
-  { id: 'ank-33', title: 'Full Knowledge Suite JSON Snapshot Backup & Restore', category: 'Cross-Suite Bridge' },
-  { id: 'ank-34', title: 'FSRS-6 Stability & Difficulty Distribution Telemetry Cards', category: 'Anki & FSRS-6' },
-  { id: 'ank-35', title: 'Promote Vault Highlight or Callout Claim Directly into FSRS Card', category: 'Cross-Suite Bridge' },
-] as const;
+export { KNOWLEDGE_SUITE_FEATURE_CATALOG };
 
 // ============================================================================
 // 2. INTERNAL PERSISTED STATE SCHEMA (`folio_knowledge_suites_v1`)
@@ -2245,9 +2128,23 @@ function ensureKnowledgeSuiteStyles(): void {
 // 5. REQUIRED PROGRAMMATIC EXPORTS (#4, #5, #6, #7)
 // ============================================================================
 
+/** v1.1.0: lets the research bus drop this module's cache after rewriting its stored payload. */
+export function invalidateKnowledgeSuiteCache(): void {
+  cachedSuiteState = null;
+}
+
+/** v1.1.0: true when a literature note already exists for this paper (by docId or citekey). */
+export function hasLiteratureNoteForDoc(doc: DocRecord): boolean {
+  const citekey = (doc.citekey || '').trim().toLowerCase();
+  return loadSuiteState().obsidian.notes.some(
+    (n) => n.frontmatter.docId === doc.id || (citekey.length > 0 && (n.frontmatter.citekey || '').toLowerCase() === citekey)
+  );
+}
+
 export function createOrUpdateLiteratureNoteForDoc(
   doc: DocRecord,
-  highlights?: { page: number; text: string; semanticLabel?: string; comment?: string }[]
+  highlights?: { page: number; text: string; semanticLabel?: string; comment?: string; provUrl?: string }[],
+  opts: { silent?: boolean } = {}
 ): { noteId: string; title: string } {
   const state = loadSuiteState();
   const citekey = (doc.citekey || doc.id.slice(0, 10)).trim();
@@ -2274,7 +2171,7 @@ export function createOrUpdateLiteratureNoteForDoc(
               ? 'question'
               : 'evidence';
       hlLines.push(
-        `> [!${calloutType}] Highlight (p. ${h.page})${h.semanticLabel ? ` — ${h.semanticLabel}` : ''}\n> "${h.text.trim()}"${h.comment ? `\n> *Reader Commentary*: ${h.comment.trim()}` : ''}`
+        `> [!${calloutType}] Highlight (${h.provUrl ? `[p. ${h.page} ↗](${h.provUrl})` : `p. ${h.page}`})${h.semanticLabel ? ` — ${h.semanticLabel}` : ''}\n> "${h.text.trim()}"${h.comment ? `\n> *Reader Commentary*: ${h.comment.trim()}` : ''}`
       );
     }
   } else {
@@ -2331,7 +2228,7 @@ ${preservedPersonal}
     };
     existing.body = syncedBody;
     existing.updatedAt = nowIso;
-    state.obsidian.activeNoteId = existing.id;
+    if (!opts.silent) state.obsidian.activeNoteId = existing.id;
     saveSuiteState(state);
     refreshActiveMountIfConnected();
     return { noteId: existing.id, title: existing.title };
@@ -2358,7 +2255,7 @@ ${preservedPersonal}
     state.obsidian.folders.push('10 Literature Notes');
   }
   state.obsidian.notes.unshift(created);
-  state.obsidian.activeNoteId = created.id;
+  if (!opts.silent) state.obsidian.activeNoteId = created.id;
   saveSuiteState(state);
   refreshActiveMountIfConnected();
   return { noteId: created.id, title: created.title };
@@ -3138,6 +3035,13 @@ function renderInlineAcademicMarkdown(
   // 2. Inline math $...$
   text = text.replace(/\$([^\s$](?:[^$\n]*?[^\s$])?)\$/g, (_m, expr: string) =>
     putToken(renderKatexSafe(expr, false))
+  );
+
+  // 2b. v1.1.0 provenance deep links [label](folio://doc/<id>?page=N&rect=…) back to the PDF
+  text = text.replace(/\[([^\]]+)\]\((folio:\/\/doc\/[^)\s]+)\)/g, (_m, label: string, url: string) =>
+    putToken(
+      `<a class="fks-citekey-link folio-prov-link" href="#" data-folio-prov="${escapeHtml(url)}" title="Open the exact PDF page and highlight">${escapeHtml(label)}</a>`
+    )
   );
 
   // 3. WikiLinks & @Citekey links [[target|alias]]
@@ -5979,7 +5883,7 @@ function renderNotionSubSuite(
       return `<div style="white-space:nowrap;">${[1, 2, 3, 4, 5]
         .map(
           (n) =>
-            `<span data-db-star="${rid}::${pid}::${n}" style="cursor:pointer;font-size:14px;color:${n <= stars ? '#f59e0b' : 'var(--q-muted)'};">★</span>`
+            `<span data-db-star="${rid}::${pid}::${n}" style="cursor:pointer;font-size:14px;color:${n <= stars ? 'var(--q-star)' : 'var(--q-muted)'};">★</span>`
         )
         .join('')}</div>`;
     }
@@ -6263,7 +6167,7 @@ function renderNotionSubSuite(
           return `<div class="fks-gallery-card">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
               <strong style="font-size:13px;cursor:pointer;" data-db-peek="${escapeHtml(r.id)}">${escapeHtml(String(r.cells.title ?? 'Untitled'))}</strong>
-              ${ratingProp ? `<span style="color:#f59e0b;font-size:12px;">${'★'.repeat(Math.max(0, Math.min(5, Number(r.cells[ratingProp.id]) || 0)))}</span>` : ''}
+              ${ratingProp ? `<span style="color:var(--q-star);font-size:12px;">${'★'.repeat(Math.max(0, Math.min(5, Number(r.cells[ratingProp.id]) || 0)))}</span>` : ''}
             </div>
             <div style="display:flex;gap:5px;flex-wrap:wrap;">
               ${statusProp && r.cells[statusProp.id] ? `<span class="fks-badge">${escapeHtml(String(r.cells[statusProp.id]))}</span>` : ''}
@@ -7873,19 +7777,19 @@ function renderAnkiSubSuite(
                   </div>
                   <div class="fks-rating-bar">
                     <button class="fks-rate-btn" data-ank-rate="1" style="border-color:#dc2626;">
-                      <span style="font-size:11px;color:#dc2626;">${escapeHtml(previews[1].label)}</span>
+                      <span style="font-size:11px;color:var(--q-danger-text);">${escapeHtml(previews[1].label)}</span>
                       <span>Again (1)</span>
                     </button>
                     <button class="fks-rate-btn" data-ank-rate="2" style="border-color:#d97706;">
-                      <span style="font-size:11px;color:#d97706;">${escapeHtml(previews[2].label)}</span>
+                      <span style="font-size:11px;color:var(--q-warn-text);">${escapeHtml(previews[2].label)}</span>
                       <span>Hard (2)</span>
                     </button>
                     <button class="fks-rate-btn" data-ank-rate="3" style="border-color:#059669;">
-                      <span style="font-size:11px;color:#059669;">${escapeHtml(previews[3].label)}</span>
+                      <span style="font-size:11px;color:var(--q-ok-text);">${escapeHtml(previews[3].label)}</span>
                       <span>Good (3)</span>
                     </button>
                     <button class="fks-rate-btn" data-ank-rate="4" style="border-color:#2563eb;">
-                      <span style="font-size:11px;color:#2563eb;">${escapeHtml(previews[4].label)}</span>
+                      <span style="font-size:11px;color:var(--q-info-text);">${escapeHtml(previews[4].label)}</span>
                       <span>Easy (4)</span>
                     </button>
                   </div>

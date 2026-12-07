@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Optional GitHub Release tag (e.g. v0.1.0) to attach built installers'
+        description: 'Optional GitHub Release tag (e.g. v1.1.0) to attach built installers'
         required: false
-        default: 'v0.1.0'
+        default: 'v1.1.0'
 
 permissions:
   contents: write
@@ -92,7 +92,7 @@ jobs:
             TAG="${{ github.event.inputs.tag_name }}"
           fi
           if [[ -z "${TAG}" || "${TAG}" == "main" ]]; then
-            TAG="v1.0.0"
+            TAG="v1.1.0"
           fi
           FILES=()
           while IFS= read -r -d '' f; do
@@ -106,6 +106,6 @@ jobs:
             gh release upload "$TAG" "${FILES[@]}" --clobber
           else
             gh release create "$TAG" "${FILES[@]}" \
-              --title "Folio Studio ${TAG} — 300+ Scholarly Research Features, 24 Looseleaf Palettes, Pre-Downloaded ABDC A*/A + Nature/Science Pool, 3D Paper Shelf, CPU Semantic AI & OSS Suites (Windows x64 & macOS)" \
-              --notes "Clean-sheet Rust + Tauri v2 Local Research OS (${TAG}): (1) 300+ verified scholarly research features (counting all 24 Looseleaf + 16 Classic themes strictly as 1 single feature); (2) 24 Looseleaf hand-drawn color combinations (16 daylight/botanical/studio + 8 nocturnal dark desk palettes) + Ruled/Dot-Grid/Graph/Plain paper customizers; (3) Pre-Downloaded ABDC (A* & A) + Nature & Science Local Article Pool across 72 flagship journals with <1ms zero-network local filtering & background Crossref batch sync; (4) Classic Qiqqa 3D Paper Shelf (Cover-Flow, 3D Stacks, 2.5D Topic Islands) & Litmaps/VOSviewer Citation Mapping Galaxy; (5) EmbeddingGemma-2 Matryoshka (128d–768d) CPU Semantic Search & Lightweight Local Research Copilot (with optional local Ollama / llama.cpp CPU bridge); (6) Integrated Open-Source Obsidian Vault (Dataview + JSONCanvas 1.0), Notion 6-View Relational Research Databases, Anki & FSRS-6 Mastery Studio (Cloze + Image Occlusion + AnkiConnect), LibreOffice-class Academic Writer Pro / Calc Statistical Sheet / Impress Slides & Posters (.fodt/.fods/.docx/.tex/.typ), and PRISMA 2020 + DerSimonian–Laird Random-Effects Forest/Funnel Meta-Analysis & GRIM/StatCheck Auditor."
+              --title "Folio Studio ${TAG}: Unified Research Graph, Studio Vault, Submission Desk & Open Discovery (Windows x64 & macOS)" \
+              --notes "Folio Studio ${TAG} (local-first Rust + Tauri v2). New in v1.1.0: (1) Research event bus: highlights, box notes, tags, reading stages and @citekey renames propagate to Obsidian literature notes, the Synthesis Matrix, Anki, Notion/Dataview and Writer Pro, each with one-click folio:// provenance back to the PDF page and rectangle; (2) Unified Studio Vault: every suite persists in the desktop SQLite vault (plus a portable studio-suites.json mirror) with one-file backup and preview-before-restore; (3) Submission Desk: journal compliance checks (word and abstract limits, anonymization audit, citation cross-check), milestone back-planning, writing streaks, velocity and co-author review packets; (4) Open Discovery: on-demand OpenAlex, Semantic Scholar, arXiv, PubMed and Unpaywall search cached locally and filterable offline; (5) Workspace customization: Streamlined / Standard / Full Expert toolbars, pinned tools, hideable suites, shortcut presets (Classic Qiqqa, Vim/Sioyek, Obsidian/VS Code, Zotero) with conflict detection, and saved split layouts; (6) WCAG AA contrast on all 40 palettes, visible focus rings, one-row status bar, code-split frontend. Classic Qiqqa muscle memory (F1 Home, Shift+F1 Configuration) and the Looseleaf default theme are unchanged."
           fi

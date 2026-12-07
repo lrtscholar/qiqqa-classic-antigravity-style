@@ -2,6 +2,7 @@
 // Typography / Scale / Density / PDF Paper Tint / Sioyek Reading Ruler) &
 // Universal Reshapable, Movable (Swap Left<->Right / Dock Bottom / Float), Reorderable Sidebars.
 
+import { ensureContrast, harmonizePaletteContrast } from './a11y_contrast';
 import { icon } from './icons';
 
 function escapeHtml(s: string): string {
@@ -934,7 +935,15 @@ function relativeLuminance(hex: string): number {
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
 }
 
+/**
+ * Resolves the active palette and lifts its ink (text, muted pencil, link) to WCAG AA
+ * (AAA for high-contrast themes) against every paper/desk surface it is painted on.
+ */
 export function resolveActivePalette(s: AppearanceSettings): ThemePaletteTokens {
+  return harmonizePaletteContrast(resolveRawPalette(s));
+}
+
+function resolveRawPalette(s: AppearanceSettings): ThemePaletteTokens {
   if (s.themeId !== 'custom') {
     return CURATED_THEMES.find((t) => t.id === s.themeId) ?? CURATED_THEMES[0];
   }
@@ -1012,6 +1021,13 @@ export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   root.style.setProperty('--q-bibtex-ok', pal.bibtexOk);
   root.style.setProperty('--q-bibtex-missing', pal.bibtexMissing);
   root.style.setProperty('--q-bibtex-err', pal.bibtexErr);
+  // Semantic status inks (ratings, FSRS intervals, pass/warn/fail) tuned to ≥ 4.5:1 on every surface.
+  const statusBgs = [pal.surface, pal.light, pal.verylight, pal.base];
+  root.style.setProperty('--q-star', ensureContrast(pal.scheme === 'dark' ? '#fbbf24' : '#b45309', statusBgs, 4.5));
+  root.style.setProperty('--q-danger-text', ensureContrast(pal.scheme === 'dark' ? '#f87171' : '#b91c1c', statusBgs, 4.5));
+  root.style.setProperty('--q-warn-text', ensureContrast(pal.scheme === 'dark' ? '#fbbf24' : '#b45309', statusBgs, 4.5));
+  root.style.setProperty('--q-ok-text', ensureContrast(pal.scheme === 'dark' ? '#4ade80' : '#15803d', statusBgs, 4.5));
+  root.style.setProperty('--q-info-text', ensureContrast(pal.scheme === 'dark' ? '#93c5fd' : '#1d4ed8', statusBgs, 4.5));
 
   // Looseleaf Stationer CSS tokens (--ll-*) so all 24 Looseleaf combinations render matching paper/desk/ink/marker!
   if (isLl) {

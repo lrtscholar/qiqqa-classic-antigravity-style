@@ -407,7 +407,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
             id: 'lc-btn-cpu-ai',
             iconName: 'sparkles',
             caption: 'CPU AI\nSearch',
-            tooltip: 'EmbeddingGemma-2 Matryoshka CPU Semantic Search & Grounded Research Copilot over this library.',
+            tooltip: 'Local CPU Semantic Search (hashed Matryoshka-style embeddings) & Grounded Research Copilot over this library.',
           })}
           ${renderToolbarButtonHtml({
             id: 'lc-btn-sniffer',
@@ -619,10 +619,10 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
                             <span title="Reading stage">${escapeHtml(d.reading_stage || 'Unread')}</span>
                             <span>-</span>
                             <span title="BibTeX Key">${escapeHtml(d.citekey || 'nokey')}</span>
-                            ${d.rating > 0 ? `<span>-</span><span style="color:#b45309;" title="Rating">${'★'.repeat(d.rating)}</span>` : ''}
+                            ${d.rating > 0 ? `<span>-</span><span style="color:var(--q-star);" title="Rating">${'★'.repeat(d.rating)}</span>` : ''}
                             <span>-</span>
                             <span title="Page count &amp; estimated reading duration">${d.page_or_spine_cnt} pp (~${estMins}m)</span>
-                            <button data-cat-fav="${escapeHtml(d.id)}" style="border:none;background:none;cursor:pointer;font-size:13px;padding:0 2px;color:${d.is_favourite ? '#d97706' : 'var(--q-muted)'};" title="Toggle Favourite">${d.is_favourite ? '★' : '☆'}</button>
+                            <button data-cat-fav="${escapeHtml(d.id)}" style="border:none;background:none;cursor:pointer;font-size:13px;padding:0 2px;color:${d.is_favourite ? 'var(--q-star)' : 'var(--q-muted)'};" title="Toggle Favourite">${d.is_favourite ? '★' : '☆'}</button>
                           </div>
                         </div>
                       </div>
@@ -946,7 +946,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         onClick: () => ctx.onOpenShelf3dTab?.(),
       },
       {
-        label: '🧠 EmbeddingGemma-2 CPU Semantic Search & Copilot',
+        label: '🧠 Local CPU Semantic Search & Copilot',
         iconName: 'sparkles',
         onClick: () => ctx.onOpenCpuAiTab?.(),
       },

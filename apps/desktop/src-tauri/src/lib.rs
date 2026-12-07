@@ -44,6 +44,30 @@ struct AppState {
     lan_listener_active: Arc<AtomicBool>,
 }
 
+/// Persists the unified studio-suite snapshot (Obsidian vault, Notion DBs, Anki decks, Writer,
+/// Calc, PRISMA, appearance & keymaps) into the vault's SQLite + portable `studio-suites.json`.
+#[tauri::command]
+fn save_studio_suite_snapshot(
+    state: State<'_, AppState>,
+    entries: BTreeMap<String, String>,
+    prune_missing: bool,
+) -> Result<folio_store::SuiteStateWriteSummary, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .save_studio_suite_snapshot(entries, prune_missing)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn load_studio_suite_snapshot(
+    state: State<'_, AppState>,
+) -> Result<folio_app::StudioSuitesBundle, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .load_studio_suite_snapshot()
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn get_studio_overview(state: State<'_, AppState>) -> Result<StudioOverview, String> {
     let engine = state.engine.lock().map_err(|e| e.to_string())?;
@@ -183,6 +207,18 @@ async fn fetch_journal_latest_works(
 ) -> Result<Vec<folio_citations::JournalWorkItem>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         folio_citations::fetch_journal_latest_works(&request).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// v1.1.0: proxies allow-listed open scholarly APIs (OpenAlex, Semantic Scholar, arXiv, PubMed,
+/// Unpaywall, doi.org) for sources whose servers do not send CORS headers to the webview.
+#[tauri::command]
+async fn fetch_open_scholarly_text(url: String, accept: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        folio_citations::fetch_open_scholarly_text(&url, accept.as_deref())
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1597,6 +1633,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            save_studio_suite_snapshot,
+            fetch_open_scholarly_text,
+            load_studio_suite_snapshot,
             get_studio_overview,
             bootstrap_studio_state,
             bootstrap_library_state,

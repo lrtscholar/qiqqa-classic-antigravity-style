@@ -440,7 +440,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
             id: 'sp-btn-cpu-ai',
             iconName: 'sparkles',
             caption: 'CPU AI',
-            tooltip: 'EmbeddingGemma-2 Matryoshka CPU Semantic Search & Lightweight Local Research Copilot (Grounded QA, Gap Radar, Reviewer #2).',
+            tooltip: 'Local CPU Semantic Search (hashed Matryoshka-style embeddings) & Lightweight Research Copilot (Grounded QA, Gap Radar, Reviewer #2).',
           })}
           ${renderToolbarButtonHtml({
             id: 'sp-btn-suites',
@@ -453,7 +453,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
             id: 'sp-btn-journals',
             iconName: 'journal',
             caption: unreadJournalCount > 0 ? `ABDC (${unreadJournalCount})` : 'ABDC Pool',
-            tooltip: 'Pre-Downloaded ABDC (A* & A) + Nature & Science Local Article Pool with <1ms instant filtering!',
+            tooltip: 'Downloaded ABDC (A* & A) + Nature & Science Local Article Pool with <1ms instant filtering!',
           })}
           ${renderToolbarButtonHtml({
             id: 'sp-btn-matrix',
@@ -591,7 +591,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
                   </div>
                   <div style="padding:7px;border:1px solid var(--q-verydark);background:var(--q-verylight);border-radius:4px;">
                     <strong>3. 3D Shelf, CPU Semantic AI &amp; Splits</strong><br/>
-                    Browse papers in 3D Cover-Flow, run EmbeddingGemma-2 Matryoshka CPU search, or split PDFs with Writer Pro!
+                    Browse papers in 3D Cover-Flow, run local CPU semantic search, or split PDFs with Writer Pro!
                   </div>
                   <button class="aug-small-btn primary" id="sp-quick-add" style="width:100%;margin-top:2px;">+ Add PDF / EPUB Files Now</button>
                   <button class="aug-small-btn" id="sp-quick-atlas" style="width:100%;">🧭 Browse 300+ Feature Atlas</button>
@@ -602,7 +602,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
                 <div style="font-size:11px;color:var(--q-muted);margin-bottom:8px;">Click any module to open as a dockable/splittable tab:</div>
                 <div style="display:flex;flex-direction:column;gap:5px;">
                   <button class="aug-small-btn primary" id="sp-ext-shelf3d" style="justify-content:flex-start;">📚 3D Paper Shelf &amp; Citation Galaxy</button>
-                  <button class="aug-small-btn" id="sp-ext-cpu-ai" style="justify-content:flex-start;">🧠 EmbeddingGemma-2 CPU AI &amp; Copilot</button>
+                  <button class="aug-small-btn" id="sp-ext-cpu-ai" style="justify-content:flex-start;">🧠 Local CPU Semantic AI &amp; Copilot</button>
                   <button class="aug-small-btn" id="sp-ext-obsidian" style="justify-content:flex-start;">💎 Obsidian Vault, Dataview &amp; Canvas</button>
                   <button class="aug-small-btn" id="sp-ext-notion" style="justify-content:flex-start;">🗂 Notion Relational Research Databases</button>
                   <button class="aug-small-btn" id="sp-ext-anki" style="justify-content:flex-start;">🃏 Anki &amp; FSRS-6 Mastery Studio (${ctx.dueCardsCount} due)</button>
@@ -742,7 +742,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
         onClick: () => ctx.onOpenShelf3dTab?.('citation_galaxy'),
       },
       {
-        label: '🧠 EmbeddingGemma-2 Matryoshka CPU Semantic Search & Copilot',
+        label: '🧠 Local CPU Semantic Search & Copilot',
         iconName: 'sparkles',
         onClick: () => ctx.onOpenCpuAiTab?.(),
       },
@@ -785,7 +785,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
         onClick: () => ctx.onOpenShelf3dTab?.('shelf3d'),
       },
       {
-        label: '🧠 EmbeddingGemma-2 CPU Semantic Search & Research Copilot',
+        label: '🧠 Local CPU Semantic Search & Research Copilot',
         iconName: 'sparkles',
         onClick: () => ctx.onOpenCpuAiTab?.(),
       },
@@ -881,7 +881,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
         onClick: () => openCustomizeHomeHubModal(hub, ctx.onRerender),
       },
       { label: 'Online Scholarly Search', iconName: 'globe', onClick: ctx.onOpenWebBrowser },
-      { label: 'About Qiqqa (Folio Rust Edition v1.0.0)', iconName: 'help', onClick: ctx.onOpenAbout },
+      { label: 'About Qiqqa (Folio Rust Edition v1.1.0)', iconName: 'help', onClick: ctx.onOpenAbout },
     ]);
   });
 
@@ -1043,13 +1043,13 @@ function renderHomeHubGrid(
             ${(
               [
                 ['wb-shelf3d', '📚 3D Shelf & Citation Galaxy', 'Cover-Flow, 3D Stacks, Litmaps Timeline & VOSviewer Clusters'],
-                ['wb-cpu-ai', '🧠 EmbeddingGemma-2 CPU AI', 'Matryoshka 128d–768d Hybrid Search, Grounded QA & Reviewer #2'],
+                ['wb-cpu-ai', '🧠 Local CPU Semantic AI', 'Matryoshka 128d–768d Hybrid Search, Grounded QA & Reviewer #2'],
                 ['wb-obsidian', '💎 Obsidian Vault & Canvas', '[[WikiLinks]], Dataview Queries, Force Graph & JSONCanvas 1.0'],
                 ['wb-notion', '🗂 Notion Research Databases', 'Table, Kanban, Gantt Roadmap, Calendar, Formulas & Rollups'],
                 ['wb-anki', `🃏 Anki & FSRS-6 Studio (${ctx.dueCardsCount} due)`, 'Cloze, Visual Image Occlusion, PDF Highlight Auto-Deck & .apkg'],
                 ['wb-writer', '🖋 LibreOffice Writer / Calc / Slides', 'Track Changes, Journal Templates, OLS Regression & Posters'],
                 ['wb-prisma', '📊 PRISMA & Meta-Analysis Lab', 'PRISMA 2020 SVG Flow, Forest/Funnel Plots & GRIM/StatCheck'],
-                ['wb-abdc', `📰 ABDC A*/A + Nature/Sci (${journalState.localPool.length})`, 'Pre-downloaded local pool across 72 top journals · <1ms filter'],
+                ['wb-abdc', `📰 ABDC A*/A + Nature/Sci (${journalState.localPool.length})`, 'Downloaded local pool across 72 top journals · <1ms filter'],
               ] as const
             )
               .map(
@@ -1327,7 +1327,7 @@ function renderHomeHubGrid(
       `;
     }
 
-    // 5. Pre-Downloaded ABDC (A* & A) + Nature & Science Instant Local Pool Filter Card
+    // 5. Downloaded ABDC (A* & A) + Nature & Science Instant Local Pool Filter Card
     const homeFilteredPool = filterDownloadedPoolSync(journalState, ctx.docs, {
       rankFilter: hub.homeJournalRank,
       fieldId: hub.homeJournalField,
@@ -1340,7 +1340,7 @@ function renderHomeHubGrid(
       <section class="q-hub-card q-home-card" data-hub-card="journal_watch" style="${gridColStyle}">
         <div class="q-hub-card-head">
           <span class="q-hub-card-title">
-            ${icon('journal', 15)} ABDC (A* &amp; A) + Nature &amp; Science Pre-Downloaded Pool —
+            ${icon('journal', 15)} ABDC (A* &amp; A) + Nature &amp; Science Downloaded Pool —
             <span style="color:var(--q-link);">${escapeHtml(hub.homeJournalRank === 'ALL' ? 'All Tiers' : hub.homeJournalRank)} · ${escapeHtml(activeFieldObj ? activeFieldObj.shortLabel : 'All 10 Fields')} (${homeFilteredPool.length}/${journalState.localPool.length})</span>
           </span>
           <div style="display:inline-flex;align-items:center;gap:6px;">
@@ -1847,7 +1847,7 @@ function openCustomizeHomeHubModal(hub: HomeHubPersistedState, onRerender: () =>
     libraries: 'Classic Qiqqa Library Banners & Smart Reading Queue',
     todos: 'Research To-Do List & Milestone Tracker',
     velocity: 'Research Velocity & 26-Week Contribution Heatmap',
-    journal_watch: 'ABDC (A* & A) + Nature & Science Pre-Downloaded Local Pool',
+    journal_watch: 'ABDC (A* & A) + Nature & Science Downloaded Local Pool',
   };
 
   const render = () => {

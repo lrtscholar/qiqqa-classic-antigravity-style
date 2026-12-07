@@ -109,7 +109,7 @@ export function getDocThemeSwatchGradient(
   themes: ExpeditionThemeDto[] | undefined
 ): string {
   if (!themes || themes.length === 0) {
-    return 'linear-gradient(180deg, #f1f5f9, #e2e8f0)';
+    return 'linear-gradient(180deg, var(--q-verylight), var(--q-base))';
   }
   const matching: string[] = [];
   themes.forEach((t, idx) => {
@@ -119,7 +119,7 @@ export function getDocThemeSwatchGradient(
   });
   if (matching.length === 0) {
     const fallbackColor = getQiqqaTopicColour(docIndex % themes.length, themes.length);
-    return `linear-gradient(180deg, ${fallbackColor} 0%, ${fallbackColor} 45%, #f5f5f5 45%, #f5f5f5 100%)`;
+    return `linear-gradient(180deg, ${fallbackColor} 0%, ${fallbackColor} 45%, var(--q-verylight) 45%, var(--q-verylight) 100%)`;
   }
   const step = 100 / matching.length;
   const stops = matching
@@ -854,7 +854,7 @@ export function renderDocumentMetadataControlsPanel(
                     .join('')}
                   <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;">
                     <button class="aug-small-btn" id="dm-bib-add-custom" style="font-size:10px;padding:1px 6px;" title="Add custom BibTeX field (e.g. jurisdiction, url, archivePrefix)">+ Custom Field</button>
-                    <button class="q-hyperlink" id="dm-bib-inline-swap" title="Switch between Structured Grid and Raw BibTeX" style="font-size:11px;font-weight:700;color:var(--accent-success, #15803d);text-decoration:none;">⇄ Raw BibTeX</button>
+                    <button class="q-hyperlink" id="dm-bib-inline-swap" title="Switch between Structured Grid and Raw BibTeX" style="font-size:11px;font-weight:700;color:var(--q-ok-text);text-decoration:none;">⇄ Raw BibTeX</button>
                   </div>`
                 }
                 ${
@@ -982,7 +982,7 @@ export function renderDocumentMetadataControlsPanel(
                         <div class="q-ann-mini" data-jump-p="${ba.page}" style="padding:5px 7px;margin-bottom:5px;border:1px solid var(--q-verydark);border-left:4px solid ${escapeHtml(ba.color)};background:var(--q-verylight);cursor:pointer;font-size:11px;border-radius:2px;">
                           <div style="display:flex;justify-content:space-between;font-weight:700;">
                             <span>■ Page ${ba.page} ■</span>
-                            ${ba.rating ? `<span style="color:#b45309;">${'★'.repeat(ba.rating)}</span>` : ''}
+                            ${ba.rating ? `<span style="color:var(--q-star);">${'★'.repeat(ba.rating)}</span>` : ''}
                           </div>
                           ${ba.text ? `<div style="margin-top:2px;">${escapeHtml(ba.text)}</div>` : ''}
                           ${ba.tags.length > 0 ? `<div style="font-size:10px;color:var(--q-link);margin-top:2px;">#${ba.tags.map(escapeHtml).join(' #')}</div>` : ''}

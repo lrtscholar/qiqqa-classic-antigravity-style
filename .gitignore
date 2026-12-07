@@ -6,3 +6,5 @@ apps/desktop/src-tauri/target
 *.sqlite-wal
 .DS_Store
 Thumbs.db
+apps/desktop/test-results
+apps/desktop/playwright-report

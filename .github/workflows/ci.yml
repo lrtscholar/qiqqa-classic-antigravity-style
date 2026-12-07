@@ -47,7 +47,7 @@ jobs:
         run: bash oracles/qiqqa-parity/verify_parity.sh ./target/release/folio-cli
 
   desktop-frontend:
-    name: Desktop UI Typecheck & Build
+    name: Desktop UI Typecheck, Build, Unit & Persona E2E
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,6 +60,22 @@ jobs:
           npm ci
           npm run typecheck
           npm run build
+      - name: Frontend unit tests (contrast, keymap, research bus, vault, submission desk)
+        working-directory: apps/desktop
+        run: npm run test:unit
+      - name: Install Playwright Chromium
+        working-directory: apps/desktop
+        run: npx playwright install --with-deps chromium
+      - name: Ten-persona Playwright suite (offline, WCAG AA, zero page errors)
+        working-directory: apps/desktop
+        run: npm run test:e2e
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: apps/desktop/playwright-report
+          retention-days: 7
 
   desktop-tauri-check:
     name: Tauri v2 Desktop Shell Check (${{ matrix.os }})

@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  eventToChord,
+  findKeymapConflicts,
+  isBareChord,
+  KEYMAP_PRESETS,
+  matchShortcut,
+  normalizeChord,
+  resolveKeymap,
+} from '../../src/keymap_core.ts';
+
+const ev = (key: string, mods: Partial<{ ctrl: boolean; meta: boolean; alt: boolean; shift: boolean }> = {}, code?: string) => ({
+  key,
+  code,
+  ctrlKey: Boolean(mods.ctrl),
+  metaKey: Boolean(mods.meta),
+  altKey: Boolean(mods.alt),
+  shiftKey: Boolean(mods.shift),
+});
+
+test('normalizeChord canonicalizes modifier order, aliases and macOS Cmd', () => {
+  assert.equal(normalizeChord('shift+ctrl+p'), 'Ctrl+Shift+P');
+  assert.equal(normalizeChord('cmd + k'), 'Ctrl+K');
+  assert.equal(normalizeChord('Shift+f1'), 'Shift+F1');
+  assert.equal(normalizeChord('alt+1'), 'Alt+1');
+  assert.equal(normalizeChord('ctrl+,'), 'Ctrl+,');
+  assert.equal(normalizeChord(''), '');
+});
+
+test('eventToChord maps keyboard events, keeping shifted punctuation glyphs', () => {
+  assert.equal(eventToChord(ev('k', { ctrl: true })), 'Ctrl+K');
+  assert.equal(eventToChord(ev('K', { meta: true, shift: true })), 'Ctrl+Shift+K');
+  assert.equal(eventToChord(ev('F1', { shift: true })), 'Shift+F1');
+  assert.equal(eventToChord(ev(':', { shift: true })), ':');
+  assert.equal(eventToChord(ev('¡', { alt: true }, 'Digit1')), 'Alt+1');
+  assert.equal(eventToChord(ev('Shift', { shift: true })), '');
+});
+
+test('Classic preset preserves Qiqqa muscle memory', () => {
+  const km = resolveKeymap('classic');
+  assert.equal(matchShortcut(km, 'F1'), 'home');
+  assert.equal(matchShortcut(km, 'Shift+F1'), 'config');
+  assert.equal(matchShortcut(km, 'Ctrl+Shift+Z'), 'popupInCite');
+  assert.equal(matchShortcut(km, 'Ctrl+K'), 'palette');
+  assert.equal(matchShortcut(km, 'Alt+N'), 'quickCapture');
+});
+
+test('every preset is conflict-free and keeps F1 / Shift+F1', () => {
+  for (const id of Object.keys(KEYMAP_PRESETS) as (keyof typeof KEYMAP_PRESETS)[]) {
+    const km = resolveKeymap(id);
+    assert.deepEqual(findKeymapConflicts(km), [], id);
+    assert.ok(km.home.includes('F1'), id);
+    assert.ok(km.config.includes('Shift+F1'), id);
+  }
+});
+
+test('presets switch palette chords (Obsidian Ctrl+P, Vim :)', () => {
+  assert.equal(matchShortcut(resolveKeymap('obsidian'), 'Ctrl+P'), 'palette');
+  assert.equal(matchShortcut(resolveKeymap('vim'), ':'), 'palette');
+  assert.equal(matchShortcut(resolveKeymap('zotero'), 'Ctrl+Shift+A'), 'popupInCite');
+});
+
+test('conflict detection flags duplicates and reserved editing chords', () => {
+  const km = resolveKeymap('classic', { sniffer: ['Ctrl+K'], find: ['Ctrl+C'] });
+  const conflicts = findKeymapConflicts(km);
+  assert.ok(conflicts.some((c) => c.chord === 'Ctrl+K' && c.reason === 'duplicate' && c.actions.includes('sniffer')));
+  assert.ok(conflicts.some((c) => c.chord === 'Ctrl+C' && c.reason === 'reserved'));
+});
+
+test('bare chords are recognized so they never fire while typing', () => {
+  assert.equal(isBareChord(':'), true);
+  assert.equal(isBareChord('Shift+L'), true);
+  assert.equal(isBareChord('Ctrl+K'), false);
+  assert.equal(isBareChord('Shift+F1'), false);
+  assert.equal(isBareChord('Alt+N'), false);
+});

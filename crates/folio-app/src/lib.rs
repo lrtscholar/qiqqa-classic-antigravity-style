@@ -109,6 +109,23 @@ pub enum AppError {
 
 pub type Result<T> = std::result::Result<T, AppError>;
 
+/// Portable mirror of every studio-suite payload, written next to `meta.sqlite` so a plain
+/// folder copy, Syncthing/Dropbox sync or zip backup of the vault captures the Obsidian vault,
+/// Notion databases, Anki decks, Writer manuscripts, Calc sheets and PRISMA protocols too.
+pub const STUDIO_SUITES_BUNDLE_FILE: &str = "studio-suites.json";
+pub const STUDIO_SUITES_BUNDLE_FORMAT: &str = "folio-studio-suites";
+pub const STUDIO_SUITES_BUNDLE_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StudioSuitesBundle {
+    pub format: String,
+    pub version: u32,
+    pub device_id: String,
+    pub hlc: String,
+    pub saved_at_ms: i64,
+    pub entries: std::collections::BTreeMap<String, String>,
+}
+
 /// Priority tiers matching the Phase 3 multi-core background worker architecture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum JobPriority {
@@ -171,6 +188,88 @@ pub struct StudioEngine {
 }
 
 impl StudioEngine {
+    /// Persists studio-suite payloads into SQLite (BLAKE3-deduplicated) and refreshes the portable
+    /// `studio-suites.json` mirror atomically. `prune_missing` makes the snapshot authoritative.
+    pub fn save_studio_suite_snapshot(
+        &mut self,
+        entries: std::collections::BTreeMap<String, String>,
+        prune_missing: bool,
+    ) -> Result<folio_store::SuiteStateWriteSummary> {
+        let hlc = self.clock.tick().to_sortable_string();
+        let summary = self.store.put_suite_states(&entries, &hlc, prune_missing)?;
+        if summary.written > 0 || summary.removed > 0 || !self.studio_suites_bundle_path().is_file()
+        {
+            self.write_studio_suites_mirror(&hlc)?;
+        }
+        Ok(summary)
+    }
+
+    /// Loads every persisted suite payload. When SQLite holds none (a vault restored from a
+    /// folder copy or another device), the portable mirror is imported first.
+    pub fn load_studio_suite_snapshot(&mut self) -> Result<StudioSuitesBundle> {
+        let mut records = self.store.list_suite_states()?;
+        if records.is_empty() {
+            let mirror = self.studio_suites_bundle_path();
+            if mirror.is_file() {
+                let raw = fs::read_to_string(&mirror)?;
+                let bundle: StudioSuitesBundle = serde_json::from_str(&raw).map_err(|e| {
+                    AppError::Publish(format!("invalid {STUDIO_SUITES_BUNDLE_FILE}: {e}"))
+                })?;
+                if bundle.format != STUDIO_SUITES_BUNDLE_FORMAT {
+                    return Err(AppError::Publish(format!(
+                        "unexpected bundle format {}",
+                        bundle.format
+                    )));
+                }
+                self.store
+                    .put_suite_states(&bundle.entries, &bundle.hlc, false)?;
+                records = self.store.list_suite_states()?;
+            }
+        }
+        let hlc = records
+            .iter()
+            .map(|r| r.hlc.clone())
+            .max()
+            .unwrap_or_default();
+        Ok(StudioSuitesBundle {
+            format: STUDIO_SUITES_BUNDLE_FORMAT.to_string(),
+            version: STUDIO_SUITES_BUNDLE_VERSION,
+            device_id: self.clock.device_id().to_string(),
+            hlc,
+            saved_at_ms: records.iter().map(|r| r.updated_at_ms).max().unwrap_or(0),
+            entries: records
+                .into_iter()
+                .map(|r| (r.suite_key, r.payload_json))
+                .collect(),
+        })
+    }
+
+    pub fn studio_suites_bundle_path(&self) -> PathBuf {
+        self.root.join(STUDIO_SUITES_BUNDLE_FILE)
+    }
+
+    fn write_studio_suites_mirror(&self, hlc: &str) -> Result<()> {
+        let records = self.store.list_suite_states()?;
+        let bundle = StudioSuitesBundle {
+            format: STUDIO_SUITES_BUNDLE_FORMAT.to_string(),
+            version: STUDIO_SUITES_BUNDLE_VERSION,
+            device_id: self.clock.device_id().to_string(),
+            hlc: hlc.to_string(),
+            saved_at_ms: folio_model::now_ms(),
+            entries: records
+                .into_iter()
+                .map(|r| (r.suite_key, r.payload_json))
+                .collect(),
+        };
+        let json = serde_json::to_vec_pretty(&bundle)
+            .map_err(|e| AppError::Publish(format!("serialize suites bundle: {e}")))?;
+        let path = self.studio_suites_bundle_path();
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, json)?;
+        fs::rename(&tmp, &path)?;
+        Ok(())
+    }
+
     /// Opens or initializes a self-contained portable Folio Studio workspace directory.
     pub fn open(studio_dir: impl AsRef<Path>) -> Result<Self> {
         let root = studio_dir.as_ref().to_path_buf();
@@ -3171,6 +3270,48 @@ pub use folio_model::DocKind as StudioDocKind;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn studio_suite_snapshot_persists_and_restores_from_portable_mirror() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut entries = std::collections::BTreeMap::new();
+        entries.insert(
+            "folio_knowledge_suites_v1".to_string(),
+            r##"{"vault":["# Lit note @smith2020"]}"##.to_string(),
+        );
+        entries.insert(
+            "folio_office_stats_lab_v1".to_string(),
+            r#"{"writer":{"title":"Draft"}}"#.to_string(),
+        );
+        {
+            let mut engine = StudioEngine::open(dir.path()).unwrap();
+            let s1 = engine
+                .save_studio_suite_snapshot(entries.clone(), true)
+                .unwrap();
+            assert_eq!(s1.written, 2);
+            let s2 = engine
+                .save_studio_suite_snapshot(entries.clone(), true)
+                .unwrap();
+            assert_eq!(s2.written, 0);
+            assert_eq!(s2.unchanged, 2);
+            let loaded = engine.load_studio_suite_snapshot().unwrap();
+            assert_eq!(loaded.entries, entries);
+            assert_eq!(loaded.format, STUDIO_SUITES_BUNDLE_FORMAT);
+            assert!(engine.studio_suites_bundle_path().is_file());
+        }
+
+        // Simulate copying only the portable mirror to a fresh vault on another machine.
+        let other = tempfile::tempdir().unwrap();
+        fs::copy(
+            dir.path().join(STUDIO_SUITES_BUNDLE_FILE),
+            other.path().join(STUDIO_SUITES_BUNDLE_FILE),
+        )
+        .unwrap();
+        let mut restored = StudioEngine::open(other.path()).unwrap();
+        let loaded = restored.load_studio_suite_snapshot().unwrap();
+        assert_eq!(loaded.entries, entries);
+        assert_eq!(restored.store().list_suite_states().unwrap().len(), 2);
+    }
 
     #[test]
     fn studio_engine_end_to_end_research_loop() {

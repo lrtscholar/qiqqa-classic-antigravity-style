@@ -897,6 +897,51 @@ pub fn fetch_text_url(url: &str) -> Result<String> {
         .map_err(|e| CitationError::Http(e.to_string()))
 }
 
+/// Open scholarly APIs the desktop shell may proxy for v1.1.0 multi-source discovery. Requests to
+/// any other host are refused so the webview can never turn this into a general-purpose fetcher.
+pub const OPEN_SCHOLARLY_HOSTS: &[&str] = &[
+    "api.openalex.org",
+    "api.semanticscholar.org",
+    "export.arxiv.org",
+    "eutils.ncbi.nlm.nih.gov",
+    "api.unpaywall.org",
+    "doi.org",
+    "api.crossref.org",
+];
+
+/// True when `url` is an `https://` URL on one of [`OPEN_SCHOLARLY_HOSTS`] (no credentials/ports).
+pub fn is_allowed_open_scholarly_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') || authority.contains(':') {
+        return false;
+    }
+    OPEN_SCHOLARLY_HOSTS
+        .iter()
+        .any(|h| authority.eq_ignore_ascii_case(h))
+}
+
+/// Fetches text from an allow-listed open scholarly API (optional `Accept` header for DOI CSL-JSON).
+pub fn fetch_open_scholarly_text(url: &str, accept: Option<&str>) -> Result<String> {
+    if !is_allowed_open_scholarly_url(url) {
+        return Err(CitationError::Http(format!(
+            "refused: {url} is not an allow-listed open scholarly API"
+        )));
+    }
+    let agent = scholarly_http_agent();
+    let mut req = agent.get(url);
+    if let Some(a) = accept {
+        req = req.header("Accept", a);
+    }
+    req.call()
+        .map_err(|e| CitationError::Http(e.to_string()))?
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| CitationError::Http(e.to_string()))
+}
+
 /// Live Crossref REST lookup by DOI returning normalized metadata + cited reference DOIs.
 pub fn fetch_crossref_by_doi(doi: &str) -> Result<(ScholarlyReference, Vec<String>)> {
     let clean = doi.trim().trim_start_matches("https://doi.org/");
@@ -1539,6 +1584,33 @@ pub fn lint_scholarly_reference(r: &ScholarlyReference) -> Vec<BibLintIssue> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_scholarly_allowlist_is_strict() {
+        assert!(is_allowed_open_scholarly_url(
+            "https://api.openalex.org/works?search=x"
+        ));
+        assert!(is_allowed_open_scholarly_url(
+            "https://export.arxiv.org/api/query?search_query=all:x"
+        ));
+        assert!(is_allowed_open_scholarly_url("https://doi.org/10.1/abc"));
+        assert!(!is_allowed_open_scholarly_url(
+            "http://api.openalex.org/works"
+        ));
+        assert!(!is_allowed_open_scholarly_url(
+            "https://evil.example/api.openalex.org"
+        ));
+        assert!(!is_allowed_open_scholarly_url(
+            "https://api.openalex.org.evil.example/works"
+        ));
+        assert!(!is_allowed_open_scholarly_url(
+            "https://user@api.openalex.org/works"
+        ));
+        assert!(!is_allowed_open_scholarly_url(
+            "https://api.openalex.org:8443/works"
+        ));
+        assert!(fetch_open_scholarly_text("https://example.com/", None).is_err());
+    }
 
     #[test]
     fn bibtex_jabref_ris_html_and_openalex_work() {

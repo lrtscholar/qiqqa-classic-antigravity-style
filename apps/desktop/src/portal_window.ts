@@ -2,8 +2,6 @@
 // 1. Sioyek Portals (`?view=portal&doc=<id>&page=<n>`)
 // 2. Popped-Out Split Workspace Panes (`?view=pane&kind=doc|word|sheet|note|ink|citnet&lib=...`)
 
-import './styles/studio.css';
-import './styles/qiqqa_classic.css';
 import {
   invokeDesktop,
   isTauriRuntime,

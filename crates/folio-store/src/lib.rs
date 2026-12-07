@@ -387,7 +387,43 @@ CREATE TABLE IF NOT EXISTS sync_watermarks (
     last_offset     INTEGER NOT NULL DEFAULT 0,
     last_hlc        TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS studio_suite_state (
+    suite_key       TEXT PRIMARY KEY,
+    payload_json    TEXT NOT NULL,
+    blake3_hex      TEXT NOT NULL,
+    hlc             TEXT NOT NULL DEFAULT '',
+    updated_at_ms   INTEGER NOT NULL
+) WITHOUT ROWID;
 "#;
+
+/// One persisted studio-suite payload (Obsidian vault, Notion DBs, Anki decks, Writer
+/// manuscripts, Calc sheets, PRISMA protocols, appearance, keymaps, ...).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SuiteStateRecord {
+    pub suite_key: String,
+    pub payload_json: String,
+    pub blake3_hex: String,
+    pub hlc: String,
+    pub updated_at_ms: i64,
+}
+
+/// Outcome of a batched suite-state upsert.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SuiteStateWriteSummary {
+    pub written: usize,
+    pub unchanged: usize,
+    pub removed: usize,
+}
+
+/// Suite keys must be short, printable identifiers (`folio_knowledge_suites_v1`).
+pub fn is_valid_suite_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 96
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.' || b == b':')
+}
 
 /// Local SQLite materialized store wrapping all 15 unified tables.
 pub struct StudioStore {
@@ -1670,6 +1706,106 @@ impl StudioStore {
         Ok(())
     }
 
+    /// Upserts suite payloads in one transaction. Payloads whose BLAKE3 digest is unchanged are
+    /// skipped so frequent autosaves stay cheap. When `prune_missing` is true, keys absent from
+    /// `entries` are removed (a full snapshot replaces the previous one).
+    pub fn put_suite_states(
+        &mut self,
+        entries: &BTreeMap<String, String>,
+        hlc: &str,
+        prune_missing: bool,
+    ) -> Result<SuiteStateWriteSummary> {
+        let mut summary = SuiteStateWriteSummary::default();
+        let now = now_ms();
+        let tx = self.conn.transaction()?;
+        {
+            let mut existing_stmt =
+                tx.prepare("SELECT blake3_hex FROM studio_suite_state WHERE suite_key = ?1")?;
+            let mut upsert = tx.prepare(
+                "INSERT INTO studio_suite_state (suite_key, payload_json, blake3_hex, hlc, updated_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(suite_key) DO UPDATE SET
+                   payload_json = excluded.payload_json,
+                   blake3_hex = excluded.blake3_hex,
+                   hlc = excluded.hlc,
+                   updated_at_ms = excluded.updated_at_ms",
+            )?;
+            for (key, payload) in entries {
+                if !is_valid_suite_key(key) {
+                    continue;
+                }
+                let digest = blake3::hash(payload.as_bytes()).to_hex().to_string();
+                let prev: Option<String> = existing_stmt
+                    .query_row(params![key], |r| r.get(0))
+                    .optional()?;
+                if prev.as_deref() == Some(digest.as_str()) {
+                    summary.unchanged += 1;
+                    continue;
+                }
+                upsert.execute(params![key, payload, digest, hlc, now])?;
+                summary.written += 1;
+            }
+            if prune_missing {
+                let mut keys_stmt = tx.prepare("SELECT suite_key FROM studio_suite_state")?;
+                let keys: Vec<String> = keys_stmt
+                    .query_map([], |r| r.get::<_, String>(0))?
+                    .collect::<std::result::Result<_, _>>()?;
+                for key in keys {
+                    if !entries.contains_key(&key) {
+                        tx.execute(
+                            "DELETE FROM studio_suite_state WHERE suite_key = ?1",
+                            params![key],
+                        )?;
+                        summary.removed += 1;
+                    }
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(summary)
+    }
+
+    pub fn get_suite_state(&self, key: &str) -> Result<Option<SuiteStateRecord>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT suite_key, payload_json, blake3_hex, hlc, updated_at_ms
+                 FROM studio_suite_state WHERE suite_key = ?1",
+                params![key],
+                |r| {
+                    Ok(SuiteStateRecord {
+                        suite_key: r.get(0)?,
+                        payload_json: r.get(1)?,
+                        blake3_hex: r.get(2)?,
+                        hlc: r.get(3)?,
+                        updated_at_ms: r.get(4)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    pub fn list_suite_states(&self) -> Result<Vec<SuiteStateRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT suite_key, payload_json, blake3_hex, hlc, updated_at_ms
+             FROM studio_suite_state ORDER BY suite_key ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(SuiteStateRecord {
+                suite_key: r.get(0)?,
+                payload_json: r.get(1)?,
+                blake3_hex: r.get(2)?,
+                hlc: r.get(3)?,
+                updated_at_ms: r.get(4)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
     /// Updates user reading stage, star rating, and favourite flag on an existing document.
     pub fn update_document_reading_meta(
         &self,
@@ -1850,6 +1986,60 @@ impl StudioStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suite_state_roundtrip_dedup_and_prune() {
+        let mut store = StudioStore::open_in_memory().unwrap();
+        let mut entries = BTreeMap::new();
+        entries.insert(
+            "folio_knowledge_suites_v1".to_string(),
+            r#"{"notes":[1]}"#.to_string(),
+        );
+        entries.insert(
+            "folio_office_stats_lab_v1".to_string(),
+            r#"{"writer":"draft"}"#.to_string(),
+        );
+        entries.insert("bad key with spaces".to_string(), "{}".to_string());
+        let s1 = store.put_suite_states(&entries, "hlc-1", false).unwrap();
+        assert_eq!(s1.written, 2);
+        assert_eq!(s1.unchanged, 0);
+
+        let s2 = store.put_suite_states(&entries, "hlc-2", false).unwrap();
+        assert_eq!(s2.written, 0);
+        assert_eq!(s2.unchanged, 2);
+
+        let rec = store
+            .get_suite_state("folio_knowledge_suites_v1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(rec.payload_json, r#"{"notes":[1]}"#);
+        assert_eq!(rec.hlc, "hlc-1");
+        assert_eq!(
+            rec.blake3_hex,
+            blake3::hash(br#"{"notes":[1]}"#).to_hex().to_string()
+        );
+
+        entries.remove("folio_office_stats_lab_v1");
+        entries.insert(
+            "folio_knowledge_suites_v1".to_string(),
+            r#"{"notes":[1,2]}"#.to_string(),
+        );
+        let s3 = store.put_suite_states(&entries, "hlc-3", true).unwrap();
+        assert_eq!(s3.written, 1);
+        assert_eq!(s3.removed, 1);
+        let all = store.list_suite_states().unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].hlc, "hlc-3");
+    }
+
+    #[test]
+    fn suite_key_validation() {
+        assert!(is_valid_suite_key("folio_cpu_ai_lab_v1"));
+        assert!(is_valid_suite_key("folio:keymap.v1"));
+        assert!(!is_valid_suite_key(""));
+        assert!(!is_valid_suite_key("../etc/passwd"));
+        assert!(!is_valid_suite_key(&"x".repeat(97)));
+    }
 
     #[test]
     fn blob_cas_roundtrip_and_dedup() {

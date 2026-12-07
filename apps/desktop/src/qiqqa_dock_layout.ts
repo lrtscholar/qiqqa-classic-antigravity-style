@@ -39,7 +39,9 @@ export type DockTabKind =
   | 'shelf3d'
   | 'cpu_ai'
   | 'knowledge_suite'
-  | 'office_stats';
+  | 'office_stats'
+  | 'open_discovery'
+  | 'submission_desk';
 
 export interface DockTab {
   id: string;
@@ -127,6 +129,10 @@ export interface DualTabbedLayoutCallbacks {
   onRenderPaneContent: (paneEl: HTMLElement, tab: DockTab) => void;
   onOpenCommandPalette?: () => void;
   onOpenAppearanceDrawer?: () => void;
+  /** v1.1.0: extra Split ▾ menu entries (saved named layouts, synchronized scrolling, ...). */
+  buildExtraSplitMenuEntries?: () => PopupMenuEntry[];
+  /** v1.1.0: fills the pinned-tools slot in the header with the user's pinned commands. */
+  onMountPinnedTools?: (slot: HTMLElement) => void;
 }
 
 export function renderDualTabbedLayout(
@@ -182,8 +188,9 @@ export function renderDualTabbedLayout(
                     </button>`
                   : ''
               }
+              <div class="dtl-pinned-tools" id="dtl-pinned-tools" role="toolbar" aria-label="Pinned tools"></div>
               <button class="dtl-top-pill" id="dtl-btn-cmdk" title="Find Any Command, Option, Theme, Tag, or Paper (Ctrl+K / Cmd+K)">
-                ${icon('command', 13)} <span>Commands</span> <kbd>Ctrl+K</kbd>
+                ${icon('command', 13)} <span>Commands</span> <kbd data-chord-for="palette">Ctrl+K</kbd>
               </button>
               <button class="dtl-top-pill" id="dtl-btn-quick-split" title="Split or Dock the Active Tab Side-by-Side, Top/Bottom, 2×2 Quarters, or Floating">
                 ${icon('split', 13)} <span>Split ▾</span>
@@ -417,7 +424,20 @@ export function renderDualTabbedLayout(
         }
       );
     }
+    const extra = cb.buildExtraSplitMenuEntries?.() ?? [];
+    if (extra.length > 0) entries.push({ kind: 'separator' }, ...extra);
     openPopupBelowButton(btnQuickSplit, entries);
+  });
+  const pinnedSlot = host.querySelector<HTMLElement>('#dtl-pinned-tools');
+  if (pinnedSlot) cb.onMountPinnedTools?.(pinnedSlot);
+  // Keep each group's active tab visible when its strip has to scroll (narrow windows, many tabs).
+  host.querySelectorAll<HTMLElement>('.dtl-tabs-scroll').forEach((strip) => {
+    const active = strip.querySelector<HTMLElement>('.dtl-tab.active');
+    if (!active) return;
+    const left = active.offsetLeft - strip.offsetLeft;
+    if (left < strip.scrollLeft || left + active.offsetWidth > strip.scrollLeft + strip.clientWidth) {
+      strip.scrollLeft = Math.max(0, left + active.offsetWidth - strip.clientWidth + 8);
+    }
   });
 
   // Wire draggable vertical & horizontal splitters

@@ -2637,9 +2637,9 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
         <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid var(--q-veryverydark);padding-bottom:8px;margin-bottom:12px;">
           <div>
             <div style="font-size:18px;font-weight:700;color:var(--q-link);">Qiqqa Configuration (Shift+F1)</div>
-            <div style="font-size:11.5px;color:var(--q-muted);">Classic Qiqqa System Preferences + 16-Theme Studio, Reshapable Sidebars, CPU Model Packs &amp; Sync Daemons</div>
+            <div style="font-size:11.5px;color:var(--q-muted);">Classic Qiqqa System Preferences + Theme Studio, Reshapable Sidebars, CPU Model Packs &amp; Sync Daemons</div>
           </div>
-          <span class="qiqqa-logo-sub">v0.7.0 · 0 Cloud LLMs</span>
+          <span class="qiqqa-logo-sub">v1.1.0 · 0 Cloud LLMs</span>
         </div>
 
         ${section(
@@ -2655,11 +2655,11 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
 
         ${section(
           'appearance',
-          '2. Appearance, 16 Curated Scholarly Themes & Reshapable Sidebars',
+          '2. Appearance, Themes & Reshapable Sidebars',
           `
           <div style="display:flex;flex-direction:column;gap:10px;">
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
-              <div style="font-weight:600;">16 Curated Desktop &amp; Reading Themes (Classic, Parchment, Botanical, Low-Light &amp; High-Contrast):</div>
+              <div style="font-weight:600;">Themes (24 Looseleaf + 16 Classic: parchment, botanical, low-light &amp; high-contrast):</div>
               <div style="display:flex;gap:6px;">
                 <button class="aug-small-btn primary" id="cfg-open-theme-drawer">${icon('palette', 13)} Open Live Custom Theme &amp; Sidebar Studio</button>
                 <button class="aug-small-btn" id="cfg-reset-sidebars">↺ Reset All Sidebar Sizes &amp; Positions</button>
@@ -2787,7 +2787,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
           '10. Optional Local CPU Model Packs (Permissive MIT / Apache-2.0 Hugging Face ONNX)',
           `
           <div style="display:flex;flex-direction:column;gap:6px;">
-            <div style="font-size:11px;color:var(--q-muted);">100% offline CPU inference with BLAKE3 integrity verification (EmbeddingGemma, ModernBERT-embed, Granite-Docling, PaddleOCR-VL, Kokoro-82M TTS):</div>
+            <div style="font-size:11px;color:var(--q-muted);">100% offline CPU inference with BLAKE3 integrity verification (Model2Vec Potion, BGE-small, PaddleOCR, Kokoro-82M TTS, Whisper; each pack shows its licence):</div>
             ${ctx.modelPacks
               .map((p) => {
                 const url = p.default_url ?? DEFAULT_MODEL_PACK_URLS[p.pack_id] ?? '';
