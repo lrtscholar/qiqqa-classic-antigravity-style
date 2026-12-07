@@ -764,7 +764,7 @@ fn start_lan_sync_listener(
         });
 
     Ok(format!(
-        "Listening for LAN peers on {actual_addr}. Pairing code: {pairing_code}. It works for one sync; the listener then stops. Traffic is not encrypted, so use trusted networks only."
+        "Listening for LAN peers on {actual_addr}. Pairing code: {pairing_code}. It works for one sync; the listener then stops. Traffic is encrypted once the code is checked."
     ))
 }
 

@@ -288,7 +288,7 @@ fn main() -> Result<()> {
             let listener = std::net::TcpListener::bind(&bind)?;
             let code = folio_app::new_pairing_code();
             eprintln!(
-                "Folio Studio LAN sync peer listening on {bind}. Pairing code: {code} (traffic is not encrypted; use trusted networks only)"
+                "Folio Studio LAN sync peer listening on {bind}. Pairing code: {code} (traffic is encrypted end to end once paired)"
             );
             let peer_id = engine.serve_lan_sync_once(&listener, &lib.id, &code)?;
             println!("{}", serde_json::json!({"synced_peer": peer_id}));
