@@ -8,13 +8,8 @@ import { studioCasUrl, isTauriRuntime, type DocRecord, type ExpeditionThemeDto }
 import { icon, type IconName } from './icons';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
 
-export function escapeHtml(s: string): string {
-  return s
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
+import { escapeHtml } from './html_util';
+export { escapeHtml };
 
 // Exact Qiqqa/Documents/Common/Choices.cs ReadingStages
 export const QIQQA_READING_STAGES: string[] = [

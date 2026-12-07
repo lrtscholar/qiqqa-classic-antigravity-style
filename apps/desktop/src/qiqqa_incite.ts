@@ -11,7 +11,6 @@ import {
   type DocumentMetadataPanelState,
 } from './qiqqa_widgets';
 
-
 // ============================================================================
 // 1. QIQQA INCITE (`InCiteControl.xaml` + `PopupInCite` + `ClusterEditor` + `CSLEditor`)
 // ============================================================================

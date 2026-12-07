@@ -4,7 +4,6 @@ import { type ScholarlySniffCandidate } from './crossref_core';
 import { escapeHtml, renderToolbarButtonHtml } from './qiqqa_widgets';
 import { searchCrossref } from './qiqqa_sniffer';
 
-
 // ============================================================================
 // 3. QIQQA WEB BROWSER & 12 SCHOLARLY SEARCHERS (`WebBrowserHostControl.xaml`)
 // ============================================================================

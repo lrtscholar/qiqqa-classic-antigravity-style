@@ -3,7 +3,6 @@
 import { icon } from './icons';
 import { escapeHtml } from './qiqqa_widgets';
 
-
 // ============================================================================
 // 5. QIQQA SPEEDREAD MODAL (`SpeedReadControl.xaml` — #FFFFEE Cream RSVP)
 // ============================================================================

@@ -6,11 +6,9 @@ import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
 import { escapeHtml, formatDocBibtex, renderToolbarButtonHtml, type DocExtraUserMeta } from './qiqqa_widgets';
 import { getOrBuildSyntheticPdfBytes } from './synthetic_pdf';
 
-
 // ============================================================================
 // 2. QIQQA BIBTEX SNIFFER (`GoogleBibTexSnifferControl.xaml`, Ctrl+B)
 // ============================================================================
-
 
 export interface QiqqaSnifferState {
   currentDocId: string;

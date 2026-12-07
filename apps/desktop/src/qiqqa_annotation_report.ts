@@ -13,7 +13,6 @@ import {
 } from './qiqqa_widgets';
 import { formatSingleAuthorShort } from './qiqqa_incite';
 
-
 // ============================================================================
 // 4. QIQQA ANNOTATION REPORT OPTIONS MODAL & VIEWER TAB
 // ============================================================================

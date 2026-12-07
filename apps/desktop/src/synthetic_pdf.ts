@@ -4,7 +4,8 @@
 
 import type { DocRecord, LibraryRecord } from './bridge';
 import { icon } from './icons';
-import { escapeHtml, type DocExtraUserMeta } from './qiqqa_widgets';
+import { escapeHtml } from './html_util';
+import type { DocExtraUserMeta } from './qiqqa_widgets';
 
 export { getOrBuildSyntheticPdfBytes } from './synthetic_pdf_core';
 
