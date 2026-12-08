@@ -79,40 +79,68 @@ export function adoptLegacyNotes(notes: NoteRecord[]): number {
 /** A desktop-store card with what the Anki studio keeps beside it. */
 export interface LegacyCardInput {
   card: SrsCardItem;
+  /** The desktop deck id, when `card.deck_id` already holds the deck's name. */
+  rawDeckId?: string;
   suspended?: boolean;
   lastReviewMs?: number | null;
   ankiGuid?: string | null;
   occlusionImageDataUrl?: string;
   occlusionRects?: OcclusionMaskRect[];
+  activeMaskId?: string;
 }
 
-/** Marker stored once every desktop card has been moved (the full list is read only once). */
-export const ALL_DESKTOP_CARDS_KEY = 'cards:all-v1';
+/** Tag an earlier build put on desktop cards it copied into the studio; it says nothing to the user. */
+const OLD_SYNC_TAG = 'bridge-sync';
 
-export function desktopCardsAdopted(): boolean {
-  return (loadSuiteState().legacyImported ?? []).includes(ALL_DESKTOP_CARDS_KEY);
+/**
+ * Desktop card ids not yet moved into the Anki studio. Each card is tracked by id, so cards the
+ * desktop engine gains later (LAN sync, an .apkg import) are still picked up.
+ */
+export function pendingLegacyCardIds(ids: string[]): string[] {
+  const done = imported(loadSuiteState());
+  return ids.filter((id) => id && !done.has(`card:${id}`));
 }
 
 /**
- * Adopts cards from the desktop store into the Anki studio (once per card). With `complete`, the
- * list was every desktop card, so the store remembers that the move is done.
+ * Adopts cards from the desktop store into the Anki studio (once per card). A card an earlier build
+ * already copied gets its deck name, suspension, last review, Anki GUID and occlusion filled in.
  */
-export function adoptLegacyCards(inputs: (LegacyCardInput | SrsCardItem)[], complete = false): number {
+export function adoptLegacyCards(inputs: (LegacyCardInput | SrsCardItem)[]): number {
   const st = loadSuiteState();
   const done = imported(st);
-  const known = new Set(st.anki.cards.map((c) => c.id));
+  const byId = new Map(st.anki.cards.map((c) => [c.id, c]));
   const keys: string[] = [];
   let added = 0;
+  let filled = false;
   for (const raw of inputs) {
     const input: LegacyCardInput = 'card' in raw ? raw : { card: raw };
     const c = input.card;
     const key = `card:${c.id}`;
     if (!c.id || done.has(key)) continue;
     keys.push(key);
-    if (known.has(c.id)) continue;
     const deck = c.deck_id && c.deck_id !== 'default' ? c.deck_id : DEFAULT_ANKI_DECK;
-    st.anki.cards.push({ ...c, deck_id: deck });
     if (!st.anki.decks.includes(deck)) st.anki.decks.push(deck);
+    const existing = byId.get(c.id);
+    if (existing) {
+      if (deck !== existing.deck_id && (existing.deck_id === input.rawDeckId || existing.deck_id === 'default')) {
+        existing.deck_id = deck;
+        filled = true;
+      }
+      const m = st.anki.cardMeta[existing.id];
+      if (m) {
+        if (m.tags.includes(OLD_SYNC_TAG)) m.tags = m.tags.filter((t) => t !== OLD_SYNC_TAG);
+        if (input.suspended) m.suspended = true;
+        if (input.lastReviewMs) m.lastReviewMs ??= input.lastReviewMs;
+        if (input.ankiGuid) m.ankiGuid ??= input.ankiGuid;
+        if (input.occlusionRects?.length && !m.occlusionRects?.length) {
+          m.occlusionRects = input.occlusionRects;
+          m.activeMaskId = input.activeMaskId ?? input.occlusionRects[0].id;
+        }
+        if (input.occlusionImageDataUrl) m.occlusionImageDataUrl ??= input.occlusionImageDataUrl;
+      }
+      continue;
+    }
+    st.anki.cards.push({ ...c, deck_id: deck });
     st.anki.cardMeta[c.id] ??= {
       tags: [],
       flag: 'none',
@@ -121,16 +149,24 @@ export function adoptLegacyCards(inputs: (LegacyCardInput | SrsCardItem)[], comp
       createdAtMs: Date.now(),
       ...(input.lastReviewMs ? { lastReviewMs: input.lastReviewMs } : {}),
       ...(input.ankiGuid ? { ankiGuid: input.ankiGuid } : {}),
-      ...(input.occlusionRects?.length ? { occlusionRects: input.occlusionRects, activeMaskId: input.occlusionRects[0].id } : {}),
+      ...(input.occlusionRects?.length
+        ? {
+            occlusionRects: input.occlusionRects,
+            activeMaskId: input.activeMaskId ?? input.occlusionRects[0].id,
+          }
+        : {}),
       ...(input.occlusionImageDataUrl ? { occlusionImageDataUrl: input.occlusionImageDataUrl } : {}),
     };
-    known.add(c.id);
+    byId.set(c.id, c);
     added++;
   }
-  if (complete) keys.push(ALL_DESKTOP_CARDS_KEY);
+  // Decks named by a desktop id that no card uses any more were placeholders for the real name.
+  const used = new Set(st.anki.cards.map((c) => c.deck_id));
+  const rawIds = new Set(inputs.map((r) => ('card' in r ? r.rawDeckId : undefined)).filter(Boolean));
+  st.anki.decks = st.anki.decks.filter((d) => used.has(d) || !rawIds.has(d) || d === DEFAULT_ANKI_DECK);
   markImported(st, keys);
   if (keys.length) saveSuiteState(st);
-  if (added) notifyCards(st);
+  if (added || filled) notifyCards(st);
   return added;
 }
 

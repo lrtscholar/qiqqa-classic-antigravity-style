@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   ankiConnectPort,
+  ankiNoteMissing,
+  describeMerge,
+  markExported,
   markSent,
   planAnkiSend,
   ankiHtmlToText,
@@ -45,7 +48,7 @@ test('merging adds new notes and updates the card that came from the same note',
     { guid: 'g2', deck: '', cloze: false, front: 'Q', back: 'A', tags: [], extraFields: [['Source', 'Smith <i>2020</i>']] },
     { guid: 'g3', deck: '', cloze: false, front: '', back: '', tags: [] },
   ], 'deck.apkg', 1000);
-  assert.deepEqual(first, { added: 2, updated: 0, unchanged: 0, conflicts: 0 });
+  assert.deepEqual(first, { added: 2, updated: 0, unchanged: 0, conflicts: 0, conflictCards: [] });
   assert.ok(st.decks.includes('Bio::Cells'));
   const q = st.cards.find((c) => c.front === 'Q')!;
   assert.equal(q.back, 'A');
@@ -56,7 +59,7 @@ test('merging adds new notes and updates the card that came from the same note',
     { guid: '', deck: 'Bio::Cells', cloze: true, front: '{{c1::ATP}} synthase', back: '', tags: ['bio'], ankiNoteId: 7, modifiedS: 20 },
     { guid: 'g2', deck: '', cloze: false, front: 'Q', back: 'A', tags: [], extraFields: [['Source', 'Smith 2020']] },
   ], 'pull', 2000);
-  assert.deepEqual(again, { added: 0, updated: 1, unchanged: 1, conflicts: 0 });
+  assert.deepEqual(again, { added: 0, updated: 1, unchanged: 1, conflicts: 0, conflictCards: [] });
   const cl = st.cards.find((c) => c.card_kind === 'cloze')!;
   assert.equal(cl.front, '{{c1::ATP}} synthase');
   assert.equal(st.cardMeta[cl.id].ankiMod, 20);
@@ -131,4 +134,132 @@ test('occlusion snapshots are capped at 1600px on the long side', async () => {
   const { snapshotSize } = await import('../../src/snapshot_size');
   assert.deepEqual(snapshotSize(1000, 1300), { width: 1000, height: 1300 });
   assert.deepEqual(snapshotSize(1958, 2534), { width: 1236, height: 1600 });
+});
+
+test('a card exported to .apkg and edited here is not overwritten by re-importing that deck', () => {
+  const anki = emptyAnkiState();
+  anki.cards.push({
+    id: 'x1',
+    deck_id: 'Default',
+    card_kind: 'basic',
+    source_label: 'Folio',
+    front: 'Old question',
+    back: 'Answer',
+    stability: 0,
+    difficulty: 5,
+    reps: 0,
+    lapses: 0,
+    state: 0,
+    due_at_ms: 0,
+  });
+  anki.cardMeta.x1 = {
+    tags: [],
+    flag: 'none',
+    suspended: false,
+    buriedUntilDay: null,
+    createdAtMs: 0,
+  };
+  const { notes } = cardsToAnkiNotes(anki.cards, anki.cardMeta);
+  markExported(anki.cardMeta.x1, anki.cards[0], notes[0]);
+  anki.cards[0].front = 'New question';
+  const res = mergeAnkiNotes(anki, notes, 'deck.apkg');
+  assert.equal(res.conflicts, 1);
+  assert.equal(anki.cards[0].front, 'New question');
+  assert.match(describeMerge(res, 'Imported deck.apkg'), /"New question"/);
+  // An edit made only in Anki is taken.
+  const fresh = emptyAnkiState();
+  fresh.cards.push({ ...anki.cards[0], front: 'Old question' });
+  fresh.cardMeta.x1 = {
+    tags: [],
+    flag: 'none',
+    suspended: false,
+    buriedUntilDay: null,
+    createdAtMs: 0,
+  };
+  markExported(fresh.cardMeta.x1, fresh.cards[0], notes[0]);
+  const edited = [{ ...notes[0], back: 'Better answer' }];
+  assert.equal(mergeAnkiNotes(fresh, edited, 'deck.apkg').updated, 1);
+  assert.equal(fresh.cards[0].back, 'Better answer');
+});
+
+test('a linked card with no record of its last sync that differs is kept and named as a conflict', () => {
+  const anki = emptyAnkiState();
+  anki.cards.push({
+    id: 'y1',
+    deck_id: 'Default',
+    card_kind: 'basic',
+    source_label: 'Folio',
+    front: 'Mine',
+    back: 'A',
+    stability: 0,
+    difficulty: 5,
+    reps: 0,
+    lapses: 0,
+    state: 0,
+    due_at_ms: 0,
+  });
+  anki.cardMeta.y1 = {
+    tags: [],
+    flag: 'none',
+    suspended: false,
+    buriedUntilDay: null,
+    createdAtMs: 0,
+    ankiGuid: 'g-y1',
+  };
+  const res = mergeAnkiNotes(
+    anki,
+    [
+      {
+        guid: 'g-y1',
+        deck: 'Default',
+        cloze: false,
+        front: 'Theirs',
+        back: 'A',
+        tags: [],
+      },
+    ],
+    'x'
+  );
+  assert.equal(res.conflicts, 1);
+  assert.deepEqual(res.conflictCards, ['Mine']);
+  assert.equal(anki.cards[0].front, 'Mine');
+});
+
+test('a tag change alone is sent to Anki', () => {
+  const anki = emptyAnkiState();
+  anki.cards.push({
+    id: 't1',
+    deck_id: 'Default',
+    card_kind: 'basic',
+    source_label: 'Folio',
+    front: 'Q',
+    back: 'A',
+    stability: 0,
+    difficulty: 5,
+    reps: 0,
+    lapses: 0,
+    state: 0,
+    due_at_ms: 0,
+  });
+  anki.cardMeta.t1 = {
+    tags: ['old'],
+    flag: 'none',
+    suspended: false,
+    buriedUntilDay: null,
+    createdAtMs: 0,
+  };
+  const first = planAnkiSend(anki.cards, anki.cardMeta);
+  markSent(anki.cardMeta.t1, anki.cards[0], 99, first.add[0].fields);
+  assert.equal(planAnkiSend(anki.cards, anki.cardMeta).unchanged, 1);
+  anki.cardMeta.t1.tags = ['old', 'new tag'];
+  const plan = planAnkiSend(anki.cards, anki.cardMeta);
+  assert.equal(plan.update.length, 1);
+  assert.deepEqual(plan.update[0].note.tags, ['old', 'new_tag']);
+});
+
+test('only a note Anki no longer has is re-added after a failed update', () => {
+  assert.equal(ankiNoteMissing([{}]), true);
+  assert.equal(ankiNoteMissing([]), true);
+  assert.equal(ankiNoteMissing([null]), true);
+  assert.equal(ankiNoteMissing([{ noteId: 42, fields: {} }]), false);
 });

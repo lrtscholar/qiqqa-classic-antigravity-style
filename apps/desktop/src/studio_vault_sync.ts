@@ -118,3 +118,24 @@ export class SuiteVaultSync {
     return { ...res, pruned: prune };
   }
 }
+
+/**
+ * True once `sync` holds the vault's suites, so a save cannot overwrite vault data this window never
+ * loaded. After a timeout it waits up to `waitMs` for the late load, then answers read-only (false).
+ */
+export async function waitForVaultWrites(
+  sync: { hydration: HydrationState; lateLoad: Promise<void> | null },
+  waitMs: number
+): Promise<boolean> {
+  if (sync.hydration === 'timed-out' && sync.lateLoad) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      sync.lateLoad.catch(() => undefined),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, waitMs);
+      }),
+    ]);
+    if (timer !== undefined) clearTimeout(timer);
+  }
+  return sync.hydration === 'ok';
+}

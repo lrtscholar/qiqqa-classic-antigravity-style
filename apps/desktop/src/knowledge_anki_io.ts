@@ -10,7 +10,9 @@ import {
 } from './bridge';
 import {
   ankiConnectPort,
+  ankiNoteMissing,
   cardsToAnkiNotes,
+  markExported,
   describeMerge,
   markSent,
   mergeAnkiNotes,
@@ -131,7 +133,7 @@ export function wireAnkiExportImport({
   });
 
   host.querySelector('#ank-export-apkg')?.addEventListener('click', () => {
-    void exportApkg(anki, ctx);
+    void exportApkg(anki, ctx, state);
   });
 
   host.querySelector('#ank-export-backup')?.addEventListener('click', () => {
@@ -291,18 +293,24 @@ export function wireAnkiExportImport({
         await ankiConnect(anki, 'createDeck', { deck: dk });
       }
       let updated = 0;
+      const failed: string[] = [];
       const readd: typeof plan.add = [];
       for (const u of plan.update) {
         try {
           await ankiConnect(anki, 'updateNoteFields', { note: { id: u.noteId, fields: u.fields } });
+          await ankiConnect(anki, 'updateNoteTags', { note: u.noteId, tags: u.note.tags });
           markSent(metaOf(u.card.id), u.card, u.noteId, u.fields);
           updated++;
-        } catch {
-          // The note was deleted in Anki: send the card again as a new note.
-          const m = metaOf(u.card.id);
-          delete m.ankiNoteId;
-          const { notes } = cardsToAnkiNotes([u.card], anki.cardMeta);
-          if (notes[0]) readd.push({ card: u.card, note: notes[0], fields: u.fields });
+        } catch (err) {
+          // Only a note Anki no longer has is sent again as a new note. Any other refusal (the note
+          // open in Anki's editor, a changed note type) is reported and the link is kept.
+          const infos = await ankiConnect<unknown>(anki, 'notesInfo', { notes: [u.noteId] });
+          if (ankiNoteMissing(infos)) {
+            delete metaOf(u.card.id).ankiNoteId;
+            readd.push({ card: u.card, note: u.note, fields: u.fields });
+          } else {
+            failed.push(`"${u.card.front.split('\n')[0].slice(0, 40)}" (${err instanceof Error ? err.message : String(err)})`);
+          }
         }
       }
       const toAdd = [...plan.add, ...readd];
@@ -328,6 +336,9 @@ export function wireAnkiExportImport({
       log(
         `Sent to Anki: ${added} added, ${updated} updated, ${plan.unchanged} unchanged and not sent` +
           (refused ? `, ${refused} refused by Anki (duplicates or a missing note type)` : '') +
+          (failed.length
+            ? `; Anki did not take the changes to ${failed.length} linked card(s), try again with the note closed in Anki: ${failed.slice(0, 3).join(', ')}`
+            : '') +
           (plan.skippedOcclusion ? `; ${plan.skippedOcclusion} image-occlusion card(s) stay in Folio` : '') +
           '.'
       );
@@ -359,7 +370,7 @@ export function wireAnkiExportImport({
   });
 }
 
-async function exportApkg(anki: AnkiSuiteState, ctx: KnowledgeSuiteCtx): Promise<void> {
+async function exportApkg(anki: AnkiSuiteState, ctx: KnowledgeSuiteCtx, state: PersistedKnowledgeSuitesState): Promise<void> {
   if (!isTauriRuntime()) {
     ctx.onToast('Anki .apkg files are written by the desktop app. Here, use Export TSV: Anki imports it with File › Import.');
     return;
@@ -379,6 +390,14 @@ async function exportApkg(anki: AnkiSuiteState, ctx: KnowledgeSuiteCtx): Promise
   if (!outputPath) return;
   const res = await desktopStep<number>('export_anki_package', { notes, outputPath }, 'write the Anki package', ctx.onToast);
   if (!res.ok) return;
+  const sent = subset.filter((c) => c.card_kind !== 'image_occlusion');
+  notes.forEach((note, i) => {
+    const card = sent[i];
+    if (!card) return;
+    anki.cardMeta[card.id] ??= { tags: [], flag: 'none', suspended: false, buriedUntilDay: null, createdAtMs: Date.now() };
+    markExported(anki.cardMeta[card.id], card, note);
+  });
+  saveSuiteState(state);
   ctx.onToast(
     `Exported ${notes.length} card(s) to ${outputPath}. Open it with Anki (File › Import); cards arrive as new cards.` +
       (skippedOcclusion ? ` ${skippedOcclusion} image-occlusion card(s) were left out.` : '')

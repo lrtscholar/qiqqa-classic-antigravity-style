@@ -132,7 +132,7 @@ export function renderObsidianCenterHtml({
           return `<div class="fks-cnode is-group" data-cnode-id="${escapeHtml(cn.id)}" style="left:${cn.x}px;top:${cn.y}px;width:${cn.width}px;height:${cn.height}px;border-color:${accent};">
             <div class="fks-cnode-hdr" data-cnode-drag="${escapeHtml(cn.id)}" style="background:color-mix(in srgb,${accent} 18%,var(--q-surface));">
               <span>🗂️ ${escapeHtml(cn.label || 'Group Frame')}</span>
-              <button class="fks-btn fks-btn-xs" data-cnode-del="${escapeHtml(cn.id)}" title="Delete Group">×</button>
+              <button aria-label="Delete Group" class="fks-btn fks-btn-xs" data-cnode-del="${escapeHtml(cn.id)}" title="Delete Group">×</button>
             </div>
             <div class="fks-cnode-resize" data-cnode-resize="${escapeHtml(cn.id)}"></div>
           </div>`;
@@ -169,10 +169,10 @@ export function renderObsidianCenterHtml({
           <div class="fks-cnode-hdr" data-cnode-drag="${escapeHtml(cn.id)}">
             <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(hdrTitle)}</span>
             <span style="display:inline-flex;gap:2px;">
-              ${openDocId ? html`<button class="fks-btn fks-btn-xs" data-fks-open-doc="${openDocId}" title="Open the source paper">↗</button>` : ''}
-              <button class="fks-btn fks-btn-xs" data-cnode-color="${escapeHtml(cn.id)}" title="Cycle Card Color">🎨</button>
-              <button class="fks-btn fks-btn-xs" data-cnode-connect="${escapeHtml(cn.id)}" title="Draw Labeled Arrow From This Card">→</button>
-              <button class="fks-btn fks-btn-xs" data-cnode-del="${escapeHtml(cn.id)}" title="Remove Card">×</button>
+              ${openDocId ? html`<button aria-label="Open the source paper" class="fks-btn fks-btn-xs" data-fks-open-doc="${openDocId}" title="Open the source paper">↗</button>` : ''}
+              <button aria-label="Cycle Card Color" class="fks-btn fks-btn-xs" data-cnode-color="${escapeHtml(cn.id)}" title="Cycle Card Color">🎨</button>
+              <button aria-label="Draw Labeled Arrow From This Card" class="fks-btn fks-btn-xs" data-cnode-connect="${escapeHtml(cn.id)}" title="Draw Labeled Arrow From This Card">→</button>
+              <button aria-label="Remove Card" class="fks-btn fks-btn-xs" data-cnode-del="${escapeHtml(cn.id)}" title="Remove Card">×</button>
             </span>
           </div>
           <div class="fks-cnode-body">${innerContent}</div>
@@ -258,7 +258,7 @@ export function renderObsidianCenterHtml({
         </select>
         <button class="fks-btn fks-btn-xs" id="obs-note-pin" title="Pin / Unpin Note">${activeNote.pinned ? '📌 Pinned' : '📍 Pin'}</button>
         <button class="fks-btn fks-btn-xs" id="obs-toggle-yaml" title="Toggle Raw YAML Frontmatter">${obs.showRawYaml ? 'Structured Props' : 'YAML ---'}</button>
-        <button class="fks-btn fks-btn-xs" id="obs-delete-note" title="Delete Active Note">🗑️</button>
+        <button aria-label="Delete Active Note" class="fks-btn fks-btn-xs" id="obs-delete-note" title="Delete Active Note">🗑️</button>
       </div>
       <div class="fks-fm-box" style="padding-top:5px;padding-bottom:5px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
         <span style="color:var(--q-muted);font-weight:600;">Tags:</span>
@@ -290,7 +290,7 @@ export function renderObsidianCenterHtml({
           <button class="fks-btn fks-btn-xs" id="obs-copy-blockref" title="Give the line under the cursor a ^block id and copy its ((reference))">⧉ Copy block ref</button>
           <button class="fks-btn fks-btn-xs" data-obs-fmt="callout-claim" title="Insert Claim Callout">[!claim]</button>
           <button class="fks-btn fks-btn-xs" data-obs-fmt="callout-evidence" title="Insert Evidence Callout">[!evidence]</button>
-          <button class="fks-btn fks-btn-xs" data-obs-fmt="math" title="Insert KaTeX Block">$$∑</button>
+          <button class="fks-btn fks-btn-xs" data-obs-fmt="math" aria-label="Insert math block" title="Insert KaTeX Block">$$∑</button>
           <button class="fks-btn fks-btn-xs" data-obs-fmt="dataview" title="Insert Live Dataview Query">📊 Dataview</button>
           <button class="fks-btn fks-btn-xs" id="obs-slash-btn" title="Open / Slash Command Menu">/ Slash</button>
         </div>

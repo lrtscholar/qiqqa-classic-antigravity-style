@@ -40,7 +40,7 @@ export {
   adoptLegacyCards,
   adoptLegacyNotes,
   appendToActiveVaultNote,
-  desktopCardsAdopted,
+  pendingLegacyCardIds,
   loadBrainstormBoard,
   saveBrainstormBoard,
   saveVaultNoteRecord,

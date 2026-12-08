@@ -44,13 +44,38 @@ interface NativeOcclusion {
   active_mask_index?: number;
 }
 
-/** Reads every desktop card (no limit, suspended ones too) with its occlusion masks and image. */
-async function readDesktopCards() {
+const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
+
+/** Image type from the first bytes of a base64 file, so a JPEG is not labelled as PNG. */
+function imageMime(b64: string): string {
+  if (b64.startsWith('/9j/')) return 'image/jpeg';
+  if (b64.startsWith('UklGR')) return 'image/webp';
+  if (b64.startsWith('R0lGOD')) return 'image/gif';
+  return 'image/png';
+}
+
+/** Reads an occlusion card's image from the desktop file store, whatever extension it was kept under. */
+async function readOcclusionImage(blake3: string): Promise<string | undefined> {
+  for (const ext of IMAGE_EXTS) {
+    const b64 = await invokeDesktop<string>('read_cas_blob_base64', { blake3, ext });
+    if (b64) return `data:${imageMime(b64)};base64,${b64}`;
+  }
+  return undefined;
+}
+
+/**
+ * Reads every desktop card (no limit, suspended ones too) and returns the ones `pending` names, with
+ * their occlusion masks and images (read only for those cards).
+ */
+async function readDesktopCards(pending: (ids: string[]) => Promise<string[]>) {
   const rows = await invokeDesktopOrThrow<NativeMigrationCard[]>('list_srs_cards_for_migration');
+  const want = new Set(await pending(rows.map((r) => r.card.id)));
   const out = [];
   for (const { card: c, deck_name } of rows) {
+    if (!want.has(c.id)) continue;
     let occlusionRects: { id: string; x: number; y: number; w: number; h: number; label: string }[] | undefined;
     let occlusionImageDataUrl: string | undefined;
+    let activeMaskId: string | undefined;
     if (c.occlusion_json) {
       try {
         const occ = JSON.parse(c.occlusion_json) as NativeOcclusion;
@@ -62,11 +87,10 @@ async function readDesktopCards() {
           h: Math.max(2, (m.rect?.h ?? 0) * 100),
           label: m.label ?? `Mask ${i + 1}`,
         }));
-        if (occ.image_blob_blake3) {
-          // A missing image leaves the masks on a blank stage; the card text still says what to recall.
-          const b64 = await invokeDesktop<string>('read_cas_blob_base64', { blake3: occ.image_blob_blake3, ext: 'png' });
-          if (b64) occlusionImageDataUrl = `data:image/png;base64,${b64}`;
-        }
+        const active = occ.active_mask_index ?? 0;
+        activeMaskId = occlusionRects[active]?.id ?? occlusionRects[0]?.id;
+        // A missing image leaves the masks on a blank stage; the card text still says what to recall.
+        if (occ.image_blob_blake3) occlusionImageDataUrl = await readOcclusionImage(occ.image_blob_blake3);
       } catch {
         occlusionRects = undefined;
       }
@@ -88,11 +112,13 @@ async function readDesktopCards() {
         due_at_ms: c.due_at_ms,
         ...(occlusionRects?.length ? { occlusion_labels: occlusionRects.map((r) => r.label) } : {}),
       } satisfies SrsCardItem,
+      rawDeckId: c.deck_id,
       suspended: c.suspended,
       lastReviewMs: c.last_review_ms,
       ankiGuid: c.anki_guid,
       occlusionRects,
       occlusionImageDataUrl,
+      activeMaskId,
     });
   }
   return out;
@@ -122,13 +148,12 @@ export async function syncKnowledgeMirrors(desktop?: DesktopKnowledge): Promise<
     await withSuite('knowledge', (k) => k.invalidateKnowledgeSuiteCache());
     let desktopCards: Awaited<ReturnType<typeof readDesktopCards>> | null = null;
     if (canWrite && desktop && isTauriRuntime()) {
-      const done = await withSuite('knowledge', (k) => k.desktopCardsAdopted());
-      if (!done) desktopCards = await readDesktopCards();
+      desktopCards = await readDesktopCards((ids) => withSuite('knowledge', (k) => k.pendingLegacyCardIds(ids)));
     }
     await withSuite('knowledge', (k) => {
       let adopted = 0;
       if (!canWrite) desktop = undefined;
-      if (desktopCards) adopted += k.adoptLegacyCards(desktopCards, true);
+      if (desktopCards) adopted += k.adoptLegacyCards(desktopCards);
       if (desktop?.notes?.length) {
         adopted += k.adoptLegacyNotes(
           desktop.notes.filter(

@@ -133,6 +133,7 @@ const ANKICONNECT_ACTIONS: &[&str] = &[
     "findNotes",
     "notesInfo",
     "updateNoteFields",
+    "updateNoteTags",
 ];
 
 /// AnkiConnect fetches URLs and reads local paths named in a note's picture/audio/video lists;

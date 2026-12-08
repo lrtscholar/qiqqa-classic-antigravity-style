@@ -24,6 +24,7 @@ export interface FileCounts {
 /** Calls whose result is escaped text or a number. */
 const SAFE_CALLS = new Set([
   'escapeHtml',
+  'escapeXml',
   'esc',
   'escAttr',
   'escapeAttr',
@@ -115,8 +116,14 @@ class Scanner {
   isSafe(expr: ts.Expression): boolean {
     const e = unwrap(expr);
     if (ts.isTemplateExpression(e) || ts.isNoSubstitutionTemplateLiteral(e)) {
-      this.scanTemplate(e);
-      return true;
+      if (e.getSourceFile() === this.sf && this.args.size === 0) {
+        this.scanTemplate(e);
+        return true;
+      }
+      // HTML-looking templates are counted where they are written. Any other one (in another
+      // module, or reached while following a call with bound arguments) must be safe here.
+      if (ts.isNoSubstitutionTemplateLiteral(e) || HTML_TEXT.test(templateText(e))) return true;
+      return e.templateSpans.every((sp) => this.isSafe(sp.expression));
     }
     if (ts.isTaggedTemplateExpression(e)) {
       return ts.isIdentifier(e.tag) && e.tag.text === 'html';
@@ -142,15 +149,51 @@ class Scanner {
       const b = this.isSafe(e.right);
       return a && b;
     }
+    // A const is as safe as its initializer; templates in it are scanned where they are written.
+    if (ts.isIdentifier(e)) {
+      // A parameter of a function being followed is as safe as the argument passed to it.
+      const decl = this.declarationOf(e);
+      if (decl && ts.isParameter(decl) && this.args.has(decl)) return this.args.get(decl)!();
+      const init = this.constInitializer(e);
+      if (init && this.enter(init)) {
+        try {
+          return this.isSafe(init);
+        } finally {
+          this.active.delete(init);
+        }
+      }
+    }
     if (ts.isCallExpression(e)) {
       const callee = unwrap(e.expression);
+      // A call to a function in this codebase is as safe as every value it returns.
+      const fnReturns = this.functionReturns(callee);
+      if (fnReturns) {
+        const fn = fnReturns.fn;
+        if (this.active.has(fn)) return true; // recursion: the other returns decide
+        this.active.add(fn);
+        const params = (fn as ts.SignatureDeclaration).parameters;
+        const bound: ts.ParameterDeclaration[] = [];
+        params.forEach((pd, i) => {
+          const arg = e.arguments[i];
+          if (!arg || pd.dotDotDotToken || !ts.isIdentifier(pd.name)) return;
+          const self = this;
+          this.args.set(pd, () => self.isSafe(arg));
+          bound.push(pd);
+        });
+        try {
+          if (fnReturns.results.map((r) => this.isSafe(r)).every(Boolean)) return true;
+        } finally {
+          this.active.delete(fn);
+          for (const pd of bound) this.args.delete(pd);
+        }
+      }
       const name = ts.isIdentifier(callee)
         ? callee.text
         : ts.isPropertyAccessExpression(callee)
           ? callee.name.text
           : '';
       if (SAFE_CALLS.has(name)) return true;
-      if (ts.isPropertyAccessExpression(callee) && /^Math$/.test(callee.expression.getText(this.sf))) return true;
+      if (ts.isPropertyAccessExpression(callee) && /^Math$/.test(callee.expression.getText())) return true;
       // `xs.join(sep)` over an array of safe values (numbers, SafeHtml, fixed strings).
       if (name === 'join' && ts.isPropertyAccessExpression(callee)) {
         const arr = this.checker.getTypeAtLocation(callee.expression);
@@ -176,10 +219,54 @@ class Scanner {
     return typeIsSafe(this.checker, this.checker.getTypeAtLocation(e));
   }
 
+  private readonly active = new Set<ts.Node>();
+  /** Parameters bound to the call arguments while a called function's returns are checked. */
+  private readonly args = new Map<ts.ParameterDeclaration, () => boolean>();
+
+  private enter(n: ts.Node): boolean {
+    if (this.active.has(n)) return false;
+    this.active.add(n);
+    return true;
+  }
+
+  private declarationOf(id: ts.Expression): ts.Declaration | undefined {
+    let sym = this.checker.getSymbolAtLocation(id);
+    if (sym && sym.flags & ts.SymbolFlags.Alias) sym = this.checker.getAliasedSymbol(sym);
+    return sym?.valueDeclaration;
+  }
+
+  /** The initializer of a `const` the identifier names, if it has one. */
+  private constInitializer(id: ts.Identifier): ts.Expression | undefined {
+    const d = this.declarationOf(id);
+    if (!d || !ts.isVariableDeclaration(d) || !d.initializer) return undefined;
+    if (!(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const)) return undefined;
+    if (!ts.isIdentifier(d.name)) return undefined;
+    return d.initializer;
+  }
+
+  /** The values a named function returns (declaration or const arrow), or null. */
+  private functionReturns(callee: ts.Expression): { fn: ts.Node; results: ts.Expression[] } | null {
+    if (!ts.isIdentifier(callee)) return null;
+    const d = this.declarationOf(callee);
+    if (!d) return null;
+    let fn: ts.Node | undefined;
+    if (ts.isFunctionDeclaration(d) && d.body) fn = d;
+    else if (ts.isVariableDeclaration(d) && d.initializer && ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const) {
+      const init = unwrap(d.initializer);
+      if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) fn = init;
+    }
+    if (!fn) return null;
+    const results = this.returnedExpressions(fn as ts.FunctionLikeDeclaration as ts.Expression, true);
+    if (!results || results.length === 0) return null;
+    return { fn, results };
+  }
+
   /** The expressions a callback returns, or null when it is not an inline function. */
-  private returnedExpressions(fn: ts.Expression): ts.Expression[] | null {
-    const f = unwrap(fn);
-    if (!ts.isArrowFunction(f) && !ts.isFunctionExpression(f)) return null;
+  private returnedExpressions(fn: ts.Expression, allowDeclaration = false): ts.Expression[] | null {
+    const f = unwrap(fn) as ts.Node;
+    const isFn =
+      ts.isArrowFunction(f) || ts.isFunctionExpression(f) || (allowDeclaration && ts.isFunctionDeclaration(f));
+    if (!isFn || !f.body) return null;
     if (!ts.isBlock(f.body)) return [f.body];
     const out: ts.Expression[] = [];
     const visit = (n: ts.Node): void => {
@@ -232,21 +319,34 @@ function scanFile(checker: ts.TypeChecker, sf: ts.SourceFile): FileCounts {
   return { raw: scanner.raw, assignments };
 }
 
+const programs = new Map<string, { files: string[]; program: ts.Program }>();
+
+/** One type-checked program over every module in `srcDir`, shared by the scans below. */
+function sourceProgram(srcDir: string): { files: string[]; program: ts.Program } {
+  let p = programs.get(srcDir);
+  if (!p) {
+    const files = readdirSync(srcDir)
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts'))
+      .map((f) => join(srcDir, f));
+    const program = ts.createProgram(files, {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      lib: ['lib.es2022.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'],
+      strict: true,
+      skipLibCheck: true,
+      noEmit: true,
+      allowImportingTsExtensions: true,
+    });
+    p = { files, program };
+    programs.set(srcDir, p);
+  }
+  return p;
+}
+
 /** Scans every module in `srcDir` (html_util.ts, which implements setHtml, is skipped). */
 export function scanSources(srcDir: string): Map<string, FileCounts> {
-  const files = readdirSync(srcDir)
-    .filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts'))
-    .map((f) => join(srcDir, f));
-  const program = ts.createProgram(files, {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    lib: ['lib.es2022.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'],
-    strict: true,
-    skipLibCheck: true,
-    noEmit: true,
-    allowImportingTsExtensions: true,
-  });
+  const { files, program } = sourceProgram(srcDir);
   const checker = program.getTypeChecker();
   const out = new Map<string, FileCounts>();
   for (const file of files) {
@@ -254,6 +354,41 @@ export function scanSources(srcDir: string): Map<string, FileCounts> {
     if (name === 'html_util.ts') continue;
     const sf = program.getSourceFile(file);
     if (sf) out.set(name, scanFile(checker, sf));
+  }
+  return out;
+}
+
+/**
+ * html`` drops `true`/`false` (so `${cond && html`...`}` works), which silently empties an
+ * attribute such as aria-pressed="${on}". Lists boolean values placed inside an attribute value.
+ */
+export function booleanAttributeValues(srcDir: string): string[] {
+  const { files, program } = sourceProgram(srcDir);
+  const checker = program.getTypeChecker();
+  const out: string[] = [];
+  for (const file of files) {
+    const sf = program.getSourceFile(file)!;
+    const visit = (n: ts.Node): void => {
+      if (ts.isTaggedTemplateExpression(n) && ts.isIdentifier(n.tag) && n.tag.text === 'html' && ts.isTemplateExpression(n.template)) {
+        let before = n.template.head.text;
+        for (const span of n.template.templateSpans) {
+          if (/=\s*["'][^"']*$/.test(before)) {
+            const type = checker.getTypeAtLocation(span.expression);
+            const flags = type.flags;
+            const isBool =
+              flags & ts.TypeFlags.BooleanLike ||
+              (type.isUnion() && type.types.every((t) => t.flags & (ts.TypeFlags.BooleanLike | ts.TypeFlags.Undefined | ts.TypeFlags.Null)));
+            if (isBool) {
+              const { line } = sf.getLineAndCharacterOfPosition(span.expression.getStart(sf));
+              out.push(`${file.slice(srcDir.length + 1)}:${line + 1} ${span.expression.getText(sf).slice(0, 80)}`);
+            }
+          }
+          before = span.literal.text;
+        }
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
   }
   return out;
 }

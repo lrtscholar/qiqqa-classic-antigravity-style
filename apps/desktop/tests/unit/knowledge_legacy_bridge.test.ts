@@ -10,6 +10,7 @@ import {
   adoptLegacyNotes,
   appendToActiveVaultNote,
   loadBrainstormBoard,
+  pendingLegacyCardIds,
   saveBrainstormBoard,
   saveVaultNoteRecord,
   vaultNoteRecords,
@@ -128,4 +129,75 @@ test('an older desktop board is adopted once and never over a board the vault al
   assert.equal(adoptLegacyBrainstorm('cv1', nodes, []), false);
   assert.equal(adoptLegacyBrainstorm('cv2', [{ ...nodes[0], id: 'm', text: 'Other' }], []), false);
   assert.deepEqual(loadBrainstormBoard().nodes.map((n) => n.text), ['Old']);
+});
+
+test('desktop cards keep suspension, last review, GUID, deck name and occlusion masks', () => {
+  const rects = [
+    { id: 'm1', x: 10, y: 10, w: 20, h: 20, label: 'Nucleus' },
+    { id: 'm2', x: 50, y: 50, w: 20, h: 20, label: 'Ribosome' },
+  ];
+  adoptLegacyCards([
+    {
+      card: { ...card('s1'), deck_id: 'Biology' },
+      rawDeckId: 'deck-uuid',
+      suspended: true,
+      lastReviewMs: 1234,
+      ankiGuid: 'g-1',
+    },
+    {
+      card: { ...card('o1'), card_kind: 'image_occlusion', deck_id: 'Biology' },
+      rawDeckId: 'deck-uuid',
+      occlusionRects: rects,
+      activeMaskId: 'm2',
+      occlusionImageDataUrl: 'data:image/png;base64,AAAA',
+    },
+  ]);
+  const st = loadSuiteState();
+  assert.equal(st.anki.cards.find((c) => c.id === 's1')?.deck_id, 'Biology');
+  assert.ok(st.anki.decks.includes('Biology'));
+  assert.equal(st.anki.cardMeta.s1.suspended, true);
+  assert.equal(st.anki.cardMeta.s1.lastReviewMs, 1234);
+  assert.equal(st.anki.cardMeta.s1.ankiGuid, 'g-1');
+  assert.deepEqual(st.anki.cardMeta.o1.occlusionRects, rects);
+  assert.equal(st.anki.cardMeta.o1.activeMaskId, 'm2');
+  assert.equal(st.anki.cardMeta.o1.occlusionImageDataUrl, 'data:image/png;base64,AAAA');
+});
+
+test('cards are tracked by id, so cards the desktop gains later are still adopted', () => {
+  adoptLegacyCards([card('a1')]);
+  assert.deepEqual(pendingLegacyCardIds(['a1', 'a2']), ['a2']);
+  assert.equal(adoptLegacyCards([card('a1'), card('a2')]), 1);
+  assert.deepEqual(pendingLegacyCardIds(['a1', 'a2']), []);
+});
+
+test('a card an earlier build copied in gets its deck name and details filled in', () => {
+  const st = loadSuiteState();
+  st.anki.cards.push({ ...card('b1'), deck_id: 'deck-uuid' });
+  st.anki.decks.push('deck-uuid');
+  st.anki.cardMeta.b1 = {
+    tags: ['bridge-sync'],
+    flag: 'none',
+    suspended: false,
+    buriedUntilDay: null,
+    createdAtMs: 1,
+  };
+  saveSuiteState(st);
+  assert.equal(
+    adoptLegacyCards([
+      {
+        card: { ...card('b1'), deck_id: 'Biology' },
+        rawDeckId: 'deck-uuid',
+        suspended: true,
+        ankiGuid: 'g-b1',
+      },
+    ]),
+    0
+  );
+  const after = loadSuiteState();
+  assert.equal(after.anki.cards.filter((c) => c.id === 'b1').length, 1);
+  assert.equal(after.anki.cards.find((c) => c.id === 'b1')?.deck_id, 'Biology');
+  assert.ok(!after.anki.decks.includes('deck-uuid'));
+  assert.deepEqual(after.anki.cardMeta.b1.tags, []);
+  assert.equal(after.anki.cardMeta.b1.suspended, true);
+  assert.equal(after.anki.cardMeta.b1.ankiGuid, 'g-b1');
 });

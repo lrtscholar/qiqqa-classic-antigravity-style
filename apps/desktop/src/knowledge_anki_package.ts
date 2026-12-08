@@ -67,10 +67,15 @@ export function textToAnkiHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>');
 }
 
-/** Hash of a card's front and back, stored at each sync to tell local edits from edits in Anki. */
-export function cardSyncHash(front: string, back: string): string {
+/** Tags as Anki stores them: no spaces inside a tag, no empty tags. */
+export function ankiTags(tags: string[]): string[] {
+  return tags.map((t) => t.trim().replace(/\s+/g, '_')).filter(Boolean);
+}
+
+/** Hash of a card's front, back and tags, stored at each sync to tell local edits from edits in Anki. */
+export function cardSyncHash(front: string, back: string, tags: string[] = []): string {
   let h = 0x811c9dc5;
-  const t = `${front}\u0001${back}`;
+  const t = `${front}\u0001${back}\u0001${[...ankiTags(tags)].sort().join(' ')}`;
   for (let i = 0; i < t.length; i++) {
     h ^= t.charCodeAt(i);
     h = Math.imul(h, 0x01000193) >>> 0;
@@ -111,7 +116,7 @@ export function cardsToAnkiNotes(cards: SrsCardItem[], meta: Record<string, Anki
       cloze: c.card_kind === 'cloze' || /\{\{c\d+::/.test(c.front),
       front: sideHtml(m, 'front', c.front),
       back: sideHtml(m, 'back', c.back),
-      tags: (m?.tags ?? []).map((t) => t.replace(/\s+/g, '_')).filter(Boolean),
+      tags: ankiTags(m?.tags ?? []),
       extraFields: m?.ankiExtraFields ?? [],
       ankiNoteId: m?.ankiNoteId ?? null,
       frontField: m?.ankiFrontField,
@@ -156,6 +161,8 @@ export interface MergeResult {
   unchanged: number;
   /** Changed both here and in Anki since the last sync: the Folio version was kept. */
   conflicts: number;
+  /** Fronts of the conflicting cards, so the summary can name them. */
+  conflictCards: string[];
 }
 
 /** What a card keeps about the Anki note it came from or was sent to. */
@@ -185,7 +192,7 @@ export function mergeAnkiNotes(
   sourceLabel: string,
   now = Date.now()
 ): MergeResult {
-  const result: MergeResult = { added: 0, updated: 0, unchanged: 0, conflicts: 0 };
+  const result: MergeResult = { added: 0, updated: 0, unchanged: 0, conflicts: 0, conflictCards: [] };
   const byGuid = new Map<string, SrsCardItem>();
   const byNoteId = new Map<number, SrsCardItem>();
   for (const c of anki.cards) {
@@ -203,13 +210,16 @@ export function mergeAnkiNotes(
       (note.ankiNoteId ? byNoteId.get(note.ankiNoteId) : undefined) ?? (note.guid ? byGuid.get(note.guid) : undefined);
     if (existing) {
       const meta = anki.cardMeta[existing.id] ?? { tags: [], flag: 'none', suspended: false, buriedUntilDay: null, createdAtMs: now };
-      const tagsChanged = meta.tags.join(' ') !== note.tags.join(' ');
-      const changed = existing.front !== front || existing.back !== back || tagsChanged;
-      const editedHere = meta.ankiSyncHash !== undefined && meta.ankiSyncHash !== cardSyncHash(existing.front, existing.back);
+      const here = cardSyncHash(existing.front, existing.back, meta.tags);
+      const changed = here !== cardSyncHash(front, back, note.tags);
+      // With no record of the last sync, a card that differs cannot be told apart from a local
+      // edit, so it is kept as it is here.
+      const editedHere = meta.ankiSyncHash === undefined || meta.ankiSyncHash !== here;
       if (!changed) {
         result.unchanged++;
       } else if (editedHere) {
         result.conflicts++;
+        result.conflictCards.push(existing.front.split('\n')[0].slice(0, 60) || existing.id);
         anki.cardMeta[existing.id] = meta;
         continue;
       } else {
@@ -219,7 +229,7 @@ export function mergeAnkiNotes(
         meta.tags = [...note.tags];
         result.updated++;
       }
-      Object.assign(meta, noteLink(note), { ankiSyncHash: cardSyncHash(existing.front, existing.back) });
+      Object.assign(meta, noteLink(note), { ankiSyncHash: cardSyncHash(existing.front, existing.back, meta.tags) });
       anki.cardMeta[existing.id] = meta;
       continue;
     }
@@ -248,7 +258,7 @@ export function mergeAnkiNotes(
       buriedUntilDay: null,
       createdAtMs: now,
       ...noteLink(note),
-      ankiSyncHash: cardSyncHash(front, back),
+      ankiSyncHash: cardSyncHash(front, back, note.tags),
     };
     if (note.guid) byGuid.set(note.guid, card);
     if (note.ankiNoteId) byNoteId.set(note.ankiNoteId, card);
@@ -260,7 +270,7 @@ export function mergeAnkiNotes(
 /** One card to send through AnkiConnect. */
 export interface AnkiSendPlan {
   add: { card: SrsCardItem; note: AnkiPackageNote; fields: Record<string, string> }[];
-  update: { card: SrsCardItem; noteId: number; fields: Record<string, string> }[];
+  update: { card: SrsCardItem; note: AnkiPackageNote; noteId: number; fields: Record<string, string> }[];
   unchanged: number;
   skippedOcclusion: number;
 }
@@ -282,8 +292,8 @@ export function planAnkiSend(cards: SrsCardItem[], meta: Record<string, AnkiCard
     const backField = m?.ankiBackField ?? (note.cloze ? 'Back Extra' : 'Back');
     const fields = { [frontField]: note.front, [backField]: note.back };
     if (m?.ankiNoteId) {
-      if (m.ankiSyncHash === cardSyncHash(card.front, card.back)) plan.unchanged++;
-      else plan.update.push({ card, noteId: m.ankiNoteId, fields });
+      if (m.ankiSyncHash === cardSyncHash(card.front, card.back, m.tags)) plan.unchanged++;
+      else plan.update.push({ card, note, noteId: m.ankiNoteId, fields });
     } else {
       plan.add.push({ card, note, fields });
     }
@@ -297,7 +307,30 @@ export function markSent(meta: AnkiCardExtraMeta, card: SrsCardItem, noteId: num
   meta.ankiFrontField ??= Object.keys(fields)[0];
   meta.ankiBackField ??= Object.keys(fields)[1];
   meta.ankiFieldsHtml = { ...(meta.ankiFieldsHtml ?? {}), ...fields };
-  meta.ankiSyncHash = cardSyncHash(card.front, card.back);
+  meta.ankiSyncHash = cardSyncHash(card.front, card.back, meta.tags);
+}
+
+/**
+ * Records that a card was written to an .apkg: Anki keeps the GUID, so a later import of that deck
+ * can tell an edit made here (kept, reported as a conflict) from an edit made in Anki (taken).
+ */
+export function markExported(meta: AnkiCardExtraMeta, card: SrsCardItem, note: AnkiPackageNote): void {
+  meta.ankiGuid = note.guid;
+  meta.ankiFrontField ??= note.cloze ? 'Text' : 'Front';
+  meta.ankiBackField ??= note.cloze ? 'Back Extra' : 'Back';
+  meta.ankiFieldsHtml = {
+    ...(meta.ankiFieldsHtml ?? {}),
+    [meta.ankiFrontField]: note.front,
+    [meta.ankiBackField]: note.back,
+  };
+  meta.ankiSyncHash = cardSyncHash(card.front, card.back, meta.tags);
+}
+
+/** True when AnkiConnect's notesInfo answer shows the note no longer exists in Anki. */
+export function ankiNoteMissing(infos: unknown): boolean {
+  if (!Array.isArray(infos) || infos.length === 0) return true;
+  const first = infos[0] as { noteId?: unknown } | null;
+  return !first || typeof first.noteId !== 'number';
 }
 
 /** Plain-language summary of a merge, for a toast or the sync log. */
@@ -305,7 +338,13 @@ export function describeMerge(r: MergeResult, what: string): string {
   const parts = [`${r.added} new`];
   if (r.updated) parts.push(`${r.updated} updated`);
   if (r.unchanged) parts.push(`${r.unchanged} already up to date`);
-  if (r.conflicts) parts.push(`${r.conflicts} edited both here and in Anki (kept as they are here; send them to update Anki)`);
+  if (r.conflicts) {
+    const named = r.conflictCards.slice(0, 3).map((f) => `"${f}"`).join(', ');
+    const more = r.conflictCards.length > 3 ? ` and ${r.conflictCards.length - 3} more` : '';
+    parts.push(
+      `${r.conflicts} changed here since the last sync and also differ in Anki (kept as they are here; send them to update Anki): ${named}${more}`
+    );
+  }
   return `${what}: ${parts.join(', ')}.`;
 }
 
