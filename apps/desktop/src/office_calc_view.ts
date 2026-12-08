@@ -30,7 +30,7 @@ export function renderCalcSheet({
   endDataRow: number;
   evaluated: Record<string, string>;
   host: HTMLElement;
-  pivotRows: { grp: string; d: DescriptiveSummary; }[];
+  pivotRows: { grp: string; d: DescriptiveSummary }[];
   selAddr: string;
   selEval: string;
   selRaw: string;

@@ -28,7 +28,7 @@ export function wireCalcSheet({
   ctx: AcademicOfficeStatsCtx;
   evaluated: Record<string, string>;
   host: HTMLElement;
-  pivotRows: { grp: string; d: DescriptiveSummary; }[];
+  pivotRows: { grp: string; d: DescriptiveSummary }[];
   rerenderAll: () => void;
   state: OfficeStatsPersistedState;
 }) {
