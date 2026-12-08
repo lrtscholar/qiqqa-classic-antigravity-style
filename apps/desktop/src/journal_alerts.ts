@@ -229,6 +229,8 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
                       <button
                         class="aug-small-btn"
                         data-jw-sub="${f.id}"
+                        aria-pressed="${isSub ? 'true' : 'false'}"
+                        aria-label="Pin field to Home"
                         style="color:${isSub ? '#d97706' : 'var(--q-muted)'};padding:2px 5px;"
                         title="${isSub ? 'Pinned to Home Dashboard' : 'Pin field to Home Dashboard'}"
                       >${isSub ? '★' : '☆'}</button>
@@ -272,7 +274,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
                     >
                       <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(al.label)}">🔖 ${escapeHtml(al.label)}</span>
                     </button>
-                    <button class="aug-small-btn" data-jw-del-alert="${escapeHtml(al.id)}" title="Remove saved filter" style="flex-shrink:0;padding:1px 5px;">✕</button>
+                    <button aria-label="Remove saved filter" class="aug-small-btn" data-jw-del-alert="${escapeHtml(al.id)}" title="Remove saved filter" style="flex-shrink:0;padding:1px 5px;">✕</button>
                   </div>`
                   )
                   .join('')}
@@ -366,7 +368,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
                                   </div>
                                 </div>
                                 <div style="display:inline-flex;align-items:center;gap:5px;flex-shrink:0;">
-                                  <button class="aug-small-btn" data-jw-star="${escapeHtml(it.doi)}" title="Star / Bookmark in local pool" style="color:${isStarred ? 'var(--q-star)' : 'var(--q-muted)'};padding:1px 6px;">${isStarred ? '★' : '☆'}</button>
+                                  <button class="aug-small-btn" data-jw-star="${escapeHtml(it.doi)}" aria-pressed="${isStarred ? 'true' : 'false'}" aria-label="Star in local pool" title="Star / Bookmark in local pool" style="color:${isStarred ? 'var(--q-star)' : 'var(--q-muted)'};padding:1px 6px;">${isStarred ? '★' : '☆'}</button>
                                   <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);white-space:nowrap;">${escapeHtml(it.published_date || String(it.year ?? ''))}</span>
                                 </div>
                               </div>

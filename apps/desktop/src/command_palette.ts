@@ -2,7 +2,7 @@
 // Clean-sheet <2ms fzy-style subsequence + word-boundary + MRU scorer making every Qiqqa & Studio
 // feature, hidden option, theme, sidebar control, tag, stage, and paper effortlessly discoverable!
 
-import { escapeHtml } from './html_util';
+import { escapeHtml, html, setHtml } from './html_util';
 import type { DocRecord } from './bridge';
 import { icon, type IconName } from './icons';
 import { loadLocalJson, saveLocalJson } from './local_store';
@@ -147,13 +147,13 @@ export function openUniversalCommandPalette(opts: {
   let activeIdx = 0;
   let currentMatches: PaletteActionItem[] = [];
 
-  backdrop.innerHTML = `
+  setHtml(backdrop, html`
     <div class="q-cmd-palette-win" role="dialog" aria-label="Universal Command, Option &amp; Paper Finder">
       <div class="q-cmd-input-row">
         ${icon('search', 17)}
         <input
           id="qcp-input"
-          value="${escapeHtml(query)}"
+          value="${query}"
           placeholder="Type any command, preference, theme, @paper, or #tag… (e.g. 'split', 'sepia', 'swap sidebar', 'matrix', 'crossref')"
           autocomplete="off"
         />
@@ -174,7 +174,7 @@ export function openUniversalCommandPalette(opts: {
         <span id="qcp-count"></span>
       </div>
     </div>
-  `;
+  `);
 
   const inputEl = backdrop.querySelector<HTMLInputElement>('#qcp-input')!;
   const resultsEl = backdrop.querySelector<HTMLElement>('#qcp-results')!;
@@ -230,7 +230,7 @@ export function openUniversalCommandPalette(opts: {
     computeMatches();
     countEl.textContent = `${currentMatches.length} result(s)`;
     if (currentMatches.length === 0) {
-      resultsEl.innerHTML = `<div style="padding:22px;text-align:center;color:var(--q-muted);">No matching commands, preferences, or papers for "${escapeHtml(query)}".</div>`;
+      setHtml(resultsEl, html`<div style="padding:22px;text-align:center;color:var(--q-muted);">No matching commands, preferences, or papers for "${query}".</div>`);
       return;
     }
 

@@ -1,17 +1,9 @@
 // Clean-sheet port of Classic Qiqqa Annotation Report Options & Viewer (`AnnotationReportOptionsWindow.xaml`).
 
-import { safeUrl } from './html_util';
+import { html, rawHtml, safeUrl, setHtml } from './html_util';
 import { type DocRecord } from './bridge';
 import { icon } from './icons';
-import {
-  ensureDocExtraNormalized,
-  escapeHtml,
-  formatDocBibtex,
-  hexToRgba,
-  QIQQA_READING_STAGES,
-  renderToolbarButtonHtml,
-  type DocExtraUserMeta,
-} from './qiqqa_widgets';
+import { ensureDocExtraNormalized, formatDocBibtex, hexToRgba, QIQQA_READING_STAGES, renderToolbarButtonHtml, type DocExtraUserMeta } from './qiqqa_widgets';
 import { formatSingleAuthorShort } from './qiqqa_incite';
 import { copyTextReporting } from './copy_text';
 
@@ -86,7 +78,7 @@ export function openAnnotationReportOptionsModal(
   };
   window.addEventListener('keydown', onEsc, true);
 
-  backdrop.innerHTML = `
+  setHtml(backdrop, html`
     <div class="qiqqa-modal-window" style="width:720px;">
       <div class="qiqqa-modal-titlebar">
         <span>${icon('report', 14)} Qiqqa Annotation Report Options (${docs.length} document${docs.length === 1 ? '' : 's'} in scope)</span>
@@ -110,8 +102,8 @@ export function openAnnotationReportOptionsModal(
           </div>
           ${
             allTags.length > 0
-              ? `<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;max-height:105px;overflow-y:auto;border:1px solid var(--q-verydark);padding:5px;background:var(--q-verylight);">
-                  ${allTags.map((t) => `<label style="font-size:max(11px, calc(11px * var(--q-fs, 1)));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><input type="checkbox" data-ar-tag="${escapeHtml(t)}" /> ${escapeHtml(t)}</label>`).join('')}
+              ? html`<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;max-height:105px;overflow-y:auto;border:1px solid var(--q-verydark);padding:5px;background:var(--q-verylight);">
+                  ${allTags.map((t) => html`<label style="font-size:max(11px, calc(11px * var(--q-fs, 1)));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><input type="checkbox" data-ar-tag="${t}" /> ${t}</label>`)}
                 </div>`
               : ''
           }
@@ -125,7 +117,7 @@ export function openAnnotationReportOptionsModal(
               <label>Reading Stage:</label>
               <select id="ar-stage">
                 <option value="">(Any Stage)</option>
-                ${QIQQA_READING_STAGES.filter(Boolean).map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('')}
+                ${QIQQA_READING_STAGES.filter(Boolean).map((s) => html`<option value="${s}">${s}</option>`)}
               </select>
             </div>
             <div class="bibtex-grid-row" style="grid-template-columns:105px 1fr;margin-top:4px;">
@@ -175,7 +167,7 @@ export function openAnnotationReportOptionsModal(
         <button class="aug-small-btn primary" id="ar-generate">Generate Annotation Report</button>
       </div>
     </div>
-  `;
+  `);
 
   backdrop.querySelector('#ar-sel-all')?.addEventListener('click', () => {
     backdrop.querySelectorAll<HTMLInputElement>('[data-ar-tag]').forEach((c) => (c.checked = true));
@@ -254,13 +246,13 @@ export function renderAnnotationReportViewerTab(
   onSendToWord: (docs: DocRecord[]) => void,
   onToast: (message: string) => void = () => {}
 ) {
-  container.innerHTML = `
+  setHtml(container, html`
     <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
       <div class="aug-toolbar-tray">
         <div class="aug-toolbar-left">
-          ${renderToolbarButtonHtml({ id: 'rep-print', iconName: 'print', caption: 'Print /\nSave PDF', tooltip: 'Print or save Annotation Report as PDF.' })}
-          ${renderToolbarButtonHtml({ id: 'rep-word', iconName: 'word', caption: 'Export to\nWord (.docx)', tooltip: 'Open & export this Annotation Report inside the built-in Word (.docx) editor!' })}
-          ${renderToolbarButtonHtml({ id: 'rep-md', iconName: 'export', caption: 'Save\nMarkdown', tooltip: 'Export Markdown Annotation Report via Rust core.' })}
+          ${rawHtml(renderToolbarButtonHtml({ id: 'rep-print', iconName: 'print', caption: 'Print /\nSave PDF', tooltip: 'Print or save Annotation Report as PDF.' }))}
+          ${rawHtml(renderToolbarButtonHtml({ id: 'rep-word', iconName: 'word', caption: 'Export to\nWord (.docx)', tooltip: 'Open & export this Annotation Report inside the built-in Word (.docx) editor!' }))}
+          ${rawHtml(renderToolbarButtonHtml({ id: 'rep-md', iconName: 'export', caption: 'Save\nMarkdown', tooltip: 'Export Markdown Annotation Report via Rust core.' }))}
         </div>
       </div>
 
@@ -297,29 +289,29 @@ export function renderAnnotationReportViewerTab(
                 return true;
               });
 
-              return `
+              return html`
                 <div style="margin-bottom:28px;padding-bottom:18px;border-bottom:1px solid var(--q-verydark);">
                   <!-- Qiqqa Exhibit image017 #1: Centered Silver Document Header Banner -->
                   <div style="padding:14px 18px;background:linear-gradient(180deg,var(--q-base),var(--q-verylight));border:1px solid var(--q-verydark);text-align:center;border-radius:4px;margin-bottom:12px;">
-                    <h2 style="margin:0 0 4px;font-size:18px;font-weight:600;">${escapeHtml(d.title)}</h2>
+                    <h2 style="margin:0 0 4px;font-size:18px;font-weight:600;">${d.title}</h2>
                     <div style="font-size:12.5px;color:var(--q-muted);margin-bottom:8px;">
-                      ${d.year ?? 'n.d.'} · ${escapeHtml(d.authors_display)} ${d.venue ? `· <em>${escapeHtml(d.venue)}</em>` : ''}
+                      ${d.year ?? 'n.d.'} · ${d.authors_display} ${d.venue ? html`· <em>${d.venue}</em>` : ''}
                     </div>
                     <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:center;">
-                      <button class="aug-small-btn primary" data-rep-open="${escapeHtml(d.id)}" data-rep-page="1">Open</button>
-                      <button class="aug-small-btn" data-rep-copy-cite="(${escapeHtml(formatSingleAuthorShort(d.authors_display))}, ${d.year ?? 'n.d.'})">Cite (Author, Date)</button>
-                      <button class="aug-small-btn" data-rep-copy-cite="${escapeHtml(formatSingleAuthorShort(d.authors_display))} (${d.year ?? 'n.d.'})">Cite Author (Date)</button>
+                      <button class="aug-small-btn primary" data-rep-open="${d.id}" data-rep-page="1">Open</button>
+                      <button class="aug-small-btn" data-rep-copy-cite="(${formatSingleAuthorShort(d.authors_display)}, ${d.year ?? 'n.d.'})">Cite (Author, Date)</button>
+                      <button class="aug-small-btn" data-rep-copy-cite="${formatSingleAuthorShort(d.authors_display)} (${d.year ?? 'n.d.'})">Cite Author (Date)</button>
                     </div>
                   </div>
 
                   ${
                     cfg.includeComments && ex.comments
-                      ? `<div style="padding:7px 11px;background:var(--q-light);border-left:4px solid var(--q-link);margin-bottom:8px;"><strong>Document Review Comments:</strong> ${escapeHtml(ex.comments)}</div>`
+                      ? html`<div style="padding:7px 11px;background:var(--q-light);border-left:4px solid var(--q-link);margin-bottom:8px;"><strong>Document Review Comments:</strong> ${ex.comments}</div>`
                       : ''
                   }
                   ${
                     cfg.includeAbstract && d.abstract_text
-                      ? `<div style="font-size:12px;line-height:1.55;margin-bottom:10px;color:var(--q-muted);"><strong>Abstract:</strong> ${escapeHtml(d.abstract_text)}</div>`
+                      ? html`<div style="font-size:12px;line-height:1.55;margin-bottom:10px;color:var(--q-muted);"><strong>Abstract:</strong> ${d.abstract_text}</div>`
                       : ''
                   }
 
@@ -336,54 +328,54 @@ export function renderAnnotationReportViewerTab(
                               Boolean(b.extractedText) &&
                               (cfg.textOverride === 'show_all' ||
                                 (cfg.textOverride !== 'hide_all' && !b.suppressText));
-                            return `
+                            return html`
                             <div style="margin:12px 0;padding:12px 14px;border:1px solid var(--q-verydark);background:var(--q-verylight);border-radius:4px;">
                               <div style="text-align:center;padding-bottom:6px;margin-bottom:8px;border-bottom:1px solid var(--q-verydark);">
                                 <span style="font-weight:700;font-size:13px;">
-                                  <span style="color:${escapeHtml(b.color)};">■</span> Page ${b.page} <span style="color:${escapeHtml(b.color)};">■</span>
+                                  <span style="color:${b.color};">■</span> Page ${b.page} <span style="color:${b.color};">■</span>
                                 </span>
                                 <div style="margin-top:4px;display:inline-flex;gap:5px;margin-left:10px;">
-                                  <button class="aug-small-btn" data-rep-open="${escapeHtml(d.id)}" data-rep-page="${b.page}">Open Page ${b.page}</button>
+                                  <button class="aug-small-btn" data-rep-open="${d.id}" data-rep-page="${b.page}">Open Page ${b.page}</button>
                                 </div>
                               </div>
-                              ${b.text ? `<div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">${escapeHtml(b.text)}</div>` : ''}
+                              ${b.text ? html`<div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">${b.text}</div>` : ''}
                               ${
                                 b.tags.length > 0 || b.rating || b.followUpDate
-                                  ? `<div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-link);margin-bottom:8px;">
-                                      ${b.tags.length > 0 ? `Tags: #${b.tags.map(escapeHtml).join(' #')} ` : ''}
-                                      ${b.rating ? `· Rating: ${'★'.repeat(b.rating)} ` : ''}
-                                      ${b.followUpDate ? `· Follow-up: ${escapeHtml(b.followUpDate)}` : ''}
+                                  ? html`<div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-link);margin-bottom:8px;">
+                                      ${b.tags.length > 0 ? html`Tags: #${b.tags.join(' #')} ` : ''}
+                                      ${b.rating ? html`· Rating: ${'★'.repeat(b.rating)} ` : ''}
+                                      ${b.followUpDate ? html`· Follow-up: ${b.followUpDate}` : ''}
                                     </div>`
                                   : ''
                               }
                               ${
                                 showImg
-                                  ? `<div style="text-align:center;margin:8px 0;"><img src="${escapeHtml(safeUrl(b.imageDataUrl, true))}" alt="Page ${b.page} annotation snapshot" style="max-width:100%;max-height:280px;border:1px solid #94a3b8;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,0.12);" /></div>`
+                                  ? html`<div style="text-align:center;margin:8px 0;"><img src="${safeUrl(b.imageDataUrl, true)}" alt="Page ${b.page} annotation snapshot" style="max-width:100%;max-height:280px;border:1px solid #94a3b8;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,0.12);" /></div>`
                                   : ''
                               }
                               ${
                                 showTxt
-                                  ? `<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);padding:6px 10px;background:var(--q-surface);border-left:3px solid ${escapeHtml(b.color)};line-height:1.5;">${escapeHtml(b.extractedText!)}</div>`
+                                  ? html`<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);padding:6px 10px;background:var(--q-surface);border-left:3px solid ${b.color};line-height:1.5;">${b.extractedText!}</div>`
                                   : ''
                               }
                             </div>`;
                           })
-                          .join('')
+                          
                       : ''
                   }
 
                   <!-- Stylus / Freehand Ink Strokes Summary -->
                   ${
                     cfg.includeInks && totalInkStrokes > 0
-                      ? `<div style="margin-top:10px;padding:8px 12px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:4px;">
+                      ? html`<div style="margin-top:10px;padding:8px 12px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:4px;">
                           <div style="font-weight:700;font-size:12px;margin-bottom:4px;">Freehand Ink Annotations (${totalInkStrokes} stroke${totalInkStrokes === 1 ? '' : 's'} across ${inkPages.length} page${inkPages.length === 1 ? '' : 's'}):</div>
                           <div style="display:flex;gap:6px;flex-wrap:wrap;">
                             ${inkPages
                               .map((pg) => {
                                 const cnt = inkByPage[pg]?.length ?? 0;
-                                return `<button class="aug-small-btn" data-rep-open="${escapeHtml(d.id)}" data-rep-page="${pg}">Page ${pg} (${cnt} stroke${cnt === 1 ? '' : 's'})</button>`;
+                                return html`<button class="aug-small-btn" data-rep-open="${d.id}" data-rep-page="${pg}">Page ${pg} (${cnt} stroke${cnt === 1 ? '' : 's'})</button>`;
                               })
-                              .join('')}
+                              }
                           </div>
                         </div>`
                       : ''
@@ -392,29 +384,29 @@ export function renderAnnotationReportViewerTab(
                   <!-- 12-Colour Persistent Visual Highlights -->
                   ${
                     cfg.includeHighlights && (visualHls.length > 0 || notes.length > 0)
-                      ? `<div style="margin-top:10px;">
+                      ? html`<div style="margin-top:10px;">
                           <div style="font-weight:700;font-size:12px;margin-bottom:6px;">Highlights (${visualHls.length + notes.length}):</div>
                           ${visualHls
                             .map(
-                              (hl) => `
-                            <div style="padding:7px 11px;margin-bottom:6px;background:${hexToRgba(hl.color, 0.2)};border-left:5px solid ${escapeHtml(hl.color)};border-radius:3px;display:flex;justify-content:space-between;gap:10px;align-items:flex-start;">
+                              (hl) => html`
+                            <div style="padding:7px 11px;margin-bottom:6px;background:${hexToRgba(hl.color, 0.2)};border-left:5px solid ${hl.color};border-radius:3px;display:flex;justify-content:space-between;gap:10px;align-items:flex-start;">
                               <div>
-                                <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);">${escapeHtml(hl.semanticLabel || 'Highlight')}${hl.tags.length > 0 ? ` · #${hl.tags.map(escapeHtml).join(' #')}` : ''}</div>
-                                <div style="font-size:12.5px;">"${escapeHtml(hl.text)}"</div>
-                                ${hl.comment ? `<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));font-style:italic;margin-top:3px;">Note: ${escapeHtml(hl.comment)}</div>` : ''}
+                                <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);">${hl.semanticLabel || 'Highlight'}${hl.tags.length > 0 ? html` · #${hl.tags.join(' #')}` : ''}</div>
+                                <div style="font-size:12.5px;">"${hl.text}"</div>
+                                ${hl.comment ? html`<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));font-style:italic;margin-top:3px;">Note: ${hl.comment}</div>` : ''}
                               </div>
-                              <button class="q-hyperlink" data-rep-open="${escapeHtml(d.id)}" data-rep-page="${hl.page}" style="flex-shrink:0;">Page ${hl.page}</button>
+                              <button class="q-hyperlink" data-rep-open="${d.id}" data-rep-page="${hl.page}" style="flex-shrink:0;">Page ${hl.page}</button>
                             </div>`
                             )
-                            .join('')}
+                            }
                           ${
                             visualHls.length === 0
                               ? notes
                                   .map(
                                     (n) =>
-                                      `<div style="padding:5px 9px;margin-bottom:4px;background:color-mix(in srgb, #ffd700 18%, var(--q-surface));border-left:4px solid #eab308;color:var(--q-text);font-size:12px;">${escapeHtml(n)}</div>`
+                                      html`<div style="padding:5px 9px;margin-bottom:4px;background:color-mix(in srgb, #ffd700 18%, var(--q-surface));border-left:4px solid #eab308;color:var(--q-text);font-size:12px;">${n}</div>`
                                   )
-                                  .join('')
+                                  
                               : ''
                           }
                         </div>`
@@ -423,16 +415,16 @@ export function renderAnnotationReportViewerTab(
 
                   ${
                     cfg.includeBibtex
-                      ? `<pre style="margin:8px 0 0;padding:8px;background:var(--q-bibtex-ok);border:1px solid var(--q-verydark);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));white-space:pre-wrap;">${escapeHtml(formatDocBibtex(d, ex))}</pre>`
+                      ? html`<pre style="margin:8px 0 0;padding:8px;background:var(--q-bibtex-ok);border:1px solid var(--q-verydark);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));white-space:pre-wrap;">${formatDocBibtex(d, ex)}</pre>`
                       : ''
                   }
                 </div>`;
             })
-            .join('')}
+            }
         </div>
       </div>
     </div>
-  `;
+  `);
 
   container.querySelector('#rep-print')?.addEventListener('click', () => window.print());
   container.querySelector('#rep-md')?.addEventListener('click', onExportMarkdown);

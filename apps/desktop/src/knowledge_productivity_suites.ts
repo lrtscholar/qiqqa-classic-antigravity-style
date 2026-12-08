@@ -26,12 +26,18 @@ import { KNOWLEDGE_SUITE_FEATURE_CATALOG } from './suite_catalogs';
 // FSRS-6 scheduling lives in fsrs6_core.ts (pure, unit-tested) and is shared with the main flashcard view.
 export { fsrs6OptimalIntervalDays, fsrs6Retrievability } from './fsrs6_core';
 export { invalidateKnowledgeSuiteCache } from './knowledge_state';
+export { sendPaperBriefToNotion } from './knowledge_brief_notion';
+export type { PaperBriefForNotion } from './knowledge_brief_notion';
 export {
   appendQuickCaptureToVault,
   autoGenerateAnkiDeckFromDocHighlights,
   createOrUpdateLiteratureNoteForDoc,
   getKnowledgeSuiteSummaryMetrics,
   hasLiteratureNoteForDoc,
+  deleteNotionDatabase,
+  readNotionDatabase,
+  showNotionDatabase,
+  writeNotionDatabase,
 } from './knowledge_actions';
 import { saveLocalJson } from './local_store';
 export type { KnowledgeSubSuite, KnowledgeSuiteCtx, DocHighlightSnippet } from './knowledge_types';

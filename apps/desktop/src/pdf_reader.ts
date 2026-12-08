@@ -303,6 +303,8 @@ export async function runLocalCanvasOcr(canvas: HTMLCanvasElement): Promise<OcrP
     sharedTesseractWorkerPromise = new Promise<import('tesseract.js').Worker>((resolve, reject) => {
       Tesseract.createWorker('eng', 1, {
         workerPath: `${originBase}/ocr/worker.min.js`,
+        // Start the worker from its own URL, not a blob: wrapper, so the CSP needs no blob: scripts.
+        workerBlobURL: false,
         corePath: `${originBase}/ocr/tesseract-core-simd-lstm.wasm.js`,
         langPath: `${originBase}/ocr`,
         gzip: true,

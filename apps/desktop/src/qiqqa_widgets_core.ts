@@ -204,6 +204,16 @@ export function openPopupBelowButton(btn: HTMLElement, items: PopupMenuEntry[]) 
   openPopupMenuAt(r.left, r.bottom + 2, items);
 }
 
+/** "Previous page (PageUp)." → "Previous page"; "Hand Pan Tool — Drag…" → "Hand Pan Tool". */
+export function toolbarLabelFromTooltip(tooltip: string): string {
+  const first = tooltip.split(/\s+—\s+|\.\s+/)[0] ?? '';
+  return first
+    .trim()
+    .replace(/[.!]+$/, '')
+    .replace(/\s*\([^()]*\)\s*$/, '')
+    .trim();
+}
+
 export function renderToolbarButtonHtml(opts: {
   id: string;
   iconName: IconName;
@@ -216,12 +226,16 @@ export function renderToolbarButtonHtml(opts: {
   const cap = opts.caption
     ? `<span class="aug-tb-caption">${escapeHtml(opts.caption)}${opts.hasDropdown ? ' ▾' : ''}</span>`
     : opts.hasDropdown
-      ? `<span class="aug-tb-caption">▾</span>`
+      ? `<span class="aug-tb-caption" aria-hidden="true">▾</span>`
       : '';
+  // Without a caption the button's only visible text is "▾" (or nothing), so name it from the tooltip's first clause.
+  const label = opts.caption ? '' : toolbarLabelFromTooltip(opts.tooltip);
   return `
     <button
       class="aug-tb-btn ${opts.iconOnly ? 'icon-only' : ''} ${opts.checked ? 'checked' : ''}"
       id="${opts.id}"
+      ${label ? `aria-label="${escapeHtml(label)}"` : ''}
+      ${opts.hasDropdown ? 'aria-haspopup="menu"' : ''}
       title="${escapeHtml(opts.tooltip)}"
     >
       ${icon(opts.iconName, opts.iconOnly ? 16 : 22)}

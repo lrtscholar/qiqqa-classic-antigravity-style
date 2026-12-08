@@ -3,8 +3,107 @@ import { escapeHtml } from './qiqqa_widgets';
 import { computeNormalizedRectsOnSheet } from './qiqqa_reader_interactions';
 import { scrollReaderToPage } from './qiqqa_reader_nav';
 import type { InPdfMatchItem, ReaderSession } from './qiqqa_reader_types';
+import { clearPendingEvidence, getPendingEvidence, locateEvidenceSpan } from './reader_evidence';
+import { html, rawHtml, setHtml } from './html_util';
 
 export function paintSearchHighlightsOnSheet(rv: ReaderSession, sheet: HTMLElement, pageNum: number) {
+  paintSearchRectsOnSheet(rv, sheet, pageNum);
+  paintEvidenceOnSheet(rv, sheet, pageNum);
+}
+
+interface TextSeg {
+  textNode: Text;
+  start: number;
+  end: number;
+}
+
+/** The page's text-layer text, with each span's character range, so text offsets map to DOM ranges. */
+function textLayerSegments(sheet: HTMLElement, pageNum: number): { segs: TextSeg[]; fullText: string } {
+  const spans = Array.from(sheet.querySelectorAll<HTMLElement>(`[data-pdf-text-layer="${pageNum}"] span`));
+  const segs: TextSeg[] = [];
+  let fullText = '';
+  for (const sp of spans) {
+    const tn = Array.from(sp.childNodes).find((n): n is Text => n.nodeType === Node.TEXT_NODE);
+    if (!tn || !tn.nodeValue) continue;
+    const s = fullText.length;
+    fullText += tn.nodeValue;
+    segs.push({ textNode: tn, start: s, end: fullText.length });
+    if (!fullText.endsWith(' ')) fullText += ' ';
+  }
+  return { segs, fullText };
+}
+
+function rangeForOffsets(segs: TextSeg[], start: number, end: number): Range | null {
+  const startSeg = segs.find((sg) => sg.end > start);
+  const endSeg = [...segs].reverse().find((sg) => sg.start < end);
+  if (!startSeg || !endSeg) return null;
+  const rng = document.createRange();
+  rng.setStart(startSeg.textNode, Math.max(0, Math.min(startSeg.textNode.length, start - startSeg.start)));
+  rng.setEnd(endSeg.textNode, Math.max(0, Math.min(endSeg.textNode.length, end - endSeg.start)));
+  return rng;
+}
+
+/**
+ * Marks the sentence a research tool quoted (see reader_evidence.ts) on its page, scrolls it into
+ * view once, and tells the user when the sentence is only partly found or not on the page.
+ */
+function paintEvidenceOnSheet(rv: ReaderSession, sheet: HTMLElement, pageNum: number) {
+  const ev = getPendingEvidence(rv.doc.id);
+  const layer = sheet.querySelector<HTMLElement>(`[data-pdf-search-layer="${pageNum}"]`);
+  if (!layer) return;
+  layer.querySelectorAll('.pdf-evidence-rect').forEach((el) => el.remove());
+  if (!ev || ev.page !== pageNum) return;
+  const { segs, fullText } = textLayerSegments(sheet, pageNum);
+  if (!fullText.trim()) {
+    // The text layer may still be filling in; it repaints this page when ready. Only report a page
+    // that is still without text a few seconds later (a scanned page with no OCR).
+    if (!ev.reported) {
+      window.setTimeout(() => {
+        if (ev.reported || getPendingEvidence(rv.doc.id) !== ev || !sheet.isConnected) return;
+        if (textLayerSegments(sheet, pageNum).fullText.trim()) {
+          paintEvidenceOnSheet(rv, sheet, pageNum);
+          return;
+        }
+        ev.reported = true;
+        rv.ctx.onToast(`Opened p.${pageNum}. This page has no text layer, so the quoted sentence cannot be marked (run OCR to add one).`);
+      }, 2500);
+    }
+    return;
+  }
+  const span = locateEvidenceSpan(fullText, ev.quote);
+  if (!span) {
+    if (!ev.reported) {
+      ev.reported = true;
+      rv.ctx.onToast(`Opened p.${pageNum}, but the quoted sentence is not in this page's text (it may come from the abstract, a note or OCR text).`);
+    }
+    return;
+  }
+  let first: HTMLElement | null = null;
+  try {
+    const rng = rangeForOffsets(segs, span.start, span.end);
+    if (!rng) return;
+    for (const nr of computeNormalizedRectsOnSheet(rng, sheet)) {
+      const el = document.createElement('div');
+      el.className = `pdf-evidence-rect is-${span.kind}`;
+      el.style.left = `${(nr.left * 100).toFixed(2)}%`;
+      el.style.top = `${(nr.top * 100).toFixed(2)}%`;
+      el.style.width = `${(nr.width * 100).toFixed(2)}%`;
+      el.style.height = `${(nr.height * 100).toFixed(2)}%`;
+      el.title = span.kind === 'exact' ? 'Quoted evidence' : span.kind === 'approximate' ? 'Quoted evidence (wording differs slightly on the page)' : 'Part of the quoted evidence';
+      layer.append(el);
+      first ??= el;
+    }
+  } catch {
+    return;
+  }
+  if (!ev.reported && first) {
+    ev.reported = true;
+    first.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (span.kind === 'partial') rv.ctx.onToast(`Marked the part of the quoted sentence found on p.${pageNum}; the rest differs on the page.`);
+  }
+}
+
+function paintSearchRectsOnSheet(rv: ReaderSession, sheet: HTMLElement, pageNum: number) {
   const { rs } = rv;
   const layer = sheet.querySelector<HTMLElement>(`[data-pdf-search-layer="${pageNum}"]`);
   if (!layer) return;
@@ -93,7 +192,7 @@ export function updateSearchUiInPlace(rv: ReaderSession, jumpToActive = false) {
   }
   if (prevBtn) prevBtn.style.display = hasHits ? '' : 'none';
   if (nextBtn) nextBtn.style.display = hasHits ? '' : 'none';
-  if (clrBtn) clrBtn.style.display = hasHits || rs.inPdfQuery ? '' : 'none';
+  if (clrBtn) clrBtn.style.display = hasHits || rs.inPdfQuery || getPendingEvidence(rv.doc.id) ? '' : 'none';
 
   if (drawer) {
     if (!hasHits) {
@@ -101,22 +200,22 @@ export function updateSearchUiInPlace(rv: ReaderSession, jumpToActive = false) {
       drawer.innerHTML = '';
     } else {
       drawer.style.display = 'flex';
-      drawer.innerHTML = `
+      setHtml(drawer, html`
         <div style="padding:4px 10px;background:var(--q-base);border-bottom:1px solid var(--q-verydark);font-weight:700;display:flex;justify-content:space-between;align-items:center;">
-          <span>Search Matches for "${escapeHtml(rs.inPdfQuery)}" (${rs.inPdfHits.length} total — click any row or press Enter / Shift+Enter)</span>
+          <span>Search Matches for "${rs.inPdfQuery}" (${rs.inPdfHits.length} total — click any row or press Enter / Shift+Enter)</span>
           <button class="aug-small-btn" id="pr-close-hits" style="padding:0 5px;" aria-label="Close search results" title="Close search results">✕</button>
         </div>
         <div style="flex:1;overflow-y:auto;">
           ${rs.inPdfHits
             .map(
-              (h, idx) => `
+              (h, idx) => html`
             <div class="explorer-item ${idx === rs.inPdfActiveIdx ? 'selected' : ''}" data-hit-idx="${idx}" style="border-bottom:1px solid var(--q-light);padding:4px 10px;">
-              <span><strong>p.${h.page} (#${h.matchIdxOnPage + 1}):</strong> ${highlightTermHtml(h.snippet, rs.inPdfQuery)}</span>
+              <span><strong>p.${h.page} (#${h.matchIdxOnPage + 1}):</strong> ${rawHtml(highlightTermHtml(h.snippet, rs.inPdfQuery))}</span>
             </div>`
             )
-            .join('')}
+            }
         </div>
-      `;
+      `);
       drawer.querySelector('#pr-close-hits')?.addEventListener('click', () => {
         rs.inPdfHits = [];
         rs.inPdfQuery = '';
@@ -263,6 +362,12 @@ export function wireSearchBox(rv: ReaderSession) {
   });
   container.querySelector('#pr-clear-search')?.addEventListener('click', () => {
     if (pdfS) pdfS.value = '';
+    if (getPendingEvidence(rv.doc.id)) {
+      clearPendingEvidence(rv.doc.id);
+      container.querySelectorAll('.pdf-evidence-rect').forEach((el) => el.remove());
+      rv.ctx.onToast('Cleared the evidence mark.');
+    }
+    updateSearchUiInPlace(rv, false);
     void runInPdfSearch(rv, '', 0);
   });
 }

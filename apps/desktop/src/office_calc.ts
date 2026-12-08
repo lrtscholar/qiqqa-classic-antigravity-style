@@ -2,7 +2,9 @@
 import { niceTicks, tickDecimals } from './chart_ticks';
 import { markHorizontalOverflow } from './scroll_cue';
 import { colIdxToLabel, evaluateSpreadsheetGrid } from './office_calc_engine';
-import { downloadSvgAsPng, triggerBlobDownload } from './office_download';
+import { downloadSvgAsPng, triggerBinaryDownload, triggerBlobDownload } from './office_download';
+import { figurePushMessage, pushFigureToSlides } from './office_figure_push';
+import { buildCalcXlsx, readXlsxFile } from './office_xlsx';
 import { computeDescriptives, computeOlsRegression, fmtNum, fmtP, tCritTwoTailed } from './office_math';
 import type { OlsResult } from './office_math';
 import { calcFilePrefix, createDefaultCalcCells, saveState } from './office_state';
@@ -13,7 +15,8 @@ import type {
   ColorScaleId,
   OfficeStatsPersistedState,
 } from './office_types';
-import { escapeHtml, escapeXml, uid } from './office_util';
+import { escapeXml } from './office_util';
+import { html, rawHtml, setHtml } from './html_util';
 import { copyText } from './copy_text';
 
 // ============================================================================
@@ -509,14 +512,14 @@ export function renderCalcSubSuite(
     Array.from({ length: c.colCount }, (_, idx) => {
       const col = idx + 1;
       const hdr = evaluated[`1:${col}`] || colIdxToLabel(col);
-      return `<option value="${col}" ${col === selected ? 'selected' : ''}>${colIdxToLabel(col)}: ${escapeHtml(hdr.slice(0, 18))}</option>`;
-    }).join('');
+      return html`<option value="${col}" ${col === selected ? 'selected' : ''}>${colIdxToLabel(col)}: ${hdr.slice(0, 18)}</option>`;
+    });
 
-  host.innerHTML = `
+  setHtml(host, html`
     <div class="aos-toolbar">
       <span class="aos-badge" style="font-family:monospace;font-size:12.5px;">${selAddr}</span>
-      <input class="aos-input" id="aos-c-fbar" aria-label="Cell formula" style="flex:1;min-width:220px;font-family:monospace;" placeholder="Enter value or =SUM(C2:C13), =SLOPE(D2:D13, C2:C13), =T.TEST(A, B, 2, 3)" value="${escapeHtml(selRaw)}" />
-      <span class="aos-muted">Value: <strong>${escapeHtml(selEval)}</strong></span>
+      <input class="aos-input" id="aos-c-fbar" aria-label="Cell formula" style="flex:1;min-width:220px;font-family:monospace;" placeholder="Enter value or =SUM(C2:C13), =SLOPE(D2:D13, C2:C13), =T.TEST(A, B, 2, 3)" value="${selRaw}" />
+      <span class="aos-muted">Value: <strong>${selEval}</strong></span>
       <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-c-apply-cell">Apply</button>
       <button class="aos-btn aos-btn-sm" id="aos-c-add-row">+ Row</button>
       <button class="aos-btn aos-btn-sm" id="aos-c-add-col">+ Col</button>
@@ -536,6 +539,8 @@ export function renderCalcSubSuite(
         <button class="aos-btn aos-btn-sm" id="aos-c-paste-btn">Paste CSV/TSV</button>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
+        <button class="aos-btn aos-btn-sm" id="aos-c-exp-xlsx" title="Excel workbook with formulas and their values">Excel .xlsx</button>
+        <label class="aos-btn aos-btn-sm" title="Replace this sheet with the first worksheet of an Excel .xlsx file">Open .xlsx<input type="file" id="aos-c-xlsx-in" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none;"/></label>
         <button class="aos-btn aos-btn-sm" id="aos-c-exp-fods">LibreOffice .fods</button>
         <button class="aos-btn aos-btn-sm" id="aos-c-exp-csv">Export .csv</button>
         <button class="aos-btn aos-btn-sm" id="aos-c-exp-tsv">Export .tsv</button>
@@ -556,7 +561,7 @@ export function renderCalcSubSuite(
         <thead>
           <tr>
             <th style="width:38px;">#</th>
-            ${Array.from({ length: c.colCount }, (_, i) => `<th>${colIdxToLabel(i + 1)}</th>`).join('')}
+            ${Array.from({ length: c.colCount }, (_, i) => html`<th>${colIdxToLabel(i + 1)}</th>`)}
           </tr>
         </thead>
         <tbody>
@@ -578,10 +583,10 @@ export function renderCalcSubSuite(
                   if (tint) styleStr += `background:${tint.bg};`;
                 }
               }
-              return `<td><div class="aos-calc-cell ${isSel ? 'selected' : ''}" style="${styleStr}" data-cr="${r}" data-cc="${col}" title="${escapeHtml(raw || disp)}">${escapeHtml(disp)}</div></td>`;
-            }).join('');
-            return `<tr><th style="width:38px;">${r}</th>${tds}</tr>`;
-          }).join('')}
+              return html`<td><div class="aos-calc-cell ${isSel ? 'selected' : ''}" style="${styleStr}" data-cr="${r}" data-cc="${col}" title="${raw || disp}">${disp}</div></td>`;
+            });
+            return html`<tr><th style="width:38px;">${r}</th>${tds}</tr>`;
+          })}
         </tbody>
       </table>
     </div>
@@ -609,10 +614,10 @@ export function renderCalcSubSuite(
           <label class="aos-muted">Y: <select class="aos-select" id="aos-c-cy">${colOptions(c.chartYCol)}</select></label>
           <label class="aos-muted">Group: <select class="aos-select" id="aos-c-cg">${colOptions(c.chartGroupCol)}</select></label>
         </div>
-        <div class="aos-svg-frame">${chartOut.svg}</div>
+        <div class="aos-svg-frame">${rawHtml(chartOut.svg)}</div>
         ${
           chartOut.olsSummary
-            ? `<div class="aos-kpi-strip" style="margin-top:8px;margin-bottom:0;">
+            ? html`<div class="aos-kpi-strip" style="margin-top:8px;margin-bottom:0;">
                 <div class="aos-kpi"><div class="aos-muted">Slope β̂ (SE)</div><div class="aos-kpi-val">${fmtNum(chartOut.olsSummary.beta, 4)} (${fmtNum(chartOut.olsSummary.seBeta, 4)})</div></div>
                 <div class="aos-kpi"><div class="aos-muted">Intercept α̂</div><div class="aos-kpi-val">${fmtNum(chartOut.olsSummary.alpha, 3)}</div></div>
                 <div class="aos-kpi"><div class="aos-muted">R² / Adj. R²</div><div class="aos-kpi-val">${fmtNum(chartOut.olsSummary.r2, 3)} / ${fmtNum(chartOut.olsSummary.adjR2, 3)}</div></div>
@@ -640,9 +645,9 @@ export function renderCalcSubSuite(
             ${pivotRows
               .map(
                 (pr) =>
-                  `<tr><td><strong>${escapeHtml(pr.grp)}</strong></td><td>${pr.d.n}</td><td>${fmtNum(pr.d.mean, 2)}</td><td>${fmtNum(pr.d.sd, 2)}</td><td>${fmtNum(pr.d.median, 2)}</td><td>${fmtNum(pr.d.se, 2)}</td></tr>`
+                  html`<tr><td><strong>${pr.grp}</strong></td><td>${pr.d.n}</td><td>${fmtNum(pr.d.mean, 2)}</td><td>${fmtNum(pr.d.sd, 2)}</td><td>${fmtNum(pr.d.median, 2)}</td><td>${fmtNum(pr.d.se, 2)}</td></tr>`
               )
-              .join('')}
+              }
           </tbody>
         </table>
         <div class="aos-muted" style="margin-top:8px;">
@@ -650,7 +655,7 @@ export function renderCalcSubSuite(
         </div>
       </div>
     </div>
-  `;
+  `);
 
   // Wire formula bar & cells
   host.querySelectorAll<HTMLElement>('.aos-calc-wrap').forEach(markHorizontalOverflow);
@@ -723,9 +728,10 @@ export function renderCalcSubSuite(
       const r = idx + 2;
       nextCells[`${r}:1`] = d.reading_stage || 'unread';
       nextCells[`${r}:2`] = `@${d.citekey}`;
-      nextCells[`${r}:3`] = String(d.year ?? 2024);
-      nextCells[`${r}:4`] = String(d.page_or_spine_cnt || 14);
-      nextCells[`${r}:5`] = String(d.rating || 4);
+      // Missing values stay blank so AVERAGE skips them instead of averaging made-up numbers.
+      nextCells[`${r}:3`] = d.year ? String(d.year) : '';
+      nextCells[`${r}:4`] = d.page_or_spine_cnt ? String(d.page_or_spine_cnt) : '';
+      nextCells[`${r}:5`] = d.rating ? String(d.rating) : '';
       nextCells[`${r}:6`] = String(d.title.length);
     });
     const sr = slice.length + 2;
@@ -788,6 +794,37 @@ export function renderCalcSubSuite(
   });
 
   // Exports
+  host.querySelector<HTMLButtonElement>('#aos-c-exp-xlsx')?.addEventListener('click', () => {
+    const out = buildCalcXlsx(c, evaluated);
+    triggerBinaryDownload(`${calcFilePrefix()}${c.sheetName}.xlsx`, out.bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    ctx.onToast(
+      out.valueOnly > 0
+        ? `Exported Excel .xlsx. ${out.valueOnly} formula${out.valueOnly === 1 ? ' uses a function' : 's use functions'} Excel lacks, so ${out.valueOnly === 1 ? 'it was' : 'they were'} saved as values.`
+        : 'Exported Excel .xlsx with live formulas.'
+    );
+  });
+  host.querySelector<HTMLInputElement>('#aos-c-xlsx-in')?.addEventListener('change', async (ev) => {
+    const input = ev.target as HTMLInputElement;
+    const f = input.files?.[0];
+    input.value = '';
+    if (!f) return;
+    try {
+      const sheet = await readXlsxFile(new Uint8Array(await f.arrayBuffer()));
+      if (sheet.rowCount === 0) {
+        ctx.onToast(`The first worksheet of ${f.name} is empty.`);
+        return;
+      }
+      c.cells = sheet.cells;
+      c.sheetName = sheet.sheetName.slice(0, 40) || c.sheetName;
+      c.rowCount = Math.max(12, sheet.rowCount + 2);
+      c.colCount = Math.max(4, sheet.colCount);
+      saveState(state);
+      ctx.onToast(`Opened ${f.name}: ${sheet.rowCount} rows × ${sheet.colCount} columns from “${sheet.sheetName}”.`);
+      rerenderAll();
+    } catch (err) {
+      ctx.onToast(`Could not open ${f.name}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
   host.querySelector<HTMLButtonElement>('#aos-c-exp-fods')?.addEventListener('click', () => {
     triggerBlobDownload(`${calcFilePrefix()}${c.sheetName}.fods`, buildCalcFodsXml(c, evaluated), 'application/vnd.oasis.opendocument.spreadsheet+xml');
     ctx.onToast('Exported LibreOffice Calc (.fods) spreadsheet with live formulas');
@@ -817,21 +854,9 @@ export function renderCalcSubSuite(
     downloadSvgAsPng(chartOut.svg, `${c.sheetName}_${c.chartKind}.png`, ctx.onToast);
   });
   host.querySelector<HTMLButtonElement>('#aos-c-push-slide')?.addEventListener('click', () => {
-    let figSlide = state.slides.slides.find((s) => s.layout === 'figure');
-    if (!figSlide) {
-      figSlide = {
-        id: uid('sl'), layout: 'figure', title: 'Empirical Chart from Calc Sheet',
-        subtitle: c.chartTitle, bullets: [], rightColTitle: '', rightColBullets: [],
-        equationTex: '', equationCaption: '', figureSvg: chartOut.svg, figureCaption: `Generated from ${c.sheetName}`,
-        speakerNotes: 'Discuss empirical distribution and regression slope.', targetSec: 90, recordedSec: 0,
-      };
-      state.slides.slides.push(figSlide);
-    } else {
-      figSlide.figureSvg = chartOut.svg;
-    }
-    state.slides.poster.embeddedSvg = chartOut.svg;
+    const r = pushFigureToSlides(state, { svg: chartOut.svg, title: c.chartTitle || `${c.sheetName} chart`, caption: `Source: ${c.sheetName} (Calc)` });
     saveState(state);
-    ctx.onToast('Embedded SVG chart into Impress Slide Deck & Research Poster.');
+    ctx.onToast(figurePushMessage('the chart', r));
   });
 
   host.querySelector<HTMLButtonElement>('#aos-c-pivot-tex')?.addEventListener('click', async () => {

@@ -51,7 +51,7 @@ export function renderLibraryScreenFrame({
             id: 'lc-btn-cpu-ai',
             iconName: 'sparkles',
             caption: 'CPU AI\nSearch',
-            tooltip: 'Local CPU Semantic Search (hashed Matryoshka-style embeddings) & Grounded Research Copilot over this library.',
+            tooltip: 'Local CPU Semantic Search (hashed word vectors, no neural model) & Grounded Research Copilot over this library.',
           })}
           ${renderToolbarButtonHtml({
             id: 'lc-btn-sniffer',
@@ -129,7 +129,7 @@ export function renderLibraryScreenFrame({
               placeholder="Search ${escapeHtml(ctx.activeLibrary?.title || 'library')} (Ctrl+F)..."
             />
             <button class="aug-small-btn" id="lc-ask-qa" title="Grounded Extractive Q&amp;A across library" style="padding:1px 6px;">Ask</button>
-            <button class="aug-small-btn" id="lc-search-help" title="Search Syntax Help" style="padding:1px 5px;">?</button>
+            <button aria-label="Search Syntax Help" class="aug-small-btn" id="lc-search-help" title="Search Syntax Help" style="padding:1px 5px;">?</button>
             ${
               ctx.searchQuery || activeFilterParts.length > 0
                 ? `<button class="aug-small-btn" id="lc-reset-all" style="padding:1px 6px;">Reset</button>`

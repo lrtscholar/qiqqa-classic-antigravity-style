@@ -23,7 +23,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' studio-pdf: http://studio-pdf.localhost https://studio-pdf.localhost; connect-src 'self' studio-pdf: http://studio-pdf.localhost https://studio-pdf.localhost http://127.0.0.1:11434 http://localhost:11434 http://127.0.0.1:8080 http://localhost:8080 http://127.0.0.1:8765 http://localhost:8765 blob: data:; font-src 'self' data:; img-src 'self' data: blob: studio-pdf: http://studio-pdf.localhost https://studio-pdf.localhost; media-src 'self' data: blob: studio-pdf: http://studio-pdf.localhost https://studio-pdf.localhost; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval' blob:"
+      "csp": "default-src 'self' studio-pdf: http://studio-pdf.localhost https://studio-pdf.localhost; connect-src 'self' studio-pdf: http://studio-pdf.localhost https://studio-pdf.localhost http://127.0.0.1:11434 http://localhost:11434 http://127.0.0.1:8080 http://localhost:8080 http://127.0.0.1:8765 http://localhost:8765 blob: data:; font-src 'self' data:; img-src 'self' data: blob: studio-pdf: http://studio-pdf.localhost https://studio-pdf.localhost; media-src 'self' data: blob: studio-pdf: http://studio-pdf.localhost https://studio-pdf.localhost; worker-src 'self'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'; form-action 'self'"
     }
   },
   "bundle": {
