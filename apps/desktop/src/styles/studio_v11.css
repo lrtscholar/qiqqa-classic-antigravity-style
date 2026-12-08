@@ -968,3 +968,17 @@ textarea::placeholder {
 
 /* Toolbar separators that no longer sit between two visible groups (a group moved into "More"). */
 .aug-spacer.tb-spacer-idle{display:none}
+
+/* "Sample library" chip beside lists that may show the bundled sample records. */
+.q-sample-chip {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--q-verydark);
+  background: color-mix(in srgb, var(--q-star, #b45309) 12%, var(--q-surface));
+  color: var(--q-text);
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
+  font-weight: 700;
+  white-space: nowrap;
+}

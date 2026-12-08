@@ -1,4 +1,5 @@
 // Home Hub card markup: one renderer per card id, sharing the per-render HubCardRenderCtx.
+import { sampleLibraryChip } from './sample_library';
 import {
   getFocusSoundscapeState,
   loadFocusProductivityState,
@@ -238,7 +239,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
                     ? html`
                     <div class="weblib-rec-area">
                       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-                        <strong style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Smart “What Should I Read Next?” Queue — Ranked by To-Do Links, Stage &amp; Relevance</strong>
+                        <strong style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Smart “What Should I Read Next?” Queue — Ranked by To-Do Links, Stage &amp; Relevance${sampleLibraryChip(smartQueue.map((q) => q.doc.id))}</strong>
                         <button class="q-hyperlink" data-open-lib="${lib.id}">Open Full Library →</button>
                       </div>
                       <div class="weblib-rec-cards">

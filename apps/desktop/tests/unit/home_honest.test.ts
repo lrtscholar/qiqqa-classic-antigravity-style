@@ -34,3 +34,10 @@ test('old sample to-dos are dropped, the user\'s own and edited ones stay', () =
     ['td-2', 'td-99']
   );
 });
+
+test('a Sample library chip appears only when a sample record is shown', async () => {
+  const { sampleLibraryChip } = await import('../../src/sample_library.ts');
+  const { SEED_DOCUMENTS } = await import('../../src/data.ts');
+  assert.match(String(sampleLibraryChip([SEED_DOCUMENTS[0].id, 'mine'])), /Sample library/);
+  assert.equal(String(sampleLibraryChip(['mine-1', 'mine-2'])), '');
+});

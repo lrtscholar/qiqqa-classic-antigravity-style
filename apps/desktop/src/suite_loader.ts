@@ -103,6 +103,7 @@ export function prefetchSuitesWhenIdle(ids: SuiteId[] = ['shelf3d', 'knowledge',
   const next = () => {
     const id = ids[i++];
     if (!id) return;
+    // Background prefetch only: opening the suite loads it again and reports any failure.
     void loadSuite(id)
       .catch(() => undefined)
       .then(() => ric(next));

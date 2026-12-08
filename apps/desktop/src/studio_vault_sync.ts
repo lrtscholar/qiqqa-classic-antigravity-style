@@ -1,22 +1,27 @@
 // Desktop-vault hydration and save policy, kept free of DOM and Tauri imports so it is unit-testable.
 //
-// The rule that protects user data: a save may only prune (delete vault suites that are missing from
-// this window's storage) after this window has loaded the vault successfully. If the load timed out
-// or failed, this window's storage may simply be missing suites that the vault still holds, and a
-// pruning save would delete them.
+// The rules that protect user data, while this window has not loaded the vault (load timed out or
+// failed), because its storage may hold older values than the vault or lack suites entirely:
+// - no save prunes (deletes vault suites missing here);
+// - a save sends only the suites changed in this window, never everything it happens to hold;
+// - the vault copies any value such a save replaces into suite-backups/overwritten-<ms>.json.
+// Once the vault loads (even late) every rule lifts and saves are full snapshots again.
 
 import { applyBundleToStore, collectSuiteEntries, type KeyValueStore, type StudioSuitesBundle } from './studio_vault_core';
 
 export type HydrationState = 'pending' | 'ok' | 'timed-out' | 'failed';
 
-export type VaultSaveResult = { ok: true } | { ok: false; error: string };
+export type VaultSaveResult = { ok: true; backups?: string[] } | { ok: false; error: string };
 
 export interface VaultSyncDeps {
   store: KeyValueStore;
   /** Loads the vault snapshot; rejects on failure. */
   load: () => Promise<StudioSuitesBundle>;
-  /** Saves `entries`; `pruneMissing` deletes vault suites absent from `entries`. */
-  save: (entries: Record<string, string>, pruneMissing: boolean) => Promise<VaultSaveResult>;
+  /**
+   * Saves `entries`; `pruneMissing` deletes vault suites absent from `entries`; `backUpOverwritten`
+   * makes the vault copy any stored value it replaces into a backup file first.
+   */
+  save: (entries: Record<string, string>, pruneMissing: boolean, backUpOverwritten: boolean) => Promise<VaultSaveResult>;
   /** Tells the user about a problem in plain words. */
   report: (message: string) => void;
   /** Tells the user about a good outcome they should know about (optional). */
@@ -35,11 +40,18 @@ export class SuiteVaultSync {
   hydration: HydrationState = 'pending';
   /** Resolves once a late load (after a timeout) has been handled; for tests and diagnostics. */
   lateLoad: Promise<void> | null = null;
+  /** Suites changed in this window since start (through local_store). */
+  readonly touched = new Set<string>();
 
   private deps: VaultSyncDeps;
 
   constructor(deps: VaultSyncDeps) {
     this.deps = deps;
+  }
+
+  /** Records that this window changed `key`, so a save before the vault loaded sends it. */
+  markChanged(key: string): void {
+    this.touched.add(key);
   }
 
   /** Pruning saves are allowed only after the vault was loaded into this window. */
@@ -49,8 +61,8 @@ export class SuiteVaultSync {
 
   /**
    * Loads the vault into the store (vault values win, as at every start). On timeout the load keeps
-   * going in the background; if it then succeeds, suites missing here are added (values edited in
-   * this window are kept) and pruning is allowed from then on.
+   * going in the background; if it then succeeds, every suite not changed in this window takes the
+   * vault's value (suites changed here keep theirs) and full saves are allowed from then on.
    */
   async hydrate(timeoutMs: number): Promise<{ state: HydrationState; written: number }> {
     const load: Promise<LoadOutcome> = this.deps.load().then(
@@ -71,7 +83,7 @@ export class SuiteVaultSync {
     return this.finish(first, 'merge-all');
   }
 
-  private finish(outcome: LoadOutcome, mode: 'merge-all' | 'missing-only'): { state: HydrationState; written: number } {
+  private finish(outcome: LoadOutcome, mode: 'merge-all' | 'untouched-only'): { state: HydrationState; written: number } {
     if ('error' in outcome) {
       this.hydration = 'failed';
       this.deps.report(
@@ -86,9 +98,8 @@ export class SuiteVaultSync {
       return { state: this.hydration, written: 0 };
     }
     let toApply = entries;
-    if (mode === 'missing-only') {
-      const here = collectSuiteEntries(this.deps.store);
-      toApply = Object.fromEntries(Object.entries(entries).filter(([k]) => !(k in here)));
+    if (mode === 'untouched-only') {
+      toApply = Object.fromEntries(Object.entries(entries).filter(([k]) => !this.touched.has(k)));
     }
     const applied = applyBundleToStore(this.deps.store, { entries: toApply }, 'merge');
     if (applied.error) {
@@ -103,18 +114,28 @@ export class SuiteVaultSync {
   }
 
   private finishLate(outcome: LoadOutcome): void {
-    const { state, written } = this.finish(outcome, 'missing-only');
+    const { state, written } = this.finish(outcome, 'untouched-only');
     if (state === 'ok' && written > 0) {
       this.deps.inform?.(
-        `The desktop vault finished loading and added ${written} suite(s) this window did not have. Reopen them to see the data.`
+        `The desktop vault finished loading and updated ${written} suite(s) you had not changed in this window. Reopen them to see the saved data.`
       );
     }
   }
 
-  /** Saves every syncable entry. Prunes only when the vault was loaded, or when `forcePrune` is set (a full restore). */
-  async flush(opts: { forcePrune?: boolean } = {}): Promise<VaultSaveResult & { pruned: boolean }> {
-    const prune = opts.forcePrune === true || this.canPrune();
-    const res = await this.deps.save(collectSuiteEntries(this.deps.store), prune);
-    return { ...res, pruned: prune };
+  /**
+   * Saves to the vault. After the vault loaded (or with `forcePrune`, a full restore) this is a full
+   * snapshot. Before that, only suites changed in this window are sent, nothing is pruned, and the
+   * vault backs up any value it replaces; with nothing changed, nothing is saved (`skipped`).
+   */
+  async flush(opts: { forcePrune?: boolean } = {}): Promise<VaultSaveResult & { pruned: boolean; skipped?: boolean }> {
+    const all = collectSuiteEntries(this.deps.store);
+    if (opts.forcePrune === true || this.canPrune()) {
+      const res = await this.deps.save(all, true, false);
+      return { ...res, pruned: true };
+    }
+    const changed = Object.fromEntries(Object.entries(all).filter(([k]) => this.touched.has(k)));
+    if (Object.keys(changed).length === 0) return { ok: true, pruned: false, skipped: true };
+    const res = await this.deps.save(changed, false, true);
+    return { ...res, pruned: false };
   }
 }

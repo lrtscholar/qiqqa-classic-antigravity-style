@@ -1,4 +1,5 @@
 // Desktop (Tauri) hydration and daemon events, status-bar fitting, drag-and-drop ingestion and the reading ruler.
+import { newId } from './new_id';
 import { escapeHtml, setToast, state } from './app_state';
 import {
   argbToHex,
@@ -185,6 +186,7 @@ export function bindStatusBarResize() {
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(fitStatusBarByPriority);
   });
+  // Cosmetic re-fit once web fonts load; the bar was already fitted with fallback fonts.
   document.fonts?.ready.then(() => fitStatusBarByPriority()).catch(() => {});
 }
 
@@ -218,7 +220,7 @@ export async function ingestBrowserFileObjects(files: FileList | File[]) {
         failedNames.push(file.name);
       }
     } else {
-      const id = `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const id = newId('local');
       const cleanTitle = file.name.replace(/\.(pdf|epub)$/i, '').replace(/[_-]+/g, ' ');
       const doc: DocRecord = {
         id,

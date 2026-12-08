@@ -261,7 +261,16 @@ export function wireDmPreviewTab(dc: DmPanelCtx) {
             allCards.forEach((c) => io?.observe(c));
           }
         })
-        .catch(() => {});
+        .catch((err: unknown) => {
+          if (disposed) return;
+          // Say why the page previews stay blank instead of leaving empty cards.
+          const note = document.createElement('p');
+          note.setAttribute('role', 'status');
+          note.className = 'dm-preview-error';
+          note.style.cssText = 'margin:6px;font-size:12px;color:var(--accent-danger);';
+          note.textContent = `Could not open this PDF for page previews: ${err instanceof Error ? err.message : String(err)}`;
+          scrollGrid.prepend(note);
+        });
     } else if (doc.doc_kind.startsWith('epub')) {
       renderCardsIntoGrid(estTotalPages, 'epub');
     } else {

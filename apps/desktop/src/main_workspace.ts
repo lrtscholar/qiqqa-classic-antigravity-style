@@ -1,5 +1,6 @@
 // Dock workspace rendering: split studio, Word/Sheet tabs, lazy v1.1 tabs and the per-tab pane renderer.
 
+import { newId } from './new_id';
 import {
   createFlashcardFromExcerpt,
   handleEnrichDoi,
@@ -630,7 +631,12 @@ export function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' |
     } else {
       const [m, writerProFallback] = await Promise.all([
         import('./submission_desk'),
-        withSuite('office', (o) => o.getWriterProSnapshot(state.docs)).catch(() => null),
+        withSuite('office', (o) => o.getWriterProSnapshot(state.docs)).catch((err: unknown) => {
+          setToast(
+            `Submission Desk could not load your Writer Pro manuscripts (${err instanceof Error ? err.message : String(err)}), so it checks Quick Word and the manuscript tab only.`
+          );
+          return null;
+        }),
       ]);
       if (container.dataset.v11Mount !== String(token)) return;
       m.renderSubmissionDeskTab(container, {
@@ -646,7 +652,7 @@ export function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' |
           const hh = loadHomeHubState();
           for (const it of items.slice().reverse()) {
             hh.todos.unshift({
-              id: `td-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              id: newId('td'),
               text: it.text,
               done: false,
               priority: 'medium',
