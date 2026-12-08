@@ -520,10 +520,10 @@ export function writeNotionDatabase(db: ResearchDatabase): boolean {
   const target = idx >= 0 ? dbs[idx] : null;
   const before = target ? (JSON.parse(JSON.stringify(target)) as ResearchDatabase) : null;
   if (target) mergeDatabaseInPlace(target, JSON.parse(JSON.stringify(db)) as ResearchDatabase);
-  else dbs.push(db);
+  else dbs.push(JSON.parse(JSON.stringify(db)) as ResearchDatabase);
   if (!saveSuiteState(state)) {
     if (target && before) mergeDatabaseInPlace(target, before);
-    else dbs.splice(dbs.indexOf(db), 1);
+    else dbs.pop();
     return false;
   }
   refreshActiveMountUnlessEditing();

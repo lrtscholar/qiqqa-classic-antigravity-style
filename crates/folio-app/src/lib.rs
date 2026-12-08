@@ -9,6 +9,7 @@ pub mod connector;
 mod engine_desktop_docs;
 mod engine_desktop_ink;
 mod engine_desktop_library;
+mod engine_desktop_merge;
 mod engine_desktop_office;
 mod engine_ingest_search;
 mod engine_io_sync;
@@ -326,13 +327,46 @@ impl StudioEngine {
     }
 
     pub(crate) fn append_op(&mut self, library_id: &str, payload: OpPayload) -> Result<()> {
+        self.append_ops(library_id, vec![payload])
+    }
+
+    /// Appends ops as one batch (one frame per log), in order, each with its own HLC. Manual
+    /// tag adds/removals also record their HLC so ops replayed later from other devices resolve
+    /// last-writer-wins against this device's own changes.
+    pub(crate) fn append_ops(&mut self, library_id: &str, payloads: Vec<OpPayload>) -> Result<()> {
+        if payloads.is_empty() {
+            return Ok(());
+        }
         let dev_id = self.clock.device_id().to_string();
-        let entry = OpLogEntry {
-            hlc: self.clock.tick(),
-            library_id: library_id.to_string(),
-            payload,
-        };
-        self.ops.append_batch(&dev_id, &[entry])?;
+        let entries: Vec<OpLogEntry> = payloads
+            .into_iter()
+            .map(|payload| OpLogEntry {
+                hlc: self.clock.tick(),
+                library_id: library_id.to_string(),
+                payload,
+            })
+            .collect();
+        for e in &entries {
+            match &e.payload {
+                OpPayload::AddTag {
+                    doc_id,
+                    name,
+                    kind: TagKind::Manual,
+                    ..
+                } => {
+                    self.store
+                        .record_tag_change(doc_id, name, &e.hlc.to_sortable_string(), true)?
+                }
+                OpPayload::RemoveTag { doc_id, name } => self.store.record_tag_change(
+                    doc_id,
+                    name,
+                    &e.hlc.to_sortable_string(),
+                    false,
+                )?,
+                _ => {}
+            }
+        }
+        self.ops.append_batch(&dev_id, &entries)?;
         Ok(())
     }
 }
@@ -469,6 +503,7 @@ pub struct StudioBootstrapPayload {
     pub audio_recordings: Vec<folio_model::AudioRecording>,
 }
 
+pub use engine_desktop_merge::DuplicateMergeOutcome;
 pub use folio_model::DocKind as StudioDocKind;
 /// Read-only handles for serving a LAN peer outside the engine lock.
 #[derive(Debug, Clone)]

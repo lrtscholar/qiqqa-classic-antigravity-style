@@ -90,6 +90,18 @@ pub(crate) fn update_document_meta(
 }
 
 #[tauri::command]
+pub(crate) fn remove_document_tags(
+    state: State<'_, AppState>,
+    doc_id: String,
+    tags: Vec<String>,
+) -> Result<usize, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .remove_document_tags(&doc_id, &tags)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_document_bibliographic_fields(
     state: State<'_, AppState>,
@@ -236,6 +248,19 @@ pub(crate) fn attach_file_to_vanilla(
     let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
     engine
         .attach_file_to_vanilla_doc(&doc_id, &file_path)
+        .map_err(|e| e.to_string())
+}
+
+/// Merges a duplicate into the kept record (file, annotations, ink, notes) and deletes it.
+#[tauri::command]
+pub(crate) fn merge_duplicate_into(
+    state: State<'_, AppState>,
+    keep_id: String,
+    from_id: String,
+) -> Result<folio_app::DuplicateMergeOutcome, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .merge_duplicate_into(&keep_id, &from_id)
         .map_err(|e| e.to_string())
 }
 

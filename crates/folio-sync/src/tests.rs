@@ -250,6 +250,7 @@ fn puller_rejects_a_listener_that_does_not_know_the_code() {
                 proof: String::new(),
                 key: String::new(),
                 spake: String::new(),
+                ext_watermarks: None,
             },
         );
     });
@@ -338,7 +339,9 @@ fn client_parts() -> (
 
 /// Runs `script` as a listener that knows the pairing code (so the puller trusts it) but
 /// then misbehaves. Returns the puller's result.
-fn sync_against_fake_listener<F>(script: F) -> (Result<LanSyncSummary>, tempfile::TempDir)
+pub(crate) fn sync_against_fake_listener<F>(
+    script: F,
+) -> (Result<LanSyncSummary>, tempfile::TempDir)
 where
     F: FnOnce(&mut SecureChannel) + Send + 'static,
 {
@@ -362,7 +365,7 @@ where
 }
 
 /// One valid op-log frame holding a PDF document whose file has `content_hash`.
-fn op_frame_with_pdf(content_hash: &str) -> Vec<u8> {
+pub(crate) fn op_frame_with_pdf(content_hash: &str) -> Vec<u8> {
     let dir = tempfile::tempdir().unwrap();
     let ops = OpLogDir::open(dir.path()).unwrap();
     let mut clock = HlcClock::new("DEV_EVIL");
@@ -489,6 +492,7 @@ fn a_hello_replayed_into_a_new_session_is_refused() {
         proof: t.proof("puller", "DEV_B"),
         key: puller_key,
         spake: puller_spake,
+        ext_watermarks: None,
     };
     drop(first);
     // Session 2: the attacker replays it against a fresh challenge.
@@ -663,6 +667,7 @@ fn a_listener_cannot_write_outside_the_ops_folder() {
                 device_id: evil.to_string(),
                 from_offset: 0,
                 compressed_chunk: frame,
+                ext: false,
             });
             let _ = ch.send(&LanSyncMessage::Done);
         });
@@ -686,6 +691,7 @@ fn a_damaged_op_chunk_is_never_appended() {
             device_id: "DEV_EVIL".into(),
             from_offset: 0,
             compressed_chunk: frame,
+            ext: false,
         });
         let _ = ch.send(&LanSyncMessage::Done);
     });
@@ -710,6 +716,7 @@ fn only_the_requested_blob_bytes_are_stored() {
                 device_id: "DEV_EVIL".into(),
                 from_offset: 0,
                 compressed_chunk: frame,
+                ext: false,
             })
             .unwrap();
             ch.send(&LanSyncMessage::Done).unwrap();

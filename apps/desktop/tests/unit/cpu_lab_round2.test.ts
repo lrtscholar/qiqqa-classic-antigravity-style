@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { clipsAsPlainText, dispatchLabClips } from '../../src/cpu_lab_clip';
-import { buildLiveVectorSet, clearLiveEmbeddingCache, embedServerKey, probeCosine, probeReferenceId, PROBE_SAME_MODEL_COSINE } from '../../src/cpu_lab_live_embed';
+import { buildLiveVectorSet, clearLiveEmbeddingCache, embedServerKey, MAX_PROBE_REFS_PER_SERVER, probeCosine, probeReferenceCount, probeReferenceId, PROBE_SAME_MODEL_COSINE } from '../../src/cpu_lab_live_embed';
 import type { LocalConnectorState } from '../../src/cpu_lab_state';
 import { resetLocalStoreForTests } from '../../src/local_store';
 import { loadSynthesisMatrixState, saveSynthesisMatrixState, writeMatrixCell } from '../../src/synthesis_matrix';
@@ -198,4 +198,56 @@ test('when the stack refuses a clip, the count says how many landed and the rest
   assert.equal(n, 1);
   assert.equal(seen, 2, 'stops at the first refusal instead of sending the rest');
   assert.equal(clipsAsPlainText(clips.slice(n)), 'B [@kim2009, p. 2]\n\nC [@kim2009, p. 3]');
+});
+
+/** Deterministic pseudo-random numbers (mulberry32) so the 768-d test is repeatable. */
+function seeded(seed: number): () => number {
+  let t = seed >>> 0;
+  return () => {
+    t = (t + 0x6d2b79f5) >>> 0;
+    let x = Math.imul(t ^ (t >>> 15), 1 | t);
+    x ^= x + Math.imul(x ^ (x >>> 7), 61 | x);
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+test('a random 768-d probe from another model never matches the reference', () => {
+  const rnd = seeded(42);
+  const ref = Array.from({ length: 768 }, () => rnd() - 0.5);
+  const first = probeReferenceId('srv-768', ref);
+  for (let k = 0; k < 50; k++) {
+    const other = Array.from({ length: 768 }, () => rnd() - 0.5);
+    assert.ok(probeCosine(ref, other) < PROBE_SAME_MODEL_COSINE);
+  }
+  assert.notEqual(probeReferenceId('srv-768', Array.from({ length: 768 }, () => rnd() - 0.5)).id, first.id);
+});
+
+test('references are capped per server, oldest first', () => {
+  const rnd = seeded(7);
+  const ids: number[] = [];
+  for (let k = 0; k < MAX_PROBE_REFS_PER_SERVER + 4; k++) ids.push(probeReferenceId('srv-cap', Array.from({ length: 32 }, () => rnd() - 0.5)).id);
+  assert.equal(probeReferenceCount('srv-cap'), MAX_PROBE_REFS_PER_SERVER);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+test('a model switch on one server keeps the other server\'s cached vectors', async () => {
+  const srvA = embedServer(['model-a']);
+  try {
+    assert.equal((await buildLiveVectorSet(conn({ endpointUrl: 'http://127.0.0.1:11434/v1' }), 'trust', passages, 256)).ok, true);
+  } finally {
+    srvA.restore();
+  }
+  const swap = embedServer(['model-a', 'model-b']);
+  try {
+    assert.equal((await buildLiveVectorSet(conn(), 'trust', passages, 256)).ok, false, 'server on 8080 swapped mid-search');
+  } finally {
+    swap.restore();
+  }
+  const again = embedServer(['model-a']);
+  try {
+    assert.equal((await buildLiveVectorSet(conn({ endpointUrl: 'http://127.0.0.1:11434/v1' }), 'trust', passages, 256)).ok, true);
+    assert.deepEqual(again.calls, [2], 'the 11434 server still has its passages cached');
+  } finally {
+    again.restore();
+  }
 });

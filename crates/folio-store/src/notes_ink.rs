@@ -54,7 +54,7 @@ impl StudioStore {
         self.conn.execute(
             "INSERT INTO ink_notebooks (id, library_id, attached_doc_id, title, paper_mode, template_json, created_at_ms, modified_at_ms, deleted_hlc)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-             ON CONFLICT(id) DO UPDATE SET title = excluded.title, template_json = excluded.template_json, modified_at_ms = excluded.modified_at_ms, deleted_hlc = excluded.deleted_hlc",
+             ON CONFLICT(id) DO UPDATE SET attached_doc_id = excluded.attached_doc_id, title = excluded.title, template_json = excluded.template_json, modified_at_ms = excluded.modified_at_ms, deleted_hlc = excluded.deleted_hlc",
             params![
                 nb.id,
                 nb.library_id,
@@ -65,6 +65,26 @@ impl StudioStore {
                 nb.created_at_ms,
                 nb.modified_at_ms,
                 nb.deleted_hlc,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Updates a notebook's record (attached document, title, template) only if it is already
+    /// here (ink strokes don't sync yet, so a notebook can't be created from a peer).
+    pub fn update_notebook_if_present(&self, nb: &InkNotebook) -> Result<()> {
+        let tpl = serde_json::to_string(&nb.template)?;
+        self.conn.execute(
+            "UPDATE ink_notebooks SET attached_doc_id = ?2, title = ?3, template_json = ?4,
+                modified_at_ms = ?5, deleted_hlc = ?6
+             WHERE id = ?1",
+            params![
+                nb.id,
+                nb.attached_doc_id,
+                nb.title,
+                tpl,
+                nb.modified_at_ms,
+                nb.deleted_hlc
             ],
         )?;
         Ok(())
@@ -185,6 +205,7 @@ impl StudioStore {
             "INSERT INTO notes (id, library_id, attached_doc_id, title, markdown_cache, yrs_state, created_at_ms, modified_at_ms, deleted_hlc)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(id) DO UPDATE SET
+                attached_doc_id = excluded.attached_doc_id,
                 title = excluded.title,
                 markdown_cache = excluded.markdown_cache,
                 yrs_state = excluded.yrs_state,

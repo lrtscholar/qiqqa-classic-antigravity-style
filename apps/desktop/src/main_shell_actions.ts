@@ -7,11 +7,12 @@ import { inferBibType } from './citation_format';
 import { openUniversalCommandPalette } from './command_palette';
 import type { PaletteActionItem } from './command_palette';
 import { localYmd } from './date_local';
-import { recordResearchActivityPulse } from './home_library_reader_pro';
 import type { IconName } from './icons';
 import type { JournalWorkItemDto } from './journal_alerts';
 import { saveLocalJson } from './local_store';
 import { shell } from './app_shell';
+import type { ParsedBibRecord } from './bib_formats';
+import { describeImport, importParsedRecords } from './library_import';
 import { refreshNoteBacklinks } from './main_notes_views';
 import { buildPaletteActions } from './main_palette';
 import { refreshRustCslBibliography } from './main_publish_view';
@@ -109,60 +110,10 @@ export function buildShelf3dCtx(): Shelf3dGalaxyCtx {
   };
 }
 
-export async function importParsedBibRecordsToLibrary(
-  items: {
-    title: string;
-    authors: string[];
-    year: number | null;
-    venue: string;
-    doi: string;
-    abstract_text: string;
-  }[]
-) {
-  let added = 0;
-  let failed = 0;
-  let incomplete = 0;
-  for (const rec of items) {
-    const yr = rec.year ?? null;
-    const authorsDisplay = rec.authors.join(', ');
-    const firstSurname =
-      (rec.authors[0] ?? 'anon')
-        .trim()
-        .split(/[,\s]+/)[0]
-        ?.toLowerCase()
-        .replace(/[^a-z0-9]/g, '') || 'anon';
-    const citekey = `${firstSurname}${yr ?? 'nd'}${rec.title.slice(0, 6).toLowerCase().replace(/[^a-z]/g, '')}`;
-    if (!rec.doi || yr == null || !rec.venue) incomplete += 1;
-    const ok = await importCrossrefJournalWork(
-      {
-        doi: rec.doi || '',
-        title: rec.title,
-        authors: rec.authors,
-        authors_display: authorsDisplay,
-        venue: rec.venue || '',
-        issns: [],
-        published_date: yr ? `${yr}` : '',
-        year: yr,
-        work_type: 'journal-article',
-        cited_by_count: 0,
-        abstract_text: rec.abstract_text,
-        url: rec.doi ? `https://doi.org/${rec.doi}` : '',
-        citekey,
-        bibtex: '',
-      },
-      { quiet: true }
-    );
-    if (ok) added += 1;
-    else failed += 1;
-  }
-  recordResearchActivityPulse(added);
-  const recWord = (n: number) => `${n} reference${n === 1 ? '' : 's'}`;
-  setToast(
-    `Imported ${recWord(added)}` +
-      (failed ? `; ${recWord(failed)} could not be saved` : '') +
-      (incomplete ? `; ${recWord(incomplete)} lack a DOI, year or venue (left blank, not guessed)` : '') +
-      '.'
-  );
+export async function importParsedBibRecordsToLibrary(items: ParsedBibRecord[]) {
+  const res = await importParsedRecords(items);
+  setToast(describeImport(res, 'the pasted text'));
+  if (res.lastId) state.selectedDocId = res.lastId;
   shell.renderApp();
 }
 
