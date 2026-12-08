@@ -64,16 +64,16 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
             checked: rs.toolMode === 'camera',
           })}
 
-          <div class="aug-spacer" style="height:24px;"></div>
+          <div class="aug-spacer pr-tb-sep"></div>
 
-          <div class="pr-zoom-group" style="display:inline-flex;align-items:center;gap:3px;">
-            <button aria-label="Zoom out" class="aug-small-btn" id="pr-btn-zout" title="Zoom Out (Ctrl+-)" style="padding:2px 6px;font-weight:700;">−</button>
-            <button class="aug-small-btn" id="pr-btn-zoom" title="Zoom Layout (1-Up / 2-Up / N-Up / Single Page) &amp; Rotate" style="padding:2px 6px;font-variant-numeric:tabular-nums;">
+          <div class="pr-zoom-group">
+            <button aria-label="Zoom out" class="aug-small-btn pr-zoom-step" id="pr-btn-zout" title="Zoom Out (Ctrl+-)">−</button>
+            <button class="aug-small-btn pr-zoom-menu" id="pr-btn-zoom" title="Zoom Layout (1-Up / 2-Up / N-Up / Single Page) &amp; Rotate">
               <span id="pr-zoom-pct-lbl">${Math.round(rs.scale * 100)}%</span> ▾
             </button>
-            <button aria-label="Zoom in" class="aug-small-btn" id="pr-btn-zin" title="Zoom In (Ctrl+=)" style="padding:2px 6px;font-weight:700;">+</button>
+            <button aria-label="Zoom in" class="aug-small-btn pr-zoom-step" id="pr-btn-zin" title="Zoom In (Ctrl+=)">+</button>
           </div>
-          <div class="pr-fit-group" data-tb-keep="1" role="group" aria-label="Page fit and layout" style="display:inline-flex;align-items:center;gap:3px;">
+          <div class="pr-zoom-group pr-fit-group" data-tb-keep="1" role="group" aria-label="Page fit and layout">
             <button class="aug-small-btn ${rs.fitMode === 'width' ? 'primary' : ''}" id="pr-btn-fit-width" aria-pressed="${rs.fitMode === 'width'}" title="Fit the page to the full stage width (W or Ctrl+0)">Fit Width</button>
             <button class="aug-small-btn ${rs.fitMode === 'page' ? 'primary' : ''}" id="pr-btn-fit-page" aria-pressed="${rs.fitMode === 'page'}" title="Fit the whole page inside the stage (F)">Fit Page</button>
             <button class="aug-small-btn ${rs.zoomLayout === '1up' && rs.continuousScroll ? 'primary' : ''}" id="pr-layout-1up" aria-pressed="${rs.zoomLayout === '1up' && rs.continuousScroll}" title="1-Up: one page across, continuous scroll">1-Up</button>
@@ -81,7 +81,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
             <button class="aug-small-btn ${rs.zoomLayout === '4up' ? 'primary' : ''}" id="pr-layout-4up" aria-pressed="${rs.zoomLayout === '4up'}" title="4-Up: four pages side by side, overview scroll">4-Up</button>
           </div>
 
-          <div class="aug-spacer" style="height:24px;"></div>
+          <div class="aug-spacer pr-tb-sep"></div>
 
           ${renderToolbarButtonHtml({
             id: 'pr-btn-ocr',
@@ -127,7 +127,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
             iconOnly: true,
           })}
 
-          <div class="aug-spacer" style="height:24px;"></div>
+          <div class="aug-spacer pr-tb-sep"></div>
 
           <button aria-label="Jump Back to Previous Visited Page" class="aug-small-btn" id="pr-btn-hist-back" title="Jump Back to Previous Visited Page (Alt+Left)" ${rs.visitedCursor <= 0 ? 'disabled' : ''} style="padding:2px 5px;">↶</button>
           ${renderToolbarButtonHtml({

@@ -322,6 +322,10 @@ export const SEED_CANVAS_EDGES: CanvasBoardEdge[] = [
   { id: 'ce-4', fromNode: 'cn-3', toNode: 'cn-4', label: 'cite' },
 ];
 
+/** Sample manuscript text shown before the user writes; Home does not count its words. */
+export const INITIAL_MANUSCRIPT_BODY =
+  '= Introduction\n\nModern academic libraries routinely exceed 10,000 PDFs and EPUBs. Combining deterministic BM25F retrieval with FSRS spaced repetition and active-learning abstract screening enables a single subscription-free desktop studio.\n\n= Bidirectional Anchoring\n\nFollowing Zettelkasten principles, every PDF region and EPUB CFI links directly to flashcards, notes, vector ink strokes, and local citation graphs.';
+
 export const INITIAL_NOTE_MARKDOWN = `# Local-First Research Synthesis
 
 ## Active Recall & Reading Loop

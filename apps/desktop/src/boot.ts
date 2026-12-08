@@ -3,13 +3,18 @@
 import './styles/studio.css';
 import './styles/qiqqa_classic.css';
 import './styles/studio_v11.css';
+import { reportLocalStoreProblem } from './local_store';
 import { hydrateSuitesFromNativeVault, installSuiteAutosave } from './studio_vault';
 
 async function boot() {
   try {
+    // A slow or failed load is reported by the vault sync itself, and autosave then never prunes
+    // the vault, so suites the vault holds are not deleted by a save from this window.
     await hydrateSuitesFromNativeVault();
-  } catch {
-    // Vault hydration is best-effort: the shell still starts from local state.
+  } catch (err) {
+    reportLocalStoreProblem(
+      `Could not load the desktop vault (${err instanceof Error ? err.message : String(err)}). Suites show what this window had saved, and nothing in the vault will be deleted.`
+    );
   }
   installSuiteAutosave();
   await import('./main');

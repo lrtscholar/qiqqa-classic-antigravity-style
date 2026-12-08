@@ -1,19 +1,13 @@
-// Shell-level actions: feature atlas, quick capture, BibTeX import, intranet bundles, dock tab management, Crossref import, workspace presets and the command palette.
+// Shell-level actions: BibTeX import, document extras, dock tab management, Crossref import, workspace presets and the command palette.
 import { escapeHtml, setToast, state } from './app_state';
 import { setBibDetailsLookup } from './bib_details';
 import { desktopStep, invokeDesktopOrThrow, isTauriRuntime } from './bridge';
-import type { DocRecord, LibraryRecord, NativeDocumentDto } from './bridge';
+import type { DocRecord, NativeDocumentDto } from './bridge';
 import { inferBibType } from './citation_format';
 import { openUniversalCommandPalette } from './command_palette';
 import type { PaletteActionItem } from './command_palette';
 import { localYmd } from './date_local';
-import {
-  LEAD_CORE_FEATURE_CATALOG,
-  openFeatureAtlasModal,
-  openGlobalQuickCaptureModal,
-  recordResearchActivityPulse,
-} from './home_library_reader_pro';
-import type { AtlasFeatureItem } from './home_library_reader_pro';
+import { recordResearchActivityPulse } from './home_library_reader_pro';
 import type { IconName } from './icons';
 import type { JournalWorkItemDto } from './journal_alerts';
 import { saveLocalJson } from './local_store';
@@ -24,23 +18,12 @@ import { refreshRustCslBibliography } from './main_publish_view';
 import { refreshReviewTabFromRust, refreshSrsIntervalPreview } from './main_study_views';
 import type { DockLocation, DockTabKind } from './qiqqa_dock_layout';
 import { createDefaultPdfReaderTabState } from './qiqqa_reader';
-import { loadHomeHubState, saveHomeHubState } from './qiqqa_start';
 import { ensureDocExtraNormalized } from './qiqqa_widgets';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
-import { observeResearchGraph, openResearchSyncPanel } from './research_bus';
+import { observeResearchGraph } from './research_bus';
 import { openBibtexLinterModal } from './research_power_tools';
 import { fetchModelPackDiagnostics } from './settings';
 import type { Shelf3dGalaxyCtx } from './shelf3d_and_galaxy';
-import { consumePendingLibraryMount } from './studio_vault';
-import {
-  CPU_AI_LAB_FEATURE_CATALOG,
-  KNOWLEDGE_SUITE_FEATURE_CATALOG,
-  OFFICE_STATS_FEATURE_CATALOG,
-  SHELF3D_GALAXY_FEATURE_CATALOG,
-  V11_STUDIO_FEATURE_CATALOG,
-} from './suite_catalogs';
-import { withSuite } from './suite_loader';
-import { loadIntranetConfigs, openIntranetLibraryDialog, saveIntranetConfigs } from './synthetic_pdf';
 import {
   getSidebarLayouts,
   loadAppearanceSettings,
@@ -84,173 +67,6 @@ const DOCK_TAB_DEFAULTS: Record<
   open_discovery: { title: 'Open Discovery', iconName: 'globe' },
   submission_desk: { title: 'Submission Desk', iconName: 'lint' },
 };
-
-function buildCombinedFeatureAtlasItems(): AtlasFeatureItem[] {
-  const out: AtlasFeatureItem[] = [...LEAD_CORE_FEATURE_CATALOG];
-  for (const item of V11_STUDIO_FEATURE_CATALOG) {
-    out.push({ ...item, suite: 'v1.1.0 Studio & Submission' });
-  }
-  for (const item of SHELF3D_GALAXY_FEATURE_CATALOG) {
-    const targetTab = item.category.includes('Citation')
-      ? 'citation_galaxy'
-      : item.category.includes('Topographic')
-        ? 'topo_islands'
-        : 'shelf3d';
-    out.push({
-      id: item.id.toUpperCase(),
-      suite: `3D Shelf & Citation Galaxy · ${item.category}`,
-      title: item.title,
-      detail: `${item.category} — runs locally`,
-      targetTab,
-    });
-  }
-  for (const item of CPU_AI_LAB_FEATURE_CATALOG) {
-    out.push({
-      id: item.id.toUpperCase(),
-      suite: `Local CPU Semantic AI & Copilot · ${item.category}`,
-      title: item.title,
-      detail: `${item.category} — runs on your CPU; optional local Ollama/llama.cpp`,
-      targetTab: 'cpu_ai',
-    });
-  }
-  for (const item of KNOWLEDGE_SUITE_FEATURE_CATALOG) {
-    const targetTab = item.id.startsWith('not-')
-      ? 'notion'
-      : item.id.startsWith('ank-')
-        ? 'anki'
-        : 'obsidian';
-    out.push({
-      id: item.id.toUpperCase(),
-      suite: `Knowledge Suites · ${item.category}`,
-      title: item.title,
-      detail: `${item.category} — Integrated local-first Obsidian / Notion / Anki FSRS-6 workflow`,
-      targetTab,
-    });
-  }
-  for (const item of OFFICE_STATS_FEATURE_CATALOG) {
-    const targetTab = item.id.startsWith('c-')
-      ? 'calc'
-      : item.id.startsWith('s-')
-        ? 'slides'
-        : item.id.startsWith('p-')
-          ? 'prisma_stats'
-          : 'writer';
-    out.push({
-      id: item.id.toUpperCase(),
-      suite: `Academic Office & Stats · ${item.category}`,
-      title: item.title,
-      detail: `${item.category} — writing, statistics, slides and meta-analysis`,
-      targetTab,
-    });
-  }
-  return out;
-}
-
-export function openFeatureAtlasNow() {
-  openFeatureAtlasModal({
-    allFeatures: buildCombinedFeatureAtlasItems(),
-    onLaunchTarget: (target) => {
-      switch (target) {
-        case 'appearance_drawer':
-          openQuickAppearanceDrawerNow();
-          break;
-        case 'quick_capture':
-          openQuickCaptureNow();
-          break;
-        case 'start':
-          openToolMdiTab('start');
-          break;
-        case 'library':
-          openToolMdiTab('library');
-          break;
-        case 'reader':
-          openDocInReader(state.selectedDocId || state.docs[0]?.id || '');
-          break;
-        case 'journals':
-          openToolMdiTab('journals', 'ABDC & Nature/Science Pool', 'journal');
-          break;
-        case 'shelf3d':
-        case 'topo_islands':
-        case 'citation_galaxy':
-          shell.openShelf3dSuiteNow(target);
-          break;
-        case 'cpu_ai':
-          shell.openCpuAiLabNow();
-          break;
-        case 'submission_desk':
-          shell.openSubmissionDeskNow();
-          break;
-        case 'open_discovery':
-          shell.openOpenDiscoveryNow();
-          break;
-        case 'vault':
-          shell.openUnifiedVaultNow();
-          break;
-        case 'research_sync':
-          openResearchSyncPanel();
-          break;
-        case 'customize':
-          shell.openCustomizeWorkspaceNow('toolbar');
-          break;
-        case 'shortcuts':
-          shell.openCustomizeWorkspaceNow('shortcuts');
-          break;
-        case 'obsidian':
-        case 'notion':
-        case 'anki':
-          shell.openKnowledgeSuiteNow(target);
-          break;
-        case 'writer':
-        case 'calc':
-        case 'slides':
-        case 'prisma_stats':
-          shell.openOfficeStatsLabNow(target);
-          break;
-        default:
-          openToolMdiTab('start');
-      }
-    },
-  });
-}
-
-export function appendQuickCaptureToVaultLazy(
-  text: string,
-  kind: Parameters<typeof import('./knowledge_productivity_suites').appendQuickCaptureToVault>[1]
-) {
-  void withSuite('knowledge', (k) => k.appendQuickCaptureToVault(text, kind));
-}
-
-export function openQuickCaptureNow() {
-  openGlobalQuickCaptureModal({
-    docs: state.docs,
-    onSendToObsidian: (md) => {
-      appendQuickCaptureToVaultLazy(md, 'fleeting_note');
-      recordResearchActivityPulse(2);
-      setToast('Sent Quick-Capture note into Obsidian Vault (00 Inbox / Fleeting).');
-    },
-    onAddTodo: (taskText) => {
-      const hh = loadHomeHubState();
-      const linkedCitekeys = Array.from(taskText.matchAll(/@([a-zA-Z0-9_-]+)/g)).map(
-        (m) => m[1]
-      );
-      hh.todos.unshift({
-        id: `td-${Date.now()}`,
-        text: taskText,
-        done: false,
-        priority: 'medium',
-        milestone: 'Quick Capture',
-        dueDate: '',
-        linkedCitekeys,
-        createdAt: localYmd(),
-      });
-      saveHomeHubState(hh);
-      appendQuickCaptureToVaultLazy(taskText, 'kanban_task');
-      recordResearchActivityPulse(1);
-      if (state.tab === 'start') shell.renderWorkspace();
-    },
-    onToast: setToast,
-  });
-}
 
 export function buildShelf3dCtx(): Shelf3dGalaxyCtx {
   return {
@@ -379,155 +195,6 @@ export function getDocExtra(doc: DocRecord): DocExtraUserMeta {
     state.docExtras[doc.id] = ex;
   }
   return ensureDocExtraNormalized(ex);
-}
-
-export function exportBundleLibraryNow() {
-  const activeLib = state.libraries.find((l) => l.id === state.activeLibraryId);
-  const payload = {
-    format: 'qiqqa-bundle-v6',
-    exportedAt: new Date().toISOString(),
-    library: activeLib ?? { id: state.activeLibraryId, title: 'Bundle Library', description: '' },
-    docs: state.docs.map((d) => ({ ...d, localPdfBytes: undefined })),
-    docExtras: state.docExtras,
-    brainstorm: { nodes: state.canvasNodes, edges: state.canvasEdges },
-  };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${(activeLib?.title || 'qiqqa-library').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.qiqqa-bundle.json`;
-  a.click();
-  URL.revokeObjectURL(url);
-  setToast(`Built & downloaded Bundle Library (${state.docs.length} documents)`);
-}
-
-export function openIntranetSyncAndBundleDialog() {
-  openIntranetLibraryDialog(
-    state.libraries,
-    state.activeLibraryId,
-    (title, desc, syncPath, existingLibId) => void (async () => {
-      const cfgs = loadIntranetConfigs();
-      let targetId = existingLibId ?? `intranet-${Date.now()}`;
-      if (!existingLibId && isTauriRuntime()) {
-        // Create the library in the desktop vault first so folder scans have a real library.
-        try {
-          const created = await invokeDesktopOrThrow<LibraryRecord>('create_library', {
-            title,
-            description: desc || `Imports PDFs from the shared folder ${syncPath}`,
-          });
-          targetId = created.id;
-        } catch (err) {
-          setToast(`Could not create library "${title}": ${String(err)}`);
-          return;
-        }
-      }
-      if (!existingLibId) {
-        state.libraries.push({
-          id: targetId,
-          title,
-          description: desc || `Imports PDFs from the shared folder ${syncPath}`,
-          watch_folders: syncPath ? [{ path: syncPath, auto_tags: ['intranet-sync'], recursive: true }] : [],
-          created_at_ms: Date.now(),
-        });
-        state.activeLibraryId = targetId;
-      } else {
-        const lib = state.libraries.find((l) => l.id === existingLibId);
-        if (lib) {
-          lib.title = title;
-          lib.description = desc || `Intranet Sync-Point: ${syncPath}`;
-          if (syncPath && !lib.watch_folders.some((wf) => wf.path === syncPath)) {
-            lib.watch_folders.push({ path: syncPath, auto_tags: ['intranet-sync'], recursive: true });
-          }
-        }
-      }
-      const prev = cfgs[targetId];
-      cfgs[targetId] = {
-        libraryId: targetId,
-        libraryType: 'intranet',
-        syncPointPath: syncPath,
-        lastSyncedAt: prev?.lastSyncedAt ?? '',
-      };
-      saveIntranetConfigs(cfgs);
-      shell.renderApp();
-      if (!syncPath) {
-        setToast(`Saved library "${title}". Add a sync-point folder to sync it.`);
-        return;
-      }
-      if (!isTauriRuntime()) {
-        setToast(`Saved library "${title}". Not synced: folder sync runs in the desktop app only.`);
-        return;
-      }
-      {
-        try {
-          await invokeDesktopOrThrow('add_watch_folder', { libraryId: targetId, path: syncPath, autoTags: ['intranet-sync'], recursive: true });
-          const added = await invokeDesktopOrThrow<number>('scan_all_watch_folders', { libraryId: targetId });
-          if (added > 0) await shell.hydrateFromNativeDesktop(true);
-          const after = loadIntranetConfigs();
-          if (after[targetId]) after[targetId].lastSyncedAt = new Date().toLocaleString();
-          saveIntranetConfigs(after);
-          setToast(`Scanned ${syncPath} for "${title}": ${added} new document(s)`);
-        } catch (err) {
-          setToast(`Sync with ${syncPath} failed: ${String(err)}`);
-        }
-        shell.renderApp();
-      }
-    })(),
-    exportBundleLibraryNow,
-    async (file) => {
-      try {
-        const txt = await file.text();
-        const parsed = JSON.parse(txt) as {
-          library?: { title?: string };
-          docs?: DocRecord[];
-          docExtras?: Record<string, DocExtraUserMeta>;
-        };
-        const newLibId = `bundle-${Date.now()}`;
-        const bTitle = `[Bundle] ${parsed.library?.title || file.name.replace(/\.[^.]+$/, '')}`;
-        state.libraries.push({
-          id: newLibId,
-          title: bTitle,
-          description: 'Mounted Read-Only Qiqqa Bundle Archive',
-          watch_folders: [],
-          created_at_ms: Date.now(),
-        });
-        if (Array.isArray(parsed.docs)) {
-          for (const d of parsed.docs) {
-            if (!state.docs.some((x) => x.id === d.id)) state.docs.push(d);
-          }
-        }
-        if (parsed.docExtras) {
-          Object.assign(state.docExtras, parsed.docExtras);
-          saveDocExtrasToStorage();
-        }
-        setToast(`Mounted Bundle Library "${bTitle}" (${parsed.docs?.length ?? 0} references)`);
-        shell.renderApp();
-      } catch {
-        setToast('Could not parse .qiqqa-bundle archive');
-      }
-    }
-  );
-}
-
-/** Re-mounts library references carried by a restored unified backup (see studio_vault.ts). */
-export function mountPendingUnifiedBackupLibrary() {
-  const payload = consumePendingLibraryMount() as
-    | { library?: { title?: string }; docs?: DocRecord[]; docExtras?: Record<string, DocExtraUserMeta> }
-    | undefined;
-  if (!payload || !Array.isArray(payload.docs)) return;
-  let added = 0;
-  for (const d of payload.docs) {
-    if (!state.docs.some((x) => x.id === d.id)) {
-      state.docs.push(d);
-      added++;
-    }
-  }
-  if (payload.docExtras) {
-    for (const [k, v] of Object.entries(payload.docExtras)) {
-      if (!state.docExtras[k]) state.docExtras[k] = v;
-    }
-    saveDocExtrasToStorage();
-  }
-  setToast(`Restored unified backup · re-mounted ${added} library reference(s)`);
 }
 
 export function saveDocExtrasToStorage() {
@@ -957,3 +624,6 @@ export function computeOcrStatusSummary(): string {
     ? `${pendingOcr} need OCR · ${searchable} searchable`
     : `0 pending OCR · ${searchable} searchable`;
 }
+
+export * from './main_feature_atlas';
+export * from './main_bundles';

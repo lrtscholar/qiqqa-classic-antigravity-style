@@ -3,10 +3,11 @@ import { localYmd } from './date_local';
 // into the desktop vault (SQLite + portable `studio-suites.json`), and the single-file
 // "Unified Studio Backup" export / restore dialog.
 
-import { desktopStep, invokeDesktop, isTauriRuntime, pickNativeSavePath, triggerBrowserDownload } from './bridge';
+import { desktopStep, invokeDesktopOrThrow, isTauriRuntime, pickNativeSavePath, triggerBrowserDownload } from './bridge';
 import {
   applyBundleToStore,
   buildStudioBundle,
+  restoreSuiteEntries,
   collectSuiteEntries,
   isSyncableSuiteKey,
   summarizeSuiteEntries,
@@ -14,7 +15,8 @@ import {
   type StudioSuitesBundle,
 } from './studio_vault_core';
 import { escapeHtml, openStudioModal } from './ui_modal';
-import { loadLocalJson, readLocal, removeLocal, saveLocalJson } from './local_store';
+import { loadLocalJson, onLocalStoreChange, readLocal, removeLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
+import { SuiteVaultSync, type HydrationState } from './studio_vault_sync';
 
 export type VaultSyncPhase = 'browser-local' | 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
 
@@ -65,41 +67,64 @@ export function describeVaultSyncStatus(s: VaultSyncStatus = status): string {
   }
 }
 
-/** Loads suite payloads from the desktop vault into localStorage before any suite renders. */
-export async function hydrateSuitesFromNativeVault(timeoutMs = 2500): Promise<number> {
-  if (!isTauriRuntime()) return 0;
-  const load = invokeDesktop<StudioSuitesBundle>('load_studio_suite_snapshot');
-  const timeout = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), timeoutMs));
-  const bundle = await Promise.race([load, timeout]);
-  if (!bundle || !bundle.entries) return 0;
-  const { written } = applyBundleToStore(localStorage, bundle, 'merge');
-  status.phase = 'idle';
-  status.keys = Object.keys(bundle.entries).length;
-  emitStatus();
-  return written;
+let vaultSync: SuiteVaultSync | null = null;
+
+function getVaultSync(): SuiteVaultSync {
+  if (!vaultSync) {
+    vaultSync = new SuiteVaultSync({
+      store: localStorage,
+      load: () => invokeDesktopOrThrow<StudioSuitesBundle>('load_studio_suite_snapshot'),
+      save: async (entries, pruneMissing) => {
+        const res = await desktopStep<{ written: number; unchanged: number; removed: number }>(
+          'save_studio_suite_snapshot',
+          { entries, pruneMissing },
+          'save to the desktop vault',
+          () => {}
+        );
+        return res.ok ? { ok: true } : { ok: false, error: res.error };
+      },
+      report: reportLocalStoreProblem,
+      inform: reportLocalStoreProblem,
+      setTimer: (fn, ms) => window.setTimeout(fn, ms),
+    });
+  }
+  return vaultSync;
 }
 
-/** Saves every syncable suite payload into the desktop vault now. */
-export async function flushSuitesToNativeVault(): Promise<boolean> {
+/**
+ * Loads suite payloads from the desktop vault into localStorage before any suite renders. A load
+ * that times out or fails is reported, and until a load succeeds autosave never prunes the vault.
+ */
+export async function hydrateSuitesFromNativeVault(timeoutMs = 2500): Promise<{ state: HydrationState; written: number }> {
+  if (!isTauriRuntime()) return { state: 'ok', written: 0 };
+  const sync = getVaultSync();
+  const res = await sync.hydrate(timeoutMs);
+  if (res.state === 'ok') {
+    status.phase = 'idle';
+    status.keys = Object.keys(collectSuiteEntries(localStorage)).length;
+    emitStatus();
+  }
+  return res;
+}
+
+/**
+ * Saves every syncable suite payload into the desktop vault now. Suites missing here are deleted
+ * from the vault only when the vault was loaded at start (or `forcePrune` for a full restore).
+ */
+export async function flushSuitesToNativeVault(opts: { forcePrune?: boolean } = {}): Promise<boolean> {
   if (!isTauriRuntime()) return false;
   if (flushTimer !== null) {
     window.clearTimeout(flushTimer);
     flushTimer = null;
   }
-  const entries = collectSuiteEntries(localStorage);
   status.phase = 'saving';
   emitStatus();
-  const res = await desktopStep<{ written: number; unchanged: number; removed: number }>(
-    'save_studio_suite_snapshot',
-    { entries, pruneMissing: true },
-    'save to the desktop vault',
-    () => {}
-  );
+  const res = await getVaultSync().flush(opts);
   if (res.ok) {
     status.phase = 'saved';
     status.lastSavedAt = Date.now();
     status.lastError = null;
-    status.keys = Object.keys(entries).length;
+    status.keys = Object.keys(collectSuiteEntries(localStorage)).length;
   } else {
     status.phase = 'error';
     status.lastError = `The desktop vault did not save the snapshot: ${res.error}`;
@@ -120,27 +145,15 @@ function scheduleFlush() {
 }
 
 /**
- * Observes writes to `folio_*` keys (every suite persists through localStorage) and mirrors them
- * into the desktop vault with a 1.2 s debounce, plus a final flush when the window hides.
+ * Mirrors every `folio_*` change made through local_store into the desktop vault with a 1.2 s
+ * debounce, plus a final flush when the window hides.
  */
 export function installSuiteAutosave() {
   if (autosaveInstalled) return;
   autosaveInstalled = true;
-  const storage = window.localStorage;
-  const origSet = storage.setItem.bind(storage);
-  const origRemove = storage.removeItem.bind(storage);
-  try {
-    storage.setItem = (key: string, value: string) => {
-      origSet(key, value);
-      if (isSyncableSuiteKey(key)) scheduleFlush();
-    };
-    storage.removeItem = (key: string) => {
-      origRemove(key);
-      if (isSyncableSuiteKey(key)) scheduleFlush();
-    };
-  } catch {
-    // Some engines expose a non-writable Storage; autosave then relies on visibility flushes.
-  }
+  onLocalStoreChange((key) => {
+    if (isSyncableSuiteKey(key)) scheduleFlush();
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden' && status.phase === 'dirty') void flushSuitesToNativeVault();
   });
@@ -291,17 +304,57 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
       });
       body.querySelector('#svm-restore-confirm')?.addEventListener('click', async () => {
         if (!pendingRestore) return;
-        applyBundleToStore(localStorage, pendingRestore, 'replace');
-        if (pendingLibrary) {
-          // Library references are re-mounted by the shell after reload (see consumePendingLibraryMount).
-          if (!saveLocalJson(PENDING_LIBRARY_MOUNT_KEY, pendingLibrary, 'the library references from the backup')) return;
+        const outcome = await restoreUnifiedBackup(pendingRestore, pendingLibrary);
+        if (!outcome.ok) {
+          restoreErrors = [outcome.message];
+          pendingRestore = null;
+          ctx.onToast(outcome.message);
+          handle.rerender();
+          return;
         }
-        await flushSuitesToNativeVault();
         ctx.onToast('Restored unified backup — reloading…');
         window.setTimeout(() => window.location.reload(), 300);
       });
     },
   });
+}
+
+/**
+ * Applies a verified backup: snapshot the current suites, replace them, stash the library
+ * references, and save to the desktop vault. Any failure puts the snapshot back and says so;
+ * the caller reloads only on success.
+ */
+export async function restoreUnifiedBackup(
+  bundle: StudioSuitesBundle,
+  library: unknown
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const before = collectSuiteEntries(localStorage);
+  const undo = (): string =>
+    restoreSuiteEntries(localStorage, before)
+      ? 'Your current suites are unchanged.'
+      : 'Some suites could not be put back; export a backup now and restart the app.';
+  const applied = applyBundleToStore(localStorage, bundle, 'replace');
+  if (applied.error) {
+    const rest = applied.rollbackIncomplete
+      ? 'Some suites could not be put back; export a backup now and restart the app.'
+      : 'Your current suites are unchanged.';
+    return { ok: false, message: `Restore stopped: ${applied.error}. ${rest}` };
+  }
+  if (library) {
+    // Library references are re-mounted by the shell after reload (see consumePendingLibraryMount).
+    if (!saveLocalJson(PENDING_LIBRARY_MOUNT_KEY, library, 'the library references from the backup')) {
+      return { ok: false, message: `Restore stopped: the library references could not be saved. ${undo()}` };
+    }
+  }
+  if (isTauriRuntime()) {
+    const saved = await flushSuitesToNativeVault({ forcePrune: true });
+    if (!saved) {
+      if (library) removeLocal(PENDING_LIBRARY_MOUNT_KEY, 'the pending library references');
+      const reason = getVaultSyncStatus().lastError ?? 'the desktop vault did not save it';
+      return { ok: false, message: `Restore undone: ${reason}. ${undo()}` };
+    }
+  }
+  return { ok: true };
 }
 
 /** Returns (and clears) a library payload stashed by a unified-backup restore. */

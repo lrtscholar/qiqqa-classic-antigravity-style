@@ -127,6 +127,10 @@ pub type Result<T> = std::result::Result<T, AppError>;
 pub const STUDIO_SUITES_BUNDLE_FILE: &str = "studio-suites.json";
 pub const STUDIO_SUITES_BUNDLE_FORMAT: &str = "folio-studio-suites";
 pub const STUDIO_SUITES_BUNDLE_VERSION: u32 = 1;
+/// Folder (inside the vault) holding a copy of every suite payload removed by a pruning save.
+pub const SUITE_PRUNE_BACKUP_DIR: &str = "suite-backups";
+/// How many prune backups are kept; older ones are deleted.
+pub const SUITE_PRUNE_BACKUP_KEEP: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StudioSuitesBundle {

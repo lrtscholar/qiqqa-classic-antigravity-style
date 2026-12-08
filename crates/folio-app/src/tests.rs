@@ -478,3 +478,107 @@ fn wave5_office_ink_search_refs_and_citations_end_to_end() {
     assert_eq!(net.analysis.nodes.len(), 2);
     assert_eq!(net.edges.len(), 1);
 }
+
+fn two_suites() -> std::collections::BTreeMap<String, String> {
+    let mut entries = std::collections::BTreeMap::new();
+    entries.insert(
+        "folio_knowledge_suites_v1".to_string(),
+        r#"{"vault":["note"]}"#.to_string(),
+    );
+    entries.insert(
+        "folio_office_stats_lab_v1".to_string(),
+        r#"{"writer":{"title":"Draft"}}"#.to_string(),
+    );
+    entries
+}
+
+#[test]
+fn non_pruning_save_from_a_window_that_missed_the_vault_keeps_every_suite() {
+    // A window whose vault load timed out holds only one suite; its first save must not prune.
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    engine
+        .save_studio_suite_snapshot(two_suites(), true)
+        .unwrap();
+    let mut partial = std::collections::BTreeMap::new();
+    partial.insert(
+        "folio_office_stats_lab_v1".to_string(),
+        r#"{"writer":{"title":"Draft 2"}}"#.to_string(),
+    );
+    let s = engine.save_studio_suite_snapshot(partial, false).unwrap();
+    assert_eq!(s.removed, 0);
+    let loaded = engine.load_studio_suite_snapshot().unwrap();
+    assert_eq!(loaded.entries.len(), 2);
+    assert_eq!(
+        loaded.entries["folio_office_stats_lab_v1"],
+        r#"{"writer":{"title":"Draft 2"}}"#
+    );
+    let mirror: StudioSuitesBundle =
+        serde_json::from_str(&fs::read_to_string(engine.studio_suites_bundle_path()).unwrap())
+            .unwrap();
+    assert_eq!(mirror.entries.len(), 2);
+    assert!(!engine.suite_prune_backup_dir().exists());
+}
+
+#[test]
+fn pruning_save_backs_up_removed_suites_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    engine
+        .save_studio_suite_snapshot(two_suites(), true)
+        .unwrap();
+    let mut only_office = two_suites();
+    only_office.remove("folio_knowledge_suites_v1");
+    let s = engine
+        .save_studio_suite_snapshot(only_office, true)
+        .unwrap();
+    assert_eq!(s.removed, 1);
+    let backups: Vec<_> = fs::read_dir(engine.suite_prune_backup_dir())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(backups.len(), 1);
+    let saved: StudioSuitesBundle =
+        serde_json::from_str(&fs::read_to_string(&backups[0]).unwrap()).unwrap();
+    assert_eq!(saved.format, STUDIO_SUITES_BUNDLE_FORMAT);
+    assert_eq!(
+        saved
+            .entries
+            .get("folio_knowledge_suites_v1")
+            .map(String::as_str),
+        Some(r#"{"vault":["note"]}"#)
+    );
+    assert_eq!(saved.entries.len(), 1);
+}
+
+#[test]
+fn pruning_save_refuses_when_the_backup_cannot_be_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    engine
+        .save_studio_suite_snapshot(two_suites(), true)
+        .unwrap();
+    // A plain file where the backup folder should be makes the backup fail.
+    fs::write(engine.suite_prune_backup_dir(), b"not a folder").unwrap();
+    let err = engine.save_studio_suite_snapshot(std::collections::BTreeMap::new(), true);
+    assert!(err.is_err());
+    assert_eq!(
+        engine.load_studio_suite_snapshot().unwrap().entries.len(),
+        2
+    );
+}
+
+#[test]
+fn prune_backups_keep_only_the_newest() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    for i in 0..(SUITE_PRUNE_BACKUP_KEEP + 3) {
+        let mut e = std::collections::BTreeMap::new();
+        e.insert(format!("folio_round_{i}"), "{}".to_string());
+        engine.save_studio_suite_snapshot(e, true).unwrap();
+    }
+    let n = fs::read_dir(engine.suite_prune_backup_dir())
+        .unwrap()
+        .count();
+    assert_eq!(n, SUITE_PRUNE_BACKUP_KEEP);
+}

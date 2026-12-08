@@ -1,4 +1,5 @@
 // Draggable, resizable Qiqqa box annotations, region snapshots and per-page ink overlays.
+import { newId } from './new_id';
 import { getActiveBoxBorderColor } from './qiqqa_reader_scale';
 import { localYmd } from './date_local';
 import type { QiqqaReaderCtx } from './qiqqa_reader_types';
@@ -416,9 +417,9 @@ export function wireSingleSheetOverlayEvents(
       const width = rawW < 0.03 ? 0.28 : Math.min(1 - left, rawW);
       const height = rawH < 0.025 ? 0.14 : Math.min(1 - top, rawH);
       const snap = capturePdfRegionSnapshotAndText(sheet, pNum, { left, top, width, height });
-      const newId = `box-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const boxId = newId('box');
       const newBox: PdfBoxAnnotationItem = {
-        id: newId,
+        id: boxId,
         page: pNum,
         left,
         top,
@@ -439,7 +440,7 @@ export function wireSingleSheetOverlayEvents(
       };
       extra.boxAnnotations.push(newBox);
       ctx.onMutateDoc(ctx.doc);
-      paintPageBoxesInPlace(sheet, pNum, ctx, extra, refreshRightMetadataInPlace, newId);
+      paintPageBoxesInPlace(sheet, pNum, ctx, extra, refreshRightMetadataInPlace, boxId);
       refreshRightMetadataInPlace();
       ctx.onToast(`Added a box annotation on page ${pNum}. Type a note inside it or click Info.`);
     } else if (rs.toolMode === 'camera') {
