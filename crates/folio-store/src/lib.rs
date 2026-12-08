@@ -83,8 +83,15 @@ impl BlobCas {
     }
 
     pub fn blob_path(&self, hash: &str, ext: &str) -> PathBuf {
+        // Hashes and extensions can arrive from synced records or LAN peers. Keeping only hex
+        // digits and alphanumerics means a value such as `../x` can never leave the store.
+        let hash: String = hash.chars().filter(char::is_ascii_hexdigit).collect();
         let shard = &hash[..hash.len().min(2)];
-        let clean_ext = ext.trim_start_matches('.').to_lowercase();
+        let clean_ext: String = ext
+            .to_lowercase()
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
         let filename = if clean_ext.is_empty() {
             hash.to_string()
         } else {
@@ -2116,5 +2123,32 @@ mod tests {
             near.iter()
                 .any(|(id, dist)| id == &docs[0].id && *dist <= 1)
         );
+    }
+
+    #[test]
+    fn blob_paths_cannot_leave_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let cas = BlobCas::open(dir.path()).unwrap();
+        let root = cas.blob_path(&"ab".repeat(32), "pdf");
+        let root = root.parent().unwrap().parent().unwrap().to_path_buf();
+        for (hash, ext) in [
+            ("../../../../etc/passwd", ""),
+            ("..\\..\\Windows\\win.ini", ""),
+            (&"ab".repeat(32) as &str, "../../../evil"),
+            (&"ab".repeat(32) as &str, "pdf/../../x"),
+            ("/abs/path", "pdf"),
+        ] {
+            let p = cas.blob_path(hash, ext);
+            assert!(p.starts_with(&root), "{hash} {ext} -> {}", p.display());
+            assert!(
+                !p.components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir)),
+                "{}",
+                p.display()
+            );
+        }
+        // Ordinary keys are unchanged.
+        let h = "0f".repeat(32);
+        assert!(cas.blob_path(&h, "PDF").ends_with(format!("0f/{h}.pdf")));
     }
 }

@@ -1,6 +1,8 @@
 // Local CPU OCR for scanned PDF pages: the scanned-page banner, the OCR run and the toolbar OCR menu.
+import { loadDeepOcrSettings } from './deep_ocr';
 import { injectOcrWordsIntoTextLayer, renderPdfPageToCanvas, runLocalCanvasOcr } from './pdf_reader';
 import { openPopupBelowButton } from './qiqqa_widgets';
+import { openDeepOcrDialog } from './qiqqa_reader_deep_ocr';
 import type { ReaderSession } from './qiqqa_reader_types';
 
 export function renderOcrBannerIfNeeded(rv: ReaderSession) {
@@ -105,6 +107,30 @@ export async function triggerLocalOcr(rv: ReaderSession, scope: 'page' | 'all') 
   }
 }
 
+// Optional Deep OCR (local PaddleOCR-VL via llama.cpp / Ollama); listed only once turned on.
+export function deepOcrMenuItems(rv: ReaderSession) {
+  const { ctx, doc, rs, extra } = rv;
+  if (!loadDeepOcrSettings().enabled || !rv.loadedPdfProxy) return [];
+  const pdf = rv.loadedPdfProxy;
+  return [
+    {
+      label: `Deep OCR Page ${rs.page} to Markdown (tables, formulas, charts)…`,
+      iconName: 'sparkles' as const,
+      onClick: () =>
+        openDeepOcrDialog({
+          doc,
+          extra,
+          pdf,
+          page: rs.page,
+          rotationDeg: rs.rotationDeg,
+          onMutateDoc: (d) => ctx.onMutateDoc(d),
+          onClipToNote: ctx.onClipToNote,
+          onToast: ctx.onToast,
+        }),
+    },
+  ];
+}
+
 export function wireOcrButton(rv: ReaderSession) {
   const { container, ctx, rs, isEpub, hasPdfPayload } = rv;
   const btnOcr = container.querySelector<HTMLElement>('#pr-btn-ocr');
@@ -125,6 +151,7 @@ export function wireOcrButton(rv: ReaderSession) {
         iconName: 'sparkles',
         onClick: () => void triggerLocalOcr(rv, 'all'),
       },
+      ...deepOcrMenuItems(rv),
     ]);
   });
 }

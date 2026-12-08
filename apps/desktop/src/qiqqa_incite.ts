@@ -373,8 +373,8 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
                           <div class="q-cat-line3 inc-line3">
                             <span class="q-cat-tags">@${escapeHtml(d.citekey)}${d.tags.length ? ` · ${escapeHtml(d.tags.join('; '))}` : ''}</span>
                             <span class="inc-row-actions">
-                              <button class="aug-small-btn" data-inc-quick-cite="${escapeHtml(d.id)}">Cite (${escapeHtml(formatSingleAuthorShort(d.authors_display))}, ${d.year ?? 'n.d.'})</button>
-                              <button class="aug-small-btn" data-inc-edit-cluster="${escapeHtml(d.id)}">p. / Prefix…</button>
+                              <button class="aug-small-btn inc-cite-btn" data-inc-quick-cite="${escapeHtml(d.id)}" title="Insert (${escapeHtml(formatSingleAuthorShort(d.authors_display))}, ${d.year ?? 'n.d.'})">Cite (${escapeHtml(formatSingleAuthorShort(d.authors_display))}, ${d.year ?? 'n.d.'})</button>
+                              <button class="aug-small-btn" data-inc-edit-cluster="${escapeHtml(d.id)}" title="Add page numbers or a prefix to this citation">p. / Prefix…</button>
                             </span>
                           </div>
                         </div>

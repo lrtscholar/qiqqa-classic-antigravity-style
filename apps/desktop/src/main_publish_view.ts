@@ -14,6 +14,7 @@ import {
   triggerBrowserDownload,
 } from './bridge';
 import type { CompiledTypstResult } from './bridge';
+import { copyTextReporting } from './copy_text';
 
 // ============================================================================
 // Write & Publish (Editable Title/Author + @citekey Picker + Typst v0.15 + Real CSL)
@@ -251,7 +252,6 @@ export function renderPublishView(container: HTMLElement) {
       if (!wrote.ok) return;
       setToast(`Saved manuscript source -> ${outPath}`);
     } else {
-      navigator.clipboard?.writeText(renderedSource).catch(() => {});
       triggerBrowserDownload(`manuscript.${ext}`, new TextEncoder().encode(renderedSource), 'text/plain');
       setToast(`Exported manuscript.${ext}`);
     }
@@ -312,8 +312,7 @@ export function renderPublishView(container: HTMLElement) {
           if (!wrote.ok) return;
           setToast(`Saved Rust Annotation Report (${rep[0]} entries) -> ${outPath}`);
         } else {
-          navigator.clipboard?.writeText(rep[1]).catch(() => {});
-          setToast(`Copied Rust Annotation Report (${rep[0]} entries) to clipboard`);
+          await copyTextReporting(rep[1], `Copied Rust Annotation Report (${rep[0]} entries) to clipboard`, setToast);
         }
         return;
       }
@@ -324,7 +323,6 @@ export function renderPublishView(container: HTMLElement) {
           `## ${d.title} (@${d.citekey})\n- Stage: ${d.reading_stage} | Rating: ${d.rating}/5\n- Key Excerpt: ${d.abstract_text}`
       )
       .join('\n\n');
-    navigator.clipboard?.writeText(report).catch(() => {});
-    setToast(`Generated Markdown Annotation Report across ${state.docs.length} documents`);
+    await copyTextReporting(report, `Copied Markdown Annotation Report across ${state.docs.length} documents`, setToast);
   });
 }

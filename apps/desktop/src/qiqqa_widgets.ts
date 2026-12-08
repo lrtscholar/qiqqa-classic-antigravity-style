@@ -7,6 +7,7 @@
 import { studioCasUrl, isTauriRuntime, type DocRecord, type ExpeditionThemeDto } from './bridge';
 import { icon, type IconName } from './icons';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
+import type { PersistedDeepOcrPage } from './deep_ocr_core';
 
 import { escapeHtml } from './html_util';
 export { escapeHtml };
@@ -26,6 +27,7 @@ export const QIQQA_READING_STAGES: string[] = [
 ];
 
 import { getOrBuildSyntheticPdfBytes } from './synthetic_pdf';
+import { copyTextReporting } from './copy_text';
 
 // 12 Curated Semantic Highlight & Box Annotation Colours (2.4x Classic Qiqqa's 5 colours!)
 // Indices 0..4 preserve exact Classic Qiqqa compatibility; 5..11 add rich academic semantics.
@@ -385,6 +387,8 @@ export interface DocExtraUserMeta {
   highlights?: PdfHighlightItem[];
   inkStrokes?: Record<number, PdfInkStrokeItem[]>;
   ocrPages?: Record<number, PersistedOcrPage>;
+  /** Optional Deep OCR (local PaddleOCR-VL) Markdown per page; separate from the Tesseract text layer. */
+  deepOcrPages?: Record<number, PersistedDeepOcrPage>;
   customBibFields?: { key: string; value: string }[];
 }
 
@@ -1249,8 +1253,7 @@ export function renderDocumentMetadataControlsPanel(
   host.querySelector('#dm-bib-toggle')?.addEventListener('click', swapBibMode);
   host.querySelector('#dm-bib-inline-swap')?.addEventListener('click', swapBibMode);
   host.querySelector('#dm-bib-copy')?.addEventListener('click', () => {
-    navigator.clipboard?.writeText(formatDocBibtex(doc, extra)).catch(() => {});
-    cb.onToast(`Copied BibTeX for @${doc.citekey}`);
+    void copyTextReporting(formatDocBibtex(doc, extra), `Copied BibTeX for @${doc.citekey}`, cb.onToast);
   });
   host.querySelector('#dm-bib-clear')?.addEventListener('click', () => {
     extra.rawBibtexOverride = '';

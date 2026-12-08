@@ -13,6 +13,7 @@ import type {
   OfficeStatsPersistedState,
 } from './office_types';
 import { escapeHtml, escapeXml, uid } from './office_util';
+import { copyText } from './copy_text';
 
 // ============================================================================
 // Sub-Workbench 2: Calc Statistical Sheet & Publication SVG Chart Studio
@@ -831,13 +832,17 @@ export function renderCalcSubSuite(
     ctx.onToast('Embedded SVG chart into Impress Slide Deck & Research Poster.');
   });
 
-  host.querySelector<HTMLButtonElement>('#aos-c-pivot-tex')?.addEventListener('click', () => {
+  host.querySelector<HTMLButtonElement>('#aos-c-pivot-tex')?.addEventListener('click', async () => {
     const texRows = pivotRows
       .map((r) => `${r.grp} & ${r.d.n} & ${fmtNum(r.d.mean, 2)} & ${fmtNum(r.d.sd, 2)} & ${fmtNum(r.d.median, 2)} \\\\`)
       .join('\n');
     const tex = `\\begin{tabular}{lrrrr}\n\\toprule\nGroup & $N$ & Mean & SD & Median \\\\\n\\midrule\n${texRows}\n\\bottomrule\n\\end{tabular}`;
-    navigator.clipboard?.writeText(tex).catch(() => {});
     triggerBlobDownload(`${c.sheetName}_pivot.tex`, tex, 'application/x-tex');
-    ctx.onToast('Exported LaTeX booktabs summary pivot table.');
+    const copied = await copyText(tex);
+    ctx.onToast(
+      copied.ok
+        ? 'Exported the LaTeX booktabs summary pivot table and copied it to the clipboard.'
+        : `Exported the LaTeX booktabs summary pivot table. It was not copied to the clipboard: ${copied.error}`
+    );
   });
 }

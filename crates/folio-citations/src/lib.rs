@@ -930,16 +930,83 @@ pub fn fetch_open_scholarly_text(url: &str, accept: Option<&str>) -> Result<Stri
             "refused: {url} is not an allow-listed open scholarly API"
         )));
     }
-    let agent = scholarly_http_agent();
-    let mut req = agent.get(url);
-    if let Some(a) = accept {
-        req = req.header("Accept", a);
+    // Redirects are followed by hand so every hop is checked: a DOI's registrant chooses
+    // where doi.org points, and that must not reach other hosts or the local network.
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(12)))
+        .user_agent(concat!("FolioStudio/", env!("CARGO_PKG_VERSION")))
+        .max_redirects(0)
+        .build()
+        .into();
+    let mut current = url.to_string();
+    for _ in 0..=OPEN_SCHOLARLY_MAX_REDIRECTS {
+        let mut req = agent.get(&current);
+        if let Some(a) = accept {
+            req = req.header("Accept", a);
+        }
+        let mut resp = req.call().map_err(|e| CitationError::Http(e.to_string()))?;
+        if resp.status().is_redirection() {
+            let location = resp
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            current = next_open_scholarly_hop(&current, location)?;
+            continue;
+        }
+        return resp
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| CitationError::Http(e.to_string()));
     }
-    req.call()
-        .map_err(|e| CitationError::Http(e.to_string()))?
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| CitationError::Http(e.to_string()))
+    Err(CitationError::Http(format!(
+        "refused: {url} redirected more than {OPEN_SCHOLARLY_MAX_REDIRECTS} times"
+    )))
+}
+
+/// Most redirects the open scholarly proxy follows for one request.
+pub const OPEN_SCHOLARLY_MAX_REDIRECTS: usize = 5;
+
+/// Hosts that doi.org content negotiation (an `Accept: application/vnd.citationstyles...`
+/// request) redirects to. The proxy follows redirects to these, never fetches them directly.
+pub const DOI_NEGOTIATION_HOSTS: &[&str] = &[
+    "data.crossref.org",
+    "api.datacite.org",
+    "data.datacite.org",
+    "data.crosscite.org",
+    "data.jalc.org",
+    "data.medra.org",
+];
+
+/// Resolves a redirect `location` against `current` and checks it: the target must be an
+/// `https://` URL on [`OPEN_SCHOLARLY_HOSTS`] or [`DOI_NEGOTIATION_HOSTS`].
+pub fn next_open_scholarly_hop(current: &str, location: &str) -> Result<String> {
+    let location = location.trim();
+    let next = if location.starts_with("https://") || location.starts_with("http://") {
+        location.to_string()
+    } else if location.starts_with('/') && !location.starts_with("//") {
+        let rest = current.strip_prefix("https://").unwrap_or(current);
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        format!("https://{authority}{location}")
+    } else {
+        return Err(CitationError::Http(format!(
+            "refused: unusable redirect to {location:?}"
+        )));
+    };
+    let allowed = is_allowed_open_scholarly_url(&next) || {
+        let rest = next.strip_prefix("https://").unwrap_or("");
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        !authority.contains(['@', ':'])
+            && DOI_NEGOTIATION_HOSTS
+                .iter()
+                .any(|h| authority.eq_ignore_ascii_case(h))
+    };
+    if !allowed {
+        return Err(CitationError::Http(format!(
+            "refused: redirect to {next} leaves the open scholarly APIs"
+        )));
+    }
+    Ok(next)
 }
 
 /// Live Crossref REST lookup by DOI returning normalized metadata + cited reference DOIs.
@@ -1583,6 +1650,43 @@ pub fn lint_scholarly_reference(r: &ScholarlyReference) -> Vec<BibLintIssue> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_scholarly_redirects_are_checked_at_every_hop() {
+        let doi = "https://doi.org/10.1145/12345";
+        for ok in [
+            "https://api.crossref.org/v1/works/10.1145/12345/transform",
+            "https://data.crossref.org/10.1145/12345",
+            "https://api.datacite.org/dois/10.5281/x",
+            "/10.1145/12345",
+        ] {
+            let next = next_open_scholarly_hop(doi, ok).unwrap();
+            assert!(next.starts_with("https://"), "{ok} -> {next}");
+        }
+        assert_eq!(
+            next_open_scholarly_hop(doi, "/abc").unwrap(),
+            "https://doi.org/abc"
+        );
+        for bad in [
+            "https://dl.acm.org/doi/10.1145/12345",
+            "http://api.crossref.org/works/x",
+            "http://192.168.1.1/admin",
+            "https://127.0.0.1/",
+            "https://data.crossref.org:8443/x",
+            "https://user@data.crossref.org/x",
+            "https://data.crossref.org.evil.example/x",
+            "//evil.example/x",
+            "relative/path",
+            "file:///etc/passwd",
+            "",
+        ] {
+            assert!(next_open_scholarly_hop(doi, bad).is_err(), "{bad}");
+        }
+        // Negotiation hosts are redirect targets only, never fetched directly.
+        assert!(!is_allowed_open_scholarly_url(
+            "https://data.crossref.org/x"
+        ));
+    }
 
     #[test]
     fn open_scholarly_allowlist_is_strict() {

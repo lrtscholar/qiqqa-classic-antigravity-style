@@ -11,6 +11,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use chacha20poly1305::aead::Aead;
+use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce};
 use folio_model::{HlcTimestamp, OpLogEntry, OpPayload, now_ms};
 use folio_store::{StoreError, StudioStore};
 use serde::{Deserialize, Serialize};
@@ -269,14 +271,21 @@ pub enum LanSyncMessage {
     /// First frame from the listener: a fresh nonce the peer must answer with its pairing proof.
     Challenge {
         nonce: String,
+        /// The listener's one-time X25519 public key (hex), for the session's encryption keys.
+        #[serde(default)]
+        key: String,
     },
     Hello {
         library_id: String,
         device_id: String,
         watermarks: Vec<(String, u64)>,
-        /// keyed BLAKE3 over (nonce, library, device) with a key derived from the pairing code.
+        /// Keyed BLAKE3 over (nonce, library, device, both public keys) with a key derived
+        /// from the pairing code.
         #[serde(default)]
         proof: String,
+        /// The puller's one-time X25519 public key (hex). Empty in the listener's reply.
+        #[serde(default)]
+        key: String,
     },
     OpDelta {
         device_id: String,
@@ -291,6 +300,10 @@ pub enum LanSyncMessage {
         blake3: String,
         ext: String,
         bytes: Vec<u8>,
+    },
+    /// The listener does not have the requested blob (or the request was not a valid blob key).
+    BlobMissing {
+        blake3: String,
     },
     Done,
 }
@@ -342,14 +355,73 @@ fn new_nonce() -> String {
     blake3::Hash::from(bytes).to_hex().to_string()
 }
 
-/// How long one frame may take before a LAN session is dropped, and the whole-session limit.
+/// How long one read or write may stall before a LAN session is dropped.
 const LAN_IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// Whole-handshake limit, so a peer that trickles bytes cannot hold the listener.
+const LAN_HANDSHAKE_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+/// Whole-session limit once the handshake has passed.
 const LAN_SESSION_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+/// Largest frame accepted before the peer has proved the pairing code.
+const LAN_HANDSHAKE_FRAME_LIMIT: usize = 64 * 1024;
+/// Largest frame accepted after the handshake.
+const LAN_DATA_FRAME_LIMIT: usize = 64 * 1024 * 1024;
+/// Most watermarks (device logs) a peer may list in its Hello.
+const LAN_MAX_WATERMARKS: usize = 1_000;
+/// Target size of one `OpDelta` chunk. JSON spells each byte as up to four characters, so
+/// this keeps a chunk well under `LAN_DATA_FRAME_LIMIT`.
+const LAN_OP_CHUNK_TARGET: usize = 12 * 1024 * 1024;
 
 fn set_lan_timeouts(stream: &std::net::TcpStream) -> Result<()> {
     stream.set_read_timeout(Some(LAN_IO_TIMEOUT))?;
     stream.set_write_timeout(Some(LAN_IO_TIMEOUT))?;
     Ok(())
+}
+
+/// Socket reads and writes that fail once `deadline` has passed, whatever the per-call
+/// timeout. Without it a peer that sends one byte every few seconds never times out.
+struct DeadlineIo<'a> {
+    stream: &'a std::net::TcpStream,
+    deadline: std::time::Instant,
+}
+
+impl<'a> DeadlineIo<'a> {
+    fn new(stream: &'a std::net::TcpStream, limit: std::time::Duration) -> Self {
+        Self {
+            stream,
+            deadline: std::time::Instant::now() + limit,
+        }
+    }
+
+    fn time_left(&self) -> std::io::Result<std::time::Duration> {
+        let left = self
+            .deadline
+            .saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "LAN session took too long and was closed",
+            ));
+        }
+        Ok(left.min(LAN_IO_TIMEOUT))
+    }
+}
+
+impl Read for DeadlineIo<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.stream.set_read_timeout(Some(self.time_left()?))?;
+        (&mut &*self.stream).read(buf)
+    }
+}
+
+impl Write for DeadlineIo<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.stream.set_write_timeout(Some(self.time_left()?))?;
+        (&mut &*self.stream).write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        (&mut &*self.stream).flush()
+    }
 }
 
 fn proofs_equal(a: &str, b: &str) -> bool {
@@ -360,25 +432,197 @@ fn proofs_equal(a: &str, b: &str) -> bool {
     }
 }
 
-/// Proof that a peer knows the pairing code, bound to this session's nonce, library and device.
-pub fn pairing_proof(code: &str, nonce: &str, library_id: &str, device_id: &str) -> String {
-    role_proof("client", code, nonce, library_id, device_id)
+/// True for device ids that are safe to use in an op-log file name: 1 to 128 ASCII letters,
+/// digits, `_`, `-` or `.`, not starting with `.`. Peers send device ids over the network, so
+/// anything else (such as `../`) is refused before it reaches the file system.
+pub fn is_valid_device_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && !id.starts_with('.')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
-fn role_proof(role: &str, code: &str, nonce: &str, library_id: &str, device_id: &str) -> String {
+/// True for a BLAKE3 blob key: 64 lowercase hex digits and a 1 to 8 character lowercase
+/// alphanumeric extension.
+pub fn is_valid_blob_key(hash: &str, ext: &str) -> bool {
+    hash.len() == 64
+        && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && (1..=8).contains(&ext.len())
+        && ext
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
+
+fn frame_checksum(bytes: &[u8]) -> u32 {
+    u32::from_le_bytes(blake3::hash(bytes).as_bytes()[0..4].try_into().unwrap())
+}
+
+/// Splits `tail` (op-log bytes that start at a frame boundary) into runs of whole frames.
+/// Each run holds at least one frame and stays under `target` bytes when frames allow.
+/// Returns the runs and the length of the checked prefix. Stops at the first partial frame
+/// or the first frame whose checksum does not match.
+fn whole_frames(tail: &[u8], target: usize) -> (Vec<&[u8]>, usize, bool) {
+    let mut runs = Vec::new();
+    let (mut run_start, mut at) = (0usize, 0usize);
+    let mut corrupt = false;
+    while at + 8 <= tail.len() {
+        let len = u32::from_le_bytes(tail[at..at + 4].try_into().unwrap()) as usize;
+        let crc = u32::from_le_bytes(tail[at + 4..at + 8].try_into().unwrap());
+        let Some(end) = (at + 8).checked_add(len).filter(|e| *e <= tail.len()) else {
+            break;
+        };
+        if frame_checksum(&tail[at + 8..end]) != crc {
+            corrupt = true;
+            break;
+        }
+        if at > run_start && end - run_start > target {
+            runs.push(&tail[run_start..at]);
+            run_start = at;
+        }
+        at = end;
+    }
+    if at > run_start {
+        runs.push(&tail[run_start..at]);
+    }
+    (runs, at, corrupt)
+}
+
+/// What both sides of one LAN session agree on before any library data moves.
+struct Transcript<'a> {
+    code: &'a str,
+    nonce: &'a str,
+    library_id: &'a str,
+    listener_key: &'a str,
+    puller_key: &'a str,
+}
+
+fn code_key(code: &str) -> [u8; 32] {
     let normalized = code.trim().to_uppercase().replace([' ', '-'], "");
-    let key = blake3::derive_key("folio-studio lan pairing v2", normalized.as_bytes());
-    blake3::keyed_hash(
-        &key,
-        format!("{role}\n{nonce}\n{library_id}\n{device_id}").as_bytes(),
-    )
-    .to_hex()
-    .to_string()
+    blake3::derive_key("folio-studio lan pairing v3", normalized.as_bytes())
+}
+
+impl Transcript<'_> {
+    /// Proof that `device_id`, acting as `role`, knows the pairing code. It covers the nonce
+    /// and both public keys, so it cannot be replayed into another session, and a relay that
+    /// swaps the keys cannot reuse it.
+    fn proof(&self, role: &str, device_id: &str) -> String {
+        let msg = format!(
+            "{role}\n{}\n{}\n{device_id}\n{}\n{}",
+            self.nonce, self.library_id, self.listener_key, self.puller_key
+        );
+        blake3::keyed_hash(&code_key(self.code), msg.as_bytes())
+            .to_hex()
+            .to_string()
+    }
+
+    /// Per-direction ChaCha20-Poly1305 keys from the X25519 shared secret, the pairing code
+    /// and the transcript: (listener to puller, puller to listener).
+    fn session_keys(&self, shared: &[u8; 32]) -> ([u8; 32], [u8; 32]) {
+        let derive = |dir: &str| {
+            let mut h =
+                blake3::Hasher::new_derive_key(&format!("folio-studio lan session v3 {dir}"));
+            h.update(shared);
+            h.update(&code_key(self.code));
+            for part in [
+                self.nonce,
+                self.library_id,
+                self.listener_key,
+                self.puller_key,
+            ] {
+                h.update(&(part.len() as u64).to_le_bytes());
+                h.update(part.as_bytes());
+            }
+            *h.finalize().as_bytes()
+        };
+        (derive("listener-to-puller"), derive("puller-to-listener"))
+    }
+}
+
+/// A fresh one-time X25519 key pair: (secret, public key as hex).
+fn new_ephemeral_key() -> ([u8; 32], String) {
+    let mut secret = [0u8; 32];
+    getrandom::fill(&mut secret).expect("OS random source unavailable");
+    let public = x25519_dalek::x25519(secret, x25519_dalek::X25519_BASEPOINT_BYTES);
+    (secret, blake3::Hash::from(public).to_hex().to_string())
+}
+
+/// X25519 with a peer's hex public key. Refuses malformed keys and low-order points (an
+/// all-zero shared secret), which would let a relay fix the session key.
+fn shared_secret(secret: [u8; 32], their_hex: &str) -> Result<[u8; 32]> {
+    let their = blake3::Hash::from_hex(their_hex)
+        .map_err(|_| denied("LAN peer sent no valid session key"))?;
+    let shared = x25519_dalek::x25519(secret, *their.as_bytes());
+    if shared.iter().all(|b| *b == 0) {
+        return Err(denied("LAN peer sent a weak session key"));
+    }
+    Ok(shared)
+}
+
+/// Encrypted, authenticated frames after the handshake. Each direction has its own key and
+/// a message counter as nonce, so a frame that is changed, dropped, reordered or replayed
+/// fails authentication.
+struct SecureChannel<'a> {
+    io: DeadlineIo<'a>,
+    send: ChaCha20Poly1305,
+    recv: ChaCha20Poly1305,
+    sent: u64,
+    received: u64,
+}
+
+fn counter_nonce(counter: u64) -> Nonce {
+    let mut n = [0u8; 12];
+    n[4..].copy_from_slice(&counter.to_le_bytes());
+    Nonce::from(n)
+}
+
+impl<'a> SecureChannel<'a> {
+    fn new(io: DeadlineIo<'a>, send_key: &[u8; 32], recv_key: &[u8; 32]) -> Self {
+        Self {
+            io,
+            send: ChaCha20Poly1305::new(&(*send_key).into()),
+            recv: ChaCha20Poly1305::new(&(*recv_key).into()),
+            sent: 0,
+            received: 0,
+        }
+    }
+
+    fn send(&mut self, msg: &LanSyncMessage) -> Result<()> {
+        let plain = serde_json::to_vec(msg)?;
+        let sealed = self
+            .send
+            .encrypt(&counter_nonce(self.sent), plain.as_slice())
+            .map_err(|_| invalid("could not encrypt a LAN frame"))?;
+        self.sent += 1;
+        let len = u32::try_from(sealed.len()).map_err(|_| invalid("LAN frame too large"))?;
+        self.io.write_all(&len.to_le_bytes())?;
+        self.io.write_all(&sealed)?;
+        self.io.flush()?;
+        Ok(())
+    }
+
+    fn recv(&mut self, limit: usize) -> Result<LanSyncMessage> {
+        let sealed = read_raw_frame(&mut self.io, limit + 16)?;
+        let plain = self
+            .recv
+            .decrypt(&counter_nonce(self.received), sealed.as_slice())
+            .map_err(|_| invalid("a LAN frame failed authentication"))?;
+        self.received += 1;
+        Ok(serde_json::from_slice(&plain)?)
+    }
 }
 
 fn denied(msg: &str) -> SyncError {
     SyncError::Io(std::io::Error::new(
         std::io::ErrorKind::PermissionDenied,
+        msg.to_string(),
+    ))
+}
+
+fn invalid(msg: &str) -> SyncError {
+    SyncError::Io(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
         msg.to_string(),
     ))
 }
@@ -389,19 +633,30 @@ pub fn is_pairing_refusal(err: &SyncError) -> bool {
     matches!(err, SyncError::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied)
 }
 
-fn read_framed_msg<R: Read>(r: &mut R) -> Result<LanSyncMessage> {
+/// Reads one length-prefixed JSON frame of at most `limit` bytes. Memory grows with the bytes
+/// that actually arrive, so a peer cannot make us allocate by claiming a large length.
+fn read_framed_msg<R: Read>(r: &mut R, limit: usize) -> Result<LanSyncMessage> {
+    Ok(serde_json::from_slice(&read_raw_frame(r, limit)?)?)
+}
+
+fn read_raw_frame<R: Read>(r: &mut R, limit: usize) -> Result<Vec<u8>> {
     let mut len_buf = [0u8; 4];
     r.read_exact(&mut len_buf)?;
     let len = u32::from_le_bytes(len_buf) as usize;
-    if len > 64 * 1024 * 1024 {
-        return Err(SyncError::Io(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "LAN sync frame exceeds 64 MB limit",
+    if len > limit {
+        return Err(invalid(&format!(
+            "LAN sync frame of {len} bytes exceeds the {limit}-byte limit"
         )));
     }
-    let mut payload = vec![0u8; len];
-    r.read_exact(&mut payload)?;
-    Ok(serde_json::from_slice(&payload)?)
+    let mut payload = Vec::with_capacity(len.min(64 * 1024));
+    r.take(len as u64).read_to_end(&mut payload)?;
+    if payload.len() != len {
+        return Err(SyncError::Io(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "LAN peer closed the connection mid-frame",
+        )));
+    }
+    Ok(payload)
 }
 
 /// Serves a single authenticated Local LAN P2P sync session over TCP:
@@ -425,65 +680,111 @@ pub fn serve_lan_sync_once(
     )
 }
 
-/// A LAN peer that has proved it knows the pairing code.
-#[derive(Debug)]
+/// A LAN peer that has proved it knows the pairing code, with the session's keys.
 pub struct LanPeerHello {
     pub remote_device_id: String,
     pub watermarks: Vec<(String, u64)>,
+    send_key: [u8; 32],
+    recv_key: [u8; 32],
+}
+
+impl std::fmt::Debug for LanPeerHello {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LanPeerHello")
+            .field("remote_device_id", &self.remote_device_id)
+            .field("watermarks", &self.watermarks)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Listener side of the pairing handshake. Run it before taking any app-wide lock: it only
-/// touches the socket, has per-frame timeouts, and sends nothing from the library.
+/// touches the socket, has per-frame timeouts and an overall deadline, reads at most 1 MB,
+/// and sends nothing from the library.
 pub fn lan_server_handshake(
     stream: &mut std::net::TcpStream,
     library_id: &str,
     pairing_code: &str,
     local_device_id: &str,
 ) -> Result<LanPeerHello> {
-    set_lan_timeouts(stream)?;
-    let nonce = new_nonce();
-    write_framed_msg(
+    handshake_within(
         stream,
+        library_id,
+        pairing_code,
+        local_device_id,
+        LAN_HANDSHAKE_LIMIT,
+    )
+}
+
+fn handshake_within(
+    stream: &mut std::net::TcpStream,
+    library_id: &str,
+    pairing_code: &str,
+    local_device_id: &str,
+    limit: std::time::Duration,
+) -> Result<LanPeerHello> {
+    set_lan_timeouts(stream)?;
+    let mut io = DeadlineIo::new(stream, limit);
+    let nonce = new_nonce();
+    let (secret, listener_key) = new_ephemeral_key();
+    write_framed_msg(
+        &mut io,
         &LanSyncMessage::Challenge {
             nonce: nonce.clone(),
+            key: listener_key.clone(),
         },
     )?;
-    let (remote_dev, peer_watermarks) = match read_framed_msg(stream)? {
-        LanSyncMessage::Hello {
-            library_id: peer_library,
-            device_id,
-            watermarks,
-            proof,
-        } => {
-            if peer_library != library_id {
-                return Err(denied("LAN peer asked for a different library"));
+    let (remote_dev, peer_watermarks, (to_puller, to_listener), listener_proof) =
+        match read_framed_msg(&mut io, LAN_HANDSHAKE_FRAME_LIMIT)? {
+            LanSyncMessage::Hello {
+                library_id: peer_library,
+                device_id,
+                watermarks,
+                proof,
+                key: puller_key,
+            } => {
+                // Shape checks come first and say nothing about the code.
+                if !is_valid_device_id(&device_id) || watermarks.len() > LAN_MAX_WATERMARKS {
+                    return Err(invalid("LAN peer sent a malformed Hello"));
+                }
+                if peer_library != library_id {
+                    return Err(denied("LAN peer asked for a different library"));
+                }
+                let transcript = Transcript {
+                    code: pairing_code,
+                    nonce: &nonce,
+                    library_id,
+                    listener_key: &listener_key,
+                    puller_key: &puller_key,
+                };
+                if !proofs_equal(&proof, &transcript.proof("puller", &device_id)) {
+                    return Err(denied("LAN peer did not give the right pairing code"));
+                }
+                let shared = shared_secret(secret, &puller_key)?;
+                (
+                    device_id,
+                    watermarks,
+                    transcript.session_keys(&shared),
+                    transcript.proof("listener", local_device_id),
+                )
             }
-            let expected = role_proof("client", pairing_code, &nonce, library_id, &device_id);
-            if !proofs_equal(&proof, &expected) {
-                return Err(denied("LAN peer did not give the right pairing code"));
-            }
-            (device_id, watermarks)
-        }
-        _ => {
-            return Err(SyncError::Io(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "expected Hello frame",
-            )));
-        }
-    };
+            _ => return Err(invalid("expected Hello frame")),
+        };
     // Prove the code back, so the pulling device knows it is not talking to an impostor.
     write_framed_msg(
-        stream,
+        &mut io,
         &LanSyncMessage::Hello {
             library_id: library_id.to_string(),
             device_id: local_device_id.to_string(),
             watermarks: Vec::new(),
-            proof: role_proof("server", pairing_code, &nonce, library_id, local_device_id),
+            proof: listener_proof,
+            key: String::new(),
         },
     )?;
     Ok(LanPeerHello {
         remote_device_id: remote_dev,
         watermarks: peer_watermarks,
+        send_key: to_puller,
+        recv_key: to_listener,
     })
 }
 
@@ -502,60 +803,62 @@ pub fn serve_lan_sync_stream(
 
 /// Sends op-log tails and requested blobs to a peer that passed `lan_server_handshake`.
 pub fn serve_lan_sync_after_handshake(
-    mut stream: std::net::TcpStream,
+    stream: std::net::TcpStream,
     hello: LanPeerHello,
     ops_dir: &OpLogDir,
     cas: &folio_store::BlobCas,
 ) -> Result<String> {
     set_lan_timeouts(&stream)?;
-    let started = std::time::Instant::now();
+    let mut io = SecureChannel::new(
+        DeadlineIo::new(&stream, LAN_SESSION_LIMIT),
+        &hello.send_key,
+        &hello.recv_key,
+    );
     let remote_dev = hello.remote_device_id;
-    let peer_watermarks = hello.watermarks;
-    let wm_map: std::collections::HashMap<String, u64> = peer_watermarks.into_iter().collect();
+    let wm_map: std::collections::HashMap<String, u64> = hello.watermarks.into_iter().collect();
 
-    // Stream raw tail bytes of every local device log beyond peer's known offset
+    // Send each local device log beyond the peer's offset, in runs of whole, checked frames.
     for (dev_id, path) in ops_dir.list_device_logs()? {
-        if started.elapsed() > LAN_SESSION_LIMIT {
-            return Err(denied("LAN session took too long and was closed"));
+        if !is_valid_device_id(&dev_id) {
+            continue;
         }
         let from_off = wm_map.get(&dev_id).copied().unwrap_or(0);
         let raw = fs::read(&path)?;
-        if (raw.len() as u64) > from_off {
-            write_framed_msg(
-                &mut stream,
-                &LanSyncMessage::OpDelta {
-                    device_id: dev_id,
-                    from_offset: from_off,
-                    compressed_chunk: raw[from_off as usize..].to_vec(),
-                },
-            )?;
+        let Some(tail) = usize::try_from(from_off).ok().and_then(|o| raw.get(o..)) else {
+            continue;
+        };
+        let mut offset = from_off;
+        for run in whole_frames(tail, LAN_OP_CHUNK_TARGET).0 {
+            io.send(&LanSyncMessage::OpDelta {
+                device_id: dev_id.clone(),
+                from_offset: offset,
+                compressed_chunk: run.to_vec(),
+            })?;
+            offset += run.len() as u64;
         }
     }
-    write_framed_msg(&mut stream, &LanSyncMessage::Done)?;
+    io.send(&LanSyncMessage::Done)?;
 
-    // Fulfill any follow-up CAS blob requests from the peer until Done
-    loop {
-        if started.elapsed() > LAN_SESSION_LIMIT {
-            return Err(denied("LAN session took too long and was closed"));
-        }
-        match read_framed_msg(&mut stream)? {
-            LanSyncMessage::BlobRequest { blake3, ext } => {
-                if let Ok(bytes) = cas.get_verified(&blake3, &ext) {
-                    write_framed_msg(
-                        &mut stream,
-                        &LanSyncMessage::BlobResponse { blake3, ext, bytes },
-                    )?;
-                }
-            }
-            LanSyncMessage::Done => break,
-            _ => break,
-        }
+    // Fulfill follow-up CAS blob requests until Done. Every request gets an answer.
+    while let LanSyncMessage::BlobRequest { blake3, ext } = io.recv(LAN_HANDSHAKE_FRAME_LIMIT)? {
+        let found = is_valid_blob_key(&blake3, &ext)
+            .then(|| cas.get_verified(&blake3, &ext).ok())
+            .flatten();
+        let reply = match found {
+            Some(bytes) => LanSyncMessage::BlobResponse { blake3, ext, bytes },
+            None => LanSyncMessage::BlobMissing { blake3 },
+        };
+        io.send(&reply)?;
     }
     Ok(remote_dev)
 }
 
 /// Connects to a Local LAN peer over TCP, fetches unseen op-log delta chunks, replays them
 /// deterministically into `store`, and pulls any missing BLAKE3 CAS blobs.
+///
+/// Everything the listener sends is checked before it touches disk: device ids must be plain
+/// names, op chunks must be whole frames with matching checksums, and a blob is stored only
+/// when its bytes hash to the key that was asked for.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_with_lan_peer(
     peer_addr: std::net::SocketAddr,
@@ -567,8 +870,9 @@ pub fn sync_with_lan_peer(
     clock: &mut HlcClock,
     missing_blobs: &[(String, String)],
 ) -> Result<LanSyncSummary> {
-    let mut stream = std::net::TcpStream::connect_timeout(&peer_addr, LAN_IO_TIMEOUT)?;
+    let stream = std::net::TcpStream::connect_timeout(&peer_addr, LAN_IO_TIMEOUT)?;
     set_lan_timeouts(&stream)?;
+    let mut io = DeadlineIo::new(&stream, LAN_HANDSHAKE_LIMIT + LAN_SESSION_LIMIT);
 
     let mut watermarks = Vec::new();
     for (dev_id, _) in local_ops.list_device_logs()? {
@@ -576,63 +880,86 @@ pub fn sync_with_lan_peer(
         watermarks.push((dev_id, off));
     }
 
-    let nonce = match read_framed_msg(&mut stream)? {
-        LanSyncMessage::Challenge { nonce } => nonce,
+    let (nonce, listener_key) = match read_framed_msg(&mut io, LAN_HANDSHAKE_FRAME_LIMIT)? {
+        LanSyncMessage::Challenge { nonce, key } => (nonce, key),
         _ => return Err(denied("LAN peer did not start with a pairing challenge")),
+    };
+    let (secret, puller_key) = new_ephemeral_key();
+    let shared = shared_secret(secret, &listener_key)?;
+    let transcript = Transcript {
+        code: pairing_code,
+        nonce: &nonce,
+        library_id,
+        listener_key: &listener_key,
+        puller_key: &puller_key,
     };
     let device_id = clock.device_id().to_string();
     write_framed_msg(
-        &mut stream,
+        &mut io,
         &LanSyncMessage::Hello {
             library_id: library_id.to_string(),
-            proof: pairing_proof(pairing_code, &nonce, library_id, &device_id),
+            proof: transcript.proof("puller", &device_id),
             device_id,
             watermarks,
+            key: puller_key.clone(),
         },
     )?;
 
     let mut summary = LanSyncSummary::default();
-    match read_framed_msg(&mut stream)? {
+    match read_framed_msg(&mut io, LAN_HANDSHAKE_FRAME_LIMIT)? {
         LanSyncMessage::Hello {
             library_id: peer_library,
             device_id: peer_device,
             proof,
             ..
         } => {
-            let expected = role_proof("server", pairing_code, &nonce, library_id, &peer_device);
-            if peer_library != library_id || !proofs_equal(&proof, &expected) {
+            if peer_library != library_id
+                || !is_valid_device_id(&peer_device)
+                || !proofs_equal(&proof, &transcript.proof("listener", &peer_device))
+            {
                 return Err(denied("LAN peer could not prove the pairing code"));
             }
             summary.remote_device_id = peer_device;
         }
         _ => return Err(denied("LAN peer refused the pairing code or library")),
     }
+    let (to_puller, to_listener) = transcript.session_keys(&shared);
+    let mut io = SecureChannel::new(io, &to_listener, &to_puller);
 
-    // Receive op-log delta tails and append atomically to corresponding remote device log file
+    // Receive op-log tails and append only whole, checksummed frames to each device log.
     loop {
-        match read_framed_msg(&mut stream)? {
+        match io.recv(LAN_DATA_FRAME_LIMIT)? {
             LanSyncMessage::OpDelta {
                 device_id,
                 from_offset,
                 compressed_chunk,
             } => {
+                if !is_valid_device_id(&device_id) {
+                    return Err(invalid("LAN peer sent an op-log with an unsafe device id"));
+                }
+                let (_, valid_len, corrupt) = whole_frames(&compressed_chunk, usize::MAX);
+                if corrupt {
+                    return Err(SyncError::CorruptFrame(format!(
+                        "LAN peer sent a damaged op-log chunk for {device_id}"
+                    )));
+                }
                 let target_path = local_ops.device_log_path(&device_id);
                 let existing_len = fs::metadata(&target_path).map(|m| m.len()).unwrap_or(0);
                 if from_offset <= existing_len {
-                    let mut f = OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&target_path)?;
-                    let skip = (existing_len - from_offset) as usize;
-                    if skip < compressed_chunk.len() {
-                        f.write_all(&compressed_chunk[skip..])?;
+                    let skip = usize::try_from(existing_len - from_offset).unwrap_or(usize::MAX);
+                    if skip < valid_len {
+                        let mut f = OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(&target_path)?;
+                        f.write_all(&compressed_chunk[skip..valid_len])?;
                         f.sync_data()?;
                         summary.op_chunks_received += 1;
                     }
                 }
             }
             LanSyncMessage::Done => break,
-            _ => break,
+            _ => return Err(invalid("LAN peer sent an unexpected frame")),
         }
     }
 
@@ -651,29 +978,34 @@ pub fn sync_with_lan_peer(
         }
     }
     for (hash, ext) in &wanted {
-        if cas.blob_path(hash, ext).is_file() {
+        // Hashes come from synced records, so a peer could plant a path here; skip those.
+        if !is_valid_blob_key(hash, ext) || cas.blob_path(hash, ext).is_file() {
             continue;
         }
-        write_framed_msg(
-            &mut stream,
-            &LanSyncMessage::BlobRequest {
-                blake3: hash.clone(),
-                ext: ext.clone(),
-            },
-        )?;
-        if let LanSyncMessage::BlobResponse {
-            blake3: resp_hash,
-            ext: resp_ext,
-            bytes,
-        } = read_framed_msg(&mut stream)?
-        {
-            let (stored_hash, _) = cas.put_bytes(&bytes, &resp_ext)?;
-            if stored_hash == resp_hash {
-                summary.blobs_transferred += 1;
+        io.send(&LanSyncMessage::BlobRequest {
+            blake3: hash.clone(),
+            ext: ext.clone(),
+        })?;
+        match io.recv(LAN_DATA_FRAME_LIMIT)? {
+            LanSyncMessage::BlobResponse {
+                blake3: resp_hash,
+                ext: resp_ext,
+                bytes,
+            } => {
+                // Store only what was asked for, under the name we chose.
+                if resp_hash == *hash
+                    && resp_ext == *ext
+                    && blake3::hash(&bytes).to_hex().as_str() == hash
+                {
+                    cas.put_bytes(&bytes, ext)?;
+                    summary.blobs_transferred += 1;
+                }
             }
+            LanSyncMessage::BlobMissing { .. } => {}
+            _ => return Err(invalid("LAN peer sent an unexpected frame")),
         }
     }
-    write_framed_msg(&mut stream, &LanSyncMessage::Done)?;
+    io.send(&LanSyncMessage::Done)?;
     Ok(summary)
 }
 
@@ -913,10 +1245,11 @@ mod tests {
                 &mut s,
                 &LanSyncMessage::Challenge {
                     nonce: "00".repeat(32),
+                    key: new_ephemeral_key().1,
                 },
             )
             .unwrap();
-            let _ = read_framed_msg(&mut s);
+            let _ = read_framed_msg(&mut s, LAN_DATA_FRAME_LIMIT);
             let _ = write_framed_msg(
                 &mut s,
                 &LanSyncMessage::Hello {
@@ -924,6 +1257,7 @@ mod tests {
                     device_id: "IMPOSTOR".into(),
                     watermarks: Vec::new(),
                     proof: String::new(),
+                    key: String::new(),
                 },
             );
         });
@@ -945,5 +1279,595 @@ mod tests {
         assert!(res.is_err());
         assert!(ops.list_device_logs().unwrap().is_empty());
         handle.join().unwrap();
+    }
+
+    // ---- Hostile-peer, limit and fuzz tests -------------------------------------------------
+
+    const CODE: &str = "K7Q2M9XPABCD";
+
+    /// Tiny deterministic generator, so fuzz failures can be replayed.
+    struct XorShift(u64);
+    impl XorShift {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn bytes(&mut self, n: usize) -> Vec<u8> {
+            (0..n).map(|_| self.next() as u8).collect()
+        }
+    }
+
+    fn client_parts() -> (
+        tempfile::TempDir,
+        OpLogDir,
+        folio_store::BlobCas,
+        StudioStore,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let ops = OpLogDir::open(dir.path()).unwrap();
+        let cas = folio_store::BlobCas::open(dir.path()).unwrap();
+        (dir, ops, cas, StudioStore::open_in_memory().unwrap())
+    }
+
+    /// Runs `script` as a listener that knows the pairing code (so the puller trusts it) but
+    /// then misbehaves. Returns the puller's result.
+    fn sync_against_fake_listener<F>(script: F) -> (Result<LanSyncSummary>, tempfile::TempDir)
+    where
+        F: FnOnce(&mut SecureChannel) + Send + 'static,
+    {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let hello = lan_server_handshake(&mut stream, "lib-lan", CODE, "DEV_EVIL").unwrap();
+            let mut ch = SecureChannel::new(
+                DeadlineIo::new(&stream, LAN_SESSION_LIMIT),
+                &hello.send_key,
+                &hello.recv_key,
+            );
+            script(&mut ch);
+        });
+        let (dir, ops, cas, store) = client_parts();
+        let mut clock = HlcClock::new("DEV_B");
+        let res = sync_with_lan_peer(addr, "lib-lan", CODE, &ops, &store, &cas, &mut clock, &[]);
+        server.join().unwrap();
+        (res, dir)
+    }
+
+    /// One valid op-log frame holding a PDF document whose file has `content_hash`.
+    fn op_frame_with_pdf(content_hash: &str) -> Vec<u8> {
+        let dir = tempfile::tempdir().unwrap();
+        let ops = OpLogDir::open(dir.path()).unwrap();
+        let mut clock = HlcClock::new("DEV_EVIL");
+        let mut doc = Document::new_minimal("lib-lan", DocKind::Pdf, "Bait");
+        doc.content_blake3 = Some(content_hash.to_string());
+        ops.append_batch(
+            "DEV_EVIL",
+            &[OpLogEntry {
+                hlc: clock.tick(),
+                library_id: "lib-lan".into(),
+                payload: OpPayload::UpsertDocument(Box::new(doc)),
+            }],
+        )
+        .unwrap();
+        fs::read(ops.device_log_path("DEV_EVIL")).unwrap()
+    }
+
+    fn files_under(root: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for e in fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else {
+                    out.push(p);
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn pre_pairing_frames_over_64_kb_are_refused_without_reading_them() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::thread::spawn(move || {
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            let _ = read_framed_msg(&mut s, LAN_HANDSHAKE_FRAME_LIMIT);
+            // Claims a 60 MB Hello and sends nothing else.
+            s.write_all(&(60u32 * 1024 * 1024).to_le_bytes()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        });
+        let (mut stream, _) = listener.accept().unwrap();
+        let started = std::time::Instant::now();
+        let err = lan_server_handshake(&mut stream, "lib-lan", CODE, "DEV_A").unwrap_err();
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert!(!is_pairing_refusal(&err), "{err}");
+        assert!(err.to_string().contains("limit"), "{err}");
+        client.join().unwrap();
+    }
+
+    #[test]
+    fn a_peer_that_trickles_its_hello_is_cut_off_at_the_handshake_deadline() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::thread::spawn(move || {
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            let _ = read_framed_msg(&mut s, LAN_HANDSHAKE_FRAME_LIMIT);
+            let _ = s.write_all(&1000u32.to_le_bytes());
+            // One byte every 300 ms: every read succeeds, so only the deadline stops it.
+            for _ in 0..40 {
+                if s.write_all(b" ").is_err() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+        });
+        let (mut stream, _) = listener.accept().unwrap();
+        let started = std::time::Instant::now();
+        let err = handshake_within(
+            &mut stream,
+            "lib-lan",
+            CODE,
+            "DEV_A",
+            std::time::Duration::from_secs(2),
+        )
+        .unwrap_err();
+        assert!(started.elapsed() < std::time::Duration::from_secs(4));
+        assert!(!is_pairing_refusal(&err), "{err}");
+        let _ = client.join();
+    }
+
+    #[test]
+    fn a_hello_replayed_into_a_new_session_is_refused() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            (0..2)
+                .map(|_| {
+                    let (mut s, _) = listener.accept().unwrap();
+                    lan_server_handshake(&mut s, "lib-lan", CODE, "DEV_A")
+                })
+                .collect::<Vec<_>>()
+        });
+        // Session 1: a genuine puller's Hello, recorded by an eavesdropper and never delivered.
+        let mut first = std::net::TcpStream::connect(addr).unwrap();
+        let LanSyncMessage::Challenge { nonce, key } =
+            read_framed_msg(&mut first, LAN_HANDSHAKE_FRAME_LIMIT).unwrap()
+        else {
+            panic!("expected a challenge")
+        };
+        let (_, puller_key) = new_ephemeral_key();
+        let t = Transcript {
+            code: CODE,
+            nonce: &nonce,
+            library_id: "lib-lan",
+            listener_key: &key,
+            puller_key: &puller_key,
+        };
+        let recorded = LanSyncMessage::Hello {
+            library_id: "lib-lan".into(),
+            device_id: "DEV_B".into(),
+            watermarks: Vec::new(),
+            proof: t.proof("puller", "DEV_B"),
+            key: puller_key,
+        };
+        drop(first);
+        // Session 2: the attacker replays it against a fresh challenge.
+        let mut second = std::net::TcpStream::connect(addr).unwrap();
+        let _ = read_framed_msg(&mut second, LAN_HANDSHAKE_FRAME_LIMIT).unwrap();
+        write_framed_msg(&mut second, &recorded).unwrap();
+        let results = server.join().unwrap();
+        let replay_err = results[1].as_ref().unwrap_err();
+        assert!(is_pairing_refusal(replay_err), "{replay_err}");
+    }
+
+    #[test]
+    fn puller_refuses_a_weak_or_missing_session_key() {
+        for key in [String::new(), "00".repeat(32), "zz".into()] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut s, _) = listener.accept().unwrap();
+                write_framed_msg(
+                    &mut s,
+                    &LanSyncMessage::Challenge {
+                        nonce: new_nonce(),
+                        key,
+                    },
+                )
+                .unwrap();
+                // The puller must hang up without sending a Hello.
+                read_framed_msg(&mut s, LAN_HANDSHAKE_FRAME_LIMIT).is_err()
+            });
+            let (_d, ops, cas, store) = client_parts();
+            let mut clock = HlcClock::new("DEV_B");
+            let res =
+                sync_with_lan_peer(addr, "lib-lan", CODE, &ops, &store, &cas, &mut clock, &[]);
+            assert!(is_pairing_refusal(&res.unwrap_err()));
+            assert!(server.join().unwrap(), "no Hello may follow a weak key");
+        }
+    }
+
+    /// Forwards bytes between a puller and a listener, recording (and optionally flipping a
+    /// byte of) everything the listener sends after `flip_after` bytes.
+    fn relay(
+        upstream: std::net::SocketAddr,
+        flip_at: Option<usize>,
+    ) -> (std::net::SocketAddr, std::thread::JoinHandle<Vec<u8>>) {
+        let front = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = front.local_addr().unwrap();
+        let h = std::thread::spawn(move || {
+            let (client, _) = front.accept().unwrap();
+            let server = std::net::TcpStream::connect(upstream).unwrap();
+            let (mut c_read, mut s_write) =
+                (client.try_clone().unwrap(), server.try_clone().unwrap());
+            let up = std::thread::spawn(move || {
+                let _ = std::io::copy(&mut c_read, &mut s_write);
+                let _ = s_write.shutdown(std::net::Shutdown::Write);
+            });
+            let (mut s_read, mut c_write) = (server, client);
+            let mut seen = Vec::new();
+            let mut buf = [0u8; 8192];
+            loop {
+                let n = match s_read.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                };
+                let start = seen.len();
+                seen.extend_from_slice(&buf[..n]);
+                if let Some(at) = flip_at
+                    && at >= start
+                    && at < start + n
+                {
+                    buf[at - start] ^= 0x40;
+                }
+                if c_write.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+            }
+            let _ = c_write.shutdown(std::net::Shutdown::Both);
+            let _ = up.join();
+            seen
+        });
+        (addr, h)
+    }
+
+    fn listener_with_secret_pdf() -> (
+        tempfile::TempDir,
+        std::net::SocketAddr,
+        std::thread::JoinHandle<Result<String>>,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let ops = OpLogDir::open(dir.path()).unwrap();
+        let cas = folio_store::BlobCas::open(dir.path()).unwrap();
+        let (hash, _) = cas
+            .put_bytes(b"%PDF-1.7 TOP-SECRET-MANUSCRIPT-BYTES", "pdf")
+            .unwrap();
+        let mut clock = HlcClock::new("DEV_A");
+        let mut doc = Document::new_minimal("lib-lan", DocKind::Pdf, "Confidential Draft Title");
+        doc.content_blake3 = Some(hash);
+        ops.append_batch(
+            "DEV_A",
+            &[OpLogEntry {
+                hlc: clock.tick(),
+                library_id: "lib-lan".into(),
+                payload: OpPayload::UpsertDocument(Box::new(doc)),
+            }],
+        )
+        .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let root = dir.path().to_path_buf();
+        let h = std::thread::spawn(move || {
+            let ops = OpLogDir::open(&root).unwrap();
+            let cas = folio_store::BlobCas::open(&root).unwrap();
+            serve_lan_sync_once(&listener, "lib-lan", CODE, "DEV_A", &ops, &cas)
+        });
+        (dir, addr, h)
+    }
+
+    #[test]
+    fn an_eavesdropper_sees_no_library_data() {
+        let (_srv, upstream, server) = listener_with_secret_pdf();
+        let (addr, tap) = relay(upstream, None);
+        let (_d, ops, cas, store) = client_parts();
+        let mut clock = HlcClock::new("DEV_B");
+        let summary =
+            sync_with_lan_peer(addr, "lib-lan", CODE, &ops, &store, &cas, &mut clock, &[]).unwrap();
+        assert_eq!(summary.blobs_transferred, 1);
+        server.join().unwrap().unwrap();
+        let wire = tap.join().unwrap();
+        let find = |needle: &[u8]| wire.windows(needle.len()).any(|w| w == needle);
+        assert!(!find(b"TOP-SECRET-MANUSCRIPT-BYTES"));
+        // JSON spells byte arrays as numbers; the PDF magic would read "37,80,68,70".
+        assert!(!find(b"37,80,68,70"));
+        assert!(!find(b"BlobResponse"));
+        assert!(!find(b"OpDelta"));
+    }
+
+    #[test]
+    fn a_tampered_frame_stops_the_sync_before_anything_is_stored() {
+        // Find where the encrypted part starts, then flip one byte just after it.
+        let (_srv, upstream, server) = listener_with_secret_pdf();
+        let (addr, tap) = relay(upstream, None);
+        let (_d, ops, cas, store) = client_parts();
+        let mut clock = HlcClock::new("DEV_B");
+        sync_with_lan_peer(addr, "lib-lan", CODE, &ops, &store, &cas, &mut clock, &[]).unwrap();
+        server.join().unwrap().unwrap();
+        let wire = tap.join().unwrap();
+        // Challenge frame, then the listener's Hello frame, then ciphertext.
+        let first = 4 + u32::from_le_bytes(wire[0..4].try_into().unwrap()) as usize;
+        let second =
+            first + 4 + u32::from_le_bytes(wire[first..first + 4].try_into().unwrap()) as usize;
+
+        let (_srv2, upstream2, server2) = listener_with_secret_pdf();
+        let (addr2, tap2) = relay(upstream2, Some(second + 20));
+        let (dir, ops, cas, store) = client_parts();
+        let mut clock = HlcClock::new("DEV_B");
+        let err = sync_with_lan_peer(addr2, "lib-lan", CODE, &ops, &store, &cas, &mut clock, &[])
+            .unwrap_err();
+        assert!(err.to_string().contains("authentication"), "{err}");
+        let _ = server2.join();
+        let _ = tap2.join();
+        assert!(
+            files_under(dir.path())
+                .iter()
+                .all(|p| !p.to_string_lossy().contains("ops-DEV_A"))
+        );
+    }
+
+    #[test]
+    fn a_listener_cannot_write_outside_the_ops_folder() {
+        for evil in ["../escaped", "..\\escaped", "/tmp/escaped", "", ".hidden"] {
+            let frame = op_frame_with_pdf(&"ab".repeat(32));
+            let (res, dir) = sync_against_fake_listener(move |ch| {
+                let _ = ch.send(&LanSyncMessage::OpDelta {
+                    device_id: evil.to_string(),
+                    from_offset: 0,
+                    compressed_chunk: frame,
+                });
+                let _ = ch.send(&LanSyncMessage::Done);
+            });
+            assert!(res.is_err(), "device id {evil:?} must be refused");
+            assert!(
+                files_under(dir.path()).is_empty(),
+                "{evil:?} wrote {:?}",
+                files_under(dir.path())
+            );
+            assert!(!dir.path().join("escaped.zlog").exists());
+        }
+    }
+
+    #[test]
+    fn a_damaged_op_chunk_is_never_appended() {
+        let mut frame = op_frame_with_pdf(&"ab".repeat(32));
+        let last = frame.len() - 1;
+        frame[last] ^= 1;
+        let (res, dir) = sync_against_fake_listener(move |ch| {
+            let _ = ch.send(&LanSyncMessage::OpDelta {
+                device_id: "DEV_EVIL".into(),
+                from_offset: 0,
+                compressed_chunk: frame,
+            });
+            let _ = ch.send(&LanSyncMessage::Done);
+        });
+        assert!(matches!(res, Err(SyncError::CorruptFrame(_))));
+        assert!(!dir.path().join("ops").join("ops-DEV_EVIL.zlog").exists());
+    }
+
+    #[test]
+    fn only_the_requested_blob_bytes_are_stored() {
+        let real = b"%PDF-1.7 the real paper".to_vec();
+        let hash = blake3::hash(&real).to_hex().to_string();
+        // Wrong extension (a path), wrong hash label, and bytes that do not match the hash.
+        let answers: Vec<(String, String, Vec<u8>)> = vec![
+            (hash.clone(), "../../../../escaped".into(), real.clone()),
+            ("00".repeat(32), "pdf".into(), real.clone()),
+            (hash.clone(), "pdf".into(), b"MZ not the paper".to_vec()),
+        ];
+        for (resp_hash, resp_ext, bytes) in answers {
+            let frame = op_frame_with_pdf(&hash);
+            let (res, dir) = sync_against_fake_listener(move |ch| {
+                ch.send(&LanSyncMessage::OpDelta {
+                    device_id: "DEV_EVIL".into(),
+                    from_offset: 0,
+                    compressed_chunk: frame,
+                })
+                .unwrap();
+                ch.send(&LanSyncMessage::Done).unwrap();
+                if let Ok(LanSyncMessage::BlobRequest { .. }) = ch.recv(LAN_HANDSHAKE_FRAME_LIMIT) {
+                    ch.send(&LanSyncMessage::BlobResponse {
+                        blake3: resp_hash,
+                        ext: resp_ext,
+                        bytes,
+                    })
+                    .unwrap();
+                }
+                let _ = ch.recv(LAN_HANDSHAKE_FRAME_LIMIT);
+            });
+            let summary = res.unwrap();
+            assert_eq!(summary.ops_applied, 1);
+            assert_eq!(summary.blobs_transferred, 0);
+            let stored: Vec<_> = files_under(dir.path())
+                .into_iter()
+                .filter(|p| !p.to_string_lossy().contains("ops-DEV_EVIL"))
+                .collect();
+            assert!(stored.is_empty(), "stored {stored:?}");
+        }
+    }
+
+    #[test]
+    fn a_missing_blob_is_answered_instead_of_stalling_the_puller() {
+        let dir = tempfile::tempdir().unwrap();
+        let ops = OpLogDir::open(dir.path()).unwrap();
+        fs::write(
+            ops.device_log_path("DEV_A"),
+            op_frame_with_pdf(&"cd".repeat(32)),
+        )
+        .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let root = dir.path().to_path_buf();
+        let server = std::thread::spawn(move || {
+            let ops = OpLogDir::open(&root).unwrap();
+            let cas = folio_store::BlobCas::open(&root).unwrap();
+            serve_lan_sync_once(&listener, "lib-lan", CODE, "DEV_A", &ops, &cas)
+        });
+        let (_d, ops, cas, store) = client_parts();
+        let mut clock = HlcClock::new("DEV_B");
+        let started = std::time::Instant::now();
+        let summary =
+            sync_with_lan_peer(addr, "lib-lan", CODE, &ops, &store, &cas, &mut clock, &[]).unwrap();
+        assert!(started.elapsed() < LAN_IO_TIMEOUT);
+        assert_eq!((summary.ops_applied, summary.blobs_transferred), (1, 0));
+        server.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn large_logs_go_out_in_whole_frame_chunks() {
+        let dir = tempfile::tempdir().unwrap();
+        let ops = OpLogDir::open(dir.path()).unwrap();
+        let mut clock = HlcClock::new("DEV_A");
+        for i in 0..20 {
+            let doc = Document::new_minimal("lib-lan", DocKind::Vanilla, format!("Paper {i}"));
+            ops.append_batch(
+                "DEV_A",
+                &[OpLogEntry {
+                    hlc: clock.tick(),
+                    library_id: "lib-lan".into(),
+                    payload: OpPayload::UpsertDocument(Box::new(doc)),
+                }],
+            )
+            .unwrap();
+        }
+        let raw = fs::read(ops.device_log_path("DEV_A")).unwrap();
+        let mut with_partial = raw.clone();
+        with_partial.extend_from_slice(&[9, 0, 0, 0, 1, 2]);
+        let (runs, valid, corrupt) = whole_frames(&with_partial, 300);
+        assert!(!corrupt);
+        assert_eq!(valid, raw.len(), "a partial trailing frame is left out");
+        assert!(runs.len() > 1, "small target must split the tail");
+        assert_eq!(runs.concat(), raw);
+        for run in &runs {
+            let (_, v, c) = whole_frames(run, usize::MAX);
+            assert_eq!((v, c), (run.len(), false), "each run is whole frames");
+        }
+    }
+
+    #[test]
+    fn device_ids_and_blob_keys_are_checked() {
+        for ok in ["01JF8ZK3QW4Y5V6T7S8R9P0N1M", "DEV_WIN_DESKTOP", "a-b.c"] {
+            assert!(is_valid_device_id(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../x",
+            "a/b",
+            "a\\b",
+            "C:x",
+            "a b",
+            &"x".repeat(129),
+        ] {
+            assert!(!is_valid_device_id(bad), "{bad}");
+        }
+        let h = "0a".repeat(32);
+        assert!(is_valid_blob_key(&h, "pdf"));
+        assert!(is_valid_blob_key(&h, "epub"));
+        assert!(!is_valid_blob_key(&h.to_uppercase(), "pdf"));
+        assert!(!is_valid_blob_key(&h, ""));
+        assert!(!is_valid_blob_key(&h, "../pdf"));
+        assert!(!is_valid_blob_key("../../etc/passwd", "pdf"));
+    }
+
+    #[test]
+    fn fuzz_listener_handshake_with_random_bytes() {
+        let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let cases: Vec<Vec<u8>> = (0..150)
+            .map(|i| {
+                let mut b = Vec::new();
+                match i % 3 {
+                    // Raw garbage.
+                    0 => {
+                        let n = (rng.next() % 300) as usize;
+                        b = rng.bytes(n);
+                    }
+                    // A plausible length prefix followed by garbage.
+                    1 => {
+                        let n = (rng.next() % 2000) as u32;
+                        b.extend_from_slice(&n.to_le_bytes());
+                        b.extend(rng.bytes(n as usize));
+                    }
+                    // A Hello-shaped JSON frame with random field values.
+                    _ => {
+                        let json = format!(
+                            r#"{{"Hello":{{"library_id":"lib-lan","device_id":"{}","watermarks":[],"proof":"{}","key":"{}"}}}}"#,
+                            ["DEV_B", "../x", ""][(rng.next() % 3) as usize],
+                            blake3::hash(&rng.bytes(8)).to_hex(),
+                            blake3::hash(&rng.bytes(8)).to_hex(),
+                        );
+                        b.extend_from_slice(&(json.len() as u32).to_le_bytes());
+                        b.extend_from_slice(json.as_bytes());
+                    }
+                }
+                b
+            })
+            .collect();
+        let n = cases.len();
+        let client = std::thread::spawn(move || {
+            for bytes in cases {
+                let mut s = std::net::TcpStream::connect(addr).unwrap();
+                let _ = s.write_all(&bytes);
+                let _ = s.shutdown(std::net::Shutdown::Write);
+                let mut sink = Vec::new();
+                let _ = s.read_to_end(&mut sink);
+            }
+        });
+        let started = std::time::Instant::now();
+        for _ in 0..n {
+            let (mut s, _) = listener.accept().unwrap();
+            let res = lan_server_handshake(&mut s, "lib-lan", CODE, "DEV_A");
+            assert!(res.is_err(), "random bytes must never pair");
+        }
+        client.join().unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    }
+
+    #[test]
+    fn fuzz_frame_parsing_never_panics() {
+        let mut rng = XorShift(0xD1B5_4A32_D192_ED03);
+        for _ in 0..2000 {
+            let n = (rng.next() % 600) as usize;
+            let mut b = rng.bytes(n);
+            if n >= 4 && rng.next().is_multiple_of(2) {
+                // Make the length prefix point inside the buffer sometimes.
+                let len = (rng.next() % n as u64) as u32;
+                b[..4].copy_from_slice(&len.to_le_bytes());
+            }
+            let _ = whole_frames(&b, (rng.next() % 1000) as usize);
+            let _ = read_framed_msg(&mut b.as_slice(), LAN_HANDSHAKE_FRAME_LIMIT);
+        }
+    }
+
+    #[test]
+    fn fuzz_puller_against_a_listener_that_sends_garbage_after_pairing() {
+        let mut rng = XorShift(0xA076_1D64_78BD_642F);
+        for _ in 0..12 {
+            let n = (rng.next() % 4000) as usize;
+            let junk = rng.bytes(n);
+            let (res, dir) = sync_against_fake_listener(move |ch| {
+                let _ = ch.io.write_all(&junk);
+            });
+            assert!(res.is_err());
+            assert!(files_under(dir.path()).is_empty());
+        }
     }
 }

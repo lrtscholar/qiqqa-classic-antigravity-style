@@ -64,6 +64,13 @@ export async function refreshSrsIntervalPreview() {
   }
 }
 
+/** FSRS-6 interval preview computed in the webview, in days, for the four ratings. */
+function localSrsIntervalPreview(card: SrsCardItem) {
+  const all = computeFsrs6PreviewAllRatings(card, undefined, 0.9);
+  const days = (r: 1 | 2 | 3 | 4) => Math.max(0, all[r].intervalDays);
+  return { again_days: days(1), hard_days: days(2), good_days: days(3), easy_days: days(4) };
+}
+
 function fmtDays(days: number): string {
   if (days < 0.5) return `${Math.max(5, Math.round(days * 24 * 60))} min`;
   return `${Math.max(1, Math.round(days))} d`;
@@ -71,17 +78,13 @@ function fmtDays(days: number): string {
 
 export function renderSrsView(container: HTMLElement) {
   const card = state.srsCards[state.srsIdx % Math.max(1, state.srsCards.length)] ?? null;
-  const prev = state.srsPreview;
-  const againLbl = prev ? fmtDays(prev.again_days) : '10 min';
-  const hardLbl = prev
-    ? fmtDays(prev.hard_days)
-    : `${Math.max(1, Math.round((card?.stability ?? 1) * 0.8 + 1))} d`;
-  const goodLbl = prev
-    ? fmtDays(prev.good_days)
-    : `${Math.max(2, Math.round((card?.stability ?? 1) * 2.1 + 3))} d`;
-  const easyLbl = prev
-    ? fmtDays(prev.easy_days)
-    : `${Math.max(5, Math.round((card?.stability ?? 1) * 3.4 + 6))} d`;
+  // Interval labels come from the desktop scheduler when it answered, otherwise from the same
+  // FSRS-6 formulas run here, never from a made-up rule of thumb.
+  const prev = state.srsPreview ?? (card ? localSrsIntervalPreview(card) : null);
+  const againLbl = prev ? fmtDays(prev.again_days) : '';
+  const hardLbl = prev ? fmtDays(prev.hard_days) : '';
+  const goodLbl = prev ? fmtDays(prev.good_days) : '';
+  const easyLbl = prev ? fmtDays(prev.easy_days) : '';
 
   container.innerHTML = `
     <div class="workspace-header">
@@ -186,7 +189,7 @@ export function renderSrsView(container: HTMLElement) {
           </div>
         </div>
       `
-          : `<div class="srs-card-box">No flashcards yet. Click <strong>+ New Card</strong> or highlight any passage in the Reader!</div>`
+          : `<div class="srs-card-box">No flashcards are due right now. Click <strong>+ New Card</strong> or highlight a passage in the Reader to make one.</div>`
       }
     </div>
   `;
@@ -542,7 +545,13 @@ export function renderReviewView(container: HTMLElement) {
           <div class="inspector-section">
             <h4>Citation Graph Summary</h4>
             <div style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-secondary);">
-              Nodes: ${state.liveCitationNet?.analysis.nodes.length ?? 6} · Edges: ${state.liveCitationNet?.edges.length ?? 6} · Leiden Communities: ${state.liveCitationNet?.analysis.community_count ?? 4}
+              ${
+                state.liveCitationNet
+                  ? `Nodes: ${state.liveCitationNet.analysis.nodes.length} · Edges: ${state.liveCitationNet.edges.length} · Leiden Communities: ${state.liveCitationNet.analysis.community_count}`
+                  : isTauriRuntime()
+                    ? 'Not computed yet: the citation network has not loaded for this library.'
+                    : 'Not computed: the citation network is built by the desktop app.'
+              }
             </div>
           </div>
           ${

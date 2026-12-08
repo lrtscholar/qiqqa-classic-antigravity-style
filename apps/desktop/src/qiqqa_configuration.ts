@@ -1,6 +1,7 @@
 // Clean-sheet port of Classic Qiqqa Configuration (`ConfigurationControl.xaml`, Shift+F1 — all 9 Classic sections + CPU Model Packs & Daemons).
 
 import { type WatchFolderItem } from './bridge';
+import { renderDeepOcrConfigHtml, wireDeepOcrConfig } from './deep_ocr_settings_ui';
 import { icon } from './icons';
 import { escapeHtml } from './qiqqa_widgets';
 import { DEFAULT_MODEL_PACK_URLS, type ModelPackRow } from './settings';
@@ -178,6 +179,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
             <label><input type="checkbox" id="cfg-autoparse" ${c.autoParsePdfOnImport ? 'checked' : ''} /> Automatically extract PDF title, authors &amp; DOI on ingestion</label>
             <label><input type="checkbox" id="cfg-autotags" ${c.autoRunAutoTags ? 'checked' : ''} /> Automatically refresh RAKE/TF-IDF AutoTags when new papers arrive</label>
             <label><input type="checkbox" id="cfg-ocrpause" ${c.ocrPaused ? 'checked' : ''} /> Pause background OCR &amp; text extraction queue</label>
+            ${renderDeepOcrConfigHtml()}
           </div>`
         )}
 
@@ -266,7 +268,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
               <input id="cfg-lan-code" aria-label="Pairing code shown on the other device" type="text" placeholder="Pairing code" autocomplete="off" style="padding:3px 6px;border:1px solid var(--q-veryverydark);width:110px;" />
               <button class="aug-small-btn" id="cfg-lan-pull">Pull from LAN peer</button>
             </div>
-            <p style="margin:0;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Starting the listener shows a one-time pairing code. A peer must enter it to receive anything, and only for this library. Traffic is not encrypted: use trusted networks only.</p>
+            <p style="margin:0;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Starting the listener shows a one-time pairing code. A peer must enter it to receive anything, and only for this library. Traffic is encrypted with a key that only the two paired devices hold.</p>
           </div>`
         )}
 
@@ -376,6 +378,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
     c.ocrPaused = (e.target as HTMLInputElement).checked;
     ctx.onApplyAppearance();
   });
+  wireDeepOcrConfig(container, ctx.onRerender);
   container.querySelector<HTMLInputElement>('#cfg-ezproxy')?.addEventListener('change', (e) => {
     c.ezProxyPrefix = (e.target as HTMLInputElement).value.trim();
   });

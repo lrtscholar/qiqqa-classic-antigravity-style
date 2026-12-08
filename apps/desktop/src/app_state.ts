@@ -71,6 +71,7 @@ import { createDefaultSplitWorkspaceState } from './split_workspace';
 import type { SplitWorkspaceState } from './split_workspace';
 import { loadAppearanceSettings } from './theme_and_layout';
 import type { AppearanceSettings } from './theme_and_layout';
+import { onLocalStoreProblem, saveLocalJson } from './local_store';
 
 export const manualViewState = { activeChapterId: 'ch1', filterQuery: '' };
 
@@ -103,11 +104,7 @@ function loadSavedWordDoc(docs: DocRecord[]): WordDocumentModelDto {
 }
 
 export function saveWordDocToStorage(doc: WordDocumentModelDto) {
-  try {
-    localStorage.setItem(WORD_DOC_STORAGE_KEY, JSON.stringify(doc));
-  } catch {
-    // ignore
-  }
+  saveLocalJson(WORD_DOC_STORAGE_KEY, doc, 'the Word document');
 }
 
 function loadSavedWorkbook(docs: DocRecord[]): SpreadsheetWorkbookDto {
@@ -124,11 +121,7 @@ function loadSavedWorkbook(docs: DocRecord[]): SpreadsheetWorkbookDto {
 }
 
 export function saveWorkbookToStorage(wb: SpreadsheetWorkbookDto) {
-  try {
-    localStorage.setItem(WORKBOOK_STORAGE_KEY, JSON.stringify(wb));
-  } catch {
-    // ignore
-  }
+  saveLocalJson(WORKBOOK_STORAGE_KEY, wb, 'the spreadsheet');
 }
 
 export interface AppState {
@@ -491,6 +484,17 @@ export function setToast(msg: string) {
   }
 }
 
+// Failed local saves reach the status bar instead of being swallowed. Saves can run on every
+// keystroke, so the same message is shown at most every 30 seconds.
+let lastStoreProblem = { message: '', atMs: 0 };
+onLocalStoreProblem((message) => {
+  const now = Date.now();
+  if (message === lastStoreProblem.message && now - lastStoreProblem.atMs < 30_000) return;
+  lastStoreProblem = { message, atMs: now };
+  console.warn('[Folio storage]', message);
+  setToast(message);
+});
+
 export function escapeHtml(s: string): string {
   return s
     .replaceAll('&', '&amp;')
@@ -518,10 +522,7 @@ function loadQiqqaConfig() {
 }
 
 export function persistQiqqaConfig() {
-  try {
-    const { darkMode: _dark, ...rest } = state.qConfig;
-    localStorage.setItem(QCONFIG_KEY, JSON.stringify(rest));
-  } catch {
-    /* storage full or unavailable: keep the in-memory setting */
-  }
+  const { darkMode: _dark, ...rest } = state.qConfig;
+  // On failure the in-memory setting still applies for this session, and the user is told.
+  saveLocalJson(QCONFIG_KEY, rest, 'the Configuration settings');
 }

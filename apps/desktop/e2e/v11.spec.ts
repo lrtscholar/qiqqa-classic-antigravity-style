@@ -94,8 +94,10 @@ test('Research Sync panel lists propagation rules', async ({ page, pageErrors })
   expect(pageErrors).toEqual([]);
 });
 
-test('Open Discovery parses live OpenAlex results and reports unavailable sources', async ({ page, pageErrors }) => {
-  // Registered after the fixture's offline route, so this one answers OpenAlex; the rest stay offline.
+test('Open Discovery parses live OpenAlex results and reports unavailable sources', async ({ page, pageErrors, externalRequests }) => {
+  // The externalRequests fixture installs the offline route; without it CI reached the real PubMed.
+  // This route is registered after it, so it answers OpenAlex while the rest stay offline.
+  void externalRequests;
   await page.route(/^https:\/\/api\.openalex\.org\/works\?search=/, (route) =>
     route.fulfill({
       contentType: 'application/json',

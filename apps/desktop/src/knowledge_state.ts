@@ -1,12 +1,11 @@
 // Loading and saving the knowledge suites' state in localStorage, with recovery of unreadable data.
 import { createDefaultState } from './knowledge_seed';
+import { preserveUnreadable, saveLocalJson } from './local_store';
 import type { KnowledgeSuiteCtx, PersistedKnowledgeSuitesState } from './knowledge_types';
 
 export const STORAGE_KEY = 'folio_knowledge_suites_v1';
 
 let cachedSuiteState: PersistedKnowledgeSuitesState | null = null;
-/** Set when stored suite data could not be read; holds the key of the preserved copy. */
-let unreadableSuiteKey: string | null = null;
 
 export function loadSuiteState(): PersistedKnowledgeSuitesState {
   if (cachedSuiteState) return cachedSuiteState;
@@ -56,17 +55,9 @@ export function loadSuiteState(): PersistedKnowledgeSuitesState {
     cachedSuiteState = merged;
     return merged;
   } catch {
-    // Never let the sample state silently replace unreadable data: keep the raw text under a
-    // recovery key first, and tell the user when the suite opens.
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        unreadableSuiteKey = `${STORAGE_KEY}__unreadable_${Date.now()}`;
-        localStorage.setItem(unreadableSuiteKey, raw);
-      }
-    } catch {
-      unreadableSuiteKey = null;
-    }
+    // Never let the sample state silently replace unreadable data: keep a copy first, or lock the
+    // key so the samples are never saved over it.
+    preserveUnreadable(STORAGE_KEY, 'Obsidian, Notion and Anki data');
     cachedSuiteState = fallback;
     return fallback;
   }
@@ -74,23 +65,13 @@ export function loadSuiteState(): PersistedKnowledgeSuitesState {
 
 export function saveSuiteState(state: PersistedKnowledgeSuitesState): void {
   cachedSuiteState = state;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // Ignore storage quota errors in ephemeral sandboxes
-  }
+  saveLocalJson(STORAGE_KEY, state, 'the Obsidian, Notion and Anki data');
 }
 /** v1.1.0: lets the research bus drop this module's cache after rewriting its stored payload. */
 export function invalidateKnowledgeSuiteCache(): void {
   cachedSuiteState = null;
 }
 
-/** Returns, once, the key under which unreadable stored data was preserved, so the UI can tell the user. */
-export function takeUnreadableSuiteKey(): string | null {
-  const key = unreadableSuiteKey;
-  unreadableSuiteKey = null;
-  return key;
-}
 
 type SuiteRenderer = (container: HTMLElement, ctx: KnowledgeSuiteCtx) => void;
 let activeMount: { container: HTMLElement; ctx: KnowledgeSuiteCtx; render: SuiteRenderer } | null = null;

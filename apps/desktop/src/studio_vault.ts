@@ -88,21 +88,23 @@ export async function flushSuitesToNativeVault(): Promise<boolean> {
   const entries = collectSuiteEntries(localStorage);
   status.phase = 'saving';
   emitStatus();
-  const res = await invokeDesktop<{ written: number; unchanged: number; removed: number }>(
+  const res = await desktopStep<{ written: number; unchanged: number; removed: number }>(
     'save_studio_suite_snapshot',
-    { entries, pruneMissing: true }
+    { entries, pruneMissing: true },
+    'save to the desktop vault',
+    () => {}
   );
-  if (res) {
+  if (res.ok) {
     status.phase = 'saved';
     status.lastSavedAt = Date.now();
     status.lastError = null;
     status.keys = Object.keys(entries).length;
   } else {
     status.phase = 'error';
-    status.lastError = 'Desktop vault did not accept the snapshot';
+    status.lastError = `The desktop vault did not save the snapshot: ${res.error}`;
   }
   emitStatus();
-  return Boolean(res);
+  return res.ok;
 }
 
 function scheduleFlush() {

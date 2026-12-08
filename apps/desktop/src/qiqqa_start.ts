@@ -27,6 +27,7 @@ import {
   loadJournalAlertsState,
   RESEARCH_FIELDS,
   saveJournalAlertsState,
+  describePoolSyncFailure,
   syncAbdcAndNaturePoolInBackground,
   type JournalWorkItemDto,
   type PoolRankFilter,
@@ -41,6 +42,15 @@ import {
 } from './qiqqa_widgets';
 import { computeSmartReadingQueue } from './research_power_tools';
 import { mountAdaptiveSidebarStage, orderAndFilterSections } from './theme_and_layout';
+import { copyTextReporting } from './copy_text';
+import { saveLocalJson } from './local_store';
+
+/** Reader-facing name for a document kind (never the raw storage value). */
+function docKindLabel(kind: string): string {
+  if (kind === 'pdf') return 'PDF';
+  if (kind.startsWith('epub')) return 'EPUB';
+  return 'Reference only';
+}
 
 export interface StartPageState {
   rightCollapsed: boolean;
@@ -268,11 +278,7 @@ export function loadHomeHubState(): HomeHubPersistedState {
 }
 
 export function saveHomeHubState(st: HomeHubPersistedState) {
-  try {
-    localStorage.setItem(HOME_HUB_STORAGE_KEY, JSON.stringify(st));
-  } catch {
-    // ignore
-  }
+  saveLocalJson(HOME_HUB_STORAGE_KEY, st, 'the Start page settings');
 }
 
 // Module-level Focus Sprint / Pomodoro Timer (ticks #sp-pomo-clock in-place with zero DOM flicker!)
@@ -932,8 +938,8 @@ function renderHomeHubGrid(
 
             <!-- Focus Sprint / Pomodoro Timer + Offline WebAudio Soundscapes -->
             <div class="q-focus-sprint-box">
-              <div style="display:flex;justify-content:space-between;align-items:center;">
-                <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-link);display:inline-flex;align-items:center;gap:4px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px;">
+                <span class="q-focus-sprint-title" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-link);display:inline-flex;align-items:center;gap:4px;">
                   ${icon('timer', 13)} Focus Sprint &amp; Soundscape
                 </span>
                 ${renderCardHeaderControls(cardId, idx)}
@@ -1091,7 +1097,7 @@ function renderHomeHubGrid(
                             <div class="weblib-rec-card" data-rec-doc="${escapeHtml(d.id)}" title="Double-click to read '${escapeHtml(d.title)}'">
                               <div style="display:flex;justify-content:space-between;align-items:center;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">
                                 <span style="font-weight:700;color:var(--q-link);">${score} pts · ${escapeHtml(reasons[0] ?? d.reading_stage)}</span>
-                                <span style="color:var(--q-muted);">${d.year ?? ''} · ${d.doc_kind.toUpperCase()}</span>
+                                <span style="color:var(--q-muted);">${d.year ?? ''} · ${docKindLabel(d.doc_kind)}</span>
                               </div>
                               <div style="font-weight:700;font-size:12px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
                                 ${escapeHtml(d.title)}
@@ -1475,8 +1481,7 @@ function renderHomeHubGrid(
     if (ctx.onAppendQuoteToNotes) {
       ctx.onAppendQuoteToNotes(q.text, q.author);
     } else {
-      navigator.clipboard?.writeText(`"${q.text}" — ${q.author}`).catch(() => {});
-      ctx.onToast('Copied quote to clipboard');
+      void copyTextReporting(`"${q.text}" — ${q.author}`, 'Copied quote to clipboard', ctx.onToast);
     }
   });
   host.querySelector<HTMLInputElement>('#sp-sprint-intention')?.addEventListener('change', (e) => {
@@ -1759,7 +1764,7 @@ function renderHomeHubGrid(
     const res = await syncAbdcAndNaturePoolInBackground(journalState, { force: true });
     ctx.onToast(
       res.failed
-        ? `Sync failed: Crossref could not be reached. Your saved ${res.totalPool} article(s) are still available.`
+        ? describePoolSyncFailure(res)
         : res.addedCount > 0
           ? `Added ${res.addedCount} new Crossref articles (${res.totalPool} in local pool)`
           : `Local pool up to date (${res.totalPool} saved ABDC & Nature/Science articles)`

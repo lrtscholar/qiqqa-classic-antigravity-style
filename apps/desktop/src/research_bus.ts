@@ -25,6 +25,7 @@ import {
 import { collectSuiteEntries } from './studio_vault_core';
 import { getLoadedSuite, withSuite } from './suite_loader';
 import { escapeHtml, openStudioModal } from './ui_modal';
+import { saveLocalJson } from './local_store';
 
 const BUS_KEY = 'folio_research_bus_v1';
 
@@ -84,11 +85,7 @@ function loadBus(): BusPersisted {
 }
 
 function saveBus(b: BusPersisted) {
-  try {
-    localStorage.setItem(BUS_KEY, JSON.stringify({ ...b, journal: b.journal.slice(0, 150) }));
-  } catch {
-    // ignore quota
-  }
+  saveLocalJson(BUS_KEY, { ...b, journal: b.journal.slice(0, 150) }, 'the research sync rules and activity log');
 }
 
 export function getResearchSyncRules(): ResearchSyncRules {

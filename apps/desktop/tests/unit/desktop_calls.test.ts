@@ -9,10 +9,8 @@ import { test } from 'node:test';
 // a user's request must go through `desktopStep`, `invokeDesktopReporting` or
 // `invokeDesktopOrThrow`, so that a failure reaches the user.
 const READ_OR_FALLBACK = new Set([
-  // Read-only loaders: a null result renders the empty state.
+  // Read-only loaders: a null result renders an empty or "not computed" state.
   'bootstrap_library_state',
-  'detect_references_page',
-  'diagnose_model_packs',
   'get_citation_network_view',
   'get_connector_settings',
   'get_document_detail',
@@ -23,16 +21,11 @@ const READ_OR_FALLBACK = new Set([
   'load_studio_suite_snapshot',
   'preview_srs_card_intervals',
   'read_cas_blob_base64',
+  // Background refresh of the Publish preview; the user-triggered preview reports failures.
   'render_library_csl_preview',
-  'search_ink_notes',
-  // Commands with a browser fallback when the desktop call returns null.
+  // Commands with a browser fallback that gives the same answer when the desktop call fails.
   'evaluate_spreadsheet_workbook',
-  'fetch_journal_latest_works',
-  'fetch_open_scholarly_text',
   'run_native_page_ocr',
-  'search_grounded_qa',
-  // Background autosave that records the failure in the vault status line.
-  'save_studio_suite_snapshot',
 ]);
 
 const SRC = join(import.meta.dirname, '..', '..', 'src');
@@ -65,4 +58,55 @@ test('the allow-list holds no stale commands', () => {
   const found = silentDesktopCommands();
   const stale = [...READ_OR_FALLBACK].filter((cmd) => !found.has(cmd));
   assert.deepEqual(stale, []);
+});
+
+// A clipboard write can reject (no focus, no permission). Claiming "copied" without awaiting it is
+// a false success, so user actions go through copy_text.ts. Files still being split by another
+// change are listed here until they move over.
+const CLIPBOARD_PENDING = new Set([
+  'qiqqa_annotation_report.ts',
+  'qiqqa_incite.ts',
+  'qiqqa_reader_epub.ts',
+  'qiqqa_reader_interactions.ts',
+  'qiqqa_reader_menus.ts',
+]);
+
+test('clipboard copies wait for the clipboard before reporting success', () => {
+  const offenders: string[] = [];
+  for (const name of readdirSync(SRC)) {
+    if (!name.endsWith('.ts') || name === 'copy_text.ts' || CLIPBOARD_PENDING.has(name)) continue;
+    const text = readFileSync(join(SRC, name), 'utf8');
+    for (const m of text.matchAll(/navigator\.clipboard\??\.writeText\(/g)) {
+      offenders.push(`${name}:${text.slice(0, m.index).split('\n').length}`);
+    }
+  }
+  assert.deepEqual(offenders, [], `use copyText or copyTextReporting from copy_text.ts: ${offenders.join(', ')}`);
+});
+
+// Saving user data must not swallow storage errors. Files listed here hold only view preferences,
+// caches or history, where a lost write costs nothing the user typed.
+const STORAGE_WRITE_ALLOWED = new Set([
+  'command_palette.ts', // recently used commands
+  'local_store.ts',
+  'open_discovery.ts', // metadata cache with its own quota handling
+  'qiqqa_widgets.ts', // preview column count
+  'research_bus.ts', // applies a vault bundle in one batch and reports the result
+  'studio_vault.ts', // vault restore and pending-mount marker
+  'synthetic_pdf.ts', // search history and intranet presets
+  'theme_appearance.ts', // appearance settings
+  'sidebar_layouts.ts', // sidebar layout
+  'ui_customization.ts', // named layouts
+  'knowledge_productivity_suites.ts', // vault merge that saves through saveSuiteState afterwards
+]);
+
+test('user data is saved through local_store so failures are reported', () => {
+  const offenders: string[] = [];
+  for (const name of readdirSync(SRC)) {
+    if (!name.endsWith('.ts') || STORAGE_WRITE_ALLOWED.has(name)) continue;
+    const text = readFileSync(join(SRC, name), 'utf8');
+    for (const m of text.matchAll(/localStorage\.setItem\(/g)) {
+      offenders.push(`${name}:${text.slice(0, m.index).split('\n').length}`);
+    }
+  }
+  assert.deepEqual(offenders, [], `use saveLocal or saveLocalJson from local_store.ts: ${offenders.join(', ')}`);
 });

@@ -5,8 +5,11 @@ import { localYmd } from './date_local';
 // Year, Citations, Starred, Unread, Author Watchlist) selects instantaneously (< 1ms, 0 network calls)
 // among already-downloaded articles & references!
 
-import { invokeDesktop, isTauriRuntime, type DocRecord } from './bridge';
+import { desktopStep, isTauriRuntime, type DocRecord } from './bridge';
+import { describeDesktopError } from './desktop_step';
+import { saveLocalJson } from './local_store';
 import { icon } from './icons';
+import { copyTextReporting } from './copy_text';
 
 function escapeHtml(s: string): string {
   return s
@@ -479,11 +482,7 @@ export function loadJournalAlertsState(): JournalAlertsPersistedState {
 }
 
 export function saveJournalAlertsState(st: JournalAlertsPersistedState) {
-  try {
-    localStorage.setItem(JOURNAL_STORAGE_KEY, JSON.stringify(st));
-  } catch {
-    // ignore storage quota errors
-  }
+  saveLocalJson(JOURNAL_STORAGE_KEY, st, 'the journal watch list and saved articles');
 }
 
 function cleanCrossrefTextTs(raw: string, stripAbstractPrefix = false): string {
@@ -737,13 +736,19 @@ export function filterDownloadedPoolSync(
 // Background Batch Downloader for ABDC A* / A + Nature & Science Journals
 // ============================================================================
 
-let activePoolSyncPromise: Promise<{ addedCount: number; totalPool: number; source: string }> | null =
-  null;
+export type PoolSyncResult = { addedCount: number; totalPool: number; source: string; failed?: boolean; error?: string };
+
+let activePoolSyncPromise: Promise<PoolSyncResult> | null = null;
+
+/** Toast text for a finished journal sync: names the real error instead of guessing at one. */
+export function describePoolSyncFailure(res: PoolSyncResult): string {
+  return `Sync failed: ${res.error ?? 'Crossref could not be reached'}. Your saved ${res.totalPool} article(s) are still available.`;
+}
 
 export async function syncAbdcAndNaturePoolInBackground(
   st: JournalAlertsPersistedState,
   opts?: { force?: boolean; targetIssns?: string[] }
-): Promise<{ addedCount: number; totalPool: number; source: string; failed?: boolean }> {
+): Promise<PoolSyncResult> {
   if (
     !opts?.force &&
     st.localPool.length >= OFFLINE_FLAGSHIP_JOURNAL_SEED.length &&
@@ -788,9 +793,10 @@ export async function syncAbdcAndNaturePoolInBackground(
               '0148-2963', // Journal of Business Research (A)
             ];
 
-      // 1. Try Native Rust Tauri command first when in desktop runtime
+      // 1. Desktop: the Rust command is the only route (the webview CSP blocks direct Crossref calls),
+      // so its error is the one the user needs to see.
       if (isTauriRuntime()) {
-        const rustItems = await invokeDesktop<JournalWorkItemDto[]>('fetch_journal_latest_works', {
+        const rust = await desktopStep<JournalWorkItemDto[]>('fetch_journal_latest_works', {
           request: {
             issns: batchIssns,
             query: null,
@@ -800,16 +806,17 @@ export async function syncAbdcAndNaturePoolInBackground(
             sort: 'published',
             rows: 50,
           },
-        });
-        if (rustItems && rustItems.length > 0) {
-          const { merged, addedCount } = mergeWorksIntoLocalPool(st.localPool, rustItems, 'rust-live');
-          st.localPool = merged;
-          st.lastPoolSyncMs = Date.now();
-          st.lastSyncAddedCount = addedCount;
-          st.lastSyncSource = 'rust-live';
-          saveJournalAlertsState(st);
-          return { addedCount, totalPool: st.localPool.length, source: 'rust-live' };
+        }, 'fetch the latest articles', () => {});
+        if (!rust.ok) {
+          return { addedCount: 0, totalPool: st.localPool.length, source: st.lastSyncSource, failed: true, error: rust.error };
         }
+        const { merged, addedCount } = mergeWorksIntoLocalPool(st.localPool, rust.value, 'rust-live');
+        st.localPool = merged;
+        st.lastPoolSyncMs = Date.now();
+        st.lastSyncAddedCount = addedCount;
+        st.lastSyncSource = 'rust-live';
+        saveJournalAlertsState(st);
+        return { addedCount, totalPool: st.localPool.length, source: 'rust-live' };
       }
 
       // 2. Try Direct Crossref Multi-ISSN Batch REST API
@@ -825,26 +832,34 @@ export async function syncAbdcAndNaturePoolInBackground(
         signal: ctrl.signal,
       });
       window.clearTimeout(timer);
-      if (resp.ok) {
-        const data = (await resp.json()) as unknown;
-        const parsed = parseCrossrefWebviewPayload(data);
-        if (parsed.length > 0) {
-          const { merged, addedCount } = mergeWorksIntoLocalPool(
-            st.localPool,
-            parsed,
-            'crossref-live'
-          );
-          st.localPool = merged;
-          st.lastPoolSyncMs = Date.now();
-          st.lastSyncAddedCount = addedCount;
-          st.lastSyncSource = 'crossref-live';
-          saveJournalAlertsState(st);
-          return { addedCount, totalPool: st.localPool.length, source: 'crossref-live' };
-        }
+      if (!resp.ok) {
+        return {
+          addedCount: 0,
+          totalPool: st.localPool.length,
+          source: st.lastSyncSource,
+          failed: true,
+          error: `Crossref answered HTTP ${resp.status}`,
+        };
       }
-    } catch {
-      // Offline or rate-limited: keep whatever real records earlier syncs downloaded, and tell the caller.
-      return { addedCount: 0, totalPool: st.localPool.length, source: st.lastSyncSource, failed: true };
+      const data = (await resp.json()) as unknown;
+      const parsed = parseCrossrefWebviewPayload(data);
+      if (parsed.length > 0) {
+        const { merged, addedCount } = mergeWorksIntoLocalPool(
+          st.localPool,
+          parsed,
+          'crossref-live'
+        );
+        st.localPool = merged;
+        st.lastPoolSyncMs = Date.now();
+        st.lastSyncAddedCount = addedCount;
+        st.lastSyncSource = 'crossref-live';
+        saveJournalAlertsState(st);
+        return { addedCount, totalPool: st.localPool.length, source: 'crossref-live' };
+      }
+    } catch (err) {
+      // Offline or timed out: keep whatever real records earlier syncs downloaded, and tell the caller why.
+      const error = err instanceof DOMException && err.name === 'AbortError' ? 'Crossref did not answer in time' : describeDesktopError(err);
+      return { addedCount: 0, totalPool: st.localPool.length, source: st.lastSyncSource, failed: true, error };
     }
     return { addedCount: 0, totalPool: st.localPool.length, source: st.lastSyncSource };
   })().finally(() => {
@@ -1693,7 +1708,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
       cb.onBadgeChanged?.();
       cb.onToast(
         res.failed
-          ? `Sync failed: Crossref could not be reached. Your saved ${res.totalPool} article(s) are still available.`
+          ? describePoolSyncFailure(res)
           : res.addedCount > 0
             ? `Synced ${res.addedCount} new Crossref papers into local pool (${res.totalPool} total)`
             : `Local pool up to date (${res.totalPool} ABDC A*/A & Nature/Science articles saved)`
@@ -1750,8 +1765,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
     });
     container.querySelector('#jw-copy-digest')?.addEventListener('click', () => {
       const md = formatPoolAsMarkdownDigest(filtered.slice(0, 25), st.rankFilter);
-      void navigator.clipboard?.writeText(md);
-      cb.onToast('Copied Markdown Literature Digest to clipboard');
+      void copyTextReporting(md, 'Copied Markdown Literature Digest to clipboard', cb.onToast);
     });
     container.querySelector('#jw-dl-digest')?.addEventListener('click', () => {
       const md = formatPoolAsMarkdownDigest(filtered.slice(0, 25), st.rankFilter);
@@ -1794,8 +1808,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
       b.addEventListener('click', () => {
         const work = st.localPool.find((x) => x.doi === b.dataset.jwCopyBib);
         if (work) {
-          void navigator.clipboard?.writeText(work.bibtex);
-          cb.onToast(`Copied BibTeX for @${work.citekey}`);
+          void copyTextReporting(work.bibtex, `Copied BibTeX for @${work.citekey}`, cb.onToast);
         }
       })
     );

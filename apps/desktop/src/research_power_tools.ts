@@ -8,6 +8,8 @@ import { autoFitTextareas } from './fit_textarea';
 import type { DocRecord } from './bridge';
 import { icon } from './icons';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
+import { copyTextReporting } from './copy_text';
+import { saveLocalJson } from './local_store';
 
 function escapeHtml(s: string): string {
   return s
@@ -80,11 +82,7 @@ export function loadSynthesisMatrixState(): SynthesisMatrixPersistedState {
 }
 
 export function saveSynthesisMatrixState(st: SynthesisMatrixPersistedState) {
-  try {
-    localStorage.setItem(MATRIX_STORAGE_KEY, JSON.stringify(st));
-  } catch {
-    // ignore
-  }
+  saveLocalJson(MATRIX_STORAGE_KEY, st, 'the synthesis matrix');
 }
 
 export function setSynthesisCellValue(
@@ -436,8 +434,7 @@ export function renderSynthesisMatrixTab(
         `| ${headers.map(() => '---').join(' | ')} |`,
         ...rows.map((r) => `| ${r.map(esc).join(' | ')} |`),
       ].join('\n');
-      navigator.clipboard?.writeText(md).catch(() => {});
-      cb.onToast(`Copied Markdown Synthesis Table (${rows.length} studies) to clipboard`);
+      void copyTextReporting(md, `Copied Markdown Synthesis Table (${rows.length} studies) to clipboard`, cb.onToast);
     });
     container.querySelector('#sm-exp-tex')?.addEventListener('click', () => {
       const { headers, rows } = buildExportGrid();
@@ -452,8 +449,7 @@ export function renderSynthesisMatrixTab(
         `\\bottomrule`,
         `\\end{tabularx}`,
       ].join('\n');
-      navigator.clipboard?.writeText(tex).catch(() => {});
-      cb.onToast('Copied LaTeX tabularx table to clipboard');
+      void copyTextReporting(tex, 'Copied LaTeX tabularx table to clipboard', cb.onToast);
     });
     container.querySelector('#sm-exp-typ')?.addEventListener('click', () => {
       const { headers, rows } = buildExportGrid();
@@ -465,8 +461,7 @@ export function renderSynthesisMatrixTab(
         ...rows.map((r) => `  ${r.map(esc).join(', ')},`),
         `)`,
       ].join('\n');
-      navigator.clipboard?.writeText(typ).catch(() => {});
-      cb.onToast('Copied Typst #table(...) source to clipboard');
+      void copyTextReporting(typ, 'Copied Typst #table(...) source to clipboard', cb.onToast);
     });
   };
 
@@ -567,11 +562,7 @@ export function loadDiscourseClaims(docs: DocRecord[]): DiscourseClaimItem[] {
 }
 
 export function saveDiscourseClaims(claims: DiscourseClaimItem[]) {
-  try {
-    localStorage.setItem(DISCOURSE_STORAGE_KEY, JSON.stringify(claims));
-  } catch {
-    // ignore
-  }
+  saveLocalJson(DISCOURSE_STORAGE_KEY, claims, 'the discourse claims');
 }
 
 export function renderDiscourseLedgerTab(
@@ -828,8 +819,11 @@ export function renderDiscourseLedgerTab(
           verbatimQuote: e.quote,
         }))
       );
-      navigator.clipboard?.writeText(JSON.stringify({ '@context': 'https://schema.org', '@graph': graph }, null, 2)).catch(() => {});
-      opts.onToast('Copied CiTO-compatible JSON-LD citation intent graph to clipboard');
+      void copyTextReporting(
+        JSON.stringify({ '@context': 'https://schema.org', '@graph': graph }, null, 2),
+        'Copied CiTO-compatible JSON-LD citation intent graph to clipboard',
+        opts.onToast
+      );
     });
   };
 

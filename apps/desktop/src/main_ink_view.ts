@@ -24,6 +24,7 @@ import type {
 } from './bridge';
 import { exportInkStrokesSvg, pointInPolygon, renderInkCanvasSurface, snapFreehandStroke } from './ink';
 import type { PaperModeType } from './ink';
+import { copyTextReporting } from './copy_text';
 
 let activeLassoPolygon: { x: number; y: number }[] = [];
 let mediaRecorder: MediaRecorder | null = null;
@@ -254,18 +255,19 @@ export function renderInkView(container: HTMLElement) {
     const q = (document.getElementById('input-ink-search') as HTMLInputElement | null)?.value.trim() || '';
     state.inkSearchQuery = q;
     if (isTauriRuntime()) {
-      const hits = await invokeDesktop<InkNoteHitDto[]>('search_ink_notes', {
-        libraryId: state.activeLibraryId,
-        query: q,
-      });
-      if (hits) {
-        state.inkSearchHits = hits;
-        setToast(`Found ${hits.length} matching handwritten page(s)`);
-        shell.renderWorkspace();
-        return;
-      }
+      const hits = await desktopStep<InkNoteHitDto[]>(
+        'search_ink_notes',
+        { libraryId: state.activeLibraryId, query: q },
+        'search handwritten notes',
+        setToast
+      );
+      if (!hits.ok) return;
+      state.inkSearchHits = hits.value;
+      setToast(`Found ${hits.value.length} matching handwritten page(s)`);
+      shell.renderWorkspace();
+      return;
     }
-    setToast('Index handwritten pages below to search & retrieve them instantaneously');
+    setToast('Searching handwritten notes runs in the desktop app; this browser preview has no ink index.');
   };
   document.getElementById('btn-ink-search')?.addEventListener('click', () => void runInkSearch());
   document.getElementById('input-ink-search')?.addEventListener('keydown', (e) => {
@@ -362,10 +364,9 @@ export function renderInkView(container: HTMLElement) {
     state.selectedStrokeIds.clear();
     drawInkCanvas();
   });
-  document.getElementById('btn-export-svg')?.addEventListener('click', () => {
+  document.getElementById('btn-export-svg')?.addEventListener('click', async () => {
     const svg = exportInkStrokesSvg(state.inkStrokes);
-    navigator.clipboard?.writeText(svg).catch(() => {});
-    setToast(`Exported ${state.inkStrokes.length} vector strokes as SVG (${svg.length} bytes copied)`);
+    await copyTextReporting(svg, `Copied ${state.inkStrokes.length} vector strokes as SVG (${svg.length} bytes)`, setToast);
   });
   document.getElementById('btn-export-ink-pdf')?.addEventListener('click', async () => {
     if (isTauriRuntime()) {

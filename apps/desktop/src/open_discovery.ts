@@ -2,7 +2,7 @@
 // arXiv, PubMed, Unpaywall and DOI into a local cache. Network calls happen only when the user
 // presses "Search sources" / "Find open PDF"; every filter keystroke runs over the cache offline.
 
-import { invokeDesktop, isTauriRuntime } from './bridge';
+import { desktopStep, isTauriRuntime } from './bridge';
 import {
   buildOpenCitekey,
   createEmptyOpenCache,
@@ -48,9 +48,9 @@ function saveCache(c: OpenDiscoveryCache) {
 /** Desktop: allow-listed Rust proxy (the webview CSP blocks direct calls). Browser: plain fetch. */
 async function fetchText(url: string, accept?: string): Promise<string> {
   if (isTauriRuntime()) {
-    const r = await invokeDesktop<string>('fetch_open_scholarly_text', { url, accept: accept ?? null });
-    if (r === null) throw new Error('desktop fetch failed');
-    return r;
+    const r = await desktopStep<string>('fetch_open_scholarly_text', { url, accept: accept ?? null }, 'fetch', () => {});
+    if (!r.ok) throw new Error(r.error);
+    return r.value;
   }
   const ctl = new AbortController();
   const t = window.setTimeout(() => ctl.abort(), 12000);

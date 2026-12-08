@@ -3,7 +3,7 @@ import { openReaderProInspectorModal } from './home_library_reader_pro';
 import { openPopupBelowButton } from './qiqqa_widgets';
 import { loadAppearanceSettings, saveAppearanceSettings } from './theme_and_layout';
 import { scrollReaderToPage } from './qiqqa_reader_nav';
-import { triggerLocalOcr } from './qiqqa_reader_ocr';
+import { deepOcrMenuItems, triggerLocalOcr } from './qiqqa_reader_ocr';
 import type { ReaderSession } from './qiqqa_reader_types';
 
 export function wireSplitControls(rv: ReaderSession) {
@@ -449,6 +449,7 @@ export function wireCompanionAndMiscMenu(rv: ReaderSession) {
         iconName: 'sparkles',
         onClick: () => void triggerLocalOcr(rv, 'all'),
       },
+      ...deepOcrMenuItems(rv),
       { kind: 'separator' },
       {
         label: 'Annotation Report (This Document)',

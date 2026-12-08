@@ -1,5 +1,6 @@
 // HTML helpers and the lab's theme-aware stylesheet.
 import { tokenizeContentWords } from './cpu_lab_search';
+import { copyTextReporting } from './copy_text';
 
 // ============================================================================
 // HTML Helpers & Idempotent Theme-Aware Style Injection
@@ -25,14 +26,7 @@ export function highlightQueryTermsHtml(text: string, query: string): string {
 }
 
 export function copyTextToClipboard(text: string, onToast: (msg: string) => void, label: string): void {
-  if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(
-      () => onToast(`${label} copied to clipboard`),
-      () => onToast(`Prepared ${label}`)
-    );
-  } else {
-    onToast(`Prepared ${label}`);
-  }
+  void copyTextReporting(text, `${label} copied to clipboard`, onToast);
 }
 
 export function ensureCpuAiLabStyles(): void {

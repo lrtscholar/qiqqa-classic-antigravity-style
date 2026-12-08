@@ -1,5 +1,6 @@
 // Stored state of the CPU search & research lab (folio_cpu_ai_lab_v1).
 import type { CopilotToolId, MatryoshkaDim, RetrievalTaskKind } from './cpu_lab_types';
+import { preserveUnreadable, saveLocalJson } from './local_store';
 
 // ============================================================================
 // Persisted State (`folio_cpu_ai_lab_v1`)
@@ -152,16 +153,12 @@ export function loadLabState(): CpuAiLabPersistedState {
       rwSelectedDocIds: Array.isArray(rec.rwSelectedDocIds) ? rec.rwSelectedDocIds : [],
     };
   } catch {
+    preserveUnreadable(STORAGE_KEY, 'CPU AI Lab data');
     return base;
   }
 }
 
 export function saveLabState(state: CpuAiLabPersistedState): void {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    }
-  } catch {
-    // Ignore storage quota errors
-  }
+  if (typeof localStorage === 'undefined') return;
+  saveLocalJson(STORAGE_KEY, state, 'the CPU AI Lab data');
 }

@@ -20,6 +20,8 @@ import {
   type NoteRecord,
   type SpreadsheetWorkbookDto,
   type WordDocumentModelDto,
+  describeReferencesJump,
+  findReferencesPage,
 } from './bridge';
 import { drawLiveCitationNetwork, type RenderedGraphNode } from './discovery';
 import { renderEpubChapterHtml } from './epub_reader';
@@ -29,6 +31,7 @@ import {
   mountWordEditorPane,
 } from './office_panes';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
+import { copyText } from './copy_text';
 
 export type SplitLayoutPreset = 'single' | 'split-v' | 'split-h' | 'triple' | 'quarters';
 export type PaneContentKind = 'doc' | 'word' | 'sheet' | 'note' | 'ink' | 'citnet';
@@ -266,16 +269,13 @@ export function mountSplitWorkspace(host: HTMLElement, ctx: SplitWorkspaceHostCt
       ws.panes[0].docId = primaryDoc;
       ws.panes[1].kind = 'doc';
       ws.panes[1].docId = primaryDoc;
-      let refPage = Math.max(1, (ctx.docs.find((d) => d.id === primaryDoc)?.page_or_spine_cnt || 1));
-      if (isTauriRuntime() && primaryDoc) {
-        const detected = await invokeDesktop<number | null>('detect_references_page', {
-          docId: primaryDoc,
-        });
-        if (detected && detected >= 1) refPage = detected;
-      }
-      ws.panes[1].page = refPage;
+      const lastPage = Math.max(1, ctx.docs.find((d) => d.id === primaryDoc)?.page_or_spine_cnt || 1);
+      const lookup = primaryDoc
+        ? await findReferencesPage(primaryDoc, lastPage)
+        : ({ found: false, page: lastPage, reason: 'no document is open' } as const);
+      ws.panes[1].page = lookup.page;
       ctx.onPersistState();
-      ctx.onToast(`Opened same document side-by-side · Pane 2 jumped to References (p.${refPage})`);
+      ctx.onToast(`Opened same document side-by-side · ${describeReferencesJump(lookup, 'Pane 2')}`);
       render();
     });
 
@@ -588,16 +588,10 @@ function mountDocSplitPane(
       void renderDoc();
     });
     controlsEl.querySelector('[data-drefs]')?.addEventListener('click', async () => {
-      let target = total;
-      if (isTauriRuntime()) {
-        const detected = await invokeDesktop<number | null>('detect_references_page', {
-          docId: doc.id,
-        });
-        if (detected && detected >= 1) target = detected;
-      }
-      pane.page = target;
+      const lookup = await findReferencesPage(doc.id, total);
+      pane.page = lookup.page;
       ctx.onPersistState();
-      ctx.onToast(`Jumped to References section (p.${target})`);
+      ctx.onToast(describeReferencesJump(lookup, 'This pane'));
       void renderDoc();
     });
     controlsEl.querySelector('[data-dclone]')?.addEventListener('click', async () => {
@@ -605,16 +599,10 @@ function mountDocSplitPane(
       if (ctx.wsState.preset === 'single') ctx.wsState.preset = 'split-v';
       ctx.wsState.panes[nextSlot].kind = 'doc';
       ctx.wsState.panes[nextSlot].docId = doc.id;
-      let target = total;
-      if (isTauriRuntime()) {
-        const detected = await invokeDesktop<number | null>('detect_references_page', {
-          docId: doc.id,
-        });
-        if (detected && detected >= 1) target = detected;
-      }
-      ctx.wsState.panes[nextSlot].page = target;
+      const lookup = await findReferencesPage(doc.id, total);
+      ctx.wsState.panes[nextSlot].page = lookup.page;
       ctx.onPersistState();
-      ctx.onToast(`Cloned "${doc.title.slice(0, 28)}" into Pane ${nextSlot + 1} at References (p.${target})`);
+      ctx.onToast(`Cloned "${doc.title.slice(0, 28)}" · ${describeReferencesJump(lookup, `Pane ${nextSlot + 1}`)}`);
       rerenderWorkspace();
     });
 
@@ -948,18 +936,19 @@ function mountInkSplitPane(
     const runSearch = async () => {
       const q = searchInput?.value.trim() || '';
       if (isTauriRuntime()) {
-        const res = await invokeDesktop<InkNoteHitDto[]>('search_ink_notes', {
-          libraryId: ctx.libraryId,
-          query: q,
-        });
-        if (res) {
-          searchHits = res;
-          ctx.onToast(`Found ${res.length} indexed handwritten page(s)`);
-          renderInkPane();
-          return;
-        }
+        const res = await desktopStep<InkNoteHitDto[]>(
+          'search_ink_notes',
+          { libraryId: ctx.libraryId, query: q },
+          'search handwritten notes',
+          ctx.onToast
+        );
+        if (!res.ok) return;
+        searchHits = res.value;
+        ctx.onToast(`Found ${res.value.length} indexed handwritten page(s)`);
+        renderInkPane();
+        return;
       }
-      ctx.onToast('Enter a transcript below and click Index Page to make ink searchable');
+      ctx.onToast('Searching handwritten notes runs in the desktop app; this browser preview has no ink index.');
     };
     bodyEl.querySelector('[data-isearch-btn]')?.addEventListener('click', () => void runSearch());
     searchInput?.addEventListener('keydown', (e) => {
@@ -1155,7 +1144,7 @@ function mountCitationMapSplitPane(
       }
     });
 
-    bodyEl.querySelector('[data-ccite]')?.addEventListener('click', () => {
+    bodyEl.querySelector('[data-ccite]')?.addEventListener('click', async () => {
       if (!selNode) return;
       const matchDoc = ctx.docs.find(
         (d) =>
@@ -1169,10 +1158,12 @@ function mountCitationMapSplitPane(
         text: `Citation added from Citation Map: [@${citekey}] (${selNode.label}).`,
       });
       ctx.onWordChange(ctx.wordDoc);
-      if (navigator.clipboard) {
-        void navigator.clipboard.writeText(`[@${citekey}]`).catch(() => {});
-      }
-      ctx.onToast(`Inserted [@${citekey}] into Word document & copied to clipboard.`);
+      const copied = await copyText(`[@${citekey}]`);
+      ctx.onToast(
+        copied.ok
+          ? `Inserted [@${citekey}] into Word document & copied to clipboard.`
+          : `Inserted [@${citekey}] into Word document. It was not copied to the clipboard: ${copied.error}`
+      );
       rerenderWorkspace();
     });
 
