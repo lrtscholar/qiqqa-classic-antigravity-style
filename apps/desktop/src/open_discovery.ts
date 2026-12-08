@@ -3,7 +3,7 @@
 // presses "Search sources" / "Find open PDF"; every filter keystroke runs over the cache offline.
 
 import { desktopStep, isTauriRuntime } from './bridge';
-import { saveLocalJson, tryWriteLocal } from './local_store';
+import { asRecord, loadLocalJson, saveLocalJson, tryWriteLocal } from './local_store';
 import {
   buildOpenCitekey,
   createEmptyOpenCache,
@@ -27,13 +27,15 @@ import { html, safeUrl, setHtml } from './html_util';
 const CACHE_KEY = 'folio_open_discovery_v1';
 
 export function loadOpenDiscoveryCache(): OpenDiscoveryCache {
-  try {
-    const raw = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null') as OpenDiscoveryCache | null;
-    if (raw && raw.version === 1 && raw.works) return { ...createEmptyOpenCache(), ...raw };
-  } catch {
-    // ignore
-  }
-  return createEmptyOpenCache();
+  return loadLocalJson(
+    CACHE_KEY,
+    'Open Discovery cache',
+    (v) => {
+      const raw = asRecord(v) as OpenDiscoveryCache | null;
+      return raw && raw.version === 1 && raw.works ? { ...createEmptyOpenCache(), ...raw } : null;
+    },
+    createEmptyOpenCache
+  );
 }
 
 function saveCache(c: OpenDiscoveryCache) {

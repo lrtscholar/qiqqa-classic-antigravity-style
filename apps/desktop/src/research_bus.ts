@@ -25,7 +25,7 @@ import {
 import { collectSuiteEntries } from './studio_vault_core';
 import { getLoadedSuite, withSuite } from './suite_loader';
 import { escapeHtml, openStudioModal } from './ui_modal';
-import { saveLocal, saveLocalJson } from './local_store';
+import { asRecord, loadLocalJson, saveLocal, saveLocalJson } from './local_store';
 
 const BUS_KEY = 'folio_research_bus_v1';
 
@@ -68,20 +68,21 @@ const DEFAULT_RULES: ResearchSyncRules = {
 };
 
 function loadBus(): BusPersisted {
-  try {
-    const raw = JSON.parse(localStorage.getItem(BUS_KEY) || 'null') as Partial<BusPersisted> | null;
-    if (raw && typeof raw === 'object') {
+  return loadLocalJson(
+    BUS_KEY,
+    'research sync rules and activity log',
+    (v) => {
+      const raw = asRecord(v) as Partial<BusPersisted> | null;
+      if (!raw) return null;
       return {
-        version: 1,
+        version: 1 as const,
         rules: { ...DEFAULT_RULES, ...(raw.rules ?? {}) },
         journal: Array.isArray(raw.journal) ? raw.journal.slice(0, 150) : [],
         readLog: raw.readLog && typeof raw.readLog === 'object' ? raw.readLog : {},
       };
-    }
-  } catch {
-    // fall through
-  }
-  return { version: 1, rules: { ...DEFAULT_RULES }, journal: [], readLog: {} };
+    },
+    () => ({ version: 1 as const, rules: { ...DEFAULT_RULES }, journal: [], readLog: {} })
+  );
 }
 
 function saveBus(b: BusPersisted) {

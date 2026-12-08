@@ -4,7 +4,7 @@ import type { DocRecord } from './bridge';
 import { icon } from './icons';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { copyTextReporting } from './copy_text';
-import { saveLocalJson } from './local_store';
+import { loadLocalJson, saveLocalJson } from './local_store';
 import { escapeHtml } from './html_util';
 
 // ============================================================================
@@ -47,15 +47,16 @@ export interface DiscourseClaimItem {
 const DISCOURSE_STORAGE_KEY = 'folio_discourse_qce_v7';
 
 export function loadDiscourseClaims(docs: DocRecord[]): DiscourseClaimItem[] {
-  try {
-    const raw = localStorage.getItem(DISCOURSE_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as DiscourseClaimItem[];
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    }
-  } catch {
-    // ignore
-  }
+  // An empty list is the user's choice (every claim deleted); only nothing stored gets the samples.
+  return loadLocalJson(
+    DISCOURSE_STORAGE_KEY,
+    'discourse claims',
+    (v) => (Array.isArray(v) ? (v as DiscourseClaimItem[]) : null),
+    () => sampleDiscourseClaims(docs)
+  );
+}
+
+function sampleDiscourseClaims(docs: DocRecord[]): DiscourseClaimItem[] {
   const fsrs = docs.find((d) => d.id === 'doc-fsrs') ?? docs[0];
   const elas = docs.find((d) => d.id === 'doc-asreview') ?? docs[1] ?? docs[0];
   return [

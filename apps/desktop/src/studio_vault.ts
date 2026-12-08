@@ -14,7 +14,7 @@ import {
   type StudioSuitesBundle,
 } from './studio_vault_core';
 import { escapeHtml, openStudioModal } from './ui_modal';
-import { saveLocalJson } from './local_store';
+import { loadLocalJson, readLocal, removeLocal, saveLocalJson } from './local_store';
 
 export type VaultSyncPhase = 'browser-local' | 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
 
@@ -306,12 +306,9 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
 
 /** Returns (and clears) a library payload stashed by a unified-backup restore. */
 export function consumePendingLibraryMount(): unknown {
-  const raw = localStorage.getItem(PENDING_LIBRARY_MOUNT_KEY);
-  if (!raw) return undefined;
-  localStorage.removeItem(PENDING_LIBRARY_MOUNT_KEY);
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return undefined;
-  }
+  if (readLocal(PENDING_LIBRARY_MOUNT_KEY) === null) return undefined;
+  // Unreadable text is copied aside (and the user told) by loadLocalJson before it is removed.
+  const payload = loadLocalJson<unknown>(PENDING_LIBRARY_MOUNT_KEY, 'library references from the backup', (v) => v ?? null, () => undefined);
+  removeLocal(PENDING_LIBRARY_MOUNT_KEY, 'the pending library references');
+  return payload;
 }

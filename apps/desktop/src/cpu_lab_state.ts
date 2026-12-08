@@ -1,6 +1,6 @@
 // Stored state of the CPU search & research lab (folio_cpu_ai_lab_v1).
 import type { CopilotToolId, MatryoshkaDim, RetrievalTaskKind } from './cpu_lab_types';
-import { preserveUnreadable, saveLocalJson } from './local_store';
+import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
 
 // ============================================================================
 // Persisted State (`folio_cpu_ai_lab_v1`)
@@ -137,10 +137,10 @@ export function loadLabState(): CpuAiLabPersistedState {
   const base = defaultLabState();
   try {
     if (typeof localStorage === 'undefined') return base;
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = readLocal(STORAGE_KEY);
     if (!raw) return base;
     const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return base;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a saved CPU lab state');
     const rec = parsed as Partial<CpuAiLabPersistedState>;
     return {
       ...base,

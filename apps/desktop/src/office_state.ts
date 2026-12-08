@@ -2,7 +2,7 @@
 import type { DocRecord } from './bridge';
 import type { OfficeStatsPersistedState, SlideDeckPresetId, SlideItem } from './office_types';
 import { uid } from './office_util';
-import { preserveUnreadable, saveLocalJson } from './local_store';
+import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
 
 export const STORAGE_KEY = 'folio_office_stats_lab_v1';
 // ============================================================================
@@ -632,10 +632,10 @@ function migrateSummaryRows(cells: Record<string, string>): Record<string, strin
 export function loadState(docs: DocRecord[]): OfficeStatsPersistedState {
   const fallback = createDefaultState(docs);
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = readLocal(STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<OfficeStatsPersistedState>;
-    if (!parsed || typeof parsed !== 'object') return fallback;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a saved Office state');
     // Older saves have no flag: treat them as samples if any tool still holds sample text.
     const legacySample =
       parsed.writer?.title === fallback.writer.title ||

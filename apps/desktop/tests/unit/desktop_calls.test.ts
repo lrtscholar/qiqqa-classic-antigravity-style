@@ -75,17 +75,18 @@ test('clipboard copies wait for the clipboard before reporting success', () => {
   assert.deepEqual(offenders, [], `use copyText or copyTextReporting from copy_text.ts: ${offenders.join(', ')}`);
 });
 
-// A swallowed storage error means a setting or document silently fails to persist, so every
-// localStorage write goes through local_store.ts, which reports failures.
+// A swallowed storage error means a setting or document silently fails to persist, and a silently
+// failed parse lets samples replace (then overwrite) the user's data. So every localStorage read,
+// write and remove goes through local_store.ts, which reports failures and keeps unreadable data.
 
-test('every localStorage write goes through local_store so failures are reported', () => {
+test('every localStorage read, write and remove goes through local_store', () => {
   const offenders: string[] = [];
   for (const name of readdirSync(SRC)) {
     if (!name.endsWith('.ts') || name === 'local_store.ts') continue;
     const text = readFileSync(join(SRC, name), 'utf8');
-    for (const m of text.matchAll(/localStorage\.setItem\(/g)) {
+    for (const m of text.matchAll(/localStorage\.(?:setItem|getItem|removeItem|clear)\(/g)) {
       offenders.push(`${name}:${text.slice(0, m.index).split('\n').length}`);
     }
   }
-  assert.deepEqual(offenders, [], `use saveLocal or saveLocalJson from local_store.ts: ${offenders.join(', ')}`);
+  assert.deepEqual(offenders, [], `use loadLocalJson, readLocal, saveLocal(Json) or removeLocal from local_store.ts: ${offenders.join(', ')}`);
 });

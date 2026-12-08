@@ -14,7 +14,7 @@ import {
   type UiFontFamilyId,
   type WorkspacePresetId,
 } from './theme_palettes';
-import { saveLocal, saveLocalJson } from './local_store';
+import { preserveUnreadable, readLocal, saveLocal, saveLocalJson } from './local_store';
 
 export interface CustomThemeColors {
   base: string;
@@ -68,18 +68,19 @@ export function createDefaultAppearanceSettings(): AppearanceSettings {
 export function loadAppearanceSettings(): AppearanceSettings {
   const def = createDefaultAppearanceSettings();
   try {
-    const raw = localStorage.getItem(APPEARANCE_STORAGE_KEY);
+    const raw = readLocal(APPEARANCE_STORAGE_KEY);
     if (!raw) {
       saveLocal(LOOSELEAF_DEFAULT_MIGRATION_KEY, '1', 'the appearance settings');
       return def;
     }
     const parsed = JSON.parse(raw) as Partial<AppearanceSettings>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not saved appearance settings');
     const merged: AppearanceSettings = {
       ...def,
       ...parsed,
       customColors: { ...def.customColors, ...(parsed.customColors ?? {}) },
     };
-    if (!localStorage.getItem(LOOSELEAF_DEFAULT_MIGRATION_KEY)) {
+    if (!readLocal(LOOSELEAF_DEFAULT_MIGRATION_KEY)) {
       saveLocal(LOOSELEAF_DEFAULT_MIGRATION_KEY, '1', 'the appearance settings');
       if (!parsed.themeId || parsed.themeId === 'qiqqa-blue') {
         merged.themeId = 'looseleaf';
@@ -88,6 +89,7 @@ export function loadAppearanceSettings(): AppearanceSettings {
     }
     return merged;
   } catch {
+    preserveUnreadable(APPEARANCE_STORAGE_KEY, 'appearance settings');
     return def;
   }
 }

@@ -2,7 +2,7 @@
 
 import { escapeHtml } from './html_util';
 import { icon } from './icons';
-import { saveLocalJson } from './local_store';
+import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
 
 // ============================================================================
 // 2. Universal Reshapable, Movable & Reorderable Sidebar Layout Manager
@@ -136,9 +136,10 @@ export function getSidebarLayouts(): Record<SidebarId, SidebarPanelConfig> {
   if (cachedSidebarLayouts) return cachedSidebarLayouts;
   const defaults = createDefaultSidebarLayouts();
   try {
-    const raw = localStorage.getItem(SIDEBAR_STORAGE_KEY);
+    const raw = readLocal(SIDEBAR_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<Record<SidebarId, Partial<SidebarPanelConfig>>>;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a sidebar layout');
       for (const k of Object.keys(defaults) as SidebarId[]) {
         if (parsed[k]) {
           defaults[k] = {
@@ -157,7 +158,7 @@ export function getSidebarLayouts(): Record<SidebarId, SidebarPanelConfig> {
       }
     }
   } catch {
-    // ignore corrupt storage
+    preserveUnreadable(SIDEBAR_STORAGE_KEY, 'sidebar layout');
   }
   cachedSidebarLayouts = defaults;
   return defaults;

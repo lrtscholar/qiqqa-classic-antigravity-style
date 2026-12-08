@@ -2,7 +2,7 @@
 
 import type { DocRecord } from './bridge';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
-import { saveLocalJson } from './local_store';
+import { loadLocalJson, saveLocalJson } from './local_store';
 import { downloadBlobFile } from './home_pro_util';
 import { escapeHtml } from './html_util';
 
@@ -30,14 +30,13 @@ export function loadSmartCollections(): SmartLibraryCollection[] {
     { id: 'sc-unread', name: '📥 Unread Triage Inbox', query: '', stage: 'Unread' },
     { id: 'sc-annot', name: '🖍 Annotated & Highlighted', query: '', onlyAnnotated: true },
   ];
-  try {
-    const raw = localStorage.getItem(SMART_COLLECTIONS_KEY);
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as SmartLibraryCollection[];
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : defaults;
-  } catch {
-    return defaults;
-  }
+  // An empty list means the user removed every collection; only nothing stored gets the defaults.
+  return loadLocalJson(
+    SMART_COLLECTIONS_KEY,
+    'smart collections',
+    (v) => (Array.isArray(v) ? (v as SmartLibraryCollection[]) : null),
+    () => defaults
+  );
 }
 
 export function saveSmartCollections(cols: SmartLibraryCollection[]) {

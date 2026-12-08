@@ -156,7 +156,7 @@ import type { KnowledgeSubSuite } from './knowledge_productivity_suites';
 import type { OfficeStatsSubSuite } from './academic_office_and_stats_lab';
 import { mountSuite, prefetchSuitesWhenIdle, withSuite } from './suite_loader';
 import { describeVaultSyncStatus, onVaultSyncStatus, openStudioVaultDialog } from './studio_vault';
-import { saveLocalJson } from './local_store';
+import { readLocal, saveLocalJson } from './local_store';
 import {
   applyUiCustomizationToDom,
   chordLabel,
@@ -595,11 +595,7 @@ function persistQiqqaConfigIfChosen() {
 }
 
 export function hasChosenExperienceMode(): boolean {
-  try {
-    return localStorage.getItem(QCONFIG_KEY) !== null;
-  } catch {
-    return true;
-  }
+  return readLocal(QCONFIG_KEY) !== null;
 }
 
 /** First run only: a short, dismissible choice between Novice (fewer buttons) and Expert (full Classic toolbars). */

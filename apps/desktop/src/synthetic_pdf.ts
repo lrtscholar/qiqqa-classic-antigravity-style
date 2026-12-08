@@ -6,7 +6,7 @@ import type { DocRecord, LibraryRecord } from './bridge';
 import { icon } from './icons';
 import { escapeHtml } from './html_util';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
-import { saveLocalJson } from './local_store';
+import { asRecord, loadLocalJson, saveLocalJson } from './local_store';
 
 export { getOrBuildSyntheticPdfBytes } from './synthetic_pdf_core';
 
@@ -305,11 +305,12 @@ export function recordSearchHistory(query: string) {
 }
 
 export function getSearchHistory(): string[] {
-  try {
-    return JSON.parse(localStorage.getItem(SEARCH_HISTORY_KEY) || '[]');
-  } catch {
-    return [];
-  }
+  return loadLocalJson(
+    SEARCH_HISTORY_KEY,
+    'search history',
+    (v) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : null),
+    () => []
+  );
 }
 
 // ============================================================================
@@ -326,11 +327,12 @@ export interface IntranetSyncConfig {
 const INTRANET_CFG_KEY = 'folio_qiqqa_intranet_cfg_v6';
 
 export function loadIntranetConfigs(): Record<string, IntranetSyncConfig> {
-  try {
-    return JSON.parse(localStorage.getItem(INTRANET_CFG_KEY) || '{}');
-  } catch {
-    return {};
-  }
+  return loadLocalJson(
+    INTRANET_CFG_KEY,
+    'intranet library settings',
+    (v) => asRecord(v) as Record<string, IntranetSyncConfig> | null,
+    () => ({})
+  );
 }
 
 export function saveIntranetConfigs(map: Record<string, IntranetSyncConfig>) {
