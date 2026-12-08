@@ -1,5 +1,6 @@
 // Research copilot tools: grounded Q&A, claim checker, gap radar, critic, related work and briefs.
 import type { DocRecord } from './bridge';
+import { formatInTextAuthors, parseAuthors } from './citation_format';
 import { ACRONYM_STOP_SET, extractAcronymGlossaryFromText, extractFirstSurname } from './cpu_lab_extractors';
 import {
   buildCorpusPassages,
@@ -700,13 +701,14 @@ interface RelatedWorkThemeCluster {
   paragraph: string;
 }
 
-function formatDocCitation(doc: DocRecord, style: 'apa' | 'author_year' | 'latex', narrative = false): string {
+export function formatDocCitation(doc: DocRecord, style: 'apa' | 'author_year' | 'latex', narrative = false): string {
   const ck = safeCitekey(doc);
-  const rawAuth = (doc.authors_display || 'Author').trim();
-  const surname = extractFirstSurname(rawAuth);
-  const capSurname = surname ? surname.charAt(0).toUpperCase() + surname.slice(1) : 'Author';
-  const multiAuth = /,|\band\b|&|et\s+al/i.test(rawAuth);
-  const authLabel = multiAuth ? `${capSurname} et al.` : capSurname;
+  const rawAuth = (doc.authors_display || '').trim();
+  const hasEtAl = /\bet\s+al\b/i.test(rawAuth);
+  const people = parseAuthors(rawAuth.replace(/,?\s*\bet\s+al\.?.*$/i, ''));
+  // One author "Kim", two "Kim & Lee", three or more (or a list that says et al.) "Kim et al."
+  const authLabel =
+    people.length === 0 ? 'Author' : hasEtAl && people.length < 3 ? `${people[0].family} et al.` : formatInTextAuthors(people);
   const yr = doc.year ?? 'n.d.';
 
   if (style === 'latex') {

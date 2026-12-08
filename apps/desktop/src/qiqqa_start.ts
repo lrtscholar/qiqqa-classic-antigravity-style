@@ -1,4 +1,5 @@
 import { localYmd } from './date_local';
+import { lastSevenDaysActivity } from './weekly_activity';
 // v0.7.0 Modular Research Home Hub (`Home F1`) — 1-for-1 Classic Qiqqa StartPageControl +
 // Reorderable/Customizable Research Command Center Cards:
 // 1. Inspiring Research & Knowledge Wisdom Banner + Live Focus Sprint / Pomodoro Timer
@@ -1892,33 +1893,31 @@ function renderLibraryStageChartHtml(docs: DocRecord[]): string {
   }
   const rows = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
   const max = Math.max(1, ...rows.map((r) => r[1]));
-  const weekDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  const weekVals = [
-    Math.max(1, Math.round(docs.length * 0.45)),
-    Math.max(1, Math.round(docs.length * 0.7)),
-    Math.max(2, docs.length),
-    Math.max(1, Math.round(docs.length * 0.35)),
-    Math.max(1, Math.round(docs.length * 0.6)),
-    Math.max(1, Math.round(docs.length * 0.25)),
-    Math.max(1, Math.round(docs.length * 0.5)),
-  ];
-  const weekMax = Math.max(1, ...weekVals);
+  // Real recorded activity (reading, notes, sprints) for the last seven days, never a guess from the
+  // library size.
+  const week = lastSevenDaysActivity(loadFocusProductivityState().dailyActivityByYmd);
+  const weekMax = Math.max(1, ...week.map((w) => w.value));
+  const weekHasActivity = week.some((w) => w.value > 0);
 
   return `
     <div class="weblib-rec-area" style="border-bottom:1px solid var(--q-verydark);display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start;">
       <div>
         <div style="font-size:15px;font-weight:500;color:var(--q-text);margin-bottom:8px;text-align:center;">Your weekly activity</div>
-        <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:8px;align-items:end;height:96px;padding:8px 10px 4px;border:1px solid var(--q-verydark);background:var(--q-verylight);">
-          ${weekDays
+        ${
+          weekHasActivity
+            ? `<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:8px;align-items:end;height:96px;padding:8px 10px 4px;border:1px solid var(--q-verydark);background:var(--q-verylight);">
+          ${week
             .map(
-              (day, i) => `
+              (w) => `
             <div style="display:flex;flex-direction:column;align-items:center;height:100%;justify-content:flex-end;gap:3px;">
-              <div style="width:22px;height:${Math.max(8, Math.round((weekVals[i] / weekMax) * 68))}px;background:linear-gradient(180deg,var(--q-link),var(--q-veryverydark));border:1px solid rgba(0,0,0,0.25);border-radius:2px 2px 0 0;" title="${day}: ${weekVals[i]} interactions"></div>
-              <span style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">${day}</span>
+              <div style="width:22px;height:${w.value > 0 ? Math.max(8, Math.round((w.value / weekMax) * 68)) : 2}px;background:linear-gradient(180deg,var(--q-link),var(--q-veryverydark));border:1px solid rgba(0,0,0,0.25);border-radius:2px 2px 0 0;" title="${w.day} ${w.ymd}: ${w.value} activity point${w.value === 1 ? '' : 's'}"></div>
+              <span style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">${w.day}</span>
             </div>`
             )
             .join('')}
-        </div>
+        </div>`
+            : `<div data-weekly-activity-empty style="height:96px;display:flex;align-items:center;justify-content:center;text-align:center;padding:8px 14px;border:1px solid var(--q-verydark);background:var(--q-verylight);font-size:12px;color:var(--q-muted);">No activity recorded in the last 7 days. Reading, notes and focus sprints show up here.</div>`
+        }
       </div>
       <div>
         <div style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);margin-bottom:8px;">Reading Stage Breakdown</div>

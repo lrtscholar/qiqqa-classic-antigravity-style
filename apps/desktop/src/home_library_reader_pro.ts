@@ -166,6 +166,8 @@ export interface FocusProductivityPersisted {
   distractionPark: { id: string; text: string; createdAt: string }[];
   quickScratchpad: string;
   dailyActivityByYmd: Record<string, number>;
+  /** True once the activity map holds only recorded events (no seeded sample cadence). */
+  activityRecordedOnly?: boolean;
   dailyWritingGoalWords: number;
 }
 
@@ -173,16 +175,6 @@ const FOCUS_PROD_KEY = 'folio_focus_productivity_v10';
 
 export function loadFocusProductivityState(): FocusProductivityPersisted {
   const today = localYmd();
-  const seededActivity: Record<string, number> = {};
-  const nowMs = Date.now();
-  // Seed realistic deterministic recent 120-day research cadence so heatmap looks informative out of the box
-  for (let d = 120; d >= 0; d--) {
-    const ymd = localYmd(new Date(nowMs - d * 86400000));
-    const dow = new Date(nowMs - d * 86400000).getUTCDay();
-    const wave = ((d * 7 + 13) % 11) - (dow === 0 || dow === 6 ? 3 : 0);
-    seededActivity[ymd] = Math.max(0, wave);
-  }
-  seededActivity[today] = Math.max(6, seededActivity[today] ?? 6);
 
   const def: FocusProductivityPersisted = {
     sprintIntention: '',
@@ -195,7 +187,8 @@ export function loadFocusProductivityState(): FocusProductivityPersisted {
     ],
     quickScratchpad:
       '## Quick Research Scratchpad (Alt+N)\n- Key mechanism in @ye2022stochastic: retrievability decay follows power-law forgetting curve.\n- Compare against local-first citation graph clustering in @woelfle2019local.',
-    dailyActivityByYmd: seededActivity,
+    dailyActivityByYmd: {},
+    activityRecordedOnly: true,
     dailyWritingGoalWords: 500,
   };
   try {
@@ -208,7 +201,10 @@ export function loadFocusProductivityState(): FocusProductivityPersisted {
       distractionPark: Array.isArray(parsed.distractionPark)
         ? parsed.distractionPark
         : def.distractionPark,
-      dailyActivityByYmd: { ...seededActivity, ...(parsed.dailyActivityByYmd ?? {}) },
+      // Before activityRecordedOnly, invented "cadence" values were saved alongside real pulses and
+      // cannot be told apart, so that history is dropped rather than shown as the user's activity.
+      dailyActivityByYmd: parsed.activityRecordedOnly ? { ...(parsed.dailyActivityByYmd ?? {}) } : {},
+      activityRecordedOnly: true,
     };
   } catch {
     return def;
