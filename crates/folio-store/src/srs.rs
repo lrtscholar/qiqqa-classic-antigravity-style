@@ -136,6 +136,49 @@ impl StudioStore {
         Ok(out)
     }
 
+    /// Every live card, suspended ones included, with its deck's name. Used once to move the desktop
+    /// cards into the Anki studio, so it has no limit.
+    pub fn list_srs_cards_with_deck_names(&self) -> Result<Vec<(SrsCard, Option<String>)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.id, c.deck_id, c.source_anchor_id, c.card_kind, c.front_md, c.back_md, c.occlusion_json,
+                    c.state, c.stability, c.difficulty, c.due_at_ms, c.last_review_ms, c.reps, c.lapses,
+                    c.suspended, c.anki_guid, c.deleted_hlc, d.name
+             FROM srs_cards c LEFT JOIN srs_decks d ON d.id = c.deck_id AND d.deleted_hlc IS NULL
+             WHERE c.deleted_hlc IS NULL
+             ORDER BY c.due_at_ms ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let ck: String = r.get(3)?;
+            Ok((
+                SrsCard {
+                    id: r.get(0)?,
+                    deck_id: r.get(1)?,
+                    source_anchor_id: r.get(2)?,
+                    card_kind: CardKind::parse(&ck),
+                    front_md: r.get(4)?,
+                    back_md: r.get(5)?,
+                    occlusion_json: r.get(6)?,
+                    state: r.get::<_, i64>(7)? as u8,
+                    stability: r.get::<_, f64>(8)? as f32,
+                    difficulty: r.get::<_, f64>(9)? as f32,
+                    due_at_ms: r.get(10)?,
+                    last_review_ms: r.get(11)?,
+                    reps: r.get::<_, i64>(12)? as u32,
+                    lapses: r.get::<_, i64>(13)? as u32,
+                    suspended: r.get::<_, i32>(14)? != 0,
+                    anki_guid: r.get(15)?,
+                    deleted_hlc: r.get(16)?,
+                },
+                r.get::<_, Option<String>>(17)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
     pub fn insert_srs_review_log(&self, log: &SrsReviewLog) -> Result<()> {
         self.conn.execute(
             "INSERT OR REPLACE INTO srs_review_logs (id, card_id, rating, elapsed_days, scheduled_days, duration_ms, reviewed_at_ms)
@@ -235,5 +278,31 @@ mod tests {
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].front_md, "edited");
         assert_eq!(all[0].due_at_ms, 900);
+    }
+
+    #[test]
+    fn migration_list_has_every_live_card_with_its_deck_name() {
+        let store = store_with_deck();
+        for i in 0..250 {
+            store
+                .upsert_srs_card(&card(&format!("c{i}"), i, false))
+                .unwrap();
+        }
+        store.upsert_srs_card(&card("susp", 5, true)).unwrap();
+        let mut gone = card("gone", 5, false);
+        gone.deleted_hlc = Some("1".into());
+        store.upsert_srs_card(&gone).unwrap();
+        let all = store.list_srs_cards_with_deck_names().unwrap();
+        assert_eq!(all.len(), 251);
+        assert!(all.iter().any(|(c, _)| c.id == "susp" && c.suspended));
+        assert!(all.iter().all(|(_, d)| d.as_deref() == Some("Theory")));
+        assert_eq!(
+            all.iter()
+                .find(|(c, _)| c.id == "c0")
+                .unwrap()
+                .0
+                .last_review_ms,
+            Some(1)
+        );
     }
 }

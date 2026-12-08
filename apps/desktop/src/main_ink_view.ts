@@ -27,7 +27,6 @@ import { exportInkStrokesSvg, pointInPolygon, renderInkCanvasSurface, snapFreeha
 import type { PaperModeType } from './ink';
 import { copyTextReporting } from './copy_text';
 import { html, setHtml } from './html_util';
-import { scheduleNoteSave } from './main_notes_views';
 import {
   copySelectionSvg,
   recognizeSelection,
@@ -558,8 +557,7 @@ export function renderInkView(container: HTMLElement) {
     if (strokes.length === 0) return setToast('Lasso some strokes first.');
     const text = await recognizeSelection(strokes, setToast);
     const md = selectionNoteMarkdown(strokes, lassoSource(), text);
-    state.noteMarkdown += `\n\n${md}`;
-    scheduleNoteSave();
+    // Notes live in the vault only, so the selection goes in once, as a fleeting note.
     shell.appendQuickCaptureToVaultLazy(md, 'fleeting_note');
     setToast(`Sent ${strokes.length} stroke(s) to Notes${text ? ' with recognised text' : ''}`);
   });

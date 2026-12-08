@@ -33,7 +33,7 @@ export async function popOutDockTabFloating(tab: DockTab) {
     libraryId: state.activeLibraryId,
     docId: tab.docId ?? null,
     page: 1,
-    noteId: state.activeNoteId ?? null,
+    noteId: null,
     notebookId: state.activeNotebookId ?? null,
     title: `${tab.title} — Floating Qiqqa Window`,
   }, setToast);

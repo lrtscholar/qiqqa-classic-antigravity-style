@@ -36,7 +36,7 @@ export default defineConfig({
               'pdf_reader', 'epub_reader', 'office_panes', 'ink', 'discovery', 'scroll_cue',
               'qiqqa_widgets_core', 'qiqqa_lucene_help', 'qiqqa_doc_extra', 'qiqqa_annotation_editor', 'qiqqa_doc_metadata_panel', 'qiqqa_doc_metadata_html',
               'qiqqa_doc_metadata_preview', 'qiqqa_catalog_panels', 'office_models', 'office_word_pane', 'office_sheet_pane',
-              'date_local', 'synthetic_pdf_core', 'fit_textarea', 'citation_link', 'weekly_activity',
+              'date_local', 'synthetic_pdf_core', 'fit_textarea', 'citation_link', 'weekly_activity', 'drag_mime',
               'reader_clip_events', 'reader_view_core', 'reader_ref_index', 'reader_equation_core',
               'bib_formats', 'scholarly_fetch', 'citekey_pattern', 'identifier_core', 'library_dupes_core', 'library_view_prefs',
               'suite_loader', 'notion_db_merge', 'year_heatmap', 'home_card_layout', 'home_card_drag', 'home_todo_sync', 'home_hub_panels',

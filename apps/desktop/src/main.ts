@@ -66,6 +66,7 @@ import { bindAppShell } from './app_shell';
 import { setToast, state } from './app_state';
 import { isPortalWindowMode, mountTearOffPortalWindow } from './portal_window';
 import { prefetchSuitesWhenIdle } from './suite_loader';
+import { syncKnowledgeMirrors } from './main_knowledge_sync';
 import { describeVaultSyncStatus, onVaultSyncStatus } from './studio_vault';
 import {
   applyUiCustomizationToDom,
@@ -226,6 +227,8 @@ if (isPortalWindowMode()) {
   rebaselineResearchGraph();
   void setupNativeDaemonListeners();
   void hydrateFromNativeDesktop();
+  // Fill the card and note mirrors from the vault (the desktop hydrate also adopts older data).
+  void syncKnowledgeMirrors();
   prefetchSuitesWhenIdle();
 }
 

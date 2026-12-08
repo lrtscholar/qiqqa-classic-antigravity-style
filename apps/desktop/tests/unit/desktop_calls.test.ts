@@ -16,9 +16,7 @@ const READ_OR_FALLBACK = new Set([
   'get_document_detail',
   'get_ink_page_transcript',
   'get_screening_queue',
-  'list_entity_backlinks',
   'list_notebook_page_strokes',
-  'preview_srs_card_intervals',
   'read_cas_blob_base64',
   // Background refresh of the Publish preview; the user-triggered preview reports failures.
   'render_library_csl_preview',

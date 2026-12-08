@@ -9,6 +9,8 @@ import {
 } from './knowledge_markdown';
 import type { KnowledgeSuiteCtx, ObsidianVaultState, VaultNote } from './knowledge_types';
 import { escapeHtml } from './knowledge_util';
+import { renderNotePropsGridHtml } from './knowledge_note_props';
+import { html } from './html_util';
 
 /** Builds the centre workspace (editor/preview, graph or canvas) for the active note. */
 export function renderObsidianCenterHtml({
@@ -16,7 +18,7 @@ export function renderObsidianCenterHtml({
   ctx,
   obs,
 }: {
-  activeNote: VaultNote;
+  activeNote: VaultNote | undefined;
   ctx: KnowledgeSuiteCtx;
   obs: ObsidianVaultState;
 }): string {
@@ -138,6 +140,7 @@ export function renderObsidianCenterHtml({
 
         let hdrTitle = 'Sticky Card';
         let innerContent = '';
+        let openDocId = '';
         if (cn.type === 'file') {
           const linkedNote =
             obs.notes.find((n) => n.id === cn.noteId) ??
@@ -156,14 +159,17 @@ export function renderObsidianCenterHtml({
                <button class="fks-btn fks-btn-xs" style="margin-top:5px;" data-fks-open-doc="${escapeHtml(linkedDoc.id)}">↗ Open PDF</button>`
             : `<div>${escapeHtml(cn.url || 'Paper Card')}</div>`;
         } else {
-          hdrTitle = '🟨 Sticky Synthesis';
-          innerContent = `<textarea class="fks-textarea" data-cnode-text="${escapeHtml(cn.id)}" style="width:100%;height:calc(100% - 6px);border:none;background:transparent;resize:none;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));box-sizing:border-box;">${escapeHtml(cn.text || '')}</textarea>`;
+          const srcDoc = cn.docId ? ctx.docs.find((d) => d.id === cn.docId) : undefined;
+          hdrTitle = srcDoc ? `❝ @${srcDoc.citekey || 'Clip'}` : '🟨 Sticky Synthesis';
+          if (srcDoc) openDocId = srcDoc.id;
+          innerContent = `<textarea class="fks-textarea" data-cnode-text="${escapeHtml(cn.id)}" aria-label="Card text" style="width:100%;height:calc(100% - 6px);border:none;background:transparent;resize:none;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));box-sizing:border-box;">${escapeHtml(cn.text || '')}</textarea>`;
         }
 
         return `<div class="fks-cnode" data-cnode-id="${escapeHtml(cn.id)}" style="left:${cn.x}px;top:${cn.y}px;width:${cn.width}px;height:${cn.height}px;border-top:3px solid ${accent};">
           <div class="fks-cnode-hdr" data-cnode-drag="${escapeHtml(cn.id)}">
             <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(hdrTitle)}</span>
             <span style="display:inline-flex;gap:2px;">
+              ${openDocId ? html`<button aria-label="Open the source paper" class="fks-btn fks-btn-xs" data-fks-open-doc="${openDocId}" title="Open the source paper">↗</button>` : ''}
               <button aria-label="Cycle Card Color" class="fks-btn fks-btn-xs" data-cnode-color="${escapeHtml(cn.id)}" title="Cycle Card Color">🎨</button>
               <button aria-label="Draw Labeled Arrow From This Card" class="fks-btn fks-btn-xs" data-cnode-connect="${escapeHtml(cn.id)}" title="Draw Labeled Arrow From This Card">→</button>
               <button aria-label="Remove Card" class="fks-btn fks-btn-xs" data-cnode-del="${escapeHtml(cn.id)}" title="Remove Card">×</button>
@@ -184,8 +190,15 @@ export function renderObsidianCenterHtml({
           </select>
           <button class="fks-btn fks-btn-xs" id="obs-canvas-new-board">+ Board</button>
           <button class="fks-btn fks-btn-xs" id="obs-canvas-add-sticky">+ Sticky</button>
-          <button class="fks-btn fks-btn-xs" id="obs-canvas-add-note">+ Active Note</button>
-          <button class="fks-btn fks-btn-xs" id="obs-canvas-add-paper">+ @Paper</button>
+          ${activeNote ? `<button class="fks-btn fks-btn-xs" id="obs-canvas-add-note">+ Active Note</button>` : ''}
+          ${
+            ctx.docs.length > 0
+              ? `<select class="fks-select" id="obs-canvas-add-paper" aria-label="Add a paper card">
+                  <option value="">+ @Paper…</option>
+                  ${ctx.docs.map((d) => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.citekey ? `@${d.citekey}` : d.title.slice(0, 40))}</option>`).join('')}
+                </select>`
+              : ''
+          }
           <button class="fks-btn fks-btn-xs" id="obs-canvas-add-group">+ Group Frame</button>
         </div>
         <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
@@ -214,7 +227,7 @@ export function renderObsidianCenterHtml({
         </div>
       </div>
     </div>`;
-  } else {
+  } else if (activeNote) {
     // Split / Editor / Preview Workspace
     const matchedDoc =
       (activeNote.frontmatter.docId
@@ -262,6 +275,7 @@ export function renderObsidianCenterHtml({
         <input class="fks-input" id="obs-citekey-input" aria-label="Citekey" value="${escapeHtml(activeNote.frontmatter.citekey)}" placeholder="@citekey" style="width:105px;padding:2px 6px;font-size:max(11px, calc(11px * var(--q-fs, 1)));" />
         ${matchedDoc ? `<button class="fks-btn fks-btn-xs fks-btn-primary" data-fks-open-doc="${escapeHtml(matchedDoc.id)}">↗ PDF</button>` : activeNote.frontmatter.citekey.trim() ? `<span class="fks-citekey-missing" role="status">⚠ @${escapeHtml(activeNote.frontmatter.citekey.trim())} is not in your library</span>` : ''}
       </div>
+      ${obs.showRawYaml ? '' : renderNotePropsGridHtml(activeNote)}
 
       <!-- Formatting & Slash Toolbar -->
       <div class="fks-subbar" style="padding:4px 10px;">
@@ -272,6 +286,8 @@ export function renderObsidianCenterHtml({
           <button class="fks-btn fks-btn-xs" data-obs-fmt="wikilink" title="Insert [[WikiLink]]">[[Link]]</button>
           <button class="fks-btn fks-btn-xs" data-obs-fmt="cite" title="Insert [[@citekey]]">[[@Cite]]</button>
           <button class="fks-btn fks-btn-xs" data-obs-fmt="transclude" title="Transclude ![[Note]]">![[Embed]]</button>
+          <button class="fks-btn fks-btn-xs" data-obs-fmt="blockref" title="Reference a block from another note: type (( and search">((Block))</button>
+          <button class="fks-btn fks-btn-xs" id="obs-copy-blockref" title="Give the line under the cursor a ^block id and copy its ((reference))">⧉ Copy block ref</button>
           <button class="fks-btn fks-btn-xs" data-obs-fmt="callout-claim" title="Insert Claim Callout">[!claim]</button>
           <button class="fks-btn fks-btn-xs" data-obs-fmt="callout-evidence" title="Insert Evidence Callout">[!evidence]</button>
           <button class="fks-btn fks-btn-xs" data-obs-fmt="math" aria-label="Insert math block" title="Insert KaTeX Block">$$∑</button>

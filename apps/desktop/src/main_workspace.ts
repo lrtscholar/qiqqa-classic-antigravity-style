@@ -35,21 +35,10 @@ import {
 } from './main_qiqqa_tabs';
 import { manualViewState, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
 import { renderInkView } from './main_ink_view';
-import {
-  destroyActiveNoteEditor,
-  refreshNoteBacklinks,
-  renderBrainstormTabView,
-  renderNotesView,
-  scheduleNoteSave,
-} from './main_notes_views';
+import { renderBrainstormTabView } from './main_notes_views';
 import { buildNamedLayoutMenuEntries, buildPaletteActions } from './main_palette';
 import { refreshRustCslBibliography, renderPublishView } from './main_publish_view';
-import {
-  refreshReviewTabFromRust,
-  refreshSrsIntervalPreview,
-  renderReviewView,
-  renderSrsView,
-} from './main_study_views';
+import { refreshReviewTabFromRust, renderReviewView } from './main_study_views';
 import { desktopStep, isTauriRuntime } from './bridge';
 import { mountSpreadsheetPane, mountWordEditorPane } from './office_panes';
 import { renderMassDuplicateCheckingView, renderQiqqaPivotView } from './qiqqa_discovery_modules';
@@ -76,6 +65,7 @@ import { mountPinnedToolsBar, refreshChordLabels } from './ui_customization';
 import { observeResearchGraph } from './research_bus';
 import { loadNativeDocumentDetail, runGroundedSearchQa } from './main_doc_detail';
 import { takePendingKnowledgeSub, takePendingOfficeSub, takePendingShelf3dSub } from './main_suite_openers';
+import type { KnowledgeSubSuite } from './knowledge_productivity_suites';
 import { localYmd } from './date_local';
 import { escapeHtml } from './html_util';
 import { openOfficeStatsLabNow } from './main_suite_openers';
@@ -109,11 +99,7 @@ function renderSplitStudioView(container: HTMLElement) {
     onCitationNetChange: (next) => {
       state.liveCitationNet = next;
     },
-    onNoteSaved: (saved) => {
-      const idx = state.notesList.findIndex((n) => n.id === saved.id);
-      if (idx >= 0) state.notesList[idx] = saved;
-      else state.notesList.unshift(saved);
-    },
+    onSaveNote: (rec) => withSuite('knowledge', (k) => k.saveVaultNoteRecord(rec)),
     onToast: (msg) => setToast(msg),
     onPersistState: () => {
       saveLocalJson('folio_split_workspace_v1', state.splitWorkspace, 'the split workspace layout');
@@ -147,11 +133,37 @@ function renderSheetTabView(container: HTMLElement) {
   });
 }
 
+function renderKnowledgeSuite(container: HTMLElement, sub: KnowledgeSubSuite | undefined) {
+  mountSuite(container, 'knowledge', (km) => km.renderKnowledgeProductivitySuiteTab(
+    container,
+    {
+      docs: state.docs,
+      getDocHighlights: (docId) => {
+        const d = state.docs.find((x) => x.id === docId);
+        if (!d) return [];
+        return (getDocExtra(d).highlights ?? []).map((h) => ({
+          page: h.page,
+          text: h.text,
+          color: h.color,
+          semanticLabel: h.semanticLabel,
+          comment: h.comment,
+        }));
+      },
+      onOpenDoc: (docId, page) => openDocInReader(docId, page),
+      onMutateSrsCards: (cards) => {
+        state.srsCards = cards;
+        recordResearchActivityPulse(1);
+      },
+      onToast: setToast,
+    },
+    sub
+  ));
+}
+
 export function renderWorkspace() {
   persistQiqqaConfigIfChosen();
   const host = document.getElementById('dtl-root');
   if (!host) return;
-  destroyActiveNoteEditor();
 
   const activeLib = state.libraries.find((l) => l.id === state.activeLibraryId);
   for (const t of state.dockLayout.tabs) {
@@ -182,9 +194,7 @@ export function renderWorkspace() {
         if (isTauriRuntime()) void loadNativeDocumentDetail(tab.docId);
       }
       if (tab.kind === 'review') void refreshReviewTabFromRust();
-      if (tab.kind === 'srs') void refreshSrsIntervalPreview();
       if (tab.kind === 'publish' || tab.kind === 'incite') void refreshRustCslBibliography();
-      if (tab.kind === 'notes') void refreshNoteBacklinks();
       renderWorkspace();
     },
     onFocusTab: (tab) => {
@@ -454,10 +464,12 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
       renderInkView(container);
       break;
     case 'notes':
-      renderNotesView(container);
+      // The classic Notes tab is the vault: one store for every note.
+      renderKnowledgeSuite(container, 'obsidian');
       break;
     case 'srs':
-      renderSrsView(container);
+      // The classic Flashcards tab is the Anki studio: one store for every card.
+      renderKnowledgeSuite(container, 'anki');
       break;
     case 'review':
       renderReviewView(container);
@@ -506,8 +518,6 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         },
         onSendToNotes: (markdown, title) => {
           appendQuickCaptureToVaultLazy(`# ${title}\n\n${markdown}`, 'fleeting_note');
-          state.noteMarkdown += `\n\n## ${title}\n${markdown}`;
-          scheduleNoteSave();
           recordResearchActivityPulse(2);
           setToast(`Added "${title}" to your notes.`);
         },
@@ -563,31 +573,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
       if (sub) {
         delete container.dataset.fksLastInitSuite;
       }
-      mountSuite(container, 'knowledge', (km) => km.renderKnowledgeProductivitySuiteTab(
-        container,
-        {
-          docs: state.docs,
-          srsCards: state.srsCards,
-          getDocHighlights: (docId) => {
-            const d = state.docs.find((x) => x.id === docId);
-            if (!d) return [];
-            return (getDocExtra(d).highlights ?? []).map((h) => ({
-              page: h.page,
-              text: h.text,
-              color: h.color,
-              semanticLabel: h.semanticLabel,
-              comment: h.comment,
-            }));
-          },
-          onOpenDoc: (docId, page) => openDocInReader(docId, page),
-          onMutateSrsCards: (cards) => {
-            state.srsCards = cards;
-            recordResearchActivityPulse(1);
-          },
-          onToast: setToast,
-        },
-        sub
-      ));
+      renderKnowledgeSuite(container, sub);
       break;
     }
     case 'office_stats': {

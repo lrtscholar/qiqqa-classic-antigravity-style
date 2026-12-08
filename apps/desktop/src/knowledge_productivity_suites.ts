@@ -39,6 +39,20 @@ export {
   showNotionDatabase,
   writeNotionDatabase,
 } from './knowledge_actions';
+export {
+  BRAINSTORM_CANVAS_ID,
+  addCardsToStudio,
+  adoptLegacyBrainstorm,
+  adoptLegacyCards,
+  adoptLegacyNotes,
+  appendToActiveVaultNote,
+  pendingLegacyCardIds,
+  loadBrainstormBoard,
+  saveBrainstormBoard,
+  saveVaultNoteRecord,
+  studioCards,
+  vaultNoteRecords,
+} from './knowledge_legacy_bridge';
 export { addClipClozeCards, appendClipsToNotionRow, appendClipsToVault, listNotionRowTargets } from './knowledge_clip_targets';
 import { saveLocalJson } from './local_store';
 export type { KnowledgeSubSuite, KnowledgeSuiteCtx, DocHighlightSnippet } from './knowledge_types';
@@ -120,30 +134,6 @@ export function renderKnowledgeProductivitySuiteTab(
     saveSuiteState(state);
   }
 
-  // Merge any external bridge ctx.srsCards into state.anki.cards idempotently
-  if (Array.isArray(ctx.srsCards) && ctx.srsCards.length > 0) {
-    const knownIds = new Set(state.anki.cards.map((c) => c.id));
-    let mergedAny = false;
-    for (const extCard of ctx.srsCards) {
-      if (!knownIds.has(extCard.id)) {
-        state.anki.cards.push({ ...extCard });
-        if (extCard.deck_id && !state.anki.decks.includes(extCard.deck_id)) {
-          state.anki.decks.push(extCard.deck_id);
-        }
-        state.anki.cardMeta[extCard.id] = {
-          tags: ['bridge-sync'],
-          flag: 'none',
-          suspended: false,
-          buriedUntilDay: null,
-          createdAtMs: Date.now(),
-        };
-        knownIds.add(extCard.id);
-        mergedAny = true;
-      }
-    }
-    if (mergedAny) saveSuiteState(state);
-  }
-
   const rerender = () => {
     renderKnowledgeProductivitySuiteTab(container, ctx);
   };
@@ -186,7 +176,7 @@ export function renderKnowledgeProductivitySuiteTab(
       <!-- Active Sub-Suite Body -->
       <div class="fks-body" id="fks-subsuite-host"></div>
       <footer class="fks-affiliation-note">
-        <strong>Sample data:</strong> the starting notes, database rows and cards are made-up examples; edit or delete them. These are Folio Studio's own tools, compatible with Obsidian Markdown, Notion-style databases and Anki decks, and are not affiliated with or endorsed by Obsidian, Notion, AFFiNE or Anki.
+        These are Folio Studio's own tools, compatible with Obsidian Markdown, Notion-style databases and Anki decks, and are not affiliated with or endorsed by Obsidian, Notion, AFFiNE or Anki.
       </footer>
     </div>
   `;
@@ -212,7 +202,7 @@ export function renderKnowledgeProductivitySuiteTab(
         ? 'Captured into 00 Inbox / Fleeting!'
         : kind === 'kanban_task'
           ? 'Added task into active Relational Database!'
-          : 'Created FSRS-6 flashcard in Research::Core Claims!'
+          : 'Created a flashcard in the Default deck.'
     );
   };
 

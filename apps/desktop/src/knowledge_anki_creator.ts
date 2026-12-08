@@ -11,7 +11,7 @@ import type {
   PersistedKnowledgeSuitesState,
 } from './knowledge_types';
 import { ankiUi } from './knowledge_anki_ui_state';
-import { uid } from './knowledge_util';
+import { uid, DEFAULT_ANKI_DECK } from './knowledge_util';
 
 export function wireAnkiCardCreators({
   anki,
@@ -68,13 +68,14 @@ export function wireAnkiCardCreators({
   });
 
   host.querySelector('#ank-save-card-btn')?.addEventListener('click', () => {
-    const deck = host.querySelector<HTMLSelectElement>('#ank-new-deck')?.value || 'Research::Core Claims';
+    const deck = host.querySelector<HTMLSelectElement>('#ank-new-deck')?.value || DEFAULT_ANKI_DECK;
     const docId = host.querySelector<HTMLSelectElement>('#ank-new-doc')?.value || '';
     const docPage = parseInt(host.querySelector<HTMLInputElement>('#ank-new-page')?.value || '1', 10) || 1;
     const tags = (host.querySelector<HTMLInputElement>('#ank-new-tags')?.value || '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+    const typeAnswer = host.querySelector<HTMLInputElement>('#ank-new-typeans')?.checked === true;
     const front = (host.querySelector<HTMLTextAreaElement>('#ank-new-front')?.value || '').trim();
     const back = (host.querySelector<HTMLTextAreaElement>('#ank-new-back')?.value || '').trim();
 
@@ -115,6 +116,7 @@ export function wireAnkiCardCreators({
       buriedUntilDay: null,
       docId: docId || undefined,
       docPage: docId ? docPage : undefined,
+      typeAnswer: typeAnswer && anki.creatorKind !== 'cloze' ? true : undefined,
       createdAtMs: now,
     };
 
@@ -142,6 +144,7 @@ export function wireAnkiCardCreators({
         buriedUntilDay: null,
         docId: docId || undefined,
         docPage: docId ? docPage : undefined,
+        typeAnswer: typeAnswer ? true : undefined,
         createdAtMs: now,
       };
       ctx.onToast('Created both Forward and Reverse cards.');
@@ -176,11 +179,33 @@ export function wireAnkiCardCreators({
         reader.onload = () => {
           ankiUi.creatorCustomImageUrl = String(reader.result || '');
           ankiUi.creatorOcclusionPreset = 'custom_image';
+          ankiUi.creatorSourceDocId = '';
           rerender();
         };
         reader.readAsDataURL(file);
       });
       inp.click();
+    });
+
+    host.querySelector('#ank-occ-pdf-snap')?.addEventListener('click', async () => {
+      const docId = host.querySelector<HTMLSelectElement>('#ank-occ-pdf-doc')?.value ?? '';
+      const page = parseInt(host.querySelector<HTMLInputElement>('#ank-occ-pdf-page')?.value ?? '1', 10) || 1;
+      const doc = ctx.docs.find((d) => d.id === docId);
+      if (!doc) return;
+      ctx.onToast(`Rendering page ${page} of ${doc.citekey ? `@${doc.citekey}` : doc.title}…`);
+      const { snapshotDocPage } = await import('./pdf_page_snapshot');
+      const snap = await snapshotDocPage(doc, page);
+      if (!snap.ok) {
+        ctx.onToast(`Could not snapshot the page: ${snap.error}.`);
+        return;
+      }
+      ankiUi.creatorCustomImageUrl = snap.dataUrl;
+      ankiUi.creatorOcclusionPreset = 'custom_image';
+      ankiUi.creatorSourceDocId = doc.id;
+      ankiUi.creatorSourcePage = snap.page;
+      ankiUi.creatorOcclusionMasks = [];
+      ctx.onToast(`Page ${snap.page} of ${snap.numPages} is ready. Drag over the parts to hide.`);
+      rerender();
     });
 
     host.querySelector('#ank-occ-add-box')?.addEventListener('click', () => {
@@ -276,7 +301,7 @@ export function wireAnkiCardCreators({
         ctx.onToast('Draw at least 1 mask rectangle on the diagram.');
         return;
       }
-      const deck = host.querySelector<HTMLSelectElement>('#ank-occ-deck')?.value || 'Research::Definitions & Equations';
+      const deck = host.querySelector<HTMLSelectElement>('#ank-occ-deck')?.value || DEFAULT_ANKI_DECK;
       const promptText =
         host.querySelector<HTMLInputElement>('#ank-occ-prompt')?.value ||
         'Identify the highlighted masked node:';
@@ -286,12 +311,16 @@ export function wireAnkiCardCreators({
       // Generate 1 card per mask ("Hide All, Guess One" or "Hide One, Guess One")
       for (const mask of rectsCopy) {
         const cid = uid('srs-occ');
+        const srcDoc =
+          ankiUi.creatorOcclusionPreset === 'custom_image' && ankiUi.creatorSourceDocId
+            ? ctx.docs.find((d) => d.id === ankiUi.creatorSourceDocId)
+            : undefined;
         anki.cards.unshift({
           id: cid,
           deck_id: deck,
-          source_anchor_id: null,
+          source_anchor_id: srcDoc ? `${srcDoc.id}#p=${ankiUi.creatorSourcePage}` : null,
           card_kind: 'image_occlusion',
-          source_label: 'Visual Occlusion',
+          source_label: srcDoc ? `@${srcDoc.citekey || srcDoc.id.slice(0, 8)} (p. ${ankiUi.creatorSourcePage})` : 'Visual Occlusion',
           front: promptText,
           back: `**Answer**: ${mask.label}`,
           stability: 0,
@@ -313,6 +342,8 @@ export function wireAnkiCardCreators({
           occlusionRects: rectsCopy,
           activeMaskId: mask.id,
           hideAllGuessOne: ankiUi.creatorHideAllGuessOne,
+          docId: srcDoc?.id,
+          docPage: srcDoc ? ankiUi.creatorSourcePage : undefined,
           createdAtMs: now,
         };
       }

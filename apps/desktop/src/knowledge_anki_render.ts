@@ -5,7 +5,7 @@ import { fsrs6OptimalIntervalDays, fsrs6Retrievability } from './fsrs6_core';
 import { renderObsidianMarkdownToHtml } from './knowledge_markdown';
 import { computeAnkiStreakDays } from './knowledge_actions';
 import type { AnkiCardExtraMeta, AnkiSuiteState, OcclusionDiagramPreset, VaultNote } from './knowledge_types';
-import { escapeHtml, offsetIsoDate, todayIsoDate } from './knowledge_util';
+import { escapeHtml, offsetIsoDate, todayIsoDate, DEFAULT_ANKI_DECK } from './knowledge_util';
 import { safeUrl } from './html_util';
 
 // ============================================================================
@@ -132,7 +132,7 @@ export function renderOcclusionCardStageHtml(
 
 export function cardBelongsToDeckFilter(card: SrsCardItem, selectedDeck: string): boolean {
   if (!selectedDeck || selectedDeck === 'ALL') return true;
-  const d = card.deck_id || 'Research::Core Claims';
+  const d = card.deck_id || DEFAULT_ANKI_DECK;
   return d === selectedDeck || d.startsWith(`${selectedDeck}::`);
 }
 

@@ -3,8 +3,10 @@ import katex from 'katex';
 import type { DocRecord } from './bridge';
 import type { VaultNote } from './knowledge_types';
 import { escapeHtml } from './knowledge_util';
+import { html, rawHtml } from './html_util';
 import { executeDataviewQueryHtml } from './knowledge_dataview';
 import { findDocByCitekeyOrId, findNoteByTarget } from './knowledge_md_frontmatter';
+import { BLOCK_REF_RE, findBlock, stripBlockAnchor } from './knowledge_block_refs';
 
 // ============================================================================
 // SUB-SUITE 1: OBSIDIAN VAULT, DATAVIEW, FORCE GRAPH & JSONCANVAS 1.0
@@ -27,7 +29,8 @@ function renderKatexSafe(latex: string, displayMode: boolean): string {
 function renderInlineAcademicMarkdown(
   rawLine: string,
   vaultNotes: VaultNote[],
-  docs: DocRecord[]
+  docs: DocRecord[],
+  refDepth = 0
 ): string {
   const stash: string[] = [];
   const putToken = (html: string): string => {
@@ -36,10 +39,29 @@ function renderInlineAcademicMarkdown(
     return `\u0000FKS_${idx}_\u0000`;
   };
 
+  // 0. Block anchor " ^id" at the end of the line: hidden, but the block becomes addressable.
+  const anchored = stripBlockAnchor(rawLine);
+  const anchorHtml = anchored.id
+    ? `<span class="fks-block-anchor" id="fks-blk-${escapeHtml(anchored.id)}" data-block-anchor="${escapeHtml(anchored.id)}" title="Block ^${escapeHtml(anchored.id)}"></span>`
+    : '';
+  rawLine = anchored.text;
+
   // 1. Inline code `...`
   let text = rawLine.replace(/`([^`]+)`/g, (_m, code: string) =>
     putToken(`<code style="background:color-mix(in srgb,var(--q-veryverydark,#2a2420) 10%,transparent);padding:1px 4px;border-radius:3px;">${escapeHtml(code)}</code>`)
   );
+
+  // 1b. Block references ((id)): the referenced block's text, linked back to its note.
+  text = text.replace(BLOCK_REF_RE, (_m, id: string) => {
+    const blk = findBlock(vaultNotes, id);
+    if (!blk) {
+      return putToken(`<span class="fks-blockref is-missing" title="No block ^${escapeHtml(id)} in the vault">((${escapeHtml(id)}))</span>`);
+    }
+    const inner = refDepth < 2 ? renderInlineAcademicMarkdown(blk.text, vaultNotes, docs, refDepth + 1) : escapeHtml(blk.text);
+    return putToken(
+      html`<a class="fks-blockref" href="#" data-fks-open-note="${blk.noteId}" data-fks-block="${id}" title="Block from ${blk.noteTitle}">${rawHtml(inner)}</a>`.toString()
+    );
+  });
 
   // 2. Inline math $...$
   text = text.replace(/\$([^\s$](?:[^$\n]*?[^\s$])?)\$/g, (_m, expr: string) =>
@@ -75,8 +97,9 @@ function renderInlineAcademicMarkdown(
 
     const matchedNote = findNoteByTarget(vaultNotes, cleanTarget);
     if (matchedNote) {
+      const blockId = /#\^([A-Za-z0-9-]+)/.exec(cleanTarget)?.[1];
       return putToken(
-        `<a class="fks-wikilink" data-fks-open-note="${escapeHtml(matchedNote.id)}">${escapeHtml(displayLabel)}</a>`
+        `<a class="fks-wikilink" href="#" data-fks-open-note="${escapeHtml(matchedNote.id)}"${blockId ? ` data-fks-block="${escapeHtml(blockId)}"` : ''}>${escapeHtml(displayLabel)}</a>`
       );
     }
     return putToken(
@@ -100,10 +123,12 @@ function renderInlineAcademicMarkdown(
   );
 
   // Restore tokens
-  return text.replace(/\u0000FKS_(\d+)_\u0000/g, (_m, idxStr: string) => {
-    const idx = parseInt(idxStr, 10);
-    return stash[idx] ?? '';
-  });
+  return (
+    text.replace(/\u0000FKS_(\d+)_\u0000/g, (_m, idxStr: string) => {
+      const idx = parseInt(idxStr, 10);
+      return stash[idx] ?? '';
+    }) + anchorHtml
+  );
 }
 
 export function renderObsidianMarkdownToHtml(
@@ -160,6 +185,20 @@ export function renderObsidianMarkdownToHtml(
     if (transcludeMatch) {
       const targetName = transcludeMatch[1].trim();
       const targetNote = findNoteByTarget(vaultNotes, targetName);
+      const embedBlockId = /#\^([A-Za-z0-9-]+)/.exec(targetName)?.[1];
+      if (targetNote && embedBlockId && transcludeDepth < 2) {
+        const blk = findBlock(vaultNotes, embedBlockId, targetNote);
+        out.push(
+          blk
+            ? html`<div class="fks-transclude fks-transclude-block">
+                <div class="fks-transclude-src"><a class="fks-wikilink" href="#" data-fks-open-note="${targetNote.id}" data-fks-block="${embedBlockId}">⧉ ${targetNote.title} › ^${embedBlockId}</a></div>
+                <div>${rawHtml(renderInlineAcademicMarkdown(blk.text, vaultNotes, docs, 1))}</div>
+              </div>`.toString()
+            : `<div class="fks-transclude" style="opacity:0.8;">⧉ No block <code>^${escapeHtml(embedBlockId)}</code> in ${escapeHtml(targetNote.title)}</div>`
+        );
+        i++;
+        continue;
+      }
       if (targetNote && transcludeDepth < 2) {
         const innerHtml = renderObsidianMarkdownToHtml(
           targetNote.body,

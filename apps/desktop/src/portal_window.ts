@@ -161,12 +161,18 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
     if (boot) {
       libraryId = boot.active_library_id;
       docs = boot.documents.map((d) => mapNativeDocToRecord(d.document, d.tags));
-      notes = boot.notes;
       if (boot.notebooks.length > 0) notebooks = boot.notebooks;
       citationNet = await invokeDesktop<CitationNetworkDto>('get_citation_network_view', {
         libraryId,
       });
     }
+  }
+
+  // Notes live in the vault (shared with the main window through local storage).
+  try {
+    notes = (await import('./knowledge_productivity_suites')).vaultNoteRecords();
+  } catch {
+    notes = [];
   }
 
   const rawKind = (params.get('kind') || 'doc') as PaneContentKind;
@@ -235,11 +241,7 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
       onCitationNetChange: (next) => {
         citationNet = next;
       },
-      onNoteSaved: (saved) => {
-        const idx = notes.findIndex((n) => n.id === saved.id);
-        if (idx >= 0) notes[idx] = saved;
-        else notes.unshift(saved);
-      },
+      onSaveNote: async (rec) => (await import('./knowledge_productivity_suites')).saveVaultNoteRecord(rec),
       onToast: (msg) => {
         toastText = msg;
         const hdr = root.querySelector('.portal-header span:last-of-type');

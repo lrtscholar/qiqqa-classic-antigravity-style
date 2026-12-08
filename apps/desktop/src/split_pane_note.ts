@@ -1,6 +1,5 @@
 // Split workspace note pane: Markdown note editor in a split pane.
 
-import { desktopStep, isTauriRuntime, type NoteRecord } from './bridge';
 import { type SplitPaneConfig, type SplitWorkspaceHostCtx } from './split_workspace_state';
 import { html, setHtml } from './html_util';
 
@@ -72,23 +71,17 @@ export function mountNoteSplitPane(
   controlsEl.querySelector('[data-nsave]')?.addEventListener('click', async () => {
     const title = titleEl?.value.trim() || 'Untitled Note';
     const md = textEl?.value || '';
-    if (isTauriRuntime()) {
-      const res = await desktopStep<NoteRecord>(
-        'save_note_markdown',
-        { noteId: activeNote.id || null, libraryId: ctx.libraryId, title, markdown: md },
-        'save the note',
-        ctx.onToast
-      );
-      if (!res.ok) return;
-      activeNote = res.value;
-      pane.noteId = res.value.id;
-      ctx.onNoteSaved(res.value);
-      ctx.onToast(`Saved note "${res.value.title}".`);
-      return;
+    try {
+      const saved = await ctx.onSaveNote({ id: activeNote.id, title, markdown: md });
+      activeNote = saved;
+      pane.noteId = saved.id;
+      const idx = ctx.notes.findIndex((n) => n.id === saved.id);
+      if (idx >= 0) ctx.notes[idx] = saved;
+      else ctx.notes.unshift(saved);
+      ctx.onToast(`Saved "${saved.title}" in the vault.`);
+    } catch (err) {
+      ctx.onToast(`Could not save the note: ${err instanceof Error ? err.message : String(err)}`);
     }
-    const localNote: NoteRecord = { id: activeNote.id || `note-${Date.now()}`, title, markdown_cache: md };
-    ctx.onNoteSaved(localNote);
-    ctx.onToast(`Saved note "${title}" in this browser session.`);
   });
 }
 

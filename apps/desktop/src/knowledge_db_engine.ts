@@ -2,6 +2,21 @@
 import { escapeRegExp } from './knowledge_markdown';
 import type { DbFilterRule, DbPropertyDef, DbRowRecord, ResearchDatabase } from './knowledge_types';
 import { daysBetweenTodayAnd } from './knowledge_util';
+import { computeRollup, relatedRows, relationIds, rowTitle } from './knowledge_db_relations';
+
+/** A rollup cell, with formula targets evaluated by this engine. */
+export function evaluateRollup(db: ResearchDatabase, row: DbRowRecord, prop: DbPropertyDef) {
+  return computeRollup(db, row, prop, undefined, (d, r, p) => evaluateDbFormula(d, r, p).numeric);
+}
+
+/** The value a cell shows as text (relations as related row titles, rollups and formulas computed). */
+export function cellDisplayText(db: ResearchDatabase, row: DbRowRecord, prop: DbPropertyDef): string {
+  if (prop.type === 'formula') return evaluateDbFormula(db, row, prop).display;
+  if (prop.type === 'rollup') return evaluateRollup(db, row, prop).display;
+  if (prop.type === 'relation') return relatedRows(prop, row).map(rowTitle).join(', ');
+  const v = row.cells[prop.id];
+  return Array.isArray(v) ? v.join(', ') : String(v ?? '');
+}
 
 // ============================================================================
 // SUB-SUITE 2: NOTION / AFFiNE RELATIONAL RESEARCH DATABASES (6 LIVE VIEWS)
@@ -195,18 +210,22 @@ export function evaluateDbFormula(
   const sortedProps = [...db.properties]
     .filter((p) => p.id !== prop.id && p.type !== 'formula')
     .sort((a, b) => b.name.length - a.name.length);
+  const numericOf = (p: DbPropertyDef): number => {
+    if (p.type === 'relation') return relationIds(row, p).length;
+    if (p.type === 'rollup') return evaluateRollup(db, row, p).numeric ?? 0;
+    const rawVal = row.cells[p.id];
+    return typeof rawVal === 'number'
+      ? rawVal
+      : typeof rawVal === 'boolean'
+        ? rawVal
+          ? 1
+          : 0
+        : parseFloat(String(rawVal ?? '0')) || 0;
+  };
 
   let substituted = exprRaw;
   for (const p of sortedProps) {
-    const rawVal = row.cells[p.id];
-    const numVal =
-      typeof rawVal === 'number'
-        ? rawVal
-        : typeof rawVal === 'boolean'
-          ? rawVal
-            ? 1
-            : 0
-          : parseFloat(String(rawVal ?? '0')) || 0;
+    const numVal = numericOf(p);
 
     if (p.name.length > 0) {
       substituted = substituted.split(p.name).join(`(${numVal})`);
@@ -234,11 +253,23 @@ function getComparableRowValue(
     const f = evaluateDbFormula(db, row, prop);
     return f.numeric ?? f.display;
   }
+  if (prop.type === 'rollup') {
+    const r = evaluateRollup(db, row, prop);
+    return r.numeric ?? r.display;
+  }
+  if (prop.type === 'relation') return cellDisplayText(db, row, prop);
   const v = row.cells[prop.id];
   if (typeof v === 'number') return v;
   if (typeof v === 'boolean') return v ? 1 : 0;
   if (Array.isArray(v)) return v.join(', ');
   return String(v ?? '');
+}
+
+function numericForFilter(db: ResearchDatabase, row: DbRowRecord, prop: DbPropertyDef, strVal: string): number {
+  if (prop.type === 'formula') return evaluateDbFormula(db, row, prop).numeric ?? NaN;
+  if (prop.type === 'rollup') return evaluateRollup(db, row, prop).numeric ?? NaN;
+  if (prop.type === 'relation') return relationIds(row, prop).length;
+  return parseFloat(strVal);
 }
 
 export function applyDbFiltersAndSorts(db: ResearchDatabase): DbRowRecord[] {
@@ -248,8 +279,8 @@ export function applyDbFiltersAndSorts(db: ResearchDatabase): DbRowRecord[] {
     const prop = db.properties.find((p) => p.id === rule.propId);
     if (!prop) return true;
     const rawCell =
-      prop.type === 'formula'
-        ? evaluateDbFormula(db, row, prop).display
+      prop.type === 'formula' || prop.type === 'rollup' || prop.type === 'relation'
+        ? cellDisplayText(db, row, prop)
         : row.cells[prop.id];
     const strVal = Array.isArray(rawCell)
       ? rawCell.join(', ').toLowerCase()
@@ -270,18 +301,12 @@ export function applyDbFiltersAndSorts(db: ResearchDatabase): DbRowRecord[] {
       case 'not_equals':
         return strVal !== target;
       case 'gt': {
-        const n1 =
-          prop.type === 'formula'
-            ? (evaluateDbFormula(db, row, prop).numeric ?? NaN)
-            : parseFloat(strVal);
+        const n1 = numericForFilter(db, row, prop, strVal);
         const n2 = parseFloat(target);
         return !Number.isNaN(n1) && !Number.isNaN(n2) ? n1 > n2 : strVal > target;
       }
       case 'lt': {
-        const n1 =
-          prop.type === 'formula'
-            ? (evaluateDbFormula(db, row, prop).numeric ?? NaN)
-            : parseFloat(strVal);
+        const n1 = numericForFilter(db, row, prop, strVal);
         const n2 = parseFloat(target);
         return !Number.isNaN(n1) && !Number.isNaN(n2) ? n1 < n2 : strVal < target;
       }
@@ -291,7 +316,7 @@ export function applyDbFiltersAndSorts(db: ResearchDatabase): DbRowRecord[] {
   let out = db.rows.filter((row) => {
     if (q) {
       const hay = [
-        ...Object.values(row.cells).map((v) => (Array.isArray(v) ? v.join(' ') : String(v ?? ''))),
+        ...db.properties.map((p) => cellDisplayText(db, row, p)),
         row.notesMd,
       ]
         .join(' ')
@@ -362,6 +387,11 @@ export function computeColumnAggregation(
     if (prop.type === 'formula') {
       const f = evaluateDbFormula(db, r, prop);
       if (f.numeric !== null && Number.isFinite(f.numeric)) nums.push(f.numeric);
+    } else if (prop.type === 'rollup') {
+      const v = evaluateRollup(db, r, prop).numeric;
+      if (v !== null && Number.isFinite(v)) nums.push(v);
+    } else if (prop.type === 'relation') {
+      nums.push(relationIds(r, prop).length);
     } else {
       const v = Number(r.cells[prop.id]);
       if (r.cells[prop.id] !== null && r.cells[prop.id] !== '' && Number.isFinite(v)) {
@@ -425,7 +455,7 @@ export function exportDbToCsv(db: ResearchDatabase, rows: DbRowRecord[]): string
   const lines = rows.map((r) =>
     db.properties
       .map((p) => {
-        if (p.type === 'formula') return escCsv(evaluateDbFormula(db, r, p).display);
+        if (p.type === 'formula' || p.type === 'rollup' || p.type === 'relation') return escCsv(cellDisplayText(db, r, p));
         const v = r.cells[p.id];
         return escCsv(Array.isArray(v) ? v.join('; ') : String(v ?? ''));
       })
@@ -441,12 +471,7 @@ export function exportDbToMarkdownTable(db: ResearchDatabase, rows: DbRowRecord[
     (r) =>
       `| ${db.properties
         .map((p) => {
-          const val =
-            p.type === 'formula'
-              ? evaluateDbFormula(db, r, p).display
-              : Array.isArray(r.cells[p.id])
-                ? (r.cells[p.id] as string[]).join(', ')
-                : String(r.cells[p.id] ?? '');
+          const val = cellDisplayText(db, r, p);
           return val.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
         })
         .join(' | ')} |`

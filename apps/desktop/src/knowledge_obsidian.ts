@@ -1,6 +1,5 @@
 // Obsidian-style vault: editor, preview, graph and JSON Canvas views.
 import {
-  buildObsidianNoteFromTemplate,
   computeUnlinkedMentions,
   findDocByCitekeyOrId,
   findNoteByTarget,
@@ -15,6 +14,43 @@ import {
   wireObsidianGraphControls,
 } from './knowledge_obsidian_wiring';
 import { wireObsidianCanvasControls } from './knowledge_obsidian_canvas';
+import { renderObsidianEmptyVault } from './knowledge_obsidian_empty';
+import { saveSuiteState } from './knowledge_state';
+import { html, rawHtml, setHtml } from './html_util';
+import { notesReferencingBlocksOf } from './knowledge_block_refs';
+
+/** Canvas or graph with no notes in the vault yet. */
+function renderNoteFreeBoard(
+  host: HTMLElement,
+  state: PersistedKnowledgeSuitesState,
+  ctx: KnowledgeSuiteCtx,
+  rerender: () => void
+): void {
+  const obs = state.obsidian;
+  const centerHtml = renderObsidianCenterHtml({ activeNote: undefined, ctx, obs });
+  setHtml(host, html`<section class="fks-main">
+      <div class="fks-subbar" style="background:var(--q-surface);">
+        <div style="display:flex;gap:5px;align-items:center;">
+          <button class="fks-btn fks-btn-xs" data-obs-mode="split">✎ Notes</button>
+          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'graph' ? 'fks-btn-primary' : ''}" data-obs-mode="graph">🕸️ Force Graph</button>
+          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'canvas' ? 'fks-btn-primary' : ''}" data-obs-mode="canvas">🎨 JSONCanvas</button>
+        </div>
+      </div>
+      ${rawHtml(centerHtml)}
+    </section>`);
+  host.querySelectorAll<HTMLElement>('[data-obs-mode]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      obs.workspaceMode = btn.dataset.obsMode as typeof obs.workspaceMode;
+      saveSuiteState(state);
+      rerender();
+    })
+  );
+  host.querySelectorAll<HTMLElement>('[data-fks-open-doc]').forEach((el) =>
+    el.addEventListener('click', () => el.dataset.fksOpenDoc && ctx.onOpenDoc(el.dataset.fksOpenDoc))
+  );
+  wireObsidianGraphControls({ ctx, host, obs, rerender, state });
+  wireObsidianCanvasControls({ activeNote: undefined, ctx, host, obs, rerender, state });
+}
 
 // --- Obsidian Sub-Suite UI Renderer ---
 
@@ -25,11 +61,15 @@ export function renderObsidianSubSuite(
   rerender: () => void
 ): void {
   const obs = state.obsidian;
-  let activeNote = obs.notes.find((n) => n.id === obs.activeNoteId) ?? obs.notes[0];
+  const activeNote = obs.notes.find((n) => n.id === obs.activeNoteId) ?? obs.notes[0];
   if (!activeNote) {
-    activeNote = buildObsidianNoteFromTemplate('zettel', ctx.docs);
-    obs.notes.push(activeNote);
-    obs.activeNoteId = activeNote.id;
+    // An empty vault: canvas and graph still work; the note views show the start screen.
+    if (obs.workspaceMode === 'canvas' || obs.workspaceMode === 'graph') {
+      renderNoteFreeBoard(host, state, ctx, rerender);
+    } else {
+      renderObsidianEmptyVault(host, state, ctx, rerender);
+    }
+    return;
   }
 
   // Filter notes for sidebar
@@ -97,6 +137,10 @@ export function renderObsidianSubSuite(
     }
     return false;
   });
+
+  for (const n of notesReferencingBlocksOf(activeNote, obs.notes)) {
+    if (!backlinks.includes(n)) backlinks.push(n);
+  }
 
   const outgoingMatches = Array.from(activeNote.body.matchAll(/!?\[\[([^\]]+)\]\]/g)).map(
     (m) => m[1].split('|')[0].split('#')[0].trim()
