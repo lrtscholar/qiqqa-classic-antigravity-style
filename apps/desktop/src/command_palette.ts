@@ -5,7 +5,7 @@
 import { escapeHtml } from './html_util';
 import type { DocRecord } from './bridge';
 import { icon, type IconName } from './icons';
-import { saveLocalJson } from './local_store';
+import { loadLocalJson, saveLocalJson } from './local_store';
 
 
 export interface PaletteActionItem {
@@ -30,12 +30,12 @@ export interface PaletteActionItem {
 const MRU_STORAGE_KEY = 'folio_palette_mru_v7';
 
 function loadMruIds(): string[] {
-  try {
-    const raw = localStorage.getItem(MRU_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as string[]) : [];
-  } catch {
-    return [];
-  }
+  return loadLocalJson(
+    MRU_STORAGE_KEY,
+    'recently used commands',
+    (v) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : null),
+    () => []
+  );
 }
 
 function recordMruId(id: string) {

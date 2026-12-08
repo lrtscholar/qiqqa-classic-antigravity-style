@@ -100,7 +100,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
             <span style="font-weight:700;font-size:13px;display:inline-flex;align-items:center;gap:6px;">
               ${icon('journal', 17)} ABDC (A* &amp; A) + Nature &amp; Science Local Article Pool
             </span>
-            <span class="q-semantic-pill" id="jw-pool-status-badge" style="background:var(--q-light);color:var(--q-text);font-weight:700;">${syncLabel}</span>
+            <span class="q-semantic-pill jw-pool-status" id="jw-pool-status-badge" title="${escapeHtml(syncLabel)}" style="background:var(--q-light);color:var(--q-text);font-weight:700;">${syncLabel}</span>
             <div style="display:inline-flex;gap:3px;">
               <button class="aug-small-btn ${st.subView === 'stream' ? 'primary' : ''}" data-jw-subview="stream">📄 Article Pool (${filtered.length}/${totalPool})</button>
               <button class="aug-small-btn ${st.subView === 'directory' ? 'primary' : ''}" data-jw-subview="directory">🏛 ABDC &amp; Nature/Science Directory (${FLAGSHIP_JOURNALS.length})</button>
@@ -244,14 +244,14 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
                     (au) =>
                       `<span style="display:inline-flex;align-items:center;gap:3px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));padding:1px 6px;border-radius:10px;background:var(--q-light);border:1px solid var(--q-verydark);">
                         <button data-jw-filter-author="${escapeHtml(au)}" style="border:none;background:none;color:var(--q-text);cursor:pointer;padding:0;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:600;">${escapeHtml(au)}</button>
-                        <button data-jw-del-author="${escapeHtml(au)}" style="border:none;background:none;color:var(--q-muted);cursor:pointer;padding:0 1px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">✕</button>
+                        <button data-jw-del-author="${escapeHtml(au)}" class="jw-del-author" style="border:none;background:none;color:var(--q-muted);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:24px;padding:0 4px;font-size:max(12px, calc(12px * var(--q-fs, 1)));" aria-label="Remove author ${escapeHtml(au)}" title="Remove author ${escapeHtml(au)}">✕</button>
                       </span>`
                   )
                   .join('')}
               </div>
               <div style="display:flex;gap:4px;">
                 <input id="jw-author-input" value="${escapeHtml(draftAuthorWatch)}" placeholder="Add surname (e.g. Teece)..." aria-label="Author surname to watch" style="flex:1;min-width:0;padding:3px 6px;font-size:max(11px, calc(11px * var(--q-fs, 1)));" />
-                <button class="aug-small-btn" id="jw-add-author">+</button>
+                <button class="aug-small-btn" id="jw-add-author" aria-label="Add author to watchlist" title="Add author to watchlist">+</button>
               </div>
             </div>
 

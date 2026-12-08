@@ -30,7 +30,7 @@ export function openGlobalQuickCaptureModal(opts: {
     <div class="qiqqa-modal-window qiqqa-modal-card" style="width:min(620px,94vw);">
       <div class="qiqqa-modal-titlebar">
         <span>⚡ Global Quick-Capture Research Scratchpad (Alt+N)</span>
-        <button class="aug-small-btn" id="qcm-close">✕</button>
+        <button class="aug-small-btn" id="qcm-close" aria-label="Close quick capture" title="Close quick capture">✕</button>
       </div>
       <div style="padding:12px 14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:9px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">

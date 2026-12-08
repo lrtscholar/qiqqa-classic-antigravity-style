@@ -2,7 +2,7 @@
 
 import { localYmd } from './date_local';
 import { RESEARCH_FIELDS, type PoolRankFilter, type ResearchFieldId } from './journal_alerts';
-import { saveLocalJson } from './local_store';
+import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
 
 // ============================================================================
 // Persistent Home Hub State (Quotes, 3D Shelf/Workbenches, To-Dos, Velocity & ABDC Pool)
@@ -114,7 +114,8 @@ export function loadHomeHubState(): HomeHubPersistedState {
     (Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000
   );
   const def: HomeHubPersistedState = {
-    cardOrder: ['quotes', 'workbenches', 'libraries', 'todos', 'velocity', 'journal_watch'],
+    // Classic Qiqqa start page: libraries (with the reading queue) first; quotes, Focus Sprint and Cover-Flow follow.
+    cardOrder: ['libraries', 'todos', 'velocity', 'quotes', 'workbenches', 'journal_watch'],
     hiddenCards: [],
     cardSpans: {
       quotes: 12,
@@ -170,10 +171,10 @@ export function loadHomeHubState(): HomeHubPersistedState {
     showHome3dShelf: true,
   };
   try {
-    const raw =
-      localStorage.getItem(HOME_HUB_STORAGE_KEY) ?? localStorage.getItem(LEGACY_HOME_HUB_KEY);
+    const raw = readLocal(HOME_HUB_STORAGE_KEY) ?? readLocal(LEGACY_HOME_HUB_KEY);
     if (!raw) return def;
     const parsed = JSON.parse(raw) as Partial<HomeHubPersistedState>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a Start page state');
     const sameDay = !parsed.focusDateYmd || parsed.focusDateYmd === todayYmd;
     const order =
       Array.isArray(parsed.cardOrder) && parsed.cardOrder.length > 0
@@ -207,6 +208,10 @@ export function loadHomeHubState(): HomeHubPersistedState {
         : def.bookmarkedQuoteIds,
     };
   } catch {
+    preserveUnreadable(
+      readLocal(HOME_HUB_STORAGE_KEY) !== null ? HOME_HUB_STORAGE_KEY : LEGACY_HOME_HUB_KEY,
+      'Start page settings'
+    );
     return def;
   }
 }

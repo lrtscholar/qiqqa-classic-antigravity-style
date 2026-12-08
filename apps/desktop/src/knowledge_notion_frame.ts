@@ -47,7 +47,7 @@ export function renderNotionFrame({
                     ? ''
                     : `<input class="fks-input" data-frule-val="${escapeHtml(f.id)}" value="${escapeHtml(f.value)}" placeholder="value" style="width:82px;font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:2px 5px;" />`
                 }
-                <button class="fks-btn fks-btn-xs" data-frule-del="${escapeHtml(f.id)}">×</button>
+                <button class="fks-btn fks-btn-xs" data-frule-del="${escapeHtml(f.id)}" aria-label="Remove filter rule" title="Remove filter rule">×</button>
               </div>`
             )
             .join('')}
@@ -68,7 +68,7 @@ export function renderNotionFrame({
                   <option value="asc" ${s.dir === 'asc' ? 'selected' : ''}>↑ ASC</option>
                   <option value="desc" ${s.dir === 'desc' ? 'selected' : ''}>↓ DESC</option>
                 </select>
-                <button class="fks-btn fks-btn-xs" data-srule-del="${escapeHtml(s.id)}">×</button>
+                <button class="fks-btn fks-btn-xs" data-srule-del="${escapeHtml(s.id)}" aria-label="Remove sort rule" title="Remove sort rule">×</button>
               </div>`
             )
             .join('')}

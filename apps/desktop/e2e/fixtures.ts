@@ -172,7 +172,8 @@ window.__folioAudit = function () {
     if(el.closest('[data-audit-skip],.cm-editor')) continue;
     const name=(el.getAttribute('aria-label')||el.getAttribute('title')||el.getAttribute('placeholder')||(el.labels&&el.labels[0]&&el.labels[0].textContent)||(el.getAttribute('aria-labelledby')&&document.getElementById(el.getAttribute('aria-labelledby'))?.textContent)||(el.tagName==='SELECT'?'':el.textContent)||(el.tagName==='SELECT'&&el.selectedOptions[0]?el.selectedOptions[0].textContent:'')||(el.type==='submit'||el.type==='button'?el.value:'')||'').trim();
     if(name&&!el.getAttribute('aria-label')&&!el.getAttribute('title')&&!(el.labels&&el.labels[0])&&!el.getAttribute('aria-labelledby')&&el.getAttribute('placeholder')&&name===el.getAttribute('placeholder').trim()) placeholderOnly.push(el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+' '+name.slice(0,30));
-    if(!name) unnamed.push(el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(el.className?'.'+String(el.className).split(' ')[0]:''));
+    // A name made only of symbols or punctuation ("×", "✕", "‹") tells a screen-reader user nothing.
+    if(!name||!/[\\p{L}\\p{N}]/u.test(name)) unnamed.push(el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(el.className?'.'+String(el.className).split(' ')[0]:''));
   }
   // Structural checks in the spirit of axe-core rules (duplicate-id-aria, image-alt, aria-roles,
   // aria-valid-attr-value, target-size) without adding a dependency.

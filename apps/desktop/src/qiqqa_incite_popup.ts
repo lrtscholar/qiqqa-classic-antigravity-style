@@ -48,7 +48,7 @@ export function openPopupInCiteModal(
       <div class="qiqqa-modal-window" style="width:660px;">
         <div class="qiqqa-modal-titlebar">
           <span>${icon('quote', 14)} Qiqqa Popup InCite (Ctrl+Shift+Z) — Quick Citation Insertion</span>
-          <button class="dtl-tab-close" id="pop-inc-close">✕</button>
+          <button class="dtl-tab-close" id="pop-inc-close" aria-label="Close InCite popup" title="Close InCite popup">✕</button>
         </div>
         <div style="padding:10px;display:flex;flex-direction:column;gap:8px;background:var(--q-light);">
           <div style="display:flex;gap:6px;align-items:center;">

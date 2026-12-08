@@ -300,7 +300,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
                   </div>
                   <div style="padding:7px;border:1px solid var(--q-verydark);background:var(--q-verylight);border-radius:4px;">
                     <strong>2. Quick-Capture Scratchpad (<code>Alt+N</code>)</strong><br/>
-                    Press <code>Alt+N</code> from any PDF or database to jot fleeting thoughts and send straight to Obsidian!
+                    Press <code>Alt+N</code> from any PDF or database to jot fleeting thoughts and send them to the built-in notes vault.
                   </div>
                   <div style="padding:7px;border:1px solid var(--q-verydark);background:var(--q-verylight);border-radius:4px;">
                     <strong>3. 3D Shelf, CPU Semantic AI &amp; Splits</strong><br/>

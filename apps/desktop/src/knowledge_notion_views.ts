@@ -386,7 +386,7 @@ export function renderNotionPeekDrawerHtml({
               (item) => `<div style="display:flex;align-items:center;gap:6px;font-size:12px;">
                 <input type="checkbox" data-peek-chk="${escapeHtml(item.id)}" ${item.done ? 'checked' : ''} />
                 <span style="flex:1;${item.done ? 'text-decoration:line-through;opacity:0.7;' : ''}">${escapeHtml(item.text)}</span>
-                <button class="fks-btn fks-btn-xs" data-peek-del-chk="${escapeHtml(item.id)}">×</button>
+                <button class="fks-btn fks-btn-xs" data-peek-del-chk="${escapeHtml(item.id)}" aria-label="Remove checklist item" title="Remove checklist item">×</button>
               </div>`
             )
             .join('')}

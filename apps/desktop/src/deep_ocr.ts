@@ -14,17 +14,14 @@ import {
   type DeepOcrSettings,
   type DeepOcrTask,
 } from './deep_ocr_core';
-import { saveLocalJson } from './local_store';
+import { asRecord, loadLocalJson, saveLocalJson } from './local_store';
 
 const STORAGE_KEY = 'folio_deep_ocr_v1';
 
 export function loadDeepOcrSettings(): DeepOcrSettings {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return normalizeDeepOcrSettings(raw ? JSON.parse(raw) : null);
-  } catch {
-    return normalizeDeepOcrSettings(null);
-  }
+  return normalizeDeepOcrSettings(
+    loadLocalJson<unknown>(STORAGE_KEY, 'Deep OCR settings', (v) => asRecord(v), () => null)
+  );
 }
 
 export function saveDeepOcrSettings(s: DeepOcrSettings): void {

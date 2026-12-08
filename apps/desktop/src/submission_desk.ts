@@ -23,7 +23,7 @@ import {
 import { triggerBrowserDownload } from './bridge';
 import { escapeHtml } from './ui_modal';
 import { html, rawHtml, setHtml } from './html_util';
-import { saveLocalJson } from './local_store';
+import { asRecord, loadLocalJson, readLocal, saveLocalJson } from './local_store';
 import { ABDC_2025_ANNOUNCEMENT_URL, FLAGSHIP_JOURNALS, RESEARCH_FIELDS } from './journal_alerts';
 import {
   assessJournalFit,
@@ -71,13 +71,15 @@ function defaultDesk(): DeskState {
 }
 
 export function loadDesk(): DeskState {
-  try {
-    const raw = JSON.parse(localStorage.getItem(DESK_KEY) || 'null') as Partial<DeskState> | null;
-    if (raw && raw.version === 1) return { ...defaultDesk(), ...raw };
-  } catch {
-    // ignore
-  }
-  return defaultDesk();
+  return loadLocalJson(
+    DESK_KEY,
+    'Submission Desk',
+    (v) => {
+      const raw = asRecord(v) as Partial<DeskState> | null;
+      return raw && raw.version === 1 ? { ...defaultDesk(), ...raw } : null;
+    },
+    defaultDesk
+  );
 }
 
 function saveDesk(d: DeskState) {
@@ -99,8 +101,9 @@ interface WriterProSnapshot {
 let writerProFallback: WriterProSnapshot | null = null;
 
 function loadWriterPro(): WriterProSnapshot | null {
+  // Read-only peek at the Office suite's data; that suite's own loader preserves unreadable data.
   try {
-    const raw = JSON.parse(localStorage.getItem('folio_office_stats_lab_v1') || 'null') as {
+    const raw = JSON.parse(readLocal('folio_office_stats_lab_v1') || 'null') as {
       writer?: WriterProSnapshot;
       sampleContent?: boolean;
     } | null;

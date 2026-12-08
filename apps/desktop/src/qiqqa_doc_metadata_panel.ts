@@ -7,7 +7,7 @@ import { renderDmPanelHtml } from './qiqqa_doc_metadata_html';
 import { wireDmPreviewTab } from './qiqqa_doc_metadata_preview';
 import { type DocExtraUserMeta, ensureDocExtraNormalized, formatDocBibtex } from './qiqqa_doc_extra';
 import type { PdfHighlightItem } from './qiqqa_doc_extra';
-import { saveLocal } from './local_store';
+import { readLocal, saveLocal } from './local_store';
 
 export interface DocumentMetadataPanelState {
   activeTab: 'properties' | 'annotations' | 'preview';
@@ -36,13 +36,9 @@ export interface DocumentMetadataPanelCallbacks {
 const PREVIEW_COLS_STORAGE_KEY = 'folio_dm_preview_cols_v1';
 
 function loadSavedPreviewCols(): 1 | 2 | 4 {
-  try {
-    const v = Number(localStorage.getItem(PREVIEW_COLS_STORAGE_KEY));
-    if (v === 1 || v === 2 || v === 4) return v;
-  } catch {
-    // ignore storage errors
-  }
-  return 1;
+  // A view preference: anything other than 1, 2 or 4 just means the default single column.
+  const v = Number(readLocal(PREVIEW_COLS_STORAGE_KEY));
+  return v === 1 || v === 2 || v === 4 ? v : 1;
 }
 
 function savePreviewCols(cols: 1 | 2 | 4) {
@@ -365,7 +361,7 @@ export function renderDocumentMetadataControlsPanel(
       <div class="qiqqa-modal-window" style="width:640px;">
         <div class="qiqqa-modal-titlebar">
           <span>BibTeX Source Editor — @${escapeHtml(doc.citekey || 'paper')}</span>
-          <button class="dtl-tab-close" id="qbpm-close">✕</button>
+          <button class="dtl-tab-close" id="qbpm-close" aria-label="Close metadata panel" title="Close metadata panel">✕</button>
         </div>
         <div style="padding:12px;background:var(--q-surface);display:flex;flex-direction:column;gap:8px;">
           <textarea id="qbpm-ta" style="width:100%;min-height:280px;font-family:Consolas,monospace;font-size:12px;padding:8px;border:1px solid var(--q-veryverydark);border-radius:4px;">${escapeHtml(formatDocBibtex(doc, extra))}</textarea>

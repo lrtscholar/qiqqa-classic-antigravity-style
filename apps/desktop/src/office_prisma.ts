@@ -426,7 +426,7 @@ export function renderPrismaStatsSubSuite(
                       }
                     </td>
                     <td style="font-family:monospace;"><strong>${fmtNum(res.yi, 3)}</strong> (${fmtNum(res.sei, 3)})</td>
-                    <td><button class="aos-btn aos-btn-sm" data-ms-del="${idx}">×</button></td>
+                    <td><button class="aos-btn aos-btn-sm" data-ms-del="${idx}" aria-label="Remove study" title="Remove study">×</button></td>
                   </tr>`;
                 })
                 }

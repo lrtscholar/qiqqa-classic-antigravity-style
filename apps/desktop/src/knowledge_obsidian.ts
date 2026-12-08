@@ -161,9 +161,9 @@ export function renderObsidianSubSuite(
       <!-- Mini Calendar Picker -->
       <div class="fks-minical">
         <div style="display:flex;justify-content:space-between;align-items:center;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));font-weight:700;">
-          <button class="fks-btn fks-btn-xs" id="obs-cal-prev">‹</button>
+          <button class="fks-btn fks-btn-xs" id="obs-cal-prev" aria-label="Previous month" title="Previous month">‹</button>
           <span>🗓️ Lab Logs · ${calYear}-${String(calMonth + 1).padStart(2, '0')}</span>
-          <button class="fks-btn fks-btn-xs" id="obs-cal-next">›</button>
+          <button class="fks-btn fks-btn-xs" id="obs-cal-next" aria-label="Next month" title="Next month">›</button>
         </div>
         <div class="fks-minical-grid" style="color:var(--q-muted);font-weight:600;">
           <span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span>

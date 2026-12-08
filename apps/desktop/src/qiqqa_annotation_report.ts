@@ -90,7 +90,7 @@ export function openAnnotationReportOptionsModal(
     <div class="qiqqa-modal-window" style="width:720px;">
       <div class="qiqqa-modal-titlebar">
         <span>${icon('report', 14)} Qiqqa Annotation Report Options (${docs.length} document${docs.length === 1 ? '' : 's'} in scope)</span>
-        <button class="dtl-tab-close" id="ar-close">✕</button>
+        <button class="dtl-tab-close" id="ar-close" aria-label="Close annotation report" title="Close annotation report">✕</button>
       </div>
       <div style="padding:12px;display:flex;flex-direction:column;gap:10px;background:var(--q-light);color:var(--q-text);overflow-y:auto;max-height:78vh;">
         <!-- Section 1: Tag Filters (Exhibit image016 #1) -->

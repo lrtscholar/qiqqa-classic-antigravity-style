@@ -70,12 +70,12 @@ export async function mountTearOffPortalWindow() {
         <div class="portal-header">
           <span>SIOYEK TEAR-OFF PORTAL · ${escapeHtml(docTitle.slice(0, 48))}</span>
           <div style="display:flex;gap:6px;align-items:center;">
-            <button class="btn" id="pw-prev">←</button>
+            <button class="btn" id="pw-prev" aria-label="Previous page" title="Previous page">←</button>
             <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));" id="pw-page">p.${pageNum} / ${totalPages}</span>
-            <button class="btn" id="pw-next">→</button>
-            <button class="btn" id="pw-zout">−</button>
+            <button class="btn" id="pw-next" aria-label="Next page" title="Next page">→</button>
+            <button class="btn" id="pw-zout" aria-label="Zoom out" title="Zoom out">−</button>
             <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));">${Math.round(scale * 100)}%</span>
-            <button class="btn" id="pw-zin">+</button>
+            <button class="btn" id="pw-zin" aria-label="Zoom in" title="Zoom in">+</button>
             <button class="btn" id="pw-theme">${theme === 'qiqqa' ? 'Dark' : 'Qiqqa Blue'}</button>
           </div>
         </div>

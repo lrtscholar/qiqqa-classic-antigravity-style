@@ -72,36 +72,32 @@ import { createDefaultSplitWorkspaceState } from './split_workspace';
 import type { SplitWorkspaceState } from './split_workspace';
 import { loadAppearanceSettings } from './theme_and_layout';
 import type { AppearanceSettings } from './theme_and_layout';
-import { onLocalStoreProblem, saveLocalJson } from './local_store';
+import { asRecord, loadLocalJson, onLocalStoreProblem, saveLocalJson } from './local_store';
 
 export const manualViewState = { activeChapterId: 'ch1', filterQuery: '' };
 
 type StudioTheme = 'qiqqa' | 'parchment' | 'dark';
 
 function loadSavedDocExtras(): Record<string, DocExtraUserMeta> {
-  try {
-    const raw = localStorage.getItem('folio_qiqqa_doc_extra_v5');
-    if (raw) return JSON.parse(raw) as Record<string, DocExtraUserMeta>;
-  } catch {
-    // ignore
-  }
-  return {};
+  return loadLocalJson(
+    'folio_qiqqa_doc_extra_v5',
+    'extra document details',
+    (v) => asRecord(v) as Record<string, DocExtraUserMeta> | null,
+    () => ({})
+  );
 }
 
 const WORD_DOC_STORAGE_KEY = 'folio_word_doc_v8';
 const WORKBOOK_STORAGE_KEY = 'folio_workbook_v8';
 
 function loadSavedWordDoc(docs: DocRecord[]): WordDocumentModelDto {
-  try {
-    const raw = localStorage.getItem(WORD_DOC_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as WordDocumentModelDto;
-      if (parsed && Array.isArray(parsed.blocks) && parsed.blocks.length > 0) return parsed;
-    }
-  } catch {
-    // ignore
-  }
-  return createDefaultWordDocument(docs);
+  // An empty document (no blocks) is a real saved state, not a reason to bring the sample back.
+  return loadLocalJson(
+    WORD_DOC_STORAGE_KEY,
+    'Word document',
+    (v) => (Array.isArray(asRecord(v)?.blocks) ? (v as WordDocumentModelDto) : null),
+    () => createDefaultWordDocument(docs)
+  );
 }
 
 export function saveWordDocToStorage(doc: WordDocumentModelDto) {
@@ -109,16 +105,16 @@ export function saveWordDocToStorage(doc: WordDocumentModelDto) {
 }
 
 function loadSavedWorkbook(docs: DocRecord[]): SpreadsheetWorkbookDto {
-  try {
-    const raw = localStorage.getItem(WORKBOOK_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as SpreadsheetWorkbookDto;
-      if (parsed && Array.isArray(parsed.sheets) && parsed.sheets.length > 0) return parsed;
-    }
-  } catch {
-    // ignore
-  }
-  return createDefaultSpreadsheet(docs);
+  // A workbook always has at least one sheet; anything else is kept aside as unreadable.
+  return loadLocalJson(
+    WORKBOOK_STORAGE_KEY,
+    'spreadsheet',
+    (v) => {
+      const sheets = asRecord(v)?.sheets;
+      return Array.isArray(sheets) && sheets.length > 0 ? (v as SpreadsheetWorkbookDto) : null;
+    },
+    () => createDefaultSpreadsheet(docs)
+  );
 }
 
 export function saveWorkbookToStorage(wb: SpreadsheetWorkbookDto) {
@@ -255,6 +251,11 @@ export interface AppState {
   connectorSettings: { token: string; allowZoteroConnector: boolean } | null;
   toast: string;
 }
+
+// Declared before `state` because building `state` loads the Configuration from this key. Declared
+// after it, the read hit the temporal dead zone, the error was swallowed, and saved Configuration
+// settings were never restored at startup.
+export const QCONFIG_KEY = 'folio_qiqqa_config_v1';
 
 export const state: AppState = {
   tab: 'start',
@@ -502,18 +503,19 @@ export function getSelectedDoc(): DocRecord {
   return state.docs.find((d) => d.id === state.selectedDocId) ?? state.docs[0];
 }
 
-export const QCONFIG_KEY = 'folio_qiqqa_config_v1';
 
 /** Classic Configuration (Novice/Expert, captions, startup options) persists across restarts. */
 function loadQiqqaConfig() {
   const base = createDefaultQiqqaConfigState();
-  try {
-    const raw = localStorage.getItem(QCONFIG_KEY);
-    if (raw) return { ...base, ...(JSON.parse(raw) as Partial<typeof base>) };
-  } catch {
-    /* fall back to defaults */
-  }
-  return base;
+  return loadLocalJson(
+    QCONFIG_KEY,
+    'Configuration settings',
+    (v) => {
+      const rec = asRecord(v);
+      return rec ? { ...base, ...(rec as Partial<typeof base>) } : null;
+    },
+    () => base
+  );
 }
 
 export function persistQiqqaConfig() {

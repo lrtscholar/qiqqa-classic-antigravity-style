@@ -2,7 +2,7 @@
 
 import type { DocRecord } from './bridge';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
-import { saveLocalJson } from './local_store';
+import { loadLocalJson, saveLocalJson } from './local_store';
 import { downloadBlobFile } from './home_pro_util';
 import { escapeHtml } from './html_util';
 
@@ -30,14 +30,13 @@ export function loadSmartCollections(): SmartLibraryCollection[] {
     { id: 'sc-unread', name: '📥 Unread Triage Inbox', query: '', stage: 'Unread' },
     { id: 'sc-annot', name: '🖍 Annotated & Highlighted', query: '', onlyAnnotated: true },
   ];
-  try {
-    const raw = localStorage.getItem(SMART_COLLECTIONS_KEY);
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as SmartLibraryCollection[];
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : defaults;
-  } catch {
-    return defaults;
-  }
+  // An empty list means the user removed every collection; only nothing stored gets the defaults.
+  return loadLocalJson(
+    SMART_COLLECTIONS_KEY,
+    'smart collections',
+    (v) => (Array.isArray(v) ? (v as SmartLibraryCollection[]) : null),
+    () => defaults
+  );
 }
 
 export function saveSmartCollections(cols: SmartLibraryCollection[]) {
@@ -124,7 +123,7 @@ export function openBatchCitekeyFormatterModal(opts: {
       <div class="qiqqa-modal-window qiqqa-modal-card" style="width:min(650px,94vw);">
         <div class="qiqqa-modal-titlebar">
           <span>🔑 JabRef-Style Batch Citekey Pattern Formatter (${opts.docs.length} Documents)</span>
-          <button class="aug-small-btn" id="ckf-close">✕</button>
+          <button class="aug-small-btn" id="ckf-close" aria-label="Close dialog" title="Close dialog">✕</button>
         </div>
         <div style="padding:14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:10px;">
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -387,7 +386,7 @@ export function openUniversalBibExchangeModal(opts: {
     <div class="qiqqa-modal-window qiqqa-modal-card" style="width:min(680px,94vw);">
       <div class="qiqqa-modal-titlebar">
         <span>⇄ Universal Bibliography Importer &amp; Portfolio Exporter (BibTeX / RIS / CSL-JSON / HTML)</span>
-        <button class="aug-small-btn" id="ubx-close">✕</button>
+        <button class="aug-small-btn" id="ubx-close" aria-label="Close dialog" title="Close dialog">✕</button>
       </div>
       <div style="padding:14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:12px;">
         <div style="padding:10px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:5px;">

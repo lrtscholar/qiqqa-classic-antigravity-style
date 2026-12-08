@@ -274,7 +274,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
               <div style="width:310px;border-left:2px solid var(--q-veryverydark);background:var(--q-surface);display:flex;flex-direction:column;">
                 <div style="padding:5px 8px;background:var(--q-base);border-bottom:1px solid var(--q-veryverydark);display:flex;justify-content:space-between;align-items:center;font-weight:700;">
                   <span>Synchronized Portal</span>
-                  <button class="aug-small-btn" id="pr-close-portal">✕</button>
+                  <button class="aug-small-btn" id="pr-close-portal" aria-label="Close portal" title="Close portal">✕</button>
                 </div>
                 <div style="padding:10px;overflow-y:auto;flex:1;">
                   ${
