@@ -2,6 +2,7 @@
 import type { DocRecord } from './bridge';
 import type { OfficeStatsPersistedState, SlideDeckPresetId, SlideItem } from './office_types';
 import { uid } from './office_util';
+import { preserveUnreadable, saveLocalJson } from './local_store';
 
 export const STORAGE_KEY = 'folio_office_stats_lab_v1';
 // ============================================================================
@@ -660,17 +661,14 @@ export function loadState(docs: DocRecord[]): OfficeStatsPersistedState {
       },
     };
   } catch {
+    preserveUnreadable(STORAGE_KEY, 'Writer, Calc, Slides and PRISMA data');
     return fallback;
   }
 }
 
 export function saveState(state: OfficeStatsPersistedState): void {
   setCurrentSampleContent(state.sampleContent);
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // Ignore storage quota errors cleanly
-  }
+  saveLocalJson(STORAGE_KEY, state, 'the Writer, Calc, Slides and PRISMA data');
 }
 
 export function isSampleContent(): boolean {

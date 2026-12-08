@@ -21,6 +21,7 @@ import {
   type DocExtraUserMeta,
   type DocumentMetadataPanelState,
 } from './qiqqa_widgets';
+import { copyTextReporting } from './copy_text';
 
 // ============================================================================
 // 1. EXPEDITION (`Qiqqa/Expedition/ExpeditionControl.xaml`)
@@ -360,8 +361,11 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
     const txt = themes
       .map((t, i) => `${i + 1}. ${t.top_terms.map(([w]) => w).join('; ') || t.label}`)
       .join('\n');
-    navigator.clipboard?.writeText(txt || 'Run Expedition first').catch(() => {});
-    ctx.onToast('Copied Expedition theme descriptions to clipboard');
+    if (!txt) {
+      ctx.onToast('No Expedition themes to copy yet. Run Expedition first.');
+      return;
+    }
+    void copyTextReporting(txt, 'Copied Expedition theme descriptions to clipboard', ctx.onToast);
   });
 
   container.querySelector('#exp-toggle-left')?.addEventListener('click', () => {

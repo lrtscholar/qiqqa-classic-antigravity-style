@@ -27,6 +27,7 @@ import {
   loadJournalAlertsState,
   RESEARCH_FIELDS,
   saveJournalAlertsState,
+  describePoolSyncFailure,
   syncAbdcAndNaturePoolInBackground,
   type JournalWorkItemDto,
   type PoolRankFilter,
@@ -41,6 +42,8 @@ import {
 } from './qiqqa_widgets';
 import { computeSmartReadingQueue } from './research_power_tools';
 import { mountAdaptiveSidebarStage, orderAndFilterSections } from './theme_and_layout';
+import { copyTextReporting } from './copy_text';
+import { saveLocalJson } from './local_store';
 
 /** Reader-facing name for a document kind (never the raw storage value). */
 function docKindLabel(kind: string): string {
@@ -275,11 +278,7 @@ export function loadHomeHubState(): HomeHubPersistedState {
 }
 
 export function saveHomeHubState(st: HomeHubPersistedState) {
-  try {
-    localStorage.setItem(HOME_HUB_STORAGE_KEY, JSON.stringify(st));
-  } catch {
-    // ignore
-  }
+  saveLocalJson(HOME_HUB_STORAGE_KEY, st, 'the Start page settings');
 }
 
 // Module-level Focus Sprint / Pomodoro Timer (ticks #sp-pomo-clock in-place with zero DOM flicker!)
@@ -1482,8 +1481,7 @@ function renderHomeHubGrid(
     if (ctx.onAppendQuoteToNotes) {
       ctx.onAppendQuoteToNotes(q.text, q.author);
     } else {
-      navigator.clipboard?.writeText(`"${q.text}" — ${q.author}`).catch(() => {});
-      ctx.onToast('Copied quote to clipboard');
+      void copyTextReporting(`"${q.text}" — ${q.author}`, 'Copied quote to clipboard', ctx.onToast);
     }
   });
   host.querySelector<HTMLInputElement>('#sp-sprint-intention')?.addEventListener('change', (e) => {
@@ -1766,7 +1764,7 @@ function renderHomeHubGrid(
     const res = await syncAbdcAndNaturePoolInBackground(journalState, { force: true });
     ctx.onToast(
       res.failed
-        ? `Sync failed: Crossref could not be reached. Your saved ${res.totalPool} article(s) are still available.`
+        ? describePoolSyncFailure(res)
         : res.addedCount > 0
           ? `Added ${res.addedCount} new Crossref articles (${res.totalPool} in local pool)`
           : `Local pool up to date (${res.totalPool} saved ABDC & Nature/Science articles)`

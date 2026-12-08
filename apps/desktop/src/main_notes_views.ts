@@ -316,7 +316,6 @@ export function renderBrainstormTabView(container: HTMLElement) {
         if (!wrote.ok) return;
         setToast(`Saved JSONCanvas 1.0 board -> ${outPath}`);
       } else {
-        navigator.clipboard?.writeText(payload).catch(() => {});
         triggerBrowserDownload(
           'brainstorm.canvas',
           new TextEncoder().encode(payload),

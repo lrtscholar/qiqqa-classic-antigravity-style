@@ -53,6 +53,8 @@ import {
   pickNativeFiles,
   pickNativeFolder,
   pickNativeSavePath,
+  describeReferencesJump,
+  findReferencesPage,
   studioCasUrl,
   triggerBrowserDownload,
   type DocRecord,
@@ -134,6 +136,7 @@ import {
   onVaultSyncStatus,
   openStudioVaultDialog,
 } from './studio_vault';
+import { saveLocalJson } from './local_store';
 import {
   applyUiCustomizationToDom,
   chordLabel,
@@ -171,6 +174,7 @@ import {
   saveSidebarLayouts,
   type WorkspacePresetId,
 } from './theme_and_layout';
+import { copyText, copyTextReporting } from './copy_text';
 
 // View modules reach these shell actions through app_shell.ts (function declarations are hoisted).
 bindAppShell({
@@ -315,7 +319,9 @@ export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?:
     }
   }
 
-  if (boot.due_cards && boot.due_cards.length > 0) {
+  // The vault's due list replaces the sample cards even when it is empty, so a desktop review
+  // never shows sample cards as if they were the user's own.
+  if (boot.due_cards) {
     state.srsCards = boot.due_cards.map((c) => ({
       id: c.id,
       deck_id: c.deck_id,
@@ -1112,11 +1118,7 @@ function mountPendingUnifiedBackupLibrary() {
 }
 
 export function saveDocExtrasToStorage() {
-  try {
-    localStorage.setItem('folio_qiqqa_doc_extra_v5', JSON.stringify(state.docExtras));
-  } catch {
-    // ignore storage quota
-  }
+  saveLocalJson('folio_qiqqa_doc_extra_v5', state.docExtras, 'the extra document details');
   observeResearchGraph();
 }
 
@@ -1998,13 +2000,17 @@ export async function runGroundedSearchQa(stayOnCrossSearch = false) {
     renderWorkspace();
     return;
   }
+  let desktopFailure = '';
   if (isTauriRuntime()) {
-    const res = await invokeDesktop<[SearchHitDto[], GroundedExcerptDto[]]>('search_grounded_qa', {
-      libraryId: state.activeLibraryId,
-      question: q,
-      maxExcerpts: 5,
-    });
-    if (res) {
+    const step = await desktopStep<[SearchHitDto[], GroundedExcerptDto[]]>(
+      'search_grounded_qa',
+      { libraryId: state.activeLibraryId, question: q, maxExcerpts: 5 },
+      'run the full-text search',
+      () => {}
+    );
+    if (!step.ok) desktopFailure = step.error;
+    else {
+      const res = step.value;
       state.groundedHits = res[0];
       state.groundedExcerpts = res[1];
       state.groundedDrawerOpen = !stayOnCrossSearch;
@@ -2045,7 +2051,11 @@ export async function runGroundedSearchQa(stayOnCrossSearch = false) {
   state.groundedDrawerOpen = !stayOnCrossSearch;
   if (!stayOnCrossSearch) openToolMdiTab('library');
   else renderWorkspace();
-  setToast(`Grounded extractive Q&A matched ${state.groundedExcerpts.length} passage(s)`);
+  setToast(
+    desktopFailure
+      ? `Full-text search failed (${desktopFailure}). Searched titles, abstracts and tags instead: ${state.groundedExcerpts.length} passage(s).`
+      : `Grounded extractive Q&A matched ${state.groundedExcerpts.length} passage(s)`
+  );
 }
 
 // ============================================================================
@@ -2353,8 +2363,7 @@ export async function handleGenerateAnnotationReport() {
         if (!wrote.ok) return;
         setToast(`Saved Annotation Report (${rep[0]} entries) -> ${outPath}`);
       } else {
-        navigator.clipboard?.writeText(rep[1]).catch(() => {});
-        setToast(`Copied Annotation Report (${rep[0]} entries) to clipboard`);
+        await copyTextReporting(rep[1], `Copied Annotation Report (${rep[0]} entries) to clipboard`, setToast);
       }
       return;
     }
@@ -2365,25 +2374,16 @@ export async function handleGenerateAnnotationReport() {
         `## ${d.title} (@${d.citekey})\n- Stage: ${d.reading_stage} | Rating: ${d.rating}/5\n- Key Excerpt: ${d.abstract_text}`
     )
     .join('\n\n');
-  navigator.clipboard?.writeText(report).catch(() => {});
-  setToast(`Copied Markdown Annotation Report across ${state.docs.length} documents`);
+  await copyTextReporting(report, `Copied Markdown Annotation Report across ${state.docs.length} documents`, setToast);
 }
 
 export async function handleOpenDocRefsSplit(docId: string) {
   const doc = state.docs.find((d) => d.id === docId);
   if (!doc) return;
-  let refPage = Math.max(1, doc.page_or_spine_cnt || 1);
-  if (isTauriRuntime()) {
-    const detected = await invokeDesktop<number | null>('detect_references_page', {
-      docId: doc.id,
-    });
-    if (detected && detected >= 1) refPage = detected;
-  }
+  const lookup = await findReferencesPage(doc.id, doc.page_or_spine_cnt || 1);
   openDocInReader(doc.id, state.pdfPageByDoc[doc.id] || 1, 'top-left');
-  cloneDocTab(doc.id, 'top-right', refPage);
-  setToast(
-    `Split Same Paper in DualTabbedLayout · Right pane jumped to References (p.${refPage})`
-  );
+  cloneDocTab(doc.id, 'top-right', lookup.page);
+  setToast(`Split Same Paper in DualTabbedLayout · ${describeReferencesJump(lookup, 'Right pane')}`);
 }
 
 export function saveHighlightAndNote(doc: DocRecord, quote: string, colorHex: string, loc: string) {
@@ -2487,7 +2487,7 @@ export function openSnifferForDoc(doc?: DocRecord, initialQuery?: string) {
   openToolMdiTab('sniffer', 'BibTeX Sniffer', 'sniffer');
 }
 
-export function insertCitationIntoManuscriptAndWord(formatted: string, citekeys: string[]) {
+export async function insertCitationIntoManuscriptAndWord(formatted: string, citekeys: string[]) {
   const today = localYmd();
   for (const ck of citekeys) {
     const d = state.docs.find((x) => x.citekey === ck);
@@ -2500,8 +2500,12 @@ export function insertCitationIntoManuscriptAndWord(formatted: string, citekeys:
   const inlineCitationText = `${formatted} ${citekeys.map((k) => `[@${k}]`).join(' ')}`;
   insertTextIntoWordModelAtCursor(state.wordDoc, inlineCitationText);
   saveWordDocToStorage(state.wordDoc);
-  navigator.clipboard?.writeText(formatted).catch(() => {});
-  setToast(`Inserted ${formatted} into Word (.docx) & Typst manuscript (and copied to clipboard)`);
+  const copied = await copyText(formatted);
+  setToast(
+    copied.ok
+      ? `Inserted ${formatted} into Word (.docx) & Typst manuscript (and copied to clipboard)`
+      : `Inserted ${formatted} into Word (.docx) & Typst manuscript. It was not copied to the clipboard: ${copied.error}`
+  );
   if (state.tab !== 'reader') {
     renderWorkspace();
   } else {
@@ -2933,11 +2937,7 @@ function renderSplitStudioView(container: HTMLElement) {
     },
     onToast: (msg) => setToast(msg),
     onPersistState: () => {
-      try {
-        localStorage.setItem('folio_split_workspace_v1', JSON.stringify(state.splitWorkspace));
-      } catch {
-        // Ignore storage quota errors
-      }
+      saveLocalJson('folio_split_workspace_v1', state.splitWorkspace, 'the split workspace layout');
     },
   });
 }

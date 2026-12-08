@@ -18,6 +18,7 @@ import {
 } from './keymap_core';
 import { openPopupBelowButton } from './qiqqa_widgets';
 import { escapeHtml, openStudioModal } from './ui_modal';
+import { saveLocalJson } from './local_store';
 import {
   HIDEABLE_SUITES,
   hiddenElementSelector,
@@ -57,11 +58,7 @@ export function loadUiCustomization(): UiCustomization {
 export function saveUiCustomization(next: UiCustomization) {
   cached = next;
   cachedKeymap = null;
-  try {
-    localStorage.setItem(UI_KEY, JSON.stringify(next));
-  } catch {
-    // ignore quota
-  }
+  saveLocalJson(UI_KEY, next, 'the workspace customization');
   applyUiCustomizationToDom();
   for (const l of changeListeners) l();
 }

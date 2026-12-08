@@ -14,6 +14,7 @@ import {
   type DeepOcrSettings,
   type DeepOcrTask,
 } from './deep_ocr_core';
+import { saveLocalJson } from './local_store';
 
 const STORAGE_KEY = 'folio_deep_ocr_v1';
 
@@ -27,11 +28,8 @@ export function loadDeepOcrSettings(): DeepOcrSettings {
 }
 
 export function saveDeepOcrSettings(s: DeepOcrSettings): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(normalizeDeepOcrSettings(s)));
-  } catch {
-    // Storage full or blocked: the settings stay for this session only.
-  }
+  // On failure the settings still apply for this session, and the user is told.
+  saveLocalJson(STORAGE_KEY, normalizeDeepOcrSettings(s), 'the Deep OCR settings');
 }
 
 function networkErrorMessage(settings: DeepOcrSettings, base: string): string {

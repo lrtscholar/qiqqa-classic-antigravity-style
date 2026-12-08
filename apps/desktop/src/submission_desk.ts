@@ -22,6 +22,7 @@ import {
 } from './submission_desk_core';
 import { triggerBrowserDownload } from './bridge';
 import { escapeHtml } from './ui_modal';
+import { saveLocalJson } from './local_store';
 import { ABDC_2025_ANNOUNCEMENT_URL, FLAGSHIP_JOURNALS, RESEARCH_FIELDS } from './journal_alerts';
 import {
   assessJournalFit,
@@ -79,11 +80,7 @@ export function loadDesk(): DeskState {
 }
 
 function saveDesk(d: DeskState) {
-  try {
-    localStorage.setItem(DESK_KEY, JSON.stringify(d));
-  } catch {
-    // ignore quota
-  }
+  saveLocalJson(DESK_KEY, d, 'the Submission Desk');
 }
 
 interface WriterProSnapshot {

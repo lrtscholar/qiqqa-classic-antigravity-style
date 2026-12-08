@@ -441,18 +441,21 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
         ctx.onToast('Add at least one [@citekey] in the Word document first');
         return;
       }
+      let desktopFailure = '';
       if (isTauriRuntime()) {
-        const res = await invokeDesktop<[string[], string[]]>('render_library_csl_preview', {
-          libraryId: ctx.libraryId,
-          citekeys: keys,
-          numeric: numericStyle,
-        });
-        if (res) {
-          cslPreviewLines = res[1];
-          ctx.onToast(`Formatted ${res[1].length} CSL bibliography entries via Rust Hayagriva`);
+        const res = await desktopStep<[string[], string[]]>(
+          'render_library_csl_preview',
+          { libraryId: ctx.libraryId, citekeys: keys, numeric: numericStyle },
+          'format the bibliography',
+          () => {}
+        );
+        if (res.ok) {
+          cslPreviewLines = res.value[1];
+          ctx.onToast(`Formatted ${res.value[1].length} CSL bibliography entries via Rust Hayagriva`);
           render();
           return;
         }
+        desktopFailure = res.error;
       }
       cslPreviewLines = keys.map((k, i) => {
         const d = ctx.docs.find((x) => x.citekey === k);
@@ -462,7 +465,11 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
             ? `${d.authors_display} (${d.year}). ${d.title}. ${d.venue}.`
             : k;
       });
-      ctx.onToast(`Previewed ${cslPreviewLines.length} citation(s)`);
+      ctx.onToast(
+        desktopFailure
+          ? `The CSL formatter failed (${desktopFailure}). Showing a plain preview of ${cslPreviewLines.length} citation(s) instead.`
+          : `Previewed ${cslPreviewLines.length} citation(s) in plain form (the CSL formatter runs in the desktop app)`
+      );
       render();
     });
 
