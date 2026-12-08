@@ -1,4 +1,5 @@
 // The app shell's in-memory state, its stored pieces (doc extras, Word document, workbook, Classic configuration) and tiny shared helpers.
+import { escapeHtml } from './html_util';
 import { isTauriRuntime } from './bridge';
 import type {
   AudioRecordingItem,
@@ -495,13 +496,7 @@ onLocalStoreProblem((message) => {
   setToast(message);
 });
 
-export function escapeHtml(s: string): string {
-  return s
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
+export { escapeHtml };
 
 export function getSelectedDoc(): DocRecord {
   return state.docs.find((d) => d.id === state.selectedDocId) ?? state.docs[0];

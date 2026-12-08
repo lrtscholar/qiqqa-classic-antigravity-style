@@ -10,7 +10,8 @@ import {
 } from './bridge';
 import { renderEpubChapterHtml } from './epub_reader';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
-import { escapeHtml, type SplitPaneConfig, type SplitWorkspaceHostCtx } from './split_workspace_state';
+import { type SplitPaneConfig, type SplitWorkspaceHostCtx } from './split_workspace_state';
+import { escapeHtml } from './html_util';
 
 export function mountDocSplitPane(
   controlsEl: HTMLElement,

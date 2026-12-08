@@ -1,12 +1,5 @@
 // Shared helpers for the Home, Library and Reader Pro modules: null-safe HTML escaping and file downloads.
 
-export function escapeHtml(s: string): string {
-  return (s ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
 
 export function downloadBlobFile(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
   const blob = new Blob([content], { type: mime });

@@ -52,13 +52,6 @@ export interface SplitWorkspaceHostCtx {
   onPersistState: () => void;
 }
 
-export function escapeHtml(s: string): string {
-  return s
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
 
 export function createDefaultSplitWorkspaceState(
   docs: DocRecord[],

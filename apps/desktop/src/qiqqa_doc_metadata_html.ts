@@ -1,6 +1,6 @@
 // DocumentMetadataControlsPanel markup: tab strip, Properties, Annotations and Preview tab bodies.
 
-import { escapeHtml } from './html_util';
+import { escapeHtml, safeUrl } from './html_util';
 import { hexToRgba, QIQQA_BIBTEX_TYPES, QIQQA_READING_STAGES } from './qiqqa_widgets_core';
 import type { DmPanelCtx } from './qiqqa_doc_metadata_panel';
 
@@ -239,7 +239,7 @@ export function renderDmPanelHtml(dc: DmPanelCtx): string {
                           </div>
                           ${ba.text ? `<div style="margin-top:2px;">${escapeHtml(ba.text)}</div>` : ''}
                           ${ba.tags.length > 0 ? `<div style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-link);margin-top:2px;">#${ba.tags.map(escapeHtml).join(' #')}</div>` : ''}
-                          ${ba.imageDataUrl && !ba.suppressImage ? `<img src="${ba.imageDataUrl}" alt="Box snapshot" style="max-width:100%;max-height:56px;margin-top:4px;border:1px solid #cbd5e1;" />` : ''}
+                          ${ba.imageDataUrl && !ba.suppressImage ? `<img src="${escapeHtml(safeUrl(ba.imageDataUrl, true))}" alt="Box snapshot" style="max-width:100%;max-height:56px;margin-top:4px;border:1px solid #cbd5e1;" />` : ''}
                         </div>`
                       ),
                       ...docHighlights.map(

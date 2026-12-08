@@ -2,7 +2,7 @@
 
 import type { DocRecord } from './bridge';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
-import { escapeHtml } from './home_pro_util';
+import { escapeHtml } from './html_util';
 import { estimateReadingMinutes } from './library_pro';
 
 // ============================================================================

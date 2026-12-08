@@ -270,9 +270,14 @@ export function wireSearchBox(rv: ReaderSession) {
 function highlightTermHtml(snippet: string, term: string): string {
   const clean = term.trim();
   if (!clean) return escapeHtml(snippet);
-  const rx = new RegExp(`(${clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'ig');
-  return escapeHtml(snippet).replace(
-    rx,
-    '<strong style="color:var(--accent-danger, #dc2626);background:rgba(250,204,21,0.32);padding:0 2px;border-radius:2px;">$1</strong>'
-  );
+  const rx = new RegExp(`(${clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'i');
+  // Split the raw text and escape each piece, so the term never matches inside an entity.
+  return snippet
+    .split(rx)
+    .map((part, i) =>
+      i % 2 === 0
+        ? escapeHtml(part)
+        : `<strong style="color:var(--accent-danger, #dc2626);background:rgba(250,204,21,0.32);padding:0 2px;border-radius:2px;">${escapeHtml(part)}</strong>`
+    )
+    .join('');
 }

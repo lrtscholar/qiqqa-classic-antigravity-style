@@ -2,6 +2,7 @@
 // 1. Sioyek Portals (`?view=portal&doc=<id>&page=<n>`)
 // 2. Popped-Out Split Workspace Panes (`?view=pane&kind=doc|word|sheet|note|ink|citnet&lib=...`)
 
+import { escapeHtml } from './html_util';
 import {
   invokeDesktop,
   isTauriRuntime,
@@ -28,13 +29,6 @@ import {
   type SplitWorkspaceHostCtx,
 } from './split_workspace';
 
-function escapeHtml(s: string): string {
-  return s
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
 
 export function isPortalWindowMode(): boolean {
   const params = new URLSearchParams(window.location.search);

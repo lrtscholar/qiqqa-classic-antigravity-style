@@ -1,4 +1,5 @@
 // HTML helpers and the lab's theme-aware stylesheet.
+import { escapeHtml } from './html_util';
 import { tokenizeContentWords } from './cpu_lab_search';
 import { copyTextReporting } from './copy_text';
 
@@ -6,14 +7,7 @@ import { copyTextReporting } from './copy_text';
 // HTML Helpers & Idempotent Theme-Aware Style Injection
 // ============================================================================
 
-export function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+export { escapeHtml };
 
 export function highlightQueryTermsHtml(text: string, query: string): string {
   const safe = escapeHtml(text);

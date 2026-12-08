@@ -1,6 +1,6 @@
 // Core studio feature catalog and the interactive feature atlas modal.
 
-import { escapeHtml } from './home_pro_util';
+import { escapeHtml } from './html_util';
 
 // ============================================================================
 // 6. Core Studio Feature Catalog & Interactive 300+ Feature Atlas Modal

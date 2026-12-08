@@ -3,7 +3,8 @@
 import type { DocRecord } from './bridge';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { saveLocalJson } from './local_store';
-import { downloadBlobFile, escapeHtml } from './home_pro_util';
+import { downloadBlobFile } from './home_pro_util';
+import { escapeHtml } from './html_util';
 
 // ============================================================================
 // 4. Library Pro: Smart Collections, Batch Citekey Formatter, CSL-JSON/RIS/BibTeX

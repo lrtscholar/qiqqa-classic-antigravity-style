@@ -60,6 +60,8 @@ blake3 = "1.8"
 # LAN sync transport encryption (X25519 key agreement + ChaCha20-Poly1305 frames)
 x25519-dalek = "3.0"
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+# LAN pairing: password-authenticated key exchange, so a captured handshake cannot be used to guess the code offline
+spake2 = "0.4"
 sha1 = "0.10"
 aes = "0.8"
 cbc = "0.1"

@@ -4,7 +4,8 @@ import { checkCitationLink } from './citation_link';
 import { invokeDesktopOrThrow, isTauriRuntime, type CitationNetworkDto } from './bridge';
 import { drawLiveCitationNetwork, type RenderedGraphNode } from './discovery';
 import { copyText } from './copy_text';
-import { escapeHtml, type SplitPaneConfig, type SplitWorkspaceHostCtx } from './split_workspace_state';
+import { type SplitPaneConfig, type SplitWorkspaceHostCtx } from './split_workspace_state';
+import { escapeHtml } from './html_util';
 
 export function mountCitationMapSplitPane(
   controlsEl: HTMLElement,

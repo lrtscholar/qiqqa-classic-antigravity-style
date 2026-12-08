@@ -1,7 +1,7 @@
 // Qiqqa PDFAnnotationEditorControl dialog ("Edit Annotation").
 
 import { type DocRecord } from './bridge';
-import { escapeHtml } from './html_util';
+import { escapeHtml, safeUrl } from './html_util';
 import type { PdfBoxAnnotationItem } from './qiqqa_doc_extra';
 import { QIQQA_HIGHLIGHT_COLOURS } from './qiqqa_widgets_core';
 
@@ -111,7 +111,7 @@ export function openQiqqaAnnotationEditorDialog(opts: {
             ${
               box.imageDataUrl || box.extractedText
                 ? `<div style="display:grid;grid-template-columns:${box.imageDataUrl ? '120px 1fr' : '1fr'};gap:8px;padding:6px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:3px;max-height:96px;overflow:auto;">
-                    ${box.imageDataUrl ? `<img src="${box.imageDataUrl}" alt="Box crop" style="max-width:116px;max-height:80px;border:1px solid #94a3b8;object-fit:contain;background:#fff;" />` : ''}
+                    ${box.imageDataUrl ? `<img src="${escapeHtml(safeUrl(box.imageDataUrl, true))}" alt="Box crop" style="max-width:116px;max-height:80px;border:1px solid #94a3b8;object-fit:contain;background:#fff;" />` : ''}
                     <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);line-height:1.4;">${escapeHtml((box.extractedText || '(No underlying text detected in box)').slice(0, 260))}</div>
                   </div>`
                 : ''

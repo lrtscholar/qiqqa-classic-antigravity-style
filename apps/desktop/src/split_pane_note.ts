@@ -1,7 +1,8 @@
 // Split workspace note pane: Markdown note editor in a split pane.
 
 import { desktopStep, isTauriRuntime, type NoteRecord } from './bridge';
-import { escapeHtml, type SplitPaneConfig, type SplitWorkspaceHostCtx } from './split_workspace_state';
+import { type SplitPaneConfig, type SplitWorkspaceHostCtx } from './split_workspace_state';
+import { escapeHtml } from './html_util';
 
 export function mountNoteSplitPane(
   controlsEl: HTMLElement,

@@ -1,4 +1,5 @@
 // Small helpers shared by the knowledge suites: ids, HTML escaping, local dates, downloads.
+import { escapeHtml } from './html_util';
 
 export const BUILTIN_VAULT_FOLDERS = [
   '00 Inbox / Fleeting',
@@ -13,14 +14,7 @@ export function uid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${rand}`;
 }
 
-export function escapeHtml(raw: string): string {
-  return raw
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+export { escapeHtml };
 
 export function todayIsoDate(): string {
   const d = new Date();

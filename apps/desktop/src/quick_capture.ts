@@ -3,7 +3,7 @@
 import type { DocRecord } from './bridge';
 import { copyTextReporting } from './copy_text';
 import { loadFocusProductivityState, saveFocusProductivityState } from './focus_productivity';
-import { escapeHtml } from './home_pro_util';
+import { escapeHtml } from './html_util';
 
 // ============================================================================
 // 3. Global Quick-Capture Scratchpad Modal (`Alt+N` from anywhere!)

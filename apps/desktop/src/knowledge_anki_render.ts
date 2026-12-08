@@ -6,6 +6,7 @@ import { renderObsidianMarkdownToHtml } from './knowledge_markdown';
 import { computeAnkiStreakDays } from './knowledge_actions';
 import type { AnkiCardExtraMeta, AnkiSuiteState, OcclusionDiagramPreset, VaultNote } from './knowledge_types';
 import { escapeHtml, offsetIsoDate, todayIsoDate } from './knowledge_util';
+import { safeUrl } from './html_util';
 
 // ============================================================================
 // SUB-SUITE 3: ANKI & FSRS-6 SPACED-REPETITION MASTERY STUDIO
@@ -36,7 +37,7 @@ export function buildOcclusionBackdropSvg(
   customImageUrl?: string
 ): string {
   if (preset === 'custom_image' && customImageUrl) {
-    return `<img src="${escapeHtml(customImageUrl)}" alt="Occlusion Diagram" style="width:100%;height:100%;object-fit:contain;pointer-events:none;" />`;
+    return `<img src="${escapeHtml(safeUrl(customImageUrl, true))}" alt="Occlusion Diagram" style="width:100%;height:100%;object-fit:contain;pointer-events:none;" />`;
   }
   if (preset === 'transformer_attention') {
     return `<svg viewBox="0 0 560 315" style="width:100%;height:100%;pointer-events:none;">

@@ -1,4 +1,5 @@
 // Ink & digital paper view: notebooks, pages, pen/lasso tools, undo/redo and audio-synced notes.
+import { safeUrl } from './html_util';
 import { escapeHtml, setToast, state } from './app_state';
 import type { AppState } from './app_state';
 import { shell } from './app_shell';
@@ -212,7 +213,7 @@ export function renderInkView(container: HTMLElement) {
       <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));" id="audio-time-label">${(state.audioPlayheadMs / 1000).toFixed(1)}s / ${(state.audioDurationMs / 1000).toFixed(1)}s</span>
       ${
         state.recordedAudioUrl
-          ? `<audio id="ink-lecture-audio" controls src="${escapeHtml(state.recordedAudioUrl)}" style="height:26px;"></audio>`
+          ? `<audio id="ink-lecture-audio" controls src="${escapeHtml(safeUrl(state.recordedAudioUrl, true))}" style="height:26px;"></audio>`
           : `<span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">Scrub or record audio synced to ink strokes</span>`
       }
     </div>
