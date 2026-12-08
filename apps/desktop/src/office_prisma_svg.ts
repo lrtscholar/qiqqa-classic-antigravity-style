@@ -240,7 +240,7 @@ export function buildRob2TrafficLightSvg(rows: RoB2StudyRow[]): string {
   </svg>`;
 }
 
-export function buildForestPlotSvg(meta: MetaAnalysisOutput, measureLabel: string, nullValue: number, modelLabel: string): string {
+export function buildForestPlotSvg(meta: MetaAnalysisOutput, measureLabel: string, nullValue: number, modelLabel: string, showPrediction = true): string {
   const rowH = 28;
   const topH = 54;
   const botH = 82;
@@ -251,8 +251,8 @@ export function buildForestPlotSvg(meta: MetaAnalysisOutput, measureLabel: strin
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="140"><text x="370" y="70" text-anchor="middle" fill="#64748b">Include at least 1 study to render Forest Plot.</text></svg>`;
   }
 
-  const allLows = [...meta.studies.map((s) => s.ciLow), meta.predLow, nullValue - 0.2];
-  const allHighs = [...meta.studies.map((s) => s.ciHigh), meta.predHigh, nullValue + 0.2];
+  const allLows = [...meta.studies.map((s) => s.ciLow), ...(showPrediction ? [meta.predLow] : []), nullValue - 0.2];
+  const allHighs = [...meta.studies.map((s) => s.ciHigh), ...(showPrediction ? [meta.predHigh] : []), nullValue + 0.2];
   const xMin = Math.min(...allLows) - 0.15;
   const xMax = Math.max(...allHighs) + 0.15;
   const plotL = 195;
@@ -306,7 +306,7 @@ export function buildForestPlotSvg(meta: MetaAnalysisOutput, measureLabel: strin
 
     <line x1="12" y1="${sumY - 12}" x2="${w - 12}" y2="${sumY - 12}" stroke="#cbd5e1"/>
     <!-- 95% Prediction Interval Whiskers + Pooled Diamond -->
-    <line x1="${pL.toFixed(1)}" y1="${sumY}" x2="${pR.toFixed(1)}" y2="${sumY}" stroke="#dc2626" stroke-width="1.3" stroke-dasharray="2 2"/>
+    <line x1="${pL.toFixed(1)}" y1="${sumY}" x2="${pR.toFixed(1)}" y2="${sumY}" stroke="#dc2626" stroke-width="1.3" stroke-dasharray="2 2"${showPrediction ? '' : ' display="none"'}/>
     <polygon points="${diamondPts}" fill="#dc2626"/>
     <text x="14" y="${sumY + 4}" font-size="12" font-weight="700" fill="#991b1b">Pooled (k = ${meta.k})</text>
     <text x="520" y="${sumY + 4}" font-size="11.5" font-weight="700" font-family="monospace" fill="#991b1b">${fmtNum(meta.pooled, 2)} [${fmtNum(meta.ciLow, 2)}, ${fmtNum(meta.ciHigh, 2)}]</text>
@@ -316,7 +316,7 @@ export function buildForestPlotSvg(meta: MetaAnalysisOutput, measureLabel: strin
     <line x1="${plotL}" y1="${sumY + 18}" x2="${plotR}" y2="${sumY + 18}" stroke="#475569"/>
     ${ticks.map((tk) => `<text x="${sx(tk).toFixed(1)}" y="${sumY + 32}" text-anchor="middle" font-size="11" fill="#475569">${tk.toFixed(tickDec)}</text>`).join('')}
     <text x="14" y="${h - 12}" font-size="11" fill="#334155">
-      Heterogeneity: Q(${meta.qDf}) = ${fmtNum(meta.qStat, 2)} (p ${fmtP(meta.qPValue)}), I² = ${fmtNum(meta.i2Pct, 1)}%, τ² = ${fmtNum(meta.tau2, 4)} | Test of overall effect: z = ${fmtNum(meta.zStat, 2)} (p ${fmtP(meta.pValue)})
+      Heterogeneity: Q(${meta.qDf}) = ${fmtNum(meta.qStat, 2)} (p ${fmtP(meta.qPValue)}), I² = ${fmtNum(meta.i2Pct, 1)}%, τ² = ${fmtNum(meta.tau2, 4)} | Test of overall effect: ${meta.testKind === 't' ? `t(${meta.testDf})` : 'z'} = ${fmtNum(meta.zStat, 2)} (p ${fmtP(meta.pValue)})
     </text>
   </svg>`;
 }

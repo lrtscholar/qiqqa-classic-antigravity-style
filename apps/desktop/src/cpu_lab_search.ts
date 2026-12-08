@@ -231,7 +231,8 @@ export interface ExtendedSemanticSearchOpts {
   rrfK?: number;
   docFilterId?: string;
   tagFilter?: string;
-  overrideQueryVec?: Float32Array;
+  /** Vectors from the user's local embedding model (query and every passage, same model). */
+  liveVectors?: { queryVec: Float32Array; byPassageId: Map<string, Float32Array> };
 }
 
 export function semanticSearchCorpus(
@@ -251,11 +252,18 @@ export function runHybridSearchDetailed(
   query: string,
   items: DocPassageInput[],
   opts?: ExtendedSemanticSearchOpts
-): { hits: SemanticPassageHit[]; totalPassages: number; elapsedMs: number; queryConcepts: string[] } {
+): {
+  hits: SemanticPassageHit[];
+  totalPassages: number;
+  elapsedMs: number;
+  queryConcepts: string[];
+  /** Which vectors produced the dense scores: the local model's or the built-in hashed ones. */
+  denseSource: 'model' | 'hashed';
+} {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const trimmedQuery = (query || '').trim();
   if (!trimmedQuery || items.length === 0) {
-    return { hits: [], totalPassages: 0, elapsedMs: 0, queryConcepts: [] };
+    return { hits: [], totalPassages: 0, elapsedMs: 0, queryConcepts: [], denseSource: 'hashed' };
   }
 
   const dim: MatryoshkaDim = opts?.dim ?? 256;
@@ -279,7 +287,7 @@ export function runHybridSearchDetailed(
 
   const passages = buildCorpusPassages(filteredItems);
   if (passages.length === 0) {
-    return { hits: [], totalPassages: 0, elapsedMs: 0, queryConcepts: [] };
+    return { hits: [], totalPassages: 0, elapsedMs: 0, queryConcepts: [], denseSource: 'hashed' };
   }
 
   const { stems: qStems } = tokenizeContentWords(trimmedQuery);
@@ -322,10 +330,12 @@ export function runHybridSearchDetailed(
   }
 
   const prefix = formatEmbeddingGemmaTaskPrefix(task);
-  const qVec =
-    opts?.overrideQueryVec && opts.overrideQueryVec.length === dim
-      ? opts.overrideQueryVec
-      : computePaperMatryoshkaEmbedding(trimmedQuery, dim, prefix);
+  // Model vectors are used only when every passage has one of the query's length; mixing them with
+  // hashed vectors would compare numbers from two unrelated spaces.
+  const live = opts?.liveVectors;
+  const useLive =
+    !!live && passages.every((p) => live.byPassageId.get(p.id)?.length === live.queryVec.length);
+  const qVec = useLive && live ? live.queryVec : computePaperMatryoshkaEmbedding(trimmedQuery, dim, prefix);
 
   interface CandidateScore {
     passage: IndexedPassage;
@@ -339,7 +349,7 @@ export function runHybridSearchDetailed(
   }
 
   const candidates: CandidateScore[] = passages.map((p) => {
-    const pVec = getCachedPassageEmbedding(p, dim);
+    const pVec = (useLive && live ? live.byPassageId.get(p.id) : undefined) ?? getCachedPassageEmbedding(p, dim);
     const denseScore = dotCosine(qVec, pVec);
 
     // Multi-field BM25F score (title=2.6x, meta/tags=1.9x, body=1.0x)
@@ -405,7 +415,11 @@ export function runHybridSearchDetailed(
   // Relevance floor: a passage with no keyword hit and only a faint word-vector overlap is noise,
   // so it is left out rather than padded into the list.
   const MIN_DENSE_WITHOUT_KEYWORDS = 0.15;
-  const relevant = candidates.filter((c) => c.bm25Score > 0 || c.denseScore >= MIN_DENSE_WITHOUT_KEYWORDS);
+  // Neural model cosines sit high even for unrelated text, so with model vectors a passage without
+  // keywords stays only if it is among the closest by meaning.
+  const relevant = candidates.filter((c) =>
+    c.bm25Score > 0 || (useLive ? c.denseRank <= topK : c.denseScore >= MIN_DENSE_WITHOUT_KEYWORDS)
+  );
 
   // Pool top candidates before MMR diversification
   const poolSize = Math.min(relevant.length, Math.max(topK * 4, 32));
@@ -454,7 +468,7 @@ export function runHybridSearchDetailed(
     bm25Score: Number(c.bm25Score.toFixed(4)),
     rrfScore: Number(c.rrfScore.toFixed(5)),
     matchedConcepts: c.matchedConcepts,
-    passageMatched: [...qStemSet].some((st) => c.passage.bodyTf.has(st)),
+    passageMatched: [...qStemSet].some((st) => c.passage.bodyTf.has(st)) || (useLive && c.denseRank <= topK),
   }));
 
   const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -463,6 +477,7 @@ export function runHybridSearchDetailed(
     totalPassages: passages.length,
     elapsedMs: Number(Math.max(0.05, t1 - t0).toFixed(2)),
     queryConcepts: qConceptSynsets.map((c) => c.label),
+    denseSource: useLive ? 'model' : 'hashed',
   };
 }
 

@@ -7,7 +7,6 @@ import {
   computePaperMatryoshkaEmbedding,
   detectMatchingConceptSynsets,
   dotCosine,
-  formatEmbeddingGemmaTaskPrefix,
   safeCitekey,
   tokenizeContentWords,
 } from './cpu_lab_search';
@@ -72,7 +71,7 @@ export function assembleThematicRelatedWork(
 
   const docVecs = chosenItems.map((it) => {
     const txt = `title: ${it.doc.title} | text: ${it.doc.abstract_text || ''} ${(it.doc.tags ?? []).join(' ')}`;
-    return computePaperMatryoshkaEmbedding(txt, dim, formatEmbeddingGemmaTaskPrefix('clustering'));
+    return computePaperMatryoshkaEmbedding(txt, dim);
   });
 
   // Agglomerative average-linkage cosine clustering

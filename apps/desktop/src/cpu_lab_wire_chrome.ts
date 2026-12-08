@@ -1,5 +1,6 @@
 // CPU lab wiring for the tab chrome: drawer toggles, tool tabs, feature catalog and the local model connector.
 
+import { clearLiveEmbeddingCache, embedServerKey } from './cpu_lab_live_embed';
 import { pingLocalCpuEndpoint } from './cpu_lab_model';
 import { saveLabState } from './cpu_lab_state';
 import type { CpuAiLabPersistedState } from './cpu_lab_state';
@@ -73,14 +74,28 @@ export function wireCpuLabConnector({
   ctx,
   renderAll,
   state,
+  onEmbedServerChanged,
 }: {
   container: HTMLElement;
   ctx: CpuSemanticLlmCtx;
   renderAll: () => void;
   state: CpuAiLabPersistedState;
+  /** Called when cached model vectors no longer match the configured server (or are switched off). */
+  onEmbedServerChanged?: () => void;
 }) {
+  const embedKeyNow = (): string =>
+    state.connector.enabled && state.connector.useLiveEmbeddings
+      ? embedServerKey(state.connector)
+      : '';
+  const afterChange = (before: string): void => {
+    if (embedKeyNow() !== before) {
+      clearLiveEmbeddingCache();
+      onEmbedServerChanged?.();
+    }
+  };
   // Local CPU Connector controls
   const syncConnectorInputs = (): void => {
+    const before = embedKeyNow();
     const prov = container.querySelector<HTMLSelectElement>('#cai-conn-provider');
     const url = container.querySelector<HTMLInputElement>('#cai-conn-url');
     const chatM = container.querySelector<HTMLInputElement>('#cai-conn-chat-model');
@@ -98,10 +113,12 @@ export function wireCpuLabConnector({
     if (en) state.connector.enabled = en.checked;
     if (le) state.connector.useLiveEmbeddings = le.checked;
     saveLabState(state);
+    afterChange(before);
   };
 
   container.querySelector('#cai-conn-provider')?.addEventListener('change', (ev) => {
     const nextProv = (ev.target as HTMLSelectElement).value as 'ollama' | 'openai_compat';
+    const before = embedKeyNow();
     state.connector.provider = nextProv;
     if (nextProv === 'ollama' && state.connector.endpointUrl.includes('8080')) {
       state.connector.endpointUrl = 'http://127.0.0.1:11434';
@@ -109,6 +126,7 @@ export function wireCpuLabConnector({
       state.connector.endpointUrl = 'http://127.0.0.1:8080/v1';
     }
     saveLabState(state);
+    afterChange(before);
     renderAll();
   });
   ['#cai-conn-url', '#cai-conn-chat-model', '#cai-conn-embed-model', '#cai-conn-threads', '#cai-conn-ctx', '#cai-conn-enabled', '#cai-conn-live-emb'].forEach(
@@ -117,14 +135,17 @@ export function wireCpuLabConnector({
   container.querySelectorAll<HTMLButtonElement>('[data-model-preset]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const m = btn.dataset.modelPreset ?? '';
+      const before = embedKeyNow();
       if (m.includes('embed')) state.connector.embedModel = m;
       else state.connector.chatModel = m;
       saveLabState(state);
+      afterChange(before);
       renderAll();
     });
   });
   container.querySelector('#cai-btn-ping-endpoint')?.addEventListener('click', async () => {
     syncConnectorInputs();
+    const before = embedKeyNow();
     ctx.onToast(`Testing local CPU endpoint (${state.connector.endpointUrl})...`);
     const res = await pingLocalCpuEndpoint(state.connector);
     state.connector.lastPingMs = res.latencyMs;
@@ -133,6 +154,7 @@ export function wireCpuLabConnector({
     if (res.models.length > 0) state.connector.discoveredModels = res.models;
     if (res.online) state.connector.enabled = true;
     saveLabState(state);
+    afterChange(before);
     ctx.onToast(res.message);
     renderAll();
   });

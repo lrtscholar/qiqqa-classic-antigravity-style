@@ -48,6 +48,31 @@ impl StudioStore {
         Ok(())
     }
 
+    /// Creates the review project a synced decision belongs to when this device has never opened
+    /// screening (projects are created locally, not synced). Leaves an existing project alone.
+    pub fn ensure_review_project(&self, project_id: &str, doc_id: &str, now_ms: i64) -> Result<()> {
+        let library_id: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT library_id FROM documents WHERE id = ?1",
+                params![doc_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let library_id = library_id.unwrap_or_else(|| {
+            project_id
+                .strip_prefix("review-")
+                .unwrap_or(project_id)
+                .to_string()
+        });
+        self.conn.execute(
+            "INSERT OR IGNORE INTO review_projects (id, library_id, name, model_preset, created_at_ms)
+             VALUES (?1, ?2, 'Primary Systematic Review', 'elas_ultra_svm', ?3)",
+            params![project_id, library_id, now_ms],
+        )?;
+        Ok(())
+    }
+
     pub fn upsert_review_decision(&self, dec: &ReviewDecision) -> Result<()> {
         self.conn.execute(
             "INSERT INTO review_decisions (project_id, doc_id, decision, predicted_score, decided_at_ms, reason)

@@ -286,3 +286,8 @@
   cursor: pointer;
   color: var(--q-muted);
 }
+
+/* Quote card actions wrap as whole buttons in a narrow (split) Home pane, never mid-label. */
+.sp-q-actions .aug-small-btn {
+  white-space: nowrap;
+}
