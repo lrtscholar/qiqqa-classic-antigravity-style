@@ -7,7 +7,9 @@
 
 pub mod connector;
 mod engine_desktop_docs;
+mod engine_desktop_ink;
 mod engine_desktop_library;
+mod engine_desktop_office;
 mod engine_ingest_search;
 mod engine_io_sync;
 mod engine_research;
