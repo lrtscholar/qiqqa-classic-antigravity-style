@@ -108,6 +108,14 @@ test('Ctrl+Shift+V picker pastes marked clips at the caret; FIFO queue advances 
   await expect(picker).toBeHidden();
   await expect(search).toHaveValue('Active learning cut screening effort by 83%.');
 
+  // After leaving the field (click on blank space), the picker no longer types into it.
+  await page.locator('.qiqqa-statusbar').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('Control+Shift+v');
+  await expect(picker).toBeVisible();
+  await expect(picker.locator('.cs-picker-status')).toContainText('copies to the clipboard');
+  await page.keyboard.press('Escape');
+  await expect(picker).toBeHidden();
+
   // FIFO queue over two clips: clip 1 on the clipboard, pasting it in Folio loads clip 2.
   await page.keyboard.press('Control+Alt+v');
   const pane = page.locator('.cs-pane');
@@ -145,6 +153,21 @@ test('delete and clear are undoable; pinned clips survive a clear; clips persist
   // Keyboard: focus a card, Delete removes it, Undo brings it back.
   await pane.locator('.cs-card').nth(1).click();
   await page.keyboard.press('Delete');
+  await expect(pane.locator('.cs-card')).toHaveCount(2);
+  await pane.locator('#cs-undo').click();
+  await expect(pane.locator('.cs-card')).toHaveCount(3);
+  // Merge two clips, then undo: the three originals come back and the merged clip goes.
+  await expect(pane.locator('.cs-selcount')).toHaveText('0 selected');
+  await pane.locator('.cs-card').nth(0).locator('[data-act="check"]').click();
+  await pane.locator('.cs-card').nth(1).locator('[data-act="check"]').click();
+  await pane.locator('#cs-merge').click();
+  await expect(pane.locator('.cs-card')).toHaveCount(2);
+  await expect(pane.locator('.cs-selcount')).toHaveText('1 selected');
+  await pane.locator('#cs-undo').click();
+  await expect(pane.locator('.cs-card')).toHaveCount(3);
+  // Keyboard on a card's own buttons: Enter on "Delete clip" deletes (it does not copy).
+  await pane.locator('.cs-card').nth(2).getByRole('button', { name: 'Delete clip' }).focus();
+  await page.keyboard.press('Enter');
   await expect(pane.locator('.cs-card')).toHaveCount(2);
   await pane.locator('#cs-undo').click();
   await expect(pane.locator('.cs-card')).toHaveCount(3);

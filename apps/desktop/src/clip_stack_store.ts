@@ -8,6 +8,7 @@ import {
   addClip,
   createClipStackState,
   parseClipStackState,
+  removeClips,
   type AddClipResult,
   type ClipInput,
   type ClipStackState,
@@ -20,7 +21,7 @@ export const CLIP_STACK_KEY = 'folio_clip_stack_v1';
 let current: ClipStackState | null = null;
 const listeners = new Set<(s: ClipStackState) => void>();
 /** States before destructive changes (clear, delete, merge), newest last. */
-const undoStack: { label: string; state: ClipStackState }[] = [];
+const undoStack: { label: string; state: ClipStackState; afterIds: Set<string> }[] = [];
 const MAX_UNDO = 20;
 
 export function getClipStack(): ClipStackState {
@@ -51,7 +52,7 @@ export function subscribeClipStack(cb: (s: ClipStackState) => void): () => void 
 export function commitClipStack(next: ClipStackState, undoLabel?: string): boolean {
   const prev = getClipStack();
   if (undoLabel) {
-    undoStack.push({ label: undoLabel, state: prev });
+    undoStack.push({ label: undoLabel, state: prev, afterIds: new Set(next.clips.map((c) => c.id)) });
     if (undoStack.length > MAX_UNDO) undoStack.shift();
   }
   current = next;
@@ -68,12 +69,13 @@ export function canUndoClipStack(): string | null {
 export function undoClipStack(): string | null {
   const last = undoStack.pop();
   if (!last) return null;
-  // Keep clips captured since then: they were added after the undo point.
+  // Restore the clips only: settings (format, Collection Mode…) stay as they are now, and clips
+  // captured after the undone change are kept. Clips the undone change itself made (a merge
+  // result) are dropped.
   const now = getClipStack();
   const known = new Set(last.state.clips.map((c) => c.id));
-  const lateIds = new Set(now.clips.filter((c) => !known.has(c.id) && c.createdAt > Math.max(0, ...last.state.clips.map((x) => x.createdAt))).map((c) => c.id));
-  const late = now.clips.filter((c) => lateIds.has(c.id));
-  commitClipStack({ ...last.state, clips: [...last.state.clips, ...late] });
+  const late = now.clips.filter((c) => !known.has(c.id) && !last.afterIds.has(c.id));
+  commitClipStack(removeClips({ ...now, clips: [...last.state.clips, ...late] }, []));
   return last.label;
 }
 

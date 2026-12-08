@@ -99,6 +99,7 @@ function cardHtml(c: Clip, i: number, o: ClipListOptions): SafeHtml {
   const swatch = c.highlightColor && /^#[0-9a-f]{3,8}$/i.test(c.highlightColor) ? c.highlightColor : '';
   return html`<li class="cs-card${sel ? ' is-selected' : ''}${inCollection ? ' in-collection' : ''}${c.pinned ? ' is-pinned' : ''}"
       role="option" aria-selected="${sel ? 'true' : 'false'}" tabindex="-1" data-clip-id="${c.id}"
+      aria-keyshortcuts="Space Enter Delete P E O Alt+ArrowUp Alt+ArrowDown"
       draggable="${o.compact || editing ? 'false' : 'true'}">
     <div class="cs-card-row">
       ${o.compact
@@ -227,8 +228,23 @@ export function renderClipList(o: ClipListOptions): (id: string) => void {
   };
 
   o.host.onkeydown = (e) => {
-    const card = (e.target as HTMLElement).closest<HTMLElement>('.cs-card');
-    if (!card || (e.target as HTMLElement).closest('.cs-edit')) return;
+    const t = e.target as HTMLElement;
+    const card = t.closest<HTMLElement>('.cs-card');
+    if (!card) return;
+    const editForm = t.closest('.cs-edit');
+    if (editForm) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        o.onEdit?.(null);
+      } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        editForm.querySelector<HTMLButtonElement>('[data-act="save"]')?.click();
+      }
+      return;
+    }
+    // Buttons and the checkbox inside a card keep their own Enter/Space behaviour.
+    if (t !== card) return;
     const id = card.dataset.clipId ?? '';
     const idx = order.indexOf(id);
     const clip = byId.get(id);
@@ -284,6 +300,12 @@ export function renderClipList(o: ClipListOptions): (id: string) => void {
         if (!o.onTogglePin || e.ctrlKey || e.metaKey) return;
         e.preventDefault();
         o.onTogglePin(clip);
+        return;
+      case 'o':
+      case 'g':
+        if (e.ctrlKey || e.metaKey || !clip.sourceDocId || !o.ctx.hasDoc(clip.sourceDocId)) return;
+        e.preventDefault();
+        o.ctx.onJump(clip.sourceDocId, clip.page);
         return;
       case 'e':
       case 'F2':

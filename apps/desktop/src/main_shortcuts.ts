@@ -184,6 +184,12 @@ export function handleGlobalKeydown(e: KeyboardEvent) {
   // While a modal dialog or appearance drawer is open, only the command palette may punch through;
   // background tab/layout shortcuts must not mutate the workspace underneath.
   if (topModal || drawerBackdrop) {
+    // The clipboard picker and Add-to-stack also work inside dialogs (for example Quick Capture).
+    if ((action === 'clipPicker' || action === 'clipAdd') && topModal?.id !== 'cs-picker') {
+      e.preventDefault();
+      runShortcutAction(action, isTyping);
+      return;
+    }
     if (action === 'palette' && !isBareChord(chord)) {
       e.preventDefault();
       if (topModal) {

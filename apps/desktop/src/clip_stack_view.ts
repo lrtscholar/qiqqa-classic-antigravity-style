@@ -319,8 +319,9 @@ function wire(
   $('cs-merge')?.addEventListener('click', () => {
     const ids = s.clips.filter((c) => ui.selected.has(c.id)).map((c) => c.id);
     const id = newId('clip');
-    commitClipStack(mergeClips(getClipStack(), ids, Date.now(), id, s.separator === ' ' ? ' ' : '\n\n'), `merge ${ids.length} clips`);
     ui.selected = new Set([id]);
+    ui.anchor = id;
+    commitClipStack(mergeClips(getClipStack(), ids, Date.now(), id, s.separator === ' ' ? ' ' : '\n\n'), `merge ${ids.length} clips`);
     ctx.onToast(`Merged ${ids.length} clips into one.`);
   });
   $('cs-pin-sel')?.addEventListener('click', () => {

@@ -491,8 +491,18 @@ export function installClipStackCapture(): void {
   window.addEventListener('folio:clip', onClipEvent);
   onTextCopied(onProgrammaticCopy);
   document.addEventListener('focusin', (e) => {
-    const el = editableOf(e.target as Element | null);
+    const target = e.target as Element | null;
+    const el = editableOf(target);
     if (el) rememberField(el);
+    // Focus moved to another control outside the clipboard views: the caret target is gone.
+    else if (target && !isClipUi(target)) lastField = null;
+  });
+  // A click on blank space moves focus to <body> without a focusin; forget the field then too,
+  // unless the click was inside the clipboard views (their buttons insert at the caret).
+  document.addEventListener('pointerdown', (e) => {
+    const target = e.target as Element | null;
+    if (!target || isClipUi(target) || editableOf(target)) return;
+    if (lastField && !lastField.el.contains(target)) lastField = null;
   });
   document.addEventListener('selectionchange', () => {
     if (!lastField || lastField.el instanceof HTMLTextAreaElement || lastField.el instanceof HTMLInputElement) return;

@@ -173,7 +173,8 @@ export function openClipPicker(ctx: ClipStackCtx, opts: { onOpenPane: () => void
       first?.focus();
       return;
     }
-    if (!inInput && /^[1-9]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    const inList = Boolean((document.activeElement as HTMLElement | null)?.closest('.cs-picker-list'));
+    if (inList && /^[1-9]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) {
       const c = visible[Number(e.key) - 1];
       if (c) {
         e.preventDefault();
