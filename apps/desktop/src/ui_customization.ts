@@ -246,7 +246,14 @@ function processToolbar(bar: HTMLElement, mode: ToolbarMode) {
     return;
   }
   const moreBtn = wrap.querySelector<HTMLButtonElement>('.tb-more-btn')!;
-  moreBtn.querySelector('.aug-tb-caption')!.textContent = `More (${panel.children.length}) ▾`;
+  const moreLabel = `More (${panel.children.length}) ▾`;
+  moreBtn.querySelector('.aug-tb-caption')!.textContent = moreLabel;
+  // A pane too narrow even for the labelled "More" button shows it as an icon (named for screen readers).
+  if (bar.scrollWidth > bar.clientWidth + 1) {
+    wrap.classList.add('tb-more-compact');
+    moreBtn.setAttribute('aria-label', `More tools (${panel.children.length})`);
+    moreBtn.title = moreLabel.replace(' ▾', '');
+  }
   moreBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     const open = panel.hidden;

@@ -555,6 +555,10 @@
 .aug-toolbar-left.tb-icons-only > .aug-tb-btn .aug-tb-caption {
   display: none;
 }
+/* Too narrow even for the labelled button: the icon alone, named "More tools (N)". */
+.tb-more-wrap.tb-more-compact .tb-more-btn .aug-tb-caption {
+  display: none;
+}
 /* The "More (N)" button keeps its label in icon-only toolbars, beside its icon, so it still reads as a menu. */
 .aug-toolbar-left.tb-icons-only > .tb-more-wrap > .tb-more-btn {
   flex-direction: row;
