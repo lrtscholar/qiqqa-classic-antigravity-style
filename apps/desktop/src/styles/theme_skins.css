@@ -35,7 +35,7 @@
   background-color: var(--sk-chrome-bg);
 }
 
-:root[data-skin]:not([data-skin='none']) :is(.dtl-tabstrip, .dtl-tabbar) {
+:root[data-skin]:not([data-skin='none']) .dtl-tabstrip {
   background: var(--sk-chrome-image, none), linear-gradient(180deg, var(--sk-chrome-bg2), var(--sk-chrome-bg)) !important;
   border-bottom: 1px solid var(--sk-edge) !important;
 }
@@ -60,13 +60,13 @@
   font-weight: 700;
 }
 
-:root[data-skin]:not([data-skin='none']) :is(.aug-toolbar-tray, .augmented-toolbar, .q-ribbon, .pdf-subtoolbar-strip, .q-sub-tabs) {
+:root[data-skin]:not([data-skin='none']) :is(.aug-toolbar-tray, .pdf-subtoolbar-strip, .q-sub-tabs) {
   background: var(--q-surface) !important;
   border-bottom: 1px solid var(--sk-edge-soft) !important;
 }
 
 :root[data-skin]:not([data-skin='none'])
-  :is(.aug-small-btn, .dtl-top-pill, .dtl-quick-btn, .q-sb-icon-btn, .q-sb-hdr-btn, .q-preset-card, .q-theme-card-btn, .q-home-hero-btn) {
+  :is(.aug-small-btn, .dtl-top-pill, .q-sb-icon-btn, .q-preset-card, .q-theme-card-btn) {
   background: var(--sk-btn-image), var(--sk-btn-bg);
   color: var(--q-text);
   border: 1px var(--sk-border-style) var(--sk-edge);
@@ -77,39 +77,39 @@
 }
 
 :root[data-skin]:not([data-skin='none'])
-  :is(.aug-small-btn, .dtl-top-pill, .dtl-quick-btn, .q-sb-icon-btn, .q-preset-card, .q-theme-card-btn, .q-home-hero-btn):hover {
+  :is(.aug-small-btn, .dtl-top-pill, .q-sb-icon-btn, .q-preset-card, .q-theme-card-btn):hover {
   background: var(--sk-btn-hover);
   box-shadow: var(--sk-shadow-hover);
   transform: var(--sk-hover-shift);
 }
 
 :root[data-skin]:not([data-skin='none'])
-  :is(.aug-small-btn, .dtl-top-pill, .dtl-quick-btn, .q-sb-icon-btn, .q-preset-card, .q-theme-card-btn, .q-home-hero-btn):active {
+  :is(.aug-small-btn, .dtl-top-pill, .q-sb-icon-btn, .q-preset-card, .q-theme-card-btn):active {
   box-shadow: var(--sk-shadow-press);
   transform: var(--sk-press-shift);
 }
 
-:root[data-skin]:not([data-skin='none']) :is(.aug-small-btn.primary, .q-home-hero-btn.primary, .dtl-unsplit-pill) {
+:root[data-skin]:not([data-skin='none']) :is(.aug-small-btn.primary, .dtl-unsplit-pill) {
   background: var(--sk-primary-image, none), var(--sk-primary-bg) !important;
   color: var(--sk-on-primary) !important;
   border-color: var(--sk-edge) !important;
   font-weight: 700 !important;
 }
 
-:root[data-skin]:not([data-skin='none']) :is(.aug-small-btn.primary, .q-home-hero-btn.primary, .dtl-unsplit-pill) :is(span, strong, svg) {
+:root[data-skin]:not([data-skin='none']) :is(.aug-small-btn.primary, .dtl-unsplit-pill) :is(span, strong, svg) {
   color: inherit !important;
 }
 
-:root[data-skin]:not([data-skin='none']) :is(.aug-tb-btn, .aug-toolbar-btn, .q-ribbon-btn) {
+:root[data-skin]:not([data-skin='none']) .aug-tb-btn {
   border-radius: var(--sk-r);
 }
 
-:root[data-skin]:not([data-skin='none']) :is(.aug-tb-btn, .aug-toolbar-btn, .q-ribbon-btn):hover {
+:root[data-skin]:not([data-skin='none']) .aug-tb-btn:hover {
   background: var(--sk-btn-hover) !important;
 }
 
 :root[data-skin]:not([data-skin='none'])
-  :is(.aug-tb-btn.checked, .aug-toolbar-btn.checked, .q-sub-tab.active, .q-preset-card.active, .q-theme-card-btn.active) {
+  :is(.aug-tb-btn.checked, .q-sub-tab.active, .q-preset-card.active, .q-theme-card-btn.active) {
   background: var(--sk-selected-bg) !important;
   color: var(--q-text) !important;
   border-color: var(--sk-edge) !important;
@@ -125,7 +125,7 @@
   clip-path: var(--sk-card-clip);
 }
 
-:root[data-skin]:not([data-skin='none']) :is(.infobar-header, .q-sidebar-header-bar, .q-sb-custom-hdr, .q-drawer-header) {
+:root[data-skin]:not([data-skin='none']) :is(.infobar-header, .q-sidebar-header-bar, .q-drawer-header) {
   background: var(--sk-head-bg) !important;
   color: var(--q-text) !important;
   border-bottom: 1px solid var(--sk-edge) !important;
@@ -167,7 +167,7 @@
   border-top: 1px solid var(--sk-edge) !important;
 }
 
-:root[data-skin]:not([data-skin='none']) :is(.qiqqa-status-item, .status-pill-btn) {
+:root[data-skin]:not([data-skin='none']) .qiqqa-status-item {
   border-radius: var(--sk-r) !important;
 }
 
@@ -253,7 +253,7 @@
 }
 
 /* Reader: main and secondary toolbars and the desk behind the pages. */
-:root[data-skin]:not([data-skin='none']) :is(.reader-secondary-bar, .pdf-toolbar-strip) {
+:root[data-skin]:not([data-skin='none']) .reader-secondary-bar {
   background: var(--q-surface) !important;
   border-bottom: 1px solid var(--sk-edge-soft) !important;
 }
@@ -288,24 +288,24 @@
 /* ---------- Pane patterns (lines are --sk-rule, contrast-checked like any fill) ---------- */
 
 :root[data-skin]:not([data-skin='none']):not([data-sk-pattern='none'])
-  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .q-adaptive-sidebar-pane, .doc-meta-panel) {
+  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .doc-meta-panel) {
   background-color: var(--q-light);
 }
 
 :root[data-sk-pattern='ruled']:not([data-skin='none'])
-  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .q-adaptive-sidebar-pane, .doc-meta-panel) {
+  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .doc-meta-panel) {
   background-image: repeating-linear-gradient(to bottom, transparent 0 23px, var(--sk-rule) 23px 24px);
 }
 
 :root[data-sk-pattern='ledger']:not([data-skin='none'])
-  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .q-adaptive-sidebar-pane, .doc-meta-panel) {
+  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .doc-meta-panel) {
   background-image:
     repeating-linear-gradient(to bottom, transparent 0 23px, var(--sk-rule) 23px 24px),
     linear-gradient(to right, transparent 0 calc(100% - 72px), var(--sk-rule) calc(100% - 72px) calc(100% - 71px), transparent calc(100% - 71px));
 }
 
 :root[data-sk-pattern='grid']:not([data-skin='none'])
-  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .q-adaptive-sidebar-pane, .doc-meta-panel) {
+  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .doc-meta-panel) {
   background-image:
     linear-gradient(to right, var(--sk-rule) 1px, transparent 1px),
     linear-gradient(to bottom, var(--sk-rule) 1px, transparent 1px);
@@ -313,31 +313,31 @@
 }
 
 :root[data-sk-pattern='dots']:not([data-skin='none'])
-  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .q-adaptive-sidebar-pane, .doc-meta-panel) {
+  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .doc-meta-panel) {
   background-image: radial-gradient(var(--sk-rule) 1.2px, transparent 1.3px);
   background-size: 16px 16px;
 }
 
 :root[data-sk-pattern='halftone']:not([data-skin='none'])
-  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .q-adaptive-sidebar-pane, .doc-meta-panel) {
+  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .doc-meta-panel) {
   background-image: radial-gradient(var(--sk-rule) 2.2px, transparent 2.4px), radial-gradient(var(--sk-rule) 2.2px, transparent 2.4px);
   background-size: 12px 12px;
   background-position: 0 0, 6px 6px;
 }
 
 :root[data-sk-pattern='pinstripe']:not([data-skin='none'])
-  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .q-adaptive-sidebar-pane, .doc-meta-panel, .qiqqa-main-window) {
+  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .doc-meta-panel, .qiqqa-main-window) {
   background-image: repeating-linear-gradient(to bottom, transparent 0 2px, var(--sk-rule) 2px 3px);
 }
 
 :root[data-sk-pattern='scanlines']:not([data-skin='none'])
-  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .q-adaptive-sidebar-pane, .doc-meta-panel) {
+  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .doc-meta-panel) {
   background-image: repeating-linear-gradient(to bottom, transparent 0 2px, var(--sk-rule) 2px 3px);
 }
 
 /* Paper fibre and grain: two offset speckle layers plus faint horizontal fibres. */
 :root[data-sk-pattern='grain']:not([data-skin='none'])
-  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .q-adaptive-sidebar-pane, .doc-meta-panel, .qiqqa-main-window) {
+  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .doc-meta-panel, .qiqqa-main-window) {
   background-image:
     radial-gradient(var(--sk-rule) 0.6px, transparent 0.9px),
     radial-gradient(var(--sk-rule) 0.5px, transparent 0.8px),
@@ -363,7 +363,7 @@
   --sk-head-track: 0.06em;
   --sk-head-stripe: inset 0 -3px 0 var(--sk-accent);
 }
-:root[data-skin='stationery'] :is(.aug-small-btn, .dtl-quick-btn, .q-preset-card) {
+:root[data-skin='stationery'] :is(.aug-small-btn, .q-preset-card) {
   font-family: 'Courier Prime', 'American Typewriter', 'Courier New', monospace;
 }
 

@@ -25,9 +25,11 @@ every skin fill; `e2e/suites.spec.ts` audits Home and Library for one theme per 
 ## Sources, licenses and what was used
 
 No code, CSS, fonts, icons or images were copied from any project below, and all skin CSS was written from
-scratch. Most palettes were picked by eye from these references. Two groups are closer: the **Multi-Theme Kit
-Palettes** reuse colour values **adapted from daisyUI's themes**, and **Vampire Night** uses colour values
-**adapted from the Dracula colour scheme**; their MIT notices are reproduced below. Theme names are generic: themes
+scratch. Most palettes were picked by eye from these references. Some reuse published colour values, adjusted
+where needed to pass the contrast checks: the **Multi-Theme Kit Palettes** (adapted from daisyUI's themes),
+**Vampire Night** (adapted from the Dracula colour scheme), **Tufte Handout** and **Tufte Handout Dark** (adapted
+from Tufte CSS), **Retro Arcade** (adapted from the Solarized palette) and the themes credited to tweakcn in
+`src/theme_gallery.ts` (adapted from tweakcn presets). Their notices are reproduced below. Theme names are generic: themes
 that recall a vendor's desktop or a game console carry descriptive names, not trademarks.
 
 | Family | Visual references | License as published |
@@ -76,6 +78,22 @@ Colour values in Vampire Night (`g-kp-vampire`) are adapted from the Dracula col
 terms as above with this copyright line:
 
 > Copyright (c) 2023 Dracula Theme
+
+Colour values in Tufte Handout and Tufte Handout Dark (`g-ed-tufte`, `g-ed-tufte-dark`) are adapted from Tufte CSS,
+under the same MIT terms as above with this copyright line:
+
+> Copyright (c) 2014 Dave Liepmann
+
+Colour values in Retro Arcade (`g-cp-retro-arcade`) are adapted from the Solarized palette, under the same MIT
+terms as above with this copyright line:
+
+> Copyright (c) 2011 Ethan Schoonover
+
+Colour values in the themes whose `inspiredBy` credit reads "adapted from tweakcn presets" are adapted from
+[tweakcn](https://github.com/jnsahaj/tweakcn) theme presets, licensed under the Apache License, Version 2.0. The
+values were modified (lightness shifted where needed for WCAG contrast) and mapped onto Folio's palette tokens; no
+tweakcn code was copied. A copy of the license is in [`docs/licenses/Apache-2.0.txt`](licenses/Apache-2.0.txt).
+tweakcn publishes no NOTICE file.
 
 ## Fonts
 

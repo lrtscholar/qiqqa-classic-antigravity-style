@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { contrastRatio, paletteContrastPairs, WCAG_AA_NORMAL } from '../../src/a11y_contrast.ts';
 import {
@@ -92,14 +93,37 @@ test('the day/night toggle finds a sibling of the other scheme where the family 
   assert.equal(oppositeSchemeTheme(latex)?.category, latex.category);
 });
 
+// --sk-* colours that theme_skins.css paints as backgrounds. Not fills that carry edges or markers:
+// --sk-primary-bg (the primary button is bounded by its own fill or by --sk-edge and has no marker),
+// --sk-accent (the translucent sticker tape) and --sk-edge-soft (the 1px menu separator line).
+const SKIN_CSS_FILLS = (() => {
+  const css = readFileSync(new URL('../../src/styles/theme_skins.css', import.meta.url), 'utf8');
+  const names = new Set<string>();
+  for (const decl of css.match(/background(?:-color)?:[^;]*/g) ?? []) {
+    for (const m of decl.matchAll(/var\((--sk-[a-z0-9-]+)/g)) names.add(m[1]);
+  }
+  const excluded = new Set(['--sk-primary-bg', '--sk-accent', '--sk-edge-soft']);
+  return [...names].filter((n) => !excluded.has(n) && !n.endsWith('-image'));
+})();
+
+test('theme_skins.css paints only fills the contrast tests know about', () => {
+  const pal = resolveActivePalette({ ...createDefaultAppearanceSettings(), themeId: GALLERY_THEMES[0].id });
+  const sk = computeSkinTokens(pal);
+  assert.ok(SKIN_CSS_FILLS.length >= 6, 'background fills not found in theme_skins.css');
+  for (const v of SKIN_CSS_FILLS) {
+    assert.match(sk.vars[v] ?? '', /^#[0-9a-f]{6}$/i, `${v} is painted as a background but not computed`);
+    assert.ok(v in sk.textFills, `${v} is painted behind text but is not contrast-checked as a text fill`);
+  }
+});
+
 test('every skin outline and selection marker meets 3:1 non-text contrast against every fill (WCAG 1.4.11)', () => {
   const failures: string[] = [];
   for (const theme of GALLERY_THEMES) {
     const pal = resolveActivePalette({ ...createDefaultAppearanceSettings(), themeId: theme.id });
     const sk = computeSkinTokens(pal);
-    // Independent of the list computeSkinTokens builds: every fill the CSS paints controls on.
-    // (The primary button is bounded by its fill or by --sk-edge, which is checked against the surfaces it sits on.)
-    const fills = [pal.surface, pal.light, pal.verylight, pal.base, ...Object.values(sk.textFills)];
+    // Independent of the list computeSkinTokens builds: the palette surfaces plus every --sk-* colour
+    // that theme_skins.css paints as a background, read from the CSS and resolved through sk.vars.
+    const fills = [pal.surface, pal.light, pal.verylight, pal.base, ...SKIN_CSS_FILLS.map((v) => sk.vars[v])];
     for (const edge of [...sk.edges, ...sk.markers]) {
       for (const bg of fills) {
         const r = contrastRatio(edge, bg);

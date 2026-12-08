@@ -148,7 +148,7 @@ const EPH = 'Ephemera (MIT)';
 const DMD = 'design-md gallery (MIT)';
 const RDS = 'Retro Design System (MIT)';
 const ARCA = 'Arca UI (license unverified: visual reference only)';
-const TWK = 'tweakcn presets (Apache-2.0)';
+const TWK = 'adapted from tweakcn presets (Apache-2.0)';
 const DSY = 'daisyUI themes (MIT)';
 
 export const GALLERY_THEMES: ThemePaletteTokens[] = [
@@ -191,7 +191,7 @@ export const GALLERY_THEMES: ThemePaletteTokens[] = [
   HD('g-hd-spiral', 'Spiral Scrapbook', 'sticker', 'L', '#f9cfe0 #fffaf3 #ffeef5 #2d1b26 #c2185b', { p: 'ruled', m: '#ff8fb8', by: 'Gelpen (Framer template terms: visual reference only)', d: 'Pink spiral cover, taped snapshots, torn paper' }),
   HD('g-hd-zine-collage', 'Zine Collage', 'riso', 'L', '#e9e2d3 #faf6ee #f1ebdf #141414 #c1121f', { p: 'halftone', m: '#ffd60a', f: 'typewriter', by: 'Zine Portfolio, defuss-shadcn (MIT)', d: 'Cut-out letters, stamps and ticket stubs' }),
   // Editorial & Academic Print: book serifs, sidenote margins and LaTeX looks.
-  ED('g-ed-tufte', 'Tufte Handout', 'academic', 'L', '#ece7d6 #fffff8 #f7f4e6 #111111 #7a2e1c', { by: 'Tufte CSS (MIT)', d: 'Ivory handout paper and book serif' }),
+  ED('g-ed-tufte', 'Tufte Handout', 'academic', 'L', '#ece7d6 #fffff8 #f7f4e6 #111111 #7a2e1c', { by: 'adapted from Tufte CSS (MIT)', d: 'Ivory handout paper and book serif' }),
   ED('g-ed-latex', 'LaTeX Article', 'academic', 'L', '#e4e4e4 #fffffe #f4f4f4 #111111 #990000', { f: 'latex', by: 'LaTeX.css (MIT)', d: 'A typeset journal article' }),
   ED('g-ed-latex-dark', 'LaTeX Article Dark', 'academic', 'D', '#121212 #1a1a1a #222222 #f0f0f0 #8ab4f8', { f: 'latex', by: 'LaTeX.css (MIT)', d: 'The typeset article, inverted for night reading' }),
   ED('g-ed-zine', 'Zine Mark', 'editorial', 'L', '#e8e3d8 #fbfaf6 #f2efe7 #111111 #d6194b', { f: 'display', by: ARCA, d: 'Magazine composition with heavy rules' }),
@@ -207,7 +207,7 @@ export const GALLERY_THEMES: ThemePaletteTokens[] = [
   ED('g-ed-broadsheet', 'Broadsheet', 'editorial', 'L', '#dedad1 #f8f6f0 #eeebe3 #121212 #1f4e79', { f: 'display', p: 'ruled', d: 'Newspaper columns with a display serif' }),
   ED('g-ed-monograph', 'University Monograph', 'academic', 'L', '#d8d2c4 #fbf8f0 #f1ece0 #1d1a16 #5b2333', { d: 'Cloth-bound monograph in burgundy' }),
 
-  ED('g-ed-tufte-dark', 'Tufte Handout Dark', 'academic', 'D', '#121212 #151515 #1c1c1c #ddddd0 #e0a88a', { by: 'Tufte CSS (MIT)', d: 'The handout in its dark appearance' }),
+  ED('g-ed-tufte-dark', 'Tufte Handout Dark', 'academic', 'D', '#121212 #151515 #1c1c1c #ddddd0 #e0a88a', { by: 'adapted from Tufte CSS (MIT)', d: 'The handout in its dark appearance' }),
   ED('g-ed-masthead', 'Masthead Broadsheet', 'editorial', 'L', '#e4e0d6 #faf8f2 #f0ede4 #101010 #8b0000', { f: 'display', p: 'ruled', by: 'Masthead (MIT)', d: 'Nameplate, heavy rules and a latest-stories rail' }),
   ED('g-ed-masthead-dark', 'Masthead Night Edition', 'editorial', 'D', '#0e0e0e #151515 #1c1c1c #eeeae0 #e8b04b', { f: 'display', by: 'Masthead (MIT)', d: 'The front page in a dark edition' }),
   // Design Gallery: whole design systems grouped by product type.
@@ -358,7 +358,7 @@ export const GALLERY_THEMES: ThemePaletteTokens[] = [
   CP('g-cp-sage-garden', 'Sage Garden', 'soft', 'L', '#e5e9e0 #f8f7f4 #eef0ea #1a1f2e #5b6e60', { m: '#7c9082', by: TWK, d: 'Sage leaves and stone' }),
   CP('g-cp-violet-bloom', 'Violet Bloom', 'modern', 'L', '#ece8f7 #fdfdfd #f4f1fb #1a1625 #7033ff', { by: TWK, d: 'Bright violet on white' }),
   CP('g-cp-darkmatter', 'Darkmatter', 'modern', 'D', '#0c0c0e #141417 #1b1b1f #f0f0f0 #e78a53', { f: 'mono', by: TWK, d: 'Near-black with ember orange' }),
-  CP('g-cp-retro-arcade', 'Retro Arcade', 'pixel', 'L', '#eee8d5 #fdf6e3 #f5efdc #073642 #b02669', { m: '#d33682', by: TWK, d: 'Warm arcade cabinet on cream' }),
+  CP('g-cp-retro-arcade', 'Retro Arcade', 'pixel', 'L', '#eee8d5 #fdf6e3 #f5efdc #073642 #b02669', { m: '#d33682', by: 'adapted from the Solarized palette (MIT)', d: 'Warm arcade cabinet on cream' }),
   CP('g-cp-perpetuity', 'Perpetuity', 'terminal', 'L', '#d4e8e8 #e8f0f0 #dcebeb #0a4a55 #06707a', { by: TWK, d: 'Teal terminal on pale aqua' }),
 
   // Multi-Theme Kit Palettes: daisyUI-style one-attribute themes, reimplemented as tokens.

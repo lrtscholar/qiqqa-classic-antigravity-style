@@ -55,7 +55,7 @@ function buildPreviewHtml(raw: ThemePaletteTokens): SafeHtml {
   </span>`;
 }
 
-/** Markup for the whole gallery. `dataAttr` names the click hook (e.g. "qad-theme" → data-qad-theme). */
+/** Markup for the whole gallery. `dataAttr` names the click hook (e.g. "qad-gallery-theme" → data-qad-gallery-theme). */
 export function renderThemeGallery(opts: {
   activeId: ThemeId;
   dataAttr: string;
