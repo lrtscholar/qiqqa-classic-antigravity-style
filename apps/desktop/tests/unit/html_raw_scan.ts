@@ -319,21 +319,34 @@ function scanFile(checker: ts.TypeChecker, sf: ts.SourceFile): FileCounts {
   return { raw: scanner.raw, assignments };
 }
 
+const programs = new Map<string, { files: string[]; program: ts.Program }>();
+
+/** One type-checked program over every module in `srcDir`, shared by the scans below. */
+function sourceProgram(srcDir: string): { files: string[]; program: ts.Program } {
+  let p = programs.get(srcDir);
+  if (!p) {
+    const files = readdirSync(srcDir)
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts'))
+      .map((f) => join(srcDir, f));
+    const program = ts.createProgram(files, {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      lib: ['lib.es2022.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'],
+      strict: true,
+      skipLibCheck: true,
+      noEmit: true,
+      allowImportingTsExtensions: true,
+    });
+    p = { files, program };
+    programs.set(srcDir, p);
+  }
+  return p;
+}
+
 /** Scans every module in `srcDir` (html_util.ts, which implements setHtml, is skipped). */
 export function scanSources(srcDir: string): Map<string, FileCounts> {
-  const files = readdirSync(srcDir)
-    .filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts'))
-    .map((f) => join(srcDir, f));
-  const program = ts.createProgram(files, {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    lib: ['lib.es2022.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'],
-    strict: true,
-    skipLibCheck: true,
-    noEmit: true,
-    allowImportingTsExtensions: true,
-  });
+  const { files, program } = sourceProgram(srcDir);
   const checker = program.getTypeChecker();
   const out = new Map<string, FileCounts>();
   for (const file of files) {
@@ -341,6 +354,41 @@ export function scanSources(srcDir: string): Map<string, FileCounts> {
     if (name === 'html_util.ts') continue;
     const sf = program.getSourceFile(file);
     if (sf) out.set(name, scanFile(checker, sf));
+  }
+  return out;
+}
+
+/**
+ * html`` drops `true`/`false` (so `${cond && html`...`}` works), which silently empties an
+ * attribute such as aria-pressed="${on}". Lists boolean values placed inside an attribute value.
+ */
+export function booleanAttributeValues(srcDir: string): string[] {
+  const { files, program } = sourceProgram(srcDir);
+  const checker = program.getTypeChecker();
+  const out: string[] = [];
+  for (const file of files) {
+    const sf = program.getSourceFile(file)!;
+    const visit = (n: ts.Node): void => {
+      if (ts.isTaggedTemplateExpression(n) && ts.isIdentifier(n.tag) && n.tag.text === 'html' && ts.isTemplateExpression(n.template)) {
+        let before = n.template.head.text;
+        for (const span of n.template.templateSpans) {
+          if (/=\s*["'][^"']*$/.test(before)) {
+            const type = checker.getTypeAtLocation(span.expression);
+            const flags = type.flags;
+            const isBool =
+              flags & ts.TypeFlags.BooleanLike ||
+              (type.isUnion() && type.types.every((t) => t.flags & (ts.TypeFlags.BooleanLike | ts.TypeFlags.Undefined | ts.TypeFlags.Null)));
+            if (isBool) {
+              const { line } = sf.getLineAndCharacterOfPosition(span.expression.getStart(sf));
+              out.push(`${file.slice(srcDir.length + 1)}:${line + 1} ${span.expression.getText(sf).slice(0, 80)}`);
+            }
+          }
+          before = span.literal.text;
+        }
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
   }
   return out;
 }

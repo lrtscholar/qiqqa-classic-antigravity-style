@@ -46,7 +46,7 @@ export function renderClusterEditorHtml(
                       return `
                         <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 6px;border:1px solid var(--q-verydark);background:${idx === st.activeClusterIdx ? 'var(--q-surface)' : 'transparent'};cursor:pointer;" data-clus-sel="${idx}">
                           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:${idx === st.activeClusterIdx ? '700' : '400'};">@${escapeHtml(it.citekey)} (${d?.year ?? 'n.d.'})</span>
-                          <button class="aug-small-btn" data-clus-rm="${idx}" title="Remove from cluster">✕</button>
+                          <button aria-label="Remove from cluster" class="aug-small-btn" data-clus-rm="${idx}" title="Remove from cluster">✕</button>
                         </div>`;
                     })
                     .join('')

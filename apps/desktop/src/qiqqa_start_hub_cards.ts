@@ -36,12 +36,12 @@ function renderCardHeaderControls(hc: HubCardRenderCtx, cardId: HomeHubCardId, i
   const span = hub.cardSpans[cardId] ?? 12;
   return html`
     <span class="q-hub-card-tools" data-stop-open="1">
-      <button class="q-sb-icon-btn" data-hub-span="${cardId}" title="Toggle Full Width (12-col) vs Half Width (6-col)">${span === 12 ? '½' : '◫'}</button>
-      <button class="q-sb-icon-btn" data-hub-up="${idx}" ${idx === 0 ? 'disabled' : ''} title="Move card up">↑</button>
-      <button class="q-sb-icon-btn" data-hub-dn="${idx}" ${idx === visibleCards.length - 1 ? 'disabled' : ''} title="Move card down">↓</button>
+      <button class="q-sb-icon-btn" data-hub-span="${cardId}" aria-label="${span === 12 ? 'Make card half width' : 'Make card full width'}" title="Toggle Full Width (12-col) vs Half Width (6-col)">${span === 12 ? '½' : '◫'}</button>
+      <button aria-label="Move card up" class="q-sb-icon-btn" data-hub-up="${idx}" ${idx === 0 ? 'disabled' : ''} title="Move card up">↑</button>
+      <button aria-label="Move card down" class="q-sb-icon-btn" data-hub-dn="${idx}" ${idx === visibleCards.length - 1 ? 'disabled' : ''} title="Move card down">↓</button>
       ${
         cardId !== 'libraries'
-          ? html`<button class="q-sb-icon-btn" data-hub-hide="${cardId}" title="Hide card (re-enable anytime via Customize Home)">✕</button>`
+          ? html`<button aria-label="Hide card (re-enable anytime via Customize Home)" class="q-sb-icon-btn" data-hub-hide="${cardId}" title="Hide card (re-enable anytime via Customize Home)">✕</button>`
           : ''
       }
     </span>
@@ -374,7 +374,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
                               })}
                           </div>
                         </div>
-                        <button class="aug-small-btn" data-todo-del="${t.id}" title="Delete task" style="padding:0 5px;">✕</button>
+                        <button aria-label="Delete task" class="aug-small-btn" data-todo-del="${t.id}" title="Delete task" style="padding:0 5px;">✕</button>
                       </div>`;
                   })
                   

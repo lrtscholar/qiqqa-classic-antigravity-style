@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { SafeHtml, escapeHtml, html, rawHtml, safeUrl } from '../../src/html_util';
-import { scanSnippet, scanSources } from './html_raw_scan';
+import { booleanAttributeValues, scanSnippet, scanSources } from './html_raw_scan';
 
 const SRC = join(import.meta.dirname, '../../src');
 const sources = readdirSync(SRC)
@@ -130,6 +130,10 @@ test('no new raw interpolation in HTML templates', () => {
 
 test('no new raw innerHTML writes', () => {
   ratchet('assignments', 'Write markup with setHtml(el, html`...`) from html_util.');
+});
+
+test('html`` attribute values are never bare booleans (html`` renders true/false as nothing)', () => {
+  assert.deepEqual(booleanAttributeValues(SRC), [], 'write String(flag) or flag ? "true" : "false"');
 });
 
 test('modules that render network data use html`` throughout', () => {

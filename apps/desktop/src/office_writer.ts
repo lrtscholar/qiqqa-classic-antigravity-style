@@ -468,7 +468,7 @@ export function renderWriterSubSuite(
             </label>
           </div>
           <div class="aos-muted" style="margin-bottom:5px;">${tplMeta.summary}</div>
-          <textarea class="aos-ms-editor" id="aos-w-body-ta" spellcheck="true">${w.bodyMarkdown}</textarea>
+          <textarea class="aos-ms-editor" id="aos-w-body-ta" aria-label="Manuscript body (Markdown)" spellcheck="true">${w.bodyMarkdown}</textarea>
         </div>
 
         <!-- Visual KaTeX Equation Builder Palette -->
