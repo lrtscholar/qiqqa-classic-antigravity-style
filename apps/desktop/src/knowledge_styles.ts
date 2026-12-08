@@ -657,6 +657,32 @@ export function ensureKnowledgeSuiteStyles(): void {
       font-size: 12px;
       margin-bottom: 4px;
     }
+    .fks-props-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+    }
+    .fks-prop-row {
+      display: grid;
+      grid-template-columns: minmax(90px, 160px) 100px minmax(120px, 1fr) auto;
+      gap: 6px;
+      align-items: center;
+    }
+    .fks-prop-row.fks-prop-add {
+      grid-template-columns: minmax(90px, 160px) 100px auto;
+    }
+    .fks-prop-key {
+      font-weight: 600;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .fks-prop-row .fks-input {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 2px 6px;
+    }
     .fks-kanban-card {
       background: var(--q-surface, #f8f5ee);
       border: 1px solid color-mix(in srgb, var(--q-veryverydark, #2a2420) 24%, transparent);

@@ -22,6 +22,7 @@ import { newId } from './new_id';
 import { NOTE_ID_MIME } from './knowledge_canvas_drop';
 import { blockCandidates, ensureBlockId } from './knowledge_block_refs';
 import { copyTextReporting } from './copy_text';
+import { wireNotePropsGrid } from './knowledge_note_props';
 
 /** Block id to scroll to after the next render (set by a block link or ((ref)) click). */
 let pendingBlockScroll: string | null = null;
@@ -277,6 +278,17 @@ export function wireObsidianVaultControls({
       }
     });
   });
+
+  // Typed custom properties grid
+  wireNotePropsGrid(
+    host,
+    activeNote,
+    () => {
+      saveSuiteState(state);
+      rerender();
+    },
+    ctx.onToast
+  );
 
   // Frontmatter & Live Editor bindings
   const titleInput = host.querySelector<HTMLInputElement>('#obs-note-title');

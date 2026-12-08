@@ -9,6 +9,7 @@ import {
 } from './knowledge_markdown';
 import type { KnowledgeSuiteCtx, ObsidianVaultState, VaultNote } from './knowledge_types';
 import { escapeHtml } from './knowledge_util';
+import { renderNotePropsGridHtml } from './knowledge_note_props';
 
 /** Builds the centre workspace (editor/preview, graph or canvas) for the active note. */
 export function renderObsidianCenterHtml({
@@ -273,6 +274,7 @@ export function renderObsidianCenterHtml({
         <input class="fks-input" id="obs-citekey-input" aria-label="Citekey" value="${escapeHtml(activeNote.frontmatter.citekey)}" placeholder="@citekey" style="width:105px;padding:2px 6px;font-size:max(11px, calc(11px * var(--q-fs, 1)));" />
         ${matchedDoc ? `<button class="fks-btn fks-btn-xs fks-btn-primary" data-fks-open-doc="${escapeHtml(matchedDoc.id)}">↗ PDF</button>` : activeNote.frontmatter.citekey.trim() ? `<span class="fks-citekey-missing" role="status">⚠ @${escapeHtml(activeNote.frontmatter.citekey.trim())} is not in your library</span>` : ''}
       </div>
+      ${obs.showRawYaml ? '' : renderNotePropsGridHtml(activeNote)}
 
       <!-- Formatting & Slash Toolbar -->
       <div class="fks-subbar" style="padding:4px 10px;">
