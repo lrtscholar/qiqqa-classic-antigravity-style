@@ -6,6 +6,7 @@ import { scrollReaderToPage } from './qiqqa_reader_nav';
 import { deepOcrMenuItems, triggerLocalOcr } from './qiqqa_reader_ocr';
 import type { ReaderSession } from './qiqqa_reader_types';
 import { copyTextReporting } from './copy_text';
+import { isReadAloudActive, startReadAloud, stopReadAloud } from './reader_tts';
 
 export function wireSplitControls(rv: ReaderSession) {
   const { container, ctx, doc, rs } = rv;
@@ -301,6 +302,18 @@ export function wireToolbarMenus(rv: ReaderSession) {
         },
       },
       {
+        label: 'Book Spread — Cover Page Alone (2-Up, odd pages right)',
+        checked: rs.zoomLayout === '2up' && rs.spreadCoverAlone,
+        onClick: () => {
+          const on = !(rs.zoomLayout === '2up' && rs.spreadCoverAlone);
+          rs.spreadCoverAlone = on;
+          rs.zoomLayout = '2up';
+          rs.fitMode = 'width';
+          rs.continuousScroll = true;
+          ctx.onRerender();
+        },
+      },
+      {
         label: '4 Pages Across — Continuous 4-Up Overview Scroll',
         checked: rs.zoomLayout === '4up' && rs.continuousScroll,
         onClick: () => {
@@ -339,7 +352,7 @@ export function wireToolbarMenus(rv: ReaderSession) {
         },
       },
       {
-        label: 'KOReader Smart Margin Boost',
+        label: 'Auto Margin Crop (detect and hide blank margins)',
         checked: rs.columnCrop,
         onClick: () => {
           rs.columnCrop = !rs.columnCrop;
@@ -509,12 +522,26 @@ export function wireCompanionAndMiscMenu(rv: ReaderSession) {
           void extractFullDocumentTextFromProxy(rv).then((txt) => ctx.onOpenSpeedRead(txt, doc.title));
         },
       },
+      rv.isEpub || rv.hasPdfPayload
+        ? {
+            label: isReadAloudActive(doc.id) ? 'Stop Reading Aloud' : `Read Aloud from ${rv.isEpub ? 'This Chapter' : `Page ${rs.page}`} (word follow-along)`,
+            iconName: 'speaker' as const,
+            checked: isReadAloudActive(doc.id),
+            onClick: () => (isReadAloudActive(doc.id) ? stopReadAloud() : startReadAloud(rv)),
+          }
+        : {
+            label: ctx.ttsPlaying ? 'Stop Reading Out Loud' : 'Read Abstract Out Loud',
+            iconName: 'speaker' as const,
+            checked: ctx.ttsPlaying,
+            onClick: () => ctx.onToggleReadAloud(doc),
+          },
       {
-        label: ctx.ttsPlaying ? 'Stop Reading Out Loud' : 'Read Page Out Loud',
-        iconName: 'speaker',
-        checked: ctx.ttsPlaying,
+        label: 'Hover Previews for Citations, Figures & Tables (click to jump)',
+        iconName: 'search',
+        checked: rs.hoverPortals,
         onClick: () => {
-          void extractFullDocumentTextFromProxy(rv).then((txt) => ctx.onToggleReadAloud(doc, txt));
+          rs.hoverPortals = !rs.hoverPortals;
+          ctx.onToast(rs.hoverPortals ? 'Hover previews on' : 'Hover previews off');
         },
       },
       {

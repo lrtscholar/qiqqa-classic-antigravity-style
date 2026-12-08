@@ -1,6 +1,7 @@
 // Active highlight/box colours and the page scale for Fit Width, Fit Page and N-Up layouts.
 import type { PdfReaderTabState } from './qiqqa_reader_types';
 import { QIQQA_HIGHLIGHT_COLOURS } from './qiqqa_widgets';
+import { cropScaleMultipliers } from './reader_view_core';
 
 export function getActiveHighlightColor(rs: PdfReaderTabState): { hex: string; label: string } {
   if (rs.useCustomHighlightHex) {
@@ -43,17 +44,17 @@ export function computeTargetScaleForStage(
   // Account for 32px stage padding + 2px per-sheet border + 8px scrollbar/rounding headroom
   const horizPad = 40 + cols * 2;
   const vertPad = rs.continuousScroll ? 40 : 44;
-  const cropMul = rs.columnCrop ? 1.14 : 1.0;
+  const crop = cropScaleMultipliers(rs.columnCrop ? rs.marginCrop : null);
   const minScale = cols > 1 ? 0.18 : 0.42;
 
   if (fitMode === 'page' || (pane === 'primary' && rs.zoomLayout === 'whole' && fitMode !== 'manual')) {
-    const sw = (stageW - horizPad - colGap) / (cols * Math.max(1, baseW) * cropMul);
-    const sh = stageH > 120 ? (stageH - vertPad) / (Math.max(1, baseH) * cropMul) : sw;
+    const sw = ((stageW - horizPad - colGap) * crop.w) / (cols * Math.max(1, baseW));
+    const sh = stageH > 120 ? ((stageH - vertPad) * crop.h) / Math.max(1, baseH) : sw;
     return Number(Math.max(minScale, Math.min(4.2, Math.min(sw, sh))).toFixed(3));
   }
 
   if (fitMode === 'width') {
-    const sw = (stageW - horizPad - colGap) / (cols * Math.max(1, baseW) * cropMul);
+    const sw = ((stageW - horizPad - colGap) * crop.w) / (cols * Math.max(1, baseW));
     return Number(Math.max(minScale, Math.min(4.5, sw)).toFixed(3));
   }
 

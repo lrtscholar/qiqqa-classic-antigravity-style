@@ -4,6 +4,7 @@ import { getActiveBoxBorderColor } from './qiqqa_reader_scale';
 import { localYmd } from './date_local';
 import type { QiqqaReaderCtx } from './qiqqa_reader_types';
 import { openCameraActionChooserDialog } from './qiqqa_reader_epub';
+import { placeCalloutBox, renderCalloutLeaders, syncCalloutLeader } from './reader_callout';
 import { escapeHtml, hexToRgba, openQiqqaAnnotationEditorDialog } from './qiqqa_widgets';
 import type { DocExtraUserMeta, PdfBoxAnnotationItem } from './qiqqa_widgets';
 
@@ -135,6 +136,11 @@ export function paintPageBoxesInPlace(
     })
     .join('');
 
+  renderCalloutLeaders(layer, boxes, inAnnotMode, () => {
+    ctx.onMutateDoc(ctx.doc);
+    refreshRightMetadataInPlace();
+  });
+
   if (autoFocusBoxId) {
     const ta = layer.querySelector<HTMLTextAreaElement>(`[data-box-txt="${autoFocusBoxId}"]`);
     ta?.focus();
@@ -229,6 +235,7 @@ export function paintPageBoxesInPlace(
         boxEl.style.top = `${(box.top * 100).toFixed(2)}%`;
         boxEl.style.width = `${(box.width * 100).toFixed(2)}%`;
         boxEl.style.height = `${(box.height * 100).toFixed(2)}%`;
+        syncCalloutLeader(layer, box);
       };
       const onDone = () => {
         hdr.removeEventListener('pointermove', onMove);
@@ -282,6 +289,7 @@ export function paintPageBoxesInPlace(
         boxEl.style.top = `${(box.top * 100).toFixed(2)}%`;
         boxEl.style.width = `${(box.width * 100).toFixed(2)}%`;
         boxEl.style.height = `${(box.height * 100).toFixed(2)}%`;
+        syncCalloutLeader(layer, box);
       };
       const onDone = () => {
         hEl.removeEventListener('pointermove', onMove);
@@ -409,6 +417,40 @@ export function wireSingleSheetOverlayEvents(
       }
       ctx.onMutateDoc(ctx.doc);
       drawPageInkOverlayInSheet(sheet, extra, pNum, cssW, cssH);
+    } else if (rs.toolMode === 'annotation' && rs.boxStyle === 'callout') {
+      const anchor = startNorm;
+      const moved = Math.hypot(endNorm.x - startNorm.x, endNorm.y - startNorm.y) > 0.03;
+      const geom = placeCalloutBox(anchor, moved ? endNorm : null);
+      const around = {
+        left: Math.max(0, anchor.x - 0.12),
+        top: Math.max(0, anchor.y - 0.04),
+        width: Math.min(0.24, 1 - Math.max(0, anchor.x - 0.12)),
+        height: Math.min(0.08, 1 - Math.max(0, anchor.y - 0.04)),
+      };
+      const snap = capturePdfRegionSnapshotAndText(sheet, pNum, around);
+      const boxId = newId('box');
+      extra.boxAnnotations.push({
+        id: boxId,
+        page: pNum,
+        ...geom,
+        color: getActiveBoxBorderColor(rs),
+        text: '',
+        tags: ['callout'],
+        commentAlwaysVisible: true,
+        suppressImage: false,
+        suppressText: false,
+        rating: 0,
+        followUpDate: '',
+        creator: 'Local Researcher',
+        extractedText: snap.extractedText,
+        imageDataUrl: snap.imageDataUrl,
+        createdAt: localYmd(),
+        calloutAnchor: { x: anchor.x, y: anchor.y },
+      });
+      ctx.onMutateDoc(ctx.doc);
+      paintPageBoxesInPlace(sheet, pNum, ctx, extra, refreshRightMetadataInPlace, boxId);
+      refreshRightMetadataInPlace();
+      ctx.onToast(`Added a callout on page ${pNum}. Type the note; drag the dot to re-point it.`);
     } else if (rs.toolMode === 'annotation') {
       const rawW = Math.abs(endNorm.x - startNorm.x);
       const rawH = Math.abs(endNorm.y - startNorm.y);

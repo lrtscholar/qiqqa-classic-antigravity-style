@@ -155,7 +155,6 @@ export async function renderPdfPageToCanvas(
   opts: {
     scale?: number;
     rotation?: number;
-    columnCrop?: boolean;
     textLayerHost?: HTMLElement | null;
     ocrOverride?: OcrPageData | null;
   } = {}
@@ -172,7 +171,7 @@ export async function renderPdfPageToCanvas(
 
   const safePage = Math.max(1, Math.min(doc.numPages, pageNumber1Based));
   const page = await doc.getPage(safePage);
-  const scale = (opts.scale ?? 1.35) * (opts.columnCrop ? 1.14 : 1.0);
+  const scale = opts.scale ?? 1.35;
   const baseRotation = page.rotate || 0;
   const totalRotation = (baseRotation + (opts.rotation ?? 0)) % 360;
   const viewport = page.getViewport({ scale, rotation: totalRotation });

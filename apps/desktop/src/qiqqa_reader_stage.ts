@@ -12,6 +12,7 @@ import {
   wireSingleSheetOverlayEvents,
 } from './qiqqa_reader_boxes';
 import { paintPageHighlightsInPlace } from './qiqqa_reader_highlights';
+import { applySheetCrop } from './reader_crop';
 import { QIQQA_HIGHLIGHT_COLOURS, escapeHtml, hexToRgba } from './qiqqa_widgets';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 
@@ -70,6 +71,12 @@ export function renderFloatingSubToolbarHtml(
             title="Toggle Highlighter Eraser — click any highlight on a page to erase it"
           >${icon('eraser', 13)} Eraser</button>
         </div>
+        <div class="pr-seg-group" role="group" aria-label="Markup style">
+          <button class="aug-small-btn" data-markup-style="highlight" title="Highlight selected text">Highlight</button>
+          <button class="aug-small-btn" data-markup-style="underline" title="Underline selected text">Underline</button>
+          <button class="aug-small-btn" data-markup-style="strike" title="Strike through selected text">Strike</button>
+          <button class="aug-small-btn" data-markup-style="squiggly" title="Squiggly underline (Acrobat-style) for selected text">Squiggly</button>
+        </div>
         <span class="q-semantic-pill ${rs.highlightEraseMode ? 'erase-active' : ''}" style="background:${rs.highlightEraseMode ? '' : hexToRgba(activeCol.hex, 0.35)};">
           ${rs.highlightEraseMode ? '🧹 Click any highlight to erase' : `Active: ${escapeHtml(activeCol.label)} — Select text on any page`}
         </span>
@@ -90,6 +97,10 @@ export function renderFloatingSubToolbarHtml(
                 title="${escapeHtml(c.name)} Box"
               ></button>`
           ).join('')}
+        </div>
+        <div class="pr-seg-group" role="group" aria-label="Box style">
+          <button class="aug-small-btn" data-box-style="box" title="Plain box note">Box</button>
+          <button class="aug-small-btn" data-box-style="callout" title="Callout: press on the spot to point at, drag to where the note goes">Callout</button>
         </div>
         <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">
           Drag anywhere on a PDF page to draw a semi-transparent <strong>${escapeHtml(curBoxCol.name)}</strong> box, type notes inside, or click <strong>Info</strong> for Tags/Rating!
@@ -176,7 +187,11 @@ export function renderContinuousPdfPlaceholdersHtml(
     for (let p = 1; p <= totalPages; p++) pageNumbers.push(p);
   }
 
-  return pageNumbers
+  const spreadSpacer =
+    pane === 'primary' && rs.zoomLayout === '2up' && rs.spreadCoverAlone
+      ? '<div class="pdf-spread-spacer" aria-hidden="true"></div>'
+      : '';
+  return spreadSpacer + pageNumbers
     .map(
       (pNum) => `
       <div
@@ -259,15 +274,17 @@ export async function setupLazyPdfViewport(opts: {
     rs.secondaryScale = effectiveScale;
   }
 
+  const activeCrop = () => (rs.columnCrop ? rs.marginCrop : null);
   const renderedAtScale = new Map<number, number>();
   const renderingPages = new Set<number>();
 
   const applyPlaceholderGeometry = () => {
-    const exactW = Math.floor(basePageWidthPt * effectiveScale * (rs.columnCrop ? 1.14 : 1));
-    const exactH = Math.floor(basePageHeightPt * effectiveScale * (rs.columnCrop ? 1.14 : 1));
+    const exactW = Math.floor(basePageWidthPt * effectiveScale);
+    const exactH = Math.floor(basePageHeightPt * effectiveScale);
     stageEl.querySelectorAll<HTMLElement>('[data-page-sheet]').forEach((sheet) => {
       sheet.style.width = `${exactW}px`;
       sheet.style.minHeight = `${exactH}px`;
+      applySheetCrop(sheet, exactW, exactH, activeCrop());
       const cv = sheet.querySelector<HTMLCanvasElement>('[data-pdf-page-canvas]');
       if (cv && !renderedAtScale.has(Number(sheet.dataset.pageSheet) || 1)) {
         cv.style.width = `${exactW}px`;
@@ -298,12 +315,12 @@ export async function setupLazyPdfViewport(opts: {
       const dim = await renderPdfPageToCanvas(pdfDoc, pNum, cv, {
         scale: targetScaleSnapshot,
         rotation: rs.rotationDeg,
-        columnCrop: rs.columnCrop,
         textLayerHost: textHost,
         ocrOverride: extra.ocrPages?.[pNum] ?? null,
       });
       sheet.style.width = `${dim.width}px`;
       sheet.style.minHeight = `${dim.height}px`;
+      applySheetCrop(sheet, dim.width, dim.height, activeCrop());
       drawPageInkOverlayInSheet(sheet, extra, pNum, dim.width, dim.height);
       paintPageHighlightsInPlace(sheet, pNum, ctx, extra, refreshRightMetadataInPlace);
       paintPageBoxesInPlace(sheet, pNum, ctx, extra, refreshRightMetadataInPlace);
@@ -364,11 +381,12 @@ export async function setupLazyPdfViewport(opts: {
     }
 
     // Instantly CSS-scale existing canvases & sheets so zooming/resizing feels 60fps smooth, then crisp-render visible pages!
-    const exactW = Math.floor(basePageWidthPt * effectiveScale * (rs.columnCrop ? 1.14 : 1));
-    const exactH = Math.floor(basePageHeightPt * effectiveScale * (rs.columnCrop ? 1.14 : 1));
+    const exactW = Math.floor(basePageWidthPt * effectiveScale);
+    const exactH = Math.floor(basePageHeightPt * effectiveScale);
     stageEl.querySelectorAll<HTMLElement>('[data-page-sheet]').forEach((sheet) => {
       sheet.style.width = `${exactW}px`;
       sheet.style.minHeight = `${exactH}px`;
+      applySheetCrop(sheet, exactW, exactH, activeCrop());
       const cv = sheet.querySelector<HTMLCanvasElement>('[data-pdf-page-canvas]');
       if (cv) {
         cv.style.width = `${exactW}px`;
@@ -382,8 +400,8 @@ export async function setupLazyPdfViewport(opts: {
         } else {
           tl.style.width = `${exactW}px`;
           tl.style.height = `${exactH}px`;
-          tl.style.setProperty('--scale-factor', `${effectiveScale * (rs.columnCrop ? 1.14 : 1)}`);
-          tl.style.setProperty('--total-scale-factor', `${effectiveScale * (rs.columnCrop ? 1.14 : 1)}`);
+          tl.style.setProperty('--scale-factor', `${effectiveScale}`);
+          tl.style.setProperty('--total-scale-factor', `${effectiveScale}`);
         }
       }
       drawPageInkOverlayInSheet(sheet, extra, pNum, exactW, exactH);

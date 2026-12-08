@@ -2,6 +2,9 @@
 import { drawPageInkOverlayInSheet } from './qiqqa_reader_boxes';
 import { scrollReaderToPage } from './qiqqa_reader_nav';
 import { applyFitPageNow, applyFitWidthNow, applyZoomDelta, setMode } from './qiqqa_reader_tools';
+import { emitReaderClip } from './reader_clip_events';
+import { makeReaderClip, pageOfRange } from './reader_copy';
+import { popJumpBack } from './reader_portals';
 import type { ReaderSession } from './qiqqa_reader_types';
 
 export function wireReaderKeyboard(rv: ReaderSession) {
@@ -74,6 +77,16 @@ export function wireReaderKeyboard(rv: ReaderSession) {
         scrollReaderToPage(rv, rv.totalPages, 'primary');
         return;
       }
+      if (e.key === 'Backspace' && popJumpBack(rv)) {
+        e.preventDefault();
+        return;
+      }
+      if (e.key === 'Backspace' && rs.visitedCursor > 0) {
+        e.preventDefault();
+        rs.visitedCursor -= 1;
+        scrollReaderToPage(rv, rs.visitedHistory[rs.visitedCursor] ?? 1, 'primary', false);
+        return;
+      }
       if (e.key.toLowerCase() === 'w') {
         e.preventDefault();
         applyFitWidthNow(rv);
@@ -87,6 +100,10 @@ export function wireReaderKeyboard(rv: ReaderSession) {
     }
 
     if (e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (e.key === 'ArrowLeft' && popJumpBack(rv)) {
+        e.preventDefault();
+        return;
+      }
       if (e.key === 'ArrowLeft' && rs.visitedCursor > 0) {
         e.preventDefault();
         rs.visitedCursor -= 1;
@@ -102,6 +119,18 @@ export function wireReaderKeyboard(rv: ReaderSession) {
       if (e.key.toLowerCase() === 'b') {
         e.preventDefault();
         setMode(rv, 'annotation');
+        return;
+      }
+    }
+
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c') {
+      const sel = window.getSelection();
+      const text = sel && !sel.isCollapsed ? sel.toString().replace(/\s+/g, ' ').trim() : '';
+      if (text && sel && sel.rangeCount > 0) {
+        e.preventDefault();
+        const page = rv.isEpub ? rs.epubChapterIdx + 1 : pageOfRange(sel.getRangeAt(0), rs.page);
+        emitReaderClip(makeReaderClip(doc, rv.isEpub, text, page, 'quote'));
+        ctx.onToast(`Added to Clipboard Stack (p.${page})`);
         return;
       }
     }

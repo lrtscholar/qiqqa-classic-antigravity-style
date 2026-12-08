@@ -9,7 +9,7 @@ import { computeNormalizedRectsOnSheet } from './qiqqa_reader_interactions';
 import { refreshRightMetadataInPlace } from './qiqqa_reader_nav';
 import { getActiveHighlightColor } from './qiqqa_reader_scale';
 import { renderFloatingSubToolbarHtml } from './qiqqa_reader_stage';
-import type { PdfToolMode, ReaderSession } from './qiqqa_reader_types';
+import type { PdfReaderTabState, PdfToolMode, ReaderSession } from './qiqqa_reader_types';
 
 export function commitActiveSelectionHighlightIfPresent(rv: ReaderSession): boolean {
   const { container, ctx, doc, rs, extra, isEpub } = rv;
@@ -72,6 +72,7 @@ export function commitActiveSelectionHighlightIfPresent(rv: ReaderSession): bool
       comment: '',
       tags: [],
       createdAt: new Date().toISOString(),
+      ...(rs.markupStyle && rs.markupStyle !== 'highlight' ? { style: rs.markupStyle } : {}),
     });
     createdPages.push(pNum);
     paintPageHighlightsInPlace(sh, pNum, ctx, extra, () => refreshRightMetadataInPlace(rv));
@@ -96,6 +97,11 @@ export function wireSubToolbarInPlace(rv: ReaderSession) {
       );
     });
     container.querySelector('#pr-hl-eraser')?.classList.toggle('primary', rs.highlightEraseMode);
+    container.querySelectorAll<HTMLButtonElement>('[data-markup-style]').forEach((b) => {
+      const on = (rs.markupStyle || 'highlight') === b.dataset.markupStyle;
+      b.classList.toggle('primary', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
     const pill = container.querySelector<HTMLElement>('.pdf-subtoolbar-strip .q-semantic-pill');
     if (pill) {
       pill.classList.toggle('erase-active', rs.highlightEraseMode);
@@ -124,6 +130,29 @@ export function wireSubToolbarInPlace(rv: ReaderSession) {
       rs.highlightEraseMode = false;
       syncHighlightSubToolbarUi();
       commitActiveSelectionHighlightIfPresent(rv);
+    })
+  );
+  container.querySelectorAll<HTMLButtonElement>('[data-markup-style]').forEach((b) => {
+    b.addEventListener('mousedown', (ev) => ev.preventDefault());
+    b.addEventListener('click', () => {
+      rs.markupStyle = (b.dataset.markupStyle as PdfReaderTabState['markupStyle']) || 'highlight';
+      rs.highlightEraseMode = false;
+      syncHighlightSubToolbarUi();
+      commitActiveSelectionHighlightIfPresent(rv);
+    });
+  });
+  syncHighlightSubToolbarUi();
+  const syncBoxStyleUi = () =>
+    container.querySelectorAll<HTMLButtonElement>('[data-box-style]').forEach((b) => {
+      const on = (rs.boxStyle || 'box') === b.dataset.boxStyle;
+      b.classList.toggle('primary', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+  syncBoxStyleUi();
+  container.querySelectorAll<HTMLButtonElement>('[data-box-style]').forEach((b) =>
+    b.addEventListener('click', () => {
+      rs.boxStyle = b.dataset.boxStyle === 'callout' ? 'callout' : 'box';
+      syncBoxStyleUi();
     })
   );
   container.querySelector<HTMLInputElement>('#pr-hl-custom-col')?.addEventListener('change', (e) => {

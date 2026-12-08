@@ -4,6 +4,8 @@ import type * as pdfjsLib from 'pdfjs-dist';
 import type { CitationNetworkDto, DocRecord, ExpeditionThemeDto } from './bridge';
 import type { EpubChapterPayload, EpubTypographyState } from './epub_reader';
 import type { DocExtraUserMeta, DocumentMetadataPanelState } from './qiqqa_widgets';
+import type { PdfMarkupStyle } from './qiqqa_doc_extra';
+import type { MarginCrop } from './reader_view_core';
 import type { AppearanceSettings } from './theme_and_layout';
 
 export type PdfToolMode = 'hand' | 'annotation' | 'highlight' | 'ink' | 'select' | 'camera';
@@ -60,6 +62,18 @@ export interface PdfReaderTabState {
   metaPanel: DocumentMetadataPanelState;
   detectedScannedPdf?: boolean;
   ocrRunning?: boolean;
+  /** Text markup drawn by the Highlight tool: highlight, underline, strikethrough or squiggly. */
+  markupStyle: PdfMarkupStyle;
+  /** Box tool shape: plain box note or callout with a leader line. */
+  boxStyle: 'box' | 'callout';
+  /** 2-Up book spread: page 1 sits alone on the right like a printed cover. */
+  spreadCoverAlone: boolean;
+  /** Detected blank margins hidden by Auto Margin Crop (columnCrop on). */
+  marginCrop: MarginCrop | null;
+  /** Same-PDF split panes scroll together, keeping their page offset. */
+  syncScroll: boolean;
+  /** Hover previews for citations, figures, tables, equations and sections. */
+  hoverPortals: boolean;
 }
 
 export function createDefaultPdfReaderTabState(isNovice: boolean): PdfReaderTabState {
@@ -109,6 +123,12 @@ export function createDefaultPdfReaderTabState(isNovice: boolean): PdfReaderTabS
       collapsedPassword: true,
       previewPage: 1,
     },
+    markupStyle: 'highlight',
+    boxStyle: 'box',
+    spreadCoverAlone: false,
+    marginCrop: null,
+    syncScroll: false,
+    hoverPortals: true,
   };
 }
 

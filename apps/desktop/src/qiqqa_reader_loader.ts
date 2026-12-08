@@ -7,6 +7,7 @@ import { refreshRightMetadataInPlace } from './qiqqa_reader_nav';
 import { renderOcrBannerIfNeeded } from './qiqqa_reader_ocr';
 import { paintSearchHighlightsOnSheet } from './qiqqa_reader_search';
 import { renderContinuousPdfPlaceholdersHtml, setupLazyPdfViewport } from './qiqqa_reader_stage';
+import { wireReaderPdfExtras } from './reader_pdf_extras';
 import type { ReaderSession, StageCleanupGroup } from './qiqqa_reader_types';
 
 const activeReaderCleanupGroups = new Set<StageCleanupGroup>();
@@ -111,6 +112,7 @@ export function mountPdfStream(rv: ReaderSession) {
           initialPage: rs.secondaryPage,
         });
       }
+      if (!cleanupGroup.disposed && container.isConnected) wireReaderPdfExtras(rv, handle.doc, cleanupGroup);
     })
     .catch((err) => {
       if (cleanupGroup.disposed || !container.isConnected) return;

@@ -60,12 +60,14 @@ export function mountDocSplitPane(
     controlsEl.querySelector('[data-dprev]')?.addEventListener('click', () => {
       pane.page = Math.max(1, pane.page - 1);
       ctx.onPersistState();
-      void renderDoc();
+      if (ctx.wsState.linkPages) rerenderWorkspace();
+      else void renderDoc();
     });
     controlsEl.querySelector('[data-dnext]')?.addEventListener('click', () => {
       pane.page = Math.min(total, pane.page + 1);
       ctx.onPersistState();
-      void renderDoc();
+      if (ctx.wsState.linkPages) rerenderWorkspace();
+      else void renderDoc();
     });
     controlsEl.querySelector('[data-dzout]')?.addEventListener('click', () => {
       pane.zoom = Math.max(0.6, Number((pane.zoom - 0.15).toFixed(2)));

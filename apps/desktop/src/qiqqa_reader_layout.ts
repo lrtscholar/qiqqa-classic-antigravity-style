@@ -256,6 +256,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
                     <button class="aug-small-btn ${rs.secondaryFitMode === 'width' ? 'primary' : ''}" id="pr-sec-fitw" title="Fit secondary pane width">Fit W</button>
                     <button class="aug-small-btn" id="pr-sec-zout" title="Zoom out secondary pane">−</button>
                     <button class="aug-small-btn" id="pr-sec-zin" title="Zoom in secondary pane">+</button>
+                    <button class="aug-small-btn" id="pr-sec-sync" aria-pressed="false" title="Synced scroll: scroll both panes together, keeping their current page offset">🔗 Sync</button>
                     <button class="aug-small-btn" id="pr-sec-close" title="Close split pane">✕</button>
                   </div>
                 </div>
