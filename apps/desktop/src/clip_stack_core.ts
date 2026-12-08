@@ -257,7 +257,7 @@ export function addClip(state: ClipStackState, input: ClipInput, now: number, id
         imageDataUrl: twin.imageDataUrl ?? imageOrNull(input.imageDataUrl),
         contentType: twin.contentType === 'text' && type !== 'text' ? type : twin.contentType,
         origin: twin.origin || input.origin || '',
-        createdAt: now,
+        createdAt: Math.max(twin.createdAt, now),
         recaptures: (twin.recaptures ?? 0) + 1,
         tags: Array.from(new Set([...twin.tags, ...(input.tags ?? [])])),
       };

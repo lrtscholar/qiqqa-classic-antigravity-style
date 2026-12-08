@@ -207,7 +207,11 @@ function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.
   if (!res.clip) return 'empty';
   if (!res.saved) {
     // The storage problem toast would be overwritten by a success message, so say it here.
-    setToast('Added to Clipboard Stack for this session only: it could not be saved, so the clip will be gone after a restart.');
+    setToast(
+      res.duplicate
+        ? 'This passage is already in the Clipboard Stack, but the stack could not be saved just now: recent changes may be lost after a restart.'
+        : 'Added to Clipboard Stack for this session only: it could not be saved, so the clip will be gone after a restart.',
+    );
     return 'unsaved';
   }
   const s = getClipStack();

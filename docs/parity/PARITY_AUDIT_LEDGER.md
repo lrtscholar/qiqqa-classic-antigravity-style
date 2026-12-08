@@ -29,7 +29,7 @@ Wave 1 (branch `claude/project-thread-pxt5cz`): `clip_stack_core.ts` (pure, unit
 
 `folio:clip` contract: `FOLIO_CLIP_EVENT` / `FolioClipDetail` exported from `clip_stack_core.ts` (`contentType`
 accepts `cite` as an alias of `citation`; `pageEnd`, `tableRows`, ISO `createdAt`; dispatch with `cancelable: true`,
-the stack calls `preventDefault()` once the clip is recorded).
+the stack calls `preventDefault()` once the clip is saved).
 
 Judge rounds: r1 FAIL 7.8 (stale-snapshot undo, card keys, stale caret) → r2 FAIL 8.8 (undo lost later pins/tags)
 → r3 FAIL 9.3 (edit undo wiped later tags) → r4 9.4–9.6, no blockers (undo vs re-capture edge cases) → r5 9.2–9.6 (eviction order on a full stack)
@@ -39,7 +39,7 @@ evicted counts → r8 9.2–9.8 (a new clip on a stack full of pinned clips evic
 evict the oldest unpinned clip by capture time and never the new one; a stack full of pinned clips refuses the
 capture, says so, and leaves `folio:clip` uncancelled so the sender can fall back → r9 9.3–9.8 (a failed save was hidden behind the "Added" toast) → fixed: an
 unsaved clip says "for this session only" and leaves `folio:clip` uncancelled; a refused copy in Collection Mode
-keeps its own clipboard text; e2e checks `defaultPrevented` → r10 pending.
+keeps its own clipboard text; e2e checks `defaultPrevented` → r10 PASS (A–F 9.5, G 9.8).
 
 | Capability | Benchmark | Status | Evidence | Judge |
 |---|---|---|---|---|
