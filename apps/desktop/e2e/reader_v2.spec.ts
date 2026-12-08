@@ -379,37 +379,46 @@ test('auto margin crop keeps panning in manual zoom and a zoomed split pane, and
   await expect(page.locator('[data-pdf-text-layer="1"] span').first()).toBeVisible({ timeout: 10000 });
   await expect(page.locator('#pr-stage .pdf-page-sheet.margin-cropped').first()).toBeVisible({ timeout: 10000 });
   await expect.poll(() => spansOutsideVisibleBox(page, 1), { timeout: 10000, message: 'no text clipped on a rotated page' }).toEqual([]);
-  // The selectable text turns with the page: most text spans sit on drawn ink.
-  await expect
-    .poll(
-      () =>
-        page.evaluate(() => {
-          const cv = document.querySelector<HTMLCanvasElement>('[data-pdf-page-canvas="1"]')!;
-          const c = cv.getBoundingClientRect();
-          const kx = cv.width / c.width;
-          const ky = cv.height / c.height;
-          const g = cv.getContext('2d')!;
-          const spans = [...document.querySelectorAll<HTMLElement>('[data-pdf-text-layer="1"] span')].filter(
-            (sp) => (sp.textContent ?? '').trim().length > 10
-          );
-          let onInk = 0;
-          const sample = spans.slice(0, 12);
-          for (const sp of sample) {
-            const b = sp.getBoundingClientRect();
-            const x = Math.max(0, Math.floor((b.left - c.left) * kx));
-            const y = Math.max(0, Math.floor((b.top - c.top) * ky));
-            const w = Math.max(1, Math.min(cv.width - x, Math.floor(b.width * kx)));
-            const h = Math.max(1, Math.min(cv.height - y, Math.floor(b.height * ky)));
-            const d = g.getImageData(x, y, w, h).data;
-            let dark = 0;
-            for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 0 && d[i] + d[i + 1] + d[i + 2] < 660) dark++;
-            if (dark / (w * h) > 0.03) onInk++;
-          }
-          return sample.length > 0 && onInk / sample.length >= 0.75;
-        }),
-      { timeout: 10000, message: 'rotated text layer lies on the glyphs' }
-    )
-    .toBe(true);
+  // The selectable text turns with the page: the turned layer covers the canvas exactly and its
+  // spans sit on drawn ink, also after zooming (which resizes layers in place, without re-render).
+  const rotatedLayerOnInk = () =>
+    page.evaluate(() => {
+      const cv = document.querySelector<HTMLCanvasElement>('[data-pdf-page-canvas="1"]')!;
+      const tl = document.querySelector<HTMLElement>('[data-pdf-text-layer="1"]')!;
+      const c = cv.getBoundingClientRect();
+      const t = tl.getBoundingClientRect();
+      const boxOk = [c.left - t.left, c.top - t.top, c.right - t.right, c.bottom - t.bottom].every((d) => Math.abs(d) <= 2);
+      const kx = cv.width / c.width;
+      const ky = cv.height / c.height;
+      const g = cv.getContext('2d')!;
+      const spans = [...tl.querySelectorAll<HTMLElement>('span')].filter((sp) => (sp.textContent ?? '').trim().length > 3);
+      let onInk = 0;
+      for (const sp of spans) {
+        const b = sp.getBoundingClientRect();
+        const x = Math.max(0, Math.floor((b.left - c.left) * kx));
+        const y = Math.max(0, Math.floor((b.top - c.top) * ky));
+        const w = Math.max(1, Math.min(cv.width - x, Math.floor(b.width * kx)));
+        const h = Math.max(1, Math.min(cv.height - y, Math.floor(b.height * ky)));
+        if (x >= cv.width || y >= cv.height) continue;
+        const d = g.getImageData(x, y, w, h).data;
+        let ink = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 0 && d[i] + d[i + 1] + d[i + 2] < 660) ink++;
+        if (ink / (w * h) > 0.05) onInk++;
+      }
+      return { boxOk, spans: spans.length, share: spans.length ? onInk / spans.length : 0 };
+    });
+  const layerFits = async () => {
+    const r = await rotatedLayerOnInk();
+    return r.boxOk && r.spans >= 10 && r.share >= 0.85;
+  };
+  await expect.poll(layerFits, { timeout: 10000, message: 'rotated text layer covers the canvas and lies on the glyphs' }).toBe(true);
+  // Zoom in place (no re-render yet) and check again straight away, then after hydration.
+  await clickToolbarButton(page, '#pr-btn-zout');
+  expect((await rotatedLayerOnInk()).boxOk).toBe(true);
+  await expect.poll(layerFits, { timeout: 10000, message: 'rotated text layer still fits after zoom' }).toBe(true);
+  await clickToolbarButton(page, '#pr-btn-fit-width');
+  expect((await rotatedLayerOnInk()).boxOk).toBe(true);
+  await expect.poll(layerFits, { timeout: 10000, message: 'rotated text layer still fits after Fit Width' }).toBe(true);
   expect(pageErrors).toEqual([]);
 });
 

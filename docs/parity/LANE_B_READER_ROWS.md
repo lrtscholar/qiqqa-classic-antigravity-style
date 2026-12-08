@@ -26,7 +26,8 @@ Auto Margin Crop and the book spread do touch the reader geometry. What changed 
 - `qiqqa_reader_stage.ts:296` (`syncCropFit`): in a fitted mode (per pane: `fitMode` or `secondaryFitMode`) above the minimum legible scale, the grid gets `overflow-x: clip` so the hidden right margin adds no scrollbar. Manual zoom, and fits clamped at the floor, keep normal overflow for panning.
 - `qiqqa_reader_stage.ts:309-345` (`relayoutForCrop`, `guardCropAgainstPage`): after each page renders, its ink bounds are checked; if any ink falls inside the crop, the crop narrows on that side and the stage re-lays out.
 - Rotation: margins are measured on the page as stored; `viewCrop`/`rotateCrop` (`reader_view_core.ts`) turn them with the view (90° clockwise: l←b, t←l, r←t, b←r) for the sheets, both fit sites and the per-page check, which stores a widened crop back un-rotated. A widened crop re-lays out both panes and keeps the reading position.
-- `pdf_reader.ts` (rotated pages only): PDF.js marks a rotated text layer with `data-main-rotation` and expects viewer CSS to turn it. The reader built the layer in a staging div and dropped that attribute, so on rotated pages the selectable text lay sideways over the canvas (a bug already on release/v2.0). The attribute and the unrotated layer size now carry over, and `reader_v2.css` adds PDF.js's own rotation rules for `.pdf-text-layer`. Unrotated pages are unchanged.
+- `pdf_reader.ts` (rotated pages only): PDF.js marks a rotated text layer with `data-main-rotation` and expects viewer CSS to turn it. The reader built the layer in a staging div and dropped that attribute, so on rotated pages the selectable text lay sideways over the canvas (a bug already on release/v2.0). The attribute and the unrotated layer size now carry over (also when zoom or Fit Width resizes layers in place, `qiqqa_reader_stage.ts` rescale path), and `reader_v2.css` adds PDF.js's own rotation rules for `.pdf-text-layer`. Unrotated pages are unchanged.
+- Out of scope on rotated pages (unchanged from release/v2.0): the OCR text layer (`injectOcrWordsIntoTextLayer` lays words out in the rotated viewport and does not use `data-main-rotation`), and highlight / box overlay positions. Neither is covered by these tests.
 - `qiqqa_reader_stage.ts:193`: the `.pdf-spread-spacer` is an empty grid cell in 2-Up only, so page 1 sits alone on the right.
 
 Guards in `e2e/reader_v2.spec.ts`:
@@ -34,6 +35,6 @@ Guards in `e2e/reader_v2.spec.ts`:
 - No clipped text: every text span on page 1 lies inside the sheet's visible box.
 - Fit Width: in 1-Up, 2-Up (with spacer) and 4-Up, every visible sheet lies inside the stage and the row fills the content width within 40 px.
 - Panning: manual zoom in the primary pane, and a manually zoomed secondary pane, keep a horizontal scrollbar (no `crop-fit`).
-- Page 2 (possibly unsampled) has no clipped spans; at 90° rotation page 1 has no clipped spans and its text spans lie on drawn ink.
+- Page 2 (possibly unsampled) has no clipped spans; at 90° rotation page 1 has no clipped spans, the turned text layer covers the canvas box (±2 px) and ≥85% of its spans lie on drawn ink, before and after zoom-out and Fit Width.
 
 `e2e/reader.spec.ts` (selection, Fit Width, 1/2/4-Up) passes unchanged. With crop off these paths behave as before (the old ×1.14 applied only when crop was on).

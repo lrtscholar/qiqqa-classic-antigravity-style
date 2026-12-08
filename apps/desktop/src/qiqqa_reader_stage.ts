@@ -467,8 +467,11 @@ export async function setupLazyPdfViewport(opts: {
         if (tl.dataset.ocrLayer === '1' && extra.ocrPages?.[pNum]) {
           injectOcrWordsIntoTextLayer(tl, extra.ocrPages[pNum], exactW, exactH);
         } else {
-          tl.style.width = `${exactW}px`;
-          tl.style.height = `${exactH}px`;
+          // A rotated PDF.js layer is laid out unrotated and turned by CSS (data-main-rotation),
+          // so its box is the unrotated page size.
+          const sideways = Number(tl.getAttribute('data-main-rotation')) % 180 !== 0;
+          tl.style.width = `${sideways ? exactH : exactW}px`;
+          tl.style.height = `${sideways ? exactW : exactH}px`;
           tl.style.setProperty('--scale-factor', `${effectiveScale}`);
           tl.style.setProperty('--total-scale-factor', `${effectiveScale}`);
         }
