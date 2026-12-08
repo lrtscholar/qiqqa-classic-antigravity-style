@@ -2,6 +2,8 @@ import { getActiveHighlightColor } from './qiqqa_reader_scale';
 import { drawPageInkOverlayInSheet } from './qiqqa_reader_boxes';
 import { applySafeEpubHighlights, renderEpubReaderCardHtml } from './qiqqa_reader_epub';
 import { paintPageHighlightsInPlace } from './qiqqa_reader_highlights';
+import { openDeepOcrDialog } from './qiqqa_reader_deep_ocr';
+import { loadDeepOcrSettings } from './deep_ocr';
 import { computeNormalizedRectsOnSheet, wireStageLevelInteractions } from './qiqqa_reader_interactions';
 import {
   renderContinuousPdfPlaceholdersHtml,
@@ -1724,6 +1726,29 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   container.querySelector('#pr-layout-2up')?.addEventListener('click', () => applyPageColsNow('2up'));
   container.querySelector('#pr-layout-4up')?.addEventListener('click', () => applyPageColsNow('4up'));
 
+  // Optional Deep OCR (local PaddleOCR-VL via llama.cpp / Ollama); listed only once turned on.
+  const deepOcrMenuItems = () => {
+    if (!loadDeepOcrSettings().enabled || !loadedPdfProxy) return [];
+    const pdf = loadedPdfProxy;
+    return [
+      {
+        label: `Deep OCR Page ${rs.page} to Markdown (tables, formulas, charts)…`,
+        iconName: 'sparkles' as const,
+        onClick: () =>
+          openDeepOcrDialog({
+            doc,
+            extra,
+            pdf,
+            page: rs.page,
+            rotationDeg: rs.rotationDeg,
+            onMutateDoc: (d) => ctx.onMutateDoc(d),
+            onClipToNote: ctx.onClipToNote,
+            onToast: ctx.onToast,
+          }),
+      },
+    ];
+  };
+
   const btnOcr = container.querySelector<HTMLElement>('#pr-btn-ocr');
   btnOcr?.addEventListener('click', () => {
     if (isEpub || !hasPdfPayload) {
@@ -1742,6 +1767,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
         iconName: 'sparkles',
         onClick: () => void triggerLocalOcr('all'),
       },
+      ...deepOcrMenuItems(),
     ]);
   });
 
@@ -2252,6 +2278,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
         iconName: 'sparkles',
         onClick: () => void triggerLocalOcr('all'),
       },
+      ...deepOcrMenuItems(),
       { kind: 'separator' },
       {
         label: 'Annotation Report (This Document)',
