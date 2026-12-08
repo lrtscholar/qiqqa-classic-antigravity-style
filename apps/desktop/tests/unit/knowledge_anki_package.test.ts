@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   ankiConnectPort,
+  ANKICONNECT_ACTIONS,
   ankiNoteMissing,
+  describePush,
+  pushPlanToAnki,
   describeMerge,
   markExported,
   markSent,
@@ -262,4 +265,104 @@ test('only a note Anki no longer has is re-added after a failed update', () => {
   assert.equal(ankiNoteMissing([]), true);
   assert.equal(ankiNoteMissing([null]), true);
   assert.equal(ankiNoteMissing([{ noteId: 42, fields: {} }]), false);
+});
+
+function linkedCard(id: string, front: string) {
+  const anki = emptyAnkiState();
+  anki.cards.push({ id, deck_id: 'Default', card_kind: 'basic', source_label: 'Folio', front, back: 'A', stability: 0, difficulty: 5, reps: 0, lapses: 0, state: 0, due_at_ms: 0 });
+  anki.cardMeta[id] = { tags: [], flag: 'none', suspended: false, buriedUntilDay: null, createdAtMs: 0 };
+  const first = planAnkiSend(anki.cards, anki.cardMeta);
+  markSent(anki.cardMeta[id], anki.cards[0], 500, first.add[0].fields);
+  anki.cards[0].front = `${front} (edited)`;
+  return anki;
+}
+
+function fakeAnki(handlers: Record<string, (params: Record<string, unknown> | undefined) => unknown>) {
+  const calls: string[] = [];
+  const call = async <T,>(action: string, params?: Record<string, unknown>): Promise<T> => {
+    calls.push(action);
+    const h = handlers[action];
+    if (!h) throw new Error(`unexpected ${action}`);
+    return h(params) as T;
+  };
+  return { calls, call };
+}
+
+test('push: a changed linked card is updated in place, fields and tags', async () => {
+  const anki = linkedCard('p1', 'Q');
+  const plan = planAnkiSend(anki.cards, anki.cardMeta);
+  const { calls, call } = fakeAnki({ updateNoteFields: () => null, updateNoteTags: () => null });
+  const res = await pushPlanToAnki(plan, call, (id) => anki.cardMeta[id]);
+  assert.equal(res.updated, 1);
+  assert.deepEqual(calls, ['updateNoteFields', 'updateNoteTags']);
+  assert.equal(planAnkiSend(anki.cards, anki.cardMeta).unchanged, 1);
+});
+
+test('push: a note Anki deleted is added again; a refused update keeps its link', async () => {
+  const gone = linkedCard('p2', 'Gone');
+  const fake = fakeAnki({
+    updateNoteFields: () => {
+      throw new Error('note was not found');
+    },
+    notesInfo: () => [{}],
+    createDeck: () => 1,
+    addNotes: () => [777],
+  });
+  const res = await pushPlanToAnki(planAnkiSend(gone.cards, gone.cardMeta), fake.call, (id) => gone.cardMeta[id]);
+  assert.equal(res.readded, 1);
+  assert.equal(gone.cardMeta.p2.ankiNoteId, 777);
+
+  const busy = linkedCard('p3', 'Busy');
+  const fake2 = fakeAnki({
+    updateNoteFields: () => {
+      throw new Error('note is open in the browser');
+    },
+    notesInfo: () => [{ noteId: 500, fields: {} }],
+  });
+  const res2 = await pushPlanToAnki(planAnkiSend(busy.cards, busy.cardMeta), fake2.call, (id) => busy.cardMeta[id]);
+  assert.equal(res2.readded + res2.added, 0);
+  assert.equal(res2.failed.length, 1);
+  assert.equal(busy.cardMeta.p3.ankiNoteId, 500);
+  assert.ok(!fake2.calls.includes('addNotes'));
+});
+
+test('push: a failed note check or a failed tag update is reported and the rest still go', async () => {
+  const anki = linkedCard('p4', 'Check');
+  anki.cards.push({ id: 'new1', deck_id: 'Default', card_kind: 'basic', source_label: 'Folio', front: 'New', back: 'B', stability: 0, difficulty: 5, reps: 0, lapses: 0, state: 0, due_at_ms: 0 });
+  const plan = planAnkiSend(anki.cards, anki.cardMeta);
+  const fake = fakeAnki({
+    updateNoteFields: () => {
+      throw new Error('busy');
+    },
+    notesInfo: () => {
+      throw new Error('timeout');
+    },
+    createDeck: () => 1,
+    addNotes: () => [901],
+  });
+  const res = await pushPlanToAnki(plan, fake.call, (id) => (anki.cardMeta[id] ??= { tags: [], flag: 'none', suspended: false, buriedUntilDay: null, createdAtMs: 0 }));
+  assert.equal(res.failed.length, 1);
+  assert.equal(res.added, 1);
+
+  const tags = linkedCard('p5', 'Tags');
+  const tplan = planAnkiSend(tags.cards, tags.cardMeta);
+  const fake2 = fakeAnki({
+    updateNoteFields: () => null,
+    updateNoteTags: () => {
+      throw new Error('no such action');
+    },
+  });
+  const tres = await pushPlanToAnki(tplan, fake2.call, (id) => tags.cardMeta[id]);
+  assert.equal(tres.updated, 1);
+  assert.equal(tres.tagsNotUpdated.length, 1);
+  assert.match(describePush(tres, tplan), /tags were not/);
+  assert.equal(planAnkiSend(tags.cards, tags.cardMeta).update.length, 1);
+});
+
+test('the browser build and the desktop proxy allow the same AnkiConnect actions', async () => {
+  const { readFileSync } = await import('node:fs');
+  const rust = readFileSync(new URL('../../src-tauri/src/cmd_srs.rs', import.meta.url), 'utf8');
+  const block = rust.match(/const ANKICONNECT_ACTIONS: &\[&str\] = &\[([\s\S]*?)\];/)?.[1] ?? '';
+  const actions = [...block.matchAll(/"([A-Za-z]+)"/g)].map((m) => m[1]);
+  assert.deepEqual([...actions].sort(), [...ANKICONNECT_ACTIONS].sort());
 });

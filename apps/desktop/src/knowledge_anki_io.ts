@@ -10,11 +10,12 @@ import {
 } from './bridge';
 import {
   ankiConnectPort,
-  ankiNoteMissing,
+  ANKICONNECT_ACTIONS,
   cardsToAnkiNotes,
   markExported,
   describeMerge,
-  markSent,
+  describePush,
+  pushPlanToAnki,
   mergeAnkiNotes,
   noteInfosToPackageNotes,
   planAnkiSend,
@@ -289,59 +290,8 @@ export function wireAnkiExportImport({
     const metaOf = (id: string) =>
       (anki.cardMeta[id] ??= { tags: [], flag: 'none', suspended: false, buriedUntilDay: null, createdAtMs: Date.now() });
     try {
-      for (const dk of Array.from(new Set(plan.add.map((a) => a.note.deck)))) {
-        await ankiConnect(anki, 'createDeck', { deck: dk });
-      }
-      let updated = 0;
-      const failed: string[] = [];
-      const readd: typeof plan.add = [];
-      for (const u of plan.update) {
-        try {
-          await ankiConnect(anki, 'updateNoteFields', { note: { id: u.noteId, fields: u.fields } });
-          await ankiConnect(anki, 'updateNoteTags', { note: u.noteId, tags: u.note.tags });
-          markSent(metaOf(u.card.id), u.card, u.noteId, u.fields);
-          updated++;
-        } catch (err) {
-          // Only a note Anki no longer has is sent again as a new note. Any other refusal (the note
-          // open in Anki's editor, a changed note type) is reported and the link is kept.
-          const infos = await ankiConnect<unknown>(anki, 'notesInfo', { notes: [u.noteId] });
-          if (ankiNoteMissing(infos)) {
-            delete metaOf(u.card.id).ankiNoteId;
-            readd.push({ card: u.card, note: u.note, fields: u.fields });
-          } else {
-            failed.push(`"${u.card.front.split('\n')[0].slice(0, 40)}" (${err instanceof Error ? err.message : String(err)})`);
-          }
-        }
-      }
-      const toAdd = [...plan.add, ...readd];
-      let added = 0;
-      if (toAdd.length) {
-        const ids = await ankiConnect<(number | null)[]>(anki, 'addNotes', {
-          notes: toAdd.map((a) => ({
-            deckName: a.note.deck,
-            modelName: a.note.cloze ? 'Cloze' : 'Basic',
-            fields: a.fields,
-            tags: a.note.tags,
-            options: { allowDuplicate: false },
-          })),
-        });
-        toAdd.forEach((a, k) => {
-          const id = ids?.[k];
-          if (typeof id !== 'number') return;
-          markSent(metaOf(a.card.id), a.card, id, a.fields);
-          added++;
-        });
-      }
-      const refused = toAdd.length - added;
-      log(
-        `Sent to Anki: ${added} added, ${updated} updated, ${plan.unchanged} unchanged and not sent` +
-          (refused ? `, ${refused} refused by Anki (duplicates or a missing note type)` : '') +
-          (failed.length
-            ? `; Anki did not take the changes to ${failed.length} linked card(s), try again with the note closed in Anki: ${failed.slice(0, 3).join(', ')}`
-            : '') +
-          (plan.skippedOcclusion ? `; ${plan.skippedOcclusion} image-occlusion card(s) stay in Folio` : '') +
-          '.'
-      );
+      const res = await pushPlanToAnki(plan, (action, params) => ankiConnect(anki, action, params), metaOf);
+      log(describePush(res, plan));
     } catch (err) {
       log(ankiConnectFailure(anki, err));
     }
@@ -432,6 +382,7 @@ async function importApkg(
 async function ankiConnect<T = unknown>(anki: AnkiSuiteState, action: string, params?: Record<string, unknown>): Promise<T> {
   const port = ankiConnectPort(anki.ankiConnectUrl);
   if (port === null) throw new Error('the AnkiConnect address must be on this computer (127.0.0.1)');
+  if (!ANKICONNECT_ACTIONS.includes(action)) throw new Error(`Folio does not send the AnkiConnect action "${action}"`);
   if (isTauriRuntime()) {
     return await invokeDesktopOrThrow<T>('ankiconnect_call', { action, params: params ?? null, port });
   }

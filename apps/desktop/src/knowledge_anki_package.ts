@@ -359,3 +359,113 @@ export function ankiConnectPort(url: string): number | null {
     return null;
   }
 }
+
+/** AnkiConnect actions Folio sends; the desktop proxy refuses any other, and so does the browser build. */
+export const ANKICONNECT_ACTIONS: readonly string[] = [
+  'version',
+  'deckNames',
+  'createDeck',
+  'addNotes',
+  'findNotes',
+  'notesInfo',
+  'updateNoteFields',
+  'updateNoteTags',
+];
+
+/** Calls one AnkiConnect action and returns its result; throws with Anki's error. */
+export type AnkiConnectCall = <T = unknown>(action: string, params?: Record<string, unknown>) => Promise<T>;
+
+export interface AnkiPushResult {
+  added: number;
+  updated: number;
+  /** Added again because Anki no longer had the note they were linked to. */
+  readded: number;
+  refused: number;
+  /** Linked cards whose changes Anki did not take, with the reason. */
+  failed: string[];
+  /** Linked cards whose fields were updated but whose tags were not. */
+  tagsNotUpdated: string[];
+}
+
+const cardName = (c: SrsCardItem) => `"${c.front.split('\n')[0].slice(0, 40)}"`;
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/**
+ * Sends a plan through AnkiConnect. Linked cards are updated in place; one whose note Anki no longer
+ * has is added again; any other refusal is reported and the link kept. New cards are added in one call.
+ */
+export async function pushPlanToAnki(
+  plan: AnkiSendPlan,
+  call: AnkiConnectCall,
+  metaOf: (cardId: string) => AnkiCardExtraMeta
+): Promise<AnkiPushResult> {
+  const res: AnkiPushResult = { added: 0, updated: 0, readded: 0, refused: 0, failed: [], tagsNotUpdated: [] };
+  const readd: AnkiSendPlan['add'] = [];
+  for (const u of plan.update) {
+    try {
+      await call('updateNoteFields', { note: { id: u.noteId, fields: u.fields } });
+    } catch (err) {
+      let missing = false;
+      try {
+        missing = ankiNoteMissing(await call('notesInfo', { notes: [u.noteId] }));
+      } catch (infoErr) {
+        res.failed.push(`${cardName(u.card)} (${errText(err)}; could not check the note: ${errText(infoErr)})`);
+        continue;
+      }
+      if (missing) {
+        delete metaOf(u.card.id).ankiNoteId;
+        readd.push({ card: u.card, note: u.note, fields: u.fields });
+      } else {
+        res.failed.push(`${cardName(u.card)} (${errText(err)})`);
+      }
+      continue;
+    }
+    markSent(metaOf(u.card.id), u.card, u.noteId, u.fields);
+    res.updated++;
+    try {
+      await call('updateNoteTags', { note: u.noteId, tags: u.note.tags });
+    } catch (err) {
+      // The fields went in; keep the card marked changed so its tags are sent next time.
+      delete metaOf(u.card.id).ankiSyncHash;
+      res.tagsNotUpdated.push(`${cardName(u.card)} (${errText(err)})`);
+    }
+  }
+  const toAdd = [...plan.add, ...readd];
+  if (toAdd.length) {
+    for (const deck of Array.from(new Set(toAdd.map((a) => a.note.deck)))) await call('createDeck', { deck });
+    const ids = await call<(number | null)[]>('addNotes', {
+      notes: toAdd.map((a) => ({
+        deckName: a.note.deck,
+        modelName: a.note.cloze ? 'Cloze' : 'Basic',
+        fields: a.fields,
+        tags: a.note.tags,
+        options: { allowDuplicate: false },
+      })),
+    });
+    toAdd.forEach((a, k) => {
+      const id = ids?.[k];
+      if (typeof id !== 'number') return;
+      markSent(metaOf(a.card.id), a.card, id, a.fields);
+      if (k >= plan.add.length) res.readded++;
+      else res.added++;
+    });
+    res.refused = toAdd.length - res.added - res.readded;
+  }
+  return res;
+}
+
+/** Plain-language summary of a push, for the sync log. */
+export function describePush(r: AnkiPushResult, plan: AnkiSendPlan): string {
+  const list = (items: string[]) => items.slice(0, 3).join(', ') + (items.length > 3 ? ` and ${items.length - 3} more` : '');
+  return (
+    `Sent to Anki: ${r.added} added, ${r.updated} updated, ${plan.unchanged} unchanged and not sent` +
+    (r.readded ? `, ${r.readded} added again because Anki no longer had their notes` : '') +
+    (r.refused ? `, ${r.refused} refused by Anki (duplicates or a missing note type)` : '') +
+    (r.failed.length ? `; Anki did not take the changes to ${r.failed.length} linked card(s): ${list(r.failed)}` : '') +
+    (r.tagsNotUpdated.length
+      ? `; the text of ${r.tagsNotUpdated.length} card(s) was updated but their tags were not, they will be sent again: ${list(r.tagsNotUpdated)}`
+      : '') +
+    (plan.skippedOcclusion ? `; ${plan.skippedOcclusion} image-occlusion card(s) stay in Folio` : '') +
+    '.'
+  );
+}
