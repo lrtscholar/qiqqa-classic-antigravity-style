@@ -54,7 +54,7 @@ impl StudioStore {
         self.conn.execute(
             "INSERT INTO ink_notebooks (id, library_id, attached_doc_id, title, paper_mode, template_json, created_at_ms, modified_at_ms, deleted_hlc)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-             ON CONFLICT(id) DO UPDATE SET title = excluded.title, template_json = excluded.template_json, modified_at_ms = excluded.modified_at_ms, deleted_hlc = excluded.deleted_hlc",
+             ON CONFLICT(id) DO UPDATE SET attached_doc_id = excluded.attached_doc_id, title = excluded.title, template_json = excluded.template_json, modified_at_ms = excluded.modified_at_ms, deleted_hlc = excluded.deleted_hlc",
             params![
                 nb.id,
                 nb.library_id,
@@ -185,6 +185,7 @@ impl StudioStore {
             "INSERT INTO notes (id, library_id, attached_doc_id, title, markdown_cache, yrs_state, created_at_ms, modified_at_ms, deleted_hlc)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(id) DO UPDATE SET
+                attached_doc_id = excluded.attached_doc_id,
                 title = excluded.title,
                 markdown_cache = excluded.markdown_cache,
                 yrs_state = excluded.yrs_state,

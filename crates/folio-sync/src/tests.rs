@@ -250,6 +250,7 @@ fn puller_rejects_a_listener_that_does_not_know_the_code() {
                 proof: String::new(),
                 key: String::new(),
                 spake: String::new(),
+                ext_watermarks: None,
             },
         );
     });
@@ -489,6 +490,7 @@ fn a_hello_replayed_into_a_new_session_is_refused() {
         proof: t.proof("puller", "DEV_B"),
         key: puller_key,
         spake: puller_spake,
+        ext_watermarks: None,
     };
     drop(first);
     // Session 2: the attacker replays it against a fresh challenge.
@@ -663,6 +665,7 @@ fn a_listener_cannot_write_outside_the_ops_folder() {
                 device_id: evil.to_string(),
                 from_offset: 0,
                 compressed_chunk: frame,
+                ext: false,
             });
             let _ = ch.send(&LanSyncMessage::Done);
         });
@@ -686,6 +689,7 @@ fn a_damaged_op_chunk_is_never_appended() {
             device_id: "DEV_EVIL".into(),
             from_offset: 0,
             compressed_chunk: frame,
+            ext: false,
         });
         let _ = ch.send(&LanSyncMessage::Done);
     });
@@ -710,6 +714,7 @@ fn only_the_requested_blob_bytes_are_stored() {
                 device_id: "DEV_EVIL".into(),
                 from_offset: 0,
                 compressed_chunk: frame,
+                ext: false,
             })
             .unwrap();
             ch.send(&LanSyncMessage::Done).unwrap();
@@ -942,4 +947,240 @@ fn a_removed_tag_stays_removed_after_replay() {
     let mut other = HlcClock::new("DEV_B");
     replay_ops_into_store(&ops, &store, &mut other).unwrap();
     assert!(store.list_document_tags(&doc_id).unwrap().is_empty());
+}
+
+/// The op enum exactly as builds up to v1.1 decode it: closed, no extension ops.
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+#[allow(dead_code)]
+enum V11Payload {
+    UpsertDocument(serde_json::Value),
+    SoftDeleteDocument {
+        doc_id: String,
+    },
+    AddTag {
+        doc_id: String,
+        name: String,
+        kind: serde_json::Value,
+        score: f32,
+    },
+    UpsertAnchor(serde_json::Value),
+    UpsertAnnotation(serde_json::Value),
+    UpsertPortal(serde_json::Value),
+    UpsertNote(serde_json::Value),
+    UpsertCanvas(serde_json::Value),
+    UpsertGraphEdge(serde_json::Value),
+    UpsertSrsCard(serde_json::Value),
+    RecordReviewLog(serde_json::Value),
+    UpsertCitationEdge(serde_json::Value),
+    RecordScreeningDecision(serde_json::Value),
+}
+
+#[derive(serde::Deserialize)]
+#[allow(dead_code)]
+struct V11Entry {
+    hlc: serde_json::Value,
+    library_id: String,
+    payload: V11Payload,
+}
+
+/// Decodes every frame of a log file the way a v1.1 build does.
+fn decode_like_v11(path: &std::path::Path) -> std::result::Result<usize, String> {
+    let raw = fs::read(path).map_err(|e| e.to_string())?;
+    let mut at = 0usize;
+    let mut n = 0;
+    while at + 8 <= raw.len() {
+        let len = u32::from_le_bytes(raw[at..at + 4].try_into().unwrap()) as usize;
+        let body = zstd::decode_all(&raw[at + 8..at + 8 + len]).map_err(|e| e.to_string())?;
+        let batch: Vec<V11Entry> = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
+        n += batch.len();
+        at += 8 + len;
+    }
+    Ok(n)
+}
+
+#[test]
+fn extension_ops_never_reach_the_log_that_older_builds_read() {
+    let shared = tempfile::tempdir().unwrap();
+    let ops = OpLogDir::open(shared.path()).unwrap();
+    let mut clock = HlcClock::new("DEV_NEW");
+    let doc = Document::new_minimal("lib1", DocKind::Vanilla, "Tagged");
+    let doc_id = doc.id.clone();
+    let entry = |clock: &mut HlcClock, payload| OpLogEntry {
+        hlc: clock.tick(),
+        library_id: "lib1".into(),
+        payload,
+    };
+    let batch = vec![
+        entry(&mut clock, OpPayload::UpsertDocument(Box::new(doc))),
+        entry(
+            &mut clock,
+            OpPayload::AddTag {
+                doc_id: doc_id.clone(),
+                name: "theory".into(),
+                kind: TagKind::Manual,
+                score: 1.0,
+            },
+        ),
+        entry(
+            &mut clock,
+            OpPayload::RemoveTag {
+                doc_id: doc_id.clone(),
+                name: "theory".into(),
+            },
+        ),
+        entry(&mut clock, OpPayload::Unknown),
+    ];
+    ops.append_batch("DEV_NEW", &batch).unwrap();
+    // A v1.1 build reads only ops-DEV_NEW.zlog, and every op in it decodes.
+    assert_eq!(decode_like_v11(&ops.device_log_path("DEV_NEW")), Ok(2));
+    // The removal sits in the extension log, which a v1.1 build cannot decode (and never lists).
+    assert!(decode_like_v11(&ops.ext_log_path("DEV_NEW")).is_err());
+    assert_eq!(ops.list_device_logs().unwrap().len(), 1);
+    // A current build replays both logs in HLC order and advances both watermarks.
+    let store = StudioStore::open_in_memory().unwrap();
+    let mut other = HlcClock::new("DEV_OTHER");
+    let rep = replay_ops_into_store(&ops, &store, &mut other).unwrap();
+    assert_eq!(rep.ops_applied, 3);
+    assert!(store.list_document_tags(&doc_id).unwrap().is_empty());
+    assert!(store.get_sync_watermark("DEV_NEW").unwrap().0 > 0);
+    assert!(
+        store
+            .get_sync_watermark(&ext_watermark_key("DEV_NEW"))
+            .unwrap()
+            .0
+            > 0
+    );
+    let again = replay_ops_into_store(&ops, &store, &mut other).unwrap();
+    assert_eq!(again.ops_applied, 0);
+}
+
+#[test]
+fn ops_from_a_newer_build_are_skipped_and_replay_moves_on() {
+    let shared = tempfile::tempdir().unwrap();
+    let ops = OpLogDir::open(shared.path()).unwrap();
+    let mut clock = HlcClock::new("DEV_FUTURE");
+    let doc = Document::new_minimal("lib1", DocKind::Vanilla, "Still arrives");
+    let doc_id = doc.id.clone();
+    let known = serde_json::to_value(vec![OpLogEntry {
+        hlc: clock.tick(),
+        library_id: "lib1".into(),
+        payload: OpPayload::UpsertDocument(Box::new(doc)),
+    }])
+    .unwrap();
+    let mut entries = known.as_array().unwrap().clone();
+    let mut future = entries[0].clone();
+    future["hlc"] = serde_json::to_value(clock.tick()).unwrap();
+    future["payload"] =
+        serde_json::json!({ "op": "rename_galaxy", "galaxy_id": "g1", "name": "x" });
+    entries.push(future);
+    let json = serde_json::to_vec(&entries).unwrap();
+    let compressed = zstd::encode_all(json.as_slice(), 3).unwrap();
+    let crc = u32::from_le_bytes(
+        blake3::hash(&compressed).as_bytes()[0..4]
+            .try_into()
+            .unwrap(),
+    );
+    let mut frame = (compressed.len() as u32).to_le_bytes().to_vec();
+    frame.extend_from_slice(&crc.to_le_bytes());
+    frame.extend_from_slice(&compressed);
+    fs::write(ops.ext_log_path("DEV_FUTURE"), &frame).unwrap();
+
+    let store = StudioStore::open_in_memory().unwrap();
+    let mut me = HlcClock::new("DEV_ME");
+    let rep = replay_ops_into_store(&ops, &store, &mut me).unwrap();
+    assert_eq!(rep.ops_applied, 2);
+    assert!(store.get_document(&doc_id).unwrap().is_some());
+    assert_eq!(
+        store
+            .get_sync_watermark(&ext_watermark_key("DEV_FUTURE"))
+            .unwrap()
+            .0,
+        frame.len() as u64
+    );
+}
+
+#[test]
+fn lan_sync_carries_extension_ops_to_a_current_puller() {
+    let dir_server = tempfile::tempdir().unwrap();
+    let dir_client = tempfile::tempdir().unwrap();
+    let srv_ops = OpLogDir::open(dir_server.path()).unwrap();
+    let mut srv_clock = HlcClock::new("DEV_SRV");
+    let doc = Document::new_minimal("lib-lan", DocKind::Vanilla, "Tagged");
+    let doc_id = doc.id.clone();
+    let mut batch = vec![OpLogEntry {
+        hlc: srv_clock.tick(),
+        library_id: "lib-lan".into(),
+        payload: OpPayload::UpsertDocument(Box::new(doc)),
+    }];
+    batch.push(OpLogEntry {
+        hlc: srv_clock.tick(),
+        library_id: "lib-lan".into(),
+        payload: OpPayload::AddTag {
+            doc_id: doc_id.clone(),
+            name: "theory".into(),
+            kind: TagKind::Manual,
+            score: 1.0,
+        },
+    });
+    batch.push(OpLogEntry {
+        hlc: srv_clock.tick(),
+        library_id: "lib-lan".into(),
+        payload: OpPayload::RemoveTag {
+            doc_id: doc_id.clone(),
+            name: "theory".into(),
+        },
+    });
+    srv_ops.append_batch("DEV_SRV", &batch).unwrap();
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let srv_root = dir_server.path().to_path_buf();
+    let handle = std::thread::spawn(move || {
+        let ops = OpLogDir::open(&srv_root).unwrap();
+        let cas = folio_store::BlobCas::open(&srv_root).unwrap();
+        serve_lan_sync_once(&listener, "lib-lan", "K7Q2M9XP", "DEV_SRV", &ops, &cas).unwrap()
+    });
+    let cli_ops = OpLogDir::open(dir_client.path()).unwrap();
+    let cli_cas = folio_store::BlobCas::open(dir_client.path()).unwrap();
+    let cli_store = StudioStore::open_in_memory().unwrap();
+    let mut cli_clock = HlcClock::new("DEV_CLI");
+    let summary = sync_with_lan_peer(
+        addr,
+        "lib-lan",
+        "K7Q2M9XP",
+        &cli_ops,
+        &cli_store,
+        &cli_cas,
+        &mut cli_clock,
+        &[],
+    )
+    .unwrap();
+    handle.join().unwrap();
+    assert_eq!(summary.ops_applied, 3);
+    assert!(cli_ops.ext_log_path("DEV_SRV").exists());
+    assert!(cli_store.list_document_tags(&doc_id).unwrap().is_empty());
+}
+
+#[test]
+fn an_older_puller_hello_gets_no_extension_logs() {
+    // A v1.1 Hello has no ext_watermarks field; it must decode as None so the listener
+    // leaves the extension logs out of what it sends.
+    let raw = serde_json::json!({ "Hello": {
+        "library_id": "lib", "device_id": "DEV_OLD", "watermarks": [], "proof": "", "key": "", "spake": ""
+    }});
+    let msg: LanSyncMessage = serde_json::from_value(raw).unwrap();
+    match msg {
+        LanSyncMessage::Hello { ext_watermarks, .. } => assert!(ext_watermarks.is_none()),
+        _ => panic!("expected Hello"),
+    }
+    // And a core OpDelta from a current listener still decodes for an older puller's shape.
+    let delta = serde_json::to_value(LanSyncMessage::OpDelta {
+        device_id: "DEV".into(),
+        from_offset: 0,
+        compressed_chunk: vec![],
+        ext: false,
+    })
+    .unwrap();
+    assert!(delta["OpDelta"].get("ext").is_none());
 }

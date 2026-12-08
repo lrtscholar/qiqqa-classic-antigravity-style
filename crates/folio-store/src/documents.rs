@@ -496,18 +496,28 @@ impl StudioStore {
         Ok(())
     }
 
-    /// Removes a manual tag from a document (the tag itself stays for other documents).
-    /// Undoes a soft delete (used when a merge step after the delete fails).
-    pub fn restore_document(&self, doc_id: &str) -> Result<()> {
-        self.conn.execute(
-            "UPDATE documents SET deleted_hlc = NULL, modified_at_ms = ?2 WHERE id = ?1",
-            params![doc_id, now_ms()],
-        )?;
+    /// Starts a write transaction spanning several store calls (see `commit` / `rollback`).
+    /// Store methods that open their own transaction must not be called inside it.
+    pub fn begin(&self) -> Result<()> {
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
         Ok(())
     }
 
-    /// Re-points the live anchors (and so the annotations on them) and attached ink notebooks of
-    /// `from_doc_id` to `to_doc_id`. Returns the anchors as they are after the move.
+    pub fn commit(&self) -> Result<()> {
+        self.conn.execute_batch("COMMIT")?;
+        Ok(())
+    }
+
+    /// Rolls back an open transaction; does nothing when none is open.
+    pub fn rollback(&self) -> Result<()> {
+        if !self.conn.is_autocommit() {
+            self.conn.execute_batch("ROLLBACK")?;
+        }
+        Ok(())
+    }
+
+    /// Re-points the live anchors (and so the annotations on them) of `from_doc_id` to
+    /// `to_doc_id`. Returns the anchors as they are after the move.
     pub fn retarget_document_anchors(
         &self,
         from_doc_id: &str,
@@ -522,10 +532,6 @@ impl StudioStore {
             "UPDATE anchors SET target_id = ?2 WHERE target_id = ?1 AND deleted_hlc IS NULL",
             params![from_doc_id, to_doc_id],
         )?;
-        self.conn.execute(
-            "UPDATE ink_notebooks SET attached_doc_id = ?2 WHERE attached_doc_id = ?1",
-            params![from_doc_id, to_doc_id],
-        )?;
         Ok(self
             .list_anchors_for_target(to_doc_id)?
             .into_iter()
@@ -533,15 +539,52 @@ impl StudioStore {
             .collect())
     }
 
-    /// Re-attaches notes written about `from_doc_id` to `to_doc_id`; returns how many moved.
-    pub fn reattach_document_notes(&self, from_doc_id: &str, to_doc_id: &str) -> Result<usize> {
-        let n = self.conn.execute(
-            "UPDATE notes SET attached_doc_id = ?2 WHERE attached_doc_id = ?1 AND deleted_hlc IS NULL",
-            params![from_doc_id, to_doc_id],
+    /// Ids of the live ink notebooks drawn over a document.
+    pub fn ink_notebook_ids_for_document(&self, doc_id: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id FROM ink_notebooks WHERE attached_doc_id = ?1 AND deleted_hlc IS NULL ORDER BY id",
         )?;
-        Ok(n)
+        let rows = stmt.query_map(params![doc_id], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    /// Re-attaches a document's ink notebooks to another; returns their ids.
+    pub fn reattach_ink_notebooks(
+        &self,
+        from_doc_id: &str,
+        to_doc_id: &str,
+    ) -> Result<Vec<String>> {
+        let ids = self.ink_notebook_ids_for_document(from_doc_id)?;
+        self.conn.execute(
+            "UPDATE ink_notebooks SET attached_doc_id = ?2, modified_at_ms = ?3
+             WHERE attached_doc_id = ?1 AND deleted_hlc IS NULL",
+            params![from_doc_id, to_doc_id, now_ms()],
+        )?;
+        Ok(ids)
+    }
+
+    /// Re-attaches notes written about `from_doc_id` to `to_doc_id`; returns their ids.
+    pub fn reattach_document_notes(
+        &self,
+        from_doc_id: &str,
+        to_doc_id: &str,
+    ) -> Result<Vec<String>> {
+        let ids: Vec<String> = {
+            let mut stmt = self.conn.prepare(
+                "SELECT id FROM notes WHERE attached_doc_id = ?1 AND deleted_hlc IS NULL ORDER BY id",
+            )?;
+            let rows = stmt.query_map(params![from_doc_id], |r| r.get(0))?;
+            rows.collect::<std::result::Result<_, _>>()?
+        };
+        self.conn.execute(
+            "UPDATE notes SET attached_doc_id = ?2, modified_at_ms = ?3
+             WHERE attached_doc_id = ?1 AND deleted_hlc IS NULL",
+            params![from_doc_id, to_doc_id, now_ms()],
+        )?;
+        Ok(ids)
+    }
+
+    /// Removes a manual tag from a document (the tag itself stays for other documents).
     pub fn remove_document_tag(&self, doc_id: &str, tag_name: &str) -> Result<usize> {
         let n = self.conn.execute(
             "DELETE FROM document_tags WHERE doc_id = ?1 AND tag_id IN (

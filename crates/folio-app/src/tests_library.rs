@@ -286,8 +286,7 @@ fn merge_of_a_different_file_returns_annotation_text_and_trashes_the_copy() {
             .is_empty()
     );
     assert_eq!(live_ids(&engine, &lib), vec![a.clone()]);
-    // The copy's annotations stay with it in the trash, so a restore brings them back.
-    engine.store().restore_document(&b).unwrap();
+    // The copy's annotations stay with it (soft-deleted), so a restore brings them back.
     assert_eq!(
         engine
             .store()
@@ -307,4 +306,189 @@ fn merge_refuses_missing_records_without_changing_anything() {
     assert!(engine.merge_duplicate_into(&keep.id, "missing").is_err());
     assert!(engine.merge_duplicate_into(&keep.id, &keep.id).is_err());
     assert_eq!(live_ids(&engine, &lib), vec![keep.id]);
+}
+
+fn attach_note(engine: &StudioEngine, lib: &str, doc_id: &str) -> String {
+    let note = Note {
+        id: folio_model::new_id(),
+        library_id: lib.into(),
+        attached_doc_id: Some(doc_id.into()),
+        title: "Reading notes".into(),
+        markdown_cache: "Why blame helps".into(),
+        yrs_state: None,
+        created_at_ms: 1,
+        modified_at_ms: 1,
+        deleted_hlc: None,
+    };
+    engine.store().upsert_note(&note).unwrap();
+    note.id
+}
+
+#[test]
+fn a_failed_step_rolls_the_whole_merge_back() {
+    let (_dir, mut engine, lib) = engine();
+    let keep = engine
+        .create_vanilla_reference(&lib, "Trust Repair", "Kim, P.", Some(2009), "AMR", None, "")
+        .unwrap();
+    let copy = engine
+        .ingest_document_bytes(&lib, "trust.pdf", &sample_pdf("Trust Repair"), &[])
+        .unwrap()
+        .doc_id;
+    highlight(&mut engine, &copy, "blame is better");
+    attach_note(&engine, &lib, &copy);
+    // The last store step (moving notes) fails after the delete, attach and anchor moves.
+    engine
+        .store()
+        .connection()
+        .execute_batch(
+            "CREATE TRIGGER fail_note_move BEFORE UPDATE ON notes BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+        )
+        .unwrap();
+    assert!(engine.merge_duplicate_into(&keep.id, &copy).is_err());
+    let kept = engine.store().get_document(&keep.id).unwrap().unwrap();
+    assert_eq!(
+        kept.doc_kind,
+        DocKind::Vanilla,
+        "the file move was rolled back"
+    );
+    assert!(kept.content_blake3.is_none());
+    let copy_doc = engine.store().get_document(&copy).unwrap().unwrap();
+    assert!(copy_doc.deleted_hlc.is_none(), "the copy is still live");
+    assert_eq!(
+        engine
+            .store()
+            .list_annotations_for_document(&copy)
+            .unwrap()
+            .len(),
+        1
+    );
+    let mut ids = live_ids(&engine, &lib);
+    ids.sort();
+    let mut want = vec![keep.id.clone(), copy.clone()];
+    want.sort();
+    assert_eq!(ids, want);
+    // With the fault gone the same merge goes through.
+    engine
+        .store()
+        .connection()
+        .execute_batch("DROP TRIGGER fail_note_move;")
+        .unwrap();
+    let out = engine.merge_duplicate_into(&keep.id, &copy).unwrap();
+    assert!(out.file_moved);
+    assert_eq!(out.notes_moved, 1);
+}
+
+#[test]
+fn merge_syncs_moved_notes_and_ink_and_reports_ink_left_on_a_different_file() {
+    let (dir, mut engine, lib) = engine();
+    let a = engine
+        .ingest_document_bytes(&lib, "a.pdf", &sample_pdf("Version A"), &[])
+        .unwrap()
+        .doc_id;
+    let b = engine
+        .ingest_document_bytes(&lib, "b.pdf", &sample_pdf("Version B"), &[])
+        .unwrap()
+        .doc_id;
+    let note_id = attach_note(&engine, &lib, &b);
+    let nb = InkNotebook {
+        id: folio_model::new_id(),
+        library_id: lib.clone(),
+        attached_doc_id: Some(b.clone()),
+        title: "Margin ink".into(),
+        paper_mode: PaperMode::Fixed,
+        template: PaperTemplate::default(),
+        created_at_ms: 1,
+        modified_at_ms: 1,
+        deleted_hlc: None,
+    };
+    engine.store().upsert_notebook(&nb).unwrap();
+    let out = engine.merge_duplicate_into(&a, &b).unwrap();
+    assert_eq!(out.notes_moved, 1);
+    assert_eq!(out.ink_notebooks_moved, 0);
+    assert_eq!(out.ink_notebooks_left, 1);
+    // A peer replaying this device's logs sees the note on the kept record.
+    let peer = StudioStore::open_in_memory().unwrap();
+    let ops = folio_sync::OpLogDir::open(dir.path()).unwrap();
+    let mut clock = HlcClock::new("DEV_PEER");
+    folio_sync::replay_ops_into_store(&ops, &peer, &mut clock).unwrap();
+    assert_eq!(
+        peer.get_note(&note_id)
+            .unwrap()
+            .unwrap()
+            .attached_doc_id
+            .as_deref(),
+        Some(a.as_str())
+    );
+    assert!(
+        peer.get_document(&b)
+            .unwrap()
+            .unwrap()
+            .deleted_hlc
+            .is_some()
+    );
+}
+
+#[test]
+fn merge_moves_ink_notebooks_with_the_file_and_syncs_them() {
+    let (dir, mut engine, lib) = engine();
+    let keep = engine
+        .create_vanilla_reference(&lib, "Trust Repair", "Kim, P.", Some(2009), "AMR", None, "")
+        .unwrap();
+    let copy = engine
+        .ingest_document_bytes(&lib, "trust.pdf", &sample_pdf("Trust Repair"), &[])
+        .unwrap()
+        .doc_id;
+    let nb = InkNotebook {
+        id: folio_model::new_id(),
+        library_id: lib.clone(),
+        attached_doc_id: Some(copy.clone()),
+        title: "Margin ink".into(),
+        paper_mode: PaperMode::Fixed,
+        template: PaperTemplate::default(),
+        created_at_ms: 1,
+        modified_at_ms: 1,
+        deleted_hlc: None,
+    };
+    engine.store().upsert_notebook(&nb).unwrap();
+    let out = engine.merge_duplicate_into(&keep.id, &copy).unwrap();
+    assert_eq!(out.ink_notebooks_moved, 1);
+    assert_eq!(out.ink_notebooks_left, 0);
+    let peer = StudioStore::open_in_memory().unwrap();
+    let ops = folio_sync::OpLogDir::open(dir.path()).unwrap();
+    let mut clock = HlcClock::new("DEV_PEER");
+    folio_sync::replay_ops_into_store(&ops, &peer, &mut clock).unwrap();
+    let moved = peer
+        .list_notebooks(&lib)
+        .unwrap()
+        .into_iter()
+        .find(|n| n.id == nb.id)
+        .unwrap();
+    assert_eq!(moved.attached_doc_id.as_deref(), Some(keep.id.as_str()));
+}
+
+#[test]
+fn merge_refuses_deleted_records_and_other_libraries() {
+    let (_dir, mut engine, lib) = engine();
+    let a = engine
+        .create_vanilla_reference(&lib, "One", "Lee, A.", Some(2011), "", None, "")
+        .unwrap();
+    let b = engine
+        .create_vanilla_reference(&lib, "Two", "Lee, A.", Some(2011), "", None, "")
+        .unwrap();
+    engine.soft_delete_document(&b.id).unwrap();
+    assert!(engine.merge_duplicate_into(&a.id, &b.id).is_err());
+    let other = engine.create_library("Other", "").unwrap().id;
+    let c = engine
+        .create_vanilla_reference(&other, "Three", "Lee, A.", Some(2011), "", None, "")
+        .unwrap();
+    assert!(engine.merge_duplicate_into(&a.id, &c.id).is_err());
+    assert!(
+        engine
+            .store()
+            .get_document(&c.id)
+            .unwrap()
+            .unwrap()
+            .deleted_hlc
+            .is_none()
+    );
 }

@@ -8,6 +8,7 @@ import {
   parseEndnoteXmlRecords,
   parseNbibRecords,
   parseRisRecords,
+  balanceBraces,
   recordToBibtex,
   recordsToEndnoteXml,
   splitBibtexNames,
@@ -214,4 +215,16 @@ test('EndNote XML export round-trips through the importer, escaping markup', () 
   assert.deepEqual(back.keywords, ['trust', 'repair']);
   assert.equal(back.citekey, 'kim2009');
   assert.equal(back.abstract_text, rec.abstract_text);
+});
+
+test('BibTeX writer keeps balanced case-protecting braces; EndNote XML drops forbidden control characters', () => {
+  assert.equal(balanceBraces('The {DNA} of {Trust}'), 'The {DNA} of {Trust}');
+  assert.equal(balanceBraces('Broken } and { open'), 'Broken  and  open');
+  assert.equal(balanceBraces('{{nested}} ok'), '{{nested}} ok');
+  const bib = recordToBibtex({ title: 'The {DNA} of trust}', authors: [], year: 2020, venue: '', doi: '', abstract_text: '' }, 'k');
+  assert.match(bib, /title = \{The \{DNA\} of trust\},/);
+  const xml = recordsToEndnoteXml([{ title: 'Bad\u0001 char\u000b here', authors: [], year: null, venue: '', doi: '', abstract_text: 'tab\tand\nnewline' }]);
+  assert.ok(!/[\u0001\u000b]/.test(xml));
+  assert.match(xml, /Bad char here/);
+  assert.match(xml, /tab\tand\nnewline/);
 });

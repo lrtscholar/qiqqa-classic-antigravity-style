@@ -26,6 +26,23 @@ impl StudioEngine {
         fname: &str,
         bytes: &[u8],
     ) -> Result<Document> {
+        let (doc, full_text) = self.attach_bytes_in_store(doc_id, fname, bytes)?;
+        let _ = self.index_document_for_search(&doc, &full_text);
+        self.append_op(
+            &doc.library_id,
+            OpPayload::UpsertDocument(Box::new(doc.clone())),
+        )?;
+        Ok(doc)
+    }
+
+    /// The store half of an attach (no search index, no op), so it can run inside a
+    /// transaction. Returns the saved record and its extracted text.
+    pub(crate) fn attach_bytes_in_store(
+        &mut self,
+        doc_id: &str,
+        fname: &str,
+        bytes: &[u8],
+    ) -> Result<(Document, String)> {
         let mut doc =
             folio_ingest::attach_file_to_vanilla(&self.store, &self.cas, doc_id, fname, bytes)?;
         let mut full_text = String::new();
@@ -52,12 +69,7 @@ impl StudioEngine {
                 .join("\n");
         }
         self.store.upsert_document(&doc)?;
-        let _ = self.index_document_for_search(&doc, &full_text);
-        self.append_op(
-            &doc.library_id,
-            OpPayload::UpsertDocument(Box::new(doc.clone())),
-        )?;
-        Ok(doc)
+        Ok((doc, full_text))
     }
 
     /// Soft-deletes a document via HLC tombstone so cloud-folder sync stays conflict-free.

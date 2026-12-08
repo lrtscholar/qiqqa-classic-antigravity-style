@@ -54,6 +54,8 @@ interface DesktopMergeOutcome {
   file_moved: boolean;
   annotations_moved: number;
   notes_moved: number;
+  ink_notebooks_moved: number;
+  ink_notebooks_left: number;
   unanchored: string[];
 }
 
@@ -66,6 +68,7 @@ async function mergeOnDesktop(plan: MergePlan, others: DocRecord[]) {
   const ordered = [...others].sort((a, b) => (a.id === plan.fileFromId ? -1 : b.id === plan.fileFromId ? 1 : 0));
   const mergedIds = new Set<string>();
   let dbAnnotations = 0;
+  let inkLeft = 0;
   const unanchored: string[] = [];
   for (const o of ordered) {
     const r = await desktopStep<DesktopMergeOutcome>(
@@ -77,9 +80,10 @@ async function mergeOnDesktop(plan: MergePlan, others: DocRecord[]) {
     if (!r.ok) break;
     mergedIds.add(o.id);
     dbAnnotations += r.value.annotations_moved;
+    inkLeft += r.value.ink_notebooks_left;
     if (r.value.unanchored.length) unanchored.push(`Annotations from merged copy @${o.citekey} (a different file):`, ...r.value.unanchored);
   }
-  return { mergedIds, dbAnnotations, unanchored };
+  return { mergedIds, dbAnnotations, unanchored, inkLeft };
 }
 
 export async function applyMergeNow(plan: MergePlan, others: DocRecord[]) {
@@ -87,12 +91,14 @@ export async function applyMergeNow(plan: MergePlan, others: DocRecord[]) {
   let mergedOthers = others;
   let dbAnnotations = 0;
   let unanchored: string[] = [];
+  let inkNotebooksLeft = 0;
   if (desktop) {
     const desk = await mergeOnDesktop(plan, others);
     if (!desk.mergedIds.size) return; // desktopStep already reported why
     mergedOthers = others.filter((o) => desk.mergedIds.has(o.id));
     dbAnnotations = desk.dbAnnotations;
     unanchored = desk.unanchored;
+    inkNotebooksLeft = desk.inkLeft;
   }
   // Extras (highlights, box notes, ink, comments) move only for copies that were really merged.
   const res = applyDuplicateMerge({ ...plan, removeIds: mergedOthers.map((o) => o.id) }, mergedOthers, shell.getDocExtra);
@@ -142,6 +148,9 @@ export async function applyMergeNow(plan: MergePlan, others: DocRecord[]) {
     unanchored.length ? `annotations saved on a different file copied into comments` : '',
     res.notedAnnotations ? `${res.notedAnnotations} annotation${res.notedAnnotations === 1 ? '' : 's'} from a different file copied into comments` : '',
     res.inkLeftBehind ? `${res.inkLeftBehind} ink stroke${res.inkLeftBehind === 1 ? '' : 's'} on a different file could not be moved` : '',
+    inkNotebooksLeft
+      ? `${inkNotebooksLeft} ink notebook${inkNotebooksLeft === 1 ? '' : 's'} drawn on a different file stay${inkNotebooksLeft === 1 ? 's' : ''} with the removed copy`
+      : '',
     plan.aliases.length ? `old citekeys kept as aliases` : '',
   ].filter(Boolean);
   setToast(

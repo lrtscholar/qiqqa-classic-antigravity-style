@@ -496,7 +496,9 @@ const ENDNOTE_TYPE_IDS: Record<string, [number, string]> = {
 };
 
 function xmlText(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  // XML 1.0 forbids most control characters even when escaped, so they are dropped.
+  // eslint-disable-next-line no-control-regex
+  return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 function xmlEl(tag: string, value: string | null | undefined): string {
@@ -538,6 +540,25 @@ export function recordsToEndnoteXml(records: ParsedBibRecord[]): string {
 // ---------------------------------------------------------------------------- BibTeX writer
 
 /** Writes one record back as BibTeX (used to keep volume/issue/pages on desktop imports). */
+/** Keeps balanced braces (case protection such as {DNA}) and drops any that would break the entry. */
+export function balanceBraces(s: string): string {
+  const out: string[] = [];
+  const open: number[] = [];
+  for (const ch of s) {
+    if (ch === '{') {
+      open.push(out.length);
+      out.push(ch);
+    } else if (ch === '}') {
+      if (open.length) {
+        open.pop();
+        out.push(ch);
+      }
+    } else out.push(ch);
+  }
+  for (const i of open) out[i] = '';
+  return out.join('');
+}
+
 export function recordToBibtex(r: ParsedBibRecord, citekey: string): string {
   const type = r.entryType && /^[a-z]+$/.test(r.entryType) && !/^(article-journal|chapter|paper-conference)$/.test(r.entryType)
     ? r.entryType
@@ -547,7 +568,7 @@ export function recordToBibtex(r: ParsedBibRecord, citekey: string): string {
         ? 'inproceedings'
         : 'article';
   const venueField = type === 'inproceedings' || type === 'incollection' ? 'booktitle' : 'journal';
-  const esc = (s: string) => s.replace(/[{}]/g, '');
+  const esc = balanceBraces;
   const lines = [`@${type}{${citekey},`, `  title = {${esc(r.title)}},`];
   if (r.authors.length) lines.push(`  author = {${esc(r.authors.join(' and '))}},`);
   if (r.year) lines.push(`  year = {${r.year}},`);

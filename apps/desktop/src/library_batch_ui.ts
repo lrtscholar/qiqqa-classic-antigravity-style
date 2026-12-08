@@ -174,6 +174,10 @@ export function openQuickLook(opts: { docs: DocRecord[]; startId: string; onSele
       window.removeEventListener('keydown', onKey, true);
       return;
     }
+    // Keys typed into a field, or pressed on a focused button or link (including the dialog's
+    // own Close), belong to that control.
+    const tgt = e.target as HTMLElement | null;
+    if (tgt?.closest('input, textarea, select, [contenteditable="true"], button, a[href], [role="button"]')) return;
     const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'j' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'k' ? -1 : 0;
     if (step) {
       e.preventDefault();

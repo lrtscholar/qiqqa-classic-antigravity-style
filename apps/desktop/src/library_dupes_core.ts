@@ -280,17 +280,17 @@ export function applyDuplicateMerge(
 
 /**
  * Import check for a record without a DOI: the same title alone is not enough (short or generic
- * titles repeat, e.g. "Introduction"), so the year and first author must also agree where both
- * records have them.
+ * titles repeat, e.g. "Introduction"), so the year and first author must both be present on
+ * both records and agree. When either is missing the record is imported (a duplicate can be
+ * merged later; a skipped paper is silently lost).
  */
 export function sameWorkWithoutDoi(
   existing: Pick<DocRecord, 'title' | 'year' | 'authors_display'>,
   rec: { title: string; year: number | null; authors: string[] }
 ): boolean {
   if (!rec.title.trim() || normTitle(existing.title) !== normTitle(rec.title)) return false;
-  if (existing.year != null && rec.year != null && existing.year !== rec.year) return false;
+  if (existing.year == null || rec.year == null || existing.year !== rec.year) return false;
   const a = familyNames(existing.authors_display)[0]?.toLowerCase() ?? '';
   const b = familyNames(rec.authors.join('; '))[0]?.toLowerCase() ?? '';
-  if (a && b && a !== b) return false;
-  return true;
+  return !!a && a === b;
 }

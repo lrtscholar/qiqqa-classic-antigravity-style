@@ -68,11 +68,18 @@ pub enum LanSyncMessage {
         /// The puller's SPAKE2 message (hex). Empty in the listener's reply.
         #[serde(default)]
         spake: String,
+        /// The puller's extension-log offsets. Present only from builds that read `opsx-`
+        /// logs; a listener sends extension logs only to such a puller.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ext_watermarks: Option<Vec<(String, u64)>>,
     },
     OpDelta {
         device_id: String,
         from_offset: u64,
         compressed_chunk: Vec<u8>,
+        /// The chunk belongs to the device's extension log (`opsx-`), not its core log.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ext: bool,
     },
     BlobRequest {
         blake3: String,

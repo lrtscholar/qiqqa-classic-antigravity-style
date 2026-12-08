@@ -85,13 +85,37 @@ pub fn serve_lan_sync_after_handshake(
     );
     let remote_dev = hello.remote_device_id;
     let wm_map: std::collections::HashMap<String, u64> = hello.watermarks.into_iter().collect();
+    // Extension logs go only to a puller that reads them (older builds can't decode their ops).
+    let ext_map: Option<std::collections::HashMap<String, u64>> =
+        hello.ext_watermarks.map(|w| w.into_iter().collect());
+    let mut logs: Vec<(String, PathBuf, bool)> = ops_dir
+        .list_device_logs()?
+        .into_iter()
+        .map(|(d, p)| (d, p, false))
+        .collect();
+    if ext_map.is_some() {
+        logs.extend(
+            ops_dir
+                .list_ext_logs()?
+                .into_iter()
+                .map(|(d, p)| (d, p, true)),
+        );
+    }
 
     // Send each local device log beyond the peer's offset, in runs of whole, checked frames.
-    for (dev_id, path) in ops_dir.list_device_logs()? {
+    for (dev_id, path, ext) in logs {
         if !is_valid_device_id(&dev_id) {
             continue;
         }
-        let from_off = wm_map.get(&dev_id).copied().unwrap_or(0);
+        let from_off = if ext {
+            ext_map
+                .as_ref()
+                .and_then(|m| m.get(&dev_id))
+                .copied()
+                .unwrap_or(0)
+        } else {
+            wm_map.get(&dev_id).copied().unwrap_or(0)
+        };
         let raw = fs::read(&path)?;
         let Some(tail) = usize::try_from(from_off).ok().and_then(|o| raw.get(o..)) else {
             continue;
@@ -102,6 +126,7 @@ pub fn serve_lan_sync_after_handshake(
                 device_id: dev_id.clone(),
                 from_offset: offset,
                 compressed_chunk: run.to_vec(),
+                ext,
             })?;
             offset += run.len() as u64;
         }
@@ -148,6 +173,12 @@ pub fn sync_with_lan_peer(
         let (off, _) = store.get_sync_watermark(&dev_id)?;
         watermarks.push((dev_id, off));
     }
+    // The listener sends extension-log bytes from these offsets (the file length on disk:
+    // replay's watermark may lag the bytes already received).
+    let mut ext_watermarks = Vec::new();
+    for (dev_id, path) in local_ops.list_ext_logs()? {
+        ext_watermarks.push((dev_id, fs::metadata(&path).map(|m| m.len()).unwrap_or(0)));
+    }
 
     let (nonce, listener_key, listener_spake) =
         match read_framed_msg(&mut io, LAN_HANDSHAKE_FRAME_LIMIT)? {
@@ -183,6 +214,7 @@ pub fn sync_with_lan_peer(
             watermarks,
             key: puller_key.clone(),
             spake: puller_spake.clone(),
+            ext_watermarks: Some(ext_watermarks),
         },
     )?;
 
@@ -214,6 +246,7 @@ pub fn sync_with_lan_peer(
                 device_id,
                 from_offset,
                 compressed_chunk,
+                ext,
             } => {
                 if !is_valid_device_id(&device_id) {
                     return Err(invalid("LAN peer sent an op-log with an unsafe device id"));
@@ -224,7 +257,11 @@ pub fn sync_with_lan_peer(
                         "LAN peer sent a damaged op-log chunk for {device_id}"
                     )));
                 }
-                let target_path = local_ops.device_log_path(&device_id);
+                let target_path = if ext {
+                    local_ops.ext_log_path(&device_id)
+                } else {
+                    local_ops.device_log_path(&device_id)
+                };
                 let existing_len = fs::metadata(&target_path).map(|m| m.len()).unwrap_or(0);
                 if from_offset <= existing_len {
                     let skip = usize::try_from(existing_len - from_offset).unwrap_or(usize::MAX);

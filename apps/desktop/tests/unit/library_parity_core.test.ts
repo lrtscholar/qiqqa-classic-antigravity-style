@@ -235,7 +235,9 @@ test('import: a title match without a DOI also needs the year and first author t
   assert.equal(sameWorkWithoutDoi(have, { title: 'introduction.', year: 2009, authors: ['Kim, P.'] }), true);
   assert.equal(sameWorkWithoutDoi(have, { title: 'Introduction', year: 2015, authors: ['Kim, P.'] }), false);
   assert.equal(sameWorkWithoutDoi(have, { title: 'Introduction', year: 2009, authors: ['Weick, Karl'] }), false);
-  assert.equal(sameWorkWithoutDoi(have, { title: 'Introduction', year: null, authors: [] }), true);
+  assert.equal(sameWorkWithoutDoi(have, { title: 'Introduction', year: null, authors: [] }), false);
+  assert.equal(sameWorkWithoutDoi(have, { title: 'Introduction', year: 2009, authors: [] }), false);
+  assert.equal(sameWorkWithoutDoi({ ...have, year: null }, { title: 'Introduction', year: 2009, authors: ['Kim, P.'] }), false);
   assert.equal(sameWorkWithoutDoi(have, { title: 'Conclusion', year: 2009, authors: ['Kim, P.'] }), false);
 });
 

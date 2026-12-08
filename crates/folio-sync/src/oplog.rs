@@ -74,18 +74,38 @@ impl OpLogDir {
         self.ops_dir.join(format!("ops-{device_id}.zlog"))
     }
 
-    /// Appends a batch of ops strictly to this device's own log file.
+    /// This device's log of extension ops (`opsx-<device_id>.zlog`), which builds up to v1.1
+    /// never list, so ops they can't decode never stall their replay.
+    pub fn ext_log_path(&self, device_id: &str) -> PathBuf {
+        self.ops_dir.join(format!("opsx-{device_id}.zlog"))
+    }
+
+    /// Appends a batch of ops strictly to this device's own log files: core ops to `ops-`,
+    /// extension ops to `opsx-`. `Unknown` ops are never written. Returns the core log length.
     pub fn append_batch(&self, device_id: &str, entries: &[OpLogEntry]) -> Result<u64> {
-        if entries.is_empty() {
-            return Ok(0);
+        let (ext, core): (Vec<OpLogEntry>, Vec<OpLogEntry>) = entries
+            .iter()
+            .filter(|e| !matches!(e.payload, OpPayload::Unknown))
+            .cloned()
+            .partition(|e| e.payload.is_extension());
+        if !ext.is_empty() {
+            Self::append_frame(&self.ext_log_path(device_id), &ext)?;
         }
-        let path = self.device_log_path(device_id);
+        if core.is_empty() {
+            return Ok(fs::metadata(self.device_log_path(device_id))
+                .map(|m| m.len())
+                .unwrap_or(0));
+        }
+        Self::append_frame(&self.device_log_path(device_id), &core)
+    }
+
+    fn append_frame(path: &Path, entries: &[OpLogEntry]) -> Result<u64> {
         let json = serde_json::to_vec(entries)?;
         let compressed = zstd::encode_all(json.as_slice(), 3)?;
         let hash = blake3::hash(&compressed);
         let checksum = u32::from_le_bytes(hash.as_bytes()[0..4].try_into().unwrap());
 
-        let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
+        let mut file = OpenOptions::new().create(true).append(true).open(path)?;
         file.write_all(&(compressed.len() as u32).to_le_bytes())?;
         file.write_all(&checksum.to_le_bytes())?;
         file.write_all(&compressed)?;
@@ -136,6 +156,22 @@ impl OpLogDir {
         Ok((out, cursor))
     }
 
+    /// Lists all `opsx-<device_id>.zlog` extension logs in the directory.
+    pub fn list_ext_logs(&self) -> Result<Vec<(String, PathBuf)>> {
+        let mut out = Vec::new();
+        for entry in fs::read_dir(&self.ops_dir)? {
+            let path = entry?.path();
+            if let Some(name) = path.file_name().and_then(|s| s.to_str())
+                && let Some(rest) = name.strip_prefix("opsx-")
+                && let Some(dev_id) = rest.strip_suffix(".zlog")
+            {
+                out.push((dev_id.to_string(), path));
+            }
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(out)
+    }
+
     /// Lists all `ops-<device_id>.zlog` files in the directory.
     pub fn list_device_logs(&self) -> Result<Vec<(String, PathBuf)>> {
         let mut out = Vec::new();
@@ -168,7 +204,14 @@ pub fn replay_ops_into_store(
     store: &StudioStore,
     clock: &mut HlcClock,
 ) -> Result<SyncReport> {
-    let logs = ops_dir.list_device_logs()?;
+    let mut logs = ops_dir.list_device_logs()?;
+    let core_count = logs.len();
+    logs.extend(
+        ops_dir
+            .list_ext_logs()?
+            .into_iter()
+            .map(|(dev, path)| (ext_watermark_key(&dev), path)),
+    );
     let mut all_ops: Vec<OpLogEntry> = Vec::new();
     let mut updated_watermarks: Vec<(String, u64, String)> = Vec::new();
 
@@ -201,10 +244,15 @@ pub fn replay_ops_into_store(
     }
 
     Ok(SyncReport {
-        devices_scanned: logs.len(),
+        devices_scanned: core_count,
         ops_applied: all_ops.len(),
         latest_hlc,
     })
+}
+
+/// Watermark key for a device's extension log (kept apart from its core log's offset).
+pub fn ext_watermark_key(device_id: &str) -> String {
+    format!("ext:{device_id}")
 }
 
 pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
@@ -234,6 +282,9 @@ pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
         OpPayload::RecordReviewLog(l) => store.insert_srs_review_log(l)?,
         OpPayload::UpsertCitationEdge(e) => store.upsert_citation_edge(e)?,
         OpPayload::RecordScreeningDecision(d) => store.upsert_review_decision(d)?,
+        OpPayload::UpsertInkNotebook(nb) => store.upsert_notebook(nb)?,
+        // Written by a newer build; nothing this build can apply.
+        OpPayload::Unknown => {}
     }
     Ok(())
 }
