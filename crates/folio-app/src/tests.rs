@@ -582,3 +582,69 @@ fn prune_backups_keep_only_the_newest() {
         .count();
     assert_eq!(n, SUITE_PRUNE_BACKUP_KEEP);
 }
+
+#[test]
+fn guarded_save_backs_up_vault_values_it_overwrites() {
+    // A window that never loaded the vault saves an older value for a suite the vault holds.
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    engine
+        .save_studio_suite_snapshot(two_suites(), true)
+        .unwrap();
+    let mut stale = std::collections::BTreeMap::new();
+    stale.insert(
+        "folio_office_stats_lab_v1".to_string(),
+        r#"{"writer":{"title":"Old"}}"#.to_string(),
+    );
+    stale.insert(
+        "folio_knowledge_suites_v1".to_string(),
+        r#"{"vault":["note"]}"#.to_string(),
+    );
+    let report = engine
+        .save_studio_suite_snapshot_guarded(stale, false, true)
+        .unwrap();
+    assert_eq!(report.removed, 0);
+    assert_eq!(report.backups.len(), 1);
+    assert!(report.backups[0].contains("overwritten-"));
+    let listed = engine.list_suite_backups().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].kind, "overwritten");
+    // Only the suite whose text changed is backed up.
+    assert_eq!(
+        listed[0].keys,
+        vec!["folio_office_stats_lab_v1".to_string()]
+    );
+    let backup = engine.read_suite_backup(&listed[0].file_name).unwrap();
+    assert_eq!(
+        backup.entries["folio_office_stats_lab_v1"],
+        r#"{"writer":{"title":"Draft"}}"#
+    );
+}
+
+#[test]
+fn pruning_save_reports_its_backup_and_lists_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    engine
+        .save_studio_suite_snapshot(two_suites(), true)
+        .unwrap();
+    let report = engine
+        .save_studio_suite_snapshot(std::collections::BTreeMap::new(), true)
+        .unwrap();
+    assert_eq!(report.removed, 2);
+    assert_eq!(report.backups.len(), 1);
+    let listed = engine.list_suite_backups().unwrap();
+    assert_eq!(listed[0].kind, "removed");
+    assert_eq!(listed[0].keys.len(), 2);
+    assert!(listed[0].error.is_none());
+}
+
+#[test]
+fn reading_a_suite_backup_refuses_other_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = StudioEngine::open(dir.path()).unwrap();
+    assert!(engine.read_suite_backup("../meta.sqlite").is_err());
+    assert!(engine.read_suite_backup("removed-../../x.json").is_err());
+    assert!(engine.read_suite_backup("studio-suites.json").is_err());
+    assert!(engine.list_suite_backups().unwrap().is_empty());
+}

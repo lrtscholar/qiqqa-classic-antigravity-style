@@ -17,6 +17,7 @@ import {
 import { escapeHtml, openStudioModal } from './ui_modal';
 import { loadLocalJson, onLocalStoreChange, readLocal, removeLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
 import { SuiteVaultSync, type HydrationState } from './studio_vault_sync';
+import { invalidateSuiteBackups, renderSuiteBackups } from './studio_vault_backups';
 
 export type VaultSyncPhase = 'browser-local' | 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
 
@@ -68,20 +69,21 @@ export function describeVaultSyncStatus(s: VaultSyncStatus = status): string {
 }
 
 let vaultSync: SuiteVaultSync | null = null;
+let saveFailureReported = false;
 
 function getVaultSync(): SuiteVaultSync {
   if (!vaultSync) {
     vaultSync = new SuiteVaultSync({
       store: localStorage,
       load: () => invokeDesktopOrThrow<StudioSuitesBundle>('load_studio_suite_snapshot'),
-      save: async (entries, pruneMissing) => {
-        const res = await desktopStep<{ written: number; unchanged: number; removed: number }>(
+      save: async (entries, pruneMissing, backUpOverwritten) => {
+        const res = await desktopStep<{ written: number; unchanged: number; removed: number; backups?: string[] }>(
           'save_studio_suite_snapshot',
-          { entries, pruneMissing },
+          { entries, pruneMissing, backUpOverwritten },
           'save to the desktop vault',
           () => {}
         );
-        return res.ok ? { ok: true } : { ok: false, error: res.error };
+        return res.ok ? { ok: true, backups: res.value?.backups ?? [] } : { ok: false, error: res.error };
       },
       report: reportLocalStoreProblem,
       inform: reportLocalStoreProblem,
@@ -121,13 +123,25 @@ export async function flushSuitesToNativeVault(opts: { forcePrune?: boolean } = 
   emitStatus();
   const res = await getVaultSync().flush(opts);
   if (res.ok) {
-    status.phase = 'saved';
-    status.lastSavedAt = Date.now();
+    status.phase = res.skipped ? 'idle' : 'saved';
+    if (!res.skipped) status.lastSavedAt = Date.now();
     status.lastError = null;
+    saveFailureReported = false;
     status.keys = Object.keys(collectSuiteEntries(localStorage)).length;
+    if (res.backups && res.backups.length > 0) {
+      invalidateSuiteBackups();
+      reportLocalStoreProblem(
+        `The desktop vault kept a copy of the suites this save removed or replaced: ${res.backups.join(', ')}. Restore them from Vault & Backup if they were still needed.`
+      );
+    }
   } else {
     status.phase = 'error';
-    status.lastError = `The desktop vault did not save the snapshot: ${res.error}`;
+    status.lastError = `The desktop vault did not save your suites: ${res.error}`;
+    // Said once per failure streak; the status bar keeps showing "Vault: save failed".
+    if (!saveFailureReported) {
+      saveFailureReported = true;
+      reportLocalStoreProblem(`${status.lastError}. Changes stay in this window and are retried on the next edit.`);
+    }
   }
   emitStatus();
   return res.ok;
@@ -152,7 +166,9 @@ export function installSuiteAutosave() {
   if (autosaveInstalled) return;
   autosaveInstalled = true;
   onLocalStoreChange((key) => {
-    if (isSyncableSuiteKey(key)) scheduleFlush();
+    if (!isSyncableSuiteKey(key)) return;
+    getVaultSync().markChanged(key);
+    scheduleFlush();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden' && status.phase === 'dirty') void flushSuitesToNativeVault();
@@ -163,7 +179,10 @@ export function installSuiteAutosave() {
   if (isTauriRuntime()) {
     status.phase = 'idle';
     // First run after upgrading from v1.0.0: push existing browser-stored suites into the vault.
-    window.setTimeout(() => void flushSuitesToNativeVault(), 1500);
+    // Only once the vault has loaded here, so a slow start never writes stale values over it.
+    window.setTimeout(() => {
+      if (getVaultSync().canPrune()) void flushSuitesToNativeVault();
+    }, 1500);
   }
   emitStatus();
 }
@@ -281,7 +300,20 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
               )
               .join('')}
           </tbody>
-        </table>`;
+        </table>
+        <section id="svm-backups" aria-label="Suite backups kept by the vault"></section>`;
+
+      const backupsHost = body.querySelector<HTMLElement>('#svm-backups');
+      if (backupsHost) {
+        renderSuiteBackups(backupsHost, {
+          onToast: ctx.onToast,
+          rerender: () => handle.rerender(),
+          flush: async (keys) => {
+            for (const k of keys) getVaultSync().markChanged(k);
+            return flushSuitesToNativeVault();
+          },
+        });
+      }
 
       body.querySelector('#svm-export')?.addEventListener('click', () => void exportUnifiedStudioBackup(ctx));
       body.querySelector('#svm-flush')?.addEventListener('click', async () => {

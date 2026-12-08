@@ -31,7 +31,7 @@ export default defineConfig({
           const mod = m[1];
           // Layered so every chunk only imports from layers below it (no circular chunks).
           const layers: [string, string[]][] = [
-            ['shell-core', ['bridge', 'scholarly_fetch', 'desktop_step', 'copy_text', 'local_store', 'new_id', 'home_counts', 'deep_ocr_core', 'deep_ocr', 'icons', 'data', 'settings', 'html_util', 'style_sheets', 'doi_url', 'ui_modal', 'qiqqa_widgets', 'synthetic_pdf', 'theme_and_layout', 'theme_palettes', 'theme_appearance',
+            ['shell-core', ['bridge', 'scholarly_fetch', 'desktop_step', 'copy_text', 'local_store', 'new_id', 'home_counts', 'sample_library', 'deep_ocr_core', 'deep_ocr', 'icons', 'data', 'settings', 'html_util', 'style_sheets', 'doi_url', 'ui_modal', 'qiqqa_widgets', 'synthetic_pdf', 'theme_and_layout', 'theme_palettes', 'theme_appearance',
               'sidebar_layouts', 'adaptive_sidebar_stage', 'quick_appearance_drawer', 'a11y_contrast', 'svg_text_scale', 'crossref_core', 'citation_format',
               'pdf_reader', 'epub_reader', 'office_panes', 'ink', 'discovery', 'scroll_cue',
               'qiqqa_widgets_core', 'qiqqa_lucene_help', 'qiqqa_doc_extra', 'qiqqa_annotation_editor', 'qiqqa_doc_metadata_panel', 'qiqqa_doc_metadata_html',

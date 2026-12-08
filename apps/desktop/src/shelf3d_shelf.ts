@@ -29,7 +29,7 @@ export function renderShelf3dSubTab(
   const liveSize: { apply: () => void } = {
     apply: () => host.style.setProperty('--s3g-mini-w', `${shelfCoverDims(state.coverSizePct).w}px`),
   };
-  const bar = renderShelfToolbar({ host, liveSize, onFullRerender, state });
+  const bar = renderShelfToolbar({ filtered, host, liveSize, onFullRerender, state });
 
   if (filtered.length === 0) {
     const empty = document.createElement('div');
