@@ -496,6 +496,135 @@ impl StudioStore {
         Ok(())
     }
 
+    /// Starts a write transaction spanning several store calls (see `commit` / `rollback`).
+    /// Store methods that open their own transaction must not be called inside it.
+    pub fn begin(&self) -> Result<()> {
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        Ok(())
+    }
+
+    pub fn commit(&self) -> Result<()> {
+        self.conn.execute_batch("COMMIT")?;
+        Ok(())
+    }
+
+    /// Rolls back an open transaction; does nothing when none is open.
+    pub fn rollback(&self) -> Result<()> {
+        if !self.conn.is_autocommit() {
+            self.conn.execute_batch("ROLLBACK")?;
+        }
+        Ok(())
+    }
+
+    /// Re-points the live anchors (and so the annotations on them) of `from_doc_id` to
+    /// `to_doc_id`. Returns the anchors as they are after the move.
+    pub fn retarget_document_anchors(
+        &self,
+        from_doc_id: &str,
+        to_doc_id: &str,
+    ) -> Result<Vec<Anchor>> {
+        let ids: Vec<String> = self
+            .list_anchors_for_target(from_doc_id)?
+            .into_iter()
+            .map(|a| a.id)
+            .collect();
+        self.conn.execute(
+            "UPDATE anchors SET target_id = ?2 WHERE target_id = ?1 AND deleted_hlc IS NULL",
+            params![from_doc_id, to_doc_id],
+        )?;
+        Ok(self
+            .list_anchors_for_target(to_doc_id)?
+            .into_iter()
+            .filter(|a| ids.contains(&a.id))
+            .collect())
+    }
+
+    /// Ids of the live ink notebooks drawn over a document.
+    pub fn ink_notebook_ids_for_document(&self, doc_id: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id FROM ink_notebooks WHERE attached_doc_id = ?1 AND deleted_hlc IS NULL ORDER BY id",
+        )?;
+        let rows = stmt.query_map(params![doc_id], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Re-attaches a document's ink notebooks to another; returns their ids.
+    pub fn reattach_ink_notebooks(
+        &self,
+        from_doc_id: &str,
+        to_doc_id: &str,
+    ) -> Result<Vec<String>> {
+        let ids = self.ink_notebook_ids_for_document(from_doc_id)?;
+        self.conn.execute(
+            "UPDATE ink_notebooks SET attached_doc_id = ?2, modified_at_ms = ?3
+             WHERE attached_doc_id = ?1 AND deleted_hlc IS NULL",
+            params![from_doc_id, to_doc_id, now_ms()],
+        )?;
+        Ok(ids)
+    }
+
+    /// Re-attaches notes written about `from_doc_id` to `to_doc_id`; returns their ids.
+    pub fn reattach_document_notes(
+        &self,
+        from_doc_id: &str,
+        to_doc_id: &str,
+    ) -> Result<Vec<String>> {
+        let ids: Vec<String> = {
+            let mut stmt = self.conn.prepare(
+                "SELECT id FROM notes WHERE attached_doc_id = ?1 AND deleted_hlc IS NULL ORDER BY id",
+            )?;
+            let rows = stmt.query_map(params![from_doc_id], |r| r.get(0))?;
+            rows.collect::<std::result::Result<_, _>>()?
+        };
+        self.conn.execute(
+            "UPDATE notes SET attached_doc_id = ?2, modified_at_ms = ?3
+             WHERE attached_doc_id = ?1 AND deleted_hlc IS NULL",
+            params![from_doc_id, to_doc_id, now_ms()],
+        )?;
+        Ok(ids)
+    }
+
+    /// True when `hlc` is later than the last recorded add/remove of this manual tag.
+    pub fn tag_change_is_newer(&self, doc_id: &str, tag_name: &str, hlc: &str) -> Result<bool> {
+        let last: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT hlc FROM tag_membership_clock WHERE doc_id = ?1 AND tag_name = ?2",
+                params![doc_id, tag_name.trim()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(last.is_none_or(|l| hlc > l.as_str()))
+    }
+
+    /// Records an add (`present`) or removal of a manual tag at `hlc`, if it is the latest.
+    pub fn record_tag_change(
+        &self,
+        doc_id: &str,
+        tag_name: &str,
+        hlc: &str,
+        present: bool,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO tag_membership_clock (doc_id, tag_name, hlc, present) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(doc_id, tag_name) DO UPDATE SET hlc = excluded.hlc, present = excluded.present
+             WHERE excluded.hlc > tag_membership_clock.hlc",
+            params![doc_id, tag_name.trim(), hlc, i32::from(present)],
+        )?;
+        Ok(())
+    }
+
+    /// Removes a manual tag from a document (the tag itself stays for other documents).
+    pub fn remove_document_tag(&self, doc_id: &str, tag_name: &str) -> Result<usize> {
+        let n = self.conn.execute(
+            "DELETE FROM document_tags WHERE doc_id = ?1 AND tag_id IN (
+                 SELECT t.id FROM tags t JOIN documents d ON d.library_id = t.library_id
+                 WHERE d.id = ?1 AND t.name = ?2 AND t.tag_kind = 'manual')",
+            params![doc_id, tag_name.trim()],
+        )?;
+        Ok(n)
+    }
+
     pub fn list_document_tags(&self, doc_id: &str) -> Result<Vec<(String, TagKind, f32)>> {
         let mut stmt = self.conn.prepare(
             "SELECT t.name, t.tag_kind, dt.score

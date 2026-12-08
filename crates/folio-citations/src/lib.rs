@@ -110,6 +110,9 @@ mod tests {
             "https://export.arxiv.org/api/query?search_query=all:x"
         ));
         assert!(is_allowed_open_scholarly_url("https://doi.org/10.1/abc"));
+        assert!(is_allowed_open_scholarly_url(
+            "https://openlibrary.org/api/books?bibkeys=ISBN:9780262033848&format=json&jscmd=data"
+        ));
         assert!(!is_allowed_open_scholarly_url(
             "http://api.openalex.org/works"
         ));

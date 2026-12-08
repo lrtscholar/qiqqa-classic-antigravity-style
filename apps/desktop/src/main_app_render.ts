@@ -64,7 +64,7 @@ export function renderApp() {
 
   root.innerHTML = `
     <div class="qiqqa-main-window ${state.qConfig.hideToolbarCaptions ? 'qiqqa-hide-captions' : ''}">
-      <input id="hidden-file-picker" type="file" accept=".pdf,.epub" multiple style="display:none;" />
+      <input id="hidden-file-picker" type="file" accept=".pdf,.epub,.bib,.bibtex,.ris,.json,.nbib,.medline,.xml,.txt" multiple style="display:none;" />
 
       <!-- Row 1: Classic Qiqqa DualTabbedLayout DockingManager (Home F1 + Libraries + Readers + Tools) -->
       <div class="dtl-root" id="dtl-root"></div>

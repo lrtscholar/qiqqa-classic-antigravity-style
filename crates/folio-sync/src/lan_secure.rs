@@ -281,6 +281,8 @@ pub(crate) fn read_raw_frame<R: Read>(r: &mut R, limit: usize) -> Result<Vec<u8>
 pub struct LanPeerHello {
     pub remote_device_id: String,
     pub watermarks: Vec<(String, u64)>,
+    /// Extension-log offsets; `None` when the puller predates extension logs.
+    pub ext_watermarks: Option<Vec<(String, u64)>>,
     pub(crate) send_key: [u8; 32],
     pub(crate) recv_key: [u8; 32],
 }
@@ -337,7 +339,7 @@ pub(crate) fn handshake_within(
             spake: listener_spake.clone(),
         },
     )?;
-    let (remote_dev, peer_watermarks, (to_puller, to_listener), listener_proof) =
+    let (remote_dev, peer_watermarks, peer_ext, (to_puller, to_listener), listener_proof) =
         match read_framed_msg(&mut io, LAN_HANDSHAKE_FRAME_LIMIT)? {
             LanSyncMessage::Hello {
                 library_id: peer_library,
@@ -346,9 +348,15 @@ pub(crate) fn handshake_within(
                 proof,
                 key: puller_key,
                 spake: puller_spake,
+                ext_watermarks,
             } => {
                 // Shape checks come first and say nothing about the code.
-                if !is_valid_device_id(&device_id) || watermarks.len() > LAN_MAX_WATERMARKS {
+                if !is_valid_device_id(&device_id)
+                    || watermarks.len() > LAN_MAX_WATERMARKS
+                    || ext_watermarks
+                        .as_ref()
+                        .is_some_and(|w| w.len() > LAN_MAX_WATERMARKS)
+                {
                     return Err(invalid("LAN peer sent a malformed Hello"));
                 }
                 if peer_library != library_id {
@@ -370,6 +378,7 @@ pub(crate) fn handshake_within(
                 (
                     device_id,
                     watermarks,
+                    ext_watermarks,
                     transcript.session_keys(&shared),
                     transcript.proof("listener", local_device_id),
                 )
@@ -386,11 +395,13 @@ pub(crate) fn handshake_within(
             proof: listener_proof,
             key: String::new(),
             spake: String::new(),
+            ext_watermarks: None,
         },
     )?;
     Ok(LanPeerHello {
         remote_device_id: remote_dev,
         watermarks: peer_watermarks,
+        ext_watermarks: peer_ext,
         send_key: to_puller,
         recv_key: to_listener,
     })

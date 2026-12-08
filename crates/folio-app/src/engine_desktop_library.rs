@@ -19,11 +19,38 @@ impl StudioEngine {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("attachment.pdf");
+        self.attach_bytes_to_vanilla_doc(doc_id, fname, &bytes)
+    }
+
+    /// Attaches PDF/EPUB bytes to a Vanilla Reference in place and indexes the full text.
+    pub(crate) fn attach_bytes_to_vanilla_doc(
+        &mut self,
+        doc_id: &str,
+        fname: &str,
+        bytes: &[u8],
+    ) -> Result<Document> {
+        let (doc, full_text) = self.attach_bytes_in_store(doc_id, fname, bytes)?;
+        let _ = self.index_document_for_search(&doc, &full_text);
+        self.append_op(
+            &doc.library_id,
+            OpPayload::UpsertDocument(Box::new(doc.clone())),
+        )?;
+        Ok(doc)
+    }
+
+    /// The store half of an attach (no search index, no op), so it can run inside a
+    /// transaction. Returns the saved record and its extracted text.
+    pub(crate) fn attach_bytes_in_store(
+        &mut self,
+        doc_id: &str,
+        fname: &str,
+        bytes: &[u8],
+    ) -> Result<(Document, String)> {
         let mut doc =
-            folio_ingest::attach_file_to_vanilla(&self.store, &self.cas, doc_id, fname, &bytes)?;
+            folio_ingest::attach_file_to_vanilla(&self.store, &self.cas, doc_id, fname, bytes)?;
         let mut full_text = String::new();
         if doc.doc_kind == DocKind::Pdf {
-            if let Ok(ext) = extract_pdf_from_bytes(&bytes) {
+            if let Ok(ext) = extract_pdf_from_bytes(bytes) {
                 doc.page_or_spine_cnt = ext.page_count;
                 full_text = ext
                     .pages
@@ -33,7 +60,7 @@ impl StudioEngine {
                     .join("\n");
             }
         } else if matches!(doc.doc_kind, DocKind::EpubReflow | DocKind::EpubFixed)
-            && let Ok(parsed) = parse_epub_bytes(&bytes)
+            && let Ok(parsed) = parse_epub_bytes(bytes)
         {
             doc.doc_kind = parsed.doc_kind;
             doc.page_or_spine_cnt = parsed.chapters.len() as u32;
@@ -45,12 +72,7 @@ impl StudioEngine {
                 .join("\n");
         }
         self.store.upsert_document(&doc)?;
-        let _ = self.index_document_for_search(&doc, &full_text);
-        self.append_op(
-            &doc.library_id,
-            OpPayload::UpsertDocument(Box::new(doc.clone())),
-        )?;
-        Ok(doc)
+        Ok((doc, full_text))
     }
 
     /// Soft-deletes a document via HLC tombstone so cloud-folder sync stays conflict-free.
