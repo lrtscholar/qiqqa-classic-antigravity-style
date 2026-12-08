@@ -91,7 +91,8 @@ test('href and src values from data go through safeUrl', () => {
 //                Consts are judged by their initializer and calls to functions in src/ by what
 //                they return, with each parameter as safe as the argument passed for it.
 //   assignments  innerHTML / outerHTML writes and insertAdjacentHTML calls that do not go
-//                through setHtml(el, html``...) and are not a fixed string.
+//                through setHtml(el, html``...), fixed strings and '' clears included (clear
+//                with el.replaceChildren()), so the total matches a grep of src/.
 // New code builds markup with html`` and writes it with setHtml. Each file must match its
 // baseline exactly: going over fails, and going under fails until the baseline is lowered
 // (node --import ./tests/unit/register.mjs tests/unit/html_raw_scan.ts --write), so the
@@ -130,6 +131,21 @@ test('no new raw interpolation in HTML templates', () => {
 
 test('no new raw innerHTML writes', () => {
   ratchet('assignments', 'Write markup with setHtml(el, html`...`) from html_util.');
+});
+
+test('the innerHTML write count matches a plain text search of src/', () => {
+  // Every .innerHTML/.outerHTML write and insertAdjacentHTML call outside html_util.ts (which
+  // implements setHtml) is a counted write, so a grep and the baseline agree.
+  const grep = (dir: string): number =>
+    readdirSync(dir, { withFileTypes: true }).reduce((n, e) => {
+      const full = join(dir, e.name);
+      if (e.isDirectory()) return n + grep(full);
+      if (!e.name.endsWith('.ts') || full === join(SRC, 'html_util.ts')) return n;
+      const text = readFileSync(full, 'utf8');
+      return n + (text.match(/\.(?:inner|outer)HTML\s*\+?=(?!=)|\.insertAdjacentHTML\s*\(/g) ?? []).length;
+    }, 0);
+  const counted = Object.values(baseline.assignments).reduce((a, b) => a + b, 0);
+  assert.equal(grep(SRC), counted);
 });
 
 test('html`` attribute values are never bare booleans (html`` renders true/false as nothing)', () => {
@@ -182,9 +198,10 @@ test('the scanner flags raw values and follows helpers', () => {
   );
   // A let can be reassigned, so it is judged by its type alone.
   assert.deepEqual(s(decls + 'let v = safeT;\nconst a = `<b>${v}</b>`;').raw, ['v']);
-  // innerHTML = variable counts as a raw write; setHtml and fixed strings do not.
+  // Every innerHTML/outerHTML write and insertAdjacentHTML call counts, fixed strings too;
+  // setHtml does not.
   assert.deepEqual(
     s('declare const el: HTMLElement; declare const m: string;\nel.innerHTML = m;\nel.innerHTML = "";\nel.insertAdjacentHTML("beforeend", m);').assignments.length,
-    2
+    3
   );
 });

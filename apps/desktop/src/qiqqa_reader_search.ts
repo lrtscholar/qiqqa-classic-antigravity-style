@@ -109,13 +109,13 @@ function paintSearchRectsOnSheet(rv: ReaderSession, sheet: HTMLElement, pageNum:
   if (!layer) return;
   const cleanQ = rs.inPdfQuery.trim().toLowerCase();
   if (!cleanQ || rs.inPdfHits.length === 0) {
-    layer.innerHTML = '';
+    layer.replaceChildren();
     return;
   }
   const activeHit = rs.inPdfHits[rs.inPdfActiveIdx];
   const spans = Array.from(sheet.querySelectorAll<HTMLElement>(`[data-pdf-text-layer="${pageNum}"] span`));
   if (spans.length === 0) {
-    layer.innerHTML = '';
+    layer.replaceChildren();
     return;
   }
 
@@ -197,7 +197,7 @@ export function updateSearchUiInPlace(rv: ReaderSession, jumpToActive = false) {
   if (drawer) {
     if (!hasHits) {
       drawer.style.display = 'none';
-      drawer.innerHTML = '';
+      drawer.replaceChildren();
     } else {
       drawer.style.display = 'flex';
       setHtml(drawer, html`

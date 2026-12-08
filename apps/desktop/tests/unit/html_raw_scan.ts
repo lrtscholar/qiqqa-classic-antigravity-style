@@ -8,7 +8,9 @@
 //               safe. Helpers that return strings are followed: their own templates are
 //               scanned, and calling one inside markup counts unless it returns SafeHtml.
 //   assignments innerHTML / outerHTML / insertAdjacentHTML writes that do not go through
-//               setHtml(el, html`...`) (a fixed string literal is fine).
+//               setHtml(el, html`...`). Every write counts, fixed strings included, so a
+//               plain grep for innerHTML/outerHTML writes in src/ (minus setHtml itself in
+//               html_util.ts) matches this total. Clear an element with el.replaceChildren().
 //
 // To refresh the baseline after converting sites (counts may only go down):
 //   node --import ./tests/unit/register.mjs tests/unit/html_raw_scan.ts --write
@@ -307,11 +309,8 @@ function scanFile(checker: ts.TypeChecker, sf: ts.SourceFile): FileCounts {
     if ((ts.isTemplateExpression(n) || ts.isNoSubstitutionTemplateLiteral(n)) && !isTagged(n)) {
       if (HTML_TEXT.test(templateText(n))) scanner.scanTemplate(n);
     }
-    const sink = isMarkupSink(n);
-    if (sink) {
-      const v = unwrap(sink);
-      const fixed = ts.isStringLiteral(v) || ts.isNoSubstitutionTemplateLiteral(v);
-      if (!fixed) assignments.push(n.getText(sf).replace(/\s+/g, ' ').slice(0, 100));
+    if (isMarkupSink(n)) {
+      assignments.push(n.getText(sf).replace(/\s+/g, ' ').slice(0, 100));
     }
     ts.forEachChild(n, visit);
   };

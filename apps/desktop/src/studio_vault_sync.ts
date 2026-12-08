@@ -42,6 +42,13 @@ export class SuiteVaultSync {
   lateLoad: Promise<void> | null = null;
   /** Suites changed in this window since start (through local_store). */
   readonly touched = new Set<string>();
+  /**
+   * Set when a late load kept this window's edit of a suite whose vault copy differed: the next full
+   * save then asks the vault to back up the values it replaces, so that vault copy is not lost.
+   */
+  backUpNextFullSave = false;
+  /** Suites whose vault copy a late load did not apply because this window had changed them. */
+  keptOverVault: string[] = [];
 
   private deps: VaultSyncDeps;
 
@@ -100,6 +107,8 @@ export class SuiteVaultSync {
     let toApply = entries;
     if (mode === 'untouched-only') {
       toApply = Object.fromEntries(Object.entries(entries).filter(([k]) => !this.touched.has(k)));
+      this.keptOverVault = [...this.touched].filter((k) => k in entries && entries[k] !== this.deps.store.getItem(k));
+      if (this.keptOverVault.length > 0) this.backUpNextFullSave = true;
     }
     const applied = applyBundleToStore(this.deps.store, { entries: toApply }, 'merge');
     if (applied.error) {
@@ -115,22 +124,34 @@ export class SuiteVaultSync {
 
   private finishLate(outcome: LoadOutcome): void {
     const { state, written } = this.finish(outcome, 'untouched-only');
-    if (state === 'ok' && written > 0) {
+    if (state !== 'ok') return;
+    if (written > 0) {
       this.deps.inform?.(
         `The desktop vault finished loading and updated ${written} suite(s) you had not changed in this window. Reopen them to see the saved data.`
+      );
+    }
+    if (this.keptOverVault.length > 0) {
+      this.deps.inform?.(
+        `The desktop vault held a different copy of ${this.keptOverVault.length} suite(s) you changed in this window. Your changes are kept, and the vault's copy is saved as a backup you can restore from Vault & Backup.`
       );
     }
   }
 
   /**
    * Saves to the vault. After the vault loaded (or with `forcePrune`, a full restore) this is a full
-   * snapshot. Before that, only suites changed in this window are sent, nothing is pruned, and the
-   * vault backs up any value it replaces; with nothing changed, nothing is saved (`skipped`).
+   * snapshot; `backUpOverwritten` (always used for restores) or a pending late-load conflict makes
+   * the vault copy every value it replaces first. Before the vault loaded, only suites changed in
+   * this window are sent, nothing is pruned, and the vault always backs up what it replaces; with
+   * nothing changed, nothing is saved (`skipped`).
    */
-  async flush(opts: { forcePrune?: boolean } = {}): Promise<VaultSaveResult & { pruned: boolean; skipped?: boolean }> {
+  async flush(
+    opts: { forcePrune?: boolean; backUpOverwritten?: boolean } = {}
+  ): Promise<VaultSaveResult & { pruned: boolean; skipped?: boolean }> {
     const all = collectSuiteEntries(this.deps.store);
     if (opts.forcePrune === true || this.canPrune()) {
-      const res = await this.deps.save(all, true, false);
+      const backUp = opts.backUpOverwritten === true || this.backUpNextFullSave;
+      const res = await this.deps.save(all, true, backUp);
+      if (res.ok && backUp) this.backUpNextFullSave = false;
       return { ...res, pruned: true };
     }
     const changed = Object.fromEntries(Object.entries(all).filter(([k]) => this.touched.has(k)));

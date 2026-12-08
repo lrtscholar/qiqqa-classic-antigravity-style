@@ -105,6 +105,12 @@ export function ensureKnowledgeSuiteStyles(): void {
       outline: 2px solid color-mix(in srgb, var(--q-link, #2c4f9e) 45%, transparent);
       border-color: var(--q-link, #2c4f9e);
     }
+    #ank-empty-start-cram,
+    #ank-empty-go-create {
+      white-space: normal;
+      max-width: 100%;
+      text-align: center;
+    }
     .fks-btn {
       min-height: 24px;
       min-width: 24px;
@@ -740,6 +746,8 @@ export function ensureKnowledgeSuiteStyles(): void {
       padding: 12px;
       overflow: auto;
     }
+    .fks-chk-text { flex: 1; }
+    .fks-chk-text.is-done { text-decoration: line-through; opacity: 0.7; }
     .fks-cal-cell {
       min-height: 98px;
       border: 1px solid color-mix(in srgb, var(--q-veryverydark, #2a2420) 20%, transparent);
@@ -749,6 +757,10 @@ export function ensureKnowledgeSuiteStyles(): void {
       display: flex;
       flex-direction: column;
       gap: 3px;
+    }
+    .fks-cal-cell.is-today {
+      border-color: var(--q-link);
+      box-shadow: inset 0 0 0 1px var(--q-link);
     }
     .fks-gallery-grid {
       display: grid;
