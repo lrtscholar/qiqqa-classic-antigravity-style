@@ -195,13 +195,21 @@ function collectionText(): string {
   return formatClips(collectionClips(s), s.format, s.separator);
 }
 
-function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.now()): boolean {
+/** saved: on the stack and stored; unsaved: on the stack for this session only; full/empty: not added. */
+type RecordResult = 'saved' | 'unsaved' | 'full' | 'empty';
+
+function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.now()): RecordResult {
   const res = captureClip(input, at);
   if (res.full) {
     setToast(`Clipboard Stack is full of pinned clips (${MAX_CLIPS}). Unpin or delete some to capture more; this copy was not added.`);
-    return false;
+    return 'full';
   }
-  if (!res.clip) return false;
+  if (!res.clip) return 'empty';
+  if (!res.saved) {
+    // The storage problem toast would be overwritten by a success message, so say it here.
+    setToast('Added to Clipboard Stack for this session only: it could not be saved, so the clip will be gone after a restart.');
+    return 'unsaved';
+  }
   const s = getClipStack();
   const total = s.collectionMode ? collectionClips(s).length : s.clips.length;
   const where = res.clip.citekey ? ` from @${res.clip.citekey}${res.clip.page != null ? ` p. ${res.clip.page}` : ''}` : '';
@@ -211,8 +219,7 @@ function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.
     setToast(`${res.duplicate ? 'Already in' : 'Added to'} Clipboard Stack${where} (${plural(total)}). Ctrl+Shift+V to paste.`);
   }
   if (res.evicted > 0) setToast(`Clipboard Stack is full: removed the ${plural(res.evicted, 'oldest unpinned clip')}.`);
-  // Only tell a folio:clip sender the clip was taken once it is saved, so it can fall back otherwise.
-  return res.saved;
+  return 'saved';
 }
 
 function onCopyEvent(e: ClipboardEvent): void {
@@ -229,8 +236,9 @@ function onCopyEvent(e: ClipboardEvent): void {
   const fromData = e.clipboardData?.getData('text/plain') ?? '';
   const text = fromData || sel.text;
   if (!text.trim()) return;
-  record({ ...contextAt(sel.node ?? target), text }, 'copy');
-  if (getClipStack().collectionMode && e.clipboardData) {
+  const got = record({ ...contextAt(sel.node ?? target), text }, 'copy');
+  // A refused copy keeps its normal clipboard text rather than being replaced by the collection.
+  if (got !== 'full' && getClipStack().collectionMode && e.clipboardData) {
     e.clipboardData.setData('text/plain', collectionText());
     e.preventDefault();
   }
@@ -242,8 +250,8 @@ function onProgrammaticCopy(text: string): void {
   if (!s.captureAll && !s.collectionMode) return;
   const ctx = contextAt(document.activeElement);
   if (looksLikeCitation(text)) ctx.contentType = 'citation';
-  record({ ...ctx, text }, 'copy');
-  if (getClipStack().collectionMode) void writeInternal(collectionText());
+  const got = record({ ...ctx, text }, 'copy');
+  if (got !== 'full' && getClipStack().collectionMode) void writeInternal(collectionText());
 }
 
 type ReaderClipDetail = { [K in keyof FolioClipDetail]?: unknown };
@@ -267,7 +275,8 @@ function onClipEvent(e: Event): void {
   }
   const pageEnd = typeof d.pageEnd === 'number' && Number.isFinite(d.pageEnd) && page != null && d.pageEnd > page ? d.pageEnd : null;
   if (!text.trim() && type === 'image') text = `Snapshot${str(d.citekey) ? ` from @${str(d.citekey)}` : ''}${page != null ? `, p. ${page}` : ''}`;
-  const accepted = record(
+  // Only tell a folio:clip sender the clip was taken once it is saved, so it can fall back otherwise.
+  const accepted = 'saved' === record(
     {
       ...prov,
       text,

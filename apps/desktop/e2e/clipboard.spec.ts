@@ -12,12 +12,20 @@ async function readClipboard(page: Page): Promise<string> {
 
 /** Clips as the reader announces them (copy, equation crop, snapshot). */
 async function emitReaderClips(page: Page) {
-  await page.evaluate(() => {
-    const send = (detail: Record<string, unknown>) => window.dispatchEvent(new CustomEvent('folio:clip', { detail }));
+  const taken = await page.evaluate(() => {
+    const out: boolean[] = [];
+    const send = (detail: Record<string, unknown>) => {
+      const ev = new CustomEvent('folio:clip', { detail, cancelable: true });
+      window.dispatchEvent(ev);
+      out.push(ev.defaultPrevented);
+    };
     send({ text: 'Stability grows after each successful review.', contentType: 'quote', sourceDocId: 'doc-fsrs', page: 3, highlightColor: '#ffeb3b' });
     send({ text: 'Active learning cut screening effort by 83%.', contentType: 'quote', sourceDocId: 'doc-asreview', page: 7 });
     send({ text: 'R(t) = (1 + t / (9 S))^{-1}', latex: 'R(t) = (1 + \\frac{t}{9S})^{-1}', contentType: 'equation', sourceDocId: 'doc-fsrs', page: 4 });
+    return out;
   });
+  // The stack cancels each event once the clip is saved, so the sender skips its own fallback.
+  expect(taken).toEqual([true, true, true]);
 }
 
 test('clips collected across papers paste all at once with citations, and jump back to their page', async ({ page, pageErrors }) => {
@@ -189,5 +197,23 @@ test('delete and clear are undoable; pinned clips survive a clear; clips persist
   await page.keyboard.press('Control+Alt+v');
   await expect(page.locator('.cs-pane .cs-card')).toHaveCount(3);
   await expect(page.locator('.cs-pane .cs-card').nth(1)).toContainText('#evidence');
+  expect(pageErrors).toEqual([]);
+});
+
+test('a clip that cannot be saved is reported and left uncancelled for the sender', async ({ page, pageErrors }) => {
+  await boot(page);
+  const taken = await page.evaluate(() => {
+    const real = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k: string, v: string) {
+      if (k.startsWith('folio_clip')) throw new DOMException('full', 'QuotaExceededError');
+      return real.call(this, k, v);
+    };
+    const ev = new CustomEvent('folio:clip', { detail: { text: 'Unsaved excerpt about routines.', contentType: 'quote' }, cancelable: true });
+    window.dispatchEvent(ev);
+    Storage.prototype.setItem = real;
+    return ev.defaultPrevented;
+  });
+  expect(taken).toBe(false);
+  await expect(page.getByText(/for this session only/).first()).toBeVisible();
   expect(pageErrors).toEqual([]);
 });

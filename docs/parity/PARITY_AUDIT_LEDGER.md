@@ -25,7 +25,7 @@ Wave 1 (branch `claude/project-thread-pxt5cz`): `clip_stack_core.ts` (pure, unit
 `clip_stack_list.ts`, `clip_stack_view.ts`, `clip_stack_picker.ts`, `main_clip_stack.ts`, `knowledge_clip_targets.ts`,
 `office_clip_target.ts`, `styles/clip_stack.css`. Tests: `tests/unit/clip_stack_core.test.ts` (12),
 `tests/unit/clip_stack_store.test.ts` (27: targeted undo, merge undo, dedupe on undo, size-limit eviction, no-op edits, event times),
-`tests/unit/corrupt_stores.test.ts` (+1), `e2e/clipboard.spec.ts` (4 tests × 10 personas, incl. WCAG audit).
+`tests/unit/corrupt_stores.test.ts` (+1), `e2e/clipboard.spec.ts` (5 tests × 10 personas, incl. WCAG audit).
 
 `folio:clip` contract: `FOLIO_CLIP_EVENT` / `FolioClipDetail` exported from `clip_stack_core.ts` (`contentType`
 accepts `cite` as an alias of `citation`; `pageEnd`, `tableRows`, ISO `createdAt`; dispatch with `cancelable: true`,
@@ -37,7 +37,9 @@ Judge rounds: r1 FAIL 7.8 (stale-snapshot undo, card keys, stale caret) → r2 F
 changed since the merge now stays next to the restored originals; the undo toast reports restored, kept, folded and
 evicted counts → r8 9.2–9.8 (a new clip on a stack full of pinned clips evicted itself) → fixed: captures
 evict the oldest unpinned clip by capture time and never the new one; a stack full of pinned clips refuses the
-capture, says so, and leaves `folio:clip` uncancelled so the sender can fall back → r9 pending.
+capture, says so, and leaves `folio:clip` uncancelled so the sender can fall back → r9 9.3–9.8 (a failed save was hidden behind the "Added" toast) → fixed: an
+unsaved clip says "for this session only" and leaves `folio:clip` uncancelled; a refused copy in Collection Mode
+keeps its own clipboard text; e2e checks `defaultPrevented` → r10 pending.
 
 | Capability | Benchmark | Status | Evidence | Judge |
 |---|---|---|---|---|
