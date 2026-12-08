@@ -189,7 +189,7 @@ export function renderDiscourseLedgerTab(
                     <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-link);text-transform:uppercase;">${escapeHtml(clm.questionText)}</span>
                     <div style="display:flex;align-items:center;gap:6px;">
                       ${statusBadge}
-                      <button class="aug-small-btn" data-dl-del-clm="${escapeHtml(clm.id)}" title="Delete Claim">✕</button>
+                      <button aria-label="Delete Claim" class="aug-small-btn" data-dl-del-clm="${escapeHtml(clm.id)}" title="Delete Claim">✕</button>
                     </div>
                   </div>
                   <div style="font-weight:700;font-size:14px;line-height:1.4;margin-bottom:10px;color:var(--q-text);">

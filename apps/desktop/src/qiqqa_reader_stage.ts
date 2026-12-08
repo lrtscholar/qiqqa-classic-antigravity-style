@@ -1,5 +1,5 @@
 // Reader stage: floating sub-toolbar, page placeholders and the lazy PDF.js viewport.
-import { computeTargetScaleForStage, getActiveHighlightColor } from './qiqqa_reader_scale';
+import { computeTargetScaleForStage, effectiveColumnsForStage, getActiveHighlightColor } from './qiqqa_reader_scale';
 import type * as pdfjsLib from 'pdfjs-dist';
 import type { DocRecord } from './bridge';
 import type { EpubChapterPayload } from './epub_reader';
@@ -101,7 +101,7 @@ export function renderFloatingSubToolbarHtml(
       <div class="pdf-subtoolbar-strip">
         <button class="aug-small-btn ${!rs.selectBlockMode ? 'primary' : ''}" id="pr-sub-sel-sent">Sentence Select</button>
         <button class="aug-small-btn ${rs.selectBlockMode ? 'primary' : ''}" id="pr-sub-sel-blk">Block / Table Select</button>
-        <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">Select text on any page for 12-Colour Quick Highlight &amp; Citation Actions · Press <strong>W</strong> for Full Width!</span>
+        <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">Select text on any page for 12-Colour Quick Highlight &amp; Citation Actions · Press <strong>W</strong> for Fit Width</span>
       </div>`;
   }
   if (rs.toolMode === 'ink') {
@@ -252,6 +252,17 @@ export async function setupLazyPdfViewport(opts: {
   }
 
   let effectiveScale = computeTargetScaleForStage(stageEl, rs, pane, basePageWidthPt, basePageHeightPt);
+  // 2-Up / 4-Up drop to fewer columns when the pane is too narrow to show every page whole.
+  const syncGridColumns = () => {
+    if (pane !== 'primary') return;
+    const grid = stageEl.querySelector<HTMLElement>('.pdf-pages-grid.layout-2up, .pdf-pages-grid.layout-4up');
+    if (!grid) return;
+    const cols = effectiveColumnsForStage(stageEl, rs, basePageWidthPt);
+    const requested = rs.zoomLayout === '4up' ? 4 : 2;
+    grid.style.gridTemplateColumns = cols === requested ? '' : `repeat(${cols}, auto)`;
+    grid.dataset.cols = String(cols);
+  };
+  syncGridColumns();
   if (pane === 'primary') {
     rs.scale = effectiveScale;
     onScaleUpdated?.(effectiveScale);
@@ -353,6 +364,7 @@ export async function setupLazyPdfViewport(opts: {
       stageEl.scrollHeight > stageEl.clientHeight
         ? stageEl.scrollTop / Math.max(1, stageEl.scrollHeight - stageEl.clientHeight)
         : 0;
+    syncGridColumns();
     const nextScale = computeTargetScaleForStage(stageEl, rs, pane, basePageWidthPt, basePageHeightPt);
     if (Math.abs(nextScale - effectiveScale) < 0.004) return;
     effectiveScale = nextScale;

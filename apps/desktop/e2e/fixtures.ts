@@ -165,15 +165,28 @@ window.__folioAudit = function () {
     if(!(el.textContent||'').trim()||el.closest('[title],[aria-label],[data-audit-skip],select,option')) continue;
     silentTruncation.push((el.textContent||'').trim().slice(0,40));
   }
+  // Accessible name in accname order: aria-labelledby, aria-label, <label>, visible content (buttons, links,
+  // tabs) or value, and only then title/placeholder. Visible "×" beats a title, so it must carry an aria-label.
+  const visibleText=(n)=>{let t='';for(const c of n.childNodes){if(c.nodeType===3)t+=c.textContent;else if(c.nodeType===1){if(c.getAttribute('aria-hidden')==='true'||getComputedStyle(c).display==='none')continue;t+=c.getAttribute('aria-label')||(c.tagName==='IMG'?c.getAttribute('alt')||'':visibleText(c));}}return t;};
+  const accName=(el)=>{
+    const lb=el.getAttribute('aria-labelledby');
+    if(lb){const t=lb.split(/\\s+/).map((id)=>document.getElementById(id)?.textContent||'').join(' ').trim();if(t)return t;}
+    const al=(el.getAttribute('aria-label')||'').trim();if(al)return al;
+    if(el.labels&&el.labels[0]){const t=(el.labels[0].textContent||'').trim();if(t)return t;}
+    if(el.tagName==='SELECT'){const t=(el.selectedOptions[0]?.textContent||'').trim();if(t)return t;}
+    else if(el.tagName==='INPUT'&&/^(submit|button|reset)$/.test(el.type)){if(el.value.trim())return el.value.trim();}
+    else if(el.tagName!=='INPUT'&&el.tagName!=='TEXTAREA'){const t=visibleText(el).trim();if(t)return t;}
+    return (el.getAttribute('title')||el.getAttribute('placeholder')||'').trim();
+  };
   // Every visible interactive control needs an accessible name.
   const unnamed=[];const placeholderOnly=[];
   for(const el of document.querySelectorAll('button,a[href],input:not([type=hidden]),select,textarea,[role=button],[role=tab]')){
     const r=el.getBoundingClientRect(); if(r.width<2||r.height<2||r.bottom<0||r.top>innerHeight) continue;
     if(el.closest('[data-audit-skip],.cm-editor')) continue;
-    const name=(el.getAttribute('aria-label')||el.getAttribute('title')||el.getAttribute('placeholder')||(el.labels&&el.labels[0]&&el.labels[0].textContent)||(el.getAttribute('aria-labelledby')&&document.getElementById(el.getAttribute('aria-labelledby'))?.textContent)||(el.tagName==='SELECT'?'':el.textContent)||(el.tagName==='SELECT'&&el.selectedOptions[0]?el.selectedOptions[0].textContent:'')||(el.type==='submit'||el.type==='button'?el.value:'')||'').trim();
+    const name=accName(el);
     if(name&&!el.getAttribute('aria-label')&&!el.getAttribute('title')&&!(el.labels&&el.labels[0])&&!el.getAttribute('aria-labelledby')&&el.getAttribute('placeholder')&&name===el.getAttribute('placeholder').trim()) placeholderOnly.push(el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+' '+name.slice(0,30));
     // A name made only of symbols or punctuation ("×", "✕", "‹") tells a screen-reader user nothing.
-    if(!name||!/[\\p{L}\\p{N}]/u.test(name)) unnamed.push(el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(el.className?'.'+String(el.className).split(' ')[0]:''));
+    if(!name||!/[\\p{L}\\p{N}]/u.test(name)) unnamed.push(el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(el.className?'.'+String(el.className).split(' ')[0]:'')+(name?' "'+name.slice(0,12)+'"':''));
   }
   // Structural checks in the spirit of axe-core rules (duplicate-id-aria, image-alt, aria-roles,
   // aria-valid-attr-value, target-size) without adding a dependency.
@@ -190,6 +203,9 @@ window.__folioAudit = function () {
   // Tabs are shown whole or not at all: no sliver of a scrolled-off tab (a lone "×" or letter) at a strip edge.
   const tabFragments=[];
   for(const strip of document.querySelectorAll('.dtl-tabs-scroll')){const sr=strip.getBoundingClientRect();if(sr.width<40)continue;for(const t of strip.querySelectorAll('.dtl-tab')){if(getComputedStyle(t).visibility==='hidden')continue;const tr=t.getBoundingClientRect();const vis=Math.min(tr.right,sr.right)-Math.max(tr.left,sr.left);if(vis>1&&(tr.left<sr.left-1||tr.right>sr.right+1))tabFragments.push((t.textContent||'').trim().slice(0,20)+' ('+Math.round(vis)+'px shown)');}}
+  // Reader pages in a 2-Up/4-Up grid must fit the stage: no page cut at the pane edge.
+  const pageClips=[];
+  for(const stage of document.querySelectorAll('.pdf-reading-stage')){const grid=stage.querySelector(':scope > .pdf-pages-grid.layout-2up, :scope > .pdf-pages-grid.layout-4up');if(!grid)continue;const sr=stage.getBoundingClientRect();if(sr.width<120)continue;const right=sr.left+stage.clientLeft+stage.clientWidth;for(const p of grid.children){const pr=p.getBoundingClientRect();if(pr.width<2||pr.bottom<sr.top||pr.top>sr.bottom)continue;if(pr.right>right+1||pr.left<sr.left-1)pageClips.push((p.getAttribute('data-page-sheet')||p.id||'page')+' '+Math.round(pr.right-right)+'px past edge');}}
   // A button whose label is wider than the button must end in a real ellipsis (not possible on flex/grid buttons) with a tooltip.
   const clippedButtons=[];
   for(const el of document.querySelectorAll('button')){const r=el.getBoundingClientRect();if(r.width<2||r.bottom<0||r.top>innerHeight||r.right<0||r.left>innerWidth||el.closest('[data-audit-skip],svg'))continue;if(el.scrollWidth<=el.clientWidth+1)continue;const cs=getComputedStyle(el);const ell=cs.textOverflow==='ellipsis'&&!/flex|grid/.test(cs.display)&&(el.title||el.getAttribute('aria-label'));if(!ell)clippedButtons.push((el.textContent||'').trim().slice(0,30)+' '+el.clientWidth+'/'+el.scrollWidth);}
@@ -218,7 +234,7 @@ window.__folioAudit = function () {
         if(wrapped)wrappedButtons.push(txt.slice(0,30));}}
   }
   const sb=document.querySelector('.qiqqa-statusbar');
-  return {dupIds:dupIds.slice(0,10),brokenRefs:brokenRefs.slice(0,10),badRoles:badRoles.slice(0,10),imgNoAlt:imgNoAlt.slice(0,10),smallTargets:smallTargets.slice(0,15),smallTargetCount:smallTargets.length,wrappedButtons:wrappedButtons.slice(0,10),tabsCut,tabFragments:tabFragments.slice(0,10),clippedButtons:clippedButtons.slice(0,10),checked,fails:fails.length,failSamples:fails.slice(0,10),clipped:clipped.slice(0,10),clippedCount:clipped.length,
+  return {dupIds:dupIds.slice(0,10),brokenRefs:brokenRefs.slice(0,10),badRoles:badRoles.slice(0,10),imgNoAlt:imgNoAlt.slice(0,10),smallTargets:smallTargets.slice(0,15),smallTargetCount:smallTargets.length,wrappedButtons:wrappedButtons.slice(0,10),tabsCut,pageClips:pageClips.slice(0,10),tabFragments:tabFragments.slice(0,10),clippedButtons:clippedButtons.slice(0,10),checked,fails:fails.length,failSamples:fails.slice(0,10),clipped:clipped.slice(0,10),clippedCount:clipped.length,
     hOverflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+1,
     statusbarH:sb?Math.round(sb.getBoundingClientRect().height):0,
     svgOverlaps:svgOverlaps.slice(0,10),svgOverlapCount:svgOverlaps.length,aaa,
@@ -240,6 +256,7 @@ export interface AuditResult {
   wrappedButtons: string[];
   tabsCut: string[];
   tabFragments: string[];
+  pageClips: string[];
   clippedButtons: string[];
   checked: number;
   fails: number;
@@ -291,6 +308,7 @@ export function accessibilityProblems(r: AuditResult, where: string): string[] {
     [r.wrappedButtons, 'short button labels wrapped onto several lines'],
     [r.tabsCut, 'active tab cut off by the tab strip edge'],
     [r.tabFragments, 'partly shown tabs at a tab strip edge'],
+    [r.pageClips, 'reader pages cut off at the stage edge in 2-Up/4-Up'],
     [r.clippedButtons, 'button labels clipped without an ellipsis and tooltip'],
     [r.placeholderOnly, 'fields labelled only by a placeholder'],
   ];
