@@ -163,7 +163,7 @@ export function renderPrismaStatsSubSuite(
                 : html`<div class="aos-prisma-ok" role="status">✓ The counts add up across every box.</div>`;
             })()}
             <div class="aos-muted" style="font-weight:700;margin-bottom:4px;">Full-Text Exclusion Reasons (Reason : Count per line):</div>
-            <textarea class="aos-textarea" id="aos-pr-reasons" rows="4" style="width:100%">${
+            <textarea class="aos-textarea" id="aos-pr-reasons" aria-label="Full-text exclusion reasons, one Reason : Count per line" rows="4" style="width:100%">${
               pr.exclusionReasons.map((r) => `${r.reason}: ${r.count}`).join('\n')
             }</textarea>
           </div>

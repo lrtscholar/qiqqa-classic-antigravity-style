@@ -464,8 +464,8 @@ function extractCitekeysFromWord(doc: WordDocumentModelDto): string[] {
 function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean, totalBlocks = 1): string {
   const activeCls = isActive ? ' active' : '';
   const moveBtns = `
-    ${idx > 0 ? `<button class="word-mini-btn" data-wmove="${idx}:-1" title="Move block up">↑</button>` : ''}
-    ${idx < totalBlocks - 1 ? `<button class="word-mini-btn" data-wmove="${idx}:1" title="Move block down">↓</button>` : ''}
+    ${idx > 0 ? `<button aria-label="Move block up" class="word-mini-btn" data-wmove="${idx}:-1" title="Move block up">↑</button>` : ''}
+    ${idx < totalBlocks - 1 ? `<button aria-label="Move block down" class="word-mini-btn" data-wmove="${idx}:1" title="Move block down">↓</button>` : ''}
   `;
   if (b.kind === 'heading') {
     const size = b.level === 1 ? '21px' : b.level === 2 ? '17px' : '15px';
@@ -475,7 +475,7 @@ function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean, totalB
         <input class="word-block-input" data-wblock="${idx}" style="font-family:var(--font-serif);font-size:${size};font-weight:700;" value="${escapeHtml(b.text)}" />
         <div class="word-block-actions">
           ${moveBtns}
-          <button class="word-mini-btn" data-wdel="${idx}" title="Remove block">×</button>
+          <button aria-label="Remove block" class="word-mini-btn" data-wdel="${idx}" title="Remove block">×</button>
         </div>
       </div>`;
   }
@@ -490,7 +490,7 @@ function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean, totalB
           ${moveBtns}
           <button class="word-mini-btn${b.bold ? ' on' : ''}" data-wbold="${idx}" title="Bold"><strong>B</strong></button>
           <button class="word-mini-btn${b.italic ? ' on' : ''}" data-witalic="${idx}" title="Italic"><em>I</em></button>
-          <button class="word-mini-btn" data-wdel="${idx}" title="Remove">×</button>
+          <button aria-label="Remove" class="word-mini-btn" data-wdel="${idx}" title="Remove">×</button>
         </div>
       </div>`;
   }
@@ -501,7 +501,7 @@ function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean, totalB
         <input class="word-block-input" data-wblock="${idx}" value="${escapeHtml(b.text)}" />
         <div class="word-block-actions">
           ${moveBtns}
-          <button class="word-mini-btn" data-wdel="${idx}" title="Remove">×</button>
+          <button aria-label="Remove" class="word-mini-btn" data-wdel="${idx}" title="Remove">×</button>
         </div>
       </div>`;
   }
@@ -512,7 +512,7 @@ function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean, totalB
         <textarea class="word-block-textarea" data-wblock="${idx}" rows="2" style="font-style:italic;border-left:3px solid var(--accent-primary);padding-left:10px;">${escapeHtml(b.text)}</textarea>
         <div class="word-block-actions">
           ${moveBtns}
-          <button class="word-mini-btn" data-wdel="${idx}" title="Remove">×</button>
+          <button aria-label="Remove" class="word-mini-btn" data-wdel="${idx}" title="Remove">×</button>
         </div>
       </div>`;
   }
@@ -538,7 +538,7 @@ function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean, totalB
       </div>
       <div class="word-block-actions">
         ${moveBtns}
-        <button class="word-mini-btn" data-wdel="${idx}" title="Remove table">×</button>
+        <button aria-label="Remove table" class="word-mini-btn" data-wdel="${idx}" title="Remove table">×</button>
       </div>
     </div>`;
 }

@@ -262,7 +262,7 @@ export function renderSynthesisMatrixTab(
                       <span>${escapeHtml(c.label)}</span>
                       ${
                         !c.builtIn
-                          ? `<button class="aug-small-btn" data-sm-rmcol="${escapeHtml(c.id)}" title="Remove custom column" style="padding:0 4px;">✕</button>`
+                          ? `<button aria-label="Remove custom column" class="aug-small-btn" data-sm-rmcol="${escapeHtml(c.id)}" title="Remove custom column" style="padding:0 4px;">✕</button>`
                           : ''
                       }
                     </div>

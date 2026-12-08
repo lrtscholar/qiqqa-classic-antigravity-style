@@ -12,6 +12,7 @@ import {
 import type { PersonName } from './citation_format';
 import type { CitationStyleId, TrackedChangeItem, WriterState, WriterTemplateId } from './office_types';
 import { escapeHtml, escapeXml } from './office_util';
+import { html as safeHtml, rawHtml, type SafeHtml } from './html_util';
 import { countWords as countWordsShared } from './submission_desk_core';
 
 // ============================================================================
@@ -340,7 +341,7 @@ export function formatInlineCitationCluster(
     case 'nature':
       return `<sup>${entries.map((e) => keyOrderMap.get(e.citekey) ?? 1).join(',')}</sup>`;
     case 'biblatex':
-      return `<code>\\autocite{${entries.map((e) => e.citekey).join(',')}}</code>`;
+      return `<code>\\autocite{${escapeHtml(entries.map((e) => e.citekey).join(','))}}</code>`;
   }
 }
 
@@ -383,11 +384,12 @@ export function formatBibliographyEntryHtml(entry: ResolvedBibEntry, idx: number
   }
 }
 
-export function safeRenderKatex(tex: string, displayMode: boolean): string {
+export function safeRenderKatex(tex: string, displayMode: boolean): SafeHtml {
   try {
-    return katex.renderToString(tex.trim(), { displayMode, throwOnError: false, output: 'htmlAndMathml' });
+    // KaTeX escapes the source and, with `trust` off (the default), emits no links or raw HTML.
+    return rawHtml(katex.renderToString(tex.trim(), { displayMode, throwOnError: false, output: 'htmlAndMathml' }));
   } catch {
-    return `<code>${escapeHtml(tex)}</code>`;
+    return safeHtml`<code>${tex}</code>`;
   }
 }
 
@@ -405,12 +407,13 @@ export function renderRichScholarlyMarkdown(
     orderedEntries.sort((a, b) => a.authors.localeCompare(b.authors));
   }
 
-  const formatLineInline = (rawLine: string): string => {
+  // The line is escaped first; only fixed tags, citation markup and KaTeX are added after.
+  const formatLineInline = (rawLine: string): SafeHtml => {
     // Protect math segments first
     const mathPlaceholders: string[] = [];
     const withMathTokens = rawLine.replace(/\$([^$\n]+)\$/g, (_, expr: string) => {
       const idx = mathPlaceholders.length;
-      mathPlaceholders.push(safeRenderKatex(expr, false));
+      mathPlaceholders.push(safeRenderKatex(expr, false).toString());
       return `@@MATH_${idx}@@`;
     });
 
@@ -442,7 +445,7 @@ export function renderRichScholarlyMarkdown(
 
     // Restore math tokens
     html = html.replace(/@@MATH_(\d+)@@/g, (_, idxStr: string) => mathPlaceholders[Number(idxStr)] ?? '');
-    return html;
+    return rawHtml(html);
   };
 
   // Handle display math blocks $$...$$

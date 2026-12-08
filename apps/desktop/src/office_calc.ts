@@ -15,7 +15,8 @@ import type {
   ColorScaleId,
   OfficeStatsPersistedState,
 } from './office_types';
-import { escapeHtml, escapeXml } from './office_util';
+import { escapeXml } from './office_util';
+import { html, rawHtml, setHtml } from './html_util';
 import { copyText } from './copy_text';
 
 // ============================================================================
@@ -511,14 +512,14 @@ export function renderCalcSubSuite(
     Array.from({ length: c.colCount }, (_, idx) => {
       const col = idx + 1;
       const hdr = evaluated[`1:${col}`] || colIdxToLabel(col);
-      return `<option value="${col}" ${col === selected ? 'selected' : ''}>${colIdxToLabel(col)}: ${escapeHtml(hdr.slice(0, 18))}</option>`;
-    }).join('');
+      return html`<option value="${col}" ${col === selected ? 'selected' : ''}>${colIdxToLabel(col)}: ${hdr.slice(0, 18)}</option>`;
+    });
 
-  host.innerHTML = `
+  setHtml(host, html`
     <div class="aos-toolbar">
       <span class="aos-badge" style="font-family:monospace;font-size:12.5px;">${selAddr}</span>
-      <input class="aos-input" id="aos-c-fbar" aria-label="Cell formula" style="flex:1;min-width:220px;font-family:monospace;" placeholder="Enter value or =SUM(C2:C13), =SLOPE(D2:D13, C2:C13), =T.TEST(A, B, 2, 3)" value="${escapeHtml(selRaw)}" />
-      <span class="aos-muted">Value: <strong>${escapeHtml(selEval)}</strong></span>
+      <input class="aos-input" id="aos-c-fbar" aria-label="Cell formula" style="flex:1;min-width:220px;font-family:monospace;" placeholder="Enter value or =SUM(C2:C13), =SLOPE(D2:D13, C2:C13), =T.TEST(A, B, 2, 3)" value="${selRaw}" />
+      <span class="aos-muted">Value: <strong>${selEval}</strong></span>
       <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-c-apply-cell">Apply</button>
       <button class="aos-btn aos-btn-sm" id="aos-c-add-row">+ Row</button>
       <button class="aos-btn aos-btn-sm" id="aos-c-add-col">+ Col</button>
@@ -560,7 +561,7 @@ export function renderCalcSubSuite(
         <thead>
           <tr>
             <th style="width:38px;">#</th>
-            ${Array.from({ length: c.colCount }, (_, i) => `<th>${colIdxToLabel(i + 1)}</th>`).join('')}
+            ${Array.from({ length: c.colCount }, (_, i) => html`<th>${colIdxToLabel(i + 1)}</th>`)}
           </tr>
         </thead>
         <tbody>
@@ -582,10 +583,10 @@ export function renderCalcSubSuite(
                   if (tint) styleStr += `background:${tint.bg};`;
                 }
               }
-              return `<td><div class="aos-calc-cell ${isSel ? 'selected' : ''}" style="${styleStr}" data-cr="${r}" data-cc="${col}" title="${escapeHtml(raw || disp)}">${escapeHtml(disp)}</div></td>`;
-            }).join('');
-            return `<tr><th style="width:38px;">${r}</th>${tds}</tr>`;
-          }).join('')}
+              return html`<td><div class="aos-calc-cell ${isSel ? 'selected' : ''}" style="${styleStr}" data-cr="${r}" data-cc="${col}" title="${raw || disp}">${disp}</div></td>`;
+            });
+            return html`<tr><th style="width:38px;">${r}</th>${tds}</tr>`;
+          })}
         </tbody>
       </table>
     </div>
@@ -613,10 +614,10 @@ export function renderCalcSubSuite(
           <label class="aos-muted">Y: <select class="aos-select" id="aos-c-cy">${colOptions(c.chartYCol)}</select></label>
           <label class="aos-muted">Group: <select class="aos-select" id="aos-c-cg">${colOptions(c.chartGroupCol)}</select></label>
         </div>
-        <div class="aos-svg-frame">${chartOut.svg}</div>
+        <div class="aos-svg-frame">${rawHtml(chartOut.svg)}</div>
         ${
           chartOut.olsSummary
-            ? `<div class="aos-kpi-strip" style="margin-top:8px;margin-bottom:0;">
+            ? html`<div class="aos-kpi-strip" style="margin-top:8px;margin-bottom:0;">
                 <div class="aos-kpi"><div class="aos-muted">Slope β̂ (SE)</div><div class="aos-kpi-val">${fmtNum(chartOut.olsSummary.beta, 4)} (${fmtNum(chartOut.olsSummary.seBeta, 4)})</div></div>
                 <div class="aos-kpi"><div class="aos-muted">Intercept α̂</div><div class="aos-kpi-val">${fmtNum(chartOut.olsSummary.alpha, 3)}</div></div>
                 <div class="aos-kpi"><div class="aos-muted">R² / Adj. R²</div><div class="aos-kpi-val">${fmtNum(chartOut.olsSummary.r2, 3)} / ${fmtNum(chartOut.olsSummary.adjR2, 3)}</div></div>
@@ -644,9 +645,9 @@ export function renderCalcSubSuite(
             ${pivotRows
               .map(
                 (pr) =>
-                  `<tr><td><strong>${escapeHtml(pr.grp)}</strong></td><td>${pr.d.n}</td><td>${fmtNum(pr.d.mean, 2)}</td><td>${fmtNum(pr.d.sd, 2)}</td><td>${fmtNum(pr.d.median, 2)}</td><td>${fmtNum(pr.d.se, 2)}</td></tr>`
+                  html`<tr><td><strong>${pr.grp}</strong></td><td>${pr.d.n}</td><td>${fmtNum(pr.d.mean, 2)}</td><td>${fmtNum(pr.d.sd, 2)}</td><td>${fmtNum(pr.d.median, 2)}</td><td>${fmtNum(pr.d.se, 2)}</td></tr>`
               )
-              .join('')}
+              }
           </tbody>
         </table>
         <div class="aos-muted" style="margin-top:8px;">
@@ -654,7 +655,7 @@ export function renderCalcSubSuite(
         </div>
       </div>
     </div>
-  `;
+  `);
 
   // Wire formula bar & cells
   host.querySelectorAll<HTMLElement>('.aos-calc-wrap').forEach(markHorizontalOverflow);
