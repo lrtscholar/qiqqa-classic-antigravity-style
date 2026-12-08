@@ -7,8 +7,10 @@
 import {
   addClip,
   createClipStackState,
+  diffClipChange,
   parseClipStackState,
-  removeClips,
+  revertClipChange,
+  type ClipChange,
   type AddClipResult,
   type ClipInput,
   type ClipStackState,
@@ -20,8 +22,8 @@ export const CLIP_STACK_KEY = 'folio_clip_stack_v1';
 
 let current: ClipStackState | null = null;
 const listeners = new Set<(s: ClipStackState) => void>();
-/** States before destructive changes (clear, delete, merge), newest last. */
-const undoStack: { label: string; state: ClipStackState; afterIds: Set<string> }[] = [];
+/** Destructive changes (clear, delete, merge, edit), newest last. Session only. */
+const undoStack: { label: string; change: ClipChange }[] = [];
 const MAX_UNDO = 20;
 
 export function getClipStack(): ClipStackState {
@@ -34,6 +36,8 @@ export function getClipStack(): ClipStackState {
 /** Re-reads the stored stack (after a vault restore replaced it). */
 export function reloadClipStack(): ClipStackState {
   current = null;
+  // The stored stack was replaced wholesale: earlier undo entries no longer describe it.
+  undoStack.length = 0;
   const s = getClipStack();
   for (const cb of listeners) cb(s);
   return s;
@@ -52,7 +56,7 @@ export function subscribeClipStack(cb: (s: ClipStackState) => void): () => void 
 export function commitClipStack(next: ClipStackState, undoLabel?: string): boolean {
   const prev = getClipStack();
   if (undoLabel) {
-    undoStack.push({ label: undoLabel, state: prev, afterIds: new Set(next.clips.map((c) => c.id)) });
+    undoStack.push({ label: undoLabel, change: diffClipChange(prev, next) });
     if (undoStack.length > MAX_UNDO) undoStack.shift();
   }
   current = next;
@@ -65,17 +69,14 @@ export function canUndoClipStack(): string | null {
   return undoStack.length ? undoStack[undoStack.length - 1].label : null;
 }
 
-/** Restores the state before the last destructive change. Returns its label, or null. */
+/**
+ * Reverts the last destructive change, touching only the clips it affected (see
+ * revertClipChange): pins, tags, order and captures made since are kept. Returns its label.
+ */
 export function undoClipStack(): string | null {
   const last = undoStack.pop();
   if (!last) return null;
-  // Restore the clips only: settings (format, Collection Mode…) stay as they are now, and clips
-  // captured after the undone change are kept. Clips the undone change itself made (a merge
-  // result) are dropped.
-  const now = getClipStack();
-  const known = new Set(last.state.clips.map((c) => c.id));
-  const late = now.clips.filter((c) => !known.has(c.id) && !last.afterIds.has(c.id));
-  commitClipStack(removeClips({ ...now, clips: [...last.state.clips, ...late] }, []));
+  commitClipStack(revertClipChange(getClipStack(), last.change).state);
   return last.label;
 }
 

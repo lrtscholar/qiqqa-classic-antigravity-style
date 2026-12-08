@@ -108,7 +108,7 @@ export function openClipPicker(ctx: ClipStackCtx, opts: { onOpenPane: () => void
           <input id="cs-picker-q" type="search" placeholder="Type to filter · ↑↓ move · Enter paste · Space mark · Ctrl+Enter paste marked · 1–9" autocomplete="off" />
           <label>Format <select id="cs-picker-format">${PASTE_FORMATS.map((f) => html`<option value="${f.id}">${f.label}</option>`)}</select></label>
         </div>
-        <ul class="cs-list cs-picker-list" role="listbox" aria-multiselectable="true" aria-label="Clips, newest first"></ul>
+        <ul class="cs-list cs-picker-list" aria-label="Clips, newest first"></ul>
         <div class="cs-picker-foot">
           <span class="cs-picker-status" aria-live="polite"></span>
           <button class="aug-small-btn" data-open-pane>Open full Clipboard Stack</button>

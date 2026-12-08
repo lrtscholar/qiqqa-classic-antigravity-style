@@ -11,9 +11,12 @@ import {
   paperLabel,
   queueCurrent,
   stepQueue,
+  clipTypeFromEvent,
+  FOLIO_CLIP_EVENT,
   type Clip,
   type ClipContentType,
   type ClipInput,
+  type FolioClipDetail,
 } from './clip_stack_core';
 import type { ClipStackCtx, ClipTarget } from './clip_stack_list';
 import { openClipPicker } from './clip_stack_picker';
@@ -34,6 +37,13 @@ interface FieldMemo {
   range: Range | null;
 }
 let lastField: FieldMemo | null = null;
+const cursorListeners = new Set<() => void>();
+
+function setLastField(next: FieldMemo | null): void {
+  const changed = (lastField?.el ?? null) !== (next?.el ?? null);
+  lastField = next;
+  if (changed) for (const cb of [...cursorListeners]) cb();
+}
 /** True while the Clipboard Stack itself writes the clipboard, so its own copies are not recorded. */
 let internalCopy = false;
 
@@ -65,7 +75,7 @@ function fieldLabel(el: HTMLElement): string {
 }
 
 function rememberField(el: HTMLElement) {
-  lastField = { el, label: fieldLabel(el), range: null };
+  setLastField({ el, label: fieldLabel(el), range: null });
 }
 
 function insertIntoField(text: string): boolean {
@@ -183,9 +193,9 @@ function collectionText(): string {
   return formatClips(collectionClips(s), s.format, s.separator);
 }
 
-function record(input: ClipInput, via: 'copy' | 'explicit' | 'event'): void {
+function record(input: ClipInput, via: 'copy' | 'explicit' | 'event'): boolean {
   const res = captureClip(input);
-  if (!res.clip) return;
+  if (!res.clip) return false;
   const s = getClipStack();
   const total = s.collectionMode ? collectionClips(s).length : s.clips.length;
   const where = res.clip.citekey ? ` from @${res.clip.citekey}${res.clip.page != null ? ` p. ${res.clip.page}` : ''}` : '';
@@ -195,6 +205,7 @@ function record(input: ClipInput, via: 'copy' | 'explicit' | 'event'): void {
     setToast(`${res.duplicate ? 'Already in' : 'Added to'} Clipboard Stack${where} (${plural(total)}). Ctrl+Shift+V to paste.`);
   }
   if (res.evicted > 0) setToast(`Clipboard Stack is full: removed the ${plural(res.evicted, 'oldest unpinned clip')}.`);
+  return true;
 }
 
 function onCopyEvent(e: ClipboardEvent): void {
@@ -228,19 +239,7 @@ function onProgrammaticCopy(text: string): void {
   if (getClipStack().collectionMode) void writeInternal(collectionText());
 }
 
-interface ReaderClipDetail {
-  text?: unknown;
-  latex?: unknown;
-  contentType?: unknown;
-  sourceDocId?: unknown;
-  citekey?: unknown;
-  authors?: unknown;
-  year?: unknown;
-  page?: unknown;
-  highlightColor?: unknown;
-  imageDataUrl?: unknown;
-  origin?: unknown;
-}
+type ReaderClipDetail = { [K in keyof FolioClipDetail]?: unknown };
 
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
 
@@ -248,13 +247,20 @@ const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
 function onClipEvent(e: Event): void {
   const d = (e as CustomEvent<ReaderClipDetail>).detail;
   if (!d || typeof d !== 'object') return;
-  const type = (['text', 'quote', 'citation', 'equation', 'table', 'image'] as const).find((t) => t === d.contentType) ?? 'quote';
+  const type = clipTypeFromEvent(d.contentType);
   const docId = str(d.sourceDocId) ?? null;
   const prov = docProvenance(docId);
   const page = typeof d.page === 'number' && Number.isFinite(d.page) ? d.page : null;
   let text = (type === 'equation' ? str(d.latex) : undefined) ?? str(d.text) ?? '';
+  if (!text.trim() && Array.isArray(d.tableRows)) {
+    text = d.tableRows
+      .filter((r): r is unknown[] => Array.isArray(r))
+      .map((r) => r.map((cell) => (typeof cell === 'string' ? cell : '')).join('\t'))
+      .join('\n');
+  }
+  const pageEnd = typeof d.pageEnd === 'number' && Number.isFinite(d.pageEnd) && page != null && d.pageEnd > page ? d.pageEnd : null;
   if (!text.trim() && type === 'image') text = `Snapshot${str(d.citekey) ? ` from @${str(d.citekey)}` : ''}${page != null ? `, p. ${page}` : ''}`;
-  record(
+  const accepted = record(
     {
       ...prov,
       text,
@@ -264,12 +270,15 @@ function onClipEvent(e: Event): void {
       authors: str(d.authors) ?? prov.authors,
       year: typeof d.year === 'number' ? d.year : prov.year,
       page,
+      pageEnd,
       highlightColor: str(d.highlightColor) ?? null,
       imageDataUrl: str(d.imageDataUrl) ?? null,
       origin: str(d.origin) ?? 'Reader',
     },
     'event'
   );
+  // Tell the sender the clip was taken, so it does not also copy to the system clipboard.
+  if (accepted) e.preventDefault();
 }
 
 /** Ctrl+Shift+C: adds the current selection without touching the system clipboard. */
@@ -463,6 +472,10 @@ function clipCtx(): ClipStackCtx {
     },
     insertAtCursor: insertIntoField,
     cursorLabel: () => (lastField && lastField.el.isConnected ? lastField.label : null),
+    onCursorChange: (cb) => {
+      cursorListeners.add(cb);
+      return () => cursorListeners.delete(cb);
+    },
     hasDoc: (docId) => state.docs.some((d) => d.id === docId),
     targets: TARGETS,
   };
@@ -488,21 +501,21 @@ export function installClipStackCapture(): void {
   installed = true;
   document.addEventListener('copy', onCopyEvent);
   document.addEventListener('paste', onPasteEvent);
-  window.addEventListener('folio:clip', onClipEvent);
+  window.addEventListener(FOLIO_CLIP_EVENT, onClipEvent);
   onTextCopied(onProgrammaticCopy);
   document.addEventListener('focusin', (e) => {
     const target = e.target as Element | null;
     const el = editableOf(target);
     if (el) rememberField(el);
     // Focus moved to another control outside the clipboard views: the caret target is gone.
-    else if (target && !isClipUi(target)) lastField = null;
+    else if (target && !isClipUi(target)) setLastField(null);
   });
   // A click on blank space moves focus to <body> without a focusin; forget the field then too,
   // unless the click was inside the clipboard views (their buttons insert at the caret).
   document.addEventListener('pointerdown', (e) => {
     const target = e.target as Element | null;
     if (!target || isClipUi(target) || editableOf(target)) return;
-    if (lastField && !lastField.el.contains(target)) lastField = null;
+    if (lastField && !lastField.el.contains(target)) setLastField(null);
   });
   document.addEventListener('selectionchange', () => {
     if (!lastField || lastField.el instanceof HTMLTextAreaElement || lastField.el instanceof HTMLInputElement) return;

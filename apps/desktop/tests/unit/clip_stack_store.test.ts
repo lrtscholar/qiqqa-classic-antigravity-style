@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import { beforeEach, test } from 'node:test';
+import { resetLocalStoreForTests } from '../../src/local_store';
+import {
+  MAX_CLIPS,
+  addClip,
+  clearUnpinned,
+  diffClipChange,
+  mergeClips,
+  moveClipsTo,
+  removeClips,
+  revertClipChange,
+  updateClip,
+  createClipStackState,
+  type ClipStackState,
+} from '../../src/clip_stack_core';
+import {
+  canUndoClipStack,
+  captureClip,
+  commitClipStack,
+  getClipStack,
+  reloadClipStack,
+  undoClipStack,
+} from '../../src/clip_stack_store';
+
+class MemoryStorage {
+  data = new Map<string, string>();
+  get length() {
+    return this.data.size;
+  }
+  key(i: number) {
+    return [...this.data.keys()][i] ?? null;
+  }
+  getItem(k: string) {
+    return this.data.get(k) ?? null;
+  }
+  setItem(k: string, v: string) {
+    this.data.set(k, String(v));
+  }
+  removeItem(k: string) {
+    this.data.delete(k);
+  }
+  clear() {
+    this.data.clear();
+  }
+}
+
+beforeEach(() => {
+  resetLocalStoreForTests();
+  (globalThis as { localStorage?: unknown }).localStorage = new MemoryStorage();
+  // Start each test from an empty stack with no undo history.
+  reloadClipStack();
+  while (undoClipStack()) {
+    /* drain */
+  }
+  commitClipStack(createClipStackState());
+});
+
+function seed(n: number): string[] {
+  const ids: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const res = captureClip({ text: `Passage number ${i + 1} about routines.`, citekey: `k${i}`, page: i + 1 }, 1000 + i);
+    assert.ok(res.clip);
+    ids.push(res.clip.id);
+  }
+  return ids;
+}
+
+const ids = (s: ClipStackState) => s.clips.map((c) => c.id);
+
+test('undo of a delete keeps pins, tags, order and captures made afterwards', () => {
+  const [a, b, c, d] = seed(4);
+  commitClipStack(removeClips(getClipStack(), [b]), 'delete clip');
+  // Later, non-undoable changes: pin, tag, reorder, a new capture.
+  commitClipStack(updateClip(getClipStack(), c, { pinned: true }));
+  commitClipStack(updateClip(getClipStack(), d, { tags: ['method'] }));
+  commitClipStack(moveClipsTo(getClipStack(), [d], 0));
+  const late = captureClip({ text: 'A later passage on search.' }, 9000).clip!.id;
+
+  assert.equal(undoClipStack(), 'delete clip');
+  const s = getClipStack();
+  assert.deepEqual(ids(s), [d, a, b, c, late], 'b returns after its old neighbour a; the new order and capture stay');
+  assert.equal(s.clips.find((x) => x.id === c)?.pinned, true, 'pin kept');
+  assert.deepEqual(s.clips.find((x) => x.id === d)?.tags, ['method'], 'tags kept');
+  assert.equal(canUndoClipStack(), null);
+});
+
+test('undo of a clear brings back only the cleared clips and keeps settings', () => {
+  const [a, b, c] = seed(3);
+  commitClipStack(updateClip(getClipStack(), b, { pinned: true }));
+  commitClipStack(clearUnpinned(getClipStack()), 'clear 2 clips');
+  commitClipStack({ ...getClipStack(), format: 'apa' });
+  commitClipStack(updateClip(getClipStack(), b, { note: 'keep this' }));
+  undoClipStack();
+  const s = getClipStack();
+  assert.deepEqual(ids(s), [a, b, c]);
+  assert.equal(s.format, 'apa');
+  assert.equal(s.clips.find((x) => x.id === b)?.note, 'keep this');
+});
+
+test('undo of a merge removes the merged clip and restores the originals in place', () => {
+  const [a, b, c] = seed(3);
+  const merged = mergeClips(getClipStack(), [a, b], 5000, 'merged-1', '\n\n');
+  commitClipStack(merged, 'merge 2 clips');
+  assert.ok(ids(getClipStack()).includes('merged-1'));
+  undoClipStack();
+  assert.deepEqual(ids(getClipStack()), [a, b, c]);
+});
+
+test('undo of an edit reverts only that clip text, note and tags, keeping a later pin', () => {
+  const [a, b] = seed(2);
+  commitClipStack(updateClip(getClipStack(), a, { text: 'Edited text', note: 'n', tags: ['x'] }), 'edit clip');
+  commitClipStack(updateClip(getClipStack(), a, { pinned: true }));
+  commitClipStack(updateClip(getClipStack(), b, { note: 'other note' }));
+  undoClipStack();
+  const s = getClipStack();
+  const ca = s.clips.find((x) => x.id === a)!;
+  assert.equal(ca.text, 'Passage number 1 about routines.');
+  assert.equal(ca.note, '');
+  assert.deepEqual(ca.tags, []);
+  assert.equal(ca.pinned, true);
+  assert.equal(s.clips.find((x) => x.id === b)?.note, 'other note');
+});
+
+test('undo after the user deleted a neighbour still restores at a sensible place', () => {
+  const [a, b, c] = seed(3);
+  commitClipStack(removeClips(getClipStack(), [b]), 'delete clip');
+  commitClipStack(removeClips(getClipStack(), [a]));
+  undoClipStack();
+  assert.deepEqual(ids(getClipStack()), [b, c]);
+});
+
+test('a vault reload clears the undo history', () => {
+  const [a] = seed(2);
+  commitClipStack(removeClips(getClipStack(), [a]), 'delete clip');
+  assert.equal(canUndoClipStack(), 'delete clip');
+  reloadClipStack();
+  assert.equal(canUndoClipStack(), null);
+  assert.equal(undoClipStack(), null);
+});
+
+test('revertClipChange keeps the stack within MAX_CLIPS, trimming old unpinned clips first', () => {
+  let s = createClipStackState();
+  for (let i = 0; i < MAX_CLIPS; i++) s = addClip(s, { text: `clip ${i}` }, i, `c${i}`).state;
+  const before = s;
+  const after = removeClips(s, ['c10']);
+  const change = diffClipChange(before, after);
+  // Fill back up to the cap with new captures.
+  const full = addClip(after, { text: 'new one' }, 99_999, 'n1').state;
+  const { state, restored } = revertClipChange(full, change);
+  assert.equal(restored, 1);
+  assert.equal(state.clips.length, MAX_CLIPS);
+  assert.ok(state.clips.some((c) => c.id === 'c10'), 'the restored clip is kept');
+  assert.ok(state.clips.some((c) => c.id === 'n1'), 'the new capture is kept');
+  assert.ok(!state.clips.some((c) => c.id === 'c0'), 'the oldest unpinned clip makes room');
+});

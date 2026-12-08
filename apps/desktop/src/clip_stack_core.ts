@@ -10,6 +10,43 @@ export type ClipContentType = 'text' | 'quote' | 'citation' | 'equation' | 'tabl
 
 export const CLIP_CONTENT_TYPES: ClipContentType[] = ['text', 'quote', 'citation', 'equation', 'table', 'image'];
 
+/** Window event other modules dispatch to add a clip (Reader, EPUB, copilot…). */
+export const FOLIO_CLIP_EVENT = 'folio:clip';
+
+/**
+ * Detail of a `folio:clip` CustomEvent. Every field is optional and validated on receipt.
+ * `contentType` accepts 'cite' as an alias of 'citation'. Dispatch it with `cancelable: true`:
+ * the Clipboard Stack calls preventDefault() once the clip is recorded, so a sender can tell
+ * whether to fall back to the system clipboard.
+ */
+export interface FolioClipDetail {
+  text?: string;
+  latex?: string;
+  contentType?: ClipContentType | 'cite';
+  sourceDocId?: string;
+  citekey?: string;
+  authors?: string;
+  year?: number;
+  page?: number;
+  pageEnd?: number;
+  highlightColor?: string;
+  /** data:image/png|jpeg|webp URL. */
+  imageDataUrl?: string;
+  /** Table cells, used when `text` is empty. */
+  tableRows?: string[][];
+  /** Deep link back to the source, e.g. folio://doc/<id>?page=N (kept for the sender's own use). */
+  provenanceUrl?: string;
+  origin?: string;
+  /** ISO time the excerpt was made. */
+  createdAt?: string;
+}
+
+/** Maps a received content type (including the 'cite' alias) to a ClipContentType. */
+export function clipTypeFromEvent(v: unknown): ClipContentType {
+  if (v === 'cite') return 'citation';
+  return CLIP_CONTENT_TYPES.find((t) => t === v) ?? 'quote';
+}
+
 export interface Clip {
   id: string;
   text: string;
@@ -265,6 +302,75 @@ function pruneQueue(state: ClipStackState): ClipStackState {
 export function removeClips(state: ClipStackState, ids: Iterable<string>): ClipStackState {
   const drop = new Set(ids);
   return pruneQueue({ ...state, clips: state.clips.filter((c) => !drop.has(c.id)) });
+}
+
+/** What one undoable change did, recorded by the store at commit time. */
+export interface ClipChange {
+  /** Clips the change removed (deleted, cleared or merged away), as they were. */
+  removed: Clip[];
+  /** Ids of clips the change created (a merge result). */
+  created: string[];
+  /** Clips the change edited, as they were before the edit. */
+  edited: Clip[];
+  /** Clip order before the change, used to put removed clips back where they were. */
+  order: string[];
+}
+
+/** Compares two states and records what changed, for undo. */
+export function diffClipChange(before: ClipStackState, after: ClipStackState): ClipChange {
+  const afterById = new Map(after.clips.map((c) => [c.id, c]));
+  const beforeIds = new Set(before.clips.map((c) => c.id));
+  return {
+    removed: before.clips.filter((c) => !afterById.has(c.id)),
+    created: after.clips.filter((c) => !beforeIds.has(c.id)).map((c) => c.id),
+    edited: before.clips.filter((c) => {
+      const a = afterById.get(c.id);
+      return a !== undefined && a !== c;
+    }),
+    order: before.clips.map((c) => c.id),
+  };
+}
+
+/**
+ * Reverts one recorded change on top of the current state, touching only the clips that change
+ * affected: removed clips come back at their old place, clips the change created go, and edited
+ * clips get their earlier text, note and tags back. Everything done since (new captures, pins,
+ * tags, reordering, settings) is kept. Clips over MAX_CLIPS are trimmed oldest-unpinned first,
+ * preferring clips that were not just restored. Returns the state and how many clips came back.
+ */
+export function revertClipChange(now: ClipStackState, change: ClipChange): { state: ClipStackState; restored: number } {
+  const created = new Set(change.created);
+  const editedById = new Map(change.edited.map((c) => [c.id, c]));
+  let clips = now.clips
+    .filter((c) => !created.has(c.id))
+    .map((c) => {
+      const prev = editedById.get(c.id);
+      return prev ? { ...c, text: prev.text, note: prev.note, tags: prev.tags, contentType: prev.contentType } : c;
+    });
+  const present = new Set(clips.map((c) => c.id));
+  const orderIdx = new Map(change.order.map((id, i) => [id, i]));
+  const back = change.removed.filter((c) => !present.has(c.id));
+  for (const clip of back) {
+    // Insert after the nearest earlier neighbour (in the old order) that is still here.
+    const at = orderIdx.get(clip.id) ?? 0;
+    let insertAt = 0;
+    for (let j = at - 1; j >= 0; j--) {
+      const idx = clips.findIndex((c) => c.id === change.order[j]);
+      if (idx >= 0) {
+        insertAt = idx + 1;
+        break;
+      }
+    }
+    clips = [...clips.slice(0, insertAt), clip, ...clips.slice(insertAt)];
+  }
+  const restoredIds = new Set(back.map((c) => c.id));
+  while (clips.length > MAX_CLIPS) {
+    let idx = clips.findIndex((c) => !c.pinned && !restoredIds.has(c.id));
+    if (idx < 0) idx = clips.findIndex((c) => !c.pinned);
+    if (idx < 0) break;
+    clips = clips.filter((_, i) => i !== idx);
+  }
+  return { state: pruneQueue({ ...now, clips }), restored: back.length };
 }
 
 /** Clears every clip except pinned ones. */

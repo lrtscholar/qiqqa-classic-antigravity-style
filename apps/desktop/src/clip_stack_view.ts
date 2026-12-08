@@ -70,6 +70,16 @@ export async function copyQueueHead(ctx: ClipStackCtx, state: ClipStackState): P
   );
 }
 
+function updateCursorButton(root: HTMLElement, ctx: ClipStackCtx): void {
+  const btn = root.querySelector<HTMLButtonElement>('#cs-to-cursor');
+  if (!btn) return;
+  const cursor = ctx.cursorLabel();
+  const hasClips = btn.dataset.hasClips === '1';
+  btn.disabled = !(hasClips && cursor);
+  btn.title = cursor ? `Insert at the caret in ${cursor}` : 'Click into a text field first (Notes, Writer, a Notion memo…)';
+  setHtml(btn, cursor ? html`↳ Insert at caret <span class="cs-hint">(${cursor})</span>` : html`↳ Insert at caret`);
+}
+
 function sepId(value: string): string {
   return SEPARATORS.find((s) => s.value === value)?.id ?? 'blank';
 }
@@ -81,10 +91,12 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
   root.setAttribute('aria-label', 'Clipboard Stack');
   container.replaceChildren(root);
   let unsub: (() => void) | null = null;
+  let unsubCursor: (() => void) | null = null;
 
   const render = () => {
     if (!root.isConnected) {
       unsub?.();
+      unsubCursor?.();
       return;
     }
     const s = getClipStack();
@@ -162,7 +174,7 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
           <button class="aug-small-btn" id="cs-del-sel" ${ui.selected.size ? '' : 'disabled'} title="Delete the selected clips (undoable)">Delete</button>
         </div>
         <div class="cs-body">
-          <ul class="cs-list" role="listbox" aria-multiselectable="true" aria-label="Clips (${visible.length} shown)" id="cs-list"></ul>
+          <ul class="cs-list" aria-label="Clips (${visible.length} shown)" id="cs-list"></ul>
           <aside class="cs-paste" aria-label="Paste selected all at once">
             <h3>Paste ${sourceLabel}</h3>
             <label>Format
@@ -173,7 +185,7 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
             </label>
             <div class="cs-paste-btns">
               <button class="aug-small-btn primary" id="cs-to-system" ${toPaste.length ? '' : 'disabled'} title="Copy all to the system clipboard, ready for Word, email or a browser">⧉ Copy all to clipboard</button>
-              <button class="aug-small-btn" id="cs-to-cursor" ${toPaste.length && cursor ? '' : 'disabled'} title="${cursor ? `Insert at the caret in ${cursor}` : 'Click into a text field first (Notes, Writer, a Notion memo…)'}">↳ Insert at caret${cursor ? html` <span class="cs-hint">(${cursor})</span>` : ''}</button>
+              <button class="aug-small-btn" id="cs-to-cursor" data-has-clips="${toPaste.length ? '1' : '0'}" ${toPaste.length && cursor ? '' : 'disabled'} title="${cursor ? `Insert at the caret in ${cursor}` : 'Click into a text field first (Notes, Writer, a Notion memo…)'}">↳ Insert at caret${cursor ? html` <span class="cs-hint">(${cursor})</span>` : ''}</button>
               ${ctx.targets.map(
                 (t) => html`<button class="aug-small-btn" data-target="${t.id}" ${toPaste.length ? '' : 'disabled'} title="${t.title}">${t.label}</button>`
               )}
@@ -237,6 +249,15 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
   };
 
   unsub = subscribeClipStack(() => render());
+  // Keep "Insert at caret" honest when the caret field changes without a stack change.
+  unsubCursor = ctx.onCursorChange?.(() => {
+    if (!root.isConnected) {
+      unsub?.();
+      unsubCursor?.();
+      return;
+    }
+    updateCursorButton(root, ctx);
+  }) ?? null;
   render();
 }
 

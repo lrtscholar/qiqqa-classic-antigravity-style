@@ -123,6 +123,12 @@ test('Ctrl+Shift+V picker pastes marked clips at the caret; FIFO queue advances 
   await pane.locator('.cs-card').nth(0).locator('[data-act="check"]').click();
   await pane.locator('.cs-card').nth(1).locator('[data-act="check"]').click({ modifiers: ['Shift'] });
   await expect(pane.locator('.cs-selcount')).toHaveText('2 selected');
+  // "Insert at caret" follows the caret field live: on when a field has focus, off after leaving it.
+  const toCursor = pane.locator('#cs-to-cursor');
+  await search.click();
+  await expect(toCursor).toBeEnabled();
+  await page.locator('.qiqqa-statusbar').click({ position: { x: 5, y: 5 } });
+  await expect(toCursor).toBeDisabled();
   await pane.locator('#cs-queue').click();
   await expect(pane.locator('.cs-queue')).toContainText('clip 1 of 2');
   await expect.poll(() => readClipboard(page)).toBe('Stability grows after each successful review.');

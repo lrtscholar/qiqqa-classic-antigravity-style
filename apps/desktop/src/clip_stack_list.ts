@@ -23,6 +23,8 @@ export interface ClipStackCtx {
   insertAtCursor(text: string): boolean;
   /** A short name for that field ("Notes editor"), or null when there is none. */
   cursorLabel(): string | null;
+  /** Calls `cb` whenever the remembered caret field changes or is forgotten. Returns an unsubscribe. */
+  onCursorChange?(cb: () => void): () => void;
   hasDoc(docId: string): boolean;
   /** Paste-all destinations beyond the system clipboard and the caret. */
   targets: ClipTarget[];
@@ -98,7 +100,7 @@ function cardHtml(c: Clip, i: number, o: ClipListOptions): SafeHtml {
   const editing = o.editingId === c.id && !o.compact;
   const swatch = c.highlightColor && /^#[0-9a-f]{3,8}$/i.test(c.highlightColor) ? c.highlightColor : '';
   return html`<li class="cs-card${sel ? ' is-selected' : ''}${inCollection ? ' in-collection' : ''}${c.pinned ? ' is-pinned' : ''}"
-      role="option" aria-selected="${sel ? 'true' : 'false'}" tabindex="-1" data-clip-id="${c.id}"
+      tabindex="-1" data-clip-id="${c.id}"
       aria-keyshortcuts="Space Enter Delete P E O Alt+ArrowUp Alt+ArrowDown"
       draggable="${o.compact || editing ? 'false' : 'true'}">
     <div class="cs-card-row">
@@ -134,7 +136,7 @@ function cardHtml(c: Clip, i: number, o: ClipListOptions): SafeHtml {
             <button class="aug-small-btn" data-act="cancel">Cancel</button>
           </div>
         </div>`
-      : html`${c.imageDataUrl ? html`<img class="cs-img" src="${safeUrl(c.imageDataUrl, true)}" alt="${c.text}" />` : ''}
+      : html`${c.imageDataUrl ? html`<img class="cs-img" src="${safeUrl(c.imageDataUrl, true)}" alt="${c.page ? `Snapshot, p. ${c.page}` : 'Snapshot'}" />` : ''}
           <div class="cs-text${c.contentType === 'equation' || c.contentType === 'table' ? ' is-mono' : ''}">${c.text}</div>
           ${c.note ? html`<div class="cs-note">${c.note}</div>` : ''}
           ${c.tags.length ? html`<div class="cs-tags">${c.tags.map((t) => html`<span class="cs-tag">#${t}</span>`)}</div>` : ''}`}
@@ -150,16 +152,33 @@ export function renderClipList(o: ClipListOptions): (id: string) => void {
   }
   setHtml(o.host, html`${o.visible.map((c, i) => cardHtml(c, i, o))}`);
   const cards = Array.from(o.host.querySelectorAll<HTMLElement>('.cs-card'));
+  // Roving tabindex: one card (and only that card's own buttons) is in the Tab order, so Tab
+  // leaves the list instead of walking every button of every clip. Arrow keys move between cards.
+  const makeActive = (el: HTMLElement) => {
+    for (const c of cards) {
+      const on = c === el;
+      c.tabIndex = on ? 0 : -1;
+      for (const ctl of Array.from(c.querySelectorAll<HTMLElement>('button, input, textarea'))) {
+        if (on) ctl.removeAttribute('tabindex');
+        else ctl.tabIndex = -1;
+      }
+    }
+  };
   const focusId = (id: string) => {
     const el = o.host.querySelector<HTMLElement>(`.cs-card[data-clip-id="${CSS.escape(id)}"]`);
     if (!el) return;
-    for (const c of cards) c.tabIndex = -1;
-    el.tabIndex = 0;
+    makeActive(el);
     el.focus();
   };
-  // Roving tabindex: the first selected (or first) card takes Tab focus.
-  const first = cards.find((c) => o.selected.has(c.dataset.clipId ?? '')) ?? cards[0];
-  if (first) first.tabIndex = 0;
+  const first = cards.find((c) => o.editingId === c.dataset.clipId)
+    ?? cards.find((c) => o.selected.has(c.dataset.clipId ?? '')) ?? cards[0];
+  if (first) makeActive(first);
+  // Focus landing on a card (or one of its buttons) by click or script makes that card active.
+  for (const card of cards) {
+    card.addEventListener('focusin', () => {
+      if (card.tabIndex !== 0) makeActive(card);
+    });
+  }
 
   const byId = new Map(o.visible.map((c) => [c.id, c]));
   const toggle = (id: string, shift: boolean) => {
