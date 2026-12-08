@@ -69,7 +69,7 @@ export function renderShelf3dAndCitationGalaxyTab(
       <button class="s3g-btn ${state.activeSubTab === 'topo_islands' ? 'active' : ''}" data-main-tab="topo_islands">⛰ Topographic Topic Islands</button>
       <button class="s3g-btn ${state.activeSubTab === 'citation_galaxy' ? 'active' : ''}" data-main-tab="citation_galaxy">🌌 Citation Galaxy &amp; Litmaps Suite</button>
     </div>
-    <div style="display:flex;align-items:center;gap:8px;">
+    <div class="is-015a5e7">
             <button class="s3g-btn" id="s3g-catalog-btn">✦ Feature Catalog</button>
     </div>
   `);
@@ -101,13 +101,13 @@ export function renderShelf3dAndCitationGalaxyTab(
     drawer.style.cssText =
       'padding:10px 14px;background:var(--q-light);border-bottom:1px solid var(--q-veryverydark);max-height:190px;overflow-y:auto;';
     setHtml(drawer, html`
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+      <div class="is-02617c9">
         <strong>Implemented 3D Shelf, Topic Islands &amp; Citation Galaxy Capabilities (${SHELF3D_GALAXY_FEATURE_CATALOG.length})</strong>
         <button class="s3g-btn" id="s3g-cat-close">Close ✕</button>
       </div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(290px, 1fr));gap:4px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
+      <div class="is-0399e8b">
         ${SHELF3D_GALAXY_FEATURE_CATALOG.map(
-          (f, i) => html`<div><strong>${i + 1}.</strong> ${f.title} <span style="color:var(--q-muted);">(${f.category})</span></div>`
+          (f, i) => html`<div><strong>${i + 1}.</strong> ${f.title} <span class="is-81b933e">(${f.category})</span></div>`
         )}
       </div>
     `);

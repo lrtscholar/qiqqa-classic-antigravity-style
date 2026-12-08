@@ -43,24 +43,24 @@ export function mountSplitWorkspace(host: HTMLElement, ctx: SplitWorkspaceHostCt
         <div class="split-row-flex" id="split-root-h">
           <div class="split-slot" data-slot="0" style="width:${ws.splitX}%;"></div>
           <div class="split-divider vertical" id="div-x" title="Drag to resize · Double-click to reset 50/50"></div>
-          <div class="split-slot" data-slot="1" style="flex:1;"></div>
+          <div class="is-97445a8 split-slot" data-slot="1"></div>
         </div>`;
     } else if (ws.preset === 'split-h') {
       gridHtml = `
         <div class="split-col-flex" id="split-root-v">
           <div class="split-slot" data-slot="0" style="height:${ws.splitYLeft}%;"></div>
           <div class="split-divider horizontal" id="div-yl" title="Drag to resize · Double-click to reset 50/50"></div>
-          <div class="split-slot" data-slot="1" style="flex:1;"></div>
+          <div class="is-97445a8 split-slot" data-slot="1"></div>
         </div>`;
     } else if (ws.preset === 'triple') {
       gridHtml = `
         <div class="split-row-flex" id="split-root-h">
           <div class="split-slot" data-slot="0" style="width:${ws.splitX}%;"></div>
           <div class="split-divider vertical" id="div-x" title="Drag to resize"></div>
-          <div class="split-col-flex" style="flex:1;" id="split-right-v">
+          <div class="is-97445a8 split-col-flex" id="split-right-v">
             <div class="split-slot" data-slot="1" style="height:${ws.splitYRight}%;"></div>
             <div class="split-divider horizontal" id="div-yr" title="Drag to resize"></div>
-            <div class="split-slot" data-slot="2" style="flex:1;"></div>
+            <div class="is-97445a8 split-slot" data-slot="2"></div>
           </div>
         </div>`;
     } else {
@@ -70,13 +70,13 @@ export function mountSplitWorkspace(host: HTMLElement, ctx: SplitWorkspaceHostCt
           <div class="split-col-flex" style="width:${ws.splitX}%;" id="split-left-v">
             <div class="split-slot" data-slot="0" style="height:${ws.splitYLeft}%;"></div>
             <div class="split-divider horizontal" id="div-yl" title="Drag to resize"></div>
-            <div class="split-slot" data-slot="2" style="flex:1;"></div>
+            <div class="is-97445a8 split-slot" data-slot="2"></div>
           </div>
           <div class="split-divider vertical" id="div-x" title="Drag to resize"></div>
-          <div class="split-col-flex" style="flex:1;" id="split-right-v">
+          <div class="is-97445a8 split-col-flex" id="split-right-v">
             <div class="split-slot" data-slot="1" style="height:${ws.splitYRight}%;"></div>
             <div class="split-divider horizontal" id="div-yr" title="Drag to resize"></div>
-            <div class="split-slot" data-slot="3" style="flex:1;"></div>
+            <div class="is-97445a8 split-slot" data-slot="3"></div>
           </div>
         </div>`;
     }
@@ -84,7 +84,7 @@ export function mountSplitWorkspace(host: HTMLElement, ctx: SplitWorkspaceHostCt
     host.innerHTML = `
       <div class="split-studio-shell">
         <div class="subbar split-preset-bar">
-          <span style="font-weight:700;font-size:12px;color:var(--ink-primary);">Split Studio</span>
+          <span class="is-515eae3">Split Studio</span>
           <div class="split-preset-group">
             <button class="btn ${ws.preset === 'single' ? 'btn-primary' : ''}" data-preset="single">1 Pane</button>
             <button class="btn ${ws.preset === 'split-v' ? 'btn-primary' : ''}" data-preset="split-v">Half L | R</button>
@@ -96,7 +96,7 @@ export function mountSplitWorkspace(host: HTMLElement, ctx: SplitWorkspaceHostCt
           <button class="btn" id="btn-split-pdf-word" title="PDF/EPUB on Left + Word (.docx) Manuscript on Right">PDF + Word</button>
           <button class="btn" id="btn-split-pdf-sheet" title="PDF/EPUB on Left + IronCalc Excel Matrix on Right">PDF + Excel</button>
           <button class="btn" id="btn-split-pdf-ink" title="PDF/EPUB on Left + Stylus Handwriting Pad on Right">PDF + Stylus Ink</button>
-          <button class="btn" id="btn-split-reset-ratios" style="margin-left:auto;">Reset 50/50</button>
+          <button class="is-6d00061 btn" id="btn-split-reset-ratios">Reset 50/50</button>
         </div>
         <div class="split-grid-stage">
           ${gridHtml}

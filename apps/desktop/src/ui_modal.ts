@@ -32,7 +32,7 @@ export function openStudioModal(opts: {
         <span id="${titleId}">${escapeHtml(opts.title)}</span>
         <button class="aug-small-btn" data-close-modal aria-label="Close dialog">✕</button>
       </div>
-      <div class="studio-modal-body" style="padding:12px 14px;background:var(--q-surface);color:var(--q-text);overflow:auto;flex:1;min-height:0;"></div>
+      <div class="is-27e74ca studio-modal-body"></div>
     </div>`;
   const body = wrap.querySelector<HTMLElement>('.studio-modal-body')!;
 

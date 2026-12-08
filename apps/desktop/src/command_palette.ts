@@ -230,7 +230,7 @@ export function openUniversalCommandPalette(opts: {
     computeMatches();
     countEl.textContent = `${currentMatches.length} result(s)`;
     if (currentMatches.length === 0) {
-      setHtml(resultsEl, html`<div style="padding:22px;text-align:center;color:var(--q-muted);">No matching commands, preferences, or papers for "${query}".</div>`);
+      setHtml(resultsEl, html`<div class="is-7016800">No matching commands, preferences, or papers for "${query}".</div>`);
       return;
     }
 

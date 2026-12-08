@@ -17,7 +17,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
     const readerLeftSectionsMeta = left.sectionsMeta;
     const readerAccordionMap = left.accordionMap;
   setHtml(container, html`
-    <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;" id="pr-root-focus" tabindex="0">
+    <div class="is-e259c91" id="pr-root-focus" tabindex="0">
       <!-- PDFReadingControl.xaml: Top AugmentedToolBarTray with Clear Labels & 1-Click Fit Width / OCR -->
       <div class="aug-toolbar-tray">
         <div class="aug-toolbar-left">
@@ -137,15 +137,15 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
             tooltip: 'Previous page (PageUp).',
             iconOnly: true,
           }))}
-          <div style="display:inline-flex;align-items:center;gap:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:0 2px;font-variant-numeric:tabular-nums;">
+          <div class="is-73895fd">
             <input
               id="pr-page-input"
               value="${isEpub ? rs.epubChapterIdx + 1 : rs.page}"
-              style="width:38px;text-align:center;padding:2px 3px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));font-weight:600;"
+              class="is-a6be5ef"
               title="Type a page number and press ENTER to jump (Ctrl+G)"
             />
             <span id="pr-total-pages-lbl">/ ${rv.totalPages}</span>
-            <span id="pr-reading-eta-pill" style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);margin-left:2px;" title="Reading progress &amp; estimated reading time remaining">(${Math.round(((isEpub ? rs.epubChapterIdx + 1 : rs.page) / Math.max(1, rv.totalPages)) * 100)}% · ~${Math.max(1, Math.round(estimateReadingMinutes(doc) * (1 - ((isEpub ? rs.epubChapterIdx : rs.page - 1) / Math.max(1, rv.totalPages)))))}m left)</span>
+            <span id="pr-reading-eta-pill" class="is-207a0d4" title="Reading progress &amp; estimated reading time remaining">(${Math.round(((isEpub ? rs.epubChapterIdx + 1 : rs.page) / Math.max(1, rv.totalPages)) * 100)}% · ~${Math.max(1, Math.round(estimateReadingMinutes(doc) * (1 - ((isEpub ? rs.epubChapterIdx : rs.page - 1) / Math.max(1, rv.totalPages)))))}m left)</span>
           </div>
           ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-btn-next',
@@ -171,12 +171,12 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
         </div>
 
         <div class="aug-toolbar-right">
-          <div class="aug-search-border" style="display:inline-flex;align-items:center;gap:3px;">
+          <div class="is-4d9efe7 aug-search-border">
             ${icon('search', 13)}
             <input
               id="pr-pdf-search"
-              class="aug-search-input"
-              style="width:142px;"
+              class="is-7b4569d aug-search-input"
+             
               value="${rs.inPdfQuery}"
               placeholder="Find in PDF (Ctrl+F)..."
               title="Type to search across all pages — Enter: Next Match, Shift+Enter: Prev Match, Esc: Clear"
@@ -192,7 +192,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
       </div>
 
       <!-- Adaptive Reshapable & Movable Reader Stage -->
-      <div id="pr-adaptive-stage" style="flex:1;min-height:0;overflow:hidden;"></div>
+      <div id="pr-adaptive-stage" class="is-7404829"></div>
     </div>
   `);
 
@@ -202,7 +202,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
     onLayoutMutated: () => ctx.onRerender(),
     mountCenter: (centerHost) => {
       setHtml(centerHost, html`
-        <div style="flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;">
+        <div class="is-44376d3">
           <div id="pr-subtoolbar-slot">${rawHtml(renderFloatingSubToolbarHtml(rs, isEpub, epubChapters))}</div>
           <div id="pr-ocr-banner-slot"></div>
 
@@ -249,20 +249,20 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
               <!-- SECONDARY INDEPENDENT CONTINUOUS SCROLLABLE STAGE -->
               <div style="flex:${(1 - rs.inlineSplitRatio) * 100} 1 0%;min-width:220px;min-height:160px;display:flex;flex-direction:column;overflow:hidden;background:var(--q-base);">
                 <div class="reader-secondary-bar">
-                  <span style="font-weight:700;color:var(--q-link);display:inline-flex;align-items:center;gap:4px;">
+                  <span class="is-ddc8e76">
                     ${icon('split', 13)} Split View (Independent Scroll)
                   </span>
-                  <div style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;">
+                  <div class="is-f28d971">
                     <button class="aug-small-btn" id="pr-sec-jump-refs" title="Scroll right/bottom pane directly to References page">References (p.${rv.totalPages})</button>
                     <button class="aug-small-btn" id="pr-sec-jump-p1" title="Scroll to Page 1">p.1</button>
-                    <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-variant-numeric:tabular-nums;">Page <input id="pr-sec-page-in" value="${rs.secondaryPage}" style="width:34px;text-align:center;padding:1px 2px;border:1px solid var(--q-veryverydark);border-radius:2px;" /> / ${rv.totalPages}</span>
+                    <span class="is-e60eb20">Page <input id="pr-sec-page-in" value="${rs.secondaryPage}" class="is-c7a9199" /> / ${rv.totalPages}</span>
                     <button class="aug-small-btn ${rs.secondaryFitMode === 'width' ? 'primary' : ''}" id="pr-sec-fitw" title="Fit secondary pane width">Fit W</button>
                     <button aria-label="Zoom out secondary pane" class="aug-small-btn" id="pr-sec-zout" title="Zoom out secondary pane">−</button>
                     <button aria-label="Zoom in secondary pane" class="aug-small-btn" id="pr-sec-zin" title="Zoom in secondary pane">+</button>
                     <button aria-label="Close split pane" class="aug-small-btn" id="pr-sec-close" title="Close split pane">✕</button>
                   </div>
                 </div>
-                <div class="pdf-reading-stage" id="pr-stage-secondary" tabindex="0" style="outline:none;flex:1;">
+                <div class="is-e0b4b6b pdf-reading-stage" id="pr-stage-secondary" tabindex="0">
                   <div class="pdf-pages-grid layout-1up" id="pr-pages-host-secondary">
                     ${rawHtml(renderContinuousPdfPlaceholdersHtml(rs, rv.totalPages, 'secondary'))}
                   </div>
@@ -274,23 +274,23 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
             ${
               rs.showPortalSplit
                 ? html`
-              <div style="width:310px;border-left:2px solid var(--q-veryverydark);background:var(--q-surface);display:flex;flex-direction:column;">
-                <div style="padding:5px 8px;background:var(--q-base);border-bottom:1px solid var(--q-veryverydark);display:flex;justify-content:space-between;align-items:center;font-weight:700;">
+              <div class="is-a4f5069">
+                <div class="is-f75651d">
                   <span>Synchronized Portal</span>
                   <button class="aug-small-btn" id="pr-close-portal" aria-label="Close portal" title="Close portal">✕</button>
                 </div>
-                <div style="padding:10px;overflow-y:auto;flex:1;">
+                <div class="is-0c2d295">
                   ${
                     doc.portals.length === 0
-                      ? html`<div style="color:var(--q-muted);">No figure/table portals pinned yet.</div>`
+                      ? html`<div class="is-81b933e">No figure/table portals pinned yet.</div>`
                       : [
                         doc.portals.map(
                             (p, idx) =>
-                              html`<button class="aug-small-btn ${idx === rs.activePortalIdx ? 'primary' : ''}" data-portal-idx="${idx}" style="margin:0 4px 6px 0;">${p.label}</button>`
+                              html`<button class="is-c30285d aug-small-btn ${idx === rs.activePortalIdx ? 'primary' : ''}" data-portal-idx="${idx}">${p.label}</button>`
                           ),
-                        html`<div style="padding:8px;border:1px solid var(--q-verydark);background:var(--q-verylight);margin-top:4px;">
+                        html`<div class="is-09d8dd3">
                           <strong>${doc.portals[rs.activePortalIdx]?.target || 'Page 1'}</strong>
-                          <p style="margin:4px 0 0;">${doc.portals[rs.activePortalIdx]?.caption || ''}</p>
+                          <p class="is-63e775f">${doc.portals[rs.activePortalIdx]?.caption || ''}</p>
                         </div>`,
                       ]
                   }
@@ -316,7 +316,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
         availableSections: readerLeftSectionsMeta,
         mountContent: (bodyHost, cfg) => {
           const ordered = orderAndFilterSections(readerLeftSectionsMeta, cfg);
-          setHtml(bodyHost, html`<div class="infobar-scroll" style="height:100%;">${ordered
+          setHtml(bodyHost, html`<div class="is-6226406 infobar-scroll">${ordered
             .map((s) => rawHtml(readerAccordionMap[s.id] ?? ''))
             }</div>`);
         },
@@ -343,7 +343,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
             ],
             cfg
           ).map((s) => s.id as 'properties' | 'annotations' | 'preview');
-          setHtml(bodyHost, html`<div style="width:100%;height:100%;display:flex;flex-direction:column;min-height:0;" id="pr-right-meta"></div>`);
+          setHtml(bodyHost, html`<div class="is-5839f64" id="pr-right-meta"></div>`);
         },
       },
     ],

@@ -228,7 +228,7 @@ export function drawCitationTimelineMap({
     const shortLabel = `${r.doc.authors_display.split(/[;,]/)[0].slice(0, 14)} (${r.doc.year ?? 'n.d.'})`;
 
     nodesSvg += `
-      <g class="s3g-cit-node" data-doc-id="${esc(r.doc.id)}" style="cursor:pointer;">
+      <g class="is-3b6a3a6 s3g-cit-node" data-doc-id="${esc(r.doc.id)}">
         <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${rad.toFixed(1)}" fill="${fill}" fill-opacity="0.88" stroke="${ringStroke}" stroke-width="${ringW}"/>
         ${(() => {
           const lp = labelPos.get(r.doc.id);

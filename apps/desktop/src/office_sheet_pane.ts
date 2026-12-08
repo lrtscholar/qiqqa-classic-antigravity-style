@@ -80,7 +80,7 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
     const cols = Math.max(6, Math.min(52, maxPopCol));
 
     host.innerHTML = `
-      <div class="office-pane-shell" tabindex="0" id="sheet-focus-shell" style="outline:none;">
+      <div class="is-f9b4dcd office-pane-shell" tabindex="0" id="sheet-focus-shell">
         <div class="office-toolbar">
           <button class="btn btn-primary" data-sact="fill-lib">Fill from Library</button>
           <button class="btn" data-sact="open-xlsx">Open .xlsx / .csv</button>
@@ -89,12 +89,12 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
           <button class="btn" data-sact="add-row">+ Row</button>
           <button class="btn" data-sact="add-col">+ Col</button>
           <button class="btn" data-sact="add-sheet">+ Sheet</button>
-          <span class="pill" style="margin-left:auto;">IronCalc Rust · 300+ Excel Formulas</span>
+          <span class="is-6d00061 pill">IronCalc Rust · 300+ Excel Formulas</span>
         </div>
 
         <div class="sheet-formula-bar">
           <span class="sheet-ref-badge">${escapeHtml(refLabel)}</span>
-          <span style="font-family:var(--font-serif);font-style:italic;color:var(--ink-muted);font-weight:700;">fx</span>
+          <span class="is-9ed4715">fx</span>
           <input class="sheet-fx-input" data-sact="fx-input" value="${escapeHtml(activeCell?.input || '')}" placeholder="Type value or Excel formula, e.g. =SUM(D2:D8), =AVERAGE(D2:D8), =IF(D2>=4,&quot;High&quot;,&quot;Low&quot;)" />
           <button class="btn" data-sact="fx-apply">Apply</button>
         </div>
@@ -119,8 +119,8 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
                     const isFormula = cell?.input.trim().startsWith('=');
                     const isHdr = r === 1;
                     if (selected && inlineEditing) {
-                      return `<td class="sheet-cell selected${isHdr ? ' hdr' : ''}" data-sr="${r}" data-sc="${c}" style="padding:0;">
-                        <input id="sheet-inline-editor" value="${escapeHtml(cell?.input || '')}" style="width:100%;height:100%;border:none;outline:2px solid var(--q-accent);padding:3px 6px;background:var(--q-surface);color:var(--q-text);font:inherit;" />
+                      return `<td class="is-41d7d7e sheet-cell selected${isHdr ? ' hdr' : ''}" data-sr="${r}" data-sc="${c}">
+                        <input id="sheet-inline-editor" value="${escapeHtml(cell?.input || '')}" class="is-d7f7e98" />
                       </td>`;
                     }
                     return `<td class="sheet-cell${selected ? ' selected' : ''}${isFormula ? ' formula' : ''}${isHdr ? ' hdr' : ''}" data-sr="${r}" data-sc="${c}">${escapeHtml(cell?.display || '')}</td>`;

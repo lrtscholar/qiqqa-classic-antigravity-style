@@ -23,7 +23,7 @@ export function renderActiveFilterTabHtml(f: LibraryFilterState, ctx: QiqqaLibra
       { key: 'pages', label: 'Page Count' },
     ];
     return `
-      <div style="padding:6px 8px;font-weight:700;border-bottom:1px solid var(--q-verydark);background:var(--q-light);">
+      <div class="is-22750d1">
         Sort your library by:
       </div>
       <div class="sort-menu-list">
@@ -90,8 +90,8 @@ export function renderActiveFilterTabHtml(f: LibraryFilterState, ctx: QiqqaLibra
             .map(([subTag, subCnt]) => {
               const subSel = facet.selected.includes(subTag);
               return `<button class="explorer-item tag-tree-child ${subSel ? 'selected' : ''}" data-exp-subtag="${escapeHtml(subTag)}" title="Co-occurring sub-tag under '${escapeHtml(val)}' — click to drill down (AND)">
-                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">↳ ${escapeHtml(subTag)}</span>
-                <span style="color:var(--q-muted);font-size:max(11px, calc(10px * var(--q-fs, 1)));">(${subCnt})</span>
+                <span class="is-fb7680b">↳ ${escapeHtml(subTag)}</span>
+                <span class="is-feadeca">(${subCnt})</span>
               </button>`;
             })
             .join('')}
@@ -100,8 +100,8 @@ export function renderActiveFilterTabHtml(f: LibraryFilterState, ctx: QiqqaLibra
     }
     return `
       <button class="explorer-item ${isSel ? 'selected' : ''}" data-exp-val="${escapeHtml(val)}" title="Click to filter; Ctrl+Click to combine multiple terms">
-        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${isSel && (tab === 'tags' || tab === 'autotags') ? '▾ ' : ''}${escapeHtml(val)}</span>
-        <span style="color:var(--q-muted);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">(${cnt})</span>
+        <span class="is-fb7680b">${isSel && (tab === 'tags' || tab === 'autotags') ? '▾ ' : ''}${escapeHtml(val)}</span>
+        <span class="is-f29bbab">(${cnt})</span>
       </button>
       ${childHtml}
     `;
@@ -109,7 +109,7 @@ export function renderActiveFilterTabHtml(f: LibraryFilterState, ctx: QiqqaLibra
 
   return `
     <div class="explorer-bool-bar">
-      <button aria-label="Refresh explorer" class="aug-small-btn" id="exp-refresh" style="padding:1px 4px;" title="Refresh explorer">↻</button>
+      <button aria-label="Refresh explorer" class="is-25c6664 aug-small-btn" id="exp-refresh" title="Refresh explorer">↻</button>
       <label><input type="radio" name="exp-op" value="AND" ${facet.op === 'AND' ? 'checked' : ''}/>AND</label>
       <label><input type="radio" name="exp-op" value="OR" ${facet.op === 'OR' ? 'checked' : ''}/>OR</label>
       <label><input type="checkbox" id="exp-not" ${facet.negate ? 'checked' : ''}/>NOT</label>
@@ -117,9 +117,9 @@ export function renderActiveFilterTabHtml(f: LibraryFilterState, ctx: QiqqaLibra
     </div>
     ${
       tab === 'autotags'
-        ? `<div style="display:flex;gap:3px;padding:3px 4px;border-bottom:1px solid var(--q-verydark);">
-            <button class="aug-small-btn" id="exp-at-regen" style="flex:1;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">Refresh AutoTags</button>
-            <button class="aug-small-btn" id="exp-at-lists" style="flex:1;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">Black/Whitelist</button>
+        ? `<div class="is-edd3dce">
+            <button class="is-2022f48 aug-small-btn" id="exp-at-regen">Refresh AutoTags</button>
+            <button class="is-2022f48 aug-small-btn" id="exp-at-lists">Black/Whitelist</button>
           </div>`
         : ''
     }
@@ -130,7 +130,7 @@ export function renderActiveFilterTabHtml(f: LibraryFilterState, ctx: QiqqaLibra
       <input id="exp-term-filter" aria-label="Filter Expedition terms" value="${escapeHtml(facet.termFilter)}" placeholder="Enter keywords to filter..." />
       ${
         facet.selected.length > 0
-          ? `<button class="aug-small-btn" id="exp-clear-tab" style="padding:1px 5px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">Clr</button>`
+          ? `<button class="is-c113c43 aug-small-btn" id="exp-clear-tab">Clr</button>`
           : ''
       }
     </div>
@@ -237,13 +237,13 @@ export function showLibraryIndexHoverPopup(x: number, y: number, doc: DocRecord)
   pop.className = 'qiqqa-hover-popup';
   pop.innerHTML = `
     <div class="qiqqa-hover-head">
-      <div style="font-weight:700;font-size:12.5px;">${escapeHtml(doc.title)}</div>
-      <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-top:2px;">
+      <div class="is-30e789c">${escapeHtml(doc.title)}</div>
+      <div class="is-f18f218">
         <strong>${doc.year ?? 'n.d.'}</strong> · ${escapeHtml(doc.authors_display)}
       </div>
-      ${doc.venue ? `<div style="font-style:italic;font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(doc.venue)}</div>` : ''}
+      ${doc.venue ? `<div class="is-1f5b4c9">${escapeHtml(doc.venue)}</div>` : ''}
     </div>
-    <div style="padding:8px 10px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.45;max-height:180px;overflow:hidden;">
+    <div class="is-f2692f4">
       ${escapeHtml((doc.abstract_text || 'No abstract captured yet.').slice(0, 420))}
     </div>
   `;

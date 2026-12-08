@@ -182,30 +182,30 @@ export function build3dBookElement(
     back.className = 's3g-book-back';
     const allTags = [...doc.tags, ...doc.auto_tags].slice(0, 6);
     setHtml(back, html`
-      <div style="font-weight:700;font-size:max(11px, calc(11px * var(--q-fs, 1)));line-height:1.25;color:var(--q-link);">${doc.title}</div>
-      <div style="color:var(--q-muted);font-size:max(11px, calc(10px * var(--q-fs, 1)));">${doc.authors_display} (${doc.year ?? 'n.d.'}) · <code>@${doc.citekey}</code></div>
-      <div style="font-size:max(11px, calc(10px * var(--q-fs, 1)));line-height:1.35;max-height:72px;overflow-y:auto;border-top:1px solid var(--q-veryverydark);padding-top:4px;">
+      <div class="is-5a40204">${doc.title}</div>
+      <div class="is-feadeca">${doc.authors_display} (${doc.year ?? 'n.d.'}) · <code>@${doc.citekey}</code></div>
+      <div class="is-65e99dd">
         ${doc.abstract_text || 'No abstract recorded.'}
       </div>
-      <div style="display:flex;flex-wrap:wrap;gap:3px;">
+      <div class="is-8f60a0d">
         ${allTags.map((t) => html`<span class="s3g-badge">#${t}</span>`)}
       </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;margin-top:auto;padding-top:4px;border-top:1px solid var(--q-veryverydark);">
-        <select class="s3g-select" data-act="stage" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));padding:1px 4px;">
+      <div class="is-330f734">
+        <select class="is-4f32011 s3g-select" data-act="stage">
           ${['Unread', 'Skimmed', 'Read', 'Reviewed', 'Core Citing']
             .map((st) => html`<option value="${st}" ${doc.reading_stage === st ? 'selected' : ''}>${st}</option>`)
             }
         </select>
-        <span data-act="stars" style="cursor:pointer;color:var(--q-star);font-size:12px;" title="Click to cycle 1–5 stars">
+        <span data-act="stars" class="is-555d9bd" title="Click to cycle 1–5 stars">
           ${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}
         </span>
-        <button class="s3g-btn" data-act="fav" aria-pressed="${doc.is_favourite ? 'true' : 'false'}" aria-label="Favourite" style="padding:1px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));" title="Toggle Favourite">${doc.is_favourite ? '♥' : '♡'}</button>
+        <button class="is-dadfae5 s3g-btn" data-act="fav" aria-pressed="${doc.is_favourite ? 'true' : 'false'}" aria-label="Favourite" title="Toggle Favourite">${doc.is_favourite ? '♥' : '♡'}</button>
       </div>
-      <div style="display:flex;gap:4px;flex-wrap:wrap;">
-        <button class="s3g-btn" data-act="open" style="flex:1;justify-content:center;padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">Open</button>
-        ${ctx.onOpenSplitDoc ? html`<button class="s3g-btn" data-act="split" style="flex:1;justify-content:center;padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">Split</button>` : ''}
-        ${ctx.onCiteDoc ? html`<button class="s3g-btn" data-act="cite" style="flex:1;justify-content:center;padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">Cite</button>` : ''}
-        <button aria-label="Flip to Cover" class="s3g-btn" data-act="unflip" style="padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));" title="Flip to Cover">↺</button>
+      <div class="is-d185606">
+        <button class="is-60c279c s3g-btn" data-act="open">Open</button>
+        ${ctx.onOpenSplitDoc ? html`<button class="is-60c279c s3g-btn" data-act="split">Split</button>` : ''}
+        ${ctx.onCiteDoc ? html`<button class="is-60c279c s3g-btn" data-act="cite">Cite</button>` : ''}
+        <button aria-label="Flip to Cover" class="is-85cea73 s3g-btn" data-act="unflip" title="Flip to Cover">↺</button>
       </div>
     `);
     back.addEventListener('click', (ev) => ev.stopPropagation());
@@ -300,7 +300,7 @@ export function renderShelf3dSubTab(
       ${modeBtn('tabletop', 'Tabletop Piles', 'Drag papers into stacks on a desk')}
       ${modeBtn('tunnel', 'Chrono Z-Tunnel', 'Newest papers in front, older ones recede into the distance')}
     </div>
-    <input class="s3g-input" id="s3g-shelf-q" aria-label="Filter shelf papers" placeholder="Filter shelf papers..." value="${state.shelfSearch}" style="width:145px;" />
+    <input class="is-76829b4 s3g-input" id="s3g-shelf-q" aria-label="Filter shelf papers" placeholder="Filter shelf papers..." value="${state.shelfSearch}" />
     <label class="s3g-slider-lbl"><input type="checkbox" id="s3g-fav-only" ${state.onlyFavourites ? 'checked' : ''} /> ♥ Only</label>
     <label class="s3g-slider-lbl s3g-size-lbl" title="Cover size (Ctrl + mouse wheel or + / − over the shelf)">Size
       <input type="range" id="s3g-size" aria-label="Cover size" min="${COVER_SIZE_MIN}" max="${COVER_SIZE_MAX}" step="5" value="${state.coverSizePct}" />
@@ -517,7 +517,7 @@ export function renderShelf3dSubTab(
         footerTitle.title = `${activeDoc.title} · ${activeDoc.authors_display} (${activeDoc.year ?? 'n.d.'}) · ${activeDoc.venue}${pagesLabel}`;
         setHtml(footerTitle, html`
           <strong>${activeDoc.title}</strong>
-          <span style="color:var(--q-muted);margin-left:8px;">${activeDoc.authors_display} (${activeDoc.year ?? 'n.d.'}) · ${activeDoc.venue}${pagesLabel} · Stage: <strong>${activeDoc.reading_stage}</strong></span>
+          <span class="is-7c77dfe">${activeDoc.authors_display} (${activeDoc.year ?? 'n.d.'}) · ${activeDoc.venue}${pagesLabel} · Stage: <strong>${activeDoc.reading_stage}</strong></span>
         `);
       }
       if (scrubber) scrubber.value = String(centerIdx);
@@ -556,7 +556,7 @@ export function renderShelf3dSubTab(
     controlsRow.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
     setHtml(controlsRow, html`
       <button class="s3g-btn" data-nav="prev">◀ Prev</button>
-      <input type="range" id="s3g-scrubber" aria-label="Scroll through shelf" min="0" max="${Math.max(0, orderedDocs.length - 1)}" value="${state.activeIndex}" style="flex:1;min-width:140px;accent-color:var(--q-link);" />
+      <input type="range" id="s3g-scrubber" aria-label="Scroll through shelf" min="0" max="${Math.max(0, orderedDocs.length - 1)}" value="${state.activeIndex}" class="is-a34aba4" />
       <button class="s3g-btn" data-nav="next">Next ▶</button>
       <button class="s3g-btn" id="s3g-flip-btn">↺ Flip 3D Card (180°)</button>
       <button class="s3g-btn active" id="s3g-open-btn">Open in Reader</button>
@@ -763,9 +763,9 @@ export function renderShelf3dSubTab(
   const pileHeader = document.createElement('div');
   pileHeader.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;';
   setHtml(pileHeader, html`
-    <div><strong>3D Tabletop Research Desk Piles</strong> <span style="color:var(--q-muted);">— Drag papers between stacks, toggle compact stack vs. radial fan-out, or click to open.</span></div>
-    <div style="display:flex;gap:6px;align-items:center;">
-      <input class="s3g-input" id="s3g-new-pile-name" placeholder="New stack name (e.g. Empirical Baselines)" style="width:210px;" />
+    <div><strong>3D Tabletop Research Desk Piles</strong> <span class="is-81b933e">— Drag papers between stacks, toggle compact stack vs. radial fan-out, or click to open.</span></div>
+    <div class="is-25b5288">
+      <input class="is-4854a4d s3g-input" id="s3g-new-pile-name" placeholder="New stack name (e.g. Empirical Baselines)" />
       <button class="s3g-btn active" id="s3g-add-pile">+ Create Stack</button>
     </div>
   `);
@@ -814,9 +814,9 @@ export function renderShelf3dSubTab(
     const pileDocs = pile.docIds.map((id) => docMap.get(id)).filter((d): d is DocRecord => Boolean(d));
 
     setHtml(mat, html`
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-        <strong style="font-size:12.5px;">${pile.name} <span class="s3g-badge">${pileDocs.length}</span></strong>
-        <div style="display:flex;gap:4px;">
+      <div class="is-d3c8784">
+        <strong class="is-6750b23">${pile.name} <span class="s3g-badge">${pileDocs.length}</span></strong>
+        <div class="is-74cac98">
           <button class="s3g-btn ${pile.fannedOut ? 'active' : ''}" data-act="fan">${pile.fannedOut ? 'Fan-Out' : 'Stacked'}</button>
           ${state.piles.length > 1 ? html`<button aria-label="Delete Stack" class="s3g-btn" data-act="del" title="Delete Stack">✕</button>` : ''}
         </div>
@@ -837,7 +837,7 @@ export function renderShelf3dSubTab(
     const stage = document.createElement('div');
     stage.className = 's3g-pile-stack-stage';
     if (pileDocs.length === 0) {
-      setHtml(stage, html`<span style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));">Drop papers here</span>`);
+      setHtml(stage, html`<span class="is-8159b37">Drop papers here</span>`);
     } else {
       pileDocs.forEach((doc, i) => {
         const raw = rawById.get(doc.id) ?? doc;
@@ -886,7 +886,7 @@ export function renderShelf3dSubTab(
   const unstacked = filtered.filter((d) => !stackedSet.has(d.id));
   const tray = document.createElement('div');
   tray.className = 's3g-card';
-  setHtml(tray, html`<div style="font-weight:700;margin-bottom:8px;">Unstacked Desk Tray (${unstacked.length}) — Drag onto any stack above or quick-assign:</div>`);
+  setHtml(tray, html`<div class="is-05dcabb">Unstacked Desk Tray (${unstacked.length}) — Drag onto any stack above or quick-assign:</div>`);
   const trayRow = document.createElement('div');
   trayRow.style.cssText = 'display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;';
   for (const doc of unstacked) {

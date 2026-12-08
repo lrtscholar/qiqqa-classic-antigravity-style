@@ -396,10 +396,10 @@ export function promptLayoutName(onSave: (name: string) => void) {
     width: '420px',
     render: (body, h) => {
       body.innerHTML = `
-        <form id="slm-form" style="display:flex;flex-direction:column;gap:8px;">
-          <label for="slm-name" style="font-size:12.5px;">Layout name</label>
-          <input id="slm-name" class="aug-search-input" style="border:1px solid var(--q-veryverydark);padding:6px;border-radius:4px;" maxlength="60" placeholder="e.g. PDF + Writer R&amp;R" required />
-          <div style="display:flex;gap:6px;justify-content:flex-end;">
+        <form id="slm-form" class="is-be26537">
+          <label for="slm-name" class="is-6750b23">Layout name</label>
+          <input id="slm-name" class="is-ef7509e aug-search-input" maxlength="60" placeholder="e.g. PDF + Writer R&amp;R" required />
+          <div class="is-6d830a8">
             <button type="button" class="aug-small-btn" data-close-modal>Cancel</button>
             <button type="submit" class="aug-small-btn primary">Save layout</button>
           </div>
@@ -467,38 +467,38 @@ export function openCustomizeWorkspaceDialog(ctx: CustomizeCtx, initialTab: Cust
           .map((id) => ctx.actions.find((a) => a.id === id))
           .filter((a): a is PaletteActionItem => Boolean(a));
         section = `
-          <fieldset style="border:1px solid var(--q-verydark);padding:8px;border-radius:4px;">
-            <legend style="font-weight:700;">Toolbar density</legend>
+          <fieldset class="is-47677d1">
+            <legend class="is-e3ec02a">Toolbar density</legend>
             ${TOOLBAR_MODES.map(
-              (m) => `<label style="display:flex;gap:8px;align-items:flex-start;margin:4px 0;font-size:12.5px;">
+              (m) => `<label class="is-b9141d0">
                   <input type="radio" name="cw-mode" value="${m.id}" ${c.toolbarMode === m.id ? 'checked' : ''} />
                   <span><strong>${m.label}</strong> — ${escapeHtml(m.description)}</span></label>`
             ).join('')}
-            <p style="margin:4px 0 0;font-size:12px;color:var(--q-muted);">Cycle modes anytime with <kbd>${escapeHtml(formatChordsForDisplay(km.cycleToolbarMode))}</kbd>.</p>
+            <p class="is-5295be8">Cycle modes anytime with <kbd>${escapeHtml(formatChordsForDisplay(km.cycleToolbarMode))}</kbd>.</p>
           </fieldset>
-          <fieldset style="border:1px solid var(--q-verydark);padding:8px;border-radius:4px;margin-top:10px;">
-            <legend style="font-weight:700;">Pinned tools (top bar, up to 12)</legend>
-            <label style="font-size:12px;display:flex;gap:6px;align-items:center;margin-bottom:6px;"><input type="checkbox" id="cw-pin-labels" ${c.pinnedShowLabels ? 'checked' : ''}/> Show labels next to pinned icons (windows narrower than 1100 px show icons only; hover for the name)</label>
-            <ol style="margin:0 0 8px;padding-left:18px;font-size:12.5px;">
+          <fieldset class="is-f038581">
+            <legend class="is-e3ec02a">Pinned tools (top bar, up to 12)</legend>
+            <label class="is-e0bdfba"><input type="checkbox" id="cw-pin-labels" ${c.pinnedShowLabels ? 'checked' : ''}/> Show labels next to pinned icons (windows narrower than 1100 px show icons only; hover for the name)</label>
+            <ol class="is-6b43c41">
               ${
                 pinned.length
                   ? pinned
                       .map(
-                        (a) => `<li style="margin:2px 0;">${escapeHtml(a.title)}
+                        (a) => `<li class="is-66dc289">${escapeHtml(a.title)}
                           <button class="aug-small-btn" data-pin-up="${escapeHtml(a.id)}" aria-label="Move ${escapeHtml(a.title)} left">←</button>
                           <button class="aug-small-btn" data-pin-down="${escapeHtml(a.id)}" aria-label="Move ${escapeHtml(a.title)} right">→</button>
                           <button class="aug-small-btn" data-pin-toggle="${escapeHtml(a.id)}">Unpin</button></li>`
                       )
                       .join('')
-                  : '<li style="list-style:none;color:var(--q-muted);">Nothing pinned yet.</li>'
+                  : '<li class="is-0a0c65d">Nothing pinned yet.</li>'
               }
             </ol>
-            <label for="cw-pin-filter" style="font-size:12px;">Find a command to pin</label>
-            <input id="cw-pin-filter" value="${escapeHtml(pinFilter)}" placeholder="Search commands…" style="width:100%;padding:5px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);" />
-            <ul style="list-style:none;margin:6px 0 0;padding:0;max-height:220px;overflow:auto;font-size:12.5px;">
+            <label for="cw-pin-filter" class="is-6cb285c">Find a command to pin</label>
+            <input id="cw-pin-filter" value="${escapeHtml(pinFilter)}" placeholder="Search commands…" class="is-af6e4ea" />
+            <ul class="is-7e77f70">
               ${filtered
                 .map(
-                  (a) => `<li style="display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-bottom:1px dashed var(--q-verydark);">
+                  (a) => `<li class="is-c13f109">
                     <span>${escapeHtml(a.title)}</span>
                     <button class="aug-small-btn ${c.pinnedActionIds.includes(a.id) ? 'primary' : ''}" data-pin-toggle="${escapeHtml(a.id)}" aria-pressed="${c.pinnedActionIds.includes(a.id)}">${c.pinnedActionIds.includes(a.id) ? 'Pinned' : 'Pin'}</button></li>`
                 )
@@ -507,24 +507,24 @@ export function openCustomizeWorkspaceDialog(ctx: CustomizeCtx, initialTab: Cust
           </fieldset>`;
       } else if (tab === 'suites') {
         section = `
-          <p style="font-size:12.5px;margin:0 0 8px;">Hide suites you never use. Their launchers and commands disappear; data stays in your vault and comes back when you show the suite again. Home, Library, Reader and Configuration always stay.</p>
-          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:6px;">
+          <p class="is-e4b644d">Hide suites you never use. Their launchers and commands disappear; data stays in your vault and comes back when you show the suite again. Home, Library, Reader and Configuration always stay.</p>
+          <div class="is-631b32e">
             ${HIDEABLE_SUITES.map(
-              (s) => `<label style="display:flex;gap:8px;align-items:center;border:1px solid var(--q-verydark);padding:6px;border-radius:4px;font-size:12.5px;">
+              (s) => `<label class="is-9fac901">
                 <input type="checkbox" data-suite-toggle="${s.id}" ${c.hiddenSuiteIds.includes(s.id) ? '' : 'checked'} />
                 <span>${escapeHtml(s.label)}</span></label>`
             ).join('')}
           </div>`;
       } else {
         section = `
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
-            <label for="cw-preset" style="font-weight:700;font-size:12.5px;">Preset</label>
-            <select id="cw-preset" style="padding:4px;">
+          <div class="is-0795187">
+            <label for="cw-preset" class="is-30e789c">Preset</label>
+            <select id="cw-preset" class="is-2f0ad35">
               ${(Object.keys(KEYMAP_PRESETS) as KeymapPresetId[])
                 .map((p) => `<option value="${p}" ${c.keymapPreset === p ? 'selected' : ''}>${escapeHtml(KEYMAP_PRESETS[p].label)}</option>`)
                 .join('')}
             </select>
-            <span style="font-size:12px;color:var(--q-muted);">${escapeHtml(KEYMAP_PRESETS[c.keymapPreset].description)}</span>
+            <span class="is-5174fec">${escapeHtml(KEYMAP_PRESETS[c.keymapPreset].description)}</span>
             <button class="aug-small-btn" id="cw-reset-keys">Reset overrides</button>
           </div>
           <div role="status" aria-live="polite" style="font-size:12.5px;margin-bottom:6px;${conflicts.length ? 'color:var(--accent-danger);font-weight:700;' : 'color:var(--accent-success);'}">
@@ -536,13 +536,13 @@ export function openCustomizeWorkspaceDialog(ctx: CustomizeCtx, initialTab: Cust
                 : '✓ No conflicts'
             }
           </div>
-          <table class="studio-table" style="width:100%;border-collapse:collapse;font-size:12.5px;">
-            <thead><tr><th scope="col" style="text-align:left;">Action</th><th scope="col" style="text-align:left;">Shortcuts (comma-separated)</th><th scope="col"></th></tr></thead>
+          <table class="is-355c5b9 studio-table">
+            <thead><tr><th scope="col" class="is-6be0d8b">Action</th><th scope="col" class="is-6be0d8b">Shortcuts (comma-separated)</th><th scope="col"></th></tr></thead>
             <tbody>
               ${SHORTCUT_ACTIONS.map((a) => {
                 const conflicting = conflicts.some((cf) => cf.actions.includes(a.id));
                 return `<tr>
-                  <td>${escapeHtml(a.label)} <span style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));">${escapeHtml(a.group)}</span></td>
+                  <td>${escapeHtml(a.label)} <span class="is-8159b37">${escapeHtml(a.group)}</span></td>
                   <td><input aria-label="Shortcuts for ${escapeHtml(a.label)}" data-key-input="${a.id}" value="${escapeHtml(km[a.id].join(', '))}" style="width:100%;padding:3px;border:1px solid ${conflicting ? 'var(--accent-danger)' : 'var(--q-veryverydark)'};border-radius:3px;background:var(--q-surface);color:var(--q-text);" />${conflicting ? '<span class="sr-only">conflict</span>' : ''}</td>
                   <td><button class="aug-small-btn ${recording === a.id ? 'primary' : ''}" data-key-record="${a.id}">${recording === a.id ? 'Press keys…' : 'Record'}</button></td>
                 </tr>`;
@@ -551,7 +551,7 @@ export function openCustomizeWorkspaceDialog(ctx: CustomizeCtx, initialTab: Cust
           </table>`;
       }
       body.innerHTML = `
-        <div role="tablist" aria-label="Customize sections" style="display:flex;gap:6px;margin-bottom:10px;">
+        <div role="tablist" aria-label="Customize sections" class="is-612952c">
           ${tabBtn('toolbar', 'Toolbar & pinned tools')}${tabBtn('suites', 'Show / hide suites')}${tabBtn('shortcuts', 'Keyboard shortcuts')}
         </div>
         <div role="tabpanel">${section}</div>`;

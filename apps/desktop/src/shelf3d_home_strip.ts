@@ -31,7 +31,7 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
   const hdr = document.createElement('div');
   hdr.className = 's3g-home-hdr';
   setHtml(hdr, html`
-    <div style="display:flex;align-items:center;gap:8px;">
+    <div class="is-015a5e7">
       <span>📚 3D Visual Cover-Flow &amp; Perspective Shelf</span>
       <span class="s3g-badge">${docs.length} papers</span>
     </div>
@@ -102,8 +102,8 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
         const cur = docs[cIdx];
         if (cur) {
           setHtml(caption, html`
-            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${html`${cur.title} · ${cur.authors_display} (${cur.year ?? 'n.d.'})`}"><strong>${cur.title}</strong> · ${cur.authors_display} (${cur.year ?? 'n.d.'})</span>
-            <span style="display:inline-flex;gap:4px;flex-shrink:0;">
+            <span class="is-fb7680b" title="${html`${cur.title} · ${cur.authors_display} (${cur.year ?? 'n.d.'})`}"><strong>${cur.title}</strong> · ${cur.authors_display} (${cur.year ?? 'n.d.'})</span>
+            <span class="is-6849e5e">
               <button class="s3g-btn" data-strip="prev" aria-label="Previous paper" title="Previous paper">◀</button>
               <button class="s3g-btn" data-strip="next" aria-label="Next paper" title="Next paper">▶</button>
               <button class="s3g-btn active" data-strip="open">Open</button>

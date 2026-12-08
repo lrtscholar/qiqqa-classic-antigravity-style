@@ -27,37 +27,37 @@ export function renderLibraryStageChartHtml(docs: DocRecord[]): string {
   const weekHasActivity = week.some((w) => w.value > 0);
 
   return `
-    <div class="weblib-rec-area" style="border-bottom:1px solid var(--q-verydark);display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start;">
+    <div class="is-c1e8bf3 weblib-rec-area">
       <div>
-        <div style="font-size:15px;font-weight:500;color:var(--q-text);margin-bottom:8px;text-align:center;">Your weekly activity</div>
+        <div class="is-57ce185">Your weekly activity</div>
         ${
           weekHasActivity
-            ? `<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:8px;align-items:end;height:96px;padding:8px 10px 4px;border:1px solid var(--q-verydark);background:var(--q-verylight);">
+            ? `<div class="is-4f8bda6">
           ${week
             .map(
               (w) => `
-            <div style="display:flex;flex-direction:column;align-items:center;height:100%;justify-content:flex-end;gap:3px;">
+            <div class="is-74c0141">
               <div style="width:22px;height:${w.value > 0 ? Math.max(8, Math.round((w.value / weekMax) * 68)) : 2}px;background:linear-gradient(180deg,var(--q-link),var(--q-veryverydark));border:1px solid rgba(0,0,0,0.25);border-radius:2px 2px 0 0;" title="${w.day} ${w.ymd}: ${w.value} activity point${w.value === 1 ? '' : 's'}"></div>
-              <span style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">${w.day}</span>
+              <span class="is-c33627c">${w.day}</span>
             </div>`
             )
             .join('')}
         </div>`
-            : `<div data-weekly-activity-empty style="height:96px;display:flex;align-items:center;justify-content:center;text-align:center;padding:8px 14px;border:1px solid var(--q-verydark);background:var(--q-verylight);font-size:12px;color:var(--q-muted);">No activity recorded in the last 7 days. Reading, notes and focus sprints show up here.</div>`
+            : `<div data-weekly-activity-empty class="is-97506c9">No activity recorded in the last 7 days. Reading, notes and focus sprints show up here.</div>`
         }
       </div>
       <div>
-        <div style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);margin-bottom:8px;">Reading Stage Breakdown</div>
-        <div style="display:flex;flex-direction:column;gap:5px;">
+        <div class="is-0d294f5">Reading Stage Breakdown</div>
+        <div class="is-3b58b3a">
           ${rows
             .map(
               ([st, cnt]) => `
-            <div style="display:grid;grid-template-columns:115px 1fr 30px;align-items:center;gap:8px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(st)}</span>
-              <div style="height:12px;background:var(--q-light);border:1px solid var(--q-verydark);border-radius:2px;overflow:hidden;">
+            <div class="is-628fa36">
+              <span class="is-fb7680b">${escapeHtml(st)}</span>
+              <div class="is-03628a7">
                 <div style="height:100%;width:${Math.round((cnt / max) * 100)}%;background:var(--q-link);"></div>
               </div>
-              <span style="text-align:right;font-weight:700;">${cnt}</span>
+              <span class="is-4c8630f">${cnt}</span>
             </div>`
             )
             .join('')}
