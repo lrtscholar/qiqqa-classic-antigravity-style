@@ -11,29 +11,11 @@ import type {
   ResearchFieldId,
 } from './journal_catalog';
 import { normalizeFieldId } from './journal_pool_state';
-import { itemsMatching, poolIndexFor, type PreparedPoolItem } from './journal_pool_index';
+import { addWordScores, itemsMatching, readyPoolIndex, searchableText, type PoolIndex } from './journal_pool_index';
 
 // ============================================================================
 // Pure In-Memory (< 1ms, Zero Network Calls!) Local Pool Filter Engine
 // ============================================================================
-
-type Prepared = PreparedPoolItem;
-
-/** 2.5 points per occurrence of a library word in the item's title and abstract, cached per library vocabulary. */
-const overlapCache = new WeakMap<Set<string>, WeakMap<Prepared, number>>();
-
-function libraryOverlap(p: Prepared, libTerms: Set<string>): number {
-  if (!libTerms.size) return 0;
-  let m = overlapCache.get(libTerms);
-  if (!m) overlapCache.set(libTerms, (m = new WeakMap()));
-  let v = m.get(p);
-  if (v === undefined) {
-    v = 0;
-    for (const [w, n] of p.words) if (libTerms.has(w)) v += 2.5 * n;
-    m.set(p, v);
-  }
-  return v;
-}
 
 /** Library DOIs and vocabulary, cached per docs array (the library can hold thousands of records). */
 const libCache = new WeakMap<DocRecord[], { dois: Set<string>; terms: Set<string> }>();
@@ -49,6 +31,65 @@ function libraryFacts(docs: DocRecord[]): { dois: Set<string>; terms: Set<string
     libCache.set(docs, f);
   }
   return f;
+}
+
+/** 2.5 points per occurrence of a library word in an item's title and abstract, cached per index and library. */
+const overlapCache = new WeakMap<Set<string>, WeakMap<PoolIndex, Float64Array>>();
+
+function libraryOverlap(index: PoolIndex, libTerms: Set<string>): Float64Array {
+  let byIndex = overlapCache.get(libTerms);
+  if (!byIndex) overlapCache.set(libTerms, (byIndex = new WeakMap()));
+  let v = byIndex.get(index);
+  if (!v) {
+    v = new Float64Array(index.size);
+    for (const w of libTerms) addWordScores(index, w, 2.5, v);
+    byIndex.set(index, v);
+  }
+  return v;
+}
+
+const rankWeight = (r?: JournalRankTier): number => (r === 'Nature/Science' ? 3 : r === 'ABDC A*' ? 2 : 1);
+
+interface PoolOrders {
+  /** Positions sorted newest first, most cited first, and by rank then citations. */
+  date: Uint32Array;
+  cites: Uint32Array;
+  rank: Uint32Array;
+  /** Relevance base per position: rank weight and citations. */
+  base: Float64Array;
+}
+
+/**
+ * Sort orders per pool array, computed once. Pool arrays and their items are never changed in
+ * place (a sync builds a new array, see journal_pool_perf.test.ts), so the orders stay valid.
+ */
+const orderCache = new WeakMap<JournalWorkItemDto[], PoolOrders>();
+
+function poolOrders(pool: JournalWorkItemDto[]): PoolOrders {
+  let o = orderCache.get(pool);
+  if (!o) {
+    const idx = Array.from(pool.keys());
+    const dateKey = pool.map((it) => it.published_date || String(it.year ?? ''));
+    const cites = pool.map((it) => it.cited_by_count || 0);
+    const rw = pool.map((it) => rankWeight(it.rank));
+    o = {
+      date: Uint32Array.from([...idx].sort((a, b) => (dateKey[a] < dateKey[b] ? 1 : dateKey[a] > dateKey[b] ? -1 : a - b))),
+      cites: Uint32Array.from([...idx].sort((a, b) => cites[b] - cites[a] || a - b)),
+      rank: Uint32Array.from([...idx].sort((a, b) => rw[b] - rw[a] || cites[b] - cites[a] || a - b)),
+      base: Float64Array.from(idx, (i) => rw[i] * 4 + Math.min(15, Math.log1p(cites[i]) * 3)),
+    };
+    orderCache.set(pool, o);
+  }
+  return o;
+}
+
+/** Reused, zeroed buffers for relevance scoring: allocating them per keystroke fed the garbage collector. */
+const scratchBufs: Float64Array[] = [new Float64Array(0), new Float64Array(0)];
+function scratch(slot: 0 | 1, n: number): Float64Array {
+  if (scratchBufs[slot].length < n) scratchBufs[slot] = new Float64Array(Math.max(n, scratchBufs[slot].length * 2));
+  const view = scratchBufs[slot].subarray(0, n);
+  view.fill(0);
+  return view;
 }
 
 export function filterDownloadedPoolSync(
@@ -90,83 +131,76 @@ export function filterDownloadedPoolSync(
   const watchedLower = st.watchedAuthors.map((a) => a.toLowerCase()).filter(Boolean);
 
   // Parse simple Boolean/exclude query tokens (`-exclude`, `OR`, space-separated terms)
-  const rawParts = activeQuery
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean);
+  const rawParts = activeQuery.toLowerCase().split(/\s+/).filter(Boolean);
   const excludeTerms = rawParts.filter((p) => p.startsWith('-') && p.length > 1).map((p) => p.slice(1));
   const hasOr = rawParts.includes('or');
   const posTerms = rawParts.filter((p) => !p.startsWith('-') && p !== 'or' && p !== 'and');
 
   const normalizedTarget = fieldId !== 'ALL_FIELDS' && fieldId !== 'saved_alerts' ? normalizeFieldId(fieldId) : 'ALL_FIELDS';
-  const index = poolIndexFor(st.localPool);
-  // Word-prefix matches, looked up once per term rather than once per item.
-  const excludeSets = excludeTerms.map((t) => itemsMatching(index, t));
-  const posSets = posTerms.map((t) => itemsMatching(index, t));
-  const matches: Prepared[] = [];
-  index.items.forEach((p, idx) => {
-    if (keep(p, idx)) matches.push(p);
-  });
-
-  function keep(p: Prepared, idx: number): boolean {
-    const it = p.it;
-    const doiLower = p.doi;
-    if (dismissedSet.has(doiLower)) return false;
-
-    if (rankFilter !== 'ALL' && it.rank !== rankFilter) return false;
-    if (normalizedTarget !== 'ALL_FIELDS' && it.fieldId !== normalizedTarget) return false;
-    if (alertIssns && alertIssns.size > 0) {
-      if (!it.issns.some((i) => alertIssns!.has(i.toUpperCase()))) return false;
-    }
-    if (issn && !it.issns.some((i) => i.toUpperCase() === issn)) return false;
-    if (yearMin > 0 && (it.year ?? 0) < yearMin) return false;
-    if (minCitations > 0 && (it.cited_by_count ?? 0) < minCitations) return false;
-
-    if (statusFilter === 'unread' && (readSet.has(doiLower) || libDois.has(doiLower))) return false;
-    if (statusFilter === 'starred' && !starSet.has(doiLower)) return false;
-    if (statusFilter === 'in_library' && !libDois.has(doiLower)) return false;
-    if (statusFilter === 'watched_authors') {
-      if (!watchedLower.some((w) => p.authors.includes(w))) return false;
-    }
-
-    if (excludeSets.some((set) => set.has(idx))) return false;
-    if (posSets.length > 0) {
-      const ok = hasOr ? posSets.some((set) => set.has(idx)) : posSets.every((set) => set.has(idx));
-      if (!ok) return false;
-    }
-    return true;
-  }
-
-  const rankWeight = (r?: JournalRankTier): number =>
-    r === 'Nature/Science' ? 3 : r === 'ABDC A*' ? 2 : 1;
-
-  const uniquePos = [...new Set(posTerms)];
-  const relevanceScore = (p: Prepared): number => {
-    const it = p.it;
-    // The library-vocabulary part depends only on the library and the item: computed once.
-    let sc = rankWeight(it.rank) * 4 + Math.min(15, Math.log1p(it.cited_by_count || 0) * 3) + libraryOverlap(p, libTerms);
-    for (const t of uniquePos) sc += 6 * (p.words.get(t) ?? 0);
-    if (watchedLower.some((wa) => p.authors.includes(wa))) sc += 10;
-    return sc;
+  const pool = st.localPool;
+  const needsText = posTerms.length > 0 || excludeTerms.length > 0 || sortBy === 'relevance';
+  // The word index answers text terms. Until its idle-time build has run, a search falls back to
+  // a plain substring scan (a few ms once), never to building the index on the keystroke.
+  const index = needsText ? readyPoolIndex(pool) : null;
+  const fallbackHay = needsText && !index ? pool.map(searchableText) : null;
+  const termBits = (t: string): Uint8Array => {
+    if (index) return itemsMatching(index, t);
+    const out = new Uint8Array(pool.length);
+    for (let i = 0; i < pool.length; i++) if (fallbackHay![i].includes(t)) out[i] = 1;
+    return out;
   };
+  const excludeBits = excludeTerms.map(termBits);
+  const posBits = posTerms.map(termBits);
+
+  const orders = poolOrders(pool);
+  // Walk the pool in the requested order, so the matches come out already sorted.
+  const walk = sortBy === 'is-referenced-by-count' ? orders.cites : sortBy === 'rank' ? orders.rank : orders.date;
+  const anyDoiSets = dismissedSet.size > 0 || statusFilter === 'unread' || statusFilter === 'starred' || statusFilter === 'in_library';
+  const matchIdx: number[] = [];
+  for (let k = 0; k < walk.length; k++) {
+    const i = sortBy === 'relevance' ? k : walk[k];
+    // Live objects: citations, rank, dates and links are always the pool's current values.
+    const it = pool[i];
+    if (rankFilter !== 'ALL' && it.rank !== rankFilter) continue;
+    if (normalizedTarget !== 'ALL_FIELDS' && it.fieldId !== normalizedTarget) continue;
+    if (yearMin > 0 && (it.year ?? 0) < yearMin) continue;
+    if (minCitations > 0 && (it.cited_by_count ?? 0) < minCitations) continue;
+    if (excludeBits.length && excludeBits.some((b) => b[i] === 1)) continue;
+    if (posBits.length > 0 && !(hasOr ? posBits.some((b) => b[i] === 1) : posBits.every((b) => b[i] === 1))) continue;
+    if (alertIssns && alertIssns.size > 0 && !it.issns.some((x) => alertIssns!.has(x.toUpperCase()))) continue;
+    if (issn && !it.issns.some((x) => x.toUpperCase() === issn)) continue;
+    if (anyDoiSets) {
+      const doiLower = it.doi.toLowerCase();
+      if (dismissedSet.has(doiLower)) continue;
+      if (statusFilter === 'unread' && (readSet.has(doiLower) || libDois.has(doiLower))) continue;
+      if (statusFilter === 'starred' && !starSet.has(doiLower)) continue;
+      if (statusFilter === 'in_library' && !libDois.has(doiLower)) continue;
+    }
+    if (statusFilter === 'watched_authors') {
+      const a = it.authors_display.toLowerCase();
+      if (!watchedLower.some((w) => a.includes(w))) continue;
+    }
+    matchIdx.push(i);
+  }
 
   if (sortBy === 'relevance') {
-    // Score once per item, not once per comparison.
-    const scored = matches.map((p) => ({ it: p.it, sc: relevanceScore(p) }));
-    scored.sort((a, b) => b.sc - a.sc);
-    return scored.map((x) => x.it);
+    const lib = index ? libraryOverlap(index, libTerms) : null;
+    // Query words: 6 points per occurrence, added along each word's own item list.
+    const termScore = scratch(0, pool.length);
+    if (index) for (const t of new Set(posTerms)) addWordScores(index, t, 6, termScore);
+    // Sort keys: score (descending) packed with the position as tie-breaker, sorted natively.
+    const keys = scratch(1, matchIdx.length);
+    for (let k = 0; k < matchIdx.length; k++) {
+      const i = matchIdx[k];
+      let sc = orders.base[i] + (lib ? lib[i] : 0) + termScore[i];
+      if (watchedLower.length) {
+        const a = pool[i].authors_display.toLowerCase();
+        if (watchedLower.some((w) => a.includes(w))) sc += 10;
+      }
+      keys[k] = -Math.round(sc * 1000) * 65536 + i;
+    }
+    keys.sort();
+    for (let k = 0; k < keys.length; k++) matchIdx[k] = ((keys[k] % 65536) + 65536) % 65536;
   }
-  if (sortBy === 'is-referenced-by-count' || sortBy === 'rank') {
-    return matches
-      .map((p) => p.it)
-      .sort((a, b) => {
-        if (sortBy === 'rank') {
-          const dr = rankWeight(b.rank) - rankWeight(a.rank);
-          if (dr !== 0) return dr;
-        }
-        return (b.cited_by_count || 0) - (a.cited_by_count || 0);
-      });
-  }
-  // Newest first; ISO dates sort as plain strings (no locale rules needed).
-  return matches.sort((a, b) => (a.dateKey < b.dateKey ? 1 : a.dateKey > b.dateKey ? -1 : 0)).map((p) => p.it);
+  return matchIdx.map((i) => pool[i]);
 }

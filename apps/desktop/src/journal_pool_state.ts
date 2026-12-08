@@ -1,6 +1,6 @@
 // Journal Watch local article pool: persisted state, merging fetched works and parsing Crossref payloads.
 
-import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
+import { onLocalStoreChange, preserveUnreadable, readLocal, saveLocalJson } from './local_store';
 import {
   type JournalAlertsPersistedState,
   type JournalWorkItemDto,
@@ -168,8 +168,61 @@ export function loadJournalAlertsState(): JournalAlertsPersistedState {
   }
 }
 
+let pendingSave: { st: JournalAlertsPersistedState; timer: ReturnType<typeof setTimeout> } | null = null;
+
 export function saveJournalAlertsState(st: JournalAlertsPersistedState) {
+  if (pendingSave) {
+    clearTimeout(pendingSave.timer);
+    pendingSave = null;
+  }
   saveLocalJson(JOURNAL_STORAGE_KEY, st, 'the journal watch list and saved articles');
+}
+
+/**
+ * Saves after typing pauses. The state holds the whole article pool (about 2 MB), so writing it on
+ * every keystroke made typing slow. A later immediate save, leaving the page or `flushJournalAlertsSave`
+ * writes the pending state at once.
+ */
+export function saveJournalAlertsStateSoon(st: JournalAlertsPersistedState, delayMs = 600): void {
+  if (pendingSave) clearTimeout(pendingSave.timer);
+  pendingSave = { st, timer: setTimeout(() => flushJournalAlertsSave(), delayMs) };
+}
+
+export function flushJournalAlertsSave(): void {
+  if (pendingSave) saveJournalAlertsState(pendingSave.st);
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pagehide', flushJournalAlertsSave);
+}
+
+/** Bumped whenever the saved journal state changes, in this tab or another. */
+let savedGeneration = 0;
+let peeked: { generation: number; state: JournalAlertsPersistedState } | null = null;
+
+onLocalStoreChange((key) => {
+  if (key === JOURNAL_STORAGE_KEY || key === LEGACY_JOURNAL_STORAGE_KEY) savedGeneration++;
+});
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === null || e.key === JOURNAL_STORAGE_KEY || e.key === LEGACY_JOURNAL_STORAGE_KEY) savedGeneration++;
+  });
+}
+
+/** Changes whenever the saved journal state changes; lets read-only views cache what they derive from it. */
+export function journalSavedGeneration(): number {
+  return savedGeneration;
+}
+
+/**
+ * The saved journal state, parsed once per change. Read-only: views that edit the state (the
+ * journal view) must call `loadJournalAlertsState` for their own copy.
+ */
+export function peekJournalAlertsState(): Readonly<JournalAlertsPersistedState> {
+  if (!peeked || peeked.generation !== savedGeneration) {
+    peeked = { generation: savedGeneration, state: loadJournalAlertsState() };
+  }
+  return peeked.state;
 }
 
 function cleanCrossrefTextTs(raw: string, stripAbstractPrefix = false): string {
@@ -302,4 +355,22 @@ export function poolBibtex(citekey: string, title: string, authors: string[], ye
     `  doi = {${doi}}`,
   ].filter(Boolean);
   return `@article{${citekey},\n${fields.join(',\n')}\n}`;
+}
+
+/**
+ * A copy of the cached saved state that a view may change and save. Lists are copied; the article
+ * pool is shared because nothing changes it in place (journal_pool_perf.test.ts scans for that).
+ */
+export function journalStateForEditing(): JournalAlertsPersistedState {
+  const st = peekJournalAlertsState();
+  return {
+    ...st,
+    subscribedFieldIds: [...st.subscribedFieldIds],
+    savedAlerts: [...st.savedAlerts],
+    watchedAuthors: [...st.watchedAuthors],
+    readDois: [...st.readDois],
+    starredDois: [...st.starredDois],
+    dismissedDois: [...st.dismissedDois],
+    cachedFeeds: { ...st.cachedFeeds },
+  };
 }

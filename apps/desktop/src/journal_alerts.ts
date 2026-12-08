@@ -28,7 +28,12 @@ import {
   formatPoolAsRis,
 } from './journal_pool_export';
 import { filterDownloadedPoolSync } from './journal_pool_filter';
-import { enrichPoolItem, loadJournalAlertsState, saveJournalAlertsState } from './journal_pool_state';
+import {
+  enrichPoolItem,
+  loadJournalAlertsState,
+  saveJournalAlertsState,
+  saveJournalAlertsStateSoon,
+} from './journal_pool_state';
 import {
   describePoolSyncFailure,
   describePoolSyncSuccess,
@@ -506,7 +511,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
     searchEl?.addEventListener('input', () => {
       const pos = searchEl.selectionStart ?? searchEl.value.length;
       st.searchQuery = searchEl.value;
-      saveJournalAlertsState(st);
+      saveJournalAlertsStateSoon(st);
       renderInstant();
       const nextEl = container.querySelector<HTMLInputElement>('#jw-instant-search');
       if (nextEl) {

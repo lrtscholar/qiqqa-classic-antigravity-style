@@ -1,89 +1,211 @@
-// Search index for the downloaded journal pool, built once per pool (at load or sync time, or
-// in idle time after start-up) so that filtering on each keystroke stays under 1 ms.
+// Word index for the downloaded journal pool, so a search over 1,200 articles stays under 1 ms
+// per keystroke. It holds only text structures (word postings, word counts); the filter reads
+// every other field (citations, rank, dates, open-access link) from the live pool objects, so a
+// sync that updates them can never leave the index answering with old values.
 //
-// Matching is by word prefix: "platf" finds "platform". A term holding punctuation (a DOI, a
-// citekey with a dot) falls back to a substring test over that item's text.
+// Matching is by word prefix ("platf" finds "platform"). A term holding punctuation (a DOI, a
+// citekey with a dot) falls back to a substring test over the item's text.
 
 import type { JournalWorkItemDto } from './journal_catalog';
-import { enrichPoolItem, loadJournalAlertsState } from './journal_pool_state';
-
-export interface PreparedPoolItem {
-  it: JournalWorkItemDto;
-  doi: string;
-  /** Lower-cased searchable text, for the rare substring fallback. */
-  hay: string;
-  /** Word counts of title + abstract (relevance sort). */
-  words: Map<string, number>;
-  authors: string;
-  /** Sort key for newest first. */
-  dateKey: string;
-}
+import { peekJournalAlertsState } from './journal_pool_state';
 
 export interface PoolIndex {
+  /** Content signature of the searchable text, position by position. */
   signature: string;
-  items: PreparedPoolItem[];
-  /** word -> indices of the items holding it */
-  postings: Map<string, number[]>;
-  /** All words, sorted, for prefix lookups. */
+  size: number;
+  /** Lower-cased searchable text per item, for the substring fallback. */
+  hay: string[];
+  /** word -> items whose title + abstract use it, with how often (relevance sort). */
+  counts: Map<string, { idx: Uint32Array; n: Uint16Array }>;
+  /** word -> positions of the items holding it */
+  postings: Map<string, Uint32Array>;
+  /** All words, sorted, for prefix ranges. */
   vocab: string[];
-  /** term -> matching item indices (a query is typed one letter at a time). */
-  termCache: Map<string, Set<number>>;
+  /** Each item's distinct words, sorted (to narrow a longer prefix from a shorter one's matches). */
+  itemWords: string[][];
+  /** Matches for every one- and two-letter prefix, built with the index (the costliest prefixes). */
+  shortPrefixes: Map<string, Uint8Array>;
+  /** term -> 1 per matching position (a query is typed one letter at a time). */
+  termCache: Map<string, Uint8Array>;
 }
 
 const WORD = /[a-z0-9]+/g;
 
-function words(text: string): string[] {
-  return text.toLowerCase().match(WORD) ?? [];
+/** The text the search looks at; the index must be rebuilt whenever any of it changes. */
+export function searchableText(it: JournalWorkItemDto): string {
+  return `${it.title} ${it.authors_display} ${it.venue} ${it.abstract_text} ${it.citekey} ${it.doi}`.toLowerCase();
 }
 
-/** Cheap identity of a pool's contents: its size and a hash of its DOIs and titles. */
+/** Hash of every searchable field, in pool order (fields the filter reads live are not included). */
 export function poolSignature(pool: JournalWorkItemDto[]): string {
   let h = 2166136261;
-  for (const it of pool) {
-    const s = `${it.doi}\u0001${it.title}\u0001${it.abstract_text?.length ?? 0}`;
+  const mix = (s: string) => {
     for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  };
+  for (const it of pool) {
+    mix(it.doi);
+    mix(it.title);
+    mix(it.authors_display);
+    mix(it.venue);
+    mix(it.citekey);
+    const ab = it.abstract_text ?? '';
+    mix(`${ab.length}:${ab.slice(0, 24)}:${ab.slice(-24)}`);
   }
   return `${pool.length}:${(h >>> 0).toString(36)}`;
 }
 
 let current: PoolIndex | null = null;
-const byArray = new WeakMap<JournalWorkItemDto[], PoolIndex>();
+/**
+ * Arrays already checked against `current`. Pool arrays are never changed in place (every merge
+ * builds a new array; tests/unit/journal_pool_perf.test.ts checks for in-place writes), so an
+ * array checked once stays valid while `current` is the same index.
+ */
+const checked = new WeakMap<JournalWorkItemDto[], PoolIndex>();
 
-export function buildPoolIndex(pool: JournalWorkItemDto[], signature = poolSignature(pool)): PoolIndex {
-  const items: PreparedPoolItem[] = [];
-  const postings = new Map<string, number[]>();
-  pool.forEach((raw, idx) => {
-    const it = enrichPoolItem(raw);
-    const hay = `${it.title} ${it.authors_display} ${it.venue} ${it.abstract_text} ${it.citekey} ${it.doi}`.toLowerCase();
+/** Builds an index item by item, so idle-time builds can stop and resume between slices. */
+class IndexBuilder {
+  private hay: string[] = [];
+  private countLists = new Map<string, { idx: number[]; n: number[] }>();
+  private lists = new Map<string, number[]>();
+  private itemWords: string[][] = [];
+  private shortPrefixes = new Map<string, Uint8Array>();
+  next = 0;
+
+  readonly pool: JournalWorkItemDto[];
+  readonly signature: string;
+
+  constructor(pool: JournalWorkItemDto[], signature: string) {
+    this.pool = pool;
+    this.signature = signature;
+  }
+
+  get done(): boolean {
+    return this.next >= this.pool.length;
+  }
+
+  private mark(prefix: string, idx: number): void {
+    let bits = this.shortPrefixes.get(prefix);
+    if (!bits) this.shortPrefixes.set(prefix, (bits = new Uint8Array(this.pool.length)));
+    bits[idx] = 1;
+  }
+
+  addNext(): void {
+    const idx = this.next++;
+    const it = this.pool[idx];
+    const h = searchableText(it);
+    this.hay.push(h);
     const counts = new Map<string, number>();
-    for (const w of words(`${it.title} ${it.abstract_text}`)) counts.set(w, (counts.get(w) ?? 0) + 1);
-    for (const w of new Set(hay.match(WORD) ?? [])) {
-      const list = postings.get(w);
-      if (list) list.push(idx);
-      else postings.set(w, [idx]);
+    for (const w of `${it.title} ${it.abstract_text}`.toLowerCase().match(WORD) ?? []) counts.set(w, (counts.get(w) ?? 0) + 1);
+    for (const [w, n] of counts) {
+      const l = this.countLists.get(w);
+      if (l) {
+        l.idx.push(idx);
+        l.n.push(n);
+      } else this.countLists.set(w, { idx: [idx], n: [n] });
     }
-    items.push({ it, doi: it.doi.toLowerCase(), hay, words: counts, authors: it.authors_display.toLowerCase(), dateKey: it.published_date || String(it.year ?? '') });
-  });
-  return { signature, items, postings, vocab: [...postings.keys()].sort(), termCache: new Map() };
+    const distinct = [...new Set(h.match(WORD) ?? [])].sort();
+    this.itemWords.push(distinct);
+    let last1 = '';
+    let last2 = '';
+    for (const w of distinct) {
+      const list = this.lists.get(w);
+      if (list) list.push(idx);
+      else this.lists.set(w, [idx]);
+      // Sorted words: each one- and two-letter prefix is marked once per item.
+      if (w[0] !== last1) this.mark((last1 = w[0]), idx);
+      const p2 = w.slice(0, 2);
+      if (p2.length === 2 && p2 !== last2) this.mark((last2 = p2), idx);
+    }
+  }
+
+  finish(): PoolIndex {
+    const postings = new Map<string, Uint32Array>();
+    for (const [w, l] of this.lists) postings.set(w, Uint32Array.from(l));
+    const counts = new Map<string, { idx: Uint32Array; n: Uint16Array }>();
+    for (const [w, l] of this.countLists) counts.set(w, { idx: Uint32Array.from(l.idx), n: Uint16Array.from(l.n, (x) => Math.min(x, 65535)) });
+    return {
+      signature: this.signature,
+      size: this.pool.length,
+      hay: this.hay,
+      counts,
+      postings,
+      vocab: [...postings.keys()].sort(),
+      itemWords: this.itemWords,
+      shortPrefixes: this.shortPrefixes,
+      termCache: new Map(),
+    };
+  }
 }
 
-/** The index for this pool, reusing the last one while the pool's contents are unchanged. */
+export function buildPoolIndex(pool: JournalWorkItemDto[], signature = poolSignature(pool)): PoolIndex {
+  const b = new IndexBuilder(pool, signature);
+  while (!b.done) b.addNext();
+  return b.finish();
+}
+
+/** The index for this pool if one is built for exactly its contents, else null (and a build is queued). */
+export function readyPoolIndex(pool: JournalWorkItemDto[]): PoolIndex | null {
+  const ready = readyPoolIndexNoWarm(pool);
+  if (!ready) warmPoolIndex(pool);
+  return ready;
+}
+
+/** Builds (or reuses) the index for this pool now. */
 export function poolIndexFor(pool: JournalWorkItemDto[]): PoolIndex {
-  // Same array, same length: nothing was merged in (syncs replace the array). Skip hashing.
-  const seen = byArray.get(pool);
-  if (seen && seen.items.length === pool.length && seen === current) return seen;
-  const sig = poolSignature(pool);
-  if (!current || current.signature !== sig) current = buildPoolIndex(pool, sig);
-  byArray.set(pool, current);
+  const ready = readyPoolIndexNoWarm(pool);
+  if (ready) return ready;
+  current = buildPoolIndex(pool);
+  checked.set(pool, current);
   return current;
 }
 
-/** Builds the index when the browser is idle, so the first filter after opening the pool is fast too. */
+function readyPoolIndexNoWarm(pool: JournalWorkItemDto[]): PoolIndex | null {
+  const seen = checked.get(pool);
+  if (seen && seen === current && seen.size === pool.length) return seen;
+  if (current && current.size === pool.length && current.signature === poolSignature(pool)) {
+    checked.set(pool, current);
+    return current;
+  }
+  return null;
+}
+
+type IdleDeadline = { timeRemaining: () => number };
+type IdleFn = (cb: (d?: IdleDeadline) => void, o?: { timeout: number }) => number;
+
+let building: IndexBuilder | null = null;
+
+/**
+ * Builds the index in idle-time slices of a few milliseconds (at start-up, after a sync, or when
+ * a search starts early), so neither typing nor scrolling waits for it.
+ */
 export function warmPoolIndex(pool: JournalWorkItemDto[]): void {
-  const run = () => void poolIndexFor(pool);
-  const ric = (globalThis as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
-  if (ric) ric(run, { timeout: 2000 });
-  else setTimeout(run, 0);
+  if (readyPoolIndexNoWarm(pool)) return;
+  if (building && building.pool === pool) return;
+  building = new IndexBuilder(pool, poolSignature(pool));
+  const ric = (globalThis as { requestIdleCallback?: IdleFn }).requestIdleCallback;
+  const schedule = (fn: (d?: IdleDeadline) => void) => (ric ? ric(fn, { timeout: 1000 }) : setTimeout(fn, 0));
+  const slice = (d?: IdleDeadline) => {
+    const b = building;
+    if (!b || b.pool !== pool) return; // a newer pool took over
+    const until = performance.now() + Math.min(8, Math.max(2, d?.timeRemaining() ?? 4));
+    while (!b.done && performance.now() < until) b.addNext();
+    if (!b.done) {
+      schedule(slice);
+      return;
+    }
+    building = null;
+    current = b.finish();
+    checked.set(pool, current);
+  };
+  schedule(slice);
+}
+
+/** At start-up: read the saved pool and index it when the browser is idle. */
+export function warmSavedPoolWhenIdle(): void {
+  const ric = (globalThis as { requestIdleCallback?: IdleFn }).requestIdleCallback;
+  const run = () => warmPoolIndex(peekJournalAlertsState().localPool);
+  if (ric) ric(run, { timeout: 5000 });
+  else setTimeout(run, 1000);
 }
 
 function lowerBound(arr: string[], key: string): number {
@@ -97,34 +219,63 @@ function lowerBound(arr: string[], key: string): number {
   return lo;
 }
 
-/** Indices of the items matching one query term (lower-case). */
-export function itemsMatching(index: PoolIndex, term: string): Set<number> {
+/** Adds `weight` × (occurrences of `word` in title + abstract) to each item's score. */
+export function addWordScores(index: PoolIndex, word: string, weight: number, scores: Float64Array): void {
+  const c = index.counts.get(word);
+  if (!c) return;
+  for (let k = 0; k < c.idx.length; k++) scores[c.idx[k]] += weight * c.n[k];
+}
+
+/** Above this many vocabulary words in a prefix's range, narrowing from a shorter prefix is cheaper. */
+const UNION_LIMIT = 48;
+
+/** 1 at every pool position whose text matches the (lower-case) term. */
+export function itemsMatching(index: PoolIndex, term: string): Uint8Array {
   const hit = index.termCache.get(term);
   if (hit) return hit;
-  const out = new Set<number>();
+  let out: Uint8Array;
   if (/^[a-z0-9]+$/.test(term)) {
-    for (let i = lowerBound(index.vocab, term); i < index.vocab.length && index.vocab[i].startsWith(term); i++) {
-      for (const idx of index.postings.get(index.vocab[i])!) out.add(idx);
+    if (term.length <= 2) return index.shortPrefixes.get(term) ?? new Uint8Array(index.size);
+    const lo = lowerBound(index.vocab, term);
+    let hi = lo;
+    while (hi < index.vocab.length && hi - lo <= UNION_LIMIT && index.vocab[hi].startsWith(term)) hi++;
+    if (hi - lo <= UNION_LIMIT) {
+      // Few words carry this prefix: union their item lists.
+      out = new Uint8Array(index.size);
+      for (let v = lo; v < hi; v++) {
+        const list = index.postings.get(index.vocab[v])!;
+        for (let k = 0; k < list.length; k++) out[list[k]] = 1;
+      }
+    } else {
+      // Many words: only items matching a shorter prefix can match; check each one's sorted words.
+      const base = shorterPrefixBits(index, term);
+      out = new Uint8Array(index.size);
+      for (let i = 0; i < index.size; i++) {
+        if (base[i] !== 1) continue;
+        const ws = index.itemWords[i];
+        const at = lowerBound(ws, term);
+        if (at < ws.length && ws[at].startsWith(term)) out[i] = 1;
+      }
     }
   } else {
-    index.items.forEach((p, idx) => {
-      if (p.hay.includes(term)) out.add(idx);
-    });
+    out = new Uint8Array(index.size);
+    for (let i = 0; i < index.size; i++) if (index.hay[i].includes(term)) out[i] = 1;
   }
-  if (index.termCache.size > 200) index.termCache.clear();
+  if (index.termCache.size > 300) index.termCache.clear();
   index.termCache.set(term, out);
   return out;
 }
 
-/** At start-up: read the saved pool and index it when the browser is idle. */
-export function warmSavedPoolWhenIdle(): void {
-  const ric = (globalThis as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
-  const run = () => void poolIndexFor(loadJournalAlertsState().localPool);
-  if (ric) ric(run, { timeout: 5000 });
-  else setTimeout(run, 1000);
+function shorterPrefixBits(index: PoolIndex, term: string): Uint8Array {
+  for (let n = term.length - 1; n >= 3; n--) {
+    const hit = index.termCache.get(term.slice(0, n));
+    if (hit) return hit;
+  }
+  return index.shortPrefixes.get(term.slice(0, 2)) ?? new Uint8Array(index.size);
 }
 
 /** Test hook. */
 export function resetPoolIndexForTests(): void {
   current = null;
+  building = null;
 }

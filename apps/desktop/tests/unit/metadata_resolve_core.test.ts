@@ -177,4 +177,18 @@ test('a DOI found in a PDF counts only when the work it names is this PDF', () =
   assert.equal(confirmsPdf(title, { title: 'reply_cl.pdf', pdfText: reply }), 'no');
   assert.equal(confirmsPdf(title, { title: 'x_y.pdf', pdfText: `Some other paper\nAbstract\nAs ${title} showed...` }), 'no');
   assert.equal(confirmsPdf('', { title: 'x', pdfText: own }), 'no');
+  // Replies and comments carry the original's title inside their own (Dice >= 0.82): never confirmed.
+  for (const replyTitle of [
+    `Comment on ${title}`,
+    `${title}: A Reply`,
+    `Response to Smith: ${title}`,
+    `Erratum: ${title}`,
+  ]) {
+    assert.equal(confirmsPdf(title, { title: 'reply.pdf', pdfTitle: replyTitle, pdfText: reply }), 'no', replyTitle);
+    assert.equal(confirmsPdf(title, { title: replyTitle }), 'no', replyTitle);
+  }
+  // A close but different title (two extra words) is only enough for review.
+  assert.equal(confirmsPdf(title, { title: 'x.pdf', pdfTitle: `${title} in Small Firms` }), 'review');
+  // Even one extra word that changes the title ("Revisited") needs the user to check it.
+  assert.equal(confirmsPdf(title, { title: 'x.pdf', pdfTitle: `${title} Revisited` }), 'review');
 });

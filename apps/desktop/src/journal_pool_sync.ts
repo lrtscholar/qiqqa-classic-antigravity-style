@@ -14,9 +14,11 @@ import {
 } from './journal_catalog';
 import {
   enrichPoolItem,
+  journalSavedGeneration,
   mergeWorksIntoLocalPool,
   OFFLINE_FLAGSHIP_JOURNAL_SEED,
   parseCrossrefWebviewPayload,
+  peekJournalAlertsState,
   saveJournalAlertsState,
 } from './journal_pool_state';
 
@@ -293,4 +295,22 @@ export function getSubscribedPreviewItems(
     totalPoolCount: pool.length,
     items: (unread.length > 0 ? unread : pool).slice(0, 8),
   };
+}
+
+let homePreview: {
+  generation: number;
+  docs: DocRecord[];
+  result: ReturnType<typeof getSubscribedPreviewItems>;
+} | null = null;
+
+/**
+ * Home's journal preview, worked out once per change to the saved journal state or the library.
+ * Home re-renders often; parsing and filtering the whole pool each time made it slow.
+ */
+export function homeJournalPreview(docs: DocRecord[]): ReturnType<typeof getSubscribedPreviewItems> {
+  const generation = journalSavedGeneration();
+  if (!homePreview || homePreview.generation !== generation || homePreview.docs !== docs) {
+    homePreview = { generation, docs, result: getSubscribedPreviewItems(peekJournalAlertsState(), docs) };
+  }
+  return homePreview.result;
 }

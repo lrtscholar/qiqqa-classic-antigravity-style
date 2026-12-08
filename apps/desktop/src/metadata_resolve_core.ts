@@ -266,19 +266,48 @@ export function frontMatterOutsideDois(text: string): string {
 
 export type PdfConfirmation = 'confirmed' | 'review' | 'no';
 
+const STOPWORDS = new Set(['a', 'an', 'the', 'of', 'on', 'in', 'and', 'or', 'for', 'to', 'with', 'by', 'from', 'at', 'as', 'is', 'its', 'their', 'toward', 'towards']);
+/** Titles of works that answer another work, and so print its title and DOI on their first page. */
+const RESPONSE_WORD = /^(comments?|commentary|reply|replies|response|responses|rejoinder|erratum|errata|corrigendum|corrigenda|retraction)$/;
+
+/** Words of `title` that are not in `workTitle` and are not stopwords. */
+function extraWords(title: string, workTitle: string): string[] {
+  const work = new Set(titleTokens(workTitle));
+  return titleTokens(title).filter((w) => !work.has(w) && !STOPWORDS.has(w));
+}
+
+/** "Comment on …", "… A Reply", "Response to Smith: …": a paper that answers another one. */
+function isResponseTitle(title: string): boolean {
+  const t = titleTokens(title);
+  return t.length > 0 && (RESPONSE_WORD.test(t[0]) || RESPONSE_WORD.test(t[t.length - 1]));
+}
+
+/** Whether one title (the PDF's or the record's) confirms the work found through a DOI in the PDF. */
+function titleVerdict(title: string, workTitle: string): PdfConfirmation {
+  if (!titleTokens(title).length || isResponseTitle(title)) return 'no';
+  const sim = titleSimilarity(workTitle, title);
+  if (sim >= 0.95 && extraWords(title, workTitle).length <= 1) return 'confirmed';
+  return sim >= MATCH_THRESHOLD ? 'review' : 'no';
+}
+
 /**
  * A DOI or arXiv id found in a PDF may belong to a paper it cites (a reply, a review, a working
- * paper). 'confirmed' only when the work's title is the PDF's own title or the record's real title.
- * When the PDF has a title, or the record a real one, and neither matches: 'no'. With neither, a
- * title printed in the front matter away from any DOI is only enough for 'review'.
+ * paper). 'confirmed' only when the PDF's own title, or the record's real title, is the work's
+ * title (near-identical, at most one extra word, and not a comment or reply). A close but not
+ * identical title gives 'review'. With neither title, a title printed in the front matter away
+ * from any DOI is only enough for 'review'.
  */
 export function confirmsPdf(workTitle: string, ctx: { title: string; pdfTitle?: string; pdfText?: string }): PdfConfirmation {
   if (!workTitle.trim()) return 'no';
   const pdfTitle = ctx.pdfTitle?.trim() ?? '';
   const recordTitle = isPlaceholder('title', ctx.title) ? '' : ctx.title.trim();
-  if (pdfTitle && titleSimilarity(workTitle, pdfTitle) >= MATCH_THRESHOLD) return 'confirmed';
-  if (recordTitle && titleSimilarity(workTitle, recordTitle) >= MATCH_THRESHOLD) return 'confirmed';
-  if (pdfTitle || recordTitle) return 'no';
+  const titles = [pdfTitle, recordTitle].filter(Boolean);
+  if (titles.length) {
+    // A title marking the PDF as a reply or correction overrides everything else.
+    if (titles.some(isResponseTitle)) return 'no';
+    const verdicts = titles.map((t) => titleVerdict(t, workTitle));
+    return verdicts.includes('confirmed') ? 'confirmed' : verdicts.includes('review') ? 'review' : 'no';
+  }
   return titleAppearsInText(workTitle, frontMatterOutsideDois(ctx.pdfText ?? '')) ? 'review' : 'no';
 }
 
