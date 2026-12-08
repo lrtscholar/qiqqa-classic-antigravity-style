@@ -15,6 +15,8 @@ export interface SkinTokens {
   /** Outline colours (non-text, 3:1) and the fills they must stand out from. */
   edges: string[];
   edgeBgs: string[];
+  /** Selection / active-state markers (accent and title stripe), 3:1 against every fill. */
+  markers: string[];
   /** The primary-button fill and the ink drawn on it. */
   primaryFills: string[];
   onPrimary: string;
@@ -31,10 +33,12 @@ export function computeSkinTokens(pal: ThemePaletteTokens): SkinTokens {
   const target = isHighContrastPaletteId(pal.id) ? 7.1 : 4.6;
   const inks = [pal.text, pal.muted, pal.link];
   const fill = (c: string) => fillFor(c, inks, target);
-  const accent = pal.llMarker ?? pal.link;
-  const title = pal.titleColor ?? accent;
+  const rawAccent = pal.llMarker ?? pal.link;
+  const rawTitle = pal.titleColor ?? rawAccent;
   const toward = dark ? '#000000' : '#ffffff';
 
+  const accent = rawAccent;
+  const title = rawTitle;
   const textFills: Record<string, string> = {
     '--sk-btn-bg': fill(dark ? mixHex(pal.light, '#ffffff', 0.04) : mixHex(pal.surface, '#ffffff', 0.4)),
     '--sk-btn-bg2': fill(pal.light),
@@ -49,8 +53,8 @@ export function computeSkinTokens(pal: ThemePaletteTokens): SkinTokens {
 
   // Primary buttons: the accent fill with whichever of white / near-black / ink reads best, then the
   // fill is nudged (keeping its hue) until that ink clears the target on every gradient stop.
-  const p0 = accent;
-  const p1 = mixHex(accent, dark ? '#000000' : '#ffffff', 0.18);
+  const p0 = rawAccent;
+  const p1 = mixHex(rawAccent, dark ? '#000000' : '#ffffff', 0.18);
   const candidates = ['#ffffff', '#111111', pal.text];
   const onPrimary = candidates.reduce((best, c) =>
     Math.min(contrastRatio(c, p0), contrastRatio(c, p1)) > Math.min(contrastRatio(best, p0), contrastRatio(best, p1)) ? c : best
@@ -63,6 +67,10 @@ export function computeSkinTokens(pal: ThemePaletteTokens): SkinTokens {
   const inkEdge = ['sketch', 'brutal', 'sticker', 'onebit', 'pixel', 'riso'].includes(skin);
   const strong = inkEdge ? pal.text : skin === 'scifi' ? pal.link : pal.veryverydark;
   const lo2 = dark ? mixHex(pal.base, '#000000', 0.5) : mixHex(pal.base, '#000000', 0.25);
+  // Selection markers, active-tab bars and title stripes are the only cue for state: also 3:1 (WCAG 1.4.11).
+  const markerBgs = [pal.surface, pal.light, pal.verylight, pal.base, ...Object.values(textFills)];
+  const accentMark = ensureContrast(rawAccent, markerBgs, NON_TEXT_TARGET);
+  const titleMark = ensureContrast(rawTitle, markerBgs, NON_TEXT_TARGET);
   // Control outlines are non-text UI (WCAG 1.4.11): at least 3:1 against every fill they border.
   const edgeBgs = [pal.surface, pal.light, pal.verylight, pal.base, ...Object.values(textFills)];
   const outline = (c: string) => ensureContrast(c, edgeBgs, NON_TEXT_TARGET);
@@ -75,13 +83,21 @@ export function computeSkinTokens(pal: ThemePaletteTokens): SkinTokens {
     '--sk-on-primary': onPrimary,
     '--sk-edge': edge,
     '--sk-edge-soft': skin === 'pixel' ? outline(lo2) : soft,
-    '--sk-title': title,
-    '--sk-accent': accent,
+    '--sk-title': titleMark,
+    '--sk-accent': accentMark,
     '--sk-hi': dark ? mixHex(pal.light, '#ffffff', 0.22) : '#ffffff',
     '--sk-lo': dark ? '#000000' : mixHex(pal.base, '#000000', 0.45),
     '--sk-lo2': lo2,
     '--sk-shadow-ink': dark ? 'rgba(0, 0, 0, 0.55)' : 'rgba(15, 23, 42, 0.2)',
     '--sk-glow': mixHex(pal.link, pal.surface, 0.35),
   };
-  return { vars, textFills, primaryFills, onPrimary, edges: [vars['--sk-edge'], vars['--sk-edge-soft']], edgeBgs };
+  return {
+    vars,
+    textFills,
+    primaryFills,
+    onPrimary,
+    edges: [vars['--sk-edge'], vars['--sk-edge-soft']],
+    edgeBgs,
+    markers: [accentMark, titleMark],
+  };
 }

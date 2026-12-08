@@ -92,13 +92,16 @@ test('the day/night toggle finds a sibling of the other scheme where the family 
   assert.equal(oppositeSchemeTheme(latex)?.category, latex.category);
 });
 
-test('every skin outline meets 3:1 non-text contrast against the fills it borders (WCAG 1.4.11)', () => {
+test('every skin outline and selection marker meets 3:1 non-text contrast against every fill (WCAG 1.4.11)', () => {
   const failures: string[] = [];
   for (const theme of GALLERY_THEMES) {
     const pal = resolveActivePalette({ ...createDefaultAppearanceSettings(), themeId: theme.id });
     const sk = computeSkinTokens(pal);
-    for (const edge of sk.edges) {
-      for (const bg of sk.edgeBgs) {
+    // Independent of the list computeSkinTokens builds: every fill the CSS paints controls on.
+    // (The primary button is bounded by its fill or by --sk-edge, which is checked against the surfaces it sits on.)
+    const fills = [pal.surface, pal.light, pal.verylight, pal.base, ...Object.values(sk.textFills)];
+    for (const edge of [...sk.edges, ...sk.markers]) {
+      for (const bg of fills) {
         const r = contrastRatio(edge, bg);
         if (r < 3) failures.push(`${theme.id} edge ${edge} on ${bg} ${r.toFixed(2)}`);
       }

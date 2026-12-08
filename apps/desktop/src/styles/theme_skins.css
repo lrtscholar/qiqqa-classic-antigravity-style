@@ -248,12 +248,8 @@
   text-transform: var(--sk-head-case);
   letter-spacing: var(--sk-head-track);
 }
-:root[data-skin]:not([data-skin='none']) :is(.studio-modal-body, .qiqqa-modal-body) {
+:root[data-skin]:not([data-skin='none']) .studio-modal-body {
   background: var(--q-surface) !important;
-}
-:root[data-skin]:not([data-skin='none']) :is(.studio-modal-footer, .qiqqa-modal-footer, .q-modal-footer) {
-  background: var(--sk-head-bg) !important;
-  border-top: 1px solid var(--sk-edge-soft) !important;
 }
 
 /* Reader: main and secondary toolbars and the desk behind the pages. */
@@ -272,8 +268,20 @@
   border-radius: var(--sk-r);
 }
 
-/* Charts and diagrams: chart panels take the card language; SVG marks already use the palette tokens. */
-:root[data-skin]:not([data-skin='none']) :is(.q-kpi-tile, .weblib-rec-card, .stats-chart-card, .q-chart-card) {
+/* Academic Office & Stats: result cards (charts, PRISMA, models) and KPI strips take the card language;
+   SVG marks inside them already use the palette tokens. */
+:root[data-skin]:not([data-skin='none']) .aos-card {
+  border: 1px var(--sk-border-style) var(--sk-edge-soft) !important;
+  border-radius: min(var(--sk-rc), 12px) !important;
+  box-shadow: var(--sk-card-shadow) !important;
+}
+:root[data-skin]:not([data-skin='none']) .aos-card-title {
+  text-transform: var(--sk-head-case);
+  letter-spacing: var(--sk-head-track);
+}
+:root[data-skin]:not([data-skin='none']) :is(.q-kpi-tile, .weblib-rec-card, .aos-kpi) {
+  border: 1px var(--sk-border-style) var(--sk-edge-soft) !important;
+  border-radius: var(--sk-r-small, min(var(--sk-rc), 10px)) !important;
   box-shadow: var(--sk-shadow);
 }
 

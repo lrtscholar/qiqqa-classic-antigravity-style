@@ -101,7 +101,7 @@ export function renderDmPanelHtml(dc: DmPanelCtx): string {
                   <div class="bibtex-grid-row" style="grid-template-columns:74px minmax(0,1fr) 18px;">
                     <input data-dm-cf-key="${cIdx}" value="${escapeHtml(cf.key)}" placeholder="field" title="Custom BibTeX field name (searchable via field:value)" style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));padding:1px 3px;" />
                     <input data-dm-cf-val="${cIdx}" value="${escapeHtml(cf.value)}" placeholder="value" aria-label="Value for ${escapeHtml(cf.key || 'custom field')}" />
-                    <button data-dm-cf-del="${cIdx}" title="Remove custom field" style="border:none;background:none;cursor:pointer;color:var(--q-muted);padding:0;">×</button>
+                    <button aria-label="Remove custom field" data-dm-cf-del="${cIdx}" title="Remove custom field" style="border:none;background:none;cursor:pointer;color:var(--q-muted);padding:0;">×</button>
                   </div>`
                     )
                     .join('')}

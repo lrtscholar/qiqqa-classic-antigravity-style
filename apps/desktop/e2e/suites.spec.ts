@@ -1,4 +1,5 @@
 import { accessibilityProblems, audit, boot, clickToolbarButton, expect, expectAccessible, runPaletteAction, test } from './fixtures';
+import type { Page } from '@playwright/test';
 
 // [label, palette query, text the newly active tab must show]
 const SURFACES: [string, string, RegExp][] = [
@@ -8,6 +9,7 @@ const SURFACES: [string, string, RegExp][] = [
   ['Anki FSRS', 'Anki', /Anki/],
   ['Writer Pro', 'Writer Pro', /Writer/],
   ['Calc statistics', 'Calc', /Calc/],
+  ['Impress slides', 'Impress Academic Slide Deck', /Impress|Slide/],
   ['PRISMA & StatCheck', 'PRISMA', /PRISMA/],
   ['3D shelf', '3D Paper Shelf', /3D|Shelf/],
   ['Citation Galaxy', 'Citation Galaxy', /Galaxy/],
@@ -21,6 +23,14 @@ const SURFACES: [string, string, RegExp][] = [
   ['BibTeX Sniffer', 'Open Qiqqa BibTeX Sniffer Wizard', /Sniffer/],
 ];
 
+// Markup that was escaped by mistake shows up as visible tags or entities.
+async function visibleMarkup(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const text = (document.querySelector('#dtl-root') as HTMLElement | null)?.innerText ?? '';
+    return text.match(/<\/?(?:div|span|svg|path|rect|circle|line|text|g|li|ul|td|tr|th|button|strong|em|p|br|h[1-6])(?=[\s>/])|&(?:lt|gt|amp|quot|#\d+);/)?.[0] ?? '';
+  });
+}
+
 test('every suite renders accessibly at this persona viewport', async ({ page, pageErrors }) => {
   await boot(page);
   const problems: string[] = [];
@@ -31,11 +41,7 @@ test('every suite renders accessibly at this persona viewport', async ({ page, p
     if (!tabText.test(activeTitles)) problems.push(`${label}: palette opened "${activeTitles}" instead`);
     const r = await audit(page);
     problems.push(...accessibilityProblems(r, label));
-    // Markup that was escaped by mistake shows up as visible tags or entities.
-    const leaked = await page.evaluate(() => {
-      const text = (document.querySelector('#dtl-root') as HTMLElement | null)?.innerText ?? '';
-      return text.match(/<\/?(?:div|span|svg|path|rect|circle|line|text|g|li|ul|td|tr|th|button|strong|em|p|br|h[1-6])(?=[\s>/])|&(?:lt|gt|amp|quot|#\d+);/)?.[0] ?? '';
-    });
+    const leaked = await visibleMarkup(page);
     if (leaked) problems.push(`${label}: escaped markup is visible as text ("${leaked}")`);
     // Re-audit with every scroll area scrolled to the bottom, so content below the fold is checked too.
     const scrolled = await page.evaluate(() => {
@@ -141,6 +147,7 @@ test('daylight and nocturnal themes both pass contrast on Home and Library', asy
     await page.reload();
     await page.waitForTimeout(500);
     expectAccessible(await audit(page), `Home · ${themeId}`);
+    expect(await visibleMarkup(page), `Home · ${themeId}: escaped markup is visible as text`).toBe('');
     await runPaletteAction(page, 'Open Active Research Library');
     expectAccessible(await audit(page), `Library · ${themeId}`);
   }

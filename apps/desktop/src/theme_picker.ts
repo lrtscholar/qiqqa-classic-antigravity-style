@@ -71,7 +71,7 @@ export function renderThemeGallery(opts: {
       <input type="search" data-tg-search aria-label="Search themes by name, style or source" placeholder="Search ${ALL_THEMES.length} themes: paper, retro, clay, dark…" value="${opts.query ?? ''}" />
       ${(['all', 'light', 'dark'] as const).map(
         (s) =>
-          html`<button type="button" class="aug-small-btn ${scheme === s ? 'primary' : ''}" data-tg-scheme="${s}" aria-pressed="${scheme === s}">${s === 'all' ? 'All' : s === 'light' ? 'Light' : 'Dark'}</button>`
+          html`<button type="button" class="aug-small-btn ${scheme === s ? 'primary' : ''}" data-tg-scheme="${s}" aria-pressed="${String(scheme === s)}">${s === 'all' ? 'All' : s === 'light' ? 'Light' : 'Dark'}</button>`
       )}
       <span class="q-tg-count" data-tg-count aria-live="polite"></span>
     </div>
@@ -82,7 +82,7 @@ export function renderThemeGallery(opts: {
           ${g.themes.map(
             (t) => html`<button type="button" class="q-theme-card-btn q-tg-card ${opts.activeId === t.id ? 'active' : ''}"
               data-${opts.dataAttr}="${t.id}" data-tg-card="${t.id}" tabindex="-1" data-tg-text="${searchText(t)}" data-tg-scheme-of="${t.scheme}"
-              aria-pressed="${opts.activeId === t.id}"
+              aria-pressed="${String(opts.activeId === t.id)}"
               title="${themeLabel(t)}${t.inspiredBy ? ` · inspired by ${t.inspiredBy}` : ''}">
               ${previewHtml(t)}
               <span class="q-theme-card-lbl">${themeLabel(t)}</span>
@@ -257,9 +257,10 @@ export function bindThemeGallery(
   });
   gallery.addEventListener('keydown', (e) => {
     const card = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-tg-card]');
+    // Escape restores the saved theme. In the drawer, the drawer's own capture-phase Escape handler runs first
+    // and closes it (which also restores); this branch serves hosts without one, such as Configuration.
     if (e.key === 'Escape' && previewing) {
       e.preventDefault();
-      e.stopPropagation();
       revert();
       return;
     }
