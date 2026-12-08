@@ -71,9 +71,12 @@ export function canUndoClipStack(): string | null {
 
 export interface UndoOutcome {
   label: string;
-  /** Clips that were not put back separately because the same passage was captured again
-   * since; their note, tags and pin were folded into that clip instead. */
-  keptAsDuplicate: number;
+  /** Removed clips folded into a newer capture of the same passage instead of coming back twice. */
+  folded: number;
+  /** Edits whose text was kept because the edited passage was captured again since. */
+  keptEditText: number;
+  /** Oldest unpinned clips dropped to stay within the stack size limit. */
+  evicted: number;
 }
 
 /**
@@ -85,7 +88,7 @@ export function undoClipStack(): UndoOutcome | null {
   if (!last) return null;
   const res = revertClipChange(getClipStack(), last.change);
   commitClipStack(res.state);
-  return { label: last.label, keptAsDuplicate: res.keptAsDuplicate };
+  return { label: last.label, folded: res.folded, keptEditText: res.keptEditText, evicted: res.evicted };
 }
 
 export type CaptureOutcome = AddClipResult & { saved: boolean };

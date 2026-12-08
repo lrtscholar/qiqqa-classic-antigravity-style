@@ -292,12 +292,17 @@ function wire(
   $('cs-undo')?.addEventListener('click', () => {
     const res = undoClipStack();
     if (!res) return;
-    const n = res.keptAsDuplicate;
-    ctx.onToast(
-      n
-        ? `Undid: ${res.label}. ${n === 1 ? 'One passage was' : `${n} passages were`} captured again since, so ${n === 1 ? 'its' : 'their'} note and tags went to the newer clip instead of a duplicate.`
-        : `Undid: ${res.label}`
-    );
+    const parts = [`Undid: ${res.label}.`];
+    if (res.folded) {
+      parts.push(
+        res.folded === 1
+          ? 'That passage was captured again since, so its note, tags and paper details went to the newer clip.'
+          : `${res.folded} passages were captured again since, so their notes, tags and paper details went to the newer clips.`
+      );
+    }
+    if (res.keptEditText) parts.push('The edited text was captured again since, so it was kept; note and tags were reverted.');
+    if (res.evicted) parts.push(`The stack is full, so the ${res.evicted === 1 ? 'oldest unpinned clip was' : `${res.evicted} oldest unpinned clips were`} removed.`);
+    ctx.onToast(parts.join(' '));
   });
   $('cs-clear')?.addEventListener('click', () => {
     const n = getClipStack().clips.filter((c) => !c.pinned).length;

@@ -70,6 +70,8 @@ export interface Clip {
   createdAt: number;
   /** Where the copy happened (Reader, Notes, CPU AI Lab, …). */
   origin: string;
+  /** How often Skip duplicates merged a new capture of this passage into the clip. */
+  recaptures?: number;
 }
 
 export type ClipInput = Partial<Omit<Clip, 'id' | 'createdAt' | 'text'>> & { text: string };
@@ -177,6 +179,7 @@ export function parseClipStackState(v: unknown): ClipStackState | null {
       pinned: c.pinned === true,
       createdAt: numOrNull(c.createdAt) ?? 0,
       origin: str(c.origin),
+      ...(typeof c.recaptures === 'number' && c.recaptures > 0 ? { recaptures: Math.floor(c.recaptures) } : {}),
     });
   }
   const ids = new Set(clips.map((c) => c.id));
@@ -253,6 +256,7 @@ export function addClip(state: ClipStackState, input: ClipInput, now: number, id
         contentType: twin.contentType === 'text' && type !== 'text' ? type : twin.contentType,
         origin: twin.origin || input.origin || '',
         createdAt: now,
+        recaptures: (twin.recaptures ?? 0) + 1,
         tags: Array.from(new Set([...twin.tags, ...(input.tags ?? [])])),
       };
       const clips = [...state.clips.filter((c) => c.id !== twin.id), moved];
@@ -309,8 +313,8 @@ export function removeClips(state: ClipStackState, ids: Iterable<string>): ClipS
 export interface ClipChange {
   /** Clips the change removed (deleted, cleared or merged away), as they were. */
   removed: Clip[];
-  /** Ids of clips the change created (a merge result). */
-  created: string[];
+  /** Clips the change created (a merge result), as they were right after it. */
+  created: Clip[];
   /** Clips the change edited, as they were before and right after the edit. */
   edited: { before: Clip; after: Clip }[];
   /** Clip order before the change, used to put removed clips back where they were. */
@@ -341,7 +345,7 @@ export function diffClipChange(before: ClipStackState, after: ClipStackState): C
   const beforeIds = new Set(before.clips.map((c) => c.id));
   return {
     removed: before.clips.filter((c) => !afterById.has(c.id)),
-    created: after.clips.filter((c) => !beforeIds.has(c.id)).map((c) => c.id),
+    created: after.clips.filter((c) => !beforeIds.has(c.id)),
     edited: before.clips.flatMap((c) => {
       const a = afterById.get(c.id);
       return a !== undefined && a !== c ? [{ before: c, after: a }] : [];
@@ -359,25 +363,86 @@ export function diffClipChange(before: ClipStackState, after: ClipStackState): C
  * clip whose passage was captured again is not restored twice. Clips over MAX_CLIPS are trimmed
  * oldest-unpinned first, preferring clips that were not just restored.
  */
-export function revertClipChange(
-  now: ClipStackState,
-  change: ClipChange
-): { state: ClipStackState; restored: number; keptAsDuplicate: number } {
-  const created = new Set(change.created);
+export interface RevertOutcome {
+  state: ClipStackState;
+  /** Removed clips put back as separate clips. */
+  restored: number;
+  /** Removed clips whose passage was captured again: folded into that clip instead. */
+  folded: number;
+  /** Edits whose text was kept because the passage was captured again since. */
+  keptEditText: number;
+  /** Clips dropped to stay within MAX_CLIPS (oldest unpinned first). */
+  evicted: number;
+}
+
+/** Fills empty provenance on `into` from `from` (as the duplicate path of addClip does). */
+function fillProvenance(into: Clip, from: Clip): Clip {
+  return {
+    ...into,
+    sourceDocId: into.sourceDocId ?? from.sourceDocId,
+    citekey: into.citekey || from.citekey,
+    authors: into.authors || from.authors,
+    year: into.year ?? from.year,
+    title: into.title || from.title,
+    venue: into.venue || from.venue,
+    page: into.page ?? from.page,
+    pageEnd: into.page != null ? into.pageEnd : from.pageEnd,
+    highlightColor: into.highlightColor ?? from.highlightColor,
+    imageDataUrl: into.imageDataUrl ?? from.imageDataUrl,
+    contentType: into.contentType === 'text' && from.contentType !== 'text' ? from.contentType : into.contentType,
+    note: into.note || from.note,
+    tags: Array.from(new Set([...into.tags, ...from.tags])),
+    pinned: into.pinned || from.pinned,
+  };
+}
+
+function changedSince(cur: Clip, snap: Clip): boolean {
+  return (
+    cur.pinned !== snap.pinned ||
+    cur.note !== snap.note ||
+    cur.tags.join('\u0000') !== snap.tags.join('\u0000') ||
+    (cur.recaptures ?? 0) !== (snap.recaptures ?? 0)
+  );
+}
+
+/**
+ * Reverts one recorded change on top of the current state, touching only what that change did:
+ * removed clips come back at their old place, clips the change created go, and for an edit only
+ * the fields the edit changed are put back (a field changed again since is left alone; tags the
+ * edit added are removed and tags it removed come back, other tags stay). Everything done since
+ * (new captures, pins, tags, reordering, settings) is kept:
+ * - a merge result that was pinned, noted, tagged or captured again since hands its pin, note
+ *   and tags to the first original it came from;
+ * - with Skip duplicates on, a removed clip whose passage was captured again is folded into that
+ *   clip (note, tags, pin and any missing paper details) instead of coming back twice, and an
+ *   edit whose new text was captured again keeps that text.
+ * Over MAX_CLIPS, the oldest unpinned clips (by capture time) make room.
+ */
+export function revertClipChange(now: ClipStackState, change: ClipChange): RevertOutcome {
+  const createdById = new Map(change.created.map((c) => [c.id, c]));
   const editedById = new Map(change.edited.map((e) => [e.before.id, e]));
   const keysOf = (cs: Clip[], except?: string) =>
     new Set(cs.filter((c) => c.id !== except).map((c) => dedupeKey(c.text, c.sourceDocId)));
-  let keptAsDuplicate = 0;
-  let clips = now.clips.filter((c) => !created.has(c.id));
+  let keptEditText = 0;
+  let folded = 0;
+  // A merge result changed since the merge passes its pin, note and tags on.
+  const handOver: Clip[] = [];
+  let clips = now.clips.filter((c) => {
+    const snap = createdById.get(c.id);
+    if (!snap) return true;
+    if (changedSince(c, snap)) handOver.push(c);
+    return false;
+  });
   clips = clips.map((c, _i, all) => {
     const e = editedById.get(c.id);
     if (!e) return c;
     // Keep the current text when the edited passage was captured again since (Skip duplicates
     // merged that capture into this clip), or when the old text now lives in another clip.
-    const recaptured = c.createdAt > e.after.createdAt;
+    const recaptured = (c.recaptures ?? 0) > (e.after.recaptures ?? 0);
     const oldTextElsewhere = now.dedupe && keysOf(all, c.id).has(dedupeKey(e.before.text, c.sourceDocId));
-    if (e.before.text !== e.after.text && (recaptured || oldTextElsewhere)) keptAsDuplicate++;
-    return revertEdit(c, e.before, e.after, recaptured || Boolean(oldTextElsewhere));
+    const keep = recaptured || Boolean(oldTextElsewhere);
+    if (keep && e.before.text !== e.after.text) keptEditText++;
+    return revertEdit(c, e.before, e.after, keep);
   });
   const present = new Set(clips.map((c) => c.id));
   const orderIdx = new Map(change.order.map((id, i) => [id, i]));
@@ -390,20 +455,8 @@ export function revertClipChange(
       back.push(c);
       continue;
     }
-    // The passage was captured again: fold the removed clip's note, tags and pin into that clip
-    // instead of adding a duplicate.
-    const twin = clips[twinIdx];
-    clips = clips.map((x, i) =>
-      i === twinIdx
-        ? {
-            ...twin,
-            note: twin.note || c.note,
-            tags: Array.from(new Set([...twin.tags, ...c.tags])),
-            pinned: twin.pinned || c.pinned,
-          }
-        : x
-    );
-    keptAsDuplicate++;
+    clips = clips.map((x, i) => (i === twinIdx ? fillProvenance(x, c) : x));
+    folded++;
   }
   for (const clip of back) {
     // Insert after the nearest earlier neighbour (in the old order) that is still here.
@@ -418,14 +471,34 @@ export function revertClipChange(
     }
     clips = [...clips.slice(0, insertAt), clip, ...clips.slice(insertAt)];
   }
-  const restoredIds = new Set(back.map((c) => c.id));
+  if (handOver.length && back.length) {
+    const firstId = back[0].id;
+    clips = clips.map((c) => {
+      if (c.id !== firstId) return c;
+      let out = c;
+      for (const h of handOver) {
+        out = {
+          ...out,
+          pinned: out.pinned || h.pinned,
+          note: [out.note, h.note].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' · '),
+          tags: Array.from(new Set([...out.tags, ...h.tags])),
+        };
+      }
+      return out;
+    });
+  }
+  let evicted = 0;
   while (clips.length > MAX_CLIPS) {
-    let idx = clips.findIndex((c) => !c.pinned && !restoredIds.has(c.id));
-    if (idx < 0) idx = clips.findIndex((c) => !c.pinned);
+    let idx = -1;
+    for (let i = 0; i < clips.length; i++) {
+      if (clips[i].pinned) continue;
+      if (idx < 0 || clips[i].createdAt < clips[idx].createdAt) idx = i;
+    }
     if (idx < 0) break;
     clips = clips.filter((_, i) => i !== idx);
+    evicted++;
   }
-  return { state: pruneQueue({ ...now, clips }), restored: back.length, keptAsDuplicate };
+  return { state: pruneQueue({ ...now, clips }), restored: back.length, folded, keptEditText, evicted };
 }
 
 /** True when saving `patch` would leave the clip's text, note and tags as they are. */

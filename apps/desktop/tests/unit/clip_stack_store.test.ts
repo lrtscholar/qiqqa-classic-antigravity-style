@@ -197,7 +197,7 @@ test('undo of an edit keeps the text when the edited passage was captured again 
   const again = captureClip({ text: 'Edited passage Y.', citekey: 'k0', page: 1 }, 9000).clip!;
   assert.equal(again.id, a, 'Skip duplicates merged the capture into the edited clip');
   const res = undoClipStack();
-  assert.equal(res?.keptAsDuplicate, 1);
+  assert.equal(res?.keptEditText, 1);
   assert.equal(getClipStack().clips.find((x) => x.id === a)?.text, 'Edited passage Y.');
 });
 
@@ -216,7 +216,7 @@ test('undo of a delete folds the note and tags into a clip that re-captured the 
   commitClipStack(removeClips(getClipStack(), [b]), 'delete clip');
   const again = captureClip({ text: 'Passage number 2 about routines.', citekey: 'k1', page: 2 }, 9000).clip!;
   const res = undoClipStack();
-  assert.equal(res?.keptAsDuplicate, 1);
+  assert.equal(res?.folded, 1);
   const twin = getClipStack().clips.find((x) => x.id === again.id)!;
   assert.equal(twin.note, 'key point');
   assert.deepEqual(twin.tags, ['method']);
@@ -235,4 +235,54 @@ test('folio:clip createdAt is used when valid and not in the future', () => {
   assert.equal(clipTimeFromEvent('2027-01-01T00:00:00Z', now), now);
   assert.equal(clipTimeFromEvent('not a date', now), now);
   assert.equal(clipTimeFromEvent(12345, now), now);
+});
+
+test('undo of a delete fills paper details into a plain re-capture of the passage', () => {
+  captureClip({ text: 'Absorptive capacity matters.', citekey: 'smith2020', authors: 'Smith, Jane', year: 2020, page: 7 }, 100);
+  const id = getClipStack().clips[0].id;
+  commitClipStack(removeClips(getClipStack(), [id]), 'delete clip');
+  const again = captureClip({ text: 'Absorptive capacity matters.' }, 200).clip!;
+  undoClipStack();
+  const c = getClipStack().clips.find((x) => x.id === again.id)!;
+  assert.equal(getClipStack().clips.length, 1);
+  assert.equal(c.citekey, 'smith2020');
+  assert.equal(c.page, 7);
+  assert.equal(c.year, 2020);
+});
+
+test('over the size limit, undo drops the oldest clips, not the newest captures', () => {
+  let s = createClipStackState();
+  for (let i = 0; i < MAX_CLIPS; i++) s = addClip(s, { text: `old clip ${i}` }, i, `c${i}`).state;
+  commitClipStack(s);
+  commitClipStack(clearUnpinned(getClipStack()), 'clear');
+  const fresh: string[] = [];
+  for (let i = 0; i < 10; i++) fresh.push(captureClip({ text: `new capture ${i}` }, 100_000 + i).clip!.id);
+  const res = undoClipStack();
+  assert.equal(res?.evicted, 10);
+  const ids = new Set(getClipStack().clips.map((c) => c.id));
+  assert.equal(ids.size, MAX_CLIPS);
+  for (const id of fresh) assert.ok(ids.has(id), 'new captures survive');
+  assert.ok(!ids.has('c0') && !ids.has('c9') && ids.has('c10'));
+});
+
+test('undo of a merge hands a later pin, note and tags to the first original', () => {
+  const [a, b] = seed(2);
+  commitClipStack(mergeClips(getClipStack(), [a, b], 5000, 'm1', '\n\n'), 'merge 2 clips');
+  commitClipStack(updateClip(getClipStack(), 'm1', { pinned: true, note: 'merged note', tags: ['key'] }));
+  undoClipStack();
+  const s = getClipStack();
+  assert.ok(!s.clips.some((c) => c.id === 'm1'));
+  const ca = s.clips.find((c) => c.id === a)!;
+  assert.equal(ca.pinned, true);
+  assert.equal(ca.note, 'merged note');
+  assert.deepEqual(ca.tags, ['key']);
+});
+
+test('edit undo keeps re-captured text even when the capture carries an older time', () => {
+  const [a] = seed(1);
+  commitClipStack(updateClip(getClipStack(), a, { text: 'Edited passage Z.' }), 'edit clip');
+  captureClip({ text: 'Edited passage Z.', citekey: 'k0', page: 1 }, 1); // older than the clip
+  const res = undoClipStack();
+  assert.equal(res?.keptEditText, 1);
+  assert.equal(getClipStack().clips.find((x) => x.id === a)?.text, 'Edited passage Z.');
 });
