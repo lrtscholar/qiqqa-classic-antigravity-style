@@ -349,3 +349,51 @@ test('REML τ² and pooled estimate match metafor on the BCG vaccine trials', ()
   assert.ok(Math.abs(dl.tau2 - 0.3088) < 1e-4);
   assert.equal(remlTau2([{ yi: 0.1, sei: 0.2 }], 0), 0);
 });
+
+test('meta-regression matches metafor (DL) on the BCG trials with latitude', async () => {
+  const { metaRegression, trimAndFill } = await import('../../src/office_meta_extra');
+  const D = [[4, 119, 11, 128], [6, 300, 29, 274], [3, 228, 11, 209], [62, 13536, 248, 12619], [33, 5036, 47, 5761], [180, 1361, 372, 1079], [8, 2537, 10, 619], [505, 87886, 499, 87892], [29, 7470, 45, 7232], [17, 1699, 65, 1600], [186, 50448, 141, 27197], [5, 2493, 3, 2338], [27, 16886, 29, 17825]];
+  const ablat = [44, 55, 42, 52, 13, 44, 19, 13, 27, 42, 18, 33, 33];
+  const items = D.map(([a, b, c, d], i) => ({
+    id: String(i), label: String(i), subgroup: '', x: ablat[i],
+    yi: Math.log((a / (a + b)) / (c / (c + d))),
+    sei: Math.sqrt(1 / a - 1 / (a + b) + 1 / c - 1 / (c + d)),
+  }));
+  // metafor: rma(yi, vi, mods = ~ ablat, method = "DL"): QE = 30.7331, τ² = 0.0633, b0 = 0.2595, b1 = −0.0292 (SE 0.0067).
+  const tau2Total = runPoolCore(items, 'random_dl', 0).tau2;
+  const reg = metaRegression(items, 'random_dl', tau2Total);
+  assert.ok(reg);
+  assert.ok(Math.abs(reg.qE - 30.7331) < 1e-3);
+  assert.ok(Math.abs(reg.tau2Res - 0.0633) < 1e-4);
+  assert.ok(Math.abs(reg.intercept - 0.2595) < 1e-4);
+  assert.ok(Math.abs(reg.slope - -0.02923) < 1e-5);
+  assert.ok(Math.abs(reg.seSlope - 0.006733) < 1e-5);
+  assert.equal(metaRegression(items.map((it) => ({ ...it, x: 1 })), 'random_dl', tau2Total), null);
+
+  // Trim-and-fill: a symmetric funnel needs nothing; removing the small negative studies is detected.
+  const sym = [-0.2, 0.2, -0.1, 0.1, 0, -0.3, 0.3].map((yi, i) => ({ id: String(i), label: String(i), subgroup: '', yi, sei: [0.3, 0.3, 0.2, 0.2, 0.1, 0.4, 0.4][i] }));
+  assert.equal(trimAndFill(sym, 'fixed_iv', 0)?.k0, 0);
+  const skew = [0.05, 0.1, 0.0, 0.35, 0.5, 0.6, 0.75, 0.9].map((yi, i) => ({ id: String(i), label: String(i), subgroup: '', yi, sei: [0.05, 0.08, 0.07, 0.2, 0.25, 0.3, 0.35, 0.4][i] }));
+  const tf = trimAndFill(skew, 'fixed_iv', 0);
+  assert.ok(tf);
+  assert.equal(tf.side, 'left');
+  assert.ok(tf.k0 >= 1);
+  assert.equal(tf.filled.length, tf.k0);
+  assert.ok(tf.pooled < runPoolCore(skew, 'fixed_iv', 0).pooled);
+  assert.equal(trimAndFill(skew.slice(0, 2), 'fixed_iv', 0), null);
+});
+
+test('ROBINS-I overall follows the most severe domain and can only be raised', async () => {
+  const { emptyRobinsRow, robinsCsv, robinsOverall } = await import('../../src/office_robins');
+  const r = emptyRobinsRow('r1');
+  assert.equal(robinsOverall(r), 'NI');
+  r.domains.confounding = 'Serious';
+  r.domains.missing = 'Moderate';
+  assert.equal(robinsOverall(r), 'Serious');
+  r.overallOverride = 'Moderate';
+  assert.equal(robinsOverall(r), 'Serious', 'an override below the worst domain is ignored');
+  r.overallOverride = 'Critical';
+  assert.equal(robinsOverall(r), 'Critical');
+  r.study = '=cmd';
+  assert.match(robinsCsv([r]), /^"Study","D1 Confounding",.*\n"'=cmd","Serious","No info","No info","No info","Moderate","No info","No info","Critical"$/);
+});

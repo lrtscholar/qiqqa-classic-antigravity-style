@@ -206,6 +206,25 @@ export type PrismaSubTab = 'prisma_flow' | 'screening_rob2' | 'meta_analysis' | 
 export type ProtocolFrameworkId = 'PICO' | 'SPIDER' | 'CIMO';
 export type RoBJudgment = 'Low' | 'SomeConcerns' | 'High';
 
+/** ROBINS-I judgements; NI = no information. */
+export type RobinsIJudgment = 'NI' | 'Low' | 'Moderate' | 'Serious' | 'Critical';
+
+export interface RobinsIRow {
+  id: string;
+  study: string;
+  domains: {
+    confounding: RobinsIJudgment;
+    selection: RobinsIJudgment;
+    classification: RobinsIJudgment;
+    deviations: RobinsIJudgment;
+    missing: RobinsIJudgment;
+    measurement: RobinsIJudgment;
+    reporting: RobinsIJudgment;
+  };
+  /** A more severe overall judgement than the worst domain, set by hand; null follows the domains. */
+  overallOverride: RobinsIJudgment | null;
+}
+
 export interface PrismaExclusionReason {
   reason: string;
   count: number;
@@ -262,6 +281,8 @@ export interface MetaStudyRow {
   /** Events in the treatment and control arms (binary_2x2 rows; n1 and n2 are the arm totals). */
   e1?: number;
   e2?: number;
+  /** Study-level moderator for meta-regression (for example mean age or latitude); unset when unknown. */
+  moderator?: number;
   /** Where the numbers came from (for rows imported from the Synthesis Matrix). */
   source?: string;
 }
@@ -296,10 +317,14 @@ export interface PrismaStatsState {
   kappaC: number; // R1 Exc, R2 Inc
   kappaD: number; // R1 Exc, R2 Exc
   rob2Rows: RoB2StudyRow[];
+  /** ROBINS-I rows for non-randomised studies (absent in older saved states). */
+  robinsRows?: RobinsIRow[];
   /** random_dl = DerSimonian–Laird τ², random_reml = restricted maximum-likelihood τ², fixed_iv = fixed effect. */
   metaModel: MetaModel;
   /** Confidence interval for the random-effects mean: z (Wald) or Knapp–Hartung t. */
   metaCi?: 'z' | 'hk';
+  /** Name of the meta-regression moderator column. */
+  metaModeratorLabel?: string;
   metaMeasureLabel: string;
   metaNullValue: number;
   metaStudies: MetaStudyRow[];

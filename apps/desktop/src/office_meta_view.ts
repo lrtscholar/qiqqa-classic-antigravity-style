@@ -9,6 +9,7 @@ import { isSampleContent, markSampleSvg, saveState } from './office_state';
 import type { AcademicOfficeStatsCtx, MetaStudyRow, OfficeStatsPersistedState } from './office_types';
 import { uid } from './office_util';
 import { html, rawHtml, setHtml } from './html_util';
+import { metaRegression, trimAndFill } from './office_meta_extra';
 import { planMatrixImport, rankMatrixColumns, type EffectFamily } from './meta_import';
 
 const MEASURE_LABEL: Record<EffectFamily, string> = META_SCALE_LABEL;
@@ -50,6 +51,14 @@ export function renderMetaAnalysisTab(
     ps.metaCi ?? 'z'
   );
   const isRandom = ps.metaModel !== 'fixed_iv';
+  const pooledRows = ps.metaStudies.filter((st) => !meta.scaleConflict && st.included && isMetaStudyComplete(st));
+  const poolItems = pooledRows.map((st) => ({ id: st.id, label: metaStudyLabel(st), subgroup: st.subgroup, ...resolveHedgesGFromRaw(st) }));
+  const tf = trimAndFill(poolItems, ps.metaModel, ps.metaNullValue);
+  const modLabel = ps.metaModeratorLabel?.trim() || 'Moderator';
+  const regItems = pooledRows
+    .map((st, i) => ({ ...poolItems[i], x: st.moderator }))
+    .filter((it): it is (typeof poolItems)[number] & { x: number } => typeof it.x === 'number' && Number.isFinite(it.x));
+  const reg = metaRegression(regItems, ps.metaModel, meta.tau2);
   const hk = isRandom && ps.metaCi === 'hk';
   const modelLabel = isRandom ? `${ps.metaModel === 'random_reml' ? 'REML' : 'DerSimonian–Laird'} Random-Effects${hk ? ', Knapp–Hartung CI' : ''}` : 'Inverse-Variance Fixed-Effect';
   const metaIsSample = isSampleContent();
@@ -96,7 +105,7 @@ export function renderMetaAnalysisTab(
             <tr>
               <th>Use</th><th>Author</th><th>Year</th><th>Subgroup</th><th>Input Mode</th>
               <th>Direct yi / SE (or Raw M1,SD1,N1 vs M2,SD2,N2)</th>
-              <th>Resolved yi (SE)</th><th>Del</th>
+              <th>Resolved yi (SE)</th><th><input class="aos-input" id="aos-m-modlabel" style="width:90px;padding:2px 4px;" value="${modLabel}" aria-label="Moderator name" title="Name of the meta-regression moderator"/></th><th>Del</th>
             </tr>
           </thead>
           <tbody>
@@ -134,6 +143,7 @@ export function renderMetaAnalysisTab(
                     }
                   </td>
                   <td style="font-family:monospace;">${isMetaStudyComplete(st) ? html`<strong>${fmtNum(res.yi, 3)}</strong> (${fmtNum(res.sei, 3)})` : html`<span class="aos-muted">needs numbers</span>`}</td>
+                  <td><input type="number" step="any" class="aos-input" style="width:70px;padding:2px 4px;" data-ms-mod="${idx}" value="${st.moderator ?? ''}" aria-label="${modLabel} for this study"/></td>
                   <td><button class="aos-btn aos-btn-sm" data-ms-del="${idx}" aria-label="Remove study" title="Remove study">×</button></td>
                 </tr>`;
               })
@@ -181,6 +191,28 @@ export function renderMetaAnalysisTab(
           <span class="aos-muted">(${isRandom ? 'random effects, separate τ² per subgroup' : 'fixed effect'})</span></div>`
           : html`<div class="aos-muted">Give studies a subgroup (for example a country or design) in the table above. With two or more subgroups, each subgroup's pooled estimate and Q<sub>between</sub> appear here.</div>`
       }
+    </div>
+
+    <div class="aos-grid-2">
+      <div class="aos-card" id="aos-m-trimfill">
+        <div class="aos-card-title"><span>Trim-and-Fill (Duval &amp; Tweedie, L0)</span></div>
+        ${
+          tf
+            ? html`<div>Estimated missing studies: <strong>${tf.k0}</strong> on the ${tf.side} side.</div>
+              <div>Adjusted pooled ${measureLabel}: ${fmtNum(tf.pooled, 3)} [${fmtNum(tf.ciLow, 3)}, ${fmtNum(tf.ciHigh, 3)}], p ${fmtP(tf.pValue)} (observed ${fmtNum(meta.pooled, 3)}).</div>
+              <div class="aos-muted" style="font-size:12px;margin-top:4px;">A sensitivity check, not a corrected estimate: asymmetry can come from heterogeneity as well as from missing studies.</div>`
+            : html`<div class="aos-muted">Needs 3 or more pooled studies.</div>`
+        }
+      </div>
+      <div class="aos-card" id="aos-m-metareg">
+        <div class="aos-card-title"><span>Meta-Regression on ${modLabel}</span></div>
+        ${
+          reg
+            ? html`<div>Slope = <strong>${fmtNum(reg.slope, 4)}</strong> (SE ${fmtNum(reg.seSlope, 4)}), z = ${fmtNum(reg.zSlope, 2)}, p ${fmtP(reg.pSlope)}; intercept ${fmtNum(reg.intercept, 3)} (SE ${fmtNum(reg.seIntercept, 3)}).</div>
+              <div>Residual heterogeneity: Q<sub>E</sub>(${reg.k - 2}) = ${fmtNum(reg.qE, 2)}, τ²<sub>res</sub> = ${fmtNum(reg.tau2Res, 4)}${isRandom ? html` (method of moments), R² = ${fmtNum(reg.r2Pct, 1)}%` : ''}; k = ${reg.k}.</div>`
+            : html`<div class="aos-muted">Type a ${modLabel} value for 3 or more pooled studies (with at least two different values) in the table above.</div>`
+        }
+      </div>
     </div>
 
     <div class="aos-card">
@@ -343,6 +375,22 @@ export function renderMetaAnalysisTab(
         rerenderAll();
       }
     });
+  });
+  stage.querySelectorAll<HTMLInputElement>('[data-ms-mod]').forEach((inp) => {
+    inp.addEventListener('change', () => {
+      const s = ps.metaStudies[Number(inp.dataset.msMod)];
+      if (!s) return;
+      const v = inp.value.trim() === '' ? NaN : Number(inp.value);
+      if (Number.isFinite(v)) s.moderator = v;
+      else delete s.moderator;
+      saveState(state);
+      rerenderAll();
+    });
+  });
+  stage.querySelector<HTMLInputElement>('#aos-m-modlabel')?.addEventListener('change', (e) => {
+    ps.metaModeratorLabel = (e.target as HTMLInputElement).value.trim().slice(0, 40);
+    saveState(state);
+    rerenderAll();
   });
   stage.querySelectorAll<HTMLButtonElement>('[data-ms-del]').forEach((btn) => {
     btn.addEventListener('click', () => {

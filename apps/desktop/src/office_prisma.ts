@@ -30,6 +30,7 @@ import type {
 import { uid } from './office_util';
 import { renderMetaAnalysisTab } from './office_meta_view';
 import { renderGioiaCard } from './office_gioia';
+import { renderRobinsCard, wireRobinsCard } from './office_robins';
 import { html, rawHtml, setHtml } from './html_util';
 
 /**
@@ -300,7 +301,7 @@ export function renderPrismaStatsSubSuite(
                     return html`<td><button class="aos-badge ${cls}" style="cursor:pointer;" data-rob-idx="${idx}" data-rob-f="${field}">${lbl}</button></td>`;
                   };
                   return html`<tr>
-                    <td><input class="aos-input" style="width:140px;padding:2px 5px;" data-rob-name="${idx}" value="${r.study}"/></td>
+                    <td><input class="aos-input" style="width:140px;padding:2px 5px;" data-rob-name="${idx}" value="${r.study}" placeholder="Author (year)" aria-label="Study"/></td>
                     ${cellBtn('d1Randomization')}
                     ${cellBtn('d2Deviations')}
                     ${cellBtn('d3MissingData')}
@@ -342,6 +343,7 @@ export function renderPrismaStatsSubSuite(
           <div>Landis &amp; Koch Benchmark: <span class="aos-badge aos-badge-ok">${kp.benchmark}</span> (Total N = ${kp.total})</div>
         </div>
       </div>
+      ${renderRobinsCard(ps)}
     `);
 
     const bindKp = (id: string, field: 'kappaA' | 'kappaB' | 'kappaC' | 'kappaD') => {
@@ -397,7 +399,7 @@ export function renderPrismaStatsSubSuite(
 
     stage.querySelector<HTMLButtonElement>('#aos-rob-add')?.addEventListener('click', () => {
       ps.rob2Rows.push({
-        id: uid('rob'), study: `Study ${ps.rob2Rows.length + 1} (2026)`,
+        id: uid('rob'), study: '',
         d1Randomization: 'Low', d2Deviations: 'Low', d3MissingData: 'Low', d4Measurement: 'Low', d5Reporting: 'Low', overall: 'Low',
       });
       saveState(state);
@@ -407,6 +409,10 @@ export function renderPrismaStatsSubSuite(
     stage.querySelector<HTMLButtonElement>('#aos-rob-dl')?.addEventListener('click', () => {
       triggerBlobDownload('cochrane_rob2_traffic_light.svg', robSvg, 'image/svg+xml;charset=utf-8');
       ctx.onToast('Downloaded Cochrane RoB 2 Traffic-Light & Summary SVG');
+    });
+    wireRobinsCard(stage, ps, () => {
+      saveState(state);
+      rerenderAll();
     });
     return;
   }

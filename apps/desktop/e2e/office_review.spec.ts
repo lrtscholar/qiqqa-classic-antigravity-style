@@ -204,3 +204,28 @@ test('Review: two reviewers, conflict resolution, full text and extraction', asy
   await expect(page.locator('[data-ex-cell]').first()).toHaveAttribute('aria-invalid', 'true');
   expect(pageErrors).toEqual([]);
 });
+
+test('Meta-analysis extras: REML, trim-and-fill, meta-regression; ROBINS-I', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'PRISMA');
+  await page.locator('[data-ptab="meta_analysis"]').click();
+  await page.locator('#aos-m-model').selectOption('random_reml');
+  await expect(page.locator('.aos-kpi-strip')).toContainText('τ² (REML)');
+  await expect(page.locator('#aos-m-trimfill')).toContainText('Estimated missing studies');
+  await expect(page.locator('#aos-m-metareg')).toContainText('Type a Moderator value');
+  const mods = page.locator('[data-ms-mod]');
+  for (const [i, v] of ['1', '2', '3'].entries()) {
+    await mods.nth(i).fill(v);
+    await mods.nth(i).press('Tab');
+  }
+  await expect(page.locator('#aos-m-metareg')).toContainText(/Slope = -?[\d.]+/);
+
+  await page.locator('[data-ptab="screening_rob2"]').click();
+  await page.locator('#aos-robins-add').click();
+  const conf = page.locator('[data-robins-d="confounding"]').first();
+  await conf.click(); // No info → Low
+  await conf.click(); // → Moderate
+  await conf.click(); // → Serious
+  await expect(page.locator('[data-robins-overall]').first()).toHaveText('Serious');
+  expect(pageErrors).toEqual([]);
+});
