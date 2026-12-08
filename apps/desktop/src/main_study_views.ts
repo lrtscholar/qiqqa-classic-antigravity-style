@@ -1,5 +1,6 @@
 // Flashcard (FSRS-6) view and the Review tab (citation network, screening queue).
-import { escapeHtml, getSelectedDoc, setToast, state } from './app_state';
+import { getSelectedDoc, setToast, state } from './app_state';
+import { html, rawHtml, setHtml } from './html_util';
 import type { AppState } from './app_state';
 import { shell } from './app_shell';
 import {
@@ -86,7 +87,7 @@ export function renderSrsView(container: HTMLElement) {
   const goodLbl = prev ? fmtDays(prev.good_days) : '';
   const easyLbl = prev ? fmtDays(prev.easy_days) : '';
 
-  container.innerHTML = `
+  setHtml(container, html`
     <div class="workspace-header">
       <div>
         <h1 class="workspace-title">Active Recall &amp; Incremental Reading</h1>
@@ -97,14 +98,14 @@ export function renderSrsView(container: HTMLElement) {
         <button class="btn" id="btn-import-apkg">Import Anki .apkg</button>
         <button class="btn" id="btn-export-apkg">Export Anki .apkg</button>
         <button class="btn" id="btn-push-ankiconnect">Push via AnkiConnect</button>
-        ${card ? `<button class="btn" id="btn-next-card">Skip (${state.srsIdx + 1}/${state.srsCards.length})</button>` : ''}
+        ${card ? html`<button class="btn" id="btn-next-card">Skip (${state.srsIdx + 1}/${state.srsCards.length})</button>` : ''}
       </div>
     </div>
 
     <div class="srs-stage">
       ${
         state.srsShowCreator
-          ? `
+          ? html`
         <div class="inline-form-card">
           <div style="display:flex;justify-content:space-between;align-items:center;">
             <strong style="font-size:13px;">Create New FSRS Flashcard</strong>
@@ -127,22 +128,22 @@ export function renderSrsView(container: HTMLElement) {
 
       ${
         card
-          ? `
+          ? html`
         <div class="srs-card-box">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
             <span class="kind-chip kind-epub">${card.card_kind.replace('_', ' ')}</span>
             <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--accent-portal);">
-              Anchor: ${escapeHtml(card.source_label)}
+              Anchor: ${card.source_label}
             </span>
           </div>
 
           <div style="font-family:var(--font-serif);font-size:19px;line-height:1.5;margin-bottom:14px;">
-            ${escapeHtml(card.front)}
+            ${card.front}
           </div>
 
           ${
             card.occlusion_labels
-              ? `
+              ? html`
             <div class="occlusion-diagram">
               <div style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);margin-bottom:10px;">
                 IMAGE OCCLUSION MASK (Click masked boxes to reveal labels):
@@ -151,9 +152,8 @@ export function renderSrsView(container: HTMLElement) {
                 ${card.occlusion_labels
                   .map((lbl, idx) => {
                     const open = state.revealedOcclusions.has(idx) || state.srsShowAnswer;
-                    return `<span class="occlusion-mask ${open ? 'revealed' : ''}" data-occ="${idx}">${open ? escapeHtml(lbl) : `[ Occluded #${idx + 1} ]`}</span>`;
-                  })
-                  .join(' → ')}
+                    return html`${idx > 0 ? ' → ' : ''}<span class="occlusion-mask ${open ? 'revealed' : ''}" data-occ="${idx}">${open ? lbl : html`[ Occluded #${idx + 1} ]`}</span>`;
+                  })}
               </div>
             </div>
           `
@@ -162,10 +162,10 @@ export function renderSrsView(container: HTMLElement) {
 
           ${
             state.srsShowAnswer
-              ? `
+              ? html`
             <hr style="border:none;border-top:1px solid var(--border-hairline);margin:16px 0;" />
             <div style="font-family:var(--font-serif);font-size:16px;color:var(--ink-secondary);line-height:1.6;">
-              ${escapeHtml(card.back)}
+              ${card.back}
             </div>
             <div class="rating-bar">
               <button class="rating-btn" data-rate="1"><strong>1 · Again</strong><span>${againLbl}</span></button>
@@ -174,7 +174,7 @@ export function renderSrsView(container: HTMLElement) {
               <button class="rating-btn" data-rate="4"><strong>4 · Easy</strong><span>${easyLbl}</span></button>
             </div>
           `
-              : `
+              : html`
             <div style="margin-top:18px;">
               <button class="btn btn-primary" id="btn-reveal-ans" style="width:100%;justify-content:center;padding:10px;">
                 Show answer and FSRS-6 intervals
@@ -189,10 +189,10 @@ export function renderSrsView(container: HTMLElement) {
           </div>
         </div>
       `
-          : `<div class="srs-card-box">No flashcards are due right now. Click <strong>+ New Card</strong> or highlight a passage in the Reader to make one.</div>`
+          : html`<div class="srs-card-box">No flashcards are due right now. Click <strong>+ New Card</strong> or highlight a passage in the Reader to make one.</div>`
       }
     </div>
-  `;
+  `);
 
   document.getElementById('btn-toggle-creator')?.addEventListener('click', () => {
     state.srsShowCreator = !state.srsShowCreator;
@@ -444,7 +444,7 @@ export function renderReviewView(container: HTMLElement) {
     expedition: 'Deterministic Spherical K-Means + c-TF-IDF + YAKE Whitelist/Blacklist',
   };
 
-  container.innerHTML = `
+  setHtml(container, html`
     <div class="workspace-header">
       <div>
         <h1 class="workspace-title">${titleMap[state.reviewSubtab]}</h1>
@@ -453,7 +453,7 @@ export function renderReviewView(container: HTMLElement) {
       <div class="toolbar">
         ${
           state.reviewSubtab === 'elas'
-            ? `
+            ? html`
           <select id="elas-model-select" class="select-ctrl">
             <option value="elas_ultra" ${state.screeningModelPreset === 'elas_ultra' ? 'selected' : ''}>Model: ELAS-Ultra (Linear SVM)</option>
             <option value="naive_bayes" ${state.screeningModelPreset === 'naive_bayes' ? 'selected' : ''}>Model: TF-IDF Naive Bayes</option>
@@ -464,9 +464,9 @@ export function renderReviewView(container: HTMLElement) {
         }
         ${
           state.reviewSubtab === 'citations'
-            ? `<button class="btn" id="btn-link-manual-cit">+ Link Papers</button>${
+            ? html`<button class="btn" id="btn-link-manual-cit">+ Link Papers</button>${
                 selDoc
-                  ? `<button class="btn btn-primary" id="btn-fetch-live-cits">Fetch Citations for @${escapeHtml(selDoc.citekey)}</button>`
+                  ? html`<button class="btn btn-primary" id="btn-fetch-live-cits">Fetch Citations for @${selDoc.citekey}</button>`
                   : ''
               }`
             : ''
@@ -479,27 +479,27 @@ export function renderReviewView(container: HTMLElement) {
 
     ${
       state.reviewSubtab === 'elas'
-        ? `
+        ? html`
       <div class="split-library">
         <div class="pane" style="padding:20px 26px;">
           ${
             nextDoc
-              ? `
+              ? html`
             <div class="srs-card-box">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
                 <span class="kind-chip kind-pdf">ELAS PRIORITY SCORE: ${(nextDoc.score * 100).toFixed(0)}%</span>
-                <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">${escapeHtml(nextDoc.venue)} (${nextDoc.year || 'n.d.'})</span>
+                <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">${nextDoc.venue} (${nextDoc.year || 'n.d.'})</span>
               </div>
-              <h2 style="font-family:var(--font-serif);margin:0 0 6px;">${escapeHtml(nextDoc.title)}</h2>
-              <div style="font-size:12px;color:var(--ink-muted);margin-bottom:12px;">${escapeHtml(nextDoc.authors)}</div>
-              <p style="font-family:var(--font-serif);font-size:15px;line-height:1.65;">${escapeHtml(nextDoc.abstract_text || 'No abstract extracted yet — inspect full PDF or enrich by DOI.')}</p>
+              <h2 style="font-family:var(--font-serif);margin:0 0 6px;">${nextDoc.title}</h2>
+              <div style="font-size:12px;color:var(--ink-muted);margin-bottom:12px;">${nextDoc.authors}</div>
+              <p style="font-family:var(--font-serif);font-size:15px;line-height:1.65;">${nextDoc.abstract_text || 'No abstract extracted yet — inspect full PDF or enrich by DOI.'}</p>
               <div style="display:flex;gap:10px;margin-top:18px;">
                 <button class="btn btn-primary" id="btn-screen-inc" style="flex:1;justify-content:center;padding:10px;">✓ Include (Relevant)</button>
                 <button class="btn" id="btn-screen-exc" style="flex:1;justify-content:center;padding:10px;">✕ Exclude (Irrelevant)</button>
               </div>
             </div>
           `
-              : `
+              : html`
             <div class="srs-card-box">
               <h2 style="font-family:var(--font-serif);margin-top:0;">Screening Queue Complete</h2>
               <p>Included ${included} records, excluded ${excluded} records. Export PRISMA CSV above or reset decisions.</p>
@@ -516,7 +516,7 @@ export function renderReviewView(container: HTMLElement) {
             <div style="margin-top:10px;font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-secondary);">
               <div>Included: ${included} · Excluded: ${excluded}</div>
               <div>Consecutive Excludes: ${state.consecutiveExcludes}${state.stoppingSuggested ? ' (STOPPING RULE REACHED)' : ''}</div>
-              <div>Engine: Rust folio-review (${escapeHtml(state.screeningModelPreset)})</div>
+              <div>Engine: Rust folio-review (${state.screeningModelPreset})</div>
             </div>
           </div>
           <div class="inspector-section">
@@ -524,19 +524,19 @@ export function renderReviewView(container: HTMLElement) {
             ${unscreened
               .slice(0, 12)
               .map(
-                (u) => `
+                (u) => html`
               <div style="padding:6px 0;border-bottom:1px solid var(--border-hairline);font-size:12px;">
                 <span style="font-family:var(--font-mono);color:var(--accent-primary);">${(u.score * 100).toFixed(0)}%</span>
-                ${escapeHtml(u.title.slice(0, 52))}
+                ${u.title.slice(0, 52)}
               </div>`
               )
-              .join('')}
+              }
           </div>
         </div>
       </div>
     `
         : state.reviewSubtab === 'citations'
-          ? `
+          ? html`
       <div class="split-library">
         <div class="pane" style="position:relative;overflow:hidden;">
           <canvas id="citation-canvas" class="board-canvas"></canvas>
@@ -547,7 +547,7 @@ export function renderReviewView(container: HTMLElement) {
             <div style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-secondary);">
               ${
                 state.liveCitationNet
-                  ? `Nodes: ${state.liveCitationNet.analysis.nodes.length} · Edges: ${state.liveCitationNet.edges.length} · Leiden Communities: ${state.liveCitationNet.analysis.community_count}`
+                  ? html`Nodes: ${state.liveCitationNet.analysis.nodes.length} · Edges: ${state.liveCitationNet.edges.length} · Leiden Communities: ${state.liveCitationNet.analysis.community_count}`
                   : isTauriRuntime()
                     ? 'Not computed yet: the citation network has not loaded for this library.'
                     : 'Not computed: the citation network is built by the desktop app.'
@@ -556,54 +556,54 @@ export function renderReviewView(container: HTMLElement) {
           </div>
           ${
             state.selectedCitationNode
-              ? `
+              ? html`
             <div class="inspector-section">
               <h4>Selected Node Metrics</h4>
-              <div style="font-family:var(--font-serif);font-weight:600;margin-bottom:4px;">${escapeHtml(state.selectedCitationNode.label)}</div>
+              <div style="font-family:var(--font-serif);font-weight:600;margin-bottom:4px;">${state.selectedCitationNode.label}</div>
               <div style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-secondary);">
-                Key: ${escapeHtml(state.selectedCitationNode.work_key)}<br/>
+                Key: ${state.selectedCitationNode.work_key}<br/>
                 PageRank: ${state.selectedCitationNode.pagerank.toFixed(4)}<br/>
                 In-Degree (Cited By): ${state.selectedCitationNode.in_degree} · Out-Degree: ${state.selectedCitationNode.out_degree}<br/>
                 Leiden Community: #${state.selectedCitationNode.community_id + 1}
               </div>
             </div>
           `
-              : `<div class="inspector-section"><div style="font-size:12px;color:var(--ink-muted);">Click any node in the graph to inspect its PageRank, citation degrees, and Leiden community.</div></div>`
+              : html`<div class="inspector-section"><div style="font-size:12px;color:var(--ink-muted);">Click any node in the graph to inspect its PageRank, citation degrees, and Leiden community.</div></div>`
           }
           <div class="inspector-section">
             <h4>Top Co-Citations (Foundational Classics)</h4>
             ${
               (state.liveCitationNet?.analysis.top_cocitations ?? []).length === 0
-                ? '<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--ink-muted);">Enrich papers by DOI or click Fetch Citations above to populate co-citation pairs.</div>'
+                ? html`<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--ink-muted);">Enrich papers by DOI or click Fetch Citations above to populate co-citation pairs.</div>`
                 : state.liveCitationNet!.analysis.top_cocitations
                     .slice(0, 5)
                     .map(
                       (p) =>
-                        `<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:3px 0;">• ${escapeHtml(p.work_a.slice(0, 22))} ↔ ${escapeHtml(p.work_b.slice(0, 22))} (${p.shared_count})</div>`
+                        html`<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:3px 0;">• ${p.work_a.slice(0, 22)} ↔ ${p.work_b.slice(0, 22)} (${p.shared_count})</div>`
                     )
-                    .join('')
+                    
             }
           </div>
           <div class="inspector-section">
             <h4>Top Bibliographic Coupling</h4>
             ${
               (state.liveCitationNet?.analysis.top_bib_coupling ?? []).length === 0
-                ? '<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--ink-muted);">Papers sharing outgoing references appear here automatically.</div>'
+                ? html`<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--ink-muted);">Papers sharing outgoing references appear here automatically.</div>`
                 : state.liveCitationNet!.analysis.top_bib_coupling
                     .slice(0, 5)
                     .map(
                       (p) =>
-                        `<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:3px 0;">• ${escapeHtml(p.work_a.slice(0, 22))} ↔ ${escapeHtml(p.work_b.slice(0, 22))} (${p.shared_count})</div>`
+                        html`<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:3px 0;">• ${p.work_a.slice(0, 22)} ↔ ${p.work_b.slice(0, 22)} (${p.shared_count})</div>`
                     )
-                    .join('')
+                    
             }
           </div>
         </div>
       </div>
     `
-          : renderLiveExpeditionHtml(state.docs, state.autoTagRules, state.liveExpedition)
+          : rawHtml(renderLiveExpeditionHtml(state.docs, state.autoTagRules, state.liveExpedition))
     }
-  `;
+  `);
 
   document.getElementById('sub-elas')?.addEventListener('click', () => {
     state.reviewSubtab = 'elas';

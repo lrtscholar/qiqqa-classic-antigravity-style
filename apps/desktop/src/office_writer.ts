@@ -13,7 +13,8 @@ import type {
   WriterModeTab,
   WriterTemplateId,
 } from './office_types';
-import { escapeHtml, uid } from './office_util';
+import { uid } from './office_util';
+import { html, rawHtml, setHtml } from './html_util';
 import {
   ACADEMIC_PHRASEBANK,
   FALLBACK_SCHOLARLY_REFS,
@@ -61,7 +62,7 @@ export function renderWriterSubSuite(
           label: `@${k} — ${v.title} (${v.year})`,
         }));
 
-  host.innerHTML = `
+  setHtml(host, html`
     <div class="aos-toolbar">
       <strong>Mode:</strong>
       <button class="aos-btn ${w.mode === 'manuscript' ? 'aos-btn-primary' : ''}" data-wmode="manuscript">Manuscript &amp; Redlines</button>
@@ -70,7 +71,7 @@ export function renderWriterSubSuite(
       <span style="flex:1"></span>
       <span style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;"><label class="aos-muted" for="aos-w-tpl">Journal template:</label>
       <select class="aos-select" id="aos-w-tpl">
-        ${WRITER_TEMPLATES.map((t) => `<option value="${t.id}" ${t.id === w.templateId ? 'selected' : ''}>${escapeHtml(t.label)}</option>`).join('')}
+        ${WRITER_TEMPLATES.map((t) => html`<option value="${t.id}" ${t.id === w.templateId ? 'selected' : ''}>${t.label}</option>`)}
       </select>
       <button class="aos-btn aos-btn-sm" id="aos-w-apply-tpl" title="Insert the template's section headings">Load Scaffold</button></span>
       <span style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;"><label class="aos-muted" for="aos-w-cstyle">Citation style:</label>
@@ -90,7 +91,7 @@ export function renderWriterSubSuite(
         <button class="aos-btn ${w.trackChangesEnabled ? 'aos-btn-primary' : ''}" id="aos-w-toggle-tc">
           Track Changes: ${w.trackChangesEnabled ? 'ON' : 'OFF'} (${pendingChanges.length} pending)
         </button>
-        <input class="aos-input" id="aos-w-author" value="${escapeHtml(w.currentAuthor)}" style="width:145px;" title="Reviewer / Co-Author Name" />
+        <input class="aos-input" id="aos-w-author" value="${w.currentAuthor}" style="width:145px;" title="Reviewer / Co-Author Name" />
         <button class="aos-btn aos-btn-sm" id="aos-w-snap-diff" title="Compare edits against baseline snapshot & record tracked change">Detect Diff vs Snapshot</button>
         <button class="aos-btn aos-btn-sm" id="aos-w-add-comment">+ Margin Comment</button>
       </div>
@@ -101,12 +102,12 @@ export function renderWriterSubSuite(
         <button class="aos-btn aos-btn-sm" data-wexp="tex">LaTeX .tex</button>
         <button class="aos-btn aos-btn-sm" data-wexp="typ">Typst .typ</button>
         <button class="aos-btn aos-btn-sm" data-wexp="md">Markdown .md</button>
-        ${ctx.onExportToMainWord ? '<button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-w-push-word" title="Copy this manuscript into the Word (.docx) editor tab">Copy to Word editor</button>' : ''}
+        ${ctx.onExportToMainWord ? html`<button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-w-push-word" title="Copy this manuscript into the Word (.docx) editor tab">Copy to Word editor</button>` : ''}
       </div>
     </div>
 
     <div id="aos-w-stage"></div>
-  `;
+  `);
 
   const stage = host.querySelector<HTMLElement>('#aos-w-stage');
   if (!stage) return;
@@ -235,7 +236,7 @@ export function renderWriterSubSuite(
         triggerBlobDownload(`${slug}.fodt`, buildWriterFodtXml(w, ctx.docs), 'application/vnd.oasis.opendocument.text+xml');
         ctx.onToast('Exported LibreOffice Writer Flat OpenDocument (.fodt)');
       } else if (fmt === 'doc') {
-        const htmlDoc = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>${escapeHtml(w.title)}</title></head><body style="font-family:Georgia,serif;line-height:1.8;max-width:760px;margin:32px auto;">${isSample ? `<p style="color:#b91c1c;font-weight:700;">${SAMPLE_MARK_TEXT}</p>` : ''}<h1>${escapeHtml(w.title)}</h1><p><strong>${escapeHtml(w.authors)}</strong><br/><em>${escapeHtml(w.affiliation)}</em></p><h3>Abstract</h3><p>${escapeHtml(w.abstractText)}</p><hr/>${renderedPreview.bodyHtml}<h2>References</h2>${renderedPreview.referencesHtml}</body></html>`;
+        const htmlDoc = html`<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>${w.title}</title></head><body style="font-family:Georgia,serif;line-height:1.8;max-width:760px;margin:32px auto;">${isSample ? html`<p style="color:#b91c1c;font-weight:700;">${SAMPLE_MARK_TEXT}</p>` : ''}<h1>${w.title}</h1><p><strong>${w.authors}</strong><br/><em>${w.affiliation}</em></p><h3>Abstract</h3><p>${w.abstractText}</p><hr/>${rawHtml(renderedPreview.bodyHtml)}<h2>References</h2>${rawHtml(renderedPreview.referencesHtml)}</body></html>`.toString();
         triggerBlobDownload(`${slug}.doc`, htmlDoc, 'application/msword');
         ctx.onToast('Exported Word-compatible .doc manuscript');
       } else if (fmt === 'tex') {
@@ -277,7 +278,7 @@ export function renderWriterSubSuite(
 
   // --- Sub-view A: R&R Point-by-Point Letter Builder ---
   if (w.mode === 'rr_letter') {
-    stage.innerHTML = `
+    setHtml(stage, html`
       <div class="aos-card">
         <div class="aos-card-title">
           <span>Response-to-Reviewers (R&amp;R) Point-by-Point Letter Studio</span>
@@ -290,39 +291,39 @@ export function renderWriterSubSuite(
           </div>
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-bottom:8px;">
-          <label>Manuscript ID<br/><input class="aos-input" style="width:100%" id="aos-rr-msid" value="${escapeHtml(w.rrManuscriptId)}"/></label>
-          <label>Journal<br/><input class="aos-input" style="width:100%" id="aos-rr-jnl" value="${escapeHtml(w.rrJournalName)}"/></label>
-          <label>Action Editor<br/><input class="aos-input" style="width:100%" id="aos-rr-ed" value="${escapeHtml(w.rrEditorName)}"/></label>
-          <label>Revision Round<br/><input class="aos-input" style="width:100%" id="aos-rr-rnd" value="${escapeHtml(w.rrRound)}"/></label>
+          <label>Manuscript ID<br/><input class="aos-input" style="width:100%" id="aos-rr-msid" value="${w.rrManuscriptId}"/></label>
+          <label>Journal<br/><input class="aos-input" style="width:100%" id="aos-rr-jnl" value="${w.rrJournalName}"/></label>
+          <label>Action Editor<br/><input class="aos-input" style="width:100%" id="aos-rr-ed" value="${w.rrEditorName}"/></label>
+          <label>Revision Round<br/><input class="aos-input" style="width:100%" id="aos-rr-rnd" value="${w.rrRound}"/></label>
         </div>
         <label>Opening Cover Note to Editor &amp; Reviewers<br/>
-          <textarea class="aos-textarea" id="aos-rr-intro" rows="2" style="width:100%">${escapeHtml(w.rrIntroNote)}</textarea>
+          <textarea class="aos-textarea" id="aos-rr-intro" rows="2" style="width:100%">${w.rrIntroNote}</textarea>
         </label>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:10px;">
         ${w.rrRows
           .map(
-            (r, idx) => `
+            (r, idx) => html`
           <div class="aos-card" style="margin-bottom:0;">
             <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
-              <input class="aos-input" style="width:72px;font-weight:700;" data-rr-idx="${idx}" data-rr-field="code" value="${escapeHtml(r.code)}" />
+              <input class="aos-input" style="width:72px;font-weight:700;" data-rr-idx="${idx}" data-rr-field="code" value="${r.code}" />
               <select class="aos-select" data-rr-idx="${idx}" data-rr-field="reviewer">
                 ${(['Editor', 'Reviewer #1', 'Reviewer #2', 'Reviewer #3'] as const)
-                  .map((rv) => `<option value="${rv}" ${r.reviewer === rv ? 'selected' : ''}>${rv}</option>`)
-                  .join('')}
+                  .map((rv) => html`<option value="${rv}" ${r.reviewer === rv ? 'selected' : ''}>${rv}</option>`)
+                  }
               </select>
               <select class="aos-select" data-rr-idx="${idx}" data-rr-field="priority">
                 ${(['Critical', 'Major', 'Minor'] as const)
-                  .map((pr) => `<option value="${pr}" ${r.priority === pr ? 'selected' : ''}>${pr}</option>`)
-                  .join('')}
+                  .map((pr) => html`<option value="${pr}" ${r.priority === pr ? 'selected' : ''}>${pr}</option>`)
+                  }
               </select>
               <select class="aos-select" data-rr-idx="${idx}" data-rr-field="status">
                 ${(['Addressed', 'Partial', 'Pending'] as const)
-                  .map((st) => `<option value="${st}" ${r.status === st ? 'selected' : ''}>${st}</option>`)
-                  .join('')}
+                  .map((st) => html`<option value="${st}" ${r.status === st ? 'selected' : ''}>${st}</option>`)
+                  }
               </select>
-              <input class="aos-input" style="width:170px;" placeholder="Location (e.g. Sec 3.2, p.14)" data-rr-idx="${idx}" data-rr-field="manuscriptLocation" value="${escapeHtml(r.manuscriptLocation)}" />
+              <input class="aos-input" style="width:170px;" placeholder="Location (e.g. Sec 3.2, p.14)" data-rr-idx="${idx}" data-rr-field="manuscriptLocation" value="${r.manuscriptLocation}" />
               <span class="aos-badge ${r.status === 'Addressed' ? 'aos-badge-ok' : r.status === 'Partial' ? 'aos-badge-warn' : 'aos-badge-err'}">${r.status}</span>
               <span style="flex:1"></span>
               <button class="aos-btn aos-btn-sm" data-rr-polite="${idx}" title="Insert diplomatic scholarly response stem">+ Diplomatic Stem</button>
@@ -330,20 +331,20 @@ export function renderWriterSubSuite(
             </div>
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:8px;">
               <label class="aos-muted">Reviewer Comment<br/>
-                <textarea class="aos-textarea" rows="3" style="width:100%" data-rr-idx="${idx}" data-rr-field="comment">${escapeHtml(r.comment)}</textarea>
+                <textarea class="aos-textarea" rows="3" style="width:100%" data-rr-idx="${idx}" data-rr-field="comment">${r.comment}</textarea>
               </label>
               <label class="aos-muted">Author Diplomatic Response<br/>
-                <textarea class="aos-textarea" rows="3" style="width:100%" data-rr-idx="${idx}" data-rr-field="response">${escapeHtml(r.response)}</textarea>
+                <textarea class="aos-textarea" rows="3" style="width:100%" data-rr-idx="${idx}" data-rr-field="response">${r.response}</textarea>
               </label>
               <label class="aos-muted">Revised Manuscript Excerpt<br/>
-                <textarea class="aos-textarea" rows="3" style="width:100%" data-rr-idx="${idx}" data-rr-field="revisedExcerpt">${escapeHtml(r.revisedExcerpt)}</textarea>
+                <textarea class="aos-textarea" rows="3" style="width:100%" data-rr-idx="${idx}" data-rr-field="revisedExcerpt">${r.revisedExcerpt}</textarea>
               </label>
             </div>
           </div>`
           )
-          .join('')}
+          }
       </div>
-    `;
+    `);
 
     stage.querySelector<HTMLInputElement>('#aos-rr-msid')?.addEventListener('change', (e) => { w.rrManuscriptId = (e.target as HTMLInputElement).value; saveState(state); });
     stage.querySelector<HTMLInputElement>('#aos-rr-jnl')?.addEventListener('change', (e) => { w.rrJournalName = (e.target as HTMLInputElement).value; saveState(state); });
@@ -426,48 +427,48 @@ export function renderWriterSubSuite(
 
   // --- Sub-view B: Live Typeset & Print Preview ---
   if (w.mode === 'preview') {
-    stage.innerHTML = `
+    setHtml(stage, html`
       <div class="aos-paper-preview tpl-${w.templateId}">
         <div style="text-align:center;margin-bottom:20px;">
-          <div class="aos-badge" style="margin-bottom:6px;">${escapeHtml(tplMeta.label)} • ${w.citationStyle.toUpperCase()}</div>
-          <h1 style="margin:4px 0 6px;font-size:22px;">${escapeHtml(w.title)}</h1>
-          <div style="font-size:14px;opacity:0.88;">${escapeHtml(w.subtitle)}</div>
-          <div style="margin-top:8px;font-weight:600;">${escapeHtml(w.authors)}</div>
-          <div class="aos-muted">${escapeHtml(w.affiliation)}</div>
+          <div class="aos-badge" style="margin-bottom:6px;">${tplMeta.label} • ${w.citationStyle.toUpperCase()}</div>
+          <h1 style="margin:4px 0 6px;font-size:22px;">${w.title}</h1>
+          <div style="font-size:14px;opacity:0.88;">${w.subtitle}</div>
+          <div style="margin-top:8px;font-weight:600;">${w.authors}</div>
+          <div class="aos-muted">${w.affiliation}</div>
         </div>
         <div style="border:1px solid rgba(128,128,128,0.28);padding:12px 16px;border-radius:6px;margin-bottom:18px;">
-          <strong>Abstract.</strong> ${escapeHtml(w.abstractText)}
-          <div style="margin-top:6px;font-size:12px;"><strong>Keywords:</strong> <em>${escapeHtml(w.keywords)}</em></div>
+          <strong>Abstract.</strong> ${w.abstractText}
+          <div style="margin-top:6px;font-size:12px;"><strong>Keywords:</strong> <em>${w.keywords}</em></div>
         </div>
         <div class="aos-paper-columns">
-          ${renderedPreview.bodyHtml}
+          ${rawHtml(renderedPreview.bodyHtml)}
           <h2 style="margin:20px 0 8px;border-bottom:1px solid rgba(128,128,128,0.25);">References</h2>
-          ${renderedPreview.referencesHtml}
+          ${rawHtml(renderedPreview.referencesHtml)}
         </div>
       </div>
-    `;
+    `);
     return;
   }
 
   // --- Sub-view C: Main Scholarly Writer & Diagnostics Workbench ---
   const phraseCat = ACADEMIC_PHRASEBANK[w.selectedPhraseCategory] ?? ACADEMIC_PHRASEBANK[0];
 
-  stage.innerHTML = `
+  setHtml(stage, html`
     <div class="aos-grid-2">
       <div>
         <div class="aos-card">
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
             <label style="grid-column:1 / -1;">Manuscript Title<br/>
-              <input class="aos-input" id="aos-w-title" style="width:100%;font-weight:700;font-size:14px;" value="${escapeHtml(w.title)}" />
+              <input class="aos-input" id="aos-w-title" style="width:100%;font-weight:700;font-size:14px;" value="${w.title}" />
             </label>
-            <label>Authors<br/><input class="aos-input" id="aos-w-authors" style="width:100%" value="${escapeHtml(w.authors)}" /></label>
-            <label>Affiliation &amp; Grant Note<br/><input class="aos-input" id="aos-w-affil" style="width:100%" value="${escapeHtml(w.affiliation)}" /></label>
+            <label>Authors<br/><input class="aos-input" id="aos-w-authors" style="width:100%" value="${w.authors}" /></label>
+            <label>Affiliation &amp; Grant Note<br/><input class="aos-input" id="aos-w-affil" style="width:100%" value="${w.affiliation}" /></label>
             <label style="grid-column:1 / -1;">Structured Abstract<br/>
-              <textarea class="aos-textarea" id="aos-w-abs" rows="2" style="width:100%;resize:vertical;line-height:1.45;">${escapeHtml(w.abstractText)}</textarea>
+              <textarea class="aos-textarea" id="aos-w-abs" rows="2" style="width:100%;resize:vertical;line-height:1.45;">${w.abstractText}</textarea>
             </label>
           </div>
-          <div class="aos-muted" style="margin-bottom:5px;">${escapeHtml(tplMeta.summary)}</div>
-          <textarea class="aos-ms-editor" id="aos-w-body-ta" spellcheck="true">${escapeHtml(w.bodyMarkdown)}</textarea>
+          <div class="aos-muted" style="margin-bottom:5px;">${tplMeta.summary}</div>
+          <textarea class="aos-ms-editor" id="aos-w-body-ta" spellcheck="true">${w.bodyMarkdown}</textarea>
         </div>
 
         <!-- Visual KaTeX Equation Builder Palette -->
@@ -481,14 +482,14 @@ export function renderWriterSubSuite(
               grp.items
                 .map(
                   (it) =>
-                    `<button class="aos-btn aos-btn-sm" data-ktex="${escapeHtml(it.tex)}" title="${escapeHtml(grp.group)}">${escapeHtml(it.label)}</button>`
+                    html`<button class="aos-btn aos-btn-sm" data-ktex="${it.tex}" title="${grp.group}">${it.label}</button>`
                 )
-                .join('')
-            ).join('')}
+                
+            )}
           </div>
-          <input class="aos-input" id="aos-w-ktex-in" aria-label="LaTeX equation source" style="width:100%;font-family:monospace;margin-bottom:8px;" value="${escapeHtml(w.katexDraft)}" />
+          <input class="aos-input" id="aos-w-ktex-in" aria-label="LaTeX equation source" style="width:100%;font-family:monospace;margin-bottom:8px;" value="${w.katexDraft}" />
           <div id="aos-w-ktex-prev" style="padding:8px;background:var(--q-surface);border-radius:6px;text-align:center;overflow-x:auto;">
-            ${safeRenderKatex(w.katexDraft, true)}
+            ${rawHtml(safeRenderKatex(w.katexDraft, true))}
           </div>
         </div>
 
@@ -497,7 +498,7 @@ export function renderWriterSubSuite(
           <div class="aos-card-title">
             <span>Auto-Formatted References (${renderedPreview.orderedEntries.length} cited • ${w.citationStyle.toUpperCase()})</span>
           </div>
-          ${renderedPreview.referencesHtml}
+          ${rawHtml(renderedPreview.referencesHtml)}
         </div>
       </div>
 
@@ -512,7 +513,7 @@ export function renderWriterSubSuite(
             </label>
           </div>
           <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px;">
-            ${renderTargetRingSvg(diag.words, w.targetWords)}
+            ${rawHtml(renderTargetRingSvg(diag.words, w.targetWords))}
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;font-size:12px;flex:1;">
               <div><strong>${diag.words}</strong> words</div>
               <div><strong>~${diag.pagesEst}</strong> pages</div>
@@ -523,21 +524,21 @@ export function renderWriterSubSuite(
             </div>
           </div>
           <div class="aos-muted" style="margin-bottom:3px;">Sentence-Length Rhythm Sparkline (blue &lt;12w, green 12–30w, amber &gt;30w):</div>
-          ${renderSentenceSparklineSvg(diag.sentenceWordCounts)}
+          ${rawHtml(renderSentenceSparklineSvg(diag.sentenceWordCounts))}
           ${
             diag.passiveSentences.length > 0
-              ? `<div style="margin-top:7px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"><strong>Passive-Voice Highlights:</strong>
+              ? html`<div style="margin-top:7px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"><strong>Passive-Voice Highlights:</strong>
                   <ul style="margin:3px 0 0 16px;padding:0;">
-                    ${diag.passiveSentences.slice(0, 3).map((raw) => raw.replace(/[*_`#>]+/g, '').replace(/\[@[^\]]+\]/g, '').replace(/\s+/g, ' ').trim()).map((s) => `<li>${escapeHtml(s.slice(0, 95))}${s.length > 95 ? '…' : ''}</li>`).join('')}
+                    ${diag.passiveSentences.slice(0, 3).map((raw) => raw.replace(/[*_\x60#>]+/g, '').replace(/\[@[^\]]+\]/g, '').replace(/\s+/g, ' ').trim()).map((s) => html`<li>${s.slice(0, 95)}${s.length > 95 ? '…' : ''}</li>`)}
                   </ul></div>`
               : ''
           }
           ${
             diag.hedgingHits.length > 0
-              ? `<div style="margin-top:7px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"><strong>Weasel / Over-Hedging Detector:</strong>
-                  ${diag.hedgingHits.map((h) => `<div class="aos-muted">• <span class="aos-badge aos-badge-warn">${escapeHtml(h.term)} ×${h.count}</span> ${escapeHtml(h.advice)}</div>`).join('')}
+              ? html`<div style="margin-top:7px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"><strong>Weasel / Over-Hedging Detector:</strong>
+                  ${diag.hedgingHits.map((h) => html`<div class="aos-muted">• <span class="aos-badge aos-badge-warn">${h.term} ×${h.count}</span> ${h.advice}</div>`)}
                 </div>`
-              : '<div class="aos-muted" style="margin-top:6px;">Zero over-hedging or weasel expressions detected.</div>'
+              : html`<div class="aos-muted" style="margin-top:6px;">Zero over-hedging or weasel expressions detected.</div>`
           }
         </div>
 
@@ -550,16 +551,16 @@ export function renderWriterSubSuite(
           <div data-snap-rows="5" style="max-height:140px;overflow-y:auto;margin-bottom:6px;display:flex;flex-direction:column;gap:4px;">
             ${vaultDocsList
               .map(
-                (d, idx) => `
+                (d, idx) => html`
               <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
-                <label style="display:flex;align-items:center;gap:5px;cursor:pointer;min-width:0;flex:1;" title="${escapeHtml(d.label)}">
-                  <input type="checkbox" class="aos-cite-chk" value="${escapeHtml(d.citekey)}" ${idx === 0 ? 'checked' : ''} />
-                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">${escapeHtml(d.label)}</span>
+                <label style="display:flex;align-items:center;gap:5px;cursor:pointer;min-width:0;flex:1;" title="${d.label}">
+                  <input type="checkbox" class="aos-cite-chk" value="${d.citekey}" ${idx === 0 ? 'checked' : ''} />
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">${d.label}</span>
                 </label>
-                ${d.id ? `<button class="aos-btn aos-btn-sm" data-open-doc="${escapeHtml(d.id)}" title="Open PDF in Reader">PDF</button>` : ''}
+                ${d.id ? html`<button class="aos-btn aos-btn-sm" data-open-doc="${d.id}" title="Open PDF in Reader">PDF</button>` : ''}
               </div>`
               )
-              .join('')}
+              }
           </div>
         </div>
 
@@ -567,15 +568,15 @@ export function renderWriterSubSuite(
         <div class="aos-card">
           <div class="aos-card-title"><span>Academic Phrasebank (8 Categories)</span></div>
           <select class="aos-select" id="aos-w-phrase-cat" style="width:100%;margin-bottom:7px;">
-            ${ACADEMIC_PHRASEBANK.map((c, idx) => `<option value="${idx}" ${idx === w.selectedPhraseCategory ? 'selected' : ''}>${escapeHtml(c.category)}</option>`).join('')}
+            ${ACADEMIC_PHRASEBANK.map((c, idx) => html`<option value="${idx}" ${idx === w.selectedPhraseCategory ? 'selected' : ''}>${c.category}</option>`)}
           </select>
           <div style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;">
             ${phraseCat.phrases
               .map(
                 (p) =>
-                  `<button class="aos-btn aos-phrase-btn" style="text-align:left;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.35;" data-phrase="${escapeHtml(p)}">+ ${escapeHtml(p)}</button>`
+                  html`<button class="aos-btn aos-phrase-btn" style="text-align:left;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.35;" data-phrase="${p}">+ ${p}</button>`
               )
-              .join('')}
+              }
           </div>
         </div>
 
@@ -595,23 +596,23 @@ export function renderWriterSubSuite(
           <div style="display:flex;flex-direction:column;gap:6px;max-height:185px;overflow-y:auto;">
             ${
               pendingChanges.length === 0
-                ? '<div class="aos-muted">All tracked changes resolved.</div>'
+                ? html`<div class="aos-muted">All tracked changes resolved.</div>`
                 : pendingChanges
                     .map(
-                      (tc) => `
+                      (tc) => html`
                   <div style="border:1px solid rgba(128,128,128,0.22);border-radius:5px;padding:6px 8px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
                     <div style="display:flex;justify-content:space-between;gap:4px;">
-                      <strong>${tc.kind === 'insert' ? 'INSERT' : 'DELETE'} • ${escapeHtml(tc.author)}</strong>
-                      <span class="aos-muted">${escapeHtml(tc.createdAt)}</span>
+                      <strong>${tc.kind === 'insert' ? 'INSERT' : 'DELETE'} • ${tc.author}</strong>
+                      <span class="aos-muted">${tc.createdAt}</span>
                     </div>
-                    <div class="${tc.kind === 'insert' ? 'aos-ins' : 'aos-del'}" style="margin:4px 0;">${escapeHtml(tc.text)}</div>
+                    <div class="${tc.kind === 'insert' ? 'aos-ins' : 'aos-del'}" style="margin:4px 0;">${tc.text}</div>
                     <div style="display:flex;gap:5px;">
                       <button class="aos-btn aos-btn-sm" data-tc-act="accept" data-tc-id="${tc.id}">Accept</button>
                       <button class="aos-btn aos-btn-sm" data-tc-act="reject" data-tc-id="${tc.id}">Reject</button>
                     </div>
                   </div>`
                     )
-                    .join('')
+                    
             }
           </div>
         </div>
@@ -624,32 +625,32 @@ export function renderWriterSubSuite(
           <div style="display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;">
             ${w.marginComments
               .map(
-                (mc) => `
+                (mc) => html`
               <div style="border:1px solid rgba(128,128,128,0.24);border-radius:6px;padding:7px 9px;opacity:${mc.resolved ? '0.62' : '1'};">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
-                  <strong>${escapeHtml(mc.author)}</strong>
+                  <strong>${mc.author}</strong>
                   <button class="aos-btn aos-btn-sm" data-mc-toggle="${mc.id}">${mc.resolved ? 'Reopen' : 'Resolve'}</button>
                 </div>
-                <div class="aos-muted" style="font-style:italic;margin:3px 0;">&ldquo;${escapeHtml(mc.anchorQuote)}&rdquo;</div>
-                <div style="margin-bottom:5px;">${escapeHtml(mc.comment)}</div>
+                <div class="aos-muted" style="font-style:italic;margin:3px 0;">&ldquo;${mc.anchorQuote}&rdquo;</div>
+                <div style="margin-bottom:5px;">${mc.comment}</div>
                 ${mc.replies
                   .map(
                     (rp) =>
-                      `<div style="padding-left:8px;border-left:2px solid var(--q-link);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-bottom:4px;"><strong>${escapeHtml(rp.author)}:</strong> ${escapeHtml(rp.text)}</div>`
+                      html`<div style="padding-left:8px;border-left:2px solid var(--q-link);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-bottom:4px;"><strong>${rp.author}:</strong> ${rp.text}</div>`
                   )
-                  .join('')}
+                  }
                 <div style="display:flex;gap:4px;margin-top:4px;">
                   <input class="aos-input" style="flex:1;padding:3px 6px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" placeholder="Reply to thread…" aria-label="Reply to this comment thread" data-mc-reply-in="${mc.id}" />
                   <button class="aos-btn aos-btn-sm" data-mc-reply-btn="${mc.id}">Reply</button>
                 </div>
               </div>`
               )
-              .join('')}
+              }
           </div>
         </div>
       </div>
     </div>
-  `;
+  `);
 
   // Wire manuscript inputs
   const bodyTa = stage.querySelector<HTMLTextAreaElement>('#aos-w-body-ta');
@@ -718,13 +719,13 @@ export function renderWriterSubSuite(
       const tex = btn.dataset.ktex ?? '';
       w.katexDraft = tex;
       if (ktexIn) ktexIn.value = tex;
-      if (ktexPrev) ktexPrev.innerHTML = safeRenderKatex(tex, true);
+      if (ktexPrev) setHtml(ktexPrev, rawHtml(safeRenderKatex(tex, true)));
       saveState(state);
     });
   });
   ktexIn?.addEventListener('input', () => {
     w.katexDraft = ktexIn.value;
-    if (ktexPrev) ktexPrev.innerHTML = safeRenderKatex(w.katexDraft, true);
+    if (ktexPrev) setHtml(ktexPrev, rawHtml(safeRenderKatex(w.katexDraft, true)));
     saveState(state);
   });
   stage.querySelector<HTMLButtonElement>('#aos-w-ins-eq')?.addEventListener('click', () => {
