@@ -1,15 +1,14 @@
 // Theme-aware stylesheet for the knowledge suites, injected once.
 
 // ============================================================================
-// IDEMPOTENT THEME-NATIVE STYLESHEET (`<style id="folio-knowledge-suites-styles">`)
+// IDEMPOTENT THEME-NATIVE STYLESHEET (adopted sheet 'folio-knowledge-suites-styles', see style_sheets.ts)
 // ============================================================================
+
+import { ensureStyleSheet } from './style_sheets';
 
 export function ensureKnowledgeSuiteStyles(): void {
   if (typeof document === 'undefined') return;
-  if (document.getElementById('folio-knowledge-suites-styles')) return;
-  const style = document.createElement('style');
-  style.id = 'folio-knowledge-suites-styles';
-  style.textContent = `
+  ensureStyleSheet('folio-knowledge-suites-styles', () => `
     .fks-root {
       display: flex;
       flex-direction: column;
@@ -684,6 +683,5 @@ export function ensureKnowledgeSuiteStyles(): void {
       padding: 16px 18px;
       box-shadow: 0 18px 48px rgba(0, 0, 0, 0.34);
     }
-  `;
-  document.head.appendChild(style);
+  `);
 }

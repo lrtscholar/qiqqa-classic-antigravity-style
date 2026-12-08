@@ -112,8 +112,8 @@ export function renderInkView(container: HTMLElement) {
           .join('')}
         <input type="color" id="ink-color" value="${state.inkColor}" title="Ink Color" />
         <input type="range" id="ink-width-slider" min="1.5" max="12" step="0.5" value="${state.inkWidth}" title="Stroke Width (${state.inkWidth}px)" style="width:74px;" />
-        <button class="btn" id="btn-ink-undo" title="Undo (Ctrl+Z)">↶</button>
-        <button class="btn" id="btn-ink-redo" title="Redo (Ctrl+Y)">↷</button>
+        <button aria-label="Undo" class="btn" id="btn-ink-undo" title="Undo (Ctrl+Z)">↶</button>
+        <button aria-label="Redo" class="btn" id="btn-ink-redo" title="Redo (Ctrl+Y)">↷</button>
         <select id="ink-template" class="select-ctrl">
           <option value="dot_grid" ${state.inkTemplate === 'dot_grid' ? 'selected' : ''}>Dot Grid</option>
           <option value="ruled" ${state.inkTemplate === 'ruled' ? 'selected' : ''}>Ruled</option>

@@ -2,6 +2,7 @@
 
 import { icon } from './icons';
 import { escapeHtml } from './qiqqa_widgets';
+import { html, setHtml } from './html_util';
 
 // ============================================================================
 // 5. QIQQA SPEEDREAD MODAL (`SpeedReadControl.xaml` — #FFFFEE Cream RSVP)
@@ -105,10 +106,10 @@ export function openSpeedReadModal(rawText: string, docTitle: string) {
   window.addEventListener('keydown', onKey);
 
   const renderModal = () => {
-    backdrop.innerHTML = `
+    setHtml(backdrop, html`
       <div class="qiqqa-modal-window" style="width:720px;">
         <div class="qiqqa-modal-titlebar">
-          <span>${icon('play', 13)} Qiqqa SpeedRead — ${escapeHtml(docTitle.slice(0, 62))}</span>
+          <span>${icon('play', 13)} Qiqqa SpeedRead — ${docTitle.slice(0, 62)}</span>
           <button class="dtl-tab-close" id="sr-close" aria-label="Close speed reader" title="Close speed reader">✕</button>
         </div>
 
@@ -144,7 +145,7 @@ export function openSpeedReadModal(rawText: string, docTitle: string) {
           Shortcuts: <strong>Space</strong> Play/Pause · <strong>Backspace</strong> Rewind 100 words · Keys <strong>1–9</strong> Font Size (22pt–94pt) · <strong>Esc</strong> Close
         </div>
       </div>
-    `;
+    `);
 
     updateStageOnly();
 

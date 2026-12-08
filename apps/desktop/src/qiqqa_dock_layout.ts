@@ -172,7 +172,7 @@ export function renderDualTabbedLayout(
                     ${t.badge ? `<span class="qiqqa-logo-sub" style="padding:0 4px;">${escapeHtml(t.badge)}</span>` : ''}
                     ${
                       t.canClose
-                        ? `<button class="dtl-tab-close" data-dtl-close="${escapeHtml(t.id)}" title="Close pane (Ctrl+W)">✕</button>`
+                        ? `<button aria-label="Close pane" class="dtl-tab-close" data-dtl-close="${escapeHtml(t.id)}" title="Close pane (Ctrl+W)">✕</button>`
                         : ''
                     }
                   </div>`;
