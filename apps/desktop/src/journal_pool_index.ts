@@ -187,12 +187,12 @@ class IndexBuilder {
     let n = 0;
     for (const [w, l] of this.lists) {
       postings.set(w, Uint32Array.from(l));
-      if (++n % 512 === 0) yield;
+      if (++n % 256 === 0) yield;
     }
     const counts = new Map<string, { idx: Uint32Array; n: Uint16Array }>();
     for (const [w, l] of this.countLists) {
       counts.set(w, { idx: Uint32Array.from(l.idx), n: Uint16Array.from(l.n, (x) => Math.min(x, 65535)) });
-      if (++n % 512 === 0) yield;
+      if (++n % 256 === 0) yield;
     }
     const vocab = yield* sortedInSteps([...postings.keys()]);
     return {
@@ -211,7 +211,7 @@ class IndexBuilder {
 
 /** Sorts strings in runs of 1,024 and merges the runs, yielding between pieces of work. */
 function* sortedInSteps(words: string[]): Generator<void, string[]> {
-  const RUN = 1024;
+  const RUN = 512;
   let runs: string[][] = [];
   for (let i = 0; i < words.length; i += RUN) {
     runs.push(words.slice(i, i + RUN).sort());
@@ -313,18 +313,34 @@ export interface PoolOrders {
  */
 const orderCache = new WeakMap<JournalWorkItemDto[], PoolOrders>();
 
+/** "2024-05-17" -> 20240517, "2024" -> 20240000 (so a bare year sorts before its dated articles). */
+function dateNumber(it: JournalWorkItemDto): number {
+  const m = /^(\d{4})(?:-(\d{1,2}))?(?:-(\d{1,2}))?/.exec(it.published_date || String(it.year ?? ''));
+  return m ? Number(m[1]) * 10000 + Number(m[2] ?? 0) * 100 + Number(m[3] ?? 0) : 0;
+}
+
+/** Positions sorted by `key` descending, ties by position: keys packed with the position, sorted natively. */
+function orderBy(n: number, key: (i: number) => number): Uint32Array {
+  const packed = new Float64Array(n);
+  for (let i = 0; i < n; i++) packed[i] = -key(i) * 65536 + i;
+  packed.sort();
+  const out = new Uint32Array(n);
+  for (let k = 0; k < n; k++) out[k] = ((packed[k] % 65536) + 65536) % 65536;
+  return out;
+}
+
 export function poolOrders(pool: JournalWorkItemDto[]): PoolOrders {
   let o = orderCache.get(pool);
   if (!o) {
-    const idx = Array.from(pool.keys());
-    const dateKey = pool.map((it) => it.published_date || String(it.year ?? ''));
-    const cites = pool.map((it) => it.cited_by_count || 0);
-    const rw = pool.map((it) => rankWeight(it.rank));
+    const n = pool.length; // below 65,536 (MAX_POOL_ITEMS), as the packing needs
+    const dates = Float64Array.from(pool, dateNumber);
+    const cites = Float64Array.from(pool, (it) => Math.max(0, Math.min(it.cited_by_count || 0, 1e7)));
+    const rw = Float64Array.from(pool, (it) => rankWeight(it.rank));
     o = {
-      date: Uint32Array.from([...idx].sort((a, b) => (dateKey[a] < dateKey[b] ? 1 : dateKey[a] > dateKey[b] ? -1 : a - b))),
-      cites: Uint32Array.from([...idx].sort((a, b) => cites[b] - cites[a] || a - b)),
-      rank: Uint32Array.from([...idx].sort((a, b) => rw[b] - rw[a] || cites[b] - cites[a] || a - b)),
-      base: Float64Array.from(idx, (i) => rw[i] * 4 + Math.min(15, Math.log1p(cites[i]) * 3)),
+      date: orderBy(n, (i) => dates[i]),
+      cites: orderBy(n, (i) => cites[i]),
+      rank: orderBy(n, (i) => rw[i] * 1e7 + cites[i]),
+      base: Float64Array.from(rw, (w, i) => w * 4 + Math.min(15, Math.log1p(cites[i]) * 3)),
     };
     orderCache.set(pool, o);
   }
@@ -344,7 +360,7 @@ function* warmSteps(pool: JournalWorkItemDto[]): Generator<void, void> {
     const hasher = new SignatureHasher();
     for (let i = 0; i < pool.length; i++) {
       hasher.add(pool[i]);
-      if ((i & 63) === 63) yield;
+      if ((i & 15) === 15) yield;
     }
     signatures.set(pool, (signature = hasher.result(pool.length)));
   }
@@ -360,7 +376,7 @@ function* warmSteps(pool: JournalWorkItemDto[]): Generator<void, void> {
     const hay: string[] = [];
     for (let i = 0; i < pool.length; i++) {
       hay.push(textOf(pool[i]));
-      if ((i & 63) === 63) yield;
+      if ((i & 15) === 15) yield;
     }
     scanText.set(pool, hay);
   }
@@ -369,7 +385,7 @@ function* warmSteps(pool: JournalWorkItemDto[]): Generator<void, void> {
   const b = new IndexBuilder(pool);
   while (!b.done) {
     b.addNext();
-    if ((b.next & 7) === 0) yield;
+    yield;
   }
   const index = yield* b.finishSteps(signature);
   current = index;

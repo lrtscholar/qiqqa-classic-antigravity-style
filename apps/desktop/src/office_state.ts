@@ -302,14 +302,15 @@ export function markSampleSvg(svg: string, isSample: boolean): string {
   if (!isSample) return svg;
   const w = Number(/\bwidth="([\d.]+)"/.exec(svg)?.[1] ?? 600);
   const h = Number(/\bheight="([\d.]+)"/.exec(svg)?.[1] ?? 400);
-  // Grow the canvas by one line so the mark never sits on top of the figure.
+  // Grow the canvas by one line so the mark never sits on top of the figure. 13 units stays >= 11px in
+  // figures that shrink to 940px without the label scaler (PRISMA).
   const H = h + 22;
   return svg
     .replace(/\bheight="[\d.]+"/, `height="${H}"`)
     .replace(/viewBox="0 0 ([\d.]+) [\d.]+"/, `viewBox="0 0 $1 ${H}"`)
     .replace(
       /<\/svg>\s*$/,
-      `<text x="${w - 10}" y="${H - 7}" text-anchor="end" font-size="12" font-weight="700" fill="#b91c1c">${SAMPLE_MARK_TEXT}</text></svg>`
+      `<text x="${w - 10}" y="${H - 7}" text-anchor="end" font-size="13" font-weight="700" fill="#b91c1c">${SAMPLE_MARK_TEXT}</text></svg>`
     );
 }
 /** File-name prefix for spreadsheet exports while the sheet still holds the sample cells. */

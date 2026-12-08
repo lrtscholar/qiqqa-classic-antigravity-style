@@ -1,5 +1,6 @@
 // Modular 12-column Home Hub grid: card rendering, Focus Sprint timer and card wiring.
 
+import { openExternal } from './open_external';
 import { localYmd } from './date_local';
 import { newId } from './new_id';
 import {
@@ -606,7 +607,7 @@ export function renderHomeHubGrid(
   );
   host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-doi]').forEach((b) =>
     b.addEventListener('click', () => {
-      window.open(doiUrl(b.dataset.spJwDoi), '_blank', 'noopener,noreferrer');
+      void openExternal(doiUrl(b.dataset.spJwDoi), ctx.onToast);
     })
   );
   host.querySelector('#sp-jw-refresh')?.addEventListener('click', async () => {

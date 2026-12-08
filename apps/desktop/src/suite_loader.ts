@@ -2,6 +2,8 @@
 // loaded on first open (or prefetched during idle time after first paint), which keeps cold start
 // fast and the production build free of >500 kB chunk warnings.
 
+import { html, setHtml } from './html_util';
+
 type ShelfMod = typeof import('./shelf3d_and_galaxy');
 type CpuMod = typeof import('./cpu_semantic_llm_lab');
 type KnowledgeMod = typeof import('./knowledge_productivity_suites');
@@ -78,17 +80,17 @@ export function mountSuite<K extends SuiteId>(
   }
   const token = `${id}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   container.dataset.suiteMountToken = token;
-  container.innerHTML = `<div class="is-7f69e9b suite-loading" role="status" aria-live="polite">Opening ${SUITE_LABELS[id]}…</div>`;
+  setHtml(container, html`<div class="is-7f69e9b suite-loading" role="status" aria-live="polite">Opening ${SUITE_LABELS[id]}…</div>`);
   loadSuite(id)
     .then((mod) => {
       if (!container.isConnected || container.dataset.suiteMountToken !== token) return;
       delete container.dataset.suiteMountToken;
-      container.innerHTML = '';
+      container.replaceChildren();
       mount(mod);
     })
     .catch((err) => {
       if (container.dataset.suiteMountToken === token) {
-        container.innerHTML = `<div role="alert" class="is-287f770">Could not load ${SUITE_LABELS[id]}. ${String(err)}</div>`;
+        setHtml(container, html`<div role="alert" class="is-287f770">Could not load ${SUITE_LABELS[id]}. ${String(err)}</div>`);
       }
       onError?.(err);
     });

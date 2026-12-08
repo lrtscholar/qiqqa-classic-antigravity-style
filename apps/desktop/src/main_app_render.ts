@@ -23,6 +23,7 @@ import { applyAppearanceSettingsToDom, loadAppearanceSettings, oppositeSchemeThe
 import { openUnifiedVaultNow } from './main_suite_openers';
 import { renderWorkspace } from './main_workspace';
 import { hasChosenExperienceMode, persistQiqqaConfigIfChosen } from './main_experience_mode';
+import { html, setHtml } from './html_util';
 
 /** First run only: a short, dismissible choice between Novice (fewer buttons) and Expert (full Classic toolbars). */
 export function mountFirstRunModeChoice(container: HTMLElement) {
@@ -32,13 +33,13 @@ export function mountFirstRunModeChoice(container: HTMLElement) {
   card.setAttribute('aria-labelledby', 'folio-first-run-h');
   card.style.cssText =
     'margin:8px 10px 0;padding:10px 12px;border:1px solid var(--q-link);border-radius:6px;background:var(--q-verylight);color:var(--q-text);display:flex;gap:12px;align-items:center;flex-wrap:wrap;';
-  card.innerHTML = `
+  setHtml(card, html`
     <div class="is-9405df2">
       <strong id="folio-first-run-h">Welcome. How much of the toolbar would you like to see?</strong>
       <div class="is-7528220">Novice Mode hides advanced buttons on the Library and Reader toolbars. You can switch any time in Configuration (Shift+F1).</div>
     </div>
     <button class="aug-small-btn primary" data-first-run="novice">Start in Novice Mode</button>
-    <button class="aug-small-btn" data-first-run="expert">Show all tools (Expert)</button>`;
+    <button class="aug-small-btn" data-first-run="expert">Show all tools (Expert)</button>`);
   card.querySelectorAll<HTMLButtonElement>('[data-first-run]').forEach((btn) =>
     btn.addEventListener('click', () => {
       state.qConfig.isNovice = btn.dataset.firstRun === 'novice';

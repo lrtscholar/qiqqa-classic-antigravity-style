@@ -70,7 +70,7 @@ import { loadNativeDocumentDetail, runGroundedSearchQa } from './main_doc_detail
 import { takePendingKnowledgeSub, takePendingOfficeSub, takePendingShelf3dSub } from './main_suite_openers';
 import type { KnowledgeSubSuite } from './knowledge_productivity_suites';
 import { localYmd } from './date_local';
-import { escapeHtml } from './html_util';
+import { html, setHtml } from './html_util';
 import { openOfficeStatsLabNow } from './main_suite_openers';
 import { loadHomeHubState, saveHomeHubState } from './qiqqa_start_hub_state';
 import { countPapersReadSince } from './research_bus';
@@ -636,7 +636,7 @@ export function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' |
   const token = ++v11MountToken;
   container.dataset.v11Mount = String(token);
   if (!container.firstChild) {
-    container.innerHTML = '<div class="suite-loading" role="status">Loading…</div>';
+    setHtml(container, html`<div class="suite-loading" role="status">Loading…</div>`);
   }
   const render = async () => {
     if (kind === 'open_discovery') {
@@ -711,6 +711,6 @@ export function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' |
     }
   };
   render().catch((err) => {
-    container.innerHTML = `<div class="suite-loading" role="alert">Could not load this tool: ${escapeHtml(String(err))}</div>`;
+    setHtml(container, html`<div class="suite-loading" role="alert">Could not load this tool: ${String(err)}</div>`);
   });
 }

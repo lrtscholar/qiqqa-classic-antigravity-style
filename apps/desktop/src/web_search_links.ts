@@ -1,6 +1,8 @@
 // Search links for sites without an open API (Google Scholar has none, and its terms forbid
 // scraping). They open in the system browser with the query filled in; nothing is fetched here.
 
+import { openExternal } from './open_external';
+
 export interface WebSearchSite {
   id: string;
   label: string;
@@ -31,7 +33,7 @@ export function openWebSearch(siteId: string, q: string): boolean {
   const site = WEB_SEARCH_SITES.find((s) => s.id === siteId);
   const query = q.trim();
   if (!site || !query) return false;
-  // With noopener the browser returns null even when the tab opened, so there is nothing to check.
-  window.open(site.url(query), '_blank', 'noopener,noreferrer');
+  // openExternal reports its own failures (it uses the system browser on desktop).
+  void openExternal(site.url(query));
   return true;
 }
