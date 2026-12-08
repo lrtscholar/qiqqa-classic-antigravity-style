@@ -158,3 +158,13 @@ export function scrollTopForPosition(bands: PageBand[], page: number, frac: numb
   if (!b) return null;
   return Math.max(0, Math.round(b.top + frac * b.height - probeOffset));
 }
+
+/** Pages sampled for margin detection: up to 8, spread evenly, skipping a likely title page. */
+export function samplePages(numPages: number): number[] {
+  const first = numPages > 3 ? 2 : 1;
+  const span = numPages - first + 1;
+  const n = Math.min(8, span);
+  const out = new Set<number>();
+  for (let i = 0; i < n; i++) out.add(first + Math.round((i * (span - 1)) / Math.max(1, n - 1)));
+  return [...out];
+}

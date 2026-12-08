@@ -87,10 +87,42 @@ export function renderCalloutLeaders(
     dot.className = `pdf-callout-dot${interactive ? ' interactive' : ''}`;
     dot.dataset.calloutDot = b.id;
     dot.style.background = b.color || '#0284c7';
-    dot.title = interactive ? 'Drag to move what this callout points at' : 'Callout anchor';
+    dot.title = interactive ? 'Drag, or focus and use arrow keys (Shift for bigger steps), to move what this callout points at' : 'Callout anchor';
     layer.appendChild(dot);
     syncCalloutLeader(layer, b);
     if (!interactive) continue;
+    dot.tabIndex = 0;
+    dot.setAttribute('role', 'slider');
+    dot.setAttribute('aria-label', 'Callout pointer position. Arrow keys move it.');
+    const describe = () => {
+      const a = b.calloutAnchor ?? { x: 0, y: 0 };
+      dot.setAttribute('aria-valuetext', `${Math.round(a.x * 100)}% across, ${Math.round(a.y * 100)}% down`);
+    };
+    describe();
+    let keyMoved = false;
+    dot.addEventListener('keydown', (ev) => {
+      const step = ev.shiftKey ? 0.05 : 0.01;
+      const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[ev.key];
+      if (!d) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const a = b.calloutAnchor ?? { x: 0, y: 0 };
+      b.calloutAnchor = { x: Math.max(0, Math.min(1, a.x + d[0])), y: Math.max(0, Math.min(1, a.y + d[1])) };
+      syncCalloutLeader(layer, b);
+      describe();
+      keyMoved = true;
+    });
+    dot.addEventListener('blur', () => {
+      if (!keyMoved) return;
+      keyMoved = false;
+      onAnchorMoved(b);
+    });
+    dot.addEventListener('keyup', (ev) => {
+      if (keyMoved && ev.key.startsWith('Arrow') && !ev.repeat) {
+        keyMoved = false;
+        onAnchorMoved(b);
+      }
+    });
     dot.addEventListener('pointerdown', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();

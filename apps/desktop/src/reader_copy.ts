@@ -41,7 +41,7 @@ export function quoteWithCitation(clip: ReaderClip): string {
 }
 
 export function copyClipWithCitation(clip: ReaderClip, onToast: (m: string) => void): void {
-  emitReaderClip({ ...clip, contentType: 'citation' });
+  emitReaderClip({ ...clip, contentType: 'cite' });
   void copyTextReporting(quoteWithCitation(clip), `Copied quote with citation (${clipCitationLabel(clip)})`, onToast);
 }
 

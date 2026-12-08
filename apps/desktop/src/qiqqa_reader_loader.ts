@@ -17,6 +17,14 @@ function disposeCleanupGroup(grp: StageCleanupGroup) {
   for (const ob of grp.observers) ob.disconnect();
   for (const ro of grp.resizeObservers) ro.disconnect();
   for (const tm of grp.timers) window.clearTimeout(tm);
+  grp.abort.abort();
+  for (const fn of grp.disposers.splice(0)) {
+    try {
+      fn();
+    } catch {
+      // a failing disposer must not keep the others from running
+    }
+  }
   activeReaderCleanupGroups.delete(grp);
 }
 
@@ -47,6 +55,8 @@ export function mountPdfStream(rv: ReaderSession) {
     observers: [],
     resizeObservers: [],
     timers: [],
+    abort: new AbortController(),
+    disposers: [],
   };
   activeReaderCleanupGroups.add(cleanupGroup);
 

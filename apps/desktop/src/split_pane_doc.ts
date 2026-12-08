@@ -51,6 +51,13 @@ export function mountDocSplitPane(
       <button class="btn" data-dclone title="Open this same document in the next pane jumped to References">Clone Refs →</button>
     `;
 
+    // Every page change in this pane goes through here, so Link Pages moves the other panes too.
+    const afterPageChange = () => {
+      ctx.onPersistState();
+      if (ctx.wsState.linkPages) rerenderWorkspace();
+      else void renderDoc();
+    };
+
     controlsEl.querySelector<HTMLSelectElement>('[data-doc-sel]')?.addEventListener('change', (e) => {
       pane.docId = (e.target as HTMLSelectElement).value;
       pane.page = 1;
@@ -59,15 +66,11 @@ export function mountDocSplitPane(
     });
     controlsEl.querySelector('[data-dprev]')?.addEventListener('click', () => {
       pane.page = Math.max(1, pane.page - 1);
-      ctx.onPersistState();
-      if (ctx.wsState.linkPages) rerenderWorkspace();
-      else void renderDoc();
+      afterPageChange();
     });
     controlsEl.querySelector('[data-dnext]')?.addEventListener('click', () => {
       pane.page = Math.min(total, pane.page + 1);
-      ctx.onPersistState();
-      if (ctx.wsState.linkPages) rerenderWorkspace();
-      else void renderDoc();
+      afterPageChange();
     });
     controlsEl.querySelector('[data-dzout]')?.addEventListener('click', () => {
       pane.zoom = Math.max(0.6, Number((pane.zoom - 0.15).toFixed(2)));
@@ -82,9 +85,8 @@ export function mountDocSplitPane(
     controlsEl.querySelector('[data-drefs]')?.addEventListener('click', async () => {
       const lookup = await findReferencesPage(doc.id, total);
       pane.page = lookup.page;
-      ctx.onPersistState();
       ctx.onToast(describeReferencesJump(lookup, 'This pane'));
-      void renderDoc();
+      afterPageChange();
     });
     controlsEl.querySelector('[data-dclone]')?.addEventListener('click', async () => {
       const nextSlot = slotIdx === 0 ? 1 : 0;

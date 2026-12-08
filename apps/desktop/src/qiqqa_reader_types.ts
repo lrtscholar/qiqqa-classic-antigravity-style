@@ -70,6 +70,8 @@ export interface PdfReaderTabState {
   spreadCoverAlone: boolean;
   /** Detected blank margins hidden by Auto Margin Crop (columnCrop on). */
   marginCrop: MarginCrop | null;
+  /** Document the detected marginCrop belongs to, so a reused tab state never applies another PDF's crop. */
+  marginCropDocId?: string;
   /** Same-PDF split panes scroll together, keeping their page offset. */
   syncScroll: boolean;
   /** Hover previews for citations, figures, tables, equations and sections. */
@@ -179,6 +181,10 @@ export interface StageCleanupGroup {
   observers: IntersectionObserver[];
   resizeObservers: ResizeObserver[];
   timers: number[];
+  /** Aborted on dispose: pass `{ signal: abort.signal }` to listeners added per render. */
+  abort: AbortController;
+  /** Run on dispose (close popups, bars and other per-render UI). */
+  disposers: (() => void)[];
 }
 
 export interface ReaderViewportCtrl {

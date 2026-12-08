@@ -203,7 +203,7 @@ export function renderInkView(container: HTMLElement) {
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button class="btn" id="btn-lasso-copy" title="Copy the selected strokes as an SVG image">Copy SVG</button>
-            <button class="btn" id="btn-lasso-ocr" title="Recognise the selected handwriting with local OCR and add it to the page transcript">Recognise Text</button>
+            <button class="btn" id="btn-lasso-ocr" title="Run local text OCR (Tesseract, tuned for printed text) on the lasso selection and add the result to the page transcript. Neat block letters work best; cursive handwriting is often misread.">Text OCR</button>
             <button class="btn" id="btn-lasso-note" title="Send the selection (image + recognised text) to Notes">→ Note</button>
             <button class="btn" id="btn-lasso-nudge">Nudge +24px</button>
             <button class="btn" id="btn-lasso-delete">Delete Selected</button>

@@ -1,3 +1,22 @@
+/* v2.0 text markup styles drawn by the Highlight tool (underline, strikethrough, squiggly) */
+.pdf-hl-rect.pdf-mark-underline,
+.pdf-hl-rect.pdf-mark-strike,
+.pdf-hl-rect.pdf-mark-squiggly {
+  opacity: 0.95;
+  border-radius: 0;
+}
+.pdf-hl-rect.pdf-mark-underline {
+  background: linear-gradient(var(--mark-col), var(--mark-col)) left bottom / 100% 2px no-repeat;
+}
+.pdf-hl-rect.pdf-mark-strike {
+  background: linear-gradient(var(--mark-col), var(--mark-col)) left 58% / 100% 2px no-repeat;
+}
+.pdf-hl-rect.pdf-mark-squiggly {
+  background:
+    linear-gradient(135deg, transparent 40%, var(--mark-col) 40% 60%, transparent 60%) 0 100% / 6px 4px repeat-x,
+    linear-gradient(45deg, transparent 40%, var(--mark-col) 40% 60%, transparent 60%) 3px 100% / 6px 4px repeat-x;
+}
+
 /* v2.0 Reader parity: segmented style pickers, callouts, hover portals, jump flash, read-aloud
    follow-along, auto margin crop and book spreads. */
 .pr-seg-group {
@@ -165,4 +184,10 @@
 .reader-sync-on {
   outline: 2px solid var(--q-link);
   outline-offset: -2px;
+}
+
+/* Fitted modes with Auto Margin Crop: the hidden margins of full-geometry sheets must not add
+   horizontal scroll. overflow-x: clip creates no scroll container, so vertical scroll is unchanged. */
+.pdf-pages-grid.crop-fit {
+  overflow-x: clip;
 }

@@ -5,6 +5,14 @@ import { boot, clickToolbarButton, expect, runPaletteAction, test } from './fixt
 // callouts, equation crop, auto margin crop, book spread, synced split scroll, follow-along
 // Read Aloud, copy with provenance and Split Studio named layouts.
 
+/** Saves a proof screenshot when READER_PROOF_DIR is set (used for the parity ledger). */
+async function proof(page: Page, name: string) {
+  const dir = process.env.READER_PROOF_DIR;
+  if (!dir) return;
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${dir.replace(/\/$/, '')}/${name}.png` });
+}
+
 async function openFirstPaper(page: Page) {
   await boot(page);
   await runPaletteAction(page, 'Open Active Research Library');
@@ -49,12 +57,33 @@ test('hover portals preview citations and figures, and click jumps with Backspac
   await page.mouse.move(5, 5);
   await expect(pop).toBeHidden({ timeout: 4000 });
 
+  // Keyboard: select the reference text, Alt+Enter opens the preview and focuses it; Escape closes.
+  await figSpan.evaluate((el) => {
+    const text = el.firstChild!;
+    const i = (text.textContent ?? '').indexOf('Figure 1');
+    const r = document.createRange();
+    r.setStart(text, i);
+    r.setEnd(text, i + 'Figure 1'.length);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(r);
+  });
+  await page.locator('#pr-root-focus').focus();
+  await page.keyboard.press('Alt+Enter');
+  await expect(pop).toBeVisible({ timeout: 8000 });
+  await expect(pop.locator('button:focus')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(pop).toBeHidden();
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
+
   // Click on [1] jumps to the reference list; Backspace returns.
   await hoverText(page, citeSpan, '[1]');
   await page.mouse.down();
   await page.mouse.up();
   await expect(page.locator('#pr-page-input')).toHaveValue(String(total), { timeout: 6000 });
   await expect(page.locator(`#pr-stage [data-page-sheet="${total}"] .reader-jump-flash`)).toHaveCount(1);
+  await expect(page.locator(`[data-pdf-text-layer="${total}"] span`).first()).toBeVisible({ timeout: 8000 });
+  await proof(page, '03-smart-jump-to-reference');
   await page.locator('#pr-stage').focus();
   await page.keyboard.press('Backspace');
   await expect(citeSpan).toBeInViewport({ timeout: 6000 });
@@ -63,6 +92,10 @@ test('hover portals preview citations and figures, and click jumps with Backspac
 
 test('underline, strikethrough and callout annotations persist on the page', async ({ page, pageErrors }) => {
   await openFirstPaper(page);
+  await page.evaluate(() => {
+    (window as unknown as { __clips: unknown[] }).__clips = [];
+    window.addEventListener('folio:clip', (e) => (window as unknown as { __clips: unknown[] }).__clips.push((e as CustomEvent).detail));
+  });
   await clickToolbarButton(page, '#pr-tool-hl');
   await page.locator('[data-markup-style="underline"]').click();
   await expect(page.locator('[data-markup-style="underline"]')).toHaveAttribute('aria-pressed', 'true');
@@ -73,11 +106,16 @@ test('underline, strikethrough and callout annotations persist on the page', asy
   await page.mouse.move(b.x + b.width - 2, b.y + b.height / 2, { steps: 6 });
   await page.mouse.up();
   await expect(page.locator('[data-pdf-hl-layer="1"] .pdf-mark-underline').first()).toBeVisible();
+  // Each new highlight also reaches the Clipboard Manager as a quote clip with its colour.
+  const hlClip = await page.evaluate(() => (window as unknown as { __clips: { contentType: string; highlightColor?: string; origin: string }[] }).__clips.at(-1));
+  expect(hlClip).toMatchObject({ contentType: 'quote', origin: 'Reader' });
+  expect(hlClip?.highlightColor).toMatch(/^#/);
 
   // Restyle it to strikethrough from the inspector.
   await page.locator('[data-pdf-hl-layer="1"] .pdf-mark-underline').first().click({ force: true });
   await page.locator('#qiqqa-hl-popover [data-hlp-style="strike"]').click();
   await expect(page.locator('[data-pdf-hl-layer="1"] .pdf-mark-strike').first()).toBeVisible();
+  await proof(page, '04-underline-restyled-to-strikethrough');
 
   // Callout: press on the anchor, drag to where the note goes.
   await clickToolbarButton(page, '#pr-tool-annot');
@@ -89,6 +127,12 @@ test('underline, strikethrough and callout annotations persist on the page', asy
   await page.mouse.up();
   await expect(page.locator('[data-pdf-box-layer="1"] .pdf-callout-svg line')).toHaveCount(1);
   await expect(page.locator('[data-pdf-box-layer="1"] .pdf-callout-dot')).toHaveCount(1);
+  const dot = page.locator('[data-pdf-box-layer="1"] .pdf-callout-dot');
+  const before = await dot.getAttribute('aria-valuetext');
+  await dot.focus();
+  await page.keyboard.press('Shift+ArrowRight');
+  await expect(dot).not.toHaveAttribute('aria-valuetext', before ?? '');
+  await proof(page, '05-callout-with-leader-line');
   expect(pageErrors).toEqual([]);
 });
 
@@ -105,6 +149,7 @@ test('equation crop turns a snapshot into LaTeX with a live preview', async ({ p
   await expect(modal).toBeVisible();
   await modal.locator('#eq-latex').fill('E = mc^2');
   await expect(modal.locator('#eq-preview .katex')).toBeVisible({ timeout: 8000 });
+  await proof(page, '06-equation-crop-to-latex');
   await page.evaluate(() => {
     (window as unknown as { __clips: unknown[] }).__clips = [];
     window.addEventListener('folio:clip', (e) => (window as unknown as { __clips: unknown[] }).__clips.push((e as CustomEvent).detail));
@@ -121,6 +166,7 @@ test('auto margin crop, book spread and synced split scroll keep the reader usab
   await openFirstPaper(page);
   await zoomMenu(page, /^Auto Margin Crop \(/);
   await expect(page.locator('#pr-stage .pdf-page-sheet.margin-cropped').first()).toBeVisible({ timeout: 10000 });
+  await proof(page, '07-auto-margin-crop');
   await expect(page.locator('[data-pdf-text-layer="1"] span').first()).toBeVisible({ timeout: 10000 });
   // The calibrated text layer still lines up with the canvas: a span sits inside the visible sheet.
   const sheetBox = (await page.locator('#pr-stage [data-page-sheet="1"]').boundingBox())!;
@@ -132,6 +178,7 @@ test('auto margin crop, book spread and synced split scroll keep the reader usab
 
   await zoomMenu(page, /^Book Spread/);
   await expect(page.locator('#pr-pages-host.layout-2up .pdf-spread-spacer')).toHaveCount(1);
+  await proof(page, '08-book-spread-cover-alone');
   await clickToolbarButton(page, '#pr-layout-1up');
   await expect(page.locator('#pr-pages-host.layout-1up')).toBeVisible();
 
@@ -144,6 +191,117 @@ test('auto margin crop, book spread and synced split scroll keep the reader usab
   const before = await page.locator('#pr-stage-secondary').evaluate((el) => el.scrollTop);
   await page.locator('#pr-stage').evaluate((el) => el.scrollBy(0, 500));
   await expect.poll(() => page.locator('#pr-stage-secondary').evaluate((el) => el.scrollTop)).not.toBe(before);
+  await proof(page, '09-synced-split-scroll');
+  expect(pageErrors).toEqual([]);
+});
+
+/** Ink box of the canvas under a text-layer span, versus the span box (both in CSS px). */
+async function glyphOffset(page: Page, pageNum: number, spanIndex: number) {
+  return page.evaluate(([pn, si]) => {
+    const span = document.querySelectorAll<HTMLElement>(`[data-pdf-text-layer="${pn}"] span`)[si];
+    const cv = document.querySelector<HTMLCanvasElement>(`[data-pdf-page-canvas="${pn}"]`);
+    if (!span || !cv) return null;
+    const s = span.getBoundingClientRect();
+    const c = cv.getBoundingClientRect();
+    const kx = cv.width / c.width;
+    const ky = cv.height / c.height;
+    // Search a band one line-height above and below the span for dark pixels.
+    const x0 = Math.max(0, Math.floor((s.left - c.left) * kx));
+    const x1 = Math.min(cv.width, Math.ceil((s.right - c.left) * kx));
+    const y0 = Math.max(0, Math.floor((s.top - s.height - c.top) * ky));
+    const y1 = Math.min(cv.height, Math.ceil((s.bottom + s.height - c.top) * ky));
+    const data = cv.getContext('2d')!.getImageData(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
+    const w = data.width;
+    let top = Infinity;
+    let bottom = -Infinity;
+    let left = Infinity;
+    // Use the ink rows nearest the span's vertical centre so neighbouring lines don't count.
+    const rows: number[] = [];
+    for (let y = 0; y < data.height; y++) {
+      let dark = 0;
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        if (data.data[i + 3] > 0 && data.data[i] + data.data[i + 1] + data.data[i + 2] < 384) {
+          dark++;
+          if (x < left) left = x;
+        }
+      }
+      rows.push(dark);
+    }
+    const mid = Math.round(((s.top + s.height / 2 - c.top) * ky) - y0);
+    let a = mid;
+    while (a > 0 && rows[a - 1] > 0) a--;
+    let b = mid;
+    while (b < rows.length - 1 && rows[b + 1] > 0) b++;
+    if (rows[mid] > 0 || rows.slice(a, b + 1).some((n) => n > 0)) {
+      top = a;
+      bottom = b;
+    }
+    if (!Number.isFinite(top)) return { found: false, dy: 0, dx: 0, h: s.height };
+    const inkMid = c.top + (y0 + (top + bottom) / 2) / ky;
+    const inkLeft = c.left + (x0 + left) / kx;
+    return { found: true, dy: inkMid - (s.top + s.height / 2), dx: inkLeft - s.left, h: s.height };
+  }, [pageNum, spanIndex] as const);
+}
+
+/** Width of the widest visible row of (cropped) sheets, and the stage's content width. */
+async function rowFit(page: Page) {
+  return page.evaluate(() => {
+    const stage = document.querySelector<HTMLElement>('#pr-stage')!;
+    const rows = new Map<number, { l: number; r: number }>();
+    for (const sheet of document.querySelectorAll<HTMLElement>('#pr-stage .pdf-page-sheet')) {
+      const r = sheet.getBoundingClientRect();
+      const m = /inset\(([\d.]+)px ([\d.]+)px ([\d.]+)px ([\d.]+)px\)/.exec(sheet.style.clipPath || '');
+      const L = m ? Number(m[4]) : 0;
+      const R = m ? Number(m[2]) : 0;
+      const key = Math.round(r.top / 4);
+      const row = rows.get(key) ?? { l: Infinity, r: -Infinity };
+      row.l = Math.min(row.l, r.left + L);
+      row.r = Math.max(row.r, r.right - R);
+      rows.set(key, row);
+    }
+    const spacer = document.querySelector<HTMLElement>('#pr-stage .pdf-spread-spacer');
+    if (spacer && spacer.offsetWidth > 0) {
+      const r = spacer.getBoundingClientRect();
+      const row = rows.get(Math.round(r.top / 4));
+      if (row) row.l = Math.min(row.l, r.left);
+    }
+    const widest = Math.max(...[...rows.values()].map((x) => x.r - x.l));
+    return { widest, stageW: stage.clientWidth, overflow: stage.scrollWidth - stage.clientWidth };
+  });
+}
+
+test('auto margin crop keeps the text layer on the glyphs and Fit Width fills the stage in 1/2/4-Up', async ({ page, pageErrors }) => {
+  await openFirstPaper(page);
+  const spanIdx = 2;
+  const plain = await glyphOffset(page, 1, spanIdx);
+  expect(plain?.found).toBe(true);
+  await zoomMenu(page, /^Auto Margin Crop \(/);
+  await expect(page.locator('#pr-stage .pdf-page-sheet.margin-cropped').first()).toBeVisible({ timeout: 10000 });
+  await expect(page.locator('[data-pdf-text-layer="1"] span').nth(spanIdx)).toBeVisible({ timeout: 10000 });
+  await expect
+    .poll(async () => {
+      const g = await glyphOffset(page, 1, spanIdx);
+      return !!g && g.found && Math.abs(g.dy) <= g.h * 0.35 && Math.abs(g.dx) <= Math.max(4, g.h * 0.5);
+    }, { timeout: 8000 })
+    .toBe(true);
+
+  await zoomMenu(page, /^Book Spread/);
+  for (const layout of ['1up', '2up', '4up']) {
+    // The 1/2/4-Up buttons switch to that layout in Fit Width mode.
+    await page.keyboard.press('Escape');
+    await clickToolbarButton(page, `#pr-layout-${layout}`);
+    await expect(page.locator(`#pr-pages-host.layout-${layout}`)).toBeVisible();
+    await expect(page.locator('#pr-btn-fit-width')).toHaveClass(/primary/);
+    if (layout === '2up') await expect(page.locator('#pr-pages-host .pdf-spread-spacer')).toHaveCount(1);
+    await expect
+      .poll(async () => {
+        const f = await rowFit(page);
+        // Visible pages span the stage width (minus padding and borders) without horizontal scroll.
+        return f.overflow <= 1 && f.widest >= f.stageW - 90 && f.widest <= f.stageW;
+      }, { timeout: 8000, message: `Fit Width in ${layout}` })
+      .toBe(true);
+  }
   expect(pageErrors).toEqual([]);
 });
 
@@ -160,12 +318,14 @@ test('read aloud shows follow-along controls and copy carries provenance', async
   const clip = await page.evaluate(() => (window as unknown as { __clips: { contentType: string; page: number; sourceDocId: string; provenanceUrl: string; origin: string }[] }).__clips[0]);
   expect(clip).toMatchObject({ contentType: 'quote', page: 1, origin: 'Reader' });
   expect(clip.provenanceUrl).toMatch(/^folio:\/\/doc\/.+\?page=1$/);
+  await proof(page, '13-copy-with-provenance');
 
   await clickToolbarButton(page, '#pr-btn-misc');
   await page.getByText(/Read Aloud from Page 1/).click();
   const bar = page.locator('#pr-tts-bar');
   await expect(bar).toBeVisible();
   await expect(bar).toContainText(/Page\s*1\s*\/\s*\d+/);
+  await proof(page, '12-read-aloud-follow-along');
   await page.keyboard.press('Escape');
   await page.mouse.click(5, 5);
   await bar.locator('#pr-tts-stop').click();
@@ -188,8 +348,47 @@ test('Split Studio saves, loads and deletes named layouts', async ({ page, pageE
   await expect(page.locator('.split-slot')).toHaveCount(4);
   await page.locator('#btn-split-link-pages').click();
   await expect(page.locator('#btn-split-link-pages')).toHaveAttribute('aria-pressed', 'true');
+  await proof(page, '10-split-studio-named-layouts');
   await page.locator('#split-layout-sel').selectOption('Lit review 2x2');
   await page.locator('#btn-split-layout-del').click();
   await expect(page.locator('#split-layout-sel option', { hasText: 'Lit review 2x2' })).toHaveCount(0);
+  await page.locator('#btn-split-layout-undo').click();
+  await expect(page.locator('#split-layout-sel option', { hasText: 'Lit review 2x2' })).toHaveCount(1);
+  expect(pageErrors).toEqual([]);
+});
+
+test('ink lasso selects strokes and copies them as SVG', async ({ page, context, pageErrors }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => undefined);
+  await boot(page);
+  await runPaletteAction(page, 'Open Stylus Vector Ink');
+  const canvas = page.locator('#ink-canvas');
+  await expect(canvas).toBeVisible({ timeout: 10000 });
+  await page.locator('[data-ink-tool="pen"]').click();
+  const box = (await canvas.boundingBox())!;
+  const cx = box.x + box.width / 2;
+  // Lower part of the page: sample notebooks may already have strokes near the top.
+  const cy = box.y + box.height * 0.78;
+  await page.mouse.move(cx - 60, cy);
+  await page.mouse.down();
+  for (let i = 0; i <= 12; i++) await page.mouse.move(cx - 60 + i * 10, cy + Math.sin(i / 2) * 18);
+  await page.mouse.up();
+
+  await page.locator('[data-ink-tool="lasso"]').click();
+  const ring = [
+    [cx - 80, cy - 30],
+    [cx + 80, cy - 30],
+    [cx + 80, cy + 30],
+    [cx - 80, cy + 30],
+    [cx - 80, cy - 28],
+  ];
+  await page.mouse.move(ring[0][0], ring[0][1]);
+  await page.mouse.down();
+  for (const [x, y] of ring.slice(1)) await page.mouse.move(x, y, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.getByText(/Selected strokes:\s*[1-9]/)).toBeVisible({ timeout: 6000 });
+  await page.locator('#btn-lasso-copy').click();
+  await expect(page.getByText(/Copied \d+ stroke\(s\) as SVG/).first()).toBeVisible({ timeout: 6000 });
+  await proof(page, '11-ink-lasso-actions-and-all-library-search');
+  await expect(page.locator('#btn-lasso-ocr')).toHaveText('Text OCR');
   expect(pageErrors).toEqual([]);
 });

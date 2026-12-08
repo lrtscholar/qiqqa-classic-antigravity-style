@@ -210,6 +210,7 @@ export function wireStageLevelInteractions(
             ...styleField,
           });
           ctx.onSaveHighlight(doc, text, hex, cfi);
+          emitReaderClip(makeReaderClip(doc, true, text, rs.epubChapterIdx + 1, 'quote', { highlightColor: hex }));
           sel.removeAllRanges();
           ctx.onRerender();
           return;
@@ -231,6 +232,8 @@ export function wireStageLevelInteractions(
           paintPageHighlightsInPlace(item.sheet, item.pageNum, ctx, extra, refreshRightMetadataInPlace);
         }
         ctx.onSaveHighlight(doc, text, hex, cfi);
+        // Highlights double as quote clips for the Clipboard Manager (same contract as Copy).
+        emitReaderClip(makeReaderClip(doc, false, text, perSheetRects[0]?.pageNum ?? firstPageNum, 'quote', { highlightColor: hex }));
         sel.removeAllRanges();
         refreshRightMetadataInPlace();
       };

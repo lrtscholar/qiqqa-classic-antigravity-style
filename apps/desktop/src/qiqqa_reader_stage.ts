@@ -275,10 +275,19 @@ export async function setupLazyPdfViewport(opts: {
   }
 
   const activeCrop = () => (rs.columnCrop ? rs.marginCrop : null);
+  // A cropped sheet keeps its full geometry (calibrated text layer) and hides the margins with
+  // negative margins + clip-path. clip-path does not shrink scrollable overflow, so in fitted
+  // modes the hidden right margin would add a horizontal scrollbar: clip it on the grid instead.
+  // Manual zoom keeps normal overflow so wide pages can still be panned.
+  const syncCropFit = () => {
+    const grid = stageEl.querySelector<HTMLElement>('.pdf-pages-grid');
+    grid?.classList.toggle('crop-fit', !!activeCrop() && rs.fitMode !== 'manual');
+  };
   const renderedAtScale = new Map<number, number>();
   const renderingPages = new Set<number>();
 
   const applyPlaceholderGeometry = () => {
+    syncCropFit();
     const exactW = Math.floor(basePageWidthPt * effectiveScale);
     const exactH = Math.floor(basePageHeightPt * effectiveScale);
     stageEl.querySelectorAll<HTMLElement>('[data-page-sheet]').forEach((sheet) => {
@@ -380,6 +389,7 @@ export async function setupLazyPdfViewport(opts: {
       rs.secondaryScale = effectiveScale;
     }
 
+    syncCropFit();
     // Instantly CSS-scale existing canvases & sheets so zooming/resizing feels 60fps smooth, then crisp-render visible pages!
     const exactW = Math.floor(basePageWidthPt * effectiveScale);
     const exactH = Math.floor(basePageHeightPt * effectiveScale);

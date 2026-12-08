@@ -75,7 +75,7 @@ export async function recognizeSelection(strokes: InkStrokeItem[], toast: (m: st
     toast('Lasso some strokes first.');
     return '';
   }
-  toast('Recognising handwriting with local OCR…');
+  toast('Running local text OCR on the selection…');
   try {
     const res = await runLocalCanvasOcr(cv);
     const text = res.text.replace(/\s+/g, ' ').trim();

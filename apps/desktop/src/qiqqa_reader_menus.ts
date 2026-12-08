@@ -536,7 +536,7 @@ export function wireCompanionAndMiscMenu(rv: ReaderSession) {
             onClick: () => ctx.onToggleReadAloud(doc),
           },
       {
-        label: 'Hover Previews for Citations, Figures & Tables (click to jump)',
+        label: 'Hover Previews for Citations, Figures & Tables (click to jump; Alt+Enter on a selection)',
         iconName: 'search',
         checked: rs.hoverPortals,
         onClick: () => {

@@ -193,6 +193,12 @@ async function showPortal(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumentProxy, 
   pop.setAttribute('aria-label', `Preview of ${hit.token.label}`);
   pop.addEventListener('pointerenter', onEnter);
   pop.addEventListener('pointerleave', onLeave);
+  pop.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    e.stopPropagation();
+    closePortalPopup();
+    rv.container.querySelector<HTMLElement>('#pr-root-focus')?.focus();
+  });
   const t = hit.token;
 
   if (t.kind === 'cite-num' || t.kind === 'cite-ay') {
@@ -228,7 +234,7 @@ async function showPortal(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumentProxy, 
       b.addEventListener('click', () => {
         const e = entries[Number(b.dataset.rpCopy)];
         if (!e) return;
-        emitReaderClip(makeReaderClip(doc, isEpub, e.text, e.page, 'citation'));
+        emitReaderClip(makeReaderClip(doc, isEpub, e.text, e.page, 'cite'));
         void copyTextReporting(e.text, 'Copied reference entry', ctx.onToast);
       })
     );
@@ -293,8 +299,60 @@ async function showPortal(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumentProxy, 
   positionPopup(pop, hit.span.getBoundingClientRect());
 }
 
+type PdfDest = unknown[];
+
+/**
+ * The document's own internal link under a point (page fractions), if the PDF has one.
+ * Publisher PDFs often link citations and figure refs; following those beats our text index.
+ */
+async function linkTargetAt(
+  pdfDoc: pdfjsLib.PDFDocumentProxy,
+  page: number,
+  fx: number,
+  fy: number
+): Promise<{ page: number; top: number } | null> {
+  try {
+    const p = await pdfDoc.getPage(page);
+    const [vx0, vy0, vx1, vy1] = p.view;
+    const x = vx0 + fx * (vx1 - vx0);
+    const y = vy1 - fy * (vy1 - vy0);
+    const annots = (await p.getAnnotations({ intent: 'display' })) as { subtype?: string; rect?: number[]; dest?: string | PdfDest | null }[];
+    const link = annots.find((a) => {
+      if (a.subtype !== 'Link' || !a.dest || !a.rect) return false;
+      const [ax0, ay0, ax1, ay1] = a.rect;
+      return x >= Math.min(ax0, ax1) - 1 && x <= Math.max(ax0, ax1) + 1 && y >= Math.min(ay0, ay1) - 1 && y <= Math.max(ay0, ay1) + 1;
+    });
+    if (!link) return null;
+    const dest = typeof link.dest === 'string' ? await pdfDoc.getDestination(link.dest) : link.dest;
+    if (!Array.isArray(dest) || !dest[0]) return null;
+    const ref = dest[0];
+    const targetPage =
+      typeof ref === 'number' ? ref + 1 : (await pdfDoc.getPageIndex(ref as Parameters<pdfjsLib.PDFDocumentProxy['getPageIndex']>[0])) + 1;
+    const tp = await pdfDoc.getPage(targetPage);
+    const [, ty0, , ty1] = tp.view;
+    const kind = (dest[1] as { name?: string } | undefined)?.name;
+    const destTop = kind === 'XYZ' ? dest[3] : kind === 'FitH' || kind === 'FitBH' ? dest[2] : kind === 'FitR' ? dest[5] : null;
+    const top = typeof destTop === 'number' ? Math.min(1, Math.max(0, (ty1 - destTop) / Math.max(1, ty1 - ty0))) : 0;
+    return { page: targetPage, top };
+  } catch {
+    return null;
+  }
+}
+
 /** Jumps straight to a token's target (used by click on a token). Returns false if unresolved. */
-async function smartJump(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumentProxy, t: RefToken): Promise<boolean> {
+async function smartJump(
+  rv: ReaderSession,
+  pdfDoc: pdfjsLib.PDFDocumentProxy,
+  t: RefToken,
+  at?: { page: number; fx: number; fy: number }
+): Promise<boolean> {
+  if (at && rv.rs.rotationDeg === 0) {
+    const link = await linkTargetAt(pdfDoc, at.page, at.fx, at.fy);
+    if (link) {
+      jumpToPageRegion(rv, link.page, link.top, 0.04);
+      return true;
+    }
+  }
   const idx = await getDocIndex(pdfDoc);
   if (t.kind === 'cite-num' || t.kind === 'cite-ay') {
     const e = resolveCitation(t, idx.refs)[0];
@@ -308,10 +366,21 @@ async function smartJump(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumentProxy, t
   return true;
 }
 
+function pointOnSheet(sheet: HTMLElement, x: number, y: number): { page: number; fx: number; fy: number } {
+  const r = sheet.getBoundingClientRect();
+  return {
+    page: Number(sheet.dataset.pageSheet) || 1,
+    fx: (x - r.left) / Math.max(1, r.width),
+    fy: (y - r.top) / Math.max(1, r.height),
+  };
+}
+
 export function wireReaderPortals(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumentProxy, cleanup: StageCleanupGroup) {
   const { container, rs, ctx } = rv;
   const stage = container.querySelector<HTMLElement>('#pr-stage');
   if (!stage) return;
+  const signal = cleanup.abort.signal;
+  cleanup.disposers.push(closePortalPopup);
   // Warm the index in the background so the first hover is instant.
   const warm = window.setTimeout(() => void getDocIndex(pdfDoc), 1200);
   cleanup.timers.push(warm);
@@ -385,22 +454,22 @@ export function wireReaderPortals(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumen
       lastXY = { x: e.clientX, y: e.clientY };
       if (!raf) raf = window.requestAnimationFrame(evaluate);
     },
-    { passive: true }
+    { passive: true, signal }
   );
   stage.addEventListener('pointerleave', () => {
     if (dwell) window.clearTimeout(dwell);
     dwell = 0;
     if (document.getElementById('reader-portal-pop')) scheduleClose();
-  });
+  }, { signal });
   stage.addEventListener('scroll', () => {
     if (!overPopup) closePortalPopup();
-  }, { passive: true });
+  }, { passive: true, signal });
 
   // Smart jump: a plain click (no drag-selection) on a token follows it.
   let downAt = { x: 0, y: 0 };
   stage.addEventListener('pointerdown', (e) => {
     downAt = { x: e.clientX, y: e.clientY };
-  });
+  }, { signal });
   stage.addEventListener('click', (e) => {
     if (!rs.hoverPortals || e.button !== 0 || e.shiftKey || e.altKey) return;
     if (rs.toolMode === 'ink' || rs.toolMode === 'annotation' || rs.toolMode === 'camera') return;
@@ -410,17 +479,54 @@ export function wireReaderPortals(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumen
     if ((e.target as HTMLElement).closest('[data-hl-id], .pdf-box-annotation, button, input, textarea')) return;
     const sheet = (e.target as HTMLElement).closest<HTMLElement>('[data-page-sheet]');
     const hit = sheet ? hitTestToken(sheet, e.clientX, e.clientY) : null;
-    if (!hit) return;
+    if (!sheet || !hit) return;
     closePortalPopup();
-    void smartJump(rv, pdfDoc, hit.token).then((ok) => {
+    void smartJump(rv, pdfDoc, hit.token, pointOnSheet(sheet, e.clientX, e.clientY)).then((ok) => {
       ctx.onToast(ok ? `Jumped to ${hit.token.label} — Alt+← or Backspace to go back` : `Could not find ${hit.token.label} in this paper`);
     });
-  });
+  }, { signal });
 
+  /** The reference token at the start of the current text selection, for keyboard users. */
+  const selectionHit = (): { hit: HoverHit; sheet: HTMLElement; x: number; y: number } | null => {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+    const range = sel.getRangeAt(0);
+    const rect = range.getClientRects()[0] ?? range.getBoundingClientRect();
+    const node = range.startContainer instanceof HTMLElement ? range.startContainer : range.startContainer.parentElement;
+    const sheet = node?.closest<HTMLElement>('[data-page-sheet]');
+    if (!rect || !sheet || !stage.contains(sheet)) return null;
+    const x = rect.left + Math.min(rect.width / 2, 6);
+    const y = rect.top + rect.height / 2;
+    const hit = hitTestToken(sheet, x, y);
+    return hit ? { hit, sheet, x, y } : null;
+  };
+
+  // Keyboard: select a citation or "Figure 2" and press Alt+Enter to preview it,
+  // Alt+Shift+Enter to jump to it. Escape closes the preview.
   container.querySelector<HTMLElement>('#pr-root-focus')?.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && document.getElementById('reader-portal-pop')) {
       e.stopPropagation();
       closePortalPopup();
+      return;
     }
-  });
+    if (e.key !== 'Enter' || !e.altKey || e.ctrlKey || e.metaKey) return;
+    const found = selectionHit();
+    if (!found) {
+      ctx.onToast('Select a citation, figure, table or equation reference first, then press Alt+Enter to preview it.');
+      e.preventDefault();
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.shiftKey) {
+      closePortalPopup();
+      void smartJump(rv, pdfDoc, found.hit.token, pointOnSheet(found.sheet, found.x, found.y)).then((ok) => {
+        ctx.onToast(ok ? `Jumped to ${found.hit.token.label} — Alt+← or Backspace to go back` : `Could not find ${found.hit.token.label} in this paper`);
+      });
+      return;
+    }
+    void showPortal(rv, pdfDoc, found.hit, () => undefined, () => undefined).then(() => {
+      document.querySelector<HTMLElement>('#reader-portal-pop button')?.focus();
+    });
+  }, { signal });
 }

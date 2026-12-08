@@ -7,6 +7,7 @@ import {
   detectContentMargins,
   pagePositionAt,
   partIndexAt,
+  samplePages,
   scrollTopForPosition,
   unionMarginCrop,
   wordRangeAt,
@@ -122,4 +123,39 @@ test('propagatePageDelta moves linked document panes together', () => {
   panes[1].page = 9;
   assert.deepEqual(propagatePageDelta(panes, { a: 4, b: 10, c: 1 }, () => 10), ['a']);
   assert.equal(panes[0].page, 3);
+});
+
+test('samplePages spreads up to 8 samples and skips the title page when it can', () => {
+  assert.deepEqual(samplePages(1), [1]);
+  assert.deepEqual(samplePages(3), [1, 2, 3]);
+  const many = samplePages(200);
+  assert.equal(many.length, 8);
+  assert.equal(many[0], 2);
+  assert.equal(many[many.length - 1], 200);
+  assert.ok(many.every((p, i) => i === 0 || p > many[i - 1]));
+  assert.deepEqual(samplePages(5), [2, 3, 4, 5]);
+});
+
+test('applyLayout counts each missing note and notebook, and ignores panes beyond the workspace', () => {
+  const ws: SplitWorkspaceState = { preset: 'single', splitX: 50, splitYLeft: 50, splitYRight: 50, panes: [pane('p0', { kind: 'note', noteId: 'n-cur' }), pane('p1', { kind: 'ink', notebookId: 'nb-cur' })] };
+  const saved = snapshotLayout(
+    { ...ws, preset: 'quad', splitX: 30, panes: [pane('x0', { kind: 'note', noteId: 'n-gone' }), pane('x1', { kind: 'ink', notebookId: 'nb-gone' }), pane('x2', { docId: 'd' })] },
+    'B'
+  );
+  const replaced = applyLayout(ws, saved, { doc: () => true, note: (id) => id !== 'n-gone', notebook: (id) => id !== 'nb-gone' });
+  assert.equal(replaced, 2);
+  assert.equal(ws.panes.length, 2);
+  assert.equal(ws.panes[0].noteId, 'n-cur');
+  assert.equal(ws.panes[1].notebookId, 'nb-cur');
+  assert.equal(ws.splitX, 30);
+});
+
+test('propagatePageDelta clamps to each document length and ignores ambiguous moves', () => {
+  const panes = [pane('a', { page: 6, docId: 'long' }), pane('b', { page: 2, docId: 'short' })];
+  assert.deepEqual(propagatePageDelta(panes, { a: 1, b: 2 }, (id) => (id === 'short' ? 4 : 50)), ['b']);
+  assert.equal(panes[1].page, 4);
+  const both = [pane('a', { page: 3 }), pane('b', { page: 3 })];
+  assert.deepEqual(propagatePageDelta(both, { a: 2, b: 2 }, () => 10), []);
+  const fresh = [pane('a', { page: 3 }), pane('b', { page: 1 })];
+  assert.deepEqual(propagatePageDelta(fresh, {}, () => 10), []);
 });

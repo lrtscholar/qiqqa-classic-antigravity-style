@@ -26,7 +26,10 @@ import {
   saveSplitLayouts,
   snapshotLayout,
   upsertLayout,
+  type NamedSplitLayout,
 } from './split_presets_core';
+/** The last deleted layout, kept briefly so Delete can be undone. */
+let recentlyDeletedLayout: { layout: NamedSplitLayout; at: number } | null = null;
 
 export function mountSplitWorkspace(host: HTMLElement, ctx: SplitWorkspaceHostCtx) {
   const ws = ctx.wsState;
@@ -434,6 +437,7 @@ function wireSplitLayoutControls(host: HTMLElement, ws: SplitWorkspaceState, ctx
   const slot = host.querySelector<HTMLElement>('#split-layouts-slot');
   if (!slot) return;
   const layouts = loadSplitLayouts();
+  const undo = recentlyDeletedLayout && Date.now() - recentlyDeletedLayout.at < 15000 ? recentlyDeletedLayout.layout : null;
   setHtml(
     slot,
     html`<select id="split-layout-sel" class="inline-select" aria-label="Saved layouts" title="Saved Split Studio layouts">
@@ -441,7 +445,8 @@ function wireSplitLayoutControls(host: HTMLElement, ws: SplitWorkspaceState, ctx
         ${layouts.map((l) => html`<option value="${l.name}">${l.name}</option>`)}
       </select>
       <button class="btn" id="btn-split-layout-load" title="Open the selected layout">Load</button>
-      <button class="btn" id="btn-split-layout-del" title="Delete the selected layout">Delete</button>
+      <button class="btn" id="btn-split-layout-del" title="Delete the selected layout (you can undo for 15 seconds)">Delete</button>
+      ${undo ? html`<button class="btn btn-primary" id="btn-split-layout-undo" title="Restore the layout you just deleted">Undo delete “${undo.name}”</button>` : ''}
       <input id="split-layout-name" class="search-input" style="width:130px;" placeholder="Name this layout" aria-label="Layout name" maxlength="60" />
       <button class="btn" id="btn-split-layout-save" title="Save the panes, their content and divider positions under this name">Save Layout</button>`
   );
@@ -485,8 +490,19 @@ function wireSplitLayoutControls(host: HTMLElement, ws: SplitWorkspaceState, ctx
       return;
     }
     const name = sel.value;
-    if (saveSplitLayouts(removeLayout(layouts, name))) {
-      ctx.onToast(`Deleted layout "${name}"`);
+    const removed = layouts.find((l) => l.name === name);
+    if (removed && saveSplitLayouts(removeLayout(layouts, name))) {
+      recentlyDeletedLayout = { layout: removed, at: Date.now() };
+      ctx.onToast(`Deleted layout "${name}" — press Undo delete to restore it`);
+      render();
+      slot.ownerDocument.querySelector<HTMLElement>('#btn-split-layout-undo')?.focus();
+    }
+  });
+  slot.querySelector('#btn-split-layout-undo')?.addEventListener('click', () => {
+    if (!undo) return;
+    if (saveSplitLayouts(upsertLayout(loadSplitLayouts(), undo))) {
+      recentlyDeletedLayout = null;
+      ctx.onToast(`Restored layout "${undo.name}"`);
       render();
     }
   });

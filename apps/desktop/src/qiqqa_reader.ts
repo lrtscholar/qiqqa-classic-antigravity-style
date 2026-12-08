@@ -74,7 +74,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   if (!rs.markupStyle) rs.markupStyle = 'highlight';
   if (!rs.boxStyle) rs.boxStyle = 'box';
   if (rs.spreadCoverAlone === undefined) rs.spreadCoverAlone = false;
-  if (rs.marginCrop === undefined) rs.marginCrop = null;
+  if (rs.marginCrop === undefined || (rs.marginCrop && rs.marginCropDocId !== doc.id)) rs.marginCrop = null;
   if (rs.syncScroll === undefined) rs.syncScroll = false;
   if (rs.hoverPortals === undefined) rs.hoverPortals = true;
 

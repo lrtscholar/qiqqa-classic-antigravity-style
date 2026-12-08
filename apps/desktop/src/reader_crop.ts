@@ -3,20 +3,13 @@
 // screen with text. Sheets keep their full-page geometry, so highlights, ink, boxes and the
 // calibrated text layer stay aligned.
 import type * as pdfjsLib from 'pdfjs-dist';
-import { detectContentMargins, unionMarginCrop, type MarginCrop } from './reader_view_core';
+import { detectContentMargins, samplePages, unionMarginCrop, type MarginCrop } from './reader_view_core';
+
+export { samplePages };
 
 const cropCache = new WeakMap<pdfjsLib.PDFDocumentProxy, Promise<MarginCrop | null>>();
 
-/** Pages to sample: up to 8 spread through the document, skipping a title page when possible. */
-export function samplePages(numPages: number): number[] {
-  const first = numPages > 3 ? 2 : 1;
-  const span = numPages - first + 1;
-  const n = Math.min(8, span);
-  const out = new Set<number>();
-  for (let i = 0; i < n; i++) out.add(first + Math.round((i * (span - 1)) / Math.max(1, n - 1)));
-  return [...out];
-}
-
+/** Detects the document-wide blank margins once per loaded PDF (null when there is nothing to trim). */
 export function detectDocumentMarginCrop(pdfDoc: pdfjsLib.PDFDocumentProxy): Promise<MarginCrop | null> {
   let p = cropCache.get(pdfDoc);
   if (!p) {

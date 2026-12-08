@@ -2,7 +2,7 @@
 // The Reader emits each clip as a window CustomEvent so the Clipboard Manager, Notes and other
 // suites can collect them without importing Reader code. No app imports: any layer may use it.
 
-export type ReaderClipContentType = 'text' | 'quote' | 'citation' | 'equation' | 'table' | 'image';
+export type ReaderClipContentType = 'text' | 'quote' | 'cite' | 'equation' | 'table' | 'image';
 
 export interface ReaderClip {
   text: string;
