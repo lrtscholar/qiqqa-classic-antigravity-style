@@ -16,6 +16,27 @@ import type { BriefSlotId, CpuAiLabPersistedState } from './cpu_lab_state';
 import { copyTextToClipboard } from './cpu_lab_styles';
 import type { CpuSemanticLlmCtx } from './cpu_lab_types';
 import { checkModelCitations } from './llm_citation_check';
+import { buildQaSystemPrompt, findPromptTemplate, upsertUserTemplate } from './cpu_lab_prompts';
+import { openStreamPanel } from './cpu_lab_stream_ui';
+import { newId } from './new_id';
+import { clipsAsPlainText, dispatchLabClips, type LabClip } from './cpu_lab_clip';
+
+/** Sends clips to the Clipboard Stack, or copies them to the system clipboard when it is not running. */
+export function sendLabClips(clips: LabClip[], ctx: CpuSemanticLlmCtx, what: string): void {
+  const real = clips.filter((c) => c.text.trim());
+  if (real.length === 0) {
+    ctx.onToast(`Nothing to clip: ${what} is empty.`);
+    return;
+  }
+  const n = dispatchLabClips(real);
+  if (n === real.length) {
+    ctx.onToast(`Added ${n === 1 ? what : `${n} clips (${what})`} to the Clipboard Stack.`);
+  } else if (n > 0) {
+    ctx.onToast(`Added ${n} of ${real.length} clips to the Clipboard Stack; the rest were refused.`);
+  } else {
+    copyTextToClipboard(clipsAsPlainText(real), ctx.onToast, `${what} (the Clipboard Stack is not running, so it went to the system clipboard)`);
+  }
+}
 import { buildGlossarySourceText, buildSampleDraftFromCorpus } from './cpu_lab_ui_tools';
 
 export function wireCpuLabQaFactAndGapTools({
@@ -48,28 +69,97 @@ export function wireCpuLabQaFactAndGapTools({
   container.querySelector('#cai-btn-qa-llm')?.addEventListener('click', async () => {
     const inp = container.querySelector<HTMLInputElement>('#cai-qa-input');
     if (inp) state.qaQuestion = inp.value;
+    readQaInstructions();
+    if (!state.connector.enabled) {
+      ctx.onToast('Turn on "Use the local model" under Local model connection first.');
+      return;
+    }
     const { hits } = synthesizeGroundedMultiPaperQa(state.qaQuestion, ctx.items, state.engine);
     if (hits.length === 0) {
       ctx.onToast('No passages available to ground Q&A.');
       return;
     }
-    ctx.onToast(`Querying local CPU model (${state.connector.chatModel})...`);
+    saveLabState(state);
     const contextBlock = hits
       .slice(0, 6)
       .map((h) => `[@${h.citekey}, p.${h.page}] (${h.title}): "${h.snippet}"`)
       .join('\n\n');
+    const template = findPromptTemplate(state.promptTemplates, state.qaTemplateId);
+    const extra = state.qaInstructions.trim();
+    const system = `${buildQaSystemPrompt(template)}${extra && extra !== template?.instructions.trim() ? ` ${extra}` : ''}`;
+    const panel = openStreamPanel(
+      container,
+      container.querySelector('#cai-qa-instr')?.closest('.cai-card') ?? null,
+      `${state.connector.chatModel} is answering from ${Math.min(6, hits.length)} passages`
+    );
     const out = await generateLocalCpuLlmText(
       state.connector,
-      'Answer only from the provided passages. End every sentence with the citation [@citekey, p.X] of the passage it comes from. If the passages do not answer the question, say so.',
-      `Question: ${state.qaQuestion}\n\nRetrieved Passages:\n${contextBlock}`
+      system,
+      `Question: ${state.qaQuestion}\n\nRetrieved Passages:\n${contextBlock}`,
+      { onToken: panel.onToken, signal: panel.signal }
     );
-    if (out.ok && out.text) {
+    panel.close();
+    if (out.text) {
       state.qaLlmOverride = out.text;
-      ctx.onToast('Local model answered. Each sentence is checked against the passage it cites.');
+      ctx.onToast(
+        out.stopped
+          ? 'Stopped. The partial answer is kept, and each sentence is checked against the passage it cites.'
+          : out.ok
+            ? 'Local model answered. Each sentence is checked against the passage it cites.'
+            : `The model stopped early (${out.error ?? 'error'}); the partial answer is checked below.`
+      );
     } else {
-      ctx.onToast(`Local LLM offline (${out.error ?? 'unreachable'}) — showing the quoted-passage answer only.`);
+      ctx.onToast(`Local model gave no answer (${out.error ?? 'unreachable'}). The quoted-passage answer below still stands.`);
     }
     saveLabState(state);
+    renderAll();
+  });
+  const readQaInstructions = (): void => {
+    const ta = container.querySelector<HTMLTextAreaElement>('#cai-qa-instr');
+    if (ta) state.qaInstructions = ta.value;
+  };
+  container.querySelector('#cai-qa-instr')?.addEventListener('change', () => {
+    readQaInstructions();
+    saveLabState(state);
+  });
+  container.querySelector<HTMLSelectElement>('#cai-qa-template')?.addEventListener('change', (ev) => {
+    const id = (ev.target as HTMLSelectElement).value;
+    state.qaTemplateId = id;
+    const t = findPromptTemplate(state.promptTemplates, id);
+    if (t) {
+      state.qaQuestion = t.question;
+      state.qaInstructions = t.instructions;
+    }
+    saveLabState(state);
+    renderAll();
+  });
+  container.querySelector('#cai-btn-tpl-save')?.addEventListener('click', () => {
+    const name = container.querySelector<HTMLInputElement>('#cai-tpl-name')?.value ?? '';
+    const q = container.querySelector<HTMLInputElement>('#cai-qa-input')?.value ?? state.qaQuestion;
+    readQaInstructions();
+    const res = upsertUserTemplate(state.promptTemplates, name, q, state.qaInstructions, () => newId('tpl'));
+    if ('error' in res) {
+      ctx.onToast(res.error);
+      container.querySelector<HTMLInputElement>('#cai-tpl-name')?.focus();
+      return;
+    }
+    state.promptTemplates = res.list;
+    state.qaTemplateId = res.id;
+    state.qaQuestion = q;
+    saveLabState(state);
+    ctx.onToast(`Saved the prompt template "${name.trim()}".`);
+    renderAll();
+  });
+  container.querySelector<HTMLInputElement>('#cai-tpl-name')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') container.querySelector<HTMLButtonElement>('#cai-btn-tpl-save')?.click();
+  });
+  container.querySelector('#cai-btn-tpl-delete')?.addEventListener('click', () => {
+    const t = state.promptTemplates.find((x) => x.id === state.qaTemplateId);
+    if (!t) return;
+    state.promptTemplates = state.promptTemplates.filter((x) => x.id !== t.id);
+    state.qaTemplateId = '';
+    saveLabState(state);
+    ctx.onToast(`Deleted the template "${t.name}". Your question stays in the box.`);
     renderAll();
   });
   container.querySelector('#cai-btn-qa-export')?.addEventListener('click', () => {
@@ -117,14 +207,56 @@ export function wireCpuLabQaFactAndGapTools({
     const md = [
       `# Claim Verification Report`,
       `**Claim:** ${cl}`,
-      `**Calibrated Rewrite:** ${res.calibratedRewrite}`,
+      `**Draft sentence:** ${res.calibratedRewrite}`,
       `## Supporting Evidence (${res.supporting.length})`,
-      ...res.supporting.map((c) => `- [@${c.citekey}, p.${c.page}] (${c.confidencePct}%): "${c.quote}"`),
+      `_Percentages are the share of the claim's key words found in each quote (word overlap, not confidence). Stances come from cue words; read each quote._`,
+      ...res.supporting.map((c) => `- [@${c.citekey}, p.${c.page}] (${c.claimTermPct}% of claim words): "${c.quote}"`),
       `## Contrasting / Boundary Conditions (${res.contrasting.length})`,
-      ...res.contrasting.map((c) => `- [@${c.citekey}, p.${c.page}] (${c.confidencePct}%): "${c.quote}"`),
+      ...res.contrasting.map((c) => `- [@${c.citekey}, p.${c.page}] (${c.claimTermPct}% of claim words): "${c.quote}" (${c.rationale})`),
+      ...(state.factLlmReport && state.factLlmClaim === cl ? [`## Local model's judgement (${state.connector.chatModel})`, state.factLlmReport] : []),
     ].join('\n\n');
     if (ctx.onSendToNotes) ctx.onSendToNotes(md, `Fact-Check: ${cl.slice(0, 40)}`);
     else copyTextToClipboard(md, ctx.onToast, 'Fact-Check Report');
+  });
+
+  container.querySelector('#cai-btn-clear-fact-llm')?.addEventListener('click', () => {
+    state.factLlmReport = '';
+    saveLabState(state);
+    renderAll();
+  });
+  container.querySelector('#cai-btn-fact-llm')?.addEventListener('click', async () => {
+    const ta = container.querySelector<HTMLTextAreaElement>('#cai-fact-input');
+    if (ta) state.factClaim = ta.value;
+    if (!state.connector.enabled) {
+      ctx.onToast('Turn on "Use the local model" under Local model connection first.');
+      return;
+    }
+    const claim = state.factClaim.trim();
+    const res = verifyManuscriptClaim(claim, ctx.items, state.engine);
+    const cards = [...res.supporting, ...res.contrasting, ...res.noDirect.filter((c) => c.claimTermPct > 0)].slice(0, 8);
+    if (!claim || cards.length === 0) {
+      ctx.onToast('Type a claim and add papers first: there are no passages to judge.');
+      return;
+    }
+    saveLabState(state);
+    const numbered = cards.map((c, i) => `[${i + 1}] @${c.citekey}, p.${c.page}: "${c.quote}"`).join('\n');
+    const panel = openStreamPanel(container, container.querySelector('#cai-fact-input')?.closest('.cai-card') ?? null, `${state.connector.chatModel} is judging ${cards.length} passages`);
+    const out = await generateLocalCpuLlmText(
+      state.connector,
+      'You check a claim against numbered passages. For each passage write one line: "[n] @citekey: SUPPORTS | CONTRADICTS | QUALIFIES | UNRELATED, because <reason in under 20 words>". Judge only from the passage text. Then one final line "Overall:" with a one-sentence verdict.',
+      `Claim: ${claim}\n\nPassages:\n${numbered}`,
+      { onToken: panel.onToken, signal: panel.signal }
+    );
+    panel.close();
+    if (out.text) {
+      state.factLlmReport = out.text;
+      state.factLlmClaim = state.factClaim;
+      ctx.onToast(out.stopped ? 'Stopped; the partial judgement is kept.' : out.ok ? 'Local model judged each passage. Check its verdicts against the quotes.' : `The model stopped early (${out.error ?? 'error'}).`);
+    } else {
+      ctx.onToast(`Local model gave no answer (${out.error ?? 'unreachable'}).`);
+    }
+    saveLabState(state);
+    renderAll();
   });
 
   // Tool 4: Gap Radar wiring
@@ -224,17 +356,24 @@ export function wireCpuLabReviewerAndRelatedWork({
   container.querySelector('#cai-btn-rev2-llm')?.addEventListener('click', async () => {
     const ta = container.querySelector<HTMLTextAreaElement>('#cai-rev2-input');
     if (ta) state.rev2ManuscriptText = ta.value;
-    ctx.onToast(`Running draft critique with your local model (${state.connector.chatModel})…`);
+    if (!state.connector.enabled) {
+      ctx.onToast('Turn on "Use the local model" under Local model connection first.');
+      return;
+    }
+    saveLabState(state);
+    const panel = openStreamPanel(container, container.querySelector('#cai-btn-rev2-llm')?.closest('.cai-card') ?? null, `${state.connector.chatModel} is reviewing your draft`);
     const out = await generateLocalCpuLlmText(
       state.connector,
       'You are Reviewer #2 at a top peer-reviewed venue. Provide concise, constructive critiques on clarity, identification/validity threats, overclaiming, and missing methodological details.',
-      state.rev2ManuscriptText || buildSampleDraftFromCorpus(ctx.items)
+      state.rev2ManuscriptText || buildSampleDraftFromCorpus(ctx.items),
+      { onToken: panel.onToken, signal: panel.signal }
     );
-    if (out.ok && out.text) {
+    panel.close();
+    if (out.text) {
       state.rev2LlmReport = out.text;
-      ctx.onToast('Local LLM Referee #2 critique complete.');
+      ctx.onToast(out.stopped ? 'Stopped; the partial critique is kept.' : out.ok ? 'Local model critique complete.' : `The model stopped early (${out.error ?? 'error'}); partial critique kept.`);
     } else {
-      ctx.onToast('Local model unreachable. Showing the built-in heuristic critique instead.');
+      ctx.onToast(`Local model gave no answer (${out.error ?? 'unreachable'}). The built-in heuristic critique is shown instead.`);
     }
     saveLabState(state);
     renderAll();
@@ -333,17 +472,23 @@ export function wireCpuLabReviewerAndRelatedWork({
   });
   container.querySelector('#cai-btn-rw-llm')?.addEventListener('click', async () => {
     const baseDraft = getCurrentRwDraft();
-    ctx.onToast(`Polishing Related-Work prose via local CPU LLM (${state.connector.chatModel})...`);
+    if (!state.connector.enabled) {
+      ctx.onToast('Turn on "Use the local model" under Local model connection first.');
+      return;
+    }
+    const panel = openStreamPanel(container, container.querySelector('#cai-btn-rw-llm')?.closest('.cai-card') ?? null, `${state.connector.chatModel} is polishing the draft`);
     const out = await generateLocalCpuLlmText(
       state.connector,
       'Polish the following academic Related Work paragraphs for smooth transitions while strictly preserving every inline citation key unchanged.',
-      baseDraft
+      baseDraft,
+      { onToken: panel.onToken, signal: panel.signal }
     );
-    if (out.ok && out.text) {
+    panel.close();
+    if (out.text) {
       state.rwLlmDraft = out.text;
-      ctx.onToast('Local LLM Related-Work polish complete.');
+      ctx.onToast(out.stopped ? 'Stopped; the partial polish is kept. Check it against the draft.' : out.ok ? 'Local model polish complete. Check that every citation key survived.' : `The model stopped early (${out.error ?? 'error'}).`);
     } else {
-      ctx.onToast('Local LLM offline — deterministic thematic draft preserved.');
+      ctx.onToast(`Local model gave no answer (${out.error ?? 'unreachable'}). The built-in draft is unchanged.`);
     }
     saveLabState(state);
     renderAll();
@@ -444,6 +589,47 @@ export function wireCpuLabPaperBrief({
       ctx.onToast(`Generated 7 FSRS flashcards from @${ck} Structured Brief.`);
     } else {
       copyTextToClipboard(slots.map((s) => `Q: ${s.label} (@${ck})\nA: ${s.value}`).join('\n\n'), ctx.onToast, '7 Flashcards');
+    }
+  });
+  const briefClip = (sl: { value: string; sourcePage: number }): LabClip => ({
+    text: sl.value,
+    contentType: 'text',
+    sourceDocId: activeBriefItem?.doc.id ?? null,
+    citekey: activeBriefItem ? safeCitekey(activeBriefItem.doc) : '',
+    page: sl.sourcePage,
+  });
+  container.querySelectorAll<HTMLButtonElement>('[data-slot-clip]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!activeBriefItem) return;
+      const slots = extractSevenSlotPaperBrief(activeBriefItem, state.briefEdits[activeBriefItem.doc.id]);
+      const found = slots.find((s) => s.id === btn.dataset.slotClip);
+      if (found) sendLabClips([{ ...briefClip(found), text: `${found.label}: ${found.value}` }], ctx, `the "${found.label}" slot`);
+    });
+  });
+  container.querySelector('#cai-btn-brief-clips')?.addEventListener('click', () => {
+    if (!activeBriefItem) return;
+    const slots = extractSevenSlotPaperBrief(activeBriefItem, state.briefEdits[activeBriefItem.doc.id]);
+    sendLabClips(slots.map((sl) => ({ ...briefClip(sl), text: `${sl.label}: ${sl.value}` })), ctx, `the brief for @${safeCitekey(activeBriefItem.doc)}`);
+  });
+  container.querySelector('#cai-btn-brief-notion')?.addEventListener('click', async () => {
+    if (!activeBriefItem) return;
+    const doc = activeBriefItem.doc;
+    const slots = extractSevenSlotPaperBrief(activeBriefItem, state.briefEdits[doc.id]);
+    const brief = {
+      docId: doc.id,
+      citekey: safeCitekey(doc),
+      title: doc.title || 'Untitled',
+      year: doc.year ?? null,
+      slots: slots.map((sl) => ({ label: sl.label, value: sl.value, page: sl.sourcePage })),
+    };
+    if (!ctx.onSendBriefToNotion) {
+      copyTextToClipboard(brief.slots.map((s) => `${s.label} (p. ${s.page}): ${s.value}`).join('\n'), ctx.onToast, 'Brief (no Notion suite in this view)');
+      return;
+    }
+    try {
+      ctx.onToast(await ctx.onSendBriefToNotion(brief));
+    } catch (err) {
+      ctx.onToast(`Could not save the brief to the Notion database: ${err instanceof Error ? err.message : String(err)}`);
     }
   });
   container.querySelector('#cai-btn-brief-notes')?.addEventListener('click', () => {

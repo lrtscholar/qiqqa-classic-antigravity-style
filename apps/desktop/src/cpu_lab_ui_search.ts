@@ -16,6 +16,15 @@ import { escapeHtml, highlightQueryTermsHtml } from './cpu_lab_styles';
 import { CATALOG_ITEMS } from './cpu_lab_types';
 import type { CpuSemanticLlmCtx, DocPassageInput, SemanticPassageHit } from './cpu_lab_types';
 import { checkModelCitations } from './llm_citation_check';
+import { html, rawHtml, type SafeHtml } from './html_util';
+import { describeVectorSource, type LiveVectorSet } from './cpu_lab_live_embed';
+import { BUILT_IN_PROMPT_TEMPLATES, findPromptTemplate, type PromptTemplate } from './cpu_lab_prompts';
+
+/** Model vectors for the current search query, plus a status line (progress or why they are not used). */
+export interface LiveSearchStatus {
+  set?: LiveVectorSet;
+  message?: string;
+}
 import { CPU_AI_LAB_FEATURE_CATALOG } from './suite_catalogs';
 
 // ============================================================================
@@ -23,10 +32,11 @@ import { CPU_AI_LAB_FEATURE_CATALOG } from './suite_catalogs';
 // ============================================================================
 
 const OLLAMA_CPU_PRESETS: readonly { model: string; role: string }[] = [
-  { model: 'embeddinggemma2', role: 'Optional embedding model (Apache-2.0)' },
+  { model: 'nomic-embed-text', role: 'Embedding model (Apache-2.0, Matryoshka-trained): sets the embedding model tag' },
+  { model: 'mxbai-embed-large', role: 'Embedding model (Apache-2.0, Matryoshka-trained): sets the embedding model tag' },
   { model: 'qwen3:0.6b', role: 'Ultra-Fast CPU Chat (400MB)' },
   { model: 'qwen3:1.7b', role: 'Balanced CPU Reasoning' },
-  { model: 'gemma4:e2b', role: 'Edge Scholarly Synthesis' },
+  { model: 'gemma4:e2b', role: 'Small Gemma 4 chat model (Apache-2.0)' },
   { model: 'smollm2:360m', role: 'Instant Sub-Second CPU' },
 ];
 
@@ -126,12 +136,12 @@ export function renderLocalConnectorDrawerHtml(state: CpuAiLabPersistedState): s
   const statusBadge =
     c.lastStatus === 'online'
       ? `<span class="cai-badge cai-badge-accent">● Connected (${c.lastPingMs ?? 0}ms)</span>`
-      : `<span class="cai-badge">○ Offline Fallback (0ms Built-in CPU NLP)</span>`;
+      : `<span class="cai-badge">○ Not connected: built-in search only</span>`;
 
   return `
     <div class="cai-drawer">
       <div class="cai-row-between">
-        <strong>Optional Live Local CPU Model Connector (Ollama / llama.cpp / LM Studio / ONNX Runtime)</strong>
+        <strong>Optional local model (Ollama, llama.cpp server or LM Studio on this computer)</strong>
         ${statusBadge}
       </div>
       <div class="cai-grid-3">
@@ -139,7 +149,7 @@ export function renderLocalConnectorDrawerHtml(state: CpuAiLabPersistedState): s
           <label class="cai-muted">Local Runtime Protocol</label>
           <select class="cai-select" id="cai-conn-provider" style="margin-top:4px;">
             <option value="ollama" ${c.provider === 'ollama' ? 'selected' : ''}>Ollama Local CPU (127.0.0.1:11434)</option>
-            <option value="openai_compat" ${c.provider === 'openai_compat' ? 'selected' : ''}>OpenAI-Compat llama.cpp / LM Studio / ONNX (127.0.0.1:8080/v1)</option>
+            <option value="openai_compat" ${c.provider === 'openai_compat' ? 'selected' : ''}>OpenAI-compatible: llama.cpp server / LM Studio (127.0.0.1:8080/v1)</option>
           </select>
         </div>
         <div>
@@ -171,10 +181,10 @@ export function renderLocalConnectorDrawerHtml(state: CpuAiLabPersistedState): s
           <label class="cai-muted">Temperature (${c.temperature.toFixed(2)}) &amp; Live Flags</label>
           <div class="cai-row" style="margin-top:6px;">
             <label style="display:flex;align-items:center;gap:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));cursor:pointer;">
-              <input type="checkbox" id="cai-conn-enabled" ${c.enabled ? 'checked' : ''} /> Enable Local LLM Upgrade
+              <input type="checkbox" id="cai-conn-enabled" ${c.enabled ? 'checked' : ''} /> Use the local model
             </label>
             <label style="display:flex;align-items:center;gap:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));cursor:pointer;">
-              <input type="checkbox" id="cai-conn-live-emb" ${c.useLiveEmbeddings ? 'checked' : ''} /> Live Embed
+              <input type="checkbox" id="cai-conn-live-emb" ${c.useLiveEmbeddings ? 'checked' : ''} /> Search with the embedding model
             </label>
           </div>
         </div>
@@ -243,7 +253,7 @@ export function renderFeatureCatalogDrawerHtml(state: CpuAiLabPersistedState): s
 export function renderSearchToolHtml(
   state: CpuAiLabPersistedState,
   ctx: CpuSemanticLlmCtx,
-  overrideQueryVec?: Float32Array
+  live?: LiveSearchStatus
 ): string {
   const defaultQuery =
     state.searchQuery ||
@@ -259,8 +269,10 @@ export function renderSearchToolHtml(
     rrfK: state.engine.rrfK,
     docFilterId: state.searchDocFilterId,
     tagFilter: state.searchTagFilter,
-    overrideQueryVec,
+    liveVectors: live?.set && live.set.query === defaultQuery ? live.set : undefined,
   });
+  const liveSet = detailed.denseSource === 'model' ? live?.set : undefined;
+  const vectorNote = describeVectorSource(liveSet, state.engine.dim);
 
   const maxBm25 = Math.max(1e-6, ...detailed.hits.map((h) => h.bm25Score));
   const maxRrf = Math.max(1e-6, ...detailed.hits.map((h) => h.rrfScore));
@@ -308,7 +320,7 @@ export function renderSearchToolHtml(
         </div>
       </div>
       <div class="cai-row-between cai-muted">
-        <span title="Search purpose prefix: ${escapeHtml(formatEmbeddingGemmaTaskPrefix(state.engine.task).trim())}">Searched <strong>${detailed.totalPassages}</strong> passages in <strong>${detailed.elapsedMs} ms</strong>, matching by word overlap (hashed word vectors) and keywords (BM25). No neural model is used.</span>
+        <span id="cai-search-vector-note" title="${liveSet ? 'Query and passages were embedded by the same local model.' : `Search purpose prefix: ${escapeHtml(formatEmbeddingGemmaTaskPrefix(state.engine.task).trim())}`}">Searched <strong>${detailed.totalPassages}</strong> passages in <strong>${detailed.elapsedMs} ms</strong> with keywords (BM25) plus ${escapeHtml(vectorNote)}${live?.message ? ` <strong id="cai-live-msg">${escapeHtml(live.message)}</strong>` : ''}</span>
         <span>${detailed.queryConcepts.length > 0 ? `Also searched for related terms: <strong>${escapeHtml(detailed.queryConcepts.join(' • '))}</strong>` : 'Matched on word stems, word fragments and vector similarity'}</span>
       </div>
     </div>
@@ -331,17 +343,22 @@ export function renderSearchToolHtml(
                 <span class="cai-badge">p.${h.page}</span>
               </div>
               <div class="cai-row">
-                <button type="button" class="cai-btn cai-btn-sm cai-btn-primary" data-jump-doc="${escapeHtml(h.docId)}" data-jump-page="${h.page}">Jump to PDF p.${h.page}</button>
+                <button type="button" class="cai-btn cai-btn-sm cai-btn-primary" data-jump-doc="${escapeHtml(h.docId)}" data-jump-page="${h.page}" data-jump-quote="${escapeHtml(h.snippet)}" title="Open p.${h.page} and mark this passage">Jump to PDF p.${h.page}</button>
                 <button type="button" class="cai-btn cai-btn-sm" data-copy-cite="[@${escapeHtml(h.citekey)}, p.${h.page}]">Copy [@citekey]</button>
                 <button type="button" class="cai-btn cai-btn-sm" data-hit-note-idx="${idx}">Send to Note</button>
                 <button type="button" class="cai-btn cai-btn-sm" data-hit-card-idx="${idx}">+ Flashcard</button>
+                <button type="button" class="cai-btn cai-btn-sm" data-hit-clip-idx="${idx}" title="Add this passage to the Clipboard Stack">+ Clip</button>
               </div>
             </div>
             ${h.passageMatched === false ? '<div class="cai-muted" style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin:2px 0;">Matched on the paper\'s title or tags; this passage does not itself contain your search words.</div>' : ''}
             <div class="cai-quote-box">${highlightQueryTermsHtml(h.snippet, defaultQuery)}</div>
             <div class="cai-score-bars">
               <div>
-                <div class="cai-row-between cai-muted"><span title="Cosine similarity of ${state.engine.dim}-number hashed bag-of-words vectors (0 to 1). This measures shared words and word pieces, not meaning.">Word-vector match</span><span class="cai-mono">${h.denseScore.toFixed(3)}</span></div>
+                <div class="cai-row-between cai-muted">${
+                  liveSet
+                    ? `<span title="Cosine similarity of ${liveSet.dims}-number embeddings from ${escapeHtml(liveSet.model)} (0 to 1). Neural models give unrelated text fairly high values too, so compare results with each other.">Meaning match (${escapeHtml(liveSet.model)})</span>`
+                    : `<span title="Cosine similarity of ${state.engine.dim}-number hashed bag-of-words vectors (0 to 1). This measures shared words and word pieces, not meaning.">Word-vector match</span>`
+                }<span class="cai-mono">${h.denseScore.toFixed(3)}</span></div>
                 <div class="cai-bar-track"><div class="cai-bar-fill" style="width:${densePct}%;"></div></div>
               </div>
               <div>
@@ -399,6 +416,31 @@ export function groupSearchHitsByPaper<T extends { docId: string; passageMatched
   return { papers, titleOnly };
 }
 
+function renderPromptTemplateRowHtml(state: CpuAiLabPersistedState): SafeHtml {
+  const opt = (t: PromptTemplate): SafeHtml =>
+    html`<option value="${t.id}" ${state.qaTemplateId === t.id ? rawHtml('selected') : ''}>${t.name}</option>`;
+  const current = findPromptTemplate(state.promptTemplates, state.qaTemplateId);
+  return html`
+      <div class="cai-row" style="align-items:flex-end;">
+        <label class="cai-muted" for="cai-qa-template">Prompt template</label>
+        <select class="cai-select" id="cai-qa-template" style="width:auto;max-width:280px;">
+          <option value="">None (type your own)</option>
+          <optgroup label="Built in">${BUILT_IN_PROMPT_TEMPLATES.map(opt)}</optgroup>
+          ${state.promptTemplates.length ? html`<optgroup label="Yours">${state.promptTemplates.map(opt)}</optgroup>` : ''}
+        </select>
+        ${current && !current.builtIn ? html`<button type="button" class="cai-btn cai-btn-sm" id="cai-btn-tpl-delete" title="Delete the template “${current.name}”">Delete template</button>` : ''}
+        <details class="cai-tpl-save">
+          <summary class="cai-btn cai-btn-sm">Save as template…</summary>
+          <div class="cai-row" style="margin-top:6px;">
+            <input type="text" class="cai-input" id="cai-tpl-name" aria-label="Template name" placeholder="Template name" style="width:200px;" />
+            <button type="button" class="cai-btn cai-btn-sm cai-btn-primary" id="cai-btn-tpl-save">Save</button>
+          </div>
+        </details>
+      </div>
+      <label class="cai-muted" for="cai-qa-instr">Extra instructions for the local model (optional; the cite-every-sentence rule always applies)</label>
+      <textarea class="cai-textarea" id="cai-qa-instr" rows="2" placeholder="e.g. Answer in a table with one row per paper.">${state.qaInstructions}</textarea>`;
+}
+
 /** The search results currently on screen, in the order of their buttons' indexes. */
 let shownSearchHits: SemanticPassageHit[] = [];
 
@@ -420,12 +462,13 @@ export function renderGroundedQaToolHtml(state: CpuAiLabPersistedState, ctx: Cpu
         <strong>Multi-paper Q&amp;A from cited passages</strong>
         <span class="cai-badge cai-badge-accent">Each answer line quotes a passage from your library</span>
       </div>
-      <div class="cai-row" style="flex-wrap:nowrap;">
-        <input type="text" class="cai-input" id="cai-qa-input" placeholder="Ask a cross-paper synthesis question..." value="${escapeHtml(state.qaQuestion || defaultQ)}" />
+      <div class="cai-row">
+        <input type="text" class="cai-input" id="cai-qa-input" aria-label="Question for your library" style="flex:1 1 260px;min-width:0;" placeholder="Ask a cross-paper synthesis question..." value="${escapeHtml(state.qaQuestion || defaultQ)}" />
         <button type="button" class="cai-btn cai-btn-primary" id="cai-btn-run-qa">Synthesize Answer</button>
-        <button type="button" class="cai-btn" id="cai-btn-qa-llm" title="Synthesize using connected local Ollama / llama.cpp endpoint">Local LLM Upgrade</button>
+        <button type="button" class="cai-btn" id="cai-btn-qa-llm" title="${state.connector.enabled ? `Ask ${escapeHtml(state.connector.chatModel)} to write an answer from these passages; it streams in and each sentence is then checked` : 'Turn on the local model under Local model connection first'}">Ask local model</button>
         <button type="button" class="cai-btn" id="cai-btn-qa-export">Export Answer to Obsidian Note</button>
       </div>
+      ${renderPromptTemplateRowHtml(state)}
     </div>
 
     ${
@@ -470,11 +513,11 @@ export function renderGroundedQaToolHtml(state: CpuAiLabPersistedState, ctx: Cpu
               <div class="cai-card cai-card-alt" style="padding:9px 11px;">
                 <div>
                   ${escapeHtml(r.statement.replace(/\s*\[@[^\]]+\]\.$/, ''))}
-                  <button type="button" class="cai-cite-link" data-jump-doc="${escapeHtml(r.docId)}" data-jump-page="${r.page}">[@${escapeHtml(r.citekey)}, p.${r.page}]</button>.
+                  <button type="button" class="cai-cite-link" data-jump-doc="${escapeHtml(r.docId)}" data-jump-page="${r.page}" data-jump-quote="${escapeHtml(r.verbatimQuote)}" title="Open p.${r.page} and mark the quoted sentence">[@${escapeHtml(r.citekey)}, p.${r.page}]</button>.
                 </div>
                 <div class="cai-row-between">
                   <span class="cai-badge cai-badge-accent">✓ ${escapeHtml(r.verificationKind)} (${r.overlapPct}%)</span>
-                  <span class="cai-muted">Source: ${escapeHtml(r.title)}</span>
+                  <span class="cai-row"><span class="cai-muted">Source: ${escapeHtml(r.title)}</span><button type="button" class="cai-btn cai-btn-sm" data-qa-clip="${escapeHtml(r.docId)}" data-qa-clip-page="${r.page}" data-qa-clip-key="${escapeHtml(r.citekey)}" data-qa-clip-text="${escapeHtml(r.verbatimQuote)}" title="Add this quote to the Clipboard Stack">+ Clip</button></span>
                 </div>
                 <div class="cai-muted" style="font-style:italic;">“${escapeHtml(r.verbatimQuote)}”</div>
               </div>`
@@ -514,8 +557,8 @@ export function renderFactCheckToolHtml(state: CpuAiLabPersistedState, ctx: CpuS
                 (c) => `
             <div class="cai-card cai-card-alt" style="padding:8px 10px;">
               <div class="cai-row-between">
-                <button type="button" class="cai-cite-link" data-jump-doc="${escapeHtml(c.docId)}" data-jump-page="${c.page}">@${escapeHtml(c.citekey)} (p.${c.page})</button>
-                <span class="cai-badge">${c.confidencePct}% match</span>
+                <button type="button" class="cai-cite-link" data-jump-doc="${escapeHtml(c.docId)}" data-jump-page="${c.page}" data-jump-quote="${escapeHtml(c.quote)}" title="Open p.${c.page} and mark the quoted sentence">@${escapeHtml(c.citekey)} (p.${c.page})</button>
+                <span class="cai-badge" title="Share of the claim's key words that appear in the quoted sentence. It measures word overlap, not how likely the stance is right.">${c.claimTermPct}% of claim words</span>
               </div>
               <div style="font-weight:600;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">${escapeHtml(c.title)}</div>
               <div class="cai-quote-box">“${escapeHtml(c.quote)}”</div>
@@ -533,10 +576,13 @@ export function renderFactCheckToolHtml(state: CpuAiLabPersistedState, ctx: CpuS
         <strong>Claim Verification &amp; Manuscript Fact-Checker</strong>
         <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-export-fact">Export Fact-Check Report to Notes</button>
       </div>
-      <textarea class="cai-textarea" id="cai-fact-input" style="min-height:66px;" placeholder="Paste a manuscript sentence or empirical claim to verify against your entire library...">${escapeHtml(fallbackClaim)}</textarea>
+      <textarea class="cai-textarea" id="cai-fact-input" aria-label="Claim to check" style="min-height:66px;" placeholder="Paste a manuscript sentence or empirical claim to verify against your entire library...">${escapeHtml(fallbackClaim)}</textarea>
       <div class="cai-row-between">
-        <span class="cai-muted">Scans all indexed library passages using <code>task: fact verification | query: …</code> + keyword polarity &amp; boundary cues. This is a heuristic, not a trained entailment model; connect a local Ollama/llama.cpp model for model-based checking.</span>
-        <button type="button" class="cai-btn cai-btn-primary" id="cai-btn-run-fact">Verify Claim Across Library</button>
+        <span class="cai-muted">Finds the closest passage in each paper, scores it by how many of the claim's key words it shares, and sorts it by cue words (however, not, fails…). That is a heuristic, not a reading of the argument: always read the quote. "Ask local model" lets your own model judge each passage.</span>
+        <div class="cai-row">
+          <button type="button" class="cai-btn" id="cai-btn-fact-llm" title="${state.connector.enabled ? `Ask ${escapeHtml(state.connector.chatModel)} whether each passage supports or contradicts the claim` : 'Turn on the local model under Local model connection first'}">Ask local model</button>
+          <button type="button" class="cai-btn cai-btn-primary" id="cai-btn-run-fact">Verify Claim Across Library</button>
+        </div>
       </div>
     </div>
 
@@ -544,10 +590,23 @@ export function renderFactCheckToolHtml(state: CpuAiLabPersistedState, ctx: CpuS
       res.calibratedRewrite
         ? `<div class="cai-card">
             <div class="cai-row-between">
-              <strong>Suggested Calibrated Manuscript Sentence (Balanced Citations)</strong>
+              <strong title="Built from the sorting below. Check the quotes before you use it.">Draft sentence with balanced citations</strong>
               <button type="button" class="cai-btn cai-btn-sm" data-copy-cite="${escapeHtml(res.calibratedRewrite)}">Copy Rewrite</button>
             </div>
             <div class="cai-quote-box">${escapeHtml(res.calibratedRewrite)}</div>
+          </div>`
+        : ''
+    }
+
+    ${
+      state.factLlmReport && state.factLlmClaim === fallbackClaim
+        ? `<div class="cai-card">
+            <div class="cai-row-between">
+              <strong>Local model's judgement (${escapeHtml(state.connector.chatModel)})</strong>
+              <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-clear-fact-llm">Dismiss</button>
+            </div>
+            <p class="cai-muted">Written by your local model from the numbered passages below. Models misread passages too: check each verdict against its quote.</p>
+            <div class="cai-quote-box" style="white-space:pre-wrap;">${escapeHtml(state.factLlmReport)}</div>
           </div>`
         : ''
     }
@@ -629,7 +688,7 @@ export function renderGapRadarToolHtml(state: CpuAiLabPersistedState, ctx: CpuSe
           <div class="cai-card cai-card-alt" style="padding:8px 10px;">
             <div class="cai-row-between">
               <span class="cai-badge">${escapeHtml(f.kind)}</span>
-              <button type="button" class="cai-cite-link" data-jump-doc="${escapeHtml(f.docId)}" data-jump-page="${f.page}">@${escapeHtml(f.citekey)} p.${f.page}</button>
+              <button type="button" class="cai-cite-link" data-jump-doc="${escapeHtml(f.docId)}" data-jump-page="${f.page}" data-jump-quote="${escapeHtml(f.excerpt)}" title="Open p.${f.page} and mark this sentence">@${escapeHtml(f.citekey)} p.${f.page}</button>
             </div>
             <div style="font-size:12px;">${escapeHtml(f.excerpt)}</div>
           </div>`

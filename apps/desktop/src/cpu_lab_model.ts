@@ -1,6 +1,5 @@
 // Optional local model connector (Ollama / OpenAI-compatible servers the user configures).
 import type { LocalConnectorState } from './cpu_lab_state';
-import type { MatryoshkaDim } from './cpu_lab_types';
 
 // ============================================================================
 // Optional Live Local CPU Model Connector (Ollama & OpenAI-Compat)
@@ -33,7 +32,7 @@ export async function pingLocalCpuEndpoint(conn: LocalConnectorState): Promise<E
         online: false,
         latencyMs,
         models: [],
-        message: `HTTP ${resp.status} from ${url} — using built-in 0ms CPU NLP engine.`,
+        message: `HTTP ${resp.status} from ${url}. Built-in search still works without a model.`,
       };
     }
     const data: unknown = await resp.json();
@@ -62,64 +61,135 @@ export async function pingLocalCpuEndpoint(conn: LocalConnectorState): Promise<E
       online: false,
       latencyMs,
       models: [],
-      message: `Local endpoint unreachable at ${baseUrl} — 0ms deterministic CPU NLP fallback active.`,
+      message: `Nothing answered at ${baseUrl}. Start Ollama or llama.cpp, or keep using built-in search.`,
     };
   }
 }
 
+export interface LocalLlmTextResult {
+  ok: boolean;
+  text: string;
+  error?: string;
+  /** True when the user pressed Stop; `text` holds what arrived before that. */
+  stopped?: boolean;
+}
+
+export interface LocalLlmStreamOpts {
+  /** Called with the whole answer so far each time new tokens arrive. Turns streaming on. */
+  onToken?: (soFar: string) => void;
+  /** Aborts the request (Stop button). */
+  signal?: AbortSignal;
+}
+
+/** Pulls the token text out of one streamed line from Ollama (NDJSON) or an OpenAI-compatible server (SSE). */
+export function parseStreamLine(provider: LocalConnectorState['provider'], line: string): { token: string; done: boolean } {
+  const trimmed = line.trim();
+  if (!trimmed) return { token: '', done: false };
+  if (provider === 'ollama') {
+    try {
+      const j: unknown = JSON.parse(trimmed);
+      if (!isJsonRecord(j)) return { token: '', done: false };
+      if (typeof j.error === 'string') throw new Error(j.error);
+      const msg = isJsonRecord(j.message) && typeof j.message.content === 'string' ? j.message.content : '';
+      return { token: msg, done: j.done === true };
+    } catch (err) {
+      if (err instanceof SyntaxError) return { token: '', done: false };
+      throw err;
+    }
+  }
+  if (!trimmed.startsWith('data:')) return { token: '', done: false };
+  const payload = trimmed.slice(5).trim();
+  if (payload === '[DONE]') return { token: '', done: true };
+  try {
+    const j: unknown = JSON.parse(payload);
+    if (!isJsonRecord(j) || !Array.isArray(j.choices) || j.choices.length === 0) return { token: '', done: false };
+    const first = j.choices[0];
+    if (!isJsonRecord(first)) return { token: '', done: false };
+    const delta = isJsonRecord(first.delta) && typeof first.delta.content === 'string' ? first.delta.content : '';
+    const full = isJsonRecord(first.message) && typeof first.message.content === 'string' ? first.message.content : '';
+    return { token: delta || full, done: first.finish_reason != null && first.finish_reason !== '' };
+  } catch {
+    return { token: '', done: false };
+  }
+}
+
+function chatRequest(conn: LocalConnectorState, systemPrompt: string, userPrompt: string, stream: boolean): { url: string; body: string } {
+  const baseUrl = conn.endpointUrl.trim().replace(/\/+$/, '');
+  const messages = [
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: userPrompt },
+  ];
+  if (conn.provider === 'ollama') {
+    return {
+      url: `${baseUrl}/api/chat`,
+      body: JSON.stringify({
+        model: conn.chatModel || 'qwen3:0.6b',
+        stream,
+        options: { num_thread: conn.cpuThreads, num_ctx: conn.contextLength, temperature: conn.temperature },
+        messages,
+      }),
+    };
+  }
+  return {
+    url: `${baseUrl}/chat/completions`,
+    body: JSON.stringify({
+      model: conn.chatModel || 'local-model',
+      temperature: conn.temperature,
+      max_tokens: 900,
+      stream,
+      messages,
+    }),
+  };
+}
+
+/**
+ * Asks the local chat model. With `opts.onToken` the answer streams token by token (Ollama NDJSON,
+ * llama.cpp / LM Studio SSE); the request then only times out after 60 s with no new tokens, so a slow
+ * CPU model can still finish a long answer.
+ */
 export async function generateLocalCpuLlmText(
   conn: LocalConnectorState,
   systemPrompt: string,
-  userPrompt: string
-): Promise<{ ok: boolean; text: string; error?: string }> {
-  const baseUrl = conn.endpointUrl.trim().replace(/\/+$/, '');
+  userPrompt: string,
+  opts?: LocalLlmStreamOpts
+): Promise<LocalLlmTextResult> {
+  const stream = Boolean(opts?.onToken);
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 28000);
+  const idleMs = stream ? 60000 : 28000;
+  let timedOut = false;
+  let timer = setTimeout(() => {
+    timedOut = true;
+    ctrl.abort();
+  }, idleMs);
+  const bump = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      timedOut = true;
+      ctrl.abort();
+    }, idleMs);
+  };
+  const onOuterAbort = (): void => ctrl.abort();
+  opts?.signal?.addEventListener('abort', onOuterAbort);
+  const label = conn.provider === 'ollama' ? 'Ollama' : 'OpenAI-compatible server';
+  let soFar = '';
   try {
-    if (conn.provider === 'ollama') {
-      const resp = await fetch(`${baseUrl}/api/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: ctrl.signal,
-        body: JSON.stringify({
-          model: conn.chatModel || 'qwen3:0.6b',
-          stream: false,
-          options: {
-            num_thread: conn.cpuThreads,
-            num_ctx: conn.contextLength,
-            temperature: conn.temperature,
-          },
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
-        }),
-      });
-      clearTimeout(timer);
-      if (!resp.ok) return { ok: false, text: '', error: `Ollama HTTP ${resp.status}` };
+    const req = chatRequest(conn, systemPrompt, userPrompt, stream);
+    const resp = await fetch(req.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: ctrl.signal,
+      body: req.body,
+    });
+    if (!resp.ok) return { ok: false, text: '', error: `${label} HTTP ${resp.status}` };
+
+    if (!stream) {
       const json: unknown = await resp.json();
-      if (isJsonRecord(json) && isJsonRecord(json.message) && typeof json.message.content === 'string') {
-        return { ok: true, text: json.message.content.trim() };
+      if (conn.provider === 'ollama') {
+        if (isJsonRecord(json) && isJsonRecord(json.message) && typeof json.message.content === 'string') {
+          return { ok: true, text: json.message.content.trim() };
+        }
+        return { ok: false, text: '', error: 'Unexpected Ollama response payload' };
       }
-      return { ok: false, text: '', error: 'Unexpected Ollama response payload' };
-    } else {
-      const resp = await fetch(`${baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: ctrl.signal,
-        body: JSON.stringify({
-          model: conn.chatModel || 'local-model',
-          temperature: conn.temperature,
-          max_tokens: 900,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
-        }),
-      });
-      clearTimeout(timer);
-      if (!resp.ok) return { ok: false, text: '', error: `OpenAI-compat HTTP ${resp.status}` };
-      const json: unknown = await resp.json();
       if (isJsonRecord(json) && Array.isArray(json.choices) && json.choices.length > 0) {
         const first = json.choices[0];
         if (isJsonRecord(first) && isJsonRecord(first.message) && typeof first.message.content === 'string') {
@@ -128,61 +198,129 @@ export async function generateLocalCpuLlmText(
       }
       return { ok: false, text: '', error: 'Unexpected OpenAI-compatible payload' };
     }
+
+    const handleLine = (line: string): boolean => {
+      const { token, done } = parseStreamLine(conn.provider, line);
+      if (token) {
+        soFar += token;
+        opts?.onToken?.(soFar);
+      }
+      return done;
+    };
+    const reader = resp.body?.getReader();
+    if (!reader) {
+      // No streaming body in this web view: read it whole and parse the lines.
+      for (const line of (await resp.text()).split('\n')) if (handleLine(line)) break;
+      return soFar.trim() ? { ok: true, text: soFar.trim() } : { ok: false, text: '', error: `${label} sent an empty answer` };
+    }
+    const decoder = new TextDecoder();
+    let buf = '';
+    let finished = false;
+    while (!finished) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      bump();
+      buf += decoder.decode(value, { stream: true });
+      let nl = buf.indexOf('\n');
+      while (nl >= 0) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        if (handleLine(line)) {
+          finished = true;
+          break;
+        }
+        nl = buf.indexOf('\n');
+      }
+    }
+    if (!finished && buf.trim()) handleLine(buf);
+    if (finished) void reader.cancel().catch(() => undefined);
+    return soFar.trim() ? { ok: true, text: soFar.trim() } : { ok: false, text: '', error: `${label} sent an empty answer` };
   } catch (err) {
+    if (opts?.signal?.aborted) return { ok: soFar.trim().length > 0, text: soFar.trim(), stopped: true, error: 'Stopped' };
+    if (timedOut) {
+      return {
+        ok: false,
+        text: soFar.trim(),
+        error: stream ? `${label} sent nothing for ${idleMs / 1000} s` : `${label} did not answer within ${idleMs / 1000} s`,
+      };
+    }
+    return { ok: false, text: soFar.trim(), error: err instanceof Error ? err.message : 'Local model request failed' };
+  } finally {
     clearTimeout(timer);
-    return { ok: false, text: '', error: err instanceof Error ? err.message : 'Local CPU request failed' };
+    opts?.signal?.removeEventListener('abort', onOuterAbort);
   }
 }
 
-export async function fetchLiveLocalEmbeddingVec(
+/**
+ * Embeds several texts with the user's local embedding model in one request. Returns the model's
+ * full-length vectors (not cut, not normalised), or an error that says what went wrong.
+ */
+export async function fetchLocalEmbeddingBatch(
   conn: LocalConnectorState,
-  inputText: string,
-  targetDim: MatryoshkaDim
-): Promise<Float32Array | null> {
-  if (!conn.enabled || !conn.useLiveEmbeddings) return null;
+  inputs: string[],
+  signal?: AbortSignal
+): Promise<{ ok: true; vectors: number[][] } | { ok: false; error: string }> {
+  if (inputs.length === 0) return { ok: true, vectors: [] };
   const baseUrl = conn.endpointUrl.trim().replace(/\/+$/, '');
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 4500);
+  const timer = setTimeout(() => ctrl.abort(), 45000);
+  const onOuterAbort = (): void => ctrl.abort();
+  signal?.addEventListener('abort', onOuterAbort);
+  const model = conn.embedModel.trim() || 'nomic-embed-text';
+  const url = conn.provider === 'ollama' ? `${baseUrl}/api/embed` : `${baseUrl}/embeddings`;
   try {
-    const url = conn.provider === 'ollama' ? `${baseUrl}/api/embed` : `${baseUrl}/embeddings`;
-    const body =
-      conn.provider === 'ollama'
-        ? { model: conn.embedModel || 'embeddinggemma2', input: inputText }
-        : { model: conn.embedModel || 'embeddinggemma2', input: inputText };
     const resp = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: ctrl.signal,
-      body: JSON.stringify(body),
+      body: JSON.stringify({ model, input: inputs }),
     });
-    clearTimeout(timer);
-    if (!resp.ok) return null;
-    const json: unknown = await resp.json();
-    let rawArr: unknown[] | null = null;
-    if (isJsonRecord(json)) {
-      if (Array.isArray(json.embeddings) && Array.isArray(json.embeddings[0])) {
-        rawArr = json.embeddings[0] as unknown[];
-      } else if (Array.isArray(json.embedding)) {
-        rawArr = json.embedding;
-      } else if (Array.isArray(json.data) && isJsonRecord(json.data[0]) && Array.isArray(json.data[0].embedding)) {
-        rawArr = json.data[0].embedding as unknown[];
+    if (!resp.ok) {
+      let detail = '';
+      try {
+        const j: unknown = await resp.json();
+        if (isJsonRecord(j) && typeof j.error === 'string') detail = `: ${j.error}`;
+        else if (isJsonRecord(j) && isJsonRecord(j.error) && typeof j.error.message === 'string') detail = `: ${j.error.message}`;
+      } catch {
+        // body was not JSON
       }
+      return { ok: false, error: `HTTP ${resp.status} from ${url}${detail}` };
     }
-    if (!rawArr || rawArr.length === 0) return null;
-    const out = new Float32Array(targetDim);
-    let normSq = 0;
-    for (let i = 0; i < targetDim; i++) {
-      const val = typeof rawArr[i] === 'number' ? (rawArr[i] as number) : 0;
-      out[i] = val;
-      normSq += val * val;
+    const json: unknown = await resp.json();
+    const vectors = parseEmbeddingPayload(json);
+    if (!vectors || vectors.length !== inputs.length) {
+      return { ok: false, error: `${url} returned ${vectors?.length ?? 0} vectors for ${inputs.length} texts` };
     }
-    if (normSq > 1e-12) {
-      const inv = 1 / Math.sqrt(normSq);
-      for (let i = 0; i < targetDim; i++) out[i] *= inv;
-    }
-    return out;
-  } catch {
+    return { ok: true, vectors };
+  } catch (err) {
+    if (signal?.aborted) return { ok: false, error: 'Stopped' };
+    return { ok: false, error: err instanceof Error && err.name !== 'AbortError' ? err.message : `No answer from ${url}` };
+  } finally {
     clearTimeout(timer);
-    return null;
+    signal?.removeEventListener('abort', onOuterAbort);
   }
+}
+
+/** Reads Ollama `/api/embed` ({embeddings}) and OpenAI-style `/embeddings` ({data:[{index,embedding}]}) replies. */
+export function parseEmbeddingPayload(json: unknown): number[][] | null {
+  if (!isJsonRecord(json)) return null;
+  const asNums = (v: unknown): number[] | null =>
+    Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'number' && Number.isFinite(x)) ? (v as number[]) : null;
+  if (Array.isArray(json.embeddings)) {
+    const out = json.embeddings.map(asNums);
+    return out.every((v): v is number[] => v !== null) ? out : null;
+  }
+  if (Array.isArray(json.embedding)) {
+    const one = asNums(json.embedding);
+    return one ? [one] : null;
+  }
+  if (Array.isArray(json.data)) {
+    const rows = json.data
+      .filter(isJsonRecord)
+      .map((r, i) => ({ index: typeof r.index === 'number' ? r.index : i, vec: asNums(r.embedding) }));
+    if (rows.length !== json.data.length || rows.some((r) => r.vec === null)) return null;
+    rows.sort((a, b) => a.index - b.index);
+    return rows.map((r) => r.vec as number[]);
+  }
+  return null;
 }

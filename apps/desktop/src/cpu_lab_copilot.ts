@@ -44,6 +44,16 @@ function pickBestSentenceFromSnippet(snippet: string, query: string): string {
   return best;
 }
 
+/** Share (0–100) of `part`'s content-word stems that also occur in `whole`. */
+function wordOverlapPct(part: string, whole: string): number {
+  const a = new Set(tokenizeContentWords(part).stems);
+  if (a.size === 0) return 0;
+  const b = new Set(tokenizeContentWords(whole).stems);
+  let n = 0;
+  for (const st of a) if (b.has(st)) n++;
+  return Math.round((n / a.size) * 100);
+}
+
 export function synthesizeGroundedMultiPaperQa(
   question: string,
   items: DocPassageInput[],
@@ -77,7 +87,7 @@ export function synthesizeGroundedMultiPaperQa(
       section = 'Empirical Findings';
     }
 
-    const isSubstring = h.snippet.includes(cleanSent.slice(0, Math.min(36, cleanSent.length)));
+    const isSubstring = h.snippet.includes(verbatim.trim());
     const statement = `${cleanSent} [@${h.citekey}, p.${h.page}].`;
 
     sentences.push({
@@ -89,7 +99,7 @@ export function synthesizeGroundedMultiPaperQa(
       page: h.page,
       verbatimQuote: verbatim,
       verificationKind: isSubstring ? 'Exact quote' : 'Close word match',
-      overlapPct: isSubstring ? 100 : 94,
+      overlapPct: isSubstring ? 100 : wordOverlapPct(verbatim, h.snippet),
     });
   }
 
@@ -102,9 +112,35 @@ export interface ClaimEvidenceCard {
   title: string;
   page: number;
   stance: 'supporting' | 'contrasting' | 'no_direct';
-  confidencePct: number;
+  /**
+   * Share (0–100) of the claim's distinct content words (stemmed) that appear in the quoted sentence.
+   * A measured word overlap, not a probability that the stance is right.
+   */
+  claimTermPct: number;
+  /** The claim's content words found in the quote, for display. */
+  sharedTerms: string[];
   quote: string;
+  /** Why this stance was chosen: the cue words actually found. */
   rationale: string;
+}
+
+const CONTRAST_CUE_RX =
+  /\b(however|contrary|conversely|unlike|fails?|limit(?:ed|ation)?|only\s+when|only\s+under|overestimat\w*|bias(?:ed)?|challenge[sd]?|mixed\s+evidence|no\s+significant|not\s+always|caveat)\b/i;
+const NEGATION_RX = /\b(no|not|never|fails?|cannot|insignificant|negligible|eliminates?|without|null\s+effect)\b/i;
+
+/** Claim-term overlap between a claim and one sentence: the measured basis of every fact-check score. */
+export function claimTermOverlap(claim: string, sentence: string): { pct: number; shared: string[] } {
+  const claimTok = tokenizeContentWords(claim);
+  const stems = Array.from(new Set(claimTok.stems));
+  if (stems.length === 0) return { pct: 0, shared: [] };
+  const wordFor = new Map<string, string>();
+  for (const raw of claimTok.rawTokens) {
+    for (const st of tokenizeContentWords(raw).stems) if (!wordFor.has(st)) wordFor.set(st, raw);
+  }
+  const sent = new Set(tokenizeContentWords(sentence).stems);
+  const shared: string[] = [];
+  for (const st of stems) if (sent.has(st)) shared.push(wordFor.get(st) ?? st);
+  return { pct: Math.round((shared.length / stems.length) * 100), shared };
 }
 
 export function verifyManuscriptClaim(
@@ -132,8 +168,7 @@ export function verifyManuscriptClaim(
     rrfK: engine.rrfK,
   }).hits;
 
-  const claimHasNegation = /\b(?:no|not|never|fails?|cannot|insignificant|negligible|eliminates?|without)\b/i.test(cleanClaim);
-  const claimStems = new Set(tokenizeContentWords(cleanClaim).stems);
+  const claimNeg = NEGATION_RX.exec(cleanClaim);
 
   const supporting: ClaimEvidenceCard[] = [];
   const contrasting: ClaimEvidenceCard[] = [];
@@ -145,85 +180,73 @@ export function verifyManuscriptClaim(
     seenDocs.add(h.docId);
 
     const quote = pickBestSentenceFromSnippet(h.snippet, cleanClaim);
-    const pStems = tokenizeContentWords(h.snippet).stems;
-    let stemHits = 0;
-    for (const st of new Set(pStems)) {
-      if (claimStems.has(st)) stemHits++;
-    }
-    const stemCoverage = claimStems.size > 0 ? stemHits / Math.min(claimStems.size, 8) : 0;
-    const relevance = Math.min(1, h.denseScore * 0.72 + stemCoverage * 0.48 + (h.matchedConcepts.length > 0 ? 0.16 : 0));
+    const { pct, shared } = claimTermOverlap(cleanClaim, quote);
+    const base = { docId: h.docId, citekey: h.citekey, title: h.title, page: h.page, quote, claimTermPct: pct, sharedTerms: shared };
 
-    const passageContrastCue = /\b(?:however|contrary|conversely|unlike|fails?|limit(?:ed|ation)?|only\s+when|only\s+under|overestimat|bias|challenger?|mixed\s+evidence|no\s+significant|not\s+always|caveat)\b/i.test(quote);
-    const passageNegation = /\b(?:no|not|never|fails?|insignificant|null\s+effect)\b/i.test(quote);
-    const polarityMismatch = claimHasNegation !== passageNegation && stemCoverage >= 0.25;
-
-    if (relevance < 0.26 && h.bm25Score < 1.35) {
+    if (pct < 25) {
       noDirect.push({
-        docId: h.docId,
-        citekey: h.citekey,
-        title: h.title,
-        page: h.page,
+        ...base,
         stance: 'no_direct',
-        confidencePct: Math.round(Math.max(12, relevance * 100)),
-        quote,
-        rationale: 'Topically adjacent, but lacks direct predicate or empirical overlap with the claim.',
+        rationale: `Found by search, but the quoted sentence shares only ${shared.length} of the claim's key words${shared.length ? ` (${shared.slice(0, 4).join(', ')})` : ''}.`,
       });
-    } else if (passageContrastCue || polarityMismatch) {
+      continue;
+    }
+    const cue = CONTRAST_CUE_RX.exec(quote);
+    const passageNeg = NEGATION_RX.exec(quote);
+    const polarityMismatch = Boolean(claimNeg) !== Boolean(passageNeg);
+    if (cue || polarityMismatch) {
       contrasting.push({
-        docId: h.docId,
-        citekey: h.citekey,
-        title: h.title,
-        page: h.page,
+        ...base,
         stance: 'contrasting',
-        confidencePct: Math.min(97, Math.round(58 + relevance * 38)),
-        quote,
-        rationale: passageContrastCue
-          ? 'Identifies boundary conditions, scope caveats, or contrasting empirical conditions.'
-          : 'Exhibits opposite directional polarity relative to the stated manuscript claim.',
+        rationale: cue
+          ? `Placed here because the sentence says "${cue[0]}". A cue word, not a reading of the argument: check the quote.`
+          : claimNeg
+            ? `Placed here because the claim says "${claimNeg[0]}" and this sentence has no negation. Check the quote.`
+            : `Placed here because the sentence says "${passageNeg?.[0] ?? 'not'}" and the claim has no negation. Check the quote.`,
       });
     } else {
       supporting.push({
-        docId: h.docId,
-        citekey: h.citekey,
-        title: h.title,
-        page: h.page,
+        ...base,
         stance: 'supporting',
-        confidencePct: Math.min(98, Math.round(62 + relevance * 35)),
-        quote,
-        rationale: `Substantiates claim concepts (${h.matchedConcepts.slice(0, 2).join(', ') || 'lexical + semantic alignment'}).`,
+        rationale: `Shares the claim's words ${shared.slice(0, 4).map((w) => `"${w}"`).join(', ')} with no contrast or negation cue. Word overlap suggests, but does not prove, support.`,
       });
     }
   }
 
-  // Include remaining library papers with zero hits in No Direct Evidence (up to 6)
+  const byPct = (a: ClaimEvidenceCard, b: ClaimEvidenceCard): number => b.claimTermPct - a.claimTermPct;
+  supporting.sort(byPct);
+  contrasting.sort(byPct);
+
+  // Papers search did not reach at all are listed (up to 6) so the user sees what was checked.
   for (const it of items) {
     if (seenDocs.has(it.doc.id) || noDirect.length >= 6) continue;
+    const quote = (it.doc.abstract_text || it.doc.title || '').slice(0, 180);
+    const { pct, shared } = claimTermOverlap(cleanClaim, quote);
     noDirect.push({
       docId: it.doc.id,
       citekey: safeCitekey(it.doc),
       title: it.doc.title || 'Untitled',
       page: 1,
       stance: 'no_direct',
-      confidencePct: 10,
-      quote: (it.doc.abstract_text || it.doc.title || '').slice(0, 180),
-      rationale: 'No direct evidence for this claim found in indexed passages.',
+      claimTermPct: pct,
+      sharedTerms: shared,
+      quote,
+      rationale: 'Search found no passage in this paper close to the claim.',
     });
   }
 
   const baseCore = cleanClaim.replace(/[.!?]+$/, '');
-  let calibratedRewrite = baseCore;
+  const lc = `${baseCore.charAt(0).toLowerCase()}${baseCore.slice(1)}`;
+  const cites = (cards: ClaimEvidenceCard[], n: number): string => cards.slice(0, n).map((c) => `@${c.citekey}`).join('; ');
+  let calibratedRewrite: string;
   if (supporting.length > 0 && contrasting.length > 0) {
-    const supCites = supporting.slice(0, 2).map((c) => `@${c.citekey}`).join('; ');
-    const conCites = contrasting.slice(0, 2).map((c) => `@${c.citekey}`).join('; ');
-    calibratedRewrite = `Prior evidence indicates that ${baseCore.charAt(0).toLowerCase()}${baseCore.slice(1)} [${supCites}], though boundary conditions and methodological caveats apply under specific regimes [${conCites}].`;
+    calibratedRewrite = `${baseCore} [${cites(supporting, 2)}], although some studies report limits or contrary results [${cites(contrasting, 2)}].`;
   } else if (supporting.length > 0) {
-    const supCites = supporting.slice(0, 3).map((c) => `@${c.citekey}`).join('; ');
-    calibratedRewrite = `Consistent with established findings, ${baseCore.charAt(0).toLowerCase()}${baseCore.slice(1)} [${supCites}].`;
+    calibratedRewrite = `${baseCore} [${cites(supporting, 3)}].`;
   } else if (contrasting.length > 0) {
-    const conCites = contrasting.slice(0, 2).map((c) => `@${c.citekey}`).join('; ');
-    calibratedRewrite = `While often hypothesized that ${baseCore.charAt(0).toLowerCase()}${baseCore.slice(1)}, existing studies highlight critical boundary conditions [${conCites}].`;
+    calibratedRewrite = `Evidence on whether ${lc} is mixed [${cites(contrasting, 2)}].`;
   } else {
-    calibratedRewrite = `We hypothesize that ${baseCore.charAt(0).toLowerCase()}${baseCore.slice(1)} (note: direct empirical corroboration is not yet present in the current library).`;
+    calibratedRewrite = `No passage in your library supports this claim yet; find a source before stating that ${lc}.`;
   }
 
   return { supporting, contrasting, noDirect, calibratedRewrite };

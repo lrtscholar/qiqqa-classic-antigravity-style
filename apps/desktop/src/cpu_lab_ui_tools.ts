@@ -260,7 +260,9 @@ export function renderBriefToolHtml(state: CpuAiLabPersistedState, ctx: CpuSeman
         <div class="cai-row">
           <button type="button" class="cai-btn cai-btn-sm cai-btn-primary" id="cai-btn-brief-all-matrix">Send All 7 Slots to Synthesis Matrix</button>
           <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-brief-flashcards">Generate FSRS Flashcards</button>
-          <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-brief-notes">Export Brief to Notes</button>
+          <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-brief-notes" title="Add the brief to your notes and the vault inbox">Export Brief to Notes</button>
+          <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-brief-notion" title="Add or update this paper's row in the Paper Briefs database (Notion suite)">Send to Notion database</button>
+          <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-brief-clips" title="Add the 7 slots to the Clipboard Stack as 7 clips with page and citekey">Add 7 slots to Clipboard Stack</button>
           <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-brief-reset">Reset Auto-Extraction</button>
         </div>
       </div>
@@ -286,9 +288,10 @@ export function renderBriefToolHtml(state: CpuAiLabPersistedState, ctx: CpuSeman
           <div class="cai-row-between">
             <strong>${escapeHtml(sl.label)}</strong>
             <div class="cai-row">
-              <button type="button" class="cai-cite-link" data-jump-doc="${escapeHtml(doc.id)}" data-jump-page="${sl.sourcePage}">p.${sl.sourcePage}</button>
+              <button type="button" class="cai-cite-link" data-jump-doc="${escapeHtml(doc.id)}" data-jump-page="${sl.sourcePage}" data-jump-quote="${escapeHtml(sl.value)}" title="Open p.${sl.sourcePage} and mark this sentence">p.${sl.sourcePage}</button>
               <button type="button" class="cai-btn cai-btn-sm" data-slot-matrix="${escapeHtml(sl.id)}">→ Matrix</button>
               <button type="button" class="cai-btn cai-btn-sm" data-slot-card="${escapeHtml(sl.id)}">+ Card</button>
+              <button type="button" class="cai-btn cai-btn-sm" data-slot-clip="${escapeHtml(sl.id)}" title="Add this slot to the Clipboard Stack">+ Clip</button>
             </div>
           </div>
           <textarea class="cai-textarea" data-brief-slot-input="${escapeHtml(sl.id)}" style="min-height:70px;">${escapeHtml(sl.value)}</textarea>

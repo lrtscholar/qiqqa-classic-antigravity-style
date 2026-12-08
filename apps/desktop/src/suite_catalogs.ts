@@ -112,7 +112,7 @@ export const CPU_AI_LAB_CATALOG_ITEMS: readonly {
   // Tool 3: Claim Verification & Fact-Checker (5)
   { id: 'fact-tri-stance-classifier', title: 'Three-Way Stance Classifier (Supporting, Contrasting/Boundary, No Direct Evidence)', category: 'Claim Fact-Checker', tool: 'fact_check' },
   { id: 'fact-polarity-boundary', title: 'Negation, Scope-Condition & Quantitative Polarity Entailment Analyzer', category: 'Claim Fact-Checker', tool: 'fact_check' },
-  { id: 'fact-verbatim-quotes', title: 'Exact Supporting & Contrasting Quote Evidence Cards with Confidence %', category: 'Claim Fact-Checker', tool: 'fact_check' },
+  { id: 'fact-verbatim-quotes', title: 'Supporting and contrasting quote cards, scored by shared claim words', category: 'Claim Fact-Checker', tool: 'fact_check' },
   { id: 'fact-hedged-rewrite', title: 'Calibrated Hedged Manuscript Rewrite with Balanced Library Citations', category: 'Claim Fact-Checker', tool: 'fact_check' },
   { id: 'fact-report-export', title: 'Export Claim Verification Ledger to Notes', category: 'Claim Fact-Checker', tool: 'fact_check' },
 

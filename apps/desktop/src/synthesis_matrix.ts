@@ -8,6 +8,32 @@ import { copyTextReporting } from './copy_text';
 import { asRecord, loadLocalJson, saveLocalJson } from './local_store';
 import { escapeHtml } from './html_util';
 import { markHorizontalOverflow } from './scroll_cue';
+import { buildColumnFillPrompt, fillColumnFromSources, parseColumnFillReply, type FillSource } from './matrix_column_fill';
+import { generateLocalCpuLlmText } from './cpu_lab_model';
+import { loadLabState } from './cpu_lab_state';
+
+/** Each paper's own text the custom-column fill may quote: abstract, highlights, boxes, OCR, notes. */
+export function fillSourcesForDoc(doc: DocRecord, extra: DocExtraUserMeta): FillSource[] {
+  const out: FillSource[] = [];
+  if (doc.abstract_text?.trim()) out.push({ text: doc.abstract_text, page: 1, kind: 'abstract' });
+  for (const h of extra.highlights ?? []) if (h.text?.trim()) out.push({ text: h.text, page: h.page || 1, kind: `highlight p. ${h.page || 1}` });
+  for (const b of extra.boxAnnotations ?? []) {
+    const t = `${b.text ?? ''} ${b.extractedText ?? ''}`.trim();
+    if (t) out.push({ text: t, page: b.page || 1, kind: `box p. ${b.page || 1}` });
+  }
+  for (const [pg, data] of Object.entries(extra.ocrPages ?? {})) {
+    if (data?.text?.trim()) out.push({ text: data.text, page: Number(pg) || 1, kind: `page ${pg} text` });
+  }
+  if (extra.comments?.trim()) out.push({ text: extra.comments, page: 1, kind: 'your notes' });
+  return out;
+}
+
+function sentenceFillCell(col: MatrixColumnDef, doc: DocRecord, extra: DocExtraUserMeta): MatrixCellData {
+  const hit = fillColumnFromSources(col.question?.trim() || col.label, fillSourcesForDoc(doc, extra));
+  return hit
+    ? { value: hit.value, verified: false, autoExtracted: true, sourceQuote: hit.quote, sourcePage: hit.page, sourceKind: hit.sourceKind, fillMethod: 'sentence-match' }
+    : { value: '', verified: false, autoExtracted: true, fillMethod: 'sentence-match' };
+}
 
 // ============================================================================
 // 1. Deterministic Literature Synthesis & Comparison Matrix Builder
@@ -17,12 +43,22 @@ export interface MatrixColumnDef {
   id: string;
   label: string;
   builtIn: boolean;
+  /** Extraction question for a custom column ("Which country is the sample from?"). */
+  question?: string;
 }
 
 export interface MatrixCellData {
   value: string;
   verified: boolean;
   autoExtracted: boolean;
+  /** Sentence in the paper the value came from (custom-column fills). */
+  sourceQuote?: string;
+  sourcePage?: number;
+  sourceKind?: string;
+  /** How the value was filled: best-matching sentence, or the local model (quote checked). */
+  fillMethod?: 'sentence-match' | 'local-model';
+  /** The local model answered but its quote is not in the paper's text. */
+  unverifiedModelAnswer?: boolean;
 }
 
 export interface SynthesisMatrixPersistedState {
@@ -164,10 +200,22 @@ function extractDeterministicSlotsForDoc(
   };
 }
 
+function cellStatusText(cell: MatrixCellData): string {
+  if (cell.verified) return '✓ Checked by you';
+  if (!cell.value.trim()) return 'No matching sentence found';
+  if (cell.fillMethod === 'local-model') {
+    return cell.unverifiedModelAnswer ? '⚠ Local model answer, quote not found in the paper' : 'Local model answer with a quote from the paper, check it';
+  }
+  if (cell.fillMethod === 'sentence-match') return `Best-matching sentence${cell.sourceKind ? ` (${cell.sourceKind})` : ''}, check it`;
+  return 'Suggested by keyword match, check it';
+}
+
 export interface SynthesisMatrixCallbacks {
   docs: DocRecord[];
   getExtra: (d: DocRecord) => DocExtraUserMeta;
   onOpenDoc: (docId: string) => void;
+  /** Opens the page and marks the sentence a cell was filled from. */
+  onOpenDocAtEvidence?: (docId: string, page: number, quote: string) => void;
   onSplitDocBesideMatrix: (docId: string) => void;
   onSendToIronCalc: (title: string, rows: string[][]) => void;
   onInsertIntoWord: (title: string, headers: string[], rows: string[][], citekeys: string[]) => void;
@@ -187,17 +235,69 @@ export function renderSynthesisMatrixTab(
       for (const col of st.columns) {
         const cur = st.cells[d.id][col.id];
         if (!cur || (forceOverwrite && !cur.verified)) {
-          st.cells[d.id][col.id] = {
-            value: auto[col.id] ?? '',
-            verified: false,
-            autoExtracted: true,
-          };
+          st.cells[d.id][col.id] = col.builtIn
+            ? { value: auto[col.id] ?? '', verified: false, autoExtracted: true }
+            : sentenceFillCell(col, d, cb.getExtra(d));
         }
       }
     }
     saveSynthesisMatrixState(st);
   };
   ensurePopulated(false);
+
+  let modelRunning = false;
+  const fillColumnWithModel = async (colId: string, btn: HTMLButtonElement): Promise<void> => {
+    const col = st.columns.find((c) => c.id === colId);
+    if (!col || modelRunning) return;
+    const conn = loadLabState().connector;
+    if (!conn.enabled) {
+      cb.onToast('Connect a local model first: CPU AI Lab → Local model connection → "Use the local model".');
+      return;
+    }
+    const targets = cb.docs.filter((d) => !st.cells[d.id]?.[col.id]?.verified);
+    if (targets.length === 0) {
+      cb.onToast(`Every cell in "${col.label}" is checked by you; nothing to fill.`);
+      return;
+    }
+    modelRunning = true;
+    let answered = 0;
+    let notFound = 0;
+    let unverified = 0;
+    let failed = '';
+    for (let i = 0; i < targets.length; i++) {
+      const d = targets[i];
+      btn.textContent = `Asking ${conn.chatModel}: ${i + 1} of ${targets.length}…`;
+      const sources = fillSourcesForDoc(d, cb.getExtra(d));
+      if (sources.length === 0) {
+        notFound++;
+        continue;
+      }
+      const prompt = buildColumnFillPrompt(col.label, col.question ?? '', sources);
+      const out = await generateLocalCpuLlmText(conn, prompt.system, prompt.user);
+      if (!out.ok) {
+        failed = out.error ?? 'no answer';
+        break;
+      }
+      const parsed = parseColumnFillReply(out.text, sources);
+      if (!st.cells[d.id]) st.cells[d.id] = {};
+      if (parsed.kind === 'answer') {
+        const r = parsed.result;
+        st.cells[d.id][col.id] = { value: r.value, verified: false, autoExtracted: true, sourceQuote: r.quote, sourcePage: r.page, sourceKind: r.sourceKind, fillMethod: 'local-model' };
+        answered++;
+      } else if (parsed.kind === 'unverified') {
+        st.cells[d.id][col.id] = { value: parsed.answer, verified: false, autoExtracted: true, fillMethod: 'local-model', unverifiedModelAnswer: true };
+        unverified++;
+      } else {
+        notFound++;
+      }
+      saveSynthesisMatrixState(st);
+    }
+    modelRunning = false;
+    cb.onToast(
+      `${conn.chatModel} answered ${answered} with a quote found in the paper${unverified ? `, ${unverified} without a quote it could back up (marked "unverified")` : ''}${notFound ? `, ${notFound} not found` : ''}.${failed ? ` Stopped early: ${failed}.` : ''}`
+    );
+    render();
+  };
 
   const render = () => {
     const activeDocs = cb.docs.filter((d) => {
@@ -237,7 +337,14 @@ export function renderSynthesisMatrixTab(
               placeholder="Filter matrix rows or concepts..."
               style="width:200px;padding:3px 8px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"
             />
-            <button class="aug-small-btn" id="sm-add-col">+ Add Custom Column (e.g. Theory / PICO)</button>
+            <details class="sm-add-col-box">
+              <summary class="aug-small-btn" id="sm-add-col">+ Add extraction column</summary>
+              <div class="sm-add-col-form" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px;">
+                <input id="sm-new-col-label" aria-label="Column name" placeholder="Column name, e.g. Sample country" style="width:190px;padding:3px 8px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);" />
+                <input id="sm-new-col-q" aria-label="Question to answer from each paper" placeholder="Question for each paper, e.g. Which country is the sample from?" style="width:320px;padding:3px 8px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);" />
+                <button class="aug-small-btn primary" id="sm-new-col-add" title="Adds the column and fills every paper with its best-matching sentence (no AI); you can then ask your local model">Add and fill</button>
+              </div>
+            </details>
             <button class="aug-small-btn" id="sm-reextract" title="Fill unchecked cells again with sentences from each paper's abstract, excerpt and notes that match the column (keyword rules, no AI)">↻ Refill unchecked cells</button>
           </div>
           <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
@@ -259,13 +366,17 @@ export function renderSynthesisMatrixTab(
                     (c) => `
                   <th style="min-width:215px;">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
-                      <span>${escapeHtml(c.label)}</span>
+                      <span title="${escapeHtml(c.question ? `Question: ${c.question}` : c.label)}">${escapeHtml(c.label)}</span>
                       ${
                         !c.builtIn
-                          ? `<button class="aug-small-btn" data-sm-rmcol="${escapeHtml(c.id)}" title="Remove custom column" style="padding:0 4px;">✕</button>`
+                          ? `<span style="display:inline-flex;gap:3px;">
+                              <button class="aug-small-btn" data-sm-llmcol="${escapeHtml(c.id)}" title="Ask your local model (CPU AI Lab connection) to answer this column for every unchecked cell; answers are kept only with a quote found in the paper">Ask local model</button>
+                              <button class="aug-small-btn" data-sm-rmcol="${escapeHtml(c.id)}" title="Remove custom column" aria-label="Remove column ${escapeHtml(c.label)}" style="padding:0 4px;">✕</button>
+                            </span>`
                           : ''
                       }
                     </div>
+                    ${c.question ? `<div style="font-weight:400;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(c.question)}</div>` : ''}
                   </th>`
                   )
                   .join('')}
@@ -302,7 +413,12 @@ export function renderSynthesisMatrixTab(
                             placeholder="Enter ${escapeHtml(col.label)}..." aria-label="${escapeHtml(col.label)} for this paper"
                           >${escapeHtml(cell.value)}</textarea>
                           <div class="sm-cell-foot" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 8px;margin-top:3px;">
-                            <span data-sm-status="1" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">${cell.verified ? '✓ Checked by you' : cell.value.trim() ? 'Suggested by keyword match, check it' : 'No matching sentence found'}</span>
+                            <span data-sm-status="1" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(cellStatusText(cell))}</span>
+                            ${
+                              cell.sourceQuote && cell.sourcePage
+                                ? `<button class="aug-small-btn" data-sm-src-doc="${escapeHtml(d.id)}" data-sm-src-page="${cell.sourcePage}" data-sm-src-quote="${escapeHtml(cell.sourceQuote)}" title="${escapeHtml(`Source (${cell.sourceKind ?? 'paper'}): “${cell.sourceQuote}”`)}" style="padding:0 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">p. ${cell.sourcePage}</button>`
+                                : ''
+                            }
                             <button
                               class="aug-small-btn ${cell.verified ? 'primary' : ''}"
                               data-sm-ver-doc="${escapeHtml(d.id)}"
@@ -338,14 +454,47 @@ export function renderSynthesisMatrixTab(
       }
     });
 
-    container.querySelector('#sm-add-col')?.addEventListener('click', () => {
-      const name = window.prompt('Custom comparison column header (e.g., Theoretical Lens, PICO Intervention, Sample Country):', 'Theoretical Lens');
-      if (!name || !name.trim()) return;
-      const id = `col_${Date.now()}`;
-      st.columns.push({ id, label: name.trim(), builtIn: false });
+    const addColumn = (): void => {
+      const label = container.querySelector<HTMLInputElement>('#sm-new-col-label')?.value.trim() ?? '';
+      const question = container.querySelector<HTMLInputElement>('#sm-new-col-q')?.value.trim() ?? '';
+      if (!label && !question) {
+        cb.onToast('Type a column name or a question first.');
+        container.querySelector<HTMLInputElement>('#sm-new-col-label')?.focus();
+        return;
+      }
+      const col: MatrixColumnDef = { id: `col_${Date.now()}`, label: label || question.slice(0, 40), builtIn: false, question: question || undefined };
+      st.columns.push(col);
+      let filled = 0;
+      for (const d of cb.docs) {
+        if (!st.cells[d.id]) st.cells[d.id] = {};
+        const cell = sentenceFillCell(col, d, cb.getExtra(d));
+        st.cells[d.id][col.id] = cell;
+        if (cell.value) filled++;
+      }
       saveSynthesisMatrixState(st);
+      cb.onToast(
+        `Added "${col.label}". ${filled} of ${cb.docs.length} papers have a matching sentence${filled < cb.docs.length ? '; the others are left empty for you' : ''}. Check each cell before you rely on it.`
+      );
       render();
-    });
+    };
+    container.querySelector('#sm-new-col-add')?.addEventListener('click', addColumn);
+    ['#sm-new-col-label', '#sm-new-col-q'].forEach((sel) =>
+      container.querySelector<HTMLInputElement>(sel)?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') addColumn();
+      })
+    );
+    container.querySelectorAll<HTMLButtonElement>('[data-sm-src-doc]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const docId = b.dataset.smSrcDoc!;
+        const page = Number(b.dataset.smSrcPage) || 1;
+        const quote = b.dataset.smSrcQuote ?? '';
+        if (cb.onOpenDocAtEvidence) cb.onOpenDocAtEvidence(docId, page, quote);
+        else cb.onOpenDoc(docId);
+      })
+    );
+    container.querySelectorAll<HTMLButtonElement>('[data-sm-llmcol]').forEach((b) =>
+      b.addEventListener('click', () => void fillColumnWithModel(b.dataset.smLlmcol!, b))
+    );
 
     container.querySelectorAll<HTMLButtonElement>('[data-sm-rmcol]').forEach((b) =>
       b.addEventListener('click', () => {

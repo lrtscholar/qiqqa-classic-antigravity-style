@@ -38,8 +38,18 @@ export interface ExtractedRefItem {
 export interface CpuSemanticLlmCtx {
   items: DocPassageInput[];
   onOpenDocAtPage: (docId: string, page: number) => void;
+  /** Opens the page and marks the quoted sentence on it (falls back to onOpenDocAtPage when absent). */
+  onOpenDocAtEvidence?: (docId: string, page: number, quote: string) => void;
   onSendToNotes?: (markdown: string, title: string) => void;
   onSendToMatrix?: (docId: string, slot: string, text: string) => void;
+  /** Adds or updates the paper's row in the Notion suite's "Paper Briefs" database. */
+  onSendBriefToNotion?: (brief: {
+    docId: string;
+    citekey: string;
+    title: string;
+    year: number | null;
+    slots: { label: string; value: string; page: number }[];
+  }) => Promise<string>;
   onCreateFlashcard?: (doc: DocRecord, front: string, back: string) => void;
   onAddMissingRef?: (ref: ExtractedRefItem) => void;
   onToast: (msg: string) => void;
