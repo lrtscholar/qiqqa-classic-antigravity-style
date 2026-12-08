@@ -1,0 +1,566 @@
+// Modular 12-column Home Hub grid: card rendering, Focus Sprint timer and card wiring.
+
+import { localYmd } from './date_local';
+import {
+  getFocusSoundscapeState,
+  loadFocusProductivityState,
+  recordResearchActivityPulse,
+  saveFocusProductivityState,
+  setFocusSoundscape,
+  setFocusSoundscapeVolume,
+  type FocusSoundscapeId,
+} from './home_library_reader_pro';
+import {
+  loadJournalAlertsState,
+  saveJournalAlertsState,
+  describePoolSyncFailure,
+  syncAbdcAndNaturePoolInBackground,
+  type PoolRankFilter,
+  type ResearchFieldId,
+} from './journal_alerts';
+import { escapeHtml } from './qiqqa_widgets';
+import { computeSmartReadingQueue } from './research_power_tools';
+import { copyTextReporting } from './copy_text';
+import type { StartPageCtx, StartPageState } from './qiqqa_start';
+import {
+  type HomeHubCardId,
+  type HomeHubPersistedState,
+  loadHomeHubState,
+  RESEARCH_WISDOM_QUOTES,
+  saveHomeHubState,
+} from './qiqqa_start_hub_state';
+import { renderHomeHubCardHtml, type HubCardRenderCtx } from './qiqqa_start_hub_cards';
+import { formatPomoClock } from './qiqqa_start_format';
+
+// Module-level Focus Sprint / Pomodoro Timer (ticks #sp-pomo-clock in-place with zero DOM flicker!)
+let pomoSecondsRemaining = 25 * 60;
+let pomoRunning = false;
+let pomoIntervalId: number | null = null;
+
+// ============================================================================
+// Modular 12-Column Home Hub Renderer
+// ============================================================================
+
+export function renderHomeHubGrid(
+  host: HTMLElement,
+  ctx: StartPageCtx,
+  s: StartPageState,
+  hub: HomeHubPersistedState,
+  journalState: ReturnType<typeof loadJournalAlertsState>,
+  smartQueue: ReturnType<typeof computeSmartReadingQueue>
+) {
+  const visibleCards = hub.cardOrder.filter((id) => !hub.hiddenCards.includes(id));
+  const focusProd = loadFocusProductivityState();
+  const soundState = getFocusSoundscapeState();
+
+  const hc: HubCardRenderCtx = {
+    ctx,
+    s,
+    hub,
+    journalState,
+    smartQueue,
+    visibleCards,
+    focusProd,
+    soundState,
+    pomoSecondsRemaining,
+    pomoRunning,
+  };
+
+  host.innerHTML = `
+    <div class="weblib-list-scroll">
+      <div class="q-home-hub-grid">
+        ${visibleCards.map((c, idx) => renderHomeHubCardHtml(hc, c, idx)).join('')}
+      </div>
+    </div>
+  `;
+
+  // Mount live 3D Paper Cover-Flow Shelf inside Home Hub if visible
+  const home3dHost = host.querySelector<HTMLElement>('#sp-home-3d-coverflow-host');
+  if (home3dHost && ctx.onMountHome3dShelf) {
+    ctx.onMountHome3dShelf(home3dHost);
+  }
+
+  // Wire Card Reordering / Span / Hide Controls
+  host.querySelectorAll<HTMLElement>('[data-stop-open]').forEach((el) =>
+    el.addEventListener('click', (e) => e.stopPropagation())
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-hub-span]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const id = b.dataset.hubSpan as HomeHubCardId;
+      hub.cardSpans[id] = hub.cardSpans[id] === 6 ? 12 : 6;
+      saveHomeHubState(hub);
+      ctx.onRerender();
+    })
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-hub-up]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const i = Number(b.dataset.hubUp);
+      if (i > 0) {
+        const idA = visibleCards[i - 1];
+        const idB = visibleCards[i];
+        const idxA = hub.cardOrder.indexOf(idA);
+        const idxB = hub.cardOrder.indexOf(idB);
+        hub.cardOrder[idxA] = idB;
+        hub.cardOrder[idxB] = idA;
+        saveHomeHubState(hub);
+        ctx.onRerender();
+      }
+    })
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-hub-dn]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const i = Number(b.dataset.hubDn);
+      if (i < visibleCards.length - 1) {
+        const idA = visibleCards[i + 1];
+        const idB = visibleCards[i];
+        const idxA = hub.cardOrder.indexOf(idA);
+        const idxB = hub.cardOrder.indexOf(idB);
+        hub.cardOrder[idxA] = idB;
+        hub.cardOrder[idxB] = idA;
+        saveHomeHubState(hub);
+        ctx.onRerender();
+      }
+    })
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-hub-hide]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const id = b.dataset.hubHide as HomeHubCardId;
+      if (!hub.hiddenCards.includes(id)) hub.hiddenCards.push(id);
+      saveHomeHubState(hub);
+      ctx.onRerender();
+    })
+  );
+
+  // Quotes, Sprint Intention & WebAudio Focus Soundscapes bindings
+  host.querySelector('#sp-q-shuffle')?.addEventListener('click', () => {
+    hub.quoteIdx = (hub.quoteIdx + 1) % RESEARCH_WISDOM_QUOTES.length;
+    saveHomeHubState(hub);
+    ctx.onRerender();
+  });
+  host.querySelector('#sp-q-save')?.addEventListener('click', () => {
+    const pool = hub.showSavedQuotesOnly
+      ? RESEARCH_WISDOM_QUOTES.filter((q) => hub.bookmarkedQuoteIds.includes(q.id))
+      : RESEARCH_WISDOM_QUOTES;
+    const safePool = pool.length > 0 ? pool : RESEARCH_WISDOM_QUOTES;
+    const q = safePool[Math.abs(hub.quoteIdx) % safePool.length];
+    if (hub.bookmarkedQuoteIds.includes(q.id)) {
+      hub.bookmarkedQuoteIds = hub.bookmarkedQuoteIds.filter((x) => x !== q.id);
+    } else {
+      hub.bookmarkedQuoteIds.push(q.id);
+    }
+    saveHomeHubState(hub);
+    ctx.onRerender();
+  });
+  host.querySelector('#sp-q-filter-saved')?.addEventListener('click', () => {
+    hub.showSavedQuotesOnly = !hub.showSavedQuotesOnly;
+    hub.quoteIdx = 0;
+    saveHomeHubState(hub);
+    ctx.onRerender();
+  });
+  host.querySelector('#sp-q-clip')?.addEventListener('click', () => {
+    const q = RESEARCH_WISDOM_QUOTES[Math.abs(hub.quoteIdx) % RESEARCH_WISDOM_QUOTES.length];
+    if (ctx.onAppendQuoteToNotes) {
+      ctx.onAppendQuoteToNotes(q.text, q.author);
+    } else {
+      void copyTextReporting(`"${q.text}" — ${q.author}`, 'Copied quote to clipboard', ctx.onToast);
+    }
+  });
+  host.querySelector<HTMLInputElement>('#sp-sprint-intention')?.addEventListener('change', (e) => {
+    const st = loadFocusProductivityState();
+    st.sprintIntention = (e.target as HTMLInputElement).value;
+    saveFocusProductivityState(st);
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-sp-sound]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const mode = b.dataset.spSound as FocusSoundscapeId;
+      setFocusSoundscape(mode);
+      ctx.onRerender();
+    })
+  );
+  host.querySelector<HTMLInputElement>('#sp-sound-vol')?.addEventListener('input', (e) => {
+    setFocusSoundscapeVolume((Number((e.target as HTMLInputElement).value) || 28) / 100);
+  });
+
+  // Workbenches & 3D Shelf Card bindings
+  host.querySelector('#sp-toggle-home-3d')?.addEventListener('click', () => {
+    hub.showHome3dShelf = !hub.showHome3dShelf;
+    saveHomeHubState(hub);
+    ctx.onRerender();
+  });
+  host.querySelector('#sp-open-full-3d')?.addEventListener('click', () => {
+    ctx.onOpenShelf3dTab?.('shelf3d');
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-sp-wb]').forEach((b) =>
+    b.addEventListener('click', () => {
+      switch (b.dataset.spWb) {
+        case 'wb-shelf3d':
+          ctx.onOpenShelf3dTab?.('shelf3d');
+          break;
+        case 'wb-cpu-ai':
+          ctx.onOpenCpuAiTab?.();
+          break;
+        case 'wb-obsidian':
+          ctx.onOpenKnowledgeSuiteTab?.('obsidian');
+          break;
+        case 'wb-notion':
+          ctx.onOpenKnowledgeSuiteTab?.('notion');
+          break;
+        case 'wb-anki':
+          ctx.onOpenKnowledgeSuiteTab?.('anki');
+          break;
+        case 'wb-writer':
+          ctx.onOpenOfficeStatsTab?.('writer');
+          break;
+        case 'wb-prisma':
+          ctx.onOpenOfficeStatsTab?.('prisma_stats');
+          break;
+        case 'wb-abdc':
+          ctx.onOpenJournalsTab?.();
+          break;
+      }
+    })
+  );
+
+  host.querySelector('#sp-pomo-toggle')?.addEventListener('click', () => {
+    pomoRunning = !pomoRunning;
+    if (pomoIntervalId !== null) {
+      window.clearInterval(pomoIntervalId);
+      pomoIntervalId = null;
+    }
+    if (pomoRunning) {
+      pomoIntervalId = window.setInterval(() => {
+        if (pomoSecondsRemaining > 0) {
+          pomoSecondsRemaining -= 1;
+          const clk = document.getElementById('sp-pomo-clock');
+          if (clk) clk.textContent = formatPomoClock(pomoSecondsRemaining);
+        } else {
+          pomoRunning = false;
+          if (pomoIntervalId !== null) window.clearInterval(pomoIntervalId);
+          pomoIntervalId = null;
+          const curHub = loadHomeHubState();
+          curHub.focusMinutesLoggedToday += curHub.focusPresetMinutes;
+          curHub.focusSessionsCompleted += 1;
+          saveHomeHubState(curHub);
+          recordResearchActivityPulse(3);
+          pomoSecondsRemaining = curHub.focusPresetMinutes * 60;
+          ctx.onToast(`Completed ${curHub.focusPresetMinutes}m Research Focus Sprint.`);
+          ctx.onRerender();
+        }
+      }, 1000);
+    }
+    ctx.onRerender();
+  });
+  host.querySelector('#sp-pomo-reset')?.addEventListener('click', () => {
+    pomoRunning = false;
+    if (pomoIntervalId !== null) window.clearInterval(pomoIntervalId);
+    pomoIntervalId = null;
+    pomoSecondsRemaining = hub.focusPresetMinutes * 60;
+    ctx.onRerender();
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-pomo-min]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const m = Number(b.dataset.pomoMin) as 25 | 50 | 10;
+      hub.focusPresetMinutes = m;
+      pomoRunning = false;
+      if (pomoIntervalId !== null) window.clearInterval(pomoIntervalId);
+      pomoIntervalId = null;
+      pomoSecondsRemaining = m * 60;
+      saveHomeHubState(hub);
+      ctx.onRerender();
+    })
+  );
+
+  // Classic Library Banner bindings
+  host.querySelectorAll<HTMLElement>('[data-open-lib]').forEach((el) =>
+    el.addEventListener('click', () => ctx.onOpenLibraryTab(el.dataset.openLib!))
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-lib-edit]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const lib = ctx.libraries.find((l) => l.id === b.dataset.libEdit);
+      if (lib) ctx.onEditLibrary(lib);
+    })
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-lib-del]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const lib = ctx.libraries.find((l) => l.id === b.dataset.libDel);
+      if (lib) ctx.onDeleteLibrary(lib);
+    })
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-lib-sync-target]').forEach((b) =>
+    b.addEventListener('click', () => ctx.onCreateIntranetLibrary())
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-lib-share]').forEach((b) =>
+    b.addEventListener('click', () => ctx.onSyncLibraries())
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-lib-ro]').forEach((b) =>
+    b.addEventListener('click', () =>
+      ctx.onToast('This library is read-write enabled (SQLite WAL + BLAKE3 CAS).')
+    )
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-lib-charts]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const id = b.dataset.libCharts!;
+      s.openChartsByLib[id] = !s.openChartsByLib[id];
+      ctx.onRerender();
+    })
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-lib-cover]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const id = b.dataset.libCover!;
+      s.openCoverFlowByLib[id] = !(s.openCoverFlowByLib[id] ?? true);
+      ctx.onRerender();
+    })
+  );
+  host.querySelectorAll<HTMLElement>('[data-rec-doc]').forEach((card) =>
+    card.addEventListener('dblclick', () => ctx.onOpenDocTab(card.dataset.recDoc!))
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-rec-read]').forEach((b) =>
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      ctx.onOpenDocTab(b.dataset.recRead!);
+    })
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-rec-split]').forEach((b) =>
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      ctx.onOpenDocSplitRight(b.dataset.recSplit!);
+    })
+  );
+
+  // To-Do List & Milestone bindings
+  const addTodoNow = () => {
+    const inp = host.querySelector<HTMLInputElement>('#sp-todo-in');
+    const txt = inp?.value.trim() || '';
+    if (!txt) return;
+    const prio = (host.querySelector<HTMLSelectElement>('#sp-todo-prio')?.value ?? 'medium') as
+      | 'high'
+      | 'medium'
+      | 'low';
+    const ms = host.querySelector<HTMLSelectElement>('#sp-todo-ms')?.value ?? 'Literature Review';
+    const linked = Array.from(txt.matchAll(/@([a-zA-Z0-9_-]+)/g)).map((m) => m[1]);
+    hub.todos.unshift({
+      id: `td-${Date.now()}`,
+      text: txt,
+      done: false,
+      priority: prio,
+      milestone: ms,
+      dueDate: '',
+      linkedCitekeys: linked,
+      createdAt: localYmd(),
+    });
+    saveHomeHubState(hub);
+    recordResearchActivityPulse(1);
+    ctx.onRerender();
+  };
+  host.querySelector('#sp-todo-add')?.addEventListener('click', addTodoNow);
+  host.querySelector<HTMLInputElement>('#sp-todo-in')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') addTodoNow();
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-todo-flt]').forEach((b) =>
+    b.addEventListener('click', () => {
+      hub.todoFilter = b.dataset.todoFlt as HomeHubPersistedState['todoFilter'];
+      saveHomeHubState(hub);
+      ctx.onRerender();
+    })
+  );
+  host.querySelectorAll<HTMLInputElement>('[data-todo-chk]').forEach((chk) =>
+    chk.addEventListener('change', () => {
+      const td = hub.todos.find((x) => x.id === chk.dataset.todoChk);
+      if (td) td.done = chk.checked;
+      saveHomeHubState(hub);
+      if (chk.checked) recordResearchActivityPulse(2);
+      ctx.onRerender();
+    })
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-todo-del]').forEach((b) =>
+    b.addEventListener('click', () => {
+      hub.todos = hub.todos.filter((x) => x.id !== b.dataset.todoDel);
+      saveHomeHubState(hub);
+      ctx.onRerender();
+    })
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-todo-open-doc]').forEach((b) =>
+    b.addEventListener('click', (ev) => {
+      if (ev.shiftKey) ctx.onOpenDocSplitRight(b.dataset.todoOpenDoc!);
+      else ctx.onOpenDocTab(b.dataset.todoOpenDoc!);
+    })
+  );
+
+  // Velocity Quick Actions
+  host.querySelector('#sp-vel-matrix')?.addEventListener('click', () => ctx.onOpenSynthesisMatrix?.());
+  host.querySelector('#sp-vel-cpu-ai')?.addEventListener('click', () => ctx.onOpenCpuAiTab?.());
+  host.querySelector('#sp-vel-discourse')?.addEventListener('click', () => ctx.onOpenDiscourseLedger?.());
+  host.querySelector('#sp-vel-linter')?.addEventListener('click', () => ctx.onOpenBibLinter?.());
+  host.querySelector('#sp-vel-themes')?.addEventListener('click', () => ctx.onOpenAppearanceDrawer?.());
+
+  // Instant 0ms Local ABDC A*/A + Nature/Science Home Pool Filter bindings!
+  host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-rank]').forEach((b) =>
+    b.addEventListener('click', () => {
+      hub.homeJournalRank = b.dataset.spJwRank as PoolRankFilter;
+      saveHomeHubState(hub);
+      ctx.onRerender();
+    })
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-field]').forEach((b) =>
+    b.addEventListener('click', () => {
+      hub.homeJournalField = b.dataset.spJwField as ResearchFieldId | 'ALL_FIELDS';
+      saveHomeHubState(hub);
+      ctx.onRerender();
+    })
+  );
+  const homeJwSearch = host.querySelector<HTMLInputElement>('#sp-jw-instant-q');
+  homeJwSearch?.addEventListener('input', () => {
+    const pos = homeJwSearch.selectionStart ?? homeJwSearch.value.length;
+    hub.homeJournalQuery = homeJwSearch.value;
+    saveHomeHubState(hub);
+    ctx.onRerender();
+    const nextIn = document.getElementById('sp-jw-instant-q') as HTMLInputElement | null;
+    if (nextIn) {
+      nextIn.focus();
+      nextIn.setSelectionRange(pos, pos);
+    }
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-grab]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const item = journalState.localPool.find((x) => x.doi === b.dataset.spJwGrab);
+      if (!item) return;
+      if (!journalState.readDois.includes(item.doi.toLowerCase())) {
+        journalState.readDois.push(item.doi.toLowerCase());
+        saveJournalAlertsState(journalState);
+      }
+      ctx.onAddJournalWorkToLibrary?.(item);
+      ctx.onRerender();
+    })
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-existing]').forEach((b) =>
+    b.addEventListener('click', () => ctx.onOpenDocTab(b.dataset.spJwExisting!))
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-doi]').forEach((b) =>
+    b.addEventListener('click', () => {
+      window.open(`https://doi.org/${b.dataset.spJwDoi!}`, '_blank', 'noopener,noreferrer');
+    })
+  );
+  host.querySelector('#sp-jw-refresh')?.addEventListener('click', async () => {
+    ctx.onToast('Syncing latest ABDC A*/A & Nature/Science Crossref batch into local pool…');
+    const res = await syncAbdcAndNaturePoolInBackground(journalState, { force: true });
+    ctx.onToast(
+      res.failed
+        ? describePoolSyncFailure(res)
+        : res.addedCount > 0
+          ? `Added ${res.addedCount} new Crossref articles (${res.totalPool} in local pool)`
+          : `Local pool up to date (${res.totalPool} saved ABDC & Nature/Science articles)`
+    );
+    ctx.onRerender();
+  });
+  host.querySelector('#sp-jw-open-tab')?.addEventListener('click', () => {
+    journalState.rankFilter = hub.homeJournalRank;
+    journalState.activeFieldId = hub.homeJournalField;
+    journalState.searchQuery = hub.homeJournalQuery;
+    journalState.selectedJournalIssn = '';
+    saveJournalAlertsState(journalState);
+    ctx.onOpenJournalsTab?.();
+  });
+}
+
+export function openCustomizeHomeHubModal(hub: HomeHubPersistedState, onRerender: () => void) {
+  document.getElementById('qiqqa-customize-hub-modal')?.remove();
+  const wrap = document.createElement('div');
+  wrap.id = 'qiqqa-customize-hub-modal';
+  wrap.className = 'qiqqa-modal-backdrop';
+
+  const closeModal = () => {
+    window.removeEventListener('keydown', onEsc, true);
+    wrap.remove();
+  };
+  const onEsc = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeModal();
+    }
+  };
+  window.addEventListener('keydown', onEsc, true);
+
+  const labels: Record<HomeHubCardId, string> = {
+    quotes: 'Quotes, focus timer and background sound',
+    workbenches: 'Classic Qiqqa 3D Paper Shelf & Open-Source Research Workbenches',
+    libraries: 'Classic Qiqqa Library Banners & Smart Reading Queue',
+    todos: 'Research To-Do List & Milestone Tracker',
+    velocity: 'Research Velocity & 26-Week Contribution Heatmap',
+    journal_watch: 'ABDC (A* & A) + Nature & Science Downloaded Local Pool',
+  };
+
+  const render = () => {
+    wrap.innerHTML = `
+      <div class="qiqqa-modal-window" style="width:510px;">
+        <div class="qiqqa-modal-titlebar">
+          <span>Customize Home (F1) Research Hub</span>
+          <button class="aug-small-btn" id="chm-close">✕</button>
+        </div>
+        <div style="padding:14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:8px;">
+          <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Show/hide dashboard modules or toggle Half (6-col) vs Full (12-col) width:</div>
+          ${hub.cardOrder
+            .map((id) => {
+              const vis = !hub.hiddenCards.includes(id);
+              const sp = hub.cardSpans[id] ?? 12;
+              return `
+                <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 9px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:4px;">
+                  <label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600;cursor:pointer;">
+                    <input type="checkbox" data-chm-vis="${id}" ${vis ? 'checked' : ''} ${id === 'libraries' ? 'disabled' : ''} />
+                    <span>${escapeHtml(labels[id])}</span>
+                  </label>
+                  <button class="aug-small-btn" data-chm-span="${id}">${sp === 12 ? 'Full Width' : 'Half Width'}</button>
+                </div>`;
+            })
+            .join('')}
+          <div style="display:flex;justify-content:space-between;padding-top:6px;">
+            <button class="aug-small-btn" id="chm-reset">Reset Default Hub</button>
+            <button class="aug-small-btn primary" id="chm-done">Done</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    wrap.querySelectorAll<HTMLInputElement>('[data-chm-vis]').forEach((chk) =>
+      chk.addEventListener('change', () => {
+        const id = chk.dataset.chmVis as HomeHubCardId;
+        if (chk.checked) hub.hiddenCards = hub.hiddenCards.filter((x) => x !== id);
+        else if (!hub.hiddenCards.includes(id)) hub.hiddenCards.push(id);
+        saveHomeHubState(hub);
+        onRerender();
+      })
+    );
+    wrap.querySelectorAll<HTMLButtonElement>('[data-chm-span]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const id = b.dataset.chmSpan as HomeHubCardId;
+        hub.cardSpans[id] = hub.cardSpans[id] === 6 ? 12 : 6;
+        saveHomeHubState(hub);
+        onRerender();
+        render();
+      })
+    );
+    wrap.querySelector('#chm-reset')?.addEventListener('click', () => {
+      hub.cardOrder = ['quotes', 'workbenches', 'libraries', 'todos', 'velocity', 'journal_watch'];
+      hub.hiddenCards = [];
+      hub.cardSpans = {
+        quotes: 12,
+        workbenches: 12,
+        libraries: 12,
+        todos: 6,
+        velocity: 6,
+        journal_watch: 12,
+      };
+      saveHomeHubState(hub);
+      onRerender();
+      render();
+    });
+    wrap.querySelector('#chm-close')?.addEventListener('click', closeModal);
+    wrap.querySelector('#chm-done')?.addEventListener('click', closeModal);
+  };
+
+  render();
+  wrap.addEventListener('click', (e) => {
+    if (e.target === wrap) closeModal();
+  });
+  document.body.appendChild(wrap);
+}
