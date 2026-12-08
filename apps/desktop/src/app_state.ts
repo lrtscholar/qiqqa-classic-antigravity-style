@@ -60,8 +60,8 @@ import type {
   QiqqaSnifferState,
   QiqqaWebBrowserState,
 } from './qiqqa_incite_sniffer_config';
-import { createDefaultLibraryFilters } from './qiqqa_library';
-import type { LibraryFilterState } from './qiqqa_library';
+import { createDefaultLibraryFilters } from './qiqqa_library_filters';
+import type { LibraryFilterState } from './qiqqa_library_filters';
 import type { PdfReaderTabState } from './qiqqa_reader_types';
 import { createDefaultStartPageState } from './qiqqa_start';
 import type { StartPageState } from './qiqqa_start';
