@@ -270,8 +270,7 @@ export function renderCpuSemanticLlmLabTab(
             const el = note();
             if (el && done < total) el.textContent = `Embedding passages with ${model}: ${done} of ${total}…`;
           },
-          ctrl.signal,
-          state.connector.provider === 'openai_compat' ? state.connector.discoveredModels[0] ?? '' : ''
+          ctrl.signal
         );
         if (ctrl.signal.aborted) return;
         liveAbort = null;

@@ -85,7 +85,7 @@ export function wireCpuLabConnector({
 }) {
   const embedKeyNow = (): string =>
     state.connector.enabled && state.connector.useLiveEmbeddings
-      ? embedServerKey(state.connector, state.connector.provider === 'openai_compat' ? state.connector.discoveredModels[0] ?? '' : '')
+      ? embedServerKey(state.connector)
       : '';
   const afterChange = (before: string): void => {
     if (embedKeyNow() !== before) {

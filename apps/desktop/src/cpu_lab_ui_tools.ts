@@ -103,7 +103,7 @@ export function renderReviewer2ToolHtml(state: CpuAiLabPersistedState, ctx: CpuS
                 <div class="cai-row-between">
                   <button type="button" class="cai-cite-link" data-jump-doc="${escapeHtml(mc.docId)}" data-jump-page="1">@${escapeHtml(mc.citekey)} (${mc.year ?? 'n.d.'})</button>
                   <div class="cai-row">
-                    <span class="cai-badge">Rel ${(mc.relevanceScore * 100).toFixed(0)}%</span>
+                    <span class="cai-badge" title="Cosine similarity of hashed word vectors between your draft and this passage (0 to 1); not a neural relevance score">Similarity ${mc.relevanceScore.toFixed(2)}</span>
                     <button type="button" class="cai-btn cai-btn-sm" data-copy-cite="\\cite{${escapeHtml(mc.citekey)}}">Copy \\cite</button>
                     <button type="button" class="cai-btn cai-btn-sm" data-insert-draft-cite="[@${escapeHtml(mc.citekey)}]">+ Insert [@]</button>
                   </div>

@@ -6,7 +6,7 @@ import { icon } from './icons';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { copyTextReporting } from './copy_text';
 import { asRecord, loadLocalJson, saveLocalJson } from './local_store';
-import { escapeHtml } from './html_util';
+import { html, setHtml } from './html_util';
 import { markHorizontalOverflow } from './scroll_cue';
 import { buildColumnFillPrompt, fillColumnFromSources, parseColumnFillReply, type FillSource } from './matrix_column_fill';
 import { generateLocalCpuLlmText } from './cpu_lab_model';
@@ -262,7 +262,11 @@ export function renderSynthesisMatrixTab(
   };
   ensurePopulated(false);
 
-  const fillColumnWithModel = async (colId: string, btn: HTMLButtonElement, docs: DocRecord[]): Promise<void> => {
+  /** The column's fill button as currently drawn (renders replace it while a fill runs). */
+  const fillButton = (colId: string): HTMLButtonElement | null =>
+    [...container.querySelectorAll<HTMLButtonElement>('[data-sm-llmcol]')].find((b) => b.dataset.smLlmcol === colId) ?? null;
+
+  const fillColumnWithModel = async (colId: string, docs: DocRecord[]): Promise<void> => {
     if (activeModelFill) {
       if (activeModelFill.colId === colId) activeModelFill.ctrl.abort();
       else cb.onToast('A local-model fill is already running in another column; stop it first.');
@@ -282,24 +286,30 @@ export function renderSynthesisMatrixTab(
     }
     const ctrl = new AbortController();
     activeModelFill = { colId, ctrl };
-    btn.textContent = 'Stop';
-    btn.title = 'Stop the local model; cells already filled are kept';
-    const progress = container.querySelector<HTMLElement>('#sm-fill-status');
-    const say = (msg: string): void => {
+    // Re-query each time: typing in the filter, ticking ✓ or adding a column re-renders the matrix.
+    const showStep = (label: string, msg: string): void => {
+      const b = fillButton(colId);
+      if (b) {
+        b.textContent = label;
+        b.title = 'Stop the local model; cells already filled are kept';
+      }
+      const progress = container.querySelector<HTMLElement>('#sm-fill-status');
       if (progress) progress.textContent = msg;
     };
+    // Leaving the matrix (pane closed) cancels the request that is running, not just the next one.
+    const watchLeave = window.setInterval(() => {
+      if (!container.isConnected) ctrl.abort();
+    }, 1000);
     let answered = 0;
     let notFound = 0;
     let unverified = 0;
     let failed = '';
     try {
       for (let i = 0; i < targets.length; i++) {
-        // The matrix was re-rendered away (tab closed or switched): stop instead of writing blind.
-        if (!btn.isConnected) ctrl.abort();
+        if (!container.isConnected) ctrl.abort();
         if (ctrl.signal.aborted) break;
         const d = targets[i];
-        btn.textContent = `Stop (${i + 1} of ${targets.length})`;
-        say(`Asking ${conn.chatModel} about @${d.citekey} (${i + 1} of ${targets.length})…`);
+        showStep(`Stop (${i + 1} of ${targets.length})`, `Asking ${conn.chatModel} about @${d.citekey} (${i + 1} of ${targets.length})…`);
         const sources = fillSourcesForDoc(d, cb.getExtra(d));
         if (sources.length === 0) {
           notFound++;
@@ -321,7 +331,7 @@ export function renderSynthesisMatrixTab(
         } else if (parsed.kind === 'unverified') {
           unverified++;
           // Keep a sentence-backed cell rather than replace it with an answer the model could not back up.
-          const cur = st.cells[d.id]?.[col.id];
+          const cur = loadSynthesisMatrixState().cells[d.id]?.[col.id];
           if (!cur?.sourceQuote) cell = { value: parsed.answer, verified: false, autoExtracted: true, fillMethod: 'local-model', unverifiedModelAnswer: true };
         } else {
           notFound++;
@@ -339,12 +349,13 @@ export function renderSynthesisMatrixTab(
         }
       }
     } finally {
+      window.clearInterval(watchLeave);
       activeModelFill = null;
     }
     const stopped = ctrl.signal.aborted;
     const summary = `${conn.chatModel} answered ${answered} with a quote found in the paper${unverified ? `, ${unverified} without a quote it could back up` : ''}${notFound ? `, ${notFound} not found` : ''}.${stopped ? ' Stopped.' : ''}${failed ? ` Stopped early: ${failed}.` : ''}`;
     cb.onToast(summary);
-    if (!container.isConnected || !btn.isConnected) return;
+    if (!container.isConnected) return;
     Object.assign(st, loadSynthesisMatrixState());
     render();
     const after = container.querySelector<HTMLElement>('#sm-fill-status');
@@ -380,7 +391,7 @@ export function renderSynthesisMatrixTab(
       return { headers, rows };
     };
 
-    container.innerHTML = `
+    setHtml(container, html`
       <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;background:var(--q-verylight);">
         <div class="aug-toolbar-tray" style="justify-content:space-between;gap:8px;">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -389,7 +400,7 @@ export function renderSynthesisMatrixTab(
             </span>
             <input
               id="sm-filter" aria-label="Filter matrix rows"
-              value="${escapeHtml(st.filterQuery)}"
+              value="${st.filterQuery}"
               placeholder="Filter matrix rows or concepts..."
               style="width:200px;padding:3px 8px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"
             />
@@ -420,37 +431,36 @@ export function renderSynthesisMatrixTab(
                 <th style="min-width:210px;position:sticky;left:0;z-index:3;background:var(--q-base);">Study &amp; Source Jump (${activeDocs.length})</th>
                 ${st.columns
                   .map(
-                    (c) => `
+                    (c) => html`
                   <th style="min-width:215px;">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
-                      <span title="${escapeHtml(c.question ? `Question: ${c.question}` : c.label)}">${escapeHtml(c.label)}</span>
+                      <span title="${c.question ? html`Question: ${c.question}` : c.label}">${c.label}</span>
                       ${
                         !c.builtIn
-                          ? `<span style="display:inline-flex;gap:3px;">
-                              <button class="aug-small-btn" data-sm-llmcol="${escapeHtml(c.id)}" title="${activeModelFill?.colId === c.id ? 'Stop the local model; cells already filled are kept' : 'Ask your local model (CPU AI Lab connection) to answer this column for every unchecked shown cell; answers are kept only with a quote found in the paper'}">${activeModelFill?.colId === c.id ? 'Stop' : 'Ask local model'}</button>
-                              <button class="aug-small-btn" data-sm-rmcol="${escapeHtml(c.id)}" title="Remove custom column" aria-label="Remove column ${escapeHtml(c.label)}" style="padding:0 4px;">✕</button>
+                          ? html`<span style="display:inline-flex;gap:3px;">
+                              <button class="aug-small-btn" data-sm-llmcol="${c.id}" title="${activeModelFill?.colId === c.id ? 'Stop the local model; cells already filled are kept' : 'Ask your local model (CPU AI Lab connection) to answer this column for every unchecked shown cell; answers are kept only with a quote found in the paper'}">${activeModelFill?.colId === c.id ? 'Stop' : 'Ask local model'}</button>
+                              <button class="aug-small-btn" data-sm-rmcol="${c.id}" title="Remove custom column" aria-label="Remove column ${c.label}" style="padding:0 4px;">✕</button>
                             </span>`
                           : ''
                       }
                     </div>
-                    ${c.question ? `<div style="font-weight:400;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(c.question)}</div>` : ''}
+                    ${c.question ? html`<div style="font-weight:400;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${c.question}</div>` : ''}
                   </th>`
-                  )
-                  .join('')}
+                  )}
               </tr>
             </thead>
             <tbody>
               ${activeDocs
                 .map(
-                  (d) => `
+                  (d) => html`
                 <tr>
                   <td style="position:sticky;left:0;z-index:2;background:var(--q-surface);vertical-align:top;border-right:2px solid var(--q-veryverydark);">
-                    <div style="font-weight:700;font-size:12px;line-height:1.35;color:var(--q-text);">${escapeHtml(d.title)}</div>
-                    <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);margin-top:2px;">${escapeHtml(d.authors_display)} (${d.year ?? 'n.d.'})</div>
-                    <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-family:monospace;color:var(--q-link);margin-top:2px;">@${escapeHtml(d.citekey)}</div>
+                    <div style="font-weight:700;font-size:12px;line-height:1.35;color:var(--q-text);">${d.title}</div>
+                    <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);margin-top:2px;">${d.authors_display} (${d.year ?? 'n.d.'})</div>
+                    <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-family:monospace;color:var(--q-link);margin-top:2px;">@${d.citekey}</div>
                     <div style="display:flex;gap:4px;margin-top:6px;flex-wrap:wrap;">
-                      <button class="aug-small-btn" data-sm-open="${escapeHtml(d.id)}">Open</button>
-                      <button class="aug-small-btn primary" data-sm-split="${escapeHtml(d.id)}" title="Open PDF beside Synthesis Matrix!">Split PDF | Matrix</button>
+                      <button class="aug-small-btn" data-sm-open="${d.id}">Open</button>
+                      <button class="aug-small-btn primary" data-sm-split="${d.id}" title="Open PDF beside Synthesis Matrix!">Split PDF | Matrix</button>
                     </div>
                   </td>
                   ${st.columns
@@ -460,40 +470,38 @@ export function renderSynthesisMatrixTab(
                         verified: false,
                         autoExtracted: false,
                       };
-                      return `
+                      return html`
                         <td style="vertical-align:top;padding:6px;">
                           <textarea
                             class="q-matrix-cell-ta"
-                            data-sm-doc="${escapeHtml(d.id)}"
-                            data-sm-col="${escapeHtml(col.id)}"
+                            data-sm-doc="${d.id}"
+                            data-sm-col="${col.id}"
                             rows="4"
-                            placeholder="Enter ${escapeHtml(col.label)}..." aria-label="${escapeHtml(col.label)} for this paper"
-                          >${escapeHtml(cell.value)}</textarea>
+                            placeholder="Enter ${col.label}..." aria-label="${col.label} for this paper"
+                          >${cell.value}</textarea>
                           <div class="sm-cell-foot" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 8px;margin-top:3px;">
-                            <span data-sm-status="1" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(cellStatusText(cell))}</span>
+                            <span data-sm-status="1" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">${cellStatusText(cell)}</span>
                             ${
                               cell.sourceQuote && cell.sourcePage
-                                ? `<button class="aug-small-btn" data-sm-src-doc="${escapeHtml(d.id)}" data-sm-src-page="${cell.sourcePage}" data-sm-src-quote="${escapeHtml(cell.sourceQuote)}" title="${escapeHtml(`Source (${cell.sourceKind ?? 'paper'}): “${cell.sourceQuote}”`)}" style="padding:0 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">p. ${cell.sourcePage}</button>`
+                                ? html`<button class="aug-small-btn" data-sm-src-doc="${d.id}" data-sm-src-page="${cell.sourcePage}" data-sm-src-quote="${cell.sourceQuote}" title="${`Source (${cell.sourceKind ?? 'paper'}): “${cell.sourceQuote}”`}" style="padding:0 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">p. ${cell.sourcePage}</button>`
                                 : ''
                             }
                             <button
                               class="aug-small-btn ${cell.verified ? 'primary' : ''}"
-                              data-sm-ver-doc="${escapeHtml(d.id)}"
-                              data-sm-ver-col="${escapeHtml(col.id)}"
+                              data-sm-ver-doc="${d.id}"
+                              data-sm-ver-col="${col.id}"
                               style="padding:0 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));"
                             >${cell.verified ? '✓ Verified' : 'Verify'}</button>
                           </div>
                         </td>`;
-                    })
-                    .join('')}
+                    })}
                 </tr>`
-                )
-                .join('')}
+                )}
             </tbody>
           </table>
         </div>
       </div>
-    `;
+    `);
 
     container.querySelectorAll<HTMLElement>('.sm-table-scroll').forEach(markHorizontalOverflow);
     container.querySelector<HTMLInputElement>('#sm-filter')?.addEventListener('input', (e) => {
@@ -550,7 +558,7 @@ export function renderSynthesisMatrixTab(
       })
     );
     container.querySelectorAll<HTMLButtonElement>('[data-sm-llmcol]').forEach((b) =>
-      b.addEventListener('click', () => void fillColumnWithModel(b.dataset.smLlmcol!, b, activeDocs))
+      b.addEventListener('click', () => void fillColumnWithModel(b.dataset.smLlmcol!, activeDocs))
     );
 
     container.querySelectorAll<HTMLButtonElement>('[data-sm-rmcol]').forEach((b) =>

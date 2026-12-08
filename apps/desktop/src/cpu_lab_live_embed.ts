@@ -79,12 +79,34 @@ const RAW_CACHE = new Map<string, number[]>();
 const RAW_CACHE_MAX = 20000;
 
 /**
- * Server identity for cache keys: provider, endpoint and model tag. llama.cpp ignores the model field,
- * so the endpoint (and the model the server reports, see `serverModel`) must be part of the key too,
- * or swapping the model behind one port would mix vectors of equal length from two models.
+ * Server identity for cache keys: provider, endpoint, model tag and a fingerprint of the vector the
+ * server returns for a fixed probe text. llama.cpp echoes the requested model name whatever it has
+ * loaded, so only the probe fingerprint tells two models behind one port apart.
  */
-export function embedServerKey(conn: Pick<LocalConnectorState, 'provider' | 'endpointUrl' | 'embedModel'>, serverModel = ''): string {
-  return [conn.provider, conn.endpointUrl.trim().replace(/\/+$/, '').toLowerCase(), conn.embedModel.trim(), serverModel].join('\u0001');
+export function embedServerKey(conn: Pick<LocalConnectorState, 'provider' | 'endpointUrl' | 'embedModel'>, fingerprint = ''): string {
+  return [conn.provider, conn.endpointUrl.trim().replace(/\/+$/, '').toLowerCase(), conn.embedModel.trim(), fingerprint].join('\u0001');
+}
+
+/** Fixed text embedded with every batch; its vector identifies the model that is really loaded. */
+export const EMBED_PROBE_TEXT = 'Folio Studio embedding probe: trust repair after an apology.';
+
+/**
+ * Short hash of a probe vector (length plus FNV-1a over values rounded to 3 decimals). The same model
+ * gives the same fingerprint; another model, even with equal vector length, almost surely does not.
+ */
+export function vectorFingerprint(vec: readonly number[]): string {
+  let h = 0x811c9dc5;
+  const mix = (n: number): void => {
+    h ^= n & 0xffff;
+    h = Math.imul(h, 0x01000193) >>> 0;
+    h ^= (n >>> 16) & 0xffff;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  };
+  let norm = 0;
+  for (const v of vec) norm += v * v;
+  norm = Math.sqrt(norm) || 1;
+  for (const v of vec) mix(Math.round((v / norm) * 1000) | 0);
+  return `${vec.length}:${h.toString(16).padStart(8, '0')}`;
 }
 
 function cacheKey(server: string, input: string): string {
@@ -98,6 +120,8 @@ export function clearLiveEmbeddingCache(): void {
 /**
  * Embeds the query and every passage (passages are cached between searches) and returns vectors
  * ready for cosine ranking. `onProgress` reports passages done / total while new ones are embedded.
+ * Every request also embeds `EMBED_PROBE_TEXT`; the cache is keyed on its fingerprint, and a batch
+ * whose probe differs (the server swapped models mid-search) fails the search and clears the cache.
  */
 export async function buildLiveVectorSet(
   conn: LocalConnectorState,
@@ -105,18 +129,15 @@ export async function buildLiveVectorSet(
   passages: LivePassage[],
   dim: MatryoshkaDim,
   onProgress?: (done: number, total: number) => void,
-  signal?: AbortSignal,
-  /** Model the server says it is running (from the last connection test), if known. */
-  serverModel = ''
+  signal?: AbortSignal
 ): Promise<{ ok: true; set: LiveVectorSet } | { ok: false; error: string }> {
   const model = conn.embedModel.trim() || 'nomic-embed-text';
-  // Embed the query first: the reply names the model the server is really running, which keys the
-  // passage cache, so a server restarted with another model never reuses the old vectors.
+  const probe = formatForModel(model, 'document', EMBED_PROBE_TEXT);
   const qInput = formatForModel(model, 'query', query);
-  const qRes = await fetchLocalEmbeddingBatch(conn, [qInput], signal);
+  const qRes = await fetchLocalEmbeddingBatch(conn, [probe, qInput], signal);
   if (!qRes.ok) return { ok: false, error: qRes.error };
-  const reported = qRes.serverModel || serverModel;
-  const server = embedServerKey(conn, reported);
+  const fingerprint = vectorFingerprint(qRes.vectors[0]);
+  const server = embedServerKey(conn, fingerprint);
   const docInputs = passages.map((p) => formatForModel(model, 'document', p.text, p.title));
   const missing: number[] = [];
   docInputs.forEach((inp, i) => {
@@ -127,18 +148,18 @@ export async function buildLiveVectorSet(
   onProgress?.(done, passages.length);
   for (let b = 0; b < missing.length; b += BATCH) {
     const idxs = missing.slice(b, b + BATCH);
-    const res = await fetchLocalEmbeddingBatch(conn, idxs.map((i) => docInputs[i]), signal);
+    const res = await fetchLocalEmbeddingBatch(conn, [probe, ...idxs.map((i) => docInputs[i])], signal);
     if (!res.ok) return { ok: false, error: res.error };
-    if (res.serverModel && reported && res.serverModel !== reported) {
+    if (vectorFingerprint(res.vectors[0]) !== fingerprint) {
       clearLiveEmbeddingCache();
-      return { ok: false, error: `the server switched from ${reported} to ${res.serverModel} during the search; search again` };
+      return { ok: false, error: 'the server changed its embedding model during the search; search again' };
     }
     if (RAW_CACHE.size + idxs.length > RAW_CACHE_MAX) RAW_CACHE.clear();
-    idxs.forEach((i, k) => RAW_CACHE.set(cacheKey(server, docInputs[i]), res.vectors[k]));
+    idxs.forEach((i, k) => RAW_CACHE.set(cacheKey(server, docInputs[i]), res.vectors[k + 1]));
     done += idxs.length;
     onProgress?.(done, passages.length);
   }
-  const qRaw = qRes.vectors[0];
+  const qRaw = qRes.vectors[1];
   const nativeDims = qRaw.length;
   const cut = isMatryoshkaModel(model) && dim < nativeDims ? dim : null;
   const byPassageId = new Map<string, Float32Array>();

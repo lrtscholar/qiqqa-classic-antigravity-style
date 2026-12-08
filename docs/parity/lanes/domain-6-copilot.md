@@ -34,6 +34,14 @@ Benchmarks: Elicit, Consensus, NotebookLM, SciSpace, Perplexity Academic, Khoj, 
 - Also: model-fill quotes must match on word boundaries; `matchPct` doc matches its computation; clips the Clipboard Stack refuses go to the system clipboard; the stream word count updates at most twice a second.
 - Tests: `tests/unit/cpu_lab_round2.test.ts` (cache keyed on the reported model, mid-search switch, one-cell writes, partial clip accept).
 
+## Judge round 3 (FAIL) — fixes
+
+- Matrix model fill survives re-renders: it aborts only when the matrix pane leaves the page (checked every second, which cancels the running request), re-finds the column button and `#sm-fill-status` at each step, and always re-renders at the end so the button returns to "Ask local model". The unverified-answer branch reads the current cell from storage.
+- Live embeddings: every request embeds a fixed probe text; the cache key includes a fingerprint of its rounded, normalised vector (`vectorFingerprint`), so a model swapped behind one port (llama.cpp echoes the requested name) never reuses old vectors, and a probe change mid-search fails the search and clears the cache. The stale `discoveredModels[0]` fallback is gone.
+- Labels: Reviewer #2 "Rel NN%" is now "Similarity 0.NN" (plain hashed word-vector cosine, no added constants) with a tooltip; catalog entries for betweenness, citation roles and Boolean search strings describe what they do; hashed related-work clustering no longer uses the EmbeddingGemma prefix.
+- Matrix markup now uses html``/setHtml (raw innerHTML baseline lowered).
+- Tests: probe fingerprint and same-name model swap (unit); e2e fill test with a slow stub model: re-render during fill, second fill refused, Stop.
+
 ## Remaining gaps vs benchmarks (not claimed)
 
 - scite: no citation-statement corpus (supporting/contrasting citations from other papers); our stance is cue words in your own library, or your local model's judgement.

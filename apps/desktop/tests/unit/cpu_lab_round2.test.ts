@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { clipsAsPlainText, dispatchLabClips } from '../../src/cpu_lab_clip';
-import { buildLiveVectorSet, clearLiveEmbeddingCache, embedServerKey } from '../../src/cpu_lab_live_embed';
+import { buildLiveVectorSet, clearLiveEmbeddingCache, embedServerKey, vectorFingerprint } from '../../src/cpu_lab_live_embed';
 import type { LocalConnectorState } from '../../src/cpu_lab_state';
 import { resetLocalStoreForTests } from '../../src/local_store';
 import { loadSynthesisMatrixState, saveSynthesisMatrixState, writeMatrixCell } from '../../src/synthesis_matrix';
@@ -62,8 +62,9 @@ function embedServer(models: string[]): { calls: number[]; restore: () => void }
     const body = JSON.parse(String(init?.body)) as { input: string[] };
     const model = models[Math.min(calls.length, models.length - 1)];
     calls.push(body.input.length);
-    const data = body.input.map((_t, index) => ({ index, embedding: [1, index + 1, model.length] }));
-    return new Response(JSON.stringify({ data, model }), { status: 200 });
+    const data = body.input.map((_t, index) => ({ index, embedding: [model.endsWith('a') ? 1 : -1, index + 1, 3] }));
+    // Like llama.cpp: the reply echoes the requested name, whatever model is loaded.
+    return new Response(JSON.stringify({ data, model: 'nomic-embed-text' }), { status: 200 });
   }) as typeof fetch;
   return { calls, restore: () => (globalThis.fetch = real) };
 }
@@ -79,18 +80,24 @@ test('the embedding cache key includes the model the server reports', () => {
   assert.notEqual(embedServerKey(c, 'm'), embedServerKey(conn({ embedModel: 'mxbai-embed-large' }), 'm'));
 });
 
-test('passages are re-embedded when the server reports a different model', async () => {
+test('probe fingerprints ignore scale and tell different vectors apart', () => {
+  assert.equal(vectorFingerprint([0.1, 0.2, 0.3]), vectorFingerprint([1, 2, 3]));
+  assert.notEqual(vectorFingerprint([0.1, 0.2, 0.3]), vectorFingerprint([0.3, 0.2, 0.1]));
+  assert.match(vectorFingerprint([1, 0]), /^2:/);
+});
+
+test('passages are re-embedded when the probe vector shows a different model, even under the same name', async () => {
   const srv = embedServer(['model-a', 'model-a', 'model-a', 'model-b', 'model-b']);
   try {
     const first = await buildLiveVectorSet(conn(), 'trust', passages, 256);
     assert.equal(first.ok, true);
-    assert.deepEqual(srv.calls, [1, 2], 'query, then both passages');
+    assert.deepEqual(srv.calls, [2, 3], 'probe + query, then probe + both passages');
     const again = await buildLiveVectorSet(conn(), 'trust', passages, 256);
     assert.equal(again.ok, true);
-    assert.deepEqual(srv.calls, [1, 2, 1], 'same model: passages come from the cache');
+    assert.deepEqual(srv.calls, [2, 3, 2], 'same model: passages come from the cache');
     const swapped = await buildLiveVectorSet(conn(), 'trust', passages, 256);
     assert.equal(swapped.ok, true);
-    assert.deepEqual(srv.calls, [1, 2, 1, 1, 2], 'new model: passages are embedded again');
+    assert.deepEqual(srv.calls, [2, 3, 2, 2, 3], 'new model: passages are embedded again');
   } finally {
     srv.restore();
   }
@@ -101,10 +108,10 @@ test('a model switch in the middle of a search fails and empties the cache', asy
   try {
     const r = await buildLiveVectorSet(conn(), 'trust', passages, 256);
     assert.equal(r.ok, false);
-    if (!r.ok) assert.match(r.error, /switched from model-a to model-b/);
+    if (!r.ok) assert.match(r.error, /changed its embedding model/);
     const next = await buildLiveVectorSet(conn(), 'trust', passages, 256);
     assert.equal(next.ok, true);
-    assert.deepEqual(srv.calls, [1, 2, 1, 2], 'nothing from the failed search was reused');
+    assert.deepEqual(srv.calls, [2, 3, 2, 3], 'nothing from the failed search was reused');
   } finally {
     srv.restore();
   }

@@ -5,7 +5,7 @@ import { accessibilityProblems, audit, boot, expect, runPaletteAction, test } fr
 // answers, evidence-span jumps, prompt templates, honest fact-check scores, brief → Notion/clips and
 // Elicit-style matrix columns. The "local model" is a stub on 127.0.0.1:11434 (Ollama's API shape).
 
-async function stubOllama(page: Page) {
+async function stubOllama(page: Page, chatDelayMs = 0) {
   const vec = (text: string): number[] => {
     // Deterministic 16-number vector from letter counts: similar texts point in similar directions.
     const v = new Array(16).fill(0);
@@ -21,16 +21,18 @@ async function stubOllama(page: Page) {
     const body = JSON.parse(route.request().postData() || '{}') as { stream?: boolean; messages: { content: string }[] };
     const user = body.messages[body.messages.length - 1]?.content ?? '';
     const cite = /\[@([^\],]+), p\.(\d+)\]/.exec(user);
+    if (chatDelayMs) await new Promise((r) => setTimeout(r, chatDelayMs));
     const answer = cite ? `The passages describe the study [@${cite[1]}, p.${cite[2]}]. A second unsupported sentence.` : 'NOT FOUND';
     if (!body.stream) {
-      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ message: { role: 'assistant', content: answer }, done: true }) });
+      // A stopped request is aborted by the page; fulfilling it then throws, which is expected.
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ message: { role: 'assistant', content: answer }, done: true }) }).catch(() => undefined);
       return;
     }
     const lines = answer
       .split(/(?<= )/)
       .map((tok) => JSON.stringify({ message: { role: 'assistant', content: tok }, done: false }))
       .concat(JSON.stringify({ message: { role: 'assistant', content: '' }, done: true }));
-    await route.fulfill({ contentType: 'application/x-ndjson', body: `${lines.join('\n')}\n` });
+    await route.fulfill({ contentType: 'application/x-ndjson', body: `${lines.join('\n')}\n` }).catch(() => undefined);
   });
 }
 
@@ -140,5 +142,49 @@ test('a matrix extraction column fills from each paper and links to its source s
   await expect(page.locator('th', { hasText: 'Study method' })).toBeVisible();
   await expect(page.locator('th', { hasText: 'What method or model does the study use?' })).toBeVisible();
   expect(accessibilityProblems(await audit(page), 'Matrix extraction column')).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('a local-model column fill survives re-renders, allows one fill at a time and stops on request', async ({ page, pageErrors }) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('__lab_seeded')) return;
+    sessionStorage.setItem('__lab_seeded', '1');
+    localStorage.setItem(
+      'folio_cpu_ai_lab_v1',
+      JSON.stringify({ connector: { enabled: true, provider: 'ollama', endpointUrl: 'http://127.0.0.1:11434', chatModel: 'stub-chat', embedModel: 'nomic-embed-text' } })
+    );
+  });
+  await stubOllama(page, 1500);
+  await boot(page);
+  await runPaletteAction(page, 'Synthesis Matrix');
+  for (const [label, q] of [
+    ['Study method', 'What method does the study use?'],
+    ['Sample country', 'Which country is the sample from?'],
+  ]) {
+    await page.locator('#sm-add-col').click();
+    await page.locator('#sm-new-col-label').fill(label);
+    await page.locator('#sm-new-col-q').fill(q);
+    await page.locator('#sm-new-col-add').click();
+    await expect(page.locator('th', { hasText: label })).toBeVisible();
+  }
+  const first = page.locator('th', { hasText: 'Study method' }).locator('[data-sm-llmcol]');
+  const second = page.locator('th', { hasText: 'Sample country' }).locator('[data-sm-llmcol]');
+  await first.click();
+  await expect(first).toContainText('Stop (');
+  await expect(page.locator('#sm-fill-status')).toContainText('Asking stub-chat');
+
+  // Typing in the filter re-renders the matrix: the fill keeps running and keeps reporting.
+  await page.locator('#sm-filter').fill('x');
+  await page.locator('#sm-filter').fill('');
+  await expect(first).toContainText('Stop (');
+  await expect(page.locator('#sm-fill-status')).toContainText('Asking stub-chat');
+
+  await second.click();
+  await expect(page.locator('#status-toast')).toContainText('already running in another column');
+
+  await first.click();
+  await expect(page.locator('#sm-fill-status')).toContainText('Stopped.', { timeout: 10000 });
+  await expect(first).toHaveText('Ask local model');
+  expect(accessibilityProblems(await audit(page), 'Matrix model fill')).toEqual([]);
   expect(pageErrors).toEqual([]);
 });

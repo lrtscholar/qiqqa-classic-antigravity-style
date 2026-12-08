@@ -22,6 +22,7 @@ interface MissingCitationSuggestion {
   title: string;
   authors: string;
   year: number | null;
+  /** Cosine similarity (0–1) of hashed word vectors between the draft and the passage. */
   relevanceScore: number;
   reason: string;
 }
@@ -176,10 +177,10 @@ export function critiqueManuscriptReviewer2(
         title: docObj.title,
         authors: docObj.authors_display || 'Unknown',
         year: docObj.year,
-        relevanceScore: Number(Math.min(0.99, h.denseScore * 0.8 + (h.bm25Score > 2 ? 0.18 : 0.08)).toFixed(2)),
+        relevanceScore: Number(Math.max(0, h.denseScore).toFixed(2)),
         reason: h.matchedConcepts.length > 0
           ? `Shares core concepts (${h.matchedConcepts.slice(0, 2).join(', ')}) — p.${h.page}`
-          : `High semantic alignment with manuscript argument — p.${h.page}`,
+          : `Similar wording to the draft (hashed word vectors) — p.${h.page}`,
       });
     }
   }
