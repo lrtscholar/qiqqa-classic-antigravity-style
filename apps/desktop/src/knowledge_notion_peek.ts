@@ -47,8 +47,16 @@ export function wireNotionPeekDrawer({
   });
 
   if (peekRow) {
+    // Home's to-do sync can remove this row while the drawer is open. Saving then would write to a
+    // row that is no longer stored, so say so and keep what was typed in the field.
+    const rowGone = (): boolean => {
+      if (db.rows.includes(peekRow)) return false;
+      ctx.onToast('This row was removed by to-do sync; restore it from Home → Removed by sync. Your edit was not saved.');
+      return true;
+    };
     const peekTitle = host.querySelector<HTMLInputElement>('#not-peek-title');
     peekTitle?.addEventListener('change', () => {
+      if (rowGone()) return;
       peekRow.cells.title = peekTitle.value;
       saveSuiteState(state);
       rerender();
@@ -56,12 +64,14 @@ export function wireNotionPeekDrawer({
 
     const peekMd = host.querySelector<HTMLTextAreaElement>('#not-peek-md');
     peekMd?.addEventListener('change', () => {
+      if (rowGone()) return;
       peekRow.notesMd = peekMd.value;
       saveSuiteState(state);
       rerender();
     });
 
     host.querySelector('#not-peek-add-chk')?.addEventListener('click', () => {
+      if (rowGone()) return;
       const inp = host.querySelector<HTMLInputElement>('#not-peek-new-chk');
       if (inp && inp.value.trim()) {
         peekRow.checklist.push({ id: uid('chk'), text: inp.value.trim(), done: false });
@@ -72,6 +82,7 @@ export function wireNotionPeekDrawer({
 
     host.querySelectorAll<HTMLInputElement>('[data-peek-chk]').forEach((chk) => {
       chk.addEventListener('change', () => {
+        if (rowGone()) return;
         const item = peekRow.checklist.find((c) => c.id === chk.dataset.peekChk);
         if (item) {
           item.done = chk.checked;
@@ -83,6 +94,7 @@ export function wireNotionPeekDrawer({
 
     host.querySelectorAll<HTMLElement>('[data-peek-del-chk]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (rowGone()) return;
         peekRow.checklist = peekRow.checklist.filter((c) => c.id !== btn.dataset.peekDelChk);
         saveSuiteState(state);
         rerender();

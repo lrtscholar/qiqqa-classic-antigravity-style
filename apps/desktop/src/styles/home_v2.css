@@ -283,6 +283,9 @@
   flex-basis: 100%;
 }
 .q-todo-removed summary {
+  display: list-item;
   cursor: pointer;
   color: var(--q-muted);
+  min-height: 24px;
+  line-height: 24px;
 }
