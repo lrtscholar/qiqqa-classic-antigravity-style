@@ -49,6 +49,8 @@ export type ThemeId =
   | 'solarized-dark'
   | 'hc-light'
   | 'hc-dark'
+  // Theme Gallery (theme_gallery.ts): every gallery id starts with "g-".
+  | `g-${string}`
   | 'custom';
 
 export type UiFontFamilyId = 'system' | 'looseleaf' | 'humanist' | 'serif' | 'mono' | 'dyslexic';
@@ -72,7 +74,57 @@ export type ThemeCategoryLabel =
   | 'Classic & Daylight'
   | 'Parchment & Botanical'
   | 'Dark & Low-Light'
-  | 'High-Contrast';
+  | 'High-Contrast'
+  | GalleryFamilyLabel;
+
+/** Theme Gallery families (theme_gallery.ts), in the order the picker shows them. */
+export const GALLERY_FAMILIES = [
+  'Stationery Papers',
+  'Hand-Drawn & Sketch',
+  'Editorial & Academic Print',
+  'Design Gallery: Web & Dashboards',
+  'Design Gallery: Mobile Apps',
+  'Tactile & Dimensional',
+  'Bold & Neobrutalist',
+  'Retro Desktops',
+  'Terminals & Pixel Art',
+  'Graphic Design Movements',
+  'Sci-Fi & Neon',
+  'Community Presets',
+  'Multi-Theme Kit Palettes',
+] as const;
+export type GalleryFamilyLabel = (typeof GALLERY_FAMILIES)[number];
+
+/** Component skins: how buttons, tabs, cards and fields are drawn (theme_skins.css). */
+export type ThemeSkinId =
+  | 'none'
+  | 'stationery'
+  | 'sketch'
+  | 'sticker'
+  | 'editorial'
+  | 'academic'
+  | 'swiss'
+  | 'modern'
+  | 'flat'
+  | 'soft'
+  | 'capsule'
+  | 'brutal'
+  | 'riso'
+  | 'clay'
+  | 'neumorph'
+  | 'papercut'
+  | 'glass'
+  | 'gloss'
+  | 'metal'
+  | 'bevel'
+  | 'luna'
+  | 'onebit'
+  | 'terminal'
+  | 'pixel'
+  | 'scifi';
+
+/** Background patterns painted on sidebar panes (lines are contrast-checked like any background). */
+export type ThemePatternId = 'none' | 'ruled' | 'ledger' | 'grid' | 'dots' | 'halftone' | 'pinstripe' | 'scanlines';
 
 export interface ThemePaletteTokens {
   id: ThemeId;
@@ -96,6 +148,13 @@ export interface ThemePaletteTokens {
   bibtexOk: string;
   bibtexMissing: string;
   bibtexErr: string;
+  /** Gallery themes: component skin, pane pattern, font stack, title-bar colour and credits. */
+  skin?: ThemeSkinId;
+  pattern?: ThemePatternId;
+  fontStack?: string;
+  titleColor?: string;
+  blurb?: string;
+  inspiredBy?: string;
 }
 
 // Colour helpers shared by the palette builders and the appearance engine.

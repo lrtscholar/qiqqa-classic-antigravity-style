@@ -1,0 +1,685 @@
+/* Theme Gallery component skins.
+   Loaded after studio_v11.css. Active only when <html data-skin> is not "none" (gallery themes; Looseleaf
+   and the 16 Classic themes keep their own rules). Every fill that carries text comes from a --sk-* token
+   computed and contrast-checked in theme_skin.ts; shapes, strokes and shadows below never sit under text.
+   Skins change radius, shadows, strokes and type only: border widths stay at 1px so layouts never reflow. */
+
+:root[data-skin]:not([data-skin='none']) {
+  --sk-r: 6px;
+  --sk-rc: 10px;
+  --sk-tab-r: 6px 6px 0 0;
+  --sk-shadow: 0 1px 2px var(--sk-shadow-ink);
+  --sk-shadow-hover: 0 2px 6px var(--sk-shadow-ink);
+  --sk-shadow-press: inset 0 1px 2px var(--sk-shadow-ink);
+  --sk-card-shadow: 0 1px 2px var(--sk-shadow-ink), 0 8px 24px -12px var(--sk-shadow-ink);
+  --sk-field-shadow: none;
+  --sk-btn-image: none;
+  --sk-primary-image: none;
+  --sk-chrome-image: none;
+  --sk-border-style: solid;
+  --sk-btn-weight: 500;
+  --sk-head-weight: 700;
+  --sk-head-case: none;
+  --sk-head-track: normal;
+  --sk-head-stripe: none;
+  --sk-hover-shift: none;
+  --sk-press-shift: translateY(1px);
+  --sk-tab-active-shadow: inset 0 3px 0 var(--sk-accent);
+  --sk-card-clip: none;
+  --sk-text-glow: none;
+}
+
+/* ---------- Shared component rules (driven by the variables above) ---------- */
+
+:root[data-skin]:not([data-skin='none']) .qiqqa-main-window {
+  background-color: var(--sk-chrome-bg);
+}
+
+:root[data-skin]:not([data-skin='none']) :is(.dtl-tabstrip, .dtl-tabbar) {
+  background: var(--sk-chrome-image, none), linear-gradient(180deg, var(--sk-chrome-bg2), var(--sk-chrome-bg)) !important;
+  border-bottom: 1px solid var(--sk-edge) !important;
+}
+
+:root[data-skin]:not([data-skin='none']) .dtl-tab {
+  background: var(--sk-btn-bg) !important;
+  color: var(--q-text) !important;
+  border: 1px var(--sk-border-style) var(--sk-edge-soft) !important;
+  border-bottom: none !important;
+  border-radius: var(--sk-tab-r) !important;
+}
+
+:root[data-skin]:not([data-skin='none']) .dtl-tab:hover {
+  background: var(--sk-btn-hover) !important;
+  border-color: var(--sk-edge) !important;
+}
+
+:root[data-skin]:not([data-skin='none']) .dtl-tab.active {
+  background: var(--q-surface) !important;
+  border-color: var(--sk-edge) !important;
+  box-shadow: var(--sk-tab-active-shadow) !important;
+  font-weight: 700;
+}
+
+:root[data-skin]:not([data-skin='none']) :is(.aug-toolbar-tray, .augmented-toolbar, .q-ribbon, .pdf-subtoolbar-strip, .q-sub-tabs) {
+  background: var(--q-surface) !important;
+  border-bottom: 1px solid var(--sk-edge-soft) !important;
+}
+
+:root[data-skin]:not([data-skin='none'])
+  :is(.aug-small-btn, .dtl-top-pill, .dtl-quick-btn, .q-sb-icon-btn, .q-sb-hdr-btn, .q-preset-card, .q-theme-card-btn, .q-home-hero-btn) {
+  background: var(--sk-btn-image), var(--sk-btn-bg);
+  color: var(--q-text);
+  border: 1px var(--sk-border-style) var(--sk-edge);
+  border-radius: var(--sk-r);
+  box-shadow: var(--sk-shadow);
+  font-weight: var(--sk-btn-weight);
+  transition: transform 0.08s ease, box-shadow 0.12s ease, background-color 0.12s ease;
+}
+
+:root[data-skin]:not([data-skin='none'])
+  :is(.aug-small-btn, .dtl-top-pill, .dtl-quick-btn, .q-sb-icon-btn, .q-preset-card, .q-theme-card-btn, .q-home-hero-btn):hover {
+  background: var(--sk-btn-hover);
+  box-shadow: var(--sk-shadow-hover);
+  transform: var(--sk-hover-shift);
+}
+
+:root[data-skin]:not([data-skin='none'])
+  :is(.aug-small-btn, .dtl-top-pill, .dtl-quick-btn, .q-sb-icon-btn, .q-preset-card, .q-theme-card-btn, .q-home-hero-btn):active {
+  box-shadow: var(--sk-shadow-press);
+  transform: var(--sk-press-shift);
+}
+
+:root[data-skin]:not([data-skin='none']) :is(.aug-small-btn.primary, .q-home-hero-btn.primary, .dtl-unsplit-pill) {
+  background: var(--sk-primary-image, none), var(--sk-primary-bg) !important;
+  color: var(--sk-on-primary) !important;
+  border-color: var(--sk-edge) !important;
+  font-weight: 700 !important;
+}
+
+:root[data-skin]:not([data-skin='none']) :is(.aug-small-btn.primary, .q-home-hero-btn.primary, .dtl-unsplit-pill) :is(span, strong, svg) {
+  color: inherit !important;
+}
+
+:root[data-skin]:not([data-skin='none']) :is(.aug-tb-btn, .aug-toolbar-btn, .q-ribbon-btn) {
+  border-radius: var(--sk-r);
+}
+
+:root[data-skin]:not([data-skin='none']) :is(.aug-tb-btn, .aug-toolbar-btn, .q-ribbon-btn):hover {
+  background: var(--sk-btn-hover) !important;
+}
+
+:root[data-skin]:not([data-skin='none'])
+  :is(.aug-tb-btn.checked, .aug-toolbar-btn.checked, .q-sub-tab.active, .q-preset-card.active, .q-theme-card-btn.active) {
+  background: var(--sk-selected-bg) !important;
+  color: var(--q-text) !important;
+  border-color: var(--sk-edge) !important;
+  box-shadow: inset 0 0 0 1px var(--sk-accent), var(--sk-shadow-press) !important;
+  font-weight: 700;
+}
+
+:root[data-skin]:not([data-skin='none'])
+  :is(.q-home-card, .q-hub-card, .infobar-item, .qiqqa-modal-card, .q-appearance-drawer, .q-floating-sidebar-win, .weblib-banner) {
+  border: 1px var(--sk-border-style) var(--sk-edge) !important;
+  border-radius: var(--sk-rc) !important;
+  box-shadow: var(--sk-card-shadow) !important;
+  clip-path: var(--sk-card-clip);
+}
+
+:root[data-skin]:not([data-skin='none']) :is(.infobar-header, .q-sidebar-header-bar, .q-sb-custom-hdr, .q-drawer-header) {
+  background: var(--sk-head-bg) !important;
+  color: var(--q-text) !important;
+  border-bottom: 1px solid var(--sk-edge) !important;
+  box-shadow: var(--sk-head-stripe);
+  font-weight: var(--sk-head-weight);
+  text-transform: var(--sk-head-case);
+  letter-spacing: var(--sk-head-track);
+}
+
+:root[data-skin]:not([data-skin='none']) .q-cat-item.selected {
+  background: var(--sk-selected-bg) !important;
+  color: var(--q-text) !important;
+  box-shadow: inset 4px 0 0 var(--sk-accent);
+}
+
+:root[data-skin]:not([data-skin='none'])
+  :is(input:not([type='checkbox']):not([type='radio']):not([type='color']):not([type='range']), select, textarea) {
+  background-color: var(--sk-field-bg);
+  color: var(--q-text);
+  border: 1px var(--sk-border-style) var(--sk-edge-soft);
+  border-radius: var(--sk-r);
+  box-shadow: var(--sk-field-shadow);
+}
+
+:root[data-skin]:not([data-skin='none'])
+  :is(input:not([type='checkbox']):not([type='radio']):not([type='color']):not([type='range']), select, textarea):focus {
+  border-color: var(--q-link);
+  outline: 2px solid var(--q-link);
+  outline-offset: 1px;
+}
+
+:root[data-skin]:not([data-skin='none']) input:is([type='checkbox'], [type='radio']) {
+  accent-color: var(--q-link);
+}
+
+:root[data-skin]:not([data-skin='none']) .qiqqa-statusbar {
+  background: var(--sk-chrome-bg) !important;
+  color: var(--q-text) !important;
+  border-top: 1px solid var(--sk-edge) !important;
+}
+
+:root[data-skin]:not([data-skin='none']) :is(.qiqqa-status-item, .status-pill-btn) {
+  border-radius: var(--sk-r) !important;
+}
+
+:root[data-skin]:not([data-skin='none']) :is(.q-drawer-sec-title, .q-home-card h2, .q-home-card h3, .infobar-header) {
+  text-shadow: var(--sk-text-glow);
+}
+
+/* Home widget heads and library banners: the skin's header fill and stripe, without changing their type. */
+:root[data-skin]:not([data-skin='none']) :is(.q-hub-card-head, .weblib-title-panel) {
+  background: var(--sk-head-bg) !important;
+  box-shadow: var(--sk-head-stripe);
+}
+:root[data-skin]:not([data-skin='none']) .q-hub-card-head {
+  padding: 6px 8px;
+  border-radius: min(var(--sk-rc), 8px);
+  border-bottom: 1px solid var(--sk-edge-soft);
+}
+
+/* Small cards inside widgets: same language at a smaller scale. */
+:root[data-skin]:not([data-skin='none']) :is(.q-kpi-tile, .weblib-rec-card) {
+  border: 1px var(--sk-border-style) var(--sk-edge-soft) !important;
+  border-radius: var(--sk-r-small, min(var(--sk-rc), 10px)) !important;
+}
+:root[data-skin='sketch'], :root[data-skin='sticker'] {
+  --sk-r-small: 8px 14px 6px 12px / 12px 6px 14px 8px;
+}
+
+/* ---------- Pane patterns (lines are --sk-rule, contrast-checked like any fill) ---------- */
+
+:root[data-skin]:not([data-skin='none']):not([data-sk-pattern='none'])
+  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .q-adaptive-sidebar-pane, .doc-meta-panel) {
+  background-color: var(--q-light);
+}
+
+:root[data-sk-pattern='ruled']:not([data-skin='none'])
+  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .q-adaptive-sidebar-pane, .doc-meta-panel) {
+  background-image: repeating-linear-gradient(to bottom, transparent 0 23px, var(--sk-rule) 23px 24px);
+}
+
+:root[data-sk-pattern='ledger']:not([data-skin='none'])
+  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .q-adaptive-sidebar-pane, .doc-meta-panel) {
+  background-image:
+    repeating-linear-gradient(to bottom, transparent 0 23px, var(--sk-rule) 23px 24px),
+    linear-gradient(to right, transparent 0 calc(100% - 72px), var(--sk-rule) calc(100% - 72px) calc(100% - 71px), transparent calc(100% - 71px));
+}
+
+:root[data-sk-pattern='grid']:not([data-skin='none'])
+  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .q-adaptive-sidebar-pane, .doc-meta-panel) {
+  background-image:
+    linear-gradient(to right, var(--sk-rule) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--sk-rule) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+:root[data-sk-pattern='dots']:not([data-skin='none'])
+  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .q-adaptive-sidebar-pane, .doc-meta-panel) {
+  background-image: radial-gradient(var(--sk-rule) 1.2px, transparent 1.3px);
+  background-size: 16px 16px;
+}
+
+:root[data-sk-pattern='halftone']:not([data-skin='none'])
+  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .q-adaptive-sidebar-pane, .doc-meta-panel) {
+  background-image: radial-gradient(var(--sk-rule) 2.2px, transparent 2.4px), radial-gradient(var(--sk-rule) 2.2px, transparent 2.4px);
+  background-size: 12px 12px;
+  background-position: 0 0, 6px 6px;
+}
+
+:root[data-sk-pattern='pinstripe']:not([data-skin='none'])
+  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .q-adaptive-sidebar-pane, .doc-meta-panel, .qiqqa-main-window) {
+  background-image: repeating-linear-gradient(to bottom, transparent 0 2px, var(--sk-rule) 2px 3px);
+}
+
+:root[data-sk-pattern='scanlines']:not([data-skin='none'])
+  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .q-adaptive-sidebar-pane, .doc-meta-panel) {
+  background-image: repeating-linear-gradient(to bottom, transparent 0 2px, var(--sk-rule) 2px 3px);
+}
+
+/* ---------- Skins ---------- */
+
+/* Stationery: folder-tab tabs, typewriter-key buttons, ledger-ruled fields. */
+:root[data-skin='stationery'] {
+  --sk-r: 3px;
+  --sk-rc: 2px;
+  --sk-tab-r: 10px 10px 0 0 / 8px 8px 0 0;
+  --sk-shadow: 0 2px 0 var(--sk-lo2);
+  --sk-shadow-hover: 0 3px 0 var(--sk-lo2);
+  --sk-shadow-press: 0 0 0 var(--sk-lo2);
+  --sk-press-shift: translateY(2px);
+  --sk-card-shadow: 2px 3px 0 var(--sk-edge-soft), 0 10px 20px -14px var(--sk-shadow-ink);
+  --sk-field-shadow: inset 0 -2px 0 var(--sk-edge-soft);
+  --sk-head-case: uppercase;
+  --sk-head-track: 0.06em;
+  --sk-head-stripe: inset 0 -3px 0 var(--sk-accent);
+}
+:root[data-skin='stationery'] :is(.aug-small-btn, .dtl-quick-btn, .q-preset-card) {
+  font-family: 'Courier Prime', 'American Typewriter', 'Courier New', monospace;
+}
+
+/* Hand-drawn sketch: wobbly pen outlines and marker offsets. */
+:root[data-skin='sketch'] {
+  --sk-r: 255px 15px 225px 15px / 15px 225px 15px 255px;
+  --sk-rc: 6px 18px 8px 16px / 16px 8px 18px 6px;
+  --sk-tab-r: 12px 18px 0 0 / 14px 10px 0 0;
+  --sk-shadow: 2px 3px 0 var(--sk-edge-soft);
+  --sk-shadow-hover: 3px 4px 0 var(--sk-edge-soft);
+  --sk-shadow-press: 1px 1px 0 var(--sk-edge-soft);
+  --sk-hover-shift: translate(-1px, -1px) rotate(-0.4deg);
+  --sk-card-shadow: 3px 4px 0 var(--sk-edge-soft);
+  --sk-field-shadow: 1px 2px 0 var(--sk-edge-soft);
+  --sk-tab-active-shadow: inset 0 -3px 0 var(--sk-accent);
+}
+
+/* Sticker & washi: chunky outlines, tilted tape and offset fills. */
+:root[data-skin='sticker'] {
+  --sk-r: 14px 10px 16px 9px / 10px 15px 9px 14px;
+  --sk-rc: 18px 12px 20px 14px / 14px 20px 12px 18px;
+  --sk-tab-r: 14px 14px 0 0;
+  --sk-shadow: 3px 3px 0 var(--sk-accent);
+  --sk-shadow-hover: 4px 5px 0 var(--sk-accent);
+  --sk-shadow-press: 1px 1px 0 var(--sk-accent);
+  --sk-hover-shift: rotate(-1deg);
+  --sk-card-shadow: 4px 5px 0 var(--sk-edge);
+  --sk-btn-weight: 700;
+  --sk-head-stripe: inset 0 4px 0 var(--sk-accent);
+}
+:root[data-skin='sticker'] :is(.q-home-card, .q-hub-card)::before {
+  content: '';
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  width: 54px;
+  height: 14px;
+  transform: translateX(-50%) rotate(-3deg);
+  background: var(--sk-accent);
+  opacity: 0.55;
+  pointer-events: none;
+}
+:root[data-skin='sticker'] :is(.q-home-card, .q-hub-card) {
+  position: relative;
+}
+
+/* Editorial: hairline rules, square corners, serif display headers. */
+:root[data-skin='editorial'] {
+  --sk-r: 0;
+  --sk-rc: 0;
+  --sk-tab-r: 0;
+  --sk-shadow: none;
+  --sk-shadow-hover: inset 0 -2px 0 var(--sk-accent);
+  --sk-card-shadow: none;
+  --sk-head-stripe: inset 0 3px 0 var(--sk-edge);
+  --sk-head-case: uppercase;
+  --sk-head-track: 0.12em;
+  --sk-tab-active-shadow: inset 0 -3px 0 var(--sk-accent);
+}
+
+/* Academic print: book paper, small caps, thin double rules like a typeset article. */
+:root[data-skin='academic'] {
+  --sk-r: 2px;
+  --sk-rc: 0;
+  --sk-tab-r: 0;
+  --sk-shadow: none;
+  --sk-shadow-hover: inset 0 -1px 0 var(--sk-edge);
+  --sk-card-shadow: 0 1px 0 var(--sk-edge-soft), 0 12px 26px -22px var(--sk-shadow-ink);
+  --sk-head-stripe: inset 0 3px 0 var(--q-surface), inset 0 4px 0 var(--sk-edge);
+  --sk-tab-active-shadow: inset 0 -2px 0 var(--sk-edge);
+}
+:root[data-skin='academic'] :is(.infobar-header, .q-sidebar-header-bar, .q-drawer-sec-title) {
+  font-variant: small-caps;
+  letter-spacing: 0.04em;
+}
+
+/* Swiss / Bauhaus: zero radius, heavy left rules, grotesk caps. */
+:root[data-skin='swiss'] {
+  --sk-r: 0;
+  --sk-rc: 0;
+  --sk-tab-r: 0;
+  --sk-shadow: none;
+  --sk-shadow-hover: inset 4px 0 0 var(--sk-accent);
+  --sk-card-shadow: none;
+  --sk-btn-weight: 700;
+  --sk-head-case: uppercase;
+  --sk-head-track: 0.08em;
+  --sk-head-weight: 800;
+  --sk-head-stripe: inset 6px 0 0 var(--sk-title);
+  --sk-tab-active-shadow: inset 0 4px 0 var(--sk-accent);
+}
+
+/* Modern shadcn-like: soft radius, quiet shadows. */
+:root[data-skin='modern'] {
+  --sk-r: 8px;
+  --sk-rc: 12px;
+  --sk-tab-r: 8px 8px 0 0;
+}
+
+/* Flat: no shadows, solid fills. */
+:root[data-skin='flat'] {
+  --sk-r: 4px;
+  --sk-rc: 4px;
+  --sk-shadow: none;
+  --sk-shadow-hover: none;
+  --sk-shadow-press: none;
+  --sk-card-shadow: none;
+}
+
+/* Soft & friendly: big radius and a chunky 3D bottom edge on buttons. */
+:root[data-skin='soft'] {
+  --sk-r: 12px;
+  --sk-rc: 18px;
+  --sk-tab-r: 12px 12px 0 0;
+  --sk-shadow: 0 3px 0 var(--sk-edge-soft);
+  --sk-shadow-hover: 0 4px 0 var(--sk-edge-soft);
+  --sk-shadow-press: 0 0 0 var(--sk-edge-soft);
+  --sk-press-shift: translateY(3px);
+  --sk-btn-weight: 700;
+  --sk-card-shadow: 0 4px 0 var(--sk-edge-soft), 0 14px 28px -18px var(--sk-shadow-ink);
+}
+
+/* Capsule: pill controls and luminous primaries. */
+:root[data-skin='capsule'] {
+  --sk-r: 999px;
+  --sk-rc: 22px;
+  --sk-tab-r: 16px 16px 0 0;
+  --sk-shadow: 0 1px 2px var(--sk-shadow-ink);
+  --sk-shadow-hover: 0 0 0 3px var(--sk-glow);
+  --sk-primary-image: linear-gradient(135deg, var(--sk-primary-bg), var(--sk-primary-bg2));
+  --sk-card-shadow: 0 18px 40px -24px var(--sk-shadow-ink);
+}
+
+/* Neobrutalist: black outline doubled with a hard offset shadow. */
+:root[data-skin='brutal'] {
+  --sk-r: 5px;
+  --sk-rc: 6px;
+  --sk-tab-r: 6px 6px 0 0;
+  --sk-shadow: 0 0 0 1px var(--sk-edge), 3px 3px 0 1px var(--sk-edge);
+  --sk-shadow-hover: 0 0 0 1px var(--sk-edge), 5px 5px 0 1px var(--sk-edge);
+  --sk-shadow-press: 0 0 0 1px var(--sk-edge), 0 0 0 1px var(--sk-edge);
+  --sk-hover-shift: translate(-2px, -2px);
+  --sk-press-shift: translate(3px, 3px);
+  --sk-card-shadow: 0 0 0 1px var(--sk-edge), 6px 6px 0 1px var(--sk-edge);
+  --sk-btn-weight: 800;
+  --sk-head-weight: 900;
+  --sk-head-case: uppercase;
+  --sk-head-stripe: inset 0 -2px 0 var(--sk-edge);
+  --sk-tab-active-shadow: inset 0 4px 0 var(--sk-accent);
+}
+
+/* Risograph: two-ink misregistered offsets. */
+:root[data-skin='riso'] {
+  --sk-r: 3px;
+  --sk-rc: 4px;
+  --sk-shadow: 3px 2px 0 var(--sk-accent);
+  --sk-shadow-hover: -3px -2px 0 var(--sk-accent);
+  --sk-shadow-press: 0 0 0 var(--sk-accent);
+  --sk-card-shadow: 4px 3px 0 var(--sk-accent), -2px -2px 0 var(--q-link);
+  --sk-btn-weight: 800;
+  --sk-head-case: uppercase;
+}
+
+/* Clay: puffy molded shapes with inner highlights. */
+:root[data-skin='clay'] {
+  --sk-r: 16px;
+  --sk-rc: 26px;
+  --sk-tab-r: 16px 16px 0 0;
+  --sk-shadow: 0 6px 12px -6px var(--sk-shadow-ink), inset 0 -3px 6px var(--sk-edge-soft), inset 0 3px 4px var(--sk-hi);
+  --sk-shadow-hover: 0 10px 18px -8px var(--sk-shadow-ink), inset 0 -3px 6px var(--sk-edge-soft), inset 0 3px 4px var(--sk-hi);
+  --sk-shadow-press: inset 0 3px 8px var(--sk-edge-soft);
+  --sk-card-shadow: 0 18px 34px -18px var(--sk-shadow-ink), inset 0 -6px 12px var(--sk-edge-soft), inset 0 6px 10px var(--sk-hi);
+  --sk-field-shadow: inset 0 3px 6px var(--sk-edge-soft);
+  --sk-btn-weight: 700;
+}
+
+/* Neumorphism / soft sculpt: extruded surfaces lit from the top left. */
+:root[data-skin='neumorph'] {
+  --sk-r: 12px;
+  --sk-rc: 18px;
+  --sk-tab-r: 12px 12px 0 0;
+  --sk-shadow: 4px 4px 9px var(--sk-lo2), -4px -4px 9px var(--sk-hi);
+  --sk-shadow-hover: 6px 6px 12px var(--sk-lo2), -6px -6px 12px var(--sk-hi);
+  --sk-shadow-press: inset 3px 3px 7px var(--sk-lo2), inset -3px -3px 7px var(--sk-hi);
+  --sk-card-shadow: 8px 8px 18px var(--sk-lo2), -8px -8px 18px var(--sk-hi);
+  --sk-field-shadow: inset 3px 3px 6px var(--sk-lo2), inset -3px -3px 6px var(--sk-hi);
+}
+
+/* Paper cut: stacked sheets with layered drop shadows. */
+:root[data-skin='papercut'] {
+  --sk-r: 8px;
+  --sk-rc: 12px;
+  --sk-shadow: 0 1px 0 var(--sk-edge-soft), 0 3px 0 -1px var(--sk-btn-bg2), 0 3px 0 0 var(--sk-edge-soft);
+  --sk-shadow-hover: 0 2px 0 var(--sk-edge-soft), 0 5px 0 -1px var(--sk-btn-bg2), 0 5px 0 0 var(--sk-edge-soft);
+  --sk-card-shadow: 0 2px 0 var(--sk-edge-soft), 0 6px 0 -2px var(--sk-btn-bg2), 0 6px 0 -1px var(--sk-edge-soft),
+    0 11px 0 -4px var(--sk-chrome-bg2), 0 11px 0 -3px var(--sk-edge-soft), 0 22px 30px -18px var(--sk-shadow-ink);
+}
+
+/* Glass: frosted chrome. Fills stay opaque so text contrast is predictable; depth comes from light edges. */
+:root[data-skin='glass'] {
+  --sk-r: 10px;
+  --sk-rc: 16px;
+  --sk-tab-r: 10px 10px 0 0;
+  --sk-shadow: inset 0 1px 0 var(--sk-hi), 0 2px 8px -2px var(--sk-shadow-ink);
+  --sk-shadow-hover: inset 0 1px 0 var(--sk-hi), 0 0 0 3px var(--sk-glow);
+  --sk-card-shadow: inset 0 1px 0 var(--sk-hi), 0 24px 48px -24px var(--sk-shadow-ink);
+  --sk-btn-image: linear-gradient(180deg, var(--sk-btn-bg), var(--sk-btn-bg2));
+  --sk-head-stripe: inset 0 2px 0 var(--sk-title);
+}
+
+/* Gloss / gel: candy buttons with a top highlight and pinstriped chrome. */
+:root[data-skin='gloss'] {
+  --sk-r: 999px;
+  --sk-rc: 10px;
+  --sk-tab-r: 10px 10px 0 0;
+  --sk-btn-image: linear-gradient(180deg, var(--sk-btn-bg) 0%, var(--sk-btn-bg) 48%, var(--sk-btn-bg2) 52%, var(--sk-btn-bg2) 100%);
+  --sk-primary-image: linear-gradient(180deg, var(--sk-primary-bg2) 0%, var(--sk-primary-bg2) 48%, var(--sk-primary-bg) 52%, var(--sk-primary-bg) 100%);
+  --sk-shadow: inset 0 1px 0 var(--sk-hi), 0 1px 3px var(--sk-shadow-ink);
+  --sk-shadow-hover: inset 0 1px 0 var(--sk-hi), 0 0 0 3px var(--sk-glow);
+  --sk-field-shadow: inset 0 1px 3px var(--sk-shadow-ink);
+  --sk-head-stripe: inset 0 1px 0 var(--sk-hi);
+}
+
+/* Brushed metal: machined bezels, engraved headers and inset fields. */
+:root[data-skin='metal'] {
+  --sk-r: 5px;
+  --sk-rc: 8px;
+  --sk-btn-image: linear-gradient(180deg, var(--sk-btn-bg), var(--sk-btn-bg2));
+  --sk-shadow: inset 0 1px 0 var(--sk-hi), 0 1px 0 var(--sk-lo2), 0 1px 2px var(--sk-shadow-ink);
+  --sk-shadow-hover: inset 0 1px 0 var(--sk-hi), 0 0 0 2px var(--sk-glow);
+  --sk-shadow-press: inset 0 2px 3px var(--sk-shadow-ink);
+  --sk-field-shadow: inset 0 2px 3px var(--sk-shadow-ink);
+  --sk-card-shadow: inset 0 1px 0 var(--sk-hi), 0 0 0 1px var(--sk-lo2), 0 16px 30px -18px var(--sk-shadow-ink);
+  --sk-head-stripe: inset 0 1px 0 var(--sk-hi), inset 0 -1px 0 var(--sk-lo2);
+  --sk-head-case: uppercase;
+  --sk-head-track: 0.08em;
+}
+
+/* Retro desktop bevel: raised grey buttons, sunken fields and a title-bar stripe on every pane header. */
+:root[data-skin='bevel'] {
+  --sk-r: 0;
+  --sk-rc: 0;
+  --sk-tab-r: 3px 3px 0 0;
+  --sk-shadow: inset -1px -1px 0 var(--sk-lo), inset 1px 1px 0 var(--sk-hi), inset -2px -2px 0 var(--sk-lo2);
+  --sk-shadow-hover: inset -1px -1px 0 var(--sk-lo), inset 1px 1px 0 var(--sk-hi), inset -2px -2px 0 var(--sk-lo2), 0 0 0 1px var(--sk-title);
+  --sk-shadow-press: inset 1px 1px 0 var(--sk-lo), inset -1px -1px 0 var(--sk-hi), inset 2px 2px 0 var(--sk-lo2);
+  --sk-press-shift: translate(1px, 1px);
+  --sk-card-shadow: inset -1px -1px 0 var(--sk-lo), inset 1px 1px 0 var(--sk-hi), 2px 2px 0 var(--sk-lo);
+  --sk-field-shadow: inset 1px 1px 0 var(--sk-lo), inset -1px -1px 0 var(--sk-hi), inset 2px 2px 0 var(--sk-lo2);
+  --sk-head-stripe: inset 0 4px 0 var(--sk-title);
+  --sk-tab-active-shadow: inset 0 3px 0 var(--sk-title);
+}
+
+/* Luna: rounded blue title bars and soft green primaries. */
+:root[data-skin='luna'] {
+  --sk-r: 3px;
+  --sk-rc: 8px 8px 2px 2px;
+  --sk-tab-r: 6px 6px 0 0;
+  --sk-btn-image: linear-gradient(180deg, var(--sk-btn-bg), var(--sk-btn-bg2));
+  --sk-shadow: inset 0 -2px 0 var(--sk-edge-soft), 0 0 0 0 transparent;
+  --sk-shadow-hover: inset 0 -2px 0 var(--sk-edge-soft), 0 0 0 2px var(--sk-accent);
+  --sk-card-shadow: 0 0 0 1px var(--sk-title), 0 10px 22px -14px var(--sk-shadow-ink);
+  --sk-head-stripe: inset 0 5px 0 var(--sk-title), inset 0 6px 0 var(--sk-hi);
+  --sk-tab-active-shadow: inset 0 3px 0 var(--sk-accent);
+}
+
+/* One-bit: black outlines, dithered drop shadow, inverted selection stripe. */
+:root[data-skin='onebit'] {
+  --sk-r: 4px;
+  --sk-rc: 0;
+  --sk-tab-r: 0;
+  --sk-shadow: 1px 1px 0 var(--sk-edge);
+  --sk-shadow-hover: 2px 2px 0 var(--sk-edge);
+  --sk-card-shadow: 2px 2px 0 var(--sk-edge);
+  --sk-head-stripe: inset 0 3px 0 var(--q-surface), inset 0 4px 0 var(--sk-edge), inset 0 6px 0 var(--q-surface), inset 0 7px 0 var(--sk-edge);
+  --sk-tab-active-shadow: inset 0 2px 0 var(--sk-edge);
+}
+
+/* Terminal: square cells, mono type, phosphor glow. */
+:root[data-skin='terminal'] {
+  --sk-r: 0;
+  --sk-rc: 0;
+  --sk-tab-r: 0;
+  --sk-shadow: none;
+  --sk-shadow-hover: 0 0 0 1px var(--q-link), 0 0 8px var(--sk-glow);
+  --sk-card-shadow: 0 0 0 1px var(--sk-edge-soft);
+  --sk-head-stripe: inset 0 -1px 0 var(--q-link);
+  --sk-text-glow: 0 0 6px var(--sk-glow);
+  --sk-border-style: dashed;
+  --sk-tab-active-shadow: inset 0 -2px 0 var(--q-link);
+}
+
+/* Pixel: stepped 8-bit borders drawn with box-shadows. */
+:root[data-skin='pixel'] {
+  --sk-r: 0;
+  --sk-rc: 0;
+  --sk-tab-r: 0;
+  --sk-shadow: 0 -2px 0 0 var(--sk-edge), 0 2px 0 0 var(--sk-edge), -2px 0 0 0 var(--sk-edge), 2px 0 0 0 var(--sk-edge), inset -3px -3px 0 0 var(--sk-edge-soft);
+  --sk-shadow-hover: 0 -2px 0 0 var(--sk-edge), 0 2px 0 0 var(--sk-edge), -2px 0 0 0 var(--sk-edge), 2px 0 0 0 var(--sk-edge), inset -3px -3px 0 0 var(--sk-accent);
+  --sk-shadow-press: 0 -2px 0 0 var(--sk-edge), 0 2px 0 0 var(--sk-edge), -2px 0 0 0 var(--sk-edge), 2px 0 0 0 var(--sk-edge), inset 3px 3px 0 0 var(--sk-edge-soft);
+  --sk-card-shadow: 0 -3px 0 0 var(--sk-edge), 0 3px 0 0 var(--sk-edge), -3px 0 0 0 var(--sk-edge), 3px 0 0 0 var(--sk-edge), 6px 6px 0 0 var(--sk-shadow-ink);
+  --sk-head-stripe: inset 0 -3px 0 var(--sk-accent);
+  --sk-head-case: uppercase;
+  --sk-tab-active-shadow: inset 0 4px 0 var(--sk-accent);
+}
+:root[data-skin='pixel'] * {
+  image-rendering: pixelated;
+}
+
+/* Sci-fi HUD: clipped corners on panels, angled buttons and neon edges. */
+:root[data-skin='scifi'] {
+  --sk-r: 0 10px 0 10px;
+  --sk-rc: 0;
+  --sk-tab-r: 12px 0 0 0;
+  --sk-shadow: inset 0 0 0 1px var(--sk-glow);
+  --sk-shadow-hover: 0 0 0 1px var(--q-link), 0 0 12px var(--sk-glow);
+  --sk-card-shadow: none;
+  --sk-card-clip: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+  --sk-head-stripe: inset 4px 0 0 var(--sk-accent), inset 0 -1px 0 var(--sk-glow);
+  --sk-head-case: uppercase;
+  --sk-head-track: 0.14em;
+  --sk-text-glow: 0 0 8px var(--sk-glow);
+  --sk-tab-active-shadow: inset 0 2px 0 var(--sk-accent), 0 0 10px var(--sk-glow);
+}
+
+/* ---------- Theme Gallery picker ---------- */
+
+.q-tg-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.q-tg-tools input[type='search'] {
+  flex: 1 1 160px;
+  min-width: 0;
+  min-height: 26px;
+  padding: 3px 8px;
+}
+.q-tg-count {
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
+  color: var(--q-muted);
+}
+.q-tg-group {
+  margin: 4px 0;
+}
+.q-tg-group > summary {
+  cursor: pointer;
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
+  font-weight: 700;
+  color: var(--q-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.q-tg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 176px), 1fr));
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+.q-tg-card {
+  display: flex !important;
+  flex-direction: column;
+  align-items: stretch !important;
+  gap: 4px;
+  padding: 5px !important;
+  text-align: left;
+  height: auto !important;
+  min-width: 0;
+}
+.q-tg-preview {
+  display: grid;
+  grid-template-columns: 34% 1fr;
+  height: 46px;
+  overflow: hidden;
+  border: 1px solid var(--q-veryverydark);
+  border-radius: 4px;
+}
+.q-tg-preview > span {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px 6px;
+  min-width: 0;
+}
+.q-tg-preview b {
+  font-size: 13px;
+  line-height: 1;
+}
+.q-tg-preview i {
+  display: block;
+  height: 9px;
+  width: 64%;
+  border: 1px solid;
+}
+.q-tg-preview em {
+  display: block;
+  height: 3px;
+  width: 80%;
+  opacity: 0.6;
+}
+.q-tg-card .q-theme-card-lbl {
+  font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
+  font-weight: 650;
+}
+.q-tg-blurb {
+  font-size: max(11px, calc(10.5px * var(--q-fs, 1)));
+  color: var(--q-muted);
+  font-weight: 400;
+  line-height: 1.3;
+}
+.q-tg [hidden] {
+  display: none !important;
+}

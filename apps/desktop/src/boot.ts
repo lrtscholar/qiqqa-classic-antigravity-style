@@ -3,6 +3,7 @@
 import './styles/studio.css';
 import './styles/qiqqa_classic.css';
 import './styles/studio_v11.css';
+import './styles/theme_skins.css';
 import { reportLocalStoreProblem } from './local_store';
 import { hydrateSuitesFromNativeVault, installSuiteAutosave } from './studio_vault';
 

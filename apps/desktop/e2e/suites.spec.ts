@@ -67,6 +67,33 @@ test('every suite renders accessibly at this persona viewport', async ({ page, p
   expect(pageErrors).toEqual([]);
 });
 
+// One gallery theme per component skin (light and dark), so every skin's fills, stripes and patterns are audited.
+const GALLERY_SKIN_SAMPLES = [
+  'g-st-cream', 'g-st-blueprint', 'g-hd-paper-sketch', 'g-hd-chalkboard', 'g-hd-sticker', 'g-ed-latex', 'g-ed-zine',
+  'g-dg-swiss', 'g-dg-vantage', 'g-ed-water-dark', 'g-dg-quest', 'g-dg-vinyl', 'g-nb-yellow', 'g-gd-riso',
+  'g-td-clay-dough', 'g-td-soft-sculpt', 'g-td-neu-night', 'g-td-papercut', 'g-rd-aero', 'g-td-gel', 'g-rd-media',
+  'g-rd-95', 'g-rd-workbench', 'g-rd-luna', 'g-rd-onebit', 'g-rt-phosphor', 'g-rt-console', 'g-rt-pixelquest',
+  'g-sf-hud-cyan', 'g-sf-cyber-yellow',
+];
+
+test('gallery themes pass contrast on Home and Library for every component skin', async ({ page, pageErrors }) => {
+  test.setTimeout(240_000);
+  await boot(page);
+  for (const themeId of GALLERY_SKIN_SAMPLES) {
+    await page.evaluate((t) => {
+      const cur = JSON.parse(localStorage.getItem('folio_appearance_v7') || '{}');
+      localStorage.setItem('folio_appearance_v7', JSON.stringify({ ...cur, themeId: t }));
+    }, themeId);
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-q-theme', themeId);
+    await page.waitForTimeout(300);
+    expectAccessible(await audit(page), `Home · ${themeId}`);
+    await runPaletteAction(page, 'Open Active Research Library');
+    expectAccessible(await audit(page), `Library · ${themeId}`);
+  }
+  expect(pageErrors).toEqual([]);
+});
+
 test('daylight and nocturnal themes both pass contrast on Home and Library', async ({ page, pageErrors }) => {
   await boot(page);
   for (const themeId of ['looseleaf', 'qiqqa-blue', 'll-night-library', 'oled-midnight', 'hc-dark']) {

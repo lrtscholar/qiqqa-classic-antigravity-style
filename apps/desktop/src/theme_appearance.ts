@@ -14,6 +14,8 @@ import {
   type UiFontFamilyId,
   type WorkspacePresetId,
 } from './theme_palettes';
+import { findTheme } from './theme_gallery';
+import { computeSkinTokens } from './theme_skin';
 import { preserveUnreadable, readLocal, saveLocal, saveLocalJson } from './local_store';
 
 export interface CustomThemeColors {
@@ -105,12 +107,14 @@ export function saveAppearanceSettings(s: AppearanceSettings) {
  * (AAA for high-contrast themes) against every paper/desk surface it is painted on.
  */
 export function resolveActivePalette(s: AppearanceSettings): ThemePaletteTokens {
-  return harmonizePaletteContrast(resolveRawPalette(s));
+  const raw = resolveRawPalette(s);
+  // Gallery themes also paint text on the darker chrome shade (hover strips, library banners).
+  return harmonizePaletteContrast(raw, raw.skin ? [raw.verydark] : []);
 }
 
 function resolveRawPalette(s: AppearanceSettings): ThemePaletteTokens {
   if (s.themeId !== 'custom') {
-    return CURATED_THEMES.find((t) => t.id === s.themeId) ?? CURATED_THEMES[0];
+    return findTheme(s.themeId) ?? CURATED_THEMES[0];
   }
   const c = s.customColors;
   const isDark = relativeLuminance(c.surface) < 0.42;
@@ -167,9 +171,17 @@ export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   root.setAttribute('data-ll-corners', s.llHandCorners !== false ? 'hand' : 'crisp');
   root.setAttribute('data-density', s.uiDensity);
   root.setAttribute('data-paper-tint', s.pdfPaperTint);
+  // Theme Gallery skins: component shapes in theme_skins.css, fills from contrast-checked --sk-* tokens.
+  const skin = !isLl && pal.skin ? pal.skin : 'none';
+  root.setAttribute('data-skin', skin);
+  root.setAttribute('data-sk-pattern', skin === 'none' ? 'none' : (pal.pattern ?? 'none'));
+  const skinTokens = skin !== 'none' ? computeSkinTokens(pal) : undefined;
+  if (skinTokens) {
+    for (const [k, v] of Object.entries(skinTokens.vars)) root.style.setProperty(k, v);
+  }
   root.style.colorScheme = pal.scheme;
 
-  const onLink = relativeLuminance(pal.link) > 0.52 ? '#0f172a' : '#ffffff';
+  const onLink = contrastRatio('#0f172a', pal.link) > contrastRatio('#ffffff', pal.link) ? '#0f172a' : '#ffffff';
 
   // Classic Qiqqa CSS tokens (--q-*)
   root.style.setProperty('--q-base', pal.base);
@@ -198,7 +210,7 @@ export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   root.style.setProperty('--q-bibtex-missing', pal.bibtexMissing);
   root.style.setProperty('--q-bibtex-err', pal.bibtexErr);
   // Semantic status inks (ratings, FSRS intervals, pass/warn/fail) tuned to ≥ 4.5:1 on every surface.
-  const statusBgs = [pal.surface, pal.light, pal.verylight, pal.base, pal.verydark];
+  const statusBgs = [pal.surface, pal.light, pal.verylight, pal.base, pal.verydark, ...Object.values(skinTokens?.textFills ?? {})];
   const statusTarget = pal.id.startsWith('hc-') ? 7 : 4.5;
   root.style.setProperty('--q-star', ensureContrast(pal.scheme === 'dark' ? '#fbbf24' : '#b45309', statusBgs, statusTarget));
   root.style.setProperty('--q-danger-text', ensureContrast(pal.scheme === 'dark' ? '#f87171' : '#b91c1c', statusBgs, statusTarget));
@@ -283,7 +295,8 @@ export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   // Typography & Scale (auto-selects Looseleaf's hand-lettered Kevin Sans when any Looseleaf palette is active & font is Default)
   const effectiveFontId: UiFontFamilyId =
     isLl && s.uiFontFamily === 'system' ? 'looseleaf' : s.uiFontFamily;
-  const fontStack = FONT_STACKS[effectiveFontId] ?? FONT_STACKS.system;
+  const fontStack =
+    s.uiFontFamily === 'system' && pal.fontStack ? pal.fontStack : (FONT_STACKS[effectiveFontId] ?? FONT_STACKS.system);
   const scale = Math.max(0.9, Math.min(1.5, (s.uiScalePct || 100) / 100));
   root.style.setProperty('--ui-font-sans', fontStack);
   root.style.setProperty('--font-sans', fontStack);

@@ -1,4 +1,4 @@
-import { boot, expect, runPaletteAction, test } from './fixtures';
+import { audit, boot, expect, expectAccessible, runPaletteAction, test } from './fixtures';
 
 test('core surfaces make no network calls (local-first)', async ({ page, pageErrors, externalRequests }) => {
   await boot(page);
@@ -77,6 +77,29 @@ test('Looseleaf is the default theme and Classic Qiqqa Powder Blue is one click 
   await expect(page.locator('html')).toHaveAttribute('data-q-theme', 'qiqqa-blue');
   await expect(page.locator('html')).toHaveAttribute('data-ll-style', '0');
   await ctx.close();
+});
+
+test('the Theme Gallery finds a theme by search, applies its skin and stays accessible', async ({ page, pageErrors }) => {
+  await boot(page);
+  await page.locator('#sb-theme-btn').click();
+  const drawer = page.locator('#qiqqa-quick-appearance-drawer');
+  await drawer.locator('[data-tg-search]').fill('latex article');
+  await expect(drawer.locator('[data-qad-gallery-theme="g-ed-latex"]')).toBeVisible();
+  await expect(drawer.locator('[data-qad-gallery-theme="looseleaf"]')).toBeHidden();
+  await drawer.locator('[data-qad-gallery-theme="g-ed-latex"]').click();
+  await expect(page.locator('html')).toHaveAttribute('data-q-theme', 'g-ed-latex');
+  await expect(page.locator('html')).toHaveAttribute('data-skin', 'academic');
+  // The search survives the drawer's re-render after picking.
+  await expect(drawer.locator('[data-tg-search]')).toHaveValue('latex article');
+  expectAccessible(await audit(page), 'Theme Gallery drawer · g-ed-latex');
+  await drawer.locator('[data-tg-search]').fill('');
+  await drawer.locator('[data-tg-scheme="dark"]').click();
+  await expect(drawer.locator('[data-qad-gallery-theme="g-ed-latex"]')).toBeHidden();
+  await drawer.locator('[data-tg-group="Retro Desktops"] summary').click();
+  await drawer.locator('[data-qad-gallery-theme="g-rd-workbench"]').click();
+  await expect(page.locator('html')).toHaveAttribute('data-skin', 'bevel');
+  await expect(page.locator('html')).toHaveAttribute('data-color-scheme', 'dark');
+  expect(pageErrors).toEqual([]);
 });
 
 test('touchscreen mode gives every visible control a 44px touch target', async ({ page, pageErrors }) => {
