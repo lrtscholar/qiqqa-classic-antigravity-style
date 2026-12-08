@@ -10,7 +10,7 @@ import {
   type JournalWorkItemDto,
   RESEARCH_FIELDS,
 } from './journal_catalog';
-import { formatPoolAsMarkdownDigest } from './journal_pool_export';
+import { formatWeeklyDigestMarkdown, weeklyDigest } from './journal_radar';
 import { filterDownloadedPoolSync } from './journal_pool_filter';
 import { enrichPoolItem } from './journal_pool_state';
 import type { JournalAlertsUiState, JournalWatchCallbacks } from './journal_alerts';
@@ -66,7 +66,7 @@ export function renderJournalAlertsView({
           <div class="is-5c61fea">
             <button class="aug-small-btn ${st.subView === 'stream' ? 'primary' : ''}" data-jw-subview="stream">📄 Article Pool (${filtered.length}/${totalPool})</button>
             <button class="aug-small-btn ${st.subView === 'directory' ? 'primary' : ''}" data-jw-subview="directory">🏛 ABDC &amp; Nature/Science Directory (${FLAGSHIP_JOURNALS.length})</button>
-            <button class="aug-small-btn ${st.subView === 'digest' ? 'primary' : ''}" data-jw-subview="digest">📝 Weekly Digest Preview</button>
+            <button class="aug-small-btn ${st.subView === 'digest' ? 'primary' : ''}" data-jw-subview="digest">📝 Weekly Digest</button>
           </div>
         </div>
 
@@ -418,21 +418,24 @@ export function renderDirectorySubView(st: JournalAlertsPersistedState, q: strin
     </div>`;
 }
 
-/** Weekly digest sub-view: the filtered papers as copyable Markdown. */
-export function renderDigestSubView(st: JournalAlertsPersistedState, filtered: JournalWorkItemDto[]): string {
-  const md = formatPoolAsMarkdownDigest(filtered.slice(0, 25), `${st.rankFilter} · ${filtered.length} papers`);
+/** Weekly digest sub-view: the last 7 days of the pool (published or newly added), as Markdown. */
+export function renderDigestSubView(st: JournalAlertsPersistedState, _filtered: JournalWorkItemDto[]): string {
+  const d = weeklyDigest(st.localPool);
+  const md = formatWeeklyDigestMarkdown(d);
+  const total = d.published.length + d.added.length;
   return `
     <div class="is-85924b6">
-      <div class="is-e84fc1d">
+      <div class="is-e84fc1d jw-digest-head">
         <div>
-          <h2 class="is-62c1a69">Weekly Literature Digest Generator (Top ${Math.min(25, filtered.length)} Filtered Papers)</h2>
-          <div class="is-d85a8c0">Ready to paste into Obsidian Vault, Notion Research Database, or Academic Writer Pro.</div>
+          <h2 class="is-62c1a69">Weekly digest, ${escapeHtml(d.fromYmd)} to ${escapeHtml(d.toYmd)}</h2>
+          <div class="is-d85a8c0">${total ? `${d.published.length} published this week and ${d.added.length} more that reached your pool this week, grouped by journal.` : 'Nothing was published or added in the last 7 days. Press Sync to fetch new articles.'}</div>
         </div>
-        <div class="is-49cd092">
-          <button class="aug-small-btn primary" id="jw-copy-digest">📋 Copy Markdown Digest</button>
-          <button class="aug-small-btn" id="jw-dl-digest">⬇ Download .md</button>
+        <div class="is-49cd092 jw-digest-actions">
+          <button class="aug-small-btn primary" id="jw-copy-digest" ${total ? '' : 'disabled'}>📋 Copy Markdown</button>
+          <button class="aug-small-btn" id="jw-dl-digest" ${total ? '' : 'disabled'}>⬇ Download .md</button>
+          <button class="aug-small-btn" id="jw-dl-digest-bib" ${total ? '' : 'disabled'}>⬇ Download .bib</button>
         </div>
       </div>
-      <textarea readonly class="is-bf46328">${escapeHtml(md)}</textarea>
+      <textarea readonly aria-label="Weekly digest in Markdown" class="is-bf46328">${escapeHtml(md)}</textarea>
     </div>`;
 }

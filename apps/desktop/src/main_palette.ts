@@ -1,4 +1,5 @@
 // Command palette (Ctrl+K) actions for the app shell, including the v1.1 tools and saved layouts.
+import { lookupDetailsForIncompleteRecords, openReferenceLookup } from './main_metadata_lookup';
 import { getSelectedDoc, setToast, state } from './app_state';
 import { shell } from './app_shell';
 import type { PaletteActionItem } from './command_palette';
@@ -600,11 +601,33 @@ function buildV11PaletteActions(): PaletteActionItem[] {
     {
       id: 'v11:open-discovery',
       category: cat,
-      title: 'Open Discovery: OpenAlex, Semantic Scholar, arXiv, PubMed, Unpaywall',
+      title: 'Open Discovery: OpenAlex, Crossref, Semantic Scholar, arXiv, PubMed, Unpaywall',
       subtitle: 'Search only on demand; results cached locally and filterable offline',
       keywords: 'openalex semantic scholar arxiv pubmed unpaywall doi enrich discovery open access',
       iconName: 'globe',
       onExecute: (ev) => shell.openOpenDiscoveryNow(ev.shiftKey ? 'top-right' : undefined),
+    },
+    {
+      id: 'v11:lookup-details',
+      category: cat,
+      title: 'Look up details of the selected record (Crossref + OpenAlex)',
+      subtitle: 'By its DOI, a DOI printed in its PDF, or its title; review before applying',
+      keywords: 'find metadata enrich doi crossref openalex bibtex details lookup',
+      iconName: 'globe',
+      onExecute: () => {
+        const doc = getSelectedDoc();
+        if (doc) openReferenceLookup(doc);
+        else setToast('Select a record in the Library first.');
+      },
+    },
+    {
+      id: 'v11:lookup-incomplete',
+      category: cat,
+      title: 'Fill in missing details for incomplete records',
+      subtitle: 'Fills only empty fields, only for exact DOI or near-certain title matches',
+      keywords: 'bulk metadata missing doi year authors crossref openalex enrich all',
+      iconName: 'globe',
+      onExecute: () => void lookupDetailsForIncompleteRecords(),
     },
     {
       id: 'v11:research-sync',

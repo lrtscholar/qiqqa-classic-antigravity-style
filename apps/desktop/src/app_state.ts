@@ -435,7 +435,7 @@ export const state: AppState = {
     'Cloud-Folder Safe Mode: ops/<device>.jsonl append-only · 0 conflicts · BLAKE3 CAS intact',
   connectorSettings: null,
   daemonStatus: {
-    browserCapture: isTauriRuntime() ? 'Active on http://127.0.0.1:23119' : 'Not available in the browser preview (desktop app only)',
+    browserCapture: isTauriRuntime() ? 'Active on http://127.0.0.1:23119' : 'The extension needs the desktop app; in this browser, use the Save to Folio bookmarklet below',
     lanListener: 'Not running',
   },
   toast: isTauriRuntime()

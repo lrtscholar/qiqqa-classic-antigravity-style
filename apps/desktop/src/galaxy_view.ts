@@ -4,7 +4,6 @@ import {
   buildGexfXml,
   buildGraphMlXml,
   buildPajekNet,
-  chaseSnowballAndCrossrefWorks,
   computeCentralityAnalytics,
   computeDerivedModeEdges,
   findShortestCitationPath,
@@ -21,6 +20,8 @@ import type { Shelf3dGalaxyCtx } from './shelf3d_types';
 import { clamp, downloadDataUrl, downloadTextFile, effectiveDoc, esc } from './shelf3d_util';
 import { drawCitationTimelineMap, roleStrokeColor } from './galaxy_view_timeline';
 import { drawCoauthorshipNetwork, drawKeywordHeatmap } from './galaxy_view_networks';
+import { appendReferenceListsButton, findRelatedWork } from './galaxy_view_refs';
+import { loadRefCache } from './citation_refs';
 import { html, setHtml } from './html_util';
 
 // ============================================================================
@@ -108,13 +109,14 @@ export function renderCitationGalaxySubTab(
 
   // Time slider: papers without a year are always shown rather than given a guessed year.
   const visibleDocs = allDocs.filter((d) => d.year == null || d.year <= state.timeCutoffYear);
-  const directEdges = buildDirectCitationEdges(visibleDocs, state.manualEdges);
+  const refCache = loadRefCache();
+  const directEdges = buildDirectCitationEdges(visibleDocs, state.manualEdges, refCache);
   // Rankings, roles, coupling and paths use citations only; inferred topic links are display-only.
   const citationOnlyEdges = directEdges.filter((e) => e.relation !== 'topic');
   const modeEdges =
     state.citMode === 'direct'
       ? directEdges
-      : computeDerivedModeEdges(visibleDocs, citationOnlyEdges, state.citMode);
+      : computeDerivedModeEdges(visibleDocs, citationOnlyEdges, state.citMode, refCache);
   const centralityRows = computeCentralityAnalytics(visibleDocs, citationOnlyEdges, state.citYAxis);
 
   if (state.seedDocIds.length === 0 && allDocs.length > 0) {
@@ -163,6 +165,7 @@ export function renderCitationGalaxySubTab(
     </div>
   `);
   host.appendChild(bar);
+  appendReferenceListsButton(bar, allDocs, ctx.onToast, onFullRerender);
 
   const mainScroll = document.createElement('div');
   mainScroll.style.cssText = 'flex:1;overflow-y:auto;display:flex;flex-direction:column;';
@@ -495,8 +498,8 @@ export function renderCitationGalaxySubTab(
   const seedDocs = allDocs.filter((d) => state.seedDocIds.includes(d.id));
   setHtml(snowCard, html`
     <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
-      <strong>🌱 Find related work on Crossref (${seedDocs.length}/5 seed papers)</strong>
-      <button class="s3g-btn active" id="s3g-chase-btn" title="Searches Crossref with words from the seed papers' tags and titles. Needs an internet connection.">🔎 Search Crossref</button>
+      <strong>🌱 Find related work (${seedDocs.length}/5 seed papers)</strong>
+      <button class="s3g-btn active" id="s3g-chase-btn" title="Seeds with a DOI: the works their reference lists cite and the works that cite them (OpenAlex). Seeds without one: a Crossref keyword search. Needs an internet connection.">🔎 Find related work</button>
     </div>
     <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px;">
       ${allDocs
@@ -511,7 +514,7 @@ export function renderCitationGalaxySubTab(
 
   const renderSnowballItems = (listHost: HTMLElement) => {
     if (cachedSnowballResults.length === 0) {
-      setHtml(listHost, html`<div style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:8px 0;">Pick 1–5 seed papers above, then press <strong>Search Crossref</strong>. Folio builds a keyword search from their tags and title words; results are suggestions to check, not citations found in the papers.</div>`);
+      setHtml(listHost, html`<div style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:8px 0;">Pick 1–5 seed papers above, then press <strong>Find related work</strong>. For seeds with a DOI, Folio follows their real references and citing papers on OpenAlex; for others it runs a Crossref keyword search, whose results are suggestions to check, not citations.</div>`);
       return;
     }
     listHost.innerHTML = cachedSnowballResults
@@ -520,7 +523,7 @@ export function renderCitationGalaxySubTab(
       <div style="padding:6px 8px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-light);display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
         <div style="min-width:0;">
           <div style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">${esc(w.title)}</div>
-          <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${esc(w.authors_display || 'Authors not listed')} (${w.year ?? 'n.d.'})${w.venue ? ` · ${esc(w.venue)}` : ''} · <span class="s3g-badge" title="How many seed papers share a word with this title">${w.seedOverlapCount} of ${seedDocs.length || 1} seeds match</span></div>
+          <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${esc(w.authors_display || 'Authors not listed')} (${w.year ?? 'n.d.'})${w.venue ? ` · ${esc(w.venue)}` : ''} · <span class="s3g-badge" title="OpenAlex: seed papers that cite this work or that it cites. Crossref search: seed papers sharing a word with its title.">${w.seedOverlapCount} of ${seedDocs.length || 1} seeds connect</span></div>
         </div>
         <button class="s3g-btn active" data-imp-idx="${i}" style="flex-shrink:0;">+ Import to Library</button>
       </div>
@@ -572,18 +575,14 @@ export function renderCitationGalaxySubTab(
   snowCard.querySelector<HTMLButtonElement>('#s3g-chase-btn')?.addEventListener('click', async (ev) => {
     const btn = ev.currentTarget as HTMLButtonElement;
     const chosen = seedDocs.length > 0 ? seedDocs : allDocs.slice(0, 2);
-    btn.textContent = '⏳ Searching Crossref…';
+    btn.textContent = '⏳ Searching…';
     btn.disabled = true;
-    const found = await chaseSnowballAndCrossrefWorks(chosen, allDocs);
+    const found = await findRelatedWork(chosen, allDocs);
     cachedSnowballResults = found.works;
-    btn.textContent = '🔎 Search Crossref';
+    btn.textContent = '🔎 Find related work';
     btn.disabled = false;
     renderSnowballItems(snowListEl);
-    ctx.onToast(
-      found.error
-        ? `No results: ${found.error}`
-        : `Crossref returned ${found.works.length} work${found.works.length === 1 ? '' : 's'} not yet in your library for "${found.query}".`
-    );
+    ctx.onToast(found.message);
   });
 
   bottomGrid.appendChild(snowCard);

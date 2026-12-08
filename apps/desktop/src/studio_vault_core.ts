@@ -16,6 +16,10 @@ const DEVICE_LOCAL_KEYS = new Set<string>([
   'folio_palette_mru_v7',
   'folio_studio_vault_meta_v1',
   'folio_pending_bundle_mount_v1',
+  // "New since your last visit" in the journal pool is about this device's visits.
+  'folio_journal_seen_v1',
+  // Holds a contact email and an OpenAlex API key: stays on this device, never in vault bundles.
+  'folio_scholarly_api_v1',
 ]);
 
 export interface SuiteRegistryEntry {
@@ -41,6 +45,7 @@ export const SUITE_REGISTRY: SuiteRegistryEntry[] = [
   { key: 'folio_workbook_v8', label: 'Quick Sheet (.xlsx) workbook', group: 'Writing & Office' },
   { key: 'folio_review_workflow_v1', label: 'Systematic review: dual-screening votes, full-text decisions & extraction forms', group: 'Writing & Office' },
   { key: 'folio_submission_desk_v1', label: 'Submission Desk: milestones, writing log & compliance profiles', group: 'Writing & Office' },
+  { key: 'folio_citation_refs_v1', label: 'Reference lists fetched from OpenAlex for citation maps', group: 'Discovery' },
   { key: 'folio_journal_alerts_v10', label: 'ABDC A*/A + Nature/Science local pool & watch lists', group: 'Discovery' },
   { key: 'folio_journal_alerts_v7', label: 'Journal pool from builds before v1.0 (read once to upgrade)', group: 'Discovery' },
   { key: 'folio_open_discovery_v1', label: 'OpenAlex / Semantic Scholar / arXiv / PubMed enrichment cache', group: 'Discovery' },

@@ -66,7 +66,7 @@ fn bad_json_gets_400_and_oversized_bodies_get_413() {
         token: "ABCDEFGHJKLMNPQRSTUVWXYZ".into(),
         allow_zotero_connector: false,
     };
-    for (body, claimed_len, expect) in [("{not json", 9usize, "400"), ("", 5 * 1024 * 1024, "413")]
+    for (body, claimed_len, expect) in [("{not json", 9usize, "400"), ("", 49 * 1024 * 1024, "413")]
     {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -122,6 +122,8 @@ fn a_client_that_trickles_bytes_is_cut_off_at_the_deadline() {
             Ok(CaptureResult {
                 saved: 1,
                 doc_ids: Vec::new(),
+                pdfs_attached: 0,
+                pdfs_refused: 0,
             })
         },
         std::time::Duration::from_secs(2),
@@ -165,6 +167,8 @@ fn exchange(raw: Vec<u8>, settings: &ConnectorSettings) -> (String, bool) {
             Ok(CaptureResult {
                 saved: 1,
                 doc_ids: vec!["d".into()],
+                pdfs_attached: 0,
+                pdfs_refused: 0,
             })
         },
         std::time::Duration::from_secs(2),
@@ -446,4 +450,16 @@ fn fuzz_connector_requests() {
         );
     }
     assert!(started.elapsed() < std::time::Duration::from_secs(60));
+}
+
+#[test]
+fn captured_pdfs_must_decode_to_a_real_pdf_within_the_limit() {
+    use base64::Engine as _;
+    let enc = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+    assert!(decode_captured_pdf(&enc(b"%PDF-1.7\n%%EOF")).is_some());
+    // An HTML login page served instead of the PDF is refused.
+    assert!(decode_captured_pdf(&enc(b"<html>Please sign in</html>")).is_none());
+    assert!(decode_captured_pdf("not base64 at all !!").is_none());
+    let too_big = "A".repeat((MAX_CAPTURED_PDF / 3 + 10) * 4);
+    assert!(decode_captured_pdf(&too_big).is_none());
 }

@@ -1,6 +1,6 @@
 // Journal Watch local article pool: persisted state, merging fetched works and parsing Crossref payloads.
 
-import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
+import { onLocalStoreChange, preserveUnreadable, readLocal, saveLocalJson } from './local_store';
 import {
   type JournalAlertsPersistedState,
   type JournalWorkItemDto,
@@ -20,6 +20,9 @@ export const OFFLINE_FLAGSHIP_JOURNAL_SEED: JournalWorkItemDto[] = [];
 function isSyntheticSeedItem(it: JournalWorkItemDto): boolean {
   return (it as { syncSource?: string }).syncSource === 'seed-pool';
 }
+
+/** Most articles kept in the local pool (the relevance sort packs positions below 65,536). */
+export const MAX_POOL_ITEMS = 1200;
 
 const JOURNAL_STORAGE_KEY = 'folio_journal_alerts_v10';
 const LEGACY_JOURNAL_STORAGE_KEY = 'folio_journal_alerts_v7';
@@ -56,7 +59,7 @@ export function enrichPoolItem(it: JournalWorkItemDto): JournalWorkItemDto {
 export function mergeWorksIntoLocalPool(
   existingPool: JournalWorkItemDto[],
   incoming: JournalWorkItemDto[],
-  source: 'seed-pool' | 'crossref-live' | 'rust-live'
+  source: 'seed-pool' | 'crossref-live' | 'rust-live' | 'openalex-live'
 ): { merged: JournalWorkItemDto[]; addedCount: number } {
   const byDoi = new Map<string, JournalWorkItemDto>();
   for (const item of existingPool) {
@@ -81,6 +84,10 @@ export function mergeWorksIntoLocalPool(
         ...prev,
         cited_by_count: Math.max(prev.cited_by_count || 0, enriched.cited_by_count || 0),
         abstract_text: prev.abstract_text || enriched.abstract_text,
+        oa_url: prev.oa_url || enriched.oa_url,
+        volume: prev.volume || enriched.volume,
+        issue: prev.issue || enriched.issue,
+        pages: prev.pages || enriched.pages,
       });
     }
   }
@@ -89,7 +96,7 @@ export function mergeWorksIntoLocalPool(
       a.published_date || String(a.year ?? '')
     )
   );
-  return { merged: merged.slice(0, 1200), addedCount };
+  return { merged: merged.slice(0, MAX_POOL_ITEMS), addedCount };
 }
 
 export function loadJournalAlertsState(): JournalAlertsPersistedState {
@@ -164,8 +171,67 @@ export function loadJournalAlertsState(): JournalAlertsPersistedState {
   }
 }
 
+let pendingSave: { st: JournalAlertsPersistedState; timer: ReturnType<typeof setTimeout> } | null = null;
+
 export function saveJournalAlertsState(st: JournalAlertsPersistedState) {
+  if (pendingSave) {
+    clearTimeout(pendingSave.timer);
+    pendingSave = null;
+  }
   saveLocalJson(JOURNAL_STORAGE_KEY, st, 'the journal watch list and saved articles');
+}
+
+/**
+ * Saves after typing pauses. The state holds the whole article pool (about 2 MB), so writing it on
+ * every keystroke made typing slow. A later immediate save, leaving the page or `flushJournalAlertsSave`
+ * writes the pending state at once, and so does hiding the tab (visibilitychange).
+ */
+export function saveJournalAlertsStateSoon(st: JournalAlertsPersistedState, delayMs = 600): void {
+  if (pendingSave) clearTimeout(pendingSave.timer);
+  pendingSave = { st, timer: setTimeout(() => flushJournalAlertsSave(), delayMs) };
+}
+
+export function flushJournalAlertsSave(): void {
+  if (pendingSave) saveJournalAlertsState(pendingSave.st);
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pagehide', flushJournalAlertsSave);
+}
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  // A hidden tab may be closed or discarded without a pagehide; save what was typed first.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushJournalAlertsSave();
+  });
+}
+
+/** Bumped whenever the saved journal state changes, in this tab or another. */
+let savedGeneration = 0;
+let peeked: { generation: number; state: JournalAlertsPersistedState } | null = null;
+
+onLocalStoreChange((key) => {
+  if (key === JOURNAL_STORAGE_KEY || key === LEGACY_JOURNAL_STORAGE_KEY) savedGeneration++;
+});
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === null || e.key === JOURNAL_STORAGE_KEY || e.key === LEGACY_JOURNAL_STORAGE_KEY) savedGeneration++;
+  });
+}
+
+/** Changes whenever the saved journal state changes; lets read-only views cache what they derive from it. */
+export function journalSavedGeneration(): number {
+  return savedGeneration;
+}
+
+/**
+ * The saved journal state, parsed once per change. Read-only: views that edit the state (the
+ * journal view) must call `loadJournalAlertsState` for their own copy.
+ */
+export function peekJournalAlertsState(): Readonly<JournalAlertsPersistedState> {
+  if (!peeked || peeked.generation !== savedGeneration) {
+    peeked = { generation: savedGeneration, state: loadJournalAlertsState() };
+  }
+  return peeked.state;
 }
 
 function cleanCrossrefTextTs(raw: string, stripAbstractPrefix = false): string {
@@ -254,15 +320,15 @@ export function parseCrossrefWebviewPayload(json: unknown): JournalWorkItemDto[]
         .split(/[^a-zA-Z0-9]+/)
         .find((w) => w.length > 3)
         ?.toLowerCase() ?? 'paper';
-    let citekey = `${firstFam || 'ref'}${year ?? 2026}${firstWord}`;
+    let citekey = `${firstFam || 'ref'}${year ?? 'nd'}${firstWord}`;
     let suffix = 98;
     while (used.has(citekey)) {
-      citekey = `${firstFam}${year ?? 2026}${firstWord}${String.fromCharCode(suffix++)}`;
+      citekey = `${firstFam}${year ?? 'nd'}${firstWord}${String.fromCharCode(suffix++)}`;
     }
     used.add(citekey);
 
     const matched = lookupCatalogJournal(issns, venue);
-    const bibtex = `@article{${citekey},\n  title = {${title}},\n  author = {${authors.join(' and ')}},\n  year = {${year ?? 2026}},\n  journal = {${venue || matched?.title || 'Journal'}},\n  doi = {${doi}}\n}`;
+    const bibtex = poolBibtex(citekey, title, authors, year, venue || matched?.title || '', doi);
 
     out.push({
       doi,
@@ -286,4 +352,34 @@ export function parseCrossrefWebviewPayload(json: unknown): JournalWorkItemDto[]
     });
   }
   return out;
+}
+
+/** BibTeX for a pool item; a missing year or journal is left out rather than invented. */
+export function poolBibtex(citekey: string, title: string, authors: string[], year: number | null, journal: string, doi: string): string {
+  const fields = [
+    `  title = {${title}}`,
+    authors.length ? `  author = {${authors.join(' and ')}}` : '',
+    year ? `  year = {${year}}` : '',
+    journal ? `  journal = {${journal}}` : '',
+    `  doi = {${doi}}`,
+  ].filter(Boolean);
+  return `@article{${citekey},\n${fields.join(',\n')}\n}`;
+}
+
+/**
+ * A copy of the cached saved state that a view may change and save. Lists are copied; the article
+ * pool is shared because nothing changes it in place (journal_pool_perf.test.ts scans for that).
+ */
+export function journalStateForEditing(): JournalAlertsPersistedState {
+  const st = peekJournalAlertsState();
+  return {
+    ...st,
+    subscribedFieldIds: [...st.subscribedFieldIds],
+    savedAlerts: [...st.savedAlerts],
+    watchedAuthors: [...st.watchedAuthors],
+    readDois: [...st.readDois],
+    starredDois: [...st.starredDois],
+    dismissedDois: [...st.dismissedDois],
+    cachedFeeds: { ...st.cachedFeeds },
+  };
 }

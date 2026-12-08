@@ -22,7 +22,8 @@ impl StudioEngine {
         self.attach_bytes_to_vanilla_doc(doc_id, fname, &bytes)
     }
 
-    /// Attaches PDF/EPUB bytes to a Vanilla Reference in place and indexes the full text.
+    /// Like [`Self::attach_file_to_vanilla_doc`], for file bytes already in memory (for example a
+    /// PDF the browser extension downloaded with the user's own publisher session).
     pub(crate) fn attach_bytes_to_vanilla_doc(
         &mut self,
         doc_id: &str,

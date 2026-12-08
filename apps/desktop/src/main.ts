@@ -43,7 +43,10 @@ import {
   sendMatrixToIronCalcTab,
   stopTimers,
 } from './main_actions';
-import { hydrateFromNativeDesktop, setupGlobalDragAndDrop, setupNativeDaemonListeners } from './main_native';
+import { hydrateFromNativeDesktop, ingestBrowserFileObjects, setupGlobalDragAndDrop, setupNativeDaemonListeners } from './main_native';
+import { registerBrowserAppShell } from './pwa_register';
+import { installWebCaptureHandler } from './main_web_capture';
+import { startBrowserLibrary } from './browser_library';
 import {
   appendQuickCaptureToVaultLazy,
   applyWorkspacePresetNow,
@@ -229,7 +232,11 @@ if (isPortalWindowMode()) {
   void hydrateFromNativeDesktop();
   // Fill the card and note mirrors from the vault (the desktop hydrate also adopts older data).
   void syncKnowledgeMirrors();
+  void startBrowserLibrary().then(installWebCaptureHandler);
+  registerBrowserAppShell((files) => void ingestBrowserFileObjects(files));
   prefetchSuitesWhenIdle();
+  // Index the saved journal pool in idle time, so its first filter is as fast as the rest.
+  void import('./journal_pool_index').then((m) => m.warmSavedPoolWhenIdle());
 }
 
 export * from './main_suite_openers';

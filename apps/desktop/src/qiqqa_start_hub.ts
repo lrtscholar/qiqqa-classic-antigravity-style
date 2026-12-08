@@ -16,6 +16,7 @@ import {
   loadJournalAlertsState,
   saveJournalAlertsState,
   describePoolSyncFailure,
+  describePoolSyncSuccess,
   syncAbdcAndNaturePoolInBackground,
   type PoolRankFilter,
   type ResearchFieldId,
@@ -613,11 +614,7 @@ export function renderHomeHubGrid(
     ctx.onToast('Syncing latest ABDC A*/A & Nature/Science Crossref batch into local pool…');
     const res = await syncAbdcAndNaturePoolInBackground(journalState, { force: true });
     ctx.onToast(
-      res.failed
-        ? describePoolSyncFailure(res)
-        : res.addedCount > 0
-          ? `Added ${res.addedCount} new Crossref articles (${res.totalPool} in local pool)`
-          : `Local pool up to date (${res.totalPool} saved ABDC & Nature/Science articles)`
+      res.failed ? describePoolSyncFailure(res) : describePoolSyncSuccess(res)
     );
     ctx.onRerender();
   });

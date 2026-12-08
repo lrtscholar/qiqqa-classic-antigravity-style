@@ -73,6 +73,7 @@ const WINDOW_OPEN_ALLOWED: Record<string, number> = {
   'open_external.ts': 1,
   'main_desktop_actions.ts': 3, // pop-out pane, floating document and portal windows (browser build)
   'split_workspace.ts': 1, // a second copy of the app for a split view
+  'web_capture.ts': 1, // inside the bookmarklet's source text: runs on the publisher's page, opening this app
 };
 
 function walk(dir: string): string[] {
