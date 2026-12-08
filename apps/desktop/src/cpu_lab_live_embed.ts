@@ -79,34 +79,50 @@ const RAW_CACHE = new Map<string, number[]>();
 const RAW_CACHE_MAX = 20000;
 
 /**
- * Server identity for cache keys: provider, endpoint, model tag and a fingerprint of the vector the
- * server returns for a fixed probe text. llama.cpp echoes the requested model name whatever it has
- * loaded, so only the probe fingerprint tells two models behind one port apart.
+ * Server identity for cache keys: provider, endpoint, model tag and the probe reference (vector length
+ * and id, see `probeReferenceId`). llama.cpp echoes the requested model name whatever it has loaded,
+ * so only the probe vector tells two models behind one port apart.
  */
-export function embedServerKey(conn: Pick<LocalConnectorState, 'provider' | 'endpointUrl' | 'embedModel'>, fingerprint = ''): string {
-  return [conn.provider, conn.endpointUrl.trim().replace(/\/+$/, '').toLowerCase(), conn.embedModel.trim(), fingerprint].join('\u0001');
+export function embedServerKey(conn: Pick<LocalConnectorState, 'provider' | 'endpointUrl' | 'embedModel'>, probeRef = ''): string {
+  return [conn.provider, conn.endpointUrl.trim().replace(/\/+$/, '').toLowerCase(), conn.embedModel.trim(), probeRef].join('\u0001');
 }
 
 /** Fixed text embedded with every batch; its vector identifies the model that is really loaded. */
 export const EMBED_PROBE_TEXT = 'Folio Studio embedding probe: trust repair after an apology.';
 
+/** Probes this close (cosine) to a reference come from the same model; batch noise stays far above. */
+export const PROBE_SAME_MODEL_COSINE = 0.999;
+
+export function probeCosine(a: readonly number[], b: readonly number[]): number {
+  if (a.length !== b.length || a.length === 0) return 0;
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    na += a[i] * a[i];
+    nb += b[i] * b[i];
+  }
+  return na && nb ? dot / Math.sqrt(na * nb) : 0;
+}
+
 /**
- * Short hash of a probe vector (length plus FNV-1a over values rounded to 3 decimals). The same model
- * gives the same fingerprint; another model, even with equal vector length, almost surely does not.
+ * Reference probe vectors seen per server, each with a stable id. GPU servers return slightly
+ * different numbers for the same text in different batches, so a new probe matches a reference by
+ * cosine, never by exact value.
  */
-export function vectorFingerprint(vec: readonly number[]): string {
-  let h = 0x811c9dc5;
-  const mix = (n: number): void => {
-    h ^= n & 0xffff;
-    h = Math.imul(h, 0x01000193) >>> 0;
-    h ^= (n >>> 16) & 0xffff;
-    h = Math.imul(h, 0x01000193) >>> 0;
-  };
-  let norm = 0;
-  for (const v of vec) norm += v * v;
-  norm = Math.sqrt(norm) || 1;
-  for (const v of vec) mix(Math.round((v / norm) * 1000) | 0);
-  return `${vec.length}:${h.toString(16).padStart(8, '0')}`;
+const PROBE_REFS = new Map<string, { id: number; vec: number[] }[]>();
+let nextProbeId = 1;
+
+/** Returns the id of the reference this probe matches for `server`, adding a new reference if none does. */
+export function probeReferenceId(server: string, probe: readonly number[]): { id: number; vec: number[] } {
+  const refs = PROBE_REFS.get(server) ?? [];
+  const hit = refs.find((r) => probeCosine(r.vec, probe) >= PROBE_SAME_MODEL_COSINE);
+  if (hit) return hit;
+  const ref = { id: nextProbeId++, vec: [...probe] };
+  refs.push(ref);
+  PROBE_REFS.set(server, refs);
+  return ref;
 }
 
 function cacheKey(server: string, input: string): string {
@@ -115,13 +131,15 @@ function cacheKey(server: string, input: string): string {
 
 export function clearLiveEmbeddingCache(): void {
   RAW_CACHE.clear();
+  PROBE_REFS.clear();
 }
 
 /**
  * Embeds the query and every passage (passages are cached between searches) and returns vectors
  * ready for cosine ranking. `onProgress` reports passages done / total while new ones are embedded.
- * Every request also embeds `EMBED_PROBE_TEXT`; the cache is keyed on its fingerprint, and a batch
- * whose probe differs (the server swapped models mid-search) fails the search and clears the cache.
+ * Every request also embeds `EMBED_PROBE_TEXT`. The cache is keyed on the reference probe it matches
+ * (cosine ≥ 0.999), and a batch whose probe does not match (the server swapped models mid-search)
+ * fails the search and clears the cache.
  */
 export async function buildLiveVectorSet(
   conn: LocalConnectorState,
@@ -136,8 +154,8 @@ export async function buildLiveVectorSet(
   const qInput = formatForModel(model, 'query', query);
   const qRes = await fetchLocalEmbeddingBatch(conn, [probe, qInput], signal);
   if (!qRes.ok) return { ok: false, error: qRes.error };
-  const fingerprint = vectorFingerprint(qRes.vectors[0]);
-  const server = embedServerKey(conn, fingerprint);
+  const ref = probeReferenceId(embedServerKey(conn), qRes.vectors[0]);
+  const server = embedServerKey(conn, `${ref.vec.length}:${ref.id}`);
   const docInputs = passages.map((p) => formatForModel(model, 'document', p.text, p.title));
   const missing: number[] = [];
   docInputs.forEach((inp, i) => {
@@ -150,7 +168,7 @@ export async function buildLiveVectorSet(
     const idxs = missing.slice(b, b + BATCH);
     const res = await fetchLocalEmbeddingBatch(conn, [probe, ...idxs.map((i) => docInputs[i])], signal);
     if (!res.ok) return { ok: false, error: res.error };
-    if (vectorFingerprint(res.vectors[0]) !== fingerprint) {
+    if (probeCosine(res.vectors[0], ref.vec) < PROBE_SAME_MODEL_COSINE) {
       clearLiveEmbeddingCache();
       return { ok: false, error: 'the server changed its embedding model during the search; search again' };
     }

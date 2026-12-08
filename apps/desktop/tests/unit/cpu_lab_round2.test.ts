@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { clipsAsPlainText, dispatchLabClips } from '../../src/cpu_lab_clip';
-import { buildLiveVectorSet, clearLiveEmbeddingCache, embedServerKey, vectorFingerprint } from '../../src/cpu_lab_live_embed';
+import { buildLiveVectorSet, clearLiveEmbeddingCache, embedServerKey, probeCosine, probeReferenceId, PROBE_SAME_MODEL_COSINE } from '../../src/cpu_lab_live_embed';
 import type { LocalConnectorState } from '../../src/cpu_lab_state';
 import { resetLocalStoreForTests } from '../../src/local_store';
 import { loadSynthesisMatrixState, saveSynthesisMatrixState, writeMatrixCell } from '../../src/synthesis_matrix';
@@ -80,10 +80,48 @@ test('the embedding cache key includes the model the server reports', () => {
   assert.notEqual(embedServerKey(c, 'm'), embedServerKey(conn({ embedModel: 'mxbai-embed-large' }), 'm'));
 });
 
-test('probe fingerprints ignore scale and tell different vectors apart', () => {
-  assert.equal(vectorFingerprint([0.1, 0.2, 0.3]), vectorFingerprint([1, 2, 3]));
-  assert.notEqual(vectorFingerprint([0.1, 0.2, 0.3]), vectorFingerprint([0.3, 0.2, 0.1]));
-  assert.match(vectorFingerprint([1, 0]), /^2:/);
+test('probe vectors match by cosine, so batch-to-batch noise is the same model', () => {
+  assert.ok(probeCosine([0.1, 0.2, 0.3], [1, 2, 3]) > 0.9999);
+  assert.ok(probeCosine([0.1, 0.2, 0.3], [0.3, 0.2, 0.1]) < PROBE_SAME_MODEL_COSINE);
+  const base = Array.from({ length: 768 }, (_v, i) => Math.sin(i * 1.7) * 0.05);
+  const first = probeReferenceId('srv', base);
+  for (let k = 0; k < 20; k++) {
+    const noisy = base.map((v) => v + (Math.random() - 0.5) * 2e-4);
+    assert.equal(probeReferenceId('srv', noisy).id, first.id, 'GPU noise of ±1e-4 keeps the same reference');
+  }
+  const other = Array.from({ length: 768 }, (_v, i) => Math.cos(i * 0.9) * 0.05);
+  assert.notEqual(probeReferenceId('srv', other).id, first.id);
+});
+
+/** Like `embedServer`, but every number carries up to ±1e-4 of noise, as GPU batches do. */
+function noisyEmbedServer(): { calls: number[]; restore: () => void } {
+  const calls: number[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { input: string[] };
+    calls.push(body.input.length);
+    const data = body.input.map((text, index) => ({
+      index,
+      embedding: Array.from({ length: 64 }, (_v, i) => Math.sin((text.length + 1) * (i + 1) * 0.37) + (Math.random() - 0.5) * 2e-4),
+    }));
+    return new Response(JSON.stringify({ data, model: 'nomic-embed-text' }), { status: 200 });
+  }) as typeof fetch;
+  return { calls, restore: () => (globalThis.fetch = real) };
+}
+
+test('noisy vectors across many batches still use the cache and never report a model change', async () => {
+  const srv = noisyEmbedServer();
+  const many = Array.from({ length: 70 }, (_v, i) => ({ id: `p${i}`, title: `T${i}`, text: `passage ${'x'.repeat(i)}` }));
+  try {
+    const first = await buildLiveVectorSet(conn(), 'trust', many, 256);
+    assert.equal(first.ok, true, first.ok ? '' : first.error);
+    assert.deepEqual(srv.calls, [2, 33, 33, 7], 'probe + query, then three passage batches');
+    const again = await buildLiveVectorSet(conn(), 'trust', many, 256);
+    assert.equal(again.ok, true);
+    assert.deepEqual(srv.calls, [2, 33, 33, 7, 2], 'second search: only probe + query');
+  } finally {
+    srv.restore();
+  }
 });
 
 test('passages are re-embedded when the probe vector shows a different model, even under the same name', async () => {

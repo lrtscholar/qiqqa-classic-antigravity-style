@@ -67,7 +67,7 @@ export function renderEngineAndBenchmarkDrawerHtml(
           </div>
         </div>
         <div>
-          <div class="cai-muted" title="A short prefix tells the encoder what kind of search you are running.">Search purpose</div>
+          <div class="cai-muted" title="With the built-in hashed vectors this only adds a few task words to the query text. A connected local model uses its own query prompt instead.">Search purpose</div>
           <select class="cai-select" id="cai-eng-task" style="width:auto;min-width:245px;margin-top:4px;">
             <option value="search" ${eng.task === 'search' ? 'selected' : ''}>task: search result | query: …</option>
             <option value="qa" ${eng.task === 'qa' ? 'selected' : ''}>task: question answering | query: …</option>
