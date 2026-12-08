@@ -15,7 +15,10 @@ export interface FillResult {
   quote: string;
   page: number;
   sourceKind: string;
-  /** Share (0–100) of the question's key words found in the quote. */
+  /**
+   * Share (0–100) of key words found in the quote: the question's key words for a sentence fill,
+   * the model answer's key words for a model fill.
+   */
   matchPct: number;
 }
 
@@ -115,11 +118,11 @@ export function parseColumnFillReply(
   // A real supporting quote is a sentence (6+ words) that shares at least one key word with the answer.
   if (q.split(' ').length >= 6 && hits > 0) {
     for (const src of sources) {
-      if (squash(src.text).includes(q)) {
-        const qTerms = answerTerms;
+      // Pad with spaces so the quote must start and end on word boundaries.
+      if (` ${squash(src.text)} `.includes(` ${q} `)) {
         return {
           kind: 'answer',
-          result: { value: answer, quote, page: src.page, sourceKind: src.kind, matchPct: qTerms.size ? Math.round((hits / qTerms.size) * 100) : 0 },
+          result: { value: answer, quote, page: src.page, sourceKind: src.kind, matchPct: answerTerms.size ? Math.round((hits / answerTerms.size) * 100) : 0 },
         };
       }
     }

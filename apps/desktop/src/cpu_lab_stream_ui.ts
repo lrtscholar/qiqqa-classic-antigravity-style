@@ -53,6 +53,7 @@ export function openStreamPanel(container: HTMLElement, anchor: Element | null, 
   else container.append(card);
 
   let words = 0;
+  let lastStatusAt = 0;
   return {
     signal: ctrl.signal,
     onToken: (soFar) => {
@@ -62,6 +63,10 @@ export function openStreamPanel(container: HTMLElement, anchor: Element | null, 
         return;
       }
       body.textContent = soFar;
+      // Update the word count at most twice a second so screen readers and layout are not flooded.
+      const now = Date.now();
+      if (now - lastStatusAt < 500) return;
+      lastStatusAt = now;
       words = soFar.trim() ? soFar.trim().split(/\s+/).length : 0;
       status.textContent = `${words} word${words === 1 ? '' : 's'} so far`;
     },

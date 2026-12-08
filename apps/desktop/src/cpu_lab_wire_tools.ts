@@ -20,6 +20,7 @@ import { buildQaSystemPrompt, findPromptTemplate, upsertUserTemplate } from './c
 import { openStreamPanel } from './cpu_lab_stream_ui';
 import { newId } from './new_id';
 import { clipsAsPlainText, dispatchLabClips, type LabClip } from './cpu_lab_clip';
+import { buildGlossarySourceText, buildSampleDraftFromCorpus } from './cpu_lab_ui_tools';
 
 /** Sends clips to the Clipboard Stack, or copies them to the system clipboard when it is not running. */
 export function sendLabClips(clips: LabClip[], ctx: CpuSemanticLlmCtx, what: string): void {
@@ -32,12 +33,16 @@ export function sendLabClips(clips: LabClip[], ctx: CpuSemanticLlmCtx, what: str
   if (n === real.length) {
     ctx.onToast(`Added ${n === 1 ? what : `${n} clips (${what})`} to the Clipboard Stack.`);
   } else if (n > 0) {
-    ctx.onToast(`Added ${n} of ${real.length} clips to the Clipboard Stack; the rest were refused.`);
+    // The stack refused clip n+1, so nothing after it was sent: copy those to the system clipboard.
+    copyTextToClipboard(
+      clipsAsPlainText(real.slice(n)),
+      ctx.onToast,
+      `${n} of ${real.length} clips went to the Clipboard Stack; the other ${real.length - n} (refused)`
+    );
   } else {
     copyTextToClipboard(clipsAsPlainText(real), ctx.onToast, `${what} (the Clipboard Stack is not running, so it went to the system clipboard)`);
   }
 }
-import { buildGlossarySourceText, buildSampleDraftFromCorpus } from './cpu_lab_ui_tools';
 
 export function wireCpuLabQaFactAndGapTools({
   container,

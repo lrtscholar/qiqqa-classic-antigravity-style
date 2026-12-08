@@ -110,7 +110,13 @@ export async function buildLiveVectorSet(
   serverModel = ''
 ): Promise<{ ok: true; set: LiveVectorSet } | { ok: false; error: string }> {
   const model = conn.embedModel.trim() || 'nomic-embed-text';
-  const server = embedServerKey(conn, serverModel);
+  // Embed the query first: the reply names the model the server is really running, which keys the
+  // passage cache, so a server restarted with another model never reuses the old vectors.
+  const qInput = formatForModel(model, 'query', query);
+  const qRes = await fetchLocalEmbeddingBatch(conn, [qInput], signal);
+  if (!qRes.ok) return { ok: false, error: qRes.error };
+  const reported = qRes.serverModel || serverModel;
+  const server = embedServerKey(conn, reported);
   const docInputs = passages.map((p) => formatForModel(model, 'document', p.text, p.title));
   const missing: number[] = [];
   docInputs.forEach((inp, i) => {
@@ -123,14 +129,15 @@ export async function buildLiveVectorSet(
     const idxs = missing.slice(b, b + BATCH);
     const res = await fetchLocalEmbeddingBatch(conn, idxs.map((i) => docInputs[i]), signal);
     if (!res.ok) return { ok: false, error: res.error };
+    if (res.serverModel && reported && res.serverModel !== reported) {
+      clearLiveEmbeddingCache();
+      return { ok: false, error: `the server switched from ${reported} to ${res.serverModel} during the search; search again` };
+    }
     if (RAW_CACHE.size + idxs.length > RAW_CACHE_MAX) RAW_CACHE.clear();
     idxs.forEach((i, k) => RAW_CACHE.set(cacheKey(server, docInputs[i]), res.vectors[k]));
     done += idxs.length;
     onProgress?.(done, passages.length);
   }
-  const qInput = formatForModel(model, 'query', query);
-  const qRes = await fetchLocalEmbeddingBatch(conn, [qInput], signal);
-  if (!qRes.ok) return { ok: false, error: qRes.error };
   const qRaw = qRes.vectors[0];
   const nativeDims = qRaw.length;
   const cut = isMatryoshkaModel(model) && dim < nativeDims ? dim : null;

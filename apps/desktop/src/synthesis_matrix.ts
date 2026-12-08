@@ -200,6 +200,23 @@ function extractDeterministicSlotsForDoc(
   };
 }
 
+/** The one local-model column fill allowed at a time (survives re-renders of the matrix tab). */
+let activeModelFill: { colId: string; ctrl: AbortController } | null = null;
+
+/**
+ * Writes one cell into freshly loaded matrix state and saves it. Refuses when the user has checked
+ * that cell (or removed the column) in the meantime, so a running fill never overwrites their work.
+ */
+export function writeMatrixCell(docId: string, colId: string, cell: MatrixCellData): 'saved' | 'checked' | 'column-gone' {
+  const fresh = loadSynthesisMatrixState();
+  if (!fresh.columns.some((c) => c.id === colId)) return 'column-gone';
+  if (fresh.cells[docId]?.[colId]?.verified) return 'checked';
+  if (!fresh.cells[docId]) fresh.cells[docId] = {};
+  fresh.cells[docId][colId] = cell;
+  saveSynthesisMatrixState(fresh);
+  return 'saved';
+}
+
 function cellStatusText(cell: MatrixCellData): string {
   if (cell.verified) return '✓ Checked by you';
   if (!cell.value.trim()) return 'No matching sentence found';
@@ -245,58 +262,93 @@ export function renderSynthesisMatrixTab(
   };
   ensurePopulated(false);
 
-  let modelRunning = false;
-  const fillColumnWithModel = async (colId: string, btn: HTMLButtonElement): Promise<void> => {
+  const fillColumnWithModel = async (colId: string, btn: HTMLButtonElement, docs: DocRecord[]): Promise<void> => {
+    if (activeModelFill) {
+      if (activeModelFill.colId === colId) activeModelFill.ctrl.abort();
+      else cb.onToast('A local-model fill is already running in another column; stop it first.');
+      return;
+    }
     const col = st.columns.find((c) => c.id === colId);
-    if (!col || modelRunning) return;
+    if (!col) return;
     const conn = loadLabState().connector;
     if (!conn.enabled) {
       cb.onToast('Connect a local model first: CPU AI Lab → Local model connection → "Use the local model".');
       return;
     }
-    const targets = cb.docs.filter((d) => !st.cells[d.id]?.[col.id]?.verified);
+    const targets = docs.filter((d) => !st.cells[d.id]?.[col.id]?.verified);
     if (targets.length === 0) {
-      cb.onToast(`Every cell in "${col.label}" is checked by you; nothing to fill.`);
+      cb.onToast(`Every shown cell in "${col.label}" is checked by you; nothing to fill.`);
       return;
     }
-    modelRunning = true;
+    const ctrl = new AbortController();
+    activeModelFill = { colId, ctrl };
+    btn.textContent = 'Stop';
+    btn.title = 'Stop the local model; cells already filled are kept';
+    const progress = container.querySelector<HTMLElement>('#sm-fill-status');
+    const say = (msg: string): void => {
+      if (progress) progress.textContent = msg;
+    };
     let answered = 0;
     let notFound = 0;
     let unverified = 0;
     let failed = '';
-    for (let i = 0; i < targets.length; i++) {
-      const d = targets[i];
-      btn.textContent = `Asking ${conn.chatModel}: ${i + 1} of ${targets.length}…`;
-      const sources = fillSourcesForDoc(d, cb.getExtra(d));
-      if (sources.length === 0) {
-        notFound++;
-        continue;
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        // The matrix was re-rendered away (tab closed or switched): stop instead of writing blind.
+        if (!btn.isConnected) ctrl.abort();
+        if (ctrl.signal.aborted) break;
+        const d = targets[i];
+        btn.textContent = `Stop (${i + 1} of ${targets.length})`;
+        say(`Asking ${conn.chatModel} about @${d.citekey} (${i + 1} of ${targets.length})…`);
+        const sources = fillSourcesForDoc(d, cb.getExtra(d));
+        if (sources.length === 0) {
+          notFound++;
+          continue;
+        }
+        const prompt = buildColumnFillPrompt(col.label, col.question ?? '', sources);
+        const out = await generateLocalCpuLlmText(conn, prompt.system, prompt.user, { signal: ctrl.signal });
+        if (out.stopped || ctrl.signal.aborted) break;
+        if (!out.ok) {
+          failed = out.error ?? 'no answer';
+          break;
+        }
+        const parsed = parseColumnFillReply(out.text, sources);
+        let cell: MatrixCellData | null = null;
+        if (parsed.kind === 'answer') {
+          const r = parsed.result;
+          cell = { value: r.value, verified: false, autoExtracted: true, sourceQuote: r.quote, sourcePage: r.page, sourceKind: r.sourceKind, fillMethod: 'local-model' };
+          answered++;
+        } else if (parsed.kind === 'unverified') {
+          unverified++;
+          // Keep a sentence-backed cell rather than replace it with an answer the model could not back up.
+          const cur = st.cells[d.id]?.[col.id];
+          if (!cur?.sourceQuote) cell = { value: parsed.answer, verified: false, autoExtracted: true, fillMethod: 'local-model', unverifiedModelAnswer: true };
+        } else {
+          notFound++;
+        }
+        if (cell) {
+          // Write only this cell into freshly loaded state, so edits made elsewhere meanwhile survive.
+          const res = writeMatrixCell(d.id, col.id, cell);
+          if (res === 'column-gone') {
+            failed = 'the column was removed';
+            break;
+          }
+          if (res === 'checked') continue;
+          if (!st.cells[d.id]) st.cells[d.id] = {};
+          st.cells[d.id][col.id] = cell;
+        }
       }
-      const prompt = buildColumnFillPrompt(col.label, col.question ?? '', sources);
-      const out = await generateLocalCpuLlmText(conn, prompt.system, prompt.user);
-      if (!out.ok) {
-        failed = out.error ?? 'no answer';
-        break;
-      }
-      const parsed = parseColumnFillReply(out.text, sources);
-      if (!st.cells[d.id]) st.cells[d.id] = {};
-      if (parsed.kind === 'answer') {
-        const r = parsed.result;
-        st.cells[d.id][col.id] = { value: r.value, verified: false, autoExtracted: true, sourceQuote: r.quote, sourcePage: r.page, sourceKind: r.sourceKind, fillMethod: 'local-model' };
-        answered++;
-      } else if (parsed.kind === 'unverified') {
-        st.cells[d.id][col.id] = { value: parsed.answer, verified: false, autoExtracted: true, fillMethod: 'local-model', unverifiedModelAnswer: true };
-        unverified++;
-      } else {
-        notFound++;
-      }
-      saveSynthesisMatrixState(st);
+    } finally {
+      activeModelFill = null;
     }
-    modelRunning = false;
-    cb.onToast(
-      `${conn.chatModel} answered ${answered} with a quote found in the paper${unverified ? `, ${unverified} without a quote it could back up (marked "unverified")` : ''}${notFound ? `, ${notFound} not found` : ''}.${failed ? ` Stopped early: ${failed}.` : ''}`
-    );
+    const stopped = ctrl.signal.aborted;
+    const summary = `${conn.chatModel} answered ${answered} with a quote found in the paper${unverified ? `, ${unverified} without a quote it could back up` : ''}${notFound ? `, ${notFound} not found` : ''}.${stopped ? ' Stopped.' : ''}${failed ? ` Stopped early: ${failed}.` : ''}`;
+    cb.onToast(summary);
+    if (!container.isConnected || !btn.isConnected) return;
+    Object.assign(st, loadSynthesisMatrixState());
     render();
+    const after = container.querySelector<HTMLElement>('#sm-fill-status');
+    if (after) after.textContent = summary;
   };
 
   const render = () => {
@@ -341,6 +393,7 @@ export function renderSynthesisMatrixTab(
               placeholder="Filter matrix rows or concepts..."
               style="width:200px;padding:3px 8px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"
             />
+            <span id="sm-fill-status" role="status" aria-live="polite" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);"></span>
             <details class="sm-add-col-box">
               <summary class="aug-small-btn" id="sm-add-col">+ Add extraction column</summary>
               <div class="sm-add-col-form" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px;">
@@ -374,7 +427,7 @@ export function renderSynthesisMatrixTab(
                       ${
                         !c.builtIn
                           ? `<span style="display:inline-flex;gap:3px;">
-                              <button class="aug-small-btn" data-sm-llmcol="${escapeHtml(c.id)}" title="Ask your local model (CPU AI Lab connection) to answer this column for every unchecked cell; answers are kept only with a quote found in the paper">Ask local model</button>
+                              <button class="aug-small-btn" data-sm-llmcol="${escapeHtml(c.id)}" title="${activeModelFill?.colId === c.id ? 'Stop the local model; cells already filled are kept' : 'Ask your local model (CPU AI Lab connection) to answer this column for every unchecked shown cell; answers are kept only with a quote found in the paper'}">${activeModelFill?.colId === c.id ? 'Stop' : 'Ask local model'}</button>
                               <button class="aug-small-btn" data-sm-rmcol="${escapeHtml(c.id)}" title="Remove custom column" aria-label="Remove column ${escapeHtml(c.label)}" style="padding:0 4px;">✕</button>
                             </span>`
                           : ''
@@ -497,7 +550,7 @@ export function renderSynthesisMatrixTab(
       })
     );
     container.querySelectorAll<HTMLButtonElement>('[data-sm-llmcol]').forEach((b) =>
-      b.addEventListener('click', () => void fillColumnWithModel(b.dataset.smLlmcol!, b))
+      b.addEventListener('click', () => void fillColumnWithModel(b.dataset.smLlmcol!, b, activeDocs))
     );
 
     container.querySelectorAll<HTMLButtonElement>('[data-sm-rmcol]').forEach((b) =>

@@ -293,8 +293,8 @@ export async function fetchLocalEmbeddingBatch(
   conn: LocalConnectorState,
   inputs: string[],
   signal?: AbortSignal
-): Promise<{ ok: true; vectors: number[][] } | { ok: false; error: string }> {
-  if (inputs.length === 0) return { ok: true, vectors: [] };
+): Promise<{ ok: true; vectors: number[][]; serverModel: string } | { ok: false; error: string }> {
+  if (inputs.length === 0) return { ok: true, vectors: [], serverModel: '' };
   const checked = checkLocalModelEndpoint(conn.endpointUrl);
   if (!checked.ok) return { ok: false, error: checked.error };
   const baseUrl = checked.base;
@@ -327,7 +327,9 @@ export async function fetchLocalEmbeddingBatch(
     if (!vectors || vectors.length !== inputs.length) {
       return { ok: false, error: `${url} returned ${vectors?.length ?? 0} vectors for ${inputs.length} texts` };
     }
-    return { ok: true, vectors };
+    // The model the server says produced these vectors (llama.cpp ignores the requested name).
+    const serverModel = isJsonRecord(json) && typeof json.model === 'string' ? json.model : '';
+    return { ok: true, vectors, serverModel };
   } catch (err) {
     if (signal?.aborted) return { ok: false, error: 'Stopped' };
     return { ok: false, error: err instanceof Error && err.name !== 'AbortError' ? err.message : `No answer from ${url}` };

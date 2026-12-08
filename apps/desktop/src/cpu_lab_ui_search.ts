@@ -6,7 +6,6 @@ import {
 } from './cpu_lab_copilot';
 import type { ClaimEvidenceCard, GroundedQaSentence } from './cpu_lab_copilot';
 import {
-  formatEmbeddingGemmaTaskPrefix,
   runHybridSearchDetailed,
   runMatryoshkaLiveBenchmark,
   safeCitekey,
@@ -52,7 +51,7 @@ export function renderEngineAndBenchmarkDrawerHtml(
   return `
     <div class="cai-drawer">
       <div class="cai-row-between">
-        <strong title="Hashed Matryoshka-style vectors with task prefixes; ranking blends BM25F keyword scores and vector similarity (RRF), with MMR diversity.">Search engine settings: on-device vectors plus keyword ranking</strong>
+        <strong title="Hashed word vectors (no neural model) unless a local embedding model is connected; ranking blends BM25F keyword scores and vector similarity (RRF), with MMR diversity.">Search engine settings: on-device vectors plus keyword ranking</strong>
         <span class="cai-badge cai-badge-accent">Vector size: ${eng.dim} numbers (${eng.dim * 4} bytes each)</span>
       </div>
       <div class="cai-row">
@@ -320,7 +319,7 @@ export function renderSearchToolHtml(
         </div>
       </div>
       <div class="cai-row-between cai-muted">
-        <span id="cai-search-vector-note" title="${liveSet ? 'Query and passages were embedded by the same local model.' : `Search purpose prefix: ${escapeHtml(formatEmbeddingGemmaTaskPrefix(state.engine.task).trim())}`}">Searched <strong>${detailed.totalPassages}</strong> passages in <strong>${detailed.elapsedMs} ms</strong> with keywords (BM25) plus ${escapeHtml(vectorNote)}${live?.message ? ` <strong id="cai-live-msg">${escapeHtml(live.message)}</strong>` : ''}</span>
+        <span id="cai-search-vector-note" title="${liveSet ? 'Query and passages were embedded by the same local model.' : 'Hashed word vectors: no neural model was used.'}">Searched <strong>${detailed.totalPassages}</strong> passages in <strong>${detailed.elapsedMs} ms</strong> with keywords (BM25) plus ${escapeHtml(vectorNote)}${live?.message ? ` <strong id="cai-live-msg">${escapeHtml(live.message)}</strong>` : ''}</span>
         <span>${detailed.queryConcepts.length > 0 ? `Also searched for related terms: <strong>${escapeHtml(detailed.queryConcepts.join(' • '))}</strong>` : 'Matched on word stems, word fragments and vector similarity'}</span>
       </div>
     </div>

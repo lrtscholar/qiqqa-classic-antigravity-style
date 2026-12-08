@@ -117,10 +117,10 @@ export const CPU_AI_LAB_CATALOG_ITEMS: readonly {
   { id: 'fact-report-export', title: 'Export Claim Verification Ledger to Notes', category: 'Claim Fact-Checker', tool: 'fact_check' },
 
   // Tool 4: Research Gap, Limitations & Future-Work Radar (5)
-  { id: 'gap-limitations-miner', title: 'Automated Limitations, Scope Boundaries & Validity Threat Extractor', category: 'Research-gap finder', tool: 'gaps' },
-  { id: 'gap-future-work-scanner', title: 'Open-Problem & Future-Work Directive Scanner Across Selected Papers', category: 'Research-gap finder', tool: 'gaps' },
-  { id: 'gap-moderator-matrix', title: 'Cross-Paper Method × Domain Coverage & Untested Moderator Detector', category: 'Research-gap finder', tool: 'gaps' },
-  { id: 'gap-rq-generator', title: 'Ranked Candidate Thesis / Paper Research Question Generator', category: 'Research-gap finder', tool: 'gaps' },
+  { id: 'gap-limitations-miner', title: 'Limitation and scope sentences found by cue words (heuristic)', category: 'Research-gap finder', tool: 'gaps' },
+  { id: 'gap-future-work-scanner', title: 'Future-work sentences found by cue words across selected papers (heuristic)', category: 'Research-gap finder', tool: 'gaps' },
+  { id: 'gap-moderator-matrix', title: 'Method × domain coverage gaps across papers (heuristic)', category: 'Research-gap finder', tool: 'gaps' },
+  { id: 'gap-rq-generator', title: 'Candidate research questions from templates (heuristic)', category: 'Research-gap finder', tool: 'gaps' },
   { id: 'gap-export-actions', title: 'Send Research Questions to Notes & Limitations to Synthesis Matrix', category: 'Research-gap finder', tool: 'gaps' },
 
   // Tool 5: Reviewer #2 Pre-Submission Manuscript Critic (6)
@@ -135,7 +135,7 @@ export const CPU_AI_LAB_CATALOG_ITEMS: readonly {
   { id: 'rw-paper-multi-select', title: 'Interactive 2–15 Paper Selector with Topic Relevance Auto-Select', category: 'Related-Work Assembler', tool: 'related_work' },
   { id: 'rw-agglomerative-themes', title: 'Sub-theme grouping by hashed word-vector similarity, named from shared terms (heuristic)', category: 'Related-Work Assembler', tool: 'related_work' },
   { id: 'rw-citation-styles', title: 'Live Inline Citation Formatter (APA, Author-Year [@citekey], LaTeX \\cite{})', category: 'Related-Work Assembler', tool: 'related_work' },
-  { id: 'rw-comparative-prose', title: 'Comparative Literature Review Paragraphs & Gap Transition Synthesizer', category: 'Related-Work Assembler', tool: 'related_work' },
+  { id: 'rw-comparative-prose', title: 'Comparative paragraphs with template transitions (heuristic)', category: 'Related-Work Assembler', tool: 'related_work' },
   { id: 'rw-draft-export', title: 'Copy LaTeX/Markdown Related-Work Draft or Send to Notes', category: 'Related-Work Assembler', tool: 'related_work' },
 
   // Tool 7 & 8: 7-Slot Brief, Acronym Glossary & Missing-Ref Detector (6)

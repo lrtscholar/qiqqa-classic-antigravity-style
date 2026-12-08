@@ -26,6 +26,14 @@ Benchmarks: Elicit, Consensus, NotebookLM, SciSpace, Perplexity Academic, Khoj, 
 - Also: matrix model answers need a 6+-word quote sharing a word with the answer; unverified model answers are tagged in exports; Q&A model citations are checked against the exact passages the model was given; a stream stops when its panel is re-rendered away; partial evidence marks need two content words; the Reader's ✕ clears evidence marks and says so; model servers must be http on 127.0.0.1/localhost ports 11434 or 8080 (the CSP's ports; LM Studio users set port 8080), checked before any request.
 - `reader_evidence.ts` sits in the vite `shell-core` layer (leaf, no imports); `matrix_column_fill`, `cpu_lab_model`, `cpu_lab_state`, `cpu_lab_prompts` sit in `shell-services` with the synthesis matrix.
 
+## Judge round 2 (FAIL) — fixes
+
+- Matrix model fill: each answer reloads matrix state and writes only its own cell (`writeMatrixCell`), skips cells the user checked meanwhile, stops if the column is removed, has a Stop button (AbortController passed to the model), fills the papers shown, keeps a sentence-backed value when the model's quote is not in the paper, and reports progress in a `role=status` region.
+- Live embeddings: the cache key uses the model each `/embeddings` reply names (query embedded first); a model change mid-search clears the cache and fails the search with a plain message.
+- Labels: no "Matryoshka-style" wording for hashed vectors (lab header, Library tooltip); the EmbeddingGemma prefix tooltip is gone for hashed search; gap-finder and related-work catalog entries say "(heuristic)".
+- Also: model-fill quotes must match on word boundaries; `matchPct` doc matches its computation; clips the Clipboard Stack refuses go to the system clipboard; the stream word count updates at most twice a second.
+- Tests: `tests/unit/cpu_lab_round2.test.ts` (cache keyed on the reported model, mid-search switch, one-cell writes, partial clip accept).
+
 ## Remaining gaps vs benchmarks (not claimed)
 
 - scite: no citation-statement corpus (supporting/contrasting citations from other papers); our stance is cue words in your own library, or your local model's judgement.
