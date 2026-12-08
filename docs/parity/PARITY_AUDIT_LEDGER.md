@@ -12,11 +12,11 @@ exercises it in the rendered UI.
 
 | # | Finding | Domains | Status | Judge |
 |---|---|---|---|---|
-| X1 | Desktop CSP `connect-src` blocked OpenAlex, Semantic Scholar, arXiv, PubMed, Unpaywall and doi.org | 2, 4, 5 | PARITY: every scholarly call goes through `scholarly_fetch.ts` (desktop proxy `fetch_open_scholarly_text`); `connect-src` lists no outside host; `scholarly_fetch_route.test.ts` | PENDING (PR 21, judge round 2) |
+| X1 | Desktop CSP `connect-src` blocked OpenAlex, Semantic Scholar, arXiv, PubMed, Unpaywall and doi.org | 2, 4, 5 | PARITY: every scholarly call goes through `scholarly_fetch.ts` (desktop proxy `fetch_open_scholarly_text`); `connect-src` lists no outside host; `scholarly_fetch_route.test.ts` | PASS (PR 21 @6184a33, round 6) |
 | X2 | Tauri native drag-drop swallowed HTML5 file drops | 2 | FIXED (`dragDropEnabled: false`, pop-out windows too) | PASS (PR 28) |
 | X3 | Two parallel stores: legacy Notes/Brainstorm/SRS vs knowledge suites | 7, 8 | FIXED (one store; legacy rows adopted once) | PASS (PR 27) |
 | X4 | Fabricated data: invented yi/sei, canned comment/R&R text, seeded demo notes/DBs/cards | 7, 9, 10 | FIXED (empty templates, sample purge by fingerprint, no invented values) | PASS (PRs 24, 27) |
-| X5 | Overstated labels: hashed "EmbeddingGemma" vectors, confidence formula, JSON ".apkg", "Weekly" digest, fake margin crop | 3, 4, 6, 8 | FIXED for 3, 6, 8 (honest labels, real .apkg, real crop); digest in PR 21 | PASS (PRs 26, 27, 29); 4 PENDING (PR 21) |
+| X5 | Overstated labels: hashed "EmbeddingGemma" vectors, confidence formula, JSON ".apkg", "Weekly" digest, fake margin crop | 3, 4, 6, 8 | FIXED (honest labels, real .apkg, real crop, true 7-day digest) | PASS (PRs 21, 26, 27, 29) |
 
 ## Domain 1 — Scholarly Clipboard Manager & Batch Excerpt Collector (NEW)
 Benchmarks: Ditto, CopyQ, Paste (macOS), Raycast Clipboard History, LiquidText excerpts, Zotero Quick Copy.
@@ -113,31 +113,31 @@ Benchmarks: BrowZine, ResearchRabbit, Semantic Scholar Feeds, Google Scholar Ale
 
 | Capability | Status | Evidence | Gap | Judge |
 |---|---|---|---|---|
-| <1 ms zero-network pool filter | PARITY | `journal_pool_filter.ts:19` | keep | PENDING |
-| Harvest OpenAlex / S2 / arXiv / PubMed / Unpaywall into pool | PARTIAL | `open_discovery.ts:74-100` (search only); X1 | harvester + CSP | FAIL |
-| Triage hotkeys J/K S I X C + dismissed state | MISSING | — | | FAIL |
-| Author watchlist | PARITY | `journal_alerts.ts:588-617` | | PENDING |
-| Keyword watchlist alerts / new badge | PARTIAL | `journal_alerts.ts:676` | new-since-sync | FAIL |
-| OA PDF 1-click fetch into library | PARTIAL | `open_discovery.ts:194` | download+attach | FAIL |
-| Relevance vs library | PARITY | `journal_pool_filter.ts:57,113` | | PENDING |
-| Saved filter views (full state) | PARTIAL | `journal_alerts.ts:260-283` | | FAIL |
-| 7-day digest MD/BibTeX | PARTIAL | `journal_pool_export.ts:62` | true 7-day window | FAIL |
+| <1 ms zero-network pool filter | PARITY | `journal_pool_index.ts` (word index built in idle slices), `journal_pool_filter.ts`; `journal_pool_perf.test.ts` asserts < 1 ms per uncached keystroke | | PASS (PR 21 @6184a33) |
+| Harvest OpenAlex / S2 / arXiv / PubMed / Unpaywall into pool | PARITY | `journal_radar.ts` (OpenAlex harvest with OA links, user-pressed Sync only); S2/arXiv/PubMed via Open Discovery; X1 | | PASS (PR 21 @6184a33) |
+| Triage hotkeys J/K S I X C + dismissed state | PARITY | `journal_triage.ts:130` (J/K S I X C O), dismissed list + restore | | PASS (PR 21 @6184a33) |
+| Author watchlist | PARITY | `journal_alerts_view.ts:202`, per-watchlist new counts (`journal_radar.ts`) | | PASS (PR 21 @6184a33) |
+| Keyword watchlist alerts / new badge | PARITY | `journal_triage.ts` (New since last visit, `folio_journal_seen_v1`) | | PASS (PR 21 @6184a33) |
+| OA PDF 1-click fetch into library | PARTIAL | `journal_triage.ts:82` (1-click open-access PDF link per card); `open_discovery.ts:194` | download + attach into the record in one step | OPEN |
+| Relevance vs library | PARITY | `journal_pool_filter.ts` (library facts keyed on a DOI fingerprint) | | PASS (PR 21 @6184a33) |
+| Saved filter views (full state) | PARITY | `journal_saved_views.ts` (field/journal, search, rank, status, year, citations, sort; own new counts); `journal_saved_views.test.ts`, `e2e/journal_radar.spec.ts` | | PENDING (PR 41) |
+| 7-day digest MD/BibTeX | PARITY | `journal_radar.ts:94` (true 7-day window, .md + .bib) | | PASS (PR 21 @6184a33) |
 
 ## Domain 5 — 3D shelf, topic islands, citation galaxy
 Benchmarks: Classic Qiqqa, Litmaps, Connected Papers, ResearchRabbit, VOSviewer, CiteSpace, Inciteful, Scite.ai.
 
 | Capability | Status | Evidence | Gap | Judge |
 |---|---|---|---|---|
-| Cover-flow, bookshelf, tabletop piles, Z-tunnel, flip card | PARITY | `shelf3d_shelf.ts:60-715` | pile seeding arbitrary | PENDING |
-| Topic islands, contours, zoom/pan | PARITY | `shelf3d_landscape.ts:254-623` | | PENDING |
-| Timeline replay | PARITY | `galaxy_view.ts:619-645` | | PENDING |
-| 5 network modes on real references | PARTIAL | `galaxy_engine.ts:108-170` (text-match guesses) | reference data (OpenAlex referenced_works) | FAIL |
+| Cover-flow, bookshelf, tabletop piles, Z-tunnel, flip card | PARITY | `shelf3d_shelf.ts:60-715` | pile seeding arbitrary | PASS (PR 21 @6184a33) |
+| Topic islands, contours, zoom/pan | PARITY | `shelf3d_landscape.ts:254-623` | | PASS (PR 21 @6184a33) |
+| Timeline replay | PARITY | `galaxy_view.ts:619-645` | | PASS (PR 21 @6184a33) |
+| 5 network modes on real references | PARITY | `citation_refs.ts` (OpenAlex referenced_works, cached `folio_citation_refs_v1`) feeding `galaxy_engine.ts` coupling/co-citation | | PASS (PR 21 @6184a33) |
 | Intent badges supporting/contrasting/mentioning | PARTIAL | `galaxy_view.ts:350` (manual) | mentioning + classification | FAIL |
-| PageRank / betweenness / shortest path | PARITY | `galaxy_engine.ts:254,300,406` | | PENDING |
-| Multi-seed snowballing (refs + citations) | PARTIAL | `galaxy_engine.ts:469` (keyword search) | walk graph | FAIL |
-| Legend, label de-overlap | PARITY | `galaxy_view_timeline.ts:171,243` | | PENDING |
-| SVG/GEXF/GraphML/Pajek/JSON | PARITY | `galaxy_view.ts:653-685` | | PENDING |
-| True 2× PNG | PARTIAL | `galaxy_view.ts:74` | scale | FAIL |
+| PageRank / betweenness / shortest path | PARITY | `galaxy_engine.ts:254,300,406` | | PASS (PR 21 @6184a33) |
+| Multi-seed snowballing (refs + citations) | PARITY | `citation_refs.ts:110` `snowballViaOpenAlex`, ranked by seeds linked (`citation_refs_core.ts:126`) | | PASS (PR 21 @6184a33) |
+| Legend, label de-overlap | PARITY | `galaxy_view_timeline.ts:171,243` | | PASS (PR 21 @6184a33) |
+| SVG/GEXF/GraphML/Pajek/JSON | PARITY | `galaxy_view.ts:653-685` | | PASS (PR 21 @6184a33) |
+| True 2× PNG | PARITY | `galaxy_view.ts` (canvas = 2 × viewBox, aspect kept) | | PENDING (PR 41) |
 
 ## Domain 6 — Local semantic search & offline copilot
 Benchmarks: Elicit, Consensus, NotebookLM, SciSpace, Perplexity Academic, Khoj, AnythingLLM. Lane G, PRs 29 and 35 (merged). Judge-round fix notes and remaining gaps: `lanes/domain-6-copilot.md`.
@@ -211,7 +211,7 @@ Benchmarks: Covidence, Rayyan, ASReview, RevMan, metafor/JASP, StatCheck, NVivo/
 | Subgroup analysis (Q-between); meta-regression | PARITY / PARTIAL | `office_meta.ts`, `office_meta_extra.ts` | one moderator, no bubble plot | PASS (PR 24 @651fb12) |
 | Import from Synthesis Matrix (no invented values, X4) | PARITY | `meta_import.ts` | | PASS (PR 24 @651fb12) |
 | GRIM, StatCheck, power curve, ES converter | PARITY | `office_meta.ts` | | PASS (PR 24 @651fb12) |
-| Gioia matrix linked to highlights | PARTIAL | `office_prisma.ts` | links | PENDING |
+| Gioia matrix linked to highlights | PARITY | `office_gioia.ts` ("Link tagged highlights", "Count by paper" from Reader highlights tagged with a concept) | | PENDING (final judge) |
 
 ## Domain 11 — Home, cross-suite unification, themes, customization
 Benchmarks: Linear, Raycast, VS Code, Looseleaf, Classic Qiqqa, Freedom/Forest. Home: PRs 25 and 34; themes: PR 23 (all merged).
@@ -219,13 +219,13 @@ Benchmarks: Linear, Raycast, VS Code, Looseleaf, Classic Qiqqa, Freedom/Forest. 
 | Capability | Status | Evidence | Gap | Judge |
 |---|---|---|---|---|
 | Event bus, vault covers all `folio_*` keys (registry test) | PARITY | `studio_vault_core.ts`, `tests/unit/home_v2.test.ts` | | PASS (PR 25 @f6fec63) |
-| Toolbar modes, pinner, shortcut presets + conflicts, named layouts, floating sidebars | PARITY | `ui_customization*.ts`, `keymap_core.ts` | | PENDING |
+| Toolbar modes, pinner, shortcut presets + conflicts, named layouts, floating sidebars | PARITY | `ui_customization*.ts`, `keymap_core.ts` | | PENDING (final judge) |
 | Theme Gallery: 198 gallery + 40 curated themes, 24 skins, AA (hc-* AAA), Looseleaf default | SURPASSED | `theme_gallery.ts`, `theme_skin.ts`, `theme_picker.ts`, `theme_skins.css` | | PASS (PR 23 @2983d03) |
 | Home cards drag reorder + resize (4/6/8/12) | PARITY | `home_card_drag.ts`, `home_card_layout.ts` | | PASS (PR 25 @f6fec63) |
 | Distraction Parking Lot | PARITY | `focus_productivity.ts`, `home_hub_panels.ts` | | PASS (PR 25 @f6fec63) |
 | 365-day heatmap | PARITY | `year_heatmap.ts` | | PASS (PR 25 @f6fec63) |
 | To-dos synced with Notion Kanban | PARITY | `home_todo_sync.ts`, `home_todo_sync_wiring.ts` | | PASS (PR 25 @f6fec63) |
-| Pomodoro, soundscapes, quotes, cover-flow, next-read, Alt+N, Ctrl+K | PARITY | `focus_soundscape.ts`, `keymap_core.ts` | | PENDING |
+| Pomodoro, soundscapes, quotes, cover-flow, next-read, Alt+N, Ctrl+K | PARITY | `focus_soundscape.ts`, `keymap_core.ts` | | PASS (PR 21 @6184a33) |
 
 ## Judge rounds
 
@@ -233,7 +233,7 @@ Benchmarks: Linear, Raycast, VS Code, Looseleaf, Classic Qiqqa, Freedom/Forest. 
 |---|---|---|---|
 | 0 | 2026-12-08 | Baseline inventory (4 read-only auditors) | 0/11 domains pass; blockers listed above |
 | 1–10 | 2026-12-08 | Independent judge per lane PR (every category ≥ 9.5, no blockers) | PASS: D1 (PR 22, r10), D2 (PR 28, r6), D3 (PR 26, r5), D6 (PR 29), D7+D8 (PR 27), D9+D10 (PR 24), D11 Home (PR 25), D11 themes (PR 23, r4 + green CI) |
-| — | 2026-12-08 | Domains 4 + 5 + X1 (PR 21) | r1 FAIL 8.4–9.3 (false "saved" toast; PDF DOI trusted without a title check); fixes pushed, r2 pending |
+| 11–16 | 2026-12-08 | Domains 4 + 5 + X1 (PR 21) | r1–r5 FAIL (false "saved" toast; PDF/notice DOIs adopted; stale pool index; keystrokes > 1 ms; 40–70 ms index block). r6 PASS at 6184a33: A 9.5, B 9.5, C 9.5, D 9.6, E 9.6, F 9.5, G 9.6 |
 
 ## Work split (parallel threads, PRs into `release/v2.0`)
 

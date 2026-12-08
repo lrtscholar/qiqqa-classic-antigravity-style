@@ -243,6 +243,7 @@ export function renderJournalAlertsView({
               <div class="is-63a49c3">+ Save Filter or Custom ISSN</div>
               <input id="jw-new-input" value="${escapeHtml(ui.draftAlertInput)}" placeholder="Topic or ISSN (0001-4273)..." aria-label="Topic or ISSN to watch" class="is-e38dd82" />
               <button class="aug-small-btn primary" id="jw-add-alert">+ Save Filter Preset</button>
+              <button class="aug-small-btn" id="jw-save-view" title="Save the current field or journal, search, rank, status, year, citation and sort settings as one preset">+ Save current view</button>
             </div>
             ${
               st.dismissedDois.length > 0

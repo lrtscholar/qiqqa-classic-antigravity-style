@@ -5,7 +5,7 @@
 // among already-downloaded articles & references!
 
 import type { DocRecord } from './bridge';
-import { type JournalWorkItemDto } from './journal_catalog';
+import { type JournalAlertsPersistedState, type JournalWorkItemDto } from './journal_catalog';
 import { journalStateForEditing } from './journal_pool_state';
 import { filterDownloadedPoolSync } from './journal_pool_filter';
 import { warmPoolIndex } from './journal_pool_index';
@@ -54,7 +54,22 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
         st,
         watchlistNew: watchlistNewCounts(
           st,
-          (id) => filterDownloadedPoolSync({ ...st, activeAlertId: id }, cb.docs, { fieldId: 'saved_alerts' }),
+          (id) => {
+            const v = st.savedAlerts.find((a) => a.id === id)?.view;
+            // A saved view counts what its own filters match; other presets narrow by journal or keyword.
+            return v
+              ? filterDownloadedPoolSync(st, cb.docs, {
+                  fieldId: v.fieldId as JournalAlertsPersistedState['activeFieldId'],
+                  issn: v.issn,
+                  query: v.query,
+                  rankFilter: v.rankFilter,
+                  statusFilter: v.statusFilter,
+                  yearMin: v.yearMinFilter,
+                  minCitations: v.minCitationsFilter,
+                  sortBy: v.sortBy,
+                })
+              : filterDownloadedPoolSync({ ...st, activeAlertId: id }, cb.docs, { fieldId: 'saved_alerts' });
+          },
           since
         ),
       });
