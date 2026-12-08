@@ -15,12 +15,13 @@ import {
   downloadTextFile,
   formatPoolAsBibtex,
   formatPoolAsCsv,
-  formatPoolAsMarkdownDigest,
   formatPoolAsRis,
 } from './journal_pool_export';
-import { saveJournalAlertsState } from './journal_pool_state';
+import { saveJournalAlertsState, saveJournalAlertsStateSoon } from './journal_pool_state';
+import { formatWeeklyDigestMarkdown, weeklyDigest } from './journal_radar';
 import {
   describePoolSyncFailure,
+  describePoolSyncSuccess,
   searchCrossrefJournalByTitle,
   syncAbdcAndNaturePoolInBackground,
 } from './journal_pool_sync';
@@ -70,7 +71,7 @@ export function wireJournalAlerts({
   searchEl?.addEventListener('input', () => {
     const pos = searchEl.selectionStart ?? searchEl.value.length;
     st.searchQuery = searchEl.value;
-    saveJournalAlertsState(st);
+    saveJournalAlertsStateSoon(st);
     renderInstant();
     const nextEl = container.querySelector<HTMLInputElement>('#jw-instant-search');
     if (nextEl) {
@@ -299,11 +300,7 @@ export function wireJournalAlerts({
     ui.syncingNow = false;
     cb.onBadgeChanged?.();
     cb.onToast(
-      res.failed
-        ? describePoolSyncFailure(res)
-        : res.addedCount > 0
-          ? `Synced ${res.addedCount} new Crossref papers into local pool (${res.totalPool} total)`
-          : `Local pool up to date (${res.totalPool} ABDC A*/A & Nature/Science articles saved)`
+      res.failed ? describePoolSyncFailure(res) : describePoolSyncSuccess(res)
     );
     if (container.isConnected) renderInstant();
   });
@@ -356,12 +353,18 @@ export function wireJournalAlerts({
     cb.onToast(`Exported ${filtered.length} filtered references to CSV (.csv)`);
   });
   container.querySelector('#jw-copy-digest')?.addEventListener('click', () => {
-    const md = formatPoolAsMarkdownDigest(filtered.slice(0, 25), st.rankFilter);
-    void copyTextReporting(md, 'Copied Markdown Literature Digest to clipboard', cb.onToast);
+    const md = formatWeeklyDigestMarkdown(weeklyDigest(st.localPool));
+    void copyTextReporting(md, 'Copied the weekly digest to the clipboard', cb.onToast);
   });
   container.querySelector('#jw-dl-digest')?.addEventListener('click', () => {
-    const md = formatPoolAsMarkdownDigest(filtered.slice(0, 25), st.rankFilter);
-    downloadTextFile('weekly_abdc_nature_digest.md', md, 'text/markdown;charset=utf-8');
+    const d = weeklyDigest(st.localPool);
+    downloadTextFile(`journal_digest_${d.toYmd}.md`, formatWeeklyDigestMarkdown(d), 'text/markdown;charset=utf-8');
+  });
+  container.querySelector('#jw-dl-digest-bib')?.addEventListener('click', () => {
+    const d = weeklyDigest(st.localPool);
+    const items = [...d.published, ...d.added];
+    downloadTextFile(`journal_digest_${d.toYmd}.bib`, formatPoolAsBibtex(items), 'application/x-bibtex');
+    cb.onToast(`Downloaded ${items.length} BibTeX entries from this week's digest`);
   });
 
   container.querySelector('#jw-mark-all-read')?.addEventListener('click', () => {

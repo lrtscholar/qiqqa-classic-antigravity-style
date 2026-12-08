@@ -5,12 +5,14 @@
 // every later filter, sort and facet runs offline in well under a millisecond, exactly like the
 // pre-downloaded ABDC / Nature / Science pool. No network code lives here.
 
+import { parseCrossrefResponse } from './metadata_resolve_core';
 import { doiUrl } from './doi_url';
 
-export type OpenSourceId = 'openalex' | 'semanticscholar' | 'arxiv' | 'pubmed' | 'unpaywall' | 'doi';
+export type OpenSourceId = 'openalex' | 'crossref' | 'semanticscholar' | 'arxiv' | 'pubmed' | 'unpaywall' | 'doi';
 
 export const OPEN_SOURCES: { id: OpenSourceId; label: string; license: string; needsEmail?: boolean }[] = [
   { id: 'openalex', label: 'OpenAlex', license: 'CC0 metadata' },
+  { id: 'crossref', label: 'Crossref', license: 'Crossref REST API (metadata is facts, no copyright)' },
   { id: 'semanticscholar', label: 'Semantic Scholar', license: 'S2 API (public)' },
   { id: 'arxiv', label: 'arXiv', license: 'arXiv API (CC0 metadata)' },
   { id: 'pubmed', label: 'PubMed', license: 'NCBI E-utilities (public domain)' },
@@ -380,4 +382,21 @@ export function buildOpenCitekey(w: Pick<OpenWork, 'authors' | 'year' | 'title'>
   const surname = (w.authors[0] ?? 'anon').trim().split(/\s+/).pop() ?? 'anon';
   const firstWord = w.title.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(' ').find((t) => t.length > 3) ?? '';
   return `${surname.toLowerCase().replace(/[^a-z0-9]/g, '')}${w.year ?? 'nd'}${firstWord}`;
+}
+
+/** Crossref `/works?query…` results as cache records (parsing shared with the reference look-up). */
+export function parseCrossrefWorksForCache(json: unknown, now = Date.now()): OpenWork[] {
+  return parseCrossrefResponse(json).map((w) =>
+    finalize({
+      ...base('crossref', now),
+      title: w.title,
+      authors: w.authors,
+      year: w.year,
+      venue: w.venue,
+      doi: w.doi,
+      url: w.doi ? doiUrl(w.doi) : w.url,
+      abstract: w.abstract,
+      citedBy: w.citedBy,
+    })
+  );
 }

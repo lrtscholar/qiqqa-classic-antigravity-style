@@ -1,6 +1,7 @@
 /target
 **/node_modules
 apps/desktop/dist
+apps/desktop/dist-web
 apps/desktop/src-tauri/target
 *.sqlite-shm
 *.sqlite-wal

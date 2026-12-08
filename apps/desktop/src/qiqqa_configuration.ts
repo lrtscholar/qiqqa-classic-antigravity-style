@@ -1,5 +1,6 @@
 // Clean-sheet port of Classic Qiqqa Configuration (`ConfigurationControl.xaml`, Shift+F1 — all 9 Classic sections + CPU Model Packs & Daemons).
 
+import { renderBookmarkletHelp } from './web_capture';
 import { type WatchFolderItem } from './bridge';
 import { renderDeepOcrConfigHtml, wireDeepOcrConfig } from './deep_ocr_settings_ui';
 import { icon } from './icons';
@@ -211,7 +212,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
                 Also accept the Zotero Connector (it cannot send a token, so any local program that claims to be it can save)
               </label>
             </div>`
-                : ''
+                : '<div id="cfg-web-capture"></div>'
             }
           </div>`
         )}
@@ -389,6 +390,8 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
   container.querySelector('#cfg-reset-banners')?.addEventListener('click', ctx.onResetDismissedBanners);
 
   container.querySelector('#cfg-test-cap')?.addEventListener('click', ctx.onTestBrowserCapture);
+  const webCapture = container.querySelector('#cfg-web-capture');
+  if (webCapture) renderBookmarkletHelp(webCapture, window.location.href);
   container.querySelector('#cfg-conn-copy')?.addEventListener('click', ctx.onCopyConnectorToken);
   container.querySelector('#cfg-conn-new')?.addEventListener('click', ctx.onRegenerateConnectorToken);
   container.querySelector<HTMLInputElement>('#cfg-conn-zotero')?.addEventListener('change', (e) =>

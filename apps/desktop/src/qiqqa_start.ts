@@ -8,7 +8,9 @@
 // Plus Reshapable / Movable / Floatable Right Sidebar via `mountAdaptiveSidebarStage`.
 import type { DocRecord, LibraryRecord } from './bridge';
 import { icon } from './icons';
-import { getSubscribedPreviewItems, loadJournalAlertsState, type JournalWorkItemDto } from './journal_alerts';
+import { type JournalWorkItemDto } from './journal_alerts';
+import { homeJournalPreview } from './journal_pool_sync';
+import { journalStateForEditing } from './journal_pool_state';
 import {
   escapeHtml,
   openLuceneSearchHelpModal,
@@ -116,8 +118,8 @@ export interface StartPageCtx {
 export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) {
   const s = ctx.sState;
   const hub = loadHomeHubState();
-  const journalState = loadJournalAlertsState();
-  const { unreadCount: unreadJournalCount } = getSubscribedPreviewItems(journalState, ctx.docs);
+  const journalState = journalStateForEditing();
+  const { unreadCount: unreadJournalCount } = homeJournalPreview(ctx.docs);
 
   const activeTodoCitekeys = new Set<string>(
     hub.todos

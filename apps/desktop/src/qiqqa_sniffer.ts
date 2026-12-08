@@ -1,11 +1,11 @@
 // Clean-sheet port of Classic Qiqqa BibTeX Sniffer (`GoogleBibTexSnifferControl.xaml`, Ctrl+B).
 
+import { fetchScholarlyJson } from './scholarly_fetch';
 import { crossrefItemToCandidate, type ScholarlySniffCandidate } from './crossref_core';
 import { isTauriRuntime, studioCasUrl, type DocRecord } from './bridge';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
 import { escapeHtml, formatDocBibtex, renderToolbarButtonHtml, type DocExtraUserMeta } from './qiqqa_widgets';
 import { getOrBuildSyntheticPdfBytes } from './synthetic_pdf';
-import { fetchScholarlyJson } from './scholarly_fetch';
 import { html, setHtml } from './html_util';
 
 // ============================================================================
@@ -60,8 +60,15 @@ export async function searchCrossref(
     });
     const used = new Set(existingCitekeys);
     return { candidates: (data.message?.items ?? []).map((it) => crossrefItemToCandidate(it, used)), error: null };
-  } catch {
-    return { candidates: [], error: 'Crossref could not be reached (offline or blocked)' };
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err);
+    // Say what actually went wrong: offline, a timeout, rate limiting and an error answer need different next steps.
+    const error = /^HTTP \d+/.test(why)
+      ? `Crossref answered with ${why}`
+      : /could not be reached|offline|fetch/i.test(why) || !why
+        ? 'Crossref could not be reached (offline or blocked)'
+        : `Crossref: ${why}`;
+    return { candidates: [], error };
   }
 }
 

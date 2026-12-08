@@ -1,5 +1,7 @@
 // Dock workspace rendering: split studio, Word/Sheet tabs, lazy v1.1 tabs and the per-tab pane renderer.
 
+import { userDocs } from './browser_library';
+import { lookupDetailsForIncompleteRecords, needsDetails } from './main_metadata_lookup';
 import { newId } from './new_id';
 import {
   createFlashcardFromExcerpt,
@@ -649,8 +651,8 @@ export function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' |
             doi: w.doi || '',
             title: w.title,
             authors: w.authors,
-            authors_display: w.authors.join(', '),
-            venue: w.venue || w.sources.join(', '),
+            authors_display: w.authors.join('; '),
+            venue: w.venue,
             issns: [],
             published_date: w.year ? String(w.year) : '',
             year: w.year ?? null,
@@ -663,6 +665,8 @@ export function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' |
           });
         },
         onToast: setToast,
+        incompleteCount: userDocs().filter(needsDetails).length,
+        onLookupIncomplete: () => void lookupDetailsForIncompleteRecords(),
       });
     } else {
       const [m, writerProFallback] = await Promise.all([

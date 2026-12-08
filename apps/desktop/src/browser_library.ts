@@ -1,0 +1,172 @@
+// Browser build: restores the user's library from this browser at start-up and saves it again
+// whenever it changes. Saving starts only after a successful restore, so a failed or slow load
+// can never make a save delete records the browser still holds.
+
+import { setToast, state } from './app_state';
+import { shell } from './app_shell';
+import { isTauriRuntime, type DocRecord } from './bridge';
+import {
+  browserStorageAvailable,
+  loadStoredDocs,
+  mergeRestoredDocs,
+  requestPersistentStorage,
+  saveStoredDocs,
+  idsDeletedByThisTab,
+  toStoredDoc,
+} from './browser_library_store';
+import { SEED_DOCUMENTS } from './data';
+
+const SEED_IDS = new Set(SEED_DOCUMENTS.map((d) => d.id));
+const CHECK_EVERY_MS = 5000;
+
+let restored = false;
+let lastFingerprint = '';
+let saving: Promise<void> | null = null;
+let lastErrorAt = 0;
+let askedPersist = false;
+/** Ids this tab has loaded or saved; only these can be deleted by a save from this tab. */
+let knownIds = new Set<string>();
+const channel: BroadcastChannel | null = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('folio-browser-library') : null;
+
+export type BrowserLibraryStatus = 'desktop' | 'unavailable' | 'loading' | 'ready' | 'failed';
+let status: BrowserLibraryStatus = isTauriRuntime() ? 'desktop' : 'loading';
+
+export function browserLibraryStatus(): BrowserLibraryStatus {
+  return status;
+}
+
+/** The records this browser keeps: everything except the built-in sample papers. */
+export function userDocs(docs: DocRecord[] = state.docs): DocRecord[] {
+  return docs.filter((d) => !SEED_IDS.has(d.id));
+}
+
+function fingerprintOf(docs: DocRecord[]): string {
+  return JSON.stringify(docs.map((d) => toStoredDoc(d, false)));
+}
+
+function fingerprint(): string {
+  return fingerprintOf(userDocs());
+}
+
+export async function startBrowserLibrary(): Promise<void> {
+  if (isTauriRuntime()) return;
+  if (!browserStorageAvailable()) {
+    status = 'unavailable';
+    setToast('This browser cannot store data for Folio Studio, so imports last only until the tab closes.');
+    return;
+  }
+  try {
+    const { docs, skipped } = await loadStoredDocs();
+    state.docs = mergeRestoredDocs(state.docs, docs as DocRecord[]);
+    // Only what the browser actually holds counts as saved: a file dropped while the library was
+    // still loading is in state.docs but not stored, so the fingerprint must not include it.
+    const storedIds = new Set(docs.map((d) => d.id));
+    knownIds = storedIds;
+    restored = true;
+    status = 'ready';
+    lastFingerprint = fingerprintOf(userDocs().filter((d) => storedIds.has(d.id)));
+    saveBrowserLibraryIfChanged();
+    if (docs.length || skipped) {
+      setToast(
+        `Loaded ${docs.length} reference${docs.length === 1 ? '' : 's'} saved in this browser.` +
+          (skipped ? ` ${skipped} damaged entr${skipped === 1 ? 'y was' : 'ies were'} skipped.` : '')
+      );
+      shell.renderApp();
+    }
+  } catch (err) {
+    status = 'failed';
+    setToast(
+      `This browser could not open its saved library (${err instanceof Error ? err.message : String(err)}). New imports stay only until the tab closes, and nothing saved earlier is touched.`
+    );
+    return;
+  }
+  window.setInterval(() => {
+    if (document.visibilityState === 'visible') saveBrowserLibraryIfChanged();
+  }, CHECK_EVERY_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') saveBrowserLibraryIfChanged();
+  });
+  window.addEventListener('pagehide', () => saveBrowserLibraryIfChanged());
+  // Another tab saved: take in the records it added and drop the ones it deleted.
+  channel?.addEventListener('message', (ev: MessageEvent<{ deleted?: string[] }>) => {
+    void refreshFromOtherTab(Array.isArray(ev.data?.deleted) ? ev.data.deleted : []);
+  });
+}
+
+async function refreshFromOtherTab(deleted: string[]): Promise<void> {
+  try {
+    const { docs } = await loadStoredDocs();
+    const hadUnsaved = fingerprint() !== lastFingerprint;
+    const gone = new Set(deleted);
+    const before = state.docs.length;
+    state.docs = mergeRestoredDocs(state.docs.filter((d) => !gone.has(d.id)), docs as DocRecord[]);
+    for (const d of docs) knownIds.add(d.id);
+    for (const id of gone) knownIds.delete(id);
+    // Keep unsaved edits of this tab pending; otherwise the merged list is what the browser holds.
+    if (!hadUnsaved) lastFingerprint = fingerprint();
+    if (state.docs.length !== before || gone.size) shell.renderApp();
+  } catch (err) {
+    // This tab's own records still save; only the other tab's changes are not shown yet.
+    setToast(
+      `Another tab changed your library, but this tab could not load the change (${err instanceof Error ? err.message : String(err)}). Reload to see it; nothing was lost.`
+    );
+  }
+}
+
+/** Saves when the records differ from the last save (cheap enough to call after any change). */
+export function saveBrowserLibraryIfChanged(): void {
+  if (!restored) return;
+  if (saving || fingerprint() === lastFingerprint) return; // a running save re-checks on the next tick
+  void saveBrowserLibraryNow();
+}
+
+export type BrowserSaveResult = { saved: true } | { saved: false; reason: string };
+
+function notSavedReason(): string {
+  if (status === 'unavailable') return 'this browser cannot store data for Folio Studio';
+  if (status === 'failed') return 'this browser could not open its saved library';
+  return 'the saved library is still loading';
+}
+
+/** Saves now and says whether it worked, so callers never claim a save that did not happen. */
+export function saveBrowserLibraryNow(): Promise<BrowserSaveResult> {
+  if (!restored) return Promise.resolve({ saved: false, reason: notSavedReason() });
+  // A save is running: wait for it, then save again so this caller's changes are included.
+  if (saving) return saving.then(() => saveBrowserLibraryNow());
+  const docs = userDocs();
+  const current = new Set(docs.map((d) => d.id));
+  const deleted = idsDeletedByThisTab(knownIds, current);
+  const snapshot = fingerprint();
+  const run: Promise<BrowserSaveResult> = saveStoredDocs(docs, deleted)
+    .then(async (written): Promise<BrowserSaveResult> => {
+      // Edits made while saving leave the fingerprint stale, so the next check saves them.
+      const unchanged = fingerprint() === snapshot;
+      for (const id of written) {
+        const d = state.docs.find((x) => x.id === id);
+        if (d) d.browserStoredPdf = true;
+      }
+      lastFingerprint = unchanged ? fingerprint() : snapshot;
+      knownIds = current;
+      channel?.postMessage({ deleted });
+      if (written.length && !askedPersist) {
+        askedPersist = true;
+        const kept = await requestPersistentStorage();
+        if (!kept) setToast('Saved in this browser. The browser may clear site data when space runs low, so export a backup now and then.');
+      }
+      return { saved: true };
+    })
+    .catch((err: unknown): BrowserSaveResult => {
+      const reason = err instanceof Error ? err.message : String(err);
+      const now = Date.now();
+      if (now - lastErrorAt > 30000) {
+        lastErrorAt = now;
+        setToast(`Could not save your library in this browser (${reason}). Your changes are still open in this tab.`);
+      }
+      return { saved: false, reason };
+    })
+    .finally(() => {
+      saving = null;
+    });
+  saving = run.then(() => undefined);
+  return run;
+}

@@ -1,5 +1,9 @@
 // Journal Watch background batch sync from Crossref and the Home Hub feed helpers.
 
+import { fetchScholarlyJson } from './scholarly_fetch';
+import { openAlexPoolUrl, parseOpenAlexPoolWorks } from './journal_radar';
+import { warmPoolIndex } from './journal_pool_index';
+import { libraryFacts, type LibraryFacts } from './journal_pool_filter';
 import { localYmd } from './date_local';
 import { desktopStep, isTauriRuntime, type DocRecord } from './bridge';
 import { describeDesktopError } from './desktop_step';
@@ -11,18 +15,79 @@ import {
 } from './journal_catalog';
 import {
   enrichPoolItem,
+  journalSavedGeneration,
   mergeWorksIntoLocalPool,
   OFFLINE_FLAGSHIP_JOURNAL_SEED,
   parseCrossrefWebviewPayload,
+  peekJournalAlertsState,
   saveJournalAlertsState,
 } from './journal_pool_state';
-import { fetchScholarlyJson } from './scholarly_fetch';
 
 // ============================================================================
 // Background Batch Downloader for ABDC A* / A + Nature & Science Journals
 // ============================================================================
 
-export type PoolSyncResult = { addedCount: number; totalPool: number; source: string; failed?: boolean; error?: string };
+export type PoolSyncResult = {
+  addedCount: number;
+  totalPool: number;
+  source: string;
+  failed?: boolean;
+  error?: string;
+  /** Articles OpenAlex added that Crossref did not have (abstracts and open-access links are merged too). */
+  openAlexAdded?: number;
+  openAlexError?: string;
+  /** Crossref failed but OpenAlex still synced: the sync succeeded with this note. */
+  crossrefError?: string;
+};
+
+const DAY_MS = 864e5;
+
+/** Rolling sync window: two weeks before the last sync (late-indexed articles), at most a year back. */
+export function poolSyncFromDate(lastSyncMs: number, now = Date.now()): string {
+  const yearAgo = now - 365 * DAY_MS;
+  const from = lastSyncMs > 0 ? Math.max(yearAgo, lastSyncMs - 14 * DAY_MS) : yearAgo;
+  return localYmd(new Date(from));
+}
+
+/**
+ * Second step of a sync: the same journals from OpenAlex, which often has the abstracts and
+ * open-access links Crossref lacks. Its failure never fails the sync; it is reported beside it.
+ */
+async function withOpenAlex(st: JournalAlertsPersistedState, issns: string[], fromDate: string, res: PoolSyncResult): Promise<PoolSyncResult> {
+  try {
+    const items = parseOpenAlexPoolWorks(await fetchScholarlyJson(openAlexPoolUrl(issns, fromDate)));
+    const { merged, addedCount } = mergeWorksIntoLocalPool(st.localPool, items, 'openalex-live');
+    st.localPool = merged;
+    saveJournalAlertsState(st);
+    return { ...res, addedCount: res.addedCount + addedCount, totalPool: merged.length, openAlexAdded: addedCount };
+  } catch (err) {
+    return { ...res, openAlexError: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** Crossref failed: OpenAlex alone can still bring the new articles in. */
+async function openAlexOnly(st: JournalAlertsPersistedState, issns: string[], fromDate: string, crossrefError: string): Promise<PoolSyncResult> {
+  const res = await withOpenAlex(st, issns, fromDate, { addedCount: 0, totalPool: st.localPool.length, source: 'openalex-live' });
+  if (res.openAlexError !== undefined) {
+    return { ...res, source: st.lastSyncSource, failed: true, error: `${crossrefError}; OpenAlex: ${res.openAlexError}` };
+  }
+  st.lastPoolSyncMs = Date.now();
+  st.lastSyncAddedCount = res.addedCount;
+  saveJournalAlertsState(st);
+  return { ...res, crossrefError };
+}
+
+/** The toast after a successful sync. */
+export function describePoolSyncSuccess(res: PoolSyncResult): string {
+  const oa = res.openAlexError
+    ? ` OpenAlex was not reachable (${res.openAlexError}), so abstracts may be missing.`
+    : res.crossrefError
+      ? ` Crossref failed (${res.crossrefError}), so these came from OpenAlex only.`
+      : '';
+  return res.addedCount > 0
+    ? `Added ${res.addedCount} new article${res.addedCount === 1 ? '' : 's'} from Crossref and OpenAlex (${res.totalPool} in your pool).${oa}`
+    : `Your pool is up to date (${res.totalPool} articles saved).${oa}`;
+}
 
 let activePoolSyncPromise: Promise<PoolSyncResult> | null = null;
 
@@ -52,6 +117,7 @@ export async function syncAbdcAndNaturePoolInBackground(
   activePoolSyncPromise = (async () => {
     try {
       const untilPubDate = localYmd(new Date(Date.now() + 30 * 86400000));
+      const fromPubDate = poolSyncFromDate(st.lastPoolSyncMs);
       // Representative high-velocity batch across Nature, Science, ABDC A* & ABDC A flagships
       const batchIssns =
         opts?.targetIssns && opts.targetIssns.length > 0
@@ -87,31 +153,34 @@ export async function syncAbdcAndNaturePoolInBackground(
             issns: batchIssns,
             query: null,
             container_title: null,
-            from_pub_date: '2025-01-01',
+            from_pub_date: fromPubDate,
             until_pub_date: untilPubDate,
             sort: 'published',
             rows: 50,
           },
         }, 'fetch the latest articles', () => {});
-        if (!rust.ok) {
-          return { addedCount: 0, totalPool: st.localPool.length, source: st.lastSyncSource, failed: true, error: rust.error };
-        }
+        if (!rust.ok) return openAlexOnly(st, batchIssns, fromPubDate, rust.error);
         const { merged, addedCount } = mergeWorksIntoLocalPool(st.localPool, rust.value, 'rust-live');
         st.localPool = merged;
         st.lastPoolSyncMs = Date.now();
         st.lastSyncAddedCount = addedCount;
         st.lastSyncSource = 'rust-live';
         saveJournalAlertsState(st);
-        return { addedCount, totalPool: st.localPool.length, source: 'rust-live' };
+        return withOpenAlex(st, batchIssns, fromPubDate, { addedCount, totalPool: st.localPool.length, source: 'rust-live' });
       }
 
       // 2. Try Direct Crossref Multi-ISSN Batch REST API
       const sel =
         'DOI,title,author,published,published-online,published-print,issued,container-title,volume,issue,page,abstract,URL,type,is-referenced-by-count,ISSN';
       const issnFilter = batchIssns.map((i) => `issn:${i}`).join(',');
-      const url = `https://api.crossref.org/works?filter=${issnFilter},type:journal-article,from-pub-date:2025-01-01,until-pub-date:${untilPubDate}&sort=published&order=desc&rows=50&select=${sel}`;
+      const url = `https://api.crossref.org/works?filter=${issnFilter},type:journal-article,from-pub-date:${fromPubDate},until-pub-date:${untilPubDate}&sort=published&order=desc&rows=50&select=${sel}`;
 
-      const data = await fetchScholarlyJson<unknown>(url, { timeoutMs: 7500 });
+      let data: unknown;
+      try {
+        data = await fetchScholarlyJson(url, { timeoutMs: 7500 });
+      } catch (err) {
+        return openAlexOnly(st, batchIssns, fromPubDate, `Crossref: ${err instanceof Error ? err.message : String(err)}`);
+      }
       const parsed = parseCrossrefWebviewPayload(data);
       if (parsed.length > 0) {
         const { merged, addedCount } = mergeWorksIntoLocalPool(
@@ -124,8 +193,10 @@ export async function syncAbdcAndNaturePoolInBackground(
         st.lastSyncAddedCount = addedCount;
         st.lastSyncSource = 'crossref-live';
         saveJournalAlertsState(st);
-        return { addedCount, totalPool: st.localPool.length, source: 'crossref-live' };
+        return withOpenAlex(st, batchIssns, fromPubDate, { addedCount, totalPool: st.localPool.length, source: 'crossref-live' });
       }
+      // Crossref answered with nothing new in the window: OpenAlex may still have articles.
+      return withOpenAlex(st, batchIssns, fromPubDate, { addedCount: 0, totalPool: st.localPool.length, source: 'crossref-live' });
     } catch (err) {
       // Offline or timed out: keep whatever real records earlier syncs downloaded, and tell the caller why.
       const error = err instanceof DOMException && err.name === 'AbortError' ? 'Crossref did not answer in time' : describeDesktopError(err);
@@ -134,6 +205,8 @@ export async function syncAbdcAndNaturePoolInBackground(
     return { addedCount: 0, totalPool: st.localPool.length, source: st.lastSyncSource };
   })().finally(() => {
     activePoolSyncPromise = null;
+    // The pool changed: rebuild its search index now rather than on the next keystroke.
+    warmPoolIndex(st.localPool);
   });
 
   return activePoolSyncPromise;
@@ -223,4 +296,24 @@ export function getSubscribedPreviewItems(
     totalPoolCount: pool.length,
     items: (unread.length > 0 ? unread : pool).slice(0, 8),
   };
+}
+
+let homePreview: {
+  generation: number;
+  library: LibraryFacts;
+  result: ReturnType<typeof getSubscribedPreviewItems>;
+} | null = null;
+
+/**
+ * Home's journal preview, worked out once per change to the saved journal state or the library.
+ * Home re-renders often; parsing and filtering the whole pool each time made it slow. The library
+ * is compared by its DOIs (libraryFacts), since records are added to the same array in place.
+ */
+export function homeJournalPreview(docs: DocRecord[]): ReturnType<typeof getSubscribedPreviewItems> {
+  const generation = journalSavedGeneration();
+  const library = libraryFacts(docs);
+  if (!homePreview || homePreview.generation !== generation || homePreview.library !== library) {
+    homePreview = { generation, library, result: getSubscribedPreviewItems(peekJournalAlertsState(), docs) };
+  }
+  return homePreview.result;
 }

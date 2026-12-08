@@ -14,12 +14,15 @@
     summary { cursor: pointer; min-height: 24px; line-height: 24px; }
     label { display: block; margin: 6px 0 4px; font-weight: 600; }
     input { width: 100%; box-sizing: border-box; padding: 6px; font-family: monospace; border: 1px solid #57524b; border-radius: 4px; }
+    label.check { display: flex; gap: 6px; align-items: center; font-weight: 400; margin: 0 0 8px; min-height: 24px; }
+    label.check input { width: auto; }
     .secondary { margin-top: 6px; background: #f1ebe1; color: #1b1917; border: 1px solid #57524b; }
   </style>
 </head>
 <body>
   <h1>Folio Studio Capture</h1>
   <div id="preview" class="meta">Scanning page metadata...</div>
+  <label class="check"><input type="checkbox" id="with-pdf" checked /> Also save the PDF (downloaded with your own login)</label>
   <button id="save-btn">Save Reference to Local Library</button>
   <div id="status" class="status" role="status"></div>
   <details id="token-box">

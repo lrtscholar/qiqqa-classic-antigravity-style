@@ -6,7 +6,11 @@
 
 import type { DocRecord } from './bridge';
 import { type JournalWorkItemDto } from './journal_catalog';
-import { loadJournalAlertsState } from './journal_pool_state';
+import { journalStateForEditing } from './journal_pool_state';
+import { filterDownloadedPoolSync } from './journal_pool_filter';
+import { warmPoolIndex } from './journal_pool_index';
+import { watchlistNewCounts } from './journal_radar';
+import { enhanceJournalStream, visitBoundary } from './journal_triage';
 import { wireJournalAlerts } from './journal_alerts_wiring';
 import { renderJournalAlertsView } from './journal_alerts_view';
 
@@ -32,7 +36,9 @@ export interface JournalAlertsUiState {
 }
 
 export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchCallbacks) {
-  const st = loadJournalAlertsState();
+  // An editable copy that shares the saved pool array, so the index warmed at start-up applies.
+  const st = journalStateForEditing();
+  warmPoolIndex(st.localPool);
   const selectedBatchDois = new Set<string>();
   // Per-render UI state shared by the markup and the event wiring.
   const ui: JournalAlertsUiState = { syncingNow: false, draftAlertInput: '', draftAuthorWatch: '', dirSearch: '' };
@@ -41,6 +47,18 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
     const filtered = renderJournalAlertsView({ cb, container, selectedBatchDois, st, ui });
 
     bindEvents(filtered);
+    if (st.subView === 'stream') {
+      const since = visitBoundary();
+      enhanceJournalStream(container, {
+        items: st.localPool,
+        st,
+        watchlistNew: watchlistNewCounts(
+          st,
+          (id) => filterDownloadedPoolSync({ ...st, activeAlertId: id }, cb.docs, { fieldId: 'saved_alerts' }),
+          since
+        ),
+      });
+    }
   };
 
   const bindEvents = (filtered: JournalWorkItemDto[]) => {

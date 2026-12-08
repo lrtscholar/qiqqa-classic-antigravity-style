@@ -8,6 +8,7 @@ import { wireDmPreviewTab } from './qiqqa_doc_metadata_preview';
 import { type DocExtraUserMeta, ensureDocExtraNormalized, formatDocBibtex } from './qiqqa_doc_extra';
 import type { PdfHighlightItem } from './qiqqa_doc_extra';
 import { readLocal, saveLocal } from './local_store';
+import { openWebSearch, recordSearchQuery } from './web_search_links';
 
 export interface DocumentMetadataPanelState {
   activeTab: 'properties' | 'annotations' | 'preview';
@@ -194,6 +195,9 @@ export function renderDocumentMetadataControlsPanel(
   host.querySelector('#dm-attach-vanilla')?.addEventListener('click', () => cb.onAttachFileToVanilla?.(doc));
   host.querySelector('#dm-bib-find')?.addEventListener('click', () => cb.onAutoFindBibtex(doc));
   host.querySelector('#dm-bib-sniffer')?.addEventListener('click', () => cb.onOpenSniffer(doc));
+  host.querySelector('#dm-bib-scholar')?.addEventListener('click', () => {
+    if (!openWebSearch('scholar', recordSearchQuery(doc.title, doc.authors_display))) cb.onToast('This record has no title to search for.');
+  });
   host.querySelector('#dm-bib-summary')?.addEventListener('click', () => {
     extra.rawBibtexOverride = undefined;
     if (!doc.citekey) {
