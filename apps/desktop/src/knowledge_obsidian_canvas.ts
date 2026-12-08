@@ -10,6 +10,7 @@ import type {
   PersistedKnowledgeSuitesState,
   VaultNote,
 } from './knowledge_types';
+import { canvasNodesFromDrop, readCanvasDrop } from './knowledge_canvas_drop';
 import { triggerTextDownload, uid } from './knowledge_util';
 
 export function wireObsidianCanvasControls({
@@ -20,7 +21,7 @@ export function wireObsidianCanvasControls({
   rerender,
   state,
 }: {
-  activeNote: VaultNote;
+  activeNote: VaultNote | undefined;
   ctx: KnowledgeSuiteCtx;
   host: HTMLElement;
   obs: ObsidianVaultState;
@@ -64,6 +65,7 @@ export function wireObsidianCanvasControls({
     });
 
     host.querySelector('#obs-canvas-add-note')?.addEventListener('click', () => {
+      if (!activeNote) return;
       activeBoard.nodes.push({
         id: uid('cnode'),
         type: 'file',
@@ -79,8 +81,11 @@ export function wireObsidianCanvasControls({
       rerender();
     });
 
-    host.querySelector('#obs-canvas-add-paper')?.addEventListener('click', () => {
-      const doc = ctx.docs[0];
+    host.querySelector<HTMLSelectElement>('#obs-canvas-add-paper')?.addEventListener('change', (ev) => {
+      const sel = ev.target as HTMLSelectElement;
+      const doc = ctx.docs.find((d) => d.id === sel.value);
+      sel.value = '';
+      if (!doc) return;
       activeBoard.nodes.push({
         id: uid('cnode'),
         type: 'link',
@@ -88,11 +93,41 @@ export function wireObsidianCanvasControls({
         y: 140 + (activeBoard.nodes.length % 4) * 35,
         width: 250,
         height: 135,
-        docId: doc?.id,
-        url: doc ? `folio://doc/${doc.id}` : 'https://arxiv.org',
+        docId: doc.id,
+        url: `folio://doc/${doc.id}`,
         color: '6',
       });
       saveSuiteState(state);
+      rerender();
+    });
+
+    // Drops from the Library, the Clipboard Manager, the vault sidebar, a browser or another app.
+    const dropViewport = host.querySelector<HTMLElement>('#obs-canvas-viewport');
+    dropViewport?.addEventListener('dragover', (ev) => {
+      if (!ev.dataTransfer) return;
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = 'copy';
+      dropViewport.classList.add('is-drop-target');
+    });
+    dropViewport?.addEventListener('dragleave', (ev) => {
+      if (ev.target === dropViewport) dropViewport.classList.remove('is-drop-target');
+    });
+    dropViewport?.addEventListener('drop', (ev) => {
+      dropViewport.classList.remove('is-drop-target');
+      if (!ev.dataTransfer) return;
+      ev.preventDefault();
+      const rect = dropViewport.getBoundingClientRect();
+      const scale = obs.canvasZoom || 1;
+      const x = (ev.clientX - rect.left - obs.canvasPanX) / scale;
+      const y = (ev.clientY - rect.top - obs.canvasPanY) / scale;
+      const nodes = canvasNodesFromDrop(readCanvasDrop(ev.dataTransfer), ctx.docs, obs.notes, x, y);
+      if (nodes.length === 0) {
+        ctx.onToast('Nothing on the canvas can be made from that drop. Drag papers, clips, notes, links or text.');
+        return;
+      }
+      activeBoard.nodes.push(...nodes);
+      saveSuiteState(state);
+      ctx.onToast(`Added ${nodes.length} card${nodes.length === 1 ? '' : 's'} to "${activeBoard.title}".`);
       rerender();
     });
 

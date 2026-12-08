@@ -1,18 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { INITIAL_MANUSCRIPT_BODY, INITIAL_NOTE_MARKDOWN, SEED_SRS_CARDS } from '../../src/data.ts';
+import { INITIAL_MANUSCRIPT_BODY } from '../../src/data.ts';
 import { countOwnCards, countOwnWords } from '../../src/home_counts.ts';
 import { dropSeededTodos, loadHomeHubState } from '../../src/qiqqa_start_hub_state.ts';
 
-test('Home word count leaves out the untouched sample note and manuscript', () => {
-  assert.equal(countOwnWords(INITIAL_NOTE_MARKDOWN, INITIAL_MANUSCRIPT_BODY), 0);
-  assert.equal(countOwnWords('my own three words', INITIAL_MANUSCRIPT_BODY), 4);
-  assert.equal(countOwnWords(INITIAL_NOTE_MARKDOWN, 'one two'), 2);
+test('Home word count is the vault notes plus the manuscript, without the sample manuscript', () => {
+  assert.equal(countOwnWords(0, INITIAL_MANUSCRIPT_BODY), 0);
+  assert.equal(countOwnWords(4, INITIAL_MANUSCRIPT_BODY), 4);
+  assert.equal(countOwnWords(3, 'one two'), 5);
 });
 
-test('Home due-card count leaves out the bundled sample cards', () => {
-  assert.equal(countOwnCards(SEED_SRS_CARDS), 0);
-  assert.equal(countOwnCards([...SEED_SRS_CARDS, { source_label: 'smith2020 p.4' }, {}]), 2);
+test('Home due-card count leaves out sample cards and cards not yet due', () => {
+  const now = 1_000_000;
+  assert.equal(
+    countOwnCards(
+      [
+        { source_label: 'Sample card · ye2022stochastic' },
+        { source_label: 'smith2020 p.4', due_at_ms: now - 1 },
+        { source_label: 'later', due_at_ms: now + 86_400_000 },
+        {},
+      ],
+      now
+    ),
+    2
+  );
 });
 
 test('Home starts with no to-dos and no invented focus time', () => {

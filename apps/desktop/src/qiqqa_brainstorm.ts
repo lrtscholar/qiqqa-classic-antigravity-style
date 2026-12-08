@@ -114,7 +114,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
 
         <div class="aug-toolbar-right">
           <div class="aug-search-border">
-            <input id="bs-search" class="aug-search-input" style="width:155px;" value="${escapeHtml(bs.searchQuery)}" placeholder="Search this Brainstorm..." />
+            <input id="bs-search" class="aug-search-input" aria-label="Search this Brainstorm" style="width:155px;" value="${escapeHtml(bs.searchQuery)}" placeholder="Search this Brainstorm..." />
           </div>
         </div>
       </div>

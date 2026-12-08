@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MemoryKeyValueStore, type StudioSuitesBundle } from '../../src/studio_vault_core.ts';
-import { SuiteVaultSync, type VaultSyncDeps } from '../../src/studio_vault_sync.ts';
+import { SuiteVaultSync, waitForVaultWrites, type VaultSyncDeps } from '../../src/studio_vault_sync.ts';
 
 function bundle(entries: Record<string, string>): StudioSuitesBundle {
   return { format: 'folio-studio-suites', version: 1, device_id: 'd', hlc: '', saved_at_ms: 1, entries };
@@ -130,4 +130,26 @@ test('a full restore may prune even before the vault loaded', async () => {
   const res = await h.sync.flush({ forcePrune: true });
   assert.equal(res.pruned, true);
   assert.equal(h.saves[0].prune, true);
+});
+
+test('writes wait for a late vault load and are allowed once it succeeds', async () => {
+  let resolveLoad!: (b: StudioSuitesBundle) => void;
+  const h = harness(() => new Promise((r) => (resolveLoad = r)));
+  const p = h.sync.hydrate(2500);
+  h.timeout();
+  await p;
+  const ready = waitForVaultWrites(h.sync, 5000);
+  resolveLoad(bundle({}));
+  assert.equal(await ready, true);
+});
+
+test('writes stay off when the late vault load never settles or the load failed', async () => {
+  const h = harness(() => new Promise(() => undefined));
+  const p = h.sync.hydrate(2500);
+  h.timeout();
+  await p;
+  assert.equal(await waitForVaultWrites(h.sync, 20), false);
+  const failed = harness(() => Promise.reject(new Error('disk')));
+  await failed.sync.hydrate(2500);
+  assert.equal(await waitForVaultWrites(failed.sync, 20), false);
 });

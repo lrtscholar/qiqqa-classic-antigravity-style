@@ -1,10 +1,10 @@
 // Notion database side-peek page editor, typed property modal and CSV/Markdown/JSON export and import.
 
-import { evaluateDbFormula, exportDbToCsv, exportDbToMarkdownTable, parseRfc4180Csv } from './knowledge_db_engine';
+import { cellDisplayText, exportDbToCsv, exportDbToMarkdownTable, parseRfc4180Csv } from './knowledge_db_engine';
 import { saveSuiteState } from './knowledge_state';
+import { openAddPropertyModal } from './knowledge_notion_props';
 import type {
   DbCellValue,
-  DbPropertyType,
   DbRowRecord,
   KnowledgeSuiteCtx,
   NotionSuiteState,
@@ -12,7 +12,7 @@ import type {
   ResearchDatabase,
   VaultNote,
 } from './knowledge_types';
-import { escapeHtml, triggerTextDownload, uid } from './knowledge_util';
+import { triggerTextDownload, uid } from './knowledge_util';
 
 export function wireNotionPeekDrawer({
   ctx,
@@ -105,12 +105,7 @@ export function wireNotionPeekDrawer({
       const rowTitle = String(peekRow.cells.title ?? 'Database Record');
       const propsBullets = db.properties
         .map((p) => {
-          const val =
-            p.type === 'formula'
-              ? evaluateDbFormula(db, peekRow, p).display
-              : Array.isArray(peekRow.cells[p.id])
-                ? (peekRow.cells[p.id] as string[]).join(', ')
-                : String(peekRow.cells[p.id] ?? '');
+          const val = cellDisplayText(db, peekRow, p);
           return `- **${p.name}**: ${val || '—'}`;
         })
         .join('\n');
@@ -162,74 +157,10 @@ export function wireNotionPropertyModal({
     });
   });
 
-  // + Add Typed Property Modal
-  const openAddPropertyModal = () => {
-    const backdrop = document.createElement('div');
-    backdrop.className = 'fks-modal-backdrop';
-    backdrop.innerHTML = `<div class="is-d84af8f fks-modal">
-      <h3 class="is-d462248">⚙️ Add Typed Property to "${escapeHtml(db.name)}"</h3>
-      <div class="is-be26537">
-        <label>Property Name<br/><input class="is-62e68e0 fks-input" id="modal-prop-name" placeholder="e.g. Reviewer Score, ArXiv URL, Days Left" /></label>
-        <label>Property Type<br/>
-          <select class="is-0466783 fks-select" id="modal-prop-type">
-            <option value="select">Select (Single Option)</option>
-            <option value="status">Status</option>
-            <option value="priority">Priority</option>
-            <option value="tags">Multi-Tags</option>
-            <option value="date">Date</option>
-            <option value="number">Number</option>
-            <option value="checkbox">Checkbox</option>
-            <option value="rating">Star Rating (1..5)</option>
-            <option value="paper_relation">@Paper Relation (links to ctx.docs)</option>
-            <option value="formula">Formula (daysUntil(...) or math)</option>
-          </select>
-        </label>
-        <label>Select Options (comma-separated, for Select/Status/Priority)<br/>
-          <input class="is-62e68e0 fks-input" id="modal-prop-opts" aria-label="Options, comma separated" value="Option A, Option B, Option C" />
-        </label>
-        <label>Formula Expression (when Type = Formula)<br/>
-          <input class="is-62e68e0 fks-input" id="modal-prop-formula" aria-label="Formula" value="daysUntil(Deadline)" />
-        </label>
-        <div class="is-4e6f070">
-          <button class="fks-btn" id="modal-prop-cancel">Cancel</button>
-          <button class="fks-btn fks-btn-primary" id="modal-prop-save">Add Property</button>
-        </div>
-      </div>
-    </div>`;
-    document.body.appendChild(backdrop);
-
-    backdrop.querySelector('#modal-prop-cancel')?.addEventListener('click', () => backdrop.remove());
-    backdrop.querySelector('#modal-prop-save')?.addEventListener('click', () => {
-      const name = (backdrop.querySelector<HTMLInputElement>('#modal-prop-name')?.value || '').trim();
-      const type = (backdrop.querySelector<HTMLSelectElement>('#modal-prop-type')?.value || 'select') as DbPropertyType;
-      const opts = (backdrop.querySelector<HTMLInputElement>('#modal-prop-opts')?.value || '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const formulaExpr = (backdrop.querySelector<HTMLInputElement>('#modal-prop-formula')?.value || '').trim();
-
-      if (!name) return;
-      const propId = uid('prop');
-      db.properties.push({
-        id: propId,
-        name,
-        type,
-        options: ['select', 'status', 'priority'].includes(type) ? opts : undefined,
-        formulaExpr: type === 'formula' ? formulaExpr : undefined,
-        aggregation: type === 'number' ? 'avg' : type === 'checkbox' ? 'percent_done' : 'none',
-      });
-      for (const r of db.rows) {
-        r.cells[propId] = type === 'checkbox' ? false : type === 'number' || type === 'rating' ? 0 : '';
-      }
-      saveSuiteState(state);
-      backdrop.remove();
-      ctx.onToast(`Added ${type} property "${name}"`);
-      rerender();
-    });
-  };
-
-  host.querySelector('#not-open-prop-modal')?.addEventListener('click', openAddPropertyModal);
-  host.querySelector('#not-add-prop-btn')?.addEventListener('click', openAddPropertyModal);
+  // + Add Typed Property dialog (relations and rollups included)
+  const openPropModal = () => openAddPropertyModal({ ctx, db, rerender, state });
+  host.querySelector('#not-open-prop-modal')?.addEventListener('click', openPropModal);
+  host.querySelector('#not-add-prop-btn')?.addEventListener('click', openPropModal);
 }
 
 export function wireNotionExportImport({
@@ -320,7 +251,7 @@ export function wireNotionExportImport({
           const prop = db.properties.find(
             (p) => p.name.toLowerCase() === h || p.id.toLowerCase() === h
           );
-          if (!prop || prop.type === 'formula') return;
+          if (!prop || prop.type === 'formula' || prop.type === 'rollup' || prop.type === 'relation') return;
           const cellStr = (vals[cIdx] ?? '').trim();
           if (prop.type === 'number' || prop.type === 'rating') {
             preset[prop.id] = parseFloat(cellStr) || 0;

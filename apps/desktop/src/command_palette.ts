@@ -153,6 +153,7 @@ export function openUniversalCommandPalette(opts: {
         ${icon('search', 17)}
         <input
           id="qcp-input"
+          aria-label="Search commands, preferences, themes, papers and tags"
           value="${query}"
           placeholder="Type any command, preference, theme, @paper, or #tag… (e.g. 'split', 'sepia', 'swap sidebar', 'matrix', 'crossref')"
           autocomplete="off"

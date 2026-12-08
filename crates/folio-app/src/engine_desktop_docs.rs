@@ -572,6 +572,12 @@ impl StudioEngine {
         Ok(folio_srs::export_cards_to_apkg_bytes(deck_name, &cards)?)
     }
 
+    /// Every live desktop card (suspended ones too) with its deck name, for the one-time move into
+    /// the Anki studio.
+    pub fn list_srs_cards_for_migration(&self) -> Result<Vec<(SrsCard, Option<String>)>> {
+        Ok(self.store.list_srs_cards_with_deck_names()?)
+    }
+
     /// Persists a Watch Folder specification onto `library_id` and returns the updated list.
     pub fn add_watch_folder(
         &mut self,

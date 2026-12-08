@@ -104,3 +104,96 @@ pub(crate) fn push_card_ankiconnect(
         .push_card_ankiconnect(addr, &deck_name, &card)
         .map_err(|e| e.to_string())
 }
+
+/// Writes the given notes as a real Anki `.apkg` package (schema-11 SQLite collection in a ZIP).
+#[tauri::command]
+pub(crate) fn export_anki_package(
+    notes: Vec<folio_srs::PackageNote>,
+    output_path: String,
+) -> Result<usize, String> {
+    let bytes = folio_srs::write_anki_package(&notes).map_err(|e| e.to_string())?;
+    fs::write(&output_path, &bytes).map_err(|e| e.to_string())?;
+    Ok(bytes.len())
+}
+
+/// Reads the notes of an Anki `.apkg` package without storing anything; the Anki studio merges them.
+#[tauri::command]
+pub(crate) fn read_anki_package(file_path: String) -> Result<folio_srs::PackageContents, String> {
+    let raw = fs::read(&file_path).map_err(|e| e.to_string())?;
+    folio_srs::read_anki_package(&raw).map_err(|e| e.to_string())
+}
+
+/// AnkiConnect actions the Anki studio may send. Anything else is refused, so the webview cannot
+/// use this proxy to delete notes or change Anki's settings.
+const ANKICONNECT_ACTIONS: &[&str] = &[
+    "version",
+    "deckNames",
+    "createDeck",
+    "addNotes",
+    "findNotes",
+    "notesInfo",
+    "updateNoteFields",
+    "updateNoteTags",
+];
+
+/// AnkiConnect fetches URLs and reads local paths named in a note's picture/audio/video lists;
+/// the Anki studio never sends those, so they are removed rather than passed on.
+fn strip_media_fetches(params: &mut serde_json::Value) {
+    let mut strip = |note: &mut serde_json::Value| {
+        if let Some(obj) = note.as_object_mut() {
+            for key in ["picture", "audio", "video"] {
+                obj.remove(key);
+            }
+        }
+    };
+    if let Some(notes) = params
+        .get_mut("notes")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        notes.iter_mut().for_each(&mut strip);
+    }
+    if let Some(note) = params.get_mut("note") {
+        strip(note);
+    }
+}
+
+/// Sends one AnkiConnect v6 request to Anki on this computer (127.0.0.1 only). Going through the
+/// desktop engine avoids the webview's CORS and CSP limits.
+#[tauri::command]
+pub(crate) fn ankiconnect_call(
+    action: String,
+    params: Option<serde_json::Value>,
+    port: Option<u16>,
+) -> Result<serde_json::Value, String> {
+    if !ANKICONNECT_ACTIONS.contains(&action.as_str()) {
+        return Err(format!("AnkiConnect action '{action}' is not allowed"));
+    }
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port.unwrap_or(8765)));
+    let mut payload = serde_json::json!({ "action": action, "version": 6 });
+    if let Some(mut p) = params {
+        strip_media_fetches(&mut p);
+        payload["params"] = p;
+    }
+    folio_srs::send_ankiconnect_request(addr, &payload).map_err(|e| e.to_string())
+}
+
+/// A desktop card with its deck name, for the one-time move into the Anki studio.
+#[derive(serde::Serialize)]
+pub(crate) struct MigrationCard {
+    card: SrsCard,
+    deck_name: Option<String>,
+}
+
+/// Every live desktop card, suspended ones included, with no limit.
+#[tauri::command]
+pub(crate) fn list_srs_cards_for_migration(
+    state: State<'_, AppState>,
+) -> Result<Vec<MigrationCard>, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    Ok(engine
+        .list_srs_cards_for_migration()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|(card, deck_name)| MigrationCard { card, deck_name })
+        .collect())
+}

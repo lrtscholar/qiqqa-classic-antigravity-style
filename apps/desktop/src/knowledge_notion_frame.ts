@@ -2,6 +2,7 @@
 
 import type { NotionSuiteState, ResearchDatabase } from './knowledge_types';
 import { escapeHtml } from './knowledge_util';
+import { DB_TEMPLATE_CHOICES } from './knowledge_db_templates';
 import { markHorizontalOverflow } from './scroll_cue';
 
 /** Writes the Notion database frame into the host. */
@@ -86,7 +87,11 @@ export function renderNotionFrame({
         <span>🗄️ Research Databases</span>
         <button class="fks-btn fks-btn-xs fks-btn-primary" id="not-new-db">+ Custom DB</button>
       </div>
-      <div class="is-5db90ce">
+      <select class="fks-select" id="not-new-from-template" aria-label="New database from a template">
+        <option value="">+ New from template…</option>
+        ${DB_TEMPLATE_CHOICES.map((t) => `<option value="${escapeHtml(t.key)}">${escapeHtml(t.icon)} ${escapeHtml(t.name)}</option>`).join('')}
+      </select>
+      <div style="display:flex;flex-direction:column;gap:3px;">
         ${notState.databases
           .map(
             (d) => `<div class="fks-note-item ${d.id === db.id ? 'is-active' : ''}" data-not-select-db="${escapeHtml(d.id)}">

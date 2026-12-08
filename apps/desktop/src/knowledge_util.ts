@@ -54,3 +54,6 @@ export function triggerTextDownload(filename: string, content: string, mime = 't
   a.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
+
+/** The deck new cards go to when no deck is chosen (Anki's "Default"). */
+export const DEFAULT_ANKI_DECK = 'Default';

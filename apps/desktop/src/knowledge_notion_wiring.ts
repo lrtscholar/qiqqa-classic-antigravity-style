@@ -1,5 +1,6 @@
 // Notion database wiring: database list, view switcher, filters, sorts, cell editing, kanban and calendar controls.
 
+import { setWipLimit, wipBlockedMessage, wipBlocks, wipLimitFor } from './knowledge_db_wip';
 import { saveSuiteState } from './knowledge_state';
 import type {
   DbAggregationKind,
@@ -228,11 +229,13 @@ export function wireNotionDbAndQueryControls({
 export function wireNotionCellEditors({
   db,
   host,
+  onToast,
   rerender,
   state,
 }: {
   db: ResearchDatabase;
   host: HTMLElement;
+  onToast?: (msg: string) => void;
   rerender: () => void;
   state: PersistedKnowledgeSuitesState;
 }) {
@@ -248,7 +251,15 @@ export function wireNotionCellEditors({
       } else if (prop.type === 'number') {
         row.cells[pid] = parseFloat((el as HTMLInputElement).value) || 0;
       } else {
-        row.cells[pid] = (el as HTMLInputElement | HTMLSelectElement).value;
+        const value = (el as HTMLInputElement | HTMLSelectElement).value;
+        // Work-in-progress limits hold in every view (table, peek), not only on the board.
+        const wip = wipBlocks(db, pid, value, row.id);
+        if (wip.blocked && wip.limit !== undefined && row.cells[pid] !== value) {
+          onToast?.(wipBlockedMessage(value, wip.limit));
+          rerender();
+          return;
+        }
+        row.cells[pid] = value;
       }
       saveSuiteState(state);
       rerender();
@@ -296,10 +307,12 @@ export function wireNotionKanbanAndCalendar({
   addNewRowAndPeek,
   db,
   host,
+  onToast,
   rerender,
   state,
 }: {
   addNewRowAndPeek: (preset?: Record<string, DbCellValue> | undefined) => void;
+  onToast: (msg: string) => void;
   db: ResearchDatabase;
   host: HTMLElement;
   rerender: () => void;
@@ -318,6 +331,35 @@ export function wireNotionKanbanAndCalendar({
     db.properties.find((p) => p.id === db.groupByPropId) ??
     db.properties.find((p) => p.type === 'status' || p.type === 'priority' || p.type === 'select');
 
+  const wipAllows = (column: string, rowId?: string): boolean => {
+    if (!activeGroupProp) return true;
+    const w = wipBlocks(db, activeGroupProp.id, column, rowId);
+    if (w.blocked && w.limit !== undefined) {
+      onToast(wipBlockedMessage(column, w.limit));
+      return false;
+    }
+    return true;
+  };
+
+  host.querySelectorAll<HTMLElement>('[data-kanban-wip]').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (!activeGroupProp) return;
+      const column = btn.dataset.kanbanWip || '';
+      const cur = wipLimitFor(db, activeGroupProp.id, column);
+      const answer = window.prompt(`WIP limit for "${column}" (a whole number; leave empty for no limit):`, cur ? String(cur) : '');
+      if (answer === null) return;
+      const n = parseInt(answer.trim(), 10);
+      if (answer.trim() && (!Number.isFinite(n) || n < 1)) {
+        onToast('A WIP limit is a whole number of 1 or more.');
+        return;
+      }
+      setWipLimit(db, activeGroupProp.id, column, answer.trim() ? n : null);
+      saveSuiteState(state);
+      rerender();
+    });
+  });
+
   host.querySelectorAll<HTMLElement>('[data-kanban-drop-col]').forEach((colEl) => {
     colEl.addEventListener('dragover', (ev) => {
       ev.preventDefault();
@@ -328,6 +370,7 @@ export function wireNotionKanbanAndCalendar({
       const rid = draggedKanbanRowId || ev.dataTransfer?.getData('text/plain') || '';
       const row = db.rows.find((r) => r.id === rid);
       if (row && activeGroupProp) {
+        if (!wipAllows(targetColVal, row.id)) return;
         row.cells[activeGroupProp.id] = targetColVal;
         saveSuiteState(state);
         rerender();
@@ -341,6 +384,7 @@ export function wireNotionKanbanAndCalendar({
       const [rid, nextCol] = (btn.dataset.kanbanMove || '').split('::');
       const row = db.rows.find((r) => r.id === rid);
       if (row && activeGroupProp) {
+        if (!wipAllows(nextCol, row.id)) return;
         row.cells[activeGroupProp.id] = nextCol;
         saveSuiteState(state);
         rerender();
@@ -351,6 +395,7 @@ export function wireNotionKanbanAndCalendar({
   host.querySelectorAll<HTMLElement>('[data-kanban-add]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const colVal = btn.dataset.kanbanAdd || '';
+      if (!wipAllows(colVal)) return;
       const preset: Record<string, DbCellValue> = {};
       if (activeGroupProp) preset[activeGroupProp.id] = colVal;
       addNewRowAndPeek(preset);

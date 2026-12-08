@@ -2,12 +2,14 @@
 
 import type { DocRecord } from './bridge';
 import type { VaultNote, ZettelStatus } from './knowledge_types';
+import { customPropsYaml, readYamlPropLine, RESERVED_PROP_KEYS } from './knowledge_note_props';
 
 export function serializeNoteToMarkdownWithYaml(note: VaultNote): string {
   const fm = note.frontmatter;
   const tagsYaml = `[${fm.tags.map((t) => `"${t}"`).join(', ')}]`;
   const aliasesYaml = `[${fm.aliases.map((a) => `"${a}"`).join(', ')}]`;
-  return `---\ntitle: "${note.title.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"\nstatus: ${fm.status}\ncitekey: "${fm.citekey}"\ntags: ${tagsYaml}\naliases: ${aliasesYaml}\n---\n\n${note.body}`;
+  const custom = customPropsYaml(note);
+  return `---\ntitle: "${note.title.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"\nstatus: ${fm.status}\ncitekey: "${fm.citekey}"\ntags: ${tagsYaml}\naliases: ${aliasesYaml}\n${custom ? `${custom}\n` : ''}---\n\n${note.body}`;
 }
 
 function parseYamlListValue(raw: string): string[] {
@@ -27,10 +29,16 @@ export function applyRawYamlFrontmatterToNote(note: VaultNote, rawFullMd: string
   }
   const yamlBlock = match[1];
   note.body = match[2];
+  // Custom properties are whatever the YAML now lists; types the user chose are kept by key.
+  note.frontmatter.props = {};
   for (const line of yamlBlock.split(/\r?\n/)) {
     const kv = /^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/.exec(line.trim());
     if (!kv) continue;
     const key = kv[1].toLowerCase();
+    if (!RESERVED_PROP_KEYS.has(key)) {
+      readYamlPropLine(note, kv[1], kv[2]);
+      continue;
+    }
     const rawVal = kv[2].trim();
     // Double-quoted YAML strings may contain \" and \\ escapes (the serializer writes them).
     const val = /^".*"$/.test(rawVal)
@@ -47,6 +55,12 @@ export function applyRawYamlFrontmatterToNote(note: VaultNote, rawFullMd: string
     } else if (key === 'aliases') {
       note.frontmatter.aliases = parseYamlListValue(kv[2]);
     }
+  }
+  const types = note.frontmatter.propTypes ?? {};
+  for (const k of Object.keys(types)) if (!(k in note.frontmatter.props)) delete types[k];
+  if (Object.keys(note.frontmatter.props).length === 0) {
+    delete note.frontmatter.props;
+    delete note.frontmatter.propTypes;
   }
 }
 

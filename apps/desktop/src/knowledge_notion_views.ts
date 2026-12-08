@@ -1,6 +1,7 @@
 // Notion database view markup: table, kanban, calendar, gantt, gallery and list bodies, plus the side-peek drawer.
 
 import { computeColumnAggregation, evaluateDbFormula } from './knowledge_db_engine';
+import { wipCount, wipLimitFor } from './knowledge_db_wip';
 import { renderObsidianMarkdownToHtml } from './knowledge_markdown';
 import type {
   DbAggregationKind,
@@ -41,14 +42,14 @@ export function renderNotionViewBodyHtml({
       <table class="fks-table">
         <thead>
           <tr>
-            ${db.properties.map((p) => `<th>${escapeHtml(p.name)} <span class="is-de46814">(${p.type})</span></th>`).join('')}
-            <th class="is-8d5f089"></th>
+            ${db.properties.map((p) => `<th>${escapeHtml(p.name)} <span style="font-weight:400;font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">(${p.type})</span>${p.id === 'title' ? '' : ` <button class="fks-btn fks-btn-xs" data-db-prop-menu="${escapeHtml(p.id)}" aria-label="Rename or delete ${escapeHtml(p.name)}" title="Rename or delete this property">⋯</button>`}</th>`).join('')}
+            <th style="width:42px;"></th>
           </tr>
         </thead>
         <tbody>
           ${
             visibleRows.length === 0
-              ? `<tr><td colspan="${db.properties.length + 1}" class="is-b5c30ee">No rows match active filters. Click <b>+ New Row</b> to add one.</td></tr>`
+              ? `<tr><td colspan="${db.properties.length + 1}" style="color:var(--q-muted);text-align:center;padding:18px;">${db.rows.length === 0 ? 'No rows yet. Click <b>+ Row</b> to add the first one.' : 'No rows match the active filters.'}</td></tr>`
               : visibleRows
                   .map(
                     (r) => `<tr>
@@ -98,10 +99,16 @@ export function renderNotionViewBodyHtml({
           const cards = visibleRows.filter((r) =>
             groupProp ? String(r.cells[groupProp.id] ?? '') === colVal : true
           );
-          return `<div class="fks-kanban-col" data-kanban-drop-col="${escapeHtml(colVal)}">
-            <div class="is-0e55e1b">
+          const total = groupProp ? wipCount(db, groupProp.id, colVal) : cards.length;
+          const limit = groupProp ? wipLimitFor(db, groupProp.id, colVal) : undefined;
+          const wipCls = limit === undefined ? '' : total > limit ? 'is-over-wip' : total === limit ? 'is-at-wip' : '';
+          return `<div class="fks-kanban-col ${wipCls}" data-kanban-drop-col="${escapeHtml(colVal)}">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;font-weight:700;font-size:12px;">
               <span>${escapeHtml(colVal)}</span>
-              <span class="fks-badge" title="Work-In-Progress Count">WIP ${cards.length}</span>
+              <span style="display:inline-flex;gap:3px;align-items:center;">
+                <span class="fks-badge ${limit !== undefined && total > limit ? 'fks-badge-danger' : limit !== undefined && total === limit ? 'fks-badge-warn' : ''}" title="${limit === undefined ? 'Cards in this column (no WIP limit)' : `Cards in this column / WIP limit${total > limit ? ' (over the limit)' : ''}`}" data-kanban-wip-count="${escapeHtml(colVal)}">${total}${limit === undefined ? '' : ` / ${limit}`}</span>
+                ${groupProp ? `<button class="fks-btn fks-btn-xs" data-kanban-wip="${escapeHtml(colVal)}" aria-label="Set the WIP limit for ${escapeHtml(colVal)}" title="Set the WIP limit for ${escapeHtml(colVal)}">⚙</button>` : ''}
+              </span>
             </div>
             ${cards
               .map((r) => {

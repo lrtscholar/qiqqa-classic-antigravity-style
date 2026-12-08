@@ -16,7 +16,7 @@ import {
 } from './studio_vault_core';
 import { escapeHtml, openStudioModal } from './ui_modal';
 import { loadLocalJson, onLocalStoreChange, readLocal, removeLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
-import { SuiteVaultSync, type HydrationState } from './studio_vault_sync';
+import { SuiteVaultSync, waitForVaultWrites, type HydrationState } from './studio_vault_sync';
 import { invalidateSuiteBackups, renderSuiteBackups } from './studio_vault_backups';
 
 export type VaultSyncPhase = 'browser-local' | 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
@@ -107,6 +107,15 @@ export async function hydrateSuitesFromNativeVault(timeoutMs = 2500): Promise<{ 
     emitStatus();
   }
   return res;
+}
+
+/**
+ * True once this window holds the vault's suites, so a save cannot overwrite vault data the window
+ * never loaded. After a timeout it waits up to waitMs for the late load; otherwise it answers false.
+ */
+export async function vaultReadyForWrites(waitMs = 15000): Promise<boolean> {
+  if (!isTauriRuntime()) return true;
+  return waitForVaultWrites(getVaultSync(), waitMs);
 }
 
 /**

@@ -177,6 +177,7 @@ export function executeDataviewQueryHtml(
           links: outlinks,
           'file.mtime': n.updatedAt.slice(0, 10),
           'file.folder': n.folder,
+          ...Object.fromEntries(Object.entries(n.frontmatter.props ?? {}).map(([k, v]) => [k.toLowerCase(), v])),
         },
       });
     }
