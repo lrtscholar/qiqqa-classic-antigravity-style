@@ -25,7 +25,7 @@ import {
 import { collectSuiteEntries } from './studio_vault_core';
 import { getLoadedSuite, withSuite } from './suite_loader';
 import { escapeHtml, openStudioModal } from './ui_modal';
-import { saveLocalJson } from './local_store';
+import { saveLocal, saveLocalJson } from './local_store';
 
 const BUS_KEY = 'folio_research_bus_v1';
 
@@ -177,7 +177,7 @@ async function propagate(events: ResearchEvent[]) {
     const targets: string[] = [];
     if (rules.citekeyRewrite) {
       const { changed, total } = rewriteCitekeyAcrossPayloads(collectSuiteEntries(localStorage), ev.from, ev.to);
-      for (const [k, v] of Object.entries(changed)) localStorage.setItem(k, v);
+      for (const [k, v] of Object.entries(changed)) saveLocal(k, v, `the renamed citekey @${ev.to}`);
       const mem = ctx.rewriteInMemoryCitekey(ev.from, ev.to);
       getLoadedSuite('knowledge')?.invalidateKnowledgeSuiteCache();
       getLoadedSuite('shelf3d')?.invalidateShelf3dCache();

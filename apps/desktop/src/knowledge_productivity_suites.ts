@@ -33,6 +33,7 @@ export {
   getKnowledgeSuiteSummaryMetrics,
   hasLiteratureNoteForDoc,
 } from './knowledge_actions';
+import { saveLocalJson } from './local_store';
 export type { KnowledgeSubSuite, KnowledgeSuiteCtx, DocHighlightSnippet } from './knowledge_types';
 // ============================================================================
 // TOP-LEVEL SUITE SHELL & INTERACTIVE 108-FEATURE CATALOG MODAL
@@ -237,8 +238,8 @@ export function renderKnowledgeProductivitySuiteTab(
       try {
         const parsed = JSON.parse(await file.text()) as Partial<PersistedKnowledgeSuitesState>;
         if (parsed.obsidian && parsed.notion && parsed.anki) {
+          if (!saveLocalJson(STORAGE_KEY, { ...state, ...parsed, version: 1 }, 'the restored Knowledge Suites snapshot')) return;
           invalidateKnowledgeSuiteCache();
-          localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, ...parsed, version: 1 }));
           const restored = loadSuiteState();
           ctx.onMutateSrsCards?.([...restored.anki.cards]);
           ctx.onToast('Restored complete Knowledge Suites snapshot.');

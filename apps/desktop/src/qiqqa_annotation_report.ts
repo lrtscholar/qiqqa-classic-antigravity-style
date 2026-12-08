@@ -12,6 +12,7 @@ import {
   type DocExtraUserMeta,
 } from './qiqqa_widgets';
 import { formatSingleAuthorShort } from './qiqqa_incite';
+import { copyTextReporting } from './copy_text';
 
 // ============================================================================
 // 4. QIQQA ANNOTATION REPORT OPTIONS MODAL & VIEWER TAB
@@ -249,7 +250,8 @@ export function renderAnnotationReportViewerTab(
   getExtra: (d: DocRecord) => DocExtraUserMeta,
   onOpenDocAtPage: (docId: string, page: number) => void,
   onExportMarkdown: () => void,
-  onSendToWord: (docs: DocRecord[]) => void
+  onSendToWord: (docs: DocRecord[]) => void,
+  onToast: (message: string) => void = () => {}
 ) {
   container.innerHTML = `
     <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
@@ -441,7 +443,8 @@ export function renderAnnotationReportViewerTab(
   );
   container.querySelectorAll<HTMLButtonElement>('[data-rep-copy-cite]').forEach((btn) =>
     btn.addEventListener('click', () => {
-      navigator.clipboard?.writeText(btn.dataset.repCopyCite!).catch(() => {});
+      const cite = btn.dataset.repCopyCite!;
+      void copyTextReporting(cite, `Copied ${cite} to clipboard`, onToast);
     })
   );
 }

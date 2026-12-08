@@ -5,6 +5,7 @@ import { loadAppearanceSettings, saveAppearanceSettings } from './theme_and_layo
 import { scrollReaderToPage } from './qiqqa_reader_nav';
 import { deepOcrMenuItems, triggerLocalOcr } from './qiqqa_reader_ocr';
 import type { ReaderSession } from './qiqqa_reader_types';
+import { copyTextReporting } from './copy_text';
 
 export function wireSplitControls(rv: ReaderSession) {
   const { container, ctx, doc, rs } = rv;
@@ -201,16 +202,14 @@ export function wireToolbarMenus(rv: ReaderSession) {
         iconName: 'copy',
         onClick: () => {
           const snip = `${doc.authors_display} (${doc.year ?? 'n.d.'}). ${doc.title}. ${doc.venue || ''}`;
-          navigator.clipboard?.writeText(snip).catch(() => {});
-          ctx.onToast('Copied formatted citation snippet to clipboard');
+          void copyTextReporting(snip, 'Copied formatted citation snippet to clipboard', ctx.onToast);
         },
       },
       {
         label: 'Copy BibTeX \\cite{key} to Clipboard',
         iconName: 'copy',
         onClick: () => {
-          navigator.clipboard?.writeText(`\\cite{${doc.citekey}}`).catch(() => {});
-          ctx.onToast(`Copied \\cite{${doc.citekey}} to clipboard`);
+          void copyTextReporting(`\\cite{${doc.citekey}}`, `Copied \\cite{${doc.citekey}} to clipboard`, ctx.onToast);
         },
       },
     ]);
@@ -533,8 +532,7 @@ export function wireCompanionAndMiscMenu(rv: ReaderSession) {
         iconName: 'notes',
         onClick: () => {
           void extractFullDocumentTextFromProxy(rv).then((txt) => {
-            navigator.clipboard?.writeText(txt).catch(() => {});
-            ctx.onToast('Copied full extracted PDF/OCR text to clipboard');
+            void copyTextReporting(txt, 'Copied full extracted PDF/OCR text to clipboard', ctx.onToast);
           });
         },
       },

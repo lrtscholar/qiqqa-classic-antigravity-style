@@ -10,6 +10,7 @@ import {
   type DocExtraUserMeta,
   type DocumentMetadataPanelState,
 } from './qiqqa_widgets';
+import { copyTextReporting } from './copy_text';
 
 // ============================================================================
 // 1. QIQQA INCITE (`InCiteControl.xaml` + `PopupInCite` + `ClusterEditor` + `CSLEditor`)
@@ -611,10 +612,10 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
     }
     const formatted = formatClusterPreview(items, ctx.docs, ctx.cslStyle, narrative);
     const keys = items.map((i) => i.citekey);
-    navigator.clipboard?.writeText(formatted).catch(() => {});
     if (copyOnly) {
-      ctx.onToast(`Copied citation snippet "${formatted}" to clipboard`);
+      void copyTextReporting(formatted, `Copied citation snippet "${formatted}" to clipboard`, ctx.onToast);
     } else {
+      // Inserting also copies, and says whether the clipboard accepted it.
       ctx.onInsertCitationIntoWord(formatted, keys);
     }
   };
@@ -1076,7 +1077,7 @@ export function openPopupInCiteModal(
         cslStyle,
         separateAuthor
       );
-      navigator.clipboard?.writeText(formatted).catch(() => {});
+      // onCite inserts and copies the citation, and reports whether the copy worked.
       onCite(formatted, [d.citekey]);
       closePopup();
     };

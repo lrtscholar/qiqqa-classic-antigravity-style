@@ -771,10 +771,7 @@ export function renderQiqqaConfigTab(container: HTMLElement) {
     onCopyConnectorToken: () => {
       const token = state.connectorSettings?.token;
       if (!token) return;
-      void navigator.clipboard
-        .writeText(token)
-        .then(() => setToast('Copied the connector token. Paste it into the extension.'))
-        .catch(() => setToast('Could not copy. Select the token and copy it by hand.'));
+      void copyTextReporting(token, 'Copied the connector token. Paste it into the extension.', setToast);
     },
     onRegenerateConnectorToken: async () => {
       if (!window.confirm('Make a new connector token? The extension stops saving until you paste the new token into it.')) return;
