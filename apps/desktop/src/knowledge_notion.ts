@@ -74,31 +74,31 @@ export function renderNotionSubSuite(
     const aria = `aria-label="${escapeHtml(prop.name)}"`;
 
     if (prop.type === 'title') {
-      return `<div style="display:flex;align-items:center;gap:5px;min-width:210px;">
-        <input class="fks-input" data-db-cell="${rid}::${pid}" ${aria} value="${escapeHtml(String(val ?? ''))}" title="${escapeHtml(String(val ?? ''))}" style="flex:1;min-width:0;font-weight:600;border-color:transparent;background:transparent;text-overflow:ellipsis;" />
-        <button class="fks-btn fks-btn-xs" data-db-peek="${rid}" title="Open Side-Peek Page" style="flex:0 0 auto;">◧ Peek</button>
+      return `<div class="is-f348d08">
+        <input class="is-c936659 fks-input" data-db-cell="${rid}::${pid}" ${aria} value="${escapeHtml(String(val ?? ''))}" title="${escapeHtml(String(val ?? ''))}" />
+        <button class="is-ac6ea07 fks-btn fks-btn-xs" data-db-peek="${rid}" title="Open Side-Peek Page">◧ Peek</button>
       </div>`;
     }
     if (prop.type === 'status' || prop.type === 'priority' || prop.type === 'select') {
       const opts = prop.options || [];
       const current = String(val ?? '');
-      return `<select class="fks-select" data-db-cell="${rid}::${pid}" ${aria} style="min-width:115px;">
+      return `<select class="is-59933d1 fks-select" data-db-cell="${rid}::${pid}" ${aria}>
         <option value="">—</option>
         ${opts.map((o) => `<option value="${escapeHtml(o)}" ${o === current ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}
       </select>`;
     }
     if (prop.type === 'date') {
-      return `<input type="date" class="fks-input" data-db-cell="${rid}::${pid}" ${aria} value="${escapeHtml(String(val ?? '').slice(0, 10))}" style="width:128px;" />`;
+      return `<input type="date" class="is-8680e35 fks-input" data-db-cell="${rid}::${pid}" ${aria} value="${escapeHtml(String(val ?? '').slice(0, 10))}" />`;
     }
     if (prop.type === 'number') {
-      return `<input type="number" step="any" class="fks-input" data-db-cell="${rid}::${pid}" ${aria} value="${escapeHtml(String(val ?? 0))}" style="width:86px;" />`;
+      return `<input type="number" step="any" class="is-9aaf1c9 fks-input" data-db-cell="${rid}::${pid}" ${aria} value="${escapeHtml(String(val ?? 0))}" />`;
     }
     if (prop.type === 'checkbox') {
-      return `<div style="text-align:center;"><input type="checkbox" data-db-cell="${rid}::${pid}" ${aria} ${val === true ? 'checked' : ''} style="cursor:pointer;width:15px;height:15px;" /></div>`;
+      return `<div class="is-91a8701"><input type="checkbox" data-db-cell="${rid}::${pid}" ${aria} ${val === true ? 'checked' : ''} class="is-2be8968" /></div>`;
     }
     if (prop.type === 'rating') {
       const stars = Math.max(0, Math.min(5, Number(val) || 0));
-      return `<div style="white-space:nowrap;">${[1, 2, 3, 4, 5]
+      return `<div class="is-86abdab">${[1, 2, 3, 4, 5]
         .map(
           (n) =>
             `<span data-db-star="${rid}::${pid}::${n}" style="cursor:pointer;font-size:14px;color:${n <= stars ? 'var(--q-star)' : 'var(--q-muted)'};">★</span>`
@@ -108,8 +108,8 @@ export function renderNotionSubSuite(
     if (prop.type === 'paper_relation') {
       const docId = String(val ?? '');
       const matched = ctx.docs.find((d) => d.id === docId);
-      return `<div style="display:flex;align-items:center;gap:4px;min-width:150px;">
-        <select class="fks-select" data-db-cell="${rid}::${pid}" style="max-width:135px;">
+      return `<div class="is-73460ab">
+        <select class="is-2104f57 fks-select" data-db-cell="${rid}::${pid}">
           <option value="">Link @Paper…</option>
           ${ctx.docs.map((d) => `<option value="${escapeHtml(d.id)}" ${d.id === docId ? 'selected' : ''}>@${escapeHtml(d.citekey || d.id.slice(0, 8))} — ${escapeHtml(d.title.slice(0, 26))}</option>`).join('')}
         </select>
@@ -130,7 +130,7 @@ export function renderNotionSubSuite(
     }
     if (prop.type === 'tags') {
       const arr = Array.isArray(val) ? val : String(val ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-      return `<input class="fks-input" data-db-tags="${rid}::${pid}" ${aria} value="${escapeHtml(arr.join(', '))}" placeholder="tag1, tag2" style="min-width:120px;" />`;
+      return `<input class="is-651945a fks-input" data-db-tags="${rid}::${pid}" ${aria} value="${escapeHtml(arr.join(', '))}" placeholder="tag1, tag2" />`;
     }
     return `<span>${escapeHtml(String(val ?? ''))}</span>`;
   };

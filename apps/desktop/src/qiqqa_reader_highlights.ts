@@ -110,20 +110,20 @@ export function openHighlightInspectorPopover(
   pop.style.width = '330px';
   pop.style.padding = '8px';
   setHtml(pop, html`
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-      <strong style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">Highlight (p.${hl.page} · ${hl.semanticLabel})</strong>
+    <div class="is-02617c9">
+      <strong class="is-f1974a4">Highlight (p.${hl.page} · ${hl.semanticLabel})</strong>
       <button aria-label="Save &amp; Close" class="dtl-tab-close" id="hlp-close" title="Save &amp; Close (Esc)">✕</button>
     </div>
-    <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:7px;">
+    <div class="is-c6b006f">
       ${QIQQA_HIGHLIGHT_COLOURS.map(
         (c) =>
           html`<button class="q-hl-swatch ${hl.color.toLowerCase() === c.hex.toLowerCase() ? 'active' : ''}" data-hlp-col="${c.hex}" data-hlp-lbl="${c.semanticLabel}" style="background:${c.hex};border-color:${c.borderHex};width:20px;height:20px;" title="${c.name} — ${c.semanticLabel}"></button>`
       )}
     </div>
-    <input id="hlp-comment" value="${hl.comment}" placeholder="Add highlight note / comment..." style="width:100%;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-bottom:5px;" />
-    <input id="hlp-tags" value="${hl.tags.join('; ')}" placeholder="Annotation tags (semicolon-separated)..." style="width:100%;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-bottom:6px;" />
-    <div style="display:flex;align-items:center;gap:4px;margin-bottom:7px;">
-      <select id="hlp-matrix-col" style="flex:1;font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:3px 5px;border:1px solid var(--q-veryverydark);border-radius:3px;">
+    <input id="hlp-comment" value="${hl.comment}" placeholder="Add highlight note / comment..." class="is-8f21999" />
+    <input id="hlp-tags" value="${hl.tags.join('; ')}" placeholder="Annotation tags (semicolon-separated)..." class="is-96d4df2" />
+    <div class="is-f13c7e1">
+      <select id="hlp-matrix-col" class="is-018e490">
         <option value="col_objective">Matrix: Research Objective</option>
         <option value="col_method">Matrix: Methodology / Design</option>
         <option value="col_dataset">Matrix: Dataset / Sample</option>
@@ -133,10 +133,10 @@ export function openHighlightInspectorPopover(
       </select>
       <button class="aug-small-btn" id="hlp-send-matrix" title="Send highlighted quote directly into this Synthesis Matrix column">→ Matrix</button>
     </div>
-    <div style="display:flex;justify-content:space-between;gap:4px;flex-wrap:wrap;">
+    <div class="is-bcb2069">
       <button class="aug-small-btn" id="hlp-card">+ FSRS Card</button>
       <button class="aug-small-btn" id="hlp-clip">Clip to Note</button>
-      <button class="aug-small-btn" id="hlp-del" style="color:var(--accent-danger, #b91c1c);">Erase</button>
+      <button class="is-0db23d2 aug-small-btn" id="hlp-del">Erase</button>
       <button class="aug-small-btn primary" id="hlp-save">Save</button>
     </div>
   `);

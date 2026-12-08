@@ -3,7 +3,8 @@ import type { DocRecord } from './bridge';
 import { saveState } from './shelf3d_state';
 import type { Shelf3dGalaxyState, TopoElevationMode } from './shelf3d_state';
 import type { Shelf3dGalaxyCtx } from './shelf3d_types';
-import { clamp, deterministicHash, effectiveDoc, esc, stageRibbonColor } from './shelf3d_util';
+import { clamp, deterministicHash, effectiveDoc, stageRibbonColor } from './shelf3d_util';
+import { html, setHtml } from './html_util';
 
 // ============================================================================
 // SECTION B: 2.5D / 3D TOPOGRAPHIC KNOWLEDGE LANDSCAPE (`Topic Islands`)
@@ -263,9 +264,9 @@ export function renderTopoIslandsSubTab(
 
   const bar = document.createElement('div');
   bar.className = 's3g-toolbar';
-  bar.innerHTML = `
+  setHtml(bar, html`
     <div class="s3g-pill-group">
-      <span style="font-weight:700;color:var(--q-muted);">Elevation Heat:</span>
+      <span class="is-bcad68b">Elevation Heat:</span>
       <button class="s3g-btn ${state.topoHeatMode === 'density' ? 'active' : ''}" data-theat="density">Paper Density</button>
       <button class="s3g-btn ${state.topoHeatMode === 'impact' ? 'active' : ''}" data-theat="impact">Impact / Rating</button>
       <button class="s3g-btn ${state.topoHeatMode === 'recency' ? 'active' : ''}" data-theat="recency">Recency (Year)</button>
@@ -276,7 +277,7 @@ export function renderTopoIslandsSubTab(
     <label class="s3g-slider-lbl"><input type="checkbox" id="s3g-topo-tilt" ${state.topoTilt3d ? 'checked' : ''} /> 2.5D Relief Tilt</label>
     <label class="s3g-slider-lbl">Sea Level <input type="range" id="s3g-topo-sea" min="5" max="45" value="${Math.round(state.topoSeaLevel * 100)}" /></label>
     <button class="s3g-btn" id="s3g-topo-reset">Reset View</button>
-  `;
+  `);
   host.appendChild(bar);
 
   const split = document.createElement('div');
@@ -455,16 +456,16 @@ export function renderTopoIslandsSubTab(
     if (selDoc) {
       const card = document.createElement('div');
       card.className = 's3g-card';
-      card.innerHTML = `
-        <div style="font-size:max(11px, calc(10px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);text-transform:uppercase;">Selected Summit Paper</div>
-        <div style="font-weight:700;font-size:12.5px;margin:4px 0;color:var(--q-link);">${esc(selDoc.title)}</div>
-        <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">${esc(selDoc.authors_display)} (${selDoc.year ?? 'n.d.'}) · <code>@${esc(selDoc.citekey)}</code></div>
-        <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-top:6px;line-height:1.4;">${esc(selDoc.abstract_text.slice(0, 220))}${selDoc.abstract_text.length > 220 ? '…' : ''}</div>
-        <div style="display:flex;gap:6px;margin-top:8px;">
-          <button class="s3g-btn active" data-doc-open="${esc(selDoc.id)}">Open Paper</button>
-          ${ctx.onCiteDoc ? `<button class="s3g-btn" data-doc-cite="${esc(selDoc.id)}">Cite</button>` : ''}
+      setHtml(card, html`
+        <div class="is-2950a9c">Selected Summit Paper</div>
+        <div class="is-11fca45">${selDoc.title}</div>
+        <div class="is-775ec20">${selDoc.authors_display} (${selDoc.year ?? 'n.d.'}) · <code>@${selDoc.citekey}</code></div>
+        <div class="is-711e516">${selDoc.abstract_text.slice(0, 220)}${selDoc.abstract_text.length > 220 ? '…' : ''}</div>
+        <div class="is-1a6be0e">
+          <button class="s3g-btn active" data-doc-open="${selDoc.id}">Open Paper</button>
+          ${ctx.onCiteDoc ? html`<button class="s3g-btn" data-doc-cite="${selDoc.id}">Cite</button>` : ''}
         </div>
-      `;
+      `);
       card.querySelector('[data-doc-open]')?.addEventListener('click', () => ctx.onOpenDoc(selDoc.id, 1));
       card.querySelector('[data-doc-cite]')?.addEventListener('click', () =>
         ctx.onCiteDoc?.(rawById.get(selDoc.id) ?? selDoc)
@@ -476,37 +477,37 @@ export function renderTopoIslandsSubTab(
       const islCard = document.createElement('div');
       islCard.className = 's3g-card';
       const islDocs = points.filter((p) => p.islandId === activeIsland.id).map((p) => p.doc);
-      islCard.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:space-between;">
-          <strong style="font-size:13px;">⛰ ${esc(activeIsland.name)}</strong>
+      setHtml(islCard, html`
+        <div class="is-69be375">
+          <strong class="is-5e0faad">⛰ ${activeIsland.name}</strong>
           <span class="s3g-badge">${islDocs.length} papers</span>
         </div>
-        <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);margin-top:4px;">
+        <div class="is-b819c90">
           Mean Year: <strong>${activeIsland.avgYear.toFixed(0)}</strong> · Avg Rating: <strong>${activeIsland.avgRating.toFixed(1)}★</strong> · Unread: <strong>${Math.round(activeIsland.unreadRatio * 100)}%</strong>
         </div>
-        <div style="margin-top:7px;font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;">TF-IDF Signature Concepts:</div>
-        <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">
+        <div class="is-756dfee">TF-IDF Signature Concepts:</div>
+        <div class="is-3ba1fbd">
           ${activeIsland.topKeywords
-            .map(([kw, sc]) => `<span class="s3g-badge">${esc(kw)} · ${(sc * 100).toFixed(0)}</span>`)
-            .join('')}
+            .map(([kw, sc]) => html`<span class="s3g-badge">${kw} · ${(sc * 100).toFixed(0)}</span>`)
+            }
         </div>
-        <div style="margin-top:9px;font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;">Papers on this Topic Island:</div>
-        <div style="display:flex;flex-direction:column;gap:5px;margin-top:5px;">
+        <div class="is-ec19648">Papers on this Topic Island:</div>
+        <div class="is-8d4bca3">
           ${islDocs
             .map(
-              (d) => `
-            <div style="padding:5px 7px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-light);display:flex;align-items:center;justify-content:space-between;gap:6px;">
-              <div style="min-width:0;">
-                <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(d.title)}</div>
-                <div style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">${esc(d.authors_display)} (${d.year ?? 'n.d.'}) · ${esc(d.reading_stage)}</div>
+              (d) => html`
+            <div class="is-486fcbe">
+              <div class="is-3922d32">
+                <div class="is-270d6c0">${d.title}</div>
+                <div class="is-c33627c">${d.authors_display} (${d.year ?? 'n.d.'}) · ${d.reading_stage}</div>
               </div>
-              <button class="s3g-btn" data-isl-open="${esc(d.id)}" style="flex-shrink:0;">Open</button>
+              <button class="is-6ee0661 s3g-btn" data-isl-open="${d.id}">Open</button>
             </div>
           `
             )
-            .join('')}
+            }
         </div>
-      `;
+      `);
       islCard.querySelectorAll<HTMLButtonElement>('[data-isl-open]').forEach((b) => {
         b.addEventListener('click', () => {
           if (b.dataset.islOpen) ctx.onOpenDoc(b.dataset.islOpen, 1);
@@ -518,17 +519,17 @@ export function renderTopoIslandsSubTab(
     // Archipelago Quick-Jump List
     const allCard = document.createElement('div');
     allCard.className = 's3g-card';
-    allCard.innerHTML = `
-      <div style="font-weight:700;margin-bottom:6px;">All Topic Islands (${islands.length})</div>
-      <div style="display:flex;flex-wrap:wrap;gap:5px;">
+    setHtml(allCard, html`
+      <div class="is-d3e5189">All Topic Islands (${islands.length})</div>
+      <div class="is-8a462ec">
         ${islands
           .map(
             (isl) =>
-              `<button class="s3g-btn ${isl.id === (activeIsland?.id ?? -1) ? 'active' : ''}" data-jump-isl="${isl.id}">⛰ ${esc(isl.name)} (${isl.docIds.length})</button>`
+              html`<button class="s3g-btn ${isl.id === (activeIsland?.id ?? -1) ? 'active' : ''}" data-jump-isl="${isl.id}">⛰ ${isl.name} (${isl.docIds.length})</button>`
           )
-          .join('')}
+          }
       </div>
-    `;
+    `);
     allCard.querySelectorAll<HTMLButtonElement>('[data-jump-isl]').forEach((b) => {
       b.addEventListener('click', () => {
         state.selectedIslandId = Number(b.dataset.jumpIsl);

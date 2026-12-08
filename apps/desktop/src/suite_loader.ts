@@ -78,7 +78,7 @@ export function mountSuite<K extends SuiteId>(
   }
   const token = `${id}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   container.dataset.suiteMountToken = token;
-  container.innerHTML = `<div class="suite-loading" role="status" aria-live="polite" style="display:flex;align-items:center;justify-content:center;height:100%;min-height:160px;color:var(--q-muted);font-size:13px;">Opening ${SUITE_LABELS[id]}…</div>`;
+  container.innerHTML = `<div class="is-7f69e9b suite-loading" role="status" aria-live="polite">Opening ${SUITE_LABELS[id]}…</div>`;
   loadSuite(id)
     .then((mod) => {
       if (!container.isConnected || container.dataset.suiteMountToken !== token) return;
@@ -88,7 +88,7 @@ export function mountSuite<K extends SuiteId>(
     })
     .catch((err) => {
       if (container.dataset.suiteMountToken === token) {
-        container.innerHTML = `<div role="alert" style="padding:16px;">Could not load ${SUITE_LABELS[id]}. ${String(err)}</div>`;
+        container.innerHTML = `<div role="alert" class="is-287f770">Could not load ${SUITE_LABELS[id]}. ${String(err)}</div>`;
       }
       onError?.(err);
     });

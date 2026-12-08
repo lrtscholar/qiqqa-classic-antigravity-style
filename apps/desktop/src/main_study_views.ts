@@ -107,8 +107,8 @@ export function renderSrsView(container: HTMLElement) {
         state.srsShowCreator
           ? html`
         <div class="inline-form-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:13px;">Create New FSRS Flashcard</strong>
+          <div class="is-13313b1">
+            <strong class="is-5e0faad">Create New FSRS Flashcard</strong>
             <select id="new-card-kind" class="select-ctrl">
               <option value="basic">Basic Q&amp;A</option>
               <option value="cloze">Cloze Deletion</option>
@@ -118,7 +118,7 @@ export function renderSrsView(container: HTMLElement) {
           </div>
           <input id="new-card-front" class="enrich-input" placeholder="Front prompt / question..." />
           <textarea id="new-card-back" rows="3" class="enrich-input" placeholder="Back answer (for Image Occlusion, comma-separated labels)..."></textarea>
-          <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <div class="is-309cf47">
             <button class="btn btn-primary" id="btn-save-new-card">Save FSRS Card</button>
           </div>
         </div>
@@ -130,14 +130,14 @@ export function renderSrsView(container: HTMLElement) {
         card
           ? html`
         <div class="srs-card-box">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+          <div class="is-02dd147">
             <span class="kind-chip kind-epub">${card.card_kind.replace('_', ' ')}</span>
-            <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--accent-portal);">
+            <span class="is-4f9a4f7">
               Anchor: ${card.source_label}
             </span>
           </div>
 
-          <div style="font-family:var(--font-serif);font-size:19px;line-height:1.5;margin-bottom:14px;">
+          <div class="is-aa53297">
             ${card.front}
           </div>
 
@@ -145,10 +145,10 @@ export function renderSrsView(container: HTMLElement) {
             card.occlusion_labels
               ? html`
             <div class="occlusion-diagram">
-              <div style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);margin-bottom:10px;">
+              <div class="is-cc56df4">
                 IMAGE OCCLUSION MASK (Click masked boxes to reveal labels):
               </div>
-              <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
+              <div class="is-5181b63">
                 ${card.occlusion_labels
                   .map((lbl, idx) => {
                     const open = state.revealedOcclusions.has(idx) || state.srsShowAnswer;
@@ -163,8 +163,8 @@ export function renderSrsView(container: HTMLElement) {
           ${
             state.srsShowAnswer
               ? html`
-            <hr style="border:none;border-top:1px solid var(--border-hairline);margin:16px 0;" />
-            <div style="font-family:var(--font-serif);font-size:16px;color:var(--ink-secondary);line-height:1.6;">
+            <hr class="is-c241266" />
+            <div class="is-5741558">
               ${card.back}
             </div>
             <div class="rating-bar">
@@ -175,15 +175,15 @@ export function renderSrsView(container: HTMLElement) {
             </div>
           `
               : html`
-            <div style="margin-top:18px;">
-              <button class="btn btn-primary" id="btn-reveal-ans" style="width:100%;justify-content:center;padding:10px;">
+            <div class="is-86de7ac">
+              <button class="is-56bd54b btn btn-primary" id="btn-reveal-ans">
                 Show answer and FSRS-6 intervals
               </button>
             </div>
           `
           }
 
-          <div style="margin-top:16px;font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);display:flex;justify-content:space-between;">
+          <div class="is-f1c00d1">
             <span>Stability S = ${card.stability.toFixed(1)} d · Difficulty D = ${card.difficulty.toFixed(1)}</span>
             <span>Reps: ${card.reps}</span>
           </div>
@@ -481,39 +481,39 @@ export function renderReviewView(container: HTMLElement) {
       state.reviewSubtab === 'elas'
         ? html`
       <div class="split-library">
-        <div class="pane" style="padding:20px 26px;">
+        <div class="is-5ec942c pane">
           ${
             nextDoc
               ? html`
             <div class="srs-card-box">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+              <div class="is-ba5de79">
                 <span class="kind-chip kind-pdf">ELAS PRIORITY SCORE: ${(nextDoc.score * 100).toFixed(0)}%</span>
-                <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">${nextDoc.venue} (${nextDoc.year || 'n.d.'})</span>
+                <span class="is-a582789">${nextDoc.venue} (${nextDoc.year || 'n.d.'})</span>
               </div>
-              <h2 style="font-family:var(--font-serif);margin:0 0 6px;">${nextDoc.title}</h2>
-              <div style="font-size:12px;color:var(--ink-muted);margin-bottom:12px;">${nextDoc.authors}</div>
-              <p style="font-family:var(--font-serif);font-size:15px;line-height:1.65;">${nextDoc.abstract_text || 'No abstract extracted yet — inspect full PDF or enrich by DOI.'}</p>
-              <div style="display:flex;gap:10px;margin-top:18px;">
-                <button class="btn btn-primary" id="btn-screen-inc" style="flex:1;justify-content:center;padding:10px;">✓ Include (Relevant)</button>
-                <button class="btn" id="btn-screen-exc" style="flex:1;justify-content:center;padding:10px;">✕ Exclude (Irrelevant)</button>
+              <h2 class="is-64d7e80">${nextDoc.title}</h2>
+              <div class="is-cf9aa68">${nextDoc.authors}</div>
+              <p class="is-a1a80fa">${nextDoc.abstract_text || 'No abstract extracted yet — inspect full PDF or enrich by DOI.'}</p>
+              <div class="is-b292bf6">
+                <button class="is-e71861a btn btn-primary" id="btn-screen-inc">✓ Include (Relevant)</button>
+                <button class="is-e71861a btn" id="btn-screen-exc">✕ Exclude (Irrelevant)</button>
               </div>
             </div>
           `
               : html`
             <div class="srs-card-box">
-              <h2 style="font-family:var(--font-serif);margin-top:0;">Screening Queue Complete</h2>
+              <h2 class="is-8f0cb42">Screening Queue Complete</h2>
               <p>Included ${included} records, excluded ${excluded} records. Export PRISMA CSV above or reset decisions.</p>
               <button class="btn btn-primary" id="btn-reset-screen">Reset Screening Pool</button>
             </div>
           `
           }
         </div>
-        <div class="pane" style="background:var(--bg-surface);">
+        <div class="is-ca7d50c pane">
           <div class="inspector-section">
             <h4>Stopping Rule Diagnostics</h4>
-            <div style="margin-bottom:8px;">Screened: <strong>${included + excluded} / ${state.screeningPool.length}</strong> (${pctDone}%)</div>
+            <div class="is-fdf33f2">Screened: <strong>${included + excluded} / ${state.screeningPool.length}</strong> (${pctDone}%)</div>
             <div class="progress-track"><div class="progress-fill" style="width:${pctDone}%"></div></div>
-            <div style="margin-top:10px;font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-secondary);">
+            <div class="is-e7375f7">
               <div>Included: ${included} · Excluded: ${excluded}</div>
               <div>Consecutive Excludes: ${state.consecutiveExcludes}${state.stoppingSuggested ? ' (STOPPING RULE REACHED)' : ''}</div>
               <div>Engine: Rust folio-review (${state.screeningModelPreset})</div>
@@ -525,8 +525,8 @@ export function renderReviewView(container: HTMLElement) {
               .slice(0, 12)
               .map(
                 (u) => html`
-              <div style="padding:6px 0;border-bottom:1px solid var(--border-hairline);font-size:12px;">
-                <span style="font-family:var(--font-mono);color:var(--accent-primary);">${(u.score * 100).toFixed(0)}%</span>
+              <div class="is-60aff8e">
+                <span class="is-c374158">${(u.score * 100).toFixed(0)}%</span>
                 ${u.title.slice(0, 52)}
               </div>`
               )
@@ -538,13 +538,13 @@ export function renderReviewView(container: HTMLElement) {
         : state.reviewSubtab === 'citations'
           ? html`
       <div class="split-library">
-        <div class="pane" style="position:relative;overflow:hidden;">
+        <div class="is-1f99c96 pane">
           <canvas id="citation-canvas" class="board-canvas"></canvas>
         </div>
-        <div class="pane" style="background:var(--bg-surface);">
+        <div class="is-ca7d50c pane">
           <div class="inspector-section">
             <h4>Citation Graph Summary</h4>
-            <div style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-secondary);">
+            <div class="is-f42df83">
               ${
                 state.liveCitationNet
                   ? html`Nodes: ${state.liveCitationNet.analysis.nodes.length} · Edges: ${state.liveCitationNet.edges.length} · Leiden Communities: ${state.liveCitationNet.analysis.community_count}`
@@ -559,8 +559,8 @@ export function renderReviewView(container: HTMLElement) {
               ? html`
             <div class="inspector-section">
               <h4>Selected Node Metrics</h4>
-              <div style="font-family:var(--font-serif);font-weight:600;margin-bottom:4px;">${state.selectedCitationNode.label}</div>
-              <div style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-secondary);">
+              <div class="is-8bcde71">${state.selectedCitationNode.label}</div>
+              <div class="is-f42df83">
                 Key: ${state.selectedCitationNode.work_key}<br/>
                 PageRank: ${state.selectedCitationNode.pagerank.toFixed(4)}<br/>
                 In-Degree (Cited By): ${state.selectedCitationNode.in_degree} · Out-Degree: ${state.selectedCitationNode.out_degree}<br/>
@@ -568,18 +568,18 @@ export function renderReviewView(container: HTMLElement) {
               </div>
             </div>
           `
-              : html`<div class="inspector-section"><div style="font-size:12px;color:var(--ink-muted);">Click any node in the graph to inspect its PageRank, citation degrees, and Leiden community.</div></div>`
+              : html`<div class="inspector-section"><div class="is-24ae0a0">Click any node in the graph to inspect its PageRank, citation degrees, and Leiden community.</div></div>`
           }
           <div class="inspector-section">
             <h4>Top Co-Citations (Foundational Classics)</h4>
             ${
               (state.liveCitationNet?.analysis.top_cocitations ?? []).length === 0
-                ? html`<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--ink-muted);">Enrich papers by DOI or click Fetch Citations above to populate co-citation pairs.</div>`
+                ? html`<div class="is-ace0f9a">Enrich papers by DOI or click Fetch Citations above to populate co-citation pairs.</div>`
                 : state.liveCitationNet!.analysis.top_cocitations
                     .slice(0, 5)
                     .map(
                       (p) =>
-                        html`<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:3px 0;">• ${p.work_a.slice(0, 22)} ↔ ${p.work_b.slice(0, 22)} (${p.shared_count})</div>`
+                        html`<div class="is-7581e38">• ${p.work_a.slice(0, 22)} ↔ ${p.work_b.slice(0, 22)} (${p.shared_count})</div>`
                     )
                     
             }
@@ -588,12 +588,12 @@ export function renderReviewView(container: HTMLElement) {
             <h4>Top Bibliographic Coupling</h4>
             ${
               (state.liveCitationNet?.analysis.top_bib_coupling ?? []).length === 0
-                ? html`<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--ink-muted);">Papers sharing outgoing references appear here automatically.</div>`
+                ? html`<div class="is-ace0f9a">Papers sharing outgoing references appear here automatically.</div>`
                 : state.liveCitationNet!.analysis.top_bib_coupling
                     .slice(0, 5)
                     .map(
                       (p) =>
-                        html`<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:3px 0;">• ${p.work_a.slice(0, 22)} ↔ ${p.work_b.slice(0, 22)} (${p.shared_count})</div>`
+                        html`<div class="is-7581e38">• ${p.work_a.slice(0, 22)} ↔ ${p.work_b.slice(0, 22)} (${p.shared_count})</div>`
                     )
                     
             }

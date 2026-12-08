@@ -144,16 +144,16 @@ export function openPopupMenuAt(x: number, y: number, items: PopupMenuEntry[]) {
       }
       const lead = entry.swatchHex
         ? `<span style="width:13px;height:13px;border-radius:3px;background:${escapeHtml(entry.swatchHex)};border:1px solid rgba(0,0,0,0.3);display:inline-block;"></span>`
-        : `<span style="width:16px;display:inline-flex;justify-content:center;">${
+        : `<span class="is-3d719ac">${
             entry.checked ? '✓' : entry.iconName ? icon(entry.iconName, 14) : ''
           }</span>`;
       return `
         <button class="aug-menu-item ${entry.checked ? 'checked' : ''}" data-pm-idx="${idx}">
           ${lead}
-          <span style="flex:1;">${escapeHtml(entry.label)}</span>
+          <span class="is-97445a8">${escapeHtml(entry.label)}</span>
           ${
             entry.shortcut
-              ? `<span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);margin-left:10px;">${escapeHtml(entry.shortcut)}</span>`
+              ? `<span class="is-9838df6">${escapeHtml(entry.shortcut)}</span>`
               : ''
           }
         </button>`;

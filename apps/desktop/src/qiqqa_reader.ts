@@ -35,6 +35,7 @@ export {
   type QiqqaReaderCtx,
   type StageCleanupGroup,
 } from './qiqqa_reader_types';
+import { doiUrl } from './doi_url';
 
 function hasGenuineOrSeedPdf(doc: DocRecord): boolean {
   if (doc.doc_kind !== 'pdf') return false;
@@ -147,7 +148,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   if (!isEpub && !hasPdfPayload) {
     container.querySelector('#pr-vanilla-doi')?.addEventListener('click', () => {
       if (doc.doi) {
-        window.open(`https://doi.org/${encodeURIComponent(doc.doi.replace(/^https?:\/\/doi\.org\//i, ''))}`, '_blank', 'noopener');
+        window.open(doiUrl(doc.doi), '_blank', 'noopener');
       } else {
         ctx.onOpenWebSearch(doc.title, 'scholar');
       }

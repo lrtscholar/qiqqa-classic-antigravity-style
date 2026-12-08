@@ -119,18 +119,18 @@ export function mountPdfStream(rv: ReaderSession) {
         const msg = err instanceof Error ? err.message : String(err);
         const isPwd = /password/i.test(msg);
         hostEl.innerHTML = `
-          <div style="max-width:540px;margin:36px auto;padding:20px;background:var(--q-surface);color:var(--q-text);border:1px solid var(--q-veryverydark);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,0.14);">
-            <h3 style="margin:0 0 8px 0;font-size:15px;">${isPwd ? '🔒 Password-Protected PDF' : '⚠ Could Not Render PDF Stream'}</h3>
-            <p style="margin:0 0 12px 0;font-size:12px;color:var(--q-muted);line-height:1.5;">${escapeHtml(msg)}</p>
+          <div class="is-a48d02f">
+            <h3 class="is-770b15b">${isPwd ? '🔒 Password-Protected PDF' : '⚠ Could Not Render PDF Stream'}</h3>
+            <p class="is-03bfbe1">${escapeHtml(msg)}</p>
             ${
               isPwd
-                ? `<div style="display:flex;gap:6px;margin-bottom:10px;">
-                    <input type="password" id="pr-err-pwd" placeholder="Enter PDF password…" style="flex:1;padding:5px 8px;border:1px solid var(--q-veryverydark);border-radius:4px;" />
+                ? `<div class="is-612952c">
+                    <input type="password" id="pr-err-pwd" placeholder="Enter PDF password…" class="is-b6a32d6" />
                     <button class="aug-small-btn primary" id="pr-err-unlock">Unlock PDF</button>
                   </div>`
                 : ''
             }
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <div class="is-3de8f98">
               <button class="aug-small-btn primary" id="pr-err-retry">Retry Loading PDF</button>
               ${ctx.onAttachFileToVanilla ? `<button class="aug-small-btn" id="pr-err-attach">Attach / Re-link Local PDF…</button>` : ''}
             </div>
