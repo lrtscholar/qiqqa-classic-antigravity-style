@@ -10,7 +10,7 @@ import type {
   ResearchFieldId,
 } from './journal_catalog';
 import { normalizeFieldId } from './journal_pool_state';
-import { addWordScores, itemsMatching, poolOrders, readyPoolIndex, scanMatches, type PoolIndex } from './journal_pool_index';
+import { addWordScores, itemsMatching, poolOrders, readyPoolIndex, scanMatches, type PoolIndex, type PoolOrders } from './journal_pool_index';
 
 // ============================================================================
 // Pure In-Memory (< 1ms, Zero Network Calls!) Local Pool Filter Engine
@@ -85,6 +85,41 @@ function libraryOverlap(index: PoolIndex, libTerms: Set<string>): Float64Array {
   return v;
 }
 
+/** Relevance before the query: positions in sort-key order, and each position's packed key. */
+interface RelevanceBase {
+  order: Uint32Array;
+  key: Float64Array;
+}
+
+/** Packs a relevance score with the position as tie-breaker (ascending key = best first). */
+function relevanceKey(score: number, i: number): number {
+  // Positions must stay below 65,536; the pool is capped far below that (MAX_POOL_ITEMS).
+  return -Math.round(score * 1000) * 65536 + i;
+}
+
+const relevanceCache = new WeakMap<PoolOrders, { none?: RelevanceBase; byLib: WeakMap<Float64Array, RelevanceBase> }>();
+
+/**
+ * The pool sorted by rank, citations and library overlap, computed once per pool and library, so a
+ * keystroke walks matches already in order and re-sorts only the items its query words boost.
+ */
+function relevanceBase(orders: PoolOrders, lib: Float64Array | null): RelevanceBase {
+  let slot = relevanceCache.get(orders);
+  if (!slot) relevanceCache.set(orders, (slot = { byLib: new WeakMap() }));
+  const hit = lib ? slot.byLib.get(lib) : slot.none;
+  if (hit) return hit;
+  const n = orders.base.length;
+  const key = new Float64Array(n);
+  for (let i = 0; i < n; i++) key[i] = relevanceKey(orders.base[i] + (lib ? lib[i] : 0), i);
+  const sorted = Float64Array.from(key).sort();
+  const order = new Uint32Array(n);
+  for (let k = 0; k < n; k++) order[k] = ((sorted[k] % 65536) + 65536) % 65536;
+  const made = { order, key };
+  if (lib) slot.byLib.set(lib, made);
+  else slot.none = made;
+  return made;
+}
+
 /** Reused, zeroed buffers for relevance scoring: allocating them per keystroke fed the garbage collector. */
 const scratchBufs: Float64Array[] = [new Float64Array(0), new Float64Array(0)];
 function scratch(slot: 0 | 1, n: number): Float64Array {
@@ -149,12 +184,15 @@ export function filterDownloadedPoolSync(
   const posBits = posTerms.map(termBits);
 
   const orders = poolOrders(pool);
+  // No library words means no overlap: skip it, so the cached base order is reused.
+  const lib = sortBy === 'relevance' && index && libTerms.size > 0 ? libraryOverlap(index, libTerms) : null;
+  const rel = sortBy === 'relevance' ? relevanceBase(orders, lib) : null;
   // Walk the pool in the requested order, so the matches come out already sorted.
-  const walk = sortBy === 'is-referenced-by-count' ? orders.cites : sortBy === 'rank' ? orders.rank : orders.date;
+  const walk = rel ? rel.order : sortBy === 'is-referenced-by-count' ? orders.cites : sortBy === 'rank' ? orders.rank : orders.date;
   const anyDoiSets = dismissedSet.size > 0 || statusFilter === 'unread' || statusFilter === 'starred' || statusFilter === 'in_library';
   const matchIdx: number[] = [];
   for (let k = 0; k < walk.length; k++) {
-    const i = sortBy === 'relevance' ? k : walk[k];
+    const i = walk[k];
     // Live objects: citations, rank, dates and links are always the pool's current values.
     const it = pool[i];
     if (rankFilter !== 'ALL' && it.rank !== rankFilter) continue;
@@ -179,26 +217,34 @@ export function filterDownloadedPoolSync(
     matchIdx.push(i);
   }
 
-  if (sortBy === 'relevance') {
-    const lib = index ? libraryOverlap(index, libTerms) : null;
-    // Query words: 6 points per occurrence, added along each word's own item list.
+  if (rel) {
+    // Matches are already in base-relevance order. Query words (6 points per occurrence) and
+    // watched authors (10 points) raise some items: sort just those, then merge them back in.
     const termScore = scratch(0, pool.length);
     if (index) for (const t of new Set(posTerms)) addWordScores(index, t, 6, termScore);
-    // Sort keys: score (descending) packed with the position as tie-breaker, sorted natively.
-    const keys = scratch(1, matchIdx.length);
+    const boosted = scratch(1, matchIdx.length);
+    let nb = 0;
+    let w = 0;
     for (let k = 0; k < matchIdx.length; k++) {
       const i = matchIdx[k];
-      let sc = orders.base[i] + (lib ? lib[i] : 0) + termScore[i];
+      let extra = termScore[i];
       if (watchedLower.length) {
         const a = pool[i].authors_display.toLowerCase();
-        if (watchedLower.some((w) => a.includes(w))) sc += 10;
+        if (watchedLower.some((x) => a.includes(x))) extra += 10;
       }
-      // Pack the score with the position as tie-breaker. Positions must stay below 65,536; the pool
-      // is capped far below that (MAX_POOL_ITEMS in journal_pool_state.ts).
-      keys[k] = -Math.round(sc * 1000) * 65536 + i;
+      if (extra > 0) boosted[nb++] = relevanceKey(orders.base[i] + (lib ? lib[i] : 0) + extra, i);
+      else matchIdx[w++] = i;
     }
-    keys.sort();
-    for (let k = 0; k < keys.length; k++) matchIdx[k] = ((keys[k] % 65536) + 65536) % 65536;
+    if (nb > 0) {
+      const top = boosted.subarray(0, nb).sort();
+      const rest = matchIdx.slice(0, w);
+      let a = 0;
+      let b = 0;
+      for (let k = 0; k < matchIdx.length; k++) {
+        if (b >= nb || (a < w && rel.key[rest[a]] < top[b])) matchIdx[k] = rest[a++];
+        else matchIdx[k] = ((top[b++] % 65536) + 65536) % 65536;
+      }
+    }
   }
   return matchIdx.map((i) => pool[i]);
 }
