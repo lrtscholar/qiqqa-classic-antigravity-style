@@ -1,0 +1,118 @@
+// Per-document user metadata: highlight, box, ink and OCR models, normalisation and BibTeX formatting.
+
+import type { DocRecord } from './bridge';
+import type { PersistedDeepOcrPage } from './deep_ocr_core';
+
+// ============================================================================
+// Rich Qiqqa Highlight, Box Annotation, Ink & Local OCR Metadata Models
+// ============================================================================
+
+export interface NormalizedPageRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface PdfHighlightItem {
+  id: string;
+  page: number;
+  cfi?: string;
+  rects: NormalizedPageRect[];
+  color: string;
+  semanticLabel: string;
+  text: string;
+  comment: string;
+  tags: string[];
+  createdAt: string;
+}
+
+export interface PdfBoxAnnotationItem {
+  id: string;
+  page: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  color: string;
+  text: string;
+  tags: string[];
+  commentAlwaysVisible?: boolean;
+  suppressImage?: boolean;
+  suppressText?: boolean;
+  rating?: number;
+  followUpDate?: string;
+  creator?: string;
+  extractedText?: string;
+  imageDataUrl?: string;
+  createdAt?: string;
+}
+
+export interface PdfInkStrokeItem {
+  color: string;
+  width?: number;
+  points: { x: number; y: number }[];
+}
+
+export interface PersistedOcrPage {
+  text: string;
+  words: { text: string; left: number; top: number; width: number; height: number }[];
+}
+
+export interface DocExtraUserMeta {
+  bibType: string;
+  volume: string;
+  number: string;
+  pages: string;
+  publisher: string;
+  comments: string;
+  colour: string;
+  rawBibtexOverride?: string;
+  pdfPassword?: string;
+  dateAdded: string;
+  dateLastRead: string;
+  dateLastCited: string;
+  boxAnnotations: PdfBoxAnnotationItem[];
+  highlights?: PdfHighlightItem[];
+  inkStrokes?: Record<number, PdfInkStrokeItem[]>;
+  ocrPages?: Record<number, PersistedOcrPage>;
+  /** Optional Deep OCR (local PaddleOCR-VL) Markdown per page; separate from the Tesseract text layer. */
+  deepOcrPages?: Record<number, PersistedDeepOcrPage>;
+  customBibFields?: { key: string; value: string }[];
+}
+
+export function ensureDocExtraNormalized(ex: DocExtraUserMeta): DocExtraUserMeta {
+  if (!Array.isArray(ex.boxAnnotations)) ex.boxAnnotations = [];
+  if (!Array.isArray(ex.highlights)) ex.highlights = [];
+  if (!Array.isArray(ex.customBibFields)) ex.customBibFields = [];
+  if (!ex.inkStrokes || typeof ex.inkStrokes !== 'object') ex.inkStrokes = {};
+  if (!ex.ocrPages || typeof ex.ocrPages !== 'object') ex.ocrPages = {};
+  return ex;
+}
+
+export function formatDocBibtex(doc: DocRecord, extra: DocExtraUserMeta): string {
+  ensureDocExtraNormalized(extra);
+  if (extra.rawBibtexOverride !== undefined) return extra.rawBibtexOverride;
+  if (!doc.citekey && !doc.title) return '';
+  const key = doc.citekey || 'unknown';
+  const venueField = extra.bibType === 'inproceedings' ? 'booktitle' : 'journal';
+  const lines = [
+    `@${extra.bibType || 'article'}{${key},`,
+    `  title = {${doc.title}},`,
+    `  author = {${doc.authors_display}},`,
+  ];
+  if (doc.year) lines.push(`  year = {${doc.year}},`);
+  if (doc.venue) lines.push(`  ${venueField} = {${doc.venue}},`);
+  if (extra.volume) lines.push(`  volume = {${extra.volume}},`);
+  if (extra.number) lines.push(`  number = {${extra.number}},`);
+  if (extra.pages) lines.push(`  pages = {${extra.pages}},`);
+  if (extra.publisher) lines.push(`  publisher = {${extra.publisher}},`);
+  if (doc.doi) lines.push(`  doi = {${doc.doi}},`);
+  for (const cf of extra.customBibFields ?? []) {
+    if (cf.key.trim() && cf.value.trim()) {
+      lines.push(`  ${cf.key.trim().replace(/\s+/g, '_')} = {${cf.value.trim()}},`);
+    }
+  }
+  lines.push('}');
+  return lines.join('\n');
+}

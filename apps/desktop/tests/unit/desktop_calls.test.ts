@@ -89,7 +89,7 @@ const STORAGE_WRITE_ALLOWED = new Set([
   'command_palette.ts', // recently used commands
   'local_store.ts',
   'open_discovery.ts', // metadata cache with its own quota handling
-  'qiqqa_widgets.ts', // preview column count
+  'qiqqa_doc_metadata_panel.ts', // preview column count
   'research_bus.ts', // applies a vault bundle in one batch and reports the result
   'studio_vault.ts', // vault restore and pending-mount marker
   'synthetic_pdf.ts', // search history and intranet presets
