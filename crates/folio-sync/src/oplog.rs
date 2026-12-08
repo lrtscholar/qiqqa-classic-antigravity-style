@@ -203,6 +203,10 @@ pub struct SyncReport {
     /// Ops skipped because their paper still hadn't arrived after the hold limit.
     #[serde(default)]
     pub skipped_ops: usize,
+    /// Ops this build's database rejected (for example a value a newer build allows). They are
+    /// skipped so one op from a newer peer cannot stop sync forever.
+    #[serde(default)]
+    pub ops_skipped: usize,
 }
 
 /// How long an extension log waits for a missing document before its ops naming that document
@@ -269,6 +273,7 @@ pub fn replay_ops_into_store(
     let mut latest_hlc = None;
     let mut applied = 0;
     let mut skipped = 0;
+    let mut ops_skipped = 0usize;
     for (idx, op) in &all_ops {
         if held.contains(idx) {
             continue;
@@ -282,11 +287,22 @@ pub fn replay_ops_into_store(
             continue;
         }
         clock.observe(&op.hlc);
-        apply_op(store, op)?;
         let hlc = op.hlc.to_sortable_string();
         let seen = holds.get(idx).map(|h| h.2.as_str()).unwrap_or("");
-        if hlc.as_str() > seen {
-            applied += 1;
+        let first_time = hlc.as_str() > seen;
+        match apply_op(store, op) {
+            Ok(()) => {
+                if first_time {
+                    applied += 1;
+                }
+            }
+            Err(e) if is_check_violation(&e) => {
+                if first_time {
+                    ops_skipped += 1;
+                    eprintln!("folio-sync: skipped op {hlc} that this database rejects: {e}");
+                }
+            }
+            Err(e) => return Err(e),
         }
         if *idx >= core_count {
             applied_upto.insert(*idx, hlc.clone());
@@ -321,6 +337,7 @@ pub fn replay_ops_into_store(
         latest_hlc,
         held_logs,
         skipped_ops: skipped,
+        ops_skipped,
     })
 }
 
@@ -341,6 +358,13 @@ fn ext_op_ready(store: &StudioStore, op: &OpLogEntry) -> Result<bool> {
 /// Watermark key for a device's extension log (kept apart from its core log's offset).
 pub fn ext_watermark_key(device_id: &str) -> String {
     format!("ext:{device_id}")
+}
+
+/// True for a SQLite CHECK failure: the op carries a value a newer schema allows but this
+/// database refuses, so retrying it can never succeed. Other failures (a missing foreign row,
+/// I/O) stop the sync so nothing is silently dropped.
+fn is_check_violation(e: &SyncError) -> bool {
+    matches!(e, SyncError::Store(s) if s.is_check_violation())
 }
 
 pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
@@ -381,7 +405,11 @@ pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
         OpPayload::UpsertSrsCard(c) => store.upsert_srs_card(c)?,
         OpPayload::RecordReviewLog(l) => store.insert_srs_review_log(l)?,
         OpPayload::UpsertCitationEdge(e) => store.upsert_citation_edge(e)?,
-        OpPayload::RecordScreeningDecision(d) => store.upsert_review_decision(d)?,
+        OpPayload::RecordScreeningDecision(d) => {
+            let at = d.decided_at_ms.unwrap_or(op.hlc.wall_ms as i64);
+            store.ensure_review_project(&d.project_id, &d.doc_id, at)?;
+            store.upsert_review_decision(d)?;
+        }
         // Ink strokes don't sync yet, so only a notebook this device already has is updated.
         OpPayload::UpsertInkNotebook(nb) => store.update_notebook_if_present(nb)?,
         // Written by a newer build; nothing this build can apply.

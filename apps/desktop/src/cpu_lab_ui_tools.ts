@@ -49,7 +49,7 @@ export function renderReviewer2ToolHtml(state: CpuAiLabPersistedState, ctx: CpuS
           <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-rev2-export">Export Audit to Notes</button>
         </div>
       </div>
-      <textarea class="cai-textarea" id="cai-rev2-input" placeholder="Paste your Abstract, Introduction, or Methods section here...">${escapeHtml(effectiveDraft)}</textarea>
+      <textarea class="cai-textarea" id="cai-rev2-input" aria-label="Draft text to critique" placeholder="Paste your Abstract, Introduction, or Methods section here...">${escapeHtml(effectiveDraft)}</textarea>
       <div class="cai-row-between">
         <span class="cai-muted">Audits clarity, theoretical gap, causal/validity threats, hedging ratio, and uncited <code>@citekey</code> papers in your library.</span>
         <button type="button" class="cai-btn cai-btn-primary" id="cai-btn-run-rev2">Critique my draft</button>
@@ -103,7 +103,7 @@ export function renderReviewer2ToolHtml(state: CpuAiLabPersistedState, ctx: CpuS
                 <div class="cai-row-between">
                   <button type="button" class="cai-cite-link" data-jump-doc="${escapeHtml(mc.docId)}" data-jump-page="1">@${escapeHtml(mc.citekey)} (${mc.year ?? 'n.d.'})</button>
                   <div class="cai-row">
-                    <span class="cai-badge">Rel ${(mc.relevanceScore * 100).toFixed(0)}%</span>
+                    <span class="cai-badge" title="Cosine similarity of hashed word vectors between your draft and this passage (0 to 1); not a neural relevance score">Similarity ${mc.relevanceScore.toFixed(2)}</span>
                     <button type="button" class="cai-btn cai-btn-sm" data-copy-cite="\\cite{${escapeHtml(mc.citekey)}}">Copy \\cite</button>
                     <button type="button" class="cai-btn cai-btn-sm" data-insert-draft-cite="[@${escapeHtml(mc.citekey)}]">+ Insert [@]</button>
                   </div>
@@ -128,7 +128,7 @@ export function renderReviewer2ToolHtml(state: CpuAiLabPersistedState, ctx: CpuS
               <label class="cai-card cai-card-alt" style="padding:8px 10px;cursor:pointer;opacity:${done ? '0.65' : '1'};">
                 <div class="cai-row-between">
                   <span style="display:flex;align-items:center;gap:6px;font-weight:700;">
-                    <input type="checkbox" data-rev2-chk="${escapeHtml(chk.id)}" ${done ? 'checked' : ''} />
+                    <input type="checkbox" aria-label="Done: ${escapeHtml(chk.instruction)}" data-rev2-chk="${escapeHtml(chk.id)}" ${done ? 'checked' : ''} />
                     [${escapeHtml(chk.severity)}] ${escapeHtml(chk.category)}
                   </span>
                 </div>
@@ -179,7 +179,7 @@ export function renderRelatedWorkToolHtml(state: CpuAiLabPersistedState, ctx: Cp
         </div>
       </div>
       <div class="cai-row" style="flex-wrap:nowrap;">
-        <input type="text" class="cai-input" id="cai-rw-topic" placeholder="Optional topic query to auto-select top relevant papers..." value="${escapeHtml(state.rwTopicHint)}" />
+        <input type="text" class="cai-input" id="cai-rw-topic" aria-label="Topic for auto-selecting papers" placeholder="Optional topic query to auto-select top relevant papers..." value="${escapeHtml(state.rwTopicHint)}" />
         <button type="button" class="cai-btn" id="cai-btn-rw-autoselect">Auto-Select by Topic</button>
         <button type="button" class="cai-btn" id="cai-btn-rw-all15">Select Up to 15</button>
       </div>
@@ -189,7 +189,7 @@ export function renderRelatedWorkToolHtml(state: CpuAiLabPersistedState, ctx: Cp
           .map((it) => {
             const isSel = defaultIds.includes(it.doc.id);
             return `<label style="display:flex;align-items:center;gap:5px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));cursor:pointer;">
-              <input type="checkbox" data-rw-doc="${escapeHtml(it.doc.id)}" ${isSel ? 'checked' : ''} />
+              <input type="checkbox" aria-label="Include @${escapeHtml(safeCitekey(it.doc))}" data-rw-doc="${escapeHtml(it.doc.id)}" ${isSel ? 'checked' : ''} />
               <span><strong>@${escapeHtml(safeCitekey(it.doc))}</strong> (${it.doc.year ?? 'n.d.'}) — ${escapeHtml(it.doc.title.slice(0, 38))}</span>
             </label>`;
           })
@@ -236,7 +236,7 @@ export function renderRelatedWorkToolHtml(state: CpuAiLabPersistedState, ctx: Cp
               <strong>Complete Markdown / LaTeX Literature Review Draft</strong>
               <span class="cai-badge cai-mono">BibTeX keys: ${escapeHtml(assembled.bibKeys.join(', '))}</span>
             </div>
-            <textarea class="cai-textarea" readonly style="min-height:135px;">${escapeHtml(assembled.fullDraft)}</textarea>
+            <textarea class="cai-textarea" readonly aria-label="Related-work draft" style="min-height:135px;">${escapeHtml(assembled.fullDraft)}</textarea>
           </div>`
     }
   `;
@@ -260,7 +260,9 @@ export function renderBriefToolHtml(state: CpuAiLabPersistedState, ctx: CpuSeman
         <div class="cai-row">
           <button type="button" class="cai-btn cai-btn-sm cai-btn-primary" id="cai-btn-brief-all-matrix">Send All 7 Slots to Synthesis Matrix</button>
           <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-brief-flashcards">Generate FSRS Flashcards</button>
-          <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-brief-notes">Export Brief to Notes</button>
+          <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-brief-notes" title="Add the brief to your notes and the vault inbox">Export Brief to Notes</button>
+          <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-brief-notion" title="Add or update this paper's row in the Paper Briefs database (Notion suite)">Send to Notion database</button>
+          <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-brief-clips" title="Add the 7 slots to the Clipboard Stack as 7 clips with page and citekey">Add 7 slots to Clipboard Stack</button>
           <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-brief-reset">Reset Auto-Extraction</button>
         </div>
       </div>
@@ -286,12 +288,13 @@ export function renderBriefToolHtml(state: CpuAiLabPersistedState, ctx: CpuSeman
           <div class="cai-row-between">
             <strong>${escapeHtml(sl.label)}</strong>
             <div class="cai-row">
-              <button type="button" class="cai-cite-link" data-jump-doc="${escapeHtml(doc.id)}" data-jump-page="${sl.sourcePage}">p.${sl.sourcePage}</button>
+              <button type="button" class="cai-cite-link" data-jump-doc="${escapeHtml(doc.id)}" data-jump-page="${sl.sourcePage}" data-jump-quote="${escapeHtml(sl.value)}" title="Open p.${sl.sourcePage} and mark this sentence">p.${sl.sourcePage}</button>
               <button type="button" class="cai-btn cai-btn-sm" data-slot-matrix="${escapeHtml(sl.id)}">→ Matrix</button>
               <button type="button" class="cai-btn cai-btn-sm" data-slot-card="${escapeHtml(sl.id)}">+ Card</button>
+              <button type="button" class="cai-btn cai-btn-sm" data-slot-clip="${escapeHtml(sl.id)}" title="Add this slot to the Clipboard Stack">+ Clip</button>
             </div>
           </div>
-          <textarea class="cai-textarea" data-brief-slot-input="${escapeHtml(sl.id)}" style="min-height:70px;">${escapeHtml(sl.value)}</textarea>
+          <textarea class="cai-textarea" data-brief-slot-input="${escapeHtml(sl.id)}" aria-label="${escapeHtml(sl.label)}" style="min-height:70px;">${escapeHtml(sl.value)}</textarea>
         </div>`
         )
         .join('')}
@@ -357,7 +360,7 @@ export function renderGlossaryAndRefsToolHtml(state: CpuAiLabPersistedState, ctx
       </div>
       ${
         state.glossMode === 'custom'
-          ? `<textarea class="cai-textarea" id="cai-gloss-custom-text" placeholder="Paste paper text with ACRONYM (Full Expansion) definitions and/or a References bibliography section...">${escapeHtml(state.glossCustomText || sourceText)}</textarea>
+          ? `<textarea class="cai-textarea" id="cai-gloss-custom-text" aria-label="Text to scan for acronyms and references" placeholder="Paste paper text with ACRONYM (Full Expansion) definitions and/or a References bibliography section...">${escapeHtml(state.glossCustomText || sourceText)}</textarea>
              <div class="cai-row"><button type="button" class="cai-btn cai-btn-primary" id="cai-btn-run-gloss">Extract Acronyms &amp; References</button></div>`
           : ''
       }
@@ -367,7 +370,7 @@ export function renderGlossaryAndRefsToolHtml(state: CpuAiLabPersistedState, ctx
       <div class="cai-card">
         <div class="cai-row-between">
           <strong>Extracted Acronym &amp; Technical Glossary (${glossary.length})</strong>
-          <input type="text" class="cai-input" id="cai-gloss-filter" placeholder="Filter acronyms..." value="${escapeHtml(state.glossFilter)}" style="max-width:170px;" />
+          <input type="text" class="cai-input" id="cai-gloss-filter" aria-label="Filter acronyms" placeholder="Filter acronyms..." value="${escapeHtml(state.glossFilter)}" style="max-width:170px;" />
         </div>
         ${
           glossary.length === 0

@@ -22,15 +22,17 @@ pub(crate) fn record_screening_decision(
     decision: i8,
     predicted_score: f32,
     model_preset: String,
+    reason: Option<String>,
 ) -> Result<ScreeningQueueView, String> {
     let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
     engine
-        .record_screening_decision(
+        .record_screening_decision_with_reason(
             &library_id,
             &doc_id,
             decision,
             predicted_score,
             &model_preset,
+            reason.as_deref().unwrap_or(""),
         )
         .map_err(|e| e.to_string())
 }

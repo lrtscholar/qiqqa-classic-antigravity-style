@@ -118,6 +118,8 @@ pub enum AppError {
     NotFound(String),
     #[error("publish error: {0}")]
     Publish(String),
+    #[error("invalid input: {0}")]
+    InvalidInput(String),
 }
 
 pub type Result<T> = std::result::Result<T, AppError>;
@@ -441,7 +443,11 @@ pub struct ScreeningQueueItem {
     pub venue: String,
     pub abstract_text: String,
     pub score: f32,
+    /// `1` include, `-1` exclude, `2` maybe (undecided, kept out of the model), `0` not screened.
     pub decision: i8,
+    /// Exclusion reason (or note) recorded with the decision; empty when none.
+    #[serde(default)]
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -320,7 +320,7 @@ export function extractCitedKeysInOrder(text: string): string[] {
   return ordered;
 }
 
-function formatInlineCitationCluster(
+export function formatInlineCitationCluster(
   keys: string[],
   style: CitationStyleId,
   docs: DocRecord[],
@@ -345,7 +345,7 @@ function formatInlineCitationCluster(
   }
 }
 
-function formatBibliographyEntryHtml(entry: ResolvedBibEntry, idx: number, style: CitationStyleId): string {
+export function formatBibliographyEntryHtml(entry: ResolvedBibEntry, idx: number, style: CitationStyleId): string {
   if (entry.missing) return `<span class="aos-ref-missing">${escapeHtml(entry.title)}</span>`;
   const doiUrl = entry.doi ? `https://doi.org/${escapeHtml(entry.doi)}` : '';
   const nameStyle = style === 'biblatex' ? 'apa7' : style;
