@@ -1,6 +1,5 @@
 // Slide-over Quick Appearance, Sidebar & Workspace Preset drawer.
 
-import { escapeHtml } from './html_util';
 import { icon } from './icons';
 import { resetAllSidebarLayouts, swapViewSidebars } from './sidebar_layouts';
 import {
@@ -10,12 +9,12 @@ import {
   resolveActivePalette,
   saveAppearanceSettings,
 } from './theme_appearance';
+import { ALL_THEMES } from './theme_gallery';
+import { bindThemeGallery, renderThemeGallery, type ThemeGalleryState } from './theme_picker';
 import {
-  CURATED_THEMES,
   type LooseleafPenWeightId,
   type LooseleafRuleStyleId,
   type PdfPaperTintId,
-  type ThemeCategoryLabel,
   type ThemeId,
   type UiDensityId,
   type UiFontFamilyId,
@@ -47,23 +46,26 @@ export function openQuickAppearanceDrawer(opts: {
   backdrop.id = 'qiqqa-quick-appearance-drawer';
   backdrop.className = 'q-drawer-backdrop';
 
+  // Search text, light/dark filter and open families survive the drawer's re-render after each change.
+  const galleryState: ThemeGalleryState = { query: '', scheme: 'all', openGroups: new Set<string>() };
+
   const renderDrawer = () => {
+    // Re-rendering replaces the drawer's markup: keep its scroll position (focus is restored by the gallery).
+    const prevScroll = backdrop.querySelector<HTMLElement>('.q-drawer-body')?.scrollTop ?? 0;
+    renderDrawerMarkup();
+    const body = backdrop.querySelector<HTMLElement>('.q-drawer-body');
+    if (body) body.scrollTop = prevScroll;
+  };
+
+  const renderDrawerMarkup = () => {
     const a = opts.appearance;
     const activePal = resolveActivePalette(a);
-    const categories: ThemeCategoryLabel[] = [
-      'Looseleaf Daylight & Studio (16)',
-      'Looseleaf Nocturnal Desk (8)',
-      'Classic & Daylight',
-      'Parchment & Botanical',
-      'Dark & Low-Light',
-      'High-Contrast',
-    ];
 
     backdrop.innerHTML = `
       <div class="q-appearance-drawer" role="dialog" aria-label="Themes, Sidebars &amp; Workspace Customization">
         <div class="q-drawer-header">
           <div style="display:flex;align-items:center;gap:7px;font-weight:700;font-size:13.5px;">
-            ${icon('palette', 16)} Themes (24 Looseleaf + 16 Classic), Layout &amp; Preferences
+            ${icon('palette', 16)} Themes, Layout &amp; Preferences
           </div>
           <div style="display:flex;gap:5px;">
             <button class="aug-small-btn" id="qad-full-cfg" title="Open Full 10-Tab Qiqqa Configuration (Shift+F1)">All Settings</button>
@@ -167,30 +169,8 @@ export function openQuickAppearanceDrawer(opts: {
               </div>
             </div>
 
-            <div class="q-drawer-sec-title">24 Looseleaf Matching Color Combinations + 16 Classic/Studio</div>
-            ${categories
-              .map(
-                (cat) => `
-                <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);margin:7px 0 4px 0;text-transform:uppercase;letter-spacing:0.04em;">${escapeHtml(cat)}</div>
-                <div class="q-theme-swatch-grid">
-                  ${CURATED_THEMES.filter((t) => t.category === cat)
-                    .map(
-                      (t) => `
-                      <button
-                        class="q-theme-card-btn ${a.themeId === t.id ? 'active' : ''}"
-                        data-qad-theme="${t.id}"
-                        title="${escapeHtml(t.name)}"
-                      >
-                        <span class="q-theme-mini-preview" style="background:${t.base};border-color:${t.veryverydark};">
-                          <span style="background:${t.surface};color:${t.text};border-bottom:2px solid ${t.llMarker ?? t.link};">Aa</span>
-                        </span>
-                        <span class="q-theme-card-lbl">${escapeHtml(t.name)}</span>
-                      </button>`
-                    )
-                    .join('')}
-                </div>`
-              )
-              .join('')}
+            <div class="q-drawer-sec-title">Theme Gallery: ${ALL_THEMES.length} whole-app themes</div>
+            ${renderThemeGallery({ activeId: a.themeId, dataAttr: 'qad-gallery-theme', ...galleryState })}
 
             <!-- Custom User Palette Builder -->
             <div style="margin-top:8px;padding:8px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:5px;">
@@ -331,6 +311,12 @@ export function openQuickAppearanceDrawer(opts: {
         commit({ themeId: b.dataset.qadTheme as ThemeId });
       })
     );
+    bindThemeGallery(backdrop, 'qad-gallery-theme', galleryState, {
+      onPick: (id) => commit({ themeId: id }),
+      // Live preview: paint the candidate without saving; the saved settings stay in opts.appearance.
+      onPreview: (id) => applyAppearanceSettingsToDom({ ...opts.appearance, themeId: id }),
+      onRevert: () => applyAppearanceSettingsToDom(opts.appearance),
+    });
     backdrop.querySelectorAll<HTMLButtonElement>('[data-qad-ll-rule]').forEach((b) =>
       b.addEventListener('click', () => {
         commit({ llRuleStyle: b.dataset.qadLlRule as LooseleafRuleStyleId });
@@ -424,6 +410,8 @@ export function openQuickAppearanceDrawer(opts: {
 
   const closeDrawer = () => {
     window.removeEventListener('keydown', onEscDrawer, true);
+    // Closing never keeps an unsaved preview: repaint the saved appearance.
+    applyAppearanceSettingsToDom(opts.appearance);
     backdrop.remove();
   };
   const onEscDrawer = (e: KeyboardEvent) => {

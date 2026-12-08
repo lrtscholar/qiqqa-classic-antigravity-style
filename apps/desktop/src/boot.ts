@@ -7,6 +7,7 @@ import './styles/studio_v11.css';
 import './styles/reader_v2.css';
 import './styles/clip_stack.css';
 import './styles/library_v2.css';
+import './styles/theme_skins.css';
 import { reportLocalStoreProblem } from './local_store';
 import { hydrateSuitesFromNativeVault, installSuiteAutosave } from './studio_vault';
 

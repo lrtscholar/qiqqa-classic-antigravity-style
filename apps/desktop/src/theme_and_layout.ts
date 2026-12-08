@@ -6,6 +6,8 @@
 // quick_appearance_drawer; this file re-exports them so existing imports keep working.
 
 export * from './theme_palettes';
+export * from './theme_gallery';
+export * from './theme_skin';
 export * from './theme_appearance';
 export * from './sidebar_layouts';
 export * from './adaptive_sidebar_stage';

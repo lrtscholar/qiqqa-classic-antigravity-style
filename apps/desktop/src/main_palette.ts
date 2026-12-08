@@ -5,7 +5,7 @@ import type { PaletteActionItem } from './command_palette';
 import type { PopupMenuEntry } from './qiqqa_widgets';
 import { openResearchSyncPanel } from './research_bus';
 import {
-  CURATED_THEMES,
+  ALL_THEMES,
   loadAppearanceSettings,
   resetAllSidebarLayouts,
   saveAppearanceSettings,
@@ -532,13 +532,13 @@ export function buildPaletteActions(): PaletteActionItem[] {
         setToast(`Applied ${label}`);
       },
     })),
-    // All 16 Curated Themes!
-    ...CURATED_THEMES.map((t) => ({
+    // Every theme: Looseleaf, Classic and the Theme Gallery.
+    ...ALL_THEMES.map((t) => ({
       id: `theme:${t.id}`,
       category: 'Themes & Appearance' as const,
       title: `Switch Theme: ${t.name}`,
       subtitle: `${t.category} · ${t.scheme === 'dark' ? 'Dark Low-Light' : 'Daylight / Warm'}`,
-      keywords: `theme color appearance ${t.name.toLowerCase()} ${t.category.toLowerCase()}`,
+      keywords: `theme color appearance ${t.name.toLowerCase()} ${t.category.toLowerCase()} ${t.skin ?? ''} ${(t.blurb ?? '').toLowerCase()}`,
       iconName: 'palette' as const,
       onExecute: () => {
         const cur = loadAppearanceSettings();
