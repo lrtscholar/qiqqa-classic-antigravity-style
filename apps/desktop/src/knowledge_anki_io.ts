@@ -12,8 +12,10 @@ import {
   ankiConnectPort,
   cardsToAnkiNotes,
   describeMerge,
+  markSent,
   mergeAnkiNotes,
   noteInfosToPackageNotes,
+  planAnkiSend,
   type AnkiConnectNoteInfo,
   type AnkiPackageContents,
 } from './knowledge_anki_package';
@@ -271,61 +273,62 @@ export function wireAnkiExportImport({
 
   host.querySelector('#ank-connect-push')?.addEventListener('click', async () => {
     const subset = anki.cards.filter((c) => cardBelongsToDeckFilter(c, anki.selectedDeck));
-    const { notes, skippedOcclusion } = cardsToAnkiNotes(subset, anki.cardMeta);
-    if (notes.length === 0) {
-      log(skippedOcclusion ? 'Only image-occlusion cards are selected; they stay in Folio.' : 'There are no cards in this deck to send.');
+    const plan = planAnkiSend(subset, anki.cardMeta);
+    if (!plan.add.length && !plan.update.length) {
+      log(
+        plan.unchanged
+          ? `Anki already has these ${plan.unchanged} card(s) as they are here; nothing to send.`
+          : plan.skippedOcclusion
+            ? 'Only image-occlusion cards are selected; they stay in Folio.'
+            : 'There are no cards in this deck to send.'
+      );
       return;
     }
-    const cardFor = new Map(subset.filter((c) => c.card_kind !== 'image_occlusion').map((c, i) => [i, c]));
-    const fieldsOf = (n: (typeof notes)[number]) =>
-      n.cloze ? { Text: n.front, 'Back Extra': n.back } : { Front: n.front, Back: n.back };
+    const metaOf = (id: string) =>
+      (anki.cardMeta[id] ??= { tags: [], flag: 'none', suspended: false, buriedUntilDay: null, createdAtMs: Date.now() });
     try {
-      for (const dk of Array.from(new Set(notes.map((n) => n.deck)))) {
+      for (const dk of Array.from(new Set(plan.add.map((a) => a.note.deck)))) {
         await ankiConnect(anki, 'createDeck', { deck: dk });
       }
       let updated = 0;
-      const toAdd: number[] = [];
-      for (let i = 0; i < notes.length; i++) {
-        const card = cardFor.get(i)!;
-        const noteId = anki.cardMeta[card.id]?.ankiNoteId;
-        if (!noteId) {
-          toAdd.push(i);
-          continue;
-        }
+      const readd: typeof plan.add = [];
+      for (const u of plan.update) {
         try {
-          await ankiConnect(anki, 'updateNoteFields', { note: { id: noteId, fields: fieldsOf(notes[i]) } });
+          await ankiConnect(anki, 'updateNoteFields', { note: { id: u.noteId, fields: u.fields } });
+          markSent(metaOf(u.card.id), u.card, u.noteId, u.fields);
           updated++;
         } catch {
-          // The note was deleted in Anki: send it again as a new note.
-          toAdd.push(i);
+          // The note was deleted in Anki: send the card again as a new note.
+          const m = metaOf(u.card.id);
+          delete m.ankiNoteId;
+          const { notes } = cardsToAnkiNotes([u.card], anki.cardMeta);
+          if (notes[0]) readd.push({ card: u.card, note: notes[0], fields: u.fields });
         }
       }
+      const toAdd = [...plan.add, ...readd];
       let added = 0;
       if (toAdd.length) {
         const ids = await ankiConnect<(number | null)[]>(anki, 'addNotes', {
-          notes: toAdd.map((i) => ({
-            deckName: notes[i].deck,
-            modelName: notes[i].cloze ? 'Cloze' : 'Basic',
-            fields: fieldsOf(notes[i]),
-            tags: notes[i].tags,
+          notes: toAdd.map((a) => ({
+            deckName: a.note.deck,
+            modelName: a.note.cloze ? 'Cloze' : 'Basic',
+            fields: a.fields,
+            tags: a.note.tags,
             options: { allowDuplicate: false },
           })),
         });
-        toAdd.forEach((i, k) => {
+        toAdd.forEach((a, k) => {
           const id = ids?.[k];
           if (typeof id !== 'number') return;
-          const card = cardFor.get(i)!;
-          const meta = anki.cardMeta[card.id] ?? { tags: [], flag: 'none', suspended: false, buriedUntilDay: null, createdAtMs: Date.now() };
-          meta.ankiNoteId = id;
-          anki.cardMeta[card.id] = meta;
+          markSent(metaOf(a.card.id), a.card, id, a.fields);
           added++;
         });
       }
-      const skipped = toAdd.length - added;
+      const refused = toAdd.length - added;
       log(
-        `Sent ${notes.length} card(s) to Anki: ${added} added, ${updated} updated` +
-          (skipped ? `, ${skipped} refused by Anki (duplicates or a missing note type)` : '') +
-          (skippedOcclusion ? `; ${skippedOcclusion} image-occlusion card(s) stay in Folio` : '') +
+        `Sent to Anki: ${added} added, ${updated} updated, ${plan.unchanged} unchanged and not sent` +
+          (refused ? `, ${refused} refused by Anki (duplicates or a missing note type)` : '') +
+          (plan.skippedOcclusion ? `; ${plan.skippedOcclusion} image-occlusion card(s) stay in Folio` : '') +
           '.'
       );
     } catch (err) {

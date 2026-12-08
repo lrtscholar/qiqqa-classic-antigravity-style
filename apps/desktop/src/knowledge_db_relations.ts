@@ -54,7 +54,6 @@ export function rowTitle(row: DbRowRecord): string {
 
 /** Links `row` to exactly `targetIds` in the related database, mirroring a two-way relation. */
 export function setRelationLinks(
-  db: ResearchDatabase,
   prop: DbPropertyDef,
   row: DbRowRecord,
   targetIds: string[],
@@ -74,7 +73,6 @@ export function setRelationLinks(
     if (shouldHave && !doesHave) r.cells[reverse.id] = [...has, row.id];
     else if (!shouldHave && doesHave && before.has(r.id)) r.cells[reverse.id] = has.filter((x) => x !== row.id);
   }
-  void db;
 }
 
 /** Removes every link to a deleted row from relation cells in all databases. */

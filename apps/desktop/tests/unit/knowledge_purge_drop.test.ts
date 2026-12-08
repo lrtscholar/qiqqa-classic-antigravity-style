@@ -13,17 +13,62 @@ test('a fresh profile has no notes, rows or cards', () => {
   assert.equal(Object.keys(st.anki.reviewHistoryByDay).length, 0);
 });
 
-test('untouched samples from older releases are purged, edited ones stay', () => {
+// One card exactly as releases up to v1.1 shipped it (test fixture only; it no longer ships).
+const SAMPLE_CARD = {
+  id: 'anki-seed-3',
+  deck_id: 'Research::Methods & Econometrics',
+  source_anchor_id: null,
+  card_kind: 'basic' as const,
+  source_label: 'Instrumental Variables',
+  front: 'What are the two core structural assumptions required for a valid **Instrumental Variable** $Z_i$ identifying the Local Average Treatment Effect (LATE)?',
+  back: '1. **Relevance + Monotonicity**: $\\mathrm{Cov}(Z_i, D_i) \\neq 0$ and $D_i(1) \\ge D_i(0)$ a.s.\n2. **Exclusion + Independence**: $(Y_i(d, z) = Y_i(d))$ and $Z_i \\perp\\!\\!\\!\\perp (Y_i(1), Y_i(0), D_i(1), D_i(0))$.',
+  stability: 0,
+  difficulty: 5.5,
+  reps: 0,
+  lapses: 0,
+  state: 0,
+  due_at_ms: 123,
+};
+const SAMPLE_META = { tags: ['iv', 'late', 'causal'], flag: 'none' as const, suspended: false, buriedUntilDay: null, createdAtMs: 1 };
+
+function withSample() {
   const st = createDefaultState();
-  const now = new Date().toISOString();
-  // A note with a sample id but edited text stays; a note whose text hashes to the sample goes.
-  st.obsidian.notes.push(
-    { id: 'note-zettel-20a', title: 'x', folder: 'f', pinned: false, frontmatter: { tags: [], aliases: [], status: 'seedling', citekey: '' }, body: 'my own words', createdAt: now, updatedAt: now },
-    { id: 'mine', title: 'Mine', folder: 'f', pinned: false, frontmatter: { tags: [], aliases: [], status: 'seedling', citekey: '' }, body: 'hello', createdAt: now, updatedAt: now }
-  );
-  st.anki.cards.push({ id: 'anki-seed-1', card_kind: 'basic', source_label: '', front: 'edited', back: '', stability: 0, difficulty: 0, reps: 0 });
+  st.samplesPurged = false;
+  st.anki.cards.push({ ...SAMPLE_CARD });
+  st.anki.cardMeta[SAMPLE_CARD.id] = { ...SAMPLE_META, tags: [...SAMPLE_META.tags] };
+  return st;
+}
+
+test('a sample exactly as shipped is purged, once', () => {
+  const st = withSample();
+  assert.equal(purgeUntouchedSamples(st), 1);
+  assert.equal(st.anki.cards.length, 0);
+  assert.equal(st.samplesPurged, true);
+  // Runs once: a later identical item is left alone.
+  st.anki.cards.push({ ...SAMPLE_CARD });
   assert.equal(purgeUntouchedSamples(st), 0);
-  assert.equal(st.obsidian.notes.length, 2);
+  assert.equal(st.anki.cards.length, 1);
+});
+
+test('any edit keeps a sample: back text, a tag, a review', () => {
+  for (const edit of [
+    (s: ReturnType<typeof withSample>) => (s.anki.cards[0].back += ' (my note)'),
+    (s: ReturnType<typeof withSample>) => s.anki.cardMeta[SAMPLE_CARD.id].tags.push('exam'),
+    (s: ReturnType<typeof withSample>) => (s.anki.cards[0].reps = 1),
+  ]) {
+    const st = withSample();
+    edit(st);
+    assert.equal(purgeUntouchedSamples(st), 0);
+    assert.equal(st.anki.cards.length, 1);
+  }
+});
+
+test('a note with a sample id that was saved since it was made is kept', () => {
+  const st = createDefaultState();
+  st.samplesPurged = false;
+  st.obsidian.notes.push({ id: 'note-zettel-20a', title: 'x', folder: 'f', pinned: false, frontmatter: { tags: [], aliases: [], status: 'seedling', citekey: '' }, body: 'my own words', createdAt: '2025-01-01T00:00:00Z', updatedAt: '2025-02-01T00:00:00Z' });
+  assert.equal(purgeUntouchedSamples(st), 0);
+  assert.equal(st.obsidian.notes.length, 1);
   assert.equal(typeof fnv1a36('a'), 'string');
 });
 

@@ -14,8 +14,9 @@ export function loadSuiteState(): PersistedKnowledgeSuitesState {
   try {
     const raw = readLocal(STORAGE_KEY);
     if (!raw) {
+      // Not saved here: an empty default written before the desktop vault has loaded could replace
+      // the vault's copy. It is saved with the user's first change.
       cachedSuiteState = fallback;
-      saveSuiteState(fallback);
       return fallback;
     }
     const parsed = JSON.parse(raw) as Partial<PersistedKnowledgeSuitesState>;
@@ -53,10 +54,12 @@ export function loadSuiteState(): PersistedKnowledgeSuitesState {
         reviewHistoryByDay: parsed.anki?.reviewHistoryByDay ?? fallback.anki.reviewHistoryByDay,
       },
       legacyImported: Array.isArray(parsed.legacyImported) ? parsed.legacyImported : [],
+      samplesPurged: parsed.samplesPurged === true,
     };
     cachedSuiteState = merged;
-    // Older releases filled new profiles with made-up samples; drop the ones the user never touched.
-    if (purgeUntouchedSamples(merged) > 0) saveSuiteState(merged);
+    // Older releases filled new profiles with made-up samples; drop the ones exactly as shipped,
+    // once. Not saved here (the vault may still be loading); it is saved with the next change.
+    purgeUntouchedSamples(merged);
     return merged;
   } catch {
     // Never let the empty defaults silently replace unreadable data: keep a copy first, or lock the

@@ -29,6 +29,8 @@ pub enum SrsError {
     Json(#[from] serde_json::Error),
     #[error("ankiconnect error: {0}")]
     AnkiConnect(String),
+    #[error("anki package error: {0}")]
+    Package(String),
 }
 
 pub type Result<T> = std::result::Result<T, SrsError>;

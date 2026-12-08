@@ -57,5 +57,7 @@ export function createDefaultState(): PersistedKnowledgeSuitesState {
     obsidian: emptyObsidianState(),
     notion: buildStarterNotionState(),
     anki: emptyAnkiState(),
+    legacyImported: [],
+    samplesPurged: true,
   };
 }

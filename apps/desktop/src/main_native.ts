@@ -68,21 +68,6 @@ export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?:
   void syncKnowledgeMirrors({
     notes: boot.notes ?? [],
     canvases: boot.canvases ?? [],
-    cards: (boot.due_cards ?? []).map((c) => ({
-      id: c.id,
-      deck_id: c.deck_id,
-      source_anchor_id: c.source_anchor_id,
-      card_kind: c.card_kind,
-      source_label: c.source_anchor_id ? `Anchor ${c.source_anchor_id.slice(0, 8)}` : 'Desktop deck',
-      front: c.front_md,
-      back: c.back_md,
-      stability: c.stability,
-      difficulty: c.difficulty,
-      reps: c.reps,
-      lapses: c.lapses,
-      state: c.state,
-      due_at_ms: c.due_at_ms,
-    })),
   });
 
   if (boot.ink_strokes && boot.ink_strokes.length > 0) {

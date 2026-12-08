@@ -76,7 +76,7 @@ test('cards made elsewhere go straight into the studio with their tags', () => {
 test('desktop notes are adopted once, empty ones skipped', () => {
   const n = adoptLegacyNotes([
     { id: 'n1', title: 'Methods log', markdown_cache: '# Methods log\nRan the pilot.' },
-    { id: 'n2', title: 'Empty', markdown_cache: '  ' },
+    { id: 'n2', title: '', markdown_cache: '  ' },
   ]);
   assert.equal(n, 1);
   assert.equal(adoptLegacyNotes([{ id: 'n1', title: 'Methods log', markdown_cache: 'changed' }]), 0);

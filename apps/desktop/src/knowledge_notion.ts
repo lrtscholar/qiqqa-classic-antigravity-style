@@ -179,7 +179,7 @@ export function renderNotionSubSuite(
       rerender();
     });
   });
-  wireNotionCellEditors({ db, host, rerender, state });
+  wireNotionCellEditors({ db, host, onToast: ctx.onToast, rerender, state });
   wireNotionRelationsAndProps({ ctx, db, host, rerender, state });
   host.querySelector<HTMLSelectElement>('#not-new-from-template')?.addEventListener('change', (ev) => {
     if (addDatabaseFromTemplate(state, (ev.target as HTMLSelectElement).value)) {

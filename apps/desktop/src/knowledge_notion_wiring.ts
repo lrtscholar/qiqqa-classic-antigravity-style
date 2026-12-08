@@ -229,11 +229,13 @@ export function wireNotionDbAndQueryControls({
 export function wireNotionCellEditors({
   db,
   host,
+  onToast,
   rerender,
   state,
 }: {
   db: ResearchDatabase;
   host: HTMLElement;
+  onToast?: (msg: string) => void;
   rerender: () => void;
   state: PersistedKnowledgeSuitesState;
 }) {
@@ -249,7 +251,15 @@ export function wireNotionCellEditors({
       } else if (prop.type === 'number') {
         row.cells[pid] = parseFloat((el as HTMLInputElement).value) || 0;
       } else {
-        row.cells[pid] = (el as HTMLInputElement | HTMLSelectElement).value;
+        const value = (el as HTMLInputElement | HTMLSelectElement).value;
+        // Work-in-progress limits hold in every view (table, peek), not only on the board.
+        const wip = wipBlocks(db, pid, value, row.id);
+        if (wip.blocked && wip.limit !== undefined && row.cells[pid] !== value) {
+          onToast?.(wipBlockedMessage(value, wip.limit));
+          rerender();
+          return;
+        }
+        row.cells[pid] = value;
       }
       saveSuiteState(state);
       rerender();

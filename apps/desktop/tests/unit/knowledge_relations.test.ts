@@ -30,8 +30,8 @@ test('two-way relation mirrors links and rollups summarise the related rows', ()
     row('e2', { title: 'Run B', metric: 0.7, baseline: 0.6, repro: false })
   );
   const forPaper = exps.properties.find((p) => p.id === 'rel_paper')!;
-  setRelationLinks(exps, forPaper, exps.rows[0], ['p1'], st.databases);
-  setRelationLinks(exps, forPaper, exps.rows[1], ['p1'], st.databases);
+  setRelationLinks(forPaper, exps.rows[0], ['p1'], st.databases);
+  setRelationLinks(forPaper, exps.rows[1], ['p1'], st.databases);
   assert.deepEqual(pubs.rows[0].cells.rel_experiments, ['e1', 'e2'], 'reverse side filled in');
 
   const runs = pubs.properties.find((p) => p.id === 'roll_runs')!;
@@ -52,7 +52,7 @@ test('two-way relation mirrors links and rollups summarise the related rows', ()
   assert.equal(applyDbFiltersAndSorts(pubs).length, 1);
 
   // Unlinking from one side updates the other; deleting a row removes dangling links.
-  setRelationLinks(exps, forPaper, exps.rows[0], [], st.databases);
+  setRelationLinks(forPaper, exps.rows[0], [], st.databases);
   assert.deepEqual(pubs.rows[0].cells.rel_experiments, ['e2']);
   exps.rows = exps.rows.filter((r) => r.id !== 'e2');
   unlinkDeletedRow(exps.id, 'e2', st.databases);

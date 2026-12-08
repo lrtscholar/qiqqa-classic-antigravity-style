@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   ankiConnectPort,
+  markSent,
+  planAnkiSend,
   ankiHtmlToText,
   cardsToAnkiNotes,
   mergeAnkiNotes,
@@ -43,17 +45,18 @@ test('merging adds new notes and updates the card that came from the same note',
     { guid: 'g2', deck: '', cloze: false, front: 'Q', back: 'A', tags: [], extraFields: [['Source', 'Smith <i>2020</i>']] },
     { guid: 'g3', deck: '', cloze: false, front: '', back: '', tags: [] },
   ], 'deck.apkg', 1000);
-  assert.deepEqual(first, { added: 2, updated: 0, unchanged: 0 });
+  assert.deepEqual(first, { added: 2, updated: 0, unchanged: 0, conflicts: 0 });
   assert.ok(st.decks.includes('Bio::Cells'));
   const q = st.cards.find((c) => c.front === 'Q')!;
-  assert.equal(q.back, 'A\n\nSource: Smith 2020');
+  assert.equal(q.back, 'A');
+  assert.deepEqual(st.cardMeta[q.id].ankiExtraFields, [['Source', 'Smith <i>2020</i>']]);
   assert.equal(q.deck_id, 'Default');
   // Same note again, edited in Anki (matched by note id), plus an unchanged one.
   const again = mergeAnkiNotes(st, [
     { guid: '', deck: 'Bio::Cells', cloze: true, front: '{{c1::ATP}} synthase', back: '', tags: ['bio'], ankiNoteId: 7, modifiedS: 20 },
     { guid: 'g2', deck: '', cloze: false, front: 'Q', back: 'A', tags: [], extraFields: [['Source', 'Smith 2020']] },
   ], 'pull', 2000);
-  assert.deepEqual(again, { added: 0, updated: 1, unchanged: 1 });
+  assert.deepEqual(again, { added: 0, updated: 1, unchanged: 1, conflicts: 0 });
   const cl = st.cards.find((c) => c.card_kind === 'cloze')!;
   assert.equal(cl.front, '{{c1::ATP}} synthase');
   assert.equal(st.cardMeta[cl.id].ankiMod, 20);
@@ -76,4 +79,56 @@ test('AnkiConnect address must be this computer', () => {
   assert.equal(ankiConnectPort('http://localhost:9000'), 9000);
   assert.equal(ankiConnectPort('http://example.com:8765'), null);
   assert.equal(ankiConnectPort(''), 8765);
+});
+
+test('a pull and send round trip keeps Anki HTML, images and extra fields, and sends nothing unchanged', () => {
+  const st = emptyAnkiState();
+  const info = {
+    noteId: 42,
+    modelName: 'Basic (with source)',
+    tags: [],
+    mod: 100,
+    fields: {
+      Front: { value: '<b>Cell</b> diagram <img src="cell.png">', order: 0 },
+      Back: { value: 'Mitochondria<br>make ATP', order: 1 },
+      Source: { value: 'Alberts p. 12', order: 2 },
+    },
+  };
+  mergeAnkiNotes(st, noteInfosToPackageNotes([info], 'Bio'), 'pull', 1);
+  const card = st.cards[0];
+  assert.equal(card.back, 'Mitochondria\nmake ATP');
+  // Unchanged since the pull: nothing to send.
+  let plan = planAnkiSend(st.cards, st.cardMeta);
+  assert.equal(plan.update.length + plan.add.length, 0);
+  assert.equal(plan.unchanged, 1);
+  // Pulling the same note again does not grow the back with the extra field.
+  mergeAnkiNotes(st, noteInfosToPackageNotes([info], 'Bio'), 'pull', 2);
+  assert.equal(st.cards[0].back, 'Mitochondria\nmake ATP');
+  // Edit only the back: the front goes back as Anki's own HTML (image kept), only two fields sent.
+  card.back = 'Mitochondria make ATP by oxidative phosphorylation';
+  plan = planAnkiSend(st.cards, st.cardMeta);
+  assert.equal(plan.update.length, 1);
+  assert.deepEqual(plan.update[0].fields, {
+    Front: '<b>Cell</b> diagram <img src="cell.png">',
+    Back: 'Mitochondria make ATP by oxidative phosphorylation',
+  });
+  markSent(st.cardMeta[card.id], card, 42, plan.update[0].fields);
+  assert.equal(planAnkiSend(st.cards, st.cardMeta).unchanged, 1);
+});
+
+test('a card edited both here and in Anki keeps the Folio version on pull', () => {
+  const st = emptyAnkiState();
+  const note = (back: string, mod: number) =>
+    noteInfosToPackageNotes([{ noteId: 7, modelName: 'Basic', tags: [], mod, fields: { Front: { value: 'Q', order: 0 }, Back: { value: back, order: 1 } } }], 'D');
+  mergeAnkiNotes(st, note('A', 1), 'pull', 1);
+  st.cards[0].back = 'A, edited in Folio';
+  const r = mergeAnkiNotes(st, note('A, edited in Anki', 2), 'pull', 2);
+  assert.equal(r.conflicts, 1);
+  assert.equal(st.cards[0].back, 'A, edited in Folio');
+});
+
+test('occlusion snapshots are capped at 1600px on the long side', async () => {
+  const { snapshotSize } = await import('../../src/snapshot_size');
+  assert.deepEqual(snapshotSize(1000, 1300), { width: 1000, height: 1300 });
+  assert.deepEqual(snapshotSize(1958, 2534), { width: 1236, height: 1600 });
 });

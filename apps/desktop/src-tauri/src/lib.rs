@@ -328,6 +328,7 @@ pub fn run() {
             cmd_srs::export_anki_package,
             cmd_srs::read_anki_package,
             cmd_srs::ankiconnect_call,
+            cmd_srs::list_srs_cards_for_migration,
             cmd_windows::open_portal_window,
             cmd_windows::open_workspace_pane_window,
             cmd_office::evaluate_spreadsheet_workbook,

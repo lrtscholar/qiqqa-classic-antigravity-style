@@ -108,6 +108,17 @@ export async function hydrateSuitesFromNativeVault(timeoutMs = 2500): Promise<{ 
 }
 
 /**
+ * True once this window holds the vault's suites, so a save cannot overwrite vault data the window
+ * never loaded. After a timeout it waits for the late load; after a failed load it stays false.
+ */
+export async function vaultReadyForWrites(): Promise<boolean> {
+  if (!isTauriRuntime()) return true;
+  const sync = getVaultSync();
+  if (sync.hydration === 'timed-out' && sync.lateLoad) await sync.lateLoad;
+  return sync.hydration === 'ok';
+}
+
+/**
  * Saves every syncable suite payload into the desktop vault now. Suites missing here are deleted
  * from the vault only when the vault was loaded at start (or `forcePrune` for a full restore).
  */

@@ -219,14 +219,12 @@ export function openAddPropertyModal({
 /** Checklist of the related database's rows; saving mirrors the links on a two-way relation. */
 export function openRelationPicker({
   ctx,
-  db,
   prop,
   rerender,
   row,
   state,
 }: {
   ctx: KnowledgeSuiteCtx;
-  db: ResearchDatabase;
   prop: DbPropertyDef;
   rerender: () => void;
   row: DbRowRecord;
@@ -290,7 +288,7 @@ export function openRelationPicker({
     draw(qInput.value);
   });
   backdrop.querySelector('#rel-pick-save')?.addEventListener('click', () => {
-    setRelationLinks(db, prop, row, Array.from(current), dbs);
+    setRelationLinks(prop, row, Array.from(current), dbs);
     saveSuiteState(state);
     close();
     ctx.onToast(`${rowTitle(row)} now links to ${current.size} row${current.size === 1 ? '' : 's'} in ${target.name}.`);
@@ -318,7 +316,7 @@ export function wireNotionRelationsAndProps({
       const [rid, pid] = (btn.dataset.dbRelEdit || '').split('::');
       const row = db.rows.find((r) => r.id === rid);
       const prop = db.properties.find((p) => p.id === pid);
-      if (row && prop) openRelationPicker({ ctx, db, prop, rerender, row, state });
+      if (row && prop) openRelationPicker({ ctx, prop, rerender, row, state });
     })
   );
   host.querySelectorAll<HTMLElement>('[data-db-rel-open]').forEach((btn) =>

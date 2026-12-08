@@ -8,7 +8,13 @@
 
 import type { CanvasBoardEdge, CanvasBoardNode, NoteRecord, SrsCardItem } from './bridge';
 import { getActiveMountCtx, loadSuiteState, refreshActiveMountIfConnected, saveSuiteState } from './knowledge_state';
-import type { JsonCanvasBoard, JsonCanvasNode, PersistedKnowledgeSuitesState, VaultNote } from './knowledge_types';
+import type {
+  JsonCanvasBoard,
+  JsonCanvasNode,
+  OcclusionMaskRect,
+  PersistedKnowledgeSuitesState,
+  VaultNote,
+} from './knowledge_types';
 import { DEFAULT_ANKI_DECK, uid } from './knowledge_util';
 
 export const BRAINSTORM_CANVAS_ID = 'canvas-brainstorm';
@@ -60,7 +66,7 @@ export function adoptLegacyNotes(notes: NoteRecord[]): number {
     if (!n.id || done.has(key)) continue;
     keys.push(key);
     if (st.obsidian.notes.some((v) => v.nativeId === n.id)) continue;
-    if (!n.markdown_cache.trim()) continue;
+    if (!n.markdown_cache.trim() && !n.title.trim()) continue;
     st.obsidian.notes.push(newVaultNote(n.title || titleOf(n.markdown_cache, 'Untitled note'), n.markdown_cache, n.id));
     added++;
   }
@@ -70,14 +76,36 @@ export function adoptLegacyNotes(notes: NoteRecord[]): number {
   return added;
 }
 
-/** Adopts cards from the desktop store into the Anki studio (once per card). */
-export function adoptLegacyCards(cards: SrsCardItem[]): number {
+/** A desktop-store card with what the Anki studio keeps beside it. */
+export interface LegacyCardInput {
+  card: SrsCardItem;
+  suspended?: boolean;
+  lastReviewMs?: number | null;
+  ankiGuid?: string | null;
+  occlusionImageDataUrl?: string;
+  occlusionRects?: OcclusionMaskRect[];
+}
+
+/** Marker stored once every desktop card has been moved (the full list is read only once). */
+export const ALL_DESKTOP_CARDS_KEY = 'cards:all-v1';
+
+export function desktopCardsAdopted(): boolean {
+  return (loadSuiteState().legacyImported ?? []).includes(ALL_DESKTOP_CARDS_KEY);
+}
+
+/**
+ * Adopts cards from the desktop store into the Anki studio (once per card). With `complete`, the
+ * list was every desktop card, so the store remembers that the move is done.
+ */
+export function adoptLegacyCards(inputs: (LegacyCardInput | SrsCardItem)[], complete = false): number {
   const st = loadSuiteState();
   const done = imported(st);
   const known = new Set(st.anki.cards.map((c) => c.id));
   const keys: string[] = [];
   let added = 0;
-  for (const c of cards) {
+  for (const raw of inputs) {
+    const input: LegacyCardInput = 'card' in raw ? raw : { card: raw };
+    const c = input.card;
     const key = `card:${c.id}`;
     if (!c.id || done.has(key)) continue;
     keys.push(key);
@@ -85,10 +113,21 @@ export function adoptLegacyCards(cards: SrsCardItem[]): number {
     const deck = c.deck_id && c.deck_id !== 'default' ? c.deck_id : DEFAULT_ANKI_DECK;
     st.anki.cards.push({ ...c, deck_id: deck });
     if (!st.anki.decks.includes(deck)) st.anki.decks.push(deck);
-    st.anki.cardMeta[c.id] ??= { tags: [], flag: 'none', suspended: false, buriedUntilDay: null, createdAtMs: Date.now() };
+    st.anki.cardMeta[c.id] ??= {
+      tags: [],
+      flag: 'none',
+      suspended: Boolean(input.suspended),
+      buriedUntilDay: null,
+      createdAtMs: Date.now(),
+      ...(input.lastReviewMs ? { lastReviewMs: input.lastReviewMs } : {}),
+      ...(input.ankiGuid ? { ankiGuid: input.ankiGuid } : {}),
+      ...(input.occlusionRects?.length ? { occlusionRects: input.occlusionRects, activeMaskId: input.occlusionRects[0].id } : {}),
+      ...(input.occlusionImageDataUrl ? { occlusionImageDataUrl: input.occlusionImageDataUrl } : {}),
+    };
     known.add(c.id);
     added++;
   }
+  if (complete) keys.push(ALL_DESKTOP_CARDS_KEY);
   markImported(st, keys);
   if (keys.length) saveSuiteState(st);
   if (added) notifyCards(st);

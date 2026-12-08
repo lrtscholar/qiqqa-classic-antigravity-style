@@ -17,6 +17,9 @@ export interface AnkiPackageNote {
   ankiNoteId?: number | null;
   modifiedS?: number | null;
   noteType?: string | null;
+  /** Field names of front and back (AnkiConnect pulls know them; .apkg notes use the first two). */
+  frontField?: string;
+  backField?: string;
 }
 
 export interface AnkiPackageContents {
@@ -64,13 +67,26 @@ export function textToAnkiHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>');
 }
 
-function noteBackText(note: AnkiPackageNote): string {
-  const parts = [ankiHtmlToText(note.back)];
-  for (const [name, value] of note.extraFields ?? []) {
-    const text = ankiHtmlToText(value);
-    if (text) parts.push(`${name}: ${text}`);
+/** Hash of a card's front and back, stored at each sync to tell local edits from edits in Anki. */
+export function cardSyncHash(front: string, back: string): string {
+  let h = 0x811c9dc5;
+  const t = `${front}\u0001${back}`;
+  for (let i = 0; i < t.length; i++) {
+    h ^= t.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
   }
-  return parts.filter(Boolean).join('\n\n');
+  return h.toString(36);
+}
+
+/**
+ * HTML for one side of a card: the HTML Anki stored, unchanged, while the card's text still reads
+ * the same (so images, formatting and sounds survive a round trip); escaped text once edited here.
+ */
+export function sideHtml(meta: AnkiCardExtraMeta | undefined, side: 'front' | 'back', text: string): string {
+  const field = side === 'front' ? meta?.ankiFrontField : meta?.ankiBackField;
+  const original = field ? meta?.ankiFieldsHtml?.[field] : undefined;
+  if (original !== undefined && ankiHtmlToText(original) === text) return original;
+  return textToAnkiHtml(text);
 }
 
 export interface CardsToNotesResult {
@@ -93,9 +109,13 @@ export function cardsToAnkiNotes(cards: SrsCardItem[], meta: Record<string, Anki
       guid: m?.ankiGuid || c.id,
       deck: c.deck_id || DEFAULT_ANKI_DECK,
       cloze: c.card_kind === 'cloze' || /\{\{c\d+::/.test(c.front),
-      front: textToAnkiHtml(c.front),
-      back: textToAnkiHtml(c.back),
+      front: sideHtml(m, 'front', c.front),
+      back: sideHtml(m, 'back', c.back),
       tags: (m?.tags ?? []).map((t) => t.replace(/\s+/g, '_')).filter(Boolean),
+      extraFields: m?.ankiExtraFields ?? [],
+      ankiNoteId: m?.ankiNoteId ?? null,
+      frontField: m?.ankiFrontField,
+      backField: m?.ankiBackField,
     });
   }
   return { notes, skippedOcclusion };
@@ -124,6 +144,8 @@ export function noteInfosToPackageNotes(infos: AnkiConnectNoteInfo[], deck: stri
       ankiNoteId: info.noteId,
       modifiedS: info.mod ?? null,
       noteType: info.modelName,
+      frontField: ordered[0]?.[0],
+      backField: ordered[backIdx]?.[0],
     };
   });
 }
@@ -132,11 +154,30 @@ export interface MergeResult {
   added: number;
   updated: number;
   unchanged: number;
+  /** Changed both here and in Anki since the last sync: the Folio version was kept. */
+  conflicts: number;
+}
+
+/** What a card keeps about the Anki note it came from or was sent to. */
+function noteLink(note: AnkiPackageNote): Partial<AnkiCardExtraMeta> {
+  const frontField = note.frontField ?? (note.cloze ? 'Text' : 'Front');
+  const backField = note.backField ?? (note.cloze ? 'Back Extra' : 'Back');
+  return {
+    ...(note.guid ? { ankiGuid: note.guid } : {}),
+    ...(note.ankiNoteId ? { ankiNoteId: note.ankiNoteId } : {}),
+    ...(note.modifiedS ? { ankiMod: note.modifiedS } : {}),
+    ankiFrontField: frontField,
+    ankiBackField: backField,
+    ankiFieldsHtml: { [frontField]: note.front, [backField]: note.back },
+    ankiExtraFields: note.extraFields ?? [],
+  };
 }
 
 /**
  * Adds Anki notes to the Anki studio, or updates the card that came from the same note (same GUID,
- * same Anki note id, or a card Folio exported itself). Review history of existing cards is kept.
+ * same Anki note id, or a card Folio exported itself). A card edited here since the last sync is
+ * not overwritten. The note's own HTML and extra fields are kept beside the card, so sending it
+ * back does not lose images or fields. Review history of existing cards is kept.
  */
 export function mergeAnkiNotes(
   anki: AnkiSuiteState,
@@ -144,7 +185,7 @@ export function mergeAnkiNotes(
   sourceLabel: string,
   now = Date.now()
 ): MergeResult {
-  const result: MergeResult = { added: 0, updated: 0, unchanged: 0 };
+  const result: MergeResult = { added: 0, updated: 0, unchanged: 0, conflicts: 0 };
   const byGuid = new Map<string, SrsCardItem>();
   const byNoteId = new Map<number, SrsCardItem>();
   for (const c of anki.cards) {
@@ -155,7 +196,7 @@ export function mergeAnkiNotes(
   for (const note of notes) {
     const deck = note.deck.trim() || DEFAULT_ANKI_DECK;
     const front = ankiHtmlToText(note.front);
-    const back = noteBackText(note);
+    const back = ankiHtmlToText(note.back);
     if (!front && !back) continue;
     const kind: SrsCardItem['card_kind'] = note.cloze ? 'cloze' : 'basic';
     const existing =
@@ -164,18 +205,21 @@ export function mergeAnkiNotes(
       const meta = anki.cardMeta[existing.id] ?? { tags: [], flag: 'none', suspended: false, buriedUntilDay: null, createdAtMs: now };
       const tagsChanged = meta.tags.join(' ') !== note.tags.join(' ');
       const changed = existing.front !== front || existing.back !== back || tagsChanged;
-      if (changed) {
+      const editedHere = meta.ankiSyncHash !== undefined && meta.ankiSyncHash !== cardSyncHash(existing.front, existing.back);
+      if (!changed) {
+        result.unchanged++;
+      } else if (editedHere) {
+        result.conflicts++;
+        anki.cardMeta[existing.id] = meta;
+        continue;
+      } else {
         existing.front = front;
         existing.back = back;
         existing.card_kind = existing.card_kind === 'image_occlusion' ? existing.card_kind : kind;
         meta.tags = [...note.tags];
         result.updated++;
-      } else {
-        result.unchanged++;
       }
-      if (note.guid) meta.ankiGuid = note.guid;
-      if (note.ankiNoteId) meta.ankiNoteId = note.ankiNoteId;
-      if (note.modifiedS) meta.ankiMod = note.modifiedS;
+      Object.assign(meta, noteLink(note), { ankiSyncHash: cardSyncHash(existing.front, existing.back) });
       anki.cardMeta[existing.id] = meta;
       continue;
     }
@@ -203,9 +247,8 @@ export function mergeAnkiNotes(
       suspended: false,
       buriedUntilDay: null,
       createdAtMs: now,
-      ...(note.guid ? { ankiGuid: note.guid } : {}),
-      ...(note.ankiNoteId ? { ankiNoteId: note.ankiNoteId } : {}),
-      ...(note.modifiedS ? { ankiMod: note.modifiedS } : {}),
+      ...noteLink(note),
+      ankiSyncHash: cardSyncHash(front, back),
     };
     if (note.guid) byGuid.set(note.guid, card);
     if (note.ankiNoteId) byNoteId.set(note.ankiNoteId, card);
@@ -214,11 +257,55 @@ export function mergeAnkiNotes(
   return result;
 }
 
+/** One card to send through AnkiConnect. */
+export interface AnkiSendPlan {
+  add: { card: SrsCardItem; note: AnkiPackageNote; fields: Record<string, string> }[];
+  update: { card: SrsCardItem; noteId: number; fields: Record<string, string> }[];
+  unchanged: number;
+  skippedOcclusion: number;
+}
+
+/**
+ * Splits cards into notes to add and notes to update. A card already linked to an Anki note is sent
+ * only when its text changed since the last sync, and only its front and back fields (as the HTML
+ * Anki stored, unless edited here); other fields are not touched.
+ */
+export function planAnkiSend(cards: SrsCardItem[], meta: Record<string, AnkiCardExtraMeta>): AnkiSendPlan {
+  const plan: AnkiSendPlan = { add: [], update: [], unchanged: 0, skippedOcclusion: 0 };
+  const { notes, skippedOcclusion } = cardsToAnkiNotes(cards, meta);
+  plan.skippedOcclusion = skippedOcclusion;
+  const sendable = cards.filter((c) => c.card_kind !== 'image_occlusion');
+  notes.forEach((note, i) => {
+    const card = sendable[i];
+    const m = meta[card.id];
+    const frontField = m?.ankiFrontField ?? (note.cloze ? 'Text' : 'Front');
+    const backField = m?.ankiBackField ?? (note.cloze ? 'Back Extra' : 'Back');
+    const fields = { [frontField]: note.front, [backField]: note.back };
+    if (m?.ankiNoteId) {
+      if (m.ankiSyncHash === cardSyncHash(card.front, card.back)) plan.unchanged++;
+      else plan.update.push({ card, noteId: m.ankiNoteId, fields });
+    } else {
+      plan.add.push({ card, note, fields });
+    }
+  });
+  return plan;
+}
+
+/** Records that a card now matches the Anki note it was sent to. */
+export function markSent(meta: AnkiCardExtraMeta, card: SrsCardItem, noteId: number, fields: Record<string, string>): void {
+  meta.ankiNoteId = noteId;
+  meta.ankiFrontField ??= Object.keys(fields)[0];
+  meta.ankiBackField ??= Object.keys(fields)[1];
+  meta.ankiFieldsHtml = { ...(meta.ankiFieldsHtml ?? {}), ...fields };
+  meta.ankiSyncHash = cardSyncHash(card.front, card.back);
+}
+
 /** Plain-language summary of a merge, for a toast or the sync log. */
 export function describeMerge(r: MergeResult, what: string): string {
   const parts = [`${r.added} new`];
   if (r.updated) parts.push(`${r.updated} updated`);
   if (r.unchanged) parts.push(`${r.unchanged} already up to date`);
+  if (r.conflicts) parts.push(`${r.conflicts} edited both here and in Anki (kept as they are here; send them to update Anki)`);
   return `${what}: ${parts.join(', ')}.`;
 }
 

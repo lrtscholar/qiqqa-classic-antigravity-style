@@ -13,6 +13,7 @@ import {
 import { renderQiqqaBrainstormView } from './qiqqa_discovery_modules';
 import { openAnnotationReportOptionsModal } from './qiqqa_incite_sniffer_config';
 import { withSuite } from './suite_loader';
+import { html, setHtml } from './html_util';
 
 let brainstormLoaded = false;
 
@@ -49,11 +50,11 @@ export async function loadBrainstormFromVault(): Promise<void> {
 
 export function renderBrainstormTabView(container: HTMLElement) {
   if (!brainstormLoaded) {
-    container.innerHTML = '<div class="workspace-subtitle" role="status" style="padding:24px;">Opening the Brainstorm board…</div>';
+    setHtml(container, html`<div class="workspace-subtitle" role="status" style="padding:24px;">Opening the Brainstorm board…</div>`);
     loadBrainstormFromVault().then(
       () => shell.renderWorkspace(),
       (err: unknown) => {
-        container.innerHTML = '';
+        container.replaceChildren();
         const msg = document.createElement('div');
         msg.setAttribute('role', 'alert');
         msg.style.padding = '24px';

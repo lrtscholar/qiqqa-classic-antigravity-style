@@ -281,6 +281,15 @@ export interface AnkiCardExtraMeta {
   ankiNoteId?: number;
   /** Anki note modification time (seconds) at the last AnkiConnect sync, to detect edits made in Anki. */
   ankiMod?: number;
+  /** Names of the Anki fields that hold this card's front and back. */
+  ankiFrontField?: string;
+  ankiBackField?: string;
+  /** The front/back fields as Anki stored them (HTML), sent back unchanged while the text is unedited. */
+  ankiFieldsHtml?: Record<string, string>;
+  /** Other fields of the Anki note (name, HTML), kept so nothing is lost; never folded into the back. */
+  ankiExtraFields?: [string, string][];
+  /** Hash of front and back at the last sync, to tell local edits from edits made in Anki. */
+  ankiSyncHash?: string;
 }
 
 export interface AnkiUndoSnapshot {
@@ -322,6 +331,8 @@ export interface PersistedKnowledgeSuitesState {
   anki: AnkiSuiteState;
   /** Desktop-store notes, cards and boards already adopted (`note:<id>`, `card:<id>`, `canvas:<id>`). */
   legacyImported?: string[];
+  /** Set once the samples older releases shipped have been looked for and removed. */
+  samplesPurged?: boolean;
 }
 
 // ============================================================================

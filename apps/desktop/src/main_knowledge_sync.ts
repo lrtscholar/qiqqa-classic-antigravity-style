@@ -4,21 +4,107 @@
 
 import { setToast, state } from './app_state';
 import { shell } from './app_shell';
+import { invokeDesktop, invokeDesktopOrThrow, isTauriRuntime } from './bridge';
 import type { CanvasBoardRecord, NoteRecord, SrsCardItem } from './bridge';
 import { INITIAL_NOTE_MARKDOWN, SEED_CANVAS_NODES } from './data';
 import { withSuite } from './suite_loader';
+import { vaultReadyForWrites } from './studio_vault';
 
 export interface DesktopKnowledge {
   notes?: NoteRecord[];
   canvases?: CanvasBoardRecord[];
-  cards?: SrsCardItem[];
 }
 
-const SAMPLE_NODE_TEXT = new Map(SEED_CANVAS_NODES.map((n) => [n.id, n.text]));
+/** A card as the desktop engine's migration list returns it. */
+interface NativeMigrationCard {
+  card: {
+    id: string;
+    deck_id: string;
+    source_anchor_id: string | null;
+    card_kind: SrsCardItem['card_kind'];
+    front_md: string;
+    back_md: string;
+    occlusion_json: string | null;
+    state: number;
+    stability: number;
+    difficulty: number;
+    due_at_ms: number;
+    last_review_ms: number | null;
+    reps: number;
+    lapses: number;
+    suspended: boolean;
+    anki_guid: string | null;
+  };
+  deck_name: string | null;
+}
 
-/** True when a stored board holds only the sample cards older releases showed on first run. */
-function isSampleBoard(nodes: { id: string; text: string }[]): boolean {
-  return nodes.length > 0 && nodes.every((n) => SAMPLE_NODE_TEXT.get(n.id) === n.text);
+interface NativeOcclusion {
+  image_blob_blake3?: string;
+  masks?: { label?: string; rect?: { x: number; y: number; w: number; h: number } }[];
+  active_mask_index?: number;
+}
+
+/** Reads every desktop card (no limit, suspended ones too) with its occlusion masks and image. */
+async function readDesktopCards() {
+  const rows = await invokeDesktopOrThrow<NativeMigrationCard[]>('list_srs_cards_for_migration');
+  const out = [];
+  for (const { card: c, deck_name } of rows) {
+    let occlusionRects: { id: string; x: number; y: number; w: number; h: number; label: string }[] | undefined;
+    let occlusionImageDataUrl: string | undefined;
+    if (c.occlusion_json) {
+      try {
+        const occ = JSON.parse(c.occlusion_json) as NativeOcclusion;
+        occlusionRects = (occ.masks ?? []).map((m, i) => ({
+          id: `m${i + 1}`,
+          x: (m.rect?.x ?? 0) * 100,
+          y: (m.rect?.y ?? 0) * 100,
+          w: Math.max(2, (m.rect?.w ?? 0) * 100),
+          h: Math.max(2, (m.rect?.h ?? 0) * 100),
+          label: m.label ?? `Mask ${i + 1}`,
+        }));
+        if (occ.image_blob_blake3) {
+          // A missing image leaves the masks on a blank stage; the card text still says what to recall.
+          const b64 = await invokeDesktop<string>('read_cas_blob_base64', { blake3: occ.image_blob_blake3, ext: 'png' });
+          if (b64) occlusionImageDataUrl = `data:image/png;base64,${b64}`;
+        }
+      } catch {
+        occlusionRects = undefined;
+      }
+    }
+    out.push({
+      card: {
+        id: c.id,
+        deck_id: deck_name || c.deck_id,
+        source_anchor_id: c.source_anchor_id,
+        card_kind: c.card_kind,
+        source_label: c.source_anchor_id ? `Anchor ${c.source_anchor_id.slice(0, 8)}` : 'Desktop deck',
+        front: c.front_md,
+        back: c.back_md,
+        stability: c.stability,
+        difficulty: c.difficulty,
+        reps: c.reps,
+        lapses: c.lapses,
+        state: c.state,
+        due_at_ms: c.due_at_ms,
+        ...(occlusionRects?.length ? { occlusion_labels: occlusionRects.map((r) => r.label) } : {}),
+      } satisfies SrsCardItem,
+      suspended: c.suspended,
+      lastReviewMs: c.last_review_ms,
+      ankiGuid: c.anki_guid,
+      occlusionRects,
+      occlusionImageDataUrl,
+    });
+  }
+  return out;
+}
+
+const sampleNodeKey = (n: { id: string; text: string; x: number; y: number; width: number; height: number }) =>
+  JSON.stringify([n.id, n.text, n.x, n.y, n.width, n.height]);
+const SAMPLE_NODES = new Set(SEED_CANVAS_NODES.map(sampleNodeKey));
+
+/** True when a stored board is exactly the sample board older releases showed (same cards, same places). */
+function isSampleBoard(nodes: { id: string; text: string; x: number; y: number; width: number; height: number }[]): boolean {
+  return nodes.length === SEED_CANVAS_NODES.length && nodes.every((n) => SAMPLE_NODES.has(sampleNodeKey(n)));
 }
 
 function words(text: string): number {
@@ -30,11 +116,24 @@ const VISIBLE_KINDS_USING_MIRRORS = new Set(['start', 'workspace']);
 /** Adopts desktop-store notes/cards/board once, then refreshes the shell's mirrors. */
 export async function syncKnowledgeMirrors(desktop?: DesktopKnowledge): Promise<void> {
   try {
+    // Wait until this window holds the vault's copy; before that, a save could replace it. After a
+    // failed vault load only the mirrors are read and nothing is adopted or saved.
+    const canWrite = await vaultReadyForWrites();
+    await withSuite('knowledge', (k) => k.invalidateKnowledgeSuiteCache());
+    let desktopCards: Awaited<ReturnType<typeof readDesktopCards>> | null = null;
+    if (canWrite && desktop && isTauriRuntime()) {
+      const done = await withSuite('knowledge', (k) => k.desktopCardsAdopted());
+      if (!done) desktopCards = await readDesktopCards();
+    }
     await withSuite('knowledge', (k) => {
       let adopted = 0;
+      if (!canWrite) desktop = undefined;
+      if (desktopCards) adopted += k.adoptLegacyCards(desktopCards, true);
       if (desktop?.notes?.length) {
         adopted += k.adoptLegacyNotes(
-          desktop.notes.filter((n) => !n.id.startsWith('seed-') && n.markdown_cache !== INITIAL_NOTE_MARKDOWN)
+          desktop.notes.filter(
+            (n) => !n.id.startsWith('seed-') && n.markdown_cache !== INITIAL_NOTE_MARKDOWN && Boolean(n.markdown_cache.trim() || n.title.trim())
+          )
         );
       }
       const board = desktop?.canvases?.[0];
@@ -48,7 +147,6 @@ export async function syncKnowledgeMirrors(desktop?: DesktopKnowledge): Promise<
           setToast('The Brainstorm board saved by an older version could not be read; it was left in the desktop store.');
         }
       }
-      if (desktop?.cards?.length) adopted += k.adoptLegacyCards(desktop.cards);
       state.srsCards = [...k.studioCards()];
       state.notesList = k.vaultNoteRecords();
       state.vaultWordCount = state.notesList.reduce((sum, n) => sum + words(n.markdown_cache), 0);

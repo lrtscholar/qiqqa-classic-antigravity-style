@@ -153,7 +153,39 @@ fn field_checksum(field: &str) -> i64 {
     ]))
 }
 
+/// Anki strips HTML for the sort field but keeps image file names (`<img src="a.png">` → ` a.png `).
+fn keep_media_names(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(start) = rest.find("<img") {
+        out.push_str(&rest[..start]);
+        let tag_end = rest[start..]
+            .find('>')
+            .map(|e| start + e + 1)
+            .unwrap_or(rest.len());
+        let tag = &rest[start..tag_end];
+        if let Some(src_at) = tag.find("src=") {
+            let v = &tag[src_at + 4..];
+            let name: String = match v.chars().next() {
+                Some(q @ ('"' | '\'')) => v[1..].split(q).next().unwrap_or_default().to_string(),
+                _ => v
+                    .split([' ', '>', '/'])
+                    .next()
+                    .unwrap_or_default()
+                    .to_string(),
+            };
+            out.push(' ');
+            out.push_str(&name);
+            out.push(' ');
+        }
+        rest = &rest[tag_end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn strip_html_for_sort(s: &str) -> String {
+    let s = keep_media_names(s);
     let mut out = String::with_capacity(s.len());
     let mut in_tag = false;
     for ch in s.chars() {
@@ -268,14 +300,17 @@ pub fn write_anki_package(notes: &[PackageNote]) -> Result<Vec<u8>> {
         for n in notes {
             note_id += 1;
             let did = deck_ids[&clean_deck_name(&n.deck)];
-            let (mid, ords): (i64, Vec<i64>) = if n.cloze {
-                let nums = cloze_numbers(&n.front);
-                let ords = if nums.is_empty() {
-                    vec![0]
-                } else {
-                    nums.iter().map(|k| i64::from(*k) - 1).collect()
-                };
-                (CLOZE_MODEL_ID, ords)
+            let nums = if n.cloze {
+                cloze_numbers(&n.front)
+            } else {
+                Vec::new()
+            };
+            // A "cloze" note without any {{cN::...}} would give Anki a note with no cards: send it as Basic.
+            let (mid, ords): (i64, Vec<i64>) = if !nums.is_empty() {
+                (
+                    CLOZE_MODEL_ID,
+                    nums.iter().map(|k| i64::from(*k) - 1).collect(),
+                )
             } else {
                 (BASIC_MODEL_ID, vec![0])
             };
@@ -347,6 +382,25 @@ fn has_table(conn: &Connection, name: &str) -> Result<bool> {
         .is_some())
 }
 
+/// Largest collection a package may expand to, so a crafted file cannot exhaust memory.
+const MAX_COLLECTION_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+fn too_large() -> SrsError {
+    SrsError::Package("the package's collection is larger than 2 GB".into())
+}
+
+fn decode_bounded(compressed: &[u8]) -> Result<Vec<u8>> {
+    let decoder = zstd::stream::read::Decoder::new(compressed)?;
+    let mut out = Vec::new();
+    decoder
+        .take(MAX_COLLECTION_BYTES + 1)
+        .read_to_end(&mut out)?;
+    if out.len() as u64 > MAX_COLLECTION_BYTES {
+        return Err(too_large());
+    }
+    Ok(out)
+}
+
 fn read_collection_bytes(apkg: &[u8]) -> Result<Vec<u8>> {
     let mut archive = zip::ZipArchive::new(Cursor::new(apkg))?;
     for name in [
@@ -354,17 +408,20 @@ fn read_collection_bytes(apkg: &[u8]) -> Result<Vec<u8>> {
         "collection.anki21",
         "collection.anki2",
     ] {
-        if let Ok(mut f) = archive.by_name(name) {
+        if let Ok(f) = archive.by_name(name) {
             let mut raw = Vec::new();
-            f.read_to_end(&mut raw)?;
+            f.take(MAX_COLLECTION_BYTES + 1).read_to_end(&mut raw)?;
+            if raw.len() as u64 > MAX_COLLECTION_BYTES {
+                return Err(too_large());
+            }
             return if name.ends_with('b') {
-                Ok(zstd::decode_all(raw.as_slice())?)
+                decode_bounded(&raw)
             } else {
                 Ok(raw)
             };
         }
     }
-    Err(SrsError::AnkiConnect(
+    Err(SrsError::Package(
         "this file is not an Anki package: it holds no collection.anki2, .anki21 or .anki21b"
             .into(),
     ))
@@ -719,6 +776,25 @@ mod tests {
         assert_eq!(n.tags, vec!["bio"]);
         assert_eq!(n.anki_note_id, Some(77));
         assert_eq!(got.notes_with_media, 1);
+    }
+
+    #[test]
+    fn checksum_keeps_image_names_and_empty_cloze_is_basic() {
+        assert_ne!(
+            field_checksum("<img src=\"a.png\">"),
+            field_checksum("<img src=\"b.png\">")
+        );
+        assert_eq!(
+            strip_html_for_sort("x <img src='a b.png'> y")
+                .split_whitespace()
+                .collect::<Vec<_>>(),
+            vec!["x", "a", "b.png", "y"]
+        );
+        let bytes =
+            write_anki_package(&[note("g", "", true, "no deletions here", "", &[])]).unwrap();
+        let got = read_anki_package(&bytes).unwrap();
+        assert!(!got.notes[0].cloze);
+        assert_eq!(got.notes[0].note_type.as_deref(), Some("Folio Basic"));
     }
 
     #[test]

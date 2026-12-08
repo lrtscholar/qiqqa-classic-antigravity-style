@@ -135,6 +135,27 @@ const ANKICONNECT_ACTIONS: &[&str] = &[
     "updateNoteFields",
 ];
 
+/// AnkiConnect fetches URLs and reads local paths named in a note's picture/audio/video lists;
+/// the Anki studio never sends those, so they are removed rather than passed on.
+fn strip_media_fetches(params: &mut serde_json::Value) {
+    let mut strip = |note: &mut serde_json::Value| {
+        if let Some(obj) = note.as_object_mut() {
+            for key in ["picture", "audio", "video"] {
+                obj.remove(key);
+            }
+        }
+    };
+    if let Some(notes) = params
+        .get_mut("notes")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        notes.iter_mut().for_each(&mut strip);
+    }
+    if let Some(note) = params.get_mut("note") {
+        strip(note);
+    }
+}
+
 /// Sends one AnkiConnect v6 request to Anki on this computer (127.0.0.1 only). Going through the
 /// desktop engine avoids the webview's CORS and CSP limits.
 #[tauri::command]
@@ -148,8 +169,30 @@ pub(crate) fn ankiconnect_call(
     }
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port.unwrap_or(8765)));
     let mut payload = serde_json::json!({ "action": action, "version": 6 });
-    if let Some(p) = params {
+    if let Some(mut p) = params {
+        strip_media_fetches(&mut p);
         payload["params"] = p;
     }
     folio_srs::send_ankiconnect_request(addr, &payload).map_err(|e| e.to_string())
+}
+
+/// A desktop card with its deck name, for the one-time move into the Anki studio.
+#[derive(serde::Serialize)]
+pub(crate) struct MigrationCard {
+    card: SrsCard,
+    deck_name: Option<String>,
+}
+
+/// Every live desktop card, suspended ones included, with no limit.
+#[tauri::command]
+pub(crate) fn list_srs_cards_for_migration(
+    state: State<'_, AppState>,
+) -> Result<Vec<MigrationCard>, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    Ok(engine
+        .list_srs_cards_for_migration()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|(card, deck_name)| MigrationCard { card, deck_name })
+        .collect())
 }
