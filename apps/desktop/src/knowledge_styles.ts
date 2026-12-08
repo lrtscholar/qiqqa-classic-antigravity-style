@@ -683,6 +683,43 @@ export function ensureKnowledgeSuiteStyles(): void {
       box-sizing: border-box;
       padding: 2px 6px;
     }
+    .fks-type-answer {
+      width: min(460px, 100%);
+      font-size: 15px;
+      padding: 8px 10px;
+      font-family: var(--font-mono, ui-monospace, monospace);
+    }
+    .fks-typed-compare {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-bottom: 10px;
+      font-size: 13px;
+    }
+    .fks-typed-verdict.is-correct {
+      color: var(--q-ok-text, #047857);
+      font-weight: 700;
+    }
+    .fks-typed-verdict.is-wrong {
+      color: var(--q-danger-text, #b91c1c);
+      font-weight: 700;
+    }
+    .fks-typed-label {
+      display: inline-block;
+      min-width: 72px;
+      color: var(--q-muted);
+    }
+    .fks-typed-ok {
+      color: var(--q-ok-text, #047857);
+    }
+    .fks-typed-wrong {
+      color: var(--q-danger-text, #b91c1c);
+      text-decoration: line-through;
+    }
+    .fks-typed-missing {
+      color: var(--q-text);
+      background: color-mix(in srgb, var(--q-muted) 22%, transparent);
+    }
     .fks-kanban-card {
       background: var(--q-surface, #f8f5ee);
       border: 1px solid color-mix(in srgb, var(--q-veryverydark, #2a2420) 24%, transparent);

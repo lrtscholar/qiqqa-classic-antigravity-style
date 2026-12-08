@@ -281,6 +281,7 @@ export interface AnkiCardExtraMeta {
 }
 
 export interface AnkiUndoSnapshot {
+  cramQueueIds?: string[];
   cardSnapshot: SrsCardItem;
   metaSnapshot: AnkiCardExtraMeta;
   dayIso: string;

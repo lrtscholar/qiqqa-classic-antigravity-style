@@ -2,9 +2,7 @@
 // empty deck. Nothing here is example content presented as the user's own work.
 import type { AnkiSuiteState, ObsidianVaultState, PersistedKnowledgeSuitesState } from './knowledge_types';
 import { buildStarterNotionState } from './knowledge_db_templates';
-import { BUILTIN_VAULT_FOLDERS, currentMonthIso } from './knowledge_util';
-
-export const DEFAULT_ANKI_DECK = 'Default';
+import { BUILTIN_VAULT_FOLDERS, DEFAULT_ANKI_DECK, currentMonthIso } from './knowledge_util';
 
 export function emptyObsidianState(): ObsidianVaultState {
   return {

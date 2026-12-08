@@ -8,7 +8,7 @@ import type {
   KnowledgeSuiteCtx,
   PersistedKnowledgeSuitesState,
 } from './knowledge_types';
-import { todayIsoDate, triggerTextDownload, uid } from './knowledge_util';
+import { todayIsoDate, triggerTextDownload, uid, DEFAULT_ANKI_DECK } from './knowledge_util';
 import { cardBelongsToDeckFilter } from './knowledge_anki_render';
 
 export function wireAnkiBrowser({
@@ -105,7 +105,7 @@ export function wireAnkiExportImport({
       ...cardsToExport.map((c) => {
         const tags = (anki.cardMeta[c.id]?.tags || []).join(' ');
         const clean = (s: string) => s.replace(/\t/g, ' ').replace(/\r?\n/g, '<br>');
-        return `${clean(c.deck_id || 'Research::Core Claims')}\t${clean(c.front)}\t${clean(c.back)}\t${clean(tags)}`;
+        return `${clean(c.deck_id || DEFAULT_ANKI_DECK)}\t${clean(c.front)}\t${clean(c.back)}\t${clean(tags)}`;
       }),
     ];
     triggerTextDownload(`folio-anki-deck-${todayIsoDate()}.txt`, lines.join('\n'));
@@ -145,7 +145,7 @@ export function wireAnkiExportImport({
         const cols = line.split('\t');
         if (cols.length < 2) continue;
         const hasDeckCol = cols.length >= 3;
-        const deck = hasDeckCol ? cols[0].trim() : 'Research::Core Claims';
+        const deck = hasDeckCol ? cols[0].trim() : DEFAULT_ANKI_DECK;
         const front = (hasDeckCol ? cols[1] : cols[0]).replace(/<br>/gi, '\n').trim();
         const back = (hasDeckCol ? cols[2] : cols[1]).replace(/<br>/gi, '\n').trim();
         const tags = (cols[3] || '').split(/\s+/).filter(Boolean);
@@ -259,10 +259,10 @@ export function wireAnkiExportImport({
     const endpoint = anki.ankiConnectUrl || 'http://127.0.0.1:8765';
     const subset = anki.cards.filter((c) => cardBelongsToDeckFilter(c, anki.selectedDeck));
     const uniqueDecks = Array.from(
-      new Set(subset.map((c) => c.deck_id || 'Research::Core Claims'))
+      new Set(subset.map((c) => c.deck_id || DEFAULT_ANKI_DECK))
     );
     const notesPayload = subset.map((c) => ({
-      deckName: c.deck_id || 'Research::Core Claims',
+      deckName: c.deck_id || DEFAULT_ANKI_DECK,
       modelName: c.card_kind === 'cloze' ? 'Cloze' : 'Basic',
       fields:
         c.card_kind === 'cloze'

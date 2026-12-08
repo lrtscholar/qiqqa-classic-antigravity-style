@@ -12,7 +12,22 @@ import type {
   PersistedKnowledgeSuitesState,
 } from './knowledge_types';
 import { ankiUi } from './knowledge_anki_ui_state';
-import { escapeHtml } from './knowledge_util';
+import { escapeHtml, DEFAULT_ANKI_DECK } from './knowledge_util';
+import { diffTypedAnswer, expectedAnswerText, typedAnswerIsCorrect } from './knowledge_type_answer';
+
+/** Anki-style typed-answer feedback: green matches, red extra characters, grey missing ones. */
+function renderTypedAnswerComparisonHtml(typed: string, back: string): string {
+  const expected = expectedAnswerText(back);
+  const correct = typedAnswerIsCorrect(typed, expected);
+  const diff = diffTypedAnswer(typed, expected)
+    .map((p) => `<span class="fks-typed-${p.kind}">${escapeHtml(p.text)}</span>`)
+    .join('');
+  return `<div class="fks-typed-compare" role="status">
+    <div class="fks-typed-verdict ${correct ? 'is-correct' : 'is-wrong'}">${correct ? '✓ Correct' : typed.trim() ? '✗ Not quite' : 'Nothing typed'}</div>
+    ${typed.trim() && !correct ? `<div class="fks-typed-line"><span class="fks-typed-label">You typed</span> <code>${diff}</code></div>` : ''}
+    <div class="fks-typed-line"><span class="fks-typed-label">Answer</span> <code>${escapeHtml(expected)}</code></div>
+  </div>`;
+}
 import {
   build30DayDueForecastSvgHtml,
   build365ReviewHeatmapHtml,
@@ -55,7 +70,7 @@ export function renderAnkiCenterHtml({
           <div style="display:flex;justify-content:center;gap:8px;margin-top:12px;flex-wrap:wrap;">
             <button class="fks-btn fks-btn-primary" id="ank-empty-start-cram">🔥 Launch Custom Cram / Exam Mode</button>
             <button class="fks-btn" id="ank-empty-go-create">+ Create or Auto-Generate Cards</button>
-            ${ankiUi.ankiUndoStack.length > 0 ? `<button class="fks-btn" id="ank-undo-btn">↶ Undo Last Rating (Z)</button>` : ''}
+            ${ankiUi.ankiUndoStack.length > 0 ? `<button class="fks-btn" id="ank-undo-btn">↶ Undo Last Rating (Ctrl+Z)</button>` : ''}
           </div>
         </div>
       </div>`;
@@ -68,6 +83,8 @@ export function renderAnkiCenterHtml({
         createdAtMs: Date.now(),
       };
       const isLeech = (currentStudyCard.lapses ?? 0) >= 4;
+      // Typing applies to question/answer cards; cloze and occlusion cards reveal in place.
+      const typeAnswer = meta.typeAnswer === true && currentStudyCard.card_kind !== 'cloze' && currentStudyCard.card_kind !== 'image_occlusion';
       const previews = computeFsrs6PreviewAllRatings(
         currentStudyCard,
         meta,
@@ -117,7 +134,7 @@ export function renderAnkiCenterHtml({
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid color-mix(in srgb,var(--q-veryverydark) 16%,transparent);">
             <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
               ${anki.cramActive ? `<span class="fks-badge fks-badge-warn">🔥 Cram Mode (${activeQueue.length} left)</span>` : `<span class="fks-badge">${activeQueue.length} due</span>`}
-              <span class="fks-badge">${escapeHtml(currentStudyCard.deck_id || 'Research::Core Claims')}</span>
+              <span class="fks-badge">${escapeHtml(currentStudyCard.deck_id || DEFAULT_ANKI_DECK)}</span>
               <span class="fks-badge">${escapeHtml(currentStudyCard.card_kind)}</span>
               ${isLeech ? `<span class="fks-badge fks-badge-danger" title="lapses >= 4">🩸 Leech (${currentStudyCard.lapses} lapses)</span>` : ''}
             </div>
@@ -134,9 +151,14 @@ export function renderAnkiCenterHtml({
                 <option value="green" ${meta.flag === 'green' ? 'selected' : ''}>🟩 Green Flag</option>
                 <option value="blue" ${meta.flag === 'blue' ? 'selected' : ''}>🟦 Blue Flag</option>
               </select>
+              ${
+                currentStudyCard.card_kind !== 'cloze' && currentStudyCard.card_kind !== 'image_occlusion'
+                  ? `<button class="fks-btn fks-btn-xs ${meta.typeAnswer ? 'fks-btn-primary' : ''}" id="ank-toggle-type" aria-pressed="${meta.typeAnswer ? 'true' : 'false'}" title="Type the answer before revealing it">⌨ Type answer</button>`
+                  : ''
+              }
               <button class="fks-btn fks-btn-xs" id="ank-bury-btn" title="Bury Until Tomorrow (B)">Bury (B)</button>
               <button class="fks-btn fks-btn-xs" id="ank-suspend-btn" title="Suspend Card (S)">Suspend (S)</button>
-              ${ankiUi.ankiUndoStack.length > 0 ? `<button class="fks-btn fks-btn-xs" id="ank-undo-btn" title="Undo Last Rating (Z)">↶ Undo (Z)</button>` : ''}
+              ${ankiUi.ankiUndoStack.length > 0 ? `<button class="fks-btn fks-btn-xs" id="ank-undo-btn" title="Undo last rating (Ctrl+Z)">↶ Undo (Ctrl+Z)</button>` : ''}
             </div>
           </div>
 
@@ -148,10 +170,16 @@ export function renderAnkiCenterHtml({
 
           ${
             !isRevealed
-              ? `<div style="margin-top:22px;text-align:center;">
-                  <button class="fks-btn fks-btn-primary" id="ank-show-answer" style="padding:9px 28px;font-size:13.5px;">Show Answer (Space)</button>
+              ? `<div style="margin-top:22px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;">
+                  ${
+                    typeAnswer
+                      ? `<input class="fks-input fks-type-answer" id="ank-type-answer" aria-label="Type the answer, then press Enter" placeholder="Type the answer, then press Enter" value="${escapeHtml(ankiUi.typedAnswers[currentStudyCard.id] ?? '')}" autocomplete="off" spellcheck="false" />`
+                      : ''
+                  }
+                  <button class="fks-btn fks-btn-primary" id="ank-show-answer" style="padding:9px 28px;font-size:13.5px;">${typeAnswer ? 'Check Answer (Enter)' : 'Show Answer (Space)'}</button>
                 </div>`
               : `<div style="margin-top:16px;padding-top:14px;border-top:2px dashed color-mix(in srgb,var(--q-veryverydark) 22%,transparent);">
+                  ${typeAnswer ? renderTypedAnswerComparisonHtml(ankiUi.typedAnswers[currentStudyCard.id] ?? '', currentStudyCard.back) : ''}
                   <div style="font-size:14px;line-height:1.6;">${backRendered}</div>
                   <div style="margin-top:10px;font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);display:flex;justify-content:space-between;">
                     <span>FSRS-6 State: S = ${(currentStudyCard.stability || 0).toFixed(2)}d · D = ${(currentStudyCard.difficulty || 5).toFixed(2)} · Reps = ${currentStudyCard.reps} · Lapses = ${currentStudyCard.lapses ?? 0}</span>
@@ -184,7 +212,7 @@ export function renderAnkiCenterHtml({
     const deckOptionsHtml = allDecks
       .map(
         (d) =>
-          `<option value="${escapeHtml(d)}" ${d === (anki.selectedDeck === 'ALL' ? 'Research::Core Claims' : anki.selectedDeck) ? 'selected' : ''}>${escapeHtml(d)}</option>`
+          `<option value="${escapeHtml(d)}" ${d === (anki.selectedDeck === 'ALL' ? DEFAULT_ANKI_DECK : anki.selectedDeck) ? 'selected' : ''}>${escapeHtml(d)}</option>`
       )
       .join('');
 
@@ -237,6 +265,20 @@ export function renderAnkiCenterHtml({
                   </select>
                 </label>
                 <button class="fks-btn fks-btn-xs" id="ank-occ-upload">🖼️ Upload Image…</button>
+                ${
+                  ctx.docs.some((d) => d.doc_kind === 'pdf')
+                    ? `<span style="display:inline-flex;gap:4px;align-items:center;">
+                        <select class="fks-select" id="ank-occ-pdf-doc" aria-label="Paper to snapshot" style="max-width:220px;">
+                          ${ctx.docs
+                            .filter((d) => d.doc_kind === 'pdf')
+                            .map((d) => `<option value="${escapeHtml(d.id)}" ${d.id === ankiUi.creatorSourceDocId ? 'selected' : ''}>${escapeHtml(d.citekey ? `@${d.citekey}` : d.title.slice(0, 40))}</option>`)
+                            .join('')}
+                        </select>
+                        <input type="number" class="fks-input" id="ank-occ-pdf-page" aria-label="Page" min="1" value="${ankiUi.creatorSourcePage}" style="width:62px;" />
+                        <button class="fks-btn fks-btn-xs" id="ank-occ-pdf-snap" title="Use this PDF page as the occlusion image">📄 Snapshot PDF page</button>
+                      </span>`
+                    : ''
+                }
                 <label style="display:inline-flex;align-items:center;gap:4px;font-weight:600;">
                   <input type="checkbox" id="ank-occ-hideall" ${ankiUi.creatorHideAllGuessOne ? 'checked' : ''} /> "Hide All, Guess One"
                 </label>
@@ -297,7 +339,8 @@ export function renderAnkiCenterHtml({
               <div style="font-weight:700;">${anki.creatorKind === 'cloze' ? 'Back Extra / Commentary:' : anki.creatorKind === 'bidirectional' ? 'Definition / Counterpart (Side B):' : 'Back (Answer & Proof):'}</div>
               <textarea class="fks-textarea" id="ank-new-back" rows="3" placeholder="Supporting explanation, citation, or $$display equation$$…"></textarea>
 
-              <div style="display:flex;justify-content:flex-end;">
+              <div style="display:flex;justify-content:${anki.creatorKind === 'cloze' ? 'flex-end' : 'space-between'};align-items:center;gap:8px;">
+                ${anki.creatorKind === 'cloze' ? '' : `<label class="fks-check-row"><input type="checkbox" id="ank-new-typeans" /> Type the answer when studying</label>`}
                 <button class="fks-btn fks-btn-primary" id="ank-save-card-btn">
                   ${anki.creatorKind === 'bidirectional' ? '+ Add Forward & Reverse Cards (2)' : '+ Add Card to Deck'}
                 </button>
@@ -360,7 +403,7 @@ export function renderAnkiCenterHtml({
               const m = anki.cardMeta[c.id];
               const leech = (c.lapses ?? 0) >= 4;
               return `<tr>
-                <td>${escapeHtml(c.deck_id || 'Research::Core Claims')}</td>
+                <td>${escapeHtml(c.deck_id || DEFAULT_ANKI_DECK)}</td>
                 <td><span class="fks-badge">${escapeHtml(c.card_kind)}</span></td>
                 <td style="max-width:300px;">${escapeHtml(c.front.slice(0, 95))}${c.front.length > 95 ? '…' : ''}</td>
                 <td>S=${(c.stability || 0).toFixed(1)}d · D=${(c.difficulty || 5).toFixed(1)} · L=${c.lapses ?? 0} ${leech ? '<span class="fks-badge fks-badge-danger">🩸 Leech</span>' : ''}</td>

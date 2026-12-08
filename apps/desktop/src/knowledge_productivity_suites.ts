@@ -205,7 +205,7 @@ export function renderKnowledgeProductivitySuiteTab(
         ? 'Captured into 00 Inbox / Fleeting!'
         : kind === 'kanban_task'
           ? 'Added task into active Relational Database!'
-          : 'Created FSRS-6 flashcard in Research::Core Claims!'
+          : 'Created a flashcard in the Default deck.'
     );
   };
 

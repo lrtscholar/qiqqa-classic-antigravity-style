@@ -48,6 +48,9 @@ export function wireAnkiStudyControls({
       const activeTag = (document.activeElement?.tagName || '').toUpperCase();
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag)) return;
 
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) {
+        if (!((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z')) return;
+      }
       if ((ev.key === ' ' || ev.key === 'Enter') && currentStudyCard && !isRevealed) {
         ev.preventDefault();
         ankiUi.studyAnswerRevealedCardId = currentStudyCard.id;
@@ -55,7 +58,8 @@ export function wireAnkiStudyControls({
       } else if (isRevealed && ['1', '2', '3', '4'].includes(ev.key)) {
         ev.preventDefault();
         applyRatingToCurrentCard(parseInt(ev.key, 10) as FsrsRating);
-      } else if (ev.key.toLowerCase() === 'z' && ankiUi.ankiUndoStack.length > 0) {
+      } else if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === 'z') {
+        // Anki desktop: Ctrl+Z (Cmd+Z on macOS) undoes the last answer.
         ev.preventDefault();
         undoLastAnkiRating();
       } else if (ev.key.toLowerCase() === 'b' && currentStudyCard) {
@@ -156,7 +160,35 @@ export function wireAnkiStudyControls({
   });
 
   // Study Session Buttons
+  const typeInput = host.querySelector<HTMLInputElement>('#ank-type-answer');
+  if (typeInput && currentStudyCard) {
+    typeInput.focus();
+    typeInput.setSelectionRange(typeInput.value.length, typeInput.value.length);
+    typeInput.addEventListener('input', () => {
+      ankiUi.typedAnswers[currentStudyCard.id] = typeInput.value;
+    });
+    typeInput.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        ankiUi.typedAnswers[currentStudyCard.id] = typeInput.value;
+        ankiUi.studyAnswerRevealedCardId = currentStudyCard.id;
+        rerender();
+      }
+    });
+  }
+
+  host.querySelector('#ank-toggle-type')?.addEventListener('click', () => {
+    if (!currentStudyCard) return;
+    const meta = anki.cardMeta[currentStudyCard.id] ?? { tags: [], flag: 'none', suspended: false, buriedUntilDay: null, createdAtMs: Date.now() };
+    meta.typeAnswer = !meta.typeAnswer;
+    anki.cardMeta[currentStudyCard.id] = meta;
+    saveSuiteState(state);
+    ctx.onToast(meta.typeAnswer ? 'You will type the answer to this card before it is revealed.' : 'This card reveals its answer without typing.');
+    rerender();
+  });
+
   host.querySelector('#ank-show-answer')?.addEventListener('click', () => {
+    if (currentStudyCard && typeInput) ankiUi.typedAnswers[currentStudyCard.id] = typeInput.value;
     if (currentStudyCard) {
       ankiUi.studyAnswerRevealedCardId = currentStudyCard.id;
       rerender();

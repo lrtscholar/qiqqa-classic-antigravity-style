@@ -53,8 +53,9 @@ export function renderAnkiSubSuite(
     };
     const today = todayIsoDate();
 
-    // Push Undo Snapshot
+    // Push Undo Snapshot (with the cram queue, so undo puts the card back in the session)
     ankiUi.ankiUndoStack.push({
+      cramQueueIds: anki.cramActive ? [...anki.cramQueueIds] : undefined,
       cardSnapshot: { ...currentStudyCard },
       metaSnapshot: {
         ...existingMeta,
@@ -96,6 +97,7 @@ export function renderAnkiSubSuite(
     }
 
     ankiUi.studyAnswerRevealedCardId = null;
+    delete ankiUi.typedAnswers[currentStudyCard.id];
     saveSuiteState(state);
     ctx.onMutateSrsCards?.([...anki.cards]);
     if (chosen.nextLapses >= 4 && rating === 1) {
@@ -116,6 +118,10 @@ export function renderAnkiSubSuite(
       anki.cardMeta[snap.cardSnapshot.id] = snap.metaSnapshot;
     }
     anki.reviewHistoryByDay[snap.dayIso] = snap.prevDayCount;
+    if (snap.cramQueueIds) {
+      anki.cramQueueIds = snap.cramQueueIds;
+      anki.cramActive = true;
+    }
     ankiUi.studyAnswerRevealedCardId = null;
     saveSuiteState(state);
     ctx.onMutateSrsCards?.([...anki.cards]);

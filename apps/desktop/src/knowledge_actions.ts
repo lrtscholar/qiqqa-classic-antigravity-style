@@ -7,7 +7,7 @@ import {
   saveSuiteState,
 } from './knowledge_state';
 import type { AnkiCardExtraMeta, DbCellValue, VaultNote } from './knowledge_types';
-import { offsetIsoDate, todayIsoDate, uid } from './knowledge_util';
+import { offsetIsoDate, todayIsoDate, uid, DEFAULT_ANKI_DECK } from './knowledge_util';
 
 // ============================================================================
 // REQUIRED PROGRAMMATIC EXPORTS (#4, #5, #6, #7)
@@ -197,7 +197,7 @@ export function autoGenerateAnkiDeckFromDocHighlights(
         ? 'Research::Methods & Econometrics'
         : sem.includes('def') || sem.includes('eq') || sem.includes('math') || item.text.includes('$')
           ? 'Research::Definitions & Equations'
-          : 'Research::Core Claims';
+          : DEFAULT_ANKI_DECK;
 
     if (!state.anki.decks.includes(deck)) {
       state.anki.decks.push(deck);
@@ -382,7 +382,7 @@ export function appendQuickCaptureToVault(
     const cid = uid('srs-qc');
     const card: SrsCardItem = {
       id: cid,
-      deck_id: 'Research::Core Claims',
+      deck_id: DEFAULT_ANKI_DECK,
       source_anchor_id: null,
       card_kind: cardKind,
       source_label: 'Quick Capture',
