@@ -569,7 +569,8 @@ fn pruning_save_refuses_when_the_backup_cannot_be_written() {
 }
 
 #[test]
-fn prune_backups_keep_only_the_newest() {
+fn prune_backups_are_not_trimmed_while_young() {
+    // A long session writing many backups must never lose the first one.
     let dir = tempfile::tempdir().unwrap();
     let mut engine = StudioEngine::open(dir.path()).unwrap();
     for i in 0..(SUITE_PRUNE_BACKUP_KEEP + 3) {
@@ -580,7 +581,122 @@ fn prune_backups_keep_only_the_newest() {
     let n = fs::read_dir(engine.suite_prune_backup_dir())
         .unwrap()
         .count();
-    assert_eq!(n, SUITE_PRUNE_BACKUP_KEEP);
+    assert_eq!(n, SUITE_PRUNE_BACKUP_KEEP + 2);
+}
+
+#[test]
+fn trimming_drops_only_old_backups_beyond_the_newest() {
+    use crate::engine_suites::trim_suite_backups_at;
+    let dir = tempfile::tempdir().unwrap();
+    let day = 24 * 60 * 60 * 1000_i64;
+    let now = 1_000 * day;
+    let total = SUITE_PRUNE_BACKUP_KEEP + 5;
+    // Five old files (beyond the newest 50) and 50 recent ones, plus files trimming must ignore.
+    for i in 0..total {
+        let ms = if i < 5 {
+            now - 100 * day + i as i64
+        } else {
+            now - i as i64
+        };
+        fs::write(dir.path().join(format!("overwritten-{ms}.json")), b"{}").unwrap();
+    }
+    fs::write(dir.path().join("overwritten-notatime.json"), b"{}").unwrap();
+    fs::write(
+        dir.path().join(format!("removed-{}.json", now - 400 * day)),
+        b"{}",
+    )
+    .unwrap();
+    trim_suite_backups_at(dir.path(), "overwritten-", now);
+    let names: Vec<String> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    let overwritten = names
+        .iter()
+        .filter(|n| crate::engine_suites::backup_ms_from_name(n, "overwritten-").is_some())
+        .count();
+    assert_eq!(overwritten, SUITE_PRUNE_BACKUP_KEEP);
+    assert!(names.iter().any(|n| n == "overwritten-notatime.json"));
+    assert!(names.iter().any(|n| n.starts_with("removed-")));
+    // A young file beyond the newest 50 is kept.
+    let young = tempfile::tempdir().unwrap();
+    for i in 0..(SUITE_PRUNE_BACKUP_KEEP + 1) {
+        fs::write(
+            young
+                .path()
+                .join(format!("removed-{}.json", now - i as i64)),
+            b"{}",
+        )
+        .unwrap();
+    }
+    trim_suite_backups_at(young.path(), "removed-", now);
+    assert_eq!(
+        fs::read_dir(young.path()).unwrap().count(),
+        SUITE_PRUNE_BACKUP_KEEP + 1
+    );
+}
+
+#[test]
+fn listing_reports_an_unreadable_backup_without_failing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    engine
+        .save_studio_suite_snapshot(two_suites(), true)
+        .unwrap();
+    engine
+        .save_studio_suite_snapshot(std::collections::BTreeMap::new(), true)
+        .unwrap();
+    fs::write(
+        engine.suite_prune_backup_dir().join("removed-5.json"),
+        b"{ not json",
+    )
+    .unwrap();
+    fs::write(engine.suite_prune_backup_dir().join("notes.txt"), b"x").unwrap();
+    let listed = engine.list_suite_backups().unwrap();
+    assert_eq!(listed.len(), 2);
+    let bad = listed
+        .iter()
+        .find(|b| b.file_name == "removed-5.json")
+        .unwrap();
+    assert!(
+        bad.error
+            .as_deref()
+            .unwrap_or("")
+            .contains("invalid suite backup")
+    );
+    assert!(bad.keys.is_empty());
+    assert!(
+        listed
+            .iter()
+            .any(|b| b.error.is_none() && b.keys.len() == 2)
+    );
+    assert!(engine.read_suite_backup("removed-5.json").is_err());
+}
+
+#[test]
+fn reading_a_backup_refuses_crafted_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    engine
+        .save_studio_suite_snapshot(two_suites(), true)
+        .unwrap();
+    // A real bundle outside suite-backups/ must stay unreachable.
+    fs::write(
+        dir.path().join("removed-1.json"),
+        fs::read(engine.studio_suites_bundle_path()).unwrap(),
+    )
+    .unwrap();
+    for name in [
+        "../removed-1.json",
+        "removed-../removed-1.json",
+        "removed-..\\removed-1.json",
+        "removed-1.json/../../removed-1.json",
+        "/etc/removed-1.json",
+        "overwritten-1.json.tmp",
+        "",
+    ] {
+        assert!(engine.read_suite_backup(name).is_err(), "{name}");
+    }
 }
 
 #[test]
