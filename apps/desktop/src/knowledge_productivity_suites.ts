@@ -32,6 +32,10 @@ export {
   createOrUpdateLiteratureNoteForDoc,
   getKnowledgeSuiteSummaryMetrics,
   hasLiteratureNoteForDoc,
+  deleteNotionDatabase,
+  readNotionDatabase,
+  showNotionDatabase,
+  writeNotionDatabase,
 } from './knowledge_actions';
 export { addClipClozeCards, appendClipsToNotionRow, appendClipsToVault, listNotionRowTargets } from './knowledge_clip_targets';
 import { saveLocalJson } from './local_store';
