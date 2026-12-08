@@ -386,7 +386,7 @@ export const GALLERY_THEMES: ThemePaletteTokens[] = [
   KP('g-kp-lagoon', 'Deep Lagoon', 'gloss', 'D', '#1e4570 #2a5590 #23508a #e8f7fc #09ecf3', { m: '#966fb3', by: DSY, d: 'Deep water with aqua highlights' }),
   KP('g-kp-black', 'Black', 'flat', 'D', '#000000 #000000 #0d0d0d #d6d6d6 #ffffff', { by: DSY, d: 'Pure black, white ink' }),
   KP('g-kp-luxury', 'Luxury', 'editorial', 'D', '#09090b #171618 #1e1d20 #e8e0c8 #dca54c', { f: 'display', by: DSY, d: 'Black lacquer and gold' }),
-  KP('g-kp-vampire', 'Vampire Night', 'modern', 'D', '#21222c #282a36 #2f3241 #f8f8f2 #ff79c6', { m: '#bd93f9', by: DSY, d: 'Midnight purple with pink and violet' }),
+  KP('g-kp-vampire', 'Vampire Night', 'modern', 'D', '#21222c #282a36 #2f3241 #f8f8f2 #ff79c6', { m: '#bd93f9', by: 'adapted from the Dracula colour scheme (MIT)', d: 'Midnight purple with pink and violet' }),
   KP('g-kp-business', 'Business', 'flat', 'D', '#1c1c1c #202020 #282828 #cdcdcd #6fa8e8', { m: '#1c4e80', by: DSY, d: 'Boardroom charcoal' }),
   KP('g-kp-night', 'Night', 'modern', 'D', '#0f172a #1e293b #243246 #d6dde8 #38bdf8', { by: DSY, d: 'Slate blue night' }),
   KP('g-kp-coffee', 'Coffee', 'modern', 'D', '#1d1319 #261b25 #2e2230 #e0c9a0 #db924b', { by: DSY, d: 'Espresso and crema' }),
