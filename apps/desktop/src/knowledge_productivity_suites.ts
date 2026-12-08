@@ -32,6 +32,10 @@ export {
   createOrUpdateLiteratureNoteForDoc,
   getKnowledgeSuiteSummaryMetrics,
   hasLiteratureNoteForDoc,
+  deleteNotionDatabase,
+  readNotionDatabase,
+  showNotionDatabase,
+  writeNotionDatabase,
 } from './knowledge_actions';
 export {
   BRAINSTORM_CANVAS_ID,
