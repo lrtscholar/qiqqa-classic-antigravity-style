@@ -33,6 +33,7 @@ import {
   type JournalFit,
   type ReferenceHealth,
 } from './submission_desk_panels';
+import { doiUrl } from './doi_url';
 
 const DESK_KEY = 'folio_submission_desk_v1';
 
@@ -217,7 +218,7 @@ export function buildReviewPacketHtml(d: DeskState, ctx: SubmissionDeskCtx): str
   </tbody></table>
   ${report.anonymization.length ? `<h2>Anonymization items</h2><ul>${report.anonymization.map((f) => `<li><strong>${escapeHtml(f.kind)}</strong>: ${escapeHtml(f.excerpt)} — ${escapeHtml(f.advice)}</li>`).join('')}</ul>` : ''}
   ${d.milestones.length ? `<h2>Milestones${d.project ? ` · ${escapeHtml(d.project)}` : ''}</h2><ol>${d.milestones.map((m) => `<li>${m.done ? '✓ ' : ''}${escapeHtml(m.label)} — ${escapeHtml(m.due)}</li>`).join('')}</ol>` : ''}
-  ${cited.length ? `<h2>Cited library papers (${cited.length})</h2><ul>${cited.map((c) => `<li>@${escapeHtml(c.citekey)} — ${escapeHtml(c.authors_display)} (${c.year ?? 'n.d.'}). ${escapeHtml(c.title)}${c.doi ? ` https://doi.org/${escapeHtml(c.doi)}` : ''}</li>`).join('')}</ul>` : ''}
+  ${cited.length ? `<h2>Cited library papers (${cited.length})</h2><ul>${cited.map((c) => `<li>@${escapeHtml(c.citekey)} — ${escapeHtml(c.authors_display)} (${c.year ?? 'n.d.'}). ${escapeHtml(c.title)}${c.doi ? ` ${escapeHtml(doiUrl(c.doi))}` : ''}</li>`).join('')}</ul>` : ''}
   <h2>Manuscript</h2><pre>${escapeHtml(ms.text)}</pre>
   <h2>Reviewer notes</h2><p>Add comments below or reply in your usual channel.</p></body></html>`;
 }

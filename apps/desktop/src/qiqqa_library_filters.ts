@@ -29,7 +29,9 @@ export type QiqqaSortField =
   | 'cited'
   | 'has_pdf'
   | 'has_bibtex'
-  | 'pages';
+  | 'pages'
+  | 'venue'
+  | 'citekey';
 
 export interface ExplorerFacetSelection {
   selected: string[];
@@ -49,6 +51,10 @@ export interface LibraryFilterState {
   hideMissingBibBanner: boolean;
   expandedLookInsideIds: string[];
   checkedDocIds: string[];
+  /** Nested tag paths ("Method::Survey") expanded in the Tags tree. */
+  expandedTagPaths: string[];
+  /** Table view over large libraries: first rendered row and scroll offset (null = follow the selection). */
+  tableWindow: { start: number; scrollTop: number; total: number } | null;
   facets: Record<Exclude<FilterExplorerTab, 'sort'>, ExplorerFacetSelection>;
   metaPanel: DocumentMetadataPanelState;
 }
@@ -68,6 +74,8 @@ export function createDefaultLibraryFilters(): LibraryFilterState {
     hideMissingBibBanner: false,
     expandedLookInsideIds: [],
     checkedDocIds: [],
+    expandedTagPaths: [],
+    tableWindow: null,
     facets: {
       tags: emptyFacet(),
       autotags: emptyFacet(),
@@ -97,7 +105,8 @@ export function docFacetValues(
 ): string[] {
   switch (tab) {
     case 'tags':
-      return d.tags.length > 0 ? d.tags : ['(untagged)'];
+      // A nested tag "A::B::C" also counts as "A" and "A::B", so selecting a parent shows its children.
+      return d.tags.length > 0 ? expandTagHierarchy(d.tags) : ['(untagged)'];
     case 'autotags':
       return d.auto_tags.length > 0 ? d.auto_tags : ['(none)'];
     case 'author':
@@ -128,6 +137,54 @@ export function docFacetValues(
       if (d.doc_kind.startsWith('epub')) return ['epub'];
       return [extra.bibType || 'article'];
   }
+}
+
+export const TAG_PATH_SEPARATOR = '::';
+
+/** "A::B::C" → ["A", "A::B", "A::B::C"] (empty segments are dropped). */
+export function tagAncestors(tag: string): string[] {
+  const parts = tag.split(TAG_PATH_SEPARATOR).map((p) => p.trim()).filter(Boolean);
+  return parts.map((_, i) => parts.slice(0, i + 1).join(TAG_PATH_SEPARATOR));
+}
+
+export function expandTagHierarchy(tags: string[]): string[] {
+  const out = new Set<string>();
+  for (const t of tags) for (const a of tagAncestors(t)) out.add(a);
+  return Array.from(out);
+}
+
+export interface TagTreeNode {
+  path: string;
+  label: string;
+  depth: number;
+  count: number;
+  hasChildren: boolean;
+}
+
+/**
+ * Flattens tag counts (already including ancestors) into a tree in display order, showing the
+ * children of expanded paths only. Siblings sort by count, or alphabetically.
+ */
+export function buildTagTree(counts: Map<string, number>, expanded: Set<string>, alpha: boolean): TagTreeNode[] {
+  const children = new Map<string, string[]>();
+  for (const path of counts.keys()) {
+    const i = path.lastIndexOf(TAG_PATH_SEPARATOR);
+    const parent = i >= 0 ? path.slice(0, i) : '';
+    (children.get(parent) ?? children.set(parent, []).get(parent)!).push(path);
+  }
+  const out: TagTreeNode[] = [];
+  const walk = (parent: string, depth: number) => {
+    const kids = (children.get(parent) ?? []).sort((a, b) =>
+      alpha ? a.localeCompare(b) : (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || a.localeCompare(b)
+    );
+    for (const k of kids) {
+      const hasChildren = (children.get(k)?.length ?? 0) > 0;
+      out.push({ path: k, label: k.slice(parent ? parent.length + TAG_PATH_SEPARATOR.length : 0), depth, count: counts.get(k) ?? 0, hasChildren });
+      if (hasChildren && expanded.has(k)) walk(k, depth + 1);
+    }
+  };
+  walk('', 0);
+  return out;
 }
 
 function scoreDocQuery(d: DocRecord, query: string, extra?: DocExtraUserMeta): number {
@@ -197,6 +254,12 @@ export function applyLibraryFilters(
         break;
       case 'pages':
         cmp = da.page_or_spine_cnt - db.page_or_spine_cnt;
+        break;
+      case 'venue':
+        cmp = (da.venue || '').localeCompare(db.venue || '');
+        break;
+      case 'citekey':
+        cmp = (da.citekey || '').localeCompare(db.citekey || '');
         break;
       case 'last_read':
         cmp = (getExtra(da).dateLastRead || '').localeCompare(getExtra(db).dateLastRead || '');

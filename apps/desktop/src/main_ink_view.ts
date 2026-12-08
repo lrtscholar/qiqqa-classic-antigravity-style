@@ -26,6 +26,31 @@ import type {
 import { exportInkStrokesSvg, pointInPolygon, renderInkCanvasSurface, snapFreehandStroke } from './ink';
 import type { PaperModeType } from './ink';
 import { copyTextReporting } from './copy_text';
+import { html, setHtml } from './html_util';
+import {
+  copySelectionSvg,
+  recognizeSelection,
+  searchInkAllLibraries,
+  selectionNoteMarkdown,
+} from './ink_view_actions';
+
+/** Fills the search-hit list; hits from other libraries show the library name. */
+function renderInkSearchHits() {
+  const slot = document.getElementById('ink-search-hits-slot');
+  if (!slot) return;
+  const hits = state.inkSearchHits.slice(0, 8);
+  setHtml(
+    slot,
+    hits.length === 0
+      ? html``
+      : html`<div style="display:flex;flex-direction:column;gap:4px;margin-bottom:8px;">
+          ${hits.map(
+            (h) =>
+              html`<button class="btn" data-jump-ink-nb="${h.notebook_id}" data-jump-ink-pg="${h.page_index}" data-jump-ink-lib="${h.library_id ?? ''}" title="${h.snippet}" style="justify-content:flex-start;text-align:left;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));padding:4px 6px;overflow:hidden;text-overflow:ellipsis;">${h.library_title && h.library_id !== state.activeLibraryId ? `${h.library_title} › ` : ''}${h.notebook_title} p.${h.page_index + 1} (${h.stroke_count}s)</button>`
+          )}
+        </div>`
+  );
+}
 
 let activeLassoPolygon: { x: number; y: number }[] = [];
 let mediaRecorder: MediaRecorder | null = null;
@@ -111,7 +136,7 @@ export function renderInkView(container: HTMLElement) {
           )
           .join('')}
         <input type="color" id="ink-color" value="${state.inkColor}" title="Ink Color" />
-        <input type="range" id="ink-width-slider" min="1.5" max="12" step="0.5" value="${state.inkWidth}" title="Stroke Width (${state.inkWidth}px)" style="width:74px;" />
+        <input type="range" id="ink-width-slider" min="1.5" max="12" step="0.5" value="${state.inkWidth}" title="Stroke Width (${state.inkWidth}px)" class="is-16069e5" />
         <button aria-label="Undo" class="btn" id="btn-ink-undo" title="Undo (Ctrl+Z)">↶</button>
         <button aria-label="Redo" class="btn" id="btn-ink-redo" title="Redo (Ctrl+Y)">↷</button>
         <select id="ink-template" class="select-ctrl">
@@ -142,37 +167,26 @@ export function renderInkView(container: HTMLElement) {
       <aside class="ink-layers-pane">
         <div class="inspector-section">
           <h4>Retrieve Handwritten Notes</h4>
-          <div style="display:flex;gap:4px;margin-bottom:6px;">
-            <input id="input-ink-search" class="search-input" style="border:1px solid var(--border-hairline);padding:4px 6px;border-radius:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));min-width:0;flex:1;" value="${escapeHtml(state.inkSearchQuery)}" placeholder="Search ink keywords..." />
-            <button class="btn" id="btn-ink-search" style="padding:3px 7px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">Find</button>
+          <div class="is-a638f50">
+            <input id="input-ink-search" class="is-293932e search-input" value="${escapeHtml(state.inkSearchQuery)}" placeholder="Search ink keywords..." />
+            <button class="is-850dde9 btn" id="btn-ink-search">Find</button>
           </div>
-          ${
-            state.inkSearchHits.length > 0
-              ? `<div style="display:flex;flex-direction:column;gap:4px;margin-bottom:8px;">
-                  ${state.inkSearchHits
-                    .slice(0, 5)
-                    .map(
-                      (h) =>
-                        `<button class="btn" data-jump-ink-nb="${escapeHtml(h.notebook_id)}" data-jump-ink-pg="${h.page_index}" style="justify-content:flex-start;text-align:left;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));padding:4px 6px;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(h.notebook_title)} p.${h.page_index + 1} (${h.stroke_count}s)</button>`
-                    )
-                    .join('')}
-                </div>`
-              : ''
-          }
+          <label style="display:flex;align-items:center;gap:4px;font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-bottom:6px;"><input type="checkbox" id="ink-search-all-libs" /> Search all libraries</label>
+          <div id="ink-search-hits-slot"></div>
           <textarea id="input-ink-transcript" rows="3" style="width:100%;border:1px solid var(--border-hairline);border-radius:4px;padding:6px;background:var(--bg-canvas);color:var(--ink-primary);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));resize:vertical;" placeholder="Keywords or OCR text for p.${state.activeInkPage + 1} so this handwritten page is searchable...">${escapeHtml(state.inkPageTranscript)}</textarea>
           <button class="btn btn-primary" id="btn-save-ink-transcript" style="width:100%;justify-content:center;margin-top:4px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">Index Page for Search</button>
         </div>
 
         <div class="inspector-section">
           <h4>Ink Layers (${state.inkLayers.length})</h4>
-          <button class="btn" id="btn-add-layer" style="width:100%;justify-content:center;margin-bottom:8px;">+ New Layer</button>
+          <button class="is-debae3d btn" id="btn-add-layer">+ New Layer</button>
           <div>
             ${state.inkLayers
               .map(
                 (layer) => `
               <div class="layer-row ${layer.id === state.activeLayerId ? 'active' : ''}" data-select-layer="${layer.id}">
                 <span>${escapeHtml(layer.name)}</span>
-                <button class="btn" data-toggle-layer="${layer.id}" style="padding:2px 6px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">
+                <button class="is-d2c56b5 btn" data-toggle-layer="${layer.id}">
                   ${layer.visible ? 'Hide' : 'Show'}
                 </button>
               </div>`
@@ -183,18 +197,21 @@ export function renderInkView(container: HTMLElement) {
 
         <div class="inspector-section">
           <h4>Lasso Selection</h4>
-          <div style="font-size:12px;color:var(--ink-secondary);margin-bottom:8px;">
+          <div class="is-d02a566">
             Selected strokes: <strong>${state.selectedStrokeIds.size}</strong>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn" id="btn-lasso-copy" title="Copy the selected strokes as an SVG image">Copy SVG</button>
+            <button class="btn" id="btn-lasso-ocr" title="Run local text OCR (Tesseract, tuned for printed text) on the lasso selection and add the result to the page transcript. Neat block letters work best; cursive handwriting is often misread.">Text OCR</button>
+            <button class="btn" id="btn-lasso-note" title="Send the selection (image + recognised text) to Notes">→ Note</button>
             <button class="btn" id="btn-lasso-nudge">Nudge +24px</button>
             <button class="btn" id="btn-lasso-delete">Delete Selected</button>
           </div>
         </div>
 
-        <div class="inspector-section" style="margin-top:auto;">
+        <div class="is-26d3d19 inspector-section">
           <h4>Live Stylus Telemetry</h4>
-          <div id="stylus-telemetry-box" style="font-family:var(--font-mono);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--ink-muted);line-height:1.6;">
+          <div id="stylus-telemetry-box" class="is-af22f5a">
             Page: #${state.activeInkPage + 1}<br/>
             Cadence: ${Math.round(state.stylusTelemetry.estimated_hz)} Hz<br/>
             Avg Pressure: ${state.stylusTelemetry.avg_pressure.toFixed(2)}<br/>
@@ -209,12 +226,12 @@ export function renderInkView(container: HTMLElement) {
       <button class="btn ${state.isRecordingAudio ? 'active-toggle' : ''}" id="btn-toggle-record">
         ${state.isRecordingAudio ? '<span class="rec-dot"></span> Stop &amp; Save Lecture' : '● Record Lecture'}
       </button>
-      <input id="audio-scrub" type="range" min="0" max="${state.audioDurationMs}" step="100" value="${Math.min(state.audioPlayheadMs, state.audioDurationMs)}" style="flex:1;" />
-      <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));" id="audio-time-label">${(state.audioPlayheadMs / 1000).toFixed(1)}s / ${(state.audioDurationMs / 1000).toFixed(1)}s</span>
+      <input id="audio-scrub" type="range" min="0" max="${state.audioDurationMs}" step="100" value="${Math.min(state.audioPlayheadMs, state.audioDurationMs)}" class="is-97445a8" />
+      <span class="is-849fb24" id="audio-time-label">${(state.audioPlayheadMs / 1000).toFixed(1)}s / ${(state.audioDurationMs / 1000).toFixed(1)}s</span>
       ${
         state.recordedAudioUrl
-          ? `<audio id="ink-lecture-audio" controls src="${escapeHtml(safeUrl(state.recordedAudioUrl, true))}" style="height:26px;"></audio>`
-          : `<span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">Scrub or record audio synced to ink strokes</span>`
+          ? `<audio id="ink-lecture-audio" controls src="${escapeHtml(safeUrl(state.recordedAudioUrl, true))}" class="is-b9ab460"></audio>`
+          : `<span class="is-ca8f693">Scrub or record audio synced to ink strokes</span>`
       }
     </div>
   `;
@@ -252,9 +269,24 @@ export function renderInkView(container: HTMLElement) {
     }
   });
 
+  renderInkSearchHits();
+  const allLibsBox = document.getElementById('ink-search-all-libs') as HTMLInputElement | null;
+  if (allLibsBox) {
+    allLibsBox.checked = state.inkSearchAllLibraries;
+    allLibsBox.addEventListener('change', () => {
+      state.inkSearchAllLibraries = allLibsBox.checked;
+    });
+  }
   const runInkSearch = async () => {
     const q = (document.getElementById('input-ink-search') as HTMLInputElement | null)?.value.trim() || '';
     state.inkSearchQuery = q;
+    if (isTauriRuntime() && state.inkSearchAllLibraries) {
+      state.inkSearchHits = await searchInkAllLibraries(state.libraries, q, setToast);
+      const libs = new Set(state.inkSearchHits.map((h) => h.library_id)).size;
+      setToast(`Found ${state.inkSearchHits.length} matching handwritten page(s) in ${libs} of ${state.libraries.length} libraries`);
+      shell.renderWorkspace();
+      return;
+    }
     if (isTauriRuntime()) {
       const hits = await desktopStep<InkNoteHitDto[]>(
         'search_ink_notes',
@@ -275,9 +307,15 @@ export function renderInkView(container: HTMLElement) {
     if (e.key === 'Enter') void runInkSearch();
   });
   document.querySelectorAll<HTMLButtonElement>('[data-jump-ink-nb]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const nb = btn.dataset.jumpInkNb || state.activeNotebookId;
       const pg = Number(btn.dataset.jumpInkPg || '0');
+      const lib = btn.dataset.jumpInkLib;
+      if (lib && lib !== state.activeLibraryId) {
+        state.activeLibraryId = lib;
+        if (isTauriRuntime()) await shell.hydrateFromNativeDesktop(false, lib);
+        setToast(`Switched to library "${state.libraries.find((l) => l.id === lib)?.title ?? lib}"`);
+      }
       void loadInkNotebookPage(nb, pg);
     });
   });
@@ -500,6 +538,29 @@ export function renderInkView(container: HTMLElement) {
     });
   });
 
+  const selectedStrokes = () => state.inkStrokes.filter((st) => state.selectedStrokeIds.has(st.id));
+  const lassoSource = () =>
+    `${state.notebooks.find((n) => n.id === state.activeNotebookId)?.title ?? 'Ink notebook'} p.${state.activeInkPage + 1}`;
+  document.getElementById('btn-lasso-copy')?.addEventListener('click', () => void copySelectionSvg(selectedStrokes(), setToast));
+  document.getElementById('btn-lasso-ocr')?.addEventListener('click', async () => {
+    const text = await recognizeSelection(selectedStrokes(), setToast);
+    if (!text) return;
+    const ta = document.getElementById('input-ink-transcript') as HTMLTextAreaElement | null;
+    state.inkPageTranscript = [state.inkPageTranscript.trim(), text].filter(Boolean).join('\n');
+    if (ta) {
+      ta.value = state.inkPageTranscript;
+      ta.focus();
+    }
+  });
+  document.getElementById('btn-lasso-note')?.addEventListener('click', async () => {
+    const strokes = selectedStrokes();
+    if (strokes.length === 0) return setToast('Lasso some strokes first.');
+    const text = await recognizeSelection(strokes, setToast);
+    const md = selectionNoteMarkdown(strokes, lassoSource(), text);
+    // Notes live in the vault only, so the selection goes in once, as a fleeting note.
+    shell.appendQuickCaptureToVaultLazy(md, 'fleeting_note');
+    setToast(`Sent ${strokes.length} stroke(s) to Notes${text ? ' with recognised text' : ''}`);
+  });
   document.getElementById('btn-lasso-nudge')?.addEventListener('click', () => {
     if (state.selectedStrokeIds.size === 0) return;
     pushInkUndoSnapshot();

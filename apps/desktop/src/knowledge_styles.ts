@@ -541,6 +541,184 @@ export function ensureKnowledgeSuiteStyles(): void {
       gap: 7px;
       overflow-y: auto;
     }
+    .fks-kanban-col.is-at-wip {
+      border-color: color-mix(in srgb, #b45309 70%, transparent);
+    }
+    .fks-kanban-col.is-over-wip {
+      border: 2px solid #b91c1c;
+      background: color-mix(in srgb, #b91c1c 8%, var(--q-surface, #f8f5ee));
+    }
+    .fks-canvas-viewport.is-drop-target {
+      outline: 3px dashed var(--q-link, #2c4f9e);
+      outline-offset: -6px;
+    }
+    .fks-empty-vault {
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .fks-empty-card {
+      max-width: 560px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 20px 22px;
+      background: var(--q-surface, #fff);
+      border: 1px solid color-mix(in srgb, var(--q-veryverydark, #2a2420) 18%, transparent);
+      border-radius: 10px;
+    }
+    .fks-empty-card h2 {
+      margin: 0;
+      font-size: 18px;
+    }
+    .fks-empty-card p {
+      margin: 0;
+      color: var(--q-text);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .fks-empty-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: flex-end;
+    }
+    .fks-empty-field {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      font-size: 12px;
+    }
+    .fks-template-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 8px;
+    }
+    .fks-template-card {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      text-align: left;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid color-mix(in srgb, var(--q-veryverydark, #2a2420) 22%, transparent);
+      background: var(--q-surface, #fff);
+      color: var(--q-text);
+      cursor: pointer;
+      font: inherit;
+      font-size: 12px;
+    }
+    .fks-template-card:hover,
+    .fks-template-card:focus-visible {
+      border-color: var(--q-link, #2c4f9e);
+    }
+    .fks-rel-cell {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 3px;
+      align-items: center;
+      min-width: 150px;
+    }
+    .fks-rel-chip {
+      cursor: pointer;
+      border: none;
+      font: inherit;
+    }
+    .fks-muted {
+      color: var(--q-muted);
+      font-size: 12px;
+    }
+    .fks-check-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      min-height: 24px;
+    }
+    .fks-blockref {
+      border-bottom: 1px dashed var(--q-link, #2c4f9e);
+      background: color-mix(in srgb, var(--q-link, #2c4f9e) 7%, transparent);
+      color: inherit;
+      text-decoration: none;
+      padding: 0 2px;
+      border-radius: 3px;
+    }
+    .fks-blockref.is-missing {
+      color: #b91c1c;
+      border-bottom-color: #b91c1c;
+    }
+    .fks-block-flash {
+      outline: 2px solid var(--q-link, #2c4f9e);
+      outline-offset: 2px;
+      border-radius: 3px;
+    }
+    .fks-transclude-src {
+      font-size: 12px;
+      margin-bottom: 4px;
+    }
+    .fks-props-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+    }
+    .fks-prop-row {
+      display: grid;
+      grid-template-columns: minmax(90px, 160px) 100px minmax(120px, 1fr) auto;
+      gap: 6px;
+      align-items: center;
+    }
+    .fks-prop-row.fks-prop-add {
+      grid-template-columns: minmax(90px, 160px) 100px auto;
+    }
+    .fks-prop-key {
+      font-weight: 600;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .fks-prop-row .fks-input {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 2px 6px;
+    }
+    .fks-type-answer {
+      width: min(460px, 100%);
+      font-size: 15px;
+      padding: 8px 10px;
+      font-family: var(--font-mono, ui-monospace, monospace);
+    }
+    .fks-typed-compare {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-bottom: 10px;
+      font-size: 13px;
+    }
+    .fks-typed-verdict.is-correct {
+      color: var(--q-ok-text, #047857);
+      font-weight: 700;
+    }
+    .fks-typed-verdict.is-wrong {
+      color: var(--q-danger-text, #b91c1c);
+      font-weight: 700;
+    }
+    .fks-typed-label {
+      display: inline-block;
+      min-width: 72px;
+      color: var(--q-muted);
+    }
+    .fks-typed-ok {
+      color: var(--q-ok-text, #047857);
+    }
+    .fks-typed-wrong {
+      color: var(--q-danger-text, #b91c1c);
+      text-decoration: line-through;
+    }
+    .fks-typed-missing {
+      color: var(--q-text);
+      background: color-mix(in srgb, var(--q-muted) 22%, transparent);
+    }
     .fks-kanban-card {
       background: var(--q-surface, #f8f5ee);
       border: 1px solid color-mix(in srgb, var(--q-veryverydark, #2a2420) 24%, transparent);

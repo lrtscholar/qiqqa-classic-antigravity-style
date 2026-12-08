@@ -22,6 +22,7 @@ import { drawCitationTimelineMap, roleStrokeColor } from './galaxy_view_timeline
 import { drawCoauthorshipNetwork, drawKeywordHeatmap } from './galaxy_view_networks';
 import { appendReferenceListsButton, findRelatedWork } from './galaxy_view_refs';
 import { loadRefCache } from './citation_refs';
+import { html, setHtml } from './html_util';
 
 // ============================================================================
 // SECTION C (UI): CITATION GALAXY, CO-AUTHORSHIP, HEATMAP, SNOWBALL & PATHS
@@ -132,7 +133,7 @@ export function renderCitationGalaxySubTab(
   // 1. Citation Mode + Time-Slider + Multi-Format Exporter Bar
   const bar = document.createElement('div');
   bar.className = 's3g-toolbar';
-  bar.innerHTML = `
+  setHtml(bar, html`
     <div class="s3g-pill-group">
       <button class="s3g-btn ${state.citMode === 'direct' ? 'active' : ''}" data-cmode="direct" title="Citations found in the papers' text, plus dashed topic links inferred from shared tags and terms">Citations &amp; topic links</button>
       <button class="s3g-btn ${state.citMode === 'bib_coupling' ? 'active' : ''}" data-cmode="bib_coupling">Bib. Coupling</button>
@@ -162,7 +163,7 @@ export function renderCitationGalaxySubTab(
       <button class="s3g-btn" data-exp="pajek" title="VOSviewer Pajek .net">Pajek .net</button>
       <button class="s3g-btn" data-exp="json">JSON</button>
     </div>
-  `;
+  `);
   host.appendChild(bar);
   appendReferenceListsButton(bar, allDocs, ctx.onToast, onFullRerender);
 
@@ -252,13 +253,13 @@ export function renderCitationGalaxySubTab(
     const isSeed = state.seedDocIds.includes(d.id);
     const nodeCard = document.createElement('div');
     nodeCard.className = 's3g-card';
-    nodeCard.innerHTML = `
+    setHtml(nodeCard, html`
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-        <span class="s3g-badge" style="${roleBadgeStyle(selRow.role)}">${esc(selRow.role)}</span>
-        <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);"><code>@${esc(d.citekey)}</code></span>
+        <span class="s3g-badge" style="${roleBadgeStyle(selRow.role)}">${selRow.role}</span>
+        <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);"><code>@${d.citekey}</code></span>
       </div>
-      <div style="font-weight:700;font-size:12px;margin-top:5px;color:var(--q-link);">${esc(d.title)}</div>
-      <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);margin-top:2px;">${esc(d.authors_display)} (${d.year ?? 'n.d.'}) · ${esc(d.venue)}</div>
+      <div style="font-weight:700;font-size:12px;margin-top:5px;color:var(--q-link);">${d.title}</div>
+      <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);margin-top:2px;">${d.authors_display} (${d.year ?? 'n.d.'}) · ${d.venue}</div>
       <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px;margin-top:7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">
         <div>In-Degree: <strong>${selRow.inDegree}</strong></div>
         <div>Out-Degree: <strong>${selRow.outDegree}</strong></div>
@@ -270,9 +271,9 @@ export function renderCitationGalaxySubTab(
       <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:8px;">
         <button class="s3g-btn active" id="s3g-cit-open">Open</button>
         <button class="s3g-btn ${isSeed ? 'active' : ''}" id="s3g-cit-seed">${isSeed ? '✓ Seed Selected' : '+ Snowball Seed'}</button>
-        ${ctx.onCiteDoc ? `<button class="s3g-btn" id="s3g-cit-cite">Cite</button>` : ''}
+        ${ctx.onCiteDoc ? html`<button class="s3g-btn" id="s3g-cit-cite">Cite</button>` : ''}
       </div>
-    `;
+    `);
     nodeCard.querySelector('#s3g-cit-open')?.addEventListener('click', () => ctx.onOpenDoc(d.id, 1));
     nodeCard.querySelector('#s3g-cit-cite')?.addEventListener('click', () =>
       ctx.onCiteDoc?.(rawById.get(d.id) ?? d)
@@ -296,14 +297,11 @@ export function renderCitationGalaxySubTab(
   const pathCard = document.createElement('div');
   pathCard.className = 's3g-card';
   const docOptionsHtml = (selectedId: string) =>
-    `<option value="">— Select Paper —</option>` +
-    visibleDocs
-      .map(
-        (d) =>
-          `<option value="${esc(d.id)}" ${d.id === selectedId ? 'selected' : ''}>${esc(d.title.slice(0, 38))} (${d.year ?? 'n.d.'})</option>`
-      )
-      .join('');
-  pathCard.innerHTML = `
+    html`<option value="">— Select Paper —</option>${visibleDocs.map(
+      (d) =>
+        html`<option value="${d.id}" ${d.id === selectedId ? 'selected' : ''}>${d.title.slice(0, 38)} (${d.year ?? 'n.d.'})</option>`
+    )}`;
+  setHtml(pathCard, html`
     <div style="font-weight:700;margin-bottom:5px;">🧭 Shortest Citation Path Finder</div>
     <div style="display:flex;flex-direction:column;gap:5px;">
       <select class="s3g-select" id="s3g-path-a">${docOptionsHtml(state.pathStartDocId)}</select>
@@ -314,19 +312,18 @@ export function renderCitationGalaxySubTab(
       </div>
       ${
         activePath
-          ? `<div style="padding:5px 7px;background:var(--q-light);border:1px solid #f59e0b;border-radius:4px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">
+          ? html`<div style="padding:5px 7px;background:var(--q-light);border:1px solid #f59e0b;border-radius:4px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">
               <strong>${activePath.nodeIds.length - 1} hop(s):</strong>
               ${activePath.nodeIds
                 .map((id) => visibleDocs.find((x) => x.id === id)?.citekey || id)
-                .map((ck) => `<code>@${esc(ck)}</code>`)
-                .join(' → ')}
+                .map((ck, i) => html`${i > 0 ? ' → ' : ''}<code>@${ck}</code>`)}
             </div>`
           : state.pathStartDocId && state.pathEndDocId && state.pathStartDocId !== state.pathEndDocId
-            ? `<div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">No connected chain between these two papers under current cutoff.</div>`
+            ? html`<div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">No connected chain between these two papers under current cutoff.</div>`
             : ''
       }
     </div>
-  `;
+  `);
   pathCard.querySelector('#s3g-path-run')?.addEventListener('click', () => {
     state.pathStartDocId = (pathCard.querySelector<HTMLSelectElement>('#s3g-path-a')?.value || '');
     state.pathEndDocId = (pathCard.querySelector<HTMLSelectElement>('#s3g-path-b')?.value || '');
@@ -344,7 +341,7 @@ export function renderCitationGalaxySubTab(
   // Manual Citation & Typed Semantic Edge Editor Card
   const edgeCard = document.createElement('div');
   edgeCard.className = 's3g-card';
-  edgeCard.innerHTML = `
+  setHtml(edgeCard, html`
     <div style="font-weight:700;margin-bottom:5px;">🔗 Semantic Citation Edge Editor (${state.manualEdges.length})</div>
     <div style="display:flex;flex-direction:column;gap:5px;">
       <select class="s3g-select" id="s3g-edge-src">${docOptionsHtml(selRow?.doc.id ?? '')}</select>
@@ -362,21 +359,21 @@ export function renderCitationGalaxySubTab(
     </div>
     ${
       state.manualEdges.length > 0
-        ? `<div style="margin-top:7px;display:flex;flex-direction:column;gap:4px;max-height:115px;overflow-y:auto;">
+        ? html`<div style="margin-top:7px;display:flex;flex-direction:column;gap:4px;max-height:115px;overflow-y:auto;">
             ${state.manualEdges
               .map((me) => {
                 const sKey = allDocs.find((d) => d.id === me.srcDocId)?.citekey || me.srcDocId;
                 const tKey = allDocs.find((d) => d.id === me.dstDocId)?.citekey || me.dstDocId;
-                return `<div style="display:flex;align-items:center;justify-content:space-between;font-size:max(11px, calc(10px * var(--q-fs, 1)));padding:3px 5px;background:var(--q-light);border-radius:3px;">
-                  <span><code>@${esc(sKey)}</code> <strong>${esc(me.relation)}</strong> <code>@${esc(tKey)}</code></span>
-                  <button class="s3g-btn" data-del-edge="${esc(me.id)}" style="padding:0 4px;font-size:max(11px, calc(9.5px * var(--q-fs, 1)));" aria-label="Remove this citation link" title="Remove this citation link">✕</button>
+                return html`<div style="display:flex;align-items:center;justify-content:space-between;font-size:max(11px, calc(10px * var(--q-fs, 1)));padding:3px 5px;background:var(--q-light);border-radius:3px;">
+                  <span><code>@${sKey}</code> <strong>${me.relation}</strong> <code>@${tKey}</code></span>
+                  <button class="s3g-btn" data-del-edge="${me.id}" style="padding:0 4px;font-size:max(11px, calc(9.5px * var(--q-fs, 1)));" aria-label="Remove this citation link" title="Remove this citation link">✕</button>
                 </div>`;
               })
-              .join('')}
+              }
           </div>`
         : ''
     }
-  `;
+  `);
   edgeCard.querySelector('#s3g-edge-add')?.addEventListener('click', () => {
     const src = edgeCard.querySelector<HTMLSelectElement>('#s3g-edge-src')?.value || '';
     const dst = edgeCard.querySelector<HTMLSelectElement>('#s3g-edge-dst')?.value || '';
@@ -432,7 +429,7 @@ export function renderCitationGalaxySubTab(
         return b.pagerank - a.pagerank;
     }
   });
-  tableCard.innerHTML = `
+  setHtml(tableCard, html`
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
       <strong>📊 Graph Centrality, PageRank &amp; Structural Hole Bridge Analytics</strong>
       <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">Click column header to sort</span>
@@ -454,24 +451,24 @@ export function renderCitationGalaxySubTab(
         <tbody>
           ${sortedRows
             .map(
-              (r) => `
-            <tr data-row-doc="${esc(r.doc.id)}" style="cursor:pointer;">
-              <td title="${esc(r.doc.title)}"><strong>${esc(r.doc.title.slice(0, 32))}${r.doc.title.length > 32 ? '…' : ''}</strong></td>
+              (r) => html`
+            <tr data-row-doc="${r.doc.id}" style="cursor:pointer;">
+              <td title="${r.doc.title}"><strong>${r.doc.title.slice(0, 32)}${r.doc.title.length > 32 ? '…' : ''}</strong></td>
               <td>${r.doc.year ?? '—'}</td>
               <td>${r.inDegree}</td>
               <td>${r.outDegree}</td>
               <td>${r.pagerank.toFixed(3)}</td>
               <td>${r.betweenness.toFixed(3)}</td>
               <td>${r.clustering.toFixed(2)}</td>
-              <td><span class="s3g-badge" style="${roleBadgeStyle(r.role)}">${esc(r.role)}</span></td>
+              <td><span class="s3g-badge" style="${roleBadgeStyle(r.role)}">${r.role}</span></td>
             </tr>
           `
             )
-            .join('')}
+            }
         </tbody>
       </table>
     </div>
-  `;
+  `);
   tableCard.querySelectorAll<HTMLTableCellElement>('th[data-sort]').forEach((th) => {
     th.addEventListener('click', () => {
       state.citationSortCol = th.dataset.sort as Shelf3dGalaxyState['citationSortCol'];
@@ -499,7 +496,7 @@ export function renderCitationGalaxySubTab(
   const snowCard = document.createElement('div');
   snowCard.className = 's3g-card';
   const seedDocs = allDocs.filter((d) => state.seedDocIds.includes(d.id));
-  snowCard.innerHTML = `
+  setHtml(snowCard, html`
     <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
       <strong>🌱 Find related work (${seedDocs.length}/5 seed papers)</strong>
       <button class="s3g-btn active" id="s3g-chase-btn" title="Seeds with a DOI: the works their reference lists cite and the works that cite them (OpenAlex). Seeds without one: a Crossref keyword search. Needs an internet connection.">🔎 Find related work</button>
@@ -508,16 +505,16 @@ export function renderCitationGalaxySubTab(
       ${allDocs
         .map((d) => {
           const on = state.seedDocIds.includes(d.id);
-          return `<button class="s3g-btn ${on ? 'active' : ''}" data-seed-pill="${esc(d.id)}" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));padding:2px 6px;">${on ? '✓ ' : ''}${esc(d.citekey)}</button>`;
+          return html`<button class="s3g-btn ${on ? 'active' : ''}" data-seed-pill="${d.id}" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));padding:2px 6px;">${on ? '✓ ' : ''}${d.citekey}</button>`;
         })
-        .join('')}
+        }
     </div>
     <div id="s3g-snowball-list" style="max-height:190px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;"></div>
-  `;
+  `);
 
   const renderSnowballItems = (listHost: HTMLElement) => {
     if (cachedSnowballResults.length === 0) {
-      listHost.innerHTML = `<div style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:8px 0;">Pick 1–5 seed papers above, then press <strong>Find related work</strong>. For seeds with a DOI, Folio follows their real references and citing papers on OpenAlex; for others it runs a Crossref keyword search, whose results are suggestions to check, not citations.</div>`;
+      setHtml(listHost, html`<div style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:8px 0;">Pick 1–5 seed papers above, then press <strong>Find related work</strong>. For seeds with a DOI, Folio follows their real references and citing papers on OpenAlex; for others it runs a Crossref keyword search, whose results are suggestions to check, not citations.</div>`);
       return;
     }
     listHost.innerHTML = cachedSnowballResults

@@ -57,7 +57,7 @@ export function renderEngineAndBenchmarkDrawerHtml(
       <div class="cai-row">
         <div>
           <div class="cai-muted" title="Smaller vectors are faster and use less memory; larger ones rank more precisely.">Vector size (smaller = faster)</div>
-          <div class="cai-row" style="margin-top:4px;">
+          <div class="is-96ad609 cai-row">
             ${([128, 256, 512, 768] as const)
               .map(
                 (d) =>
@@ -68,7 +68,7 @@ export function renderEngineAndBenchmarkDrawerHtml(
         </div>
         <div>
           <div class="cai-muted" title="With the built-in hashed vectors this only adds a few task words to the query text. A connected local model uses its own query prompt instead.">Search purpose</div>
-          <select class="cai-select" id="cai-eng-task" style="width:auto;min-width:245px;margin-top:4px;">
+          <select class="is-1990436 cai-select" id="cai-eng-task">
             <option value="search" ${eng.task === 'search' ? 'selected' : ''}>task: search result | query: …</option>
             <option value="qa" ${eng.task === 'qa' ? 'selected' : ''}>task: question answering | query: …</option>
             <option value="fact_check" ${eng.task === 'fact_check' ? 'selected' : ''}>task: fact verification | query: …</option>
@@ -95,7 +95,7 @@ export function renderEngineAndBenchmarkDrawerHtml(
         </div>
       </div>
       <div>
-        <div class="cai-muted" style="margin-bottom:4px;">Speed and memory at each vector size, measured on your library</div>
+        <div class="is-c81ce4b cai-muted">Speed and memory at each vector size, measured on your library</div>
         <table class="cai-table">
           <thead>
             <tr>
@@ -146,28 +146,28 @@ export function renderLocalConnectorDrawerHtml(state: CpuAiLabPersistedState): s
       <div class="cai-grid-3">
         <div>
           <label class="cai-muted">Local Runtime Protocol</label>
-          <select class="cai-select" id="cai-conn-provider" style="margin-top:4px;">
+          <select class="is-96ad609 cai-select" id="cai-conn-provider">
             <option value="ollama" ${c.provider === 'ollama' ? 'selected' : ''}>Ollama Local CPU (127.0.0.1:11434)</option>
             <option value="openai_compat" ${c.provider === 'openai_compat' ? 'selected' : ''}>OpenAI-compatible: llama.cpp server / LM Studio (127.0.0.1:8080/v1)</option>
           </select>
         </div>
         <div>
           <label class="cai-muted">Endpoint Base URL</label>
-          <input type="text" class="cai-input cai-mono" id="cai-conn-url" value="${escapeHtml(c.endpointUrl)}" style="margin-top:4px;" />
+          <input type="text" class="is-96ad609 cai-input cai-mono" id="cai-conn-url" value="${escapeHtml(c.endpointUrl)}" />
         </div>
         <div>
           <label class="cai-muted">Chat / Copilot Model Tag</label>
-          <input type="text" class="cai-input cai-mono" id="cai-conn-chat-model" value="${escapeHtml(c.chatModel)}" style="margin-top:4px;" />
+          <input type="text" class="is-96ad609 cai-input cai-mono" id="cai-conn-chat-model" value="${escapeHtml(c.chatModel)}" />
         </div>
       </div>
       <div class="cai-grid-3">
         <div>
           <label class="cai-muted">Embedding Model Tag</label>
-          <input type="text" class="cai-input cai-mono" id="cai-conn-embed-model" value="${escapeHtml(c.embedModel)}" style="margin-top:4px;" />
+          <input type="text" class="is-96ad609 cai-input cai-mono" id="cai-conn-embed-model" value="${escapeHtml(c.embedModel)}" />
         </div>
         <div>
           <label class="cai-muted">CPU Threads / Context Window</label>
-          <div class="cai-row" style="margin-top:4px;flex-wrap:nowrap;">
+          <div class="is-034da8b cai-row">
             <input type="number" class="cai-input" id="cai-conn-threads" min="1" max="64" value="${c.cpuThreads}" title="CPU Threads" />
             <select class="cai-select" id="cai-conn-ctx">
               ${[1024, 2048, 4096, 8192]
@@ -178,11 +178,11 @@ export function renderLocalConnectorDrawerHtml(state: CpuAiLabPersistedState): s
         </div>
         <div>
           <label class="cai-muted">Temperature (${c.temperature.toFixed(2)}) &amp; Live Flags</label>
-          <div class="cai-row" style="margin-top:6px;">
-            <label style="display:flex;align-items:center;gap:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));cursor:pointer;">
+          <div class="is-fe7b497 cai-row">
+            <label class="is-7fd9223">
               <input type="checkbox" id="cai-conn-enabled" ${c.enabled ? 'checked' : ''} /> Use the local model
             </label>
-            <label style="display:flex;align-items:center;gap:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));cursor:pointer;">
+            <label class="is-7fd9223">
               <input type="checkbox" id="cai-conn-live-emb" ${c.useLiveEmbeddings ? 'checked' : ''} /> Search with the embedding model
             </label>
           </div>
@@ -225,13 +225,13 @@ export function renderFeatureCatalogDrawerHtml(state: CpuAiLabPersistedState): s
     <div class="cai-drawer">
       <div class="cai-row-between">
         <strong>Implemented CPU Semantic &amp; Copilot Feature Catalog (${filtered.length} / ${CPU_AI_LAB_FEATURE_CATALOG.length} Interactive Features)</strong>
-        <input type="text" class="cai-input" id="cai-catalog-filter" placeholder="Filter 56 CPU AI features..." value="${escapeHtml(state.catalogFilter)}" style="max-width:260px;" />
+        <input type="text" class="is-55585d5 cai-input" id="cai-catalog-filter" placeholder="Filter 56 CPU AI features..." value="${escapeHtml(state.catalogFilter)}" />
       </div>
-      <div class="cai-grid-3" style="max-height:240px;overflow-y:auto;">
+      <div class="is-667945b cai-grid-3">
         ${filtered
           .map(
             (f, idx) => `
-          <div class="cai-card" style="padding:8px 10px;gap:4px;">
+          <div class="is-35a851e cai-card">
             <div class="cai-row-between">
               <span class="cai-badge">${escapeHtml(f.category)}</span>
               ${
@@ -240,7 +240,7 @@ export function renderFeatureCatalogDrawerHtml(state: CpuAiLabPersistedState): s
                   : ''
               }
             </div>
-            <div style="font-weight:600;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">${idx + 1}. ${escapeHtml(f.title)}</div>
+            <div class="is-e3cee3b">${idx + 1}. ${escapeHtml(f.title)}</div>
           </div>`
           )
           .join('')}
@@ -287,7 +287,7 @@ export function renderSearchToolHtml(
 
   return `
     <div class="cai-card cai-card-alt">
-      <div class="cai-row" style="flex-wrap:nowrap;">
+      <div class="is-2aca6da cai-row">
         <input type="text" class="cai-input" id="cai-search-input" aria-label="Semantic search query" placeholder="Search by concept, research question, mechanism, or terminology..." value="${escapeHtml(state.searchQuery || defaultQuery)}" />
         <button type="button" class="cai-btn cai-btn-primary" id="cai-btn-run-search">Hybrid Search</button>
       </div>
@@ -301,7 +301,7 @@ export function renderSearchToolHtml(
             .join('')}
         </div>
         <div class="cai-row">
-          <select class="cai-select" id="cai-search-doc-filter" style="width:auto;max-width:210px;">
+          <select class="is-f902311 cai-select" id="cai-search-doc-filter">
             <option value="all">All Papers (${ctx.items.length})</option>
             ${ctx.items
               .map(
@@ -310,8 +310,8 @@ export function renderSearchToolHtml(
               )
               .join('')}
           </select>
-          <input type="text" class="cai-input" id="cai-search-tag-filter" aria-label="Filter by tag" placeholder="Filter tag..." value="${escapeHtml(state.searchTagFilter)}" style="width:120px;" />
-          <select class="cai-select" id="cai-search-topk" style="width:auto;">
+          <input type="text" class="is-465bfea cai-input" id="cai-search-tag-filter" aria-label="Filter by tag" placeholder="Filter tag..." value="${escapeHtml(state.searchTagFilter)}" />
+          <select class="is-30e741d cai-select" id="cai-search-topk">
             ${[5, 10, 15, 25]
               .map((k) => `<option value="${k}" ${state.engine.topK === k ? 'selected' : ''}>Top-${k}</option>`)
               .join('')}
@@ -349,7 +349,7 @@ export function renderSearchToolHtml(
                 <button type="button" class="cai-btn cai-btn-sm" data-hit-clip-idx="${idx}" title="Add this passage to the Clipboard Stack">+ Clip</button>
               </div>
             </div>
-            ${h.passageMatched === false ? '<div class="cai-muted" style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin:2px 0;">Matched on the paper\'s title or tags; this passage does not itself contain your search words.</div>' : ''}
+            ${h.passageMatched === false ? '<div class="is-30d733f cai-muted">Matched on the paper\'s title or tags; this passage does not itself contain your search words.</div>' : ''}
             <div class="cai-quote-box">${highlightQueryTermsHtml(h.snippet, defaultQuery)}</div>
             <div class="cai-score-bars">
               <div>
@@ -509,7 +509,7 @@ export function renderGroundedQaToolHtml(state: CpuAiLabPersistedState, ctx: Cpu
             ${rows
               .map(
                 (r) => `
-              <div class="cai-card cai-card-alt" style="padding:9px 11px;">
+              <div class="is-c93e785 cai-card cai-card-alt">
                 <div>
                   ${escapeHtml(r.statement.replace(/\s*\[@[^\]]+\]\.$/, ''))}
                   <button type="button" class="cai-cite-link" data-jump-doc="${escapeHtml(r.docId)}" data-jump-page="${r.page}" data-jump-quote="${escapeHtml(r.verbatimQuote)}" title="Open p.${r.page} and mark the quoted sentence">[@${escapeHtml(r.citekey)}, p.${r.page}]</button>.
@@ -518,7 +518,7 @@ export function renderGroundedQaToolHtml(state: CpuAiLabPersistedState, ctx: Cpu
                   <span class="cai-badge cai-badge-accent">✓ ${escapeHtml(r.verificationKind)} (${r.overlapPct}%)</span>
                   <span class="cai-row"><span class="cai-muted">Source: ${escapeHtml(r.title)}</span><button type="button" class="cai-btn cai-btn-sm" data-qa-clip="${escapeHtml(r.docId)}" data-qa-clip-page="${r.page}" data-qa-clip-key="${escapeHtml(r.citekey)}" data-qa-clip-text="${escapeHtml(r.verbatimQuote)}" title="Add this quote to the Clipboard Stack">+ Clip</button></span>
                 </div>
-                <div class="cai-muted" style="font-style:italic;">“${escapeHtml(r.verbatimQuote)}”</div>
+                <div class="is-e698a01 cai-muted">“${escapeHtml(r.verbatimQuote)}”</div>
               </div>`
               )
               .join('')}
@@ -554,12 +554,12 @@ export function renderFactCheckToolHtml(state: CpuAiLabPersistedState, ctx: CpuS
           : cards
               .map(
                 (c) => `
-            <div class="cai-card cai-card-alt" style="padding:8px 10px;">
+            <div class="is-cfa1ecf cai-card cai-card-alt">
               <div class="cai-row-between">
                 <button type="button" class="cai-cite-link" data-jump-doc="${escapeHtml(c.docId)}" data-jump-page="${c.page}" data-jump-quote="${escapeHtml(c.quote)}" title="Open p.${c.page} and mark the quoted sentence">@${escapeHtml(c.citekey)} (p.${c.page})</button>
                 <span class="cai-badge" title="Share of the claim's key words that appear in the quoted sentence. It measures word overlap, not how likely the stance is right.">${c.claimTermPct}% of claim words</span>
               </div>
-              <div style="font-weight:600;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">${escapeHtml(c.title)}</div>
+              <div class="is-e3cee3b">${escapeHtml(c.title)}</div>
               <div class="cai-quote-box">“${escapeHtml(c.quote)}”</div>
               <div class="cai-muted">${escapeHtml(c.rationale)}</div>
             </div>`
@@ -575,7 +575,7 @@ export function renderFactCheckToolHtml(state: CpuAiLabPersistedState, ctx: CpuS
         <strong>Claim Verification &amp; Manuscript Fact-Checker</strong>
         <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-export-fact">Export Fact-Check Report to Notes</button>
       </div>
-      <textarea class="cai-textarea" id="cai-fact-input" aria-label="Claim to check" style="min-height:66px;" placeholder="Paste a manuscript sentence or empirical claim to verify against your entire library...">${escapeHtml(fallbackClaim)}</textarea>
+      <textarea class="is-97b4db2 cai-textarea" id="cai-fact-input" aria-label="Claim to check" placeholder="Paste a manuscript sentence or empirical claim to verify against your entire library...">${escapeHtml(fallbackClaim)}</textarea>
       <div class="cai-row-between">
         <span class="cai-muted">Finds the closest passage in each paper, scores it by how many of the claim's key words it shares, and sorts it by cue words (however, not, fails…). That is a heuristic, not a reading of the argument: always read the quote. "Ask local model" lets your own model judge each passage.</span>
         <div class="cai-row">
@@ -630,7 +630,7 @@ export function renderGapRadarToolHtml(state: CpuAiLabPersistedState, ctx: CpuSe
           <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-gap-send-matrix">Send Limitations to Matrix</button>
         </div>
       </div>
-      <div class="cai-row" style="flex-wrap:nowrap;">
+      <div class="is-2aca6da cai-row">
         <input type="text" class="cai-input" id="cai-gap-focus" placeholder="Optional domain/moderator filter (e.g., latency, confounding, OCR)..." value="${escapeHtml(state.gapFocusQuery)}" />
         <button type="button" class="cai-btn cai-btn-primary" id="cai-btn-run-gaps">Scan Corpus Gaps</button>
       </div>
@@ -639,7 +639,7 @@ export function renderGapRadarToolHtml(state: CpuAiLabPersistedState, ctx: CpuSe
         ${ctx.items
           .map((it) => {
             const checked = state.gapSelectedDocIds.includes(it.doc.id);
-            return `<label style="display:flex;align-items:center;gap:5px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));cursor:pointer;">
+            return `<label class="is-6b0c3ba">
               <input type="checkbox" data-gap-doc="${escapeHtml(it.doc.id)}" ${checked ? 'checked' : ''} />
               <span><strong>@${escapeHtml(safeCitekey(it.doc))}</strong> — ${escapeHtml(it.doc.title.slice(0, 42))}</span>
             </label>`;
@@ -661,7 +661,7 @@ export function renderGapRadarToolHtml(state: CpuAiLabPersistedState, ctx: CpuSe
                 <span class="cai-badge cai-badge-accent">RQ #${rq.rank} • Novelty/Leverage ${rq.noveltyScore}/100</span>
                 <span class="cai-badge">${escapeHtml(rq.moderatorOrGap)}</span>
               </div>
-              <div style="font-weight:700;font-size:13px;">${escapeHtml(rq.rqText)}</div>
+              <div class="is-88697ae">${escapeHtml(rq.rqText)}</div>
               <div class="cai-muted"><strong>Recommended Design:</strong> ${escapeHtml(rq.studyDesign)}</div>
               <div class="cai-row">
                 <span class="cai-muted">Anchors:</span>
@@ -684,12 +684,12 @@ export function renderGapRadarToolHtml(state: CpuAiLabPersistedState, ctx: CpuSe
         ${analysis.findings
           .map(
             (f) => `
-          <div class="cai-card cai-card-alt" style="padding:8px 10px;">
+          <div class="is-cfa1ecf cai-card cai-card-alt">
             <div class="cai-row-between">
               <span class="cai-badge">${escapeHtml(f.kind)}</span>
               <button type="button" class="cai-cite-link" data-jump-doc="${escapeHtml(f.docId)}" data-jump-page="${f.page}" data-jump-quote="${escapeHtml(f.excerpt)}" title="Open p.${f.page} and mark this sentence">@${escapeHtml(f.citekey)} p.${f.page}</button>
             </div>
-            <div style="font-size:12px;">${escapeHtml(f.excerpt)}</div>
+            <div class="is-6cb285c">${escapeHtml(f.excerpt)}</div>
           </div>`
           )
           .join('')}
@@ -699,7 +699,7 @@ export function renderGapRadarToolHtml(state: CpuAiLabPersistedState, ctx: CpuSe
         ${analysis.untestedPairs
           .map(
             (up) => `
-          <div class="cai-card cai-card-alt" style="padding:8px 10px;">
+          <div class="is-cfa1ecf cai-card cai-card-alt">
             <div><strong>${escapeHtml(up.method)}</strong> × <strong>${escapeHtml(up.domain)}</strong></div>
             <div class="cai-muted">Zero indexed library passages currently combine this estimator/architecture with this target setting.</div>
           </div>`

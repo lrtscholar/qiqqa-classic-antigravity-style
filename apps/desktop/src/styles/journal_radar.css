@@ -37,3 +37,148 @@ a.aug-small-btn[data-jw-oa] {
   align-items: center;
   min-height: 24px;
 }
+
+/* Lane C (browser build, reference look-up, web capture): classes instead of inline styles. */
+.lc-1:not(#\#) {
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+  font-size:13px;
+}
+.lc-2:not(#\#) {
+  width:100%;
+  border-collapse:collapse;
+}
+.lc-3:not(#\#) {
+  margin:0;
+  padding-left:18px;
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+}
+.lc-4:not(#\#) {
+  margin:0;
+}
+.lc-5:not(#\#) {
+  margin:0;
+  color:var(--q-muted);
+  font-size:12px;
+}
+.lc-6:not(#\#) {
+  text-align:left;
+}
+.lc-7:not(#\#) {
+  border-top:1px solid var(--q-verydark);
+  vertical-align:top;
+}
+.lc-8:not(#\#) {
+  padding:4px;
+}
+.lc-9:not(#\#) {
+  padding:4px;
+  font-weight:600;
+  white-space:nowrap;
+}
+.lc-10:not(#\#) {
+  padding:4px;
+  color:var(--q-muted);
+}
+.lc-11:not(#\#) {
+  display:flex;
+  gap:8px;
+  flex-wrap:wrap;
+  align-items:center;
+  font-size:12px;
+}
+.lc-12:not(#\#) {
+  font-size:12px;
+  color:var(--q-muted);
+}
+.lc-13:not(#\#) {
+  display:flex;
+  gap:6px;
+  flex-wrap:wrap;
+  align-items:center;
+}
+.lc-14:not(#\#) {
+  flex:1 1 240px;
+  min-width:0;
+  padding:5px;
+}
+.lc-15:not(#\#) {
+  display:flex;
+  gap:8px;
+  justify-content:flex-end;
+}
+.lc-16:not(#\#) {
+  margin:0;
+  font-size:11px;
+  color:var(--q-muted);
+}
+.lc-17:not(#\#) {
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+  padding:8px 10px;
+  border:1px solid color-mix(in srgb,var(--q-veryverydark) 30%,transparent);
+  border-radius:4px;
+  font-size:12px;
+}
+.lc-18:not(#\#) {
+  color:var(--q-muted);
+}
+.lc-19:not(#\#) {
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  font-size:13px;
+}
+.lc-20:not(#\#) {
+  font-size:12px;
+}
+.lc-21:not(#\#) {
+  margin:0;
+  font-size:12px;
+  color:var(--q-muted);
+}
+.lc-22:not(#\#) {
+  display:flex;
+  gap:8px;
+  justify-content:flex-end;
+  flex-wrap:wrap;
+}
+
+.od-web:not(#\#) {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 6px 10px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--q-verydark);
+}
+.od-lookup-incomplete:not(#\#) {
+  margin-left: auto;
+}
+.od-settings:not(#\#) {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.od-settings:not(#\#) p {
+  margin: 4px 0;
+}
+.od-settings-email:not(#\#),
+.od-settings-key:not(#\#) {
+  margin: 4px 0;
+  padding: 4px;
+}
+.od-settings-email:not(#\#) {
+  min-width: 220px;
+}
+.od-settings-key:not(#\#) {
+  min-width: 160px;
+}
+.jw-digest-head:not(#\#),
+.jw-digest-actions:not(#\#) {
+  flex-wrap: wrap;
+}

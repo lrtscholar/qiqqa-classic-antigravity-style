@@ -38,7 +38,7 @@ export function renderReviewer2ToolHtml(state: CpuAiLabPersistedState, ctx: CpuS
       <div class="cai-row-between">
         <strong>Draft critique (heuristic checks on clarity, causal claims, hedging and citations)</strong>
         <div class="cai-row">
-          <select class="cai-select" id="cai-rev2-section" style="width:auto;">
+          <select class="is-30e741d cai-select" id="cai-rev2-section">
             <option value="abstract" ${state.rev2SectionKind === 'abstract' ? 'selected' : ''}>Abstract</option>
             <option value="introduction" ${state.rev2SectionKind === 'introduction' ? 'selected' : ''}>Introduction</option>
             <option value="methods" ${state.rev2SectionKind === 'methods' ? 'selected' : ''}>Methods / Identification</option>
@@ -63,7 +63,7 @@ export function renderReviewer2ToolHtml(state: CpuAiLabPersistedState, ctx: CpuS
               <strong>Local CPU LLM Referee #2 Report (${escapeHtml(state.connector.chatModel)})</strong>
               <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-clear-rev2-llm">Dismiss</button>
             </div>
-            <div class="cai-quote-box" style="white-space:pre-wrap;">${escapeHtml(state.rev2LlmReport)}</div>
+            <div class="is-a548ea7 cai-quote-box">${escapeHtml(state.rev2LlmReport)}</div>
           </div>`
         : ''
     }
@@ -77,7 +77,7 @@ export function renderReviewer2ToolHtml(state: CpuAiLabPersistedState, ctx: CpuS
         ${audit.axes
           .map(
             (ax) => `
-          <div class="cai-card cai-card-alt" style="padding:8px 10px;">
+          <div class="is-cfa1ecf cai-card cai-card-alt">
             <div class="cai-row-between">
               <strong>${escapeHtml(ax.label)}</strong>
               <span class="cai-mono">${ax.score}/100</span>
@@ -99,7 +99,7 @@ export function renderReviewer2ToolHtml(state: CpuAiLabPersistedState, ctx: CpuS
             : audit.missingCitations
                 .map(
                   (mc) => `
-              <div class="cai-card cai-card-alt" style="padding:8px 10px;">
+              <div class="is-cfa1ecf cai-card cai-card-alt">
                 <div class="cai-row-between">
                   <button type="button" class="cai-cite-link" data-jump-doc="${escapeHtml(mc.docId)}" data-jump-page="1">@${escapeHtml(mc.citekey)} (${mc.year ?? 'n.d.'})</button>
                   <div class="cai-row">
@@ -108,7 +108,7 @@ export function renderReviewer2ToolHtml(state: CpuAiLabPersistedState, ctx: CpuS
                     <button type="button" class="cai-btn cai-btn-sm" data-insert-draft-cite="[@${escapeHtml(mc.citekey)}]">+ Insert [@]</button>
                   </div>
                 </div>
-                <div style="font-weight:600;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">${escapeHtml(mc.title)}</div>
+                <div class="is-e3cee3b">${escapeHtml(mc.title)}</div>
                 <div class="cai-muted">${escapeHtml(mc.reason)}</div>
               </div>`
                 )
@@ -127,12 +127,12 @@ export function renderReviewer2ToolHtml(state: CpuAiLabPersistedState, ctx: CpuS
                   return `
               <label class="cai-card cai-card-alt" style="padding:8px 10px;cursor:pointer;opacity:${done ? '0.65' : '1'};">
                 <div class="cai-row-between">
-                  <span style="display:flex;align-items:center;gap:6px;font-weight:700;">
+                  <span class="is-f57ef9f">
                     <input type="checkbox" aria-label="Done: ${escapeHtml(chk.instruction)}" data-rev2-chk="${escapeHtml(chk.id)}" ${done ? 'checked' : ''} />
                     [${escapeHtml(chk.severity)}] ${escapeHtml(chk.category)}
                   </span>
                 </div>
-                <div style="font-size:12px;">${escapeHtml(chk.instruction)}</div>
+                <div class="is-6cb285c">${escapeHtml(chk.instruction)}</div>
                 ${chk.evidenceSnippet ? `<div class="cai-muted cai-mono">“${escapeHtml(chk.evidenceSnippet)}”</div>` : ''}
               </label>`;
                 })
@@ -162,12 +162,12 @@ export function renderRelatedWorkToolHtml(state: CpuAiLabPersistedState, ctx: Cp
       <div class="cai-row-between">
         <strong>Thematic Related-Work Draft Assembler (Select 2–15 Papers)</strong>
         <div class="cai-row">
-          <select class="cai-select" id="cai-rw-style" style="width:auto;">
+          <select class="is-30e741d cai-select" id="cai-rw-style">
             <option value="author_year" ${state.rwCiteStyle === 'author_year' ? 'selected' : ''}>Author-Year [@citekey]</option>
             <option value="apa" ${state.rwCiteStyle === 'apa' ? 'selected' : ''}>APA 7th (Author, Year)</option>
             <option value="latex" ${state.rwCiteStyle === 'latex' ? 'selected' : ''}>LaTeX \\cite{citekey}</option>
           </select>
-          <select class="cai-select" id="cai-rw-clusters" style="width:auto;">
+          <select class="is-30e741d cai-select" id="cai-rw-clusters">
             <option value="auto" ${state.rwClusterCount === 'auto' ? 'selected' : ''}>Auto Sub-Themes</option>
             <option value="2" ${state.rwClusterCount === 2 ? 'selected' : ''}>2 Sub-Themes</option>
             <option value="3" ${state.rwClusterCount === 3 ? 'selected' : ''}>3 Sub-Themes</option>
@@ -178,7 +178,7 @@ export function renderRelatedWorkToolHtml(state: CpuAiLabPersistedState, ctx: Cp
           <button type="button" class="cai-btn cai-btn-sm cai-btn-primary" id="cai-btn-rw-notes">Send to Notes</button>
         </div>
       </div>
-      <div class="cai-row" style="flex-wrap:nowrap;">
+      <div class="is-2aca6da cai-row">
         <input type="text" class="cai-input" id="cai-rw-topic" aria-label="Topic for auto-selecting papers" placeholder="Optional topic query to auto-select top relevant papers..." value="${escapeHtml(state.rwTopicHint)}" />
         <button type="button" class="cai-btn" id="cai-btn-rw-autoselect">Auto-Select by Topic</button>
         <button type="button" class="cai-btn" id="cai-btn-rw-all15">Select Up to 15</button>
@@ -188,7 +188,7 @@ export function renderRelatedWorkToolHtml(state: CpuAiLabPersistedState, ctx: Cp
         ${ctx.items
           .map((it) => {
             const isSel = defaultIds.includes(it.doc.id);
-            return `<label style="display:flex;align-items:center;gap:5px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));cursor:pointer;">
+            return `<label class="is-6b0c3ba">
               <input type="checkbox" aria-label="Include @${escapeHtml(safeCitekey(it.doc))}" data-rw-doc="${escapeHtml(it.doc.id)}" ${isSel ? 'checked' : ''} />
               <span><strong>@${escapeHtml(safeCitekey(it.doc))}</strong> (${it.doc.year ?? 'n.d.'}) — ${escapeHtml(it.doc.title.slice(0, 38))}</span>
             </label>`;
@@ -204,7 +204,7 @@ export function renderRelatedWorkToolHtml(state: CpuAiLabPersistedState, ctx: Cp
               <strong>Local CPU LLM Polished Related-Work Draft</strong>
               <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-clear-rw-llm">Dismiss</button>
             </div>
-            <div class="cai-quote-box" style="white-space:pre-wrap;">${escapeHtml(state.rwLlmDraft)}</div>
+            <div class="is-a548ea7 cai-quote-box">${escapeHtml(state.rwLlmDraft)}</div>
           </div>`
         : ''
     }
@@ -236,7 +236,7 @@ export function renderRelatedWorkToolHtml(state: CpuAiLabPersistedState, ctx: Cp
               <strong>Complete Markdown / LaTeX Literature Review Draft</strong>
               <span class="cai-badge cai-mono">BibTeX keys: ${escapeHtml(assembled.bibKeys.join(', '))}</span>
             </div>
-            <textarea class="cai-textarea" readonly aria-label="Related-work draft" style="min-height:135px;">${escapeHtml(assembled.fullDraft)}</textarea>
+            <textarea class="is-f859658 cai-textarea" readonly aria-label="Related-work draft">${escapeHtml(assembled.fullDraft)}</textarea>
           </div>`
     }
   `;
@@ -268,7 +268,7 @@ export function renderBriefToolHtml(state: CpuAiLabPersistedState, ctx: CpuSeman
       </div>
       <div class="cai-row">
         <label class="cai-muted">Target Paper:</label>
-        <select class="cai-select" id="cai-brief-doc-select" style="max-width:520px;">
+        <select class="is-04391f0 cai-select" id="cai-brief-doc-select">
           ${ctx.items
             .map(
               (it) =>
@@ -294,7 +294,7 @@ export function renderBriefToolHtml(state: CpuAiLabPersistedState, ctx: CpuSeman
               <button type="button" class="cai-btn cai-btn-sm" data-slot-clip="${escapeHtml(sl.id)}" title="Add this slot to the Clipboard Stack">+ Clip</button>
             </div>
           </div>
-          <textarea class="cai-textarea" data-brief-slot-input="${escapeHtml(sl.id)}" aria-label="${escapeHtml(sl.label)}" style="min-height:70px;">${escapeHtml(sl.value)}</textarea>
+          <textarea class="is-a6e1332 cai-textarea" data-brief-slot-input="${escapeHtml(sl.id)}" aria-label="${escapeHtml(sl.label)}">${escapeHtml(sl.value)}</textarea>
         </div>`
         )
         .join('')}
@@ -337,14 +337,14 @@ export function renderGlossaryAndRefsToolHtml(state: CpuAiLabPersistedState, ctx
       <div class="cai-row-between">
         <strong>Acronym / Technical Glossary Extractor &amp; Missing-Reference Detector</strong>
         <div class="cai-row">
-          <select class="cai-select" id="cai-gloss-mode" style="width:auto;">
+          <select class="is-30e741d cai-select" id="cai-gloss-mode">
             <option value="corpus" ${state.glossMode === 'corpus' ? 'selected' : ''}>Entire Library Corpus</option>
             <option value="doc" ${state.glossMode === 'doc' ? 'selected' : ''}>Single Library Paper</option>
             <option value="custom" ${state.glossMode === 'custom' ? 'selected' : ''}>Paste Custom Text / Bibliography</option>
           </select>
           ${
             state.glossMode === 'doc'
-              ? `<select class="cai-select" id="cai-gloss-doc" style="max-width:260px;">
+              ? `<select class="is-55585d5 cai-select" id="cai-gloss-doc">
                   ${ctx.items
                     .map(
                       (it) =>
@@ -370,7 +370,7 @@ export function renderGlossaryAndRefsToolHtml(state: CpuAiLabPersistedState, ctx
       <div class="cai-card">
         <div class="cai-row-between">
           <strong>Extracted Acronym &amp; Technical Glossary (${glossary.length})</strong>
-          <input type="text" class="cai-input" id="cai-gloss-filter" aria-label="Filter acronyms" placeholder="Filter acronyms..." value="${escapeHtml(state.glossFilter)}" style="max-width:170px;" />
+          <input type="text" class="is-132d318 cai-input" id="cai-gloss-filter" aria-label="Filter acronyms" placeholder="Filter acronyms..." value="${escapeHtml(state.glossFilter)}" />
         </div>
         ${
           glossary.length === 0
@@ -411,16 +411,16 @@ export function renderGlossaryAndRefsToolHtml(state: CpuAiLabPersistedState, ctx
                 .map((r, rIdx) => {
                   const matchedDoc = r.matchedDocId ? libraryDocs.find((d) => d.id === r.matchedDocId) : undefined;
                   return `
-              <div class="cai-card cai-card-alt" style="padding:8px 10px;">
+              <div class="is-cfa1ecf cai-card cai-card-alt">
                 <div class="cai-row-between">
-                  <span style="font-weight:700;font-size:12px;">${escapeHtml(r.authors)} (${r.year ?? 'n.d.'})</span>
+                  <span class="is-e81a2ba">${escapeHtml(r.authors)} (${r.year ?? 'n.d.'})</span>
                   ${
                     matchedDoc
                       ? `<button type="button" class="cai-cite-link" data-jump-doc="${escapeHtml(matchedDoc.id)}" data-jump-page="1">✓ In Library (@${escapeHtml(safeCitekey(matchedDoc))})</button>`
                       : `<button type="button" class="cai-btn cai-btn-sm cai-btn-primary" data-add-missing-idx="${rIdx}">+ Add Missing Ref</button>`
                   }
                 </div>
-                <div style="font-size:12px;">${escapeHtml(r.titleGuess)}</div>
+                <div class="is-6cb285c">${escapeHtml(r.titleGuess)}</div>
                 ${r.doi ? `<div class="cai-muted cai-mono">DOI: ${escapeHtml(r.doi)}</div>` : ''}
               </div>`;
                 })

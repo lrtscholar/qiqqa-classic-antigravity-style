@@ -69,6 +69,7 @@ import { bindAppShell } from './app_shell';
 import { setToast, state } from './app_state';
 import { isPortalWindowMode, mountTearOffPortalWindow } from './portal_window';
 import { prefetchSuitesWhenIdle } from './suite_loader';
+import { syncKnowledgeMirrors } from './main_knowledge_sync';
 import { describeVaultSyncStatus, onVaultSyncStatus } from './studio_vault';
 import {
   applyUiCustomizationToDom,
@@ -80,6 +81,7 @@ import { installSvgTextScaler } from './svg_text_scale';
 import { flashProvenanceRect, installResearchBus, rebaselineResearchGraph } from './research_bus';
 import { renderApp } from './main_app_render';
 import { handleGlobalKeydown, rewriteCitekeyInMemory } from './main_shortcuts';
+import { installClipStackCapture } from './main_clip_stack';
 import { renderWorkspace } from './main_workspace';
 import {
   applyNamedLayoutNow,
@@ -183,6 +185,7 @@ if (isPortalWindowMode()) {
   void mountTearOffPortalWindow();
 } else {
   window.addEventListener('keydown', handleGlobalKeydown);
+  installClipStackCapture();
 
   setupGlobalDragAndDrop();
   installSvgTextScaler();
@@ -227,6 +230,8 @@ if (isPortalWindowMode()) {
   rebaselineResearchGraph();
   void setupNativeDaemonListeners();
   void hydrateFromNativeDesktop();
+  // Fill the card and note mirrors from the vault (the desktop hydrate also adopts older data).
+  void syncKnowledgeMirrors();
   void startBrowserLibrary().then(installWebCaptureHandler);
   registerBrowserAppShell((files) => void ingestBrowserFileObjects(files));
   prefetchSuitesWhenIdle();

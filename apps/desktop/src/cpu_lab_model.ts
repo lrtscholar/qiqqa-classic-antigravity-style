@@ -267,6 +267,7 @@ export async function generateLocalCpuLlmText(
       }
     }
     if (!finished && buf.trim()) handleLine(buf);
+    // The answer is already complete; a failed cancel of the finished stream has nothing to report.
     if (finished) void reader.cancel().catch(() => undefined);
     return soFar.trim() ? { ok: true, text: soFar.trim() } : { ok: false, text: '', error: `${label} sent an empty answer` };
   } catch (err) {

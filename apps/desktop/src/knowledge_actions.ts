@@ -8,7 +8,7 @@ import {
   saveSuiteState,
 } from './knowledge_state';
 import type { AnkiCardExtraMeta, DbCellValue, ResearchDatabase, VaultNote } from './knowledge_types';
-import { offsetIsoDate, todayIsoDate, uid } from './knowledge_util';
+import { offsetIsoDate, todayIsoDate, uid, DEFAULT_ANKI_DECK } from './knowledge_util';
 import { mergeDatabaseInPlace } from './notion_db_merge';
 
 // ============================================================================
@@ -199,7 +199,7 @@ export function autoGenerateAnkiDeckFromDocHighlights(
         ? 'Research::Methods & Econometrics'
         : sem.includes('def') || sem.includes('eq') || sem.includes('math') || item.text.includes('$')
           ? 'Research::Definitions & Equations'
-          : 'Research::Core Claims';
+          : DEFAULT_ANKI_DECK;
 
     if (!state.anki.decks.includes(deck)) {
       state.anki.decks.push(deck);
@@ -384,7 +384,7 @@ export function appendQuickCaptureToVault(
     const cid = uid('srs-qc');
     const card: SrsCardItem = {
       id: cid,
-      deck_id: 'Research::Core Claims',
+      deck_id: DEFAULT_ANKI_DECK,
       source_anchor_id: null,
       card_kind: cardKind,
       source_label: 'Quick Capture',
@@ -520,10 +520,10 @@ export function writeNotionDatabase(db: ResearchDatabase): boolean {
   const target = idx >= 0 ? dbs[idx] : null;
   const before = target ? (JSON.parse(JSON.stringify(target)) as ResearchDatabase) : null;
   if (target) mergeDatabaseInPlace(target, JSON.parse(JSON.stringify(db)) as ResearchDatabase);
-  else dbs.push(db);
+  else dbs.push(JSON.parse(JSON.stringify(db)) as ResearchDatabase);
   if (!saveSuiteState(state)) {
     if (target && before) mergeDatabaseInPlace(target, before);
-    else dbs.splice(dbs.indexOf(db), 1);
+    else dbs.pop();
     return false;
   }
   refreshActiveMountUnlessEditing();

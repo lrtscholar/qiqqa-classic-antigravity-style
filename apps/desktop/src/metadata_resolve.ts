@@ -2,7 +2,7 @@
 // its PDF has one, otherwise by title, authors and year. Network calls happen only here, and
 // only when the user asks (or turned on look-up after import).
 
-import { fetchScholarlyJson } from './scholarly_fetch';
+import { fetchScholarlyJson, isNotFound } from './scholarly_fetch';
 import {
   bestQueryTitle,
   confirmsPdf,
@@ -84,9 +84,9 @@ async function lookupDoi(doi: string, via: string): Promise<LookupOutcome> {
   const [cr, oa] = await Promise.allSettled([crossrefByDoi(doi), openAlexByDoi(doi)]);
   const works: ResolvedWork[] = [];
   if (cr.status === 'fulfilled' && cr.value) works.push(cr.value);
-  else if (cr.status === 'rejected' && reason(cr.reason) !== 'not found') errors.push(`Crossref: ${reason(cr.reason)}`);
+  else if (cr.status === 'rejected' && !isNotFound(cr.reason)) errors.push(`Crossref: ${reason(cr.reason)}`);
   if (oa.status === 'fulfilled' && oa.value) works.push(oa.value);
-  else if (oa.status === 'rejected' && reason(oa.reason) !== 'not found') errors.push(`OpenAlex: ${reason(oa.reason)}`);
+  else if (oa.status === 'rejected' && !isNotFound(oa.reason)) errors.push(`OpenAlex: ${reason(oa.reason)}`);
   const merged = mergeWorks(works);
   if (merged) return { status: 'matched', via, merged, score: 1, candidates: works.map((work) => ({ work, score: 1 })), errors };
   return { status: errors.length === 2 ? 'unreachable' : 'none', via, merged: null, score: 0, candidates: [], errors };

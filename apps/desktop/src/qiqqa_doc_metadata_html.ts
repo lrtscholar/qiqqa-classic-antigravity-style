@@ -29,7 +29,7 @@ export function renderDmPanelHtml(dc: DmPanelCtx): string {
               <input class="qm-sub-input" id="dm-year" value="${doc.year ?? ''}" placeholder="Year" title="YearCombined" />
               ${
                 doc.doc_kind === 'vanilla'
-                  ? `<div style="margin-top:6px;"><button class="aug-small-btn primary" id="dm-attach-vanilla" style="width:100%;">Attach PDF / EPUB to Vanilla Reference</button></div>`
+                  ? `<div class="is-fe7b497"><button class="is-0466783 aug-small-btn primary" id="dm-attach-vanilla">Attach PDF / EPUB to Vanilla Reference</button></div>`
                   : ''
               }
             </div>
@@ -38,7 +38,7 @@ export function renderDmPanelHtml(dc: DmPanelCtx): string {
           <div class="infobar-item">
             <div class="infobar-header"><span>Reference Details (BibTeX)</span></div>
             <div class="infobar-body">
-              <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(72px, 1fr));gap:3px;">
+              <div class="is-d64cdc1">
                 <button class="aug-small-btn" id="dm-bib-find" title="Look up this record in Crossref and OpenAlex (by its DOI, a DOI printed in the PDF, or its title) and review the details before applying them">Find</button>
                 <button class="aug-small-btn primary" id="dm-bib-sniffer" title="Fire up the Qiqqa BibTeX Sniffer (Ctrl+B)">Sniffer</button>
                 <button class="aug-small-btn" id="dm-bib-summary" title="Populate BibTeX from Reference Summary above">Summary</button>
@@ -48,7 +48,7 @@ export function renderDmPanelHtml(dc: DmPanelCtx): string {
               <div class="bibtex-editor-box ${parseErr ? 'error' : !hasBib ? 'missing' : ''}">
                 ${
                   pState.bibtexRawMode
-                    ? `<textarea id="dm-bib-raw" style="width:100%;min-height:175px;border:none;background:transparent;color:var(--q-text);font-family:Consolas,monospace;font-size:max(11px, calc(11px * var(--q-fs, 1)));resize:vertical;outline:none;">${escapeHtml(rawBib)}</textarea>`
+                    ? `<textarea id="dm-bib-raw" class="is-28451ab">${escapeHtml(rawBib)}</textarea>`
                     : `
                   <div class="bibtex-grid-row">
                     <label><strong>Type</strong></label>
@@ -99,31 +99,31 @@ export function renderDmPanelHtml(dc: DmPanelCtx): string {
                   ${(extra.customBibFields ?? [])
                     .map(
                       (cf, cIdx) => `
-                  <div class="bibtex-grid-row" style="grid-template-columns:74px minmax(0,1fr) 18px;">
-                    <input data-dm-cf-key="${cIdx}" value="${escapeHtml(cf.key)}" placeholder="field" title="Custom BibTeX field name (searchable via field:value)" style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));padding:1px 3px;" />
+                  <div class="is-9f3bbe3 bibtex-grid-row">
+                    <input data-dm-cf-key="${cIdx}" value="${escapeHtml(cf.key)}" placeholder="field" title="Custom BibTeX field name (searchable via field:value)" class="is-5357fb6" />
                     <input data-dm-cf-val="${cIdx}" value="${escapeHtml(cf.value)}" placeholder="value" aria-label="Value for ${escapeHtml(cf.key || 'custom field')}" />
-                    <button aria-label="Remove custom field" data-dm-cf-del="${cIdx}" title="Remove custom field" style="border:none;background:none;cursor:pointer;color:var(--q-muted);padding:0;">×</button>
+                    <button aria-label="Remove custom field" data-dm-cf-del="${cIdx}" title="Remove custom field" class="is-55e7d98">×</button>
                   </div>`
                     )
                     .join('')}
-                  <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;">
-                    <button class="aug-small-btn" id="dm-bib-add-custom" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));padding:1px 6px;" title="Add custom BibTeX field (e.g. jurisdiction, url, archivePrefix)">+ Custom Field</button>
-                    <button class="q-hyperlink" id="dm-bib-inline-swap" title="Switch between Structured Grid and Raw BibTeX" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:inherit;text-decoration:underline;">⇄ Raw BibTeX</button>
+                  <div class="is-05795e2">
+                    <button class="is-095bc71 aug-small-btn" id="dm-bib-add-custom" title="Add custom BibTeX field (e.g. jurisdiction, url, archivePrefix)">+ Custom Field</button>
+                    <button class="is-e3c8880 q-hyperlink" id="dm-bib-inline-swap" title="Switch between Structured Grid and Raw BibTeX">⇄ Raw BibTeX</button>
                   </div>`
                 }
                 ${
                   !hasBib
-                    ? `<div style="margin-top:6px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">Qiqqa has not yet associated full BibTeX with this document. Use <strong>Sniffer</strong> or <strong>Find</strong> above.</div>`
+                    ? `<div class="is-bf4d61e">Qiqqa has not yet associated full BibTeX with this document. Use <strong>Sniffer</strong> or <strong>Find</strong> above.</div>`
                     : ''
                 }
               </div>
 
-              <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:2px;">
-                <button class="aug-small-btn" id="dm-bib-popup" style="padding:2px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));" title="Open the BibTeX editor in a larger window">Open</button>
-                <button class="aug-small-btn" id="dm-bib-toggle" style="padding:2px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));" title="Toggle Grid / Raw BibTeX">${pState.bibtexRawMode ? 'Grid' : 'Toggle'}</button>
-                <button class="aug-small-btn" id="dm-bib-err" style="padding:2px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));" title="Check this BibTeX entry for missing or malformed fields">Check</button>
-                <button class="aug-small-btn" id="dm-bib-copy" style="padding:2px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">Copy</button>
-                <button class="aug-small-btn" id="dm-bib-clear" style="padding:2px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">Clear</button>
+              <div class="is-583c501">
+                <button class="is-73135f8 aug-small-btn" id="dm-bib-popup" title="Open the BibTeX editor in a larger window">Open</button>
+                <button class="is-73135f8 aug-small-btn" id="dm-bib-toggle" title="Toggle Grid / Raw BibTeX">${pState.bibtexRawMode ? 'Grid' : 'Toggle'}</button>
+                <button class="is-73135f8 aug-small-btn" id="dm-bib-err" title="Check this BibTeX entry for missing or malformed fields">Check</button>
+                <button class="is-73135f8 aug-small-btn" id="dm-bib-copy">Copy</button>
+                <button class="is-73135f8 aug-small-btn" id="dm-bib-clear">Clear</button>
               </div>
             </div>
           </div>
@@ -136,8 +136,8 @@ export function renderDmPanelHtml(dc: DmPanelCtx): string {
             ${
               pState.collapsedPassword
                 ? ''
-                : `<div class="infobar-body" style="display:flex;gap:4px;">
-                    <input type="password" id="dm-pwd-in" placeholder="Encrypted PDF password" style="flex:1;padding:2px 5px;border:1px solid var(--q-veryverydark);" />
+                : `<div class="is-74cac98 infobar-body">
+                    <input type="password" id="dm-pwd-in" placeholder="Encrypted PDF password" class="is-bade84b" />
                     <button class="aug-small-btn" id="dm-pwd-set">Set</button>
                     <button class="aug-small-btn" id="dm-pwd-clr">Clear</button>
                   </div>`
@@ -169,22 +169,22 @@ export function renderDmPanelHtml(dc: DmPanelCtx): string {
               </div>
               <div class="bibtex-grid-row">
                 <label>Favourite</label>
-                <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+                <label class="is-e678fe8">
                   <input type="checkbox" id="dm-rev-fav" ${doc.is_favourite ? 'checked' : ''} />
                   <span>Favourite paper</span>
                 </label>
               </div>
               <div class="bibtex-grid-row">
                 <label>Colour</label>
-                <div style="display:flex;gap:4px;align-items:center;">
-                  <input type="color" id="dm-rev-col" aria-label="Document colour" title="Document colour" value="${extra.colour || '#ffffff'}" style="width:28px;height:20px;padding:0;border:1px solid var(--q-veryverydark);" />
-                  <button class="aug-small-btn" id="dm-rev-col-clr" aria-label="Clear document colour" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));">Clear</button>
+                <div class="is-c8a2088">
+                  <input type="color" id="dm-rev-col" aria-label="Document colour" title="Document colour" value="${extra.colour || '#ffffff'}" class="is-5b58114" />
+                  <button class="is-cfcb41c aug-small-btn" id="dm-rev-col-clr" aria-label="Clear document colour">Clear</button>
                 </div>
               </div>
-              <div style="margin-top:6px;padding-top:5px;border-top:1px solid var(--q-verydark);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">
-                <div>Last Read: <strong style="color:var(--q-text);">${escapeHtml(extra.dateLastRead || 'Today')}</strong></div>
-                <div>Added: <strong style="color:var(--q-text);">${escapeHtml(extra.dateAdded)}</strong></div>
-                <div>Cited: <strong style="color:var(--q-text);">${escapeHtml(extra.dateLastCited || 'Never')}</strong></div>
+              <div class="is-b426d78">
+                <div>Last Read: <strong class="is-a3066b1">${escapeHtml(extra.dateLastRead || 'Today')}</strong></div>
+                <div>Added: <strong class="is-a3066b1">${escapeHtml(extra.dateAdded)}</strong></div>
+                <div>Cited: <strong class="is-a3066b1">${escapeHtml(extra.dateLastCited || 'Never')}</strong></div>
               </div>
             </div>
           </div>
@@ -192,22 +192,22 @@ export function renderDmPanelHtml(dc: DmPanelCtx): string {
           <div class="infobar-item">
             <div class="infobar-header"><span>Tags</span></div>
             <div class="infobar-body">
-              <div style="display:flex;flex-wrap:wrap;gap:3px;margin-bottom:5px;">
+              <div class="is-6f1c018">
                 ${doc.tags
                   .map(
                     (t) =>
-                      `<span style="display:inline-flex;align-items:center;gap:3px;padding:1px 5px;background:var(--q-light);border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">${escapeHtml(t)} <button data-rm-tag="${escapeHtml(t)}" aria-label="Remove tag ${escapeHtml(t)}" title="Remove tag ${escapeHtml(t)}" style="border:none;background:none;cursor:pointer;padding:0;font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">×</button></span>`
+                      `<span class="is-43a7dbb">${escapeHtml(t)} <button data-rm-tag="${escapeHtml(t)}" aria-label="Remove tag ${escapeHtml(t)}" title="Remove tag ${escapeHtml(t)}" class="is-5179f97">×</button></span>`
                   )
                   .join('')}
-                ${doc.tags.length === 0 ? `<span style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));">No manual tags</span>` : ''}
+                ${doc.tags.length === 0 ? `<span class="is-8159b37">No manual tags</span>` : ''}
               </div>
-              <div style="display:flex;gap:3px;">
-                <input id="dm-tag-input" aria-label="Add a tag" placeholder="Add tag (Enter)..." style="flex:1;padding:2px 5px;border:1px solid var(--q-veryverydark);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" />
+              <div class="is-6264d03">
+                <input id="dm-tag-input" aria-label="Add a tag" placeholder="Add tag (Enter)..." class="is-c193a8d" />
                 <button class="aug-small-btn" id="dm-tag-add" aria-label="Add tag" title="Add tag">+</button>
               </div>
               ${
                 doc.auto_tags.length > 0
-                  ? `<div style="margin-top:6px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">AutoTags: ${doc.auto_tags.map((a) => escapeHtml(a)).join('; ')}</div>`
+                  ? `<div class="is-bf4d61e">AutoTags: ${doc.auto_tags.map((a) => escapeHtml(a)).join('; ')}</div>`
                   : ''
               }
             </div>
@@ -216,44 +216,44 @@ export function renderDmPanelHtml(dc: DmPanelCtx): string {
           <div class="infobar-item">
             <div class="infobar-header"><span>Comments</span></div>
             <div class="infobar-body">
-              <textarea id="dm-comments" aria-label="Personal review comments" style="width:100%;min-height:72px;border:1px solid var(--q-veryverydark);padding:4px;font-family:inherit;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" placeholder="Personal review comments &amp; reading notes...">${escapeHtml(extra.comments)}</textarea>
+              <textarea id="dm-comments" aria-label="Personal review comments" class="is-c57c25b" placeholder="Personal review comments &amp; reading notes...">${escapeHtml(extra.comments)}</textarea>
             </div>
           </div>
 
           <div class="infobar-item">
             <div class="infobar-header"><span>Annotation Report (${totalAnnCount})</span></div>
             <div class="infobar-body">
-              <div style="display:flex;gap:4px;margin-bottom:6px;">
-                <button class="aug-small-btn" id="dm-ann-refresh" style="flex:1;">Refresh</button>
-                <button class="aug-small-btn primary" id="dm-ann-popup" style="flex:1;">Full Report</button>
+              <div class="is-a638f50">
+                <button class="is-97445a8 aug-small-btn" id="dm-ann-refresh">Refresh</button>
+                <button class="is-97445a8 aug-small-btn primary" id="dm-ann-popup">Full Report</button>
               </div>
               ${
                 totalAnnCount === 0
-                  ? `<div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">No highlights or box annotations yet. Open paper and use <strong>Highlighter (Ctrl+H)</strong> or <strong>Box Annotation (Ctrl+A)</strong>!</div>`
+                  ? `<div class="is-775ec20">No highlights or box annotations yet. Open paper and use <strong>Highlighter (Ctrl+H)</strong> or <strong>Box Annotation (Ctrl+A)</strong>!</div>`
                   : [
                       ...extra.boxAnnotations.map(
                         (ba) => `
                         <div class="q-ann-mini" data-jump-p="${ba.page}" style="padding:5px 7px;margin-bottom:5px;border:1px solid var(--q-verydark);border-left:4px solid ${escapeHtml(ba.color)};background:var(--q-verylight);cursor:pointer;font-size:max(11px, calc(11px * var(--q-fs, 1)));border-radius:2px;">
-                          <div style="display:flex;justify-content:space-between;font-weight:700;">
+                          <div class="is-6b5c768">
                             <span>■ Page ${ba.page} ■</span>
-                            ${ba.rating ? `<span style="color:var(--q-star);">${'★'.repeat(ba.rating)}</span>` : ''}
+                            ${ba.rating ? `<span class="is-f826386">${'★'.repeat(ba.rating)}</span>` : ''}
                           </div>
-                          ${ba.text ? `<div style="margin-top:2px;">${escapeHtml(ba.text)}</div>` : ''}
-                          ${ba.tags.length > 0 ? `<div style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-link);margin-top:2px;">#${ba.tags.map(escapeHtml).join(' #')}</div>` : ''}
-                          ${ba.imageDataUrl && !ba.suppressImage ? `<img src="${escapeHtml(safeUrl(ba.imageDataUrl, true))}" alt="Box snapshot" style="max-width:100%;max-height:56px;margin-top:4px;border:1px solid #cbd5e1;" />` : ''}
+                          ${ba.text ? `<div class="is-7a21c6a">${escapeHtml(ba.text)}</div>` : ''}
+                          ${ba.tags.length > 0 ? `<div class="is-f3db633">#${ba.tags.map(escapeHtml).join(' #')}</div>` : ''}
+                          ${ba.imageDataUrl && !ba.suppressImage ? `<img src="${escapeHtml(safeUrl(ba.imageDataUrl, true))}" alt="Box snapshot" class="is-ffe63e5" />` : ''}
                         </div>`
                       ),
                       ...docHighlights.map(
                         (hl) => `
                         <div class="q-ann-mini" data-jump-p="${hl.page}" style="padding:4px 7px;margin-bottom:4px;border-left:4px solid ${escapeHtml(hl.color)};background:${hexToRgba(hl.color, 0.16)};cursor:pointer;font-size:max(11px, calc(11px * var(--q-fs, 1)));border-radius:2px;">
-                          <div style="font-weight:700;font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">Page ${hl.page} · ${escapeHtml(hl.semanticLabel || 'Highlight')}</div>
+                          <div class="is-9ad033f">Page ${hl.page} · ${escapeHtml(hl.semanticLabel || 'Highlight')}</div>
                           <div>"${escapeHtml(hl.text.slice(0, 125))}${hl.text.length > 125 ? '…' : ''}"</div>
-                          ${hl.comment ? `<div style="font-style:italic;margin-top:2px;">Note: ${escapeHtml(hl.comment)}</div>` : ''}
+                          ${hl.comment ? `<div class="is-03388c9">Note: ${escapeHtml(hl.comment)}</div>` : ''}
                         </div>`
                       ),
                       ...docNotes.map(
                         (n) =>
-                          `<div style="padding:4px 6px;margin-bottom:4px;border-left:3px solid #eab308;background:var(--q-verylight);font-size:max(11px, calc(11px * var(--q-fs, 1)));">${escapeHtml(n)}</div>`
+                          `<div class="is-b9027d7">${escapeHtml(n)}</div>`
                       ),
                     ].join('')
               }
@@ -265,10 +265,10 @@ export function renderDmPanelHtml(dc: DmPanelCtx): string {
             <details class="dm-abstract-details" id="dm-abstract-details" ${pState.abstractExpanded ? 'open' : ''}>
               <summary>
                 <span>Abstract &amp; Summary</span>
-                <span style="font-size:max(11px, calc(10px * var(--q-fs, 1)));font-weight:400;color:var(--q-muted);">${doc.abstract_text ? `${Math.min(999, doc.abstract_text.trim().split(/\s+/).length)} words` : 'Empty'}</span>
+                <span class="is-a8431cd">${doc.abstract_text ? `${Math.min(999, doc.abstract_text.trim().split(/\s+/).length)} words` : 'Empty'}</span>
               </summary>
-              <div style="padding:5px;">
-                <textarea id="dm-abstract" style="width:100%;min-height:76px;border:1px solid var(--q-veryverydark);padding:4px;font-family:inherit;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.42;">${escapeHtml(doc.abstract_text)}</textarea>
+              <div class="is-beab848">
+                <textarea id="dm-abstract" class="is-1f407b1">${escapeHtml(doc.abstract_text)}</textarea>
               </div>
             </details>
 
@@ -303,15 +303,15 @@ export function renderDmPanelHtml(dc: DmPanelCtx): string {
                       : ''
                   }
                 </div>
-                <div style="display:inline-flex;align-items:center;gap:4px;">
-                  <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">p.</span>
+                <div class="is-122b3a0">
+                  <span class="is-bffffa7">p.</span>
                   <input
                     id="dm-prev-jump"
                     value="${Math.max(1, Math.min(estTotalPages, pState.previewPage || 1))}"
                     title="Type page number and press Enter to scroll preview"
-                    style="width:32px;text-align:center;padding:1px 3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));font-variant-numeric:tabular-nums;"
+                    class="is-2e529d5"
                   />
-                  <span id="dm-prev-total-lbl" style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);font-variant-numeric:tabular-nums;">/ ${estTotalPages}</span>
+                  <span id="dm-prev-total-lbl" class="is-ee401d2">/ ${estTotalPages}</span>
                   <button class="aug-small-btn primary" id="dm-open-full" title="Open document in full Reader at selected page">Open Tab</button>
                 </div>
               </div>

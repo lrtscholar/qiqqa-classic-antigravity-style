@@ -31,6 +31,8 @@ export interface SplitWorkspaceState {
   splitYLeft: number; // 18..82 (%)
   splitYRight: number; // 18..82 (%)
   panes: SplitPaneConfig[];
+  /** Linked navigation: turning a page in one document pane turns the others by the same amount. */
+  linkPages?: boolean;
 }
 
 export interface SplitWorkspaceHostCtx {
@@ -47,7 +49,8 @@ export interface SplitWorkspaceHostCtx {
   onWordChange: (next: WordDocumentModelDto) => void;
   onWorkbookChange: (next: SpreadsheetWorkbookDto) => void;
   onCitationNetChange: (next: CitationNetworkDto) => void;
-  onNoteSaved: (note: NoteRecord) => void;
+  /** Saves a note into the vault (a new note when `id` is empty) and returns it as stored. */
+  onSaveNote: (note: { id: string; title: string; markdown: string }) => Promise<NoteRecord>;
   onToast: (msg: string) => void;
   onPersistState: () => void;
 }

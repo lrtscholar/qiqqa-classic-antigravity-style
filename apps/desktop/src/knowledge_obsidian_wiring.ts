@@ -18,6 +18,14 @@ import type {
   ZettelStatus,
 } from './knowledge_types';
 import { todayIsoDate, triggerTextDownload } from './knowledge_util';
+import { newId } from './new_id';
+import { NOTE_ID_MIME } from './knowledge_canvas_drop';
+import { blockCandidates, ensureBlockId } from './knowledge_block_refs';
+import { copyTextReporting } from './copy_text';
+import { wireNotePropsGrid } from './knowledge_note_props';
+
+/** Block id to scroll to after the next render (set by a block link or ((ref)) click). */
+let pendingBlockScroll: string | null = null;
 import type { UnlinkedMentionHit } from './knowledge_markdown';
 import { html, setHtml } from './html_util';
 
@@ -172,6 +180,16 @@ export function wireObsidianVaultControls({
 
   // Select note from tree
   host.querySelectorAll<HTMLElement>('[data-obs-select-note]').forEach((el) => {
+    // Notes drag onto a canvas board as note cards (Obsidian: drag a file from the explorer).
+    el.draggable = true;
+    el.addEventListener('dragstart', (ev) => {
+      const id = el.dataset.obsSelectNote ?? '';
+      const note = obs.notes.find((n) => n.id === id);
+      if (!ev.dataTransfer || !note) return;
+      ev.dataTransfer.setData(NOTE_ID_MIME, id);
+      ev.dataTransfer.setData('text/plain', `[[${note.title}]]`);
+      ev.dataTransfer.effectAllowed = 'copy';
+    });
     el.addEventListener('click', () => {
       const id = el.dataset.obsSelectNote;
       if (id) {
@@ -199,6 +217,7 @@ export function wireObsidianVaultControls({
       ev.preventDefault();
       const targetId = el.dataset.fksOpenNote;
       if (targetId) {
+        pendingBlockScroll = el.dataset.fksBlock ?? null;
         obs.activeNoteId = targetId;
         if (obs.workspaceMode === 'graph' || obs.workspaceMode === 'canvas') {
           obs.workspaceMode = 'split';
@@ -260,6 +279,17 @@ export function wireObsidianVaultControls({
       }
     });
   });
+
+  // Typed custom properties grid
+  wireNotePropsGrid(
+    host,
+    activeNote,
+    () => {
+      saveSuiteState(state);
+      rerender();
+    },
+    ctx.onToast
+  );
 
   // Frontmatter & Live Editor bindings
   const titleInput = host.querySelector<HTMLInputElement>('#obs-note-title');
@@ -393,6 +423,47 @@ export function wireObsidianLiveEditor({
   };
   wirePreviewCheckboxes();
 
+  // Arriving through a block link or ((ref)): bring the block into view and flash it.
+  if (pendingBlockScroll && previewContainer) {
+    const anchor = previewContainer.querySelector<HTMLElement>(`#fks-blk-${CSS.escape(pendingBlockScroll)}`);
+    const target = anchor?.closest<HTMLElement>('p, li, h1, h2, h3, h4, blockquote') ?? anchor?.parentElement;
+    if (target) {
+      target.scrollIntoView({ block: 'center' });
+      target.classList.add('fks-block-flash');
+      window.setTimeout(() => target.classList.remove('fks-block-flash'), 1600);
+    }
+    pendingBlockScroll = null;
+  }
+
+  /** Line index of the textarea caret in the note body (the raw-YAML view adds frontmatter lines). */
+  const caretBodyLine = (): number => {
+    if (!mdTextarea) return -1;
+    const before = mdTextarea.value.slice(0, mdTextarea.selectionStart);
+    let line = before.split('\n').length - 1;
+    if (obs.showRawYaml) {
+      const m = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n){0,2}/.exec(mdTextarea.value);
+      if (m) line -= m[0].split('\n').length - 1;
+    }
+    return line;
+  };
+
+  host.querySelector('#obs-copy-blockref')?.addEventListener('click', () => {
+    const line = caretBodyLine();
+    const id = line >= 0 ? ensureBlockId(activeNote, line, obs.notes) : undefined;
+    if (!id) {
+      ctx.onToast('Put the cursor on a line of text first; that line becomes the referenced block.');
+      return;
+    }
+    activeNote.updatedAt = new Date().toISOString();
+    saveSuiteState(state);
+    void copyTextReporting(
+      `((${id}))`,
+      `Copied ((${id})). Paste it in any note; [[${activeNote.title}#^${id}]] links to the block and ![[${activeNote.title}#^${id}]] embeds it.`,
+      ctx.onToast
+    );
+    rerender();
+  });
+
   const insertSnippetAtCursor = (snippet: string, replaceBackChars = 0) => {
     if (!mdTextarea) return;
     const start = Math.max(0, mdTextarea.selectionStart - replaceBackChars);
@@ -412,7 +483,7 @@ export function wireObsidianLiveEditor({
 
   const showSlashCommandPopover = (replaceSlashChar: boolean) => {
     if (!popoverEl) return;
-    const commands: { label: string; desc: string; snippet: string }[] = [
+    const commands: { label: string; desc: string; snippet: string; trigger?: string }[] = [
       {
         label: '/callout — Scholarly Claim Callout',
         desc: 'Insert > [!claim] block',
@@ -435,10 +506,15 @@ export function wireObsidianLiveEditor({
       },
       {
         label: '/cite — Cite Library @Paper',
-        desc: 'Insert [[@citekey]] provenance link',
-        snippet: ctx.docs[0]
-          ? `[[@${ctx.docs[0].citekey || ctx.docs[0].id.slice(0, 8)}]]`
-          : `[[@vaswani2017attention]]`,
+        desc: 'Search the library and insert [[@citekey]]',
+        snippet: '',
+        trigger: '[[@',
+      },
+      {
+        label: '/block — Reference a Block',
+        desc: 'Search blocks in other notes and insert ((ref))',
+        snippet: '',
+        trigger: '((',
       },
       {
         label: '/table — Markdown Comparison Matrix',
@@ -452,12 +528,12 @@ export function wireObsidianLiveEditor({
       },
     ];
 
-    setHtml(popoverEl, html`<div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);padding:2px 6px;">Slash Commands</div>
+    setHtml(popoverEl, html`<div class="is-8f81366">Slash Commands</div>
       ${commands
         .map(
           (c, i) => html`<button class="fks-popover-item" data-slash-idx="${i}">
             <strong>${c.label}</strong>
-            <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${c.desc}</span>
+            <span class="is-bffffa7">${c.desc}</span>
           </button>`
         )
         }`);
@@ -466,7 +542,16 @@ export function wireObsidianLiveEditor({
       btn.addEventListener('click', () => {
         const idx = parseInt(btn.dataset.slashIdx || '0', 10);
         const cmd = commands[idx];
-        if (cmd) insertSnippetAtCursor(cmd.snippet, replaceSlashChar ? 1 : 0);
+        if (!cmd) return;
+        if (cmd.trigger && mdTextarea) {
+          const end = mdTextarea.selectionEnd;
+          const start = Math.max(0, mdTextarea.selectionStart - (replaceSlashChar ? 1 : 0));
+          mdTextarea.setRangeText(cmd.trigger, start, end, 'end');
+          mdTextarea.focus();
+          mdTextarea.dispatchEvent(new Event('input'));
+          return;
+        }
+        insertSnippetAtCursor(cmd.snippet, replaceSlashChar ? 1 : 0);
       });
     });
   };
@@ -485,9 +570,14 @@ export function wireObsidianLiveEditor({
       else if (kind === 'italic') insertSnippetAtCursor(`*${sel}*`);
       else if (kind === 'highlight') insertSnippetAtCursor(`==${sel}==`);
       else if (kind === 'wikilink') insertSnippetAtCursor(`[[${sel === 'text' ? obs.notes[0]?.title || 'Note' : sel}]]`);
-      else if (kind === 'cite') {
-        const ck = ctx.docs[0]?.citekey || 'vaswani2017attention';
-        insertSnippetAtCursor(`[[@${ck}]]`);
+      else if (kind === 'blockref' || kind === 'cite') {
+        // Type the trigger and let the autocomplete popover offer blocks or library papers.
+        const trigger = kind === 'blockref' ? '((' : '[[@';
+        const at = mdTextarea.selectionStart;
+        mdTextarea.setRangeText(trigger, at, mdTextarea.selectionEnd, 'end');
+        mdTextarea.focus();
+        mdTextarea.dispatchEvent(new Event('input'));
+        return;
       } else if (kind === 'transclude') {
         const other = obs.notes.find((n) => n.id !== activeNote.id) ?? activeNote;
         insertSnippetAtCursor(`\n![[${other.title}]]\n`);
@@ -528,6 +618,36 @@ export function wireObsidianLiveEditor({
     // Check for `[[` WikiLink / @Citekey autocomplete or `/` slash command trigger
     const cursor = mdTextarea.selectionStart;
     const before = mdTextarea.value.slice(0, cursor);
+
+    // `((` block reference search across the vault (Logseq/Roam): picking a line anchors it.
+    const blockTrigger = /\(\(([^()\n]{0,40})$/.exec(before);
+    if (blockTrigger && popoverEl) {
+      const hits = blockCandidates(obs.notes, blockTrigger[1], activeNote.id);
+      if (hits.length > 0) {
+        setHtml(
+          popoverEl,
+          html`<div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);padding:2px 6px;">Reference a block</div>
+          ${hits.map(
+            (h, idx) => html`<button class="fks-popover-item" data-blk-idx="${idx}">
+                <strong>${h.text.slice(0, 90)}</strong>
+                <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${h.noteTitle}${h.id ? ` · ^${h.id}` : ''}</span>
+              </button>`
+          )}`
+        );
+        popoverEl.style.display = 'block';
+        popoverEl.querySelectorAll<HTMLElement>('[data-blk-idx]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const h = hits[parseInt(btn.dataset.blkIdx || '0', 10)];
+            const src = h ? obs.notes.find((n) => n.id === h.noteId) : undefined;
+            const id = h && src ? h.id ?? ensureBlockId(src, h.line, obs.notes) : undefined;
+            if (!id || !src) return;
+            src.updatedAt = new Date().toISOString();
+            insertSnippetAtCursor(`((${id}))`, blockTrigger[0].length);
+          });
+        });
+        return;
+      }
+    }
     const wikiTrigger = /\[\[([^\][\n]{0,36})$/.exec(before);
     if (wikiTrigger && popoverEl) {
       const query = wikiTrigger[1].toLowerCase();
@@ -558,13 +678,13 @@ export function wireObsidianLiveEditor({
       }
 
       if (candidates.length > 0) {
-        setHtml(popoverEl, html`<div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);padding:2px 6px;">Link Note or @Paper</div>
+        setHtml(popoverEl, html`<div class="is-8f81366">Link Note or @Paper</div>
           ${candidates
             .slice(0, 10)
             .map(
               (c, idx) => html`<button class="fks-popover-item" data-wiki-idx="${idx}">
                 <strong>${c.display}</strong>
-                <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${c.sub}</span>
+                <span class="is-bffffa7">${c.sub}</span>
               </button>`
             )
             }`);
@@ -620,15 +740,33 @@ export function wireObsidianExportImport({
   });
 
   host.querySelector('#obs-import-bundle')?.addEventListener('click', () => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = '.md,.markdown,.txt';
-    input.addEventListener('change', async () => {
-      const file = input.files?.[0];
-      if (!file) return;
+    pickAndImportMarkdown({ ctx, obs, rerender, state });
+  });
+}
+
+/** Lets the user pick Markdown files or a vault bundle and adds every note in them to the vault. */
+export function pickAndImportMarkdown({
+  ctx,
+  obs,
+  rerender,
+  state,
+}: {
+  ctx: KnowledgeSuiteCtx;
+  obs: ObsidianVaultState;
+  rerender: () => void;
+  state: PersistedKnowledgeSuitesState;
+}): void {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.multiple = true;
+  input.accept = '.md,.markdown,.txt';
+  input.addEventListener('change', async () => {
+    const files = Array.from(input.files ?? []);
+    if (files.length === 0) return;
+    let imported = 0;
+    for (const file of files) {
       const raw = await file.text();
       const chunks = raw.split(/<!-- === FOLIO_VAULT_DIVIDER === -->/g);
-      let imported = 0;
       for (const chunk of chunks) {
         const trimmedChunk = chunk.trim();
         if (!trimmedChunk) continue;
@@ -637,19 +775,21 @@ export function wireObsidianExportImport({
         const mdContent = folderMatch ? folderMatch[2] : trimmedChunk;
         if (!obs.folders.includes(folder)) obs.folders.push(folder);
         const note = buildObsidianNoteFromTemplate('zettel', ctx.docs);
+        note.id = newId('note');
         note.folder = folder;
         note.title = file.name.replace(/\.(md|markdown|txt)$/i, '');
+        note.frontmatter = { tags: [], aliases: [], status: 'seedling', citekey: '' };
         applyRawYamlFrontmatterToNote(note, mdContent);
         obs.notes.unshift(note);
         obs.activeNoteId = note.id;
         imported++;
       }
-      saveSuiteState(state);
-      ctx.onToast(`Imported ${imported} Markdown note(s) into Vault.`);
-      rerender();
-    });
-    input.click();
+    }
+    saveSuiteState(state);
+    ctx.onToast(`Imported ${imported} Markdown note${imported === 1 ? '' : 's'} into the vault.`);
+    rerender();
   });
+  input.click();
 }
 
 export function wireObsidianGraphControls({

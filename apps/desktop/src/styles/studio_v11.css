@@ -552,9 +552,17 @@
 [data-toolbar-mode='standard'] .aug-toolbar-left > * {
   flex-shrink: 0;
 }
-.aug-toolbar-left.tb-icons-only > .aug-tb-btn .aug-tb-caption,
-.aug-toolbar-left.tb-icons-only > .tb-more-wrap .aug-tb-caption {
+.aug-toolbar-left.tb-icons-only > .aug-tb-btn .aug-tb-caption {
   display: none;
+}
+/* Too narrow even for the labelled button: the icon alone, named "More tools (N)". */
+.tb-more-wrap.tb-more-compact .tb-more-btn .aug-tb-caption {
+  display: none;
+}
+/* The "More (N)" button keeps its label in icon-only toolbars, beside its icon, so it still reads as a menu. */
+.aug-toolbar-left.tb-icons-only > .tb-more-wrap > .tb-more-btn {
+  flex-direction: row;
+  gap: 4px;
 }
 .aug-toolbar-left.tb-icons-only > .aug-tb-btn,
 .aug-toolbar-left.tb-icons-only > .tb-more-wrap > .aug-tb-btn {
@@ -968,3 +976,28 @@ textarea::placeholder {
 
 /* Toolbar separators that no longer sit between two visible groups (a group moved into "More"). */
 .aug-spacer.tb-spacer-idle{display:none}
+
+/* "Sample library" chip beside lists that may show the bundled sample records. */
+.q-sample-chip {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--q-verydark);
+  background: color-mix(in srgb, var(--q-star, #b45309) 12%, var(--q-surface));
+  color: var(--q-text);
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Vault & Backup: "Suite backups kept by the vault" section (studio_vault_backups.ts). */
+.svm-bk-title { font-size: 13px; margin: 12px 0 4px; }
+.svm-bk-intro { margin: 0 0 6px; font-size: 12px; }
+.svm-bk-note { font-size: 12px; }
+.svm-bk-error, .svm-bk-bad { color: var(--accent-danger); }
+.svm-bk-error { font-size: 12.5px; }
+.svm-bk-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.svm-bk-caption { text-align: left; font-weight: 700; padding-bottom: 4px; }
+.svm-bk-left { text-align: left; }
+.svm-bk-right { text-align: right; }

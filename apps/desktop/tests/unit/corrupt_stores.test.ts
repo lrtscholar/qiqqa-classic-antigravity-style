@@ -18,6 +18,8 @@ import { loadState as loadOfficeState } from '../../src/office_state';
 import { loadLabState } from '../../src/cpu_lab_state';
 import { loadState as loadShelfState } from '../../src/shelf3d_state';
 import { loadSuiteState } from '../../src/knowledge_state';
+import { loadSplitLayouts } from '../../src/split_presets_core';
+import { reloadClipStack } from '../../src/clip_stack_store';
 import { loadWorkflow } from '../../src/review_workflow';
 
 class MemoryStorage {
@@ -74,6 +76,8 @@ const STORES: [string, string, () => unknown][] = [
   ['cpu lab', 'folio_cpu_ai_lab_v1', () => loadLabState()],
   ['3d shelf', 'folio_shelf3d_galaxy_v1', () => loadShelfState()],
   ['knowledge suites', 'folio_knowledge_suites_v1', () => loadSuiteState()],
+  ['split studio layouts', 'folio_split_layouts_v1', () => loadSplitLayouts()],
+  ['clipboard stack', 'folio_clip_stack_v1', () => reloadClipStack()],
   ['review workflow', 'folio_review_workflow_v1', () => loadWorkflow('review-lib1')],
 ];
 
@@ -110,6 +114,13 @@ test('a value of the wrong shape counts as unreadable', () => {
   const v = loadLocalJson('k', 'thing', (x) => (Array.isArray(x) ? x : null), () => ['fallback']);
   assert.deepEqual(v, ['fallback']);
   assert.equal(store.data.get([...store.data.keys()].find((k) => k.startsWith('k__unreadable_'))!), '"just a string"');
+});
+
+test('corrupt saved Split Studio layouts fall back to none and keep a copy', () => {
+  store.setItem('folio_split_layouts_v1', '[{"name":"x","preset":"nope","panes":[]}]');
+  assert.deepEqual(loadSplitLayouts(), []);
+  assert.ok([...store.data.keys()].some((k) => k.startsWith('folio_split_layouts_v1__unreadable_')));
+  assert.equal(messages.length, 1);
 });
 
 test('review workflow is kept per review project', async () => {

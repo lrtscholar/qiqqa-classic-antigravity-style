@@ -12,6 +12,8 @@ const CSP = conf.app.security.csp;
 test('the desktop CSP allows the app, the reader, local OCR and runtime stylesheets', async ({ page, pageErrors }) => {
   test.setTimeout(150_000);
   expect(CSP).not.toMatch(/script-src[^;]*blob:/);
+  // Scholarly APIs go through the Rust proxy (scholarly_fetch.ts), never straight from the webview.
+  expect(CSP).not.toMatch(/crossref|openalex|semanticscholar|doi\.org/);
   expect(CSP).toMatch(/style-src-elem 'self'(;|$)/);
   await page.addInitScript(() => {
     (window as unknown as { __csp: string[] }).__csp = [];

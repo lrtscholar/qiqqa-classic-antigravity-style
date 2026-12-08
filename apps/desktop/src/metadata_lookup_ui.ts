@@ -82,32 +82,32 @@ export function openReferenceLookupDialog(opts: LookupDialogOpts): void {
                     ? 'Crossref and OpenAlex could not be reached. Nothing was changed.'
                     : `Neither service knows a work for ${o.via}. Try a DOI or a shorter title.`;
       setHtml(body, html`
-        <div class="ml-root" style="display:flex;flex-direction:column;gap:10px;font-size:13px;">
-          <p role="status" aria-live="polite" style="margin:0;">${status}</p>
-          ${o?.errors.length ? html`<p style="margin:0;color:var(--q-muted);font-size:12px;">Not available: ${o.errors.join('; ')}</p>` : ''}
+        <div class="ml-root lc-1">
+          <p role="status" aria-live="polite" class="lc-4">${status}</p>
+          ${o?.errors.length ? html`<p class="lc-5">Not available: ${o.errors.join('; ')}</p>` : ''}
           ${
             st.merged && st.changes.length
-              ? html`<table class="ml-table" style="width:100%;border-collapse:collapse;">
+              ? html`<table class="ml-table lc-2">
                   <caption class="sr-only">Proposed changes</caption>
-                  <thead><tr style="text-align:left;"><th scope="col"><span class="sr-only">Apply</span></th><th scope="col">Field</th><th scope="col">In your library</th><th scope="col">Found</th></tr></thead>
+                  <thead><tr class="lc-6"><th scope="col"><span class="sr-only">Apply</span></th><th scope="col">Field</th><th scope="col">In your library</th><th scope="col">Found</th></tr></thead>
                   <tbody>
                     ${st.changes.map(
-                      (c) => html`<tr style="border-top:1px solid var(--q-verydark);vertical-align:top;">
-                        <td style="padding:4px;"><input type="checkbox" data-ml-field="${c.field}" aria-label="Apply ${c.label}" ${st.ticked.has(c.field) ? 'checked' : ''}/></td>
-                        <th scope="row" style="padding:4px;font-weight:600;white-space:nowrap;">${c.label}</th>
-                        <td style="padding:4px;color:var(--q-muted);" title="${c.current}">${c.current ? short(c.current) : html`<em>empty</em>`}</td>
-                        <td style="padding:4px;" title="${c.proposed}">${short(c.proposed, c.field === 'abstract' ? 320 : 160)} <span class="od-src-chip">${SOURCE_LABEL[c.source]}</span></td>
+                      (c) => html`<tr class="lc-7">
+                        <td class="lc-8"><input type="checkbox" data-ml-field="${c.field}" aria-label="Apply ${c.label}" ${st.ticked.has(c.field) ? 'checked' : ''}/></td>
+                        <th scope="row" class="lc-9">${c.label}</th>
+                        <td class="lc-10" title="${c.current}">${c.current ? short(c.current) : html`<em>empty</em>`}</td>
+                        <td class="lc-8" title="${c.proposed}">${short(c.proposed, c.field === 'abstract' ? 320 : 160)} <span class="od-src-chip">${SOURCE_LABEL[c.source]}</span></td>
                       </tr>`
                     )}
                   </tbody>
                 </table>`
               : st.merged
-                ? html`<p style="margin:0;">Your record already matches ${SOURCE_LABEL[st.merged.from.title ?? 'crossref']} for every field it holds.</p>`
+                ? html`<p class="lc-4">Your record already matches ${SOURCE_LABEL[st.merged.from.title ?? 'crossref']} for every field it holds.</p>`
                 : ''
           }
           ${
             st.merged
-              ? html`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:12px;">
+              ? html`<div class="lc-11">
                   ${st.merged.citedBy !== null ? html`<span>Cited by ${st.merged.citedBy} (largest count reported)</span>` : ''}
                   ${safeUrl(st.merged.oaPdfUrl) ? html`<a class="aug-small-btn" href="${safeUrl(st.merged.oaPdfUrl)}" target="_blank" rel="noopener noreferrer">Open-access PDF ↗</a>` : ''}
                   ${safeUrl(st.merged.url) ? html`<a class="aug-small-btn" href="${safeUrl(st.merged.url)}" target="_blank" rel="noopener noreferrer">Publisher page ↗</a>` : ''}
@@ -116,27 +116,27 @@ export function openReferenceLookupDialog(opts: LookupDialogOpts): void {
           }
           ${
             o && o.candidates.length && o.status !== 'matched'
-              ? html`<ol class="ml-cands" style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;">
+              ? html`<ol class="ml-cands lc-3">
                   ${o.candidates.map(
                     (c, i) => html`<li>
                       <strong>${c.work.title}</strong>
-                      <div style="font-size:12px;color:var(--q-muted);">${c.work.authors.slice(0, 3).join('; ')}${c.work.authors.length > 3 ? ' et al.' : ''} · ${c.work.venue || '—'} · ${c.work.year ?? 'n.d.'}${c.work.doi ? html` · doi:${c.work.doi}` : ''} · <span class="od-src-chip">${SOURCE_LABEL[c.work.source]}</span> · similarity ${pct(c.score)}</div>
+                      <div class="lc-12">${c.work.authors.slice(0, 3).join('; ')}${c.work.authors.length > 3 ? ' et al.' : ''} · ${c.work.venue || '—'} · ${c.work.year ?? 'n.d.'}${c.work.doi ? html` · doi:${c.work.doi}` : ''} · <span class="od-src-chip">${SOURCE_LABEL[c.work.source]}</span> · similarity ${pct(c.score)}</div>
                       <button type="button" class="aug-small-btn" data-ml-pick="${i}">This is the one</button>
                     </li>`
                   )}
                 </ol>`
               : ''
           }
-          <form id="ml-manual" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <form id="ml-manual" class="lc-13">
             <label for="ml-manual-q">Search with a DOI or title</label>
-            <input id="ml-manual-q" value="${st.manual}" placeholder="10.1177/… or the article title" style="flex:1 1 240px;min-width:0;padding:5px;" />
+            <input id="ml-manual-q" value="${st.manual}" placeholder="10.1177/… or the article title" class="lc-14" />
             <button type="submit" class="aug-small-btn" ${st.phase !== 'done' ? 'disabled' : ''}>Search</button>
           </form>
-          <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <div class="lc-15">
             <button type="button" class="aug-small-btn" data-ml-cancel>Close</button>
             <button type="button" class="aug-small-btn primary" data-ml-apply ${st.merged && st.ticked.size ? '' : 'disabled'}>Apply ${st.ticked.size} field${st.ticked.size === 1 ? '' : 's'}</button>
           </div>
-          <p style="margin:0;font-size:11px;color:var(--q-muted);">Only the title, authors, year or DOI of this record (or a DOI printed in its PDF) are sent, to api.crossref.org and api.openalex.org. Values come from those services as they are; nothing is filled in by guesswork.</p>
+          <p class="lc-16">Only the title, authors, year or DOI of this record (or a DOI printed in its PDF) are sent, to api.crossref.org and api.openalex.org. Values come from those services as they are; nothing is filled in by guesswork.</p>
         </div>`);
 
       body.querySelectorAll<HTMLInputElement>('[data-ml-field]').forEach((cb) =>

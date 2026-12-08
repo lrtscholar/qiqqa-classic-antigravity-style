@@ -1,6 +1,7 @@
 // Discovery radar for the journal pool (pure, unit-tested): OpenAlex harvest parsing, what is
 // new since the last visit, per-watchlist new counts, and the true 7-day digest window.
 
+import { doiUrl } from './doi_url';
 import type { JournalAlertsPersistedState, JournalWorkItemDto } from './journal_catalog';
 import { lookupCatalogJournal } from './journal_catalog';
 import { parseOpenAlexItem } from './metadata_resolve_core';
@@ -44,7 +45,7 @@ export function parseOpenAlexPoolWorks(json: unknown, now = Date.now()): Journal
       issue: w.issue || null,
       pages: w.pages || null,
       abstract_text: w.abstract,
-      url: `https://doi.org/${w.doi}`,
+      url: doiUrl(w.doi),
       work_type: 'journal-article',
       cited_by_count: w.citedBy ?? 0,
       citekey,
@@ -119,7 +120,7 @@ export function formatWeeklyDigestMarkdown(d: WeeklyDigest): string {
     for (const [venue, list] of [...byVenue.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
       lines.push(`### ${venue}`);
       for (const it of list) {
-        lines.push(`- **${it.title}** (\`@${it.citekey}\`). ${it.authors_display || 'Authors not given'}${it.published_date ? `, ${it.published_date}` : ''}. https://doi.org/${it.doi}${it.oa_url ? ` · [open-access PDF](${it.oa_url})` : ''}`);
+        lines.push(`- **${it.title}** (\`@${it.citekey}\`). ${it.authors_display || 'Authors not given'}${it.published_date ? `, ${it.published_date}` : ''}. ${doiUrl(it.doi)}${it.oa_url ? ` · [open-access PDF](${it.oa_url})` : ''}`);
       }
       lines.push('');
     }

@@ -5,6 +5,7 @@
 // every proposed field carries the service it came from. Fields a service did not send stay
 // empty: nothing is guessed.
 
+import { doiUrl } from './doi_url';
 import { CROSSREF_TYPE_TO_BIBTEX } from './crossref_core';
 
 export type ResolverSource = 'crossref' | 'openalex';
@@ -380,7 +381,7 @@ export function mergeWorks(works: ResolvedWork[]): MergedWork | null {
   }
   out.bibType = ordered.find((w) => w.bibType !== 'misc')?.bibType ?? 'misc';
   out.oaPdfUrl = ordered.find((w) => w.oaPdfUrl)?.oaPdfUrl ?? '';
-  out.url = out.values.doi ? `https://doi.org/${out.values.doi}` : ordered.find((w) => w.url)?.url ?? '';
+  out.url = out.values.doi ? doiUrl(out.values.doi) : ordered.find((w) => w.url)?.url ?? '';
   const cites = ordered.map((w) => w.citedBy).filter((n): n is number => n !== null);
   out.citedBy = cites.length ? Math.max(...cites) : null;
   return out;

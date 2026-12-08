@@ -513,7 +513,10 @@ export async function chaseSnowballAndCrossrefWorks(
 
   const works: DiscoveredSnowballWork[] = [];
   try {
-    const json = await fetchScholarlyJson<CrossrefApiMessage>(`https://api.crossref.org/works?query=${encodeURIComponent(query)}&rows=12`);
+    const json = await fetchScholarlyJson<CrossrefApiMessage>(
+      `https://api.crossref.org/works?query=${encodeURIComponent(query)}&rows=12`,
+      { timeoutMs: 8000 }
+    );
     for (const item of json.message?.items ?? []) {
       const title = (item.title?.[0] || '').replace(/\s+/g, ' ').trim();
       if (!title || existingTitles.has(title.toLowerCase())) continue;

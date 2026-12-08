@@ -34,6 +34,9 @@ pub(crate) fn open_portal_window(
         .title(format!("Portal — {title}"))
         .inner_size(760.0, 860.0)
         .resizable(true)
+        // Same as the main window (tauri.conf.json dragDropEnabled: false): let the page get
+        // HTML5 drag-and-drop events instead of the native file-drop handler.
+        .disable_drag_drop_handler()
         .build()
         .map_err(|e| e.to_string())?;
     Ok(true)
@@ -89,6 +92,9 @@ pub(crate) fn open_workspace_pane_window(
         .title(format!("Folio Studio — {title}"))
         .inner_size(900.0, 820.0)
         .resizable(true)
+        // Same as the main window (tauri.conf.json dragDropEnabled: false): let the page get
+        // HTML5 drag-and-drop events instead of the native file-drop handler.
+        .disable_drag_drop_handler()
         .build()
         .map_err(|e| e.to_string())?;
     Ok(true)

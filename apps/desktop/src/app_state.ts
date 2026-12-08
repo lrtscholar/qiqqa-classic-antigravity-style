@@ -5,20 +5,16 @@ import type {
   AudioRecordingItem,
   CanvasBoardEdge,
   CanvasBoardNode,
-  CanvasBoardRecord,
   CitationNetworkDto,
   CompiledTypstResult,
   DocRecord,
   DuplicateClusterDto,
   ExpeditionDto,
-  GraphEdgeDto,
   GroundedExcerptDto,
-  InkNoteHitDto,
   InkNotebookRecord,
   InkStrokeItem,
   LibraryRecord,
   NoteRecord,
-  SchedulePreviewDto,
   ScreeningDoc,
   SearchHitDto,
   SpreadsheetWorkbookDto,
@@ -29,12 +25,8 @@ import type {
 } from './bridge';
 import {
   INITIAL_MANUSCRIPT_BODY,
-  INITIAL_NOTE_MARKDOWN,
-  SEED_CANVAS_EDGES,
-  SEED_CANVAS_NODES,
   SEED_DOCUMENTS,
   SEED_SCREENING_POOL,
-  SEED_SRS_CARDS,
 } from './data';
 import type { RenderedGraphNode } from './discovery';
 import type { EpubTypographyState } from './epub_reader';
@@ -64,6 +56,7 @@ import type {
 import { createDefaultLibraryFilters } from './qiqqa_library_filters';
 import type { LibraryFilterState } from './qiqqa_library_filters';
 import type { PdfReaderTabState } from './qiqqa_reader_types';
+import type { InkHitWithLibrary } from './ink_view_actions';
 import { createDefaultStartPageState } from './qiqqa_start';
 import type { StartPageState } from './qiqqa_start';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
@@ -147,11 +140,10 @@ export interface AppState {
   notebooks: InkNotebookRecord[];
   activeNotebookId: string;
   activeInkPage: number;
+  /** Mirror of the vault's notes for the split-workspace note pane (the vault is the store). */
   notesList: NoteRecord[];
-  activeNoteId: string | null;
-  activeNoteTitle: string;
-  canvasesList: CanvasBoardRecord[];
-  activeCanvasId: string | null;
+  /** Words in the vault's notes, for the Home dashboard. */
+  vaultWordCount: number;
   usingNativeVaultDocs: boolean;
 
   wordDoc: WordDocumentModelDto;
@@ -190,7 +182,8 @@ export interface AppState {
   inkPenOnly: boolean;
   inkPageTranscript: string;
   inkSearchQuery: string;
-  inkSearchHits: InkNoteHitDto[];
+  inkSearchHits: InkHitWithLibrary[];
+  inkSearchAllLibraries: boolean;
   inkTemplate: 'dot_grid' | 'ruled' | 'grid' | 'cornell' | 'blank';
   paperMode: PaperModeType;
   inkLayers: InkLayer[];
@@ -208,9 +201,6 @@ export interface AppState {
   audioRecordings: AudioRecordingItem[];
   stylusTelemetry: StylusTelemetrySnapshot;
 
-  noteMarkdown: string;
-  incomingBacklinks: GraphEdgeDto[];
-
   canvasNodes: CanvasBoardNode[];
   canvasEdges: CanvasBoardEdge[];
   canvasZoom: number;
@@ -219,12 +209,8 @@ export interface AppState {
   canvasSelectedNodeId: string | null;
   canvasLinkFromId: string | null;
 
+  /** Mirror of the Anki studio's cards (the studio is the store). */
   srsCards: SrsCardItem[];
-  srsIdx: number;
-  srsShowAnswer: boolean;
-  srsShowCreator: boolean;
-  srsPreview: SchedulePreviewDto | null;
-  revealedOcclusions: Set<number>;
 
   reviewSubtab: 'elas' | 'citations' | 'expedition';
   screeningModelPreset: 'elas_ultra' | 'naive_bayes';
@@ -301,30 +287,15 @@ export const state: AppState = {
   notebooks: [{ id: 'default-notebook', title: 'Research Scratchpad', attached_doc_id: null }],
   activeNotebookId: 'default-notebook',
   activeInkPage: 0,
-  notesList: [
-    {
-      id: 'seed-note-1',
-      title: 'Research Synthesis Notes',
-      markdown_cache: INITIAL_NOTE_MARKDOWN,
-    },
-  ],
-  activeNoteId: 'seed-note-1',
-  activeNoteTitle: 'Research Synthesis Notes',
-  canvasesList: [],
-  activeCanvasId: null,
+  notesList: [],
+  vaultWordCount: 0,
   usingNativeVaultDocs: false,
 
   wordDoc: loadSavedWordDoc(SEED_DOCUMENTS),
   workbook: loadSavedWorkbook(SEED_DOCUMENTS),
   splitWorkspace: createDefaultSplitWorkspaceState(
     SEED_DOCUMENTS,
-    [
-      {
-        id: 'seed-note-1',
-        title: 'Research Synthesis Notes',
-        markdown_cache: INITIAL_NOTE_MARKDOWN,
-      },
-    ],
+    [],
     [{ id: 'default-notebook', title: 'Research Scratchpad', attached_doc_id: null }]
   ),
 
@@ -366,6 +337,7 @@ export const state: AppState = {
   inkPageTranscript: '',
   inkSearchQuery: '',
   inkSearchHits: [],
+  inkSearchAllLibraries: false,
   inkTemplate: 'dot_grid',
   paperMode: 'fixed',
   inkLayers: [
@@ -422,23 +394,16 @@ export const state: AppState = {
     palm_rejections: 0,
   },
 
-  noteMarkdown: INITIAL_NOTE_MARKDOWN,
-  incomingBacklinks: [],
 
-  canvasNodes: structuredClone(SEED_CANVAS_NODES),
-  canvasEdges: structuredClone(SEED_CANVAS_EDGES),
+  canvasNodes: [],
+  canvasEdges: [],
   canvasZoom: 1.0,
   canvasPanX: 0,
   canvasPanY: 0,
   canvasSelectedNodeId: null,
   canvasLinkFromId: null,
 
-  srsCards: structuredClone(SEED_SRS_CARDS),
-  srsIdx: 0,
-  srsShowAnswer: false,
-  srsShowCreator: false,
-  srsPreview: null,
-  revealedOcclusions: new Set(),
+  srsCards: [],
 
   reviewSubtab: 'elas',
   screeningModelPreset: 'elas_ultra',

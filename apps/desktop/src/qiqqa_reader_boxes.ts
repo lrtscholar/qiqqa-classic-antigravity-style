@@ -4,6 +4,7 @@ import { getActiveBoxBorderColor } from './qiqqa_reader_scale';
 import { localYmd } from './date_local';
 import type { QiqqaReaderCtx } from './qiqqa_reader_types';
 import { openCameraActionChooserDialog } from './qiqqa_reader_epub';
+import { placeCalloutBox, renderCalloutLeaders, syncCalloutLeader } from './reader_callout';
 import { escapeHtml, hexToRgba, openQiqqaAnnotationEditorDialog } from './qiqqa_widgets';
 import type { DocExtraUserMeta, PdfBoxAnnotationItem } from './qiqqa_widgets';
 
@@ -108,10 +109,10 @@ export function paintPageBoxesInPlace(
             showInteractive
               ? `
             <div class="pdf-box-header" data-box-drag="${escapeHtml(b.id)}" style="border-bottom-color:${hexToRgba(borderCol, 0.45)};">
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+              <span class="is-fb7680b">
                 p.${b.page}${b.tags.length > 0 ? ` · #${b.tags.map(escapeHtml).join(' #')}` : ''}${b.rating ? ` · ${'★'.repeat(b.rating)}` : ''}
               </span>
-              <span style="display:inline-flex;gap:2px;">
+              <span class="is-db72d27">
                 <button class="pdf-box-mini-btn" data-box-pin="${escapeHtml(b.id)}" aria-pressed="${b.commentAlwaysVisible ? 'true' : 'false'}" aria-label="Keep comment visible" title="Toggle Comment always visible">${b.commentAlwaysVisible ? '📌' : '📍'}</button>
                 <button class="pdf-box-mini-btn" data-box-info="${escapeHtml(b.id)}" title="Open Qiqqa Edit Annotation Dialog (Tags, 12 Colours, Rating, Follow-up Date)">Info</button>
                 <button aria-label="Delete Box Annotation" class="pdf-box-mini-btn danger" data-box-del="${escapeHtml(b.id)}" title="Delete Box Annotation">✕</button>
@@ -119,7 +120,7 @@ export function paintPageBoxesInPlace(
             </div>
             <textarea
               data-box-txt="${escapeHtml(b.id)}"
-              style="background:rgba(255,255,255,0.92);color:#0f172a;"
+              class="is-64b1e2c"
               placeholder="Type notes inside this box (auto-saved)..."
             >${escapeHtml(b.text)}</textarea>
             ${handles}`
@@ -134,6 +135,11 @@ export function paintPageBoxesInPlace(
         </div>`;
     })
     .join('');
+
+  renderCalloutLeaders(layer, boxes, inAnnotMode, () => {
+    ctx.onMutateDoc(ctx.doc);
+    refreshRightMetadataInPlace();
+  });
 
   if (autoFocusBoxId) {
     const ta = layer.querySelector<HTMLTextAreaElement>(`[data-box-txt="${autoFocusBoxId}"]`);
@@ -229,6 +235,7 @@ export function paintPageBoxesInPlace(
         boxEl.style.top = `${(box.top * 100).toFixed(2)}%`;
         boxEl.style.width = `${(box.width * 100).toFixed(2)}%`;
         boxEl.style.height = `${(box.height * 100).toFixed(2)}%`;
+        syncCalloutLeader(layer, box);
       };
       const onDone = () => {
         hdr.removeEventListener('pointermove', onMove);
@@ -282,6 +289,7 @@ export function paintPageBoxesInPlace(
         boxEl.style.top = `${(box.top * 100).toFixed(2)}%`;
         boxEl.style.width = `${(box.width * 100).toFixed(2)}%`;
         boxEl.style.height = `${(box.height * 100).toFixed(2)}%`;
+        syncCalloutLeader(layer, box);
       };
       const onDone = () => {
         hEl.removeEventListener('pointermove', onMove);
@@ -409,6 +417,40 @@ export function wireSingleSheetOverlayEvents(
       }
       ctx.onMutateDoc(ctx.doc);
       drawPageInkOverlayInSheet(sheet, extra, pNum, cssW, cssH);
+    } else if (rs.toolMode === 'annotation' && rs.boxStyle === 'callout') {
+      const anchor = startNorm;
+      const moved = Math.hypot(endNorm.x - startNorm.x, endNorm.y - startNorm.y) > 0.03;
+      const geom = placeCalloutBox(anchor, moved ? endNorm : null);
+      const around = {
+        left: Math.max(0, anchor.x - 0.12),
+        top: Math.max(0, anchor.y - 0.04),
+        width: Math.min(0.24, 1 - Math.max(0, anchor.x - 0.12)),
+        height: Math.min(0.08, 1 - Math.max(0, anchor.y - 0.04)),
+      };
+      const snap = capturePdfRegionSnapshotAndText(sheet, pNum, around);
+      const boxId = newId('box');
+      extra.boxAnnotations.push({
+        id: boxId,
+        page: pNum,
+        ...geom,
+        color: getActiveBoxBorderColor(rs),
+        text: '',
+        tags: ['callout'],
+        commentAlwaysVisible: true,
+        suppressImage: false,
+        suppressText: false,
+        rating: 0,
+        followUpDate: '',
+        creator: 'Local Researcher',
+        extractedText: snap.extractedText,
+        imageDataUrl: snap.imageDataUrl,
+        createdAt: localYmd(),
+        calloutAnchor: { x: anchor.x, y: anchor.y },
+      });
+      ctx.onMutateDoc(ctx.doc);
+      paintPageBoxesInPlace(sheet, pNum, ctx, extra, refreshRightMetadataInPlace, boxId);
+      refreshRightMetadataInPlace();
+      ctx.onToast(`Added a callout on page ${pNum}. Type the note; drag the dot to re-point it.`);
     } else if (rs.toolMode === 'annotation') {
       const rawW = Math.abs(endNorm.x - startNorm.x);
       const rawH = Math.abs(endNorm.y - startNorm.y);

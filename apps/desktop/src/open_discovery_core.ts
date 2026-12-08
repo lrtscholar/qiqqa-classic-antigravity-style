@@ -6,6 +6,7 @@
 // pre-downloaded ABDC / Nature / Science pool. No network code lives here.
 
 import { parseCrossrefResponse } from './metadata_resolve_core';
+import { doiUrl } from './doi_url';
 
 export type OpenSourceId = 'openalex' | 'crossref' | 'semanticscholar' | 'arxiv' | 'pubmed' | 'unpaywall' | 'doi';
 
@@ -252,7 +253,7 @@ export function parseUnpaywall(json: unknown, now = Date.now()): OpenWork | null
     year: j.year ?? null,
     venue: j.journal_name ?? '',
     doi: normalizeDoi(j.doi),
-    url: j.doi_url ?? `https://doi.org/${j.doi}`,
+    url: j.doi_url ?? doiUrl(j.doi),
     oaPdfUrl: j.best_oa_location?.url_for_pdf || j.best_oa_location?.url || '',
     abstract: '',
     citedBy: null,
@@ -280,7 +281,7 @@ export function parseDoiCslJson(json: unknown, now = Date.now()): OpenWork | nul
     year: j.issued?.['date-parts']?.[0]?.[0] ?? null,
     venue,
     doi: normalizeDoi(j.DOI),
-    url: j.URL ?? `https://doi.org/${j.DOI}`,
+    url: j.URL ?? doiUrl(j.DOI),
     oaPdfUrl: '',
     abstract: (j.abstract ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
     citedBy: typeof j['is-referenced-by-count'] === 'number' ? j['is-referenced-by-count'] : null,
@@ -393,7 +394,7 @@ export function parseCrossrefWorksForCache(json: unknown, now = Date.now()): Ope
       year: w.year,
       venue: w.venue,
       doi: w.doi,
-      url: w.doi ? `https://doi.org/${w.doi}` : w.url,
+      url: w.doi ? doiUrl(w.doi) : w.url,
       abstract: w.abstract,
       citedBy: w.citedBy,
     })

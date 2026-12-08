@@ -2,6 +2,7 @@
 
 import { localYmd } from './date_local';
 import type { JournalWorkItemDto } from './journal_catalog';
+import { doiUrl } from './doi_url';
 
 export function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
   const blob = new Blob([content], { type: mime });
@@ -68,7 +69,7 @@ export function formatPoolAsMarkdownDigest(items: JournalWorkItemDto[], label: s
   for (const it of items) {
     lines.push(`### [${it.rank ?? 'ABDC A*'}] ${it.title} (\`@${it.citekey}\`)`);
     lines.push(
-      `- **Authors:** ${it.authors_display} · **Venue:** *${it.venue}* (${it.published_date || it.year}) · **Citations:** ${it.cited_by_count} · **DOI:** https://doi.org/${it.doi}`
+      `- **Authors:** ${it.authors_display} · **Venue:** *${it.venue}* (${it.published_date || it.year}) · **Citations:** ${it.cited_by_count} · **DOI:** ${doiUrl(it.doi)}`
     );
     if (it.abstract_text) lines.push(`- **Abstract:** ${it.abstract_text}`);
     lines.push('');

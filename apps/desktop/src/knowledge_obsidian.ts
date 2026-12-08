@@ -1,6 +1,5 @@
 // Obsidian-style vault: editor, preview, graph and JSON Canvas views.
 import {
-  buildObsidianNoteFromTemplate,
   computeUnlinkedMentions,
   findDocByCitekeyOrId,
   findNoteByTarget,
@@ -15,6 +14,43 @@ import {
   wireObsidianGraphControls,
 } from './knowledge_obsidian_wiring';
 import { wireObsidianCanvasControls } from './knowledge_obsidian_canvas';
+import { renderObsidianEmptyVault } from './knowledge_obsidian_empty';
+import { saveSuiteState } from './knowledge_state';
+import { html, rawHtml, setHtml } from './html_util';
+import { notesReferencingBlocksOf } from './knowledge_block_refs';
+
+/** Canvas or graph with no notes in the vault yet. */
+function renderNoteFreeBoard(
+  host: HTMLElement,
+  state: PersistedKnowledgeSuitesState,
+  ctx: KnowledgeSuiteCtx,
+  rerender: () => void
+): void {
+  const obs = state.obsidian;
+  const centerHtml = renderObsidianCenterHtml({ activeNote: undefined, ctx, obs });
+  setHtml(host, html`<section class="fks-main">
+      <div class="fks-subbar" style="background:var(--q-surface);">
+        <div style="display:flex;gap:5px;align-items:center;">
+          <button class="fks-btn fks-btn-xs" data-obs-mode="split">✎ Notes</button>
+          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'graph' ? 'fks-btn-primary' : ''}" data-obs-mode="graph">🕸️ Force Graph</button>
+          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'canvas' ? 'fks-btn-primary' : ''}" data-obs-mode="canvas">🎨 JSONCanvas</button>
+        </div>
+      </div>
+      ${rawHtml(centerHtml)}
+    </section>`);
+  host.querySelectorAll<HTMLElement>('[data-obs-mode]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      obs.workspaceMode = btn.dataset.obsMode as typeof obs.workspaceMode;
+      saveSuiteState(state);
+      rerender();
+    })
+  );
+  host.querySelectorAll<HTMLElement>('[data-fks-open-doc]').forEach((el) =>
+    el.addEventListener('click', () => el.dataset.fksOpenDoc && ctx.onOpenDoc(el.dataset.fksOpenDoc))
+  );
+  wireObsidianGraphControls({ ctx, host, obs, rerender, state });
+  wireObsidianCanvasControls({ activeNote: undefined, ctx, host, obs, rerender, state });
+}
 
 // --- Obsidian Sub-Suite UI Renderer ---
 
@@ -25,11 +61,15 @@ export function renderObsidianSubSuite(
   rerender: () => void
 ): void {
   const obs = state.obsidian;
-  let activeNote = obs.notes.find((n) => n.id === obs.activeNoteId) ?? obs.notes[0];
+  const activeNote = obs.notes.find((n) => n.id === obs.activeNoteId) ?? obs.notes[0];
   if (!activeNote) {
-    activeNote = buildObsidianNoteFromTemplate('zettel', ctx.docs);
-    obs.notes.push(activeNote);
-    obs.activeNoteId = activeNote.id;
+    // An empty vault: canvas and graph still work; the note views show the start screen.
+    if (obs.workspaceMode === 'canvas' || obs.workspaceMode === 'graph') {
+      renderNoteFreeBoard(host, state, ctx, rerender);
+    } else {
+      renderObsidianEmptyVault(host, state, ctx, rerender);
+    }
+    return;
   }
 
   // Filter notes for sidebar
@@ -98,6 +138,10 @@ export function renderObsidianSubSuite(
     return false;
   });
 
+  for (const n of notesReferencingBlocksOf(activeNote, obs.notes)) {
+    if (!backlinks.includes(n)) backlinks.push(n);
+  }
+
   const outgoingMatches = Array.from(activeNote.body.matchAll(/!?\[\[([^\]]+)\]\]/g)).map(
     (m) => m[1].split('|')[0].split('#')[0].trim()
   );
@@ -117,8 +161,8 @@ export function renderObsidianSubSuite(
         ${notesInFolder
           .map(
             (n) => `<div class="fks-note-item ${n.id === activeNote.id ? 'is-active' : ''}" data-obs-select-note="${escapeHtml(n.id)}">
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(n.title)}">${n.pinned ? '📌 ' : ''}${escapeHtml(n.title)}</span>
-              <span style="font-size:max(11px, calc(10px * var(--q-fs, 1)));opacity:0.7;">${n.frontmatter.status === 'evergreen' ? '🌲' : n.frontmatter.status === 'budding' ? '🌿' : n.frontmatter.status === 'literature' ? '📖' : n.frontmatter.status === 'log' ? '🗓️' : '🌱'}</span>
+              <span class="is-fb7680b" title="${escapeHtml(n.title)}">${n.pinned ? '📌 ' : ''}${escapeHtml(n.title)}</span>
+              <span class="is-868f9b2">${n.frontmatter.status === 'evergreen' ? '🌲' : n.frontmatter.status === 'budding' ? '🌿' : n.frontmatter.status === 'literature' ? '📖' : n.frontmatter.status === 'log' ? '🗓️' : '🌱'}</span>
             </div>`
           )
           .join('')}
@@ -130,13 +174,13 @@ export function renderObsidianSubSuite(
   host.innerHTML = `
     <!-- Left Slip-Box Explorer & Mini Calendar -->
     <aside class="fks-sidebar">
-      <div style="display:flex;gap:4px;">
-        <input class="fks-input" id="obs-vault-search" aria-label="Search vault" value="${escapeHtml(obs.searchQuery)}" placeholder="Search vault, #tags, @citekey…" style="flex:1;" />
+      <div class="is-74cac98">
+        <input class="is-97445a8 fks-input" id="obs-vault-search" aria-label="Search vault" value="${escapeHtml(obs.searchQuery)}" placeholder="Search vault, #tags, @citekey…" />
         <button class="fks-btn fks-btn-xs fks-btn-primary" id="obs-new-zettel" title="New Permanent Zettel">+ Note</button>
       </div>
 
-      <div style="display:flex;gap:4px;flex-wrap:wrap;">
-        <select class="fks-select" id="obs-template-select" style="flex:1;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
+      <div class="is-d185606">
+        <select class="is-cf3f3fb fks-select" id="obs-template-select">
           <option value="">+ From Template…</option>
           <option value="zettel">🌱 Permanent Atomic Zettel</option>
           <option value="lit">📖 Literature Synthesis Note</option>
@@ -149,8 +193,8 @@ export function renderObsidianSubSuite(
 
       ${
         ctx.docs.length > 0
-          ? `<div style="display:flex;gap:4px;">
-              <select class="fks-select" id="obs-lit-doc-picker" style="flex:1;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
+          ? `<div class="is-74cac98">
+              <select class="is-f0ca823 fks-select" id="obs-lit-doc-picker">
                 <option value="">Make literature note from paper…</option>
                 ${ctx.docs.map((d) => `<option value="${escapeHtml(d.id)}">@${escapeHtml(d.citekey || d.id.slice(0, 8))} — ${escapeHtml(d.title.slice(0, 34))}</option>`).join('')}
               </select>
@@ -160,20 +204,20 @@ export function renderObsidianSubSuite(
 
       <!-- Mini Calendar Picker -->
       <div class="fks-minical">
-        <div style="display:flex;justify-content:space-between;align-items:center;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));font-weight:700;">
+        <div class="is-1732748">
           <button class="fks-btn fks-btn-xs" id="obs-cal-prev" aria-label="Previous month" title="Previous month">‹</button>
           <span>🗓️ Lab Logs · ${calYear}-${String(calMonth + 1).padStart(2, '0')}</span>
           <button class="fks-btn fks-btn-xs" id="obs-cal-next" aria-label="Next month" title="Next month">›</button>
         </div>
-        <div class="fks-minical-grid" style="color:var(--q-muted);font-weight:600;">
+        <div class="is-d4dc73e fks-minical-grid">
           <span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span>
         </div>
         <div class="fks-minical-grid">${miniCalCells}</div>
       </div>
 
       <!-- Tag & Status Filters -->
-      <div style="display:flex;gap:4px;align-items:center;">
-        <select class="fks-select" id="obs-status-filter" style="flex:1;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
+      <div class="is-c8a2088">
+        <select class="is-f0ca823 fks-select" id="obs-status-filter">
           <option value="all" ${obs.activeStatusFilter === 'all' ? 'selected' : ''}>All Maturity</option>
           <option value="evergreen" ${obs.activeStatusFilter === 'evergreen' ? 'selected' : ''}>🌲 Evergreen</option>
           <option value="budding" ${obs.activeStatusFilter === 'budding' ? 'selected' : ''}>🌿 Budding</option>
@@ -185,8 +229,8 @@ export function renderObsidianSubSuite(
       </div>
       ${
         allVaultTags.length > 0
-          ? `<div style="display:flex;gap:3px;flex-wrap:wrap;">
-              ${obs.activeTagFilter ? `<span class="fks-badge fks-badge-warn" id="obs-clear-tag" style="cursor:pointer;">Clear #${escapeHtml(obs.activeTagFilter)} ×</span>` : ''}
+          ? `<div class="is-0202c9c">
+              ${obs.activeTagFilter ? `<span class="is-3b6a3a6 fks-badge fks-badge-warn" id="obs-clear-tag">Clear #${escapeHtml(obs.activeTagFilter)} ×</span>` : ''}
               ${allVaultTags
                 .slice(0, 10)
                 .map(
@@ -212,23 +256,23 @@ export function renderObsidianSubSuite(
           : ''
       }
 
-      <div style="flex:1;">
-        <div class="fks-section-title" style="margin-bottom:4px;"><span>Slip-Box Folders</span><span>${filteredNotes.length}</span></div>
+      <div class="is-97445a8">
+        <div class="is-c81ce4b fks-section-title"><span>Slip-Box Folders</span><span>${filteredNotes.length}</span></div>
         ${folderTreeHtml}
       </div>
     </aside>
 
     <!-- Main Workspace Column -->
     <section class="fks-main">
-      <div class="fks-subbar" style="background:var(--q-surface);">
-        <div style="display:flex;gap:5px;align-items:center;">
+      <div class="is-ea55d76 fks-subbar">
+        <div class="is-ea596aa">
           <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'split' ? 'fks-btn-primary' : ''}" data-obs-mode="split">◫ Split Live</button>
           <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'editor' ? 'fks-btn-primary' : ''}" data-obs-mode="editor">✎ Editor</button>
           <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'preview' ? 'fks-btn-primary' : ''}" data-obs-mode="preview">📖 Reader View</button>
           <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'graph' ? 'fks-btn-primary' : ''}" data-obs-mode="graph">🕸️ Force Graph</button>
           <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'canvas' ? 'fks-btn-primary' : ''}" data-obs-mode="canvas">🎨 JSONCanvas</button>
         </div>
-        <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">
+        <div class="is-775ec20">
           ${activeNote.body.trim().split(/\s+/).filter(Boolean).length} words · Updated ${escapeHtml(activeNote.updatedAt.slice(0, 16).replace('T', ' '))}
         </div>
       </div>
@@ -241,12 +285,12 @@ export function renderObsidianSubSuite(
         <div class="fks-section-title"><span>↩ Linked Backlinks</span><span class="fks-badge">${backlinks.length}</span></div>
         ${
           backlinks.length === 0
-            ? `<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);margin-top:4px;">No incoming <code>[[${escapeHtml(activeNote.title)}]]</code> links yet.</div>`
+            ? `<div class="is-771ba55">No incoming <code>[[${escapeHtml(activeNote.title)}]]</code> links yet.</div>`
             : backlinks
                 .map(
-                  (bn) => `<div style="margin-top:6px;padding:6px 8px;border-radius:5px;background:var(--q-surface);border:1px solid color-mix(in srgb,var(--q-veryverydark) 18%,transparent);">
+                  (bn) => `<div class="is-04521a2">
                     <a class="fks-wikilink" data-fks-open-note="${escapeHtml(bn.id)}">${escapeHtml(bn.title)}</a>
-                    <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);margin-top:2px;">${escapeHtml(bn.folder)}</div>
+                    <div class="is-837e5b4">${escapeHtml(bn.folder)}</div>
                   </div>`
                 )
                 .join('')
@@ -257,20 +301,20 @@ export function renderObsidianSubSuite(
         <div class="fks-section-title"><span>↪ Outgoing Links</span><span class="fks-badge">${uniqueOutgoing.length}</span></div>
         ${
           uniqueOutgoing.length === 0
-            ? `<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);margin-top:4px;">Use <code>[[Note]]</code> or <code>[[@citekey]]</code> to weave slip-box links.</div>`
-            : `<div style="display:flex;flex-direction:column;gap:4px;margin-top:5px;">
+            ? `<div class="is-771ba55">Use <code>[[Note]]</code> or <code>[[@citekey]]</code> to weave slip-box links.</div>`
+            : `<div class="is-e31cba8">
                 ${uniqueOutgoing
                   .map((target) => {
                     if (target.startsWith('@')) {
                       const doc = findDocByCitekeyOrId(ctx.docs, target);
                       return doc
-                        ? `<div style="display:flex;justify-content:space-between;align-items:center;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"><span>📄 ${escapeHtml(target)}</span><button class="fks-btn fks-btn-xs" data-fks-open-doc="${escapeHtml(doc.id)}">↗ PDF</button></div>`
-                        : `<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">📄 ${escapeHtml(target)}</div>`;
+                        ? `<div class="is-9bb10f9"><span>📄 ${escapeHtml(target)}</span><button class="fks-btn fks-btn-xs" data-fks-open-doc="${escapeHtml(doc.id)}">↗ PDF</button></div>`
+                        : `<div class="is-d85a8c0">📄 ${escapeHtml(target)}</div>`;
                     }
                     const dst = findNoteByTarget(obs.notes, target);
                     return dst
-                      ? `<a class="fks-wikilink" data-fks-open-note="${escapeHtml(dst.id)}" style="align-self:flex-start;">${escapeHtml(dst.title)}</a>`
-                      : `<div style="display:flex;justify-content:space-between;align-items:center;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"><span style="opacity:0.8;">${escapeHtml(target)}</span><button class="fks-btn fks-btn-xs" data-fks-create-note="${escapeHtml(target)}">+ Create</button></div>`;
+                      ? `<a class="is-c9adc42 fks-wikilink" data-fks-open-note="${escapeHtml(dst.id)}">${escapeHtml(dst.title)}</a>`
+                      : `<div class="is-9bb10f9"><span class="is-51faa61">${escapeHtml(target)}</span><button class="fks-btn fks-btn-xs" data-fks-create-note="${escapeHtml(target)}">+ Create</button></div>`;
                   })
                   .join('')}
               </div>`
@@ -282,21 +326,21 @@ export function renderObsidianSubSuite(
           <span>🔍 Unlinked Mentions</span>
           <span class="fks-badge fks-badge-warn">${unlinkedHits.length}</span>
         </div>
-        <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);margin:3px 0 6px;">
+        <div class="is-e2d7b45">
           Scans all vault notes &amp; library citekeys for plain-text matches:
         </div>
         ${
           unlinkedHits.length === 0
-            ? `<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">All detected mentions are already linked!</div>`
+            ? `<div class="is-d85a8c0">All detected mentions are already linked!</div>`
             : unlinkedHits
                 .map(
-                  (hit, idx) => `<div style="margin-bottom:6px;padding:6px 8px;border-radius:5px;background:var(--q-surface);border:1px solid color-mix(in srgb,var(--q-veryverydark) 20%,transparent);">
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
-                      <strong style="font-size:max(11px, calc(11px * var(--q-fs, 1)));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(hit.sourceNoteTitle)}</strong>
+                  (hit, idx) => `<div class="is-240bed8">
+                    <div class="is-f480a3d">
+                      <strong class="is-29743f6">${escapeHtml(hit.sourceNoteTitle)}</strong>
                       <button class="fks-btn fks-btn-xs fks-btn-primary" data-obs-link-hit="${idx}">[Link]</button>
                     </div>
-                    <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);margin-top:3px;">Match: <code>${escapeHtml(hit.matchedTerm)}</code> → <code>${escapeHtml(hit.replacementLink)}</code></div>
-                    <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));opacity:0.82;margin-top:2px;">${escapeHtml(hit.snippet)}</div>
+                    <div class="is-fd64bad">Match: <code>${escapeHtml(hit.matchedTerm)}</code> → <code>${escapeHtml(hit.replacementLink)}</code></div>
+                    <div class="is-dbe7c7a">${escapeHtml(hit.snippet)}</div>
                   </div>`
                 )
                 .join('')

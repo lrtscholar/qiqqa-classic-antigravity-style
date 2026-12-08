@@ -22,17 +22,24 @@ import type {
   ExpeditionDto,
   LibraryRecord,
   NativeDocumentDto,
+  SrsCardItem,
   SynthesizedAudioResult,
 } from './bridge';
 import { copyText, copyTextReporting } from './copy_text';
 import { localYmd } from './date_local';
 import { shell } from './app_shell';
 import { persistCanvasToVault } from './main_notes_views';
+import { newId } from './new_id';
+import { withSuite } from './suite_loader';
 import { insertTextIntoWordModelAtCursor } from './office_panes';
 import type { DockLocation } from './qiqqa_dock_layout';
 import { queryCrossrefCandidates } from './qiqqa_incite_sniffer_config';
 import type { ScholarlySniffCandidate } from './qiqqa_incite_sniffer_config';
 import { formatDocBibtex } from './qiqqa_widgets';
+import { describeImport, importBibliographyFiles, importParsedRecords } from './library_import';
+import { openIdentifierLookupDialog } from './identifier_lookup_ui';
+import { findBrowserDuplicateClusters } from './main_library_actions';
+import { doiUrl } from './doi_url';
 
 let ttsTimer: number | null = null;
 let ttsAudioEl: HTMLAudioElement | null = null;
@@ -151,25 +158,28 @@ export async function attachPdfOrEpubToVanilla(doc: DocRecord) {
 
 export async function handleImportBibRis() {
   if (!isTauriRuntime()) {
-    setToast('Native BibTeX (.bib) & RIS (.ris) importer runs inside Tauri Desktop');
+    // The browser picker accepts PDFs, EPUBs and bibliography files alike.
+    (document.getElementById('hidden-file-picker') as HTMLInputElement | null)?.click();
     return;
   }
   const files = await pickNativeFiles({
-    title: 'Import BibTeX (.bib) or RIS (.ris)',
-    multiple: false,
-    extensions: ['bib', 'bibtex', 'ris'],
+    title: 'Import BibTeX, RIS, CSL-JSON, PubMed (.nbib) or EndNote XML',
+    multiple: true,
+    extensions: ['bib', 'bibtex', 'ris', 'json', 'nbib', 'medline', 'xml', 'txt'],
   });
   if (!files || files.length === 0) return;
-  const imported = await desktopStep<NativeDocumentDto[]>(
-    'import_bibliography_file',
-    { libraryId: state.activeLibraryId, filePath: files[0] },
-    'import the bibliography file',
-    setToast
+  // Every format takes the same path as a dropped file: parsed here, checked against the library
+  // for duplicates, then saved to the vault with its BibTeX (volume, pages, ISBN… included).
+  await importBibliographyFiles(
+    files.map((p) => ({
+      name: p.split(/[\\/]/).pop() ?? p,
+      text: async () => {
+        const r = await desktopStep<string>('read_text_file', { inputPath: p }, 'read the file', () => {});
+        if (!r.ok) throw new Error(r.error);
+        return r.value;
+      },
+    }))
   );
-  if (!imported.ok) return;
-  await shell.hydrateFromNativeDesktop(true);
-  const n = imported.value.length;
-  setToast(`Imported ${n} reference${n === 1 ? '' : 's'}`);
 }
 
 export async function handleExportBibOrRis(format: 'bib' | 'ris') {
@@ -201,19 +211,41 @@ export async function handleExportBibOrRis(format: 'bib' | 'ris') {
   }
 }
 
+/** Opens the identifier lookup dialog (DOI / ISBN / PubMed ID / arXiv ID, field-by-field merge). */
+export function openIdentifierLookupNow(targetDoc?: DocRecord | null, initial?: string) {
+  openIdentifierLookupDialog({
+    doc: targetDoc ?? null,
+    initial,
+    getExtra: shell.getDocExtra,
+    onApplied: (doc, changed) => {
+      void shell.persistDocMutation(doc);
+      setToast(changed.length ? `Updated ${changed.join(', ')} of "${doc.title.slice(0, 40)}".` : 'No fields changed.');
+      shell.renderApp();
+    },
+    onCreate: async (rec) => {
+      const res = await importParsedRecords([rec]);
+      setToast(res.skipped ? `"${rec.title.slice(0, 40)}" is already in the library.` : describeImport(res, 'the identifier lookup'));
+      if (res.lastId) state.selectedDocId = res.lastId;
+      shell.renderApp();
+    },
+    onToast: setToast,
+  });
+}
+
 export async function handleEnrichDoi(targetDoc?: DocRecord, overrideIdent?: string) {
   if (targetDoc) {
-    // A record: look it up in Crossref and OpenAlex and let the user review every change.
+    // A record: look it up in Crossref and OpenAlex (its DOI, a DOI in its PDF, or its title)
+    // and let the user review every change.
     openReferenceLookup(targetDoc, overrideIdent);
     return;
   }
-  const ident =
-    overrideIdent ??
-    window.prompt(
-      'Enter DOI (e.g. 10.1145/3534678.3539081) or arXiv ID (e.g. 2504.10258) to resolve via Crossref / OpenAlex / Semantic Scholar / arXiv:',
-      ''
-    );
-  if (!ident || !ident.trim()) return;
+  if (!overrideIdent) {
+    // No record: the identifier dialog (DOI, ISBN, PubMed ID or arXiv ID) adds what it finds.
+    openIdentifierLookupNow(null);
+    return;
+  }
+  const ident = overrideIdent;
+  if (!ident.trim()) return;
   setToast(`Resolving ${ident.trim()} via Crossref / OpenAlex / S2 / arXiv...`);
   if (isTauriRuntime()) {
     try {
@@ -259,7 +291,7 @@ export async function importSniffCandidateToLibrary(cand: ScholarlySniffCandidat
     work_type: 'journal-article',
     cited_by_count: 0,
     abstract_text: '',
-    url: cand.doi ? `https://doi.org/${cand.doi}` : '',
+    url: doiUrl(cand.doi),
     citekey: cand.citekey,
     bibtex: cand.bibtex || '',
   });
@@ -316,7 +348,7 @@ export async function handleRunDuplicateAudit() {
     if (!clusters.ok) return;
     state.duplicateClusters = clusters.value;
   } else {
-    state.duplicateClusters = [];
+    state.duplicateClusters = findBrowserDuplicateClusters();
   }
   setToast(`Duplicate audit finished: ${state.duplicateClusters.length} potential pair(s)`);
 }
@@ -394,28 +426,29 @@ export function saveHighlightAndNote(doc: DocRecord, quote: string, colorHex: st
 }
 
 export async function createFlashcardFromExcerpt(doc: DocRecord, front: string, back: string) {
-  let savedId = `card-${Date.now()}`;
-  if (isTauriRuntime()) {
-    const saved = await desktopStep<{ id: string }>(
-      'create_flashcard_simple',
-      { libraryId: state.activeLibraryId, sourceAnchorId: null, front, back, kind: 'basic' },
-      'save the flashcard',
-      setToast
-    );
-    if (!saved.ok) return;
-    savedId = saved.value.id;
-  }
-  state.srsCards.unshift({
-    id: savedId,
-    card_kind: 'basic',
+  const card: SrsCardItem = {
+    id: newId('srs'),
+    deck_id: 'Default',
+    source_anchor_id: null,
+    card_kind: front.includes('{{c') ? 'cloze' : 'basic',
     source_label: `@${doc.citekey}`,
     front,
     back,
     stability: 0,
     difficulty: 5.0,
     reps: 0,
-  });
-  setToast(`Created a flashcard from @${doc.citekey}.`);
+    lapses: 0,
+    state: 0,
+    due_at_ms: Date.now(),
+  };
+  try {
+    await withSuite('knowledge', (k) => k.addCardsToStudio([card], [doc.citekey]));
+  } catch (err) {
+    setToast(`Could not save the flashcard: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  state.srsCards = [card, ...state.srsCards];
+  setToast(`Created a flashcard from @${doc.citekey} in the Default deck.`);
 }
 
 export async function toggleKokoroReadAloud(doc: DocRecord, fullTextOverride?: string) {
@@ -443,8 +476,15 @@ export async function toggleKokoroReadAloud(doc: DocRecord, fullTextOverride?: s
       stopTimers();
       if (state.tab !== 'reader') shell.renderWorkspace();
     };
-    void ttsAudioEl.play().catch(() => {});
-    setToast(`Reading out loud via local Kokoro TTS (${synth.word_cues.length} word cues)`);
+    const cues = synth.word_cues.length;
+    ttsAudioEl.play().then(
+      () => setToast(`Reading out loud via local Kokoro TTS (${cues} word cues)`),
+      (err: unknown) => {
+        URL.revokeObjectURL(url);
+        stopTimers();
+        setToast(`Could not play the read-aloud audio: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    );
   } else if ('speechSynthesis' in window) {
     const utt = new SpeechSynthesisUtterance(speakText);
     utt.onend = () => {

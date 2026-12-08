@@ -62,11 +62,11 @@ export function bookmarkletHref(appUrl: string): string {
 /** Configuration help for the bookmarklet, drawn into `host` (browser build only). */
 export function renderBookmarkletHelp(host: Element, appUrl: string): void {
   setHtml(host, html`
-    <div style="display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:1px solid color-mix(in srgb,var(--q-veryverydark) 30%,transparent);border-radius:4px;font-size:12px;">
+    <div class="lc-17">
       <strong>Save articles while you browse (this browser)</strong>
       <span>Drag this button to your bookmarks bar. On an article page, click the bookmark: Folio Studio opens with the article's title, authors, DOI and links and asks before saving. It reads only the page you are on, and sends nothing anywhere else.</span>
       <span><a class="aug-small-btn primary" id="cfg-bookmarklet" title="Drag to your bookmarks bar">Save to Folio</a></span>
-      <span style="color:var(--q-muted);">A web page cannot download a publisher's PDF for another site, so open the PDF and drag it onto the saved record (or use the desktop app's extension, which saves the PDF too).</span>
+      <span class="lc-18">A web page cannot download a publisher's PDF for another site, so open the PDF and drag it onto the saved record (or use the desktop app's extension, which saves the PDF too).</span>
     </div>`);
   const link = host.querySelector<HTMLAnchorElement>('#cfg-bookmarklet');
   // The one place a javascript: address is meant: it is built here from this app's own URL,

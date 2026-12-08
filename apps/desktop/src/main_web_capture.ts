@@ -75,14 +75,14 @@ function askToSave(c: WebCapture): void {
     width: '640px',
     render: (body, h) => {
       setHtml(body, html`
-        <div style="display:flex;flex-direction:column;gap:8px;font-size:13px;">
+        <div class="lc-19">
           <strong>${c.title}</strong>
           <span>${c.authors.slice(0, 6).join('; ')}${c.authors.length > 6 ? ' et al.' : ''}</span>
-          <span style="color:var(--q-muted);">${c.venue || 'Venue not on the page'} · ${c.year ?? 'year not on the page'}${c.doi ? html` · doi:${c.doi}` : ''}</span>
-          ${c.url ? html`<span style="font-size:12px;">From <a href="${safeUrl(c.url)}" target="_blank" rel="noopener noreferrer">${c.url.slice(0, 90)}</a></span>` : ''}
-          ${safeUrl(c.pdfUrl) ? html`<span style="font-size:12px;">The page links a PDF: <a href="${safeUrl(c.pdfUrl)}" target="_blank" rel="noopener noreferrer">open it</a>, download it, and drop it on Folio to attach it.</span>` : ''}
-          <p style="margin:0;font-size:12px;color:var(--q-muted);">Only save pages you opened yourself. This came from a bookmark link, and nothing has been saved yet.</p>
-          <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+          <span class="lc-18">${c.venue || 'Venue not on the page'} · ${c.year ?? 'year not on the page'}${c.doi ? html` · doi:${c.doi}` : ''}</span>
+          ${c.url ? html`<span class="lc-20">From <a href="${safeUrl(c.url)}" target="_blank" rel="noopener noreferrer">${c.url.slice(0, 90)}</a></span>` : ''}
+          ${safeUrl(c.pdfUrl) ? html`<span class="lc-20">The page links a PDF: <a href="${safeUrl(c.pdfUrl)}" target="_blank" rel="noopener noreferrer">open it</a>, download it, and drop it on Folio to attach it.</span>` : ''}
+          <p class="lc-21">Only save pages you opened yourself. This came from a bookmark link, and nothing has been saved yet.</p>
+          <div class="lc-22">
             <button type="button" class="aug-small-btn" data-wc-cancel>Don't save</button>
             <button type="button" class="aug-small-btn" data-wc-save>Save</button>
             <button type="button" class="aug-small-btn primary" data-wc-save-lookup>Save and look up details</button>

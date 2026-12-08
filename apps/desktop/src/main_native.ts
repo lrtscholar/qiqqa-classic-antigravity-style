@@ -1,4 +1,5 @@
 // Desktop (Tauri) hydration and daemon events, status-bar fitting, drag-and-drop ingestion and the reading ruler.
+import { newId } from './new_id';
 import { escapeHtml, setToast, state } from './app_state';
 import {
   argbToHex,
@@ -14,7 +15,9 @@ import type { DocRecord, NativeBootstrapPayload } from './bridge';
 import { shell } from './app_shell';
 import { saveBrowserLibraryNow, type BrowserSaveResult } from './browser_library';
 import { lookupAfterImport } from './main_metadata_lookup';
+import { syncKnowledgeMirrors } from './main_knowledge_sync';
 import { rebaselineResearchGraph } from './research_bus';
+import { importBibliographyFiles, isBibliographyFileName } from './library_import';
 
 // ============================================================================
 // Live SQLite / CAS Multi-Library Hydration & Background Daemon Subscriptions
@@ -64,45 +67,12 @@ export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?:
     state.openTabDocIds = [];
   }
 
-  if (boot.notes && boot.notes.length > 0) {
-    state.notesList = boot.notes;
-    const current = state.notesList.find((n) => n.id === state.activeNoteId) ?? state.notesList[0];
-    state.activeNoteId = current.id;
-    state.activeNoteTitle = current.title;
-    state.noteMarkdown = current.markdown_cache;
-  }
-
-  if (boot.canvases && boot.canvases.length > 0) {
-    state.canvasesList = boot.canvases;
-    state.activeCanvasId = boot.canvases[0].id;
-    try {
-      const parsed = JSON.parse(boot.canvases[0].jsoncanvas_blob);
-      if (Array.isArray(parsed.nodes)) state.canvasNodes = parsed.nodes;
-      if (Array.isArray(parsed.edges)) state.canvasEdges = parsed.edges;
-    } catch {
-      // keep existing canvas nodes
-    }
-  }
-
-  // The vault's due list replaces the sample cards even when it is empty, so a desktop review
-  // never shows sample cards as if they were the user's own.
-  if (boot.due_cards) {
-    state.srsCards = boot.due_cards.map((c) => ({
-      id: c.id,
-      deck_id: c.deck_id,
-      source_anchor_id: c.source_anchor_id,
-      card_kind: c.card_kind,
-      source_label: c.source_anchor_id ? `Anchor ${c.source_anchor_id.slice(0, 8)}` : 'Vault Deck',
-      front: c.front_md,
-      back: c.back_md,
-      stability: c.stability,
-      difficulty: c.difficulty,
-      reps: c.reps,
-      lapses: c.lapses,
-      state: c.state,
-      due_at_ms: c.due_at_ms,
-    }));
-  }
+  // Notes, cards and the Brainstorm board live in the vault and the Anki studio; anything an older
+  // release kept in the desktop store is adopted there once.
+  void syncKnowledgeMirrors({
+    notes: boot.notes ?? [],
+    canvases: boot.canvases ?? [],
+  });
 
   if (boot.ink_strokes && boot.ink_strokes.length > 0) {
     state.inkStrokes = boot.ink_strokes.map((s) => ({
@@ -190,16 +160,22 @@ export function bindStatusBarResize() {
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(fitStatusBarByPriority);
   });
+  // Cosmetic re-fit once web fonts load; the bar was already fitted with fallback fonts.
   document.fonts?.ready.then(() => fitStatusBarByPriority()).catch(() => {});
 }
 
 export async function ingestBrowserFileObjects(files: FileList | File[]) {
-  const arr = Array.from(files).filter((f) => {
+  const all = Array.from(files);
+  const bibFiles = all.filter((f) => isBibliographyFileName(f.name));
+  if (bibFiles.length > 0) await importBibliographyFiles(bibFiles);
+  const arr = all.filter((f) => {
     const low = f.name.toLowerCase();
     return low.endsWith('.pdf') || low.endsWith('.epub');
   });
   if (arr.length === 0) {
-    setToast('Drop or pick .pdf or .epub files to ingest into Folio Studio');
+    if (bibFiles.length === 0) {
+      setToast('Drop or pick PDF or EPUB files, or BibTeX, RIS, CSL-JSON, PubMed (.nbib) or EndNote XML files.');
+    }
     return;
   }
 
@@ -225,7 +201,7 @@ export async function ingestBrowserFileObjects(files: FileList | File[]) {
         failedNames.push(file.name);
       }
     } else {
-      const id = `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const id = newId('local');
       const cleanTitle = file.name.replace(/\.(pdf|epub)$/i, '').replace(/[_-]+/g, ' ');
       const doc: DocRecord = {
         id,
@@ -293,11 +269,12 @@ export function setupGlobalDragAndDrop() {
       ov.className = 'drop-overlay';
       ov.innerHTML = `
         <div class="drop-overlay-card">
-          <div style="font-family:var(--font-serif);font-size:20px;font-weight:600;margin-bottom:6px;">
-            Drop PDF or EPUB into Folio Studio
+          <div class="is-6c07ad2">
+            Drop PDFs, EPUBs or bibliography files into Folio Studio
           </div>
-          <div style="font-size:13px;color:var(--ink-secondary);">
-            ${isTauriRuntime() ? 'Each file is hashed, checked for near-duplicates and added to the full-text index.' : 'Files are saved in this browser; the desktop app also indexes their full text.'}
+          <div class="is-72626f8">
+            ${isTauriRuntime() ? 'PDF and EPUB files are hashed, checked for near-duplicates and indexed.' : 'PDF and EPUB files are saved in this browser; the desktop app also indexes their full text.'}
+            BibTeX, RIS, CSL-JSON, PubMed (.nbib) and EndNote XML files are imported as references.
           </div>
         </div>`;
       document.body.appendChild(ov);

@@ -69,17 +69,17 @@ export async function mountTearOffPortalWindow() {
       <div class="portal-window-shell">
         <div class="portal-header">
           <span>SIOYEK TEAR-OFF PORTAL · ${escapeHtml(docTitle.slice(0, 48))}</span>
-          <div style="display:flex;gap:6px;align-items:center;">
+          <div class="is-25b5288">
             <button class="btn" id="pw-prev" aria-label="Previous page" title="Previous page">←</button>
-            <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));" id="pw-page">p.${pageNum} / ${totalPages}</span>
+            <span class="is-849fb24" id="pw-page">p.${pageNum} / ${totalPages}</span>
             <button class="btn" id="pw-next" aria-label="Next page" title="Next page">→</button>
             <button class="btn" id="pw-zout" aria-label="Zoom out" title="Zoom out">−</button>
-            <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));">${Math.round(scale * 100)}%</span>
+            <span class="is-849fb24">${Math.round(scale * 100)}%</span>
             <button class="btn" id="pw-zin" aria-label="Zoom in" title="Zoom in">+</button>
             <button class="btn" id="pw-theme">${theme === 'qiqqa' ? 'Dark' : 'Qiqqa Blue'}</button>
           </div>
         </div>
-        <div class="reader-stage" style="text-align:center;">
+        <div class="is-91a8701 reader-stage">
           ${
             blake3
               ? `<div class="pdf-page-frame"><canvas id="pw-canvas" class="pdf-canvas-el"></canvas><div id="pw-text" class="pdf-text-layer"></div></div>`
@@ -161,12 +161,18 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
     if (boot) {
       libraryId = boot.active_library_id;
       docs = boot.documents.map((d) => mapNativeDocToRecord(d.document, d.tags));
-      notes = boot.notes;
       if (boot.notebooks.length > 0) notebooks = boot.notebooks;
       citationNet = await invokeDesktop<CitationNetworkDto>('get_citation_network_view', {
         libraryId,
       });
     }
+  }
+
+  // Notes live in the vault (shared with the main window through local storage).
+  try {
+    notes = (await import('./knowledge_productivity_suites')).vaultNoteRecords();
+  } catch {
+    notes = [];
   }
 
   const rawKind = (params.get('kind') || 'doc') as PaneContentKind;
@@ -201,12 +207,12 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
       <div class="portal-window-shell">
         <div class="portal-header">
           <span>FOLIO STUDIO · POPPED-OUT MONITOR PANE</span>
-          <div style="display:flex;gap:8px;align-items:center;">
-            ${toastText ? `<span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--accent-primary);">${escapeHtml(toastText)}</span>` : ''}
+          <div class="is-01ef7fc">
+            ${toastText ? `<span class="is-9432a3f">${escapeHtml(toastText)}</span>` : ''}
             <button class="btn" id="pop-theme">${theme === 'qiqqa' ? 'Dark' : 'Qiqqa Blue'}</button>
           </div>
         </div>
-        <div id="pop-slot" style="flex:1;min-height:0;display:flex;flex-direction:column;"></div>
+        <div id="pop-slot" class="is-f45fb38"></div>
       </div>
     `;
     document.getElementById('pop-theme')?.addEventListener('click', () => {
@@ -235,11 +241,7 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
       onCitationNetChange: (next) => {
         citationNet = next;
       },
-      onNoteSaved: (saved) => {
-        const idx = notes.findIndex((n) => n.id === saved.id);
-        if (idx >= 0) notes[idx] = saved;
-        else notes.unshift(saved);
-      },
+      onSaveNote: async (rec) => (await import('./knowledge_productivity_suites')).saveVaultNoteRecord(rec),
       onToast: (msg) => {
         toastText = msg;
         const hdr = root.querySelector('.portal-header span:last-of-type');

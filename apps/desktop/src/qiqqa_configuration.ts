@@ -4,15 +4,21 @@ import { renderBookmarkletHelp } from './web_capture';
 import { type WatchFolderItem } from './bridge';
 import { renderDeepOcrConfigHtml, wireDeepOcrConfig } from './deep_ocr_settings_ui';
 import { icon } from './icons';
+import { findTheme, oppositeSchemeTheme } from './theme_gallery';
+import { bindThemeGallery, renderThemeGallery, type ThemeGalleryState } from './theme_picker';
 import { escapeHtml } from './qiqqa_widgets';
 import { DEFAULT_MODEL_PACK_URLS, type ModelPackRow } from './settings';
 import {
-  CURATED_THEMES,
+  applyAppearanceSettingsToDom,
   loadAppearanceSettings,
   resetAllSidebarLayouts,
+  resolveActivePalette,
   saveAppearanceSettings,
   type ThemeId,
 } from './theme_and_layout';
+
+/** Theme Gallery search, filter and open families, kept while the configuration screen re-renders. */
+const cfgGalleryState: ThemeGalleryState = { query: '', scheme: 'all', openGroups: new Set<string>() };
 
 // ============================================================================
 // 6. QIQQA CONFIGURATION (`ConfigurationControl.xaml`, Shift+F1)
@@ -141,23 +147,15 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
           `
           <div style="display:flex;flex-direction:column;gap:10px;">
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
-              <div style="font-weight:600;">Themes (24 Looseleaf + 16 Classic: parchment, botanical, low-light &amp; high-contrast):</div>
+              <div style="font-weight:600;">Themes (Looseleaf, Classic and the Theme Gallery: paper, sketch, editorial, retro, clay, neon and more):</div>
               <div style="display:flex;gap:6px;">
                 <button class="aug-small-btn primary" id="cfg-open-theme-drawer">${icon('palette', 13)} Theme &amp; Sidebar Studio</button>
                 <button class="aug-small-btn" id="cfg-reset-sidebars" title="Reset every sidebar to its default size and position">↺ Reset sidebars</button>
               </div>
             </div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:6px;">
-              ${CURATED_THEMES.map(
-                (t) => `
-                <button class="aug-small-btn ${appSettings.themeId === t.id ? 'primary' : ''}" data-cfg-theme-id="${t.id}" aria-pressed="${appSettings.themeId === t.id}" title="${escapeHtml(t.name.replace(/^\d+\.\s*/, ''))}" style="padding:5px 8px;justify-content:flex-start;text-align:left;height:auto;min-height:28px;min-width:0;">
-                  <span style="display:inline-block;width:13px;height:13px;background:${t.base};border:1.5px solid ${t.link};border-radius:2px;flex-shrink:0;"></span>
-                  <span class="q-theme-card-lbl" style="min-width:0;">${escapeHtml(t.name.replace(/^\d+\.\s*/, ''))}</span>
-                </button>`
-              ).join('')}
-            </div>
+            ${renderThemeGallery({ activeId: appSettings.themeId, dataAttr: 'cfg-theme-id', ...cfgGalleryState })}
             <div style="display:flex;gap:16px;margin-top:2px;flex-wrap:wrap;">
-              <label><input type="checkbox" id="cfg-dark" ${appSettings.themeId.includes('dark') || appSettings.themeId === 'oled-midnight' || appSettings.themeId === 'nord-polar' ? 'checked' : ''} /> <strong>Dark Slate Mode</strong></label>
+              <label><input type="checkbox" id="cfg-dark" ${resolveActivePalette(appSettings).scheme === 'dark' ? 'checked' : ''} /> <strong>Dark mode</strong></label>
               <label><input type="checkbox" id="cfg-invert" ${c.smartDarkInvert ? 'checked' : ''} /> Smart dark-mode ink &amp; paper inversion</label>
             </div>
           </div>`
@@ -345,22 +343,25 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
     ctx.onToast('Reset all Home, Library & Reader sidebars to default widths and dock positions');
     ctx.onApplyAppearance();
   });
-  container.querySelectorAll<HTMLButtonElement>('[data-cfg-theme-id]').forEach((btn) =>
-    btn.addEventListener('click', () => {
-      const nextId = btn.dataset.cfgThemeId as ThemeId;
+  bindThemeGallery(container, 'cfg-theme-id', cfgGalleryState, {
+    onPick: (nextId: ThemeId) => {
       const cur = loadAppearanceSettings();
       cur.themeId = nextId;
       saveAppearanceSettings(cur);
-      c.darkMode =
-        nextId.includes('dark') || nextId === 'oled-midnight' || nextId === 'nord-polar';
+      c.darkMode = findTheme(nextId)?.scheme === 'dark';
       ctx.onApplyAppearance();
-    })
-  );
+    },
+    onPreview: (id: ThemeId) => applyAppearanceSettingsToDom({ ...loadAppearanceSettings(), themeId: id }),
+    onRevert: () => applyAppearanceSettingsToDom(loadAppearanceSettings()),
+  });
   container.querySelector<HTMLInputElement>('#cfg-dark')?.addEventListener('change', (e) => {
     const checked = (e.target as HTMLInputElement).checked;
     c.darkMode = checked;
     const cur = loadAppearanceSettings();
-    cur.themeId = checked ? 'dark-slate' : 'looseleaf';
+    // Gallery themes switch to a sibling of the other scheme in their family; others keep the classic pair.
+    const active = findTheme(cur.themeId);
+    const sibling = active && active.id.startsWith('g-') ? oppositeSchemeTheme(active) : undefined;
+    cur.themeId = sibling && (sibling.scheme === 'dark') === checked ? sibling.id : checked ? 'dark-slate' : 'looseleaf';
     saveAppearanceSettings(cur);
     ctx.onApplyAppearance();
   });

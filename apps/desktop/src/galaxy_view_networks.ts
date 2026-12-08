@@ -64,7 +64,7 @@ export function drawCoauthorshipNetwork({
     const pt = coords.get(name)!;
     const r = 7 + Math.min(10, pDocs.length * 2.5);
     inner += `
-      <g class="s3g-coauthor-node" data-doc-id="${esc(pDocs[0].id)}" style="cursor:pointer;">
+      <g class="is-3b6a3a6 s3g-coauthor-node" data-doc-id="${esc(pDocs[0].id)}">
         <circle cx="${pt[0].toFixed(1)}" cy="${pt[1].toFixed(1)}" r="${r}" fill="#4f46e5" stroke="#ffffff" stroke-width="1.8"/>
         <text x="${pt[0].toFixed(1)}" y="${(pt[1] + r + 12).toFixed(1)}" text-anchor="middle" fill="var(--q-text)" font-size="10.5" font-weight="600">${xmlEsc(name.slice(0, 22))} (${pDocs.length})</text>
       </g>
@@ -157,7 +157,7 @@ export function drawKeywordHeatmap({
       const rx = gridLeft + j * cellW;
       const ry = gridTop + i * cellH;
       inner += `
-        <g class="s3g-kw-cell" data-kwa="${esc(topKws[i])}" data-kwb="${esc(topKws[j])}" style="cursor:pointer;">
+        <g class="is-3b6a3a6 s3g-kw-cell" data-kwa="${esc(topKws[i])}" data-kwb="${esc(topKws[j])}">
           <rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${(cellW - 2).toFixed(1)}" height="${(cellH - 2).toFixed(1)}" rx="3" fill="${fill}" stroke="var(--q-veryverydark)" stroke-width="0.6"/>
           <text x="${(rx + cellW / 2 - 1).toFixed(1)}" y="${(ry + cellH / 2 + 3).toFixed(1)}" text-anchor="middle" fill="${ratio > 0.55 ? '#ffffff' : 'var(--q-text)'}" font-size="10" font-weight="700">${val}</text>
         </g>

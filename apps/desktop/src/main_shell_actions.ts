@@ -1,5 +1,6 @@
 // Shell-level actions: BibTeX import, document extras, dock tab management, Crossref import, workspace presets and the command palette.
 import { saveBrowserLibraryIfChanged } from './browser_library';
+import { newId } from './new_id';
 import { escapeHtml, setToast, state } from './app_state';
 import { setBibDetailsLookup } from './bib_details';
 import { desktopStep, invokeDesktopOrThrow, isTauriRuntime } from './bridge';
@@ -8,15 +9,15 @@ import { inferBibType } from './citation_format';
 import { openUniversalCommandPalette } from './command_palette';
 import type { PaletteActionItem } from './command_palette';
 import { localYmd } from './date_local';
-import { recordResearchActivityPulse } from './home_library_reader_pro';
 import type { IconName } from './icons';
 import type { JournalWorkItemDto } from './journal_alerts';
 import { saveLocalJson } from './local_store';
 import { shell } from './app_shell';
-import { refreshNoteBacklinks } from './main_notes_views';
+import type { ParsedBibRecord } from './bib_formats';
+import { describeImport, importParsedRecords } from './library_import';
 import { buildPaletteActions } from './main_palette';
 import { refreshRustCslBibliography } from './main_publish_view';
-import { refreshReviewTabFromRust, refreshSrsIntervalPreview } from './main_study_views';
+import { refreshReviewTabFromRust } from './main_study_views';
 import type { DockLocation, DockTabKind } from './qiqqa_dock_layout';
 import { createDefaultPdfReaderTabState } from './qiqqa_reader';
 import { ensureDocExtraNormalized } from './qiqqa_widgets';
@@ -34,6 +35,7 @@ import {
   saveSidebarLayouts,
 } from './theme_and_layout';
 import type { WorkspacePresetId } from './theme_and_layout';
+import { doiUrl } from './doi_url';
 
 const DOCK_TAB_DEFAULTS: Record<
   Exclude<DockTabKind, 'start' | 'library' | 'reader'>,
@@ -67,6 +69,7 @@ const DOCK_TAB_DEFAULTS: Record<
   office_stats: { title: 'Writer · Calc · PRISMA Lab', iconName: 'word' },
   open_discovery: { title: 'Open Discovery', iconName: 'globe' },
   submission_desk: { title: 'Submission Desk', iconName: 'lint' },
+  clipboard: { title: 'Clipboard Stack', iconName: 'copy' },
 };
 
 export function buildShelf3dCtx(): Shelf3dGalaxyCtx {
@@ -96,7 +99,7 @@ export function buildShelf3dCtx(): Shelf3dGalaxyCtx {
         work_type: 'journal-article',
         cited_by_count: 0,
         abstract_text: item.abstract_text,
-        url: item.doi ? `https://doi.org/${item.doi}` : '',
+        url: doiUrl(item.doi),
         citekey: `${firstAuthor}${yr ?? 'nd'}`,
         bibtex: '',
       });
@@ -109,60 +112,10 @@ export function buildShelf3dCtx(): Shelf3dGalaxyCtx {
   };
 }
 
-export async function importParsedBibRecordsToLibrary(
-  items: {
-    title: string;
-    authors: string[];
-    year: number | null;
-    venue: string;
-    doi: string;
-    abstract_text: string;
-  }[]
-) {
-  let added = 0;
-  let failed = 0;
-  let incomplete = 0;
-  for (const rec of items) {
-    const yr = rec.year ?? null;
-    const authorsDisplay = rec.authors.join(', ');
-    const firstSurname =
-      (rec.authors[0] ?? 'anon')
-        .trim()
-        .split(/[,\s]+/)[0]
-        ?.toLowerCase()
-        .replace(/[^a-z0-9]/g, '') || 'anon';
-    const citekey = `${firstSurname}${yr ?? 'nd'}${rec.title.slice(0, 6).toLowerCase().replace(/[^a-z]/g, '')}`;
-    if (!rec.doi || yr == null || !rec.venue) incomplete += 1;
-    const ok = await importCrossrefJournalWork(
-      {
-        doi: rec.doi || '',
-        title: rec.title,
-        authors: rec.authors,
-        authors_display: authorsDisplay,
-        venue: rec.venue || '',
-        issns: [],
-        published_date: yr ? `${yr}` : '',
-        year: yr,
-        work_type: 'journal-article',
-        cited_by_count: 0,
-        abstract_text: rec.abstract_text,
-        url: rec.doi ? `https://doi.org/${rec.doi}` : '',
-        citekey,
-        bibtex: '',
-      },
-      { quiet: true }
-    );
-    if (ok) added += 1;
-    else failed += 1;
-  }
-  recordResearchActivityPulse(added);
-  const recWord = (n: number) => `${n} reference${n === 1 ? '' : 's'}`;
-  setToast(
-    `Imported ${recWord(added)}` +
-      (failed ? `; ${recWord(failed)} could not be saved` : '') +
-      (incomplete ? `; ${recWord(incomplete)} lack a DOI, year or venue (left blank, not guessed)` : '') +
-      '.'
-  );
+export async function importParsedBibRecordsToLibrary(items: ParsedBibRecord[]) {
+  const res = await importParsedRecords(items);
+  setToast(describeImport(res, 'the pasted text'));
+  if (res.lastId) state.selectedDocId = res.lastId;
   shell.renderApp();
 }
 
@@ -295,9 +248,7 @@ export function openToolMdiTab(
   shell.renderApp();
 
   if (kind === 'review') void refreshReviewTabFromRust();
-  if (kind === 'srs') void refreshSrsIntervalPreview();
   if (kind === 'publish' || kind === 'incite') void refreshRustCslBibliography();
-  if (kind === 'notes') void refreshNoteBacklinks();
   if (kind === 'settings' && isTauriRuntime()) {
     void fetchModelPackDiagnostics().then((p) => {
       state.modelPacks = p;
@@ -438,7 +389,7 @@ export async function importCrossrefJournalWork(
       return false;
     }
   } else {
-    const id = `doc-jwatch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const id = newId('doc-jwatch');
     state.docs.unshift({
       id,
       doc_kind: 'vanilla',

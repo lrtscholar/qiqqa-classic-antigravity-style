@@ -97,6 +97,14 @@ impl StudioEngine {
             .store
             .get_document(doc_id)?
             .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
+        let had: std::collections::HashSet<String> = self
+            .store
+            .list_document_tags(doc_id)?
+            .into_iter()
+            .filter(|(_, k, _)| *k == TagKind::Manual)
+            .map(|(n, _, _)| n)
+            .collect();
+        let mut ops = vec![OpPayload::UpsertDocument(Box::new(doc.clone()))];
         for t in add_tags {
             let trimmed = t.trim();
             if !trimmed.is_empty() {
@@ -107,13 +115,43 @@ impl StudioEngine {
                     TagKind::Manual,
                     1.0,
                 )?;
+                // Newly added tags sync as AddTag (their HLC also settles races with removals
+                // made on other devices).
+                if !had.contains(trimmed) {
+                    ops.push(OpPayload::AddTag {
+                        doc_id: doc_id.to_string(),
+                        name: trimmed.to_string(),
+                        kind: TagKind::Manual,
+                        score: 1.0,
+                    });
+                }
             }
         }
-        let _ = self.append_op(
-            &doc.library_id,
-            OpPayload::UpsertDocument(Box::new(doc.clone())),
-        );
+        let _ = self.append_ops(&doc.library_id, ops);
         Ok(doc)
+    }
+
+    /// Removes manual tags from a document; returns how many were removed.
+    pub fn remove_document_tags(&mut self, doc_id: &str, tags: &[String]) -> Result<usize> {
+        let doc = self
+            .store
+            .get_document(doc_id)?
+            .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
+        let mut removed = 0;
+        for t in tags {
+            let n = self.store.remove_document_tag(doc_id, t)?;
+            if n > 0 {
+                self.append_op(
+                    &doc.library_id,
+                    OpPayload::RemoveTag {
+                        doc_id: doc_id.to_string(),
+                        name: t.trim().to_string(),
+                    },
+                )?;
+            }
+            removed += n;
+        }
+        Ok(removed)
     }
 
     /// Persists edited bibliographic metadata (Title, Authors, Year, Venue, DOI, CiteKey, Abstract, BibTeX)
@@ -532,6 +570,12 @@ impl StudioEngine {
     pub fn export_library_apkg(&self, deck_name: &str) -> Result<Vec<u8>> {
         let cards = self.store.list_all_srs_cards(50_000)?;
         Ok(folio_srs::export_cards_to_apkg_bytes(deck_name, &cards)?)
+    }
+
+    /// Every live desktop card (suspended ones too) with its deck name, for the one-time move into
+    /// the Anki studio.
+    pub fn list_srs_cards_for_migration(&self) -> Result<Vec<(SrsCard, Option<String>)>> {
+        Ok(self.store.list_srs_cards_with_deck_names()?)
     }
 
     /// Persists a Watch Folder specification onto `library_id` and returns the updated list.

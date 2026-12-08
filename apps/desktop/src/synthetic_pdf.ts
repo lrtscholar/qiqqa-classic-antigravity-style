@@ -355,54 +355,54 @@ export function openIntranetLibraryDialog(
   wrap.id = 'qiqqa-intranet-modal';
   wrap.className = 'qiqqa-modal-backdrop';
   wrap.innerHTML = `
-    <div class="qiqqa-modal-window" style="width:660px;">
+    <div class="is-90e6742 qiqqa-modal-window">
       <div class="qiqqa-modal-titlebar">
         <span>${icon('sync', 15)} Create / Join Intranet Library &amp; Bundle Archives (Open-Source Qiqqa v82)</span>
         <button class="dtl-tab-close" id="intr-close" aria-label="Close dialog" title="Close dialog">✕</button>
       </div>
-      <div style="padding:14px;display:flex;flex-direction:column;gap:12px;background:var(--q-surface);overflow-y:auto;">
-        <div style="padding:9px 11px;background:var(--q-light);border:1px solid var(--q-veryverydark);font-size:11.5px;line-height:1.5;">
+      <div class="is-ee18825">
+        <div class="is-42ce0ae">
           <strong>Open-Source Qiqqa Sync Architecture (Zero Proprietary Cloud Lock-In):</strong>
           Point an <strong>Intranet Library</strong> at any shared LAN drive, NAS folder, Dropbox, OneDrive, Google Drive, or Syncthing directory. Folio Studio syncs PDFs, BibTeX, 12-colour highlights, and Box Annotations CRDT-cleanly via that Sync-Point!
         </div>
 
-        <div style="border:1px solid var(--q-veryverydark);padding:10px;">
-          <div style="font-weight:700;margin-bottom:8px;">1. Configure Intranet Sync-Point Directory</div>
-          <div class="bibtex-grid-row" style="grid-template-columns:135px 1fr;margin-bottom:6px;">
+        <div class="is-e3aea5c">
+          <div class="is-05dcabb">1. Configure Intranet Sync-Point Directory</div>
+          <div class="is-751957d bibtex-grid-row">
             <label>Target Mode:</label>
             <select id="intr-target-lib">
               <option value="${escapeHtml(activeLibId)}">Attach Sync-Point to "${escapeHtml(activeLib?.title ?? 'Current Library')}"</option>
               <option value="__new__">+ Create Brand-New Intranet Library</option>
             </select>
           </div>
-          <div class="bibtex-grid-row" style="grid-template-columns:135px 1fr;margin-bottom:6px;">
+          <div class="is-751957d bibtex-grid-row">
             <label>Library Title:</label>
             <input id="intr-title" value="${escapeHtml(activeLib?.title ?? 'Shared Lab Intranet Library')}" />
           </div>
-          <div class="bibtex-grid-row" style="grid-template-columns:135px 1fr;margin-bottom:6px;">
+          <div class="is-751957d bibtex-grid-row">
             <label>Description:</label>
             <input id="intr-desc" value="${escapeHtml(activeLib?.description || 'Shared Intranet Sync-Point Library')}" />
           </div>
-          <div class="bibtex-grid-row" style="grid-template-columns:135px 1fr;margin-bottom:6px;">
+          <div class="is-751957d bibtex-grid-row">
             <label><strong>Sync-Point Path:</strong></label>
             <input id="intr-path" value="${escapeHtml(curCfg?.syncPointPath || '\\\\fileserver\\research-lab\\qiqqa-sync-point')}" placeholder="e.g. D:\\Dropbox\\QiqqaSync or /mnt/shared/lab-sync" />
           </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
-            <span style="font-size:11px;color:var(--q-muted);">Last Synced: <strong>${escapeHtml(curCfg?.lastSyncedAt || 'Not yet synced')}</strong></span>
+          <div class="is-f946c59">
+            <span class="is-0f29142">Last Synced: <strong>${escapeHtml(curCfg?.lastSyncedAt || 'Not yet synced')}</strong></span>
             <button class="aug-small-btn primary" id="intr-save-btn">Save &amp; Sync Intranet Target</button>
           </div>
         </div>
 
-        <div style="border:1px solid var(--q-veryverydark);padding:10px;background:var(--q-verylight);">
-          <div style="font-weight:700;margin-bottom:6px;">2. Qiqqa Bundle Libraries (<code>.qiqqa-bundle</code> Portable Snapshot)</div>
-          <div style="font-size:11.5px;color:var(--q-muted);margin-bottom:8px;">
+        <div class="is-ece4d1f">
+          <div class="is-d3e5189">2. Qiqqa Bundle Libraries (<code>.qiqqa-bundle</code> Portable Snapshot)</div>
+          <div class="is-6d318ae">
             Package an entire library (references, BibTeX, 12-colour highlights, Box Annotations, and Brainstorms) into a single self-contained <code>.qiqqa-bundle.json</code> file for colleagues or teaching courses.
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <div class="is-3de8f98">
             <button class="aug-small-btn primary" id="intr-export-bundle">${icon('export', 13)} Build &amp; Download Bundle Library</button>
-            <label class="aug-small-btn" style="cursor:pointer;">
+            <label class="is-3b6a3a6 aug-small-btn">
               ${icon('import', 13)} Open / Mount Bundle Library…
-              <input type="file" id="intr-import-bundle" accept=".json,.qiqqa_bundle,.qiqqa-bundle" style="display:none;" />
+              <input type="file" id="intr-import-bundle" accept=".json,.qiqqa_bundle,.qiqqa-bundle" class="is-6b99de8" />
             </label>
           </div>
         </div>
@@ -561,10 +561,10 @@ export function renderQiqqaManualView(
     MANUAL_CHAPTERS[0];
 
   container.innerHTML = `
-    <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
+    <div class="is-e259c91">
       <div class="aug-toolbar-tray">
-        <div class="aug-toolbar-left" style="gap:8px;">
-          <span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;font-size:13px;color:var(--q-link);padding:0 6px;">
+        <div class="is-33fcd4c aug-toolbar-left">
+          <span class="is-6316304">
             ${icon('book', 18)} The Official Qiqqa &amp; Folio Studio Manual (Offline Reference)
           </span>
         </div>
@@ -576,25 +576,25 @@ export function renderQiqqaManualView(
         </div>
       </div>
 
-      <div style="flex:1;min-height:0;display:grid;grid-template-columns:280px 1fr;overflow:hidden;background:var(--q-surface);">
-        <div style="border-right:1px solid var(--q-veryverydark);overflow-y:auto;background:var(--q-light);padding:6px;display:flex;flex-direction:column;gap:4px;">
+      <div class="is-72c95e9">
+        <div class="is-41045dd">
           ${visibleChapters
             .map(
               (ch) => `
             <button class="q-manual-nav-btn ${ch.id === active.id ? 'active' : ''}" data-qman-ch="${ch.id}">
-              <div style="font-size:10.5px;font-weight:700;color:var(--q-link);">Chapters ${escapeHtml(ch.num)}</div>
-              <div style="font-weight:700;font-size:12px;margin:1px 0 2px;">${escapeHtml(ch.title)}</div>
-              <div style="font-size:11px;color:var(--q-muted);line-height:1.35;">${escapeHtml(ch.summary)}</div>
+              <div class="is-4b13fc7">Chapters ${escapeHtml(ch.num)}</div>
+              <div class="is-560181d">${escapeHtml(ch.title)}</div>
+              <div class="is-7967900">${escapeHtml(ch.summary)}</div>
             </button>`
             )
             .join('')}
         </div>
 
-        <div class="qiqqa-selectable" style="overflow-y:auto;padding:24px 32px;line-height:1.65;font-size:13px;max-width:860px;">
-          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--q-link);margin-bottom:4px;">
+        <div class="is-fdc6c39 qiqqa-selectable">
+          <div class="is-7ea441e">
             Qiqqa Reference Manual · Section ${escapeHtml(active.num)}
           </div>
-          <h2 style="margin:0 0 12px;font-size:21px;border-bottom:1px solid var(--q-verydark);padding-bottom:8px;">
+          <h2 class="is-05aac40">
             ${escapeHtml(active.title)}
           </h2>
           <div class="q-manual-prose">${active.bodyHtml}</div>

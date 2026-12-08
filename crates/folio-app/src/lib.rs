@@ -9,11 +9,13 @@ pub mod connector;
 mod engine_desktop_docs;
 mod engine_desktop_ink;
 mod engine_desktop_library;
+mod engine_desktop_merge;
 mod engine_desktop_office;
 mod engine_ingest_search;
 mod engine_io_sync;
 mod engine_research;
 mod engine_suites;
+pub use engine_suites::{SuiteBackupInfo, SuiteSnapshotSaveReport};
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -131,8 +133,8 @@ pub const STUDIO_SUITES_BUNDLE_FORMAT: &str = "folio-studio-suites";
 pub const STUDIO_SUITES_BUNDLE_VERSION: u32 = 1;
 /// Folder (inside the vault) holding a copy of every suite payload removed by a pruning save.
 pub const SUITE_PRUNE_BACKUP_DIR: &str = "suite-backups";
-/// How many prune backups are kept; older ones are deleted.
-pub const SUITE_PRUNE_BACKUP_KEEP: usize = 20;
+/// How many backups of each kind (removed, overwritten) are kept; older ones are deleted.
+pub const SUITE_PRUNE_BACKUP_KEEP: usize = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StudioSuitesBundle {
@@ -326,13 +328,46 @@ impl StudioEngine {
     }
 
     pub(crate) fn append_op(&mut self, library_id: &str, payload: OpPayload) -> Result<()> {
+        self.append_ops(library_id, vec![payload])
+    }
+
+    /// Appends ops as one batch (one frame per log), in order, each with its own HLC. Manual
+    /// tag adds/removals also record their HLC so ops replayed later from other devices resolve
+    /// last-writer-wins against this device's own changes.
+    pub(crate) fn append_ops(&mut self, library_id: &str, payloads: Vec<OpPayload>) -> Result<()> {
+        if payloads.is_empty() {
+            return Ok(());
+        }
         let dev_id = self.clock.device_id().to_string();
-        let entry = OpLogEntry {
-            hlc: self.clock.tick(),
-            library_id: library_id.to_string(),
-            payload,
-        };
-        self.ops.append_batch(&dev_id, &[entry])?;
+        let entries: Vec<OpLogEntry> = payloads
+            .into_iter()
+            .map(|payload| OpLogEntry {
+                hlc: self.clock.tick(),
+                library_id: library_id.to_string(),
+                payload,
+            })
+            .collect();
+        for e in &entries {
+            match &e.payload {
+                OpPayload::AddTag {
+                    doc_id,
+                    name,
+                    kind: TagKind::Manual,
+                    ..
+                } => {
+                    self.store
+                        .record_tag_change(doc_id, name, &e.hlc.to_sortable_string(), true)?
+                }
+                OpPayload::RemoveTag { doc_id, name } => self.store.record_tag_change(
+                    doc_id,
+                    name,
+                    &e.hlc.to_sortable_string(),
+                    false,
+                )?,
+                _ => {}
+            }
+        }
+        self.ops.append_batch(&dev_id, &entries)?;
         Ok(())
     }
 }
@@ -469,6 +504,7 @@ pub struct StudioBootstrapPayload {
     pub audio_recordings: Vec<folio_model::AudioRecording>,
 }
 
+pub use engine_desktop_merge::DuplicateMergeOutcome;
 pub use folio_model::DocKind as StudioDocKind;
 /// Read-only handles for serving a LAN peer outside the engine lock.
 #[derive(Debug, Clone)]

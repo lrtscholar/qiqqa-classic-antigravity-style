@@ -7,10 +7,10 @@
 //   CheckBox multi-select, Theme Swatch, Hover Preview Popup, Right-Click LibraryCatalogPopup)
 // - Right CollapsibleRegion (300px): DocumentMetadataControlsPanel (Properties | Annotations | Preview)
 //   OR MultipleDocumentsSelectedPanel when 2+ documents are checked!
+import { DOC_IDS_MIME } from './drag_mime';
 import type { DocRecord, ExpeditionThemeDto, GroundedExcerptDto, LibraryRecord } from './bridge';
 import {
   loadSmartCollections,
-  openBatchCitekeyFormatterModal,
   openUniversalBibExchangeModal,
   saveSmartCollections,
 } from './home_library_reader_pro';
@@ -33,6 +33,12 @@ import {
 import { applyLibraryFilters, type FilterExplorerTab, type LibraryFilterState } from './qiqqa_library_filters';
 import { renderLibraryScreenFrame, renderLibraryCatalogHtml } from './qiqqa_library_layout';
 import { wireLibraryAddAndSyncMenus, wireLibraryExploreAndExportMenus } from './qiqqa_library_toolbar';
+import { loadLibraryViewPrefs } from './library_view_prefs';
+import { TABLE_ROW_HEIGHT, TABLE_WINDOW_ROWS, windowStartForScroll } from './library_table_view';
+import { applySavedFacets, captureSmartView } from './library_smart_ui';
+import { openCitekeyPatternNow, openRenamedExportNow, wireLibraryParityFeatures } from './qiqqa_library_parity';
+import type { ParsedBibRecord } from './bib_formats';
+import type { MergePlan } from './library_dupes_core';
 import { html, rawHtml, setHtml } from './html_util';
 
 export interface QiqqaLibraryCtx {
@@ -91,16 +97,15 @@ export interface QiqqaLibraryCtx {
   onOpenShelf3dTab?: () => void;
   onOpenCpuAiTab?: () => void;
   onOpenKnowledgeSuiteTab?: (sub: 'obsidian' | 'notion' | 'anki') => void;
-  onImportParsedRecords?: (
-    items: {
-      title: string;
-      authors: string[];
-      year: number | null;
-      venue: string;
-      doi: string;
-      abstract_text: string;
-    }[]
-  ) => void;
+  onImportParsedRecords?: (items: ParsedBibRecord[]) => void;
+  onImportBibliographyFile: () => void;
+  /** Look up a DOI / ISBN / PMID / arXiv ID for `doc`, or add a new reference when null. */
+  onLookupIdentifier: (doc: DocRecord | null) => void;
+  onRemoveTags: (doc: DocRecord, tags: string[]) => void;
+  /** Deletes without asking (the caller has confirmed). */
+  onDeleteDocs: (docs: DocRecord[]) => void;
+  onApplyMerge: (plan: MergePlan, others: DocRecord[]) => void;
+  onExportRenamedFiles: (items: { doc: DocRecord; fileName: string }[]) => void;
   onRefreshAutoTags: () => void;
   onOpenAutoTagListsModal: () => void;
   onAttachFileToVanilla: (doc: DocRecord) => void;
@@ -156,7 +161,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     { id: 'type', label: 'Type' },
   ];
   renderLibraryScreenFrame({ activeFilterParts, container, ctx });
-  const centerCatalogHtml = renderLibraryCatalogHtml({ activeFilterParts, checkedSet, ctx, f, missingBibCount, rows, sel, smartCols });
+  const centerCatalogHtml = renderLibraryCatalogHtml({ activeFilterParts, checkedSet, ctx, f, missingBibCount, rows, sel, smartCols, view: loadLibraryViewPrefs() });
 
   let rightVisibleTabs: ('properties' | 'annotations' | 'preview')[] = [
     'properties',
@@ -200,7 +205,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
               ${renderActiveFilterTabHtml(f, ctx)}
             </div>`;
           setHtml(bodyHost, html`
-            <div class="side-tabbed-layout" style="border:none;">
+            <div class="is-2eda1da side-tabbed-layout">
               ${stripOnRight ? rawHtml(explorerHtml + stripHtml) : rawHtml(stripHtml + explorerHtml)}
             </div>`);
         },
@@ -222,7 +227,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
             ],
             cfg
           ).map((s) => s.id as 'properties' | 'annotations' | 'preview');
-          setHtml(bodyHost, html`<div style="width:100%;height:100%;display:flex;flex-direction:column;min-height:0;" id="lc-right-meta-host"></div>`);
+          setHtml(bodyHost, html`<div class="is-5839f64" id="lc-right-meta-host"></div>`);
           const rightHost = bodyHost.querySelector<HTMLElement>('#lc-right-meta-host')!;
           mountRightInspector(rightHost, sel);
         },
@@ -236,8 +241,11 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     if (curChecked.length >= 2) {
       renderMultipleDocumentsSelectedPanel(rightHost, curChecked, (mutator, summary) => {
         for (const d of curChecked) {
+          const before = [...d.tags];
           const added = mutator(d);
           ctx.onMutateDoc(d, Array.isArray(added) ? added : undefined);
+          const removed = before.filter((t) => !d.tags.includes(t));
+          if (removed.length) ctx.onRemoveTags(d, removed);
         }
         ctx.onToast(summary);
         ctx.onRerender();
@@ -289,19 +297,8 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     });
   };
 
-  const openCitekeyFormatterNow = () => {
-    openBatchCitekeyFormatterModal({
-      docs: checkedDocs.length > 0 ? checkedDocs : filteredDocs,
-      onApply: (updated) => {
-        for (const { doc, newKey } of updated) {
-          doc.citekey = newKey;
-          ctx.onMutateDoc(doc);
-        }
-        ctx.onRerender();
-      },
-      onToast: ctx.onToast,
-    });
-  };
+  const openCitekeyFormatterNow = () => openCitekeyPatternNow(ctx, checkedDocs.length > 0 ? checkedDocs : filteredDocs);
+  const openRenamedExport = () => openRenamedExportNow(ctx, checkedDocs.length > 0 ? checkedDocs : filteredDocs);
 
   // Smart Dynamic Collections bindings
   container.querySelectorAll<HTMLButtonElement>('[data-lc-smart]').forEach((btn) =>
@@ -312,6 +309,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         f.facets[k].selected = [];
         f.facets[k].negate = false;
       }
+      if (sc.facets) applySavedFacets(sc, f);
       if (sc.minYear) {
         const yrs = Array.from(
           new Set(
@@ -347,15 +345,15 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   );
   container.querySelector('#lc-save-smart')?.addEventListener('click', () => {
     const q = ctx.searchQuery.trim();
-    if (!q) return;
+    if (!q && !activeFilterParts.length) return;
     const cols = loadSmartCollections();
     cols.push({
       id: `sc-${Date.now()}`,
-      name: `🔖 ${q.slice(0, 22)}`,
-      query: q,
+      name: `🔖 ${(q || activeFilterParts.join(' · ')).slice(0, 22)}`,
+      ...captureSmartView(q, f),
     });
     saveSmartCollections(cols);
-    ctx.onToast(`Saved Smart Collection "${q}"`);
+    ctx.onToast(`Saved smart collection "${q || activeFilterParts.join(' · ')}" (search and filters).`);
     ctx.onRerender();
   });
   container.querySelector('#lc-batch-citekeys')?.addEventListener('click', openCitekeyFormatterNow);
@@ -371,7 +369,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   container.querySelector('#lc-btn-report')?.addEventListener('click', () =>
     ctx.onOpenAnnotationReportModal(checkedDocs.length > 0 ? checkedDocs : filteredDocs)
   );
-  wireLibraryExploreAndExportMenus({ checkedDocs, container, ctx, filteredDocs, openBibExchangeNow, openCitekeyFormatterNow });
+  wireLibraryExploreAndExportMenus({ checkedDocs, container, ctx, filteredDocs, openBibExchangeNow, openCitekeyFormatterNow, openRenamedExport });
 
   // Search & Persistent Search History (preserving focus & caret across workspace renders!)
   const qInput = container.querySelector<HTMLInputElement>('#lc-quick-search');
@@ -498,6 +496,18 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
       removeHoverPopup();
       ctx.onOpenDocTab(id);
     });
+    // Rows drag onto a canvas board, a note or any drop target that reads DOC_IDS_MIME; a checked
+    // row carries every checked document.
+    rowEl.draggable = true;
+    rowEl.addEventListener('dragstart', (ev) => {
+      if (!ev.dataTransfer) return;
+      removeHoverPopup();
+      const ids = checkedSet.has(id) && f.checkedDocIds.length > 1 ? [...f.checkedDocIds] : [id];
+      const keys = ids.map((x) => ctx.allDocs.find((d) => d.id === x)).filter((d) => d !== undefined).map((d) => `[[@${d.citekey || d.id}]]`);
+      ev.dataTransfer.setData(DOC_IDS_MIME, JSON.stringify(ids));
+      ev.dataTransfer.setData('text/plain', keys.join(' '));
+      ev.dataTransfer.effectAllowed = 'copy';
+    });
     rowEl.addEventListener('contextmenu', (ev) => {
       ev.preventDefault();
       removeHoverPopup();
@@ -567,6 +577,66 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     })
   );
 
+  /** Scrolls a row into view; in a windowed table an off-window row is rendered first. */
+  function revealRow(id: string) {
+    const el = container.querySelector<HTMLElement>(`[data-cat-id="${CSS.escape(id)}"]`);
+    if (el) {
+      el.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    if (container.querySelector('table[data-lib-window]')) {
+      f.tableWindow = null;
+      ctx.onRerender();
+    }
+  }
+
+  /** Large libraries in the table view render a window of rows that follows the scroll. */
+  function wireTableWindow() {
+    const table = container.querySelector<HTMLTableElement>('table[data-lib-window]');
+    const list = container.querySelector<HTMLElement>('#lc-listview');
+    if (!table || !list) return;
+    const [start, end, total] = (table.dataset.libWindow ?? '').split(':').map(Number);
+    if (!(total > TABLE_WINDOW_ROWS)) return;
+    const rowH = TABLE_ROW_HEIGHT[loadLibraryViewPrefs().density];
+    if (f.tableWindow?.total === total) list.scrollTop = f.tableWindow.scrollTop;
+    else if (currentSelDoc) container.querySelector<HTMLElement>(`[data-cat-id="${CSS.escape(currentSelDoc.id)}"]`)?.scrollIntoView({ block: 'nearest' });
+    let raf = 0;
+    list.addEventListener('scroll', () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const headH = table.tHead?.offsetHeight ?? 0;
+        const next = windowStartForScroll(Math.max(0, list.scrollTop - headH), Math.ceil(list.clientHeight / rowH), rowH, { start, end }, total);
+        if (next === null || next === start) return;
+        f.tableWindow = { start: next, scrollTop: list.scrollTop, total };
+        ctx.onRerender();
+      });
+    });
+  }
+
+  function moveSelection(delta: number) {
+    if (filteredDocs.length === 0) return;
+    const curIdx = currentSelDoc ? filteredDocs.findIndex((d) => d.id === currentSelDoc!.id) : -1;
+    const nextIdx = Math.min(filteredDocs.length - 1, Math.max(0, curIdx < 0 ? 0 : curIdx + delta));
+    const nextDoc = filteredDocs[nextIdx];
+    if (!nextDoc) return;
+    selectRowInPlace(nextDoc.id);
+    revealRow(nextDoc.id);
+  }
+  wireTableWindow();
+  wireLibraryParityFeatures({
+    container,
+    ctx,
+    f,
+    filteredDocs,
+    checkedDocs,
+    currentSel: () => currentSelDoc,
+    selectRow: (id) => {
+      selectRowInPlace(id);
+      revealRow(id);
+    },
+    moveSelection,
+  });
+
   // Keyboard navigation in catalog: ArrowUp/ArrowDown select rows, Enter opens paper, Ctrl+A selects all
   container.querySelector<HTMLElement>('#lc-catalog-zone')?.addEventListener('keydown', (e) => {
     const tgtTag = (e.target as HTMLElement | null)?.tagName;
@@ -580,18 +650,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     }
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && filteredDocs.length > 0) {
       e.preventDefault();
-      const curIdx = currentSelDoc ? filteredDocs.findIndex((d) => d.id === currentSelDoc!.id) : -1;
-      const nextIdx =
-        e.key === 'ArrowDown'
-          ? Math.min(filteredDocs.length - 1, curIdx + 1)
-          : Math.max(0, curIdx <= 0 ? 0 : curIdx - 1);
-      const nextDoc = filteredDocs[nextIdx];
-      if (nextDoc) {
-        selectRowInPlace(nextDoc.id);
-        container
-          .querySelector<HTMLElement>(`[data-cat-id="${CSS.escape(nextDoc.id)}"]`)
-          ?.scrollIntoView({ block: 'nearest' });
-      }
+      moveSelection(e.key === 'ArrowDown' ? 1 : -1);
       return;
     }
     if (e.key === 'Enter' && currentSelDoc) {

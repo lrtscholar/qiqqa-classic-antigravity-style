@@ -18,7 +18,6 @@ export interface DocHighlightSnippet {
 
 export interface KnowledgeSuiteCtx {
   docs: DocRecord[];
-  srsCards: SrsCardItem[];
   getDocHighlights?: (
     docId: string
   ) => { page: number; text: string; color: string; semanticLabel?: string; comment?: string }[];
@@ -36,12 +35,19 @@ export { KNOWLEDGE_SUITE_FEATURE_CATALOG };
 
 export type ZettelStatus = 'seedling' | 'budding' | 'evergreen' | 'literature' | 'log';
 
+/** A user-defined frontmatter property value (Obsidian "Properties": text, list, number, checkbox, date). */
+export type VaultPropType = 'text' | 'list' | 'number' | 'checkbox' | 'date';
+export type VaultPropValue = string | number | boolean | string[];
+
 export interface VaultNoteFrontmatter {
   tags: string[];
   aliases: string[];
   status: ZettelStatus;
   citekey: string;
   docId?: string;
+  /** Extra typed properties beyond the built-in ones, in display order. */
+  props?: Record<string, VaultPropValue>;
+  propTypes?: Record<string, VaultPropType>;
 }
 
 export interface VaultNote {
@@ -53,6 +59,8 @@ export interface VaultNote {
   body: string;
   createdAt: string;
   updatedAt: string;
+  /** Id of the same note in the desktop SQLite store (kept in step so graph backlinks work). */
+  nativeId?: string;
 }
 
 export interface JsonCanvasNode {
@@ -69,6 +77,8 @@ export interface JsonCanvasNode {
   docId?: string;
   label?: string;
   color?: string; // '1'..'6' or hex
+  /** Kind label the classic Brainstorm tab shows on the card (IDEA, PAPER, THEME...). */
+  kindTag?: string;
 }
 
 export interface JsonCanvasEdge {
@@ -84,6 +94,8 @@ export interface JsonCanvasEdge {
 export interface JsonCanvasBoard {
   id: string;
   title: string;
+  /** Id of the same board in the desktop SQLite store (the classic Brainstorm board). */
+  nativeId?: string;
   nodes: JsonCanvasNode[];
   edges: JsonCanvasEdge[];
 }
@@ -123,7 +135,23 @@ export type DbPropertyType =
   | 'checkbox'
   | 'rating'
   | 'paper_relation'
-  | 'formula';
+  | 'formula'
+  | 'text'
+  | 'relation'
+  | 'rollup';
+
+/** How a rollup summarises the related rows' values (Notion's rollup "Calculate" menu). */
+export type DbRollupFn =
+  | 'show'
+  | 'count'
+  | 'count_values'
+  | 'sum'
+  | 'avg'
+  | 'min'
+  | 'max'
+  | 'percent_checked'
+  | 'earliest'
+  | 'latest';
 
 export type DbAggregationKind = 'none' | 'count' | 'sum' | 'avg' | 'min' | 'max' | 'percent_done';
 
@@ -134,6 +162,14 @@ export interface DbPropertyDef {
   options?: string[];
   formulaExpr?: string;
   aggregation?: DbAggregationKind;
+  /** relation: the database whose rows this property links to (cell value = row ids). */
+  relationDbId?: string;
+  /** relation: the paired property on the other database that mirrors this one (two-way). */
+  relationReversePropId?: string;
+  /** rollup: which relation property to follow, which property to read there, and how to summarise. */
+  rollupRelationPropId?: string;
+  rollupTargetPropId?: string;
+  rollupFn?: DbRollupFn;
 }
 
 export type DbCellValue = string | number | boolean | string[] | null;
@@ -195,6 +231,8 @@ export interface ResearchDatabase {
   filters: DbFilterRule[];
   sorts: DbSortRule[];
   searchQuery: string;
+  /** Kanban work-in-progress limits: group-by property id -> column option -> max cards. */
+  wipLimits?: Record<string, Record<string, number>>;
 }
 
 export interface NotionSuiteState {
@@ -235,9 +273,27 @@ export interface AnkiCardExtraMeta {
   hideAllGuessOne?: boolean;
   createdAtMs: number;
   lastReviewMs?: number;
+  /** Anki "type in the answer": the learner types the back before revealing it. */
+  typeAnswer?: boolean;
+  /** GUID of the Anki note this card came from (.apkg import), so a re-import updates it. */
+  ankiGuid?: string;
+  /** Anki note id once the card has been sent to or pulled from Anki through AnkiConnect. */
+  ankiNoteId?: number;
+  /** Anki note modification time (seconds) at the last AnkiConnect sync, to detect edits made in Anki. */
+  ankiMod?: number;
+  /** Names of the Anki fields that hold this card's front and back. */
+  ankiFrontField?: string;
+  ankiBackField?: string;
+  /** The front/back fields as Anki stored them (HTML), sent back unchanged while the text is unedited. */
+  ankiFieldsHtml?: Record<string, string>;
+  /** Other fields of the Anki note (name, HTML), kept so nothing is lost; never folded into the back. */
+  ankiExtraFields?: [string, string][];
+  /** Hash of front and back at the last sync, to tell local edits from edits made in Anki. */
+  ankiSyncHash?: string;
 }
 
 export interface AnkiUndoSnapshot {
+  cramQueueIds?: string[];
   cardSnapshot: SrsCardItem;
   metaSnapshot: AnkiCardExtraMeta;
   dayIso: string;
@@ -273,6 +329,10 @@ export interface PersistedKnowledgeSuitesState {
   obsidian: ObsidianVaultState;
   notion: NotionSuiteState;
   anki: AnkiSuiteState;
+  /** Desktop-store notes, cards and boards already adopted (`note:<id>`, `card:<id>`, `canvas:<id>`). */
+  legacyImported?: string[];
+  /** Set once the samples older releases shipped have been looked for and removed. */
+  samplesPurged?: boolean;
 }
 
 // ============================================================================

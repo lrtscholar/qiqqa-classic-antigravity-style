@@ -82,6 +82,16 @@ CREATE TABLE IF NOT EXISTS document_tags (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_doctags_tag ON document_tags(tag_id, doc_id);
 
+-- Last change (HLC) to each manual tag on each document, so adds and removals synced from other
+-- devices resolve last-writer-wins whatever order their op-logs arrive in.
+CREATE TABLE IF NOT EXISTS tag_membership_clock (
+    doc_id    TEXT NOT NULL,
+    tag_name  TEXT NOT NULL,
+    hlc       TEXT NOT NULL,
+    present   INTEGER NOT NULL,
+    PRIMARY KEY (doc_id, tag_name)
+);
+
 CREATE TABLE IF NOT EXISTS anchors (
     id            TEXT PRIMARY KEY,
     library_id    TEXT NOT NULL,
@@ -287,6 +297,15 @@ CREATE TABLE IF NOT EXISTS background_jobs (
     updated_at_ms   INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_dequeue ON background_jobs(status, priority ASC, id ASC);
+
+-- An extension op-log whose next op names a document that hasn't arrived waits here: since when,
+-- for how many replay passes, and the newest op already applied from it (for honest counts).
+CREATE TABLE IF NOT EXISTS sync_holds (
+    log_key        TEXT PRIMARY KEY,
+    first_held_ms  INTEGER NOT NULL,
+    passes         INTEGER NOT NULL,
+    applied_upto   TEXT NOT NULL DEFAULT ''
+);
 
 CREATE TABLE IF NOT EXISTS sync_watermarks (
     device_id       TEXT PRIMARY KEY,

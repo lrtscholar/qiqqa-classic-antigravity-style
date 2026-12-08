@@ -16,15 +16,15 @@ const READ_OR_FALLBACK = new Set([
   'get_document_detail',
   'get_ink_page_transcript',
   'get_screening_queue',
-  'list_entity_backlinks',
   'list_notebook_page_strokes',
-  'preview_srs_card_intervals',
   'read_cas_blob_base64',
   // Background refresh of the Publish preview; the user-triggered preview reports failures.
   'render_library_csl_preview',
   // Commands with a browser fallback that gives the same answer when the desktop call fails.
   'evaluate_spreadsheet_workbook',
   'run_native_page_ocr',
+  // Reader follow-along Read Aloud falls back to the OS voice and names the engine in its bar.
+  'synthesize_read_aloud_audio',
 ]);
 
 const SRC = join(import.meta.dirname, '..', '..', 'src');

@@ -173,7 +173,7 @@ export async function syncAbdcAndNaturePoolInBackground(
 
       let data: unknown;
       try {
-        data = await fetchScholarlyJson(url);
+        data = await fetchScholarlyJson(url, { timeoutMs: 7500 });
       } catch (err) {
         return openAlexOnly(st, batchIssns, fromPubDate, `Crossref: ${err instanceof Error ? err.message : String(err)}`);
       }
