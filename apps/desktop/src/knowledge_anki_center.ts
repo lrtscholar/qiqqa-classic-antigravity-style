@@ -62,13 +62,24 @@ export function renderAnkiCenterHtml({
 
   if (anki.subView === 'study') {
     if (!currentStudyCard) {
+      const deckLabel = escapeHtml(anki.selectedDeck === 'ALL' ? 'All Decks' : anki.selectedDeck);
+      const deckHasCards = anki.cards.some((c) => cardBelongsToDeckFilter(c, anki.selectedDeck));
       mainSubHtml = `<div class="is-aeee101">
         <div class="is-91a8701 fks-anki-card-box">
-          <h2 class="is-d462248">🎉 Deck Caught Up!</h2>
-          <p class="is-81b933e">Zero scheduled cards remain due right now in <b>${escapeHtml(anki.selectedDeck === 'ALL' ? 'All Decks' : anki.selectedDeck)}</b>.</p>
+          ${
+            deckHasCards
+              ? `<h2 class="is-d462248">🎉 Deck Caught Up!</h2>
+          <p class="is-81b933e">No cards are due right now in <b>${deckLabel}</b>.</p>`
+              : `<h2 class="is-d462248">No cards yet</h2>
+          <p class="is-81b933e"><b>${deckLabel}</b> has no cards. Create some, or make them from a paper's highlights.</p>`
+          }
           <div class="is-a46fad9">
-            <button class="fks-btn fks-btn-primary" id="ank-empty-start-cram">🔥 Launch Custom Cram / Exam Mode</button>
-            <button class="fks-btn" id="ank-empty-go-create">+ Create or Auto-Generate Cards</button>
+            ${
+              deckHasCards
+                ? `<button class="fks-btn fks-btn-primary" id="ank-empty-start-cram">🔥 Launch Custom Cram / Exam Mode</button>
+            <button class="fks-btn" id="ank-empty-go-create">+ Create or Auto-Generate Cards</button>`
+                : `<button class="fks-btn fks-btn-primary" id="ank-empty-go-create">+ Create or Auto-Generate Cards</button>`
+            }
             ${ankiUi.ankiUndoStack.length > 0 ? `<button class="fks-btn" id="ank-undo-btn">↶ Undo Last Rating (Ctrl+Z)</button>` : ''}
           </div>
         </div>

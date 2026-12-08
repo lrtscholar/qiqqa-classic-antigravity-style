@@ -147,9 +147,9 @@ export function renderAnkiSubSuite(
       <div class="fks-note-item ${anki.selectedDeck === 'ALL' ? 'is-active' : ''}" data-ank-select-deck="ALL">
         <span>📚 All Decks</span>
         <span class="is-1ecdca2">
-          <span class="is-494bf9c" title="New">${allCounts.newCnt}</span>
-          <span class="is-488b9b9" title="Learning">${allCounts.learnCnt}</span>
-          <span class="is-f60ddf1" title="Due">${allCounts.dueCnt}</span>
+          <span class="fks-deck-count fks-deck-new" title="New cards">N ${allCounts.newCnt}</span>
+          <span class="fks-deck-count fks-deck-learn" title="Cards in learning">L ${allCounts.learnCnt}</span>
+          <span class="fks-deck-count fks-deck-due" title="Cards due">D ${allCounts.dueCnt}</span>
         </span>
       </div>
 
@@ -162,9 +162,9 @@ export function renderAnkiSubSuite(
             return `<div class="fks-note-item ${anki.selectedDeck === deckPath ? 'is-active' : ''}" data-ank-select-deck="${escapeHtml(deckPath)}" style="padding-left:${8 + depth * 14}px;">
               <span class="is-fb7680b">${depth > 0 ? '↳ ' : '📁 '}${escapeHtml(shortName)}</span>
               <span class="is-1ecdca2">
-                <span class="is-494bf9c">${c.newCnt}</span>
-                <span class="is-488b9b9">${c.learnCnt}</span>
-                <span class="is-f60ddf1">${c.dueCnt}</span>
+                <span class="fks-deck-count fks-deck-new" title="New cards">N ${c.newCnt}</span>
+                <span class="fks-deck-count fks-deck-learn" title="Cards in learning">L ${c.learnCnt}</span>
+                <span class="fks-deck-count fks-deck-due" title="Cards due">D ${c.dueCnt}</span>
               </span>
             </div>`;
           })

@@ -168,12 +168,12 @@ export function renderInkView(container: HTMLElement) {
         <div class="inspector-section">
           <h4>Retrieve Handwritten Notes</h4>
           <div class="is-a638f50">
-            <input id="input-ink-search" class="is-293932e search-input" value="${escapeHtml(state.inkSearchQuery)}" placeholder="Search ink keywords..." />
+            <input id="input-ink-search" aria-label="Search ink keywords" class="is-293932e search-input" value="${escapeHtml(state.inkSearchQuery)}" placeholder="Search ink keywords..." />
             <button class="is-850dde9 btn" id="btn-ink-search">Find</button>
           </div>
           <label style="display:flex;align-items:center;gap:4px;font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-bottom:6px;"><input type="checkbox" id="ink-search-all-libs" /> Search all libraries</label>
           <div id="ink-search-hits-slot"></div>
-          <textarea id="input-ink-transcript" rows="3" style="width:100%;border:1px solid var(--border-hairline);border-radius:4px;padding:6px;background:var(--bg-canvas);color:var(--ink-primary);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));resize:vertical;" placeholder="Keywords or OCR text for p.${state.activeInkPage + 1} so this handwritten page is searchable...">${escapeHtml(state.inkPageTranscript)}</textarea>
+          <textarea id="input-ink-transcript" aria-label="Keywords or OCR text for this ink page" rows="3" style="width:100%;border:1px solid var(--border-hairline);border-radius:4px;padding:6px;background:var(--bg-canvas);color:var(--ink-primary);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));resize:vertical;" placeholder="Keywords or OCR text for p.${state.activeInkPage + 1} so this handwritten page is searchable...">${escapeHtml(state.inkPageTranscript)}</textarea>
           <button class="btn btn-primary" id="btn-save-ink-transcript" style="width:100%;justify-content:center;margin-top:4px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">Index Page for Search</button>
         </div>
 
@@ -226,7 +226,7 @@ export function renderInkView(container: HTMLElement) {
       <button class="btn ${state.isRecordingAudio ? 'active-toggle' : ''}" id="btn-toggle-record">
         ${state.isRecordingAudio ? '<span class="rec-dot"></span> Stop &amp; Save Lecture' : '● Record Lecture'}
       </button>
-      <input id="audio-scrub" type="range" min="0" max="${state.audioDurationMs}" step="100" value="${Math.min(state.audioPlayheadMs, state.audioDurationMs)}" class="is-97445a8" />
+      <input id="audio-scrub" aria-label="Lecture recording position" type="range" min="0" max="${state.audioDurationMs}" step="100" value="${Math.min(state.audioPlayheadMs, state.audioDurationMs)}" class="is-97445a8" />
       <span class="is-849fb24" id="audio-time-label">${(state.audioPlayheadMs / 1000).toFixed(1)}s / ${(state.audioDurationMs / 1000).toFixed(1)}s</span>
       ${
         state.recordedAudioUrl

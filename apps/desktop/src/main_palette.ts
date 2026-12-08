@@ -183,7 +183,7 @@ export function buildPaletteActions(): PaletteActionItem[] {
       category: 'Research Suites',
       title: 'PRISMA 2020, Meta-Analysis Forest/Funnel & StatCheck Lab',
       subtitle: 'DerSimonian–Laird random-effects, Egger test, Cochrane RoB 2, GRIM & exact StatCheck p-auditor',
-      keywords: 'prisma meta-analysis forest plot funnel egger grim statcheck kappa power',
+      keywords: 'prisma meta-analysis forest plot funnel egger grim statcheck kappa power qualitative axial coding gioia data structure',
       iconName: 'chart',
       onExecute: ({ shiftKey }) =>
         shell.openOfficeStatsLabNow('prisma_stats', shiftKey ? 'top-right' : undefined),

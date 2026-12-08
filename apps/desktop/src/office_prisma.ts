@@ -438,7 +438,7 @@ export function renderPrismaStatsSubSuite(
           <span>StatCheck Exact p-Value Consistency Auditor (t, F, r, χ², z)</span>
           <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-sc-scan-vault">Scan Vault Abstracts (${ctx.docs.length})</button>
         </div>
-        <textarea class="is-fb9e1f5 aos-textarea" id="aos-sc-in" rows="5">${ps.statCheckInput}</textarea>
+        <textarea class="is-fb9e1f5 aos-textarea" id="aos-sc-in" rows="5" aria-label="APA test results to check, one per line">${ps.statCheckInput}</textarea>
         <table class="aos-table">
           <thead>
             <tr><th>Detected APA Stat</th><th>Exact Two-Tailed p</th><th>Rounding Interval</th><th>Verdict</th></tr>
@@ -489,7 +489,7 @@ export function renderPrismaStatsSubSuite(
             <option value="or" ${ps.convSourceKind === 'or' ? 'selected' : ''}>Odds Ratio (OR)</option>
             <option value="logor" ${ps.convSourceKind === 'logor' ? 'selected' : ''}>Log-Odds (ln OR)</option>
           </select>
-          <input type="number" step="0.02" class="aos-input" id="aos-conv-val" value="${ps.convSourceVal}"/>
+          <input type="number" step="0.02" class="aos-input" id="aos-conv-val" aria-label="Effect size value to convert" value="${ps.convSourceVal}"/>
           <input type="number" class="aos-input" id="aos-conv-n" value="${ps.convSampleN}" title="Total N for Hedges' g"/>
         </div>
         <div class="aos-pill-list">
