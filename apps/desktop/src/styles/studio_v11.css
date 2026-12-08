@@ -734,17 +734,8 @@ textarea::placeholder {
 }
 /* Home Cover-Flow grows with the window height so covers are not postage stamps on tall displays. */
 .h3d-cf-body {
-  height: clamp(235px, 26vh, 400px);
-}
-@media (min-height: 1000px) {
-  .h3d-cf-world {
-    scale: 1.3;
-  }
-}
-@media (min-height: 1300px) {
-  .h3d-cf-world {
-    scale: 1.6;
-  }
+  /* Tall enough for the front cover (sized by the shared cover Size setting) plus the caption row. */
+  height: max(clamp(235px, 26vh, 400px), calc(var(--s3g-mini-w, 130px) * 1.35 + 84px));
 }
 
 /* Crowded tab strips: a tab never shrinks below a readable title (about eight characters);
