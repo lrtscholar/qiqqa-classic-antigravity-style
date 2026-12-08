@@ -64,14 +64,14 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
             checked: rs.toolMode === 'camera',
           })}
 
-          <div class="aug-spacer" style="height:24px;"></div>
+          <div class="aug-spacer pr-tb-sep"></div>
 
-          <div style="display:inline-flex;align-items:center;gap:3px;">
-            <button class="aug-small-btn" id="pr-btn-zout" title="Zoom Out (Ctrl+-)" style="padding:2px 6px;font-weight:700;">−</button>
-            <button class="aug-small-btn" id="pr-btn-zoom" title="Zoom Layout (1Up / 2Up / NUp / Single Page) &amp; Rotate" style="padding:2px 6px;font-variant-numeric:tabular-nums;">
+          <div class="pr-zoom-group">
+            <button class="aug-small-btn pr-zoom-step" id="pr-btn-zout" title="Zoom Out (Ctrl+-)">−</button>
+            <button class="aug-small-btn pr-zoom-menu" id="pr-btn-zoom" title="Zoom Layout (1Up / 2Up / NUp / Single Page) &amp; Rotate">
               <span id="pr-zoom-pct-lbl">${Math.round(rs.scale * 100)}%</span> ▾
             </button>
-            <button class="aug-small-btn" id="pr-btn-zin" title="Zoom In (Ctrl+=)" style="padding:2px 6px;font-weight:700;">+</button>
+            <button class="aug-small-btn pr-zoom-step" id="pr-btn-zin" title="Zoom In (Ctrl+=)">+</button>
             <button class="aug-small-btn ${rs.fitMode === 'width' ? 'primary' : ''}" id="pr-btn-fit-width" title="Dynamically fit PDF page to full available stage width (W or Ctrl+0)">Fit Width</button>
             <button class="aug-small-btn ${rs.fitMode === 'page' ? 'primary' : ''}" id="pr-btn-fit-page" title="Fit whole page inside viewport height &amp; width (F)">Fit Page</button>
             <button class="aug-small-btn ${rs.zoomLayout === '1up' && rs.continuousScroll ? 'primary' : ''}" id="pr-layout-1up" title="1-Up: 1 page across continuous scroll">1p</button>
@@ -79,7 +79,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
             <button class="aug-small-btn ${rs.zoomLayout === '4up' ? 'primary' : ''}" id="pr-layout-4up" title="4-Up: 4 pages side-by-side overview scroll">4p</button>
           </div>
 
-          <div class="aug-spacer" style="height:24px;"></div>
+          <div class="aug-spacer pr-tb-sep"></div>
 
           ${renderToolbarButtonHtml({
             id: 'pr-btn-ocr',
@@ -125,7 +125,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
             iconOnly: true,
           })}
 
-          <div class="aug-spacer" style="height:24px;"></div>
+          <div class="aug-spacer pr-tb-sep"></div>
 
           <button class="aug-small-btn" id="pr-btn-hist-back" title="Jump Back to Previous Visited Page (Alt+Left)" ${rs.visitedCursor <= 0 ? 'disabled' : ''} style="padding:2px 5px;">↶</button>
           ${renderToolbarButtonHtml({

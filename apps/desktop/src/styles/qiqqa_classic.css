@@ -412,6 +412,30 @@ select option {
   opacity: 0.65;
 }
 
+/* PDF reader toolbar: shorter separators and the zoom control group. */
+.aug-spacer.pr-tb-sep {
+  height: 24px;
+}
+
+.pr-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.pr-zoom-group .pr-zoom-step,
+.pr-zoom-group .pr-zoom-menu {
+  padding: 2px 6px;
+}
+
+.pr-zoom-group .pr-zoom-step {
+  font-weight: 700;
+}
+
+.pr-zoom-group .pr-zoom-menu {
+  font-variant-numeric: tabular-nums;
+}
+
 .aug-btn-wrap {
   position: relative;
   display: inline-flex;
