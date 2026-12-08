@@ -66,6 +66,7 @@ test('the allow-list holds no stale commands', () => {
 const CLIPBOARD_PENDING = new Set([
   'qiqqa_annotation_report.ts',
   'qiqqa_incite.ts',
+  'qiqqa_incite_popup.ts',
   'qiqqa_reader_epub.ts',
   'qiqqa_reader_interactions.ts',
   'qiqqa_reader_menus.ts',
