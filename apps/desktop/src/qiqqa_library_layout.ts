@@ -1,0 +1,356 @@
+// Qiqqa Library screen markup: toolbar, filter explorer frame and centre catalog.
+
+import type { DocRecord } from './bridge';
+import { icon } from './icons';
+import { estimateReadingMinutes } from './home_library_reader_pro';
+import { escapeHtml, getDocThemeSwatchGradient, renderToolbarButtonHtml } from './qiqqa_widgets';
+import { type LibraryFilterState } from './qiqqa_library_filters';
+import type { SmartLibraryCollection } from './home_library_reader_pro';
+import type { QiqqaLibraryCtx } from './qiqqa_library';
+import { SEED_DOCUMENTS } from './data';
+
+const SEED_DOC_IDS = new Set(SEED_DOCUMENTS.map((d) => d.id));
+
+/** Writes the library screen frame (toolbar, explorer, stage host) into the container. */
+export function renderLibraryScreenFrame({
+  activeFilterParts,
+  container,
+  ctx,
+}: {
+  activeFilterParts: string[];
+  container: HTMLElement;
+  ctx: QiqqaLibraryCtx;
+}) {
+  container.innerHTML = `
+    <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
+      <!-- LibraryControl.xaml: Top AugmentedToolBarTray -->
+      <div class="aug-toolbar-tray">
+        <div class="aug-toolbar-left">
+          ${renderToolbarButtonHtml({
+            id: 'lc-btn-add',
+            iconName: 'plus',
+            caption: 'Add PDFs\nor References',
+            tooltip: 'Click here to add PDFs, EPUBs, folders, raw BibTeX/RIS/CSL-JSON paste, or vanilla references.',
+            hasDropdown: true,
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'lc-btn-sync',
+            iconName: 'sync',
+            caption: 'Sync\nLibrary',
+            tooltip: 'Synchronize your library over shared folder or LAN P2P.',
+            hasDropdown: true,
+          })}
+          <div class="aug-spacer"></div>
+          ${renderToolbarButtonHtml({
+            id: 'lc-btn-shelf3d',
+            iconName: 'book',
+            caption: '3D Shelf\n& Galaxy',
+            tooltip: 'Browse this library in Classic Qiqqa 3D Cover-Flow, 3D Stacks, Topic Islands & Litmaps/VOSviewer Citation Galaxy!',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'lc-btn-cpu-ai',
+            iconName: 'sparkles',
+            caption: 'CPU AI\nSearch',
+            tooltip: 'Local CPU Semantic Search (hashed Matryoshka-style embeddings) & Grounded Research Copilot over this library.',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'lc-btn-sniffer',
+            iconName: 'sniffer',
+            caption: 'BibTeX\nSniffer',
+            tooltip: 'Fire up the Qiqqa BibTeX Sniffer (Ctrl+B) to locate missing reference metadata.',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'lc-btn-report',
+            iconName: 'report',
+            caption: 'Annotation\nReport',
+            tooltip: 'Create a report with the annotations you have made to your documents.',
+          })}
+          ${
+            !ctx.isNovice
+              ? renderToolbarButtonHtml({
+                  id: 'lc-btn-explore',
+                  iconName: 'expedition',
+                  caption: 'Explore\nLibrary',
+                  tooltip: 'Explore your library in 3D Shelf, Expedition, Brainstorm, Pivot, Obsidian, Notion, Anki, or Citation Galaxy.',
+                  hasDropdown: true,
+                })
+              : ''
+          }
+          ${
+            !ctx.isNovice
+              ? renderToolbarButtonHtml({
+                  id: 'lc-btn-refs',
+                  iconName: 'citations',
+                  caption: 'Find\nReferences',
+                  tooltip: 'Find cross-references & enrich citations between documents in your library.',
+                })
+              : ''
+          }
+          ${
+            !ctx.isNovice
+              ? renderToolbarButtonHtml({
+                  id: 'lc-btn-dups',
+                  iconName: 'duplicate',
+                  caption: 'Find\nDuplicates',
+                  tooltip: 'Find exact and near-SimHash duplicate documents in your library.',
+                })
+              : ''
+          }
+          <div class="aug-spacer"></div>
+          ${renderToolbarButtonHtml({
+            id: 'lc-btn-matrix',
+            iconName: 'matrix',
+            caption: 'Synthesis\nMatrix',
+            tooltip: 'Compare papers side-by-side in the Literature Synthesis Matrix (export to Excel, Word, Markdown, LaTeX, Typst).',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'lc-btn-linter',
+            iconName: 'lint',
+            caption: 'Lint &\nCitekeys',
+            tooltip: 'Run JabRef 6-style Bibliography Integrity Linter & Batch Citekey Formatter.',
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'lc-btn-export',
+            iconName: 'export',
+            caption: 'Export &\nPortfolio',
+            tooltip: 'Export BibTeX, RIS, CSL-JSON, CSV, Interactive Static HTML Portfolio, Word .docx, or Excel Matrix.',
+            hasDropdown: true,
+          })}
+        </div>
+
+        <div class="aug-toolbar-right">
+          <div class="aug-search-border">
+            ${icon('search', 14)}
+            <input
+              id="lc-quick-search" aria-label="Search the library"
+              class="aug-search-input"
+              type="text"
+              value="${escapeHtml(ctx.searchQuery)}"
+              placeholder="Search ${escapeHtml(ctx.activeLibrary?.title || 'library')} (Ctrl+F)..."
+            />
+            <button class="aug-small-btn" id="lc-ask-qa" title="Grounded Extractive Q&amp;A across library" style="padding:1px 6px;">Ask</button>
+            <button class="aug-small-btn" id="lc-search-help" title="Search Syntax Help" style="padding:1px 5px;">?</button>
+            ${
+              ctx.searchQuery || activeFilterParts.length > 0
+                ? `<button class="aug-small-btn" id="lc-reset-all" style="padding:1px 6px;">Reset</button>`
+                : ''
+            }
+          </div>
+        </div>
+      </div>
+
+      <!-- Adaptive Reshapable / Movable 3-Pane Library Stage -->
+      <div id="lc-adaptive-stage" style="flex:1;min-height:0;"></div>
+    </div>
+  `;
+}
+
+/** Builds the centre catalog: filter overview, banners and document rows. */
+export function renderLibraryCatalogHtml({
+  activeFilterParts,
+  checkedSet,
+  ctx,
+  f,
+  missingBibCount,
+  rows,
+  sel,
+  smartCols,
+}: {
+  activeFilterParts: string[];
+  checkedSet: Set<string>;
+  ctx: QiqqaLibraryCtx;
+  f: LibraryFilterState;
+  missingBibCount: number;
+  rows: { doc: DocRecord; score: number; origIdx: number; }[];
+  sel: DocRecord;
+  smartCols: SmartLibraryCollection[];
+}): string {
+  const centerCatalogHtml = `
+        <div style="flex:1;width:100%;height:100%;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;" id="lc-catalog-zone" tabindex="0">
+          <!-- Smart Dynamic Collections & Quick Batch Tools Bar -->
+          <div style="padding:5px 10px;background:var(--q-surface);border-bottom:1px solid var(--q-verydark);display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+            <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);">Smart Views:</span>
+            ${smartCols
+              .map(
+                (sc) =>
+                  `<button class="aug-small-btn" data-lc-smart="${escapeHtml(sc.id)}" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">${escapeHtml(sc.name)}</button>`
+              )
+              .join('')}
+            ${
+              ctx.searchQuery.trim()
+                ? `<button class="aug-small-btn primary" id="lc-save-smart" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">+ Save "${escapeHtml(ctx.searchQuery.trim().slice(0, 18))}"</button>`
+                : ''
+            }
+            <div style="margin-left:auto;display:inline-flex;gap:4px;">
+              <button class="aug-small-btn" id="lc-batch-citekeys" title="Standardize BibTeX citekey patterns across visible/checked papers" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">🔑 Format Citekeys</button>
+              <button class="aug-small-btn" id="lc-bib-exchange" title="Paste BibTeX/RIS/CSL-JSON or export Static HTML Portfolio" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">⇄ Import / HTML Portfolio</button>
+            </div>
+          </div>
+
+          ${
+            ctx.allDocs.some((d) => SEED_DOC_IDS.has(d.id))
+              ? `<div class="q-sample-library-note" role="note">Sample library: ${((n) => (n === 1 ? 'this record is a real publication' : `these ${n} records are real publications`))(ctx.allDocs.filter((d) => SEED_DOC_IDS.has(d.id)).length)}; their ratings, PDF pages, notes and highlights (on some of them) were written as examples. The PDF text is placeholder text, not the published paper. Add your own papers with Add PDFs; delete the samples whenever you like.</div>`
+              : ''
+          }
+          ${
+            activeFilterParts.length > 0
+              ? `
+            <div class="q-filter-overview-banner">
+              <div>
+                Showing <strong>${rows.length}</strong> of <strong>${ctx.allDocs.length}</strong> documents — ${escapeHtml(activeFilterParts.join(' · '))}
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button class="q-hyperlink" id="lc-ov-expedition">Expedition</button>
+                <span>·</span>
+                <button class="q-hyperlink" id="lc-ov-brainstorm">Brainstorm</button>
+                <span>·</span>
+                <button class="q-hyperlink" id="lc-ov-pivot">Pivot</button>
+                <span>·</span>
+                <button class="aug-small-btn" id="lc-ov-clear">Clear Filter</button>
+              </div>
+            </div>`
+              : ''
+          }
+
+          ${
+            ctx.groundedDrawerOpen
+              ? `
+            <div style="padding:8px 12px;background:var(--q-light);border-bottom:1px solid var(--q-veryverydark);max-height:190px;overflow-y:auto;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+                <strong>Grounded Extractive Passages for "${escapeHtml(ctx.searchQuery)}"</strong>
+                <button class="aug-small-btn" id="lc-close-qa">Close</button>
+              </div>
+              ${
+                ctx.groundedExcerpts.length === 0
+                  ? `<div style="color:var(--q-muted);">No matching indexed passages yet.</div>`
+                  : ctx.groundedExcerpts
+                      .map((ex) => {
+                        const dt =
+                          ex.title ||
+                          ctx.allDocs.find((d) => d.id === ex.doc_id)?.title ||
+                          ex.doc_id;
+                        return `<div style="padding:5px 8px;margin-bottom:4px;background:var(--q-surface);border:1px solid var(--q-verydark);display:flex;justify-content:space-between;gap:8px;align-items:center;">
+                          <div>"${escapeHtml(ex.sentence)}" <span style="color:var(--q-muted);">— <strong>${escapeHtml(dt)}</strong> (${escapeHtml(ex.location)})</span></div>
+                          <button class="aug-small-btn" data-qa-open="${escapeHtml(ex.doc_id)}">Open</button>
+                        </div>`;
+                      })
+                      .join('')
+              }
+            </div>`
+              : ''
+          }
+
+          <!-- LibraryCatalogControl ListView -->
+          <div class="q-catalog-listview" id="lc-listview">
+            ${rows
+              .map(({ doc: d, score, origIdx }) => {
+                const isSel = sel?.id === d.id;
+                const isChecked = checkedSet.has(d.id);
+                const lookOpen = f.expandedLookInsideIds.includes(d.id);
+                const swatch = getDocThemeSwatchGradient(origIdx, ctx.themes);
+                const docIcon = d.doc_kind.startsWith('epub')
+                  ? 'epub'
+                  : d.doc_kind === 'vanilla'
+                    ? 'vanilla'
+                    : 'pdf';
+                const extra = ctx.getExtra(d);
+                const estMins = estimateReadingMinutes(d);
+                return `
+                  <div>
+                    <div
+                      class="q-cat-item ${isSel ? 'selected' : ''}"
+                      data-cat-id="${escapeHtml(d.id)}"
+                      style="${extra.colour ? `border-left:4px solid ${escapeHtml(extra.colour)};` : ''}"
+                    >
+                      ${
+                        ctx.searchQuery.trim()
+                          ? `<button class="q-cat-score-btn" data-look-inside="${escapeHtml(d.id)}" title="Click to look inside matching passages (${score}%)">${score}%</button>`
+                          : ''
+                      }
+                      <button class="q-cat-open-btn" data-cat-open="${escapeHtml(d.id)}" title="Open '${escapeHtml(d.title)}' (${d.doc_kind.toUpperCase()})">
+                        ${icon(docIcon, 19)}
+                      </button>
+
+                      <div class="q-cat-center">
+                        <div class="q-cat-line1">
+                          <span class="q-cat-title" title="${escapeHtml(d.title)}">${escapeHtml(d.title)}</span>
+                          <span class="q-cat-year">${d.year ?? ''}</span>
+                        </div>
+                        <div class="q-cat-line2">
+                          <span class="q-cat-authors" title="${escapeHtml(d.authors_display || 'Unknown authors')}">${escapeHtml(d.authors_display || 'Unknown authors')}</span>
+                          <span class="q-cat-pub" title="${escapeHtml(d.venue || '')}">${escapeHtml(d.venue || '')}</span>
+                        </div>
+                        <div class="q-cat-line3">
+                          <div class="q-cat-left-meta">
+                            <label class="q-chk-hit"><input type="checkbox" data-cat-chk="${escapeHtml(d.id)}" ${isChecked ? 'checked' : ''} title="Select for batch operations (Ctrl+A selects all)" /></label>
+                            <span class="q-cat-tags" title="Tags: ${escapeHtml([...d.tags, ...d.auto_tags.slice(0, 2).map((a) => `✦${a}`)].join('; '))}">${escapeHtml([...d.tags, ...d.auto_tags.slice(0, 2).map((a) => `✦${a}`)].join('; '))}</span>
+                          </div>
+                          <div class="q-cat-right-meta">
+                            <span title="Reading stage">${escapeHtml(d.reading_stage || 'Unread')}</span>
+                            <span>-</span>
+                            <span title="BibTeX Key">${escapeHtml(d.citekey || 'nokey')}</span>
+                            ${d.rating > 0 ? `<span>-</span><span style="color:var(--q-star);" title="Rating">${'★'.repeat(d.rating)}</span>` : ''}
+                            <span>-</span>
+                            ${d.page_or_spine_cnt > 0 ? `<span title="Page count &amp; estimated reading duration">${d.page_or_spine_cnt} pp (~${estMins}m)</span>` : '<span>no pages</span>'}
+                            <button class="q-fav-btn" data-cat-fav="${escapeHtml(d.id)}" aria-pressed="${d.is_favourite ? 'true' : 'false'}" aria-label="Favourite" style="color:${d.is_favourite ? 'var(--q-star)' : 'var(--q-muted)'};" title="Toggle Favourite">${d.is_favourite ? '★' : '☆'}</button>
+                          </div>
+                        </div>
+                      </div>
+
+                      ${
+                        swatch
+                          ? `<button
+                        type="button"
+                        class="q-theme-swatch-bar"
+                        data-cat-swatch="${escapeHtml(d.id)}"
+                        style="background:${swatch};"
+                        aria-label="Themes this paper belongs to: open in Expedition"
+                        title="Themes this paper belongs to: click to open in Expedition"
+                      ></button>`
+                          : ''
+                      }
+                    </div>
+                    ${
+                      lookOpen
+                        ? `<div style="padding:6px 12px 6px 44px;background:var(--q-verylight);border-bottom:1px solid var(--q-verydark);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
+                            <strong>Look Inside (${escapeHtml(d.citekey)}):</strong> ${escapeHtml(d.abstract_text.slice(0, 280))}...
+                            <button class="q-hyperlink" data-cat-open="${escapeHtml(d.id)}">Open Document →</button>
+                          </div>`
+                        : ''
+                    }
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+
+          ${
+            ctx.allDocs.length === 0 && !f.hideEmptyBanner
+              ? `
+            <div class="q-closable-banner">
+              <div>
+                <strong>Welcome to your new Library!</strong> To start adding documents you can:
+                (1) Click <strong>Add PDFs or References</strong> in the toolbar above,
+                (2) Drag and drop PDF or EPUB files directly into the white area above, or
+                (3) Import your Classic Qiqqa, Zotero, BibTeX, or RIS library.
+              </div>
+              <button class="aug-small-btn" id="lc-hide-empty">✕</button>
+            </div>`
+              : ''
+          }
+
+          ${
+            ctx.allDocs.length > 0 && missingBibCount > 0 && !f.hideMissingBibBanner
+              ? `
+            <div class="q-closable-banner">
+              <div>
+                <strong>${missingBibCount} document(s)</strong> have incomplete BibTeX metadata. Run the <button class="q-hyperlink" id="lc-banner-sniffer">BibTeX Sniffer</button> from the toolbar to quickly associate verified BibTeX with your remaining papers.
+              </div>
+              <button class="aug-small-btn" id="lc-hide-bibbanner">✕</button>
+            </div>`
+              : ''
+          }
+        </div>
+  `;
+  return centerCatalogHtml;
+}
