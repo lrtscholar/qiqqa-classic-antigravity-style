@@ -20,7 +20,7 @@ import { doiUrl } from './doi_url';
 // Academic Writer Pro: Templates, Phrasebank, Citations, Diagnostics & Exports
 // ============================================================================
 
-interface WriterTemplateMeta {
+export interface WriterTemplateMeta {
   id: WriterTemplateId;
   label: string;
   defaultTargetWords: number;
@@ -484,7 +484,7 @@ export function renderRichScholarlyMarkdown(
 }
 
 // --- Academic Style, Readability, Passive Voice & Hedging Diagnostics ---
-interface ProseDiagnostics {
+export interface ProseDiagnostics {
   words: number;
   chars: number;
   pagesEst: number;
