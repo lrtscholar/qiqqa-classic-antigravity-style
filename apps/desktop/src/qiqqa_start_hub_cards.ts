@@ -211,15 +211,13 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
                       }
                     </div>
                     <div class="weblib-links-row" data-stop-open="1">
-                      <span>·</span>
                       <button class="q-hyperlink" data-lib-sync-target="${lib.id}">Change Sync Target</button>
-                      <span>·</span>
+                      <span class="weblib-sep" aria-hidden="true">·</span>
                       <button class="q-hyperlink" data-lib-share="${lib.id}">Share Target</button>
-                      <span>·</span>
+                      <span class="weblib-sep" aria-hidden="true">·</span>
                       <button class="q-hyperlink" data-lib-edit="${lib.id}">Edit</button>
-                      <span>·</span>
+                      <span class="weblib-sep" aria-hidden="true">·</span>
                       <button class="q-hyperlink" data-lib-del="${lib.id}">Delete</button>
-                      <span>·</span>
                     </div>
                   </div>
 

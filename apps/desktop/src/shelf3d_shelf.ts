@@ -447,6 +447,9 @@ export function renderShelf3dSubTab(
     viewport.className = 's3g-cf-viewport';
     // Overlapping 3D cards are the visual design here; the shell audit skips this scene (each card keeps a title tooltip).
     viewport.dataset.auditSkip = '1';
+    // Cover-Flow and the Z-Tunnel stack covers edge to edge: only the front cover carries its title, so side titles
+    // never overlap or show through each other. Carousel and Wall covers stand apart and keep theirs.
+    viewport.classList.toggle('s3g-front-label-only', state.shelfMode === 'coverflow' || state.shelfMode === 'tunnel');
     viewport.style.perspective = `${state.fovPx}px`;
 
     const world = document.createElement('div');

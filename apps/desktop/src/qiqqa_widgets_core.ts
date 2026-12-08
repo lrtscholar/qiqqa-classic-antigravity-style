@@ -222,6 +222,8 @@ export function renderToolbarButtonHtml(opts: {
   hasDropdown?: boolean;
   checked?: boolean;
   iconOnly?: boolean;
+  /** Toolbar overflow priority: higher stays on the bar longer (default 1). */
+  priority?: number;
 }): string {
   const cap = opts.caption
     ? `<span class="aug-tb-caption">${escapeHtml(opts.caption)}${opts.hasDropdown ? ' ▾' : ''}</span>`
@@ -236,6 +238,7 @@ export function renderToolbarButtonHtml(opts: {
       id="${opts.id}"
       ${label ? `aria-label="${escapeHtml(label)}"` : ''}
       ${opts.hasDropdown ? 'aria-haspopup="menu"' : ''}
+      ${opts.priority ? `data-tb-priority="${opts.priority}"` : ''}
       title="${escapeHtml(opts.tooltip)}"
     >
       ${icon(opts.iconName, opts.iconOnly ? 16 : 22)}

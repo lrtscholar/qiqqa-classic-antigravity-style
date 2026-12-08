@@ -14,6 +14,8 @@ import { html, rawHtml, setHtml } from './html_util';
 
 export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: SidebarSectionMeta[]; accordionMap: Record<string, string> }) {
   const { container, ctx, doc, rs, extra, isEpub, hasPdfPayload, epubChapters } = rv;
+  // Fit Width is the 1-Up width fit; in 2-Up / 4-Up only the layout button shows as active.
+  const fitWidthActive = rs.fitMode === 'width' && rs.zoomLayout === '1up';
     const readerLeftSectionsMeta = left.sectionsMeta;
     const readerAccordionMap = left.accordionMap;
   setHtml(container, html`
@@ -23,6 +25,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
         <div class="aug-toolbar-left">
           ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-tool-hand',
+            priority: 3,
             iconName: 'hand',
             caption: 'Hand',
             tooltip: 'Hand Pan Tool — Drag page to pan smoothly. (Ctrl+M)',
@@ -30,6 +33,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
           }))}
           ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-tool-select',
+            priority: 3,
             iconName: 'text_select',
             caption: 'Select',
             tooltip: 'Select Text Tool — Select words for quick 12-colour highlight & Qiqqa actions.',
@@ -37,6 +41,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
           }))}
           ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-tool-hl',
+            priority: 3,
             iconName: 'highlighter',
             caption: 'Highlight',
             tooltip: 'Highlighter Tool — 12 semantic colours + custom colour + Eraser. Drag across text to highlight. (Ctrl+H)',
@@ -45,6 +50,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
           }))}
           ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-tool-annot',
+            priority: 3,
             iconName: 'box_annot',
             caption: 'Box',
             tooltip: 'Box Annotation Tool — Drag a semi-transparent coloured box on any page to add notes, tags & snapshot (Alt+B)',
@@ -52,6 +58,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
           }))}
           ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-tool-ink',
+            priority: 3,
             iconName: 'ink',
             caption: 'Ink',
             tooltip: 'Stylus Freehand Ink — Draw smooth persisted ink annotations on any page. (Ctrl+I)',
@@ -74,8 +81,10 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
             </button>
             <button aria-label="Zoom in" class="aug-small-btn pr-zoom-step" id="pr-btn-zin" title="Zoom In (Ctrl+=)">+</button>
           </div>
-          <div class="pr-zoom-group pr-fit-group" data-tb-keep="1" role="group" aria-label="Page fit and layout">
-            <button class="aug-small-btn ${rs.fitMode === 'width' ? 'primary' : ''}" id="pr-btn-fit-width" aria-pressed="${String(rs.fitMode === 'width')}" title="Fit the page to the full stage width (W or Ctrl+0)">Fit Width</button>
+          <div class="pr-zoom-group pr-fit-width-group" data-tb-priority="2">
+            <button class="aug-small-btn ${fitWidthActive ? 'primary' : ''}" id="pr-btn-fit-width" aria-pressed="${String(fitWidthActive)}" title="Fit the page to the full stage width (W or Ctrl+0)">Fit Width</button>
+          </div>
+          <div class="pr-zoom-group pr-fit-group" role="group" aria-label="Page fit and layout">
             <button class="aug-small-btn ${rs.fitMode === 'page' ? 'primary' : ''}" id="pr-btn-fit-page" aria-pressed="${String(rs.fitMode === 'page')}" title="Fit the whole page inside the stage (F)">Fit Page</button>
             <button class="aug-small-btn ${rs.zoomLayout === '1up' && rs.continuousScroll ? 'primary' : ''}" id="pr-layout-1up" aria-pressed="${String(rs.zoomLayout === '1up' && rs.continuousScroll)}" title="1-Up: one page across, continuous scroll">1-Up</button>
             <button class="aug-small-btn ${rs.zoomLayout === '2up' ? 'primary' : ''}" id="pr-layout-2up" aria-pressed="${String(rs.zoomLayout === '2up')}" title="2-Up: two pages side by side, continuous scroll">2-Up</button>

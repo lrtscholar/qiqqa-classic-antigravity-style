@@ -552,9 +552,13 @@
 [data-toolbar-mode='standard'] .aug-toolbar-left > * {
   flex-shrink: 0;
 }
-.aug-toolbar-left.tb-icons-only > .aug-tb-btn .aug-tb-caption,
-.aug-toolbar-left.tb-icons-only > .tb-more-wrap .aug-tb-caption {
+.aug-toolbar-left.tb-icons-only > .aug-tb-btn .aug-tb-caption {
   display: none;
+}
+/* The "More (N)" button keeps its label in icon-only toolbars, beside its icon, so it still reads as a menu. */
+.aug-toolbar-left.tb-icons-only > .tb-more-wrap > .tb-more-btn {
+  flex-direction: row;
+  gap: 4px;
 }
 .aug-toolbar-left.tb-icons-only > .aug-tb-btn,
 .aug-toolbar-left.tb-icons-only > .tb-more-wrap > .aug-tb-btn {

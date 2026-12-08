@@ -16,7 +16,8 @@ async function focusState(page: import('@playwright/test').Page) {
       visible: r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight,
       ring,
       inDialog: Boolean(el.closest('[role=dialog]')),
-      name: (el.getAttribute('aria-label') || el.getAttribute('title') || (el as HTMLInputElement).labels?.[0]?.textContent || el.getAttribute('placeholder') || el.textContent || '').trim().slice(0, 40),
+      // Same accname order as the shell audit (fixtures.ts): labelledby, aria-label, label, visible text, title.
+      name: ((window as unknown as { __folioAccName: (e: Element) => string }).__folioAccName(el) || '').slice(0, 40),
     };
   });
 }
