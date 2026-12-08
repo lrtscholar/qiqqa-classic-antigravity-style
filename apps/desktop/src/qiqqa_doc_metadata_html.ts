@@ -38,10 +38,11 @@ export function renderDmPanelHtml(dc: DmPanelCtx): string {
           <div class="infobar-item">
             <div class="infobar-header"><span>Reference Details (BibTeX)</span></div>
             <div class="infobar-body">
-              <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:3px;">
-                <button class="aug-small-btn" id="dm-bib-find" title="Search scholarly databases (Crossref / OpenAlex / arXiv) for BibTeX">Find</button>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(72px, 1fr));gap:3px;">
+                <button class="aug-small-btn" id="dm-bib-find" title="Look up this record in Crossref and OpenAlex (by its DOI, a DOI printed in the PDF, or its title) and review the details before applying them">Find</button>
                 <button class="aug-small-btn primary" id="dm-bib-sniffer" title="Fire up the Qiqqa BibTeX Sniffer (Ctrl+B)">Sniffer</button>
                 <button class="aug-small-btn" id="dm-bib-summary" title="Populate BibTeX from Reference Summary above">Summary</button>
+                <button class="aug-small-btn" id="dm-bib-scholar" title="Search Google Scholar for this title in your browser">Scholar ↗</button>
               </div>
 
               <div class="bibtex-editor-box ${parseErr ? 'error' : !hasBib ? 'missing' : ''}">

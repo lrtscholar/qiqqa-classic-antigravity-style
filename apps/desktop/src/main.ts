@@ -43,7 +43,10 @@ import {
   sendMatrixToIronCalcTab,
   stopTimers,
 } from './main_actions';
-import { hydrateFromNativeDesktop, setupGlobalDragAndDrop, setupNativeDaemonListeners } from './main_native';
+import { hydrateFromNativeDesktop, ingestBrowserFileObjects, setupGlobalDragAndDrop, setupNativeDaemonListeners } from './main_native';
+import { registerBrowserAppShell } from './pwa_register';
+import { installWebCaptureHandler } from './main_web_capture';
+import { startBrowserLibrary } from './browser_library';
 import {
   appendQuickCaptureToVaultLazy,
   applyWorkspacePresetNow,
@@ -224,6 +227,8 @@ if (isPortalWindowMode()) {
   rebaselineResearchGraph();
   void setupNativeDaemonListeners();
   void hydrateFromNativeDesktop();
+  void startBrowserLibrary().then(installWebCaptureHandler);
+  registerBrowserAppShell((files) => void ingestBrowserFileObjects(files));
   prefetchSuitesWhenIdle();
 }
 

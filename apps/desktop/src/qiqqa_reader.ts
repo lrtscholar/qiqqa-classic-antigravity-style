@@ -11,6 +11,7 @@
 // renderQiqqaReaderView builds a ReaderSession for one render and hands it to the qiqqa_reader_* modules:
 // layout (markup), sidebar, nav, search, ocr, loader (PDF stream), tools, menus and keyboard.
 
+import { ensureBrowserPdfBytes } from './browser_library_store';
 import { isTauriRuntime, type DocRecord } from './bridge';
 import type { EpubChapterPayload } from './epub_reader';
 import { ensureDocExtraNormalized } from './qiqqa_widgets';
@@ -57,6 +58,16 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
       : null;
 
   const { doc, rState: rs } = ctx;
+  if (doc.browserStoredPdf && !doc.localPdfBytes) {
+    // Browser build: the PDF is in this browser's storage; read it, then draw the reader.
+    container.textContent = 'Opening the PDF saved in this browser…';
+    void ensureBrowserPdfBytes(doc).then((ok) => {
+      if (!container.isConnected) return;
+      if (ok) renderQiqqaReaderView(container, ctx);
+      else container.textContent = 'This browser no longer has the PDF for this record (its storage may have been cleared). Attach the file again.';
+    });
+    return;
+  }
   if (rs.continuousScroll === undefined) rs.continuousScroll = true;
   if (!rs.fitMode) rs.fitMode = 'width';
   if (!rs.secondaryFitMode) rs.secondaryFitMode = 'width';

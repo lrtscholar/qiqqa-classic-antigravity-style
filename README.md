@@ -83,6 +83,16 @@ Automated cross-platform installers are also built via [`.github/workflows/relea
 
 ---
 
+## Browser Build
+
+`cd apps/desktop && npm run build:web` writes a static, relative-path build to `apps/desktop/dist-web/` that runs from any web server (or `npx vite preview --outDir dist-web`).
+
+- **Your library stays in the browser.** Imported PDFs and references are kept in this browser's IndexedDB (records load at start-up, PDFs when opened), across reloads and open tabs. Sample papers are never stored. Export a unified vault backup to move a library.
+- **Installable and offline.** A web manifest and a small service worker let Chrome/Edge install it as an app, open PDFs from the operating system, and start without a connection. The worker caches only this site's own files.
+- **Save while browsing.** Configuration (Shift+F1), section 5, offers a *Save to Folio* bookmarklet: on an article page it hands the citation tags to Folio, which asks before saving. The desktop app's extension (`extensions/browser-capture/`) also downloads the PDF with your own login.
+- **Reference details from Crossref and OpenAlex.** *Find* in a record's Properties (or the command palette) looks the record up by its DOI, a DOI printed in its PDF, or a scored title match, and shows every proposed field with its source before anything changes. *Fill in missing details* does the same for many records, filling only empty fields of near-certain matches. An optional contact email (Crossref's polite pool, Unpaywall) and a free OpenAlex key live in Open Discovery's settings.
+- Desktop-only features (watch folders, the local connector, LAN sync, native OCR) say so in place instead of failing silently.
+
 ## License Hygiene
 Core workspace crates are dual-licensed under **MIT OR Apache-2.0** and audited against [`deny.toml`](deny.toml):
 - Zero GPL/AGPL/LGPL/Non-Commercial/CC-BY-SA crate or npm dependencies (`mupdf-sys`, `espeak-rs`, and `hayagriva/archive` CC-BY-SA styles are explicitly excluded; clean-sheet MIT CSL 1.0.2 XML styles and MIT G2P phonemization are embedded directly).

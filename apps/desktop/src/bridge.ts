@@ -29,6 +29,8 @@ export interface DocRecord {
   content_blake3?: string | null;
   ocr_status?: 'none' | 'embedded' | 'ocr_done' | 'failed';
   localPdfBytes?: Uint8Array;
+  /** Browser build: this record's PDF is kept in the browser's own storage (see browser_library_store.ts). */
+  browserStoredPdf?: boolean;
   epubChapters?: EpubChapterPayload[];
 }
 

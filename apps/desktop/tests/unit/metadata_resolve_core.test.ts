@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  AUTO_APPLY_THRESHOLD,
+  bestQueryTitle,
+  displayNameToFamilyGiven,
+  findArxivIdsInText,
+  findDoisInText,
+  isPlaceholder,
+  MATCH_THRESHOLD,
+  mergeWorks,
+  normalizeDoi,
+  parseCrossrefResponse,
+  parseOpenAlexResponse,
+  proposeChanges,
+  rankCandidates,
+  scoreCandidate,
+  titleSimilarity,
+  type CurrentDetails,
+} from '../../src/metadata_resolve_core';
+import { withPoliteParams, validateScholarlyApiSettings } from '../../src/scholarly_api_settings';
+
+// Shapes follow the public Crossref /works and OpenAlex /works responses for a real article.
+const crossrefOne = {
+  status: 'ok',
+  message: {
+    DOI: '10.2307/2393553',
+    title: ['Absorptive Capacity: A New Perspective on Learning and Innovation'],
+    author: [
+      { family: 'Cohen', given: 'Wesley M.' },
+      { family: 'Levinthal', given: 'Daniel A.' },
+    ],
+    issued: { 'date-parts': [[1990, 3]] },
+    'container-title': ['Administrative Science Quarterly'],
+    publisher: 'JSTOR',
+    type: 'journal-article',
+    volume: '35',
+    issue: '1',
+    page: '128-152',
+    URL: 'https://doi.org/10.2307/2393553',
+    'is-referenced-by-count': 30000,
+  },
+};
+
+const openAlexOne = {
+  id: 'https://openalex.org/W0000000001',
+  doi: 'https://doi.org/10.2307/2393553',
+  title: 'Absorptive Capacity: A New Perspective on Learning and Innovation',
+  publication_year: 1990,
+  type: 'article',
+  authorships: [{ author: { display_name: 'Wesley M. Cohen' } }, { author: { display_name: 'Daniel A. Levinthal' } }],
+  primary_location: { source: { display_name: 'Administrative Science Quarterly', host_organization_name: 'SAGE Publishing' }, landing_page_url: 'https://doi.org/10.2307/2393553' },
+  biblio: { volume: '35', issue: '1', first_page: '128', last_page: '128' },
+  cited_by_count: 31000,
+  abstract_inverted_index: { Firms: [0], learn: [1], 'externally.': [2] },
+};
+
+test('Crossref single-work and list responses parse; markup and dashes are cleaned', () => {
+  const [w] = parseCrossrefResponse(crossrefOne);
+  assert.equal(w.title, 'Absorptive Capacity: A New Perspective on Learning and Innovation');
+  assert.deepEqual(w.authors, ['Cohen, Wesley M.', 'Levinthal, Daniel A.']);
+  assert.equal(w.year, 1990);
+  assert.equal(w.pages, '128–152');
+  assert.equal(w.bibType, 'article');
+  assert.equal(w.doi, '10.2307/2393553');
+  const list = parseCrossrefResponse({ message: { items: [crossrefOne.message, { title: ['<i>Italic</i> title'], DOI: '10.1/X' }, { DOI: '10.1/notitle' }] } });
+  assert.equal(list.length, 2);
+  assert.equal(list[1].title, 'Italic title');
+  assert.equal(list[1].year, null, 'no date: the year stays empty');
+  assert.deepEqual(parseCrossrefResponse(null), []);
+  assert.deepEqual(parseCrossrefResponse({ message: 'error' }), []);
+});
+
+test('OpenAlex works parse, with abstract rebuilt and names turned to Family, Given', () => {
+  const [w] = parseOpenAlexResponse(openAlexOne);
+  assert.equal(w.doi, '10.2307/2393553');
+  assert.deepEqual(w.authors, ['Cohen, Wesley M.', 'Levinthal, Daniel A.']);
+  assert.equal(w.abstract, 'Firms learn externally.');
+  assert.equal(w.pages, '128', 'equal first and last page is one page');
+  assert.equal(parseOpenAlexResponse({ results: [openAlexOne, { title: null }] }).length, 1);
+  assert.equal(displayNameToFamilyGiven('Plato'), 'Plato');
+  assert.equal(displayNameToFamilyGiven('Doe, Jane'), 'Doe, Jane');
+});
+
+test('DOIs and arXiv IDs are found in PDF text, including a DOI broken at a line end', () => {
+  const text = 'Journal of X\nhttps://doi.org/10.1177/0001839219-\n832310 Received 2019\ndoi:10.1177/00018392198-32310 ignore\nSee also DOI 10.1002/smj.4250050207.';
+  const found = findDoisInText(text);
+  assert.ok(found.includes('10.1177/0001839219-832310'));
+  assert.ok(found.includes('10.1002/smj.4250050207'), 'trailing full stop is not part of the DOI');
+  assert.deepEqual(findArxivIdsInText('arXiv:2504.10258v2 [cs.CL]'), ['2504.10258']);
+  assert.deepEqual(findDoisInText('no identifiers here'), []);
+  assert.equal(normalizeDoi('https://dx.doi.org/10.1/ABC.'), '10.1/abc');
+});
+
+test('title similarity and scoring separate the right work from near misses', () => {
+  assert.equal(titleSimilarity('Absorptive capacity: a new perspective', 'ABSORPTIVE CAPACITY — A New Perspective'), 1);
+  assert.ok(titleSimilarity('Absorptive capacity: A new perspective on learning and innovation', 'Absorptive capacity: a review') < 0.5);
+  const q = { title: 'Absorptive capacity a new perspective on learning and innovation', authors: 'Cohen, W.; Levinthal, D.', year: 1990 };
+  const [right] = parseCrossrefResponse(crossrefOne);
+  const wrong = { ...right, title: 'Absorptive capacity: a new perspective on learning and innovation revisited', authors: ['Zahra, Shaker'], year: 2002 };
+  assert.ok(scoreCandidate(q, right) >= AUTO_APPLY_THRESHOLD);
+  assert.ok(scoreCandidate(q, wrong) < MATCH_THRESHOLD, 'other authors and year pull a similar title below the threshold');
+  assert.equal(rankCandidates(q, [wrong, right])[0].work, right);
+});
+
+test('merge prefers Crossref fields and fills gaps from OpenAlex', () => {
+  const merged = mergeWorks([...parseOpenAlexResponse(openAlexOne), ...parseCrossrefResponse(crossrefOne)])!;
+  assert.equal(merged.values.pages, '128–152');
+  assert.equal(merged.from.pages, 'crossref');
+  assert.equal(merged.values.abstract, 'Firms learn externally.');
+  assert.equal(merged.from.abstract, 'openalex');
+  assert.equal(merged.values.publisher, 'JSTOR');
+  assert.equal(merged.citedBy, 31000);
+  assert.equal(merged.url, 'https://doi.org/10.2307/2393553');
+  assert.equal(mergeWorks([]), null);
+});
+
+test('proposed changes skip equal fields and tick only gaps and import placeholders', () => {
+  const merged = mergeWorks(parseCrossrefResponse(crossrefOne))!;
+  const current: CurrentDetails = {
+    title: 'cohen levinthal 1990',
+    authors: '',
+    year: 1990,
+    venue: 'Admin Sci Q',
+    doi: 'https://doi.org/10.2307/2393553',
+    abstract: 'Imported cohen_levinthal_1990.pdf (812 KB). Press Find in Properties to look up its details.',
+    volume: '35',
+    issue: '',
+    pages: '',
+    publisher: '',
+  };
+  const changes = proposeChanges(current, merged);
+  const by = Object.fromEntries(changes.map((c) => [c.field, c]));
+  assert.equal(by.doi, undefined, 'same DOI in another spelling is not a change');
+  assert.equal(by.year, undefined);
+  assert.equal(by.volume, undefined);
+  assert.equal(by.authors.fillsGap, true);
+  assert.equal(by.venue.fillsGap, false, 'a different non-empty value is proposed but not ticked');
+  assert.equal(by.title.fillsGap, false);
+  assert.ok(isPlaceholder('abstract', current.abstract));
+  assert.ok(isPlaceholder('title', 'smith_2020_final.pdf'));
+  assert.equal(bestQueryTitle('smith_2020_final', 'Dynamic capabilities and strategic management'), 'Dynamic capabilities and strategic management');
+  assert.equal(bestQueryTitle('Dynamic capabilities and strategic management', 'Journal of Something'), 'Dynamic capabilities and strategic management');
+});
+
+test('polite parameters reach only the service they are for', () => {
+  const s = validateScholarlyApiSettings({ contactEmail: 'lab@example.org', openAlexApiKey: 'abcDEF123456', lookupOnImport: true, extra: 1 })!;
+  assert.equal(new URL(withPoliteParams('https://api.crossref.org/works?query=x', s)).searchParams.get('mailto'), 'lab@example.org');
+  assert.equal(new URL(withPoliteParams('https://api.openalex.org/works?search=x', s)).searchParams.get('api_key'), 'abcDEF123456');
+  assert.equal(withPoliteParams('https://api.semanticscholar.org/graph/v1/paper/search?query=x', s), 'https://api.semanticscholar.org/graph/v1/paper/search?query=x');
+  assert.equal(new URL(withPoliteParams('https://api.openalex.org/works?search=x', s)).searchParams.get('mailto'), null);
+  const bad = validateScholarlyApiSettings({ contactEmail: 'not an email', openAlexApiKey: 'x y', lookupOnImport: 'yes' })!;
+  assert.deepEqual(bad, { contactEmail: '', openAlexApiKey: '', lookupOnImport: false });
+  assert.equal(validateScholarlyApiSettings([]), null);
+});

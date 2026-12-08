@@ -1,4 +1,6 @@
 // Library and document actions behind the shell's buttons and menus: create/import/export, DOI enrichment, annotation reports, flashcards, read-aloud and expeditions.
+import { openReferenceLookup } from './main_metadata_lookup';
+import { isDoi, normalizeDoi } from './metadata_resolve_core';
 import { getSelectedDoc, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
 import {
   base64ToBytes,
@@ -200,11 +202,16 @@ export async function handleExportBibOrRis(format: 'bib' | 'ris') {
 }
 
 export async function handleEnrichDoi(targetDoc?: DocRecord, overrideIdent?: string) {
+  if (targetDoc) {
+    // A record: look it up in Crossref and OpenAlex and let the user review every change.
+    openReferenceLookup(targetDoc, overrideIdent);
+    return;
+  }
   const ident =
     overrideIdent ??
     window.prompt(
       'Enter DOI (e.g. 10.1145/3534678.3539081) or arXiv ID (e.g. 2504.10258) to resolve via Crossref / OpenAlex / Semantic Scholar / arXiv:',
-      targetDoc?.doi ?? ''
+      ''
     );
   if (!ident || !ident.trim()) return;
   setToast(`Resolving ${ident.trim()} via Crossref / OpenAlex / S2 / arXiv...`);
@@ -214,7 +221,7 @@ export async function handleEnrichDoi(targetDoc?: DocRecord, overrideIdent?: str
         'enrich_document_by_identifier',
         {
           libraryId: state.activeLibraryId,
-          docId: state.usingNativeVaultDocs && targetDoc ? targetDoc.id : null,
+          docId: null,
           identifier: ident.trim(),
         }
       );
@@ -226,19 +233,16 @@ export async function handleEnrichDoi(targetDoc?: DocRecord, overrideIdent?: str
       setToast(`Identifier lookup failed: ${String(err)}`);
     }
   } else {
-    const cands = await queryCrossrefCandidates(ident.trim());
-    if (cands[0] && targetDoc) {
-      targetDoc.title = cands[0].title;
-      targetDoc.authors_display = cands[0].authors;
-      targetDoc.year = cands[0].year;
-      targetDoc.venue = cands[0].venue;
-      targetDoc.doi = cands[0].doi;
-      targetDoc.citekey = cands[0].citekey;
-      setToast(`Matched "${cands[0].title}" via Crossref`);
-      shell.renderWorkspace();
-    } else if (cands[0]) {
-      await importSniffCandidateToLibrary(cands[0]);
+    // Only an exact DOI identifies one work; a title search needs the user to choose.
+    const doi = normalizeDoi(ident);
+    if (!isDoi(doi)) {
+      setToast('Enter a DOI here, or search by title in Open Discovery and add the work you mean.');
+      return;
     }
+    const cands = await queryCrossrefCandidates(doi);
+    const exact = cands.find((c) => c.doi && normalizeDoi(c.doi) === doi);
+    if (exact) await importSniffCandidateToLibrary(exact);
+    else setToast(`Crossref has no record for DOI ${doi} (or could not be reached).`);
   }
 }
 

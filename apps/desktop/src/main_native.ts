@@ -12,6 +12,8 @@ import {
 } from './bridge';
 import type { DocRecord, NativeBootstrapPayload } from './bridge';
 import { shell } from './app_shell';
+import { saveBrowserLibraryNow } from './browser_library';
+import { lookupAfterImport } from './main_metadata_lookup';
 import { rebaselineResearchGraph } from './research_bus';
 
 // ============================================================================
@@ -134,9 +136,12 @@ export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?:
 
 export async function setupNativeDaemonListeners() {
   if (!isTauriRuntime()) return;
-  await listenDesktopEvent<{ saved: number; doc_ids: string[] }>('folio://capture-received', (cap) => {
-    setToast(`The browser extension added ${cap.saved} reference${cap.saved === 1 ? '' : 's'}.`);
+  await listenDesktopEvent<{ saved: number; doc_ids: string[]; pdfs_attached?: number; pdfs_refused?: number }>('folio://capture-received', (cap) => {
+    const pdfs = cap.pdfs_attached ? `, ${cap.pdfs_attached} with the PDF` : '';
+    const refused = cap.pdfs_refused ? ` ${cap.pdfs_refused} PDF${cap.pdfs_refused === 1 ? ' was' : 's were'} not a usable PDF (often a sign-in page), so only the reference was saved.` : '';
+    setToast(`The browser extension added ${cap.saved} reference${cap.saved === 1 ? '' : 's'}${pdfs}.${refused}`);
     void hydrateFromNativeDesktop(true);
+    lookupAfterImport(cap.doc_ids);
   });
   await listenDesktopEvent<number>('folio://watch-ingested', (count) => {
     setToast(`Added ${count} new document${count === 1 ? '' : 's'} from your watch folders.`);
@@ -200,6 +205,7 @@ export async function ingestBrowserFileObjects(files: FileList | File[]) {
 
   let lastId: string | null = null;
   let importedCount = 0;
+  const importedIds: string[] = [];
   const failedNames: string[] = [];
   for (const file of arr) {
     const buf = new Uint8Array(await file.arrayBuffer());
@@ -213,6 +219,7 @@ export async function ingestBrowserFileObjects(files: FileList | File[]) {
           tags: ['imported'],
         });
         lastId = outcome.doc_id;
+        importedIds.push(outcome.doc_id);
         importedCount += 1;
       } catch {
         failedNames.push(file.name);
@@ -239,12 +246,13 @@ export async function ingestBrowserFileObjects(files: FileList | File[]) {
         doi: null,
         tags: ['imported'],
         auto_tags: [],
-        abstract_text: `Imported ${file.name} (${Math.round(buf.length / 1024)} KB). Open BibTeX Sniffer to add its details.`,
+        abstract_text: `Imported ${file.name} (${Math.round(buf.length / 1024)} KB). Press Find in Properties to look up its details.`,
         excerpt_html: `<p>Loaded <strong>${escapeHtml(file.name)}</strong> (${Math.round(buf.length / 1024)} KB).</p>`,
         portals: [],
         localPdfBytes: isPdf ? buf : undefined,
       };
       state.docs.unshift(doc);
+      importedIds.push(id);
       lastId = id;
       importedCount += 1;
     }
@@ -252,6 +260,8 @@ export async function ingestBrowserFileObjects(files: FileList | File[]) {
 
   if (isTauriRuntime()) {
     await hydrateFromNativeDesktop(true);
+  } else if (importedCount > 0) {
+    await saveBrowserLibraryNow();
   }
   const fileWord = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
   const failNote = failedNames.length
@@ -262,11 +272,12 @@ export async function ingestBrowserFileObjects(files: FileList | File[]) {
       (importedCount > 0
         ? isTauriRuntime()
           ? `Imported ${fileWord(importedCount)}.`
-          : `Imported ${fileWord(importedCount)} into this browser session.`
+          : `Imported ${fileWord(importedCount)}; saved in this browser.`
         : '') + failNote
     );
   }
   if (lastId) shell.openDocInReader(lastId);
+  lookupAfterImport(importedIds);
 }
 
 export function setupGlobalDragAndDrop() {
@@ -283,7 +294,7 @@ export function setupGlobalDragAndDrop() {
             Drop PDF or EPUB into Folio Studio
           </div>
           <div style="font-size:13px;color:var(--ink-secondary);">
-            ${isTauriRuntime() ? 'Each file is hashed, checked for near-duplicates and added to the full-text index.' : 'Files open in this browser session; the desktop app also indexes them.'}
+            ${isTauriRuntime() ? 'Each file is hashed, checked for near-duplicates and added to the full-text index.' : 'Files are saved in this browser; the desktop app also indexes their full text.'}
           </div>
         </div>`;
       document.body.appendChild(ov);

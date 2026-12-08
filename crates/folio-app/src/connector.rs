@@ -20,6 +20,12 @@ use crate::{Result, StudioEngine};
 pub struct CaptureResult {
     pub saved: usize,
     pub doc_ids: Vec<String>,
+    /// Items whose PDF (sent as `pdfBase64`) was stored and indexed.
+    #[serde(default)]
+    pub pdfs_attached: usize,
+    /// Items that carried a PDF the connector could not use (not a PDF, bad base64, too large).
+    #[serde(default)]
+    pub pdfs_refused: usize,
 }
 
 /// Handles a single incoming localhost HTTP/1.1 request on `listener`
@@ -221,6 +227,8 @@ where
     let empty = CaptureResult {
         saved: 0,
         doc_ids: Vec::new(),
+        pdfs_attached: 0,
+        pdfs_refused: 0,
     };
 
     let head = match read_request_head(&mut reader)? {
@@ -308,7 +316,7 @@ where
         } else if content_length > MAX_BODY {
             Some((
                 "413 Payload Too Large",
-                "Payload too large: send at most 4 MB per request",
+                "Payload too large: send at most 48 MB per request",
             ))
         } else {
             None
@@ -369,8 +377,12 @@ fn close_without_reset(stream: &mut std::net::TcpStream) {
     }
 }
 
-/// Largest request body the connector reads.
-const MAX_BODY: usize = 4 * 1024 * 1024;
+/// Largest request body the connector reads (room for one base64-encoded PDF of about 35 MB).
+/// Only callers with the token get this far, so a website cannot make the connector buffer it.
+const MAX_BODY: usize = 48 * 1024 * 1024;
+
+/// Largest PDF the connector stores from one captured item.
+pub const MAX_CAPTURED_PDF: usize = 36 * 1024 * 1024;
 /// Longest request line or header line.
 const MAX_HEADER_LINE: usize = 8 * 1024;
 /// Most header lines in one request.
@@ -518,15 +530,35 @@ pub fn connector_host_allowed(host: Option<&str>) -> bool {
 
 /// Persists captured scholarly metadata items from a browser extension directly into
 /// `StudioStore`, BibTeX/CSL-JSON, and Tantivy/Vector hybrid search.
+///
+/// An item may carry the article PDF as `pdfBase64` (the extension downloads it with the
+/// user's own publisher session). It is stored only when it decodes to a real PDF of at most
+/// [`MAX_CAPTURED_PDF`] bytes; otherwise the reference is still saved and the PDF is counted
+/// in `pdfs_refused`, so the extension can say so instead of claiming it saved the file.
 pub fn capture_browser_items(
     engine: &mut StudioEngine,
     library_id: &str,
     payload: &serde_json::Value,
 ) -> Result<CaptureResult> {
-    let refs = parse_browser_capture_payload(payload);
-    let mut doc_ids = Vec::with_capacity(refs.len());
+    let items = payload["items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_else(|| vec![payload.clone()]);
+    let mut out = CaptureResult {
+        saved: 0,
+        doc_ids: Vec::with_capacity(items.len()),
+        pdfs_attached: 0,
+        pdfs_refused: 0,
+    };
 
-    for r in refs {
+    for item in items {
+        let Some(r) =
+            parse_browser_capture_payload(&serde_json::json!({ "items": [item.clone()] }))
+                .into_iter()
+                .next()
+        else {
+            continue;
+        };
         let mut doc = Document::new_minimal(library_id, DocKind::Vanilla, r.title.clone());
         doc.id = new_id();
         doc.authors_display = r.authors.join("; ");
@@ -542,13 +574,38 @@ pub fn capture_browser_items(
 
         engine.store().upsert_document(&doc)?;
         engine.index_document_for_search(&doc, &doc.abstract_text)?;
-        doc_ids.push(doc.id);
-    }
 
-    Ok(CaptureResult {
-        saved: doc_ids.len(),
-        doc_ids,
-    })
+        if let Some(b64) = item["pdfBase64"].as_str() {
+            match decode_captured_pdf(b64) {
+                Some(bytes) => {
+                    let name = format!("{}.pdf", r.citekey);
+                    match engine.attach_bytes_to_vanilla_doc(&doc.id, &name, &bytes) {
+                        Ok(_) => out.pdfs_attached += 1,
+                        Err(_) => out.pdfs_refused += 1,
+                    }
+                }
+                None => out.pdfs_refused += 1,
+            }
+        }
+        out.doc_ids.push(doc.id);
+    }
+    out.saved = out.doc_ids.len();
+    Ok(out)
+}
+
+/// Decodes a captured PDF, or `None` when it is not base64, too large, or not a PDF file.
+pub fn decode_captured_pdf(b64: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    // Reject before decoding: base64 is 4 bytes for every 3.
+    if b64.len() / 4 * 3 > MAX_CAPTURED_PDF + 3 {
+        return None;
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .ok()?;
+    let head = &bytes[..bytes.len().min(1024)];
+    let is_pdf = head.windows(5).any(|w| w == b"%PDF-");
+    (is_pdf && bytes.len() <= MAX_CAPTURED_PDF).then_some(bytes)
 }
 
 #[cfg(test)]

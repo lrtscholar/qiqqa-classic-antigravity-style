@@ -1,0 +1,154 @@
+// Browser build: restores the user's library from this browser at start-up and saves it again
+// whenever it changes. Saving starts only after a successful restore, so a failed or slow load
+// can never make a save delete records the browser still holds.
+
+import { setToast, state } from './app_state';
+import { shell } from './app_shell';
+import { isTauriRuntime, type DocRecord } from './bridge';
+import {
+  browserStorageAvailable,
+  loadStoredDocs,
+  mergeRestoredDocs,
+  requestPersistentStorage,
+  saveStoredDocs,
+  toStoredDoc,
+} from './browser_library_store';
+import { SEED_DOCUMENTS } from './data';
+
+const SEED_IDS = new Set(SEED_DOCUMENTS.map((d) => d.id));
+const CHECK_EVERY_MS = 5000;
+
+let restored = false;
+let lastFingerprint = '';
+let saving: Promise<void> | null = null;
+let again = false;
+let lastErrorAt = 0;
+let askedPersist = false;
+/** Ids this tab has loaded or saved; only these can be deleted by a save from this tab. */
+let knownIds = new Set<string>();
+const channel: BroadcastChannel | null = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('folio-browser-library') : null;
+
+export type BrowserLibraryStatus = 'desktop' | 'unavailable' | 'loading' | 'ready' | 'failed';
+let status: BrowserLibraryStatus = isTauriRuntime() ? 'desktop' : 'loading';
+
+export function browserLibraryStatus(): BrowserLibraryStatus {
+  return status;
+}
+
+/** The records this browser keeps: everything except the built-in sample papers. */
+export function userDocs(docs: DocRecord[] = state.docs): DocRecord[] {
+  return docs.filter((d) => !SEED_IDS.has(d.id));
+}
+
+function fingerprint(): string {
+  return JSON.stringify(userDocs().map((d) => toStoredDoc(d, false)));
+}
+
+export async function startBrowserLibrary(): Promise<void> {
+  if (isTauriRuntime()) return;
+  if (!browserStorageAvailable()) {
+    status = 'unavailable';
+    setToast('This browser cannot store data for Folio Studio, so imports last only until the tab closes.');
+    return;
+  }
+  try {
+    const { docs, skipped } = await loadStoredDocs();
+    state.docs = mergeRestoredDocs(state.docs, docs as DocRecord[]);
+    knownIds = new Set(userDocs().map((d) => d.id));
+    restored = true;
+    status = 'ready';
+    lastFingerprint = fingerprint();
+    if (docs.length || skipped) {
+      setToast(
+        `Loaded ${docs.length} reference${docs.length === 1 ? '' : 's'} saved in this browser.` +
+          (skipped ? ` ${skipped} damaged entr${skipped === 1 ? 'y was' : 'ies were'} skipped.` : '')
+      );
+      shell.renderApp();
+    }
+  } catch (err) {
+    status = 'failed';
+    setToast(
+      `This browser could not open its saved library (${err instanceof Error ? err.message : String(err)}). New imports stay only until the tab closes, and nothing saved earlier is touched.`
+    );
+    return;
+  }
+  window.setInterval(() => {
+    if (document.visibilityState === 'visible') saveBrowserLibraryIfChanged();
+  }, CHECK_EVERY_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') saveBrowserLibraryIfChanged();
+  });
+  window.addEventListener('pagehide', () => saveBrowserLibraryIfChanged());
+  // Another tab saved: take in the records it added and drop the ones it deleted.
+  channel?.addEventListener('message', (ev: MessageEvent<{ deleted?: string[] }>) => {
+    void refreshFromOtherTab(Array.isArray(ev.data?.deleted) ? ev.data.deleted : []);
+  });
+}
+
+async function refreshFromOtherTab(deleted: string[]): Promise<void> {
+  try {
+    const { docs } = await loadStoredDocs();
+    const hadUnsaved = fingerprint() !== lastFingerprint;
+    const gone = new Set(deleted);
+    const before = state.docs.length;
+    state.docs = mergeRestoredDocs(state.docs.filter((d) => !gone.has(d.id)), docs as DocRecord[]);
+    for (const d of docs) knownIds.add(d.id);
+    for (const id of gone) knownIds.delete(id);
+    // Keep unsaved edits of this tab pending; otherwise the merged list is what the browser holds.
+    if (!hadUnsaved) lastFingerprint = fingerprint();
+    if (state.docs.length !== before || gone.size) shell.renderApp();
+  } catch {
+    // The next save from this tab still writes its own records; nothing is lost.
+  }
+}
+
+/** Saves when the records differ from the last save (cheap enough to call after any change). */
+export function saveBrowserLibraryIfChanged(): void {
+  if (!restored) return;
+  if (fingerprint() === lastFingerprint) return;
+  void saveBrowserLibraryNow();
+}
+
+export function saveBrowserLibraryNow(): Promise<void> {
+  if (!restored) return Promise.resolve();
+  if (saving) {
+    again = true;
+    return saving;
+  }
+  const docs = userDocs();
+  const current = new Set(docs.map((d) => d.id));
+  const deleted = [...knownIds].filter((id) => !current.has(id));
+  const snapshot = fingerprint();
+  saving = saveStoredDocs(docs, deleted)
+    .then(async (written) => {
+      // Edits made while saving leave the fingerprint stale, so the next check saves them.
+      const unchanged = fingerprint() === snapshot;
+      for (const id of written) {
+        const d = state.docs.find((x) => x.id === id);
+        if (d) d.browserStoredPdf = true;
+      }
+      lastFingerprint = unchanged ? fingerprint() : snapshot;
+      knownIds = current;
+      channel?.postMessage({ deleted });
+      if (written.length && !askedPersist) {
+        askedPersist = true;
+        const kept = await requestPersistentStorage();
+        if (!kept) setToast('Saved in this browser. The browser may clear site data when space runs low, so export a backup now and then.');
+      }
+    })
+    .catch((err: unknown) => {
+      const now = Date.now();
+      if (now - lastErrorAt > 30000) {
+        lastErrorAt = now;
+        setToast(`Could not save your library in this browser (${err instanceof Error ? err.message : String(err)}). Your changes are still open in this tab.`);
+      }
+    })
+    .finally(() => {
+      saving = null;
+      if (again) {
+        again = false;
+        saveBrowserLibraryIfChanged();
+      }
+    });
+  return saving;
+}

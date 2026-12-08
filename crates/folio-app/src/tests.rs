@@ -204,6 +204,40 @@ fn browser_capture_http_connector_roundtrip() {
 }
 
 #[test]
+fn browser_capture_attaches_a_downloaded_pdf_and_reports_refused_ones() {
+    use base64::Engine as _;
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    let lib = engine.ensure_default_library().unwrap();
+    let pdf =
+        base64::engine::general_purpose::STANDARD.encode(b"%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF");
+    let html = base64::engine::general_purpose::STANDARD.encode(b"<html>Access denied</html>");
+    let payload = serde_json::json!({"items": [
+        {"title": "Article With PDF", "authors": ["Doe, Jane"], "date": "2021", "pdfBase64": pdf},
+        {"title": "Paywalled Article", "authors": ["Roe, Ann"], "date": "2022", "pdfBase64": html},
+        {"title": ""}
+    ]});
+    let res = connector::capture_browser_items(&mut engine, &lib.id, &payload).unwrap();
+    assert_eq!(res.saved, 2);
+    assert_eq!(res.pdfs_attached, 1);
+    assert_eq!(res.pdfs_refused, 1);
+    let with_pdf = engine
+        .store()
+        .get_document(&res.doc_ids[0])
+        .unwrap()
+        .unwrap();
+    assert_eq!(with_pdf.doc_kind, folio_model::DocKind::Pdf);
+    assert!(with_pdf.content_blake3.is_some());
+    let without = engine
+        .store()
+        .get_document(&res.doc_ids[1])
+        .unwrap()
+        .unwrap();
+    assert_eq!(without.doc_kind, folio_model::DocKind::Vanilla);
+    assert_eq!(without.title, "Paywalled Article");
+}
+
+#[test]
 fn browser_connector_refuses_websites_and_plain_form_posts() {
     use std::io::{Read, Write};
     let dir = tempfile::tempdir().unwrap();

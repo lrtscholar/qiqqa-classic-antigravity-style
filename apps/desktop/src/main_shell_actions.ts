@@ -1,4 +1,5 @@
 // Shell-level actions: BibTeX import, document extras, dock tab management, Crossref import, workspace presets and the command palette.
+import { saveBrowserLibraryIfChanged } from './browser_library';
 import { escapeHtml, setToast, state } from './app_state';
 import { setBibDetailsLookup } from './bib_details';
 import { desktopStep, invokeDesktopOrThrow, isTauriRuntime } from './bridge';
@@ -204,7 +205,11 @@ export function saveDocExtrasToStorage() {
 
 export async function persistDocMutation(doc: DocRecord, addTags: string[] = []) {
   saveDocExtrasToStorage();
-  if (!isTauriRuntime() || !state.usingNativeVaultDocs) return;
+  if (!isTauriRuntime()) {
+    saveBrowserLibraryIfChanged();
+    return;
+  }
+  if (!state.usingNativeVaultDocs) return;
   const metaSaved = await desktopStep('update_document_meta', {
     docId: doc.id,
     readingStage: doc.reading_stage,
