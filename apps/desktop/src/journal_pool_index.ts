@@ -187,12 +187,12 @@ class IndexBuilder {
     let n = 0;
     for (const [w, l] of this.lists) {
       postings.set(w, Uint32Array.from(l));
-      if (++n % 256 === 0) yield;
+      if (++n % 64 === 0) yield;
     }
     const counts = new Map<string, { idx: Uint32Array; n: Uint16Array }>();
     for (const [w, l] of this.countLists) {
       counts.set(w, { idx: Uint32Array.from(l.idx), n: Uint16Array.from(l.n, (x) => Math.min(x, 65535)) });
-      if (++n % 256 === 0) yield;
+      if (++n % 64 === 0) yield;
     }
     const vocab = yield* sortedInSteps([...postings.keys()]);
     return {
@@ -232,7 +232,7 @@ function* sortedInSteps(words: string[]): Generator<void, string[]> {
       let k = 0;
       while (i < a.length && j < b.length) {
         out[k++] = a[i] <= b[j] ? a[i++] : b[j++];
-        if ((k & 4095) === 0) yield;
+        if ((k & 1023) === 0) yield;
       }
       while (i < a.length) out[k++] = a[i++];
       while (j < b.length) out[k++] = b[j++];

@@ -17,7 +17,7 @@ import {
   formatPoolAsCsv,
   formatPoolAsRis,
 } from './journal_pool_export';
-import { saveJournalAlertsState, saveJournalAlertsStateSoon } from './journal_pool_state';
+import { saveJournalAlertsState, saveJournalQuerySoon } from './journal_pool_state';
 import { formatWeeklyDigestMarkdown, weeklyDigest } from './journal_radar';
 import {
   describePoolSyncFailure,
@@ -71,7 +71,7 @@ export function wireJournalAlerts({
   searchEl?.addEventListener('input', () => {
     const pos = searchEl.selectionStart ?? searchEl.value.length;
     st.searchQuery = searchEl.value;
-    saveJournalAlertsStateSoon(st);
+    saveJournalQuerySoon(st);
     renderInstant();
     const nextEl = container.querySelector<HTMLInputElement>('#jw-instant-search');
     if (nextEl) {

@@ -531,3 +531,36 @@ fn a_local_tag_add_is_not_undone_by_an_older_removal_from_another_device() {
             .any(|(n, _, _)| n == "theory")
     );
 }
+
+#[test]
+fn a_downloaded_open_access_file_is_attached_only_when_it_is_a_pdf() {
+    let (_dir, mut engine, lib) = engine();
+    let doc = engine
+        .create_vanilla_reference(&lib, "Open Paper", "Lee, A.", Some(2024), "", None, "")
+        .unwrap();
+    let page = b"<!DOCTYPE html><html><body>Sign in to read</body></html>";
+    assert!(
+        engine
+            .attach_downloaded_pdf(&doc.id, "open.pdf", page)
+            .is_err()
+    );
+    let too_big = {
+        let mut v = b"%PDF-1.7\n".to_vec();
+        v.resize(crate::connector::MAX_CAPTURED_PDF + 1, b' ');
+        v
+    };
+    assert!(
+        engine
+            .attach_downloaded_pdf(&doc.id, "open.pdf", &too_big)
+            .is_err()
+    );
+    let still = engine
+        .store()
+        .get_document(&doc.id)
+        .unwrap()
+        .expect("record kept");
+    assert_eq!(
+        still.title, "Open Paper",
+        "the record is kept when the file is refused"
+    );
+}
