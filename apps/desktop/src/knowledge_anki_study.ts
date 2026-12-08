@@ -1,0 +1,242 @@
+// Anki studio wiring: keyboard shortcuts, deck tree, cram mode and the study session buttons.
+
+import type { SrsCardItem } from './bridge';
+import type { FsrsRating } from './fsrs6_core';
+import { saveSuiteState } from './knowledge_state';
+import type {
+  AnkiFlagColor,
+  AnkiSubView,
+  AnkiSuiteState,
+  KnowledgeSuiteCtx,
+  PersistedKnowledgeSuitesState,
+} from './knowledge_types';
+import { ankiUi } from './knowledge_anki_ui_state';
+import { todayIsoDate } from './knowledge_util';
+import { cardBelongsToDeckFilter } from './knowledge_anki_render';
+
+export function wireAnkiStudyControls({
+  anki,
+  applyRatingToCurrentCard,
+  ctx,
+  currentStudyCard,
+  host,
+  isRevealed,
+  rerender,
+  state,
+  undoLastAnkiRating,
+}: {
+  anki: AnkiSuiteState;
+  applyRatingToCurrentCard: (rating: FsrsRating) => void;
+  ctx: KnowledgeSuiteCtx;
+  currentStudyCard: SrsCardItem;
+  host: HTMLElement;
+  isRevealed: boolean;
+  rerender: () => void;
+  state: PersistedKnowledgeSuitesState;
+  undoLastAnkiRating: () => void;
+}) {
+  // --- Wire Anki Studio Event Handlers & Keyboard Shortcuts ---
+
+  if (ankiUi.cleanupWindowKeydown) {
+    ankiUi.cleanupWindowKeydown();
+    ankiUi.cleanupWindowKeydown = null;
+  }
+
+  if (anki.subView === 'study') {
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (!host.isConnected || state.activeSubSuite !== 'anki' || anki.subView !== 'study') return;
+      const activeTag = (document.activeElement?.tagName || '').toUpperCase();
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag)) return;
+
+      if ((ev.key === ' ' || ev.key === 'Enter') && currentStudyCard && !isRevealed) {
+        ev.preventDefault();
+        ankiUi.studyAnswerRevealedCardId = currentStudyCard.id;
+        rerender();
+      } else if (isRevealed && ['1', '2', '3', '4'].includes(ev.key)) {
+        ev.preventDefault();
+        applyRatingToCurrentCard(parseInt(ev.key, 10) as FsrsRating);
+      } else if (ev.key.toLowerCase() === 'z' && ankiUi.ankiUndoStack.length > 0) {
+        ev.preventDefault();
+        undoLastAnkiRating();
+      } else if (ev.key.toLowerCase() === 'b' && currentStudyCard) {
+        ev.preventDefault();
+        host.querySelector<HTMLButtonElement>('#ank-bury-btn')?.click();
+      } else if (ev.key.toLowerCase() === 's' && currentStudyCard) {
+        ev.preventDefault();
+        host.querySelector<HTMLButtonElement>('#ank-suspend-btn')?.click();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    ankiUi.cleanupWindowKeydown = () => window.removeEventListener('keydown', onKeyDown);
+  }
+
+  // Deck Tree & Sub-Views
+  host.querySelectorAll<HTMLElement>('[data-ank-select-deck]').forEach((el) => {
+    el.addEventListener('click', () => {
+      anki.selectedDeck = el.dataset.ankSelectDeck || 'ALL';
+      ankiUi.studyAnswerRevealedCardId = null;
+      saveSuiteState(state);
+      rerender();
+    });
+  });
+
+  host.querySelector('#ank-new-subdeck')?.addEventListener('click', () => {
+    const path = window.prompt(
+      'Enter Deck or Hierarchical Subdeck Name (use Parent::Child):',
+      'Research::Causal Inference::IV'
+    );
+    if (path?.trim()) {
+      const clean = path.trim();
+      if (!anki.decks.includes(clean)) anki.decks.push(clean);
+      anki.selectedDeck = clean;
+      saveSuiteState(state);
+      ctx.onToast(`Created deck "${clean}"`);
+      rerender();
+    }
+  });
+
+  host.querySelectorAll<HTMLElement>('[data-ank-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      anki.subView = btn.dataset.ankView as AnkiSubView;
+      saveSuiteState(state);
+      rerender();
+    });
+  });
+
+  // Desired Retention Slider
+  const retSlider = host.querySelector<HTMLInputElement>('#ank-retention-slider');
+  retSlider?.addEventListener('change', () => {
+    anki.desiredRetention = Math.max(0.75, Math.min(0.97, parseInt(retSlider.value, 10) / 100));
+    saveSuiteState(state);
+    rerender();
+  });
+
+  // Cram / Filtered Exam Mode
+  const launchCramSession = () => {
+    const tagSel = host.querySelector<HTMLSelectElement>('#ank-cram-tag')?.value ?? anki.cramTag;
+    const leechOnly =
+      host.querySelector<HTMLInputElement>('#ank-cram-leeches')?.checked ?? anki.cramLeechesOnly;
+    anki.cramTag = tagSel;
+    anki.cramLeechesOnly = leechOnly;
+
+    const matching = anki.cards.filter((c) => {
+      if (!cardBelongsToDeckFilter(c, anki.selectedDeck)) return false;
+      const m = anki.cardMeta[c.id];
+      if (leechOnly && (c.lapses ?? 0) < 4) return false;
+      if (tagSel && !(m?.tags || []).includes(tagSel)) return false;
+      return true;
+    });
+
+    if (matching.length === 0) {
+      ctx.onToast('No cards match those Cram filters.');
+      return;
+    }
+    anki.cramQueueIds = matching.map((c) => c.id);
+    anki.cramActive = true;
+    anki.subView = 'study';
+    ankiUi.studyAnswerRevealedCardId = null;
+    saveSuiteState(state);
+    ctx.onToast(`Started Custom Cram Session with ${matching.length} card(s).`);
+    rerender();
+  };
+
+  host.querySelector('#ank-start-cram')?.addEventListener('click', launchCramSession);
+  host.querySelector('#ank-empty-start-cram')?.addEventListener('click', launchCramSession);
+  host.querySelector('#ank-stop-cram')?.addEventListener('click', () => {
+    anki.cramActive = false;
+    anki.cramQueueIds = [];
+    saveSuiteState(state);
+    rerender();
+  });
+
+  host.querySelector('#ank-empty-go-create')?.addEventListener('click', () => {
+    anki.subView = 'create';
+    saveSuiteState(state);
+    rerender();
+  });
+
+  // Study Session Buttons
+  host.querySelector('#ank-show-answer')?.addEventListener('click', () => {
+    if (currentStudyCard) {
+      ankiUi.studyAnswerRevealedCardId = currentStudyCard.id;
+      rerender();
+    }
+  });
+
+  host.querySelectorAll<HTMLElement>('[data-ank-rate]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const r = parseInt(btn.dataset.ankRate || '3', 10) as FsrsRating;
+      applyRatingToCurrentCard(r);
+    });
+  });
+
+  host.querySelector('#ank-undo-btn')?.addEventListener('click', undoLastAnkiRating);
+
+  host.querySelector('#ank-bury-btn')?.addEventListener('click', () => {
+    if (!currentStudyCard) return;
+    const meta = anki.cardMeta[currentStudyCard.id] ?? {
+      tags: [],
+      flag: 'none',
+      suspended: false,
+      buriedUntilDay: null,
+      createdAtMs: Date.now(),
+    };
+    meta.buriedUntilDay = todayIsoDate();
+    anki.cardMeta[currentStudyCard.id] = meta;
+    if (anki.cramActive) {
+      anki.cramQueueIds = anki.cramQueueIds.filter((id) => id !== currentStudyCard.id);
+    }
+    ankiUi.studyAnswerRevealedCardId = null;
+    saveSuiteState(state);
+    ctx.onToast('Buried card until tomorrow.');
+    rerender();
+  });
+
+  host.querySelector('#ank-suspend-btn')?.addEventListener('click', () => {
+    if (!currentStudyCard) return;
+    const meta = anki.cardMeta[currentStudyCard.id] ?? {
+      tags: [],
+      flag: 'none',
+      suspended: false,
+      buriedUntilDay: null,
+      createdAtMs: Date.now(),
+    };
+    meta.suspended = true;
+    anki.cardMeta[currentStudyCard.id] = meta;
+    if (anki.cramActive) {
+      anki.cramQueueIds = anki.cramQueueIds.filter((id) => id !== currentStudyCard.id);
+    }
+    ankiUi.studyAnswerRevealedCardId = null;
+    saveSuiteState(state);
+    ctx.onToast('Suspended card (can be unsuspended in Browser).');
+    rerender();
+  });
+
+  host.querySelector<HTMLSelectElement>('#ank-flag-select')?.addEventListener('change', (ev) => {
+    if (!currentStudyCard) return;
+    const meta = anki.cardMeta[currentStudyCard.id] ?? {
+      tags: [],
+      flag: 'none',
+      suspended: false,
+      buriedUntilDay: null,
+      createdAtMs: Date.now(),
+    };
+    meta.flag = (ev.target as HTMLSelectElement).value as AnkiFlagColor;
+    anki.cardMeta[currentStudyCard.id] = meta;
+    saveSuiteState(state);
+    rerender();
+  });
+
+  host.querySelector('#ank-open-source-pdf')?.addEventListener('click', () => {
+    if (!currentStudyCard) return;
+    const meta = anki.cardMeta[currentStudyCard.id];
+    let docId = meta?.docId;
+    let page = meta?.docPage;
+    if (!docId && currentStudyCard.source_anchor_id) {
+      const [dPart, pPart] = currentStudyCard.source_anchor_id.split('#p=');
+      docId = dPart;
+      page = pPart ? parseInt(pPart, 10) : undefined;
+    }
+    if (docId) ctx.onOpenDoc(docId, page);
+  });
+}
