@@ -3,6 +3,8 @@
 import { localYmd } from './date_local';
 import { RESEARCH_FIELDS, type PoolRankFilter, type ResearchFieldId } from './journal_alerts';
 import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
+import { migrateCardOrder, normalizeSpan, type HomeCardSpan } from './home_card_layout';
+import { defaultTodoSyncState, normalizeTodoSyncState, type TodoSyncState } from './home_todo_sync';
 
 // ============================================================================
 // Persistent Home Hub State (Quotes, 3D Shelf/Workbenches, To-Dos, Velocity & ABDC Pool)
@@ -14,7 +16,8 @@ export type HomeHubCardId =
   | 'libraries'
   | 'todos'
   | 'velocity'
-  | 'journal_watch';
+  | 'journal_watch'
+  | 'parking';
 
 export interface ResearchQuote {
   id: string;
@@ -84,12 +87,16 @@ export interface ResearchTodoItem {
   dueDate: string;
   linkedCitekeys: string[];
   createdAt: string;
+  /** The board column when synced with the Notion "Research To-Dos" Kanban (e.g. "In Progress"). */
+  kanbanStatus?: string;
+  /** The board's own priority label (e.g. "Critical"), kept while it agrees with `priority`. */
+  notionPriority?: string;
 }
 
 export interface HomeHubPersistedState {
   cardOrder: HomeHubCardId[];
   hiddenCards: HomeHubCardId[];
-  cardSpans: Record<HomeHubCardId, 6 | 12>;
+  cardSpans: Record<HomeHubCardId, HomeCardSpan>;
   quoteIdx: number;
   bookmarkedQuoteIds: string[];
   showSavedQuotesOnly: boolean;
@@ -103,6 +110,30 @@ export interface HomeHubPersistedState {
   homeJournalRank: PoolRankFilter;
   homeJournalQuery: string;
   showHome3dShelf: boolean;
+  /** Two-way sync of `todos` with the Notion "Research To-Dos" board. */
+  todoSync: TodoSyncState;
+}
+
+/** Default card order (Classic Qiqqa start page: libraries with the reading queue first). */
+export const DEFAULT_CARD_ORDER: HomeHubCardId[] = [
+  'libraries',
+  'todos',
+  'velocity',
+  'quotes',
+  'parking',
+  'workbenches',
+  'journal_watch',
+];
+
+export function defaultCardSpans(): Record<HomeHubCardId, HomeCardSpan> {
+  return { quotes: 8, parking: 4, workbenches: 12, libraries: 12, todos: 6, velocity: 6, journal_watch: 12 };
+}
+
+function normalizeSpans(saved: unknown): Record<HomeHubCardId, HomeCardSpan> {
+  const out = defaultCardSpans();
+  const rec = saved && typeof saved === 'object' && !Array.isArray(saved) ? (saved as Record<string, unknown>) : {};
+  for (const id of DEFAULT_CARD_ORDER) if (id in rec) out[id] = normalizeSpan(rec[id], out[id]);
+  return out;
 }
 
 const HOME_HUB_STORAGE_KEY = 'folio_home_hub_v10';
@@ -129,17 +160,9 @@ export function loadHomeHubState(): HomeHubPersistedState {
     (Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000
   );
   const def: HomeHubPersistedState = {
-    // Classic Qiqqa start page: libraries (with the reading queue) first; quotes, Focus Sprint and Cover-Flow follow.
-    cardOrder: ['libraries', 'todos', 'velocity', 'quotes', 'workbenches', 'journal_watch'],
+    cardOrder: [...DEFAULT_CARD_ORDER],
     hiddenCards: [],
-    cardSpans: {
-      quotes: 12,
-      workbenches: 12,
-      libraries: 12,
-      todos: 6,
-      velocity: 6,
-      journal_watch: 12,
-    },
+    cardSpans: defaultCardSpans(),
     quoteIdx: dayOfYear % RESEARCH_WISDOM_QUOTES.length,
     bookmarkedQuoteIds: [],
     showSavedQuotesOnly: false,
@@ -154,6 +177,7 @@ export function loadHomeHubState(): HomeHubPersistedState {
     homeJournalRank: 'ALL',
     homeJournalQuery: '',
     showHome3dShelf: true,
+    todoSync: defaultTodoSyncState(),
   };
   try {
     const raw = readLocal(HOME_HUB_STORAGE_KEY) ?? readLocal(LEGACY_HOME_HUB_KEY);
@@ -161,13 +185,7 @@ export function loadHomeHubState(): HomeHubPersistedState {
     const parsed = JSON.parse(raw) as Partial<HomeHubPersistedState>;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a Start page state');
     const sameDay = !parsed.focusDateYmd || parsed.focusDateYmd === todayYmd;
-    const order =
-      Array.isArray(parsed.cardOrder) && parsed.cardOrder.length > 0
-        ? [...parsed.cardOrder]
-        : [...def.cardOrder];
-    if (!order.includes('workbenches')) {
-      order.splice(1, 0, 'workbenches');
-    }
+    const order = migrateCardOrder(parsed.cardOrder, DEFAULT_CARD_ORDER);
     const validField =
       parsed.homeJournalField === 'ALL_FIELDS' ||
       RESEARCH_FIELDS.some((f) => f.id === parsed.homeJournalField)
@@ -185,9 +203,12 @@ export function loadHomeHubState(): HomeHubPersistedState {
         ? (parsed.focusSessionsCompleted ?? def.focusSessionsCompleted)
         : 0,
       cardOrder: order,
-      hiddenCards: Array.isArray(parsed.hiddenCards) ? parsed.hiddenCards : [],
-      cardSpans: { ...def.cardSpans, ...(parsed.cardSpans ?? {}) },
+      hiddenCards: Array.isArray(parsed.hiddenCards)
+        ? parsed.hiddenCards.filter((id) => DEFAULT_CARD_ORDER.includes(id))
+        : [],
+      cardSpans: normalizeSpans(parsed.cardSpans),
       todos: Array.isArray(parsed.todos) ? dropSeededTodos(parsed.todos) : def.todos,
+      todoSync: normalizeTodoSyncState(parsed.todoSync),
       bookmarkedQuoteIds: Array.isArray(parsed.bookmarkedQuoteIds)
         ? parsed.bookmarkedQuoteIds
         : def.bookmarkedQuoteIds,
@@ -201,6 +222,7 @@ export function loadHomeHubState(): HomeHubPersistedState {
   }
 }
 
-export function saveHomeHubState(st: HomeHubPersistedState) {
-  saveLocalJson(HOME_HUB_STORAGE_KEY, st, 'the Start page settings');
+/** Saves the Home state; false (and the user is told) when the write failed. */
+export function saveHomeHubState(st: HomeHubPersistedState): boolean {
+  return saveLocalJson(HOME_HUB_STORAGE_KEY, st, 'the Start page settings');
 }
