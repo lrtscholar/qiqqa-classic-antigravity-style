@@ -70,7 +70,7 @@
     "knowledge_obsidian.ts": 1,
     "knowledge_obsidian_wiring.ts": 1,
     "knowledge_productivity_suites.ts": 3,
-    "library_pro.ts": 2,
+    "library_pro.ts": 1,
     "main_app_render.ts": 1,
     "main_ink_view.ts": 2,
     "main_native.ts": 1,
@@ -124,7 +124,6 @@
     "split_workspace.ts": 2,
     "studio_vault.ts": 1,
     "suite_loader.ts": 2,
-    "synthesis_matrix.ts": 1,
     "synthetic_pdf.ts": 2,
     "ui_customization.ts": 3,
     "ui_modal.ts": 1

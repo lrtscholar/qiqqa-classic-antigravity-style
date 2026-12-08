@@ -77,6 +77,7 @@ import { installSvgTextScaler } from './svg_text_scale';
 import { flashProvenanceRect, installResearchBus, rebaselineResearchGraph } from './research_bus';
 import { renderApp } from './main_app_render';
 import { handleGlobalKeydown, rewriteCitekeyInMemory } from './main_shortcuts';
+import { installClipStackCapture } from './main_clip_stack';
 import { renderWorkspace } from './main_workspace';
 import {
   applyNamedLayoutNow,
@@ -180,6 +181,7 @@ if (isPortalWindowMode()) {
   void mountTearOffPortalWindow();
 } else {
   window.addEventListener('keydown', handleGlobalKeydown);
+  installClipStackCapture();
 
   setupGlobalDragAndDrop();
   installSvgTextScaler();

@@ -42,7 +42,8 @@ export type DockTabKind =
   | 'knowledge_suite'
   | 'office_stats'
   | 'open_discovery'
-  | 'submission_desk';
+  | 'submission_desk'
+  | 'clipboard';
 
 export interface DockTab {
   id: string;

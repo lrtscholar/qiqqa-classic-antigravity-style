@@ -283,6 +283,14 @@
   flex-basis: 100%;
 }
 .q-todo-removed summary {
+  display: list-item;
   cursor: pointer;
   color: var(--q-muted);
+  min-height: 24px;
+  line-height: 24px;
+}
+
+/* Quote card actions wrap as whole buttons in a narrow (split) Home pane, never mid-label. */
+.sp-q-actions .aug-small-btn {
+  white-space: nowrap;
 }

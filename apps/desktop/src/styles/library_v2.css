@@ -1,0 +1,59 @@
+/* v2.0 library catalog: density, table view, nested tag tree, drag-and-drop targets, dialogs. */
+
+.q-catalog-listview.q-density-compact .q-cat-item { padding: 1px 6px; gap: 4px; }
+.q-catalog-listview.q-density-compact .q-cat-center { gap: 0; }
+.q-catalog-listview.q-density-spacious .q-cat-item { padding: 10px 8px; }
+.q-catalog-listview.q-density-spacious .q-cat-center { gap: 5px; }
+
+.q-lib-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: max(11px, calc(11.5px * var(--q-fs, 1))); }
+.q-lib-table thead th {
+  position: sticky; top: 0; z-index: 1; background: var(--q-light); color: var(--q-text);
+  border-bottom: 1px solid var(--q-veryverydark); text-align: left; padding: 0; font-weight: 700;
+}
+.q-lib-th-btn {
+  display: block; width: 100%; min-height: 24px; padding: 4px 6px; text-align: left; border: none; background: transparent;
+  color: inherit; font: inherit; font-weight: 700; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+span.q-lib-th-btn { cursor: grab; }
+.q-lib-th.drop-target { box-shadow: inset 3px 0 0 var(--q-link); }
+.q-lib-th-chk, .q-lib-td-chk { width: 30px; text-align: center; }
+.q-lib-th-title { width: auto; }
+.q-lib-table td { padding: 3px 6px; border-bottom: 1px solid var(--q-verydark); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-lib-table.q-density-compact td { padding: 0 6px; }
+.q-lib-table.q-density-spacious td { padding: 8px 6px; }
+.q-lib-row { background: var(--q-surface); }
+.q-lib-row:nth-child(even) { background: var(--q-verylight); }
+.q-lib-row:hover { background: var(--q-base); }
+.q-lib-row.selected { background: var(--q-verydark); }
+.q-lib-td-title { font-weight: 700; width: 34%; }
+.q-lib-td-year, .q-lib-td-pages, .q-lib-td-rating { width: 64px; }
+
+.tag-tree-row { display: flex; align-items: center; gap: 2px; }
+.tag-tree-row .explorer-item { flex: 1; min-width: 0; }
+.tag-tree-toggle {
+  flex: 0 0 24px; width: 24px; min-height: 24px; border: none; background: transparent; color: var(--q-text);
+  cursor: pointer; font-size: 12px; padding: 0;
+}
+.explorer-drop-hint { font-size: 11px; color: var(--q-muted); padding: 3px 8px; }
+
+body.lc-dragging-docs [data-drop-tag],
+body.lc-dragging-docs [data-drop-stage] { outline: 1px dashed var(--q-link); outline-offset: -2px; }
+.drop-target { background: var(--q-base) !important; outline: 2px solid var(--q-link) !important; outline-offset: -2px; }
+.lc-drag-ghost {
+  position: fixed; top: -100px; left: -100px; padding: 4px 8px; border-radius: 4px;
+  background: var(--q-surface); color: var(--q-text); border: 1px solid var(--q-veryverydark); font-size: 12px; max-width: 320px;
+}
+
+.lc-view-popover { background: var(--q-surface); color: var(--q-text); border: 1px solid var(--q-veryverydark); border-radius: 5px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22); }
+.lc-view-popover label { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; }
+
+.lc-form-grid { display: grid; grid-template-columns: max-content 1fr; gap: 6px 10px; align-items: center; }
+.lc-form-grid input, .lc-form-grid select { min-height: 26px; padding: 2px 6px; }
+.lc-chip {
+  display: inline-block; margin: 0 4px 4px 0; padding: 1px 7px; border-radius: 10px;
+  background: var(--q-light); border: 1px solid var(--q-verydark); font-size: 12px;
+}
+.q-merge-table input[type='radio'] { margin-top: 3px; }
+/* Fixed row height so the windowed table's spacer rows line up with real rows. */
+.q-lib-table tbody tr.q-lib-row { height: var(--q-lib-row-h, 28px); }
+.q-lib-table tbody tr.q-lib-spacer td { padding: 0; border: none; }

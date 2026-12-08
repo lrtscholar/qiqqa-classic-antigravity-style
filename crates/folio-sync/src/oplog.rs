@@ -74,18 +74,38 @@ impl OpLogDir {
         self.ops_dir.join(format!("ops-{device_id}.zlog"))
     }
 
-    /// Appends a batch of ops strictly to this device's own log file.
+    /// This device's log of extension ops (`opsx-<device_id>.zlog`), which builds up to v1.1
+    /// never list, so ops they can't decode never stall their replay.
+    pub fn ext_log_path(&self, device_id: &str) -> PathBuf {
+        self.ops_dir.join(format!("opsx-{device_id}.zlog"))
+    }
+
+    /// Appends a batch of ops strictly to this device's own log files: core ops to `ops-`,
+    /// extension ops to `opsx-`. `Unknown` ops are never written. Returns the core log length.
     pub fn append_batch(&self, device_id: &str, entries: &[OpLogEntry]) -> Result<u64> {
-        if entries.is_empty() {
-            return Ok(0);
+        let (ext, core): (Vec<OpLogEntry>, Vec<OpLogEntry>) = entries
+            .iter()
+            .filter(|e| !matches!(e.payload, OpPayload::Unknown))
+            .cloned()
+            .partition(|e| e.payload.is_extension());
+        if !ext.is_empty() {
+            Self::append_frame(&self.ext_log_path(device_id), &ext)?;
         }
-        let path = self.device_log_path(device_id);
+        if core.is_empty() {
+            return Ok(fs::metadata(self.device_log_path(device_id))
+                .map(|m| m.len())
+                .unwrap_or(0));
+        }
+        Self::append_frame(&self.device_log_path(device_id), &core)
+    }
+
+    fn append_frame(path: &Path, entries: &[OpLogEntry]) -> Result<u64> {
         let json = serde_json::to_vec(entries)?;
         let compressed = zstd::encode_all(json.as_slice(), 3)?;
         let hash = blake3::hash(&compressed);
         let checksum = u32::from_le_bytes(hash.as_bytes()[0..4].try_into().unwrap());
 
-        let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
+        let mut file = OpenOptions::new().create(true).append(true).open(path)?;
         file.write_all(&(compressed.len() as u32).to_le_bytes())?;
         file.write_all(&checksum.to_le_bytes())?;
         file.write_all(&compressed)?;
@@ -136,6 +156,22 @@ impl OpLogDir {
         Ok((out, cursor))
     }
 
+    /// Lists all `opsx-<device_id>.zlog` extension logs in the directory.
+    pub fn list_ext_logs(&self) -> Result<Vec<(String, PathBuf)>> {
+        let mut out = Vec::new();
+        for entry in fs::read_dir(&self.ops_dir)? {
+            let path = entry?.path();
+            if let Some(name) = path.file_name().and_then(|s| s.to_str())
+                && let Some(rest) = name.strip_prefix("opsx-")
+                && let Some(dev_id) = rest.strip_suffix(".zlog")
+            {
+                out.push((dev_id.to_string(), path));
+            }
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(out)
+    }
+
     /// Lists all `ops-<device_id>.zlog` files in the directory.
     pub fn list_device_logs(&self) -> Result<Vec<(String, PathBuf)>> {
         let mut out = Vec::new();
@@ -158,9 +194,25 @@ impl OpLogDir {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SyncReport {
     pub devices_scanned: usize,
+    /// Ops applied for the first time (ops re-applied after a hold are not counted again).
     pub ops_applied: usize,
     pub latest_hlc: Option<String>,
+    /// Devices whose newer changes are waiting for a paper that hasn't synced here yet.
+    #[serde(default)]
+    pub held_logs: Vec<String>,
+    /// Ops skipped because their paper still hadn't arrived after the hold limit.
+    #[serde(default)]
+    pub skipped_ops: usize,
+    /// Ops this build's database rejected (for example a value a newer build allows). They are
+    /// skipped so one op from a newer peer cannot stop sync forever.
+    #[serde(default)]
+    pub ops_skipped: usize,
 }
+
+/// How long an extension log waits for a missing document before its ops naming that document
+/// are skipped: whichever comes first of this many replay passes or this much time.
+pub const SYNC_HOLD_MAX_PASSES: u32 = 20;
+pub const SYNC_HOLD_MAX_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// Replays all unread peer op-log frames in deterministic HLC order into `StudioStore`.
 pub fn replay_ops_into_store(
@@ -168,11 +220,18 @@ pub fn replay_ops_into_store(
     store: &StudioStore,
     clock: &mut HlcClock,
 ) -> Result<SyncReport> {
-    let logs = ops_dir.list_device_logs()?;
-    let mut all_ops: Vec<OpLogEntry> = Vec::new();
-    let mut updated_watermarks: Vec<(String, u64, String)> = Vec::new();
+    let mut logs = ops_dir.list_device_logs()?;
+    let core_count = logs.len();
+    logs.extend(
+        ops_dir
+            .list_ext_logs()?
+            .into_iter()
+            .map(|(dev, path)| (ext_watermark_key(&dev), path)),
+    );
+    let mut all_ops: Vec<(usize, OpLogEntry)> = Vec::new();
+    let mut updated_watermarks: Vec<(usize, u64, String)> = Vec::new();
 
-    for (dev_id, path) in &logs {
+    for (idx, (dev_id, path)) in logs.iter().enumerate() {
         let (last_offset, last_hlc) = store.get_sync_watermark(dev_id)?;
         let (entries, new_offset) = ops_dir.read_frames_from(path, last_offset)?;
         if !entries.is_empty() {
@@ -181,30 +240,131 @@ pub fn replay_ops_into_store(
                 .map(|e| e.hlc.to_sortable_string())
                 .max()
                 .unwrap_or(last_hlc);
-            updated_watermarks.push((dev_id.clone(), new_offset, max_hlc));
-            all_ops.extend(entries);
+            updated_watermarks.push((idx, new_offset, max_hlc));
+            all_ops.extend(entries.into_iter().map(|e| (idx, e)));
         }
     }
 
     // Total deterministic HLC order guarantees identical materialized state on every device.
-    all_ops.sort_by(|a, b| a.hlc.cmp(&b.hlc));
+    all_ops.sort_by(|a, b| a.1.hlc.cmp(&b.1.hlc));
 
+    // A shared folder can deliver a device's extension log before its core log. An extension
+    // op whose document hasn't arrived yet holds its log back: the rest of that log waits and
+    // its watermark stays put, so the next pass (with the document present) applies it. Ops
+    // already applied from a held log are applied again then, which is harmless: every op is
+    // an idempotent upsert or a last-writer-wins tag change. A log held past the limit stops
+    // waiting: ops naming a still-missing document are skipped and the rest apply.
+    let now = folio_model::now_ms();
+    let mut holds: std::collections::HashMap<usize, (i64, u32, String)> =
+        std::collections::HashMap::new();
+    for (idx, (key, _)) in logs.iter().enumerate().skip(core_count) {
+        if let Some(h) = store.get_sync_hold(key)? {
+            holds.insert(idx, h);
+        }
+    }
+    let expired = |idx: usize| {
+        holds.get(&idx).is_some_and(|(first, passes, _)| {
+            *passes >= SYNC_HOLD_MAX_PASSES || now - *first >= SYNC_HOLD_MAX_MS
+        })
+    };
+    let mut held: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let mut applied_upto: std::collections::HashMap<usize, String> =
+        std::collections::HashMap::new();
     let mut latest_hlc = None;
-    for op in &all_ops {
+    let mut applied = 0;
+    let mut skipped = 0;
+    let mut ops_skipped = 0usize;
+    for (idx, op) in &all_ops {
+        if held.contains(idx) {
+            continue;
+        }
+        if *idx >= core_count && !ext_op_ready(store, op)? {
+            if expired(*idx) {
+                skipped += 1;
+                continue;
+            }
+            held.insert(*idx);
+            continue;
+        }
         clock.observe(&op.hlc);
-        apply_op(store, op)?;
-        latest_hlc = Some(op.hlc.to_sortable_string());
+        let hlc = op.hlc.to_sortable_string();
+        let seen = holds.get(idx).map(|h| h.2.as_str()).unwrap_or("");
+        let first_time = hlc.as_str() > seen;
+        match apply_op(store, op) {
+            Ok(()) => {
+                if first_time {
+                    applied += 1;
+                }
+            }
+            Err(e) if is_check_violation(&e) => {
+                if first_time {
+                    ops_skipped += 1;
+                    eprintln!("folio-sync: skipped op {hlc} that this database rejects: {e}");
+                }
+            }
+            Err(e) => return Err(e),
+        }
+        if *idx >= core_count {
+            applied_upto.insert(*idx, hlc.clone());
+        }
+        latest_hlc = Some(hlc);
     }
 
-    for (dev_id, offset, max_hlc) in updated_watermarks {
-        store.set_sync_watermark(&dev_id, offset, &max_hlc)?;
+    for (idx, offset, max_hlc) in updated_watermarks {
+        if !held.contains(&idx) {
+            store.set_sync_watermark(&logs[idx].0, offset, &max_hlc)?;
+        }
+    }
+    let mut held_logs = Vec::new();
+    for (idx, (key, _)) in logs.iter().enumerate().skip(core_count) {
+        if held.contains(&idx) {
+            let (first, passes, upto) = holds.get(&idx).cloned().unwrap_or((now, 0, String::new()));
+            let newest = applied_upto
+                .get(&idx)
+                .cloned()
+                .unwrap_or_default()
+                .max(upto);
+            store.set_sync_hold(key, first, passes + 1, &newest)?;
+            held_logs.push(key.strip_prefix("ext:").unwrap_or(key).to_string());
+        } else if holds.contains_key(&idx) {
+            store.clear_sync_hold(key)?;
+        }
     }
 
     Ok(SyncReport {
-        devices_scanned: logs.len(),
-        ops_applied: all_ops.len(),
+        devices_scanned: core_count,
+        ops_applied: applied,
         latest_hlc,
+        held_logs,
+        skipped_ops: skipped,
+        ops_skipped,
     })
+}
+
+/// Whether an extension op's document is already here (see the hold-back in replay).
+fn ext_op_ready(store: &StudioStore, op: &OpLogEntry) -> Result<bool> {
+    // A tag removal needs no document: it is recorded in the tag clock either way, so a later
+    // (older) AddTag for that document can't bring the tag back.
+    let doc = match &op.payload {
+        OpPayload::UpsertInkNotebook(nb) => nb.attached_doc_id.as_deref(),
+        _ => None,
+    };
+    Ok(match doc {
+        Some(id) => store.get_document(id)?.is_some(),
+        None => true,
+    })
+}
+
+/// Watermark key for a device's extension log (kept apart from its core log's offset).
+pub fn ext_watermark_key(device_id: &str) -> String {
+    format!("ext:{device_id}")
+}
+
+/// True for a SQLite CHECK failure: the op carries a value a newer schema allows but this
+/// database refuses, so retrying it can never succeed. Other failures (a missing foreign row,
+/// I/O) stop the sync so nothing is silently dropped.
+fn is_check_violation(e: &SyncError) -> bool {
+    matches!(e, SyncError::Store(s) if s.is_check_violation())
 }
 
 pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
@@ -219,7 +379,22 @@ pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
             kind,
             score,
         } => {
-            store.add_document_tag(&op.library_id, doc_id, name, *kind, *score)?;
+            // Manual tags are last-writer-wins by HLC against removals, whatever order the
+            // logs arrive in.
+            let hlc = op.hlc.to_sortable_string();
+            if *kind != folio_model::TagKind::Manual {
+                store.add_document_tag(&op.library_id, doc_id, name, *kind, *score)?;
+            } else if store.tag_change_is_newer(doc_id, name, &hlc)? {
+                store.add_document_tag(&op.library_id, doc_id, name, *kind, *score)?;
+                store.record_tag_change(doc_id, name, &hlc, true)?;
+            }
+        }
+        OpPayload::RemoveTag { doc_id, name } => {
+            let hlc = op.hlc.to_sortable_string();
+            if store.tag_change_is_newer(doc_id, name, &hlc)? {
+                store.remove_document_tag(doc_id, name)?;
+                store.record_tag_change(doc_id, name, &hlc, false)?;
+            }
         }
         OpPayload::UpsertAnchor(a) => store.upsert_anchor(a)?,
         OpPayload::UpsertAnnotation(a) => store.upsert_annotation(a)?,
@@ -230,7 +405,15 @@ pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
         OpPayload::UpsertSrsCard(c) => store.upsert_srs_card(c)?,
         OpPayload::RecordReviewLog(l) => store.insert_srs_review_log(l)?,
         OpPayload::UpsertCitationEdge(e) => store.upsert_citation_edge(e)?,
-        OpPayload::RecordScreeningDecision(d) => store.upsert_review_decision(d)?,
+        OpPayload::RecordScreeningDecision(d) => {
+            let at = d.decided_at_ms.unwrap_or(op.hlc.wall_ms as i64);
+            store.ensure_review_project(&d.project_id, &d.doc_id, at)?;
+            store.upsert_review_decision(d)?;
+        }
+        // Ink strokes don't sync yet, so only a notebook this device already has is updated.
+        OpPayload::UpsertInkNotebook(nb) => store.update_notebook_if_present(nb)?,
+        // Written by a newer build; nothing this build can apply.
+        OpPayload::Unknown => {}
     }
     Ok(())
 }

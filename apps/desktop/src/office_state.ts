@@ -598,7 +598,7 @@ export function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState
       convSourceKind: 'd',
       convSourceVal: 0.52,
       convSampleN: 120,
-      axialCaseNames: ['Case A (BioLab)', 'Case B (SemiFab)', 'Case C (CleanGrid)', 'Case D (CloudAI)', 'Case E (MedTech)'],
+      axialCaseNames: ['Sample case A', 'Sample case B', 'Sample case C', 'Sample case D', 'Sample case E'],
       axialRows: [
         { id: uid('ax'), firstOrderConcept: 'Engineers skip contradictory preprints under deadline pressure', secondOrderTheme: 'Informal Screening Myopia', aggregateDimension: 'Epistemic Search Friction', caseHits: [6, 4, 5, 3, 5] },
         { id: uid('ax'), firstOrderConcept: 'Spreadsheet tracking of prior effect sizes & sample sizes', secondOrderTheme: 'Precision-Weighted Appraisal', aggregateDimension: 'Codified Synthesis Routines', caseHits: [8, 9, 4, 7, 6] },

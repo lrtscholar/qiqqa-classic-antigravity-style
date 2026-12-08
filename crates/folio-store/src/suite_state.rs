@@ -52,6 +52,42 @@ impl StudioStore {
         Ok(())
     }
 
+    /// The hold on an op-log: (first held at ms, passes held, newest op HLC already applied).
+    pub fn get_sync_hold(&self, log_key: &str) -> Result<Option<(i64, u32, String)>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT first_held_ms, passes, applied_upto FROM sync_holds WHERE log_key = ?1",
+                params![log_key],
+                |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u32, r.get(2)?)),
+            )
+            .optional()?)
+    }
+
+    pub fn set_sync_hold(
+        &self,
+        log_key: &str,
+        first_held_ms: i64,
+        passes: u32,
+        applied_upto: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO sync_holds (log_key, first_held_ms, passes, applied_upto) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(log_key) DO UPDATE SET first_held_ms = excluded.first_held_ms,
+                passes = excluded.passes, applied_upto = excluded.applied_upto",
+            params![log_key, first_held_ms, i64::from(passes), applied_upto],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_sync_hold(&self, log_key: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM sync_holds WHERE log_key = ?1",
+            params![log_key],
+        )?;
+        Ok(())
+    }
+
     /// Upserts suite payloads in one transaction. Payloads whose BLAKE3 digest is unchanged are
     /// skipped so frequent autosaves stay cheap. When `prune_missing` is true, keys absent from
     /// `entries` are removed (a full snapshot replaces the previous one).

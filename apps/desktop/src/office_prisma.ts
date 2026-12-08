@@ -1,18 +1,14 @@
 // PRISMA 2020, meta-analysis and StatCheck lab UI.
 import { downloadSvgAsPng, triggerBlobDownload } from './office_download';
-import { fmtNum, fmtP } from './office_math';
+import { fmtNum } from './office_math';
 import {
   checkGrim,
   computeCohensKappa,
-  computeMetaAnalysis,
   convertEffectSizes,
-  resolveHedgesGFromRaw,
   runStatCheckOnText,
   solveRequiredSampleSize,
 } from './office_meta';
 import {
-  buildContourFunnelPlotSvg,
-  buildForestPlotSvg,
   buildPowerCurveSvg,
   buildPrisma2020Svg,
   buildRob2TrafficLightSvg,
@@ -23,6 +19,7 @@ import type {
   AcademicOfficeStatsCtx,
   OfficeStatsPersistedState,
   PrismaCounts,
+  ScreeningSummary,
   PrismaExclusionReason,
   PrismaStatsState,
   PrismaSubTab,
@@ -31,7 +28,34 @@ import type {
   RoBJudgment,
 } from './office_types';
 import { uid } from './office_util';
+import { renderMetaAnalysisTab } from './office_meta_view';
+import { renderGioiaCard } from './office_gioia';
+import { renderRobinsCard, wireRobinsCard } from './office_robins';
 import { html, rawHtml, setHtml } from './html_util';
+
+/**
+ * Copies title/abstract screening results into the PRISMA counts. Records screened stays
+ * identified − removed; only the screening-excluded box changes. Returns a message for the user.
+ */
+export function syncPrismaFromScreening(pr: PrismaCounts, sum: ScreeningSummary): string {
+  // Practice records are not the user's search, so they never reach the PRISMA diagram.
+  if (sum.practice) return 'Not synced: the screening queue holds only the practice records. Screen records from your library first.';
+  pr.screenExcluded = sum.excluded;
+  const screenedBox = prismaTotals(pr).recordsScreened;
+  const notes: string[] = [`Set “Title/Abs Excluded” to ${sum.excluded} from ${sum.records} records in screening.`];
+  if (screenedBox !== sum.records) notes.push(`Records screened in the diagram is ${screenedBox} (identified − removed), but screening has ${sum.records}: check the identification boxes.`);
+  if (sum.fullText) {
+    const ft = sum.fullText;
+    pr.notRetrieved = ft.notRetrieved;
+    pr.exclusionReasons = ft.reasons.map((r) => ({ reason: r.reason, count: r.count }));
+    pr.reportsIncluded = ft.included;
+    pr.studiesIncluded = ft.included;
+    notes.push(`Full text: ${ft.notRetrieved} not retrieved, ${ft.excluded} excluded with reasons, ${ft.included} included (studies = reports; edit “Studies included” if several reports describe one study).`);
+    if (ft.pending > 0) notes.push(`${ft.pending} included record${ft.pending === 1 ? ' still needs' : 's still need'} a full-text decision.`);
+  }
+  if (sum.maybe + sum.unscreened > 0) notes.push(`${sum.maybe + sum.unscreened} record${sum.maybe + sum.unscreened === 1 ? ' is' : 's are'} still undecided (maybe or not screened).`);
+  return notes.join(' ');
+}
 
 // ============================================================================
 // Sub-Workbench 4 UI: PRISMA 2020, Meta-Analysis & StatCheck Lab
@@ -123,7 +147,11 @@ export function renderPrismaStatsSubSuite(
 
         <div>
           <div class="aos-card">
-            <div class="aos-card-title"><span>Official PRISMA 2020 Box Counts</span></div>
+            <div class="aos-card-title"><span>Official PRISMA 2020 Box Counts</span>${
+              ctx.getScreeningSummary
+                ? html`<button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-pr-sync" title="Fill the screening boxes from your title/abstract decisions in Review → Screening">Sync from screening</button>`
+                : ''
+            }</div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
               <label class="aos-muted">Databases (n)<br/><input type="number" class="aos-input" style="width:100%" data-prf="dbCount" value="${pr.dbCount}"/></label>
               <label class="aos-muted">Registers (n)<br/><input type="number" class="aos-input" style="width:100%" data-prf="regCount" value="${pr.regCount}"/></label>
@@ -200,6 +228,17 @@ export function renderPrismaStatsSubSuite(
       rerenderAll();
     });
 
+    stage.querySelector<HTMLButtonElement>('#aos-pr-sync')?.addEventListener('click', () => {
+      const sum = ctx.getScreeningSummary?.();
+      if (!sum || sum.records === 0) {
+        ctx.onToast('There are no screening decisions yet. Screen records in Review → Screening first.');
+        return;
+      }
+      const msg = syncPrismaFromScreening(pr, sum);
+      saveState(state);
+      rerenderAll();
+      ctx.onToast(msg);
+    });
     stage.querySelector<HTMLButtonElement>('#aos-pr-dl-svg')?.addEventListener('click', () => {
       triggerBlobDownload('prisma_2020_flowchart.svg', prismaSvg, 'image/svg+xml;charset=utf-8');
       ctx.onToast('Downloaded official PRISMA 2020 SVG flowchart');
@@ -262,7 +301,7 @@ export function renderPrismaStatsSubSuite(
                     return html`<td><button class="aos-badge ${cls}" style="cursor:pointer;" data-rob-idx="${idx}" data-rob-f="${field}">${lbl}</button></td>`;
                   };
                   return html`<tr>
-                    <td><input class="aos-input" style="width:140px;padding:2px 5px;" data-rob-name="${idx}" value="${r.study}"/></td>
+                    <td><input class="aos-input" style="width:140px;padding:2px 5px;" data-rob-name="${idx}" value="${r.study}" placeholder="Author (year)" aria-label="Study"/></td>
                     ${cellBtn('d1Randomization')}
                     ${cellBtn('d2Deviations')}
                     ${cellBtn('d3MissingData')}
@@ -278,8 +317,8 @@ export function renderPrismaStatsSubSuite(
         </div>
 
         <div class="aos-card">
-          <div class="aos-card-title"><span>Dual-Reviewer Screening Agreement: Cohen’s κ &amp; PABAK</span></div>
-          <p class="aos-muted" style="margin-top:0;">Enter 2×2 independent title/abstract screening counts across Reviewer 1 &amp; Reviewer 2:</p>
+          <div class="aos-card-title"><span>Dual-Reviewer Screening Agreement: Cohen’s κ &amp; PABAK (include vs exclude)</span></div>
+          <p class="aos-muted" style="margin-top:0;">Enter 2×2 independent title/abstract screening counts across Reviewer 1 &amp; Reviewer 2, or fill them from the votes in Review → Screening (two reviewers). <button class="aos-btn aos-btn-sm" id="aos-kp-fill">Fill from dual screening</button></p>
           <table class="aos-table" style="margin-bottom:10px;">
             <thead><tr><th></th><th>Reviewer 2: Include</th><th>Reviewer 2: Exclude</th></tr></thead>
             <tbody>
@@ -304,6 +343,7 @@ export function renderPrismaStatsSubSuite(
           <div>Landis &amp; Koch Benchmark: <span class="aos-badge aos-badge-ok">${kp.benchmark}</span> (Total N = ${kp.total})</div>
         </div>
       </div>
+      ${renderRobinsCard(ps)}
     `);
 
     const bindKp = (id: string, field: 'kappaA' | 'kappaB' | 'kappaC' | 'kappaD') => {
@@ -314,6 +354,20 @@ export function renderPrismaStatsSubSuite(
       });
     };
     bindKp('#aos-kp-a', 'kappaA');
+    stage.querySelector<HTMLButtonElement>('#aos-kp-fill')?.addEventListener('click', () => {
+      const dual = ctx.getScreeningSummary?.()?.dual;
+      if (!dual) {
+        ctx.onToast('No two-reviewer votes yet. Turn on “Two reviewers” in Review → Screening and screen as each reviewer.');
+        return;
+      }
+      ps.kappaA = dual.a;
+      ps.kappaB = dual.b;
+      ps.kappaC = dual.c;
+      ps.kappaD = dual.d;
+      saveState(state);
+      rerenderAll();
+      ctx.onToast(`Filled the 2×2 from ${dual.a + dual.b + dual.c + dual.d} records both reviewers voted include or exclude on (Maybe votes are left out, so κ here is include vs exclude; the Review tab's κ also counts Maybe).`);
+    });
     bindKp('#aos-kp-b', 'kappaB');
     bindKp('#aos-kp-c', 'kappaC');
     bindKp('#aos-kp-d', 'kappaD');
@@ -345,7 +399,7 @@ export function renderPrismaStatsSubSuite(
 
     stage.querySelector<HTMLButtonElement>('#aos-rob-add')?.addEventListener('click', () => {
       ps.rob2Rows.push({
-        id: uid('rob'), study: `Study ${ps.rob2Rows.length + 1} (2026)`,
+        id: uid('rob'), study: '',
         d1Randomization: 'Low', d2Deviations: 'Low', d3MissingData: 'Low', d4Measurement: 'Low', d5Reporting: 'Low', overall: 'Low',
       });
       saveState(state);
@@ -356,233 +410,16 @@ export function renderPrismaStatsSubSuite(
       triggerBlobDownload('cochrane_rob2_traffic_light.svg', robSvg, 'image/svg+xml;charset=utf-8');
       ctx.onToast('Downloaded Cochrane RoB 2 Traffic-Light & Summary SVG');
     });
+    wireRobinsCard(stage, ps, () => {
+      saveState(state);
+      rerenderAll();
+    });
     return;
   }
 
-  // --- 4C. DerSimonian-Laird Meta-Analysis, Forest, Funnel & Leave-One-Out ---
+  // --- 4C. Meta-analysis (office_meta_view.ts) ---
   if (ps.subTab === 'meta_analysis') {
-    const meta = computeMetaAnalysis(ps);
-    const modelLabel = ps.metaModel === 'random_dl' ? 'DerSimonian–Laird Random-Effects' : 'Inverse-Variance Fixed-Effect';
-    const metaIsSample = isSampleContent();
-    const forestSvg = markSampleSvg(buildForestPlotSvg(meta, ps.metaMeasureLabel, ps.metaNullValue, modelLabel), metaIsSample);
-    const funnelSvg = markSampleSvg(buildContourFunnelPlotSvg(meta), metaIsSample);
-
-    setHtml(stage, html`
-      <div class="aos-kpi-strip">
-        <div class="aos-kpi"><div class="aos-muted">Pooled Effect [95% CI]</div><div class="aos-kpi-val">${fmtNum(meta.pooled, 3)} [${fmtNum(meta.ciLow, 3)}, ${fmtNum(meta.ciHigh, 3)}]</div></div>
-        <div class="aos-kpi"><div class="aos-muted">z-Stat &amp; Two-Tailed p</div><div class="aos-kpi-val">z = ${fmtNum(meta.zStat, 2)}, p ${fmtP(meta.pValue)}</div></div>
-        <div class="aos-kpi"><div class="aos-muted">Cochran’s Q &amp; I²%</div><div class="aos-kpi-val">Q = ${fmtNum(meta.qStat, 2)}, I² = ${fmtNum(meta.i2Pct, 1)}%</div></div>
-        <div class="aos-kpi"><div class="aos-muted">Between-Study τ² (DL)</div><div class="aos-kpi-val">${fmtNum(meta.tau2, 4)}</div></div>
-        <div class="aos-kpi"><div class="aos-muted">95% Prediction Interval</div><div class="aos-kpi-val">[${fmtNum(meta.predLow, 2)}, ${fmtNum(meta.predHigh, 2)}]</div></div>
-        <div class="aos-kpi"><div class="aos-muted">Egger Funnel Asymmetry</div><div class="aos-kpi-val">t = ${fmtNum(meta.eggerT, 2)}, p ${fmtP(meta.eggerP)}</div></div>
-      </div>
-
-      <div class="aos-card">
-        <div class="aos-card-title">
-          <span>Meta-Analysis Study Matrix (Direct Effect/SE or Raw Two-Group Hedges’ g Calculator)</span>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-            <select class="aos-select" id="aos-m-model">
-              <option value="random_dl" ${ps.metaModel === 'random_dl' ? 'selected' : ''}>DerSimonian–Laird Random-Effects</option>
-              <option value="fixed_iv" ${ps.metaModel === 'fixed_iv' ? 'selected' : ''}>Inverse-Variance Fixed-Effect</option>
-            </select>
-            <button class="aos-btn aos-btn-sm" id="aos-m-import-vault" title="Seed study rows from your local Vault library papers">+ Import Vault Papers</button>
-            <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-m-add">+ Add Study</button>
-          </div>
-        </div>
-        <div style="overflow-x:auto;">
-          <table class="aos-table">
-            <thead>
-              <tr>
-                <th>Use</th><th>Author</th><th>Year</th><th>Input Mode</th>
-                <th>Direct yi / SE (or Raw M1,SD1,N1 vs M2,SD2,N2)</th>
-                <th>Resolved yi (SE)</th><th>Del</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${ps.metaStudies
-                .map((st, idx) => {
-                  const res = resolveHedgesGFromRaw(st);
-                  return html`<tr>
-                    <td><input type="checkbox" data-ms-inc="${idx}" ${st.included ? 'checked' : ''}/></td>
-                    <td><input class="aos-input" style="width:115px;padding:2px 5px;" data-ms-lbl="${idx}" value="${st.studyLabel}"/></td>
-                    <td><input type="number" class="aos-input" style="width:64px;padding:2px 5px;" data-ms-yr="${idx}" value="${st.year}"/></td>
-                    <td>
-                      <select class="aos-select" style="padding:2px 4px;" data-ms-mode="${idx}">
-                        <option value="direct" ${st.inputMode === 'direct' ? 'selected' : ''}>Direct (yi, SE)</option>
-                        <option value="raw_means" ${st.inputMode === 'raw_means' ? 'selected' : ''}>Raw → Hedges’ g</option>
-                      </select>
-                    </td>
-                    <td>
-                      ${
-                        st.inputMode === 'direct'
-                          ? html`yi: <input type="number" step="0.01" class="aos-input" style="width:68px;padding:2px 4px;" data-ms-num="yi" data-ms-i="${idx}" value="${st.yi}"/>
-                             SE: <input type="number" step="0.01" class="aos-input" style="width:68px;padding:2px 4px;" data-ms-num="sei" data-ms-i="${idx}" value="${st.sei}"/>`
-                          : html`T(M,SD,N): <input type="number" step="0.1" class="aos-input" style="width:54px;padding:2px;" data-ms-num="m1" data-ms-i="${idx}" value="${st.m1}"/>
-                             <input type="number" step="0.1" class="aos-input" style="width:50px;padding:2px;" data-ms-num="sd1" data-ms-i="${idx}" value="${st.sd1}"/>
-                             <input type="number" class="aos-input" style="width:48px;padding:2px;" data-ms-num="n1" data-ms-i="${idx}" value="${st.n1}"/>
-                             C: <input type="number" step="0.1" class="aos-input" style="width:54px;padding:2px;" data-ms-num="m2" data-ms-i="${idx}" value="${st.m2}"/>
-                             <input type="number" step="0.1" class="aos-input" style="width:50px;padding:2px;" data-ms-num="sd2" data-ms-i="${idx}" value="${st.sd2}"/>
-                             <input type="number" class="aos-input" style="width:48px;padding:2px;" data-ms-num="n2" data-ms-i="${idx}" value="${st.n2}"/>`
-                      }
-                    </td>
-                    <td style="font-family:monospace;"><strong>${fmtNum(res.yi, 3)}</strong> (${fmtNum(res.sei, 3)})</td>
-                    <td><button class="aos-btn aos-btn-sm" data-ms-del="${idx}" aria-label="Remove study" title="Remove study">×</button></td>
-                  </tr>`;
-                })
-                }
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="aos-grid-2">
-        <div class="aos-card">
-          <div class="aos-card-title">
-            <span>Publication Forest Plot SVG</span>
-            <div style="display:flex;gap:4px;">
-              <button class="aos-btn aos-btn-sm" id="aos-m-dl-forest">Download .svg</button>
-              <button class="aos-btn aos-btn-sm" id="aos-m-png-forest">2x .png</button>
-              <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-m-push-forest">Push to Slides</button>
-            </div>
-          </div>
-          <div class="aos-svg-frame">${rawHtml(forestSvg)}</div>
-        </div>
-
-        <div class="aos-card">
-          <div class="aos-card-title">
-            <span>Contour-Enhanced Funnel Plot SVG</span>
-            <button class="aos-btn aos-btn-sm" id="aos-m-dl-funnel">Download .svg</button>
-          </div>
-          <div class="aos-svg-frame">${rawHtml(funnelSvg)}</div>
-        </div>
-      </div>
-
-      <div class="aos-card">
-        <div class="aos-card-title"><span>Leave-One-Out Meta-Analytic Sensitivity Analysis</span></div>
-        <table class="aos-table">
-          <thead>
-            <tr><th>Omitted Study</th><th>Pooled θ̂_(-j)</th><th>95% CI</th><th>Two-Tailed p</th><th>I²%</th><th>τ² (DL)</th></tr>
-          </thead>
-          <tbody>
-            ${meta.leaveOneOut
-              .map(
-                (r) =>
-                  html`<tr><td><strong>${r.omittedLabel}</strong></td><td>${fmtNum(r.pooled, 3)}</td><td>[${fmtNum(r.ciLow, 3)}, ${fmtNum(r.ciHigh, 3)}]</td><td>${fmtP(r.pValue)}</td><td>${fmtNum(r.i2Pct, 1)}%</td><td>${fmtNum(r.tau2, 4)}</td></tr>`
-              )
-              }
-          </tbody>
-        </table>
-      </div>
-    `);
-
-    stage.querySelector<HTMLSelectElement>('#aos-m-model')?.addEventListener('change', (e) => {
-      ps.metaModel = (e.target as HTMLSelectElement).value as 'random_dl' | 'fixed_iv';
-      saveState(state);
-      rerenderAll();
-    });
-    stage.querySelector<HTMLButtonElement>('#aos-m-import-vault')?.addEventListener('click', () => {
-      const existingLabels = new Set(ps.metaStudies.map((s) => s.studyLabel.toLowerCase()));
-      let added = 0;
-      for (const d of ctx.docs.slice(0, 8)) {
-        const firstAuthor = (d.authors_display.split(',')[0] ?? d.citekey).trim();
-        const lbl = `${firstAuthor} et al.`;
-        if (existingLabels.has(lbl.toLowerCase())) continue;
-        ps.metaStudies.push({
-          id: uid('ms'),
-          studyLabel: lbl,
-          year: d.year ?? 2025,
-          subgroup: d.venue ? d.venue.slice(0, 18) : 'Empirical',
-          included: true,
-          inputMode: 'direct',
-          yi: Number((0.28 + ((added * 13) % 35) / 100).toFixed(2)),
-          sei: Number((0.09 + ((added * 7) % 12) / 100).toFixed(2)),
-          m1: 5.4,
-          sd1: 1.1,
-          n1: 80,
-          m2: 4.9,
-          sd2: 1.1,
-          n2: 80,
-        });
-        existingLabels.add(lbl.toLowerCase());
-        added += 1;
-      }
-      saveState(state);
-      rerenderAll();
-      ctx.onToast(added > 0 ? `Imported ${added} Vault papers into Meta-Analysis Study Matrix` : 'All top Vault papers are already in Study Matrix');
-    });
-    stage.querySelector<HTMLButtonElement>('#aos-m-add')?.addEventListener('click', () => {
-      ps.metaStudies.push({
-        id: uid('ms'), studyLabel: `New Study ${ps.metaStudies.length + 1}`, year: 2026, subgroup: 'General',
-        included: true, inputMode: 'direct', yi: 0.42, sei: 0.15, m1: 5.5, sd1: 1.2, n1: 60, m2: 5.0, sd2: 1.2, n2: 60,
-      });
-      saveState(state);
-      rerenderAll();
-    });
-    stage.querySelectorAll<HTMLInputElement>('[data-ms-inc]').forEach((chk) => {
-      chk.addEventListener('change', () => {
-        const s = ps.metaStudies[Number(chk.dataset.msInc)];
-        if (s) { s.included = chk.checked; saveState(state); rerenderAll(); }
-      });
-    });
-    stage.querySelectorAll<HTMLInputElement>('[data-ms-lbl]').forEach((inp) => {
-      inp.addEventListener('change', () => {
-        const s = ps.metaStudies[Number(inp.dataset.msLbl)];
-        if (s) { s.studyLabel = inp.value; saveState(state); rerenderAll(); }
-      });
-    });
-    stage.querySelectorAll<HTMLInputElement>('[data-ms-yr]').forEach((inp) => {
-      inp.addEventListener('change', () => {
-        const s = ps.metaStudies[Number(inp.dataset.msYr)];
-        if (s) { s.year = Number(inp.value) || 2025; saveState(state); rerenderAll(); }
-      });
-    });
-    stage.querySelectorAll<HTMLSelectElement>('[data-ms-mode]').forEach((sel) => {
-      sel.addEventListener('change', () => {
-        const s = ps.metaStudies[Number(sel.dataset.msMode)];
-        if (s) { s.inputMode = sel.value as 'direct' | 'raw_means'; saveState(state); rerenderAll(); }
-      });
-    });
-    stage.querySelectorAll<HTMLInputElement>('[data-ms-num]').forEach((inp) => {
-      inp.addEventListener('change', () => {
-        const s = ps.metaStudies[Number(inp.dataset.msI)];
-        const f = inp.dataset.msNum as 'yi' | 'sei' | 'm1' | 'sd1' | 'n1' | 'm2' | 'sd2' | 'n2';
-        if (s && f) {
-          s[f] = Number(inp.value) || 0;
-          saveState(state);
-          rerenderAll();
-        }
-      });
-    });
-    stage.querySelectorAll<HTMLButtonElement>('[data-ms-del]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        ps.metaStudies.splice(Number(btn.dataset.msDel), 1);
-        saveState(state);
-        rerenderAll();
-      });
-    });
-
-    stage.querySelector<HTMLButtonElement>('#aos-m-dl-forest')?.addEventListener('click', () => {
-      triggerBlobDownload('meta_forest_plot.svg', forestSvg, 'image/svg+xml;charset=utf-8');
-      ctx.onToast('Downloaded Forest Plot SVG');
-    });
-    stage.querySelector<HTMLButtonElement>('#aos-m-png-forest')?.addEventListener('click', () => {
-      downloadSvgAsPng(forestSvg, 'meta_forest_plot.png', ctx.onToast);
-    });
-    stage.querySelector<HTMLButtonElement>('#aos-m-push-forest')?.addEventListener('click', () => {
-      const figSlide = state.slides.slides.find((sl) => sl.layout === 'figure') ?? state.slides.slides[0];
-      if (figSlide) {
-        figSlide.layout = 'figure';
-        figSlide.figureSvg = forestSvg;
-        figSlide.figureCaption = `Pooled ${ps.metaMeasureLabel} = ${fmtNum(meta.pooled, 2)} [95% CI: ${fmtNum(meta.ciLow, 2)}, ${fmtNum(meta.ciHigh, 2)}]`;
-      }
-      state.slides.poster.embeddedSvg = forestSvg;
-      saveState(state);
-      ctx.onToast('Embedded Forest Plot SVG into Impress Slide Deck & Poster.');
-    });
-    stage.querySelector<HTMLButtonElement>('#aos-m-dl-funnel')?.addEventListener('click', () => {
-      triggerBlobDownload('contour_funnel_plot.svg', funnelSvg, 'image/svg+xml;charset=utf-8');
-      ctx.onToast('Downloaded Contour-Enhanced Funnel Plot SVG');
-    });
+    renderMetaAnalysisTab(stage, state, ctx, rerenderAll);
     return;
   }
 
@@ -704,46 +541,7 @@ export function renderPrismaStatsSubSuite(
         <div class="aos-svg-frame">${rawHtml(powerSvg)}</div>
       </div>
 
-      <!-- Qualitative Axial Coding Frequency Matrix -->
-      <div class="aos-card">
-        <div class="aos-card-title">
-          <span>Qualitative Open-to-Axial Coding Frequency Matrix (Gioia Structure)</span>
-          <div style="display:flex;gap:4px;">
-            <button class="aos-btn aos-btn-sm" id="aos-ax-add">+ Code</button>
-            <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-ax-exp">Export Gioia .md</button>
-          </div>
-        </div>
-        <div style="overflow-x:auto;">
-          <table class="aos-table">
-            <thead>
-              <tr>
-                <th>1st-Order Open Code</th><th>2nd-Order Axial Theme</th><th>Aggregate Dim.</th>
-                ${ps.axialCaseNames.map((cn) => html`<th>${cn.slice(0, 8)}</th>`)}
-                <th>Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${ps.axialRows
-                .map((ar, rIdx) => {
-                  const tot = ar.caseHits.reduce((a, b) => a + b, 0);
-                  return html`<tr>
-                    <td><input class="aos-input" style="width:140px;padding:2px 4px;" data-ax-r="${rIdx}" data-ax-f="firstOrderConcept" value="${ar.firstOrderConcept}"/></td>
-                    <td><input class="aos-input" style="width:120px;padding:2px 4px;" data-ax-r="${rIdx}" data-ax-f="secondOrderTheme" value="${ar.secondOrderTheme}"/></td>
-                    <td><input class="aos-input" style="width:115px;padding:2px 4px;" data-ax-r="${rIdx}" data-ax-f="aggregateDimension" value="${ar.aggregateDimension}"/></td>
-                    ${ar.caseHits
-                      .map(
-                        (cnt, cIdx) =>
-                          html`<td><input type="number" class="aos-input" style="width:44px;padding:2px;text-align:center;" data-ax-hit="${rIdx}:${cIdx}" value="${cnt}"/></td>`
-                      )
-                      }
-                    <td><strong>${tot}</strong></td>
-                  </tr>`;
-                })
-                }
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <div id="aos-gioia-host"></div>
     </div>
   `);
 
@@ -783,45 +581,6 @@ export function renderPrismaStatsSubSuite(
     ctx.onToast('Downloaded Statistical Power Curve SVG');
   });
 
-  stage.querySelectorAll<HTMLInputElement>('[data-ax-f]').forEach((inp) => {
-    inp.addEventListener('change', () => {
-      const row = ps.axialRows[Number(inp.dataset.axR)];
-      const f = inp.dataset.axF as 'firstOrderConcept' | 'secondOrderTheme' | 'aggregateDimension';
-      if (row && f) {
-        row[f] = inp.value;
-        saveState(state);
-      }
-    });
-  });
-  stage.querySelectorAll<HTMLInputElement>('[data-ax-hit]').forEach((inp) => {
-    inp.addEventListener('change', () => {
-      const [rStr, cStr] = (inp.dataset.axHit ?? '0:0').split(':');
-      const row = ps.axialRows[Number(rStr)];
-      if (row) {
-        row.caseHits[Number(cStr)] = Math.max(0, parseInt(inp.value, 10) || 0);
-        saveState(state);
-        rerenderAll();
-      }
-    });
-  });
-  stage.querySelector<HTMLButtonElement>('#aos-ax-add')?.addEventListener('click', () => {
-    ps.axialRows.push({
-      id: uid('ax'), firstOrderConcept: 'New informant in-vivo open code',
-      secondOrderTheme: 'Emergent Axial Category', aggregateDimension: 'Theoretical Dimension',
-      caseHits: [2, 1, 3, 2, 1],
-    });
-    saveState(state);
-    rerenderAll();
-  });
-  stage.querySelector<HTMLButtonElement>('#aos-ax-exp')?.addEventListener('click', () => {
-    const md = `# Gioia Qualitative Data Structure & Axial Frequency Matrix\n\n` +
-      ps.axialRows
-        .map(
-          (r) =>
-            `- **1st-Order:** ${r.firstOrderConcept} → **2nd-Order Theme:** *${r.secondOrderTheme}* → **Aggregate Dimension:** **${r.aggregateDimension}** (Total Mentions = ${r.caseHits.reduce((a, b) => a + b, 0)})`
-        )
-        .join('\n');
-    triggerBlobDownload('gioia_axial_coding_matrix.md', md, 'text/markdown;charset=utf-8');
-    ctx.onToast('Exported Gioia Qualitative Axial Coding Structure (.md)');
-  });
+  const gioiaHost = stage.querySelector<HTMLElement>('#aos-gioia-host');
+  if (gioiaHost) renderGioiaCard(gioiaHost, state, ctx, rerenderAll);
 }

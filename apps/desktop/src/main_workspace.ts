@@ -53,6 +53,9 @@ import {
 import { desktopStep, isTauriRuntime } from './bridge';
 import { mountSpreadsheetPane, mountWordEditorPane } from './office_panes';
 import { renderMassDuplicateCheckingView, renderQiqqaPivotView } from './qiqqa_discovery_modules';
+import { openDuplicateMergeDialog } from './library_dupes_ui';
+import type { DocRecord } from './bridge';
+import { applyMergeNow } from './main_library_actions';
 import { renderCrossLibrarySearchView, renderDualTabbedLayout, type DockTab } from './qiqqa_dock_layout';
 import {
   renderAnnotationReportViewerTab,
@@ -62,7 +65,9 @@ import {
 import { mountSplitWorkspace } from './split_workspace';
 import { renderQiqqaManualView } from './synthetic_pdf';
 import { renderJournalAlertsTab } from './journal_alerts';
-import { renderDiscourseLedgerTab, renderSynthesisMatrixTab, setSynthesisCellValue } from './research_power_tools';
+import { loadSynthesisMatrixState, renderDiscourseLedgerTab, renderSynthesisMatrixTab, setSynthesisCellValue } from './research_power_tools';
+import { summarizeScreening } from './screening_core';
+import { extractionEffectPapers, loadWorkflow, reviewSummaryExtras } from './review_workflow';
 import { recordResearchActivityPulse } from './home_library_reader_pro';
 import type { DocPassageInput } from './cpu_semantic_llm_lab';
 import { mountSuite } from './suite_loader';
@@ -78,6 +83,8 @@ import { loadHomeHubState, saveHomeHubState } from './qiqqa_start_hub_state';
 import { countPapersReadSince } from './research_bus';
 import { withSuite } from './suite_loader';
 import { persistQiqqaConfigIfChosen } from './main_experience_mode';
+import { renderClipStackTab } from './main_clip_stack';
+import { setPendingEvidence } from './reader_evidence';
 
 function renderSplitStudioView(container: HTMLElement) {
   mountSplitWorkspace(container, {
@@ -219,7 +226,13 @@ export function renderWorkspace() {
 }
 
 function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
+  // Lets the Clipboard Stack attribute copies made in this pane to its paper.
+  if (tab.docId) container.dataset.clipDoc = tab.docId;
+  else delete container.dataset.clipDoc;
   switch (tab.kind) {
+    case 'clipboard':
+      renderClipStackTab(container);
+      break;
     case 'start':
       renderQiqqaStartTab(container);
       break;
@@ -299,7 +312,12 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           setToast('Removed the duplicate from the library.');
           renderWorkspace();
         },
-        (docId) => openDocInReader(docId)
+        (docId) => openDocInReader(docId),
+        (primaryId, dupId) => {
+          const docs = [primaryId, dupId].map((id) => state.docs.find((d) => d.id === id)).filter((d): d is DocRecord => !!d);
+          if (docs.length < 2) return;
+          openDuplicateMergeDialog({ docs, getExtra: getDocExtra, onMerge: (plan, others) => void applyMergeNow(plan, others) });
+        }
       );
       break;
     case 'annreport':
@@ -365,6 +383,10 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         docs: state.docs,
         getExtra: getDocExtra,
         onOpenDoc: (docId) => openDocInReader(docId),
+        onOpenDocAtEvidence: (docId, page, quote) => {
+          setPendingEvidence(docId, page, quote);
+          openDocInReader(docId, page);
+        },
         onSplitDocBesideMatrix: (docId) => {
           const mTab = state.dockLayout.tabs.find((x) => x.kind === 'matrix');
           if (mTab) mTab.location = 'top-right';
@@ -478,6 +500,10 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
       mountSuite(container, 'cpu', (cpuMod) => cpuMod.renderCpuSemanticLlmLabTab(container, {
         items,
         onOpenDocAtPage: (docId, page) => openDocInReader(docId, page),
+        onOpenDocAtEvidence: (docId, page, quote) => {
+          setPendingEvidence(docId, page, quote);
+          openDocInReader(docId, page);
+        },
         onSendToNotes: (markdown, title) => {
           appendQuickCaptureToVaultLazy(`# ${title}\n\n${markdown}`, 'fleeting_note');
           state.noteMarkdown += `\n\n## ${title}\n${markdown}`;
@@ -485,6 +511,14 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           recordResearchActivityPulse(2);
           setToast(`Added "${title}" to your notes.`);
         },
+        onSendBriefToNotion: (brief) =>
+          withSuite('knowledge', (k) => {
+            const res = k.sendPaperBriefToNotion(brief);
+            recordResearchActivityPulse(1);
+            return res.createdRow
+              ? `Added @${brief.citekey} to the "Paper Briefs" database${res.createdDb ? ' (new database in the Notion suite)' : ''}.`
+              : `Updated the brief in @${brief.citekey}'s row of "Paper Briefs"; your status, tags and other notes are unchanged.`;
+          }),
         onSendToMatrix: (docId, slot, text) => {
           setSynthesisCellValue(docId, slot, text, true);
           recordResearchActivityPulse(1);
@@ -577,6 +611,21 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
             openToolMdiTab('word', 'Word (.docx)', 'word', 'top-right');
             setToast('Exported Academic Writer Pro manuscript blocks into Main Word (.docx).');
           },
+          getSynthesisMatrix: () => loadSynthesisMatrixState(),
+          getExtractionEffects: () => extractionEffectPapers(state.screeningPool, loadWorkflow(`review-${state.activeLibraryId}`)),
+          getDocHighlights: (docId) => {
+            const d = state.docs.find((x) => x.id === docId);
+            if (!d) return [];
+            return (getDocExtra(d).highlights ?? []).map((h) => ({
+              id: h.id,
+              page: h.page,
+              text: h.text,
+              tags: h.tags ?? [],
+              comment: h.comment,
+              semanticLabel: h.semanticLabel,
+            }));
+          },
+          getScreeningSummary: () => ({ ...summarizeScreening(state.screeningPool), ...reviewSummaryExtras(state.screeningPool, loadWorkflow(`review-${state.activeLibraryId}`)) }),
           onToast: setToast,
         },
         sub
