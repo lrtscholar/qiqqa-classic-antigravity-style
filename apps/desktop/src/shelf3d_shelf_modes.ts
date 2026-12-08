@@ -4,8 +4,9 @@ import type { DocRecord } from './bridge';
 import { saveState } from './shelf3d_state';
 import type { Shelf3dGalaxyState } from './shelf3d_state';
 import { shelfCoverDims } from './shelf3d_geometry';
+import { html, setHtml } from './html_util';
 import type { Shelf3dGalaxyCtx } from './shelf3d_types';
-import { clamp, deterministicHash, esc } from './shelf3d_util';
+import { clamp, deterministicHash } from './shelf3d_util';
 import { build3dBookElement } from './shelf3d_book';
 
 /** Renders and wires the tabletop desk piles (drag-and-drop stacks and the unstacked tray). */
@@ -40,13 +41,13 @@ export function renderShelfTabletop({
 
   const pileHeader = document.createElement('div');
   pileHeader.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;';
-  pileHeader.innerHTML = `
-    <div><strong>3D Tabletop Research Desk Piles</strong> <span style="color:var(--q-muted);">— Drag papers between stacks, toggle compact stack vs. radial fan-out, or click to open.</span></div>
-    <div style="display:flex;gap:6px;align-items:center;">
-      <input class="s3g-input" id="s3g-new-pile-name" placeholder="New stack name (e.g. Empirical Baselines)" style="width:210px;" />
+  setHtml(pileHeader, html`
+    <div><strong>3D Tabletop Research Desk Piles</strong> <span class="is-81b933e">— Drag papers between stacks, toggle compact stack vs. radial fan-out, or click to open.</span></div>
+    <div class="is-25b5288">
+      <input class="is-4854a4d s3g-input" id="s3g-new-pile-name" placeholder="New stack name (e.g. Empirical Baselines)" />
       <button class="s3g-btn active" id="s3g-add-pile">+ Create Stack</button>
     </div>
-  `;
+  `);
   tabletop.appendChild(pileHeader);
 
   pileHeader.querySelector('#s3g-add-pile')?.addEventListener('click', () => {
@@ -91,15 +92,15 @@ export function renderShelfTabletop({
     mat.style.borderTop = `4px solid ${pile.color}`;
     const pileDocs = pile.docIds.map((id) => docMap.get(id)).filter((d): d is DocRecord => Boolean(d));
 
-    mat.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-        <strong style="font-size:12.5px;">${esc(pile.name)} <span class="s3g-badge">${pileDocs.length}</span></strong>
-        <div style="display:flex;gap:4px;">
+    setHtml(mat, html`
+      <div class="is-d3c8784">
+        <strong class="is-6750b23">${pile.name} <span class="s3g-badge">${pileDocs.length}</span></strong>
+        <div class="is-74cac98">
           <button class="s3g-btn ${pile.fannedOut ? 'active' : ''}" data-act="fan">${pile.fannedOut ? 'Fan-Out' : 'Stacked'}</button>
-          ${state.piles.length > 1 ? `<button aria-label="Delete Stack" class="s3g-btn" data-act="del" title="Delete Stack">✕</button>` : ''}
+          ${state.piles.length > 1 ? html`<button aria-label="Delete Stack" class="s3g-btn" data-act="del" title="Delete Stack">✕</button>` : ''}
         </div>
       </div>
-    `;
+    `);
 
     mat.querySelector('[data-act="fan"]')?.addEventListener('click', () => {
       pile.fannedOut = !pile.fannedOut;
@@ -115,7 +116,7 @@ export function renderShelfTabletop({
     const stage = document.createElement('div');
     stage.className = 's3g-pile-stack-stage';
     if (pileDocs.length === 0) {
-      stage.innerHTML = `<span style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));">Drop papers here</span>`;
+      setHtml(stage, html`<span class="is-8159b37">Drop papers here</span>`);
     } else {
       pileDocs.forEach((doc, i) => {
         const raw = rawById.get(doc.id) ?? doc;
@@ -164,7 +165,7 @@ export function renderShelfTabletop({
   const unstacked = filtered.filter((d) => !stackedSet.has(d.id));
   const tray = document.createElement('div');
   tray.className = 's3g-card';
-  tray.innerHTML = `<div style="font-weight:700;margin-bottom:8px;">Unstacked Desk Tray (${unstacked.length}) — Drag onto any stack above or quick-assign:</div>`;
+  setHtml(tray, html`<div class="is-05dcabb">Unstacked Desk Tray (${unstacked.length}) — Drag onto any stack above or quick-assign:</div>`);
   const trayRow = document.createElement('div');
   trayRow.style.cssText = 'display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;';
   for (const doc of unstacked) {
@@ -181,9 +182,9 @@ export function renderShelfTabletop({
     const sel = document.createElement('select');
     sel.className = 's3g-select';
     sel.style.cssText = 'width:100%;font-size:max(11px, calc(10px * var(--q-fs, 1)));padding:2px;';
-    sel.innerHTML = `<option value="">+ Move to stack…</option>${state.piles
-      .map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`)
-      .join('')}`;
+    setHtml(sel, html`<option value="">+ Move to stack…</option>${state.piles
+      .map((p) => html`<option value="${p.id}">${p.name}</option>`)
+      }`);
     sel.addEventListener('change', () => {
       if (sel.value) assignDocToPile(doc.id, sel.value);
     });
@@ -230,7 +231,7 @@ export function renderShelfBookcase({
   for (const [groupTitle, items] of sortedEntries) {
     const row = document.createElement('div');
     row.className = 's3g-shelf-row';
-    row.innerHTML = `<div class="s3g-shelf-title"><span>${esc(groupTitle)}</span><span class="s3g-badge">${items.length} paper${items.length === 1 ? '' : 's'}</span></div>`;
+    setHtml(row, html`<div class="s3g-shelf-title"><span>${groupTitle}</span><span class="s3g-badge">${items.length} paper${items.length === 1 ? '' : 's'}</span></div>`);
     const booksWrap = document.createElement('div');
     booksWrap.className = 's3g-shelf-books';
     for (const doc of items) {

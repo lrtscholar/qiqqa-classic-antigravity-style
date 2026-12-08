@@ -23,6 +23,7 @@ import {
   searchCrossrefJournalByTitle,
   syncAbdcAndNaturePoolInBackground,
 } from './journal_pool_sync';
+import { doiUrl } from './doi_url';
 import type { JournalAlertsUiState, JournalWatchCallbacks } from './journal_alerts';
 import type { JournalAlertsPersistedState } from './journal_catalog';
 
@@ -425,7 +426,7 @@ export function wireJournalAlerts({
       if (!st.readDois.includes(doi.toLowerCase())) st.readDois.push(doi.toLowerCase());
       saveJournalAlertsState(st);
       cb.onBadgeChanged?.();
-      const url = `${cb.ezProxyPrefix || ''}https://doi.org/${doi}`;
+      const url = `${cb.ezProxyPrefix || ''}${doiUrl(doi)}`;
       window.open(url, '_blank', 'noopener,noreferrer');
       renderInstant();
     })

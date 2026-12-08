@@ -31,6 +31,7 @@ import type { DockLocation } from './qiqqa_dock_layout';
 import { queryCrossrefCandidates } from './qiqqa_incite_sniffer_config';
 import type { ScholarlySniffCandidate } from './qiqqa_incite_sniffer_config';
 import { formatDocBibtex } from './qiqqa_widgets';
+import { doiUrl } from './doi_url';
 
 let ttsTimer: number | null = null;
 let ttsAudioEl: HTMLAudioElement | null = null;
@@ -255,7 +256,7 @@ export async function importSniffCandidateToLibrary(cand: ScholarlySniffCandidat
     work_type: 'journal-article',
     cited_by_count: 0,
     abstract_text: '',
-    url: cand.doi ? `https://doi.org/${cand.doi}` : '',
+    url: doiUrl(cand.doi),
     citekey: cand.citekey,
     bibtex: cand.bibtex || '',
   });

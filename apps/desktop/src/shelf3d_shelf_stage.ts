@@ -12,8 +12,9 @@ import {
   wallRows,
   type SlotPlacement,
 } from './shelf3d_geometry';
+import { html, setHtml } from './html_util';
 import type { Shelf3dGalaxyCtx } from './shelf3d_types';
-import { clamp, esc } from './shelf3d_util';
+import { clamp } from './shelf3d_util';
 import { activeAutoTourTimers, build3dBookElement, stopAutoTourFor } from './shelf3d_book';
 
 /** Renders and wires the Cover-Flow, carousel, wall or depth-tunnel stage. */
@@ -49,6 +50,9 @@ export function renderShelfStage({
   viewport.className = 's3g-cf-viewport';
   // Overlapping 3D cards are the visual design here; the shell audit skips this scene (each card keeps a title tooltip).
   viewport.dataset.auditSkip = '1';
+  // Cover-Flow and the Z-Tunnel stack covers edge to edge: only the front cover carries its title, so side titles
+  // never overlap or show through each other. Carousel and Wall covers stand apart and keep theirs.
+  viewport.classList.toggle('s3g-front-label-only', state.shelfMode === 'coverflow' || state.shelfMode === 'tunnel');
   viewport.style.perspective = `${state.fovPx}px`;
 
   const world = document.createElement('div');
@@ -117,10 +121,10 @@ export function renderShelfStage({
     if (activeDoc && footerTitle) {
       const pagesLabel = activeDoc.page_or_spine_cnt > 0 ? ` · ${activeDoc.page_or_spine_cnt} pp.` : '';
       footerTitle.title = `${activeDoc.title} · ${activeDoc.authors_display} (${activeDoc.year ?? 'n.d.'}) · ${activeDoc.venue}${pagesLabel}`;
-      footerTitle.innerHTML = `
-        <strong>${esc(activeDoc.title)}</strong>
-        <span style="color:var(--q-muted);margin-left:8px;">${esc(activeDoc.authors_display)} (${activeDoc.year ?? 'n.d.'}) · ${esc(activeDoc.venue)}${pagesLabel} · Stage: <strong>${esc(activeDoc.reading_stage)}</strong></span>
-      `;
+      setHtml(footerTitle, html`
+        <strong>${activeDoc.title}</strong>
+        <span class="is-7c77dfe">${activeDoc.authors_display} (${activeDoc.year ?? 'n.d.'}) · ${activeDoc.venue}${pagesLabel} · Stage: <strong>${activeDoc.reading_stage}</strong></span>
+      `);
     }
     if (scrubber) scrubber.value = String(centerIdx);
   };
@@ -156,15 +160,15 @@ export function renderShelfStage({
 
   const controlsRow = document.createElement('div');
   controlsRow.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
-  controlsRow.innerHTML = `
+  setHtml(controlsRow, html`
     <button class="s3g-btn" data-nav="prev">◀ Prev</button>
-    <input type="range" id="s3g-scrubber" aria-label="Scroll through shelf" min="0" max="${Math.max(0, orderedDocs.length - 1)}" value="${state.activeIndex}" style="flex:1;min-width:140px;accent-color:var(--q-link);" />
+    <input type="range" id="s3g-scrubber" aria-label="Scroll through shelf" min="0" max="${Math.max(0, orderedDocs.length - 1)}" value="${state.activeIndex}" class="is-a34aba4" />
     <button class="s3g-btn" data-nav="next">Next ▶</button>
     <button class="s3g-btn" id="s3g-flip-btn">↺ Flip 3D Card (180°)</button>
     <button class="s3g-btn active" id="s3g-open-btn">Open in Reader</button>
-    ${ctx.onOpenSplitDoc ? `<button class="s3g-btn" id="s3g-split-btn">Split View</button>` : ''}
-    ${ctx.onCiteDoc ? `<button class="s3g-btn" id="s3g-cite-btn">Cite @key</button>` : ''}
-  `;
+    ${ctx.onOpenSplitDoc ? html`<button class="s3g-btn" id="s3g-split-btn">Split View</button>` : ''}
+    ${ctx.onCiteDoc ? html`<button class="s3g-btn" id="s3g-cite-btn">Cite @key</button>` : ''}
+  `);
   footer.appendChild(controlsRow);
   stageWrap.appendChild(footer);
   host.appendChild(stageWrap);

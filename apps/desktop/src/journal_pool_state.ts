@@ -8,6 +8,7 @@ import {
   RESEARCH_FIELDS,
   type ResearchFieldId,
 } from './journal_catalog';
+import { doiUrl } from './doi_url';
 
 /**
  * v1.1.0: the pool starts empty and is filled only with real records from Crossref (desktop: the
@@ -273,7 +274,7 @@ export function parseCrossrefWebviewPayload(json: unknown): JournalWorkItemDto[]
       venue: venue || matched?.title || 'Journal Article',
       issns: issns.length > 0 ? issns : matched ? [matched.issn] : [],
       abstract_text,
-      url: String(it.URL ?? `https://doi.org/${doi}`),
+      url: String(it.URL ?? doiUrl(doi)),
       work_type: String(it.type ?? 'journal-article'),
       cited_by_count,
       citekey,

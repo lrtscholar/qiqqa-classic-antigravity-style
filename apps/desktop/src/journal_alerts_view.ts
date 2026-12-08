@@ -10,11 +10,11 @@ import {
   type JournalWorkItemDto,
   RESEARCH_FIELDS,
 } from './journal_catalog';
+import { formatPoolAsMarkdownDigest } from './journal_pool_export';
 import { filterDownloadedPoolSync } from './journal_pool_filter';
 import { enrichPoolItem } from './journal_pool_state';
 import type { JournalAlertsUiState, JournalWatchCallbacks } from './journal_alerts';
 import type { JournalAlertsPersistedState } from './journal_catalog';
-import { formatPoolAsMarkdownDigest } from './journal_pool_export';
 
 /** Renders the Journal Alerts tab into container and returns the filtered article list it shows. */
 export function renderJournalAlertsView({
@@ -55,22 +55,22 @@ export function renderJournalAlertsView({
           : '○ Local pool empty: press Sync to download the latest articles from Crossref';
 
   container.innerHTML = `
-    <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;background:var(--q-verylight);">
+    <div class="is-bd1f82f">
       <!-- Top Command Strip -->
-      <div class="aug-toolbar-tray" style="justify-content:space-between;gap:8px;">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span style="font-weight:700;font-size:13px;display:inline-flex;align-items:center;gap:6px;">
+      <div class="is-4173603 aug-toolbar-tray">
+        <div class="is-36764d1">
+          <span class="is-96fee6f">
             ${icon('journal', 17)} ABDC (A* &amp; A) + Nature &amp; Science Local Article Pool
           </span>
-          <span class="q-semantic-pill jw-pool-status" id="jw-pool-status-badge" title="${escapeHtml(syncLabel)}" style="background:var(--q-light);color:var(--q-text);font-weight:700;">${syncLabel}</span>
-          <div style="display:inline-flex;gap:3px;">
+          <span class="is-d275acf q-semantic-pill jw-pool-status" id="jw-pool-status-badge" title="${escapeHtml(syncLabel)}">${syncLabel}</span>
+          <div class="is-5c61fea">
             <button class="aug-small-btn ${st.subView === 'stream' ? 'primary' : ''}" data-jw-subview="stream">📄 Article Pool (${filtered.length}/${totalPool})</button>
             <button class="aug-small-btn ${st.subView === 'directory' ? 'primary' : ''}" data-jw-subview="directory">🏛 ABDC &amp; Nature/Science Directory (${FLAGSHIP_JOURNALS.length})</button>
             <button class="aug-small-btn ${st.subView === 'digest' ? 'primary' : ''}" data-jw-subview="digest">📝 Weekly Digest Preview</button>
           </div>
         </div>
 
-        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+        <div class="is-b0877f3">
           ${
             selectedBatchDois.size > 0
               ? `<button class="aug-small-btn primary" id="jw-batch-import">+ Import Selected (${selectedBatchDois.size}) to Library</button>`
@@ -85,12 +85,12 @@ export function renderJournalAlertsView({
           </button>
         </div>
       </div>
-      <p class="jw-edition-note" style="margin:4px 0 0;padding:0 16px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(ABDC_EDITION_NOTE)} <a class="q-hyperlink" href="${ABDC_2025_ANNOUNCEMENT_URL}" target="_blank" rel="noopener noreferrer" style="color:var(--q-link);">ABDC 2025 review report (PDF) ↗</a></p>
+      <p class="is-9f9faf1 jw-edition-note">${escapeHtml(ABDC_EDITION_NOTE)} <a class="is-2c71f71 q-hyperlink" href="${ABDC_2025_ANNOUNCEMENT_URL}" target="_blank" rel="noopener noreferrer">ABDC 2025 review report (PDF) ↗</a></p>
 
       <!-- Instant Local Filter Bar (Selects strictly among already-downloaded articles in < 1ms!) -->
-      <div style="padding:7px 12px;background:var(--q-surface);border-bottom:1px solid var(--q-verydark);display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <div style="display:inline-flex;align-items:center;gap:4px;" role="group" aria-label="Journal Tier Filter">
-          <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);">Tier:</span>
+      <div class="is-37321cc">
+        <div class="is-122b3a0" role="group" aria-label="Journal Tier Filter">
+          <span class="is-7f8800b">Tier:</span>
           ${(
             [
               ['ALL', `All Downloaded (${totalPool})`],
@@ -111,10 +111,10 @@ export function renderJournalAlertsView({
           type="search"
           value="${escapeHtml(st.searchQuery)}"
           placeholder="Instant local filter: title, author, abstract, DOI, -exclude, OR..."
-          style="flex:1;min-width:210px;padding:4px 8px;border:1px solid var(--q-veryverydark);border-radius:4px;font-size:12px;background:var(--q-verylight);color:var(--q-text);"
+          class="is-760c28d"
         />
 
-        <select id="jw-status-filter" style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));background:var(--q-surface);color:var(--q-text);">
+        <select id="jw-status-filter" class="is-c45c07f">
           <option value="all" ${st.statusFilter === 'all' ? 'selected' : ''}>Status: All Pool</option>
           <option value="unread" ${st.statusFilter === 'unread' ? 'selected' : ''}>Unread Only</option>
           <option value="starred" ${st.statusFilter === 'starred' ? 'selected' : ''}>★ Starred (${st.starredDois.length})</option>
@@ -122,20 +122,20 @@ export function renderJournalAlertsView({
           <option value="watched_authors" ${st.statusFilter === 'watched_authors' ? 'selected' : ''}>👁 Watched Authors (${st.watchedAuthors.length})</option>
         </select>
 
-        <select id="jw-year-filter" style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));background:var(--q-surface);color:var(--q-text);">
+        <select id="jw-year-filter" class="is-c45c07f">
           <option value="0" ${st.yearMinFilter === 0 ? 'selected' : ''}>Year: All</option>
           <option value="2026" ${st.yearMinFilter === 2026 ? 'selected' : ''}>2026 Only</option>
           <option value="2025" ${st.yearMinFilter === 2025 ? 'selected' : ''}>2025–2026</option>
         </select>
 
-        <select id="jw-cite-filter" style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));background:var(--q-surface);color:var(--q-text);">
+        <select id="jw-cite-filter" class="is-c45c07f">
           <option value="0" ${st.minCitationsFilter === 0 ? 'selected' : ''}>Citations: Any</option>
           <option value="25" ${st.minCitationsFilter === 25 ? 'selected' : ''}>25+ Citations</option>
           <option value="60" ${st.minCitationsFilter === 60 ? 'selected' : ''}>60+ Citations</option>
           <option value="100" ${st.minCitationsFilter === 100 ? 'selected' : ''}>100+ Citations</option>
         </select>
 
-        <select id="jw-sort" style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));background:var(--q-surface);color:var(--q-text);">
+        <select id="jw-sort" class="is-c45c07f">
           <option value="published" ${st.sortBy === 'published' ? 'selected' : ''}>Sort: Newest</option>
           <option value="is-referenced-by-count" ${st.sortBy === 'is-referenced-by-count' ? 'selected' : ''}>Sort: Most Cited</option>
           <option value="rank" ${st.sortBy === 'rank' ? 'selected' : ''}>Sort: Tier (Nature/Sci → A* → A)</option>
@@ -156,18 +156,18 @@ export function renderJournalAlertsView({
       </div>
 
       <!-- Main Body: Left ABDC Field & Author Watch Rail + Right Instant View -->
-      <div style="flex:1;min-height:0;display:flex;overflow:hidden;">
-        <div style="width:clamp(272px, 16vw, 340px);border-right:1px solid var(--q-veryverydark);background:var(--q-base);padding:10px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;flex-shrink:0;">
+      <div class="is-c1cd221">
+        <div class="is-fcb992a">
           <div>
-            <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;text-transform:uppercase;color:var(--q-muted);margin-bottom:5px;">ABDC Fields &amp; Nature/Science</div>
-            <div style="display:flex;flex-direction:column;gap:3px;">
+            <div class="is-7329daa">ABDC Fields &amp; Nature/Science</div>
+            <div class="is-5db90ce">
               <button
-                class="explorer-item ${st.activeFieldId === 'ALL_FIELDS' ? 'selected' : ''}"
+                class="is-f3ff4fc explorer-item ${st.activeFieldId === 'ALL_FIELDS' ? 'selected' : ''}"
                 data-jw-field="ALL_FIELDS"
-                style="padding:5px 7px;border-radius:4px;display:flex;justify-content:space-between;align-items:center;"
+               
               >
                 <span style="font-weight:${st.activeFieldId === 'ALL_FIELDS' ? '700' : '600'};">All 10 Fields (Full Pool)</span>
-                <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));opacity:0.8;">${totalPool}</span>
+                <span class="is-cc6a404">${totalPool}</span>
               </button>
               ${RESEARCH_FIELDS.map((f) => {
                 const isSub = st.subscribedFieldIds.includes(f.id);
@@ -176,15 +176,15 @@ export function renderJournalAlertsView({
                   (it) => enrichPoolItem(it).fieldId === f.id
                 ).length;
                 return `
-                  <div style="display:flex;align-items:center;gap:3px;">
+                  <div class="is-72e1151">
                     <button
-                      class="explorer-item ${isAct ? 'selected' : ''}"
+                      class="is-35d13ac explorer-item ${isAct ? 'selected' : ''}"
                       data-jw-field="${f.id}"
-                      style="flex:1;padding:4px 7px;border-radius:4px;display:flex;justify-content:space-between;align-items:center;min-width:0;"
+                     
                       title="${escapeHtml(f.label)} — ${escapeHtml(f.description)}"
                     >
                       <span style="font-weight:${isAct ? '700' : '500'};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(f.shortLabel)}</span>
-                      <span style="font-size:max(11px, calc(10px * var(--q-fs, 1)));opacity:0.75;margin-left:4px;">${fCount}</span>
+                      <span class="is-f980e68">${fCount}</span>
                     </button>
                     <button
                       class="aug-small-btn"
@@ -200,60 +200,60 @@ export function renderJournalAlertsView({
           </div>
 
           <!-- Author Watchlist -->
-          <div style="padding:8px;background:var(--q-surface);border:1px solid var(--q-verydark);border-radius:5px;display:flex;flex-direction:column;gap:5px;">
-            <div style="font-weight:700;font-size:max(11px, calc(11px * var(--q-fs, 1)));">👁 Author Watchlist (${st.watchedAuthors.length})</div>
-            <div style="display:flex;flex-wrap:wrap;gap:4px;">
+          <div class="is-4d87ca1">
+            <div class="is-63a49c3">👁 Author Watchlist (${st.watchedAuthors.length})</div>
+            <div class="is-7343f60">
               ${st.watchedAuthors
                 .map(
                   (au) =>
-                    `<span style="display:inline-flex;align-items:center;gap:3px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));padding:1px 6px;border-radius:10px;background:var(--q-light);border:1px solid var(--q-verydark);">
-                      <button data-jw-filter-author="${escapeHtml(au)}" style="border:none;background:none;color:var(--q-text);cursor:pointer;padding:0;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:600;">${escapeHtml(au)}</button>
-                      <button data-jw-del-author="${escapeHtml(au)}" class="jw-del-author" style="border:none;background:none;color:var(--q-muted);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:24px;padding:0 4px;font-size:max(12px, calc(12px * var(--q-fs, 1)));" aria-label="Remove author ${escapeHtml(au)}" title="Remove author ${escapeHtml(au)}">✕</button>
+                    `<span class="is-7a4edb5">
+                      <button data-jw-filter-author="${escapeHtml(au)}" class="is-031303a">${escapeHtml(au)}</button>
+                      <button data-jw-del-author="${escapeHtml(au)}" class="is-bfe238a jw-del-author" aria-label="Remove author ${escapeHtml(au)}" title="Remove author ${escapeHtml(au)}">✕</button>
                     </span>`
                 )
                 .join('')}
             </div>
-            <div style="display:flex;gap:4px;">
-              <input id="jw-author-input" value="${escapeHtml(ui.draftAuthorWatch)}" placeholder="Add surname (e.g. Teece)..." aria-label="Author surname to watch" style="flex:1;min-width:0;padding:3px 6px;font-size:max(11px, calc(11px * var(--q-fs, 1)));" />
+            <div class="is-74cac98">
+              <input id="jw-author-input" value="${escapeHtml(ui.draftAuthorWatch)}" placeholder="Add surname (e.g. Teece)..." aria-label="Author surname to watch" class="is-e78ea1b" />
               <button class="aug-small-btn" id="jw-add-author" aria-label="Add author to watchlist" title="Add author to watchlist">+</button>
             </div>
           </div>
 
           <!-- Saved Filter Presets -->
           <div>
-            <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;text-transform:uppercase;color:var(--q-muted);margin-bottom:5px;">Saved Pool Filters (${st.savedAlerts.length})</div>
-            <div style="display:flex;flex-direction:column;gap:3px;margin-bottom:7px;">
+            <div class="is-7329daa">Saved Pool Filters (${st.savedAlerts.length})</div>
+            <div class="is-5bc1e52">
               ${st.savedAlerts
                 .map(
                   (al) => `
-                <div style="display:flex;align-items:center;gap:3px;min-width:0;">
+                <div class="is-df0dcfa">
                   <button
-                    class="explorer-item ${st.activeFieldId === 'saved_alerts' && st.activeAlertId === al.id ? 'selected' : ''}"
+                    class="is-6fa4650 explorer-item ${st.activeFieldId === 'saved_alerts' && st.activeAlertId === al.id ? 'selected' : ''}"
                     data-jw-alert="${escapeHtml(al.id)}"
-                    style="flex:1;min-width:0;overflow:hidden;padding:4px 6px;border-radius:4px;text-align:left;"
+                   
                   >
-                    <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(al.label)}">🔖 ${escapeHtml(al.label)}</span>
+                    <span class="is-fb7680b" title="${escapeHtml(al.label)}">🔖 ${escapeHtml(al.label)}</span>
                   </button>
-                  <button aria-label="Remove saved filter" class="aug-small-btn" data-jw-del-alert="${escapeHtml(al.id)}" title="Remove saved filter" style="flex-shrink:0;padding:1px 5px;">✕</button>
+                  <button aria-label="Remove saved filter" class="is-a7a02ad aug-small-btn" data-jw-del-alert="${escapeHtml(al.id)}" title="Remove saved filter">✕</button>
                 </div>`
                 )
                 .join('')}
             </div>
-            <div style="padding:8px;background:var(--q-surface);border:1px solid var(--q-verydark);border-radius:5px;display:flex;flex-direction:column;gap:5px;">
-              <div style="font-weight:700;font-size:max(11px, calc(11px * var(--q-fs, 1)));">+ Save Filter or Custom ISSN</div>
-              <input id="jw-new-input" value="${escapeHtml(ui.draftAlertInput)}" placeholder="Topic or ISSN (0001-4273)..." aria-label="Topic or ISSN to watch" style="padding:4px 6px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" />
+            <div class="is-4d87ca1">
+              <div class="is-63a49c3">+ Save Filter or Custom ISSN</div>
+              <input id="jw-new-input" value="${escapeHtml(ui.draftAlertInput)}" placeholder="Topic or ISSN (0001-4273)..." aria-label="Topic or ISSN to watch" class="is-e38dd82" />
               <button class="aug-small-btn primary" id="jw-add-alert">+ Save Filter Preset</button>
             </div>
             ${
               st.dismissedDois.length > 0
-                ? `<button class="aug-small-btn" id="jw-restore-dismissed" style="width:100%;margin-top:6px;">↺ Restore ${st.dismissedDois.length} Hidden Articles</button>`
+                ? `<button class="is-a42d247 aug-small-btn" id="jw-restore-dismissed">↺ Restore ${st.dismissedDois.length} Hidden Articles</button>`
                 : ''
             }
           </div>
         </div>
 
         <!-- Right Viewport -->
-        <div style="flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden;">
+        <div class="is-e70369a">
           ${
             st.subView === 'directory'
               ? renderDirectorySubView(st, ui.dirSearch)
@@ -262,23 +262,23 @@ export function renderJournalAlertsView({
                 : `
             ${
               fieldJournals.length > 0
-                ? `<div style="padding:7px 14px;background:var(--q-surface);border-bottom:1px solid var(--q-verydark);display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-                    <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);">Field Venues:</span>
+                ? `<div class="is-ea4d842">
+                    <span class="is-7f8800b">Field Venues:</span>
                     <button class="aug-small-btn ${!st.selectedJournalIssn ? 'primary' : ''}" data-jw-issn="">All (${fieldJournals.length})</button>
                     ${fieldJournals
                       .map(
                         (j) =>
-                          `<button class="aug-small-btn ${st.selectedJournalIssn === j.issn ? 'primary' : ''}" data-jw-issn="${j.issn}" title="${escapeHtml(j.title)} (${j.rank} · ISSN ${j.issn})">${escapeHtml(j.shortTitle)} <span style="font-size:max(11px, calc(9.5px * var(--q-fs, 1)));opacity:0.8;">[${j.rank === 'Nature/Science' ? 'N/S' : j.rank.replace('ABDC ', '')}]</span></button>`
+                          `<button class="aug-small-btn ${st.selectedJournalIssn === j.issn ? 'primary' : ''}" data-jw-issn="${j.issn}" title="${escapeHtml(j.title)} (${j.rank} · ISSN ${j.issn})">${escapeHtml(j.shortTitle)} <span class="is-a5c4b66">[${j.rank === 'Nature/Science' ? 'N/S' : j.rank.replace('ABDC ', '')}]</span></button>`
                       )
                       .join('')}
                   </div>`
                 : ''
             }
 
-            <div id="jw-pool-results-list" style="flex:1;overflow-y:auto;padding:12px 16px;display:flex;flex-direction:column;gap:9px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
-                <div style="display:flex;align-items:center;gap:8px;">
-                  <label style="display:inline-flex;align-items:center;gap:5px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));cursor:pointer;">
+            <div id="jw-pool-results-list" class="is-a851762">
+              <div class="is-49710b3">
+                <div class="is-015a5e7">
+                  <label class="is-e38db20">
                     <input type="checkbox" id="jw-select-all-vis" ${
                       filtered.length > 0 && filtered.every((it) => selectedBatchDois.has(it.doi))
                         ? 'checked'
@@ -286,19 +286,19 @@ export function renderJournalAlertsView({
                     } />
                     <span>Select All Visible</span>
                   </label>
-                  <strong style="font-size:13.5px;">Showing ${filtered.length} of ${totalPool} Downloaded Articles</strong>
+                  <strong class="is-e785b9b">Showing ${filtered.length} of ${totalPool} Downloaded Articles</strong>
                 </div>
-                <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">Filters run on your saved copy, offline</span>
+                <span class="is-775ec20">Filters run on your saved copy, offline</span>
               </div>
 
               ${
                 filtered.length === 0
-                  ? `<div style="padding:clamp(28px, 6vh, 72px) 28px;text-align:center;color:var(--q-text);background:var(--q-surface);border:1px dashed var(--q-verydark);border-radius:6px;font-size:max(13px, calc(14px * var(--q-fs, 1)));line-height:1.55;max-width:760px;margin:clamp(12px, 8vh, 120px) auto 0;">
+                  ? `<div class="is-989ac9a">
                       ${
                         totalPool === 0
-                          ? `<div style="font-weight:700;font-size:1.15em;margin-bottom:6px;">No articles downloaded yet</div>
-                             <div style="color:var(--q-muted);margin-bottom:14px;">Sync once while online to download the latest Crossref records for these journals. After that, every filter here runs offline on your saved copy.</div>
-                             <button class="aug-small-btn primary" id="jw-empty-sync" style="font-size:inherit;padding:6px 14px;">${ui.syncingNow ? '↻ Syncing…' : '↻ Sync now'}</button>`
+                          ? `<div class="is-efeec98">No articles downloaded yet</div>
+                             <div class="is-ef3d8dd">Sync once while online to download the latest Crossref records for these journals. After that, every filter here runs offline on your saved copy.</div>
+                             <button class="is-a5a8806 aug-small-btn primary" id="jw-empty-sync">${ui.syncingNow ? '↻ Syncing…' : '↻ Sync now'}</button>`
                           : `No downloaded articles match your current filter combination. Click <strong>↺ Clear Filters</strong> to view all ${totalPool} downloaded ABDC A*/A &amp; Nature/Science articles.`
                       }
                     </div>`
@@ -317,39 +317,39 @@ export function renderJournalAlertsView({
                         const isChecked = selectedBatchDois.has(it.doi);
                         return `
                           <div class="q-journal-article-card ${isUnread ? 'unread' : ''}" data-jw-card-doi="${escapeHtml(it.doi)}" style="padding:11px 14px;background:var(--q-surface);border:1px solid var(--q-verydark);border-left:4px solid ${existingDoc ? 'var(--accent-success, #16a34a)' : isUnread ? 'var(--q-link)' : 'var(--q-verydark)'};border-radius:5px;">
-                            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
-                              <div style="display:flex;align-items:flex-start;gap:8px;min-width:0;">
-                                <input type="checkbox" data-jw-chk="${escapeHtml(it.doi)}" ${isChecked ? 'checked' : ''} style="margin-top:3px;" title="Select for batch import" />
-                                <div style="font-weight:700;font-size:13.5px;line-height:1.35;color:var(--q-text);">
+                            <div class="is-768a990">
+                              <div class="is-463bf28">
+                                <input type="checkbox" data-jw-chk="${escapeHtml(it.doi)}" ${isChecked ? 'checked' : ''} class="is-c00d391" title="Select for batch import" />
+                                <div class="is-dad608c">
                                   <span style="${rankBadgeStyle(it.rank)}font-size:max(11px, calc(9.5px * var(--q-fs, 1)));padding:1px 6px;border-radius:3px;margin-right:5px;vertical-align:middle;display:inline-block;">${escapeHtml(it.rank ?? 'ABDC A*')}</span>
-                                  ${isUnread ? `<span style="background:var(--q-link);color:var(--q-on-link, #ffffff);font-size:max(11px, calc(9.5px * var(--q-fs, 1)));padding:1px 5px;border-radius:3px;margin-right:5px;vertical-align:middle;">NEW</span>` : ''}
-                                  ${isWatched ? `<span style="background:#fef3c7;color:#92400e;border:1px solid #f59e0b;font-size:max(11px, calc(9.5px * var(--q-fs, 1)));padding:1px 5px;border-radius:3px;margin-right:5px;vertical-align:middle;">👁 Watched Author</span>` : ''}
+                                  ${isUnread ? `<span class="is-4d0737b">NEW</span>` : ''}
+                                  ${isWatched ? `<span class="is-7427954">👁 Watched Author</span>` : ''}
                                   ${escapeHtml(it.title)}
                                 </div>
                               </div>
-                              <div style="display:inline-flex;align-items:center;gap:5px;flex-shrink:0;">
+                              <div class="is-cd770b2">
                                 <button class="aug-small-btn" data-jw-star="${escapeHtml(it.doi)}" aria-pressed="${isStarred ? 'true' : 'false'}" aria-label="Star in local pool" title="Star / Bookmark in local pool" style="color:${isStarred ? 'var(--q-star)' : 'var(--q-muted)'};padding:1px 6px;">${isStarred ? '★' : '☆'}</button>
-                                <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);white-space:nowrap;">${escapeHtml(it.published_date || String(it.year ?? ''))}</span>
+                                <span class="is-8c186b2">${escapeHtml(it.published_date || String(it.year ?? ''))}</span>
                               </div>
                             </div>
-                            <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);margin-top:4px;padding-left:22px;">
-                              ${escapeHtml(it.authors_display)} · <strong style="color:var(--q-text);font-style:italic;">${escapeHtml(it.venue || 'Journal Article')}</strong>
+                            <div class="is-c91b1a4">
+                              ${escapeHtml(it.authors_display)} · <strong class="is-d58fb5d">${escapeHtml(it.venue || 'Journal Article')}</strong>
                               · <span title="Crossref citation count">Cited by <strong>${it.cited_by_count}</strong></span>
                             </div>
                             ${
                               it.abstract_text
-                                ? `<div style="font-size:12px;line-height:1.48;margin-top:6px;padding-left:22px;color:var(--q-text);">${escapeHtml(it.abstract_text.slice(0, 360))}${it.abstract_text.length > 360 ? '…' : ''}</div>`
+                                ? `<div class="is-c2fabc6">${escapeHtml(it.abstract_text.slice(0, 360))}${it.abstract_text.length > 360 ? '…' : ''}</div>`
                                 : ''
                             }
-                            <div style="display:flex;align-items:center;gap:6px;margin-top:8px;padding-left:22px;flex-wrap:wrap;">
+                            <div class="is-2d8d821">
                               ${
                                 existingDoc
-                                  ? `<button class="aug-small-btn" data-jw-open-doc="${escapeHtml(existingDoc.id)}" style="border-color:var(--accent-success, #16a34a);color:var(--accent-success, #16a34a);font-weight:700;">✓ In Library (@${escapeHtml(existingDoc.citekey)}) — Open</button>`
+                                  ? `<button class="is-7a66f40 aug-small-btn" data-jw-open-doc="${escapeHtml(existingDoc.id)}">✓ In Library (@${escapeHtml(existingDoc.citekey)}) — Open</button>`
                                   : `<button class="aug-small-btn primary" data-jw-grab="${escapeHtml(it.doi)}">+ Add to Library (@${escapeHtml(it.citekey)})</button>`
                               }
                               <button class="aug-small-btn" data-jw-copy-bib="${escapeHtml(it.doi)}" title="Copy BibTeX entry">📋 BibTeX</button>
                               <button class="aug-small-btn" data-jw-doi="${escapeHtml(it.doi)}">Open DOI ↗</button>
-                              <button class="aug-small-btn" data-jw-dismiss="${escapeHtml(it.doi)}" title="Hide from pool" style="margin-left:auto;opacity:0.75;">⊘ Hide</button>
+                              <button class="is-e5d5020 aug-small-btn" data-jw-dismiss="${escapeHtml(it.doi)}" title="Hide from pool">⊘ Hide</button>
                             </div>
                           </div>`;
                       })
@@ -387,28 +387,28 @@ export function renderDirectorySubView(st: JournalAlertsPersistedState, q: strin
       j.rank.toLowerCase().includes(ql)
   );
   return `
-    <div style="flex:1;overflow-y:auto;padding:14px 18px;display:flex;flex-direction:column;gap:10px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+    <div class="is-85924b6">
+      <div class="is-7cac503">
         <div>
-          <h2 style="margin:0;font-size:15px;">Verified ABDC (A* &amp; A) + Nature &amp; Science Journal Directory (${venues.length})</h2>
-          <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Click any journal to instantaneously filter its downloaded articles in the local pool.</div>
+          <h2 class="is-62c1a69">Verified ABDC (A* &amp; A) + Nature &amp; Science Journal Directory (${venues.length})</h2>
+          <div class="is-d85a8c0">Click any journal to instantaneously filter its downloaded articles in the local pool.</div>
         </div>
-        <input id="jw-dir-search" value="${escapeHtml(q)}" placeholder="Filter directory by title, acronym, ISSN, or A*/A..." style="width:280px;padding:5px 8px;font-size:12px;" />
+        <input id="jw-dir-search" value="${escapeHtml(q)}" placeholder="Filter directory by title, acronym, ISSN, or A*/A..." class="is-e5b7bb9" />
       </div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:8px;">
+      <div class="is-614406f">
         ${venues
           .map((j) => {
             const count = st.localPool.filter((it) =>
               it.issns.some((x) => x.toUpperCase() === j.issn.toUpperCase())
             ).length;
             return `
-              <div style="padding:10px 12px;background:var(--q-surface);border:1px solid var(--q-verydark);border-radius:5px;display:flex;flex-direction:column;gap:5px;">
-                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
-                  <strong style="font-size:12.5px;line-height:1.3;">${escapeHtml(j.title)}</strong>
+              <div class="is-a843b7a">
+                <div class="is-78abdcf">
+                  <strong class="is-016d668">${escapeHtml(j.title)}</strong>
                   <span style="${rankBadgeStyle(j.rank)}font-size:max(11px, calc(9.5px * var(--q-fs, 1)));padding:1px 6px;border-radius:3px;white-space:nowrap;">${escapeHtml(j.rank)}</span>
                 </div>
-                <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(j.publisher)} · ISSN <code>${escapeHtml(j.issn)}</code> · <strong>${count}</strong> in pool</div>
-                <div style="display:flex;gap:5px;margin-top:3px;">
+                <div class="is-775ec20">${escapeHtml(j.publisher)} · ISSN <code>${escapeHtml(j.issn)}</code> · <strong>${count}</strong> in pool</div>
+                <div class="is-708281b">
                   <button class="aug-small-btn primary" data-jw-jump-venue="${j.issn}" data-jw-jump-field="${j.fieldId}">Filter Pool (${count})</button>
                 </div>
               </div>`;
@@ -422,17 +422,17 @@ export function renderDirectorySubView(st: JournalAlertsPersistedState, q: strin
 export function renderDigestSubView(st: JournalAlertsPersistedState, filtered: JournalWorkItemDto[]): string {
   const md = formatPoolAsMarkdownDigest(filtered.slice(0, 25), `${st.rankFilter} · ${filtered.length} papers`);
   return `
-    <div style="flex:1;overflow-y:auto;padding:14px 18px;display:flex;flex-direction:column;gap:10px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+    <div class="is-85924b6">
+      <div class="is-e84fc1d">
         <div>
-          <h2 style="margin:0;font-size:15px;">Weekly Literature Digest Generator (Top ${Math.min(25, filtered.length)} Filtered Papers)</h2>
-          <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Ready to paste into Obsidian Vault, Notion Research Database, or Academic Writer Pro.</div>
+          <h2 class="is-62c1a69">Weekly Literature Digest Generator (Top ${Math.min(25, filtered.length)} Filtered Papers)</h2>
+          <div class="is-d85a8c0">Ready to paste into Obsidian Vault, Notion Research Database, or Academic Writer Pro.</div>
         </div>
-        <div style="display:flex;gap:6px;">
+        <div class="is-49cd092">
           <button class="aug-small-btn primary" id="jw-copy-digest">📋 Copy Markdown Digest</button>
           <button class="aug-small-btn" id="jw-dl-digest">⬇ Download .md</button>
         </div>
       </div>
-      <textarea readonly style="flex:1;min-height:360px;width:100%;padding:12px;font-family:monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.5;">${escapeHtml(md)}</textarea>
+      <textarea readonly class="is-bf46328">${escapeHtml(md)}</textarea>
     </div>`;
 }

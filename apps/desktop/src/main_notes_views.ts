@@ -36,7 +36,7 @@ export async function refreshNoteBacklinks() {
     if (strip) {
       strip.innerHTML =
         state.incomingBacklinks.length === 0
-          ? '<span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">No incoming graph backlinks to this note title yet.</span>'
+          ? '<span class="is-ca8f693">No incoming graph backlinks to this note title yet.</span>'
           : state.incomingBacklinks
               .map(
                 (e) =>
@@ -73,8 +73,8 @@ export function renderNotesView(container: HTMLElement) {
   const selDoc = getSelectedDoc();
   setHtml(container, html`
     <div class="workspace-header">
-      <div style="display:flex;align-items:center;gap:10px;flex:1;">
-        <input id="note-title-input" class="enrich-input" style="max-width:340px;font-family:var(--font-serif);font-size:15px;font-weight:600;" value="${state.activeNoteTitle}" placeholder="Note title..." />
+      <div class="is-aaec585">
+        <input id="note-title-input" class="is-8782c6f enrich-input" value="${state.activeNoteTitle}" placeholder="Note title..." />
         <span class="workspace-subtitle">CodeMirror 6 · [[Wikilinks]] · KaTeX · SQLite Backlinks</span>
       </div>
       <div class="toolbar">
@@ -87,15 +87,15 @@ export function renderNotesView(container: HTMLElement) {
 
     <div class="notes-studio-grid">
       <aside class="notes-list-pane">
-        <div class="inspector-section" style="padding:10px;">
-          <h4 style="margin:0;">Vault Notes (${state.notesList.length})</h4>
+        <div class="is-59bdf7c inspector-section">
+          <h4 class="is-1169661">Vault Notes (${state.notesList.length})</h4>
         </div>
         ${state.notesList
           .map(
             (n) => html`
           <div class="note-list-item ${n.id === state.activeNoteId ? 'active' : ''}" data-select-note="${n.id}">
             <div>${n.title || 'Untitled Note'}</div>
-            <div style="font-family:var(--font-mono);font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--ink-muted);margin-top:2px;">
+            <div class="is-5fc0dce">
               ${n.markdown_cache.split(/\s+/).filter(Boolean).length} words
             </div>
           </div>`
@@ -105,14 +105,14 @@ export function renderNotesView(container: HTMLElement) {
       <div class="pane">
         <div id="cm-note-mount" class="cm-mount"></div>
       </div>
-      <div class="pane" style="background:var(--paper-bg);">
+      <div class="is-7756056 pane">
         <div class="note-preview" id="note-katex-preview"></div>
-        <div class="inspector-section" style="background:var(--bg-surface);margin-top:auto;">
+        <div class="is-9094b2b inspector-section">
           <h4 id="backlink-heading">Outgoing [[Wikilinks]]</h4>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;" id="note-backlinks-strip"></div>
+          <div class="is-ee3c198" id="note-backlinks-strip"></div>
           <h4>Incoming SQLite Graph Backlinks</h4>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;" id="incoming-backlinks-strip">
-            <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">Querying bidirectional graph_edges...</span>
+          <div class="is-8baf0a1" id="incoming-backlinks-strip">
+            <span class="is-ca8f693">Querying bidirectional graph_edges...</span>
           </div>
         </div>
       </div>
@@ -157,7 +157,7 @@ export function renderNotesView(container: HTMLElement) {
       strip.innerHTML = uniqueLinks
         .map((l) => {
           const match = state.docs.find((d) => d.citekey === l);
-          return `<span class="tag-pill" style="cursor:pointer;" data-jump-cite="${escapeHtml(l)}">${escapeHtml(l)}${match ? ` · ${escapeHtml(match.venue)}` : ''}</span>`;
+          return `<span class="is-3b6a3a6 tag-pill" data-jump-cite="${escapeHtml(l)}">${escapeHtml(l)}${match ? ` · ${escapeHtml(match.venue)}` : ''}</span>`;
         })
         .join('');
       strip.querySelectorAll<HTMLElement>('[data-jump-cite]').forEach((el) => {

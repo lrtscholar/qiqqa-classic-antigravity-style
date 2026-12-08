@@ -37,7 +37,7 @@ export function renderShelfToolbar({
       ${modeBtn('tabletop', 'Tabletop Piles', 'Drag papers into stacks on a desk')}
       ${modeBtn('tunnel', 'Chrono Z-Tunnel', 'Newest papers in front, older ones recede into the distance')}
     </div>
-    <input class="s3g-input" id="s3g-shelf-q" aria-label="Filter shelf papers" placeholder="Filter shelf papers..." value="${state.shelfSearch}" style="width:145px;" />
+    <input class="is-76829b4 s3g-input" id="s3g-shelf-q" aria-label="Filter shelf papers" placeholder="Filter shelf papers..." value="${state.shelfSearch}" />
     <label class="s3g-slider-lbl"><input type="checkbox" id="s3g-fav-only" ${state.onlyFavourites ? 'checked' : ''} /> ♥ Only</label>
     <label class="s3g-slider-lbl s3g-size-lbl" title="Cover size (Ctrl + mouse wheel or + / − over the shelf)">Size
       <input type="range" id="s3g-size" aria-label="Cover size" min="${COVER_SIZE_MIN}" max="${COVER_SIZE_MAX}" step="5" value="${state.coverSizePct}" />

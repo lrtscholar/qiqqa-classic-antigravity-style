@@ -112,16 +112,16 @@ export function render365DayContributionHeatmapHtml(
         `<span style="width:10px;height:10px;border-radius:2px;background:${bg};border:1px solid rgba(15,23,42,0.12);display:block;" title="${ymd}: ${val} research actions"></span>`
       );
     }
-    cells.push(`<div style="display:flex;flex-direction:column;gap:2px;">${colCells.join('')}</div>`);
+    cells.push(`<div class="is-1f53cf1">${colCells.join('')}</div>`);
   }
 
   return `
-    <div style="padding:8px 10px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:4px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:max(11px, calc(11px * var(--q-fs, 1)));flex-wrap:wrap;gap:4px;">
+    <div class="is-0b0964d">
+      <div class="is-ed650c6">
         <strong>${weeks}-Week Scholarly Contribution Heatmap</strong>
-        <span style="color:var(--q-muted);">${activeDays} active days · <strong style="color:var(--q-link);">🔥 ${currentStreak}-day streak</strong></span>
+        <span class="is-81b933e">${activeDays} active days · <strong class="is-2c71f71">🔥 ${currentStreak}-day streak</strong></span>
       </div>
-      <div style="display:flex;gap:2px;overflow-x:auto;padding-bottom:2px;">
+      <div class="is-2db59b1">
         ${cells.join('')}
       </div>
     </div>

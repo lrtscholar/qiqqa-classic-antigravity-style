@@ -4,13 +4,13 @@ import type { DocRecord } from './bridge';
 import { saveState } from './shelf3d_state';
 import type { CoverLabelStyle, Shelf3dGalaxyState } from './shelf3d_state';
 import { hoverTilt } from './shelf3d_geometry';
+import { html, setHtml } from './html_util';
 import type { Shelf3dGalaxyCtx } from './shelf3d_types';
 import {
   applyOverrideToDoc,
   clamp,
   deterministicHash,
   effectiveDoc,
-  esc,
   renderLazyPaperCover,
   stageRibbonColor,
 } from './shelf3d_util';
@@ -163,10 +163,10 @@ export function build3dBookElement(
 
   const badges = document.createElement('div');
   badges.className = 's3g-foil-badges';
-  badges.innerHTML = `
+  setHtml(badges, html`
     <span class="s3g-foil-pill" title="Rating: ${stars}/5">${stars > 0 ? '★'.repeat(stars) : '☆'}</span>
-    ${hlCount > 0 ? `<span class="s3g-foil-pill s3g-hl-glow" title="${hlCount} Highlights / Portals">✦ ${hlCount}</span>` : ''}
-  `;
+    ${hlCount > 0 ? html`<span class="s3g-foil-pill s3g-hl-glow" title="${hlCount} Highlights / Portals">✦ ${hlCount}</span>` : ''}
+  `);
   front.appendChild(badges);
   flipper.appendChild(front);
 
@@ -175,33 +175,33 @@ export function build3dBookElement(
     const back = document.createElement('div');
     back.className = 's3g-book-back';
     const allTags = [...doc.tags, ...doc.auto_tags].slice(0, 6);
-    back.innerHTML = `
-      <div style="font-weight:700;font-size:max(11px, calc(11px * var(--q-fs, 1)));line-height:1.25;color:var(--q-link);">${esc(doc.title)}</div>
-      <div style="color:var(--q-muted);font-size:max(11px, calc(10px * var(--q-fs, 1)));">${esc(doc.authors_display)} (${doc.year ?? 'n.d.'}) · <code>@${esc(doc.citekey)}</code></div>
-      <div style="font-size:max(11px, calc(10px * var(--q-fs, 1)));line-height:1.35;max-height:72px;overflow-y:auto;border-top:1px solid var(--q-veryverydark);padding-top:4px;">
-        ${esc(doc.abstract_text || 'No abstract recorded.')}
+    setHtml(back, html`
+      <div class="is-5a40204">${doc.title}</div>
+      <div class="is-feadeca">${doc.authors_display} (${doc.year ?? 'n.d.'}) · <code>@${doc.citekey}</code></div>
+      <div class="is-65e99dd">
+        ${doc.abstract_text || 'No abstract recorded.'}
       </div>
-      <div style="display:flex;flex-wrap:wrap;gap:3px;">
-        ${allTags.map((t) => `<span class="s3g-badge">#${esc(t)}</span>`).join('')}
+      <div class="is-8f60a0d">
+        ${allTags.map((t) => html`<span class="s3g-badge">#${t}</span>`)}
       </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;margin-top:auto;padding-top:4px;border-top:1px solid var(--q-veryverydark);">
-        <select class="s3g-select" data-act="stage" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));padding:1px 4px;">
+      <div class="is-330f734">
+        <select class="is-4f32011 s3g-select" data-act="stage">
           ${['Unread', 'Skimmed', 'Read', 'Reviewed', 'Core Citing']
-            .map((st) => `<option value="${esc(st)}" ${doc.reading_stage === st ? 'selected' : ''}>${esc(st)}</option>`)
-            .join('')}
+            .map((st) => html`<option value="${st}" ${doc.reading_stage === st ? 'selected' : ''}>${st}</option>`)
+            }
         </select>
-        <span data-act="stars" style="cursor:pointer;color:var(--q-star);font-size:12px;" title="Click to cycle 1–5 stars">
+        <span data-act="stars" class="is-555d9bd" title="Click to cycle 1–5 stars">
           ${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}
         </span>
-        <button class="s3g-btn" data-act="fav" aria-pressed="${doc.is_favourite ? 'true' : 'false'}" aria-label="Favourite" style="padding:1px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));" title="Toggle Favourite">${doc.is_favourite ? '♥' : '♡'}</button>
+        <button class="is-dadfae5 s3g-btn" data-act="fav" aria-pressed="${doc.is_favourite ? 'true' : 'false'}" aria-label="Favourite" title="Toggle Favourite">${doc.is_favourite ? '♥' : '♡'}</button>
       </div>
-      <div style="display:flex;gap:4px;flex-wrap:wrap;">
-        <button class="s3g-btn" data-act="open" style="flex:1;justify-content:center;padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">Open</button>
-        ${ctx.onOpenSplitDoc ? `<button class="s3g-btn" data-act="split" style="flex:1;justify-content:center;padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">Split</button>` : ''}
-        ${ctx.onCiteDoc ? `<button class="s3g-btn" data-act="cite" style="flex:1;justify-content:center;padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">Cite</button>` : ''}
-        <button aria-label="Flip to Cover" class="s3g-btn" data-act="unflip" style="padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));" title="Flip to Cover">↺</button>
+      <div class="is-d185606">
+        <button class="is-60c279c s3g-btn" data-act="open">Open</button>
+        ${ctx.onOpenSplitDoc ? html`<button class="is-60c279c s3g-btn" data-act="split">Split</button>` : ''}
+        ${ctx.onCiteDoc ? html`<button class="is-60c279c s3g-btn" data-act="cite">Cite</button>` : ''}
+        <button aria-label="Flip to Cover" class="is-85cea73 s3g-btn" data-act="unflip" title="Flip to Cover">↺</button>
       </div>
-    `;
+    `);
     back.addEventListener('click', (ev) => ev.stopPropagation());
     back.querySelector<HTMLSelectElement>('[data-act="stage"]')?.addEventListener('change', (ev) => {
       const val = (ev.target as HTMLSelectElement).value;

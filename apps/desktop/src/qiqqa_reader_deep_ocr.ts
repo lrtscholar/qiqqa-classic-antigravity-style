@@ -55,18 +55,18 @@ export function openDeepOcrDialog(ctx: DeepOcrDialogCtx): void {
       const saved: PersistedDeepOcrPage | undefined = ctx.extra.deepOcrPages?.[ctx.page];
       if (!settings.enabled) {
         body.innerHTML = `
-          <p style="margin:0 0 8px;">Deep OCR is off. It is an optional extra that uses a PaddleOCR-VL model you run yourself in llama.cpp or Ollama.</p>
-          <p style="margin:0;color:var(--q-muted);">Turn it on in Configuration (Shift+F1), section 4. The built-in OCR (Tesseract) does not need it.</p>`;
+          <p class="is-df67184">Deep OCR is off. It is an optional extra that uses a PaddleOCR-VL model you run yourself in llama.cpp or Ollama.</p>
+          <p class="is-937cbca">Turn it on in Configuration (Shift+F1), section 4. The built-in OCR (Tesseract) does not need it.</p>`;
         return;
       }
       body.innerHTML = `
-        <div style="display:flex;flex-direction:column;gap:10px;">
-          <div style="font-size:max(12px, calc(12px * var(--q-fs, 1)));color:var(--q-muted);">
+        <div class="is-a56c85e">
+          <div class="is-a8f1a03">
             Sends an image of page ${ctx.page} to <code>${escapeHtml(settings.endpointUrl)}</code> (${escapeHtml(settings.model)}) on this computer and returns Markdown.
             It does not change the selectable text layer; use OCR on the toolbar for that.
           </div>
-          <div role="radiogroup" aria-label="What to recognize" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-            <span style="font-weight:600;">Recognize:</span>
+          <div role="radiogroup" aria-label="What to recognize" class="is-b5711ab">
+            <span class="is-eed0f8f">Recognize:</span>
             ${TASKS.map(
               (t) =>
                 `<button type="button" class="aug-small-btn ${t === task ? 'primary' : ''}" role="radio" aria-checked="${t === task}" data-deep-ocr-task="${t}">${DEEP_OCR_TASK_LABELS[t]}</button>`
@@ -74,15 +74,15 @@ export function openDeepOcrDialog(ctx: DeepOcrDialogCtx): void {
             <button type="button" class="aug-small-btn primary" id="deep-ocr-run" ${running ? 'disabled' : ''}>${running ? 'Running…' : saved ? 'Run again' : 'Run Deep OCR'}</button>
             ${running ? '<button type="button" class="aug-small-btn" id="deep-ocr-cancel">Cancel</button>' : ''}
           </div>
-          <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">
+          <div class="is-d85a8c0">
             Table, Formula and Chart work best when the page is mostly that element.
           </div>
           <div id="deep-ocr-status" role="status" aria-live="polite" style="min-height:1.2em;${statusIsError ? 'color:var(--q-danger-text);font-weight:600;' : ''}">${escapeHtml(status)}</div>
           ${
             saved
-              ? `<label for="deep-ocr-output" style="font-weight:600;">Result (${escapeHtml(DEEP_OCR_TASK_LABELS[saved.task])}, ${escapeHtml(saved.model)}, ${escapeHtml(saved.createdAt.slice(0, 16).replace('T', ' '))})</label>
-                 <textarea id="deep-ocr-output" readonly rows="10" style="width:100%;height:min(36vh, 340px);resize:vertical;box-sizing:border-box;font-family:var(--font-mono, monospace);font-size:12.5px;padding:8px;border:1px solid var(--q-veryverydark);background:var(--q-surface);color:var(--q-text);">${escapeHtml(saved.markdown)}</textarea>
-                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              ? `<label for="deep-ocr-output" class="is-eed0f8f">Result (${escapeHtml(DEEP_OCR_TASK_LABELS[saved.task])}, ${escapeHtml(saved.model)}, ${escapeHtml(saved.createdAt.slice(0, 16).replace('T', ' '))})</label>
+                 <textarea id="deep-ocr-output" readonly rows="10" class="is-2dd5e27">${escapeHtml(saved.markdown)}</textarea>
+                 <div class="is-6157e89">
                    <button type="button" class="aug-small-btn" id="deep-ocr-copy">Copy Markdown</button>
                    <button type="button" class="aug-small-btn" id="deep-ocr-clip">Clip to note</button>
                    <button type="button" class="aug-small-btn" id="deep-ocr-clear">Delete result</button>

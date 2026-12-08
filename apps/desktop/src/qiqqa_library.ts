@@ -200,7 +200,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
               ${renderActiveFilterTabHtml(f, ctx)}
             </div>`;
           setHtml(bodyHost, html`
-            <div class="side-tabbed-layout" style="border:none;">
+            <div class="is-2eda1da side-tabbed-layout">
               ${stripOnRight ? rawHtml(explorerHtml + stripHtml) : rawHtml(stripHtml + explorerHtml)}
             </div>`);
         },
@@ -222,7 +222,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
             ],
             cfg
           ).map((s) => s.id as 'properties' | 'annotations' | 'preview');
-          setHtml(bodyHost, html`<div style="width:100%;height:100%;display:flex;flex-direction:column;min-height:0;" id="lc-right-meta-host"></div>`);
+          setHtml(bodyHost, html`<div class="is-5839f64" id="lc-right-meta-host"></div>`);
           const rightHost = bodyHost.querySelector<HTMLElement>('#lc-right-meta-host')!;
           mountRightInspector(rightHost, sel);
         },

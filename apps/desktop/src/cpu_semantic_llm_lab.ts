@@ -144,7 +144,7 @@ export function renderCpuSemanticLlmLabTab(
             .join('')}
         </div>
 
-        <div id="cai-tool-body" style="display:flex;flex-direction:column;gap:10px;">
+        <div id="cai-tool-body" class="is-a56c85e">
           ${activeBodyHtml}
         </div>
       </div>

@@ -23,16 +23,16 @@ export function renderFloatingSubToolbarHtml(
   if (isEpub) {
     return `
       <div class="pdf-subtoolbar-strip">
-        <span style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">EPUB Typography:</span>
-        <select id="pr-epub-font" style="padding:2px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
+        <span class="is-f7979e6">EPUB Typography:</span>
+        <select id="pr-epub-font" class="is-dc53998">
           <option value="serif" ${rs.epubTypo.fontFamily === 'serif' ? 'selected' : ''}>Book Serif</option>
           <option value="sans" ${rs.epubTypo.fontFamily === 'sans' ? 'selected' : ''}>Clean Sans</option>
           <option value="mono" ${rs.epubTypo.fontFamily === 'mono' ? 'selected' : ''}>Monospace</option>
         </select>
         <button class="aug-small-btn" id="pr-epub-fdec">A−</button>
-        <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-variant-numeric:tabular-nums;">${rs.epubTypo.fontSizePx}px</span>
+        <span class="is-e60eb20">${rs.epubTypo.fontSizePx}px</span>
         <button class="aug-small-btn" id="pr-epub-finc">A+</button>
-        <select id="pr-epub-ch-sel" style="padding:2px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));max-width:240px;">
+        <select id="pr-epub-ch-sel" class="is-6870726">
           ${epubChapters
             .map(
               (ch, i) =>
@@ -46,8 +46,8 @@ export function renderFloatingSubToolbarHtml(
     const activeCol = getActiveHighlightColor(rs);
     return `
       <div class="pdf-subtoolbar-strip">
-        <span style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">Highlighter (12 Semantic Colours):</span>
-        <div style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;">
+        <span class="is-f7979e6">Highlighter (12 Semantic Colours):</span>
+        <div class="is-f28d971">
           ${QIQQA_HIGHLIGHT_COLOURS.map(
             (c) =>
               `<button
@@ -62,7 +62,7 @@ export function renderFloatingSubToolbarHtml(
             id="pr-hl-custom-col"
             value="${escapeHtml(rs.customHighlightHex)}"
             title="Pick Custom Highlight Colour"
-            style="width:24px;height:22px;padding:0;border:1px solid var(--q-veryverydark);cursor:pointer;border-radius:3px;"
+            class="is-4162837"
           />
           <button
             class="aug-small-btn ${rs.highlightEraseMode ? 'primary' : ''}"
@@ -79,8 +79,8 @@ export function renderFloatingSubToolbarHtml(
     const curBoxCol = QIQQA_HIGHLIGHT_COLOURS[rs.boxColorIdx] ?? QIQQA_HIGHLIGHT_COLOURS[4];
     return `
       <div class="pdf-subtoolbar-strip">
-        <span style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">Box Annotation (12 Colours):</span>
-        <div style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;">
+        <span class="is-f7979e6">Box Annotation (12 Colours):</span>
+        <div class="is-f28d971">
           ${QIQQA_HIGHLIGHT_COLOURS.map(
             (c) =>
               `<button
@@ -91,7 +91,7 @@ export function renderFloatingSubToolbarHtml(
               ></button>`
           ).join('')}
         </div>
-        <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">
+        <span class="is-775ec20">
           Drag anywhere on a PDF page to draw a semi-transparent <strong>${escapeHtml(curBoxCol.name)}</strong> box, type notes inside, or click <strong>Info</strong> for Tags/Rating!
         </span>
       </div>`;
@@ -101,7 +101,7 @@ export function renderFloatingSubToolbarHtml(
       <div class="pdf-subtoolbar-strip">
         <button class="aug-small-btn ${!rs.selectBlockMode ? 'primary' : ''}" id="pr-sub-sel-sent">Sentence Select</button>
         <button class="aug-small-btn ${rs.selectBlockMode ? 'primary' : ''}" id="pr-sub-sel-blk">Block / Table Select</button>
-        <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">Select text on any page for 12-Colour Quick Highlight &amp; Citation Actions · Press <strong>W</strong> for Fit Width</span>
+        <span class="is-775ec20">Select text on any page for 12-Colour Quick Highlight &amp; Citation Actions · Press <strong>W</strong> for Fit Width</span>
       </div>`;
   }
   if (rs.toolMode === 'ink') {
@@ -115,7 +115,7 @@ export function renderFloatingSubToolbarHtml(
               `<button class="q-hl-swatch ${!rs.inkEraseMode && rs.inkColor.toLowerCase() === hex ? 'active' : ''}" data-ink-swatch="${hex}" style="background:${hex};border-color:#94a3b8;width:18px;height:18px;"></button>`
           )
           .join('')}
-        <input type="color" id="pr-ink-col" value="${escapeHtml(rs.inkColor)}" style="width:24px;height:22px;padding:0;border:1px solid var(--q-veryverydark);" title="Custom Ink Colour" />
+        <input type="color" id="pr-ink-col" value="${escapeHtml(rs.inkColor)}" class="is-21c6693" title="Custom Ink Colour" />
         <button class="aug-small-btn ${rs.inkEraseMode ? 'primary' : ''}" id="pr-ink-erase">${icon('eraser', 13)} Erase</button>
         <button class="aug-small-btn" id="pr-ink-undo" title="Undo Last Ink Stroke (Ctrl+Z)">↶ Undo</button>
         <button class="aug-small-btn" id="pr-ink-clear">Clear Page</button>
@@ -124,8 +124,8 @@ export function renderFloatingSubToolbarHtml(
   if (rs.toolMode === 'camera') {
     return `
       <div class="pdf-subtoolbar-strip">
-        <span style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">Snapshot Camera (Ctrl+R):</span>
-        <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">Drag a rectangle over any diagram, equation, or table to capture PNG, send real table cells to Excel, or create an FSRS card.</span>
+        <span class="is-f7979e6">Snapshot Camera (Ctrl+R):</span>
+        <span class="is-775ec20">Drag a rectangle over any diagram, equation, or table to capture PNG, send real table cells to Excel, or create an FSRS card.</span>
       </div>`;
   }
   return '';
@@ -133,27 +133,27 @@ export function renderFloatingSubToolbarHtml(
 
 export function renderVanillaReferenceStageHtml(doc: DocRecord, extra: DocExtraUserMeta): string {
   return `
-    <div style="max-width:760px;width:94%;margin:24px auto;padding:26px 30px;background:var(--q-surface);color:var(--q-text);border:1px solid var(--q-veryverydark);border-radius:8px;box-shadow:0 4px 18px rgba(0,0,0,0.12);" class="qiqqa-selectable">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
-        <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;padding:2px 8px;border-radius:999px;background:var(--q-bibtex-missing);border:1px solid var(--q-verydark);">
+    <div class="is-469a099 qiqqa-selectable">
+      <div class="is-bcb6a4a">
+        <span class="is-de1f8f7">
           Bibliographic Reference Record (No Local PDF Attached Yet)
         </span>
-        <span style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);font-family:Consolas,monospace;">@${escapeHtml(doc.citekey)}</span>
+        <span class="is-209ccb2">@${escapeHtml(doc.citekey)}</span>
       </div>
-      <h2 style="margin:0 0 8px 0;font-size:19px;line-height:1.35;">${escapeHtml(doc.title)}</h2>
-      <div style="font-size:13px;font-weight:600;color:var(--q-link);margin-bottom:4px;">${escapeHtml(doc.authors_display)}</div>
-      <div style="font-size:12px;color:var(--q-muted);margin-bottom:16px;">
+      <h2 class="is-7d0c48c">${escapeHtml(doc.title)}</h2>
+      <div class="is-dad9484">${escapeHtml(doc.authors_display)}</div>
+      <div class="is-2adacd8">
         ${escapeHtml(doc.venue || 'Journal / Venue')} (${doc.year ?? 'n.d.'})${doc.doi ? ` · DOI: <code>${escapeHtml(doc.doi)}</code>` : ''}
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px;">
-        <button class="aug-small-btn primary" id="pr-vanilla-attach" style="padding:5px 12px;">${icon('import', 13)} Attach Local PDF / EPUB…</button>
-        <button class="aug-small-btn" id="pr-vanilla-doi" style="padding:5px 12px;">${icon('globe', 13)} ${doc.doi ? 'Open Publisher DOI Page ↗' : 'Find Full-Text Online ↗'}</button>
-        <button class="aug-small-btn" id="pr-vanilla-sniffer" style="padding:5px 12px;">Verify in BibTeX Sniffer</button>
+      <div class="is-157a0db">
+        <button class="is-44fff1c aug-small-btn primary" id="pr-vanilla-attach">${icon('import', 13)} Attach Local PDF / EPUB…</button>
+        <button class="is-44fff1c aug-small-btn" id="pr-vanilla-doi">${icon('globe', 13)} ${doc.doi ? 'Open Publisher DOI Page ↗' : 'Find Full-Text Online ↗'}</button>
+        <button class="is-44fff1c aug-small-btn" id="pr-vanilla-sniffer">Verify in BibTeX Sniffer</button>
       </div>
-      <div style="padding:14px 16px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:6px;line-height:1.6;font-size:12.5px;">
-        <strong style="display:block;margin-bottom:6px;">Abstract &amp; Notes</strong>
+      <div class="is-f8a27c0">
+        <strong class="is-98847c2">Abstract &amp; Notes</strong>
         <div>${escapeHtml(doc.abstract_text || 'No abstract stored yet. Attach a PDF or run BibTeX Sniffer to enrich.')}</div>
-        ${extra.comments ? `<div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--q-verydark);"><strong>Researcher Notes:</strong> ${escapeHtml(extra.comments)}</div>` : ''}
+        ${extra.comments ? `<div class="is-337986e"><strong>Researcher Notes:</strong> ${escapeHtml(extra.comments)}</div>` : ''}
       </div>
     </div>
   `;

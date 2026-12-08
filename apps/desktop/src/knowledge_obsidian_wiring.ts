@@ -452,12 +452,12 @@ export function wireObsidianLiveEditor({
       },
     ];
 
-    setHtml(popoverEl, html`<div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);padding:2px 6px;">Slash Commands</div>
+    setHtml(popoverEl, html`<div class="is-8f81366">Slash Commands</div>
       ${commands
         .map(
           (c, i) => html`<button class="fks-popover-item" data-slash-idx="${i}">
             <strong>${c.label}</strong>
-            <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${c.desc}</span>
+            <span class="is-bffffa7">${c.desc}</span>
           </button>`
         )
         }`);
@@ -558,13 +558,13 @@ export function wireObsidianLiveEditor({
       }
 
       if (candidates.length > 0) {
-        setHtml(popoverEl, html`<div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);padding:2px 6px;">Link Note or @Paper</div>
+        setHtml(popoverEl, html`<div class="is-8f81366">Link Note or @Paper</div>
           ${candidates
             .slice(0, 10)
             .map(
               (c, idx) => html`<button class="fks-popover-item" data-wiki-idx="${idx}">
                 <strong>${c.display}</strong>
-                <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${c.sub}</span>
+                <span class="is-bffffa7">${c.sub}</span>
               </button>`
             )
             }`);
