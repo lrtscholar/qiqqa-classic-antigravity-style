@@ -29,6 +29,8 @@ export interface SuiteBackupsCtx {
 }
 
 let pendingFile: string | null = null;
+/** Where keyboard focus goes after the next render: the confirm button, or back to the button that opened it. */
+let focusAfterRender: { confirm: true } | { opener: string } | null = null;
 let cached: { rows: SuiteBackupInfo[] | null; error: string | null; loading: boolean } = { rows: null, error: null, loading: false };
 
 function suiteLabel(key: string): string {
@@ -103,15 +105,15 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
     host,
     html`<h3 class="svm-bk-title">Suite backups kept by the vault</h3>
       <p class="svm-bk-intro">
-        Before a save removes or replaces a suite, the vault copies it into the <code>suite-backups</code> folder (the newest 50 of each kind are kept).
+        Before a save removes or replaces a suite, the vault copies it into the <code>suite-backups</code> folder (the newest 50 of each kind, and every backup from the last 30 days, are kept).
       </p>
       ${cached.error ? html`<div role="alert" class="svm-bk-error">Could not list the backups: ${cached.error}</div>` : ''}
       ${cached.loading ? html`<p class="svm-bk-note">Loading…</p>` : ''}
       ${(() => {
         const p = pendingFile ? rows.find((r) => r.file_name === pendingFile) : undefined;
         return p
-          ? html`<div role="alertdialog" aria-label="Confirm restore" class="svm-bk-confirm">
-              <p class="svm-bk-note">${restoreQuestion(p)}</p>
+          ? html`<div role="alertdialog" aria-label="Confirm restore" aria-describedby="svm-bk-question" class="svm-bk-confirm">
+              <p class="svm-bk-note" id="svm-bk-question">${restoreQuestion(p)}</p>
               <button class="aug-small-btn primary" data-svm-confirm="1">Restore now</button>
               <button class="aug-small-btn" data-svm-cancel="1">Cancel</button>
             </div>`
@@ -138,13 +140,24 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
   host.querySelectorAll<HTMLButtonElement>('[data-svm-backup]').forEach((btn) =>
     btn.addEventListener('click', () => {
       pendingFile = btn.dataset.svmBackup ?? null;
+      focusAfterRender = { confirm: true };
       ctx.rerender();
     })
   );
   host.querySelector<HTMLButtonElement>('[data-svm-cancel]')?.addEventListener('click', () => {
+    if (pendingFile) focusAfterRender = { opener: pendingFile };
     pendingFile = null;
     ctx.rerender();
   });
+  if (focusAfterRender) {
+    const want = focusAfterRender;
+    focusAfterRender = null;
+    const el =
+      'confirm' in want
+        ? host.querySelector<HTMLButtonElement>('[data-svm-confirm]')
+        : Array.from(host.querySelectorAll<HTMLButtonElement>('[data-svm-backup]')).find((b) => b.dataset.svmBackup === want.opener);
+    el?.focus();
+  }
   host.querySelector<HTMLButtonElement>('[data-svm-confirm]')?.addEventListener('click', async (e) => {
     const file = pendingFile;
     if (!file) return;
@@ -166,4 +179,5 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
 export function invalidateSuiteBackups(): void {
   cached = { rows: null, error: null, loading: false };
   pendingFile = null;
+  focusAfterRender = null;
 }

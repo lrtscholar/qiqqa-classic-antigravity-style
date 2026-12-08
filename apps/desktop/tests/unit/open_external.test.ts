@@ -14,6 +14,8 @@ test('externalHttpUrl accepts only absolute http(s) addresses', () => {
   assert.equal(externalHttpUrl('file:///etc/passwd'), '');
   assert.equal(externalHttpUrl('mailto:a@b.c'), '');
   assert.equal(externalHttpUrl('//example.org'), '');
+  assert.equal(externalHttpUrl('https://user:pass@example.org/'), '');
+  assert.equal(externalHttpUrl('https://user@example.org/'), '');
   assert.equal(externalHttpUrl('/relative'), '');
   assert.equal(externalHttpUrl('https://'), '');
   assert.equal(externalHttpUrl(null), '');
