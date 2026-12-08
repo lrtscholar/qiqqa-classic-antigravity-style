@@ -25,6 +25,10 @@ const FOCUS_PROD_KEY = 'folio_focus_productivity_v10';
 
 export type ParkedDistraction = FocusProductivityPersisted['distractionPark'][number];
 
+/** The scratchpad text that builds before v2.0 saved as if the user had written it. */
+export const SEEDED_SCRATCHPAD =
+  '## Quick Research Scratchpad (Alt+N)\n- Key mechanism in @ye2022stochastic: retrievability decay follows power-law forgetting curve.\n- Compare against local-first citation graph clustering in @woelfle2019local.';
+
 /** The sample entry that builds before v2.0 put in every new parking lot. */
 const SEEDED_PARK_TEXT = 'Verify robustness check on staggered adoption specification';
 
@@ -44,8 +48,8 @@ export function loadFocusProductivityState(): FocusProductivityPersisted {
     sprintIntention: '',
     // Starts empty: earlier builds seeded one invented parked thought.
     distractionPark: [],
-    quickScratchpad:
-      '## Quick Research Scratchpad (Alt+N)\n- Key mechanism in @ye2022stochastic: retrievability decay follows power-law forgetting curve.\n- Compare against local-first citation graph clustering in @woelfle2019local.',
+    // Starts empty: earlier builds filled it with invented notes about two sample papers.
+    quickScratchpad: '',
     dailyActivityByYmd: {},
     activityRecordedOnly: true,
     dailyWritingGoalWords: 500,
@@ -58,6 +62,11 @@ export function loadFocusProductivityState(): FocusProductivityPersisted {
     return {
       ...def,
       ...parsed,
+      // Only the exact old sample is dropped; any edit makes it the user's own text.
+      quickScratchpad:
+        typeof parsed.quickScratchpad === 'string' && parsed.quickScratchpad !== SEEDED_SCRATCHPAD
+          ? parsed.quickScratchpad
+          : '',
       distractionPark: Array.isArray(parsed.distractionPark)
         ? dropSeededParkItems(parsed.distractionPark.filter(isParkItem))
         : def.distractionPark,
@@ -138,6 +147,10 @@ export function render365DayContributionHeatmapHtml(activityByYmd: Record<string
     (d, i) => html`<span class="q-heat-dow" style="grid-column:1;grid-row:${i * 2 + 3};">${d}</span>`
   );
   const legend = HEAT_BG.map((bg) => html`<span class="q-heat-cell q-heat-legend" style="background:${bg};"></span>`);
+  const active = m.weeks
+    .flat()
+    .filter((c) => c.inWindow && c.count > 0)
+    .reverse();
   const summary = `${m.activeDays} active days and ${m.totalActions} research actions from ${m.firstYmd} to ${m.lastYmd}; current streak ${m.currentStreak} days, longest ${m.longestStreak} days.`;
   return html`
     <div class="q-heat-card">
@@ -145,10 +158,22 @@ export function render365DayContributionHeatmapHtml(activityByYmd: Record<string
         <strong>365-Day Research Activity</strong>
         <span class="q-heat-stats">${m.activeDays} active days · ${m.totalActions} actions · <strong>🔥 ${m.currentStreak}-day streak</strong> · best ${m.longestStreak}</span>
       </div>
-      <div class="q-heat-scroll" data-heat-scroll="1">
+      <div class="q-heat-scroll" data-heat-scroll="1" tabindex="0" role="region" aria-label="365-day activity heatmap (scrolls sideways)">
         <div class="q-heat-grid" role="img" aria-label="${summary}">${months}${days}${cells}</div>
       </div>
       <div class="q-heat-legend-row" aria-hidden="true">Less ${legend} More</div>
+      <details class="q-heat-days">
+        <summary>Daily counts (${m.activeDays} active day${m.activeDays === 1 ? '' : 's'})</summary>
+        ${
+          active.length === 0
+            ? html`<p>No research actions recorded in the last 365 days.</p>`
+            : html`<table>
+                <caption>Research actions per active day, newest first; every other day had none.</caption>
+                <thead><tr><th scope="col">Date</th><th scope="col">Actions</th></tr></thead>
+                <tbody>${active.map((c) => html`<tr><td>${c.ymd}</td><td>${c.count}</td></tr>`)}</tbody>
+              </table>`
+        }
+      </details>
     </div>
   `;
 }

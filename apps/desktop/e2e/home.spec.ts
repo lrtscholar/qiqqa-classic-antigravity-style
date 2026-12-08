@@ -40,6 +40,10 @@ test('the heatmap shows 365 days in 53 weeks', async ({ page, pageErrors }) => {
   await expect(heat.locator('.q-heat-cell:not(.q-heat-out)')).toHaveCount(365);
   await expect(heat.locator('.q-heat-cell')).toHaveCount(53 * 7);
   await expect(card(page, 'velocity')).toContainText('365-Day Research Activity');
+  // Keyboard and screen-reader access: the scroller takes focus, and the counts exist as a table.
+  await expect(card(page, 'velocity').locator('.q-heat-scroll')).toHaveAttribute('tabindex', '0');
+  await card(page, 'velocity').locator('.q-heat-days summary').click();
+  await expect(card(page, 'velocity').locator('.q-heat-days')).toContainText('No research actions recorded');
   expect(pageErrors).toEqual([]);
 });
 
@@ -84,6 +88,7 @@ test('cards cycle through 4/6/8/12 columns, resize from the edge and reorder by 
   await card(page, 'velocity').locator('[data-hub-drag]').focus();
   await page.keyboard.press('ArrowDown');
   await expect.poll(async () => idx(await order(), 'velocity') - idx(await order(), 'todos')).toBe(1);
+  await expect(page.locator('#status-toast')).toContainText('card moved to position');
 
   await page.reload();
   await expect.poll(async () => idx(await order(), 'velocity') - idx(await order(), 'todos')).toBe(1);

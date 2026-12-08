@@ -525,6 +525,23 @@ export function writeNotionDatabase(db: ResearchDatabase): boolean {
   return true;
 }
 
+/** Removes a database (used to undo one that a failed sync had just created). */
+export function deleteNotionDatabase(id: string): boolean {
+  const state = loadSuiteState();
+  const idx = state.notion.databases.findIndex((d) => d.id === id);
+  if (idx < 0) return true;
+  const [removed] = state.notion.databases.splice(idx, 1);
+  const prevActive = state.notion.activeDbId;
+  if (prevActive === id) state.notion.activeDbId = state.notion.databases[0]?.id ?? '';
+  if (!saveSuiteState(state)) {
+    state.notion.databases.splice(idx, 0, removed);
+    state.notion.activeDbId = prevActive;
+    return false;
+  }
+  refreshActiveMountIfConnected();
+  return true;
+}
+
 /** Makes this database the one the Notion suite shows when it opens. */
 export function showNotionDatabase(id: string): void {
   const state = loadSuiteState();

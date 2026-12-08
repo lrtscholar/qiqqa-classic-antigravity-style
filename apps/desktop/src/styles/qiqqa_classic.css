@@ -2691,6 +2691,37 @@ button.q-hyperlink {
 .q-heat-legend {
   width: 10px;
 }
+.q-heat-scroll:focus-visible {
+  outline: 2px solid var(--q-link);
+  outline-offset: 2px;
+}
+.q-heat-days {
+  margin-top: 4px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
+  color: var(--q-text);
+}
+.q-heat-days summary {
+  cursor: pointer;
+  color: var(--q-muted);
+}
+.q-heat-days table {
+  margin-top: 4px;
+  border-collapse: collapse;
+  max-height: 180px;
+  display: block;
+  overflow-y: auto;
+}
+.q-heat-days caption {
+  text-align: left;
+  color: var(--q-muted);
+  padding-bottom: 3px;
+}
+.q-heat-days th,
+.q-heat-days td {
+  padding: 1px 10px 1px 0;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
 
 /* Distraction Parking Lot */
 .q-park-hint {

@@ -4,10 +4,14 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { migrateCardOrder, moveCard, nextSpan, normalizeSpan, snapSpanToWidth } from '../../src/home_card_layout.ts';
 import { buildYearHeatmap, heatLevel, HEATMAP_WEEKS } from '../../src/year_heatmap.ts';
-import { dropSeededParkItems, loadFocusProductivityState } from '../../src/focus_productivity.ts';
+import { dropSeededParkItems, loadFocusProductivityState, SEEDED_SCRATCHPAD } from '../../src/focus_productivity.ts';
 import {
   buildResearchTodosDatabase,
+  boardIsUsable,
   defaultTodoSyncState,
+  describeSyncReport,
+  MAX_KEPT_COPIES,
+  normalizeTodoSyncState,
   restoreTombstone,
   syncTodosWithBoard,
   type TodoSyncState,
@@ -230,12 +234,76 @@ test('the board is a Kanban grouped by Status with the synced properties', () =>
 test('every syncable folio_* key in the source has a label in SUITE_REGISTRY', () => {
   const src = join(import.meta.dirname, '..', '..', 'src');
   const keys = new Set<string>();
-  for (const f of readdirSync(src)) {
-    if (!f.endsWith('.ts')) continue;
+  for (const f of readdirSync(src, { recursive: true }) as string[]) {
+    if (!/\.(ts|js|mjs)$/.test(f)) continue;
     for (const m of readFileSync(join(src, f), 'utf8').matchAll(/['`"](folio_[a-z0-9_]+_v\d+)['`"]/g)) keys.add(m[1]);
   }
   const labelled = new Set(SUITE_REGISTRY.map((e) => e.key));
   const missing = [...keys].filter((k) => isSyncableSuiteKey(k) && !labelled.has(k)).sort();
   assert.deepEqual(missing, []);
   assert.ok(SUITE_REGISTRY.every((e) => e.label.trim().length > 0));
+});
+
+test('the scratchpad starts empty and the old invented notes are dropped; edited text stays', () => {
+  assert.equal(loadFocusProductivityState().quickScratchpad, '');
+  const mem = new Map<string, string>();
+  (globalThis as { localStorage?: unknown }).localStorage = {
+    get length() { return mem.size; },
+    key: (i: number) => [...mem.keys()][i] ?? null,
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => void mem.set(k, v),
+    removeItem: (k: string) => void mem.delete(k),
+  };
+  try {
+    const save = (pad: string) =>
+      mem.set('folio_focus_productivity_v10', JSON.stringify({ quickScratchpad: pad, activityRecordedOnly: true }));
+    save(SEEDED_SCRATCHPAD);
+    assert.equal(loadFocusProductivityState().quickScratchpad, '');
+    save(SEEDED_SCRATCHPAD + '\n- my own line');
+    assert.equal(loadFocusProductivityState().quickScratchpad, SEEDED_SCRATCHPAD + '\n- my own line');
+  } finally {
+    delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
+});
+
+test('a blank card on the board stays there until it has a title', () => {
+  const res = syncTodosWithBoard([], [row('r-blank', { title: '', status: 'To Do' })], on(), NOW);
+  assert.equal(res.todos.length, 0);
+  assert.deepEqual(res.rows.map((r) => r.id), ['r-blank']);
+  const named = syncTodosWithBoard([], [row('r-blank', { title: 'Now named', status: 'To Do' })], res.state, NOW);
+  assert.deepEqual(named.todos.map((t) => t.text), ['Now named']);
+});
+
+test('a conflict keeps the board value as an entry and names the item in the message', () => {
+  const first = syncTodosWithBoard([todo('td-a', 'Old')], [], on(), NOW);
+  const res = syncTodosWithBoard(
+    [{ ...first.todos[0], priority: 'high' }],
+    [{ ...first.rows[0], cells: { ...first.rows[0].cells, priority: 'Low' } }],
+    first.state,
+    NOW
+  );
+  assert.deepEqual(res.state.conflicts.map((c) => [c.id, c.field, c.homeValue, c.boardValue]), [['td-a', 'priority', 'High', 'Low']]);
+  assert.match(describeSyncReport(res.report), /“Old” edited on both sides/);
+});
+
+test('saved sync state drops malformed copies and keeps at most the newest copies', () => {
+  const good = (i: number) => ({ id: `r${i}`, deletedOn: 'home', removedAt: '', title: 't', row: { id: `r${i}`, cells: { title: 't' }, notesMd: '', checklist: [], createdAt: '' } });
+  const st = normalizeTodoSyncState({
+    tombstones: [
+      { id: 'x', deletedOn: 'home', title: 'no row' },
+      { id: 'y', deletedOn: 'notion', todo: { id: 'y' } },
+      { id: 'z', deletedOn: 'sideways' },
+      ...Array.from({ length: MAX_KEPT_COPIES + 5 }, (_, i) => good(i)),
+    ],
+    conflicts: [{ id: 'a', field: 'bogus', homeValue: '', boardValue: '' }],
+  });
+  assert.equal(st.tombstones.length, MAX_KEPT_COPIES);
+  assert.equal(st.tombstones[0].id, 'r0');
+  assert.deepEqual(st.conflicts, []);
+});
+
+test('a board missing Task or Status is not usable for sync', () => {
+  const db = buildResearchTodosDatabase();
+  assert.ok(boardIsUsable(db));
+  assert.ok(!boardIsUsable({ properties: db.properties.filter((p) => p.id !== 'status') }));
 });

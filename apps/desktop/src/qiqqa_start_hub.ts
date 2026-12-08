@@ -44,6 +44,7 @@ import {
 import {
   bindTodoSyncHooks,
   forgetRemovedTodo,
+  resolveTodoConflict,
   restoreRemovedTodo,
   runTodoSync,
   scheduleTodoSync,
@@ -51,6 +52,7 @@ import {
   stopTodoSync,
 } from './home_todo_sync_wiring';
 import { defaultCardSpans, DEFAULT_CARD_ORDER } from './qiqqa_start_hub_state';
+import type { TodoSyncFields } from './home_todo_sync';
 
 // Module-level Focus Sprint / Pomodoro Timer (ticks #sp-pomo-clock in-place with zero DOM flicker!)
 let pomoSecondsRemaining = 25 * 60;
@@ -142,6 +144,8 @@ export function renderHomeHubGrid(
       hub.cardOrder = moveCard(hub.cardOrder, id as HomeHubCardId, target, delta > 0);
       saveHomeHubState(hub);
       ctx.onRerender();
+      // The status bar is a live region, so screen readers hear where the card went.
+      ctx.onToast(`${HOME_CARD_NAMES[id] ?? id} card moved to position ${i + delta + 1} of ${visibleCards.length}`);
       window.requestAnimationFrame(() =>
         document.querySelector<HTMLButtonElement>(`[data-hub-drag="${id}"]`)?.focus()
       );
@@ -449,8 +453,23 @@ export function renderHomeHubGrid(
   });
   host.querySelectorAll<HTMLButtonElement>('[data-todo-restore]').forEach((b) =>
     b.addEventListener('click', async () => {
-      const ok = await restoreRemovedTodo(b.dataset.todoRestore!);
-      ctx.onToast(ok ? 'Restored on Home and on the board.' : 'Could not restore that item (see the message above).');
+      try {
+        const ok = await restoreRemovedTodo(b.dataset.todoRestore!);
+        ctx.onToast(ok ? 'Restored.' : 'Could not restore that item: a save failed, so nothing was changed.');
+      } catch (err) {
+        ctx.onToast(`Could not restore that item: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      ctx.onRerender();
+    })
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-todo-conflict-board], [data-todo-conflict-home]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const useBoard = b.dataset.todoConflictBoard !== undefined;
+      const id = (b.dataset.todoConflictBoard ?? b.dataset.todoConflictHome)!;
+      const ok = resolveTodoConflict(id, b.dataset.todoConflictField as keyof TodoSyncFields, useBoard);
+      ctx.onToast(
+        ok ? (useBoard ? 'Using the board value; it syncs back now.' : "Kept Home's value.") : 'Could not save that choice.'
+      );
       ctx.onRerender();
     })
   );

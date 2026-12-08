@@ -37,17 +37,32 @@ export interface TodoTombstone {
   row?: DbRowRecord;
 }
 
+/** A field edited on both sides between two syncs: Home's value was kept, the board's is saved here. */
+export interface TodoConflict {
+  id: string;
+  field: keyof TodoSyncFields;
+  title: string;
+  homeValue: string;
+  boardValue: string;
+  at: string;
+}
+
+/** Copies kept for restore: the newest ones, up to this many (older ones are listed as dropped). */
+export const MAX_KEPT_COPIES = 50;
+
 export interface TodoSyncState {
   enabled: boolean;
   lastSyncAt: string;
   base: Record<string, TodoSyncFields>;
   tombstones: TodoTombstone[];
+  /** Board values that lost to Home's in an edit on both sides, offered back to the user. */
+  conflicts: TodoConflict[];
   /** Set when sync stopped itself (for example because the board was deleted). */
   pausedReason: string;
 }
 
 export function defaultTodoSyncState(): TodoSyncState {
-  return { enabled: false, lastSyncAt: '', base: {}, tombstones: [], pausedReason: '' };
+  return { enabled: false, lastSyncAt: '', base: {}, tombstones: [], conflicts: [], pausedReason: '' };
 }
 
 /** Restores a saved sync state, dropping anything malformed. */
@@ -65,14 +80,36 @@ export function normalizeTodoSyncState(v: unknown): TodoSyncState {
     enabled: o.enabled === true,
     lastSyncAt: typeof o.lastSyncAt === 'string' ? o.lastSyncAt : '',
     base,
-    tombstones: Array.isArray(o.tombstones)
-      ? o.tombstones.filter(
-          (t): t is TodoTombstone =>
-            !!t && typeof t === 'object' && typeof t.id === 'string' && (t.deletedOn === 'home' || t.deletedOn === 'notion')
-        )
-      : [],
+    tombstones: Array.isArray(o.tombstones) ? o.tombstones.filter(isTombstone).slice(0, MAX_KEPT_COPIES) : [],
+    conflicts: Array.isArray(o.conflicts) ? o.conflicts.filter(isConflict).slice(0, MAX_KEPT_COPIES) : [],
     pausedReason: typeof o.pausedReason === 'string' ? o.pausedReason : '',
   };
+}
+
+function isTombstone(t: unknown): t is TodoTombstone {
+  const o = t as TodoTombstone | null;
+  if (!o || typeof o !== 'object' || typeof o.id !== 'string') return false;
+  if (o.deletedOn === 'home') {
+    return !!o.row && typeof o.row === 'object' && !!o.row.cells && typeof o.row.cells === 'object' && o.row.id === o.id;
+  }
+  if (o.deletedOn === 'notion') {
+    return !!o.todo && typeof o.todo === 'object' && typeof o.todo.text === 'string' && o.todo.id === o.id;
+  }
+  return false;
+}
+
+const FIELD_SET = new Set<string>(['title', 'status', 'priority', 'milestone', 'due']);
+
+function isConflict(c: unknown): c is TodoConflict {
+  const o = c as TodoConflict | null;
+  return (
+    !!o &&
+    typeof o === 'object' &&
+    typeof o.id === 'string' &&
+    FIELD_SET.has(o.field) &&
+    typeof o.homeValue === 'string' &&
+    typeof o.boardValue === 'string'
+  );
 }
 
 function toFields(f: Partial<Record<keyof TodoSyncFields, unknown>>): TodoSyncFields {
@@ -193,6 +230,8 @@ export interface TodoSyncReport {
   /** Deleted on one side but edited on the other since the last sync, so it was kept. */
   keptEdited: number;
   conflicts: number;
+  /** Titles of the items with a conflict, for the message. */
+  conflictTitles: string[];
 }
 
 export interface TodoSyncResult {
@@ -222,7 +261,9 @@ export function syncTodosWithBoard(
     removedFromHome: 0,
     keptEdited: 0,
     conflicts: 0,
+    conflictTitles: [],
   };
+  const conflicts = [...state.conflicts];
   const base: Record<string, TodoSyncFields> = {};
   const tombstones = [...state.tombstones];
   const rowById = new Map(rows.map((r) => [r.id, r]));
@@ -248,7 +289,13 @@ export function syncTodosWithBoard(
         const homeEdit = tf[k] !== b[k];
         const boardEdit = rf[k] !== b[k];
         if (!homeEdit && boardEdit) merged[k] = rf[k];
-        if (homeEdit && boardEdit && tf[k] !== rf[k]) report.conflicts++;
+        if (homeEdit && boardEdit && tf[k] !== rf[k]) {
+          report.conflicts++;
+          if (!report.conflictTitles.includes(tf.title)) report.conflictTitles.push(tf.title);
+          const old = conflicts.findIndex((c) => c.id === t.id && c.field === k);
+          if (old >= 0) conflicts.splice(old, 1);
+          conflicts.unshift({ id: t.id, field: k, title: tf.title, homeValue: tf[k], boardValue: rf[k], at: nowIso });
+        }
       }
       if (sameFields(merged, tf)) outTodos.push(t);
       else {
@@ -287,6 +334,11 @@ export function syncTodosWithBoard(
       continue;
     }
     const rf = rowFields(r);
+    if (!b && !rf.title.trim()) {
+      // A blank card someone is still filling in on the board: leave it there, bring it over once it has a title.
+      outRows.push(r);
+      continue;
+    }
     if (b && sameFields(rf, b)) {
       // Deleted on Home and untouched on the board since: remove the row, keeping a copy.
       tombstones.unshift({ id: r.id, deletedOn: 'home', removedAt: nowIso, title: rf.title, row: r });
@@ -321,8 +373,12 @@ export function syncTodosWithBoard(
     state: {
       ...state,
       base,
-      // One copy per id: the newest removal wins.
-      tombstones: tombstones.filter((t, i) => tombstones.findIndex((x) => x.id === t.id) === i),
+      // One copy per id (the newest removal wins), newest first, up to MAX_KEPT_COPIES.
+      tombstones: tombstones
+        .filter((t, i) => tombstones.findIndex((x) => x.id === t.id) === i)
+        .slice(0, MAX_KEPT_COPIES),
+      // Conflicts for items that no longer exist on Home cannot be applied any more.
+      conflicts: conflicts.filter((c) => outTodos.some((t) => t.id === c.id)).slice(0, MAX_KEPT_COPIES),
       lastSyncAt: nowIso,
       pausedReason: '',
     },
@@ -362,8 +418,36 @@ export function describeSyncReport(r: TodoSyncReport): string {
   if (r.removedFromHome) parts.push(`${r.removedFromHome} removed here because it was deleted on the board`);
   if (r.removedFromBoard) parts.push(`${r.removedFromBoard} removed from the board`);
   if (r.keptEdited) parts.push(`${r.keptEdited} kept because it was edited after being deleted on the other side`);
-  if (r.conflicts) parts.push(`${r.conflicts} field${r.conflicts === 1 ? '' : 's'} edited on both sides (Home's value kept)`);
+  if (r.conflicts) {
+    const names = r.conflictTitles.slice(0, 3).map((t) => `“${t}”`).join(', ');
+    const more = r.conflictTitles.length > 3 ? ` and ${r.conflictTitles.length - 3} more` : '';
+    parts.push(`${names}${more} edited on both sides: Home's value kept, the board's is under "Conflicts" on the To-Do card`);
+  }
   if (parts.length === 0) return '';
   const undo = r.removedFromHome || r.removedFromBoard ? ' Restore from "Removed" on the To-Do card.' : '';
   return `To-do sync: ${parts.join('; ')}.${undo}`;
+}
+
+/**
+ * Settles a conflict. With `useBoard` the to-do takes the board's value (the next sync carries it
+ * back to the board); otherwise Home's value stays. Either way the entry is cleared.
+ */
+export function resolveConflict(
+  todos: readonly ResearchTodoItem[],
+  state: TodoSyncState,
+  id: string,
+  field: keyof TodoSyncFields,
+  useBoard: boolean
+): { todos: ResearchTodoItem[]; state: TodoSyncState } | null {
+  const c = state.conflicts.find((x) => x.id === id && x.field === field);
+  if (!c) return null;
+  const nextState = { ...state, conflicts: state.conflicts.filter((x) => x !== c) };
+  if (!useBoard) return { todos: [...todos], state: nextState };
+  const out = todos.map((t) => (t.id === id ? applyFieldsToTodo(t, { ...todoFields(t), [field]: c.boardValue }) : t));
+  return { todos: out, state: nextState };
+}
+
+/** True when a board still has the properties sync writes to (title and status). */
+export function boardIsUsable(db: { properties: { id: string }[] }): boolean {
+  return ['title', 'status'].every((id) => db.properties.some((p) => p.id === id));
 }

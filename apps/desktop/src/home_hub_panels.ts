@@ -2,7 +2,7 @@
 // the to-do card's Notion sync bar. Markup only; qiqqa_start_hub.ts wires the controls.
 
 import { nextSpan, spanName, type HomeCardSpan } from './home_card_layout';
-import { RESEARCH_TODOS_DB_NAME, type TodoSyncState } from './home_todo_sync';
+import { MAX_KEPT_COPIES, RESEARCH_TODOS_DB_NAME, type TodoSyncState } from './home_todo_sync';
 import { html, rawHtml, type SafeHtml } from './html_util';
 import type { ParkedDistraction } from './focus_productivity';
 
@@ -88,7 +88,7 @@ export function renderTodoSyncBar(st: TodoSyncState, linked: number): SafeHtml {
       <div class="q-todo-sync">
         ${st.pausedReason && html`<span class="q-todo-sync-warn" role="status">${st.pausedReason}</span>`}
         <button class="aug-small-btn" id="sp-todo-sync-on" title="Keep these to-dos and a Kanban board in the Notion suite in step, both ways">↔ Sync with Notion board</button>
-        ${renderRemoved(st)}
+        ${renderConflicts(st)} ${renderRemoved(st)}
       </div>`;
   }
   const at = timeOf(st.lastSyncAt);
@@ -98,8 +98,33 @@ export function renderTodoSyncBar(st: TodoSyncState, linked: number): SafeHtml {
       <button class="aug-small-btn" id="sp-todo-board">Open board</button>
       <button class="aug-small-btn" id="sp-todo-sync-now">Sync now</button>
       <button class="aug-small-btn" id="sp-todo-sync-off" title="Stop syncing; nothing is removed on either side">Stop sync</button>
-      ${renderRemoved(st)}
+      ${renderConflicts(st)} ${renderRemoved(st)}
     </div>`;
+}
+
+const FIELD_LABEL: Record<string, string> = {
+  title: 'Title',
+  status: 'Status',
+  priority: 'Priority',
+  milestone: 'Milestone',
+  due: 'Due date',
+};
+
+function renderConflicts(st: TodoSyncState): SafeHtml | null {
+  if (st.conflicts.length === 0) return null;
+  return html`
+    <details class="q-todo-removed q-todo-conflicts" open>
+      <summary>Conflicts (${st.conflicts.length}): edited on both sides</summary>
+      <ul>
+        ${st.conflicts.map(
+          (c) => html`<li>
+            <span class="q-park-text"><strong>${c.title || '(untitled)'}</strong> · ${FIELD_LABEL[c.field] ?? c.field}: Home “${c.homeValue || '(empty)'}” was kept; board had “${c.boardValue || '(empty)'}”</span>
+            <button class="aug-small-btn" data-todo-conflict-board="${c.id}" data-todo-conflict-field="${c.field}">Use board value</button>
+            <button class="aug-small-btn" data-todo-conflict-home="${c.id}" data-todo-conflict-field="${c.field}">Keep Home value</button>
+          </li>`
+        )}
+      </ul>
+    </details>`;
 }
 
 function renderRemoved(st: TodoSyncState): SafeHtml | null {
@@ -107,6 +132,7 @@ function renderRemoved(st: TodoSyncState): SafeHtml | null {
   return html`
     <details class="q-todo-removed">
       <summary>Removed by sync (${st.tombstones.length})</summary>
+      <p class="q-park-hint">Copies of the ${MAX_KEPT_COPIES} most recent removals are kept here.</p>
       <ul>
         ${st.tombstones.map(
           (t) => html`<li>
