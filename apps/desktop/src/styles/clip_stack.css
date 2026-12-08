@@ -1,0 +1,444 @@
+/* Scholarly Clipboard Manager (Clipboard Stack pane + Ctrl+Shift+V picker).
+   Colours come from the active theme's --q-* tokens, so all palettes (Looseleaf, Classic, HC)
+   apply; Looseleaf adds hand-inked borders below. */
+
+.cs-pane-host {
+  container-type: inline-size;
+  overflow: auto;
+}
+.cs-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  min-height: 100%;
+  background: var(--q-surface);
+  color: var(--q-text);
+  font-size: max(12px, calc(12.5px * var(--q-fs, 1)));
+}
+.cs-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.cs-head,
+.cs-filters,
+.cs-select-bar,
+.cs-queue {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.cs-head {
+  justify-content: space-between;
+}
+.cs-title {
+  margin: 0;
+  font-size: 1.15em;
+  font-weight: 700;
+}
+.cs-count {
+  margin-left: 6px;
+  font-weight: 400;
+  color: var(--q-muted);
+  font-size: 0.85em;
+}
+.cs-switches,
+.cs-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+}
+.cs-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  cursor: pointer;
+}
+.cs-filters label,
+.cs-select-bar label,
+.cs-paste label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--q-text);
+}
+.cs-filters input[type='search'] {
+  flex: 1 1 220px;
+  min-width: 160px;
+  min-height: 26px;
+  padding: 3px 8px;
+}
+.cs-filters select,
+.cs-select-bar select,
+.cs-paste select {
+  min-height: 26px;
+  max-width: 220px;
+}
+.cs-selcount {
+  font-weight: 600;
+  min-width: 80px;
+}
+.cs-sep {
+  width: 1px;
+  align-self: stretch;
+  background: var(--q-verydark, var(--q-muted));
+  opacity: 0.4;
+}
+.cs-tag-input {
+  width: 96px;
+  min-height: 26px;
+  padding: 2px 6px;
+}
+.cs-queue {
+  padding: 6px 10px;
+  border: 1px solid var(--q-link);
+  border-radius: 6px;
+  background: var(--q-light);
+}
+.cs-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
+  gap: 10px;
+  align-items: start;
+}
+@container (max-width: 720px) {
+  .cs-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.cs-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.cs-empty {
+  padding: 18px;
+  border: 1px dashed var(--q-verydark, var(--q-muted));
+  border-radius: 6px;
+  color: var(--q-text);
+  text-align: center;
+}
+.cs-card {
+  position: relative;
+  padding: 6px 8px;
+  border: 1px solid var(--q-verydark, var(--q-muted));
+  border-radius: 6px;
+  background: var(--q-verylight, var(--q-surface));
+  color: var(--q-text);
+  outline: none;
+}
+.cs-card:focus-visible {
+  outline: 3px solid var(--q-link);
+  outline-offset: 1px;
+}
+.cs-card.is-selected {
+  border-color: var(--q-link);
+  box-shadow: inset 4px 0 0 var(--q-link);
+  background: var(--q-light);
+}
+.cs-card.in-collection:not(.is-selected) {
+  box-shadow: inset 4px 0 0 var(--q-muted);
+}
+.cs-card.is-dragging {
+  opacity: 0.55;
+}
+.cs-card.drop-before::before,
+.cs-card.drop-after::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--q-link);
+}
+.cs-card.drop-before::before {
+  top: -5px;
+}
+.cs-card.drop-after::after {
+  bottom: -5px;
+}
+.cs-card-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.cs-grip {
+  cursor: grab;
+  color: var(--q-muted);
+  letter-spacing: -2px;
+  user-select: none;
+}
+.cs-num {
+  width: 1.2em;
+  text-align: center;
+  font-weight: 700;
+  color: var(--q-muted);
+}
+.cs-check {
+  width: 16px;
+  height: 16px;
+  margin: 4px;
+}
+.cs-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid var(--q-veryverydark, #000);
+  flex: none;
+}
+.cs-badge {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: 0.78em;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--q-text);
+}
+.cs-pin-flag,
+.cs-coll-flag {
+  flex: none;
+  font-size: 0.85em;
+}
+.cs-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--q-muted);
+  font-size: 0.9em;
+}
+.cs-card-actions {
+  display: inline-flex;
+  gap: 2px;
+  flex: none;
+}
+.cs-icon-btn {
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--q-text);
+  cursor: pointer;
+}
+.cs-icon-btn:hover,
+.cs-icon-btn:focus-visible {
+  border-color: var(--q-link);
+  background: var(--q-light);
+}
+.cs-icon-btn[aria-pressed='true'] {
+  border-color: var(--q-verydark, var(--q-muted));
+}
+.cs-text {
+  margin: 4px 0 0 30px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.45;
+}
+.cs-card.is-selected .cs-text,
+.cs-card:focus .cs-text {
+  -webkit-line-clamp: unset;
+  display: block;
+}
+.cs-text.is-mono {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.92em;
+}
+.cs-img {
+  display: block;
+  max-width: min(100%, 360px);
+  max-height: 180px;
+  margin: 6px 0 0 30px;
+  border: 1px solid var(--q-verydark, var(--q-muted));
+  border-radius: 4px;
+}
+.cs-note {
+  margin: 3px 0 0 30px;
+  font-style: italic;
+  color: var(--q-text);
+}
+.cs-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0 0 30px;
+}
+.cs-tag {
+  padding: 0 6px;
+  border-radius: 10px;
+  border: 1px solid var(--q-verydark, var(--q-muted));
+  font-size: 0.85em;
+}
+.cs-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 2px 30px;
+}
+.cs-edit-text {
+  width: 100%;
+  min-height: 90px;
+  padding: 6px;
+  font: inherit;
+}
+.cs-edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+}
+.cs-edit-row label {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+.cs-paste {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--q-verydark, var(--q-muted));
+  border-radius: 6px;
+  background: var(--q-light);
+}
+.cs-paste h3 {
+  margin: 0;
+  font-size: 1em;
+}
+.cs-paste-btns {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cs-paste-btns .aug-small-btn {
+  justify-content: flex-start;
+  text-align: left;
+  min-height: 26px;
+}
+.cs-hint {
+  color: inherit;
+  opacity: 0.85;
+  font-size: 0.85em;
+}
+.cs-preview summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.cs-preview-text {
+  max-height: 260px;
+  overflow: auto;
+  margin: 6px 0 0;
+  padding: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.88em;
+  background: var(--q-surface);
+  color: var(--q-text);
+  border: 1px solid var(--q-verydark, var(--q-muted));
+  border-radius: 4px;
+}
+
+/* Picker */
+.cs-picker {
+  width: min(720px, 96vw);
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+}
+.cs-picker-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  min-height: 0;
+  background: var(--q-surface);
+  color: var(--q-text);
+}
+.cs-picker-top,
+.cs-picker-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+}
+.cs-picker-top input {
+  flex: 1 1 260px;
+  min-height: 30px;
+  padding: 4px 8px;
+  font-size: 1.02em;
+}
+.cs-picker-list {
+  overflow: auto;
+  max-height: 56vh;
+  min-height: 80px;
+}
+.cs-picker-status {
+  flex: 1 1 auto;
+  color: var(--q-muted);
+}
+.cs-picker .cs-text {
+  margin-left: 24px;
+  -webkit-line-clamp: 3;
+}
+.cs-notion-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cs-notion-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+/* Looseleaf: hand-inked borders and paper slips. */
+[data-ll-style='1'] .cs-card,
+[data-ll-style='1'] .cs-paste,
+[data-ll-style='1'] .cs-queue {
+  background: var(--ll-card, var(--q-light));
+  border: var(--ll-pen-w, 1.5px) solid var(--ll-ink, var(--q-veryverydark));
+  border-radius: var(--ll-radius-card, 8px);
+  box-shadow: var(--ll-shadow-card, none);
+}
+[data-ll-style='1'] .cs-card.is-selected {
+  background: var(--ll-slip, var(--q-light));
+  box-shadow: inset 5px 0 0 var(--q-link), var(--ll-shadow-card, none);
+}
+[data-ll-style='1'] .cs-badge,
+[data-ll-style='1'] .cs-tag {
+  background: var(--ll-slip, transparent);
+  border: var(--ll-pen-w, 1.5px) solid var(--ll-ink, currentColor);
+  border-radius: var(--ll-radius-hand, 6px);
+}
+[data-ll-style='1'] .cs-preview-text {
+  background: var(--ll-paper, var(--q-surface));
+  border: var(--ll-pen-w, 1.5px) solid var(--ll-ink, var(--q-veryverydark));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cs-card {
+    transition: box-shadow 0.12s ease, border-color 0.12s ease;
+  }
+}

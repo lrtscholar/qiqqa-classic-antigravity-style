@@ -90,7 +90,11 @@ export function embedServerKey(conn: Pick<LocalConnectorState, 'provider' | 'end
 /** Fixed text embedded with every batch; its vector identifies the model that is really loaded. */
 export const EMBED_PROBE_TEXT = 'Folio Studio embedding probe: trust repair after an apology.';
 
-/** Probes this close (cosine) to a reference come from the same model; batch noise stays far above. */
+/**
+ * Probes this close (cosine) to a reference come from the same model; batch noise stays far above.
+ * A lighter quantisation of the same model (say Q4 instead of Q8) usually stays above it too, so it
+ * counts as the same model and reuses the cached passage vectors; they are close enough for ranking.
+ */
 export const PROBE_SAME_MODEL_COSINE = 0.999;
 
 export function probeCosine(a: readonly number[], b: readonly number[]): number {
@@ -113,14 +117,40 @@ export function probeCosine(a: readonly number[], b: readonly number[]): number 
  */
 const PROBE_REFS = new Map<string, { id: number; vec: number[] }[]>();
 let nextProbeId = 1;
+/** Most references kept per server; the oldest is dropped (with its cached vectors) past this. */
+export const MAX_PROBE_REFS_PER_SERVER = 16;
 
-/** Returns the id of the reference this probe matches for `server`, adding a new reference if none does. */
+/** Drops cached passage vectors stored under keys that start with `prefix`. */
+function dropCacheWithPrefix(prefix: string): void {
+  for (const k of [...RAW_CACHE.keys()]) if (k.startsWith(prefix)) RAW_CACHE.delete(k);
+}
+
+/** Forgets one server's references and cached vectors, leaving other servers' caches alone. */
+export function clearServerEmbeddings(conn: Pick<LocalConnectorState, 'provider' | 'endpointUrl' | 'embedModel'>): void {
+  const base = embedServerKey(conn);
+  PROBE_REFS.delete(base);
+  dropCacheWithPrefix(base);
+}
+
+/** Number of references held for a server (for tests). */
+export function probeReferenceCount(server: string): number {
+  return PROBE_REFS.get(server)?.length ?? 0;
+}
+
+/**
+ * Returns the reference this probe matches for `server` (the key from `embedServerKey(conn)` with no
+ * probe part), adding a new reference if none does.
+ */
 export function probeReferenceId(server: string, probe: readonly number[]): { id: number; vec: number[] } {
   const refs = PROBE_REFS.get(server) ?? [];
   const hit = refs.find((r) => probeCosine(r.vec, probe) >= PROBE_SAME_MODEL_COSINE);
   if (hit) return hit;
   const ref = { id: nextProbeId++, vec: [...probe] };
   refs.push(ref);
+  while (refs.length > MAX_PROBE_REFS_PER_SERVER) {
+    const old = refs.shift();
+    if (old) dropCacheWithPrefix(`${server}${old.vec.length}:${old.id}\u0000`);
+  }
   PROBE_REFS.set(server, refs);
   return ref;
 }
@@ -169,7 +199,7 @@ export async function buildLiveVectorSet(
     const res = await fetchLocalEmbeddingBatch(conn, [probe, ...idxs.map((i) => docInputs[i])], signal);
     if (!res.ok) return { ok: false, error: res.error };
     if (probeCosine(res.vectors[0], ref.vec) < PROBE_SAME_MODEL_COSINE) {
-      clearLiveEmbeddingCache();
+      clearServerEmbeddings(conn);
       return { ok: false, error: 'the server changed its embedding model during the search; search again' };
     }
     if (RAW_CACHE.size + idxs.length > RAW_CACHE_MAX) RAW_CACHE.clear();

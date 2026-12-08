@@ -10,6 +10,8 @@ import {
 import { desktopStep, invokeDesktopOrThrow, invokeDesktopReporting, isTauriRuntime } from './bridge';
 import { recordResearchActivityPulse } from './home_library_reader_pro';
 import { shell } from './app_shell';
+import { handleImportBibRis, openIdentifierLookupNow } from './main_actions';
+import { applyMergeNow, deleteDocsNow, exportRenamedFilesNow, removeDocTags } from './main_library_actions';
 import { persistCanvasToVault, scheduleNoteSave } from './main_notes_views';
 import { refreshRustCslBibliography } from './main_publish_view';
 import { refreshReviewTabFromRust } from './main_study_views';
@@ -290,6 +292,12 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     onOpenCpuAiTab: () => shell.openCpuAiLabNow(),
     onOpenKnowledgeSuiteTab: (sub) => shell.openKnowledgeSuiteNow(sub),
     onImportParsedRecords: (items) => void shell.importParsedBibRecordsToLibrary(items),
+    onImportBibliographyFile: () => void handleImportBibRis(),
+    onLookupIdentifier: (doc) => openIdentifierLookupNow(doc),
+    onRemoveTags: (doc, tags) => void removeDocTags(doc, tags),
+    onDeleteDocs: (docs) => void deleteDocsNow(docs),
+    onApplyMerge: (plan, others) => void applyMergeNow(plan, others),
+    onExportRenamedFiles: (items) => void exportRenamedFilesNow(items),
     onRefreshAutoTags: () => void shell.refreshExpeditionFromRust(state.expeditionState.numThemes),
     onOpenAutoTagListsModal: () =>
       openAutoTagBlackWhiteListModal(state.autoTagRules, (next) => {

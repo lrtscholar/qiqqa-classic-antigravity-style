@@ -32,6 +32,7 @@ export const SUITE_REGISTRY: SuiteRegistryEntry[] = [
   { key: 'folio_qiqqa_intranet_cfg_v6', label: 'Intranet & bundle library sync settings', group: 'Library & Reader' },
   { key: 'folio_dm_preview_cols_v1', label: 'Document Preview columns (1-Up / 2-Up / 4-Up)', group: 'Library & Reader' },
   { key: 'folio_deep_ocr_v1', label: 'Deep OCR (local PaddleOCR-VL) settings', group: 'Library & Reader' },
+  { key: 'folio_library_view_v1', label: 'Library view: cards or table, density & columns', group: 'Library & Reader' },
   { key: 'folio_knowledge_suites_v1', label: 'Obsidian vault, Dataview, JSONCanvas, Notion DBs & Anki decks', group: 'Knowledge Suites' },
   { key: 'folio_synthesis_matrix_v7', label: 'Literature Synthesis Matrix', group: 'Knowledge Suites' },
   { key: 'folio_discourse_qce_v7', label: 'Discourse QCE / CiTO ledger', group: 'Knowledge Suites' },
@@ -55,6 +56,7 @@ export const SUITE_REGISTRY: SuiteRegistryEntry[] = [
   { key: 'folio_split_workspace_v1', label: 'Split workspace', group: 'Workspace & UI' },
   { key: 'folio_ui_customization_v1', label: 'Toolbar mode, pinned tools, hidden suites & keymap', group: 'Workspace & UI' },
   { key: 'folio_named_layouts_v1', label: 'Saved named split layouts', group: 'Workspace & UI' },
+  { key: 'folio_clip_stack_v1', label: 'Clipboard Stack: collected clips with provenance', group: 'Knowledge Suites' },
   { key: 'folio_research_bus_v1', label: 'Cross-suite sync rules & provenance journal', group: 'Workspace & UI' },
 ];
 

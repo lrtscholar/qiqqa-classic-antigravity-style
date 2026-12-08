@@ -816,6 +816,11 @@ pub enum OpPayload {
         kind: TagKind,
         score: f32,
     },
+    /// Extension op (written to the `opsx-` log, see [`OpPayload::is_extension`]).
+    RemoveTag {
+        doc_id: EntityId,
+        name: String,
+    },
     UpsertAnchor(Box<Anchor>),
     UpsertAnnotation(Box<Annotation>),
     UpsertPortal(Box<Portal>),
@@ -826,6 +831,24 @@ pub enum OpPayload {
     RecordReviewLog(Box<SrsReviewLog>),
     UpsertCitationEdge(Box<CitationEdge>),
     RecordScreeningDecision(Box<ReviewDecision>),
+    /// Extension op: an ink notebook's record (title, template, attached document).
+    UpsertInkNotebook(Box<InkNotebook>),
+    /// Any op this build does not know (written by a newer build). Decoding it never fails, so
+    /// replay skips it instead of stopping; it is never written.
+    #[serde(other)]
+    Unknown,
+}
+
+impl OpPayload {
+    /// Ops added after v1.1. Builds up to v1.1 can't decode them, so they go to a separate
+    /// `opsx-<device>.zlog` log that those builds never read; v1.0/v1.1 peers keep syncing the
+    /// rest and simply don't see these changes.
+    pub fn is_extension(&self) -> bool {
+        matches!(
+            self,
+            Self::RemoveTag { .. } | Self::UpsertInkNotebook(_) | Self::Unknown
+        )
+    }
 }
 
 #[cfg(test)]

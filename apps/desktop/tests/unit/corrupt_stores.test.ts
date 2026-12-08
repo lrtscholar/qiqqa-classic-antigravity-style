@@ -18,6 +18,7 @@ import { loadState as loadOfficeState } from '../../src/office_state';
 import { loadLabState } from '../../src/cpu_lab_state';
 import { loadState as loadShelfState } from '../../src/shelf3d_state';
 import { loadSuiteState } from '../../src/knowledge_state';
+import { reloadClipStack } from '../../src/clip_stack_store';
 import { loadWorkflow } from '../../src/review_workflow';
 
 class MemoryStorage {
@@ -74,6 +75,7 @@ const STORES: [string, string, () => unknown][] = [
   ['cpu lab', 'folio_cpu_ai_lab_v1', () => loadLabState()],
   ['3d shelf', 'folio_shelf3d_galaxy_v1', () => loadShelfState()],
   ['knowledge suites', 'folio_knowledge_suites_v1', () => loadSuiteState()],
+  ['clipboard stack', 'folio_clip_stack_v1', () => reloadClipStack()],
   ['review workflow', 'folio_review_workflow_v1', () => loadWorkflow('review-lib1')],
 ];
 

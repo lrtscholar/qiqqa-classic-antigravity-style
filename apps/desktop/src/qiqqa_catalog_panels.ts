@@ -24,7 +24,7 @@ export function renderMultipleDocumentsSelectedPanel(
         <div class="infobar-item">
           <div class="infobar-header"><span>Tags - Add Multiple</span></div>
           <div class="infobar-body">
-            <input id="mds-tags-add" placeholder="Semicolon-separated tags (e.g. review;ch1)" style="width:100%;padding:3px 5px;border:1px solid var(--q-veryverydark);margin-bottom:5px;" />
+            <input id="mds-tags-add" aria-label="Tags to add to the selected papers" placeholder="Semicolon-separated tags (e.g. review;ch1)" style="width:100%;padding:3px 5px;border:1px solid var(--q-veryverydark);margin-bottom:5px;" />
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
               <button class="aug-small-btn" id="mds-tags-add-reset">Reset</button>
               <button class="aug-small-btn primary" id="mds-tags-add-apply">Apply</button>
@@ -35,7 +35,7 @@ export function renderMultipleDocumentsSelectedPanel(
         <div class="infobar-item">
           <div class="infobar-header"><span>Tags - Remove Multiple</span></div>
           <div class="infobar-body">
-            <input id="mds-tags-rm" placeholder="Tags to remove (e.g. unread;draft)" style="width:100%;padding:3px 5px;border:1px solid var(--q-veryverydark);margin-bottom:5px;" />
+            <input id="mds-tags-rm" aria-label="Tags to remove from the selected papers" placeholder="Tags to remove (e.g. unread;draft)" style="width:100%;padding:3px 5px;border:1px solid var(--q-veryverydark);margin-bottom:5px;" />
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
               <button class="aug-small-btn" id="mds-tags-rm-reset">Reset</button>
               <button class="aug-small-btn primary" id="mds-tags-rm-apply">Apply</button>
@@ -72,11 +72,11 @@ export function renderMultipleDocumentsSelectedPanel(
           <div class="infobar-body">
             <div class="bibtex-grid-row">
               <label>Publication</label>
-              <input id="mds-venue" placeholder="(optional venue override)" />
+              <input id="mds-venue" aria-label="Publication for the selected papers" placeholder="(optional venue override)" />
             </div>
             <div class="bibtex-grid-row">
               <label>Year</label>
-              <input id="mds-year" placeholder="(optional year override)" />
+              <input id="mds-year" aria-label="Year for the selected papers" placeholder="(optional year override)" />
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:5px;">
               <button class="aug-small-btn" id="mds-bib-reset">Reset</button>
