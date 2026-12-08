@@ -78,8 +78,17 @@ export interface LivePassage {
 const RAW_CACHE = new Map<string, number[]>();
 const RAW_CACHE_MAX = 20000;
 
-function cacheKey(model: string, input: string): string {
-  return `${model}\u0000${input}`;
+/**
+ * Server identity for cache keys: provider, endpoint and model tag. llama.cpp ignores the model field,
+ * so the endpoint (and the model the server reports, see `serverModel`) must be part of the key too,
+ * or swapping the model behind one port would mix vectors of equal length from two models.
+ */
+export function embedServerKey(conn: Pick<LocalConnectorState, 'provider' | 'endpointUrl' | 'embedModel'>, serverModel = ''): string {
+  return [conn.provider, conn.endpointUrl.trim().replace(/\/+$/, '').toLowerCase(), conn.embedModel.trim(), serverModel].join('\u0001');
+}
+
+function cacheKey(server: string, input: string): string {
+  return `${server}\u0000${input}`;
 }
 
 export function clearLiveEmbeddingCache(): void {
@@ -96,13 +105,16 @@ export async function buildLiveVectorSet(
   passages: LivePassage[],
   dim: MatryoshkaDim,
   onProgress?: (done: number, total: number) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  /** Model the server says it is running (from the last connection test), if known. */
+  serverModel = ''
 ): Promise<{ ok: true; set: LiveVectorSet } | { ok: false; error: string }> {
   const model = conn.embedModel.trim() || 'nomic-embed-text';
+  const server = embedServerKey(conn, serverModel);
   const docInputs = passages.map((p) => formatForModel(model, 'document', p.text, p.title));
   const missing: number[] = [];
   docInputs.forEach((inp, i) => {
-    if (!RAW_CACHE.has(cacheKey(model, inp))) missing.push(i);
+    if (!RAW_CACHE.has(cacheKey(server, inp))) missing.push(i);
   });
   const BATCH = 32;
   let done = passages.length - missing.length;
@@ -112,7 +124,7 @@ export async function buildLiveVectorSet(
     const res = await fetchLocalEmbeddingBatch(conn, idxs.map((i) => docInputs[i]), signal);
     if (!res.ok) return { ok: false, error: res.error };
     if (RAW_CACHE.size + idxs.length > RAW_CACHE_MAX) RAW_CACHE.clear();
-    idxs.forEach((i, k) => RAW_CACHE.set(cacheKey(model, docInputs[i]), res.vectors[k]));
+    idxs.forEach((i, k) => RAW_CACHE.set(cacheKey(server, docInputs[i]), res.vectors[k]));
     done += idxs.length;
     onProgress?.(done, passages.length);
   }
@@ -124,7 +136,7 @@ export async function buildLiveVectorSet(
   const cut = isMatryoshkaModel(model) && dim < nativeDims ? dim : null;
   const byPassageId = new Map<string, Float32Array>();
   for (let i = 0; i < passages.length; i++) {
-    const raw = RAW_CACHE.get(cacheKey(model, docInputs[i]));
+    const raw = RAW_CACHE.get(cacheKey(server, docInputs[i]));
     if (!raw) return { ok: false, error: 'A passage vector went missing from the cache; search again.' };
     if (raw.length !== nativeDims) {
       return { ok: false, error: `${model} returned vectors of different lengths (${raw.length} and ${nativeDims}).` };

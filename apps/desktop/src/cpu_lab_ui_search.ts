@@ -479,8 +479,8 @@ export function renderGroundedQaToolHtml(state: CpuAiLabPersistedState, ctx: Cpu
               <button type="button" class="cai-btn cai-btn-sm" id="cai-btn-clear-qa-llm">Dismiss model answer</button>
             </div>
             ${(() => {
-              const given = synthesizeGroundedMultiPaperQa(state.qaQuestion, ctx.items, state.engine).hits.slice(0, 6).map((h) => ({ citekey: h.citekey, page: h.page, snippet: h.snippet }));
-              const checks = checkModelCitations(state.qaLlmOverride, given);
+              // Check against exactly the passages the model was given, not a fresh search.
+              const checks = checkModelCitations(state.qaLlmOverride, state.qaLlmGiven);
               const label: Record<string, string> = {
                 supported: '✓ Words match the cited passage',
                 weak: '⚠ Cited passage does not say this',

@@ -1,4 +1,5 @@
 // Reader shell markup: the top toolbar tray and the adaptive stage with its left and right sidebars.
+import { getPendingEvidence } from './reader_evidence';
 import { icon } from './icons';
 import { escapeHtml, renderToolbarButtonHtml } from './qiqqa_widgets';
 import { estimateReadingMinutes } from './home_library_reader_pro';
@@ -183,7 +184,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
             </span>
             <button class="aug-small-btn" id="pr-search-prev" title="Previous Match (Shift+Enter)" style="padding:0 4px;${rs.inPdfHits.length > 0 ? '' : 'display:none;'}">▲</button>
             <button class="aug-small-btn" id="pr-search-next" title="Next Match (Enter)" style="padding:0 4px;${rs.inPdfHits.length > 0 ? '' : 'display:none;'}">▼</button>
-            <button class="aug-small-btn" id="pr-clear-search" title="Clear Search (Esc)" style="padding:0 4px;${rs.inPdfHits.length > 0 || rs.inPdfQuery ? '' : 'display:none;'}">✕</button>
+            <button class="aug-small-btn" id="pr-clear-search" title="Clear search and evidence marks (Esc)" aria-label="Clear search and evidence marks" style="padding:0 4px;${rs.inPdfHits.length > 0 || rs.inPdfQuery || getPendingEvidence(doc.id) ? '' : 'display:none;'}">✕</button>
           </div>
         </div>
       </div>

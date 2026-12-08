@@ -191,7 +191,7 @@ export function updateSearchUiInPlace(rv: ReaderSession, jumpToActive = false) {
   }
   if (prevBtn) prevBtn.style.display = hasHits ? '' : 'none';
   if (nextBtn) nextBtn.style.display = hasHits ? '' : 'none';
-  if (clrBtn) clrBtn.style.display = hasHits || rs.inPdfQuery ? '' : 'none';
+  if (clrBtn) clrBtn.style.display = hasHits || rs.inPdfQuery || getPendingEvidence(rv.doc.id) ? '' : 'none';
 
   if (drawer) {
     if (!hasHits) {
@@ -361,7 +361,12 @@ export function wireSearchBox(rv: ReaderSession) {
   });
   container.querySelector('#pr-clear-search')?.addEventListener('click', () => {
     if (pdfS) pdfS.value = '';
-    clearPendingEvidence(rv.doc.id);
+    if (getPendingEvidence(rv.doc.id)) {
+      clearPendingEvidence(rv.doc.id);
+      container.querySelectorAll('.pdf-evidence-rect').forEach((el) => el.remove());
+      rv.ctx.onToast('Cleared the evidence mark.');
+    }
+    updateSearchUiInPlace(rv, false);
     void runInPdfSearch(rv, '', 0);
   });
 }

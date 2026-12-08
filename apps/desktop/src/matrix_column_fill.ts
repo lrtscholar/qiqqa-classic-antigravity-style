@@ -108,13 +108,15 @@ export function parseColumnFillReply(
   const quote = /QUOTE:\s*([\s\S]*)$/i.exec(text)?.[1]?.trim().replace(/^["“]|["”]$/g, '') ?? '';
   if (!answer) return { kind: 'unverified', answer: text.slice(0, 300) };
   const q = squash(quote);
-  if (q.length >= 12) {
+  const answerTerms = new Set(keyTerms(answer));
+  const quoteTerms = new Set(keyTerms(quote));
+  let hits = 0;
+  for (const t of answerTerms) if (quoteTerms.has(t)) hits++;
+  // A real supporting quote is a sentence (6+ words) that shares at least one key word with the answer.
+  if (q.split(' ').length >= 6 && hits > 0) {
     for (const src of sources) {
       if (squash(src.text).includes(q)) {
-        const qTerms = new Set(keyTerms(answer));
-        const quoteTerms = new Set(keyTerms(quote));
-        let hits = 0;
-        for (const t of qTerms) if (quoteTerms.has(t)) hits++;
+        const qTerms = answerTerms;
         return {
           kind: 'answer',
           result: { value: answer, quote, page: src.page, sourceKind: src.kind, matchPct: qTerms.size ? Math.round((hits / qTerms.size) * 100) : 0 },

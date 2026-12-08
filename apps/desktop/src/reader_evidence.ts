@@ -41,6 +41,8 @@ interface NormText {
   map: number[];
 }
 
+const FUNCTION_WORDS = new Set(['that', 'this', 'these', 'those', 'with', 'from', 'have', 'were', 'which', 'their', 'there', 'than', 'then', 'into', 'when', 'where', 'while', 'also', 'such', 'been', 'being', 'they', 'them', 'what', 'about']);
+
 const LIGATURES: Record<string, string> = { 'ﬀ': 'ff', 'ﬁ': 'fi', 'ﬂ': 'fl', 'ﬃ': 'ffi', 'ﬄ': 'ffl' };
 
 /**
@@ -147,6 +149,8 @@ export function locateEvidenceSpan(pageText: string, quote: string): EvidenceSpa
   for (let len = Math.min(words.length - 1, 14); len >= 4; len--) {
     for (let i = 0; i + len <= words.length; i++) {
       const run = words.slice(i, i + len);
+      // A partial mark needs at least two content words, so "and the results of the" never counts.
+      if (run.filter((w) => w.length >= 4 && !FUNCTION_WORDS.has(w)).length < 2) continue;
       const pos = findPhrase(page.text, run);
       if (pos >= 0) return { ...toOriginal(page, pos, pos + run.join(' ').length), kind: 'partial' };
     }

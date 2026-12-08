@@ -24,6 +24,11 @@ test('slightly different wording gives an approximate span, unrelated text gives
   assert.equal(locateEvidenceSpan(page, 'Birds migrate south in the winter months every year.'), null);
   assert.equal(locateEvidenceSpan(page, 'rust repair'), null, 'matches whole words only');
   assert.equal(locateEvidenceSpan(page, 'trust repair before'), null, 'fewer than four words never produce a guessed mark');
+  assert.equal(
+    locateEvidenceSpan('the results of the study were', 'in all of the results of the other countries we saw'),
+    null,
+    'a partial run needs two content words'
+  );
 });
 
 test('a quote only partly on the page marks the matching run', () => {
@@ -58,4 +63,10 @@ test('local-model fills are kept only with a quote found in the paper', () => {
   assert.equal(parseColumnFillReply('NOT FOUND', sources).kind, 'not_found');
   const made = parseColumnFillReply('ANSWER: France\nQUOTE: The sample comes from France.', sources);
   assert.equal(made.kind, 'unverified');
+  assert.equal(parseColumnFillReply('ANSWER: Germany\nQUOTE: in Germany', sources).kind, 'unverified', 'a fragment is not a supporting sentence');
+  assert.equal(
+    parseColumnFillReply('ANSWER: Apologies help\nQUOTE: The sample comprises 412 employees in Germany.', sources).kind,
+    'unverified',
+    'a real sentence that shares no word with the answer does not back it'
+  );
 });

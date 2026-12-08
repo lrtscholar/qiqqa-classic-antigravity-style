@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import type { DocRecord } from '../../src/bridge';
 import { clipsAsPlainText, dispatchLabClips } from '../../src/cpu_lab_clip';
 import { claimTermOverlap, synthesizeGroundedMultiPaperQa, verifyManuscriptClaim } from '../../src/cpu_lab_copilot';
-import { describeVectorSource, formatForModel, isMatryoshkaModel, shapeVector } from '../../src/cpu_lab_live_embed';
+import { describeVectorSource, embedServerKey, formatForModel, isMatryoshkaModel, shapeVector } from '../../src/cpu_lab_live_embed';
 import { parseEmbeddingPayload, parseStreamLine } from '../../src/cpu_lab_model';
 import {
   BUILT_IN_PROMPT_TEMPLATES,
@@ -65,6 +65,11 @@ test('model vectors are cut only for Matryoshka-trained models and always normal
   assert.ok(Math.abs(v[0] - 0.6) < 1e-6 && Math.abs(v[1] - 0.8) < 1e-6);
   assert.equal(shapeVector([1, 2, 3], null).length, 3);
   assert.equal(formatForModel('nomic-embed-text', 'query', 'q'), 'search_query: q');
+  const base = { provider: 'openai_compat' as const, endpointUrl: 'http://127.0.0.1:8080/v1', embedModel: 'x' };
+  assert.notEqual(embedServerKey(base, 'a.gguf'), embedServerKey(base, 'b.gguf'), 'llama.cpp model swap changes the key');
+  assert.notEqual(embedServerKey(base), embedServerKey({ ...base, endpointUrl: 'http://127.0.0.1:11434' }));
+  assert.notEqual(embedServerKey(base), embedServerKey({ ...base, provider: 'ollama' }));
+  assert.equal(embedServerKey(base), embedServerKey({ ...base, endpointUrl: 'http://127.0.0.1:8080/v1/' }));
   assert.equal(formatForModel('embeddinggemma', 'document', 't', 'Title'), 'title: Title | text: t');
   assert.equal(formatForModel('all-minilm', 'query', 'q'), 'q');
   assert.match(describeVectorSource(undefined, 256), /Hashed word vectors .*no neural model/);
@@ -138,8 +143,8 @@ test('prompt templates: built-ins, sanitising saved ones, upsert by name, ground
 test('clips go to the Clipboard Stack only when it accepts them', () => {
   const target = new EventTarget();
   const clips = [
-    { text: 'A', contentType: 'text' as const, sourceDocId: 'd', citekey: 'kim2009', page: 3 },
-    { text: 'B', contentType: 'text' as const, sourceDocId: 'd', citekey: 'kim2009', page: 4 },
+    { text: 'A', contentType: 'text' as const, sourceDocId: 'd', citekey: 'kim2009', page: 3, authors: 'Kim, P.', year: 2009 },
+    { text: 'B', contentType: 'citation' as const, sourceDocId: 'd', citekey: 'kim2009', page: 4, authors: 'Kim, P.', year: 2009 },
   ];
   assert.equal(dispatchLabClips(clips, target), 0, 'nobody listening: nothing accepted');
   const got: unknown[] = [];
@@ -147,8 +152,20 @@ test('clips go to the Clipboard Stack only when it accepts them', () => {
     got.push((e as CustomEvent).detail);
     e.preventDefault();
   });
-  assert.equal(dispatchLabClips(clips, target), 2);
-  assert.deepEqual(got[0], { text: 'A', contentType: 'text', sourceDocId: 'd', citekey: 'kim2009', page: 3, origin: 'CPU AI Lab' });
+  const at = () => new Date('2026-12-08T08:30:00Z');
+  assert.equal(dispatchLabClips(clips, target, at), 2);
+  assert.deepEqual(got[0], {
+    text: 'A',
+    contentType: 'text',
+    sourceDocId: 'd',
+    citekey: 'kim2009',
+    authors: 'Kim, P.',
+    year: 2009,
+    page: 3,
+    origin: 'CPU AI Lab',
+    createdAt: '2026-12-08T08:30:00.000Z',
+  });
+  assert.equal((got[1] as { contentType: string }).contentType, 'citation');
   assert.equal(clipsAsPlainText(clips), 'A [@kim2009, p. 3]\n\nB [@kim2009, p. 4]');
 });
 

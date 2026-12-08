@@ -56,6 +56,11 @@ export function openStreamPanel(container: HTMLElement, anchor: Element | null, 
   return {
     signal: ctrl.signal,
     onToken: (soFar) => {
+      // The tool re-rendered (tab switch, new search): stop the request instead of streaming into nothing.
+      if (!card.isConnected) {
+        ctrl.abort();
+        return;
+      }
       body.textContent = soFar;
       words = soFar.trim() ? soFar.trim().split(/\s+/).length : 0;
       status.textContent = `${words} word${words === 1 ? '' : 's'} so far`;

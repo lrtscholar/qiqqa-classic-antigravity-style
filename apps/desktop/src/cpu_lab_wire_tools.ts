@@ -63,6 +63,7 @@ export function wireCpuLabQaFactAndGapTools({
   });
   container.querySelector('#cai-btn-clear-qa-llm')?.addEventListener('click', () => {
     state.qaLlmOverride = '';
+    state.qaLlmGiven = [];
     saveLabState(state);
     renderAll();
   });
@@ -101,6 +102,7 @@ export function wireCpuLabQaFactAndGapTools({
     panel.close();
     if (out.text) {
       state.qaLlmOverride = out.text;
+      state.qaLlmGiven = hits.slice(0, 6).map((h) => ({ citekey: h.citekey, page: h.page, snippet: h.snippet }));
       ctx.onToast(
         out.stopped
           ? 'Stopped. The partial answer is kept, and each sentence is checked against the passage it cites.'
@@ -175,10 +177,7 @@ export function wireCpuLabQaFactAndGapTools({
       ...(state.qaLlmOverride
         ? [
             `## Local model answer (unverified; checked by word overlap)\n`,
-            ...checkModelCitations(
-              state.qaLlmOverride,
-              synthesizeGroundedMultiPaperQa(q, ctx.items, state.engine).hits.slice(0, 6).map((h) => ({ citekey: h.citekey, page: h.page, snippet: h.snippet }))
-            ).map((c) => `- ${c.sentence} — *${c.status === 'supported' ? `matches cited passage (${c.overlapPct}% word overlap)` : c.status === 'weak' ? `cited passage does not say this (${c.overlapPct}% overlap)` : c.status === 'unknown-source' ? 'cites a passage the model was not given' : 'no citation'}*`),
+            ...checkModelCitations(state.qaLlmOverride, state.qaLlmGiven).map((c) => `- ${c.sentence} — *${c.status === 'supported' ? `matches cited passage (${c.overlapPct}% word overlap)` : c.status === 'weak' ? `cited passage does not say this (${c.overlapPct}% overlap)` : c.status === 'unknown-source' ? 'cites a passage the model was not given' : 'no citation'}*`),
             ``,
           ]
         : []),
@@ -597,6 +596,8 @@ export function wireCpuLabPaperBrief({
     sourceDocId: activeBriefItem?.doc.id ?? null,
     citekey: activeBriefItem ? safeCitekey(activeBriefItem.doc) : '',
     page: sl.sourcePage,
+    authors: activeBriefItem?.doc.authors_display ?? '',
+    year: activeBriefItem?.doc.year ?? null,
   });
   container.querySelectorAll<HTMLButtonElement>('[data-slot-clip]').forEach((btn) => {
     btn.addEventListener('click', () => {

@@ -57,6 +57,8 @@ export interface CpuAiLabPersistedState {
   searchTagFilter: string;
   qaQuestion: string;
   qaLlmOverride: string;
+  /** The passages the model was given for `qaLlmOverride`; its citations are checked against these. */
+  qaLlmGiven: { citekey: string; page: number; snippet: string }[];
   /** Prompt template last applied to the Q&A box ('' = none). */
   qaTemplateId: string;
   /** Extra instructions sent to the local model with the Q&A question. */
@@ -122,6 +124,7 @@ function defaultLabState(): CpuAiLabPersistedState {
     searchTagFilter: '',
     qaQuestion: '',
     qaLlmOverride: '',
+    qaLlmGiven: [],
     qaTemplateId: '',
     qaInstructions: '',
     promptTemplates: [],
@@ -173,6 +176,12 @@ export function loadLabState(): CpuAiLabPersistedState {
       briefEdits: rec.briefEdits && typeof rec.briefEdits === 'object' ? rec.briefEdits : {},
       gapSelectedDocIds: Array.isArray(rec.gapSelectedDocIds) ? rec.gapSelectedDocIds : [],
       rwSelectedDocIds: Array.isArray(rec.rwSelectedDocIds) ? rec.rwSelectedDocIds : [],
+      qaLlmGiven: Array.isArray(rec.qaLlmGiven)
+        ? rec.qaLlmGiven.filter(
+            (g): g is { citekey: string; page: number; snippet: string } =>
+              !!g && typeof g.citekey === 'string' && typeof g.page === 'number' && typeof g.snippet === 'string'
+          )
+        : [],
       qaTemplateId: typeof rec.qaTemplateId === 'string' ? rec.qaTemplateId : '',
       qaInstructions: typeof rec.qaInstructions === 'string' ? rec.qaInstructions : '',
       promptTemplates: sanitizeUserTemplates(rec.promptTemplates),

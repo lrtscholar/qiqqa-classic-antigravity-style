@@ -2,18 +2,24 @@
 // window event 'folio:clip'. The stack calls preventDefault() on events it records, which is how we
 // know a clip landed; when nothing takes it, the caller falls back to the system clipboard and says so.
 
+/** The `folio:clip` content types the Clipboard Stack accepts (clip_stack_core.ts ClipContentType). */
+export type LabClipType = 'text' | 'quote' | 'citation';
+
 export interface LabClip {
   text: string;
-  contentType: 'text' | 'quote' | 'citation';
+  contentType: LabClipType;
   sourceDocId: string | null;
   citekey: string;
   page: number | null;
+  /** Author list as displayed in the library ("Kim, P.; Dirks, K."); '' when unknown. */
+  authors: string;
+  year: number | null;
 }
 
 export const CLIP_ORIGIN = 'CPU AI Lab';
 
 /** Dispatches each clip in order; returns how many the Clipboard Stack accepted. */
-export function dispatchLabClips(clips: LabClip[], target: EventTarget = window): number {
+export function dispatchLabClips(clips: LabClip[], target: EventTarget = window, now: () => Date = () => new Date()): number {
   let accepted = 0;
   for (const c of clips) {
     if (!c.text.trim()) continue;
@@ -24,8 +30,11 @@ export function dispatchLabClips(clips: LabClip[], target: EventTarget = window)
         contentType: c.contentType,
         sourceDocId: c.sourceDocId,
         citekey: c.citekey,
+        authors: c.authors,
+        year: c.year,
         page: c.page,
         origin: CLIP_ORIGIN,
+        createdAt: now().toISOString(),
       },
     });
     target.dispatchEvent(ev);

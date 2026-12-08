@@ -105,15 +105,15 @@ export const CPU_AI_LAB_CATALOG_ITEMS: readonly {
   { id: 'qa-zero-hallucination', title: 'Answers built from quoted passages, each with [@citekey, p.X]', category: 'Grounded Q&A', tool: 'qa' },
   { id: 'qa-quote-verifier', title: 'Verbatim Substring & Token-Overlap Quote Verification Badges', category: 'Grounded Q&A', tool: 'qa' },
   { id: 'qa-discourse-sections', title: 'Multi-Paper Discourse Synthesis (Consensus, Mechanism, Evidence, Caveats)', category: 'Grounded Q&A', tool: 'qa' },
-  { id: 'qa-citation-click-jump', title: 'Clickable Inline [@citekey, p.X] Citations Opening Exact PDF Page', category: 'Grounded Q&A', tool: 'qa' },
+  { id: 'qa-citation-click-jump', title: 'Clickable [@citekey, p.X] citations that open the page and mark the quoted sentence', category: 'Grounded Q&A', tool: 'qa' },
   { id: 'qa-llm-grounded-upgrade', title: 'Optional local model answer, each sentence checked against its cited passage', category: 'Grounded Q&A', tool: 'qa' },
   { id: 'qa-obsidian-export', title: 'Export Grounded Answer + Evidence Table to Obsidian Note', category: 'Grounded Q&A', tool: 'qa' },
 
   // Tool 3: Claim Verification & Fact-Checker (5)
-  { id: 'fact-tri-stance-classifier', title: 'Three-Way Stance Classifier (Supporting, Contrasting/Boundary, No Direct Evidence)', category: 'Claim Fact-Checker', tool: 'fact_check' },
-  { id: 'fact-polarity-boundary', title: 'Negation, Scope-Condition & Quantitative Polarity Entailment Analyzer', category: 'Claim Fact-Checker', tool: 'fact_check' },
+  { id: 'fact-tri-stance-classifier', title: 'Cue-word stance sort (heuristic): supporting, contrasting, no direct evidence', category: 'Claim Fact-Checker', tool: 'fact_check' },
+  { id: 'fact-polarity-boundary', title: 'Negation and contrast cue-word check (heuristic, not entailment); optional local-model judgement', category: 'Claim Fact-Checker', tool: 'fact_check' },
   { id: 'fact-verbatim-quotes', title: 'Supporting and contrasting quote cards, scored by shared claim words', category: 'Claim Fact-Checker', tool: 'fact_check' },
-  { id: 'fact-hedged-rewrite', title: 'Calibrated Hedged Manuscript Rewrite with Balanced Library Citations', category: 'Claim Fact-Checker', tool: 'fact_check' },
+  { id: 'fact-hedged-rewrite', title: 'Draft sentence citing both supporting and contrasting papers (template, check before use)', category: 'Claim Fact-Checker', tool: 'fact_check' },
   { id: 'fact-report-export', title: 'Export Claim Verification Ledger to Notes', category: 'Claim Fact-Checker', tool: 'fact_check' },
 
   // Tool 4: Research Gap, Limitations & Future-Work Radar (5)
@@ -133,7 +133,7 @@ export const CPU_AI_LAB_CATALOG_ITEMS: readonly {
 
   // Tool 6: Thematic Related-Work Draft Assembler (5)
   { id: 'rw-paper-multi-select', title: 'Interactive 2–15 Paper Selector with Topic Relevance Auto-Select', category: 'Related-Work Assembler', tool: 'related_work' },
-  { id: 'rw-agglomerative-themes', title: 'Agglomerative Matryoshka Cosine Sub-Theme Clustering & Auto-Naming', category: 'Related-Work Assembler', tool: 'related_work' },
+  { id: 'rw-agglomerative-themes', title: 'Sub-theme grouping by hashed word-vector similarity, named from shared terms (heuristic)', category: 'Related-Work Assembler', tool: 'related_work' },
   { id: 'rw-citation-styles', title: 'Live Inline Citation Formatter (APA, Author-Year [@citekey], LaTeX \\cite{})', category: 'Related-Work Assembler', tool: 'related_work' },
   { id: 'rw-comparative-prose', title: 'Comparative Literature Review Paragraphs & Gap Transition Synthesizer', category: 'Related-Work Assembler', tool: 'related_work' },
   { id: 'rw-draft-export', title: 'Copy LaTeX/Markdown Related-Work Draft or Send to Notes', category: 'Related-Work Assembler', tool: 'related_work' },

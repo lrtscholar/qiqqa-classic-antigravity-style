@@ -12,12 +12,43 @@ interface EndpointPingResult {
   message: string;
 }
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+/** Ports the app's content-security policy lets it reach on this computer. */
+const LOCAL_MODEL_PORTS = new Set(['11434', '8080']);
+
+/**
+ * Accepts only a plain-http server on this computer on an allowed port, so prompts and library text
+ * never leave the machine. Returns the base URL without a trailing slash (path such as /v1 kept).
+ */
+export function checkLocalModelEndpoint(url: string): { ok: true; base: string } | { ok: false; error: string } {
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return { ok: false, error: `"${url}" is not a valid address. Use e.g. http://127.0.0.1:11434.` };
+  }
+  if (parsed.protocol !== 'http:') return { ok: false, error: 'Use a plain http:// address for a model server on this computer.' };
+  if (!LOOPBACK_HOSTS.has(parsed.hostname)) {
+    return { ok: false, error: 'The copilot only talks to a model server on this computer (127.0.0.1 or localhost), so your library text never leaves it.' };
+  }
+  const port = parsed.port || '80';
+  if (!LOCAL_MODEL_PORTS.has(port)) {
+    return {
+      ok: false,
+      error: `Port ${port} is not allowed. The app may only reach 11434 (Ollama) and 8080 (llama-server) on this computer; in LM Studio set the server port to 8080.`,
+    };
+  }
+  return { ok: true, base: `${parsed.protocol}//${parsed.host}${parsed.pathname}`.replace(/\/+$/, '') };
+}
+
 function isJsonRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
 }
 
 export async function pingLocalCpuEndpoint(conn: LocalConnectorState): Promise<EndpointPingResult> {
-  const baseUrl = conn.endpointUrl.trim().replace(/\/+$/, '');
+  const checked = checkLocalModelEndpoint(conn.endpointUrl);
+  if (!checked.ok) return { online: false, latencyMs: 0, models: [], message: checked.error };
+  const baseUrl = checked.base;
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 3600);
@@ -79,6 +110,8 @@ export interface LocalLlmStreamOpts {
   onToken?: (soFar: string) => void;
   /** Aborts the request (Stop button). */
   signal?: AbortSignal;
+  /** Gives up after this long without new data (default 60 s streaming, 28 s otherwise). */
+  idleMs?: number;
 }
 
 /** Pulls the token text out of one streamed line from Ollama (NDJSON) or an OpenAI-compatible server (SSE). */
@@ -113,8 +146,7 @@ export function parseStreamLine(provider: LocalConnectorState['provider'], line:
   }
 }
 
-function chatRequest(conn: LocalConnectorState, systemPrompt: string, userPrompt: string, stream: boolean): { url: string; body: string } {
-  const baseUrl = conn.endpointUrl.trim().replace(/\/+$/, '');
+function chatRequest(conn: LocalConnectorState, systemPrompt: string, userPrompt: string, stream: boolean, baseUrl: string): { url: string; body: string } {
   const messages = [
     { role: 'system', content: systemPrompt },
     { role: 'user', content: userPrompt },
@@ -153,9 +185,11 @@ export async function generateLocalCpuLlmText(
   userPrompt: string,
   opts?: LocalLlmStreamOpts
 ): Promise<LocalLlmTextResult> {
+  const checked = checkLocalModelEndpoint(conn.endpointUrl);
+  if (!checked.ok) return { ok: false, text: '', error: checked.error };
   const stream = Boolean(opts?.onToken);
   const ctrl = new AbortController();
-  const idleMs = stream ? 60000 : 28000;
+  const idleMs = opts?.idleMs ?? (stream ? 60000 : 28000);
   let timedOut = false;
   let timer = setTimeout(() => {
     timedOut = true;
@@ -173,7 +207,7 @@ export async function generateLocalCpuLlmText(
   const label = conn.provider === 'ollama' ? 'Ollama' : 'OpenAI-compatible server';
   let soFar = '';
   try {
-    const req = chatRequest(conn, systemPrompt, userPrompt, stream);
+    const req = chatRequest(conn, systemPrompt, userPrompt, stream, checked.base);
     const resp = await fetch(req.url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -241,7 +275,7 @@ export async function generateLocalCpuLlmText(
       return {
         ok: false,
         text: soFar.trim(),
-        error: stream ? `${label} sent nothing for ${idleMs / 1000} s` : `${label} did not answer within ${idleMs / 1000} s`,
+        error: stream ? `${label} sent nothing for ${Math.round(idleMs / 100) / 10} s` : `${label} did not answer within ${Math.round(idleMs / 100) / 10} s`,
       };
     }
     return { ok: false, text: soFar.trim(), error: err instanceof Error ? err.message : 'Local model request failed' };
@@ -261,7 +295,9 @@ export async function fetchLocalEmbeddingBatch(
   signal?: AbortSignal
 ): Promise<{ ok: true; vectors: number[][] } | { ok: false; error: string }> {
   if (inputs.length === 0) return { ok: true, vectors: [] };
-  const baseUrl = conn.endpointUrl.trim().replace(/\/+$/, '');
+  const checked = checkLocalModelEndpoint(conn.endpointUrl);
+  if (!checked.ok) return { ok: false, error: checked.error };
+  const baseUrl = checked.base;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 45000);
   const onOuterAbort = (): void => ctrl.abort();

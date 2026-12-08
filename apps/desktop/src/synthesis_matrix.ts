@@ -319,7 +319,11 @@ export function renderSynthesisMatrixTab(
       const rows = activeDocs.map((d) => [
         `${d.authors_display.split(';')[0]} (@${d.citekey})`,
         String(d.year ?? ''),
-        ...st.columns.map((c) => st.cells[d.id]?.[c.id]?.value ?? ''),
+        ...st.columns.map((c) => {
+          const cell = st.cells[d.id]?.[c.id];
+          if (!cell) return '';
+          return cell.unverifiedModelAnswer && !cell.verified && cell.value ? `${cell.value} [unverified model answer]` : cell.value;
+        }),
       ]);
       return { headers, rows };
     };

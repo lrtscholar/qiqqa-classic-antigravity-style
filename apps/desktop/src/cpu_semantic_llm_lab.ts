@@ -210,7 +210,17 @@ export function renderCpuSemanticLlmLabTab(
       state.engine.mmrLambda = v;
       return v.toFixed(2);
     });
-    wireCpuLabConnector({ container, ctx, renderAll, state });
+    wireCpuLabConnector({
+      container,
+      ctx,
+      renderAll,
+      state,
+      onEmbedServerChanged: () => {
+        liveAbort?.abort();
+        liveAbort = null;
+        liveStatus = undefined;
+      },
+    });
 
     // Global Jump to PDF & Copy Citation actions
     container.querySelectorAll<HTMLElement>('[data-jump-doc]').forEach((el) => {
@@ -260,7 +270,8 @@ export function renderCpuSemanticLlmLabTab(
             const el = note();
             if (el && done < total) el.textContent = `Embedding passages with ${model}: ${done} of ${total}…`;
           },
-          ctrl.signal
+          ctrl.signal,
+          state.connector.provider === 'openai_compat' ? state.connector.discoveredModels[0] ?? '' : ''
         );
         if (ctrl.signal.aborted) return;
         liveAbort = null;
@@ -317,14 +328,20 @@ export function renderCpuSemanticLlmLabTab(
       btn.addEventListener('click', () => {
         const hit = getShownSearchHit(Number(btn.dataset.hitClipIdx || '0'));
         if (!hit) return;
-        sendLabClips([{ text: hit.snippet, contentType: 'quote', sourceDocId: hit.docId, citekey: hit.citekey, page: hit.page }], ctx, `the passage from @${hit.citekey}`);
+        const d = ctx.items.find((it) => it.doc.id === hit.docId)?.doc;
+        sendLabClips(
+          [{ text: hit.snippet, contentType: 'quote', sourceDocId: hit.docId, citekey: hit.citekey, page: hit.page, authors: d?.authors_display ?? '', year: d?.year ?? null }],
+          ctx,
+          `the passage from @${hit.citekey}`
+        );
       });
     });
     container.querySelectorAll<HTMLButtonElement>('[data-qa-clip]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const d = btn.dataset;
+        const doc = ctx.items.find((it) => it.doc.id === d.qaClip)?.doc;
         sendLabClips(
-          [{ text: d.qaClipText ?? '', contentType: 'quote', sourceDocId: d.qaClip ?? null, citekey: d.qaClipKey ?? '', page: Number(d.qaClipPage) || null }],
+          [{ text: d.qaClipText ?? '', contentType: 'quote', sourceDocId: d.qaClip ?? null, citekey: d.qaClipKey ?? '', page: Number(d.qaClipPage) || null, authors: doc?.authors_display ?? '', year: doc?.year ?? null }],
           ctx,
           `the quote from @${d.qaClipKey ?? ''}`
         );
