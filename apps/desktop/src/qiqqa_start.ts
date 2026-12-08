@@ -237,7 +237,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
               placeholder="Search all libraries" title="Search all libraries (Ctrl+K)"
               title="Enter your search query and press ENTER, or press Ctrl+K for Command Finder!"
             />
-            <button class="aug-small-btn" id="sp-search-help" title="Show Search Syntax &amp; Grounded Q&amp;A Help" style="padding:1px 5px;">?</button>
+            <button aria-label="Show Search Syntax &amp; Grounded Q&amp;A Help" class="aug-small-btn" id="sp-search-help" title="Show Search Syntax &amp; Grounded Q&amp;A Help" style="padding:1px 5px;">?</button>
           </div>
         </div>
       </div>

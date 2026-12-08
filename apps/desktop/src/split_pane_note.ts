@@ -2,7 +2,7 @@
 
 import { desktopStep, isTauriRuntime, type NoteRecord } from './bridge';
 import { type SplitPaneConfig, type SplitWorkspaceHostCtx } from './split_workspace_state';
-import { escapeHtml } from './html_util';
+import { html, setHtml } from './html_util';
 
 export function mountNoteSplitPane(
   controlsEl: HTMLElement,
@@ -15,31 +15,31 @@ export function mountNoteSplitPane(
     activeNote = { id: '', title: 'Side-by-Side Research Notes', markdown_cache: '# Reading Notes\n\n' };
   }
 
-  controlsEl.innerHTML = `
+  setHtml(controlsEl, html`
     <select class="inline-select" data-nsel style="max-width:170px;">
       ${ctx.notes
         .map(
           (n) =>
-            `<option value="${escapeHtml(n.id)}" ${n.id === activeNote.id ? 'selected' : ''}>${escapeHtml(n.title.slice(0, 28))}</option>`
+            html`<option value="${n.id}" ${n.id === activeNote.id ? 'selected' : ''}>${n.title.slice(0, 28)}</option>`
         )
-        .join('')}
+        }
       <option value="__new__">+ New Note…</option>
     </select>
     <select class="inline-select" data-ncite style="max-width:135px;">
       <option value="">+ Cite @key</option>
       ${ctx.docs
-        .map((d) => `<option value="${escapeHtml(d.citekey)}">@${escapeHtml(d.citekey)}</option>`)
-        .join('')}
+        .map((d) => html`<option value="${d.citekey}">@${d.citekey}</option>`)
+        }
     </select>
     <button class="btn btn-primary" data-nsave>Save Note</button>
-  `;
+  `);
 
-  bodyEl.innerHTML = `
+  setHtml(bodyEl, html`
     <div style="display:flex;flex-direction:column;height:100%;padding:12px;gap:8px;">
-      <input class="search-input" data-ntitle style="border:1px solid var(--border-hairline);border-radius:4px;padding:6px 10px;font-family:var(--font-serif);font-size:16px;font-weight:600;" value="${escapeHtml(activeNote.title)}" />
-      <textarea data-nbody style="flex:1;width:100%;resize:none;border:1px solid var(--border-hairline);border-radius:6px;padding:12px;background:var(--bg-surface);color:var(--ink-primary);font-family:var(--font-mono);font-size:13px;line-height:1.6;">${escapeHtml(activeNote.markdown_cache)}</textarea>
+      <input class="search-input" data-ntitle style="border:1px solid var(--border-hairline);border-radius:4px;padding:6px 10px;font-family:var(--font-serif);font-size:16px;font-weight:600;" value="${activeNote.title}" />
+      <textarea data-nbody style="flex:1;width:100%;resize:none;border:1px solid var(--border-hairline);border-radius:6px;padding:12px;background:var(--bg-surface);color:var(--ink-primary);font-family:var(--font-mono);font-size:13px;line-height:1.6;">${activeNote.markdown_cache}</textarea>
     </div>
-  `;
+  `);
 
   const titleEl = bodyEl.querySelector<HTMLInputElement>('[data-ntitle]');
   const textEl = bodyEl.querySelector<HTMLTextAreaElement>('[data-nbody]');

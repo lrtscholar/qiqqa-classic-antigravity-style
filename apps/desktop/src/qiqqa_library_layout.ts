@@ -132,7 +132,7 @@ export function renderLibraryScreenFrame({
               placeholder="Search ${escapeHtml(ctx.activeLibrary?.title || 'library')} (Ctrl+F)..."
             />
             <button class="aug-small-btn" id="lc-ask-qa" title="Grounded Extractive Q&amp;A across library" style="padding:1px 6px;">Ask</button>
-            <button class="aug-small-btn" id="lc-search-help" title="Search Syntax Help" style="padding:1px 5px;">?</button>
+            <button aria-label="Search Syntax Help" class="aug-small-btn" id="lc-search-help" title="Search Syntax Help" style="padding:1px 5px;">?</button>
             ${
               ctx.searchQuery || activeFilterParts.length > 0
                 ? `<button class="aug-small-btn" id="lc-reset-all" style="padding:1px 6px;">Reset</button>`

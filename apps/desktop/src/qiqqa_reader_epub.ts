@@ -141,7 +141,7 @@ export function openCameraActionChooserDialog(
     <div class="qiqqa-modal-window" style="width:680px;">
       <div class="qiqqa-modal-titlebar">
         <span>What would you like to do with your snapshot? (Page ${page})</span>
-        <button class="aug-small-btn" id="cam-close" title="Close (Esc)">✕</button>
+        <button aria-label="Close" class="aug-small-btn" id="cam-close" title="Close (Esc)">✕</button>
       </div>
       <div style="padding:12px;display:flex;flex-direction:column;gap:10px;background:var(--q-surface);overflow-y:auto;">
         <div style="display:grid;grid-template-columns:1fr 220px;gap:10px;align-items:center;padding:8px;border:1px solid var(--q-verydark);">

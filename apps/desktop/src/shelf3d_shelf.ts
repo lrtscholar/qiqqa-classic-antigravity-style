@@ -1,7 +1,19 @@
 // 3D paper shelf views: Cover-Flow, bookshelf, tabletop and depth tunnel.
 import type { DocRecord } from './bridge';
-import { saveState } from './shelf3d_state';
-import type { BookshelfGroupBy, Shelf3dGalaxyState, Shelf3dSubMode } from './shelf3d_state';
+import { COVER_SIZE_MAX, COVER_SIZE_MIN, clampSizePct, saveState } from './shelf3d_state';
+import type { BookshelfGroupBy, CoverLabelStyle, Shelf3dGalaxyState, Shelf3dSubMode } from './shelf3d_state';
+import {
+  carouselPlacement,
+  coverflowPlacement,
+  hoverTilt,
+  shelfCoverDims,
+  stageCoverDims,
+  tunnelPlacement,
+  wallPlacement,
+  wallRows,
+  type SlotPlacement,
+} from './shelf3d_geometry';
+import { html, setHtml } from './html_util';
 import type { Shelf3dGalaxyCtx } from './shelf3d_types';
 import {
   applyOverrideToDoc,
@@ -39,13 +51,62 @@ function filterShelfDocs(docs: DocRecord[], state: Shelf3dGalaxyState): DocRecor
     });
 }
 
+/** The readable title on a cover: a band over the page preview, or the whole face of a book jacket. */
+function buildCoverLabel(doc: DocRecord, style: Exclude<CoverLabelStyle, 'page'>): HTMLElement {
+  const label = document.createElement('div');
+  label.className = style === 'jacket' ? 's3g-jacket' : 's3g-title-band';
+  if (style === 'jacket') {
+    const venue = document.createElement('div');
+    venue.className = 's3g-jacket-venue';
+    venue.textContent = doc.venue || (doc.doc_kind === 'pdf' ? 'Paper' : doc.doc_kind.startsWith('epub') ? 'Book' : 'Reference');
+    label.appendChild(venue);
+  }
+  const title = document.createElement('div');
+  title.className = 's3g-cover-title';
+  title.textContent = doc.title || 'Untitled';
+  label.appendChild(title);
+  const byline = document.createElement('div');
+  byline.className = 's3g-cover-byline';
+  byline.textContent = `${doc.authors_display || 'Unknown author'} · ${doc.year ?? 'n.d.'}`;
+  byline.title = byline.textContent;
+  title.title = title.textContent;
+  label.appendChild(byline);
+  return label;
+}
+
+const reducedMotion = (): boolean =>
+  typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** Tilt the cover toward the pointer with a soft sheen, like lifting a book off the shelf. */
+function wireHoverTilt(slot: HTMLElement, front: HTMLElement): void {
+  slot.classList.add('s3g-tilt');
+  slot.addEventListener('pointermove', (ev) => {
+    if (reducedMotion() || slot.classList.contains('is-flipped')) return;
+    const r = front.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) return;
+    const x = (ev.clientX - r.left) / r.width;
+    const y = (ev.clientY - r.top) / r.height;
+    const t = hoverTilt(x, y);
+    front.style.setProperty('--s3g-rx', `${t.rx}deg`);
+    front.style.setProperty('--s3g-ry', `${t.ry}deg`);
+    front.style.setProperty('--s3g-sx', `${Math.round(x * 100)}%`);
+    front.style.setProperty('--s3g-sy', `${Math.round(y * 100)}%`);
+    front.classList.add('s3g-tilting');
+  });
+  slot.addEventListener('pointerleave', () => {
+    front.classList.remove('s3g-tilting');
+    front.style.removeProperty('--s3g-rx');
+    front.style.removeProperty('--s3g-ry');
+  });
+}
+
 export function build3dBookElement(
   rawDoc: DocRecord,
   doc: DocRecord,
   ctx: Shelf3dGalaxyCtx,
   state: Shelf3dGalaxyState,
   onRerender: () => void,
-  opts: { compact?: boolean; onClickSelect?: () => void; draggableForPile?: boolean } = {}
+  opts: { compact?: boolean; onClickSelect?: () => void; draggableForPile?: boolean; coverW?: number } = {}
 ): HTMLElement {
   const spinePx = clamp(Math.round((doc.page_or_spine_cnt || 6) * 1.15), 6, 30);
   const hlCount = ctx.getHighlightsCount ? ctx.getHighlightsCount(doc.id) : doc.portals.length;
@@ -98,10 +159,21 @@ export function build3dBookElement(
     front.appendChild(fav);
   }
 
-  const canvas = document.createElement('canvas');
-  canvas.className = 's3g-cover-canvas';
-  front.appendChild(canvas);
-  void renderLazyPaperCover(canvas, doc);
+  front.classList.add(`s3g-label-${state.coverLabel}`);
+  if (state.coverLabel === 'jacket') {
+    front.style.setProperty('--s3g-jacket-hue', String(deterministicHash(doc.id + doc.title) % 360));
+  } else {
+    const canvas = document.createElement('canvas');
+    canvas.className = 's3g-cover-canvas';
+    canvas.setAttribute('aria-hidden', 'true');
+    front.appendChild(canvas);
+    void renderLazyPaperCover(canvas, doc, {
+      coverW: opts.coverW ?? 190,
+      withText: state.coverLabel === 'page',
+    });
+  }
+  if (state.coverLabel !== 'page') front.appendChild(buildCoverLabel(doc, state.coverLabel));
+  if (state.hoverTilt) wireHoverTilt(slot, front);
 
   const badges = document.createElement('div');
   badges.className = 's3g-foil-badges';
@@ -135,13 +207,13 @@ export function build3dBookElement(
         <span data-act="stars" style="cursor:pointer;color:var(--q-star);font-size:12px;" title="Click to cycle 1–5 stars">
           ${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}
         </span>
-        <button class="s3g-btn" data-act="fav" style="padding:1px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));" title="Toggle Favourite">${doc.is_favourite ? '♥' : '♡'}</button>
+        <button class="s3g-btn" data-act="fav" aria-pressed="${doc.is_favourite ? 'true' : 'false'}" aria-label="Favourite" style="padding:1px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));" title="Toggle Favourite">${doc.is_favourite ? '♥' : '♡'}</button>
       </div>
       <div style="display:flex;gap:4px;flex-wrap:wrap;">
         <button class="s3g-btn" data-act="open" style="flex:1;justify-content:center;padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">Open</button>
         ${ctx.onOpenSplitDoc ? `<button class="s3g-btn" data-act="split" style="flex:1;justify-content:center;padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">Split</button>` : ''}
         ${ctx.onCiteDoc ? `<button class="s3g-btn" data-act="cite" style="flex:1;justify-content:center;padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">Cite</button>` : ''}
-        <button class="s3g-btn" data-act="unflip" style="padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));" title="Flip to Cover">↺</button>
+        <button aria-label="Flip to Cover" class="s3g-btn" data-act="unflip" style="padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));" title="Flip to Cover">↺</button>
       </div>
     `;
     back.addEventListener('click', (ev) => ev.stopPropagation());
@@ -218,37 +290,60 @@ export function renderShelf3dSubTab(
   // Sub-toolbar: View Mode + Camera Rig Sliders + Filters
   const bar = document.createElement('div');
   bar.className = 's3g-toolbar';
-  bar.innerHTML = `
-    <div class="s3g-pill-group">
-      <button class="s3g-btn ${state.shelfMode === 'coverflow' ? 'active' : ''}" data-smode="coverflow">Cover-Flow 3D</button>
-      <button class="s3g-btn ${state.shelfMode === 'bookshelf' ? 'active' : ''}" data-smode="bookshelf">3D Bookshelf</button>
-      <button class="s3g-btn ${state.shelfMode === 'tabletop' ? 'active' : ''}" data-smode="tabletop">Tabletop Piles</button>
-      <button class="s3g-btn ${state.shelfMode === 'tunnel' ? 'active' : ''}" data-smode="tunnel">Chrono Z-Tunnel</button>
+  const modeBtn = (mode: Shelf3dSubMode, label: string, tip: string) =>
+    html`<button class="s3g-btn ${state.shelfMode === mode ? 'active' : ''}" data-smode="${mode}" aria-pressed="${state.shelfMode === mode ? 'true' : 'false'}" title="${tip}">${label}</button>`;
+  const stageMode = state.shelfMode === 'coverflow' || state.shelfMode === 'carousel' || state.shelfMode === 'wall' || state.shelfMode === 'tunnel';
+  const groupOpt = (v: BookshelfGroupBy, label: string) =>
+    html`<option value="${v}" ${state.bookshelfGroupBy === v ? 'selected' : ''}>${label}</option>`;
+  const labelOpt = (v: CoverLabelStyle, label: string) =>
+    html`<option value="${v}" ${state.coverLabel === v ? 'selected' : ''}>${label}</option>`;
+  setHtml(
+    bar,
+    html`
+    <div class="s3g-pill-group" role="group" aria-label="3D shelf style">
+      ${modeBtn('coverflow', 'Cover-Flow 3D', 'Covers fold away to each side of the paper in front')}
+      ${modeBtn('carousel', 'Carousel Ring', 'Papers stand on a turntable around you')}
+      ${modeBtn('wall', 'Gallery Wall', 'Papers hang in rows on a wall that curves toward you')}
+      ${modeBtn('bookshelf', '3D Bookshelf', 'Shelves grouped by stage, year, tag, rating or venue')}
+      ${modeBtn('tabletop', 'Tabletop Piles', 'Drag papers into stacks on a desk')}
+      ${modeBtn('tunnel', 'Chrono Z-Tunnel', 'Newest papers in front, older ones recede into the distance')}
     </div>
-    <input class="s3g-input" id="s3g-shelf-q" aria-label="Filter shelf papers" placeholder="Filter shelf papers..." value="${esc(state.shelfSearch)}" style="width:145px;" />
+    <input class="s3g-input" id="s3g-shelf-q" aria-label="Filter shelf papers" placeholder="Filter shelf papers..." value="${state.shelfSearch}" style="width:145px;" />
     <label class="s3g-slider-lbl"><input type="checkbox" id="s3g-fav-only" ${state.onlyFavourites ? 'checked' : ''} /> ♥ Only</label>
+    <label class="s3g-slider-lbl s3g-size-lbl" title="Cover size (Ctrl + mouse wheel or + / − over the shelf)">Size
+      <input type="range" id="s3g-size" aria-label="Cover size" min="${COVER_SIZE_MIN}" max="${COVER_SIZE_MAX}" step="5" value="${state.coverSizePct}" />
+      <span id="s3g-size-val">${state.coverSizePct}%</span></label>
+    <label class="s3g-slider-lbl">Cover
+      <select class="s3g-select" id="s3g-cover-label" aria-label="Cover style">
+        ${labelOpt('band', 'Page + title band')}
+        ${labelOpt('jacket', 'Book jacket')}
+        ${labelOpt('page', 'Page only')}
+      </select></label>
+    <label class="s3g-slider-lbl" title="Covers tilt toward the pointer with a light sheen"><input type="checkbox" id="s3g-hover-tilt" ${state.hoverTilt ? 'checked' : ''} /> Tilt</label>
     ${
       state.shelfMode === 'bookshelf'
-        ? `<label class="s3g-slider-lbl">Group:
+        ? html`<label class="s3g-slider-lbl">Group:
             <select class="s3g-select" id="s3g-group-by">
-              <option value="stage" ${state.bookshelfGroupBy === 'stage' ? 'selected' : ''}>Reading Stage</option>
-              <option value="year" ${state.bookshelfGroupBy === 'year' ? 'selected' : ''}>Publication Year</option>
-              <option value="tag" ${state.bookshelfGroupBy === 'tag' ? 'selected' : ''}>Primary Tag</option>
-              <option value="rating" ${state.bookshelfGroupBy === 'rating' ? 'selected' : ''}>Star Rating</option>
-              <option value="venue" ${state.bookshelfGroupBy === 'venue' ? 'selected' : ''}>Venue / Journal</option>
+              ${groupOpt('stage', 'Reading Stage')}
+              ${groupOpt('year', 'Publication Year')}
+              ${groupOpt('tag', 'Primary Tag')}
+              ${groupOpt('rating', 'Star Rating')}
+              ${groupOpt('venue', 'Venue / Journal')}
             </select>
           </label>`
-        : `
+        : stageMode
+          ? html`
           <label class="s3g-slider-lbl" title="3D Perspective Field of View (600px–2000px)">FOV <input type="range" id="s3g-fov" min="600" max="2000" step="25" value="${state.fovPx}" /><span>${state.fovPx}px</span></label>
           <label class="s3g-slider-lbl" title="Camera Tilt Pitch (-25°..+25°)">Pitch <input type="range" id="s3g-pitch" min="-25" max="25" step="1" value="${state.tiltPitchDeg}" /><span>${state.tiltPitchDeg}°</span></label>
           <label class="s3g-slider-lbl" title="Cover Spacing">Gap <input type="range" id="s3g-gap" min="85" max="250" step="5" value="${state.coverSpacingPx}" /></label>
-          <label class="s3g-slider-lbl" title="Cover Scale">Scale <input type="range" id="s3g-scale" min="70" max="135" step="5" value="${Math.round(state.coverScale * 100)}" /></label>
           <label class="s3g-slider-lbl"><input type="checkbox" id="s3g-refl" ${state.showReflections ? 'checked' : ''} /> Floor Mirror</label>
-          <button class="s3g-btn ${state.autoTour ? 'active' : ''}" id="s3g-autotour" title="Auto-Tour Turntable">⟳ Auto-Tour</button>
+          <button class="s3g-btn ${state.autoTour ? 'active' : ''}" id="s3g-autotour" aria-pressed="${state.autoTour ? 'true' : 'false'}" title="Auto-Tour Turntable">⟳ Auto-Tour</button>
           <button class="s3g-btn" id="s3g-cam-reset" title="Reset 3D Camera Rig">Reset Rig</button>
         `
+          : ''
     }
-  `;
+  `
+  );
   host.appendChild(bar);
 
   bar.querySelectorAll<HTMLButtonElement>('[data-smode]').forEach((btn) => {
@@ -284,6 +379,59 @@ export function renderShelf3dSubTab(
     onFullRerender();
   });
 
+  // Size, cover style and tilt apply to every shelf style.
+  host.style.setProperty('--s3g-mini-w', `${shelfCoverDims(state.coverSizePct).w}px`);
+  let applyLiveSize: () => void = () => {
+    host.style.setProperty('--s3g-mini-w', `${shelfCoverDims(state.coverSizePct).w}px`);
+  };
+  const sizeInput = bar.querySelector<HTMLInputElement>('#s3g-size');
+  const sizeVal = bar.querySelector<HTMLElement>('#s3g-size-val');
+  let sizeRerenderTimer = 0;
+  const setSize = (pct: number, rerenderSoon: boolean) => {
+    state.coverSizePct = clampSizePct(pct);
+    if (sizeInput) sizeInput.value = String(state.coverSizePct);
+    if (sizeVal) sizeVal.textContent = `${state.coverSizePct}%`;
+    saveState(state);
+    applyLiveSize();
+    // Re-render page previews at the new size once resizing settles, so they stay sharp.
+    window.clearTimeout(sizeRerenderTimer);
+    if (rerenderSoon) sizeRerenderTimer = window.setTimeout(() => host.isConnected && onFullRerender(), 450);
+  };
+  sizeInput?.addEventListener('input', () => setSize(Number(sizeInput.value), false));
+  sizeInput?.addEventListener('change', () => setSize(Number(sizeInput.value), true));
+  host.addEventListener(
+    'wheel',
+    (ev) => {
+      if (!ev.ctrlKey && !ev.metaKey) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      setSize(state.coverSizePct + (ev.deltaY < 0 ? 10 : -10), true);
+    },
+    { passive: false, capture: true }
+  );
+  host.addEventListener('keydown', (ev) => {
+    const t = ev.target as HTMLElement | null;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
+    if (ev.key === '+' || ev.key === '=') {
+      ev.preventDefault();
+      setSize(state.coverSizePct + 10, true);
+    } else if (ev.key === '-' || ev.key === '_') {
+      ev.preventDefault();
+      setSize(state.coverSizePct - 10, true);
+    }
+  });
+  bar.querySelector<HTMLSelectElement>('#s3g-cover-label')?.addEventListener('change', (ev) => {
+    const v = (ev.target as HTMLSelectElement).value;
+    state.coverLabel = v === 'jacket' || v === 'page' ? v : 'band';
+    saveState(state);
+    onFullRerender();
+  });
+  bar.querySelector<HTMLInputElement>('#s3g-hover-tilt')?.addEventListener('change', (ev) => {
+    state.hoverTilt = (ev.target as HTMLInputElement).checked;
+    saveState(state);
+    onFullRerender();
+  });
+
   if (filtered.length === 0) {
     const empty = document.createElement('div');
     empty.style.cssText = 'padding:36px;text-align:center;color:var(--q-muted);';
@@ -292,8 +440,8 @@ export function renderShelf3dSubTab(
     return;
   }
 
-  // MODE 1 & MODE 4: Cover-Flow 3D Carousel OR Isometric Chronological Depth Tunnel
-  if (state.shelfMode === 'coverflow' || state.shelfMode === 'tunnel') {
+  // Stage styles: Cover-Flow, Carousel Ring, Gallery Wall and the Chronological Depth Tunnel
+  if (state.shelfMode === 'coverflow' || state.shelfMode === 'carousel' || state.shelfMode === 'wall' || state.shelfMode === 'tunnel') {
     const orderedDocs =
       state.shelfMode === 'tunnel'
         ? [...filtered].sort((a, b) => (b.year ?? 0) - (a.year ?? 0))
@@ -311,52 +459,64 @@ export function renderShelf3dSubTab(
 
     const world = document.createElement('div');
     world.className = 's3g-cf-world';
-    // The scene grows with the stage on large screens (the Scale slider multiplies this fit).
-    const stageFit = () => {
-      const h = viewport.clientHeight || 0;
-      return h > 0 ? Math.max(1, Math.min(1.9, h / 520)) : 1;
-    };
-    const worldTransform = () => `rotateX(${state.tiltPitchDeg}deg) scale(${(state.coverScale * stageFit()).toFixed(2)})`;
-    world.style.transform = worldTransform();
     viewport.appendChild(world);
+    // Cover size follows the stage: at 100 % the front cover fills most of the stage height.
+    let dims = stageCoverDims(host.clientWidth || 1200, Math.max(300, (host.clientHeight || 700) - 150), state.coverSizePct);
+    const measure = () => {
+      const vw = viewport.clientWidth || host.clientWidth || 1200;
+      const vh = viewport.clientHeight || Math.max(300, (host.clientHeight || 700) - 150);
+      // A gallery wall shows at least two rows at 100 %.
+      dims = stageCoverDims(vw, state.shelfMode === 'wall' ? vh / 2 : vh, state.coverSizePct);
+      viewport.style.setProperty('--s3g-cover-w', `${dims.w}px`);
+      viewport.style.setProperty('--s3g-cover-h', `${dims.h}px`);
+    };
+    measure();
+    const worldTransform = () => `rotateX(${state.tiltPitchDeg}deg)`;
+    world.style.transform = worldTransform();
     if (typeof ResizeObserver !== 'undefined') {
       new ResizeObserver(() => {
-        world.style.transform = worldTransform();
+        measure();
+        updateTransforms();
       }).observe(viewport);
     }
+    applyLiveSize = () => {
+      measure();
+      updateTransforms();
+    };
 
     const slots: HTMLElement[] = [];
+
+    const placeFor = (idx: number, centerIdx: number): SlotPlacement => {
+      const offset = idx - centerIdx;
+      if (state.shelfMode === 'carousel') {
+        // A ring has no ends: papers past the halfway point come round on the other side.
+        const n = orderedDocs.length;
+        const wrapped = ((((offset % n) + n + Math.floor(n / 2)) % n) - Math.floor(n / 2));
+        return carouselPlacement(wrapped, n, dims.w, state.coverSpacingPx);
+      }
+      if (state.shelfMode === 'wall') {
+        const rows = wallRows(viewport.clientHeight || dims.h * 2, dims.h);
+        const cols = Math.ceil(orderedDocs.length / rows);
+        const fitCols = Math.max(1, Math.floor((viewport.clientWidth || 1200) / (dims.w * 1.1)));
+        // A wall that fits on screen stays centred; a longer one scrolls to keep the active paper in the middle.
+        const anchor = cols <= fitCols ? (cols - 1) / 2 : Math.floor(centerIdx / rows);
+        return wallPlacement(Math.floor(idx / rows) - anchor, idx % rows, rows, dims.w, dims.h);
+      }
+      if (state.shelfMode === 'tunnel') return tunnelPlacement(offset, state.coverSpacingPx, dims.w);
+      return coverflowPlacement(offset, state.coverSpacingPx, dims.w);
+    };
 
     const updateTransforms = () => {
       viewport.style.perspective = `${state.fovPx}px`;
       world.style.transform = worldTransform();
       const centerIdx = clamp(state.activeIndex, 0, orderedDocs.length - 1);
       slots.forEach((slotEl, idx) => {
-        const offset = idx - centerIdx;
-        const absOff = Math.abs(offset);
-        if (state.shelfMode === 'coverflow') {
-          const tx =
-            offset === 0
-              ? 0
-              : Math.sign(offset) * (state.coverSpacingPx * 0.78 + (absOff - 1) * (state.coverSpacingPx * 0.56));
-          const tz = offset === 0 ? 115 : -absOff * 68;
-          const ry = offset === 0 ? 0 : offset < 0 ? 54 : -54;
-          slotEl.style.transform = `translate3d(${tx.toFixed(1)}px, 0px, ${tz.toFixed(1)}px) rotateY(${ry}deg)`;
-          slotEl.style.zIndex = String(1000 - absOff);
-          slotEl.style.opacity = absOff > 9 ? '0' : (1 - absOff * 0.065).toFixed(2);
-          slotEl.style.pointerEvents = absOff > 9 ? 'none' : 'auto';
-        } else {
-          // 3D Isometric Chronological Depth Tunnel receding along Z-axis
-          const spiralAngle = offset * 0.52;
-          const radius = offset === 0 ? 0 : 120 + absOff * 22;
-          const tx = offset === 0 ? 0 : Math.sin(spiralAngle) * radius;
-          const ty = offset === 0 ? 0 : Math.cos(spiralAngle) * 38;
-          const tz = offset === 0 ? 130 : -offset * (state.coverSpacingPx * 1.18);
-          const ry = offset === 0 ? 0 : -Math.sin(spiralAngle) * 22;
-          slotEl.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, ${tz.toFixed(1)}px) rotateY(${ry.toFixed(1)}deg)`;
-          slotEl.style.zIndex = String(1000 - absOff);
-          slotEl.style.opacity = offset < -2 ? '0.16' : clamp(1 - absOff * 0.08, 0.18, 1).toFixed(2);
-        }
+        const p = placeFor(idx, centerIdx);
+        slotEl.style.transform = p.transform;
+        slotEl.style.zIndex = String(p.zIndex);
+        slotEl.style.opacity = String(p.opacity);
+        slotEl.style.pointerEvents = p.hidden ? 'none' : 'auto';
+        slotEl.classList.toggle('s3g-active', idx === centerIdx);
       });
 
       const activeDoc = orderedDocs[centerIdx];
@@ -375,6 +535,7 @@ export function renderShelf3dSubTab(
       const raw = rawById.get(doc.id) ?? doc;
       const el = build3dBookElement(raw, doc, ctx, state, onFullRerender, {
         draggableForPile: true,
+        coverW: dims.w,
         onClickSelect: () => {
           if (state.activeIndex === idx) {
             ctx.onOpenDoc(doc.id, 1);
@@ -459,12 +620,16 @@ export function renderShelf3dSubTab(
 
     // Keyboard Left/Right/Home/End + Flip Space + Enter Open
     stageWrap.addEventListener('keydown', (ev) => {
+      const colStep = state.shelfMode === 'wall' ? wallRows(viewport.clientHeight || dims.h * 2, dims.h) : 1;
       if (ev.key === 'ArrowLeft') {
         ev.preventDefault();
-        stepBy(-1);
+        stepBy(-colStep);
       } else if (ev.key === 'ArrowRight') {
         ev.preventDefault();
-        stepBy(1);
+        stepBy(colStep);
+      } else if (state.shelfMode === 'wall' && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown')) {
+        ev.preventDefault();
+        stepBy(ev.key === 'ArrowUp' ? -1 : 1);
       } else if (ev.key === 'Home') {
         ev.preventDefault();
         state.activeIndex = 0;
@@ -515,11 +680,6 @@ export function renderShelf3dSubTab(
       saveState(state);
       updateTransforms();
     });
-    bar.querySelector<HTMLInputElement>('#s3g-scale')?.addEventListener('input', (ev) => {
-      state.coverScale = Number((ev.target as HTMLInputElement).value) / 100;
-      saveState(state);
-      updateTransforms();
-    });
     bar.querySelector<HTMLInputElement>('#s3g-refl')?.addEventListener('change', (ev) => {
       state.showReflections = (ev.target as HTMLInputElement).checked;
       saveState(state);
@@ -529,7 +689,7 @@ export function renderShelf3dSubTab(
       state.fovPx = 1150;
       state.tiltPitchDeg = 4;
       state.coverSpacingPx = 150;
-      state.coverScale = 1.0;
+      state.coverSizePct = 100;
       state.autoTour = false;
       saveState(state);
       onFullRerender();
@@ -583,6 +743,7 @@ export function renderShelf3dSubTab(
         const bookEl = build3dBookElement(raw, doc, ctx, state, onFullRerender, {
           compact: true,
           draggableForPile: true,
+          coverW: shelfCoverDims(state.coverSizePct).w,
         });
         booksWrap.appendChild(bookEl);
       }
@@ -665,7 +826,7 @@ export function renderShelf3dSubTab(
         <strong style="font-size:12.5px;">${esc(pile.name)} <span class="s3g-badge">${pileDocs.length}</span></strong>
         <div style="display:flex;gap:4px;">
           <button class="s3g-btn ${pile.fannedOut ? 'active' : ''}" data-act="fan">${pile.fannedOut ? 'Fan-Out' : 'Stacked'}</button>
-          ${state.piles.length > 1 ? `<button class="s3g-btn" data-act="del" title="Delete Stack">✕</button>` : ''}
+          ${state.piles.length > 1 ? `<button aria-label="Delete Stack" class="s3g-btn" data-act="del" title="Delete Stack">✕</button>` : ''}
         </div>
       </div>
     `;
@@ -691,12 +852,14 @@ export function renderShelf3dSubTab(
         const card = build3dBookElement(raw, doc, ctx, state, onFullRerender, {
           compact: true,
           draggableForPile: true,
+          coverW: shelfCoverDims(state.coverSizePct).w,
         });
         card.style.position = 'absolute';
         if (pile.fannedOut) {
           const mid = (pileDocs.length - 1) / 2;
           const rel = i - mid;
-          card.style.transform = `translate(${(rel * 38).toFixed(1)}px, ${(Math.abs(rel) * 6).toFixed(1)}px) rotateZ(${(rel * 8).toFixed(1)}deg)`;
+          const k = shelfCoverDims(state.coverSizePct).w / 112;
+          card.style.transform = `translate(${(rel * 38 * k).toFixed(1)}px, ${(Math.abs(rel) * 6 * k).toFixed(1)}px) rotateZ(${(rel * 8).toFixed(1)}deg)`;
         } else {
           const jitter = ((deterministicHash(doc.id) % 9) - 4) * 1.4;
           card.style.transform = `translate(${(i * 4).toFixed(1)}px, ${(-i * 4).toFixed(1)}px) rotateZ(${jitter.toFixed(1)}deg)`;
@@ -736,12 +899,13 @@ export function renderShelf3dSubTab(
   trayRow.style.cssText = 'display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;';
   for (const doc of unstacked) {
     const wrap = document.createElement('div');
-    wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:4px;width:118px;';
+    wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:4px;width:calc(var(--s3g-mini-w, 150px) + 6px);';
     const raw = rawById.get(doc.id) ?? doc;
     wrap.appendChild(
       build3dBookElement(raw, doc, ctx, state, onFullRerender, {
         compact: true,
         draggableForPile: true,
+        coverW: shelfCoverDims(state.coverSizePct).w,
       })
     );
     const sel = document.createElement('select');
