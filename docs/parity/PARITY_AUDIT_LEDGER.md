@@ -24,7 +24,7 @@ Benchmarks: Ditto, CopyQ, Paste (macOS), Raycast Clipboard History, LiquidText e
 Wave 1 (branch `claude/project-thread-pxt5cz`): `clip_stack_core.ts` (pure, unit-tested), `clip_stack_store.ts`,
 `clip_stack_list.ts`, `clip_stack_view.ts`, `clip_stack_picker.ts`, `main_clip_stack.ts`, `knowledge_clip_targets.ts`,
 `office_clip_target.ts`, `styles/clip_stack.css`. Tests: `tests/unit/clip_stack_core.test.ts` (12),
-`tests/unit/clip_stack_store.test.ts` (16: targeted undo, dedupe on undo, no-op edits, event times),
+`tests/unit/clip_stack_store.test.ts` (25: targeted undo, merge undo, dedupe on undo, size-limit eviction, no-op edits, event times),
 `tests/unit/corrupt_stores.test.ts` (+1), `e2e/clipboard.spec.ts` (4 tests × 10 personas, incl. WCAG audit).
 
 `folio:clip` contract: `FOLIO_CLIP_EVENT` / `FolioClipDetail` exported from `clip_stack_core.ts` (`contentType`
@@ -32,7 +32,10 @@ accepts `cite` as an alias of `citation`; `pageEnd`, `tableRows`, ISO `createdAt
 the stack calls `preventDefault()` once the clip is recorded).
 
 Judge rounds: r1 FAIL 7.8 (stale-snapshot undo, card keys, stale caret) → r2 FAIL 8.8 (undo lost later pins/tags)
-→ r3 FAIL 9.3 (edit undo wiped later tags) → r4 9.4–9.6, no blockers (undo vs re-capture edge cases) → r5 pending.
+→ r3 FAIL 9.3 (edit undo wiped later tags) → r4 9.4–9.6, no blockers (undo vs re-capture edge cases) → r5 9.2–9.6 (eviction order on a full stack)
+→ r6 9.0–9.5 (merge undo dropped later edits) → r7 9.0–9.4 (merge hand-over duplicated notes) → fixed: a merged clip
+changed since the merge now stays next to the restored originals; the undo toast reports restored, kept, folded and
+evicted counts → r8 pending.
 
 | Capability | Benchmark | Status | Evidence | Judge |
 |---|---|---|---|---|

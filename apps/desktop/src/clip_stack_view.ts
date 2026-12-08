@@ -293,6 +293,8 @@ function wire(
     const res = undoClipStack();
     if (!res) return;
     const parts = [`Undid: ${res.label}.`];
+    if (res.restored) parts.push(`${res.restored === 1 ? '1 clip is' : `${res.restored} clips are`} back.`);
+    if (res.keptMerged) parts.push('The merged clip was changed since, so it stays next to the originals.');
     if (res.folded) {
       parts.push(
         res.folded === 1

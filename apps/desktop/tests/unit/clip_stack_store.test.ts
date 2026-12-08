@@ -265,17 +265,21 @@ test('over the size limit, undo drops the oldest clips, not the newest captures'
   assert.ok(!ids.has('c0') && !ids.has('c9') && ids.has('c10'));
 });
 
-test('undo of a merge hands a later pin, note and tags to the first original', () => {
+test('undo of a merge keeps a merged clip changed since, next to the restored originals', () => {
   const [a, b] = seed(2);
   commitClipStack(mergeClips(getClipStack(), [a, b], 5000, 'm1', '\n\n'), 'merge 2 clips');
   commitClipStack(updateClip(getClipStack(), 'm1', { pinned: true, note: 'merged note', tags: ['key'] }));
-  undoClipStack();
+  const res = undoClipStack();
+  assert.equal(res?.keptMerged, 1);
+  assert.equal(res?.restored, 2);
   const s = getClipStack();
-  assert.ok(!s.clips.some((c) => c.id === 'm1'));
+  const m = s.clips.find((c) => c.id === 'm1')!;
+  assert.equal(m.pinned, true);
+  assert.equal(m.note, 'merged note');
   const ca = s.clips.find((c) => c.id === a)!;
-  assert.equal(ca.pinned, true);
-  assert.equal(ca.note, 'merged note');
-  assert.deepEqual(ca.tags, ['key']);
+  assert.equal(ca.pinned, false);
+  assert.equal(ca.note, '');
+  assert.ok(s.clips.some((c) => c.id === b));
 });
 
 test('edit undo keeps re-captured text even when the capture carries an older time', () => {
@@ -287,35 +291,57 @@ test('edit undo keeps re-captured text even when the capture carries an older ti
   assert.equal(getClipStack().clips.find((x) => x.id === a)?.text, 'Edited passage Z.');
 });
 
-test('merge undo hands over only what changed since the merge', () => {
+test('merge undo leaves the originals notes and tags as they were, with no copies', () => {
   const [a, b] = seed(2);
   commitClipStack(updateClip(getClipStack(), a, { note: 'na', tags: ['ta'] }));
   commitClipStack(updateClip(getClipStack(), b, { note: 'nb', tags: ['tb'] }));
   commitClipStack(mergeClips(getClipStack(), [a, b], 5000, 'm1', '\n\n'), 'merge 2 clips');
   const merged = getClipStack().clips.find((c) => c.id === 'm1')!;
-  commitClipStack(updateClip(getClipStack(), 'm1', { pinned: true, tags: [...merged.tags, 'new'] }));
+  commitClipStack(updateClip(getClipStack(), 'm1', { note: `${merged.note}\nextra`, tags: [...merged.tags, 'new'] }));
   undoClipStack();
   const s = getClipStack();
   const ca = s.clips.find((c) => c.id === a)!;
   const cb = s.clips.find((c) => c.id === b)!;
   assert.equal(ca.note, 'na');
-  assert.deepEqual(ca.tags, ['ta', 'new']);
-  assert.equal(ca.pinned, true);
+  assert.deepEqual(ca.tags, ['ta']);
   assert.equal(cb.note, 'nb');
   assert.deepEqual(cb.tags, ['tb']);
+  assert.ok(s.clips.find((c) => c.id === 'm1')?.note.endsWith('extra'), 'the extended merged note survives');
 });
 
-test('merge undo hands over to a re-captured original when none came back separately', () => {
+test('merge undo with an unchanged merged clip removes it and reports the restored count', () => {
+  const [a, b, c] = seed(3);
+  commitClipStack(mergeClips(getClipStack(), [a, b], 5000, 'm1', '\n\n'), 'merge 2 clips');
+  const res = undoClipStack();
+  assert.equal(res?.keptMerged, 0);
+  assert.equal(res?.restored, 2);
+  assert.deepEqual(ids(getClipStack()), [a, b, c]);
+});
+
+test('merge undo keeps a merged clip whose text was captured again', () => {
+  const [a, b] = seed(2);
+  commitClipStack(mergeClips(getClipStack(), [a, b], 5000, 'm1', '\n\n'), 'merge 2 clips');
+  const mergedText = getClipStack().clips.find((c) => c.id === 'm1')!.text;
+  captureClip({ text: mergedText }, 9000);
+  const res = undoClipStack();
+  assert.equal(res?.keptMerged, 1);
+  const s = getClipStack();
+  assert.equal(s.clips.filter((c) => c.text === mergedText).length, 1);
+  assert.ok(s.clips.some((c) => c.id === a) && s.clips.some((c) => c.id === b));
+});
+
+test('merge undo folds into re-captured originals and keeps a changed merged clip', () => {
   const [a, b] = seed(2);
   commitClipStack(mergeClips(getClipStack(), [a, b], 5000, 'm1', '\n\n'), 'merge 2 clips');
   commitClipStack(updateClip(getClipStack(), 'm1', { pinned: true, note: 'important' }));
-  const ra = captureClip({ text: 'Passage number 1 about routines.', citekey: 'k0', page: 1 }, 9000).clip!;
+  captureClip({ text: 'Passage number 1 about routines.', citekey: 'k0', page: 1 }, 9000);
   captureClip({ text: 'Passage number 2 about routines.', citekey: 'k1', page: 2 }, 9001);
   const res = undoClipStack();
   assert.equal(res?.folded, 2);
-  const heir = getClipStack().clips.find((c) => c.id === ra.id)!;
-  assert.equal(heir.pinned, true);
-  assert.equal(heir.note, 'important');
+  assert.equal(res?.keptMerged, 1);
+  const s = getClipStack();
+  assert.equal(s.clips.find((c) => c.id === 'm1')?.note, 'important');
+  assert.equal(s.clips.filter((c) => c.text === 'Passage number 1 about routines.').length, 1);
 });
 
 test('undoing a delete on a full stack keeps the restored clip', () => {

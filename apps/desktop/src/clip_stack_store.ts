@@ -71,6 +71,10 @@ export function canUndoClipStack(): string | null {
 
 export interface UndoOutcome {
   label: string;
+  /** Removed clips put back as separate clips. */
+  restored: number;
+  /** Merge results kept next to the restored originals because they were changed since. */
+  keptMerged: number;
   /** Removed clips folded into a newer capture of the same passage instead of coming back twice. */
   folded: number;
   /** Edits whose text was kept because the edited passage was captured again since. */
@@ -88,7 +92,7 @@ export function undoClipStack(): UndoOutcome | null {
   if (!last) return null;
   const res = revertClipChange(getClipStack(), last.change);
   commitClipStack(res.state);
-  return { label: last.label, folded: res.folded, keptEditText: res.keptEditText, evicted: res.evicted };
+  return { label: last.label, restored: res.restored, keptMerged: res.keptMerged, folded: res.folded, keptEditText: res.keptEditText, evicted: res.evicted };
 }
 
 export type CaptureOutcome = AddClipResult & { saved: boolean };

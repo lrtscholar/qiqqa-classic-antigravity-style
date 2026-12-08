@@ -369,6 +369,8 @@ export interface RevertOutcome {
   restored: number;
   /** Removed clips whose passage was captured again: folded into that clip instead. */
   folded: number;
+  /** Merge results kept because they were pinned, noted, tagged or captured again since. */
+  keptMerged: number;
   /** Edits whose text was kept because the passage was captured again since. */
   keptEditText: number;
   /** Clips dropped to stay within MAX_CLIPS (oldest unpinned first). */
@@ -411,8 +413,8 @@ function changedSince(cur: Clip, snap: Clip): boolean {
  * the fields the edit changed are put back (a field changed again since is left alone; tags the
  * edit added are removed and tags it removed come back, other tags stay). Everything done since
  * (new captures, pins, tags, reordering, settings) is kept:
- * - a merge result that was pinned, noted, tagged or captured again since hands its pin, note
- *   and tags to the first original it came from;
+ * - a merge result that was pinned, noted, tagged or captured again since stays next to the
+ *   restored originals (reported as keptMerged), so nothing done to it is lost;
  * - with Skip duplicates on, a removed clip whose passage was captured again is folded into that
  *   clip (note, tags, pin and any missing paper details) instead of coming back twice, and an
  *   edit whose new text was captured again keeps that text.
@@ -425,21 +427,19 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): Rever
     new Set(cs.filter((c) => c.id !== except).map((c) => dedupeKey(c.text, c.sourceDocId)));
   let keptEditText = 0;
   let folded = 0;
-  // A merge result changed since the merge passes on only what changed: a new pin, a changed
-  // note and tags added since.
-  const handOver: { pinned: boolean; note: string; tags: string[] }[] = [];
+  // A merge result the user changed since (pinned, noted, tagged or captured again) is kept
+  // alongside the restored originals, so nothing done to it is lost; an untouched one goes.
+  let keptMerged = 0;
   let clips = now.clips.filter((c) => {
     const snap = createdById.get(c.id);
     if (!snap) return true;
     if (changedSince(c, snap)) {
-      handOver.push({
-        pinned: c.pinned && !snap.pinned,
-        note: c.note !== snap.note ? c.note : '',
-        tags: c.tags.filter((t) => !snap.tags.includes(t)),
-      });
+      keptMerged++;
+      return true;
     }
     return false;
   });
+  const keptMergedIds = new Set(clips.filter((c) => createdById.has(c.id)).map((c) => c.id));
   clips = clips.map((c, _i, all) => {
     const e = editedById.get(c.id);
     if (!e) return c;
@@ -454,16 +454,16 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): Rever
   const present = new Set(clips.map((c) => c.id));
   const orderIdx = new Map(change.order.map((id, i) => [id, i]));
   const back: Clip[] = [];
-  const foldedInto: string[] = [];
   for (const c of change.removed) {
     if (present.has(c.id)) continue;
     const key = dedupeKey(c.text, c.sourceDocId);
-    const twinIdx = now.dedupe ? clips.findIndex((x) => dedupeKey(x.text, x.sourceDocId) === key) : -1;
+    const twinIdx = now.dedupe
+      ? clips.findIndex((x) => !keptMergedIds.has(x.id) && dedupeKey(x.text, x.sourceDocId) === key)
+      : -1;
     if (twinIdx < 0) {
       back.push(c);
       continue;
     }
-    foldedInto.push(clips[twinIdx].id);
     clips = clips.map((x, i) => (i === twinIdx ? fillProvenance(x, c) : x));
     folded++;
   }
@@ -479,24 +479,6 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): Rever
       }
     }
     clips = [...clips.slice(0, insertAt), clip, ...clips.slice(insertAt)];
-  }
-  // The hand-over goes to the first original that came back, or else to the clip the first
-  // original was folded into.
-  const heirId = back[0]?.id ?? foldedInto[0];
-  if (handOver.length && heirId) {
-    clips = clips.map((c) => {
-      if (c.id !== heirId) return c;
-      let out = c;
-      for (const h of handOver) {
-        out = {
-          ...out,
-          pinned: out.pinned || h.pinned,
-          note: h.note && !out.note.includes(h.note) ? [out.note, h.note].filter(Boolean).join(' · ') : out.note,
-          tags: Array.from(new Set([...out.tags, ...h.tags])),
-        };
-      }
-      return out;
-    });
   }
   // Over the limit, unpinned clips make room oldest first, in this order: clips that were already
   // there before the undone change, then the clips this undo brought back, and only then clips
@@ -528,6 +510,7 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): Rever
     state: pruneQueue({ ...now, clips }),
     restored: back.length - evictedRestored,
     folded,
+    keptMerged,
     keptEditText,
     evicted,
   };
