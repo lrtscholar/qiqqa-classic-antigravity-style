@@ -1,6 +1,9 @@
 // Notion-style research databases: table, kanban, calendar, gantt, gallery and list views.
 import { applyDbFiltersAndSorts, evaluateDbFormula } from './knowledge_db_engine';
 import { saveSuiteState } from './knowledge_state';
+import { setRelationUniverse, unlinkDeletedRow } from './knowledge_db_relations';
+import { addDatabaseFromTemplate, renderNotionNoDatabases } from './knowledge_notion_empty';
+import { renderRelationCellHtml, renderRollupCellHtml, wireNotionRelationsAndProps } from './knowledge_notion_props';
 import type {
   DbCellValue,
   DbPropertyDef,
@@ -27,9 +30,14 @@ export function renderNotionSubSuite(
   rerender: () => void
 ): void {
   const notState = state.notion;
+  if (notState.databases.length === 0) {
+    renderNotionNoDatabases(host, state, ctx, rerender);
+    return;
+  }
   const db =
     notState.databases.find((d) => d.id === notState.activeDbId) ?? notState.databases[0];
   notState.activeDbId = db.id;
+  setRelationUniverse(notState.databases);
 
   const visibleRows = applyDbFiltersAndSorts(db);
   const peekRow = notState.peekRowId
@@ -39,13 +47,17 @@ export function renderNotionSubSuite(
   const createBlankRow = (presetCells?: Record<string, DbCellValue>): DbRowRecord => {
     const cells: Record<string, DbCellValue> = { title: 'New Research Entry' };
     for (const p of db.properties) {
-      if (p.id === 'title' || p.type === 'formula') continue;
+      if (p.id === 'title' || p.type === 'formula' || p.type === 'rollup') continue;
+      if (p.type === 'relation') {
+        cells[p.id] = [];
+        continue;
+      }
       if (p.type === 'status' || p.type === 'priority' || p.type === 'select') {
         cells[p.id] = p.options?.[0] ?? '';
       } else if (p.type === 'checkbox') {
         cells[p.id] = false;
       } else if (p.type === 'rating') {
-        cells[p.id] = 3;
+        cells[p.id] = 0;
       } else if (p.type === 'number') {
         cells[p.id] = 0;
       } else if (p.type === 'date') {
@@ -128,6 +140,11 @@ export function renderNotionSubSuite(
               : '';
       return `<span class="fks-badge ${toneCls}" title="Formula: ${escapeHtml(prop.formulaExpr || '')}">ƒ ${escapeHtml(f.display)}</span>`;
     }
+    if (prop.type === 'text') {
+      return `<input class="fks-input" data-db-cell="${rid}::${pid}" ${aria} value="${escapeHtml(String(val ?? ''))}" title="${escapeHtml(String(val ?? ''))}" style="min-width:120px;" />`;
+    }
+    if (prop.type === 'relation') return renderRelationCellHtml(row, prop);
+    if (prop.type === 'rollup') return renderRollupCellHtml(db, row, prop);
     if (prop.type === 'tags') {
       const arr = Array.isArray(val) ? val : String(val ?? '').split(',').map((s) => s.trim()).filter(Boolean);
       return `<input class="fks-input" data-db-tags="${rid}::${pid}" ${aria} value="${escapeHtml(arr.join(', '))}" placeholder="tag1, tag2" style="min-width:120px;" />`;
@@ -155,13 +172,21 @@ export function renderNotionSubSuite(
     btn.addEventListener('click', () => {
       const rid = btn.dataset.dbDelRow;
       db.rows = db.rows.filter((r) => r.id !== rid);
+      if (rid) unlinkDeletedRow(db.id, rid, notState.databases);
       if (notState.peekRowId === rid) notState.peekRowId = null;
       saveSuiteState(state);
       rerender();
     });
   });
   wireNotionCellEditors({ db, host, rerender, state });
-  wireNotionKanbanAndCalendar({ addNewRowAndPeek, db, host, rerender, state });
+  wireNotionRelationsAndProps({ ctx, db, host, rerender, state });
+  host.querySelector<HTMLSelectElement>('#not-new-from-template')?.addEventListener('change', (ev) => {
+    if (addDatabaseFromTemplate(state, (ev.target as HTMLSelectElement).value)) {
+      ctx.onToast('Created an empty database from the template.');
+      rerender();
+    }
+  });
+  wireNotionKanbanAndCalendar({ addNewRowAndPeek, db, host, onToast: ctx.onToast, rerender, state });
   wireNotionPeekDrawer({ ctx, db, host, notState, peekRow, rerender, state });
   wireNotionPropertyModal({ ctx, db, host, rerender, state });
   wireNotionExportImport({ createBlankRow, ctx, db, host, notState, rerender, state, visibleRows });
