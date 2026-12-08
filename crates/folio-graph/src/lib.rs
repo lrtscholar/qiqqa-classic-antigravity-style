@@ -68,9 +68,9 @@ pub fn analyze_citation_network(
     for e in edges {
         let u = get_or_add(&mut g, &e.citing_work_key);
         let v = get_or_add(&mut g, &e.cited_work_key);
-        if u != v {
+        // Self-citations are ignored, and the same citation reported by two sources counts once.
+        if u != v && outgoing.entry(u.index()).or_default().insert(v.index()) {
             g.add_edge(u, v, ());
-            outgoing.entry(u.index()).or_default().insert(v.index());
             incoming.entry(v.index()).or_default().insert(u.index());
         }
     }
@@ -215,7 +215,12 @@ fn top_related_pairs(
 ) -> Vec<RelatedWorkPair> {
     let mut vec: Vec<((usize, usize), usize)> =
         counts.into_iter().filter(|(_, c)| *c >= 1).collect();
-    vec.sort_by_key(|a| std::cmp::Reverse(a.1));
+    // Ties break by work key so the same library always lists the same pairs.
+    vec.sort_by(|x, y| {
+        y.1.cmp(&x.1)
+            .then_with(|| idx_to_key[x.0.0].cmp(&idx_to_key[y.0.0]))
+            .then_with(|| idx_to_key[x.0.1].cmp(&idx_to_key[y.0.1]))
+    });
     vec.into_iter()
         .take(limit)
         .map(|((a, b), shared_count)| RelatedWorkPair {
@@ -308,5 +313,106 @@ mod tests {
         assert!(res.top_cocitations.iter().any(|p| p.shared_count == 2));
         assert!(res.top_bib_coupling.iter().any(|p| p.shared_count == 2));
         assert!(res.community_count >= 1);
+    }
+
+    fn edge(citing: &str, cited: &str) -> CitationEdge {
+        CitationEdge {
+            library_id: "l".into(),
+            citing_work_key: citing.into(),
+            cited_work_key: cited.into(),
+            source_api: "test".into(),
+        }
+    }
+
+    #[test]
+    fn empty_input_gives_an_empty_analysis() {
+        let res = analyze_citation_network(&[], 5);
+        assert!(res.nodes.is_empty() && res.top_cocitations.is_empty());
+        assert_eq!(res.community_count, 0);
+    }
+
+    #[test]
+    fn duplicate_and_self_citations_do_not_inflate_counts() {
+        let res = analyze_citation_network(&[edge("A", "B"), edge("A", "B"), edge("A", "A")], 5);
+        let b = res.nodes.iter().find(|n| n.work_key == "B").unwrap();
+        let a = res.nodes.iter().find(|n| n.work_key == "A").unwrap();
+        assert_eq!((b.in_degree, a.out_degree, a.in_degree), (1, 1, 0));
+    }
+
+    #[test]
+    fn pagerank_is_a_distribution_that_favours_cited_work() {
+        let res = analyze_citation_network(
+            &[
+                edge("A", "Hub"),
+                edge("B", "Hub"),
+                edge("C", "Hub"),
+                edge("C", "Leaf"),
+            ],
+            5,
+        );
+        let total: f64 = res.nodes.iter().map(|n| n.pagerank).sum();
+        assert!((total - 1.0).abs() < 1e-6, "{total}");
+        let rank = |k: &str| res.nodes.iter().find(|n| n.work_key == k).unwrap().pagerank;
+        assert!(rank("Hub") > rank("Leaf"));
+        assert!(rank("Leaf") > rank("A"));
+        assert!(res.nodes.iter().all(|n| n.x.is_finite() && n.y.is_finite()));
+    }
+
+    #[test]
+    fn related_pairs_are_capped_and_deterministic() {
+        let edges = vec![
+            edge("A", "X"),
+            edge("A", "Y"),
+            edge("A", "Z"),
+            edge("B", "X"),
+            edge("B", "Y"),
+        ];
+        let res = analyze_citation_network(&edges, 2);
+        assert_eq!(res.top_cocitations.len(), 2);
+        let first = &res.top_cocitations[0];
+        assert_eq!(
+            (
+                first.work_a.as_str(),
+                first.work_b.as_str(),
+                first.shared_count
+            ),
+            ("X", "Y", 2)
+        );
+        // A and B share X and Y.
+        assert_eq!(res.top_bib_coupling[0].shared_count, 2);
+        for _ in 0..5 {
+            let again = analyze_citation_network(&edges, 2);
+            let keys = |r: &CitationNetworkAnalysis| {
+                r.top_cocitations
+                    .iter()
+                    .map(|p| (p.work_a.clone(), p.work_b.clone()))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(keys(&again), keys(&res));
+        }
+    }
+
+    #[test]
+    fn disconnected_clusters_land_in_different_communities() {
+        let edges = vec![
+            edge("A1", "A2"),
+            edge("A2", "A3"),
+            edge("A3", "A1"),
+            edge("B1", "B2"),
+            edge("B2", "B3"),
+            edge("B3", "B1"),
+        ];
+        let res = analyze_citation_network(&edges, 3);
+        let comm = |k: &str| {
+            res.nodes
+                .iter()
+                .find(|n| n.work_key == k)
+                .unwrap()
+                .community_id
+        };
+        assert_eq!(comm("A1"), comm("A3"));
+        assert_eq!(comm("B1"), comm("B2"));
+        assert_ne!(comm("A1"), comm("B1"));
+        assert_eq!(res.community_count, 2);
     }
 }

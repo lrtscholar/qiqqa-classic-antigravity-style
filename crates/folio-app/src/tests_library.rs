@@ -1,0 +1,173 @@
+//! Engine tests for library-level desktop commands: bibliography import/export, duplicates,
+//! deletion and ink transcripts.
+use super::*;
+
+const BIB: &str = r#"
+@article{kim2009,
+  title = {When More Blame Is Better Than Less},
+  author = {Kim, Peter H. and Dirks, Kurt T.},
+  journal = {Academy of Management Review},
+  year = {2009},
+  doi = {10.5465/AMR.2009.0001}
+}
+@article{lee2011,
+  title = {Repair After Violations},
+  author = {Lee, Ann},
+  year = {2011}
+}
+"#;
+
+fn engine() -> (tempfile::TempDir, StudioEngine, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    let lib = engine.ensure_default_library().unwrap().id;
+    (dir, engine, lib)
+}
+
+fn live_ids(engine: &StudioEngine, lib: &str) -> Vec<String> {
+    engine
+        .query_library(&LibraryQuery {
+            library_id: lib.into(),
+            limit: 100,
+            ..Default::default()
+        })
+        .unwrap()
+        .rows
+        .into_iter()
+        .map(|r| r.id)
+        .collect()
+}
+
+#[test]
+fn bibtex_import_keeps_citekeys_and_exports_as_ris() {
+    let (_dir, mut engine, lib) = engine();
+    let docs = engine
+        .import_bibliography_text(&lib, "refs.bib", BIB)
+        .unwrap();
+    assert_eq!(docs.len(), 2);
+    let kim = docs
+        .iter()
+        .find(|d| d.citekey.as_deref() == Some("kim2009"))
+        .unwrap();
+    assert_eq!(kim.year, Some(2009));
+    assert_eq!(kim.doi.as_deref(), Some("10.5465/AMR.2009.0001"));
+    assert!(kim.authors_display.contains("Kim"));
+    assert!(kim.authors_display.contains(';'), "authors are ;-separated");
+
+    let ris = engine.export_library_ris(&lib).unwrap();
+    assert!(ris.contains("When More Blame Is Better Than Less"));
+    assert!(ris.contains("Repair After Violations"));
+
+    // The exported RIS imports back (detected from its content, whatever the file name).
+    let (_dir2, mut other, lib2) = self::engine();
+    let again = other
+        .import_bibliography_text(&lib2, "export.txt", &ris)
+        .unwrap();
+    assert_eq!(again.len(), 2);
+    assert!(again.iter().any(|d| d.year == Some(2011)));
+}
+
+#[test]
+fn malformed_bibtex_is_reported_and_imports_nothing() {
+    let (_dir, mut engine, lib) = engine();
+    let res =
+        engine.import_bibliography_text(&lib, "broken.bib", "@article{oops, title = {unclosed");
+    assert!(res.is_err());
+    assert!(live_ids(&engine, &lib).is_empty());
+}
+
+#[test]
+fn duplicate_audit_flags_same_doi_in_any_case_once() {
+    let (_dir, mut engine, lib) = engine();
+    let a = engine
+        .create_vanilla_reference(
+            &lib,
+            "Trust repair",
+            "Kim, P.",
+            Some(2009),
+            "AMR",
+            Some("10.1/ABC".into()),
+            "",
+        )
+        .unwrap();
+    let b = engine
+        .create_vanilla_reference(
+            &lib,
+            "Completely different words",
+            "Zed, Q.",
+            Some(2015),
+            "JOM",
+            Some(" 10.1/abc ".into()),
+            "",
+        )
+        .unwrap();
+    engine
+        .create_vanilla_reference(
+            &lib,
+            "Unrelated",
+            "Other, O.",
+            Some(2020),
+            "ASQ",
+            Some("10.9/xyz".into()),
+            "",
+        )
+        .unwrap();
+    let clusters = engine.find_duplicate_clusters(&lib).unwrap();
+    let doi: Vec<_> = clusters
+        .iter()
+        .filter(|c| c.reason.starts_with("Duplicate DOI"))
+        .collect();
+    assert_eq!(doi.len(), 1, "{clusters:?}");
+    let pair = [doi[0].primary_id.clone(), doi[0].duplicate_id.clone()];
+    assert!(pair.contains(&a.id) && pair.contains(&b.id));
+}
+
+#[test]
+fn soft_delete_hides_the_document_and_ignores_unknown_ids() {
+    let (_dir, mut engine, lib) = engine();
+    let docs = engine
+        .import_bibliography_text(&lib, "refs.bib", BIB)
+        .unwrap();
+    assert_eq!(live_ids(&engine, &lib).len(), 2);
+    engine.soft_delete_document(&docs[0].id).unwrap();
+    assert_eq!(live_ids(&engine, &lib), vec![docs[1].id.clone()]);
+    engine.soft_delete_document("no-such-document").unwrap();
+}
+
+#[test]
+fn ink_transcripts_round_trip_and_rank_by_matched_terms() {
+    let (_dir, mut engine, lib) = engine();
+    let nb = engine
+        .create_ink_notebook(
+            &lib,
+            None,
+            "Seminar notes".into(),
+            PaperMode::Fixed,
+            PaperTemplate::default(),
+        )
+        .unwrap();
+    engine
+        .upsert_ink_page_transcript(&lib, &nb.id, 0, "trust repair after apology")
+        .unwrap();
+    engine
+        .upsert_ink_page_transcript(&lib, &nb.id, 1, "legitimacy and repair")
+        .unwrap();
+    // Saving the same page again replaces its transcript.
+    engine
+        .upsert_ink_page_transcript(&lib, &nb.id, 1, "legitimacy repair work")
+        .unwrap();
+    assert_eq!(
+        engine.get_ink_page_transcript(&nb.id, 1).unwrap(),
+        "legitimacy repair work"
+    );
+    assert_eq!(engine.get_ink_page_transcript(&nb.id, 7).unwrap(), "");
+
+    let hits = engine.search_ink_notes(&lib, "trust repair").unwrap();
+    assert_eq!(hits.len(), 2);
+    assert_eq!((hits[0].page_index, hits[0].score), (0, 1.0));
+    assert_eq!((hits[1].page_index, hits[1].score), (1, 0.5));
+    assert_eq!(hits[0].notebook_title, "Seminar notes");
+    // The notebook title is searchable too, and a miss returns nothing.
+    assert_eq!(engine.search_ink_notes(&lib, "seminar").unwrap().len(), 2);
+    assert!(engine.search_ink_notes(&lib, "quantum").unwrap().is_empty());
+}

@@ -529,4 +529,120 @@ mod tests {
             .collect();
         assert!(top2.contains(&1) && top2.contains(&2), "got top2={top2:?}");
     }
+
+    fn pool() -> Vec<String> {
+        vec![
+            "FSRS spaced repetition memory stability scheduling Anki flashcards".into(),
+            "Active recall spaced repetition retrieval practice cognitive psychology memory".into(),
+            "SuperMemo SM-18 spaced repetition forgetting curve memory intervals".into(),
+            "Quantum entanglement photonic optical cavity nonlinear laser physics".into(),
+            "Superconducting qubit decoherence microwave resonator quantum computing".into(),
+            "Topological insulator band structure graphene condensed matter physics".into(),
+        ]
+    }
+
+    #[test]
+    fn autotags_honour_whitelist_and_blacklist() {
+        let mut rules = AutoTagRules::default();
+        rules.whitelist.insert("Trust Repair".into());
+        rules.blacklist.insert("ceo".into());
+        let tags = extract_autotags(
+            "The CEO studied trust repair and the HRM function after an AMR article.",
+            &rules,
+            10,
+        );
+        assert_eq!(tags[0], ("Trust Repair".to_string(), 1.0));
+        assert!(tags.iter().any(|(t, _)| t == "HRM"));
+        assert!(tags.iter().any(|(t, _)| t == "AMR"));
+        assert!(!tags.iter().any(|(t, _)| t.eq_ignore_ascii_case("ceo")));
+        assert!(tags.len() <= 10);
+        assert!(tags.iter().all(|(_, s)| *s > 0.0 && *s <= 1.0));
+    }
+
+    #[test]
+    fn tokenizer_drops_stopwords_short_words_and_bare_numbers() {
+        assert_eq!(
+            tokenize_academic("The study of 2024 trust in AI and teams"),
+            vec!["trust", "teams"]
+        );
+    }
+
+    #[test]
+    fn tfidf_rows_are_unit_length_and_sorted() {
+        let corpus = SparseTfIdfCorpus::build(&pool(), true, 50);
+        assert!(corpus.vocab.len() <= 50);
+        assert!(corpus.vocab_index.contains_key("spaced repetition"));
+        for row in &corpus.rows {
+            let norm: f32 = row.iter().map(|(_, w)| w * w).sum::<f32>().sqrt();
+            assert!((norm - 1.0).abs() < 1e-4, "norm {norm}");
+            assert!(row.windows(2).all(|w| w[0].0 < w[1].0));
+        }
+        let unigram_only = SparseTfIdfCorpus::build(&pool(), false, 500);
+        assert!(unigram_only.vocab.iter().all(|t| !t.contains(' ')));
+    }
+
+    #[test]
+    fn expedition_separates_unrelated_topics_and_handles_edge_cases() {
+        let themes = build_expedition_themes(&pool(), 2, 20);
+        let mut groups: Vec<Vec<usize>> = themes.iter().map(|t| t.doc_indices.clone()).collect();
+        groups.sort();
+        assert_eq!(groups, vec![vec![0, 1, 2], vec![3, 4, 5]]);
+        assert!(
+            themes
+                .iter()
+                .all(|t| !t.label.is_empty() && t.top_terms.len() <= 6)
+        );
+        assert!(build_expedition_themes(&[], 3, 5).is_empty());
+        // Asking for more themes than documents caps k at the document count.
+        assert!(build_expedition_themes(&pool()[..2], 9, 5).len() <= 2);
+    }
+
+    #[test]
+    fn naive_bayes_ranks_relevant_papers_first() {
+        let corpus = SparseTfIdfCorpus::build(&pool(), true, 2000);
+        let labels = vec![1, 0, 0, -1, 0, 0];
+        let res =
+            rank_active_learning_pool(&corpus, &labels, ScreeningModel::NaiveBayesTfIdf, 3, 2);
+        assert_eq!(res.included_count, 1);
+        assert_eq!(res.excluded_count, 1);
+        assert_eq!(res.ranked_unlabeled.len(), 4);
+        let top2: HashSet<usize> = res
+            .ranked_unlabeled
+            .iter()
+            .take(2)
+            .map(|(i, _)| *i)
+            .collect();
+        assert_eq!(top2, HashSet::from([1, 2]));
+        assert!(res.stopping_suggested);
+        assert!(
+            res.ranked_unlabeled
+                .iter()
+                .all(|(_, p)| *p > 0.0 && *p < 1.0)
+        );
+    }
+
+    #[test]
+    fn cold_start_uses_similarity_to_included_seeds_and_never_suggests_stopping() {
+        let corpus = SparseTfIdfCorpus::build(&pool(), true, 2000);
+        let res = rank_active_learning_pool(
+            &corpus,
+            &[1, 0, 0, 0, 0, 0],
+            ScreeningModel::ElasUltraLinearSvm,
+            99,
+            1,
+        );
+        assert!(!res.stopping_suggested);
+        assert!(matches!(res.ranked_unlabeled[0].0, 1 | 2));
+        let none =
+            rank_active_learning_pool(&corpus, &[0; 6], ScreeningModel::NaiveBayesTfIdf, 0, 0);
+        assert!(none.ranked_unlabeled.iter().all(|(_, s)| *s == 0.5));
+    }
+
+    #[test]
+    fn sparse_dot_products_match_dense_arithmetic() {
+        let a = vec![(0, 1.0), (2, 2.0), (5, 3.0)];
+        let b = vec![(2, 4.0), (3, 1.0), (5, 0.5)];
+        assert_eq!(sparse_sparse_dot(&a, &b), 9.5);
+        assert_eq!(sparse_dense_dot(&a, &[1.0, 0.0, 1.0, 0.0, 0.0, 2.0]), 9.0);
+    }
 }

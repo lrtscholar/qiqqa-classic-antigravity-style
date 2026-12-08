@@ -16,6 +16,8 @@ mod engine_research;
 mod engine_suites;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_library;
 
 use std::collections::{BTreeMap, BinaryHeap, HashMap};
 use std::fs;
