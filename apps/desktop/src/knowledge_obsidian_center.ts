@@ -252,7 +252,7 @@ export function renderObsidianCenterHtml({
         ${activeNote.frontmatter.tags
           .map(
             (t) =>
-              `<span class="fks-badge">#${escapeHtml(t)} <span data-obs-rm-tag="${escapeHtml(t)}" style="cursor:pointer;margin-left:4px;">×</span></span>`
+              `<span class="fks-badge">#${escapeHtml(t)} <button type="button" data-obs-rm-tag="${escapeHtml(t)}" aria-label="Remove tag ${escapeHtml(t)}" title="Remove tag ${escapeHtml(t)}" style="cursor:pointer;margin-left:2px;border:none;background:none;color:inherit;font:inherit;min-width:24px;min-height:24px;padding:0;">×</button></span>`
           )
           .join('')}
         <input class="fks-input" id="obs-add-tag-input" aria-label="Add tag" placeholder="+ tag ⏎" style="width:82px;padding:2px 6px;font-size:max(11px, calc(11px * var(--q-fs, 1)));" />

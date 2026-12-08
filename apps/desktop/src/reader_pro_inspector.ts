@@ -130,7 +130,7 @@ export function openReaderProInspectorModal(opts: {
       <div class="qiqqa-modal-window qiqqa-modal-card" style="width:min(760px,95vw);">
         <div class="qiqqa-modal-titlebar">
           <span>🔬 Paper Companion Lab — @${escapeHtml(opts.doc.citekey)} (~${estimateReadingMinutes(opts.doc)}m read)</span>
-          <button class="aug-small-btn" id="rpm-close">✕</button>
+          <button class="aug-small-btn" id="rpm-close" aria-label="Close dialog" title="Close dialog">✕</button>
         </div>
         <div style="padding:12px 14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:10px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">

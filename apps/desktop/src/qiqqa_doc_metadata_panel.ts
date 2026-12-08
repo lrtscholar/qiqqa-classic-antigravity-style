@@ -365,7 +365,7 @@ export function renderDocumentMetadataControlsPanel(
       <div class="qiqqa-modal-window" style="width:640px;">
         <div class="qiqqa-modal-titlebar">
           <span>BibTeX Source Editor — @${escapeHtml(doc.citekey || 'paper')}</span>
-          <button class="dtl-tab-close" id="qbpm-close">✕</button>
+          <button class="dtl-tab-close" id="qbpm-close" aria-label="Close metadata panel" title="Close metadata panel">✕</button>
         </div>
         <div style="padding:12px;background:var(--q-surface);display:flex;flex-direction:column;gap:8px;">
           <textarea id="qbpm-ta" style="width:100%;min-height:280px;font-family:Consolas,monospace;font-size:12px;padding:8px;border:1px solid var(--q-veryverydark);border-radius:4px;">${escapeHtml(formatDocBibtex(doc, extra))}</textarea>

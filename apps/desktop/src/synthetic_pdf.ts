@@ -356,7 +356,7 @@ export function openIntranetLibraryDialog(
     <div class="qiqqa-modal-window" style="width:660px;">
       <div class="qiqqa-modal-titlebar">
         <span>${icon('sync', 15)} Create / Join Intranet Library &amp; Bundle Archives (Open-Source Qiqqa v82)</span>
-        <button class="dtl-tab-close" id="intr-close">✕</button>
+        <button class="dtl-tab-close" id="intr-close" aria-label="Close dialog" title="Close dialog">✕</button>
       </div>
       <div style="padding:14px;display:flex;flex-direction:column;gap:12px;background:var(--q-surface);overflow-y:auto;">
         <div style="padding:9px 11px;background:var(--q-light);border:1px solid var(--q-veryverydark);font-size:11.5px;line-height:1.5;">

@@ -104,7 +104,7 @@ export function updateSearchUiInPlace(rv: ReaderSession, jumpToActive = false) {
       drawer.innerHTML = `
         <div style="padding:4px 10px;background:var(--q-base);border-bottom:1px solid var(--q-verydark);font-weight:700;display:flex;justify-content:space-between;align-items:center;">
           <span>Search Matches for "${escapeHtml(rs.inPdfQuery)}" (${rs.inPdfHits.length} total — click any row or press Enter / Shift+Enter)</span>
-          <button class="aug-small-btn" id="pr-close-hits" style="padding:0 5px;">✕</button>
+          <button class="aug-small-btn" id="pr-close-hits" style="padding:0 5px;" aria-label="Close search results" title="Close search results">✕</button>
         </div>
         <div style="flex:1;overflow-y:auto;">
           ${rs.inPdfHits

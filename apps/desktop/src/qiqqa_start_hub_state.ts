@@ -114,7 +114,8 @@ export function loadHomeHubState(): HomeHubPersistedState {
     (Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000
   );
   const def: HomeHubPersistedState = {
-    cardOrder: ['quotes', 'workbenches', 'libraries', 'todos', 'velocity', 'journal_watch'],
+    // Classic Qiqqa start page: libraries (with the reading queue) first; quotes, Focus Sprint and Cover-Flow follow.
+    cardOrder: ['libraries', 'todos', 'velocity', 'quotes', 'workbenches', 'journal_watch'],
     hiddenCards: [],
     cardSpans: {
       quotes: 12,

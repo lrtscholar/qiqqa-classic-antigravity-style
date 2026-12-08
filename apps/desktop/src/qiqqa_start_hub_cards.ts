@@ -103,7 +103,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
             </div>
             <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px;">
               <button class="aug-small-btn primary" id="sp-pomo-toggle">${pomoRunning ? '⏸ Pause' : '▶ Start'}</button>
-              <button class="aug-small-btn" id="sp-pomo-reset">↺</button>
+              <button class="aug-small-btn" id="sp-pomo-reset" aria-label="Reset timer" title="Reset timer">↺</button>
               ${([25, 50, 10] as const)
                 .map(
                   (m) =>

@@ -207,7 +207,7 @@ export function renderDiscourseLedgerTab(
                           </div>
                           <div style="font-size:12px;font-style:italic;color:var(--q-text);">"${escapeHtml(ev.quote)}"</div>
                         </div>
-                        <button class="aug-small-btn" data-dl-del-ev="${escapeHtml(clm.id)}::${escapeHtml(ev.id)}">✕</button>
+                        <button class="aug-small-btn" data-dl-del-ev="${escapeHtml(clm.id)}::${escapeHtml(ev.id)}" aria-label="Remove evidence" title="Remove evidence">✕</button>
                       </div>`
                       )
                       .join('')}
