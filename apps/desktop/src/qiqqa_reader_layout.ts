@@ -1,6 +1,6 @@
 // Reader shell markup: the top toolbar tray and the adaptive stage with its left and right sidebars.
 import { icon } from './icons';
-import { escapeHtml, renderToolbarButtonHtml } from './qiqqa_widgets';
+import { renderToolbarButtonHtml } from './qiqqa_widgets';
 import { estimateReadingMinutes } from './home_library_reader_pro';
 import { mountAdaptiveSidebarStage, orderAndFilterSections, type SidebarSectionMeta } from './theme_and_layout';
 import { renderEpubReaderCardHtml } from './qiqqa_reader_epub';
@@ -10,59 +10,60 @@ import {
   renderVanillaReferenceStageHtml,
 } from './qiqqa_reader_stage';
 import type { ReaderSession } from './qiqqa_reader_types';
+import { html, rawHtml, setHtml } from './html_util';
 
 export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: SidebarSectionMeta[]; accordionMap: Record<string, string> }) {
   const { container, ctx, doc, rs, extra, isEpub, hasPdfPayload, epubChapters } = rv;
     const readerLeftSectionsMeta = left.sectionsMeta;
     const readerAccordionMap = left.accordionMap;
-  container.innerHTML = `
+  setHtml(container, html`
     <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;" id="pr-root-focus" tabindex="0">
       <!-- PDFReadingControl.xaml: Top AugmentedToolBarTray with Clear Labels & 1-Click Fit Width / OCR -->
       <div class="aug-toolbar-tray">
         <div class="aug-toolbar-left">
-          ${renderToolbarButtonHtml({
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-tool-hand',
             iconName: 'hand',
             caption: 'Hand',
             tooltip: 'Hand Pan Tool — Drag page to pan smoothly. (Ctrl+M)',
             checked: rs.toolMode === 'hand',
-          })}
-          ${renderToolbarButtonHtml({
+          }))}
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-tool-select',
             iconName: 'text_select',
             caption: 'Select',
             tooltip: 'Select Text Tool — Select words for quick 12-colour highlight & Qiqqa actions.',
             checked: rs.toolMode === 'select',
-          })}
-          ${renderToolbarButtonHtml({
+          }))}
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-tool-hl',
             iconName: 'highlighter',
             caption: 'Highlight',
             tooltip: 'Highlighter Tool — 12 semantic colours + custom colour + Eraser! Drag across text to highlight. (Ctrl+H)',
             checked: rs.toolMode === 'highlight',
             hasDropdown: true,
-          })}
-          ${renderToolbarButtonHtml({
+          }))}
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-tool-annot',
             iconName: 'box_annot',
             caption: 'Box',
             tooltip: 'Box Annotation Tool — Drag a semi-transparent coloured box on any page to add notes, tags & snapshot! (Alt+B)',
             checked: rs.toolMode === 'annotation',
-          })}
-          ${renderToolbarButtonHtml({
+          }))}
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-tool-ink',
             iconName: 'ink',
             caption: 'Ink',
             tooltip: 'Stylus Freehand Ink — Draw smooth persisted ink annotations on any page. (Ctrl+I)',
             checked: rs.toolMode === 'ink',
-          })}
-          ${renderToolbarButtonHtml({
+          }))}
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-tool-cam',
             iconName: 'camera',
             caption: 'Snap',
             tooltip: 'Snapshot Camera — Drag an area to copy PNG, extract table to Excel, or create Image Occlusion card. (Ctrl+R)',
             checked: rs.toolMode === 'camera',
-          })}
+          }))}
 
           <div class="aug-spacer" style="height:24px;"></div>
 
@@ -81,59 +82,59 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
 
           <div class="aug-spacer" style="height:24px;"></div>
 
-          ${renderToolbarButtonHtml({
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-btn-ocr',
             iconName: 'sparkles',
             caption: rs.ocrRunning ? 'OCR…' : 'OCR',
             tooltip: 'Run Local CPU OCR on scanned / image-only pages so text can be highlighted & searched!',
             checked: Boolean(extra.ocrPages && Object.keys(extra.ocrPages).length > 0),
-          })}
-          ${renderToolbarButtonHtml({
+          }))}
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-btn-split',
             iconName: 'split',
             caption: 'Split',
             tooltip: 'Split this page (Same PDF Left|Right or Top/Bottom, or Split with Word .docx / Excel .xlsx / Notes / 2×2 Quarters / Pop-Out)!',
             hasDropdown: true,
             checked: rs.inlineSplitMode !== 'none',
-          })}
-          ${renderToolbarButtonHtml({
+          }))}
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-btn-incite',
             iconName: 'quote',
             caption: 'Cite',
             tooltip: 'Cite this document in Word (.docx), Typst, or Clipboard.',
             hasDropdown: true,
-          })}
-          ${renderToolbarButtonHtml({
+          }))}
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-btn-explore',
             iconName: 'expedition',
             tooltip: 'Explore in Expedition, Brainstorm, Annotation Report, or Sioyek Portal.',
             hasDropdown: true,
             iconOnly: true,
-          })}
-          ${renderToolbarButtonHtml({
+          }))}
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-btn-ruler',
             iconName: 'ruler',
             tooltip: 'Toggle Sioyek Visual Focus Reading Ruler.',
             checked: rv.appAppearance.readingRulerEnabled,
             iconOnly: true,
-          })}
-          ${renderToolbarButtonHtml({
+          }))}
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-btn-fs',
             iconName: 'fullscreen',
             tooltip: 'Distraction-free full-screen reading mode (F11, Esc to exit).',
             checked: rs.fullScreen,
             iconOnly: true,
-          })}
+          }))}
 
           <div class="aug-spacer" style="height:24px;"></div>
 
           <button class="aug-small-btn" id="pr-btn-hist-back" title="Jump Back to Previous Visited Page (Alt+Left)" ${rs.visitedCursor <= 0 ? 'disabled' : ''} style="padding:2px 5px;">↶</button>
-          ${renderToolbarButtonHtml({
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-btn-prev',
             iconName: 'arrow_left',
             tooltip: 'Previous page (PageUp).',
             iconOnly: true,
-          })}
+          }))}
           <div style="display:inline-flex;align-items:center;gap:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:0 2px;font-variant-numeric:tabular-nums;">
             <input
               id="pr-page-input"
@@ -144,27 +145,27 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
             <span id="pr-total-pages-lbl">/ ${rv.totalPages}</span>
             <span id="pr-reading-eta-pill" style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);margin-left:2px;" title="Reading progress &amp; estimated reading time remaining">(${Math.round(((isEpub ? rs.epubChapterIdx + 1 : rs.page) / Math.max(1, rv.totalPages)) * 100)}% · ~${Math.max(1, Math.round(estimateReadingMinutes(doc) * (1 - ((isEpub ? rs.epubChapterIdx : rs.page - 1) / Math.max(1, rv.totalPages)))))}m left)</span>
           </div>
-          ${renderToolbarButtonHtml({
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-btn-next',
             iconName: 'arrow_right',
             tooltip: 'Next page (PageDown).',
             iconOnly: true,
-          })}
-          ${renderToolbarButtonHtml({
+          }))}
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-btn-bookmarks',
             iconName: 'bookmark',
             tooltip: 'Bookmarks (1..5) and Jump to Paper Sections / References.',
             hasDropdown: true,
             iconOnly: true,
-          })}
+          }))}
           <button class="aug-small-btn" id="pr-btn-companion" title="Paper Companion Lab: Auto Acronym Glossary, Paper-vs-Paper Diff Comparator, Cited-Refs Matcher, Send to Obsidian Lit Note &amp; Auto-Build Anki Deck">🔬 Lab</button>
-          ${renderToolbarButtonHtml({
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'pr-btn-misc',
             iconName: 'settings',
             tooltip: 'PDF Tools: Local OCR, Companion Lab, Obsidian Lit Note, Anki Auto-Deck, Reading Ruler, Minimap, SpeedRead, Read Out Loud, Print.',
             hasDropdown: true,
             iconOnly: true,
-          })}
+          }))}
         </div>
 
         <div class="aug-toolbar-right">
@@ -174,12 +175,12 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
               id="pr-pdf-search"
               class="aug-search-input"
               style="width:142px;"
-              value="${escapeHtml(rs.inPdfQuery)}"
+              value="${rs.inPdfQuery}"
               placeholder="Find in PDF (Ctrl+F)..."
               title="Type to search across all pages — Enter: Next Match, Shift+Enter: Prev Match, Esc: Clear"
             />
             <span id="pr-search-cnt-badge" style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);font-variant-numeric:tabular-nums;white-space:nowrap;${rs.inPdfHits.length > 0 ? '' : 'display:none;'}">
-              ${rs.inPdfHits.length > 0 ? `${rs.inPdfActiveIdx + 1}/${rs.inPdfHits.length}` : ''}
+              ${rs.inPdfHits.length > 0 ? html`${rs.inPdfActiveIdx + 1}/${rs.inPdfHits.length}` : ''}
             </span>
             <button class="aug-small-btn" id="pr-search-prev" title="Previous Match (Shift+Enter)" style="padding:0 4px;${rs.inPdfHits.length > 0 ? '' : 'display:none;'}">▲</button>
             <button class="aug-small-btn" id="pr-search-next" title="Next Match (Enter)" style="padding:0 4px;${rs.inPdfHits.length > 0 ? '' : 'display:none;'}">▼</button>
@@ -191,16 +192,16 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
       <!-- Adaptive Reshapable & Movable Reader Stage -->
       <div id="pr-adaptive-stage" style="flex:1;min-height:0;overflow:hidden;"></div>
     </div>
-  `;
+  `);
 
   const adaptiveHost = container.querySelector<HTMLElement>('#pr-adaptive-stage')!;
   mountAdaptiveSidebarStage(adaptiveHost, {
     viewKind: 'reader',
     onLayoutMutated: () => ctx.onRerender(),
     mountCenter: (centerHost) => {
-      centerHost.innerHTML = `
+      setHtml(centerHost, html`
         <div style="flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;">
-          <div id="pr-subtoolbar-slot">${renderFloatingSubToolbarHtml(rs, isEpub, epubChapters)}</div>
+          <div id="pr-subtoolbar-slot">${rawHtml(renderFloatingSubToolbarHtml(rs, isEpub, epubChapters))}</div>
           <div id="pr-ocr-banner-slot"></div>
 
           <div
@@ -219,15 +220,15 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
               class="pdf-reading-stage ${rs.toolMode === 'hand' ? 'hand-cursor' : rs.toolMode === 'annotation' || rs.toolMode === 'camera' ? 'crosshair-cursor' : ''}"
               id="pr-stage"
               tabindex="0"
-              style="outline:none;flex:${rs.inlineSplitMode !== 'none' ? `${rs.inlineSplitRatio * 100} 1 0%` : '1 1 0%'};"
+              style="outline:none;flex:${rs.inlineSplitMode !== 'none' ? html`${rs.inlineSplitRatio * 100} 1 0%` : '1 1 0%'};"
             >
               <div class="pdf-pages-grid ${rs.zoomLayout === '4up' ? 'layout-4up' : rs.zoomLayout === '2up' ? 'layout-2up' : rs.zoomLayout === 'nup' ? 'layout-nup' : 'layout-1up'}" id="pr-pages-host">
                 ${
                   isEpub
-                    ? renderEpubReaderCardHtml(doc, rs, epubChapters)
+                    ? rawHtml(renderEpubReaderCardHtml(doc, rs, epubChapters))
                     : !hasPdfPayload
-                      ? renderVanillaReferenceStageHtml(doc, extra)
-                      : renderContinuousPdfPlaceholdersHtml(rs, rv.totalPages, 'primary')
+                      ? rawHtml(renderVanillaReferenceStageHtml(doc, extra))
+                      : rawHtml(renderContinuousPdfPlaceholdersHtml(rs, rv.totalPages, 'primary'))
                 }
               </div>
             </div>
@@ -237,7 +238,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
 
             ${
               rs.inlineSplitMode !== 'none' && !isEpub && hasPdfPayload
-                ? `
+                ? html`
               <div
                 class="${rs.inlineSplitMode === 'horizontal' ? 'dtl-splitter-h' : 'dtl-splitter-v'}"
                 id="pr-inline-splitter"
@@ -261,7 +262,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
                 </div>
                 <div class="pdf-reading-stage" id="pr-stage-secondary" tabindex="0" style="outline:none;flex:1;">
                   <div class="pdf-pages-grid layout-1up" id="pr-pages-host-secondary">
-                    ${renderContinuousPdfPlaceholdersHtml(rs, rv.totalPages, 'secondary')}
+                    ${rawHtml(renderContinuousPdfPlaceholdersHtml(rs, rv.totalPages, 'secondary'))}
                   </div>
                 </div>
               </div>`
@@ -270,7 +271,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
 
             ${
               rs.showPortalSplit
-                ? `
+                ? html`
               <div style="width:310px;border-left:2px solid var(--q-veryverydark);background:var(--q-surface);display:flex;flex-direction:column;">
                 <div style="padding:5px 8px;background:var(--q-base);border-bottom:1px solid var(--q-veryverydark);display:flex;justify-content:space-between;align-items:center;font-weight:700;">
                   <span>Synchronized Portal</span>
@@ -279,17 +280,17 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
                 <div style="padding:10px;overflow-y:auto;flex:1;">
                   ${
                     doc.portals.length === 0
-                      ? `<div style="color:var(--q-muted);">No figure/table portals pinned yet.</div>`
-                      : doc.portals
-                          .map(
+                      ? html`<div style="color:var(--q-muted);">No figure/table portals pinned yet.</div>`
+                      : [
+                        doc.portals.map(
                             (p, idx) =>
-                              `<button class="aug-small-btn ${idx === rs.activePortalIdx ? 'primary' : ''}" data-portal-idx="${idx}" style="margin:0 4px 6px 0;">${escapeHtml(p.label)}</button>`
-                          )
-                          .join('') +
-                        `<div style="padding:8px;border:1px solid var(--q-verydark);background:var(--q-verylight);margin-top:4px;">
-                          <strong>${escapeHtml(doc.portals[rs.activePortalIdx]?.target || 'Page 1')}</strong>
-                          <p style="margin:4px 0 0;">${escapeHtml(doc.portals[rs.activePortalIdx]?.caption || '')}</p>
-                        </div>`
+                              html`<button class="aug-small-btn ${idx === rs.activePortalIdx ? 'primary' : ''}" data-portal-idx="${idx}" style="margin:0 4px 6px 0;">${p.label}</button>`
+                          ),
+                        html`<div style="padding:8px;border:1px solid var(--q-verydark);background:var(--q-verylight);margin-top:4px;">
+                          <strong>${doc.portals[rs.activePortalIdx]?.target || 'Page 1'}</strong>
+                          <p style="margin:4px 0 0;">${doc.portals[rs.activePortalIdx]?.caption || ''}</p>
+                        </div>`,
+                      ]
                   }
                 </div>
               </div>`
@@ -299,7 +300,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
 
           <div id="pr-search-hits-drawer" style="${rs.inPdfHits.length > 0 ? '' : 'display:none;'}height:142px;border-top:2px solid var(--q-veryverydark);background:var(--q-surface);flex-direction:column;"></div>
         </div>
-      `;
+      `);
     },
     sidebars: [
       {
@@ -313,9 +314,9 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
         availableSections: readerLeftSectionsMeta,
         mountContent: (bodyHost, cfg) => {
           const ordered = orderAndFilterSections(readerLeftSectionsMeta, cfg);
-          bodyHost.innerHTML = `<div class="infobar-scroll" style="height:100%;">${ordered
-            .map((s) => readerAccordionMap[s.id] ?? '')
-            .join('')}</div>`;
+          setHtml(bodyHost, html`<div class="infobar-scroll" style="height:100%;">${ordered
+            .map((s) => rawHtml(readerAccordionMap[s.id] ?? ''))
+            }</div>`);
         },
       },
       {
@@ -340,7 +341,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
             ],
             cfg
           ).map((s) => s.id as 'properties' | 'annotations' | 'preview');
-          bodyHost.innerHTML = `<div style="width:100%;height:100%;display:flex;flex-direction:column;min-height:0;" id="pr-right-meta"></div>`;
+          setHtml(bodyHost, html`<div style="width:100%;height:100%;display:flex;flex-direction:column;min-height:0;" id="pr-right-meta"></div>`);
         },
       },
     ],

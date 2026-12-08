@@ -11,6 +11,7 @@ import {
   type DocumentMetadataPanelState,
 } from './qiqqa_widgets';
 import { copyTextReporting } from './copy_text';
+import { html, rawHtml, setHtml } from './html_util';
 
 // ============================================================================
 // 1. EXPEDITION (`Qiqqa/Expedition/ExpeditionControl.xaml`)
@@ -76,7 +77,7 @@ export function openAutoTagBlackWhiteListModal(
   const m = document.createElement('div');
   m.id = 'qiqqa-bwl-modal';
   m.className = 'qiqqa-modal-backdrop';
-  m.innerHTML = `
+  setHtml(m, html`
     <div class="qiqqa-modal-window" style="width:680px;">
       <div class="qiqqa-modal-titlebar">
         <span>Qiqqa AutoTag Whitelist &amp; Blacklist Manager</span>
@@ -87,11 +88,11 @@ export function openAutoTagBlackWhiteListModal(
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
           <div>
             <div style="font-weight:700;margin-bottom:4px;">Whitelist (Always Include)</div>
-            <textarea id="bwl-white" style="width:100%;height:240px;font-family:Consolas,monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:6px;border:1px solid var(--q-veryverydark);">${escapeHtml(rules.whitelist.join('\n'))}</textarea>
+            <textarea id="bwl-white" style="width:100%;height:240px;font-family:Consolas,monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:6px;border:1px solid var(--q-veryverydark);">${rules.whitelist.join('\n')}</textarea>
           </div>
           <div>
             <div style="font-weight:700;margin-bottom:4px;">Blacklist (Ignore / Stopwords)</div>
-            <textarea id="bwl-black" style="width:100%;height:240px;font-family:Consolas,monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:6px;border:1px solid var(--q-veryverydark);">${escapeHtml(rules.blacklist.join('\n'))}</textarea>
+            <textarea id="bwl-black" style="width:100%;height:240px;font-family:Consolas,monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:6px;border:1px solid var(--q-veryverydark);">${rules.blacklist.join('\n')}</textarea>
           </div>
         </div>
         <div style="display:flex;justify-content:flex-end;gap:6px;">
@@ -100,7 +101,7 @@ export function openAutoTagBlackWhiteListModal(
         </div>
       </div>
     </div>
-  `;
+  `);
   const close = () => {
     window.removeEventListener('keydown', onEsc, true);
     m.remove();
@@ -140,22 +141,22 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
     ctx.docs.find((d) => d.id === es.selectedDocId) ?? ctx.docs[0] ?? null;
   const selDocIdx = selDoc ? ctx.docs.findIndex((d) => d.id === selDoc.id) : -1;
 
-  container.innerHTML = `
+  setHtml(container, html`
     <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
       <!-- ExpeditionControl.xaml: Top AugmentedToolBarTray -->
       <div class="aug-toolbar-tray">
         <div class="aug-toolbar-left">
           <div style="padding:2px 8px;border:1px solid var(--q-veryverydark);background:var(--q-surface);margin-right:4px;">
             <div style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">Library for Expedition:</div>
-            <div style="font-weight:700;font-size:12px;">${escapeHtml(ctx.libraryTitle)}</div>
+            <div style="font-weight:700;font-size:12px;">${ctx.libraryTitle}</div>
           </div>
 
-          ${renderToolbarButtonHtml({
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'exp-btn-refresh',
             iconName: 'expedition',
             caption: 'Refresh\nExpedition',
             tooltip: 'Rebuild topic clusters & keyword distributions across this library.',
-          })}
+          }))}
 
           <div style="display:flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--q-veryverydark);background:var(--q-verylight);">
             <div>
@@ -168,31 +169,31 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
             </div>
           </div>
 
-          ${renderToolbarButtonHtml({
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'exp-btn-at-refresh',
             iconName: 'tag',
             caption: 'Refresh\nAutoTags',
             tooltip: 'Regenerate YAKE automated keyword tags across your library.',
-          })}
-          ${renderToolbarButtonHtml({
+          }))}
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'exp-btn-at-manage',
             iconName: 'filter',
             caption: 'Manage\nAutoTags',
             tooltip: 'Edit AutoTag Whitelist and Blacklist.',
-          })}
-          ${renderToolbarButtonHtml({
+          }))}
+          ${rawHtml(renderToolbarButtonHtml({
             id: 'exp-btn-export',
             iconName: 'export',
             caption: 'Export\nThemes',
             tooltip: 'Copy numbered theme descriptions to clipboard.',
-          })}
+          }))}
         </div>
       </div>
 
       ${
         themes.length === 0
-          ? `<div class="q-filter-overview-banner">
-              <span>You have not yet run an Expedition over <strong>${escapeHtml(ctx.libraryTitle)}</strong> (or themes are refreshing). Click <strong>Refresh Expedition</strong> above to discover themes!</span>
+          ? html`<div class="q-filter-overview-banner">
+              <span>You have not yet run an Expedition over <strong>${ctx.libraryTitle}</strong> (or themes are refreshing). Click <strong>Refresh Expedition</strong> above to discover themes!</span>
               <button class="aug-small-btn primary" id="exp-banner-run">Run Expedition Now</button>
             </div>`
           : ''
@@ -205,7 +206,7 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
           ${
             es.leftCollapsed
               ? ''
-              : `
+              : html`
             <div style="width:235px;display:flex;flex-direction:column;min-height:0;background:var(--q-surface);">
               <div class="infobar-scroll">
                 ${themes
@@ -220,26 +221,26 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
                       .slice(0, limit);
                     const words =
                       t.top_terms.map(([w]) => w).slice(0, 5).join('; ') || t.label;
-                    return `
+                    return html`
                       <div class="infobar-item">
                         <button class="infobar-header" data-exp-topic-hdr="${idx}" style="background:${col};color:#111827;">
-                          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${idx + 1}. ${escapeHtml(words)}</span>
+                          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${idx + 1}. ${words}</span>
                           <span>${isCol ? '+' : '−'}</span>
                         </button>
                         ${
                           isCol
                             ? ''
-                            : `<div class="infobar-body" style="padding:4px;">
+                            : html`<div class="infobar-body" style="padding:4px;">
                                 ${topicDocs
                                   .map((td, rank) => {
                                     const pct = Math.max(12, 92 - rank * 9);
-                                    return `<div style="margin-bottom:3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
-                                      <button class="q-hyperlink" data-exp-pick-doc="${escapeHtml(td.id)}" style="text-align:left;font-weight:${td.id === selDoc?.id ? '700' : '400'};">
-                                        ${pct}% - (${td.year ?? 'n.d.'}) ${escapeHtml(td.title.slice(0, 48))}
+                                    return html`<div style="margin-bottom:3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
+                                      <button class="q-hyperlink" data-exp-pick-doc="${td.id}" style="text-align:left;font-weight:${td.id === selDoc?.id ? '700' : '400'};">
+                                        ${pct}% - (${td.year ?? 'n.d.'}) ${td.title.slice(0, 48)}
                                       </button>
                                     </div>`;
                                   })
-                                  .join('')}
+                                  }
                                 <div style="display:flex;gap:4px;margin-top:5px;">
                                   <button class="aug-small-btn" data-exp-more="${idx}" style="flex:1;font-size:max(11px, calc(10px * var(--q-fs, 1)));">${showMore ? 'Show fewer' : 'Show me more'}</button>
                                   <button class="aug-small-btn" data-exp-bs="${idx}" style="flex:1;font-size:max(11px, calc(10px * var(--q-fs, 1)));">In Brainstorm</button>
@@ -248,7 +249,7 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
                         }
                       </div>`;
                   })
-                  .join('')}
+                  }
               </div>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:2px;padding:4px;border-top:1px solid var(--q-veryverydark);background:var(--q-light);">
                 <button class="aug-small-btn" id="exp-collapse-all">− Collapse all</button>
@@ -263,23 +264,23 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
         <div style="flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;padding:6px;gap:6px;overflow-y:auto;">
           ${
             !selDoc
-              ? `<div style="padding:32px;text-align:center;color:var(--q-muted);">Select a paper on the left to inspect its theme breakdown and similar documents.</div>`
-              : `
+              ? html`<div style="padding:32px;text-align:center;color:var(--q-muted);">Select a paper on the left to inspect its theme breakdown and similar documents.</div>`
+              : html`
             <div style="padding:8px 12px;background:var(--q-surface);border:1px solid var(--q-veryverydark);">
-              <button class="q-hyperlink" id="exp-open-sel-pdf" style="font-size:15px;font-weight:700;text-align:left;padding:0;">${escapeHtml(selDoc.title)}</button>
-              <div style="font-size:12px;margin-top:2px;">${selDoc.year ?? 'n.d.'} · ${escapeHtml(selDoc.authors_display)}</div>
-              <div style="font-style:italic;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(selDoc.venue)}</div>
+              <button class="q-hyperlink" id="exp-open-sel-pdf" style="font-size:15px;font-weight:700;text-align:left;padding:0;">${selDoc.title}</button>
+              <div style="font-size:12px;margin-top:2px;">${selDoc.year ?? 'n.d.'} · ${selDoc.authors_display}</div>
+              <div style="font-style:italic;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">${selDoc.venue}</div>
             </div>
 
             <div style="flex:1;min-height:180px;padding:16px 20px;background:var(--q-surface);border:1px solid var(--q-veryverydark);overflow-y:auto;font-family:Georgia,serif;font-size:13.5px;line-height:1.65;">
-              <strong>Abstract —</strong> ${escapeHtml(selDoc.abstract_text)}
+              <strong>Abstract —</strong> ${selDoc.abstract_text}
             </div>
 
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;min-height:175px;">
               <div class="infobar-item">
                 <div class="infobar-header"><span>Themes in this document</span></div>
                 <div class="infobar-body" style="display:flex;align-items:center;gap:12px;">
-                  ${renderPaperThemePieSvg(selDocIdx, themes)}
+                  ${rawHtml(renderPaperThemePieSvg(selDocIdx, themes))}
                 </div>
               </div>
 
@@ -291,13 +292,13 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
                     .slice(0, 12)
                     .map(
                       (d, i) =>
-                        `<div style="margin-bottom:3px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
-                          <button class="q-hyperlink" data-exp-pick-doc="${escapeHtml(d.id)}" style="text-align:left;">
-                            ${Math.max(35, 91 - i * 6)}% - (${d.year ?? 'n.d.'}) ${escapeHtml(d.title.slice(0, 56))}
+                        html`<div style="margin-bottom:3px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
+                          <button class="q-hyperlink" data-exp-pick-doc="${d.id}" style="text-align:left;">
+                            ${Math.max(35, 91 - i * 6)}% - (${d.year ?? 'n.d.'}) ${d.title.slice(0, 56)}
                           </button>
                         </div>`
                     )
-                    .join('')}
+                    }
                 </div>
               </div>
             </div>
@@ -311,12 +312,12 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
           ${
             es.rightCollapsed
               ? ''
-              : `<div style="width:265px;display:flex;flex-direction:column;min-height:0;" id="exp-right-meta"></div>`
+              : html`<div style="width:265px;display:flex;flex-direction:column;min-height:0;" id="exp-right-meta"></div>`
           }
         </div>
       </div>
     </div>
-  `;
+  `);
 
   const rightMeta = container.querySelector<HTMLElement>('#exp-right-meta');
   if (rightMeta) {
