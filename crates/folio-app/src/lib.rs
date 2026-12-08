@@ -15,6 +15,7 @@ mod engine_ingest_search;
 mod engine_io_sync;
 mod engine_research;
 mod engine_suites;
+pub use engine_suites::{SuiteBackupInfo, SuiteSnapshotSaveReport};
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -132,8 +133,8 @@ pub const STUDIO_SUITES_BUNDLE_FORMAT: &str = "folio-studio-suites";
 pub const STUDIO_SUITES_BUNDLE_VERSION: u32 = 1;
 /// Folder (inside the vault) holding a copy of every suite payload removed by a pruning save.
 pub const SUITE_PRUNE_BACKUP_DIR: &str = "suite-backups";
-/// How many prune backups are kept; older ones are deleted.
-pub const SUITE_PRUNE_BACKUP_KEEP: usize = 20;
+/// How many backups of each kind (removed, overwritten) are kept; older ones are deleted.
+pub const SUITE_PRUNE_BACKUP_KEEP: usize = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StudioSuitesBundle {

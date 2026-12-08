@@ -7,6 +7,21 @@ import { test as base, expect, type Page } from '@playwright/test';
  * they are not CSS-rendered text the shell controls.
  */
 export const AUDIT_SCRIPT = `
+{
+  // Accessible name in accname order: aria-labelledby, aria-label, <label>, visible content (buttons, links,
+  // tabs) or value, and only then title/placeholder. Visible "×" beats a title, so it must carry an aria-label.
+  const visibleText=(n)=>{let t='';for(const c of n.childNodes){if(c.nodeType===3)t+=c.textContent;else if(c.nodeType===1){if(c.getAttribute('aria-hidden')==='true'||getComputedStyle(c).display==='none')continue;t+=c.getAttribute('aria-label')||(c.tagName==='IMG'?c.getAttribute('alt')||'':visibleText(c));}}return t;};
+  window.__folioAccName=(el)=>{
+    const lb=el.getAttribute('aria-labelledby');
+    if(lb){const t=lb.split(/\\s+/).map((id)=>document.getElementById(id)?.textContent||'').join(' ').trim();if(t)return t;}
+    const al=(el.getAttribute('aria-label')||'').trim();if(al)return al;
+    if(el.labels&&el.labels[0]){const t=(el.labels[0].textContent||'').trim();if(t)return t;}
+    if(el.tagName==='SELECT'){const t=(el.selectedOptions[0]?.textContent||'').trim();if(t)return t;}
+    else if(el.tagName==='INPUT'&&/^(submit|button|reset)$/.test(el.type)){if(el.value.trim())return el.value.trim();}
+    else if(el.tagName!=='INPUT'&&el.tagName!=='TEXTAREA'){const t=visibleText(el).trim();if(t)return t;}
+    return (el.getAttribute('title')||el.getAttribute('placeholder')||'').trim();
+  };
+}
 window.__folioAudit = function () {
   function parse(c){const m=c.match(/rgba?\\(([^)]+)\\)/);if(!m)return null;const p=m[1].split(/[ ,\\/]+/).filter(Boolean).map(Number);return {r:p[0],g:p[1],b:p[2],a:p.length>3?p[3]:1};}
   function lum(c){const f=v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)};return 0.2126*f(c.r)+0.7152*f(c.g)+0.0722*f(c.b);}
@@ -165,19 +180,7 @@ window.__folioAudit = function () {
     if(!(el.textContent||'').trim()||el.closest('[title],[aria-label],[data-audit-skip],select,option')) continue;
     silentTruncation.push((el.textContent||'').trim().slice(0,40));
   }
-  // Accessible name in accname order: aria-labelledby, aria-label, <label>, visible content (buttons, links,
-  // tabs) or value, and only then title/placeholder. Visible "×" beats a title, so it must carry an aria-label.
-  const visibleText=(n)=>{let t='';for(const c of n.childNodes){if(c.nodeType===3)t+=c.textContent;else if(c.nodeType===1){if(c.getAttribute('aria-hidden')==='true'||getComputedStyle(c).display==='none')continue;t+=c.getAttribute('aria-label')||(c.tagName==='IMG'?c.getAttribute('alt')||'':visibleText(c));}}return t;};
-  const accName=(el)=>{
-    const lb=el.getAttribute('aria-labelledby');
-    if(lb){const t=lb.split(/\\s+/).map((id)=>document.getElementById(id)?.textContent||'').join(' ').trim();if(t)return t;}
-    const al=(el.getAttribute('aria-label')||'').trim();if(al)return al;
-    if(el.labels&&el.labels[0]){const t=(el.labels[0].textContent||'').trim();if(t)return t;}
-    if(el.tagName==='SELECT'){const t=(el.selectedOptions[0]?.textContent||'').trim();if(t)return t;}
-    else if(el.tagName==='INPUT'&&/^(submit|button|reset)$/.test(el.type)){if(el.value.trim())return el.value.trim();}
-    else if(el.tagName!=='INPUT'&&el.tagName!=='TEXTAREA'){const t=visibleText(el).trim();if(t)return t;}
-    return (el.getAttribute('title')||el.getAttribute('placeholder')||'').trim();
-  };
+  const accName=window.__folioAccName;
   // Every visible interactive control needs an accessible name.
   const unnamed=[];const placeholderOnly=[];
   for(const el of document.querySelectorAll('button,a[href],input:not([type=hidden]),select,textarea,[role=button],[role=tab]')){

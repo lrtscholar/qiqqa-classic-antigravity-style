@@ -1,4 +1,5 @@
 // Home Hub card markup: one renderer per card id, sharing the per-render HubCardRenderCtx.
+import { sampleLibraryChip } from './sample_library';
 import {
   getFocusSoundscapeState,
   loadFocusProductivityState,
@@ -71,11 +72,11 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
       <section class="q-hub-card q-quote-banner-card q-home-quote-banner" data-hub-card="quotes" style="${gridColStyle}">
         <div class="q-quote-grid">
           <div class="q-quote-main">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;flex-wrap:wrap;">
-              <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--q-link);display:inline-flex;align-items:center;gap:5px;">
+            <div class="is-8c18376">
+              <span class="is-65f0db6">
                 ${icon('sparkles', 13)} Quotes on research
               </span>
-              <div class="sp-q-actions" style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;">
+              <div class="is-122b3a0 sp-q-actions">
                 <button class="aug-small-btn" id="sp-q-shuffle" title="Next / Shuffle research quote">${icon('shuffle', 12)} Shuffle</button>
                 <button class="aug-small-btn ${isSaved ? 'primary' : ''}" id="sp-q-save" title="Bookmark this quote">${isSaved ? '★ Saved' : '☆ Save'}</button>
                 <button class="aug-small-btn ${hub.showSavedQuotesOnly ? 'primary' : ''}" id="sp-q-filter-saved" title="Filter bookmarked quotes">Saved (${hub.bookmarkedQuoteIds.length})</button>
@@ -83,30 +84,30 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
               </div>
             </div>
             <blockquote class="q-wisdom-blockquote">“${q.text}”</blockquote>
-            <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);margin-top:4px;">
-              — <strong style="color:var(--q-text);">${q.author}</strong> · <em>${q.context}</em>
+            <div class="is-771ba55">
+              — <strong class="is-a3066b1">${q.author}</strong> · <em>${q.context}</em>
             </div>
-            <div style="margin-top:7px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
-              <strong style="color:var(--q-text);">🎯 Sprint Goal:</strong>
-              <input id="sp-sprint-intention" aria-label="Focus sprint goal" value="${focusProd.sprintIntention}" placeholder="Declare your 25m/50m deep-work objective..." style="flex:1;min-width:190px;padding:3px 7px;font-size:max(11px, calc(11px * var(--q-fs, 1)));" />
+            <div class="is-c435a41">
+              <strong class="is-a3066b1">🎯 Sprint Goal:</strong>
+              <input id="sp-sprint-intention" aria-label="Focus sprint goal" value="${focusProd.sprintIntention}" placeholder="Declare your 25m/50m deep-work objective..." class="is-38faa21" />
             </div>
           </div>
 
           <!-- Focus Sprint / Pomodoro Timer + Offline WebAudio Soundscapes -->
           <div class="q-focus-sprint-box">
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px;">
-              <span class="q-focus-sprint-title" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-link);display:inline-flex;align-items:center;gap:4px;">
+            <div class="is-8d19d2c">
+              <span class="is-f44aaf5 q-focus-sprint-title">
                 ${icon('timer', 13)} Focus Sprint &amp; Soundscape
               </span>
               ${renderCardHeaderControls(hc, cardId, idx)}
             </div>
-            <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:4px 0;">
-              <div id="sp-pomo-clock" style="font-size:24px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--q-text);letter-spacing:0.02em;">
+            <div class="is-f06e76e">
+              <div id="sp-pomo-clock" class="is-30fc9d5">
                 ${formatPomoClock(pomoSecondsRemaining)}
               </div>
-              <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${hub.focusMinutesLoggedToday}m · ${hub.focusSessionsCompleted} sprints</span>
+              <span class="is-bffffa7">${hub.focusMinutesLoggedToday}m · ${hub.focusSessionsCompleted} sprints</span>
             </div>
-            <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px;">
+            <div class="is-066c2f0">
               <button class="aug-small-btn primary" id="sp-pomo-toggle">${pomoRunning ? '⏸ Pause' : '▶ Start'}</button>
               <button class="aug-small-btn" id="sp-pomo-reset" aria-label="Reset timer" title="Reset timer">↺</button>
               ${([25, 50, 10] as const)
@@ -116,7 +117,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
                 )
                 }
             </div>
-            <div style="display:flex;align-items:center;gap:3px;flex-wrap:wrap;border-top:1px dashed var(--q-verydark);padding-top:5px;">
+            <div class="is-f1e6dcc">
               ${(
                 [
                   ['off', '🔇 Off'],
@@ -127,10 +128,10 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
               )
                 .map(
                   ([sid, lbl]) =>
-                    html`<button class="aug-small-btn ${soundState.mode === sid ? 'primary' : ''}" data-sp-sound="${sid}" style="padding:1px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));" title="Offline WebAudio procedural soundscape">${lbl}</button>`
+                    html`<button class="is-dadfae5 aug-small-btn ${soundState.mode === sid ? 'primary' : ''}" data-sp-sound="${sid}" title="Offline WebAudio procedural soundscape">${lbl}</button>`
                 )
                 }
-              <input type="range" id="sp-sound-vol" min="5" max="100" value="${Math.round(soundState.volume * 100)}" title="Focus Soundscape Volume" style="width:54px;margin-left:auto;" />
+              <input type="range" id="sp-sound-vol" min="5" max="100" value="${Math.round(soundState.volume * 100)}" title="Focus Soundscape Volume" class="is-6966f93" />
             </div>
           </div>
         </div>
@@ -146,7 +147,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
           <span class="q-hub-card-title">
             📚 Classic Qiqqa 3D Paper Shelf &amp; Integrated Open-Source Research Suites
           </span>
-          <div style="display:inline-flex;align-items:center;gap:6px;">
+          <div class="is-9152757">
             <button class="aug-small-btn ${hub.showHome3dShelf ? 'primary' : ''}" id="sp-toggle-home-3d">
               ${hub.showHome3dShelf ? '▾ Hide 3D Cover-Flow' : '▸ Show 3D Cover-Flow'}
             </button>
@@ -157,11 +158,11 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
 
         ${
           hub.showHome3dShelf
-            ? html`<div id="sp-home-3d-coverflow-host" style="margin-bottom:10px;min-height:190px;border:1px solid var(--q-verydark);border-radius:6px;overflow:hidden;background:var(--q-verylight);"></div>`
+            ? html`<div id="sp-home-3d-coverflow-host" class="is-329ddd1"></div>`
             : ''
         }
 
-        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:7px;">
+        <div class="is-53550bc">
           ${(
             [
               ['wb-shelf3d', html`📚 3D Shelf & Citation Galaxy`, html`Cover-Flow, 3D Stacks, Litmaps Timeline & VOSviewer Clusters`],
@@ -176,9 +177,9 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
           )
             .map(
               ([wid, title, desc]) => html`
-              <button class="q-preset-card" data-sp-wb="${wid}" style="text-align:left;padding:8px 10px;display:flex;flex-direction:column;gap:3px;">
-                <div style="font-weight:700;font-size:12px;color:var(--q-text);">${title}</div>
-                <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);line-height:1.35;">${desc}</div>
+              <button class="is-edf29c9 q-preset-card" data-sp-wb="${wid}">
+                <div class="is-abd047c">${title}</div>
+                <div class="is-3a658d4">${desc}</div>
               </button>`
             )
             }
@@ -202,13 +203,13 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
             const showChart = !!s.openChartsByLib[lib.id];
 
             return html`
-              <div class="weblib-banner" data-lib-banner="${lib.id}" style="margin-bottom:8px;">
+              <div class="is-fdf33f2 weblib-banner" data-lib-banner="${lib.id}">
                 <div class="weblib-title-panel" data-open-lib="${lib.id}" title="Click to open this library.">
                   <div class="weblib-icon-box">${icon('library', 26)}</div>
-                  <div style="flex:1;min-width:0;">
+                  <div class="is-59eddc6">
                     <div class="weblib-header-title">${lib.title}</div>
-                    <div style="color:var(--q-muted);font-size:12px;">${lib.description || 'Local Portable Qiqqa / SQLite Research Library'}</div>
-                    <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-top:2px;">
+                    <div class="is-c8f3c7b">${lib.description || 'Local Portable Qiqqa / SQLite Research Library'}</div>
+                    <div class="is-799c276">
                       ${
                         isActive
                           ? html`This library contains <strong>${libDocs.length}</strong> ${libDocs.length === 1 ? 'document' : 'documents'} (${pdfCnt} PDF${pdfCnt === 1 ? '' : 's'}, ${epubCnt} EPUB${epubCnt === 1 ? '' : 's'}, ${vanCnt} reference${vanCnt === 1 ? '' : 's'} without a file) · ${lib.watch_folders.length} watch folder${lib.watch_folders.length === 1 ? '' : 's'}.`
@@ -216,19 +217,17 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
                       }
                     </div>
                     <div class="weblib-links-row" data-stop-open="1">
-                      <span>·</span>
                       <button class="q-hyperlink" data-lib-sync-target="${lib.id}">Change Sync Target</button>
-                      <span>·</span>
+                      <span class="weblib-sep" aria-hidden="true">·</span>
                       <button class="q-hyperlink" data-lib-share="${lib.id}">Share Target</button>
-                      <span>·</span>
+                      <span class="weblib-sep" aria-hidden="true">·</span>
                       <button class="q-hyperlink" data-lib-edit="${lib.id}">Edit</button>
-                      <span>·</span>
+                      <span class="weblib-sep" aria-hidden="true">·</span>
                       <button class="q-hyperlink" data-lib-del="${lib.id}">Delete</button>
-                      <span>·</span>
                     </div>
                   </div>
 
-                  <div style="display:flex;align-items:center;gap:4px;" data-stop-open="1">
+                  <div class="is-8f813ee" data-stop-open="1">
                     <button class="aug-tb-btn icon-only" data-lib-ro="${lib.id}" title="Read-only status check">${icon('lock', 15)}</button>
                     <button class="aug-tb-btn icon-only ${showChart ? 'checked' : ''}" data-lib-charts="${lib.id}" title="Toggle Weekly Activity &amp; Reading Stage breakdown">${icon('chart', 15)}</button>
                     <button class="aug-tb-btn icon-only ${showCover ? 'checked' : ''}" data-lib-cover="${lib.id}" title="Toggle Smart What-To-Read-Next Queue">${icon('book', 15)}</button>
@@ -242,8 +241,8 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
                   isActive && showCover && libDocs.length > 0
                     ? html`
                     <div class="weblib-rec-area">
-                      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-                        <strong style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Smart “What Should I Read Next?” Queue — Ranked by To-Do Links, Stage &amp; Relevance</strong>
+                      <div class="is-87902e8">
+                        <strong class="is-d85a8c0">Smart “What Should I Read Next?” Queue — Ranked by To-Do Links, Stage &amp; Relevance${sampleLibraryChip(smartQueue.map((q) => q.doc.id))}</strong>
                         <button class="q-hyperlink" data-open-lib="${lib.id}">Open Full Library →</button>
                       </div>
                       <div class="weblib-rec-cards">
@@ -251,17 +250,17 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
                           .map(
                             ({ doc: d, score, reasons }) => html`
                           <div class="weblib-rec-card" data-rec-doc="${d.id}" title="Double-click to read '${d.title}'">
-                            <div style="display:flex;justify-content:space-between;align-items:center;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">
-                              <span style="font-weight:700;color:var(--q-link);">${score} pts · ${reasons[0] ?? d.reading_stage}</span>
-                              <span style="color:var(--q-muted);">${d.year ?? ''} · ${docKindLabel(d.doc_kind)}</span>
+                            <div class="is-7b63cea">
+                              <span class="is-d7cec8c">${score} pts · ${reasons[0] ?? d.reading_stage}</span>
+                              <span class="is-81b933e">${d.year ?? ''} · ${docKindLabel(d.doc_kind)}</span>
                             </div>
-                            <div style="font-weight:700;font-size:12px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
+                            <div class="is-2ae1a20">
                               ${d.title}
                             </div>
-                            <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                            <div class="is-4dc1ffe">
                               ${d.authors_display}
                             </div>
-                            <div style="display:flex;gap:4px;margin-top:auto;justify-content:flex-end;">
+                            <div class="is-8cc5958">
                               <button class="aug-small-btn" data-rec-read="${d.id}">Open</button>
                               <button class="aug-small-btn" data-rec-split="${d.id}" title="Open in Right Split">Split ▸</button>
                             </div>
@@ -300,31 +299,31 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
         ${renderTodoSyncBar(hub.todoSync, hub.todoSync.enabled ? Object.keys(hub.todoSync.base).length : 0)}
 
         <!-- Milestone Progress Bar -->
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
-          <div style="flex:1;height:8px;background:var(--q-light);border:1px solid var(--q-verydark);border-radius:999px;overflow:hidden;">
+        <div class="is-866cd5b">
+          <div class="is-1c7ca07">
             <div style="height:100%;width:${pct}%;background:var(--q-link);transition:width 180ms ease;"></div>
           </div>
-          <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-link);">${hub.todos.length > 0 ? `${pct}% of to-dos done` : 'No to-dos yet'}</span>
+          <span class="is-3051854">${hub.todos.length > 0 ? `${pct}% of to-dos done` : 'No to-dos yet'}</span>
         </div>
 
         <!-- Add New To-Do Row -->
-        <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px;">
+        <div class="is-a3e460d">
           <input
             id="sp-todo-in"
             aria-label="Add a research task"
             list="sp-citekey-dl"
             placeholder="Add research task (mention @citekey to link paper)..."
-            style="flex:1;min-width:170px;padding:5px 8px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-verylight);color:var(--q-text);font-size:12px;"
+            class="is-13da650"
           />
           <datalist id="sp-citekey-dl">
             ${ctx.docs.map((d) => html`<option value="Read @${d.citekey} — ${d.title.slice(0, 36)}"></option>`)}
           </datalist>
-          <select id="sp-todo-prio" style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);font-size:max(11px, calc(11px * var(--q-fs, 1)));">
+          <select id="sp-todo-prio" class="is-888a8bb">
             <option value="high">High</option>
             <option value="medium" selected>Medium</option>
             <option value="low">Low</option>
           </select>
-          <select id="sp-todo-ms" style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);font-size:max(11px, calc(11px * var(--q-fs, 1)));">
+          <select id="sp-todo-ms" class="is-888a8bb">
             <option value="Literature Review">Lit Review</option>
             <option value="Methodology">Methodology</option>
             <option value="Experiments">Experiments</option>
@@ -335,7 +334,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
         </div>
 
         <!-- Filter Pills -->
-        <div style="display:flex;gap:4px;margin-bottom:8px;flex-wrap:wrap;">
+        <div class="is-dfbc28f">
           ${(
             [
               ['all', html`All (${hub.todos.length})`],
@@ -346,15 +345,15 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
           )
             .map(
               ([fid, lbl]) =>
-                html`<button class="aug-small-btn ${hub.todoFilter === fid ? 'primary' : ''}" data-todo-flt="${fid}" style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));padding:1px 7px;">${lbl}</button>`
+                html`<button class="is-d25a4d8 aug-small-btn ${hub.todoFilter === fid ? 'primary' : ''}" data-todo-flt="${fid}">${lbl}</button>`
             )
             }
         </div>
 
-        <div style="display:flex;flex-direction:column;gap:5px;max-height:230px;overflow-y:auto;">
+        <div class="is-e3fd78d">
           ${
             filteredTodos.length === 0
-              ? html`<div style="padding:14px;text-align:center;color:var(--q-muted);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">No tasks in this filter — add a goal above!</div>`
+              ? html`<div class="is-a11a7b4">No tasks in this filter — add a goal above!</div>`
               : filteredTodos
                   .map((t) => {
                     const prioCol =
@@ -362,26 +361,26 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
                     return html`
                       <div class="q-todo-row ${t.done ? 'done' : ''}">
                         <label class="q-chk-hit"><input type="checkbox" data-todo-chk="${t.id}" ${t.done ? 'checked' : ''} aria-label="Done: ${t.text}" /></label>
-                        <div style="flex:1;min-width:0;">
+                        <div class="is-59eddc6">
                           <div style="font-size:12px;line-height:1.35;${t.done ? 'text-decoration:line-through;color:var(--q-muted);' : 'color:var(--q-text);font-weight:500;'}">
                             ${t.text}
                           </div>
-                          <div style="display:flex;align-items:center;gap:5px;margin-top:3px;flex-wrap:wrap;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">
+                          <div class="is-26fa0cb">
                             <span style="width:7px;height:7px;border-radius:999px;background:${prioCol};display:inline-block;"></span>
-                            <span style="color:var(--q-muted);">${t.milestone}</span>
-                            ${t.dueDate ? html`<span style="color:var(--q-muted);">· Due ${t.dueDate}</span>` : ''}
+                            <span class="is-81b933e">${t.milestone}</span>
+                            ${t.dueDate ? html`<span class="is-81b933e">· Due ${t.dueDate}</span>` : ''}
                             ${t.linkedCitekeys
                               .map((ck) => {
                                 const matched = ctx.docs.find(
                                   (d) => d.citekey.toLowerCase() === ck.toLowerCase()
                                 );
                                 return matched
-                                  ? html`<button class="q-hyperlink" data-todo-open-doc="${matched.id}" style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;" title="Click to open @${ck} in Reader">@${ck}</button>`
-                                  : html`<span style="color:var(--q-link);">@${ck}</span>`;
+                                  ? html`<button class="is-c76fb1f q-hyperlink" data-todo-open-doc="${matched.id}" title="Click to open @${ck} in Reader">@${ck}</button>`
+                                  : html`<span class="is-2c71f71">@${ck}</span>`;
                               })}
                           </div>
                         </div>
-                        <button aria-label="Delete task" class="aug-small-btn" data-todo-del="${t.id}" title="Delete task" style="padding:0 5px;">✕</button>
+                        <button aria-label="Delete task" class="is-55a41d1 aug-small-btn" data-todo-del="${t.id}" title="Delete task">✕</button>
                       </div>`;
                   })
                   
@@ -434,11 +433,11 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
           </div>
         </div>
 
-        <div style="margin-top:9px;">
+        <div class="is-81aea12">
           ${render365DayContributionHeatmapHtml(focusProd.dailyActivityByYmd)}
         </div>
 
-        <div style="display:flex;gap:6px;margin-top:9px;flex-wrap:wrap;">
+        <div class="is-24a2303">
           <button class="aug-small-btn primary" id="sp-vel-matrix">${icon('matrix', 13)} Synthesis Matrix</button>
           <button class="aug-small-btn" id="sp-vel-cpu-ai">🧠 CPU Semantic AI</button>
           <button class="aug-small-btn" id="sp-vel-discourse">${icon('discourse', 13)} Discourse QCE</button>
@@ -463,9 +462,9 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
       <div class="q-hub-card-head">
         <span class="q-hub-card-title">
           ${icon('journal', 15)} ABDC (A* &amp; A) + Nature &amp; Science Downloaded Pool —
-          <span style="color:var(--q-link);">${hub.homeJournalRank === 'ALL' ? 'All Tiers' : hub.homeJournalRank} · ${activeFieldObj ? activeFieldObj.shortLabel : 'All 10 Fields'} (${homeFilteredPool.length}/${journalState.localPool.length})</span>
+          <span class="is-2c71f71">${hub.homeJournalRank === 'ALL' ? 'All Tiers' : hub.homeJournalRank} · ${activeFieldObj ? activeFieldObj.shortLabel : 'All 10 Fields'} (${homeFilteredPool.length}/${journalState.localPool.length})</span>
         </span>
-        <div style="display:inline-flex;align-items:center;gap:6px;">
+        <div class="is-9152757">
           <button class="aug-small-btn" id="sp-jw-refresh" title="Download latest Crossref batch into local pool">↻ Sync Crossref Batch</button>
           <button class="aug-small-btn primary" id="sp-jw-open-tab">Open Full Pool (${journalState.localPool.length}) →</button>
           ${renderCardHeaderControls(hc, cardId, idx)}
@@ -473,7 +472,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
       </div>
 
       <!-- Instant 0ms Local Tier & Keyword Filter Row -->
-      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:7px;">
+      <div class="is-3916acc">
         ${(
           [
             ['ALL', 'All Downloaded'],
@@ -492,11 +491,11 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
           type="search"
           value="${hub.homeJournalQuery}"
           placeholder="Instant local filter over downloaded pool (0ms)..."
-          style="flex:1;min-width:190px;padding:3px 8px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"
+          class="is-666fbfa"
         />
       </div>
 
-      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:9px;">
+      <div class="is-ed07ee5">
         <button class="aug-small-btn ${hub.homeJournalField === 'ALL_FIELDS' ? 'primary' : ''}" data-sp-jw-field="ALL_FIELDS">All 10 Fields</button>
         ${RESEARCH_FIELDS.map(
           (f) =>
@@ -504,7 +503,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
         )}
       </div>
 
-      <div id="sp-jw-cards-host" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:8px;">
+      <div id="sp-jw-cards-host" class="is-b866fd9">
         ${homeFilteredPool
           .slice(0, 6)
           .map((it) => {
@@ -519,17 +518,17 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
                   : '#065f46';
             return html`
               <div style="padding:10px 12px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-left:3px solid ${existing ? 'var(--accent-success, #16a34a)' : 'var(--q-link)'};border-radius:4px;display:flex;flex-direction:column;gap:4px;">
-                <div style="font-weight:700;font-size:12px;line-height:1.35;color:var(--q-text);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
+                <div class="is-6cdaee3">
                   <span style="background:${rkBg};color:#fff;font-size:max(11px, calc(9px * var(--q-fs, 1)));padding:1px 5px;border-radius:3px;margin-right:4px;vertical-align:middle;">${it.rank ?? 'ABDC A*'}</span>
                   ${it.title}
                 </div>
-                <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                <div class="is-4dc1ffe">
                   <em>${it.venue}</em> · ${it.published_date || String(it.year ?? '')} · Cited by ${it.cited_by_count} · ${it.authors_display}
                 </div>
-                <div style="display:flex;gap:5px;margin-top:auto;padding-top:4px;">
+                <div class="is-2677c16">
                   ${
                     existing
-                      ? html`<button class="aug-small-btn" data-sp-jw-existing="${existing.id}" style="color:var(--accent-success, #16a34a);border-color:var(--accent-success, #16a34a);font-weight:700;">✓ In Library (@${existing.citekey})</button>`
+                      ? html`<button class="is-ece855c aug-small-btn" data-sp-jw-existing="${existing.id}">✓ In Library (@${existing.citekey})</button>`
                       : html`<button class="aug-small-btn primary" data-sp-jw-grab="${it.doi}">+ Add to Library</button>`
                   }
                   <button class="aug-small-btn" data-sp-jw-doi="${it.doi}">DOI ↗</button>

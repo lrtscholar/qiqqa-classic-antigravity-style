@@ -46,11 +46,11 @@ export function renderEpubChapterHtml(
       data-spine-index="${chapter.spine_index}"
       data-cfi-prefix="${escapeHtml(chapter.cfi_prefix)}"
       style="font-family:${family};font-size:${typo.fontSizePx}px;line-height:${typo.lineHeight};">
-      <h2 style="margin-top:0;">${escapeHtml(chapter.title)}</h2>
+      <h2 class="is-d462248">${escapeHtml(chapter.title)}</h2>
       ${paras
         .map(
           (p, idx) =>
-            `<p data-para-idx="${idx}" style="margin:0 0 1em;text-align:justify;">${escapeHtml(p)}</p>`
+            `<p data-para-idx="${idx}" class="is-c2aae43">${escapeHtml(p)}</p>`
         )
         .join('\n')}
     </div>

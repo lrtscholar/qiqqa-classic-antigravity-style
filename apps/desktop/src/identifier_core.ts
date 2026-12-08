@@ -3,6 +3,7 @@
 // record in the library and the record found. Pure (no DOM, no network), unit-tested in Node.
 
 import { cslItemToRecord, type ParsedBibRecord } from './bib_formats';
+import { doiUrl } from './doi_url';
 
 export type IdentifierKind = 'doi' | 'isbn' | 'pmid' | 'arxiv';
 
@@ -60,7 +61,7 @@ export function classifyIdentifier(input: string): ClassifiedIdentifier | null {
 export function lookupRequest(id: ClassifiedIdentifier): { url: string; accept?: string } {
   switch (id.kind) {
     case 'doi':
-      return { url: `https://doi.org/${encodeURI(id.value)}`, accept: 'application/vnd.citationstyles.csl+json' };
+      return { url: doiUrl(id.value), accept: 'application/vnd.citationstyles.csl+json' };
     case 'arxiv':
       return { url: `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(id.value)}` };
     case 'pmid':

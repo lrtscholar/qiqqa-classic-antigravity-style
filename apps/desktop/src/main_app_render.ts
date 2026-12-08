@@ -33,9 +33,9 @@ export function mountFirstRunModeChoice(container: HTMLElement) {
   card.style.cssText =
     'margin:8px 10px 0;padding:10px 12px;border:1px solid var(--q-link);border-radius:6px;background:var(--q-verylight);color:var(--q-text);display:flex;gap:12px;align-items:center;flex-wrap:wrap;';
   card.innerHTML = `
-    <div style="flex:1;min-width:240px;">
+    <div class="is-9405df2">
       <strong id="folio-first-run-h">Welcome. How much of the toolbar would you like to see?</strong>
-      <div style="font-size:max(12px, calc(12px * var(--q-fs, 1)));color:var(--q-muted);margin-top:2px;">Novice Mode hides advanced buttons on the Library and Reader toolbars. You can switch any time in Configuration (Shift+F1).</div>
+      <div class="is-7528220">Novice Mode hides advanced buttons on the Library and Reader toolbars. You can switch any time in Configuration (Shift+F1).</div>
     </div>
     <button class="aug-small-btn primary" data-first-run="novice">Start in Novice Mode</button>
     <button class="aug-small-btn" data-first-run="expert">Show all tools (Expert)</button>`;
@@ -64,7 +64,7 @@ export function renderApp() {
 
   root.innerHTML = `
     <div class="qiqqa-main-window ${state.qConfig.hideToolbarCaptions ? 'qiqqa-hide-captions' : ''}">
-      <input id="hidden-file-picker" type="file" accept=".pdf,.epub,.bib,.bibtex,.ris,.json,.nbib,.medline,.xml,.txt" multiple style="display:none;" />
+      <input id="hidden-file-picker" type="file" accept=".pdf,.epub,.bib,.bibtex,.ris,.json,.nbib,.medline,.xml,.txt" multiple class="is-6b99de8" />
 
       <!-- Row 1: Classic Qiqqa DualTabbedLayout DockingManager (Home F1 + Libraries + Readers + Tools) -->
       <div class="dtl-root" id="dtl-root"></div>

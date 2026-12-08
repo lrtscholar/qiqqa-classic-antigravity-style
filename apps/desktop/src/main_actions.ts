@@ -34,6 +34,7 @@ import { formatDocBibtex } from './qiqqa_widgets';
 import { describeImport, importBibliographyFiles, importParsedRecords } from './library_import';
 import { openIdentifierLookupDialog } from './identifier_lookup_ui';
 import { findBrowserDuplicateClusters } from './main_library_actions';
+import { doiUrl } from './doi_url';
 
 let ttsTimer: number | null = null;
 let ttsAudioEl: HTMLAudioElement | null = null;
@@ -281,7 +282,7 @@ export async function importSniffCandidateToLibrary(cand: ScholarlySniffCandidat
     work_type: 'journal-article',
     cited_by_count: 0,
     abstract_text: '',
-    url: cand.doi ? `https://doi.org/${cand.doi}` : '',
+    url: doiUrl(cand.doi),
     citekey: cand.citekey,
     bibtex: cand.bibtex || '',
   });
@@ -465,8 +466,15 @@ export async function toggleKokoroReadAloud(doc: DocRecord, fullTextOverride?: s
       stopTimers();
       if (state.tab !== 'reader') shell.renderWorkspace();
     };
-    void ttsAudioEl.play().catch(() => {});
-    setToast(`Reading out loud via local Kokoro TTS (${synth.word_cues.length} word cues)`);
+    const cues = synth.word_cues.length;
+    ttsAudioEl.play().then(
+      () => setToast(`Reading out loud via local Kokoro TTS (${cues} word cues)`),
+      (err: unknown) => {
+        URL.revokeObjectURL(url);
+        stopTimers();
+        setToast(`Could not play the read-aloud audio: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    );
   } else if ('speechSynthesis' in window) {
     const utt = new SpeechSynthesisUtterance(speakText);
     utt.onend = () => {

@@ -9,6 +9,7 @@ import type {
 } from './shelf3d_state';
 import { clamp, deterministicHash, xmlEsc } from './shelf3d_util';
 import { buildYearAxis } from './year_axis';
+import { fetchScholarlyJson } from './scholarly_fetch';
 
 // ============================================================================
 // SECTION C (ENGINE): CITATION GRAPH, CENTRALITY, PATHS, CROSSREF & EXPORTS
@@ -484,15 +485,10 @@ export async function chaseSnowballAndCrossrefWorks(
 
   const works: DiscoveredSnowballWork[] = [];
   try {
-    const ctrl = new AbortController();
-    const timer = window.setTimeout(() => ctrl.abort(), 8000);
-    const resp = await fetch(
+    const json = await fetchScholarlyJson<CrossrefApiMessage>(
       `https://api.crossref.org/works?query=${encodeURIComponent(query)}&rows=12`,
-      { signal: ctrl.signal, headers: { Accept: 'application/json' } }
+      { timeoutMs: 8000 }
     );
-    window.clearTimeout(timer);
-    if (!resp.ok) return { works, query, error: `Crossref answered HTTP ${resp.status}.` };
-    const json = (await resp.json()) as CrossrefApiMessage;
     for (const item of json.message?.items ?? []) {
       const title = (item.title?.[0] || '').replace(/\s+/g, ' ').trim();
       if (!title || existingTitles.has(title.toLowerCase())) continue;

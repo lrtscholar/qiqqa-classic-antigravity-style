@@ -88,7 +88,7 @@ export function renderAcademicOfficeAndStatsLabTab(
               4. PRISMA, Meta-Analysis &amp; StatCheck Lab
             </button>
           </div>
-          <div style="display:flex;align-items:center;gap:6px;">
+          <div class="is-b88d181">
             <button class="aos-btn aos-btn-sm" id="aos-toggle-catalog">
               Feature guide
             </button>
@@ -108,10 +108,10 @@ export function renderAcademicOfficeAndStatsLabTab(
 
         ${
           catalogOpen
-            ? `<div style="padding:10px 14px;background:var(--q-light);border-bottom:1px solid rgba(128,128,128,0.2);max-height:220px;overflow-y:auto;">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+            ? `<div class="is-1028161">
+                <div class="is-71729cd">
                   <strong>Feature guide (${filteredCatalog.length} shown)</strong>
-                  <input class="aos-input" id="aos-cat-q" placeholder="Filter features…" value="${escapeHtml(catalogQuery)}" style="width:240px;"/>
+                  <input class="is-30196da aos-input" id="aos-cat-q" placeholder="Filter features…" value="${escapeHtml(catalogQuery)}"/>
                 </div>
                 <div class="aos-pill-list">
                   ${filteredCatalog

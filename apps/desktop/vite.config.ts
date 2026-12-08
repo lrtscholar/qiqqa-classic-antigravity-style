@@ -31,13 +31,13 @@ export default defineConfig({
           const mod = m[1];
           // Layered so every chunk only imports from layers below it (no circular chunks).
           const layers: [string, string[]][] = [
-            ['shell-core', ['bridge', 'reader_evidence', 'desktop_step', 'copy_text', 'local_store', 'new_id', 'home_counts', 'deep_ocr_core', 'deep_ocr', 'icons', 'data', 'settings', 'html_util', 'style_sheets', 'ui_modal', 'qiqqa_widgets', 'synthetic_pdf', 'theme_and_layout', 'theme_palettes', 'theme_appearance',
+            ['shell-core', ['bridge', 'scholarly_fetch', 'reader_evidence', 'desktop_step', 'copy_text', 'local_store', 'new_id', 'home_counts', 'sample_library', 'deep_ocr_core', 'deep_ocr', 'icons', 'data', 'settings', 'html_util', 'style_sheets', 'doi_url', 'ui_modal', 'qiqqa_widgets', 'synthetic_pdf', 'theme_and_layout', 'theme_palettes', 'theme_appearance',
               'sidebar_layouts', 'adaptive_sidebar_stage', 'quick_appearance_drawer', 'a11y_contrast', 'svg_text_scale', 'crossref_core', 'citation_format',
               'pdf_reader', 'epub_reader', 'office_panes', 'ink', 'discovery', 'scroll_cue',
               'qiqqa_widgets_core', 'qiqqa_lucene_help', 'qiqqa_doc_extra', 'qiqqa_annotation_editor', 'qiqqa_doc_metadata_panel', 'qiqqa_doc_metadata_html',
               'qiqqa_doc_metadata_preview', 'qiqqa_catalog_panels', 'office_models', 'office_word_pane', 'office_sheet_pane',
               'date_local', 'synthetic_pdf_core', 'fit_textarea', 'citation_link', 'weekly_activity',
-              'bib_formats', 'scholarly_fetch', 'citekey_pattern', 'identifier_core', 'library_dupes_core', 'library_view_prefs',
+              'bib_formats', 'citekey_pattern', 'identifier_core', 'library_dupes_core', 'library_view_prefs',
               'suite_loader', 'notion_db_merge', 'year_heatmap', 'home_card_layout', 'home_card_drag', 'home_todo_sync', 'home_hub_panels',
               'clip_stack_core', 'clip_stack_store']],
             ['shell-services', ['journal_alerts', 'research_power_tools', 'home_library_reader_pro', 'suite_catalogs',

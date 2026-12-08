@@ -45,30 +45,30 @@ export function openPopupInCiteModal(
     selIdx = Math.min(Math.max(0, selIdx), Math.max(0, hits.length - 1));
 
     backdrop.innerHTML = `
-      <div class="qiqqa-modal-window" style="width:660px;">
+      <div class="is-90e6742 qiqqa-modal-window">
         <div class="qiqqa-modal-titlebar">
           <span>${icon('quote', 14)} Qiqqa Popup InCite (Ctrl+Shift+Z) — Quick Citation Insertion</span>
           <button class="dtl-tab-close" id="pop-inc-close" aria-label="Close InCite popup" title="Close InCite popup">✕</button>
         </div>
-        <div style="padding:10px;display:flex;flex-direction:column;gap:8px;background:var(--q-light);">
-          <div style="display:flex;gap:6px;align-items:center;">
-            <input id="pop-inc-input" type="text" value="${escapeHtml(query)}" placeholder="Type author, title, year, or @citekey and press Enter..." style="flex:1;padding:6px 8px;border:1px solid var(--q-veryverydark);font-size:13px;" />
-            <label style="display:inline-flex;align-items:center;gap:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
+        <div class="is-0e7a007">
+          <div class="is-25b5288">
+            <input id="pop-inc-input" type="text" value="${escapeHtml(query)}" placeholder="Type author, title, year, or @citekey and press Enter..." class="is-79b228f" />
+            <label class="is-3707422">
               <input type="checkbox" id="pop-inc-narr" ${separateAuthor ? 'checked' : ''} /> Author (Year)
             </label>
           </div>
-          <div style="max-height:280px;overflow-y:auto;border:1px solid var(--q-veryverydark);background:var(--q-surface);">
+          <div class="is-73427bc">
             ${hits
               .map(
                 (d, idx) => `
               <div data-pop-idx="${idx}" style="padding:6px 10px;border-bottom:1px solid var(--q-verydark);cursor:pointer;background:${idx === selIdx ? 'var(--q-verydark)' : 'transparent'};">
-                <div style="font-weight:700;">${escapeHtml(d.title)} (${d.year ?? 'n.d.'})</div>
-                <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(d.authors_display)} · <strong>@${escapeHtml(d.citekey)}</strong></div>
+                <div class="is-e3ec02a">${escapeHtml(d.title)} (${d.year ?? 'n.d.'})</div>
+                <div class="is-775ec20">${escapeHtml(d.authors_display)} · <strong>@${escapeHtml(d.citekey)}</strong></div>
               </div>`
               )
               .join('')}
           </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">
+          <div class="is-e60c021">
             <span>↑/↓ select · Enter insert citation · Esc close</span>
             <button class="aug-small-btn primary" id="pop-inc-go">Insert Selected Citation</button>
           </div>

@@ -166,12 +166,12 @@ export function wireNotionPropertyModal({
   const openAddPropertyModal = () => {
     const backdrop = document.createElement('div');
     backdrop.className = 'fks-modal-backdrop';
-    backdrop.innerHTML = `<div class="fks-modal" style="max-width:460px;">
-      <h3 style="margin-top:0;">⚙️ Add Typed Property to "${escapeHtml(db.name)}"</h3>
-      <div style="display:flex;flex-direction:column;gap:8px;">
-        <label>Property Name<br/><input class="fks-input" id="modal-prop-name" placeholder="e.g. Reviewer Score, ArXiv URL, Days Left" style="width:100%;box-sizing:border-box;" /></label>
+    backdrop.innerHTML = `<div class="is-d84af8f fks-modal">
+      <h3 class="is-d462248">⚙️ Add Typed Property to "${escapeHtml(db.name)}"</h3>
+      <div class="is-be26537">
+        <label>Property Name<br/><input class="is-62e68e0 fks-input" id="modal-prop-name" placeholder="e.g. Reviewer Score, ArXiv URL, Days Left" /></label>
         <label>Property Type<br/>
-          <select class="fks-select" id="modal-prop-type" style="width:100%;">
+          <select class="is-0466783 fks-select" id="modal-prop-type">
             <option value="select">Select (Single Option)</option>
             <option value="status">Status</option>
             <option value="priority">Priority</option>
@@ -185,12 +185,12 @@ export function wireNotionPropertyModal({
           </select>
         </label>
         <label>Select Options (comma-separated, for Select/Status/Priority)<br/>
-          <input class="fks-input" id="modal-prop-opts" aria-label="Options, comma separated" value="Option A, Option B, Option C" style="width:100%;box-sizing:border-box;" />
+          <input class="is-62e68e0 fks-input" id="modal-prop-opts" aria-label="Options, comma separated" value="Option A, Option B, Option C" />
         </label>
         <label>Formula Expression (when Type = Formula)<br/>
-          <input class="fks-input" id="modal-prop-formula" aria-label="Formula" value="daysUntil(Deadline)" style="width:100%;box-sizing:border-box;" />
+          <input class="is-62e68e0 fks-input" id="modal-prop-formula" aria-label="Formula" value="daysUntil(Deadline)" />
         </label>
-        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+        <div class="is-4e6f070">
           <button class="fks-btn" id="modal-prop-cancel">Cancel</button>
           <button class="fks-btn fks-btn-primary" id="modal-prop-save">Add Property</button>
         </div>

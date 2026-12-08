@@ -1,4 +1,5 @@
 // Desktop (Tauri) hydration and daemon events, status-bar fitting, drag-and-drop ingestion and the reading ruler.
+import { newId } from './new_id';
 import { escapeHtml, setToast, state } from './app_state';
 import {
   argbToHex,
@@ -186,6 +187,7 @@ export function bindStatusBarResize() {
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(fitStatusBarByPriority);
   });
+  // Cosmetic re-fit once web fonts load; the bar was already fitted with fallback fonts.
   document.fonts?.ready.then(() => fitStatusBarByPriority()).catch(() => {});
 }
 
@@ -224,7 +226,7 @@ export async function ingestBrowserFileObjects(files: FileList | File[]) {
         failedNames.push(file.name);
       }
     } else {
-      const id = `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const id = newId('local');
       const cleanTitle = file.name.replace(/\.(pdf|epub)$/i, '').replace(/[_-]+/g, ' ');
       const doc: DocRecord = {
         id,
@@ -285,10 +287,10 @@ export function setupGlobalDragAndDrop() {
       ov.className = 'drop-overlay';
       ov.innerHTML = `
         <div class="drop-overlay-card">
-          <div style="font-family:var(--font-serif);font-size:20px;font-weight:600;margin-bottom:6px;">
+          <div class="is-6c07ad2">
             Drop PDFs, EPUBs or bibliography files into Folio Studio
           </div>
-          <div style="font-size:13px;color:var(--ink-secondary);">
+          <div class="is-72626f8">
             ${isTauriRuntime() ? 'PDF and EPUB files are hashed, checked for near-duplicates and indexed.' : 'Files open in this browser session; the desktop app also indexes them.'}
             BibTeX, RIS, CSL-JSON, PubMed (.nbib) and EndNote XML files are imported as references.
           </div>

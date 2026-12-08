@@ -477,6 +477,10 @@ export function ensureShelf3dGalaxyStyles(): void {
     }
     .s3g-book-front.s3g-tilting::after { opacity: 1; }
     .s3g-book-slot.s3g-active .s3g-book-front { box-shadow: 0 22px 44px rgba(0, 0, 0, 0.34); }
+    .s3g-front-label-only .s3g-book-slot:not(.s3g-active) .s3g-title-band,
+    .s3g-front-label-only .s3g-mini-book:not(.s3g-active) .s3g-title-band,
+    .s3g-front-label-only .s3g-book-slot:not(.s3g-active) .s3g-jacket > :not(.s3g-jacket-venue),
+    .s3g-front-label-only .s3g-mini-book:not(.s3g-active) .s3g-jacket > :not(.s3g-jacket-venue) { visibility: hidden; }
     .s3g-size-lbl span { min-width: 3.2em; font-variant-numeric: tabular-nums; }
     @media (prefers-reduced-motion: reduce) {
       .s3g-book-front { transform: none !important; }

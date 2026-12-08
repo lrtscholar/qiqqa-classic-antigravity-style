@@ -246,14 +246,14 @@ export function executeDataviewQueryHtml(
         if (tm) {
           const checked = tm[1].toLowerCase() === 'x';
           taskItems.push(
-            `<li style="margin:3px 0;"><span style="opacity:0.8;">[${checked ? '✓' : ' '}]</span> ${escapeHtml(tm[2])} <a class="fks-wikilink" data-fks-open-note="${escapeHtml(note.id)}">${escapeHtml(note.title)}</a></li>`
+            `<li class="is-060d165"><span class="is-51faa61">[${checked ? '✓' : ' '}]</span> ${escapeHtml(tm[2])} <a class="fks-wikilink" data-fks-open-note="${escapeHtml(note.id)}">${escapeHtml(note.title)}</a></li>`
           );
         }
       }
     }
-    return `<div class="fks-callout" style="border-left-color:var(--q-link,#2c4f9e);">
+    return `<div class="is-c4ad7bb fks-callout">
       <div class="fks-callout-title">📊 Live Dataview TASK (${taskItems.length} tasks)</div>
-      ${taskItems.length ? `<ul style="margin:4px 0 0 18px;padding:0;">${taskItems.join('')}</ul>` : '<div style="color:var(--q-muted);">No matching tasks found.</div>'}
+      ${taskItems.length ? `<ul class="is-a17a8e0">${taskItems.join('')}</ul>` : '<div class="is-81b933e">No matching tasks found.</div>'}
     </div>`;
   }
 
@@ -261,13 +261,13 @@ export function executeDataviewQueryHtml(
     const itemsHtml = filtered
       .map((r) =>
         r.kind === 'note'
-          ? `<li><a class="fks-wikilink" data-fks-open-note="${escapeHtml(r.id)}">${escapeHtml(r.title)}</a> <span style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));">(${escapeHtml(String(r.fields.folder ?? ''))})</span></li>`
-          : `<li><a class="fks-citekey-link" data-fks-open-doc="${escapeHtml(r.id)}">@${escapeHtml(String(r.fields.citekey || r.id.slice(0, 8)))} — ${escapeHtml(r.title)}</a> <span style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));">(${escapeHtml(String(r.fields.year || 'n.d.'))})</span></li>`
+          ? `<li><a class="fks-wikilink" data-fks-open-note="${escapeHtml(r.id)}">${escapeHtml(r.title)}</a> <span class="is-8159b37">(${escapeHtml(String(r.fields.folder ?? ''))})</span></li>`
+          : `<li><a class="fks-citekey-link" data-fks-open-doc="${escapeHtml(r.id)}">@${escapeHtml(String(r.fields.citekey || r.id.slice(0, 8)))} — ${escapeHtml(r.title)}</a> <span class="is-8159b37">(${escapeHtml(String(r.fields.year || 'n.d.'))})</span></li>`
       )
       .join('');
     return `<div class="fks-callout">
       <div class="fks-callout-title">📊 Live Dataview LIST (${filtered.length} results)</div>
-      ${itemsHtml ? `<ul style="margin:4px 0 0 18px;padding:0;">${itemsHtml}</ul>` : '<div style="color:var(--q-muted);">0 matching records.</div>'}
+      ${itemsHtml ? `<ul class="is-a17a8e0">${itemsHtml}</ul>` : '<div class="is-81b933e">0 matching records.</div>'}
     </div>`;
   }
 
@@ -298,7 +298,7 @@ export function executeDataviewQueryHtml(
       const primaryLink =
         r.kind === 'note'
           ? `<a class="fks-wikilink" data-fks-open-note="${escapeHtml(r.id)}">${escapeHtml(r.title)}</a>`
-          : `<a class="fks-citekey-link" data-fks-open-doc="${escapeHtml(r.id)}">@${escapeHtml(String(r.fields.citekey || r.id.slice(0, 8)))}</a> <span style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">${escapeHtml(r.title)}</span>`;
+          : `<a class="fks-citekey-link" data-fks-open-doc="${escapeHtml(r.id)}">@${escapeHtml(String(r.fields.citekey || r.id.slice(0, 8)))}</a> <span class="is-f1974a4">${escapeHtml(r.title)}</span>`;
 
       const tds = effectiveCols
         .map((c) => {
@@ -316,11 +316,11 @@ export function executeDataviewQueryHtml(
     })
     .join('');
 
-  return `<div style="margin:10px 0;">
-    <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);margin-bottom:3px;">📊 Live Dataview TABLE (${filtered.length} rows)</div>
+  return `<div class="is-f4e719a">
+    <div class="is-c846518">📊 Live Dataview TABLE (${filtered.length} rows)</div>
     <table class="fks-table">
       <thead><tr>${ths}</tr></thead>
-      <tbody>${trs || `<tr><td colspan="${effectiveCols.length + 1}" style="color:var(--q-muted);">No matching items for query.</td></tr>`}</tbody>
+      <tbody>${trs || `<tr><td colspan="${effectiveCols.length + 1}" class="is-81b933e">No matching items for query.</td></tr>`}</tbody>
     </table>
   </div>`;
 }

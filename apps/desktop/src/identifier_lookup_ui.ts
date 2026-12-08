@@ -72,7 +72,7 @@ export async function lookupIdentifier(input: string): Promise<{ ok: true; rec: 
   const req = lookupRequest(id);
   let body: string;
   try {
-    body = await fetchScholarlyText(req.url, req.accept);
+    body = await fetchScholarlyText(req.url, { accept: req.accept });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return {

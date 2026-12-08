@@ -159,7 +159,7 @@ export function renderMarkdownWithKatex(md: string): string {
       if (esc.startsWith('### ')) return `<h3>${esc.slice(4)}</h3>`;
       if (esc.startsWith('&gt; ')) return `<blockquote>${esc.slice(5)}</blockquote>`;
       if (esc.startsWith('- ')) return `<li>${esc.slice(2)}</li>`;
-      if (esc.trim() === '') return '<div style="height:8px"></div>';
+      if (esc.trim() === '') return '<div class="is-83ca52e"></div>';
       return `<p>${esc}</p>`;
     })
     .join('\n');

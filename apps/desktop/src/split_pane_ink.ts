@@ -62,7 +62,7 @@ export function mountInkSplitPane(
 
   const renderInkPane = () => {
     controlsEl.innerHTML = `
-      <select class="inline-select" data-inbsel style="max-width:140px;">
+      <select class="is-7a96d9b inline-select" data-inbsel>
         ${ctx.notebooks
           .map(
             (n) =>
@@ -71,39 +71,39 @@ export function mountInkSplitPane(
           .join('')}
       </select>
       <button class="btn" data-iprev aria-label="Previous page" title="Previous page">←</button>
-      <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));">p.${pane.inkPage + 1}</span>
+      <span class="is-849fb24">p.${pane.inkPage + 1}</span>
       <button class="btn" data-inext aria-label="Next page" title="Next page">→</button>
       <button class="btn ${pane.penOnly ? 'btn-primary' : ''}" data-ipenonly title="When ON, only Stylus/Pen writes while finger touches scroll/pan (Palm Rejection)">
         ${pane.penOnly ? 'Pen-Only ON' : 'Pen + Touch'}
       </button>
-      <input type="color" data-icolor value="${penColor}" style="width:26px;height:24px;border:none;background:none;cursor:pointer;" />
+      <input type="color" data-icolor value="${penColor}" class="is-e01f1e7" />
     `;
 
     bodyEl.innerHTML = `
-      <div style="display:flex;flex-direction:column;height:100%;">
-        <div style="display:flex;gap:6px;padding:6px 10px;border-bottom:1px solid var(--border-hairline);background:var(--bg-surface-2);align-items:center;flex-wrap:wrap;">
-          <input class="search-input" data-isearch style="flex:1;min-width:140px;border:1px solid var(--border-hairline);border-radius:4px;padding:4px 8px;font-size:12px;" placeholder="Search handwritten notes & transcripts…" />
+      <div class="is-4d51fc6">
+        <div class="is-7af8bd1">
+          <input class="is-648629c search-input" data-isearch placeholder="Search handwritten notes & transcripts…" />
           <button class="btn" data-isearch-btn>Find Ink</button>
         </div>
         ${
           searchHits.length > 0
-            ? `<div style="padding:6px 10px;background:var(--accent-primary-soft);border-bottom:1px solid var(--border-hairline);display:flex;flex-wrap:wrap;gap:6px;">
+            ? `<div class="is-04a85da">
                 ${searchHits
                   .slice(0, 5)
                   .map(
                     (h) =>
-                      `<button class="btn" data-ijump-nb="${escapeHtml(h.notebook_id)}" data-ijump-pg="${h.page_index}" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:2px 8px;">${escapeHtml(h.notebook_title)} p.${h.page_index + 1}: "${escapeHtml(h.snippet.slice(0, 34))}"</button>`
+                      `<button class="is-4f8a007 btn" data-ijump-nb="${escapeHtml(h.notebook_id)}" data-ijump-pg="${h.page_index}">${escapeHtml(h.notebook_title)} p.${h.page_index + 1}: "${escapeHtml(h.snippet.slice(0, 34))}"</button>`
                   )
                   .join('')}
               </div>`
             : ''
         }
         <div style="flex:1;position:relative;overflow:hidden;touch-action:${pane.penOnly ? 'pan-y pinch-zoom' : 'none'};">
-          <canvas data-icanvas style="width:100%;height:100%;display:block;cursor:crosshair;"></canvas>
+          <canvas data-icanvas class="is-ad29abf"></canvas>
         </div>
-        <div style="display:flex;gap:6px;padding:6px 10px;border-top:1px solid var(--border-hairline);background:var(--bg-surface);align-items:center;">
-          <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);white-space:nowrap;">Index / OCR:</span>
-          <input class="search-input" data-itranscript style="flex:1;border:1px solid var(--border-hairline);border-radius:4px;padding:4px 8px;font-size:12px;" value="${escapeHtml(currentTranscript)}" placeholder="Type keywords or OCR transcript for this ink page so you can retrieve it later…" />
+        <div class="is-e49c8c9">
+          <span class="is-70ebe4b">Index / OCR:</span>
+          <input class="is-f743b16 search-input" data-itranscript value="${escapeHtml(currentTranscript)}" placeholder="Type keywords or OCR transcript for this ink page so you can retrieve it later…" />
           <button class="btn btn-primary" data-isave-tr>Index Page</button>
         </div>
       </div>
