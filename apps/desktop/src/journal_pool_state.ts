@@ -1,0 +1,284 @@
+// Journal Watch local article pool: persisted state, merging fetched works and parsing Crossref payloads.
+
+import { saveLocalJson } from './local_store';
+import {
+  type JournalAlertsPersistedState,
+  type JournalWorkItemDto,
+  lookupCatalogJournal,
+  RESEARCH_FIELDS,
+  type ResearchFieldId,
+} from './journal_catalog';
+
+/**
+ * v1.1.0: the pool starts empty and is filled only with real records from Crossref (desktop: the
+ * Rust fetcher; browser: the polite REST batch). Earlier builds shipped illustrative seed articles
+ * with invented DOIs; those are purged from saved state on load (see `isSyntheticSeedItem`).
+ */
+export const OFFLINE_FLAGSHIP_JOURNAL_SEED: JournalWorkItemDto[] = [];
+
+function isSyntheticSeedItem(it: JournalWorkItemDto): boolean {
+  return (it as { syncSource?: string }).syncSource === 'seed-pool';
+}
+
+const JOURNAL_STORAGE_KEY = 'folio_journal_alerts_v10';
+const LEGACY_JOURNAL_STORAGE_KEY = 'folio_journal_alerts_v7';
+
+const LEGACY_FIELD_MAP: Record<string, ResearchFieldId> = {
+  cs_ai: 'abdc_is',
+  med_bio: 'nature_science',
+  psych_edu: 'abdc_obhr',
+  econ_fin: 'abdc_fin',
+  phys_chem: 'nature_science',
+  soc_law: 'abdc_mgmt',
+  info_bib: 'abdc_ent_ib',
+};
+
+export function normalizeFieldId(fid: string | undefined): ResearchFieldId | 'ALL_FIELDS' | 'saved_alerts' {
+  if (!fid || fid === 'ALL_FIELDS') return 'ALL_FIELDS';
+  if (fid === 'saved_alerts') return 'saved_alerts';
+  if (LEGACY_FIELD_MAP[fid]) return LEGACY_FIELD_MAP[fid];
+  if (RESEARCH_FIELDS.some((f) => f.id === fid)) return fid as ResearchFieldId;
+  return 'ALL_FIELDS';
+}
+
+export function enrichPoolItem(it: JournalWorkItemDto): JournalWorkItemDto {
+  const matched = lookupCatalogJournal(it.issns ?? [], it.venue);
+  return {
+    ...it,
+    rank: it.rank ?? matched?.rank ?? 'ABDC A*',
+    fieldId: it.fieldId ?? matched?.fieldId ?? 'abdc_mgmt',
+    downloadedAtMs: it.downloadedAtMs ?? Date.now(),
+    syncSource: it.syncSource ?? 'seed-pool',
+  };
+}
+
+export function mergeWorksIntoLocalPool(
+  existingPool: JournalWorkItemDto[],
+  incoming: JournalWorkItemDto[],
+  source: 'seed-pool' | 'crossref-live' | 'rust-live'
+): { merged: JournalWorkItemDto[]; addedCount: number } {
+  const byDoi = new Map<string, JournalWorkItemDto>();
+  for (const item of existingPool) {
+    if (!item?.doi) continue;
+    byDoi.set(item.doi.trim().toLowerCase(), enrichPoolItem(item));
+  }
+  let addedCount = 0;
+  for (const raw of incoming) {
+    if (!raw?.doi) continue;
+    const key = raw.doi.trim().toLowerCase();
+    const enriched = enrichPoolItem({
+      ...raw,
+      syncSource: source,
+      downloadedAtMs: raw.downloadedAtMs ?? Date.now(),
+    });
+    if (!byDoi.has(key)) {
+      addedCount++;
+      byDoi.set(key, enriched);
+    } else {
+      const prev = byDoi.get(key)!;
+      byDoi.set(key, {
+        ...prev,
+        cited_by_count: Math.max(prev.cited_by_count || 0, enriched.cited_by_count || 0),
+        abstract_text: prev.abstract_text || enriched.abstract_text,
+      });
+    }
+  }
+  const merged = Array.from(byDoi.values()).sort((a, b) =>
+    (b.published_date || String(b.year ?? '')).localeCompare(
+      a.published_date || String(a.year ?? '')
+    )
+  );
+  return { merged: merged.slice(0, 1200), addedCount };
+}
+
+export function loadJournalAlertsState(): JournalAlertsPersistedState {
+  const def: JournalAlertsPersistedState = {
+    activeFieldId: 'ALL_FIELDS',
+    selectedJournalIssn: '',
+    activeAlertId: '',
+    rankFilter: 'ALL',
+    statusFilter: 'all',
+    yearMinFilter: 0,
+    minCitationsFilter: 0,
+    searchQuery: '',
+    sortBy: 'published',
+    subView: 'stream',
+    subscribedFieldIds: ['nature_science', 'abdc_mgmt', 'abdc_fin', 'abdc_econ', 'abdc_is'],
+    savedAlerts: [],
+    watchedAuthors: [],
+    readDois: [],
+    starredDois: [],
+    dismissedDois: [],
+    localPool: [],
+    lastPoolSyncMs: 0,
+    lastSyncAddedCount: 0,
+    lastSyncSource: 'seed-pool',
+    cachedFeeds: {},
+  };
+
+  try {
+    const raw =
+      localStorage.getItem(JOURNAL_STORAGE_KEY) ?? localStorage.getItem(LEGACY_JOURNAL_STORAGE_KEY);
+    if (!raw) return def;
+    const parsed = JSON.parse(raw) as Partial<JournalAlertsPersistedState>;
+    const legacyFeedItems: JournalWorkItemDto[] = [];
+    if (parsed.cachedFeeds) {
+      for (const entry of Object.values(parsed.cachedFeeds)) {
+        if (Array.isArray(entry?.items)) legacyFeedItems.push(...entry.items);
+      }
+    }
+    const basePool = (Array.isArray(parsed.localPool) ? parsed.localPool : []).filter((it) => !isSyntheticSeedItem(it));
+    const { merged } = mergeWorksIntoLocalPool(
+      basePool,
+      legacyFeedItems.filter((it) => !isSyntheticSeedItem(it)),
+      parsed.lastSyncSource ?? 'seed-pool'
+    );
+    const subIds = Array.isArray(parsed.subscribedFieldIds)
+      ? parsed.subscribedFieldIds
+          .map((id) => normalizeFieldId(id))
+          .filter((x): x is ResearchFieldId => x !== 'ALL_FIELDS' && x !== 'saved_alerts')
+      : def.subscribedFieldIds;
+
+    return {
+      ...def,
+      ...parsed,
+      activeFieldId: normalizeFieldId(parsed.activeFieldId as string | undefined),
+      subscribedFieldIds: subIds.length > 0 ? Array.from(new Set(subIds)) : def.subscribedFieldIds,
+      savedAlerts: Array.isArray(parsed.savedAlerts) ? parsed.savedAlerts : def.savedAlerts,
+      watchedAuthors: Array.isArray(parsed.watchedAuthors)
+        ? parsed.watchedAuthors
+        : def.watchedAuthors,
+      readDois: Array.isArray(parsed.readDois) ? parsed.readDois.slice(-3000) : [],
+      starredDois: Array.isArray(parsed.starredDois) ? parsed.starredDois.slice(-1000) : [],
+      dismissedDois: Array.isArray(parsed.dismissedDois) ? parsed.dismissedDois.slice(-1000) : [],
+      localPool: merged,
+      cachedFeeds: parsed.cachedFeeds ?? {},
+    };
+  } catch {
+    return def;
+  }
+}
+
+export function saveJournalAlertsState(st: JournalAlertsPersistedState) {
+  saveLocalJson(JOURNAL_STORAGE_KEY, st, 'the journal watch list and saved articles');
+}
+
+function cleanCrossrefTextTs(raw: string, stripAbstractPrefix = false): string {
+  if (!raw) return '';
+  let txt = raw
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#8211;|&#x2013;/gi, '–')
+    .replace(/&#8212;|&#x2014;/gi, '—')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (stripAbstractPrefix && /^abstract[:\s]/i.test(txt)) {
+    txt = txt.replace(/^abstract[:\s]+/i, '').trim();
+  }
+  return txt;
+}
+
+export function parseCrossrefWebviewPayload(json: unknown): JournalWorkItemDto[] {
+  const msg = (json as { message?: { items?: Record<string, unknown>[] } })?.message;
+  if (!msg || !Array.isArray(msg.items)) return [];
+  const out: JournalWorkItemDto[] = [];
+  const used = new Set<string>();
+
+  for (const it of msg.items) {
+    const titleArr = Array.isArray(it.title) ? it.title : [];
+    const title = cleanCrossrefTextTs(String(titleArr[0] ?? ''));
+    const lower = title.toLowerCase();
+    if (
+      !title ||
+      [
+        'issue information',
+        'front matter',
+        'back matter',
+        'masthead',
+        'table of contents',
+        'editorial board',
+        'contents',
+        'erratum',
+        'corrigendum',
+      ].includes(lower)
+    ) {
+      continue;
+    }
+    const doi = String(it.DOI ?? '').trim();
+    if (!doi) continue;
+
+    const rawAuthors = Array.isArray(it.author) ? (it.author as Record<string, unknown>[]) : [];
+    const authors = rawAuthors
+      .map((a) => {
+        const fam = String(a.family ?? '').trim();
+        const giv = String(a.given ?? '').trim();
+        return fam && giv ? `${fam}, ${giv}` : fam || String(a.name ?? '').trim();
+      })
+      .filter(Boolean);
+    const authors_display = authors.length > 0 ? authors.join('; ') : 'Unknown authors';
+
+    let year: number | null = null;
+    let published_date = '';
+    for (const k of ['published', 'published-online', 'published-print', 'issued']) {
+      const dp = (it[k] as { 'date-parts'?: number[][] } | undefined)?.['date-parts'];
+      if (Array.isArray(dp) && Array.isArray(dp[0]) && typeof dp[0][0] === 'number') {
+        year = dp[0][0];
+        const m = String(dp[0][1] ?? 1).padStart(2, '0');
+        const d = String(dp[0][2] ?? 1).padStart(2, '0');
+        published_date = dp[0].length >= 3 ? `${year}-${m}-${d}` : `${year}-${m}`;
+        break;
+      }
+    }
+
+    const ctArr = Array.isArray(it['container-title']) ? it['container-title'] : [];
+    const venue = cleanCrossrefTextTs(String(ctArr[0] ?? ''));
+    const issns = Array.isArray(it.ISSN) ? it.ISSN.map(String) : [];
+    const abstract_text = cleanCrossrefTextTs(String(it.abstract ?? ''), true);
+    const cited_by_count = Number(it['is-referenced-by-count'] ?? 0) || 0;
+
+    const firstFam = (authors[0] ?? 'author')
+      .split(',')[0]
+      .replace(/[^a-zA-Z0-9]/g, '')
+      .toLowerCase();
+    const firstWord =
+      title
+        .split(/[^a-zA-Z0-9]+/)
+        .find((w) => w.length > 3)
+        ?.toLowerCase() ?? 'paper';
+    let citekey = `${firstFam || 'ref'}${year ?? 2026}${firstWord}`;
+    let suffix = 98;
+    while (used.has(citekey)) {
+      citekey = `${firstFam}${year ?? 2026}${firstWord}${String.fromCharCode(suffix++)}`;
+    }
+    used.add(citekey);
+
+    const matched = lookupCatalogJournal(issns, venue);
+    const bibtex = `@article{${citekey},\n  title = {${title}},\n  author = {${authors.join(' and ')}},\n  year = {${year ?? 2026}},\n  journal = {${venue || matched?.title || 'Journal'}},\n  doi = {${doi}}\n}`;
+
+    out.push({
+      doi,
+      title,
+      authors,
+      authors_display,
+      year,
+      published_date,
+      venue: venue || matched?.title || 'Journal Article',
+      issns: issns.length > 0 ? issns : matched ? [matched.issn] : [],
+      abstract_text,
+      url: String(it.URL ?? `https://doi.org/${doi}`),
+      work_type: String(it.type ?? 'journal-article'),
+      cited_by_count,
+      citekey,
+      bibtex,
+      rank: matched?.rank ?? 'ABDC A*',
+      fieldId: matched?.fieldId ?? 'abdc_mgmt',
+      downloadedAtMs: Date.now(),
+      syncSource: 'crossref-live',
+    });
+  }
+  return out;
+}
