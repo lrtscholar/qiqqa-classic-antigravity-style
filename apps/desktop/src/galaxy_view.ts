@@ -1,5 +1,4 @@
 // Citation Galaxy UI: galaxy, co-authorship, heatmap, snowballing and paths.
-import type { DocRecord } from './bridge';
 import {
   buildDirectCitationEdges,
   buildGexfXml,
@@ -8,11 +7,9 @@ import {
   chaseSnowballAndCrossrefWorks,
   computeCentralityAnalytics,
   computeDerivedModeEdges,
-  edgeRelationColor,
   findShortestCitationPath,
 } from './galaxy_engine';
-import type { DiscoveredSnowballWork, PaperCentralityRow, PaperRoleBadge } from './galaxy_engine';
-import { extractDocTokens } from './shelf3d_landscape';
+import type { DiscoveredSnowballWork, PaperRoleBadge } from './galaxy_engine';
 import { saveState } from './shelf3d_state';
 import type {
   CitationNetworkMode,
@@ -21,8 +18,9 @@ import type {
   Shelf3dGalaxyState,
 } from './shelf3d_state';
 import type { Shelf3dGalaxyCtx } from './shelf3d_types';
-import { clamp, downloadDataUrl, downloadTextFile, effectiveDoc, esc, xmlEsc } from './shelf3d_util';
-import { buildYearAxis } from './year_axis';
+import { clamp, downloadDataUrl, downloadTextFile, effectiveDoc, esc } from './shelf3d_util';
+import { drawCitationTimelineMap, roleStrokeColor } from './galaxy_view_timeline';
+import { drawCoauthorshipNetwork, drawKeywordHeatmap } from './galaxy_view_networks';
 
 // ============================================================================
 // SECTION C (UI): CITATION GALAXY, CO-AUTHORSHIP, HEATMAP, SNOWBALL & PATHS
@@ -65,20 +63,6 @@ function roleBadgeStyle(role: PaperRoleBadge): string {
   return `background:color-mix(in srgb, ${c} 16%, var(--q-surface));color:var(--q-text);border-color:${c};`;
 }
 
-function roleStrokeColor(role: PaperRoleBadge): string {
-  switch (role) {
-    case 'Seminal Root':
-      return '#d97706';
-    case 'Research Frontier':
-      return '#16a34a';
-    case 'Structural Bridge':
-      return '#9333ea';
-    case 'Isolated':
-      return '#64748b';
-    default:
-      return '#2563eb';
-  }
-}
 
 function exportSvgElementAsPng(svgEl: SVGSVGElement, filename: string, onToast: (m: string) => void): void {
   const serializer = new XMLSerializer();
@@ -231,382 +215,25 @@ export function renderCitationGalaxySubTab(
   });
 
   if (state.citMode === 'coauthorship') {
-    // Co-Authorship Collaboration Network SVG
-    const authorDocs = new Map<string, DocRecord[]>();
-    const coEdges = new Map<string, { a: string; b: string; count: number }>();
-    for (const d of visibleDocs) {
-      const authors = d.authors_display
-        .split(/;|\band\b/i)
-        .map((s) => s.trim())
-        .filter((s) => s.length > 1);
-      for (const a of authors) {
-        const list = authorDocs.get(a) ?? [];
-        list.push(d);
-        authorDocs.set(a, list);
-      }
-      for (let i = 0; i < authors.length; i++) {
-        for (let j = i + 1; j < authors.length; j++) {
-          const [x, y] = authors[i] < authors[j] ? [authors[i], authors[j]] : [authors[j], authors[i]];
-          const k = `${x}||${y}`;
-          const prev = coEdges.get(k);
-          coEdges.set(k, { a: x, b: y, count: (prev?.count ?? 0) + 1 });
-        }
-      }
-    }
-    const authorsList = [...authorDocs.entries()].slice(0, 28);
-    const coords = new Map<string, [number, number]>();
-    authorsList.forEach(([name], idx) => {
-      const ang = (idx / Math.max(1, authorsList.length)) * Math.PI * 2 - Math.PI / 2;
-      const ring = idx % 2 === 0 ? 148 : 96;
-      coords.set(name, [svgW / 2 + Math.cos(ang) * ring * 1.65, svgH / 2 + Math.sin(ang) * ring]);
-    });
-
-    let inner = `<text x="18" y="24" fill="var(--q-muted)" font-size="12" font-weight="700">Co-Authorship Collaboration Network (${authorsList.length} scholars · ${coEdges.size} co-author ties)</text>`;
-    for (const ce of coEdges.values()) {
-      const p1 = coords.get(ce.a);
-      const p2 = coords.get(ce.b);
-      if (!p1 || !p2) continue;
-      inner += `<line x1="${p1[0].toFixed(1)}" y1="${p1[1].toFixed(1)}" x2="${p2[0].toFixed(1)}" y2="${p2[1].toFixed(1)}" stroke="#4f46e5" stroke-opacity="0.58" stroke-width="${(1.4 + ce.count * 1.1).toFixed(1)}" />`;
-    }
-    for (const [name, pDocs] of authorsList) {
-      const pt = coords.get(name)!;
-      const r = 7 + Math.min(10, pDocs.length * 2.5);
-      inner += `
-        <g class="s3g-coauthor-node" data-doc-id="${esc(pDocs[0].id)}" style="cursor:pointer;">
-          <circle cx="${pt[0].toFixed(1)}" cy="${pt[1].toFixed(1)}" r="${r}" fill="#4f46e5" stroke="#ffffff" stroke-width="1.8"/>
-          <text x="${pt[0].toFixed(1)}" y="${(pt[1] + r + 12).toFixed(1)}" text-anchor="middle" fill="var(--q-text)" font-size="10.5" font-weight="600">${xmlEsc(name.slice(0, 22))} (${pDocs.length})</text>
-        </g>
-      `;
-    }
-    svg.innerHTML = inner;
-    svg.querySelectorAll<SVGGElement>('.s3g-coauthor-node').forEach((gEl) => {
-      gEl.addEventListener('click', () => {
-        const id = gEl.dataset.docId;
-        if (id) {
-          state.selectedCitDocId = id;
-          saveState(state);
-          onFullRerender();
-        }
-      });
-    });
+    drawCoauthorshipNetwork({ onFullRerender, state, svg, svgH, svgW, visibleDocs });
   } else if (state.citMode === 'keyword_heatmap') {
-    // VOSviewer Keyword Co-Occurrence Matrix & Thermal Heatmap
-    const kwCounts = new Map<string, number>();
-    const docKws = new Map<string, Set<string>>();
-    for (const d of visibleDocs) {
-      const kws = new Set<string>(
-        [...d.tags, ...d.auto_tags].map((t) => t.toLowerCase().trim()).filter(Boolean)
-      );
-      if (kws.size === 0) {
-        for (const [tk] of [...extractDocTokens(d).entries()].slice(0, 4)) kws.add(tk);
-      }
-      docKws.set(d.id, kws);
-      for (const k of kws) kwCounts.set(k, (kwCounts.get(k) ?? 0) + 1);
-    }
-    const topKws = [...kwCounts.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 10)
-      .map(([k]) => k);
-    const m = Math.max(1, topKws.length);
-    const gridLeft = 175;
-    const gridTop = 78;
-    const cellW = Math.min(54, (svgW - gridLeft - 40) / m);
-    const cellH = Math.min(31, (svgH - gridTop - 24) / m);
-
-    let maxCo = 1;
-    const mat: number[][] = Array.from({ length: m }, () => new Array<number>(m).fill(0));
-    for (let i = 0; i < m; i++) {
-      for (let j = 0; j < m; j++) {
-        let cnt = 0;
-        for (const d of visibleDocs) {
-          const s = docKws.get(d.id)!;
-          if (s.has(topKws[i]) && s.has(topKws[j])) cnt++;
-        }
-        mat[i][j] = cnt;
-        if (cnt > maxCo) maxCo = cnt;
-      }
-    }
-
-    let inner = `<text x="18" y="24" fill="var(--q-muted)" font-size="12" font-weight="700">VOSviewer Keyword Co-Occurrence Matrix &amp; Density Heatmap (Click any cell to filter/open paper)</text>`;
-    topKws.forEach((kw, idx) => {
-      const cx = gridLeft + idx * cellW + cellW / 2;
-      const cy = gridTop + idx * cellH + cellH / 2 + 4;
-      inner += `<text x="${(gridLeft - 8).toFixed(1)}" y="${cy.toFixed(1)}" text-anchor="end" fill="var(--q-text)" font-size="10.5" font-weight="600">${xmlEsc(kw.slice(0, 20))}</text>`;
-      inner += `<text x="${cx.toFixed(1)}" y="${(gridTop - 8).toFixed(1)}" text-anchor="start" transform="rotate(-28 ${cx.toFixed(1)} ${(gridTop - 8).toFixed(1)})" fill="var(--q-text)" font-size="10" font-weight="600">${xmlEsc(kw.slice(0, 16))}</text>`;
-    });
-
-    for (let i = 0; i < m; i++) {
-      for (let j = 0; j < m; j++) {
-        const val = mat[i][j];
-        const ratio = val / maxCo;
-        const fill =
-          val === 0
-            ? 'rgba(148,163,184,0.12)'
-            : `rgba(${Math.round(37 + ratio * 198)}, ${Math.round(99 + (1 - ratio) * 90)}, ${Math.round(235 - ratio * 185)}, ${(0.25 + ratio * 0.72).toFixed(2)})`;
-        const rx = gridLeft + j * cellW;
-        const ry = gridTop + i * cellH;
-        inner += `
-          <g class="s3g-kw-cell" data-kwa="${esc(topKws[i])}" data-kwb="${esc(topKws[j])}" style="cursor:pointer;">
-            <rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${(cellW - 2).toFixed(1)}" height="${(cellH - 2).toFixed(1)}" rx="3" fill="${fill}" stroke="var(--q-veryverydark)" stroke-width="0.6"/>
-            <text x="${(rx + cellW / 2 - 1).toFixed(1)}" y="${(ry + cellH / 2 + 3).toFixed(1)}" text-anchor="middle" fill="${ratio > 0.55 ? '#ffffff' : 'var(--q-text)'}" font-size="10" font-weight="700">${val}</text>
-          </g>
-        `;
-      }
-    }
-    svg.innerHTML = inner;
-    svg.querySelectorAll<SVGGElement>('.s3g-kw-cell').forEach((cell) => {
-      cell.addEventListener('click', () => {
-        const ka = cell.dataset.kwa || '';
-        const kb = cell.dataset.kwb || '';
-        const hit = visibleDocs.find((d) => {
-          const s = docKws.get(d.id)!;
-          return s.has(ka) && s.has(kb);
-        });
-        if (hit) {
-          state.selectedCitDocId = hit.id;
-          saveState(state);
-          ctx.onToast(`Selected "${hit.title.slice(0, 44)}…" for co-occurring [${ka} × ${kb}]`);
-          onFullRerender();
-        }
-      });
-    });
+    drawKeywordHeatmap({ ctx, onFullRerender, state, svg, svgH, svgW, visibleDocs });
   } else {
-    // Litmaps Chronological Citation Timeline + Bezier Directed/Coupling/Co-Citation Arcs
-    const rowById = new Map(centralityRows.map((r) => [r.doc.id, r]));
-
-    // Nodes keep their year (x) and connectivity (y) positions, then a short relaxation pass pushes
-    // apart circles that would overlap (papers from the same year with similar degree).
-    const nodeRadius = (r: PaperCentralityRow) => clamp(7 + (r.inDegree + r.outDegree) * 1.9 + r.pagerank * 14, 7.5, 20);
-    const relaxed = new Map<string, [number, number]>();
-    for (const r of centralityRows) {
-      relaxed.set(r.doc.id, [padL + r.xNorm * (svgW - padL - padR), svgH - padB - r.yNorm * (svgH - padT - padB)]);
-    }
-    // The gap leaves room for the selection and seed rings (up to 5px each) plus clear space.
-    for (let iter = 0; iter < 150; iter++) {
-      let moved = false;
-      for (let a = 0; a < centralityRows.length; a++) {
-        for (let b = a + 1; b < centralityRows.length; b++) {
-          const pa = relaxed.get(centralityRows[a].doc.id)!;
-          const pb = relaxed.get(centralityRows[b].doc.id)!;
-          const minD = nodeRadius(centralityRows[a]) + nodeRadius(centralityRows[b]) + 18;
-          const dx = pb[0] - pa[0];
-          const dy = pb[1] - pa[1];
-          const d = Math.hypot(dx, dy);
-          if (d >= minD) continue;
-          moved = true;
-          const push = (minD - d) / 2 + 0.5;
-          const ux = d > 0.01 ? dx / d : 0;
-          const uy = d > 0.01 ? dy / d : 1;
-          pa[0] -= ux * push * 0.4;
-          pb[0] += ux * push * 0.4;
-          pa[1] -= uy * push;
-          pb[1] += uy * push;
-        }
-      }
-      for (const p of relaxed.values()) {
-        p[0] = clamp(p[0], padL, svgW - padR);
-        p[1] = clamp(p[1], padT + 14, svgH - padB - 6);
-      }
-      if (!moved) break;
-    }
-    const nodeScreenPos = (r: PaperCentralityRow): [number, number] => {
-      const p = relaxed.get(r.doc.id);
-      return p ? [p[0], p[1]] : [padL + r.xNorm * (svgW - padL - padR), svgH - padB - r.yNorm * (svgH - padT - padB)];
-    };
-
-    let defs = `<defs>
-      <marker id="s3g-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-        <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
-      </marker>
-      <marker id="s3g-arrow-gold" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-        <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b"/>
-      </marker>
-    </defs>`;
-
-    // Chronological X-Axis Year Gridlines
-    let gridSvg = '';
-    // Gridlines at the papers' own years, matching the ordinal x positions of the nodes.
-    const gridAxis = buildYearAxis(visibleDocs.map((d) => d.year));
-    const tickYears = gridAxis.years.length > 1 ? gridAxis.ticks(Math.max(3, Math.floor((svgW - padL - padR) / 90))) : [];
-    for (const yrVal of tickYears) {
-      const frac = 0.04 + gridAxis.position(yrVal) * 0.92;
-      const gx = padL + frac * (svgW - padL - padR);
-      gridSvg += `<line x1="${gx.toFixed(1)}" y1="${padT}" x2="${gx.toFixed(1)}" y2="${svgH - padB}" stroke="var(--q-veryverydark)" stroke-opacity="0.28" stroke-dasharray="3 3"/>`;
-      gridSvg += `<text x="${gx.toFixed(1)}" y="${svgH - 14}" text-anchor="middle" fill="var(--q-muted)" font-size="10.5" font-weight="600">${yrVal}</text>`;
-    }
-    // The x axis is ordinal (each paper year gets an equal step), so say so and mark every skipped span with an axis break.
-    if (gridAxis.years.length > 1) {
-      const axisY = svgH - padB;
-      const xOf = (yr: number) => padL + (0.04 + gridAxis.position(yr) * 0.92) * (svgW - padL - padR);
-      gridSvg += `<line x1="${padL.toFixed(1)}" y1="${axisY}" x2="${(svgW - padR).toFixed(1)}" y2="${axisY}" stroke="var(--q-muted)" stroke-width="1"/>`;
-      for (let i = 0; i + 1 < gridAxis.years.length; i++) {
-        if (gridAxis.years[i + 1] - gridAxis.years[i] <= 1) continue;
-        const bx = (xOf(gridAxis.years[i]) + xOf(gridAxis.years[i + 1])) / 2;
-        gridSvg += `<rect x="${(bx - 5).toFixed(1)}" y="${axisY - 6}" width="10" height="12" fill="var(--q-surface)"/>`;
-        gridSvg += `<path d="M ${(bx - 6).toFixed(1)} ${axisY + 5} L ${(bx - 2).toFixed(1)} ${axisY - 5} M ${(bx + 2).toFixed(1)} ${axisY + 5} L ${(bx + 6).toFixed(1)} ${axisY - 5}" stroke="var(--q-muted)" stroke-width="1.3" fill="none"><title>${gridAxis.years[i + 1] - gridAxis.years[i] - 1} year(s) skipped</title></path>`;
-      }
-    }
-    gridSvg += `<text x="16" y="20" fill="var(--q-muted)" font-size="11" font-weight="700">${
-      state.citMode === 'direct'
-        ? `${visibleDocs.length} papers · ${modeEdges.filter((e) => e.relation !== 'topic').length} citations found in text · ${modeEdges.filter((e) => e.relation === 'topic').length} dashed topic links (inferred)`
-        : `Citation timeline (${esc(state.citMode)} · ${visibleDocs.length} papers, ${modeEdges.length} links)`
-    }</text>`;
-    const yAxisLabel =
-      ({ connectivity: 'Links (in + out)', pagerank: 'PageRank', betweenness: 'Betweenness', rating: 'Your rating' } as Record<string, string>)[
-        state.citYAxis
-      ] ?? 'Score';
-    const yMidAxis = (padT + svgH - padB) / 2;
-    gridSvg += `<line x1="${padL - 18}" y1="${padT + 4}" x2="${padL - 18}" y2="${svgH - padB}" stroke="var(--q-muted)" stroke-width="1"/>`;
-    gridSvg += `<text x="${padL - 22}" y="${padT + 14}" text-anchor="end" fill="var(--q-muted)" font-size="11" font-weight="600">High</text>`;
-    gridSvg += `<text x="${padL - 22}" y="${svgH - padB}" text-anchor="end" fill="var(--q-muted)" font-size="11" font-weight="600">Low</text>`;
-    gridSvg += `<text x="14" y="${yMidAxis}" text-anchor="middle" fill="var(--q-muted)" font-size="11" font-weight="700" transform="rotate(-90 14 ${yMidAxis})">${esc(yAxisLabel)} ↑</text>`;
-
-    // Curved Bezier Citation / Coupling Arcs
-    let edgesSvg = '';
-    for (const e of modeEdges) {
-      const rSrc = rowById.get(e.src);
-      const rDst = rowById.get(e.dst);
-      if (!rSrc || !rDst) continue;
-      const [cx1, cy1] = nodeScreenPos(rSrc);
-      const [cx2, cy2] = nodeScreenPos(rDst);
-      const mx = (cx1 + cx2) / 2;
-      const arcLift = Math.min(72, Math.max(22, Math.abs(cx2 - cx1) * 0.19));
-      const my = (cy1 + cy2) / 2 - arcLift;
-      // Start and end the arc on each node's rim (not its centre) so arrowheads stay visible.
-      const rim = (px: number, py: number, towardX: number, towardY: number, rad: number): [number, number] => {
-        const dx = towardX - px;
-        const dy = towardY - py;
-        const d = Math.hypot(dx, dy) || 1;
-        return [px + (dx / d) * rad, py + (dy / d) * rad];
-      };
-      const [x1, y1] = rim(cx1, cy1, mx, my, nodeRadius(rSrc) + 1);
-      const [x2, y2] = rim(cx2, cy2, mx, my, nodeRadius(rDst) + 3);
-      const onShortest = activePath?.edgeIds.has(e.id) ?? false;
-      const stroke = onShortest ? '#f59e0b' : edgeRelationColor(e.relation);
-      const sw = onShortest ? 3.4 : clamp(1.2 + e.weight * 0.45, 1.2, 3.0);
-      const opacity = activePath ? (onShortest ? '1' : '0.22') : '0.68';
-      const isTopic = e.relation === 'topic';
-      const marker =
-        state.citMode === 'direct' && !isTopic
-          ? onShortest
-            ? 'marker-end="url(#s3g-arrow-gold)"'
-            : 'marker-end="url(#s3g-arrow)"'
-          : '';
-      edgesSvg += `<path d="M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="${stroke}" stroke-width="${sw.toFixed(1)}" stroke-opacity="${opacity}" ${isTopic ? 'stroke-dasharray="5 4"' : ''} ${marker}><title>${xmlEsc(`${rSrc.doc.citekey} -> ${rDst.doc.citekey} [${e.relation}] ${e.note}`)}</title></path>`;
-    }
-
-    // Paper Nodes
-    let nodesSvg = '';
-    // Collision-aware label placement: labels avoid other labels and every node circle. Each label
-    // tries above, below, right, left, then stepped offsets; if no slot is free it is omitted and the
-    // node keeps its hover title with the full reference.
-    type Box = { x0: number; x1: number; y0: number; y1: number; owner: string };
-    const radOf = nodeRadius;
-    const obstacles: Box[] = centralityRows.map((r) => {
-      const [cx, cy] = nodeScreenPos(r);
-      const rad = radOf(r) + 2;
-      return { x0: cx - rad, x1: cx + rad, y0: cy - rad, y1: cy + rad, owner: r.doc.id };
-    });
-    const labelPos = new Map<string, { x: number; y: number; anchor: 'middle' | 'start' | 'end' }>();
-    const labelOrder = [...centralityRows].sort((a, b) => b.pagerank - a.pagerank);
-    for (const r of labelOrder) {
-      const [cx, cy] = nodeScreenPos(r);
-      const rad = radOf(r);
-      const text = `${r.doc.authors_display.split(/[;,]/)[0].slice(0, 14)} (${r.doc.year ?? 'n.d.'})`;
-      const w = text.length * 5.9 + 6;
-      const h = 12;
-      const cands: { x: number; y: number; anchor: 'middle' | 'start' | 'end' }[] = [
-        { x: cx, y: cy - rad - 5, anchor: 'middle' },
-        { x: cx, y: cy + rad + 13, anchor: 'middle' },
-        { x: cx + rad + 5, y: cy + 4, anchor: 'start' },
-        { x: cx - rad - 5, y: cy + 4, anchor: 'end' },
-        { x: cx, y: cy - rad - 19, anchor: 'middle' },
-        { x: cx, y: cy + rad + 27, anchor: 'middle' },
-        { x: cx + rad + 5, y: cy - rad - 5, anchor: 'start' },
-        { x: cx - rad - 5, y: cy - rad - 5, anchor: 'end' },
-        { x: cx + rad + 5, y: cy + rad + 13, anchor: 'start' },
-        { x: cx - rad - 5, y: cy + rad + 13, anchor: 'end' },
-        { x: cx, y: cy - rad - 33, anchor: 'middle' },
-        { x: cx, y: cy + rad + 41, anchor: 'middle' },
-      ];
-      for (const c of cands) {
-        const x0 = c.anchor === 'middle' ? c.x - w / 2 : c.anchor === 'start' ? c.x : c.x - w;
-        const box: Box = { x0, x1: x0 + w, y0: c.y - h + 2, y1: c.y + 2, owner: r.doc.id };
-        if (box.y0 < padT - 4 || box.y1 > svgH - padB + 4 || box.x0 < 2 || box.x1 > svgW - 2) continue;
-        const hit = obstacles.some(
-          (b) => !(b.owner === r.doc.id && b.y1 - b.y0 > h) && box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0
-        );
-        if (!hit) {
-          obstacles.push(box);
-          labelPos.set(r.doc.id, c);
-          break;
-        }
-      }
-    }
-    for (const r of centralityRows) {
-      const [cx, cy] = nodeScreenPos(r);
-      const deg = r.inDegree + r.outDegree;
-      const rad = clamp(7 + deg * 1.9 + r.pagerank * 14, 7.5, 20);
-      const isSelected = state.selectedCitDocId === r.doc.id;
-      const isSeed = state.seedDocIds.includes(r.doc.id);
-      const onPath = activePath?.nodeIds.includes(r.doc.id) ?? false;
-      const fill = onPath ? '#f59e0b' : roleStrokeColor(r.role);
-      const ringStroke = isSelected ? '#facc15' : isSeed ? '#ec4899' : '#ffffff';
-      const ringW = isSelected || onPath ? 3.2 : isSeed ? 2.6 : 1.6;
-      const shortLabel = `${r.doc.authors_display.split(/[;,]/)[0].slice(0, 14)} (${r.doc.year ?? 'n.d.'})`;
-
-      nodesSvg += `
-        <g class="s3g-cit-node" data-doc-id="${esc(r.doc.id)}" style="cursor:pointer;">
-          <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${rad.toFixed(1)}" fill="${fill}" fill-opacity="0.88" stroke="${ringStroke}" stroke-width="${ringW}"/>
-          ${(() => {
-            const lp = labelPos.get(r.doc.id);
-            return lp
-              ? `<text class="s3g-node-label" data-pr="${r.pagerank.toFixed(6)}" x="${lp.x.toFixed(1)}" y="${lp.y.toFixed(1)}" text-anchor="${lp.anchor}" fill="var(--q-text)" font-size="10" font-weight="700" stroke="var(--q-surface, var(--q-verylight))" stroke-width="3" stroke-linejoin="round" paint-order="stroke">${xmlEsc(shortLabel)}</text>`
-              : '';
-          })()}
-          <title>${xmlEsc(`${r.doc.title} [${r.role}] · In:${r.inDegree} Out:${r.outDegree} PR:${r.pagerank.toFixed(3)}`)}</title>
-        </g>
-      `;
-    }
-
-    // Legend sits in HTML under the map so it wraps instead of crowding at narrow widths.
-    const legendEl = document.createElement('div');
-    legendEl.className = 's3g-cit-legend';
-    legendEl.setAttribute('aria-label', 'Node roles');
-    legendEl.innerHTML = [
-      ['#d97706', 'Seminal Root', false],
-      ['#16a34a', 'Frontier', false],
-      ['#9333ea', 'Bridge', false],
-      ['#2563eb', 'Core', false],
-      ['#64748b', 'Isolated', false],
-      ['#ec4899', 'Snowball Seed', true],
-    ]
-      .map(
-        ([c, label, ring]) =>
-          `<span class="s3g-cit-legend-item"><span class="s3g-cit-legend-dot" style="${ring ? `border:2px solid ${c};background:transparent;` : `background:${c};`}"></span>${label}</span>`
-      )
-      .join('') +
-      (state.citMode === 'direct'
-        ? `<span class="s3g-cit-legend-item">— solid arrow: citation found in the paper's text</span><span class="s3g-cit-legend-item">- - dashed: topic link inferred from shared tags or terms, not a citation</span><span class="s3g-cit-legend-item">PageRank, roles and paths use citations only; dashed topic links are ignored.</span>`
-        : '') +
-      (gridAxis.years.length > 1
-        ? `<span class="s3g-cit-legend-item">x axis: paper years in order, not to scale; ⫽ marks skipped years</span>`
-        : '');
-    citLegendForHost = legendEl;
-
-    svg.innerHTML = `${defs}${gridSvg}${edgesSvg}${nodesSvg}`;
-    svg.querySelectorAll<SVGGElement>('.s3g-cit-node').forEach((nodeEl) => {
-      nodeEl.addEventListener('click', () => {
-        const id = nodeEl.dataset.docId;
-        if (!id) return;
-        state.selectedCitDocId = id;
-        saveState(state);
-        onFullRerender();
-      });
-      nodeEl.addEventListener('dblclick', () => {
-        const id = nodeEl.dataset.docId;
-        if (id) ctx.onOpenDoc(id, 1);
-      });
+    citLegendForHost = drawCitationTimelineMap({
+      activePath,
+      centralityRows,
+      ctx,
+      modeEdges,
+      onFullRerender,
+      padB,
+      padL,
+      padR,
+      padT,
+      state,
+      svg,
+      svgH,
+      svgW,
+      visibleDocs,
     });
   }
 
