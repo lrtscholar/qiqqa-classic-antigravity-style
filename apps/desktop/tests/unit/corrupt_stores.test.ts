@@ -18,6 +18,8 @@ import { loadState as loadOfficeState } from '../../src/office_state';
 import { loadLabState } from '../../src/cpu_lab_state';
 import { loadState as loadShelfState } from '../../src/shelf3d_state';
 import { loadSuiteState } from '../../src/knowledge_state';
+import { reloadClipStack } from '../../src/clip_stack_store';
+import { loadWorkflow } from '../../src/review_workflow';
 
 class MemoryStorage {
   data = new Map<string, string>();
@@ -73,6 +75,8 @@ const STORES: [string, string, () => unknown][] = [
   ['cpu lab', 'folio_cpu_ai_lab_v1', () => loadLabState()],
   ['3d shelf', 'folio_shelf3d_galaxy_v1', () => loadShelfState()],
   ['knowledge suites', 'folio_knowledge_suites_v1', () => loadSuiteState()],
+  ['clipboard stack', 'folio_clip_stack_v1', () => reloadClipStack()],
+  ['review workflow', 'folio_review_workflow_v1', () => loadWorkflow('review-lib1')],
 ];
 
 for (const [name, key, load] of STORES) {
@@ -108,4 +112,15 @@ test('a value of the wrong shape counts as unreadable', () => {
   const v = loadLocalJson('k', 'thing', (x) => (Array.isArray(x) ? x : null), () => ['fallback']);
   assert.deepEqual(v, ['fallback']);
   assert.equal(store.data.get([...store.data.keys()].find((k) => k.startsWith('k__unreadable_'))!), '"just a string"');
+});
+
+test('review workflow is kept per review project', async () => {
+  const { emptyWorkflow, saveWorkflow } = await import('../../src/review_workflow');
+  const a = emptyWorkflow();
+  a.dual.on = true;
+  a.votes.d1 = [{ decision: 1, reason: '', at: 1 }, null];
+  assert.ok(saveWorkflow('review-libA', a));
+  assert.equal(loadWorkflow('review-libA').dual.on, true);
+  assert.deepEqual(loadWorkflow('review-libB').votes, {});
+  assert.equal(loadWorkflow('review-libB').dual.on, false);
 });

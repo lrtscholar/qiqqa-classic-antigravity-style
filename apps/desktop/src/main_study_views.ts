@@ -15,10 +15,16 @@ import {
 import type {
   CitationNetworkDto,
   ExpeditionDto,
+  ScreeningDoc,
   ScreeningQueueDto,
 } from './bridge';
 import { checkCitationLink } from './citation_link';
 import { SEED_SCREENING_POOL } from './data';
+import { screeningCsv, type ScreeningDecision } from './screening_core';
+import { installScreeningKeys, renderScreeningCard, renderScreeningSidebar, wireScreeningCard, type ScreeningWiring } from './screening_panel';
+import { conflictsIn, loadWorkflow, queueFor, saveWorkflow, voteOutcome, type ReviewVote, type ReviewWorkflow } from './review_workflow';
+import { renderConflicts, renderDualBar, renderDualCardNote, renderExtraction, renderFullText, renderStageTabs, wireReviewPanels } from './review_panels';
+import { newId } from './new_id';
 import { drawLiveCitationNetwork, renderLiveExpeditionHtml } from './discovery';
 import type { RenderedGraphNode } from './discovery';
 
@@ -44,6 +50,7 @@ export async function refreshReviewTabFromRust() {
         abstract_text: it.abstract_text,
         score: it.score,
         decision: it.decision,
+        reason: it.reason ?? '',
       }));
       state.consecutiveExcludes = q.consecutive_irrelevant;
       state.stoppingSuggested = q.stopping_suggested;
@@ -72,14 +79,125 @@ export async function refreshReviewTabFromRust() {
   }
 }
 
+/** Decisions this session, newest last, so Undo (U) can restore the previous state. */
+const screeningUndo: { id: string; decision: ScreeningDecision; reason: string }[] = [];
+
+// Two-reviewer screening, full text and extraction (stored in folio_review_workflow_v1).
+// Kept per review project (one per library), on this device only.
+let reviewWf: { project: string; w: ReviewWorkflow } | null = null;
+const reviewProject = (): string => `review-${state.activeLibraryId}`;
+const workflow = (): ReviewWorkflow => {
+  const project = reviewProject();
+  if (reviewWf?.project !== project) {
+    reviewWf = { project, w: loadWorkflow(project) };
+    dualUndo.length = 0;
+  }
+  return reviewWf.w;
+};
+// Save to the project the workflow was loaded for, even if the library changed since.
+const persistWorkflow = (w: ReviewWorkflow): boolean => saveWorkflow(reviewWf?.w === w ? reviewWf.project : reviewProject(), w);
+const dualUndo: { id: string; reviewer: 0 | 1; prev: ReviewVote | null; prevFinal: ScreeningDecision; prevReason: string }[] = [];
+
+/** Records the active reviewer's vote; when both agree the decision is final, when they differ it is a conflict. */
+async function recordDualVote(w: ReviewWorkflow, doc: ScreeningDoc, dec: ScreeningDecision, reason: string): Promise<void> {
+  const r = w.dual.active;
+  const pair = (w.votes[doc.id] ??= [null, null]);
+  dualUndo.push({ id: doc.id, reviewer: r, prev: pair[r], prevFinal: doc.decision, prevReason: doc.reason ?? '' });
+  if (dualUndo.length > 50) dualUndo.shift();
+  pair[r] = dec === 0 ? null : { decision: dec, reason: dec === -1 ? reason : '', at: Date.now() };
+  if (!persistWorkflow(w)) return;
+  const out = voteOutcome(pair);
+  if (out.kind === 'agree') {
+    await saveScreeningDecision(doc, out.decision, out.reason);
+    return;
+  }
+  const other = w.dual.reviewers[1 - r];
+  setToast(out.kind === 'conflict' ? `The votes on "${doc.title.slice(0, 40)}" differ: resolve it under Conflicts.` : `Vote saved for ${w.dual.reviewers[r]}; waiting for ${other}.`);
+  shell.renderApp();
+}
+
+async function undoDualVote(w: ReviewWorkflow): Promise<void> {
+  const last = dualUndo.pop();
+  const doc = last ? state.screeningPool.find((d) => d.id === last.id) : undefined;
+  if (!last || !doc) {
+    setToast('Nothing to undo.');
+    return;
+  }
+  (w.votes[doc.id] ??= [null, null])[last.reviewer] = last.prev;
+  if (!persistWorkflow(w)) return;
+  if (doc.decision !== last.prevFinal) await saveScreeningDecision(doc, last.prevFinal, last.prevReason);
+  else shell.renderApp();
+  setToast(`Undid ${w.dual.reviewers[last.reviewer]}'s vote on "${doc.title.slice(0, 40)}".`);
+}
+
+async function saveReviewCsv(name: string, csv: string, what: string): Promise<void> {
+  if (isTauriRuntime()) {
+    const outPath = await pickNativeSavePath({ title: `Export ${what}`, defaultPath: name, extensions: ['csv'] });
+    if (!outPath) return;
+    const wrote = await desktopStep<number>('write_text_file', { outputPath: outPath, content: csv }, 'save the file', setToast);
+    if (wrote.ok) setToast(`Exported ${what} -> ${outPath}`);
+  } else {
+    triggerBrowserDownload(name, new TextEncoder().encode(csv), 'text/csv');
+    setToast(`Downloaded ${what}`);
+  }
+}
+
+/** Saves one screening decision (with its exclusion reason) and re-renders. Returns false when saving failed. */
+async function saveScreeningDecision(doc: ScreeningDoc, dec: ScreeningDecision, reason: string): Promise<boolean> {
+  if (isTauriRuntime() && state.usingNativeVaultDocs) {
+    const res = await desktopStep<ScreeningQueueDto>(
+      'record_screening_decision',
+      {
+        libraryId: state.activeLibraryId,
+        docId: doc.id,
+        decision: dec,
+        predictedScore: doc.score,
+        modelPreset: state.screeningModelPreset,
+        reason,
+      },
+      'save the screening decision',
+      setToast
+    );
+    if (!res.ok) return false;
+    const updated = res.value;
+    state.screeningPool = updated.items.map((it) => ({
+      id: it.doc_id,
+      title: it.title,
+      authors: it.authors,
+      year: it.year,
+      venue: it.venue,
+      abstract_text: it.abstract_text,
+      score: it.score,
+      decision: it.decision,
+      reason: it.reason ?? '',
+    }));
+    state.consecutiveExcludes = updated.consecutive_irrelevant;
+    state.stoppingSuggested = updated.stopping_suggested;
+  } else {
+    doc.decision = dec;
+    doc.reason = dec === -1 ? reason : '';
+    if (dec === 1) state.consecutiveExcludes = 0;
+    else if (dec === -1) state.consecutiveExcludes += 1;
+  }
+  const left = state.screeningPool.filter((d) => d.decision === 0).length;
+  const what = dec === 1 ? 'Included' : dec === -1 ? `Excluded${reason ? ` (${reason})` : ''}` : dec === 2 ? 'Marked maybe' : 'Cleared the decision on';
+  setToast(`${what}: "${doc.title.slice(0, 40)}". ${left} left to screen.`);
+  shell.renderApp();
+  return true;
+}
+
 export function renderReviewView(container: HTMLElement) {
   const included = state.screeningPool.filter((d) => d.decision === 1).length;
   const excluded = state.screeningPool.filter((d) => d.decision === -1).length;
+  const maybe = state.screeningPool.filter((d) => d.decision === 2).length;
   const unscreened = state.screeningPool
     .filter((d) => d.decision === 0)
     .sort((a, b) => b.score - a.score);
-  const nextDoc = unscreened[0] ?? null;
-  const pctDone = Math.round(((included + excluded) / Math.max(1, state.screeningPool.length)) * 100);
+  const wf = workflow();
+  const dualOn = wf.dual.on;
+  const nextDoc = (dualOn ? queueFor(wf, state.screeningPool)[0] : unscreened[0]) ?? null;
+  const canUndo = dualOn ? dualUndo.length > 0 : screeningUndo.length > 0;
+  const pctDone = Math.round(((included + excluded + maybe) / Math.max(1, state.screeningPool.length)) * 100);
   const selDoc = getSelectedDoc();
 
   const titleMap = {
@@ -131,28 +249,27 @@ export function renderReviewView(container: HTMLElement) {
         ? html`
       <div class="split-library">
         <div class="pane" style="padding:20px 26px;">
+          ${renderStageTabs(wf, state.screeningPool)}
           ${
-            nextDoc
+            wf.stage === 'conflicts' && dualOn
+              ? renderConflicts(wf, state.screeningPool)
+              : wf.stage === 'fulltext'
+                ? renderFullText(wf, state.screeningPool)
+                : wf.stage === 'extract'
+                  ? renderExtraction(wf, state.screeningPool)
+                  : nextDoc
               ? html`
-            <div class="srs-card-box">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-                <span class="kind-chip kind-pdf">ELAS PRIORITY SCORE: ${(nextDoc.score * 100).toFixed(0)}%</span>
-                <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">${nextDoc.venue} (${nextDoc.year || 'n.d.'})</span>
-              </div>
-              <h2 style="font-family:var(--font-serif);margin:0 0 6px;">${nextDoc.title}</h2>
-              <div style="font-size:12px;color:var(--ink-muted);margin-bottom:12px;">${nextDoc.authors}</div>
-              <p style="font-family:var(--font-serif);font-size:15px;line-height:1.65;">${nextDoc.abstract_text || 'No abstract extracted yet — inspect full PDF or enrich by DOI.'}</p>
-              <div style="display:flex;gap:10px;margin-top:18px;">
-                <button class="btn btn-primary" id="btn-screen-inc" style="flex:1;justify-content:center;padding:10px;">✓ Include (Relevant)</button>
-                <button class="btn" id="btn-screen-exc" style="flex:1;justify-content:center;padding:10px;">✕ Exclude (Irrelevant)</button>
-              </div>
-            </div>
+            ${dualOn ? renderDualCardNote(wf, nextDoc) : ''}
+            ${renderScreeningCard(nextDoc, canUndo)}
           `
               : html`
             <div class="srs-card-box">
-              <h2 style="font-family:var(--font-serif);margin-top:0;">Screening Queue Complete</h2>
-              <p>Included ${included} records, excluded ${excluded} records. Export PRISMA CSV above or reset decisions.</p>
-              <button class="btn btn-primary" id="btn-reset-screen">Reset Screening Pool</button>
+              <h2 style="font-family:var(--font-serif);margin-top:0;">${dualOn ? `Nothing left for ${wf.dual.reviewers[wf.dual.active]} to screen` : 'Screening Queue Complete'}</h2>
+              <p>Included ${included}, maybe ${maybe}, excluded ${excluded}${dualOn ? `, ${conflictsIn(wf, state.screeningPool).length} conflict(s) to resolve` : ''}. Revisit the Maybe pile on the right, assess included records under Full text, or sync the counts into the PRISMA flow diagram (Office lab → PRISMA).</p>
+              <div style="display:flex;gap:8px;">
+                ${state.screeningPool.every((d) => d.id.startsWith('scr-')) ? html`<button class="btn btn-primary" id="btn-reset-screen">Reset practice records</button>` : ''}
+                <button class="btn" id="btn-screen-undo" ${canUndo ? '' : 'disabled'}>Undo last</button>
+              </div>
             </div>
           `
           }
@@ -160,14 +277,16 @@ export function renderReviewView(container: HTMLElement) {
         <div class="pane" style="background:var(--bg-surface);">
           <div class="inspector-section">
             <h4>Stopping Rule Diagnostics</h4>
-            <div style="margin-bottom:8px;">Screened: <strong>${included + excluded} / ${state.screeningPool.length}</strong> (${pctDone}%)</div>
+            <div style="margin-bottom:8px;">Screened: <strong>${included + excluded + maybe} / ${state.screeningPool.length}</strong> (${pctDone}%)</div>
             <div class="progress-track"><div class="progress-fill" style="width:${pctDone}%"></div></div>
             <div style="margin-top:10px;font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-secondary);">
-              <div>Included: ${included} · Excluded: ${excluded}</div>
+              <div>Included: ${included} · Maybe: ${maybe} · Excluded: ${excluded}</div>
               <div>Consecutive Excludes: ${state.consecutiveExcludes}${state.stoppingSuggested ? ' (STOPPING RULE REACHED)' : ''}</div>
               <div>Engine: Rust folio-review (${state.screeningModelPreset})</div>
             </div>
           </div>
+          ${renderDualBar(wf, state.screeningPool)}
+          ${renderScreeningSidebar(state.screeningPool)}
           <div class="inspector-section">
             <h4>Top Ranked Unscreened Queue</h4>
             ${unscreened
@@ -277,13 +396,7 @@ export function renderReviewView(container: HTMLElement) {
   });
 
   document.getElementById('btn-export-prisma')?.addEventListener('click', async () => {
-    const csv = [
-      'doc_id,title,year,venue,score,decision',
-      ...state.screeningPool.map(
-        (d) =>
-          `"${d.id}","${d.title.replaceAll('"', '""')}",${d.year},"${d.venue.replaceAll('"', '""')}",${d.score.toFixed(4)},${d.decision === 1 ? 'include' : d.decision === -1 ? 'exclude' : 'unscreened'}`
-      ),
-    ].join('\n');
+    const csv = screeningCsv(state.screeningPool);
     if (isTauriRuntime()) {
       const outPath = await pickNativeSavePath({
         title: 'Export PRISMA Screening Decisions CSV',
@@ -351,51 +464,50 @@ export function renderReviewView(container: HTMLElement) {
     }
   });
 
-  if (nextDoc) {
-    const submitDecision = async (dec: 1 | -1) => {
-      if (isTauriRuntime() && state.usingNativeVaultDocs) {
-        const res = await desktopStep<ScreeningQueueDto>(
-          'record_screening_decision',
-          {
-            libraryId: state.activeLibraryId,
-            docId: nextDoc.id,
-            decision: dec,
-            predictedScore: nextDoc.score,
-            modelPreset: state.screeningModelPreset,
-          },
-          'save the screening decision',
-          setToast
-        );
-        if (!res.ok) return;
-        const updated = res.value;
-        {
-          state.screeningPool = updated.items.map((it) => ({
-            id: it.doc_id,
-            title: it.title,
-            authors: it.authors,
-            year: it.year,
-            venue: it.venue,
-            abstract_text: it.abstract_text,
-            score: it.score,
-            decision: it.decision,
-          }));
-          state.consecutiveExcludes = updated.consecutive_irrelevant;
-          state.stoppingSuggested = updated.stopping_suggested;
-          setToast(
-            `Saved. Re-ranked the ${state.screeningPool.filter((d) => d.decision === 0).length} records still to screen.`
-          );
-          shell.renderApp();
-          return;
-        }
+  const wiring: ScreeningWiring = {
+    nextDoc,
+    pool: state.screeningPool,
+    decide: async (doc, dec, reason) => {
+      if (wf.dual.on) {
+        await recordDualVote(wf, doc, dec, reason);
+        return;
       }
-      nextDoc.decision = dec;
-      state.consecutiveExcludes = dec === 1 ? 0 : state.consecutiveExcludes + 1;
-      setToast(dec === 1 ? `Included "${nextDoc.title.slice(0, 32)}..."` : `Excluded paper`);
+      const before = { id: doc.id, decision: doc.decision, reason: doc.reason ?? '' };
+      if (await saveScreeningDecision(doc, dec, reason)) {
+        if (dec !== 0) screeningUndo.push(before);
+        if (screeningUndo.length > 50) screeningUndo.shift();
+      }
+    },
+    undo: async () => {
+      if (wf.dual.on) {
+        await undoDualVote(wf);
+        return;
+      }
+      const last = screeningUndo.pop();
+      const doc = last ? state.screeningPool.find((d) => d.id === last.id) : undefined;
+      if (!last || !doc) {
+        setToast('Nothing to undo.');
+        return;
+      }
+      if (await saveScreeningDecision(doc, last.decision, last.reason)) setToast(`Undid the decision on "${doc.title.slice(0, 40)}".`);
+      else screeningUndo.push(last);
+    },
+  };
+  wireScreeningCard(container, wiring);
+  installScreeningKeys(() => (state.tab === 'review' && state.reviewSubtab === 'elas' && wf.stage === 'ta' ? wiring : null));
+  wireReviewPanels(container, {
+    w: wf,
+    pool: state.screeningPool,
+    commit: () => {
+      persistWorkflow(wf);
       shell.renderApp();
-    };
-    document.getElementById('btn-screen-inc')?.addEventListener('click', () => void submitDecision(1));
-    document.getElementById('btn-screen-exc')?.addEventListener('click', () => void submitDecision(-1));
-  }
+    },
+    decideFinal: (doc, dec, reason) => saveScreeningDecision(doc, dec, reason),
+    openDoc: (id) => shell.openDocInReader(id),
+    download: (name, text) => void saveReviewCsv(name, text, 'the extraction table'),
+    toast: setToast,
+    newId: () => newId('exf'),
+  });
 
   document.getElementById('btn-reset-screen')?.addEventListener('click', () => {
     state.screeningPool = structuredClone(SEED_SCREENING_POOL);

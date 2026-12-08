@@ -1,6 +1,7 @@
 // Stored state of the CPU search & research lab (folio_cpu_ai_lab_v1).
 import type { CopilotToolId, MatryoshkaDim, RetrievalTaskKind } from './cpu_lab_types';
 import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
+import { sanitizeUserTemplates, type PromptTemplate } from './cpu_lab_prompts';
 
 // ============================================================================
 // Persisted State (`folio_cpu_ai_lab_v1`)
@@ -56,7 +57,18 @@ export interface CpuAiLabPersistedState {
   searchTagFilter: string;
   qaQuestion: string;
   qaLlmOverride: string;
+  /** The passages the model was given for `qaLlmOverride`; its citations are checked against these. */
+  qaLlmGiven: { citekey: string; page: number; snippet: string }[];
+  /** Prompt template last applied to the Q&A box ('' = none). */
+  qaTemplateId: string;
+  /** Extra instructions sent to the local model with the Q&A question. */
+  qaInstructions: string;
+  /** The user's own prompt templates (built-in ones live in cpu_lab_prompts.ts). */
+  promptTemplates: PromptTemplate[];
   factClaim: string;
+  /** Local model's per-passage verdicts for `factLlmClaim`. */
+  factLlmReport: string;
+  factLlmClaim: string;
   gapSelectedDocIds: string[];
   gapFocusQuery: string;
   rev2SectionKind: 'abstract' | 'introduction' | 'methods' | 'full';
@@ -96,7 +108,7 @@ function defaultLabState(): CpuAiLabPersistedState {
       provider: 'ollama',
       endpointUrl: 'http://127.0.0.1:11434',
       chatModel: 'qwen3:0.6b',
-      embedModel: 'embeddinggemma2',
+      embedModel: 'nomic-embed-text',
       useLiveEmbeddings: false,
       cpuThreads: 6,
       contextLength: 4096,
@@ -104,7 +116,7 @@ function defaultLabState(): CpuAiLabPersistedState {
       discoveredModels: [],
       lastPingMs: null,
       lastStatus: 'untested',
-      lastStatusMsg: 'Offline fallback active (0ms built-in deterministic CPU NLP engine)',
+      lastStatusMsg: 'Not tested yet. Built-in search works without a model.',
       showConnectorDrawer: false,
     },
     searchQuery: '',
@@ -112,7 +124,13 @@ function defaultLabState(): CpuAiLabPersistedState {
     searchTagFilter: '',
     qaQuestion: '',
     qaLlmOverride: '',
+    qaLlmGiven: [],
+    qaTemplateId: '',
+    qaInstructions: '',
+    promptTemplates: [],
     factClaim: '',
+    factLlmReport: '',
+    factLlmClaim: '',
     gapSelectedDocIds: [],
     gapFocusQuery: '',
     rev2SectionKind: 'introduction',
@@ -133,6 +151,13 @@ function defaultLabState(): CpuAiLabPersistedState {
   };
 }
 
+/** v1 saved a model tag that does not exist in Ollama ('embeddinggemma2'); move it to a real one. */
+function migrateConnector(c: LocalConnectorState): LocalConnectorState {
+  if (!c.embedModel || c.embedModel === 'embeddinggemma2') c.embedModel = 'nomic-embed-text';
+  if (/^Offline fallback active/.test(c.lastStatusMsg)) c.lastStatusMsg = 'Not tested yet. Built-in search works without a model.';
+  return c;
+}
+
 export function loadLabState(): CpuAiLabPersistedState {
   const base = defaultLabState();
   try {
@@ -146,11 +171,20 @@ export function loadLabState(): CpuAiLabPersistedState {
       ...base,
       ...rec,
       engine: { ...base.engine, ...(rec.engine ?? {}) },
-      connector: { ...base.connector, ...(rec.connector ?? {}) },
+      connector: migrateConnector({ ...base.connector, ...(rec.connector ?? {}) }),
       rev2CheckedIds: rec.rev2CheckedIds && typeof rec.rev2CheckedIds === 'object' ? rec.rev2CheckedIds : {},
       briefEdits: rec.briefEdits && typeof rec.briefEdits === 'object' ? rec.briefEdits : {},
       gapSelectedDocIds: Array.isArray(rec.gapSelectedDocIds) ? rec.gapSelectedDocIds : [],
       rwSelectedDocIds: Array.isArray(rec.rwSelectedDocIds) ? rec.rwSelectedDocIds : [],
+      qaLlmGiven: Array.isArray(rec.qaLlmGiven)
+        ? rec.qaLlmGiven.filter(
+            (g): g is { citekey: string; page: number; snippet: string } =>
+              !!g && typeof g.citekey === 'string' && typeof g.page === 'number' && typeof g.snippet === 'string'
+          )
+        : [],
+      qaTemplateId: typeof rec.qaTemplateId === 'string' ? rec.qaTemplateId : '',
+      qaInstructions: typeof rec.qaInstructions === 'string' ? rec.qaInstructions : '',
+      promptTemplates: sanitizeUserTemplates(rec.promptTemplates),
     };
   } catch {
     preserveUnreadable(STORAGE_KEY, 'CPU AI Lab data');

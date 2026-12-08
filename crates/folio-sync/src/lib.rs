@@ -68,11 +68,18 @@ pub enum LanSyncMessage {
         /// The puller's SPAKE2 message (hex). Empty in the listener's reply.
         #[serde(default)]
         spake: String,
+        /// The puller's extension-log offsets. Present only from builds that read `opsx-`
+        /// logs; a listener sends extension logs only to such a puller.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ext_watermarks: Option<Vec<(String, u64)>>,
     },
     OpDelta {
         device_id: String,
         from_offset: u64,
         compressed_chunk: Vec<u8>,
+        /// The chunk belongs to the device's extension log (`opsx-`), not its core log.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ext: bool,
     },
     BlobRequest {
         blake3: String,
@@ -96,6 +103,12 @@ pub struct LanSyncSummary {
     pub op_chunks_received: usize,
     pub ops_applied: usize,
     pub blobs_transferred: usize,
+    /// Devices whose newer changes wait for a paper that hasn't synced here yet.
+    #[serde(default)]
+    pub held_logs: Vec<String>,
+    /// Changes skipped because their paper still hadn't arrived after the hold limit.
+    #[serde(default)]
+    pub skipped_ops: usize,
 }
 
 /// Creates a pairing code (12 characters from a 32-letter alphabet, 60 bits) from the OS
@@ -177,3 +190,7 @@ pub fn is_pairing_refusal(err: &SyncError) -> bool {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_ext;
+#[cfg(test)]
+mod tests_op_skip;

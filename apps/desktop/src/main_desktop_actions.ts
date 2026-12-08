@@ -12,6 +12,7 @@ import {
 } from './bridge';
 import type { DocRecord, WatchFolderItem } from './bridge';
 import { shell } from './app_shell';
+import { syncWaitNote } from './sync_status_text';
 import type { DockTab } from './qiqqa_dock_layout';
 
 export async function popOutDockTabFloating(tab: DockTab) {
@@ -201,8 +202,10 @@ export async function handleRunCloudSync() {
     return;
   }
   try {
-    const rep = await invokeDesktopOrThrow<{ ops_applied: number; files_scanned: number }>('sync_cloud_folder_ops');
-    state.lastSyncInfo = `Synced at ${new Date().toLocaleTimeString()}: applied ${rep.ops_applied} change(s) from ${rep.files_scanned} device log(s)`;
+    const rep = await invokeDesktopOrThrow<{ ops_applied: number; devices_scanned: number; held_logs?: string[]; skipped_ops?: number }>('sync_cloud_folder_ops');
+    state.lastSyncInfo =
+      `Synced at ${new Date().toLocaleTimeString()}: applied ${rep.ops_applied} change(s) from ${rep.devices_scanned} device log(s)` +
+      syncWaitNote(rep.held_logs?.length ?? 0, rep.skipped_ops ?? 0);
   } catch (err) {
     state.lastSyncInfo = `Sync failed: ${String(err)}`;
   }
@@ -258,11 +261,12 @@ export async function handleSyncLanPeer(peerAddr: string, pairingCode: string) {
     return;
   }
   try {
-    const sum = await invokeDesktopOrThrow<{ ops_applied: number; blobs_transferred: number }>(
+    const sum = await invokeDesktopOrThrow<{ ops_applied: number; blobs_transferred: number; held_logs?: string[]; skipped_ops?: number }>(
       'sync_with_lan_peer_addr',
       { libraryId: state.activeLibraryId, peerAddr, pairingCode }
     );
-    state.lastSyncInfo = `Pulled from ${peerAddr}: applied ${sum.ops_applied} change(s), copied ${sum.blobs_transferred} file(s)`;
+    state.lastSyncInfo =
+      `Pulled from ${peerAddr}: applied ${sum.ops_applied} change(s), copied ${sum.blobs_transferred} file(s)` + syncWaitNote(sum.held_logs?.length ?? 0, sum.skipped_ops ?? 0);
     await shell.hydrateFromNativeDesktop(true);
     setToast(state.lastSyncInfo);
     shell.renderWorkspace();

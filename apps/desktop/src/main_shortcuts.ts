@@ -13,6 +13,7 @@ import { openPopupInCiteModal } from './qiqqa_incite_sniffer_config';
 import { getActiveKeymap } from './ui_customization';
 import { eventToChord, isBareChord, matchShortcut, type ShortcutActionId } from './keymap_core';
 import { type WorkspacePresetId } from './theme_and_layout';
+import { addSelectionToClipStackNow, openClipPickerNow, openClipStackPaneNow } from './main_clip_stack';
 import {
   cycleToolbarModeNow,
   openCustomizeWorkspaceNow,
@@ -105,6 +106,15 @@ function runShortcutAction(action: ShortcutActionId, isTyping: boolean): boolean
     case 'saveNamedLayout':
       saveCurrentLayoutNow();
       return true;
+    case 'clipAdd':
+      addSelectionToClipStackNow();
+      return true;
+    case 'clipPicker':
+      openClipPickerNow();
+      return true;
+    case 'clipPane':
+      openClipStackPaneNow();
+      return true;
   }
   return false;
 }
@@ -173,6 +183,12 @@ export function handleGlobalKeydown(e: KeyboardEvent) {
   // While a modal dialog or appearance drawer is open, only the command palette may punch through;
   // background tab/layout shortcuts must not mutate the workspace underneath.
   if (topModal || drawerBackdrop) {
+    // The clipboard picker and Add-to-stack also work inside dialogs (for example Quick Capture).
+    if ((action === 'clipPicker' || action === 'clipAdd') && topModal?.id !== 'cs-picker') {
+      e.preventDefault();
+      runShortcutAction(action, isTyping);
+      return;
+    }
     if (action === 'palette' && !isBareChord(chord)) {
       e.preventDefault();
       if (topModal) {

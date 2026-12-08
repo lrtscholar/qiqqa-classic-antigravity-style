@@ -23,6 +23,16 @@ export function wireLibraryAddAndSyncMenus({
       { label: 'Watch Folder...', iconName: 'folder', onClick: ctx.onAddWatchFolder },
       { kind: 'separator' },
       {
+        label: 'Add by Identifier (DOI, ISBN, PubMed ID, arXiv ID)...',
+        iconName: 'search',
+        onClick: () => ctx.onLookupIdentifier(null),
+      },
+      {
+        label: 'Import BibTeX / RIS / CSL-JSON / PubMed / EndNote XML File...',
+        iconName: 'import',
+        onClick: ctx.onImportBibliographyFile,
+      },
+      {
         label: 'Paste Raw BibTeX / BibLaTeX / RIS / CSL-JSON...',
         iconName: 'import',
         onClick: openBibExchangeNow,
@@ -67,7 +77,9 @@ export function wireLibraryExploreAndExportMenus({
   filteredDocs,
   openBibExchangeNow,
   openCitekeyFormatterNow,
+  openRenamedExport,
 }: {
+  openRenamedExport: () => void;
   checkedDocs: DocRecord[];
   container: HTMLElement;
   ctx: QiqqaLibraryCtx;
@@ -179,6 +191,11 @@ export function wireLibraryExploreAndExportMenus({
         label: '🔑 Batch Format BibTeX Citekey Patterns...',
         iconName: 'quote',
         onClick: openCitekeyFormatterNow,
+      },
+      {
+        label: 'Export PDFs / EPUBs Renamed by Pattern ([auth] - [year] - [title])...',
+        iconName: 'export',
+        onClick: openRenamedExport,
       },
       { kind: 'separator' },
       { label: 'Export BibTeX records (.bib)', iconName: 'export', onClick: ctx.onExportBibtex },

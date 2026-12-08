@@ -45,6 +45,8 @@ pub const OPEN_SCHOLARLY_HOSTS: &[&str] = &[
     "api.unpaywall.org",
     "doi.org",
     "api.crossref.org",
+    // ISBN lookups (Open Library Books API).
+    "openlibrary.org",
 ];
 
 /// True when `url` is an `https://` URL on one of [`OPEN_SCHOLARLY_HOSTS`] (no credentials/ports).

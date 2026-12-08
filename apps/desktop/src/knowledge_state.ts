@@ -116,6 +116,13 @@ export function refreshActiveMountIfConnected(): void {
  */
 /** The view whose refresh waits for focus to leave it (null when none is waiting). */
 let deferredFor: HTMLElement | null = null;
+let deferredListener: ((e: FocusEvent) => void) | null = null;
+
+function clearDeferred(): void {
+  if (deferredFor && deferredListener) deferredFor.removeEventListener('focusout', deferredListener);
+  deferredFor = null;
+  deferredListener = null;
+}
 
 function isEditingInside(container: HTMLElement): boolean {
   const focused = typeof document === 'undefined' ? null : document.activeElement;
@@ -133,18 +140,19 @@ export function refreshActiveMountUnlessEditing(): void {
   if (isEditingInside(container)) {
     // One waiting refresh per live view; a swapped-out or removed view gets a fresh one.
     if (deferredFor === container && container.isConnected) return;
-    deferredFor = container;
+    clearDeferred();
     const onOut = (e: FocusEvent) => {
       const next = e.relatedTarget as Node | null;
       if (next && container.contains(next)) return;
-      container.removeEventListener('focusout', onOut);
-      if (deferredFor === container) deferredFor = null;
+      clearDeferred();
       refreshActiveMountIfConnected();
     };
+    deferredFor = container;
+    deferredListener = onOut;
     container.addEventListener('focusout', onOut);
     return;
   }
   // Nothing is being typed (the focused input may have been removed without a focusout): refresh now.
-  deferredFor = null;
+  clearDeferred();
   refreshActiveMountIfConnected();
 }

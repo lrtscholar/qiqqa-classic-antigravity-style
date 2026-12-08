@@ -78,6 +78,7 @@ export function ensureCpuAiLabStyles(): void {
       min-height: 24px;
       min-width: 24px;
       white-space: nowrap;
+      flex-shrink: 0;
       appearance: none;
       background: var(--q-light);
       color: var(--q-text);
@@ -281,6 +282,9 @@ export function ensureCpuAiLabStyles(): void {
       font-weight: 600;
     }
     .cai-cite-link {
+      display: inline-block;
+      min-height: 24px;
+      line-height: 22px;
       color: var(--q-link);
       font-weight: 700;
       cursor: pointer;

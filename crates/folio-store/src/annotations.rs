@@ -19,6 +19,8 @@ impl StudioStore {
                 locator_json, quote_exact, quote_prefix, quote_suffix, created_at_ms, deleted_hlc
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT(id) DO UPDATE SET
+                target_id = excluded.target_id,
+                page_or_idx = excluded.page_or_idx,
                 locator_json = excluded.locator_json,
                 quote_exact = excluded.quote_exact,
                 deleted_hlc = excluded.deleted_hlc",

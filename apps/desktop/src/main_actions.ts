@@ -34,6 +34,9 @@ import type { DockLocation } from './qiqqa_dock_layout';
 import { queryCrossrefCandidates } from './qiqqa_incite_sniffer_config';
 import type { ScholarlySniffCandidate } from './qiqqa_incite_sniffer_config';
 import { formatDocBibtex } from './qiqqa_widgets';
+import { describeImport, importBibliographyFiles, importParsedRecords } from './library_import';
+import { openIdentifierLookupDialog } from './identifier_lookup_ui';
+import { findBrowserDuplicateClusters } from './main_library_actions';
 
 let ttsTimer: number | null = null;
 let ttsAudioEl: HTMLAudioElement | null = null;
@@ -152,25 +155,28 @@ export async function attachPdfOrEpubToVanilla(doc: DocRecord) {
 
 export async function handleImportBibRis() {
   if (!isTauriRuntime()) {
-    setToast('Native BibTeX (.bib) & RIS (.ris) importer runs inside Tauri Desktop');
+    // The browser picker accepts PDFs, EPUBs and bibliography files alike.
+    (document.getElementById('hidden-file-picker') as HTMLInputElement | null)?.click();
     return;
   }
   const files = await pickNativeFiles({
-    title: 'Import BibTeX (.bib) or RIS (.ris)',
-    multiple: false,
-    extensions: ['bib', 'bibtex', 'ris'],
+    title: 'Import BibTeX, RIS, CSL-JSON, PubMed (.nbib) or EndNote XML',
+    multiple: true,
+    extensions: ['bib', 'bibtex', 'ris', 'json', 'nbib', 'medline', 'xml', 'txt'],
   });
   if (!files || files.length === 0) return;
-  const imported = await desktopStep<NativeDocumentDto[]>(
-    'import_bibliography_file',
-    { libraryId: state.activeLibraryId, filePath: files[0] },
-    'import the bibliography file',
-    setToast
+  // Every format takes the same path as a dropped file: parsed here, checked against the library
+  // for duplicates, then saved to the vault with its BibTeX (volume, pages, ISBN… included).
+  await importBibliographyFiles(
+    files.map((p) => ({
+      name: p.split(/[\\/]/).pop() ?? p,
+      text: async () => {
+        const r = await desktopStep<string>('read_text_file', { inputPath: p }, 'read the file', () => {});
+        if (!r.ok) throw new Error(r.error);
+        return r.value;
+      },
+    }))
   );
-  if (!imported.ok) return;
-  await shell.hydrateFromNativeDesktop(true);
-  const n = imported.value.length;
-  setToast(`Imported ${n} reference${n === 1 ? '' : 's'}`);
 }
 
 export async function handleExportBibOrRis(format: 'bib' | 'ris') {
@@ -202,14 +208,34 @@ export async function handleExportBibOrRis(format: 'bib' | 'ris') {
   }
 }
 
+/** Opens the identifier lookup dialog (DOI / ISBN / PubMed ID / arXiv ID, field-by-field merge). */
+export function openIdentifierLookupNow(targetDoc?: DocRecord | null, initial?: string) {
+  openIdentifierLookupDialog({
+    doc: targetDoc ?? null,
+    initial,
+    getExtra: shell.getDocExtra,
+    onApplied: (doc, changed) => {
+      void shell.persistDocMutation(doc);
+      setToast(changed.length ? `Updated ${changed.join(', ')} of "${doc.title.slice(0, 40)}".` : 'No fields changed.');
+      shell.renderApp();
+    },
+    onCreate: async (rec) => {
+      const res = await importParsedRecords([rec]);
+      setToast(res.skipped ? `"${rec.title.slice(0, 40)}" is already in the library.` : describeImport(res, 'the identifier lookup'));
+      if (res.lastId) state.selectedDocId = res.lastId;
+      shell.renderApp();
+    },
+    onToast: setToast,
+  });
+}
+
 export async function handleEnrichDoi(targetDoc?: DocRecord, overrideIdent?: string) {
-  const ident =
-    overrideIdent ??
-    window.prompt(
-      'Enter DOI (e.g. 10.1145/3534678.3539081) or arXiv ID (e.g. 2504.10258) to resolve via Crossref / OpenAlex / Semantic Scholar / arXiv:',
-      targetDoc?.doi ?? ''
-    );
-  if (!ident || !ident.trim()) return;
+  if (!overrideIdent) {
+    openIdentifierLookupNow(targetDoc ?? null);
+    return;
+  }
+  const ident = overrideIdent;
+  if (!ident.trim()) return;
   setToast(`Resolving ${ident.trim()} via Crossref / OpenAlex / S2 / arXiv...`);
   if (isTauriRuntime()) {
     try {
@@ -315,7 +341,7 @@ export async function handleRunDuplicateAudit() {
     if (!clusters.ok) return;
     state.duplicateClusters = clusters.value;
   } else {
-    state.duplicateClusters = [];
+    state.duplicateClusters = findBrowserDuplicateClusters();
   }
   setToast(`Duplicate audit finished: ${state.duplicateClusters.length} potential pair(s)`);
 }

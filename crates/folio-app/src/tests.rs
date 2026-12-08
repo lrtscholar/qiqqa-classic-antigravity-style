@@ -338,6 +338,48 @@ fn wave4_full_research_workflow_end_to_end() {
         .record_screening_decision(&lib1.id, &bib_docs[1].id, -1, 0.2, "elas_ultra")
         .unwrap();
     assert_eq!(q2.excluded_count, 1);
+    // Exclusion reasons are stored; "Maybe" is kept but does not train the model.
+    let q3 = engine
+        .record_screening_decision_with_reason(
+            &lib1.id,
+            &bib_docs[1].id,
+            -1,
+            0.2,
+            "elas_ultra",
+            "Wrong population",
+        )
+        .unwrap();
+    let ex = q3
+        .items
+        .iter()
+        .find(|i| i.doc_id == bib_docs[1].id)
+        .unwrap();
+    assert_eq!(ex.reason, "Wrong population");
+    let q4 = engine
+        .record_screening_decision_with_reason(&lib1.id, &bib_docs[1].id, 2, 0.2, "elas_ultra", "")
+        .unwrap();
+    assert_eq!(q4.excluded_count, 0);
+    assert_eq!(q4.included_count, 1);
+    assert_eq!(
+        q4.items
+            .iter()
+            .find(|i| i.doc_id == bib_docs[1].id)
+            .unwrap()
+            .decision,
+        2
+    );
+    assert!(
+        engine
+            .record_screening_decision_with_reason(
+                &lib1.id,
+                &bib_docs[1].id,
+                7,
+                0.2,
+                "elas_ultra",
+                ""
+            )
+            .is_err()
+    );
 
     // Real Expedition + YAKE AutoTags
     let exp = engine

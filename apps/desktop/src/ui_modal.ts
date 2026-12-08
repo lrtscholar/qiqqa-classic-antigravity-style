@@ -37,6 +37,8 @@ export function openStudioModal(opts: {
   const body = wrap.querySelector<HTMLElement>('.studio-modal-body')!;
 
   const onKey = (e: KeyboardEvent) => {
+    // The clipboard picker can open on top of this dialog; it handles its own keys.
+    if (document.getElementById('cs-picker')) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();

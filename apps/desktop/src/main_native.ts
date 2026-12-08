@@ -14,6 +14,7 @@ import type { DocRecord, NativeBootstrapPayload } from './bridge';
 import { shell } from './app_shell';
 import { syncKnowledgeMirrors } from './main_knowledge_sync';
 import { rebaselineResearchGraph } from './research_bus';
+import { importBibliographyFiles, isBibliographyFileName } from './library_import';
 
 // ============================================================================
 // Live SQLite / CAS Multi-Library Hydration & Background Daemon Subscriptions
@@ -157,12 +158,17 @@ export function bindStatusBarResize() {
 }
 
 export async function ingestBrowserFileObjects(files: FileList | File[]) {
-  const arr = Array.from(files).filter((f) => {
+  const all = Array.from(files);
+  const bibFiles = all.filter((f) => isBibliographyFileName(f.name));
+  if (bibFiles.length > 0) await importBibliographyFiles(bibFiles);
+  const arr = all.filter((f) => {
     const low = f.name.toLowerCase();
     return low.endsWith('.pdf') || low.endsWith('.epub');
   });
   if (arr.length === 0) {
-    setToast('Drop or pick .pdf or .epub files to ingest into Folio Studio');
+    if (bibFiles.length === 0) {
+      setToast('Drop or pick PDF or EPUB files, or BibTeX, RIS, CSL-JSON, PubMed (.nbib) or EndNote XML files.');
+    }
     return;
   }
 
@@ -248,10 +254,11 @@ export function setupGlobalDragAndDrop() {
       ov.innerHTML = `
         <div class="drop-overlay-card">
           <div style="font-family:var(--font-serif);font-size:20px;font-weight:600;margin-bottom:6px;">
-            Drop PDF or EPUB into Folio Studio
+            Drop PDFs, EPUBs or bibliography files into Folio Studio
           </div>
           <div style="font-size:13px;color:var(--ink-secondary);">
-            ${isTauriRuntime() ? 'Each file is hashed, checked for near-duplicates and added to the full-text index.' : 'Files open in this browser session; the desktop app also indexes them.'}
+            ${isTauriRuntime() ? 'PDF and EPUB files are hashed, checked for near-duplicates and indexed.' : 'Files open in this browser session; the desktop app also indexes them.'}
+            BibTeX, RIS, CSL-JSON, PubMed (.nbib) and EndNote XML files are imported as references.
           </div>
         </div>`;
       document.body.appendChild(ov);
