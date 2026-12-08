@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { SafeHtml, escapeHtml, html, rawHtml, safeUrl } from '../../src/html_util';
-import { rawInterpolations } from './html_raw_scan';
+import { scanSnippet, scanSources } from './html_raw_scan';
 
 const SRC = join(import.meta.dirname, '../../src');
 const sources = readdirSync(SRC)
@@ -82,40 +82,86 @@ test('href and src values from data go through safeUrl', () => {
   assert.deepEqual(bad, [], 'wrap URLs with safeUrl(...) so javascript: links cannot run');
 });
 
-// ---- Ratchet on raw interpolation in innerHTML templates -------------------------------------
+// ---- Ratchets on raw markup ------------------------------------------------------------------
 //
-// A "raw" interpolation is a `${...}` inside a template assigned to innerHTML / outerHTML /
-// insertAdjacentHTML that is not obviously safe (escapeHtml(...), a literal, a number, a
-// nested template that is checked on its own). New code should build markup with html``,
-// which escapes everything. Each file may have at most its baseline count; convert sites
-// and lower the number in html_raw_baseline.json, never raise it.
+// html_raw_scan.ts uses the TypeScript checker. It counts, per file:
+//   raw          `${...}` values inside any HTML-looking untagged template (wherever it lives,
+//                including string-returning helpers) whose value is not provably safe: not
+//                escaped, not a number/boolean/enum, not SafeHtml, not a nested checked template.
+//   assignments  innerHTML / outerHTML writes and insertAdjacentHTML calls that do not go
+//                through setHtml(el, html``...) and are not a fixed string.
+// New code builds markup with html`` and writes it with setHtml. Each file must match its
+// baseline exactly: going over fails, and going under fails until the baseline is lowered
+// (node --import ./tests/unit/register.mjs tests/unit/html_raw_scan.ts --write), so the
+// numbers only ever go down.
 
-test('no new raw interpolation in innerHTML templates', () => {
-  const baseline = JSON.parse(
-    readFileSync(join(import.meta.dirname, 'html_raw_baseline.json'), 'utf8')
-  ) as Record<string, number>;
+const scan = scanSources(SRC);
+
+interface Baseline {
+  raw: Record<string, number>;
+  assignments: Record<string, number>;
+}
+const baseline = JSON.parse(
+  readFileSync(join(import.meta.dirname, 'html_raw_baseline.json'), 'utf8')
+) as Baseline;
+
+function ratchet(kind: keyof Baseline, advice: string): void {
   const over: string[] = [];
-  for (const { file, text } of sources) {
-    const raw = rawInterpolations(text);
-    const allowed = baseline[file] ?? 0;
-    if (raw.length > allowed) {
-      over.push(
-        `${file}: ${raw.length} raw interpolations (baseline ${allowed}). Build this markup with html\`\` from html_util. Raw: ${raw.slice(0, 8).join(' | ')}`
-      );
+  const under: string[] = [];
+  const files = new Set([...scan.keys(), ...Object.keys(baseline[kind])]);
+  for (const file of [...files].sort()) {
+    const found = scan.get(file)?.[kind] ?? [];
+    const allowed = baseline[kind][file] ?? 0;
+    if (found.length > allowed) {
+      over.push(`${file}: ${found.length} (baseline ${allowed}). ${advice} Found: ${found.slice(0, 8).join(' | ')}`);
+    } else if (found.length < allowed) {
+      under.push(`${file}: ${found.length} (baseline ${allowed})`);
     }
   }
   assert.deepEqual(over, []);
+  assert.deepEqual(under, [], 'counts went down: lower html_raw_baseline.json with html_raw_scan.ts --write');
+}
+
+test('no new raw interpolation in HTML templates', () => {
+  ratchet('raw', 'Build this markup with html`` from html_util.');
+});
+
+test('no new raw innerHTML writes', () => {
+  ratchet('assignments', 'Write markup with setHtml(el, html`...`) from html_util.');
 });
 
 test('modules that render network data use html`` throughout', () => {
   for (const file of ['open_discovery.ts', 'qiqqa_web_browser.ts']) {
-    const text = sources.find((s) => s.file === file)!.text;
-    assert.equal(/\.innerHTML\s*\+?=\s*`/.test(text), false, `${file} must build markup with html\`\``);
-    assert.equal(rawInterpolations(text).length, 0, file);
+    const counts = scan.get(file)!;
+    assert.deepEqual(counts.raw, [], file);
+    assert.deepEqual(counts.assignments, [], file);
   }
 });
 
-test('the scanner flags a raw interpolation', () => {
-  assert.deepEqual(rawInterpolations('el.innerHTML = `<b>${doc.title}</b>${escapeHtml(x)}${n}`;'), ['doc.title']);
-  assert.deepEqual(rawInterpolations('el.innerHTML = `${a ? `<i>${b}</i>` : \'\'}`;'), ['b']);
+test('the scanner flags raw values and follows helpers', () => {
+  const s = (code: string) => scanSnippet(code);
+  // Plain and nested templates, escaped and numeric values.
+  assert.deepEqual(
+    s('declare const doc: { title: string }; declare const x: string; declare const n: number; declare const el: HTMLElement; declare function escapeHtml(v: string): string;\nel.innerHTML = `<b>${doc.title}</b>${escapeHtml(x)}${n}`;'),
+    { raw: ['doc.title'], assignments: ['el.innerHTML = `<b>${doc.title}</b>${escapeHtml(x)}${n}`'] }
+  );
+  // A string-returning helper is scanned where it is written.
+  assert.deepEqual(
+    s('declare const t: string;\nfunction row(): string { return `<td>${t}</td>`; }').raw,
+    ['t']
+  );
+  // .map(...).join(...) is only safe when the callback returns safe values.
+  assert.deepEqual(
+    s('declare const xs: string[];\nconst a = `<ul>${xs.map((x) => `<li>${x}</li>`).join("")}</ul>`;').raw,
+    ['x']
+  );
+  assert.deepEqual(
+    s('declare const ns: number[];\nconst a = `<ul>${ns.map((x) => `<li>${x}</li>`).join("")}</ul>`;').raw,
+    []
+  );
+  // innerHTML = variable counts as a raw write; setHtml and fixed strings do not.
+  assert.deepEqual(
+    s('declare const el: HTMLElement; declare const m: string;\nel.innerHTML = m;\nel.innerHTML = "";\nel.insertAdjacentHTML("beforeend", m);').assignments.length,
+    2
+  );
 });

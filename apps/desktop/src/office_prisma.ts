@@ -30,7 +30,8 @@ import type {
   RoB2StudyRow,
   RoBJudgment,
 } from './office_types';
-import { escapeHtml, uid } from './office_util';
+import { uid } from './office_util';
+import { html, rawHtml, setHtml } from './html_util';
 
 // ============================================================================
 // Sub-Workbench 4 UI: PRISMA 2020, Meta-Analysis & StatCheck Lab
@@ -44,7 +45,7 @@ export function renderPrismaStatsSubSuite(
 ): void {
   const ps = state.prismaStats;
 
-  host.innerHTML = `
+  setHtml(host, html`
     <div class="aos-toolbar">
       <strong>Lab Module:</strong>
       <button class="aos-btn ${ps.subTab === 'prisma_flow' ? 'aos-btn-primary' : ''}" data-ptab="prisma_flow">1. PRISMA 2020 &amp; Protocol</button>
@@ -53,7 +54,7 @@ export function renderPrismaStatsSubSuite(
       <button class="aos-btn ${ps.subTab === 'statcheck_power' ? 'aos-btn-primary' : ''}" data-ptab="statcheck_power">4. GRIM, StatCheck, Power &amp; Axial Coding</button>
     </div>
     <div id="aos-p-stage"></div>
-  `;
+  `);
 
   host.querySelectorAll<HTMLButtonElement>('[data-ptab]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -106,7 +107,7 @@ export function renderPrismaStatsSubSuite(
       .filter(Boolean)
       .join(' AND ');
 
-    stage.innerHTML = `
+    setHtml(stage, html`
       <div class="aos-figure-wrap"><div class="aos-grid-2 aos-grid-figure">
         <div class="aos-card">
           <div class="aos-card-title">
@@ -116,7 +117,7 @@ export function renderPrismaStatsSubSuite(
               <button class="aos-btn aos-btn-sm" id="aos-pr-dl-png">Download 2x .png</button>
             </div>
           </div>
-          <div class="aos-svg-frame aos-svg-figure" data-svg-fixed-text>${prismaSvg}</div>
+          <div class="aos-svg-frame aos-svg-figure" data-svg-fixed-text>${rawHtml(prismaSvg)}</div>
           <p class="aos-muted aos-fig-scroll-hint">The diagram is wider than this panel: scroll sideways, or use the PNG/SVG export for the full figure.</p>
         </div>
 
@@ -140,13 +141,13 @@ export function renderPrismaStatsSubSuite(
             ${(() => {
               const probs = prismaTotals(pr).problems;
               return probs.length
-                ? `<div class="aos-prisma-warn" role="status"><strong>Counts do not add up:</strong><ul>${probs.map((x) => `<li>${escapeHtml(x)}</li>`).join('')}</ul></div>`
-                : '<div class="aos-prisma-ok" role="status">✓ The counts add up across every box.</div>';
+                ? html`<div class="aos-prisma-warn" role="status"><strong>Counts do not add up:</strong><ul>${probs.map((x) => html`<li>${x}</li>`)}</ul></div>`
+                : html`<div class="aos-prisma-ok" role="status">✓ The counts add up across every box.</div>`;
             })()}
             <div class="aos-muted" style="font-weight:700;margin-bottom:4px;">Full-Text Exclusion Reasons (Reason : Count per line):</div>
-            <textarea class="aos-textarea" id="aos-pr-reasons" rows="4" style="width:100%">${escapeHtml(
+            <textarea class="aos-textarea" id="aos-pr-reasons" rows="4" style="width:100%">${
               pr.exclusionReasons.map((r) => `${r.reason}: ${r.count}`).join('\n')
-            )}</textarea>
+            }</textarea>
           </div>
 
           <div class="aos-card">
@@ -159,23 +160,23 @@ export function renderPrismaStatsSubSuite(
               </select>
             </div>
             <div style="display:grid;grid-template-columns:2fr 1fr;gap:6px;margin-bottom:6px;">
-              <input class="aos-input" id="aos-pr-ptitle" value="${escapeHtml(ps.protocolTitle)}" placeholder="Protocol Title" aria-label="Protocol title"/>
-              <input class="aos-input" id="aos-pr-pregid" value="${escapeHtml(ps.protocolRegId)}" placeholder="PROSPERO / OSF ID" aria-label="Protocol registration ID (PROSPERO or OSF)"/>
+              <input class="aos-input" id="aos-pr-ptitle" value="${ps.protocolTitle}" placeholder="Protocol Title" aria-label="Protocol title"/>
+              <input class="aos-input" id="aos-pr-pregid" value="${ps.protocolRegId}" placeholder="PROSPERO / OSF ID" aria-label="Protocol registration ID (PROSPERO or OSF)"/>
             </div>
             ${fwKeys
               .map(
-                (fk) => `<label class="aos-muted" style="display:block;margin-bottom:5px;">${escapeHtml(fk.label)}<br/>
-                  <input class="aos-input" style="width:100%" data-pfw="${fk.key}" value="${escapeHtml(ps.protocolFields[fk.key] ?? '')}"/>
+                (fk) => html`<label class="aos-muted" style="display:block;margin-bottom:5px;">${fk.label}<br/>
+                  <input class="aos-input" style="width:100%" data-pfw="${fk.key}" value="${ps.protocolFields[fk.key] ?? ''}"/>
                 </label>`
               )
-              .join('')}
+              }
             <div class="aos-muted" style="margin-top:6px;"><strong>Synthesized Boolean Search String:</strong></div>
-            <div style="padding:6px 8px;background:var(--q-surface);border-radius:5px;font-family:monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin:4px 0 8px;">${escapeHtml(booleanQuery)}</div>
+            <div style="padding:6px 8px;background:var(--q-surface);border-radius:5px;font-family:monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin:4px 0 8px;">${booleanQuery}</div>
             <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-pr-exp-proto">Export Pre-Registration Protocol (.md)</button>
           </div>
         </div>
       </div></div>
-    `;
+    `);
 
     stage.querySelectorAll<HTMLInputElement>('[data-prf]').forEach((inp) => {
       inp.addEventListener('change', () => {
@@ -237,7 +238,7 @@ export function renderPrismaStatsSubSuite(
     const kp = computeCohensKappa(ps.kappaA, ps.kappaB, ps.kappaC, ps.kappaD);
     const robSvg = buildRob2TrafficLightSvg(ps.rob2Rows);
 
-    stage.innerHTML = `
+    setHtml(stage, html`
       <div class="aos-grid-2">
         <div class="aos-card">
           <div class="aos-card-title">
@@ -258,10 +259,10 @@ export function renderPrismaStatsSubSuite(
                     const v = r[field] as RoBJudgment;
                     const cls = v === 'Low' ? 'aos-badge-ok' : v === 'SomeConcerns' ? 'aos-badge-warn' : 'aos-badge-err';
                     const lbl = v === 'Low' ? 'Low (+)' : v === 'SomeConcerns' ? 'Some (!)' : 'High (X)';
-                    return `<td><button class="aos-badge ${cls}" style="cursor:pointer;" data-rob-idx="${idx}" data-rob-f="${field}">${lbl}</button></td>`;
+                    return html`<td><button class="aos-badge ${cls}" style="cursor:pointer;" data-rob-idx="${idx}" data-rob-f="${field}">${lbl}</button></td>`;
                   };
-                  return `<tr>
-                    <td><input class="aos-input" style="width:140px;padding:2px 5px;" data-rob-name="${idx}" value="${escapeHtml(r.study)}"/></td>
+                  return html`<tr>
+                    <td><input class="aos-input" style="width:140px;padding:2px 5px;" data-rob-name="${idx}" value="${r.study}"/></td>
                     ${cellBtn('d1Randomization')}
                     ${cellBtn('d2Deviations')}
                     ${cellBtn('d3MissingData')}
@@ -270,10 +271,10 @@ export function renderPrismaStatsSubSuite(
                     ${cellBtn('overall')}
                   </tr>`;
                 })
-                .join('')}
+                }
             </tbody>
           </table>
-          <div class="aos-svg-frame">${robSvg}</div>
+          <div class="aos-svg-frame">${rawHtml(robSvg)}</div>
         </div>
 
         <div class="aos-card">
@@ -300,10 +301,10 @@ export function renderPrismaStatsSubSuite(
             <div class="aos-kpi"><div class="aos-muted">Observed P_o / Chance P_e</div><div class="aos-kpi-val">${fmtNum(kp.po * 100, 1)}% / ${fmtNum(kp.pe * 100, 1)}%</div></div>
             <div class="aos-kpi"><div class="aos-muted">Prevalence / Bias Index</div><div class="aos-kpi-val">${fmtNum(kp.prevalenceIdx, 2)} / ${fmtNum(kp.biasIdx, 2)}</div></div>
           </div>
-          <div>Landis &amp; Koch Benchmark: <span class="aos-badge aos-badge-ok">${escapeHtml(kp.benchmark)}</span> (Total N = ${kp.total})</div>
+          <div>Landis &amp; Koch Benchmark: <span class="aos-badge aos-badge-ok">${kp.benchmark}</span> (Total N = ${kp.total})</div>
         </div>
       </div>
-    `;
+    `);
 
     const bindKp = (id: string, field: 'kappaA' | 'kappaB' | 'kappaC' | 'kappaD') => {
       stage.querySelector<HTMLInputElement>(id)?.addEventListener('change', (e) => {
@@ -366,7 +367,7 @@ export function renderPrismaStatsSubSuite(
     const forestSvg = markSampleSvg(buildForestPlotSvg(meta, ps.metaMeasureLabel, ps.metaNullValue, modelLabel), metaIsSample);
     const funnelSvg = markSampleSvg(buildContourFunnelPlotSvg(meta), metaIsSample);
 
-    stage.innerHTML = `
+    setHtml(stage, html`
       <div class="aos-kpi-strip">
         <div class="aos-kpi"><div class="aos-muted">Pooled Effect [95% CI]</div><div class="aos-kpi-val">${fmtNum(meta.pooled, 3)} [${fmtNum(meta.ciLow, 3)}, ${fmtNum(meta.ciHigh, 3)}]</div></div>
         <div class="aos-kpi"><div class="aos-muted">z-Stat &amp; Two-Tailed p</div><div class="aos-kpi-val">z = ${fmtNum(meta.zStat, 2)}, p ${fmtP(meta.pValue)}</div></div>
@@ -401,9 +402,9 @@ export function renderPrismaStatsSubSuite(
               ${ps.metaStudies
                 .map((st, idx) => {
                   const res = resolveHedgesGFromRaw(st);
-                  return `<tr>
+                  return html`<tr>
                     <td><input type="checkbox" data-ms-inc="${idx}" ${st.included ? 'checked' : ''}/></td>
-                    <td><input class="aos-input" style="width:115px;padding:2px 5px;" data-ms-lbl="${idx}" value="${escapeHtml(st.studyLabel)}"/></td>
+                    <td><input class="aos-input" style="width:115px;padding:2px 5px;" data-ms-lbl="${idx}" value="${st.studyLabel}"/></td>
                     <td><input type="number" class="aos-input" style="width:64px;padding:2px 5px;" data-ms-yr="${idx}" value="${st.year}"/></td>
                     <td>
                       <select class="aos-select" style="padding:2px 4px;" data-ms-mode="${idx}">
@@ -414,9 +415,9 @@ export function renderPrismaStatsSubSuite(
                     <td>
                       ${
                         st.inputMode === 'direct'
-                          ? `yi: <input type="number" step="0.01" class="aos-input" style="width:68px;padding:2px 4px;" data-ms-num="yi" data-ms-i="${idx}" value="${st.yi}"/>
+                          ? html`yi: <input type="number" step="0.01" class="aos-input" style="width:68px;padding:2px 4px;" data-ms-num="yi" data-ms-i="${idx}" value="${st.yi}"/>
                              SE: <input type="number" step="0.01" class="aos-input" style="width:68px;padding:2px 4px;" data-ms-num="sei" data-ms-i="${idx}" value="${st.sei}"/>`
-                          : `T(M,SD,N): <input type="number" step="0.1" class="aos-input" style="width:54px;padding:2px;" data-ms-num="m1" data-ms-i="${idx}" value="${st.m1}"/>
+                          : html`T(M,SD,N): <input type="number" step="0.1" class="aos-input" style="width:54px;padding:2px;" data-ms-num="m1" data-ms-i="${idx}" value="${st.m1}"/>
                              <input type="number" step="0.1" class="aos-input" style="width:50px;padding:2px;" data-ms-num="sd1" data-ms-i="${idx}" value="${st.sd1}"/>
                              <input type="number" class="aos-input" style="width:48px;padding:2px;" data-ms-num="n1" data-ms-i="${idx}" value="${st.n1}"/>
                              C: <input type="number" step="0.1" class="aos-input" style="width:54px;padding:2px;" data-ms-num="m2" data-ms-i="${idx}" value="${st.m2}"/>
@@ -428,7 +429,7 @@ export function renderPrismaStatsSubSuite(
                     <td><button class="aos-btn aos-btn-sm" data-ms-del="${idx}">×</button></td>
                   </tr>`;
                 })
-                .join('')}
+                }
             </tbody>
           </table>
         </div>
@@ -444,7 +445,7 @@ export function renderPrismaStatsSubSuite(
               <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-m-push-forest">Push to Slides</button>
             </div>
           </div>
-          <div class="aos-svg-frame">${forestSvg}</div>
+          <div class="aos-svg-frame">${rawHtml(forestSvg)}</div>
         </div>
 
         <div class="aos-card">
@@ -452,7 +453,7 @@ export function renderPrismaStatsSubSuite(
             <span>Contour-Enhanced Funnel Plot SVG</span>
             <button class="aos-btn aos-btn-sm" id="aos-m-dl-funnel">Download .svg</button>
           </div>
-          <div class="aos-svg-frame">${funnelSvg}</div>
+          <div class="aos-svg-frame">${rawHtml(funnelSvg)}</div>
         </div>
       </div>
 
@@ -466,13 +467,13 @@ export function renderPrismaStatsSubSuite(
             ${meta.leaveOneOut
               .map(
                 (r) =>
-                  `<tr><td><strong>${escapeHtml(r.omittedLabel)}</strong></td><td>${fmtNum(r.pooled, 3)}</td><td>[${fmtNum(r.ciLow, 3)}, ${fmtNum(r.ciHigh, 3)}]</td><td>${fmtP(r.pValue)}</td><td>${fmtNum(r.i2Pct, 1)}%</td><td>${fmtNum(r.tau2, 4)}</td></tr>`
+                  html`<tr><td><strong>${r.omittedLabel}</strong></td><td>${fmtNum(r.pooled, 3)}</td><td>[${fmtNum(r.ciLow, 3)}, ${fmtNum(r.ciHigh, 3)}]</td><td>${fmtP(r.pValue)}</td><td>${fmtNum(r.i2Pct, 1)}%</td><td>${fmtNum(r.tau2, 4)}</td></tr>`
               )
-              .join('')}
+              }
           </tbody>
         </table>
       </div>
-    `;
+    `);
 
     stage.querySelector<HTMLSelectElement>('#aos-m-model')?.addEventListener('change', (e) => {
       ps.metaModel = (e.target as HTMLSelectElement).value as 'random_dl' | 'fixed_iv';
@@ -592,7 +593,7 @@ export function renderPrismaStatsSubSuite(
   const powerSvg = buildPowerCurveSvg(ps.powerTestKind, ps.powerEffect, ps.powerAlpha, ps.powerTarget, ps.powerPredictors, reqN);
   const conv = convertEffectSizes(ps.convSourceKind, ps.convSourceVal, ps.convSampleN);
 
-  stage.innerHTML = `
+  setHtml(stage, html`
     <div class="aos-grid-2">
       <!-- StatCheck p-Value Consistency Auditor -->
       <div class="aos-card">
@@ -600,7 +601,7 @@ export function renderPrismaStatsSubSuite(
           <span>StatCheck Exact p-Value Consistency Auditor (t, F, r, χ², z)</span>
           <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-sc-scan-vault">Scan Vault Abstracts (${ctx.docs.length})</button>
         </div>
-        <textarea class="aos-textarea" id="aos-sc-in" rows="5" style="width:100%;margin-bottom:8px;">${escapeHtml(ps.statCheckInput)}</textarea>
+        <textarea class="aos-textarea" id="aos-sc-in" rows="5" style="width:100%;margin-bottom:8px;">${ps.statCheckInput}</textarea>
         <table class="aos-table">
           <thead>
             <tr><th>Detected APA Stat</th><th>Exact Two-Tailed p</th><th>Rounding Interval</th><th>Verdict</th></tr>
@@ -608,18 +609,18 @@ export function renderPrismaStatsSubSuite(
           <tbody>
             ${
               statHits.length === 0
-                ? '<tr><td colspan="4" class="aos-muted">Paste results like t(48) = 2.41, p = .020 or F(2, 95) = 4.12, p = .019</td></tr>'
+                ? html`<tr><td colspan="4" class="aos-muted">Paste results like t(48) = 2.41, p = .020 or F(2, 95) = 4.12, p = .019</td></tr>`
                 : statHits
                     .map((h) => {
                       const cls = h.verdict === 'Consistent' ? 'aos-badge-ok' : h.verdict === 'Minor Discrepancy' ? 'aos-badge-warn' : 'aos-badge-err';
-                      return `<tr>
-                        <td><code>${escapeHtml(h.rawMatch)}</code></td>
+                      return html`<tr>
+                        <td><code>${h.rawMatch}</code></td>
                         <td style="font-family:monospace;"><strong>${h.exactP.toFixed(4)}</strong></td>
                         <td style="font-family:monospace;">[${h.minBoundP.toFixed(4)}, ${h.maxBoundP.toFixed(4)}]</td>
                         <td><span class="aos-badge ${cls}">${h.verdict}</span></td>
                       </tr>`;
                     })
-                    .join('')
+                    
             }
           </tbody>
         </table>
@@ -631,14 +632,14 @@ export function renderPrismaStatsSubSuite(
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px;">
           <label class="aos-muted">Sample Size N<br/><input type="number" class="aos-input" id="aos-grim-n" style="width:100%" value="${ps.grimN}"/></label>
           <label class="aos-muted">Scale Items L<br/><input type="number" class="aos-input" id="aos-grim-l" style="width:100%" value="${ps.grimItems}"/></label>
-          <label class="aos-muted">Reported Mean<br/><input class="aos-input" id="aos-grim-m" style="width:100%" value="${escapeHtml(ps.grimMean)}"/></label>
+          <label class="aos-muted">Reported Mean<br/><input class="aos-input" id="aos-grim-m" style="width:100%" value="${ps.grimMean}"/></label>
         </div>
         <div style="padding:8px 10px;border-radius:6px;background:var(--q-surface);margin-bottom:8px;">
           Verdict:
           <span class="aos-badge ${grimSingle.consistent ? 'aos-badge-ok' : 'aos-badge-err'}">
-            ${grimSingle.consistent ? `GRIM CONSISTENT (Integer Sum = ${grimSingle.matchingSums.join(', ')})` : 'GRIM IMPOSSIBLE MEAN'}
+            ${grimSingle.consistent ? html`GRIM CONSISTENT (Integer Sum = ${grimSingle.matchingSums.join(', ')})` : 'GRIM IMPOSSIBLE MEAN'}
           </span>
-          ${!grimSingle.applicable ? '<span class="aos-badge aos-badge-warn">Note: N·L > 10^d granularity ceiling</span>' : ''}
+          ${!grimSingle.applicable ? html`<span class="aos-badge aos-badge-warn">Note: N·L > 10^d granularity ceiling</span>` : ''}
           <div class="aos-muted" style="margin-top:4px;">Nearest granular means for N=${ps.grimN}, L=${ps.grimItems}: <code>${grimSingle.nearestPossible.join(', ')}</code></div>
         </div>
         <div class="aos-muted"> Universal Effect-Size Converter (Bidirectional):</div>
@@ -700,7 +701,7 @@ export function renderPrismaStatsSubSuite(
             </select>
           </label>
         </div>
-        <div class="aos-svg-frame">${powerSvg}</div>
+        <div class="aos-svg-frame">${rawHtml(powerSvg)}</div>
       </div>
 
       <!-- Qualitative Axial Coding Frequency Matrix -->
@@ -717,7 +718,7 @@ export function renderPrismaStatsSubSuite(
             <thead>
               <tr>
                 <th>1st-Order Open Code</th><th>2nd-Order Axial Theme</th><th>Aggregate Dim.</th>
-                ${ps.axialCaseNames.map((cn) => `<th>${escapeHtml(cn.slice(0, 8))}</th>`).join('')}
+                ${ps.axialCaseNames.map((cn) => html`<th>${cn.slice(0, 8)}</th>`)}
                 <th>Total</th>
               </tr>
             </thead>
@@ -725,26 +726,26 @@ export function renderPrismaStatsSubSuite(
               ${ps.axialRows
                 .map((ar, rIdx) => {
                   const tot = ar.caseHits.reduce((a, b) => a + b, 0);
-                  return `<tr>
-                    <td><input class="aos-input" style="width:140px;padding:2px 4px;" data-ax-r="${rIdx}" data-ax-f="firstOrderConcept" value="${escapeHtml(ar.firstOrderConcept)}"/></td>
-                    <td><input class="aos-input" style="width:120px;padding:2px 4px;" data-ax-r="${rIdx}" data-ax-f="secondOrderTheme" value="${escapeHtml(ar.secondOrderTheme)}"/></td>
-                    <td><input class="aos-input" style="width:115px;padding:2px 4px;" data-ax-r="${rIdx}" data-ax-f="aggregateDimension" value="${escapeHtml(ar.aggregateDimension)}"/></td>
+                  return html`<tr>
+                    <td><input class="aos-input" style="width:140px;padding:2px 4px;" data-ax-r="${rIdx}" data-ax-f="firstOrderConcept" value="${ar.firstOrderConcept}"/></td>
+                    <td><input class="aos-input" style="width:120px;padding:2px 4px;" data-ax-r="${rIdx}" data-ax-f="secondOrderTheme" value="${ar.secondOrderTheme}"/></td>
+                    <td><input class="aos-input" style="width:115px;padding:2px 4px;" data-ax-r="${rIdx}" data-ax-f="aggregateDimension" value="${ar.aggregateDimension}"/></td>
                     ${ar.caseHits
                       .map(
                         (cnt, cIdx) =>
-                          `<td><input type="number" class="aos-input" style="width:44px;padding:2px;text-align:center;" data-ax-hit="${rIdx}:${cIdx}" value="${cnt}"/></td>`
+                          html`<td><input type="number" class="aos-input" style="width:44px;padding:2px;text-align:center;" data-ax-hit="${rIdx}:${cIdx}" value="${cnt}"/></td>`
                       )
-                      .join('')}
+                      }
                     <td><strong>${tot}</strong></td>
                   </tr>`;
                 })
-                .join('')}
+                }
             </tbody>
           </table>
         </div>
       </div>
     </div>
-  `;
+  `);
 
   stage.querySelector<HTMLTextAreaElement>('#aos-sc-in')?.addEventListener('input', (e) => {
     ps.statCheckInput = (e.target as HTMLTextAreaElement).value;
