@@ -327,6 +327,17 @@
   background-image: repeating-linear-gradient(to bottom, transparent 0 2px, var(--sk-rule) 2px 3px);
 }
 
+/* Paper fibre and grain: two offset speckle layers plus faint horizontal fibres. */
+:root[data-sk-pattern='grain']:not([data-skin='none'])
+  :is(.q-resizable-sidebar-body, .q-bottom-sidebar-pane, .q-adaptive-sidebar-pane, .doc-meta-panel, .qiqqa-main-window) {
+  background-image:
+    radial-gradient(var(--sk-rule) 0.6px, transparent 0.9px),
+    radial-gradient(var(--sk-rule) 0.5px, transparent 0.8px),
+    repeating-linear-gradient(176deg, transparent 0 7px, var(--sk-rule) 7px 7.5px, transparent 7.5px 19px);
+  background-size: 7px 7px, 11px 13px, 100% 100%;
+  background-position: 0 0, 3px 5px, 0 0;
+}
+
 /* ---------- Skins ---------- */
 
 /* Stationery: folder-tab tabs, typewriter-key buttons, ledger-ruled fields. */

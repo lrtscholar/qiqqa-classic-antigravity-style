@@ -73,7 +73,7 @@ const GALLERY_SKIN_SAMPLES = [
   'g-dg-swiss', 'g-dg-vantage', 'g-ed-water-dark', 'g-dg-quest', 'g-dg-vinyl', 'g-nb-yellow', 'g-gd-riso',
   'g-td-clay-dough', 'g-td-soft-sculpt', 'g-td-neu-night', 'g-td-papercut', 'g-rd-aero', 'g-td-gel', 'g-rd-media',
   'g-rd-95', 'g-rd-workbench', 'g-rd-luna', 'g-rd-onebit', 'g-rt-phosphor', 'g-rt-console', 'g-rt-pixelquest',
-  'g-sf-hud-cyan', 'g-sf-cyber-yellow',
+  'g-sf-hud-cyan', 'g-sf-cyber-yellow', 'g-st-fiber', 'g-gd-overprint', 'g-st-dossier-dark', 'g-hd-zine-collage',
 ];
 
 test('gallery themes pass contrast on Home and Library for every component skin', async ({ page, pageErrors }) => {

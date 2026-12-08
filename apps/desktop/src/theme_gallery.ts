@@ -162,6 +162,17 @@ export const GALLERY_THEMES: ThemePaletteTokens[] = [
   ST('g-st-receipt', 'Thermal Receipt', 'stationery', 'L', '#dedcd6 #fdfdfb #f3f2ee #222222 #444444', { p: 'dots', f: 'typewriter', by: EPH, d: 'Till-roll paper with dotted tear lines' }),
   ST('g-st-airmail', 'Airmail Envelope', 'stationery', 'L', '#cfdcec #fbfaf5 #eef2f7 #14233a #b42318', { p: 'ruled', m: '#1d4ed8', by: EPH, d: 'Onionskin paper with red and blue airmail edging' }),
 
+  ST('g-st-legal-pad', 'Legal Pad', 'stationery', 'L', '#d8cf9a #fdf6c3 #f7eeb0 #1f2a44 #b42318', { p: 'ruled', by: 'jawnpaper (license unverified: visual reference only)', d: 'Yellow legal pad with a red margin rule' }),
+  ST('g-st-sticky', 'Sticky Note Yellow', 'stationery', 'L', '#e8dc8a #fff6a8 #fdef8c #262016 #9a4a00', { f: 'hand', by: 'jawnpaper (license unverified: visual reference only)', d: 'Stacked sticky notes in marker' }),
+  ST('g-st-parchment', 'Parchment Callouts', 'stationery', 'L', '#e2d3b0 #f8f0dc #efe3c6 #2b2114 #8b3a1a', { m: '#d4a017', by: 'jawnpaper (license unverified: visual reference only)', d: 'Parchment with taped corners and ink stamps' }),
+  ST('g-st-dot-journal', 'Dot-Grid Journal', 'stationery', 'L', '#dcd8cf #fbfaf6 #f3f1ea #22201c #2f5fb3', { p: 'dots', m: '#f2c94c', by: 'jawnpaper, Hugo Notebook (MIT)', d: 'Bullet-journal dots with a highlighter' }),
+  ST('g-st-graph-pad', 'French Graph Pad', 'stationery', 'L', '#d6dde3 #fbfcfd #eef3f6 #1c2430 #c2410c', { p: 'grid', f: 'typewriter', t: '#ea580c', by: 'Bloc for Obsidian (MIT)', d: 'Graph-pad ruling, typewriter headings, an orange cover band' }),
+  ST('g-st-field-guide', 'Paper Field Guide', 'stationery', 'L', '#e6dfcf #fbf7ec #f2ecdd #111111 #1f4fd1', { f: 'mono', by: 'The Paper Style Field Guide (reference only)', d: 'Cream stock, black and blue ink, mono labels' }),
+  ST('g-st-dossier', 'Dossier Printout', 'stationery', 'L', '#dcd5c4 #f7f2e5 #ede6d4 #1c1a16 #7a2e12', { p: 'ledger', f: 'mono', by: 'Dossier UI (MIT)', d: 'Archival case file: numbered, ruled and monospaced' }),
+  ST('g-st-dossier-dark', 'Dossier Night File', 'stationery', 'D', '#14130f #1c1a15 #23211b #ece5d2 #e3a857', { p: 'ledger', f: 'mono', by: 'Dossier UI (MIT)', d: 'The case file on dark stock' }),
+  ST('g-st-papernote', 'Papernote Quiet', 'modern', 'L', '#e7e3da #fbfaf6 #f3f1eb #26231e #3d5a80', { p: 'dots', f: 'serif', by: 'Papernote UI (MIT)', d: 'Barely-there paper grain for long sessions' }),
+  ST('g-st-papernote-dark', 'Papernote Night', 'modern', 'D', '#181714 #201e1a #282520 #ebe6dc #9cb8e0', { f: 'serif', by: 'Papernote UI (MIT)', d: 'Quiet paper character after dark' }),
+  ST('g-st-fiber', 'Fibre Paper', 'papercut', 'L', '#ddd3c2 #f9f4ea #efe7d8 #2a241c #8a4b2a', { p: 'grain', by: 'Paper Shaders (Apache-2.0, technique reference)', d: 'Visible paper fibre and grain' }),
   // Hand-Drawn & Sketch: wobbly ink outlines, marker fills and stickers.
   HD('g-hd-paper-sketch', 'Wobbly Paper Sketch', 'sketch', 'L', '#e8e8e6 #ffffff #f6f6f4 #41403e #0b62c4', { p: 'ruled', by: 'PaperCSS (ISC)', d: 'Irregular pen borders on plain white paper' }),
   HD('g-hd-doodle', 'Doodle Notebook', 'sketch', 'L', '#efebe1 #fffdf7 #f7f3e8 #222222 #c2253b', { p: 'dots', by: 'DoodleCSS (MIT)', d: 'Marker doodles on a dot-grid notebook' }),
@@ -175,6 +186,10 @@ export const GALLERY_THEMES: ThemePaletteTokens[] = [
   HD('g-hd-washi', 'Washi Scrapbook', 'sticker', 'L', '#cfe8e3 #fffdf8 #fdf0d5 #263238 #d1495b', { p: 'dots', m: '#f4a261', by: 'PlopUI (MIT)', d: 'Taped-down paper scraps in teal and coral' }),
   HD('g-hd-crayon', 'Crayon Box', 'sticker', 'L', '#fde9b8 #fffcf2 #fff4d6 #2a2116 #2563eb', { m: '#f97316', by: 'PlopUI (MIT)', d: 'Primary crayon colours on manila paper' }),
 
+  HD('g-hd-notebook-blog', 'Notebook Blog', 'sketch', 'L', '#e6e3da #fdfcf8 #f5f3ec #2a2a2a #c0392b', { p: 'dots', m: '#ffe08a', by: 'Hugo Notebook (MIT)', d: 'Dotted notebook pages with pale marker accents' }),
+  HD('g-hd-notebook-night', 'Notebook Blog Night', 'sketch', 'D', '#16181d #1e2128 #252932 #e9e6df #f2b8a0', { p: 'dots', by: 'Hugo Notebook (MIT)', d: 'The dotted notebook in dark mode' }),
+  HD('g-hd-spiral', 'Spiral Scrapbook', 'sticker', 'L', '#f9cfe0 #fffaf3 #ffeef5 #2d1b26 #c2185b', { p: 'ruled', m: '#ff8fb8', by: 'Gelpen (Framer template terms: visual reference only)', d: 'Pink spiral cover, taped snapshots, torn paper' }),
+  HD('g-hd-zine-collage', 'Zine Collage', 'riso', 'L', '#e9e2d3 #faf6ee #f1ebdf #141414 #c1121f', { p: 'halftone', m: '#ffd60a', f: 'typewriter', by: 'Zine Portfolio, defuss-shadcn (MIT)', d: 'Cut-out letters, stamps and ticket stubs' }),
   // Editorial & Academic Print: book serifs, sidenote margins and LaTeX looks.
   ED('g-ed-tufte', 'Tufte Handout', 'academic', 'L', '#ece7d6 #fffff8 #f7f4e6 #111111 #7a2e1c', { by: 'Tufte CSS (MIT)', d: 'Ivory handout paper and book serif' }),
   ED('g-ed-latex', 'LaTeX Article', 'academic', 'L', '#e4e4e4 #fffffe #f4f4f4 #111111 #990000', { f: 'latex', by: 'LaTeX.css (MIT)', d: 'A typeset journal article' }),
@@ -192,6 +207,9 @@ export const GALLERY_THEMES: ThemePaletteTokens[] = [
   ED('g-ed-broadsheet', 'Broadsheet', 'editorial', 'L', '#dedad1 #f8f6f0 #eeebe3 #121212 #1f4e79', { f: 'display', p: 'ruled', d: 'Newspaper columns with a display serif' }),
   ED('g-ed-monograph', 'University Monograph', 'academic', 'L', '#d8d2c4 #fbf8f0 #f1ece0 #1d1a16 #5b2333', { d: 'Cloth-bound monograph in burgundy' }),
 
+  ED('g-ed-tufte-dark', 'Tufte Handout Dark', 'academic', 'D', '#121212 #151515 #1c1c1c #ddddd0 #e0a88a', { by: 'Tufte CSS (MIT)', d: 'The handout in its dark appearance' }),
+  ED('g-ed-masthead', 'Masthead Broadsheet', 'editorial', 'L', '#e4e0d6 #faf8f2 #f0ede4 #101010 #8b0000', { f: 'display', p: 'ruled', by: 'Masthead (MIT)', d: 'Nameplate, heavy rules and a latest-stories rail' }),
+  ED('g-ed-masthead-dark', 'Masthead Night Edition', 'editorial', 'D', '#0e0e0e #151515 #1c1c1c #eeeae0 #e8b04b', { f: 'display', by: 'Masthead (MIT)', d: 'The front page in a dark edition' }),
   // Design Gallery: whole design systems grouped by product type.
   GW('g-dg-paper', 'Paper', 'editorial', 'L', '#ece7dc #faf8f3 #f3efe6 #1c1917 #9a3412', { by: DMD, d: 'Editorial: calm paper and serif headlines' }),
   GW('g-dg-swiss', 'Swiss', 'swiss', 'L', '#e5e5e5 #ffffff #f5f5f5 #0a0a0a #d4000f', { by: DMD, d: 'Minimal grid with a single red accent' }),
@@ -248,6 +266,7 @@ export const GALLERY_THEMES: ThemePaletteTokens[] = [
   NB('g-nb-mint', 'Brutal Mint', 'brutal', 'L', '#bdf2d5 #ffffff #e3fbee #000000 #00794d', { m: '#2ee59d', by: 'neobrutalism components (MIT)', d: 'Mint blocks and black ink' }),
   NB('g-nb-retro', 'Retro Pop Yellow', 'brutal', 'L', '#f5f0e6 #ffffff #fffbea #000000 #7a5c00', { m: '#ffdb33', by: 'RetroUI free tier (MIT)', d: 'Playful type and sunny yellow buttons' }),
   NB('g-nb-bold', 'Bold Kit', 'brutal', 'L', '#c7d2fe #ffffff #eef2ff #000000 #b43c0c', { m: '#ff6b35', by: 'BoldKit (MIT)', d: 'Periwinkle and tangerine slabs' }),
+  NB('g-nb-blue', 'Brutal Blue Accordion', 'brutal', 'L', '#dbe8ff #ffffff #eef4ff #000000 #1d4ed8', { m: '#88aaee', p: 'grid', by: 'neobrutalism components (MIT)', d: 'Blue fills, heavy rules on a grid backing' }),
   NB('g-nb-night', 'Brutal Night', 'brutal', 'D', '#111111 #1b1b1b #232323 #ffffff #ffd23f', { by: 'neobrutalism components (MIT)', d: 'White outlines and yellow on black' }),
 
   // Retro Desktops: bevels, title bars and classic window chrome (generic names, no vendor marks).
@@ -287,6 +306,7 @@ export const GALLERY_THEMES: ThemePaletteTokens[] = [
   GD('g-gd-bauhaus', 'Bauhaus', 'swiss', 'L', '#f2e8cf #fffaf0 #f7efdc #111111 #1d4ed8', { m: '#e63946', t: '#f4c430', f: 'geometric', by: RDS, d: 'Primary red, blue and yellow geometry' }),
   GD('g-gd-memphis', 'Memphis', 'brutal', 'L', '#fff0f6 #ffffff #fff9db #1a1a1a #0077a8', { m: '#ff006e', p: 'dots', f: 'geometric', by: RDS, d: 'Squiggles, confetti and clashing pastels' }),
   GD('g-gd-riso', 'Risograph', 'riso', 'L', '#fbe8e3 #fffaf5 #fdf0ea #1d3557 #0060a0', { m: '#ff48b0', p: 'halftone', by: RDS, d: 'Fluorescent pink and blue, slightly misregistered' }),
+  GD('g-gd-overprint', 'Overprint Dark Stock', 'riso', 'D', '#121014 #1a171d #221e26 #f6eef4 #ff6fb5', { m: '#ffd23f', p: 'halftone', by: 'Overprint (MIT)', d: 'Pink and yellow spot inks on dark stock' }),
   GD('g-gd-popart', 'Pop Art', 'brutal', 'L', '#ffe14d #ffffff #fff8cc #000000 #c00500', { m: '#0057e7', p: 'halftone', by: RDS, d: 'Comic halftone dots and primary inks' }),
   GD('g-gd-opart', 'Op Art', 'swiss', 'L', '#e0e0e0 #ffffff #f2f2f2 #000000 #000000', { p: 'pinstripe', f: 'geometric', by: RDS, d: 'Black and white optical stripes' }),
   GD('g-gd-industrial', 'Functional Industrial', 'flat', 'L', '#e4e2dd #f7f6f2 #edebe6 #1f1f1f #b4470f', { m: '#e8681a', f: 'grotesk', by: RDS, d: 'Less but better: grey, white and one orange' }),

@@ -124,7 +124,7 @@ export type ThemeSkinId =
   | 'scifi';
 
 /** Background patterns painted on sidebar panes (lines are contrast-checked like any background). */
-export type ThemePatternId = 'none' | 'ruled' | 'ledger' | 'grid' | 'dots' | 'halftone' | 'pinstripe' | 'scanlines';
+export type ThemePatternId = 'none' | 'ruled' | 'ledger' | 'grid' | 'dots' | 'halftone' | 'pinstripe' | 'scanlines' | 'grain';
 
 export interface ThemePaletteTokens {
   id: ThemeId;
