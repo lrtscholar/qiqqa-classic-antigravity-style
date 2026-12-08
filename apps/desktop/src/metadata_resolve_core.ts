@@ -253,16 +253,37 @@ export function titleAppearsInText(title: string, text: string): boolean {
   return ` ${titleTokens(text).join(' ')} `.includes(` ${t.join(' ')} `);
 }
 
-/**
- * A DOI or arXiv id found in a PDF may belong to a paper it cites. Accept the resolved work only
- * when its title is this PDF's title (or the record's) or is printed on the PDF's first pages.
- */
-export function confirmsPdf(workTitle: string, ctx: { title: string; pdfTitle?: string; pdfText?: string }): boolean {
-  if (!workTitle.trim()) return false;
-  if (ctx.pdfTitle && titleSimilarity(workTitle, ctx.pdfTitle) >= MATCH_THRESHOLD) return true;
-  if (!isPlaceholder('title', ctx.title) && titleSimilarity(workTitle, ctx.title) >= MATCH_THRESHOLD) return true;
-  return titleAppearsInText(workTitle, ctx.pdfText ?? '');
+/** The front matter of a PDF's text: before its Abstract or References heading, with ±200 characters
+ * around every DOI blanked out (a DOI's neighbourhood is usually a citation of another work). */
+export function frontMatterOutsideDois(text: string): string {
+  const cut = /(^|\n|\s)(abstract|references|bibliography|works cited)\b/i.exec(text);
+  let front = cut ? text.slice(0, cut.index) : text;
+  const spans: [number, number][] = [];
+  for (const m of front.matchAll(/10\.\d{4,9}\/\S+/g)) spans.push([Math.max(0, m.index - 200), m.index + m[0].length + 200]);
+  for (const [a, b] of spans.reverse()) front = `${front.slice(0, a)} | ${front.slice(b)}`;
+  return front;
 }
+
+export type PdfConfirmation = 'confirmed' | 'review' | 'no';
+
+/**
+ * A DOI or arXiv id found in a PDF may belong to a paper it cites (a reply, a review, a working
+ * paper). 'confirmed' only when the work's title is the PDF's own title or the record's real title.
+ * When the PDF has a title, or the record a real one, and neither matches: 'no'. With neither, a
+ * title printed in the front matter away from any DOI is only enough for 'review'.
+ */
+export function confirmsPdf(workTitle: string, ctx: { title: string; pdfTitle?: string; pdfText?: string }): PdfConfirmation {
+  if (!workTitle.trim()) return 'no';
+  const pdfTitle = ctx.pdfTitle?.trim() ?? '';
+  const recordTitle = isPlaceholder('title', ctx.title) ? '' : ctx.title.trim();
+  if (pdfTitle && titleSimilarity(workTitle, pdfTitle) >= MATCH_THRESHOLD) return 'confirmed';
+  if (recordTitle && titleSimilarity(workTitle, recordTitle) >= MATCH_THRESHOLD) return 'confirmed';
+  if (pdfTitle || recordTitle) return 'no';
+  return titleAppearsInText(workTitle, frontMatterOutsideDois(ctx.pdfText ?? '')) ? 'review' : 'no';
+}
+
+/** Score given to a work whose title was found only in the PDF's text: high, but below auto-apply. */
+export const TEXT_ONLY_SCORE = 0.9;
 
 /** Dice coefficient over word bigrams (words alone for very short titles); 1 means the same title. */
 export function titleSimilarity(a: string, b: string): number {

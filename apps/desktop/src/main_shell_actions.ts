@@ -1,5 +1,5 @@
 // Shell-level actions: BibTeX import, document extras, dock tab management, Crossref import, workspace presets and the command palette.
-import { saveBrowserLibraryIfChanged } from './browser_library';
+import { saveBrowserLibraryNow } from './browser_library';
 import { newId } from './new_id';
 import { escapeHtml, setToast, state } from './app_state';
 import { setBibDetailsLookup } from './bib_details';
@@ -156,13 +156,15 @@ export function saveDocExtrasToStorage() {
   observeResearchGraph();
 }
 
-export async function persistDocMutation(doc: DocRecord, addTags: string[] = []) {
+/** Saves an edited record. Returns false when the save failed (the failure is already reported). */
+export async function persistDocMutation(doc: DocRecord, addTags: string[] = []): Promise<boolean> {
   saveDocExtrasToStorage();
   if (!isTauriRuntime()) {
-    saveBrowserLibraryIfChanged();
-    return;
+    const r = await saveBrowserLibraryNow();
+    if (!r.saved) setToast(`The change is open in this tab but NOT saved in this browser (${r.reason}).`);
+    return r.saved;
   }
-  if (!state.usingNativeVaultDocs) return;
+  if (!state.usingNativeVaultDocs) return true;
   const metaSaved = await desktopStep('update_document_meta', {
     docId: doc.id,
     readingStage: doc.reading_stage,
@@ -170,8 +172,8 @@ export async function persistDocMutation(doc: DocRecord, addTags: string[] = [])
     isFavourite: doc.is_favourite,
     addTags,
   }, 'save the change to the library database', setToast);
-  if (!metaSaved.ok) return;
-  await desktopStep('update_document_bibliographic_fields', {
+  if (!metaSaved.ok) return false;
+  const bibSaved = await desktopStep('update_document_bibliographic_fields', {
     docId: doc.id,
     title: doc.title,
     authorsDisplay: doc.authors_display,
@@ -182,6 +184,7 @@ export async function persistDocMutation(doc: DocRecord, addTags: string[] = [])
     abstractText: doc.abstract_text,
     bibtexRaw: getDocExtra(doc).rawBibtexOverride ?? null,
   }, 'save the reference details to the library database', setToast);
+  return bibSaved.ok;
 }
 
 export function openToolMdiTab(

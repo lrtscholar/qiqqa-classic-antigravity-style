@@ -123,6 +123,14 @@ export async function loadStoredPdf(docId: string): Promise<Uint8Array | null> {
 export type PdfBytesResult = { ok: true } | { ok: false; missing: boolean; reason: string };
 
 /** Loads the record's PDF from this browser; says whether it is gone or could not be read. */
+/**
+ * The records a save from this tab may delete: ones it loaded or saved earlier (`known`) that it
+ * no longer holds. Records another tab added, which this tab never saw, are never deleted.
+ */
+export function idsDeletedByThisTab(known: Iterable<string>, current: Set<string>): string[] {
+  return [...known].filter((id) => !current.has(id));
+}
+
 export async function ensureBrowserPdfBytes(doc: DocRecord): Promise<PdfBytesResult> {
   if (doc.localPdfBytes && doc.localPdfBytes.byteLength > 0) return { ok: true };
   if (!doc.browserStoredPdf) return { ok: false, missing: true, reason: 'no PDF is saved for this record' };
@@ -143,6 +151,8 @@ export async function requestPersistentStorage(): Promise<boolean> {
     if (await navigator.storage.persisted?.()) return true;
     return await navigator.storage.persist();
   } catch {
+    // Some browsers throw here in private windows: report "not granted", which makes the caller
+    // tell the user to export a backup. Nothing else depends on it.
     return false;
   }
 }
@@ -152,6 +162,7 @@ export async function browserStorageEstimate(): Promise<{ usage: number; quota: 
     const e = await navigator.storage?.estimate?.();
     return e && typeof e.usage === 'number' && typeof e.quota === 'number' ? { usage: e.usage, quota: e.quota } : null;
   } catch {
+    // The estimate is informational only (shown as "unknown"); a failure changes no data.
     return null;
   }
 }

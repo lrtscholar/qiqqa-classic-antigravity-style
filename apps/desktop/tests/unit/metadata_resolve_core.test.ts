@@ -158,11 +158,23 @@ test('polite parameters reach only the service they are for', () => {
 
 test('a DOI found in a PDF counts only when the work it names is this PDF', () => {
   const title = 'Absorptive Capacity: A New Perspective on Learning and Innovation';
-  const own = 'ABSORPTIVE CAPACITY: A NEW PERSPECTIVE ON\nLEARNING AND INNOVATION\nWesley M. Cohen';
+  const own = 'ABSORPTIVE CAPACITY: A NEW PERSPECTIVE ON\nLEARNING AND INNOVATION\nWesley M. Cohen\nAbstract\nIn this paper we argue...';
   const cites = 'Knowledge Spillovers in Regional Clusters\nWe build on Cohen and Levinthal (1990), doi:10.2307/2393553';
+  // A reply: page 1 prints the title and DOI of the paper it answers, right next to each other.
+  const reply =
+    'Comment on Absorptive Capacity: A New Perspective on Learning and Innovation (Cohen & Levinthal, 1990), ' +
+    'https://doi.org/10.2307/2393553\nJane Roe\nAbstract\nWe question...';
   assert.ok(titleAppearsInText(title, own));
-  assert.ok(confirmsPdf(title, { title: 'scan_0001.pdf', pdfText: own }));
-  assert.ok(confirmsPdf(title, { title: 'scan_0001.pdf', pdfTitle: 'Absorptive capacity: a new perspective on learning and innovation' }));
-  assert.ok(!confirmsPdf(title, { title: 'spillovers_wp.pdf', pdfTitle: 'Knowledge Spillovers in Regional Clusters', pdfText: cites }));
-  assert.ok(!confirmsPdf('', { title: 'x', pdfText: own }));
+  // The PDF's own title or the record's real title confirms it.
+  assert.equal(confirmsPdf(title, { title: 'scan_0001.pdf', pdfTitle: 'Absorptive capacity: a new perspective on learning and innovation' }), 'confirmed');
+  assert.equal(confirmsPdf(title, { title: 'Absorptive capacity: a new perspective on learning and innovation' }), 'confirmed');
+  // A PDF title that is another paper's: no, even when the cited title is printed on page 1.
+  assert.equal(confirmsPdf(title, { title: 'spillovers_wp.pdf', pdfTitle: 'Knowledge Spillovers in Regional Clusters', pdfText: cites }), 'no');
+  assert.equal(confirmsPdf(title, { title: 'reply_cl.pdf', pdfTitle: 'Comment on a classic', pdfText: reply }), 'no');
+  // No PDF title and no real record title: the text alone is only enough for review, and
+  // never when the title sits next to the DOI (a citation) or after the Abstract heading.
+  assert.equal(confirmsPdf(title, { title: 'scan_0001.pdf', pdfText: own }), 'review');
+  assert.equal(confirmsPdf(title, { title: 'reply_cl.pdf', pdfText: reply }), 'no');
+  assert.equal(confirmsPdf(title, { title: 'x_y.pdf', pdfText: `Some other paper\nAbstract\nAs ${title} showed...` }), 'no');
+  assert.equal(confirmsPdf('', { title: 'x', pdfText: own }), 'no');
 });

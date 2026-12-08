@@ -73,3 +73,21 @@ test('web search links encode the query and include Google Scholar', () => {
   assert.equal(recordSearchQuery('Absorptive "capacity"', 'Cohen, Wesley; Levinthal, Daniel'), '"Absorptive capacity" Cohen');
   assert.equal(recordSearchQuery('', 'x'), '');
 });
+
+test('a save from one tab deletes only records that tab knew', async () => {
+  const { idsDeletedByThisTab } = await import('../../src/browser_library_store');
+  // This tab loaded a, b, c and the user deleted b. Another tab meanwhile added d, which this tab never saw.
+  const known = new Set(['a', 'b', 'c']);
+  const current = new Set(['a', 'c']);
+  assert.deepEqual(idsDeletedByThisTab(known, current), ['b']);
+  // A record added elsewhere is not in `known`, so it is never in the delete list.
+  assert.ok(!idsDeletedByThisTab(known, current).includes('d'));
+  // Nothing known yet (the library is still loading): nothing can be deleted.
+  assert.deepEqual(idsDeletedByThisTab(new Set(), current), []);
+});
+
+test('the bookmarklet survives a page address holding a stray "%"', () => {
+  const src = bookmarkletSource('https://folio.example/app/');
+  assert.ok(src.includes('const dc=s=>{try{return decodeURIComponent(s)}catch(e){return s}}'));
+  assert.ok(!/decodeURIComponent\(location/.test(src));
+});

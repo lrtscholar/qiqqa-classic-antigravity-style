@@ -4,7 +4,7 @@
 import { setToast, state } from './app_state';
 import { shell } from './app_shell';
 import type { DocRecord } from './bridge';
-import { saveBrowserLibraryIfChanged, userDocs } from './browser_library';
+import { userDocs } from './browser_library';
 import { openReferenceLookupDialog } from './metadata_lookup_ui';
 import { lookupReferenceDetails, type LookupInput } from './metadata_resolve';
 import { AUTO_APPLY_THRESHOLD, proposeChanges, type CurrentDetails, type FieldChange, type MergedWork } from './metadata_resolve_core';
@@ -40,7 +40,7 @@ async function inputFor(doc: DocRecord): Promise<LookupInput> {
 }
 
 /** Writes the chosen fields into the record and saves it (desktop database or this browser). */
-export async function applyLookedUpFields(doc: DocRecord, changes: FieldChange[], merged: MergedWork): Promise<void> {
+export async function applyLookedUpFields(doc: DocRecord, changes: FieldChange[], merged: MergedWork): Promise<boolean> {
   const ex = shell.getDocExtra(doc);
   for (const c of changes) {
     switch (c.field) {
@@ -79,8 +79,8 @@ export async function applyLookedUpFields(doc: DocRecord, changes: FieldChange[]
         break;
     }
   }
-  await shell.persistDocMutation(doc);
-  saveBrowserLibraryIfChanged();
+  // false: the change is open in this tab but did not save (persistDocMutation already said so).
+  return shell.persistDocMutation(doc);
 }
 
 /** Opens the review dialog for one record (the Properties panel's Find button). */
@@ -91,9 +91,10 @@ export function openReferenceLookup(doc: DocRecord, initialManual?: string): voi
     current: currentDetails(doc),
     buildInput: () => inputFor(doc),
     onApply: (changes, merged) => {
-      void applyLookedUpFields(doc, changes, merged).then(() => {
-        setToast(`Updated ${changes.length} field${changes.length === 1 ? '' : 's'} of "${doc.title.slice(0, 48)}" from ${[...new Set(changes.map((c) => (c.source === 'crossref' ? 'Crossref' : 'OpenAlex')))].join(' and ')}.`);
+      void applyLookedUpFields(doc, changes, merged).then((saved) => {
         shell.renderApp();
+        if (!saved) return; // the failure toast stays up
+        setToast(`Updated ${changes.length} field${changes.length === 1 ? '' : 's'} of "${doc.title.slice(0, 48)}" from ${[...new Set(changes.map((c) => (c.source === 'crossref' ? 'Crossref' : 'OpenAlex')))].join(' and ')}.`);
       });
     },
   });
@@ -126,6 +127,7 @@ export async function lookupDetailsForRecords(docs: DocRecord[], label = 'record
   let review = 0;
   let unknown = 0;
   let failed = 0;
+  let notSaved = 0;
   try {
     for (let i = 0; i < todo.length; i++) {
       const doc = todo[i];
@@ -149,8 +151,8 @@ export async function lookupDetailsForRecords(docs: DocRecord[], label = 'record
       }
       const gaps = proposeChanges(currentDetails(doc), out.merged).filter((c) => c.fillsGap);
       if (gaps.length) {
-        await applyLookedUpFields(doc, gaps, out.merged);
-        filled++;
+        if (await applyLookedUpFields(doc, gaps, out.merged)) filled++;
+        else notSaved++;
       }
     }
   } finally {
@@ -159,6 +161,7 @@ export async function lookupDetailsForRecords(docs: DocRecord[], label = 'record
   const parts = [`Filled empty fields of ${filled} of ${todo.length} ${label}`];
   if (review) parts.push(`${review} need your choice (open Properties → Find)`);
   if (unknown) parts.push(`${unknown} not found in Crossref or OpenAlex`);
+  if (notSaved) parts.push(`${notSaved} filled in this tab but NOT saved (see the earlier message)`);
   if (failed) parts.push(`${failed} could not be looked up (offline or rate-limited)`);
   setToast(`${parts.join('; ')}.`);
   shell.renderApp();

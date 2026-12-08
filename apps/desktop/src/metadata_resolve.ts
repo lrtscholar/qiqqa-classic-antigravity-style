@@ -16,6 +16,7 @@ import {
   parseOpenAlexResponse,
   rankCandidates,
   titleSimilarity,
+  TEXT_ONLY_SCORE,
   type MatchQuery,
   type MergedWork,
   type ResolvedWork,
@@ -139,17 +140,19 @@ export async function lookupReferenceDetails(input: LookupInput): Promise<Lookup
     const r = await lookupDoi(pdfDoi, 'the DOI printed in the PDF');
     pdfErrors.push(...r.errors);
     if (r.status !== 'matched' || !r.merged) continue;
-    if (confirmsPdf(r.merged.values.title ?? '', ctx)) return r;
-    unconfirmed.push(...r.candidates.map((c) => ({ ...c, score: titleSimilarity(c.work.title, input.pdfTitle || input.title) })));
+    const verdict = confirmsPdf(r.merged.values.title ?? '', ctx);
+    if (verdict === 'confirmed') return r;
+    unconfirmed.push(...r.candidates.map((c) => ({ ...c, score: verdict === 'review' ? TEXT_ONLY_SCORE : titleSimilarity(c.work.title, input.pdfTitle || input.title) })));
   }
   const arxiv = findArxivIdsInText(text)[0];
   if (arxiv) {
     try {
       const w = await openAlexByArxiv(arxiv);
-      if (w && confirmsPdf(w.title, ctx)) {
+      const verdict = w ? confirmsPdf(w.title, ctx) : 'no';
+      if (w && verdict === 'confirmed') {
         return { status: 'matched', via: `arXiv ${arxiv} in the PDF`, merged: mergeWorks([w]), score: 1, candidates: [{ work: w, score: 1 }], errors: [] };
       }
-      if (w) unconfirmed.push({ work: w, score: titleSimilarity(w.title, input.pdfTitle || input.title) });
+      if (w) unconfirmed.push({ work: w, score: verdict === 'review' ? TEXT_ONLY_SCORE : titleSimilarity(w.title, input.pdfTitle || input.title) });
     } catch (err) {
       pdfErrors.push(`OpenAlex (arXiv ${arxiv}): ${reason(err)}`);
     }

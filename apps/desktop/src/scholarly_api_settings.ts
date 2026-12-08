@@ -55,6 +55,8 @@ export function withPoliteParams(url: string, s: ScholarlyApiSettings): string {
   try {
     u = new URL(url);
   } catch {
+    // Not an absolute URL, so not one of the API hosts: send it unchanged, and the fetch itself
+    // reports the error. The contact email is never added to anything it cannot parse.
     return url;
   }
   if (u.hostname === 'api.crossref.org' && s.contactEmail && !u.searchParams.has('mailto')) {

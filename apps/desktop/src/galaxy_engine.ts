@@ -221,14 +221,21 @@ export function computeDerivedModeEdges(
 
   const derived: ComputedCitationEdge[] = [];
   if (mode === 'bib_coupling') {
+    // Reference sets built once per paper, not once per pair. A paper whose list OpenAlex
+    // returned empty has no usable bibliography: it falls back to the estimate like an unfetched one.
+    const refSets = new Map<string, Set<string> | null>();
+    for (const d of docs) {
+      const set = refCache ? refSetOf(d.doi, refCache) : null;
+      refSets.set(d.id, set && set.size > 0 ? set : null);
+    }
     for (let i = 0; i < docs.length; i++) {
       for (let j = i + 1; j < docs.length; j++) {
         const a = docs[i];
         const b = docs[j];
         // With both reference lists known, coupling counts shared references (the real
         // measure); otherwise it falls back to shared tags and in-library citations, and says so.
-        const refsA = refCache ? refSetOf(a.doi, refCache) : null;
-        const refsB = refCache ? refSetOf(b.doi, refCache) : null;
+        const refsA = refSets.get(a.id)!;
+        const refsB = refSets.get(b.id)!;
         const real = Boolean(refsA && refsB);
         const setA = real ? refsA! : outTargets.get(a.id)!;
         const setB = real ? refsB! : outTargets.get(b.id)!;

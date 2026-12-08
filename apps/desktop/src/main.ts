@@ -235,6 +235,8 @@ if (isPortalWindowMode()) {
   void startBrowserLibrary().then(installWebCaptureHandler);
   registerBrowserAppShell((files) => void ingestBrowserFileObjects(files));
   prefetchSuitesWhenIdle();
+  // Index the saved journal pool in idle time, so its first filter is as fast as the rest.
+  void import('./journal_pool_index').then((m) => m.warmSavedPoolWhenIdle());
 }
 
 export * from './main_suite_openers';

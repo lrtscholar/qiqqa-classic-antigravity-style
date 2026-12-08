@@ -61,6 +61,8 @@ export async function probePdf(doc: DocRecord, pages = 2): Promise<PdfProbe | nu
     }
     return { text: parts.join('\n'), title: title || largestLine(firstItems) };
   } catch {
+    // Unreadable or encrypted PDF: the look-up goes on with the record's DOI or title, and the
+    // dialog says which one it used ("Matched through the title"), so nothing is claimed from the PDF.
     return null;
   }
 }

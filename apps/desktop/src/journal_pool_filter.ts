@@ -10,44 +10,45 @@ import type {
   PoolStatusFilter,
   ResearchFieldId,
 } from './journal_catalog';
-import { enrichPoolItem, normalizeFieldId } from './journal_pool_state';
+import { normalizeFieldId } from './journal_pool_state';
+import { itemsMatching, poolIndexFor, type PreparedPoolItem } from './journal_pool_index';
 
 // ============================================================================
 // Pure In-Memory (< 1ms, Zero Network Calls!) Local Pool Filter Engine
 // ============================================================================
 
-interface Prepared {
-  it: JournalWorkItemDto;
-  doi: string;
-  hay: string;
-  /** Word counts of title + abstract (relevance sort). */
-  words: Map<string, number>;
-  authors: string;
-}
+type Prepared = PreparedPoolItem;
 
-/** Per-item work done once per pool item object, not on every keystroke (pool items are replaced, never mutated). */
-const prepared = new WeakMap<JournalWorkItemDto, Prepared>();
+/** 2.5 points per occurrence of a library word in the item's title and abstract, cached per library vocabulary. */
+const overlapCache = new WeakMap<Set<string>, WeakMap<Prepared, number>>();
 
-function countWords(text: string): Map<string, number> {
-  const m = new Map<string, number>();
-  for (const w of text.toLowerCase().split(/[^a-z0-9]+/)) if (w) m.set(w, (m.get(w) ?? 0) + 1);
-  return m;
-}
-
-function prep(raw: JournalWorkItemDto): Prepared {
-  let p = prepared.get(raw);
-  if (!p) {
-    const it = enrichPoolItem(raw);
-    p = {
-      it,
-      doi: it.doi.toLowerCase(),
-      hay: `${it.title} ${it.authors_display} ${it.venue} ${it.abstract_text} ${it.citekey} ${it.doi}`.toLowerCase(),
-      words: countWords(`${it.title} ${it.abstract_text}`),
-      authors: it.authors_display.toLowerCase(),
-    };
-    prepared.set(raw, p);
+function libraryOverlap(p: Prepared, libTerms: Set<string>): number {
+  if (!libTerms.size) return 0;
+  let m = overlapCache.get(libTerms);
+  if (!m) overlapCache.set(libTerms, (m = new WeakMap()));
+  let v = m.get(p);
+  if (v === undefined) {
+    v = 0;
+    for (const [w, n] of p.words) if (libTerms.has(w)) v += 2.5 * n;
+    m.set(p, v);
   }
-  return p;
+  return v;
+}
+
+/** Library DOIs and vocabulary, cached per docs array (the library can hold thousands of records). */
+const libCache = new WeakMap<DocRecord[], { dois: Set<string>; terms: Set<string> }>();
+
+function libraryFacts(docs: DocRecord[]): { dois: Set<string>; terms: Set<string> } {
+  let f = libCache.get(docs);
+  if (!f) {
+    const terms = new Set<string>();
+    for (const d of docs.slice(0, 60)) {
+      for (const tok of `${d.title} ${d.tags?.join(' ') ?? ''}`.toLowerCase().split(/[^a-z0-9]+/)) if (tok.length >= 5) terms.add(tok);
+    }
+    f = { dois: new Set(docs.map((d) => (d.doi ?? '').toLowerCase()).filter(Boolean)), terms };
+    libCache.set(docs, f);
+  }
+  return f;
 }
 
 export function filterDownloadedPoolSync(
@@ -85,16 +86,8 @@ export function filterDownloadedPoolSync(
   const dismissedSet = new Set(st.dismissedDois.map((d) => d.toLowerCase()));
   const readSet = new Set(st.readDois.map((d) => d.toLowerCase()));
   const starSet = new Set(st.starredDois.map((d) => d.toLowerCase()));
-  const libDois = new Set(docs.map((d) => (d.doi ?? '').toLowerCase()).filter(Boolean));
+  const { dois: libDois, terms: libTerms } = libraryFacts(docs);
   const watchedLower = st.watchedAuthors.map((a) => a.toLowerCase()).filter(Boolean);
-
-  // Library vocabulary for relevance scoring
-  const libTerms = new Set<string>();
-  for (const d of docs.slice(0, 60)) {
-    for (const tok of `${d.title} ${d.tags?.join(' ') ?? ''}`.toLowerCase().split(/[^a-z0-9]+/)) {
-      if (tok.length >= 5) libTerms.add(tok);
-    }
-  }
 
   // Parse simple Boolean/exclude query tokens (`-exclude`, `OR`, space-separated terms)
   const rawParts = activeQuery
@@ -106,13 +99,16 @@ export function filterDownloadedPoolSync(
   const posTerms = rawParts.filter((p) => !p.startsWith('-') && p !== 'or' && p !== 'and');
 
   const normalizedTarget = fieldId !== 'ALL_FIELDS' && fieldId !== 'saved_alerts' ? normalizeFieldId(fieldId) : 'ALL_FIELDS';
+  const index = poolIndexFor(st.localPool);
+  // Word-prefix matches, looked up once per term rather than once per item.
+  const excludeSets = excludeTerms.map((t) => itemsMatching(index, t));
+  const posSets = posTerms.map((t) => itemsMatching(index, t));
   const matches: Prepared[] = [];
-  for (const rawIt of st.localPool) {
-    const p = prep(rawIt);
-    if (keep(p)) matches.push(p);
-  }
+  index.items.forEach((p, idx) => {
+    if (keep(p, idx)) matches.push(p);
+  });
 
-  function keep(p: Prepared): boolean {
+  function keep(p: Prepared, idx: number): boolean {
     const it = p.it;
     const doiLower = p.doi;
     if (dismissedSet.has(doiLower)) return false;
@@ -133,13 +129,10 @@ export function filterDownloadedPoolSync(
       if (!watchedLower.some((w) => p.authors.includes(w))) return false;
     }
 
-    if (posTerms.length > 0 || excludeTerms.length > 0) {
-      const hay = p.hay;
-      if (excludeTerms.some((ex) => hay.includes(ex))) return false;
-      if (posTerms.length > 0) {
-        const ok = hasOr ? posTerms.some((t) => hay.includes(t)) : posTerms.every((t) => hay.includes(t));
-        if (!ok) return false;
-      }
+    if (excludeSets.some((set) => set.has(idx))) return false;
+    if (posSets.length > 0) {
+      const ok = hasOr ? posSets.some((set) => set.has(idx)) : posSets.every((set) => set.has(idx));
+      if (!ok) return false;
     }
     return true;
   }
@@ -147,14 +140,12 @@ export function filterDownloadedPoolSync(
   const rankWeight = (r?: JournalRankTier): number =>
     r === 'Nature/Science' ? 3 : r === 'ABDC A*' ? 2 : 1;
 
-  const posSet = new Set(posTerms);
+  const uniquePos = [...new Set(posTerms)];
   const relevanceScore = (p: Prepared): number => {
     const it = p.it;
-    let sc = rankWeight(it.rank) * 4 + Math.min(15, Math.log1p(it.cited_by_count || 0) * 3);
-    for (const [w, n] of p.words) {
-      if (libTerms.has(w)) sc += 2.5 * n;
-      if (posSet.has(w)) sc += 6 * n;
-    }
+    // The library-vocabulary part depends only on the library and the item: computed once.
+    let sc = rankWeight(it.rank) * 4 + Math.min(15, Math.log1p(it.cited_by_count || 0) * 3) + libraryOverlap(p, libTerms);
+    for (const t of uniquePos) sc += 6 * (p.words.get(t) ?? 0);
     if (watchedLower.some((wa) => p.authors.includes(wa))) sc += 10;
     return sc;
   };
@@ -165,17 +156,17 @@ export function filterDownloadedPoolSync(
     scored.sort((a, b) => b.sc - a.sc);
     return scored.map((x) => x.it);
   }
-  return matches.map((p) => p.it).sort((a, b) => {
-    if (sortBy === 'is-referenced-by-count') {
-      return (b.cited_by_count || 0) - (a.cited_by_count || 0);
-    }
-    if (sortBy === 'rank') {
-      const dr = rankWeight(b.rank) - rankWeight(a.rank);
-      if (dr !== 0) return dr;
-      return (b.cited_by_count || 0) - (a.cited_by_count || 0);
-    }
-    return (b.published_date || String(b.year ?? '')).localeCompare(
-      a.published_date || String(a.year ?? '')
-    );
-  });
+  if (sortBy === 'is-referenced-by-count' || sortBy === 'rank') {
+    return matches
+      .map((p) => p.it)
+      .sort((a, b) => {
+        if (sortBy === 'rank') {
+          const dr = rankWeight(b.rank) - rankWeight(a.rank);
+          if (dr !== 0) return dr;
+        }
+        return (b.cited_by_count || 0) - (a.cited_by_count || 0);
+      });
+  }
+  // Newest first; ISO dates sort as plain strings (no locale rules needed).
+  return matches.sort((a, b) => (a.dateKey < b.dateKey ? 1 : a.dateKey > b.dateKey ? -1 : 0)).map((p) => p.it);
 }

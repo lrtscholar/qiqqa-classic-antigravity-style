@@ -2,6 +2,7 @@
 
 import { fetchScholarlyJson } from './scholarly_fetch';
 import { openAlexPoolUrl, parseOpenAlexPoolWorks } from './journal_radar';
+import { warmPoolIndex } from './journal_pool_index';
 import { localYmd } from './date_local';
 import { desktopStep, isTauriRuntime, type DocRecord } from './bridge';
 import { describeDesktopError } from './desktop_step';
@@ -201,6 +202,8 @@ export async function syncAbdcAndNaturePoolInBackground(
     return { addedCount: 0, totalPool: st.localPool.length, source: st.lastSyncSource };
   })().finally(() => {
     activePoolSyncPromise = null;
+    // The pool changed: rebuild its search index now rather than on the next keystroke.
+    warmPoolIndex(st.localPool);
   });
 
   return activePoolSyncPromise;

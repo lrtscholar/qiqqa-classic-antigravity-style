@@ -11,6 +11,7 @@ import {
   mergeRestoredDocs,
   requestPersistentStorage,
   saveStoredDocs,
+  idsDeletedByThisTab,
   toStoredDoc,
 } from './browser_library_store';
 import { SEED_DOCUMENTS } from './data';
@@ -39,8 +40,12 @@ export function userDocs(docs: DocRecord[] = state.docs): DocRecord[] {
   return docs.filter((d) => !SEED_IDS.has(d.id));
 }
 
+function fingerprintOf(docs: DocRecord[]): string {
+  return JSON.stringify(docs.map((d) => toStoredDoc(d, false)));
+}
+
 function fingerprint(): string {
-  return JSON.stringify(userDocs().map((d) => toStoredDoc(d, false)));
+  return fingerprintOf(userDocs());
 }
 
 export async function startBrowserLibrary(): Promise<void> {
@@ -53,10 +58,14 @@ export async function startBrowserLibrary(): Promise<void> {
   try {
     const { docs, skipped } = await loadStoredDocs();
     state.docs = mergeRestoredDocs(state.docs, docs as DocRecord[]);
-    knownIds = new Set(userDocs().map((d) => d.id));
+    // Only what the browser actually holds counts as saved: a file dropped while the library was
+    // still loading is in state.docs but not stored, so the fingerprint must not include it.
+    const storedIds = new Set(docs.map((d) => d.id));
+    knownIds = storedIds;
     restored = true;
     status = 'ready';
-    lastFingerprint = fingerprint();
+    lastFingerprint = fingerprintOf(userDocs().filter((d) => storedIds.has(d.id)));
+    saveBrowserLibraryIfChanged();
     if (docs.length || skipped) {
       setToast(
         `Loaded ${docs.length} reference${docs.length === 1 ? '' : 's'} saved in this browser.` +
@@ -126,7 +135,7 @@ export function saveBrowserLibraryNow(): Promise<BrowserSaveResult> {
   if (saving) return saving.then(() => saveBrowserLibraryNow());
   const docs = userDocs();
   const current = new Set(docs.map((d) => d.id));
-  const deleted = [...knownIds].filter((id) => !current.has(id));
+  const deleted = idsDeletedByThisTab(knownIds, current);
   const snapshot = fingerprint();
   const run: Promise<BrowserSaveResult> = saveStoredDocs(docs, deleted)
     .then(async (written): Promise<BrowserSaveResult> => {

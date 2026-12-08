@@ -3,8 +3,12 @@ import { boot, expect, runPaletteAction, test } from './fixtures';
 /** A one-page PDF whose text holds a DOI, built with correct cross-reference offsets. */
 function pdfWithText(text: string): number[] {
   // One line per '\n'; PDF.js drops text that runs off the page, so keep lines short.
-  const lines = text.split('\n').map((l) => `(${l}) Tj 0 -16 Td`).join(' ');
-  const stream = `BT /F1 12 Tf 72 720 Td ${lines} ET`;
+  // The first line is set larger, as a title is; PDF.js drops text that runs off the page.
+  const lines = text
+    .split('\n')
+    .map((l, i) => `${i === 0 ? '/F1 16 Tf' : '/F1 11 Tf'} (${l}) Tj 0 -20 Td`)
+    .join(' ');
+  const stream = `BT 54 740 Td ${lines} ET`;
   const objs = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',

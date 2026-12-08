@@ -15,18 +15,27 @@ import {
   type RefCache,
   type SnowballHit,
 } from './citation_refs_core';
-import { loadLocalJson, saveLocalJson } from './local_store';
+import { loadLocalJson, onLocalStoreChange, saveLocalJson } from './local_store';
 import { normalizeDoi } from './metadata_resolve_core';
 import { fetchScholarlyJson } from './scholarly_fetch';
 
 const KEY = 'folio_citation_refs_v1';
 const SNOWBALL_SELECT = 'id,doi,title,display_name,publication_year,type,authorships,primary_location,biblio,cited_by_count,best_oa_location,open_access,referenced_works';
 
+/** Parsed once, then kept in memory until the next save (galaxy views re-render often). */
+let memo: RefCache | null = null;
+// A vault restore or another write replaces the stored lists: read them again next time.
+onLocalStoreChange((key) => {
+  if (key === KEY) memo = null;
+});
+
 export function loadRefCache(): RefCache {
-  return loadLocalJson(KEY, 'the reference lists cache', validateRefCache, emptyRefCache);
+  if (!memo) memo = loadLocalJson(KEY, 'the reference lists cache', validateRefCache, emptyRefCache);
+  return memo;
 }
 
 function saveRefCache(c: RefCache): boolean {
+  memo = c;
   return saveLocalJson(KEY, c, 'the reference lists cache');
 }
 
@@ -40,6 +49,8 @@ export interface RefFetchReport {
   found: number;
   unknown: number;
   error: string | null;
+  /** The lists were fetched but could not be saved on this computer (they last until reload). */
+  notSaved: boolean;
 }
 
 /** Fetches reference lists for the documents' DOIs that are not cached yet. */
@@ -63,9 +74,9 @@ export async function fetchReferenceLists(docs: DocRecord[], retryUnknown = fals
       break;
     }
   }
-  if (todo.length) saveRefCache(cache);
+  const notSaved = todo.length > 0 && !saveRefCache(cache);
   const unknown = todo.filter((d) => cache.byDoi[d] === null).length;
-  return { asked: todo.length, found, unknown, error };
+  return { asked: todo.length, found, unknown, error, notSaved };
 }
 
 export interface RefCoverage {

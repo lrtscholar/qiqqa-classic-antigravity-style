@@ -26,7 +26,8 @@ export function appendReferenceListsButton(bar: HTMLElement, docs: DocRecord[], 
         ? `OpenAlex could not be reached (${rep.error}). ${after.withRefs} of ${after.withDoi} papers have reference lists.`
         : rep.asked === 0
           ? `All ${after.withRefs} reference lists are already here.`
-          : `Fetched ${rep.found} reference list${rep.found === 1 ? '' : 's'}${rep.unknown ? `; OpenAlex does not know ${rep.unknown} DOI${rep.unknown === 1 ? '' : 's'}` : ''}. Citation links now follow the papers’ bibliographies.`
+          : `Fetched ${rep.found} reference list${rep.found === 1 ? '' : 's'}${rep.unknown ? `; OpenAlex does not know ${rep.unknown} DOI${rep.unknown === 1 ? '' : 's'}` : ''}. Citation links now follow the papers’ bibliographies.` +
+            (rep.notSaved ? ' They could not be saved on this computer, so they last only until you reload.' : '')
     );
     rerender();
   });
