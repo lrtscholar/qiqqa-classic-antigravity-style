@@ -64,10 +64,11 @@ test('the allow-list holds no stale commands', () => {
 // a false success, so user actions go through copy_text.ts. Files still being split by another
 // change are listed here until they move over.
 const CLIPBOARD_PENDING = new Set([
-  'qiqqa_incite_sniffer_config.ts',
-  'qiqqa_reader.ts',
+  'qiqqa_annotation_report.ts',
+  'qiqqa_incite.ts',
   'qiqqa_reader_epub.ts',
   'qiqqa_reader_interactions.ts',
+  'qiqqa_reader_menus.ts',
 ]);
 
 test('clipboard copies wait for the clipboard before reporting success', () => {
@@ -92,7 +93,8 @@ const STORAGE_WRITE_ALLOWED = new Set([
   'research_bus.ts', // applies a vault bundle in one batch and reports the result
   'studio_vault.ts', // vault restore and pending-mount marker
   'synthetic_pdf.ts', // search history and intranet presets
-  'theme_and_layout.ts', // appearance and sidebar layout
+  'theme_appearance.ts', // appearance settings
+  'sidebar_layouts.ts', // sidebar layout
   'ui_customization.ts', // named layouts
   'knowledge_productivity_suites.ts', // vault merge that saves through saveSuiteState afterwards
 ]);

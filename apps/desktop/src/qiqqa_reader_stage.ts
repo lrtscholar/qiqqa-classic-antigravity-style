@@ -5,7 +5,7 @@ import type { DocRecord } from './bridge';
 import type { EpubChapterPayload } from './epub_reader';
 import { icon } from './icons';
 import { injectOcrWordsIntoTextLayer, renderPdfPageToCanvas } from './pdf_reader';
-import type { PdfReaderTabState, QiqqaReaderCtx, StageCleanupGroup } from './qiqqa_reader';
+import type { PdfReaderTabState, QiqqaReaderCtx, StageCleanupGroup } from './qiqqa_reader_types';
 import {
   drawPageInkOverlayInSheet,
   paintPageBoxesInPlace,

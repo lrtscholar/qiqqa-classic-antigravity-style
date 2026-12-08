@@ -2,7 +2,7 @@
 import { getActiveHighlightColor } from './qiqqa_reader_scale';
 import { localYmd } from './date_local';
 import { computeEpubCfiFromSelection } from './epub_reader';
-import type { QiqqaReaderCtx } from './qiqqa_reader';
+import type { QiqqaReaderCtx } from './qiqqa_reader_types';
 import { paintPageHighlightsInPlace } from './qiqqa_reader_highlights';
 import { QIQQA_HIGHLIGHT_COLOURS, openPopupMenuAt } from './qiqqa_widgets';
 import type { DocExtraUserMeta, NormalizedPageRect } from './qiqqa_widgets';

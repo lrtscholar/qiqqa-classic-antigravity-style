@@ -1,0 +1,425 @@
+// Clean-sheet port of Classic Qiqqa Configuration (`ConfigurationControl.xaml`, Shift+F1 — all 9 Classic sections + CPU Model Packs & Daemons).
+
+import { type WatchFolderItem } from './bridge';
+import { renderDeepOcrConfigHtml, wireDeepOcrConfig } from './deep_ocr_settings_ui';
+import { icon } from './icons';
+import { escapeHtml } from './qiqqa_widgets';
+import { DEFAULT_MODEL_PACK_URLS, type ModelPackRow } from './settings';
+import {
+  CURATED_THEMES,
+  loadAppearanceSettings,
+  resetAllSidebarLayouts,
+  saveAppearanceSettings,
+  type ThemeId,
+} from './theme_and_layout';
+
+// ============================================================================
+// 6. QIQQA CONFIGURATION (`ConfigurationControl.xaml`, Shift+F1)
+// ============================================================================
+
+export type QiqqaThemeSwatch =
+  | 'blue'
+  | 'silver'
+  | 'rose'
+  | 'sage'
+  | 'sand'
+  | 'mint'
+  | 'lavender';
+
+export interface QiqqaConfigurationState {
+  isNovice: boolean;
+  hideToolbarCaptions: boolean;
+  qtheme: QiqqaThemeSwatch;
+  darkMode: boolean;
+  smartDarkInvert: boolean;
+  autoParsePdfOnImport: boolean;
+  autoRunAutoTags: boolean;
+  ocrPaused: boolean;
+  ezProxyPrefix: string;
+  restoreTabsOnStartup: boolean;
+  collapsedSections: Record<string, boolean>;
+}
+
+export function createDefaultQiqqaConfigState(): QiqqaConfigurationState {
+  return {
+    isNovice: false,
+    hideToolbarCaptions: false,
+    qtheme: 'blue',
+    darkMode: false,
+    smartDarkInvert: true,
+    autoParsePdfOnImport: true,
+    autoRunAutoTags: true,
+    ocrPaused: false,
+    ezProxyPrefix: '',
+    restoreTabsOnStartup: true,
+    collapsedSections: {},
+  };
+}
+
+export interface QiqqaConfigurationCtx {
+  cfg: QiqqaConfigurationState;
+  touchMode: boolean;
+  activeLibraryId: string;
+  docsCount: number;
+  modelPacks: ModelPackRow[];
+  watchFolders: WatchFolderItem[];
+  lastSyncInfo: string;
+  daemonStatus: { browserCapture: string; lanListener: string };
+  /** Connector token and options; null in the browser preview, where no connector runs. */
+  connector: { token: string; allowZoteroConnector: boolean } | null;
+
+  onRerender: () => void;
+  onApplyAppearance: () => void;
+  onToggleTouchMode: () => void;
+  onResetDismissedBanners: () => void;
+
+  // Troubleshooting & Daemons
+  onImportQiqqa: () => void;
+  onImportZotero: () => void;
+  onMigrateQiqqaDocx: () => void;
+  onRefreshExpedition: () => void;
+  onAddWatchFolder: () => void;
+  onScanWatchFolders: () => void;
+  onRunCloudSync: () => void;
+  onStartLanListener: () => void;
+  onStopLanListener: () => void;
+  onSyncLanPeer: (peerAddr: string, pairingCode: string) => void;
+  onTestBrowserCapture: () => void;
+  onCopyConnectorToken: () => void;
+  onRegenerateConnectorToken: () => void;
+  onSetAllowZoteroConnector: (allow: boolean) => void;
+  onPingAnkiConnect: () => void;
+  onRefreshModelPacks: () => void;
+  onDownloadModelPack: (packId: string, url: string) => void;
+  onUninstallModelPack: (packId: string) => void;
+  onOpenAppearanceDrawer?: () => void;
+  onToast: (msg: string) => void;
+}
+
+export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaConfigurationCtx) {
+  const c = ctx.cfg;
+  const appSettings = loadAppearanceSettings();
+
+  const section = (id: string, title: string, bodyHtml: string) => {
+    const collapsed = Boolean(c.collapsedSections[id]);
+    return `
+      <div class="infobar-item" style="margin-bottom:8px;">
+        <button class="infobar-header" data-cfg-sec="${id}">
+          <span>${escapeHtml(title)}</span>
+          <span>${collapsed ? '▸' : '▾'}</span>
+        </button>
+        ${collapsed ? '' : `<div class="infobar-body" style="padding:10px 12px;">${bodyHtml}</div>`}
+      </div>`;
+  };
+
+  container.innerHTML = `
+    <div style="flex:1;height:100%;overflow-y:auto;padding:16px;background:var(--q-base);">
+      <div style="max-width:860px;margin:0 auto;background:var(--q-surface);border:1px solid var(--q-veryverydark);padding:16px 20px;box-shadow:0 2px 10px rgba(0,0,0,0.1);">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 16px;border-bottom:2px solid var(--q-veryverydark);padding-bottom:8px;margin-bottom:12px;">
+          <div style="flex:1 1 320px;min-width:0;">
+            <div style="font-size:18px;font-weight:700;color:var(--q-link);">Qiqqa Configuration (Shift+F1)</div>
+            <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Preferences for toolbars, themes, sync, importers and optional on-device model packs</div>
+          </div>
+          <span class="qiqqa-logo-sub" style="white-space:nowrap;">v1.1.0 · no cloud services</span>
+        </div>
+
+        ${section(
+          'novice',
+          '1. Novice or expert mode, and touchscreen mode',
+          `
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <label><input type="checkbox" id="cfg-novice" ${c.isNovice ? 'checked' : ''} /> <strong>Use Novice Mode</strong> (hide advanced expert buttons on Library &amp; Reader toolbars)</label>
+            <label><input type="checkbox" id="cfg-hide-cap" ${c.hideToolbarCaptions ? 'checked' : ''} /> <strong>Hide toolbar button captions</strong> (icon-only toolbars leave more room for documents)</label>
+            <label><input type="checkbox" id="cfg-touch" ${ctx.touchMode ? 'checked' : ''} /> <strong>Touchscreen &amp; Stylus Tablet Mode</strong> (wider splitters, larger buttons, ignores palm touches while inking)</label>
+          </div>`
+        )}
+
+        ${section(
+          'appearance',
+          '2. Appearance and themes',
+          `
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+              <div style="font-weight:600;">Themes (24 Looseleaf + 16 Classic: parchment, botanical, low-light &amp; high-contrast):</div>
+              <div style="display:flex;gap:6px;">
+                <button class="aug-small-btn primary" id="cfg-open-theme-drawer">${icon('palette', 13)} Theme &amp; Sidebar Studio</button>
+                <button class="aug-small-btn" id="cfg-reset-sidebars" title="Reset every sidebar to its default size and position">↺ Reset sidebars</button>
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:6px;">
+              ${CURATED_THEMES.map(
+                (t) => `
+                <button class="aug-small-btn ${appSettings.themeId === t.id ? 'primary' : ''}" data-cfg-theme-id="${t.id}" aria-pressed="${appSettings.themeId === t.id}" title="${escapeHtml(t.name.replace(/^\d+\.\s*/, ''))}" style="padding:5px 8px;justify-content:flex-start;text-align:left;height:auto;min-height:28px;min-width:0;">
+                  <span style="display:inline-block;width:13px;height:13px;background:${t.base};border:1.5px solid ${t.link};border-radius:2px;flex-shrink:0;"></span>
+                  <span class="q-theme-card-lbl" style="min-width:0;">${escapeHtml(t.name.replace(/^\d+\.\s*/, ''))}</span>
+                </button>`
+              ).join('')}
+            </div>
+            <div style="display:flex;gap:16px;margin-top:2px;flex-wrap:wrap;">
+              <label><input type="checkbox" id="cfg-dark" ${appSettings.themeId.includes('dark') || appSettings.themeId === 'oled-midnight' || appSettings.themeId === 'nord-polar' ? 'checked' : ''} /> <strong>Dark Slate Mode</strong></label>
+              <label><input type="checkbox" id="cfg-invert" ${c.smartDarkInvert ? 'checked' : ''} /> Smart dark-mode ink &amp; paper inversion</label>
+            </div>
+          </div>`
+        )}
+
+        ${section(
+          'premium',
+          '3. Former Qiqqa Premium features (included)',
+          `
+          <div style="font-size:12px;color:var(--q-muted);line-height:1.5;">
+            Features that needed Qiqqa Premium in the original app (<strong>LAN sync</strong>, <strong>shared-folder sync</strong>, <strong>Expedition theme swatches</strong>, <strong>InCite for Word and Typst</strong>, and <strong>any number of local libraries</strong>) are included here. Folio Studio is licensed <code>MIT OR Apache-2.0</code> and needs no account; it sends no telemetry.
+          </div>`
+        )}
+
+        ${section(
+          'metadata',
+          '4. Metadata lookup, AutoTags and OCR',
+          `
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <label><input type="checkbox" id="cfg-autoparse" ${c.autoParsePdfOnImport ? 'checked' : ''} /> Automatically extract PDF title, authors &amp; DOI on ingestion</label>
+            <label><input type="checkbox" id="cfg-autotags" ${c.autoRunAutoTags ? 'checked' : ''} /> Automatically refresh RAKE/TF-IDF AutoTags when new papers arrive</label>
+            <label><input type="checkbox" id="cfg-ocrpause" ${c.ocrPaused ? 'checked' : ''} /> Pause background OCR &amp; text extraction queue</label>
+            ${renderDeepOcrConfigHtml()}
+          </div>`
+        )}
+
+        ${section(
+          'network',
+          '5. Network, university proxy and browser capture',
+          `
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <div class="bibtex-grid-row" style="grid-template-columns:180px 1fr;">
+              <label>University EZProxy Prefix:</label>
+              <input id="cfg-ezproxy" aria-label="University proxy prefix" type="text" value="${escapeHtml(c.ezProxyPrefix)}" placeholder="https://ezproxy.university.edu/login?url=" />
+            </div>
+            <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">
+              Browser capture connector: <strong>${escapeHtml(ctx.daemonStatus.browserCapture)}</strong>
+              ${ctx.connector ? '<button class="aug-small-btn" id="cfg-test-cap" style="margin-left:8px;">Check connector</button>' : ''}
+            </div>
+            ${
+              ctx.connector
+                ? `<div style="display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:1px solid color-mix(in srgb,var(--q-veryverydark) 30%,transparent);border-radius:4px;">
+              <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
+                The Folio browser extension saves a page only when it sends this token. Paste it once into the extension (click its icon, then <em>Connector token</em>). Websites and other programs without the token cannot add items.
+              </div>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <label for="cfg-conn-token" style="font-weight:600;">Connector token</label>
+                <input id="cfg-conn-token" type="text" readonly value="${escapeHtml(ctx.connector.token)}" style="font-family:var(--font-mono, monospace);width:26ch;max-width:100%;padding:3px 6px;border:1px solid var(--q-veryverydark);background:var(--q-surface);color:var(--q-text);" />
+                <button class="aug-small-btn" id="cfg-conn-copy">Copy</button>
+                <button class="aug-small-btn" id="cfg-conn-new" title="Replace the token. Extensions that hold the old token stop saving until you paste the new one.">New token</button>
+              </div>
+              <label style="display:flex;gap:6px;align-items:center;">
+                <input type="checkbox" id="cfg-conn-zotero" ${ctx.connector.allowZoteroConnector ? 'checked' : ''} />
+                Also accept the Zotero Connector (it cannot send a token, so any local program that claims to be it can save)
+              </label>
+            </div>`
+                : ''
+            }
+          </div>`
+        )}
+
+        ${section(
+          'startup',
+          '6. Startup, shutdown and notices',
+          `
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <label><input type="checkbox" id="cfg-restore" ${c.restoreTabsOnStartup ? 'checked' : ''} /> Restore open DualTabbedLayout panes on startup</label>
+            <button class="aug-small-btn" id="cfg-reset-banners">Reset Dismissed Catalog &amp; Tutorial Banners</button>
+          </div>`
+        )}
+
+        ${section(
+          'system',
+          '7. Storage, vault and watch folders',
+          `
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">Active Library ID: <code>${escapeHtml(ctx.activeLibraryId)}</code> · Indexed Documents: <strong>${ctx.docsCount}</strong> · Storage: Portable SQLite WAL + BLAKE3 CAS + Tantivy BM25F</div>
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <strong>Local Watch Folders (${ctx.watchFolders.length}):</strong>
+              <span style="display:inline-flex;gap:6px;">
+                <button class="aug-small-btn primary" id="cfg-add-watch">+ Add Watch Folder</button>
+                <button class="aug-small-btn" id="cfg-scan-watch">Scan Watch Folders Now</button>
+              </span>
+            </div>
+            ${
+              ctx.watchFolders.length === 0
+                ? `<div style="color:var(--q-muted);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">No Watch Folders configured yet. Drop PDFs/EPUBs into a watched folder for automatic ingestion.</div>`
+                : ctx.watchFolders
+                    .map(
+                      (wf) =>
+                        `<div style="padding:4px 8px;background:var(--q-light);border:1px solid var(--q-verydark);font-family:Consolas,monospace;font-size:max(11px, calc(11px * var(--q-fs, 1)));">${escapeHtml(wf.path)} (tags: ${escapeHtml(wf.auto_tags.join(', '))})</div>`
+                    )
+                    .join('')
+            }
+          </div>`
+        )}
+
+        ${section(
+          'sync',
+          '8. Shared-folder sync and LAN sync',
+          `
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">Last Sync Status: <strong>${escapeHtml(ctx.lastSyncInfo)}</strong> · LAN Listener: <code>${escapeHtml(ctx.daemonStatus.lanListener)}</code></div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+              <button class="aug-small-btn primary" id="cfg-cloud-sync">Sync from shared folder</button>
+              <button class="aug-small-btn" id="cfg-lan-start">Start LAN listener (:24242)</button>
+              <button class="aug-small-btn" id="cfg-lan-stop">Stop LAN listener</button>
+              <input id="cfg-lan-peer" aria-label="LAN peer address" type="text" placeholder="192.168.1.42:24242" style="padding:3px 6px;border:1px solid var(--q-veryverydark);width:155px;" />
+              <input id="cfg-lan-code" aria-label="Pairing code shown on the other device" type="text" placeholder="Pairing code" autocomplete="off" style="padding:3px 6px;border:1px solid var(--q-veryverydark);width:110px;" />
+              <button class="aug-small-btn" id="cfg-lan-pull">Pull from LAN peer</button>
+            </div>
+            <p style="margin:0;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Starting the listener shows a one-time pairing code. A peer must enter it to receive anything, and only for this library. Traffic is encrypted with a key that only the two paired devices hold.</p>
+          </div>`
+        )}
+
+        ${section(
+          'troubleshooting',
+          '9. Troubleshooting and importers',
+          `
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+            <button class="aug-small-btn" id="cfg-imp-qiqqa">${icon('import', 13)} Import Classic Qiqqa Library</button>
+            <button class="aug-small-btn" id="cfg-imp-zotero">${icon('import', 13)} Import Zotero Data Directory</button>
+            <button class="aug-small-btn" id="cfg-mig-docx">${icon('word', 13)} Migrate Qiqqa InCite .docx</button>
+            <button class="aug-small-btn" id="cfg-rebuild-exp">${icon('expedition', 13)} Rebuild Expedition &amp; AutoTags</button>
+            <button class="aug-small-btn" id="cfg-ping-anki">${icon('cards', 13)} Ping AnkiConnect (127.0.0.1:8765)</button>
+            <button class="aug-small-btn" id="cfg-refresh-packs">${icon('sparkles', 13)} Verify Local CPU Model Packs</button>
+          </div>`
+        )}
+
+        ${section(
+          'models',
+          '10. Optional on-device model packs (MIT / Apache-2.0 licensed)',
+          `
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">Each pack is downloaded only when you click it, checked with a BLAKE3 hash, and then runs offline on your CPU. Its licence is shown beside it:</div>
+            ${ctx.modelPacks
+              .map((p) => {
+                const url = p.default_url ?? DEFAULT_MODEL_PACK_URLS[p.pack_id] ?? '';
+                return `
+              <div style="padding:6px 8px;border:1px solid var(--q-verydark);background:var(--q-verylight);display:flex;flex-direction:column;gap:4px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <span><strong>${escapeHtml(p.display_name)}</strong> <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-link);">[${escapeHtml(p.spdx_license)}]</span> — ${p.estimated_ram_mb} MB RAM</span>
+                  <span style="font-weight:700;font-size:max(11px, calc(11px * var(--q-fs, 1)));">${escapeHtml(p.state)}</span>
+                </div>
+                <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(p.detail)}</div>
+                <div style="display:flex;gap:4px;">
+                  <input data-cfg-pack-url="${escapeHtml(p.pack_id)}" aria-label="Download address for ${escapeHtml(p.display_name)}" type="text" value="${escapeHtml(url)}" style="flex:1;padding:2px 5px;border:1px solid var(--q-verydark);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));" />
+                  <button class="aug-small-btn primary" data-cfg-dl-pack="${escapeHtml(p.pack_id)}">Download &amp; Verify</button>
+                  ${p.state === 'Ready' ? `<button class="aug-small-btn" data-cfg-rm-pack="${escapeHtml(p.pack_id)}">Uninstall</button>` : ''}
+                </div>
+              </div>`;
+              })
+              .join('')}
+          </div>`
+        )}
+      </div>
+    </div>
+  `;
+
+  container.querySelectorAll<HTMLButtonElement>('[data-cfg-sec]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.cfgSec!;
+      c.collapsedSections[id] = !c.collapsedSections[id];
+      ctx.onRerender();
+    })
+  );
+
+  container.querySelector<HTMLInputElement>('#cfg-novice')?.addEventListener('change', (e) => {
+    c.isNovice = (e.target as HTMLInputElement).checked;
+    ctx.onApplyAppearance();
+  });
+  container.querySelector<HTMLInputElement>('#cfg-hide-cap')?.addEventListener('change', (e) => {
+    c.hideToolbarCaptions = (e.target as HTMLInputElement).checked;
+    ctx.onApplyAppearance();
+  });
+  container.querySelector<HTMLInputElement>('#cfg-touch')?.addEventListener('change', () => {
+    ctx.onToggleTouchMode();
+  });
+
+  container.querySelector('#cfg-open-theme-drawer')?.addEventListener('click', () => {
+    ctx.onOpenAppearanceDrawer?.();
+  });
+  container.querySelector('#cfg-reset-sidebars')?.addEventListener('click', () => {
+    resetAllSidebarLayouts();
+    ctx.onToast('Reset all Home, Library & Reader sidebars to default widths and dock positions');
+    ctx.onApplyAppearance();
+  });
+  container.querySelectorAll<HTMLButtonElement>('[data-cfg-theme-id]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const nextId = btn.dataset.cfgThemeId as ThemeId;
+      const cur = loadAppearanceSettings();
+      cur.themeId = nextId;
+      saveAppearanceSettings(cur);
+      c.darkMode =
+        nextId.includes('dark') || nextId === 'oled-midnight' || nextId === 'nord-polar';
+      ctx.onApplyAppearance();
+    })
+  );
+  container.querySelector<HTMLInputElement>('#cfg-dark')?.addEventListener('change', (e) => {
+    const checked = (e.target as HTMLInputElement).checked;
+    c.darkMode = checked;
+    const cur = loadAppearanceSettings();
+    cur.themeId = checked ? 'dark-slate' : 'looseleaf';
+    saveAppearanceSettings(cur);
+    ctx.onApplyAppearance();
+  });
+  container.querySelector<HTMLInputElement>('#cfg-invert')?.addEventListener('change', (e) => {
+    c.smartDarkInvert = (e.target as HTMLInputElement).checked;
+    ctx.onApplyAppearance();
+  });
+
+  container.querySelector<HTMLInputElement>('#cfg-autoparse')?.addEventListener('change', (e) => {
+    c.autoParsePdfOnImport = (e.target as HTMLInputElement).checked;
+  });
+  container.querySelector<HTMLInputElement>('#cfg-autotags')?.addEventListener('change', (e) => {
+    c.autoRunAutoTags = (e.target as HTMLInputElement).checked;
+  });
+  container.querySelector<HTMLInputElement>('#cfg-ocrpause')?.addEventListener('change', (e) => {
+    c.ocrPaused = (e.target as HTMLInputElement).checked;
+    ctx.onApplyAppearance();
+  });
+  wireDeepOcrConfig(container, ctx.onRerender);
+  container.querySelector<HTMLInputElement>('#cfg-ezproxy')?.addEventListener('change', (e) => {
+    c.ezProxyPrefix = (e.target as HTMLInputElement).value.trim();
+  });
+  container.querySelector<HTMLInputElement>('#cfg-restore')?.addEventListener('change', (e) => {
+    c.restoreTabsOnStartup = (e.target as HTMLInputElement).checked;
+  });
+  container.querySelector('#cfg-reset-banners')?.addEventListener('click', ctx.onResetDismissedBanners);
+
+  container.querySelector('#cfg-test-cap')?.addEventListener('click', ctx.onTestBrowserCapture);
+  container.querySelector('#cfg-conn-copy')?.addEventListener('click', ctx.onCopyConnectorToken);
+  container.querySelector('#cfg-conn-new')?.addEventListener('click', ctx.onRegenerateConnectorToken);
+  container.querySelector<HTMLInputElement>('#cfg-conn-zotero')?.addEventListener('change', (e) =>
+    ctx.onSetAllowZoteroConnector((e.target as HTMLInputElement).checked)
+  );
+  container.querySelector('#cfg-add-watch')?.addEventListener('click', ctx.onAddWatchFolder);
+  container.querySelector('#cfg-scan-watch')?.addEventListener('click', ctx.onScanWatchFolders);
+  container.querySelector('#cfg-cloud-sync')?.addEventListener('click', ctx.onRunCloudSync);
+  container.querySelector('#cfg-lan-start')?.addEventListener('click', ctx.onStartLanListener);
+  container.querySelector('#cfg-lan-stop')?.addEventListener('click', ctx.onStopLanListener);
+  container.querySelector('#cfg-lan-pull')?.addEventListener('click', () => {
+    const addr = (container.querySelector('#cfg-lan-peer') as HTMLInputElement | null)?.value.trim() ?? '';
+    const code = (container.querySelector('#cfg-lan-code') as HTMLInputElement | null)?.value.trim() ?? '';
+    ctx.onSyncLanPeer(addr, code);
+  });
+
+  container.querySelector('#cfg-imp-qiqqa')?.addEventListener('click', ctx.onImportQiqqa);
+  container.querySelector('#cfg-imp-zotero')?.addEventListener('click', ctx.onImportZotero);
+  container.querySelector('#cfg-mig-docx')?.addEventListener('click', ctx.onMigrateQiqqaDocx);
+  container.querySelector('#cfg-rebuild-exp')?.addEventListener('click', ctx.onRefreshExpedition);
+  container.querySelector('#cfg-ping-anki')?.addEventListener('click', ctx.onPingAnkiConnect);
+  container.querySelector('#cfg-refresh-packs')?.addEventListener('click', ctx.onRefreshModelPacks);
+
+  container.querySelectorAll<HTMLButtonElement>('[data-cfg-dl-pack]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.cfgDlPack!;
+      const url =
+        container.querySelector<HTMLInputElement>(`input[data-cfg-pack-url="${id}"]`)?.value.trim() ?? '';
+      ctx.onDownloadModelPack(id, url);
+    })
+  );
+  container.querySelectorAll<HTMLButtonElement>('[data-cfg-rm-pack]').forEach((btn) =>
+    btn.addEventListener('click', () => ctx.onUninstallModelPack(btn.dataset.cfgRmPack!))
+  );
+}

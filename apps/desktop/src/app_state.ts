@@ -61,7 +61,7 @@ import type {
 } from './qiqqa_incite_sniffer_config';
 import { createDefaultLibraryFilters } from './qiqqa_library';
 import type { LibraryFilterState } from './qiqqa_library';
-import type { PdfReaderTabState } from './qiqqa_reader';
+import type { PdfReaderTabState } from './qiqqa_reader_types';
 import { createDefaultStartPageState } from './qiqqa_start';
 import type { StartPageState } from './qiqqa_start';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
