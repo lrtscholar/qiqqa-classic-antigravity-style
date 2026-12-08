@@ -357,3 +357,24 @@ test('undoing a delete on a full stack keeps the restored clip', () => {
   assert.ok(ids.has(fresh.id), 'the new capture stays');
   assert.ok(!ids.has('c1'), 'the oldest other clip makes room');
 });
+
+test('a stack full of pinned clips refuses a new clip instead of dropping it', () => {
+  let s = createClipStackState();
+  for (let i = 0; i < MAX_CLIPS; i++) s = addClip(s, { text: `pinned ${i}`, pinned: true }, i, `p${i}`).state;
+  const res = addClip(s, { text: 'new one' }, 9999, 'new');
+  assert.equal(res.full, true);
+  assert.equal(res.clip, null);
+  assert.equal(res.evicted, 0);
+  assert.equal(res.state, s);
+});
+
+test('a new capture on a full stack drops the oldest capture, not the first in the list', () => {
+  let s = createClipStackState();
+  for (let i = 0; i < MAX_CLIPS; i++) s = addClip(s, { text: `clip ${i}` }, i, `c${i}`).state;
+  s = moveClipsTo(s, [`c${MAX_CLIPS - 1}`], 0);
+  const res = addClip(s, { text: 'one more' }, 100_000, 'new');
+  assert.equal(res.evicted, 1);
+  const kept = new Set(res.state.clips.map((c) => c.id));
+  assert.ok(kept.has('new') && kept.has(`c${MAX_CLIPS - 1}`));
+  assert.ok(!kept.has('c0'), 'the oldest capture makes room');
+});

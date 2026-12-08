@@ -227,14 +227,16 @@ export interface AddClipResult {
   clip: Clip | null;
   /** True when the text matched an existing clip, which was moved to the end instead. */
   duplicate: boolean;
-  /** Oldest unpinned clips dropped to stay within MAX_CLIPS. */
+  /** Oldest unpinned clips (by capture time) dropped to stay within MAX_CLIPS. */
   evicted: number;
+  /** True when the stack is full of pinned clips, so nothing was added. */
+  full: boolean;
 }
 
 export function addClip(state: ClipStackState, input: ClipInput, now: number, id: string): AddClipResult {
   const type = input.contentType && TYPE_IDS.has(input.contentType) ? input.contentType : 'text';
   const text = normalizeClipText(input.text, type);
-  if (!text) return { state, clip: null, duplicate: false, evicted: 0 };
+  if (!text) return { state, clip: null, duplicate: false, evicted: 0, full: false };
   const docId = input.sourceDocId ?? null;
   if (state.dedupe) {
     const key = dedupeKey(text, docId);
@@ -260,7 +262,7 @@ export function addClip(state: ClipStackState, input: ClipInput, now: number, id
         tags: Array.from(new Set([...twin.tags, ...(input.tags ?? [])])),
       };
       const clips = [...state.clips.filter((c) => c.id !== twin.id), moved];
-      return { state: { ...state, clips }, clip: moved, duplicate: true, evicted: 0 };
+      return { state: { ...state, clips }, clip: moved, duplicate: true, evicted: 0, full: false };
     }
   }
   const clip: Clip = {
@@ -283,15 +285,16 @@ export function addClip(state: ClipStackState, input: ClipInput, now: number, id
     createdAt: now,
     origin: input.origin ?? '',
   };
-  let clips = [...state.clips, clip];
-  let evicted = 0;
-  while (clips.length > MAX_CLIPS) {
-    const idx = clips.findIndex((c) => !c.pinned);
-    if (idx < 0) break;
-    clips = clips.filter((_, i) => i !== idx);
-    evicted++;
+  // Make room among the clips already there, oldest capture first; the new clip is never the one dropped.
+  const excess = state.clips.length + 1 - MAX_CLIPS;
+  const drop = new Set<string>();
+  if (excess > 0) {
+    const unpinned = state.clips.filter((c) => !c.pinned).sort((a, b) => a.createdAt - b.createdAt);
+    if (unpinned.length < excess) return { state, clip: null, duplicate: false, evicted: 0, full: true };
+    for (const c of unpinned.slice(0, excess)) drop.add(c.id);
   }
-  return { state: { ...state, clips }, clip, duplicate: false, evicted };
+  const clips = [...state.clips.filter((c) => !drop.has(c.id)), clip];
+  return { state: { ...state, clips }, clip, duplicate: false, evicted: drop.size, full: false };
 }
 
 function pruneQueue(state: ClipStackState): ClipStackState {

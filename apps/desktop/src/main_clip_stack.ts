@@ -14,6 +14,7 @@ import {
   clipTimeFromEvent,
   clipTypeFromEvent,
   FOLIO_CLIP_EVENT,
+  MAX_CLIPS,
   type Clip,
   type ClipContentType,
   type ClipInput,
@@ -196,6 +197,10 @@ function collectionText(): string {
 
 function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.now()): boolean {
   const res = captureClip(input, at);
+  if (res.full) {
+    setToast(`Clipboard Stack is full of pinned clips (${MAX_CLIPS}). Unpin or delete some to capture more; this copy was not added.`);
+    return false;
+  }
   if (!res.clip) return false;
   const s = getClipStack();
   const total = s.collectionMode ? collectionClips(s).length : s.clips.length;
@@ -206,7 +211,8 @@ function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.
     setToast(`${res.duplicate ? 'Already in' : 'Added to'} Clipboard Stack${where} (${plural(total)}). Ctrl+Shift+V to paste.`);
   }
   if (res.evicted > 0) setToast(`Clipboard Stack is full: removed the ${plural(res.evicted, 'oldest unpinned clip')}.`);
-  return true;
+  // Only tell a folio:clip sender the clip was taken once it is saved, so it can fall back otherwise.
+  return res.saved;
 }
 
 function onCopyEvent(e: ClipboardEvent): void {
