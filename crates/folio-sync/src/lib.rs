@@ -103,6 +103,9 @@ pub struct LanSyncSummary {
     pub op_chunks_received: usize,
     pub ops_applied: usize,
     pub blobs_transferred: usize,
+    /// Devices whose newer changes wait for a paper that hasn't synced here yet.
+    #[serde(default)]
+    pub held_logs: Vec<String>,
 }
 
 /// Creates a pairing code (12 characters from a 32-letter alphabet, 60 bits) from the OS

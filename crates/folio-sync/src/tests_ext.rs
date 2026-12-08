@@ -323,7 +323,7 @@ fn has_tag(store: &StudioStore, doc_id: &str) -> bool {
 }
 
 #[test]
-fn an_extension_log_arriving_before_its_core_log_waits_for_the_document() {
+fn an_extension_log_arriving_before_its_core_log_converges() {
     let writer = tempfile::tempdir().unwrap();
     let w = OpLogDir::open(writer.path()).unwrap();
     let mut clock = HlcClock::new("DEV_A");
@@ -341,23 +341,12 @@ fn an_extension_log_arriving_before_its_core_log_waits_for_the_document() {
     let s = OpLogDir::open(shared.path()).unwrap();
     let store = StudioStore::open_in_memory().unwrap();
     let mut me = HlcClock::new("DEV_ME");
-    // The extension log lands first: its op waits (the document is unknown) and its watermark
-    // doesn't move.
+    // The extension log lands first: the removal is recorded although the paper is unknown,
+    // so nothing waits.
     deliver(&w, &s, true, "DEV_A");
     let rep = replay_ops_into_store(&s, &store, &mut me).unwrap();
-    assert_eq!(rep.ops_applied, 0);
-    assert_eq!(
-        store
-            .get_sync_watermark(&ext_watermark_key("DEV_A"))
-            .unwrap()
-            .0,
-        0
-    );
-    // Then the core log: the document and tag arrive, and the held removal applies after them.
-    deliver(&w, &s, false, "DEV_A");
-    replay_ops_into_store(&s, &store, &mut me).unwrap();
-    assert!(store.get_document(&id).unwrap().is_some());
-    assert!(!has_tag(&store, &id), "the later removal wins");
+    assert_eq!(rep.ops_applied, 1);
+    assert!(rep.held_logs.is_empty());
     assert!(
         store
             .get_sync_watermark(&ext_watermark_key("DEV_A"))
@@ -365,6 +354,11 @@ fn an_extension_log_arriving_before_its_core_log_waits_for_the_document() {
             .0
             > 0
     );
+    // Then the core log: the paper arrives, and its older AddTag loses to the removal.
+    deliver(&w, &s, false, "DEV_A");
+    replay_ops_into_store(&s, &store, &mut me).unwrap();
+    assert!(store.get_document(&id).unwrap().is_some());
+    assert!(!has_tag(&store, &id), "the later removal wins");
 }
 
 #[test]
@@ -477,15 +471,33 @@ fn an_ink_notebook_update_waits_for_its_document_and_never_creates_a_notebook() 
     let store = StudioStore::open_in_memory().unwrap();
     let mut me = HlcClock::new("DEV_ME");
     deliver(&w, &s, true, "DEV_A");
-    // Before the document: held back, no foreign-key failure, replay succeeds.
+    // Before the document: held back (and reported), no foreign-key failure, replay succeeds.
+    let rep = replay_ops_into_store(&s, &store, &mut me).unwrap();
+    assert_eq!(rep.ops_applied, 0);
+    assert_eq!(rep.held_logs, vec!["DEV_A".to_string()]);
     assert_eq!(
-        replay_ops_into_store(&s, &store, &mut me)
+        store
+            .get_sync_watermark(&ext_watermark_key("DEV_A"))
             .unwrap()
-            .ops_applied,
+            .0,
         0
     );
     deliver(&w, &s, false, "DEV_A");
-    replay_ops_into_store(&s, &store, &mut me).unwrap();
+    let rep = replay_ops_into_store(&s, &store, &mut me).unwrap();
+    assert!(rep.held_logs.is_empty());
+    assert!(
+        store
+            .get_sync_hold(&ext_watermark_key("DEV_A"))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .get_sync_watermark(&ext_watermark_key("DEV_A"))
+            .unwrap()
+            .0
+            > 0
+    );
     // The notebook isn't here (strokes don't sync), so the update creates nothing.
     assert!(store.list_notebooks("lib1").unwrap().is_empty());
 }
@@ -511,4 +523,109 @@ fn a_current_puller_syncs_with_a_listener_that_predates_extension_logs() {
     let ops = OpLogDir::open(dir.path()).unwrap();
     assert!(ops.device_log_path("DEV_OLD").exists());
     assert!(!ops.ext_log_path("DEV_OLD").exists());
+}
+
+fn notebook_on(doc_id: &str) -> InkNotebook {
+    InkNotebook {
+        id: folio_model::new_id(),
+        library_id: "lib1".into(),
+        attached_doc_id: Some(doc_id.into()),
+        title: "Margin ink".into(),
+        paper_mode: PaperMode::Fixed,
+        template: PaperTemplate::default(),
+        created_at_ms: 1,
+        modified_at_ms: 2,
+        deleted_hlc: None,
+    }
+}
+
+#[test]
+fn a_log_held_past_the_limit_skips_ops_for_the_missing_paper_and_applies_the_rest() {
+    let shared = tempfile::tempdir().unwrap();
+    let s = OpLogDir::open(shared.path()).unwrap();
+    let mut a = HlcClock::new("DEV_A");
+    let doc = Document::new_minimal("lib1", DocKind::Vanilla, "Here");
+    let here = doc.id.clone();
+    // The core log has `here` and its tag; the extension log first names a paper that never
+    // arrives, then removes the tag.
+    s.append_batch(
+        "DEV_A",
+        &[
+            op(&mut a, OpPayload::UpsertDocument(Box::new(doc))),
+            op(&mut a, add_tag(&here)),
+        ],
+    )
+    .unwrap();
+    s.append_batch(
+        "DEV_A",
+        &[
+            op(
+                &mut a,
+                OpPayload::UpsertInkNotebook(Box::new(notebook_on("never-synced"))),
+            ),
+            op(&mut a, remove_tag(&here)),
+        ],
+    )
+    .unwrap();
+    let store = StudioStore::open_in_memory().unwrap();
+    let mut me = HlcClock::new("DEV_ME");
+    let key = ext_watermark_key("DEV_A");
+    for pass in 1..=SYNC_HOLD_MAX_PASSES {
+        let rep = replay_ops_into_store(&s, &store, &mut me).unwrap();
+        assert_eq!(rep.held_logs, vec!["DEV_A".to_string()], "pass {pass}");
+        assert_eq!(rep.skipped_ops, 0);
+        assert_eq!(store.get_sync_hold(&key).unwrap().unwrap().1, pass);
+    }
+    assert!(
+        has_tag(&store, &here),
+        "the removal waited behind the held op"
+    );
+    // Past the limit: the notebook op is skipped (and counted), the removal applies, the log
+    // moves on and the hold is cleared.
+    let rep = replay_ops_into_store(&s, &store, &mut me).unwrap();
+    assert!(rep.held_logs.is_empty());
+    assert_eq!(rep.skipped_ops, 1);
+    assert!(!has_tag(&store, &here));
+    assert!(store.get_sync_hold(&key).unwrap().is_none());
+    assert!(store.get_sync_watermark(&key).unwrap().0 > 0);
+    let again = replay_ops_into_store(&s, &store, &mut me).unwrap();
+    assert_eq!(again.ops_applied, 0);
+}
+
+#[test]
+fn ops_re_applied_after_a_hold_are_not_counted_twice() {
+    let writer = tempfile::tempdir().unwrap();
+    let w = OpLogDir::open(writer.path()).unwrap();
+    let mut a = HlcClock::new("DEV_A");
+    let early = Document::new_minimal("lib1", DocKind::Vanilla, "Early");
+    let early_id = early.id.clone();
+    let late = Document::new_minimal("lib1", DocKind::Vanilla, "Late");
+    let late_id = late.id.clone();
+    w.append_batch(
+        "DEV_A",
+        &[
+            op(&mut a, OpPayload::UpsertDocument(Box::new(early))),
+            op(&mut a, OpPayload::UpsertDocument(Box::new(late))),
+            op(&mut a, remove_tag(&early_id)),
+            op(
+                &mut a,
+                OpPayload::UpsertInkNotebook(Box::new(notebook_on(&late_id))),
+            ),
+        ],
+    )
+    .unwrap();
+    let shared = tempfile::tempdir().unwrap();
+    let s = OpLogDir::open(shared.path()).unwrap();
+    let store = StudioStore::open_in_memory().unwrap();
+    let mut me = HlcClock::new("DEV_ME");
+    deliver(&w, &s, true, "DEV_A");
+    // The removal applies (1); the notebook op waits for `late`.
+    let first = replay_ops_into_store(&s, &store, &mut me).unwrap();
+    assert_eq!(first.ops_applied, 1);
+    assert_eq!(first.held_logs.len(), 1);
+    deliver(&w, &s, false, "DEV_A");
+    // Now two documents and the notebook op are new; the removal re-applies uncounted.
+    let second = replay_ops_into_store(&s, &store, &mut me).unwrap();
+    assert_eq!(second.ops_applied, 3);
+    assert!(second.held_logs.is_empty());
 }

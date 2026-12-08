@@ -194,9 +194,21 @@ impl OpLogDir {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SyncReport {
     pub devices_scanned: usize,
+    /// Ops applied for the first time (ops re-applied after a hold are not counted again).
     pub ops_applied: usize,
     pub latest_hlc: Option<String>,
+    /// Devices whose newer changes are waiting for a paper that hasn't synced here yet.
+    #[serde(default)]
+    pub held_logs: Vec<String>,
+    /// Ops skipped because their paper still hadn't arrived after the hold limit.
+    #[serde(default)]
+    pub skipped_ops: usize,
 }
+
+/// How long an extension log waits for a missing document before its ops naming that document
+/// are skipped: whichever comes first of this many replay passes or this much time.
+pub const SYNC_HOLD_MAX_PASSES: u32 = 20;
+pub const SYNC_HOLD_MAX_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// Replays all unread peer op-log frames in deterministic HLC order into `StudioStore`.
 pub fn replay_ops_into_store(
@@ -236,22 +248,50 @@ pub fn replay_ops_into_store(
     // op whose document hasn't arrived yet holds its log back: the rest of that log waits and
     // its watermark stays put, so the next pass (with the document present) applies it. Ops
     // already applied from a held log are applied again then, which is harmless: every op is
-    // an idempotent upsert or a last-writer-wins tag change.
+    // an idempotent upsert or a last-writer-wins tag change. A log held past the limit stops
+    // waiting: ops naming a still-missing document are skipped and the rest apply.
+    let now = folio_model::now_ms();
+    let mut holds: std::collections::HashMap<usize, (i64, u32, String)> =
+        std::collections::HashMap::new();
+    for (idx, (key, _)) in logs.iter().enumerate().skip(core_count) {
+        if let Some(h) = store.get_sync_hold(key)? {
+            holds.insert(idx, h);
+        }
+    }
+    let expired = |idx: usize| {
+        holds.get(&idx).is_some_and(|(first, passes, _)| {
+            *passes >= SYNC_HOLD_MAX_PASSES || now - *first >= SYNC_HOLD_MAX_MS
+        })
+    };
     let mut held: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let mut applied_upto: std::collections::HashMap<usize, String> =
+        std::collections::HashMap::new();
     let mut latest_hlc = None;
     let mut applied = 0;
+    let mut skipped = 0;
     for (idx, op) in &all_ops {
         if held.contains(idx) {
             continue;
         }
         if *idx >= core_count && !ext_op_ready(store, op)? {
+            if expired(*idx) {
+                skipped += 1;
+                continue;
+            }
             held.insert(*idx);
             continue;
         }
         clock.observe(&op.hlc);
         apply_op(store, op)?;
-        applied += 1;
-        latest_hlc = Some(op.hlc.to_sortable_string());
+        let hlc = op.hlc.to_sortable_string();
+        let seen = holds.get(idx).map(|h| h.2.as_str()).unwrap_or("");
+        if hlc.as_str() > seen {
+            applied += 1;
+        }
+        if *idx >= core_count {
+            applied_upto.insert(*idx, hlc.clone());
+        }
+        latest_hlc = Some(hlc);
     }
 
     for (idx, offset, max_hlc) in updated_watermarks {
@@ -259,18 +299,36 @@ pub fn replay_ops_into_store(
             store.set_sync_watermark(&logs[idx].0, offset, &max_hlc)?;
         }
     }
+    let mut held_logs = Vec::new();
+    for (idx, (key, _)) in logs.iter().enumerate().skip(core_count) {
+        if held.contains(&idx) {
+            let (first, passes, upto) = holds.get(&idx).cloned().unwrap_or((now, 0, String::new()));
+            let newest = applied_upto
+                .get(&idx)
+                .cloned()
+                .unwrap_or_default()
+                .max(upto);
+            store.set_sync_hold(key, first, passes + 1, &newest)?;
+            held_logs.push(key.strip_prefix("ext:").unwrap_or(key).to_string());
+        } else if holds.contains_key(&idx) {
+            store.clear_sync_hold(key)?;
+        }
+    }
 
     Ok(SyncReport {
         devices_scanned: core_count,
         ops_applied: applied,
         latest_hlc,
+        held_logs,
+        skipped_ops: skipped,
     })
 }
 
 /// Whether an extension op's document is already here (see the hold-back in replay).
 fn ext_op_ready(store: &StudioStore, op: &OpLogEntry) -> Result<bool> {
+    // A tag removal needs no document: it is recorded in the tag clock either way, so a later
+    // (older) AddTag for that document can't bring the tag back.
     let doc = match &op.payload {
-        OpPayload::RemoveTag { doc_id, .. } => Some(doc_id.as_str()),
         OpPayload::UpsertInkNotebook(nb) => nb.attached_doc_id.as_deref(),
         _ => None,
     };

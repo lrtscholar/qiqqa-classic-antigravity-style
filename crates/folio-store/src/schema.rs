@@ -298,6 +298,15 @@ CREATE TABLE IF NOT EXISTS background_jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_dequeue ON background_jobs(status, priority ASC, id ASC);
 
+-- An extension op-log whose next op names a document that hasn't arrived waits here: since when,
+-- for how many replay passes, and the newest op already applied from it (for honest counts).
+CREATE TABLE IF NOT EXISTS sync_holds (
+    log_key        TEXT PRIMARY KEY,
+    first_held_ms  INTEGER NOT NULL,
+    passes         INTEGER NOT NULL,
+    applied_upto   TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS sync_watermarks (
     device_id       TEXT PRIMARY KEY,
     last_offset     INTEGER NOT NULL DEFAULT 0,

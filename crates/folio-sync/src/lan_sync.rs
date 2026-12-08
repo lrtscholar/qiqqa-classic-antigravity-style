@@ -284,6 +284,7 @@ pub fn sync_with_lan_peer(
     // Apply the received changes, then fetch every document file this library now lacks.
     let rep = replay_ops_into_store(local_ops, store, clock)?;
     summary.ops_applied = rep.ops_applied;
+    summary.held_logs = rep.held_logs;
     let mut wanted: Vec<(String, String)> = missing_blobs.to_vec();
     for (hash, kind) in store.list_content_hashes(library_id)? {
         let ext = if kind.starts_with("epub") {
