@@ -283,6 +283,8 @@ export function renderObsidianCenterHtml({
           <button class="fks-btn fks-btn-xs" data-obs-fmt="wikilink" title="Insert [[WikiLink]]">[[Link]]</button>
           <button class="fks-btn fks-btn-xs" data-obs-fmt="cite" title="Insert [[@citekey]]">[[@Cite]]</button>
           <button class="fks-btn fks-btn-xs" data-obs-fmt="transclude" title="Transclude ![[Note]]">![[Embed]]</button>
+          <button class="fks-btn fks-btn-xs" data-obs-fmt="blockref" title="Reference a block from another note: type (( and search">((Block))</button>
+          <button class="fks-btn fks-btn-xs" id="obs-copy-blockref" title="Give the line under the cursor a ^block id and copy its ((reference))">⧉ Copy block ref</button>
           <button class="fks-btn fks-btn-xs" data-obs-fmt="callout-claim" title="Insert Claim Callout">[!claim]</button>
           <button class="fks-btn fks-btn-xs" data-obs-fmt="callout-evidence" title="Insert Evidence Callout">[!evidence]</button>
           <button class="fks-btn fks-btn-xs" data-obs-fmt="math" title="Insert KaTeX Block">$$∑</button>

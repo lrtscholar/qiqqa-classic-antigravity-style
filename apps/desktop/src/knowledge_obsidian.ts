@@ -16,6 +16,7 @@ import {
 import { wireObsidianCanvasControls } from './knowledge_obsidian_canvas';
 import { renderObsidianEmptyVault } from './knowledge_obsidian_empty';
 import { saveSuiteState } from './knowledge_state';
+import { notesReferencingBlocksOf } from './knowledge_block_refs';
 
 /** Canvas or graph with no notes in the vault yet. */
 function renderNoteFreeBoard(
@@ -135,6 +136,10 @@ export function renderObsidianSubSuite(
     }
     return false;
   });
+
+  for (const n of notesReferencingBlocksOf(activeNote, obs.notes)) {
+    if (!backlinks.includes(n)) backlinks.push(n);
+  }
 
   const outgoingMatches = Array.from(activeNote.body.matchAll(/!?\[\[([^\]]+)\]\]/g)).map(
     (m) => m[1].split('|')[0].split('#')[0].trim()

@@ -636,6 +636,27 @@ export function ensureKnowledgeSuiteStyles(): void {
       font-size: 12px;
       min-height: 24px;
     }
+    .fks-blockref {
+      border-bottom: 1px dashed var(--q-link, #2c4f9e);
+      background: color-mix(in srgb, var(--q-link, #2c4f9e) 7%, transparent);
+      color: inherit;
+      text-decoration: none;
+      padding: 0 2px;
+      border-radius: 3px;
+    }
+    .fks-blockref.is-missing {
+      color: #b91c1c;
+      border-bottom-color: #b91c1c;
+    }
+    .fks-block-flash {
+      outline: 2px solid var(--q-link, #2c4f9e);
+      outline-offset: 2px;
+      border-radius: 3px;
+    }
+    .fks-transclude-src {
+      font-size: 12px;
+      margin-bottom: 4px;
+    }
     .fks-kanban-card {
       background: var(--q-surface, #f8f5ee);
       border: 1px solid color-mix(in srgb, var(--q-veryverydark, #2a2420) 24%, transparent);
