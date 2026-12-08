@@ -31,6 +31,12 @@ test('every suite renders accessibly at this persona viewport', async ({ page, p
     if (!tabText.test(activeTitles)) problems.push(`${label}: palette opened "${activeTitles}" instead`);
     const r = await audit(page);
     problems.push(...accessibilityProblems(r, label));
+    // Markup that was escaped by mistake shows up as visible tags or entities.
+    const leaked = await page.evaluate(() => {
+      const text = (document.querySelector('#dtl-root') as HTMLElement | null)?.innerText ?? '';
+      return text.match(/<\/?(?:div|span|svg|path|rect|circle|line|text|g|li|ul|td|tr|th|button|strong|em|p|br|h[1-6])(?=[\s>/])|&(?:lt|gt|amp|quot|#\d+);/)?.[0] ?? '';
+    });
+    if (leaked) problems.push(`${label}: escaped markup is visible as text ("${leaked}")`);
     // Re-audit with every scroll area scrolled to the bottom, so content below the fold is checked too.
     const scrolled = await page.evaluate(() => {
       let n = 0;
