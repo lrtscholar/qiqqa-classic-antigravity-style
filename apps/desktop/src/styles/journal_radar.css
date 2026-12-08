@@ -1,0 +1,39 @@
+/* Journal pool radar: New badges, watchlist new counts, keyboard triage focus. */
+.q-journal-article-card[data-jw-card-doi]:focus-visible,
+.q-journal-article-card[aria-current='true'] {
+  outline: 2px solid var(--q-link, #1d4ed8);
+  outline-offset: 2px;
+}
+.jw-new-badge {
+  display: inline-block;
+  min-height: 20px;
+  padding: 1px 7px;
+  margin: 0 6px 4px 0;
+  border-radius: 3px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
+  font-weight: 700;
+  line-height: 18px;
+  background: var(--q-link, #1d4ed8);
+  color: var(--q-surface, #ffffff);
+}
+.jw-new-count {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 9px;
+  font-size: max(11px, calc(10.5px * var(--q-fs, 1)));
+  font-weight: 700;
+  background: var(--q-link, #1d4ed8);
+  color: var(--q-surface, #ffffff);
+  white-space: nowrap;
+}
+.jw-triage-hint {
+  margin: 0 0 6px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
+  color: var(--q-muted, #475569);
+}
+a.aug-small-btn[data-jw-oa] {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}

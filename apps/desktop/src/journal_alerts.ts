@@ -25,16 +25,18 @@ import {
   downloadTextFile,
   formatPoolAsBibtex,
   formatPoolAsCsv,
-  formatPoolAsMarkdownDigest,
   formatPoolAsRis,
 } from './journal_pool_export';
 import { filterDownloadedPoolSync } from './journal_pool_filter';
 import { enrichPoolItem, loadJournalAlertsState, saveJournalAlertsState } from './journal_pool_state';
 import {
   describePoolSyncFailure,
+  describePoolSyncSuccess,
   searchCrossrefJournalByTitle,
   syncAbdcAndNaturePoolInBackground,
 } from './journal_pool_sync';
+import { formatWeeklyDigestMarkdown, watchlistNewCounts, weeklyDigest } from './journal_radar';
+import { enhanceJournalStream, visitBoundary } from './journal_triage';
 
 export interface JournalWatchCallbacks {
   docs: DocRecord[];
@@ -104,7 +106,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
             <div style="display:inline-flex;gap:3px;">
               <button class="aug-small-btn ${st.subView === 'stream' ? 'primary' : ''}" data-jw-subview="stream">📄 Article Pool (${filtered.length}/${totalPool})</button>
               <button class="aug-small-btn ${st.subView === 'directory' ? 'primary' : ''}" data-jw-subview="directory">🏛 ABDC &amp; Nature/Science Directory (${FLAGSHIP_JOURNALS.length})</button>
-              <button class="aug-small-btn ${st.subView === 'digest' ? 'primary' : ''}" data-jw-subview="digest">📝 Weekly Digest Preview</button>
+              <button class="aug-small-btn ${st.subView === 'digest' ? 'primary' : ''}" data-jw-subview="digest">📝 Weekly Digest</button>
             </div>
           </div>
 
@@ -399,6 +401,18 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
     `;
 
     bindEvents(filtered);
+    if (st.subView === 'stream') {
+      const since = visitBoundary();
+      enhanceJournalStream(container, {
+        items: st.localPool,
+        st,
+        watchlistNew: watchlistNewCounts(
+          st,
+          (id) => filterDownloadedPoolSync({ ...st, activeAlertId: id }, cb.docs, { fieldId: 'saved_alerts' }),
+          since
+        ),
+      });
+    }
   };
 
   const renderDirectorySubView = (q: string): string => {
@@ -443,21 +457,24 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
       </div>`;
   };
 
-  const renderDigestSubView = (filtered: JournalWorkItemDto[]): string => {
-    const md = formatPoolAsMarkdownDigest(filtered.slice(0, 25), `${st.rankFilter} · ${filtered.length} papers`);
+  const renderDigestSubView = (_filtered: JournalWorkItemDto[]): string => {
+    const d = weeklyDigest(st.localPool);
+    const md = formatWeeklyDigestMarkdown(d);
+    const total = d.published.length + d.added.length;
     return `
       <div style="flex:1;overflow-y:auto;padding:14px 18px;display:flex;flex-direction:column;gap:10px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
           <div>
-            <h2 style="margin:0;font-size:15px;">Weekly Literature Digest Generator (Top ${Math.min(25, filtered.length)} Filtered Papers)</h2>
-            <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Ready to paste into Obsidian Vault, Notion Research Database, or Academic Writer Pro.</div>
+            <h2 style="margin:0;font-size:15px;">Weekly digest, ${escapeHtml(d.fromYmd)} to ${escapeHtml(d.toYmd)}</h2>
+            <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">${total ? `${d.published.length} published this week and ${d.added.length} more that reached your pool this week, grouped by journal.` : 'Nothing was published or added in the last 7 days. Press Sync to fetch new articles.'}</div>
           </div>
-          <div style="display:flex;gap:6px;">
-            <button class="aug-small-btn primary" id="jw-copy-digest">📋 Copy Markdown Digest</button>
-            <button class="aug-small-btn" id="jw-dl-digest">⬇ Download .md</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="aug-small-btn primary" id="jw-copy-digest" ${total ? '' : 'disabled'}>📋 Copy Markdown</button>
+            <button class="aug-small-btn" id="jw-dl-digest" ${total ? '' : 'disabled'}>⬇ Download .md</button>
+            <button class="aug-small-btn" id="jw-dl-digest-bib" ${total ? '' : 'disabled'}>⬇ Download .bib</button>
           </div>
         </div>
-        <textarea readonly style="flex:1;min-height:360px;width:100%;padding:12px;font-family:monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.5;">${escapeHtml(md)}</textarea>
+        <textarea readonly aria-label="Weekly digest in Markdown" style="flex:1;min-height:360px;width:100%;padding:12px;font-family:monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.5;">${escapeHtml(md)}</textarea>
       </div>`;
   };
 
@@ -715,11 +732,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
       syncingNow = false;
       cb.onBadgeChanged?.();
       cb.onToast(
-        res.failed
-          ? describePoolSyncFailure(res)
-          : res.addedCount > 0
-            ? `Synced ${res.addedCount} new Crossref papers into local pool (${res.totalPool} total)`
-            : `Local pool up to date (${res.totalPool} ABDC A*/A & Nature/Science articles saved)`
+        res.failed ? describePoolSyncFailure(res) : describePoolSyncSuccess(res)
       );
       if (container.isConnected) renderInstant();
     });
@@ -772,12 +785,18 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
       cb.onToast(`Exported ${filtered.length} filtered references to CSV (.csv)`);
     });
     container.querySelector('#jw-copy-digest')?.addEventListener('click', () => {
-      const md = formatPoolAsMarkdownDigest(filtered.slice(0, 25), st.rankFilter);
-      void copyTextReporting(md, 'Copied Markdown Literature Digest to clipboard', cb.onToast);
+      const md = formatWeeklyDigestMarkdown(weeklyDigest(st.localPool));
+      void copyTextReporting(md, 'Copied the weekly digest to the clipboard', cb.onToast);
     });
     container.querySelector('#jw-dl-digest')?.addEventListener('click', () => {
-      const md = formatPoolAsMarkdownDigest(filtered.slice(0, 25), st.rankFilter);
-      downloadTextFile('weekly_abdc_nature_digest.md', md, 'text/markdown;charset=utf-8');
+      const d = weeklyDigest(st.localPool);
+      downloadTextFile(`journal_digest_${d.toYmd}.md`, formatWeeklyDigestMarkdown(d), 'text/markdown;charset=utf-8');
+    });
+    container.querySelector('#jw-dl-digest-bib')?.addEventListener('click', () => {
+      const d = weeklyDigest(st.localPool);
+      const items = [...d.published, ...d.added];
+      downloadTextFile(`journal_digest_${d.toYmd}.bib`, formatPoolAsBibtex(items), 'application/x-bibtex');
+      cb.onToast(`Downloaded ${items.length} BibTeX entries from this week's digest`);
     });
 
     container.querySelector('#jw-mark-all-read')?.addEventListener('click', () => {

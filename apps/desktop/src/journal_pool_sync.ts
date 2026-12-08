@@ -1,6 +1,7 @@
 // Journal Watch background batch sync from Crossref and the Home Hub feed helpers.
 
 import { fetchScholarlyJson } from './scholarly_fetch';
+import { openAlexPoolUrl, parseOpenAlexPoolWorks } from './journal_radar';
 import { localYmd } from './date_local';
 import { desktopStep, isTauriRuntime, type DocRecord } from './bridge';
 import { describeDesktopError } from './desktop_step';
@@ -22,7 +23,40 @@ import {
 // Background Batch Downloader for ABDC A* / A + Nature & Science Journals
 // ============================================================================
 
-export type PoolSyncResult = { addedCount: number; totalPool: number; source: string; failed?: boolean; error?: string };
+export type PoolSyncResult = {
+  addedCount: number;
+  totalPool: number;
+  source: string;
+  failed?: boolean;
+  error?: string;
+  /** Articles OpenAlex added that Crossref did not have (abstracts and open-access links are merged too). */
+  openAlexAdded?: number;
+  openAlexError?: string;
+};
+
+/**
+ * Second step of a sync: the same journals from OpenAlex, which often has the abstracts and
+ * open-access links Crossref lacks. Its failure never fails the sync; it is reported beside it.
+ */
+async function withOpenAlex(st: JournalAlertsPersistedState, issns: string[], res: PoolSyncResult): Promise<PoolSyncResult> {
+  try {
+    const items = parseOpenAlexPoolWorks(await fetchScholarlyJson(openAlexPoolUrl(issns, '2025-01-01')));
+    const { merged, addedCount } = mergeWorksIntoLocalPool(st.localPool, items, 'openalex-live');
+    st.localPool = merged;
+    saveJournalAlertsState(st);
+    return { ...res, addedCount: res.addedCount + addedCount, totalPool: merged.length, openAlexAdded: addedCount };
+  } catch (err) {
+    return { ...res, openAlexError: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** The toast after a successful sync. */
+export function describePoolSyncSuccess(res: PoolSyncResult): string {
+  const oa = res.openAlexError ? ` OpenAlex was not reachable (${res.openAlexError}), so abstracts may be missing.` : '';
+  return res.addedCount > 0
+    ? `Added ${res.addedCount} new article${res.addedCount === 1 ? '' : 's'} from Crossref and OpenAlex (${res.totalPool} in your pool).${oa}`
+    : `Your pool is up to date (${res.totalPool} articles saved).${oa}`;
+}
 
 let activePoolSyncPromise: Promise<PoolSyncResult> | null = null;
 
@@ -102,7 +136,7 @@ export async function syncAbdcAndNaturePoolInBackground(
         st.lastSyncAddedCount = addedCount;
         st.lastSyncSource = 'rust-live';
         saveJournalAlertsState(st);
-        return { addedCount, totalPool: st.localPool.length, source: 'rust-live' };
+        return withOpenAlex(st, batchIssns, { addedCount, totalPool: st.localPool.length, source: 'rust-live' });
       }
 
       // 2. Try Direct Crossref Multi-ISSN Batch REST API
@@ -135,7 +169,7 @@ export async function syncAbdcAndNaturePoolInBackground(
         st.lastSyncAddedCount = addedCount;
         st.lastSyncSource = 'crossref-live';
         saveJournalAlertsState(st);
-        return { addedCount, totalPool: st.localPool.length, source: 'crossref-live' };
+        return withOpenAlex(st, batchIssns, { addedCount, totalPool: st.localPool.length, source: 'crossref-live' });
       }
     } catch (err) {
       // Offline or timed out: keep whatever real records earlier syncs downloaded, and tell the caller why.

@@ -61,7 +61,9 @@ export interface JournalWorkItemDto {
   rank?: JournalRankTier;
   fieldId?: ResearchFieldId;
   downloadedAtMs?: number;
-  syncSource?: 'seed-pool' | 'crossref-live' | 'rust-live';
+  syncSource?: 'seed-pool' | 'crossref-live' | 'rust-live' | 'openalex-live';
+  /** Open-access copy reported by OpenAlex, when there is one. */
+  oa_url?: string;
 }
 
 export interface SavedJournalAlert {

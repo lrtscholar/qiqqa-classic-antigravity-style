@@ -55,7 +55,7 @@ export function enrichPoolItem(it: JournalWorkItemDto): JournalWorkItemDto {
 export function mergeWorksIntoLocalPool(
   existingPool: JournalWorkItemDto[],
   incoming: JournalWorkItemDto[],
-  source: 'seed-pool' | 'crossref-live' | 'rust-live'
+  source: 'seed-pool' | 'crossref-live' | 'rust-live' | 'openalex-live'
 ): { merged: JournalWorkItemDto[]; addedCount: number } {
   const byDoi = new Map<string, JournalWorkItemDto>();
   for (const item of existingPool) {
@@ -80,6 +80,10 @@ export function mergeWorksIntoLocalPool(
         ...prev,
         cited_by_count: Math.max(prev.cited_by_count || 0, enriched.cited_by_count || 0),
         abstract_text: prev.abstract_text || enriched.abstract_text,
+        oa_url: prev.oa_url || enriched.oa_url,
+        volume: prev.volume || enriched.volume,
+        issue: prev.issue || enriched.issue,
+        pages: prev.pages || enriched.pages,
       });
     }
   }
@@ -253,15 +257,15 @@ export function parseCrossrefWebviewPayload(json: unknown): JournalWorkItemDto[]
         .split(/[^a-zA-Z0-9]+/)
         .find((w) => w.length > 3)
         ?.toLowerCase() ?? 'paper';
-    let citekey = `${firstFam || 'ref'}${year ?? 2026}${firstWord}`;
+    let citekey = `${firstFam || 'ref'}${year ?? 'nd'}${firstWord}`;
     let suffix = 98;
     while (used.has(citekey)) {
-      citekey = `${firstFam}${year ?? 2026}${firstWord}${String.fromCharCode(suffix++)}`;
+      citekey = `${firstFam}${year ?? 'nd'}${firstWord}${String.fromCharCode(suffix++)}`;
     }
     used.add(citekey);
 
     const matched = lookupCatalogJournal(issns, venue);
-    const bibtex = `@article{${citekey},\n  title = {${title}},\n  author = {${authors.join(' and ')}},\n  year = {${year ?? 2026}},\n  journal = {${venue || matched?.title || 'Journal'}},\n  doi = {${doi}}\n}`;
+    const bibtex = poolBibtex(citekey, title, authors, year, venue || matched?.title || '', doi);
 
     out.push({
       doi,
@@ -285,4 +289,16 @@ export function parseCrossrefWebviewPayload(json: unknown): JournalWorkItemDto[]
     });
   }
   return out;
+}
+
+/** BibTeX for a pool item; a missing year or journal is left out rather than invented. */
+export function poolBibtex(citekey: string, title: string, authors: string[], year: number | null, journal: string, doi: string): string {
+  const fields = [
+    `  title = {${title}}`,
+    authors.length ? `  author = {${authors.join(' and ')}}` : '',
+    year ? `  year = {${year}}` : '',
+    journal ? `  journal = {${journal}}` : '',
+    `  doi = {${doi}}`,
+  ].filter(Boolean);
+  return `@article{${citekey},\n${fields.join(',\n')}\n}`;
 }
