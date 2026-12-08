@@ -8,10 +8,8 @@ const doc = (over: Partial<DocRecord>): DocRecord =>
   ({ id: 'd', title: 'T', citekey: 'kim2009', authors_display: 'Kim, Peter', year: 2009, ...over }) as DocRecord;
 
 test('formatDocCitation renders APA, Pandoc and LaTeX forms', () => {
-  // Known quirks kept by this refactor: "Kim, Peter" reads as several authors (any comma), and
-  // "Peter Kim" yields "Peter" as the surname. A bare surname is the case that renders correctly.
   const single = doc({ authors_display: 'Kim' });
-  const multi = doc({ authors_display: 'Kim, P and Dirks, K' });
+  const multi = doc({ authors_display: 'Kim, P.; Dirks, K.; Lee, A.' });
   assert.equal(formatDocCitation(single, 'apa'), '(Kim, 2009)');
   assert.equal(formatDocCitation(multi, 'apa', true), 'Kim et al. (2009)');
   assert.equal(formatDocCitation(single, 'author_year'), '[@kim2009]');
