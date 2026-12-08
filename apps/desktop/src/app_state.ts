@@ -28,6 +28,7 @@ import type {
   WordDocumentModelDto,
 } from './bridge';
 import {
+  INITIAL_MANUSCRIPT_BODY,
   INITIAL_NOTE_MARKDOWN,
   SEED_CANVAS_EDGES,
   SEED_CANVAS_NODES,
@@ -457,8 +458,7 @@ export const state: AppState = {
   manuscriptTitle:
     'Offline-First Active Recall and Systematic Synthesis in Large Academic Libraries',
   manuscriptAuthor: 'Folio Studio Researcher',
-  manuscriptBody:
-    '= Introduction\n\nModern academic libraries routinely exceed 10,000 PDFs and EPUBs. Combining deterministic BM25F retrieval with FSRS spaced repetition and active-learning abstract screening enables a single subscription-free desktop studio.\n\n= Bidirectional Anchoring\n\nFollowing Zettelkasten principles, every PDF region and EPUB CFI links directly to flashcards, notes, vector ink strokes, and local citation graphs.',
+  manuscriptBody: INITIAL_MANUSCRIPT_BODY,
   compiledTypst: null,
   typstCompileError: null,
   rustCslBibLines: [],

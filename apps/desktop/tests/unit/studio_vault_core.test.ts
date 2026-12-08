@@ -5,6 +5,7 @@ import {
   buildStudioBundle,
   collectSuiteEntries,
   MemoryKeyValueStore,
+  restoreSuiteEntries,
   summarizeSuiteEntries,
   validateStudioBundle,
 } from '../../src/studio_vault_core.ts';
@@ -51,4 +52,40 @@ test('inventory labels known suites', () => {
   const rows = summarizeSuiteEntries({ folio_knowledge_suites_v1: '{}', folio_custom_x: 'abc' });
   assert.ok(rows.find((r) => r.key === 'folio_knowledge_suites_v1')!.label.includes('Obsidian'));
   assert.equal(rows.find((r) => r.key === 'folio_custom_x')!.group, 'Other');
+});
+
+test('a restore that fails part-way puts every suite back as it was', () => {
+  const s = seeded();
+  const before = { off: s.getItem('folio_office_stats_lab_v1'), know: s.getItem('folio_knowledge_suites_v1') };
+  const origSet = s.setItem.bind(s);
+  let calls = 0;
+  s.setItem = (k: string, v: string) => {
+    calls++;
+    if (calls === 2) {
+      const e = new Error('full');
+      e.name = 'QuotaExceededError';
+      throw e;
+    }
+    origSet(k, v);
+  };
+  const r = applyBundleToStore(
+    s,
+    { entries: { folio_knowledge_suites_v1: '{"new":1}', folio_word_doc_v8: '{"new":2}', folio_zz_v1: '{}' } },
+    'replace'
+  );
+  assert.equal(r.error, 'the storage area is full');
+  assert.equal(r.rollbackIncomplete, false);
+  assert.equal(s.getItem('folio_office_stats_lab_v1'), before.off);
+  assert.equal(s.getItem('folio_knowledge_suites_v1'), before.know);
+  assert.equal(s.getItem('folio_word_doc_v8'), null);
+});
+
+test('restoreSuiteEntries removes suites added since the snapshot', () => {
+  const s = seeded();
+  const snap = collectSuiteEntries(s);
+  s.setItem('folio_new_v1', '{}');
+  s.setItem('folio_knowledge_suites_v1', 'changed');
+  assert.equal(restoreSuiteEntries(s, snap), true);
+  assert.deepEqual(collectSuiteEntries(s), snap);
+  assert.equal(s.getItem('unrelated'), 'keep');
 });

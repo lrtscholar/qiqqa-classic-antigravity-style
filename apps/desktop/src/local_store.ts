@@ -12,6 +12,8 @@ const lockedKeys = new Map<string, string>();
 const pending: string[] = [];
 /** Raw text already preserved per key this session, so a loader called on every render copies it once. */
 const preservedRaw = new Map<string, { raw: string; result: { recoveryKey: string | null; locked: boolean } }>();
+/** Listeners told which key changed after every successful write or remove made here. */
+const changeListeners = new Set<(key: string) => void>();
 
 function defaultStorage(): StorageLike | null {
   try {
@@ -34,6 +36,30 @@ function notify(message: string): void {
     return;
   }
   for (const cb of listeners) cb(message);
+}
+
+/** Reports a problem through the same listeners as a failed save (for callers outside this module). */
+export function reportLocalStoreProblem(message: string): void {
+  notify(message);
+}
+
+/**
+ * Registers a listener called with the key after every successful write or remove made through
+ * this module (the vault autosave uses it instead of patching Storage). Returns a remover.
+ */
+export function onLocalStoreChange(cb: (key: string) => void): () => void {
+  changeListeners.add(cb);
+  return () => changeListeners.delete(cb);
+}
+
+function changed(key: string): void {
+  for (const cb of changeListeners) {
+    try {
+      cb(key);
+    } catch (err) {
+      notify(`A change listener failed for "${key}": ${describe(err)}`);
+    }
+  }
 }
 
 /** Registers a listener for save problems. Returns a function that removes it. */
@@ -59,6 +85,7 @@ export function saveLocal(key: string, text: string, what: string, storage: Stor
   }
   try {
     storage.setItem(key, text);
+    changed(key);
     return true;
   } catch (err) {
     notify(`Could not save ${what}: ${describe(err)}. Recent changes will be lost when the app closes.`);
@@ -74,6 +101,7 @@ export function tryWriteLocal(key: string, text: string, storage: StorageLike | 
   if (lockedKeys.has(key) || !storage) return false;
   try {
     storage.setItem(key, text);
+    changed(key);
     return true;
   } catch {
     return false;
@@ -117,6 +145,7 @@ export function preserveUnreadable(
   const recoveryKey = `${key}__unreadable_${now}`;
   try {
     storage!.setItem(recoveryKey, raw);
+    changed(recoveryKey);
     notify(
       `Could not read the saved ${what}, so the starting content is shown. A copy of the unreadable data is kept under "${recoveryKey}"; restore a Vault backup to get it back.`
     );
@@ -152,6 +181,7 @@ export function removeLocal(key: string, what: string, storage: StorageLike | nu
   }
   try {
     storage?.removeItem?.(key);
+    changed(key);
     return true;
   } catch (err) {
     notify(`Could not remove ${what}: ${describe(err)}`);
@@ -210,5 +240,6 @@ export function resetLocalStoreForTests(): void {
   lockedKeys.clear();
   preservedRaw.clear();
   listeners.clear();
+  changeListeners.clear();
   pending.length = 0;
 }

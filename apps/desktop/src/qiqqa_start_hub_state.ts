@@ -106,6 +106,21 @@ export interface HomeHubPersistedState {
 }
 
 const HOME_HUB_STORAGE_KEY = 'folio_home_hub_v10';
+
+/** Ids and opening words of the three sample to-dos that builds before v1.1.0 saved as if they were the user's. */
+const SEEDED_TODOS: Record<string, string> = {
+  'td-1': 'Compare three-component memory equations',
+  'td-2': 'Extract active-learning recall metrics',
+  'td-3': 'Draft Related Work section on local-first citation graphs',
+};
+
+/** Removes the old sample to-dos (matched by id and text, so a user's edited copy stays). */
+export function dropSeededTodos<T extends { id?: unknown; text?: unknown }>(todos: T[]): T[] {
+  return todos.filter((t) => {
+    const prefix = typeof t.id === 'string' ? SEEDED_TODOS[t.id] : undefined;
+    return !(prefix && typeof t.text === 'string' && t.text.startsWith(prefix));
+  });
+}
 const LEGACY_HOME_HUB_KEY = 'folio_home_hub_v7';
 
 export function loadHomeHubState(): HomeHubPersistedState {
@@ -128,42 +143,12 @@ export function loadHomeHubState(): HomeHubPersistedState {
     quoteIdx: dayOfYear % RESEARCH_WISDOM_QUOTES.length,
     bookmarkedQuoteIds: [],
     showSavedQuotesOnly: false,
-    todos: [
-      {
-        id: 'td-1',
-        text: 'Compare three-component memory equations & retention benchmarks in @ye2022stochastic',
-        done: false,
-        priority: 'high',
-        milestone: 'Literature Review',
-        dueDate: '2026-12-12',
-        linkedCitekeys: ['ye2022stochastic'],
-        createdAt: '2026-12-05',
-      },
-      {
-        id: 'td-2',
-        text: 'Extract active-learning recall metrics from @vandeschoot2021open into Synthesis Matrix',
-        done: false,
-        priority: 'medium',
-        milestone: 'Methodology',
-        dueDate: '2026-12-15',
-        linkedCitekeys: ['vandeschoot2021open'],
-        createdAt: '2026-12-05',
-      },
-      {
-        id: 'td-3',
-        text: 'Draft Related Work section on local-first citation graphs (@woelfle2019local)',
-        done: true,
-        priority: 'medium',
-        milestone: 'Manuscript Draft',
-        dueDate: '',
-        linkedCitekeys: ['woelfle2019local'],
-        createdAt: '2026-12-04',
-      },
-    ],
+    // Starts empty: the user's own to-dos only (earlier builds seeded three invented ones).
+    todos: [],
     todoFilter: 'all',
     focusPresetMinutes: 25,
-    focusMinutesLoggedToday: 50,
-    focusSessionsCompleted: 2,
+    focusMinutesLoggedToday: 0,
+    focusSessionsCompleted: 0,
     focusDateYmd: todayYmd,
     homeJournalField: 'ALL_FIELDS',
     homeJournalRank: 'ALL',
@@ -202,7 +187,7 @@ export function loadHomeHubState(): HomeHubPersistedState {
       cardOrder: order,
       hiddenCards: Array.isArray(parsed.hiddenCards) ? parsed.hiddenCards : [],
       cardSpans: { ...def.cardSpans, ...(parsed.cardSpans ?? {}) },
-      todos: Array.isArray(parsed.todos) ? parsed.todos : def.todos,
+      todos: Array.isArray(parsed.todos) ? dropSeededTodos(parsed.todos) : def.todos,
       bookmarkedQuoteIds: Array.isArray(parsed.bookmarkedQuoteIds)
         ? parsed.bookmarkedQuoteIds
         : def.bookmarkedQuoteIds,
