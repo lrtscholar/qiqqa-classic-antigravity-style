@@ -7,7 +7,7 @@ import { renderDmPanelHtml } from './qiqqa_doc_metadata_html';
 import { wireDmPreviewTab } from './qiqqa_doc_metadata_preview';
 import { type DocExtraUserMeta, ensureDocExtraNormalized, formatDocBibtex } from './qiqqa_doc_extra';
 import type { PdfHighlightItem } from './qiqqa_doc_extra';
-import { saveLocal } from './local_store';
+import { readLocal, saveLocal } from './local_store';
 
 export interface DocumentMetadataPanelState {
   activeTab: 'properties' | 'annotations' | 'preview';
@@ -36,13 +36,9 @@ export interface DocumentMetadataPanelCallbacks {
 const PREVIEW_COLS_STORAGE_KEY = 'folio_dm_preview_cols_v1';
 
 function loadSavedPreviewCols(): 1 | 2 | 4 {
-  try {
-    const v = Number(localStorage.getItem(PREVIEW_COLS_STORAGE_KEY));
-    if (v === 1 || v === 2 || v === 4) return v;
-  } catch {
-    // ignore storage errors
-  }
-  return 1;
+  // A view preference: anything other than 1, 2 or 4 just means the default single column.
+  const v = Number(readLocal(PREVIEW_COLS_STORAGE_KEY));
+  return v === 1 || v === 2 || v === 4 ? v : 1;
 }
 
 function savePreviewCols(cols: 1 | 2 | 4) {

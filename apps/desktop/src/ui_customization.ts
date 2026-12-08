@@ -18,7 +18,7 @@ import {
 } from './keymap_core';
 import { openPopupBelowButton } from './qiqqa_widgets';
 import { escapeHtml, openStudioModal } from './ui_modal';
-import { saveLocalJson } from './local_store';
+import { asRecord, loadLocalJson, saveLocalJson } from './local_store';
 import {
   HIDEABLE_SUITES,
   hiddenElementSelector,
@@ -45,12 +45,7 @@ const changeListeners = new Set<() => void>();
 
 export function loadUiCustomization(): UiCustomization {
   if (cached) return cached;
-  let raw: unknown = null;
-  try {
-    raw = JSON.parse(localStorage.getItem(UI_KEY) || 'null');
-  } catch {
-    raw = null;
-  }
+  const raw = loadLocalJson<unknown>(UI_KEY, 'workspace customization', (v) => asRecord(v), () => null);
   cached = normalizeUiCustomization(raw, typeof window !== 'undefined' ? window.innerWidth : 1920);
   return cached;
 }
@@ -360,12 +355,7 @@ function shortPinLabel(a: PaletteActionItem): string {
 // ---------------------------------------------------------------------------
 
 export function loadNamedLayouts(): NamedLayout[] {
-  try {
-    const raw = JSON.parse(localStorage.getItem(LAYOUTS_KEY) || '[]');
-    return Array.isArray(raw) ? (raw as NamedLayout[]) : [];
-  } catch {
-    return [];
-  }
+  return loadLocalJson(LAYOUTS_KEY, 'saved layouts', (v) => (Array.isArray(v) ? (v as NamedLayout[]) : null), () => []);
 }
 
 export function saveNamedLayout(name: string, layout: LayoutStateLike): NamedLayout[] {

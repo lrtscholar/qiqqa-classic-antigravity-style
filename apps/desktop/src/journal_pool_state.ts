@@ -1,6 +1,6 @@
 // Journal Watch local article pool: persisted state, merging fetched works and parsing Crossref payloads.
 
-import { saveLocalJson } from './local_store';
+import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
 import {
   type JournalAlertsPersistedState,
   type JournalWorkItemDto,
@@ -116,11 +116,13 @@ export function loadJournalAlertsState(): JournalAlertsPersistedState {
     cachedFeeds: {},
   };
 
+  const current = readLocal(JOURNAL_STORAGE_KEY);
+  const sourceKey = current !== null ? JOURNAL_STORAGE_KEY : LEGACY_JOURNAL_STORAGE_KEY;
   try {
-    const raw =
-      localStorage.getItem(JOURNAL_STORAGE_KEY) ?? localStorage.getItem(LEGACY_JOURNAL_STORAGE_KEY);
+    const raw = current ?? readLocal(LEGACY_JOURNAL_STORAGE_KEY);
     if (!raw) return def;
     const parsed = JSON.parse(raw) as Partial<JournalAlertsPersistedState>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a saved journal state');
     const legacyFeedItems: JournalWorkItemDto[] = [];
     if (parsed.cachedFeeds) {
       for (const entry of Object.values(parsed.cachedFeeds)) {
@@ -155,6 +157,8 @@ export function loadJournalAlertsState(): JournalAlertsPersistedState {
       cachedFeeds: parsed.cachedFeeds ?? {},
     };
   } catch {
+    // Keep the unreadable watch list and saved articles before the defaults can be saved over them.
+    preserveUnreadable(sourceKey, 'journal watch list and saved articles');
     return def;
   }
 }

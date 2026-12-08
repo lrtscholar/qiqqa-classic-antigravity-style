@@ -5,7 +5,7 @@ import type { DocRecord } from './bridge';
 import { icon } from './icons';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { copyTextReporting } from './copy_text';
-import { saveLocalJson } from './local_store';
+import { asRecord, loadLocalJson, saveLocalJson } from './local_store';
 import { escapeHtml } from './html_util';
 import { markHorizontalOverflow } from './scroll_cue';
 
@@ -52,23 +52,25 @@ export function loadSynthesisMatrixState(): SynthesisMatrixPersistedState {
     cells: {},
     filterQuery: '',
   };
-  try {
-    const raw = localStorage.getItem(MATRIX_STORAGE_KEY);
-    if (!raw) return def;
-    const parsed = JSON.parse(raw) as Partial<SynthesisMatrixPersistedState>;
-    return {
-      ...def,
-      ...parsed,
-      columns:
-        Array.isArray(parsed.columns) && parsed.columns.length > 0
-          ? parsed.columns
-          : [...DEFAULT_MATRIX_COLUMNS],
-      cells: parsed.cells ?? {},
-      includedDocIds: Array.isArray(parsed.includedDocIds) ? parsed.includedDocIds : [],
-    };
-  } catch {
-    return def;
-  }
+  return loadLocalJson(
+    MATRIX_STORAGE_KEY,
+    'synthesis matrix',
+    (v) => {
+      const parsed = asRecord(v) as Partial<SynthesisMatrixPersistedState> | null;
+      if (!parsed) return null;
+      return {
+        ...def,
+        ...parsed,
+        columns:
+          Array.isArray(parsed.columns) && parsed.columns.length > 0
+            ? parsed.columns
+            : [...DEFAULT_MATRIX_COLUMNS],
+        cells: parsed.cells ?? {},
+        includedDocIds: Array.isArray(parsed.includedDocIds) ? parsed.includedDocIds : [],
+      };
+    },
+    () => def
+  );
 }
 
 export function saveSynthesisMatrixState(st: SynthesisMatrixPersistedState) {

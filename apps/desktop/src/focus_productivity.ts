@@ -1,7 +1,7 @@
 // Focus intention, distraction parking lot and the 365-day research contribution heatmap.
 
 import { localYmd } from './date_local';
-import { saveLocalJson } from './local_store';
+import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
 
 // ============================================================================
 // 2. Focus Intention, Distraction Parking Lot & 365-Day Research Heatmap
@@ -38,9 +38,10 @@ export function loadFocusProductivityState(): FocusProductivityPersisted {
     dailyWritingGoalWords: 500,
   };
   try {
-    const raw = localStorage.getItem(FOCUS_PROD_KEY);
+    const raw = readLocal(FOCUS_PROD_KEY);
     if (!raw) return def;
     const parsed = JSON.parse(raw) as Partial<FocusProductivityPersisted>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a saved focus state');
     return {
       ...def,
       ...parsed,
@@ -53,6 +54,7 @@ export function loadFocusProductivityState(): FocusProductivityPersisted {
       activityRecordedOnly: true,
     };
   } catch {
+    preserveUnreadable(FOCUS_PROD_KEY, 'focus and sprint data');
     return def;
   }
 }

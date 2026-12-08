@@ -1,6 +1,6 @@
 // Loading and saving the knowledge suites' state in localStorage, with recovery of unreadable data.
 import { createDefaultState } from './knowledge_seed';
-import { preserveUnreadable, saveLocalJson } from './local_store';
+import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
 import type { KnowledgeSuiteCtx, PersistedKnowledgeSuitesState } from './knowledge_types';
 
 export const STORAGE_KEY = 'folio_knowledge_suites_v1';
@@ -11,7 +11,7 @@ export function loadSuiteState(): PersistedKnowledgeSuitesState {
   if (cachedSuiteState) return cachedSuiteState;
   const fallback = createDefaultState();
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = readLocal(STORAGE_KEY);
     if (!raw) {
       cachedSuiteState = fallback;
       saveSuiteState(fallback);

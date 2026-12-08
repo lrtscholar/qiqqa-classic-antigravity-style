@@ -1,5 +1,5 @@
 // Stored state of the 3D Shelf & Citation Galaxy suite (folio_shelf3d_galaxy_v1).
-import { preserveUnreadable, saveLocalJson } from './local_store';
+import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
 
 // ============================================================================
 // PERSISTENT STATE MODEL (`localStorage` key: `folio_shelf3d_galaxy_v1`)
@@ -147,7 +147,7 @@ export function loadState(): Shelf3dGalaxyState {
   if (cachedState) return cachedState;
   const defaults = createDefaultState();
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = readLocal(STORAGE_KEY);
     if (!raw) {
       cachedState = defaults;
       return defaults;
