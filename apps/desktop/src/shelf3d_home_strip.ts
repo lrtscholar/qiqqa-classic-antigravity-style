@@ -73,6 +73,7 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
         'flex:1;display:flex;align-items:center;justify-content:center;perspective:980px;overflow:hidden;';
       // Overlapping 3D covers are the design here (as on the 3D Shelf stage); the caption row names the front paper.
       vp.dataset.auditSkip = '1';
+      vp.classList.add('s3g-front-label-only');
       const world = document.createElement('div');
       world.className = 'h3d-cf-world';
       world.style.cssText = 'position:relative;width:var(--s3g-mini-w);height:calc(var(--s3g-mini-w) * 1.35);transform-style:preserve-3d;';
@@ -97,6 +98,7 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
           el.style.transform = `translate3d(${tx}px, 0px, ${tz}px) rotateY(${ry}deg)`;
           el.style.zIndex = String(100 - a);
           el.style.opacity = a > 7 ? '0' : (1 - a * 0.09).toFixed(2);
+          el.classList.toggle('s3g-active', off === 0);
         });
         const cur = docs[cIdx];
         if (cur) {

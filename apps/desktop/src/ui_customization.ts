@@ -127,6 +127,11 @@ function captionOf(el: HTMLElement): string {
 }
 
 /** Hide separators that no longer sit between two visible groups (leading, trailing or doubled after a group moved into "More"). */
+function priorityOf(el: HTMLElement): number {
+  const p = Number(el.dataset.tbPriority);
+  return Number.isFinite(p) && p > 0 ? p : 1;
+}
+
 function tidySpacers(bar: HTMLElement) {
   let prevWasItem = false;
   let pending: HTMLElement | null = null;
@@ -182,7 +187,7 @@ function processToolbar(bar: HTMLElement, mode: ToolbarMode) {
     for (const el of items) {
       if (el.classList.contains('aug-spacer')) continue;
       if (getComputedStyle(el).display === 'none') continue;
-      if (el.dataset.tbKeep) continue;
+      if (priorityOf(el) > 1) continue;
       shown++;
       if (shown > STREAMLINED_VISIBLE_BUTTONS && !el.classList.contains('checked')) overflow.push(el);
     }
@@ -204,21 +209,24 @@ function processToolbar(bar: HTMLElement, mode: ToolbarMode) {
   overflow.forEach(moveToPanel);
   // Standard (and Streamlined) never wrap: shed trailing buttons until the row fits.
   let guard = 0;
-  const shed = () => {
+  // Shed the trailing item of the lowest priority first (data-tb-priority, default 1): the reader's tools (3) and
+  // Fit Width (2) stay on the bar after its other buttons have moved into "More".
+  const shed = (maxPriority = Infinity) => {
     while (bar.scrollWidth > bar.clientWidth + 1 && guard++ < 60) {
       const vis = visibleItems();
       if (vis.length <= 1) break;
-      // Groups marked data-tb-keep (the reader's Fit Width / 1-Up…4-Up state) go to "More" last.
-      const sheddable = vis.filter((el) => !el.dataset.tbKeep);
-      moveToPanel(sheddable.length > 0 ? sheddable[sheddable.length - 1] : vis[vis.length - 1]);
+      const lowest = Math.min(...vis.map(priorityOf));
+      if (lowest > maxPriority) break;
+      const candidates = vis.filter((el) => priorityOf(el) === lowest);
+      moveToPanel(candidates[candidates.length - 1]);
     }
     tidySpacers(bar);
   };
   // Reserve room for the widest "More (NN) ▾" caption before measuring, so the final label cannot push the row over.
   const moreCap = wrap.querySelector<HTMLElement>('.aug-tb-caption');
   if (moreCap) moreCap.textContent = 'More (00) ▾';
-  shed();
-  // Very narrow panes: drop captions to icons (each button keeps its caption as its accessible name).
+  shed(1);
+  // Narrow panes: before hiding prioritised buttons, drop captions to icons (each keeps its caption as its name).
   if (bar.scrollWidth > bar.clientWidth + 1) {
     bar.classList.add('tb-icons-only');
     bar.querySelectorAll<HTMLElement>(':scope > .aug-tb-btn, :scope > .tb-more-wrap > .tb-more-btn').forEach((btn) => {
