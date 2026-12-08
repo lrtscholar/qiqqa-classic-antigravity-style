@@ -154,3 +154,37 @@ test('revertClipChange keeps the stack within MAX_CLIPS, trimming old unpinned c
   assert.ok(state.clips.some((c) => c.id === 'n1'), 'the new capture is kept');
   assert.ok(!state.clips.some((c) => c.id === 'c0'), 'the oldest unpinned clip makes room');
 });
+
+test('undo of an edit keeps a tag added afterwards and reverts only the edited fields', () => {
+  const [a] = seed(1);
+  commitClipStack(updateClip(getClipStack(), a, { text: 'Edited text', tags: ['alpha'] }), 'edit clip');
+  commitClipStack(updateClip(getClipStack(), a, { tags: ['alpha', 'later'] }));
+  undoClipStack();
+  const ca = getClipStack().clips.find((x) => x.id === a)!;
+  assert.equal(ca.text, 'Passage number 1 about routines.');
+  assert.deepEqual(ca.tags, ['later'], 'the tag the edit added goes; the later tag stays');
+});
+
+test('undo of an edit leaves a field the user changed again since', () => {
+  const [a] = seed(1);
+  commitClipStack(updateClip(getClipStack(), a, { note: 'first' }), 'edit clip');
+  commitClipStack(updateClip(getClipStack(), a, { note: 'second' }));
+  undoClipStack();
+  assert.equal(getClipStack().clips.find((x) => x.id === a)?.note, 'second');
+});
+
+test('with Skip duplicates on, undo does not bring back a passage captured again', () => {
+  const [, b] = seed(2);
+  commitClipStack(removeClips(getClipStack(), [b]), 'delete clip');
+  captureClip({ text: 'Passage number 2 about routines.', citekey: 'k1', page: 2 }, 5000);
+  undoClipStack();
+  const texts = getClipStack().clips.map((c) => c.text);
+  assert.equal(texts.filter((t) => t === 'Passage number 2 about routines.').length, 1);
+});
+
+test('a re-captured duplicate keeps its page range', () => {
+  const first = captureClip({ text: 'Span across pages.', page: 3, pageEnd: 4 }, 100).clip!;
+  const again = captureClip({ text: 'Span across pages.' }, 200).clip!;
+  assert.equal(again.id, first.id);
+  assert.equal(again.pageEnd, 4);
+});

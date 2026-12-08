@@ -193,8 +193,8 @@ function collectionText(): string {
   return formatClips(collectionClips(s), s.format, s.separator);
 }
 
-function record(input: ClipInput, via: 'copy' | 'explicit' | 'event'): boolean {
-  const res = captureClip(input);
+function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.now()): boolean {
+  const res = captureClip(input, at);
   if (!res.clip) return false;
   const s = getClipStack();
   const total = s.collectionMode ? collectionClips(s).length : s.clips.length;
@@ -243,6 +243,13 @@ type ReaderClipDetail = { [K in keyof FolioClipDetail]?: unknown };
 
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
 
+/** The sender's ISO `createdAt`, when it is a valid time not in the future; otherwise now. */
+function eventTime(v: unknown): number {
+  const now = Date.now();
+  const t = typeof v === 'string' ? Date.parse(v) : NaN;
+  return Number.isFinite(t) && t <= now ? t : now;
+}
+
 /** Clips announced by other modules (the reader's copy, equation crop and snapshot tools). */
 function onClipEvent(e: Event): void {
   const d = (e as CustomEvent<ReaderClipDetail>).detail;
@@ -275,7 +282,8 @@ function onClipEvent(e: Event): void {
       imageDataUrl: str(d.imageDataUrl) ?? null,
       origin: str(d.origin) ?? 'Reader',
     },
-    'event'
+    'event',
+    eventTime(d.createdAt)
   );
   // Tell the sender the clip was taken, so it does not also copy to the system clipboard.
   if (accepted) e.preventDefault();

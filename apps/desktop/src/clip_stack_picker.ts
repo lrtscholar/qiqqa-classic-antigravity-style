@@ -189,7 +189,7 @@ export function openClipPicker(ctx: ClipStackCtx, opts: { onOpenPane: () => void
       return;
     }
     if (e.key === 'Tab') {
-      const f = Array.from(wrap.querySelectorAll<HTMLElement>('input, select, button, [tabindex="0"]')).filter((el) => !el.hasAttribute('disabled'));
+      const f = Array.from(wrap.querySelectorAll<HTMLElement>('input, select, button, [tabindex="0"]')).filter((el) => !el.hasAttribute('disabled') && el.getAttribute('tabindex') !== '-1');
       if (f.length === 0) return;
       const i = f.indexOf(document.activeElement as HTMLElement);
       if (e.shiftKey && i <= 0) {

@@ -225,7 +225,14 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
       },
       onSaveEdit: (id, patch) => {
         ui.editingId = null;
-        commitClipStack(updateClip(getClipStack(), id, patch), 'edit clip');
+        const cur = getClipStack();
+        const next = updateClip(cur, id, patch);
+        const was = cur.clips.find((c) => c.id === id);
+        const now = next.clips.find((c) => c.id === id);
+        const same = was && now && was.text === now.text && was.note === now.note && was.tags.join('\u0000') === now.tags.join('\u0000');
+        // Saving without changes only closes the form; it adds no undo step.
+        if (same) render();
+        else commitClipStack(next, 'edit clip');
       },
       onDelete: (ids) => {
         for (const id of ids) ui.selected.delete(id);
@@ -258,6 +265,10 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
     }
     updateCursorButton(root, ctx);
   }) ?? null;
+  // The remembered field can disappear without any focus event (an editor closed by Escape):
+  // re-check it whenever the pointer or focus comes back to the pane.
+  root.addEventListener('pointerenter', () => updateCursorButton(root, ctx));
+  root.addEventListener('focusin', () => updateCursorButton(root, ctx));
   render();
 }
 

@@ -247,6 +247,7 @@ export function addClip(state: ClipStackState, input: ClipInput, now: number, id
         title: twin.title || input.title || '',
         venue: twin.venue || input.venue || '',
         page: twin.page ?? input.page ?? null,
+        pageEnd: twin.page != null ? twin.pageEnd : input.pageEnd ?? null,
         highlightColor: twin.highlightColor ?? input.highlightColor ?? null,
         imageDataUrl: twin.imageDataUrl ?? imageOrNull(input.imageDataUrl),
         contentType: twin.contentType === 'text' && type !== 'text' ? type : twin.contentType,
@@ -310,10 +311,27 @@ export interface ClipChange {
   removed: Clip[];
   /** Ids of clips the change created (a merge result). */
   created: string[];
-  /** Clips the change edited, as they were before the edit. */
-  edited: Clip[];
+  /** Clips the change edited, as they were before and right after the edit. */
+  edited: { before: Clip; after: Clip }[];
   /** Clip order before the change, used to put removed clips back where they were. */
   order: string[];
+}
+
+const EDIT_FIELDS = ['text', 'note', 'contentType', 'pinned', 'highlightColor'] as const;
+
+function revertEdit(cur: Clip, before: Clip, after: Clip): Clip {
+  const out: Clip = { ...cur };
+  for (const f of EDIT_FIELDS) {
+    if (before[f] !== after[f] && cur[f] === after[f]) (out as unknown as Record<string, unknown>)[f] = before[f];
+  }
+  const added = after.tags.filter((t) => !before.tags.includes(t));
+  const dropped = before.tags.filter((t) => !after.tags.includes(t));
+  if (added.length || dropped.length) {
+    const tags = cur.tags.filter((t) => !added.includes(t));
+    for (const t of dropped) if (!tags.includes(t)) tags.push(t);
+    out.tags = tags;
+  }
+  return out;
 }
 
 /** Compares two states and records what changed, for undo. */
@@ -323,33 +341,38 @@ export function diffClipChange(before: ClipStackState, after: ClipStackState): C
   return {
     removed: before.clips.filter((c) => !afterById.has(c.id)),
     created: after.clips.filter((c) => !beforeIds.has(c.id)).map((c) => c.id),
-    edited: before.clips.filter((c) => {
+    edited: before.clips.flatMap((c) => {
       const a = afterById.get(c.id);
-      return a !== undefined && a !== c;
+      return a !== undefined && a !== c ? [{ before: c, after: a }] : [];
     }),
     order: before.clips.map((c) => c.id),
   };
 }
 
 /**
- * Reverts one recorded change on top of the current state, touching only the clips that change
- * affected: removed clips come back at their old place, clips the change created go, and edited
- * clips get their earlier text, note and tags back. Everything done since (new captures, pins,
- * tags, reordering, settings) is kept. Clips over MAX_CLIPS are trimmed oldest-unpinned first,
- * preferring clips that were not just restored. Returns the state and how many clips came back.
+ * Reverts one recorded change on top of the current state, touching only what that change did:
+ * removed clips come back at their old place, clips the change created go, and for an edit only
+ * the fields the edit changed are put back (a field changed again since is left alone; tags the
+ * edit added are removed and tags it removed come back, other tags stay). Everything done since
+ * (new captures, pins, tags, reordering, settings) is kept. With Skip duplicates on, a removed
+ * clip whose passage was captured again is not restored twice. Clips over MAX_CLIPS are trimmed
+ * oldest-unpinned first, preferring clips that were not just restored.
  */
 export function revertClipChange(now: ClipStackState, change: ClipChange): { state: ClipStackState; restored: number } {
   const created = new Set(change.created);
-  const editedById = new Map(change.edited.map((c) => [c.id, c]));
+  const editedById = new Map(change.edited.map((e) => [e.before.id, e]));
   let clips = now.clips
     .filter((c) => !created.has(c.id))
     .map((c) => {
-      const prev = editedById.get(c.id);
-      return prev ? { ...c, text: prev.text, note: prev.note, tags: prev.tags, contentType: prev.contentType } : c;
+      const e = editedById.get(c.id);
+      return e ? revertEdit(c, e.before, e.after) : c;
     });
   const present = new Set(clips.map((c) => c.id));
+  const presentKeys = new Set(clips.map((c) => dedupeKey(c.text, c.sourceDocId)));
   const orderIdx = new Map(change.order.map((id, i) => [id, i]));
-  const back = change.removed.filter((c) => !present.has(c.id));
+  const back = change.removed.filter(
+    (c) => !present.has(c.id) && !(now.dedupe && presentKeys.has(dedupeKey(c.text, c.sourceDocId)))
+  );
   for (const clip of back) {
     // Insert after the nearest earlier neighbour (in the old order) that is still here.
     const at = orderIdx.get(clip.id) ?? 0;
