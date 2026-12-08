@@ -1,4 +1,5 @@
 // Anki-style study studio: FSRS-6 reviews, card creation (cloze and occlusion), browser, stats and AnkiConnect sync.
+import { safeUrl } from './html_util';
 import type { DocRecord, SrsCardItem } from './bridge';
 import { computeFsrs6PreviewAllRatings, fsrs6OptimalIntervalDays, fsrs6Retrievability } from './fsrs6_core';
 import type { FsrsRating } from './fsrs6_core';
@@ -56,7 +57,7 @@ function buildOcclusionBackdropSvg(
   customImageUrl?: string
 ): string {
   if (preset === 'custom_image' && customImageUrl) {
-    return `<img src="${escapeHtml(customImageUrl)}" alt="Occlusion Diagram" style="width:100%;height:100%;object-fit:contain;pointer-events:none;" />`;
+    return `<img src="${escapeHtml(safeUrl(customImageUrl, true))}" alt="Occlusion Diagram" style="width:100%;height:100%;object-fit:contain;pointer-events:none;" />`;
   }
   if (preset === 'transformer_attention') {
     return `<svg viewBox="0 0 560 315" style="width:100%;height:100%;pointer-events:none;">

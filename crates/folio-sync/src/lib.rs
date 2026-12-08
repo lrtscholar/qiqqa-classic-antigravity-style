@@ -274,18 +274,25 @@ pub enum LanSyncMessage {
         /// The listener's one-time X25519 public key (hex), for the session's encryption keys.
         #[serde(default)]
         key: String,
+        /// The listener's SPAKE2 message (hex), keyed by the pairing code.
+        #[serde(default)]
+        spake: String,
     },
     Hello {
         library_id: String,
         device_id: String,
         watermarks: Vec<(String, u64)>,
-        /// Keyed BLAKE3 over (nonce, library, device, both public keys) with a key derived
-        /// from the pairing code.
+        /// Keyed BLAKE3 over the whole handshake with the key from SPAKE2, so it shows the
+        /// sender typed the same pairing code without giving an eavesdropper a way to test
+        /// guesses offline.
         #[serde(default)]
         proof: String,
         /// The puller's one-time X25519 public key (hex). Empty in the listener's reply.
         #[serde(default)]
         key: String,
+        /// The puller's SPAKE2 message (hex). Empty in the listener's reply.
+        #[serde(default)]
+        spake: String,
     },
     OpDelta {
         device_id: String,
@@ -327,6 +334,10 @@ fn write_framed_msg<W: Write>(w: &mut W, msg: &LanSyncMessage) -> Result<()> {
 
 /// Creates a pairing code (12 characters from a 32-letter alphabet, 60 bits) from the OS
 /// random source. The listening device shows it; the desktop app clears it after one pairing.
+///
+/// The code never crosses the network in any form that can be checked offline: pairing runs
+/// SPAKE2 (a password-authenticated key exchange), so each connection allows exactly one
+/// online guess, and the desktop listener stops after five wrong ones.
 pub fn new_pairing_code() -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     let mut bytes = [0u8; 12];
@@ -491,46 +502,82 @@ fn whole_frames(tail: &[u8], target: usize) -> (Vec<&[u8]>, usize, bool) {
 
 /// What both sides of one LAN session agree on before any library data moves.
 struct Transcript<'a> {
-    code: &'a str,
+    /// Key both sides got from SPAKE2 with the pairing code. It matches only when both typed
+    /// the same code, and the messages on the wire give no way to test a guess offline.
+    pake_key: [u8; 32],
     nonce: &'a str,
     library_id: &'a str,
     listener_key: &'a str,
     puller_key: &'a str,
+    listener_spake: &'a str,
+    puller_spake: &'a str,
 }
 
-fn code_key(code: &str) -> [u8; 32] {
+const SPAKE_PULLER: &[u8] = b"folio-studio lan puller";
+const SPAKE_LISTENER: &[u8] = b"folio-studio lan listener";
+
+fn spake_password(code: &str) -> spake2::Password {
     let normalized = code.trim().to_uppercase().replace([' ', '-'], "");
-    blake3::derive_key("folio-studio lan pairing v3", normalized.as_bytes())
+    spake2::Password::new(normalized.as_bytes())
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn from_hex(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) || s.len() > 256 {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+/// Finishes SPAKE2 with the peer's hex message. A malformed message is refused; a message
+/// made with a different code still finishes, but yields a key whose proofs will not match.
+fn finish_spake(state: spake2::Spake2<spake2::Ed25519Group>, their_hex: &str) -> Result<[u8; 32]> {
+    let theirs = from_hex(their_hex).ok_or_else(|| invalid("LAN peer sent no pairing message"))?;
+    let key = state
+        .finish(&theirs)
+        .map_err(|_| invalid("LAN peer sent a malformed pairing message"))?;
+    Ok(blake3::derive_key("folio-studio lan pairing v4", &key))
 }
 
 impl Transcript<'_> {
-    /// Proof that `device_id`, acting as `role`, knows the pairing code. It covers the nonce
-    /// and both public keys, so it cannot be replayed into another session, and a relay that
-    /// swaps the keys cannot reuse it.
-    fn proof(&self, role: &str, device_id: &str) -> String {
-        let msg = format!(
-            "{role}\n{}\n{}\n{device_id}\n{}\n{}",
-            self.nonce, self.library_id, self.listener_key, self.puller_key
-        );
-        blake3::keyed_hash(&code_key(self.code), msg.as_bytes())
-            .to_hex()
-            .to_string()
+    fn parts(&self) -> [&str; 6] {
+        [
+            self.nonce,
+            self.library_id,
+            self.listener_key,
+            self.puller_key,
+            self.listener_spake,
+            self.puller_spake,
+        ]
     }
 
-    /// Per-direction ChaCha20-Poly1305 keys from the X25519 shared secret, the pairing code
-    /// and the transcript: (listener to puller, puller to listener).
+    /// Proof that `device_id`, acting as `role`, holds the SPAKE2 key, and so typed the same
+    /// pairing code. It covers the nonce and every key on the wire, so it cannot be replayed
+    /// into another session, and a relay that swaps keys cannot reuse it.
+    fn proof(&self, role: &str, device_id: &str) -> String {
+        let mut h = blake3::Hasher::new_keyed(&self.pake_key);
+        for part in [role, device_id].into_iter().chain(self.parts()) {
+            h.update(&(part.len() as u64).to_le_bytes());
+            h.update(part.as_bytes());
+        }
+        h.finalize().to_hex().to_string()
+    }
+
+    /// Per-direction ChaCha20-Poly1305 keys from the X25519 shared secret, the SPAKE2 key and
+    /// the transcript: (listener to puller, puller to listener).
     fn session_keys(&self, shared: &[u8; 32]) -> ([u8; 32], [u8; 32]) {
         let derive = |dir: &str| {
             let mut h =
-                blake3::Hasher::new_derive_key(&format!("folio-studio lan session v3 {dir}"));
+                blake3::Hasher::new_derive_key(&format!("folio-studio lan session v4 {dir}"));
             h.update(shared);
-            h.update(&code_key(self.code));
-            for part in [
-                self.nonce,
-                self.library_id,
-                self.listener_key,
-                self.puller_key,
-            ] {
+            h.update(&self.pake_key);
+            for part in self.parts() {
                 h.update(&(part.len() as u64).to_le_bytes());
                 h.update(part.as_bytes());
             }
@@ -726,11 +773,18 @@ fn handshake_within(
     let mut io = DeadlineIo::new(stream, limit);
     let nonce = new_nonce();
     let (secret, listener_key) = new_ephemeral_key();
+    let (spake, listener_spake) = spake2::Spake2::<spake2::Ed25519Group>::start_b(
+        &spake_password(pairing_code),
+        &spake2::Identity::new(SPAKE_PULLER),
+        &spake2::Identity::new(SPAKE_LISTENER),
+    );
+    let listener_spake = to_hex(&listener_spake);
     write_framed_msg(
         &mut io,
         &LanSyncMessage::Challenge {
             nonce: nonce.clone(),
             key: listener_key.clone(),
+            spake: listener_spake.clone(),
         },
     )?;
     let (remote_dev, peer_watermarks, (to_puller, to_listener), listener_proof) =
@@ -741,6 +795,7 @@ fn handshake_within(
                 watermarks,
                 proof,
                 key: puller_key,
+                spake: puller_spake,
             } => {
                 // Shape checks come first and say nothing about the code.
                 if !is_valid_device_id(&device_id) || watermarks.len() > LAN_MAX_WATERMARKS {
@@ -750,11 +805,13 @@ fn handshake_within(
                     return Err(denied("LAN peer asked for a different library"));
                 }
                 let transcript = Transcript {
-                    code: pairing_code,
+                    pake_key: finish_spake(spake, &puller_spake)?,
                     nonce: &nonce,
                     library_id,
                     listener_key: &listener_key,
                     puller_key: &puller_key,
+                    listener_spake: &listener_spake,
+                    puller_spake: &puller_spake,
                 };
                 if !proofs_equal(&proof, &transcript.proof("puller", &device_id)) {
                     return Err(denied("LAN peer did not give the right pairing code"));
@@ -778,6 +835,7 @@ fn handshake_within(
             watermarks: Vec::new(),
             proof: listener_proof,
             key: String::new(),
+            spake: String::new(),
         },
     )?;
     Ok(LanPeerHello {
@@ -880,18 +938,29 @@ pub fn sync_with_lan_peer(
         watermarks.push((dev_id, off));
     }
 
-    let (nonce, listener_key) = match read_framed_msg(&mut io, LAN_HANDSHAKE_FRAME_LIMIT)? {
-        LanSyncMessage::Challenge { nonce, key } => (nonce, key),
-        _ => return Err(denied("LAN peer did not start with a pairing challenge")),
-    };
+    let (nonce, listener_key, listener_spake) =
+        match read_framed_msg(&mut io, LAN_HANDSHAKE_FRAME_LIMIT)? {
+            LanSyncMessage::Challenge { nonce, key, spake } => (nonce, key, spake),
+            _ => return Err(denied("LAN peer did not start with a pairing challenge")),
+        };
     let (secret, puller_key) = new_ephemeral_key();
     let shared = shared_secret(secret, &listener_key)?;
+    let (spake, puller_spake) = spake2::Spake2::<spake2::Ed25519Group>::start_a(
+        &spake_password(pairing_code),
+        &spake2::Identity::new(SPAKE_PULLER),
+        &spake2::Identity::new(SPAKE_LISTENER),
+    );
+    let puller_spake = to_hex(&puller_spake);
+    let pake_key = finish_spake(spake, &listener_spake)
+        .map_err(|_| denied("LAN peer sent no valid pairing message"))?;
     let transcript = Transcript {
-        code: pairing_code,
+        pake_key,
         nonce: &nonce,
         library_id,
         listener_key: &listener_key,
         puller_key: &puller_key,
+        listener_spake: &listener_spake,
+        puller_spake: &puller_spake,
     };
     let device_id = clock.device_id().to_string();
     write_framed_msg(
@@ -902,6 +971,7 @@ pub fn sync_with_lan_peer(
             device_id,
             watermarks,
             key: puller_key.clone(),
+            spake: puller_spake.clone(),
         },
     )?;
 
@@ -1246,6 +1316,8 @@ mod tests {
                 &LanSyncMessage::Challenge {
                     nonce: "00".repeat(32),
                     key: new_ephemeral_key().1,
+                    // A real SPAKE2 message, but made with a code the impostor guessed.
+                    spake: listener_spake_msg("WRONGCODE123").1,
                 },
             )
             .unwrap();
@@ -1258,6 +1330,7 @@ mod tests {
                     watermarks: Vec::new(),
                     proof: String::new(),
                     key: String::new(),
+                    spake: String::new(),
                 },
             );
         });
@@ -1282,6 +1355,39 @@ mod tests {
     }
 
     // ---- Hostile-peer, limit and fuzz tests -------------------------------------------------
+
+    fn listener_spake_msg(code: &str) -> (spake2::Spake2<spake2::Ed25519Group>, String) {
+        let (state, msg) = spake2::Spake2::<spake2::Ed25519Group>::start_b(
+            &spake_password(code),
+            &spake2::Identity::new(SPAKE_PULLER),
+            &spake2::Identity::new(SPAKE_LISTENER),
+        );
+        (state, to_hex(&msg))
+    }
+
+    #[test]
+    fn spake2_keys_match_only_for_the_same_code() {
+        for (listener_code, puller_code, same) in [
+            ("K7Q2M9XPABCD", "k7q2-m9xp-abcd", true),
+            ("K7Q2M9XPABCD", "K7Q2M9XPABCE", false),
+        ] {
+            let (listener, listener_msg) = listener_spake_msg(listener_code);
+            let (puller, puller_msg) = spake2::Spake2::<spake2::Ed25519Group>::start_a(
+                &spake_password(puller_code),
+                &spake2::Identity::new(SPAKE_PULLER),
+                &spake2::Identity::new(SPAKE_LISTENER),
+            );
+            let a = finish_spake(listener, &to_hex(&puller_msg)).unwrap();
+            let b = finish_spake(puller, &listener_msg).unwrap();
+            assert_eq!(a == b, same, "{listener_code} vs {puller_code}");
+        }
+        // The wire never carries anything derived from the code alone.
+        let (_, msg1) = listener_spake_msg(CODE);
+        let (_, msg2) = listener_spake_msg(CODE);
+        assert_ne!(msg1, msg2, "SPAKE2 messages are randomised per session");
+        assert!(from_hex("zz").is_none() && from_hex("abc").is_none());
+        assert_eq!(from_hex("00ff").unwrap(), vec![0, 255]);
+    }
 
     const CODE: &str = "K7Q2M9XPABCD";
 
@@ -1436,18 +1542,26 @@ mod tests {
         });
         // Session 1: a genuine puller's Hello, recorded by an eavesdropper and never delivered.
         let mut first = std::net::TcpStream::connect(addr).unwrap();
-        let LanSyncMessage::Challenge { nonce, key } =
+        let LanSyncMessage::Challenge { nonce, key, spake } =
             read_framed_msg(&mut first, LAN_HANDSHAKE_FRAME_LIMIT).unwrap()
         else {
             panic!("expected a challenge")
         };
         let (_, puller_key) = new_ephemeral_key();
+        let (state, puller_spake) = spake2::Spake2::<spake2::Ed25519Group>::start_a(
+            &spake_password(CODE),
+            &spake2::Identity::new(SPAKE_PULLER),
+            &spake2::Identity::new(SPAKE_LISTENER),
+        );
+        let puller_spake = to_hex(&puller_spake);
         let t = Transcript {
-            code: CODE,
+            pake_key: finish_spake(state, &spake).unwrap(),
             nonce: &nonce,
             library_id: "lib-lan",
             listener_key: &key,
             puller_key: &puller_key,
+            listener_spake: &spake,
+            puller_spake: &puller_spake,
         };
         let recorded = LanSyncMessage::Hello {
             library_id: "lib-lan".into(),
@@ -1455,6 +1569,7 @@ mod tests {
             watermarks: Vec::new(),
             proof: t.proof("puller", "DEV_B"),
             key: puller_key,
+            spake: puller_spake,
         };
         drop(first);
         // Session 2: the attacker replays it against a fresh challenge.
@@ -1478,6 +1593,7 @@ mod tests {
                     &LanSyncMessage::Challenge {
                         nonce: new_nonce(),
                         key,
+                        spake: listener_spake_msg(CODE).1,
                     },
                 )
                 .unwrap();

@@ -9,7 +9,7 @@ import { icon, type IconName } from './icons';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
 import type { PersistedDeepOcrPage } from './deep_ocr_core';
 
-import { escapeHtml } from './html_util';
+import { escapeHtml, safeUrl } from './html_util';
 export { escapeHtml };
 
 // Exact Qiqqa/Documents/Common/Choices.cs ReadingStages
@@ -508,7 +508,7 @@ export function openQiqqaAnnotationEditorDialog(opts: {
             ${
               box.imageDataUrl || box.extractedText
                 ? `<div style="display:grid;grid-template-columns:${box.imageDataUrl ? '120px 1fr' : '1fr'};gap:8px;padding:6px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:3px;max-height:96px;overflow:auto;">
-                    ${box.imageDataUrl ? `<img src="${box.imageDataUrl}" alt="Box crop" style="max-width:116px;max-height:80px;border:1px solid #94a3b8;object-fit:contain;background:#fff;" />` : ''}
+                    ${box.imageDataUrl ? `<img src="${escapeHtml(safeUrl(box.imageDataUrl, true))}" alt="Box crop" style="max-width:116px;max-height:80px;border:1px solid #94a3b8;object-fit:contain;background:#fff;" />` : ''}
                     <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);line-height:1.4;">${escapeHtml((box.extractedText || '(No underlying text detected in box)').slice(0, 260))}</div>
                   </div>`
                 : ''
@@ -978,7 +978,7 @@ export function renderDocumentMetadataControlsPanel(
                           </div>
                           ${ba.text ? `<div style="margin-top:2px;">${escapeHtml(ba.text)}</div>` : ''}
                           ${ba.tags.length > 0 ? `<div style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-link);margin-top:2px;">#${ba.tags.map(escapeHtml).join(' #')}</div>` : ''}
-                          ${ba.imageDataUrl && !ba.suppressImage ? `<img src="${ba.imageDataUrl}" alt="Box snapshot" style="max-width:100%;max-height:56px;margin-top:4px;border:1px solid #cbd5e1;" />` : ''}
+                          ${ba.imageDataUrl && !ba.suppressImage ? `<img src="${escapeHtml(safeUrl(ba.imageDataUrl, true))}" alt="Box snapshot" style="max-width:100%;max-height:56px;margin-top:4px;border:1px solid #cbd5e1;" />` : ''}
                         </div>`
                       ),
                       ...docHighlights.map(

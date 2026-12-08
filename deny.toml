@@ -38,6 +38,12 @@ exceptions = []
 [advisories]
 version = 2
 yanked = "warn"
+ignore = [
+    # curve25519-dalek 4.x (via spake2 0.4, LAN pairing): only the AVX-512 backend is wrong,
+    # and 4.x enables it only with --cfg curve25519_dalek_backend="unstable_avx512" on nightly.
+    # Folio builds on stable with the default backend.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend not used; stable toolchain, default backend" },
+]
 
 [bans]
 multiple-versions = "allow"

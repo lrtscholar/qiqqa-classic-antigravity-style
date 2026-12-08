@@ -1,14 +1,9 @@
 // v1.1.0 shared accessible modal shell for new studio dialogs (role="dialog", aria-modal, labelled
 // title, Escape to close, Tab focus trap, focus restore). Reuses the Classic Qiqqa modal chrome so
 // Looseleaf hand-inked borders and Classic Powder Blue styling apply automatically.
+import { escapeHtml } from './html_util';
 
-export function escapeHtml(s: string): string {
-  return String(s)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+export { escapeHtml };
 
 export interface StudioModalHandle {
   root: HTMLElement;
