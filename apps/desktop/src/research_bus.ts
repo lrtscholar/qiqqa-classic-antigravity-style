@@ -375,9 +375,9 @@ export function openResearchSyncPanel() {
             b.journal.length
               ? b.journal
                   .map(
-                    (j) => `<li style="padding:5px 0;border-bottom:1px dashed var(--q-verydark);display:flex;gap:8px;justify-content:space-between;align-items:center;">
+                    (j, idx) => `<li style="padding:5px 0;border-bottom:1px dashed var(--q-verydark);display:flex;gap:8px;justify-content:space-between;align-items:center;">
                       <span><span style="color:var(--q-muted);">${escapeHtml(new Date(j.ts).toLocaleString())}</span> · ${escapeHtml(j.summary)}<br/><span style="color:var(--q-muted);">→ ${escapeHtml(j.targets.join(' · '))}</span></span>
-                      ${j.prov ? `<button class="aug-small-btn" data-bus-open='${escapeHtml(JSON.stringify(j.prov))}'>Open source ↗</button>` : ''}
+                      ${j.prov ? `<button class="aug-small-btn" data-bus-open="${idx}">Open source ↗</button>` : ''}
                     </li>`
                   )
                   .join('')
@@ -394,13 +394,12 @@ export function openResearchSyncPanel() {
       );
       body.querySelectorAll<HTMLButtonElement>('[data-bus-open]').forEach((btn) =>
         btn.addEventListener('click', () => {
-          try {
-            const prov = JSON.parse(btn.dataset.busOpen || '{}') as Provenance;
-            h.close();
-            ctx?.onOpenProvenance(prov);
-          } catch {
-            // ignore malformed entry
-          }
+          // The button holds only an index; the provenance stays in memory, so no citekey
+          // or path ever has to survive a round trip through an HTML attribute.
+          const prov = b.journal[Number(btn.dataset.busOpen)]?.prov;
+          if (!prov) return;
+          h.close();
+          ctx?.onOpenProvenance(prov);
         })
       );
     },

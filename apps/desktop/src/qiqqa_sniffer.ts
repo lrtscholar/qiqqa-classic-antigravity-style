@@ -479,7 +479,6 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
 
 // Qiqqa Exhibit image020 #7: Highlight matched author surnames in warm coral/amber on PDF preview!
 function highlightGoodnessOfFitHtml(raw: string, doc: DocRecord): string {
-  let html = escapeHtml(raw);
   const surnames = doc.authors_display
     .split(/;| and /i)
     .map((part) => {
@@ -488,16 +487,19 @@ function highlightGoodnessOfFitHtml(raw: string, doc: DocRecord): string {
       return trimmed.includes(',') ? trimmed.split(',')[0].trim() : trimmed.split(/\s+/).pop() || '';
     })
     .filter((s) => s.length >= 2);
+  if (!surnames.length) return escapeHtml(raw);
 
+  // Match on the raw text and escape each piece, so a surname can never match inside an
+  // entity or inside markup added for an earlier surname.
   const palette = ['#fecdd3', '#fde68a', '#bae6fd', '#bbf7d0'];
-  surnames.forEach((surname, idx) => {
-    const safe = escapeHtml(surname).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (!safe) return;
-    const col = palette[idx % palette.length];
-    html = html.replace(
-      new RegExp(`\\b(${safe})\\b`, 'gi'),
-      `<span style="background:${col};padding:0 3px;border-radius:2px;color:#0f172a;font-weight:600;">$1</span>`
-    );
-  });
-  return html;
+  const lower = surnames.map((s) => s.toLowerCase());
+  const pattern = surnames.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  return raw
+    .split(new RegExp(`\\b(${pattern})\\b`, 'i'))
+    .map((part, i) => {
+      if (i % 2 === 0) return escapeHtml(part);
+      const col = palette[Math.max(0, lower.indexOf(part.toLowerCase())) % palette.length];
+      return `<span style="background:${col};padding:0 3px;border-radius:2px;color:#0f172a;font-weight:600;">${escapeHtml(part)}</span>`;
+    })
+    .join('');
 }

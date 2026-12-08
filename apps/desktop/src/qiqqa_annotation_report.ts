@@ -1,5 +1,6 @@
 // Clean-sheet port of Classic Qiqqa Annotation Report Options & Viewer (`AnnotationReportOptionsWindow.xaml`).
 
+import { safeUrl } from './html_util';
 import { type DocRecord } from './bridge';
 import { icon } from './icons';
 import {
@@ -355,7 +356,7 @@ export function renderAnnotationReportViewerTab(
                               }
                               ${
                                 showImg
-                                  ? `<div style="text-align:center;margin:8px 0;"><img src="${b.imageDataUrl}" alt="Page ${b.page} annotation snapshot" style="max-width:100%;max-height:280px;border:1px solid #94a3b8;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,0.12);" /></div>`
+                                  ? `<div style="text-align:center;margin:8px 0;"><img src="${escapeHtml(safeUrl(b.imageDataUrl, true))}" alt="Page ${b.page} annotation snapshot" style="max-width:100%;max-height:280px;border:1px solid #94a3b8;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,0.12);" /></div>`
                                   : ''
                               }
                               ${

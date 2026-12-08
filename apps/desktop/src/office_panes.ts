@@ -2,6 +2,7 @@
 // 1. Rich Word Document (.docx) Editor with InCite [@citekey] insertion & Hayagriva CSL formatting
 // 2. Pure-Rust IronCalc Excel (.xlsx / .csv) Spreadsheet Engine with 300+ Excel formulas
 
+import { escapeHtml } from './html_util';
 import {
   desktopStep,
   invokeDesktop,
@@ -15,13 +16,6 @@ import {
   type WordDocumentModelDto,
 } from './bridge';
 
-function escapeHtml(s: string): string {
-  return s
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
 
 export function colIndexToLetters(col: number): string {
   let n = col;

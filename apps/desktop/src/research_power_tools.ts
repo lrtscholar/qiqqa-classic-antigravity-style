@@ -4,6 +4,7 @@
 // 3. JabRef 6-Style Deterministic Bibliography Integrity Linter & 1-Click Fixer (`openBibtexLinterModal`)
 // 4. Smart "What Should I Read Next?" Explainable Priority Scorer (`computeSmartReadingQueue`)
 
+import { escapeHtml } from './html_util';
 import { autoFitTextareas } from './fit_textarea';
 import type { DocRecord } from './bridge';
 import { icon } from './icons';
@@ -11,13 +12,6 @@ import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { copyTextReporting } from './copy_text';
 import { saveLocalJson } from './local_store';
 
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
 
 // ============================================================================
 // 1. Deterministic Literature Synthesis & Comparison Matrix Builder

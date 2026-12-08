@@ -1,3 +1,4 @@
+import { escapeHtml } from './html_util';
 import { localYmd } from './date_local';
 // v1.0.0 Home Command Center Pro, Library Smart Collections / Batch Citekey / CSL-JSON & HTML Portfolio,
 // PDF/EPUB Reader Pro (Paper Diff Comparator, Acronym Glossary, Missing-Ref Detector, Reading Time),
@@ -9,13 +10,6 @@ import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { copyTextReporting } from './copy_text';
 import { saveLocalJson } from './local_store';
 
-function escapeHtml(s: string): string {
-  return (s ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
 
 function downloadBlobFile(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
   const blob = new Blob([content], { type: mime });

@@ -1,3 +1,4 @@
+import { escapeHtml } from './html_util';
 import { EditorState } from '@codemirror/state';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
@@ -112,13 +113,6 @@ export function mountNoteEditor(
   };
 }
 
-function escapeHtml(s: string): string {
-  return s
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
 
 function renderLatexSegment(expr: string, displayMode: boolean): string {
   try {
