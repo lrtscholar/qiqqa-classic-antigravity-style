@@ -169,6 +169,7 @@ pub fn extract_xhtml_text(xhtml: &str) -> (Option<String>, String) {
             if title.is_none() && matches!(node.tag_name().name(), "title" | "h1" | "h2") {
                 let t: String = node
                     .descendants()
+                    .filter(|d| d.is_text())
                     .filter_map(|d| d.text())
                     .collect::<Vec<_>>()
                     .join(" ");
@@ -400,9 +401,17 @@ pub fn resolve_text_quote(
     while let Some(rel) = chapter_text[search_from..].find(&selector.exact) {
         let start = search_from + rel;
         let end = start + selector.exact.len();
-        let pre_slice = &chapter_text[start.saturating_sub(selector.prefix.len().max(16))..start];
-        let suf_slice =
-            &chapter_text[end..(end + selector.suffix.len().max(16)).min(chapter_text.len())];
+        // Context windows are measured in bytes, so widen them to the nearest character boundary.
+        let mut pre_start = start.saturating_sub(selector.prefix.len().max(16));
+        while !chapter_text.is_char_boundary(pre_start) {
+            pre_start -= 1;
+        }
+        let mut suf_end = (end + selector.suffix.len().max(16)).min(chapter_text.len());
+        while !chapter_text.is_char_boundary(suf_end) {
+            suf_end += 1;
+        }
+        let pre_slice = &chapter_text[pre_start..start];
+        let suf_slice = &chapter_text[end..suf_end];
 
         let mut score = 0.70f32;
         if !selector.prefix.is_empty() && pre_slice.ends_with(&selector.prefix) {
@@ -414,7 +423,7 @@ pub fn resolve_text_quote(
         if best.is_none_or(|b| score > b.2) {
             best = Some((start, end, score));
         }
-        search_from = start + 1;
+        search_from = start + selector.exact.chars().next().map_or(1, char::len_utf8);
     }
     if best.is_some() {
         return best;
@@ -429,7 +438,11 @@ pub fn resolve_text_quote(
         .to_lowercase();
     let lower_hay = chapter_text.to_lowercase();
     if let Some(pos) = lower_hay.find(&norm_needle) {
-        return Some((pos, (pos + norm_needle.len()).min(chapter_text.len()), 0.65));
+        let end = (pos + norm_needle.len()).min(chapter_text.len());
+        // Lower-casing can change byte lengths; only return offsets that are valid in the original.
+        if chapter_text.is_char_boundary(pos) && chapter_text.is_char_boundary(end) {
+            return Some((pos, end, 0.65));
+        }
     }
     None
 }
@@ -482,5 +495,116 @@ mod tests {
         )
         .unwrap();
         assert!(hit.2 >= 0.99);
+    }
+
+    #[test]
+    fn non_epub_bytes_are_an_error() {
+        assert!(parse_epub_bytes(b"not a zip").is_err());
+    }
+
+    #[test]
+    fn xhtml_text_skips_scripts_and_styles_and_falls_back_for_loose_html() {
+        let (title, text) = extract_xhtml_text(
+            "<html><head><title>T</title><style>p{}</style></head><body><h1>Heading</h1><script>x()</script><p>Body text.</p></body></html>",
+        );
+        assert_eq!(title.as_deref(), Some("T"));
+        assert_eq!(text, "Heading Body text.");
+        let (title, text) = extract_xhtml_text("<p>Loose <br> HTML5<p>still   works");
+        assert_eq!(title, None);
+        assert_eq!(text, "Loose HTML5 still works");
+    }
+
+    #[test]
+    fn cfi_parsing_rejects_malformed_input() {
+        assert!(EpubCfi::parse("/6/4!/2").is_err(), "missing wrapper");
+        assert!(EpubCfi::parse("epubcfi(/6/a)").is_err(), "non-numeric step");
+        assert!(
+            EpubCfi::parse("epubcfi(/6/4,/1:2)").is_err(),
+            "two components"
+        );
+        assert!(EpubCfi::parse("epubcfi(/6/4[unclosed)").is_err());
+    }
+
+    #[test]
+    fn cfi_round_trips_assertions_with_commas_and_offsets() {
+        let raw = "epubcfi(/6/4[chap,01]!/4/10/3:7)";
+        let cfi = EpubCfi::parse(raw).unwrap();
+        assert_eq!(cfi.base.segments.len(), 2);
+        assert_eq!(
+            cfi.base.segments[0][1].assertion.as_deref(),
+            Some("chap,01")
+        );
+        assert_eq!(cfi.base.char_offset, Some(7));
+        assert_eq!(cfi.to_cfi_string(), raw);
+    }
+
+    #[test]
+    fn reading_order_compares_steps_depth_and_offsets() {
+        let p = |s: &str| EpubCfi::parse(s).unwrap();
+        assert_eq!(
+            p("epubcfi(/6/4!/2:5)").cmp_reading_order(&p("epubcfi(/6/4!/2:9)")),
+            Ordering::Less
+        );
+        assert_eq!(
+            p("epubcfi(/6/4!/2)").cmp_reading_order(&p("epubcfi(/6/4!/2/1)")),
+            Ordering::Less
+        );
+        assert_eq!(
+            p("epubcfi(/6/10)").cmp_reading_order(&p("epubcfi(/6/8!/99)")),
+            Ordering::Greater
+        );
+        assert_eq!(
+            p("epubcfi(/6/4!/2)").cmp_reading_order(&p("epubcfi(/6/4!/2,/1:0,/1:4)")),
+            Ordering::Less,
+            "a point sorts before a range on the same base"
+        );
+        let mut v = [p("epubcfi(/6/8)"), p("epubcfi(/6/2)"), p("epubcfi(/6/4)")];
+        v.sort_by(|a, b| a.cmp_reading_order(b));
+        assert_eq!(v[0].to_cfi_string(), "epubcfi(/6/2)");
+    }
+
+    #[test]
+    fn text_quotes_prefer_the_occurrence_with_matching_context() {
+        let text = "trust matters. Later, repair of trust matters most.";
+        let sel = TextQuoteSelector {
+            exact: "trust matters".into(),
+            prefix: "repair of ".into(),
+            suffix: " most".into(),
+        };
+        let (start, end, conf) = resolve_text_quote(text, &sel).unwrap();
+        assert_eq!(&text[start..end], "trust matters");
+        assert!(start > 10);
+        assert!(conf > 0.99);
+    }
+
+    #[test]
+    fn text_quotes_fall_back_to_case_and_space_insensitive_matches() {
+        let sel = TextQuoteSelector {
+            exact: "Active   Recall".into(),
+            prefix: String::new(),
+            suffix: String::new(),
+        };
+        let (start, end, conf) = resolve_text_quote("Use active recall daily.", &sel).unwrap();
+        assert_eq!((start, end), (4, 17));
+        assert_eq!(conf, 0.65);
+        let empty = TextQuoteSelector {
+            exact: String::new(),
+            prefix: String::new(),
+            suffix: String::new(),
+        };
+        assert!(resolve_text_quote("anything", &empty).is_none());
+    }
+
+    #[test]
+    fn text_quotes_near_multibyte_characters_do_not_panic() {
+        // The 16-byte context windows before and after the match start inside a two-byte "é".
+        let text = "ééééééééééé active recall éééééééééé";
+        let sel = TextQuoteSelector {
+            exact: "active recall".into(),
+            prefix: "é ".into(),
+            suffix: " é".into(),
+        };
+        let (start, end, _) = resolve_text_quote(text, &sel).unwrap();
+        assert_eq!(&text[start..end], "active recall");
     }
 }

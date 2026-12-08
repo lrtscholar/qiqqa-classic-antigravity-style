@@ -1,0 +1,86 @@
+//! Browser connector settings and capture, plus Classic Qiqqa and Zotero imports.
+
+use super::*;
+
+/// Returns the browser connector token and options, for the Settings panel.
+#[tauri::command]
+pub(crate) fn get_connector_settings(
+    state: State<'_, AppState>,
+) -> Result<folio_app::connector::ConnectorSettings, String> {
+    Ok(state.connector.lock().map_err(|e| e.to_string())?.clone())
+}
+
+/// Replaces the connector token; extensions holding the old token can no longer save.
+#[tauri::command]
+pub(crate) fn regenerate_connector_token(
+    state: State<'_, AppState>,
+) -> Result<folio_app::connector::ConnectorSettings, String> {
+    let mut s = state.connector.lock().map_err(|e| e.to_string())?;
+    s.regenerate_token();
+    s.save(&state.data_dir).map_err(|e| e.to_string())?;
+    Ok(s.clone())
+}
+
+/// Turns on or off saving from the Zotero Connector, which cannot send the token.
+#[tauri::command]
+pub(crate) fn set_connector_allow_zotero(
+    state: State<'_, AppState>,
+    allow: bool,
+) -> Result<folio_app::connector::ConnectorSettings, String> {
+    let mut s = state.connector.lock().map_err(|e| e.to_string())?;
+    s.allow_zotero_connector = allow;
+    s.save(&state.data_dir).map_err(|e| e.to_string())?;
+    Ok(s.clone())
+}
+
+/// Checks the running connector on 127.0.0.1:23119 the way the extension does; saves nothing.
+#[tauri::command]
+pub(crate) fn ping_browser_connector(
+    state: State<'_, AppState>,
+) -> Result<folio_app::connector::ConnectorPing, String> {
+    let token = state
+        .connector
+        .lock()
+        .map_err(|e| e.to_string())?
+        .token
+        .clone();
+    Ok(folio_app::connector::ping_connector(
+        "127.0.0.1:23119",
+        &token,
+    ))
+}
+
+#[tauri::command]
+pub(crate) fn capture_browser_json(
+    state: State<'_, AppState>,
+    library_id: String,
+    payload: serde_json::Value,
+) -> Result<folio_app::connector::CaptureResult, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    folio_app::connector::capture_browser_items(&mut engine, &library_id, &payload)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub(crate) fn import_classic_qiqqa(
+    state: State<'_, AppState>,
+    qiqqa_dir: String,
+    library_id: String,
+) -> Result<folio_import_qiqqa::QiqqaImportReport, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .import_qiqqa(&qiqqa_dir, &library_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub(crate) fn import_zotero_local(
+    state: State<'_, AppState>,
+    zotero_dir: String,
+    library_id: String,
+) -> Result<folio_import_zotero::ZoteroImportReport, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .import_zotero(&zotero_dir, &library_id)
+        .map_err(|e| e.to_string())
+}

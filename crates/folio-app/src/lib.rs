@@ -7,13 +7,17 @@
 
 pub mod connector;
 mod engine_desktop_docs;
+mod engine_desktop_ink;
 mod engine_desktop_library;
+mod engine_desktop_office;
 mod engine_ingest_search;
 mod engine_io_sync;
 mod engine_research;
 mod engine_suites;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_library;
 
 use std::collections::{BTreeMap, BinaryHeap, HashMap};
 use std::fs;
