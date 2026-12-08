@@ -8,6 +8,7 @@ import { openHighlightInspectorPopover } from './qiqqa_reader_highlights';
 import { escapeHtml } from './qiqqa_widgets';
 import type { DocExtraUserMeta, PdfHighlightItem } from './qiqqa_widgets';
 import { setSynthesisCellValue } from './research_power_tools';
+import { copyTextReporting } from './copy_text';
 
 export function renderEpubReaderCardHtml(
   _doc: DocRecord,
@@ -209,8 +210,7 @@ export function openCameraActionChooserDialog(
     closeCam();
   });
   modal.querySelector('#cam-copy-tsv')?.addEventListener('click', () => {
-    navigator.clipboard?.writeText(tsvText).catch(() => {});
-    ctx.onToast('Copied tabulated region text (ready to paste into Excel)');
+    void copyTextReporting(tsvText, 'Copied tabulated region text (ready to paste into Excel)', ctx.onToast);
     closeCam();
   });
   modal.querySelector('#cam-send-ironcalc')?.addEventListener('click', () => {
@@ -218,8 +218,7 @@ export function openCameraActionChooserDialog(
     closeCam();
   });
   modal.querySelector('#cam-copy-raw')?.addEventListener('click', () => {
-    navigator.clipboard?.writeText(rawText).catch(() => {});
-    ctx.onToast('Copied extracted region text to clipboard');
+    void copyTextReporting(rawText, 'Copied extracted region text to clipboard', ctx.onToast);
     closeCam();
   });
 }

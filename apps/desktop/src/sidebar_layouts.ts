@@ -2,6 +2,7 @@
 
 import { escapeHtml } from './html_util';
 import { icon } from './icons';
+import { saveLocalJson } from './local_store';
 
 // ============================================================================
 // 2. Universal Reshapable, Movable & Reorderable Sidebar Layout Manager
@@ -164,11 +165,7 @@ export function getSidebarLayouts(): Record<SidebarId, SidebarPanelConfig> {
 
 export function saveSidebarLayouts() {
   if (!cachedSidebarLayouts) return;
-  try {
-    localStorage.setItem(SIDEBAR_STORAGE_KEY, JSON.stringify(cachedSidebarLayouts));
-  } catch {
-    // ignore
-  }
+  saveLocalJson(SIDEBAR_STORAGE_KEY, cachedSidebarLayouts, 'the sidebar layout');
 }
 
 export function resetAllSidebarLayouts() {

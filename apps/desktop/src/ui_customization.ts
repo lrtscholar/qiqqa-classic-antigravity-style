@@ -370,13 +370,13 @@ export function loadNamedLayouts(): NamedLayout[] {
 
 export function saveNamedLayout(name: string, layout: LayoutStateLike): NamedLayout[] {
   const next = upsertNamedLayout(loadNamedLayouts(), snapshotLayout(name, layout));
-  localStorage.setItem(LAYOUTS_KEY, JSON.stringify(next));
+  saveLocalJson(LAYOUTS_KEY, next, `the layout "${name}"`);
   return next;
 }
 
 export function deleteNamedLayout(name: string): NamedLayout[] {
   const next = loadNamedLayouts().filter((l) => l.name !== name);
-  localStorage.setItem(LAYOUTS_KEY, JSON.stringify(next));
+  saveLocalJson(LAYOUTS_KEY, next, 'the saved layouts');
   return next;
 }
 

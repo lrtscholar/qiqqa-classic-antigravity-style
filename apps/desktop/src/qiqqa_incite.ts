@@ -10,6 +10,7 @@ import {
   type DocExtraUserMeta,
   type DocumentMetadataPanelState,
 } from './qiqqa_widgets';
+import { copyTextReporting } from './copy_text';
 
 // ============================================================================
 // 1. QIQQA INCITE (`InCiteControl.xaml` + `PopupInCite` + `ClusterEditor` + `CSLEditor`)
@@ -358,20 +359,20 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
                     const isChk = st.checkedDocIds.has(d.id);
                     return `
                       <div class="q-cat-item ${isSel ? 'selected' : ''}" data-inc-doc="${escapeHtml(d.id)}">
-                        <div style="display:flex;align-items:center;padding:0 4px;">
-                          <input type="checkbox" data-inc-chk="${escapeHtml(d.id)}" ${isChk ? 'checked' : ''} title="Include in citation cluster" />
-                        </div>
+                        <label class="inc-chk-hit" title="Include in citation cluster">
+                          <input type="checkbox" data-inc-chk="${escapeHtml(d.id)}" ${isChk ? 'checked' : ''} aria-label="Include ${escapeHtml(d.title)} in citation cluster" />
+                        </label>
                         <div class="q-cat-center">
                           <div class="q-cat-line1">
-                            <span class="q-cat-title">${escapeHtml(d.title)}</span>
+                            <span class="q-cat-title" title="${escapeHtml(d.title)}">${escapeHtml(d.title)}</span>
                             <span class="q-cat-year">${d.year ?? 'n.d.'}</span>
                           </div>
                           <div class="q-cat-line2">
-                            <span class="q-cat-authors">${escapeHtml(d.authors_display)}</span>
+                            <span class="q-cat-authors" title="${escapeHtml(d.authors_display)}">${escapeHtml(d.authors_display)}</span>
                             <span class="q-cat-pub" title="${escapeHtml(d.venue)}">${escapeHtml(st.useAbbreviations ? abbreviateVenue(d.venue) : d.venue)}</span>
                           </div>
                           <div class="q-cat-line3 inc-line3">
-                            <span class="q-cat-tags">@${escapeHtml(d.citekey)}${d.tags.length ? ` · ${escapeHtml(d.tags.join('; '))}` : ''}</span>
+                            <span class="q-cat-tags" title="@${escapeHtml(d.citekey)}${d.tags.length ? ` · ${escapeHtml(d.tags.join('; '))}` : ''}">@${escapeHtml(d.citekey)}${d.tags.length ? ` · ${escapeHtml(d.tags.join('; '))}` : ''}</span>
                             <span class="inc-row-actions">
                               <button class="aug-small-btn inc-cite-btn" data-inc-quick-cite="${escapeHtml(d.id)}" title="Insert (${escapeHtml(formatSingleAuthorShort(d.authors_display))}, ${d.year ?? 'n.d.'})">Cite (${escapeHtml(formatSingleAuthorShort(d.authors_display))}, ${d.year ?? 'n.d.'})</button>
                               <button class="aug-small-btn" data-inc-edit-cluster="${escapeHtml(d.id)}" title="Add page numbers or a prefix to this citation">p. / Prefix…</button>
@@ -611,10 +612,10 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
     }
     const formatted = formatClusterPreview(items, ctx.docs, ctx.cslStyle, narrative);
     const keys = items.map((i) => i.citekey);
-    navigator.clipboard?.writeText(formatted).catch(() => {});
     if (copyOnly) {
-      ctx.onToast(`Copied citation snippet "${formatted}" to clipboard`);
+      void copyTextReporting(formatted, `Copied citation snippet "${formatted}" to clipboard`, ctx.onToast);
     } else {
+      // Inserting also copies, and says whether the clipboard accepted it.
       ctx.onInsertCitationIntoWord(formatted, keys);
     }
   };
@@ -631,6 +632,7 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
   });
 
   // Catalog row interactions (in-place single click so first dblclick ALWAYS cites!)
+  container.querySelectorAll<HTMLElement>('.inc-chk-hit').forEach((l) => l.addEventListener('click', (e) => e.stopPropagation()));
   container.querySelectorAll<HTMLInputElement>('[data-inc-chk]').forEach((chk) =>
     chk.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1076,7 +1078,7 @@ export function openPopupInCiteModal(
         cslStyle,
         separateAuthor
       );
-      navigator.clipboard?.writeText(formatted).catch(() => {});
+      // onCite inserts and copies the citation, and reports whether the copy worked.
       onCite(formatted, [d.citekey]);
       closePopup();
     };

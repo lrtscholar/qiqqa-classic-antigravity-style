@@ -146,7 +146,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
                 <button class="aug-small-btn" id="cfg-reset-sidebars" title="Reset every sidebar to its default size and position">↺ Reset sidebars</button>
               </div>
             </div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:6px;">
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:6px;">
               ${CURATED_THEMES.map(
                 (t) => `
                 <button class="aug-small-btn ${appSettings.themeId === t.id ? 'primary' : ''}" data-cfg-theme-id="${t.id}" aria-pressed="${appSettings.themeId === t.id}" title="${escapeHtml(t.name.replace(/^\d+\.\s*/, ''))}" style="padding:5px 8px;justify-content:flex-start;text-align:left;height:auto;min-height:28px;min-width:0;">

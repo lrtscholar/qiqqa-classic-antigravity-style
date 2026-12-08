@@ -14,6 +14,7 @@ import {
   type UiFontFamilyId,
   type WorkspacePresetId,
 } from './theme_palettes';
+import { saveLocal, saveLocalJson } from './local_store';
 
 export interface CustomThemeColors {
   base: string;
@@ -69,7 +70,7 @@ export function loadAppearanceSettings(): AppearanceSettings {
   try {
     const raw = localStorage.getItem(APPEARANCE_STORAGE_KEY);
     if (!raw) {
-      localStorage.setItem(LOOSELEAF_DEFAULT_MIGRATION_KEY, '1');
+      saveLocal(LOOSELEAF_DEFAULT_MIGRATION_KEY, '1', 'the appearance settings');
       return def;
     }
     const parsed = JSON.parse(raw) as Partial<AppearanceSettings>;
@@ -79,7 +80,7 @@ export function loadAppearanceSettings(): AppearanceSettings {
       customColors: { ...def.customColors, ...(parsed.customColors ?? {}) },
     };
     if (!localStorage.getItem(LOOSELEAF_DEFAULT_MIGRATION_KEY)) {
-      localStorage.setItem(LOOSELEAF_DEFAULT_MIGRATION_KEY, '1');
+      saveLocal(LOOSELEAF_DEFAULT_MIGRATION_KEY, '1', 'the appearance settings');
       if (!parsed.themeId || parsed.themeId === 'qiqqa-blue') {
         merged.themeId = 'looseleaf';
         saveAppearanceSettings(merged);
@@ -92,11 +93,8 @@ export function loadAppearanceSettings(): AppearanceSettings {
 }
 
 export function saveAppearanceSettings(s: AppearanceSettings) {
-  try {
-    localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(s));
-    localStorage.setItem(LOOSELEAF_DEFAULT_MIGRATION_KEY, '1');
-  } catch {
-    // ignore storage quota errors
+  if (saveLocalJson(APPEARANCE_STORAGE_KEY, s, 'the appearance settings')) {
+    saveLocal(LOOSELEAF_DEFAULT_MIGRATION_KEY, '1', 'the appearance settings');
   }
 }
 

@@ -6,6 +6,7 @@ import type { DocRecord, LibraryRecord } from './bridge';
 import { icon } from './icons';
 import { escapeHtml } from './html_util';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
+import { saveLocalJson } from './local_store';
 
 export { getOrBuildSyntheticPdfBytes } from './synthetic_pdf_core';
 
@@ -299,13 +300,8 @@ const SEARCH_HISTORY_KEY = 'folio_qiqqa_search_history_v6';
 export function recordSearchHistory(query: string) {
   const clean = query.trim();
   if (clean.length < 2) return;
-  try {
-    const prev: string[] = JSON.parse(localStorage.getItem(SEARCH_HISTORY_KEY) || '[]');
-    const next = [clean, ...prev.filter((x) => x !== clean)].slice(0, 18);
-    localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(next));
-  } catch {
-    // ignore
-  }
+  const next = [clean, ...getSearchHistory().filter((x) => x !== clean)].slice(0, 18);
+  saveLocalJson(SEARCH_HISTORY_KEY, next, 'the search history');
 }
 
 export function getSearchHistory(): string[] {
@@ -338,11 +334,7 @@ export function loadIntranetConfigs(): Record<string, IntranetSyncConfig> {
 }
 
 export function saveIntranetConfigs(map: Record<string, IntranetSyncConfig>) {
-  try {
-    localStorage.setItem(INTRANET_CFG_KEY, JSON.stringify(map));
-  } catch {
-    // ignore
-  }
+  saveLocalJson(INTRANET_CFG_KEY, map, 'the intranet library settings');
 }
 
 export function openIntranetLibraryDialog(
