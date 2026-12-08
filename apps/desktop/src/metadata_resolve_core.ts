@@ -268,13 +268,27 @@ export type PdfConfirmation = 'confirmed' | 'review' | 'no';
 
 const STOPWORDS = new Set(['a', 'an', 'the', 'of', 'on', 'in', 'and', 'or', 'for', 'to', 'with', 'by', 'from', 'at', 'as', 'is', 'its', 'their', 'toward', 'towards']);
 /**
- * Words that mark a work as a notice about, or an answer to, another work: comments, replies,
- * corrections, retractions, addenda, and "revisited" or "reconsidered" pieces. Such works print
- * the original's title and DOI on their first page, so the original's title nearly matches theirs.
+ * Words (and word stems) that mark a work as a notice about, an answer to, or a re-run of another
+ * work: comments, replies, rebuttals, corrections, retractions, withdrawals, clarifications,
+ * editorials, notes, updates, addenda, replications, and "revisiting" or "reconsidering" pieces.
+ * Such works print the original's title (and often its DOI), so their titles nearly match.
  */
-const NOTICE_WORD =
-  /^(comments?|commentary|commentaries|reply|replies|response|responses|rejoinders?|erratum|errata|corrigendum|corrigenda|corrections?|retractions?|retracted|withdrawn|addendum|addenda|discussion|revisited|reconsidered)$/;
-const CONCERN_PHRASE = 'expression of concern';
+const NOTICE_WORD = new RegExp(
+  '^(' +
+    [
+      'comments?', 'commentar(y|ies)', 'repl(y|ies|ying)', 'respon(se|ses|ding)', 'rejoinders?',
+      'rebut\\w*', 'critiques?', 'critici[sz]\\w*', 'errat(um|a)', 'corrigend(um|a)', 'correct\\w*',
+      'retract\\w*', 'withdr[ae]w\\w*', 'clarif\\w*', 'editorials?', 'notes?', 'updated?', 'updates',
+      'addend(um|a)', 'discussions?', 'revisit\\w*', 'reconsider\\w*', 'reexamin\\w*', 'reassess\\w*',
+      'replicat\\w*', 'reanalys[ie]s', 'reanaly[sz]\\w*', 'reappraisal', 'concern',
+    ].join('|') +
+    ')$'
+);
+
+/** Titles as words, with "re-examining" joined into "reexamining" so the stem list finds it. */
+function noticeTokens(title: string): string[] {
+  return titleTokens(title.replace(/\bre[-\u2010\u2011]\s*(?=[a-z])/gi, 're'));
+}
 
 /** Words of `title` that are not in `workTitle` and are not stopwords. */
 function extraWords(title: string, workTitle: string): string[] {
@@ -284,13 +298,12 @@ function extraWords(title: string, workTitle: string): string[] {
 
 /**
  * Whether `title` carries a notice or response marker that `workTitle` does not: "Comment on …",
- * "Correction: …", "… Revisited", "Expression of Concern: …". A marker the work's own title also
- * has (a paper really called "Routines Revisited") does not count.
+ * "Correction: …", "Revisiting …", "Rebuttal: …", "… : A Replication", "Expression of Concern: …".
+ * A marker the work's own title also has (a paper really called "Routines Revisited") does not count.
  */
 export function addsNoticeMarker(title: string, workTitle: string): boolean {
-  if (extraWords(title, workTitle).some((w) => NOTICE_WORD.test(w))) return true;
-  const has = (t: string) => ` ${titleTokens(t).join(' ')} `.includes(` ${CONCERN_PHRASE} `);
-  return has(title) && !has(workTitle);
+  const work = new Set(noticeTokens(workTitle));
+  return noticeTokens(title).some((w) => !work.has(w) && NOTICE_WORD.test(w));
 }
 
 /** Whether exactly one of two titles is a notice or response to the other (either way round). */
@@ -299,11 +312,20 @@ export function noticeMismatch(a: string, b: string): boolean {
 }
 
 /** Whether one title (the PDF's or the record's) confirms the work found through a DOI in the PDF. */
-function titleVerdict(title: string, workTitle: string): PdfConfirmation {
-  if (!titleTokens(title).length || noticeMismatch(title, workTitle)) return 'no';
+function titleVerdict(title: string, workTitle: string, isPdfTitle: boolean): PdfConfirmation {
+  if (!titleTokens(title).length) return 'no';
+  // The PDF's own title naming it a reply or notice rules it out. A record title may be one the
+  // person typed, so it only ever lowers the verdict to review.
+  const notice = noticeMismatch(title, workTitle);
+  if (notice && isPdfTitle) return 'no';
   const sim = titleSimilarity(workTitle, title);
-  if (sim >= 0.95 && extraWords(title, workTitle).length <= 1) return 'confirmed';
+  if (!notice && sim >= 0.95 && sameWords(title, workTitle)) return 'confirmed';
   return sim >= MATCH_THRESHOLD ? 'review' : 'no';
+}
+
+/** No word (other than stopwords) in either title that the other lacks. */
+export function sameWords(a: string, b: string): boolean {
+  return extraWords(a, b).length === 0 && extraWords(b, a).length === 0;
 }
 
 /**
@@ -317,11 +339,13 @@ export function confirmsPdf(workTitle: string, ctx: { title: string; pdfTitle?: 
   if (!workTitle.trim()) return 'no';
   const pdfTitle = ctx.pdfTitle?.trim() ?? '';
   const recordTitle = isPlaceholder('title', ctx.title) ? '' : ctx.title.trim();
-  const titles = [pdfTitle, recordTitle].filter(Boolean);
-  if (titles.length) {
-    // A title marking the PDF as a reply, notice or correction overrides everything else.
-    if (titles.some((t) => noticeMismatch(t, workTitle))) return 'no';
-    const verdicts = titles.map((t) => titleVerdict(t, workTitle));
+  if (pdfTitle || recordTitle) {
+    // The PDF's own title marking it as a reply, notice or correction overrides everything else.
+    if (pdfTitle && noticeMismatch(pdfTitle, workTitle)) return 'no';
+    const verdicts = [
+      ...(pdfTitle ? [titleVerdict(pdfTitle, workTitle, true)] : []),
+      ...(recordTitle ? [titleVerdict(recordTitle, workTitle, false)] : []),
+    ];
     return verdicts.includes('confirmed') ? 'confirmed' : verdicts.includes('review') ? 'review' : 'no';
   }
   return titleAppearsInText(workTitle, frontMatterOutsideDois(ctx.pdfText ?? '')) ? 'review' : 'no';
@@ -385,19 +409,25 @@ export function scoreCandidate(q: MatchQuery, w: ResolvedWork): number {
   // A reply, correction or notice and the work it is about share most of their title. Never let
   // one stand in for the other: keep the score below a match, so the person chooses.
   if (noticeMismatch(q.title, w.title)) return Math.min(NOTICE_SCORE_CAP, score);
+  // Fill in without asking only when the titles have the same words: any extra word, however
+  // close the rest, keeps the score below the bulk auto-fill line so the person reviews it.
+  const exact = sameWords(q.title, w.title);
   const mine = authorSurnames(q.authors);
   if (mine.length && w.authors.length) {
     const theirs = new Set(authorSurnames(w.authors));
     score += mine.some((s) => theirs.has(s)) ? 0.08 : -0.15;
   }
   if (q.year && w.year) score += q.year === w.year ? 0.05 : Math.abs(q.year - w.year) <= 1 ? 0 : -0.1;
-  return Math.max(0, Math.min(1, score));
+  score = Math.max(0, Math.min(1, score));
+  return exact ? score : Math.min(score, REVIEW_SCORE_CAP);
 }
 
 /** A title match is proposed only at or above this score. */
 export const MATCH_THRESHOLD = 0.82;
 /** Highest score for a candidate that is a notice about the searched work, or the other way round. */
 export const NOTICE_SCORE_CAP = 0.8;
+/** Highest score for a title with any word the other lacks: a match to review, never auto-filled. */
+export const REVIEW_SCORE_CAP = 0.92;
 /** Bulk lookups fill empty fields without asking only at or above this score. */
 export const AUTO_APPLY_THRESHOLD = 0.93;
 

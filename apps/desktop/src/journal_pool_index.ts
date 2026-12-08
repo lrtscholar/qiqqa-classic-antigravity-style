@@ -6,7 +6,7 @@
 // Matching is by word prefix ("platf" finds "platform"). A term holding punctuation (a DOI, a
 // citekey with a dot) falls back to a substring test over the item's text.
 
-import type { JournalWorkItemDto } from './journal_catalog';
+import type { JournalRankTier, JournalWorkItemDto } from './journal_catalog';
 import { peekJournalAlertsState } from './journal_pool_state';
 
 export interface PoolIndex {
@@ -43,24 +43,37 @@ export function searchableText(it: JournalWorkItemDto): string {
  */
 const signatures = new WeakMap<JournalWorkItemDto[], string>();
 
+/** FNV-1a over the searchable fields, one item at a time (so idle slices can stop between items). */
+class SignatureHasher {
+  private h = 2166136261;
+
+  private mix(s: string | null | undefined): void {
+    s ??= ''; // older saved items may lack a field
+    let h = this.h;
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+    this.h = Math.imul(h ^ 31, 16777619); // field separator
+  }
+
+  add(it: JournalWorkItemDto): void {
+    this.mix(it.doi);
+    this.mix(it.title);
+    this.mix(it.authors_display);
+    this.mix(it.venue);
+    this.mix(it.citekey);
+    this.mix(it.abstract_text);
+  }
+
+  result(n: number): string {
+    return `${n}:${(this.h >>> 0).toString(36)}`;
+  }
+}
+
 export function poolSignature(pool: JournalWorkItemDto[]): string {
   const known = signatures.get(pool);
   if (known) return known;
-  let h = 2166136261;
-  const mix = (s: string | null | undefined) => {
-    s ??= ''; // older saved items may lack a field
-    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-    h = Math.imul(h ^ 31, 16777619); // field separator
-  };
-  for (const it of pool) {
-    mix(it.doi);
-    mix(it.title);
-    mix(it.authors_display);
-    mix(it.venue);
-    mix(it.citekey);
-    mix(it.abstract_text);
-  }
-  const sig = `${pool.length}:${(h >>> 0).toString(36)}`;
+  const hasher = new SignatureHasher();
+  for (const it of pool) hasher.add(it);
+  const sig = hasher.result(pool.length);
   signatures.set(pool, sig);
   return sig;
 }
@@ -124,11 +137,9 @@ class IndexBuilder {
   next = 0;
 
   readonly pool: JournalWorkItemDto[];
-  readonly signature: string;
 
-  constructor(pool: JournalWorkItemDto[], signature: string) {
+  constructor(pool: JournalWorkItemDto[]) {
     this.pool = pool;
-    this.signature = signature;
   }
 
   get done(): boolean {
@@ -170,18 +181,27 @@ class IndexBuilder {
     }
   }
 
-  finish(): PoolIndex {
+  /** Assembles the index in small steps (yield = a place an idle slice may stop). */
+  *finishSteps(signature: string): Generator<void, PoolIndex> {
     const postings = new Map<string, Uint32Array>();
-    for (const [w, l] of this.lists) postings.set(w, Uint32Array.from(l));
+    let n = 0;
+    for (const [w, l] of this.lists) {
+      postings.set(w, Uint32Array.from(l));
+      if (++n % 512 === 0) yield;
+    }
     const counts = new Map<string, { idx: Uint32Array; n: Uint16Array }>();
-    for (const [w, l] of this.countLists) counts.set(w, { idx: Uint32Array.from(l.idx), n: Uint16Array.from(l.n, (x) => Math.min(x, 65535)) });
+    for (const [w, l] of this.countLists) {
+      counts.set(w, { idx: Uint32Array.from(l.idx), n: Uint16Array.from(l.n, (x) => Math.min(x, 65535)) });
+      if (++n % 512 === 0) yield;
+    }
+    const vocab = yield* sortedInSteps([...postings.keys()]);
     return {
-      signature: this.signature,
+      signature,
       size: this.pool.length,
       hay: this.hay,
       counts,
       postings,
-      vocab: [...postings.keys()].sort(),
+      vocab,
       itemWords: this.itemWords,
       shortPrefixes: this.shortPrefixes,
       termCache: new Map(),
@@ -189,10 +209,53 @@ class IndexBuilder {
   }
 }
 
+/** Sorts strings in runs of 1,024 and merges the runs, yielding between pieces of work. */
+function* sortedInSteps(words: string[]): Generator<void, string[]> {
+  const RUN = 1024;
+  let runs: string[][] = [];
+  for (let i = 0; i < words.length; i += RUN) {
+    runs.push(words.slice(i, i + RUN).sort());
+    yield;
+  }
+  while (runs.length > 1) {
+    const next: string[][] = [];
+    for (let r = 0; r < runs.length; r += 2) {
+      const a = runs[r];
+      const b = runs[r + 1];
+      if (!b) {
+        next.push(a);
+        continue;
+      }
+      const out = new Array<string>(a.length + b.length);
+      let i = 0;
+      let j = 0;
+      let k = 0;
+      while (i < a.length && j < b.length) {
+        out[k++] = a[i] <= b[j] ? a[i++] : b[j++];
+        if ((k & 4095) === 0) yield;
+      }
+      while (i < a.length) out[k++] = a[i++];
+      while (j < b.length) out[k++] = b[j++];
+      next.push(out);
+      yield;
+    }
+    runs = next;
+  }
+  return runs[0] ?? [];
+}
+
+/** Runs a step generator to the end at once (tests, and explicit synchronous builds). */
+function runAll<T>(g: Generator<void, T>): T {
+  for (;;) {
+    const r = g.next();
+    if (r.done) return r.value;
+  }
+}
+
 export function buildPoolIndex(pool: JournalWorkItemDto[], signature = poolSignature(pool)): PoolIndex {
-  const b = new IndexBuilder(pool, signature);
+  const b = new IndexBuilder(pool);
   while (!b.done) b.addNext();
-  return b.finish();
+  return runAll(b.finishSteps(signature));
 }
 
 /** The index for this pool if one is built for exactly its contents, else null (and a build is queued). */
@@ -206,7 +269,12 @@ export function readyPoolIndex(pool: JournalWorkItemDto[]): PoolIndex | null {
 export function poolIndexFor(pool: JournalWorkItemDto[]): PoolIndex {
   const ready = readyPoolIndexNoWarm(pool);
   if (ready) return ready;
-  current = buildPoolIndex(pool);
+  const sig = poolSignature(pool);
+  if (current && current.size === pool.length && current.signature === sig) {
+    checked.set(pool, current);
+    return current;
+  }
+  current = buildPoolIndex(pool, sig);
   checked.set(pool, current);
   return current;
 }
@@ -216,7 +284,9 @@ function readyPoolIndexNoWarm(pool: JournalWorkItemDto[]): PoolIndex | null {
   if (seen && seen === current && seen.size === pool.length) return seen;
   // This pool's index is being built: answer from the scan text, without hashing on a keystroke.
   if (building && building.pool === pool) return null;
-  if (current && current.size === pool.length && current.signature === poolSignature(pool)) {
+  // Compare contents only when the hash is already known: hashing is idle-time work, never a keystroke's.
+  const sig = signatures.get(pool);
+  if (sig && current && current.size === pool.length && current.signature === sig) {
     checked.set(pool, current);
     return current;
   }
@@ -226,40 +296,126 @@ function readyPoolIndexNoWarm(pool: JournalWorkItemDto[]): PoolIndex | null {
 type IdleDeadline = { timeRemaining: () => number };
 type IdleFn = (cb: (d?: IdleDeadline) => void, o?: { timeout: number }) => number;
 
-let building: IndexBuilder | null = null;
+const rankWeight = (r?: JournalRankTier): number => (r === 'Nature/Science' ? 3 : r === 'ABDC A*' ? 2 : 1);
+
+export interface PoolOrders {
+  /** Positions sorted newest first, most cited first, and by rank then citations. */
+  date: Uint32Array;
+  cites: Uint32Array;
+  rank: Uint32Array;
+  /** Relevance base per position: rank weight and citations. */
+  base: Float64Array;
+}
 
 /**
- * Builds the index in idle-time slices of a few milliseconds (at start-up, after a sync, or when
- * a search starts early), so neither typing nor scrolling waits for it.
+ * Sort orders per pool array, computed once. Pool arrays and their items are never changed in
+ * place (a sync builds a new array, see journal_pool_perf.test.ts), so the orders stay valid.
+ */
+const orderCache = new WeakMap<JournalWorkItemDto[], PoolOrders>();
+
+export function poolOrders(pool: JournalWorkItemDto[]): PoolOrders {
+  let o = orderCache.get(pool);
+  if (!o) {
+    const idx = Array.from(pool.keys());
+    const dateKey = pool.map((it) => it.published_date || String(it.year ?? ''));
+    const cites = pool.map((it) => it.cited_by_count || 0);
+    const rw = pool.map((it) => rankWeight(it.rank));
+    o = {
+      date: Uint32Array.from([...idx].sort((a, b) => (dateKey[a] < dateKey[b] ? 1 : dateKey[a] > dateKey[b] ? -1 : a - b))),
+      cites: Uint32Array.from([...idx].sort((a, b) => cites[b] - cites[a] || a - b)),
+      rank: Uint32Array.from([...idx].sort((a, b) => rw[b] - rw[a] || cites[b] - cites[a] || a - b)),
+      base: Float64Array.from(idx, (i) => rw[i] * 4 + Math.min(15, Math.log1p(cites[i]) * 3)),
+    };
+    orderCache.set(pool, o);
+  }
+  return o;
+}
+
+/** Slice counts and the longest slice, for the perf test. */
+export const warmStats = { slices: 0, longestSliceMs: 0 };
+
+/** The idle-time job for one pool array: hash, search text, word lists, then assembly. */
+let building: { pool: JournalWorkItemDto[]; steps: Generator<void, void> } | null = null;
+
+function* warmSteps(pool: JournalWorkItemDto[]): Generator<void, void> {
+  // 1. Content hash, so an unchanged pool (a reload, the journal view's own copy) reuses the index.
+  let signature = signatures.get(pool);
+  if (!signature) {
+    const hasher = new SignatureHasher();
+    for (let i = 0; i < pool.length; i++) {
+      hasher.add(pool[i]);
+      if ((i & 63) === 63) yield;
+    }
+    signatures.set(pool, (signature = hasher.result(pool.length)));
+  }
+  // Sort orders for the filter (three sorts of the pool), so the first keystroke does not pay for them.
+  poolOrders(pool);
+  yield;
+  if (current && current.size === pool.length && current.signature === signature) {
+    checked.set(pool, current);
+    return;
+  }
+  // 2. Search text for the substring scan, so a search typed during the build costs no set-up.
+  if (!scanText.has(pool)) {
+    const hay: string[] = [];
+    for (let i = 0; i < pool.length; i++) {
+      hay.push(textOf(pool[i]));
+      if ((i & 63) === 63) yield;
+    }
+    scanText.set(pool, hay);
+  }
+  yield;
+  // 3. Word lists, item by item; 4. assembly in small steps.
+  const b = new IndexBuilder(pool);
+  while (!b.done) {
+    b.addNext();
+    if ((b.next & 7) === 0) yield;
+  }
+  const index = yield* b.finishSteps(signature);
+  current = index;
+  checked.set(pool, index);
+}
+
+/**
+ * Builds the index in idle-time slices of 2–8 ms (at start-up, when the journal view opens, after
+ * a sync, or when a search starts early), so neither typing nor scrolling waits for it.
  */
 export function warmPoolIndex(pool: JournalWorkItemDto[]): void {
-  if (readyPoolIndexNoWarm(pool)) return;
+  const seen = checked.get(pool);
+  if (seen && seen === current) return;
   if (building && building.pool === pool) return;
-  building = new IndexBuilder(pool, poolSignature(pool));
+  const job = { pool, steps: warmSteps(pool) };
+  building = job;
   const ric = (globalThis as { requestIdleCallback?: IdleFn }).requestIdleCallback;
   const schedule = (fn: (d?: IdleDeadline) => void) => (ric ? ric(fn, { timeout: 1000 }) : setTimeout(fn, 0));
   const slice = (d?: IdleDeadline) => {
-    const b = building;
-    if (!b || b.pool !== pool) return; // a newer pool took over
-    const until = performance.now() + Math.min(8, Math.max(2, d?.timeRemaining() ?? 4));
-    while (!b.done && performance.now() < until) b.addNext();
-    if (!b.done) {
-      schedule(slice);
+    if (building !== job) return; // a newer pool took over
+    const start = performance.now();
+    const until = start + Math.min(8, Math.max(2, d?.timeRemaining() ?? 4));
+    let finished = false;
+    while (performance.now() < until) {
+      if (job.steps.next().done) {
+        finished = true;
+        break;
+      }
+    }
+    warmStats.slices++;
+    warmStats.longestSliceMs = Math.max(warmStats.longestSliceMs, performance.now() - start);
+    if (finished) {
+      if (building === job) building = null;
       return;
     }
-    building = null;
-    current = b.finish();
-    checked.set(pool, current);
+    schedule(slice);
   };
   schedule(slice);
 }
 
-/** At start-up: read the saved pool and index it when the browser is idle. */
+/** At start-up: read the saved pool and index it as soon as the browser is idle (within 0.5 s). */
 export function warmSavedPoolWhenIdle(): void {
   const ric = (globalThis as { requestIdleCallback?: IdleFn }).requestIdleCallback;
   const run = () => warmPoolIndex(peekJournalAlertsState().localPool);
-  if (ric) ric(run, { timeout: 5000 });
-  else setTimeout(run, 1000);
+  if (ric) ric(run, { timeout: 500 });
+  else setTimeout(run, 200);
 }
 
 function lowerBound(arr: string[], key: string): number {

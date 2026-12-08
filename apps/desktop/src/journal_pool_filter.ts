@@ -3,7 +3,6 @@
 import type { DocRecord } from './bridge';
 import type {
   JournalAlertsPersistedState,
-  JournalRankTier,
   JournalWorkItemDto,
   PoolRankFilter,
   PoolSortMode,
@@ -11,7 +10,7 @@ import type {
   ResearchFieldId,
 } from './journal_catalog';
 import { normalizeFieldId } from './journal_pool_state';
-import { addWordScores, itemsMatching, readyPoolIndex, scanMatches, type PoolIndex } from './journal_pool_index';
+import { addWordScores, itemsMatching, poolOrders, readyPoolIndex, scanMatches, type PoolIndex } from './journal_pool_index';
 
 // ============================================================================
 // Pure In-Memory (< 1ms, Zero Network Calls!) Local Pool Filter Engine
@@ -84,41 +83,6 @@ function libraryOverlap(index: PoolIndex, libTerms: Set<string>): Float64Array {
     byIndex.set(index, v);
   }
   return v;
-}
-
-const rankWeight = (r?: JournalRankTier): number => (r === 'Nature/Science' ? 3 : r === 'ABDC A*' ? 2 : 1);
-
-interface PoolOrders {
-  /** Positions sorted newest first, most cited first, and by rank then citations. */
-  date: Uint32Array;
-  cites: Uint32Array;
-  rank: Uint32Array;
-  /** Relevance base per position: rank weight and citations. */
-  base: Float64Array;
-}
-
-/**
- * Sort orders per pool array, computed once. Pool arrays and their items are never changed in
- * place (a sync builds a new array, see journal_pool_perf.test.ts), so the orders stay valid.
- */
-const orderCache = new WeakMap<JournalWorkItemDto[], PoolOrders>();
-
-function poolOrders(pool: JournalWorkItemDto[]): PoolOrders {
-  let o = orderCache.get(pool);
-  if (!o) {
-    const idx = Array.from(pool.keys());
-    const dateKey = pool.map((it) => it.published_date || String(it.year ?? ''));
-    const cites = pool.map((it) => it.cited_by_count || 0);
-    const rw = pool.map((it) => rankWeight(it.rank));
-    o = {
-      date: Uint32Array.from([...idx].sort((a, b) => (dateKey[a] < dateKey[b] ? 1 : dateKey[a] > dateKey[b] ? -1 : a - b))),
-      cites: Uint32Array.from([...idx].sort((a, b) => cites[b] - cites[a] || a - b)),
-      rank: Uint32Array.from([...idx].sort((a, b) => rw[b] - rw[a] || cites[b] - cites[a] || a - b)),
-      base: Float64Array.from(idx, (i) => rw[i] * 4 + Math.min(15, Math.log1p(cites[i]) * 3)),
-    };
-    orderCache.set(pool, o);
-  }
-  return o;
 }
 
 /** Reused, zeroed buffers for relevance scoring: allocating them per keystroke fed the garbage collector. */

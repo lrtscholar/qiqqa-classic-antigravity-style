@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { filterDownloadedPoolSync } from '../../src/journal_pool_filter';
 import { mergeWorksIntoLocalPool, loadJournalAlertsState } from '../../src/journal_pool_state';
-import { poolIndexFor, readyPoolIndex, resetPoolIndexForTests, warmPoolIndex } from '../../src/journal_pool_index';
+import { poolIndexFor, readyPoolIndex, resetPoolIndexForTests, warmPoolIndex, warmStats } from '../../src/journal_pool_index';
 import type { JournalWorkItemDto } from '../../src/journal_catalog';
 
 const WORDS = ['routines', 'platform', 'ecosystem', 'capabilities', 'uncertainty', 'governance', 'identity', 'learning', 'alliances', 'innovation'];
@@ -151,6 +151,43 @@ test('typing before the index is built scans cached text, with no build or hashi
   const afterSync = typeQuery('platform ecosystem');
   console.log(`after a sync, while the index builds: median ${pct(afterSync, 50).toFixed(2)} ms, p95 ${pct(afterSync, 95).toFixed(2)} ms`);
   assert.ok(pct(afterSync, 50) < 2.5, `median ${pct(afterSync, 50).toFixed(2)} ms after a sync`);
+});
+
+test('after start-up and after a sync, idle slices stay short and the first keystroke is under 1 ms', async () => {
+  resetPoolIndexForTests();
+  const st = loadedState(1200);
+  const untilReady = async (pool: JournalWorkItemDto[]) => {
+    const t0 = performance.now();
+    while (!readyPoolIndex(pool)) {
+      assert.ok(performance.now() - t0 < 5000, 'the idle build finishes');
+      await new Promise((r) => setTimeout(r, 2));
+    }
+  };
+  const firstKeystroke = (q: string) => {
+    const t = performance.now();
+    filterDownloadedPoolSync(st, [], { query: q, sortBy: 'relevance' });
+    return performance.now() - t;
+  };
+  warmStats.slices = 0;
+  warmStats.longestSliceMs = 0;
+  warmPoolIndex(st.localPool); // what start-up (and opening the journal view) does
+  await untilReady(st.localPool);
+  const afterLoad = firstKeystroke('g');
+  const loadSlices = warmStats.slices;
+  // A sync brings a new article: the pool becomes a new array, and the sync warms it.
+  const fresh = { ...st.localPool[9], doi: '10.1000/pool.new', title: 'Kelp forests and governance', citekey: 'kelp2026', published_date: '2026-12-01' };
+  st.localPool = mergeWorksIntoLocalPool(st.localPool, [fresh], 'crossref-live').merged;
+  warmPoolIndex(st.localPool);
+  await untilReady(st.localPool);
+  const afterSync = firstKeystroke('k');
+  console.log(
+    `idle build: ${loadSlices} slices at start-up, ${warmStats.slices - loadSlices} after a sync, longest ${warmStats.longestSliceMs.toFixed(1)} ms; ` +
+      `first keystroke after load ${afterLoad.toFixed(3)} ms, after a sync ${afterSync.toFixed(3)} ms`
+  );
+  assert.ok(warmStats.longestSliceMs < 16, `longest idle slice ${warmStats.longestSliceMs.toFixed(1)} ms (no long main-thread block)`);
+  assert.ok(afterLoad < 1, `first keystroke after load ${afterLoad.toFixed(3)} ms`);
+  assert.ok(afterSync < 1, `first keystroke after a sync ${afterSync.toFixed(3)} ms`);
+  assert.ok(filterDownloadedPoolSync(st, [], { query: 'kelp' }).length === 1, 'the synced title is searchable');
 });
 
 test('pool arrays are never changed in place (the index relies on new arrays for new contents)', () => {

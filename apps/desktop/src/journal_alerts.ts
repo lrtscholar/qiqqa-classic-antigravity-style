@@ -28,9 +28,10 @@ import {
   formatPoolAsRis,
 } from './journal_pool_export';
 import { filterDownloadedPoolSync } from './journal_pool_filter';
+import { warmPoolIndex } from './journal_pool_index';
 import {
   enrichPoolItem,
-  loadJournalAlertsState,
+  journalStateForEditing,
   saveJournalAlertsState,
   saveJournalAlertsStateSoon,
 } from './journal_pool_state';
@@ -58,7 +59,9 @@ export interface JournalWatchCallbacks {
  * Filtering is 100% synchronous and instantaneous (< 1ms, 0 network calls) over `st.localPool`.
  */
 export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchCallbacks) {
-  const st = loadJournalAlertsState();
+  // An editable copy that shares the saved pool array, so the index warmed at start-up applies.
+  const st = journalStateForEditing();
+  warmPoolIndex(st.localPool);
   const selectedBatchDois = new Set<string>();
   let syncingNow = false;
   let draftAlertInput = '';

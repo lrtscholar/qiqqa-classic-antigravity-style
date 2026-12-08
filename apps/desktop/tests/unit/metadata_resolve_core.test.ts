@@ -190,10 +190,31 @@ test('a DOI found in a PDF counts only when the work it names is this PDF', () =
     `Discussion of ${title}`,
     `${title} Revisited`,
     `${title}: Reconsidered`,
+    `Revisiting ${title}`,
+    `Reconsidering ${title}`,
+    `Re-examining ${title}`,
+    `Re-Examination of ${title}`,
+    `Rebuttal: ${title}`,
+    `Withdrawal: ${title}`,
+    `Clarification: ${title}`,
+    `Editorial: ${title}`,
+    `Critique of ${title}`,
+    `${title}: A Replication`,
+    `Replication of ${title}`,
+    `Update to: ${title}`,
+    `A Note on ${title}`,
+    `Publisher's Note: ${title}`,
   ]) {
     assert.equal(confirmsPdf(title, { title: 'reply.pdf', pdfTitle: replyTitle, pdfText: reply }), 'no', replyTitle);
-    assert.equal(confirmsPdf(title, { title: replyTitle }), 'no', replyTitle);
+    // A record title may be one the person typed: it never confirms, but it does not veto either.
+    assert.notEqual(confirmsPdf(title, { title: replyTitle }), 'confirmed', replyTitle);
+    assert.ok(scoreCandidate({ title: replyTitle, authors: '', year: null }, { title } as never) < MATCH_THRESHOLD, replyTitle);
   }
+  // The PDF's own title confirms even if the person typed a notice-like record title.
+  assert.equal(confirmsPdf(title, { title: `Revisiting ${title}`, pdfTitle: title }), 'confirmed');
+  // Any extra word at all, even a harmless one, is only enough for review.
+  assert.equal(confirmsPdf(title, { title: 'x.pdf', pdfTitle: `${title} Today` }), 'review');
+  assert.equal(confirmsPdf(title, { title: 'x.pdf', pdfTitle: title.replace('Absorptive ', '') }), 'review');
   // A close but different title (two extra words) is only enough for review.
   assert.equal(confirmsPdf(title, { title: 'x.pdf', pdfTitle: `${title} in Small Firms` }), 'review');
   // A paper whose own title has the marker is still itself.
@@ -210,4 +231,7 @@ test('a title search never lets a reply, correction or notice stand in for the w
     assert.ok(scoreCandidate({ title: original.title, authors: 'Cohen, W.', year: 1990 }, work(notice)) < MATCH_THRESHOLD, notice);
   }
   assert.ok(scoreCandidate({ title: original.title, authors: 'Cohen, W.', year: 1990 }, work(original.title)) >= AUTO_APPLY_THRESHOLD);
+  // One extra word: still a match to offer, but below the bulk auto-fill line.
+  const extra = scoreCandidate({ title: `${original.title} in Practice`, authors: 'Cohen, W.', year: 1990 }, work(original.title));
+  assert.ok(extra >= MATCH_THRESHOLD && extra < AUTO_APPLY_THRESHOLD, String(extra));
 });
