@@ -94,3 +94,26 @@ test('Home parses the saved pool once per change and sees every change', () => {
   assert.notEqual(sync.homeJournalPreview(docs), p1, 'the preview is worked out again');
   assert.notEqual(sync.homeJournalPreview([]), sync.homeJournalPreview([]), 'a new library list also refreshes it');
 });
+
+test('"In library" and Home follow records added to, or edited in, the same library array', async () => {
+  const { filterDownloadedPoolSync } = await import('../../src/journal_pool_filter');
+  saveLocalJson(KEY, { ...state.loadJournalAlertsState(), searchQuery: '', readDois: [], localPool: [item('10.1/a'), item('10.1/b'), item('10.1/c')] }, 'test');
+  const st = state.loadJournalAlertsState();
+  const docs = [{ id: 'd1', title: 'Unrelated', doi: '10.9/x', tags: [] }] as unknown as Parameters<typeof filterDownloadedPoolSync>[1];
+  const inLibrary = () => filterDownloadedPoolSync(st, docs, { statusFilter: 'in_library' }).length;
+  assert.equal(inLibrary(), 0);
+  assert.equal(sync.homeJournalPreview(docs).unreadCount, 3);
+
+  // The app adds an imported or captured record to the same array.
+  docs.push({ id: 'd2', title: 'Paper', doi: '10.1/a', tags: [] } as unknown as (typeof docs)[number]);
+  assert.equal(inLibrary(), 1, 'an added record counts at once');
+  assert.equal(sync.homeJournalPreview(docs).unreadCount, 2, 'Home sees it too');
+
+  // A DOI look-up edits a record in place.
+  docs[0].doi = '10.1/b';
+  assert.equal(inLibrary(), 2, 'an edited DOI counts at once');
+  assert.equal(sync.homeJournalPreview(docs).unreadCount, 1);
+
+  docs.splice(1, 1);
+  assert.equal(inLibrary(), 1, 'a removed record stops counting');
+});

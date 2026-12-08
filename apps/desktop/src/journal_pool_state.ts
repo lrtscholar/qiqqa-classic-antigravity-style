@@ -21,6 +21,9 @@ function isSyntheticSeedItem(it: JournalWorkItemDto): boolean {
   return (it as { syncSource?: string }).syncSource === 'seed-pool';
 }
 
+/** Most articles kept in the local pool (the relevance sort packs positions below 65,536). */
+export const MAX_POOL_ITEMS = 1200;
+
 const JOURNAL_STORAGE_KEY = 'folio_journal_alerts_v10';
 const LEGACY_JOURNAL_STORAGE_KEY = 'folio_journal_alerts_v7';
 
@@ -93,7 +96,7 @@ export function mergeWorksIntoLocalPool(
       a.published_date || String(a.year ?? '')
     )
   );
-  return { merged: merged.slice(0, 1200), addedCount };
+  return { merged: merged.slice(0, MAX_POOL_ITEMS), addedCount };
 }
 
 export function loadJournalAlertsState(): JournalAlertsPersistedState {
@@ -181,7 +184,7 @@ export function saveJournalAlertsState(st: JournalAlertsPersistedState) {
 /**
  * Saves after typing pauses. The state holds the whole article pool (about 2 MB), so writing it on
  * every keystroke made typing slow. A later immediate save, leaving the page or `flushJournalAlertsSave`
- * writes the pending state at once.
+ * writes the pending state at once, and so does hiding the tab (visibilitychange).
  */
 export function saveJournalAlertsStateSoon(st: JournalAlertsPersistedState, delayMs = 600): void {
   if (pendingSave) clearTimeout(pendingSave.timer);
@@ -194,6 +197,12 @@ export function flushJournalAlertsSave(): void {
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('pagehide', flushJournalAlertsSave);
+}
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  // A hidden tab may be closed or discarded without a pagehide; save what was typed first.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushJournalAlertsSave();
+  });
 }
 
 /** Bumped whenever the saved journal state changes, in this tab or another. */

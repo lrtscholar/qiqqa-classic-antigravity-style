@@ -267,8 +267,14 @@ export function frontMatterOutsideDois(text: string): string {
 export type PdfConfirmation = 'confirmed' | 'review' | 'no';
 
 const STOPWORDS = new Set(['a', 'an', 'the', 'of', 'on', 'in', 'and', 'or', 'for', 'to', 'with', 'by', 'from', 'at', 'as', 'is', 'its', 'their', 'toward', 'towards']);
-/** Titles of works that answer another work, and so print its title and DOI on their first page. */
-const RESPONSE_WORD = /^(comments?|commentary|reply|replies|response|responses|rejoinder|erratum|errata|corrigendum|corrigenda|retraction)$/;
+/**
+ * Words that mark a work as a notice about, or an answer to, another work: comments, replies,
+ * corrections, retractions, addenda, and "revisited" or "reconsidered" pieces. Such works print
+ * the original's title and DOI on their first page, so the original's title nearly matches theirs.
+ */
+const NOTICE_WORD =
+  /^(comments?|commentary|commentaries|reply|replies|response|responses|rejoinders?|erratum|errata|corrigendum|corrigenda|corrections?|retractions?|retracted|withdrawn|addendum|addenda|discussion|revisited|reconsidered)$/;
+const CONCERN_PHRASE = 'expression of concern';
 
 /** Words of `title` that are not in `workTitle` and are not stopwords. */
 function extraWords(title: string, workTitle: string): string[] {
@@ -276,15 +282,25 @@ function extraWords(title: string, workTitle: string): string[] {
   return titleTokens(title).filter((w) => !work.has(w) && !STOPWORDS.has(w));
 }
 
-/** "Comment on …", "… A Reply", "Response to Smith: …": a paper that answers another one. */
-function isResponseTitle(title: string): boolean {
-  const t = titleTokens(title);
-  return t.length > 0 && (RESPONSE_WORD.test(t[0]) || RESPONSE_WORD.test(t[t.length - 1]));
+/**
+ * Whether `title` carries a notice or response marker that `workTitle` does not: "Comment on …",
+ * "Correction: …", "… Revisited", "Expression of Concern: …". A marker the work's own title also
+ * has (a paper really called "Routines Revisited") does not count.
+ */
+export function addsNoticeMarker(title: string, workTitle: string): boolean {
+  if (extraWords(title, workTitle).some((w) => NOTICE_WORD.test(w))) return true;
+  const has = (t: string) => ` ${titleTokens(t).join(' ')} `.includes(` ${CONCERN_PHRASE} `);
+  return has(title) && !has(workTitle);
+}
+
+/** Whether exactly one of two titles is a notice or response to the other (either way round). */
+export function noticeMismatch(a: string, b: string): boolean {
+  return addsNoticeMarker(a, b) || addsNoticeMarker(b, a);
 }
 
 /** Whether one title (the PDF's or the record's) confirms the work found through a DOI in the PDF. */
 function titleVerdict(title: string, workTitle: string): PdfConfirmation {
-  if (!titleTokens(title).length || isResponseTitle(title)) return 'no';
+  if (!titleTokens(title).length || noticeMismatch(title, workTitle)) return 'no';
   const sim = titleSimilarity(workTitle, title);
   if (sim >= 0.95 && extraWords(title, workTitle).length <= 1) return 'confirmed';
   return sim >= MATCH_THRESHOLD ? 'review' : 'no';
@@ -303,8 +319,8 @@ export function confirmsPdf(workTitle: string, ctx: { title: string; pdfTitle?: 
   const recordTitle = isPlaceholder('title', ctx.title) ? '' : ctx.title.trim();
   const titles = [pdfTitle, recordTitle].filter(Boolean);
   if (titles.length) {
-    // A title marking the PDF as a reply or correction overrides everything else.
-    if (titles.some(isResponseTitle)) return 'no';
+    // A title marking the PDF as a reply, notice or correction overrides everything else.
+    if (titles.some((t) => noticeMismatch(t, workTitle))) return 'no';
     const verdicts = titles.map((t) => titleVerdict(t, workTitle));
     return verdicts.includes('confirmed') ? 'confirmed' : verdicts.includes('review') ? 'review' : 'no';
   }
@@ -366,6 +382,9 @@ export interface ScoredWork {
  */
 export function scoreCandidate(q: MatchQuery, w: ResolvedWork): number {
   let score = titleSimilarity(q.title, w.title);
+  // A reply, correction or notice and the work it is about share most of their title. Never let
+  // one stand in for the other: keep the score below a match, so the person chooses.
+  if (noticeMismatch(q.title, w.title)) return Math.min(NOTICE_SCORE_CAP, score);
   const mine = authorSurnames(q.authors);
   if (mine.length && w.authors.length) {
     const theirs = new Set(authorSurnames(w.authors));
@@ -377,6 +396,8 @@ export function scoreCandidate(q: MatchQuery, w: ResolvedWork): number {
 
 /** A title match is proposed only at or above this score. */
 export const MATCH_THRESHOLD = 0.82;
+/** Highest score for a candidate that is a notice about the searched work, or the other way round. */
+export const NOTICE_SCORE_CAP = 0.8;
 /** Bulk lookups fill empty fields without asking only at or above this score. */
 export const AUTO_APPLY_THRESHOLD = 0.93;
 

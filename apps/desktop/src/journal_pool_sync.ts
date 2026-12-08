@@ -3,6 +3,7 @@
 import { fetchScholarlyJson } from './scholarly_fetch';
 import { openAlexPoolUrl, parseOpenAlexPoolWorks } from './journal_radar';
 import { warmPoolIndex } from './journal_pool_index';
+import { libraryFacts, type LibraryFacts } from './journal_pool_filter';
 import { localYmd } from './date_local';
 import { desktopStep, isTauriRuntime, type DocRecord } from './bridge';
 import { describeDesktopError } from './desktop_step';
@@ -299,18 +300,20 @@ export function getSubscribedPreviewItems(
 
 let homePreview: {
   generation: number;
-  docs: DocRecord[];
+  library: LibraryFacts;
   result: ReturnType<typeof getSubscribedPreviewItems>;
 } | null = null;
 
 /**
  * Home's journal preview, worked out once per change to the saved journal state or the library.
- * Home re-renders often; parsing and filtering the whole pool each time made it slow.
+ * Home re-renders often; parsing and filtering the whole pool each time made it slow. The library
+ * is compared by its DOIs (libraryFacts), since records are added to the same array in place.
  */
 export function homeJournalPreview(docs: DocRecord[]): ReturnType<typeof getSubscribedPreviewItems> {
   const generation = journalSavedGeneration();
-  if (!homePreview || homePreview.generation !== generation || homePreview.docs !== docs) {
-    homePreview = { generation, docs, result: getSubscribedPreviewItems(peekJournalAlertsState(), docs) };
+  const library = libraryFacts(docs);
+  if (!homePreview || homePreview.generation !== generation || homePreview.library !== library) {
+    homePreview = { generation, library, result: getSubscribedPreviewItems(peekJournalAlertsState(), docs) };
   }
   return homePreview.result;
 }

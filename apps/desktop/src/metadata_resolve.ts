@@ -16,6 +16,8 @@ import {
   parseOpenAlexResponse,
   rankCandidates,
   titleSimilarity,
+  NOTICE_SCORE_CAP,
+  type PdfConfirmation,
   TEXT_ONLY_SCORE,
   type MatchQuery,
   type MergedWork,
@@ -123,6 +125,16 @@ async function lookupTitle(q: MatchQuery, via: string): Promise<LookupOutcome> {
   return { status: 'matched', via, merged: mergeWorks(works), score: best.score, candidates: ranked.slice(0, 8), errors };
 }
 
+/**
+ * Score for a work named by an id in the PDF that did not confirm as this PDF: high enough to
+ * offer when its title is close ('review'), otherwise always below a match, so it is never filled
+ * in without the person choosing it.
+ */
+function unconfirmedScore(verdict: PdfConfirmation, workTitle: string, input: LookupInput): number {
+  if (verdict === 'review') return TEXT_ONLY_SCORE;
+  return Math.min(NOTICE_SCORE_CAP, titleSimilarity(workTitle, input.pdfTitle || input.title));
+}
+
 /** Finds the reference details for one document. Never throws: failures come back in `errors`. */
 export async function lookupReferenceDetails(input: LookupInput): Promise<LookupOutcome> {
   const manual = input.manual?.trim();
@@ -142,7 +154,7 @@ export async function lookupReferenceDetails(input: LookupInput): Promise<Lookup
     if (r.status !== 'matched' || !r.merged) continue;
     const verdict = confirmsPdf(r.merged.values.title ?? '', ctx);
     if (verdict === 'confirmed') return r;
-    unconfirmed.push(...r.candidates.map((c) => ({ ...c, score: verdict === 'review' ? TEXT_ONLY_SCORE : titleSimilarity(c.work.title, input.pdfTitle || input.title) })));
+    unconfirmed.push(...r.candidates.map((c) => ({ ...c, score: unconfirmedScore(verdict, c.work.title, input) })));
   }
   const arxiv = findArxivIdsInText(text)[0];
   if (arxiv) {
@@ -152,7 +164,7 @@ export async function lookupReferenceDetails(input: LookupInput): Promise<Lookup
       if (w && verdict === 'confirmed') {
         return { status: 'matched', via: `arXiv ${arxiv} in the PDF`, merged: mergeWorks([w]), score: 1, candidates: [{ work: w, score: 1 }], errors: [] };
       }
-      if (w) unconfirmed.push({ work: w, score: verdict === 'review' ? TEXT_ONLY_SCORE : titleSimilarity(w.title, input.pdfTitle || input.title) });
+      if (w) unconfirmed.push({ work: w, score: unconfirmedScore(verdict, w.title, input) });
     } catch (err) {
       pdfErrors.push(`OpenAlex (arXiv ${arxiv}): ${reason(err)}`);
     }

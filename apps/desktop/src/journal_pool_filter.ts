@@ -11,26 +11,64 @@ import type {
   ResearchFieldId,
 } from './journal_catalog';
 import { normalizeFieldId } from './journal_pool_state';
-import { addWordScores, itemsMatching, readyPoolIndex, searchableText, type PoolIndex } from './journal_pool_index';
+import { addWordScores, itemsMatching, readyPoolIndex, scanMatches, type PoolIndex } from './journal_pool_index';
 
 // ============================================================================
 // Pure In-Memory (< 1ms, Zero Network Calls!) Local Pool Filter Engine
 // ============================================================================
 
-/** Library DOIs and vocabulary, cached per docs array (the library can hold thousands of records). */
-const libCache = new WeakMap<DocRecord[], { dois: Set<string>; terms: Set<string> }>();
+export interface LibraryFacts {
+  dois: Set<string>;
+  terms: Set<string>;
+}
 
-function libraryFacts(docs: DocRecord[]): { dois: Set<string>; terms: Set<string> } {
-  let f = libCache.get(docs);
-  if (!f) {
-    const terms = new Set<string>();
-    for (const d of docs.slice(0, 60)) {
-      for (const tok of `${d.title} ${d.tags?.join(' ') ?? ''}`.toLowerCase().split(/[^a-z0-9]+/)) if (tok.length >= 5) terms.add(tok);
-    }
-    f = { dois: new Set(docs.map((d) => (d.doi ?? '').toLowerCase()).filter(Boolean)), terms };
-    libCache.set(docs, f);
+/** How many leading records give the library vocabulary used by relevance. */
+const LIB_TERM_DOCS = 60;
+
+interface LibrarySnapshot {
+  facts: LibraryFacts;
+  /** The values the facts were built from, to notice records added, removed or edited in place. */
+  dois: (string | null | undefined)[];
+  titles: string[];
+  tags: (string[] | undefined)[];
+  tagCounts: number[];
+}
+
+/**
+ * Library DOIs and vocabulary. The library array is changed in place (imports, captures, DOI
+ * edits), so the cache is checked against the DOI of every record and the titles and tags of the
+ * first records: a reference comparison per record, about 10 microseconds for 5,000 records.
+ */
+const libCache = new WeakMap<DocRecord[], LibrarySnapshot>();
+
+function snapshotHolds(snap: LibrarySnapshot, docs: DocRecord[]): boolean {
+  if (snap.dois.length !== docs.length) return false;
+  for (let i = 0; i < docs.length; i++) if (docs[i].doi !== snap.dois[i]) return false;
+  for (let i = 0; i < snap.titles.length; i++) {
+    const d = docs[i];
+    if (d.title !== snap.titles[i] || d.tags !== snap.tags[i] || (d.tags?.length ?? 0) !== snap.tagCounts[i]) return false;
   }
-  return f;
+  return true;
+}
+
+/** The library's DOIs and leading vocabulary. The same object comes back until the library changes. */
+export function libraryFacts(docs: DocRecord[]): LibraryFacts {
+  const cached = libCache.get(docs);
+  if (cached && snapshotHolds(cached, docs)) return cached.facts;
+  const lead = docs.slice(0, LIB_TERM_DOCS);
+  const terms = new Set<string>();
+  for (const d of lead) {
+    for (const tok of `${d.title} ${d.tags?.join(' ') ?? ''}`.toLowerCase().split(/[^a-z0-9]+/)) if (tok.length >= 5) terms.add(tok);
+  }
+  const facts = { dois: new Set(docs.map((d) => (d.doi ?? '').toLowerCase()).filter(Boolean)), terms };
+  libCache.set(docs, {
+    facts,
+    dois: docs.map((d) => d.doi),
+    titles: lead.map((d) => d.title),
+    tags: lead.map((d) => d.tags),
+    tagCounts: lead.map((d) => d.tags?.length ?? 0),
+  });
+  return facts;
 }
 
 /** 2.5 points per occurrence of a library word in an item's title and abstract, cached per index and library. */
@@ -142,13 +180,7 @@ export function filterDownloadedPoolSync(
   // The word index answers text terms. Until its idle-time build has run, a search falls back to
   // a plain substring scan (a few ms once), never to building the index on the keystroke.
   const index = needsText ? readyPoolIndex(pool) : null;
-  const fallbackHay = needsText && !index ? pool.map(searchableText) : null;
-  const termBits = (t: string): Uint8Array => {
-    if (index) return itemsMatching(index, t);
-    const out = new Uint8Array(pool.length);
-    for (let i = 0; i < pool.length; i++) if (fallbackHay![i].includes(t)) out[i] = 1;
-    return out;
-  };
+  const termBits = (t: string): Uint8Array => (index ? itemsMatching(index, t) : scanMatches(pool, t));
   const excludeBits = excludeTerms.map(termBits);
   const posBits = posTerms.map(termBits);
 
@@ -197,6 +229,8 @@ export function filterDownloadedPoolSync(
         const a = pool[i].authors_display.toLowerCase();
         if (watchedLower.some((w) => a.includes(w))) sc += 10;
       }
+      // Pack the score with the position as tie-breaker. Positions must stay below 65,536; the pool
+      // is capped far below that (MAX_POOL_ITEMS in journal_pool_state.ts).
       keys[k] = -Math.round(sc * 1000) * 65536 + i;
     }
     keys.sort();

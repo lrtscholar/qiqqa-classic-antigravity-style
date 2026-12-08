@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { filterDownloadedPoolSync } from '../../src/journal_pool_filter';
 import { mergeWorksIntoLocalPool, loadJournalAlertsState } from '../../src/journal_pool_state';
-import { poolIndexFor, readyPoolIndex, resetPoolIndexForTests } from '../../src/journal_pool_index';
+import { poolIndexFor, readyPoolIndex, resetPoolIndexForTests, warmPoolIndex } from '../../src/journal_pool_index';
 import type { JournalWorkItemDto } from '../../src/journal_catalog';
 
 const WORDS = ['routines', 'platform', 'ecosystem', 'capabilities', 'uncertainty', 'governance', 'identity', 'learning', 'alliances', 'innovation'];
@@ -122,16 +122,35 @@ test('a sync that updates citations or links is seen at once, and results are th
   assert.ok(filterDownloadedPoolSync(st, [], { query: 'zebrafish' }).some((x) => x.doi === target.doi));
 });
 
-test('a search typed before the index is built scans the text instead of waiting for a build', () => {
+test('typing before the index is built scans cached text, with no build or hashing per keystroke', () => {
   resetPoolIndexForTests();
   const st = loadedState(1200);
+  const typeQuery = (q: string): number[] => {
+    const times: number[] = [];
+    let typed = '';
+    for (const ch of q) {
+      typed += ch;
+      const t = performance.now();
+      filterDownloadedPoolSync(st, [], { query: typed, sortBy: 'relevance' });
+      times.push(performance.now() - t);
+    }
+    return times;
+  };
   assert.equal(readyPoolIndex(st.localPool), null, 'no index yet: a build is only queued');
-  const t = performance.now();
-  const hits = filterDownloadedPoolSync(st, [], { query: 'platform' });
-  const ms = performance.now() - t;
-  console.log(`first search before the index exists: ${ms.toFixed(2)} ms`);
-  assert.ok(hits.length > 0);
-  assert.ok(ms < 60, 'no index build on the keystroke');
+  const first = typeQuery('p')[0]; // builds the scan text once
+  const times = [...typeQuery('platform ecosystem'), ...typeQuery('governance identity')];
+  console.log(`before the index: first keystroke ${first.toFixed(2)} ms, then median ${pct(times, 50).toFixed(2)} ms, p95 ${pct(times, 95).toFixed(2)} ms`);
+  assert.equal(readyPoolIndex(st.localPool), null, 'still no index: none was built on a keystroke');
+  assert.ok(first < 60, 'no index build on the first keystroke');
+  assert.ok(pct(times, 50) < 2.5, `median ${pct(times, 50).toFixed(2)} ms before the index exists`);
+
+  // Right after a sync: a new array whose build is under way. Typing must not hash it per keystroke.
+  st.localPool = mergeWorksIntoLocalPool(st.localPool, [{ ...st.localPool[3], cited_by_count: 999 }], 'openalex-live').merged;
+  warmPoolIndex(st.localPool);
+  typeQuery('p');
+  const afterSync = typeQuery('platform ecosystem');
+  console.log(`after a sync, while the index builds: median ${pct(afterSync, 50).toFixed(2)} ms, p95 ${pct(afterSync, 95).toFixed(2)} ms`);
+  assert.ok(pct(afterSync, 50) < 2.5, `median ${pct(afterSync, 50).toFixed(2)} ms after a sync`);
 });
 
 test('pool arrays are never changed in place (the index relies on new arrays for new contents)', () => {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { lookupReferenceDetails } from '../../src/metadata_resolve';
+import { MATCH_THRESHOLD } from '../../src/metadata_resolve_core';
 
 // lookupReferenceDetails tries, in order: what the user typed, the record's DOI, a DOI printed in
 // the PDF (only if the work it names is this PDF), an arXiv id, then the title. These tests answer
@@ -86,4 +87,31 @@ test('with no DOI anywhere, the title is searched', async () => {
   const r = await lookupReferenceDetails({ title: 'Knowledge Spillovers in Regional Clusters', authors: 'Roe, Jane', year: null, doi: null });
   assert.equal(r.via, 'the title');
   assert.ok(calls.every((u) => kind(u) === 'search' || kind(u) === 'doi:other'));
+});
+
+test('a reply whose PDF DOI was refused is not auto-filled with the original through the title search', async () => {
+  calls = [];
+  const replyTitle = `${TITLE}: A Reply`;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input instanceof Request ? input.url : input);
+    calls.push(url);
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (url.includes('api.crossref.org/works/10.2307%2F2393553')) return json({ status: 'ok', message: crossrefWork });
+    // The title search finds only the original paper, whose title is nearly the reply's.
+    if (url.includes('api.crossref.org/works?')) return json({ status: 'ok', message: { items: [crossrefWork] } });
+    if (url.includes('api.openalex.org/works?')) return json({ results: [] });
+    return json({}, 404);
+  }) as typeof fetch;
+  const r = await lookupReferenceDetails({
+    title: 'reply.pdf',
+    authors: 'Cohen, Wesley M.',
+    year: 1990,
+    doi: null,
+    pdfTitle: replyTitle,
+    pdfText: `${replyTitle}\nWe answer the critics of doi:10.2307/2393553`,
+  });
+  assert.ok(calls.some((u) => kind(u) === 'search'), 'the title was searched');
+  assert.equal(r.status, 'choose', 'the person chooses; nothing is filled in');
+  assert.equal(r.merged, null);
+  assert.ok(r.score < MATCH_THRESHOLD, `score ${r.score}`);
 });

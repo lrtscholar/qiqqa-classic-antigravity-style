@@ -183,12 +183,31 @@ test('a DOI found in a PDF counts only when the work it names is this PDF', () =
     `${title}: A Reply`,
     `Response to Smith: ${title}`,
     `Erratum: ${title}`,
+    `Correction: ${title}`,
+    `Addendum: ${title}`,
+    `Retracted: ${title}`,
+    `Expression of Concern: ${title}`,
+    `Discussion of ${title}`,
+    `${title} Revisited`,
+    `${title}: Reconsidered`,
   ]) {
     assert.equal(confirmsPdf(title, { title: 'reply.pdf', pdfTitle: replyTitle, pdfText: reply }), 'no', replyTitle);
     assert.equal(confirmsPdf(title, { title: replyTitle }), 'no', replyTitle);
   }
   // A close but different title (two extra words) is only enough for review.
   assert.equal(confirmsPdf(title, { title: 'x.pdf', pdfTitle: `${title} in Small Firms` }), 'review');
-  // Even one extra word that changes the title ("Revisited") needs the user to check it.
-  assert.equal(confirmsPdf(title, { title: 'x.pdf', pdfTitle: `${title} Revisited` }), 'review');
+  // A paper whose own title has the marker is still itself.
+  const revisited = 'Organizational Routines Revisited: Stability and Change in Practice';
+  assert.equal(confirmsPdf(revisited, { title: 'x.pdf', pdfTitle: revisited }), 'confirmed');
+});
+
+test('a title search never lets a reply, correction or notice stand in for the work it is about', () => {
+  const original = { source: 'crossref' as const, title: 'Absorptive Capacity: A New Perspective on Learning and Innovation', authors: ['Cohen, Wesley M.'], year: 1990 };
+  const work = (title: string) => ({ ...original, title }) as unknown as Parameters<typeof scoreCandidate>[1];
+  for (const notice of ['Comment on Absorptive Capacity: A New Perspective on Learning and Innovation', 'Correction: Absorptive Capacity: A New Perspective on Learning and Innovation', 'Absorptive Capacity: A New Perspective on Learning and Innovation Revisited']) {
+    // Searching for the reply finds the original, and the other way round: both stay below a match.
+    assert.ok(scoreCandidate({ title: notice, authors: 'Cohen, W.', year: 1990 }, work(original.title)) < MATCH_THRESHOLD, notice);
+    assert.ok(scoreCandidate({ title: original.title, authors: 'Cohen, W.', year: 1990 }, work(notice)) < MATCH_THRESHOLD, notice);
+  }
+  assert.ok(scoreCandidate({ title: original.title, authors: 'Cohen, W.', year: 1990 }, work(original.title)) >= AUTO_APPLY_THRESHOLD);
 });

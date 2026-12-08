@@ -36,11 +36,21 @@ export function searchableText(it: JournalWorkItemDto): string {
   return `${it.title} ${it.authors_display} ${it.venue} ${it.abstract_text} ${it.citekey} ${it.doi}`.toLowerCase();
 }
 
-/** Hash of every searchable field, in pool order (fields the filter reads live are not included). */
+/**
+ * Hash of every searchable field, in pool order, abstracts included in full (fields the filter
+ * reads live, like citations and links, are left out). Computed at most once per pool array:
+ * arrays are never changed in place, so a changed item always arrives in a new array.
+ */
+const signatures = new WeakMap<JournalWorkItemDto[], string>();
+
 export function poolSignature(pool: JournalWorkItemDto[]): string {
+  const known = signatures.get(pool);
+  if (known) return known;
   let h = 2166136261;
-  const mix = (s: string) => {
+  const mix = (s: string | null | undefined) => {
+    s ??= ''; // older saved items may lack a field
     for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+    h = Math.imul(h ^ 31, 16777619); // field separator
   };
   for (const it of pool) {
     mix(it.doi);
@@ -48,10 +58,52 @@ export function poolSignature(pool: JournalWorkItemDto[]): string {
     mix(it.authors_display);
     mix(it.venue);
     mix(it.citekey);
-    const ab = it.abstract_text ?? '';
-    mix(`${ab.length}:${ab.slice(0, 24)}:${ab.slice(-24)}`);
+    mix(it.abstract_text);
   }
-  return `${pool.length}:${(h >>> 0).toString(36)}`;
+  const sig = `${pool.length}:${(h >>> 0).toString(36)}`;
+  signatures.set(pool, sig);
+  return sig;
+}
+
+/**
+ * Searchable text per item for the substring scan used before the index is ready, built once per
+ * pool array (rebuilding it on every keystroke cost several milliseconds).
+ */
+const scanText = new WeakMap<JournalWorkItemDto[], string[]>();
+
+/** Lower-cased text per item object: a sync keeps unchanged items, so their text is reused. */
+const itemText = new WeakMap<JournalWorkItemDto, string>();
+
+function textOf(it: JournalWorkItemDto): string {
+  let t = itemText.get(it);
+  if (t === undefined) itemText.set(it, (t = searchableText(it)));
+  return t;
+}
+
+export function poolScanText(pool: JournalWorkItemDto[]): string[] {
+  let hay = scanText.get(pool);
+  if (!hay) scanText.set(pool, (hay = pool.map(textOf)));
+  return hay;
+}
+
+/** Scan results per pool array and term, so the next letter typed only re-checks the last matches. */
+const scanTerms = new WeakMap<JournalWorkItemDto[], Map<string, Uint8Array>>();
+
+/** 1 at every position whose text contains the (lower-case) term, by substring scan. */
+export function scanMatches(pool: JournalWorkItemDto[], term: string): Uint8Array {
+  const hay = poolScanText(pool);
+  let cache = scanTerms.get(pool);
+  if (!cache) scanTerms.set(pool, (cache = new Map()));
+  const hit = cache.get(term);
+  if (hit) return hit;
+  // Text containing "plat" also contains "pla": start from the longest cached prefix's matches.
+  let from: Uint8Array | null = null;
+  for (let k = term.length - 1; k > 0 && !from; k--) from = cache.get(term.slice(0, k)) ?? null;
+  const out = new Uint8Array(pool.length);
+  for (let i = 0; i < pool.length; i++) if ((!from || from[i] === 1) && hay[i].includes(term)) out[i] = 1;
+  if (cache.size > 256) cache.clear();
+  cache.set(term, out);
+  return out;
 }
 
 let current: PoolIndex | null = null;
@@ -92,7 +144,7 @@ class IndexBuilder {
   addNext(): void {
     const idx = this.next++;
     const it = this.pool[idx];
-    const h = searchableText(it);
+    const h = textOf(it);
     this.hay.push(h);
     const counts = new Map<string, number>();
     for (const w of `${it.title} ${it.abstract_text}`.toLowerCase().match(WORD) ?? []) counts.set(w, (counts.get(w) ?? 0) + 1);
@@ -162,6 +214,8 @@ export function poolIndexFor(pool: JournalWorkItemDto[]): PoolIndex {
 function readyPoolIndexNoWarm(pool: JournalWorkItemDto[]): PoolIndex | null {
   const seen = checked.get(pool);
   if (seen && seen === current && seen.size === pool.length) return seen;
+  // This pool's index is being built: answer from the scan text, without hashing on a keystroke.
+  if (building && building.pool === pool) return null;
   if (current && current.size === pool.length && current.signature === poolSignature(pool)) {
     checked.set(pool, current);
     return current;
