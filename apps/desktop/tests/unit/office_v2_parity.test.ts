@@ -6,7 +6,7 @@ import { buildCalcXlsx, parseXlsxSheetXml, readXlsxFile, toExcelFormula } from '
 import { diffSpan, recordLiveEdit, resolveLiveChange } from '../../src/office_writer_track';
 import { moveSection, moveSectionTo, parseOutline } from '../../src/office_writer_binder';
 import { parseEffectSizeText, planMatrixImport } from '../../src/meta_import';
-import { computeMetaAnalysis, computeSubgroupAnalysis, isMetaStudyComplete, logOddsRatioFrom2x2, metaScaleConflict, metaStudyLabel, runPoolCore, effectiveMeasureLabel, labelScale } from '../../src/office_meta';
+import { computeMetaAnalysis, computeSubgroupAnalysis, isMetaStudyComplete, logOddsRatioFrom2x2, metaScaleConflict, metaStudyLabel, runPoolCore, effectiveMeasureLabel, labelScale, remlTau2 } from '../../src/office_meta';
 import { screeningCsv, screeningKeyAction, summarizeScreening } from '../../src/screening_core';
 import { syncPrismaFromScreening } from '../../src/office_prisma';
 import { buildGioiaMarkdown, countEvidenceByPaper, highlightCodedTo, linkTaggedHighlights } from '../../src/office_gioia';
@@ -331,4 +331,21 @@ test('direct rows take the measure label’s scale, and the label follows the ro
   st.metaStudies[0].included = true;
   st.metaMeasureLabel = 'log odds ratio';
   assert.equal(computeMetaAnalysis(st).k, 3);
+});
+
+test('REML τ² and pooled estimate match metafor on the BCG vaccine trials', () => {
+  // dat.bcg log risk ratios; metafor rma(yi, vi, method = "REML"): τ² = 0.3132, μ = −0.7145, SE = 0.1798.
+  const D = [[4, 119, 11, 128], [6, 300, 29, 274], [3, 228, 11, 209], [62, 13536, 248, 12619], [33, 5036, 47, 5761], [180, 1361, 372, 1079], [8, 2537, 10, 619], [505, 87886, 499, 87892], [29, 7470, 45, 7232], [17, 1699, 65, 1600], [186, 50448, 141, 27197], [5, 2493, 3, 2338], [27, 16886, 29, 17825]];
+  const items = D.map(([a, b, c, d], i) => ({
+    id: String(i), label: String(i), subgroup: '',
+    yi: Math.log((a / (a + b)) / (c / (c + d))),
+    sei: Math.sqrt(1 / a - 1 / (a + b) + 1 / c - 1 / (c + d)),
+  }));
+  const reml = runPoolCore(items, 'random_reml', 0);
+  assert.ok(Math.abs(reml.tau2 - 0.3132) < 1e-4);
+  assert.ok(Math.abs(reml.pooled - -0.7145) < 1e-4);
+  assert.ok(Math.abs(reml.sePooled - 0.1798) < 1e-4);
+  const dl = runPoolCore(items, 'random_dl', 0);
+  assert.ok(Math.abs(dl.tau2 - 0.3088) < 1e-4);
+  assert.equal(remlTau2([{ yi: 0.1, sei: 0.2 }], 0), 0);
 });

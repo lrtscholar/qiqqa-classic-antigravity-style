@@ -222,6 +222,8 @@ export interface RoB2StudyRow {
   overall: RoBJudgment;
 }
 
+export type MetaModel = 'random_dl' | 'random_reml' | 'fixed_iv';
+
 export interface MetaStudyRow {
   id: string;
   studyLabel: string;
@@ -276,7 +278,8 @@ export interface PrismaStatsState {
   kappaC: number; // R1 Exc, R2 Inc
   kappaD: number; // R1 Exc, R2 Exc
   rob2Rows: RoB2StudyRow[];
-  metaModel: 'random_dl' | 'fixed_iv';
+  /** random_dl = DerSimonian–Laird τ², random_reml = restricted maximum-likelihood τ², fixed_iv = fixed effect. */
+  metaModel: MetaModel;
   /** Confidence interval for the random-effects mean: z (Wald) or Knapp–Hartung t. */
   metaCi?: 'z' | 'hk';
   metaMeasureLabel: string;

@@ -10,7 +10,7 @@ import {
   tCritTwoTailed,
   tDistTwoTailedP,
 } from './office_math';
-import type { MetaStudyRow, PrismaStatsState } from './office_types';
+import type { MetaModel, MetaStudyRow, PrismaStatsState } from './office_types';
 
 // ============================================================================
 // Meta-Analysis (DerSimonian-Laird & Fixed), Egger, GRIM, StatCheck, Kappa & Power
@@ -154,9 +154,31 @@ export function logOddsRatioFrom2x2(e1: number, n1: number, e2: number, n2: numb
   return { yi: Math.log((a * d) / (b * c)), sei: Math.sqrt(1 / a + 1 / b + 1 / c + 1 / d) };
 }
 
+/**
+ * Restricted maximum-likelihood τ² by the fixed-point iteration
+ * τ² ← Σw²[(y − μ)² − v] / Σw² + 1/Σw, w = 1/(v + τ²) (Viechtbauer, 2005), started at the
+ * DerSimonian–Laird value and truncated at 0. Matches metafor's rma(method = "REML").
+ */
+export function remlTau2(items: { yi: number; sei: number }[], start: number): number {
+  if (items.length < 2) return 0;
+  const v = items.map((it) => it.sei * it.sei);
+  let tau2 = Math.max(0, start);
+  for (let iter = 0; iter < 500; iter++) {
+    const w = v.map((vi) => 1 / (vi + tau2));
+    const sw = w.reduce((a, b) => a + b, 0);
+    const mu = items.reduce((acc, it, i) => acc + w[i] * it.yi, 0) / sw;
+    const sw2 = w.reduce((a, b) => a + b * b, 0);
+    const num = items.reduce((acc, it, i) => acc + w[i] * w[i] * ((it.yi - mu) ** 2 - v[i]), 0);
+    const next = Math.max(0, num / sw2 + 1 / sw);
+    if (Math.abs(next - tau2) < 1e-10) return next;
+    tau2 = next;
+  }
+  return tau2;
+}
+
 export function runPoolCore(
   items: { id: string; label: string; subgroup: string; yi: number; sei: number }[],
-  model: 'random_dl' | 'fixed_iv',
+  model: MetaModel,
   nullValue: number,
   ci: 'z' | 'hk' = 'z'
 ): Omit<MetaAnalysisOutput, 'eggerIntercept' | 'eggerSe' | 'eggerT' | 'eggerP' | 'leaveOneOut'> {
@@ -180,7 +202,10 @@ export function runPoolCore(
   const cConst = sumWF - sumWF2 / sumWF;
   const tau2DL = qDf > 0 && cConst > 1e-12 ? Math.max(0, (qStat - qDf) / cConst) : 0;
 
-  const tau2Used = model === 'random_dl' ? tau2DL : 0;
+  const isRandom = model !== 'fixed_iv';
+  const tau2Reml = model === 'random_reml' ? remlTau2(items, tau2DL) : tau2DL;
+  const tau2Random = model === 'random_reml' ? tau2Reml : tau2DL;
+  const tau2Used = isRandom ? tau2Random : 0;
   const wStar = items.map((it) => 1 / (it.sei * it.sei + tau2Used));
   const sumWStar = wStar.reduce((a, b) => a + b, 0);
   const pooled = items.reduce((acc, it, idx) => acc + wStar[idx] * it.yi, 0) / sumWStar;
@@ -188,7 +213,7 @@ export function runPoolCore(
   let crit = zCrit;
   let testKind: 'z' | 't' = 'z';
   let testDf = 0;
-  if (ci === 'hk' && model === 'random_dl' && k >= 2) {
+  if (ci === 'hk' && isRandom && k >= 2) {
     // Knapp–Hartung: rescale the variance by the weighted residual spread and use t(k − 1).
     const qStar = items.reduce((acc, it, idx) => acc + wStar[idx] * Math.pow(it.yi - pooled, 2), 0) / (k - 1);
     sePooled = Math.sqrt(qStar / sumWStar);
@@ -204,7 +229,7 @@ export function runPoolCore(
   // 95% prediction interval (Higgins, Thompson & Spiegelhalter, 2009): pooled ± t(k − 2) ×
   // √(SE² + τ²). It needs k ≥ 3; with fewer studies the z critical value is a stand-in.
   const tPred = k >= 3 ? tCritTwoTailed(0.05, k - 2) : zCrit;
-  const sdPred = Math.sqrt(sePooled * sePooled + tau2DL);
+  const sdPred = Math.sqrt(sePooled * sePooled + tau2Random);
   const predLow = pooled - tPred * sdPred;
   const predHigh = pooled + tPred * sdPred;
 
@@ -221,7 +246,7 @@ export function runPoolCore(
 
   return {
     k, studies, pooled, sePooled, ciLow, ciHigh, zStat, pValue, testKind, testDf,
-    qStat, qDf, qPValue, i2Pct, tau2: tau2DL, predLow, predHigh,
+    qStat, qDf, qPValue, i2Pct, tau2: tau2Random, predLow, predHigh,
   };
 }
 
@@ -309,7 +334,7 @@ export interface SubgroupAnalysisOutput {
  */
 export function computeSubgroupAnalysis(
   items: { id: string; label: string; subgroup: string; yi: number; sei: number }[],
-  model: 'random_dl' | 'fixed_iv',
+  model: MetaModel,
   nullValue: number,
   ci: 'z' | 'hk' = 'z'
 ): SubgroupAnalysisOutput | null {

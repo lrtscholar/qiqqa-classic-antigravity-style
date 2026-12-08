@@ -49,9 +49,9 @@ export function renderMetaAnalysisTab(
     ps.metaNullValue,
     ps.metaCi ?? 'z'
   );
-  const isRandom = ps.metaModel === 'random_dl';
+  const isRandom = ps.metaModel !== 'fixed_iv';
   const hk = isRandom && ps.metaCi === 'hk';
-  const modelLabel = isRandom ? `DerSimonian–Laird Random-Effects${hk ? ', Knapp–Hartung CI' : ''}` : 'Inverse-Variance Fixed-Effect';
+  const modelLabel = isRandom ? `${ps.metaModel === 'random_reml' ? 'REML' : 'DerSimonian–Laird'} Random-Effects${hk ? ', Knapp–Hartung CI' : ''}` : 'Inverse-Variance Fixed-Effect';
   const metaIsSample = isSampleContent();
   const hasSamples = metaIsSample && ps.metaStudies.some(isSampleStudy);
   const measureLabel = effectiveMeasureLabel(ps.metaStudies, ps.metaMeasureLabel);
@@ -64,7 +64,7 @@ export function renderMetaAnalysisTab(
       <div class="aos-kpi"><div class="aos-muted">Pooled Effect [95% CI]</div><div class="aos-kpi-val">${fmtNum(meta.pooled, 3)} [${fmtNum(meta.ciLow, 3)}, ${fmtNum(meta.ciHigh, 3)}]</div></div>
       <div class="aos-kpi"><div class="aos-muted">${meta.testKind === 't' ? 'Knapp–Hartung t' : 'z-Stat'} &amp; Two-Tailed p</div><div class="aos-kpi-val">${meta.testKind === 't' ? `t(${meta.testDf})` : 'z'} = ${fmtNum(meta.zStat, 2)}, p ${fmtP(meta.pValue)}</div></div>
       <div class="aos-kpi"><div class="aos-muted">Cochran’s Q &amp; I²%</div><div class="aos-kpi-val">Q = ${fmtNum(meta.qStat, 2)}, I² = ${fmtNum(meta.i2Pct, 1)}%</div></div>
-      <div class="aos-kpi"><div class="aos-muted">Between-Study τ² (DL)</div><div class="aos-kpi-val">${fmtNum(meta.tau2, 4)}</div></div>
+      <div class="aos-kpi"><div class="aos-muted">Between-Study τ² (${ps.metaModel === 'random_reml' ? 'REML' : 'DL'})</div><div class="aos-kpi-val">${fmtNum(meta.tau2, 4)}</div></div>
       ${isRandom ? html`<div class="aos-kpi"><div class="aos-muted">95% Prediction Interval</div><div class="aos-kpi-val">[${fmtNum(meta.predLow, 2)}, ${fmtNum(meta.predHigh, 2)}]</div></div>` : ''}
       <div class="aos-kpi"><div class="aos-muted">Egger Funnel Asymmetry</div><div class="aos-kpi-val">t = ${fmtNum(meta.eggerT, 2)}, p ${fmtP(meta.eggerP)}</div></div>
     </div>
@@ -75,6 +75,7 @@ export function renderMetaAnalysisTab(
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
           <select class="aos-select" id="aos-m-model">
             <option value="random_dl" ${ps.metaModel === 'random_dl' ? 'selected' : ''}>DerSimonian–Laird Random-Effects</option>
+            <option value="random_reml" ${ps.metaModel === 'random_reml' ? 'selected' : ''}>REML Random-Effects</option>
             <option value="fixed_iv" ${ps.metaModel === 'fixed_iv' ? 'selected' : ''}>Inverse-Variance Fixed-Effect</option>
           </select>
           <label class="aos-muted" style="display:flex;gap:4px;align-items:center;" title="The scale of rows entered as Direct (yi, SE). Two-group and 2×2 rows set their own scale.">Direct rows:
@@ -177,7 +178,7 @@ export function renderMetaAnalysisTab(
           <tbody>${subgroups.groups.map((g) => html`<tr><td><strong>${g.name}</strong></td><td>${g.k}</td><td>${fmtNum(g.pooled, 3)}</td><td>[${fmtNum(g.ciLow, 3)}, ${fmtNum(g.ciHigh, 3)}]</td><td>${fmtNum(g.i2Pct, 1)}%</td><td>${fmtNum(g.tau2, 4)}</td></tr>`)}</tbody>
         </table>
         <div style="margin-top:6px;" id="aos-m-qbetween">Test for subgroup differences: Q<sub>between</sub> = ${fmtNum(subgroups.qBetween, 2)}, df = ${subgroups.dfBetween}, p ${fmtP(subgroups.pBetween)}, I² = ${fmtNum(subgroups.i2Between, 1)}%
-          <span class="aos-muted">(${ps.metaModel === 'random_dl' ? 'random effects, separate τ² per subgroup' : 'fixed effect'})</span></div>`
+          <span class="aos-muted">(${isRandom ? 'random effects, separate τ² per subgroup' : 'fixed effect'})</span></div>`
           : html`<div class="aos-muted">Give studies a subgroup (for example a country or design) in the table above. With two or more subgroups, each subgroup's pooled estimate and Q<sub>between</sub> appear here.</div>`
       }
     </div>
@@ -186,7 +187,7 @@ export function renderMetaAnalysisTab(
       <div class="aos-card-title"><span>Leave-One-Out Meta-Analytic Sensitivity Analysis</span></div>
       <table class="aos-table">
         <thead>
-          <tr><th>Omitted Study</th><th>Pooled θ̂_(-j)</th><th>95% CI</th><th>Two-Tailed p</th><th>I²%</th><th>τ² (DL)</th></tr>
+          <tr><th>Omitted Study</th><th>Pooled θ̂_(-j)</th><th>95% CI</th><th>Two-Tailed p</th><th>I²%</th><th>τ² (${ps.metaModel === 'random_reml' ? 'REML' : 'DL'})</th></tr>
         </thead>
         <tbody>
           ${meta.leaveOneOut
@@ -201,7 +202,8 @@ export function renderMetaAnalysisTab(
   `);
 
   stage.querySelector<HTMLSelectElement>('#aos-m-model')?.addEventListener('change', (e) => {
-    ps.metaModel = (e.target as HTMLSelectElement).value as 'random_dl' | 'fixed_iv';
+    const v = (e.target as HTMLSelectElement).value;
+    ps.metaModel = v === 'random_reml' || v === 'fixed_iv' ? v : 'random_dl';
     saveState(state);
     rerenderAll();
   });
