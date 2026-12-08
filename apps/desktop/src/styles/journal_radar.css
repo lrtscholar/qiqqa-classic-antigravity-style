@@ -226,3 +226,11 @@ a.aug-small-btn[data-jw-oa] {
   width: auto;
   min-width: 0;
 }
+.lc-intent-edge-quote:not(#\#) {
+  display: block;
+  font-size: 11px;
+  font-style: italic;
+  max-height: 3.2em;
+  overflow-y: auto;
+  white-space: normal;
+}

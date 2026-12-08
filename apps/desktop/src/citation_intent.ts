@@ -30,7 +30,7 @@ const NEGATED_SUPPORT =
   /\b(not|never|no longer|fail(?:s|ed)? to|did not|does not|do not|could not|cannot|can't|didn't|doesn't|don't)\s+(?:\w+\s+){0,2}?(consistent with|in line with|support(?:s|ed|ing)?|confirm(?:s|ed|ing)?|corroborat\w*|replicat\w*|agree with|align with|reproduce[sd]?)\b|\bno (?:support|evidence) for\b|\binconsistent with\b/;
 
 const CONTRASTING =
-  /\b(contrary to|in contrast (?:to|with)|unlike|at odds with|contradict\w*|counter to|runs counter|fail(?:s|ed)? to (?:replicate|reproduce)|(?:did|could) not (?:replicate|reproduce)|challeng(?:e|es|ed|ing)|refut\w*|disput\w*|call(?:s|ed)? into question|question(?:s|ed)? (?:the|this|their|whether)|disagree\w*|diverg\w*|differ(?:s|ed)? from|critici[sz]\w*|critique\w*|opposite (?:of|to)|cast(?:s)? doubt)\b/;
+  /\b(contrary to|in contrast (?:to|with)|unlike|at odds with|contradict\w*|counter to|runs counter|fail(?:s|ed)? to (?:replicate|reproduce)|(?:did|could) not (?:replicate|reproduce)|challeng(?:e|es|ed|ing) (?:the|this|these|that|those|their|his|her|its|such|prior|previous|earlier|existing|conventional|received|common|much)\b|refut\w*|disput\w*|call(?:s|ed)? into question|question(?:s|ed)? (?:the|this|their|whether)|disagree\w*|diverg\w*|differ(?:s|ed)? from|critici[sz]\w*|critique\w*|opposite (?:of|to)|cast(?:s)? doubt)\b/;
 
 const SUPPORTING =
   /\b(consistent with|in line with|in keeping with|in agreement with|agree(?:s|d)? with|accord(?:s)? with|aligns? with|corroborat\w*|confirm(?:s|ed|ing)?|replicat(?:e|es|ed|ing)|reproduce[sd]?|support(?:s|ed|ing)?|echo(?:es|ed|ing)?|mirror(?:s|ed|ing)?|similar to|as (?:predicted|proposed|argued|suggested) by|lends? support)\b/;
@@ -40,9 +40,16 @@ function allMatches(re: RegExp, s: string): string[] {
   return [...s.matchAll(g)].map((m) => m[0]);
 }
 
+/** "not only consistent with" adds support; it does not negate it. */
+const NOT_ONLY = /\bnot (?:only|just|merely|simply)\b/g;
+
+/** Funding and thanks ("support from the NSF", "supported by grant 123") say nothing about the cited work. */
+const FUNDING =
+  /\b(?:financial(?:ly)? |generous(?:ly)? |partial(?:ly)? |partly )?support(?:s|ed)? (?:from|by|through|of) (?:the |a |an |our )?(?:[\w.&'-]+ ){0,4}?(?:grants?|fund(?:s|ing)?|foundations?|councils?|ministry|agency|award|fellowships?|scholarships?|nsf|nih|erc|nserc|sshrc|esrc|dfg|nsfc)\b|\b(?:grant|award|contract) (?:no\.? ?)?[a-z]*-?\d[\w-]*/g;
+
 /** The intent one sentence suggests by its cue phrases. */
 export function classifyCitationSentence(sentence: string): SentenceIntent {
-  const s = sentence.toLowerCase().replace(/\s+/g, ' ');
+  const s = sentence.toLowerCase().replace(/\s+/g, ' ').replace(NOT_ONLY, 'also').replace(FUNDING, ' ');
   const negated = allMatches(NEGATED_SUPPORT, s);
   if (negated.length) return { intent: 'contrasting', cues: negated };
   const contra = allMatches(CONTRASTING, s);
@@ -80,11 +87,49 @@ function fold(s: string): string {
   return s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
 }
 
-/** The first author's family name as written ("Kim, Peter H.; ..." or "Peter H. Kim and ..."). */
+const PARTICLES = new Set(['van', 'von', 'der', 'den', 'de', 'del', 'della', 'di', 'da', 'du', 'la', 'le', 'ten', 'ter', 'dos', 'das', 'bin', 'al', 'el', 'st', 'st.']);
+
+/** Placeholder author fields that name nobody. */
+const NO_AUTHOR = /^(?:unknown|anonymous|anon\.?|n\/?a|none|no authors?|various|et al\.?|\[?no author\]?)(?:\s+authors?)?$/i;
+
+/**
+ * The first author's family name. Handles "Kim, Peter H.; Doe, Jane", "Peter H. Kim and Jane Doe",
+ * "Peter Kim, Jane Doe" (full names separated by commas) and "van der Berg, Anna". Empty for
+ * placeholders such as "Unknown authors".
+ */
 export function firstAuthorFamily(authors: string): string {
-  const first = (authors.split(/;|\band\b|&/)[0] ?? '').trim();
-  const fam = first.includes(',') ? first.split(',')[0] : (first.split(/\s+/).pop() ?? '');
+  const entry = (authors.split(/;|\band\b|&/)[0] ?? '').trim();
+  if (!entry || NO_AUTHOR.test(entry)) return '';
+  let fam: string;
+  if (entry.includes(',')) {
+    const before = entry.split(',')[0].trim().split(/\s+/);
+    // "Family, Given": one word, or particles then one word. Otherwise "Given Family, Given Family".
+    const familyFirst = before.slice(0, -1).every((w) => PARTICLES.has(w.toLowerCase()));
+    fam = familyFirst ? before.join(' ') : before[before.length - 1];
+  } else {
+    fam = entry.split(/\s+/).pop() ?? '';
+  }
   return fold(fam).replace(/[^A-Za-z' -]/g, '').trim();
+}
+
+/** A heading that starts the reference list (the last one in the text). */
+const REFERENCE_HEADING = /(?:^|\n|\s{2,}|\.\s)(references|bibliography|works cited|literature cited|reference list)\s*(?:\n|\s{2,}|$|(?=[A-Z]))/gi;
+
+/** The body text, without the reference list when a heading for one appears in the last 60%. */
+export function bodyBeforeReferences(text: string): string {
+  let cut = -1;
+  for (const m of text.matchAll(REFERENCE_HEADING)) {
+    if ((m.index ?? 0) > text.length * 0.4) cut = m.index ?? -1;
+  }
+  return cut >= 0 ? text.slice(0, cut) : text;
+}
+
+/** A reference-list entry rather than a sentence that cites ("Kim, P. H. (2004). Title. Journal, 89(1), 104–118."). */
+export function looksLikeReferenceEntry(s: string): boolean {
+  if (/\bdoi\s*:|doi\.org\/|\bhttps?:\/\//i.test(s)) return true;
+  if (/\b\d{1,4}\s*\(\d{1,4}\)\s*[,:]\s*(?:pp?\.\s*)?\d+\s*[-–]\s*\d+/.test(s)) return true;
+  const authorList = /^[A-Z][\p{L}'’-]+(?:\s[A-Z][\p{L}'’-]+)?,\s*(?:[A-Z]\.\s*-?)+/u.test(s);
+  return authorList && /\(\d{4}[a-z]?\)\s*\./.test(s);
 }
 
 /** Sentences that cite the work author-year style: its first author's family name, then its year. */
@@ -93,7 +138,7 @@ export function citingSentences(text: string, cited: CitedWork): string[] {
   if (family.length < 2 || !cited.year) return [];
   const name = family.split(/\s+/).map(escapeRe).join('\\s+');
   const re = new RegExp(`\\b${name}\\b.{0,80}?\\b${cited.year}[a-z]?\\b`, 'i');
-  return splitSentences(text).filter((s) => re.test(fold(s)));
+  return splitSentences(bodyBeforeReferences(text)).filter((s) => !looksLikeReferenceEntry(s) && re.test(fold(s)));
 }
 
 /**

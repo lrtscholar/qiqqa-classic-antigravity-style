@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  bodyBeforeReferences,
   citingSentences,
   classifyCitationSentence,
   describeSuggestion,
   firstAuthorFamily,
+  looksLikeReferenceEntry,
   relationForIntent,
   splitSentences,
   suggestCitationIntent,
@@ -91,4 +93,39 @@ test('the suggestion weighs every citing sentence and says it is a guess', () =>
 
   // Numbered citations ("[12]") or no mention at all: no suggestion rather than a made-up one.
   assert.equal(suggestCitationIntent('Consistent with [12], valuable resources raise performance.', cited), null);
+});
+
+test('wording that only looks like a cue is not read as one', () => {
+  assert.equal(classifyCitationSentence('Our results are not only consistent with Barney (1991) but extend it.').intent, 'supporting');
+  assert.equal(classifyCitationSentence('Teams in a challenging setting rely on routines (Edmondson, 1999).').intent, 'mentioning');
+  assert.equal(classifyCitationSentence('This work challenges the view of Edmondson (1999).').intent, 'contrasting');
+  assert.equal(classifyCitationSentence('We gratefully acknowledge support from the NSF; we build on Edmondson (1999).').intent, 'mentioning');
+  assert.equal(classifyCitationSentence('This research was supported by grant SES-1234567, following Edmondson (1999).').intent, 'mentioning');
+  assert.equal(classifyCitationSentence('These data support Edmondson (1999).').intent, 'supporting');
+});
+
+test('first authors are found in full-name lists and placeholders name nobody', () => {
+  assert.equal(firstAuthorFamily('Peter Kim, Kurt Dirks'), 'Kim');
+  assert.equal(firstAuthorFamily('Kim, Peter H.; Dirks, Kurt'), 'Kim');
+  assert.equal(firstAuthorFamily('Kim, Peter'), 'Kim');
+  assert.equal(firstAuthorFamily('van der Berg, Anna'), 'van der Berg');
+  assert.equal(firstAuthorFamily('Amy C. Edmondson and Zhike Lei'), 'Edmondson');
+  assert.equal(firstAuthorFamily('Unknown authors'), '');
+  assert.equal(firstAuthorFamily('Anonymous'), '');
+  assert.equal(citingSentences('Unknown (2019) says so. As unknown authors noted in 2019, firms adapt.', { authors: 'Unknown authors', year: 2019 }).length, 0);
+});
+
+test('reference-list entries are not citing sentences', () => {
+  const body = 'Trust can be rebuilt after a breach. Consistent with Kim et al. (2004), apologies helped repair trust in our sample of firms. '.repeat(3);
+  const refs =
+    'References Kim, P. H., Ferrin, D. L., Cooper, C. D., & Dirks, K. T. (2004). Removing the shadow of suspicion. Journal of Applied Psychology, 89(1), 104–118. ' +
+    'Kim, P. H. (2004). Contrary to expectations: another paper title here. Academy of Management Review, 29(2), 10–20.';
+  const cited = { authors: 'Kim, Peter H.', year: 2004 };
+  assert.equal(citingSentences(body + refs, cited).length, 3);
+  assert.equal(suggestCitationIntent(body + refs, cited)!.intent, 'supporting');
+  assert.ok(looksLikeReferenceEntry('Kim, P. H., & Dirks, K. T. (2004). Removing the shadow of suspicion. Journal of Applied Psychology.'));
+  assert.ok(looksLikeReferenceEntry('Some title. Journal of Things, 12(3), 45-67.'));
+  assert.ok(!looksLikeReferenceEntry('Consistent with Kim et al. (2004), apologies helped.'));
+  const early = 'References to trust are common. ' + 'Body text continues here at length. '.repeat(4);
+  assert.equal(bodyBeforeReferences(early), early);
 });

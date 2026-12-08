@@ -7,7 +7,7 @@ import type { DocRecord } from './bridge';
 import { describeSuggestion, relationForIntent, suggestCitationIntent, type IntentSuggestion } from './citation_intent';
 import { html, setHtml } from './html_util';
 
-/** Pages of the citing PDF read for citing sentences (reference lists come last and are skipped). */
+/** Pages of the citing PDF read for citing sentences. The reference list, when it is among them, is cut off by its heading and by the look of its entries (citation_intent.ts). */
 const PAGES_READ = 60;
 
 export interface PendingSuggestion {
@@ -69,9 +69,28 @@ export function wireIntentSuggestion(card: HTMLElement, docs: DocRecord[], onToa
         <div><strong class="lc-intent-badge lc-intent-${s.intent}">${s.intent}</strong> ${describeSuggestion(s).replace(/^Suggested: \w+ /, '')}</div>
         <blockquote class="lc-intent-quote">${s.evidence}</blockquote>
       </div>`);
+    } catch (err) {
+      pending = null;
+      const why = err instanceof Error ? err.message : String(err);
+      show(html`<span class="lc-intent-note" role="alert">The suggestion failed (${why}). Choose the link type yourself.</span>`);
+      onToast(`Could not suggest a link type: ${why}`);
     } finally {
       btn.disabled = false;
     }
   });
   return () => (pending && pending.srcDocId === srcSel?.value && pending.dstDocId === dstSel?.value ? pending : null);
+}
+
+/**
+ * The intent fields stored on a new link. 'suggested' only when the user kept the suggested type
+ * for the same two papers; a type they picked instead is 'user'. No suggestion: no fields.
+ */
+export function edgeIntentFields(
+  pending: PendingSuggestion | null,
+  srcDocId: string,
+  dstDocId: string,
+  chosen: string
+): { intentSource?: 'suggested' | 'user'; evidence?: string } {
+  if (!pending || pending.srcDocId !== srcDocId || pending.dstDocId !== dstDocId) return {};
+  return { intentSource: pending.relation === chosen ? 'suggested' : 'user', evidence: pending.suggestion.evidence };
 }

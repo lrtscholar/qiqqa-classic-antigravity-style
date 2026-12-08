@@ -23,7 +23,7 @@ import { drawCoauthorshipNetwork, drawKeywordHeatmap } from './galaxy_view_netwo
 import { appendReferenceListsButton, findRelatedWork } from './galaxy_view_refs';
 import { loadRefCache } from './citation_refs';
 import { html, setHtml } from './html_util';
-import { wireIntentSuggestion } from './galaxy_view_intent';
+import { edgeIntentFields, wireIntentSuggestion } from './galaxy_view_intent';
 
 const EDGE_RELATIONS: SemanticEdgeRelation[] = ['cites', 'supports', 'contrasts', 'extends', 'uses_method', 'replicates'];
 
@@ -370,7 +370,7 @@ export function renderCitationGalaxySubTab(
                 const sKey = allDocs.find((d) => d.id === me.srcDocId)?.citekey || me.srcDocId;
                 const tKey = allDocs.find((d) => d.id === me.dstDocId)?.citekey || me.dstDocId;
                 return html`<div style="display:flex;align-items:center;justify-content:space-between;font-size:max(11px, calc(10px * var(--q-fs, 1)));padding:3px 5px;background:var(--q-light);border-radius:3px;">
-                  <span><code>@${sKey}</code> <select class="s3g-select lc-intent-rel" data-edge-rel="${me.id}" aria-label="Link type">${EDGE_RELATIONS.map((r) => html`<option value="${r}" ${r === me.relation ? 'selected' : ''}>${r}</option>`)}</select>${me.intentSource === 'suggested' ? html` <span class="lc-intent-tag" title="${`Suggested from cue words in: ${me.evidence ?? ''}. Not certain: change the type if it is wrong.`}">suggested</span>` : ''} <code>@${tKey}</code></span>
+                  <span><code>@${sKey}</code> <select class="s3g-select lc-intent-rel" data-edge-rel="${me.id}" aria-label="${`Link type for @${sKey} to @${tKey}`}">${EDGE_RELATIONS.map((r) => html`<option value="${r}" ${r === me.relation ? 'selected' : ''}>${r}</option>`)}</select>${me.intentSource === 'suggested' ? html` <span class="lc-intent-tag" title="Suggested from cue words in the citing sentence below. Not certain: change the type if it is wrong.">suggested</span>` : ''} <code>@${tKey}</code>${me.evidence ? html`<q class="lc-intent-edge-quote" aria-label="${`Citing sentence for @${sKey} to @${tKey}`}">${me.evidence}</q>` : ''}</span>
                   <button class="s3g-btn" data-del-edge="${me.id}" style="padding:0 4px;font-size:max(11px, calc(9.5px * var(--q-fs, 1)));" aria-label="Remove this citation link" title="Remove this citation link">✕</button>
                 </div>`;
               })
@@ -400,8 +400,6 @@ export function renderCitationGalaxySubTab(
       ctx.onToast('Pick two distinct library papers to link.');
       return;
     }
-    const suggested = currentSuggestion();
-    const keptSuggestion = suggested !== null && suggested.relation === rel;
     state.manualEdges.push({
       id: `manual-${Date.now()}`,
       srcDocId: src,
@@ -409,7 +407,7 @@ export function renderCitationGalaxySubTab(
       relation: rel,
       note,
       createdAt: Date.now(),
-      ...(suggested ? { intentSource: keptSuggestion ? ('suggested' as const) : ('user' as const), evidence: suggested.suggestion.evidence } : {}),
+      ...edgeIntentFields(currentSuggestion(), src, dst, rel),
     });
     saveState(state);
     ctx.onToast(`Added "${rel}" semantic link.`);

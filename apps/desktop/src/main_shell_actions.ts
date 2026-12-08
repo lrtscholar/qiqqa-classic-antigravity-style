@@ -1,17 +1,15 @@
 // Shell-level actions: BibTeX import, document extras, dock tab management, Crossref import, workspace presets and the command palette.
 import { saveBrowserLibraryNow } from './browser_library';
-import { newId } from './new_id';
-import { attachOaPdfOnDesktop, downloadOaPdfInBrowser } from './oa_pdf';
-import { escapeHtml, setToast, state } from './app_state';
+import { setToast, state } from './app_state';
 import { setBibDetailsLookup } from './bib_details';
-import { desktopStep, invokeDesktopOrThrow, isTauriRuntime } from './bridge';
-import type { DocRecord, NativeDocumentDto } from './bridge';
+import { desktopStep, isTauriRuntime } from './bridge';
+import type { DocRecord } from './bridge';
 import { inferBibType } from './citation_format';
 import { openUniversalCommandPalette } from './command_palette';
 import type { PaletteActionItem } from './command_palette';
 import { localYmd } from './date_local';
 import type { IconName } from './icons';
-import type { JournalWorkItemDto } from './journal_alerts';
+import { importCrossrefJournalWork } from './main_journal_import';
 import { saveLocalJson } from './local_store';
 import { shell } from './app_shell';
 import type { ParsedBibRecord } from './bib_formats';
@@ -351,117 +349,7 @@ export function cloneDocTab(docId: string, targetLocation: DockLocation, initial
   shell.renderApp();
 }
 
-/**
- * Adds a reference to the library. Missing fields stay missing: no placeholder DOI, year or venue
- * is ever invented. Returns true only when the reference was really saved.
- */
-export async function importCrossrefJournalWork(
-  work: JournalWorkItemDto,
-  opts: { quiet?: boolean } = {}
-): Promise<boolean> {
-  const doi = (work.doi || '').trim() || null;
-  const titleKey = work.title.trim().toLowerCase();
-  const existing = state.docs.find((d) =>
-    doi
-      ? (d.doi ?? '').toLowerCase() === doi.toLowerCase()
-      : d.title.trim().toLowerCase() === titleKey
-  );
-  if (existing) {
-    if (!opts.quiet) openDocInReader(existing.id);
-    return true;
-  }
-  const fromDate = Number((work.published_date || '').slice(0, 4));
-  const yearNum: number | null = work.year ?? (Number.isFinite(fromDate) && fromDate > 0 ? fromDate : null);
-  const venue = (work.venue || '').trim();
-  const oaUrl = (work.oa_url || '').trim();
-  // What happened to the open-access PDF, for the toast ('' when the card had no PDF link).
-  let pdfNote = '';
-  let addedId = '';
-  if (isTauriRuntime()) {
-    try {
-      const nativeDoc = await invokeDesktopOrThrow<NativeDocumentDto>('create_vanilla_reference', {
-        libraryId: state.activeLibraryId,
-        title: work.title,
-        authors: work.authors_display,
-        year: yearNum,
-        venue,
-        doi,
-        bibtexRaw: work.bibtex,
-        abstractText: work.abstract_text || null,
-      });
-      addedId = nativeDoc.id;
-      if (oaUrl) {
-        if (!opts.quiet) setToast(`Added "${work.title.slice(0, 42)}"; downloading its open-access PDF…`);
-        const r = await attachOaPdfOnDesktop(nativeDoc.id, oaUrl, work.citekey);
-        pdfNote = r.ok ? ' with its open-access PDF' : `. Its open-access PDF was NOT attached (${r.reason}); the link is kept in the record`;
-      }
-      await shell.hydrateFromNativeDesktop(true);
-      state.selectedDocId = nativeDoc.id;
-    } catch (err) {
-      setToast(`Could not add "${work.title.slice(0, 42)}": ${String(err)}`);
-      shell.renderApp();
-      return false;
-    }
-  } else {
-    const id = newId('doc-jwatch');
-    addedId = id;
-    let pdfBytes: Uint8Array | undefined;
-    if (oaUrl) {
-      if (!opts.quiet) setToast(`Downloading the open-access PDF of "${work.title.slice(0, 42)}"…`);
-      const r = await downloadOaPdfInBrowser(oaUrl);
-      if (r.ok) pdfBytes = r.bytes;
-      else pdfNote = `. Its open-access PDF was NOT downloaded (${r.reason}); the link is kept in the record`;
-    }
-    state.docs.unshift({
-      id,
-      doc_kind: pdfBytes ? 'pdf' : 'vanilla',
-      title: work.title,
-      authors_display: work.authors_display,
-      year: yearNum,
-      venue,
-      reading_stage: 'Top Priority',
-      rating: 0,
-      is_favourite: false,
-      page_or_spine_cnt: 1,
-      citekey: work.citekey,
-      doi,
-      tags: [
-        'journal-watch',
-        ...(venue ? [venue.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24)] : []),
-      ],
-      auto_tags: [],
-      abstract_text: work.abstract_text || '',
-      excerpt_html: `<p>${escapeHtml(work.abstract_text || work.title)}</p>`,
-      portals: [],
-      ...(pdfBytes ? { localPdfBytes: pdfBytes } : {}),
-    });
-    state.selectedDocId = id;
-    if (pdfBytes) {
-      const saved = await saveBrowserLibraryNow();
-      pdfNote = saved.saved
-        ? ' with its open-access PDF (saved in this browser)'
-        : ` with its open-access PDF, but NOT saved in this browser (${saved.reason}); it will be gone when this tab closes`;
-    }
-  }
-  if (oaUrl) {
-    // Keep the open-access link with the record, so the PDF can be fetched again by hand.
-    const ex = shell.getDocExtra({ id: addedId, venue, doc_kind: 'vanilla' } as DocRecord);
-    const custom = ex.customBibFields ?? (ex.customBibFields = []);
-    if (!custom.some((c) => c.key === 'url')) custom.push({ key: 'url', value: oaUrl });
-    shell.saveDocExtrasToStorage();
-  }
-  if (!opts.quiet) {
-    const missing = [!doi ? 'DOI' : '', yearNum == null ? 'year' : '', !venue ? 'venue' : '']
-      .filter(Boolean)
-      .join(', ');
-    setToast(
-      `Added "${work.title.slice(0, 42)}" (@${work.citekey}) to the library${pdfNote}` +
-        (missing ? `. Missing: ${missing}; add them in the reference details.` : '.')
-    );
-    shell.renderApp();
-  }
-  return true;
-}
+export { importCrossrefJournalWork, importJournalWorksInTurn } from './main_journal_import';
 
 export function unsplitAllPanesNow(silentToast = false) {
   const keepActiveId =

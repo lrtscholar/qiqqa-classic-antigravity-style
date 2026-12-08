@@ -37,7 +37,19 @@ impl StudioEngine {
                 "the download is not a PDF within the size limit".into(),
             )));
         }
-        self.attach_bytes_to_vanilla_doc(doc_id, fname, bytes)
+        // Always stored as a PDF, whatever name the caller passed.
+        let stem = fname
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("")
+            .trim_end_matches(".pdf")
+            .trim_end_matches(".PDF");
+        let stem = if stem.trim().is_empty() {
+            "open-access"
+        } else {
+            stem
+        };
+        self.attach_bytes_to_vanilla_doc(doc_id, &format!("{stem}.pdf"), bytes)
     }
 
     /// Like [`Self::attach_file_to_vanilla_doc`], for file bytes already in memory (for example a

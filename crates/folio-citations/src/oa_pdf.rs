@@ -1,12 +1,18 @@
 //! Downloads an open-access article PDF (OpenAlex/Unpaywall `oa_url`) from a public web host.
 //!
 //! Open-access PDFs live on publisher sites and repositories, so no fixed host list fits. Instead
-//! every hop (the first URL and each redirect) must be `http(s)` on a public address: names that
-//! resolve to loopback, private, link-local or other reserved ranges are refused, so a crafted
+//! every hop (the first URL and each redirect) must be `http(s)` on a public address. The check
+//! sits in the resolver the HTTP client connects with ([`PublicOnlyResolver`]), so the address
+//! checked is the address used: a name that resolves (or re-resolves, "DNS rebinding") to
+//! loopback, private, link-local or other reserved ranges is never connected to, and a crafted
 //! link can never reach the user's own machine or network. The body is capped and must be a PDF.
 
 use super::*;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use ureq::config::Config;
+use ureq::http::Uri;
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 
 /// Largest PDF accepted (the same cap as PDFs the browser extension sends).
 pub const MAX_OA_PDF_BYTES: u64 = 36 * 1024 * 1024;
@@ -43,6 +49,8 @@ pub fn is_public_ip(ip: IpAddr) -> bool {
                 || v6.is_multicast()
                 || (s[0] & 0xfe00) == 0xfc00 // unique local fc00::/7
                 || (s[0] & 0xffc0) == 0xfe80 // link local fe80::/10
+                || (s[0] & 0xffc0) == 0xfec0 // site local fec0::/10 (deprecated, still private)
+                || s[..6] == [0, 0, 0, 0, 0, 0] // IPv4-compatible ::/96 (and ::, ::1)
                 || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
                 || (s[0] == 0x0064 && s[1] == 0xff9b) // NAT64 (could map to private v4)
                 || v6 == Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 1))
@@ -62,6 +70,7 @@ fn is_public_v4(v4: Ipv4Addr) -> bool {
         || o[0] == 0
         || (o[0] == 100 && (o[1] & 0xc0) == 64) // 100.64.0.0/10 shared address space
         || (o[0] == 192 && o[1] == 0 && o[2] == 0) // 192.0.0.0/24 protocol assignments
+        || (o[0] == 192 && o[1] == 88 && o[2] == 99) // 192.88.99.0/24 6to4 relay anycast
         || (o[0] == 198 && (o[1] & 0xfe) == 18) // 198.18.0.0/15 benchmarking
         || o[0] >= 240)
 }
@@ -167,23 +176,41 @@ pub fn resolve_redirect(current: &PublicUrl, location: &str) -> Result<String> {
     Ok(format!("{}{dir}/{loc}", current.origin))
 }
 
-/// Every address the host resolves to must be public (and there must be at least one).
-fn check_resolves_public(u: &PublicUrl) -> Result<()> {
-    let addrs: Vec<_> = (u.host.as_str(), u.port)
-        .to_socket_addrs()
-        .map_err(|e| http_err(format!("could not find {}: {e}", u.host)))?
-        .collect();
-    if addrs.is_empty() {
-        return Err(http_err(format!("could not find {}", u.host)));
+/// Resolves like the default resolver, then keeps only public addresses. The HTTP client connects
+/// only to what this returns, so no later lookup can swap in a private address.
+#[derive(Debug, Default)]
+pub struct PublicOnlyResolver<R: Resolver = DefaultResolver> {
+    inner: R,
+}
+
+impl<R: Resolver> PublicOnlyResolver<R> {
+    pub fn new(inner: R) -> Self {
+        Self { inner }
     }
-    if let Some(bad) = addrs.iter().find(|a| !is_public_ip(a.ip())) {
-        return Err(http_err(format!(
-            "refused: {} points to {}, which is not a public address",
-            u.host,
-            bad.ip()
-        )));
+}
+
+impl<R: Resolver> Resolver for PublicOnlyResolver<R> {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> std::result::Result<ResolvedSocketAddrs, ureq::Error> {
+        let all = self.inner.resolve(uri, config, timeout)?;
+        let mut public = self.empty();
+        for a in all.iter().filter(|a| is_public_ip(a.ip())) {
+            public.push(*a);
+        }
+        if public.is_empty() {
+            let host = uri.host().unwrap_or("the host");
+            let found = all.first().map(|a| a.ip().to_string()).unwrap_or_default();
+            return Err(ureq::Error::Io(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("refused: {host} points to {found}, which is not a public address"),
+            )));
+        }
+        Ok(public)
     }
-    Ok(())
 }
 
 /// True when the bytes start (within the first kilobyte, as readers allow) with a PDF header.
@@ -195,20 +222,41 @@ pub fn looks_like_pdf(bytes: &[u8]) -> bool {
 
 /// Downloads the PDF at `url`, checking every hop, the size and the file type.
 pub fn fetch_open_access_pdf(url: &str) -> Result<Vec<u8>> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    fetch_pdf_with(url, PublicOnlyResolver::new(DefaultResolver::default()))
+}
+
+/// Plain words for a transport error (ureq's own text is terse for timeouts and limits).
+fn describe_ureq_error(e: &ureq::Error) -> String {
+    match e {
+        ureq::Error::Timeout(_) => "the site took too long to answer".into(),
+        ureq::Error::BodyExceedsLimit(_) => format!(
+            "the PDF is larger than {} MB",
+            MAX_OA_PDF_BYTES / (1024 * 1024)
+        ),
+        ureq::Error::StatusCode(code) => format!("the site answered HTTP {code}"),
+        ureq::Error::HostNotFound => "the site's address could not be found".into(),
+        ureq::Error::Io(io) => io.to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn fetch_pdf_with(url: &str, resolver: impl Resolver) -> Result<Vec<u8>> {
+    let config = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(45)))
         .user_agent(concat!("FolioStudio/", env!("CARGO_PKG_VERSION")))
         .max_redirects(0)
-        .build()
-        .into();
+        // No proxy: through a proxy the proxy would resolve the host, and the public-address
+        // check above could not hold.
+        .proxy(None)
+        .build();
+    let agent = ureq::Agent::with_parts(config, DefaultConnector::new(), resolver);
     let mut current = parse_public_url(url)?;
     for _ in 0..=OA_PDF_MAX_REDIRECTS {
-        check_resolves_public(&current)?;
         let mut resp = agent
             .get(&current.url)
             .header("Accept", "application/pdf,*/*;q=0.5")
             .call()
-            .map_err(|e| http_err(e.to_string()))?;
+            .map_err(|e| http_err(describe_ureq_error(&e)))?;
         if resp.status().is_redirection() {
             let location = resp
                 .headers()
@@ -235,7 +283,7 @@ pub fn fetch_open_access_pdf(url: &str) -> Result<Vec<u8>> {
             .with_config()
             .limit(MAX_OA_PDF_BYTES)
             .read_to_vec()
-            .map_err(|e| http_err(format!("download stopped: {e}")))?;
+            .map_err(|e| http_err(format!("the download stopped: {}", describe_ureq_error(&e))))?;
         if !looks_like_pdf(&bytes) {
             return Err(http_err(
                 "the link gave a web page, not a PDF (many publishers show a landing page first)",
@@ -277,6 +325,9 @@ mod tests {
             "::ffff:127.0.0.1",
             "::ffff:10.0.0.1",
             "64:ff9b::a00:1",
+            "fec0::1",
+            "::a00:1",
+            "192.88.99.1",
         ] {
             assert!(!is_public_ip(bad.parse().unwrap()), "{bad}");
         }
@@ -332,5 +383,110 @@ mod tests {
         assert!(looks_like_pdf(b"\n\n%PDF-1.4"));
         assert!(!looks_like_pdf(b"<!DOCTYPE html><html>"));
         assert!(!looks_like_pdf(b""));
+    }
+
+    /// Answers every host with one fixed address (a stand-in for DNS in tests).
+    #[derive(Debug)]
+    struct FixedResolver(std::net::SocketAddr);
+
+    impl Resolver for FixedResolver {
+        fn resolve(
+            &self,
+            _uri: &Uri,
+            _config: &Config,
+            _timeout: NextTimeout,
+        ) -> std::result::Result<ResolvedSocketAddrs, ureq::Error> {
+            let mut v = self.empty();
+            v.push(self.0);
+            Ok(v)
+        }
+    }
+
+    /// A one-shot-per-connection HTTP server on 127.0.0.1 answering each request with `reply(path)`.
+    fn serve(reply: fn(&str) -> Vec<u8>) -> std::net::SocketAddr {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for mut conn in listener.incoming().flatten() {
+                let mut buf = [0u8; 4096];
+                let n = conn.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = req.split_whitespace().nth(1).unwrap_or("/").to_string();
+                let _ = conn.write_all(&reply(&path));
+            }
+        });
+        addr
+    }
+
+    fn http(status: &str, headers: &str, body: &[u8]) -> Vec<u8> {
+        let mut out = format!(
+            "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        out.extend_from_slice(body);
+        out
+    }
+
+    #[test]
+    fn the_connecting_resolver_refuses_private_addresses_even_after_the_url_check() {
+        // A public-looking name whose DNS answer is loopback (rebinding): refused at connect time.
+        let guarded = PublicOnlyResolver::new(FixedResolver("127.0.0.1:443".parse().unwrap()));
+        let err = fetch_pdf_with("https://pdf.example.org/a.pdf", guarded)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("not a public address"), "{err}");
+        let guarded = PublicOnlyResolver::new(FixedResolver("[fd00::5]:443".parse().unwrap()));
+        assert!(fetch_pdf_with("https://pdf.example.org/a.pdf", guarded).is_err());
+        // Loopback and private literals never get as far as a connection.
+        assert!(fetch_open_access_pdf("http://127.0.0.1:8080/a.pdf").is_err());
+        assert!(fetch_open_access_pdf("http://10.0.0.8/a.pdf").is_err());
+    }
+
+    #[test]
+    fn redirects_into_the_local_network_are_refused_and_pdfs_come_through() {
+        let addr = serve(|path| {
+            match path {
+            "/to-private" => http("302 Found", "Location: http://10.1.2.3/secret.pdf\r\n", b""),
+            "/to-localhost" => http("302 Found", "Location: http://localhost/x.pdf\r\n", b""),
+            "/to-pdf" => http("301 Moved", "Location: /paper.pdf\r\n", b""),
+            "/paper.pdf" => http(
+                "200 OK",
+                "Content-Type: application/pdf\r\n",
+                b"%PDF-1.7\n%%EOF\n",
+            ),
+            "/landing" => http(
+                "200 OK",
+                "Content-Type: text/html\r\n",
+                b"<html>Sign in</html>",
+            ),
+            "/huge" => format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: {}\r\nConnection: close\r\n\r\n%PDF-1.7",
+                MAX_OA_PDF_BYTES + 1
+            )
+            .into_bytes(),
+            _ => http("404 Not Found", "", b""),
+        }
+        });
+        // The test server is on 127.0.0.1, so these use the unguarded stub resolver; the
+        // redirect targets are still checked by the URL check on every hop.
+        let get = |p: &str| {
+            fetch_pdf_with(
+                &format!("http://pdf.example.org:8080{p}"),
+                FixedResolver(addr),
+            )
+        };
+        let e = get("/to-private").unwrap_err().to_string();
+        assert!(e.contains("not a public address"), "{e}");
+        let e = get("/to-localhost").unwrap_err().to_string();
+        assert!(e.contains("local network name"), "{e}");
+        assert_eq!(get("/to-pdf").unwrap(), b"%PDF-1.7\n%%EOF\n");
+        let e = get("/landing").unwrap_err().to_string();
+        assert!(e.contains("not a PDF"), "{e}");
+        let e = get("/missing").unwrap_err().to_string();
+        assert!(e.contains("HTTP 404"), "{e}");
+        let e = get("/huge").unwrap_err().to_string();
+        assert!(e.contains("larger than 36 MB"), "{e}");
     }
 }

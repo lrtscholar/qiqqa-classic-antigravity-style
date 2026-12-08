@@ -115,7 +115,7 @@ test('adding a pool article with an open-access link fetches its PDF, and a fail
   expect(stored).toBe(1);
 
   await page.locator('[data-jw-grab="10.5465/amr.wall"]').click();
-  await expect(page.locator('#status-toast')).toContainText('open-access PDF was NOT downloaded (the link gave a web page, not a PDF');
+  await expect(page.locator('#status-toast')).toContainText('open-access PDF was NOT attached (the link gave a web page, not a PDF');
   await expect(page.locator('#status-toast')).toContainText('the link is kept in the record');
   expect(pageErrors).toEqual([]);
 });

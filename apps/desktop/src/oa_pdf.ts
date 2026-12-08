@@ -4,8 +4,6 @@
 // Browser build: the page downloads it directly, which works only where the host allows it
 // (CORS); the bytes then live in this browser's IndexedDB with the record.
 
-import { invokeDesktopOrThrow } from './bridge';
-import type { NativeDocumentDto } from './bridge';
 import { externalHttpUrl } from './open_external';
 
 /** Largest PDF accepted, as on desktop (the browser extension's cap). */
@@ -74,9 +72,10 @@ export async function downloadOaPdfInBrowser(url: string, fetchImpl: typeof fetc
     } catch (err) {
       if (ctl.signal.aborted) return { ok: false, reason: `the download took longer than ${Math.round(timeoutMs / 1000)} s` };
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return { ok: false, reason: 'you are offline' };
+      // A browser reports a blocked cross-site download and a network failure the same way.
       return {
         ok: false,
-        reason: `the site does not let other web pages download its files (${err instanceof Error ? err.message : String(err)}). Open the PDF link and drop the file on the record, or use the desktop app`,
+        reason: `the browser could not download it (${err instanceof Error ? err.message : String(err)}). Either the site does not let other web pages download its files or the network failed. Open the PDF link and drop the file on the record, or use the desktop app`,
       };
     }
     if (!resp.ok) return { ok: false, reason: `the site answered HTTP ${resp.status}` };
@@ -85,20 +84,9 @@ export async function downloadOaPdfInBrowser(url: string, fetchImpl: typeof fetc
     if (!looksLikePdf(bytes)) return { ok: false, reason: 'the link gave a web page, not a PDF (many publishers show a landing page first)' };
     return { ok: true, bytes };
   } catch (err) {
-    return { ok: false, reason: `the download stopped (${err instanceof Error ? err.message : String(err)})` };
+    if (ctl.signal.aborted) return { ok: false, reason: `the download took longer than ${Math.round(timeoutMs / 1000)} s and was stopped part-way` };
+    return { ok: false, reason: `the download stopped part-way (${err instanceof Error ? err.message : String(err)})` };
   } finally {
     clearTimeout(timer);
-  }
-}
-
-/** Desktop: downloads and attaches in one step; the record stays as it was when this fails. */
-export async function attachOaPdfOnDesktop(docId: string, url: string, citekey: string): Promise<{ ok: true } | { ok: false; reason: string }> {
-  const href = externalHttpUrl(url);
-  if (!href) return { ok: false, reason: 'the open-access link is not an http(s) address' };
-  try {
-    await invokeDesktopOrThrow<NativeDocumentDto>('attach_open_access_pdf', { docId, url: href, fileName: oaPdfFileName(citekey) });
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, reason: (err instanceof Error ? err.message : String(err)).replace(/^citations error: /, '') };
   }
 }
