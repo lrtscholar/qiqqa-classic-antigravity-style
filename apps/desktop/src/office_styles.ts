@@ -60,6 +60,12 @@ export function ensureOfficeStatsStyles(): void {
       color: var(--q-on-link, #ffffff);
       border-color: var(--q-link);
     }
+    .aos-binder summary .aos-btn {
+      flex-shrink: 0;
+    }
+    .aos-binder [data-binder-jump] {
+      display: block;
+    }
     .aos-btn {
       min-height: 24px;
       min-width: 24px;

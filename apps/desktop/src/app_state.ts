@@ -1,4 +1,5 @@
 // The app shell's in-memory state, its stored pieces (doc extras, Word document, workbook, Classic configuration) and tiny shared helpers.
+import { setOpenExternalReporter } from './open_external';
 import { escapeHtml } from './html_util';
 import { isTauriRuntime } from './bridge';
 import type {
@@ -450,6 +451,8 @@ export function setToast(msg: string) {
     el.title = msg;
   }
 }
+
+setOpenExternalReporter((message) => setToast(message));
 
 // Failed local saves reach the status bar instead of being swallowed. Saves can run on every
 // keystroke, so the same message is shown at most every 30 seconds.

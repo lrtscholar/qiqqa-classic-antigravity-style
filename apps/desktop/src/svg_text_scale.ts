@@ -12,11 +12,19 @@ function textFactor(): number {
   return Number.isFinite(v) && v > 0 ? v : 1;
 }
 
+/** Re-runs the pass when a chart changes size without a window resize (for example when a split opens beside it). */
+let resizeObserver: ResizeObserver | null = null;
+const observed = new WeakSet<SVGSVGElement>();
+
 export function normalizeSvgText(root: ParentNode = document, minPx = 12) {
   const fs = textFactor();
   const floor = Math.max(11, minPx * Math.min(fs, 1.25));
   root.querySelectorAll<SVGSVGElement>('svg[viewBox]').forEach((svg) => {
     if (svg.closest('[data-svg-fixed-text]')) return;
+    if (resizeObserver && !observed.has(svg)) {
+      observed.add(svg);
+      resizeObserver.observe(svg);
+    }
     const vb = svg.viewBox.baseVal;
     const r = svg.getBoundingClientRect();
     if (!vb || vb.width <= 0 || vb.height <= 0 || r.width < 40 || r.height < 30) return;
@@ -35,8 +43,39 @@ export function normalizeSvgText(root: ParentNode = document, minPx = 12) {
       if (Math.abs(units - base) < 0.05) t.style.fontSize = '';
       else t.style.fontSize = `${units.toFixed(2)}px`;
     });
+    stackAndFitHeaderLines(svg);
     // Let charts that place labels by estimate re-check collisions at the final size.
     svg.dispatchEvent(new CustomEvent('svgtextscaled'));
+  });
+}
+
+/**
+ * Header lines marked `data-stack-below` move down when the marked line above them grew, and lines marked `data-fit-width`
+ * are condensed to that many viewBox units when the enlarged text would run past the chart edges.
+ */
+function stackAndFitHeaderLines(svg: SVGSVGElement) {
+  let prev: SVGTextElement | null = null;
+  svg.querySelectorAll<SVGTextElement>('text[data-stack-below], text[data-fit-width]').forEach((t) => {
+    const designY = parseFloat(t.getAttribute('data-design-y') || t.getAttribute('y') || '0');
+    if (!t.hasAttribute('data-design-y')) t.setAttribute('data-design-y', String(designY));
+    // data-stack-below sits under the previous marked line of the same chart.
+    const above = t.hasAttribute('data-stack-below') ? prev : null;
+    if (above) {
+      const aboveY = parseFloat(above.getAttribute('y') || '0');
+      const aboveSize = parseFloat(above.style.fontSize || above.getAttribute('font-size') || '12');
+      const ownSize = parseFloat(t.style.fontSize || t.getAttribute('font-size') || '12');
+      t.setAttribute('y', String(Math.max(designY, aboveY + aboveSize * 0.3 + ownSize * 0.95)));
+    }
+    const fit = parseFloat(t.getAttribute('data-fit-width') || '');
+    if (Number.isFinite(fit) && fit > 0) {
+      t.removeAttribute('textLength');
+      t.removeAttribute('lengthAdjust');
+      if (t.getComputedTextLength() > fit) {
+        t.setAttribute('textLength', String(fit));
+        t.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+      }
+    }
+    prev = t;
   });
 }
 
@@ -52,6 +91,7 @@ export function installSvgTextScaler() {
       normalizeSvgText();
     });
   };
+  if (typeof ResizeObserver !== 'undefined') resizeObserver = new ResizeObserver(() => schedule());
   new MutationObserver((records) => {
     for (const rec of records) {
       for (const n of Array.from(rec.addedNodes)) {

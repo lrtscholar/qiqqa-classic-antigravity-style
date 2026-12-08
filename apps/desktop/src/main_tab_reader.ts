@@ -1,0 +1,162 @@
+// Classic Qiqqa Reader tab: wires the PDF/EPUB reader to annotations, flashcards, read-aloud and pop-outs.
+
+import { escapeHtml, getSelectedDoc, setToast, state } from './app_state';
+import { invokeDesktopOrThrow, invokeDesktopReporting, isTauriRuntime } from './bridge';
+import { recordResearchActivityPulse } from './home_library_reader_pro';
+import { shell } from './app_shell';
+import type { DockTab } from './qiqqa_dock_layout';
+import { openAnnotationReportOptionsModal, openSpeedReadModal } from './qiqqa_incite_sniffer_config';
+import { createDefaultPdfReaderTabState, renderQiqqaReaderView } from './qiqqa_reader';
+import { withSuite } from './suite_loader';
+
+export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
+  const doc = state.docs.find((d) => d.id === tab.docId) ?? getSelectedDoc();
+  if (!doc) return;
+  if (!state.readerStateByTab[tab.id]) {
+    state.readerStateByTab[tab.id] = createDefaultPdfReaderTabState(state.qConfig.isNovice);
+    state.readerStateByTab[tab.id].page = state.pdfPageByDoc[doc.id] || 1;
+  }
+  const rs = state.readerStateByTab[tab.id];
+
+  renderQiqqaReaderView(container, {
+    doc,
+    allDocs: state.docs,
+    rState: rs,
+    themes: state.liveExpedition?.themes,
+    citationNet: state.liveCitationNet,
+    marginNotes: state.marginNotes,
+    ttsPlaying: state.ttsPlaying,
+    getExtra: shell.getDocExtra,
+
+    onRerender: () => {
+      state.pdfPageByDoc[doc.id] = rs.page;
+      shell.renderWorkspace();
+    },
+    onMutateDoc: (d, addTags) => void shell.persistDocMutation(d, addTags),
+    onSaveHighlight: (d, quote, colorHex, loc) => shell.saveHighlightAndNote(d, quote, colorHex, loc),
+    onCreateFlashcard: (d, front, back) => void shell.createFlashcardFromExcerpt(d, front, back),
+    onClipToNote: (d, passage, loc) => {
+      shell.appendQuickCaptureToVaultLazy(`> [!evidence] Excerpt from [[@${d.citekey}]] (${loc})\n> "${passage}"`, 'fleeting_note');
+      recordResearchActivityPulse(1);
+      setToast(`Clipped the excerpt with a [[@${d.citekey}]] link into a new note in 00 Inbox / Fleeting.`);
+      shell.openToolMdiTab('notes', undefined, 'notes', 'top-right');
+    },
+    onOpenSpeedRead: (txt, title) => openSpeedReadModal(txt, title),
+    onToggleReadAloud: (d, fullTxt) => void shell.toggleKokoroReadAloud(d, fullTxt),
+    onAttachFileToVanilla: (d) => void shell.attachPdfOrEpubToVanilla(d),
+    onMarkOcrComplete: async (d, ocrTxt) => {
+      d.ocr_status = 'ocr_done';
+      shell.saveDocExtrasToStorage();
+      if (isTauriRuntime() && state.usingNativeVaultDocs) {
+        await invokeDesktopReporting('mark_document_ocr_complete', {
+          docId: d.id,
+          extractedText: ocrTxt,
+        }, setToast);
+      }
+      const sb = document.getElementById('sb-ocr-item');
+      if (sb) {
+        sb.innerHTML = `OCR/Text: <strong>${escapeHtml(shell.computeOcrStatusSummary())}</strong>`;
+      }
+    },
+    onOpenSniffer: (d, initialQuery) => shell.openSnifferForDoc(d, initialQuery),
+    onAutoFindBibtex: (d) => void shell.handleEnrichDoi(d),
+    onOpenWebSearch: (query, engine) => {
+      state.webState.searchQuery = query;
+      if (engine) state.webState.activeTabId = engine;
+      shell.openToolMdiTab('web', 'Web Browser', 'globe');
+    },
+    onSearchLibrary: (query) => {
+      state.searchQuery = query;
+      shell.openToolMdiTab('library');
+    },
+    onOpenParentLibrary: () => shell.openToolMdiTab('library'),
+    onOpenExpedition: (d) => {
+      state.expeditionState.selectedDocId = d.id;
+      void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
+      shell.openToolMdiTab('expedition', 'Expedition', 'expedition');
+    },
+    onOpenBrainstorm: (d) => {
+      shell.dropDocsIntoBrainstorm([d]);
+      shell.openToolMdiTab('canvas', 'Brainstorm', 'brainstorm');
+    },
+    onOpenAnnotationReport: (d) =>
+      openAnnotationReportOptionsModal(
+        [d],
+        (filtered, cfg) => {
+          state.annReportDocs = filtered;
+          state.annReportCfg = cfg;
+          shell.openToolMdiTab('annreport', 'Annotation Report', 'report');
+        },
+        shell.getDocExtra
+      ),
+    onCloneDocTab: (d) => shell.cloneDocTab(d.id, 'top-right'),
+    onOpenSameDocRefsSplit: (d) => void shell.handleOpenDocRefsSplit(d.id),
+    onSplitWithTool: (target) => {
+      rs.leftCollapsed = true;
+      rs.rightCollapsed = true;
+      rs.fitMode = 'width';
+      if (target === 'quarters') {
+        shell.openToolMdiTab('word', undefined, 'word', 'top-right');
+        shell.openToolMdiTab('notes', undefined, 'notes', 'bottom-left');
+        shell.openToolMdiTab('sheet', undefined, 'sheet', 'bottom-right');
+        setToast('Opened 2×2 Quarters Split Workspace (PDF + Word + Notes + Excel).');
+      } else {
+        shell.openToolMdiTab(target, undefined, undefined, 'top-right');
+        setToast(`Opened side-by-side split with ${target.toUpperCase()}.`);
+      }
+    },
+    onPopOutFloating: (d, page) => void shell.popOutDocFloating(d, page),
+    onPopOutPortal: (d, page) => void shell.popOutPortalWindow(d, page),
+    onOpenOtherDoc: (docId) => shell.openDocInReader(docId),
+    onLinkTwoDocs: (fromId, toId) => {
+      if (!isTauriRuntime()) {
+        setToast('Not linked: saving links between documents needs the desktop app');
+        return;
+      }
+      void invokeDesktopOrThrow('add_manual_citation_edge', {
+        libraryId: state.activeLibraryId,
+        citingKey: `local:${fromId}`,
+        citedKey: `local:${toId}`,
+      })
+        .then(() => setToast('Linked the two documents in the citation graph'))
+        .catch((err) => setToast(`Could not link the documents: ${String(err)}`));
+    },
+    onCiteInWord: (d, narrative) => {
+      const formatted = narrative
+        ? `${d.authors_display.split(',')[0]} (${d.year ?? 'n.d.'})`
+        : `(${d.authors_display.split(',')[0]}, ${d.year ?? 'n.d.'})`;
+      shell.insertCitationIntoManuscriptAndWord(formatted, [d.citekey]);
+    },
+    onSendTableToExcel: (d, lines) =>
+      shell.sendMatrixToIronCalcTab(`Table Snapshot (@${d.citekey})`, lines),
+    onSendToObsidianLitNote: (d) => {
+      const hls = (shell.getDocExtra(d).highlights ?? []).map((h) => ({
+        page: h.page,
+        text: h.text,
+        semanticLabel: h.semanticLabel,
+        comment: h.comment,
+      }));
+      void withSuite('knowledge', (k) => {
+        const created = k.createOrUpdateLiteratureNoteForDoc(d, hls);
+        recordResearchActivityPulse(2);
+        shell.openKnowledgeSuiteNow('obsidian', 'top-right');
+        setToast(`Synced "${created.title}" into Obsidian Vault (${hls.length} highlights).`);
+      });
+    },
+    onGenerateAnkiFromHighlights: (d) => {
+      const hls = (shell.getDocExtra(d).highlights ?? []).map((h) => ({
+        page: h.page,
+        text: h.text,
+        semanticLabel: h.semanticLabel,
+        comment: h.comment,
+      }));
+      void withSuite('knowledge', (k) => {
+        const newCards = k.autoGenerateAnkiDeckFromDocHighlights(d, hls);
+        recordResearchActivityPulse(2);
+        shell.openKnowledgeSuiteNow('anki', 'top-right');
+        setToast(`Created ${newCards.length} flashcard${newCards.length === 1 ? '' : 's'} from @${d.citekey}.`);
+      });
+    },
+    onToast: setToast,
+  });
+}

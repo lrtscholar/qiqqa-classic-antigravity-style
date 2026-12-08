@@ -120,9 +120,10 @@ export async function vaultReadyForWrites(waitMs = 15000): Promise<boolean> {
 
 /**
  * Saves every syncable suite payload into the desktop vault now. Suites missing here are deleted
- * from the vault only when the vault was loaded at start (or `forcePrune` for a full restore).
+ * from the vault only when the vault was loaded at start (or `forcePrune` for a full restore);
+ * `backUpOverwritten` makes the vault copy every value the save replaces into a backup first.
  */
-export async function flushSuitesToNativeVault(opts: { forcePrune?: boolean } = {}): Promise<boolean> {
+export async function flushSuitesToNativeVault(opts: { forcePrune?: boolean; backUpOverwritten?: boolean } = {}): Promise<boolean> {
   if (!isTauriRuntime()) return false;
   if (flushTimer !== null) {
     window.clearTimeout(flushTimer);
@@ -289,7 +290,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
             ? `<div role="alert" class="is-7f3f4b1">
                 Backup from <strong>${escapeHtml(new Date(pendingRestore.saved_at_ms).toLocaleString())}</strong> holds
                 <strong>${Object.keys(pendingRestore.entries).length}</strong> suite payloads (integrity verified).
-                Restoring replaces current suite data${pendingLibrary ? ' and re-mounts the backed-up library references' : ''}, then reloads the window.
+                Restoring replaces current suite data${isTauriRuntime() ? ' (the desktop vault keeps a backup copy of what it replaces)' : ''}${pendingLibrary ? ' and re-mounts the backed-up library references' : ''}, then reloads the window.
                 <div class="is-69c229b">
                   <button class="aug-small-btn primary" id="svm-restore-confirm">Restore now</button>
                   <button class="aug-small-btn" id="svm-restore-cancel">Cancel</button>
@@ -319,7 +320,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
           rerender: () => handle.rerender(),
           flush: async (keys) => {
             for (const k of keys) getVaultSync().markChanged(k);
-            return flushSuitesToNativeVault();
+            return flushSuitesToNativeVault({ backUpOverwritten: true });
           },
         });
       }
@@ -388,7 +389,8 @@ export async function restoreUnifiedBackup(
     }
   }
   if (isTauriRuntime()) {
-    const saved = await flushSuitesToNativeVault({ forcePrune: true });
+    // A restore replaces vault values wholesale, so the vault backs up every value it replaces.
+    const saved = await flushSuitesToNativeVault({ forcePrune: true, backUpOverwritten: true });
     if (!saved) {
       if (library) removeLocal(PENDING_LIBRARY_MOUNT_KEY, 'the pending library references');
       const reason = getVaultSyncStatus().lastError ?? 'the desktop vault did not save it';

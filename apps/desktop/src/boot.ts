@@ -1,5 +1,6 @@
 // v1.1.0 boot sequence: (1) paint styles, (2) hydrate every studio suite from the desktop vault so
 // suites never render stale browser-only state, (3) start vault autosave, (4) load the shell.
+import { installExternalLinkHandler } from './open_external';
 import './styles/studio.css';
 import './styles/qiqqa_classic.css';
 import './styles/home_v2.css';
@@ -23,6 +24,7 @@ async function boot() {
     );
   }
   installSuiteAutosave();
+  installExternalLinkHandler();
   await import('./main');
 }
 

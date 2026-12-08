@@ -3,7 +3,14 @@
 
 import { desktopStep, isTauriRuntime } from './bridge';
 import { html, setHtml } from './html_util';
-import { applyBundleToStore, collectSuiteEntries, restoreSuiteEntries, SUITE_REGISTRY, type StudioSuitesBundle } from './studio_vault_core';
+import {
+  applyBundleToStore,
+  collectSuiteEntries,
+  restoreSuiteEntries,
+  SUITE_REGISTRY,
+  type KeyValueStore,
+  type StudioSuitesBundle,
+} from './studio_vault_core';
 
 export interface SuiteBackupInfo {
   file_name: string;
@@ -21,6 +28,7 @@ export interface SuiteBackupsCtx {
   rerender: () => void;
 }
 
+let pendingFile: string | null = null;
 let cached: { rows: SuiteBackupInfo[] | null; error: string | null; loading: boolean } = { rows: null, error: null, loading: false };
 
 function suiteLabel(key: string): string {
@@ -31,32 +39,50 @@ function kindLabel(kind: string): string {
   return kind === 'removed' ? 'Removed by a save' : kind === 'overwritten' ? 'Replaced by a save' : kind;
 }
 
+export interface RestoreSuiteBackupDeps {
+  /** Reads the backup bundle; rejects or returns `{ ok:false }` on failure. */
+  read: (fileName: string) => Promise<{ ok: true; value: StudioSuitesBundle | null } | { ok: false; error: string }>;
+  /** Saves the restored suites (with vault backups of what they replace); false when it failed. */
+  flush: (changedKeys: string[]) => Promise<boolean>;
+  store: KeyValueStore;
+}
+
+function readFromVault(fileName: string) {
+  return desktopStep<StudioSuitesBundle>('read_suite_backup', { fileName }, 'read the suite backup', () => {});
+}
+
 /** Applies a backup's suites over the current ones, then saves; undoes everything on failure. */
 export async function restoreSuiteBackup(
   fileName: string,
-  ctx: Pick<SuiteBackupsCtx, 'flush'>
+  deps: RestoreSuiteBackupDeps
 ): Promise<{ ok: true; count: number } | { ok: false; message: string }> {
-  const read = await desktopStep<StudioSuitesBundle>('read_suite_backup', { fileName }, 'read the suite backup', () => {});
+  const read = await deps.read(fileName);
   if (!read.ok) return { ok: false, message: `Could not read the backup: ${read.error}` };
   const entries = read.value?.entries ?? {};
   const keys = Object.keys(entries);
   if (keys.length === 0) return { ok: false, message: 'That backup holds no suites.' };
-  const before = collectSuiteEntries(localStorage);
-  const applied = applyBundleToStore(localStorage, { entries }, 'merge');
+  const before = collectSuiteEntries(deps.store);
+  const applied = applyBundleToStore(deps.store, { entries }, 'merge');
   if (applied.error) {
     return {
       ok: false,
       message: `Restore stopped: ${applied.error}. ${applied.rollbackIncomplete ? 'Some suites could not be put back; export a backup now.' : 'Your current suites are unchanged.'}`,
     };
   }
-  if (!(await ctx.flush(keys))) {
-    const back = restoreSuiteEntries(localStorage, before);
+  if (!(await deps.flush(keys))) {
+    const back = restoreSuiteEntries(deps.store, before);
     return {
       ok: false,
       message: `Restore undone: the desktop vault did not save it. ${back ? 'Your current suites are unchanged.' : 'Some suites could not be put back; export a backup now.'}`,
     };
   }
   return { ok: true, count: keys.length };
+}
+
+/** The question shown before a restore: which suites, from when, and what happens to the current ones. */
+export function restoreQuestion(info: Pick<SuiteBackupInfo, 'keys' | 'saved_at_ms' | 'kind'>): string {
+  const when = info.saved_at_ms ? new Date(info.saved_at_ms).toLocaleString() : 'an unknown time';
+  return `Restore ${info.keys.length} suite(s) from the backup saved ${when}: ${info.keys.map(suiteLabel).join('; ')}? Your current versions of these suites are replaced, and the desktop vault keeps a backup copy of them first.`;
 }
 
 /** Renders the section into `host` (loads the list the first time). */
@@ -81,6 +107,16 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
       </p>
       ${cached.error ? html`<div role="alert" class="svm-bk-error">Could not list the backups: ${cached.error}</div>` : ''}
       ${cached.loading ? html`<p class="svm-bk-note">Loading…</p>` : ''}
+      ${(() => {
+        const p = pendingFile ? rows.find((r) => r.file_name === pendingFile) : undefined;
+        return p
+          ? html`<div role="alertdialog" aria-label="Confirm restore" class="svm-bk-confirm">
+              <p class="svm-bk-note">${restoreQuestion(p)}</p>
+              <button class="aug-small-btn primary" data-svm-confirm="1">Restore now</button>
+              <button class="aug-small-btn" data-svm-cancel="1">Cancel</button>
+            </div>`
+          : '';
+      })()}
       ${!cached.loading && !cached.error && rows.length === 0 ? html`<p class="svm-bk-note">No suites have been removed or replaced.</p>` : ''}
       ${rows.length > 0
         ? html`<table class="studio-table svm-bk-table">
@@ -100,22 +136,34 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
         : ''}`
   );
   host.querySelectorAll<HTMLButtonElement>('[data-svm-backup]').forEach((btn) =>
-    btn.addEventListener('click', async () => {
-      const file = btn.dataset.svmBackup ?? '';
-      btn.disabled = true;
-      const res = await restoreSuiteBackup(file, ctx);
-      if (!res.ok) {
-        ctx.onToast(res.message);
-        btn.disabled = false;
-        return;
-      }
-      ctx.onToast(`Restored ${res.count} suite(s) from the backup — reloading…`);
-      window.setTimeout(() => window.location.reload(), 300);
+    btn.addEventListener('click', () => {
+      pendingFile = btn.dataset.svmBackup ?? null;
+      ctx.rerender();
     })
   );
+  host.querySelector<HTMLButtonElement>('[data-svm-cancel]')?.addEventListener('click', () => {
+    pendingFile = null;
+    ctx.rerender();
+  });
+  host.querySelector<HTMLButtonElement>('[data-svm-confirm]')?.addEventListener('click', async (e) => {
+    const file = pendingFile;
+    if (!file) return;
+    const btn = e.currentTarget as HTMLButtonElement;
+    btn.disabled = true;
+    const res = await restoreSuiteBackup(file, { read: readFromVault, flush: ctx.flush, store: localStorage });
+    pendingFile = null;
+    if (!res.ok) {
+      ctx.onToast(res.message);
+      ctx.rerender();
+      return;
+    }
+    ctx.onToast(`Restored ${res.count} suite(s) from the backup — reloading…`);
+    window.setTimeout(() => window.location.reload(), 300);
+  });
 }
 
 /** Forget the cached list (after a save wrote a new backup, or for tests). */
 export function invalidateSuiteBackups(): void {
   cached = { rows: null, error: null, loading: false };
+  pendingFile = null;
 }

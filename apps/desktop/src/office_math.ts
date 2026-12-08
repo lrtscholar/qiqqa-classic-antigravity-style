@@ -227,7 +227,7 @@ export function fmtP(p: number): string {
   return p.toFixed(4).replace(/^0\./, '.');
 }
 
-interface DescriptiveSummary {
+export interface DescriptiveSummary {
   n: number;
   mean: number;
   sd: number;
