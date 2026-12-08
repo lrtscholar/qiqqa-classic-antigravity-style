@@ -41,12 +41,12 @@ export function mountDocSplitPane(
           )
           .join('')}
       </select>
-      <button class="btn" data-dprev>←</button>
+      <button class="btn" data-dprev aria-label="Previous page" title="Previous page">←</button>
       <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));min-width:54px;text-align:center;" data-dpagelbl>p.${pane.page}/${total}</span>
-      <button class="btn" data-dnext>→</button>
-      <button class="btn" data-dzout>−</button>
+      <button class="btn" data-dnext aria-label="Next page" title="Next page">→</button>
+      <button class="btn" data-dzout aria-label="Zoom out" title="Zoom out">−</button>
       <span style="font-family:var(--font-mono);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">${Math.round(pane.zoom * 100)}%</span>
-      <button class="btn" data-dzin>+</button>
+      <button class="btn" data-dzin aria-label="Zoom in" title="Zoom in">+</button>
       <button class="btn" data-drefs title="Jump to this document's References / Bibliography section">Refs</button>
       <button class="btn" data-dclone title="Open this same document in the next pane jumped to References">Clone Refs →</button>
     `;

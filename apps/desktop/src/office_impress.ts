@@ -462,8 +462,8 @@ export function renderSlidesSubSuite(
         <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px;">
           <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-s-add">+ Slide</button>
           <button class="aos-btn aos-btn-sm" id="aos-s-dup">Dup</button>
-          <button class="aos-btn aos-btn-sm" id="aos-s-up">↑</button>
-          <button class="aos-btn aos-btn-sm" id="aos-s-dn">↓</button>
+          <button class="aos-btn aos-btn-sm" id="aos-s-up" aria-label="Move slide up" title="Move slide up">↑</button>
+          <button class="aos-btn aos-btn-sm" id="aos-s-dn" aria-label="Move slide down" title="Move slide down">↓</button>
           <button class="aos-btn aos-btn-sm" id="aos-s-del">Del</button>
         </div>
         <div style="display:flex;flex-direction:column;gap:5px;max-height:540px;overflow-y:auto;">

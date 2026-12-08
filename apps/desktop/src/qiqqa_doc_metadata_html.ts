@@ -202,7 +202,7 @@ export function renderDmPanelHtml(dc: DmPanelCtx): string {
               </div>
               <div style="display:flex;gap:3px;">
                 <input id="dm-tag-input" aria-label="Add a tag" placeholder="Add tag (Enter)..." style="flex:1;padding:2px 5px;border:1px solid var(--q-veryverydark);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" />
-                <button class="aug-small-btn" id="dm-tag-add">+</button>
+                <button class="aug-small-btn" id="dm-tag-add" aria-label="Add tag" title="Add tag">+</button>
               </div>
               ${
                 doc.auto_tags.length > 0

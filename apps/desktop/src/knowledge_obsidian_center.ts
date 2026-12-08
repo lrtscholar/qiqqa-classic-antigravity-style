@@ -189,9 +189,9 @@ export function renderObsidianCenterHtml({
           <button class="fks-btn fks-btn-xs" id="obs-canvas-add-group">+ Group Frame</button>
         </div>
         <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
-          <button class="fks-btn fks-btn-xs" id="obs-canvas-zoom-out">−</button>
+          <button class="fks-btn fks-btn-xs" id="obs-canvas-zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
           <span class="fks-badge">${Math.round(obs.canvasZoom * 100)}%</span>
-          <button class="fks-btn fks-btn-xs" id="obs-canvas-zoom-in">+</button>
+          <button class="fks-btn fks-btn-xs" id="obs-canvas-zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
           <button class="fks-btn fks-btn-xs" id="obs-canvas-reset-view">Reset View</button>
           <button class="fks-btn fks-btn-xs" id="obs-canvas-export">⬇ Export .canvas</button>
           <button class="fks-btn fks-btn-xs" id="obs-canvas-import">⬆ Import .canvas</button>
