@@ -1,5 +1,6 @@
 // Acronym glossary extraction and missing-reference detection.
 import type { DocRecord } from './bridge';
+import { parseAuthors } from './citation_format';
 import { STOPWORDS, safeCitekey, tokenizeContentWords } from './cpu_lab_search';
 import type { ExtractedRefItem } from './cpu_lab_types';
 
@@ -157,12 +158,16 @@ export function extractFirstSurname(authorsStr: string): string {
     .replace(/[{}"]/g, '')
     .trim();
   if (!clean) return '';
-  if (clean.includes(',')) {
-    return clean.split(',')[0].trim().split(/\s+/).pop()?.toLowerCase().replace(/[^a-z]/g, '') ?? '';
-  }
-  const firstChunk = clean.split(/\b(?:and|&|et\s+al)\b/i)[0].trim();
-  const tokens = firstChunk.split(/\s+/).filter((t) => t.length > 1 && !/^[A-Z]\.?$/.test(t));
-  return (tokens[0] ?? '').toLowerCase().replace(/[^a-z]/g, '');
+  // parseAuthors handles "Kim, Peter", "Peter Kim", "Kim, P., & Lee, A." and "A and B".
+  const first = parseAuthors(clean.replace(/,?\s*\bet\s+al\.?.*$/i, ''))[0];
+  if (!first) return '';
+  // Vancouver-style "Smith J" leaves the initials in the family part; drop them.
+  const pick = (part: string) =>
+    part
+      .split(/\s+/)
+      .filter((t) => t && !/^[A-Z]{1,3}\.?$/.test(t))
+      .pop() ?? '';
+  return (pick(first.family) || pick(first.given)).toLowerCase().replace(/[^a-z]/g, '');
 }
 
 function matchRefAgainstLibrary(

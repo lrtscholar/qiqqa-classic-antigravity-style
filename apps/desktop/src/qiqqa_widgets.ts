@@ -9,7 +9,7 @@ import { icon, type IconName } from './icons';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
 import type { PersistedDeepOcrPage } from './deep_ocr_core';
 
-import { escapeHtml, safeUrl } from './html_util';
+import { escapeHtml, hexToRgba, safeUrl } from './html_util';
 export { escapeHtml };
 
 // Exact Qiqqa/Documents/Common/Choices.cs ReadingStages
@@ -56,14 +56,8 @@ export const QIQQA_HIGHLIGHT_COLOURS: QiqqaHighlightColourDef[] = [
   { idx: 11, name: 'Emerald Mint', semanticLabel: 'To Cite', hex: '#6ee7b7', css: 'rgba(16, 185, 129, 0.38)', borderHex: '#059669' },
 ];
 
-export function hexToRgba(hex: string, alpha: number): string {
-  const clean = hex.replace('#', '').trim();
-  if (clean.length !== 6) return `rgba(56, 189, 248, ${alpha})`;
-  const r = parseInt(clean.slice(0, 2), 16) || 56;
-  const g = parseInt(clean.slice(2, 4), 16) || 189;
-  const b = parseInt(clean.slice(4, 6), 16) || 248;
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
+// Lives in html_util.ts (no DOM or pdf.js imports) so it can be unit-tested; re-exported here.
+export { hexToRgba } from './html_util';
 
 export const QIQQA_BIBTEX_TYPES = [
   'article',
