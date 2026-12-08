@@ -109,7 +109,7 @@ export function openSpeedReadModal(rawText: string, docTitle: string) {
       <div class="qiqqa-modal-window" style="width:720px;">
         <div class="qiqqa-modal-titlebar">
           <span>${icon('play', 13)} Qiqqa SpeedRead — ${escapeHtml(docTitle.slice(0, 62))}</span>
-          <button class="dtl-tab-close" id="sr-close">✕</button>
+          <button class="dtl-tab-close" id="sr-close" aria-label="Close speed reader" title="Close speed reader">✕</button>
         </div>
 
         <!-- Top Word Position Slider -->

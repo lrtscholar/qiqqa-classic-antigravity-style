@@ -13,7 +13,7 @@ export function openLuceneSearchHelpModal(onRunGroundedQa?: (question: string) =
     <div class="qiqqa-modal-window" style="width:660px;">
       <div class="qiqqa-modal-titlebar">
         <span>Qiqqa Search Query Parser &amp; Hybrid Retrieval Help (Manual Ch. 5)</span>
-        <button class="aug-small-btn" id="qsh-close">✕</button>
+        <button class="aug-small-btn" id="qsh-close" aria-label="Close search help" title="Close search help">✕</button>
       </div>
       <div style="padding:14px;overflow-y:auto;background:var(--q-surface);line-height:1.5;">
         <p style="margin-top:0;"><strong>Full Qiqqa Query Syntax (Terms, Fields, Wildcards, Fuzzies, Proximity, Ranges &amp; Boosts):</strong></p>

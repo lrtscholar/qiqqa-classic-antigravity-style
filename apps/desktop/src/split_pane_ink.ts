@@ -70,9 +70,9 @@ export function mountInkSplitPane(
           )
           .join('')}
       </select>
-      <button class="btn" data-iprev>←</button>
+      <button class="btn" data-iprev aria-label="Previous page" title="Previous page">←</button>
       <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));">p.${pane.inkPage + 1}</span>
-      <button class="btn" data-inext>→</button>
+      <button class="btn" data-inext aria-label="Next page" title="Next page">→</button>
       <button class="btn ${pane.penOnly ? 'btn-primary' : ''}" data-ipenonly title="When ON, only Stylus/Pen writes while finger touches scroll/pan (Palm Rejection)">
         ${pane.penOnly ? 'Pen-Only ON' : 'Pen + Touch'}
       </button>

@@ -495,7 +495,7 @@ export function openCustomizeHomeHubModal(hub: HomeHubPersistedState, onRerender
       <div class="qiqqa-modal-window" style="width:510px;">
         <div class="qiqqa-modal-titlebar">
           <span>Customize Home (F1) Research Hub</span>
-          <button class="aug-small-btn" id="chm-close">✕</button>
+          <button class="aug-small-btn" id="chm-close" aria-label="Close dialog" title="Close dialog">✕</button>
         </div>
         <div style="padding:14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:8px;">
           <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Show/hide dashboard modules or toggle Half (6-col) vs Full (12-col) width:</div>

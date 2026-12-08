@@ -366,7 +366,7 @@ export function renderCitationGalaxySubTab(
                 const tKey = allDocs.find((d) => d.id === me.dstDocId)?.citekey || me.dstDocId;
                 return `<div style="display:flex;align-items:center;justify-content:space-between;font-size:max(11px, calc(10px * var(--q-fs, 1)));padding:3px 5px;background:var(--q-light);border-radius:3px;">
                   <span><code>@${esc(sKey)}</code> <strong>${esc(me.relation)}</strong> <code>@${esc(tKey)}</code></span>
-                  <button class="s3g-btn" data-del-edge="${esc(me.id)}" style="padding:0 4px;font-size:max(11px, calc(9.5px * var(--q-fs, 1)));">✕</button>
+                  <button class="s3g-btn" data-del-edge="${esc(me.id)}" style="padding:0 4px;font-size:max(11px, calc(9.5px * var(--q-fs, 1)));" aria-label="Remove this citation link" title="Remove this citation link">✕</button>
                 </div>`;
               })
               .join('')}

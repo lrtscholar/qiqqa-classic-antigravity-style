@@ -246,7 +246,7 @@ export function openSidebarSectionsModal(
       <div class="qiqqa-modal-window" style="width:460px;">
         <div class="qiqqa-modal-titlebar">
           <span>Customize Sidebar: ${escapeHtml(cfg.title)}</span>
-          <button class="aug-small-btn" id="qssm-close">✕</button>
+          <button class="aug-small-btn" id="qssm-close" aria-label="Close dialog" title="Close dialog">✕</button>
         </div>
         <div style="padding:12px 14px;background:var(--q-surface);display:flex;flex-direction:column;gap:10px;">
           <div>

@@ -80,7 +80,7 @@ export function openAutoTagBlackWhiteListModal(
     <div class="qiqqa-modal-window" style="width:680px;">
       <div class="qiqqa-modal-titlebar">
         <span>Qiqqa AutoTag Whitelist &amp; Blacklist Manager</span>
-        <button class="aug-small-btn" id="bwl-close">✕</button>
+        <button class="aug-small-btn" id="bwl-close" aria-label="Close dialog" title="Close dialog">✕</button>
       </div>
       <div style="padding:12px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:10px;">
         <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Enter one keyword or phrase per line. Whitelisted terms are always promoted to AutoTags; Blacklisted terms are suppressed.</div>

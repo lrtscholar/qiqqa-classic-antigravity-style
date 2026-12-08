@@ -67,7 +67,7 @@ export function openQuickAppearanceDrawer(opts: {
           </div>
           <div style="display:flex;gap:5px;">
             <button class="aug-small-btn" id="qad-full-cfg" title="Open Full 10-Tab Qiqqa Configuration (Shift+F1)">All Settings</button>
-            <button class="aug-small-btn" id="qad-close">✕</button>
+            <button class="aug-small-btn" id="qad-close" aria-label="Close appearance drawer" title="Close appearance drawer">✕</button>
           </div>
         </div>
 

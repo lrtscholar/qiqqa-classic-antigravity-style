@@ -189,9 +189,9 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
           <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 8px;background:var(--q-light);border-bottom:1px solid var(--q-verydark);font-size:max(11px, calc(11px * var(--q-fs, 1)));">
             <span><strong>Step 1:</strong> Select title/author text to query · <span style="background:#fecdd3;padding:0 4px;border-radius:2px;color:#4c0519;">Author Surnames</span> highlight when BibTeX matches!</span>
             <span style="display:inline-flex;gap:4px;align-items:center;flex:0 0 auto;white-space:nowrap;">
-              <button class="aug-small-btn" id="snf-pg-prev">◀</button>
+              <button class="aug-small-btn" id="snf-pg-prev" aria-label="Previous page" title="Previous page">◀</button>
               <span style="white-space:nowrap;">p.&nbsp;${st.pdfPage}</span>
-              <button class="aug-small-btn" id="snf-pg-next">▶</button>
+              <button class="aug-small-btn" id="snf-pg-next" aria-label="Next page" title="Next page">▶</button>
             </span>
           </div>
           <div class="snf-page-and-text" style="flex:1;overflow:auto;padding:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px;align-items:start;">

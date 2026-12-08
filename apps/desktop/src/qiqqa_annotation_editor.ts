@@ -75,7 +75,7 @@ export function openQiqqaAnnotationEditorDialog(opts: {
               ${box.tags
                 .map(
                   (t) =>
-                    `<span class="qae-tag-pill">${escapeHtml(t)} <button data-qae-rmtag="${escapeHtml(t)}">×</button></span>`
+                    `<span class="qae-tag-pill">${escapeHtml(t)} <button data-qae-rmtag="${escapeHtml(t)}" aria-label="Remove tag ${escapeHtml(t)}" title="Remove tag ${escapeHtml(t)}">×</button></span>`
                 )
                 .join('')}
               ${box.tags.length === 0 ? `<span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">No annotation tags yet</span>` : ''}

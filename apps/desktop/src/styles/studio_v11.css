@@ -951,3 +951,26 @@ textarea::placeholder {
   overflow-wrap: anywhere;
   min-width: 0;
 }
+
+/* Journals: the pool status pill keeps clear padding inside its border and ends in an ellipsis (full text in its tooltip). */
+.jw-pool-status {
+  display: inline-block;
+  max-width: 100%;
+  padding: 3px 10px !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+/* Library rows on narrow panes: when the tags would shrink to a few letters, the reading-stage and
+   rating group moves to its own line instead, so tags keep at least ~220px. */
+.q-cat-line3 {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.q-cat-line3 > .q-cat-left-meta {
+  flex: 1 1 min(100%, 220px);
+}
+.q-cat-line3 > .q-cat-right-meta {
+  margin-left: auto;
+}

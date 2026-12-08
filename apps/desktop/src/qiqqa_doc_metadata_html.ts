@@ -195,14 +195,14 @@ export function renderDmPanelHtml(dc: DmPanelCtx): string {
                 ${doc.tags
                   .map(
                     (t) =>
-                      `<span style="display:inline-flex;align-items:center;gap:3px;padding:1px 5px;background:var(--q-light);border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">${escapeHtml(t)} <button data-rm-tag="${escapeHtml(t)}" style="border:none;background:none;cursor:pointer;padding:0;font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">×</button></span>`
+                      `<span style="display:inline-flex;align-items:center;gap:3px;padding:1px 5px;background:var(--q-light);border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">${escapeHtml(t)} <button data-rm-tag="${escapeHtml(t)}" aria-label="Remove tag ${escapeHtml(t)}" title="Remove tag ${escapeHtml(t)}" style="border:none;background:none;cursor:pointer;padding:0;font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">×</button></span>`
                   )
                   .join('')}
                 ${doc.tags.length === 0 ? `<span style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));">No manual tags</span>` : ''}
               </div>
               <div style="display:flex;gap:3px;">
                 <input id="dm-tag-input" aria-label="Add a tag" placeholder="Add tag (Enter)..." style="flex:1;padding:2px 5px;border:1px solid var(--q-veryverydark);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" />
-                <button class="aug-small-btn" id="dm-tag-add">+</button>
+                <button class="aug-small-btn" id="dm-tag-add" aria-label="Add tag" title="Add tag">+</button>
               </div>
               ${
                 doc.auto_tags.length > 0

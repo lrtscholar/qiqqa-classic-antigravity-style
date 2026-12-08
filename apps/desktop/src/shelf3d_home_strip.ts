@@ -89,8 +89,8 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
           caption.innerHTML = `
             <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(`${cur.title} · ${cur.authors_display} (${cur.year ?? 'n.d.'})`)}"><strong>${esc(cur.title)}</strong> · ${esc(cur.authors_display)} (${cur.year ?? 'n.d.'})</span>
             <span style="display:inline-flex;gap:4px;flex-shrink:0;">
-              <button class="s3g-btn" data-strip="prev">◀</button>
-              <button class="s3g-btn" data-strip="next">▶</button>
+              <button class="s3g-btn" data-strip="prev" aria-label="Previous paper" title="Previous paper">◀</button>
+              <button class="s3g-btn" data-strip="next" aria-label="Next paper" title="Next paper">▶</button>
               <button class="s3g-btn active" data-strip="open">Open</button>
             </span>
           `;

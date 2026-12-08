@@ -368,7 +368,7 @@ export function renderAnkiCenterHtml({
                 <td style="white-space:nowrap;">
                   ${m?.docId ? `<button class="fks-btn fks-btn-xs" data-fks-open-doc="${escapeHtml(m.docId)}" data-fks-doc-page="${m.docPage ?? 1}">↗ PDF</button>` : ''}
                   <button class="fks-btn fks-btn-xs" data-ank-toggle-susp="${escapeHtml(c.id)}">${m?.suspended ? 'Unsuspend' : 'Suspend'}</button>
-                  <button class="fks-btn fks-btn-xs" data-ank-del-card="${escapeHtml(c.id)}">×</button>
+                  <button class="fks-btn fks-btn-xs" data-ank-del-card="${escapeHtml(c.id)}" aria-label="Delete card" title="Delete card">×</button>
                 </td>
               </tr>`;
             })

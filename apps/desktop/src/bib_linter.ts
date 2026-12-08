@@ -158,7 +158,7 @@ export function openBibtexLinterModal(opts: {
       <div class="qiqqa-modal-window" style="width:720px;max-height:82vh;display:flex;flex-direction:column;">
         <div class="qiqqa-modal-titlebar">
           <span>${icon('lint', 15)} Bibliography Integrity &amp; Consistency Linter (${findings.length} Diagnostic${findings.length === 1 ? '' : 's'})</span>
-          <button class="aug-small-btn" id="blm-close">✕</button>
+          <button class="aug-small-btn" id="blm-close" aria-label="Close bibliography linter" title="Close bibliography linter">✕</button>
         </div>
         <div style="padding:12px 14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:10px;min-height:0;flex:1;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">

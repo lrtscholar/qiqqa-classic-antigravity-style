@@ -334,7 +334,7 @@ export function renderLibraryCatalogHtml({
                 (2) Drag and drop PDF or EPUB files directly into the white area above, or
                 (3) Import your Classic Qiqqa, Zotero, BibTeX, or RIS library.
               </div>
-              <button class="aug-small-btn" id="lc-hide-empty">✕</button>
+              <button class="aug-small-btn" id="lc-hide-empty" aria-label="Hide this tip" title="Hide this tip">✕</button>
             </div>`
               : ''
           }
@@ -346,7 +346,7 @@ export function renderLibraryCatalogHtml({
               <div>
                 <strong>${missingBibCount} document(s)</strong> have incomplete BibTeX metadata. Run the <button class="q-hyperlink" id="lc-banner-sniffer">BibTeX Sniffer</button> from the toolbar to quickly associate verified BibTeX with your remaining papers.
               </div>
-              <button class="aug-small-btn" id="lc-hide-bibbanner">✕</button>
+              <button class="aug-small-btn" id="lc-hide-bibbanner" aria-label="Hide this banner" title="Hide this banner">✕</button>
             </div>`
               : ''
           }
