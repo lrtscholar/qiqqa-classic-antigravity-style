@@ -148,34 +148,76 @@ export async function validateStudioBundle(raw: unknown): Promise<BundleValidati
   return errors.length > 0 ? { ok: false, errors } : { ok: true, errors, bundle: b as StudioSuitesBundle };
 }
 
+/** Result of `applyBundleToStore`. `error` is set when a write failed and the store was rolled back. */
+export interface ApplyBundleResult {
+  written: number;
+  removed: number;
+  error?: string;
+  /** True when a failed apply could not put every earlier value back. */
+  rollbackIncomplete?: boolean;
+}
+
 /**
  * Writes bundle entries into storage. `replace` also removes syncable keys absent from the bundle
  * (full restore); `merge` keeps them. Returns the number of keys written / removed.
+ *
+ * The apply is all-or-nothing: the syncable entries are snapshotted first, and if any write or
+ * remove throws (for example a full storage area) every syncable key is put back as it was and the
+ * result carries `error`, so a restore never leaves suites half old and half new.
  */
 export function applyBundleToStore(
   store: KeyValueStore,
   bundle: Pick<StudioSuitesBundle, 'entries'>,
   mode: 'merge' | 'replace'
-): { written: number; removed: number } {
+): ApplyBundleResult {
+  const before = collectSuiteEntries(store);
   let written = 0;
   let removed = 0;
-  if (mode === 'replace') {
-    const existing = Object.keys(collectSuiteEntries(store));
-    for (const k of existing) {
-      if (!(k in bundle.entries)) {
-        store.removeItem(k);
-        removed++;
+  try {
+    if (mode === 'replace') {
+      for (const k of Object.keys(before)) {
+        if (!(k in bundle.entries)) {
+          store.removeItem(k);
+          removed++;
+        }
       }
     }
+    for (const [k, v] of Object.entries(bundle.entries)) {
+      if (!isSyncableSuiteKey(k)) continue;
+      if (store.getItem(k) !== v) {
+        store.setItem(k, v);
+        written++;
+      }
+    }
+    return { written, removed };
+  } catch (err) {
+    const error = err instanceof Error && err.name === 'QuotaExceededError' ? 'the storage area is full' : String((err as Error)?.message ?? err);
+    return { written: 0, removed: 0, error, rollbackIncomplete: !restoreSuiteEntries(store, before) };
   }
-  for (const [k, v] of Object.entries(bundle.entries)) {
-    if (!isSyncableSuiteKey(k)) continue;
-    if (store.getItem(k) !== v) {
-      store.setItem(k, v);
-      written++;
+}
+
+/**
+ * Puts the syncable entries of `store` back to exactly `snapshot` (removing keys added since).
+ * Returns false if any write or remove failed.
+ */
+export function restoreSuiteEntries(store: KeyValueStore, snapshot: Record<string, string>): boolean {
+  let ok = true;
+  for (const k of Object.keys(collectSuiteEntries(store))) {
+    if (k in snapshot) continue;
+    try {
+      store.removeItem(k);
+    } catch {
+      ok = false;
     }
   }
-  return { written, removed };
+  for (const [k, v] of Object.entries(snapshot)) {
+    try {
+      if (store.getItem(k) !== v) store.setItem(k, v);
+    } catch {
+      ok = false;
+    }
+  }
+  return ok;
 }
 
 export interface SuiteInventoryRow {

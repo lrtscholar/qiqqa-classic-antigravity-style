@@ -297,7 +297,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
           <div style="flex:1;height:8px;background:var(--q-light);border:1px solid var(--q-verydark);border-radius:999px;overflow:hidden;">
             <div style="height:100%;width:${pct}%;background:var(--q-link);transition:width 180ms ease;"></div>
           </div>
-          <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-link);">${pct}% Complete</span>
+          <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-link);">${hub.todos.length > 0 ? `${pct}% of to-dos done` : 'No to-dos yet'}</span>
         </div>
 
         <!-- Add New To-Do Row -->
@@ -399,7 +399,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
         annotatedDocs++;
       }
     }
-    const words = ctx.totalWordsWritten ?? 485;
+    const words = ctx.totalWordsWritten ?? 0;
 
     return html`
       <section class="q-hub-card q-home-card" data-hub-card="velocity" style="${gridColStyle}">

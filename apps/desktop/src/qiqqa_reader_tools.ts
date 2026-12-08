@@ -1,4 +1,5 @@
 // Reader tool modes (hand/select/highlight/box/ink/camera), the floating sub-toolbar and zoom/fit actions.
+import { newId } from './new_id';
 import type { EpubTypographyState } from './epub_reader';
 import { hexToRgba, openPopupBelowButton, QIQQA_HIGHLIGHT_COLOURS, type PdfHighlightItem } from './qiqqa_widgets';
 import { drawPageInkOverlayInSheet } from './qiqqa_reader_boxes';
@@ -31,7 +32,7 @@ export function commitActiveSelectionHighlightIfPresent(rv: ReaderSession): bool
   if (isEpub) {
     const chNum = rs.epubChapterIdx + 1;
     const newHl: PdfHighlightItem = {
-      id: `hl-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      id: newId('hl'),
       page: chNum,
       rects: [],
       color: activeCol.hex,
@@ -62,7 +63,7 @@ export function commitActiveSelectionHighlightIfPresent(rv: ReaderSession): bool
     const rects = computeNormalizedRectsOnSheet(range, sh);
     if (rects.length === 0) continue;
     extra.highlights.push({
-      id: `hl-${Date.now()}-${pNum}-${Math.floor(Math.random() * 1000)}`,
+      id: newId('hl'),
       page: pNum,
       rects,
       color: activeCol.hex,

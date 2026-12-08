@@ -1,4 +1,5 @@
 // Stage-level hand pan, Ctrl+wheel zoom and multi-page selection highlighting.
+import { newId } from './new_id';
 import { getActiveHighlightColor } from './qiqqa_reader_scale';
 import { localYmd } from './date_local';
 import { computeEpubCfiFromSelection } from './epub_reader';
@@ -192,7 +193,7 @@ export function wireStageLevelInteractions(
         extra.highlights = extra.highlights ?? [];
         if (isEpub) {
           extra.highlights.push({
-            id: `hl-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+            id: newId('hl'),
             page: rs.epubChapterIdx + 1,
             cfi,
             rects: [],
@@ -211,7 +212,7 @@ export function wireStageLevelInteractions(
 
         for (const item of perSheetRects) {
           extra.highlights.push({
-            id: `hl-${Date.now()}-${item.pageNum}-${Math.floor(Math.random() * 1000)}`,
+            id: newId('hl'),
             page: item.pageNum,
             rects: item.rects,
             color: hex,
