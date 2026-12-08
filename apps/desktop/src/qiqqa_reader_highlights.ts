@@ -3,6 +3,7 @@ import type { QiqqaReaderCtx } from './qiqqa_reader_types';
 import { QIQQA_HIGHLIGHT_COLOURS, escapeHtml } from './qiqqa_widgets';
 import type { DocExtraUserMeta, PdfHighlightItem } from './qiqqa_widgets';
 import { setSynthesisCellValue } from './research_power_tools';
+import { html, setHtml } from './html_util';
 
 // ============================================================================
 // Persistent 12-Colour Visual Page Highlights + Click Inspector + Eraser
@@ -108,19 +109,19 @@ export function openHighlightInspectorPopover(
   pop.className = 'aug-popup-menu';
   pop.style.width = '330px';
   pop.style.padding = '8px';
-  pop.innerHTML = `
+  setHtml(pop, html`
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-      <strong style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">Highlight (p.${hl.page} · ${escapeHtml(hl.semanticLabel)})</strong>
+      <strong style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">Highlight (p.${hl.page} · ${hl.semanticLabel})</strong>
       <button aria-label="Save &amp; Close" class="dtl-tab-close" id="hlp-close" title="Save &amp; Close (Esc)">✕</button>
     </div>
     <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:7px;">
       ${QIQQA_HIGHLIGHT_COLOURS.map(
         (c) =>
-          `<button class="q-hl-swatch ${hl.color.toLowerCase() === c.hex.toLowerCase() ? 'active' : ''}" data-hlp-col="${c.hex}" data-hlp-lbl="${escapeHtml(c.semanticLabel)}" style="background:${c.hex};border-color:${c.borderHex};width:20px;height:20px;" title="${escapeHtml(c.name)} — ${escapeHtml(c.semanticLabel)}"></button>`
-      ).join('')}
+          html`<button class="q-hl-swatch ${hl.color.toLowerCase() === c.hex.toLowerCase() ? 'active' : ''}" data-hlp-col="${c.hex}" data-hlp-lbl="${c.semanticLabel}" style="background:${c.hex};border-color:${c.borderHex};width:20px;height:20px;" title="${c.name} — ${c.semanticLabel}"></button>`
+      )}
     </div>
-    <input id="hlp-comment" value="${escapeHtml(hl.comment)}" placeholder="Add highlight note / comment..." style="width:100%;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-bottom:5px;" />
-    <input id="hlp-tags" value="${escapeHtml(hl.tags.join('; '))}" placeholder="Annotation tags (semicolon-separated)..." style="width:100%;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-bottom:6px;" />
+    <input id="hlp-comment" value="${hl.comment}" placeholder="Add highlight note / comment..." style="width:100%;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-bottom:5px;" />
+    <input id="hlp-tags" value="${hl.tags.join('; ')}" placeholder="Annotation tags (semicolon-separated)..." style="width:100%;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-bottom:6px;" />
     <div style="display:flex;align-items:center;gap:4px;margin-bottom:7px;">
       <select id="hlp-matrix-col" style="flex:1;font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:3px 5px;border:1px solid var(--q-veryverydark);border-radius:3px;">
         <option value="col_objective">Matrix: Research Objective</option>
@@ -138,7 +139,7 @@ export function openHighlightInspectorPopover(
       <button class="aug-small-btn" id="hlp-del" style="color:var(--accent-danger, #b91c1c);">Erase</button>
       <button class="aug-small-btn primary" id="hlp-save">Save</button>
     </div>
-  `;
+  `);
   document.body.appendChild(pop);
   const r = pop.getBoundingClientRect();
   pop.style.left = `${Math.max(8, Math.min(x - 40, window.innerWidth - r.width - 10))}px`;

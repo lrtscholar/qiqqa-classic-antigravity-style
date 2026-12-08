@@ -4,12 +4,11 @@
 // IDEMPOTENT THEME-ADAPTIVE CSS INJECTION (`#folio-shelf3d-galaxy-styles`)
 // ============================================================================
 
+import { ensureStyleSheet } from './style_sheets';
+
 export function ensureShelf3dGalaxyStyles(): void {
   if (typeof document === 'undefined') return;
-  if (document.getElementById('folio-shelf3d-galaxy-styles')) return;
-  const style = document.createElement('style');
-  style.id = 'folio-shelf3d-galaxy-styles';
-  style.textContent = `
+  ensureStyleSheet('folio-shelf3d-galaxy-styles', () => `
     .s3g-root {
       display: flex;
       flex-direction: column;
@@ -494,6 +493,5 @@ export function ensureShelf3dGalaxyStyles(): void {
       font-weight: 700;
       font-size: 12px;
     }
-  `;
-  document.head.appendChild(style);
+  `);
 }

@@ -17,8 +17,9 @@ import type {
   VaultNote,
   ZettelStatus,
 } from './knowledge_types';
-import { escapeHtml, todayIsoDate, triggerTextDownload } from './knowledge_util';
+import { todayIsoDate, triggerTextDownload } from './knowledge_util';
 import type { UnlinkedMentionHit } from './knowledge_markdown';
+import { html, setHtml } from './html_util';
 
 export function wireObsidianVaultControls({
   activeNote,
@@ -451,15 +452,15 @@ export function wireObsidianLiveEditor({
       },
     ];
 
-    popoverEl.innerHTML = `<div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);padding:2px 6px;">Slash Commands</div>
+    setHtml(popoverEl, html`<div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);padding:2px 6px;">Slash Commands</div>
       ${commands
         .map(
-          (c, i) => `<button class="fks-popover-item" data-slash-idx="${i}">
-            <strong>${escapeHtml(c.label)}</strong>
-            <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(c.desc)}</span>
+          (c, i) => html`<button class="fks-popover-item" data-slash-idx="${i}">
+            <strong>${c.label}</strong>
+            <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${c.desc}</span>
           </button>`
         )
-        .join('')}`;
+        }`);
     popoverEl.style.display = 'block';
     popoverEl.querySelectorAll<HTMLElement>('[data-slash-idx]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -557,16 +558,16 @@ export function wireObsidianLiveEditor({
       }
 
       if (candidates.length > 0) {
-        popoverEl.innerHTML = `<div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);padding:2px 6px;">Link Note or @Paper</div>
+        setHtml(popoverEl, html`<div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);padding:2px 6px;">Link Note or @Paper</div>
           ${candidates
             .slice(0, 10)
             .map(
-              (c, idx) => `<button class="fks-popover-item" data-wiki-idx="${idx}">
-                <strong>${escapeHtml(c.display)}</strong>
-                <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(c.sub)}</span>
+              (c, idx) => html`<button class="fks-popover-item" data-wiki-idx="${idx}">
+                <strong>${c.display}</strong>
+                <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${c.sub}</span>
               </button>`
             )
-            .join('')}`;
+            }`);
         popoverEl.style.display = 'block';
         popoverEl.querySelectorAll<HTMLElement>('[data-wiki-idx]').forEach((btn) => {
           btn.addEventListener('click', () => {

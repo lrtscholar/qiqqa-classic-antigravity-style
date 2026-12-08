@@ -35,6 +35,7 @@ import {
   type ToolbarMode,
   type UiCustomization,
 } from './ui_customization_core';
+import { setStyleSheet } from './style_sheets';
 
 const UI_KEY = 'folio_ui_customization_v1';
 const LAYOUTS_KEY = 'folio_named_layouts_v1';
@@ -87,14 +88,8 @@ export function filterHiddenSuiteActions(actions: PaletteActionItem[]): PaletteA
 export function applyUiCustomizationToDom() {
   const c = loadUiCustomization();
   document.documentElement.setAttribute('data-toolbar-mode', c.toolbarMode);
-  let style = document.getElementById('ui-hidden-suites-style') as HTMLStyleElement | null;
-  if (!style) {
-    style = document.createElement('style');
-    style.id = 'ui-hidden-suites-style';
-    document.head.appendChild(style);
-  }
   const sel = hiddenElementSelector(c);
-  style.textContent = sel ? `${sel} { display: none !important; }` : '';
+  setStyleSheet('ui-hidden-suites-style', sel ? `${sel} { display: none !important; }` : '');
   refreshChordLabels();
   scheduleToolbarPass();
 }
