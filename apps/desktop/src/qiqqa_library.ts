@@ -33,6 +33,7 @@ import {
 import { applyLibraryFilters, type FilterExplorerTab, type LibraryFilterState } from './qiqqa_library_filters';
 import { renderLibraryScreenFrame, renderLibraryCatalogHtml } from './qiqqa_library_layout';
 import { wireLibraryAddAndSyncMenus, wireLibraryExploreAndExportMenus } from './qiqqa_library_toolbar';
+import { html, rawHtml, setHtml } from './html_util';
 
 export interface QiqqaLibraryCtx {
   isNovice: boolean;
@@ -198,10 +199,10 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
             <div class="side-tab-body" id="lf-explorer-body">
               ${renderActiveFilterTabHtml(f, ctx)}
             </div>`;
-          bodyHost.innerHTML = `
+          setHtml(bodyHost, html`
             <div class="side-tabbed-layout" style="border:none;">
-              ${stripOnRight ? explorerHtml + stripHtml : stripHtml + explorerHtml}
-            </div>`;
+              ${stripOnRight ? rawHtml(explorerHtml + stripHtml) : rawHtml(stripHtml + explorerHtml)}
+            </div>`);
         },
       },
       {
@@ -221,7 +222,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
             ],
             cfg
           ).map((s) => s.id as 'properties' | 'annotations' | 'preview');
-          bodyHost.innerHTML = `<div style="width:100%;height:100%;display:flex;flex-direction:column;min-height:0;" id="lc-right-meta-host"></div>`;
+          setHtml(bodyHost, html`<div style="width:100%;height:100%;display:flex;flex-direction:column;min-height:0;" id="lc-right-meta-host"></div>`);
           const rightHost = bodyHost.querySelector<HTMLElement>('#lc-right-meta-host')!;
           mountRightInspector(rightHost, sel);
         },

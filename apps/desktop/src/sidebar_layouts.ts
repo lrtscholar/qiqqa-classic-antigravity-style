@@ -286,8 +286,8 @@ export function openSidebarSectionsModal(
                         <span>${escapeHtml(meta.label)}</span>
                       </label>
                       <div style="display:inline-flex;gap:3px;">
-                        <button class="aug-small-btn" data-qssm-up="${idx}" ${idx === 0 ? 'disabled' : ''} title="Move section up">↑</button>
-                        <button class="aug-small-btn" data-qssm-dn="${idx}" ${idx === orderedIds.length - 1 ? 'disabled' : ''} title="Move section down">↓</button>
+                        <button aria-label="Move section up" class="aug-small-btn" data-qssm-up="${idx}" ${idx === 0 ? 'disabled' : ''} title="Move section up">↑</button>
+                        <button aria-label="Move section down" class="aug-small-btn" data-qssm-dn="${idx}" ${idx === orderedIds.length - 1 ? 'disabled' : ''} title="Move section down">↓</button>
                       </div>
                     </div>`;
                 })
@@ -418,7 +418,7 @@ export function renderSidebarHeaderBarHtml(
         <button class="q-sb-icon-btn ${cfg.dock === 'bottom' ? 'active' : ''}" data-sb-bottom="${sidebarId}" title="${cfg.dock === 'bottom' ? 'Dock back to Side' : 'Dock Sidebar at Bottom'}">${icon('dock_bottom', 12)}</button>
         <button class="q-sb-icon-btn ${cfg.dock === 'float' ? 'active' : ''}" data-sb-float="${sidebarId}" title="${cfg.dock === 'float' ? 'Pin Floating Panel back to Side' : 'Detach as Floating Draggable Panel'}">${icon('dock_float', 12)}</button>
         <button class="q-sb-icon-btn" data-sb-gear="${sidebarId}" title="Reorder or Show/Hide Sections in this Sidebar">${icon('settings', 12)}</button>
-        <button class="q-sb-icon-btn" data-sb-collapse="${sidebarId}" title="${cfg.dock === 'float' ? 'Dock & Collapse Sidebar' : 'Collapse Sidebar'}">✕</button>
+        <button aria-label="${cfg.dock === 'float' ? 'Dock & Collapse Sidebar' : 'Collapse Sidebar'}" class="q-sb-icon-btn" data-sb-collapse="${sidebarId}" title="${cfg.dock === 'float' ? 'Dock & Collapse Sidebar' : 'Collapse Sidebar'}">✕</button>
       </span>
     </div>
   `;

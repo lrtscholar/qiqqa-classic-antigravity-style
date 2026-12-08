@@ -167,11 +167,11 @@ export function render365DayContributionHeatmapHtml(activityByYmd: Record<string
         ${
           active.length === 0
             ? html`<p>No research actions recorded in the last 365 days.</p>`
-            : html`<table>
+            : html`<div class="q-heat-days-scroll" tabindex="0" role="region" aria-label="Daily counts"><table>
                 <caption>Research actions per active day, newest first; every other day had none.</caption>
                 <thead><tr><th scope="col">Date</th><th scope="col">Actions</th></tr></thead>
                 <tbody>${active.map((c) => html`<tr><td>${c.ymd}</td><td>${c.count}</td></tr>`)}</tbody>
-              </table>`
+              </table></div>`
         }
       </details>
     </div>

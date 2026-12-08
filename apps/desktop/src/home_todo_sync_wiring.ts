@@ -73,16 +73,22 @@ export function setTodoBoardLoaderForTests(fn: () => Promise<TodoBoardApi>): voi
 
 /**
  * Saves the board, then Home. If Home cannot be saved, the board is put back as it was (a board
- * this pass created is removed again), so neither side runs ahead of the other.
+ * this pass created is removed again), so neither side runs ahead of the other. 'diverged' means
+ * that put-back failed too, so the board kept this pass's changes while Home did not.
  */
-function commit(hub: HomeHubPersistedState, board: TodoBoardApi, before: ResearchDatabase | null, next: ResearchDatabase | null): boolean {
-  if (next && !board.writeNotionDatabase(next)) return false;
-  if (saveHomeHubState(hub)) return true;
-  if (next) {
-    if (before) board.writeNotionDatabase(before);
-    else board.deleteNotionDatabase(next.id);
-  }
-  return false;
+type CommitResult = 'ok' | 'failed' | 'diverged';
+function commit(hub: HomeHubPersistedState, board: TodoBoardApi, before: ResearchDatabase | null, next: ResearchDatabase | null): CommitResult {
+  if (next && !board.writeNotionDatabase(next)) return 'failed';
+  if (saveHomeHubState(hub)) return 'ok';
+  if (!next) return 'failed';
+  const undone = before ? board.writeNotionDatabase(before) : board.deleteNotionDatabase(next.id);
+  return undone ? 'failed' : 'diverged';
+}
+
+function commitFailureMessage(r: CommitResult): string {
+  return r === 'diverged'
+    ? 'To-do sync stopped: Home could not be saved and the board could not be put back, so the board has changes Home does not. Nothing was deleted; check both and press Sync now.'
+    : 'To-do sync stopped: a save failed, so neither Home nor the board was changed.';
 }
 
 function pause(reason: string): void {
@@ -130,8 +136,9 @@ export async function runTodoSync(opts: { enable?: boolean } = {}): Promise<void
     hub.todos = res.todos;
     hub.todoSync = res.state;
     db.rows = res.rows;
-    if (!commit(hub, board, before, res.boardChanged || !before ? db : null)) {
-      hooks?.toast('To-do sync stopped: a save failed, so neither Home nor the board was changed.');
+    const saved = commit(hub, board, before, res.boardChanged || !before ? db : null);
+    if (saved !== 'ok') {
+      hooks?.toast(commitFailureMessage(saved));
       return;
     }
     const msg = describeSyncReport(res.report);
@@ -172,25 +179,28 @@ export async function showTodoBoard(open: () => void): Promise<void> {
  * sides get it back; otherwise (sync paused, board gone) it comes back as a Home to-do only and no
  * board is created.
  */
-export async function restoreRemovedTodo(id: string): Promise<boolean> {
+export type RestoreResult = 'ok' | 'missing' | 'save' | 'diverged';
+
+export async function restoreRemovedTodo(id: string): Promise<RestoreResult> {
   const board = await loadBoard();
   const hub = loadHomeHubState();
   const before = board.readNotionDatabase(RESEARCH_TODOS_DB_ID);
   const useBoard = hub.todoSync.enabled && !!before;
   const rows = useBoard ? before!.rows : [];
   const res = restoreTombstone(hub.todos, rows, hub.todoSync, id);
-  if (!res) return false;
+  if (!res) return 'missing';
   hub.todoSync = res.state;
   if (!useBoard) {
     const today = localYmd();
     hub.todos = [...res.rows.map((r) => todoFromRow(r, today)), ...res.todos];
-    return saveHomeHubState(hub);
+    return saveHomeHubState(hub) ? 'ok' : 'save';
   }
   hub.todos = res.todos;
   const db = { ...(JSON.parse(JSON.stringify(before)) as ResearchDatabase), rows: res.rows };
-  if (!commit(hub, board, before, db)) return false;
+  const saved = commit(hub, board, before, db);
+  if (saved !== 'ok') return saved === 'diverged' ? 'diverged' : 'save';
   await runTodoSync();
-  return true;
+  return 'ok';
 }
 
 /** Settles an edit-on-both-sides conflict: take the board's value, or keep Home's. */

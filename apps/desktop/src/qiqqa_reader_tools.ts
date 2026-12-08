@@ -314,8 +314,8 @@ export function applyZoomDelta(rv: ReaderSession, delta: number) {
   rs.scale = Math.min(4.0, Math.max(0.45, Number((rs.scale + delta).toFixed(2))));
   if (rv.primaryViewportCtrl) {
     rv.primaryViewportCtrl.rescaleInPlace();
-    container.querySelector('#pr-btn-fit-width')?.classList.remove('primary');
-    container.querySelector('#pr-btn-fit-page')?.classList.remove('primary');
+    { const b = container.querySelector('#pr-btn-fit-width'); b?.classList.remove('primary'); b?.setAttribute('aria-pressed', 'false'); }
+    { const b = container.querySelector('#pr-btn-fit-page'); b?.classList.remove('primary'); b?.setAttribute('aria-pressed', 'false'); }
   } else {
     ctx.onRerender();
   }
@@ -329,8 +329,8 @@ export function applyFitWidthNow(rv: ReaderSession) {
   rs.continuousScroll = true;
   if (!layoutChanged && rv.primaryViewportCtrl) {
     rv.primaryViewportCtrl.rescaleInPlace();
-    container.querySelector('#pr-btn-fit-width')?.classList.add('primary');
-    container.querySelector('#pr-btn-fit-page')?.classList.remove('primary');
+    { const b = container.querySelector('#pr-btn-fit-width'); b?.classList.add('primary'); b?.setAttribute('aria-pressed', 'true'); }
+    { const b = container.querySelector('#pr-btn-fit-page'); b?.classList.remove('primary'); b?.setAttribute('aria-pressed', 'false'); }
   } else {
     ctx.onRerender();
   }
@@ -343,8 +343,8 @@ export function applyFitPageNow(rv: ReaderSession) {
   if (rs.zoomLayout === 'nup') rs.zoomLayout = '1up';
   if (!layoutChanged && rv.primaryViewportCtrl) {
     rv.primaryViewportCtrl.rescaleInPlace();
-    container.querySelector('#pr-btn-fit-page')?.classList.add('primary');
-    container.querySelector('#pr-btn-fit-width')?.classList.remove('primary');
+    { const b = container.querySelector('#pr-btn-fit-page'); b?.classList.add('primary'); b?.setAttribute('aria-pressed', 'true'); }
+    { const b = container.querySelector('#pr-btn-fit-width'); b?.classList.remove('primary'); b?.setAttribute('aria-pressed', 'false'); }
   } else {
     ctx.onRerender();
   }

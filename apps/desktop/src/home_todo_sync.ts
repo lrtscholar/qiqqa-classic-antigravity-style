@@ -281,21 +281,24 @@ export function syncTodosWithBoard(
     if (r) {
       const rf = rowFields(r);
       const merged = { ...tf };
+      const recordConflict = (k: keyof TodoSyncFields) => {
+        report.conflicts++;
+        if (!report.conflictTitles.includes(tf.title)) report.conflictTitles.push(tf.title);
+        const old = conflicts.findIndex((c) => c.id === t.id && c.field === k);
+        if (old >= 0) conflicts.splice(old, 1);
+        conflicts.unshift({ id: t.id, field: k, title: tf.title, homeValue: tf[k], boardValue: rf[k], at: nowIso });
+      };
       for (const k of FIELD_KEYS) {
         if (!b) {
           if (!tf[k] && rf[k]) merged[k] = rf[k];
+          // No agreed value yet and the two sides differ: Home's value is used, the board's is offered back.
+          if (tf[k] && rf[k] && tf[k] !== rf[k]) recordConflict(k);
           continue;
         }
         const homeEdit = tf[k] !== b[k];
         const boardEdit = rf[k] !== b[k];
         if (!homeEdit && boardEdit) merged[k] = rf[k];
-        if (homeEdit && boardEdit && tf[k] !== rf[k]) {
-          report.conflicts++;
-          if (!report.conflictTitles.includes(tf.title)) report.conflictTitles.push(tf.title);
-          const old = conflicts.findIndex((c) => c.id === t.id && c.field === k);
-          if (old >= 0) conflicts.splice(old, 1);
-          conflicts.unshift({ id: t.id, field: k, title: tf.title, homeValue: tf[k], boardValue: rf[k], at: nowIso });
-        }
+        if (homeEdit && boardEdit && tf[k] !== rf[k]) recordConflict(k);
       }
       if (sameFields(merged, tf)) outTodos.push(t);
       else {

@@ -454,8 +454,16 @@ export function renderHomeHubGrid(
   host.querySelectorAll<HTMLButtonElement>('[data-todo-restore]').forEach((b) =>
     b.addEventListener('click', async () => {
       try {
-        const ok = await restoreRemovedTodo(b.dataset.todoRestore!);
-        ctx.onToast(ok ? 'Restored.' : 'Could not restore that item: a save failed, so nothing was changed.');
+        const r = await restoreRemovedTodo(b.dataset.todoRestore!);
+        ctx.onToast(
+          r === 'ok'
+            ? 'Restored.'
+            : r === 'missing'
+              ? 'That removed copy is no longer in the list (it was restored or forgotten already).'
+              : r === 'diverged'
+                ? 'Restore stopped half-way: the board has the item back but Home could not be saved. Press Sync now to finish.'
+                : 'Could not restore that item: a save failed, so nothing was changed.'
+        );
       } catch (err) {
         ctx.onToast(`Could not restore that item: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -468,7 +476,13 @@ export function renderHomeHubGrid(
       const id = (b.dataset.todoConflictBoard ?? b.dataset.todoConflictHome)!;
       const ok = resolveTodoConflict(id, b.dataset.todoConflictField as keyof TodoSyncFields, useBoard);
       ctx.onToast(
-        ok ? (useBoard ? 'Using the board value; it syncs back now.' : "Kept Home's value.") : 'Could not save that choice.'
+        !ok
+          ? 'Could not save that choice.'
+          : !useBoard
+            ? "Kept Home's value."
+            : loadHomeHubState().todoSync.enabled
+              ? 'Using the board value; it syncs back now.'
+              : 'Using the board value; it syncs when sync is on.'
       );
       ctx.onRerender();
     })

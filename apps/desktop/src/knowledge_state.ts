@@ -91,3 +91,35 @@ export function refreshActiveMountIfConnected(): void {
     activeMount.render(activeMount.container, activeMount.ctx);
   }
 }
+
+/**
+ * Refreshes the open suite view after a change made elsewhere (Home's to-do sync), but never while
+ * the user is typing in it: re-rendering would throw away what they typed. The refresh then runs
+ * once focus leaves the view.
+ */
+let deferredRefresh = false;
+
+export function refreshActiveMountUnlessEditing(): void {
+  const mount = activeMount;
+  if (!mount || !mount.container.isConnected) return;
+  const container = mount.container;
+  const focused = typeof document === 'undefined' ? null : document.activeElement;
+  const editing =
+    !!focused &&
+    container.contains(focused) &&
+    (focused.matches('input, textarea, select') || (focused as HTMLElement).isContentEditable);
+  if (editing) {
+    if (deferredRefresh) return;
+    deferredRefresh = true;
+    const onOut = (e: FocusEvent) => {
+      const next = e.relatedTarget as Node | null;
+      if (next && container.contains(next)) return;
+      container.removeEventListener('focusout', onOut);
+      deferredRefresh = false;
+      refreshActiveMountIfConnected();
+    };
+    container.addEventListener('focusout', onOut);
+    return;
+  }
+  refreshActiveMountIfConnected();
+}

@@ -39,12 +39,13 @@ class MemoryStorage {
 class FakeBoard implements TodoBoardApi {
   dbs = new Map<string, ResearchDatabase>();
   failWrites = false;
+  failAfter = Infinity;
   readNotionDatabase(id: string) {
     const d = this.dbs.get(id);
     return d ? (JSON.parse(JSON.stringify(d)) as ResearchDatabase) : null;
   }
   writeNotionDatabase(db: ResearchDatabase) {
-    if (this.failWrites) return false;
+    if (this.failWrites || this.failAfter-- <= 0) return false;
     this.dbs.set(db.id, JSON.parse(JSON.stringify(db)));
     return true;
   }
@@ -60,7 +61,9 @@ class FakeBoard implements TodoBoardApi {
 
 let store: MemoryStorage;
 let board: FakeBoard;
-beforeEach(() => {
+beforeEach(async () => {
+  // Let a sync queued by the previous test (resolveTodoConflict schedules one) finish first.
+  await new Promise((r) => setTimeout(r, 30));
   resetLocalStoreForTests();
   store = new MemoryStorage();
   (globalThis as { localStorage?: unknown }).localStorage = store;
@@ -170,11 +173,33 @@ test('restore while sync is off brings the item back on Home only and creates no
   off.todoSync.enabled = false;
   saveHomeHubState(off);
   board.dbs.clear();
-  assert.ok(await restoreRemovedTodo('td-a'));
+  assert.equal(await restoreRemovedTodo('td-a'), 'ok');
+  assert.equal(await restoreRemovedTodo('td-a'), 'missing');
   assert.deepEqual(loadHomeHubState().todos.map((t) => t.text), ['Drop me']);
   assert.equal(board.dbs.size, 0);
 });
 
 test('the board Home creates is the Kanban it expects', () => {
   assert.equal(buildResearchTodosDatabase().id, RESEARCH_TODOS_DB_ID);
+});
+
+test('if Home cannot be saved and the board cannot be put back either, sync reports it and still removes nothing', async () => {
+  addHomeTodo(todo('td-a', 'Task'));
+  await runTodoSync({ enable: true });
+  const hub = loadHomeHubState();
+  hub.todos.unshift(todo('td-b', 'New'));
+  saveHomeHubState(hub);
+  const toasts: string[] = [];
+  const { bindTodoSyncHooks } = await import('../../src/home_todo_sync_wiring.ts');
+  bindTodoSyncHooks({ rerender: () => {}, isShown: () => false, toast: (m) => toasts.push(m) });
+  store.failKeys.add(HOME_KEY);
+  board.failAfter = 1; // the sync write succeeds, the put-back fails
+  await runTodoSync();
+  store.failKeys.clear();
+  assert.match(toasts.at(-1) ?? '', /could not be put back/);
+  assert.deepEqual(board.rows().sort(), ['New', 'Task']);
+  board.failAfter = Infinity;
+  await runTodoSync();
+  assert.deepEqual(loadHomeHubState().todos.map((t) => t.text).sort(), ['New', 'Task']);
+  assert.deepEqual(board.rows().sort(), ['New', 'Task']);
 });

@@ -4,6 +4,7 @@ import {
   getActiveMountCtx,
   loadSuiteState,
   refreshActiveMountIfConnected,
+  refreshActiveMountUnlessEditing,
   saveSuiteState,
 } from './knowledge_state';
 import type { AnkiCardExtraMeta, DbCellValue, ResearchDatabase, VaultNote } from './knowledge_types';
@@ -513,15 +514,17 @@ export function writeNotionDatabase(db: ResearchDatabase): boolean {
   const state = loadSuiteState();
   const dbs = state.notion.databases;
   const idx = dbs.findIndex((d) => d.id === db.id);
-  const before = idx >= 0 ? dbs[idx] : null;
-  if (idx >= 0) dbs[idx] = db;
+  // Update the existing object in place, so an open Notion view keeps editing the live database.
+  const target = idx >= 0 ? dbs[idx] : null;
+  const before = target ? (JSON.parse(JSON.stringify(target)) as ResearchDatabase) : null;
+  if (target) Object.assign(target, JSON.parse(JSON.stringify(db)) as ResearchDatabase);
   else dbs.push(db);
   if (!saveSuiteState(state)) {
-    if (before) dbs[idx] = before;
+    if (target && before) Object.assign(target, before);
     else dbs.splice(dbs.indexOf(db), 1);
     return false;
   }
-  refreshActiveMountIfConnected();
+  refreshActiveMountUnlessEditing();
   return true;
 }
 
@@ -538,7 +541,7 @@ export function deleteNotionDatabase(id: string): boolean {
     state.notion.activeDbId = prevActive;
     return false;
   }
-  refreshActiveMountIfConnected();
+  refreshActiveMountUnlessEditing();
   return true;
 }
 

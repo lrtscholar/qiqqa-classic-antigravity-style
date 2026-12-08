@@ -307,3 +307,14 @@ test('a board missing Task or Status is not usable for sync', () => {
   assert.ok(boardIsUsable(db));
   assert.ok(!boardIsUsable({ properties: db.properties.filter((p) => p.id !== 'status') }));
 });
+
+test('a first link where both sides already differ keeps Home and records the board value', () => {
+  const res = syncTodosWithBoard(
+    [todo('td-a', 'Home words')],
+    [row('td-a', { title: 'Board words', status: 'To Do', priority: 'Medium' })],
+    on(),
+    NOW
+  );
+  assert.equal(res.rows[0].cells.title, 'Home words');
+  assert.deepEqual(res.state.conflicts.map((c) => [c.field, c.boardValue]), [['title', 'Board words']]);
+});

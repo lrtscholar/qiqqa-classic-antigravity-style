@@ -1270,6 +1270,7 @@ button.q-hyperlink {
   min-width: 0;
   position: relative;
   overflow: auto;
+  scrollbar-gutter: stable;
   background: linear-gradient(180deg, var(--q-base), var(--q-verydark));
   padding: 16px;
 }
@@ -2703,13 +2704,21 @@ button.q-hyperlink {
 .q-heat-days summary {
   cursor: pointer;
   color: var(--q-muted);
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+}
+.q-heat-days-scroll {
+  margin-top: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.q-heat-days-scroll:focus-visible {
+  outline: 2px solid var(--q-link);
+  outline-offset: 2px;
 }
 .q-heat-days table {
-  margin-top: 4px;
   border-collapse: collapse;
-  max-height: 180px;
-  display: block;
-  overflow-y: auto;
 }
 .q-heat-days caption {
   text-align: left;

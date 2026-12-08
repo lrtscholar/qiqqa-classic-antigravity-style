@@ -468,7 +468,7 @@ export function renderWriterSubSuite(
             </label>
           </div>
           <div class="aos-muted" style="margin-bottom:5px;">${tplMeta.summary}</div>
-          <textarea class="aos-ms-editor" id="aos-w-body-ta" spellcheck="true">${w.bodyMarkdown}</textarea>
+          <textarea class="aos-ms-editor" id="aos-w-body-ta" aria-label="Manuscript body (Markdown)" spellcheck="true">${w.bodyMarkdown}</textarea>
         </div>
 
         <!-- Visual KaTeX Equation Builder Palette -->
@@ -489,7 +489,7 @@ export function renderWriterSubSuite(
           </div>
           <input class="aos-input" id="aos-w-ktex-in" aria-label="LaTeX equation source" style="width:100%;font-family:monospace;margin-bottom:8px;" value="${w.katexDraft}" />
           <div id="aos-w-ktex-prev" style="padding:8px;background:var(--q-surface);border-radius:6px;text-align:center;overflow-x:auto;">
-            ${rawHtml(safeRenderKatex(w.katexDraft, true))}
+            ${safeRenderKatex(w.katexDraft, true)}
           </div>
         </div>
 
@@ -719,13 +719,13 @@ export function renderWriterSubSuite(
       const tex = btn.dataset.ktex ?? '';
       w.katexDraft = tex;
       if (ktexIn) ktexIn.value = tex;
-      if (ktexPrev) setHtml(ktexPrev, rawHtml(safeRenderKatex(tex, true)));
+      if (ktexPrev) setHtml(ktexPrev, safeRenderKatex(tex, true));
       saveState(state);
     });
   });
   ktexIn?.addEventListener('input', () => {
     w.katexDraft = ktexIn.value;
-    if (ktexPrev) setHtml(ktexPrev, rawHtml(safeRenderKatex(w.katexDraft, true)));
+    if (ktexPrev) setHtml(ktexPrev, safeRenderKatex(w.katexDraft, true));
     saveState(state);
   });
   stage.querySelector<HTMLButtonElement>('#aos-w-ins-eq')?.addEventListener('click', () => {

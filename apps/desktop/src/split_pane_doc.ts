@@ -11,7 +11,7 @@ import {
 import { renderEpubChapterHtml } from './epub_reader';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
 import { type SplitPaneConfig, type SplitWorkspaceHostCtx } from './split_workspace_state';
-import { escapeHtml } from './html_util';
+import { html, rawHtml, setHtml } from './html_util';
 
 export function mountDocSplitPane(
   controlsEl: HTMLElement,
@@ -25,21 +25,21 @@ export function mountDocSplitPane(
     const doc = ctx.docs.find((d) => d.id === pane.docId) || ctx.docs[0];
     if (!doc) {
       controlsEl.innerHTML = '';
-      bodyEl.innerHTML = `<div style="padding:24px;color:var(--ink-muted);font-size:13px;">Import a PDF or EPUB in the Library tab to open it here.</div>`;
+      setHtml(bodyEl, html`<div style="padding:24px;color:var(--ink-muted);font-size:13px;">Import a PDF or EPUB in the Library tab to open it here.</div>`);
       return;
     }
     pane.docId = doc.id;
     const total = Math.max(1, doc.page_or_spine_cnt || 1);
     pane.page = Math.max(1, Math.min(total, pane.page));
 
-    controlsEl.innerHTML = `
+    setHtml(controlsEl, html`
       <select class="inline-select" data-doc-sel style="max-width:190px;">
         ${ctx.docs
           .map(
             (d) =>
-              `<option value="${escapeHtml(d.id)}" ${d.id === doc.id ? 'selected' : ''}>[${d.doc_kind.toUpperCase()}] ${escapeHtml(d.title.slice(0, 32))}</option>`
+              html`<option value="${d.id}" ${d.id === doc.id ? 'selected' : ''}>[${d.doc_kind.toUpperCase()}] ${d.title.slice(0, 32)}</option>`
           )
-          .join('')}
+          }
       </select>
       <button class="btn" data-dprev aria-label="Previous page" title="Previous page">←</button>
       <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));min-width:54px;text-align:center;" data-dpagelbl>p.${pane.page}/${total}</span>
@@ -49,7 +49,7 @@ export function mountDocSplitPane(
       <button class="btn" data-dzin aria-label="Zoom in" title="Zoom in">+</button>
       <button class="btn" data-drefs title="Jump to this document's References / Bibliography section">Refs</button>
       <button class="btn" data-dclone title="Open this same document in the next pane jumped to References">Clone Refs →</button>
-    `;
+    `);
 
     controlsEl.querySelector<HTMLSelectElement>('[data-doc-sel]')?.addEventListener('change', (e) => {
       pane.docId = (e.target as HTMLSelectElement).value;
@@ -139,11 +139,11 @@ export function mountDocSplitPane(
           chCfi = ch.cfi_prefix;
         }
       }
-      bodyEl.innerHTML = `
+      setHtml(bodyEl, html`
         <div class="split-doc-scroll">
           <div class="paper-sheet" style="margin:10px auto;">
-            <div class="eyebrow">${escapeHtml(doc.title)} · ${escapeHtml(doc.authors_display)} · Ch.${pane.page}/${total}</div>
-            ${renderEpubChapterHtml(
+            <div class="eyebrow">${doc.title} · ${doc.authors_display} · Ch.${pane.page}/${total}</div>
+            ${rawHtml(renderEpubChapterHtml(
               {
                 spine_index: pane.page - 1,
                 href: `ch${pane.page}.xhtml`,
@@ -156,20 +156,20 @@ export function mountDocSplitPane(
                 fontSizePx: Math.round(16 * pane.zoom),
                 lineHeight: 1.72,
               }
-            )}
+            ))}
           </div>
-        </div>`;
+        </div>`);
       return;
     }
 
     if (doc.content_blake3 && isTauriRuntime()) {
-      bodyEl.innerHTML = `
+      setHtml(bodyEl, html`
         <div class="split-doc-scroll" style="text-align:center;">
           <div class="pdf-page-frame" style="margin:10px auto;">
             <canvas class="pdf-canvas-el" data-pdf-canvas></canvas>
             <div class="pdf-text-layer" data-pdf-text></div>
           </div>
-        </div>`;
+        </div>`);
       const canvas = bodyEl.querySelector<HTMLCanvasElement>('[data-pdf-canvas]');
       const textHost = bodyEl.querySelector<HTMLElement>('[data-pdf-text]');
       if (canvas) {
@@ -185,24 +185,24 @@ export function mountDocSplitPane(
             textLayerHost: textHost,
           });
         } catch {
-          bodyEl.innerHTML = `<div class="paper-sheet" style="margin:14px auto;"><h2>${escapeHtml(doc.title)}</h2><p>${escapeHtml(doc.abstract_text)}</p></div>`;
+          setHtml(bodyEl, html`<div class="paper-sheet" style="margin:14px auto;"><h2>${doc.title}</h2><p>${doc.abstract_text}</p></div>`);
         }
       }
       return;
     }
 
-    bodyEl.innerHTML = `
+    setHtml(bodyEl, html`
       <div class="split-doc-scroll">
         <div class="paper-sheet" style="margin:12px auto;font-size:${Math.round(14.5 * pane.zoom)}px;">
-          <div class="eyebrow">${escapeHtml(doc.venue)} · ${doc.year} · @${escapeHtml(doc.citekey)} · Page ${pane.page}/${total}</div>
-          <h1 style="font-size:20px;">${escapeHtml(doc.title)}</h1>
-          <div class="authors">${escapeHtml(doc.authors_display)}</div>
-          <p>${escapeHtml(doc.abstract_text)}</p>
+          <div class="eyebrow">${doc.venue} · ${doc.year} · @${doc.citekey} · Page ${pane.page}/${total}</div>
+          <h1 style="font-size:20px;">${doc.title}</h1>
+          <div class="authors">${doc.authors_display}</div>
+          <p>${doc.abstract_text}</p>
           <p style="font-size:12px;color:var(--ink-muted);border-top:1px solid var(--border-hairline);padding-top:10px;">
             Import or attach a local PDF/EPUB file to stream high-DPI pages and selectable text layers directly inside this split pane.
           </p>
         </div>
-      </div>`;
+      </div>`);
   };
 
   void renderDoc();
