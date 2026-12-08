@@ -36,12 +36,19 @@ export { KNOWLEDGE_SUITE_FEATURE_CATALOG };
 
 export type ZettelStatus = 'seedling' | 'budding' | 'evergreen' | 'literature' | 'log';
 
+/** A user-defined frontmatter property value (Obsidian "Properties": text, list, number, checkbox, date). */
+export type VaultPropType = 'text' | 'list' | 'number' | 'checkbox' | 'date';
+export type VaultPropValue = string | number | boolean | string[];
+
 export interface VaultNoteFrontmatter {
   tags: string[];
   aliases: string[];
   status: ZettelStatus;
   citekey: string;
   docId?: string;
+  /** Extra typed properties beyond the built-in ones, in display order. */
+  props?: Record<string, VaultPropValue>;
+  propTypes?: Record<string, VaultPropType>;
 }
 
 export interface VaultNote {
@@ -53,6 +60,8 @@ export interface VaultNote {
   body: string;
   createdAt: string;
   updatedAt: string;
+  /** Id of the same note in the desktop SQLite store (kept in step so graph backlinks work). */
+  nativeId?: string;
 }
 
 export interface JsonCanvasNode {
@@ -84,6 +93,8 @@ export interface JsonCanvasEdge {
 export interface JsonCanvasBoard {
   id: string;
   title: string;
+  /** Id of the same board in the desktop SQLite store (the classic Brainstorm board). */
+  nativeId?: string;
   nodes: JsonCanvasNode[];
   edges: JsonCanvasEdge[];
 }
@@ -123,7 +134,23 @@ export type DbPropertyType =
   | 'checkbox'
   | 'rating'
   | 'paper_relation'
-  | 'formula';
+  | 'formula'
+  | 'text'
+  | 'relation'
+  | 'rollup';
+
+/** How a rollup summarises the related rows' values (Notion's rollup "Calculate" menu). */
+export type DbRollupFn =
+  | 'show'
+  | 'count'
+  | 'count_values'
+  | 'sum'
+  | 'avg'
+  | 'min'
+  | 'max'
+  | 'percent_checked'
+  | 'earliest'
+  | 'latest';
 
 export type DbAggregationKind = 'none' | 'count' | 'sum' | 'avg' | 'min' | 'max' | 'percent_done';
 
@@ -134,6 +161,14 @@ export interface DbPropertyDef {
   options?: string[];
   formulaExpr?: string;
   aggregation?: DbAggregationKind;
+  /** relation: the database whose rows this property links to (cell value = row ids). */
+  relationDbId?: string;
+  /** relation: the paired property on the other database that mirrors this one (two-way). */
+  relationReversePropId?: string;
+  /** rollup: which relation property to follow, which property to read there, and how to summarise. */
+  rollupRelationPropId?: string;
+  rollupTargetPropId?: string;
+  rollupFn?: DbRollupFn;
 }
 
 export type DbCellValue = string | number | boolean | string[] | null;
@@ -195,6 +230,8 @@ export interface ResearchDatabase {
   filters: DbFilterRule[];
   sorts: DbSortRule[];
   searchQuery: string;
+  /** Kanban work-in-progress limits: group-by property id -> column option -> max cards. */
+  wipLimits?: Record<string, Record<string, number>>;
 }
 
 export interface NotionSuiteState {
@@ -235,6 +272,12 @@ export interface AnkiCardExtraMeta {
   hideAllGuessOne?: boolean;
   createdAtMs: number;
   lastReviewMs?: number;
+  /** Anki "type in the answer": the learner types the back before revealing it. */
+  typeAnswer?: boolean;
+  /** Anki note id once the card has been sent to or pulled from Anki through AnkiConnect. */
+  ankiNoteId?: number;
+  /** Anki note modification time (seconds) at the last AnkiConnect sync, to detect edits made in Anki. */
+  ankiMod?: number;
 }
 
 export interface AnkiUndoSnapshot {

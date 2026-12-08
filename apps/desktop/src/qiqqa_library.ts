@@ -7,6 +7,7 @@
 //   CheckBox multi-select, Theme Swatch, Hover Preview Popup, Right-Click LibraryCatalogPopup)
 // - Right CollapsibleRegion (300px): DocumentMetadataControlsPanel (Properties | Annotations | Preview)
 //   OR MultipleDocumentsSelectedPanel when 2+ documents are checked!
+import { DOC_IDS_MIME } from './drag_mime';
 import type { DocRecord, ExpeditionThemeDto, GroundedExcerptDto, LibraryRecord } from './bridge';
 import {
   loadSmartCollections,
@@ -496,6 +497,18 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     rowEl.addEventListener('dblclick', () => {
       removeHoverPopup();
       ctx.onOpenDocTab(id);
+    });
+    // Rows drag onto a canvas board, a note or any drop target that reads DOC_IDS_MIME; a checked
+    // row carries every checked document.
+    rowEl.draggable = true;
+    rowEl.addEventListener('dragstart', (ev) => {
+      if (!ev.dataTransfer) return;
+      removeHoverPopup();
+      const ids = checkedSet.has(id) && f.checkedDocIds.length > 1 ? [...f.checkedDocIds] : [id];
+      const keys = ids.map((x) => ctx.allDocs.find((d) => d.id === x)).filter((d) => d !== undefined).map((d) => `[[@${d.citekey || d.id}]]`);
+      ev.dataTransfer.setData(DOC_IDS_MIME, JSON.stringify(ids));
+      ev.dataTransfer.setData('text/plain', keys.join(' '));
+      ev.dataTransfer.effectAllowed = 'copy';
     });
     rowEl.addEventListener('contextmenu', (ev) => {
       ev.preventDefault();

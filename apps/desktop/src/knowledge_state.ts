@@ -1,5 +1,6 @@
 // Loading and saving the knowledge suites' state in localStorage, with recovery of unreadable data.
 import { createDefaultState } from './knowledge_seed';
+import { purgeUntouchedSamples } from './knowledge_sample_purge';
 import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
 import type { KnowledgeSuiteCtx, PersistedKnowledgeSuitesState } from './knowledge_types';
 
@@ -46,17 +47,19 @@ export function loadSuiteState(): PersistedKnowledgeSuitesState {
           Array.isArray(parsed.anki?.decks) && parsed.anki.decks.length > 0
             ? parsed.anki.decks
             : fallback.anki.decks,
-        // An empty list is the user's choice (everything deleted); only a missing list gets the samples.
+        // An empty list is the user's choice (everything deleted); only a missing list gets the empty defaults.
         cards: Array.isArray(parsed.anki?.cards) ? parsed.anki.cards : fallback.anki.cards,
         cardMeta: parsed.anki?.cardMeta ?? fallback.anki.cardMeta,
         reviewHistoryByDay: parsed.anki?.reviewHistoryByDay ?? fallback.anki.reviewHistoryByDay,
       },
     };
     cachedSuiteState = merged;
+    // Older releases filled new profiles with made-up samples; drop the ones the user never touched.
+    if (purgeUntouchedSamples(merged) > 0) saveSuiteState(merged);
     return merged;
   } catch {
-    // Never let the sample state silently replace unreadable data: keep a copy first, or lock the
-    // key so the samples are never saved over it.
+    // Never let the empty defaults silently replace unreadable data: keep a copy first, or lock the
+    // key so the defaults are never saved over it.
     preserveUnreadable(STORAGE_KEY, 'Obsidian, Notion and Anki data');
     cachedSuiteState = fallback;
     return fallback;

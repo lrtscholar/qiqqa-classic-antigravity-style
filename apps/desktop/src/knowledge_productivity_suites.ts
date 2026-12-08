@@ -179,7 +179,7 @@ export function renderKnowledgeProductivitySuiteTab(
       <!-- Active Sub-Suite Body -->
       <div class="fks-body" id="fks-subsuite-host"></div>
       <footer class="fks-affiliation-note">
-        <strong>Sample data:</strong> the starting notes, database rows and cards are made-up examples; edit or delete them. These are Folio Studio's own tools, compatible with Obsidian Markdown, Notion-style databases and Anki decks, and are not affiliated with or endorsed by Obsidian, Notion, AFFiNE or Anki.
+        These are Folio Studio's own tools, compatible with Obsidian Markdown, Notion-style databases and Anki decks, and are not affiliated with or endorsed by Obsidian, Notion, AFFiNE or Anki.
       </footer>
     </div>
   `;

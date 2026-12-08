@@ -18,6 +18,8 @@ import type {
   ZettelStatus,
 } from './knowledge_types';
 import { escapeHtml, todayIsoDate, triggerTextDownload } from './knowledge_util';
+import { newId } from './new_id';
+import { NOTE_ID_MIME } from './knowledge_canvas_drop';
 import type { UnlinkedMentionHit } from './knowledge_markdown';
 
 export function wireObsidianVaultControls({
@@ -171,6 +173,16 @@ export function wireObsidianVaultControls({
 
   // Select note from tree
   host.querySelectorAll<HTMLElement>('[data-obs-select-note]').forEach((el) => {
+    // Notes drag onto a canvas board as note cards (Obsidian: drag a file from the explorer).
+    el.draggable = true;
+    el.addEventListener('dragstart', (ev) => {
+      const id = el.dataset.obsSelectNote ?? '';
+      const note = obs.notes.find((n) => n.id === id);
+      if (!ev.dataTransfer || !note) return;
+      ev.dataTransfer.setData(NOTE_ID_MIME, id);
+      ev.dataTransfer.setData('text/plain', `[[${note.title}]]`);
+      ev.dataTransfer.effectAllowed = 'copy';
+    });
     el.addEventListener('click', () => {
       const id = el.dataset.obsSelectNote;
       if (id) {
@@ -619,15 +631,33 @@ export function wireObsidianExportImport({
   });
 
   host.querySelector('#obs-import-bundle')?.addEventListener('click', () => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = '.md,.markdown,.txt';
-    input.addEventListener('change', async () => {
-      const file = input.files?.[0];
-      if (!file) return;
+    pickAndImportMarkdown({ ctx, obs, rerender, state });
+  });
+}
+
+/** Lets the user pick Markdown files or a vault bundle and adds every note in them to the vault. */
+export function pickAndImportMarkdown({
+  ctx,
+  obs,
+  rerender,
+  state,
+}: {
+  ctx: KnowledgeSuiteCtx;
+  obs: ObsidianVaultState;
+  rerender: () => void;
+  state: PersistedKnowledgeSuitesState;
+}): void {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.multiple = true;
+  input.accept = '.md,.markdown,.txt';
+  input.addEventListener('change', async () => {
+    const files = Array.from(input.files ?? []);
+    if (files.length === 0) return;
+    let imported = 0;
+    for (const file of files) {
       const raw = await file.text();
       const chunks = raw.split(/<!-- === FOLIO_VAULT_DIVIDER === -->/g);
-      let imported = 0;
       for (const chunk of chunks) {
         const trimmedChunk = chunk.trim();
         if (!trimmedChunk) continue;
@@ -636,19 +666,21 @@ export function wireObsidianExportImport({
         const mdContent = folderMatch ? folderMatch[2] : trimmedChunk;
         if (!obs.folders.includes(folder)) obs.folders.push(folder);
         const note = buildObsidianNoteFromTemplate('zettel', ctx.docs);
+        note.id = newId('note');
         note.folder = folder;
         note.title = file.name.replace(/\.(md|markdown|txt)$/i, '');
+        note.frontmatter = { tags: [], aliases: [], status: 'seedling', citekey: '' };
         applyRawYamlFrontmatterToNote(note, mdContent);
         obs.notes.unshift(note);
         obs.activeNoteId = note.id;
         imported++;
       }
-      saveSuiteState(state);
-      ctx.onToast(`Imported ${imported} Markdown note(s) into Vault.`);
-      rerender();
-    });
-    input.click();
+    }
+    saveSuiteState(state);
+    ctx.onToast(`Imported ${imported} Markdown note${imported === 1 ? '' : 's'} into the vault.`);
+    rerender();
   });
+  input.click();
 }
 
 export function wireObsidianGraphControls({
