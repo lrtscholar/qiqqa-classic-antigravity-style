@@ -290,15 +290,15 @@ export function renderSlidesSubSuite(
   const paceLabel = paceRatio > 1 ? 'OVER PACE' : paceRatio > 0.82 ? 'WRAP UP' : 'ON PACE';
 
   setHtml(host, html`
-    <div class="aos-toolbar" style="justify-content:space-between;">
-      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+    <div class="is-a562f4f aos-toolbar">
+      <div class="is-8360799">
         <strong>Blueprint:</strong>
         <button class="aos-btn aos-btn-sm ${s.viewMode === 'deck' && s.presetId === 'conf_12' ? 'aos-btn-primary' : ''}" data-sgen="conf_12">12-Slide Conference Talk</button>
         <button class="aos-btn aos-btn-sm ${s.viewMode === 'deck' && s.presetId === 'jmp_seminar' ? 'aos-btn-primary' : ''}" data-sgen="jmp_seminar">Job Market Paper Seminar</button>
         <button class="aos-btn aos-btn-sm ${s.viewMode === 'deck' && s.presetId === 'thesis_defense' ? 'aos-btn-primary' : ''}" data-sgen="thesis_defense">Thesis Defense</button>
         <button class="aos-btn aos-btn-sm ${s.viewMode === 'poster' ? 'aos-btn-primary' : ''}" data-sgen="poster_3col">3-Column Research Poster</button>
       </div>
-      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+      <div class="is-8360799">
         <label class="aos-muted">Theme:</label>
         <select class="aos-select" id="aos-s-theme">
           <option value="looseleaf_paper" ${s.themeId === 'looseleaf_paper' ? 'selected' : ''}>Looseleaf Parchment</option>
@@ -312,8 +312,8 @@ export function renderSlidesSubSuite(
     </div>
 
     <!-- Presenter Rehearsal Timer Bar -->
-    <div class="aos-toolbar" style="justify-content:space-between;">
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+    <div class="is-a562f4f aos-toolbar">
+      <div class="is-532f7c9">
         <strong>Rehearsal Timer:</strong>
         <button class="aos-btn aos-btn-sm ${rehearsalRunning ? 'aos-btn-primary' : ''}" id="aos-s-timer-toggle">${rehearsalRunning ? 'Pause' : 'Start Rehearsal'}</button>
         <button class="aos-btn aos-btn-sm" id="aos-s-timer-lap" title="Record lap time on current slide & advance">Next Slide Lap →</button>
@@ -414,7 +414,7 @@ export function renderSlidesSubSuite(
   if (s.viewMode === 'poster') {
     const p = s.poster;
     setHtml(mainArea, html`
-      <div style="margin-bottom:12px;">
+      <div class="is-da12f28">
         ${rawHtml(renderPosterMarkup(p, ctx.docs))}
       </div>
       <div class="aos-card">
@@ -422,17 +422,17 @@ export function renderSlidesSubSuite(
           <span>Edit 3-Column Academic Research Poster Content</span>
           <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-p-exp-html">Export Printable Poster .html</button>
         </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;">
-          <label>Poster Title<br/><input class="aos-input" style="width:100%" data-pfield="title" value="${p.title}"/></label>
-          <label>Authors<br/><input class="aos-input" style="width:100%" data-pfield="authors" value="${p.authors}"/></label>
-          <label>Institution<br/><input class="aos-input" style="width:100%" data-pfield="institution" value="${p.institution}"/></label>
-          <label>Conference &amp; Board #<br/><input class="aos-input" style="width:100%" data-pfield="conference" value="${p.conference}"/></label>
-          <label>Col 1: Motivation<br/><textarea class="aos-textarea" rows="3" style="width:100%" data-pfield="col1Intro">${p.col1Intro}</textarea></label>
-          <label>Col 1: Theory (@citekey)<br/><textarea class="aos-textarea" rows="3" style="width:100%" data-pfield="col1Theory">${p.col1Theory}</textarea></label>
-          <label>Col 2: Data &amp; Design<br/><textarea class="aos-textarea" rows="3" style="width:100%" data-pfield="col2Method">${p.col2Method}</textarea></label>
-          <label>Col 2: KaTeX Equation<br/><textarea class="aos-textarea" rows="3" style="width:100%;font-family:monospace;" data-pfield="col2EquationTex">${p.col2EquationTex}</textarea></label>
-          <label>Col 3: Empirical Results<br/><textarea class="aos-textarea" rows="3" style="width:100%" data-pfield="col3Results">${p.col3Results}</textarea></label>
-          <label>Col 3: Takeaways<br/><textarea class="aos-textarea" rows="3" style="width:100%" data-pfield="col3Takeaways">${p.col3Takeaways}</textarea></label>
+        <div class="is-7339cc1">
+          <label>Poster Title<br/><input class="is-0466783 aos-input" data-pfield="title" value="${p.title}"/></label>
+          <label>Authors<br/><input class="is-0466783 aos-input" data-pfield="authors" value="${p.authors}"/></label>
+          <label>Institution<br/><input class="is-0466783 aos-input" data-pfield="institution" value="${p.institution}"/></label>
+          <label>Conference &amp; Board #<br/><input class="is-0466783 aos-input" data-pfield="conference" value="${p.conference}"/></label>
+          <label>Col 1: Motivation<br/><textarea class="is-0466783 aos-textarea" rows="3" data-pfield="col1Intro">${p.col1Intro}</textarea></label>
+          <label>Col 1: Theory (@citekey)<br/><textarea class="is-0466783 aos-textarea" rows="3" data-pfield="col1Theory">${p.col1Theory}</textarea></label>
+          <label>Col 2: Data &amp; Design<br/><textarea class="is-0466783 aos-textarea" rows="3" data-pfield="col2Method">${p.col2Method}</textarea></label>
+          <label>Col 2: KaTeX Equation<br/><textarea class="is-c150871 aos-textarea" rows="3" data-pfield="col2EquationTex">${p.col2EquationTex}</textarea></label>
+          <label>Col 3: Empirical Results<br/><textarea class="is-0466783 aos-textarea" rows="3" data-pfield="col3Results">${p.col3Results}</textarea></label>
+          <label>Col 3: Takeaways<br/><textarea class="is-0466783 aos-textarea" rows="3" data-pfield="col3Takeaways">${p.col3Takeaways}</textarea></label>
         </div>
       </div>
     `);
@@ -458,22 +458,22 @@ export function renderSlidesSubSuite(
   // --- Deck Studio Mode ---
   if (!curSlide) return;
   setHtml(mainArea, html`
-    <div style="display:grid;grid-template-columns:230px minmax(0,1fr);gap:12px;align-items:start;">
+    <div class="is-74f4f4f">
       <!-- Left Slide Sorter -->
-      <div class="aos-card" style="padding:8px;">
-        <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px;">
+      <div class="is-e2c960f aos-card">
+        <div class="is-2995d27">
           <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-s-add">+ Slide</button>
           <button class="aos-btn aos-btn-sm" id="aos-s-dup">Dup</button>
           <button class="aos-btn aos-btn-sm" id="aos-s-up" aria-label="Move slide up" title="Move slide up">↑</button>
           <button class="aos-btn aos-btn-sm" id="aos-s-dn" aria-label="Move slide down" title="Move slide down">↓</button>
           <button class="aos-btn aos-btn-sm" id="aos-s-del">Del</button>
         </div>
-        <div style="display:flex;flex-direction:column;gap:5px;max-height:540px;overflow-y:auto;">
+        <div class="is-2c57cf0">
           ${s.slides
             .map(
               (sl, idx) => html`
             <button class="aos-btn" data-sidx="${idx}" style="justify-content:space-between;text-align:left;${idx === s.activeSlideIndex ? 'border-color:var(--q-link);background:color-mix(in srgb, var(--q-link) 16%, var(--q-surface));font-weight:700;' : ''}">
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${idx + 1}. ${sl.title.slice(0, 22)}</span>
+              <span class="is-fb7680b">${idx + 1}. ${sl.title.slice(0, 22)}</span>
               <span class="aos-muted">${sl.targetSec}s</span>
             </button>`
             )
@@ -483,14 +483,14 @@ export function renderSlidesSubSuite(
 
       <!-- Right Live Canvas & Slide Editor -->
       <div>
-        <div class="aos-slide-stage aos-slide-theme-${s.themeId}" style="margin-bottom:12px;">
+        <div class="is-da12f28 aos-slide-stage aos-slide-theme-${s.themeId}">
           ${renderSingleSlideCanvasHtml(curSlide, s.activeSlideIndex, s.slides.length, s.slides, ctx.docs)}
         </div>
 
         <div class="aos-card">
           <div class="aos-card-title">
             <span>Slide ${s.activeSlideIndex + 1} Inspector &amp; Speaker Notes</span>
-            <div style="display:flex;gap:6px;align-items:center;">
+            <div class="is-25b5288">
               <label class="aos-muted">Layout:
                 <select class="aos-select" id="aos-sl-layout">
                   <option value="title" ${curSlide.layout === 'title' ? 'selected' : ''}>Title Slide</option>
@@ -502,39 +502,39 @@ export function renderSlidesSubSuite(
                 </select>
               </label>
               <label class="aos-muted">Target Sec:
-                <input type="number" class="aos-input" id="aos-sl-sec" style="width:68px;" value="${curSlide.targetSec}" />
+                <input type="number" class="is-92670e9 aos-input" id="aos-sl-sec" value="${curSlide.targetSec}" />
               </label>
             </div>
           </div>
 
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
-            <label>Slide Title<br/><input class="aos-input" id="aos-sl-title" style="width:100%" value="${curSlide.title}"/></label>
-            <label>Subtitle / Takeaway Header<br/><input class="aos-input" id="aos-sl-sub" style="width:100%" value="${curSlide.subtitle}"/></label>
+          <div class="is-2a51d0f">
+            <label>Slide Title<br/><input class="is-0466783 aos-input" id="aos-sl-title" value="${curSlide.title}"/></label>
+            <label>Subtitle / Takeaway Header<br/><input class="is-0466783 aos-input" id="aos-sl-sub" value="${curSlide.subtitle}"/></label>
           </div>
 
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+          <div class="is-2a51d0f">
             <label>Primary Bullets (one per line; supports <code>$math$</code> &amp; <code>@citekey</code>)<br/>
-              <textarea class="aos-textarea" id="aos-sl-bullets" rows="4" style="width:100%">${curSlide.bullets.join('\n')}</textarea>
+              <textarea class="is-0466783 aos-textarea" id="aos-sl-bullets" rows="4">${curSlide.bullets.join('\n')}</textarea>
             </label>
             ${
               curSlide.layout === 'two_col'
                 ? html`<label>Right Column Title &amp; Bullets<br/>
-                    <input class="aos-input" id="aos-sl-rtitle" style="width:100%;margin-bottom:4px;" value="${curSlide.rightColTitle}"/>
-                    <textarea class="aos-textarea" id="aos-sl-rbullets" rows="3" style="width:100%">${curSlide.rightColBullets.join('\n')}</textarea>
+                    <input class="is-17ddae7 aos-input" id="aos-sl-rtitle" value="${curSlide.rightColTitle}"/>
+                    <textarea class="is-0466783 aos-textarea" id="aos-sl-rbullets" rows="3">${curSlide.rightColBullets.join('\n')}</textarea>
                   </label>`
                 : curSlide.layout === 'equation'
                   ? html`<label>KaTeX Display Equation &amp; Intuition Note<br/>
-                      <input class="aos-input" id="aos-sl-eq" style="width:100%;font-family:monospace;margin-bottom:4px;" value="${curSlide.equationTex}"/>
-                      <textarea class="aos-textarea" id="aos-sl-eqcap" rows="3" style="width:100%">${curSlide.equationCaption}</textarea>
+                      <input class="is-b4ee483 aos-input" id="aos-sl-eq" value="${curSlide.equationTex}"/>
+                      <textarea class="is-0466783 aos-textarea" id="aos-sl-eqcap" rows="3">${curSlide.equationCaption}</textarea>
                     </label>`
                   : html`<label>Speaker Notes &amp; Delivery Cues<br/>
-                      <textarea class="aos-textarea" id="aos-sl-notes" rows="4" style="width:100%">${curSlide.speakerNotes}</textarea>
+                      <textarea class="is-0466783 aos-textarea" id="aos-sl-notes" rows="4">${curSlide.speakerNotes}</textarea>
                     </label>`
             }
           </div>
           ${
             curSlide.layout === 'two_col' || curSlide.layout === 'equation'
-              ? html`<label>Speaker Notes<br/><textarea class="aos-textarea" id="aos-sl-notes" rows="2" style="width:100%">${curSlide.speakerNotes}</textarea></label>`
+              ? html`<label>Speaker Notes<br/><textarea class="is-0466783 aos-textarea" id="aos-sl-notes" rows="2">${curSlide.speakerNotes}</textarea></label>`
               : ''
           }
         </div>

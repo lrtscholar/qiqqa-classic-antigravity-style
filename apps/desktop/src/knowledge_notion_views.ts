@@ -154,7 +154,7 @@ export function renderNotionViewBodyHtml({
         ? visibleRows.filter((r) => String(r.cells[activeDateProp.id] ?? '').slice(0, 10) === iso)
         : [];
       const isToday = iso === todayIsoDate();
-      dayCells += `<div class="fks-cal-cell" style="${isToday ? 'border-color:var(--q-link);box-shadow:inset 0 0 0 1px var(--q-link);' : ''}">
+      dayCells += `<div class="fks-cal-cell${isToday ? ' is-today' : ''}">
         <div class="is-2a0d861">
           <span>${day} ${isToday ? '· Today' : ''}</span>
           <button aria-label="Add entry on ${escapeHtml(iso)}" class="fks-btn fks-btn-xs" data-cal-add-date="${iso}" title="Add Entry on ${iso}">+</button>
@@ -385,7 +385,7 @@ export function renderNotionPeekDrawerHtml({
             .map(
               (item) => `<div class="is-ae4c434">
                 <input type="checkbox" data-peek-chk="${escapeHtml(item.id)}" ${item.done ? 'checked' : ''} />
-                <span style="flex:1;${item.done ? 'text-decoration:line-through;opacity:0.7;' : ''}">${escapeHtml(item.text)}</span>
+                <span class="fks-chk-text${item.done ? ' is-done' : ''}">${escapeHtml(item.text)}</span>
                 <button class="fks-btn fks-btn-xs" data-peek-del-chk="${escapeHtml(item.id)}" aria-label="Remove checklist item" title="Remove checklist item">×</button>
               </div>`
             )

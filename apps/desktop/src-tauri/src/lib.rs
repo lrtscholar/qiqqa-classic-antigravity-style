@@ -76,6 +76,8 @@ fn mime_for_ext(ext: &str) -> &'static str {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // External http(s) links open in the default browser; the capability limits the scope.
+        .plugin(tauri_plugin_opener::init())
         .register_uri_scheme_protocol("studio-pdf", |ctx, request| {
             // Supports:
             //   studio-pdf://localhost/tile/<doc_id>/<page_1based> -> Crisp offline SVG page tile

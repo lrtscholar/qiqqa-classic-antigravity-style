@@ -15,7 +15,7 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
   ensureShelf3dGalaxyStyles();
   stopAutoTourFor(container);
   const state = loadState();
-  container.innerHTML = '';
+  container.replaceChildren();
 
   const docs = ctx.docs.map((d) => effectiveDoc(d, state));
   const rawById = new Map(ctx.docs.map((d) => [d.id, d]));

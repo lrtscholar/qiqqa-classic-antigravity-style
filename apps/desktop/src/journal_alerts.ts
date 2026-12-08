@@ -4,6 +4,7 @@
 // Year, Citations, Starred, Unread, Author Watchlist) selects instantaneously (< 1ms, 0 network calls)
 // among already-downloaded articles & references!
 
+import { openExternal } from './open_external';
 import type { DocRecord } from './bridge';
 import { icon } from './icons';
 import { copyTextReporting } from './copy_text';
@@ -847,7 +848,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
         saveJournalAlertsState(st);
         cb.onBadgeChanged?.();
         const url = `${cb.ezProxyPrefix || ''}${doiUrl(doi)}`;
-        window.open(url, '_blank', 'noopener,noreferrer');
+        void openExternal(url);
         renderInstant();
       })
     );

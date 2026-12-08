@@ -56,7 +56,7 @@ export function renderShelf3dAndCitationGalaxyTab(
   if (state.activeSubTab !== 'citation_galaxy') {
     stopReplayTimerFor(container);
   }
-  container.innerHTML = '';
+  container.replaceChildren();
 
   const root = document.createElement('div');
   root.className = 's3g-root';

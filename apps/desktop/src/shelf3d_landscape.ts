@@ -451,7 +451,7 @@ export function renderTopoIslandsSubTab(
       islands.find((i) => i.id === state.selectedIslandId) ?? islands[0] ?? null;
     const selDoc = points.find((p) => p.doc.id === state.selectedTopoDocId)?.doc ?? null;
 
-    inspector.innerHTML = '';
+    inspector.replaceChildren();
 
     if (selDoc) {
       const card = document.createElement('div');

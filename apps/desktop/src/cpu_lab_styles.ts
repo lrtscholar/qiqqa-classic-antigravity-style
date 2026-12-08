@@ -190,6 +190,8 @@ export function ensureCpuAiLabStyles(): void {
       flex-direction: column;
       gap: 8px;
     }
+    .cai-check-row { padding: 8px 10px; cursor: pointer; }
+    .cai-check-row.is-done { opacity: 0.65; }
     .cai-card-alt {
       background: var(--q-light);
     }

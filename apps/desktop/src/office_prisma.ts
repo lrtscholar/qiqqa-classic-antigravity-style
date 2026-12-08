@@ -112,7 +112,7 @@ export function renderPrismaStatsSubSuite(
         <div class="aos-card">
           <div class="aos-card-title">
             <span>PRISMA 2020 flow diagram</span>
-            <div style="display:flex;gap:5px;">
+            <div class="is-31a824a">
               <button class="aos-btn aos-btn-sm" id="aos-pr-dl-svg">Download .svg</button>
               <button class="aos-btn aos-btn-sm" id="aos-pr-dl-png">Download 2x .png</button>
             </div>
@@ -124,19 +124,19 @@ export function renderPrismaStatsSubSuite(
         <div>
           <div class="aos-card">
             <div class="aos-card-title"><span>Official PRISMA 2020 Box Counts</span></div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
-              <label class="aos-muted">Databases (n)<br/><input type="number" class="aos-input" style="width:100%" data-prf="dbCount" value="${pr.dbCount}"/></label>
-              <label class="aos-muted">Registers (n)<br/><input type="number" class="aos-input" style="width:100%" data-prf="regCount" value="${pr.regCount}"/></label>
-              <label class="aos-muted">Other methods: identified (n)<br/><input type="number" class="aos-input" style="width:100%" data-prf="otherSourceCount" value="${pr.otherSourceCount}"/></label>
-              <label class="aos-muted">Other methods: not retrieved<br/><input type="number" class="aos-input" style="width:100%" data-prf="otherNotRetrieved" value="${pr.otherNotRetrieved ?? 0}"/></label>
-              <label class="aos-muted">Other methods: excluded<br/><input type="number" class="aos-input" style="width:100%" data-prf="otherExcluded" value="${pr.otherExcluded ?? 0}"/></label>
-              <label class="aos-muted">Duplicates Removed<br/><input type="number" class="aos-input" style="width:100%" data-prf="dupRemoved" value="${pr.dupRemoved}"/></label>
-              <label class="aos-muted">Automation Excluded<br/><input type="number" class="aos-input" style="width:100%" data-prf="autoRemoved" value="${pr.autoRemoved}"/></label>
-              <label class="aos-muted">Removed for Other Reasons<br/><input type="number" class="aos-input" style="width:100%" data-prf="otherPreRemoved" value="${pr.otherPreRemoved}"/></label>
-              <label class="aos-muted">Title/Abs Excluded<br/><input type="number" class="aos-input" style="width:100%" data-prf="screenExcluded" value="${pr.screenExcluded}"/></label>
-              <label class="aos-muted">Reports Not Retrieved<br/><input type="number" class="aos-input" style="width:100%" data-prf="notRetrieved" value="${pr.notRetrieved}"/></label>
-              <label class="aos-muted">Studies Included<br/><input type="number" class="aos-input" style="width:100%" data-prf="studiesIncluded" value="${pr.studiesIncluded}"/></label>
-              <label class="aos-muted">Reports of Included Studies<br/><input type="number" class="aos-input" style="width:100%" data-prf="reportsIncluded" value="${pr.reportsIncluded}"/></label>
+            <div class="is-247fc4f">
+              <label class="aos-muted">Databases (n)<br/><input type="number" class="is-0466783 aos-input" data-prf="dbCount" value="${pr.dbCount}"/></label>
+              <label class="aos-muted">Registers (n)<br/><input type="number" class="is-0466783 aos-input" data-prf="regCount" value="${pr.regCount}"/></label>
+              <label class="aos-muted">Other methods: identified (n)<br/><input type="number" class="is-0466783 aos-input" data-prf="otherSourceCount" value="${pr.otherSourceCount}"/></label>
+              <label class="aos-muted">Other methods: not retrieved<br/><input type="number" class="is-0466783 aos-input" data-prf="otherNotRetrieved" value="${pr.otherNotRetrieved ?? 0}"/></label>
+              <label class="aos-muted">Other methods: excluded<br/><input type="number" class="is-0466783 aos-input" data-prf="otherExcluded" value="${pr.otherExcluded ?? 0}"/></label>
+              <label class="aos-muted">Duplicates Removed<br/><input type="number" class="is-0466783 aos-input" data-prf="dupRemoved" value="${pr.dupRemoved}"/></label>
+              <label class="aos-muted">Automation Excluded<br/><input type="number" class="is-0466783 aos-input" data-prf="autoRemoved" value="${pr.autoRemoved}"/></label>
+              <label class="aos-muted">Removed for Other Reasons<br/><input type="number" class="is-0466783 aos-input" data-prf="otherPreRemoved" value="${pr.otherPreRemoved}"/></label>
+              <label class="aos-muted">Title/Abs Excluded<br/><input type="number" class="is-0466783 aos-input" data-prf="screenExcluded" value="${pr.screenExcluded}"/></label>
+              <label class="aos-muted">Reports Not Retrieved<br/><input type="number" class="is-0466783 aos-input" data-prf="notRetrieved" value="${pr.notRetrieved}"/></label>
+              <label class="aos-muted">Studies Included<br/><input type="number" class="is-0466783 aos-input" data-prf="studiesIncluded" value="${pr.studiesIncluded}"/></label>
+              <label class="aos-muted">Reports of Included Studies<br/><input type="number" class="is-0466783 aos-input" data-prf="reportsIncluded" value="${pr.reportsIncluded}"/></label>
             </div>
             ${(() => {
               const probs = prismaTotals(pr).problems;
@@ -144,8 +144,8 @@ export function renderPrismaStatsSubSuite(
                 ? html`<div class="aos-prisma-warn" role="status"><strong>Counts do not add up:</strong><ul>${probs.map((x) => html`<li>${x}</li>`)}</ul></div>`
                 : html`<div class="aos-prisma-ok" role="status">✓ The counts add up across every box.</div>`;
             })()}
-            <div class="aos-muted" style="font-weight:700;margin-bottom:4px;">Full-Text Exclusion Reasons (Reason : Count per line):</div>
-            <textarea class="aos-textarea" id="aos-pr-reasons" aria-label="Full-text exclusion reasons, one Reason : Count per line" rows="4" style="width:100%">${
+            <div class="is-a848666 aos-muted">Full-Text Exclusion Reasons (Reason : Count per line):</div>
+            <textarea class="is-0466783 aos-textarea" id="aos-pr-reasons" aria-label="Full-text exclusion reasons, one Reason : Count per line" rows="4">${
               pr.exclusionReasons.map((r) => `${r.reason}: ${r.count}`).join('\n')
             }</textarea>
           </div>
@@ -159,19 +159,19 @@ export function renderPrismaStatsSubSuite(
                 <option value="SPIDER" ${ps.protocolFramework === 'SPIDER' ? 'selected' : ''}>SPIDER (Qualitative)</option>
               </select>
             </div>
-            <div style="display:grid;grid-template-columns:2fr 1fr;gap:6px;margin-bottom:6px;">
+            <div class="is-e374d7f">
               <input class="aos-input" id="aos-pr-ptitle" value="${ps.protocolTitle}" placeholder="Protocol Title" aria-label="Protocol title"/>
               <input class="aos-input" id="aos-pr-pregid" value="${ps.protocolRegId}" placeholder="PROSPERO / OSF ID" aria-label="Protocol registration ID (PROSPERO or OSF)"/>
             </div>
             ${fwKeys
               .map(
-                (fk) => html`<label class="aos-muted" style="display:block;margin-bottom:5px;">${fk.label}<br/>
-                  <input class="aos-input" style="width:100%" data-pfw="${fk.key}" value="${ps.protocolFields[fk.key] ?? ''}"/>
+                (fk) => html`<label class="is-04b3452 aos-muted">${fk.label}<br/>
+                  <input class="is-0466783 aos-input" data-pfw="${fk.key}" value="${ps.protocolFields[fk.key] ?? ''}"/>
                 </label>`
               )
               }
-            <div class="aos-muted" style="margin-top:6px;"><strong>Synthesized Boolean Search String:</strong></div>
-            <div style="padding:6px 8px;background:var(--q-surface);border-radius:5px;font-family:monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin:4px 0 8px;">${booleanQuery}</div>
+            <div class="is-fe7b497 aos-muted"><strong>Synthesized Boolean Search String:</strong></div>
+            <div class="is-77e876d">${booleanQuery}</div>
             <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-pr-exp-proto">Export Pre-Registration Protocol (.md)</button>
           </div>
         </div>
@@ -243,12 +243,12 @@ export function renderPrismaStatsSubSuite(
         <div class="aos-card">
           <div class="aos-card-title">
             <span>Cochrane RoB 2 Risk-of-Bias Matrix (Click Any Domain Cell to Cycle)</span>
-            <div style="display:flex;gap:5px;">
+            <div class="is-31a824a">
               <button class="aos-btn aos-btn-sm" id="aos-rob-add">+ Study</button>
               <button class="aos-btn aos-btn-sm" id="aos-rob-dl">Download RoB 2 .svg</button>
             </div>
           </div>
-          <table class="aos-table" style="margin-bottom:10px;">
+          <table class="is-761d3ad aos-table">
             <thead>
               <tr><th>Study</th><th>D1</th><th>D2</th><th>D3</th><th>D4</th><th>D5</th><th>Overall</th></tr>
             </thead>
@@ -259,10 +259,10 @@ export function renderPrismaStatsSubSuite(
                     const v = r[field] as RoBJudgment;
                     const cls = v === 'Low' ? 'aos-badge-ok' : v === 'SomeConcerns' ? 'aos-badge-warn' : 'aos-badge-err';
                     const lbl = v === 'Low' ? 'Low (+)' : v === 'SomeConcerns' ? 'Some (!)' : 'High (X)';
-                    return html`<td><button class="aos-badge ${cls}" style="cursor:pointer;" data-rob-idx="${idx}" data-rob-f="${field}">${lbl}</button></td>`;
+                    return html`<td><button class="is-3b6a3a6 aos-badge ${cls}" data-rob-idx="${idx}" data-rob-f="${field}">${lbl}</button></td>`;
                   };
                   return html`<tr>
-                    <td><input class="aos-input" style="width:140px;padding:2px 5px;" data-rob-name="${idx}" value="${r.study}"/></td>
+                    <td><input class="is-083c6a6 aos-input" data-rob-name="${idx}" value="${r.study}"/></td>
                     ${cellBtn('d1Randomization')}
                     ${cellBtn('d2Deviations')}
                     ${cellBtn('d3MissingData')}
@@ -279,19 +279,19 @@ export function renderPrismaStatsSubSuite(
 
         <div class="aos-card">
           <div class="aos-card-title"><span>Dual-Reviewer Screening Agreement: Cohen’s κ &amp; PABAK</span></div>
-          <p class="aos-muted" style="margin-top:0;">Enter 2×2 independent title/abstract screening counts across Reviewer 1 &amp; Reviewer 2:</p>
-          <table class="aos-table" style="margin-bottom:10px;">
+          <p class="is-d462248 aos-muted">Enter 2×2 independent title/abstract screening counts across Reviewer 1 &amp; Reviewer 2:</p>
+          <table class="is-761d3ad aos-table">
             <thead><tr><th></th><th>Reviewer 2: Include</th><th>Reviewer 2: Exclude</th></tr></thead>
             <tbody>
               <tr>
                 <th>Reviewer 1: Include</th>
-                <td><input type="number" class="aos-input" id="aos-kp-a" value="${ps.kappaA}" style="width:90px;"/> (a)</td>
-                <td><input type="number" class="aos-input" id="aos-kp-b" value="${ps.kappaB}" style="width:90px;"/> (b)</td>
+                <td><input type="number" class="is-581be41 aos-input" id="aos-kp-a" value="${ps.kappaA}"/> (a)</td>
+                <td><input type="number" class="is-581be41 aos-input" id="aos-kp-b" value="${ps.kappaB}"/> (b)</td>
               </tr>
               <tr>
                 <th>Reviewer 1: Exclude</th>
-                <td><input type="number" class="aos-input" id="aos-kp-c" value="${ps.kappaC}" style="width:90px;"/> (c)</td>
-                <td><input type="number" class="aos-input" id="aos-kp-d" value="${ps.kappaD}" style="width:90px;"/> (d)</td>
+                <td><input type="number" class="is-581be41 aos-input" id="aos-kp-c" value="${ps.kappaC}"/> (c)</td>
+                <td><input type="number" class="is-581be41 aos-input" id="aos-kp-d" value="${ps.kappaD}"/> (d)</td>
               </tr>
             </tbody>
           </table>
@@ -380,7 +380,7 @@ export function renderPrismaStatsSubSuite(
       <div class="aos-card">
         <div class="aos-card-title">
           <span>Meta-Analysis Study Matrix (Direct Effect/SE or Raw Two-Group Hedges’ g Calculator)</span>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <div class="is-b5711ab">
             <select class="aos-select" id="aos-m-model">
               <option value="random_dl" ${ps.metaModel === 'random_dl' ? 'selected' : ''}>DerSimonian–Laird Random-Effects</option>
               <option value="fixed_iv" ${ps.metaModel === 'fixed_iv' ? 'selected' : ''}>Inverse-Variance Fixed-Effect</option>
@@ -389,7 +389,7 @@ export function renderPrismaStatsSubSuite(
             <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-m-add">+ Add Study</button>
           </div>
         </div>
-        <div style="overflow-x:auto;">
+        <div class="is-0ddf068">
           <table class="aos-table">
             <thead>
               <tr>
@@ -404,10 +404,10 @@ export function renderPrismaStatsSubSuite(
                   const res = resolveHedgesGFromRaw(st);
                   return html`<tr>
                     <td><input type="checkbox" data-ms-inc="${idx}" ${st.included ? 'checked' : ''}/></td>
-                    <td><input class="aos-input" style="width:115px;padding:2px 5px;" data-ms-lbl="${idx}" value="${st.studyLabel}"/></td>
-                    <td><input type="number" class="aos-input" style="width:64px;padding:2px 5px;" data-ms-yr="${idx}" value="${st.year}"/></td>
+                    <td><input class="is-4c50a46 aos-input" data-ms-lbl="${idx}" value="${st.studyLabel}"/></td>
+                    <td><input type="number" class="is-504448c aos-input" data-ms-yr="${idx}" value="${st.year}"/></td>
                     <td>
-                      <select class="aos-select" style="padding:2px 4px;" data-ms-mode="${idx}">
+                      <select class="is-3297f4c aos-select" data-ms-mode="${idx}">
                         <option value="direct" ${st.inputMode === 'direct' ? 'selected' : ''}>Direct (yi, SE)</option>
                         <option value="raw_means" ${st.inputMode === 'raw_means' ? 'selected' : ''}>Raw → Hedges’ g</option>
                       </select>
@@ -415,17 +415,17 @@ export function renderPrismaStatsSubSuite(
                     <td>
                       ${
                         st.inputMode === 'direct'
-                          ? html`yi: <input type="number" step="0.01" class="aos-input" style="width:68px;padding:2px 4px;" data-ms-num="yi" data-ms-i="${idx}" value="${st.yi}"/>
-                             SE: <input type="number" step="0.01" class="aos-input" style="width:68px;padding:2px 4px;" data-ms-num="sei" data-ms-i="${idx}" value="${st.sei}"/>`
-                          : html`T(M,SD,N): <input type="number" step="0.1" class="aos-input" style="width:54px;padding:2px;" data-ms-num="m1" data-ms-i="${idx}" value="${st.m1}"/>
-                             <input type="number" step="0.1" class="aos-input" style="width:50px;padding:2px;" data-ms-num="sd1" data-ms-i="${idx}" value="${st.sd1}"/>
-                             <input type="number" class="aos-input" style="width:48px;padding:2px;" data-ms-num="n1" data-ms-i="${idx}" value="${st.n1}"/>
-                             C: <input type="number" step="0.1" class="aos-input" style="width:54px;padding:2px;" data-ms-num="m2" data-ms-i="${idx}" value="${st.m2}"/>
-                             <input type="number" step="0.1" class="aos-input" style="width:50px;padding:2px;" data-ms-num="sd2" data-ms-i="${idx}" value="${st.sd2}"/>
-                             <input type="number" class="aos-input" style="width:48px;padding:2px;" data-ms-num="n2" data-ms-i="${idx}" value="${st.n2}"/>`
+                          ? html`yi: <input type="number" step="0.01" class="is-242ce8c aos-input" data-ms-num="yi" data-ms-i="${idx}" value="${st.yi}"/>
+                             SE: <input type="number" step="0.01" class="is-242ce8c aos-input" data-ms-num="sei" data-ms-i="${idx}" value="${st.sei}"/>`
+                          : html`T(M,SD,N): <input type="number" step="0.1" class="is-b3d856b aos-input" data-ms-num="m1" data-ms-i="${idx}" value="${st.m1}"/>
+                             <input type="number" step="0.1" class="is-e469a4d aos-input" data-ms-num="sd1" data-ms-i="${idx}" value="${st.sd1}"/>
+                             <input type="number" class="is-193492f aos-input" data-ms-num="n1" data-ms-i="${idx}" value="${st.n1}"/>
+                             C: <input type="number" step="0.1" class="is-b3d856b aos-input" data-ms-num="m2" data-ms-i="${idx}" value="${st.m2}"/>
+                             <input type="number" step="0.1" class="is-e469a4d aos-input" data-ms-num="sd2" data-ms-i="${idx}" value="${st.sd2}"/>
+                             <input type="number" class="is-193492f aos-input" data-ms-num="n2" data-ms-i="${idx}" value="${st.n2}"/>`
                       }
                     </td>
-                    <td style="font-family:monospace;"><strong>${fmtNum(res.yi, 3)}</strong> (${fmtNum(res.sei, 3)})</td>
+                    <td class="is-72126da"><strong>${fmtNum(res.yi, 3)}</strong> (${fmtNum(res.sei, 3)})</td>
                     <td><button class="aos-btn aos-btn-sm" data-ms-del="${idx}" aria-label="Remove study" title="Remove study">×</button></td>
                   </tr>`;
                 })
@@ -439,7 +439,7 @@ export function renderPrismaStatsSubSuite(
         <div class="aos-card">
           <div class="aos-card-title">
             <span>Publication Forest Plot SVG</span>
-            <div style="display:flex;gap:4px;">
+            <div class="is-74cac98">
               <button class="aos-btn aos-btn-sm" id="aos-m-dl-forest">Download .svg</button>
               <button class="aos-btn aos-btn-sm" id="aos-m-png-forest">2x .png</button>
               <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-m-push-forest">Push to Slides</button>
@@ -601,7 +601,7 @@ export function renderPrismaStatsSubSuite(
           <span>StatCheck Exact p-Value Consistency Auditor (t, F, r, χ², z)</span>
           <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-sc-scan-vault">Scan Vault Abstracts (${ctx.docs.length})</button>
         </div>
-        <textarea class="aos-textarea" id="aos-sc-in" rows="5" style="width:100%;margin-bottom:8px;">${ps.statCheckInput}</textarea>
+        <textarea class="is-fb9e1f5 aos-textarea" id="aos-sc-in" rows="5">${ps.statCheckInput}</textarea>
         <table class="aos-table">
           <thead>
             <tr><th>Detected APA Stat</th><th>Exact Two-Tailed p</th><th>Rounding Interval</th><th>Verdict</th></tr>
@@ -615,8 +615,8 @@ export function renderPrismaStatsSubSuite(
                       const cls = h.verdict === 'Consistent' ? 'aos-badge-ok' : h.verdict === 'Minor Discrepancy' ? 'aos-badge-warn' : 'aos-badge-err';
                       return html`<tr>
                         <td><code>${h.rawMatch}</code></td>
-                        <td style="font-family:monospace;"><strong>${h.exactP.toFixed(4)}</strong></td>
-                        <td style="font-family:monospace;">[${h.minBoundP.toFixed(4)}, ${h.maxBoundP.toFixed(4)}]</td>
+                        <td class="is-72126da"><strong>${h.exactP.toFixed(4)}</strong></td>
+                        <td class="is-72126da">[${h.minBoundP.toFixed(4)}, ${h.maxBoundP.toFixed(4)}]</td>
                         <td><span class="aos-badge ${cls}">${h.verdict}</span></td>
                       </tr>`;
                     })
@@ -629,21 +629,21 @@ export function renderPrismaStatsSubSuite(
       <!-- GRIM Granularity Checker -->
       <div class="aos-card">
         <div class="aos-card-title"><span>GRIM (Granularity-Related Inconsistency of Means) Auditor</span></div>
-        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px;">
-          <label class="aos-muted">Sample Size N<br/><input type="number" class="aos-input" id="aos-grim-n" style="width:100%" value="${ps.grimN}"/></label>
-          <label class="aos-muted">Scale Items L<br/><input type="number" class="aos-input" id="aos-grim-l" style="width:100%" value="${ps.grimItems}"/></label>
-          <label class="aos-muted">Reported Mean<br/><input class="aos-input" id="aos-grim-m" style="width:100%" value="${ps.grimMean}"/></label>
+        <div class="is-998924d">
+          <label class="aos-muted">Sample Size N<br/><input type="number" class="is-0466783 aos-input" id="aos-grim-n" value="${ps.grimN}"/></label>
+          <label class="aos-muted">Scale Items L<br/><input type="number" class="is-0466783 aos-input" id="aos-grim-l" value="${ps.grimItems}"/></label>
+          <label class="aos-muted">Reported Mean<br/><input class="is-0466783 aos-input" id="aos-grim-m" value="${ps.grimMean}"/></label>
         </div>
-        <div style="padding:8px 10px;border-radius:6px;background:var(--q-surface);margin-bottom:8px;">
+        <div class="is-f7da5a8">
           Verdict:
           <span class="aos-badge ${grimSingle.consistent ? 'aos-badge-ok' : 'aos-badge-err'}">
             ${grimSingle.consistent ? html`GRIM CONSISTENT (Integer Sum = ${grimSingle.matchingSums.join(', ')})` : 'GRIM IMPOSSIBLE MEAN'}
           </span>
           ${!grimSingle.applicable ? html`<span class="aos-badge aos-badge-warn">Note: N·L > 10^d granularity ceiling</span>` : ''}
-          <div class="aos-muted" style="margin-top:4px;">Nearest granular means for N=${ps.grimN}, L=${ps.grimItems}: <code>${grimSingle.nearestPossible.join(', ')}</code></div>
+          <div class="is-96ad609 aos-muted">Nearest granular means for N=${ps.grimN}, L=${ps.grimItems}: <code>${grimSingle.nearestPossible.join(', ')}</code></div>
         </div>
         <div class="aos-muted"> Universal Effect-Size Converter (Bidirectional):</div>
-        <div style="display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:6px;margin:5px 0 8px;">
+        <div class="is-2d28545">
           <select class="aos-select" id="aos-conv-kind">
             <option value="d" ${ps.convSourceKind === 'd' ? 'selected' : ''}>Cohen’s d</option>
             <option value="g" ${ps.convSourceKind === 'g' ? 'selected' : ''}>Hedges’ g</option>
@@ -675,26 +675,26 @@ export function renderPrismaStatsSubSuite(
           <span>A-Priori Sample Size &amp; Power Curve SVG</span>
           <button class="aos-btn aos-btn-sm" id="aos-pw-dl">Download Power .svg</button>
         </div>
-        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px;">
+        <div class="is-898b48e">
           <label class="aos-muted">Design<br/>
-            <select class="aos-select" id="aos-pw-kind" style="width:100%">
+            <select class="is-0466783 aos-select" id="aos-pw-kind">
               <option value="ttest2" ${ps.powerTestKind === 'ttest2' ? 'selected' : ''}>Two-Sample t (d)</option>
               <option value="correl" ${ps.powerTestKind === 'correl' ? 'selected' : ''}>Correlation (r)</option>
               <option value="mult_reg" ${ps.powerTestKind === 'mult_reg' ? 'selected' : ''}>Mult. Reg (f²)</option>
             </select>
           </label>
           <label class="aos-muted">Effect (${ps.powerTestKind === 'ttest2' ? 'd' : ps.powerTestKind === 'correl' ? 'r' : 'f²'})<br/>
-            <input type="number" step="0.05" class="aos-input" id="aos-pw-eff" style="width:100%" value="${ps.powerEffect}"/>
+            <input type="number" step="0.05" class="is-0466783 aos-input" id="aos-pw-eff" value="${ps.powerEffect}"/>
           </label>
           <label class="aos-muted">Alpha α<br/>
-            <select class="aos-select" id="aos-pw-alpha" style="width:100%">
+            <select class="is-0466783 aos-select" id="aos-pw-alpha">
               <option value="0.05" ${ps.powerAlpha === 0.05 ? 'selected' : ''}>0.05</option>
               <option value="0.01" ${ps.powerAlpha === 0.01 ? 'selected' : ''}>0.01</option>
               <option value="0.005" ${ps.powerAlpha === 0.005 ? 'selected' : ''}>0.005</option>
             </select>
           </label>
           <label class="aos-muted">Target Power<br/>
-            <select class="aos-select" id="aos-pw-tgt" style="width:100%">
+            <select class="is-0466783 aos-select" id="aos-pw-tgt">
               <option value="0.8" ${ps.powerTarget === 0.8 ? 'selected' : ''}>0.80</option>
               <option value="0.9" ${ps.powerTarget === 0.9 ? 'selected' : ''}>0.90</option>
               <option value="0.95" ${ps.powerTarget === 0.95 ? 'selected' : ''}>0.95</option>
@@ -708,12 +708,12 @@ export function renderPrismaStatsSubSuite(
       <div class="aos-card">
         <div class="aos-card-title">
           <span>Qualitative Open-to-Axial Coding Frequency Matrix (Gioia Structure)</span>
-          <div style="display:flex;gap:4px;">
+          <div class="is-74cac98">
             <button class="aos-btn aos-btn-sm" id="aos-ax-add">+ Code</button>
             <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-ax-exp">Export Gioia .md</button>
           </div>
         </div>
-        <div style="overflow-x:auto;">
+        <div class="is-0ddf068">
           <table class="aos-table">
             <thead>
               <tr>
@@ -727,13 +727,13 @@ export function renderPrismaStatsSubSuite(
                 .map((ar, rIdx) => {
                   const tot = ar.caseHits.reduce((a, b) => a + b, 0);
                   return html`<tr>
-                    <td><input class="aos-input" style="width:140px;padding:2px 4px;" data-ax-r="${rIdx}" data-ax-f="firstOrderConcept" value="${ar.firstOrderConcept}"/></td>
-                    <td><input class="aos-input" style="width:120px;padding:2px 4px;" data-ax-r="${rIdx}" data-ax-f="secondOrderTheme" value="${ar.secondOrderTheme}"/></td>
-                    <td><input class="aos-input" style="width:115px;padding:2px 4px;" data-ax-r="${rIdx}" data-ax-f="aggregateDimension" value="${ar.aggregateDimension}"/></td>
+                    <td><input class="is-91818fe aos-input" data-ax-r="${rIdx}" data-ax-f="firstOrderConcept" value="${ar.firstOrderConcept}"/></td>
+                    <td><input class="is-5f55559 aos-input" data-ax-r="${rIdx}" data-ax-f="secondOrderTheme" value="${ar.secondOrderTheme}"/></td>
+                    <td><input class="is-fd33347 aos-input" data-ax-r="${rIdx}" data-ax-f="aggregateDimension" value="${ar.aggregateDimension}"/></td>
                     ${ar.caseHits
                       .map(
                         (cnt, cIdx) =>
-                          html`<td><input type="number" class="aos-input" style="width:44px;padding:2px;text-align:center;" data-ax-hit="${rIdx}:${cIdx}" value="${cnt}"/></td>`
+                          html`<td><input type="number" class="is-05f1734 aos-input" data-ax-hit="${rIdx}:${cIdx}" value="${cnt}"/></td>`
                       )
                       }
                     <td><strong>${tot}</strong></td>

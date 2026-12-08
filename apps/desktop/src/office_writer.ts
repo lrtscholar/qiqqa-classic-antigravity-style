@@ -68,13 +68,13 @@ export function renderWriterSubSuite(
       <button class="aos-btn ${w.mode === 'manuscript' ? 'aos-btn-primary' : ''}" data-wmode="manuscript">Manuscript &amp; Redlines</button>
       <button class="aos-btn ${w.mode === 'rr_letter' ? 'aos-btn-primary' : ''}" data-wmode="rr_letter">R&amp;R Point-by-Point (${addressedRr}/${w.rrRows.length})</button>
       <button class="aos-btn ${w.mode === 'preview' ? 'aos-btn-primary' : ''}" data-wmode="preview">Typeset &amp; Print Preview</button>
-      <span style="flex:1"></span>
-      <span style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;"><label class="aos-muted" for="aos-w-tpl">Journal template:</label>
+      <span class="is-97445a8"></span>
+      <span class="is-2772006"><label class="aos-muted" for="aos-w-tpl">Journal template:</label>
       <select class="aos-select" id="aos-w-tpl">
         ${WRITER_TEMPLATES.map((t) => html`<option value="${t.id}" ${t.id === w.templateId ? 'selected' : ''}>${t.label}</option>`)}
       </select>
       <button class="aos-btn aos-btn-sm" id="aos-w-apply-tpl" title="Insert the template's section headings">Load Scaffold</button></span>
-      <span style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;"><label class="aos-muted" for="aos-w-cstyle">Citation style:</label>
+      <span class="is-2772006"><label class="aos-muted" for="aos-w-cstyle">Citation style:</label>
       <select class="aos-select" id="aos-w-cstyle">
         <option value="apa7" ${w.citationStyle === 'apa7' ? 'selected' : ''}>APA 7th</option>
         <option value="amj" ${w.citationStyle === 'amj' ? 'selected' : ''}>Academy of Management</option>
@@ -86,16 +86,16 @@ export function renderWriterSubSuite(
       </select></span>
     </div>
 
-    <div class="aos-toolbar" style="justify-content:space-between;">
-      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+    <div class="is-a562f4f aos-toolbar">
+      <div class="is-8360799">
         <button class="aos-btn ${w.trackChangesEnabled ? 'aos-btn-primary' : ''}" id="aos-w-toggle-tc">
           Track Changes: ${w.trackChangesEnabled ? 'ON' : 'OFF'} (${pendingChanges.length} pending)
         </button>
-        <input class="aos-input" id="aos-w-author" value="${w.currentAuthor}" style="width:145px;" title="Reviewer / Co-Author Name" />
+        <input class="is-76829b4 aos-input" id="aos-w-author" value="${w.currentAuthor}" title="Reviewer / Co-Author Name" />
         <button class="aos-btn aos-btn-sm" id="aos-w-snap-diff" title="Compare edits against baseline snapshot & record tracked change">Detect Diff vs Snapshot</button>
         <button class="aos-btn aos-btn-sm" id="aos-w-add-comment">+ Margin Comment</button>
       </div>
-      <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
+      <div class="is-a3fa526">
         <span class="aos-muted">Export:</span>
         <button class="aos-btn aos-btn-sm" data-wexp="fodt">LibreOffice .fodt</button>
         <button class="aos-btn aos-btn-sm" data-wexp="doc">Word .doc</button>
@@ -282,7 +282,7 @@ export function renderWriterSubSuite(
       <div class="aos-card">
         <div class="aos-card-title">
           <span>Response-to-Reviewers (R&amp;R) Point-by-Point Letter Studio</span>
-          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+          <div class="is-19c3646">
             <button class="aos-btn aos-btn-sm" id="aos-rr-add">+ Add Reviewer Point</button>
             <button class="aos-btn aos-btn-sm" data-rrexp="fodt">Export R&amp;R .fodt</button>
             <button class="aos-btn aos-btn-sm" data-rrexp="html">Export R&amp;R .html</button>
@@ -290,24 +290,24 @@ export function renderWriterSubSuite(
             <button class="aos-btn aos-btn-sm" data-rrexp="tex">Export R&amp;R .tex</button>
           </div>
         </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-bottom:8px;">
-          <label>Manuscript ID<br/><input class="aos-input" style="width:100%" id="aos-rr-msid" value="${w.rrManuscriptId}"/></label>
-          <label>Journal<br/><input class="aos-input" style="width:100%" id="aos-rr-jnl" value="${w.rrJournalName}"/></label>
-          <label>Action Editor<br/><input class="aos-input" style="width:100%" id="aos-rr-ed" value="${w.rrEditorName}"/></label>
-          <label>Revision Round<br/><input class="aos-input" style="width:100%" id="aos-rr-rnd" value="${w.rrRound}"/></label>
+        <div class="is-c202682">
+          <label>Manuscript ID<br/><input class="is-0466783 aos-input" id="aos-rr-msid" value="${w.rrManuscriptId}"/></label>
+          <label>Journal<br/><input class="is-0466783 aos-input" id="aos-rr-jnl" value="${w.rrJournalName}"/></label>
+          <label>Action Editor<br/><input class="is-0466783 aos-input" id="aos-rr-ed" value="${w.rrEditorName}"/></label>
+          <label>Revision Round<br/><input class="is-0466783 aos-input" id="aos-rr-rnd" value="${w.rrRound}"/></label>
         </div>
         <label>Opening Cover Note to Editor &amp; Reviewers<br/>
-          <textarea class="aos-textarea" id="aos-rr-intro" rows="2" style="width:100%">${w.rrIntroNote}</textarea>
+          <textarea class="is-0466783 aos-textarea" id="aos-rr-intro" rows="2">${w.rrIntroNote}</textarea>
         </label>
       </div>
 
-      <div style="display:flex;flex-direction:column;gap:10px;">
+      <div class="is-a56c85e">
         ${w.rrRows
           .map(
             (r, idx) => html`
-          <div class="aos-card" style="margin-bottom:0;">
-            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
-              <input class="aos-input" style="width:72px;font-weight:700;" data-rr-idx="${idx}" data-rr-field="code" value="${r.code}" />
+          <div class="is-ef0b7a1 aos-card">
+            <div class="is-b6fa728">
+              <input class="is-997a4a1 aos-input" data-rr-idx="${idx}" data-rr-field="code" value="${r.code}" />
               <select class="aos-select" data-rr-idx="${idx}" data-rr-field="reviewer">
                 ${(['Editor', 'Reviewer #1', 'Reviewer #2', 'Reviewer #3'] as const)
                   .map((rv) => html`<option value="${rv}" ${r.reviewer === rv ? 'selected' : ''}>${rv}</option>`)
@@ -323,21 +323,21 @@ export function renderWriterSubSuite(
                   .map((st) => html`<option value="${st}" ${r.status === st ? 'selected' : ''}>${st}</option>`)
                   }
               </select>
-              <input class="aos-input" style="width:170px;" placeholder="Location (e.g. Sec 3.2, p.14)" data-rr-idx="${idx}" data-rr-field="manuscriptLocation" value="${r.manuscriptLocation}" />
+              <input class="is-d52ddd0 aos-input" placeholder="Location (e.g. Sec 3.2, p.14)" data-rr-idx="${idx}" data-rr-field="manuscriptLocation" value="${r.manuscriptLocation}" />
               <span class="aos-badge ${r.status === 'Addressed' ? 'aos-badge-ok' : r.status === 'Partial' ? 'aos-badge-warn' : 'aos-badge-err'}">${r.status}</span>
-              <span style="flex:1"></span>
+              <span class="is-97445a8"></span>
               <button class="aos-btn aos-btn-sm" data-rr-polite="${idx}" title="Insert diplomatic scholarly response stem">+ Diplomatic Stem</button>
               <button class="aos-btn aos-btn-sm" data-rr-del="${idx}">Remove</button>
             </div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:8px;">
+            <div class="is-dd94d59">
               <label class="aos-muted">Reviewer Comment<br/>
-                <textarea class="aos-textarea" rows="3" style="width:100%" data-rr-idx="${idx}" data-rr-field="comment">${r.comment}</textarea>
+                <textarea class="is-0466783 aos-textarea" rows="3" data-rr-idx="${idx}" data-rr-field="comment">${r.comment}</textarea>
               </label>
               <label class="aos-muted">Author Diplomatic Response<br/>
-                <textarea class="aos-textarea" rows="3" style="width:100%" data-rr-idx="${idx}" data-rr-field="response">${r.response}</textarea>
+                <textarea class="is-0466783 aos-textarea" rows="3" data-rr-idx="${idx}" data-rr-field="response">${r.response}</textarea>
               </label>
               <label class="aos-muted">Revised Manuscript Excerpt<br/>
-                <textarea class="aos-textarea" rows="3" style="width:100%" data-rr-idx="${idx}" data-rr-field="revisedExcerpt">${r.revisedExcerpt}</textarea>
+                <textarea class="is-0466783 aos-textarea" rows="3" data-rr-idx="${idx}" data-rr-field="revisedExcerpt">${r.revisedExcerpt}</textarea>
               </label>
             </div>
           </div>`
@@ -429,20 +429,20 @@ export function renderWriterSubSuite(
   if (w.mode === 'preview') {
     setHtml(stage, html`
       <div class="aos-paper-preview tpl-${w.templateId}">
-        <div style="text-align:center;margin-bottom:20px;">
-          <div class="aos-badge" style="margin-bottom:6px;">${tplMeta.label} • ${w.citationStyle.toUpperCase()}</div>
-          <h1 style="margin:4px 0 6px;font-size:22px;">${w.title}</h1>
-          <div style="font-size:14px;opacity:0.88;">${w.subtitle}</div>
-          <div style="margin-top:8px;font-weight:600;">${w.authors}</div>
+        <div class="is-4fc8983">
+          <div class="is-4e420af aos-badge">${tplMeta.label} • ${w.citationStyle.toUpperCase()}</div>
+          <h1 class="is-b675689">${w.title}</h1>
+          <div class="is-013b566">${w.subtitle}</div>
+          <div class="is-38b958d">${w.authors}</div>
           <div class="aos-muted">${w.affiliation}</div>
         </div>
-        <div style="border:1px solid rgba(128,128,128,0.28);padding:12px 16px;border-radius:6px;margin-bottom:18px;">
+        <div class="is-c0987a3">
           <strong>Abstract.</strong> ${w.abstractText}
-          <div style="margin-top:6px;font-size:12px;"><strong>Keywords:</strong> <em>${w.keywords}</em></div>
+          <div class="is-b2a9e0c"><strong>Keywords:</strong> <em>${w.keywords}</em></div>
         </div>
         <div class="aos-paper-columns">
           ${rawHtml(renderedPreview.bodyHtml)}
-          <h2 style="margin:20px 0 8px;border-bottom:1px solid rgba(128,128,128,0.25);">References</h2>
+          <h2 class="is-a5153ec">References</h2>
           ${rawHtml(renderedPreview.referencesHtml)}
         </div>
       </div>
@@ -457,17 +457,17 @@ export function renderWriterSubSuite(
     <div class="aos-grid-2">
       <div>
         <div class="aos-card">
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
-            <label style="grid-column:1 / -1;">Manuscript Title<br/>
-              <input class="aos-input" id="aos-w-title" style="width:100%;font-weight:700;font-size:14px;" value="${w.title}" />
+          <div class="is-2a51d0f">
+            <label class="is-4ddcfbe">Manuscript Title<br/>
+              <input class="is-2100fad aos-input" id="aos-w-title" value="${w.title}" />
             </label>
-            <label>Authors<br/><input class="aos-input" id="aos-w-authors" style="width:100%" value="${w.authors}" /></label>
-            <label>Affiliation &amp; Grant Note<br/><input class="aos-input" id="aos-w-affil" style="width:100%" value="${w.affiliation}" /></label>
-            <label style="grid-column:1 / -1;">Structured Abstract<br/>
-              <textarea class="aos-textarea" id="aos-w-abs" rows="2" style="width:100%;resize:vertical;line-height:1.45;">${w.abstractText}</textarea>
+            <label>Authors<br/><input class="is-0466783 aos-input" id="aos-w-authors" value="${w.authors}" /></label>
+            <label>Affiliation &amp; Grant Note<br/><input class="is-0466783 aos-input" id="aos-w-affil" value="${w.affiliation}" /></label>
+            <label class="is-4ddcfbe">Structured Abstract<br/>
+              <textarea class="is-fdf3e31 aos-textarea" id="aos-w-abs" rows="2">${w.abstractText}</textarea>
             </label>
           </div>
-          <div class="aos-muted" style="margin-bottom:5px;">${tplMeta.summary}</div>
+          <div class="is-2e00326 aos-muted">${tplMeta.summary}</div>
           <textarea class="aos-ms-editor" id="aos-w-body-ta" aria-label="Manuscript body (Markdown)" spellcheck="true">${w.bodyMarkdown}</textarea>
         </div>
 
@@ -477,7 +477,7 @@ export function renderWriterSubSuite(
             <span>Visual KaTeX Equation Builder Palette</span>
             <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-w-ins-eq">Insert $$Equation$$ at Cursor</button>
           </div>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+          <div class="is-63bf048">
             ${KATEX_PALETTE_GROUPS.map((grp) =>
               grp.items
                 .map(
@@ -487,8 +487,8 @@ export function renderWriterSubSuite(
                 
             )}
           </div>
-          <input class="aos-input" id="aos-w-ktex-in" aria-label="LaTeX equation source" style="width:100%;font-family:monospace;margin-bottom:8px;" value="${w.katexDraft}" />
-          <div id="aos-w-ktex-prev" style="padding:8px;background:var(--q-surface);border-radius:6px;text-align:center;overflow-x:auto;">
+          <input class="is-1b1ea6d aos-input" id="aos-w-ktex-in" aria-label="LaTeX equation source" value="${w.katexDraft}" />
+          <div id="aos-w-ktex-prev" class="is-d24383e">
             ${safeRenderKatex(w.katexDraft, true)}
           </div>
         </div>
@@ -509,12 +509,12 @@ export function renderWriterSubSuite(
           <div class="aos-card-title">
             <span>Academic Style, Readability &amp; Rhythm</span>
             <label class="aos-muted">Target:
-              <input type="number" class="aos-input" id="aos-w-target" value="${w.targetWords}" style="width:74px;padding:2px 5px;" /> w
+              <input type="number" class="is-97016f2 aos-input" id="aos-w-target" value="${w.targetWords}" /> w
             </label>
           </div>
-          <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px;">
+          <div class="is-d4f38df">
             ${rawHtml(renderTargetRingSvg(diag.words, w.targetWords))}
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;font-size:12px;flex:1;">
+            <div class="is-4c9887d">
               <div><strong>${diag.words}</strong> words</div>
               <div><strong>~${diag.pagesEst}</strong> pages</div>
               <div>Flesch Ease: <strong>${fmtNum(diag.fleschEase, 1)}</strong></div>
@@ -523,22 +523,22 @@ export function renderWriterSubSuite(
               <div>Hedges: <strong>${diag.hedgingHits.reduce((a, b) => a + b.count, 0)}</strong> flags</div>
             </div>
           </div>
-          <div class="aos-muted" style="margin-bottom:3px;">Sentence-Length Rhythm Sparkline (blue &lt;12w, green 12–30w, amber &gt;30w):</div>
+          <div class="is-d44f6d7 aos-muted">Sentence-Length Rhythm Sparkline (blue &lt;12w, green 12–30w, amber &gt;30w):</div>
           ${rawHtml(renderSentenceSparklineSvg(diag.sentenceWordCounts))}
           ${
             diag.passiveSentences.length > 0
-              ? html`<div style="margin-top:7px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"><strong>Passive-Voice Highlights:</strong>
-                  <ul style="margin:3px 0 0 16px;padding:0;">
+              ? html`<div class="is-cc6b3a8"><strong>Passive-Voice Highlights:</strong>
+                  <ul class="is-fa781a4">
                     ${diag.passiveSentences.slice(0, 3).map((raw) => raw.replace(/[*_\x60#>]+/g, '').replace(/\[@[^\]]+\]/g, '').replace(/\s+/g, ' ').trim()).map((s) => html`<li>${s.slice(0, 95)}${s.length > 95 ? '…' : ''}</li>`)}
                   </ul></div>`
               : ''
           }
           ${
             diag.hedgingHits.length > 0
-              ? html`<div style="margin-top:7px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"><strong>Weasel / Over-Hedging Detector:</strong>
+              ? html`<div class="is-cc6b3a8"><strong>Weasel / Over-Hedging Detector:</strong>
                   ${diag.hedgingHits.map((h) => html`<div class="aos-muted">• <span class="aos-badge aos-badge-warn">${h.term} ×${h.count}</span> ${h.advice}</div>`)}
                 </div>`
-              : html`<div class="aos-muted" style="margin-top:6px;">Zero over-hedging or weasel expressions detected.</div>`
+              : html`<div class="is-fe7b497 aos-muted">Zero over-hedging or weasel expressions detected.</div>`
           }
         </div>
 
@@ -548,14 +548,14 @@ export function renderWriterSubSuite(
             <span>Live Citation Cluster Picker</span>
             <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-w-ins-cite">Insert Cluster [@...]</button>
           </div>
-          <div data-snap-rows="5" style="max-height:140px;overflow-y:auto;margin-bottom:6px;display:flex;flex-direction:column;gap:4px;">
+          <div data-snap-rows="5" class="is-bf28563">
             ${vaultDocsList
               .map(
                 (d, idx) => html`
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
-                <label style="display:flex;align-items:center;gap:5px;cursor:pointer;min-width:0;flex:1;" title="${d.label}">
+              <div class="is-5adf054">
+                <label class="is-b7c4550" title="${d.label}">
                   <input type="checkbox" class="aos-cite-chk" value="${d.citekey}" ${idx === 0 ? 'checked' : ''} />
-                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">${d.label}</span>
+                  <span class="is-0c8216f">${d.label}</span>
                 </label>
                 ${d.id ? html`<button class="aos-btn aos-btn-sm" data-open-doc="${d.id}" title="Open PDF in Reader">PDF</button>` : ''}
               </div>`
@@ -567,14 +567,14 @@ export function renderWriterSubSuite(
         <!-- 8-Category Academic Phrasebank -->
         <div class="aos-card">
           <div class="aos-card-title"><span>Academic Phrasebank (8 Categories)</span></div>
-          <select class="aos-select" id="aos-w-phrase-cat" style="width:100%;margin-bottom:7px;">
+          <select class="is-ebaf775 aos-select" id="aos-w-phrase-cat">
             ${ACADEMIC_PHRASEBANK.map((c, idx) => html`<option value="${idx}" ${idx === w.selectedPhraseCategory ? 'selected' : ''}>${c.category}</option>`)}
           </select>
-          <div style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;">
+          <div class="is-cdc71f5">
             ${phraseCat.phrases
               .map(
                 (p) =>
-                  html`<button class="aos-btn aos-phrase-btn" style="text-align:left;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.35;" data-phrase="${p}">+ ${p}</button>`
+                  html`<button class="is-7b510f2 aos-btn aos-phrase-btn" data-phrase="${p}">+ ${p}</button>`
               )
               }
           </div>
@@ -584,29 +584,29 @@ export function renderWriterSubSuite(
         <div class="aos-card">
           <div class="aos-card-title">
             <span>Track Changes (${pendingChanges.length} pending)</span>
-            <div style="display:flex;gap:4px;">
+            <div class="is-74cac98">
               <button class="aos-btn aos-btn-sm" id="aos-tc-accept-all">Accept All</button>
               <button class="aos-btn aos-btn-sm" id="aos-tc-reject-all">Reject All</button>
             </div>
           </div>
-          <div style="display:flex;gap:4px;margin-bottom:7px;">
+          <div class="is-43a1ae0">
             <button class="aos-btn aos-btn-sm" id="aos-tc-rec-ins" title="Mark selected manuscript text as tracked insertion">+ Mark Selection Insert</button>
             <button class="aos-btn aos-btn-sm" id="aos-tc-rec-del" title="Mark selected manuscript text as tracked deletion">− Mark Selection Delete</button>
           </div>
-          <div style="display:flex;flex-direction:column;gap:6px;max-height:185px;overflow-y:auto;">
+          <div class="is-11770fe">
             ${
               pendingChanges.length === 0
                 ? html`<div class="aos-muted">All tracked changes resolved.</div>`
                 : pendingChanges
                     .map(
                       (tc) => html`
-                  <div style="border:1px solid rgba(128,128,128,0.22);border-radius:5px;padding:6px 8px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
-                    <div style="display:flex;justify-content:space-between;gap:4px;">
+                  <div class="is-8716be6">
+                    <div class="is-82c0773">
                       <strong>${tc.kind === 'insert' ? 'INSERT' : 'DELETE'} • ${tc.author}</strong>
                       <span class="aos-muted">${tc.createdAt}</span>
                     </div>
-                    <div class="${tc.kind === 'insert' ? 'aos-ins' : 'aos-del'}" style="margin:4px 0;">${tc.text}</div>
-                    <div style="display:flex;gap:5px;">
+                    <div class="is-557d84c ${tc.kind === 'insert' ? 'aos-ins' : 'aos-del'}">${tc.text}</div>
+                    <div class="is-31a824a">
                       <button class="aos-btn aos-btn-sm" data-tc-act="accept" data-tc-id="${tc.id}">Accept</button>
                       <button class="aos-btn aos-btn-sm" data-tc-act="reject" data-tc-id="${tc.id}">Reject</button>
                     </div>
@@ -622,25 +622,25 @@ export function renderWriterSubSuite(
           <div class="aos-card-title">
             <span>Reviewer Margin Comments (${openComments.length} open)</span>
           </div>
-          <div style="display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;">
+          <div class="is-56a7c5d">
             ${w.marginComments
               .map(
                 (mc) => html`
               <div style="border:1px solid rgba(128,128,128,0.24);border-radius:6px;padding:7px 9px;opacity:${mc.resolved ? '0.62' : '1'};">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+                <div class="is-f480a3d">
                   <strong>${mc.author}</strong>
                   <button class="aos-btn aos-btn-sm" data-mc-toggle="${mc.id}">${mc.resolved ? 'Reopen' : 'Resolve'}</button>
                 </div>
-                <div class="aos-muted" style="font-style:italic;margin:3px 0;">&ldquo;${mc.anchorQuote}&rdquo;</div>
-                <div style="margin-bottom:5px;">${mc.comment}</div>
+                <div class="is-0f2aa62 aos-muted">&ldquo;${mc.anchorQuote}&rdquo;</div>
+                <div class="is-2e00326">${mc.comment}</div>
                 ${mc.replies
                   .map(
                     (rp) =>
-                      html`<div style="padding-left:8px;border-left:2px solid var(--q-link);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-bottom:4px;"><strong>${rp.author}:</strong> ${rp.text}</div>`
+                      html`<div class="is-c663b05"><strong>${rp.author}:</strong> ${rp.text}</div>`
                   )
                   }
-                <div style="display:flex;gap:4px;margin-top:4px;">
-                  <input class="aos-input" style="flex:1;padding:3px 6px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" placeholder="Reply to thread…" aria-label="Reply to this comment thread" data-mc-reply-in="${mc.id}" />
+                <div class="is-18c18b3">
+                  <input class="is-d3d5258 aos-input" placeholder="Reply to thread…" aria-label="Reply to this comment thread" data-mc-reply-in="${mc.id}" />
                   <button class="aos-btn aos-btn-sm" data-mc-reply-btn="${mc.id}">Reply</button>
                 </div>
               </div>`

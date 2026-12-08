@@ -24,7 +24,7 @@ export function mountDocSplitPane(
   const renderDoc = async () => {
     const doc = ctx.docs.find((d) => d.id === pane.docId) || ctx.docs[0];
     if (!doc) {
-      controlsEl.innerHTML = '';
+      controlsEl.replaceChildren();
       setHtml(bodyEl, html`<div class="is-784f86b">Import a PDF or EPUB in the Library tab to open it here.</div>`);
       return;
     }

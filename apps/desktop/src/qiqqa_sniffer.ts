@@ -6,6 +6,7 @@ import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
 import { escapeHtml, formatDocBibtex, renderToolbarButtonHtml, type DocExtraUserMeta } from './qiqqa_widgets';
 import { getOrBuildSyntheticPdfBytes } from './synthetic_pdf';
 import { fetchScholarlyJson } from './scholarly_fetch';
+import { html, setHtml } from './html_util';
 
 // ============================================================================
 // 2. QIQQA BIBTEX SNIFFER (`GoogleBibTexSnifferControl.xaml`, Ctrl+B)
@@ -98,7 +99,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
   }
   const doc = effectivePool[poolIdx] ?? ctx.docs[0] ?? null;
   if (!doc) {
-    container.innerHTML = `<div class="is-010cbaa">No documents in library to sniff.</div>`;
+    setHtml(container, html`<div class="is-010cbaa">No documents in library to sniff.</div>`);
     return;
   }
 

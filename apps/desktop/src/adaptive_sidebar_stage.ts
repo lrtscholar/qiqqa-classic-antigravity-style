@@ -46,7 +46,7 @@ export function mountAdaptiveSidebarStage(
   }
 
   const layouts = getSidebarLayouts();
-  stageRoot.innerHTML = '';
+  stageRoot.replaceChildren();
   stageRoot.className = 'q-adaptive-stage-root';
 
   const activeDockGroups = document.querySelectorAll('.dtl-group').length;

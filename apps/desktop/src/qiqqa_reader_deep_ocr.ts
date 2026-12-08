@@ -14,6 +14,7 @@ import { renderPdfPageToCanvas } from './pdf_reader';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { escapeHtml, openStudioModal } from './ui_modal';
 import { copyTextReporting } from './copy_text';
+import { html, setHtml } from './html_util';
 
 export interface DeepOcrDialogCtx {
   doc: DocRecord;
@@ -54,9 +55,9 @@ export function openDeepOcrDialog(ctx: DeepOcrDialogCtx): void {
     render: (body, handle) => {
       const saved: PersistedDeepOcrPage | undefined = ctx.extra.deepOcrPages?.[ctx.page];
       if (!settings.enabled) {
-        body.innerHTML = `
+        setHtml(body, html`
           <p class="is-df67184">Deep OCR is off. It is an optional extra that uses a PaddleOCR-VL model you run yourself in llama.cpp or Ollama.</p>
-          <p class="is-937cbca">Turn it on in Configuration (Shift+F1), section 4. The built-in OCR (Tesseract) does not need it.</p>`;
+          <p class="is-937cbca">Turn it on in Configuration (Shift+F1), section 4. The built-in OCR (Tesseract) does not need it.</p>`);
         return;
       }
       body.innerHTML = `

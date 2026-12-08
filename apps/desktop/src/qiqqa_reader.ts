@@ -11,6 +11,7 @@
 // renderQiqqaReaderView builds a ReaderSession for one render and hands it to the qiqqa_reader_* modules:
 // layout (markup), sidebar, nav, search, ocr, loader (PDF stream), tools, menus and keyboard.
 
+import { openExternal } from './open_external';
 import { isTauriRuntime, type DocRecord } from './bridge';
 import type { EpubChapterPayload } from './epub_reader';
 import { ensureDocExtraNormalized } from './qiqqa_widgets';
@@ -148,7 +149,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   if (!isEpub && !hasPdfPayload) {
     container.querySelector('#pr-vanilla-doi')?.addEventListener('click', () => {
       if (doc.doi) {
-        window.open(doiUrl(doc.doi), '_blank', 'noopener');
+        void openExternal(doiUrl(doc.doi));
       } else {
         ctx.onOpenWebSearch(doc.title, 'scholar');
       }
