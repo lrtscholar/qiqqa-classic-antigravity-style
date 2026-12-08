@@ -132,6 +132,8 @@ pub const STUDIO_SUITES_BUNDLE_VERSION: u32 = 1;
 pub const SUITE_PRUNE_BACKUP_DIR: &str = "suite-backups";
 /// How many backups of each kind (removed, overwritten) are kept; older ones are deleted.
 pub const SUITE_PRUNE_BACKUP_KEEP: usize = 50;
+/// Backups younger than this are never trimmed, however many there are.
+pub const SUITE_BACKUP_MIN_AGE_DAYS: i64 = 30;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StudioSuitesBundle {
