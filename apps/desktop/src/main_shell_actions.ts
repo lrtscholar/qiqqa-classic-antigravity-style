@@ -12,10 +12,9 @@ import type { IconName } from './icons';
 import type { JournalWorkItemDto } from './journal_alerts';
 import { saveLocalJson } from './local_store';
 import { shell } from './app_shell';
-import { refreshNoteBacklinks } from './main_notes_views';
 import { buildPaletteActions } from './main_palette';
 import { refreshRustCslBibliography } from './main_publish_view';
-import { refreshReviewTabFromRust, refreshSrsIntervalPreview } from './main_study_views';
+import { refreshReviewTabFromRust } from './main_study_views';
 import type { DockLocation, DockTabKind } from './qiqqa_dock_layout';
 import { createDefaultPdfReaderTabState } from './qiqqa_reader';
 import { ensureDocExtraNormalized } from './qiqqa_widgets';
@@ -290,9 +289,7 @@ export function openToolMdiTab(
   shell.renderApp();
 
   if (kind === 'review') void refreshReviewTabFromRust();
-  if (kind === 'srs') void refreshSrsIntervalPreview();
   if (kind === 'publish' || kind === 'incite') void refreshRustCslBibliography();
-  if (kind === 'notes') void refreshNoteBacklinks();
   if (kind === 'settings' && isTauriRuntime()) {
     void fetchModelPackDiagnostics().then((p) => {
       state.modelPacks = p;

@@ -3,6 +3,7 @@ import katex from 'katex';
 import type { DocRecord } from './bridge';
 import type { VaultNote } from './knowledge_types';
 import { escapeHtml } from './knowledge_util';
+import { html, rawHtml } from './html_util';
 import { executeDataviewQueryHtml } from './knowledge_dataview';
 import { findDocByCitekeyOrId, findNoteByTarget } from './knowledge_md_frontmatter';
 import { BLOCK_REF_RE, findBlock, stripBlockAnchor } from './knowledge_block_refs';
@@ -58,7 +59,7 @@ function renderInlineAcademicMarkdown(
     }
     const inner = refDepth < 2 ? renderInlineAcademicMarkdown(blk.text, vaultNotes, docs, refDepth + 1) : escapeHtml(blk.text);
     return putToken(
-      `<a class="fks-blockref" href="#" data-fks-open-note="${escapeHtml(blk.noteId)}" data-fks-block="${escapeHtml(id)}" title="Block from ${escapeHtml(blk.noteTitle)}">${inner}</a>`
+      html`<a class="fks-blockref" href="#" data-fks-open-note="${blk.noteId}" data-fks-block="${id}" title="Block from ${blk.noteTitle}">${rawHtml(inner)}</a>`.toString()
     );
   });
 
@@ -189,10 +190,10 @@ export function renderObsidianMarkdownToHtml(
         const blk = findBlock(vaultNotes, embedBlockId, targetNote);
         out.push(
           blk
-            ? `<div class="fks-transclude fks-transclude-block">
-                <div class="fks-transclude-src"><a class="fks-wikilink" href="#" data-fks-open-note="${escapeHtml(targetNote.id)}" data-fks-block="${escapeHtml(embedBlockId)}">⧉ ${escapeHtml(targetNote.title)} › ^${escapeHtml(embedBlockId)}</a></div>
-                <div>${renderInlineAcademicMarkdown(blk.text, vaultNotes, docs, 1)}</div>
-              </div>`
+            ? html`<div class="fks-transclude fks-transclude-block">
+                <div class="fks-transclude-src"><a class="fks-wikilink" href="#" data-fks-open-note="${targetNote.id}" data-fks-block="${embedBlockId}">⧉ ${targetNote.title} › ^${embedBlockId}</a></div>
+                <div>${rawHtml(renderInlineAcademicMarkdown(blk.text, vaultNotes, docs, 1))}</div>
+              </div>`.toString()
             : `<div class="fks-transclude" style="opacity:0.8;">⧉ No block <code>^${escapeHtml(embedBlockId)}</code> in ${escapeHtml(targetNote.title)}</div>`
         );
         i++;

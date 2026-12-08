@@ -47,7 +47,8 @@ export interface SplitWorkspaceHostCtx {
   onWordChange: (next: WordDocumentModelDto) => void;
   onWorkbookChange: (next: SpreadsheetWorkbookDto) => void;
   onCitationNetChange: (next: CitationNetworkDto) => void;
-  onNoteSaved: (note: NoteRecord) => void;
+  /** Saves a note into the vault (a new note when `id` is empty) and returns it as stored. */
+  onSaveNote: (note: { id: string; title: string; markdown: string }) => Promise<NoteRecord>;
   onToast: (msg: string) => void;
   onPersistState: () => void;
 }

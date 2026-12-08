@@ -12,6 +12,7 @@ import {
 } from './bridge';
 import type { DocRecord, NativeBootstrapPayload } from './bridge';
 import { shell } from './app_shell';
+import { syncKnowledgeMirrors } from './main_knowledge_sync';
 import { rebaselineResearchGraph } from './research_bus';
 
 // ============================================================================
@@ -62,35 +63,17 @@ export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?:
     state.openTabDocIds = [];
   }
 
-  if (boot.notes && boot.notes.length > 0) {
-    state.notesList = boot.notes;
-    const current = state.notesList.find((n) => n.id === state.activeNoteId) ?? state.notesList[0];
-    state.activeNoteId = current.id;
-    state.activeNoteTitle = current.title;
-    state.noteMarkdown = current.markdown_cache;
-  }
-
-  if (boot.canvases && boot.canvases.length > 0) {
-    state.canvasesList = boot.canvases;
-    state.activeCanvasId = boot.canvases[0].id;
-    try {
-      const parsed = JSON.parse(boot.canvases[0].jsoncanvas_blob);
-      if (Array.isArray(parsed.nodes)) state.canvasNodes = parsed.nodes;
-      if (Array.isArray(parsed.edges)) state.canvasEdges = parsed.edges;
-    } catch {
-      // keep existing canvas nodes
-    }
-  }
-
-  // The vault's due list replaces the sample cards even when it is empty, so a desktop review
-  // never shows sample cards as if they were the user's own.
-  if (boot.due_cards) {
-    state.srsCards = boot.due_cards.map((c) => ({
+  // Notes, cards and the Brainstorm board live in the vault and the Anki studio; anything an older
+  // release kept in the desktop store is adopted there once.
+  void syncKnowledgeMirrors({
+    notes: boot.notes ?? [],
+    canvases: boot.canvases ?? [],
+    cards: (boot.due_cards ?? []).map((c) => ({
       id: c.id,
       deck_id: c.deck_id,
       source_anchor_id: c.source_anchor_id,
       card_kind: c.card_kind,
-      source_label: c.source_anchor_id ? `Anchor ${c.source_anchor_id.slice(0, 8)}` : 'Vault Deck',
+      source_label: c.source_anchor_id ? `Anchor ${c.source_anchor_id.slice(0, 8)}` : 'Desktop deck',
       front: c.front_md,
       back: c.back_md,
       stability: c.stability,
@@ -99,8 +82,8 @@ export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?:
       lapses: c.lapses,
       state: c.state,
       due_at_ms: c.due_at_ms,
-    }));
-  }
+    })),
+  });
 
   if (boot.ink_strokes && boot.ink_strokes.length > 0) {
     state.inkStrokes = boot.ink_strokes.map((s) => ({

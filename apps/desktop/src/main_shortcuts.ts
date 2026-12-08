@@ -30,7 +30,6 @@ export function rewriteCitekeyInMemory(from: string, to: string): number {
       return `@${to}`;
     });
   state.manuscriptBody = swap(state.manuscriptBody);
-  state.noteMarkdown = swap(state.noteMarkdown);
   const before = count;
   for (const b of state.wordDoc.blocks) {
     if (b.kind === 'table') b.rows = b.rows.map((r) => r.map(swap));

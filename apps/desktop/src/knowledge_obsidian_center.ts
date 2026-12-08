@@ -10,6 +10,7 @@ import {
 import type { KnowledgeSuiteCtx, ObsidianVaultState, VaultNote } from './knowledge_types';
 import { escapeHtml } from './knowledge_util';
 import { renderNotePropsGridHtml } from './knowledge_note_props';
+import { html } from './html_util';
 
 /** Builds the centre workspace (editor/preview, graph or canvas) for the active note. */
 export function renderObsidianCenterHtml({
@@ -139,7 +140,7 @@ export function renderObsidianCenterHtml({
 
         let hdrTitle = 'Sticky Card';
         let innerContent = '';
-        let openDocBtn = '';
+        let openDocId = '';
         if (cn.type === 'file') {
           const linkedNote =
             obs.notes.find((n) => n.id === cn.noteId) ??
@@ -160,7 +161,7 @@ export function renderObsidianCenterHtml({
         } else {
           const srcDoc = cn.docId ? ctx.docs.find((d) => d.id === cn.docId) : undefined;
           hdrTitle = srcDoc ? `❝ @${srcDoc.citekey || 'Clip'}` : '🟨 Sticky Synthesis';
-          if (srcDoc) openDocBtn = `<button class="fks-btn fks-btn-xs" data-fks-open-doc="${escapeHtml(srcDoc.id)}" title="Open the source paper">↗</button>`;
+          if (srcDoc) openDocId = srcDoc.id;
           innerContent = `<textarea class="fks-textarea" data-cnode-text="${escapeHtml(cn.id)}" aria-label="Card text" style="width:100%;height:calc(100% - 6px);border:none;background:transparent;resize:none;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));box-sizing:border-box;">${escapeHtml(cn.text || '')}</textarea>`;
         }
 
@@ -168,7 +169,7 @@ export function renderObsidianCenterHtml({
           <div class="fks-cnode-hdr" data-cnode-drag="${escapeHtml(cn.id)}">
             <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(hdrTitle)}</span>
             <span style="display:inline-flex;gap:2px;">
-              ${openDocBtn}
+              ${openDocId ? html`<button class="fks-btn fks-btn-xs" data-fks-open-doc="${openDocId}" title="Open the source paper">↗</button>` : ''}
               <button class="fks-btn fks-btn-xs" data-cnode-color="${escapeHtml(cn.id)}" title="Cycle Card Color">🎨</button>
               <button class="fks-btn fks-btn-xs" data-cnode-connect="${escapeHtml(cn.id)}" title="Draw Labeled Arrow From This Card">→</button>
               <button class="fks-btn fks-btn-xs" data-cnode-del="${escapeHtml(cn.id)}" title="Remove Card">×</button>

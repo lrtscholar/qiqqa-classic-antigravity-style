@@ -12,8 +12,7 @@ import type {
   PersistedKnowledgeSuitesState,
   ResearchDatabase,
 } from './knowledge_types';
-import { escapeHtml } from './knowledge_util';
-import { html, setHtml } from './html_util';
+import { html, setHtml, type SafeHtml } from './html_util';
 import { newId } from './new_id';
 
 const TYPE_LABELS: [DbPropertyType, string][] = [
@@ -33,27 +32,23 @@ const TYPE_LABELS: [DbPropertyType, string][] = [
 ];
 
 /** Table/peek cell for a relation: chips for the linked rows plus an edit button. */
-export function renderRelationCellHtml(row: DbRowRecord, prop: DbPropertyDef): string {
+export function renderRelationCellHtml(row: DbRowRecord, prop: DbPropertyDef): SafeHtml {
   const target = relationTargetDb(prop);
   const linked = relatedRows(prop, row);
-  const rid = escapeHtml(row.id);
-  const pid = escapeHtml(prop.id);
-  const chips = linked
-    .map(
-      (r) =>
-        `<button class="fks-badge fks-rel-chip" data-db-rel-open="${escapeHtml(target?.id ?? '')}::${escapeHtml(r.id)}" title="Open in ${escapeHtml(target?.name ?? '')}">↗ ${escapeHtml(rowTitle(r))}</button>`
-    )
-    .join('');
-  return `<div class="fks-rel-cell">
-    ${chips || `<span class="fks-muted">${target ? 'No links' : 'Related database deleted'}</span>`}
-    ${target ? `<button class="fks-btn fks-btn-xs" data-db-rel-edit="${rid}::${pid}" aria-label="Edit ${escapeHtml(prop.name)} links" title="Link rows from ${escapeHtml(target.name)}">＋</button>` : ''}
+  const chips = linked.map(
+    (r) =>
+      html`<button class="fks-badge fks-rel-chip" data-db-rel-open="${target?.id ?? ''}::${r.id}" title="Open in ${target?.name ?? ''}">↗ ${rowTitle(r)}</button>`
+  );
+  return html`<div class="fks-rel-cell">
+    ${chips.length ? chips : html`<span class="fks-muted">${target ? 'No links' : 'Related database deleted'}</span>`}
+    ${target ? html`<button class="fks-btn fks-btn-xs" data-db-rel-edit="${row.id}::${prop.id}" aria-label="Edit ${prop.name} links" title="Link rows from ${target.name}">＋</button>` : ''}
   </div>`;
 }
 
-export function renderRollupCellHtml(db: ResearchDatabase, row: DbRowRecord, prop: DbPropertyDef): string {
+export function renderRollupCellHtml(db: ResearchDatabase, row: DbRowRecord, prop: DbPropertyDef): SafeHtml {
   const r = evaluateRollup(db, row, prop);
   const fn = ROLLUP_FNS.find((x) => x.fn === (prop.rollupFn ?? 'count'))?.label ?? '';
-  return `<span class="fks-badge" title="Rollup: ${escapeHtml(fn)}">∑ ${escapeHtml(r.display)}</span>`;
+  return html`<span class="fks-badge" title="Rollup: ${fn}">∑ ${r.display}</span>`;
 }
 
 /** Dialog that adds a typed property; relation and rollup show their own settings. */

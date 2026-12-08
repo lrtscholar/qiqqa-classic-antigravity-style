@@ -1,4 +1,4 @@
-import type { CanvasBoardEdge, CanvasBoardNode, DocRecord, ScreeningDoc, SrsCardItem } from './bridge';
+import type { CanvasBoardNode, DocRecord, ScreeningDoc } from './bridge';
 
 export const SEED_DOCUMENTS: DocRecord[] = [
   {
@@ -180,40 +180,6 @@ export const SEED_DOCUMENTS: DocRecord[] = [
   },
 ];
 
-export const SEED_SRS_CARDS: SrsCardItem[] = [
-  {
-    id: 'card-1',
-    card_kind: 'image_occlusion',
-    source_label: 'Sample card · ye2022stochastic',
-    front: 'Sample card: name the three variables of the DSR memory model (click the hidden badges to reveal):',
-    back: 'Difficulty (D ∈ [1,10]), Stability (S = interval in days for R to fall from 100% to 90%), and Retrievability (R = probability of recall).',
-    stability: 4.8,
-    difficulty: 4.9,
-    reps: 2,
-    occlusion_labels: ['Difficulty (D)', 'Stability (S)', 'Retrievability (R)'],
-  },
-  {
-    id: 'card-2',
-    card_kind: 'cloze',
-    source_label: 'Sample card · vandeschoot2021open',
-    front: 'Sample card: what does ASReview use active learning for?',
-    back: 'To rank unscreened records so that likely-relevant ones are shown to the reviewer first.',
-    stability: 2.3,
-    difficulty: 5.2,
-    reps: 1,
-  },
-  {
-    id: 'card-3',
-    card_kind: 'basic',
-    source_label: 'Sample card · Folio Studio help',
-    front: 'How does Folio Studio guarantee EPUB highlights survive typography and margin reflows?',
-    back: 'Each anchor stores a structural EPUB CFI 1.1 path paired with a W3C TextQuoteSelector (exact + prefix + suffix) for deterministic fuzzy fallback.',
-    stability: 0,
-    difficulty: 0,
-    reps: 0,
-  },
-];
-
 /** Made-up records for trying title/abstract screening. They are not real papers and name no real authors. */
 export const SEED_SCREENING_POOL: ScreeningDoc[] = [
   {
@@ -268,6 +234,7 @@ export const SEED_SCREENING_POOL: ScreeningDoc[] = [
   },
 ];
 
+/** The sample Brainstorm board older releases showed; only used to recognise it, never shown. */
 export const SEED_CANVAS_NODES: CanvasBoardNode[] = [
   {
     id: 'cn-1',
@@ -315,17 +282,11 @@ export const SEED_CANVAS_NODES: CanvasBoardNode[] = [
   },
 ];
 
-export const SEED_CANVAS_EDGES: CanvasBoardEdge[] = [
-  { id: 'ce-1', fromNode: 'cn-1', toNode: 'cn-2', label: 'anchor → card' },
-  { id: 'ce-2', fromNode: 'cn-1', toNode: 'cn-3', label: 'corpus → rank' },
-  { id: 'ce-3', fromNode: 'cn-2', toNode: 'cn-4', label: 'synthesize' },
-  { id: 'ce-4', fromNode: 'cn-3', toNode: 'cn-4', label: 'cite' },
-];
-
 /** Sample manuscript text shown before the user writes; Home does not count its words. */
 export const INITIAL_MANUSCRIPT_BODY =
   '= Introduction\n\nModern academic libraries routinely exceed 10,000 PDFs and EPUBs. Combining deterministic BM25F retrieval with FSRS spaced repetition and active-learning abstract screening enables a single subscription-free desktop studio.\n\n= Bidirectional Anchoring\n\nFollowing Zettelkasten principles, every PDF region and EPUB CFI links directly to flashcards, notes, vector ink strokes, and local citation graphs.';
 
+/** The sample note older releases showed; only used to recognise it, never shown. */
 export const INITIAL_NOTE_MARKDOWN = `# Local-First Research Synthesis
 
 ## Active Recall & Reading Loop

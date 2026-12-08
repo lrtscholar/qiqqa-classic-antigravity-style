@@ -1,4 +1,5 @@
 // Notion-style research databases: table, kanban, calendar, gantt, gallery and list views.
+import { html } from './html_util';
 import { applyDbFiltersAndSorts, evaluateDbFormula } from './knowledge_db_engine';
 import { saveSuiteState } from './knowledge_state';
 import { setRelationUniverse, unlinkDeletedRow } from './knowledge_db_relations';
@@ -141,10 +142,10 @@ export function renderNotionSubSuite(
       return `<span class="fks-badge ${toneCls}" title="Formula: ${escapeHtml(prop.formulaExpr || '')}">ƒ ${escapeHtml(f.display)}</span>`;
     }
     if (prop.type === 'text') {
-      return `<input class="fks-input" data-db-cell="${rid}::${pid}" ${aria} value="${escapeHtml(String(val ?? ''))}" title="${escapeHtml(String(val ?? ''))}" style="min-width:120px;" />`;
+      return html`<input class="fks-input" data-db-cell="${row.id}::${prop.id}" aria-label="${prop.name}" value="${String(val ?? '')}" title="${String(val ?? '')}" style="min-width:120px;" />`.toString();
     }
-    if (prop.type === 'relation') return renderRelationCellHtml(row, prop);
-    if (prop.type === 'rollup') return renderRollupCellHtml(db, row, prop);
+    if (prop.type === 'relation') return renderRelationCellHtml(row, prop).toString();
+    if (prop.type === 'rollup') return renderRollupCellHtml(db, row, prop).toString();
     if (prop.type === 'tags') {
       const arr = Array.isArray(val) ? val : String(val ?? '').split(',').map((s) => s.trim()).filter(Boolean);
       return `<input class="fks-input" data-db-tags="${rid}::${pid}" ${aria} value="${escapeHtml(arr.join(', '))}" placeholder="tag1, tag2" style="min-width:120px;" />`;

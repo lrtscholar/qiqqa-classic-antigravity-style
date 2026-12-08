@@ -33,6 +33,19 @@ export {
   getKnowledgeSuiteSummaryMetrics,
   hasLiteratureNoteForDoc,
 } from './knowledge_actions';
+export {
+  BRAINSTORM_CANVAS_ID,
+  addCardsToStudio,
+  adoptLegacyBrainstorm,
+  adoptLegacyCards,
+  adoptLegacyNotes,
+  appendToActiveVaultNote,
+  loadBrainstormBoard,
+  saveBrainstormBoard,
+  saveVaultNoteRecord,
+  studioCards,
+  vaultNoteRecords,
+} from './knowledge_legacy_bridge';
 import { saveLocalJson } from './local_store';
 export type { KnowledgeSubSuite, KnowledgeSuiteCtx, DocHighlightSnippet } from './knowledge_types';
 // ============================================================================
@@ -111,30 +124,6 @@ export function renderKnowledgeProductivitySuiteTab(
     state.activeSubSuite = initialSubSuite;
     container.dataset.fksLastInitSuite = initialSubSuite;
     saveSuiteState(state);
-  }
-
-  // Merge any external bridge ctx.srsCards into state.anki.cards idempotently
-  if (Array.isArray(ctx.srsCards) && ctx.srsCards.length > 0) {
-    const knownIds = new Set(state.anki.cards.map((c) => c.id));
-    let mergedAny = false;
-    for (const extCard of ctx.srsCards) {
-      if (!knownIds.has(extCard.id)) {
-        state.anki.cards.push({ ...extCard });
-        if (extCard.deck_id && !state.anki.decks.includes(extCard.deck_id)) {
-          state.anki.decks.push(extCard.deck_id);
-        }
-        state.anki.cardMeta[extCard.id] = {
-          tags: ['bridge-sync'],
-          flag: 'none',
-          suspended: false,
-          buriedUntilDay: null,
-          createdAtMs: Date.now(),
-        };
-        knownIds.add(extCard.id);
-        mergedAny = true;
-      }
-    }
-    if (mergedAny) saveSuiteState(state);
   }
 
   const rerender = () => {

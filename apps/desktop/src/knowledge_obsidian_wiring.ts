@@ -27,6 +27,7 @@ import { wireNotePropsGrid } from './knowledge_note_props';
 /** Block id to scroll to after the next render (set by a block link or ((ref)) click). */
 let pendingBlockScroll: string | null = null;
 import type { UnlinkedMentionHit } from './knowledge_markdown';
+import { html, setHtml } from './html_util';
 
 export function wireObsidianVaultControls({
   activeNote,
@@ -623,15 +624,16 @@ export function wireObsidianLiveEditor({
     if (blockTrigger && popoverEl) {
       const hits = blockCandidates(obs.notes, blockTrigger[1], activeNote.id);
       if (hits.length > 0) {
-        popoverEl.innerHTML = `<div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);padding:2px 6px;">Reference a block</div>
-          ${hits
-            .map(
-              (h, idx) => `<button class="fks-popover-item" data-blk-idx="${idx}">
-                <strong>${escapeHtml(h.text.slice(0, 90))}</strong>
-                <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(h.noteTitle)}${h.id ? ` · ^${escapeHtml(h.id)}` : ''}</span>
+        setHtml(
+          popoverEl,
+          html`<div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);padding:2px 6px;">Reference a block</div>
+          ${hits.map(
+            (h, idx) => html`<button class="fks-popover-item" data-blk-idx="${idx}">
+                <strong>${h.text.slice(0, 90)}</strong>
+                <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${h.noteTitle}${h.id ? ` · ^${h.id}` : ''}</span>
               </button>`
-            )
-            .join('')}`;
+          )}`
+        );
         popoverEl.style.display = 'block';
         popoverEl.querySelectorAll<HTMLElement>('[data-blk-idx]').forEach((btn) => {
           btn.addEventListener('click', () => {

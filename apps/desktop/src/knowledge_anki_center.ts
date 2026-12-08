@@ -1,6 +1,7 @@
 // Anki studio centre sub-view markup: study, create, browse and stats.
 
 import { isTauriRuntime, type SrsCardItem } from './bridge';
+import { html, type SafeHtml } from './html_util';
 import { computeFsrs6PreviewAllRatings } from './fsrs6_core';
 import { renderObsidianMarkdownToHtml } from './knowledge_markdown';
 import { isCardDueToday } from './knowledge_actions';
@@ -16,16 +17,14 @@ import { escapeHtml, DEFAULT_ANKI_DECK } from './knowledge_util';
 import { diffTypedAnswer, expectedAnswerText, typedAnswerIsCorrect } from './knowledge_type_answer';
 
 /** Anki-style typed-answer feedback: green matches, red extra characters, grey missing ones. */
-function renderTypedAnswerComparisonHtml(typed: string, back: string): string {
+function renderTypedAnswerComparisonHtml(typed: string, back: string): SafeHtml {
   const expected = expectedAnswerText(back);
   const correct = typedAnswerIsCorrect(typed, expected);
-  const diff = diffTypedAnswer(typed, expected)
-    .map((p) => `<span class="fks-typed-${p.kind}">${escapeHtml(p.text)}</span>`)
-    .join('');
-  return `<div class="fks-typed-compare" role="status">
+  const diff = diffTypedAnswer(typed, expected).map((p) => html`<span class="fks-typed-${p.kind}">${p.text}</span>`);
+  return html`<div class="fks-typed-compare" role="status">
     <div class="fks-typed-verdict ${correct ? 'is-correct' : 'is-wrong'}">${correct ? '✓ Correct' : typed.trim() ? '✗ Not quite' : 'Nothing typed'}</div>
-    ${typed.trim() && !correct ? `<div class="fks-typed-line"><span class="fks-typed-label">You typed</span> <code>${diff}</code></div>` : ''}
-    <div class="fks-typed-line"><span class="fks-typed-label">Answer</span> <code>${escapeHtml(expected)}</code></div>
+    ${typed.trim() && !correct ? html`<div class="fks-typed-line"><span class="fks-typed-label">You typed</span> <code>${diff}</code></div>` : ''}
+    <div class="fks-typed-line"><span class="fks-typed-label">Answer</span> <code>${expected}</code></div>
   </div>`;
 }
 import {

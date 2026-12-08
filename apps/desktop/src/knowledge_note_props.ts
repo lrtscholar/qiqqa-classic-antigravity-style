@@ -2,7 +2,7 @@
 // text, list, number, checkbox or date, edited in a grid, written to YAML and queryable from
 // Dataview. The built-in keys (title, status, citekey, tags, aliases) keep their own controls.
 import type { VaultNote, VaultPropType, VaultPropValue } from './knowledge_types';
-import { escapeHtml } from './knowledge_util';
+import { html, type SafeHtml } from './html_util';
 
 export const RESERVED_PROP_KEYS = new Set(['title', 'status', 'citekey', 'tags', 'aliases']);
 export const PROP_TYPES: { type: VaultPropType; label: string }[] = [
@@ -119,38 +119,37 @@ export function readYamlPropLine(note: VaultNote, key: string, rawVal: string): 
 }
 
 /** The Properties grid under the built-in frontmatter controls. */
-export function renderNotePropsGridHtml(note: VaultNote): string {
+export function renderNotePropsGridHtml(note: VaultNote): SafeHtml {
   const props = note.frontmatter.props ?? {};
   const rows = Object.keys(props).map((key) => {
     const type = propTypeOf(note, key);
     const v = props[key];
-    const k = escapeHtml(key);
-    let editor: string;
+    let editor: SafeHtml;
     if (type === 'checkbox') {
-      editor = `<label class="q-chk-hit"><input type="checkbox" data-obs-prop-val="${k}" aria-label="${k}" ${v === true ? 'checked' : ''} /></label>`;
+      editor = html`<label class="q-chk-hit"><input type="checkbox" data-obs-prop-val="${key}" aria-label="${key}" ${v === true ? 'checked' : ''} /></label>`;
     } else if (type === 'date') {
-      editor = `<input type="date" class="fks-input" data-obs-prop-val="${k}" aria-label="${k}" value="${escapeHtml(String(v ?? ''))}" />`;
+      editor = html`<input type="date" class="fks-input" data-obs-prop-val="${key}" aria-label="${key}" value="${String(v ?? '')}" />`;
     } else if (type === 'number') {
-      editor = `<input type="number" step="any" class="fks-input" data-obs-prop-val="${k}" aria-label="${k}" value="${escapeHtml(String(v ?? 0))}" />`;
+      editor = html`<input type="number" step="any" class="fks-input" data-obs-prop-val="${key}" aria-label="${key}" value="${String(v ?? 0)}" />`;
     } else {
       const text = Array.isArray(v) ? v.join(', ') : String(v ?? '');
-      editor = `<input class="fks-input" data-obs-prop-val="${k}" aria-label="${k}" value="${escapeHtml(text)}" ${type === 'list' ? 'placeholder="item, item"' : ''} />`;
+      editor = html`<input class="fks-input" data-obs-prop-val="${key}" aria-label="${key}" value="${text}" placeholder="${type === 'list' ? 'item, item' : ''}" />`;
     }
-    return `<div class="fks-prop-row">
-      <span class="fks-prop-key" title="${k}">${k}</span>
-      <select class="fks-select" data-obs-prop-type="${k}" aria-label="Type of ${k}">
-        ${PROP_TYPES.map((t) => `<option value="${t.type}" ${t.type === type ? 'selected' : ''}>${t.label}</option>`).join('')}
+    return html`<div class="fks-prop-row">
+      <span class="fks-prop-key" title="${key}">${key}</span>
+      <select class="fks-select" data-obs-prop-type="${key}" aria-label="Type of ${key}">
+        ${PROP_TYPES.map((t) => html`<option value="${t.type}" ${t.type === type ? 'selected' : ''}>${t.label}</option>`)}
       </select>
       <span>${editor}</span>
-      <button class="fks-btn fks-btn-xs" data-obs-prop-del="${k}" aria-label="Remove property ${k}" title="Remove property ${k}">×</button>
+      <button class="fks-btn fks-btn-xs" data-obs-prop-del="${key}" aria-label="Remove property ${key}" title="Remove property ${key}">×</button>
     </div>`;
   });
-  return `<div class="fks-fm-box fks-props-grid" role="group" aria-label="Note properties">
-    ${rows.join('')}
+  return html`<div class="fks-fm-box fks-props-grid" role="group" aria-label="Note properties">
+    ${rows}
     <div class="fks-prop-row fks-prop-add">
       <input class="fks-input" id="obs-prop-new-key" aria-label="New property name" placeholder="+ property name" />
       <select class="fks-select" id="obs-prop-new-type" aria-label="New property type">
-        ${PROP_TYPES.map((t) => `<option value="${t.type}">${t.label}</option>`).join('')}
+        ${PROP_TYPES.map((t) => html`<option value="${t.type}">${t.label}</option>`)}
       </select>
       <button class="fks-btn fks-btn-xs" id="obs-prop-add">Add property</button>
     </div>

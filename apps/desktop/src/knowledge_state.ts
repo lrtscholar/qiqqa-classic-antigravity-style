@@ -52,6 +52,7 @@ export function loadSuiteState(): PersistedKnowledgeSuitesState {
         cardMeta: parsed.anki?.cardMeta ?? fallback.anki.cardMeta,
         reviewHistoryByDay: parsed.anki?.reviewHistoryByDay ?? fallback.anki.reviewHistoryByDay,
       },
+      legacyImported: Array.isArray(parsed.legacyImported) ? parsed.legacyImported : [],
     };
     cachedSuiteState = merged;
     // Older releases filled new profiles with made-up samples; drop the ones the user never touched.
@@ -70,6 +71,16 @@ export function saveSuiteState(state: PersistedKnowledgeSuitesState): void {
   cachedSuiteState = state;
   saveLocalJson(STORAGE_KEY, state, 'the Obsidian, Notion and Anki data');
 }
+// Another window (a popped-out pane) saved the suites: drop the cache so this window does not
+// write its older copy back over that change.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (ev) => {
+    if (ev.key !== STORAGE_KEY) return;
+    cachedSuiteState = null;
+    refreshActiveMountIfConnected();
+  });
+}
+
 /** v1.1.0: lets the research bus drop this module's cache after rewriting its stored payload. */
 export function invalidateKnowledgeSuiteCache(): void {
   cachedSuiteState = null;

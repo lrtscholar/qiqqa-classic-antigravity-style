@@ -10,7 +10,7 @@ import {
 import { desktopStep, invokeDesktopOrThrow, invokeDesktopReporting, isTauriRuntime } from './bridge';
 import { recordResearchActivityPulse } from './home_library_reader_pro';
 import { shell } from './app_shell';
-import { persistCanvasToVault, scheduleNoteSave } from './main_notes_views';
+import { persistCanvasToVault } from './main_notes_views';
 import { refreshRustCslBibliography } from './main_publish_view';
 import { refreshReviewTabFromRust } from './main_study_views';
 import { createDefaultSpreadsheet, createDefaultWordDocument } from './office_panes';
@@ -34,7 +34,7 @@ import { countOwnCards, countOwnWords } from './home_counts';
 
 export function renderQiqqaStartTab(container: HTMLElement) {
   const unscreened = state.screeningPool.filter((x) => x.decision === 0).length;
-  const wordCount = countOwnWords(state.noteMarkdown, state.manuscriptBody);
+  const wordCount = countOwnWords(state.vaultWordCount, state.manuscriptBody);
   renderQiqqaStartPage(container, {
     sState: state.startPage,
     isNovice: state.qConfig.isNovice,
@@ -165,9 +165,10 @@ export function renderQiqqaStartTab(container: HTMLElement) {
       mountSuite(hostEl, 'shelf3d', (m) => m.renderHome3dCoverFlowStrip(hostEl, shell.buildShelf3dCtx())),
     onAddJournalWorkToLibrary: (work) => void shell.importCrossrefJournalWork(work),
     onAppendQuoteToNotes: (quoteText, author) => {
-      state.noteMarkdown += `\n\n> “${quoteText}”\n> — **${author}**`;
-      scheduleNoteSave();
-      setToast(`Added the quote by ${author} to your notes.`);
+      void withSuite('knowledge', (k) => {
+        const title = k.appendToActiveVaultNote(`> “${quoteText}”\n> — **${author}**`, 'Quotes');
+        setToast(`Added the quote by ${author} to the note "${title}".`);
+      });
     },
     onOpenDocTab: (docId) => shell.openDocInReader(docId),
     onOpenDocSplitRight: (docId) => shell.openDocInReader(docId, undefined, 'top-right'),
@@ -406,11 +407,9 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
     onSaveHighlight: (d, quote, colorHex, loc) => shell.saveHighlightAndNote(d, quote, colorHex, loc),
     onCreateFlashcard: (d, front, back) => void shell.createFlashcardFromExcerpt(d, front, back),
     onClipToNote: (d, passage, loc) => {
-      state.noteMarkdown += `\n\n> "${passage}"\n> — [[${d.citekey}]] (${loc})`;
-      scheduleNoteSave();
       shell.appendQuickCaptureToVaultLazy(`> [!evidence] Excerpt from [[@${d.citekey}]] (${loc})\n> "${passage}"`, 'fleeting_note');
       recordResearchActivityPulse(1);
-      setToast(`Clipped excerpt with [[@${d.citekey}]] link into Obsidian Vault & Notes`);
+      setToast(`Clipped the excerpt with a [[@${d.citekey}]] link into a new note in 00 Inbox / Fleeting.`);
       shell.openToolMdiTab('notes', undefined, 'notes', 'top-right');
     },
     onOpenSpeedRead: (txt, title) => openSpeedReadModal(txt, title),
@@ -524,9 +523,6 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
       }));
       void withSuite('knowledge', (k) => {
         const newCards = k.autoGenerateAnkiDeckFromDocHighlights(d, hls);
-        for (const c of newCards) {
-          if (!state.srsCards.some((x) => x.id === c.id)) state.srsCards.push(c);
-        }
         recordResearchActivityPulse(2);
         shell.openKnowledgeSuiteNow('anki', 'top-right');
         setToast(`Created ${newCards.length} flashcard${newCards.length === 1 ? '' : 's'} from @${d.citekey}.`);

@@ -20,12 +20,15 @@ import type {
   ExpeditionDto,
   LibraryRecord,
   NativeDocumentDto,
+  SrsCardItem,
   SynthesizedAudioResult,
 } from './bridge';
 import { copyText, copyTextReporting } from './copy_text';
 import { localYmd } from './date_local';
 import { shell } from './app_shell';
 import { persistCanvasToVault } from './main_notes_views';
+import { newId } from './new_id';
+import { withSuite } from './suite_loader';
 import { insertTextIntoWordModelAtCursor } from './office_panes';
 import type { DockLocation } from './qiqqa_dock_layout';
 import { queryCrossrefCandidates } from './qiqqa_incite_sniffer_config';
@@ -390,28 +393,29 @@ export function saveHighlightAndNote(doc: DocRecord, quote: string, colorHex: st
 }
 
 export async function createFlashcardFromExcerpt(doc: DocRecord, front: string, back: string) {
-  let savedId = `card-${Date.now()}`;
-  if (isTauriRuntime()) {
-    const saved = await desktopStep<{ id: string }>(
-      'create_flashcard_simple',
-      { libraryId: state.activeLibraryId, sourceAnchorId: null, front, back, kind: 'basic' },
-      'save the flashcard',
-      setToast
-    );
-    if (!saved.ok) return;
-    savedId = saved.value.id;
-  }
-  state.srsCards.unshift({
-    id: savedId,
-    card_kind: 'basic',
+  const card: SrsCardItem = {
+    id: newId('srs'),
+    deck_id: 'Default',
+    source_anchor_id: null,
+    card_kind: front.includes('{{c') ? 'cloze' : 'basic',
     source_label: `@${doc.citekey}`,
     front,
     back,
     stability: 0,
     difficulty: 5.0,
     reps: 0,
-  });
-  setToast(`Created a flashcard from @${doc.citekey}.`);
+    lapses: 0,
+    state: 0,
+    due_at_ms: Date.now(),
+  };
+  try {
+    await withSuite('knowledge', (k) => k.addCardsToStudio([card], [doc.citekey]));
+  } catch (err) {
+    setToast(`Could not save the flashcard: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  state.srsCards = [card, ...state.srsCards];
+  setToast(`Created a flashcard from @${doc.citekey} in the Default deck.`);
 }
 
 export async function toggleKokoroReadAloud(doc: DocRecord, fullTextOverride?: string) {

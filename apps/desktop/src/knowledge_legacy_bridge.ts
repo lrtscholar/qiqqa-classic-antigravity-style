@@ -1,0 +1,262 @@
+// One store for notes, cards and the Brainstorm board. The classic Notes, Flashcards and
+// Brainstorm tabs, the split-workspace note pane and every "send to notes / make a card" action
+// read and write the knowledge suites' vault and Anki studio through these functions.
+//
+// Notes, cards and the board that older releases kept in the desktop SQLite store are adopted
+// once each (remembered in `legacyImported`), so deleting one here does not bring it back on
+// the next start.
+
+import type { CanvasBoardEdge, CanvasBoardNode, NoteRecord, SrsCardItem } from './bridge';
+import { getActiveMountCtx, loadSuiteState, refreshActiveMountIfConnected, saveSuiteState } from './knowledge_state';
+import type { JsonCanvasBoard, JsonCanvasNode, PersistedKnowledgeSuitesState, VaultNote } from './knowledge_types';
+import { DEFAULT_ANKI_DECK, uid } from './knowledge_util';
+
+export const BRAINSTORM_CANVAS_ID = 'canvas-brainstorm';
+export const BRAINSTORM_CANVAS_TITLE = 'Brainstorm';
+const NOTES_FOLDER = '00 Inbox / Fleeting';
+
+function imported(st: PersistedKnowledgeSuitesState): Set<string> {
+  st.legacyImported ??= [];
+  return new Set(st.legacyImported);
+}
+
+function markImported(st: PersistedKnowledgeSuitesState, keys: string[]): void {
+  if (!keys.length) return;
+  st.legacyImported = Array.from(new Set([...(st.legacyImported ?? []), ...keys]));
+}
+
+function notifyCards(st: PersistedKnowledgeSuitesState): void {
+  getActiveMountCtx()?.onMutateSrsCards?.([...st.anki.cards]);
+}
+
+function titleOf(markdown: string, fallback: string): string {
+  const h = markdown.match(/^#\s+(.+)$/m)?.[1]?.trim();
+  return (h || fallback || 'Untitled note').slice(0, 120);
+}
+
+function newVaultNote(title: string, body: string, nativeId?: string): VaultNote {
+  const now = new Date().toISOString();
+  return {
+    id: uid('note'),
+    title,
+    folder: NOTES_FOLDER,
+    pinned: false,
+    frontmatter: { tags: [], aliases: [], status: 'seedling', citekey: '' },
+    body,
+    createdAt: now,
+    updatedAt: now,
+    ...(nativeId ? { nativeId } : {}),
+  };
+}
+
+/** Adopts notes from the desktop store into the vault (once per note). Returns how many were added. */
+export function adoptLegacyNotes(notes: NoteRecord[]): number {
+  const st = loadSuiteState();
+  const done = imported(st);
+  const keys: string[] = [];
+  let added = 0;
+  for (const n of notes) {
+    const key = `note:${n.id}`;
+    if (!n.id || done.has(key)) continue;
+    keys.push(key);
+    if (st.obsidian.notes.some((v) => v.nativeId === n.id)) continue;
+    if (!n.markdown_cache.trim()) continue;
+    st.obsidian.notes.push(newVaultNote(n.title || titleOf(n.markdown_cache, 'Untitled note'), n.markdown_cache, n.id));
+    added++;
+  }
+  markImported(st, keys);
+  if (keys.length) saveSuiteState(st);
+  if (added) refreshActiveMountIfConnected();
+  return added;
+}
+
+/** Adopts cards from the desktop store into the Anki studio (once per card). */
+export function adoptLegacyCards(cards: SrsCardItem[]): number {
+  const st = loadSuiteState();
+  const done = imported(st);
+  const known = new Set(st.anki.cards.map((c) => c.id));
+  const keys: string[] = [];
+  let added = 0;
+  for (const c of cards) {
+    const key = `card:${c.id}`;
+    if (!c.id || done.has(key)) continue;
+    keys.push(key);
+    if (known.has(c.id)) continue;
+    const deck = c.deck_id && c.deck_id !== 'default' ? c.deck_id : DEFAULT_ANKI_DECK;
+    st.anki.cards.push({ ...c, deck_id: deck });
+    if (!st.anki.decks.includes(deck)) st.anki.decks.push(deck);
+    st.anki.cardMeta[c.id] ??= { tags: [], flag: 'none', suspended: false, buriedUntilDay: null, createdAtMs: Date.now() };
+    known.add(c.id);
+    added++;
+  }
+  markImported(st, keys);
+  if (keys.length) saveSuiteState(st);
+  if (added) notifyCards(st);
+  return added;
+}
+
+/** Adds new cards (from the Reader, InCite, the CPU lab...) to the Anki studio. */
+export function addCardsToStudio(cards: SrsCardItem[], tags: string[] = []): number {
+  const st = loadSuiteState();
+  const known = new Set(st.anki.cards.map((c) => c.id));
+  let added = 0;
+  const now = Date.now();
+  for (const c of cards) {
+    if (known.has(c.id)) continue;
+    const deck = c.deck_id && c.deck_id !== 'default' ? c.deck_id : DEFAULT_ANKI_DECK;
+    st.anki.cards.unshift({ ...c, deck_id: deck, due_at_ms: c.due_at_ms ?? now });
+    if (!st.anki.decks.includes(deck)) st.anki.decks.push(deck);
+    st.anki.cardMeta[c.id] = { tags: [...tags], flag: 'none', suspended: false, buriedUntilDay: null, createdAtMs: now };
+    known.add(c.id);
+    added++;
+  }
+  if (added) {
+    saveSuiteState(st);
+    notifyCards(st);
+    refreshActiveMountIfConnected();
+  }
+  return added;
+}
+
+/** Every card in the Anki studio (for counts and the command palette). */
+export function studioCards(): SrsCardItem[] {
+  return loadSuiteState().anki.cards;
+}
+
+/**
+ * Appends Markdown to the note open in the vault, or to a new note with the given title when no
+ * note is open. Returns the title of the note that received the text.
+ */
+export function appendToActiveVaultNote(markdown: string, fallbackTitle: string): string {
+  const st = loadSuiteState();
+  let note = st.obsidian.notes.find((n) => n.id === st.obsidian.activeNoteId);
+  if (!note) {
+    note = newVaultNote(fallbackTitle, `# ${fallbackTitle}\n`);
+    st.obsidian.notes.unshift(note);
+    st.obsidian.activeNoteId = note.id;
+  }
+  note.body = `${note.body.replace(/\s+$/, '')}\n\n${markdown.trim()}\n`;
+  note.updatedAt = new Date().toISOString();
+  saveSuiteState(st);
+  refreshActiveMountIfConnected();
+  return note.title;
+}
+
+/** Vault notes in the shape the split-workspace note pane uses. */
+export function vaultNoteRecords(): NoteRecord[] {
+  return loadSuiteState().obsidian.notes.map((n) => ({ id: n.id, title: n.title, markdown_cache: n.body }));
+}
+
+/** Saves a note from the split-workspace pane into the vault (creates it when the id is new). */
+export function saveVaultNoteRecord(rec: { id: string; title: string; markdown: string }): NoteRecord {
+  const st = loadSuiteState();
+  let note = rec.id ? st.obsidian.notes.find((n) => n.id === rec.id) : undefined;
+  if (!note) {
+    note = newVaultNote(rec.title, rec.markdown);
+    st.obsidian.notes.unshift(note);
+  } else {
+    note.title = rec.title;
+    note.body = rec.markdown;
+    note.updatedAt = new Date().toISOString();
+  }
+  saveSuiteState(st);
+  refreshActiveMountIfConnected();
+  return { id: note.id, title: note.title, markdown_cache: note.body };
+}
+
+// --- Brainstorm board <-> vault canvas -------------------------------------------------------
+
+function toCanvasNode(n: CanvasBoardNode, prev?: JsonCanvasNode): JsonCanvasNode {
+  if (prev && (prev.type === 'file' || prev.docId)) {
+    // Vault-only cards (note files, dropped papers) keep their kind; the Brainstorm tab only moves them.
+    return { ...prev, x: n.x, y: n.y, width: n.width, height: n.height, color: n.color ?? prev.color };
+  }
+  return {
+    id: n.id,
+    type: n.type,
+    x: n.x,
+    y: n.y,
+    width: n.width,
+    height: n.height,
+    text: n.text,
+    ...(n.type === 'link' && n.file ? { url: n.file } : {}),
+    ...(n.color ? { color: n.color } : {}),
+    ...(n.kindTag ? { kindTag: n.kindTag } : {}),
+    ...(prev?.label ? { label: prev.label } : {}),
+  };
+}
+
+function toBoardNode(n: JsonCanvasNode, noteTitles: Map<string, string>): CanvasBoardNode {
+  const type: CanvasBoardNode['type'] = n.type === 'group' ? 'group' : n.type === 'link' ? 'link' : 'text';
+  const text =
+    n.type === 'file'
+      ? `[[${noteTitles.get(n.noteId ?? '') ?? n.file ?? 'Note'}]]`
+      : n.type === 'link'
+        ? n.text || n.url || ''
+        : n.text ?? n.label ?? '';
+  return {
+    id: n.id,
+    type,
+    x: n.x,
+    y: n.y,
+    width: n.width,
+    height: n.height,
+    text,
+    kindTag: n.kindTag ?? (n.type === 'file' ? 'NOTE' : n.docId ? 'PAPER' : n.type === 'link' ? 'LINK' : 'IDEA'),
+    ...(n.color ? { color: n.color } : {}),
+    ...(n.type === 'link' && n.url ? { file: n.url } : {}),
+  };
+}
+
+function brainstormBoard(st: PersistedKnowledgeSuitesState): JsonCanvasBoard | undefined {
+  return st.obsidian.canvases.find((c) => c.id === BRAINSTORM_CANVAS_ID);
+}
+
+/** The Brainstorm board as the classic Brainstorm tab draws it (empty when there is none yet). */
+export function loadBrainstormBoard(): { nodes: CanvasBoardNode[]; edges: CanvasBoardEdge[] } {
+  const st = loadSuiteState();
+  const board = brainstormBoard(st);
+  if (!board) return { nodes: [], edges: [] };
+  const titles = new Map(st.obsidian.notes.map((n) => [n.id, n.title]));
+  return {
+    nodes: board.nodes.map((n) => toBoardNode(n, titles)),
+    edges: board.edges.map((e) => ({ id: e.id, fromNode: e.fromNode, toNode: e.toNode, ...(e.label ? { label: e.label } : {}) })),
+  };
+}
+
+/** Saves the Brainstorm tab's board into the vault canvas of the same name. */
+export function saveBrainstormBoard(nodes: CanvasBoardNode[], edges: CanvasBoardEdge[]): void {
+  const st = loadSuiteState();
+  let board = brainstormBoard(st);
+  if (!board) {
+    board = { id: BRAINSTORM_CANVAS_ID, title: BRAINSTORM_CANVAS_TITLE, nodes: [], edges: [] };
+    st.obsidian.canvases.push(board);
+  }
+  const prevNodes = new Map(board.nodes.map((n) => [n.id, n]));
+  const prevEdges = new Map(board.edges.map((e) => [e.id, e]));
+  board.nodes = nodes.map((n) => toCanvasNode(n, prevNodes.get(n.id)));
+  board.edges = edges.map((e) => ({ ...(prevEdges.get(e.id) ?? {}), id: e.id, fromNode: e.fromNode, toNode: e.toNode, ...(e.label ? { label: e.label } : {}) }));
+  saveSuiteState(st);
+  refreshActiveMountIfConnected();
+}
+
+/** Adopts the board an older release kept in the desktop store, unless the vault already has one. */
+export function adoptLegacyBrainstorm(nativeId: string, nodes: CanvasBoardNode[], edges: CanvasBoardEdge[]): boolean {
+  const st = loadSuiteState();
+  const done = imported(st);
+  const key = `canvas:${nativeId}`;
+  if (!nativeId || done.has(key)) return false;
+  markImported(st, [key]);
+  const has = brainstormBoard(st);
+  if (has && has.nodes.length > 0) {
+    saveSuiteState(st);
+    return false;
+  }
+  saveSuiteState(st);
+  if (!nodes.length) return false;
+  saveBrainstormBoard(nodes, edges);
+  const board = brainstormBoard(loadSuiteState());
+  if (board) board.nativeId = nativeId;
+  saveSuiteState(loadSuiteState());
+  return true;
+}

@@ -22,8 +22,8 @@ test('cardBelongsToDeckFilter matches ALL, exact decks and child decks', () => {
 
 test('cardBelongsToDeckFilter puts cards without a deck in the default deck', () => {
   const c = card('1');
-  assert.equal(cardBelongsToDeckFilter(c, 'Research'), true);
-  assert.equal(cardBelongsToDeckFilter(c, 'Research::Core Claims'), true);
+  assert.equal(cardBelongsToDeckFilter(c, 'Default'), true);
+  assert.equal(cardBelongsToDeckFilter(c, 'Research'), false);
   assert.equal(cardBelongsToDeckFilter(c, 'Methods'), false);
 });
 

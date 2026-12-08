@@ -16,6 +16,7 @@ import {
 import { wireObsidianCanvasControls } from './knowledge_obsidian_canvas';
 import { renderObsidianEmptyVault } from './knowledge_obsidian_empty';
 import { saveSuiteState } from './knowledge_state';
+import { html, rawHtml, setHtml } from './html_util';
 import { notesReferencingBlocksOf } from './knowledge_block_refs';
 
 /** Canvas or graph with no notes in the vault yet. */
@@ -27,7 +28,7 @@ function renderNoteFreeBoard(
 ): void {
   const obs = state.obsidian;
   const centerHtml = renderObsidianCenterHtml({ activeNote: undefined, ctx, obs });
-  host.innerHTML = `<section class="fks-main">
+  setHtml(host, html`<section class="fks-main">
       <div class="fks-subbar" style="background:var(--q-surface);">
         <div style="display:flex;gap:5px;align-items:center;">
           <button class="fks-btn fks-btn-xs" data-obs-mode="split">✎ Notes</button>
@@ -35,8 +36,8 @@ function renderNoteFreeBoard(
           <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'canvas' ? 'fks-btn-primary' : ''}" data-obs-mode="canvas">🎨 JSONCanvas</button>
         </div>
       </div>
-      ${centerHtml}
-    </section>`;
+      ${rawHtml(centerHtml)}
+    </section>`);
   host.querySelectorAll<HTMLElement>('[data-obs-mode]').forEach((btn) =>
     btn.addEventListener('click', () => {
       obs.workspaceMode = btn.dataset.obsMode as typeof obs.workspaceMode;

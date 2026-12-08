@@ -18,7 +18,6 @@ export interface DocHighlightSnippet {
 
 export interface KnowledgeSuiteCtx {
   docs: DocRecord[];
-  srsCards: SrsCardItem[];
   getDocHighlights?: (
     docId: string
   ) => { page: number; text: string; color: string; semanticLabel?: string; comment?: string }[];
@@ -78,6 +77,8 @@ export interface JsonCanvasNode {
   docId?: string;
   label?: string;
   color?: string; // '1'..'6' or hex
+  /** Kind label the classic Brainstorm tab shows on the card (IDEA, PAPER, THEME...). */
+  kindTag?: string;
 }
 
 export interface JsonCanvasEdge {
@@ -319,6 +320,8 @@ export interface PersistedKnowledgeSuitesState {
   obsidian: ObsidianVaultState;
   notion: NotionSuiteState;
   anki: AnkiSuiteState;
+  /** Desktop-store notes, cards and boards already adopted (`note:<id>`, `card:<id>`, `canvas:<id>`). */
+  legacyImported?: string[];
 }
 
 // ============================================================================
