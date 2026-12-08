@@ -12,7 +12,7 @@ interface EndpointPingResult {
   message: string;
 }
 
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost']);
 /** Ports the app's content-security policy lets it reach on this computer. */
 const LOCAL_MODEL_PORTS = new Set(['11434', '8080']);
 

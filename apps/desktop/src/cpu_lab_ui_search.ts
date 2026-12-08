@@ -80,15 +80,15 @@ export function renderEngineAndBenchmarkDrawerHtml(
       <div class="cai-row">
         <div class="cai-slider-group">
           <label><span title="BM25F k1: how quickly repeated words stop adding to a match">Repeated-word weight (k1)</span><span id="cai-lbl-k1">${eng.bm25K1.toFixed(2)}</span></label>
-          <input type="range" id="cai-rng-k1" min="0.5" max="3.0" step="0.05" value="${eng.bm25K1}" />
+          <input type="range" id="cai-rng-k1" aria-label="BM25 k1" min="0.5" max="3.0" step="0.05" value="${eng.bm25K1}" />
         </div>
         <div class="cai-slider-group">
           <label><span title="BM25F b: how much long passages are penalised">Long-passage penalty (b)</span><span id="cai-lbl-b">${eng.bm25B.toFixed(2)}</span></label>
-          <input type="range" id="cai-rng-b" min="0" max="1" step="0.05" value="${eng.bm25B}" />
+          <input type="range" id="cai-rng-b" aria-label="BM25 b" min="0" max="1" step="0.05" value="${eng.bm25B}" />
         </div>
         <div class="cai-slider-group">
           <label><span title="Reciprocal Rank Fusion k: how evenly keyword and vector rankings are blended">Blend keyword + vector (k)</span><span id="cai-lbl-rrf">${eng.rrfK}</span></label>
-          <input type="range" id="cai-rng-rrf" min="10" max="120" step="5" value="${eng.rrfK}" />
+          <input type="range" id="cai-rng-rrf" aria-label="RRF k" min="10" max="120" step="5" value="${eng.rrfK}" />
         </div>
         <div class="cai-slider-group">
           <label><span title="Maximal Marginal Relevance: 1 = pure relevance, lower = more varied results">Relevance vs. variety</span><span id="cai-lbl-mmr">${eng.mmrLambda.toFixed(2)}</span></label>

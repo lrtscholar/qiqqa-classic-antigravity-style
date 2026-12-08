@@ -18,5 +18,19 @@ Benchmarks: Elicit, Consensus, NotebookLM, SciSpace, Perplexity Academic, Khoj, 
 | Prompt templates | PARITY | `cpu_lab_prompts.ts`: 6 built-in templates (designs, findings, mechanism, limitations, disagreements, samples) + user templates (save / overwrite by name / delete, sanitised on load); template instructions join the always-on cite-every-sentence rule | | PENDING |
 | Custom extraction columns auto-fill | PARITY | `synthesis_matrix.ts` + `matrix_column_fill.ts`: inline "Add extraction column" (name + question, no `window.prompt`); each paper filled with its best-matching sentence from abstract, highlights, boxes, OCR text and notes, with a `p. N` button that opens the page and marks that sentence; empty when nothing matches. "Ask local model" per column answers unchecked cells and keeps an answer only with a quote found in the paper (else marked unverified) | | PENDING |
 
-Tests: `tests/unit/cpu_lab_parity.test.ts` (9), `tests/unit/reader_evidence_matrix_fill.test.ts` (5),
+## Judge round 1 (FAIL) — fixes
+
+- `folio:clip` detail now carries `authors`, `year` and `createdAt` (ISO) besides text, contentType, sourceDocId, citekey, page and origin. Content types are the Clipboard Stack's own (`clip_stack_core.ts` `ClipContentType`: `text | quote | citation | equation | table | image`), so `citation` stays; a `cite` value would be mapped to `quote` by `onClipEvent`.
+- Embedding cache key = provider + endpoint + model tag + the model the server reports (llama.cpp ignores the model field); cache and the shown model results are cleared whenever these change or "Search with the embedding model" is switched off (`cpu_lab_wire_chrome.ts`).
+- Catalog labels say what the tools are: cue-word stance sort (heuristic), negation/contrast cue check (not entailment), draft sentence template, hashed-vector sub-theme grouping.
+- Also: matrix model answers need a 6+-word quote sharing a word with the answer; unverified model answers are tagged in exports; Q&A model citations are checked against the exact passages the model was given; a stream stops when its panel is re-rendered away; partial evidence marks need two content words; the Reader's ✕ clears evidence marks and says so; model servers must be http on 127.0.0.1/localhost ports 11434 or 8080 (the CSP's ports; LM Studio users set port 8080), checked before any request.
+- `reader_evidence.ts` sits in the vite `shell-core` layer (leaf, no imports); `matrix_column_fill`, `cpu_lab_model`, `cpu_lab_state`, `cpu_lab_prompts` sit in `shell-services` with the synthesis matrix.
+
+## Remaining gaps vs benchmarks (not claimed)
+
+- scite: no citation-statement corpus (supporting/contrasting citations from other papers); our stance is cue words in your own library, or your local model's judgement.
+- ZotAI / Aria (Zotero AI add-ons): no chat over the whole PDF full text beyond indexed passages (abstract, highlights, OCR, chapters).
+- Obsidian Smart Connections: no persistent on-disk embedding index; model vectors are cached for the session only.
+
+Tests: `tests/unit/cpu_lab_parity.test.ts` (9), `tests/unit/cpu_lab_stream.test.ts` (5: split SSE chunks, NDJSON, Stop, idle timeout, loopback-only), `tests/unit/reader_evidence_matrix_fill.test.ts` (5),
 `e2e/copilot.spec.ts` (5 tests × 10 personas, WCAG audit on every screen, stubbed Ollama on 127.0.0.1:11434).

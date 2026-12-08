@@ -4,6 +4,7 @@ import { computeNormalizedRectsOnSheet } from './qiqqa_reader_interactions';
 import { scrollReaderToPage } from './qiqqa_reader_nav';
 import type { InPdfMatchItem, ReaderSession } from './qiqqa_reader_types';
 import { clearPendingEvidence, getPendingEvidence, locateEvidenceSpan } from './reader_evidence';
+import { html, rawHtml, setHtml } from './html_util';
 
 export function paintSearchHighlightsOnSheet(rv: ReaderSession, sheet: HTMLElement, pageNum: number) {
   paintSearchRectsOnSheet(rv, sheet, pageNum);
@@ -199,22 +200,22 @@ export function updateSearchUiInPlace(rv: ReaderSession, jumpToActive = false) {
       drawer.innerHTML = '';
     } else {
       drawer.style.display = 'flex';
-      drawer.innerHTML = `
+      setHtml(drawer, html`
         <div style="padding:4px 10px;background:var(--q-base);border-bottom:1px solid var(--q-verydark);font-weight:700;display:flex;justify-content:space-between;align-items:center;">
-          <span>Search Matches for "${escapeHtml(rs.inPdfQuery)}" (${rs.inPdfHits.length} total — click any row or press Enter / Shift+Enter)</span>
+          <span>Search Matches for "${rs.inPdfQuery}" (${rs.inPdfHits.length} total — click any row or press Enter / Shift+Enter)</span>
           <button class="aug-small-btn" id="pr-close-hits" style="padding:0 5px;" aria-label="Close search results" title="Close search results">✕</button>
         </div>
         <div style="flex:1;overflow-y:auto;">
           ${rs.inPdfHits
             .map(
-              (h, idx) => `
+              (h, idx) => html`
             <div class="explorer-item ${idx === rs.inPdfActiveIdx ? 'selected' : ''}" data-hit-idx="${idx}" style="border-bottom:1px solid var(--q-light);padding:4px 10px;">
-              <span><strong>p.${h.page} (#${h.matchIdxOnPage + 1}):</strong> ${highlightTermHtml(h.snippet, rs.inPdfQuery)}</span>
+              <span><strong>p.${h.page} (#${h.matchIdxOnPage + 1}):</strong> ${rawHtml(highlightTermHtml(h.snippet, rs.inPdfQuery))}</span>
             </div>`
             )
-            .join('')}
+            }
         </div>
-      `;
+      `);
       drawer.querySelector('#pr-close-hits')?.addEventListener('click', () => {
         rs.inPdfHits = [];
         rs.inPdfQuery = '';

@@ -109,7 +109,7 @@ export function renderActiveFilterTabHtml(f: LibraryFilterState, ctx: QiqqaLibra
 
   return `
     <div class="explorer-bool-bar">
-      <button class="aug-small-btn" id="exp-refresh" style="padding:1px 4px;" title="Refresh explorer">↻</button>
+      <button aria-label="Refresh explorer" class="aug-small-btn" id="exp-refresh" style="padding:1px 4px;" title="Refresh explorer">↻</button>
       <label><input type="radio" name="exp-op" value="AND" ${facet.op === 'AND' ? 'checked' : ''}/>AND</label>
       <label><input type="radio" name="exp-op" value="OR" ${facet.op === 'OR' ? 'checked' : ''}/>OR</label>
       <label><input type="checkbox" id="exp-not" ${facet.negate ? 'checked' : ''}/>NOT</label>

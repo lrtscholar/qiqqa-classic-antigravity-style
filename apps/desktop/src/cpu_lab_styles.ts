@@ -2,6 +2,7 @@
 import { escapeHtml } from './html_util';
 import { tokenizeContentWords } from './cpu_lab_search';
 import { copyTextReporting } from './copy_text';
+import { ensureStyleSheet } from './style_sheets';
 
 // ============================================================================
 // HTML Helpers & Idempotent Theme-Aware Style Injection
@@ -25,10 +26,7 @@ export function copyTextToClipboard(text: string, onToast: (msg: string) => void
 
 export function ensureCpuAiLabStyles(): void {
   if (typeof document === 'undefined') return;
-  if (document.getElementById('folio-cpu-ai-lab-styles')) return;
-  const styleEl = document.createElement('style');
-  styleEl.id = 'folio-cpu-ai-lab-styles';
-  styleEl.textContent = `
+  ensureStyleSheet('folio-cpu-ai-lab-styles', () => `
     .cai-root {
       display: flex;
       flex-direction: column;
@@ -357,6 +355,5 @@ export function ensureCpuAiLabStyles(): void {
       font-size: 12px;
       color: var(--q-text);
     }
-  `;
-  document.head.appendChild(styleEl);
+  `);
 }

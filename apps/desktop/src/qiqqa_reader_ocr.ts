@@ -17,7 +17,7 @@ export function renderOcrBannerIfNeeded(rv: ReaderSession) {
   }
   slot.innerHTML = `
     <div class="pdf-ocr-banner">
-      <span><strong>Scanned / Image-Only Page Detected</strong> — No embedded text layer on Page ${rs.page}. Run 100% local CPU OCR to enable text highlighting &amp; search!</span>
+      <span><strong>Scanned / Image-Only Page Detected</strong> — No embedded text layer on Page ${rs.page}. Run 100% local CPU OCR to enable text highlighting &amp; search.</span>
       <div style="display:inline-flex;gap:6px;flex-wrap:wrap;">
         <button class="aug-small-btn primary" id="pr-banner-ocr-page">${rs.ocrRunning ? 'Running Local OCR…' : `Run Local OCR (Page ${rs.page})`}</button>
         <button class="aug-small-btn" id="pr-banner-ocr-all" ${rs.ocrRunning ? 'disabled' : ''}>OCR Entire PDF (${rv.totalPages}p)</button>
@@ -95,7 +95,7 @@ export async function triggerLocalOcr(rv: ReaderSession, scope: 'page' | 'all') 
     }
     ctx.onToast(
       totalRecognizedWords > 0
-        ? `✓ Local OCR recognized ${totalRecognizedWords} words — select any text to highlight or search!`
+        ? `✓ Local OCR recognized ${totalRecognizedWords} words — select any text to highlight or search.`
         : 'Local OCR finished (0 printed words detected on page image)'
     );
   } catch (err) {
