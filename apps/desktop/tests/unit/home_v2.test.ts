@@ -318,3 +318,24 @@ test('a first link where both sides already differ keeps Home and records the bo
   assert.equal(res.rows[0].cells.title, 'Home words');
   assert.deepEqual(res.state.conflicts.map((c) => [c.field, c.boardValue]), [['title', 'Board words']]);
 });
+
+test('a board update keeps the live row objects an open peek drawer holds, and drops removed keys', async () => {
+  const { mergeDatabaseInPlace } = await import('../../src/notion_db_merge.ts');
+  const live = buildResearchTodosDatabase() as ReturnType<typeof buildResearchTodosDatabase> & { stale?: string };
+  live.stale = 'old';
+  live.rows = [row('a', { title: 'A', status: 'To Do', gone: 'x' }), row('b', { title: 'B' })];
+  const peekRow = live.rows[0];
+  const rowsArray = live.rows;
+  const next = JSON.parse(JSON.stringify({ ...live, stale: undefined }));
+  delete next.stale;
+  next.rows = [{ ...next.rows[0], cells: { title: 'A2', status: 'Done' } }, row('c', { title: 'C' })];
+  mergeDatabaseInPlace(live, next);
+  assert.equal(live.rows, rowsArray);
+  assert.equal(live.rows[0], peekRow);
+  assert.deepEqual(peekRow.cells, { title: 'A2', status: 'Done' });
+  assert.deepEqual(live.rows.map((r) => r.id), ['a', 'c']);
+  assert.ok(!('stale' in live));
+  // An edit made through the drawer's captured row is on the saved object.
+  peekRow.cells.title = 'Edited in peek';
+  assert.equal(live.rows.find((r) => r.id === 'a')!.cells.title, 'Edited in peek');
+});

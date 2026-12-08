@@ -9,6 +9,7 @@ import {
 } from './knowledge_state';
 import type { AnkiCardExtraMeta, DbCellValue, ResearchDatabase, VaultNote } from './knowledge_types';
 import { offsetIsoDate, todayIsoDate, uid } from './knowledge_util';
+import { mergeDatabaseInPlace } from './notion_db_merge';
 
 // ============================================================================
 // REQUIRED PROGRAMMATIC EXPORTS (#4, #5, #6, #7)
@@ -514,13 +515,14 @@ export function writeNotionDatabase(db: ResearchDatabase): boolean {
   const state = loadSuiteState();
   const dbs = state.notion.databases;
   const idx = dbs.findIndex((d) => d.id === db.id);
-  // Update the existing object in place, so an open Notion view keeps editing the live database.
+  // Update the live database and its rows in place (matched by id), so an open Notion view such
+  // as the side-peek drawer keeps editing objects that are still saved.
   const target = idx >= 0 ? dbs[idx] : null;
   const before = target ? (JSON.parse(JSON.stringify(target)) as ResearchDatabase) : null;
-  if (target) Object.assign(target, JSON.parse(JSON.stringify(db)) as ResearchDatabase);
+  if (target) mergeDatabaseInPlace(target, JSON.parse(JSON.stringify(db)) as ResearchDatabase);
   else dbs.push(db);
   if (!saveSuiteState(state)) {
-    if (target && before) Object.assign(target, before);
+    if (target && before) mergeDatabaseInPlace(target, before);
     else dbs.splice(dbs.indexOf(db), 1);
     return false;
   }
