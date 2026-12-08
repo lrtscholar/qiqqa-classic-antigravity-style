@@ -706,7 +706,7 @@ export function renderObsidianMarkdownToHtml(
 
 // --- Backlinks, Outgoing Links & Unlinked Mentions Detector ---
 
-interface UnlinkedMentionHit {
+export interface UnlinkedMentionHit {
   kind: 'incoming_note' | 'outgoing_note' | 'outgoing_paper';
   sourceNoteId: string;
   sourceNoteTitle: string;

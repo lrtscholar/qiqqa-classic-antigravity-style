@@ -1,0 +1,753 @@
+// Obsidian sub-suite event wiring: vault sidebar, note frontmatter, live editor, export and graph/canvas controls.
+
+import {
+  applyRawYamlFrontmatterToNote,
+  buildObsidianNoteFromTemplate,
+  linkUnlinkedMentionInNote,
+  renderObsidianMarkdownToHtml,
+  serializeNoteToMarkdownWithYaml,
+} from './knowledge_markdown';
+import { appendQuickCaptureToVault, createOrUpdateLiteratureNoteForDoc } from './knowledge_actions';
+import { saveSuiteState } from './knowledge_state';
+import type {
+  KnowledgeSuiteCtx,
+  ObsidianVaultState,
+  ObsidianWorkspaceMode,
+  PersistedKnowledgeSuitesState,
+  VaultNote,
+  ZettelStatus,
+} from './knowledge_types';
+import { escapeHtml, todayIsoDate, triggerTextDownload } from './knowledge_util';
+import type { UnlinkedMentionHit } from './knowledge_markdown';
+
+export function wireObsidianVaultControls({
+  activeNote,
+  calMonth,
+  calYear,
+  ctx,
+  host,
+  obs,
+  rerender,
+  state,
+  unlinkedHits,
+}: {
+  activeNote: VaultNote;
+  calMonth: number;
+  calYear: number;
+  ctx: KnowledgeSuiteCtx;
+  host: HTMLElement;
+  obs: ObsidianVaultState;
+  rerender: () => void;
+  state: PersistedKnowledgeSuitesState;
+  unlinkedHits: UnlinkedMentionHit[];
+}) {
+  // --- Wire Obsidian Event Listeners ---
+
+  const openOrCreateDailyLog = (isoDate: string) => {
+    let logNote = obs.notes.find(
+      (n) => n.id === `note-daily-${isoDate}` || n.title === `Lab Log ${isoDate}`
+    );
+    if (!logNote) {
+      logNote = buildObsidianNoteFromTemplate('daily', ctx.docs, isoDate);
+      obs.notes.unshift(logNote);
+      ctx.onToast(`Created Daily Lab Log for ${isoDate}`);
+    }
+    obs.activeNoteId = logNote.id;
+    if (obs.workspaceMode === 'graph' || obs.workspaceMode === 'canvas') {
+      obs.workspaceMode = 'split';
+    }
+    saveSuiteState(state);
+    rerender();
+  };
+
+  // Search input (preserve focus)
+  const searchEl = host.querySelector<HTMLInputElement>('#obs-vault-search');
+  searchEl?.addEventListener('input', () => {
+    obs.searchQuery = searchEl.value;
+    saveSuiteState(state);
+    const pos = searchEl.selectionStart ?? searchEl.value.length;
+    rerender();
+    const nextSearch = host.querySelector<HTMLInputElement>('#obs-vault-search');
+    if (nextSearch) {
+      nextSearch.focus();
+      nextSearch.setSelectionRange(pos, pos);
+    }
+  });
+
+  host.querySelector('#obs-new-zettel')?.addEventListener('click', () => {
+    const n = buildObsidianNoteFromTemplate('zettel', ctx.docs);
+    obs.notes.unshift(n);
+    obs.activeNoteId = n.id;
+    obs.workspaceMode = 'split';
+    saveSuiteState(state);
+    rerender();
+  });
+
+  const tplSelect = host.querySelector<HTMLSelectElement>('#obs-template-select');
+  tplSelect?.addEventListener('change', () => {
+    const val = tplSelect.value as 'zettel' | 'lit' | 'moc' | 'protocol' | 'daily' | '';
+    if (!val) return;
+    if (val === 'daily') {
+      openOrCreateDailyLog(todayIsoDate());
+      return;
+    }
+    const created = buildObsidianNoteFromTemplate(val, ctx.docs);
+    obs.notes.unshift(created);
+    obs.activeNoteId = created.id;
+    obs.workspaceMode = 'split';
+    saveSuiteState(state);
+    ctx.onToast(`Created "${created.title}"`);
+    rerender();
+  });
+
+  host.querySelector('#obs-today-log-btn')?.addEventListener('click', () => {
+    openOrCreateDailyLog(todayIsoDate());
+  });
+
+  const litDocPicker = host.querySelector<HTMLSelectElement>('#obs-lit-doc-picker');
+  litDocPicker?.addEventListener('change', () => {
+    const doc = ctx.docs.find((d) => d.id === litDocPicker.value);
+    if (!doc) return;
+    const hls = ctx.getDocHighlights ? ctx.getDocHighlights(doc.id) : undefined;
+    const res = createOrUpdateLiteratureNoteForDoc(doc, hls);
+    ctx.onToast(`Synced Literature Note: ${res.title}`);
+  });
+
+  // Mini-calendar controls
+  host.querySelector('#obs-cal-prev')?.addEventListener('click', () => {
+    const d = new Date(calYear, calMonth - 1, 1);
+    obs.calendarMonthIso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    saveSuiteState(state);
+    rerender();
+  });
+  host.querySelector('#obs-cal-next')?.addEventListener('click', () => {
+    const d = new Date(calYear, calMonth + 1, 1);
+    obs.calendarMonthIso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    saveSuiteState(state);
+    rerender();
+  });
+  host.querySelectorAll<HTMLElement>('[data-obs-cal-day]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const iso = btn.dataset.obsCalDay;
+      if (iso) openOrCreateDailyLog(iso);
+    });
+  });
+
+  // Folder & Tag filters
+  const statusFilterEl = host.querySelector<HTMLSelectElement>('#obs-status-filter');
+  statusFilterEl?.addEventListener('change', () => {
+    obs.activeStatusFilter = statusFilterEl.value;
+    saveSuiteState(state);
+    rerender();
+  });
+
+  host.querySelector('#obs-new-folder')?.addEventListener('click', () => {
+    const folderName = window.prompt('New Vault Folder Name (e.g. "50 Referee Rebuttals"):', '50 Empirical Memos');
+    if (folderName && folderName.trim()) {
+      const clean = folderName.trim();
+      if (!obs.folders.includes(clean)) {
+        obs.folders.push(clean);
+        saveSuiteState(state);
+        ctx.onToast(`Added folder "${clean}"`);
+        rerender();
+      }
+    }
+  });
+
+  host.querySelector('#obs-clear-tag')?.addEventListener('click', () => {
+    obs.activeTagFilter = '';
+    saveSuiteState(state);
+    rerender();
+  });
+
+  host.querySelectorAll<HTMLElement>('[data-fks-tag-chip]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const tag = chip.dataset.fksTagChip || '';
+      obs.activeTagFilter = obs.activeTagFilter === tag ? '' : tag;
+      saveSuiteState(state);
+      rerender();
+    });
+  });
+
+  // Select note from tree
+  host.querySelectorAll<HTMLElement>('[data-obs-select-note]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const id = el.dataset.obsSelectNote;
+      if (id) {
+        obs.activeNoteId = id;
+        if (obs.workspaceMode === 'canvas') obs.workspaceMode = 'split';
+        saveSuiteState(state);
+        rerender();
+      }
+    });
+  });
+
+  // Workspace mode buttons
+  host.querySelectorAll<HTMLElement>('[data-obs-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.obsMode as ObsidianWorkspaceMode;
+      obs.workspaceMode = mode;
+      saveSuiteState(state);
+      rerender();
+    });
+  });
+
+  // Delegated clicks for [[WikiLinks]], Ghost Note creation, @Paper opening, +Anki promotion
+  host.querySelectorAll<HTMLElement>('[data-fks-open-note]').forEach((el) => {
+    el.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      const targetId = el.dataset.fksOpenNote;
+      if (targetId) {
+        obs.activeNoteId = targetId;
+        if (obs.workspaceMode === 'graph' || obs.workspaceMode === 'canvas') {
+          obs.workspaceMode = 'split';
+        }
+        saveSuiteState(state);
+        rerender();
+      }
+    });
+  });
+
+  host.querySelectorAll<HTMLElement>('[data-fks-create-note]').forEach((el) => {
+    el.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      const newTitle = (el.dataset.fksCreateNote || '').trim();
+      if (!newTitle) return;
+      const created = buildObsidianNoteFromTemplate('zettel', ctx.docs);
+      created.title = newTitle;
+      created.body = `# ${newTitle}\n\nLinked from [[${activeNote.title}]].\n`;
+      obs.notes.unshift(created);
+      obs.activeNoteId = created.id;
+      saveSuiteState(state);
+      ctx.onToast(`Created linked note "${newTitle}"`);
+      rerender();
+    });
+  });
+
+  host.querySelectorAll<HTMLElement>('[data-fks-open-doc]').forEach((el) => {
+    el.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      const docId = el.dataset.fksOpenDoc;
+      const pageAttr = el.dataset.fksDocPage;
+      if (docId) {
+        ctx.onOpenDoc(docId, pageAttr ? parseInt(pageAttr, 10) : undefined);
+      }
+    });
+  });
+
+  host.querySelectorAll<HTMLElement>('[data-fks-promote-anki]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const raw = btn.dataset.fksPromoteAnki || '';
+      if (raw) {
+        appendQuickCaptureToVault(raw, 'anki_card');
+        ctx.onToast('Promoted Callout claim into FSRS-6 Anki Studio.');
+      }
+    });
+  });
+
+  // 1-Click [Link] on Unlinked Mentions
+  host.querySelectorAll<HTMLElement>('[data-obs-link-hit]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = parseInt(btn.dataset.obsLinkHit || '-1', 10);
+      const hit = unlinkedHits[idx];
+      if (!hit) return;
+      const targetNote = obs.notes.find((n) => n.id === hit.sourceNoteId);
+      if (targetNote && linkUnlinkedMentionInNote(targetNote, hit.matchedTerm, hit.replacementLink)) {
+        saveSuiteState(state);
+        ctx.onToast(`Linked "${hit.matchedTerm}" → ${hit.replacementLink}`);
+        rerender();
+      }
+    });
+  });
+
+  // Frontmatter & Live Editor bindings
+  const titleInput = host.querySelector<HTMLInputElement>('#obs-note-title');
+  titleInput?.addEventListener('change', () => {
+    if (titleInput.value.trim()) {
+      activeNote.title = titleInput.value.trim();
+      activeNote.updatedAt = new Date().toISOString();
+      saveSuiteState(state);
+      rerender();
+    }
+  });
+
+  const folderSelect = host.querySelector<HTMLSelectElement>('#obs-note-folder');
+  folderSelect?.addEventListener('change', () => {
+    activeNote.folder = folderSelect.value;
+    activeNote.updatedAt = new Date().toISOString();
+    saveSuiteState(state);
+    rerender();
+  });
+
+  const statusSelect = host.querySelector<HTMLSelectElement>('#obs-note-status');
+  statusSelect?.addEventListener('change', () => {
+    activeNote.frontmatter.status = statusSelect.value as ZettelStatus;
+    activeNote.updatedAt = new Date().toISOString();
+    saveSuiteState(state);
+    rerender();
+  });
+
+  host.querySelector('#obs-note-pin')?.addEventListener('click', () => {
+    activeNote.pinned = !activeNote.pinned;
+    saveSuiteState(state);
+    rerender();
+  });
+
+  host.querySelector('#obs-toggle-yaml')?.addEventListener('click', () => {
+    obs.showRawYaml = !obs.showRawYaml;
+    saveSuiteState(state);
+    rerender();
+  });
+
+  host.querySelector('#obs-delete-note')?.addEventListener('click', () => {
+    if (obs.notes.length <= 1) {
+      ctx.onToast('Vault must retain at least one note.');
+      return;
+    }
+    obs.notes = obs.notes.filter((n) => n.id !== activeNote.id);
+    obs.activeNoteId = obs.notes[0].id;
+    saveSuiteState(state);
+    ctx.onToast(`Deleted "${activeNote.title}"`);
+    rerender();
+  });
+
+  const addTagInput = host.querySelector<HTMLInputElement>('#obs-add-tag-input');
+  addTagInput?.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && addTagInput.value.trim()) {
+      ev.preventDefault();
+      const clean = addTagInput.value.trim().replace(/^#/, '');
+      if (clean && !activeNote.frontmatter.tags.includes(clean)) {
+        activeNote.frontmatter.tags.push(clean);
+        activeNote.updatedAt = new Date().toISOString();
+        saveSuiteState(state);
+        rerender();
+      }
+    }
+  });
+
+  host.querySelectorAll<HTMLElement>('[data-obs-rm-tag]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const rm = el.dataset.obsRmTag;
+      activeNote.frontmatter.tags = activeNote.frontmatter.tags.filter((t) => t !== rm);
+      saveSuiteState(state);
+      rerender();
+    });
+  });
+
+  const aliasesInput = host.querySelector<HTMLInputElement>('#obs-aliases-input');
+  aliasesInput?.addEventListener('change', () => {
+    activeNote.frontmatter.aliases = aliasesInput.value
+      .split(',')
+      .map((a) => a.trim())
+      .filter(Boolean);
+    saveSuiteState(state);
+    rerender();
+  });
+
+  const citekeyInput = host.querySelector<HTMLInputElement>('#obs-citekey-input');
+  citekeyInput?.addEventListener('change', () => {
+    activeNote.frontmatter.citekey = citekeyInput.value.trim().replace(/^@/, '');
+    saveSuiteState(state);
+    rerender();
+  });
+}
+
+export function wireObsidianLiveEditor({
+  activeNote,
+  ctx,
+  host,
+  obs,
+  rerender,
+  state,
+}: {
+  activeNote: VaultNote;
+  ctx: KnowledgeSuiteCtx;
+  host: HTMLElement;
+  obs: ObsidianVaultState;
+  rerender: () => void;
+  state: PersistedKnowledgeSuitesState;
+}) {
+  // Live Editor + Slash Commands + [[WikiLink]] / [[@citekey]] Autocomplete
+  const mdTextarea = host.querySelector<HTMLTextAreaElement>('#obs-md-textarea');
+  const popoverEl = host.querySelector<HTMLElement>('#obs-editor-popover');
+  const previewContainer = host.querySelector<HTMLElement>('#obs-live-preview');
+
+  const wirePreviewCheckboxes = () => {
+    if (!previewContainer) return;
+    previewContainer.querySelectorAll<HTMLInputElement>('[data-fks-md-line]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        const lineIdx = parseInt(chk.dataset.fksMdLine || '-1', 10);
+        const lines = activeNote.body.split(/\r?\n/);
+        if (lineIdx >= 0 && lineIdx < lines.length) {
+          lines[lineIdx] = chk.checked
+            ? lines[lineIdx].replace(/\[\s\]/, '[x]')
+            : lines[lineIdx].replace(/\[[xX]\]/, '[ ]');
+          activeNote.body = lines.join('\n');
+          activeNote.updatedAt = new Date().toISOString();
+          saveSuiteState(state);
+          rerender();
+        }
+      });
+    });
+  };
+  wirePreviewCheckboxes();
+
+  const insertSnippetAtCursor = (snippet: string, replaceBackChars = 0) => {
+    if (!mdTextarea) return;
+    const start = Math.max(0, mdTextarea.selectionStart - replaceBackChars);
+    const end = mdTextarea.selectionEnd;
+    const val = mdTextarea.value;
+    mdTextarea.value = val.slice(0, start) + snippet + val.slice(end);
+    if (obs.showRawYaml) {
+      applyRawYamlFrontmatterToNote(activeNote, mdTextarea.value);
+    } else {
+      activeNote.body = mdTextarea.value;
+    }
+    activeNote.updatedAt = new Date().toISOString();
+    saveSuiteState(state);
+    if (popoverEl) popoverEl.style.display = 'none';
+    rerender();
+  };
+
+  const showSlashCommandPopover = (replaceSlashChar: boolean) => {
+    if (!popoverEl) return;
+    const commands: { label: string; desc: string; snippet: string }[] = [
+      {
+        label: '/callout — Scholarly Claim Callout',
+        desc: 'Insert > [!claim] block',
+        snippet: `> [!claim] Core Proposition\n> State the falsifiable claim and supporting mechanism.\n`,
+      },
+      {
+        label: '/dataview — Live Vault Dataview TABLE',
+        desc: 'Query notes by folder, status & tags',
+        snippet: '```dataview\nTABLE folder AS "Folder", status AS "Status", citekey AS "Citekey"\nFROM ""\nSORT updatedAt DESC\nLIMIT 10\n```\n',
+      },
+      {
+        label: '/dataview-papers — Query Library @Papers',
+        desc: 'Run live Dataview over ctx.docs PDFs',
+        snippet: '```dataview\nTABLE authors AS "Authors", year AS "Year", venue AS "Venue", rating AS "Rating"\nFROM @papers\nSORT year DESC\nLIMIT 8\n```\n',
+      },
+      {
+        label: '/math — Display KaTeX Equation',
+        desc: 'Insert $$...$$ equation block',
+        snippet: `$$\n\\hat{\\beta}_{IV} = (Z^T X)^{-1} Z^T y\n$$\n`,
+      },
+      {
+        label: '/cite — Cite Library @Paper',
+        desc: 'Insert [[@citekey]] provenance link',
+        snippet: ctx.docs[0]
+          ? `[[@${ctx.docs[0].citekey || ctx.docs[0].id.slice(0, 8)}]]`
+          : `[[@vaswani2017attention]]`,
+      },
+      {
+        label: '/table — Markdown Comparison Matrix',
+        desc: 'Insert 3-column academic table',
+        snippet: `| Study | Identification / Model | Primary Finding |\n| --- | --- | --- |\n| Baseline | OLS / Cross-Section | Biased under confounding |\n| Proposed | Cohort-Weighted ATT | Unbiased dynamic trajectory |\n`,
+      },
+      {
+        label: '/transclude — Block Transclusion ![[Note]]',
+        desc: 'Embed another vault zettel inline',
+        snippet: `![[${obs.notes.find((n) => n.id !== activeNote.id)?.title ?? activeNote.title}]]\n`,
+      },
+    ];
+
+    popoverEl.innerHTML = `<div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);padding:2px 6px;">Slash Commands</div>
+      ${commands
+        .map(
+          (c, i) => `<button class="fks-popover-item" data-slash-idx="${i}">
+            <strong>${escapeHtml(c.label)}</strong>
+            <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(c.desc)}</span>
+          </button>`
+        )
+        .join('')}`;
+    popoverEl.style.display = 'block';
+    popoverEl.querySelectorAll<HTMLElement>('[data-slash-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = parseInt(btn.dataset.slashIdx || '0', 10);
+        const cmd = commands[idx];
+        if (cmd) insertSnippetAtCursor(cmd.snippet, replaceSlashChar ? 1 : 0);
+      });
+    });
+  };
+
+  host.querySelector('#obs-slash-btn')?.addEventListener('click', () => {
+    showSlashCommandPopover(false);
+  });
+
+  // Formatting buttons
+  host.querySelectorAll<HTMLElement>('[data-obs-fmt]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const kind = btn.dataset.obsFmt;
+      if (!mdTextarea) return;
+      const sel = mdTextarea.value.slice(mdTextarea.selectionStart, mdTextarea.selectionEnd) || 'text';
+      if (kind === 'bold') insertSnippetAtCursor(`**${sel}**`);
+      else if (kind === 'italic') insertSnippetAtCursor(`*${sel}*`);
+      else if (kind === 'highlight') insertSnippetAtCursor(`==${sel}==`);
+      else if (kind === 'wikilink') insertSnippetAtCursor(`[[${sel === 'text' ? obs.notes[0]?.title || 'Note' : sel}]]`);
+      else if (kind === 'cite') {
+        const ck = ctx.docs[0]?.citekey || 'vaswani2017attention';
+        insertSnippetAtCursor(`[[@${ck}]]`);
+      } else if (kind === 'transclude') {
+        const other = obs.notes.find((n) => n.id !== activeNote.id) ?? activeNote;
+        insertSnippetAtCursor(`\n![[${other.title}]]\n`);
+      } else if (kind === 'callout-claim') {
+        insertSnippetAtCursor(`\n> [!claim] Key Claim\n> ${sel}\n`);
+      } else if (kind === 'callout-evidence') {
+        insertSnippetAtCursor(`\n> [!evidence] Empirical Evidence\n> ${sel}\n`);
+      } else if (kind === 'math') {
+        insertSnippetAtCursor(`\n$$\n\\sum_{i=1}^{n} w_i (Y_i - \\hat{\\mu}(X_i)) = 0\n$$\n`);
+      } else if (kind === 'dataview') {
+        insertSnippetAtCursor(
+          '\n```dataview\nTABLE status, folder, citekey\nFROM ""\nSORT updatedAt DESC\nLIMIT 8\n```\n'
+        );
+      }
+    });
+  });
+
+  mdTextarea?.addEventListener('input', () => {
+    if (obs.showRawYaml) {
+      applyRawYamlFrontmatterToNote(activeNote, mdTextarea.value);
+    } else {
+      activeNote.body = mdTextarea.value;
+    }
+    activeNote.updatedAt = new Date().toISOString();
+    saveSuiteState(state);
+
+    // Live-update preview without losing textarea cursor!
+    if (previewContainer) {
+      previewContainer.innerHTML = renderObsidianMarkdownToHtml(
+        activeNote.body,
+        obs.notes,
+        ctx.docs,
+        0
+      );
+      wirePreviewCheckboxes();
+    }
+
+    // Check for `[[` WikiLink / @Citekey autocomplete or `/` slash command trigger
+    const cursor = mdTextarea.selectionStart;
+    const before = mdTextarea.value.slice(0, cursor);
+    const wikiTrigger = /\[\[([^\][\n]{0,36})$/.exec(before);
+    if (wikiTrigger && popoverEl) {
+      const query = wikiTrigger[1].toLowerCase();
+      const replaceLen = wikiTrigger[0].length;
+      const candidates: { display: string; sub: string; insert: string }[] = [];
+
+      if (!query.startsWith('@')) {
+        for (const n of obs.notes) {
+          if (!query || n.title.toLowerCase().includes(query) || n.frontmatter.aliases.some((a) => a.toLowerCase().includes(query))) {
+            candidates.push({
+              display: `📄 ${n.title}`,
+              sub: n.folder,
+              insert: `[[${n.title}]]`,
+            });
+          }
+        }
+      }
+      const cleanQ = query.replace(/^@/, '');
+      for (const d of ctx.docs) {
+        const ck = d.citekey || d.id.slice(0, 8);
+        if (!cleanQ || ck.toLowerCase().includes(cleanQ) || d.title.toLowerCase().includes(cleanQ)) {
+          candidates.push({
+            display: `📚 @${ck}`,
+            sub: `${d.title} (${d.year ?? 'n.d.'})`,
+            insert: `[[@${ck}]]`,
+          });
+        }
+      }
+
+      if (candidates.length > 0) {
+        popoverEl.innerHTML = `<div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);padding:2px 6px;">Link Note or @Paper</div>
+          ${candidates
+            .slice(0, 10)
+            .map(
+              (c, idx) => `<button class="fks-popover-item" data-wiki-idx="${idx}">
+                <strong>${escapeHtml(c.display)}</strong>
+                <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);">${escapeHtml(c.sub)}</span>
+              </button>`
+            )
+            .join('')}`;
+        popoverEl.style.display = 'block';
+        popoverEl.querySelectorAll<HTMLElement>('[data-wiki-idx]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const idx = parseInt(btn.dataset.wikiIdx || '0', 10);
+            const chosen = candidates[idx];
+            if (chosen) insertSnippetAtCursor(chosen.insert, replaceLen);
+          });
+        });
+        return;
+      }
+    }
+
+    if (/(?:^|\n|\s)\/$/.test(before)) {
+      showSlashCommandPopover(true);
+      return;
+    }
+
+    if (popoverEl) popoverEl.style.display = 'none';
+  });
+}
+
+export function wireObsidianExportImport({
+  activeNote,
+  ctx,
+  host,
+  obs,
+  rerender,
+  state,
+}: {
+  activeNote: VaultNote;
+  ctx: KnowledgeSuiteCtx;
+  host: HTMLElement;
+  obs: ObsidianVaultState;
+  rerender: () => void;
+  state: PersistedKnowledgeSuitesState;
+}) {
+  // Markdown single-note & bundle export/import
+  host.querySelector('#obs-export-md')?.addEventListener('click', () => {
+    const safeName = activeNote.title.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 48);
+    triggerTextDownload(`${safeName}.md`, serializeNoteToMarkdownWithYaml(activeNote), 'text/markdown');
+    ctx.onToast(`Exported ${safeName}.md`);
+  });
+
+  host.querySelector('#obs-export-bundle')?.addEventListener('click', () => {
+    const bundle = obs.notes
+      .map((n) => `<!-- FOLIO_NOTE_FOLDER: ${n.folder} -->\n${serializeNoteToMarkdownWithYaml(n)}`)
+      .join('\n\n<!-- === FOLIO_VAULT_DIVIDER === -->\n\n');
+    triggerTextDownload(`folio-obsidian-vault-${todayIsoDate()}.md`, bundle, 'text/markdown');
+    ctx.onToast(`Exported ${obs.notes.length} notes as Markdown Vault Bundle.`);
+  });
+
+  host.querySelector('#obs-import-bundle')?.addEventListener('click', () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.md,.markdown,.txt';
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      const raw = await file.text();
+      const chunks = raw.split(/<!-- === FOLIO_VAULT_DIVIDER === -->/g);
+      let imported = 0;
+      for (const chunk of chunks) {
+        const trimmedChunk = chunk.trim();
+        if (!trimmedChunk) continue;
+        const folderMatch = /^<!-- FOLIO_NOTE_FOLDER:\s*(.+?)\s*-->\r?\n([\s\S]*)$/.exec(trimmedChunk);
+        const folder = folderMatch ? folderMatch[1].trim() : '00 Inbox / Fleeting';
+        const mdContent = folderMatch ? folderMatch[2] : trimmedChunk;
+        if (!obs.folders.includes(folder)) obs.folders.push(folder);
+        const note = buildObsidianNoteFromTemplate('zettel', ctx.docs);
+        note.folder = folder;
+        note.title = file.name.replace(/\.(md|markdown|txt)$/i, '');
+        applyRawYamlFrontmatterToNote(note, mdContent);
+        obs.notes.unshift(note);
+        obs.activeNoteId = note.id;
+        imported++;
+      }
+      saveSuiteState(state);
+      ctx.onToast(`Imported ${imported} Markdown note(s) into Vault.`);
+      rerender();
+    });
+    input.click();
+  });
+}
+
+export function wireObsidianGraphControls({
+  ctx,
+  host,
+  obs,
+  rerender,
+  state,
+}: {
+  ctx: KnowledgeSuiteCtx;
+  host: HTMLElement;
+  obs: ObsidianVaultState;
+  rerender: () => void;
+  state: PersistedKnowledgeSuitesState;
+}) {
+  // --- Force Graph Interactive Controls ---
+  if (obs.workspaceMode === 'graph') {
+    host.querySelector<HTMLSelectElement>('#obs-graph-hops')?.addEventListener('change', (ev) => {
+      obs.graphHops = (ev.target as HTMLSelectElement).value as 'all' | '1' | '2';
+      saveSuiteState(state);
+      rerender();
+    });
+    host.querySelector<HTMLInputElement>('#obs-graph-papers')?.addEventListener('change', (ev) => {
+      obs.graphShowPapers = (ev.target as HTMLInputElement).checked;
+      saveSuiteState(state);
+      rerender();
+    });
+    host.querySelector<HTMLInputElement>('#obs-graph-tags')?.addEventListener('change', (ev) => {
+      obs.graphShowTags = (ev.target as HTMLInputElement).checked;
+      saveSuiteState(state);
+      rerender();
+    });
+    host.querySelector<HTMLInputElement>('#obs-graph-orphans')?.addEventListener('change', (ev) => {
+      obs.graphOrphansOnly = (ev.target as HTMLInputElement).checked;
+      saveSuiteState(state);
+      rerender();
+    });
+    host.querySelector('#obs-graph-relayout')?.addEventListener('click', () => {
+      obs.graphPositions = {};
+      saveSuiteState(state);
+      rerender();
+    });
+
+    const svgEl = host.querySelector<SVGSVGElement>('#obs-force-svg');
+    let dragNodeKey: string | null = null;
+    let movedDuringDrag = false;
+
+    svgEl?.querySelectorAll<SVGGElement>('.fks-graph-node').forEach((g) => {
+      const nodeId = g.dataset.gnodeId || '';
+      g.addEventListener('mousedown', (ev) => {
+        ev.stopPropagation();
+        dragNodeKey = nodeId;
+        movedDuringDrag = false;
+      });
+      g.addEventListener('click', () => {
+        if (movedDuringDrag) return;
+        if (nodeId.startsWith('note:')) {
+          obs.activeNoteId = nodeId.slice(5);
+          obs.workspaceMode = 'split';
+          saveSuiteState(state);
+          rerender();
+        } else if (nodeId.startsWith('paper:')) {
+          ctx.onOpenDoc(nodeId.slice(6));
+        } else if (nodeId.startsWith('tag:')) {
+          obs.activeTagFilter = nodeId.slice(4);
+          obs.workspaceMode = 'split';
+          saveSuiteState(state);
+          rerender();
+        }
+      });
+    });
+
+    svgEl?.addEventListener('mousemove', (ev) => {
+      if (!dragNodeKey || !svgEl) return;
+      movedDuringDrag = true;
+      const rect = svgEl.getBoundingClientRect();
+      const nx = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 820;
+      const ny = ((ev.clientY - rect.top) / Math.max(1, rect.height)) * 500;
+      obs.graphPositions[dragNodeKey] = {
+        x: Math.max(30, Math.min(790, nx)),
+        y: Math.max(25, Math.min(475, ny)),
+      };
+      const targetG = svgEl.querySelector<SVGGElement>(
+        `.fks-graph-node[data-gnode-id="${CSS.escape(dragNodeKey)}"]`
+      );
+      targetG?.setAttribute(
+        'transform',
+        `translate(${obs.graphPositions[dragNodeKey].x.toFixed(1)},${obs.graphPositions[dragNodeKey].y.toFixed(1)})`
+      );
+    });
+
+    const endGraphDrag = () => {
+      if (dragNodeKey) {
+        dragNodeKey = null;
+        saveSuiteState(state);
+        if (movedDuringDrag) rerender();
+      }
+    };
+    svgEl?.addEventListener('mouseup', endGraphDrag);
+    svgEl?.addEventListener('mouseleave', endGraphDrag);
+  }
+}
