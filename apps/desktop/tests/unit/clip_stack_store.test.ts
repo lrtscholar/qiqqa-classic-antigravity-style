@@ -286,3 +286,48 @@ test('edit undo keeps re-captured text even when the capture carries an older ti
   assert.equal(res?.keptEditText, 1);
   assert.equal(getClipStack().clips.find((x) => x.id === a)?.text, 'Edited passage Z.');
 });
+
+test('merge undo hands over only what changed since the merge', () => {
+  const [a, b] = seed(2);
+  commitClipStack(updateClip(getClipStack(), a, { note: 'na', tags: ['ta'] }));
+  commitClipStack(updateClip(getClipStack(), b, { note: 'nb', tags: ['tb'] }));
+  commitClipStack(mergeClips(getClipStack(), [a, b], 5000, 'm1', '\n\n'), 'merge 2 clips');
+  const merged = getClipStack().clips.find((c) => c.id === 'm1')!;
+  commitClipStack(updateClip(getClipStack(), 'm1', { pinned: true, tags: [...merged.tags, 'new'] }));
+  undoClipStack();
+  const s = getClipStack();
+  const ca = s.clips.find((c) => c.id === a)!;
+  const cb = s.clips.find((c) => c.id === b)!;
+  assert.equal(ca.note, 'na');
+  assert.deepEqual(ca.tags, ['ta', 'new']);
+  assert.equal(ca.pinned, true);
+  assert.equal(cb.note, 'nb');
+  assert.deepEqual(cb.tags, ['tb']);
+});
+
+test('merge undo hands over to a re-captured original when none came back separately', () => {
+  const [a, b] = seed(2);
+  commitClipStack(mergeClips(getClipStack(), [a, b], 5000, 'm1', '\n\n'), 'merge 2 clips');
+  commitClipStack(updateClip(getClipStack(), 'm1', { pinned: true, note: 'important' }));
+  const ra = captureClip({ text: 'Passage number 1 about routines.', citekey: 'k0', page: 1 }, 9000).clip!;
+  captureClip({ text: 'Passage number 2 about routines.', citekey: 'k1', page: 2 }, 9001);
+  const res = undoClipStack();
+  assert.equal(res?.folded, 2);
+  const heir = getClipStack().clips.find((c) => c.id === ra.id)!;
+  assert.equal(heir.pinned, true);
+  assert.equal(heir.note, 'important');
+});
+
+test('undoing a delete on a full stack keeps the restored clip', () => {
+  let s = createClipStackState();
+  for (let i = 0; i < MAX_CLIPS; i++) s = addClip(s, { text: `old clip ${i}` }, i, `c${i}`).state;
+  commitClipStack(s);
+  commitClipStack(removeClips(getClipStack(), ['c0']), 'delete clip');
+  const fresh = captureClip({ text: 'a new capture' }, 100_000).clip!;
+  const res = undoClipStack();
+  assert.equal(res?.evicted, 1);
+  const ids = new Set(getClipStack().clips.map((c) => c.id));
+  assert.ok(ids.has('c0'), 'the restored clip stays');
+  assert.ok(ids.has(fresh.id), 'the new capture stays');
+  assert.ok(!ids.has('c1'), 'the oldest other clip makes room');
+});

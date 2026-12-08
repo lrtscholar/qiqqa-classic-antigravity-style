@@ -425,12 +425,19 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): Rever
     new Set(cs.filter((c) => c.id !== except).map((c) => dedupeKey(c.text, c.sourceDocId)));
   let keptEditText = 0;
   let folded = 0;
-  // A merge result changed since the merge passes its pin, note and tags on.
-  const handOver: Clip[] = [];
+  // A merge result changed since the merge passes on only what changed: a new pin, a changed
+  // note and tags added since.
+  const handOver: { pinned: boolean; note: string; tags: string[] }[] = [];
   let clips = now.clips.filter((c) => {
     const snap = createdById.get(c.id);
     if (!snap) return true;
-    if (changedSince(c, snap)) handOver.push(c);
+    if (changedSince(c, snap)) {
+      handOver.push({
+        pinned: c.pinned && !snap.pinned,
+        note: c.note !== snap.note ? c.note : '',
+        tags: c.tags.filter((t) => !snap.tags.includes(t)),
+      });
+    }
     return false;
   });
   clips = clips.map((c, _i, all) => {
@@ -447,6 +454,7 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): Rever
   const present = new Set(clips.map((c) => c.id));
   const orderIdx = new Map(change.order.map((id, i) => [id, i]));
   const back: Clip[] = [];
+  const foldedInto: string[] = [];
   for (const c of change.removed) {
     if (present.has(c.id)) continue;
     const key = dedupeKey(c.text, c.sourceDocId);
@@ -455,6 +463,7 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): Rever
       back.push(c);
       continue;
     }
+    foldedInto.push(clips[twinIdx].id);
     clips = clips.map((x, i) => (i === twinIdx ? fillProvenance(x, c) : x));
     folded++;
   }
@@ -471,34 +480,57 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): Rever
     }
     clips = [...clips.slice(0, insertAt), clip, ...clips.slice(insertAt)];
   }
-  if (handOver.length && back.length) {
-    const firstId = back[0].id;
+  // The hand-over goes to the first original that came back, or else to the clip the first
+  // original was folded into.
+  const heirId = back[0]?.id ?? foldedInto[0];
+  if (handOver.length && heirId) {
     clips = clips.map((c) => {
-      if (c.id !== firstId) return c;
+      if (c.id !== heirId) return c;
       let out = c;
       for (const h of handOver) {
         out = {
           ...out,
           pinned: out.pinned || h.pinned,
-          note: [out.note, h.note].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' · '),
+          note: h.note && !out.note.includes(h.note) ? [out.note, h.note].filter(Boolean).join(' · ') : out.note,
           tags: Array.from(new Set([...out.tags, ...h.tags])),
         };
       }
       return out;
     });
   }
+  // Over the limit, unpinned clips make room oldest first, in this order: clips that were already
+  // there before the undone change, then the clips this undo brought back, and only then clips
+  // captured after the change.
+  const restoredIds = new Set(back.map((c) => c.id));
+  const before = new Set(change.order);
   let evicted = 0;
-  while (clips.length > MAX_CLIPS) {
+  let evictedRestored = 0;
+  const oldest = (pred: (c: Clip) => boolean) => {
     let idx = -1;
     for (let i = 0; i < clips.length; i++) {
-      if (clips[i].pinned) continue;
+      if (clips[i].pinned || !pred(clips[i])) continue;
       if (idx < 0 || clips[i].createdAt < clips[idx].createdAt) idx = i;
     }
+    return idx;
+  };
+  while (clips.length > MAX_CLIPS) {
+    let idx = oldest((c) => before.has(c.id) && !restoredIds.has(c.id));
+    if (idx < 0) {
+      idx = oldest((c) => restoredIds.has(c.id));
+      if (idx >= 0) evictedRestored++;
+    }
+    if (idx < 0) idx = oldest(() => true);
     if (idx < 0) break;
     clips = clips.filter((_, i) => i !== idx);
     evicted++;
   }
-  return { state: pruneQueue({ ...now, clips }), restored: back.length, folded, keptEditText, evicted };
+  return {
+    state: pruneQueue({ ...now, clips }),
+    restored: back.length - evictedRestored,
+    folded,
+    keptEditText,
+    evicted,
+  };
 }
 
 /** True when saving `patch` would leave the clip's text, note and tags as they are. */
