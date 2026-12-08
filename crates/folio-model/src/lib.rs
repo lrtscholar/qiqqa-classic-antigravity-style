@@ -816,6 +816,10 @@ pub enum OpPayload {
         kind: TagKind,
         score: f32,
     },
+    RemoveTag {
+        doc_id: EntityId,
+        name: String,
+    },
     UpsertAnchor(Box<Anchor>),
     UpsertAnnotation(Box<Annotation>),
     UpsertPortal(Box<Portal>),

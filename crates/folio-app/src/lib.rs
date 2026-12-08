@@ -9,6 +9,7 @@ pub mod connector;
 mod engine_desktop_docs;
 mod engine_desktop_ink;
 mod engine_desktop_library;
+mod engine_desktop_merge;
 mod engine_desktop_office;
 mod engine_ingest_search;
 mod engine_io_sync;
@@ -463,6 +464,7 @@ pub struct StudioBootstrapPayload {
     pub audio_recordings: Vec<folio_model::AudioRecording>,
 }
 
+pub use engine_desktop_merge::DuplicateMergeOutcome;
 pub use folio_model::DocKind as StudioDocKind;
 /// Read-only handles for serving a LAN peer outside the engine lock.
 #[derive(Debug, Clone)]

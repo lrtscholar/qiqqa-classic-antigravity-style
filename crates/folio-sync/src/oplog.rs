@@ -221,6 +221,9 @@ pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
         } => {
             store.add_document_tag(&op.library_id, doc_id, name, *kind, *score)?;
         }
+        OpPayload::RemoveTag { doc_id, name } => {
+            store.remove_document_tag(doc_id, name)?;
+        }
         OpPayload::UpsertAnchor(a) => store.upsert_anchor(a)?,
         OpPayload::UpsertAnnotation(a) => store.upsert_annotation(a)?,
         OpPayload::UpsertPortal(p) => store.upsert_portal(p)?,

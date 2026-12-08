@@ -11,6 +11,7 @@ import {
   type DuplicateClusterDto,
 } from './bridge';
 import { shell } from './app_shell';
+import { formatDocBibtex } from './qiqqa_doc_extra';
 import { applyDuplicateMerge, findLocalDuplicatePairs, type MergePlan } from './library_dupes_core';
 
 export async function removeDocTags(doc: DocRecord, tags: string[]) {
@@ -49,20 +50,103 @@ export async function deleteDocsNow(docs: DocRecord[], opts: { quiet?: boolean }
   return deleted;
 }
 
+interface DesktopMergeOutcome {
+  file_moved: boolean;
+  annotations_moved: number;
+  notes_moved: number;
+  unanchored: string[];
+}
+
+/**
+ * Desktop merge: the Rust step moves the file, database annotations, ink and notes onto the
+ * kept record and deletes each copy. The copy that gives its file goes first. Stops at the first
+ * failure so nothing is deleted after a step that didn't work.
+ */
+async function mergeOnDesktop(plan: MergePlan, others: DocRecord[]) {
+  const ordered = [...others].sort((a, b) => (a.id === plan.fileFromId ? -1 : b.id === plan.fileFromId ? 1 : 0));
+  const mergedIds = new Set<string>();
+  let dbAnnotations = 0;
+  const unanchored: string[] = [];
+  for (const o of ordered) {
+    const r = await desktopStep<DesktopMergeOutcome>(
+      'merge_duplicate_into',
+      { keepId: plan.keep.id, fromId: o.id },
+      `merge "${o.title.slice(0, 32)}"`,
+      setToast
+    );
+    if (!r.ok) break;
+    mergedIds.add(o.id);
+    dbAnnotations += r.value.annotations_moved;
+    if (r.value.unanchored.length) unanchored.push(`Annotations from merged copy @${o.citekey} (a different file):`, ...r.value.unanchored);
+  }
+  return { mergedIds, dbAnnotations, unanchored };
+}
+
 export async function applyMergeNow(plan: MergePlan, others: DocRecord[]) {
-  const res = applyDuplicateMerge(plan, others, shell.getDocExtra);
-  shell.saveDocExtrasToStorage();
-  await shell.persistDocMutation(plan.keep, plan.tags);
-  const deleted = await deleteDocsNow(others, { quiet: true });
+  const desktop = isTauriRuntime() && state.usingNativeVaultDocs;
+  let mergedOthers = others;
+  let dbAnnotations = 0;
+  let unanchored: string[] = [];
+  if (desktop) {
+    const desk = await mergeOnDesktop(plan, others);
+    if (!desk.mergedIds.size) return; // desktopStep already reported why
+    mergedOthers = others.filter((o) => desk.mergedIds.has(o.id));
+    dbAnnotations = desk.dbAnnotations;
+    unanchored = desk.unanchored;
+  }
+  // Extras (highlights, box notes, ink, comments) move only for copies that were really merged.
+  const res = applyDuplicateMerge({ ...plan, removeIds: mergedOthers.map((o) => o.id) }, mergedOthers, shell.getDocExtra);
+  const keepExtra = shell.getDocExtra(plan.keep);
+  let removed = 0;
+  if (desktop) {
+    removed = mergedOthers.length;
+    if (unanchored.length) keepExtra.comments = [keepExtra.comments, ...unanchored].filter(Boolean).join('\n');
+    shell.saveDocExtrasToStorage();
+    const metaSaved = await desktopStep(
+      'update_document_meta',
+      { docId: plan.keep.id, readingStage: plan.keep.reading_stage, rating: plan.keep.rating, isFavourite: plan.keep.is_favourite, addTags: plan.tags },
+      'save the merged tags and rating',
+      setToast
+    );
+    if (metaSaved.ok) {
+      await desktopStep(
+        'update_document_bibliographic_fields',
+        {
+          docId: plan.keep.id,
+          title: plan.keep.title,
+          authorsDisplay: plan.keep.authors_display,
+          year: plan.keep.year,
+          venue: plan.keep.venue,
+          doi: plan.keep.doi,
+          citekey: plan.keep.citekey,
+          abstractText: plan.keep.abstract_text,
+          // Volume, pages and the old citekeys (ids) live in the BibTeX, so exports carry them.
+          bibtexRaw: formatDocBibtex(plan.keep, keepExtra),
+        },
+        'save the merged reference details',
+        setToast
+      );
+    }
+    await shell.hydrateFromNativeDesktop(true);
+    const gone = new Set(mergedOthers.map((o) => o.id));
+    state.openTabDocIds = state.openTabDocIds.filter((id) => !gone.has(id));
+  } else {
+    shell.saveDocExtrasToStorage();
+    removed = await deleteDocsNow(others, { quiet: true });
+  }
   state.selectedDocId = plan.keep.id;
+  const moved = res.movedAnnotations + dbAnnotations;
   const notes = [
-    res.movedAnnotations ? `${res.movedAnnotations} annotation${res.movedAnnotations === 1 ? '' : 's'} moved` : '',
-    res.notedAnnotations ? `${res.notedAnnotations} highlight${res.notedAnnotations === 1 ? '' : 's'} from a different file copied into comments` : '',
+    res.fileMoved ? 'the file moved to the kept record' : '',
+    moved ? `${moved} annotation${moved === 1 ? '' : 's'} moved` : '',
+    unanchored.length ? `annotations saved on a different file copied into comments` : '',
+    res.notedAnnotations ? `${res.notedAnnotations} annotation${res.notedAnnotations === 1 ? '' : 's'} from a different file copied into comments` : '',
+    res.inkLeftBehind ? `${res.inkLeftBehind} ink stroke${res.inkLeftBehind === 1 ? '' : 's'} on a different file could not be moved` : '',
     plan.aliases.length ? `old citekeys kept as aliases` : '',
   ].filter(Boolean);
   setToast(
-    `Merged ${deleted + 1} records into "${plan.keep.title.slice(0, 40)}"` +
-      (deleted < others.length ? ` (${others.length - deleted} could not be removed)` : '') +
+    `Merged ${removed + 1} records into "${plan.keep.title.slice(0, 40)}"` +
+      (removed < others.length ? ` (${others.length - removed} could not be merged and are still in the library)` : '') +
       (notes.length ? `; ${notes.join('; ')}.` : '.')
   );
   shell.renderApp();

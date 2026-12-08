@@ -124,13 +124,17 @@ impl StudioEngine {
             .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
         let mut removed = 0;
         for t in tags {
-            removed += self.store.remove_document_tag(doc_id, t)?;
-        }
-        if removed > 0 {
-            let _ = self.append_op(
-                &doc.library_id,
-                OpPayload::UpsertDocument(Box::new(doc.clone())),
-            );
+            let n = self.store.remove_document_tag(doc_id, t)?;
+            if n > 0 {
+                self.append_op(
+                    &doc.library_id,
+                    OpPayload::RemoveTag {
+                        doc_id: doc_id.to_string(),
+                        name: t.trim().to_string(),
+                    },
+                )?;
+            }
+            removed += n;
         }
         Ok(removed)
     }

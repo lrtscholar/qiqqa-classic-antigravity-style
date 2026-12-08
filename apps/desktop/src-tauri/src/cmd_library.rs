@@ -251,6 +251,19 @@ pub(crate) fn attach_file_to_vanilla(
         .map_err(|e| e.to_string())
 }
 
+/// Merges a duplicate into the kept record (file, annotations, ink, notes) and deletes it.
+#[tauri::command]
+pub(crate) fn merge_duplicate_into(
+    state: State<'_, AppState>,
+    keep_id: String,
+    from_id: String,
+) -> Result<folio_app::DuplicateMergeOutcome, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .merge_duplicate_into(&keep_id, &from_id)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub(crate) fn soft_delete_document(
     state: State<'_, AppState>,

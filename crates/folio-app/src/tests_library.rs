@@ -200,3 +200,111 @@ fn manual_tags_can_be_removed_and_others_stay() {
         .collect();
     assert_eq!(names, vec!["trust".to_string()]);
 }
+
+fn sample_pdf(title: &str) -> Vec<u8> {
+    export_ink_notebook_pdf(
+        title,
+        595.0,
+        842.0,
+        &[vec![PdfVectorStroke {
+            rgb: [0.1, 0.1, 0.1],
+            width_pt: 2.0,
+            points_pt: vec![(50.0, 50.0), (200.0, 100.0)],
+        }]],
+    )
+    .unwrap()
+}
+
+fn highlight(engine: &mut StudioEngine, doc_id: &str, quote: &str) {
+    engine
+        .add_document_annotation(
+            doc_id,
+            AnnotationKind::Highlight,
+            Some(2),
+            None,
+            quote.into(),
+            "check this".into(),
+            0x80FFEE58,
+        )
+        .unwrap();
+}
+
+#[test]
+fn merge_into_a_record_without_a_file_moves_the_file_and_annotations() {
+    let (_dir, mut engine, lib) = engine();
+    let keep = engine
+        .create_vanilla_reference(&lib, "Trust Repair", "Kim, P.", Some(2009), "AMR", None, "")
+        .unwrap();
+    let pdf = sample_pdf("Trust Repair");
+    let copy = engine
+        .ingest_document_bytes(&lib, "trust.pdf", &pdf, &[])
+        .unwrap()
+        .doc_id;
+    highlight(&mut engine, &copy, "blame is better");
+    let out = engine.merge_duplicate_into(&keep.id, &copy).unwrap();
+    assert!(out.file_moved);
+    assert_eq!(out.annotations_moved, 1);
+    assert!(out.unanchored.is_empty());
+    let kept = engine.store().get_document(&keep.id).unwrap().unwrap();
+    assert_eq!(kept.doc_kind, DocKind::Pdf);
+    assert!(kept.content_blake3.is_some());
+    assert_eq!(
+        engine
+            .store()
+            .list_annotations_for_document(&keep.id)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(live_ids(&engine, &lib), vec![keep.id.clone()]);
+}
+
+#[test]
+fn merge_of_a_different_file_returns_annotation_text_and_trashes_the_copy() {
+    let (_dir, mut engine, lib) = engine();
+    let a = engine
+        .ingest_document_bytes(&lib, "a.pdf", &sample_pdf("Version A"), &[])
+        .unwrap()
+        .doc_id;
+    let b = engine
+        .ingest_document_bytes(&lib, "b.pdf", &sample_pdf("Version B"), &[])
+        .unwrap()
+        .doc_id;
+    highlight(&mut engine, &b, "only in the preprint");
+    let out = engine.merge_duplicate_into(&a, &b).unwrap();
+    assert!(!out.file_moved);
+    assert_eq!(out.annotations_moved, 0);
+    assert_eq!(out.unanchored.len(), 1);
+    assert!(out.unanchored[0].starts_with("p.2: "));
+    assert!(out.unanchored[0].contains("only in the preprint"));
+    assert!(out.unanchored[0].contains("check this"));
+    assert!(
+        engine
+            .store()
+            .list_annotations_for_document(&a)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(live_ids(&engine, &lib), vec![a.clone()]);
+    // The copy's annotations stay with it in the trash, so a restore brings them back.
+    engine.store().restore_document(&b).unwrap();
+    assert_eq!(
+        engine
+            .store()
+            .list_annotations_for_document(&b)
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn merge_refuses_missing_records_without_changing_anything() {
+    let (_dir, mut engine, lib) = engine();
+    let keep = engine
+        .create_vanilla_reference(&lib, "Solo", "Lee, A.", Some(2011), "", None, "")
+        .unwrap();
+    assert!(engine.merge_duplicate_into(&keep.id, "missing").is_err());
+    assert!(engine.merge_duplicate_into(&keep.id, &keep.id).is_err());
+    assert_eq!(live_ids(&engine, &lib), vec![keep.id]);
+}

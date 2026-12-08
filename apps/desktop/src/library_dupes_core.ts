@@ -3,7 +3,7 @@
 // keeps their citekeys as aliases so existing \cite{} keys in manuscripts still resolve.
 
 import type { DocRecord } from './bridge';
-import type { DocExtraUserMeta } from './qiqqa_doc_extra';
+import type { DocExtraUserMeta, PdfInkStrokeItem } from './qiqqa_doc_extra';
 
 export interface LocalDuplicatePair {
   primary_id: string;
@@ -89,6 +89,44 @@ export function findLocalDuplicatePairs(docs: DocRecord[], threshold = 0.9): Loc
   return out;
 }
 
+/** True when the record carries a PDF/EPUB (desktop: a vault hash; browser: bytes in memory). */
+export function hasFile(d: DocRecord): boolean {
+  return d.doc_kind !== 'vanilla' && (!!d.content_blake3 || !!d.localPdfBytes || !!d.epubChapters?.length);
+}
+
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/** Same file on both records, so page anchors on one are valid on the other. */
+export function sameFile(a: DocRecord, b: DocRecord): boolean {
+  if (!hasFile(a) || !hasFile(b)) return false;
+  if (a.content_blake3 && b.content_blake3) return a.content_blake3 === b.content_blake3;
+  if (a.localPdfBytes && b.localPdfBytes) return bytesEqual(a.localPdfBytes, b.localPdfBytes);
+  return false;
+}
+
+export function annotationCount(ex: DocExtraUserMeta): number {
+  const ink = Object.values(ex.inkStrokes ?? {}).reduce((n, list) => n + (list?.length ?? 0), 0);
+  return (ex.highlights?.length ?? 0) + (ex.boxAnnotations?.length ?? 0) + ink;
+}
+
+/** The record to keep by default: one with a file, then the most annotations, then the first. */
+export function pickDefaultKeep(docs: DocRecord[], getExtra: (d: DocRecord) => DocExtraUserMeta): DocRecord | undefined {
+  let best: DocRecord | undefined;
+  let bestScore = -1;
+  for (const d of docs) {
+    const score = (hasFile(d) ? 1_000_000 : 0) + annotationCount(getExtra(d));
+    if (score > bestScore) {
+      best = d;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
 export interface MergePlan {
   keep: DocRecord;
   /** Field values the kept record takes over (only fields it lacks). */
@@ -98,8 +136,14 @@ export interface MergePlan {
   rating: number;
   isFavourite: boolean;
   aliases: string[];
-  highlightsMoved: number;
-  boxesMoved: number;
+  /** The kept record has no file and takes this copy's file (with its annotations). */
+  fileFromId: string | null;
+  /** Copies whose own, different file is removed with them (annotations kept as text). */
+  differentFileIds: string[];
+  /** Annotations that move across with their page positions. */
+  annotationsMoved: number;
+  /** Annotations on a different file, copied into the kept record's comments as text. */
+  annotationsAsText: number;
   removeIds: string[];
 }
 
@@ -124,6 +168,23 @@ export function planDuplicateMerge(
   }
   const tags = Array.from(new Set([keep, ...others].flatMap((d) => d.tags))).filter((t) => t !== 'imported' || keep.tags.includes(t));
   const aliases = Array.from(new Set(others.map((o) => o.citekey).filter((k) => k && k !== keep.citekey)));
+  const fileFrom = hasFile(keep) ? undefined : pickDefaultKeep(others.filter(hasFile), getExtra);
+  const fileFromId = fileFrom?.id ?? null;
+  // Once the kept record holds a file (its own or the moved one), a copy's anchors follow only
+  // when that copy has the very same file.
+  const fileHolder = fileFrom ?? (hasFile(keep) ? keep : undefined);
+  let annotationsMoved = 0;
+  let annotationsAsText = 0;
+  const differentFileIds: string[] = [];
+  for (const o of others) {
+    const n = annotationCount(getExtra(o));
+    const follows = o.id === fileFromId || (!!fileHolder && sameFile(fileHolder, o)) || !hasFile(o);
+    if (follows) annotationsMoved += n;
+    else {
+      annotationsAsText += n;
+      differentFileIds.push(o.id);
+    }
+  }
   return {
     keep,
     fill,
@@ -132,23 +193,47 @@ export function planDuplicateMerge(
     rating: Math.max(keep.rating, ...others.map((o) => o.rating)),
     isFavourite: keep.is_favourite || others.some((o) => o.is_favourite),
     aliases,
-    highlightsMoved: others.reduce((n, o) => n + (getExtra(o).highlights?.length ?? 0), 0),
-    boxesMoved: others.reduce((n, o) => n + (getExtra(o).boxAnnotations?.length ?? 0), 0),
+    fileFromId,
+    differentFileIds,
+    annotationsMoved,
+    annotationsAsText,
     removeIds: others.map((o) => o.id),
   };
 }
 
+function mergeInk(into: Record<number, PdfInkStrokeItem[]>, from: DocExtraUserMeta['inkStrokes']) {
+  for (const [page, strokes] of Object.entries(from ?? {})) {
+    if (!strokes?.length) continue;
+    const p = Number(page);
+    into[p] = [...(into[p] ?? []), ...strokes];
+  }
+}
+
+/** Takes over a copy's file in memory (desktop reloads the record after the Rust merge). */
+function moveFile(keep: DocRecord, from: DocRecord) {
+  keep.doc_kind = from.doc_kind;
+  keep.content_blake3 = from.content_blake3 ?? null;
+  keep.page_or_spine_cnt = from.page_or_spine_cnt;
+  keep.ocr_status = from.ocr_status;
+  if (from.localPdfBytes) keep.localPdfBytes = from.localPdfBytes;
+  if (from.epubChapters) keep.epubChapters = from.epubChapters;
+  if (!keep.excerpt_html && from.excerpt_html) keep.excerpt_html = from.excerpt_html;
+}
+
 /**
- * Applies a plan to the in-memory records and extras. Annotations move only when the kept record
- * has the same file (same content hash) or no file of its own, so page anchors stay meaningful;
- * otherwise they are kept on the kept record's comments as text. Returns what moved.
+ * Applies a plan to the in-memory records and extras. When the kept record has no file it takes
+ * the chosen copy's file first. Highlights, box notes and ink move with their page positions when
+ * they were made on the file the kept record now holds; otherwise their text is added to the kept
+ * record's comments (ink has no text, so its count is reported). Returns what moved.
  */
 export function applyDuplicateMerge(
   plan: MergePlan,
   others: DocRecord[],
   getExtra: (d: DocRecord) => DocExtraUserMeta
-): { movedAnnotations: number; notedAnnotations: number } {
+): { movedAnnotations: number; notedAnnotations: number; inkLeftBehind: number; fileMoved: boolean } {
   const keep = plan.keep;
+  const fileFrom = others.find((o) => o.id === plan.fileFromId);
+  if (fileFrom) moveFile(keep, fileFrom);
   Object.assign(keep, plan.fill);
   keep.tags = plan.tags;
   keep.rating = plan.rating;
@@ -164,21 +249,30 @@ export function applyDuplicateMerge(
   }
   let moved = 0;
   let noted = 0;
+  let inkLeft = 0;
+  const differs = new Set(plan.differentFileIds);
   for (const o of others) {
     const oe = getExtra(o);
-    const sameFile = !!keep.content_blake3 && keep.content_blake3 === o.content_blake3;
     const hls = oe.highlights ?? [];
     const boxes = oe.boxAnnotations ?? [];
-    if (sameFile) {
+    const ink = Object.values(oe.inkStrokes ?? {}).reduce((n, l) => n + (l?.length ?? 0), 0);
+    if (!differs.has(o.id)) {
       ke.highlights = [...(ke.highlights ?? []), ...hls];
       ke.boxAnnotations = [...(ke.boxAnnotations ?? []), ...boxes];
-      moved += hls.length + boxes.length;
-    } else if (hls.length) {
-      const lines = hls.map((h) => `[p.${h.page}] ${h.text}`);
-      ke.comments = [ke.comments, `Highlights from merged copy @${o.citekey}:`, ...lines].filter(Boolean).join('\n');
-      noted += hls.length;
+      mergeInk((ke.inkStrokes ??= {}), oe.inkStrokes);
+      moved += hls.length + boxes.length + ink;
+    } else {
+      const lines = [
+        ...hls.map((h) => `[p.${h.page}] ${h.text}${h.comment?.trim() ? ` (${h.comment.trim()})` : ''}`),
+        ...boxes.filter((b) => b.text.trim()).map((b) => `[p.${b.page}, box] ${b.text.trim()}`),
+      ];
+      if (lines.length) {
+        ke.comments = [ke.comments, `Annotations from merged copy @${o.citekey} (a different file):`, ...lines].filter(Boolean).join('\n');
+      }
+      noted += lines.length;
+      inkLeft += ink;
     }
     if (oe.comments?.trim() && oe.comments !== ke.comments) ke.comments = [ke.comments, oe.comments].filter(Boolean).join('\n');
   }
-  return { movedAnnotations: moved, notedAnnotations: noted };
+  return { movedAnnotations: moved, notedAnnotations: noted, inkLeftBehind: inkLeft, fileMoved: !!fileFrom };
 }

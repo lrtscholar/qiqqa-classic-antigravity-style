@@ -12,7 +12,7 @@ import {
   parseLookupReply,
   recordToMergeValues,
 } from '../../src/identifier_core';
-import { applyDuplicateMerge, findLocalDuplicatePairs, planDuplicateMerge, titleSimilarity } from '../../src/library_dupes_core';
+import { applyDuplicateMerge, findLocalDuplicatePairs, pickDefaultKeep, planDuplicateMerge, titleSimilarity } from '../../src/library_dupes_core';
 
 const doc = (over: Partial<DocRecord> = {}): DocRecord =>
   ({
@@ -115,8 +115,8 @@ test('merge rows: same values detected, blanks filled by default, empty found ne
 
 test('duplicates: DOI and near-identical titles; merge fills blanks, unions tags, keeps aliases', () => {
   const a = doc({ id: 'a', doi: '10.1/x', tags: ['trust'], citekey: 'kim2009' });
-  const b = doc({ id: 'b', doi: '10.1/X', tags: ['repair'], citekey: 'kim2009a', venue: '', rating: 4 });
-  const c = doc({ id: 'c', title: 'The dynamics of trust repair.', doi: null, citekey: 'kimTrust', abstract_text: 'abs' });
+  const b = doc({ id: 'b', doi: '10.1/X', tags: ['repair'], citekey: 'kim2009a', venue: '', rating: 4, content_blake3: 'h2' });
+  const c = doc({ id: 'c', title: 'The dynamics of trust repair.', doi: null, citekey: 'kimTrust', abstract_text: 'abs', doc_kind: 'vanilla' });
   const d = doc({ id: 'd', title: 'Something else entirely', doi: null });
   assert.ok(titleSimilarity(a.title, c.title) > 0.95);
   const pairs = findLocalDuplicatePairs([a, b, c, d]);
@@ -144,4 +144,84 @@ test('duplicates: DOI and near-identical titles; merge fills blanks, unions tags
   assert.equal(res.movedAnnotations, 0);
   assert.equal(res.notedAnnotations, 1);
   assert.match(extras.a.comments, /\[p\.2\] quote/);
+});
+
+test('merge: the default keeps the copy with a file and the most annotations', () => {
+  const ref = doc({ id: 'ref', doc_kind: 'vanilla' });
+  const bare = doc({ id: 'bare', content_blake3: 'h1' });
+  const read = doc({ id: 'read', content_blake3: 'h2' });
+  const extras: Record<string, DocExtraUserMeta> = {
+    ref: extra({ highlights: [{ id: 'x', page: 1, text: 'q' } as never, { id: 'y', page: 1, text: 'r' } as never] }),
+    bare: extra(),
+    read: extra({ inkStrokes: { 3: [{ color: 'red', points: [] }] } }),
+  };
+  assert.equal(pickDefaultKeep([ref, bare, read], (d) => extras[d.id])?.id, 'read');
+  assert.equal(pickDefaultKeep([ref], (d) => extras[d.id])?.id, 'ref');
+});
+
+test('merge: a kept record without a file takes the file, highlights, boxes and ink', () => {
+  const keep = doc({ id: 'k', doc_kind: 'vanilla', citekey: 'kim2009' });
+  const withFile = doc({ id: 'f', content_blake3: 'h1', page_or_spine_cnt: 22, citekey: 'kim2009a' });
+  const extras: Record<string, DocExtraUserMeta> = {
+    k: extra({ highlights: [{ id: 'own', page: 1, text: 'mine' } as never] }),
+    f: extra({
+      highlights: [{ id: 'h', page: 2, text: 'quote' } as never],
+      boxAnnotations: [{ id: 'b', page: 4, text: 'figure 2' } as never],
+      inkStrokes: { 5: [{ color: 'red', points: [{ x: 0, y: 0 }] }] },
+    }),
+  };
+  const get = (d: DocRecord) => extras[d.id];
+  const plan = planDuplicateMerge(keep, [withFile], get);
+  assert.equal(plan.fileFromId, 'f');
+  assert.deepEqual(plan.differentFileIds, []);
+  assert.equal(plan.annotationsMoved, 3);
+  const res = applyDuplicateMerge(plan, [withFile], get);
+  assert.equal(res.fileMoved, true);
+  assert.equal(keep.doc_kind, 'pdf');
+  assert.equal(keep.content_blake3, 'h1');
+  assert.equal(keep.page_or_spine_cnt, 22);
+  assert.equal(res.movedAnnotations, 3);
+  assert.equal(extras.k.highlights?.length, 2);
+  assert.equal(extras.k.boxAnnotations.length, 1);
+  assert.equal(extras.k.inkStrokes?.[5]?.length, 1);
+});
+
+test('merge: same file moves ink; a different file keeps highlight and box text in comments', () => {
+  const keep = doc({ id: 'k', content_blake3: 'h1' });
+  const same = doc({ id: 's', content_blake3: 'h1', citekey: 'same' });
+  const other = doc({ id: 'o', content_blake3: 'h9', citekey: 'preprint' });
+  const extras: Record<string, DocExtraUserMeta> = {
+    k: extra({ inkStrokes: { 1: [{ color: 'blue', points: [] }] } }),
+    s: extra({ inkStrokes: { 1: [{ color: 'red', points: [] }], 2: [{ color: 'red', points: [] }] } }),
+    o: extra({
+      highlights: [{ id: 'h', page: 3, text: 'only here', comment: 'why?' } as never],
+      boxAnnotations: [{ id: 'b', page: 6, text: 'table 1 note' } as never],
+      inkStrokes: { 2: [{ color: 'green', points: [] }] },
+    }),
+  };
+  const get = (d: DocRecord) => extras[d.id];
+  const plan = planDuplicateMerge(keep, [same, other], get);
+  assert.equal(plan.fileFromId, null);
+  assert.deepEqual(plan.differentFileIds, ['o']);
+  assert.equal(plan.annotationsMoved, 2);
+  assert.equal(plan.annotationsAsText, 3);
+  const res = applyDuplicateMerge(plan, [same, other], get);
+  assert.equal(res.fileMoved, false);
+  assert.equal(res.movedAnnotations, 2);
+  assert.equal(extras.k.inkStrokes?.[1]?.length, 2);
+  assert.equal(extras.k.inkStrokes?.[2]?.length, 1);
+  assert.equal(res.notedAnnotations, 2);
+  assert.equal(res.inkLeftBehind, 1);
+  assert.match(extras.k.comments, /@preprint \(a different file\)/);
+  assert.match(extras.k.comments, /\[p\.3\] only here \(why\?\)/);
+  assert.match(extras.k.comments, /\[p\.6, box\] table 1 note/);
+});
+
+test('merge: browser copies compare file bytes when there is no hash', () => {
+  const bytes = new Uint8Array([37, 80, 68, 70, 1, 2, 3]);
+  const keep = doc({ id: 'k', content_blake3: null, localPdfBytes: bytes });
+  const same = doc({ id: 's', content_blake3: null, localPdfBytes: new Uint8Array(bytes) });
+  const differs = doc({ id: 'd', content_blake3: null, localPdfBytes: new Uint8Array([37, 80, 68, 70, 9]) });
+  const plan = planDuplicateMerge(keep, [same, differs], () => extra());
+  assert.deepEqual(plan.differentFileIds, ['d']);
 });

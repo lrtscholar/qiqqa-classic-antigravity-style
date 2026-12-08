@@ -497,6 +497,51 @@ impl StudioStore {
     }
 
     /// Removes a manual tag from a document (the tag itself stays for other documents).
+    /// Undoes a soft delete (used when a merge step after the delete fails).
+    pub fn restore_document(&self, doc_id: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE documents SET deleted_hlc = NULL, modified_at_ms = ?2 WHERE id = ?1",
+            params![doc_id, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// Re-points the live anchors (and so the annotations on them) and attached ink notebooks of
+    /// `from_doc_id` to `to_doc_id`. Returns the anchors as they are after the move.
+    pub fn retarget_document_anchors(
+        &self,
+        from_doc_id: &str,
+        to_doc_id: &str,
+    ) -> Result<Vec<Anchor>> {
+        let ids: Vec<String> = self
+            .list_anchors_for_target(from_doc_id)?
+            .into_iter()
+            .map(|a| a.id)
+            .collect();
+        self.conn.execute(
+            "UPDATE anchors SET target_id = ?2 WHERE target_id = ?1 AND deleted_hlc IS NULL",
+            params![from_doc_id, to_doc_id],
+        )?;
+        self.conn.execute(
+            "UPDATE ink_notebooks SET attached_doc_id = ?2 WHERE attached_doc_id = ?1",
+            params![from_doc_id, to_doc_id],
+        )?;
+        Ok(self
+            .list_anchors_for_target(to_doc_id)?
+            .into_iter()
+            .filter(|a| ids.contains(&a.id))
+            .collect())
+    }
+
+    /// Re-attaches notes written about `from_doc_id` to `to_doc_id`; returns how many moved.
+    pub fn reattach_document_notes(&self, from_doc_id: &str, to_doc_id: &str) -> Result<usize> {
+        let n = self.conn.execute(
+            "UPDATE notes SET attached_doc_id = ?2 WHERE attached_doc_id = ?1 AND deleted_hlc IS NULL",
+            params![from_doc_id, to_doc_id],
+        )?;
+        Ok(n)
+    }
+
     pub fn remove_document_tag(&self, doc_id: &str, tag_name: &str) -> Result<usize> {
         let n = self.conn.execute(
             "DELETE FROM document_tags WHERE doc_id = ?1 AND tag_id IN (

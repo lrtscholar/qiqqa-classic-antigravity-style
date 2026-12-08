@@ -903,3 +903,43 @@ fn fuzz_puller_against_a_listener_that_sends_garbage_after_pairing() {
         assert!(files_under(dir.path()).is_empty());
     }
 }
+
+#[test]
+fn a_removed_tag_stays_removed_after_replay() {
+    let shared = tempfile::tempdir().unwrap();
+    let ops = OpLogDir::open(shared.path()).unwrap();
+    let mut clock = HlcClock::new("DEV_A");
+    let doc = Document::new_minimal("lib1", DocKind::Vanilla, "Tagged");
+    let doc_id = doc.id.clone();
+    let dev = clock.device_id().to_string();
+    let entries = vec![
+        OpLogEntry {
+            hlc: clock.tick(),
+            library_id: "lib1".into(),
+            payload: OpPayload::UpsertDocument(Box::new(doc)),
+        },
+        OpLogEntry {
+            hlc: clock.tick(),
+            library_id: "lib1".into(),
+            payload: OpPayload::AddTag {
+                doc_id: doc_id.clone(),
+                name: "theory".into(),
+                kind: TagKind::Manual,
+                score: 1.0,
+            },
+        },
+        OpLogEntry {
+            hlc: clock.tick(),
+            library_id: "lib1".into(),
+            payload: OpPayload::RemoveTag {
+                doc_id: doc_id.clone(),
+                name: "theory".into(),
+            },
+        },
+    ];
+    ops.append_batch(&dev, &entries).unwrap();
+    let store = StudioStore::open_in_memory().unwrap();
+    let mut other = HlcClock::new("DEV_B");
+    replay_ops_into_store(&ops, &store, &mut other).unwrap();
+    assert!(store.list_document_tags(&doc_id).unwrap().is_empty());
+}

@@ -252,6 +252,7 @@ pub fn run() {
             cmd_studio::create_library,
             cmd_library::attach_file_to_vanilla,
             cmd_library::soft_delete_document,
+            cmd_library::merge_duplicate_into,
             cmd_publish::import_bibliography_file,
             cmd_publish::export_library_bibliography_file,
             cmd_library::find_duplicate_clusters,
