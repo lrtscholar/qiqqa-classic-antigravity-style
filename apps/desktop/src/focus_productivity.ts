@@ -1,6 +1,10 @@
 // Focus intention, distraction parking lot and the 365-day research contribution heatmap.
+// The heatmap model is year_heatmap.ts; this file keeps the saved state and its markup.
 
 import { localYmd } from './date_local';
+import { html, type SafeHtml } from './html_util';
+import { newId } from './new_id';
+import { buildYearHeatmap, heatLevel } from './year_heatmap';
 import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
 
 // ============================================================================
@@ -19,18 +23,27 @@ export interface FocusProductivityPersisted {
 
 const FOCUS_PROD_KEY = 'folio_focus_productivity_v10';
 
+export type ParkedDistraction = FocusProductivityPersisted['distractionPark'][number];
+
+/** The sample entry that builds before v2.0 put in every new parking lot. */
+const SEEDED_PARK_TEXT = 'Verify robustness check on staggered adoption specification';
+
+function isParkItem(v: unknown): v is ParkedDistraction {
+  const o = v as ParkedDistraction | null;
+  return !!o && typeof o === 'object' && typeof o.id === 'string' && typeof o.text === 'string';
+}
+
+/** Removes the old sample entry (matched by id and exact text, so the user's own entries stay). */
+export function dropSeededParkItems<T extends { id: string; text: string }>(items: T[]): T[] {
+  return items.filter((x) => !(x.id === 'dp-1' && x.text === SEEDED_PARK_TEXT));
+}
+
 export function loadFocusProductivityState(): FocusProductivityPersisted {
-  const today = localYmd();
 
   const def: FocusProductivityPersisted = {
     sprintIntention: '',
-    distractionPark: [
-      {
-        id: 'dp-1',
-        text: 'Verify robustness check on staggered adoption specification',
-        createdAt: today,
-      },
-    ],
+    // Starts empty: earlier builds seeded one invented parked thought.
+    distractionPark: [],
     quickScratchpad:
       '## Quick Research Scratchpad (Alt+N)\n- Key mechanism in @ye2022stochastic: retrievability decay follows power-law forgetting curve.\n- Compare against local-first citation graph clustering in @woelfle2019local.',
     dailyActivityByYmd: {},
@@ -46,7 +59,7 @@ export function loadFocusProductivityState(): FocusProductivityPersisted {
       ...def,
       ...parsed,
       distractionPark: Array.isArray(parsed.distractionPark)
-        ? parsed.distractionPark
+        ? dropSeededParkItems(parsed.distractionPark.filter(isParkItem))
         : def.distractionPark,
       // Before activityRecordedOnly, invented "cadence" values were saved alongside real pulses and
       // cannot be told apart, so that history is dropped rather than shown as the user's activity.
@@ -70,60 +83,72 @@ export function recordResearchActivityPulse(points = 1) {
   saveFocusProductivityState(st);
 }
 
-export function render365DayContributionHeatmapHtml(
-  activityByYmd: Record<string, number>,
-  weeks = 26
-): string {
-  const nowMs = Date.now();
-  const totalDays = weeks * 7;
-  const cells: string[] = [];
-  let activeDays = 0;
-  let currentStreak = 0;
-  let countingStreak = true;
+/** Parks a distracting thought so the sprint can go on; returns false for blank text. */
+export function parkDistraction(text: string): boolean {
+  const clean = text.trim().replace(/\s+/g, ' ');
+  if (!clean) return false;
+  const st = loadFocusProductivityState();
+  st.distractionPark.unshift({ id: newId('dp'), text: clean.slice(0, 500), createdAt: localYmd() });
+  saveFocusProductivityState(st);
+  return true;
+}
 
-  for (let offset = 0; offset < totalDays; offset++) {
-    const ymd = localYmd(new Date(nowMs - offset * 86400000));
-    const val = activityByYmd[ymd] ?? 0;
-    if (val > 0) {
-      activeDays++;
-      if (countingStreak) currentStreak++;
-    } else if (offset > 0) {
-      countingStreak = false;
-    }
-  }
+/** Takes one parked thought out of the lot and returns it (for undo or "make it a to-do"). */
+export function unparkDistraction(id: string): ParkedDistraction | null {
+  const st = loadFocusProductivityState();
+  const idx = st.distractionPark.findIndex((x) => x.id === id);
+  if (idx < 0) return null;
+  const [item] = st.distractionPark.splice(idx, 1);
+  saveFocusProductivityState(st);
+  return item;
+}
 
-  for (let w = weeks - 1; w >= 0; w--) {
-    const colCells: string[] = [];
-    for (let dow = 6; dow >= 0; dow--) {
-      const daysAgo = w * 7 + dow;
-      const ymd = localYmd(new Date(nowMs - daysAgo * 86400000));
-      const val = activityByYmd[ymd] ?? 0;
-      const bg =
-        val <= 0
-          ? 'var(--q-light)'
-          : val <= 2
-            ? 'color-mix(in srgb, var(--q-link) 28%, var(--q-surface))'
-            : val <= 5
-              ? 'color-mix(in srgb, var(--q-link) 56%, var(--q-surface))'
-              : val <= 8
-                ? 'color-mix(in srgb, var(--q-link) 80%, var(--q-surface))'
-                : 'var(--q-link)';
-      colCells.push(
-        `<span style="width:10px;height:10px;border-radius:2px;background:${bg};border:1px solid rgba(15,23,42,0.12);display:block;" title="${ymd}: ${val} research actions"></span>`
-      );
-    }
-    cells.push(`<div style="display:flex;flex-direction:column;gap:2px;">${colCells.join('')}</div>`);
-  }
+/** Puts a removed thought back where it was (undo). */
+export function restoreParkedDistraction(item: ParkedDistraction, index = 0): void {
+  const st = loadFocusProductivityState();
+  if (st.distractionPark.some((x) => x.id === item.id)) return;
+  st.distractionPark.splice(Math.max(0, Math.min(index, st.distractionPark.length)), 0, item);
+  saveFocusProductivityState(st);
+}
 
-  return `
-    <div style="padding:8px 10px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:4px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:max(11px, calc(11px * var(--q-fs, 1)));flex-wrap:wrap;gap:4px;">
-        <strong>${weeks}-Week Scholarly Contribution Heatmap</strong>
-        <span style="color:var(--q-muted);">${activeDays} active days · <strong style="color:var(--q-link);">🔥 ${currentStreak}-day streak</strong></span>
+const HEAT_BG = [
+  'var(--q-light)',
+  'color-mix(in srgb, var(--q-link) 28%, var(--q-surface))',
+  'color-mix(in srgb, var(--q-link) 56%, var(--q-surface))',
+  'color-mix(in srgb, var(--q-link) 80%, var(--q-surface))',
+  'var(--q-link)',
+];
+
+/** The full 365-day (53-week) heatmap with month and weekday labels, streaks and a legend. */
+export function render365DayContributionHeatmapHtml(activityByYmd: Record<string, number>): SafeHtml {
+  const m = buildYearHeatmap(activityByYmd);
+  const cells = m.weeks.flatMap((week, w) =>
+    week.map((c, dow) => {
+      const pos = `grid-column:${w + 2};grid-row:${dow + 2};`;
+      if (!c.inWindow) return html`<span class="q-heat-cell q-heat-out" style="${pos}"></span>`;
+      const lvl = heatLevel(c.count);
+      const tip = `${c.ymd}: ${c.count === 0 ? 'no' : c.count} research action${c.count === 1 ? '' : 's'}`;
+      return html`<span class="q-heat-cell" data-heat-level="${lvl}" style="${pos}background:${HEAT_BG[lvl]};" title="${tip}"></span>`;
+    })
+  );
+  const months = m.months.map(
+    (x) => html`<span class="q-heat-month" style="grid-column:${x.col + 2} / span 3;grid-row:1;">${x.label}</span>`
+  );
+  const days = (['Mon', 'Wed', 'Fri'] as const).map(
+    (d, i) => html`<span class="q-heat-dow" style="grid-column:1;grid-row:${i * 2 + 3};">${d}</span>`
+  );
+  const legend = HEAT_BG.map((bg) => html`<span class="q-heat-cell q-heat-legend" style="background:${bg};"></span>`);
+  const summary = `${m.activeDays} active days and ${m.totalActions} research actions from ${m.firstYmd} to ${m.lastYmd}; current streak ${m.currentStreak} days, longest ${m.longestStreak} days.`;
+  return html`
+    <div class="q-heat-card">
+      <div class="q-heat-head">
+        <strong>365-Day Research Activity</strong>
+        <span class="q-heat-stats">${m.activeDays} active days · ${m.totalActions} actions · <strong>🔥 ${m.currentStreak}-day streak</strong> · best ${m.longestStreak}</span>
       </div>
-      <div style="display:flex;gap:2px;overflow-x:auto;padding-bottom:2px;">
-        ${cells.join('')}
+      <div class="q-heat-scroll" data-heat-scroll="1">
+        <div class="q-heat-grid" role="img" aria-label="${summary}">${months}${days}${cells}</div>
       </div>
+      <div class="q-heat-legend-row" aria-hidden="true">Less ${legend} More</div>
     </div>
   `;
 }

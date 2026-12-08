@@ -63,9 +63,10 @@ export function loadSuiteState(): PersistedKnowledgeSuitesState {
   }
 }
 
-export function saveSuiteState(state: PersistedKnowledgeSuitesState): void {
+/** Saves the suites' state; false (and the user is told) when the write failed. */
+export function saveSuiteState(state: PersistedKnowledgeSuitesState): boolean {
   cachedSuiteState = state;
-  saveLocalJson(STORAGE_KEY, state, 'the Obsidian, Notion and Anki data');
+  return saveLocalJson(STORAGE_KEY, state, 'the Obsidian, Notion and Anki data');
 }
 /** v1.1.0: lets the research bus drop this module's cache after rewriting its stored payload. */
 export function invalidateKnowledgeSuiteCache(): void {

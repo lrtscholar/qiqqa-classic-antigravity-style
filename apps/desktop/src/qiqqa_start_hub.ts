@@ -1,6 +1,7 @@
 // Modular 12-column Home Hub grid: card rendering, Focus Sprint timer and card wiring.
 
 import { localYmd } from './date_local';
+import { newId } from './new_id';
 import {
   getFocusSoundscapeState,
   loadFocusProductivityState,
@@ -31,11 +32,32 @@ import {
 } from './qiqqa_start_hub_state';
 import { renderHomeHubCardHtml, type HubCardRenderCtx } from './qiqqa_start_hub_cards';
 import { formatPomoClock } from './qiqqa_start_format';
+import { HOME_CARD_NAMES } from './home_hub_panels';
+import { HOME_CARD_SPANS, moveCard, nextSpan, spanName } from './home_card_layout';
+import { wireCardDragAndResize } from './home_card_drag';
+import {
+  parkDistraction,
+  restoreParkedDistraction,
+  unparkDistraction,
+  type ParkedDistraction,
+} from './focus_productivity';
+import {
+  bindTodoSyncHooks,
+  forgetRemovedTodo,
+  restoreRemovedTodo,
+  runTodoSync,
+  scheduleTodoSync,
+  showTodoBoard,
+  stopTodoSync,
+} from './home_todo_sync_wiring';
+import { defaultCardSpans, DEFAULT_CARD_ORDER } from './qiqqa_start_hub_state';
 
 // Module-level Focus Sprint / Pomodoro Timer (ticks #sp-pomo-clock in-place with zero DOM flicker!)
 let pomoSecondsRemaining = 25 * 60;
 let pomoRunning = false;
 let pomoIntervalId: number | null = null;
+// The parked thought cleared last, offered for undo until the next park or clear.
+let parkUndo: { item: ParkedDistraction; index: number } | null = null;
 
 // ============================================================================
 // Modular 12-Column Home Hub Renderer
@@ -64,6 +86,7 @@ export function renderHomeHubGrid(
     soundState,
     pomoSecondsRemaining,
     pomoRunning,
+    parkUndo: parkUndo?.item ?? null,
   };
 
   host.innerHTML = `
@@ -80,6 +103,19 @@ export function renderHomeHubGrid(
     ctx.onMountHome3dShelf(home3dHost);
   }
 
+  // The heatmap opens on the current week (its right end) when the card is too narrow for a year.
+  host.querySelectorAll<HTMLElement>('[data-heat-scroll]').forEach((el) => {
+    el.scrollLeft = el.scrollWidth;
+  });
+
+  // Two-way to-do sync with the Notion board runs after each render while it is switched on.
+  bindTodoSyncHooks({
+    rerender: ctx.onRerender,
+    isShown: () => host.isConnected,
+    toast: ctx.onToast,
+  });
+  if (hub.todoSync.enabled) scheduleTodoSync();
+
   // Wire Card Reordering / Span / Hide Controls
   host.querySelectorAll<HTMLElement>('[data-stop-open]').forEach((el) =>
     el.addEventListener('click', (e) => e.stopPropagation())
@@ -87,11 +123,36 @@ export function renderHomeHubGrid(
   host.querySelectorAll<HTMLButtonElement>('[data-hub-span]').forEach((b) =>
     b.addEventListener('click', () => {
       const id = b.dataset.hubSpan as HomeHubCardId;
-      hub.cardSpans[id] = hub.cardSpans[id] === 6 ? 12 : 6;
+      hub.cardSpans[id] = nextSpan(hub.cardSpans[id] ?? 12);
       saveHomeHubState(hub);
+      ctx.onToast(`${HOME_CARD_NAMES[id] ?? id}: ${spanName(hub.cardSpans[id]).toLowerCase()}`);
       ctx.onRerender();
     })
   );
+  wireCardDragAndResize(host, {
+    onMove: (dragId, targetId, after) => {
+      hub.cardOrder = moveCard(hub.cardOrder, dragId as HomeHubCardId, targetId as HomeHubCardId, after);
+      saveHomeHubState(hub);
+      ctx.onRerender();
+    },
+    onStep: (id, delta) => {
+      const i = visibleCards.indexOf(id as HomeHubCardId);
+      const target = visibleCards[i + delta];
+      if (i < 0 || !target) return;
+      hub.cardOrder = moveCard(hub.cardOrder, id as HomeHubCardId, target, delta > 0);
+      saveHomeHubState(hub);
+      ctx.onRerender();
+      window.requestAnimationFrame(() =>
+        document.querySelector<HTMLButtonElement>(`[data-hub-drag="${id}"]`)?.focus()
+      );
+    },
+    onResize: (id, span) => {
+      if (hub.cardSpans[id as HomeHubCardId] === span) return;
+      hub.cardSpans[id as HomeHubCardId] = span;
+      saveHomeHubState(hub);
+      ctx.onRerender();
+    },
+  });
   host.querySelectorAll<HTMLButtonElement>('[data-hub-up]').forEach((b) =>
     b.addEventListener('click', () => {
       const i = Number(b.dataset.hubUp);
@@ -327,6 +388,79 @@ export function renderHomeHubGrid(
     })
   );
 
+  // Distraction Parking Lot bindings
+  const parkNow = () => {
+    const inp = host.querySelector<HTMLInputElement>('#sp-park-in');
+    if (!inp || !parkDistraction(inp.value)) return;
+    parkUndo = null;
+    ctx.onRerender();
+    window.requestAnimationFrame(() => document.querySelector<HTMLInputElement>('#sp-park-in')?.focus());
+  };
+  host.querySelector('#sp-park-add')?.addEventListener('click', parkNow);
+  host.querySelector<HTMLInputElement>('#sp-park-in')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') parkNow();
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-park-clear]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const index = focusProd.distractionPark.findIndex((x) => x.id === b.dataset.parkClear);
+      const item = unparkDistraction(b.dataset.parkClear!);
+      if (item) parkUndo = { item, index };
+      ctx.onRerender();
+    })
+  );
+  host.querySelector('#sp-park-undo')?.addEventListener('click', () => {
+    if (parkUndo) restoreParkedDistraction(parkUndo.item, parkUndo.index);
+    parkUndo = null;
+    ctx.onRerender();
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-park-todo]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const item = focusProd.distractionPark.find((x) => x.id === b.dataset.parkTodo);
+      if (!item) return;
+      hub.todos.unshift({
+        id: newId('td'),
+        text: item.text,
+        done: false,
+        priority: 'medium',
+        milestone: 'Literature Review',
+        dueDate: '',
+        linkedCitekeys: Array.from(item.text.matchAll(/@([a-zA-Z0-9_-]+)/g)).map((m) => m[1]),
+        createdAt: localYmd(),
+      });
+      // Save the to-do first, so a failed save never loses the parked thought.
+      if (!saveHomeHubState(hub)) return;
+      unparkDistraction(item.id);
+      parkUndo = null;
+      ctx.onToast(`Moved to your to-dos: ${item.text}`);
+      ctx.onRerender();
+    })
+  );
+
+  // Notion board sync bindings
+  host.querySelector('#sp-todo-sync-on')?.addEventListener('click', () => void runTodoSync({ enable: true }));
+  host.querySelector('#sp-todo-sync-now')?.addEventListener('click', () => void runTodoSync());
+  host.querySelector('#sp-todo-sync-off')?.addEventListener('click', () => {
+    stopTodoSync();
+    ctx.onToast('To-do sync stopped. The board and your to-dos stay as they are.');
+    ctx.onRerender();
+  });
+  host.querySelector('#sp-todo-board')?.addEventListener('click', () => {
+    void showTodoBoard(() => ctx.onOpenKnowledgeSuiteTab?.('notion'));
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-todo-restore]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      const ok = await restoreRemovedTodo(b.dataset.todoRestore!);
+      ctx.onToast(ok ? 'Restored on Home and on the board.' : 'Could not restore that item (see the message above).');
+      ctx.onRerender();
+    })
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-todo-forget]').forEach((b) =>
+    b.addEventListener('click', () => {
+      forgetRemovedTodo(b.dataset.todoForget!);
+      ctx.onRerender();
+    })
+  );
+
   // To-Do List & Milestone bindings
   const addTodoNow = () => {
     const inp = host.querySelector<HTMLInputElement>('#sp-todo-in');
@@ -339,7 +473,7 @@ export function renderHomeHubGrid(
     const ms = host.querySelector<HTMLSelectElement>('#sp-todo-ms')?.value ?? 'Literature Review';
     const linked = Array.from(txt.matchAll(/@([a-zA-Z0-9_-]+)/g)).map((m) => m[1]);
     hub.todos.unshift({
-      id: `td-${Date.now()}`,
+      id: newId('td'),
       text: txt,
       done: false,
       priority: prio,
@@ -481,24 +615,15 @@ export function openCustomizeHomeHubModal(hub: HomeHubPersistedState, onRerender
   };
   window.addEventListener('keydown', onEsc, true);
 
-  const labels: Record<HomeHubCardId, string> = {
-    quotes: 'Quotes, focus timer and background sound',
-    workbenches: 'Classic Qiqqa 3D Paper Shelf & Open-Source Research Workbenches',
-    libraries: 'Classic Qiqqa Library Banners & Smart Reading Queue',
-    todos: 'Research To-Do List & Milestone Tracker',
-    velocity: 'Research Velocity & 26-Week Contribution Heatmap',
-    journal_watch: 'ABDC (A* & A) + Nature & Science Downloaded Local Pool',
-  };
-
   const render = () => {
     wrap.innerHTML = `
-      <div class="qiqqa-modal-window" style="width:510px;">
+      <div class="qiqqa-modal-window" style="width:min(560px, 96vw);">
         <div class="qiqqa-modal-titlebar">
           <span>Customize Home (F1) Research Hub</span>
           <button class="aug-small-btn" id="chm-close" aria-label="Close dialog" title="Close dialog">✕</button>
         </div>
         <div style="padding:14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:8px;">
-          <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Show/hide dashboard modules or toggle Half (6-col) vs Full (12-col) width:</div>
+          <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Show or hide cards and pick each card's width (columns of 12). Drag a card's ⠿ handle on Home to move it, or its right edge to resize it.</div>
           ${hub.cardOrder
             .map((id) => {
               const vis = !hub.hiddenCards.includes(id);
@@ -507,9 +632,14 @@ export function openCustomizeHomeHubModal(hub: HomeHubPersistedState, onRerender
                 <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 9px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:4px;">
                   <label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600;cursor:pointer;">
                     <input type="checkbox" data-chm-vis="${id}" ${vis ? 'checked' : ''} ${id === 'libraries' ? 'disabled' : ''} />
-                    <span>${escapeHtml(labels[id])}</span>
+                    <span>${escapeHtml(HOME_CARD_NAMES[id] ?? id)}</span>
                   </label>
-                  <button class="aug-small-btn" data-chm-span="${id}">${sp === 12 ? 'Full Width' : 'Half Width'}</button>
+                  <span role="group" aria-label="${escapeHtml(`Width of ${HOME_CARD_NAMES[id] ?? id}`)}" style="display:inline-flex;gap:2px;">
+                    ${HOME_CARD_SPANS.map(
+                      (n) =>
+                        `<button class="aug-small-btn ${sp === n ? 'primary' : ''}" data-chm-span="${id}" data-chm-cols="${n}" aria-pressed="${sp === n}" title="${escapeHtml(spanName(n))}">${n}</button>`
+                    ).join('')}
+                  </span>
                 </div>`;
             })
             .join('')}
@@ -533,23 +663,16 @@ export function openCustomizeHomeHubModal(hub: HomeHubPersistedState, onRerender
     wrap.querySelectorAll<HTMLButtonElement>('[data-chm-span]').forEach((b) =>
       b.addEventListener('click', () => {
         const id = b.dataset.chmSpan as HomeHubCardId;
-        hub.cardSpans[id] = hub.cardSpans[id] === 6 ? 12 : 6;
+        hub.cardSpans[id] = Number(b.dataset.chmCols) as (typeof HOME_CARD_SPANS)[number];
         saveHomeHubState(hub);
         onRerender();
         render();
       })
     );
     wrap.querySelector('#chm-reset')?.addEventListener('click', () => {
-      hub.cardOrder = ['quotes', 'workbenches', 'libraries', 'todos', 'velocity', 'journal_watch'];
+      hub.cardOrder = [...DEFAULT_CARD_ORDER];
       hub.hiddenCards = [];
-      hub.cardSpans = {
-        quotes: 12,
-        workbenches: 12,
-        libraries: 12,
-        todos: 6,
-        velocity: 6,
-        journal_watch: 12,
-      };
+      hub.cardSpans = defaultCardSpans();
       saveHomeHubState(hub);
       onRerender();
       render();

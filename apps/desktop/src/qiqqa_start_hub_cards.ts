@@ -17,6 +17,9 @@ import type { StartPageCtx, StartPageState } from './qiqqa_start';
 import { docKindLabel, renderLibraryStageChartHtml } from './qiqqa_start_format';
 import { type HomeHubCardId, type HomeHubPersistedState, RESEARCH_WISDOM_QUOTES } from './qiqqa_start_hub_state';
 import { formatPomoClock } from './qiqqa_start_format';
+import { renderCardTools, renderParkingLotBody, renderTodoSyncBar } from './home_hub_panels';
+import type { SafeHtml } from './html_util';
+import type { ParkedDistraction } from './focus_productivity';
 
 export interface HubCardRenderCtx {
   ctx: StartPageCtx;
@@ -29,29 +32,32 @@ export interface HubCardRenderCtx {
   soundState: ReturnType<typeof getFocusSoundscapeState>;
   pomoSecondsRemaining: number;
   pomoRunning: boolean;
+  /** The parked thought just cleared, offered for undo. */
+  parkUndo: ParkedDistraction | null;
 }
 
-function renderCardHeaderControls(hc: HubCardRenderCtx, cardId: HomeHubCardId, idx: number): string {
+function renderCardHeaderControls(hc: HubCardRenderCtx, cardId: HomeHubCardId, idx: number): SafeHtml {
   const { hub, visibleCards } = hc;
-  const span = hub.cardSpans[cardId] ?? 12;
-  return `
-    <span class="q-hub-card-tools" data-stop-open="1">
-      <button class="q-sb-icon-btn" data-hub-span="${cardId}" title="Toggle Full Width (12-col) vs Half Width (6-col)">${span === 12 ? '½' : '◫'}</button>
-      <button class="q-sb-icon-btn" data-hub-up="${idx}" ${idx === 0 ? 'disabled' : ''} title="Move card up">↑</button>
-      <button class="q-sb-icon-btn" data-hub-dn="${idx}" ${idx === visibleCards.length - 1 ? 'disabled' : ''} title="Move card down">↓</button>
-      ${
-        cardId !== 'libraries'
-          ? `<button class="q-sb-icon-btn" data-hub-hide="${cardId}" title="Hide card (re-enable anytime via Customize Home)">✕</button>`
-          : ''
-      }
-    </span>
-  `;
+  return renderCardTools(cardId, idx, visibleCards.length, hub.cardSpans[cardId] ?? 12, cardId !== 'libraries');
 }
 
 export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardId, idx: number): string {
   const { ctx, s, hub, journalState, smartQueue, focusProd, soundState, pomoSecondsRemaining, pomoRunning } = hc;
   const span = hub.cardSpans[cardId] ?? 12;
   const gridColStyle = `grid-column: span ${span};`;
+
+  // 1A. Distraction Parking Lot (Freedom/Forest-style: park a thought, keep the sprint going)
+  if (cardId === 'parking') {
+    return `
+      <section class="q-hub-card q-home-card q-park-card" data-hub-card="parking" style="${gridColStyle}">
+        <div class="q-hub-card-head">
+          <span class="q-hub-card-title">🅿 Distraction Parking Lot (${focusProd.distractionPark.length})</span>
+          ${renderCardHeaderControls(hc, cardId, idx)}
+        </div>
+        ${renderParkingLotBody(focusProd.distractionPark, pomoRunning, hc.parkUndo)}
+      </section>
+    `;
+  }
 
   // 1. Inspiring Research Wisdom + Focus Sprint Timer + WebAudio Focus Soundscapes
   if (cardId === 'quotes') {
@@ -292,6 +298,8 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
           ${renderCardHeaderControls(hc, cardId, idx)}
         </div>
 
+        ${renderTodoSyncBar(hub.todoSync, hub.todoSync.enabled ? Object.keys(hub.todoSync.base).length : 0)}
+
         <!-- Milestone Progress Bar -->
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
           <div style="flex:1;height:8px;background:var(--q-light);border:1px solid var(--q-verydark);border-radius:999px;overflow:hidden;">
@@ -385,7 +393,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
     `;
   }
 
-  // 4. Research Velocity, 26-Week Contribution Heatmap & Vault Analytics Card
+  // 4. Research Velocity, 365-Day Contribution Heatmap & Vault Analytics Card
   if (cardId === 'velocity') {
     let totalHl = 0;
     let totalBoxes = 0;
@@ -429,7 +437,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
         </div>
 
         <div style="margin-top:9px;">
-          ${render365DayContributionHeatmapHtml(focusProd.dailyActivityByYmd, span === 12 ? 38 : 22)}
+          ${render365DayContributionHeatmapHtml(focusProd.dailyActivityByYmd)}
         </div>
 
         <div style="display:flex;gap:6px;margin-top:9px;flex-wrap:wrap;">

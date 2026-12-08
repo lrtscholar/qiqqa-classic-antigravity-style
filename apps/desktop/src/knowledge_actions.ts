@@ -6,7 +6,7 @@ import {
   refreshActiveMountIfConnected,
   saveSuiteState,
 } from './knowledge_state';
-import type { AnkiCardExtraMeta, DbCellValue, VaultNote } from './knowledge_types';
+import type { AnkiCardExtraMeta, DbCellValue, ResearchDatabase, VaultNote } from './knowledge_types';
 import { offsetIsoDate, todayIsoDate, uid } from './knowledge_util';
 
 // ============================================================================
@@ -493,4 +493,43 @@ export function getKnowledgeSuiteSummaryMetrics(): {
     dueAnkiCount,
     streakDays: computeAnkiStreakDays(state.anki.reviewHistoryByDay),
   };
+}
+
+// ============================================================================
+// Notion databases for other modules (Home's to-do sync)
+// ============================================================================
+
+/** A copy of one Notion database, or null when there is none with this id. */
+export function readNotionDatabase(id: string): ResearchDatabase | null {
+  const db = loadSuiteState().notion.databases.find((d) => d.id === id);
+  return db ? (JSON.parse(JSON.stringify(db)) as ResearchDatabase) : null;
+}
+
+/**
+ * Saves `db` over the database with the same id (or adds it). Returns false, leaving the suite as
+ * it was, when the write failed; the open Notion view is refreshed after a successful write.
+ */
+export function writeNotionDatabase(db: ResearchDatabase): boolean {
+  const state = loadSuiteState();
+  const dbs = state.notion.databases;
+  const idx = dbs.findIndex((d) => d.id === db.id);
+  const before = idx >= 0 ? dbs[idx] : null;
+  if (idx >= 0) dbs[idx] = db;
+  else dbs.push(db);
+  if (!saveSuiteState(state)) {
+    if (before) dbs[idx] = before;
+    else dbs.splice(dbs.indexOf(db), 1);
+    return false;
+  }
+  refreshActiveMountIfConnected();
+  return true;
+}
+
+/** Makes this database the one the Notion suite shows when it opens. */
+export function showNotionDatabase(id: string): void {
+  const state = loadSuiteState();
+  if (!state.notion.databases.some((d) => d.id === id) || state.notion.activeDbId === id) return;
+  state.notion.activeDbId = id;
+  saveSuiteState(state);
+  refreshActiveMountIfConnected();
 }
