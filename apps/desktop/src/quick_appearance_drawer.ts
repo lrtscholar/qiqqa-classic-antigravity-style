@@ -10,7 +10,7 @@ import {
   saveAppearanceSettings,
 } from './theme_appearance';
 import { ALL_THEMES } from './theme_gallery';
-import { bindThemeGallery, renderThemeGallery, type ThemeSchemeFilter } from './theme_picker';
+import { bindThemeGallery, renderThemeGallery, type ThemeGalleryState } from './theme_picker';
 import {
   type LooseleafPenWeightId,
   type LooseleafRuleStyleId,
@@ -47,9 +47,17 @@ export function openQuickAppearanceDrawer(opts: {
   backdrop.className = 'q-drawer-backdrop';
 
   // Search text, light/dark filter and open families survive the drawer's re-render after each change.
-  const galleryState = { query: '', scheme: 'all' as ThemeSchemeFilter, openGroups: new Set<string>() };
+  const galleryState: ThemeGalleryState = { query: '', scheme: 'all', openGroups: new Set<string>() };
 
   const renderDrawer = () => {
+    // Re-rendering replaces the drawer's markup: keep its scroll position (focus is restored by the gallery).
+    const prevScroll = backdrop.querySelector<HTMLElement>('.q-drawer-body')?.scrollTop ?? 0;
+    renderDrawerMarkup();
+    const body = backdrop.querySelector<HTMLElement>('.q-drawer-body');
+    if (body) body.scrollTop = prevScroll;
+  };
+
+  const renderDrawerMarkup = () => {
     const a = opts.appearance;
     const activePal = resolveActivePalette(a);
 
@@ -303,7 +311,12 @@ export function openQuickAppearanceDrawer(opts: {
         commit({ themeId: b.dataset.qadTheme as ThemeId });
       })
     );
-    bindThemeGallery(backdrop, 'qad-gallery-theme', galleryState, (id) => commit({ themeId: id }));
+    bindThemeGallery(backdrop, 'qad-gallery-theme', galleryState, {
+      onPick: (id) => commit({ themeId: id }),
+      // Live preview: paint the candidate without saving; the saved settings stay in opts.appearance.
+      onPreview: (id) => applyAppearanceSettingsToDom({ ...opts.appearance, themeId: id }),
+      onRevert: () => applyAppearanceSettingsToDom(opts.appearance),
+    });
     backdrop.querySelectorAll<HTMLButtonElement>('[data-qad-ll-rule]').forEach((b) =>
       b.addEventListener('click', () => {
         commit({ llRuleStyle: b.dataset.qadLlRule as LooseleafRuleStyleId });
@@ -397,6 +410,8 @@ export function openQuickAppearanceDrawer(opts: {
 
   const closeDrawer = () => {
     window.removeEventListener('keydown', onEscDrawer, true);
+    // Closing never keeps an unsaved preview: repaint the saved appearance.
+    applyAppearanceSettingsToDom(opts.appearance);
     backdrop.remove();
   };
   const onEscDrawer = (e: KeyboardEvent) => {

@@ -178,6 +178,9 @@ export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   const skinTokens = skin !== 'none' ? computeSkinTokens(pal) : undefined;
   if (skinTokens) {
     for (const [k, v] of Object.entries(skinTokens.vars)) root.style.setProperty(k, v);
+  } else {
+    // Looseleaf and Classic themes carry no skin: drop any --sk-* left by a previous gallery theme.
+    for (const k of Array.from(root.style)) if (k.startsWith('--sk-')) root.style.removeProperty(k);
   }
   root.style.colorScheme = pal.scheme;
 
@@ -289,8 +292,9 @@ export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   root.style.setProperty('--ink-muted', pal.muted);
   root.style.setProperty('--accent-primary', pal.link);
   root.style.setProperty('--accent-primary-soft', mixHex(pal.link, pal.surface, 0.86));
-  root.style.setProperty('--accent-success', isDark ? '#4ade80' : '#15803d');
-  root.style.setProperty('--accent-danger', isDark ? '#f87171' : '#b91c1c');
+  // Status inks are used as text, so they get the same contrast-checked values as --q-ok-text / --q-danger-text.
+  root.style.setProperty('--accent-success', ensureContrast(isDark ? '#4ade80' : '#15803d', statusBgs, statusTarget));
+  root.style.setProperty('--accent-danger', ensureContrast(isDark ? '#f87171' : '#b91c1c', statusBgs, statusTarget));
 
   // Typography & Scale (auto-selects Looseleaf's hand-lettered Kevin Sans when any Looseleaf palette is active & font is Default)
   const effectiveFontId: UiFontFamilyId =

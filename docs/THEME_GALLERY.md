@@ -24,8 +24,10 @@ every skin fill; `e2e/suites.spec.ts` audits Home and Library for one theme per 
 
 ## Sources, licenses and what was used
 
-No code, CSS, fonts, icons or images were copied from any project below. They were used as visual references
-for colour, shape and mood; the tokens and CSS here were written from scratch. Theme names are generic: themes
+No code, CSS, fonts, icons or images were copied from any project below, and all skin CSS was written from
+scratch. Most palettes were picked by eye from these references. Two groups are closer: the **Multi-Theme Kit
+Palettes** reuse colour values **adapted from daisyUI's themes**, and **Vampire Night** uses colour values
+**adapted from the Dracula colour scheme**; their MIT notices are reproduced below. Theme names are generic: themes
 that recall a vendor's desktop or a game console carry descriptive names, not trademarks.
 
 | Family | Visual references | License as published |
@@ -47,3 +49,36 @@ Reference only, nothing adopted: Uiverse Design (has premium entries), Mobbin, 2
 Open Props, Radix Themes. Strict Themes was not used because its theme list could not be verified.
 **Skeleton themes are deliberately excluded.** Brand-named presets (for example themes named after companies)
 were skipped.
+
+## Third-party notices
+
+Colour values in the Multi-Theme Kit Palettes family (`g-kp-*` in `src/theme_gallery.ts`) are adapted from daisyUI:
+
+> MIT License
+>
+> Copyright (c) 2020 Pouya Saadeghi
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+> documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+> the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and
+> to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions
+> of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+> THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+> CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+> IN THE SOFTWARE.
+
+Colour values in Vampire Night (`g-kp-vampire`) are adapted from the Dracula colour scheme, under the same MIT
+terms as above with this copyright line:
+
+> Copyright (c) 2023 Dracula Theme
+
+## Fonts
+
+Themes name font stacks only; nothing is downloaded or bundled except Looseleaf's Kevin Sans, which already
+ships with the app. A stack's first choices are used when the user has them installed, and every stack ends in a
+common system font, so layouts are tested with the fallbacks.

@@ -3,19 +3,21 @@
 import { type WatchFolderItem } from './bridge';
 import { renderDeepOcrConfigHtml, wireDeepOcrConfig } from './deep_ocr_settings_ui';
 import { icon } from './icons';
-import { findTheme } from './theme_gallery';
-import { bindThemeGallery, renderThemeGallery, type ThemeSchemeFilter } from './theme_picker';
+import { findTheme, oppositeSchemeTheme } from './theme_gallery';
+import { bindThemeGallery, renderThemeGallery, type ThemeGalleryState } from './theme_picker';
 import { escapeHtml } from './qiqqa_widgets';
 import { DEFAULT_MODEL_PACK_URLS, type ModelPackRow } from './settings';
 import {
+  applyAppearanceSettingsToDom,
   loadAppearanceSettings,
   resetAllSidebarLayouts,
+  resolveActivePalette,
   saveAppearanceSettings,
   type ThemeId,
 } from './theme_and_layout';
 
 /** Theme Gallery search, filter and open families, kept while the configuration screen re-renders. */
-const cfgGalleryState = { query: '', scheme: 'all' as ThemeSchemeFilter, openGroups: new Set<string>() };
+const cfgGalleryState: ThemeGalleryState = { query: '', scheme: 'all', openGroups: new Set<string>() };
 
 // ============================================================================
 // 6. QIQQA CONFIGURATION (`ConfigurationControl.xaml`, Shift+F1)
@@ -152,7 +154,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
             </div>
             ${renderThemeGallery({ activeId: appSettings.themeId, dataAttr: 'cfg-theme-id', ...cfgGalleryState })}
             <div style="display:flex;gap:16px;margin-top:2px;flex-wrap:wrap;">
-              <label><input type="checkbox" id="cfg-dark" ${findTheme(appSettings.themeId)?.scheme === 'dark' ? 'checked' : ''} /> <strong>Dark Slate Mode</strong></label>
+              <label><input type="checkbox" id="cfg-dark" ${resolveActivePalette(appSettings).scheme === 'dark' ? 'checked' : ''} /> <strong>Dark mode</strong></label>
               <label><input type="checkbox" id="cfg-invert" ${c.smartDarkInvert ? 'checked' : ''} /> Smart dark-mode ink &amp; paper inversion</label>
             </div>
           </div>`
@@ -340,18 +342,25 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
     ctx.onToast('Reset all Home, Library & Reader sidebars to default widths and dock positions');
     ctx.onApplyAppearance();
   });
-  bindThemeGallery(container, 'cfg-theme-id', cfgGalleryState, (nextId: ThemeId) => {
-    const cur = loadAppearanceSettings();
-    cur.themeId = nextId;
-    saveAppearanceSettings(cur);
-    c.darkMode = findTheme(nextId)?.scheme === 'dark';
-    ctx.onApplyAppearance();
+  bindThemeGallery(container, 'cfg-theme-id', cfgGalleryState, {
+    onPick: (nextId: ThemeId) => {
+      const cur = loadAppearanceSettings();
+      cur.themeId = nextId;
+      saveAppearanceSettings(cur);
+      c.darkMode = findTheme(nextId)?.scheme === 'dark';
+      ctx.onApplyAppearance();
+    },
+    onPreview: (id: ThemeId) => applyAppearanceSettingsToDom({ ...loadAppearanceSettings(), themeId: id }),
+    onRevert: () => applyAppearanceSettingsToDom(loadAppearanceSettings()),
   });
   container.querySelector<HTMLInputElement>('#cfg-dark')?.addEventListener('change', (e) => {
     const checked = (e.target as HTMLInputElement).checked;
     c.darkMode = checked;
     const cur = loadAppearanceSettings();
-    cur.themeId = checked ? 'dark-slate' : 'looseleaf';
+    // Gallery themes switch to a sibling of the other scheme in their family; others keep the classic pair.
+    const active = findTheme(cur.themeId);
+    const sibling = active && active.id.startsWith('g-') ? oppositeSchemeTheme(active) : undefined;
+    cur.themeId = sibling && (sibling.scheme === 'dark') === checked ? sibling.id : checked ? 'dark-slate' : 'looseleaf';
     saveAppearanceSettings(cur);
     ctx.onApplyAppearance();
   });

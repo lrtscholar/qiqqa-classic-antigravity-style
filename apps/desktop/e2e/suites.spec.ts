@@ -1,4 +1,4 @@
-import { accessibilityProblems, audit, boot, expect, expectAccessible, runPaletteAction, test } from './fixtures';
+import { accessibilityProblems, audit, boot, clickToolbarButton, expect, expectAccessible, runPaletteAction, test } from './fixtures';
 
 // [label, palette query, text the newly active tab must show]
 const SURFACES: [string, string, RegExp][] = [
@@ -93,6 +93,43 @@ test('gallery themes pass contrast on Home and Library for every component skin'
   }
   expect(pageErrors).toEqual([]);
 });
+
+// The same skin samples in the Reader (toolbars, a toolbar menu), the command palette and a dialog.
+for (const [part, themes] of [
+  ['a', GALLERY_SKIN_SAMPLES.slice(0, 15)],
+  ['b', GALLERY_SKIN_SAMPLES.slice(15)],
+] as const) {
+  test(`gallery skins pass contrast in the Reader, a menu, the command palette and a dialog (${part})`, async ({ page, pageErrors }) => {
+    test.setTimeout(420_000);
+    await boot(page);
+    for (const themeId of themes) {
+      await page.evaluate((t) => {
+        const cur = JSON.parse(localStorage.getItem('folio_appearance_v7') || '{}');
+        localStorage.setItem('folio_appearance_v7', JSON.stringify({ ...cur, themeId: t }));
+      }, themeId);
+      await page.reload();
+      await expect(page.locator('html')).toHaveAttribute('data-q-theme', themeId);
+      await runPaletteAction(page, 'Open Active Research Library');
+      await page.locator('[data-cat-open]').first().click();
+      await expect(page.locator('[data-pdf-text-layer="1"] span').first()).toBeVisible({ timeout: 15000 });
+      expectAccessible(await audit(page), `Reader · ${themeId}`);
+      await clickToolbarButton(page, '.pr-zoom-menu');
+      await expect(page.locator('.aug-popup-menu')).toBeVisible();
+      expectAccessible(await audit(page), `Reader menu · ${themeId}`);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Control+k');
+      await page.locator('#qcp-input').fill('theme');
+      await page.waitForTimeout(150);
+      expectAccessible(await audit(page), `Command palette · ${themeId}`);
+      await page.keyboard.press('Escape');
+      await runPaletteAction(page, 'Keyboard Shortcuts: presets');
+      await expect(page.locator('.qiqqa-modal-window').first()).toBeVisible();
+      expectAccessible(await audit(page), `Dialog · ${themeId}`);
+      await page.keyboard.press('Escape');
+    }
+    expect(pageErrors).toEqual([]);
+  });
+}
 
 test('daylight and nocturnal themes both pass contrast on Home and Library', async ({ page, pageErrors }) => {
   await boot(page);

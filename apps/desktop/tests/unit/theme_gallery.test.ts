@@ -91,3 +91,32 @@ test('the day/night toggle finds a sibling of the other scheme where the family 
   assert.equal(oppositeSchemeTheme(latex)?.scheme, 'dark');
   assert.equal(oppositeSchemeTheme(latex)?.category, latex.category);
 });
+
+test('every skin outline meets 3:1 non-text contrast against the fills it borders (WCAG 1.4.11)', () => {
+  const failures: string[] = [];
+  for (const theme of GALLERY_THEMES) {
+    const pal = resolveActivePalette({ ...createDefaultAppearanceSettings(), themeId: theme.id });
+    const sk = computeSkinTokens(pal);
+    for (const edge of sk.edges) {
+      for (const bg of sk.edgeBgs) {
+        const r = contrastRatio(edge, bg);
+        if (r < 3) failures.push(`${theme.id} edge ${edge} on ${bg} ${r.toFixed(2)}`);
+      }
+    }
+  }
+  assert.deepEqual(failures.slice(0, 10), []);
+});
+
+test('picker arrow keys move along a wrapping grid, row by row', async () => {
+  const { nextCardIndex } = await import('../../src/theme_picker.ts');
+  // Two rows of three cards, then one card on a third row.
+  const rects = [0, 1, 2, 3, 4, 5, 6].map((i) => ({ left: (i % 3) * 100, top: Math.floor(i / 3) * 80 }));
+  assert.equal(nextCardIndex(rects, 0, 'ArrowRight'), 1);
+  assert.equal(nextCardIndex(rects, 0, 'ArrowLeft'), 0);
+  assert.equal(nextCardIndex(rects, 1, 'ArrowDown'), 4);
+  assert.equal(nextCardIndex(rects, 4, 'ArrowUp'), 1);
+  assert.equal(nextCardIndex(rects, 5, 'ArrowDown'), 6, 'nearest card in a short last row');
+  assert.equal(nextCardIndex(rects, 6, 'ArrowDown'), 6, 'stays put on the last row');
+  assert.equal(nextCardIndex(rects, 3, 'Home'), 0);
+  assert.equal(nextCardIndex(rects, 3, 'End'), 6);
+});

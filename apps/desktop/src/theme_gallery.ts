@@ -34,7 +34,7 @@ export const GALLERY_FONTS = {
   lucida: "'Lucida Grande', 'Lucida Sans Unicode', 'Segoe UI', 'Helvetica Neue', sans-serif",
   chicago: "'Chicago', 'Charcoal', 'Geneva', 'Verdana', 'Segoe UI', sans-serif",
   mono: "'JetBrains Mono', 'IBM Plex Mono', 'Cascadia Code', 'Fira Code', 'Consolas', monospace",
-  pixel: "'Press Start 2P', 'VT323', 'Lucida Console', 'Courier New', monospace",
+  pixel: "'Lucida Console', 'Courier New', 'Consolas', monospace",
   techno: "'Bank Gothic', 'Eurostile', 'Microgramma', 'Bahnschrift', 'Segoe UI', sans-serif",
 } as const;
 export type GalleryFontId = keyof typeof GALLERY_FONTS;

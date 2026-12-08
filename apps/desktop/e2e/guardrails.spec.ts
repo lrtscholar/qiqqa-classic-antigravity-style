@@ -102,6 +102,39 @@ test('the Theme Gallery finds a theme by search, applies its skin and stays acce
   expect(pageErrors).toEqual([]);
 });
 
+test('the Theme Gallery previews with the keyboard, saves on Enter and restores the saved theme on Escape', async ({ page, pageErrors }) => {
+  await boot(page);
+  await page.locator('#sb-theme-btn').click();
+  const drawer = page.locator('#qiqqa-quick-appearance-drawer');
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_appearance_v7') || '{}').themeId);
+  const savedBefore = await saved();
+  await drawer.locator('[data-tg-search]').fill('desktop');
+  // Tab from the search box reaches the gallery once (roving tabindex), on a visible card.
+  const first = drawer.locator('[data-tg-card]:not([hidden])[tabindex="0"]');
+  await expect(first).toHaveCount(1);
+  await first.focus();
+  await page.keyboard.press('ArrowRight');
+  const focusedId = await page.evaluate(() => (document.activeElement as HTMLElement).dataset.tgCard);
+  expect(focusedId).toBeTruthy();
+  // Arrow keys preview without saving.
+  await expect(page.locator('html')).toHaveAttribute('data-q-theme', focusedId!);
+  expect(await saved()).toBe(savedBefore);
+  // Enter saves, and focus comes back to the same card after the drawer re-renders.
+  await page.keyboard.press('Enter');
+  await expect.poll(saved).toBe(focusedId);
+  await expect.poll(() => page.evaluate(() => (document.activeElement as HTMLElement).dataset.tgCard)).toBe(focusedId);
+  // Preview another, then Escape: the drawer closes and the saved theme is back.
+  await page.keyboard.press('ArrowLeft');
+  const previewId = await page.evaluate(() => (document.activeElement as HTMLElement).dataset.tgCard);
+  expect(previewId).not.toBe(focusedId);
+  await expect(page.locator('html')).toHaveAttribute('data-q-theme', previewId!);
+  await page.keyboard.press('Escape');
+  await expect(drawer).toHaveCount(0);
+  await expect(page.locator('html')).toHaveAttribute('data-q-theme', focusedId!);
+  expect(await saved()).toBe(focusedId);
+  expect(pageErrors).toEqual([]);
+});
+
 test('touchscreen mode gives every visible control a 44px touch target', async ({ page, pageErrors }) => {
   await boot(page);
   await runPaletteAction(page, 'Open Active Research Library');

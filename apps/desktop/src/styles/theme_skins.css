@@ -195,6 +195,88 @@
   --sk-r-small: 8px 14px 6px 12px / 12px 6px 14px 8px;
 }
 
+/* Menus, context menus and the command palette. */
+:root[data-skin]:not([data-skin='none']) :is(.aug-popup-menu, .q-cmd-palette-win) {
+  background: var(--q-surface) !important;
+  color: var(--q-text);
+  border: 1px var(--sk-border-style) var(--sk-edge) !important;
+  border-radius: min(var(--sk-rc), 12px) !important;
+  box-shadow: var(--sk-card-shadow) !important;
+}
+:root[data-skin]:not([data-skin='none']) :is(.aug-menu-item, .q-cmd-row) {
+  border-radius: var(--sk-r-small, min(var(--sk-r), 8px));
+}
+:root[data-skin]:not([data-skin='none']) :is(.aug-menu-item:hover, .aug-menu-item:focus-visible, .q-cmd-row:hover, .q-cmd-row.active) {
+  background: var(--sk-selected-bg) !important;
+  color: var(--q-text) !important;
+  border-color: var(--sk-edge) !important;
+  box-shadow: inset 3px 0 0 var(--sk-accent);
+}
+:root[data-skin]:not([data-skin='none']) .aug-menu-item.checked {
+  background: var(--sk-btn-hover) !important;
+  color: var(--q-text) !important;
+}
+:root[data-skin]:not([data-skin='none']) :is(.aug-menu-header, .q-cmd-prefix-strip) {
+  text-transform: var(--sk-head-case);
+  letter-spacing: var(--sk-head-track);
+}
+:root[data-skin]:not([data-skin='none']) .aug-menu-sep {
+  background: var(--sk-edge-soft) !important;
+  border-color: var(--sk-edge-soft) !important;
+}
+:root[data-skin]:not([data-skin='none']) :is(.q-cmd-input-row, .q-cmd-footer) {
+  background: var(--sk-head-bg) !important;
+  color: var(--q-text) !important;
+  border-color: var(--sk-edge-soft) !important;
+}
+
+/* Dialogs: window, title bar, body and footer. */
+:root[data-skin]:not([data-skin='none']) .qiqqa-modal-window {
+  background: var(--q-surface) !important;
+  border: 1px var(--sk-border-style) var(--sk-edge) !important;
+  border-radius: var(--sk-rc) !important;
+  box-shadow: var(--sk-card-shadow) !important;
+  clip-path: var(--sk-card-clip);
+  overflow: hidden;
+}
+:root[data-skin]:not([data-skin='none']) .qiqqa-modal-titlebar {
+  background: var(--sk-head-bg) !important;
+  color: var(--q-text) !important;
+  border-bottom: 1px solid var(--sk-edge) !important;
+  box-shadow: var(--sk-head-stripe);
+  font-weight: var(--sk-head-weight);
+  text-transform: var(--sk-head-case);
+  letter-spacing: var(--sk-head-track);
+}
+:root[data-skin]:not([data-skin='none']) :is(.studio-modal-body, .qiqqa-modal-body) {
+  background: var(--q-surface) !important;
+}
+:root[data-skin]:not([data-skin='none']) :is(.studio-modal-footer, .qiqqa-modal-footer, .q-modal-footer) {
+  background: var(--sk-head-bg) !important;
+  border-top: 1px solid var(--sk-edge-soft) !important;
+}
+
+/* Reader: main and secondary toolbars and the desk behind the pages. */
+:root[data-skin]:not([data-skin='none']) :is(.reader-secondary-bar, .pdf-toolbar-strip) {
+  background: var(--q-surface) !important;
+  border-bottom: 1px solid var(--sk-edge-soft) !important;
+}
+:root[data-skin]:not([data-skin='none']) :is(.pdf-reading-stage, .dm-preview-scroll-grid) {
+  background-color: var(--sk-chrome-bg);
+}
+:root[data-skin]:not([data-skin='none']) .pdf-page-sheet {
+  border-radius: min(var(--sk-rc), 4px);
+  box-shadow: var(--sk-card-shadow);
+}
+:root[data-skin]:not([data-skin='none']) :is(.aug-search-border, .aug-search-input) {
+  border-radius: var(--sk-r);
+}
+
+/* Charts and diagrams: chart panels take the card language; SVG marks already use the palette tokens. */
+:root[data-skin]:not([data-skin='none']) :is(.q-kpi-tile, .weblib-rec-card, .stats-chart-card, .q-chart-card) {
+  box-shadow: var(--sk-shadow);
+}
+
 /* ---------- Pane patterns (lines are --sk-rule, contrast-checked like any fill) ---------- */
 
 :root[data-skin]:not([data-skin='none']):not([data-sk-pattern='none'])
