@@ -25,6 +25,8 @@ const READ_OR_FALLBACK = new Set([
   // Commands with a browser fallback that gives the same answer when the desktop call fails.
   'evaluate_spreadsheet_workbook',
   'run_native_page_ocr',
+  // Reader follow-along Read Aloud falls back to the OS voice and names the engine in its bar.
+  'synthesize_read_aloud_audio',
 ]);
 
 const SRC = join(import.meta.dirname, '..', '..', 'src');

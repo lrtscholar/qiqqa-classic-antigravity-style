@@ -259,6 +259,14 @@ export function buildPaletteActions(): PaletteActionItem[] {
       onExecute: () => shell.openToolMdiTab('canvas'),
     },
     {
+      id: 'nav:split-studio',
+      category: 'Quick Navigation',
+      title: 'Open Split Studio (multi-pane workspace)',
+      subtitle: 'Papers, Word, Excel, notes and ink side by side; save named layouts and link pages',
+      iconName: 'split',
+      onExecute: () => shell.openToolMdiTab('workspace'),
+    },
+    {
       id: 'nav:word',
       category: 'Quick Navigation',
       title: 'Open Built-In Word (.docx) Manuscript Editor',

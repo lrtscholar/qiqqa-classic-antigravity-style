@@ -25,7 +25,11 @@ export interface PdfHighlightItem {
   comment: string;
   tags: string[];
   createdAt: string;
+  /** How the mark is drawn; missing means a classic highlight. */
+  style?: PdfMarkupStyle;
 }
+
+export type PdfMarkupStyle = 'highlight' | 'underline' | 'strike' | 'squiggly';
 
 export interface PdfBoxAnnotationItem {
   id: string;
@@ -46,6 +50,8 @@ export interface PdfBoxAnnotationItem {
   extractedText?: string;
   imageDataUrl?: string;
   createdAt?: string;
+  /** Callout leader-line anchor (page fractions); present only on callout boxes. */
+  calloutAnchor?: { x: number; y: number };
 }
 
 export interface PdfInkStrokeItem {

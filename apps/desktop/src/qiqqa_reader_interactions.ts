@@ -9,6 +9,9 @@ import { QIQQA_HIGHLIGHT_COLOURS, openPopupMenuAt } from './qiqqa_widgets';
 import type { DocExtraUserMeta, NormalizedPageRect } from './qiqqa_widgets';
 import { setSynthesisCellValue } from './research_power_tools';
 import { copyTextReporting } from './copy_text';
+import { emitReaderClip } from './reader_clip_events';
+import { copyClipWithCitation, makeReaderClip } from './reader_copy';
+import type { PdfMarkupStyle } from './qiqqa_doc_extra';
 
 // ============================================================================
 // Stage-Level Hand Pan, Smooth Ctrl+Wheel Zoom, & Multi-Page Selection Highlighting
@@ -185,7 +188,8 @@ export function wireStageLevelInteractions(
           ? computeEpubCfiFromSelection(epubHost, sel)?.cfi ?? `ch.${rs.epubChapterIdx + 1}`
           : `p.${firstPageNum}`;
 
-      const commitVisualHighlight = (hex: string, semLabel: string) => {
+      const commitVisualHighlight = (hex: string, semLabel: string, style: PdfMarkupStyle = 'highlight') => {
+        const styleField = style === 'highlight' ? {} : { style };
         if (!isEpub && perSheetRects.length === 0) {
           ctx.onToast('No selectable text in this area. If this is a scanned PDF, click OCR on the toolbar.');
           return;
@@ -203,8 +207,10 @@ export function wireStageLevelInteractions(
             comment: '',
             tags: [],
             createdAt: localYmd(),
+            ...styleField,
           });
           ctx.onSaveHighlight(doc, text, hex, cfi);
+          emitReaderClip(makeReaderClip(doc, true, text, rs.epubChapterIdx + 1, 'quote', { highlightColor: hex }));
           sel.removeAllRanges();
           ctx.onRerender();
           return;
@@ -221,19 +227,32 @@ export function wireStageLevelInteractions(
             comment: '',
             tags: [],
             createdAt: localYmd(),
+            ...styleField,
           });
           paintPageHighlightsInPlace(item.sheet, item.pageNum, ctx, extra, refreshRightMetadataInPlace);
         }
         ctx.onSaveHighlight(doc, text, hex, cfi);
+        // Highlights double as quote clips for the Clipboard Manager (same contract as Copy).
+        const pages = perSheetRects.map((r) => r.pageNum);
+        const firstHlPage = pages.length ? Math.min(...pages) : firstPageNum;
+        const lastHlPage = pages.length ? Math.max(...pages) : firstPageNum;
+        emitReaderClip(
+          makeReaderClip(doc, false, text, firstHlPage, 'quote', {
+            highlightColor: hex,
+            ...(lastHlPage > firstHlPage ? { pageEnd: lastHlPage } : {}),
+          })
+        );
         sel.removeAllRanges();
         refreshRightMetadataInPlace();
       };
 
       if (rs.toolMode === 'highlight') {
         const activeCol = getActiveHighlightColor(rs);
-        commitVisualHighlight(activeCol.hex, activeCol.label);
+        commitVisualHighlight(activeCol.hex, activeCol.label, rs.markupStyle || 'highlight');
         return;
       }
+      const activeMarkCol = getActiveHighlightColor(rs);
+      const clipPage = isEpub ? rs.epubChapterIdx + 1 : firstPageNum;
 
       openPopupMenuAt(ev.clientX, ev.clientY + 6, [
         { kind: 'header', label: 'Quick Highlight Selection (12 Semantic Colours)' },
@@ -257,13 +276,45 @@ export function wireStageLevelInteractions(
             );
           },
         },
+        { kind: 'header', label: 'Text Markup (active colour)' },
+        {
+          label: 'Underline',
+          swatchHex: activeMarkCol.hex,
+          onClick: () => commitVisualHighlight(activeMarkCol.hex, activeMarkCol.label, 'underline'),
+        },
+        {
+          label: 'Strikethrough',
+          swatchHex: activeMarkCol.hex,
+          onClick: () => commitVisualHighlight(activeMarkCol.hex, activeMarkCol.label, 'strike'),
+        },
+        {
+          label: 'Squiggly Underline',
+          swatchHex: activeMarkCol.hex,
+          onClick: () => commitVisualHighlight(activeMarkCol.hex, activeMarkCol.label, 'squiggly'),
+        },
         { kind: 'separator' },
         { kind: 'header', label: 'Synthesis & Qiqqa Selection Actions' },
         {
           label: 'Copy',
           iconName: 'copy',
+          shortcut: 'Ctrl+C',
           onClick: () => {
+            emitReaderClip(makeReaderClip(doc, isEpub, text, clipPage, 'quote'));
             void copyTextReporting(text, 'Copied selected text', ctx.onToast);
+          },
+        },
+        {
+          label: 'Copy with Citation (Author, Year, p.)',
+          iconName: 'quote',
+          onClick: () => copyClipWithCitation(makeReaderClip(doc, isEpub, text, clipPage, 'quote'), ctx.onToast),
+        },
+        {
+          label: 'Add to Clipboard Stack',
+          iconName: 'copy',
+          shortcut: 'Ctrl+Shift+C',
+          onClick: () => {
+            emitReaderClip(makeReaderClip(doc, isEpub, text, clipPage, 'quote'));
+            ctx.onToast(`Added to Clipboard Stack with p.${clipPage} provenance`);
           },
         },
         {

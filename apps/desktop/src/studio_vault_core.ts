@@ -54,6 +54,7 @@ export const SUITE_REGISTRY: SuiteRegistryEntry[] = [
   { key: 'folio_looseleaf_default_v090', label: 'Looseleaf default-theme setting', group: 'Workspace & UI' },
   { key: 'folio_sidebar_layouts_v7', label: 'Sidebar layouts', group: 'Workspace & UI' },
   { key: 'folio_split_workspace_v1', label: 'Split workspace', group: 'Workspace & UI' },
+  { key: 'folio_split_layouts_v1', label: 'Split Studio saved layouts', group: 'Workspace & UI' },
   { key: 'folio_ui_customization_v1', label: 'Toolbar mode, pinned tools, hidden suites & keymap', group: 'Workspace & UI' },
   { key: 'folio_named_layouts_v1', label: 'Saved named split layouts', group: 'Workspace & UI' },
   { key: 'folio_clip_stack_v1', label: 'Clipboard Stack: collected clips with provenance', group: 'Knowledge Suites' },
