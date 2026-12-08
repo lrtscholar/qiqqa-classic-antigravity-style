@@ -18,7 +18,7 @@ export function makeReaderClip(
   text: string,
   page: number,
   contentType: ReaderClipContentType,
-  extra: Partial<Pick<ReaderClip, 'highlightColor' | 'imageDataUrl' | 'latex' | 'tableRows'>> = {}
+  extra: Partial<Pick<ReaderClip, 'highlightColor' | 'imageDataUrl' | 'latex' | 'tableRows' | 'pageEnd'>> = {}
 ): ReaderClip {
   return {
     text,
@@ -45,9 +45,9 @@ export function copyClipWithCitation(clip: ReaderClip, onToast: (m: string) => v
   void copyTextReporting(quoteWithCitation(clip), `Copied quote with citation (${clipCitationLabel(clip)})`, onToast);
 }
 
-/** Page number of the sheet holding the start of `range`, or the current page. */
-export function pageOfRange(range: Range, fallback: number): number {
-  const n = range.startContainer;
+/** Page number of the sheet holding the start (or end) of `range`, or the current page. */
+export function pageOfRange(range: Range, fallback: number, edge: 'start' | 'end' = 'start'): number {
+  const n = edge === 'start' ? range.startContainer : range.endContainer;
   const el = n instanceof Element ? n : n.parentElement;
   const sheet = el?.closest<HTMLElement>('[data-page-sheet]');
   return Number(sheet?.dataset.pageSheet) || fallback;
@@ -69,8 +69,10 @@ export function wireReaderCopyProvenance(rv: ReaderSession): void {
       if (!s || s.isCollapsed || s.rangeCount === 0) return;
       const text = s.toString().replace(/\s+/g, ' ').trim();
       if (text.length < 1) return;
-      const page = isEpub ? rs.epubChapterIdx + 1 : pageOfRange(s.getRangeAt(0), rs.page);
-      emitReaderClip(makeReaderClip(doc, isEpub, text, page, 'quote'));
+      const range = s.getRangeAt(0);
+      const page = isEpub ? rs.epubChapterIdx + 1 : pageOfRange(range, rs.page);
+      const end = isEpub ? page : pageOfRange(range, page, 'end');
+      emitReaderClip(makeReaderClip(doc, isEpub, text, page, 'quote', end > page ? { pageEnd: end } : {}));
     });
   }
 }

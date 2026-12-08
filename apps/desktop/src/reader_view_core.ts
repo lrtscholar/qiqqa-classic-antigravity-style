@@ -159,12 +159,30 @@ export function scrollTopForPosition(bands: PageBand[], page: number, frac: numb
   return Math.max(0, Math.round(b.top + frac * b.height - probeOffset));
 }
 
-/** Pages sampled for margin detection: up to 8, spread evenly, skipping a likely title page. */
+/**
+ * Pages sampled for margin detection: up to 8, spread evenly, always including page 1 (title pages
+ * often carry the widest lines, such as keyword or affiliation rows).
+ */
 export function samplePages(numPages: number): number[] {
-  const first = numPages > 3 ? 2 : 1;
-  const span = numPages - first + 1;
-  const n = Math.min(8, span);
+  const n = Math.min(8, Math.max(1, numPages));
   const out = new Set<number>();
-  for (let i = 0; i < n; i++) out.add(first + Math.round((i * (span - 1)) / Math.max(1, n - 1)));
+  for (let i = 0; i < n; i++) out.add(1 + Math.round((i * (numPages - 1)) / Math.max(1, n - 1)));
   return [...out];
+}
+
+/**
+ * Safety net for pages the sample missed: when a rendered page has ink inside the cropped margin,
+ * returns a crop narrowed on those sides (page margin minus `pad`), otherwise null.
+ */
+export function widenCropToFit(crop: MarginCrop, page: MarginCrop | null, pad = 0.015): MarginCrop | null {
+  if (!page) return null;
+  let changed = false;
+  const next = { ...crop };
+  for (const k of ['l', 't', 'r', 'b'] as const) {
+    if (page[k] < crop[k] + 0.002) {
+      next[k] = Number(Math.max(0, Math.min(crop[k], page[k] - pad)).toFixed(4));
+      if (next[k] !== crop[k]) changed = true;
+    }
+  }
+  return changed ? next : null;
 }

@@ -1,5 +1,5 @@
 // Reader stage: floating sub-toolbar, page placeholders and the lazy PDF.js viewport.
-import { computeTargetScaleForStage, getActiveHighlightColor } from './qiqqa_reader_scale';
+import { MIN_MULTI_COLUMN_SCALE, computeTargetScaleForStage, effectiveColumnsForStage, getActiveHighlightColor } from './qiqqa_reader_scale';
 import type * as pdfjsLib from 'pdfjs-dist';
 import type { DocRecord } from './bridge';
 import type { EpubChapterPayload } from './epub_reader';
@@ -12,7 +12,8 @@ import {
   wireSingleSheetOverlayEvents,
 } from './qiqqa_reader_boxes';
 import { paintPageHighlightsInPlace } from './qiqqa_reader_highlights';
-import { applySheetCrop } from './reader_crop';
+import { applySheetCrop, pageInkMarginsFromCanvas } from './reader_crop';
+import { widenCropToFit } from './reader_view_core';
 import { QIQQA_HIGHLIGHT_COLOURS, escapeHtml, hexToRgba } from './qiqqa_widgets';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 
@@ -112,7 +113,7 @@ export function renderFloatingSubToolbarHtml(
       <div class="pdf-subtoolbar-strip">
         <button class="aug-small-btn ${!rs.selectBlockMode ? 'primary' : ''}" id="pr-sub-sel-sent">Sentence Select</button>
         <button class="aug-small-btn ${rs.selectBlockMode ? 'primary' : ''}" id="pr-sub-sel-blk">Block / Table Select</button>
-        <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">Select text on any page for 12-Colour Quick Highlight &amp; Citation Actions · Press <strong>W</strong> for Full Width!</span>
+        <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">Select text on any page for 12-Colour Quick Highlight &amp; Citation Actions · Press <strong>W</strong> for Fit Width</span>
       </div>`;
   }
   if (rs.toolMode === 'ink') {
@@ -267,6 +268,17 @@ export async function setupLazyPdfViewport(opts: {
   }
 
   let effectiveScale = computeTargetScaleForStage(stageEl, rs, pane, basePageWidthPt, basePageHeightPt);
+  // 2-Up / 4-Up drop to fewer columns when the pane is too narrow to show every page whole.
+  const syncGridColumns = () => {
+    if (pane !== 'primary') return;
+    const grid = stageEl.querySelector<HTMLElement>('.pdf-pages-grid.layout-2up, .pdf-pages-grid.layout-4up');
+    if (!grid) return;
+    const cols = effectiveColumnsForStage(stageEl, rs, basePageWidthPt);
+    const requested = rs.zoomLayout === '4up' ? 4 : 2;
+    grid.style.gridTemplateColumns = cols === requested ? '' : `repeat(${cols}, auto)`;
+    grid.dataset.cols = String(cols);
+  };
+  syncGridColumns();
   if (pane === 'primary') {
     rs.scale = effectiveScale;
     onScaleUpdated?.(effectiveScale);
@@ -278,10 +290,35 @@ export async function setupLazyPdfViewport(opts: {
   // A cropped sheet keeps its full geometry (calibrated text layer) and hides the margins with
   // negative margins + clip-path. clip-path does not shrink scrollable overflow, so in fitted
   // modes the hidden right margin would add a horizontal scrollbar: clip it on the grid instead.
-  // Manual zoom keeps normal overflow so wide pages can still be panned.
+  // Manual zoom, and a fit clamped at the minimum legible scale, keep normal overflow so wide
+  // pages can still be panned.
   const syncCropFit = () => {
     const grid = stageEl.querySelector<HTMLElement>('.pdf-pages-grid');
-    grid?.classList.toggle('crop-fit', !!activeCrop() && rs.fitMode !== 'manual');
+    if (!grid) return;
+    const fitMode = pane === 'secondary' ? rs.secondaryFitMode : rs.fitMode;
+    const cols = Number(grid.dataset.cols) || 1;
+    const floor = cols > 1 ? MIN_MULTI_COLUMN_SCALE : 0.42;
+    grid.classList.toggle('crop-fit', !!activeCrop() && fitMode !== 'manual' && effectiveScale > floor + 0.001);
+  };
+  // Safety net: when a rendered page has ink inside the document crop (a page the sample missed),
+  // narrow the crop on those sides and re-lay out, so Auto Margin Crop never hides content.
+  let widenQueued = false;
+  const guardCropAgainstPage = (cv: HTMLCanvasElement) => {
+    const crop = activeCrop();
+    if (!crop || rs.rotationDeg !== 0) return;
+    const next = widenCropToFit(crop, pageInkMarginsFromCanvas(cv));
+    if (!next) return;
+    rs.marginCrop = next;
+    if (widenQueued) return;
+    widenQueued = true;
+    window.requestAnimationFrame(() => {
+      widenQueued = false;
+      if (cleanupGroup.disposed || !stageEl.isConnected) return;
+      stageEl.querySelectorAll<HTMLElement>('[data-page-sheet]').forEach((sheet) => {
+        applySheetCrop(sheet, parseFloat(sheet.style.width) || sheet.offsetWidth, parseFloat(sheet.style.minHeight) || sheet.offsetHeight, activeCrop());
+      });
+      rescaleInPlace();
+    });
   };
   const renderedAtScale = new Map<number, number>();
   const renderingPages = new Set<number>();
@@ -330,6 +367,7 @@ export async function setupLazyPdfViewport(opts: {
       sheet.style.width = `${dim.width}px`;
       sheet.style.minHeight = `${dim.height}px`;
       applySheetCrop(sheet, dim.width, dim.height, activeCrop());
+      guardCropAgainstPage(cv);
       drawPageInkOverlayInSheet(sheet, extra, pNum, dim.width, dim.height);
       paintPageHighlightsInPlace(sheet, pNum, ctx, extra, refreshRightMetadataInPlace);
       paintPageBoxesInPlace(sheet, pNum, ctx, extra, refreshRightMetadataInPlace);
@@ -379,8 +417,12 @@ export async function setupLazyPdfViewport(opts: {
       stageEl.scrollHeight > stageEl.clientHeight
         ? stageEl.scrollTop / Math.max(1, stageEl.scrollHeight - stageEl.clientHeight)
         : 0;
+    syncGridColumns();
     const nextScale = computeTargetScaleForStage(stageEl, rs, pane, basePageWidthPt, basePageHeightPt);
-    if (Math.abs(nextScale - effectiveScale) < 0.004) return;
+    if (Math.abs(nextScale - effectiveScale) < 0.004) {
+      syncCropFit();
+      return;
+    }
     effectiveScale = nextScale;
     if (pane === 'primary') {
       rs.scale = effectiveScale;

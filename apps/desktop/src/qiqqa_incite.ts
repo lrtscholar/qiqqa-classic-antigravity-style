@@ -195,7 +195,7 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
         <div class="aug-toolbar-right">
           <div class="aug-search-border">
             <input id="inc-search-input" aria-label="Search papers to cite" class="aug-search-input" type="text" value="${escapeHtml(st.searchQuery)}" placeholder="Search papers to cite..." />
-            ${st.searchQuery ? `<button class="aug-small-btn" id="inc-search-clear" title="Clear">✕</button>` : ''}
+            ${st.searchQuery ? `<button aria-label="Clear" class="aug-small-btn" id="inc-search-clear" title="Clear">✕</button>` : ''}
           </div>
         </div>
       </div>

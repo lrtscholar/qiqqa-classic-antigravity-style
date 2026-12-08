@@ -14,6 +14,8 @@ export interface ReaderClip {
   authors: string;
   year: number | null;
   page: number;
+  /** Last page when the clip spans several pages (e.g. a highlight across a page break). */
+  pageEnd?: number;
   highlightColor?: string;
   imageDataUrl?: string;
   latex?: string;
@@ -49,9 +51,12 @@ export function clipCitationLabel(clip: Pick<ReaderClip, 'authors' | 'year' | 'p
   return `${who}, ${clip.year ?? 'n.d.'}, p. ${clip.page}`;
 }
 
-export function emitReaderClip(clip: ReaderClip): void {
-  if (typeof window === 'undefined') return;
-  window.dispatchEvent(new CustomEvent<ReaderClip>(READER_CLIP_EVENT, { detail: clip }));
+/** Dispatches a clip. Returns true when a listener (e.g. the Clipboard Manager) took it via preventDefault(). */
+export function emitReaderClip(clip: ReaderClip): boolean {
+  if (typeof window === 'undefined') return false;
+  const ev = new CustomEvent<ReaderClip>(READER_CLIP_EVENT, { detail: clip, cancelable: true });
+  window.dispatchEvent(ev);
+  return ev.defaultPrevented;
 }
 
 /** Subscribes to Reader clips; returns an unsubscribe function. */

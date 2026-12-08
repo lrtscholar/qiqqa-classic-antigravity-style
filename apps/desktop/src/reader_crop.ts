@@ -40,6 +40,26 @@ export function detectDocumentMarginCrop(pdfDoc: pdfjsLib.PDFDocumentProxy): Pro
   return p;
 }
 
+/** Ink margins of an already-rendered page canvas, measured on a small copy (null if unreadable). */
+export function pageInkMarginsFromCanvas(cv: HTMLCanvasElement): MarginCrop | null {
+  if (cv.width < 8 || cv.height < 8) return null;
+  try {
+    const w = 200;
+    const h = Math.max(8, Math.round((cv.height / cv.width) * w));
+    const small = document.createElement('canvas');
+    small.width = w;
+    small.height = h;
+    const c2 = small.getContext('2d', { willReadFrequently: true });
+    if (!c2) return null;
+    c2.fillStyle = '#fff';
+    c2.fillRect(0, 0, w, h);
+    c2.drawImage(cv, 0, 0, w, h);
+    return detectContentMargins(c2.getImageData(0, 0, w, h).data, w, h);
+  } catch {
+    return null;
+  }
+}
+
 /** Clips a sheet's margins (or removes the clip when `crop` is null). w/h are the sheet's CSS size. */
 export function applySheetCrop(sheet: HTMLElement, w: number, h: number, crop: MarginCrop | null): void {
   if (!crop) {

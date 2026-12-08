@@ -1,13 +1,13 @@
 # Lane B (Domain 3 — Reader) row updates
 
-Proposed Status for the Domain 3 rows of `PARITY_AUDIT_LEDGER.md`. The v2.0 lead merges these into the ledger and sets Judge. Paths are under `apps/desktop/src/`. Browser proof: `e2e/reader_v2.spec.ts` (8 tests, all persona projects). Screenshots per row: set `READER_PROOF_DIR` when running the spec (copies in the project's reader-v2 folder).
+Proposed Status for the Domain 3 rows of `PARITY_AUDIT_LEDGER.md`. The v2.0 lead merges these into the ledger and sets Judge. Paths are under `apps/desktop/src/`. Browser proof: `e2e/reader_v2.spec.ts` (9 tests, all persona projects). Screenshots: running the spec with `READER_PROOF_DIR=<dir>` writes 13 shots, 01–13, covering every row (copies in the project's reader-v2 folder).
 
 | Capability | Status | Evidence | Judge |
 |---|---|---|---|
 | Underline / strikethrough / callout | PARITY | `qiqqa_doc_extra.ts` (PdfMarkupStyle, calloutAnchor); `qiqqa_reader_tools.ts` (`data-markup-style`, `data-box-style`); `qiqqa_reader_interactions.ts` popup; `reader_callout.ts` leader lines; EPUB in `qiqqa_reader_epub.ts`; squiggly too | PENDING |
 | Equation crop | PARITY | `reader_equation.ts`, `reader_equation_core.ts` (Box/Snap → LaTeX draft from Deep OCR formula task, text layer or local OCR; KaTeX preview; Copy LaTeX / $$ / Clip to Note / Clipboard Stack) | PENDING |
 | Book spread (cover offset) | PARITY | `qiqqa_reader_stage.ts` spread spacer; menu "Book Spread — Cover Page Alone" (`qiqqa_reader_menus.ts`) | PENDING |
-| Auto margin crop | PARITY | `reader_crop.ts` (renders up to 8 sample pages, detects ink bounds), `reader_view_core.ts` (union/clamp); clip-path on full-geometry sheets keeps the calibrated text layer; fake ×1.14 removed | PENDING |
+| Auto margin crop | PARITY | `reader_crop.ts` (renders up to 8 sample pages including page 1, detects ink bounds), `reader_view_core.ts` (union/clamp, `widenCropToFit` safety net: a rendered page with ink inside the crop narrows it, so no text is hidden); clip-path on full-geometry sheets keeps the calibrated text layer; fake ×1.14 removed | PENDING |
 | Hover reference portals | PARITY | `reader_portals.ts`, `reader_ref_index.ts`: dwell preview for [n], author–year, Figure/Table/Eq/Section; rendered crop; Open in Library match; Pin as Portal; keyboard: select a reference, Alt+Enter previews, Alt+Shift+Enter jumps | PENDING |
 | Smart jump on in-text ref | PARITY | `reader_portals.ts` click-to-jump with flash, following the PDF's own internal link annotation first (then the text index); Backspace / Alt+Left returns to the exact scroll spot (`qiqqa_reader_keyboard.ts`) | PENDING |
 | Named split presets | PARITY | `split_presets_core.ts` (key `folio_split_layouts_v1`, validated via local_store), `split_workspace.ts` save/load/delete | PENDING |
@@ -19,10 +19,18 @@ Proposed Status for the Domain 3 rows of `PARITY_AUDIT_LEDGER.md`. The v2.0 lead
 
 ## Calibrated-path changes (disclosed)
 
-Auto Margin Crop and the book spread do touch the reader geometry. What changed, and how it is guarded:
+Auto Margin Crop and the book spread do touch the reader geometry. What changed (paths under `apps/desktop/src/`, line numbers at this PR's head), and how it is guarded:
 
-- `pdf_reader.ts:174` and `qiqqa_reader_scale.ts:47-58`: the fixed ×1.14 column-crop multiplier is gone. Fit Width / Fit Page now divide by the visible (cropped) fraction from `cropScaleMultipliers`, so the page is scaled up by exactly the margins hidden.
-- `qiqqa_reader_stage.ts` (`applySheetCrop` at the placeholder, hydrate and rescale paths): a cropped sheet keeps its full-page width and height, so `--scale-factor` / `--total-scale-factor` on the text layer are computed exactly as before for that scale; margins are hidden with negative margins plus `clip-path: inset(...)`, which overrides the sheet's `margin: 0 auto` while crop is on. The grid gets `overflow-x: clip` in fitted modes so the hidden right margin cannot add a horizontal scrollbar (manual zoom keeps normal overflow for panning).
-- `qiqqa_reader_stage.ts:190-194`: the `.pdf-spread-spacer` is an empty grid cell in 2-Up only, so page 1 sits alone on the right.
+- `qiqqa_reader_scale.ts:51-56, 74-84`: the fixed ×1.14 crop multiplier is gone everywhere (also from release's `effectiveColumnsForStage`/`fitColumnCount` path). Width and page fits use `widthScaleForColumns(stageW, cols, baseW / crop.w, chrome)` and `baseH / crop.h`, with `crop` from `cropScaleMultipliers` (1 when crop is off). `pdf_reader.ts` no longer takes a `columnCrop` option.
+- `qiqqa_reader_stage.ts:333, 369, 441` (`applySheetCrop` at the placeholder, hydrate and rescale paths): a cropped sheet keeps its full-page width and height, so `--scale-factor` / `--total-scale-factor` on the text layer are computed exactly as before for a given scale; margins are hidden with negative margins plus `clip-path: inset(...)`, which overrides the sheet's `margin: 0 auto` while crop is on.
+- `qiqqa_reader_stage.ts:295` (`syncCropFit`): in a fitted mode (per pane: `fitMode` or `secondaryFitMode`) above the minimum legible scale, the grid gets `overflow-x: clip` so the hidden right margin adds no scrollbar. Manual zoom, and fits clamped at the floor, keep normal overflow for panning.
+- `qiqqa_reader_stage.ts:306` (`guardCropAgainstPage`): after each page renders, its ink bounds are checked; if any ink falls inside the crop, the crop narrows on that side and the stage re-lays out.
+- `qiqqa_reader_stage.ts:193`: the `.pdf-spread-spacer` is an empty grid cell in 2-Up only, so page 1 sits alone on the right.
 
-Guards: `e2e/reader_v2.spec.ts` "auto margin crop keeps the text layer on the glyphs…" compares a text span's box with the ink actually drawn on the canvas under it (vertical centre within 35% of the line height, left edge within half a line height) with crop on, and checks that the visible cropped row spans the stage width without horizontal scroll in 1-Up, 2-Up (with the spacer) and 4-Up. `e2e/reader.spec.ts` (selection, Fit Width, 1/2/4-Up) passes unchanged. With crop off these paths behave exactly as before (the old ×1.14 only applied when crop was on).
+Guards in `e2e/reader_v2.spec.ts`:
+- Glyph alignment: a text span's offset from the ink drawn under it (measured on the ink line's rows only) must match the crop-off offset within 2 px.
+- No clipped text: every text span on page 1 lies inside the sheet's visible box.
+- Fit Width: in 1-Up, 2-Up (with spacer) and 4-Up, every visible sheet lies inside the stage and the row fills the content width within 40 px.
+- Panning: manual zoom in the primary pane, and a manually zoomed secondary pane, keep a horizontal scrollbar (no `crop-fit`).
+
+`e2e/reader.spec.ts` (selection, Fit Width, 1/2/4-Up) passes unchanged. With crop off these paths behave as before (the old ×1.14 applied only when crop was on).

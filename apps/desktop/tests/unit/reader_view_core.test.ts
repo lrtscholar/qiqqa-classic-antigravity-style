@@ -10,6 +10,7 @@ import {
   samplePages,
   scrollTopForPosition,
   unionMarginCrop,
+  widenCropToFit,
   wordRangeAt,
 } from '../../src/reader_view_core';
 import {
@@ -125,15 +126,24 @@ test('propagatePageDelta moves linked document panes together', () => {
   assert.equal(panes[0].page, 3);
 });
 
-test('samplePages spreads up to 8 samples and skips the title page when it can', () => {
+test('samplePages spreads up to 8 samples and always includes the title page', () => {
   assert.deepEqual(samplePages(1), [1]);
   assert.deepEqual(samplePages(3), [1, 2, 3]);
   const many = samplePages(200);
   assert.equal(many.length, 8);
-  assert.equal(many[0], 2);
+  assert.equal(many[0], 1);
   assert.equal(many[many.length - 1], 200);
   assert.ok(many.every((p, i) => i === 0 || p > many[i - 1]));
-  assert.deepEqual(samplePages(5), [2, 3, 4, 5]);
+  assert.deepEqual(samplePages(5), [1, 2, 3, 4, 5]);
+});
+
+test('widenCropToFit narrows only the sides where a page has ink inside the crop', () => {
+  const crop = { l: 0.1, t: 0.08, r: 0.1, b: 0.08 };
+  assert.equal(widenCropToFit(crop, { l: 0.12, t: 0.1, r: 0.15, b: 0.1 }), null);
+  assert.equal(widenCropToFit(crop, null), null);
+  // A title page whose keyword line reaches 4% from the right edge.
+  assert.deepEqual(widenCropToFit(crop, { l: 0.12, t: 0.1, r: 0.04, b: 0.1 }), { l: 0.1, t: 0.08, r: 0.025, b: 0.08 });
+  assert.deepEqual(widenCropToFit(crop, { l: 0.005, t: 0.1, r: 0.2, b: 0.1 }), { l: 0, t: 0.08, r: 0.1, b: 0.08 });
 });
 
 test('applyLayout counts each missing note and notebook, and ignores panes beyond the workspace', () => {

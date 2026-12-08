@@ -15,6 +15,7 @@ import { mountNoteEditor, renderMarkdownWithKatex } from './editor';
 import type { NoteEditorHandle } from './editor';
 import { renderQiqqaBrainstormView } from './qiqqa_discovery_modules';
 import { openAnnotationReportOptionsModal } from './qiqqa_incite_sniffer_config';
+import { html, setHtml } from './html_util';
 
 let activeNoteEditor: NoteEditorHandle | null = null;
 let noteSaveTimer: number | null = null;
@@ -70,15 +71,15 @@ export function scheduleNoteSave() {
 
 export function renderNotesView(container: HTMLElement) {
   const selDoc = getSelectedDoc();
-  container.innerHTML = `
+  setHtml(container, html`
     <div class="workspace-header">
       <div style="display:flex;align-items:center;gap:10px;flex:1;">
-        <input id="note-title-input" class="enrich-input" style="max-width:340px;font-family:var(--font-serif);font-size:15px;font-weight:600;" value="${escapeHtml(state.activeNoteTitle)}" placeholder="Note title..." />
+        <input id="note-title-input" class="enrich-input" style="max-width:340px;font-family:var(--font-serif);font-size:15px;font-weight:600;" value="${state.activeNoteTitle}" placeholder="Note title..." />
         <span class="workspace-subtitle">CodeMirror 6 · [[Wikilinks]] · KaTeX · SQLite Backlinks</span>
       </div>
       <div class="toolbar">
         <button class="btn" id="btn-new-note">+ New Note</button>
-        ${selDoc ? `<button class="btn" id="btn-insert-cite">Insert [[${escapeHtml(selDoc.citekey)}]]</button>` : ''}
+        ${selDoc ? html`<button class="btn" id="btn-insert-cite">Insert [[${selDoc.citekey}]]</button>` : ''}
         <button class="btn" id="btn-insert-math">Insert $$LaTeX$$</button>
         <button class="btn btn-primary" id="btn-note-to-typst">Send to Manuscript</button>
       </div>
@@ -91,15 +92,15 @@ export function renderNotesView(container: HTMLElement) {
         </div>
         ${state.notesList
           .map(
-            (n) => `
-          <div class="note-list-item ${n.id === state.activeNoteId ? 'active' : ''}" data-select-note="${escapeHtml(n.id)}">
-            <div>${escapeHtml(n.title || 'Untitled Note')}</div>
+            (n) => html`
+          <div class="note-list-item ${n.id === state.activeNoteId ? 'active' : ''}" data-select-note="${n.id}">
+            <div>${n.title || 'Untitled Note'}</div>
             <div style="font-family:var(--font-mono);font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--ink-muted);margin-top:2px;">
               ${n.markdown_cache.split(/\s+/).filter(Boolean).length} words
             </div>
           </div>`
           )
-          .join('')}
+          }
       </aside>
       <div class="pane">
         <div id="cm-note-mount" class="cm-mount"></div>
@@ -116,7 +117,7 @@ export function renderNotesView(container: HTMLElement) {
         </div>
       </div>
     </div>
-  `;
+  `);
 
   const updatePreview = (md: string) => {
     const previewEl = document.getElementById('note-katex-preview');

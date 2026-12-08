@@ -2,7 +2,7 @@
 
 import { studioCasUrl, isTauriRuntime } from './bridge';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
-import { escapeHtml } from './html_util';
+import { escapeHtml, html, setHtml } from './html_util';
 import { getOrBuildSyntheticPdfBytes } from './synthetic_pdf';
 import type { DmPanelCtx } from './qiqqa_doc_metadata_panel';
 
@@ -266,17 +266,17 @@ export function wireDmPreviewTab(dc: DmPanelCtx) {
       renderCardsIntoGrid(estTotalPages, 'epub');
     } else {
       scrollGrid.className = 'dm-preview-scroll-grid cols-1';
-      scrollGrid.innerHTML = `
+      setHtml(scrollGrid, html`
         <div style="padding:14px;background:var(--q-surface);border:1px solid var(--q-veryverydark);border-radius:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.5;">
-          <div style="font-weight:700;margin-bottom:4px;">${escapeHtml(doc.title)}</div>
-          <div style="color:var(--q-muted);margin-bottom:8px;">${escapeHtml(doc.authors_display)} (${doc.year ?? 'n.d.'})</div>
-          <div style="margin-bottom:10px;">${escapeHtml(doc.abstract_text || 'Bibliographic reference record without an attached local PDF yet.')}</div>
+          <div style="font-weight:700;margin-bottom:4px;">${doc.title}</div>
+          <div style="color:var(--q-muted);margin-bottom:8px;">${doc.authors_display} (${doc.year ?? 'n.d.'})</div>
+          <div style="margin-bottom:10px;">${doc.abstract_text || 'Bibliographic reference record without an attached local PDF yet.'}</div>
           ${
             cb.onAttachFileToVanilla
-              ? `<button class="aug-small-btn primary" id="dm-prev-attach-vanilla" style="width:100%;">Attach Local PDF / EPUB…</button>`
+              ? html`<button class="aug-small-btn primary" id="dm-prev-attach-vanilla" style="width:100%;">Attach Local PDF / EPUB…</button>`
               : ''
           }
-        </div>`;
+        </div>`);
       scrollGrid.querySelector('#dm-prev-attach-vanilla')?.addEventListener('click', () => {
         cb.onAttachFileToVanilla?.(doc);
       });

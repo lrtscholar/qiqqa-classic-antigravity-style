@@ -125,8 +125,8 @@ export function wireStageLevelInteractions(
         } else {
           rs.fitMode = 'manual';
           rs.scale = Math.min(4.0, Math.max(0.45, Number((rs.scale + delta).toFixed(2))));
-          container.querySelector('#pr-btn-fit-width')?.classList.remove('primary');
-          container.querySelector('#pr-btn-fit-page')?.classList.remove('primary');
+          { const b = container.querySelector('#pr-btn-fit-width'); b?.classList.remove('primary'); b?.setAttribute('aria-pressed', 'false'); }
+          { const b = container.querySelector('#pr-btn-fit-page'); b?.classList.remove('primary'); b?.setAttribute('aria-pressed', 'false'); }
           rescalePrimaryInPlace();
         }
       },
@@ -233,7 +233,15 @@ export function wireStageLevelInteractions(
         }
         ctx.onSaveHighlight(doc, text, hex, cfi);
         // Highlights double as quote clips for the Clipboard Manager (same contract as Copy).
-        emitReaderClip(makeReaderClip(doc, false, text, perSheetRects[0]?.pageNum ?? firstPageNum, 'quote', { highlightColor: hex }));
+        const pages = perSheetRects.map((r) => r.pageNum);
+        const firstHlPage = pages.length ? Math.min(...pages) : firstPageNum;
+        const lastHlPage = pages.length ? Math.max(...pages) : firstPageNum;
+        emitReaderClip(
+          makeReaderClip(doc, false, text, firstHlPage, 'quote', {
+            highlightColor: hex,
+            ...(lastHlPage > firstHlPage ? { pageEnd: lastHlPage } : {}),
+          })
+        );
         sel.removeAllRanges();
         refreshRightMetadataInPlace();
       };

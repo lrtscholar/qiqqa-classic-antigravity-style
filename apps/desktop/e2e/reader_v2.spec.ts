@@ -46,6 +46,7 @@ test('hover portals preview citations and figures, and click jumps with Backspac
   const pop = page.locator('#reader-portal-pop');
   await expect(pop).toBeVisible({ timeout: 8000 });
   await expect(pop).toContainText('Ye, J.');
+  await proof(page, '01-hover-citation-portal');
   await page.keyboard.press('Escape');
   await page.mouse.move(5, 5);
 
@@ -54,6 +55,7 @@ test('hover portals preview citations and figures, and click jumps with Backspac
   await expect(pop).toBeVisible({ timeout: 8000 });
   await expect(pop).toContainText('Figure 1');
   await expect(pop.locator('canvas')).toBeVisible({ timeout: 8000 });
+  await proof(page, '02-hover-figure-portal');
   await page.mouse.move(5, 5);
   await expect(pop).toBeHidden({ timeout: 4000 });
 
@@ -195,7 +197,7 @@ test('auto margin crop, book spread and synced split scroll keep the reader usab
   expect(pageErrors).toEqual([]);
 });
 
-/** Ink box of the canvas under a text-layer span, versus the span box (both in CSS px). */
+/** Ink under a text-layer span versus the span box, in CSS px (h = span height). */
 async function glyphOffset(page: Page, pageNum: number, spanIndex: number) {
   return page.evaluate(([pn, si]) => {
     const span = document.querySelectorAll<HTMLElement>(`[data-pdf-text-layer="${pn}"] span`)[si];
@@ -205,86 +207,119 @@ async function glyphOffset(page: Page, pageNum: number, spanIndex: number) {
     const c = cv.getBoundingClientRect();
     const kx = cv.width / c.width;
     const ky = cv.height / c.height;
-    // Search a band one line-height above and below the span for dark pixels.
-    const x0 = Math.max(0, Math.floor((s.left - c.left) * kx));
-    const x1 = Math.min(cv.width, Math.ceil((s.right - c.left) * kx));
+    // Band one line-height above and below the span, a little wider than it.
+    const x0 = Math.max(0, Math.floor((s.left - s.height - c.left) * kx));
+    const x1 = Math.min(cv.width, Math.ceil((s.right + s.height - c.left) * kx));
     const y0 = Math.max(0, Math.floor((s.top - s.height - c.top) * ky));
     const y1 = Math.min(cv.height, Math.ceil((s.bottom + s.height - c.top) * ky));
     const data = cv.getContext('2d')!.getImageData(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
     const w = data.width;
-    let top = Infinity;
-    let bottom = -Infinity;
-    let left = Infinity;
-    // Use the ink rows nearest the span's vertical centre so neighbouring lines don't count.
-    const rows: number[] = [];
-    for (let y = 0; y < data.height; y++) {
-      let dark = 0;
-      for (let x = 0; x < w; x++) {
-        const i = (y * w + x) * 4;
-        if (data.data[i + 3] > 0 && data.data[i] + data.data[i + 1] + data.data[i + 2] < 384) {
-          dark++;
-          if (x < left) left = x;
-        }
-      }
-      rows.push(dark);
-    }
-    const mid = Math.round(((s.top + s.height / 2 - c.top) * ky) - y0);
+    const dark = (x: number, y: number) => {
+      const i = (y * w + x) * 4;
+      return data.data[i + 3] > 0 && data.data[i] + data.data[i + 1] + data.data[i + 2] < 384;
+    };
+    const rowHasInk = (y: number) => {
+      for (let x = 0; x < w; x++) if (dark(x, y)) return true;
+      return false;
+    };
+    // The ink line containing the span's vertical centre (rows a..b), so neighbouring lines don't count.
+    const mid = Math.min(data.height - 1, Math.max(0, Math.round((s.top + s.height / 2 - c.top) * ky - y0)));
+    if (!rowHasInk(mid)) return { found: false, dx: 0, dy: 0, h: s.height };
     let a = mid;
-    while (a > 0 && rows[a - 1] > 0) a--;
+    while (a > 0 && rowHasInk(a - 1)) a--;
     let b = mid;
-    while (b < rows.length - 1 && rows[b + 1] > 0) b++;
-    if (rows[mid] > 0 || rows.slice(a, b + 1).some((n) => n > 0)) {
-      top = a;
-      bottom = b;
-    }
-    if (!Number.isFinite(top)) return { found: false, dy: 0, dx: 0, h: s.height };
-    const inkMid = c.top + (y0 + (top + bottom) / 2) / ky;
+    while (b < data.height - 1 && rowHasInk(b + 1)) b++;
+    let left = Infinity;
+    for (let y = a; y <= b; y++)
+      for (let x = 0; x < w; x++)
+        if (dark(x, y)) {
+          if (x < left) left = x;
+          break;
+        }
+    const inkMid = c.top + (y0 + (a + b) / 2) / ky;
     const inkLeft = c.left + (x0 + left) / kx;
     return { found: true, dy: inkMid - (s.top + s.height / 2), dx: inkLeft - s.left, h: s.height };
   }, [pageNum, spanIndex] as const);
 }
 
-/** Width of the widest visible row of (cropped) sheets, and the stage's content width. */
-async function rowFit(page: Page) {
-  return page.evaluate(() => {
-    const stage = document.querySelector<HTMLElement>('#pr-stage')!;
+/** Widest visible row of (cropped) sheets, and whether every visible sheet lies inside the stage. */
+async function rowFit(page: Page, stageSel = '#pr-stage') {
+  return page.evaluate((sel) => {
+    const stage = document.querySelector<HTMLElement>(sel)!;
+    const st = stage.getBoundingClientRect();
+    const cs = getComputedStyle(stage);
+    const contentW = stage.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
     const rows = new Map<number, { l: number; r: number }>();
-    for (const sheet of document.querySelectorAll<HTMLElement>('#pr-stage .pdf-page-sheet')) {
+    let outside = 0;
+    for (const sheet of stage.querySelectorAll<HTMLElement>('.pdf-page-sheet')) {
       const r = sheet.getBoundingClientRect();
       const m = /inset\(([\d.]+)px ([\d.]+)px ([\d.]+)px ([\d.]+)px\)/.exec(sheet.style.clipPath || '');
       const L = m ? Number(m[4]) : 0;
       const R = m ? Number(m[2]) : 0;
+      const visL = r.left + L;
+      const visR = r.right - R;
+      if (visL < st.left - 1 || visR > st.left + stage.clientWidth + 1) outside++;
       const key = Math.round(r.top / 4);
       const row = rows.get(key) ?? { l: Infinity, r: -Infinity };
-      row.l = Math.min(row.l, r.left + L);
-      row.r = Math.max(row.r, r.right - R);
+      row.l = Math.min(row.l, visL);
+      row.r = Math.max(row.r, visR);
       rows.set(key, row);
     }
-    const spacer = document.querySelector<HTMLElement>('#pr-stage .pdf-spread-spacer');
+    const spacer = stage.querySelector<HTMLElement>('.pdf-spread-spacer');
     if (spacer && spacer.offsetWidth > 0) {
       const r = spacer.getBoundingClientRect();
       const row = rows.get(Math.round(r.top / 4));
       if (row) row.l = Math.min(row.l, r.left);
     }
     const widest = Math.max(...[...rows.values()].map((x) => x.r - x.l));
-    return { widest, stageW: stage.clientWidth, overflow: stage.scrollWidth - stage.clientWidth };
-  });
+    const grid = stage.querySelector<HTMLElement>('.pdf-pages-grid');
+    return {
+      widest,
+      contentW,
+      outside,
+      cropFit: !!grid?.classList.contains('crop-fit'),
+      scrollable: stage.scrollWidth - stage.clientWidth,
+    };
+  }, stageSel);
 }
 
-test('auto margin crop keeps the text layer on the glyphs and Fit Width fills the stage in 1/2/4-Up', async ({ page, pageErrors }) => {
+/** Every text span on the page lies inside the sheet's visible (clipped) box. */
+async function spansOutsideVisibleBox(page: Page, pageNum: number) {
+  return page.evaluate((pn) => {
+    const sheet = document.querySelector<HTMLElement>(`#pr-stage [data-page-sheet="${pn}"]`)!;
+    const r = sheet.getBoundingClientRect();
+    const m = /inset\(([\d.]+)px ([\d.]+)px ([\d.]+)px ([\d.]+)px\)/.exec(sheet.style.clipPath || '');
+    const [T, R, B, L] = m ? [1, 2, 3, 4].map((i) => Number(m[i])) : [0, 0, 0, 0];
+    const out: string[] = [];
+    for (const sp of sheet.querySelectorAll<HTMLElement>('[data-pdf-text-layer] span')) {
+      const b = sp.getBoundingClientRect();
+      if (!(sp.textContent ?? '').trim() || b.width === 0) continue;
+      if (b.left < r.left + L - 1 || b.right > r.right - R + 1 || b.top < r.top + T - 1 || b.bottom > r.bottom - B + 1)
+        out.push((sp.textContent ?? '').slice(0, 40));
+    }
+    return out;
+  }, pageNum);
+}
+
+test('auto margin crop keeps the text layer on the glyphs, hides no text and Fit Width fills the stage in 1/2/4-Up', async ({ page, pageErrors }) => {
   await openFirstPaper(page);
   const spanIdx = 2;
-  const plain = await glyphOffset(page, 1, spanIdx);
-  expect(plain?.found).toBe(true);
+  await expect.poll(async () => (await glyphOffset(page, 1, spanIdx))?.found, { timeout: 8000 }).toBe(true);
+  const plain = (await glyphOffset(page, 1, spanIdx))!;
   await zoomMenu(page, /^Auto Margin Crop \(/);
   await expect(page.locator('#pr-stage .pdf-page-sheet.margin-cropped').first()).toBeVisible({ timeout: 10000 });
   await expect(page.locator('[data-pdf-text-layer="1"] span').nth(spanIdx)).toBeVisible({ timeout: 10000 });
+  // Same misfit (if any) as without crop, scaled to the new zoom: within 2 px.
   await expect
     .poll(async () => {
       const g = await glyphOffset(page, 1, spanIdx);
-      return !!g && g.found && Math.abs(g.dy) <= g.h * 0.35 && Math.abs(g.dx) <= Math.max(4, g.h * 0.5);
-    }, { timeout: 8000 })
+      if (!g || !g.found) return false;
+      const k = g.h / Math.max(1, plain.h);
+      return Math.abs(g.dx - plain.dx * k) <= 2 && Math.abs(g.dy - plain.dy * k) <= 2;
+    }, { timeout: 8000, message: 'text layer still sits on the glyphs with crop on' })
     .toBe(true);
+  // Title page included: nothing on page 1 (e.g. the keyword line) is clipped away.
+  await expect.poll(() => spansOutsideVisibleBox(page, 1), { timeout: 8000 }).toEqual([]);
 
   await zoomMenu(page, /^Book Spread/);
   for (const layout of ['1up', '2up', '4up']) {
@@ -297,11 +332,42 @@ test('auto margin crop keeps the text layer on the glyphs and Fit Width fills th
     await expect
       .poll(async () => {
         const f = await rowFit(page);
-        // Visible pages span the stage width (minus padding and borders) without horizontal scroll.
-        return f.overflow <= 1 && f.widest >= f.stageW - 90 && f.widest <= f.stageW;
+        // Visible pages stay inside the stage and fill its content width (within 40 px of chrome).
+        return f.outside === 0 && f.widest >= f.contentW - 40 && f.widest <= f.contentW + 1;
       }, { timeout: 8000, message: `Fit Width in ${layout}` })
       .toBe(true);
   }
+  expect(pageErrors).toEqual([]);
+});
+
+test('auto margin crop keeps panning in manual zoom and in a manually zoomed split pane', async ({ page, pageErrors }) => {
+  await openFirstPaper(page);
+  await zoomMenu(page, /^Auto Margin Crop \(/);
+  await expect(page.locator('#pr-stage .pdf-page-sheet.margin-cropped').first()).toBeVisible({ timeout: 10000 });
+  await expect.poll(async () => (await rowFit(page)).cropFit).toBe(true);
+  for (let i = 0; i < 4; i++) await clickToolbarButton(page, '#pr-btn-zin');
+  await expect
+    .poll(async () => {
+      const f = await rowFit(page);
+      return !f.cropFit && f.scrollable > 0;
+    }, { timeout: 8000, message: 'manual zoom wider than the stage scrolls sideways' })
+    .toBe(true);
+
+  await clickToolbarButton(page, '#pr-btn-fit-width');
+  await clickToolbarButton(page, '#pr-btn-split');
+  await page.getByText('Split Same PDF: Left | Right (Read + References)').click();
+  await expect(page.locator('#pr-stage-secondary [data-page-sheet="1"]')).toBeVisible();
+  for (let i = 0; i < 6; i++) await page.locator('#pr-sec-zin').click();
+  await expect
+    .poll(async () => {
+      const f = await rowFit(page, '#pr-stage-secondary');
+      return !f.cropFit && f.scrollable > 0;
+    }, { timeout: 8000, message: 'zoomed secondary pane scrolls sideways' })
+    .toBe(true);
+  // The primary pane never hides page content without a way to scroll to it (at the minimum
+  // legible scale a narrow pane keeps its horizontal scrollbar instead of clipping).
+  const primary = await rowFit(page);
+  expect(primary.outside === 0 || (!primary.cropFit && primary.scrollable > 0)).toBe(true);
   expect(pageErrors).toEqual([]);
 });
 
