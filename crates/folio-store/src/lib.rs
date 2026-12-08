@@ -54,12 +54,15 @@ pub struct StudioStore {
 }
 
 impl StoreError {
-    /// True when SQLite refused a row (CHECK, NOT NULL, UNIQUE or FOREIGN KEY constraint).
-    pub fn is_constraint_violation(&self) -> bool {
+    /// True only when a CHECK constraint refused a row (SQLITE_CONSTRAINT_CHECK, extended code
+    /// 275): the value is valid for a newer schema but not this one. Foreign-key, NOT NULL and
+    /// UNIQUE failures are not included, because they mean missing or conflicting data.
+    pub fn is_check_violation(&self) -> bool {
+        const SQLITE_CONSTRAINT_CHECK: std::os::raw::c_int = 275;
         matches!(
             self,
             StoreError::Sqlite(rusqlite::Error::SqliteFailure(f, _))
-                if f.code == rusqlite::ErrorCode::ConstraintViolation
+                if f.extended_code == SQLITE_CONSTRAINT_CHECK
         )
     }
 }

@@ -199,7 +199,7 @@ pub fn replay_ops_into_store(
         clock.observe(&op.hlc);
         match apply_op(store, op) {
             Ok(()) => {}
-            Err(e) if is_constraint_violation(&e) => {
+            Err(e) if is_check_violation(&e) => {
                 ops_skipped += 1;
                 eprintln!(
                     "folio-sync: skipped op {} that this database rejects: {e}",
@@ -223,10 +223,11 @@ pub fn replay_ops_into_store(
     })
 }
 
-/// True for a SQLite CHECK / NOT NULL / FOREIGN KEY failure: the op is valid for its sender but
-/// not for this database, and retrying it can never succeed.
-fn is_constraint_violation(e: &SyncError) -> bool {
-    matches!(e, SyncError::Store(s) if s.is_constraint_violation())
+/// True for a SQLite CHECK failure: the op carries a value a newer schema allows but this
+/// database refuses, so retrying it can never succeed. Other failures (a missing foreign row,
+/// I/O) stop the sync so nothing is silently dropped.
+fn is_check_violation(e: &SyncError) -> bool {
+    matches!(e, SyncError::Store(s) if s.is_check_violation())
 }
 
 pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
@@ -252,7 +253,11 @@ pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
         OpPayload::UpsertSrsCard(c) => store.upsert_srs_card(c)?,
         OpPayload::RecordReviewLog(l) => store.insert_srs_review_log(l)?,
         OpPayload::UpsertCitationEdge(e) => store.upsert_citation_edge(e)?,
-        OpPayload::RecordScreeningDecision(d) => store.upsert_review_decision(d)?,
+        OpPayload::RecordScreeningDecision(d) => {
+            let at = d.decided_at_ms.unwrap_or(op.hlc.wall_ms as i64);
+            store.ensure_review_project(&d.project_id, &d.doc_id, at)?;
+            store.upsert_review_decision(d)?;
+        }
     }
     Ok(())
 }
