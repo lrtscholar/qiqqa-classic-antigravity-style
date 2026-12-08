@@ -209,25 +209,28 @@ export function renderMetaAnalysisTab(
   });
   stage.querySelector<HTMLButtonElement>('#aos-m-import-vault')?.addEventListener('click', () => {
     const matrix = ctx.getSynthesisMatrix?.();
-    if (!matrix) {
-      ctx.onToast('The Synthesis Matrix is not available here.');
+    const extracted = ctx.getExtractionEffects?.() ?? [];
+    if (!matrix && extracted.length === 0) {
+      ctx.onToast('Neither the Synthesis Matrix nor Review → Extraction is available here.');
       return;
     }
-    const docs = matrix.includedDocIds.length > 0 ? ctx.docs.filter((d) => matrix.includedDocIds.includes(d.id)) : ctx.docs;
-    const cols = rankMatrixColumns(matrix.columns);
-    const papers = docs.map((d) => {
+    const docs = !matrix ? [] : matrix.includedDocIds.length > 0 ? ctx.docs.filter((d) => matrix.includedDocIds.includes(d.id)) : ctx.docs;
+    const cols = matrix ? rankMatrixColumns(matrix.columns) : [];
+    const fromMatrix = docs.map((d) => {
       const first = (d.authors_display.split(/[;,]/)[0] ?? '').trim() || d.citekey;
       const many = /[;,]|\band\b|&/.test(d.authors_display);
       return {
         docId: d.id,
         label: many ? `${first} et al.` : first,
         year: d.year,
-        cells: cols.map((c) => ({ column: c.label, text: matrix.cells[d.id]?.[c.id]?.value ?? '' })).filter((c) => c.text.trim()),
+        cells: cols.map((c) => ({ column: c.label, text: matrix?.cells[d.id]?.[c.id]?.value ?? '' })).filter((c) => c.text.trim()),
       };
     });
+    // Extraction-form effect sizes come first for a study that has both.
+    const papers = [...extracted, ...fromMatrix.filter((p) => !extracted.some((e) => e.docId === p.docId))];
     const plan = planMatrixImport(papers);
     if (!plan.family || plan.rows.length === 0) {
-      ctx.onToast(`No effect sizes with an SE, CI or sample size were found in the Synthesis Matrix${plan.missing.length ? ` (${plan.missing.length} paper${plan.missing.length === 1 ? '' : 's'} checked)` : ''}. Nothing was changed.`);
+      ctx.onToast(`No effect sizes with an SE, CI or sample size were found in the Synthesis Matrix or the extraction form${plan.missing.length ? ` (${plan.missing.length} paper${plan.missing.length === 1 ? '' : 's'} checked)` : ''}. Nothing was changed.`);
       return;
     }
     // Sample rows never mix with real studies: they are removed before anything is added.
@@ -243,7 +246,7 @@ export function renderMetaAnalysisTab(
     const existing = new Set(kept.map((m) => m.source ?? '').filter(Boolean));
     const added: MetaStudyRow[] = [];
     for (const r of plan.rows) {
-      const source = `Synthesis Matrix · ${r.column} (@${ctx.docs.find((d) => d.id === r.docId)?.citekey ?? r.docId}): “${r.effect.match.slice(0, 120)}” · ${r.effect.how}`;
+      const source = `${r.column.startsWith('Extraction · ') ? '' : 'Synthesis Matrix · '}${r.column} (@${ctx.docs.find((d) => d.id === r.docId)?.citekey ?? r.docId}): “${r.effect.match.slice(0, 120)}” · ${r.effect.how}`;
       if (existing.has(source)) continue;
       added.push({
         id: uid('ms'), studyLabel: r.label, year: r.year ?? 0, subgroup: '', included: tick,

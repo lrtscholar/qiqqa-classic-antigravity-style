@@ -164,3 +164,43 @@ test('Screening: Maybe, exclusion reasons by key, and undo', async ({ page, page
   expect(await title()).toBe(second);
   expect(pageErrors).toEqual([]);
 });
+
+test('Review: two reviewers, conflict resolution, full text and extraction', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Open Systematic Review (ELAS)');
+  const card = page.locator('#screening-card');
+  await expect(card).toBeVisible();
+  await page.locator('#review-dual-on').check();
+  await expect(page.locator('#review-vote-note')).toContainText('Voting as Reviewer 1');
+  const first = (await card.locator('h2').textContent()) ?? '';
+  await card.focus();
+  await page.keyboard.press('i');
+  await expect(page.locator('#review-dual')).toContainText('Votes: Reviewer 1 1 · Reviewer 2 0');
+
+  // Reviewer 2 sees the same record without Reviewer 1's vote (blind), and disagrees.
+  await page.locator('#review-active').selectOption('1');
+  await expect(card.locator('h2')).toHaveText(first);
+  await expect(page.locator('#review-vote-note')).toContainText('has voted (hidden while blind)');
+  await card.focus();
+  await page.keyboard.press('e');
+  await expect(page.locator('#review-kappa')).toContainText('Agreement on 1 record both screened: 0%');
+
+  await page.locator('[data-review-stage="conflicts"]').click();
+  await expect(page.locator('#review-conflicts')).toContainText(first.slice(0, 20));
+  await page.locator('#review-conflicts [data-resolve-dec="1"]').first().click();
+  await expect(page.locator('[data-review-stage="conflicts"]')).toContainText('Conflicts (0)');
+
+  // The included record goes to full text, then to extraction.
+  await page.locator('[data-review-stage="fulltext"]').click();
+  const status = page.locator('[data-ft-status]').first();
+  await status.selectOption('include');
+  await page.locator('[data-review-stage="extract"]').click();
+  await page.locator('#ex-new-label').fill('Sample size');
+  await page.locator('#ex-new-kind').selectOption('number');
+  await page.locator('#ex-add').click();
+  const cell = page.locator('[data-ex-cell]').first();
+  await cell.fill('lots');
+  await cell.press('Tab');
+  await expect(page.locator('[data-ex-cell]').first()).toHaveAttribute('aria-invalid', 'true');
+  expect(pageErrors).toEqual([]);
+});

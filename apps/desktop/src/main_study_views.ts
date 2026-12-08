@@ -25,6 +25,9 @@ import { checkCitationLink } from './citation_link';
 import { SEED_SCREENING_POOL } from './data';
 import { screeningCsv, type ScreeningDecision } from './screening_core';
 import { installScreeningKeys, renderScreeningCard, renderScreeningSidebar, wireScreeningCard, type ScreeningWiring } from './screening_panel';
+import { conflictsIn, loadWorkflow, queueFor, saveWorkflow, voteOutcome, type ReviewVote, type ReviewWorkflow } from './review_workflow';
+import { renderConflicts, renderDualBar, renderDualCardNote, renderExtraction, renderFullText, renderStageTabs, wireReviewPanels } from './review_panels';
+import { newId } from './new_id';
 import { drawLiveCitationNetwork, renderLiveExpeditionHtml } from './discovery';
 import type { RenderedGraphNode } from './discovery';
 import { computeFsrs6PreviewAllRatings } from './fsrs6_core';
@@ -430,6 +433,55 @@ export async function refreshReviewTabFromRust() {
 /** Decisions this session, newest last, so Undo (U) can restore the previous state. */
 const screeningUndo: { id: string; decision: ScreeningDecision; reason: string }[] = [];
 
+// Two-reviewer screening, full text and extraction (stored in folio_review_workflow_v1).
+let reviewWf: ReviewWorkflow | null = null;
+const workflow = (): ReviewWorkflow => (reviewWf ??= loadWorkflow());
+const dualUndo: { id: string; reviewer: 0 | 1; prev: ReviewVote | null; prevFinal: ScreeningDecision; prevReason: string }[] = [];
+
+/** Records the active reviewer's vote; when both agree the decision is final, when they differ it is a conflict. */
+async function recordDualVote(w: ReviewWorkflow, doc: ScreeningDoc, dec: ScreeningDecision, reason: string): Promise<void> {
+  const r = w.dual.active;
+  const pair = (w.votes[doc.id] ??= [null, null]);
+  dualUndo.push({ id: doc.id, reviewer: r, prev: pair[r], prevFinal: doc.decision, prevReason: doc.reason ?? '' });
+  if (dualUndo.length > 50) dualUndo.shift();
+  pair[r] = dec === 0 ? null : { decision: dec, reason: dec === -1 ? reason : '', at: Date.now() };
+  if (!saveWorkflow(w)) return;
+  const out = voteOutcome(pair);
+  if (out.kind === 'agree') {
+    await saveScreeningDecision(doc, out.decision, out.reason);
+    return;
+  }
+  const other = w.dual.reviewers[1 - r];
+  setToast(out.kind === 'conflict' ? `The votes on "${doc.title.slice(0, 40)}" differ: resolve it under Conflicts.` : `Vote saved for ${w.dual.reviewers[r]}; waiting for ${other}.`);
+  shell.renderApp();
+}
+
+async function undoDualVote(w: ReviewWorkflow): Promise<void> {
+  const last = dualUndo.pop();
+  const doc = last ? state.screeningPool.find((d) => d.id === last.id) : undefined;
+  if (!last || !doc) {
+    setToast('Nothing to undo.');
+    return;
+  }
+  (w.votes[doc.id] ??= [null, null])[last.reviewer] = last.prev;
+  if (!saveWorkflow(w)) return;
+  if (doc.decision !== last.prevFinal) await saveScreeningDecision(doc, last.prevFinal, last.prevReason);
+  else shell.renderApp();
+  setToast(`Undid ${w.dual.reviewers[last.reviewer]}'s vote on "${doc.title.slice(0, 40)}".`);
+}
+
+async function saveReviewCsv(name: string, csv: string, what: string): Promise<void> {
+  if (isTauriRuntime()) {
+    const outPath = await pickNativeSavePath({ title: `Export ${what}`, defaultPath: name, extensions: ['csv'] });
+    if (!outPath) return;
+    const wrote = await desktopStep<number>('write_text_file', { outputPath: outPath, content: csv }, 'save the file', setToast);
+    if (wrote.ok) setToast(`Exported ${what} -> ${outPath}`);
+  } else {
+    triggerBrowserDownload(name, new TextEncoder().encode(csv), 'text/csv');
+    setToast(`Downloaded ${what}`);
+  }
+}
+
 /** Saves one screening decision (with its exclusion reason) and re-renders. Returns false when saving failed. */
 async function saveScreeningDecision(doc: ScreeningDoc, dec: ScreeningDecision, reason: string): Promise<boolean> {
   if (isTauriRuntime() && state.usingNativeVaultDocs) {
@@ -481,7 +533,10 @@ export function renderReviewView(container: HTMLElement) {
   const unscreened = state.screeningPool
     .filter((d) => d.decision === 0)
     .sort((a, b) => b.score - a.score);
-  const nextDoc = unscreened[0] ?? null;
+  const wf = workflow();
+  const dualOn = wf.dual.on;
+  const nextDoc = (dualOn ? queueFor(wf, state.screeningPool)[0] : unscreened[0]) ?? null;
+  const canUndo = dualOn ? dualUndo.length > 0 : screeningUndo.length > 0;
   const pctDone = Math.round(((included + excluded + maybe) / Math.max(1, state.screeningPool.length)) * 100);
   const selDoc = getSelectedDoc();
 
@@ -534,18 +589,26 @@ export function renderReviewView(container: HTMLElement) {
         ? html`
       <div class="split-library">
         <div class="pane" style="padding:20px 26px;">
+          ${renderStageTabs(wf, state.screeningPool)}
           ${
-            nextDoc
+            wf.stage === 'conflicts' && dualOn
+              ? renderConflicts(wf, state.screeningPool)
+              : wf.stage === 'fulltext'
+                ? renderFullText(wf, state.screeningPool)
+                : wf.stage === 'extract'
+                  ? renderExtraction(wf, state.screeningPool)
+                  : nextDoc
               ? html`
-            ${renderScreeningCard(nextDoc, screeningUndo.length > 0)}
+            ${dualOn ? renderDualCardNote(wf, nextDoc) : ''}
+            ${renderScreeningCard(nextDoc, canUndo)}
           `
               : html`
             <div class="srs-card-box">
-              <h2 style="font-family:var(--font-serif);margin-top:0;">Screening Queue Complete</h2>
-              <p>Included ${included}, maybe ${maybe}, excluded ${excluded}. Revisit the Maybe pile on the right, export the CSV above, or sync the counts into the PRISMA flow diagram (Office lab → PRISMA).</p>
+              <h2 style="font-family:var(--font-serif);margin-top:0;">${dualOn ? `Nothing left for ${wf.dual.reviewers[wf.dual.active]} to screen` : 'Screening Queue Complete'}</h2>
+              <p>Included ${included}, maybe ${maybe}, excluded ${excluded}${dualOn ? `, ${conflictsIn(wf, state.screeningPool).length} conflict(s) to resolve` : ''}. Revisit the Maybe pile on the right, assess included records under Full text, or sync the counts into the PRISMA flow diagram (Office lab → PRISMA).</p>
               <div style="display:flex;gap:8px;">
                 ${state.screeningPool.every((d) => d.id.startsWith('scr-')) ? html`<button class="btn btn-primary" id="btn-reset-screen">Reset practice records</button>` : ''}
-                <button class="btn" id="btn-screen-undo" ${screeningUndo.length > 0 ? '' : 'disabled'}>Undo last</button>
+                <button class="btn" id="btn-screen-undo" ${canUndo ? '' : 'disabled'}>Undo last</button>
               </div>
             </div>
           `
@@ -562,6 +625,7 @@ export function renderReviewView(container: HTMLElement) {
               <div>Engine: Rust folio-review (${state.screeningModelPreset})</div>
             </div>
           </div>
+          ${renderDualBar(wf, state.screeningPool)}
           ${renderScreeningSidebar(state.screeningPool)}
           <div class="inspector-section">
             <h4>Top Ranked Unscreened Queue</h4>
@@ -744,6 +808,10 @@ export function renderReviewView(container: HTMLElement) {
     nextDoc,
     pool: state.screeningPool,
     decide: async (doc, dec, reason) => {
+      if (wf.dual.on) {
+        await recordDualVote(wf, doc, dec, reason);
+        return;
+      }
       const before = { id: doc.id, decision: doc.decision, reason: doc.reason ?? '' };
       if (await saveScreeningDecision(doc, dec, reason)) {
         if (dec !== 0) screeningUndo.push(before);
@@ -751,6 +819,10 @@ export function renderReviewView(container: HTMLElement) {
       }
     },
     undo: async () => {
+      if (wf.dual.on) {
+        await undoDualVote(wf);
+        return;
+      }
       const last = screeningUndo.pop();
       const doc = last ? state.screeningPool.find((d) => d.id === last.id) : undefined;
       if (!last || !doc) {
@@ -762,7 +834,20 @@ export function renderReviewView(container: HTMLElement) {
     },
   };
   wireScreeningCard(container, wiring);
-  installScreeningKeys(() => (state.tab === 'review' && state.reviewSubtab === 'elas' ? wiring : null));
+  installScreeningKeys(() => (state.tab === 'review' && state.reviewSubtab === 'elas' && wf.stage === 'ta' ? wiring : null));
+  wireReviewPanels(container, {
+    w: wf,
+    pool: state.screeningPool,
+    commit: () => {
+      saveWorkflow(wf);
+      shell.renderApp();
+    },
+    decideFinal: (doc, dec, reason) => saveScreeningDecision(doc, dec, reason),
+    openDoc: (id) => shell.openDocInReader(id),
+    download: (name, text) => void saveReviewCsv(name, text, 'the extraction table'),
+    toast: setToast,
+    newId: () => newId('exf'),
+  });
 
   document.getElementById('btn-reset-screen')?.addEventListener('click', () => {
     state.screeningPool = structuredClone(SEED_SCREENING_POOL);

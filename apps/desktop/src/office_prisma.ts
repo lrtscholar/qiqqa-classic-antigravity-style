@@ -43,6 +43,15 @@ export function syncPrismaFromScreening(pr: PrismaCounts, sum: ScreeningSummary)
   const screenedBox = prismaTotals(pr).recordsScreened;
   const notes: string[] = [`Set “Title/Abs Excluded” to ${sum.excluded} from ${sum.records} records in screening.`];
   if (screenedBox !== sum.records) notes.push(`Records screened in the diagram is ${screenedBox} (identified − removed), but screening has ${sum.records}: check the identification boxes.`);
+  if (sum.fullText) {
+    const ft = sum.fullText;
+    pr.notRetrieved = ft.notRetrieved;
+    pr.exclusionReasons = ft.reasons.map((r) => ({ reason: r.reason, count: r.count }));
+    pr.reportsIncluded = ft.included;
+    pr.studiesIncluded = ft.included;
+    notes.push(`Full text: ${ft.notRetrieved} not retrieved, ${ft.excluded} excluded with reasons, ${ft.included} included (studies = reports; edit “Studies included” if several reports describe one study).`);
+    if (ft.pending > 0) notes.push(`${ft.pending} included record${ft.pending === 1 ? ' still needs' : 's still need'} a full-text decision.`);
+  }
   if (sum.maybe + sum.unscreened > 0) notes.push(`${sum.maybe + sum.unscreened} record${sum.maybe + sum.unscreened === 1 ? ' is' : 's are'} still undecided (maybe or not screened).`);
   return notes.join(' ');
 }
@@ -308,7 +317,7 @@ export function renderPrismaStatsSubSuite(
 
         <div class="aos-card">
           <div class="aos-card-title"><span>Dual-Reviewer Screening Agreement: Cohen’s κ &amp; PABAK</span></div>
-          <p class="aos-muted" style="margin-top:0;">Enter 2×2 independent title/abstract screening counts across Reviewer 1 &amp; Reviewer 2:</p>
+          <p class="aos-muted" style="margin-top:0;">Enter 2×2 independent title/abstract screening counts across Reviewer 1 &amp; Reviewer 2, or fill them from the votes in Review → Screening (two reviewers). <button class="aos-btn aos-btn-sm" id="aos-kp-fill">Fill from dual screening</button></p>
           <table class="aos-table" style="margin-bottom:10px;">
             <thead><tr><th></th><th>Reviewer 2: Include</th><th>Reviewer 2: Exclude</th></tr></thead>
             <tbody>
@@ -343,6 +352,20 @@ export function renderPrismaStatsSubSuite(
       });
     };
     bindKp('#aos-kp-a', 'kappaA');
+    stage.querySelector<HTMLButtonElement>('#aos-kp-fill')?.addEventListener('click', () => {
+      const dual = ctx.getScreeningSummary?.()?.dual;
+      if (!dual) {
+        ctx.onToast('No two-reviewer votes yet. Turn on “Two reviewers” in Review → Screening and screen as each reviewer.');
+        return;
+      }
+      ps.kappaA = dual.a;
+      ps.kappaB = dual.b;
+      ps.kappaC = dual.c;
+      ps.kappaD = dual.d;
+      saveState(state);
+      rerenderAll();
+      ctx.onToast(`Filled the 2×2 from ${dual.a + dual.b + dual.c + dual.d} records both reviewers voted include or exclude on (Maybe votes are left out).`);
+    });
     bindKp('#aos-kp-b', 'kappaB');
     bindKp('#aos-kp-c', 'kappaC');
     bindKp('#aos-kp-d', 'kappaD');

@@ -9,6 +9,8 @@ export interface AcademicOfficeStatsCtx {
   onExportToMainWord?: (blocks: { heading?: string; body: string }[]) => void;
   onToast: (msg: string) => void;
   /** The Synthesis Matrix as saved (meta-analysis imports effect sizes typed into it). */
+  /** Effect-size fields from Review → Extraction, one entry per included study (same shape as matrix papers). */
+  getExtractionEffects?: () => { docId: string; label: string; year: number | null; cells: { column: string; text: string }[] }[];
   getSynthesisMatrix?: () => {
     columns: { id: string; label: string }[];
     cells: Record<string, Record<string, { value: string }>>;
@@ -21,7 +23,6 @@ export interface AcademicOfficeStatsCtx {
 }
 
 export interface ScreeningSummary {
-  /** Records in the screening pool. */
   /** Every record in the screening pool, decided or not. */
   records: number;
   included: number;
@@ -32,6 +33,23 @@ export interface ScreeningSummary {
   reasons: { reason: string; count: number }[];
   /** True when the records are made-up practice records rather than library papers. */
   practice: boolean;
+  /** Full-text stage counts, when any record has been assessed in full text. */
+  fullText?: FullTextTally;
+  /** Two-reviewer agreement on include/exclude votes (Cohen's 2×2: a both include, b R1 include R2 exclude, c R1 exclude R2 include, d both exclude). */
+  dual?: { a: number; b: number; c: number; d: number };
+}
+
+export interface FullTextTally {
+  /** Records sought for full text (included at title/abstract). */
+  sought: number;
+  notRetrieved: number;
+  assessed: number;
+  included: number;
+  excluded: number;
+  /** Full-text exclusion reasons with counts. */
+  reasons: { reason: string; count: number }[];
+  /** Included records still waiting for a full-text decision. */
+  pending: number;
 }
 // ============================================================================
 // Complete State Interfaces & Persistent Storage (folio_office_stats_lab_v1)
