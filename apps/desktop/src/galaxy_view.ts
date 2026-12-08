@@ -434,6 +434,18 @@ export function renderCitationGalaxySubTab(
       gridSvg += `<line x1="${gx.toFixed(1)}" y1="${padT}" x2="${gx.toFixed(1)}" y2="${svgH - padB}" stroke="var(--q-veryverydark)" stroke-opacity="0.28" stroke-dasharray="3 3"/>`;
       gridSvg += `<text x="${gx.toFixed(1)}" y="${svgH - 14}" text-anchor="middle" fill="var(--q-muted)" font-size="10.5" font-weight="600">${yrVal}</text>`;
     }
+    // The x axis is ordinal (each paper year gets an equal step), so say so and mark every skipped span with an axis break.
+    if (gridAxis.years.length > 1) {
+      const axisY = svgH - padB;
+      const xOf = (yr: number) => padL + (0.04 + gridAxis.position(yr) * 0.92) * (svgW - padL - padR);
+      gridSvg += `<line x1="${padL.toFixed(1)}" y1="${axisY}" x2="${(svgW - padR).toFixed(1)}" y2="${axisY}" stroke="var(--q-muted)" stroke-width="1"/>`;
+      for (let i = 0; i + 1 < gridAxis.years.length; i++) {
+        if (gridAxis.years[i + 1] - gridAxis.years[i] <= 1) continue;
+        const bx = (xOf(gridAxis.years[i]) + xOf(gridAxis.years[i + 1])) / 2;
+        gridSvg += `<rect x="${(bx - 5).toFixed(1)}" y="${axisY - 6}" width="10" height="12" fill="var(--q-surface)"/>`;
+        gridSvg += `<path d="M ${(bx - 6).toFixed(1)} ${axisY + 5} L ${(bx - 2).toFixed(1)} ${axisY - 5} M ${(bx + 2).toFixed(1)} ${axisY + 5} L ${(bx + 6).toFixed(1)} ${axisY - 5}" stroke="var(--q-muted)" stroke-width="1.3" fill="none"><title>${gridAxis.years[i + 1] - gridAxis.years[i] - 1} year(s) skipped</title></path>`;
+      }
+    }
     gridSvg += `<text x="16" y="20" fill="var(--q-muted)" font-size="11" font-weight="700">${
       state.citMode === 'direct'
         ? `${visibleDocs.length} papers · ${modeEdges.filter((e) => e.relation !== 'topic').length} citations found in text · ${modeEdges.filter((e) => e.relation === 'topic').length} dashed topic links (inferred)`
@@ -576,6 +588,9 @@ export function renderCitationGalaxySubTab(
       .join('') +
       (state.citMode === 'direct'
         ? `<span class="s3g-cit-legend-item">— solid arrow: citation found in the paper's text</span><span class="s3g-cit-legend-item">- - dashed: topic link inferred from shared tags or terms, not a citation</span><span class="s3g-cit-legend-item">PageRank, roles and paths use citations only; dashed topic links are ignored.</span>`
+        : '') +
+      (gridAxis.years.length > 1
+        ? `<span class="s3g-cit-legend-item">x axis: paper years in order, not to scale; ⫽ marks skipped years</span>`
         : '');
     citLegendForHost = legendEl;
 

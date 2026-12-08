@@ -53,12 +53,14 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
   if (!state.homeStripCollapsed && docs.length > 0) {
     if (state.homeStripMode === 'coverflow') {
       const body = document.createElement('div');
+      body.className = 'h3d-cf-body';
       body.style.cssText =
-        'position:relative;height:235px;display:flex;flex-direction:column;justify-content:space-between;background:radial-gradient(circle at 50% 42%, var(--q-light), var(--q-surface));overflow:hidden;';
+        'position:relative;display:flex;flex-direction:column;justify-content:space-between;background:radial-gradient(circle at 50% 42%, var(--q-light), var(--q-surface));overflow:hidden;';
       const vp = document.createElement('div');
       vp.style.cssText =
         'flex:1;display:flex;align-items:center;justify-content:center;perspective:980px;overflow:hidden;';
       const world = document.createElement('div');
+      world.className = 'h3d-cf-world';
       world.style.cssText = 'position:relative;width:112px;height:154px;transform-style:preserve-3d;';
       vp.appendChild(world);
 
