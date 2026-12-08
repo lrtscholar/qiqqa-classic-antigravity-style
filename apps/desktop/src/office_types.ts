@@ -8,6 +8,48 @@ export interface AcademicOfficeStatsCtx {
   onOpenDoc: (docId: string, page?: number) => void;
   onExportToMainWord?: (blocks: { heading?: string; body: string }[]) => void;
   onToast: (msg: string) => void;
+  /** The Synthesis Matrix as saved (meta-analysis imports effect sizes typed into it). */
+  /** Effect-size fields from Review → Extraction, one entry per included study (same shape as matrix papers). */
+  getExtractionEffects?: () => { docId: string; label: string; year: number | null; cells: { column: string; text: string }[] }[];
+  getSynthesisMatrix?: () => {
+    columns: { id: string; label: string }[];
+    cells: Record<string, Record<string, { value: string }>>;
+    includedDocIds: string[];
+  };
+  /** Reader highlights of one paper (the Gioia coding matrix links codes to them). */
+  getDocHighlights?: (docId: string) => { id: string; page: number; text: string; tags: string[]; comment: string; semanticLabel: string }[];
+  /** Title/abstract screening counts and exclusion reasons (PRISMA flow sync). */
+  getScreeningSummary?: () => ScreeningSummary | null;
+}
+
+export interface ScreeningSummary {
+  /** Every record in the screening pool, decided or not. */
+  records: number;
+  included: number;
+  excluded: number;
+  maybe: number;
+  unscreened: number;
+  /** Exclusion reasons with counts, for excluded records that have one. */
+  reasons: { reason: string; count: number }[];
+  /** True when the records are made-up practice records rather than library papers. */
+  practice: boolean;
+  /** Full-text stage counts, when any record has been assessed in full text. */
+  fullText?: FullTextTally;
+  /** Two-reviewer agreement on include/exclude votes (Cohen's 2×2: a both include, b R1 include R2 exclude, c R1 exclude R2 include, d both exclude). */
+  dual?: { a: number; b: number; c: number; d: number };
+}
+
+export interface FullTextTally {
+  /** Records sought for full text (included at title/abstract). */
+  sought: number;
+  notRetrieved: number;
+  assessed: number;
+  included: number;
+  excluded: number;
+  /** Full-text exclusion reasons with counts. */
+  reasons: { reason: string; count: number }[];
+  /** Included records still waiting for a full-text decision. */
+  pending: number;
 }
 // ============================================================================
 // Complete State Interfaces & Persistent Storage (folio_office_stats_lab_v1)
@@ -25,6 +67,15 @@ export interface TrackedChangeItem {
   author: string;
   createdAt: string;
   status: 'pending' | 'accepted' | 'rejected';
+  /**
+   * True for keystroke-level changes recorded while typing. A live insertion is already in the
+   * text; a live deletion has already been removed from it, and `beforeContext`/`afterContext`
+   * hold the same-line text on either side so Reject can put it back and exports can place it.
+   */
+  live?: boolean;
+  afterContext?: string;
+  /** Live changes only: where the change sits in the current text. */
+  offset?: number;
 }
 
 export interface MarginCommentReply {
@@ -155,6 +206,25 @@ export type PrismaSubTab = 'prisma_flow' | 'screening_rob2' | 'meta_analysis' | 
 export type ProtocolFrameworkId = 'PICO' | 'SPIDER' | 'CIMO';
 export type RoBJudgment = 'Low' | 'SomeConcerns' | 'High';
 
+/** ROBINS-I judgements; NI = no information. */
+export type RobinsIJudgment = 'NI' | 'Low' | 'Moderate' | 'Serious' | 'Critical';
+
+export interface RobinsIRow {
+  id: string;
+  study: string;
+  domains: {
+    confounding: RobinsIJudgment;
+    selection: RobinsIJudgment;
+    classification: RobinsIJudgment;
+    deviations: RobinsIJudgment;
+    missing: RobinsIJudgment;
+    measurement: RobinsIJudgment;
+    reporting: RobinsIJudgment;
+  };
+  /** A more severe overall judgement than the worst domain, set by hand; null follows the domains. */
+  overallOverride: RobinsIJudgment | null;
+}
+
 export interface PrismaExclusionReason {
   reason: string;
   count: number;
@@ -189,13 +259,17 @@ export interface RoB2StudyRow {
   overall: RoBJudgment;
 }
 
+export type MetaModel = 'random_dl' | 'random_reml' | 'fixed_iv';
+
 export interface MetaStudyRow {
   id: string;
   studyLabel: string;
+  /** Publication year; 0 when unknown (shown as "n.d."). */
   year: number;
   subgroup: string;
   included: boolean;
-  inputMode: 'direct' | 'raw_means';
+  /** direct = yi and SE typed in; raw_means = two-group means → Hedges' g; binary_2x2 = events/totals → log odds ratio. */
+  inputMode: 'direct' | 'raw_means' | 'binary_2x2';
   yi: number;
   sei: number;
   m1: number;
@@ -204,6 +278,13 @@ export interface MetaStudyRow {
   m2: number;
   sd2: number;
   n2: number;
+  /** Events in the treatment and control arms (binary_2x2 rows; n1 and n2 are the arm totals). */
+  e1?: number;
+  e2?: number;
+  /** Study-level moderator for meta-regression (for example mean age or latitude); unset when unknown. */
+  moderator?: number;
+  /** Where the numbers came from (for rows imported from the Synthesis Matrix). */
+  source?: string;
 }
 
 export interface AxialCodeRow {
@@ -212,6 +293,16 @@ export interface AxialCodeRow {
   secondOrderTheme: string;
   aggregateDimension: string;
   caseHits: number[]; // counts across 5 cases/sources
+  /** Reader highlights coded to this first-order concept (quotes kept so exports work offline). */
+  evidence?: GioiaEvidence[];
+}
+
+export interface GioiaEvidence {
+  docId: string;
+  highlightId: string;
+  citekey: string;
+  page: number;
+  quote: string;
 }
 
 export interface PrismaStatsState {
@@ -226,7 +317,14 @@ export interface PrismaStatsState {
   kappaC: number; // R1 Exc, R2 Inc
   kappaD: number; // R1 Exc, R2 Exc
   rob2Rows: RoB2StudyRow[];
-  metaModel: 'random_dl' | 'fixed_iv';
+  /** ROBINS-I rows for non-randomised studies (absent in older saved states). */
+  robinsRows?: RobinsIRow[];
+  /** random_dl = DerSimonian–Laird τ², random_reml = restricted maximum-likelihood τ², fixed_iv = fixed effect. */
+  metaModel: MetaModel;
+  /** Confidence interval for the random-effects mean: z (Wald) or Knapp–Hartung t. */
+  metaCi?: 'z' | 'hk';
+  /** Name of the meta-regression moderator column. */
+  metaModeratorLabel?: string;
   metaMeasureLabel: string;
   metaNullValue: number;
   metaStudies: MetaStudyRow[];

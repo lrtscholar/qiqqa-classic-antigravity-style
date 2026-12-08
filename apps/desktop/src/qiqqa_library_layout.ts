@@ -51,7 +51,7 @@ export function renderLibraryScreenFrame({
             id: 'lc-btn-cpu-ai',
             iconName: 'sparkles',
             caption: 'CPU AI\nSearch',
-            tooltip: 'Local CPU Semantic Search (hashed Matryoshka-style embeddings) & Grounded Research Copilot over this library.',
+            tooltip: 'Local CPU Semantic Search (hashed word vectors, no neural model) & Grounded Research Copilot over this library.',
           })}
           ${renderToolbarButtonHtml({
             id: 'lc-btn-sniffer',

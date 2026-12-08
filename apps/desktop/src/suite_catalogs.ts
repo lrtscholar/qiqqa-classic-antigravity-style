@@ -49,7 +49,7 @@ export const SHELF3D_GALAXY_FEATURE_CATALOG: readonly {
   { id: 'cit-mode-keyword-heatmap', title: 'VOSviewer Keyword Co-Occurrence Matrix & Heatmap Mode', category: 'Citation Galaxy Suite' },
   { id: 'cit-analytics-degree', title: 'In-Degree & Out-Degree Citation Analytics Table', category: 'Citation Galaxy Suite' },
   { id: 'cit-analytics-pagerank', title: 'Power-Iteration PageRank Prestige Centrality Engine', category: 'Citation Galaxy Suite' },
-  { id: 'cit-analytics-betweenness', title: 'Brandes Shortest-Path Betweenness Centrality (Bridge Paper Detector)', category: 'Citation Galaxy Suite' },
+  { id: 'cit-analytics-betweenness', title: 'Brandes shortest-path betweenness centrality (papers that sit between clusters)', category: 'Citation Galaxy Suite' },
   { id: 'cit-analytics-clustering', title: 'Local Watts-Strogatz Graph Clustering Coefficient Calculator', category: 'Citation Galaxy Suite' },
   { id: 'cit-path-finder', title: 'Shortest Citation & Concept Path Finder (Paper A to Paper B)', category: 'Citation Galaxy Suite' },
   { id: 'cit-snowball-seeds', title: 'Multi-Seed Literature Snowballing Selector (1–5 Seed Papers)', category: 'Citation Galaxy Suite' },
@@ -58,7 +58,7 @@ export const SHELF3D_GALAXY_FEATURE_CATALOG: readonly {
   { id: 'cit-oneclick-import', title: 'One-Click Import Discovered Works into Library Vault', category: 'Citation Galaxy Suite' },
   { id: 'cit-edge-editor', title: 'Interactive Manual Citation & Typed Semantic Edge Editor', category: 'Citation Galaxy Suite' },
   { id: 'cit-time-slider', title: 'Historical Year-by-Year Time-Slider & Animated Evolution Replay', category: 'Citation Galaxy Suite' },
-  { id: 'cit-role-classifier', title: 'Seminal Roots vs. Research Frontier vs. Bridge vs. Isolated Classifier', category: 'Citation Galaxy Suite' },
+  { id: 'cit-role-classifier', title: 'Role labels from citation counts and year: roots, frontier, bridge, isolated (heuristic)', category: 'Citation Galaxy Suite' },
   { id: 'cit-export-svg', title: 'Export the network as SVG', category: 'Citation Galaxy Suite' },
   { id: 'cit-export-png', title: 'High-DPI PNG Snapshot Network Exporter', category: 'Citation Galaxy Suite' },
   { id: 'cit-export-gexf', title: 'Gephi GEXF 1.3 XML Graph Exporter', category: 'Citation Galaxy Suite' },
@@ -105,22 +105,22 @@ export const CPU_AI_LAB_CATALOG_ITEMS: readonly {
   { id: 'qa-zero-hallucination', title: 'Answers built from quoted passages, each with [@citekey, p.X]', category: 'Grounded Q&A', tool: 'qa' },
   { id: 'qa-quote-verifier', title: 'Verbatim Substring & Token-Overlap Quote Verification Badges', category: 'Grounded Q&A', tool: 'qa' },
   { id: 'qa-discourse-sections', title: 'Multi-Paper Discourse Synthesis (Consensus, Mechanism, Evidence, Caveats)', category: 'Grounded Q&A', tool: 'qa' },
-  { id: 'qa-citation-click-jump', title: 'Clickable Inline [@citekey, p.X] Citations Opening Exact PDF Page', category: 'Grounded Q&A', tool: 'qa' },
+  { id: 'qa-citation-click-jump', title: 'Clickable [@citekey, p.X] citations that open the page and mark the quoted sentence', category: 'Grounded Q&A', tool: 'qa' },
   { id: 'qa-llm-grounded-upgrade', title: 'Optional local model answer, each sentence checked against its cited passage', category: 'Grounded Q&A', tool: 'qa' },
   { id: 'qa-obsidian-export', title: 'Export Grounded Answer + Evidence Table to Obsidian Note', category: 'Grounded Q&A', tool: 'qa' },
 
   // Tool 3: Claim Verification & Fact-Checker (5)
-  { id: 'fact-tri-stance-classifier', title: 'Three-Way Stance Classifier (Supporting, Contrasting/Boundary, No Direct Evidence)', category: 'Claim Fact-Checker', tool: 'fact_check' },
-  { id: 'fact-polarity-boundary', title: 'Negation, Scope-Condition & Quantitative Polarity Entailment Analyzer', category: 'Claim Fact-Checker', tool: 'fact_check' },
-  { id: 'fact-verbatim-quotes', title: 'Exact Supporting & Contrasting Quote Evidence Cards with Confidence %', category: 'Claim Fact-Checker', tool: 'fact_check' },
-  { id: 'fact-hedged-rewrite', title: 'Calibrated Hedged Manuscript Rewrite with Balanced Library Citations', category: 'Claim Fact-Checker', tool: 'fact_check' },
+  { id: 'fact-tri-stance-classifier', title: 'Cue-word stance sort (heuristic): supporting, contrasting, no direct evidence', category: 'Claim Fact-Checker', tool: 'fact_check' },
+  { id: 'fact-polarity-boundary', title: 'Negation and contrast cue-word check (heuristic, not entailment); optional local-model judgement', category: 'Claim Fact-Checker', tool: 'fact_check' },
+  { id: 'fact-verbatim-quotes', title: 'Supporting and contrasting quote cards, scored by shared claim words', category: 'Claim Fact-Checker', tool: 'fact_check' },
+  { id: 'fact-hedged-rewrite', title: 'Draft sentence citing both supporting and contrasting papers (template, check before use)', category: 'Claim Fact-Checker', tool: 'fact_check' },
   { id: 'fact-report-export', title: 'Export Claim Verification Ledger to Notes', category: 'Claim Fact-Checker', tool: 'fact_check' },
 
   // Tool 4: Research Gap, Limitations & Future-Work Radar (5)
-  { id: 'gap-limitations-miner', title: 'Automated Limitations, Scope Boundaries & Validity Threat Extractor', category: 'Research-gap finder', tool: 'gaps' },
-  { id: 'gap-future-work-scanner', title: 'Open-Problem & Future-Work Directive Scanner Across Selected Papers', category: 'Research-gap finder', tool: 'gaps' },
-  { id: 'gap-moderator-matrix', title: 'Cross-Paper Method × Domain Coverage & Untested Moderator Detector', category: 'Research-gap finder', tool: 'gaps' },
-  { id: 'gap-rq-generator', title: 'Ranked Candidate Thesis / Paper Research Question Generator', category: 'Research-gap finder', tool: 'gaps' },
+  { id: 'gap-limitations-miner', title: 'Limitation and scope sentences found by cue words (heuristic)', category: 'Research-gap finder', tool: 'gaps' },
+  { id: 'gap-future-work-scanner', title: 'Future-work sentences found by cue words across selected papers (heuristic)', category: 'Research-gap finder', tool: 'gaps' },
+  { id: 'gap-moderator-matrix', title: 'Method × domain coverage gaps across papers (heuristic)', category: 'Research-gap finder', tool: 'gaps' },
+  { id: 'gap-rq-generator', title: 'Candidate research questions from templates (heuristic)', category: 'Research-gap finder', tool: 'gaps' },
   { id: 'gap-export-actions', title: 'Send Research Questions to Notes & Limitations to Synthesis Matrix', category: 'Research-gap finder', tool: 'gaps' },
 
   // Tool 5: Reviewer #2 Pre-Submission Manuscript Critic (6)
@@ -133,9 +133,9 @@ export const CPU_AI_LAB_CATALOG_ITEMS: readonly {
 
   // Tool 6: Thematic Related-Work Draft Assembler (5)
   { id: 'rw-paper-multi-select', title: 'Interactive 2–15 Paper Selector with Topic Relevance Auto-Select', category: 'Related-Work Assembler', tool: 'related_work' },
-  { id: 'rw-agglomerative-themes', title: 'Agglomerative Matryoshka Cosine Sub-Theme Clustering & Auto-Naming', category: 'Related-Work Assembler', tool: 'related_work' },
+  { id: 'rw-agglomerative-themes', title: 'Sub-theme grouping by hashed word-vector similarity, named from shared terms (heuristic)', category: 'Related-Work Assembler', tool: 'related_work' },
   { id: 'rw-citation-styles', title: 'Live Inline Citation Formatter (APA, Author-Year [@citekey], LaTeX \\cite{})', category: 'Related-Work Assembler', tool: 'related_work' },
-  { id: 'rw-comparative-prose', title: 'Comparative Literature Review Paragraphs & Gap Transition Synthesizer', category: 'Related-Work Assembler', tool: 'related_work' },
+  { id: 'rw-comparative-prose', title: 'Comparative paragraphs with template transitions (heuristic)', category: 'Related-Work Assembler', tool: 'related_work' },
   { id: 'rw-draft-export', title: 'Copy LaTeX/Markdown Related-Work Draft or Send to Notes', category: 'Related-Work Assembler', tool: 'related_work' },
 
   // Tool 7 & 8: 7-Slot Brief, Acronym Glossary & Missing-Ref Detector (6)
@@ -356,7 +356,7 @@ export const OFFICE_STATS_FEATURE_CATALOG: readonly {
   { id: 'p-prisma-reasons', title: 'Categorized Full-Text Exclusion Reasons Editor for PRISMA Box', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
   { id: 'p-prisma-svg', title: 'PRISMA 2020 flow diagram (SVG and PNG export)', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
   { id: 'p-protocol-pico', title: 'PICO, SPIDER & CIMO (Management) Systematic Review Protocol Builder', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
-  { id: 'p-boolean-query', title: 'Automated Multi-Database Boolean Search Query Synthesizer & Protocol Export', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
+  { id: 'p-boolean-query', title: 'Boolean search strings for several databases, built from your protocol terms (template)', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
   { id: 'p-kappa-calc', title: 'Dual-Reviewer 2x2 Screening Agreement, Cohen’s Kappa, 95% CI & PABAK Calculator', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
   { id: 'p-rob2-matrix', title: 'Interactive Cochrane RoB 2 5-Domain Risk-of-Bias Study Assessment Matrix', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
   { id: 'p-rob2-svg', title: 'Cochrane RoB 2 Traffic-Light Plot & Weighted Domain Bar Summary SVGs', category: 'PRISMA, Meta-Analysis & StatCheck Lab' },
