@@ -30,12 +30,11 @@ import { checkModelPacks, fetchModelPackDiagnostics } from './settings';
 import { mountSuite, withSuite } from './suite_loader';
 import { openStudioModal } from './ui_modal';
 import { copyTextReporting } from './copy_text';
+import { countOwnCards, countOwnWords } from './home_counts';
 
 export function renderQiqqaStartTab(container: HTMLElement) {
   const unscreened = state.screeningPool.filter((x) => x.decision === 0).length;
-  const wordCount =
-    state.noteMarkdown.split(/\s+/).filter(Boolean).length +
-    state.manuscriptBody.split(/\s+/).filter(Boolean).length;
+  const wordCount = countOwnWords(state.noteMarkdown, state.manuscriptBody);
   renderQiqqaStartPage(container, {
     sState: state.startPage,
     isNovice: state.qConfig.isNovice,
@@ -44,7 +43,7 @@ export function renderQiqqaStartTab(container: HTMLElement) {
     libraries: state.libraries,
     activeLibraryId: state.activeLibraryId,
     docs: state.docs,
-    dueCardsCount: state.srsCards.length,
+    dueCardsCount: countOwnCards(state.srsCards),
     unscreenedCount: unscreened,
     getDocExtra: shell.getDocExtra,
     totalWordsWritten: wordCount,
