@@ -903,3 +903,58 @@ fn fuzz_puller_against_a_listener_that_sends_garbage_after_pairing() {
         assert!(files_under(dir.path()).is_empty());
     }
 }
+
+#[test]
+fn an_op_this_database_rejects_is_skipped_and_sync_continues() {
+    let shared = tempfile::tempdir().unwrap();
+    let ops = OpLogDir::open(shared.path()).unwrap();
+    let mut clock_new = HlcClock::new("DEV_NEW");
+    let doc = Document::new_minimal("lib1", DocKind::EpubReflow, "Paper");
+    let doc_id = doc.id.clone();
+    let dev = clock_new.device_id().to_string();
+    ops.append_batch(
+        &dev,
+        &[
+            OpLogEntry {
+                hlc: clock_new.tick(),
+                library_id: "lib1".into(),
+                payload: OpPayload::UpsertDocument(Box::new(doc)),
+            },
+            // A decision value a future build might allow but this schema's CHECK refuses.
+            OpLogEntry {
+                hlc: clock_new.tick(),
+                library_id: "lib1".into(),
+                payload: OpPayload::RecordScreeningDecision(Box::new(
+                    folio_model::ReviewDecision {
+                        project_id: "review-lib1".into(),
+                        doc_id: doc_id.clone(),
+                        decision: 7,
+                        predicted_score: 0.5,
+                        decided_at_ms: Some(1),
+                        reason: String::new(),
+                    },
+                )),
+            },
+            OpLogEntry {
+                hlc: clock_new.tick(),
+                library_id: "lib1".into(),
+                payload: OpPayload::AddTag {
+                    doc_id: doc_id.clone(),
+                    name: "after".into(),
+                    kind: TagKind::Manual,
+                    score: 1.0,
+                },
+            },
+        ],
+    )
+    .unwrap();
+    let store = StudioStore::open_in_memory().unwrap();
+    let mut clock_old = HlcClock::new("DEV_OLD");
+    let rep = replay_ops_into_store(&ops, &store, &mut clock_old).unwrap();
+    assert_eq!(rep.ops_skipped, 1);
+    assert_eq!(rep.ops_applied, 2);
+    assert_eq!(store.list_document_tags(&doc_id).unwrap().len(), 1);
+    // The watermark moved past the rejected op, so it is not retried forever.
+    let again = replay_ops_into_store(&ops, &store, &mut clock_old).unwrap();
+    assert_eq!(again.ops_applied + again.ops_skipped, 0);
+}

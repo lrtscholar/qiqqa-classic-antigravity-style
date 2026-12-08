@@ -37,12 +37,13 @@ import { html, rawHtml, setHtml } from './html_util';
  * identified − removed; only the screening-excluded box changes. Returns a message for the user.
  */
 export function syncPrismaFromScreening(pr: PrismaCounts, sum: ScreeningSummary): string {
+  // Practice records are not the user's search, so they never reach the PRISMA diagram.
+  if (sum.practice) return 'Not synced: the screening queue holds only the practice records. Screen records from your library first.';
   pr.screenExcluded = sum.excluded;
   const screenedBox = prismaTotals(pr).recordsScreened;
-  const notes: string[] = [`Set “Title/Abs Excluded” to ${sum.excluded} from ${sum.screened} screened records.`];
-  if (screenedBox !== sum.screened) notes.push(`Records screened in the diagram is ${screenedBox} (identified − removed), but screening has ${sum.screened}: check the identification boxes.`);
+  const notes: string[] = [`Set “Title/Abs Excluded” to ${sum.excluded} from ${sum.records} records in screening.`];
+  if (screenedBox !== sum.records) notes.push(`Records screened in the diagram is ${screenedBox} (identified − removed), but screening has ${sum.records}: check the identification boxes.`);
   if (sum.maybe + sum.unscreened > 0) notes.push(`${sum.maybe + sum.unscreened} record${sum.maybe + sum.unscreened === 1 ? ' is' : 's are'} still undecided (maybe or not screened).`);
-  if (sum.practice) notes.push('These are the practice records, not your library.');
   return notes.join(' ');
 }
 
@@ -219,7 +220,7 @@ export function renderPrismaStatsSubSuite(
 
     stage.querySelector<HTMLButtonElement>('#aos-pr-sync')?.addEventListener('click', () => {
       const sum = ctx.getScreeningSummary?.();
-      if (!sum || sum.screened === 0) {
+      if (!sum || sum.records === 0) {
         ctx.onToast('There are no screening decisions yet. Screen records in Review → Screening first.');
         return;
       }

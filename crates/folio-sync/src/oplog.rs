@@ -160,6 +160,10 @@ pub struct SyncReport {
     pub devices_scanned: usize,
     pub ops_applied: usize,
     pub latest_hlc: Option<String>,
+    /// Ops this build's database rejected (for example a value a newer build allows). They are
+    /// skipped so one op from a newer peer cannot stop sync forever.
+    #[serde(default)]
+    pub ops_skipped: usize,
 }
 
 /// Replays all unread peer op-log frames in deterministic HLC order into `StudioStore`.
@@ -190,9 +194,20 @@ pub fn replay_ops_into_store(
     all_ops.sort_by(|a, b| a.hlc.cmp(&b.hlc));
 
     let mut latest_hlc = None;
+    let mut ops_skipped = 0usize;
     for op in &all_ops {
         clock.observe(&op.hlc);
-        apply_op(store, op)?;
+        match apply_op(store, op) {
+            Ok(()) => {}
+            Err(e) if is_constraint_violation(&e) => {
+                ops_skipped += 1;
+                eprintln!(
+                    "folio-sync: skipped op {} that this database rejects: {e}",
+                    op.hlc.to_sortable_string()
+                );
+            }
+            Err(e) => return Err(e),
+        }
         latest_hlc = Some(op.hlc.to_sortable_string());
     }
 
@@ -202,9 +217,16 @@ pub fn replay_ops_into_store(
 
     Ok(SyncReport {
         devices_scanned: logs.len(),
-        ops_applied: all_ops.len(),
+        ops_applied: all_ops.len() - ops_skipped,
         latest_hlc,
+        ops_skipped,
     })
+}
+
+/// True for a SQLite CHECK / NOT NULL / FOREIGN KEY failure: the op is valid for its sender but
+/// not for this database, and retrying it can never succeed.
+fn is_constraint_violation(e: &SyncError) -> bool {
+    matches!(e, SyncError::Store(s) if s.is_constraint_violation())
 }
 
 pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {

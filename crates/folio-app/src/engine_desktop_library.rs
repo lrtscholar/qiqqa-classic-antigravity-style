@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Reason prefix that marks a stored `0` decision as "Maybe".
+const MAYBE_PREFIX: &str = "maybe:";
+
 impl StudioEngine {
     /// Attaches a real PDF or EPUB file to an existing Vanilla Reference in place (preserving its
     /// UUIDv7 ID, annotations, notes, portals, and flashcards) and indexes the full text!
@@ -374,8 +377,15 @@ impl StudioEngine {
         sorted_dec.sort_by_key(|d| d.decided_at_ms.unwrap_or(0));
         let mut consecutive_excludes = 0usize;
         for d in &sorted_dec {
-            dec_map.insert(d.doc_id.clone(), d.decision);
-            reason_map.insert(d.doc_id.clone(), d.reason.clone());
+            // "Maybe" is stored as 0 with a "maybe:" reason so older builds and sync peers accept it.
+            let (decision, reason) = match d.reason.strip_prefix(MAYBE_PREFIX) {
+                Some(rest) if d.decision == 0 => (2, rest.to_string()),
+                _ => (d.decision, d.reason.clone()),
+            };
+            dec_map.insert(d.doc_id.clone(), decision);
+            reason_map.insert(d.doc_id.clone(), reason);
+            // Stopping rule: only excludes extend the run of irrelevant records and only
+            // includes reset it; Maybe and cleared decisions leave it as it is.
             if d.decision == -1 {
                 consecutive_excludes += 1;
             } else if d.decision == 1 {
@@ -488,13 +498,21 @@ impl StudioEngine {
                 model_preset: model_preset.to_string(),
                 created_at_ms: now_ms(),
             })?;
+        let reason: String = reason.chars().take(200).collect();
+        // Maybe (2) is stored as 0 + "maybe:" so the stored value stays inside the
+        // (-1, 0, 1) CHECK every existing database and older sync peer enforces.
+        let (stored, stored_reason) = if decision == 2 {
+            (0, format!("{MAYBE_PREFIX}{reason}"))
+        } else {
+            (decision, reason)
+        };
         let dec = folio_model::ReviewDecision {
             project_id: project_id.clone(),
             doc_id: doc_id.to_string(),
-            decision,
+            decision: stored,
             predicted_score,
             decided_at_ms: Some(now_ms()),
-            reason: reason.chars().take(200).collect(),
+            reason: stored_reason,
         };
         self.store.upsert_review_decision(&dec)?;
         let _ = self.append_op(

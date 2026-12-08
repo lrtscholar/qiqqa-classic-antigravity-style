@@ -22,7 +22,8 @@ export interface AcademicOfficeStatsCtx {
 
 export interface ScreeningSummary {
   /** Records in the screening pool. */
-  screened: number;
+  /** Every record in the screening pool, decided or not. */
+  records: number;
   included: number;
   excluded: number;
   maybe: number;
@@ -224,10 +225,12 @@ export interface RoB2StudyRow {
 export interface MetaStudyRow {
   id: string;
   studyLabel: string;
+  /** Publication year; 0 when unknown (shown as "n.d."). */
   year: number;
   subgroup: string;
   included: boolean;
-  inputMode: 'direct' | 'raw_means';
+  /** direct = yi and SE typed in; raw_means = two-group means → Hedges' g; binary_2x2 = events/totals → log odds ratio. */
+  inputMode: 'direct' | 'raw_means' | 'binary_2x2';
   yi: number;
   sei: number;
   m1: number;
@@ -236,6 +239,9 @@ export interface MetaStudyRow {
   m2: number;
   sd2: number;
   n2: number;
+  /** Events in the treatment and control arms (binary_2x2 rows; n1 and n2 are the arm totals). */
+  e1?: number;
+  e2?: number;
   /** Where the numbers came from (for rows imported from the Synthesis Matrix). */
   source?: string;
 }
@@ -271,6 +277,8 @@ export interface PrismaStatsState {
   kappaD: number; // R1 Exc, R2 Exc
   rob2Rows: RoB2StudyRow[];
   metaModel: 'random_dl' | 'fixed_iv';
+  /** Confidence interval for the random-effects mean: z (Wald) or Knapp–Hartung t. */
+  metaCi?: 'z' | 'hk';
   metaMeasureLabel: string;
   metaNullValue: number;
   metaStudies: MetaStudyRow[];

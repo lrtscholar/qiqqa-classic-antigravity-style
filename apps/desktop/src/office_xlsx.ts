@@ -145,7 +145,8 @@ export async function readXlsxFile(bytes: Uint8Array): Promise<XlsxSheetImport> 
   let sheetPath = 'xl/worksheets/sheet1.xml';
   if (firstSheet) {
     const rels = text('xl/_rels/workbook.xml.rels');
-    const target = new RegExp(`Id="${firstSheet[2]}"[^>]*Target="([^"]+)"|Target="([^"]+)"[^>]*Id="${firstSheet[2]}"`).exec(rels);
+    const rid = firstSheet[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const target = new RegExp(`Id="${rid}"[^>]*Target="([^"]+)"|Target="([^"]+)"[^>]*Id="${rid}"`).exec(rels);
     const t = target?.[1] ?? target?.[2];
     if (t) sheetPath = t.startsWith('/') ? t.slice(1) : `xl/${t.replace(/^\.\//, '')}`;
   }

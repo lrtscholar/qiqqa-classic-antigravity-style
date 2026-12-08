@@ -36,6 +36,9 @@ export interface MetaAnalysisOutput {
   ciHigh: number;
   zStat: number;
   pValue: number;
+  /** 'z' for the Wald test; 't' with testDf degrees of freedom for Knapp–Hartung. */
+  testKind: 'z' | 't';
+  testDf: number;
   qStat: number;
   qDf: number;
   qPValue: number;
@@ -48,11 +51,44 @@ export interface MetaAnalysisOutput {
   eggerT: number;
   eggerP: number;
   leaveOneOut: { omittedLabel: string; pooled: number; ciLow: number; ciHigh: number; pValue: number; i2Pct: number; tau2: number }[];
+  /** Set when the included rows are on different scales; nothing is pooled then. */
+  scaleConflict?: string;
+}
+
+/** The effect scale a row's input mode fixes (null for direct rows, which follow the measure label). */
+export function metaRowScale(s: MetaStudyRow): 'SMD' | 'log OR' | null {
+  if (s.inputMode === 'raw_means') return 'SMD';
+  if (s.inputMode === 'binary_2x2') return 'log OR';
+  return null;
+}
+
+/** "Author (Year)", with "n.d." when the year is unknown. */
+export function metaStudyLabel(s: Pick<MetaStudyRow, 'studyLabel' | 'year'>): string {
+  return `${s.studyLabel.trim() || 'Unnamed study'} (${s.year > 0 ? s.year : 'n.d.'})`;
+}
+
+/** Explains why the included rows can't be pooled together, or returns null when they can. */
+export function metaScaleConflict(studies: MetaStudyRow[]): string | null {
+  const scales = new Set<string>();
+  for (const s of studies) {
+    if (!s.included || !isMetaStudyComplete(s)) continue;
+    const sc = metaRowScale(s);
+    if (sc) scales.add(sc);
+  }
+  if (scales.size < 2) return null;
+  return `The included studies mix ${[...scales].join(' and ')} rows. Pooling them would add numbers on different scales, so nothing is pooled until every included row uses one scale.`;
 }
 
 /** True when a row has the numbers its input mode needs (an SE above 0, or two groups of 2+ with SDs). */
 export function isMetaStudyComplete(s: MetaStudyRow): boolean {
   if (s.inputMode === 'direct') return Number.isFinite(s.yi) && Number.isFinite(s.sei) && s.sei > 0;
+  if (s.inputMode === 'binary_2x2') {
+    const e1 = s.e1 ?? -1;
+    const e2 = s.e2 ?? -1;
+    const valid = Number.isInteger(e1) && Number.isInteger(e2) && s.n1 >= 1 && s.n2 >= 1 && e1 >= 0 && e2 >= 0 && e1 <= s.n1 && e2 <= s.n2;
+    // Studies with no events (or only events) in both arms carry no information about the odds ratio.
+    return valid && !(e1 === 0 && e2 === 0) && !(e1 === s.n1 && e2 === s.n2);
+  }
   return s.n1 >= 2 && s.n2 >= 2 && s.sd1 > 0 && s.sd2 > 0 && Number.isFinite(s.m1) && Number.isFinite(s.m2);
 }
 
@@ -60,6 +96,7 @@ export function resolveHedgesGFromRaw(s: MetaStudyRow): { yi: number; sei: numbe
   if (s.inputMode === 'direct') {
     return { yi: s.yi, sei: Math.max(0.001, s.sei) };
   }
+  if (s.inputMode === 'binary_2x2') return logOddsRatioFrom2x2(s.e1 ?? 0, s.n1, s.e2 ?? 0, s.n2);
   const n1 = Math.max(2, s.n1);
   const n2 = Math.max(2, s.n2);
   const df = n1 + n2 - 2;
@@ -73,15 +110,31 @@ export function resolveHedgesGFromRaw(s: MetaStudyRow): { yi: number; sei: numbe
   return { yi: g, sei: seG };
 }
 
+/**
+ * Log odds ratio and its SE from a 2×2 table (events/total per arm). When any cell is 0,
+ * 0.5 is added to every cell (the usual continuity correction).
+ */
+export function logOddsRatioFrom2x2(e1: number, n1: number, e2: number, n2: number): { yi: number; sei: number } {
+  let a = e1;
+  let b = n1 - e1;
+  let c = e2;
+  let d = n2 - e2;
+  if (a === 0 || b === 0 || c === 0 || d === 0) {
+    a += 0.5; b += 0.5; c += 0.5; d += 0.5;
+  }
+  return { yi: Math.log((a * d) / (b * c)), sei: Math.sqrt(1 / a + 1 / b + 1 / c + 1 / d) };
+}
+
 export function runPoolCore(
   items: { id: string; label: string; subgroup: string; yi: number; sei: number }[],
   model: 'random_dl' | 'fixed_iv',
-  nullValue: number
+  nullValue: number,
+  ci: 'z' | 'hk' = 'z'
 ): Omit<MetaAnalysisOutput, 'eggerIntercept' | 'eggerSe' | 'eggerT' | 'eggerP' | 'leaveOneOut'> {
   const k = items.length;
   if (k === 0) {
     return {
-      k: 0, studies: [], pooled: 0, sePooled: 0, ciLow: 0, ciHigh: 0, zStat: 0, pValue: 1,
+      k: 0, studies: [], pooled: 0, sePooled: 0, ciLow: 0, ciHigh: 0, zStat: 0, pValue: 1, testKind: 'z', testDf: 0,
       qStat: 0, qDf: 0, qPValue: 1, i2Pct: 0, tau2: 0, predLow: 0, predHigh: 0,
     };
   }
@@ -102,11 +155,22 @@ export function runPoolCore(
   const wStar = items.map((it) => 1 / (it.sei * it.sei + tau2Used));
   const sumWStar = wStar.reduce((a, b) => a + b, 0);
   const pooled = items.reduce((acc, it, idx) => acc + wStar[idx] * it.yi, 0) / sumWStar;
-  const sePooled = 1 / Math.sqrt(sumWStar);
-  const ciLow = pooled - zCrit * sePooled;
-  const ciHigh = pooled + zCrit * sePooled;
-  const zStat = (pooled - nullValue) / sePooled;
-  const pValue = normTwoTailedP(zStat);
+  let sePooled = 1 / Math.sqrt(sumWStar);
+  let crit = zCrit;
+  let testKind: 'z' | 't' = 'z';
+  let testDf = 0;
+  if (ci === 'hk' && model === 'random_dl' && k >= 2) {
+    // Knapp–Hartung: rescale the variance by the weighted residual spread and use t(k − 1).
+    const qStar = items.reduce((acc, it, idx) => acc + wStar[idx] * Math.pow(it.yi - pooled, 2), 0) / (k - 1);
+    sePooled = Math.sqrt(qStar / sumWStar);
+    testKind = 't';
+    testDf = k - 1;
+    crit = tCritTwoTailed(0.05, testDf);
+  }
+  const ciLow = pooled - crit * sePooled;
+  const ciHigh = pooled + crit * sePooled;
+  const zStat = sePooled > 0 ? (pooled - nullValue) / sePooled : 0;
+  const pValue = testKind === 't' ? tDistTwoTailedP(zStat, testDf) : normTwoTailedP(zStat);
 
   const tPred = k >= 3 ? tCritTwoTailed(0.05, k - 2) : zCrit;
   const sdPred = Math.sqrt(sePooled * sePooled + tau2DL);
@@ -125,26 +189,28 @@ export function runPoolCore(
   }));
 
   return {
-    k, studies, pooled, sePooled, ciLow, ciHigh, zStat, pValue,
+    k, studies, pooled, sePooled, ciLow, ciHigh, zStat, pValue, testKind, testDf,
     qStat, qDf, qPValue, i2Pct, tau2: tau2DL, predLow, predHigh,
   };
 }
 
 export function computeMetaAnalysis(state: PrismaStatsState): MetaAnalysisOutput {
+  const scaleConflict = metaScaleConflict(state.metaStudies);
   const active = state.metaStudies
-    .filter((s) => s.included && isMetaStudyComplete(s))
+    .filter((s) => !scaleConflict && s.included && isMetaStudyComplete(s))
     .map((s) => {
       const r = resolveHedgesGFromRaw(s);
       return {
         id: s.id,
-        label: `${s.studyLabel} (${s.year})`,
+        label: metaStudyLabel(s),
         subgroup: s.subgroup,
         yi: r.yi,
         sei: r.sei,
       };
     });
 
-  const core = runPoolCore(active, state.metaModel, state.metaNullValue);
+  const ci = state.metaCi ?? 'z';
+  const core = runPoolCore(active, state.metaModel, state.metaNullValue, ci);
 
   // Egger's funnel asymmetry regression: SND_i = yi/sei regressed on Prec_i = 1/sei
   // Intercept alpha tests asymmetry!
@@ -168,7 +234,7 @@ export function computeMetaAnalysis(state: PrismaStatsState): MetaAnalysisOutput
   const leaveOneOut = active.length >= 2
     ? active.map((omitted, idx) => {
         const subset = active.filter((_, j) => j !== idx);
-        const subRes = runPoolCore(subset, state.metaModel, state.metaNullValue);
+        const subRes = runPoolCore(subset, state.metaModel, state.metaNullValue, ci);
         return {
           omittedLabel: omitted.label,
           pooled: subRes.pooled,
@@ -181,7 +247,7 @@ export function computeMetaAnalysis(state: PrismaStatsState): MetaAnalysisOutput
       })
     : [];
 
-  return { ...core, eggerIntercept, eggerSe, eggerT, eggerP, leaveOneOut };
+  return { ...core, eggerIntercept, eggerSe, eggerT, eggerP, leaveOneOut, ...(scaleConflict ? { scaleConflict } : {}) };
 }
 
 // --- Subgroup analysis: pooled estimate per subgroup and the test for subgroup differences ---

@@ -6,7 +6,7 @@ import { SCREENING_REASONS, screeningKeyAction, summarizeScreening, type Screeni
 
 export function renderScreeningCard(nextDoc: ScreeningDoc, canUndo: boolean): SafeHtml {
   return html`
-    <div class="srs-card-box" id="screening-card">
+    <div class="srs-card-box" id="screening-card" tabindex="0" data-screening-keys aria-label="Screening card. Keys work while it has focus: I include, M maybe, E exclude, 1 to 9 exclude with a reason, U undo.">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
         <span class="kind-chip kind-pdf">ELAS PRIORITY SCORE: ${(nextDoc.score * 100).toFixed(0)}%</span>
         <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">${nextDoc.venue} (${nextDoc.year || 'n.d.'})</span>
@@ -81,6 +81,9 @@ export interface ScreeningWiring {
 /** Wires the card's buttons. Call after each render. */
 export function wireScreeningCard(root: ParentNode, w: ScreeningWiring): void {
   const { nextDoc } = w;
+  // Keep keyboard screening going across re-renders, and start it when nothing else has focus.
+  const card = root.querySelector<HTMLElement>('#screening-card');
+  if (card && (keysArmed || document.activeElement === document.body || !document.activeElement)) card.focus({ preventScroll: true });
   if (nextDoc) {
     root.querySelector('#btn-screen-inc')?.addEventListener('click', () => void w.decide(nextDoc, 1, ''));
     root.querySelector('#btn-screen-maybe')?.addEventListener('click', () => void w.decide(nextDoc, 2, ''));
@@ -103,6 +106,8 @@ export function wireScreeningCard(root: ParentNode, w: ScreeningWiring): void {
 }
 
 let keysInstalled = false;
+/** True while the user is working in the screening card (focus last went there, not elsewhere). */
+let keysArmed = false;
 let currentWiring: (() => ScreeningWiring | null) | null = null;
 
 /** Installs the screening keys once; `get` returns the live wiring while screening is on screen. */
@@ -110,12 +115,18 @@ export function installScreeningKeys(get: () => ScreeningWiring | null): void {
   currentWiring = get;
   if (keysInstalled) return;
   keysInstalled = true;
+  document.addEventListener('focusin', (e) => {
+    keysArmed = !!(e.target as HTMLElement | null)?.closest?.('[data-screening-keys]');
+  });
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
     const t = e.target as HTMLElement | null;
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    // Only keys pressed inside the screening card count, so editors with their own keys (Vim mode,
+    // the reader) never trigger a decision.
+    if (!t?.closest?.('[data-screening-keys]')) return;
     const w = currentWiring?.();
-    if (!w || !document.getElementById('screening-card') && !document.getElementById('btn-screen-undo')) return;
+    if (!w) return;
     const act = screeningKeyAction(e.key);
     if (!act) return;
     e.preventDefault();

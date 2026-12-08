@@ -3,7 +3,7 @@ import { niceTicks, tickDecimals } from './chart_ticks';
 import { markHorizontalOverflow } from './scroll_cue';
 import { colIdxToLabel, evaluateSpreadsheetGrid } from './office_calc_engine';
 import { downloadSvgAsPng, triggerBinaryDownload, triggerBlobDownload } from './office_download';
-import { pushFigureToSlides } from './office_figure_push';
+import { figurePushMessage, pushFigureToSlides } from './office_figure_push';
 import { buildCalcXlsx, readXlsxFile } from './office_xlsx';
 import { computeDescriptives, computeOlsRegression, fmtNum, fmtP, tCritTwoTailed } from './office_math';
 import type { OlsResult } from './office_math';
@@ -852,9 +852,9 @@ export function renderCalcSubSuite(
     downloadSvgAsPng(chartOut.svg, `${c.sheetName}_${c.chartKind}.png`, ctx.onToast);
   });
   host.querySelector<HTMLButtonElement>('#aos-c-push-slide')?.addEventListener('click', () => {
-    const n = pushFigureToSlides(state, { svg: chartOut.svg, title: c.chartTitle || `${c.sheetName} chart`, caption: `Source: ${c.sheetName} (Calc)` });
+    const r = pushFigureToSlides(state, { svg: chartOut.svg, title: c.chartTitle || `${c.sheetName} chart`, caption: `Source: ${c.sheetName} (Calc)` });
     saveState(state);
-    ctx.onToast(`Added the chart to Impress as slide ${n} and to the poster.`);
+    ctx.onToast(figurePushMessage('the chart', r));
   });
 
   host.querySelector<HTMLButtonElement>('#aos-c-pivot-tex')?.addEventListener('click', async () => {

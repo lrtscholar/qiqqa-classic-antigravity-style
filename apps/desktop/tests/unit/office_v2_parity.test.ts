@@ -6,7 +6,7 @@ import { buildCalcXlsx, parseXlsxSheetXml, readXlsxFile, toExcelFormula } from '
 import { diffSpan, recordLiveEdit, resolveLiveChange } from '../../src/office_writer_track';
 import { moveSection, moveSectionTo, parseOutline } from '../../src/office_writer_binder';
 import { parseEffectSizeText, planMatrixImport } from '../../src/meta_import';
-import { computeSubgroupAnalysis, isMetaStudyComplete } from '../../src/office_meta';
+import { computeMetaAnalysis, computeSubgroupAnalysis, isMetaStudyComplete, logOddsRatioFrom2x2, metaScaleConflict, metaStudyLabel, runPoolCore } from '../../src/office_meta';
 import { screeningCsv, screeningKeyAction, summarizeScreening } from '../../src/screening_core';
 import { syncPrismaFromScreening } from '../../src/office_prisma';
 import { buildGioiaMarkdown, countEvidenceByPaper, highlightCodedTo, linkTaggedHighlights } from '../../src/office_gioia';
@@ -215,6 +215,14 @@ test('screening keys, tallies, CSV and PRISMA sync', () => {
   const msg = syncPrismaFromScreening(pr, t);
   assert.equal(pr.screenExcluded, 2);
   assert.match(msg, /2 records are still undecided/);
+  // Practice records never change the diagram.
+  const pr2: PrismaCounts = { ...pr, screenExcluded: 9 };
+  assert.match(syncPrismaFromScreening(pr2, { ...t, practice: true }), /Not synced/);
+  assert.equal(pr2.screenExcluded, 9);
+  // Cells that would run as spreadsheet formulas are neutralised.
+  const evil = [{ ...pool[0], title: '=HYPERLINK("x")', reason: '+1' }];
+  assert.match(screeningCsv(evil), /"'=HYPERLINK\(""x""\)"/);
+  assert.match(screeningCsv(evil), /"'\+1"/);
   assert.doesNotMatch(msg, /check the identification boxes/);
 });
 
@@ -239,10 +247,64 @@ test('pushing a figure adds a new slide after the current one instead of overwri
   const st = createDefaultState([]);
   const before = st.slides.slides.length;
   st.slides.activeSlideIndex = 0;
-  const n = pushFigureToSlides(st, { svg: '<svg/>', title: 'Forest plot', caption: 'k = 3' });
-  assert.equal(n, 2);
+  st.slides.poster.embeddedSvg = '<svg id="mine"/>';
+  const r = pushFigureToSlides(st, { svg: '<svg/>', title: 'Forest plot', caption: 'k = 3' });
+  assert.equal(r.slide, 2);
+  // The poster keeps the figure the user already placed.
+  assert.equal(r.poster, false);
+  assert.equal(st.slides.poster.embeddedSvg, '<svg id="mine"/>');
   assert.equal(st.slides.slides.length, before + 1);
   assert.equal(st.slides.slides[1].figureSvg, '<svg/>');
   assert.equal(st.slides.slides[1].speakerNotes, '');
   assert.equal(st.slides.activeSlideIndex, 1);
+});
+
+test('2×2 tables give the log odds ratio, with 0.5 added when a cell is empty', () => {
+  const r = logOddsRatioFrom2x2(12, 100, 20, 100);
+  assert.ok(Math.abs(r.yi - Math.log((12 * 80) / (88 * 20))) < 1e-12);
+  assert.ok(Math.abs(r.sei - 0.396481) < 1e-5);
+  const z = logOddsRatioFrom2x2(0, 10, 3, 10);
+  assert.ok(Math.abs(z.yi - -2.282382) < 1e-5);
+  assert.ok(Math.abs(z.sei - 1.585650) < 1e-5);
+  const row = (e1: number, n1: number, e2: number, n2: number): MetaStudyRow => ({
+    id: 'b', studyLabel: 'X', year: 0, subgroup: '', included: true, inputMode: 'binary_2x2',
+    yi: 0, sei: 0, m1: 0, sd1: 0, n1, m2: 0, sd2: 0, n2, e1, e2,
+  });
+  assert.equal(isMetaStudyComplete(row(12, 100, 20, 100)), true);
+  assert.equal(isMetaStudyComplete(row(0, 50, 0, 50)), false, 'double-zero studies carry no OR information');
+  assert.equal(isMetaStudyComplete(row(60, 50, 3, 50)), false, 'events cannot exceed the arm total');
+});
+
+test('Knapp–Hartung matches a hand computation; fixed effect ignores it', () => {
+  const items = [0.2, 0.5, 0.8, 0.1].map((yi, i) => ({ id: String(i), label: String(i), subgroup: '', yi, sei: [0.1, 0.15, 0.2, 0.12][i] }));
+  const hk = runPoolCore(items, 'random_dl', 0, 'hk');
+  assert.equal(hk.testKind, 't');
+  assert.equal(hk.testDf, 3);
+  assert.ok(Math.abs(hk.pooled - 0.363396) < 1e-5);
+  assert.ok(Math.abs(hk.sePooled - 0.151148) < 1e-5);
+  assert.ok(Math.abs(hk.ciLow - -0.117624) < 1e-4);
+  assert.ok(Math.abs(hk.ciHigh - 0.844417) < 1e-4);
+  assert.ok(Math.abs(hk.pValue - 0.09551) < 1e-3);
+  const wald = runPoolCore(items, 'random_dl', 0, 'z');
+  assert.equal(wald.testKind, 'z');
+  assert.ok(hk.ciHigh - hk.ciLow > wald.ciHigh - wald.ciLow);
+  assert.equal(runPoolCore(items, 'fixed_iv', 0, 'hk').testKind, 'z');
+});
+
+test('rows on different scales are not pooled, and unknown years print n.d.', () => {
+  const st = createDefaultState([]).prismaStats;
+  const base = { subgroup: '', included: true, yi: 0, sei: 0, m1: 0, sd1: 0, m2: 0, sd2: 0 };
+  st.metaStudies = [
+    { ...base, id: 'a', studyLabel: 'Lee', year: 0, inputMode: 'raw_means', m1: 5, sd1: 1, n1: 30, m2: 4, sd2: 1, n2: 30 },
+    { ...base, id: 'b', studyLabel: 'Kim', year: 2019, inputMode: 'binary_2x2', n1: 40, n2: 40, e1: 10, e2: 18 },
+  ];
+  assert.match(metaScaleConflict(st.metaStudies) ?? '', /SMD and log OR/);
+  const out = computeMetaAnalysis(st);
+  assert.equal(out.k, 0);
+  assert.ok(out.scaleConflict);
+  st.metaStudies[1].included = false;
+  const one = computeMetaAnalysis(st);
+  assert.equal(one.k, 1);
+  assert.equal(one.studies[0].label, 'Lee (n.d.)');
+  assert.equal(metaStudyLabel({ studyLabel: 'Kim', year: 2019 }), 'Kim (2019)');
 });

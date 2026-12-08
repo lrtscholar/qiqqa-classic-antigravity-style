@@ -1,15 +1,44 @@
 // Meta-analysis tab of the PRISMA & Stats lab: study table, forest and funnel plots,
 // subgroup analysis, leave-one-out, and import from the Synthesis Matrix.
 import { downloadSvgAsPng, triggerBlobDownload } from './office_download';
-import { pushFigureToSlides } from './office_figure_push';
+import { figurePushMessage, pushFigureToSlides } from './office_figure_push';
 import { fmtNum, fmtP } from './office_math';
-import { computeMetaAnalysis, computeSubgroupAnalysis, isMetaStudyComplete, resolveHedgesGFromRaw } from './office_meta';
+import { computeMetaAnalysis, computeSubgroupAnalysis, isMetaStudyComplete, metaRowScale, metaStudyLabel, resolveHedgesGFromRaw } from './office_meta';
 import { buildContourFunnelPlotSvg, buildForestPlotSvg } from './office_prisma_svg';
 import { isSampleContent, markSampleSvg, saveState } from './office_state';
-import type { AcademicOfficeStatsCtx, OfficeStatsPersistedState } from './office_types';
+import type { AcademicOfficeStatsCtx, MetaStudyRow, OfficeStatsPersistedState } from './office_types';
 import { uid } from './office_util';
 import { html, rawHtml, setHtml } from './html_util';
-import { planMatrixImport, rankMatrixColumns } from './meta_import';
+import { planMatrixImport, rankMatrixColumns, type EffectFamily } from './meta_import';
+
+const MEASURE_LABEL: Record<EffectFamily, string> = { SMD: 'SMD (g)', 'Fisher z': 'Fisher z (from r)', 'log OR': 'log odds ratio' };
+
+/** One of the built-in "Sample study A–H" rows (never a row the user typed or imported). */
+function isSampleStudy(s: MetaStudyRow): boolean {
+  return !s.source && /^Sample study [A-Z]$/.test(s.studyLabel.trim());
+}
+
+/** The scale the user's own rows are on, 'unknown' for hand-typed direct rows, or null when there are none. */
+function ownRowsScale(rows: MetaStudyRow[], measureLabel: string): EffectFamily | 'unknown' | 'mixed' | null {
+  const own = rows.filter((r) => !isSampleStudy(r) && isMetaStudyComplete(r));
+  if (own.length === 0) return null;
+  const scales = new Set<string>();
+  for (const r of own) {
+    const sc = metaRowScale(r);
+    if (sc) scales.add(sc);
+    else if (r.source) {
+      const fam = (Object.keys(MEASURE_LABEL) as EffectFamily[]).find((f) => MEASURE_LABEL[f] === measureLabel);
+      scales.add(fam ?? 'unknown');
+    } else scales.add('unknown');
+  }
+  if (scales.size > 1) return 'mixed';
+  return [...scales][0] as EffectFamily | 'unknown';
+}
+
+function yearOrZero(v: string): number {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) && n >= 1000 && n <= 2200 ? n : 0;
+}
 
 export function renderMetaAnalysisTab(
   stage: HTMLElement,
@@ -21,35 +50,43 @@ export function renderMetaAnalysisTab(
   const meta = computeMetaAnalysis(ps);
   const subgroups = computeSubgroupAnalysis(
     ps.metaStudies
-      .filter((st) => st.included && isMetaStudyComplete(st))
-      .map((st) => ({ id: st.id, label: st.studyLabel, subgroup: st.subgroup, ...resolveHedgesGFromRaw(st) })),
+      .filter((st) => !meta.scaleConflict && st.included && isMetaStudyComplete(st))
+      .map((st) => ({ id: st.id, label: metaStudyLabel(st), subgroup: st.subgroup, ...resolveHedgesGFromRaw(st) })),
     ps.metaModel,
     ps.metaNullValue
   );
-  const modelLabel = ps.metaModel === 'random_dl' ? 'DerSimonian–Laird Random-Effects' : 'Inverse-Variance Fixed-Effect';
+  const isRandom = ps.metaModel === 'random_dl';
+  const hk = isRandom && ps.metaCi === 'hk';
+  const modelLabel = isRandom ? `DerSimonian–Laird Random-Effects${hk ? ', Knapp–Hartung CI' : ''}` : 'Inverse-Variance Fixed-Effect';
   const metaIsSample = isSampleContent();
-  const forestSvg = markSampleSvg(buildForestPlotSvg(meta, ps.metaMeasureLabel, ps.metaNullValue, modelLabel), metaIsSample);
+  const hasSamples = metaIsSample && ps.metaStudies.some(isSampleStudy);
+  const forestSvg = markSampleSvg(buildForestPlotSvg(meta, ps.metaMeasureLabel, ps.metaNullValue, modelLabel, isRandom), metaIsSample);
   const funnelSvg = markSampleSvg(buildContourFunnelPlotSvg(meta), metaIsSample);
 
   setHtml(stage, html`
+    ${meta.scaleConflict ? html`<div class="aos-card" role="alert" id="aos-m-scale-conflict"><strong>Not pooled.</strong> ${meta.scaleConflict}</div>` : ''}
     <div class="aos-kpi-strip">
       <div class="aos-kpi"><div class="aos-muted">Pooled Effect [95% CI]</div><div class="aos-kpi-val">${fmtNum(meta.pooled, 3)} [${fmtNum(meta.ciLow, 3)}, ${fmtNum(meta.ciHigh, 3)}]</div></div>
-      <div class="aos-kpi"><div class="aos-muted">z-Stat &amp; Two-Tailed p</div><div class="aos-kpi-val">z = ${fmtNum(meta.zStat, 2)}, p ${fmtP(meta.pValue)}</div></div>
+      <div class="aos-kpi"><div class="aos-muted">${meta.testKind === 't' ? 'Knapp–Hartung t' : 'z-Stat'} &amp; Two-Tailed p</div><div class="aos-kpi-val">${meta.testKind === 't' ? `t(${meta.testDf})` : 'z'} = ${fmtNum(meta.zStat, 2)}, p ${fmtP(meta.pValue)}</div></div>
       <div class="aos-kpi"><div class="aos-muted">Cochran’s Q &amp; I²%</div><div class="aos-kpi-val">Q = ${fmtNum(meta.qStat, 2)}, I² = ${fmtNum(meta.i2Pct, 1)}%</div></div>
       <div class="aos-kpi"><div class="aos-muted">Between-Study τ² (DL)</div><div class="aos-kpi-val">${fmtNum(meta.tau2, 4)}</div></div>
-      <div class="aos-kpi"><div class="aos-muted">95% Prediction Interval</div><div class="aos-kpi-val">[${fmtNum(meta.predLow, 2)}, ${fmtNum(meta.predHigh, 2)}]</div></div>
+      ${isRandom ? html`<div class="aos-kpi"><div class="aos-muted">95% Prediction Interval</div><div class="aos-kpi-val">[${fmtNum(meta.predLow, 2)}, ${fmtNum(meta.predHigh, 2)}]</div></div>` : ''}
       <div class="aos-kpi"><div class="aos-muted">Egger Funnel Asymmetry</div><div class="aos-kpi-val">t = ${fmtNum(meta.eggerT, 2)}, p ${fmtP(meta.eggerP)}</div></div>
     </div>
 
     <div class="aos-card">
       <div class="aos-card-title">
-        <span>Meta-Analysis Study Matrix (Direct Effect/SE or Raw Two-Group Hedges’ g Calculator)</span>
+        <span>Meta-Analysis Study Matrix (Direct Effect/SE, Two-Group Means → Hedges’ g, or 2×2 Events → log OR)</span>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
           <select class="aos-select" id="aos-m-model">
             <option value="random_dl" ${ps.metaModel === 'random_dl' ? 'selected' : ''}>DerSimonian–Laird Random-Effects</option>
             <option value="fixed_iv" ${ps.metaModel === 'fixed_iv' ? 'selected' : ''}>Inverse-Variance Fixed-Effect</option>
           </select>
-          <button class="aos-btn aos-btn-sm" id="aos-m-import-vault" title="Read effect sizes you typed into the Synthesis Matrix (for example “g = 0.45, SE = 0.12” or “r = .32, n = 120”). Papers without one are skipped, never guessed.">+ Import from Synthesis Matrix</button>
+          ${isRandom ? html`<select class="aos-select" id="aos-m-ci" aria-label="Confidence interval method">
+            <option value="z" ${hk ? '' : 'selected'}>Wald z CI</option>
+            <option value="hk" ${hk ? 'selected' : ''}>Knapp–Hartung t CI</option>
+          </select>` : ''}
+          <button class="aos-btn aos-btn-sm" id="aos-m-import-vault" title="Read effect sizes you typed into the Synthesis Matrix (for example “g = 0.45, SE = 0.12” or “r = .32, n = 120”). Papers without one are skipped, never guessed.${hasSamples ? ' The sample studies are removed first.' : ''}">${hasSamples ? 'Replace samples with Synthesis Matrix studies' : '+ Import from Synthesis Matrix'}</button>
           <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-m-add">+ Add Study</button>
         </div>
       </div>
@@ -69,17 +106,23 @@ export function renderMetaAnalysisTab(
                 return html`<tr>
                   <td><input type="checkbox" data-ms-inc="${idx}" ${st.included ? 'checked' : ''} aria-label="Use this study in the analysis"/></td>
                   <td><input class="aos-input" style="width:115px;padding:2px 5px;" data-ms-lbl="${idx}" value="${st.studyLabel}" placeholder="Author" aria-label="Study author" title="${st.source ?? ''}"/></td>
-                  <td><input type="number" class="aos-input" style="width:64px;padding:2px 5px;" data-ms-yr="${idx}" value="${st.year}" aria-label="Study year"/></td>
+                  <td><input type="number" class="aos-input" style="width:64px;padding:2px 5px;" data-ms-yr="${idx}" value="${st.year > 0 ? String(st.year) : ''}" placeholder="n.d." aria-label="Study year (blank if unknown)"/></td>
                   <td><input class="aos-input" style="width:96px;padding:2px 5px;" data-ms-sub="${idx}" value="${st.subgroup}" placeholder="None" aria-label="Subgroup" list="aos-m-subgroups"/></td>
                   <td>
                     <select class="aos-select" style="padding:2px 4px;" data-ms-mode="${idx}">
                       <option value="direct" ${st.inputMode === 'direct' ? 'selected' : ''}>Direct (yi, SE)</option>
                       <option value="raw_means" ${st.inputMode === 'raw_means' ? 'selected' : ''}>Raw → Hedges’ g</option>
+                      <option value="binary_2x2" ${st.inputMode === 'binary_2x2' ? 'selected' : ''}>2×2 events → log OR</option>
                     </select>
                   </td>
                   <td>
                     ${
-                      st.inputMode === 'direct'
+                      st.inputMode === 'binary_2x2'
+                        ? html`T events/total: <input type="number" min="0" step="1" class="aos-input" style="width:54px;padding:2px;" data-ms-num="e1" data-ms-i="${idx}" value="${st.e1 ?? 0}" aria-label="Treatment events"/>
+                           / <input type="number" min="1" step="1" class="aos-input" style="width:54px;padding:2px;" data-ms-num="n1" data-ms-i="${idx}" value="${st.n1}" aria-label="Treatment total"/>
+                           C: <input type="number" min="0" step="1" class="aos-input" style="width:54px;padding:2px;" data-ms-num="e2" data-ms-i="${idx}" value="${st.e2 ?? 0}" aria-label="Control events"/>
+                           / <input type="number" min="1" step="1" class="aos-input" style="width:54px;padding:2px;" data-ms-num="n2" data-ms-i="${idx}" value="${st.n2}" aria-label="Control total"/>`
+                        : st.inputMode === 'direct'
                         ? html`yi: <input type="number" step="0.01" class="aos-input" style="width:68px;padding:2px 4px;" data-ms-num="yi" data-ms-i="${idx}" value="${st.yi}"/>
                            SE: <input type="number" step="0.01" class="aos-input" style="width:68px;padding:2px 4px;" data-ms-num="sei" data-ms-i="${idx}" value="${st.sei}"/>`
                         : html`T(M,SD,N): <input type="number" step="0.1" class="aos-input" style="width:54px;padding:2px;" data-ms-num="m1" data-ms-i="${idx}" value="${st.m1}"/>
@@ -182,30 +225,58 @@ export function renderMetaAnalysisTab(
       };
     });
     const plan = planMatrixImport(papers);
-    const existing = new Set(ps.metaStudies.map((m) => m.source ?? '').filter(Boolean));
-    let added = 0;
+    if (!plan.family || plan.rows.length === 0) {
+      ctx.onToast(`No effect sizes with an SE, CI or sample size were found in the Synthesis Matrix${plan.missing.length ? ` (${plan.missing.length} paper${plan.missing.length === 1 ? '' : 's'} checked)` : ''}. Nothing was changed.`);
+      return;
+    }
+    // Sample rows never mix with real studies: they are removed before anything is added.
+    const removedSamples = hasSamples ? ps.metaStudies.filter(isSampleStudy).length : 0;
+    const kept = hasSamples ? ps.metaStudies.filter((m) => !isSampleStudy(m)) : ps.metaStudies;
+    const own = ownRowsScale(kept, ps.metaMeasureLabel);
+    if (own && own !== 'unknown' && own !== plan.family) {
+      ctx.onToast(`Not imported: your table holds ${own === 'mixed' ? 'rows on more than one scale' : `${own} rows`}, and the Synthesis Matrix studies are ${plan.family}. Pooling them would mix scales.`);
+      return;
+    }
+    // Hand-typed direct rows have no known scale, so imported rows arrive unticked for the user to check.
+    const tick = own !== 'unknown';
+    const existing = new Set(kept.map((m) => m.source ?? '').filter(Boolean));
+    const added: MetaStudyRow[] = [];
     for (const r of plan.rows) {
       const source = `Synthesis Matrix · ${r.column} (@${ctx.docs.find((d) => d.id === r.docId)?.citekey ?? r.docId}): “${r.effect.match.slice(0, 120)}” · ${r.effect.how}`;
       if (existing.has(source)) continue;
-      ps.metaStudies.push({
-        id: uid('ms'), studyLabel: r.label, year: r.year ?? new Date().getFullYear(), subgroup: '', included: true,
+      added.push({
+        id: uid('ms'), studyLabel: r.label, year: r.year ?? 0, subgroup: '', included: tick,
         inputMode: 'direct', yi: Number(r.effect.yi.toFixed(4)), sei: Number(r.effect.sei.toFixed(4)),
         m1: 0, sd1: 0, n1: 0, m2: 0, sd2: 0, n2: 0, source,
       });
-      added++;
     }
-    if (added > 0 && plan.family && ps.metaStudies.length === added) ps.metaMeasureLabel = plan.family === 'SMD' ? 'SMD (g)' : plan.family;
+    if (added.length === 0 && removedSamples === 0) {
+      ctx.onToast('Every effect size in the Synthesis Matrix is already in the table.');
+      return;
+    }
+    ps.metaStudies = [...kept, ...added];
+    if (own !== 'unknown') {
+      ps.metaMeasureLabel = MEASURE_LABEL[plan.family];
+      ps.metaNullValue = 0;
+    }
     saveState(state);
     rerenderAll();
-    const parts = [`Imported ${added} stud${added === 1 ? 'y' : 'ies'}${plan.family ? ` (${plan.family})` : ''} from the Synthesis Matrix.`];
+    const parts = [`Imported ${added.length} stud${added.length === 1 ? 'y' : 'ies'} (${plan.family}) from the Synthesis Matrix.`];
+    if (removedSamples) parts.push(`Removed the ${removedSamples} sample studies first.`);
+    if (!tick) parts.push(`They are unticked because your own rows are on “${ps.metaMeasureLabel}”: tick each one once you have checked it is on the same scale.`);
     if (plan.missing.length) parts.push(`${plan.missing.length} paper${plan.missing.length === 1 ? ' has' : 's have'} no effect size with an SE, CI or sample size in the matrix.`);
     if (plan.otherScale.length) parts.push(`${plan.otherScale.length} on another scale ${plan.otherScale.length === 1 ? 'was' : 'were'} left out: ${plan.otherScale.slice(0, 3).join(', ')}.`);
     ctx.onToast(parts.join(' '));
   });
+  stage.querySelector<HTMLSelectElement>('#aos-m-ci')?.addEventListener('change', (e) => {
+    ps.metaCi = (e.target as HTMLSelectElement).value === 'hk' ? 'hk' : 'z';
+    saveState(state);
+    rerenderAll();
+  });
   stage.querySelector<HTMLButtonElement>('#aos-m-add')?.addEventListener('click', () => {
     // A blank row stays out of the analysis until its numbers are filled in.
     ps.metaStudies.push({
-      id: uid('ms'), studyLabel: '', year: new Date().getFullYear(), subgroup: '',
+      id: uid('ms'), studyLabel: '', year: 0, subgroup: '',
       included: false, inputMode: 'direct', yi: 0, sei: 0, m1: 0, sd1: 0, n1: 0, m2: 0, sd2: 0, n2: 0,
     });
     saveState(state);
@@ -225,7 +296,13 @@ export function renderMetaAnalysisTab(
       saveState(state);
       rerenderAll();
       if (s.included && !isMetaStudyComplete(s)) {
-        ctx.onToast(s.inputMode === 'direct' ? 'This study needs an SE above 0 before it counts in the analysis.' : 'This study needs both group sizes (2 or more) and SDs before it counts in the analysis.');
+        ctx.onToast(
+          s.inputMode === 'direct'
+            ? 'This study needs an SE above 0 before it counts in the analysis.'
+            : s.inputMode === 'binary_2x2'
+              ? 'This study needs whole-number events no larger than each arm’s total, with events in at least one arm (and non-events in at least one), before it counts.'
+              : 'This study needs both group sizes (2 or more) and SDs before it counts in the analysis.'
+        );
       }
     });
   });
@@ -238,19 +315,19 @@ export function renderMetaAnalysisTab(
   stage.querySelectorAll<HTMLInputElement>('[data-ms-yr]').forEach((inp) => {
     inp.addEventListener('change', () => {
       const s = ps.metaStudies[Number(inp.dataset.msYr)];
-      if (s) { s.year = Number(inp.value) || 2025; saveState(state); rerenderAll(); }
+      if (s) { s.year = yearOrZero(inp.value); saveState(state); rerenderAll(); }
     });
   });
   stage.querySelectorAll<HTMLSelectElement>('[data-ms-mode]').forEach((sel) => {
     sel.addEventListener('change', () => {
       const s = ps.metaStudies[Number(sel.dataset.msMode)];
-      if (s) { s.inputMode = sel.value as 'direct' | 'raw_means'; saveState(state); rerenderAll(); }
+      if (s) { s.inputMode = sel.value === 'raw_means' || sel.value === 'binary_2x2' ? sel.value : 'direct'; saveState(state); rerenderAll(); }
     });
   });
   stage.querySelectorAll<HTMLInputElement>('[data-ms-num]').forEach((inp) => {
     inp.addEventListener('change', () => {
       const s = ps.metaStudies[Number(inp.dataset.msI)];
-      const f = inp.dataset.msNum as 'yi' | 'sei' | 'm1' | 'sd1' | 'n1' | 'm2' | 'sd2' | 'n2';
+      const f = inp.dataset.msNum as 'yi' | 'sei' | 'm1' | 'sd1' | 'n1' | 'm2' | 'sd2' | 'n2' | 'e1' | 'e2';
       if (s && f) {
         s[f] = Number(inp.value) || 0;
         saveState(state);
@@ -274,22 +351,22 @@ export function renderMetaAnalysisTab(
     downloadSvgAsPng(forestSvg, 'meta_forest_plot.png', ctx.onToast);
   });
   stage.querySelector<HTMLButtonElement>('#aos-m-push-forest')?.addEventListener('click', () => {
-    const n = pushFigureToSlides(state, {
+    const pushed = pushFigureToSlides(state, {
       svg: forestSvg,
       title: 'Forest plot',
       caption: `Pooled ${ps.metaMeasureLabel} = ${fmtNum(meta.pooled, 2)} [95% CI ${fmtNum(meta.ciLow, 2)}, ${fmtNum(meta.ciHigh, 2)}], k = ${meta.k}, ${modelLabel}`,
     });
     saveState(state);
-    ctx.onToast(`Added the forest plot to Impress as slide ${n} and to the poster.`);
+    ctx.onToast(figurePushMessage('the forest plot', pushed));
   });
   stage.querySelector<HTMLButtonElement>('#aos-m-push-funnel')?.addEventListener('click', () => {
-    const n = pushFigureToSlides(state, {
+    const pushed = pushFigureToSlides(state, {
       svg: funnelSvg,
       title: 'Contour-enhanced funnel plot',
       caption: `Egger test: t = ${fmtNum(meta.eggerT, 2)}, p ${fmtP(meta.eggerP)}, k = ${meta.k}`,
     });
     saveState(state);
-    ctx.onToast(`Added the funnel plot to Impress as slide ${n} and to the poster.`);
+    ctx.onToast(figurePushMessage('the funnel plot', pushed));
   });
   stage.querySelector<HTMLButtonElement>('#aos-m-dl-funnel')?.addEventListener('click', () => {
     triggerBlobDownload('contour_funnel_plot.svg', funnelSvg, 'image/svg+xml;charset=utf-8');

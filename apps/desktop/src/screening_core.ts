@@ -36,7 +36,8 @@ export function screeningKeyAction(key: string): ScreeningKeyAction | null {
 }
 
 export interface ScreeningTally {
-  screened: number;
+  /** Every record in the screening pool, decided or not. */
+  records: number;
   included: number;
   excluded: number;
   maybe: number;
@@ -61,7 +62,7 @@ export function summarizeScreening(pool: ScreeningDoc[]): ScreeningTally {
     }
   }
   return {
-    screened: pool.length,
+    records: pool.length,
     included,
     excluded,
     maybe,
@@ -71,9 +72,18 @@ export function summarizeScreening(pool: ScreeningDoc[]): ScreeningTally {
   };
 }
 
+/**
+ * Quotes a CSV cell. A cell starting with = + - @ (or a tab/CR) gets a leading apostrophe so
+ * spreadsheets show it as text instead of running it as a formula.
+ */
+export function csvCell(s: string): string {
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return `"${safe.replaceAll('"', '""')}"`;
+}
+
 /** CSV of every record with its decision and reason. */
 export function screeningCsv(pool: ScreeningDoc[]): string {
-  const q = (s: string) => `"${s.replaceAll('"', '""')}"`;
+  const q = csvCell;
   const label = (d: ScreeningDoc) => (d.decision === 1 ? 'include' : d.decision === -1 ? 'exclude' : d.decision === 2 ? 'maybe' : 'unscreened');
   return [
     'id,title,year,venue,score,decision,reason',

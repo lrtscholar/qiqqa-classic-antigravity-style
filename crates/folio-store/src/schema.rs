@@ -258,7 +258,7 @@ CREATE TABLE IF NOT EXISTS review_projects (
 CREATE TABLE IF NOT EXISTS review_decisions (
     project_id      TEXT NOT NULL REFERENCES review_projects(id) ON DELETE CASCADE,
     doc_id          TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-    decision        INTEGER NOT NULL CHECK (decision IN (-1, 0, 1, 2)),
+    decision        INTEGER NOT NULL CHECK (decision IN (-1, 0, 1)),
     predicted_score REAL NOT NULL DEFAULT 0.5,
     decided_at_ms   INTEGER,
     reason          TEXT NOT NULL DEFAULT '',

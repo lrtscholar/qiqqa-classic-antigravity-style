@@ -2,7 +2,7 @@
 // the Reader highlights that ground each concept, NVivo/ATLAS.ti style: tag a highlight with the
 // concept name (or "code:<name>") in the Reader, or link it here; counts per paper come from the links.
 import { triggerBlobDownload } from './office_download';
-import { saveState } from './office_state';
+import { isSampleContent, saveState } from './office_state';
 import type { AcademicOfficeStatsCtx, AxialCodeRow, GioiaEvidence, OfficeStatsPersistedState } from './office_types';
 import { uid } from './office_util';
 import { html, setHtml } from './html_util';
@@ -94,6 +94,11 @@ export function renderGioiaCard(host: HTMLElement, state: OfficeStatsPersistedSt
           ? `${highlights.length} highlight${highlights.length === 1 ? '' : 's'} in your library. Tag a highlight in the Reader with a concept's name to code it.`
           : 'Reader highlights are not available here.'
       }</div>
+      ${
+        isSampleContent() && ps.axialRows.some((r) => r.caseHits.some((h) => h > 0) && !(r.evidence ?? []).length)
+          ? html`<div class="aos-muted" id="aos-ax-sample-note" role="note" style="margin-bottom:6px;"><strong>Sample counts.</strong> The case columns and counts are made-up examples, not coding from your library. “Count by paper” replaces them with counts of the quotes you link.</div>`
+          : ''
+      }
       <div style="overflow-x:auto;">
         <table class="aos-table">
           <thead>

@@ -53,6 +53,17 @@ pub struct StudioStore {
     conn: Connection,
 }
 
+impl StoreError {
+    /// True when SQLite refused a row (CHECK, NOT NULL, UNIQUE or FOREIGN KEY constraint).
+    pub fn is_constraint_violation(&self) -> bool {
+        matches!(
+            self,
+            StoreError::Sqlite(rusqlite::Error::SqliteFailure(f, _))
+                if f.code == rusqlite::ErrorCode::ConstraintViolation
+        )
+    }
+}
+
 impl StudioStore {
     /// Opens (or creates) a WAL-mode SQLite database on disk.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
@@ -80,7 +91,6 @@ impl StudioStore {
              PRAGMA busy_timeout = 5000;",
         )?;
         conn.execute_batch(SCHEMA_SQL)?;
-        migrate_review_decisions_allow_maybe(&conn)?;
         Ok(Self { conn })
     }
 
@@ -130,87 +140,9 @@ impl StudioStore {
     }
 }
 
-/// Databases created before screening had "Maybe" only allow decisions -1, 0 and 1. SQLite
-/// cannot alter a CHECK constraint, so the table is rebuilt (rows copied) in one transaction.
-fn migrate_review_decisions_allow_maybe(conn: &Connection) -> Result<()> {
-    let sql: Option<String> = conn
-        .query_row(
-            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'review_decisions'",
-            [],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let Some(sql) = sql else { return Ok(()) };
-    if !sql.contains("IN (-1, 0, 1))") {
-        return Ok(());
-    }
-    // SQLite's table-rebuild procedure: foreign keys off (outside the transaction), rebuild, back on.
-    conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
-    let rebuilt = conn.execute_batch(
-        "BEGIN IMMEDIATE;
-         CREATE TABLE review_decisions_v2 (
-             project_id      TEXT NOT NULL REFERENCES review_projects(id) ON DELETE CASCADE,
-             doc_id          TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-             decision        INTEGER NOT NULL CHECK (decision IN (-1, 0, 1, 2)),
-             predicted_score REAL NOT NULL DEFAULT 0.5,
-             decided_at_ms   INTEGER,
-             reason          TEXT NOT NULL DEFAULT '',
-             PRIMARY KEY (project_id, doc_id)
-         ) WITHOUT ROWID;
-         INSERT INTO review_decisions_v2 (project_id, doc_id, decision, predicted_score, decided_at_ms, reason)
-             SELECT project_id, doc_id, decision, predicted_score, decided_at_ms, reason FROM review_decisions;
-         DROP TABLE review_decisions;
-         ALTER TABLE review_decisions_v2 RENAME TO review_decisions;
-         CREATE INDEX IF NOT EXISTS idx_review_queue ON review_decisions(project_id, decision, predicted_score DESC);
-         COMMIT;",
-    );
-    if rebuilt.is_err() {
-        let _ = conn.execute_batch("ROLLBACK;");
-    }
-    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
-    rebuilt?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn old_review_decisions_table_is_rebuilt_to_allow_maybe_without_losing_rows() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("old.db");
-        {
-            let conn = Connection::open(&path).unwrap();
-            let old_schema = SCHEMA_SQL.replace(
-                "CHECK (decision IN (-1, 0, 1, 2))",
-                "CHECK (decision IN (-1, 0, 1))",
-            );
-            conn.execute_batch(&old_schema).unwrap();
-            conn.execute_batch(
-                "PRAGMA foreign_keys = OFF;
-                 INSERT INTO review_projects (id, library_id, name, created_at_ms) VALUES ('p', 'l', 'n', 1);
-                 INSERT INTO review_decisions (project_id, doc_id, decision, predicted_score, decided_at_ms, reason)
-                     VALUES ('p', 'd1', -1, 0.3, 5, 'Wrong population');",
-            )
-            .unwrap();
-            assert!(conn
-                .execute("INSERT INTO review_decisions (project_id, doc_id, decision) VALUES ('p', 'd2', 2)", [])
-                .is_err());
-        }
-        let store = StudioStore::open(&path).unwrap();
-        let rows = store.list_review_decisions("p").unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].reason, "Wrong population");
-        store
-            .connection()
-            .execute_batch("PRAGMA foreign_keys = OFF; INSERT INTO review_decisions (project_id, doc_id, decision) VALUES ('p', 'd2', 2);")
-            .unwrap();
-        // Opening again is a no-op.
-        drop(store);
-        let again = StudioStore::open(&path).unwrap();
-        assert_eq!(again.list_review_decisions("p").unwrap().len(), 2);
-    }
 
     #[test]
     fn suite_state_roundtrip_dedup_and_prune() {

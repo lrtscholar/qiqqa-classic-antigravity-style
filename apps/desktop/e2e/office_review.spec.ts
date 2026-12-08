@@ -95,6 +95,32 @@ test('Meta-analysis: blank study rows, subgroups and Q between, figure to a new 
   const count = await page.locator('[data-ms-lbl]').count();
   await page.locator('#aos-m-import-vault').click();
   await expect(page.locator('[data-ms-lbl]')).toHaveCount(count);
+
+  // A new row has no invented year.
+  await expect(page.locator('[data-ms-yr]').last()).toHaveValue('');
+  await expect(page.locator('[data-ms-yr]').last()).toHaveAttribute('placeholder', 'n.d.');
+
+  // Knapp–Hartung switches the overall test to t(k − 1); fixed effect drops the prediction interval.
+  await page.locator('#aos-m-ci').selectOption('hk');
+  await expect(page.locator('.aos-kpi-strip')).toContainText(/t\(\d+\) = /);
+  await expect(page.locator('.aos-kpi-strip')).toContainText('Prediction Interval');
+  await page.locator('#aos-m-model').selectOption('fixed_iv');
+  await expect(page.locator('.aos-kpi-strip')).not.toContainText('Prediction Interval');
+  await expect(page.locator('#aos-m-ci')).toHaveCount(0);
+
+  // A 2×2 row next to SMD rows is refused rather than pooled on a mixed scale.
+  await page.locator('[data-ms-mode]').last().selectOption('binary_2x2');
+  const fill = async (f: string, v: string) => {
+    const box = page.locator(`[data-ms-num="${f}"]`).last();
+    await box.fill(v);
+    await box.press('Tab');
+  };
+  await fill('e1', '12');
+  await fill('n1', '100');
+  await fill('e2', '20');
+  await fill('n2', '100');
+  await page.locator('[data-ms-inc]').last().check();
+  await expect(page.locator('#aos-m-scale-conflict')).toContainText('Not pooled');
   expect(pageErrors).toEqual([]);
 });
 
@@ -119,7 +145,8 @@ test('Screening: Maybe, exclusion reasons by key, and undo', async ({ page, page
   await expect(card).toBeVisible();
   const title = async () => (await card.locator('h2').textContent()) ?? '';
   const first = await title();
-  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  // Keys only count while the card has focus (it takes focus when the view opens).
+  await expect(card).toBeFocused();
   await page.keyboard.press('m');
   await expect(page.getByText(/Maybe pile \(1\)/)).toBeVisible();
   const second = await title();
@@ -128,6 +155,12 @@ test('Screening: Maybe, exclusion reasons by key, and undo', async ({ page, page
   await expect(page.getByText(/Wrong population: 1/)).toBeVisible();
   await page.keyboard.press('u');
   await expect(page.getByText(/Wrong population: 1/)).toHaveCount(0);
+  expect(await title()).toBe(second);
+  // With focus elsewhere, the same keys do nothing.
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press('m');
+  await expect(page.getByText(/Maybe pile \(1\)/)).toBeVisible();
   expect(await title()).toBe(second);
   expect(pageErrors).toEqual([]);
 });
