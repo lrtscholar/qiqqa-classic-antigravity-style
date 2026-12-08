@@ -584,6 +584,36 @@ impl StudioStore {
         Ok(ids)
     }
 
+    /// True when `hlc` is later than the last recorded add/remove of this manual tag.
+    pub fn tag_change_is_newer(&self, doc_id: &str, tag_name: &str, hlc: &str) -> Result<bool> {
+        let last: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT hlc FROM tag_membership_clock WHERE doc_id = ?1 AND tag_name = ?2",
+                params![doc_id, tag_name.trim()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(last.is_none_or(|l| hlc > l.as_str()))
+    }
+
+    /// Records an add (`present`) or removal of a manual tag at `hlc`, if it is the latest.
+    pub fn record_tag_change(
+        &self,
+        doc_id: &str,
+        tag_name: &str,
+        hlc: &str,
+        present: bool,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO tag_membership_clock (doc_id, tag_name, hlc, present) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(doc_id, tag_name) DO UPDATE SET hlc = excluded.hlc, present = excluded.present
+             WHERE excluded.hlc > tag_membership_clock.hlc",
+            params![doc_id, tag_name.trim(), hlc, i32::from(present)],
+        )?;
+        Ok(())
+    }
+
     /// Removes a manual tag from a document (the tag itself stays for other documents).
     pub fn remove_document_tag(&self, doc_id: &str, tag_name: &str) -> Result<usize> {
         let n = self.conn.execute(

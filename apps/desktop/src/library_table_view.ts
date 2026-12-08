@@ -5,7 +5,7 @@
 
 import type { DocRecord } from './bridge';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
-import { html, type SafeHtml } from './html_util';
+import { html, rawHtml, type SafeHtml } from './html_util';
 import type { QiqqaSortField } from './qiqqa_library_filters';
 import { LIBRARY_COLUMNS, type LibraryColumnId, type LibraryViewPrefs } from './library_view_prefs';
 
@@ -122,7 +122,7 @@ export function renderLibraryTableHtml(opts: {
         ${opts.rows.slice(win.start, win.end).map(({ doc: d }, i) => {
           const ex = opts.getExtra(d);
           const sel = d.id === opts.selectedId;
-          return html`<tr class="q-cat-item q-lib-row ${sel ? 'selected' : ''}" data-cat-id="${d.id}" draggable="true" aria-current="${sel ? 'true' : 'false'}" aria-rowindex="${win.start + i + 2}"
+          return html`<tr class="q-cat-item q-lib-row ${sel ? 'selected' : ''}" data-cat-id="${d.id}" draggable="true" ${sel ? rawHtml('aria-current="true"') : ''} aria-rowindex="${win.start + i + 2}"
               style="${ex.colour ? `box-shadow: inset 4px 0 0 ${ex.colour};` : ''}">
             <td class="q-lib-td-chk"><label class="q-chk-hit"><input type="checkbox" data-cat-chk="${d.id}" ${opts.checked.has(d.id) ? 'checked' : ''} aria-label="Select ${d.title}" /></label></td>
             ${cols.map((c) => html`<td class="q-lib-td q-lib-td-${c.id}">${cell(c.id, d, ex)}</td>`)}

@@ -212,10 +212,10 @@ pub fn replay_ops_into_store(
             .into_iter()
             .map(|(dev, path)| (ext_watermark_key(&dev), path)),
     );
-    let mut all_ops: Vec<OpLogEntry> = Vec::new();
-    let mut updated_watermarks: Vec<(String, u64, String)> = Vec::new();
+    let mut all_ops: Vec<(usize, OpLogEntry)> = Vec::new();
+    let mut updated_watermarks: Vec<(usize, u64, String)> = Vec::new();
 
-    for (dev_id, path) in &logs {
+    for (idx, (dev_id, path)) in logs.iter().enumerate() {
         let (last_offset, last_hlc) = store.get_sync_watermark(dev_id)?;
         let (entries, new_offset) = ops_dir.read_frames_from(path, last_offset)?;
         if !entries.is_empty() {
@@ -224,29 +224,59 @@ pub fn replay_ops_into_store(
                 .map(|e| e.hlc.to_sortable_string())
                 .max()
                 .unwrap_or(last_hlc);
-            updated_watermarks.push((dev_id.clone(), new_offset, max_hlc));
-            all_ops.extend(entries);
+            updated_watermarks.push((idx, new_offset, max_hlc));
+            all_ops.extend(entries.into_iter().map(|e| (idx, e)));
         }
     }
 
     // Total deterministic HLC order guarantees identical materialized state on every device.
-    all_ops.sort_by(|a, b| a.hlc.cmp(&b.hlc));
+    all_ops.sort_by(|a, b| a.1.hlc.cmp(&b.1.hlc));
 
+    // A shared folder can deliver a device's extension log before its core log. An extension
+    // op whose document hasn't arrived yet holds its log back: the rest of that log waits and
+    // its watermark stays put, so the next pass (with the document present) applies it. Ops
+    // already applied from a held log are applied again then, which is harmless: every op is
+    // an idempotent upsert or a last-writer-wins tag change.
+    let mut held: std::collections::HashSet<usize> = std::collections::HashSet::new();
     let mut latest_hlc = None;
-    for op in &all_ops {
+    let mut applied = 0;
+    for (idx, op) in &all_ops {
+        if held.contains(idx) {
+            continue;
+        }
+        if *idx >= core_count && !ext_op_ready(store, op)? {
+            held.insert(*idx);
+            continue;
+        }
         clock.observe(&op.hlc);
         apply_op(store, op)?;
+        applied += 1;
         latest_hlc = Some(op.hlc.to_sortable_string());
     }
 
-    for (dev_id, offset, max_hlc) in updated_watermarks {
-        store.set_sync_watermark(&dev_id, offset, &max_hlc)?;
+    for (idx, offset, max_hlc) in updated_watermarks {
+        if !held.contains(&idx) {
+            store.set_sync_watermark(&logs[idx].0, offset, &max_hlc)?;
+        }
     }
 
     Ok(SyncReport {
         devices_scanned: core_count,
-        ops_applied: all_ops.len(),
+        ops_applied: applied,
         latest_hlc,
+    })
+}
+
+/// Whether an extension op's document is already here (see the hold-back in replay).
+fn ext_op_ready(store: &StudioStore, op: &OpLogEntry) -> Result<bool> {
+    let doc = match &op.payload {
+        OpPayload::RemoveTag { doc_id, .. } => Some(doc_id.as_str()),
+        OpPayload::UpsertInkNotebook(nb) => nb.attached_doc_id.as_deref(),
+        _ => None,
+    };
+    Ok(match doc {
+        Some(id) => store.get_document(id)?.is_some(),
+        None => true,
     })
 }
 
@@ -267,10 +297,22 @@ pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
             kind,
             score,
         } => {
-            store.add_document_tag(&op.library_id, doc_id, name, *kind, *score)?;
+            // Manual tags are last-writer-wins by HLC against removals, whatever order the
+            // logs arrive in.
+            let hlc = op.hlc.to_sortable_string();
+            if *kind != folio_model::TagKind::Manual {
+                store.add_document_tag(&op.library_id, doc_id, name, *kind, *score)?;
+            } else if store.tag_change_is_newer(doc_id, name, &hlc)? {
+                store.add_document_tag(&op.library_id, doc_id, name, *kind, *score)?;
+                store.record_tag_change(doc_id, name, &hlc, true)?;
+            }
         }
         OpPayload::RemoveTag { doc_id, name } => {
-            store.remove_document_tag(doc_id, name)?;
+            let hlc = op.hlc.to_sortable_string();
+            if store.tag_change_is_newer(doc_id, name, &hlc)? {
+                store.remove_document_tag(doc_id, name)?;
+                store.record_tag_change(doc_id, name, &hlc, false)?;
+            }
         }
         OpPayload::UpsertAnchor(a) => store.upsert_anchor(a)?,
         OpPayload::UpsertAnnotation(a) => store.upsert_annotation(a)?,
@@ -282,7 +324,8 @@ pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
         OpPayload::RecordReviewLog(l) => store.insert_srs_review_log(l)?,
         OpPayload::UpsertCitationEdge(e) => store.upsert_citation_edge(e)?,
         OpPayload::RecordScreeningDecision(d) => store.upsert_review_decision(d)?,
-        OpPayload::UpsertInkNotebook(nb) => store.upsert_notebook(nb)?,
+        // Ink strokes don't sync yet, so only a notebook this device already has is updated.
+        OpPayload::UpsertInkNotebook(nb) => store.update_notebook_if_present(nb)?,
         // Written by a newer build; nothing this build can apply.
         OpPayload::Unknown => {}
     }

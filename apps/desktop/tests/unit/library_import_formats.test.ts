@@ -221,6 +221,9 @@ test('BibTeX writer keeps balanced case-protecting braces; EndNote XML drops for
   assert.equal(balanceBraces('The {DNA} of {Trust}'), 'The {DNA} of {Trust}');
   assert.equal(balanceBraces('Broken } and { open'), 'Broken  and  open');
   assert.equal(balanceBraces('{{nested}} ok'), '{{nested}} ok');
+  assert.equal(balanceBraces('Set \\{x\\} and {Y}'), 'Set \\{x\\} and {Y}');
+  assert.equal(balanceBraces('Lone \\} stays'), 'Lone \\} stays');
+  assert.equal(balanceBraces('ends with \\'), 'ends with ');
   const bib = recordToBibtex({ title: 'The {DNA} of trust}', authors: [], year: 2020, venue: '', doi: '', abstract_text: '' }, 'k');
   assert.match(bib, /title = \{The \{DNA\} of trust\},/);
   const xml = recordsToEndnoteXml([{ title: 'Bad\u0001 char\u000b here', authors: [], year: null, venue: '', doi: '', abstract_text: 'tab\tand\nnewline' }]);

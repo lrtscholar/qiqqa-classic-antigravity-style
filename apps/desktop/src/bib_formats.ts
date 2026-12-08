@@ -544,8 +544,16 @@ export function recordsToEndnoteXml(records: ParsedBibRecord[]): string {
 export function balanceBraces(s: string): string {
   const out: string[] = [];
   const open: number[] = [];
+  let escaped = false;
   for (const ch of s) {
-    if (ch === '{') {
+    // An escaped brace (\{ or \}) is literal text, not grouping.
+    if (escaped) {
+      out.push(ch);
+      escaped = false;
+    } else if (ch === '\\') {
+      out.push(ch);
+      escaped = true;
+    } else if (ch === '{') {
       open.push(out.length);
       out.push(ch);
     } else if (ch === '}') {
@@ -556,6 +564,8 @@ export function balanceBraces(s: string): string {
     } else out.push(ch);
   }
   for (const i of open) out[i] = '';
+  // A trailing lone backslash would escape the field's closing brace.
+  if (escaped) out.pop();
   return out.join('');
 }
 

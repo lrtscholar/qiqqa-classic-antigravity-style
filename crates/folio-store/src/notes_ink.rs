@@ -70,6 +70,26 @@ impl StudioStore {
         Ok(())
     }
 
+    /// Updates a notebook's record (attached document, title, template) only if it is already
+    /// here (ink strokes don't sync yet, so a notebook can't be created from a peer).
+    pub fn update_notebook_if_present(&self, nb: &InkNotebook) -> Result<()> {
+        let tpl = serde_json::to_string(&nb.template)?;
+        self.conn.execute(
+            "UPDATE ink_notebooks SET attached_doc_id = ?2, title = ?3, template_json = ?4,
+                modified_at_ms = ?5, deleted_hlc = ?6
+             WHERE id = ?1",
+            params![
+                nb.id,
+                nb.attached_doc_id,
+                nb.title,
+                tpl,
+                nb.modified_at_ms,
+                nb.deleted_hlc
+            ],
+        )?;
+        Ok(())
+    }
+
     pub fn list_notebooks(&self, library_id: &str) -> Result<Vec<InkNotebook>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, library_id, attached_doc_id, title, paper_mode, template_json, created_at_ms, modified_at_ms, deleted_hlc

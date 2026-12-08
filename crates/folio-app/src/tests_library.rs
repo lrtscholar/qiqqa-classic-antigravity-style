@@ -450,12 +450,16 @@ fn merge_moves_ink_notebooks_with_the_file_and_syncs_them() {
         deleted_hlc: None,
     };
     engine.store().upsert_notebook(&nb).unwrap();
-    let out = engine.merge_duplicate_into(&keep.id, &copy).unwrap();
-    assert_eq!(out.ink_notebooks_moved, 1);
-    assert_eq!(out.ink_notebooks_left, 0);
+    // A peer that already has both papers and the notebook (ink itself doesn't sync yet, so
+    // the notebook got there some other way, e.g. a vault copy).
     let peer = StudioStore::open_in_memory().unwrap();
     let ops = folio_sync::OpLogDir::open(dir.path()).unwrap();
     let mut clock = HlcClock::new("DEV_PEER");
+    folio_sync::replay_ops_into_store(&ops, &peer, &mut clock).unwrap();
+    peer.upsert_notebook(&nb).unwrap();
+    let out = engine.merge_duplicate_into(&keep.id, &copy).unwrap();
+    assert_eq!(out.ink_notebooks_moved, 1);
+    assert_eq!(out.ink_notebooks_left, 0);
     folio_sync::replay_ops_into_store(&ops, &peer, &mut clock).unwrap();
     let moved = peer
         .list_notebooks(&lib)
@@ -490,5 +494,40 @@ fn merge_refuses_deleted_records_and_other_libraries() {
             .unwrap()
             .deleted_hlc
             .is_none()
+    );
+}
+
+#[test]
+fn a_local_tag_add_is_not_undone_by_an_older_removal_from_another_device() {
+    let (dir, mut engine, lib) = engine();
+    let doc = engine
+        .create_vanilla_reference(&lib, "Tagged", "Lee, A.", Some(2011), "", None, "")
+        .unwrap();
+    // Another device removed "theory" a moment ago...
+    let other = folio_sync::OpLogDir::open(dir.path()).unwrap();
+    let mut their_clock = HlcClock::new("DEV_OTHER");
+    let old_removal = OpLogEntry {
+        hlc: their_clock.tick(),
+        library_id: lib.clone(),
+        payload: OpPayload::RemoveTag {
+            doc_id: doc.id.clone(),
+            name: "theory".into(),
+        },
+    };
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    // ...then this device tags the paper, before that removal has synced here.
+    engine
+        .update_document_meta(&doc.id, "Unread", 0, false, &["theory".into()])
+        .unwrap();
+    other.append_batch("DEV_OTHER", &[old_removal]).unwrap();
+    let mut clock = HlcClock::new("DEV_LOCAL_REPLAY");
+    folio_sync::replay_ops_into_store(&other, engine.store(), &mut clock).unwrap();
+    assert!(
+        engine
+            .store()
+            .list_document_tags(&doc.id)
+            .unwrap()
+            .iter()
+            .any(|(n, _, _)| n == "theory")
     );
 }

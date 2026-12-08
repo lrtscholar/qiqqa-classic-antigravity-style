@@ -97,6 +97,14 @@ impl StudioEngine {
             .store
             .get_document(doc_id)?
             .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
+        let had: std::collections::HashSet<String> = self
+            .store
+            .list_document_tags(doc_id)?
+            .into_iter()
+            .filter(|(_, k, _)| *k == TagKind::Manual)
+            .map(|(n, _, _)| n)
+            .collect();
+        let mut ops = vec![OpPayload::UpsertDocument(Box::new(doc.clone()))];
         for t in add_tags {
             let trimmed = t.trim();
             if !trimmed.is_empty() {
@@ -107,12 +115,19 @@ impl StudioEngine {
                     TagKind::Manual,
                     1.0,
                 )?;
+                // Newly added tags sync as AddTag (their HLC also settles races with removals
+                // made on other devices).
+                if !had.contains(trimmed) {
+                    ops.push(OpPayload::AddTag {
+                        doc_id: doc_id.to_string(),
+                        name: trimmed.to_string(),
+                        kind: TagKind::Manual,
+                        score: 1.0,
+                    });
+                }
             }
         }
-        let _ = self.append_op(
-            &doc.library_id,
-            OpPayload::UpsertDocument(Box::new(doc.clone())),
-        );
+        let _ = self.append_ops(&doc.library_id, ops);
         Ok(doc)
     }
 

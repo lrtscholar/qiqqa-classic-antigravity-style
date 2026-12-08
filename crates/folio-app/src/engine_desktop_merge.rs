@@ -114,25 +114,25 @@ impl StudioEngine {
             return Err(e.into());
         }
 
-        // Committed: index the moved file and write the sync ops.
+        // Committed: index the moved file, then write every sync op in one batch. The delete
+        // goes first: a peer replaying in order must free the file's hash (unique among live
+        // records) before the kept record takes it.
         let mut out = DuplicateMergeOutcome::default();
         let lib = keep.library_id.clone();
-        // The delete goes first: a peer replaying in order must free the file's hash (unique
-        // among live records) before the kept record takes it.
-        self.append_op(
-            &lib,
-            OpPayload::SoftDeleteDocument {
-                doc_id: from_id.to_string(),
-            },
-        )?;
+        let mut ops = vec![OpPayload::SoftDeleteDocument {
+            doc_id: from_id.to_string(),
+        }];
         if let Some((doc, text)) = changes.attached {
             let _ = self.index_document_for_search(&doc, &text);
-            self.append_op(&lib, OpPayload::UpsertDocument(Box::new(doc)))?;
+            ops.push(OpPayload::UpsertDocument(Box::new(doc)));
             out.file_moved = true;
         }
-        for anchor in changes.anchors {
-            self.append_op(&lib, OpPayload::UpsertAnchor(Box::new(anchor)))?;
-        }
+        ops.extend(
+            changes
+                .anchors
+                .into_iter()
+                .map(|a| OpPayload::UpsertAnchor(Box::new(a))),
+        );
         if anchors_follow {
             out.annotations_moved = anns.len();
         } else {
@@ -145,18 +145,19 @@ impl StudioEngine {
         }
         for id in &changes.note_ids {
             if let Some(note) = self.store.get_note(id)? {
-                self.append_op(&lib, OpPayload::UpsertNote(Box::new(note)))?;
+                ops.push(OpPayload::UpsertNote(Box::new(note)));
             }
         }
         out.notes_moved = changes.note_ids.len();
         if !changes.notebook_ids.is_empty() {
             for nb in self.store.list_notebooks(&lib)? {
                 if changes.notebook_ids.contains(&nb.id) {
-                    self.append_op(&lib, OpPayload::UpsertInkNotebook(Box::new(nb)))?;
+                    ops.push(OpPayload::UpsertInkNotebook(Box::new(nb)));
                 }
             }
         }
         out.ink_notebooks_moved = changes.notebook_ids.len();
+        self.append_ops(&lib, ops)?;
         Ok(out)
     }
 
