@@ -177,3 +177,5 @@ pub fn is_pairing_refusal(err: &SyncError) -> bool {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_op_skip;

@@ -160,6 +160,10 @@ pub struct SyncReport {
     pub devices_scanned: usize,
     pub ops_applied: usize,
     pub latest_hlc: Option<String>,
+    /// Ops this build's database rejected (for example a value a newer build allows). They are
+    /// skipped so one op from a newer peer cannot stop sync forever.
+    #[serde(default)]
+    pub ops_skipped: usize,
 }
 
 /// Replays all unread peer op-log frames in deterministic HLC order into `StudioStore`.
@@ -190,9 +194,20 @@ pub fn replay_ops_into_store(
     all_ops.sort_by(|a, b| a.hlc.cmp(&b.hlc));
 
     let mut latest_hlc = None;
+    let mut ops_skipped = 0usize;
     for op in &all_ops {
         clock.observe(&op.hlc);
-        apply_op(store, op)?;
+        match apply_op(store, op) {
+            Ok(()) => {}
+            Err(e) if is_check_violation(&e) => {
+                ops_skipped += 1;
+                eprintln!(
+                    "folio-sync: skipped op {} that this database rejects: {e}",
+                    op.hlc.to_sortable_string()
+                );
+            }
+            Err(e) => return Err(e),
+        }
         latest_hlc = Some(op.hlc.to_sortable_string());
     }
 
@@ -202,9 +217,17 @@ pub fn replay_ops_into_store(
 
     Ok(SyncReport {
         devices_scanned: logs.len(),
-        ops_applied: all_ops.len(),
+        ops_applied: all_ops.len() - ops_skipped,
         latest_hlc,
+        ops_skipped,
     })
+}
+
+/// True for a SQLite CHECK failure: the op carries a value a newer schema allows but this
+/// database refuses, so retrying it can never succeed. Other failures (a missing foreign row,
+/// I/O) stop the sync so nothing is silently dropped.
+fn is_check_violation(e: &SyncError) -> bool {
+    matches!(e, SyncError::Store(s) if s.is_check_violation())
 }
 
 pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
@@ -230,7 +253,11 @@ pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
         OpPayload::UpsertSrsCard(c) => store.upsert_srs_card(c)?,
         OpPayload::RecordReviewLog(l) => store.insert_srs_review_log(l)?,
         OpPayload::UpsertCitationEdge(e) => store.upsert_citation_edge(e)?,
-        OpPayload::RecordScreeningDecision(d) => store.upsert_review_decision(d)?,
+        OpPayload::RecordScreeningDecision(d) => {
+            let at = d.decided_at_ms.unwrap_or(op.hlc.wall_ms as i64);
+            store.ensure_review_project(&d.project_id, &d.doc_id, at)?;
+            store.upsert_review_decision(d)?;
+        }
     }
     Ok(())
 }

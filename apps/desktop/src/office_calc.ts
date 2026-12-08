@@ -2,7 +2,9 @@
 import { niceTicks, tickDecimals } from './chart_ticks';
 import { markHorizontalOverflow } from './scroll_cue';
 import { colIdxToLabel, evaluateSpreadsheetGrid } from './office_calc_engine';
-import { downloadSvgAsPng, triggerBlobDownload } from './office_download';
+import { downloadSvgAsPng, triggerBinaryDownload, triggerBlobDownload } from './office_download';
+import { figurePushMessage, pushFigureToSlides } from './office_figure_push';
+import { buildCalcXlsx, readXlsxFile } from './office_xlsx';
 import { computeDescriptives, computeOlsRegression, fmtNum, fmtP, tCritTwoTailed } from './office_math';
 import type { OlsResult } from './office_math';
 import { calcFilePrefix, createDefaultCalcCells, saveState } from './office_state';
@@ -13,7 +15,7 @@ import type {
   ColorScaleId,
   OfficeStatsPersistedState,
 } from './office_types';
-import { escapeXml, uid } from './office_util';
+import { escapeXml } from './office_util';
 import { html, rawHtml, setHtml } from './html_util';
 import { copyText } from './copy_text';
 
@@ -537,6 +539,8 @@ export function renderCalcSubSuite(
         <button class="aos-btn aos-btn-sm" id="aos-c-paste-btn">Paste CSV/TSV</button>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
+        <button class="aos-btn aos-btn-sm" id="aos-c-exp-xlsx" title="Excel workbook with formulas and their values">Excel .xlsx</button>
+        <label class="aos-btn aos-btn-sm" title="Replace this sheet with the first worksheet of an Excel .xlsx file">Open .xlsx<input type="file" id="aos-c-xlsx-in" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none;"/></label>
         <button class="aos-btn aos-btn-sm" id="aos-c-exp-fods">LibreOffice .fods</button>
         <button class="aos-btn aos-btn-sm" id="aos-c-exp-csv">Export .csv</button>
         <button class="aos-btn aos-btn-sm" id="aos-c-exp-tsv">Export .tsv</button>
@@ -724,9 +728,10 @@ export function renderCalcSubSuite(
       const r = idx + 2;
       nextCells[`${r}:1`] = d.reading_stage || 'unread';
       nextCells[`${r}:2`] = `@${d.citekey}`;
-      nextCells[`${r}:3`] = String(d.year ?? 2024);
-      nextCells[`${r}:4`] = String(d.page_or_spine_cnt || 14);
-      nextCells[`${r}:5`] = String(d.rating || 4);
+      // Missing values stay blank so AVERAGE skips them instead of averaging made-up numbers.
+      nextCells[`${r}:3`] = d.year ? String(d.year) : '';
+      nextCells[`${r}:4`] = d.page_or_spine_cnt ? String(d.page_or_spine_cnt) : '';
+      nextCells[`${r}:5`] = d.rating ? String(d.rating) : '';
       nextCells[`${r}:6`] = String(d.title.length);
     });
     const sr = slice.length + 2;
@@ -789,6 +794,37 @@ export function renderCalcSubSuite(
   });
 
   // Exports
+  host.querySelector<HTMLButtonElement>('#aos-c-exp-xlsx')?.addEventListener('click', () => {
+    const out = buildCalcXlsx(c, evaluated);
+    triggerBinaryDownload(`${calcFilePrefix()}${c.sheetName}.xlsx`, out.bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    ctx.onToast(
+      out.valueOnly > 0
+        ? `Exported Excel .xlsx. ${out.valueOnly} formula${out.valueOnly === 1 ? ' uses a function' : 's use functions'} Excel lacks, so ${out.valueOnly === 1 ? 'it was' : 'they were'} saved as values.`
+        : 'Exported Excel .xlsx with live formulas.'
+    );
+  });
+  host.querySelector<HTMLInputElement>('#aos-c-xlsx-in')?.addEventListener('change', async (ev) => {
+    const input = ev.target as HTMLInputElement;
+    const f = input.files?.[0];
+    input.value = '';
+    if (!f) return;
+    try {
+      const sheet = await readXlsxFile(new Uint8Array(await f.arrayBuffer()));
+      if (sheet.rowCount === 0) {
+        ctx.onToast(`The first worksheet of ${f.name} is empty.`);
+        return;
+      }
+      c.cells = sheet.cells;
+      c.sheetName = sheet.sheetName.slice(0, 40) || c.sheetName;
+      c.rowCount = Math.max(12, sheet.rowCount + 2);
+      c.colCount = Math.max(4, sheet.colCount);
+      saveState(state);
+      ctx.onToast(`Opened ${f.name}: ${sheet.rowCount} rows × ${sheet.colCount} columns from “${sheet.sheetName}”.`);
+      rerenderAll();
+    } catch (err) {
+      ctx.onToast(`Could not open ${f.name}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
   host.querySelector<HTMLButtonElement>('#aos-c-exp-fods')?.addEventListener('click', () => {
     triggerBlobDownload(`${calcFilePrefix()}${c.sheetName}.fods`, buildCalcFodsXml(c, evaluated), 'application/vnd.oasis.opendocument.spreadsheet+xml');
     ctx.onToast('Exported LibreOffice Calc (.fods) spreadsheet with live formulas');
@@ -818,21 +854,9 @@ export function renderCalcSubSuite(
     downloadSvgAsPng(chartOut.svg, `${c.sheetName}_${c.chartKind}.png`, ctx.onToast);
   });
   host.querySelector<HTMLButtonElement>('#aos-c-push-slide')?.addEventListener('click', () => {
-    let figSlide = state.slides.slides.find((s) => s.layout === 'figure');
-    if (!figSlide) {
-      figSlide = {
-        id: uid('sl'), layout: 'figure', title: 'Empirical Chart from Calc Sheet',
-        subtitle: c.chartTitle, bullets: [], rightColTitle: '', rightColBullets: [],
-        equationTex: '', equationCaption: '', figureSvg: chartOut.svg, figureCaption: `Generated from ${c.sheetName}`,
-        speakerNotes: 'Discuss empirical distribution and regression slope.', targetSec: 90, recordedSec: 0,
-      };
-      state.slides.slides.push(figSlide);
-    } else {
-      figSlide.figureSvg = chartOut.svg;
-    }
-    state.slides.poster.embeddedSvg = chartOut.svg;
+    const r = pushFigureToSlides(state, { svg: chartOut.svg, title: c.chartTitle || `${c.sheetName} chart`, caption: `Source: ${c.sheetName} (Calc)` });
     saveState(state);
-    ctx.onToast('Embedded SVG chart into Impress Slide Deck & Research Poster.');
+    ctx.onToast(figurePushMessage('the chart', r));
   });
 
   host.querySelector<HTMLButtonElement>('#aos-c-pivot-tex')?.addEventListener('click', async () => {
