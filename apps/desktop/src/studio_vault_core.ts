@@ -47,6 +47,7 @@ export const SUITE_REGISTRY: SuiteRegistryEntry[] = [
   { key: 'folio_split_workspace_v1', label: 'Split workspace', group: 'Workspace & UI' },
   { key: 'folio_ui_customization_v1', label: 'Toolbar mode, pinned tools, hidden suites & keymap', group: 'Workspace & UI' },
   { key: 'folio_named_layouts_v1', label: 'Saved named split layouts', group: 'Workspace & UI' },
+  { key: 'folio_clip_stack_v1', label: 'Clipboard Stack: collected clips with provenance', group: 'Knowledge Suites' },
   { key: 'folio_research_bus_v1', label: 'Cross-suite sync rules & provenance journal', group: 'Workspace & UI' },
 ];
 

@@ -35,6 +35,7 @@ export { evaluateSpreadsheetGrid } from './office_calc_engine';
 export { computeOlsRegression, spreadsheetTTest } from './office_math';
 export { checkGrim, computeCohensKappa, runPoolCore } from './office_meta';
 export { buildPrisma2020Svg, prismaTotals } from './office_prisma_svg';
+export { appendToWriterProManuscript } from './office_clip_target';
 export { createDefaultCalcCells, getWriterProSnapshot, markSampleSvg } from './office_state';
 export type { AcademicOfficeStatsCtx, OfficeStatsSubSuite } from './office_types';
 

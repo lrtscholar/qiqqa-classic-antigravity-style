@@ -33,6 +33,7 @@ export {
   getKnowledgeSuiteSummaryMetrics,
   hasLiteratureNoteForDoc,
 } from './knowledge_actions';
+export { addClipClozeCards, appendClipsToNotionRow, appendClipsToVault, listNotionRowTargets } from './knowledge_clip_targets';
 import { saveLocalJson } from './local_store';
 export type { KnowledgeSubSuite, KnowledgeSuiteCtx, DocHighlightSnippet } from './knowledge_types';
 // ============================================================================

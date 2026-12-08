@@ -1,0 +1,502 @@
+// Scholarly Clipboard Manager — shell wiring: capture hooks, caret tracking, paste targets,
+// the FIFO paste queue and the Ctrl+Shift+C / Ctrl+Shift+V / Ctrl+Alt+V actions.
+
+import { shell } from './app_shell';
+import { saveWordDocToStorage, setToast, state } from './app_state';
+import type { DocRecord, WordBlockDto } from './bridge';
+import {
+  clipsToRows,
+  collectionClips,
+  formatClips,
+  paperLabel,
+  queueCurrent,
+  stepQueue,
+  type Clip,
+  type ClipContentType,
+  type ClipInput,
+} from './clip_stack_core';
+import type { ClipStackCtx, ClipTarget } from './clip_stack_list';
+import { openClipPicker } from './clip_stack_picker';
+import { captureClip, commitClipStack, getClipStack } from './clip_stack_store';
+import { copyQueueHead, renderClipStackPane } from './clip_stack_view';
+import { copyText, onTextCopied } from './copy_text';
+import { openStudioModal } from './ui_modal';
+import { html, setHtml } from './html_util';
+import { withSuite } from './suite_loader';
+
+// ---------------------------------------------------------------------------------------------
+// Caret tracking: the last text field used outside the clipboard views.
+// ---------------------------------------------------------------------------------------------
+
+interface FieldMemo {
+  el: HTMLElement;
+  label: string;
+  range: Range | null;
+}
+let lastField: FieldMemo | null = null;
+/** True while the Clipboard Stack itself writes the clipboard, so its own copies are not recorded. */
+let internalCopy = false;
+
+function isClipUi(el: Element | null): boolean {
+  return Boolean(el?.closest('.cs-pane, #cs-picker'));
+}
+
+function editableOf(el: Element | null): HTMLElement | null {
+  if (!el || isClipUi(el)) return null;
+  if (el instanceof HTMLTextAreaElement && !el.readOnly && !el.disabled) return el;
+  if (el instanceof HTMLInputElement && !el.readOnly && !el.disabled && /^(text|search|url|)$/.test(el.type)) return el;
+  const ce = (el as HTMLElement).closest<HTMLElement>('[contenteditable="true"], [contenteditable=""]');
+  return ce ?? null;
+}
+
+function tabForElement(el: Element): { title: string; kind: string; docId?: string } | null {
+  const host = el.closest<HTMLElement>('[data-dtl-content]');
+  const loc = host?.dataset.dtlContent as keyof typeof state.dockLayout.activeTabByGroup | undefined;
+  if (!loc) return null;
+  const tab = state.dockLayout.tabs.find((t) => t.id === state.dockLayout.activeTabByGroup[loc]);
+  return tab ? { title: tab.title, kind: tab.kind, docId: tab.docId } : null;
+}
+
+function fieldLabel(el: HTMLElement): string {
+  const tab = tabForElement(el);
+  const own = el.getAttribute('aria-label') || (el as HTMLInputElement).placeholder || '';
+  if (tab) return own && own.length < 40 ? `${tab.title} · ${own}` : tab.title;
+  return own.slice(0, 40) || 'the text field';
+}
+
+function rememberField(el: HTMLElement) {
+  lastField = { el, label: fieldLabel(el), range: null };
+}
+
+function insertIntoField(text: string): boolean {
+  const f = lastField;
+  if (!f || !f.el.isConnected) return false;
+  const el = f.el;
+  if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? start;
+    el.focus();
+    el.setRangeText(text, start, end, 'end');
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  }
+  el.focus();
+  const sel = window.getSelection();
+  if (sel && f.range && el.contains(f.range.startContainer)) {
+    sel.removeAllRanges();
+    sel.addRange(f.range);
+  }
+  // CodeMirror and other contenteditable editors handle the beforeinput/input this produces.
+  // execCommand is deprecated but remains the only way to insert into an editor's undo history.
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
+  return document.execCommand('insertText', false, text);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Capture
+// ---------------------------------------------------------------------------------------------
+
+const ORIGIN_BY_KIND: Record<string, string> = {
+  reader: 'Reader',
+  library: 'Library',
+  notes: 'Notes',
+  knowledge_suite: 'Vault & databases',
+  cpu_ai: 'CPU AI Lab',
+  office_stats: 'Writer · Calc',
+  word: 'Word',
+  sheet: 'Sheet',
+  incite: 'InCite',
+  sniffer: 'BibTeX Sniffer',
+  matrix: 'Synthesis Matrix',
+  journals: 'Journal pool',
+  open_discovery: 'Open Discovery',
+  start: 'Home',
+};
+
+function docProvenance(docId: string | null | undefined): Partial<ClipInput> {
+  const doc: DocRecord | undefined = docId ? state.docs.find((d) => d.id === docId) : undefined;
+  if (!doc) return {};
+  return { sourceDocId: doc.id, citekey: doc.citekey, authors: doc.authors_display, year: doc.year, title: doc.title, venue: doc.venue };
+}
+
+function looksLikeCitation(t: string): boolean {
+  const s = t.trim();
+  return (
+    /^\[?@[\w:.-]+(\s*[;,]\s*@[\w:.-]+)*\]?$/.test(s) ||
+    /^\([A-Z][\p{L}'-]+.*\d{4}[a-z]?(, p+\. ?\d+)?\)$/u.test(s) ||
+    /^@\w+\{[^,]+,/.test(s)
+  );
+}
+
+/** Provenance for a copy made at `node` (selection anchor or focused element). */
+function contextAt(node: Node | null): Partial<ClipInput> & { contentType: ClipContentType } {
+  const el = node instanceof Element ? node : node?.parentElement ?? null;
+  const tab = el ? tabForElement(el) : null;
+  const docEl = el?.closest<HTMLElement>('[data-clip-doc]');
+  const docId = docEl?.dataset.clipDoc || tab?.docId || null;
+  const pageEl = el?.closest<HTMLElement>('[data-page-sheet]');
+  const page = pageEl ? Number(pageEl.dataset.pageSheet) || null : docId ? state.pdfPageByDoc[docId] ?? null : null;
+  let contentType: ClipContentType = 'text';
+  if (el?.closest('.katex, .katex-display, math')) contentType = 'equation';
+  else if (el?.closest('table, .aos-calc-grid')) contentType = 'table';
+  else if (pageEl || el?.closest('.epub-reader, [data-epub-text]')) contentType = 'quote';
+  return {
+    ...docProvenance(docId),
+    page,
+    origin: (tab && ORIGIN_BY_KIND[tab.kind]) || tab?.title || '',
+    contentType,
+  };
+}
+
+function texFromSelection(sel: Selection): string | null {
+  const node = sel.anchorNode;
+  const el = node instanceof Element ? node : node?.parentElement;
+  const katex = el?.closest('.katex');
+  const tex = katex?.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
+  return tex ? tex.trim() : null;
+}
+
+/** The text field holding a non-empty selection, if focus is in one (not a checkbox or button). */
+function selectingTextField(el: Element | null): HTMLInputElement | HTMLTextAreaElement | null {
+  const field =
+    el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && /^(text|search|url|email|tel|)$/.test(el.type)) ? el : null;
+  if (!field || field.selectionStart == null || field.selectionStart === field.selectionEnd) return null;
+  return field;
+}
+
+function selectedTextNow(): { text: string; node: Node | null } {
+  const field = selectingTextField(document.activeElement);
+  if (field) return { text: field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0), node: field };
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed) return { text: '', node: null };
+  const tex = texFromSelection(sel);
+  return { text: tex ?? sel.toString(), node: sel.anchorNode };
+}
+
+function plural(n: number, w = 'clip'): string {
+  return `${n} ${w}${n === 1 ? '' : 's'}`;
+}
+
+/** Puts the whole collection on the system clipboard (Collection Mode). */
+function collectionText(): string {
+  const s = getClipStack();
+  return formatClips(collectionClips(s), s.format, s.separator);
+}
+
+function record(input: ClipInput, via: 'copy' | 'explicit' | 'event'): void {
+  const res = captureClip(input);
+  if (!res.clip) return;
+  const s = getClipStack();
+  const total = s.collectionMode ? collectionClips(s).length : s.clips.length;
+  const where = res.clip.citekey ? ` from @${res.clip.citekey}${res.clip.page != null ? ` p. ${res.clip.page}` : ''}` : '';
+  if (s.collectionMode) {
+    setToast(`${res.duplicate ? 'Already collected' : 'Collected'}${where} · ${plural(total)} in this collection · Ctrl+V pastes all`);
+  } else if (via !== 'copy') {
+    setToast(`${res.duplicate ? 'Already in' : 'Added to'} Clipboard Stack${where} (${plural(total)}). Ctrl+Shift+V to paste.`);
+  }
+  if (res.evicted > 0) setToast(`Clipboard Stack is full: removed the ${plural(res.evicted, 'oldest unpinned clip')}.`);
+}
+
+function onCopyEvent(e: ClipboardEvent): void {
+  if (internalCopy) return;
+  const target = e.target instanceof Element ? e.target : null;
+  const field = selectingTextField(document.activeElement);
+  const anchor = window.getSelection()?.anchorNode ?? null;
+  const anchorEl = anchor instanceof Element ? anchor : anchor?.parentElement ?? null;
+  // Copies made inside the Clipboard Stack itself are not recorded again.
+  if (field ? isClipUi(field) : isClipUi(anchorEl ?? target)) return;
+  const s = getClipStack();
+  if (!s.captureAll && !s.collectionMode) return;
+  const sel = selectedTextNow();
+  const fromData = e.clipboardData?.getData('text/plain') ?? '';
+  const text = fromData || sel.text;
+  if (!text.trim()) return;
+  record({ ...contextAt(sel.node ?? target), text }, 'copy');
+  if (getClipStack().collectionMode && e.clipboardData) {
+    e.clipboardData.setData('text/plain', collectionText());
+    e.preventDefault();
+  }
+}
+
+function onProgrammaticCopy(text: string): void {
+  if (internalCopy) return;
+  const s = getClipStack();
+  if (!s.captureAll && !s.collectionMode) return;
+  const ctx = contextAt(document.activeElement);
+  if (looksLikeCitation(text)) ctx.contentType = 'citation';
+  record({ ...ctx, text }, 'copy');
+  if (getClipStack().collectionMode) void writeInternal(collectionText());
+}
+
+interface ReaderClipDetail {
+  text?: unknown;
+  latex?: unknown;
+  contentType?: unknown;
+  sourceDocId?: unknown;
+  citekey?: unknown;
+  authors?: unknown;
+  year?: unknown;
+  page?: unknown;
+  highlightColor?: unknown;
+  imageDataUrl?: unknown;
+  origin?: unknown;
+}
+
+const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+
+/** Clips announced by other modules (the reader's copy, equation crop and snapshot tools). */
+function onClipEvent(e: Event): void {
+  const d = (e as CustomEvent<ReaderClipDetail>).detail;
+  if (!d || typeof d !== 'object') return;
+  const type = (['text', 'quote', 'citation', 'equation', 'table', 'image'] as const).find((t) => t === d.contentType) ?? 'quote';
+  const docId = str(d.sourceDocId) ?? null;
+  const prov = docProvenance(docId);
+  const page = typeof d.page === 'number' && Number.isFinite(d.page) ? d.page : null;
+  let text = (type === 'equation' ? str(d.latex) : undefined) ?? str(d.text) ?? '';
+  if (!text.trim() && type === 'image') text = `Snapshot${str(d.citekey) ? ` from @${str(d.citekey)}` : ''}${page != null ? `, p. ${page}` : ''}`;
+  record(
+    {
+      ...prov,
+      text,
+      contentType: type,
+      sourceDocId: docId,
+      citekey: str(d.citekey) ?? prov.citekey,
+      authors: str(d.authors) ?? prov.authors,
+      year: typeof d.year === 'number' ? d.year : prov.year,
+      page,
+      highlightColor: str(d.highlightColor) ?? null,
+      imageDataUrl: str(d.imageDataUrl) ?? null,
+      origin: str(d.origin) ?? 'Reader',
+    },
+    'event'
+  );
+}
+
+/** Ctrl+Shift+C: adds the current selection without touching the system clipboard. */
+export function addSelectionToClipStackNow(): void {
+  const sel = selectedTextNow();
+  if (!sel.text.trim()) {
+    setToast('Select some text first, then press Ctrl+Shift+C to add it to the Clipboard Stack.');
+    return;
+  }
+  record({ ...contextAt(sel.node), text: sel.text }, 'explicit');
+}
+
+async function writeInternal(text: string): Promise<boolean> {
+  internalCopy = true;
+  try {
+    const res = await copyText(text);
+    if (!res.ok) setToast(`Could not copy to the clipboard: ${res.error}`);
+    return res.ok;
+  } finally {
+    internalCopy = false;
+  }
+}
+
+/** FIFO queue: a paste inside Folio of the clip on the clipboard moves the queue to the next clip. */
+function onPasteEvent(e: ClipboardEvent): void {
+  const s = getClipStack();
+  const head = queueCurrent(s);
+  if (!head || !s.queue) return;
+  const pasted = e.clipboardData?.getData('text/plain') ?? '';
+  if (pasted !== formatClips([head], s.format, s.separator)) return;
+  window.setTimeout(() => {
+    const next = stepQueue(getClipStack(), 1);
+    commitClipStack(next);
+    if (next.queue) void copyQueueHead(clipCtx(), next);
+    else setToast('Paste queue finished: every clip has been pasted.');
+  }, 0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Paste targets
+// ---------------------------------------------------------------------------------------------
+
+function markdownToWordBlocks(md: string, format: string): WordBlockDto[] {
+  if (format === 'tsv' || format === 'mdtable') {
+    const rows =
+      format === 'tsv'
+        ? md.split('\n').map((l) => l.split('\t'))
+        : md
+            .split('\n')
+            .filter((l) => l.startsWith('|') && !/^\|\s*-/.test(l))
+            .map((l) => l.replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|')));
+    return [{ kind: 'table', rows }];
+  }
+  const blocks: WordBlockDto[] = [];
+  for (const para of md.split(/\n{2,}/)) {
+    const lines = para.split('\n');
+    if (lines.every((l) => l.startsWith('- '))) for (const l of lines) blocks.push({ kind: 'bullet', text: l.slice(2) });
+    else if (lines.every((l) => l.startsWith('>'))) blocks.push({ kind: 'quote', text: lines.map((l) => l.replace(/^>\s?/, '')).join('\n') });
+    else if (/^References$/.test(para.trim())) blocks.push({ kind: 'heading', level: 3, text: 'References' });
+    else blocks.push({ kind: 'paragraph', text: para });
+  }
+  return blocks;
+}
+
+function papersOf(clips: Clip[]) {
+  const seen = new Map<string, { docId: string | null; citekey: string; title: string }>();
+  for (const c of clips) {
+    const k = c.sourceDocId ?? (c.citekey ? `@${c.citekey}` : '');
+    if (!k || seen.has(k)) continue;
+    seen.set(k, { docId: c.sourceDocId, citekey: c.citekey, title: c.title });
+  }
+  return [...seen.values()];
+}
+
+function chooseNotionRow(clips: Clip[], formatted: string): void {
+  void withSuite('knowledge', (k) => {
+    const dbs = k.listNotionRowTargets();
+    if (dbs.length === 0) {
+      setToast('No Notion databases yet. Create one in Obsidian · Notion · Anki first.');
+      return;
+    }
+    let dbId = dbs[0].dbId;
+    const defaultTitle = clips.length === 1 ? paperLabel(clips[0]) : `Excerpts (${clips.length})`;
+    openStudioModal({
+      id: 'cs-notion-target',
+      title: `Paste ${plural(clips.length)} into a Notion row memo`,
+      width: '520px',
+      render: (body, handle) => {
+        const db = dbs.find((d) => d.dbId === dbId) ?? dbs[0];
+        setHtml(
+          body,
+          html`<div class="cs-notion-form">
+            <label>Database <select id="cs-n-db">${dbs.map((d) => html`<option value="${d.dbId}" ${d.dbId === db.dbId ? 'selected' : ''}>${d.dbName}</option>`)}</select></label>
+            <label>Row <select id="cs-n-row"><option value="">+ New row</option>${db.rows.map((r) => html`<option value="${r.id}">${r.title}</option>`)}</select></label>
+            <label>New row title <input id="cs-n-title" value="${defaultTitle}" /></label>
+            <div class="cs-edit-row"><button class="aug-small-btn primary" id="cs-n-go">Append to memo</button><button class="aug-small-btn" data-close-modal>Cancel</button></div>
+          </div>`
+        );
+        body.querySelector<HTMLSelectElement>('#cs-n-db')?.addEventListener('change', (e) => {
+          dbId = (e.target as HTMLSelectElement).value;
+          handle.rerender();
+        });
+        body.querySelector('[data-close-modal]')?.addEventListener('click', () => handle.close());
+        body.querySelector('#cs-n-go')?.addEventListener('click', () => {
+          const rowId = body.querySelector<HTMLSelectElement>('#cs-n-row')?.value || null;
+          const title = body.querySelector<HTMLInputElement>('#cs-n-title')?.value.trim() || defaultTitle;
+          const row = k.appendClipsToNotionRow(db.dbId, rowId, formatted, title);
+          handle.close();
+          if (row === null) {
+            setToast('That database no longer exists.');
+            return;
+          }
+          setToast(`Appended ${plural(clips.length)} to the memo of "${row}" in ${db.dbName}.`);
+          shell.openKnowledgeSuiteNow('notion', 'top-right');
+        });
+      },
+    });
+    document.querySelector<HTMLSelectElement>('#cs-n-row')?.focus();
+  });
+}
+
+const TARGETS: ClipTarget[] = [
+  {
+    id: 'vault',
+    label: '💎 Obsidian note',
+    title: 'One paper: append to its literature note. Several papers: a new excerpt-collection note.',
+    run: (clips, formatted) =>
+      withSuite('knowledge', (k) => {
+        const res = k.appendClipsToVault(formatted, papersOf(clips), clips.length);
+        setToast(`${res.created ? 'Created' : 'Appended to'} "${res.noteTitle}" in the Obsidian vault.`);
+        shell.openKnowledgeSuiteNow('obsidian', 'top-right');
+      }).then(() => undefined),
+  },
+  {
+    id: 'writer',
+    label: '✍ Writer Pro',
+    title: 'Append to the end of the Academic Writer Pro manuscript',
+    run: (clips, formatted) =>
+      import('./academic_office_and_stats_lab').then((o) => {
+        const res = o.appendToWriterProManuscript(state.docs, formatted);
+        setToast(`Appended ${plural(clips.length)} (${res.words} words) to "${res.title}" in Writer Pro.`);
+        shell.openOfficeStatsLabNow('writer', 'top-right');
+      }),
+  },
+  {
+    id: 'word',
+    label: '📄 Word (.docx)',
+    title: 'Append to the Word (.docx) document as quotes, bullets or a table',
+    run: (clips, formatted, format) => {
+      state.wordDoc.blocks.push(...markdownToWordBlocks(formatted, format));
+      saveWordDocToStorage(state.wordDoc);
+      shell.openToolMdiTab('word', undefined, 'word', 'top-right');
+      setToast(`Appended ${plural(clips.length)} to the Word (.docx) document.`);
+    },
+  },
+  {
+    id: 'notion',
+    label: '🗂 Notion row…',
+    title: 'Append to the memo of a Notion database row (or a new row)',
+    run: (clips, formatted) => chooseNotionRow(clips, formatted),
+  },
+  {
+    id: 'calc',
+    label: '▦ Sheet rows',
+    title: 'Open as a new sheet: Paper, Citekey, Page, Excerpt, Note, Type, Tags',
+    run: (clips) => shell.sendMatrixToIronCalcTab(`Clips ${new Date().toISOString().slice(0, 10)}`, clipsToRows(clips)),
+  },
+  {
+    id: 'anki',
+    label: '🃏 Anki cloze',
+    title: 'One cloze card per clip in deck Clipboard::<citekey>',
+    run: (clips) =>
+      withSuite('knowledge', (k) => {
+        const res = k.addClipClozeCards(
+          clips.map((c) => ({ text: c.text, citekey: c.citekey, page: c.page, contentType: c.contentType, docId: c.sourceDocId }))
+        );
+        setToast(res.count ? `Created ${plural(res.count, 'card')} in ${res.deck}.` : 'No cards created: the clips are empty.');
+        if (res.count) shell.openKnowledgeSuiteNow('anki', 'top-right');
+      }).then(() => undefined),
+  },
+];
+
+function clipCtx(): ClipStackCtx {
+  return {
+    onToast: setToast,
+    onJump: (docId, page) => shell.openDocInReader(docId, page ?? undefined),
+    copy: async (text, success) => {
+      const ok = await writeInternal(text);
+      if (ok && success) setToast(success);
+      return ok;
+    },
+    insertAtCursor: insertIntoField,
+    cursorLabel: () => (lastField && lastField.el.isConnected ? lastField.label : null),
+    hasDoc: (docId) => state.docs.some((d) => d.id === docId),
+    targets: TARGETS,
+  };
+}
+
+export function renderClipStackTab(container: HTMLElement): void {
+  renderClipStackPane(container, clipCtx());
+}
+
+export function openClipStackPaneNow(): void {
+  shell.openToolMdiTab('clipboard', undefined, undefined, state.dockLayout.focusedGroup === 'top-right' ? 'top-left' : 'top-right');
+}
+
+export function openClipPickerNow(): void {
+  openClipPicker(clipCtx(), { onOpenPane: openClipStackPaneNow });
+}
+
+let installed = false;
+
+/** Installs the document-level capture hooks once at startup. */
+export function installClipStackCapture(): void {
+  if (installed) return;
+  installed = true;
+  document.addEventListener('copy', onCopyEvent);
+  document.addEventListener('paste', onPasteEvent);
+  window.addEventListener('folio:clip', onClipEvent);
+  onTextCopied(onProgrammaticCopy);
+  document.addEventListener('focusin', (e) => {
+    const el = editableOf(e.target as Element | null);
+    if (el) rememberField(el);
+  });
+  document.addEventListener('selectionchange', () => {
+    if (!lastField || lastField.el instanceof HTMLTextAreaElement || lastField.el instanceof HTMLInputElement) return;
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount && lastField.el.contains(sel.anchorNode)) lastField.range = sel.getRangeAt(0).cloneRange();
+  });
+}

@@ -12,7 +12,7 @@ exercises it in the rendered UI.
 
 | # | Finding | Domains | Status | Judge |
 |---|---|---|---|---|
-| X1 | `src-tauri/tauri.conf.json` CSP `connect-src` allows only `api.crossref.org`; OpenAlex, Semantic Scholar, arXiv, PubMed, Unpaywall, doi.org fetches fail in the desktop app (`open_discovery.ts:70-108`) | 2, 4, 5 | MISSING | FAIL |
+| X1 | `src-tauri/tauri.conf.json` CSP `connect-src` allows only `api.crossref.org`; OpenAlex, Semantic Scholar, arXiv, PubMed, Unpaywall, doi.org fetches fail in the desktop app (`open_discovery.ts:70-108`) | 2, 4, 5 | PARITY (PR 21: `scholarly_fetch.ts` desktop proxy; `scholarly_fetch_route.test.ts`) | PENDING |
 | X2 | Tauri v2 native drag-drop is on by default, so HTML5 file drop (`main_native.ts:310`) likely never fires in the desktop app | 2 | PARTIAL | FAIL |
 | X3 | Two parallel stores: legacy Notes/Brainstorm/SRS vs knowledge suites (vault/Anki) | 7, 8 | MISSING | FAIL |
 | X4 | Fabricated data paths: meta-analysis "Import Vault papers" invents yi/sei (`office_prisma.ts:486-503`); canned comment/R&R text (`office_writer.ts:219,362`); seeded demo notes/DBs/cards on fresh profiles (`knowledge_seed_*.ts`) | 7, 9, 10 | MISSING | FAIL |
@@ -21,27 +21,36 @@ exercises it in the rendered UI.
 ## Domain 1 — Scholarly Clipboard Manager & Batch Excerpt Collector (NEW)
 Benchmarks: Ditto, CopyQ, Paste (macOS), Raycast Clipboard History, LiquidText excerpts, Zotero Quick Copy.
 
+Wave 1 (branch `claude/project-thread-pxt5cz`): `clip_stack_core.ts` (pure, unit-tested), `clip_stack_store.ts`,
+`clip_stack_list.ts`, `clip_stack_view.ts`, `clip_stack_picker.ts`, `main_clip_stack.ts`, `knowledge_clip_targets.ts`,
+`office_clip_target.ts`, `styles/clip_stack.css`. Tests: `tests/unit/clip_stack_core.test.ts` (12),
+`tests/unit/corrupt_stores.test.ts` (+1), `e2e/clipboard.spec.ts` (4 tests × 10 personas, incl. WCAG audit).
+
 | Capability | Benchmark | Status | Evidence | Judge |
 |---|---|---|---|---|
-| Capture stack (reader, EPUB, metadata, equations, tables, AI answers, notes, citations) | Ditto/CopyQ history | MISSING | Reader copy is native, no provenance (Domain 3 audit) | PENDING |
-| Explicit "Add to Clipboard Stack" `Ctrl+Shift+C` | CopyQ "add to tab" | MISSING | — | PENDING |
-| Collection Mode toggle | Paste "paste stack" | MISSING | — | PENDING |
-| Multi-select (Select All / by Paper / by Tag / Shift+Click range) | Ditto multi-select | MISSING | — | PENDING |
-| Drag reorder | Paste pinboards | MISSING | — | PENDING |
-| Paste-all → system clipboard | Ditto "paste multiple" | MISSING | — | PENDING |
-| Paste-all → Notes / Obsidian vault (cursor or new LitNote) | LiquidText export | MISSING | — | PENDING |
-| Paste-all → Writer / Word | Zotero Quick Copy | MISSING | — | PENDING |
-| Paste-all → Notion row memo | — | MISSING | — | PENDING |
-| Paste-all → Calc rows / Anki cloze | — | MISSING | — | PENDING |
-| Provenance fields (docId, citekey, authors, year, page, color, type, tags, pinned, createdAt) | LiquidText excerpt links | MISSING | — | PENDING |
-| Formatters: plain joined, bulleted w/ citations, MD blockquote + Obsidian link, numbered outline, TSV/MD evidence table, APA/IEEE/Chicago quotes | Zotero Quick Copy formats | MISSING | — | PENDING |
-| `Ctrl+Shift+V` floating picker + dockable pane | Raycast / Paste | MISSING | — | PENDING |
-| Search/filter by paper/type/tag | Ditto search | MISSING | — | PENDING |
-| FIFO paste queue | Paste "paste stack" / CopyQ | MISSING | — | PENDING |
-| Pin, inline edit, merge, dedupe toggle, undo clear | Ditto/CopyQ | MISSING | — | PENDING |
-| Drag clip onto Canvas/Notes/Writer | Paste drag-out | MISSING | — | PENDING |
-| Click-to-jump to source PDF page | LiquidText excerpt jump | MISSING | — | PENDING |
-| Vault backup/restore coverage | — | MISSING | — | PENDING |
+| Capture stack: every in-app Ctrl+C (DOM `copy`) and every `copyText` call (citations, AI answers, notes) with paper/page from the pane | Ditto/CopyQ history | PARITY | `main_clip_stack.ts` `onCopyEvent`, `onProgrammaticCopy`; `copy_text.ts` `onTextCopied` | PENDING |
+| Reader/EPUB/equation-crop/snapshot clips via `folio:clip` events (contract agreed with Reader lane) | LiquidText excerpts | PARTIAL | `main_clip_stack.ts` `onClipEvent`; emitter lands with Reader lane PR | PENDING |
+| Equations keep TeX (KaTeX annotation), tables keep tabs | CopyQ formats | PARITY | `texFromSelection`, `contextAt`, `normalizeClipText` | PENDING |
+| Explicit "Add to Clipboard Stack" `Ctrl+Shift+C` (does not touch system clipboard) | CopyQ "add to tab" | PARITY | `addSelectionToClipStackNow`; keymap `clipAdd` | PENDING |
+| Collection Mode: copies accumulate; Ctrl+V anywhere pastes the whole collection | Paste "paste stack" | PARITY | `onCopyEvent` sets `clipboardData`; `collectionClips`; e2e "Collection Mode" | PENDING |
+| Multi-select: Select all / collection / by paper / by tag / Shift+Click range / Ctrl+A / Space | Ditto multi-select | PARITY | `clip_stack_view.ts` select bar; `clip_stack_list.ts` `rangeIds` | PENDING |
+| Drag reorder + Alt+↑/↓ | Paste pinboards | PARITY | `clip_stack_list.ts` drag handlers; `moveClipsTo` | PENDING |
+| Paste-all → system clipboard | Ditto "paste multiple" | PARITY | `#cs-to-system`; e2e checks clipboard text | PENDING |
+| Paste-all → caret of the last text field (Notes, Writer, Notion memo, any input) | Raycast "paste to active app" | PARITY | `insertIntoField` (setRangeText / insertText) | PENDING |
+| Paste-all → Obsidian LitNote (one paper) or excerpt-collection note (several) | LiquidText export | PARITY | `knowledge_clip_targets.ts` `appendClipsToVault` | PENDING |
+| Paste-all → Writer Pro manuscript / Word (.docx) blocks | Zotero Quick Copy | PARITY | `office_clip_target.ts`; `markdownToWordBlocks` | PENDING |
+| Paste-all → Notion row memo (existing or new row) | — | PARITY | `appendClipsToNotionRow`, chooser modal | PENDING |
+| Paste-all → Sheet rows / Anki cloze deck `Clipboard::<citekey>` | — | PARITY | `clipsToRows` → `sendMatrixToIronCalcTab`; `addClipClozeCards` | PENDING |
+| Provenance: docId, citekey, authors, year, title, venue, page(+range), colour, type, tags, pinned, createdAt, origin, image | LiquidText excerpt links | PARITY | `Clip` in `clip_stack_core.ts` | PENDING |
+| 9 formats: plain, bulleted+citekeys, MD blockquote+`[[@key]]`, numbered outline, TSV, MD table, APA 7 + refs, IEEE + numbered refs, Chicago footnotes (short form on repeat) | Zotero Quick Copy | SURPASSED | `formatClips`; unit tests | PENDING |
+| `Ctrl+Shift+V` floating picker (filter, ↑↓, Enter, Space mark, Ctrl+Enter, 1–9) + dockable pane `Ctrl+Alt+V` | Raycast / Paste | PARITY | `clip_stack_picker.ts`; DockTabKind `clipboard` | PENDING |
+| Search / filter by paper, type, tag, pinned | Ditto search | PARITY | `filterClips` | PENDING |
+| FIFO paste queue (auto-advance on in-app paste; Next/Prev for other apps) | Paste stack / CopyQ | PARITY | `startQueue`/`stepQueue`, `onPasteEvent`; e2e | PENDING |
+| Pin, inline edit (text/note/tags), merge (page ranges), dedupe toggle, undo (20 steps) | Ditto/CopyQ | PARITY | `updateClip`, `mergeClips`, `undoClipStack`; e2e | PENDING |
+| Drag clips out onto Notes/Writer (text/plain) and canvas (`application/x-folio-clips+json`) | Paste drag-out | PARTIAL | `CLIP_DRAG_MIME`; canvas drop is in Knowledge lane | PENDING |
+| Click-to-jump to source page | LiquidText excerpt jump | PARITY | `onJump` → `openDocInReader(docId, page)`; e2e | PENDING |
+| Vault backup/restore + corrupt-data protection | — | PARITY | `folio_clip_stack_v1` in `SUITE_REGISTRY`; `loadLocalJson` | PENDING |
+| Looseleaf + Classic + HC themes, AA/AAA contrast, 24px targets | — | PARITY | `styles/clip_stack.css`; e2e audit on 10 personas | PENDING |
 
 ## Domain 2 — Reference manager, catalog & ingestion
 Benchmarks: Classic Qiqqa, Zotero 7, JabRef, EndNote 21, Mendeley, Bookends, ReadCube Papers.

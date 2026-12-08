@@ -78,6 +78,7 @@ import { loadHomeHubState, saveHomeHubState } from './qiqqa_start_hub_state';
 import { countPapersReadSince } from './research_bus';
 import { withSuite } from './suite_loader';
 import { persistQiqqaConfigIfChosen } from './main_experience_mode';
+import { renderClipStackTab } from './main_clip_stack';
 
 function renderSplitStudioView(container: HTMLElement) {
   mountSplitWorkspace(container, {
@@ -219,7 +220,13 @@ export function renderWorkspace() {
 }
 
 function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
+  // Lets the Clipboard Stack attribute copies made in this pane to its paper.
+  if (tab.docId) container.dataset.clipDoc = tab.docId;
+  else delete container.dataset.clipDoc;
   switch (tab.kind) {
+    case 'clipboard':
+      renderClipStackTab(container);
+      break;
     case 'start':
       renderQiqqaStartTab(container);
       break;

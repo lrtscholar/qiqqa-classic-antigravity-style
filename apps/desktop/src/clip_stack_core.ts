@@ -1,0 +1,654 @@
+// Scholarly Clipboard Manager — pure core (unit-tested, no DOM).
+//
+// A clip is one copied passage with its scholarly provenance (paper, citekey, page, colour,
+// content type). The stack keeps clips in collection order so a researcher can gather 5, 10 or 30
+// passages across papers and paste them all at once in one of the formats below.
+
+import { formatInTextAuthors, formatReferenceAuthors, parseAuthors, toSentenceCase } from './citation_format';
+
+export type ClipContentType = 'text' | 'quote' | 'citation' | 'equation' | 'table' | 'image';
+
+export const CLIP_CONTENT_TYPES: ClipContentType[] = ['text', 'quote', 'citation', 'equation', 'table', 'image'];
+
+export interface Clip {
+  id: string;
+  text: string;
+  /** Short user note shown under the clip and in the evidence-table "Note" column. */
+  note: string;
+  sourceDocId: string | null;
+  citekey: string;
+  authors: string;
+  year: number | null;
+  title: string;
+  venue: string;
+  page: number | null;
+  /** Last page when merged clips span several pages. */
+  pageEnd: number | null;
+  highlightColor: string | null;
+  /** PNG/JPEG data URL for image and equation snapshots (kept small; see MAX_IMAGE_CHARS). */
+  imageDataUrl: string | null;
+  contentType: ClipContentType;
+  tags: string[];
+  pinned: boolean;
+  createdAt: number;
+  /** Where the copy happened (Reader, Notes, CPU AI Lab, …). */
+  origin: string;
+}
+
+export type ClipInput = Partial<Omit<Clip, 'id' | 'createdAt' | 'text'>> & { text: string };
+
+export type PasteFormatId =
+  | 'plain'
+  | 'bulleted'
+  | 'obsidian'
+  | 'outline'
+  | 'tsv'
+  | 'mdtable'
+  | 'apa'
+  | 'ieee'
+  | 'chicago';
+
+export const PASTE_FORMATS: { id: PasteFormatId; label: string; hint: string }[] = [
+  { id: 'plain', label: 'Plain joined', hint: 'Clips joined by the separator' },
+  { id: 'bulleted', label: 'Bulleted with inline citations', hint: '- "excerpt" [@citekey, p. 4]' },
+  { id: 'obsidian', label: 'Markdown blockquotes + Obsidian links', hint: '> "excerpt" / > — [[@citekey]] (p. 4)' },
+  { id: 'outline', label: 'Numbered synthesis outline', hint: 'Grouped by paper, numbered' },
+  { id: 'tsv', label: 'TSV evidence table', hint: 'Paper ⇥ Page ⇥ Excerpt ⇥ Note (pastes into Excel)' },
+  { id: 'mdtable', label: 'Markdown evidence table', hint: '| Paper | Page | Excerpt | Note |' },
+  { id: 'apa', label: 'APA 7 referenced quotes', hint: '"…" (Author, 2020, p. 4) + reference list' },
+  { id: 'ieee', label: 'IEEE referenced quotes', hint: '"…" [1, p. 4] + numbered references' },
+  { id: 'chicago', label: 'Chicago quotes with footnotes', hint: '"…"[^1] + notes' },
+];
+
+export interface ClipStackState {
+  version: 1;
+  clips: Clip[];
+  /** When on, every in-app copy is added and the whole collection stays selected for paste-all. */
+  collectionMode: boolean;
+  /** Clips captured (or re-copied) at or after this time belong to the current collection. */
+  collectionSince: number;
+  /** When on, ordinary in-app copies are recorded in the history (Ditto-style). */
+  captureAll: boolean;
+  /** When on, copying the same passage again moves the existing clip instead of adding a twin. */
+  dedupe: boolean;
+  separator: string;
+  format: PasteFormatId;
+  /** FIFO paste queue: clip ids in paste order and the index of the clip on the clipboard now. */
+  queue: { ids: string[]; index: number } | null;
+}
+
+export const MAX_CLIPS = 500;
+/** Snapshots above this size are not stored (localStorage is shared by every suite). */
+export const MAX_IMAGE_CHARS = 400_000;
+
+function imageOrNull(v: unknown): string | null {
+  return typeof v === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(v) && v.length <= MAX_IMAGE_CHARS ? v : null;
+}
+
+export function createClipStackState(): ClipStackState {
+  return {
+    version: 1,
+    clips: [],
+    collectionMode: false,
+    collectionSince: 0,
+    captureAll: true,
+    dedupe: true,
+    separator: '\n\n',
+    format: 'bulleted',
+    queue: null,
+  };
+}
+
+const FORMAT_IDS = new Set<string>(PASTE_FORMATS.map((f) => f.id));
+const TYPE_IDS = new Set<string>(CLIP_CONTENT_TYPES);
+
+function str(v: unknown, fallback = ''): string {
+  return typeof v === 'string' ? v : fallback;
+}
+
+function numOrNull(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+/** Validates stored data; returns null when it is not a clip stack (so the loader can lock it). */
+export function parseClipStackState(v: unknown): ClipStackState | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  if (!Array.isArray(o.clips)) return null;
+  const base = createClipStackState();
+  const clips: Clip[] = [];
+  for (const raw of o.clips) {
+    if (!raw || typeof raw !== 'object') continue;
+    const c = raw as Record<string, unknown>;
+    if (typeof c.id !== 'string' || typeof c.text !== 'string') continue;
+    clips.push({
+      id: c.id,
+      text: c.text,
+      note: str(c.note),
+      sourceDocId: typeof c.sourceDocId === 'string' ? c.sourceDocId : null,
+      citekey: str(c.citekey),
+      authors: str(c.authors),
+      year: numOrNull(c.year),
+      title: str(c.title),
+      venue: str(c.venue),
+      page: numOrNull(c.page),
+      pageEnd: numOrNull(c.pageEnd),
+      highlightColor: typeof c.highlightColor === 'string' ? c.highlightColor : null,
+      imageDataUrl: imageOrNull(c.imageDataUrl),
+      contentType: TYPE_IDS.has(str(c.contentType)) ? (c.contentType as ClipContentType) : 'text',
+      tags: Array.isArray(c.tags) ? c.tags.filter((t): t is string => typeof t === 'string') : [],
+      pinned: c.pinned === true,
+      createdAt: numOrNull(c.createdAt) ?? 0,
+      origin: str(c.origin),
+    });
+  }
+  const ids = new Set(clips.map((c) => c.id));
+  let queue: ClipStackState['queue'] = null;
+  const q = o.queue as { ids?: unknown; index?: unknown } | null | undefined;
+  if (q && Array.isArray(q.ids) && typeof q.index === 'number') {
+    const qIds = q.ids.filter((x): x is string => typeof x === 'string' && ids.has(x));
+    if (qIds.length > 0 && q.index >= 0 && q.index < qIds.length) queue = { ids: qIds, index: q.index };
+  }
+  return {
+    version: 1,
+    clips,
+    collectionMode: o.collectionMode === true,
+    collectionSince: numOrNull(o.collectionSince) ?? 0,
+    captureAll: o.captureAll !== false,
+    dedupe: o.dedupe !== false,
+    separator: typeof o.separator === 'string' ? o.separator : base.separator,
+    format: FORMAT_IDS.has(str(o.format)) ? (o.format as PasteFormatId) : base.format,
+    queue,
+  };
+}
+
+/**
+ * Tidies text copied from a PDF text layer: joins words hyphenated across line breaks, turns
+ * single line breaks into spaces, keeps paragraph breaks and trims. Tables and equations keep
+ * their layout because tabs and spacing carry meaning there.
+ */
+export function normalizeClipText(text: string, type: ClipContentType = 'text'): string {
+  const t = text.replace(/\r\n?/g, '\n').replace(/ /g, ' ');
+  if (type === 'table' || type === 'equation') return t.replace(/^\n+|\n+$/g, '').replace(/[ \t]+$/gm, '');
+  return t
+    .replace(/(\p{L})-\n(\p{Ll})/gu, '$1$2')
+    .split(/\n{2,}/)
+    .map((para) => para.replace(/\s*\n\s*/g, ' ').replace(/[ \t]{2,}/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+function dedupeKey(text: string, docId: string | null): string {
+  return `${docId ?? ''}::${text.replace(/\s+/g, ' ').trim().toLowerCase()}`;
+}
+
+export interface AddClipResult {
+  state: ClipStackState;
+  clip: Clip | null;
+  /** True when the text matched an existing clip, which was moved to the end instead. */
+  duplicate: boolean;
+  /** Oldest unpinned clips dropped to stay within MAX_CLIPS. */
+  evicted: number;
+}
+
+export function addClip(state: ClipStackState, input: ClipInput, now: number, id: string): AddClipResult {
+  const type = input.contentType && TYPE_IDS.has(input.contentType) ? input.contentType : 'text';
+  const text = normalizeClipText(input.text, type);
+  if (!text) return { state, clip: null, duplicate: false, evicted: 0 };
+  const docId = input.sourceDocId ?? null;
+  if (state.dedupe) {
+    const key = dedupeKey(text, docId);
+    const twin = state.clips.find((c) => dedupeKey(c.text, c.sourceDocId) === key);
+    if (twin) {
+      // The same copy can arrive twice (generic copy listener + the reader's own event); keep
+      // whichever provenance is richer.
+      const moved: Clip = {
+        ...twin,
+        citekey: twin.citekey || input.citekey || '',
+        authors: twin.authors || input.authors || '',
+        year: twin.year ?? input.year ?? null,
+        title: twin.title || input.title || '',
+        venue: twin.venue || input.venue || '',
+        page: twin.page ?? input.page ?? null,
+        highlightColor: twin.highlightColor ?? input.highlightColor ?? null,
+        imageDataUrl: twin.imageDataUrl ?? imageOrNull(input.imageDataUrl),
+        contentType: twin.contentType === 'text' && type !== 'text' ? type : twin.contentType,
+        origin: twin.origin || input.origin || '',
+        createdAt: now,
+        tags: Array.from(new Set([...twin.tags, ...(input.tags ?? [])])),
+      };
+      const clips = [...state.clips.filter((c) => c.id !== twin.id), moved];
+      return { state: { ...state, clips }, clip: moved, duplicate: true, evicted: 0 };
+    }
+  }
+  const clip: Clip = {
+    id,
+    text,
+    note: input.note ?? '',
+    sourceDocId: docId,
+    citekey: input.citekey ?? '',
+    authors: input.authors ?? '',
+    year: input.year ?? null,
+    title: input.title ?? '',
+    venue: input.venue ?? '',
+    page: input.page ?? null,
+    pageEnd: input.pageEnd ?? null,
+    highlightColor: input.highlightColor ?? null,
+    imageDataUrl: imageOrNull(input.imageDataUrl),
+    contentType: type,
+    tags: Array.from(new Set((input.tags ?? []).map((t) => t.trim()).filter(Boolean))),
+    pinned: input.pinned === true,
+    createdAt: now,
+    origin: input.origin ?? '',
+  };
+  let clips = [...state.clips, clip];
+  let evicted = 0;
+  while (clips.length > MAX_CLIPS) {
+    const idx = clips.findIndex((c) => !c.pinned);
+    if (idx < 0) break;
+    clips = clips.filter((_, i) => i !== idx);
+    evicted++;
+  }
+  return { state: { ...state, clips }, clip, duplicate: false, evicted };
+}
+
+function pruneQueue(state: ClipStackState): ClipStackState {
+  if (!state.queue) return state;
+  const ids = new Set(state.clips.map((c) => c.id));
+  const current = state.queue.ids[state.queue.index];
+  const qIds = state.queue.ids.filter((x) => ids.has(x));
+  if (qIds.length === 0) return { ...state, queue: null };
+  const idx = qIds.indexOf(current);
+  return { ...state, queue: { ids: qIds, index: idx >= 0 ? idx : Math.min(state.queue.index, qIds.length - 1) } };
+}
+
+export function removeClips(state: ClipStackState, ids: Iterable<string>): ClipStackState {
+  const drop = new Set(ids);
+  return pruneQueue({ ...state, clips: state.clips.filter((c) => !drop.has(c.id)) });
+}
+
+/** Clears every clip except pinned ones. */
+export function clearUnpinned(state: ClipStackState): ClipStackState {
+  return pruneQueue({ ...state, clips: state.clips.filter((c) => c.pinned) });
+}
+
+export function updateClip(state: ClipStackState, id: string, patch: Partial<Omit<Clip, 'id'>>): ClipStackState {
+  return {
+    ...state,
+    clips: state.clips.map((c) => {
+      if (c.id !== id) return c;
+      const next = { ...c, ...patch };
+      if (patch.text !== undefined) next.text = normalizeClipText(patch.text, next.contentType) || c.text;
+      if (patch.tags) next.tags = Array.from(new Set(patch.tags.map((t) => t.trim()).filter(Boolean)));
+      return next;
+    }),
+  };
+}
+
+/** Moves one clip to `toIndex` (clamped) in collection order. */
+export function moveClip(state: ClipStackState, id: string, toIndex: number): ClipStackState {
+  const from = state.clips.findIndex((c) => c.id === id);
+  if (from < 0) return state;
+  const clips = [...state.clips];
+  const [c] = clips.splice(from, 1);
+  const to = Math.max(0, Math.min(clips.length, toIndex));
+  clips.splice(to, 0, c);
+  return { ...state, clips };
+}
+
+/** Moves the given clips, keeping their relative order, so they start at `toIndex` of the rest. */
+export function moveClipsTo(state: ClipStackState, ids: string[], toIndex: number): ClipStackState {
+  const set = new Set(ids);
+  const moving = state.clips.filter((c) => set.has(c.id));
+  if (moving.length === 0) return state;
+  const rest = state.clips.filter((c) => !set.has(c.id));
+  const to = Math.max(0, Math.min(rest.length, toIndex));
+  return { ...state, clips: [...rest.slice(0, to), ...moving, ...rest.slice(to)] };
+}
+
+function pageSpan(c: Pick<Clip, 'page' | 'pageEnd'>): [number, number] | null {
+  if (c.page == null) return null;
+  return [c.page, c.pageEnd != null && c.pageEnd > c.page ? c.pageEnd : c.page];
+}
+
+/**
+ * Merges the clips (in collection order) into one clip placed where the first one was. Provenance
+ * is kept when all clips come from the same paper; pages become a range.
+ */
+export function mergeClips(state: ClipStackState, ids: string[], now: number, newId: string, joiner = '\n\n'): ClipStackState {
+  const set = new Set(ids);
+  const parts = state.clips.filter((c) => set.has(c.id));
+  if (parts.length < 2) return state;
+  const first = parts[0];
+  const samePaper = parts.every((p) => p.sourceDocId === first.sourceDocId && p.citekey === first.citekey);
+  const spans = parts.map(pageSpan).filter((s): s is [number, number] => s !== null);
+  const merged: Clip = {
+    ...first,
+    id: newId,
+    text: parts.map((p) => p.text).join(joiner),
+    note: parts.map((p) => p.note).filter(Boolean).join(' · '),
+    sourceDocId: samePaper ? first.sourceDocId : null,
+    citekey: samePaper ? first.citekey : '',
+    authors: samePaper ? first.authors : '',
+    year: samePaper ? first.year : null,
+    title: samePaper ? first.title : '',
+    venue: samePaper ? first.venue : '',
+    page: samePaper && spans.length ? Math.min(...spans.map((s) => s[0])) : null,
+    pageEnd: samePaper && spans.length ? Math.max(...spans.map((s) => s[1])) : null,
+    contentType: parts.every((p) => p.contentType === first.contentType) ? first.contentType : 'text',
+    tags: Array.from(new Set(parts.flatMap((p) => p.tags))),
+    pinned: parts.some((p) => p.pinned),
+    createdAt: now,
+  };
+  if (merged.page != null && merged.pageEnd === merged.page) merged.pageEnd = null;
+  const clips: Clip[] = [];
+  for (const c of state.clips) {
+    if (c.id === first.id) clips.push(merged);
+    else if (!set.has(c.id)) clips.push(c);
+  }
+  return pruneQueue({ ...state, clips });
+}
+
+export interface ClipFilter {
+  query?: string;
+  docId?: string;
+  type?: ClipContentType | '';
+  tag?: string;
+  pinnedOnly?: boolean;
+}
+
+export function filterClips(clips: Clip[], f: ClipFilter): Clip[] {
+  const q = (f.query ?? '').trim().toLowerCase();
+  const terms = q ? q.split(/\s+/) : [];
+  return clips.filter((c) => {
+    if (f.docId && c.sourceDocId !== f.docId) return false;
+    if (f.type && c.contentType !== f.type) return false;
+    if (f.tag && !c.tags.includes(f.tag)) return false;
+    if (f.pinnedOnly && !c.pinned) return false;
+    if (terms.length === 0) return true;
+    const hay = `${c.text} ${c.note} ${c.citekey} ${c.title} ${c.authors} ${c.tags.join(' ')} ${c.origin}`.toLowerCase();
+    return terms.every((t) => hay.includes(t));
+  });
+}
+
+/** Ids from `anchorId` to `targetId` inclusive, in the order shown (Shift+Click range select). */
+export function rangeIds(orderedIds: string[], anchorId: string, targetId: string): string[] {
+  const a = orderedIds.indexOf(anchorId);
+  const b = orderedIds.indexOf(targetId);
+  if (a < 0 || b < 0) return b >= 0 ? [targetId] : [];
+  const [lo, hi] = a <= b ? [a, b] : [b, a];
+  return orderedIds.slice(lo, hi + 1);
+}
+
+export interface PaperGroup {
+  key: string;
+  docId: string | null;
+  label: string;
+  count: number;
+}
+
+/** Papers present in the stack, in first-seen order ("Select by paper"). */
+export function paperGroups(clips: Clip[]): PaperGroup[] {
+  const out = new Map<string, PaperGroup>();
+  for (const c of clips) {
+    const key = c.sourceDocId ?? (c.citekey ? `@${c.citekey}` : '');
+    const g = out.get(key);
+    if (g) g.count++;
+    else out.set(key, { key, docId: c.sourceDocId, label: key ? paperLabel(c) : 'No source paper', count: 1 });
+  }
+  return [...out.values()];
+}
+
+export function clipPaperKey(c: Clip): string {
+  return c.sourceDocId ?? (c.citekey ? `@${c.citekey}` : '');
+}
+
+export function allTags(clips: Clip[]): string[] {
+  return Array.from(new Set(clips.flatMap((c) => c.tags))).sort((a, b) => a.localeCompare(b));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Formatting
+// ---------------------------------------------------------------------------------------------
+
+function pageText(c: Clip, prefix = 'p. '): string {
+  const s = pageSpan(c);
+  if (!s) return '';
+  return s[0] === s[1] ? `${prefix}${s[0]}` : `${prefix === 'p. ' ? 'pp. ' : prefix}${s[0]}–${s[1]}`;
+}
+
+function bare(c: Clip): string {
+  return pageText(c, '').replace(/^pp?\. /, '');
+}
+
+function oneLine(t: string): string {
+  return t.replace(/\s*\n+\s*/g, ' ').trim();
+}
+
+function quoted(c: Clip): string {
+  if (c.contentType === 'equation' || c.contentType === 'table' || c.contentType === 'citation') return c.text;
+  const t = c.text.trim();
+  return /^["“].*["”]$/s.test(t) ? t : `“${t}”`;
+}
+
+/** "Smith & Jones (2020)" style label for a clip's paper. */
+export function paperLabel(c: Clip): string {
+  const people = parseAuthors(c.authors);
+  const who = formatInTextAuthors(people) || (c.citekey ? `@${c.citekey}` : c.title.slice(0, 40) || 'Unknown source');
+  return c.year != null ? `${who} (${c.year})` : who;
+}
+
+function inTextApa(c: Clip): string {
+  const people = parseAuthors(c.authors);
+  const who = formatInTextAuthors(people) || (c.title ? `“${c.title.slice(0, 40)}”` : c.citekey ? `@${c.citekey}` : '');
+  const parts = [who, c.year != null ? String(c.year) : 'n.d.', pageText(c)].filter(Boolean);
+  return who ? `(${parts.join(', ')})` : '';
+}
+
+function referenceApa(c: Clip): string {
+  const people = parseAuthors(c.authors);
+  const who = formatReferenceAuthors(people, 'apa7');
+  const year = c.year != null ? `(${c.year}).` : '(n.d.).';
+  const title = c.title ? `${toSentenceCase(c.title).replace(/\.$/, '')}.` : '';
+  const venue = c.venue ? ` *${c.venue}*.` : '';
+  return `${who ? `${who} ` : ''}${year} ${title}${venue}`.replace(/\s+/g, ' ').trim();
+}
+
+function referenceIeee(c: Clip, n: number): string {
+  const who = formatReferenceAuthors(parseAuthors(c.authors), 'ieee');
+  const bits = [who ? `${who},` : '', c.title ? `“${c.title.replace(/\.$/, '')},”` : '', c.venue ? `*${c.venue}*,` : '', c.year != null ? `${c.year}.` : ''].filter(Boolean);
+  return `[${n}] ${bits.join(' ').replace(/,$/, '.')}`;
+}
+
+function chicagoFullNote(c: Clip): string {
+  const people = parseAuthors(c.authors);
+  const names = people.map((p) => (p.given ? `${p.given} ${p.family}` : p.family));
+  const who = names.length === 0 ? '' : names.length <= 3 ? names.join(names.length === 2 ? ' and ' : ', ').replace(/, ([^,]+)$/, ', and $1') : `${names[0]} et al.`;
+  const title = c.title ? `“${c.title.replace(/\.$/, '')},”` : '';
+  const venue = c.venue ? ` *${c.venue}*` : '';
+  const year = c.year != null ? ` (${c.year})` : '';
+  const page = bare(c) ? `: ${bare(c)}` : '';
+  return `${[who, title].filter(Boolean).join(', ')}${venue}${year}${page}.`.replace(/^,\s*/, '');
+}
+
+function chicagoShortNote(c: Clip): string {
+  const who = formatInTextAuthors(parseAuthors(c.authors), 'and');
+  const short = c.title ? `“${c.title.split(/[:.?]/)[0].split(/\s+/).slice(0, 4).join(' ')}”` : '';
+  return `${[who, short, bare(c)].filter(Boolean).join(', ')}.`;
+}
+
+function sourceKey(c: Clip): string {
+  return c.sourceDocId ?? c.citekey ?? '';
+}
+
+function hasSource(c: Clip): boolean {
+  return Boolean(c.sourceDocId || c.citekey || c.authors || c.title);
+}
+
+function tsvCell(t: string): string {
+  return t.replace(/[\t\r\n]+/g, ' ').trim();
+}
+
+function mdCell(t: string): string {
+  return oneLine(t).replace(/\|/g, '\\|');
+}
+
+function citeTag(c: Clip): string {
+  if (!c.citekey) return '';
+  const p = pageText(c);
+  return `[@${c.citekey}${p ? `, ${p}` : ''}]`;
+}
+
+/** Formats clips (in the order given) for pasting. */
+export function formatClips(clips: Clip[], format: PasteFormatId, separator = '\n\n'): string {
+  if (clips.length === 0) return '';
+  switch (format) {
+    case 'plain':
+      return clips.map((c) => c.text).join(separator);
+    case 'bulleted':
+      return clips
+        .map((c) => `- ${c.contentType === 'equation' ? `$${oneLine(c.text)}$` : oneLine(quoted(c))}${citeTag(c) ? ` ${citeTag(c)}` : ''}`)
+        .join('\n');
+    case 'obsidian':
+      return clips
+        .map((c) => {
+          const body =
+            c.contentType === 'equation'
+              ? ['$$', ...c.text.split('\n'), '$$']
+              : c.contentType === 'table'
+                ? c.text.split('\n')
+                : quoted(c).split('\n');
+          const lines = body.map((l) => `> ${l}`);
+          const p = pageText(c);
+          if (c.citekey) lines.push(`> — [[@${c.citekey}]]${p ? ` (${p})` : ''}`);
+          else if (p) lines.push(`> — (${p})`);
+          if (c.note) lines.push(`> *${oneLine(c.note)}*`);
+          return lines.join('\n');
+        })
+        .join('\n\n');
+    case 'outline': {
+      const groups: { c: Clip; items: Clip[] }[] = [];
+      const byKey = new Map<string, { c: Clip; items: Clip[] }>();
+      for (const c of clips) {
+        const k = hasSource(c) ? `s:${sourceKey(c) || c.title}` : `x:${c.id}`;
+        let g = byKey.get(k);
+        if (!g) {
+          g = { c, items: [] };
+          byKey.set(k, g);
+          groups.push(g);
+        }
+        g.items.push(c);
+      }
+      return groups
+        .map((g, i) => {
+          const head = hasSource(g.c)
+            ? `${i + 1}. ${paperLabel(g.c)}${g.c.title ? ` — ${g.c.title}` : ''}${g.c.citekey ? ` [@${g.c.citekey}]` : ''}`
+            : `${i + 1}. ${oneLine(g.c.text)}${g.c.note ? ` — ${oneLine(g.c.note)}` : ''}`;
+          // A clip without a source paper is its own group, so its text is the heading.
+          const items = hasSource(g.c)
+            ? g.items.map((c, j) => `   ${i + 1}.${j + 1} ${oneLine(quoted(c))}${pageText(c) ? ` (${pageText(c)})` : ''}${c.note ? ` — ${oneLine(c.note)}` : ''}`)
+            : [];
+          return [head, ...items].join('\n');
+        })
+        .join('\n');
+    }
+    case 'tsv':
+      return [
+        'Paper\tPage\tExcerpt\tNote',
+        ...clips.map((c) => [hasSource(c) ? paperLabel(c) : '', bare(c), c.text, c.note].map(tsvCell).join('\t')),
+      ].join('\n');
+    case 'mdtable':
+      return [
+        '| Paper | Page | Excerpt | Note |',
+        '| --- | --- | --- | --- |',
+        ...clips.map(
+          (c) =>
+            `| ${mdCell(hasSource(c) ? `${paperLabel(c)}${c.citekey ? ` [@${c.citekey}]` : ''}` : '')} | ${mdCell(bare(c))} | ${mdCell(c.text)} | ${mdCell(c.note)} |`
+        ),
+      ].join('\n');
+    case 'apa': {
+      const refs = new Map<string, string>();
+      const body = clips.map((c) => {
+        if (hasSource(c)) refs.set(sourceKey(c) || c.title, referenceApa(c));
+        const cite = inTextApa(c);
+        return `${quoted(c)}${cite ? ` ${cite}` : ''}`;
+      });
+      const list = [...refs.values()].sort((a, b) => a.localeCompare(b));
+      return list.length ? `${body.join(separator)}\n\nReferences\n\n${list.join('\n\n')}` : body.join(separator);
+    }
+    case 'ieee': {
+      const numbers = new Map<string, number>();
+      const refs: string[] = [];
+      const body = clips.map((c) => {
+        if (!hasSource(c)) return quoted(c);
+        const key = sourceKey(c) || c.title;
+        let n = numbers.get(key);
+        if (n === undefined) {
+          n = numbers.size + 1;
+          numbers.set(key, n);
+          refs.push(referenceIeee(c, n));
+        }
+        const p = pageText(c);
+        return `${quoted(c)} [${n}${p ? `, ${p}` : ''}]`;
+      });
+      return refs.length ? `${body.join(separator)}\n\nReferences\n\n${refs.join('\n')}` : body.join(separator);
+    }
+    case 'chicago': {
+      const seen = new Set<string>();
+      const notes: string[] = [];
+      const body = clips.map((c) => {
+        if (!hasSource(c)) return quoted(c);
+        const key = sourceKey(c) || c.title;
+        const note = seen.has(key) ? chicagoShortNote(c) : chicagoFullNote(c);
+        seen.add(key);
+        notes.push(note);
+        return `${quoted(c)}[^${notes.length}]`;
+      });
+      return notes.length ? `${body.join(separator)}\n\n${notes.map((n, i) => `[^${i + 1}]: ${n}`).join('\n')}` : body.join(separator);
+    }
+  }
+}
+
+/** Rows for a spreadsheet paste: header, then Paper, Citekey, Page, Excerpt, Note, Type, Tags. */
+export function clipsToRows(clips: Clip[]): string[][] {
+  return [
+    ['Paper', 'Citekey', 'Page', 'Excerpt', 'Note', 'Type', 'Tags'],
+    ...clips.map((c) => [hasSource(c) ? paperLabel(c) : '', c.citekey, bare(c), c.text, c.note, c.contentType, c.tags.join(', ')]),
+  ];
+}
+
+/** Turns Collection Mode on (starting a fresh collection) or off. */
+export function setCollectionMode(state: ClipStackState, on: boolean, now: number): ClipStackState {
+  return { ...state, collectionMode: on, collectionSince: on ? now : state.collectionSince };
+}
+
+/** Clips in the current collection, in collection order (empty when Collection Mode is off). */
+export function collectionClips(state: ClipStackState): Clip[] {
+  if (!state.collectionMode) return [];
+  return state.clips.filter((c) => c.createdAt >= state.collectionSince);
+}
+
+/** Starts a FIFO queue over `ids` (in that order). */
+export function startQueue(state: ClipStackState, ids: string[]): ClipStackState {
+  const known = new Set(state.clips.map((c) => c.id));
+  const qIds = ids.filter((x) => known.has(x));
+  return { ...state, queue: qIds.length ? { ids: qIds, index: 0 } : null };
+}
+
+/** Moves the queue forward (or back with -1). Returns the state with `queue: null` after the last clip. */
+export function stepQueue(state: ClipStackState, delta: 1 | -1 = 1): ClipStackState {
+  if (!state.queue) return state;
+  const index = state.queue.index + delta;
+  if (index < 0) return state;
+  if (index >= state.queue.ids.length) return { ...state, queue: null };
+  return { ...state, queue: { ...state.queue, index } };
+}
+
+export function queueCurrent(state: ClipStackState): Clip | null {
+  if (!state.queue) return null;
+  const id = state.queue.ids[state.queue.index];
+  return state.clips.find((c) => c.id === id) ?? null;
+}
+
+/** Drag payload MIME type for clips dropped on Notes, Writer or the canvas. */
+export const CLIP_DRAG_MIME = 'application/x-folio-clips+json';

@@ -20,7 +20,10 @@ export type ShortcutActionId =
   | 'submissionDesk'
   | 'cycleToolbarMode'
   | 'customizeWorkspace'
-  | 'saveNamedLayout';
+  | 'saveNamedLayout'
+  | 'clipAdd'
+  | 'clipPicker'
+  | 'clipPane';
 
 export type KeymapPresetId = 'classic' | 'vim' | 'obsidian' | 'zotero';
 
@@ -42,6 +45,9 @@ export const SHORTCUT_ACTIONS: ShortcutActionMeta[] = [
   { id: 'find', label: 'Find in active pane', group: 'Navigation' },
   { id: 'closeTab', label: 'Close active tab', group: 'Navigation' },
   { id: 'quickCapture', label: 'Quick-Capture scratchpad', group: 'Writing & Backup' },
+  { id: 'clipAdd', label: 'Add selection to Clipboard Stack', group: 'Writing & Backup' },
+  { id: 'clipPicker', label: 'Paste from Clipboard Stack (picker)', group: 'Writing & Backup' },
+  { id: 'clipPane', label: 'Open Clipboard Stack pane', group: 'Writing & Backup' },
   { id: 'submissionDesk', label: 'Submission Desk', group: 'Writing & Backup' },
   { id: 'unifiedVault', label: 'Unified vault & backup', group: 'Writing & Backup' },
   { id: 'preset1', label: 'Workspace preset 1 · Balanced', group: 'Workspace' },
@@ -72,6 +78,9 @@ const CLASSIC: Keymap = {
   cycleToolbarMode: ['Ctrl+Alt+M'],
   customizeWorkspace: ['Ctrl+Alt+K'],
   saveNamedLayout: ['Ctrl+Alt+S'],
+  clipAdd: ['Ctrl+Shift+C'],
+  clipPicker: ['Ctrl+Shift+V'],
+  clipPane: ['Ctrl+Alt+V'],
 };
 
 export const KEYMAP_PRESETS: Record<KeymapPresetId, { label: string; description: string; keymap: Keymap }> = {

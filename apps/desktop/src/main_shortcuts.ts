@@ -13,6 +13,7 @@ import { openPopupInCiteModal } from './qiqqa_incite_sniffer_config';
 import { getActiveKeymap } from './ui_customization';
 import { eventToChord, isBareChord, matchShortcut, type ShortcutActionId } from './keymap_core';
 import { type WorkspacePresetId } from './theme_and_layout';
+import { addSelectionToClipStackNow, openClipPickerNow, openClipStackPaneNow } from './main_clip_stack';
 import {
   cycleToolbarModeNow,
   openCustomizeWorkspaceNow,
@@ -105,6 +106,15 @@ function runShortcutAction(action: ShortcutActionId, isTyping: boolean): boolean
       return true;
     case 'saveNamedLayout':
       saveCurrentLayoutNow();
+      return true;
+    case 'clipAdd':
+      addSelectionToClipStackNow();
+      return true;
+    case 'clipPicker':
+      openClipPickerNow();
+      return true;
+    case 'clipPane':
+      openClipStackPaneNow();
       return true;
   }
   return false;
