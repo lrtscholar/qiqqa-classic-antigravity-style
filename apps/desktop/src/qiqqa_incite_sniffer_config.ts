@@ -15,6 +15,7 @@ import {
   type LibraryRecord,
   type WatchFolderItem,
 } from './bridge';
+import { renderDeepOcrConfigHtml, wireDeepOcrConfig } from './deep_ocr_settings_ui';
 import { icon } from './icons';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
 import {
@@ -410,8 +411,8 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
                           <div class="q-cat-line3 inc-line3">
                             <span class="q-cat-tags">@${escapeHtml(d.citekey)}${d.tags.length ? ` · ${escapeHtml(d.tags.join('; '))}` : ''}</span>
                             <span class="inc-row-actions">
-                              <button class="aug-small-btn" data-inc-quick-cite="${escapeHtml(d.id)}">Cite (${escapeHtml(formatSingleAuthorShort(d.authors_display))}, ${d.year ?? 'n.d.'})</button>
-                              <button class="aug-small-btn" data-inc-edit-cluster="${escapeHtml(d.id)}">p. / Prefix…</button>
+                              <button class="aug-small-btn inc-cite-btn" data-inc-quick-cite="${escapeHtml(d.id)}" title="Insert (${escapeHtml(formatSingleAuthorShort(d.authors_display))}, ${d.year ?? 'n.d.'})">Cite (${escapeHtml(formatSingleAuthorShort(d.authors_display))}, ${d.year ?? 'n.d.'})</button>
+                              <button class="aug-small-btn" data-inc-edit-cluster="${escapeHtml(d.id)}" title="Add page numbers or a prefix to this citation">p. / Prefix…</button>
                             </span>
                           </div>
                         </div>
@@ -1348,9 +1349,9 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
         <div style="display:flex;flex-direction:column;border-right:1px solid var(--q-veryverydark);overflow:hidden;background:var(--q-base);">
           <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 8px;background:var(--q-light);border-bottom:1px solid var(--q-verydark);font-size:max(11px, calc(11px * var(--q-fs, 1)));">
             <span><strong>Step 1:</strong> Select title/author text to query · <span style="background:#fecdd3;padding:0 4px;border-radius:2px;color:#4c0519;">Author Surnames</span> highlight when BibTeX matches!</span>
-            <span style="display:inline-flex;gap:4px;align-items:center;">
+            <span style="display:inline-flex;gap:4px;align-items:center;flex:0 0 auto;white-space:nowrap;">
               <button class="aug-small-btn" id="snf-pg-prev">◀</button>
-              <span>p. ${st.pdfPage}</span>
+              <span style="white-space:nowrap;">p.&nbsp;${st.pdfPage}</span>
               <button class="aug-small-btn" id="snf-pg-next">▶</button>
             </span>
           </div>
@@ -1367,8 +1368,8 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
 
         <!-- Upper-Right: Goodness-of-Fit Green BibTeXEditorControl -->
         <div style="display:flex;flex-direction:column;overflow:auto;padding:8px;background:var(--q-surface);">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-            <strong>Step 2: BibTeX Record (${bibComplete ? '✓ Key fields filled in' : 'Missing key fields'})</strong>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-bottom:4px;">
+            <strong style="white-space:nowrap;">Step 2: BibTeX ${bibComplete ? '✓ complete' : '· fields missing'}</strong>
             <button class="aug-small-btn" id="snf-toggle-raw">${st.rawMode ? 'Switch to Form Grid' : '⇄ Raw BibTeX'}</button>
           </div>
           <div class="bibtex-editor-box ${bibComplete ? '' : 'missing'}" style="flex:1;display:flex;flex-direction:column;">
@@ -2686,6 +2687,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
             <label><input type="checkbox" id="cfg-autoparse" ${c.autoParsePdfOnImport ? 'checked' : ''} /> Automatically extract PDF title, authors &amp; DOI on ingestion</label>
             <label><input type="checkbox" id="cfg-autotags" ${c.autoRunAutoTags ? 'checked' : ''} /> Automatically refresh RAKE/TF-IDF AutoTags when new papers arrive</label>
             <label><input type="checkbox" id="cfg-ocrpause" ${c.ocrPaused ? 'checked' : ''} /> Pause background OCR &amp; text extraction queue</label>
+            ${renderDeepOcrConfigHtml()}
           </div>`
         )}
 
@@ -2774,7 +2776,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
               <input id="cfg-lan-code" aria-label="Pairing code shown on the other device" type="text" placeholder="Pairing code" autocomplete="off" style="padding:3px 6px;border:1px solid var(--q-veryverydark);width:110px;" />
               <button class="aug-small-btn" id="cfg-lan-pull">Pull from LAN peer</button>
             </div>
-            <p style="margin:0;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Starting the listener shows a one-time pairing code. A peer must enter it to receive anything, and only for this library. Traffic is not encrypted: use trusted networks only.</p>
+            <p style="margin:0;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Starting the listener shows a one-time pairing code. A peer must enter it to receive anything, and only for this library. Traffic is encrypted with a key that only the two paired devices hold.</p>
           </div>`
         )}
 
@@ -2884,6 +2886,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
     c.ocrPaused = (e.target as HTMLInputElement).checked;
     ctx.onApplyAppearance();
   });
+  wireDeepOcrConfig(container, ctx.onRerender);
   container.querySelector<HTMLInputElement>('#cfg-ezproxy')?.addEventListener('change', (e) => {
     c.ezProxyPrefix = (e.target as HTMLInputElement).value.trim();
   });

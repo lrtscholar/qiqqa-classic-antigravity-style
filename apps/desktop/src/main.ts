@@ -1792,6 +1792,7 @@ function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' | 'submi
           saveHomeHubState(hh);
         },
         onOpenWriterPro: () => openOfficeStatsLabNow('writer'),
+        onOpenDoc: (docId) => openDocInReader(docId),
         onToast: setToast,
       });
     }

@@ -45,6 +45,13 @@ import { mountAdaptiveSidebarStage, orderAndFilterSections } from './theme_and_l
 import { copyTextReporting } from './copy_text';
 import { saveLocalJson } from './local_store';
 
+/** Reader-facing name for a document kind (never the raw storage value). */
+function docKindLabel(kind: string): string {
+  if (kind === 'pdf') return 'PDF';
+  if (kind.startsWith('epub')) return 'EPUB';
+  return 'Reference only';
+}
+
 export interface StartPageState {
   rightCollapsed: boolean;
   rightSideTab: 'webcasts' | 'extensions';
@@ -931,8 +938,8 @@ function renderHomeHubGrid(
 
             <!-- Focus Sprint / Pomodoro Timer + Offline WebAudio Soundscapes -->
             <div class="q-focus-sprint-box">
-              <div style="display:flex;justify-content:space-between;align-items:center;">
-                <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-link);display:inline-flex;align-items:center;gap:4px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px;">
+                <span class="q-focus-sprint-title" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-link);display:inline-flex;align-items:center;gap:4px;">
                   ${icon('timer', 13)} Focus Sprint &amp; Soundscape
                 </span>
                 ${renderCardHeaderControls(cardId, idx)}
@@ -1090,7 +1097,7 @@ function renderHomeHubGrid(
                             <div class="weblib-rec-card" data-rec-doc="${escapeHtml(d.id)}" title="Double-click to read '${escapeHtml(d.title)}'">
                               <div style="display:flex;justify-content:space-between;align-items:center;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">
                                 <span style="font-weight:700;color:var(--q-link);">${score} pts · ${escapeHtml(reasons[0] ?? d.reading_stage)}</span>
-                                <span style="color:var(--q-muted);">${d.year ?? ''} · ${d.doc_kind.toUpperCase()}</span>
+                                <span style="color:var(--q-muted);">${d.year ?? ''} · ${docKindLabel(d.doc_kind)}</span>
                               </div>
                               <div style="font-weight:700;font-size:12px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
                                 ${escapeHtml(d.title)}
