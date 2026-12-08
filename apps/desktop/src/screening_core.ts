@@ -77,7 +77,9 @@ export function summarizeScreening(pool: ScreeningDoc[]): ScreeningTally {
  * spreadsheets show it as text instead of running it as a formula.
  */
 export function csvCell(s: string): string {
-  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  // Plain numbers (including negative ones such as -0.71) are data, not formulas.
+  const numeric = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(s.trim());
+  const safe = !numeric && /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
   return `"${safe.replaceAll('"', '""')}"`;
 }
 

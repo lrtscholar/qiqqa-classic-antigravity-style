@@ -317,7 +317,7 @@ export function renderPrismaStatsSubSuite(
         </div>
 
         <div class="aos-card">
-          <div class="aos-card-title"><span>Dual-Reviewer Screening Agreement: Cohen’s κ &amp; PABAK</span></div>
+          <div class="aos-card-title"><span>Dual-Reviewer Screening Agreement: Cohen’s κ &amp; PABAK (include vs exclude)</span></div>
           <p class="aos-muted" style="margin-top:0;">Enter 2×2 independent title/abstract screening counts across Reviewer 1 &amp; Reviewer 2, or fill them from the votes in Review → Screening (two reviewers). <button class="aos-btn aos-btn-sm" id="aos-kp-fill">Fill from dual screening</button></p>
           <table class="aos-table" style="margin-bottom:10px;">
             <thead><tr><th></th><th>Reviewer 2: Include</th><th>Reviewer 2: Exclude</th></tr></thead>
@@ -366,7 +366,7 @@ export function renderPrismaStatsSubSuite(
       ps.kappaD = dual.d;
       saveState(state);
       rerenderAll();
-      ctx.onToast(`Filled the 2×2 from ${dual.a + dual.b + dual.c + dual.d} records both reviewers voted include or exclude on (Maybe votes are left out).`);
+      ctx.onToast(`Filled the 2×2 from ${dual.a + dual.b + dual.c + dual.d} records both reviewers voted include or exclude on (Maybe votes are left out, so κ here is include vs exclude; the Review tab's κ also counts Maybe).`);
     });
     bindKp('#aos-kp-b', 'kappaB');
     bindKp('#aos-kp-c', 'kappaC');

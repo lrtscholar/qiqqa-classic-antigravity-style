@@ -53,12 +53,12 @@ export function renderMetaAnalysisTab(
   const isRandom = ps.metaModel !== 'fixed_iv';
   const pooledRows = ps.metaStudies.filter((st) => !meta.scaleConflict && st.included && isMetaStudyComplete(st));
   const poolItems = pooledRows.map((st) => ({ id: st.id, label: metaStudyLabel(st), subgroup: st.subgroup, ...resolveHedgesGFromRaw(st) }));
-  const tf = trimAndFill(poolItems, ps.metaModel, ps.metaNullValue);
+  const tf = trimAndFill(poolItems, ps.metaModel, ps.metaNullValue, ps.metaCi ?? 'z');
   const modLabel = ps.metaModeratorLabel?.trim() || 'Moderator';
   const regItems = pooledRows
     .map((st, i) => ({ ...poolItems[i], x: st.moderator }))
     .filter((it): it is (typeof poolItems)[number] & { x: number } => typeof it.x === 'number' && Number.isFinite(it.x));
-  const reg = metaRegression(regItems, ps.metaModel, meta.tau2);
+  const reg = metaRegression(regItems, ps.metaModel);
   const hk = isRandom && ps.metaCi === 'hk';
   const modelLabel = isRandom ? `${ps.metaModel === 'random_reml' ? 'REML' : 'DerSimonian–Laird'} Random-Effects${hk ? ', Knapp–Hartung CI' : ''}` : 'Inverse-Variance Fixed-Effect';
   const metaIsSample = isSampleContent();
@@ -209,7 +209,7 @@ export function renderMetaAnalysisTab(
         ${
           reg
             ? html`<div>Slope = <strong>${fmtNum(reg.slope, 4)}</strong> (SE ${fmtNum(reg.seSlope, 4)}), z = ${fmtNum(reg.zSlope, 2)}, p ${fmtP(reg.pSlope)}; intercept ${fmtNum(reg.intercept, 3)} (SE ${fmtNum(reg.seIntercept, 3)}).</div>
-              <div>Residual heterogeneity: Q<sub>E</sub>(${reg.k - 2}) = ${fmtNum(reg.qE, 2)}, τ²<sub>res</sub> = ${fmtNum(reg.tau2Res, 4)}${isRandom ? html` (method of moments), R² = ${fmtNum(reg.r2Pct, 1)}%` : ''}; k = ${reg.k}.</div>`
+              <div>Residual heterogeneity: Q<sub>E</sub>(${reg.k - 2}) = ${fmtNum(reg.qE, 2)}, τ²<sub>res</sub> = ${fmtNum(reg.tau2Res, 4)}${isRandom ? html` (method of moments), R² = ${fmtNum(reg.r2Pct, 1)}% (τ² with and without the moderator, both method of moments on these ${reg.k} studies)` : ''}; k = ${reg.k}.</div>`
             : html`<div class="aos-muted">Type a ${modLabel} value for 3 or more pooled studies (with at least two different values) in the table above.</div>`
         }
       </div>

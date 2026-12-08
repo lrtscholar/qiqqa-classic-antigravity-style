@@ -64,7 +64,7 @@ import { renderQiqqaManualView } from './synthetic_pdf';
 import { renderJournalAlertsTab } from './journal_alerts';
 import { loadSynthesisMatrixState, renderDiscourseLedgerTab, renderSynthesisMatrixTab, setSynthesisCellValue } from './research_power_tools';
 import { summarizeScreening } from './screening_core';
-import { extractionEffectPapers, reviewSummaryExtras } from './review_workflow';
+import { extractionEffectPapers, loadWorkflow, reviewSummaryExtras } from './review_workflow';
 import { recordResearchActivityPulse } from './home_library_reader_pro';
 import type { DocPassageInput } from './cpu_semantic_llm_lab';
 import { mountSuite } from './suite_loader';
@@ -580,7 +580,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
             setToast('Exported Academic Writer Pro manuscript blocks into Main Word (.docx).');
           },
           getSynthesisMatrix: () => loadSynthesisMatrixState(),
-          getExtractionEffects: () => extractionEffectPapers(state.screeningPool),
+          getExtractionEffects: () => extractionEffectPapers(state.screeningPool, loadWorkflow(`review-${state.activeLibraryId}`)),
           getDocHighlights: (docId) => {
             const d = state.docs.find((x) => x.id === docId);
             if (!d) return [];
@@ -593,7 +593,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
               semanticLabel: h.semanticLabel,
             }));
           },
-          getScreeningSummary: () => ({ ...summarizeScreening(state.screeningPool), ...reviewSummaryExtras(state.screeningPool) }),
+          getScreeningSummary: () => ({ ...summarizeScreening(state.screeningPool), ...reviewSummaryExtras(state.screeningPool, loadWorkflow(`review-${state.activeLibraryId}`)) }),
           onToast: setToast,
         },
         sub

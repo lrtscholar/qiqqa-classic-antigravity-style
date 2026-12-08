@@ -24,31 +24,17 @@ export interface TrimFillResult {
   pValue: number;
 }
 
-/** Weighted (1/SE²) slope of the effect on its SE: positive means small studies show larger effects. */
-function smallStudySlope(items: PoolItem[]): number {
-  const w = items.map((it) => 1 / (it.sei * it.sei));
-  const sw = w.reduce((a, b) => a + b, 0);
-  const mx = items.reduce((a, it, i) => a + w[i] * it.sei, 0) / sw;
-  const my = items.reduce((a, it, i) => a + w[i] * it.yi, 0) / sw;
-  let sxy = 0;
-  let sxx = 0;
-  items.forEach((it, i) => {
-    sxy += w[i] * (it.sei - mx) * (it.yi - my);
-    sxx += w[i] * (it.sei - mx) ** 2;
-  });
-  return sxx > 0 ? sxy / sxx : 0;
-}
-
 /**
  * Trim-and-fill (Duval & Tweedie, 2000) with the L0 estimator, following metafor's trimfill():
- * the side is the one the small-study slope points away from; the k0 most extreme studies are
+ * the side comes from the pooled model's regression of the effect on its SE (missing on the
+ * right when the slope is negative; for random effects τ² is the method-of-moments residual); the k0 most extreme studies are
  * trimmed, the centre re-estimated, and k0 recomputed from signed ranks until it settles; the
  * trimmed studies' mirror images are then added and the model refitted. Needs k ≥ 3.
  */
-export function trimAndFill(items: PoolItem[], model: MetaModel, nullValue: number, side?: 'left' | 'right'): TrimFillResult | null {
+export function trimAndFill(items: PoolItem[], model: MetaModel, nullValue: number, ci: 'z' | 'hk' = 'z', side?: 'left' | 'right'): TrimFillResult | null {
   const k = items.length;
   if (k < 3) return null;
-  const s = side ?? (smallStudySlope(items) < 0 ? 'right' : 'left');
+  const s = side ?? ((metaRegression(items.map((it) => ({ ...it, x: it.sei })), model)?.slope ?? 0) < 0 ? 'right' : 'left');
   const sign = s === 'right' ? -1 : 1;
   // Work with missing studies on the left: flip when they are missing on the right.
   const sorted = items.map((it) => ({ ...it, yi: sign * it.yi })).sort((a, b) => a.yi - b.yi);
@@ -71,7 +57,7 @@ export function trimAndFill(items: PoolItem[], model: MetaModel, nullValue: numb
   const filledFlipped = sorted.slice(k - k0).map((it) => ({ ...it, id: `${it.id}-fill`, label: `${it.label} (filled)`, yi: 2 * centre - it.yi }));
   const filled = filledFlipped.map((f) => ({ yi: sign * f.yi, sei: f.sei }));
   const all = [...items, ...filledFlipped.map((f) => ({ ...f, yi: sign * f.yi }))];
-  const res = runPoolCore(all, model, nullValue);
+  const res = runPoolCore(all, model, nullValue, ci);
   return { k0, side: s, filled, pooled: res.pooled, ciLow: res.ciLow, ciHigh: res.ciHigh, pValue: res.pValue };
 }
 
@@ -87,7 +73,7 @@ export interface MetaRegressionResult {
   tau2Res: number;
   /** Residual heterogeneity Q_E with k − 2 df. */
   qE: number;
-  /** Share of τ² the moderator explains, in percent (0 when there is no heterogeneity). */
+  /** Share of τ² the moderator explains, in percent: both τ² by method of moments on the same studies (0 when there is no heterogeneity). */
   r2Pct: number;
 }
 
@@ -96,7 +82,7 @@ export interface MetaRegressionResult {
  * method-of-moments estimate (DerSimonian & Laird generalised to regression), and weights are
  * 1/(SE² + τ²_res); slope SE from (X'WX)⁻¹ with a z test. Needs 3 or more studies with distinct moderator values.
  */
-export function metaRegression(items: (PoolItem & { x: number })[], model: MetaModel, tau2Total: number): MetaRegressionResult | null {
+export function metaRegression(items: (PoolItem & { x: number })[], model: MetaModel): MetaRegressionResult | null {
   const k = items.length;
   if (k < 3 || new Set(items.map((it) => it.x)).size < 2) return null;
   const fit = (w: number[]) => {
@@ -126,6 +112,8 @@ export function metaRegression(items: (PoolItem & { x: number })[], model: MetaM
     const trP = sw - trHat;
     tau2Res = trP > 0 ? Math.max(0, (qE - (k - 2)) / trP) : 0;
   }
+  // Total τ² with the same estimator on the same studies (intercept-only method of moments = DL).
+  const tau2Total = model === 'fixed_iv' ? 0 : runPoolCore(items, 'random_dl', 0).tau2;
   const w = items.map((it) => 1 / (it.sei * it.sei + tau2Res));
   const re = fit(w);
   const seSlope = Math.sqrt(re.v11);

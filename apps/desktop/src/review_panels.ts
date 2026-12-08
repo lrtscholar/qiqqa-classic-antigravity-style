@@ -70,7 +70,7 @@ export function renderDualBar(w: ReviewWorkflow, pool: ScreeningDoc[]): SafeHtml
         </label>
         <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" id="review-blind" ${w.dual.blind ? 'checked' : ''}/> Blind: hide the other reviewer's votes until both have voted</label>
         <div>Votes: ${w.dual.reviewers[0]} ${votedBy(0)} · ${w.dual.reviewers[1]} ${votedBy(1)} · to screen as ${w.dual.reviewers[w.dual.active]}: ${queueFor(w, pool).length}</div>
-        <div id="review-kappa">Agreement on ${ag.n} record${ag.n === 1 ? '' : 's'} both screened: ${ag.n ? `${Math.round((ag.agree / ag.n) * 100)}%` : 'n/a'}, Cohen's κ = ${fmtKappa(ag.kappa)}</div>
+        <div id="review-kappa">Agreement on ${ag.n} record${ag.n === 1 ? '' : 's'} both screened: ${ag.n ? `${Math.round((ag.agree / ag.n) * 100)}%` : 'n/a'}, Cohen's κ (include / exclude / maybe) = ${fmtKappa(ag.kappa)}</div>
       </div>`
         : html`<div class="aos-muted" style="font-size:12px;margin-top:6px;">With two reviewers each vote is recorded separately; agreed records are decided, disagreements go to Conflicts.</div>`
     }

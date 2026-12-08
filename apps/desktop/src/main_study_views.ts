@@ -434,8 +434,18 @@ export async function refreshReviewTabFromRust() {
 const screeningUndo: { id: string; decision: ScreeningDecision; reason: string }[] = [];
 
 // Two-reviewer screening, full text and extraction (stored in folio_review_workflow_v1).
-let reviewWf: ReviewWorkflow | null = null;
-const workflow = (): ReviewWorkflow => (reviewWf ??= loadWorkflow());
+// Kept per review project (one per library), on this device only.
+let reviewWf: { project: string; w: ReviewWorkflow } | null = null;
+const reviewProject = (): string => `review-${state.activeLibraryId}`;
+const workflow = (): ReviewWorkflow => {
+  const project = reviewProject();
+  if (reviewWf?.project !== project) {
+    reviewWf = { project, w: loadWorkflow(project) };
+    dualUndo.length = 0;
+  }
+  return reviewWf.w;
+};
+const persistWorkflow = (w: ReviewWorkflow): boolean => saveWorkflow(reviewProject(), w);
 const dualUndo: { id: string; reviewer: 0 | 1; prev: ReviewVote | null; prevFinal: ScreeningDecision; prevReason: string }[] = [];
 
 /** Records the active reviewer's vote; when both agree the decision is final, when they differ it is a conflict. */
@@ -445,7 +455,7 @@ async function recordDualVote(w: ReviewWorkflow, doc: ScreeningDoc, dec: Screeni
   dualUndo.push({ id: doc.id, reviewer: r, prev: pair[r], prevFinal: doc.decision, prevReason: doc.reason ?? '' });
   if (dualUndo.length > 50) dualUndo.shift();
   pair[r] = dec === 0 ? null : { decision: dec, reason: dec === -1 ? reason : '', at: Date.now() };
-  if (!saveWorkflow(w)) return;
+  if (!persistWorkflow(w)) return;
   const out = voteOutcome(pair);
   if (out.kind === 'agree') {
     await saveScreeningDecision(doc, out.decision, out.reason);
@@ -464,7 +474,7 @@ async function undoDualVote(w: ReviewWorkflow): Promise<void> {
     return;
   }
   (w.votes[doc.id] ??= [null, null])[last.reviewer] = last.prev;
-  if (!saveWorkflow(w)) return;
+  if (!persistWorkflow(w)) return;
   if (doc.decision !== last.prevFinal) await saveScreeningDecision(doc, last.prevFinal, last.prevReason);
   else shell.renderApp();
   setToast(`Undid ${w.dual.reviewers[last.reviewer]}'s vote on "${doc.title.slice(0, 40)}".`);
@@ -839,7 +849,7 @@ export function renderReviewView(container: HTMLElement) {
     w: wf,
     pool: state.screeningPool,
     commit: () => {
-      saveWorkflow(wf);
+      persistWorkflow(wf);
       shell.renderApp();
     },
     decideFinal: (doc, dec, reason) => saveScreeningDecision(doc, dec, reason),

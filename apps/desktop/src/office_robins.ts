@@ -1,6 +1,6 @@
 // ROBINS-I (Sterne et al., 2016) risk-of-bias table for non-randomised studies: seven domains
 // judged Low / Moderate / Serious / Critical / No information. The overall judgement defaults to
-// the most severe domain, as the tool's guidance says, and can be set higher by hand.
+// the domains as the tool's guidance says (robinsDomainOverall) and can only be set more severe by hand.
 import { triggerBlobDownload } from './office_download';
 import type { PrismaStatsState, RobinsIJudgment, RobinsIRow } from './office_types';
 import { html, type SafeHtml } from './html_util';
@@ -24,11 +24,28 @@ export function emptyRobinsRow(id: string): RobinsIRow {
   return { id, study: '', domains: { confounding: 'NI', selection: 'NI', classification: 'NI', deviations: 'NI', missing: 'NI', measurement: 'NI', reporting: 'NI' }, overallOverride: null };
 }
 
-/** Most severe domain judgement; "No information" only when every domain lacks information. */
-export function robinsOverall(r: RobinsIRow): RobinsIJudgment {
-  const worst = Object.values(r.domains).reduce<RobinsIJudgment>((a, b) => (SEVERITY[b] > SEVERITY[a] ? b : a), 'NI');
-  if (r.overallOverride && SEVERITY[r.overallOverride] > SEVERITY[worst]) return r.overallOverride;
+/**
+ * Overall judgement from the domains (Sterne et al., 2016): Critical or Serious when any domain
+ * is; otherwise "No information" when any domain lacks information; otherwise the most severe of
+ * Low / Moderate.
+ */
+export function robinsDomainOverall(r: RobinsIRow): RobinsIJudgment {
+  const vals = Object.values(r.domains);
+  const worst = vals.reduce<RobinsIJudgment>((a, b) => (SEVERITY[b] > SEVERITY[a] ? b : a), 'NI');
+  if (worst === 'Serious' || worst === 'Critical') return worst;
+  if (vals.includes('NI')) return 'NI';
   return worst;
+}
+
+/** Judgements a reviewer may raise the overall to: only more severe ones (from No information: Serious or Critical). */
+export function robinsRaiseOptions(base: RobinsIJudgment): RobinsIJudgment[] {
+  return base === 'NI' ? ['Serious', 'Critical'] : ORDER.filter((j) => j !== 'NI' && SEVERITY[j] > SEVERITY[base]);
+}
+
+/** The domain-based overall, or the reviewer's more severe judgement when one is set. */
+export function robinsOverall(r: RobinsIRow): RobinsIJudgment {
+  const base = robinsDomainOverall(r);
+  return r.overallOverride && robinsRaiseOptions(base).includes(r.overallOverride) ? r.overallOverride : base;
 }
 
 export function robinsCsv(rows: RobinsIRow[]): string {
@@ -88,10 +105,11 @@ export function wireRobinsCard(stage: HTMLElement, ps: PrismaStatsState, save: (
     b.addEventListener('click', () => {
       const r = rows[Number(b.dataset.robinsOverall)];
       if (!r) return;
+      // Cycle through the more severe judgements; after the last it returns to the domain-based one.
+      const opts = robinsRaiseOptions(robinsDomainOverall(r));
       const cur = robinsOverall(r);
-      // Cycle upwards from the domain-based minimum; past Critical it returns to the minimum.
-      const next = ORDER[SEVERITY[cur] + 1];
-      r.overallOverride = next ?? null;
+      const at = opts.indexOf(cur);
+      r.overallOverride = opts[at + 1] ?? null;
       save();
     })
   );

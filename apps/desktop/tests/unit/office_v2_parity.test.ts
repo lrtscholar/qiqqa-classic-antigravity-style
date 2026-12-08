@@ -7,7 +7,7 @@ import { diffSpan, recordLiveEdit, resolveLiveChange } from '../../src/office_wr
 import { moveSection, moveSectionTo, parseOutline } from '../../src/office_writer_binder';
 import { parseEffectSizeText, planMatrixImport } from '../../src/meta_import';
 import { computeMetaAnalysis, computeSubgroupAnalysis, isMetaStudyComplete, logOddsRatioFrom2x2, metaScaleConflict, metaStudyLabel, runPoolCore, effectiveMeasureLabel, labelScale, remlTau2 } from '../../src/office_meta';
-import { screeningCsv, screeningKeyAction, summarizeScreening } from '../../src/screening_core';
+import { csvCell, screeningCsv, screeningKeyAction, summarizeScreening } from '../../src/screening_core';
 import { syncPrismaFromScreening } from '../../src/office_prisma';
 import { buildGioiaMarkdown, countEvidenceByPaper, highlightCodedTo, linkTaggedHighlights } from '../../src/office_gioia';
 import { pushFigureToSlides } from '../../src/office_figure_push';
@@ -220,9 +220,11 @@ test('screening keys, tallies, CSV and PRISMA sync', () => {
   assert.match(syncPrismaFromScreening(pr2, { ...t, practice: true }), /Not synced/);
   assert.equal(pr2.screenExcluded, 9);
   // Cells that would run as spreadsheet formulas are neutralised.
-  const evil = [{ ...pool[0], title: '=HYPERLINK("x")', reason: '+1' }];
+  const evil = [{ ...pool[0], title: '=HYPERLINK("x")', reason: '+SUM(A1)' }];
   assert.match(screeningCsv(evil), /"'=HYPERLINK\(""x""\)"/);
-  assert.match(screeningCsv(evil), /"'\+1"/);
+  assert.match(screeningCsv(evil), /"'\+SUM\(A1\)"/);
+  assert.equal(csvCell('-0.71'), '"-0.71"');
+  assert.equal(csvCell('-cmd'), `"'-cmd"`);
   assert.doesNotMatch(msg, /check the identification boxes/);
 });
 
@@ -314,6 +316,8 @@ test('direct rows take the measure label’s scale, and the label follows the ro
   assert.equal(labelScale('log odds ratio'), 'log OR');
   assert.equal(labelScale('Fisher z (from r)'), 'Fisher z');
   assert.equal(labelScale('log risk ratio'), null);
+  assert.equal(labelScale('OR'), null, 'a bare OR is not enough');
+  assert.equal(labelScale('Outcome score'), null);
   const st = createDefaultState([]).prismaStats;
   const base = { subgroup: '', included: true, yi: 0, sei: 0, m1: 0, sd1: 0, m2: 0, sd2: 0 };
   const bin = (id: string, e1: number, e2: number): MetaStudyRow => ({ ...base, id, studyLabel: id, year: 2020, inputMode: 'binary_2x2', n1: 50, n2: 50, e1, e2 });
@@ -360,15 +364,21 @@ test('meta-regression matches metafor (DL) on the BCG trials with latitude', asy
     sei: Math.sqrt(1 / a - 1 / (a + b) + 1 / c - 1 / (c + d)),
   }));
   // metafor: rma(yi, vi, mods = ~ ablat, method = "DL"): QE = 30.7331, τ² = 0.0633, b0 = 0.2595, b1 = −0.0292 (SE 0.0067).
-  const tau2Total = runPoolCore(items, 'random_dl', 0).tau2;
-  const reg = metaRegression(items, 'random_dl', tau2Total);
+  const reg = metaRegression(items, 'random_dl');
   assert.ok(reg);
   assert.ok(Math.abs(reg.qE - 30.7331) < 1e-3);
   assert.ok(Math.abs(reg.tau2Res - 0.0633) < 1e-4);
   assert.ok(Math.abs(reg.intercept - 0.2595) < 1e-4);
   assert.ok(Math.abs(reg.slope - -0.02923) < 1e-5);
   assert.ok(Math.abs(reg.seSlope - 0.006733) < 1e-5);
-  assert.equal(metaRegression(items.map((it) => ({ ...it, x: 1 })), 'random_dl', tau2Total), null);
+  assert.equal(metaRegression(items.map((it) => ({ ...it, x: 1 })), 'random_dl'), null);
+  // R² compares τ² from the same estimator on the same studies: 1 − 0.0633/0.3088.
+  assert.ok(Math.abs(reg.r2Pct - (1 - reg.tau2Res / runPoolCore(items, 'random_dl', 0).tau2) * 100) < 1e-9);
+  // metafor: trimfill(rma(yi, vi, data = dat.bcg)) estimates 1 missing study on the right.
+  const bcgTf = trimAndFill(items, 'random_reml', 0);
+  assert.ok(bcgTf);
+  assert.equal(bcgTf.side, 'right');
+  assert.equal(bcgTf.k0, 1);
 
   // Trim-and-fill: a symmetric funnel needs nothing; removing the small negative studies is detected.
   const sym = [-0.2, 0.2, -0.1, 0.1, 0, -0.3, 0.3].map((yi, i) => ({ id: String(i), label: String(i), subgroup: '', yi, sei: [0.3, 0.3, 0.2, 0.2, 0.1, 0.4, 0.4][i] }));
@@ -392,6 +402,18 @@ test('ROBINS-I overall follows the most severe domain and can only be raised', a
   assert.equal(robinsOverall(r), 'Serious');
   r.overallOverride = 'Moderate';
   assert.equal(robinsOverall(r), 'Serious', 'an override below the worst domain is ignored');
+  // No information in a domain makes the overall No information unless a domain is Serious or Critical.
+  const lowNi = emptyRobinsRow('r2');
+  for (const k of Object.keys(lowNi.domains) as (keyof typeof lowNi.domains)[]) lowNi.domains[k] = 'Low';
+  assert.equal(robinsOverall(lowNi), 'Low');
+  lowNi.domains.confounding = 'NI';
+  assert.equal(robinsOverall(lowNi), 'NI');
+  lowNi.domains.missing = 'Moderate';
+  assert.equal(robinsOverall(lowNi), 'NI');
+  lowNi.overallOverride = 'Low';
+  assert.equal(robinsOverall(lowNi), 'NI', 'NI can only be raised to Serious or Critical');
+  lowNi.overallOverride = 'Serious';
+  assert.equal(robinsOverall(lowNi), 'Serious');
   r.overallOverride = 'Critical';
   assert.equal(robinsOverall(r), 'Critical');
   r.study = '=cmd';

@@ -124,12 +124,36 @@ export function parseWorkflow(raw: unknown): ReviewWorkflow | null {
   return w;
 }
 
-export function loadWorkflow(): ReviewWorkflow {
-  return loadLocalJson(REVIEW_WORKFLOW_KEY, 'the review workflow (dual screening, full text, extraction)', parseWorkflow, emptyWorkflow);
+/**
+ * Stored shape: one workflow per review project (`review-<libraryId>`). It lives on this device
+ * only: votes, full-text decisions and extraction are not part of LAN sync.
+ */
+type WorkflowStore = { projects: Record<string, ReviewWorkflow> };
+
+function parseStore(raw: unknown): WorkflowStore | null {
+  if (!isObj(raw)) return null;
+  const out: WorkflowStore = { projects: {} };
+  if (isObj(raw.projects)) {
+    for (const [id, w] of Object.entries(raw.projects)) {
+      const parsed = parseWorkflow(w);
+      if (parsed) out.projects[id] = parsed;
+    }
+    return out;
+  }
+  return null;
 }
 
-export function saveWorkflow(w: ReviewWorkflow): boolean {
-  return saveLocalJson(REVIEW_WORKFLOW_KEY, w, 'the review workflow');
+const loadStore = (): WorkflowStore =>
+  loadLocalJson(REVIEW_WORKFLOW_KEY, 'the review workflow (dual screening, full text, extraction)', parseStore, () => ({ projects: {} }));
+
+export function loadWorkflow(projectId: string): ReviewWorkflow {
+  return loadStore().projects[projectId] ?? emptyWorkflow();
+}
+
+export function saveWorkflow(projectId: string, w: ReviewWorkflow): boolean {
+  const store = loadStore();
+  store.projects[projectId] = w;
+  return saveLocalJson(REVIEW_WORKFLOW_KEY, store, 'the review workflow');
 }
 
 // --- Dual screening ---------------------------------------------------------------------------
@@ -266,7 +290,7 @@ export function extractionProblem(f: ExtractionField, value: string): string | n
 }
 
 /** Effect-size cells from the extraction table, ready for the meta-analysis import. */
-export function extractionEffectPapers(pool: ScreeningDoc[], w: ReviewWorkflow = loadWorkflow()): { docId: string; label: string; year: number | null; cells: { column: string; text: string }[] }[] {
+export function extractionEffectPapers(pool: ScreeningDoc[], w: ReviewWorkflow): { docId: string; label: string; year: number | null; cells: { column: string; text: string }[] }[] {
   const fields = w.form.filter((f) => f.kind === 'effect');
   if (fields.length === 0) return [];
   return includedStudies(w, pool)
@@ -284,7 +308,7 @@ export function extractionEffectPapers(pool: ScreeningDoc[], w: ReviewWorkflow =
 }
 
 /** Full-text and two-reviewer numbers for the PRISMA lab (left out when there are none yet). */
-export function reviewSummaryExtras(pool: ScreeningDoc[], w: ReviewWorkflow = loadWorkflow()): { fullText?: FullTextTally; dual?: { a: number; b: number; c: number; d: number } } {
+export function reviewSummaryExtras(pool: ScreeningDoc[], w: ReviewWorkflow): { fullText?: FullTextTally; dual?: { a: number; b: number; c: number; d: number } } {
   const ft = fullTextTally(w, pool);
   const ag = dualAgreement(w);
   return {

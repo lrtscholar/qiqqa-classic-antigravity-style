@@ -62,10 +62,11 @@ export const META_SCALE_LABEL: Record<MetaScale, string> = { SMD: 'SMD (g)', 'lo
 
 /** The known scale a measure label names, or null for a label this app can't classify. */
 export function labelScale(label: string): MetaScale | null {
-  const l = label.toLowerCase();
-  if (/odds|\bl?or\b/.test(l)) return 'log OR';
-  if (/fisher|correl|\br\b|\bz\b/.test(l)) return 'Fisher z';
-  if (/smd|hedges|cohen|standardi[sz]ed mean|\bg\b|\bd\b/.test(l)) return 'SMD';
+  // Anchored patterns: a bare "OR", "r" or "d" inside other text is not enough to name a scale.
+  const l = label.trim().toLowerCase();
+  if (/\bodds ratio|^log[- ]?or$|^lor$|\(log or\)/.test(l)) return 'log OR';
+  if (/fisher|correlation|^r$|^z$|\(r\)|from r\b|\(z\)/.test(l)) return 'Fisher z';
+  if (/\bsmd\b|hedges|cohen|standardi[sz]ed mean|^g$|^d$|\(g\)|\(d\)/.test(l)) return 'SMD';
   return null;
 }
 
