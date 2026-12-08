@@ -14,6 +14,7 @@ import {
   type StudioSuitesBundle,
 } from './studio_vault_core';
 import { escapeHtml, openStudioModal } from './ui_modal';
+import { saveLocalJson } from './local_store';
 
 export type VaultSyncPhase = 'browser-local' | 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
 
@@ -293,7 +294,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
         applyBundleToStore(localStorage, pendingRestore, 'replace');
         if (pendingLibrary) {
           // Library references are re-mounted by the shell after reload (see consumePendingLibraryMount).
-          localStorage.setItem(PENDING_LIBRARY_MOUNT_KEY, JSON.stringify(pendingLibrary));
+          if (!saveLocalJson(PENDING_LIBRARY_MOUNT_KEY, pendingLibrary, 'the library references from the backup')) return;
         }
         await flushSuitesToNativeVault();
         ctx.onToast('Restored unified backup — reloading…');

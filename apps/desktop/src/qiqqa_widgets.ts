@@ -28,6 +28,7 @@ export const QIQQA_READING_STAGES: string[] = [
 
 import { getOrBuildSyntheticPdfBytes } from './synthetic_pdf';
 import { copyTextReporting } from './copy_text';
+import { saveLocal } from './local_store';
 
 // 12 Curated Semantic Highlight & Box Annotation Colours (2.4x Classic Qiqqa's 5 colours!)
 // Indices 0..4 preserve exact Classic Qiqqa compatibility; 5..11 add rich academic semantics.
@@ -650,11 +651,7 @@ function loadSavedPreviewCols(): 1 | 2 | 4 {
 }
 
 function savePreviewCols(cols: 1 | 2 | 4) {
-  try {
-    localStorage.setItem(PREVIEW_COLS_STORAGE_KEY, String(cols));
-  } catch {
-    // ignore storage errors
-  }
+  saveLocal(PREVIEW_COLS_STORAGE_KEY, String(cols), 'the preview column setting');
 }
 
 export function formatDocBibtex(doc: DocRecord, extra: DocExtraUserMeta): string {
