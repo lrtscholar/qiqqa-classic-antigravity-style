@@ -186,3 +186,21 @@ export function widenCropToFit(crop: MarginCrop, page: MarginCrop | null, pad = 
   }
   return changed ? next : null;
 }
+
+/**
+ * Maps a crop measured on the page as stored (PDF /Rotate applied) to the view rotated a further
+ * `deg` clockwise: at 90° the stored left margin is on top, top is on the right, and so on.
+ */
+export function rotateCrop(crop: MarginCrop, deg: number): MarginCrop {
+  const d = ((Math.round(deg / 90) * 90) % 360 + 360) % 360;
+  if (d === 90) return { l: crop.b, t: crop.l, r: crop.t, b: crop.r };
+  if (d === 180) return { l: crop.r, t: crop.b, r: crop.l, b: crop.t };
+  if (d === 270) return { l: crop.t, t: crop.r, r: crop.b, b: crop.l };
+  return { ...crop };
+}
+
+/** The crop to apply to the on-screen (rotated) sheets, or null when Auto Margin Crop is off. */
+export function viewCrop(state: { columnCrop?: boolean; marginCrop?: MarginCrop | null; rotationDeg?: number }): MarginCrop | null {
+  if (!state.columnCrop || !state.marginCrop) return null;
+  return rotateCrop(state.marginCrop, state.rotationDeg || 0);
+}

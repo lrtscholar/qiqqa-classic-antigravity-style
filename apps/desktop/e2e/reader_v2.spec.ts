@@ -320,6 +320,10 @@ test('auto margin crop keeps the text layer on the glyphs, hides no text and Fit
     .toBe(true);
   // Title page included: nothing on page 1 (e.g. the keyword line) is clipped away.
   await expect.poll(() => spansOutsideVisibleBox(page, 1), { timeout: 8000 }).toEqual([]);
+  // A page the sampler may skip: rendered pages narrow the crop if they need to.
+  await page.locator('#pr-stage [data-page-sheet="2"]').scrollIntoViewIfNeeded();
+  await expect(page.locator('[data-pdf-text-layer="2"] span').first()).toBeVisible({ timeout: 10000 });
+  await expect.poll(() => spansOutsideVisibleBox(page, 2), { timeout: 8000 }).toEqual([]);
 
   await zoomMenu(page, /^Book Spread/);
   for (const layout of ['1up', '2up', '4up']) {
@@ -340,7 +344,7 @@ test('auto margin crop keeps the text layer on the glyphs, hides no text and Fit
   expect(pageErrors).toEqual([]);
 });
 
-test('auto margin crop keeps panning in manual zoom and in a manually zoomed split pane', async ({ page, pageErrors }) => {
+test('auto margin crop keeps panning in manual zoom and a zoomed split pane, and follows page rotation', async ({ page, pageErrors }) => {
   await openFirstPaper(page);
   await zoomMenu(page, /^Auto Margin Crop \(/);
   await expect(page.locator('#pr-stage .pdf-page-sheet.margin-cropped').first()).toBeVisible({ timeout: 10000 });
@@ -368,6 +372,44 @@ test('auto margin crop keeps panning in manual zoom and in a manually zoomed spl
   // legible scale a narrow pane keeps its horizontal scrollbar instead of clipping).
   const primary = await rowFit(page);
   expect(primary.outside === 0 || (!primary.cropFit && primary.scrollable > 0)).toBe(true);
+
+  // Rotated view: the crop turns with the page, so no text is clipped at 90°.
+  await clickToolbarButton(page, '#pr-sec-close').catch(() => undefined);
+  await zoomMenu(page, /^Rotate Page Clockwise/);
+  await expect(page.locator('[data-pdf-text-layer="1"] span').first()).toBeVisible({ timeout: 10000 });
+  await expect(page.locator('#pr-stage .pdf-page-sheet.margin-cropped').first()).toBeVisible({ timeout: 10000 });
+  await expect.poll(() => spansOutsideVisibleBox(page, 1), { timeout: 10000, message: 'no text clipped on a rotated page' }).toEqual([]);
+  // The selectable text turns with the page: most text spans sit on drawn ink.
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const cv = document.querySelector<HTMLCanvasElement>('[data-pdf-page-canvas="1"]')!;
+          const c = cv.getBoundingClientRect();
+          const kx = cv.width / c.width;
+          const ky = cv.height / c.height;
+          const g = cv.getContext('2d')!;
+          const spans = [...document.querySelectorAll<HTMLElement>('[data-pdf-text-layer="1"] span')].filter(
+            (sp) => (sp.textContent ?? '').trim().length > 10
+          );
+          let onInk = 0;
+          const sample = spans.slice(0, 12);
+          for (const sp of sample) {
+            const b = sp.getBoundingClientRect();
+            const x = Math.max(0, Math.floor((b.left - c.left) * kx));
+            const y = Math.max(0, Math.floor((b.top - c.top) * ky));
+            const w = Math.max(1, Math.min(cv.width - x, Math.floor(b.width * kx)));
+            const h = Math.max(1, Math.min(cv.height - y, Math.floor(b.height * ky)));
+            const d = g.getImageData(x, y, w, h).data;
+            let dark = 0;
+            for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 0 && d[i] + d[i + 1] + d[i + 2] < 660) dark++;
+            if (dark / (w * h) > 0.03) onInk++;
+          }
+          return sample.length > 0 && onInk / sample.length >= 0.75;
+        }),
+      { timeout: 10000, message: 'rotated text layer lies on the glyphs' }
+    )
+    .toBe(true);
   expect(pageErrors).toEqual([]);
 });
 

@@ -191,3 +191,16 @@
 .pdf-pages-grid.crop-fit {
   overflow-x: clip;
 }
+
+/* Rotated pages: PDF.js lays the text layer out unrotated and marks it with data-main-rotation,
+   expecting its viewer CSS to turn it (transform-origin 0 0 is set on .pdf-text-layer). Without
+   these rules the selectable text sat sideways over a rotated canvas. Same rules as pdf_viewer.css. */
+.pdf-text-layer[data-main-rotation='90'] {
+  transform: rotate(90deg) translateY(-100%);
+}
+.pdf-text-layer[data-main-rotation='180'] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+.pdf-text-layer[data-main-rotation='270'] {
+  transform: rotate(270deg) translateX(-100%);
+}

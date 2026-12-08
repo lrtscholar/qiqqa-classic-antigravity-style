@@ -7,9 +7,11 @@ import {
   detectContentMargins,
   pagePositionAt,
   partIndexAt,
+  rotateCrop,
   samplePages,
   scrollTopForPosition,
   unionMarginCrop,
+  viewCrop,
   widenCropToFit,
   wordRangeAt,
 } from '../../src/reader_view_core';
@@ -168,4 +170,27 @@ test('propagatePageDelta clamps to each document length and ignores ambiguous mo
   assert.deepEqual(propagatePageDelta(both, { a: 2, b: 2 }, () => 10), []);
   const fresh = [pane('a', { page: 3 }), pane('b', { page: 1 })];
   assert.deepEqual(propagatePageDelta(fresh, {}, () => 10), []);
+});
+
+test('rotateCrop turns stored margins with the view and round-trips', () => {
+  const c = { l: 0.12, t: 0.05, r: 0.08, b: 0.03 };
+  assert.deepEqual(rotateCrop(c, 0), c);
+  // 90° clockwise: the stored left margin ends up on top, top on the right, right at the bottom.
+  assert.deepEqual(rotateCrop(c, 90), { l: 0.03, t: 0.12, r: 0.05, b: 0.08 });
+  assert.deepEqual(rotateCrop(c, 180), { l: 0.08, t: 0.03, r: 0.12, b: 0.05 });
+  assert.deepEqual(rotateCrop(c, 270), { l: 0.05, t: 0.08, r: 0.03, b: 0.12 });
+  assert.deepEqual(rotateCrop(c, -90), rotateCrop(c, 270));
+  for (const d of [90, 180, 270]) assert.deepEqual(rotateCrop(rotateCrop(c, d), 360 - d), c);
+});
+
+test('viewCrop applies only when crop is on and follows the view rotation', () => {
+  const c = { l: 0.12, t: 0.05, r: 0.08, b: 0.03 };
+  assert.equal(viewCrop({ columnCrop: false, marginCrop: c }), null);
+  assert.equal(viewCrop({ columnCrop: true, marginCrop: null }), null);
+  assert.deepEqual(viewCrop({ columnCrop: true, marginCrop: c, rotationDeg: 90 }), rotateCrop(c, 90));
+  // A widened view crop stored back un-rotated widens the same physical side.
+  const view = viewCrop({ columnCrop: true, marginCrop: c, rotationDeg: 90 })!;
+  const widened = widenCropToFit(view, { l: 0.2, t: 0.02, r: 0.2, b: 0.2 })!;
+  assert.equal(rotateCrop(widened, 270).l < c.l, true);
+  assert.equal(rotateCrop(widened, 270).r, c.r);
 });

@@ -7,6 +7,18 @@ import { detectContentMargins, samplePages, unionMarginCrop, type MarginCrop } f
 
 export { samplePages };
 
+/** Crops by document id (detected, or narrowed by the per-page check), so reopening skips detection. */
+const cropByDoc = new Map<string, MarginCrop | null>();
+
+export function knownDocCrop(docId: string): MarginCrop | null | undefined {
+  return cropByDoc.get(docId);
+}
+
+export function rememberDocCrop(docId: string, crop: MarginCrop | null): void {
+  if (cropByDoc.size > 200 && !cropByDoc.has(docId)) cropByDoc.clear();
+  cropByDoc.set(docId, crop);
+}
+
 const cropCache = new WeakMap<pdfjsLib.PDFDocumentProxy, Promise<MarginCrop | null>>();
 
 /** Detects the document-wide blank margins once per loaded PDF (null when there is nothing to trim). */

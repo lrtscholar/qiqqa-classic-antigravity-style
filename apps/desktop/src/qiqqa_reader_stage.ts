@@ -12,8 +12,8 @@ import {
   wireSingleSheetOverlayEvents,
 } from './qiqqa_reader_boxes';
 import { paintPageHighlightsInPlace } from './qiqqa_reader_highlights';
-import { applySheetCrop, pageInkMarginsFromCanvas } from './reader_crop';
-import { widenCropToFit } from './reader_view_core';
+import { applySheetCrop, pageInkMarginsFromCanvas, rememberDocCrop } from './reader_crop';
+import { rotateCrop, viewCrop, widenCropToFit } from './reader_view_core';
 import { QIQQA_HIGHLIGHT_COLOURS, escapeHtml, hexToRgba } from './qiqqa_widgets';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 
@@ -286,7 +286,8 @@ export async function setupLazyPdfViewport(opts: {
     rs.secondaryScale = effectiveScale;
   }
 
-  const activeCrop = () => (rs.columnCrop ? rs.marginCrop : null);
+  // Crop in screen orientation (the detected crop rotated with the page view).
+  const activeCrop = () => viewCrop(rs);
   // A cropped sheet keeps its full geometry (calibrated text layer) and hides the margins with
   // negative margins + clip-path. clip-path does not shrink scrollable overflow, so in fitted
   // modes the hidden right margin would add a horizontal scrollbar: clip it on the grid instead.
@@ -301,25 +302,41 @@ export async function setupLazyPdfViewport(opts: {
     grid.classList.toggle('crop-fit', !!activeCrop() && fitMode !== 'manual' && effectiveScale > floor + 0.001);
   };
   // Safety net: when a rendered page has ink inside the document crop (a page the sample missed),
-  // narrow the crop on those sides and re-lay out, so Auto Margin Crop never hides content.
+  // narrow the crop on those sides and re-lay out every pane, so Auto Margin Crop never hides
+  // content. The canvas is in view orientation, so compare in view space and store un-rotated.
+  const CROP_WIDENED_EVENT = 'folio:reader-crop-widened';
   let widenQueued = false;
-  const guardCropAgainstPage = (cv: HTMLCanvasElement) => {
-    const crop = activeCrop();
-    if (!crop || rs.rotationDeg !== 0) return;
-    const next = widenCropToFit(crop, pageInkMarginsFromCanvas(cv));
-    if (!next) return;
-    rs.marginCrop = next;
+  const relayoutForCrop = () => {
     if (widenQueued) return;
     widenQueued = true;
     window.requestAnimationFrame(() => {
       widenQueued = false;
       if (cleanupGroup.disposed || !stageEl.isConnected) return;
+      // Keep the reader's place: remember the page and offset under the top edge.
+      const anchorSheet = [...stageEl.querySelectorAll<HTMLElement>('[data-page-sheet]')].find(
+        (sh) => sh.offsetTop + sh.offsetHeight > stageEl.scrollTop
+      );
+      const frac = anchorSheet ? (stageEl.scrollTop - anchorSheet.offsetTop) / Math.max(1, anchorSheet.offsetHeight) : 0;
       stageEl.querySelectorAll<HTMLElement>('[data-page-sheet]').forEach((sheet) => {
         applySheetCrop(sheet, parseFloat(sheet.style.width) || sheet.offsetWidth, parseFloat(sheet.style.minHeight) || sheet.offsetHeight, activeCrop());
       });
       rescaleInPlace();
+      syncCropFit();
+      if (anchorSheet) stageEl.scrollTop = Math.round(anchorSheet.offsetTop + frac * anchorSheet.offsetHeight);
     });
   };
+  const guardCropAgainstPage = (cv: HTMLCanvasElement) => {
+    const shown = activeCrop();
+    if (!shown || !rs.marginCrop) return;
+    const nextView = widenCropToFit(shown, pageInkMarginsFromCanvas(cv));
+    if (!nextView) return;
+    const deg = ((rs.rotationDeg || 0) % 360 + 360) % 360;
+    rs.marginCrop = rotateCrop(nextView, (360 - deg) % 360);
+    if (rs.marginCropDocId) rememberDocCrop(rs.marginCropDocId, rs.marginCrop);
+    // Tell the other pane (same reader, same crop) to re-lay out too.
+    stageEl.closest('#pr-root-focus')?.dispatchEvent(new CustomEvent(CROP_WIDENED_EVENT));
+  };
+  stageEl.closest('#pr-root-focus')?.addEventListener(CROP_WIDENED_EVENT, relayoutForCrop, { signal: cleanupGroup.abort.signal });
   const renderedAtScale = new Map<number, number>();
   const renderingPages = new Set<number>();
 

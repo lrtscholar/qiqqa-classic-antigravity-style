@@ -22,9 +22,11 @@ Proposed Status for the Domain 3 rows of `PARITY_AUDIT_LEDGER.md`. The v2.0 lead
 Auto Margin Crop and the book spread do touch the reader geometry. What changed (paths under `apps/desktop/src/`, line numbers at this PR's head), and how it is guarded:
 
 - `qiqqa_reader_scale.ts:51-56, 74-84`: the fixed ×1.14 crop multiplier is gone everywhere (also from release's `effectiveColumnsForStage`/`fitColumnCount` path). Width and page fits use `widthScaleForColumns(stageW, cols, baseW / crop.w, chrome)` and `baseH / crop.h`, with `crop` from `cropScaleMultipliers` (1 when crop is off). `pdf_reader.ts` no longer takes a `columnCrop` option.
-- `qiqqa_reader_stage.ts:333, 369, 441` (`applySheetCrop` at the placeholder, hydrate and rescale paths): a cropped sheet keeps its full-page width and height, so `--scale-factor` / `--total-scale-factor` on the text layer are computed exactly as before for a given scale; margins are hidden with negative margins plus `clip-path: inset(...)`, which overrides the sheet's `margin: 0 auto` while crop is on.
-- `qiqqa_reader_stage.ts:295` (`syncCropFit`): in a fitted mode (per pane: `fitMode` or `secondaryFitMode`) above the minimum legible scale, the grid gets `overflow-x: clip` so the hidden right margin adds no scrollbar. Manual zoom, and fits clamped at the floor, keep normal overflow for panning.
-- `qiqqa_reader_stage.ts:306` (`guardCropAgainstPage`): after each page renders, its ink bounds are checked; if any ink falls inside the crop, the crop narrows on that side and the stage re-lays out.
+- `qiqqa_reader_stage.ts:350, 386, 458` (`applySheetCrop` at the placeholder, hydrate and rescale paths): a cropped sheet keeps its full-page width and height, so `--scale-factor` / `--total-scale-factor` on the text layer are computed exactly as before for a given scale; margins are hidden with negative margins plus `clip-path: inset(...)`, which overrides the sheet's `margin: 0 auto` while crop is on.
+- `qiqqa_reader_stage.ts:296` (`syncCropFit`): in a fitted mode (per pane: `fitMode` or `secondaryFitMode`) above the minimum legible scale, the grid gets `overflow-x: clip` so the hidden right margin adds no scrollbar. Manual zoom, and fits clamped at the floor, keep normal overflow for panning.
+- `qiqqa_reader_stage.ts:309-345` (`relayoutForCrop`, `guardCropAgainstPage`): after each page renders, its ink bounds are checked; if any ink falls inside the crop, the crop narrows on that side and the stage re-lays out.
+- Rotation: margins are measured on the page as stored; `viewCrop`/`rotateCrop` (`reader_view_core.ts`) turn them with the view (90° clockwise: l←b, t←l, r←t, b←r) for the sheets, both fit sites and the per-page check, which stores a widened crop back un-rotated. A widened crop re-lays out both panes and keeps the reading position.
+- `pdf_reader.ts` (rotated pages only): PDF.js marks a rotated text layer with `data-main-rotation` and expects viewer CSS to turn it. The reader built the layer in a staging div and dropped that attribute, so on rotated pages the selectable text lay sideways over the canvas (a bug already on release/v2.0). The attribute and the unrotated layer size now carry over, and `reader_v2.css` adds PDF.js's own rotation rules for `.pdf-text-layer`. Unrotated pages are unchanged.
 - `qiqqa_reader_stage.ts:193`: the `.pdf-spread-spacer` is an empty grid cell in 2-Up only, so page 1 sits alone on the right.
 
 Guards in `e2e/reader_v2.spec.ts`:
@@ -32,5 +34,6 @@ Guards in `e2e/reader_v2.spec.ts`:
 - No clipped text: every text span on page 1 lies inside the sheet's visible box.
 - Fit Width: in 1-Up, 2-Up (with spacer) and 4-Up, every visible sheet lies inside the stage and the row fills the content width within 40 px.
 - Panning: manual zoom in the primary pane, and a manually zoomed secondary pane, keep a horizontal scrollbar (no `crop-fit`).
+- Page 2 (possibly unsampled) has no clipped spans; at 90° rotation page 1 has no clipped spans and its text spans lie on drawn ink.
 
 `e2e/reader.spec.ts` (selection, Fit Width, 1/2/4-Up) passes unchanged. With crop off these paths behave as before (the old ×1.14 applied only when crop was on).
