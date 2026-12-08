@@ -1,5 +1,6 @@
 // Clean-sheet port of Classic Qiqqa BibTeX Sniffer (`GoogleBibTexSnifferControl.xaml`, Ctrl+B).
 
+import { fetchScholarlyJson } from './scholarly_fetch';
 import { crossrefItemToCandidate, type ScholarlySniffCandidate } from './crossref_core';
 import { isTauriRuntime, studioCasUrl, type DocRecord } from './bridge';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
@@ -53,13 +54,12 @@ export async function searchCrossref(
   if (!q) return { candidates: [], error: null };
   try {
     const url = `https://api.crossref.org/works?query=${encodeURIComponent(q)}&rows=6`;
-    const resp = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
-    if (!resp.ok) return { candidates: [], error: `Crossref answered with HTTP ${resp.status}` };
-    const data = (await resp.json()) as { message?: { items?: Parameters<typeof crossrefItemToCandidate>[0][] } };
+    const data = await fetchScholarlyJson<{ message?: { items?: Parameters<typeof crossrefItemToCandidate>[0][] } }>(url);
     const used = new Set(existingCitekeys);
     return { candidates: (data.message?.items ?? []).map((it) => crossrefItemToCandidate(it, used)), error: null };
-  } catch {
-    return { candidates: [], error: 'Crossref could not be reached (offline or blocked)' };
+  } catch (err) {
+    const why = err instanceof Error ? err.message : '';
+    return { candidates: [], error: /^HTTP \d+/.test(why) ? `Crossref answered with ${why}` : 'Crossref could not be reached (offline or blocked)' };
   }
 }
 

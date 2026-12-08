@@ -1,4 +1,6 @@
 // Citation graph engine: centrality, paths, Crossref lookups and exports.
+import { fetchScholarlyJson } from './scholarly_fetch';
+import { citationPairs, refSetOf, type RefCache } from './citation_refs_core';
 import type { DocRecord } from './bridge';
 import { extractDocTokens } from './shelf3d_landscape';
 import type {
@@ -51,7 +53,7 @@ export interface DiscoveredSnowballWork {
   venue: string;
   doi: string | null;
   abstract_text: string;
-  source: 'Crossref search';
+  source: 'Crossref search' | 'OpenAlex references and citations';
   seedOverlapCount: number;
 }
 
@@ -82,7 +84,8 @@ export function edgeRelationColor(rel: ComputedCitationEdge['relation']): string
 
 export function buildDirectCitationEdges(
   docs: DocRecord[],
-  manualEdges: ManualCitationEdge[]
+  manualEdges: ManualCitationEdge[],
+  refCache?: RefCache
 ): ComputedCitationEdge[] {
   const docSet = new Set(docs.map((d) => d.id));
   const out: ComputedCitationEdge[] = [];
@@ -104,7 +107,25 @@ export function buildDirectCitationEdges(
     });
   }
 
-  // 2. Explicit text/portal citekey/author mentions + chronological topical citation inference
+  // 2. Citations listed in the papers' own bibliographies (OpenAlex reference lists)
+  if (refCache) {
+    for (const [src, dst] of citationPairs(docs.map((d) => ({ docId: d.id, doi: d.doi })), refCache)) {
+      const key = `${src}->${dst}`;
+      if (pairSeen.has(key)) continue;
+      pairSeen.add(key);
+      out.push({
+        id: `ref-cite-${src}-${dst}`,
+        src,
+        dst,
+        relation: 'cites',
+        weight: 2.0,
+        note: "Cites it: listed in the paper's references (OpenAlex)",
+        isManual: false,
+      });
+    }
+  }
+
+  // 3. Explicit text/portal citekey/author mentions + chronological topical citation inference
   const tokenSets = new Map<string, Set<string>>();
   for (const d of docs) {
     tokenSets.set(d.id, new Set(extractDocTokens(d).keys()));
@@ -179,7 +200,8 @@ export function buildDirectCitationEdges(
 export function computeDerivedModeEdges(
   docs: DocRecord[],
   directEdges: ComputedCitationEdge[],
-  mode: CitationNetworkMode
+  mode: CitationNetworkMode,
+  refCache?: RefCache
 ): ComputedCitationEdge[] {
   if (mode === 'direct') return directEdges;
 
@@ -203,8 +225,13 @@ export function computeDerivedModeEdges(
       for (let j = i + 1; j < docs.length; j++) {
         const a = docs[i];
         const b = docs[j];
-        const setA = outTargets.get(a.id)!;
-        const setB = outTargets.get(b.id)!;
+        // With both reference lists known, coupling counts shared references (the real
+        // measure); otherwise it falls back to shared tags and in-library citations, and says so.
+        const refsA = refCache ? refSetOf(a.doi, refCache) : null;
+        const refsB = refCache ? refSetOf(b.doi, refCache) : null;
+        const real = Boolean(refsA && refsB);
+        const setA = real ? refsA! : outTargets.get(a.id)!;
+        const setB = real ? refsB! : outTargets.get(b.id)!;
         let shared = 0;
         for (const item of setA) if (setB.has(item)) shared++;
         if (shared > 0) {
@@ -214,7 +241,9 @@ export function computeDerivedModeEdges(
             dst: b.id,
             relation: 'bib_coupling',
             weight: shared,
-            note: `Bibliographic coupling strength: ${shared}`,
+            note: real
+              ? `Bibliographic coupling: ${shared} shared reference${shared === 1 ? '' : 's'} (OpenAlex)`
+              : `Coupling estimate: ${shared} shared tag${shared === 1 ? '' : 's'} or cited paper${shared === 1 ? '' : 's'} (reference lists not fetched)`,
             isManual: false,
           });
         }
@@ -484,15 +513,7 @@ export async function chaseSnowballAndCrossrefWorks(
 
   const works: DiscoveredSnowballWork[] = [];
   try {
-    const ctrl = new AbortController();
-    const timer = window.setTimeout(() => ctrl.abort(), 8000);
-    const resp = await fetch(
-      `https://api.crossref.org/works?query=${encodeURIComponent(query)}&rows=12`,
-      { signal: ctrl.signal, headers: { Accept: 'application/json' } }
-    );
-    window.clearTimeout(timer);
-    if (!resp.ok) return { works, query, error: `Crossref answered HTTP ${resp.status}.` };
-    const json = (await resp.json()) as CrossrefApiMessage;
+    const json = await fetchScholarlyJson<CrossrefApiMessage>(`https://api.crossref.org/works?query=${encodeURIComponent(query)}&rows=12`);
     for (const item of json.message?.items ?? []) {
       const title = (item.title?.[0] || '').replace(/\s+/g, ' ').trim();
       if (!title || existingTitles.has(title.toLowerCase())) continue;
@@ -518,12 +539,7 @@ export async function chaseSnowballAndCrossrefWorks(
     }
     return { works, query, error: null };
   } catch (err) {
-    const aborted = err instanceof DOMException && err.name === 'AbortError';
-    return {
-      works,
-      query,
-      error: aborted ? 'Crossref did not answer within 8 seconds.' : 'Crossref could not be reached (offline?).',
-    };
+    return { works, query, error: `Crossref could not be searched (${err instanceof Error ? err.message : String(err)}).` };
   }
 }
 
