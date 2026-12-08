@@ -1,6 +1,9 @@
 // Late-bound access to app-shell actions defined in main.ts. View modules call them through `shell`
 // instead of importing the entry module, so there is no import cycle; main.ts binds them at startup.
-type MainModule = typeof import('./main');
+type MainModule = typeof import('./main') &
+  typeof import('./main_actions') &
+  typeof import('./main_shell_actions') &
+  typeof import('./main_native');
 
 export type AppShellApi = Pick<
   MainModule,
@@ -42,6 +45,7 @@ export type AppShellApi = Pick<
   | 'importCrossrefJournalWork'
   | 'importParsedBibRecordsToLibrary'
   | 'insertCitationIntoManuscriptAndWord'
+  | 'loadNativeDocumentDetail'
   | 'mountFirstRunModeChoice'
   | 'openBibtexLinterNow'
   | 'openCpuAiLabNow'
@@ -65,12 +69,14 @@ export type AppShellApi = Pick<
   | 'popOutPortalWindow'
   | 'refreshExpeditionFromRust'
   | 'renderApp'
+  | 'renderWordTabView'
   | 'renderWorkspace'
   | 'runGroundedSearchQa'
   | 'saveCurrentLayoutNow'
   | 'saveDocExtrasToStorage'
   | 'saveHighlightAndNote'
   | 'sendMatrixToIronCalcTab'
+  | 'stopTimers'
   | 'toggleKokoroReadAloud'
   | 'unsplitAllPanesNow'
 >;

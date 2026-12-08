@@ -1,0 +1,480 @@
+//! Engine tests (connector, LAN sync, suites, import/export round trips).
+use super::*;
+
+#[test]
+fn studio_suite_snapshot_persists_and_restores_from_portable_mirror() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut entries = std::collections::BTreeMap::new();
+    entries.insert(
+        "folio_knowledge_suites_v1".to_string(),
+        r##"{"vault":["# Lit note @smith2020"]}"##.to_string(),
+    );
+    entries.insert(
+        "folio_office_stats_lab_v1".to_string(),
+        r#"{"writer":{"title":"Draft"}}"#.to_string(),
+    );
+    {
+        let mut engine = StudioEngine::open(dir.path()).unwrap();
+        let s1 = engine
+            .save_studio_suite_snapshot(entries.clone(), true)
+            .unwrap();
+        assert_eq!(s1.written, 2);
+        let s2 = engine
+            .save_studio_suite_snapshot(entries.clone(), true)
+            .unwrap();
+        assert_eq!(s2.written, 0);
+        assert_eq!(s2.unchanged, 2);
+        let loaded = engine.load_studio_suite_snapshot().unwrap();
+        assert_eq!(loaded.entries, entries);
+        assert_eq!(loaded.format, STUDIO_SUITES_BUNDLE_FORMAT);
+        assert!(engine.studio_suites_bundle_path().is_file());
+    }
+
+    // Simulate copying only the portable mirror to a fresh vault on another machine.
+    let other = tempfile::tempdir().unwrap();
+    fs::copy(
+        dir.path().join(STUDIO_SUITES_BUNDLE_FILE),
+        other.path().join(STUDIO_SUITES_BUNDLE_FILE),
+    )
+    .unwrap();
+    let mut restored = StudioEngine::open(other.path()).unwrap();
+    let loaded = restored.load_studio_suite_snapshot().unwrap();
+    assert_eq!(loaded.entries, entries);
+    assert_eq!(restored.store().list_suite_states().unwrap().len(), 2);
+}
+
+#[test]
+fn studio_engine_end_to_end_research_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    let lib = engine.ensure_default_library().unwrap();
+
+    let sample_pdf = export_ink_notebook_pdf(
+        "Active Recall Longitudinal Study",
+        595.0,
+        842.0,
+        &[vec![PdfVectorStroke {
+            rgb: [0.1, 0.1, 0.1],
+            width_pt: 2.0,
+            points_pt: vec![(50.0, 50.0), (200.0, 100.0)],
+        }]],
+    )
+    .unwrap();
+    let outcome = engine
+        .ingest_document_bytes(
+            &lib.id,
+            "active_recall_study.pdf",
+            &sample_pdf,
+            &["learning".into()],
+        )
+        .unwrap();
+    assert!(!outcome.was_exact_duplicate);
+
+    let svg = engine
+        .render_pdf_page_svg(&outcome.doc_id, 1, false)
+        .unwrap();
+    assert!(svg.contains("Active Recall Longitudinal Study"));
+
+    let deck = engine
+        .create_srs_deck(&lib.id, "Core Recall".into())
+        .unwrap();
+    let (_anchor, _ann, card_opt) = engine
+        .create_annotation(
+            &lib.id,
+            &outcome.doc_id,
+            AnchorLocator::PdfRect {
+                page: 1,
+                rect: folio_model::NormRect::new(0.1, 0.2, 0.5, 0.05),
+                region_type: "highlight".into(),
+            },
+            Some(TextQuoteSelector {
+                exact: "Spaced repetition dramatically improves long-term retention.".into(),
+                prefix: String::new(),
+                suffix: String::new(),
+            }),
+            AnnotationKind::Highlight,
+            0x80FFEE58,
+            "Verify FSRS parameters".into(),
+            vec!["memory".into()],
+            Some(&deck.id),
+        )
+        .unwrap();
+    let mut card = card_opt.unwrap();
+    let log = engine
+        .review_srs_card(&mut card, ReviewRating::Good, 3200)
+        .unwrap();
+    assert!(log.scheduled_days >= 1.0);
+
+    let (hits, excerpts) = engine
+        .search_and_answer_grounded(&lib.id, "Active Recall Longitudinal", 3)
+        .unwrap();
+    assert!(!hits.is_empty());
+    assert!(!excerpts.is_empty());
+
+    let nb = engine
+        .create_ink_notebook(
+            &lib.id,
+            Some(outcome.doc_id.clone()),
+            "Margin Sketch".into(),
+            PaperMode::Fixed,
+            PaperTemplate::default(),
+        )
+        .unwrap();
+    engine
+        .add_ink_stroke(
+            &lib.id,
+            &nb.id,
+            0,
+            StrokeTool::Fountain,
+            0xFF1B1917,
+            2.5,
+            &[
+                InkPoint {
+                    x: 40.0,
+                    y: 40.0,
+                    pressure: 0.6,
+                    tilt_x: 0.0,
+                    tilt_y: 0.0,
+                    dt_ms: 0,
+                },
+                InkPoint {
+                    x: 180.0,
+                    y: 90.0,
+                    pressure: 0.8,
+                    tilt_x: 0.0,
+                    tilt_y: 0.0,
+                    dt_ms: 16,
+                },
+            ],
+            true,
+        )
+        .unwrap();
+    let exported_pdf = engine
+        .export_notebook_pdf(&nb.id, "Margin Sketch", 1)
+        .unwrap();
+    assert!(exported_pdf.starts_with(b"%PDF-1.7"));
+
+    let (entries, md) = engine
+        .generate_annotation_report("Study Report", std::slice::from_ref(&outcome.doc_id))
+        .unwrap();
+    assert_eq!(entries.len(), 1);
+    assert!(md.contains("Verify FSRS parameters"));
+
+    let sync = engine.sync_replay_ops().unwrap();
+    assert!(sync.ops_applied >= 3);
+}
+
+#[test]
+fn browser_capture_http_connector_roundtrip() {
+    use std::io::{Read, Write};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    let lib = engine.ensure_default_library().unwrap();
+
+    let settings = connector::ConnectorSettings::load_or_create(dir.path()).unwrap();
+    let token = settings.token.clone();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let client_handle = std::thread::spawn(move || {
+        let mut stream = std::net::TcpStream::connect(addr).unwrap();
+        let body = r#"{"items":[{"title":"Browser Captured FSRS Study","creators":[{"firstName":"Jarrett","lastName":"Ye"}],"date":"2024-03-01","DOI":"10.1145/3534678.3539081"}]}"#;
+        let req = format!(
+            "POST /connector/saveItems HTTP/1.1\r\nHost: localhost\r\nOrigin: chrome-extension://abcdef\r\nX-Folio-Connector: 1\r\nX-Folio-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        stream.read_to_string(&mut resp).unwrap();
+        resp
+    });
+
+    let res = connector::serve_browser_connector_once(&listener, &settings, &mut engine, &lib.id)
+        .unwrap();
+    let resp = client_handle.join().unwrap();
+    assert!(resp.contains("201 Created"));
+    assert_eq!(res.saved, 1);
+    let saved = engine
+        .store()
+        .get_document(&res.doc_ids[0])
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.title, "Browser Captured FSRS Study");
+    assert_eq!(saved.citekey.as_deref(), Some("ye2024browser"));
+}
+
+#[test]
+fn browser_connector_refuses_websites_and_plain_form_posts() {
+    use std::io::{Read, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    let lib = engine.ensure_default_library().unwrap();
+    let body = r#"{"items":[{"title":"Injected by a web page"}]}"#;
+    let mut settings = connector::ConnectorSettings::load_or_create(dir.path()).unwrap();
+    let good = settings.token.clone();
+    let cases: Vec<(String, &str, bool)> = vec![
+        // A web page: refused whatever it sends.
+        (
+            format!("Origin: https://evil.example\r\nX-Folio-Connector: 1\r\nX-Folio-Token: {good}\r\nContent-Type: application/json\r\n"),
+            "403",
+            false,
+        ),
+        // A plain HTML form post (no custom header, form encoding).
+        ("Content-Type: application/x-www-form-urlencoded\r\n".into(), "400", false),
+        // Another extension or local program without the token.
+        (
+            "Origin: chrome-extension://other\r\nX-Folio-Connector: 1\r\nContent-Type: application/json\r\n".into(),
+            "401",
+            false,
+        ),
+        // A wrong token.
+        (
+            "X-Folio-Connector: 1\r\nX-Folio-Token: WRONGWRONGWRONGWRONGWRON\r\nContent-Type: application/json\r\n".into(),
+            "401",
+            false,
+        ),
+        // The Zotero Connector without the opt-in.
+        (
+            "Origin: chrome-extension://zotero\r\nX-Zotero-Connector-API-Version: 3\r\nContent-Type: application/json\r\n".into(),
+            "401",
+            false,
+        ),
+        // The Zotero Connector once the user has opted in.
+        (
+            "Origin: chrome-extension://zotero\r\nX-Zotero-Connector-API-Version: 3\r\nContent-Type: application/json\r\n".into(),
+            "201",
+            true,
+        ),
+    ];
+    for (headers, expect, allow_zotero) in cases {
+        settings.allow_zotero_connector = allow_zotero;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let req = format!(
+            "POST /connector/saveItems HTTP/1.1\r\nHost: localhost\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let client = std::thread::spawn(move || {
+            let mut stream = std::net::TcpStream::connect(addr).unwrap();
+            stream.write_all(req.as_bytes()).unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).unwrap();
+            resp
+        });
+        let res =
+            connector::serve_browser_connector_once(&listener, &settings, &mut engine, &lib.id)
+                .unwrap();
+        let resp = client.join().unwrap();
+        assert!(resp.contains(expect), "{resp}");
+        assert_eq!(res.saved, usize::from(expect == "201"));
+    }
+}
+
+#[test]
+fn wave4_full_research_workflow_end_to_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    let lib1 = engine.ensure_default_library().unwrap();
+    let lib2 = engine
+        .create_library("Systematic Review Vault", "Secondary library")
+        .unwrap();
+
+    let boot = engine.bootstrap_library_state(Some(&lib2.id)).unwrap();
+    assert_eq!(boot.libraries.len(), 2);
+    assert_eq!(boot.active_library_id, lib2.id);
+
+    // Import BibTeX + RIS & verify duplicate detection
+    let bib = r#"
+@article{ye2022fsrs,
+  author = {Ye, Jarrett},
+  title = {Stochastic Shortest Path for FSRS Spaced Repetition},
+  journal = {ACM KDD},
+  year = {2022},
+  doi = {10.1145/3534678.3539081},
+  abstract = {Spaced repetition memory optimization using DSR stability and retrievability.}
+}
+@article{vandeschoot2021asreview,
+  author = {van de Schoot, Rens},
+  title = {An Open Source Machine Learning Framework for Systematic Reviews},
+  journal = {Nature Machine Intelligence},
+  year = {2021},
+  doi = {10.1038/s42256-020-00287-7},
+  abstract = {Active learning screening accelerates systematic literature reviews.}
+}
+"#;
+    let bib_docs = engine
+        .import_bibliography_text(&lib1.id, "refs.bib", bib)
+        .unwrap();
+    assert_eq!(bib_docs.len(), 2);
+
+    let ris = "TY  - JOUR\nTI  - Stochastic Shortest Path for FSRS Spaced Repetition\nAU  - Ye, Jarrett\nPY  - 2022\nDO  - 10.1145/3534678.3539081\nER  -\n";
+    let ris_docs = engine
+        .import_bibliography_text(&lib1.id, "dup.ris", ris)
+        .unwrap();
+    assert_eq!(ris_docs.len(), 1);
+    let dups = engine.find_duplicate_clusters(&lib1.id).unwrap();
+    assert!(!dups.is_empty());
+
+    let exported_ris = engine.export_library_ris(&lib1.id).unwrap();
+    assert!(exported_ris.contains("TY  - JOUR"));
+
+    // Upgrade Vanilla Reference in-place by attaching a real PDF
+    let pdf_path = dir.path().join("attached.pdf");
+    let pdf_bytes = export_ink_notebook_pdf("FSRS Paper PDF", 595.0, 842.0, &[]).unwrap();
+    fs::write(&pdf_path, &pdf_bytes).unwrap();
+    let upgraded = engine
+        .attach_file_to_vanilla_doc(&bib_docs[0].id, &pdf_path)
+        .unwrap();
+    assert_eq!(upgraded.id, bib_docs[0].id);
+    assert_eq!(upgraded.doc_kind, DocKind::Pdf);
+    assert!(upgraded.content_blake3.is_some());
+
+    // Real ASReview ELAS screening + persisted decision
+    let q1 = engine
+        .record_screening_decision(&lib1.id, &bib_docs[0].id, 1, 0.9, "elas_ultra")
+        .unwrap();
+    assert_eq!(q1.included_count, 1);
+    let q2 = engine
+        .record_screening_decision(&lib1.id, &bib_docs[1].id, -1, 0.2, "elas_ultra")
+        .unwrap();
+    assert_eq!(q2.excluded_count, 1);
+
+    // Real Expedition + YAKE AutoTags
+    let exp = engine
+        .run_expedition_and_autotags(
+            &lib1.id,
+            &["spaced repetition".into()],
+            &["paper".into()],
+            2,
+            true,
+        )
+        .unwrap();
+    assert!(!exp.themes.is_empty());
+    assert!(exp.tags_updated > 0);
+
+    // Real Citation Network analysis
+    engine
+        .store()
+        .upsert_citation_edge(&CitationEdge {
+            library_id: lib1.id.clone(),
+            citing_work_key: "10.1145/3534678.3539081".into(),
+            cited_work_key: "10.1038/s42256-020-00287-7".into(),
+            source_api: "crossref".into(),
+        })
+        .unwrap();
+    let net = engine.get_citation_network_view(&lib1.id).unwrap();
+    assert_eq!(net.analysis.nodes.len(), 2);
+
+    // Real FSRS interval preview + Anki .apkg export/import roundtrip
+    let card = engine
+        .create_flashcard_simple(
+            &lib1.id,
+            None,
+            "What does FSRS model?",
+            "Difficulty, Stability, and Retrievability",
+            folio_model::CardKind::Basic,
+        )
+        .unwrap();
+    let prev = engine.preview_srs_card_intervals(&card).unwrap();
+    assert!(prev.easy_days >= prev.good_days);
+    let apkg = engine.export_library_apkg("Folio Test").unwrap();
+    let reimported = engine.import_apkg_bytes(&lib2.id, &apkg).unwrap();
+    assert_eq!(reimported.len(), 1);
+
+    // Real Hayagriva CSL bibliography rendering
+    let (inlines, bib_lines) = engine
+        .render_library_csl_preview(&lib1.id, &["ye2022fsrs".into()], false)
+        .unwrap();
+    assert_eq!(inlines.len(), 1);
+    assert_eq!(bib_lines.len(), 1);
+}
+
+#[test]
+fn wave5_office_ink_search_refs_and_citations_end_to_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    let lib = engine.ensure_default_library().unwrap();
+
+    let _doc = engine
+        .create_vanilla_reference(
+            &lib.id,
+            "FSRS Memory Stability Model",
+            "Jarrett Ye",
+            Some(2022),
+            "KDD",
+            Some("10.1145/3534678.3539081".into()),
+            "@article{ye2022fsrs, title={FSRS Memory Stability Model}, author={Ye, Jarrett}, year={2022}}",
+        )
+        .unwrap();
+
+    // 1. IronCalc Research Evidence Matrix + xlsx export/import roundtrip
+    let wb = engine.build_library_evidence_workbook(&lib.id).unwrap();
+    assert_eq!(wb.sheets.len(), 1);
+    let xlsx_path = dir.path().join("evidence.xlsx");
+    let n_xlsx = engine.export_spreadsheet_file(&wb, &xlsx_path).unwrap();
+    assert!(n_xlsx > 1500);
+    let re_wb = engine.import_spreadsheet_file(&xlsx_path).unwrap();
+    assert!(
+        re_wb.sheets[0]
+            .cells
+            .iter()
+            .any(|c| c.display.contains("FSRS Memory Stability Model"))
+    );
+
+    // 2. Rich Word .docx export with Hayagriva CSL citation formatting + re-import
+    let word_doc = WordDocumentModel {
+        title: "Draft Synthesis".into(),
+        blocks: vec![
+            WordBlock::Heading {
+                level: 1,
+                text: "Draft Synthesis".into(),
+            },
+            WordBlock::Paragraph {
+                text: "Spaced repetition improves retention [@ye2022fsrs].".into(),
+                bold: false,
+                italic: false,
+            },
+        ],
+    };
+    let docx_path = dir.path().join("draft.docx");
+    let n_docx = engine
+        .export_word_docx_file(&lib.id, &word_doc, true, false, &docx_path)
+        .unwrap();
+    assert!(n_docx > 600);
+    let imported_docx = engine.import_word_docx_file(&docx_path).unwrap();
+    assert!(!imported_docx.blocks.is_empty());
+
+    // 3. Searchable Stylus Ink page transcript + retrieval
+    let nb = engine
+        .create_ink_notebook(
+            &lib.id,
+            None,
+            "Lecture 04 Memory Curves".into(),
+            PaperMode::Fixed,
+            PaperTemplate::default(),
+        )
+        .unwrap();
+    engine
+        .upsert_ink_page_transcript(
+            &lib.id,
+            &nb.id,
+            2,
+            "Handwritten derivation of exponential forgetting curve and FSRS retrievability.",
+        )
+        .unwrap();
+    let saved_t = engine.get_ink_page_transcript(&nb.id, 2).unwrap();
+    assert!(saved_t.contains("retrievability"));
+    let ink_hits = engine
+        .search_ink_notes(&lib.id, "forgetting curve")
+        .unwrap();
+    assert_eq!(ink_hits.len(), 1);
+    assert_eq!(ink_hits[0].notebook_id, nb.id);
+    assert_eq!(ink_hits[0].page_index, 2);
+
+    // 4. Manual citation relationship mapping
+    let net = engine
+        .add_manual_citation_edge(&lib.id, "ye2022fsrs", "wozniak1994sm2")
+        .unwrap();
+    assert_eq!(net.analysis.nodes.len(), 2);
+    assert_eq!(net.edges.len(), 1);
+}

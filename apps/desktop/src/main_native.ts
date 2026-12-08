@@ -1,0 +1,338 @@
+// Desktop (Tauri) hydration and daemon events, status-bar fitting, drag-and-drop ingestion and the reading ruler.
+import { escapeHtml, setToast, state } from './app_state';
+import {
+  argbToHex,
+  bytesToBase64,
+  invokeDesktop,
+  invokeDesktopOrThrow,
+  isTauriRuntime,
+  listenDesktopEvent,
+  mapNativeDocToRecord,
+  studioCasUrl,
+} from './bridge';
+import type { DocRecord, NativeBootstrapPayload } from './bridge';
+import { shell } from './app_shell';
+import { rebaselineResearchGraph } from './research_bus';
+
+// ============================================================================
+// Live SQLite / CAS Multi-Library Hydration & Background Daemon Subscriptions
+// ============================================================================
+
+export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?: string) {
+  if (!isTauriRuntime()) return;
+  const boot = await invokeDesktop<NativeBootstrapPayload>('bootstrap_library_state', {
+    libraryId: targetLibraryId ?? (state.usingNativeVaultDocs ? state.activeLibraryId : null),
+  });
+  if (!boot) return;
+
+  if (boot.libraries && boot.libraries.length > 0) {
+    state.libraries = boot.libraries;
+  }
+  state.activeLibraryId = boot.active_library_id;
+  state.notebooks =
+    boot.notebooks && boot.notebooks.length > 0
+      ? boot.notebooks
+      : [{ id: boot.default_notebook_id, title: 'Research Scratchpad', attached_doc_id: null }];
+  if (!state.notebooks.some((n) => n.id === state.activeNotebookId)) {
+    state.activeNotebookId = boot.default_notebook_id;
+    state.activeInkPage = 0;
+  }
+  state.watchFolders = boot.watch_folders ?? [];
+  state.connectorSettings =
+    (await invokeDesktop<{ token: string; allowZoteroConnector: boolean }>('get_connector_settings')) ?? state.connectorSettings;
+  state.audioRecordings = boot.audio_recordings ?? [];
+  if (boot.model_packs && boot.model_packs.length > 0) {
+    state.modelPacks = boot.model_packs;
+  }
+
+  if (boot.documents && boot.documents.length > 0) {
+    state.usingNativeVaultDocs = true;
+    state.docs = boot.documents.map((entry) => mapNativeDocToRecord(entry.document, entry.tags));
+    if (!state.docs.some((d) => d.id === state.selectedDocId)) {
+      state.selectedDocId = state.docs[0].id;
+    }
+    state.openTabDocIds = state.openTabDocIds.filter((id) => state.docs.some((d) => d.id === id));
+    if (state.openTabDocIds.length === 0) {
+      state.openTabDocIds = [state.selectedDocId];
+    }
+  } else if (targetLibraryId) {
+    // Switching to a freshly created empty library
+    state.usingNativeVaultDocs = true;
+    state.docs = [];
+    state.openTabDocIds = [];
+  }
+
+  if (boot.notes && boot.notes.length > 0) {
+    state.notesList = boot.notes;
+    const current = state.notesList.find((n) => n.id === state.activeNoteId) ?? state.notesList[0];
+    state.activeNoteId = current.id;
+    state.activeNoteTitle = current.title;
+    state.noteMarkdown = current.markdown_cache;
+  }
+
+  if (boot.canvases && boot.canvases.length > 0) {
+    state.canvasesList = boot.canvases;
+    state.activeCanvasId = boot.canvases[0].id;
+    try {
+      const parsed = JSON.parse(boot.canvases[0].jsoncanvas_blob);
+      if (Array.isArray(parsed.nodes)) state.canvasNodes = parsed.nodes;
+      if (Array.isArray(parsed.edges)) state.canvasEdges = parsed.edges;
+    } catch {
+      // keep existing canvas nodes
+    }
+  }
+
+  // The vault's due list replaces the sample cards even when it is empty, so a desktop review
+  // never shows sample cards as if they were the user's own.
+  if (boot.due_cards) {
+    state.srsCards = boot.due_cards.map((c) => ({
+      id: c.id,
+      deck_id: c.deck_id,
+      source_anchor_id: c.source_anchor_id,
+      card_kind: c.card_kind,
+      source_label: c.source_anchor_id ? `Anchor ${c.source_anchor_id.slice(0, 8)}` : 'Vault Deck',
+      front: c.front_md,
+      back: c.back_md,
+      stability: c.stability,
+      difficulty: c.difficulty,
+      reps: c.reps,
+      lapses: c.lapses,
+      state: c.state,
+      due_at_ms: c.due_at_ms,
+    }));
+  }
+
+  if (boot.ink_strokes && boot.ink_strokes.length > 0) {
+    state.inkStrokes = boot.ink_strokes.map((s) => ({
+      id: s.id,
+      layerId: s.layer_id || 'layer-base',
+      tool:
+        s.tool_kind === 'highlighter' || s.tool_kind === 'fountain' || s.tool_kind === 'shape'
+          ? s.tool_kind
+          : 'pen',
+      color: argbToHex(s.color_argb),
+      width: s.base_width,
+      points: s.points,
+      audioOffsetMs: s.audio_offset_ms ?? 0,
+    }));
+  }
+
+  if (boot.audio_recordings && boot.audio_recordings.length > 0 && !state.recordedAudioUrl) {
+    const latest = boot.audio_recordings[0];
+    state.recordedAudioUrl = studioCasUrl(latest.blob_blake3, 'webm');
+    state.audioDurationMs = Math.max(10000, latest.duration_ms);
+  }
+
+  if (!silent) {
+    setToast(
+      `Vault hydrated (${boot.libraries.length} libraries · ${boot.documents.length} docs · ${boot.due_cards.length} FSRS cards)`
+    );
+  }
+  shell.renderApp();
+  rebaselineResearchGraph();
+}
+
+export async function setupNativeDaemonListeners() {
+  if (!isTauriRuntime()) return;
+  await listenDesktopEvent<{ saved: number; doc_ids: string[] }>('folio://capture-received', (cap) => {
+    setToast(`The browser extension added ${cap.saved} reference${cap.saved === 1 ? '' : 's'}.`);
+    void hydrateFromNativeDesktop(true);
+  });
+  await listenDesktopEvent<number>('folio://watch-ingested', (count) => {
+    setToast(`Added ${count} new document${count === 1 ? '' : 's'} from your watch folders.`);
+    void hydrateFromNativeDesktop(true);
+  });
+  await listenDesktopEvent<string>('folio://lan-peer-synced', (peerId) => {
+    state.lastSyncInfo = `Synced over the local network with ${peerId} at ${new Date().toLocaleTimeString()}`;
+    setToast(`Synced with ${peerId} over the local network.`);
+    void hydrateFromNativeDesktop(true);
+  });
+  await listenDesktopEvent<string>('folio://lan-listener-stopped', (reason) => {
+    state.daemonStatus.lanListener = `LAN listener: ${reason}`;
+    setToast(state.daemonStatus.lanListener);
+    shell.renderWorkspace();
+  });
+}
+
+/**
+ * Keeps the status bar on one row without cutting items off: the least important items
+ * (data-sb-priority 5, then 4, ...) are hidden whole until the rest fit, leaving room for messages.
+ */
+export function fitStatusBarByPriority() {
+  const bar = document.querySelector<HTMLElement>('.qiqqa-statusbar');
+  if (!bar) return;
+  const items = Array.from(bar.querySelectorAll<HTMLElement>(':scope > [data-sb-priority]'));
+  items.forEach((el) => (el.hidden = false));
+  const toast = bar.querySelector<HTMLElement>('#status-toast');
+  const minToast = Math.min(260, Math.max(120, bar.clientWidth * 0.18));
+  const fits = () => {
+    const used = items.reduce((w, el) => (el.hidden ? w : w + el.getBoundingClientRect().width + 6), 0);
+    return used + (toast && toast.textContent?.trim() ? minToast : 0) <= bar.clientWidth - 12;
+  };
+  for (let p = 5; p >= 2 && !fits(); p--) {
+    for (const el of items.filter((x) => Number(x.dataset.sbPriority) === p).reverse()) {
+      if (fits()) break;
+      el.hidden = true;
+    }
+  }
+}
+let statusBarResizeBound = false;
+export function bindStatusBarResize() {
+  if (statusBarResizeBound) return;
+  statusBarResizeBound = true;
+  let raf = 0;
+  window.addEventListener('resize', () => {
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(fitStatusBarByPriority);
+  });
+  document.fonts?.ready.then(() => fitStatusBarByPriority()).catch(() => {});
+}
+
+export async function ingestBrowserFileObjects(files: FileList | File[]) {
+  const arr = Array.from(files).filter((f) => {
+    const low = f.name.toLowerCase();
+    return low.endsWith('.pdf') || low.endsWith('.epub');
+  });
+  if (arr.length === 0) {
+    setToast('Drop or pick .pdf or .epub files to ingest into Folio Studio');
+    return;
+  }
+
+  let lastId: string | null = null;
+  let importedCount = 0;
+  const failedNames: string[] = [];
+  for (const file of arr) {
+    const buf = new Uint8Array(await file.arrayBuffer());
+    const isPdf = file.name.toLowerCase().endsWith('.pdf');
+    if (isTauriRuntime()) {
+      try {
+        const outcome = await invokeDesktopOrThrow<{ doc_id: string }>('ingest_dropped_bytes', {
+          libraryId: state.activeLibraryId,
+          filename: file.name,
+          bytesBase64: bytesToBase64(buf),
+          tags: ['imported'],
+        });
+        lastId = outcome.doc_id;
+        importedCount += 1;
+      } catch {
+        failedNames.push(file.name);
+      }
+    } else {
+      const id = `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const cleanTitle = file.name.replace(/\.(pdf|epub)$/i, '').replace(/[_-]+/g, ' ');
+      const doc: DocRecord = {
+        id,
+        doc_kind: isPdf ? 'pdf' : 'epub_reflow',
+        title: cleanTitle,
+        authors_display: '',
+        year: null,
+        venue: '',
+        reading_stage: 'Unread',
+        rating: 0,
+        is_favourite: false,
+        page_or_spine_cnt: 1,
+        citekey:
+          cleanTitle
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '')
+            .slice(0, 14) || 'localdoc',
+        doi: null,
+        tags: ['imported'],
+        auto_tags: [],
+        abstract_text: `Imported ${file.name} (${Math.round(buf.length / 1024)} KB). Open BibTeX Sniffer to add its details.`,
+        excerpt_html: `<p>Loaded <strong>${escapeHtml(file.name)}</strong> (${Math.round(buf.length / 1024)} KB).</p>`,
+        portals: [],
+        localPdfBytes: isPdf ? buf : undefined,
+      };
+      state.docs.unshift(doc);
+      lastId = id;
+      importedCount += 1;
+    }
+  }
+
+  if (isTauriRuntime()) {
+    await hydrateFromNativeDesktop(true);
+  }
+  const fileWord = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
+  const failNote = failedNames.length
+    ? ` Could not import ${fileWord(failedNames.length)}: ${failedNames.slice(0, 3).join(', ')}${failedNames.length > 3 ? '…' : ''}.`
+    : '';
+  if (importedCount > 0 || failNote) {
+    setToast(
+      (importedCount > 0
+        ? isTauriRuntime()
+          ? `Imported ${fileWord(importedCount)}.`
+          : `Imported ${fileWord(importedCount)} into this browser session.`
+        : '') + failNote
+    );
+  }
+  if (lastId) shell.openDocInReader(lastId);
+}
+
+export function setupGlobalDragAndDrop() {
+  let dragDepth = 0;
+  const ensureOverlay = () => {
+    let ov = document.getElementById('global-drop-overlay');
+    if (!ov) {
+      ov = document.createElement('div');
+      ov.id = 'global-drop-overlay';
+      ov.className = 'drop-overlay';
+      ov.innerHTML = `
+        <div class="drop-overlay-card">
+          <div style="font-family:var(--font-serif);font-size:20px;font-weight:600;margin-bottom:6px;">
+            Drop PDF or EPUB into Folio Studio
+          </div>
+          <div style="font-size:13px;color:var(--ink-secondary);">
+            ${isTauriRuntime() ? 'Each file is hashed, checked for near-duplicates and added to the full-text index.' : 'Files open in this browser session; the desktop app also indexes them.'}
+          </div>
+        </div>`;
+      document.body.appendChild(ov);
+    }
+    return ov;
+  };
+
+  window.addEventListener('dragenter', (e) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    dragDepth += 1;
+    ensureOverlay().classList.add('active');
+  });
+  window.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+  });
+  window.addEventListener('dragleave', () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) {
+      document.getElementById('global-drop-overlay')?.classList.remove('active');
+    }
+  });
+  window.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dragDepth = 0;
+    document.getElementById('global-drop-overlay')?.classList.remove('active');
+    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+      void ingestBrowserFileObjects(e.dataTransfer.files);
+    }
+  });
+}
+
+export function ensureReadingRulerElement(): HTMLElement {
+  let el = document.getElementById('sioyek-reading-ruler');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'sioyek-reading-ruler';
+    el.className = 'reading-ruler-line';
+    document.body.appendChild(el);
+    window.addEventListener('mousemove', (ev) => {
+      if (state.readingRulerActive && state.tab === 'reader') {
+        el!.style.display = 'block';
+        el!.style.top = `${Math.max(46, ev.clientY - 13)}px`;
+      } else {
+        el!.style.display = 'none';
+      }
+    });
+  }
+  el.style.display = state.readingRulerActive && state.tab === 'reader' ? 'block' : 'none';
+  return el;
+}

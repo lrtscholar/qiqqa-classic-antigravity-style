@@ -1,0 +1,262 @@
+//! Ingestion, watch folders, search indexing, hybrid search and pivot queries.
+
+use super::*;
+
+impl StudioEngine {
+    /// Ingests raw PDF or EPUB bytes, runs real PDF (`folio-pdf`) or EPUB 2/3 (`folio-epub`)
+    /// extraction, indexes every page/chapter chunk into Tantivy + static vectors, auto-generates
+    /// Sioyek Smart Jump Portals, extracts YAKE AutoTags, and appends a CRDT op-log entry.
+    pub fn ingest_document_bytes(
+        &mut self,
+        library_id: &str,
+        filename: &str,
+        bytes: &[u8],
+        tags: &[String],
+    ) -> Result<IngestOutcome> {
+        let outcome = ingest_bytes(
+            &self.store,
+            &self.cas,
+            library_id,
+            filename,
+            bytes,
+            None,
+            None,
+            tags,
+        )?;
+        if let Some(mut doc) = self.store.get_document(&outcome.doc_id)? {
+            let mut full_text = String::new();
+            let mut chunks = Vec::new();
+
+            if doc.doc_kind == DocKind::Pdf {
+                if let Ok(pdf) = extract_pdf_from_bytes(bytes) {
+                    if let Some(t) = pdf.title.filter(|s| !s.trim().is_empty()) {
+                        doc.title = t;
+                    }
+                    if let Some(a) = pdf.author.filter(|s| !s.trim().is_empty()) {
+                        doc.authors_display = a;
+                    }
+                    doc.doi = pdf.doi.or(doc.doi);
+                    doc.arxiv_id = pdf.arxiv_id.or(doc.arxiv_id);
+                    doc.page_or_spine_cnt = pdf.page_count;
+                    doc.ocr_status = if pdf.needs_ocr {
+                        OcrStatus::None
+                    } else {
+                        OcrStatus::Embedded
+                    };
+                    for page in &pdf.pages {
+                        full_text.push_str(&page.text);
+                        full_text.push('\n');
+                        chunks.push(IndexableChunk {
+                            chunk_id: format!("{}:p{}", doc.id, page.page),
+                            doc_id: doc.id.clone(),
+                            library_id: doc.library_id.clone(),
+                            doc_kind: doc.doc_kind.as_str().into(),
+                            title: doc.title.clone(),
+                            authors: doc.authors_display.clone(),
+                            tags: tags.join(" "),
+                            notes: String::new(),
+                            body: page.text.clone(),
+                            location: format!("page:{}", page.page),
+                            year: doc.year.unwrap_or(0) as i64,
+                        });
+                    }
+                    // Auto-create Sioyek Smart Jump Portals for figures, tables & equations
+                    for link in detect_smart_jump_links(&pdf.pages) {
+                        let now = now_ms();
+                        let src_a = Anchor {
+                            id: new_id(),
+                            library_id: library_id.to_string(),
+                            target_id: doc.id.clone(),
+                            locator: AnchorLocator::PdfRect {
+                                page: link.source_page,
+                                rect: NormRect::new(0.1, 0.1, 0.8, 0.05),
+                                region_type: "smart_jump_src".into(),
+                            },
+                            quote: None,
+                            created_at_ms: now,
+                            deleted_hlc: None,
+                        };
+                        let dst_a = Anchor {
+                            id: new_id(),
+                            library_id: library_id.to_string(),
+                            target_id: doc.id.clone(),
+                            locator: AnchorLocator::PdfRect {
+                                page: link.target_page,
+                                rect: NormRect::new(0.08, 0.1, 0.84, 0.35),
+                                region_type: link.kind.to_lowercase(),
+                            },
+                            quote: Some(TextQuoteSelector {
+                                exact: link.target_snippet,
+                                prefix: String::new(),
+                                suffix: String::new(),
+                            }),
+                            created_at_ms: now,
+                            deleted_hlc: None,
+                        };
+                        let _ = self.store.upsert_anchor(&src_a);
+                        let _ = self.store.upsert_anchor(&dst_a);
+                        let _ =
+                            self.create_portal(library_id, src_a.id, dst_a.id, link.label, true);
+                    }
+                }
+            } else if matches!(doc.doc_kind, DocKind::EpubReflow | DocKind::EpubFixed)
+                && let Ok(epub) = parse_epub_bytes(bytes)
+            {
+                if !epub.title.trim().is_empty() {
+                    doc.title = epub.title;
+                }
+                if !epub.authors.is_empty() {
+                    doc.authors_display = epub.authors.join("; ");
+                }
+                doc.doc_kind = epub.doc_kind;
+                doc.page_or_spine_cnt = epub.chapters.len() as u32;
+                doc.ocr_status = OcrStatus::Embedded;
+                for ch in &epub.chapters {
+                    full_text.push_str(&ch.plain_text);
+                    full_text.push('\n');
+                    chunks.push(IndexableChunk {
+                        chunk_id: format!("{}:s{}", doc.id, ch.spine_index),
+                        doc_id: doc.id.clone(),
+                        library_id: doc.library_id.clone(),
+                        doc_kind: doc.doc_kind.as_str().into(),
+                        title: doc.title.clone(),
+                        authors: doc.authors_display.clone(),
+                        tags: tags.join(" "),
+                        notes: String::new(),
+                        body: ch.plain_text.clone(),
+                        location: format!("epubcfi(/6/{}!/4)", (ch.spine_index + 1) * 2),
+                        year: doc.year.unwrap_or(0) as i64,
+                    });
+                }
+            }
+
+            if doc.abstract_text.is_empty() && !full_text.trim().is_empty() {
+                doc.abstract_text = full_text.trim().chars().take(500).collect();
+            }
+            self.store.upsert_document(&doc)?;
+
+            if chunks.is_empty() {
+                self.index_document_for_search(&doc, &doc.abstract_text)?;
+            } else {
+                self.search.index_chunks(&chunks)?;
+                for c in &chunks {
+                    let v = self.embedder.embed(&format!("{} {}", c.title, c.body));
+                    self.vectors.insert(c.chunk_id.clone(), &v);
+                }
+            }
+
+            let auto = extract_autotags(
+                &format!("{} {}", doc.title, full_text),
+                &AutoTagRules::default(),
+                6,
+            );
+            for (kw, score) in auto {
+                self.store
+                    .add_document_tag(library_id, &doc.id, &kw, TagKind::Auto, score)?;
+            }
+            self.append_op(library_id, OpPayload::UpsertDocument(Box::new(doc)))?;
+            self.enqueue_job(
+                JobPriority::P3DiscoveryGraph,
+                "extract_citations",
+                outcome.doc_id.clone(),
+            );
+        }
+        Ok(outcome)
+    }
+
+    /// Scans a Watch Folder (`path;tag1;tag2` semantics) and indexes all new PDF & EPUB documents.
+    pub fn scan_watch_folder(
+        &mut self,
+        library_id: &str,
+        spec: &WatchFolderSpec,
+    ) -> Result<Vec<IngestOutcome>> {
+        let mut seen = std::collections::HashSet::new();
+        let outcomes = scan_watch_folder(&self.store, &self.cas, library_id, spec, &mut seen)?;
+        for o in &outcomes {
+            if let Some(doc) = self.store.get_document(&o.doc_id)? {
+                self.index_document_for_search(&doc, &doc.abstract_text)?;
+            }
+        }
+        Ok(outcomes)
+    }
+
+    /// Indexes a document into both Tantivy BM25F and quantized dense static vectors.
+    pub fn index_document_for_search(&mut self, doc: &Document, body_text: &str) -> Result<()> {
+        let chunk_id = format!("{}:0", doc.id);
+        let chunk = IndexableChunk {
+            chunk_id: chunk_id.clone(),
+            doc_id: doc.id.clone(),
+            library_id: doc.library_id.clone(),
+            doc_kind: doc.doc_kind.as_str().to_string(),
+            title: doc.title.clone(),
+            authors: doc.authors_display.clone(),
+            tags: String::new(),
+            notes: String::new(),
+            body: body_text.to_string(),
+            location: "page:1".into(),
+            year: doc.year.unwrap_or(0) as i64,
+        };
+        self.search.index_chunks(&[chunk])?;
+        let vec = self.embedder.embed(&format!(
+            "{} {} {}",
+            doc.title, doc.authors_display, body_text
+        ));
+        self.vectors.insert(chunk_id, &vec);
+        Ok(())
+    }
+
+    /// Runs hybrid BM25F + static vector Reciprocal Rank Fusion (RRF `k=60`) search.
+    pub fn search_hybrid(
+        &self,
+        _library_id: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>> {
+        let bm25_hits = self.search.search_bm25(query, limit * 2)?;
+        if self.vectors.is_empty() {
+            return Ok(bm25_hits.into_iter().take(limit).collect());
+        }
+        let q_vec = self.embedder.embed(query);
+        let dense_hits = self.vectors.search(&q_vec, limit * 2);
+        let fused = reciprocal_rank_fusion(&bm25_hits, &dense_hits, 60.0);
+
+        let mut by_chunk: BTreeMap<String, SearchHit> = BTreeMap::new();
+        for hit in bm25_hits {
+            by_chunk.entry(hit.chunk_id.clone()).or_insert(hit);
+        }
+
+        let mut out = Vec::with_capacity(limit.min(fused.len()));
+        for (chunk_id, score) in fused.into_iter().take(limit) {
+            if let Some(mut hit) = by_chunk.remove(&chunk_id) {
+                hit.score = score;
+                out.push(hit);
+            } else {
+                let doc_id = chunk_id.split(':').next().unwrap_or(&chunk_id).to_string();
+                if let Ok(Some(doc)) = self.store.get_document(&doc_id) {
+                    out.push(SearchHit {
+                        chunk_id,
+                        doc_id: doc.id,
+                        title: doc.title,
+                        location: "semantic".into(),
+                        snippet_html: doc.abstract_text.chars().take(180).collect(),
+                        score,
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn query_library(&self, query: &LibraryQuery) -> Result<KeysetPage> {
+        Ok(self.store.query_documents_keyset(query)?)
+    }
+
+    pub fn pivot_matrix(
+        &self,
+        library_id: &str,
+        row_axis: &str,
+        col_axis: &str,
+    ) -> Result<BTreeMap<(String, String), u64>> {
+        Ok(self.store.pivot_counts(library_id, row_axis, col_axis)?)
+    }
+}
