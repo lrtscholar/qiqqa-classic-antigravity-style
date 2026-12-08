@@ -64,6 +64,20 @@ export function saveLocal(key: string, text: string, what: string, storage: Stor
   }
 }
 
+/**
+ * Writes without reporting, for a caller with its own fallback (for example a cache that trims
+ * itself and retries through `saveLocalJson`). Returns whether the write succeeded.
+ */
+export function tryWriteLocal(key: string, text: string, storage: StorageLike | null = defaultStorage()): boolean {
+  if (lockedKeys.has(key) || !storage) return false;
+  try {
+    storage.setItem(key, text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** `saveLocal` for a JSON value. */
 export function saveLocalJson(key: string, value: unknown, what: string, storage: StorageLike | null = defaultStorage()): boolean {
   let text: string;

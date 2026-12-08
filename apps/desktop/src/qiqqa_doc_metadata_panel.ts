@@ -7,6 +7,7 @@ import { renderDmPanelHtml } from './qiqqa_doc_metadata_html';
 import { wireDmPreviewTab } from './qiqqa_doc_metadata_preview';
 import { type DocExtraUserMeta, ensureDocExtraNormalized, formatDocBibtex } from './qiqqa_doc_extra';
 import type { PdfHighlightItem } from './qiqqa_doc_extra';
+import { saveLocal } from './local_store';
 
 export interface DocumentMetadataPanelState {
   activeTab: 'properties' | 'annotations' | 'preview';
@@ -45,11 +46,7 @@ function loadSavedPreviewCols(): 1 | 2 | 4 {
 }
 
 function savePreviewCols(cols: 1 | 2 | 4) {
-  try {
-    localStorage.setItem(PREVIEW_COLS_STORAGE_KEY, String(cols));
-  } catch {
-    // ignore storage errors
-  }
+  saveLocal(PREVIEW_COLS_STORAGE_KEY, String(cols), 'the preview column setting');
 }
 
 /** Values computed once per render of renderDocumentMetadataControlsPanel and shared by its parts. */

@@ -1,5 +1,6 @@
 // Calc statistical sheet and publication chart studio UI.
 import { niceTicks, tickDecimals } from './chart_ticks';
+import { markHorizontalOverflow } from './scroll_cue';
 import { colIdxToLabel, evaluateSpreadsheetGrid } from './office_calc_engine';
 import { downloadSvgAsPng, triggerBlobDownload } from './office_download';
 import { computeDescriptives, computeOlsRegression, fmtNum, fmtP, tCritTwoTailed } from './office_math';
@@ -652,6 +653,7 @@ export function renderCalcSubSuite(
   `;
 
   // Wire formula bar & cells
+  host.querySelectorAll<HTMLElement>('.aos-calc-wrap').forEach(markHorizontalOverflow);
   const fbar = host.querySelector<HTMLInputElement>('#aos-c-fbar');
   const commitFormulaBar = () => {
     if (!fbar) return;

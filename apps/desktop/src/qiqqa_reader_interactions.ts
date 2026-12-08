@@ -7,6 +7,7 @@ import { paintPageHighlightsInPlace } from './qiqqa_reader_highlights';
 import { QIQQA_HIGHLIGHT_COLOURS, openPopupMenuAt } from './qiqqa_widgets';
 import type { DocExtraUserMeta, NormalizedPageRect } from './qiqqa_widgets';
 import { setSynthesisCellValue } from './research_power_tools';
+import { copyTextReporting } from './copy_text';
 
 // ============================================================================
 // Stage-Level Hand Pan, Smooth Ctrl+Wheel Zoom, & Multi-Page Selection Highlighting
@@ -261,8 +262,7 @@ export function wireStageLevelInteractions(
           label: 'Copy',
           iconName: 'copy',
           onClick: () => {
-            navigator.clipboard?.writeText(text).catch(() => {});
-            ctx.onToast('Copied selected text');
+            void copyTextReporting(text, 'Copied selected text', ctx.onToast);
           },
         },
         {

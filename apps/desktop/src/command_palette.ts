@@ -4,6 +4,7 @@
 
 import type { DocRecord } from './bridge';
 import { icon, type IconName } from './icons';
+import { saveLocalJson } from './local_store';
 
 function escapeHtml(s: string): string {
   return s
@@ -44,13 +45,9 @@ function loadMruIds(): string[] {
 }
 
 function recordMruId(id: string) {
-  try {
-    const prev = loadMruIds().filter((x) => x !== id);
-    prev.unshift(id);
-    localStorage.setItem(MRU_STORAGE_KEY, JSON.stringify(prev.slice(0, 25)));
-  } catch {
-    // ignore
-  }
+  const prev = loadMruIds().filter((x) => x !== id);
+  prev.unshift(id);
+  saveLocalJson(MRU_STORAGE_KEY, prev.slice(0, 25), 'the recently used commands');
 }
 
 /**

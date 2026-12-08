@@ -6,6 +6,7 @@ import {
   resetLocalStoreForTests,
   saveLocal,
   saveLocalJson,
+  tryWriteLocal,
 } from '../../src/local_store';
 
 function memoryStorage(opts: { failWrites?: boolean } = {}) {
@@ -81,4 +82,12 @@ test('when the recovery copy fails, the key is locked and the stored data stays 
 test('nothing stored means nothing to preserve and no lock', () => {
   assert.deepEqual(preserveUnreadable('none', 'x', memoryStorage()), { recoveryKey: null, locked: false });
   assert.equal(saveLocal('none', 'v', 'x', memoryStorage()), true);
+});
+
+test('tryWriteLocal fails quietly so a caller can trim and retry', () => {
+  const messages: string[] = [];
+  onLocalStoreProblem((m) => messages.push(m));
+  assert.equal(tryWriteLocal('cache', 'big', memoryStorage({ failWrites: true })), false);
+  assert.equal(tryWriteLocal('cache', 'small', memoryStorage()), true);
+  assert.deepEqual(messages, []);
 });

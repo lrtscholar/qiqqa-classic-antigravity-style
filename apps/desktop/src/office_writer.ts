@@ -573,7 +573,7 @@ export function renderWriterSubSuite(
             ${phraseCat.phrases
               .map(
                 (p) =>
-                  `<button class="aos-btn" style="text-align:left;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.35;" data-phrase="${escapeHtml(p)}">+ ${escapeHtml(p)}</button>`
+                  `<button class="aos-btn aos-phrase-btn" style="text-align:left;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.35;" data-phrase="${escapeHtml(p)}">+ ${escapeHtml(p)}</button>`
               )
               .join('')}
           </div>

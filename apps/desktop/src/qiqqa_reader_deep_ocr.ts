@@ -13,6 +13,7 @@ import {
 import { renderPdfPageToCanvas } from './pdf_reader';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { escapeHtml, openStudioModal } from './ui_modal';
+import { copyTextReporting } from './copy_text';
 
 export interface DeepOcrDialogCtx {
   doc: DocRecord;
@@ -99,10 +100,7 @@ export function openDeepOcrDialog(ctx: DeepOcrDialogCtx): void {
       body.querySelector('#deep-ocr-cancel')?.addEventListener('click', () => running?.abort());
       body.querySelector('#deep-ocr-copy')?.addEventListener('click', () => {
         if (!saved) return;
-        navigator.clipboard
-          ?.writeText(saved.markdown)
-          .then(() => ctx.onToast('Deep OCR Markdown copied.'))
-          .catch(() => ctx.onToast('Could not copy. Select the text and press Ctrl+C.'));
+        void copyTextReporting(saved.markdown, 'Deep OCR Markdown copied.', ctx.onToast);
       });
       body.querySelector('#deep-ocr-clip')?.addEventListener('click', () => {
         if (saved) ctx.onClipToNote(ctx.doc, saved.markdown, `p. ${ctx.page}`);

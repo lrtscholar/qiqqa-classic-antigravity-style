@@ -7,6 +7,7 @@ import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { copyTextReporting } from './copy_text';
 import { saveLocalJson } from './local_store';
 import { escapeHtml } from './html_util';
+import { markHorizontalOverflow } from './scroll_cue';
 
 // ============================================================================
 // 1. Deterministic Literature Synthesis & Comparison Matrix Builder
@@ -246,7 +247,7 @@ export function renderSynthesisMatrixTab(
           </div>
         </div>
 
-        <div style="flex:1;min-height:0;overflow:auto;padding:12px;">
+        <div class="sm-table-scroll" style="flex:1;min-height:0;overflow:auto;padding:12px;">
           <table class="q-synthesis-table">
             <thead>
               <tr>
@@ -298,7 +299,7 @@ export function renderSynthesisMatrixTab(
                             rows="4"
                             placeholder="Enter ${escapeHtml(col.label)}..." aria-label="${escapeHtml(col.label)} for this paper"
                           >${escapeHtml(cell.value)}</textarea>
-                          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:3px;">
+                          <div class="sm-cell-foot" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 8px;margin-top:3px;">
                             <span data-sm-status="1" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">${cell.verified ? '✓ Checked by you' : cell.value.trim() ? 'Suggested by keyword match, check it' : 'No matching sentence found'}</span>
                             <button
                               class="aug-small-btn ${cell.verified ? 'primary' : ''}"
@@ -319,6 +320,7 @@ export function renderSynthesisMatrixTab(
       </div>
     `;
 
+    container.querySelectorAll<HTMLElement>('.sm-table-scroll').forEach(markHorizontalOverflow);
     container.querySelector<HTMLInputElement>('#sm-filter')?.addEventListener('input', (e) => {
       if ((e as InputEvent).isComposing) return;
       const src = e.target as HTMLInputElement;

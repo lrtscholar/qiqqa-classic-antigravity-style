@@ -94,7 +94,7 @@ export function openPopupInCiteModal(
         cslStyle,
         separateAuthor
       );
-      navigator.clipboard?.writeText(formatted).catch(() => {});
+      // onCite inserts and copies the citation, and reports whether the copy worked.
       onCite(formatted, [d.citekey]);
       closePopup();
     };

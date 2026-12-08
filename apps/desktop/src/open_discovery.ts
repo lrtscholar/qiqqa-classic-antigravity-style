@@ -3,6 +3,7 @@
 // presses "Search sources" / "Find open PDF"; every filter keystroke runs over the cache offline.
 
 import { desktopStep, isTauriRuntime } from './bridge';
+import { saveLocalJson, tryWriteLocal } from './local_store';
 import {
   buildOpenCitekey,
   createEmptyOpenCache,
@@ -36,13 +37,14 @@ export function loadOpenDiscoveryCache(): OpenDiscoveryCache {
 }
 
 function saveCache(c: OpenDiscoveryCache) {
-  try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify(c));
-  } catch {
-    // Quota: keep the newest half.
-    const all = Object.values(c.works).sort((a, b) => b.fetchedAt - a.fetchedAt);
-    localStorage.setItem(CACHE_KEY, JSON.stringify({ ...c, works: Object.fromEntries(all.slice(0, all.length / 2).map((w) => [w.key, w])) }));
-  }
+  if (tryWriteLocal(CACHE_KEY, JSON.stringify(c))) return;
+  // Quota: keep the newest half, and report if even that does not fit.
+  const all = Object.values(c.works).sort((a, b) => b.fetchedAt - a.fetchedAt);
+  saveLocalJson(
+    CACHE_KEY,
+    { ...c, works: Object.fromEntries(all.slice(0, Math.ceil(all.length / 2)).map((w) => [w.key, w])) },
+    'the Open Discovery cache'
+  );
 }
 
 /** Desktop: allow-listed Rust proxy (the webview CSP blocks direct calls). Browser: plain fetch. */

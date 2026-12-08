@@ -229,11 +229,11 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
 
       <!-- Bottom Half: Live Crossref / OpenAlex / DOI Scholarly BibTeX Search & 1-Click Import -->
       <div style="flex:0.95;min-height:0;display:flex;flex-direction:column;background:var(--q-verylight);overflow:hidden;">
-        <div style="display:flex;gap:6px;align-items:center;padding:6px 10px;background:var(--q-base);border-bottom:1px solid var(--q-veryverydark);">
-          <strong>Crossref search:</strong>
-          <input id="snf-query-input" type="text" aria-label="Crossref search terms" value="${escapeHtml(st.query)}" style="flex:1;padding:4px 7px;border:1px solid var(--q-veryverydark);background:var(--q-surface);" placeholder="Title, authors, DOI, or arXiv ID..." />
-          <button class="aug-small-btn primary" id="snf-run-search">${st.loading ? 'Searching Crossref…' : 'Search Crossref'}</button>
-          <button class="aug-small-btn" id="snf-enrich-doi" title="Run Rust TLS Crossref/OpenAlex/S2/arXiv identifier resolver">Resolve Exact DOI/arXiv</button>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;background:var(--q-base);border-bottom:1px solid var(--q-veryverydark);">
+          <strong style="white-space:nowrap;">Crossref search:</strong>
+          <input id="snf-query-input" type="text" aria-label="Crossref search terms" value="${escapeHtml(st.query)}" style="flex:1 1 220px;min-width:0;padding:4px 7px;border:1px solid var(--q-veryverydark);background:var(--q-surface);" placeholder="Title, authors, DOI, or arXiv ID..." />
+          <button class="aug-small-btn primary" id="snf-run-search" style="flex-shrink:0;">${st.loading ? 'Searching Crossref…' : 'Search Crossref'}</button>
+          <button class="aug-small-btn" id="snf-enrich-doi" style="flex-shrink:0;" title="Run Rust TLS Crossref/OpenAlex/S2/arXiv identifier resolver">Resolve Exact DOI/arXiv</button>
         </div>
 
         <div style="flex:1;overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:6px;">

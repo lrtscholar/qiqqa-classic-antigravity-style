@@ -1096,7 +1096,8 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           saveWordDocToStorage(state.wordDoc);
           openToolMdiTab('word');
           setToast('Sent Annotation Report into built-in Word (.docx) editor.');
-        }
+        },
+        setToast
       );
       break;
     case 'crosssearch':
