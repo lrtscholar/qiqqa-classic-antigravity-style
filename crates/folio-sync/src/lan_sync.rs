@@ -285,6 +285,7 @@ pub fn sync_with_lan_peer(
     let rep = replay_ops_into_store(local_ops, store, clock)?;
     summary.ops_applied = rep.ops_applied;
     summary.held_logs = rep.held_logs;
+    summary.skipped_ops = rep.skipped_ops;
     let mut wanted: Vec<(String, String)> = missing_blobs.to_vec();
     for (hash, kind) in store.list_content_hashes(library_id)? {
         let ext = if kind.starts_with("epub") {

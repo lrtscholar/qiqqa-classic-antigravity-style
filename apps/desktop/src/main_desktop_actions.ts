@@ -12,6 +12,7 @@ import {
 } from './bridge';
 import type { DocRecord, WatchFolderItem } from './bridge';
 import { shell } from './app_shell';
+import { syncWaitNote } from './sync_status_text';
 import type { DockTab } from './qiqqa_dock_layout';
 
 export async function popOutDockTabFloating(tab: DockTab) {
@@ -193,23 +194,6 @@ export async function handleScanWatchFolders() {
   }
 }
 
-/**
- * Says when some changes from another device are waiting for a paper that hasn't synced here
- * yet (they apply once it arrives; after 20 syncs or 7 days the ones for that paper are skipped).
- */
-export function syncWaitNote(heldLogs: string[], skippedOps: number): string {
-  const parts: string[] = [];
-  if (heldLogs.length) {
-    parts.push(
-      `; changes from ${heldLogs.length} device${heldLogs.length === 1 ? '' : 's'} (${heldLogs.slice(0, 2).join(', ')}${heldLogs.length > 2 ? '…' : ''}) wait for a paper that hasn't synced yet and will apply when it arrives`
-    );
-  }
-  if (skippedOps) {
-    parts.push(`; ${skippedOps} change${skippedOps === 1 ? '' : 's'} for a paper that never arrived ${skippedOps === 1 ? 'was' : 'were'} skipped`);
-  }
-  return parts.join('');
-}
-
 export async function handleRunCloudSync() {
   if (!isTauriRuntime()) {
     state.lastSyncInfo = 'Not synced: folder sync runs in the desktop app only';
@@ -221,7 +205,7 @@ export async function handleRunCloudSync() {
     const rep = await invokeDesktopOrThrow<{ ops_applied: number; devices_scanned: number; held_logs?: string[]; skipped_ops?: number }>('sync_cloud_folder_ops');
     state.lastSyncInfo =
       `Synced at ${new Date().toLocaleTimeString()}: applied ${rep.ops_applied} change(s) from ${rep.devices_scanned} device log(s)` +
-      syncWaitNote(rep.held_logs ?? [], rep.skipped_ops ?? 0);
+      syncWaitNote(rep.held_logs?.length ?? 0, rep.skipped_ops ?? 0);
   } catch (err) {
     state.lastSyncInfo = `Sync failed: ${String(err)}`;
   }
@@ -277,12 +261,12 @@ export async function handleSyncLanPeer(peerAddr: string, pairingCode: string) {
     return;
   }
   try {
-    const sum = await invokeDesktopOrThrow<{ ops_applied: number; blobs_transferred: number; held_logs?: string[] }>(
+    const sum = await invokeDesktopOrThrow<{ ops_applied: number; blobs_transferred: number; held_logs?: string[]; skipped_ops?: number }>(
       'sync_with_lan_peer_addr',
       { libraryId: state.activeLibraryId, peerAddr, pairingCode }
     );
     state.lastSyncInfo =
-      `Pulled from ${peerAddr}: applied ${sum.ops_applied} change(s), copied ${sum.blobs_transferred} file(s)` + syncWaitNote(sum.held_logs ?? [], 0);
+      `Pulled from ${peerAddr}: applied ${sum.ops_applied} change(s), copied ${sum.blobs_transferred} file(s)` + syncWaitNote(sum.held_logs?.length ?? 0, sum.skipped_ops ?? 0);
     await shell.hydrateFromNativeDesktop(true);
     setToast(state.lastSyncInfo);
     shell.renderWorkspace();

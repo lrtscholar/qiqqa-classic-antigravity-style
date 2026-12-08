@@ -629,3 +629,92 @@ fn ops_re_applied_after_a_hold_are_not_counted_twice() {
     assert_eq!(second.ops_applied, 3);
     assert!(second.held_logs.is_empty());
 }
+
+#[test]
+fn a_log_held_for_seven_days_stops_waiting_even_after_few_passes() {
+    let shared = tempfile::tempdir().unwrap();
+    let s = OpLogDir::open(shared.path()).unwrap();
+    let mut a = HlcClock::new("DEV_A");
+    s.append_batch(
+        "DEV_A",
+        &[op(
+            &mut a,
+            OpPayload::UpsertInkNotebook(Box::new(notebook_on("never-synced"))),
+        )],
+    )
+    .unwrap();
+    let store = StudioStore::open_in_memory().unwrap();
+    let mut me = HlcClock::new("DEV_ME");
+    let key = ext_watermark_key("DEV_A");
+    let rep = replay_ops_into_store(&s, &store, &mut me).unwrap();
+    assert_eq!(rep.held_logs.len(), 1);
+    // One day short of the limit: still waiting.
+    let now = folio_model::now_ms();
+    store
+        .set_sync_hold(&key, now - SYNC_HOLD_MAX_MS + 86_400_000, 2, "")
+        .unwrap();
+    assert_eq!(
+        replay_ops_into_store(&s, &store, &mut me)
+            .unwrap()
+            .held_logs
+            .len(),
+        1
+    );
+    // Held since seven days ago (only 3 passes): the op is skipped and the log moves on.
+    store
+        .set_sync_hold(&key, now - SYNC_HOLD_MAX_MS, 3, "")
+        .unwrap();
+    let rep = replay_ops_into_store(&s, &store, &mut me).unwrap();
+    assert!(rep.held_logs.is_empty());
+    assert_eq!(rep.skipped_ops, 1);
+    assert!(store.get_sync_hold(&key).unwrap().is_none());
+}
+
+#[test]
+fn a_lan_pull_reports_waiting_and_skipped_changes() {
+    let dir_server = tempfile::tempdir().unwrap();
+    let srv_ops = OpLogDir::open(dir_server.path()).unwrap();
+    let mut a = HlcClock::new("DEV_SRV");
+    srv_ops
+        .append_batch(
+            "DEV_SRV",
+            &[op(
+                &mut a,
+                OpPayload::UpsertInkNotebook(Box::new(notebook_on("never-synced"))),
+            )],
+        )
+        .unwrap();
+    let pull = |cli_root: &Path, store: &StudioStore| {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv_root = dir_server.path().to_path_buf();
+        let handle = std::thread::spawn(move || {
+            let ops = OpLogDir::open(&srv_root).unwrap();
+            let cas = folio_store::BlobCas::open(&srv_root).unwrap();
+            serve_lan_sync_once(&listener, "lib1", "K7Q2M9XP", "DEV_SRV", &ops, &cas).unwrap()
+        });
+        let ops = OpLogDir::open(cli_root).unwrap();
+        let cas = folio_store::BlobCas::open(cli_root).unwrap();
+        let mut clock = HlcClock::new("DEV_CLI");
+        let sum = sync_with_lan_peer(addr, "lib1", "K7Q2M9XP", &ops, store, &cas, &mut clock, &[])
+            .unwrap();
+        handle.join().unwrap();
+        sum
+    };
+    let dir_client = tempfile::tempdir().unwrap();
+    let store = StudioStore::open_in_memory().unwrap();
+    let first = pull(dir_client.path(), &store);
+    assert_eq!(first.held_logs, vec!["DEV_SRV".to_string()]);
+    assert_eq!(first.skipped_ops, 0);
+    store
+        .set_sync_hold(
+            &ext_watermark_key("DEV_SRV"),
+            folio_model::now_ms() - SYNC_HOLD_MAX_MS,
+            1,
+            "",
+        )
+        .unwrap();
+    let second = pull(dir_client.path(), &store);
+    assert!(second.held_logs.is_empty());
+    assert_eq!(second.skipped_ops, 1);
+}

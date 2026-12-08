@@ -106,6 +106,9 @@ pub struct LanSyncSummary {
     /// Devices whose newer changes wait for a paper that hasn't synced here yet.
     #[serde(default)]
     pub held_logs: Vec<String>,
+    /// Changes skipped because their paper still hadn't arrived after the hold limit.
+    #[serde(default)]
+    pub skipped_ops: usize,
 }
 
 /// Creates a pairing code (12 characters from a 32-letter alphabet, 60 bits) from the OS
