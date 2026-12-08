@@ -8,6 +8,7 @@ import {
   formatClusterPreview,
   type QiqqaInCiteState,
 } from './qiqqa_incite_state';
+import { doiUrl } from './doi_url';
 
 export function renderClusterEditorHtml(
   st: QiqqaInCiteState,
@@ -217,7 +218,7 @@ export function renderCslEditorHtml(st: QiqqaInCiteState, ctx: QiqqaInCiteCtx): 
           .slice(0, 3)
           .map(
             (d) =>
-              `${d.authors_display} (${d.year ?? 'n.d.'}). ${d.title}. ${d.venue}.${d.doi ? ` https://doi.org/${d.doi}` : ''}`
+              `${d.authors_display} (${d.year ?? 'n.d.'}). ${d.title}. ${d.venue}.${d.doi ? ` ${doiUrl(d.doi)}` : ''}`
           )
           .join('\n\n');
 

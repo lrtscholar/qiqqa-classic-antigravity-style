@@ -15,15 +15,7 @@ import {
 } from './shelf3d_geometry';
 import { html, setHtml } from './html_util';
 import type { Shelf3dGalaxyCtx } from './shelf3d_types';
-import {
-  applyOverrideToDoc,
-  clamp,
-  deterministicHash,
-  effectiveDoc,
-  esc,
-  renderLazyPaperCover,
-  stageRibbonColor,
-} from './shelf3d_util';
+import { applyOverrideToDoc, clamp, deterministicHash, effectiveDoc, renderLazyPaperCover, stageRibbonColor } from './shelf3d_util';
 
 // ============================================================================
 // SECTION A: 3D PAPER SHELF, COVER-FLOW, BOOKSHELF, TABLETOP & DEPTH TUNNEL
@@ -177,10 +169,10 @@ export function build3dBookElement(
 
   const badges = document.createElement('div');
   badges.className = 's3g-foil-badges';
-  badges.innerHTML = `
+  setHtml(badges, html`
     <span class="s3g-foil-pill" title="Rating: ${stars}/5">${stars > 0 ? '★'.repeat(stars) : '☆'}</span>
-    ${hlCount > 0 ? `<span class="s3g-foil-pill s3g-hl-glow" title="${hlCount} Highlights / Portals">✦ ${hlCount}</span>` : ''}
-  `;
+    ${hlCount > 0 ? html`<span class="s3g-foil-pill s3g-hl-glow" title="${hlCount} Highlights / Portals">✦ ${hlCount}</span>` : ''}
+  `);
   front.appendChild(badges);
   flipper.appendChild(front);
 
@@ -189,20 +181,20 @@ export function build3dBookElement(
     const back = document.createElement('div');
     back.className = 's3g-book-back';
     const allTags = [...doc.tags, ...doc.auto_tags].slice(0, 6);
-    back.innerHTML = `
-      <div style="font-weight:700;font-size:max(11px, calc(11px * var(--q-fs, 1)));line-height:1.25;color:var(--q-link);">${esc(doc.title)}</div>
-      <div style="color:var(--q-muted);font-size:max(11px, calc(10px * var(--q-fs, 1)));">${esc(doc.authors_display)} (${doc.year ?? 'n.d.'}) · <code>@${esc(doc.citekey)}</code></div>
+    setHtml(back, html`
+      <div style="font-weight:700;font-size:max(11px, calc(11px * var(--q-fs, 1)));line-height:1.25;color:var(--q-link);">${doc.title}</div>
+      <div style="color:var(--q-muted);font-size:max(11px, calc(10px * var(--q-fs, 1)));">${doc.authors_display} (${doc.year ?? 'n.d.'}) · <code>@${doc.citekey}</code></div>
       <div style="font-size:max(11px, calc(10px * var(--q-fs, 1)));line-height:1.35;max-height:72px;overflow-y:auto;border-top:1px solid var(--q-veryverydark);padding-top:4px;">
-        ${esc(doc.abstract_text || 'No abstract recorded.')}
+        ${doc.abstract_text || 'No abstract recorded.'}
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:3px;">
-        ${allTags.map((t) => `<span class="s3g-badge">#${esc(t)}</span>`).join('')}
+        ${allTags.map((t) => html`<span class="s3g-badge">#${t}</span>`)}
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;margin-top:auto;padding-top:4px;border-top:1px solid var(--q-veryverydark);">
         <select class="s3g-select" data-act="stage" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));padding:1px 4px;">
           ${['Unread', 'Skimmed', 'Read', 'Reviewed', 'Core Citing']
-            .map((st) => `<option value="${esc(st)}" ${doc.reading_stage === st ? 'selected' : ''}>${esc(st)}</option>`)
-            .join('')}
+            .map((st) => html`<option value="${st}" ${doc.reading_stage === st ? 'selected' : ''}>${st}</option>`)
+            }
         </select>
         <span data-act="stars" style="cursor:pointer;color:var(--q-star);font-size:12px;" title="Click to cycle 1–5 stars">
           ${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}
@@ -211,11 +203,11 @@ export function build3dBookElement(
       </div>
       <div style="display:flex;gap:4px;flex-wrap:wrap;">
         <button class="s3g-btn" data-act="open" style="flex:1;justify-content:center;padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">Open</button>
-        ${ctx.onOpenSplitDoc ? `<button class="s3g-btn" data-act="split" style="flex:1;justify-content:center;padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">Split</button>` : ''}
-        ${ctx.onCiteDoc ? `<button class="s3g-btn" data-act="cite" style="flex:1;justify-content:center;padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">Cite</button>` : ''}
+        ${ctx.onOpenSplitDoc ? html`<button class="s3g-btn" data-act="split" style="flex:1;justify-content:center;padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">Split</button>` : ''}
+        ${ctx.onCiteDoc ? html`<button class="s3g-btn" data-act="cite" style="flex:1;justify-content:center;padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">Cite</button>` : ''}
         <button aria-label="Flip to Cover" class="s3g-btn" data-act="unflip" style="padding:2px 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));" title="Flip to Cover">↺</button>
       </div>
-    `;
+    `);
     back.addEventListener('click', (ev) => ev.stopPropagation());
     back.querySelector<HTMLSelectElement>('[data-act="stage"]')?.addEventListener('change', (ev) => {
       const val = (ev.target as HTMLSelectElement).value;
@@ -523,10 +515,10 @@ export function renderShelf3dSubTab(
       if (activeDoc && footerTitle) {
         const pagesLabel = activeDoc.page_or_spine_cnt > 0 ? ` · ${activeDoc.page_or_spine_cnt} pp.` : '';
         footerTitle.title = `${activeDoc.title} · ${activeDoc.authors_display} (${activeDoc.year ?? 'n.d.'}) · ${activeDoc.venue}${pagesLabel}`;
-        footerTitle.innerHTML = `
-          <strong>${esc(activeDoc.title)}</strong>
-          <span style="color:var(--q-muted);margin-left:8px;">${esc(activeDoc.authors_display)} (${activeDoc.year ?? 'n.d.'}) · ${esc(activeDoc.venue)}${pagesLabel} · Stage: <strong>${esc(activeDoc.reading_stage)}</strong></span>
-        `;
+        setHtml(footerTitle, html`
+          <strong>${activeDoc.title}</strong>
+          <span style="color:var(--q-muted);margin-left:8px;">${activeDoc.authors_display} (${activeDoc.year ?? 'n.d.'}) · ${activeDoc.venue}${pagesLabel} · Stage: <strong>${activeDoc.reading_stage}</strong></span>
+        `);
       }
       if (scrubber) scrubber.value = String(centerIdx);
     };
@@ -562,15 +554,15 @@ export function renderShelf3dSubTab(
 
     const controlsRow = document.createElement('div');
     controlsRow.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
-    controlsRow.innerHTML = `
+    setHtml(controlsRow, html`
       <button class="s3g-btn" data-nav="prev">◀ Prev</button>
       <input type="range" id="s3g-scrubber" aria-label="Scroll through shelf" min="0" max="${Math.max(0, orderedDocs.length - 1)}" value="${state.activeIndex}" style="flex:1;min-width:140px;accent-color:var(--q-link);" />
       <button class="s3g-btn" data-nav="next">Next ▶</button>
       <button class="s3g-btn" id="s3g-flip-btn">↺ Flip 3D Card (180°)</button>
       <button class="s3g-btn active" id="s3g-open-btn">Open in Reader</button>
-      ${ctx.onOpenSplitDoc ? `<button class="s3g-btn" id="s3g-split-btn">Split View</button>` : ''}
-      ${ctx.onCiteDoc ? `<button class="s3g-btn" id="s3g-cite-btn">Cite @key</button>` : ''}
-    `;
+      ${ctx.onOpenSplitDoc ? html`<button class="s3g-btn" id="s3g-split-btn">Split View</button>` : ''}
+      ${ctx.onCiteDoc ? html`<button class="s3g-btn" id="s3g-cite-btn">Cite @key</button>` : ''}
+    `);
     footer.appendChild(controlsRow);
     stageWrap.appendChild(footer);
     host.appendChild(stageWrap);
@@ -735,7 +727,7 @@ export function renderShelf3dSubTab(
     for (const [groupTitle, items] of sortedEntries) {
       const row = document.createElement('div');
       row.className = 's3g-shelf-row';
-      row.innerHTML = `<div class="s3g-shelf-title"><span>${esc(groupTitle)}</span><span class="s3g-badge">${items.length} paper${items.length === 1 ? '' : 's'}</span></div>`;
+      setHtml(row, html`<div class="s3g-shelf-title"><span>${groupTitle}</span><span class="s3g-badge">${items.length} paper${items.length === 1 ? '' : 's'}</span></div>`);
       const booksWrap = document.createElement('div');
       booksWrap.className = 's3g-shelf-books';
       for (const doc of items) {
@@ -770,13 +762,13 @@ export function renderShelf3dSubTab(
 
   const pileHeader = document.createElement('div');
   pileHeader.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;';
-  pileHeader.innerHTML = `
+  setHtml(pileHeader, html`
     <div><strong>3D Tabletop Research Desk Piles</strong> <span style="color:var(--q-muted);">— Drag papers between stacks, toggle compact stack vs. radial fan-out, or click to open.</span></div>
     <div style="display:flex;gap:6px;align-items:center;">
       <input class="s3g-input" id="s3g-new-pile-name" placeholder="New stack name (e.g. Empirical Baselines)" style="width:210px;" />
       <button class="s3g-btn active" id="s3g-add-pile">+ Create Stack</button>
     </div>
-  `;
+  `);
   tabletop.appendChild(pileHeader);
 
   pileHeader.querySelector('#s3g-add-pile')?.addEventListener('click', () => {
@@ -821,15 +813,15 @@ export function renderShelf3dSubTab(
     mat.style.borderTop = `4px solid ${pile.color}`;
     const pileDocs = pile.docIds.map((id) => docMap.get(id)).filter((d): d is DocRecord => Boolean(d));
 
-    mat.innerHTML = `
+    setHtml(mat, html`
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-        <strong style="font-size:12.5px;">${esc(pile.name)} <span class="s3g-badge">${pileDocs.length}</span></strong>
+        <strong style="font-size:12.5px;">${pile.name} <span class="s3g-badge">${pileDocs.length}</span></strong>
         <div style="display:flex;gap:4px;">
           <button class="s3g-btn ${pile.fannedOut ? 'active' : ''}" data-act="fan">${pile.fannedOut ? 'Fan-Out' : 'Stacked'}</button>
-          ${state.piles.length > 1 ? `<button aria-label="Delete Stack" class="s3g-btn" data-act="del" title="Delete Stack">✕</button>` : ''}
+          ${state.piles.length > 1 ? html`<button aria-label="Delete Stack" class="s3g-btn" data-act="del" title="Delete Stack">✕</button>` : ''}
         </div>
       </div>
-    `;
+    `);
 
     mat.querySelector('[data-act="fan"]')?.addEventListener('click', () => {
       pile.fannedOut = !pile.fannedOut;
@@ -845,7 +837,7 @@ export function renderShelf3dSubTab(
     const stage = document.createElement('div');
     stage.className = 's3g-pile-stack-stage';
     if (pileDocs.length === 0) {
-      stage.innerHTML = `<span style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));">Drop papers here</span>`;
+      setHtml(stage, html`<span style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));">Drop papers here</span>`);
     } else {
       pileDocs.forEach((doc, i) => {
         const raw = rawById.get(doc.id) ?? doc;
@@ -894,7 +886,7 @@ export function renderShelf3dSubTab(
   const unstacked = filtered.filter((d) => !stackedSet.has(d.id));
   const tray = document.createElement('div');
   tray.className = 's3g-card';
-  tray.innerHTML = `<div style="font-weight:700;margin-bottom:8px;">Unstacked Desk Tray (${unstacked.length}) — Drag onto any stack above or quick-assign:</div>`;
+  setHtml(tray, html`<div style="font-weight:700;margin-bottom:8px;">Unstacked Desk Tray (${unstacked.length}) — Drag onto any stack above or quick-assign:</div>`);
   const trayRow = document.createElement('div');
   trayRow.style.cssText = 'display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;';
   for (const doc of unstacked) {
@@ -911,9 +903,9 @@ export function renderShelf3dSubTab(
     const sel = document.createElement('select');
     sel.className = 's3g-select';
     sel.style.cssText = 'width:100%;font-size:max(11px, calc(10px * var(--q-fs, 1)));padding:2px;';
-    sel.innerHTML = `<option value="">+ Move to stack…</option>${state.piles
-      .map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`)
-      .join('')}`;
+    setHtml(sel, html`<option value="">+ Move to stack…</option>${state.piles
+      .map((p) => html`<option value="${p.id}">${p.name}</option>`)
+      }`);
     sel.addEventListener('change', () => {
       if (sel.value) assignDocToPile(doc.id, sel.value);
     });

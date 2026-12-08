@@ -5,6 +5,7 @@ import { isTauriRuntime, studioCasUrl, type DocRecord } from './bridge';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
 import { escapeHtml, formatDocBibtex, renderToolbarButtonHtml, type DocExtraUserMeta } from './qiqqa_widgets';
 import { getOrBuildSyntheticPdfBytes } from './synthetic_pdf';
+import { fetchScholarlyJson } from './scholarly_fetch';
 
 // ============================================================================
 // 2. QIQQA BIBTEX SNIFFER (`GoogleBibTexSnifferControl.xaml`, Ctrl+B)
@@ -53,9 +54,9 @@ export async function searchCrossref(
   if (!q) return { candidates: [], error: null };
   try {
     const url = `https://api.crossref.org/works?query=${encodeURIComponent(q)}&rows=6`;
-    const resp = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
-    if (!resp.ok) return { candidates: [], error: `Crossref answered with HTTP ${resp.status}` };
-    const data = (await resp.json()) as { message?: { items?: Parameters<typeof crossrefItemToCandidate>[0][] } };
+    const data = await fetchScholarlyJson<{ message?: { items?: Parameters<typeof crossrefItemToCandidate>[0][] } }>(url, {
+      timeoutMs: 8000,
+    });
     const used = new Set(existingCitekeys);
     return { candidates: (data.message?.items ?? []).map((it) => crossrefItemToCandidate(it, used)), error: null };
   } catch {

@@ -35,6 +35,7 @@ import {
   searchCrossrefJournalByTitle,
   syncAbdcAndNaturePoolInBackground,
 } from './journal_pool_sync';
+import { doiUrl } from './doi_url';
 
 export interface JournalWatchCallbacks {
   docs: DocRecord[];
@@ -845,7 +846,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
         if (!st.readDois.includes(doi.toLowerCase())) st.readDois.push(doi.toLowerCase());
         saveJournalAlertsState(st);
         cb.onBadgeChanged?.();
-        const url = `${cb.ezProxyPrefix || ''}https://doi.org/${doi}`;
+        const url = `${cb.ezProxyPrefix || ''}${doiUrl(doi)}`;
         window.open(url, '_blank', 'noopener,noreferrer');
         renderInstant();
       })

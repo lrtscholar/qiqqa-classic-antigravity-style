@@ -2,7 +2,6 @@
 // arXiv, PubMed, Unpaywall and DOI into a local cache. Network calls happen only when the user
 // presses "Search sources" / "Find open PDF"; every filter keystroke runs over the cache offline.
 
-import { desktopStep, isTauriRuntime } from './bridge';
 import { asRecord, loadLocalJson, saveLocalJson, tryWriteLocal } from './local_store';
 import {
   buildOpenCitekey,
@@ -23,6 +22,8 @@ import {
   type OpenWork,
 } from './open_discovery_core';
 import { html, safeUrl, setHtml } from './html_util';
+import { doiUrl } from './doi_url';
+import { fetchScholarlyText } from './scholarly_fetch';
 
 const CACHE_KEY = 'folio_open_discovery_v1';
 
@@ -50,21 +51,8 @@ function saveCache(c: OpenDiscoveryCache) {
 }
 
 /** Desktop: allow-listed Rust proxy (the webview CSP blocks direct calls). Browser: plain fetch. */
-async function fetchText(url: string, accept?: string): Promise<string> {
-  if (isTauriRuntime()) {
-    const r = await desktopStep<string>('fetch_open_scholarly_text', { url, accept: accept ?? null }, 'fetch', () => {});
-    if (!r.ok) throw new Error(r.error);
-    return r.value;
-  }
-  const ctl = new AbortController();
-  const t = window.setTimeout(() => ctl.abort(), 12000);
-  try {
-    const res = await fetch(url, { signal: ctl.signal, headers: accept ? { Accept: accept } : undefined });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.text();
-  } finally {
-    window.clearTimeout(t);
-  }
+function fetchText(url: string, accept?: string): Promise<string> {
+  return fetchScholarlyText(url, { accept });
 }
 
 async function searchSource(src: OpenSourceId, q: string, cache: OpenDiscoveryCache): Promise<OpenWork[]> {
@@ -95,7 +83,7 @@ async function searchSource(src: OpenSourceId, q: string, cache: OpenDiscoveryCa
     case 'doi': {
       const doi = normalizeDoi(q);
       if (!/^10\.\d{4,9}\//.test(doi)) return [];
-      const w = parseDoiCslJson(JSON.parse(await fetchText(`https://doi.org/${doi}`, 'application/vnd.citationstyles.csl+json')));
+      const w = parseDoiCslJson(JSON.parse(await fetchText(doiUrl(doi), 'application/vnd.citationstyles.csl+json')));
       return w ? [w] : [];
     }
     case 'unpaywall': {

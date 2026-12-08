@@ -8,6 +8,7 @@ import type { Shelf3dGalaxyState } from './shelf3d_state';
 import type { Shelf3dGalaxyCtx } from './shelf3d_types';
 import { clamp, esc, xmlEsc } from './shelf3d_util';
 import { buildYearAxis } from './year_axis';
+import { html, rawHtml, setHtml } from './html_util';
 
 /** Draws the citation timeline into the SVG and returns the role legend to show under it. */
 export function drawCitationTimelineMap({
@@ -265,7 +266,7 @@ export function drawCitationTimelineMap({
       : '');
   legendForHost = legendEl;
 
-  svg.innerHTML = `${defs}${gridSvg}${edgesSvg}${nodesSvg}`;
+  setHtml(svg, html`${rawHtml(defs)}${rawHtml(gridSvg)}${rawHtml(edgesSvg)}${rawHtml(nodesSvg)}`);
   svg.querySelectorAll<SVGGElement>('.s3g-cit-node').forEach((nodeEl) => {
     nodeEl.addEventListener('click', () => {
       const id = nodeEl.dataset.docId;

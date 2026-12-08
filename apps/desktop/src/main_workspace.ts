@@ -78,6 +78,7 @@ import { loadHomeHubState, saveHomeHubState } from './qiqqa_start_hub_state';
 import { countPapersReadSince } from './research_bus';
 import { withSuite } from './suite_loader';
 import { persistQiqqaConfigIfChosen } from './main_experience_mode';
+import { doiUrl } from './doi_url';
 
 function renderSplitStudioView(container: HTMLElement) {
   mountSplitWorkspace(container, {
@@ -515,7 +516,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
             work_type: 'journal-article',
             cited_by_count: 0,
             abstract_text: '',
-            url: ref.doi ? `https://doi.org/${ref.doi}` : '',
+            url: doiUrl(ref.doi),
             citekey: `${firstSurname}${yr ?? 'nd'}`,
             bibtex: '',
           });
@@ -620,7 +621,7 @@ export function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' |
             work_type: 'journal-article',
             cited_by_count: w.citedBy ?? 0,
             abstract_text: w.abstract || '',
-            url: w.oaPdfUrl || w.url || (w.doi ? `https://doi.org/${w.doi}` : ''),
+            url: w.oaPdfUrl || w.url || doiUrl(w.doi),
             citekey,
             bibtex: '',
           });
