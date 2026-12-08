@@ -46,7 +46,11 @@ export const DEFAULT_DEEP_OCR_SETTINGS: DeepOcrSettings = {
   timeoutSec: 180,
 };
 
-/** Ports the desktop app's content-security policy lets the reader reach (see tauri.conf.json). */
+/**
+ * Ports the desktop app's content-security policy lets the reader reach (connect-src in
+ * tauri.conf.json). Keeping the list fixed means the webview can never be pointed at another
+ * local service; a configurable port would need a native, validated proxy command instead.
+ */
 const ALLOWED_PORTS = new Set(['8080', '11434']);
 const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost']);
 
@@ -94,7 +98,7 @@ export function validateDeepOcrEndpoint(url: string): { ok: true; base: string }
   if (!ALLOWED_PORTS.has(port)) {
     return {
       ok: false,
-      error: `Port ${port} is not allowed. Run llama-server on port 8080 or Ollama on port 11434.`,
+      error: `Port ${port} is not allowed. Folio's security policy only lets the app reach ports 8080 (llama-server) and 11434 (Ollama) on this computer, so start your server on one of those (llama-server --port 8080, or Ollama's default).`,
     };
   }
   return { ok: true, base: `${parsed.protocol}//${parsed.hostname}:${port}` };

@@ -25,7 +25,9 @@ export function renderDeepOcrConfigHtml(): string {
           <option value="ollama" ${s.provider === 'ollama' ? 'selected' : ''}>Ollama (port 11434)</option>
         </select>
         <label for="cfg-deepocr-url">Address</label>
-        <input id="cfg-deepocr-url" type="text" value="${escapeHtml(s.endpointUrl)}" style="${field}" />
+        <input id="cfg-deepocr-url" type="text" value="${escapeHtml(s.endpointUrl)}" style="${field}" aria-describedby="cfg-deepocr-url-help" />
+        <span></span>
+        <span id="cfg-deepocr-url-help" style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Must be 127.0.0.1 or localhost on port 8080 or 11434. The app's security policy blocks every other address and port, so other local services stay out of reach.</span>
         <label for="cfg-deepocr-model">Model name</label>
         <input id="cfg-deepocr-model" type="text" value="${escapeHtml(s.model)}" style="${field}" placeholder="Name as Ollama lists it" />
         <label for="cfg-deepocr-timeout">Time limit per page (s)</label>

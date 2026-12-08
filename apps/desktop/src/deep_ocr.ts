@@ -34,7 +34,7 @@ export function saveDeepOcrSettings(s: DeepOcrSettings): void {
 
 function networkErrorMessage(settings: DeepOcrSettings, base: string): string {
   return settings.provider === 'ollama'
-    ? `Could not reach Ollama at ${base}. Start Ollama, and if it is running, allow this app with OLLAMA_ORIGINS (for example OLLAMA_ORIGINS="*").`
+    ? `Could not reach Ollama at ${base}. Start Ollama, and if it is running, allow only this app by setting OLLAMA_ORIGINS="tauri://localhost,http://tauri.localhost" and restarting Ollama. Do not use "*": it lets any website you visit use your Ollama.`
     : `Could not reach llama-server at ${base}. Start it with a PaddleOCR-VL model, e.g. llama-server -m PaddleOCR-VL.gguf --mmproj PaddleOCR-VL-mmproj.gguf --port 8080 --temp 0.`;
 }
 
