@@ -1,0 +1,214 @@
+// Classic Qiqqa Library tab: wires the library screen to import, edit, tag, export and sync actions.
+
+import { getSelectedDoc, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
+import { desktopStep, isTauriRuntime } from './bridge';
+import { shell } from './app_shell';
+import { refreshReviewTabFromRust } from './main_study_views';
+import { createDefaultSpreadsheet, createDefaultWordDocument } from './office_panes';
+import { openAutoTagBlackWhiteListModal } from './qiqqa_discovery_modules';
+import { openAnnotationReportOptionsModal } from './qiqqa_incite_sniffer_config';
+import { renderQiqqaLibraryScreen } from './qiqqa_library';
+import { copyTextReporting } from './copy_text';
+
+export function renderQiqqaLibraryTab(container: HTMLElement) {
+  const activeLib = state.libraries.find((l) => l.id === state.activeLibraryId);
+  renderQiqqaLibraryScreen(container, {
+    isNovice: state.qConfig.isNovice,
+    activeLibrary: activeLib,
+    allDocs: state.docs,
+    selectedDocId: state.selectedDocId,
+    searchQuery: state.searchQuery,
+    filters: state.libFilters,
+    themes: state.liveExpedition?.themes,
+    groundedDrawerOpen: state.groundedDrawerOpen,
+    groundedExcerpts: state.groundedExcerpts,
+    marginNotes: state.marginNotes,
+    getExtra: shell.getDocExtra,
+
+    onRerender: () => shell.renderWorkspace(),
+    onSearchChange: (q) => {
+      state.searchQuery = q;
+      if (!q) state.groundedDrawerOpen = false;
+      shell.renderWorkspace();
+    },
+    onRunGroundedQa: (q) => {
+      if (q !== undefined) state.searchQuery = q;
+      void shell.runGroundedSearchQa(false);
+    },
+    onCloseQa: () => {
+      state.groundedDrawerOpen = false;
+      shell.renderWorkspace();
+    },
+    onSelectDoc: (docId, silent) => {
+      state.selectedDocId = docId;
+      if (!silent) shell.renderWorkspace();
+    },
+    onOpenDocTab: (docId, page) => shell.openDocInReader(docId, page),
+    onMutateDoc: (doc, addTags) => void shell.persistDocMutation(doc, addTags),
+
+    onAddFiles: () => void shell.handleAddFiles(),
+    onAddFolder: () => void shell.handleAddWatchFolder(false),
+    onAddWatchFolder: () => void shell.handleAddWatchFolder(true),
+    onAddVanilla: () => void shell.handleCreateVanilla(),
+    onImportThirdParty: () => void shell.handleImportBibRis(),
+    onCopyAnotherLibrary: () => shell.openIntranetSyncAndBundleDialog(),
+    onSyncLibrary: () => void shell.handleRunCloudSync(),
+    onScanWatchFolders: () => void shell.handleScanWatchFolders(),
+    onOpenSyncDetails: () => shell.openIntranetSyncAndBundleDialog(),
+    onEditLibrary: () => {
+      if (!activeLib) return;
+      const next = window.prompt('Edit Library Title:', activeLib.title);
+      if (next?.trim()) {
+        activeLib.title = next.trim();
+        shell.renderApp();
+      }
+    },
+    onDeleteLibrary: () =>
+      setToast('Use Home (F1) -> Library Banner -> Delete to remove non-active libraries'),
+    onOpenSniffer: (doc) => shell.openSnifferForDoc(doc ?? getSelectedDoc()),
+    onOpenAnnotationReportModal: (docs) =>
+      openAnnotationReportOptionsModal(
+        docs,
+        (filtered, cfg) => {
+          state.annReportDocs = filtered;
+          state.annReportCfg = cfg;
+          shell.openToolMdiTab('annreport', 'Annotation Report', 'report');
+        },
+        shell.getDocExtra
+      ),
+    onOpenExpedition: (doc) => {
+      if (doc) state.expeditionState.selectedDocId = doc.id;
+      void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
+      shell.openToolMdiTab('expedition', 'Expedition', 'expedition');
+    },
+    onOpenBrainstorm: (docs) => {
+      if (docs && docs.length > 0) shell.dropDocsIntoBrainstorm(docs);
+      shell.openToolMdiTab('canvas', 'Brainstorm', 'brainstorm');
+    },
+    onOpenPivot: () => shell.openToolMdiTab('pivot', 'Pivot Table', 'pivot'),
+    onOpenCitationGraph: () => {
+      state.reviewSubtab = 'citations';
+      void refreshReviewTabFromRust();
+      shell.openToolMdiTab('review', 'Citation Network', 'citations');
+    },
+    onOpenSystematicReview: () => {
+      state.reviewSubtab = 'elas';
+      void refreshReviewTabFromRust();
+      shell.openToolMdiTab('review', 'Systematic Review (ELAS)', 'review');
+    },
+    onFindReferences: () => void shell.handleEnrichDoi(getSelectedDoc()),
+    onOpenDuplicateChecker: async () => {
+      await shell.handleRunDuplicateAudit();
+      shell.openToolMdiTab('duplicates', 'Find Duplicates', 'duplicate');
+    },
+    onExportBibtex: () => void shell.handleExportBibOrRis('bib'),
+    onExportRis: () => void shell.handleExportBibOrRis('ris'),
+    onExportWordDocx: () => {
+      state.wordDoc = createDefaultWordDocument(state.docs);
+      saveWordDocToStorage(state.wordDoc);
+      shell.openToolMdiTab('word');
+    },
+    onExportCitationMatrixExcel: () => {
+      state.workbook = createDefaultSpreadsheet(state.docs);
+      saveWorkbookToStorage(state.workbook);
+      shell.openToolMdiTab('sheet');
+    },
+    onExportAnnotationsJson: () => void shell.handleGenerateAnnotationReport(),
+    onExportBundleLibrary: () => shell.exportBundleLibraryNow(),
+    onOpenManualTab: () => shell.openToolMdiTab('manual', 'The Qiqqa Manual', 'book'),
+    onOpenSynthesisMatrix: () => shell.openToolMdiTab('matrix', 'Synthesis Matrix', 'matrix'),
+    onOpenDiscourseLedger: () => shell.openToolMdiTab('discourse', 'Discourse QCE Ledger', 'discourse'),
+    onOpenBibLinter: () => shell.openBibtexLinterNow(),
+    onOpenJournalsTab: () => shell.openToolMdiTab('journals', 'ABDC & Nature/Science Pool', 'journal'),
+    onOpenShelf3dTab: () => shell.openShelf3dSuiteNow('shelf3d'),
+    onOpenCpuAiTab: () => shell.openCpuAiLabNow(),
+    onOpenKnowledgeSuiteTab: (sub) => shell.openKnowledgeSuiteNow(sub),
+    onImportParsedRecords: (items) => void shell.importParsedBibRecordsToLibrary(items),
+    onRefreshAutoTags: () => void shell.refreshExpeditionFromRust(state.expeditionState.numThemes),
+    onOpenAutoTagListsModal: () =>
+      openAutoTagBlackWhiteListModal(state.autoTagRules, (next) => {
+        state.autoTagRules = next;
+        void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
+      }),
+    onAttachFileToVanilla: (doc) => void shell.attachPdfOrEpubToVanilla(doc),
+    onAutoFindBibtex: (doc) => void shell.handleEnrichDoi(doc),
+    onToast: setToast,
+
+    catalogActions: {
+      onOpen: (doc) => shell.openDocInReader(doc.id),
+      onOpenInAnotherTab: (doc) => shell.cloneDocTab(doc.id, 'top-left'),
+      onOpenSplitRight: (doc) => shell.openDocInReader(doc.id, undefined, 'top-right'),
+      onOpenFloating: (doc) => void shell.popOutDocFloating(doc, 1),
+      onViewAnnotations: (doc) =>
+        openAnnotationReportOptionsModal(
+          [doc],
+          (filtered, cfg) => {
+            state.annReportDocs = filtered;
+            state.annReportCfg = cfg;
+            shell.openToolMdiTab('annreport', 'Annotation Report', 'report');
+          },
+          shell.getDocExtra
+        ),
+      onExploreBrainstorm: (doc) => {
+        shell.dropDocsIntoBrainstorm([doc]);
+        shell.openToolMdiTab('canvas', 'Brainstorm', 'brainstorm');
+      },
+      onExploreExpedition: (doc) => {
+        state.expeditionState.selectedDocId = doc.id;
+        void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
+        shell.openToolMdiTab('expedition', 'Expedition', 'expedition');
+      },
+      onExplorePivot: () => shell.openToolMdiTab('pivot', 'Pivot Table', 'pivot'),
+      onCiteWordParen: (doc) => {
+        const formatted = `(${doc.authors_display.split(',')[0]}, ${doc.year ?? 'n.d.'})`;
+        shell.insertCitationIntoManuscriptAndWord(formatted, [doc.citekey]);
+      },
+      onCiteWordAuthorYear: (doc) => {
+        const formatted = `${doc.authors_display.split(',')[0]} (${doc.year ?? 'n.d.'})`;
+        shell.insertCitationIntoManuscriptAndWord(formatted, [doc.citekey]);
+      },
+      onCopySnippet: (doc) => {
+        const snippet = `${doc.authors_display} (${doc.year ?? 'n.d.'}). ${doc.title}. ${doc.venue}.`;
+        void copyTextReporting(snippet, `Copied formatted reference snippet for @${doc.citekey}`, setToast);
+      },
+      onCopyBibtexKey: (doc) => {
+        void copyTextReporting(doc.citekey, `Copied BibTeX key "${doc.citekey}"`, setToast);
+      },
+      onCopyQiqqaUri: (doc) => {
+        const uri = `qiqqa://library/${state.activeLibraryId}/doc/${doc.id}`;
+        void copyTextReporting(uri, `Copied ${uri}`, setToast);
+      },
+      onReindexOcr: (doc) => {
+        shell.openDocInReader(doc.id);
+        setTimeout(() => {
+          const btn =
+            (document.getElementById('pr-banner-ocr-page') as HTMLButtonElement | null) ||
+            (document.getElementById('pr-btn-ocr') as HTMLButtonElement | null);
+          btn?.click();
+        }, 400);
+      },
+      onCreateFsrsCard: (doc) => {
+        void shell.createFlashcardFromExcerpt(
+          doc,
+          `Core finding of ${doc.title} (@${doc.citekey})?`,
+          doc.abstract_text.slice(0, 260)
+        );
+      },
+      onDelete: async (doc) => {
+        if (isTauriRuntime() && state.usingNativeVaultDocs) {
+          const del = await desktopStep('soft_delete_document', { docId: doc.id }, 'delete the record', setToast);
+          if (!del.ok) return;
+          await shell.hydrateFromNativeDesktop(true);
+        } else {
+          state.docs = state.docs.filter((d) => d.id !== doc.id);
+        }
+        setToast(`Deleted "${doc.title.slice(0, 32)}" from the library.`);
+        shell.renderApp();
+      },
+    },
+  });
+}
+
+// ============================================================================
+// Classic Qiqqa PDF & EPUB Reading Control (`PDFReadingControl.xaml`)
+// ============================================================================

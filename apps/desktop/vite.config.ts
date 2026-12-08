@@ -37,7 +37,7 @@ export default defineConfig({
               'qiqqa_widgets_core', 'qiqqa_lucene_help', 'qiqqa_doc_extra', 'qiqqa_annotation_editor', 'qiqqa_doc_metadata_panel', 'qiqqa_doc_metadata_html',
               'qiqqa_doc_metadata_preview', 'qiqqa_catalog_panels', 'office_models', 'office_word_pane', 'office_sheet_pane',
               'date_local', 'synthetic_pdf_core', 'fit_textarea', 'citation_link', 'weekly_activity']],
-            ['shell-services', ['journal_alerts', 'research_power_tools', 'home_library_reader_pro', 'suite_catalogs',
+            ['shell-services', ['journal_alerts', 'journal_alerts_view', 'journal_alerts_wiring', 'research_power_tools', 'home_library_reader_pro', 'suite_catalogs',
               'journal_catalog', 'journal_pool_state', 'journal_pool_filter', 'journal_pool_sync', 'journal_pool_export',
               'synthesis_matrix', 'discourse_ledger', 'bib_linter', 'reading_queue',
               'home_pro_util', 'focus_soundscape', 'focus_productivity', 'quick_capture', 'library_pro', 'reader_pro_inspector', 'feature_atlas']],

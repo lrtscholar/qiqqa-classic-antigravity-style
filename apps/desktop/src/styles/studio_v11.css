@@ -997,3 +997,5 @@ textarea::placeholder {
 .svm-bk-caption { text-align: left; font-weight: 700; padding-bottom: 4px; }
 .svm-bk-left { text-align: left; }
 .svm-bk-right { text-align: right; }
+.svm-bk-confirm { border: 1px solid var(--q-veryverydark); background: var(--q-verylight); padding: 8px; margin: 6px 0; border-radius: 4px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.svm-bk-confirm > p { flex-basis: 100%; margin: 0; }

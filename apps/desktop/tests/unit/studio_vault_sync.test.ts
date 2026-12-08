@@ -72,9 +72,13 @@ test('hydrate timed out: nothing is saved until this window changes a suite, and
   assert.equal(h.store.getItem('folio_word_doc_v8'), '{"blocks":["edited"]}');
   assert.match(h.informs.join(' '), /updated 2 suite/);
   assert.equal(h.sync.canPrune(), true);
+  // The vault's different copy of the edited suite is backed up by the first full save, then never again.
+  assert.match(h.informs.join(' '), /different copy of 1 suite/);
   await h.sync.flush();
   assert.equal(h.saves[1].prune, true);
-  assert.equal(h.saves[1].backUp, false);
+  assert.equal(h.saves[1].backUp, true);
+  await h.sync.flush();
+  assert.equal(h.saves[2].backUp, false);
   assert.deepEqual(Object.keys(h.saves[1].entries).sort(), ['folio_knowledge_suites_v1', 'folio_office_stats_lab_v1', 'folio_word_doc_v8']);
 });
 
@@ -129,5 +133,58 @@ test('a full restore may prune even before the vault loaded', async () => {
   await h.sync.hydrate(10);
   const res = await h.sync.flush({ forcePrune: true });
   assert.equal(res.pruned, true);
+  assert.equal(h.saves[0].prune, true);
+});
+
+test('a late load with no conflicting edit asks for no extra backup', async () => {
+  let resolveLoad!: (b: StudioSuitesBundle) => void;
+  const h = harness(() => new Promise((r) => (resolveLoad = r)));
+  const p = h.sync.hydrate(10);
+  h.timeout();
+  await p;
+  h.store.setItem('folio_word_doc_v8', '{"same":1}');
+  h.sync.markChanged('folio_word_doc_v8');
+  resolveLoad(bundle({ folio_word_doc_v8: '{"same":1}' }));
+  await h.sync.lateLoad;
+  assert.equal(h.sync.backUpNextFullSave, false);
+  await h.sync.flush();
+  assert.equal(h.saves[0].backUp, false);
+});
+
+test('a failed full save keeps the pending conflict backup for the next one', async () => {
+  let resolveLoad!: (b: StudioSuitesBundle) => void;
+  const store = new MemoryKeyValueStore();
+  const saves: boolean[] = [];
+  let fail = true;
+  const sync = new SuiteVaultSync({
+    store,
+    load: () => new Promise((r) => (resolveLoad = r)),
+    save: async (_e, _p, backUp) => {
+      saves.push(backUp);
+      return fail ? { ok: false, error: 'disk full' } : { ok: true };
+    },
+    report: () => {},
+    setTimer: (fn) => {
+      fn();
+      return 0;
+    },
+  });
+  await sync.hydrate(1);
+  store.setItem('folio_word_doc_v8', 'mine');
+  sync.markChanged('folio_word_doc_v8');
+  resolveLoad(bundle({ folio_word_doc_v8: 'vault' }));
+  await sync.lateLoad;
+  await sync.flush();
+  fail = false;
+  await sync.flush();
+  await sync.flush();
+  assert.deepEqual(saves, [true, true, false]);
+});
+
+test('restore saves can ask the vault to back up what they replace', async () => {
+  const h = harness(() => Promise.resolve(bundle({})));
+  await h.sync.hydrate(10);
+  await h.sync.flush({ forcePrune: true, backUpOverwritten: true });
+  assert.equal(h.saves[0].backUp, true);
   assert.equal(h.saves[0].prune, true);
 });

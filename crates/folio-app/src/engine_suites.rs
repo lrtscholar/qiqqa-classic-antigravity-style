@@ -193,39 +193,9 @@ impl StudioEngine {
             path = dir.join(format!("{prefix}{now}-{n}.json"));
             n += 1;
         }
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, json)?;
-        fs::rename(&tmp, &path)?;
-        self.trim_suite_backups(&dir, prefix);
+        write_file_durably(&path, &json)?;
+        trim_suite_backups_at(&dir, prefix, now);
         Ok(Some(path))
-    }
-
-    /// Keeps the newest `SUITE_PRUNE_BACKUP_KEEP` backups of one kind. A failure here only leaves
-    /// extra files.
-    fn trim_suite_backups(&self, dir: &Path, prefix: &str) {
-        let Ok(read) = fs::read_dir(dir) else { return };
-        let mut files: Vec<(std::time::SystemTime, PathBuf)> = read
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with(prefix) && n.ends_with(".json"))
-            })
-            .map(|p| {
-                let t = fs::metadata(&p)
-                    .and_then(|m| m.modified())
-                    .unwrap_or(std::time::UNIX_EPOCH);
-                (t, p)
-            })
-            .collect();
-        if files.len() <= SUITE_PRUNE_BACKUP_KEEP {
-            return;
-        }
-        files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
-        for (_, p) in files.into_iter().skip(SUITE_PRUNE_BACKUP_KEEP) {
-            let _ = fs::remove_file(p);
-        }
     }
 
     /// Lists suite backups (removed and overwritten), newest first.
@@ -322,9 +292,63 @@ impl StudioEngine {
         let json = serde_json::to_vec_pretty(&bundle)
             .map_err(|e| AppError::Publish(format!("serialize suites bundle: {e}")))?;
         let path = self.studio_suites_bundle_path();
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, json)?;
-        fs::rename(&tmp, &path)?;
+        write_file_durably(&path, &json)?;
         Ok(())
+    }
+}
+
+/// Writes `bytes` to `path` through a temporary file that is flushed to disk (`sync_all`) before
+/// the rename, then syncs the folder where the platform allows it, so a crash or power loss leaves
+/// either the old file or the complete new one.
+pub(crate) fn write_file_durably(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("json.tmp");
+    {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    fs::rename(&tmp, path)?;
+    #[cfg(unix)]
+    if let Some(parent) = path.parent()
+        && let Ok(dir) = fs::File::open(parent)
+    {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
+/// The save time encoded in a backup file name (`removed-<ms>.json`, `overwritten-<ms>-2.json`).
+pub(crate) fn backup_ms_from_name(name: &str, prefix: &str) -> Option<i64> {
+    let rest = name.strip_prefix(prefix)?.strip_suffix(".json")?;
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+/// Trims backups of one kind. A file is kept when it is among the newest
+/// `SUITE_PRUNE_BACKUP_KEEP`, or younger than `SUITE_BACKUP_MIN_AGE_DAYS` (so a long session that
+/// writes many backups never deletes the first, real one), or its name carries no time. A failure
+/// here only leaves extra files.
+pub(crate) fn trim_suite_backups_at(dir: &Path, prefix: &str, now_ms: i64) {
+    let Ok(read) = fs::read_dir(dir) else { return };
+    let mut files: Vec<(i64, PathBuf)> = read
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter_map(|p| {
+            let name = p.file_name()?.to_str()?.to_string();
+            let ms = backup_ms_from_name(&name, prefix)?;
+            Some((ms, p))
+        })
+        .collect();
+    if files.len() <= SUITE_PRUNE_BACKUP_KEEP {
+        return;
+    }
+    let min_age_ms = SUITE_BACKUP_MIN_AGE_DAYS * 24 * 60 * 60 * 1000;
+    files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    for (ms, p) in files.into_iter().skip(SUITE_PRUNE_BACKUP_KEEP) {
+        if now_ms.saturating_sub(ms) < min_age_ms {
+            continue;
+        }
+        let _ = fs::remove_file(p);
     }
 }
