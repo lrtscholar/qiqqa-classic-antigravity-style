@@ -10,27 +10,27 @@ export function openLuceneSearchHelpModal(onRunGroundedQa?: (question: string) =
   wrap.id = 'qiqqa-search-help-modal';
   wrap.className = 'qiqqa-modal-backdrop';
   wrap.innerHTML = `
-    <div class="qiqqa-modal-window" style="width:660px;">
+    <div class="is-90e6742 qiqqa-modal-window">
       <div class="qiqqa-modal-titlebar">
         <span>Qiqqa Search Query Parser &amp; Hybrid Retrieval Help (Manual Ch. 5)</span>
         <button class="aug-small-btn" id="qsh-close" aria-label="Close search help" title="Close search help">✕</button>
       </div>
-      <div style="padding:14px;overflow-y:auto;background:var(--q-surface);line-height:1.5;">
-        <p style="margin-top:0;"><strong>Full Qiqqa Query Syntax (Terms, Fields, Wildcards, Fuzzies, Proximity, Ranges &amp; Boosts):</strong></p>
-        <table style="width:100%;border-collapse:collapse;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-bottom:12px;">
-          <tr style="border-bottom:1px solid var(--q-verydark);"><td style="padding:4px 6px;"><code>"active learning"</code></td><td style="padding:4px 6px;">Exact phrase match across PDF/EPUB text, BibTeX &amp; annotations.</td></tr>
-          <tr style="border-bottom:1px solid var(--q-verydark);"><td style="padding:4px 6px;"><code>author:ye year:[2020 TO 2025]</code></td><td style="padding:4px 6px;">Fielded search (<code>title:</code>, <code>author:</code>, <code>year:</code>, <code>tag:</code>, <code>annotation:</code>, <code>bibtex:</code>, <code>comment:</code>) + inclusive <code>[A TO B]</code> / exclusive <code>{A TO B}</code> range.</td></tr>
-          <tr style="border-bottom:1px solid var(--q-verydark);"><td style="padding:4px 6px;"><code>+jurisdiction:MA</code></td><td style="padding:4px 6px;"><strong>Custom BibTeX Field</strong> search — query any custom field you added in Properties!</td></tr>
-          <tr style="border-bottom:1px solid var(--q-verydark);"><td style="padding:4px 6px;"><code>te?t</code> · <code>optim*</code> · <code>roam~0.8</code></td><td style="padding:4px 6px;">Wildcards (<code>?</code>, <code>*</code>) and Levenshtein fuzzy similarity (<code>~</code>).</td></tr>
-          <tr style="border-bottom:1px solid var(--q-verydark);"><td style="padding:4px 6px;"><code>"memory model"~5</code> · <code>fsrs^4 sm2</code></td><td style="padding:4px 6px;">Word proximity window (<code>~N</code>) and term relevance boost (<code>^N</code>).</td></tr>
-          <tr style="border-bottom:1px solid var(--q-verydark);"><td style="padding:4px 6px;"><code>(fsrs OR leitner) AND NOT anki</code></td><td style="padding:4px 6px;">Boolean operators (<code>AND</code>, <code>OR</code>, <code>NOT</code>, <code>+required</code>, <code>-excluded</code>).</td></tr>
+      <div class="is-ac692a4">
+        <p class="is-d462248"><strong>Full Qiqqa Query Syntax (Terms, Fields, Wildcards, Fuzzies, Proximity, Ranges &amp; Boosts):</strong></p>
+        <table class="is-81dd85f">
+          <tr class="is-55b9e96"><td class="is-b4369f1"><code>"active learning"</code></td><td class="is-b4369f1">Exact phrase match across PDF/EPUB text, BibTeX &amp; annotations.</td></tr>
+          <tr class="is-55b9e96"><td class="is-b4369f1"><code>author:ye year:[2020 TO 2025]</code></td><td class="is-b4369f1">Fielded search (<code>title:</code>, <code>author:</code>, <code>year:</code>, <code>tag:</code>, <code>annotation:</code>, <code>bibtex:</code>, <code>comment:</code>) + inclusive <code>[A TO B]</code> / exclusive <code>{A TO B}</code> range.</td></tr>
+          <tr class="is-55b9e96"><td class="is-b4369f1"><code>+jurisdiction:MA</code></td><td class="is-b4369f1"><strong>Custom BibTeX Field</strong> search — query any custom field you added in Properties!</td></tr>
+          <tr class="is-55b9e96"><td class="is-b4369f1"><code>te?t</code> · <code>optim*</code> · <code>roam~0.8</code></td><td class="is-b4369f1">Wildcards (<code>?</code>, <code>*</code>) and Levenshtein fuzzy similarity (<code>~</code>).</td></tr>
+          <tr class="is-55b9e96"><td class="is-b4369f1"><code>"memory model"~5</code> · <code>fsrs^4 sm2</code></td><td class="is-b4369f1">Word proximity window (<code>~N</code>) and term relevance boost (<code>^N</code>).</td></tr>
+          <tr class="is-55b9e96"><td class="is-b4369f1"><code>(fsrs OR leitner) AND NOT anki</code></td><td class="is-b4369f1">Boolean operators (<code>AND</code>, <code>OR</code>, <code>NOT</code>, <code>+required</code>, <code>-excluded</code>).</td></tr>
         </table>
         ${
           onRunGroundedQa
-            ? `<div style="padding:10px;background:var(--q-light);border:1px solid var(--q-veryverydark);border-radius:4px;">
-                <div style="font-weight:700;margin-bottom:4px;">CPU Grounded Extractive Q&amp;A (Tantivy BM25F + Static Vector RRF)</div>
-                <div style="display:flex;gap:6px;">
-                  <input id="qsh-qa-input" style="flex:1;padding:5px 8px;border:1px solid var(--q-veryverydark);border-radius:3px;" placeholder="Ask a research question across your library..." />
+            ? `<div class="is-158e3b0">
+                <div class="is-a848666">CPU Grounded Extractive Q&amp;A (Tantivy BM25F + Static Vector RRF)</div>
+                <div class="is-49cd092">
+                  <input id="qsh-qa-input" class="is-ef20658" placeholder="Ask a research question across your library..." />
                   <button class="aug-small-btn primary" id="qsh-qa-run">Ask Library</button>
                 </div>
               </div>`

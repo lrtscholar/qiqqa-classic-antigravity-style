@@ -103,9 +103,9 @@ export function wireDmPreviewTab(dc: DmPanelCtx) {
                   kind === 'pdf'
                     ? `<canvas data-dm-page-canvas="${p}"></canvas>${hlOverlays}${boxOverlays}`
                     : `<div style="padding:10px 8px;text-align:left;font-size:${previewCols === 4 ? '8.5px' : '10.5px'};line-height:1.35;color:#1e293b;width:100%;height:100%;overflow:hidden;background:#fffdf8;">
-                        <div style="font-weight:700;color:#0f172a;margin-bottom:4px;border-bottom:1px solid #e2e8f0;padding-bottom:3px;">Ch. ${p}</div>
-                        <div style="font-weight:600;margin-bottom:4px;">${escapeHtml(doc.title.slice(0, 48))}</div>
-                        <div style="color:#475569;">${escapeHtml((doc.abstract_text || 'Reflowable EPUB 3 chapter section.').slice(0, previewCols === 4 ? 55 : 140))}</div>
+                        <div class="is-c6ec3b6">Ch. ${p}</div>
+                        <div class="is-a27006d">${escapeHtml(doc.title.slice(0, 48))}</div>
+                        <div class="is-0c43289">${escapeHtml((doc.abstract_text || 'Reflowable EPUB 3 chapter section.').slice(0, previewCols === 4 ? 55 : 140))}</div>
                       </div>`
                 }
               </div>
@@ -276,13 +276,13 @@ export function wireDmPreviewTab(dc: DmPanelCtx) {
     } else {
       scrollGrid.className = 'dm-preview-scroll-grid cols-1';
       setHtml(scrollGrid, html`
-        <div style="padding:14px;background:var(--q-surface);border:1px solid var(--q-veryverydark);border-radius:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.5;">
-          <div style="font-weight:700;margin-bottom:4px;">${doc.title}</div>
-          <div style="color:var(--q-muted);margin-bottom:8px;">${doc.authors_display} (${doc.year ?? 'n.d.'})</div>
-          <div style="margin-bottom:10px;">${doc.abstract_text || 'Bibliographic reference record without an attached local PDF yet.'}</div>
+        <div class="is-47d7598">
+          <div class="is-a848666">${doc.title}</div>
+          <div class="is-68700bb">${doc.authors_display} (${doc.year ?? 'n.d.'})</div>
+          <div class="is-761d3ad">${doc.abstract_text || 'Bibliographic reference record without an attached local PDF yet.'}</div>
           ${
             cb.onAttachFileToVanilla
-              ? html`<button class="aug-small-btn primary" id="dm-prev-attach-vanilla" style="width:100%;">Attach Local PDF / EPUB…</button>`
+              ? html`<button class="is-0466783 aug-small-btn primary" id="dm-prev-attach-vanilla">Attach Local PDF / EPUB…</button>`
               : ''
           }
         </div>`);

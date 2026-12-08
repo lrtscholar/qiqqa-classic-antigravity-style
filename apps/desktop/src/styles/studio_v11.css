@@ -552,9 +552,13 @@
 [data-toolbar-mode='standard'] .aug-toolbar-left > * {
   flex-shrink: 0;
 }
-.aug-toolbar-left.tb-icons-only > .aug-tb-btn .aug-tb-caption,
-.aug-toolbar-left.tb-icons-only > .tb-more-wrap .aug-tb-caption {
+.aug-toolbar-left.tb-icons-only > .aug-tb-btn .aug-tb-caption {
   display: none;
+}
+/* The "More (N)" button keeps its label in icon-only toolbars, beside its icon, so it still reads as a menu. */
+.aug-toolbar-left.tb-icons-only > .tb-more-wrap > .tb-more-btn {
+  flex-direction: row;
+  gap: 4px;
 }
 .aug-toolbar-left.tb-icons-only > .aug-tb-btn,
 .aug-toolbar-left.tb-icons-only > .tb-more-wrap > .aug-tb-btn {
@@ -982,3 +986,14 @@ textarea::placeholder {
   font-weight: 700;
   white-space: nowrap;
 }
+
+/* Vault & Backup: "Suite backups kept by the vault" section (studio_vault_backups.ts). */
+.svm-bk-title { font-size: 13px; margin: 12px 0 4px; }
+.svm-bk-intro { margin: 0 0 6px; font-size: 12px; }
+.svm-bk-note { font-size: 12px; }
+.svm-bk-error, .svm-bk-bad { color: var(--accent-danger); }
+.svm-bk-error { font-size: 12.5px; }
+.svm-bk-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.svm-bk-caption { text-align: left; font-weight: 700; padding-bottom: 4px; }
+.svm-bk-left { text-align: left; }
+.svm-bk-right { text-align: right; }

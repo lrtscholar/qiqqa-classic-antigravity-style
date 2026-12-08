@@ -281,10 +281,10 @@ export function setupGlobalDragAndDrop() {
       ov.className = 'drop-overlay';
       ov.innerHTML = `
         <div class="drop-overlay-card">
-          <div style="font-family:var(--font-serif);font-size:20px;font-weight:600;margin-bottom:6px;">
+          <div class="is-6c07ad2">
             Drop PDF or EPUB into Folio Studio
           </div>
-          <div style="font-size:13px;color:var(--ink-secondary);">
+          <div class="is-72626f8">
             ${isTauriRuntime() ? 'Each file is hashed, checked for near-duplicates and added to the full-text index.' : 'Files open in this browser session; the desktop app also indexes them.'}
           </div>
         </div>`;

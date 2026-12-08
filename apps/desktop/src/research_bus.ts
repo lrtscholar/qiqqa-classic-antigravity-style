@@ -356,33 +356,33 @@ export function openResearchSyncPanel() {
     render: (body, h) => {
       const b = loadBus();
       const rule = (key: keyof ResearchSyncRules, label: string, hint: string) => `
-        <label style="display:flex;gap:8px;align-items:flex-start;font-size:12.5px;margin:4px 0;">
+        <label class="is-026d53c">
           <input type="checkbox" data-bus-rule="${key}" ${b.rules[key] ? 'checked' : ''}/>
-          <span><strong>${label}</strong><br/><span style="color:var(--q-muted);">${hint}</span></span>
+          <span><strong>${label}</strong><br/><span class="is-81b933e">${hint}</span></span>
         </label>`;
       body.innerHTML = `
-        <fieldset style="border:1px solid var(--q-verydark);border-radius:4px;padding:8px;">
-          <legend style="font-weight:700;">Sync rules</legend>
+        <fieldset class="is-185e2e7">
+          <legend class="is-e3ec02a">Sync rules</legend>
           ${rule('litNotesUpdate', 'Keep Obsidian literature notes in sync', 'Highlights, box notes, tags and stage flow into each paper’s literature note; your “Personal Synthesis” section is never touched.')}
           ${rule('litNotesCreate', 'Create a literature note on a paper’s first highlight', 'Off by default so the vault only grows when you ask.')}
           ${rule('matrix', 'Route coloured highlights into the Synthesis Matrix', 'Methodology → Method, Dataset/Code → Data, Result/Evidence/Key Claim → Finding, Critique → Limitations.')}
           ${rule('anki', 'Turn each new highlight into an FSRS cloze card', 'Off by default; cards land in the Anki deck with a page reference.')}
           ${rule('citekeyRewrite', 'Rewrite @citekeys everywhere on rename', 'Notes, Writer Pro manuscripts, slides, Quick Word, matrices and decks follow a renamed citekey.')}
-          <p style="font-size:12px;color:var(--q-muted);margin:6px 0 0;">Notion @Paper relations, Dataview queries, Citation Galaxy nodes and Writer Pro bibliographies read papers live, so tags, stages and citekeys update there automatically.</p>
+          <p class="is-b9ea2cd">Notion @Paper relations, Dataview queries, Citation Galaxy nodes and Writer Pro bibliographies read papers live, so tags, stages and citekeys update there automatically.</p>
         </fieldset>
-        <h3 style="font-size:13px;margin:12px 0 6px;">Recent propagation (${b.journal.length})</h3>
-        <ul style="list-style:none;padding:0;margin:0;max-height:300px;overflow:auto;font-size:12.5px;">
+        <h3 class="is-a1128c3">Recent propagation (${b.journal.length})</h3>
+        <ul class="is-9eced37">
           ${
             b.journal.length
               ? b.journal
                   .map(
-                    (j, idx) => `<li style="padding:5px 0;border-bottom:1px dashed var(--q-verydark);display:flex;gap:8px;justify-content:space-between;align-items:center;">
-                      <span><span style="color:var(--q-muted);">${escapeHtml(new Date(j.ts).toLocaleString())}</span> · ${escapeHtml(j.summary)}<br/><span style="color:var(--q-muted);">→ ${escapeHtml(j.targets.join(' · '))}</span></span>
+                    (j, idx) => `<li class="is-560bfeb">
+                      <span><span class="is-81b933e">${escapeHtml(new Date(j.ts).toLocaleString())}</span> · ${escapeHtml(j.summary)}<br/><span class="is-81b933e">→ ${escapeHtml(j.targets.join(' · '))}</span></span>
                       ${j.prov ? `<button class="aug-small-btn" data-bus-open="${idx}">Open source ↗</button>` : ''}
                     </li>`
                   )
                   .join('')
-              : '<li style="color:var(--q-muted);">Highlight a passage or edit a citekey to see changes flow across suites.</li>'
+              : '<li class="is-81b933e">Highlight a passage or edit a citekey to see changes flow across suites.</li>'
           }
         </ul>`;
       body.querySelectorAll<HTMLInputElement>('[data-bus-rule]').forEach((cb) =>

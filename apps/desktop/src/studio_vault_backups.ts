@@ -75,24 +75,24 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
   const rows = cached.rows ?? [];
   setHtml(
     host,
-    html`<h3 style="font-size:13px;margin:12px 0 4px;">Suite backups kept by the vault</h3>
-      <p style="margin:0 0 6px;font-size:12px;">
+    html`<h3 class="svm-bk-title">Suite backups kept by the vault</h3>
+      <p class="svm-bk-intro">
         Before a save removes or replaces a suite, the vault copies it into the <code>suite-backups</code> folder (the newest 50 of each kind are kept).
       </p>
-      ${cached.error ? html`<div role="alert" style="color:var(--accent-danger);font-size:12.5px;">Could not list the backups: ${cached.error}</div>` : ''}
-      ${cached.loading ? html`<p style="font-size:12px;">Loading…</p>` : ''}
-      ${!cached.loading && !cached.error && rows.length === 0 ? html`<p style="font-size:12px;">No suites have been removed or replaced.</p>` : ''}
+      ${cached.error ? html`<div role="alert" class="svm-bk-error">Could not list the backups: ${cached.error}</div>` : ''}
+      ${cached.loading ? html`<p class="svm-bk-note">Loading…</p>` : ''}
+      ${!cached.loading && !cached.error && rows.length === 0 ? html`<p class="svm-bk-note">No suites have been removed or replaced.</p>` : ''}
       ${rows.length > 0
-        ? html`<table class="studio-table" style="width:100%;border-collapse:collapse;font-size:12px;">
-            <caption style="text-align:left;font-weight:700;padding-bottom:4px;">${rows.length} backup file(s)</caption>
-            <thead><tr><th scope="col" style="text-align:left;">When</th><th scope="col" style="text-align:left;">What</th><th scope="col" style="text-align:left;">Suites</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
+        ? html`<table class="studio-table svm-bk-table">
+            <caption class="svm-bk-caption">${rows.length} backup file(s)</caption>
+            <thead><tr><th scope="col" class="svm-bk-left">When</th><th scope="col" class="svm-bk-left">What</th><th scope="col" class="svm-bk-left">Suites</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
             <tbody>
               ${rows.map(
                 (r) => html`<tr>
                   <td title="${r.path}">${r.saved_at_ms ? new Date(r.saved_at_ms).toLocaleString() : r.file_name}</td>
                   <td>${kindLabel(r.kind)}</td>
-                  <td>${r.error ? html`<span style="color:var(--accent-danger);">Unreadable: ${r.error}</span>` : r.keys.map(suiteLabel).join('; ')}</td>
-                  <td style="text-align:right;">${r.error ? '' : html`<button class="aug-small-btn" data-svm-backup="${r.file_name}">${r.kind === 'removed' ? 'Restore removed suites' : 'Restore replaced suites'}</button>`}</td>
+                  <td>${r.error ? html`<span class="svm-bk-bad">Unreadable: ${r.error}</span>` : r.keys.map(suiteLabel).join('; ')}</td>
+                  <td class="svm-bk-right">${r.error ? '' : html`<button class="aug-small-btn" data-svm-backup="${r.file_name}">${r.kind === 'removed' ? 'Restore removed suites' : 'Restore replaced suites'}</button>`}</td>
                 </tr>`
               )}
             </tbody>

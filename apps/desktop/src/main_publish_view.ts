@@ -15,6 +15,7 @@ import {
 } from './bridge';
 import type { CompiledTypstResult } from './bridge';
 import { copyTextReporting } from './copy_text';
+import { doiUrl } from './doi_url';
 
 // ============================================================================
 // Write & Publish (Editable Title/Author + @citekey Picker + Typst v0.15 + Real CSL)
@@ -74,7 +75,7 @@ export function renderPublishView(container: HTMLElement) {
             if (state.cslStyle === 'ieee' || state.cslStyle === 'nature') {
               return `[${idx + 1}] ${d.authors_display}, "${d.title}," ${d.venue}, ${d.year ?? 'n.d.'}.`;
             }
-            return `${d.authors_display} (${d.year ?? 'n.d.'}). ${d.title}. ${d.venue}.${d.doi ? ` https://doi.org/${d.doi}` : ''}`;
+            return `${d.authors_display} (${d.year ?? 'n.d.'}). ${d.title}. ${d.venue}.${d.doi ? ` ${doiUrl(d.doi)}` : ''}`;
           })
           .join('\n\n');
 

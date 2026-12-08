@@ -31,6 +31,7 @@ import {
 } from './qiqqa_start_hub_state';
 import { renderHomeHubCardHtml, type HubCardRenderCtx } from './qiqqa_start_hub_cards';
 import { formatPomoClock } from './qiqqa_start_format';
+import { doiUrl } from './doi_url';
 
 // Module-level Focus Sprint / Pomodoro Timer (ticks #sp-pomo-clock in-place with zero DOM flicker!)
 let pomoSecondsRemaining = 25 * 60;
@@ -437,7 +438,7 @@ export function renderHomeHubGrid(
   );
   host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-doi]').forEach((b) =>
     b.addEventListener('click', () => {
-      window.open(`https://doi.org/${b.dataset.spJwDoi!}`, '_blank', 'noopener,noreferrer');
+      window.open(doiUrl(b.dataset.spJwDoi), '_blank', 'noopener,noreferrer');
     })
   );
   host.querySelector('#sp-jw-refresh')?.addEventListener('click', async () => {

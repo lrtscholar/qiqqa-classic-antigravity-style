@@ -63,12 +63,16 @@ test('Reader 4-Up fits the pane and the toolbar keeps fit and layout state visib
   await page.locator('[data-cat-open]').first().click();
   await expect(page.locator('[data-pdf-text-layer="1"] span').first()).toBeVisible({ timeout: 15000 });
 
-  for (const id of ['#pr-btn-fit-width', '#pr-layout-1up', '#pr-layout-2up', '#pr-layout-4up']) {
-    await expect(page.locator(`.aug-toolbar-left > .pr-fit-group ${id}`), `${id} stays on the toolbar`).toBeVisible();
+  // The annotation tools and Fit Width outlast the other buttons when the toolbar overflows into "More".
+  for (const id of ['#pr-tool-hand', '#pr-tool-select', '#pr-tool-hl', '#pr-tool-annot', '#pr-tool-ink', '#pr-btn-fit-width']) {
+    await expect(page.locator(`.aug-toolbar-left > ${id}, .aug-toolbar-left > .pr-fit-width-group ${id}`), `${id} stays on the toolbar`).toBeVisible();
   }
-  await page.locator('#pr-layout-4up').click();
+  const more = page.locator('.aug-toolbar-left > .tb-more-wrap > .tb-more-btn');
+  if (await more.isVisible()) await expect(more, '"More" keeps its text label').toContainText(/More \(\d+\)/);
+  await clickToolbarButton(page, '#pr-layout-4up');
   await expect(page.locator('#pr-pages-host.layout-4up')).toBeVisible();
   await expect(page.locator('#pr-layout-4up')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#pr-btn-fit-width'), 'only 4-Up shows as active').toHaveAttribute('aria-pressed', 'false');
   await page.waitForTimeout(400);
 
   const spacers = await page.evaluate(() => {

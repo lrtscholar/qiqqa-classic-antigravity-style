@@ -34,6 +34,7 @@ import {
   saveSidebarLayouts,
 } from './theme_and_layout';
 import type { WorkspacePresetId } from './theme_and_layout';
+import { doiUrl } from './doi_url';
 
 const DOCK_TAB_DEFAULTS: Record<
   Exclude<DockTabKind, 'start' | 'library' | 'reader'>,
@@ -96,7 +97,7 @@ export function buildShelf3dCtx(): Shelf3dGalaxyCtx {
         work_type: 'journal-article',
         cited_by_count: 0,
         abstract_text: item.abstract_text,
-        url: item.doi ? `https://doi.org/${item.doi}` : '',
+        url: doiUrl(item.doi),
         citekey: `${firstAuthor}${yr ?? 'nd'}`,
         bibtex: '',
       });
@@ -146,7 +147,7 @@ export async function importParsedBibRecordsToLibrary(
         work_type: 'journal-article',
         cited_by_count: 0,
         abstract_text: rec.abstract_text,
-        url: rec.doi ? `https://doi.org/${rec.doi}` : '',
+        url: doiUrl(rec.doi),
         citekey,
         bibtex: '',
       },

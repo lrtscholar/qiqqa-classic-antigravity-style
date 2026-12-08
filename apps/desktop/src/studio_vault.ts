@@ -260,7 +260,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
       const st = getVaultSyncStatus();
       const lib = ctx.librarySummary?.();
       body.innerHTML = `
-        <p style="margin:0 0 8px;font-size:12.5px;line-height:1.5;">
+        <p class="is-98bfc4c">
           A unified backup is one file with your library (<strong>${lib ? `${lib.papers} paper record(s), ${lib.annotatedPapers} with highlights, notes or ink` : 'paper records and annotations'}</strong>)
           plus every suite listed below. A suite appears in the table once you have used it. PDF files themselves stay in your library folder.
           ${
@@ -269,34 +269,34 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
               : 'In browser mode suites live in this browser; export a unified backup to move them.'
           }
         </p>
-        <div class="studio-vault-actions" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+        <div class="is-627e422 studio-vault-actions">
           <button class="aug-small-btn primary" id="svm-export">⬇ Export unified backup (.json)</button>
-          <label class="aug-small-btn" for="svm-restore-file" style="cursor:pointer;">⬆ Restore from backup…</label>
-          <input type="file" id="svm-restore-file" accept=".json,application/json" style="position:absolute;width:1px;height:1px;opacity:0;" />
+          <label class="is-3b6a3a6 aug-small-btn" for="svm-restore-file">⬆ Restore from backup…</label>
+          <input type="file" id="svm-restore-file" accept=".json,application/json" class="is-850ad70" />
           ${isTauriRuntime() ? '<button class="aug-small-btn" id="svm-flush">Save to vault now</button>' : ''}
         </div>
         ${
           pendingRestore
-            ? `<div role="alert" style="border:1px solid var(--q-veryverydark);background:var(--q-verylight);padding:8px;margin-bottom:10px;border-radius:4px;font-size:12.5px;">
+            ? `<div role="alert" class="is-7f3f4b1">
                 Backup from <strong>${escapeHtml(new Date(pendingRestore.saved_at_ms).toLocaleString())}</strong> holds
                 <strong>${Object.keys(pendingRestore.entries).length}</strong> suite payloads (integrity verified).
                 Restoring replaces current suite data${pendingLibrary ? ' and re-mounts the backed-up library references' : ''}, then reloads the window.
-                <div style="margin-top:6px;display:flex;gap:6px;">
+                <div class="is-69c229b">
                   <button class="aug-small-btn primary" id="svm-restore-confirm">Restore now</button>
                   <button class="aug-small-btn" id="svm-restore-cancel">Cancel</button>
                 </div>
               </div>`
             : ''
         }
-        ${restoreErrors.length ? `<div role="alert" style="color:var(--accent-danger);font-size:12.5px;margin-bottom:8px;">${restoreErrors.map(escapeHtml).join('<br/>')}</div>` : ''}
-        <table class="studio-table" style="width:100%;border-collapse:collapse;font-size:12px;">
-          <caption style="text-align:left;font-weight:700;padding-bottom:4px;">${rows.length} suite payloads · ${formatBytes(total)}</caption>
-          <thead><tr><th scope="col" style="text-align:left;">Area</th><th scope="col" style="text-align:left;">Contents</th><th scope="col" style="text-align:right;">Size</th></tr></thead>
+        ${restoreErrors.length ? `<div role="alert" class="is-da13488">${restoreErrors.map(escapeHtml).join('<br/>')}</div>` : ''}
+        <table class="is-6b26614 studio-table">
+          <caption class="is-3e97131">${rows.length} suite payloads · ${formatBytes(total)}</caption>
+          <thead><tr><th scope="col" class="is-6be0d8b">Area</th><th scope="col" class="is-6be0d8b">Contents</th><th scope="col" class="is-54c2afb">Size</th></tr></thead>
           <tbody>
             ${rows
               .map(
                 (r) =>
-                  `<tr><td>${escapeHtml(r.group)}</td><td title="${escapeHtml(r.key)}">${escapeHtml(r.label)}</td><td style="text-align:right;">${formatBytes(r.bytes)}</td></tr>`
+                  `<tr><td>${escapeHtml(r.group)}</td><td title="${escapeHtml(r.key)}">${escapeHtml(r.label)}</td><td class="is-54c2afb">${formatBytes(r.bytes)}</td></tr>`
               )
               .join('')}
           </tbody>

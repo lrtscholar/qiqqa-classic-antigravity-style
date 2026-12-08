@@ -86,24 +86,24 @@ export function openReaderProInspectorModal(opts: {
       .map((w) =>
         bSet.has(w.toLowerCase())
           ? escapeHtml(w)
-          : `<span style="background:#fee2e2;color:#991b1b;padding:0 2px;border-radius:2px;">${escapeHtml(w)}</span>`
+          : `<span class="is-0ffcb63">${escapeHtml(w)}</span>`
       )
       .join(' ');
     const rightHtml = bWords
       .map((w) =>
         aSet.has(w.toLowerCase())
           ? escapeHtml(w)
-          : `<span style="background:#dcfce7;color:#166534;padding:0 2px;border-radius:2px;">${escapeHtml(w)}</span>`
+          : `<span class="is-f5d29e6">${escapeHtml(w)}</span>`
       )
       .join(' ');
     return `
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <div style="padding:10px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:4px;font-size:12px;line-height:1.55;">
-          <div style="font-weight:700;margin-bottom:5px;color:var(--q-link);">A: @${escapeHtml(opts.doc.citekey)}</div>
+      <div class="is-4e330d8">
+        <div class="is-dea5bbc">
+          <div class="is-34c509e">A: @${escapeHtml(opts.doc.citekey)}</div>
           ${leftHtml || '<em>No abstract/highlights</em>'}
         </div>
-        <div style="padding:10px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:4px;font-size:12px;line-height:1.55;">
-          <div style="font-weight:700;margin-bottom:5px;color:var(--q-link);">B: Selected Comparison Paper</div>
+        <div class="is-dea5bbc">
+          <div class="is-34c509e">B: Selected Comparison Paper</div>
           ${rightHtml || '<em>No abstract/highlights</em>'}
         </div>
       </div>`;
@@ -127,45 +127,45 @@ export function openReaderProInspectorModal(opts: {
     }
 
     wrap.innerHTML = `
-      <div class="qiqqa-modal-window qiqqa-modal-card" style="width:min(760px,95vw);">
+      <div class="is-84917e5 qiqqa-modal-window qiqqa-modal-card">
         <div class="qiqqa-modal-titlebar">
           <span>🔬 Paper Companion Lab — @${escapeHtml(opts.doc.citekey)} (~${estimateReadingMinutes(opts.doc)}m read)</span>
           <button class="aug-small-btn" id="rpm-close" aria-label="Close dialog" title="Close dialog">✕</button>
         </div>
-        <div style="padding:12px 14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:10px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+        <div class="is-7ec5637">
+          <div class="is-ca1290d">
+            <div class="is-19c3646">
               <button class="aug-small-btn ${tab === 'glossary' ? 'primary' : ''}" data-rpm-tab="glossary">📖 Acronym &amp; Term Glossary (${acronyms.length})</button>
               <button class="aug-small-btn ${tab === 'diff' ? 'primary' : ''}" data-rpm-tab="diff">⚖ Paper-vs-Paper Diff Comparator</button>
               <button class="aug-small-btn ${tab === 'refs' ? 'primary' : ''}" data-rpm-tab="refs">🔗 Detected In-Text Citations (${uniqueRefs.size})</button>
             </div>
-            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <div class="is-19c3646">
               <button class="aug-small-btn primary" id="rpm-obsidian">💎 Send to Obsidian Lit Note</button>
               <button class="aug-small-btn" id="rpm-anki">🧠 Auto-Build Anki Deck (${(exA.highlights ?? []).length} HLs)</button>
             </div>
           </div>
 
-          <div style="max-height:390px;overflow-y:auto;">
+          <div class="is-b8f488d">
             ${
               tab === 'glossary'
                 ? acronyms.length === 0
-                  ? `<div style="padding:20px;text-align:center;color:var(--q-muted);">No acronyms detected yet in abstract, highlights, or OCR text.</div>`
-                  : `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:7px;">
+                  ? `<div class="is-d202a64">No acronyms detected yet in abstract, highlights, or OCR text.</div>`
+                  : `<div class="is-36a8223">
                       ${acronyms
                         .map(
                           (a) => `
-                        <div style="padding:8px 10px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:4px;">
-                          <strong style="color:var(--q-link);font-size:12.5px;">${escapeHtml(a.acronym)}</strong>
-                          <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-top:2px;">${escapeHtml(a.expansion)}</div>
+                        <div class="is-0b0964d">
+                          <strong class="is-df26c9a">${escapeHtml(a.acronym)}</strong>
+                          <div class="is-799c276">${escapeHtml(a.expansion)}</div>
                         </div>`
                         )
                         .join('')}
                     </div>`
                 : tab === 'diff'
                   ? `
-                    <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;">
+                    <div class="is-2e95d9b">
                       <strong>Compare @${escapeHtml(opts.doc.citekey)} against:</strong>
-                      <select id="rpm-cmp-sel" style="flex:1;padding:4px 6px;">
+                      <select id="rpm-cmp-sel" class="is-63d0de8">
                         ${opts.allDocs
                           .map(
                             (d) =>
@@ -177,8 +177,8 @@ export function openReaderProInspectorModal(opts: {
                     ${wordDiffHtml(corpus, corpusB)}
                   `
                   : uniqueRefs.size === 0
-                    ? `<div style="padding:20px;text-align:center;color:var(--q-muted);">No parenthetical Author (Year) citations detected in extracted passages yet. Run Local OCR or add highlights to scan more pages.</div>`
-                    : `<div style="display:flex;flex-direction:column;gap:5px;">
+                    ? `<div class="is-d202a64">No parenthetical Author (Year) citations detected in extracted passages yet. Run Local OCR or add highlights to scan more pages.</div>`
+                    : `<div class="is-3b58b3a">
                         ${Array.from(uniqueRefs.values())
                           .map((r) => {
                             const hit = opts.allDocs.find(
@@ -187,12 +187,12 @@ export function openReaderProInspectorModal(opts: {
                                 d.authors_display.toLowerCase().includes(r.author.toLowerCase())
                             );
                             return `
-                              <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 10px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:4px;font-size:12px;">
+                              <div class="is-51a594b">
                                 <span><strong>${escapeHtml(r.author)} (${r.year})</strong> — matched mention <code>${escapeHtml(r.raw)}</code></span>
                                 ${
                                   hit
                                     ? `<button class="aug-small-btn primary" data-rpm-open="${escapeHtml(hit.id)}">✓ Open @${escapeHtml(hit.citekey)}</button>`
-                                    : `<span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">Not in local library yet</span>`
+                                    : `<span class="is-775ec20">Not in local library yet</span>`
                                 }
                               </div>`;
                           })
