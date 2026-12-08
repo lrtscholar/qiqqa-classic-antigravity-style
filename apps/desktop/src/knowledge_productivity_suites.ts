@@ -32,6 +32,10 @@ export {
   createOrUpdateLiteratureNoteForDoc,
   getKnowledgeSuiteSummaryMetrics,
   hasLiteratureNoteForDoc,
+  deleteNotionDatabase,
+  readNotionDatabase,
+  showNotionDatabase,
+  writeNotionDatabase,
 } from './knowledge_actions';
 import { saveLocalJson } from './local_store';
 export type { KnowledgeSubSuite, KnowledgeSuiteCtx, DocHighlightSnippet } from './knowledge_types';
