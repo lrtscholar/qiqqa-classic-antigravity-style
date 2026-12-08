@@ -12,7 +12,7 @@ import {
 } from './bridge';
 import type { DocRecord, NativeBootstrapPayload } from './bridge';
 import { shell } from './app_shell';
-import { saveBrowserLibraryNow } from './browser_library';
+import { saveBrowserLibraryNow, type BrowserSaveResult } from './browser_library';
 import { lookupAfterImport } from './main_metadata_lookup';
 import { rebaselineResearchGraph } from './research_bus';
 
@@ -258,10 +258,11 @@ export async function ingestBrowserFileObjects(files: FileList | File[]) {
     }
   }
 
+  let browserSave: BrowserSaveResult | null = null;
   if (isTauriRuntime()) {
     await hydrateFromNativeDesktop(true);
   } else if (importedCount > 0) {
-    await saveBrowserLibraryNow();
+    browserSave = await saveBrowserLibraryNow();
   }
   const fileWord = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
   const failNote = failedNames.length
@@ -272,7 +273,9 @@ export async function ingestBrowserFileObjects(files: FileList | File[]) {
       (importedCount > 0
         ? isTauriRuntime()
           ? `Imported ${fileWord(importedCount)}.`
-          : `Imported ${fileWord(importedCount)}; saved in this browser.`
+          : browserSave?.saved
+            ? `Imported ${fileWord(importedCount)}; saved in this browser.`
+            : `Imported ${fileWord(importedCount)}, but NOT saved in this browser (${browserSave?.reason ?? 'unknown reason'}). They will be gone when this tab closes, so export them first.`
         : '') + failNote
     );
   }

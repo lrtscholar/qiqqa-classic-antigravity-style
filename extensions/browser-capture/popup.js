@@ -6,6 +6,15 @@ let activeTab = null;
 let pageIsPdf = false;
 
 const statusEl = document.getElementById('status');
+/** decodeURIComponent that keeps the raw text when an address holds a stray "%" (it would throw). */
+function safeDecode(s) {
+  try {
+    return decodeURIComponent(s);
+  } catch (_) {
+    return s;
+  }
+}
+
 function showStatus(text, isError = false) {
   statusEl.textContent = text;
   statusEl.classList.toggle('error', isError);
@@ -29,8 +38,8 @@ async function checkToken(token) {
 
 /** A tab showing a PDF has no page metadata; save it under its file name and let Folio look up the details. */
 function payloadForPdfTab(tab) {
-  const name = decodeURIComponent((tab.url.split(/[?#]/)[0].split('/').pop() || 'document.pdf')).replace(/\.pdf$/i, '');
-  const doi = /10\.\d{4,9}\/[^\s?#]+/.exec(decodeURIComponent(tab.url));
+  const name = safeDecode((tab.url.split(/[?#]/)[0].split('/').pop() || 'document.pdf')).replace(/\.pdf$/i, '');
+  const doi = /10\.\d{4,9}\/[^\s?#]+/.exec(safeDecode(tab.url));
   return {
     items: [{ itemType: 'journalArticle', title: (tab.title && !/\.pdf$/i.test(tab.title) ? tab.title : name).trim(), authors: [], url: tab.url, pdfUrl: tab.url, DOI: doi ? doi[0] : undefined }],
   };

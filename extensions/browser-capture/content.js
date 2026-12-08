@@ -5,6 +5,15 @@
 const DOI_RE = /\b(10\.\d{4,9}\/[^\s"'<>]+)/i;
 const ARXIV_URL_RE = /arxiv\.org\/(?:abs|pdf)\/([0-9]{4}\.[0-9]{4,5}|[a-z-]+(?:\.[A-Z]{2})?\/[0-9]{7})/i;
 
+/** decodeURIComponent that keeps the raw text when an address holds a stray "%" (it would throw). */
+function safeDecode(s) {
+  try {
+    return decodeURIComponent(s);
+  } catch (_) {
+    return s;
+  }
+}
+
 function cleanDoi(raw) {
   const m = DOI_RE.exec(String(raw || '').replace(/^(doi:|https?:\/\/(dx\.)?doi\.org\/)/i, ''));
   return m ? m[1].replace(/[.,;)\]]+$/, '') : '';
@@ -59,7 +68,7 @@ function extractScholarlyMetadata() {
     cleanDoi(getOne(['citation_doi', 'prism.doi', 'dc.identifier', 'bepress_citation_doi'])) ||
     cleanDoi(ld && (ld.doi || ld.identifier || ld.sameAs)) ||
     cleanDoi(doiLink && doiLink.getAttribute('href')) ||
-    cleanDoi(decodeURIComponent(location.pathname));
+    cleanDoi(safeDecode(location.pathname));
   const arxivFromUrl = ARXIV_URL_RE.exec(location.href);
   const arxivId = getOne(['citation_arxiv_id']) || (arxivFromUrl ? arxivFromUrl[1] : '');
   let pdfUrl = getOne(['citation_pdf_url']);

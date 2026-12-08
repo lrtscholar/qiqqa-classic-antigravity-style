@@ -68,6 +68,7 @@ export function enhanceJournalStream(container: HTMLElement, ctx: StreamEnhanceC
   const list = cards(container);
   list.forEach((card) => {
     card.tabIndex = 0;
+    card.setAttribute('aria-keyshortcuts', 'J K S I X C O');
     const it = byDoi.get((card.dataset.jwCardDoi ?? '').toLowerCase());
     if (!it) return;
     const actions = card.querySelector<HTMLElement>('[data-jw-dismiss]')?.parentElement;

@@ -58,8 +58,14 @@ export async function searchCrossref(
     const used = new Set(existingCitekeys);
     return { candidates: (data.message?.items ?? []).map((it) => crossrefItemToCandidate(it, used)), error: null };
   } catch (err) {
-    const why = err instanceof Error ? err.message : '';
-    return { candidates: [], error: /^HTTP \d+/.test(why) ? `Crossref answered with ${why}` : 'Crossref could not be reached (offline or blocked)' };
+    const why = err instanceof Error ? err.message : String(err);
+    // Say what actually went wrong: offline, a timeout, rate limiting and an error answer need different next steps.
+    const error = /^HTTP \d+/.test(why)
+      ? `Crossref answered with ${why}`
+      : /could not be reached|offline|fetch/i.test(why) || !why
+        ? 'Crossref could not be reached (offline or blocked)'
+        : `Crossref: ${why}`;
+    return { candidates: [], error };
   }
 }
 

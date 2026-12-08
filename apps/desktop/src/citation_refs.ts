@@ -88,6 +88,8 @@ export interface SnowballResult {
   hits: SnowballHit[];
   seedsUsed: number;
   error: string | null;
+  /** One of the two OpenAlex requests failed: the hits are only half the picture. */
+  partial: string | null;
 }
 
 /**
@@ -96,11 +98,11 @@ export interface SnowballResult {
  */
 export async function snowballViaOpenAlex(seeds: DocRecord[], library: DocRecord[]): Promise<SnowballResult> {
   const withDoi = seeds.filter((s) => s.doi);
-  if (!withDoi.length) return { hits: [], seedsUsed: 0, error: 'none of the seed papers has a DOI' };
+  if (!withDoi.length) return { hits: [], seedsUsed: 0, error: 'none of the seed papers has a DOI', partial: null };
   const rep = await fetchReferenceLists(withDoi);
   const cache = loadRefCache();
   const entries = withDoi.map((s) => cache.byDoi[normalizeDoi(s.doi!)]).filter((e): e is NonNullable<typeof e> => Boolean(e));
-  if (!entries.length) return { hits: [], seedsUsed: 0, error: rep.error ?? 'OpenAlex does not know the seed papers’ DOIs' };
+  if (!entries.length) return { hits: [], seedsUsed: 0, error: rep.error ?? 'OpenAlex does not know the seed papers’ DOIs', partial: null };
   const seedIds = new Set(entries.map((e) => e.id));
   const backward = countBackward(entries.map((e) => e.refs));
   const topRefs = [...backward.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([id]) => id);
@@ -127,5 +129,5 @@ export async function snowballViaOpenAlex(seeds: DocRecord[], library: DocRecord
   const libDois = new Set(library.map((d) => normalizeDoi(d.doi)).filter(Boolean));
   const libTitles = new Set(library.map((d) => d.title.toLowerCase().trim()));
   const hits = rankSnowball(details, backward, forward, libDois, libTitles).filter((h) => !seedIds.has(h.openAlexId));
-  return { hits, seedsUsed: entries.length, error: errors.length === 2 ? errors.join('; ') : null };
+  return { hits, seedsUsed: entries.length, error: errors.length === 2 ? errors.join('; ') : null, partial: errors.length === 1 ? errors[0] : null };
 }

@@ -40,7 +40,7 @@ function saveCapture(c: WebCapture, thenLookUp: boolean): void {
     reading_stage: 'Unread',
     rating: 0,
     is_favourite: false,
-    page_or_spine_cnt: 1,
+    page_or_spine_cnt: 0, // a reference without a file: no pages to count
     citekey: citekeyFor(c),
     doi: c.doi || null,
     tags: ['web-capture'],
@@ -56,9 +56,15 @@ function saveCapture(c: WebCapture, thenLookUp: boolean): void {
     shell.saveDocExtrasToStorage();
   }
   state.selectedDocId = doc.id;
-  void saveBrowserLibraryNow();
-  setToast(`Saved "${c.title.slice(0, 50)}" to your library.`);
+  setToast(`Saving "${c.title.slice(0, 50)}"…`);
   shell.renderApp();
+  void saveBrowserLibraryNow().then((r) =>
+    setToast(
+      r.saved
+        ? `Saved "${c.title.slice(0, 50)}" to your library in this browser.`
+        : `Added "${c.title.slice(0, 50)}" to this tab, but NOT saved in this browser (${r.reason}). Export it before closing the tab.`
+    )
+  );
   if (thenLookUp) openReferenceLookup(doc);
 }
 

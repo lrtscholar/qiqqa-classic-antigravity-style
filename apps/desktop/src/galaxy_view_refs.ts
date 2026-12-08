@@ -51,7 +51,7 @@ export async function findRelatedWork(seeds: DocRecord[], library: DocRecord[]):
       const noDoi = seeds.length - r.seedsUsed;
       return {
         works,
-        message: `Found ${works.length} works the ${r.seedsUsed} seed paper${r.seedsUsed === 1 ? '' : 's'} cite or are cited by (OpenAlex)${noDoi ? `; ${noDoi} seed${noDoi === 1 ? ' has' : 's have'} no known DOI` : ''}.${r.error ? ` Partly unavailable: ${r.error}.` : ''}`,
+        message: `Found ${works.length} works the ${r.seedsUsed} seed paper${r.seedsUsed === 1 ? '' : 's'} cite or are cited by (OpenAlex)${noDoi ? `; ${noDoi} seed${noDoi === 1 ? ' has' : 's have'} no known DOI` : ''}.${r.partial ? ` Only part of the picture: OpenAlex failed for the ${r.partial}.` : ''}`,
       };
     }
     if (r.error && seeds.every((s) => s.doi)) return { works: [], message: `No results: ${r.error}.` };

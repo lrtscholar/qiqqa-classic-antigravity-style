@@ -93,3 +93,11 @@ test('watchlist new counts use the visit boundary', () => {
   assert.deepEqual(watchlistNewCounts(st, (id) => matches[id], NOW - 2 * DAY), { w1: 1, w2: 0 });
   assert.deepEqual(watchlistNewCounts(st, (id) => matches[id], 0), { w1: 0, w2: 0 });
 });
+
+test('sync asks for a rolling window, not a fixed start date', async () => {
+  const { poolSyncFromDate } = await import('../../src/journal_pool_sync');
+  const now = Date.parse('2026-12-08T12:00:00Z');
+  assert.equal(poolSyncFromDate(0, now), '2025-12-08');
+  assert.equal(poolSyncFromDate(Date.parse('2026-12-01T12:00:00Z'), now), '2026-11-17');
+  assert.equal(poolSyncFromDate(Date.parse('2020-01-01T00:00:00Z'), now), '2025-12-08');
+});

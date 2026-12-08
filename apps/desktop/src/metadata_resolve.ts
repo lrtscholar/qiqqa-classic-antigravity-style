@@ -5,6 +5,7 @@
 import { fetchScholarlyJson } from './scholarly_fetch';
 import {
   bestQueryTitle,
+  confirmsPdf,
   findArxivIdsInText,
   findDoisInText,
   isDoi,
@@ -14,6 +15,7 @@ import {
   parseCrossrefResponse,
   parseOpenAlexResponse,
   rankCandidates,
+  titleSimilarity,
   type MatchQuery,
   type MergedWork,
   type ResolvedWork,
@@ -86,7 +88,7 @@ async function lookupDoi(doi: string, via: string): Promise<LookupOutcome> {
   if (oa.status === 'fulfilled' && oa.value) works.push(oa.value);
   else if (oa.status === 'rejected' && reason(oa.reason) !== 'not found') errors.push(`OpenAlex: ${reason(oa.reason)}`);
   const merged = mergeWorks(works);
-  if (merged) return { status: 'matched', via, merged, score: 1, candidates: [], errors };
+  if (merged) return { status: 'matched', via, merged, score: 1, candidates: works.map((work) => ({ work, score: 1 })), errors };
   return { status: errors.length === 2 ? 'unreachable' : 'none', via, merged: null, score: 0, candidates: [], errors };
 }
 
@@ -129,23 +131,44 @@ export async function lookupReferenceDetails(input: LookupInput): Promise<Lookup
   }
   if (input.doi && isDoi(input.doi)) return lookupDoi(normalizeDoi(input.doi), "the record's DOI");
   const text = input.pdfText ?? '';
-  const pdfDoi = findDoisInText(text)[0];
-  if (pdfDoi) {
+  const ctx = { title: input.title, pdfTitle: input.pdfTitle, pdfText: text };
+  // DOIs printed in the PDF may be those of cited papers: accept one only when its title matches.
+  const unconfirmed: ScoredWork[] = [];
+  const pdfErrors: string[] = [];
+  for (const pdfDoi of findDoisInText(text).slice(0, 3)) {
     const r = await lookupDoi(pdfDoi, 'the DOI printed in the PDF');
-    if (r.status === 'matched') return r;
+    pdfErrors.push(...r.errors);
+    if (r.status !== 'matched' || !r.merged) continue;
+    if (confirmsPdf(r.merged.values.title ?? '', ctx)) return r;
+    unconfirmed.push(...r.candidates.map((c) => ({ ...c, score: titleSimilarity(c.work.title, input.pdfTitle || input.title) })));
   }
   const arxiv = findArxivIdsInText(text)[0];
   if (arxiv) {
     try {
       const w = await openAlexByArxiv(arxiv);
-      if (w) return { status: 'matched', via: `arXiv ${arxiv} in the PDF`, merged: mergeWorks([w]), score: 1, candidates: [], errors: [] };
-    } catch {
-      // Fall back to the title search below.
+      if (w && confirmsPdf(w.title, ctx)) {
+        return { status: 'matched', via: `arXiv ${arxiv} in the PDF`, merged: mergeWorks([w]), score: 1, candidates: [{ work: w, score: 1 }], errors: [] };
+      }
+      if (w) unconfirmed.push({ work: w, score: titleSimilarity(w.title, input.pdfTitle || input.title) });
+    } catch (err) {
+      pdfErrors.push(`OpenAlex (arXiv ${arxiv}): ${reason(err)}`);
     }
   }
   const title = bestQueryTitle(input.title, input.pdfTitle ?? '');
+  const byIdInPdf = (o: LookupOutcome): LookupOutcome => {
+    if (!unconfirmed.length || o.status === 'matched') return { ...o, errors: [...pdfErrors, ...o.errors] };
+    // Nothing matched by title: offer the PDF's DOIs for review, never as an automatic match.
+    return {
+      status: 'choose',
+      via: 'the DOIs printed in the PDF, whose titles do not match this PDF',
+      merged: null,
+      score: Math.max(o.score, ...unconfirmed.map((c) => c.score)),
+      candidates: [...o.candidates, ...unconfirmed].sort((a, b) => b.score - a.score).slice(0, 8),
+      errors: [...pdfErrors, ...o.errors],
+    };
+  };
   if (title.split(/\s+/).length < 2) {
-    return { status: 'none', via: 'the title', merged: null, score: 0, candidates: [], errors: ['The record has no usable title or DOI to search with.'] };
+    return byIdInPdf({ status: 'none', via: 'the title', merged: null, score: 0, candidates: [], errors: unconfirmed.length ? [] : ['The record has no usable title or DOI to search with.'] });
   }
-  return lookupTitle({ title, authors: input.authors, year: input.year }, title === input.title.trim() ? 'the title' : "the PDF's title");
+  return byIdInPdf(await lookupTitle({ title, authors: input.authors, year: input.year }, title === input.title.trim() ? 'the title' : "the PDF's title"));
 }

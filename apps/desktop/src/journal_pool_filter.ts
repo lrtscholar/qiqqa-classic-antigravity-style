@@ -16,6 +16,40 @@ import { enrichPoolItem, normalizeFieldId } from './journal_pool_state';
 // Pure In-Memory (< 1ms, Zero Network Calls!) Local Pool Filter Engine
 // ============================================================================
 
+interface Prepared {
+  it: JournalWorkItemDto;
+  doi: string;
+  hay: string;
+  /** Word counts of title + abstract (relevance sort). */
+  words: Map<string, number>;
+  authors: string;
+}
+
+/** Per-item work done once per pool item object, not on every keystroke (pool items are replaced, never mutated). */
+const prepared = new WeakMap<JournalWorkItemDto, Prepared>();
+
+function countWords(text: string): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const w of text.toLowerCase().split(/[^a-z0-9]+/)) if (w) m.set(w, (m.get(w) ?? 0) + 1);
+  return m;
+}
+
+function prep(raw: JournalWorkItemDto): Prepared {
+  let p = prepared.get(raw);
+  if (!p) {
+    const it = enrichPoolItem(raw);
+    p = {
+      it,
+      doi: it.doi.toLowerCase(),
+      hay: `${it.title} ${it.authors_display} ${it.venue} ${it.abstract_text} ${it.citekey} ${it.doi}`.toLowerCase(),
+      words: countWords(`${it.title} ${it.abstract_text}`),
+      authors: it.authors_display.toLowerCase(),
+    };
+    prepared.set(raw, p);
+  }
+  return p;
+}
+
 export function filterDownloadedPoolSync(
   st: JournalAlertsPersistedState,
   docs: DocRecord[],
@@ -71,16 +105,20 @@ export function filterDownloadedPoolSync(
   const hasOr = rawParts.includes('or');
   const posTerms = rawParts.filter((p) => !p.startsWith('-') && p !== 'or' && p !== 'and');
 
-  const matches = st.localPool.filter((rawIt) => {
-    const it = enrichPoolItem(rawIt);
-    const doiLower = it.doi.toLowerCase();
+  const normalizedTarget = fieldId !== 'ALL_FIELDS' && fieldId !== 'saved_alerts' ? normalizeFieldId(fieldId) : 'ALL_FIELDS';
+  const matches: Prepared[] = [];
+  for (const rawIt of st.localPool) {
+    const p = prep(rawIt);
+    if (keep(p)) matches.push(p);
+  }
+
+  function keep(p: Prepared): boolean {
+    const it = p.it;
+    const doiLower = p.doi;
     if (dismissedSet.has(doiLower)) return false;
 
     if (rankFilter !== 'ALL' && it.rank !== rankFilter) return false;
-    if (fieldId !== 'ALL_FIELDS' && fieldId !== 'saved_alerts') {
-      const normalizedTarget = normalizeFieldId(fieldId);
-      if (normalizedTarget !== 'ALL_FIELDS' && it.fieldId !== normalizedTarget) return false;
-    }
+    if (normalizedTarget !== 'ALL_FIELDS' && it.fieldId !== normalizedTarget) return false;
     if (alertIssns && alertIssns.size > 0) {
       if (!it.issns.some((i) => alertIssns!.has(i.toUpperCase()))) return false;
     }
@@ -92,12 +130,11 @@ export function filterDownloadedPoolSync(
     if (statusFilter === 'starred' && !starSet.has(doiLower)) return false;
     if (statusFilter === 'in_library' && !libDois.has(doiLower)) return false;
     if (statusFilter === 'watched_authors') {
-      const authText = it.authors_display.toLowerCase();
-      if (!watchedLower.some((w) => authText.includes(w))) return false;
+      if (!watchedLower.some((w) => p.authors.includes(w))) return false;
     }
 
     if (posTerms.length > 0 || excludeTerms.length > 0) {
-      const hay = `${it.title} ${it.authors_display} ${it.venue} ${it.abstract_text} ${it.citekey} ${it.doi}`.toLowerCase();
+      const hay = p.hay;
       if (excludeTerms.some((ex) => hay.includes(ex))) return false;
       if (posTerms.length > 0) {
         const ok = hasOr ? posTerms.some((t) => hay.includes(t)) : posTerms.every((t) => hay.includes(t));
@@ -105,23 +142,30 @@ export function filterDownloadedPoolSync(
       }
     }
     return true;
-  });
+  }
 
   const rankWeight = (r?: JournalRankTier): number =>
     r === 'Nature/Science' ? 3 : r === 'ABDC A*' ? 2 : 1;
 
-  const relevanceScore = (it: JournalWorkItemDto): number => {
+  const posSet = new Set(posTerms);
+  const relevanceScore = (p: Prepared): number => {
+    const it = p.it;
     let sc = rankWeight(it.rank) * 4 + Math.min(15, Math.log1p(it.cited_by_count || 0) * 3);
-    const words = `${it.title} ${it.abstract_text}`.toLowerCase().split(/[^a-z0-9]+/);
-    for (const w of words) {
-      if (libTerms.has(w)) sc += 2.5;
-      if (posTerms.includes(w)) sc += 6;
+    for (const [w, n] of p.words) {
+      if (libTerms.has(w)) sc += 2.5 * n;
+      if (posSet.has(w)) sc += 6 * n;
     }
-    if (watchedLower.some((wa) => it.authors_display.toLowerCase().includes(wa))) sc += 10;
+    if (watchedLower.some((wa) => p.authors.includes(wa))) sc += 10;
     return sc;
   };
 
-  return [...matches].sort((a, b) => {
+  if (sortBy === 'relevance') {
+    // Score once per item, not once per comparison.
+    const scored = matches.map((p) => ({ it: p.it, sc: relevanceScore(p) }));
+    scored.sort((a, b) => b.sc - a.sc);
+    return scored.map((x) => x.it);
+  }
+  return matches.map((p) => p.it).sort((a, b) => {
     if (sortBy === 'is-referenced-by-count') {
       return (b.cited_by_count || 0) - (a.cited_by_count || 0);
     }
@@ -129,9 +173,6 @@ export function filterDownloadedPoolSync(
       const dr = rankWeight(b.rank) - rankWeight(a.rank);
       if (dr !== 0) return dr;
       return (b.cited_by_count || 0) - (a.cited_by_count || 0);
-    }
-    if (sortBy === 'relevance') {
-      return relevanceScore(b) - relevanceScore(a);
     }
     return (b.published_date || String(b.year ?? '')).localeCompare(
       a.published_date || String(a.year ?? '')

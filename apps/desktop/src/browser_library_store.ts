@@ -120,16 +120,19 @@ export async function loadStoredPdf(docId: string): Promise<Uint8Array | null> {
 }
 
 /** For a browser-stored record, loads its PDF into memory once; true when bytes are ready. */
-export async function ensureBrowserPdfBytes(doc: DocRecord): Promise<boolean> {
-  if (doc.localPdfBytes && doc.localPdfBytes.byteLength > 0) return true;
-  if (!doc.browserStoredPdf) return false;
+export type PdfBytesResult = { ok: true } | { ok: false; missing: boolean; reason: string };
+
+/** Loads the record's PDF from this browser; says whether it is gone or could not be read. */
+export async function ensureBrowserPdfBytes(doc: DocRecord): Promise<PdfBytesResult> {
+  if (doc.localPdfBytes && doc.localPdfBytes.byteLength > 0) return { ok: true };
+  if (!doc.browserStoredPdf) return { ok: false, missing: true, reason: 'no PDF is saved for this record' };
   try {
     const bytes = await loadStoredPdf(doc.id);
-    if (!bytes) return false;
+    if (!bytes) return { ok: false, missing: true, reason: 'the saved PDF is no longer in this browser' };
     doc.localPdfBytes = bytes;
-    return true;
-  } catch {
-    return false;
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, missing: false, reason: err instanceof Error ? err.message : String(err) };
   }
 }
 

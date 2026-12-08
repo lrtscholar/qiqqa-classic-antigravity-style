@@ -245,6 +245,24 @@ function titleTokens(t: string): string[] {
     .filter(Boolean);
 }
 
+/** Whether the title's words appear in this order in the text (case, accents and punctuation ignored). */
+export function titleAppearsInText(title: string, text: string): boolean {
+  const t = titleTokens(title);
+  if (t.length < 3) return false;
+  return ` ${titleTokens(text).join(' ')} `.includes(` ${t.join(' ')} `);
+}
+
+/**
+ * A DOI or arXiv id found in a PDF may belong to a paper it cites. Accept the resolved work only
+ * when its title is this PDF's title (or the record's) or is printed on the PDF's first pages.
+ */
+export function confirmsPdf(workTitle: string, ctx: { title: string; pdfTitle?: string; pdfText?: string }): boolean {
+  if (!workTitle.trim()) return false;
+  if (ctx.pdfTitle && titleSimilarity(workTitle, ctx.pdfTitle) >= MATCH_THRESHOLD) return true;
+  if (!isPlaceholder('title', ctx.title) && titleSimilarity(workTitle, ctx.title) >= MATCH_THRESHOLD) return true;
+  return titleAppearsInText(workTitle, ctx.pdfText ?? '');
+}
+
 /** Dice coefficient over word bigrams (words alone for very short titles); 1 means the same title. */
 export function titleSimilarity(a: string, b: string): number {
   const ta = titleTokens(a);

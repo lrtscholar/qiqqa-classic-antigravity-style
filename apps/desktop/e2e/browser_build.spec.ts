@@ -2,7 +2,9 @@ import { boot, expect, runPaletteAction, test } from './fixtures';
 
 /** A one-page PDF whose text holds a DOI, built with correct cross-reference offsets. */
 function pdfWithText(text: string): number[] {
-  const stream = `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`;
+  // One line per '\n'; PDF.js drops text that runs off the page, so keep lines short.
+  const lines = text.split('\n').map((l) => `(${l}) Tj 0 -16 Td`).join(' ');
+  const stream = `BT /F1 12 Tf 72 720 Td ${lines} ET`;
   const objs = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
@@ -49,7 +51,7 @@ test('browser build keeps imported PDFs across reloads and fills details from Cr
     })
   );
   await boot(page);
-  const bytes = pdfWithText('Administrative Science Quarterly doi:10.2307/2393553');
+  const bytes = pdfWithText('Absorptive Capacity: A New Perspective on Learning and Innovation\nAdministrative Science Quarterly doi:10.2307/2393553');
   await page.evaluate((b) => {
     const dt = new DataTransfer();
     dt.items.add(new File([new Uint8Array(b)], 'cohen_levinthal_scan.pdf', { type: 'application/pdf' }));
@@ -113,5 +115,48 @@ test('bookmarklet captures ask before saving and offer the record a look-up', as
   // Configuration offers the bookmarklet in the browser build.
   await page.keyboard.press('Shift+F1');
   await expect(page.locator('#cfg-bookmarklet')).toHaveAttribute('href', /^javascript:/);
+  expect(pageErrors).toEqual([]);
+});
+
+test('a DOI the PDF only cites is offered for review, never applied as a match', async ({ page, pageErrors, externalRequests }) => {
+  void externalRequests;
+  await page.route(/^https:\/\/api\.crossref\.org\/works\/10\.2307%2F2393553/, (route) =>
+    route.fulfill({ contentType: 'application/json', body: JSON.stringify(crossrefWork) })
+  );
+  await page.route(/^https:\/\/api\.openalex\.org\/works\/doi:/, (route) => route.fulfill({ status: 404, body: '{}' }));
+  await page.route(/^https:\/\/api\.(crossref|openalex)\.org\/works\?/, (route) =>
+    route.fulfill({ contentType: 'application/json', body: JSON.stringify({ status: 'ok', message: { items: [] }, results: [] }) })
+  );
+  await boot(page);
+  const bytes = pdfWithText('Knowledge Spillovers in Regional Clusters\nWorking paper. We build on Cohen and Levinthal\n(1990), doi:10.2307/2393553');
+  await page.evaluate((b) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(b)], 'spillovers_wp.pdf', { type: 'application/pdf' }));
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, bytes);
+  await expect(page.locator('#status-toast')).toContainText('saved in this browser');
+  await runPaletteAction(page, 'Library');
+  await page.locator('text=spillovers wp').first().click();
+  await runPaletteAction(page, 'Look up details of the selected record');
+  const dialog = page.locator('#reference-lookup-modal');
+  await expect(dialog.getByRole('status')).toContainText('whose titles do not match this PDF');
+  await expect(dialog).toContainText('Absorptive Capacity');
+  await expect(dialog.getByRole('button', { name: /^Apply \d+ fields?$/ })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'This is the one' }).first()).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});
+
+test('the browser build says plainly when an import could not be saved', async ({ page, pageErrors, externalRequests }) => {
+  void externalRequests;
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'indexedDB', { value: undefined, configurable: true });
+  });
+  await boot(page);
+  await page.evaluate((b) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(b)], 'unsaved.pdf', { type: 'application/pdf' }));
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, pdfWithText('Unsaved paper'));
+  await expect(page.locator('#status-toast')).toContainText('NOT saved in this browser');
   expect(pageErrors).toEqual([]);
 });

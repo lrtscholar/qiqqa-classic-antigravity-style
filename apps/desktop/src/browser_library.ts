@@ -21,7 +21,6 @@ const CHECK_EVERY_MS = 5000;
 let restored = false;
 let lastFingerprint = '';
 let saving: Promise<void> | null = null;
-let again = false;
 let lastErrorAt = 0;
 let askedPersist = false;
 /** Ids this tab has loaded or saved; only these can be deleted by a save from this tab. */
@@ -97,30 +96,40 @@ async function refreshFromOtherTab(deleted: string[]): Promise<void> {
     // Keep unsaved edits of this tab pending; otherwise the merged list is what the browser holds.
     if (!hadUnsaved) lastFingerprint = fingerprint();
     if (state.docs.length !== before || gone.size) shell.renderApp();
-  } catch {
-    // The next save from this tab still writes its own records; nothing is lost.
+  } catch (err) {
+    // This tab's own records still save; only the other tab's changes are not shown yet.
+    setToast(
+      `Another tab changed your library, but this tab could not load the change (${err instanceof Error ? err.message : String(err)}). Reload to see it; nothing was lost.`
+    );
   }
 }
 
 /** Saves when the records differ from the last save (cheap enough to call after any change). */
 export function saveBrowserLibraryIfChanged(): void {
   if (!restored) return;
-  if (fingerprint() === lastFingerprint) return;
+  if (saving || fingerprint() === lastFingerprint) return; // a running save re-checks on the next tick
   void saveBrowserLibraryNow();
 }
 
-export function saveBrowserLibraryNow(): Promise<void> {
-  if (!restored) return Promise.resolve();
-  if (saving) {
-    again = true;
-    return saving;
-  }
+export type BrowserSaveResult = { saved: true } | { saved: false; reason: string };
+
+function notSavedReason(): string {
+  if (status === 'unavailable') return 'this browser cannot store data for Folio Studio';
+  if (status === 'failed') return 'this browser could not open its saved library';
+  return 'the saved library is still loading';
+}
+
+/** Saves now and says whether it worked, so callers never claim a save that did not happen. */
+export function saveBrowserLibraryNow(): Promise<BrowserSaveResult> {
+  if (!restored) return Promise.resolve({ saved: false, reason: notSavedReason() });
+  // A save is running: wait for it, then save again so this caller's changes are included.
+  if (saving) return saving.then(() => saveBrowserLibraryNow());
   const docs = userDocs();
   const current = new Set(docs.map((d) => d.id));
   const deleted = [...knownIds].filter((id) => !current.has(id));
   const snapshot = fingerprint();
-  saving = saveStoredDocs(docs, deleted)
-    .then(async (written) => {
+  const run: Promise<BrowserSaveResult> = saveStoredDocs(docs, deleted)
+    .then(async (written): Promise<BrowserSaveResult> => {
       // Edits made while saving leave the fingerprint stale, so the next check saves them.
       const unchanged = fingerprint() === snapshot;
       for (const id of written) {
@@ -135,20 +144,20 @@ export function saveBrowserLibraryNow(): Promise<void> {
         const kept = await requestPersistentStorage();
         if (!kept) setToast('Saved in this browser. The browser may clear site data when space runs low, so export a backup now and then.');
       }
+      return { saved: true };
     })
-    .catch((err: unknown) => {
+    .catch((err: unknown): BrowserSaveResult => {
+      const reason = err instanceof Error ? err.message : String(err);
       const now = Date.now();
       if (now - lastErrorAt > 30000) {
         lastErrorAt = now;
-        setToast(`Could not save your library in this browser (${err instanceof Error ? err.message : String(err)}). Your changes are still open in this tab.`);
+        setToast(`Could not save your library in this browser (${reason}). Your changes are still open in this tab.`);
       }
+      return { saved: false, reason };
     })
     .finally(() => {
       saving = null;
-      if (again) {
-        again = false;
-        saveBrowserLibraryIfChanged();
-      }
     });
-  return saving;
+  saving = run.then(() => undefined);
+  return run;
 }

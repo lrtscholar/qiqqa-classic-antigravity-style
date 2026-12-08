@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   AUTO_APPLY_THRESHOLD,
+  confirmsPdf,
+  titleAppearsInText,
   bestQueryTitle,
   displayNameToFamilyGiven,
   findArxivIdsInText,
@@ -152,4 +154,15 @@ test('polite parameters reach only the service they are for', () => {
   const bad = validateScholarlyApiSettings({ contactEmail: 'not an email', openAlexApiKey: 'x y', lookupOnImport: 'yes' })!;
   assert.deepEqual(bad, { contactEmail: '', openAlexApiKey: '', lookupOnImport: false });
   assert.equal(validateScholarlyApiSettings([]), null);
+});
+
+test('a DOI found in a PDF counts only when the work it names is this PDF', () => {
+  const title = 'Absorptive Capacity: A New Perspective on Learning and Innovation';
+  const own = 'ABSORPTIVE CAPACITY: A NEW PERSPECTIVE ON\nLEARNING AND INNOVATION\nWesley M. Cohen';
+  const cites = 'Knowledge Spillovers in Regional Clusters\nWe build on Cohen and Levinthal (1990), doi:10.2307/2393553';
+  assert.ok(titleAppearsInText(title, own));
+  assert.ok(confirmsPdf(title, { title: 'scan_0001.pdf', pdfText: own }));
+  assert.ok(confirmsPdf(title, { title: 'scan_0001.pdf', pdfTitle: 'Absorptive capacity: a new perspective on learning and innovation' }));
+  assert.ok(!confirmsPdf(title, { title: 'spillovers_wp.pdf', pdfTitle: 'Knowledge Spillovers in Regional Clusters', pdfText: cites }));
+  assert.ok(!confirmsPdf('', { title: 'x', pdfText: own }));
 });
