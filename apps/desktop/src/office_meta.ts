@@ -50,6 +50,12 @@ export interface MetaAnalysisOutput {
   leaveOneOut: { omittedLabel: string; pooled: number; ciLow: number; ciHigh: number; pValue: number; i2Pct: number; tau2: number }[];
 }
 
+/** True when a row has the numbers its input mode needs (an SE above 0, or two groups of 2+ with SDs). */
+export function isMetaStudyComplete(s: MetaStudyRow): boolean {
+  if (s.inputMode === 'direct') return Number.isFinite(s.yi) && Number.isFinite(s.sei) && s.sei > 0;
+  return s.n1 >= 2 && s.n2 >= 2 && s.sd1 > 0 && s.sd2 > 0 && Number.isFinite(s.m1) && Number.isFinite(s.m2);
+}
+
 export function resolveHedgesGFromRaw(s: MetaStudyRow): { yi: number; sei: number } {
   if (s.inputMode === 'direct') {
     return { yi: s.yi, sei: Math.max(0.001, s.sei) };
@@ -126,7 +132,7 @@ export function runPoolCore(
 
 export function computeMetaAnalysis(state: PrismaStatsState): MetaAnalysisOutput {
   const active = state.metaStudies
-    .filter((s) => s.included)
+    .filter((s) => s.included && isMetaStudyComplete(s))
     .map((s) => {
       const r = resolveHedgesGFromRaw(s);
       return {
@@ -176,6 +182,59 @@ export function computeMetaAnalysis(state: PrismaStatsState): MetaAnalysisOutput
     : [];
 
   return { ...core, eggerIntercept, eggerSe, eggerT, eggerP, leaveOneOut };
+}
+
+// --- Subgroup analysis: pooled estimate per subgroup and the test for subgroup differences ---
+export interface SubgroupResult {
+  name: string;
+  k: number;
+  pooled: number;
+  sePooled: number;
+  ciLow: number;
+  ciHigh: number;
+  i2Pct: number;
+  tau2: number;
+}
+
+export interface SubgroupAnalysisOutput {
+  groups: SubgroupResult[];
+  /** Q_between = Σ w_g (θ_g − θ̄)², w_g = 1/SE_g² (RevMan "Test for subgroup differences"). */
+  qBetween: number;
+  dfBetween: number;
+  pBetween: number;
+  /** I² for subgroup differences, in percent. */
+  i2Between: number;
+}
+
+/**
+ * Pools each subgroup separately (its own τ² under random effects) and tests whether the
+ * subgroup estimates differ. Needs at least two subgroups; returns null otherwise.
+ */
+export function computeSubgroupAnalysis(
+  items: { id: string; label: string; subgroup: string; yi: number; sei: number }[],
+  model: 'random_dl' | 'fixed_iv',
+  nullValue: number
+): SubgroupAnalysisOutput | null {
+  const byName = new Map<string, typeof items>();
+  for (const it of items) {
+    const name = it.subgroup.trim() || 'Unassigned';
+    const list = byName.get(name) ?? [];
+    list.push(it);
+    byName.set(name, list);
+  }
+  if (byName.size < 2) return null;
+  const groups: SubgroupResult[] = [...byName.entries()].map(([name, list]) => {
+    const r = runPoolCore(list, model, nullValue);
+    return { name, k: r.k, pooled: r.pooled, sePooled: r.sePooled, ciLow: r.ciLow, ciHigh: r.ciHigh, i2Pct: r.i2Pct, tau2: r.tau2 };
+  });
+  const w = groups.map((g) => 1 / (g.sePooled * g.sePooled));
+  const sumW = w.reduce((a, b) => a + b, 0);
+  const mean = groups.reduce((a, g, i) => a + w[i] * g.pooled, 0) / sumW;
+  const qBetween = groups.reduce((a, g, i) => a + w[i] * (g.pooled - mean) ** 2, 0);
+  const dfBetween = groups.length - 1;
+  const pBetween = chi2PValue(qBetween, dfBetween);
+  const i2Between = qBetween > dfBetween ? ((qBetween - dfBetween) / qBetween) * 100 : 0;
+  return { groups, qBetween, dfBetween, pBetween, i2Between };
 }
 
 // --- GRIM Granularity Checker (Brown & Heathers 2017) ---

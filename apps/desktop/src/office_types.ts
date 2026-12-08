@@ -8,6 +8,29 @@ export interface AcademicOfficeStatsCtx {
   onOpenDoc: (docId: string, page?: number) => void;
   onExportToMainWord?: (blocks: { heading?: string; body: string }[]) => void;
   onToast: (msg: string) => void;
+  /** The Synthesis Matrix as saved (meta-analysis imports effect sizes typed into it). */
+  getSynthesisMatrix?: () => {
+    columns: { id: string; label: string }[];
+    cells: Record<string, Record<string, { value: string }>>;
+    includedDocIds: string[];
+  };
+  /** Reader highlights of one paper (the Gioia coding matrix links codes to them). */
+  getDocHighlights?: (docId: string) => { id: string; page: number; text: string; tags: string[]; comment: string; semanticLabel: string }[];
+  /** Title/abstract screening counts and exclusion reasons (PRISMA flow sync). */
+  getScreeningSummary?: () => ScreeningSummary | null;
+}
+
+export interface ScreeningSummary {
+  /** Records in the screening pool. */
+  screened: number;
+  included: number;
+  excluded: number;
+  maybe: number;
+  unscreened: number;
+  /** Exclusion reasons with counts, for excluded records that have one. */
+  reasons: { reason: string; count: number }[];
+  /** True when the records are made-up practice records rather than library papers. */
+  practice: boolean;
 }
 // ============================================================================
 // Complete State Interfaces & Persistent Storage (folio_office_stats_lab_v1)
@@ -25,6 +48,15 @@ export interface TrackedChangeItem {
   author: string;
   createdAt: string;
   status: 'pending' | 'accepted' | 'rejected';
+  /**
+   * True for keystroke-level changes recorded while typing. A live insertion is already in the
+   * text; a live deletion has already been removed from it, and `beforeContext`/`afterContext`
+   * hold the same-line text on either side so Reject can put it back and exports can place it.
+   */
+  live?: boolean;
+  afterContext?: string;
+  /** Live changes only: where the change sits in the current text. */
+  offset?: number;
 }
 
 export interface MarginCommentReply {
@@ -204,6 +236,8 @@ export interface MetaStudyRow {
   m2: number;
   sd2: number;
   n2: number;
+  /** Where the numbers came from (for rows imported from the Synthesis Matrix). */
+  source?: string;
 }
 
 export interface AxialCodeRow {
@@ -212,6 +246,16 @@ export interface AxialCodeRow {
   secondOrderTheme: string;
   aggregateDimension: string;
   caseHits: number[]; // counts across 5 cases/sources
+  /** Reader highlights coded to this first-order concept (quotes kept so exports work offline). */
+  evidence?: GioiaEvidence[];
+}
+
+export interface GioiaEvidence {
+  docId: string;
+  highlightId: string;
+  citekey: string;
+  page: number;
+  quote: string;
 }
 
 export interface PrismaStatsState {

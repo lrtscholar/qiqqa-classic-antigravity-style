@@ -1,14 +1,17 @@
 // Academic Writer UI.
 import { localYmdHm } from './date_local';
 import { fitTextareaToLines } from './fit_textarea';
-import { triggerBlobDownload } from './office_download';
+import { triggerBinaryDownload, triggerBlobDownload } from './office_download';
+import { buildWriterDocx, readDocxFile } from './office_docx';
+import { renderWriterBinder } from './office_writer_binder';
+import { renderRrLetterStudio } from './office_writer_rr';
+import { recordLiveEdit, resolveLiveChange } from './office_writer_track';
 import { fmtNum } from './office_math';
 import { SAMPLE_MARK_TEXT, isSampleContent, saveState } from './office_state';
 import type {
   AcademicOfficeStatsCtx,
   CitationStyleId,
   OfficeStatsPersistedState,
-  ReviewerResponseRow,
   TrackedChangeItem,
   WriterModeTab,
   WriterTemplateId,
@@ -21,7 +24,6 @@ import {
   KATEX_PALETTE_GROUPS,
   WRITER_TEMPLATES,
   analyzeAcademicProse,
-  buildRrResponseExports,
   buildWriterFodtXml,
   buildWriterLatex,
   buildWriterTypst,
@@ -34,6 +36,21 @@ import {
 // ============================================================================
 // Sub-Workbench 1 UI: Academic Writer Pro
 // ============================================================================
+
+/** Text the next margin comment is anchored on, captured when "+ Margin Comment" is pressed. */
+let pendingCommentAnchor = '';
+/** Last selection in the manuscript editor, kept across re-renders so comments can anchor on it. */
+let lastEditorSelection = { start: 0, end: 0 };
+
+function anchorFromSelection(body: string, ta: HTMLTextAreaElement | null): string {
+  const start = ta ? ta.selectionStart : lastEditorSelection.start;
+  const end = ta ? ta.selectionEnd : lastEditorSelection.end;
+  if (end > start) return body.slice(start, end).trim().slice(0, 200);
+  // No selection: anchor on the line at the cursor.
+  const ls = body.lastIndexOf('\n', start - 1) + 1;
+  const le = body.indexOf('\n', start);
+  return body.slice(ls, le < 0 ? body.length : le).replace(/^#+\s*/, '').trim().slice(0, 200);
+}
 
 export function renderWriterSubSuite(
   host: HTMLElement,
@@ -75,7 +92,7 @@ export function renderWriterSubSuite(
       </select>
       <button class="aos-btn aos-btn-sm" id="aos-w-apply-tpl" title="Insert the template's section headings">Load Scaffold</button></span>
       <span style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;"><label class="aos-muted" for="aos-w-cstyle">Citation style:</label>
-      <select class="aos-select" id="aos-w-cstyle">
+      <select class="aos-select" id="aos-w-cstyle" title="Built-in formatters for these seven styles. They follow each style's main rules but are not a CSL processor; for any .csl style use Publish → CSL bibliography preview.">
         <option value="apa7" ${w.citationStyle === 'apa7' ? 'selected' : ''}>APA 7th</option>
         <option value="amj" ${w.citationStyle === 'amj' ? 'selected' : ''}>Academy of Management</option>
         <option value="chicago" ${w.citationStyle === 'chicago' ? 'selected' : ''}>Chicago Author-Date</option>
@@ -93,15 +110,16 @@ export function renderWriterSubSuite(
         </button>
         <input class="aos-input" id="aos-w-author" value="${w.currentAuthor}" style="width:145px;" title="Reviewer / Co-Author Name" />
         <button class="aos-btn aos-btn-sm" id="aos-w-snap-diff" title="Compare edits against baseline snapshot & record tracked change">Detect Diff vs Snapshot</button>
-        <button class="aos-btn aos-btn-sm" id="aos-w-add-comment">+ Margin Comment</button>
+        <button class="aos-btn aos-btn-sm" id="aos-w-add-comment" title="Comment on the selected text (Ctrl+Alt+M)">+ Margin Comment</button>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
         <span class="aos-muted">Export:</span>
         <button class="aos-btn aos-btn-sm" data-wexp="fodt">LibreOffice .fodt</button>
-        <button class="aos-btn aos-btn-sm" data-wexp="doc">Word .doc</button>
+        <button class="aos-btn aos-btn-sm" data-wexp="docx" title="Word document with your open comments and pending tracked changes">Word .docx</button>
         <button class="aos-btn aos-btn-sm" data-wexp="tex">LaTeX .tex</button>
         <button class="aos-btn aos-btn-sm" data-wexp="typ">Typst .typ</button>
         <button class="aos-btn aos-btn-sm" data-wexp="md">Markdown .md</button>
+        <label class="aos-btn aos-btn-sm" title="Add the text of a Word .docx file to the end of this manuscript">Import .docx<input type="file" id="aos-w-docx-in" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" style="display:none;" /></label>
         ${ctx.onExportToMainWord ? html`<button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-w-push-word" title="Copy this manuscript into the Word (.docx) editor tab">Copy to Word editor</button>` : ''}
       </div>
     </div>
@@ -206,24 +224,17 @@ export function renderWriterSubSuite(
     rerenderAll();
   });
 
-  // Add margin comment from current selection
+  // Add margin comment: anchor on the selected text (or the line at the cursor) and type it in the composer.
   host.querySelector<HTMLButtonElement>('#aos-w-add-comment')?.addEventListener('click', () => {
-    const ta = host.querySelector<HTMLTextAreaElement>('#aos-w-body-ta');
-    const selected = ta && ta.selectionStart !== ta.selectionEnd
-      ? w.bodyMarkdown.slice(ta.selectionStart, ta.selectionEnd).trim()
-      : w.title.slice(0, 52);
-    w.marginComments.unshift({
-      id: uid('mc'),
-      anchorQuote: selected.slice(0, 80) || 'General Manuscript Note',
-      author: w.currentAuthor,
-      comment: 'Verify construct validity and cross-check table numbers prior to submission.',
-      createdAt: localYmdHm(),
-      resolved: false,
-      replies: [],
-    });
+    pendingCommentAnchor = anchorFromSelection(w.bodyMarkdown, host.querySelector<HTMLTextAreaElement>('#aos-w-body-ta'));
+    if (w.mode !== 'manuscript') w.mode = 'manuscript';
     saveState(state);
-    ctx.onToast('Anchored new reviewer margin comment thread.');
     rerenderAll();
+    requestAnimationFrame(() => {
+      const box = document.querySelector<HTMLTextAreaElement>('#aos-w-mc-new');
+      box?.scrollIntoView({ block: 'nearest' });
+      box?.focus();
+    });
   });
 
   // Manuscript exporters
@@ -235,10 +246,17 @@ export function renderWriterSubSuite(
       if (fmt === 'fodt') {
         triggerBlobDownload(`${slug}.fodt`, buildWriterFodtXml(w, ctx.docs), 'application/vnd.oasis.opendocument.text+xml');
         ctx.onToast('Exported LibreOffice Writer Flat OpenDocument (.fodt)');
-      } else if (fmt === 'doc') {
-        const htmlDoc = html`<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>${w.title}</title></head><body style="font-family:Georgia,serif;line-height:1.8;max-width:760px;margin:32px auto;">${isSample ? html`<p style="color:#b91c1c;font-weight:700;">${SAMPLE_MARK_TEXT}</p>` : ''}<h1>${w.title}</h1><p><strong>${w.authors}</strong><br/><em>${w.affiliation}</em></p><h3>Abstract</h3><p>${w.abstractText}</p><hr/>${rawHtml(renderedPreview.bodyHtml)}<h2>References</h2>${rawHtml(renderedPreview.referencesHtml)}</body></html>`.toString();
-        triggerBlobDownload(`${slug}.doc`, htmlDoc, 'application/msword');
-        ctx.onToast('Exported Word-compatible .doc manuscript');
+      } else if (fmt === 'docx') {
+        const out = buildWriterDocx(w, ctx.docs, isSample ? SAMPLE_MARK_TEXT : '');
+        triggerBinaryDownload(`${slug}.docx`, out.bytes, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+        const extras = [
+          out.comments ? `${out.comments} comment${out.comments === 1 ? '' : 's'}` : '',
+          out.insertions + out.deletions ? `${out.insertions + out.deletions} tracked change${out.insertions + out.deletions === 1 ? '' : 's'}` : '',
+        ].filter(Boolean).join(' and ');
+        ctx.onToast(
+          `Exported Word .docx${extras ? ` with ${extras}` : ''}.` +
+            (out.unplaced ? ` ${out.unplaced} comment or change no longer matches the text, so it is attached to the title or left out.` : '')
+        );
       } else if (fmt === 'tex') {
         triggerBlobDownload(`${slug}.tex`, `${isSample ? `% ${SAMPLE_MARK_TEXT}\n` : ''}${buildWriterLatex(w, ctx.docs)}`, 'application/x-tex');
         ctx.onToast('Exported journal-formatted LaTeX (.tex)');
@@ -251,6 +269,32 @@ export function renderWriterSubSuite(
         ctx.onToast('Exported Markdown (.md) manuscript');
       }
     });
+  });
+
+  host.querySelector<HTMLInputElement>('#aos-w-docx-in')?.addEventListener('change', async (ev) => {
+    const input = ev.target as HTMLInputElement;
+    const f = input.files?.[0];
+    input.value = '';
+    if (!f) return;
+    try {
+      const imp = await readDocxFile(new Uint8Array(await f.arrayBuffer()));
+      if (!imp.markdown.trim() && !imp.title) {
+        ctx.onToast(`${f.name} has no text paragraphs to import.`);
+        return;
+      }
+      const wasEmpty = !w.bodyMarkdown.trim();
+      if (wasEmpty && imp.title) w.title = imp.title;
+      const added = imp.title && !wasEmpty ? `# ${imp.title}\n\n${imp.markdown}` : imp.markdown;
+      const next = wasEmpty ? added : `${w.bodyMarkdown.replace(/\s*$/, '')}\n\n${added}\n`;
+      if (w.trackChangesEnabled) recordLiveEdit(w.trackedChanges, w.bodyMarkdown, next, w.currentAuthor, localYmdHm(), () => uid('tc'));
+      w.bodyMarkdown = next;
+      if (!w.trackChangesEnabled) w.baselineSnapshot = next;
+      saveState(state);
+      ctx.onToast(`Imported ${imp.paragraphs} paragraph${imp.paragraphs === 1 ? '' : 's'} from ${f.name}${wasEmpty ? '' : ' at the end of the manuscript'}.`);
+      rerenderAll();
+    } catch (err) {
+      ctx.onToast(`Could not import ${f.name}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   });
 
   host.querySelector<HTMLButtonElement>('#aos-w-push-word')?.addEventListener('click', () => {
@@ -278,150 +322,7 @@ export function renderWriterSubSuite(
 
   // --- Sub-view A: R&R Point-by-Point Letter Builder ---
   if (w.mode === 'rr_letter') {
-    setHtml(stage, html`
-      <div class="aos-card">
-        <div class="aos-card-title">
-          <span>Response-to-Reviewers (R&amp;R) Point-by-Point Letter Studio</span>
-          <div style="display:flex;gap:5px;flex-wrap:wrap;">
-            <button class="aos-btn aos-btn-sm" id="aos-rr-add">+ Add Reviewer Point</button>
-            <button class="aos-btn aos-btn-sm" data-rrexp="fodt">Export R&amp;R .fodt</button>
-            <button class="aos-btn aos-btn-sm" data-rrexp="html">Export R&amp;R .html</button>
-            <button class="aos-btn aos-btn-sm" data-rrexp="md">Export R&amp;R .md</button>
-            <button class="aos-btn aos-btn-sm" data-rrexp="tex">Export R&amp;R .tex</button>
-          </div>
-        </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-bottom:8px;">
-          <label>Manuscript ID<br/><input class="aos-input" style="width:100%" id="aos-rr-msid" value="${w.rrManuscriptId}"/></label>
-          <label>Journal<br/><input class="aos-input" style="width:100%" id="aos-rr-jnl" value="${w.rrJournalName}"/></label>
-          <label>Action Editor<br/><input class="aos-input" style="width:100%" id="aos-rr-ed" value="${w.rrEditorName}"/></label>
-          <label>Revision Round<br/><input class="aos-input" style="width:100%" id="aos-rr-rnd" value="${w.rrRound}"/></label>
-        </div>
-        <label>Opening Cover Note to Editor &amp; Reviewers<br/>
-          <textarea class="aos-textarea" id="aos-rr-intro" rows="2" style="width:100%">${w.rrIntroNote}</textarea>
-        </label>
-      </div>
-
-      <div style="display:flex;flex-direction:column;gap:10px;">
-        ${w.rrRows
-          .map(
-            (r, idx) => html`
-          <div class="aos-card" style="margin-bottom:0;">
-            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
-              <input class="aos-input" style="width:72px;font-weight:700;" data-rr-idx="${idx}" data-rr-field="code" value="${r.code}" />
-              <select class="aos-select" data-rr-idx="${idx}" data-rr-field="reviewer">
-                ${(['Editor', 'Reviewer #1', 'Reviewer #2', 'Reviewer #3'] as const)
-                  .map((rv) => html`<option value="${rv}" ${r.reviewer === rv ? 'selected' : ''}>${rv}</option>`)
-                  }
-              </select>
-              <select class="aos-select" data-rr-idx="${idx}" data-rr-field="priority">
-                ${(['Critical', 'Major', 'Minor'] as const)
-                  .map((pr) => html`<option value="${pr}" ${r.priority === pr ? 'selected' : ''}>${pr}</option>`)
-                  }
-              </select>
-              <select class="aos-select" data-rr-idx="${idx}" data-rr-field="status">
-                ${(['Addressed', 'Partial', 'Pending'] as const)
-                  .map((st) => html`<option value="${st}" ${r.status === st ? 'selected' : ''}>${st}</option>`)
-                  }
-              </select>
-              <input class="aos-input" style="width:170px;" placeholder="Location (e.g. Sec 3.2, p.14)" data-rr-idx="${idx}" data-rr-field="manuscriptLocation" value="${r.manuscriptLocation}" />
-              <span class="aos-badge ${r.status === 'Addressed' ? 'aos-badge-ok' : r.status === 'Partial' ? 'aos-badge-warn' : 'aos-badge-err'}">${r.status}</span>
-              <span style="flex:1"></span>
-              <button class="aos-btn aos-btn-sm" data-rr-polite="${idx}" title="Insert diplomatic scholarly response stem">+ Diplomatic Stem</button>
-              <button class="aos-btn aos-btn-sm" data-rr-del="${idx}">Remove</button>
-            </div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:8px;">
-              <label class="aos-muted">Reviewer Comment<br/>
-                <textarea class="aos-textarea" rows="3" style="width:100%" data-rr-idx="${idx}" data-rr-field="comment">${r.comment}</textarea>
-              </label>
-              <label class="aos-muted">Author Diplomatic Response<br/>
-                <textarea class="aos-textarea" rows="3" style="width:100%" data-rr-idx="${idx}" data-rr-field="response">${r.response}</textarea>
-              </label>
-              <label class="aos-muted">Revised Manuscript Excerpt<br/>
-                <textarea class="aos-textarea" rows="3" style="width:100%" data-rr-idx="${idx}" data-rr-field="revisedExcerpt">${r.revisedExcerpt}</textarea>
-              </label>
-            </div>
-          </div>`
-          )
-          }
-      </div>
-    `);
-
-    stage.querySelector<HTMLInputElement>('#aos-rr-msid')?.addEventListener('change', (e) => { w.rrManuscriptId = (e.target as HTMLInputElement).value; saveState(state); });
-    stage.querySelector<HTMLInputElement>('#aos-rr-jnl')?.addEventListener('change', (e) => { w.rrJournalName = (e.target as HTMLInputElement).value; saveState(state); });
-    stage.querySelector<HTMLInputElement>('#aos-rr-ed')?.addEventListener('change', (e) => { w.rrEditorName = (e.target as HTMLInputElement).value; saveState(state); });
-    stage.querySelector<HTMLInputElement>('#aos-rr-rnd')?.addEventListener('change', (e) => { w.rrRound = (e.target as HTMLInputElement).value; saveState(state); });
-    stage.querySelector<HTMLTextAreaElement>('#aos-rr-intro')?.addEventListener('change', (e) => { w.rrIntroNote = (e.target as HTMLTextAreaElement).value; saveState(state); });
-
-    stage.querySelector<HTMLButtonElement>('#aos-rr-add')?.addEventListener('click', () => {
-      const n = w.rrRows.length + 1;
-      w.rrRows.push({
-        id: uid('rr'),
-        reviewer: 'Reviewer #3',
-        code: `R3.${n}`,
-        priority: 'Major',
-        comment: 'Clarify subgroup robustness and potential attrition.',
-        response: 'We thank Reviewer #3 for this suggestion and have added Subgroup Table A4.',
-        revisedExcerpt: 'Across all industry subsamples, estimates remain statistically significant (p < .01).',
-        manuscriptLocation: 'Appendix A4, p. 31',
-        status: 'Pending',
-      });
-      saveState(state);
-      rerenderAll();
-    });
-
-    stage.querySelectorAll<HTMLElement>('[data-rr-field]').forEach((el) => {
-      el.addEventListener('change', () => {
-        const idx = Number(el.dataset.rrIdx);
-        const field = el.dataset.rrField as keyof ReviewerResponseRow | undefined;
-        const row = w.rrRows[idx];
-        if (!row || !field) return;
-        const val = (el as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement).value;
-        if (field === 'reviewer') row.reviewer = val as ReviewerResponseRow['reviewer'];
-        else if (field === 'priority') row.priority = val as ReviewerResponseRow['priority'];
-        else if (field === 'status') {
-          row.status = val as ReviewerResponseRow['status'];
-          saveState(state);
-          rerenderAll();
-          return;
-        } else if (field === 'code') row.code = val;
-        else if (field === 'comment') row.comment = val;
-        else if (field === 'response') row.response = val;
-        else if (field === 'revisedExcerpt') row.revisedExcerpt = val;
-        else if (field === 'manuscriptLocation') row.manuscriptLocation = val;
-        saveState(state);
-      });
-    });
-
-    stage.querySelectorAll<HTMLButtonElement>('[data-rr-polite]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = Number(btn.dataset.rrPolite);
-        const row = w.rrRows[idx];
-        if (!row) return;
-        const phrases = ACADEMIC_PHRASEBANK[7].phrases;
-        const pick = phrases[idx % phrases.length];
-        row.response = `${pick} ${row.response}`.trim();
-        saveState(state);
-        rerenderAll();
-      });
-    });
-
-    stage.querySelectorAll<HTMLButtonElement>('[data-rr-del]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = Number(btn.dataset.rrDel);
-        w.rrRows.splice(idx, 1);
-        saveState(state);
-        rerenderAll();
-      });
-    });
-
-    stage.querySelectorAll<HTMLButtonElement>('[data-rrexp]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const fmt = btn.dataset.rrexp as 'md' | 'html' | 'tex' | 'fodt';
-        const out = buildRrResponseExports(w, fmt);
-        triggerBlobDownload(`RR_${w.rrManuscriptId.replace(/[^A-Za-z0-9_-]/g, '_')}.${fmt}`, out);
-        ctx.onToast(`Exported Point-by-Point R&R Letter (.${fmt})`);
-      });
-    });
+    renderRrLetterStudio(stage, state, ctx, rerenderAll);
     return;
   }
 
@@ -456,6 +357,7 @@ export function renderWriterSubSuite(
   setHtml(stage, html`
     <div class="aos-grid-2">
       <div>
+        <div id="aos-w-binder"></div>
         <div class="aos-card">
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
             <label style="grid-column:1 / -1;">Manuscript Title<br/>
@@ -622,6 +524,13 @@ export function renderWriterSubSuite(
           <div class="aos-card-title">
             <span>Reviewer Margin Comments (${openComments.length} open)</span>
           </div>
+          <div style="display:flex;flex-direction:column;gap:4px;margin-bottom:8px;">
+            <div class="aos-muted" id="aos-w-mc-anchor">${pendingCommentAnchor ? html`Commenting on: &ldquo;${pendingCommentAnchor.slice(0, 80)}${pendingCommentAnchor.length > 80 ? '…' : ''}&rdquo;` : 'Select text in the manuscript, then write your comment here.'}</div>
+            <textarea class="aos-textarea" id="aos-w-mc-new" rows="2" style="width:100%;" placeholder="Write a comment…" aria-label="New margin comment"></textarea>
+            <div style="display:flex;gap:4px;justify-content:flex-end;">
+              <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-w-mc-post">Add comment</button>
+            </div>
+          </div>
           <div style="display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;">
             ${w.marginComments
               .map(
@@ -629,7 +538,10 @@ export function renderWriterSubSuite(
               <div style="border:1px solid rgba(128,128,128,0.24);border-radius:6px;padding:7px 9px;opacity:${mc.resolved ? '0.62' : '1'};">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
                   <strong>${mc.author}</strong>
-                  <button class="aos-btn aos-btn-sm" data-mc-toggle="${mc.id}">${mc.resolved ? 'Reopen' : 'Resolve'}</button>
+                  <span style="display:flex;gap:4px;">
+                    <button class="aos-btn aos-btn-sm" data-mc-toggle="${mc.id}">${mc.resolved ? 'Reopen' : 'Resolve'}</button>
+                    <button class="aos-btn aos-btn-sm" data-mc-del="${mc.id}" aria-label="Delete this comment thread">Delete</button>
+                  </span>
                 </div>
                 <div class="aos-muted" style="font-style:italic;margin:3px 0;">&ldquo;${mc.anchorQuote}&rdquo;</div>
                 <div style="margin-bottom:5px;">${mc.comment}</div>
@@ -654,33 +566,71 @@ export function renderWriterSubSuite(
 
   // Wire manuscript inputs
   const bodyTa = stage.querySelector<HTMLTextAreaElement>('#aos-w-body-ta');
-  const insertAtCursor = (snippet: string) => {
-    if (!bodyTa) {
-      w.bodyMarkdown += `\n${snippet}`;
-    } else {
-      const start = bodyTa.selectionStart ?? w.bodyMarkdown.length;
-      const end = bodyTa.selectionEnd ?? start;
-      w.bodyMarkdown = w.bodyMarkdown.slice(0, start) + snippet + w.bodyMarkdown.slice(end);
-    }
+  /** Replaces the manuscript text, recording tracked changes when Track Changes is on. */
+  const setBody = (next: string) => {
     if (w.trackChangesEnabled) {
-      w.trackedChanges.unshift({
-        id: uid('tc'),
-        kind: 'insert',
-        text: snippet.trim().slice(0, 100),
-        beforeContext: 'Inserted in editor',
-        author: w.currentAuthor,
-        createdAt: localYmdHm(),
-        status: 'pending',
-      });
+      recordLiveEdit(w.trackedChanges, w.bodyMarkdown, next, w.currentAuthor, localYmdHm(), () => uid('tc'));
     }
+    w.bodyMarkdown = next;
     saveState(state);
     rerenderAll();
   };
+  const insertAtCursor = (snippet: string) => {
+    const start = bodyTa ? bodyTa.selectionStart : w.bodyMarkdown.length;
+    const end = bodyTa ? bodyTa.selectionEnd : start;
+    lastEditorSelection = { start: start + snippet.length, end: start + snippet.length };
+    setBody(w.bodyMarkdown.slice(0, start) + snippet + w.bodyMarkdown.slice(end));
+  };
 
   bodyTa?.addEventListener('input', () => {
+    if (w.trackChangesEnabled) {
+      recordLiveEdit(w.trackedChanges, w.bodyMarkdown, bodyTa.value, w.currentAuthor, localYmdHm(), () => uid('tc'));
+    }
     w.bodyMarkdown = bodyTa.value;
     saveState(state);
   });
+  const rememberSelection = () => {
+    if (bodyTa) lastEditorSelection = { start: bodyTa.selectionStart, end: bodyTa.selectionEnd };
+  };
+  bodyTa?.addEventListener('select', rememberSelection);
+  bodyTa?.addEventListener('keyup', rememberSelection);
+  bodyTa?.addEventListener('mouseup', rememberSelection);
+  bodyTa?.addEventListener('keydown', (e) => {
+    if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'm') {
+      e.preventDefault();
+      rememberSelection();
+      host.querySelector<HTMLButtonElement>('#aos-w-add-comment')?.click();
+    }
+  });
+  if (bodyTa) {
+    bodyTa.setSelectionRange(lastEditorSelection.start, lastEditorSelection.end);
+  }
+
+  // Binder: outline with word counts, jump, and section moves.
+  const binderHost = stage.querySelector<HTMLElement>('#aos-w-binder');
+  if (binderHost) {
+    renderWriterBinder(
+      binderHost,
+      {
+        getBody: () => w.bodyMarkdown,
+        setBody: (md, note) => {
+          setBody(md);
+          ctx.onToast(note);
+        },
+        jumpTo: (start, end) => {
+          if (!bodyTa) return;
+          bodyTa.focus();
+          bodyTa.setSelectionRange(start, end);
+          lastEditorSelection = { start, end };
+          // Scroll the heading into view: measure the text above it with a hidden mirror line count.
+          const linesAbove = w.bodyMarkdown.slice(0, start).split('\n').length - 1;
+          const lh = parseFloat(getComputedStyle(bodyTa).lineHeight) || 20;
+          bodyTa.scrollTop = Math.max(0, linesAbove * lh - lh * 2);
+        },
+      },
+      w.targetWords
+    );
+  }
   bodyTa?.addEventListener('blur', () => rerenderAll());
 
   stage.querySelector<HTMLInputElement>('#aos-w-title')?.addEventListener('change', (e) => { w.title = (e.target as HTMLInputElement).value; saveState(state); });
@@ -766,6 +716,11 @@ export function renderWriterSubSuite(
 
   // Track changes actions
   const applyTcDecision = (tc: TrackedChangeItem, decision: 'accept' | 'reject') => {
+    if (tc.live) {
+      w.bodyMarkdown = resolveLiveChange(w.trackedChanges, tc, decision, w.bodyMarkdown);
+      w.baselineSnapshot = w.bodyMarkdown;
+      return;
+    }
     tc.status = decision === 'accept' ? 'accepted' : 'rejected';
     if (tc.kind === 'insert' && decision === 'reject') {
       w.bodyMarkdown = w.bodyMarkdown.replace(tc.text, '');
@@ -834,6 +789,48 @@ export function renderWriterSubSuite(
     });
     saveState(state);
     rerenderAll();
+  });
+
+  // New margin comment from the composer.
+  const postComment = () => {
+    const box = stage.querySelector<HTMLTextAreaElement>('#aos-w-mc-new');
+    const text = box?.value.trim() ?? '';
+    if (!text) {
+      ctx.onToast('Write the comment first.');
+      box?.focus();
+      return;
+    }
+    const anchor = pendingCommentAnchor || anchorFromSelection(w.bodyMarkdown, null);
+    w.marginComments.unshift({
+      id: uid('mc'),
+      anchorQuote: anchor.slice(0, 200) || w.title.slice(0, 80),
+      author: w.currentAuthor,
+      comment: text,
+      createdAt: localYmdHm(),
+      resolved: false,
+      replies: [],
+    });
+    pendingCommentAnchor = '';
+    saveState(state);
+    ctx.onToast('Added the comment.');
+    rerenderAll();
+  };
+  stage.querySelector<HTMLButtonElement>('#aos-w-mc-post')?.addEventListener('click', postComment);
+  stage.querySelector<HTMLTextAreaElement>('#aos-w-mc-new')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      postComment();
+    }
+  });
+  stage.querySelectorAll<HTMLButtonElement>('[data-mc-del]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const i = w.marginComments.findIndex((m) => m.id === btn.dataset.mcDel);
+      if (i < 0) return;
+      const [removed] = w.marginComments.splice(i, 1);
+      saveState(state);
+      rerenderAll();
+      ctx.onToast(`Deleted the comment by ${removed.author}.`);
+    });
   });
 
   // Margin comments resolve & reply

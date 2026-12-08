@@ -369,11 +369,13 @@ impl StudioEngine {
         }
         let decisions = self.store.list_review_decisions(&project_id)?;
         let mut dec_map: HashMap<String, i8> = HashMap::new();
+        let mut reason_map: HashMap<String, String> = HashMap::new();
         let mut sorted_dec = decisions.clone();
         sorted_dec.sort_by_key(|d| d.decided_at_ms.unwrap_or(0));
         let mut consecutive_excludes = 0usize;
         for d in &sorted_dec {
             dec_map.insert(d.doc_id.clone(), d.decision);
+            reason_map.insert(d.doc_id.clone(), d.reason.clone());
             if d.decision == -1 {
                 consecutive_excludes += 1;
             } else if d.decision == 1 {
@@ -381,9 +383,14 @@ impl StudioEngine {
             }
         }
 
-        let labels: Vec<i8> = docs
+        let decisions_by_doc: Vec<i8> = docs
             .iter()
             .map(|d| *dec_map.get(&d.id).unwrap_or(&0))
+            .collect();
+        // "Maybe" (2) records are undecided: the model neither learns from nor re-ranks them.
+        let labels: Vec<i8> = decisions_by_doc
+            .iter()
+            .map(|&d| if d == 1 || d == -1 { d } else { 0 })
             .collect();
         let model = if model_preset == "naive_bayes" {
             ScreeningModel::NaiveBayesTfIdf
@@ -404,7 +411,7 @@ impl StudioEngine {
 
         let mut items = Vec::with_capacity(docs.len());
         for (i, d) in docs.iter().enumerate() {
-            let decision = labels[i];
+            let decision = decisions_by_doc[i];
             let raw_score = *score_by_idx.get(&i).unwrap_or(&0.5);
             // Map linear margin cleanly to [0.05, 0.99] probability-style display score
             let prob = if (0.0..=1.0).contains(&raw_score) {
@@ -421,6 +428,7 @@ impl StudioEngine {
                 abstract_text: d.abstract_text.clone(),
                 score: prob,
                 decision,
+                reason: reason_map.get(&d.id).cloned().unwrap_or_default(),
             });
         }
 
@@ -445,6 +453,32 @@ impl StudioEngine {
         predicted_score: f32,
         model_preset: &str,
     ) -> Result<ScreeningQueueView> {
+        self.record_screening_decision_with_reason(
+            library_id,
+            doc_id,
+            decision,
+            predicted_score,
+            model_preset,
+            "",
+        )
+    }
+
+    /// Like [`Self::record_screening_decision`], also accepting Maybe (`2`) and storing an
+    /// exclusion reason (Covidence/Rayyan style) with the decision.
+    pub fn record_screening_decision_with_reason(
+        &mut self,
+        library_id: &str,
+        doc_id: &str,
+        decision: i8,
+        predicted_score: f32,
+        model_preset: &str,
+        reason: &str,
+    ) -> Result<ScreeningQueueView> {
+        if !matches!(decision, -1..=2) {
+            return Err(AppError::InvalidInput(format!(
+                "unknown screening decision {decision}"
+            )));
+        }
         let project_id = format!("review-{library_id}");
         self.store
             .upsert_review_project(&folio_model::ReviewProject {
@@ -460,7 +494,7 @@ impl StudioEngine {
             decision,
             predicted_score,
             decided_at_ms: Some(now_ms()),
-            reason: String::new(),
+            reason: reason.chars().take(200).collect(),
         };
         self.store.upsert_review_decision(&dec)?;
         let _ = self.append_op(

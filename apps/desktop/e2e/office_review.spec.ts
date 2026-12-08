@@ -1,0 +1,133 @@
+import { boot, expect, runPaletteAction, test } from './fixtures';
+
+// Domain 9 (Writer, Calc, Impress) and Domain 10 (screening, meta-analysis, Gioia) parity checks
+// in the rendered app: real .docx/.xlsx files, live track changes, binder, honest defaults.
+
+test('Writer: binder, comment composer, live track changes and a real .docx', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Writer Pro');
+  const binder = page.locator('.aos-binder');
+  await expect(binder).toBeVisible();
+  const sections = binder.locator('[data-binder-idx]');
+  expect(await sections.count()).toBeGreaterThan(1);
+
+  // A margin comment starts empty and is only added once the user writes it.
+  const ta = page.locator('#aos-w-body-ta');
+  await ta.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 12));
+  await page.locator('#aos-w-add-comment').click();
+  const box = page.locator('#aos-w-mc-new');
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue('');
+  await page.locator('#aos-w-mc-post').click();
+  await expect(page.locator('body')).toContainText(/Write the comment first/);
+  await box.fill('Which sample is this?');
+  await page.locator('#aos-w-mc-post').click();
+  await expect(page.getByText('Which sample is this?')).toBeVisible();
+
+  // Track Changes ON: typing records one insertion.
+  const tcBtn = page.locator('#aos-w-toggle-tc');
+  if (!/ON/.test((await tcBtn.textContent()) ?? '')) await tcBtn.click();
+  await page.locator('#aos-w-body-ta').click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(' Added by test');
+  await page.locator('#aos-w-title').click();
+  await expect(page.locator('#aos-tc-accept-all')).toBeVisible();
+  await expect(page.locator('.aos-ins', { hasText: 'Added by test' }).first()).toBeVisible();
+
+  const dl = page.waitForEvent('download');
+  await page.locator('[data-wexp="docx"]').click();
+  const file = await dl;
+  expect(file.suggestedFilename()).toMatch(/\.docx$/);
+  const stream = await file.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const c of stream) chunks.push(c as Buffer);
+  const bytes = Buffer.concat(chunks);
+  expect(bytes.subarray(0, 2).toString()).toBe('PK');
+  expect(bytes.includes(Buffer.from('word/comments.xml'))).toBe(true);
+  expect(pageErrors).toEqual([]);
+});
+
+test('R&R: a new reviewer point starts blank', async ({ page }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Writer Pro');
+  await page.locator('[data-wmode="rr_letter"]').click();
+  const before = await page.locator('[data-rr-field="comment"]').count();
+  await page.locator('#aos-rr-add').click();
+  const comments = page.locator('[data-rr-field="comment"]');
+  await expect(comments).toHaveCount(before + 1);
+  await expect(comments.last()).toHaveValue('');
+  await expect(page.locator('[data-rr-field="response"]').last()).toHaveValue('');
+});
+
+test('Calc: exports a real .xlsx', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Calc');
+  const dl = page.waitForEvent('download');
+  await page.locator('#aos-c-exp-xlsx').click();
+  const file = await dl;
+  expect(file.suggestedFilename()).toMatch(/\.xlsx$/);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Meta-analysis: blank study rows, subgroups and Q between, figure to a new slide', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'PRISMA');
+  await page.locator('[data-ptab="meta_analysis"]').click();
+  const rows = page.locator('[data-ms-lbl]');
+  const n = await rows.count();
+  await page.locator('#aos-m-add').click();
+  await expect(rows).toHaveCount(n + 1);
+  await expect(rows.last()).toHaveValue('');
+  await expect(page.locator('[data-ms-inc]').last()).not.toBeChecked();
+
+  // Two subgroups give a test for subgroup differences.
+  const subs = page.locator('[data-ms-sub]');
+  const included = await page.locator('[data-ms-inc]:checked').count();
+  if (included >= 2) {
+    await subs.nth(0).fill('Europe');
+    await subs.nth(0).press('Tab');
+    await page.locator('[data-ms-sub]').nth(1).fill('Asia');
+    await page.locator('[data-ms-sub]').nth(1).press('Tab');
+    await expect(page.locator('#aos-m-qbetween')).toContainText(/between = [\d.]+, df = \d+, p/);
+  }
+
+  // Import from the Synthesis Matrix never invents numbers: with no typed effect sizes nothing is added.
+  const count = await page.locator('[data-ms-lbl]').count();
+  await page.locator('#aos-m-import-vault').click();
+  await expect(page.locator('[data-ms-lbl]')).toHaveCount(count);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Gioia: a new code is blank and quotes can be opened', async ({ page }) => {
+  await boot(page);
+  await runPaletteAction(page, 'PRISMA');
+  await page.locator('[data-ptab="statcheck_power"]').click();
+  const concepts = page.locator('[data-ax-f="firstOrderConcept"]');
+  const n = await concepts.count();
+  await page.locator('#aos-ax-add').click();
+  await expect(concepts).toHaveCount(n + 1);
+  await expect(concepts.last()).toHaveValue('');
+  await expect(page.locator('#aos-ax-evidence')).toBeVisible();
+  const hits = page.locator(`[data-ax-hit^="${n}:"]`);
+  for (let i = 0; i < (await hits.count()); i++) await expect(hits.nth(i)).toHaveValue('0');
+});
+
+test('Screening: Maybe, exclusion reasons by key, and undo', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Open Systematic Review (ELAS)');
+  const card = page.locator('#screening-card');
+  await expect(card).toBeVisible();
+  const title = async () => (await card.locator('h2').textContent()) ?? '';
+  const first = await title();
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('m');
+  await expect(page.getByText(/Maybe pile \(1\)/)).toBeVisible();
+  const second = await title();
+  expect(second).not.toBe(first);
+  await page.keyboard.press('1');
+  await expect(page.getByText(/Wrong population: 1/)).toBeVisible();
+  await page.keyboard.press('u');
+  await expect(page.getByText(/Wrong population: 1/)).toHaveCount(0);
+  expect(await title()).toBe(second);
+  expect(pageErrors).toEqual([]);
+});

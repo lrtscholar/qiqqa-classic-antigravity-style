@@ -1,0 +1,248 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { buildZip, crc32, readZip } from '../../src/ooxml_zip';
+import { buildWriterDocx, docxXmlToMarkdown, readDocxFile } from '../../src/office_docx';
+import { buildCalcXlsx, parseXlsxSheetXml, readXlsxFile, toExcelFormula } from '../../src/office_xlsx';
+import { diffSpan, recordLiveEdit, resolveLiveChange } from '../../src/office_writer_track';
+import { moveSection, moveSectionTo, parseOutline } from '../../src/office_writer_binder';
+import { parseEffectSizeText, planMatrixImport } from '../../src/meta_import';
+import { computeSubgroupAnalysis, isMetaStudyComplete } from '../../src/office_meta';
+import { screeningCsv, screeningKeyAction, summarizeScreening } from '../../src/screening_core';
+import { syncPrismaFromScreening } from '../../src/office_prisma';
+import { buildGioiaMarkdown, countEvidenceByPaper, highlightCodedTo, linkTaggedHighlights } from '../../src/office_gioia';
+import { pushFigureToSlides } from '../../src/office_figure_push';
+import { createDefaultState } from '../../src/office_state';
+import type { CalcState, MetaStudyRow, PrismaCounts, TrackedChangeItem, WriterState } from '../../src/office_types';
+import type { ScreeningDoc } from '../../src/bridge';
+
+const close = (a: number, b: number, tol = 1e-6) => assert.ok(Math.abs(a - b) < tol, `${a} ≉ ${b}`);
+
+test('CRC-32 matches the standard check value', () => {
+  assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
+});
+
+test('ZIP writer output reads back entry for entry', async () => {
+  const zip = buildZip([{ name: 'a.txt', data: 'hello' }, { name: 'dir/ü.xml', data: '<x/>' }]);
+  const back = await readZip(zip);
+  assert.equal(new TextDecoder().decode(back.get('a.txt')), 'hello');
+  assert.equal(new TextDecoder().decode(back.get('dir/ü.xml')), '<x/>');
+});
+
+function writer(over: Partial<WriterState> = {}): WriterState {
+  const w = structuredClone(createDefaultState([]).writer);
+  return Object.assign(w, { trackedChanges: [], marginComments: [], ...over });
+}
+
+test('.docx export carries headings, comments and tracked changes, and imports back', async () => {
+  const w = writer({
+    title: 'Trust & Teams',
+    bodyMarkdown: '# Introduction\n\nTeams **trust** leaders [@bloom2013management].\n\n## Method\n\nWe sampled firms.',
+    marginComments: [{ id: 'c1', anchorQuote: 'We sampled firms', author: 'Ana Ruiz', comment: 'How many?', createdAt: '2026-12-08 09:00', resolved: false, replies: [] }],
+    trackedChanges: [
+      { id: 't1', kind: 'insert', text: 'leaders', beforeContext: '', author: 'Ana', createdAt: '2026-12-08 09:00', status: 'pending' },
+      { id: 't2', kind: 'delete', text: 'many ', beforeContext: 'We sampled ', afterContext: 'firms.', author: 'Ana', createdAt: '2026-12-08 09:01', status: 'pending', live: true, offset: 0 },
+    ],
+  });
+  const out = buildWriterDocx(w, []);
+  assert.equal(out.comments, 1);
+  assert.equal(out.insertions, 1);
+  assert.equal(out.deletions, 1);
+  assert.equal(out.unplaced, 0);
+  const files = await readZip(out.bytes);
+  const doc = new TextDecoder().decode(files.get('word/document.xml'));
+  assert.match(doc, /<w:pStyle w:val="Heading1"\/>.*Introduction/);
+  assert.match(doc, /<w:ins [^>]*w:author="Ana"[^>]*>.*leaders/);
+  assert.match(doc, /<w:delText xml:space="preserve">many <\/w:delText>/);
+  assert.match(doc, /<w:commentRangeStart w:id="0"\/>/);
+  assert.match(doc, /Bloom et al\., 2013/);
+  assert.match(new TextDecoder().decode(files.get('word/comments.xml')), /How many\?/);
+  const imp = await readDocxFile(out.bytes);
+  assert.equal(imp.title, 'Trust & Teams');
+  assert.match(imp.markdown, /^# Abstract|# Introduction/m);
+  assert.match(imp.markdown, /## Method/);
+  assert.doesNotMatch(imp.markdown, /many/, 'deleted text is not imported');
+});
+
+test('docx import maps Word heading and quote styles to markdown', () => {
+  const xml = '<w:body><w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Results</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val="Quote"/></w:pPr><w:r><w:t>A &amp; B</w:t></w:r></w:p><w:p/></w:body>';
+  const r = docxXmlToMarkdown(xml);
+  assert.equal(r.markdown, '## Results\n\n> A & B');
+  assert.equal(r.paragraphs, 2);
+});
+
+function calc(cells: Record<string, string>): CalcState {
+  return { ...structuredClone(createDefaultState([]).calc), cells, rowCount: 4, colCount: 3, sheetName: 'Data' };
+}
+
+test('.xlsx export keeps Excel formulas and values; Calc-only functions become values', async () => {
+  const c = calc({ '1:1': 'Group', '1:2': 'X', '2:1': 'A', '2:2': '3', '3:1': 'B', '3:2': '5', '4:2': '=SUM(B2:B3)', '4:3': '=SE(B2:B3)' });
+  const out = buildCalcXlsx(c, { '1:1': 'Group', '1:2': 'X', '2:1': 'A', '2:2': '3', '3:1': 'B', '3:2': '5', '4:2': '8', '4:3': '1' });
+  assert.equal(out.valueOnly, 1);
+  const back = await readXlsxFile(out.bytes);
+  assert.equal(back.sheetName, 'Data');
+  assert.equal(back.cells['1:1'], 'Group');
+  assert.equal(back.cells['2:2'], '3');
+  assert.equal(back.cells['4:2'], '=SUM(B2:B3)');
+  assert.equal(back.cells['4:3'], '1');
+  assert.equal(toExcelFormula('=MEAN(A1:A3)'), 'AVERAGE(A1:A3)');
+  assert.equal(toExcelFormula('=SE(A1:A3)'), null);
+});
+
+test('xlsx sheet parser reads shared, inline, boolean and _xlfn formula cells', () => {
+  const xml = '<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is><t>hi</t></is></c><c r="C1" t="b"><v>1</v></c></row><row r="2"><c r="AA2"><f>_xlfn.STDEV.S(A1:A2)</f><v>1</v></c></row></sheetData>';
+  const r = parseXlsxSheetXml(xml, ['Name']);
+  assert.deepEqual(r.cells, { '1:1': 'Name', '1:2': 'hi', '1:3': 'TRUE', '2:27': '=STDEV.S(A1:A2)' });
+  assert.equal(r.colCount, 27);
+});
+
+function typeSeq(changes: TrackedChangeItem[], start: string, steps: string[]): string {
+  let prev = start;
+  let n = 0;
+  for (const next of steps) {
+    recordLiveEdit(changes, prev, next, 'Me', '2026-12-08 10:00', () => `id${n++}`);
+    prev = next;
+  }
+  return prev;
+}
+
+test('live track changes: typing coalesces into one insertion; backspacing it shrinks it', () => {
+  const ch: TrackedChangeItem[] = [];
+  typeSeq(ch, 'Hello world', ['Hello, world', 'Hello,  world', 'Hello, b world', 'Hello, bi world', 'Hello, b world']);
+  assert.equal(ch.length, 1);
+  assert.equal(ch[0].kind, 'insert');
+  assert.equal(ch[0].text, ', b');
+  assert.equal(ch[0].offset, 5);
+});
+
+test('live track changes: deleting original text records one deletion that Reject restores', () => {
+  const ch: TrackedChangeItem[] = [];
+  const body = typeSeq(ch, 'The big red dog', ['The big red do', 'The big red d', 'The big red ', 'The big red']);
+  assert.equal(ch.length, 1);
+  assert.equal(ch[0].kind, 'delete');
+  assert.equal(ch[0].text, ' dog');
+  const restored = resolveLiveChange(ch, ch[0], 'reject', body);
+  assert.equal(restored, 'The big red dog');
+});
+
+test('live track changes: Reject removes an insertion and keeps later offsets right', () => {
+  const ch: TrackedChangeItem[] = [];
+  const body = typeSeq(ch, 'ab cd', ['aXb cd', 'aXb cYd']);
+  assert.equal(ch.length, 2);
+  const x = ch.find((c) => c.text === 'X')!;
+  const after = resolveLiveChange(ch, x, 'reject', body);
+  assert.equal(after, 'ab cYd');
+  const y = ch.find((c) => c.text === 'Y')!;
+  assert.equal(after.slice(y.offset!, y.offset! + 1), 'Y');
+  assert.deepEqual(diffSpan('abc', 'abc'), null);
+});
+
+test('binder outline counts words per section and moves sections with their subsections', () => {
+  const md = '# A\none two\n## A1\nthree\n# B\nfour five six\n';
+  const o = parseOutline(md);
+  assert.deepEqual(o.map((s) => [s.level, s.title, s.words]), [[1, 'A', 2], [2, 'A1', 1], [1, 'B', 3]]);
+  const moved = moveSection(md, 2, -1);
+  assert.equal(moved, '# B\nfour five six\n# A\none two\n## A1\nthree\n');
+  assert.equal(moveSection(md, 1, -1), md, 'a subsection has no earlier sibling');
+  assert.equal(moveSectionTo('# A\n# B\n# C\n', 0, 2), '# B\n# C\n# A\n');
+});
+
+test('effect sizes are read from matrix text and converted; nothing is invented', () => {
+  const g = parseEffectSizeText('Hedges g = 0.45, SE = 0.12');
+  assert.equal(g?.family, 'SMD');
+  close(g!.yi, 0.45);
+  close(g!.sei, 0.12);
+  const ci = parseEffectSizeText('d = .50 (95% CI [0.10, 0.90])');
+  close(ci!.sei, 0.8 / (2 * 1.959964));
+  const r = parseEffectSizeText('r = .30, N = 103');
+  assert.equal(r?.family, 'Fisher z');
+  close(r!.yi, Math.atanh(0.3));
+  close(r!.sei, 0.1);
+  const or = parseEffectSizeText('OR = 2.0, 95% CI 1.0–4.0');
+  close(or!.yi, Math.log(2));
+  const n12 = parseEffectSizeText("Cohen's d = 0.4, n1 = 20, n2 = 20");
+  close(n12!.sei, Math.sqrt(40 / 400 + 0.16 / 80));
+  assert.equal(parseEffectSizeText('Large positive effect on trust'), null);
+  assert.equal(parseEffectSizeText('d = 0.4'), null, 'an estimate without precision is not enough');
+  const plan = planMatrixImport([
+    { docId: '1', label: 'Ana', year: 2020, cells: [{ column: 'Finding', text: 'g = 0.3, SE = 0.1' }] },
+    { docId: '2', label: 'Bo', year: 2021, cells: [{ column: 'Finding', text: 'positive' }] },
+    { docId: '3', label: 'Cy', year: 2022, cells: [{ column: 'Finding', text: 'r = .2, n = 50' }] },
+  ]);
+  assert.equal(plan.family, 'SMD');
+  assert.deepEqual(plan.rows.map((x) => x.label), ['Ana']);
+  assert.deepEqual(plan.missing, ['Bo']);
+  assert.deepEqual(plan.otherScale, ['Cy']);
+});
+
+test('subgroup analysis matches an independent calculation of Q between', () => {
+  const items = [
+    { id: 'a', label: 'a', subgroup: 'A', yi: 0.1, sei: 0.1 },
+    { id: 'b', label: 'b', subgroup: 'A', yi: 0.3, sei: 0.2 },
+    { id: 'c', label: 'c', subgroup: 'B', yi: 0.5, sei: 0.15 },
+    { id: 'd', label: 'd', subgroup: 'B', yi: 0.7, sei: 0.25 },
+    { id: 'e', label: 'e', subgroup: 'B', yi: 0.2, sei: 0.3 },
+  ];
+  const r = computeSubgroupAnalysis(items, 'random_dl', 0)!;
+  close(r.groups[0].pooled, 0.14);
+  close(r.groups[1].pooled, 0.49813664596273294);
+  close(r.qBetween, 5.836675807295414);
+  assert.equal(r.dfBetween, 1);
+  close(r.pBetween, 0.01569545263480741, 1e-5);
+  assert.equal(computeSubgroupAnalysis(items.slice(0, 2), 'random_dl', 0), null);
+});
+
+test('a blank meta-analysis row does not count until it has numbers', () => {
+  const blank: MetaStudyRow = { id: 'x', studyLabel: '', year: 2026, subgroup: '', included: true, inputMode: 'direct', yi: 0, sei: 0, m1: 0, sd1: 0, n1: 0, m2: 0, sd2: 0, n2: 0 };
+  assert.equal(isMetaStudyComplete(blank), false);
+  assert.equal(isMetaStudyComplete({ ...blank, sei: 0.1 }), true);
+});
+
+const doc = (id: string, decision: ScreeningDoc['decision'], reason = ''): ScreeningDoc => ({ id, title: `T${id}`, authors: '', year: 2020, venue: 'V', abstract_text: '', score: 0.5, decision, reason });
+
+test('screening keys, tallies, CSV and PRISMA sync', () => {
+  assert.deepEqual(screeningKeyAction('I'), { kind: 'decide', decision: 1 });
+  assert.deepEqual(screeningKeyAction('m'), { kind: 'decide', decision: 2 });
+  assert.deepEqual(screeningKeyAction('1'), { kind: 'decide', decision: -1, reason: 'Wrong population' });
+  assert.deepEqual(screeningKeyAction('u'), { kind: 'undo' });
+  assert.equal(screeningKeyAction('q'), null);
+  const pool = [doc('a', 1), doc('b', -1, 'Wrong outcomes'), doc('c', -1, 'Wrong outcomes'), doc('d', 2), doc('e', 0)];
+  const t = summarizeScreening(pool);
+  assert.deepEqual([t.included, t.excluded, t.maybe, t.unscreened], [1, 2, 1, 1]);
+  assert.deepEqual(t.reasons, [{ reason: 'Wrong outcomes', count: 2 }]);
+  assert.equal(t.practice, false);
+  assert.match(screeningCsv(pool), /"b","Tb",2020,"V",0.5000,exclude,"Wrong outcomes"/);
+  const pr: PrismaCounts = { dbCount: 5, regCount: 0, otherSourceCount: 0, dupRemoved: 0, autoRemoved: 0, otherPreRemoved: 0, screenExcluded: 0, notRetrieved: 0, exclusionReasons: [], studiesIncluded: 0, reportsIncluded: 0 };
+  const msg = syncPrismaFromScreening(pr, t);
+  assert.equal(pr.screenExcluded, 2);
+  assert.match(msg, /2 records are still undecided/);
+  assert.doesNotMatch(msg, /check the identification boxes/);
+});
+
+test('Gioia codes link tagged highlights and count quotes per paper', () => {
+  const hl = [
+    { docId: 'd1', citekey: 'ana2020', id: 'h1', page: 3, text: 'We trusted them', tags: ['code:Felt trust'], comment: '', semanticLabel: '' },
+    { docId: 'd2', citekey: 'bo2021', id: 'h2', page: 7, text: 'Trust grew', tags: ['felt trust'], comment: '', semanticLabel: '' },
+    { docId: 'd2', citekey: 'bo2021', id: 'h3', page: 8, text: 'Other', tags: ['other'], comment: '', semanticLabel: '' },
+  ];
+  assert.equal(highlightCodedTo(hl[0], 'Felt  Trust'), true);
+  const row = { id: 'r', firstOrderConcept: 'Felt trust', secondOrderTheme: 'Relational trust', aggregateDimension: 'Trust', caseHits: [0], evidence: [] };
+  assert.equal(linkTaggedHighlights(row, hl), 2);
+  assert.equal(linkTaggedHighlights(row, hl), 0, 'linking twice adds nothing');
+  const c = countEvidenceByPaper([row]);
+  assert.deepEqual(c.caseNames, ['ana2020', 'bo2021']);
+  assert.deepEqual(c.hits, [[1, 1]]);
+  const md = buildGioiaMarkdown([row]);
+  assert.match(md, /## Trust\n\n### Relational trust\n\n- \*\*Felt trust\*\* \(count 0, 2 linked quotes\)\n  - “We trusted them” \(@ana2020, p\. 3\)/);
+});
+
+test('pushing a figure adds a new slide after the current one instead of overwriting', () => {
+  const st = createDefaultState([]);
+  const before = st.slides.slides.length;
+  st.slides.activeSlideIndex = 0;
+  const n = pushFigureToSlides(st, { svg: '<svg/>', title: 'Forest plot', caption: 'k = 3' });
+  assert.equal(n, 2);
+  assert.equal(st.slides.slides.length, before + 1);
+  assert.equal(st.slides.slides[1].figureSvg, '<svg/>');
+  assert.equal(st.slides.slides[1].speakerNotes, '');
+  assert.equal(st.slides.activeSlideIndex, 1);
+});

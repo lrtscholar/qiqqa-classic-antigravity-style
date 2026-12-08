@@ -17,11 +17,14 @@ import type {
   CitationNetworkDto,
   ExpeditionDto,
   SchedulePreviewDto,
+  ScreeningDoc,
   ScreeningQueueDto,
   SrsCardItem,
 } from './bridge';
 import { checkCitationLink } from './citation_link';
 import { SEED_SCREENING_POOL } from './data';
+import { screeningCsv, type ScreeningDecision } from './screening_core';
+import { installScreeningKeys, renderScreeningCard, renderScreeningSidebar, wireScreeningCard, type ScreeningWiring } from './screening_panel';
 import { drawLiveCitationNetwork, renderLiveExpeditionHtml } from './discovery';
 import type { RenderedGraphNode } from './discovery';
 import { computeFsrs6PreviewAllRatings } from './fsrs6_core';
@@ -395,6 +398,7 @@ export async function refreshReviewTabFromRust() {
         abstract_text: it.abstract_text,
         score: it.score,
         decision: it.decision,
+        reason: it.reason ?? '',
       }));
       state.consecutiveExcludes = q.consecutive_irrelevant;
       state.stoppingSuggested = q.stopping_suggested;
@@ -423,14 +427,62 @@ export async function refreshReviewTabFromRust() {
   }
 }
 
+/** Decisions this session, newest last, so Undo (U) can restore the previous state. */
+const screeningUndo: { id: string; decision: ScreeningDecision; reason: string }[] = [];
+
+/** Saves one screening decision (with its exclusion reason) and re-renders. Returns false when saving failed. */
+async function saveScreeningDecision(doc: ScreeningDoc, dec: ScreeningDecision, reason: string): Promise<boolean> {
+  if (isTauriRuntime() && state.usingNativeVaultDocs) {
+    const res = await desktopStep<ScreeningQueueDto>(
+      'record_screening_decision',
+      {
+        libraryId: state.activeLibraryId,
+        docId: doc.id,
+        decision: dec,
+        predictedScore: doc.score,
+        modelPreset: state.screeningModelPreset,
+        reason,
+      },
+      'save the screening decision',
+      setToast
+    );
+    if (!res.ok) return false;
+    const updated = res.value;
+    state.screeningPool = updated.items.map((it) => ({
+      id: it.doc_id,
+      title: it.title,
+      authors: it.authors,
+      year: it.year,
+      venue: it.venue,
+      abstract_text: it.abstract_text,
+      score: it.score,
+      decision: it.decision,
+      reason: it.reason ?? '',
+    }));
+    state.consecutiveExcludes = updated.consecutive_irrelevant;
+    state.stoppingSuggested = updated.stopping_suggested;
+  } else {
+    doc.decision = dec;
+    doc.reason = dec === -1 ? reason : '';
+    if (dec === 1) state.consecutiveExcludes = 0;
+    else if (dec === -1) state.consecutiveExcludes += 1;
+  }
+  const left = state.screeningPool.filter((d) => d.decision === 0).length;
+  const what = dec === 1 ? 'Included' : dec === -1 ? `Excluded${reason ? ` (${reason})` : ''}` : dec === 2 ? 'Marked maybe' : 'Cleared the decision on';
+  setToast(`${what}: "${doc.title.slice(0, 40)}". ${left} left to screen.`);
+  shell.renderApp();
+  return true;
+}
+
 export function renderReviewView(container: HTMLElement) {
   const included = state.screeningPool.filter((d) => d.decision === 1).length;
   const excluded = state.screeningPool.filter((d) => d.decision === -1).length;
+  const maybe = state.screeningPool.filter((d) => d.decision === 2).length;
   const unscreened = state.screeningPool
     .filter((d) => d.decision === 0)
     .sort((a, b) => b.score - a.score);
   const nextDoc = unscreened[0] ?? null;
-  const pctDone = Math.round(((included + excluded) / Math.max(1, state.screeningPool.length)) * 100);
+  const pctDone = Math.round(((included + excluded + maybe) / Math.max(1, state.screeningPool.length)) * 100);
   const selDoc = getSelectedDoc();
 
   const titleMap = {
@@ -485,25 +537,16 @@ export function renderReviewView(container: HTMLElement) {
           ${
             nextDoc
               ? html`
-            <div class="srs-card-box">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-                <span class="kind-chip kind-pdf">ELAS PRIORITY SCORE: ${(nextDoc.score * 100).toFixed(0)}%</span>
-                <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">${nextDoc.venue} (${nextDoc.year || 'n.d.'})</span>
-              </div>
-              <h2 style="font-family:var(--font-serif);margin:0 0 6px;">${nextDoc.title}</h2>
-              <div style="font-size:12px;color:var(--ink-muted);margin-bottom:12px;">${nextDoc.authors}</div>
-              <p style="font-family:var(--font-serif);font-size:15px;line-height:1.65;">${nextDoc.abstract_text || 'No abstract extracted yet — inspect full PDF or enrich by DOI.'}</p>
-              <div style="display:flex;gap:10px;margin-top:18px;">
-                <button class="btn btn-primary" id="btn-screen-inc" style="flex:1;justify-content:center;padding:10px;">✓ Include (Relevant)</button>
-                <button class="btn" id="btn-screen-exc" style="flex:1;justify-content:center;padding:10px;">✕ Exclude (Irrelevant)</button>
-              </div>
-            </div>
+            ${renderScreeningCard(nextDoc, screeningUndo.length > 0)}
           `
               : html`
             <div class="srs-card-box">
               <h2 style="font-family:var(--font-serif);margin-top:0;">Screening Queue Complete</h2>
-              <p>Included ${included} records, excluded ${excluded} records. Export PRISMA CSV above or reset decisions.</p>
-              <button class="btn btn-primary" id="btn-reset-screen">Reset Screening Pool</button>
+              <p>Included ${included}, maybe ${maybe}, excluded ${excluded}. Revisit the Maybe pile on the right, export the CSV above, or sync the counts into the PRISMA flow diagram (Office lab → PRISMA).</p>
+              <div style="display:flex;gap:8px;">
+                ${state.screeningPool.every((d) => d.id.startsWith('scr-')) ? html`<button class="btn btn-primary" id="btn-reset-screen">Reset practice records</button>` : ''}
+                <button class="btn" id="btn-screen-undo" ${screeningUndo.length > 0 ? '' : 'disabled'}>Undo last</button>
+              </div>
             </div>
           `
           }
@@ -511,14 +554,15 @@ export function renderReviewView(container: HTMLElement) {
         <div class="pane" style="background:var(--bg-surface);">
           <div class="inspector-section">
             <h4>Stopping Rule Diagnostics</h4>
-            <div style="margin-bottom:8px;">Screened: <strong>${included + excluded} / ${state.screeningPool.length}</strong> (${pctDone}%)</div>
+            <div style="margin-bottom:8px;">Screened: <strong>${included + excluded + maybe} / ${state.screeningPool.length}</strong> (${pctDone}%)</div>
             <div class="progress-track"><div class="progress-fill" style="width:${pctDone}%"></div></div>
             <div style="margin-top:10px;font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-secondary);">
-              <div>Included: ${included} · Excluded: ${excluded}</div>
+              <div>Included: ${included} · Maybe: ${maybe} · Excluded: ${excluded}</div>
               <div>Consecutive Excludes: ${state.consecutiveExcludes}${state.stoppingSuggested ? ' (STOPPING RULE REACHED)' : ''}</div>
               <div>Engine: Rust folio-review (${state.screeningModelPreset})</div>
             </div>
           </div>
+          ${renderScreeningSidebar(state.screeningPool)}
           <div class="inspector-section">
             <h4>Top Ranked Unscreened Queue</h4>
             ${unscreened
@@ -628,13 +672,7 @@ export function renderReviewView(container: HTMLElement) {
   });
 
   document.getElementById('btn-export-prisma')?.addEventListener('click', async () => {
-    const csv = [
-      'doc_id,title,year,venue,score,decision',
-      ...state.screeningPool.map(
-        (d) =>
-          `"${d.id}","${d.title.replaceAll('"', '""')}",${d.year},"${d.venue.replaceAll('"', '""')}",${d.score.toFixed(4)},${d.decision === 1 ? 'include' : d.decision === -1 ? 'exclude' : 'unscreened'}`
-      ),
-    ].join('\n');
+    const csv = screeningCsv(state.screeningPool);
     if (isTauriRuntime()) {
       const outPath = await pickNativeSavePath({
         title: 'Export PRISMA Screening Decisions CSV',
@@ -702,51 +740,29 @@ export function renderReviewView(container: HTMLElement) {
     }
   });
 
-  if (nextDoc) {
-    const submitDecision = async (dec: 1 | -1) => {
-      if (isTauriRuntime() && state.usingNativeVaultDocs) {
-        const res = await desktopStep<ScreeningQueueDto>(
-          'record_screening_decision',
-          {
-            libraryId: state.activeLibraryId,
-            docId: nextDoc.id,
-            decision: dec,
-            predictedScore: nextDoc.score,
-            modelPreset: state.screeningModelPreset,
-          },
-          'save the screening decision',
-          setToast
-        );
-        if (!res.ok) return;
-        const updated = res.value;
-        {
-          state.screeningPool = updated.items.map((it) => ({
-            id: it.doc_id,
-            title: it.title,
-            authors: it.authors,
-            year: it.year,
-            venue: it.venue,
-            abstract_text: it.abstract_text,
-            score: it.score,
-            decision: it.decision,
-          }));
-          state.consecutiveExcludes = updated.consecutive_irrelevant;
-          state.stoppingSuggested = updated.stopping_suggested;
-          setToast(
-            `Saved. Re-ranked the ${state.screeningPool.filter((d) => d.decision === 0).length} records still to screen.`
-          );
-          shell.renderApp();
-          return;
-        }
+  const wiring: ScreeningWiring = {
+    nextDoc,
+    pool: state.screeningPool,
+    decide: async (doc, dec, reason) => {
+      const before = { id: doc.id, decision: doc.decision, reason: doc.reason ?? '' };
+      if (await saveScreeningDecision(doc, dec, reason)) {
+        if (dec !== 0) screeningUndo.push(before);
+        if (screeningUndo.length > 50) screeningUndo.shift();
       }
-      nextDoc.decision = dec;
-      state.consecutiveExcludes = dec === 1 ? 0 : state.consecutiveExcludes + 1;
-      setToast(dec === 1 ? `Included "${nextDoc.title.slice(0, 32)}..."` : `Excluded paper`);
-      shell.renderApp();
-    };
-    document.getElementById('btn-screen-inc')?.addEventListener('click', () => void submitDecision(1));
-    document.getElementById('btn-screen-exc')?.addEventListener('click', () => void submitDecision(-1));
-  }
+    },
+    undo: async () => {
+      const last = screeningUndo.pop();
+      const doc = last ? state.screeningPool.find((d) => d.id === last.id) : undefined;
+      if (!last || !doc) {
+        setToast('Nothing to undo.');
+        return;
+      }
+      if (await saveScreeningDecision(doc, last.decision, last.reason)) setToast(`Undid the decision on "${doc.title.slice(0, 40)}".`);
+      else screeningUndo.push(last);
+    },
+  };
+  wireScreeningCard(container, wiring);
+  installScreeningKeys(() => (state.tab === 'review' && state.reviewSubtab === 'elas' ? wiring : null));
 
   document.getElementById('btn-reset-screen')?.addEventListener('click', () => {
     state.screeningPool = structuredClone(SEED_SCREENING_POOL);
