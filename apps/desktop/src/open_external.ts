@@ -30,6 +30,8 @@ export function externalHttpUrl(url: string | null | undefined): string {
   try {
     const parsed = new URL(raw);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    // Addresses carrying a user name or password are refused: they are a common phishing disguise.
+    if (parsed.username || parsed.password) return '';
     return parsed.href;
   } catch {
     return '';
@@ -73,21 +75,22 @@ let linkHandlerInstalled = false;
 export function installExternalLinkHandler(doc: Document = document) {
   if (linkHandlerInstalled || !isTauriRuntime()) return;
   linkHandlerInstalled = true;
-  doc.addEventListener(
-    'click',
-    (event) => {
-      if (event.defaultPrevented || event.button !== 0) return;
-      const target = event.target instanceof Element ? event.target : null;
-      const anchor = target?.closest<HTMLAnchorElement>('a[href]');
-      if (!anchor || anchor.hasAttribute('download')) return;
-      const href = externalHttpUrl(anchor.getAttribute('href'));
-      if (!href) return;
-      const frame = anchor.target;
-      if (frame && frame !== '_blank' && frame !== '_self' && frame !== '_top') return; // a named iframe
-      if (frame !== '_blank' && new URL(href).origin === window.location.origin) return;
-      event.preventDefault();
-      void openExternal(href);
-    },
-    true
-  );
+  // Plain, modifier (Ctrl/Shift/Meta) and middle clicks all route through openExternal, so the
+  // webview never opens a second app window or silently drops the click.
+  const handle = (event: MouseEvent) => {
+    if (event.defaultPrevented || (event.button !== 0 && event.button !== 1)) return;
+    const target = event.target instanceof Element ? event.target : null;
+    const anchor = target?.closest<HTMLAnchorElement>('a[href]');
+    if (!anchor || anchor.hasAttribute('download')) return;
+    const href = externalHttpUrl(anchor.getAttribute('href'));
+    if (!href) return;
+    const frame = anchor.target;
+    if (frame && frame !== '_blank' && frame !== '_self' && frame !== '_top') return; // a named iframe
+    // Same-origin pages are app pages: leave them to the app unless the link asks for a new window.
+    if (frame !== '_blank' && new URL(href).origin === window.location.origin) return;
+    event.preventDefault();
+    void openExternal(href);
+  };
+  doc.addEventListener('click', handle, true);
+  doc.addEventListener('auxclick', handle, true);
 }

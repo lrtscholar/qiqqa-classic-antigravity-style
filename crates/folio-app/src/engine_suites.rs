@@ -318,6 +318,33 @@ pub(crate) fn write_file_durably(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Removes `*.json.tmp` files left behind when the app stopped between writing and renaming
+/// (see `write_file_durably`). Only files untouched for an hour are removed, so a write in
+/// progress is never disturbed.
+pub(crate) fn remove_stale_tmp_files(dir: &Path) {
+    let Ok(read) = fs::read_dir(dir) else { return };
+    let hour = std::time::Duration::from_secs(60 * 60);
+    for entry in read.filter_map(|e| e.ok()) {
+        let path = entry.path();
+        let is_tmp = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with(".json.tmp"));
+        if !is_tmp {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= hour);
+        if stale {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 /// The save time encoded in a backup file name (`removed-<ms>.json`, `overwritten-<ms>-2.json`).
 pub(crate) fn backup_ms_from_name(name: &str, prefix: &str) -> Option<i64> {
     let rest = name.strip_prefix(prefix)?.strip_suffix(".json")?;
@@ -330,6 +357,7 @@ pub(crate) fn backup_ms_from_name(name: &str, prefix: &str) -> Option<i64> {
 /// writes many backups never deletes the first, real one), or its name carries no time. A failure
 /// here only leaves extra files.
 pub(crate) fn trim_suite_backups_at(dir: &Path, prefix: &str, now_ms: i64) {
+    remove_stale_tmp_files(dir);
     let Ok(read) = fs::read_dir(dir) else { return };
     let mut files: Vec<(i64, PathBuf)> = read
         .filter_map(|e| e.ok())
