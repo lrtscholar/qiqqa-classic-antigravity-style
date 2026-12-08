@@ -113,7 +113,7 @@ export function renderNotionSubSuite(
           <option value="">Link @Paper…</option>
           ${ctx.docs.map((d) => `<option value="${escapeHtml(d.id)}" ${d.id === docId ? 'selected' : ''}>@${escapeHtml(d.citekey || d.id.slice(0, 8))} — ${escapeHtml(d.title.slice(0, 26))}</option>`).join('')}
         </select>
-        ${matched ? `<button class="fks-btn fks-btn-xs fks-btn-primary" data-fks-open-doc="${escapeHtml(matched.id)}" title="Open Linked Paper PDF">↗</button>` : ''}
+        ${matched ? `<button aria-label="Open Linked Paper PDF" class="fks-btn fks-btn-xs fks-btn-primary" data-fks-open-doc="${escapeHtml(matched.id)}" title="Open Linked Paper PDF">↗</button>` : ''}
       </div>`;
     }
     if (prop.type === 'formula') {

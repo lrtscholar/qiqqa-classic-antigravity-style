@@ -38,7 +38,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
             id: 'pr-tool-hl',
             iconName: 'highlighter',
             caption: 'Highlight',
-            tooltip: 'Highlighter Tool — 12 semantic colours + custom colour + Eraser! Drag across text to highlight. (Ctrl+H)',
+            tooltip: 'Highlighter Tool — 12 semantic colours + custom colour + Eraser. Drag across text to highlight. (Ctrl+H)',
             checked: rs.toolMode === 'highlight',
             hasDropdown: true,
           })}
@@ -46,7 +46,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
             id: 'pr-tool-annot',
             iconName: 'box_annot',
             caption: 'Box',
-            tooltip: 'Box Annotation Tool — Drag a semi-transparent coloured box on any page to add notes, tags & snapshot! (Alt+B)',
+            tooltip: 'Box Annotation Tool — Drag a semi-transparent coloured box on any page to add notes, tags & snapshot (Alt+B)',
             checked: rs.toolMode === 'annotation',
           })}
           ${renderToolbarButtonHtml({
@@ -66,17 +66,19 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
 
           <div class="aug-spacer" style="height:24px;"></div>
 
-          <div style="display:inline-flex;align-items:center;gap:3px;">
-            <button class="aug-small-btn" id="pr-btn-zout" title="Zoom Out (Ctrl+-)" style="padding:2px 6px;font-weight:700;">−</button>
-            <button class="aug-small-btn" id="pr-btn-zoom" title="Zoom Layout (1Up / 2Up / NUp / Single Page) &amp; Rotate" style="padding:2px 6px;font-variant-numeric:tabular-nums;">
+          <div class="pr-zoom-group" style="display:inline-flex;align-items:center;gap:3px;">
+            <button aria-label="Zoom out" class="aug-small-btn" id="pr-btn-zout" title="Zoom Out (Ctrl+-)" style="padding:2px 6px;font-weight:700;">−</button>
+            <button class="aug-small-btn" id="pr-btn-zoom" title="Zoom Layout (1-Up / 2-Up / N-Up / Single Page) &amp; Rotate" style="padding:2px 6px;font-variant-numeric:tabular-nums;">
               <span id="pr-zoom-pct-lbl">${Math.round(rs.scale * 100)}%</span> ▾
             </button>
-            <button class="aug-small-btn" id="pr-btn-zin" title="Zoom In (Ctrl+=)" style="padding:2px 6px;font-weight:700;">+</button>
-            <button class="aug-small-btn ${rs.fitMode === 'width' ? 'primary' : ''}" id="pr-btn-fit-width" title="Dynamically fit PDF page to full available stage width (W or Ctrl+0)">Fit Width</button>
-            <button class="aug-small-btn ${rs.fitMode === 'page' ? 'primary' : ''}" id="pr-btn-fit-page" title="Fit whole page inside viewport height &amp; width (F)">Fit Page</button>
-            <button class="aug-small-btn ${rs.zoomLayout === '1up' && rs.continuousScroll ? 'primary' : ''}" id="pr-layout-1up" title="1-Up: 1 page across continuous scroll">1p</button>
-            <button class="aug-small-btn ${rs.zoomLayout === '2up' ? 'primary' : ''}" id="pr-layout-2up" title="2-Up: 2 pages side-by-side continuous scroll">2p</button>
-            <button class="aug-small-btn ${rs.zoomLayout === '4up' ? 'primary' : ''}" id="pr-layout-4up" title="4-Up: 4 pages side-by-side overview scroll">4p</button>
+            <button aria-label="Zoom in" class="aug-small-btn" id="pr-btn-zin" title="Zoom In (Ctrl+=)" style="padding:2px 6px;font-weight:700;">+</button>
+          </div>
+          <div class="pr-fit-group" data-tb-keep="1" role="group" aria-label="Page fit and layout" style="display:inline-flex;align-items:center;gap:3px;">
+            <button class="aug-small-btn ${rs.fitMode === 'width' ? 'primary' : ''}" id="pr-btn-fit-width" aria-pressed="${rs.fitMode === 'width'}" title="Fit the page to the full stage width (W or Ctrl+0)">Fit Width</button>
+            <button class="aug-small-btn ${rs.fitMode === 'page' ? 'primary' : ''}" id="pr-btn-fit-page" aria-pressed="${rs.fitMode === 'page'}" title="Fit the whole page inside the stage (F)">Fit Page</button>
+            <button class="aug-small-btn ${rs.zoomLayout === '1up' && rs.continuousScroll ? 'primary' : ''}" id="pr-layout-1up" aria-pressed="${rs.zoomLayout === '1up' && rs.continuousScroll}" title="1-Up: one page across, continuous scroll">1-Up</button>
+            <button class="aug-small-btn ${rs.zoomLayout === '2up' ? 'primary' : ''}" id="pr-layout-2up" aria-pressed="${rs.zoomLayout === '2up'}" title="2-Up: two pages side by side, continuous scroll">2-Up</button>
+            <button class="aug-small-btn ${rs.zoomLayout === '4up' ? 'primary' : ''}" id="pr-layout-4up" aria-pressed="${rs.zoomLayout === '4up'}" title="4-Up: four pages side by side, overview scroll">4-Up</button>
           </div>
 
           <div class="aug-spacer" style="height:24px;"></div>
@@ -85,14 +87,14 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
             id: 'pr-btn-ocr',
             iconName: 'sparkles',
             caption: rs.ocrRunning ? 'OCR…' : 'OCR',
-            tooltip: 'Run Local CPU OCR on scanned / image-only pages so text can be highlighted & searched!',
+            tooltip: 'Run Local CPU OCR on scanned / image-only pages so text can be highlighted & searched.',
             checked: Boolean(extra.ocrPages && Object.keys(extra.ocrPages).length > 0),
           })}
           ${renderToolbarButtonHtml({
             id: 'pr-btn-split',
             iconName: 'split',
             caption: 'Split',
-            tooltip: 'Split this page (Same PDF Left|Right or Top/Bottom, or Split with Word .docx / Excel .xlsx / Notes / 2×2 Quarters / Pop-Out)!',
+            tooltip: 'Split this page (Same PDF Left|Right or Top/Bottom, or Split with Word .docx / Excel .xlsx / Notes / 2×2 Quarters / Pop-Out).',
             hasDropdown: true,
             checked: rs.inlineSplitMode !== 'none',
           })}
@@ -127,7 +129,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
 
           <div class="aug-spacer" style="height:24px;"></div>
 
-          <button class="aug-small-btn" id="pr-btn-hist-back" title="Jump Back to Previous Visited Page (Alt+Left)" ${rs.visitedCursor <= 0 ? 'disabled' : ''} style="padding:2px 5px;">↶</button>
+          <button aria-label="Jump Back to Previous Visited Page" class="aug-small-btn" id="pr-btn-hist-back" title="Jump Back to Previous Visited Page (Alt+Left)" ${rs.visitedCursor <= 0 ? 'disabled' : ''} style="padding:2px 5px;">↶</button>
           ${renderToolbarButtonHtml({
             id: 'pr-btn-prev',
             iconName: 'arrow_left',
@@ -181,9 +183,9 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
             <span id="pr-search-cnt-badge" style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);font-variant-numeric:tabular-nums;white-space:nowrap;${rs.inPdfHits.length > 0 ? '' : 'display:none;'}">
               ${rs.inPdfHits.length > 0 ? `${rs.inPdfActiveIdx + 1}/${rs.inPdfHits.length}` : ''}
             </span>
-            <button class="aug-small-btn" id="pr-search-prev" title="Previous Match (Shift+Enter)" style="padding:0 4px;${rs.inPdfHits.length > 0 ? '' : 'display:none;'}">▲</button>
-            <button class="aug-small-btn" id="pr-search-next" title="Next Match (Enter)" style="padding:0 4px;${rs.inPdfHits.length > 0 ? '' : 'display:none;'}">▼</button>
-            <button class="aug-small-btn" id="pr-clear-search" title="Clear Search (Esc)" style="padding:0 4px;${rs.inPdfHits.length > 0 || rs.inPdfQuery ? '' : 'display:none;'}">✕</button>
+            <button aria-label="Previous match" class="aug-small-btn" id="pr-search-prev" title="Previous Match (Shift+Enter)" style="padding:0 4px;${rs.inPdfHits.length > 0 ? '' : 'display:none;'}">▲</button>
+            <button aria-label="Next match" class="aug-small-btn" id="pr-search-next" title="Next Match (Enter)" style="padding:0 4px;${rs.inPdfHits.length > 0 ? '' : 'display:none;'}">▼</button>
+            <button aria-label="Clear search" class="aug-small-btn" id="pr-clear-search" title="Clear Search (Esc)" style="padding:0 4px;${rs.inPdfHits.length > 0 || rs.inPdfQuery ? '' : 'display:none;'}">✕</button>
           </div>
         </div>
       </div>
@@ -233,7 +235,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
             </div>
 
             <!-- Chartero-Style Scrollbar Annotation Minimap Gutter -->
-            <div id="pr-minimap-gutter" class="q-pdf-minimap-gutter" title="Annotation Minimap — Click any colour tick or bar position to jump to that page!"></div>
+            <div id="pr-minimap-gutter" class="q-pdf-minimap-gutter" title="Annotation Minimap — Click any colour tick or bar position to jump to that page"></div>
 
             ${
               rs.inlineSplitMode !== 'none' && !isEpub && hasPdfPayload
@@ -254,9 +256,9 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
                     <button class="aug-small-btn" id="pr-sec-jump-p1" title="Scroll to Page 1">p.1</button>
                     <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-variant-numeric:tabular-nums;">Page <input id="pr-sec-page-in" value="${rs.secondaryPage}" style="width:34px;text-align:center;padding:1px 2px;border:1px solid var(--q-veryverydark);border-radius:2px;" /> / ${rv.totalPages}</span>
                     <button class="aug-small-btn ${rs.secondaryFitMode === 'width' ? 'primary' : ''}" id="pr-sec-fitw" title="Fit secondary pane width">Fit W</button>
-                    <button class="aug-small-btn" id="pr-sec-zout" title="Zoom out secondary pane">−</button>
-                    <button class="aug-small-btn" id="pr-sec-zin" title="Zoom in secondary pane">+</button>
-                    <button class="aug-small-btn" id="pr-sec-close" title="Close split pane">✕</button>
+                    <button aria-label="Zoom out secondary pane" class="aug-small-btn" id="pr-sec-zout" title="Zoom out secondary pane">−</button>
+                    <button aria-label="Zoom in secondary pane" class="aug-small-btn" id="pr-sec-zin" title="Zoom in secondary pane">+</button>
+                    <button aria-label="Close split pane" class="aug-small-btn" id="pr-sec-close" title="Close split pane">✕</button>
                   </div>
                 </div>
                 <div class="pdf-reading-stage" id="pr-stage-secondary" tabindex="0" style="outline:none;flex:1;">

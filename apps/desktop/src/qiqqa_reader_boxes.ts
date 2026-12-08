@@ -111,9 +111,9 @@ export function paintPageBoxesInPlace(
                 p.${b.page}${b.tags.length > 0 ? ` · #${b.tags.map(escapeHtml).join(' #')}` : ''}${b.rating ? ` · ${'★'.repeat(b.rating)}` : ''}
               </span>
               <span style="display:inline-flex;gap:2px;">
-                <button class="pdf-box-mini-btn" data-box-pin="${escapeHtml(b.id)}" title="Toggle Comment always visible">${b.commentAlwaysVisible ? '📌' : '📍'}</button>
+                <button class="pdf-box-mini-btn" data-box-pin="${escapeHtml(b.id)}" aria-pressed="${b.commentAlwaysVisible ? 'true' : 'false'}" aria-label="Keep comment visible" title="Toggle Comment always visible">${b.commentAlwaysVisible ? '📌' : '📍'}</button>
                 <button class="pdf-box-mini-btn" data-box-info="${escapeHtml(b.id)}" title="Open Qiqqa Edit Annotation Dialog (Tags, 12 Colours, Rating, Follow-up Date)">Info</button>
-                <button class="pdf-box-mini-btn danger" data-box-del="${escapeHtml(b.id)}" title="Delete Box Annotation">✕</button>
+                <button aria-label="Delete Box Annotation" class="pdf-box-mini-btn danger" data-box-del="${escapeHtml(b.id)}" title="Delete Box Annotation">✕</button>
               </span>
             </div>
             <textarea

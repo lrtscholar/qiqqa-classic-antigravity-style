@@ -974,3 +974,6 @@ textarea::placeholder {
 .q-cat-line3 > .q-cat-right-meta {
   margin-left: auto;
 }
+
+/* Toolbar separators that no longer sit between two visible groups (a group moved into "More"). */
+.aug-spacer.tb-spacer-idle{display:none}

@@ -57,7 +57,7 @@ export function openQiqqaAnnotationEditorDialog(opts: {
       <div class="qiqqa-annot-editor-win">
         <div class="qiqqa-annot-editor-titlebar">
           <span>Edit Annotation (Page ${box.page} · @${escapeHtml(doc.citekey || 'paper')})</span>
-          <button class="qiqqa-annot-close-btn" id="qae-close" title="Close &amp; Save (Esc)">✕</button>
+          <button aria-label="Close &amp; Save" class="qiqqa-annot-close-btn" id="qae-close" title="Close &amp; Save (Esc)">✕</button>
         </div>
         <div class="qiqqa-annot-editor-body">
           <div class="qae-section">

@@ -111,7 +111,7 @@ export function openHighlightInspectorPopover(
   pop.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
       <strong style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">Highlight (p.${hl.page} · ${escapeHtml(hl.semanticLabel)})</strong>
-      <button class="dtl-tab-close" id="hlp-close" title="Save &amp; Close (Esc)">✕</button>
+      <button aria-label="Save &amp; Close" class="dtl-tab-close" id="hlp-close" title="Save &amp; Close (Esc)">✕</button>
     </div>
     <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:7px;">
       ${QIQQA_HIGHLIGHT_COLOURS.map(

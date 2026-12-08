@@ -53,7 +53,7 @@ export function renderNotionViewBodyHtml({
                   .map(
                     (r) => `<tr>
                       ${db.properties.map((p) => `<td>${renderTableCellHtml(r, p)}</td>`).join('')}
-                      <td><button class="fks-btn fks-btn-xs" data-db-del-row="${escapeHtml(r.id)}" title="Delete Row">×</button></td>
+                      <td><button aria-label="Delete Row" class="fks-btn fks-btn-xs" data-db-del-row="${escapeHtml(r.id)}" title="Delete Row">×</button></td>
                     </tr>`
                   )
                   .join('')
@@ -119,8 +119,8 @@ export function renderNotionViewBodyHtml({
                   </div>
                   <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px;">
                     <div style="display:inline-flex;gap:3px;">
-                      ${colIdx > 0 ? `<button class="fks-btn fks-btn-xs" data-kanban-move="${escapeHtml(r.id)}::${escapeHtml(columns[colIdx - 1])}" title="Move Left">←</button>` : ''}
-                      ${colIdx < columns.length - 1 ? `<button class="fks-btn fks-btn-xs" data-kanban-move="${escapeHtml(r.id)}::${escapeHtml(columns[colIdx + 1])}" title="Move Right">→</button>` : ''}
+                      ${colIdx > 0 ? `<button aria-label="Move Left" class="fks-btn fks-btn-xs" data-kanban-move="${escapeHtml(r.id)}::${escapeHtml(columns[colIdx - 1])}" title="Move Left">←</button>` : ''}
+                      ${colIdx < columns.length - 1 ? `<button aria-label="Move Right" class="fks-btn fks-btn-xs" data-kanban-move="${escapeHtml(r.id)}::${escapeHtml(columns[colIdx + 1])}" title="Move Right">→</button>` : ''}
                     </div>
                     <button class="fks-btn fks-btn-xs" data-db-peek="${escapeHtml(r.id)}">Peek</button>
                   </div>
@@ -157,7 +157,7 @@ export function renderNotionViewBodyHtml({
       dayCells += `<div class="fks-cal-cell" style="${isToday ? 'border-color:var(--q-link);box-shadow:inset 0 0 0 1px var(--q-link);' : ''}">
         <div style="display:flex;justify-content:space-between;align-items:center;font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;">
           <span>${day} ${isToday ? '· Today' : ''}</span>
-          <button class="fks-btn fks-btn-xs" data-cal-add-date="${iso}" title="Add Entry on ${iso}">+</button>
+          <button aria-label="Add entry on ${escapeHtml(iso)}" class="fks-btn fks-btn-xs" data-cal-add-date="${iso}" title="Add Entry on ${iso}">+</button>
         </div>
         ${dayRows
           .map(

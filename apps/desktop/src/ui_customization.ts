@@ -131,7 +131,26 @@ function captionOf(el: HTMLElement): string {
   return (cap || el.getAttribute('aria-label') || el.title || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
 }
 
+/** Hide separators that no longer sit between two visible groups (leading, trailing or doubled after a group moved into "More"). */
+function tidySpacers(bar: HTMLElement) {
+  let prevWasItem = false;
+  let pending: HTMLElement | null = null;
+  for (const c of Array.from(bar.children)) {
+    if (!(c instanceof HTMLElement) || c.classList.contains('tb-more-wrap')) continue;
+    if (c.classList.contains('aug-spacer')) {
+      c.classList.add('tb-spacer-idle');
+      if (prevWasItem && !pending) pending = c;
+      continue;
+    }
+    if (c.dataset.tbOverflowOf || getComputedStyle(c).display === 'none') continue;
+    if (pending) pending.classList.remove('tb-spacer-idle');
+    pending = null;
+    prevWasItem = true;
+  }
+}
+
 function restoreOverflow(bar: HTMLElement) {
+  bar.querySelectorAll(':scope > .tb-spacer-idle').forEach((el) => el.classList.remove('tb-spacer-idle'));
   const moved = Array.from(document.querySelectorAll<HTMLElement>(`[data-tb-overflow-of="${bar.dataset.tbBarId}"]`));
   moved.sort((a, b) => Number(a.dataset.tbOrder) - Number(b.dataset.tbOrder));
   for (const el of moved) {
@@ -168,6 +187,7 @@ function processToolbar(bar: HTMLElement, mode: ToolbarMode) {
     for (const el of items) {
       if (el.classList.contains('aug-spacer')) continue;
       if (getComputedStyle(el).display === 'none') continue;
+      if (el.dataset.tbKeep) continue;
       shown++;
       if (shown > STREAMLINED_VISIBLE_BUTTONS && !el.classList.contains('checked')) overflow.push(el);
     }
@@ -193,8 +213,11 @@ function processToolbar(bar: HTMLElement, mode: ToolbarMode) {
     while (bar.scrollWidth > bar.clientWidth + 1 && guard++ < 60) {
       const vis = visibleItems();
       if (vis.length <= 1) break;
-      moveToPanel(vis[vis.length - 1]);
+      // Groups marked data-tb-keep (the reader's Fit Width / 1-Up…4-Up state) go to "More" last.
+      const sheddable = vis.filter((el) => !el.dataset.tbKeep);
+      moveToPanel(sheddable.length > 0 ? sheddable[sheddable.length - 1] : vis[vis.length - 1]);
     }
+    tidySpacers(bar);
   };
   // Reserve room for the widest "More (NN) ▾" caption before measuring, so the final label cannot push the row over.
   const moreCap = wrap.querySelector<HTMLElement>('.aug-tb-caption');

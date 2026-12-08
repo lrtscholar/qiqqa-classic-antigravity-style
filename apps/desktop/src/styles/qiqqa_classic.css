@@ -1246,6 +1246,7 @@ button.q-hyperlink {
   min-width: 0;
   position: relative;
   overflow: auto;
+  scrollbar-gutter: stable;
   background: linear-gradient(180deg, var(--q-base), var(--q-verydark));
   padding: 16px;
 }
