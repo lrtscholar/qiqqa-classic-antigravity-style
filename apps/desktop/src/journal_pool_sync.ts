@@ -16,6 +16,7 @@ import {
   parseCrossrefWebviewPayload,
   saveJournalAlertsState,
 } from './journal_pool_state';
+import { fetchScholarlyJson } from './scholarly_fetch';
 
 // ============================================================================
 // Background Batch Downloader for ABDC A* / A + Nature & Science Journals
@@ -110,23 +111,7 @@ export async function syncAbdcAndNaturePoolInBackground(
       const issnFilter = batchIssns.map((i) => `issn:${i}`).join(',');
       const url = `https://api.crossref.org/works?filter=${issnFilter},type:journal-article,from-pub-date:2025-01-01,until-pub-date:${untilPubDate}&sort=published&order=desc&rows=50&select=${sel}`;
 
-      const ctrl = new AbortController();
-      const timer = window.setTimeout(() => ctrl.abort(), 7500);
-      const resp = await fetch(url, {
-        headers: { Accept: 'application/json' },
-        signal: ctrl.signal,
-      });
-      window.clearTimeout(timer);
-      if (!resp.ok) {
-        return {
-          addedCount: 0,
-          totalPool: st.localPool.length,
-          source: st.lastSyncSource,
-          failed: true,
-          error: `Crossref answered HTTP ${resp.status}`,
-        };
-      }
-      const data = (await resp.json()) as unknown;
+      const data = await fetchScholarlyJson<unknown>(url, { timeoutMs: 7500 });
       const parsed = parseCrossrefWebviewPayload(data);
       if (parsed.length > 0) {
         const { merged, addedCount } = mergeWorksIntoLocalPool(

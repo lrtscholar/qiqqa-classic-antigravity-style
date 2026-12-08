@@ -244,15 +244,15 @@ export function openSidebarSectionsModal(
   const renderInner = () => {
     const orderedIds = cfg.sectionOrder.filter((id) => availableSections.some((s) => s.id === id));
     wrap.innerHTML = `
-      <div class="qiqqa-modal-window" style="width:460px;">
+      <div class="is-bad958a qiqqa-modal-window">
         <div class="qiqqa-modal-titlebar">
           <span>Customize Sidebar: ${escapeHtml(cfg.title)}</span>
           <button class="aug-small-btn" id="qssm-close" aria-label="Close dialog" title="Close dialog">✕</button>
         </div>
-        <div style="padding:12px 14px;background:var(--q-surface);display:flex;flex-direction:column;gap:10px;">
+        <div class="is-49e000d">
           <div>
-            <div style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-bottom:5px;">Dock Position &amp; Width</div>
-            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <div class="is-1f84108">Dock Position &amp; Width</div>
+            <div class="is-19c3646">
               ${(['left', 'right', 'bottom', 'float'] as SidebarDockMode[])
                 .map(
                   (d) =>
@@ -272,20 +272,20 @@ export function openSidebarSectionsModal(
           </div>
 
           <div>
-            <div style="font-weight:700;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-bottom:4px;">Reorder &amp; Show/Hide Sections</div>
-            <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);margin-bottom:6px;">Use ↑/↓ to reorder sections or uncheck sections you rarely use.</div>
-            <div style="display:flex;flex-direction:column;gap:4px;max-height:280px;overflow-y:auto;">
+            <div class="is-5a122b9">Reorder &amp; Show/Hide Sections</div>
+            <div class="is-6213488">Use ↑/↓ to reorder sections or uncheck sections you rarely use.</div>
+            <div class="is-ac6b841">
               ${orderedIds
                 .map((id, idx) => {
                   const meta = availableSections.find((s) => s.id === id)!;
                   const visible = !cfg.hiddenSections.includes(id);
                   return `
-                    <div style="display:flex;align-items:center;justify-content:space-between;padding:5px 8px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:4px;">
-                      <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:12px;font-weight:500;">
+                    <div class="is-459ff02">
+                      <label class="is-c68ff45">
                         <input type="checkbox" data-qssm-vis="${escapeHtml(id)}" ${visible ? 'checked' : ''} />
                         <span>${escapeHtml(meta.label)}</span>
                       </label>
-                      <div style="display:inline-flex;gap:3px;">
+                      <div class="is-5c61fea">
                         <button aria-label="Move section up" class="aug-small-btn" data-qssm-up="${idx}" ${idx === 0 ? 'disabled' : ''} title="Move section up">↑</button>
                         <button aria-label="Move section down" class="aug-small-btn" data-qssm-dn="${idx}" ${idx === orderedIds.length - 1 ? 'disabled' : ''} title="Move section down">↓</button>
                       </div>
@@ -295,7 +295,7 @@ export function openSidebarSectionsModal(
             </div>
           </div>
 
-          <div style="display:flex;justify-content:space-between;align-items:center;padding-top:4px;border-top:1px solid var(--q-verydark);">
+          <div class="is-6c9fa37">
             <button class="aug-small-btn" id="qssm-reset-all">Restore Default Order</button>
             <button class="aug-small-btn primary" id="qssm-done">Done</button>
           </div>

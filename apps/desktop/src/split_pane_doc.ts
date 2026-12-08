@@ -25,7 +25,7 @@ export function mountDocSplitPane(
     const doc = ctx.docs.find((d) => d.id === pane.docId) || ctx.docs[0];
     if (!doc) {
       controlsEl.innerHTML = '';
-      setHtml(bodyEl, html`<div style="padding:24px;color:var(--ink-muted);font-size:13px;">Import a PDF or EPUB in the Library tab to open it here.</div>`);
+      setHtml(bodyEl, html`<div class="is-784f86b">Import a PDF or EPUB in the Library tab to open it here.</div>`);
       return;
     }
     pane.docId = doc.id;
@@ -33,7 +33,7 @@ export function mountDocSplitPane(
     pane.page = Math.max(1, Math.min(total, pane.page));
 
     setHtml(controlsEl, html`
-      <select class="inline-select" data-doc-sel style="max-width:190px;">
+      <select class="is-2089d52 inline-select" data-doc-sel>
         ${ctx.docs
           .map(
             (d) =>
@@ -42,10 +42,10 @@ export function mountDocSplitPane(
           }
       </select>
       <button class="btn" data-dprev aria-label="Previous page" title="Previous page">←</button>
-      <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));min-width:54px;text-align:center;" data-dpagelbl>p.${pane.page}/${total}</span>
+      <span class="is-848d040" data-dpagelbl>p.${pane.page}/${total}</span>
       <button class="btn" data-dnext aria-label="Next page" title="Next page">→</button>
       <button class="btn" data-dzout aria-label="Zoom out" title="Zoom out">−</button>
-      <span style="font-family:var(--font-mono);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">${Math.round(pane.zoom * 100)}%</span>
+      <span class="is-bdc0df8">${Math.round(pane.zoom * 100)}%</span>
       <button class="btn" data-dzin aria-label="Zoom in" title="Zoom in">+</button>
       <button class="btn" data-drefs title="Jump to this document's References / Bibliography section">Refs</button>
       <button class="btn" data-dclone title="Open this same document in the next pane jumped to References">Clone Refs →</button>
@@ -145,7 +145,7 @@ export function mountDocSplitPane(
       }
       setHtml(bodyEl, html`
         <div class="split-doc-scroll">
-          <div class="paper-sheet" style="margin:10px auto;">
+          <div class="is-bf8be55 paper-sheet">
             <div class="eyebrow">${doc.title} · ${doc.authors_display} · Ch.${pane.page}/${total}</div>
             ${rawHtml(renderEpubChapterHtml(
               {
@@ -168,8 +168,8 @@ export function mountDocSplitPane(
 
     if (doc.content_blake3 && isTauriRuntime()) {
       setHtml(bodyEl, html`
-        <div class="split-doc-scroll" style="text-align:center;">
-          <div class="pdf-page-frame" style="margin:10px auto;">
+        <div class="is-91a8701 split-doc-scroll">
+          <div class="is-bf8be55 pdf-page-frame">
             <canvas class="pdf-canvas-el" data-pdf-canvas></canvas>
             <div class="pdf-text-layer" data-pdf-text></div>
           </div>
@@ -189,7 +189,7 @@ export function mountDocSplitPane(
             textLayerHost: textHost,
           });
         } catch {
-          setHtml(bodyEl, html`<div class="paper-sheet" style="margin:14px auto;"><h2>${doc.title}</h2><p>${doc.abstract_text}</p></div>`);
+          setHtml(bodyEl, html`<div class="is-399030b paper-sheet"><h2>${doc.title}</h2><p>${doc.abstract_text}</p></div>`);
         }
       }
       return;
@@ -199,10 +199,10 @@ export function mountDocSplitPane(
       <div class="split-doc-scroll">
         <div class="paper-sheet" style="margin:12px auto;font-size:${Math.round(14.5 * pane.zoom)}px;">
           <div class="eyebrow">${doc.venue} · ${doc.year} · @${doc.citekey} · Page ${pane.page}/${total}</div>
-          <h1 style="font-size:20px;">${doc.title}</h1>
+          <h1 class="is-b9199e2">${doc.title}</h1>
           <div class="authors">${doc.authors_display}</div>
           <p>${doc.abstract_text}</p>
-          <p style="font-size:12px;color:var(--ink-muted);border-top:1px solid var(--border-hairline);padding-top:10px;">
+          <p class="is-a55fb35">
             Import or attach a local PDF/EPUB file to stream high-DPI pages and selectable text layers directly inside this split pane.
           </p>
         </div>

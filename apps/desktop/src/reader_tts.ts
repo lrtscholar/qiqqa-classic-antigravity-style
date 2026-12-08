@@ -192,7 +192,10 @@ function togglePause(rv: ReaderSession) {
   session.paused = !session.paused;
   if (session.audio) {
     if (session.paused) session.audio.pause();
-    else void session.audio.play().catch(() => {});
+    else
+      void session.audio.play().catch(() => {
+        rv.ctx.onToast('Read Aloud could not resume playback; press Read Aloud again to restart.');
+      });
   } else if ('speechSynthesis' in window) {
     if (session.paused) window.speechSynthesis.pause();
     else if (window.speechSynthesis.speaking) window.speechSynthesis.resume();

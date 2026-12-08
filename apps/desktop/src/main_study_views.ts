@@ -274,7 +274,7 @@ export function renderReviewView(container: HTMLElement) {
           `
           }
         </div>
-        <div class="pane" style="background:var(--bg-surface);">
+        <div class="is-ca7d50c pane">
           <div class="inspector-section">
             <h4>Stopping Rule Diagnostics</h4>
             <div style="margin-bottom:8px;">Screened: <strong>${included + excluded + maybe} / ${state.screeningPool.length}</strong> (${pctDone}%)</div>
@@ -293,8 +293,8 @@ export function renderReviewView(container: HTMLElement) {
               .slice(0, 12)
               .map(
                 (u) => html`
-              <div style="padding:6px 0;border-bottom:1px solid var(--border-hairline);font-size:12px;">
-                <span style="font-family:var(--font-mono);color:var(--accent-primary);">${(u.score * 100).toFixed(0)}%</span>
+              <div class="is-60aff8e">
+                <span class="is-c374158">${(u.score * 100).toFixed(0)}%</span>
                 ${u.title.slice(0, 52)}
               </div>`
               )
@@ -306,13 +306,13 @@ export function renderReviewView(container: HTMLElement) {
         : state.reviewSubtab === 'citations'
           ? html`
       <div class="split-library">
-        <div class="pane" style="position:relative;overflow:hidden;">
+        <div class="is-1f99c96 pane">
           <canvas id="citation-canvas" class="board-canvas"></canvas>
         </div>
-        <div class="pane" style="background:var(--bg-surface);">
+        <div class="is-ca7d50c pane">
           <div class="inspector-section">
             <h4>Citation Graph Summary</h4>
-            <div style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-secondary);">
+            <div class="is-f42df83">
               ${
                 state.liveCitationNet
                   ? html`Nodes: ${state.liveCitationNet.analysis.nodes.length} · Edges: ${state.liveCitationNet.edges.length} · Leiden Communities: ${state.liveCitationNet.analysis.community_count}`
@@ -327,8 +327,8 @@ export function renderReviewView(container: HTMLElement) {
               ? html`
             <div class="inspector-section">
               <h4>Selected Node Metrics</h4>
-              <div style="font-family:var(--font-serif);font-weight:600;margin-bottom:4px;">${state.selectedCitationNode.label}</div>
-              <div style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-secondary);">
+              <div class="is-8bcde71">${state.selectedCitationNode.label}</div>
+              <div class="is-f42df83">
                 Key: ${state.selectedCitationNode.work_key}<br/>
                 PageRank: ${state.selectedCitationNode.pagerank.toFixed(4)}<br/>
                 In-Degree (Cited By): ${state.selectedCitationNode.in_degree} · Out-Degree: ${state.selectedCitationNode.out_degree}<br/>
@@ -336,18 +336,18 @@ export function renderReviewView(container: HTMLElement) {
               </div>
             </div>
           `
-              : html`<div class="inspector-section"><div style="font-size:12px;color:var(--ink-muted);">Click any node in the graph to inspect its PageRank, citation degrees, and Leiden community.</div></div>`
+              : html`<div class="inspector-section"><div class="is-24ae0a0">Click any node in the graph to inspect its PageRank, citation degrees, and Leiden community.</div></div>`
           }
           <div class="inspector-section">
             <h4>Top Co-Citations (Foundational Classics)</h4>
             ${
               (state.liveCitationNet?.analysis.top_cocitations ?? []).length === 0
-                ? html`<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--ink-muted);">Enrich papers by DOI or click Fetch Citations above to populate co-citation pairs.</div>`
+                ? html`<div class="is-ace0f9a">Enrich papers by DOI or click Fetch Citations above to populate co-citation pairs.</div>`
                 : state.liveCitationNet!.analysis.top_cocitations
                     .slice(0, 5)
                     .map(
                       (p) =>
-                        html`<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:3px 0;">• ${p.work_a.slice(0, 22)} ↔ ${p.work_b.slice(0, 22)} (${p.shared_count})</div>`
+                        html`<div class="is-7581e38">• ${p.work_a.slice(0, 22)} ↔ ${p.work_b.slice(0, 22)} (${p.shared_count})</div>`
                     )
                     
             }
@@ -356,12 +356,12 @@ export function renderReviewView(container: HTMLElement) {
             <h4>Top Bibliographic Coupling</h4>
             ${
               (state.liveCitationNet?.analysis.top_bib_coupling ?? []).length === 0
-                ? html`<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--ink-muted);">Papers sharing outgoing references appear here automatically.</div>`
+                ? html`<div class="is-ace0f9a">Papers sharing outgoing references appear here automatically.</div>`
                 : state.liveCitationNet!.analysis.top_bib_coupling
                     .slice(0, 5)
                     .map(
                       (p) =>
-                        html`<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:3px 0;">• ${p.work_a.slice(0, 22)} ↔ ${p.work_b.slice(0, 22)} (${p.shared_count})</div>`
+                        html`<div class="is-7581e38">• ${p.work_a.slice(0, 22)} ↔ ${p.work_b.slice(0, 22)} (${p.shared_count})</div>`
                     )
                     
             }

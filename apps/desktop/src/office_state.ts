@@ -316,7 +316,7 @@ export function markSampleSvg(svg: string, isSample: boolean): string {
 export function calcFilePrefix(): string {
   return isSampleContent() ? 'SAMPLE_DATA_' : '';
 }
-export const SAMPLE_MARK_HTML = `<div style="position:fixed;bottom:6px;right:10px;z-index:9;padding:3px 8px;border:1px solid #b91c1c;border-radius:4px;background:#fff;color:#b91c1c;font:700 12px system-ui,sans-serif;">${SAMPLE_MARK_TEXT}</div>`;
+export const SAMPLE_MARK_HTML = `<div class="is-8a87820">${SAMPLE_MARK_TEXT}</div>`;
 
 export function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState {
   // Cite a sample paper only for what it is actually about, and only when it is in the library.

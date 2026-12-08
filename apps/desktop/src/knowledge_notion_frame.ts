@@ -22,18 +22,18 @@ export function renderNotionFrame({
   // Filter & Sort Builder Bars
   const filterBarHtml =
     db.filters.length > 0
-      ? `<div class="fks-subbar" style="gap:6px;justify-content:flex-start;">
-          <select class="fks-select" id="not-filter-combine" style="font-weight:700;">
+      ? `<div class="is-ddda179 fks-subbar">
+          <select class="is-e3ec02a fks-select" id="not-filter-combine">
             <option value="and" ${db.filterCombine === 'and' ? 'selected' : ''}>Match ALL (AND)</option>
             <option value="or" ${db.filterCombine === 'or' ? 'selected' : ''}>Match ANY (OR)</option>
           </select>
           ${db.filters
             .map(
-              (f) => `<div style="display:inline-flex;gap:3px;align-items:center;background:var(--q-surface);padding:2px 6px;border-radius:5px;border:1px solid color-mix(in srgb,var(--q-veryverydark) 24%,transparent);">
-                <select class="fks-select" data-frule-prop="${escapeHtml(f.id)}" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:2px 4px;">
+              (f) => `<div class="is-8b28768">
+                <select class="is-b267e4c fks-select" data-frule-prop="${escapeHtml(f.id)}">
                   ${db.properties.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === f.propId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
                 </select>
-                <select class="fks-select" data-frule-op="${escapeHtml(f.id)}" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:2px 4px;">
+                <select class="is-b267e4c fks-select" data-frule-op="${escapeHtml(f.id)}">
                   <option value="contains" ${f.op === 'contains' ? 'selected' : ''}>contains</option>
                   <option value="equals" ${f.op === 'equals' ? 'selected' : ''}>=</option>
                   <option value="not_equals" ${f.op === 'not_equals' ? 'selected' : ''}>!=</option>
@@ -46,7 +46,7 @@ export function renderNotionFrame({
                 ${
                   ['is_checked', 'is_unchecked', 'is_empty'].includes(f.op)
                     ? ''
-                    : `<input class="fks-input" data-frule-val="${escapeHtml(f.id)}" value="${escapeHtml(f.value)}" placeholder="value" style="width:82px;font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:2px 5px;" />`
+                    : `<input class="is-fbaf436 fks-input" data-frule-val="${escapeHtml(f.id)}" value="${escapeHtml(f.value)}" placeholder="value" />`
                 }
                 <button class="fks-btn fks-btn-xs" data-frule-del="${escapeHtml(f.id)}" aria-label="Remove filter rule" title="Remove filter rule">×</button>
               </div>`
@@ -57,15 +57,15 @@ export function renderNotionFrame({
 
   const sortBarHtml =
     db.sorts.length > 0
-      ? `<div class="fks-subbar" style="gap:6px;justify-content:flex-start;">
-          <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);">↕ Sorts:</span>
+      ? `<div class="is-ddda179 fks-subbar">
+          <span class="is-7f8800b">↕ Sorts:</span>
           ${db.sorts
             .map(
-              (s) => `<div style="display:inline-flex;gap:3px;align-items:center;background:var(--q-surface);padding:2px 6px;border-radius:5px;border:1px solid color-mix(in srgb,var(--q-veryverydark) 24%,transparent);">
-                <select class="fks-select" data-srule-prop="${escapeHtml(s.id)}" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:2px 4px;">
+              (s) => `<div class="is-8b28768">
+                <select class="is-b267e4c fks-select" data-srule-prop="${escapeHtml(s.id)}">
                   ${db.properties.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === s.propId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
                 </select>
-                <select class="fks-select" data-srule-dir="${escapeHtml(s.id)}" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:2px 4px;">
+                <select class="is-b267e4c fks-select" data-srule-dir="${escapeHtml(s.id)}">
                   <option value="asc" ${s.dir === 'asc' ? 'selected' : ''}>↑ ASC</option>
                   <option value="desc" ${s.dir === 'desc' ? 'selected' : ''}>↓ DESC</option>
                 </select>
@@ -82,7 +82,7 @@ export function renderNotionFrame({
 
   host.innerHTML = `
     <!-- Left Database Catalog Sidebar -->
-    <aside class="fks-sidebar" style="width:238px;min-width:205px;">
+    <aside class="is-9dc5b59 fks-sidebar">
       <div class="fks-section-title">
         <span>🗄️ Research Databases</span>
         <button class="fks-btn fks-btn-xs fks-btn-primary" id="not-new-db">+ Custom DB</button>
@@ -95,17 +95,17 @@ export function renderNotionFrame({
         ${notState.databases
           .map(
             (d) => `<div class="fks-note-item ${d.id === db.id ? 'is-active' : ''}" data-not-select-db="${escapeHtml(d.id)}">
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(d.name)}">${escapeHtml(d.icon)} ${escapeHtml(d.name)}</span>
+              <span class="is-fb7680b" title="${escapeHtml(d.name)}">${escapeHtml(d.icon)} ${escapeHtml(d.name)}</span>
               <span class="fks-badge">${d.rows.length}</span>
             </div>`
           )
           .join('')}
       </div>
 
-      <div style="margin-top:8px;padding:8px;border-radius:6px;background:var(--q-surface);border:1px solid color-mix(in srgb,var(--q-veryverydark) 18%,transparent);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
-        <div style="font-weight:700;margin-bottom:4px;">${escapeHtml(db.icon)} ${escapeHtml(db.name)}</div>
-        <div style="color:var(--q-muted);font-size:max(11px, calc(11px * var(--q-fs, 1)));">${escapeHtml(db.description)}</div>
-        <div style="margin-top:8px;display:flex;flex-direction:column;gap:4px;">
+      <div class="is-7d61866">
+        <div class="is-a848666">${escapeHtml(db.icon)} ${escapeHtml(db.name)}</div>
+        <div class="is-8159b37">${escapeHtml(db.description)}</div>
+        <div class="is-a681341">
           <button class="fks-btn fks-btn-xs" id="not-open-prop-modal">⚙️ + Add Typed Property</button>
           <button class="fks-btn fks-btn-xs" id="not-export-csv">⬇ Export CSV</button>
           <button class="fks-btn fks-btn-xs" id="not-export-md">⬇ Export Markdown Table</button>
@@ -118,7 +118,7 @@ export function renderNotionFrame({
     <!-- Center Multi-View Relational Workspace -->
     <section class="fks-main">
       <div class="fks-subbar">
-        <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
+        <div class="is-6a485a1">
           <button class="fks-btn fks-btn-xs ${db.activeView === 'table' ? 'fks-btn-primary' : ''}" data-not-view="table">⊞ Table Grid</button>
           <button class="fks-btn fks-btn-xs ${db.activeView === 'kanban' ? 'fks-btn-primary' : ''}" data-not-view="kanban">Column Kanban</button>
           <button class="fks-btn fks-btn-xs ${db.activeView === 'calendar' ? 'fks-btn-primary' : ''}" data-not-view="calendar">🗓️ Calendar</button>
@@ -126,7 +126,7 @@ export function renderNotionFrame({
           <button class="fks-btn fks-btn-xs ${db.activeView === 'gallery' ? 'fks-btn-primary' : ''}" data-not-view="gallery">❖ Gallery</button>
           <button class="fks-btn fks-btn-xs ${db.activeView === 'list' ? 'fks-btn-primary' : ''}" data-not-view="list">☰ Grouped List</button>
         </div>
-        <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+        <div class="is-a720e0b">
           ${
             (db.activeView === 'kanban' || db.activeView === 'list') && groupableProps.length > 0
               ? `<select class="fks-select" id="not-groupby-select" title="Group By Property">
@@ -134,7 +134,7 @@ export function renderNotionFrame({
                 </select>`
               : ''
           }
-          <input class="fks-input" id="not-db-search" aria-label="Filter database rows" value="${escapeHtml(db.searchQuery)}" placeholder="Filter rows…" style="width:130px;" />
+          <input class="is-c6fffdf fks-input" id="not-db-search" aria-label="Filter database rows" value="${escapeHtml(db.searchQuery)}" placeholder="Filter rows…" />
           <button class="fks-btn fks-btn-xs" id="not-add-filter">▽ + Filter (${db.filters.length})</button>
           <button class="fks-btn fks-btn-xs" id="not-add-sort">↕ + Sort (${db.sorts.length})</button>
           <button class="fks-btn fks-btn-xs fks-btn-primary" id="not-quick-new-row">+ Row</button>

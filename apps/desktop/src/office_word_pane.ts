@@ -118,7 +118,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
           <button class="btn" data-wact="add-bullet">+ Bullet</button>
           <button class="btn" data-wact="add-quote">+ Quote</button>
           <button class="btn" data-wact="add-table">+ Table</button>
-          <select class="inline-select" data-wact="cite-picker" style="max-width:170px;">
+          <select class="is-132d318 inline-select" data-wact="cite-picker">
             <option value="">+ Cite @key…</option>
             ${ctx.docs
               .map(
@@ -130,10 +130,10 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
           <button class="btn" data-wact="csl-preview">CSL Preview</button>
           <button class="btn" data-wact="open-docx">Open .docx</button>
           <button class="btn btn-primary" data-wact="save-docx">Save .docx</button>
-          <label style="display:flex;align-items:center;gap:4px;font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);margin-left:auto;">
+          <label class="is-31d4bfe">
             <input type="checkbox" data-wact="toggle-csl" ${formatCslOnSave ? 'checked' : ''} /> Format Citations
           </label>
-          <label style="display:flex;align-items:center;gap:4px;font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">
+          <label class="is-63a929f">
             <input type="checkbox" data-wact="toggle-num" ${numericStyle ? 'checked' : ''} /> Numeric
           </label>
         </div>
@@ -509,7 +509,7 @@ function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean, totalB
     return `
       <div class="word-block-row quote${activeCls}">
         <span class="word-block-badge">“”</span>
-        <textarea class="word-block-textarea" data-wblock="${idx}" rows="2" style="font-style:italic;border-left:3px solid var(--accent-primary);padding-left:10px;">${escapeHtml(b.text)}</textarea>
+        <textarea class="is-797cd01 word-block-textarea" data-wblock="${idx}" rows="2">${escapeHtml(b.text)}</textarea>
         <div class="word-block-actions">
           ${moveBtns}
           <button aria-label="Remove" class="word-mini-btn" data-wdel="${idx}" title="Remove">×</button>
@@ -518,7 +518,7 @@ function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean, totalB
   }
   return `
     <div class="word-block-row table-block${activeCls}">
-      <div style="flex:1;overflow-x:auto;">
+      <div class="is-ac6b381">
         <table class="word-edit-table">
           ${b.rows
             .map(
@@ -531,9 +531,9 @@ function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean, totalB
             )
             .join('')}
         </table>
-        <div style="display:flex;gap:6px;margin-top:4px;">
-          <button class="btn" data-waddrow="${idx}" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:2px 8px;">+ Add Row</button>
-          <button class="btn" data-waddcol="${idx}" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:2px 8px;">+ Add Column</button>
+        <div class="is-90237fa">
+          <button class="is-4f8a007 btn" data-waddrow="${idx}">+ Add Row</button>
+          <button class="is-4f8a007 btn" data-waddcol="${idx}">+ Add Column</button>
         </div>
       </div>
       <div class="word-block-actions">

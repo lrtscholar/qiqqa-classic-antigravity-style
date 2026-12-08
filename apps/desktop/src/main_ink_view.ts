@@ -136,7 +136,7 @@ export function renderInkView(container: HTMLElement) {
           )
           .join('')}
         <input type="color" id="ink-color" value="${state.inkColor}" title="Ink Color" />
-        <input type="range" id="ink-width-slider" min="1.5" max="12" step="0.5" value="${state.inkWidth}" title="Stroke Width (${state.inkWidth}px)" style="width:74px;" />
+        <input type="range" id="ink-width-slider" min="1.5" max="12" step="0.5" value="${state.inkWidth}" title="Stroke Width (${state.inkWidth}px)" class="is-16069e5" />
         <button aria-label="Undo" class="btn" id="btn-ink-undo" title="Undo (Ctrl+Z)">↶</button>
         <button aria-label="Redo" class="btn" id="btn-ink-redo" title="Redo (Ctrl+Y)">↷</button>
         <select id="ink-template" class="select-ctrl">
@@ -167,9 +167,9 @@ export function renderInkView(container: HTMLElement) {
       <aside class="ink-layers-pane">
         <div class="inspector-section">
           <h4>Retrieve Handwritten Notes</h4>
-          <div style="display:flex;gap:4px;margin-bottom:6px;">
-            <input id="input-ink-search" class="search-input" style="border:1px solid var(--border-hairline);padding:4px 6px;border-radius:4px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));min-width:0;flex:1;" value="${escapeHtml(state.inkSearchQuery)}" placeholder="Search ink keywords..." />
-            <button class="btn" id="btn-ink-search" style="padding:3px 7px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">Find</button>
+          <div class="is-a638f50">
+            <input id="input-ink-search" class="is-293932e search-input" value="${escapeHtml(state.inkSearchQuery)}" placeholder="Search ink keywords..." />
+            <button class="is-850dde9 btn" id="btn-ink-search">Find</button>
           </div>
           <label style="display:flex;align-items:center;gap:4px;font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-bottom:6px;"><input type="checkbox" id="ink-search-all-libs" /> Search all libraries</label>
           <div id="ink-search-hits-slot"></div>
@@ -179,14 +179,14 @@ export function renderInkView(container: HTMLElement) {
 
         <div class="inspector-section">
           <h4>Ink Layers (${state.inkLayers.length})</h4>
-          <button class="btn" id="btn-add-layer" style="width:100%;justify-content:center;margin-bottom:8px;">+ New Layer</button>
+          <button class="is-debae3d btn" id="btn-add-layer">+ New Layer</button>
           <div>
             ${state.inkLayers
               .map(
                 (layer) => `
               <div class="layer-row ${layer.id === state.activeLayerId ? 'active' : ''}" data-select-layer="${layer.id}">
                 <span>${escapeHtml(layer.name)}</span>
-                <button class="btn" data-toggle-layer="${layer.id}" style="padding:2px 6px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">
+                <button class="is-d2c56b5 btn" data-toggle-layer="${layer.id}">
                   ${layer.visible ? 'Hide' : 'Show'}
                 </button>
               </div>`
@@ -197,7 +197,7 @@ export function renderInkView(container: HTMLElement) {
 
         <div class="inspector-section">
           <h4>Lasso Selection</h4>
-          <div style="font-size:12px;color:var(--ink-secondary);margin-bottom:8px;">
+          <div class="is-d02a566">
             Selected strokes: <strong>${state.selectedStrokeIds.size}</strong>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -209,9 +209,9 @@ export function renderInkView(container: HTMLElement) {
           </div>
         </div>
 
-        <div class="inspector-section" style="margin-top:auto;">
+        <div class="is-26d3d19 inspector-section">
           <h4>Live Stylus Telemetry</h4>
-          <div id="stylus-telemetry-box" style="font-family:var(--font-mono);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--ink-muted);line-height:1.6;">
+          <div id="stylus-telemetry-box" class="is-af22f5a">
             Page: #${state.activeInkPage + 1}<br/>
             Cadence: ${Math.round(state.stylusTelemetry.estimated_hz)} Hz<br/>
             Avg Pressure: ${state.stylusTelemetry.avg_pressure.toFixed(2)}<br/>
@@ -226,12 +226,12 @@ export function renderInkView(container: HTMLElement) {
       <button class="btn ${state.isRecordingAudio ? 'active-toggle' : ''}" id="btn-toggle-record">
         ${state.isRecordingAudio ? '<span class="rec-dot"></span> Stop &amp; Save Lecture' : '● Record Lecture'}
       </button>
-      <input id="audio-scrub" type="range" min="0" max="${state.audioDurationMs}" step="100" value="${Math.min(state.audioPlayheadMs, state.audioDurationMs)}" style="flex:1;" />
-      <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));" id="audio-time-label">${(state.audioPlayheadMs / 1000).toFixed(1)}s / ${(state.audioDurationMs / 1000).toFixed(1)}s</span>
+      <input id="audio-scrub" type="range" min="0" max="${state.audioDurationMs}" step="100" value="${Math.min(state.audioPlayheadMs, state.audioDurationMs)}" class="is-97445a8" />
+      <span class="is-849fb24" id="audio-time-label">${(state.audioPlayheadMs / 1000).toFixed(1)}s / ${(state.audioDurationMs / 1000).toFixed(1)}s</span>
       ${
         state.recordedAudioUrl
-          ? `<audio id="ink-lecture-audio" controls src="${escapeHtml(safeUrl(state.recordedAudioUrl, true))}" style="height:26px;"></audio>`
-          : `<span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">Scrub or record audio synced to ink strokes</span>`
+          ? `<audio id="ink-lecture-audio" controls src="${escapeHtml(safeUrl(state.recordedAudioUrl, true))}" class="is-b9ab460"></audio>`
+          : `<span class="is-ca8f693">Scrub or record audio synced to ink strokes</span>`
       }
     </div>
   `;

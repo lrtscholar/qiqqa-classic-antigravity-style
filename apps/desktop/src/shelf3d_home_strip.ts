@@ -4,7 +4,8 @@ import { COVER_SIZE_MAX, COVER_SIZE_MIN, clampSizePct, loadState, saveState } fr
 import { shelfCoverDims } from './shelf3d_geometry';
 import { ensureShelf3dGalaxyStyles } from './shelf3d_styles';
 import type { Shelf3dGalaxyCtx } from './shelf3d_types';
-import { clamp, effectiveDoc, esc } from './shelf3d_util';
+import { clamp, effectiveDoc } from './shelf3d_util';
+import { html, setHtml } from './html_util';
 
 // ============================================================================
 // HOME HUB (`Home F1`) EMBEDDABLE 3D COVER-FLOW & MINI-BOOKSHELF STRIP
@@ -29,8 +30,8 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
 
   const hdr = document.createElement('div');
   hdr.className = 's3g-home-hdr';
-  hdr.innerHTML = `
-    <div style="display:flex;align-items:center;gap:8px;">
+  setHtml(hdr, html`
+    <div class="is-015a5e7">
       <span>📚 3D Visual Cover-Flow &amp; Perspective Shelf</span>
       <span class="s3g-badge">${docs.length} papers</span>
     </div>
@@ -40,7 +41,7 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
       <label class="s3g-slider-lbl s3g-size-lbl" title="Cover size (shared with the 3D Shelf)">Size <input type="range" data-hact="size" aria-label="Cover size" min="${COVER_SIZE_MIN}" max="${COVER_SIZE_MAX}" step="10" value="${state.coverSizePct}" /></label>
       <button class="s3g-btn" data-hact="toggle">${state.homeStripCollapsed ? 'Expand ▼' : 'Collapse ▲'}</button>
     </div>
-  `;
+  `);
   card.appendChild(hdr);
 
   hdr.querySelectorAll<HTMLButtonElement>('[data-hmode]').forEach((b) => {
@@ -73,6 +74,7 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
         'flex:1;display:flex;align-items:center;justify-content:center;perspective:980px;overflow:hidden;';
       // Overlapping 3D covers are the design here (as on the 3D Shelf stage); the caption row names the front paper.
       vp.dataset.auditSkip = '1';
+      vp.classList.add('s3g-front-label-only');
       const world = document.createElement('div');
       world.className = 'h3d-cf-world';
       world.style.cssText = 'position:relative;width:var(--s3g-mini-w);height:calc(var(--s3g-mini-w) * 1.35);transform-style:preserve-3d;';
@@ -97,17 +99,18 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
           el.style.transform = `translate3d(${tx}px, 0px, ${tz}px) rotateY(${ry}deg)`;
           el.style.zIndex = String(100 - a);
           el.style.opacity = a > 7 ? '0' : (1 - a * 0.09).toFixed(2);
+          el.classList.toggle('s3g-active', off === 0);
         });
         const cur = docs[cIdx];
         if (cur) {
-          caption.innerHTML = `
-            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(`${cur.title} · ${cur.authors_display} (${cur.year ?? 'n.d.'})`)}"><strong>${esc(cur.title)}</strong> · ${esc(cur.authors_display)} (${cur.year ?? 'n.d.'})</span>
-            <span style="display:inline-flex;gap:4px;flex-shrink:0;">
+          setHtml(caption, html`
+            <span class="is-fb7680b" title="${html`${cur.title} · ${cur.authors_display} (${cur.year ?? 'n.d.'})`}"><strong>${cur.title}</strong> · ${cur.authors_display} (${cur.year ?? 'n.d.'})</span>
+            <span class="is-6849e5e">
               <button class="s3g-btn" data-strip="prev" aria-label="Previous paper" title="Previous paper">◀</button>
               <button class="s3g-btn" data-strip="next" aria-label="Next paper" title="Next paper">▶</button>
               <button class="s3g-btn active" data-strip="open">Open</button>
             </span>
-          `;
+          `);
           caption.querySelector('[data-strip="prev"]')?.addEventListener('click', () => {
             state.activeIndex = clamp(state.activeIndex - 1, 0, docs.length - 1);
             saveState(state);

@@ -1,4 +1,5 @@
 // Shell-level actions: BibTeX import, document extras, dock tab management, Crossref import, workspace presets and the command palette.
+import { newId } from './new_id';
 import { escapeHtml, setToast, state } from './app_state';
 import { setBibDetailsLookup } from './bib_details';
 import { desktopStep, invokeDesktopOrThrow, isTauriRuntime } from './bridge';
@@ -33,6 +34,7 @@ import {
   saveSidebarLayouts,
 } from './theme_and_layout';
 import type { WorkspacePresetId } from './theme_and_layout';
+import { doiUrl } from './doi_url';
 
 const DOCK_TAB_DEFAULTS: Record<
   Exclude<DockTabKind, 'start' | 'library' | 'reader'>,
@@ -96,7 +98,7 @@ export function buildShelf3dCtx(): Shelf3dGalaxyCtx {
         work_type: 'journal-article',
         cited_by_count: 0,
         abstract_text: item.abstract_text,
-        url: item.doi ? `https://doi.org/${item.doi}` : '',
+        url: doiUrl(item.doi),
         citekey: `${firstAuthor}${yr ?? 'nd'}`,
         bibtex: '',
       });
@@ -382,7 +384,7 @@ export async function importCrossrefJournalWork(
       return false;
     }
   } else {
-    const id = `doc-jwatch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const id = newId('doc-jwatch');
     state.docs.unshift({
       id,
       doc_kind: 'vanilla',

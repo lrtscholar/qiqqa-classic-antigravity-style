@@ -1,5 +1,6 @@
 // Classic Qiqqa BrainstormControl: canvas board, resize handles, connectors, auto-arrange and auto-explore keys.
 
+import { newId } from './new_id';
 import type { CanvasBoardEdge, CanvasBoardNode, CitationNetworkDto, DocRecord, ExpeditionDto } from './bridge';
 import {
   escapeHtml,
@@ -283,7 +284,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
         : undefined;
       if (!child) {
         const created: CanvasBoardNode = {
-          id: `n-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+          id: newId('n'),
           type: 'text',
           x: Math.round(parent.x + Math.cos(angle) * 270),
           y: Math.round(parent.y + Math.sin(angle) * 180),

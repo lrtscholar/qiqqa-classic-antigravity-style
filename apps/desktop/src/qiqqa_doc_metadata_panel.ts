@@ -86,7 +86,7 @@ export function renderDocumentMetadataControlsPanel(
 
   if (!doc) {
     setHtml(host, html`
-      <div class="doc-meta-panel" style="align-items:center;justify-content:center;padding:24px;text-align:center;color:var(--q-muted);">
+      <div class="is-f5a67e5 doc-meta-panel">
         No document(s) selected. Click any row in the Library to inspect its Properties, Annotations, and Live Multi-Page Preview.
       </div>
     `);
@@ -358,14 +358,14 @@ export function renderDocumentMetadataControlsPanel(
     m.id = 'qiqqa-bib-popup-modal';
     m.className = 'qiqqa-modal-backdrop';
     setHtml(m, html`
-      <div class="qiqqa-modal-window" style="width:640px;">
+      <div class="is-deadffb qiqqa-modal-window">
         <div class="qiqqa-modal-titlebar">
           <span>BibTeX Source Editor — @${doc.citekey || 'paper'}</span>
           <button class="dtl-tab-close" id="qbpm-close" aria-label="Close metadata panel" title="Close metadata panel">✕</button>
         </div>
-        <div style="padding:12px;background:var(--q-surface);display:flex;flex-direction:column;gap:8px;">
-          <textarea id="qbpm-ta" style="width:100%;min-height:280px;font-family:Consolas,monospace;font-size:12px;padding:8px;border:1px solid var(--q-veryverydark);border-radius:4px;">${formatDocBibtex(doc, extra)}</textarea>
-          <div style="display:flex;justify-content:flex-end;gap:6px;">
+        <div class="is-6089cb7">
+          <textarea id="qbpm-ta" class="is-6cc0df1">${formatDocBibtex(doc, extra)}</textarea>
+          <div class="is-75b38d4">
             <button class="aug-small-btn" id="qbpm-cancel">Cancel</button>
             <button class="aug-small-btn primary" id="qbpm-save">Apply BibTeX</button>
           </div>

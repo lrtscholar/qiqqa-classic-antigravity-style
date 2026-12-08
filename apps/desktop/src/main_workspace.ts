@@ -1,5 +1,6 @@
 // Dock workspace rendering: split studio, Word/Sheet tabs, lazy v1.1 tabs and the per-tab pane renderer.
 
+import { newId } from './new_id';
 import {
   createFlashcardFromExcerpt,
   handleEnrichDoi,
@@ -75,6 +76,7 @@ import { withSuite } from './suite_loader';
 import { persistQiqqaConfigIfChosen } from './main_experience_mode';
 import { renderClipStackTab } from './main_clip_stack';
 import { setPendingEvidence } from './reader_evidence';
+import { doiUrl } from './doi_url';
 
 function renderSplitStudioView(container: HTMLElement) {
   mountSplitWorkspace(container, {
@@ -559,7 +561,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
             work_type: 'journal-article',
             cited_by_count: 0,
             abstract_text: '',
-            url: ref.doi ? `https://doi.org/${ref.doi}` : '',
+            url: doiUrl(ref.doi),
             citekey: `${firstSurname}${yr ?? 'nd'}`,
             bibtex: '',
           });
@@ -655,7 +657,7 @@ export function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' |
             work_type: 'journal-article',
             cited_by_count: w.citedBy ?? 0,
             abstract_text: w.abstract || '',
-            url: w.oaPdfUrl || w.url || (w.doi ? `https://doi.org/${w.doi}` : ''),
+            url: w.oaPdfUrl || w.url || doiUrl(w.doi),
             citekey,
             bibtex: '',
           });
@@ -665,7 +667,12 @@ export function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' |
     } else {
       const [m, writerProFallback] = await Promise.all([
         import('./submission_desk'),
-        withSuite('office', (o) => o.getWriterProSnapshot(state.docs)).catch(() => null),
+        withSuite('office', (o) => o.getWriterProSnapshot(state.docs)).catch((err: unknown) => {
+          setToast(
+            `Submission Desk could not load your Writer Pro manuscripts (${err instanceof Error ? err.message : String(err)}), so it checks Quick Word and the manuscript tab only.`
+          );
+          return null;
+        }),
       ]);
       if (container.dataset.v11Mount !== String(token)) return;
       m.renderSubmissionDeskTab(container, {
@@ -681,7 +688,7 @@ export function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' |
           const hh = loadHomeHubState();
           for (const it of items.slice().reverse()) {
             hh.todos.unshift({
-              id: `td-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              id: newId('td'),
               text: it.text,
               done: false,
               priority: 'medium',

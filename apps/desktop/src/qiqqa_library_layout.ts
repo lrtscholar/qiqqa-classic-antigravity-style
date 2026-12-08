@@ -25,7 +25,7 @@ export function renderLibraryScreenFrame({
   ctx: QiqqaLibraryCtx;
 }) {
   container.innerHTML = `
-    <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
+    <div class="is-e259c91">
       <!-- LibraryControl.xaml: Top AugmentedToolBarTray -->
       <div class="aug-toolbar-tray">
         <div class="aug-toolbar-left">
@@ -131,11 +131,11 @@ export function renderLibraryScreenFrame({
               value="${escapeHtml(ctx.searchQuery)}"
               placeholder="Search ${escapeHtml(ctx.activeLibrary?.title || 'library')} (Ctrl+F)..."
             />
-            <button class="aug-small-btn" id="lc-ask-qa" title="Grounded Extractive Q&amp;A across library" style="padding:1px 6px;">Ask</button>
-            <button aria-label="Search Syntax Help" class="aug-small-btn" id="lc-search-help" title="Search Syntax Help" style="padding:1px 5px;">?</button>
+            <button class="is-f2d6bd2 aug-small-btn" id="lc-ask-qa" title="Grounded Extractive Q&amp;A across library">Ask</button>
+            <button aria-label="Search Syntax Help" class="is-0e0653f aug-small-btn" id="lc-search-help" title="Search Syntax Help">?</button>
             ${
               ctx.searchQuery || activeFilterParts.length > 0
-                ? `<button class="aug-small-btn" id="lc-reset-all" style="padding:1px 6px;">Reset</button>`
+                ? `<button class="is-f2d6bd2 aug-small-btn" id="lc-reset-all">Reset</button>`
                 : ''
             }
           </div>
@@ -143,7 +143,7 @@ export function renderLibraryScreenFrame({
       </div>
 
       <!-- Adaptive Reshapable / Movable 3-Pane Library Stage -->
-      <div id="lc-adaptive-stage" style="flex:1;min-height:0;"></div>
+      <div id="lc-adaptive-stage" class="is-439bc5e"></div>
     </div>
   `;
 }
@@ -172,10 +172,10 @@ export function renderLibraryCatalogHtml({
 }): string {
   const show = Object.fromEntries(view.columns.map((c) => [c, true])) as Partial<Record<LibraryViewPrefs['columns'][number], boolean>>;
   const centerCatalogHtml = `
-        <div style="flex:1;width:100%;height:100%;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;" id="lc-catalog-zone" tabindex="0">
+        <div class="is-de91287" id="lc-catalog-zone" tabindex="0">
           <!-- Smart Dynamic Collections & Quick Batch Tools Bar -->
-          <div style="padding:5px 10px;background:var(--q-surface);border-bottom:1px solid var(--q-verydark);display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-            <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);">Smart Views:</span>
+          <div class="is-5977652">
+            <span class="is-577ab81">Smart Views:</span>
             ${smartCols
               .map(
                 (sc) =>
@@ -184,7 +184,7 @@ export function renderLibraryCatalogHtml({
               .join('')}
             ${
               ctx.searchQuery.trim()
-                ? `<button class="aug-small-btn primary" id="lc-save-smart" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">+ Save "${escapeHtml(ctx.searchQuery.trim().slice(0, 18))}"</button>`
+                ? `<button class="is-9ca3403 aug-small-btn primary" id="lc-save-smart">+ Save "${escapeHtml(ctx.searchQuery.trim().slice(0, 18))}"</button>`
                 : ''
             }
             <button class="aug-small-btn" id="lc-smart-manage" title="Rename, update, reorder or delete smart collections" aria-label="Manage smart collections" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">✎ Manage</button>
@@ -210,7 +210,7 @@ export function renderLibraryCatalogHtml({
               <div>
                 Showing <strong>${rows.length}</strong> of <strong>${ctx.allDocs.length}</strong> documents — ${escapeHtml(activeFilterParts.join(' · '))}
               </div>
-              <div style="display:flex;align-items:center;gap:6px;">
+              <div class="is-b88d181">
                 <button class="q-hyperlink" id="lc-ov-expedition">Expedition</button>
                 <span>·</span>
                 <button class="q-hyperlink" id="lc-ov-brainstorm">Brainstorm</button>
@@ -226,22 +226,22 @@ export function renderLibraryCatalogHtml({
           ${
             ctx.groundedDrawerOpen
               ? `
-            <div style="padding:8px 12px;background:var(--q-light);border-bottom:1px solid var(--q-veryverydark);max-height:190px;overflow-y:auto;">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+            <div class="is-ca9a786">
+              <div class="is-50c1f5a">
                 <strong>Grounded Extractive Passages for "${escapeHtml(ctx.searchQuery)}"</strong>
                 <button class="aug-small-btn" id="lc-close-qa">Close</button>
               </div>
               ${
                 ctx.groundedExcerpts.length === 0
-                  ? `<div style="color:var(--q-muted);">No matching indexed passages yet.</div>`
+                  ? `<div class="is-81b933e">No matching indexed passages yet.</div>`
                   : ctx.groundedExcerpts
                       .map((ex) => {
                         const dt =
                           ex.title ||
                           ctx.allDocs.find((d) => d.id === ex.doc_id)?.title ||
                           ex.doc_id;
-                        return `<div style="padding:5px 8px;margin-bottom:4px;background:var(--q-surface);border:1px solid var(--q-verydark);display:flex;justify-content:space-between;gap:8px;align-items:center;">
-                          <div>"${escapeHtml(ex.sentence)}" <span style="color:var(--q-muted);">— <strong>${escapeHtml(dt)}</strong> (${escapeHtml(ex.location)})</span></div>
+                        return `<div class="is-c328852">
+                          <div>"${escapeHtml(ex.sentence)}" <span class="is-81b933e">— <strong>${escapeHtml(dt)}</strong> (${escapeHtml(ex.location)})</span></div>
                           <button class="aug-small-btn" data-qa-open="${escapeHtml(ex.doc_id)}">Open</button>
                         </div>`;
                       })
@@ -333,7 +333,7 @@ export function renderLibraryCatalogHtml({
                     </div>
                     ${
                       lookOpen
-                        ? `<div style="padding:6px 12px 6px 44px;background:var(--q-verylight);border-bottom:1px solid var(--q-verydark);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
+                        ? `<div class="is-5e6c7f3">
                             <strong>Look Inside (${escapeHtml(d.citekey)}):</strong> ${escapeHtml(d.abstract_text.slice(0, 280))}...
                             <button class="q-hyperlink" data-cat-open="${escapeHtml(d.id)}">Open Document →</button>
                           </div>`

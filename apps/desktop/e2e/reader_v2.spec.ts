@@ -331,7 +331,9 @@ test('auto margin crop keeps the text layer on the glyphs, hides no text and Fit
     await page.keyboard.press('Escape');
     await clickToolbarButton(page, `#pr-layout-${layout}`);
     await expect(page.locator(`#pr-pages-host.layout-${layout}`)).toBeVisible();
-    await expect(page.locator('#pr-btn-fit-width')).toHaveClass(/primary/);
+    // Only the layout button shows as active (Fit Width lights up in 1-Up alone); the fit itself is checked below.
+    await expect(page.locator(`#pr-layout-${layout}`)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#pr-btn-fit-width')).toHaveAttribute('aria-pressed', String(layout === '1up'));
     if (layout === '2up') await expect(page.locator('#pr-pages-host .pdf-spread-spacer')).toHaveCount(1);
     await expect
       .poll(async () => {

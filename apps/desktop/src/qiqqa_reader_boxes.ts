@@ -109,10 +109,10 @@ export function paintPageBoxesInPlace(
             showInteractive
               ? `
             <div class="pdf-box-header" data-box-drag="${escapeHtml(b.id)}" style="border-bottom-color:${hexToRgba(borderCol, 0.45)};">
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+              <span class="is-fb7680b">
                 p.${b.page}${b.tags.length > 0 ? ` · #${b.tags.map(escapeHtml).join(' #')}` : ''}${b.rating ? ` · ${'★'.repeat(b.rating)}` : ''}
               </span>
-              <span style="display:inline-flex;gap:2px;">
+              <span class="is-db72d27">
                 <button class="pdf-box-mini-btn" data-box-pin="${escapeHtml(b.id)}" aria-pressed="${b.commentAlwaysVisible ? 'true' : 'false'}" aria-label="Keep comment visible" title="Toggle Comment always visible">${b.commentAlwaysVisible ? '📌' : '📍'}</button>
                 <button class="pdf-box-mini-btn" data-box-info="${escapeHtml(b.id)}" title="Open Qiqqa Edit Annotation Dialog (Tags, 12 Colours, Rating, Follow-up Date)">Info</button>
                 <button aria-label="Delete Box Annotation" class="pdf-box-mini-btn danger" data-box-del="${escapeHtml(b.id)}" title="Delete Box Annotation">✕</button>
@@ -120,7 +120,7 @@ export function paintPageBoxesInPlace(
             </div>
             <textarea
               data-box-txt="${escapeHtml(b.id)}"
-              style="background:rgba(255,255,255,0.92);color:#0f172a;"
+              class="is-64b1e2c"
               placeholder="Type notes inside this box (auto-saved)..."
             >${escapeHtml(b.text)}</textarea>
             ${handles}`

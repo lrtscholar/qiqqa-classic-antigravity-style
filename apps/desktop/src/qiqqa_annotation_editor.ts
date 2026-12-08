@@ -63,32 +63,32 @@ export function openQiqqaAnnotationEditorDialog(opts: {
           <div class="qae-section">
             <div class="qae-label">Comment</div>
             <textarea id="qae-comment" rows="3" placeholder="Type notes, equations, or synthesis about this boxed region...">${escapeHtml(box.text)}</textarea>
-            <label class="qae-check-row" style="margin-top:5px;">
+            <label class="is-55cec09 qae-check-row">
               <input type="checkbox" id="qae-always-vis" ${box.commentAlwaysVisible ? 'checked' : ''} />
               <span>Comment always visible? (Keep visible even when reading in Hand/Select mode)</span>
             </label>
           </div>
 
           <div class="qae-section">
-            <div class="qae-label">Annotation Tags <span style="font-weight:400;color:var(--q-muted);">(filters Annotation Reports independently of Document Tags)</span></div>
-            <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:5px;">
+            <div class="qae-label">Annotation Tags <span class="is-5b7b08f">(filters Annotation Reports independently of Document Tags)</span></div>
+            <div class="is-adb0587">
               ${box.tags
                 .map(
                   (t) =>
                     `<span class="qae-tag-pill">${escapeHtml(t)} <button data-qae-rmtag="${escapeHtml(t)}" aria-label="Remove tag ${escapeHtml(t)}" title="Remove tag ${escapeHtml(t)}">×</button></span>`
                 )
                 .join('')}
-              ${box.tags.length === 0 ? `<span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">No annotation tags yet</span>` : ''}
+              ${box.tags.length === 0 ? `<span class="is-775ec20">No annotation tags yet</span>` : ''}
             </div>
-            <div style="display:flex;gap:4px;">
-              <input id="qae-tag-in" placeholder="Add annotation tag (e.g. cite this!; key-figure; method) + Enter" style="flex:1;padding:4px 7px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" />
+            <div class="is-74cac98">
+              <input id="qae-tag-in" placeholder="Add annotation tag (e.g. cite this!; key-figure; method) + Enter" class="is-17eba14" />
               <button class="aug-small-btn" id="qae-tag-add">+ Add</button>
             </div>
           </div>
 
           <div class="qae-section">
             <div class="qae-label">Color (12 Semantic Swatches + Custom)</div>
-            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:5px;">
+            <div class="is-5f71d5e">
               ${QIQQA_HIGHLIGHT_COLOURS.map(
                 (c) =>
                   `<button
@@ -98,50 +98,50 @@ export function openQiqqaAnnotationEditorDialog(opts: {
                     title="${escapeHtml(c.name)} — ${escapeHtml(c.semanticLabel)}"
                   ></button>`
               ).join('')}
-              <input type="color" id="qae-custom-col" value="${box.color.startsWith('#') ? box.color : '#0284c7'}" title="Custom Box Color" style="width:28px;height:24px;padding:0;border:1px solid var(--q-veryverydark);cursor:pointer;" />
+              <input type="color" id="qae-custom-col" value="${box.color.startsWith('#') ? box.color : '#0284c7'}" title="Custom Box Color" class="is-fcca33e" />
             </div>
           </div>
 
           <div class="qae-section">
             <div class="qae-label">Annotation Report Options &amp; Captured Region</div>
-            <div style="display:flex;gap:18px;margin-bottom:6px;">
+            <div class="is-64f64a2">
               <label class="qae-check-row"><input type="checkbox" id="qae-sup-img" ${box.suppressImage ? 'checked' : ''} /> <span>Suppress image</span></label>
               <label class="qae-check-row"><input type="checkbox" id="qae-sup-txt" ${box.suppressText ? 'checked' : ''} /> <span>Suppress text</span></label>
             </div>
             ${
               box.imageDataUrl || box.extractedText
                 ? `<div style="display:grid;grid-template-columns:${box.imageDataUrl ? '120px 1fr' : '1fr'};gap:8px;padding:6px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:3px;max-height:96px;overflow:auto;">
-                    ${box.imageDataUrl ? `<img src="${escapeHtml(safeUrl(box.imageDataUrl, true))}" alt="Box crop" style="max-width:116px;max-height:80px;border:1px solid #94a3b8;object-fit:contain;background:#fff;" />` : ''}
-                    <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);line-height:1.4;">${escapeHtml((box.extractedText || '(No underlying text detected in box)').slice(0, 260))}</div>
+                    ${box.imageDataUrl ? `<img src="${escapeHtml(safeUrl(box.imageDataUrl, true))}" alt="Box crop" class="is-22a1168" />` : ''}
+                    <div class="is-585bd91">${escapeHtml((box.extractedText || '(No underlying text detected in box)').slice(0, 260))}</div>
                   </div>`
                 : ''
             }
           </div>
 
-          <div class="qae-section" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div class="is-4e330d8 qae-section">
             <div>
               <div class="qae-label">Rating</div>
-              <select id="qae-rating" style="width:100%;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;">
+              <select id="qae-rating" class="is-b3bbc9c">
                 <option value="0" ${!box.rating ? 'selected' : ''}>(Unrated)</option>
                 ${[1, 2, 3, 4, 5].map((r) => `<option value="${r}" ${box.rating === r ? 'selected' : ''}>${r} ${'★'.repeat(r)}</option>`).join('')}
               </select>
             </div>
             <div>
               <div class="qae-label">Follow-up date</div>
-              <input type="date" id="qae-date" value="${escapeHtml(box.followUpDate || '')}" style="width:100%;padding:3px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;" />
+              <input type="date" id="qae-date" value="${escapeHtml(box.followUpDate || '')}" class="is-152db15" />
             </div>
           </div>
 
-          <div class="qae-section" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);line-height:1.45;">
+          <div class="is-3d32c27 qae-section">
             <div><strong>Creator:</strong> ${escapeHtml(box.creator || 'Local Researcher')} · <strong>Created:</strong> ${escapeHtml(box.createdAt || 'Today')}</div>
-            <div style="margin-top:3px;">To move an annotation, drag its header/body. To resize it, drag any of its 8 corner/edge handles (or hold <code>SHIFT</code> while dragging).</div>
+            <div class="is-c00d391">To move an annotation, drag its header/body. To resize it, drag any of its 8 corner/edge handles (or hold <code>SHIFT</code> while dragging).</div>
           </div>
 
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:4px;">
-            <button class="aug-small-btn" id="qae-del" style="color:var(--accent-danger, #b91c1c);">✖ Delete annotation</button>
-            <div style="display:flex;gap:6px;">
+          <div class="is-7807878">
+            <button class="is-0db23d2 aug-small-btn" id="qae-del">✖ Delete annotation</button>
+            <div class="is-49cd092">
               ${opts.onCreateFlashcard ? `<button class="aug-small-btn" id="qae-fsrs">+ FSRS Card</button>` : ''}
-              <button class="aug-small-btn primary" id="qae-done" style="padding:4px 14px;">Save &amp; Close</button>
+              <button class="is-91a10f4 aug-small-btn primary" id="qae-done">Save &amp; Close</button>
             </div>
           </div>
         </div>

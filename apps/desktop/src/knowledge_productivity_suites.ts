@@ -76,7 +76,7 @@ function openFeatureCatalogModal(): void {
     });
     return items
       .map(
-        (f) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;border-bottom:1px solid color-mix(in srgb,var(--q-veryverydark) 12%,transparent);font-size:12px;">
+        (f) => `<div class="is-ae8e239">
           <span><code>${escapeHtml(f.id)}</code> — ${escapeHtml(f.title)}</span>
           <span class="fks-badge">${escapeHtml(f.category)}</span>
         </div>`
@@ -85,18 +85,18 @@ function openFeatureCatalogModal(): void {
   };
 
   backdrop.innerHTML = `<div class="fks-modal">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-      <h3 style="margin:0;">✨ Knowledge &amp; Productivity Suites — ${KNOWLEDGE_SUITE_FEATURE_CATALOG.length} Live Features</h3>
+    <div class="is-ba5de79">
+      <h3 class="is-1169661">✨ Knowledge &amp; Productivity Suites — ${KNOWLEDGE_SUITE_FEATURE_CATALOG.length} Live Features</h3>
       <button class="fks-btn fks-btn-xs" id="fks-cat-close">Close ×</button>
     </div>
-    <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;">
-      <input class="fks-input" id="fks-cat-search" placeholder="Filter ${KNOWLEDGE_SUITE_FEATURE_CATALOG.length} features…" style="flex:1;" />
+    <div class="is-d93b7ce">
+      <input class="is-97445a8 fks-input" id="fks-cat-search" placeholder="Filter ${KNOWLEDGE_SUITE_FEATURE_CATALOG.length} features…" />
       <select class="fks-select" id="fks-cat-select">
         <option value="ALL">All Categories (${KNOWLEDGE_SUITE_FEATURE_CATALOG.length})</option>
         ${categories.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('')}
       </select>
     </div>
-    <div id="fks-cat-list" style="max-height:56vh;overflow-y:auto;border:1px solid color-mix(in srgb,var(--q-veryverydark) 20%,transparent);border-radius:6px;">
+    <div id="fks-cat-list" class="is-482c6ce">
       ${renderCatalogList('ALL', '')}
     </div>
   </div>`;
@@ -160,7 +160,7 @@ export function renderKnowledgeProductivitySuiteTab(
         </div>
 
         <div class="fks-quickbar">
-          <input class="fks-input" id="fks-quick-input" aria-label="Quick capture" placeholder="Quick capture thought, task, or Front :: Back…" style="width:210px;" />
+          <input class="is-4854a4d fks-input" id="fks-quick-input" aria-label="Quick capture" placeholder="Quick capture thought, task, or Front :: Back…" />
           <select class="fks-select" id="fks-quick-kind">
             <option value="fleeting_note">→ Fleeting Note</option>
             <option value="kanban_task">→ Kanban Task</option>

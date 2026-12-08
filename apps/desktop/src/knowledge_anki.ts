@@ -137,7 +137,7 @@ export function renderAnkiSubSuite(
 
   host.innerHTML = `
     <!-- Left Hierarchical Deck Explorer & FSRS Controls -->
-    <aside class="fks-sidebar" style="width:272px;">
+    <aside class="is-23724e1 fks-sidebar">
       <div class="fks-section-title">
         <span>🗂️ Deck Hierarchy</span>
         <button class="fks-btn fks-btn-xs fks-btn-primary" id="ank-new-subdeck">+ Subdeck</button>
@@ -146,25 +146,25 @@ export function renderAnkiSubSuite(
       <!-- All Decks Root -->
       <div class="fks-note-item ${anki.selectedDeck === 'ALL' ? 'is-active' : ''}" data-ank-select-deck="ALL">
         <span>📚 All Decks</span>
-        <span style="display:inline-flex;gap:4px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;">
-          <span style="color:#2563eb;" title="New">${allCounts.newCnt}</span>
-          <span style="color:#d97706;" title="Learning">${allCounts.learnCnt}</span>
-          <span style="color:#059669;" title="Due">${allCounts.dueCnt}</span>
+        <span class="is-1ecdca2">
+          <span class="is-494bf9c" title="New">${allCounts.newCnt}</span>
+          <span class="is-488b9b9" title="Learning">${allCounts.learnCnt}</span>
+          <span class="is-f60ddf1" title="Due">${allCounts.dueCnt}</span>
         </span>
       </div>
 
-      <div style="display:flex;flex-direction:column;gap:2px;">
+      <div class="is-1f53cf1">
         ${allDecks
           .map((deckPath) => {
             const depth = deckPath.split('::').length - 1;
             const shortName = deckPath.split('::').pop() || deckPath;
             const c = computeDeckCounts(anki, deckPath);
             return `<div class="fks-note-item ${anki.selectedDeck === deckPath ? 'is-active' : ''}" data-ank-select-deck="${escapeHtml(deckPath)}" style="padding-left:${8 + depth * 14}px;">
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${depth > 0 ? '↳ ' : '📁 '}${escapeHtml(shortName)}</span>
-              <span style="display:inline-flex;gap:4px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;">
-                <span style="color:#2563eb;">${c.newCnt}</span>
-                <span style="color:#d97706;">${c.learnCnt}</span>
-                <span style="color:#059669;">${c.dueCnt}</span>
+              <span class="is-fb7680b">${depth > 0 ? '↳ ' : '📁 '}${escapeHtml(shortName)}</span>
+              <span class="is-1ecdca2">
+                <span class="is-494bf9c">${c.newCnt}</span>
+                <span class="is-488b9b9">${c.learnCnt}</span>
+                <span class="is-f60ddf1">${c.dueCnt}</span>
               </span>
             </div>`;
           })
@@ -172,13 +172,13 @@ export function renderAnkiSubSuite(
       </div>
 
       <!-- Desired Retention Slider (75% .. 97%) -->
-      <div style="margin-top:6px;padding:8px;border-radius:6px;background:var(--q-surface);border:1px solid color-mix(in srgb,var(--q-veryverydark) 20%,transparent);">
-        <div style="display:flex;justify-content:space-between;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));font-weight:700;">
+      <div class="is-06abdaa">
+        <div class="is-491c4b6">
           <span>🎯 Desired Retention</span>
-          <span style="color:var(--q-link);">${Math.round(anki.desiredRetention * 100)}%</span>
+          <span class="is-2c71f71">${Math.round(anki.desiredRetention * 100)}%</span>
         </div>
-        <input type="range" id="ank-retention-slider" aria-label="Desired retention (percent)" min="75" max="97" step="1" value="${Math.round(anki.desiredRetention * 100)}" style="width:100%;margin-top:4px;cursor:pointer;" />
-        <div style="display:flex;justify-content:space-between;font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">
+        <input type="range" id="ank-retention-slider" aria-label="Desired retention (percent)" min="75" max="97" step="1" value="${Math.round(anki.desiredRetention * 100)}" class="is-ad929ba" />
+        <div class="is-ee8c3a8">
           <span>75% (Fewer reps)</span>
           <span>90% Default</span>
           <span>97% (Exam)</span>
@@ -186,13 +186,13 @@ export function renderAnkiSubSuite(
       </div>
 
       <!-- Custom Cram / Filtered Exam Mode -->
-      <div style="padding:8px;border-radius:6px;background:var(--q-surface);border:1px solid color-mix(in srgb,var(--q-veryverydark) 20%,transparent);display:flex;flex-direction:column;gap:5px;">
+      <div class="is-dea3fd5">
         <div class="fks-section-title"><span>🔥 Custom Cram / Exam Mode</span></div>
-        <select class="fks-select" id="ank-cram-tag" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));">
+        <select class="is-ca07412 fks-select" id="ank-cram-tag">
           <option value="">Any Tag</option>
           ${allAnkiTags.map((t) => `<option value="${escapeHtml(t)}" ${t === anki.cramTag ? 'selected' : ''}>#${escapeHtml(t)}</option>`).join('')}
         </select>
-        <label style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));display:flex;align-items:center;gap:5px;cursor:pointer;">
+        <label class="is-17699c8">
           <input type="checkbox" id="ank-cram-leeches" ${anki.cramLeechesOnly ? 'checked' : ''} /> Leeches Only (${leechCards.length})
         </label>
         ${
@@ -206,14 +206,14 @@ export function renderAnkiSubSuite(
     <!-- Main Anki Workspace -->
     <section class="fks-main">
       <div class="fks-subbar">
-        <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+        <div class="is-a720e0b">
           <button class="fks-btn fks-btn-xs ${anki.subView === 'study' ? 'fks-btn-primary' : ''}" data-ank-view="study">🧠 FSRS-6 Study (${activeQueue.length})</button>
           <button class="fks-btn fks-btn-xs ${anki.subView === 'create' ? 'fks-btn-primary' : ''}" data-ank-view="create">✚ Create &amp; Occlusion (4)</button>
           <button class="fks-btn fks-btn-xs ${anki.subView === 'browse' ? 'fks-btn-primary' : ''}" data-ank-view="browse">🔎 Browser &amp; Leeches</button>
           <button class="fks-btn fks-btn-xs ${anki.subView === 'stats' ? 'fks-btn-primary' : ''}" data-ank-view="stats">📈 Heatmap &amp; Forecast</button>
           <button class="fks-btn fks-btn-xs ${anki.subView === 'sync' ? 'fks-btn-primary' : ''}" data-ank-view="sync">🔌 Export &amp; AnkiConnect</button>
         </div>
-        <div style="display:flex;gap:6px;align-items:center;">
+        <div class="is-25b5288">
           <span class="fks-badge fks-badge-ok">🔥 Streak: ${computeAnkiStreakDays(anki.reviewHistoryByDay)}d</span>
           ${leechCards.length > 0 ? `<span class="fks-badge fks-badge-danger">🩸 ${leechCards.length} Leech${leechCards.length > 1 ? 'es' : ''}</span>` : ''}
         </div>

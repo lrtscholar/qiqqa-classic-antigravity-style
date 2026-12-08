@@ -8,6 +8,7 @@ import type { Shelf3dGalaxyState } from './shelf3d_state';
 import type { Shelf3dGalaxyCtx } from './shelf3d_types';
 import { clamp, esc, xmlEsc } from './shelf3d_util';
 import { buildYearAxis } from './year_axis';
+import { html, rawHtml, setHtml } from './html_util';
 
 /** Draws the citation timeline into the SVG and returns the role legend to show under it. */
 export function drawCitationTimelineMap({
@@ -227,7 +228,7 @@ export function drawCitationTimelineMap({
     const shortLabel = `${r.doc.authors_display.split(/[;,]/)[0].slice(0, 14)} (${r.doc.year ?? 'n.d.'})`;
 
     nodesSvg += `
-      <g class="s3g-cit-node" data-doc-id="${esc(r.doc.id)}" style="cursor:pointer;">
+      <g class="is-3b6a3a6 s3g-cit-node" data-doc-id="${esc(r.doc.id)}">
         <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${rad.toFixed(1)}" fill="${fill}" fill-opacity="0.88" stroke="${ringStroke}" stroke-width="${ringW}"/>
         ${(() => {
           const lp = labelPos.get(r.doc.id);
@@ -265,7 +266,7 @@ export function drawCitationTimelineMap({
       : '');
   legendForHost = legendEl;
 
-  svg.innerHTML = `${defs}${gridSvg}${edgesSvg}${nodesSvg}`;
+  setHtml(svg, html`${rawHtml(defs)}${rawHtml(gridSvg)}${rawHtml(edgesSvg)}${rawHtml(nodesSvg)}`);
   svg.querySelectorAll<SVGGElement>('.s3g-cit-node').forEach((nodeEl) => {
     nodeEl.addEventListener('click', () => {
       const id = nodeEl.dataset.docId;

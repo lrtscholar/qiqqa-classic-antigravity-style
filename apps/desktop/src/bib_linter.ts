@@ -155,36 +155,36 @@ export function openBibtexLinterModal(opts: {
     const fixable = findings.filter((f) => f.canAutoFix && f.applyFix);
 
     wrap.innerHTML = `
-      <div class="qiqqa-modal-window" style="width:720px;max-height:82vh;display:flex;flex-direction:column;">
+      <div class="is-a3a662a qiqqa-modal-window">
         <div class="qiqqa-modal-titlebar">
           <span>${icon('lint', 15)} Bibliography Integrity &amp; Consistency Linter (${findings.length} Diagnostic${findings.length === 1 ? '' : 's'})</span>
           <button class="aug-small-btn" id="blm-close" aria-label="Close bibliography linter" title="Close bibliography linter">✕</button>
         </div>
-        <div style="padding:12px 14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:10px;min-height:0;flex:1;">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span style="font-size:12px;color:var(--q-muted);">Audited <strong>${opts.docs.length}</strong> references for DOI hygiene, BibTeX page dashes, acronym bracing, duplicate keys &amp; preprints.</span>
+        <div class="is-fba5db4">
+          <div class="is-24ce67f">
+            <span class="is-5174fec">Audited <strong>${opts.docs.length}</strong> references for DOI hygiene, BibTeX page dashes, acronym bracing, duplicate keys &amp; preprints.</span>
             ${
               fixable.length > 0
                 ? `<button class="aug-small-btn primary" id="blm-fix-all">✦ Auto-Fix All ${fixable.length} Deterministic Issue(s)</button>`
-                : `<span style="color:var(--accent-success, #16a34a);font-weight:700;font-size:12px;">✓ Zero auto-fixable defects remaining!</span>`
+                : `<span class="is-c700f4e">✓ Zero auto-fixable defects remaining!</span>`
             }
           </div>
 
-          <div style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;">
+          <div class="is-2bead0e">
             ${
               findings.length === 0
-                ? `<div style="padding:24px;text-align:center;color:var(--accent-success, #16a34a);font-weight:700;">All bibliography entries pass JabRef-6 integrity checks!</div>`
+                ? `<div class="is-63bc0f0">All bibliography entries pass JabRef-6 integrity checks!</div>`
                 : findings
                     .map(
                       (f, idx) => `
-                    <div style="padding:8px 10px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:4px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
-                      <div style="min-width:0;flex:1;">
-                        <div style="font-weight:700;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                          <code style="color:var(--q-link);">@${escapeHtml(f.citekey || 'nokey')}</code> · ${escapeHtml(f.docTitle)}
+                    <div class="is-ecfbc96">
+                      <div class="is-19fb48c">
+                        <div class="is-788077c">
+                          <code class="is-2c71f71">@${escapeHtml(f.citekey || 'nokey')}</code> · ${escapeHtml(f.docTitle)}
                         </div>
-                        <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);margin-top:2px;">${escapeHtml(f.message)}</div>
+                        <div class="is-7c773f3">${escapeHtml(f.message)}</div>
                       </div>
-                      <div style="display:flex;gap:5px;flex-shrink:0;">
+                      <div class="is-f63e8ab">
                         ${
                           f.canAutoFix
                             ? `<button class="aug-small-btn primary" data-blm-fix="${idx}">Auto-Fix</button>`

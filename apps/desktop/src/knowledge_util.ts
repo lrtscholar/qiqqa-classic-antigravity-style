@@ -1,4 +1,5 @@
 // Small helpers shared by the knowledge suites: ids, HTML escaping, local dates, downloads.
+import { newId } from './new_id';
 import { escapeHtml } from './html_util';
 
 export const BUILTIN_VAULT_FOLDERS = [
@@ -10,8 +11,7 @@ export const BUILTIN_VAULT_FOLDERS = [
 ];
 
 export function uid(prefix: string): string {
-  const rand = Math.random().toString(36).slice(2, 8);
-  return `${prefix}-${Date.now().toString(36)}-${rand}`;
+  return newId(prefix);
 }
 
 export { escapeHtml };

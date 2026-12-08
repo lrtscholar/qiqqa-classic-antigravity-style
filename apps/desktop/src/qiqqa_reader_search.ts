@@ -201,15 +201,15 @@ export function updateSearchUiInPlace(rv: ReaderSession, jumpToActive = false) {
     } else {
       drawer.style.display = 'flex';
       setHtml(drawer, html`
-        <div style="padding:4px 10px;background:var(--q-base);border-bottom:1px solid var(--q-verydark);font-weight:700;display:flex;justify-content:space-between;align-items:center;">
+        <div class="is-e0e9980">
           <span>Search Matches for "${rs.inPdfQuery}" (${rs.inPdfHits.length} total — click any row or press Enter / Shift+Enter)</span>
-          <button class="aug-small-btn" id="pr-close-hits" style="padding:0 5px;" aria-label="Close search results" title="Close search results">✕</button>
+          <button class="is-55a41d1 aug-small-btn" id="pr-close-hits" aria-label="Close search results" title="Close search results">✕</button>
         </div>
-        <div style="flex:1;overflow-y:auto;">
+        <div class="is-e76c282">
           ${rs.inPdfHits
             .map(
               (h, idx) => html`
-            <div class="explorer-item ${idx === rs.inPdfActiveIdx ? 'selected' : ''}" data-hit-idx="${idx}" style="border-bottom:1px solid var(--q-light);padding:4px 10px;">
+            <div class="is-75a78ee explorer-item ${idx === rs.inPdfActiveIdx ? 'selected' : ''}" data-hit-idx="${idx}">
               <span><strong>p.${h.page} (#${h.matchIdxOnPage + 1}):</strong> ${rawHtml(highlightTermHtml(h.snippet, rs.inPdfQuery))}</span>
             </div>`
             )
@@ -382,7 +382,7 @@ function highlightTermHtml(snippet: string, term: string): string {
     .map((part, i) =>
       i % 2 === 0
         ? escapeHtml(part)
-        : `<strong style="color:var(--accent-danger, #dc2626);background:rgba(250,204,21,0.32);padding:0 2px;border-radius:2px;">${escapeHtml(part)}</strong>`
+        : `<strong class="is-84a7daf">${escapeHtml(part)}</strong>`
     )
     .join('');
 }

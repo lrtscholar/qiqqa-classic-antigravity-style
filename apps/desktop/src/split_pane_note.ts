@@ -15,7 +15,7 @@ export function mountNoteSplitPane(
   }
 
   setHtml(controlsEl, html`
-    <select class="inline-select" data-nsel style="max-width:170px;">
+    <select class="is-132d318 inline-select" data-nsel>
       ${ctx.notes
         .map(
           (n) =>
@@ -24,7 +24,7 @@ export function mountNoteSplitPane(
         }
       <option value="__new__">+ New Note…</option>
     </select>
-    <select class="inline-select" data-ncite style="max-width:135px;">
+    <select class="is-2104f57 inline-select" data-ncite>
       <option value="">+ Cite @key</option>
       ${ctx.docs
         .map((d) => html`<option value="${d.citekey}">@${d.citekey}</option>`)
@@ -34,9 +34,9 @@ export function mountNoteSplitPane(
   `);
 
   setHtml(bodyEl, html`
-    <div style="display:flex;flex-direction:column;height:100%;padding:12px;gap:8px;">
-      <input class="search-input" data-ntitle style="border:1px solid var(--border-hairline);border-radius:4px;padding:6px 10px;font-family:var(--font-serif);font-size:16px;font-weight:600;" value="${activeNote.title}" />
-      <textarea data-nbody style="flex:1;width:100%;resize:none;border:1px solid var(--border-hairline);border-radius:6px;padding:12px;background:var(--bg-surface);color:var(--ink-primary);font-family:var(--font-mono);font-size:13px;line-height:1.6;">${activeNote.markdown_cache}</textarea>
+    <div class="is-8b1cbe9">
+      <input class="is-76b1b78 search-input" data-ntitle value="${activeNote.title}" />
+      <textarea data-nbody class="is-141021c">${activeNote.markdown_cache}</textarea>
     </div>
   `);
 
