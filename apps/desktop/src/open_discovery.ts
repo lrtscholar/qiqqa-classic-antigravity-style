@@ -22,7 +22,7 @@ import {
   type OpenSourceId,
   type OpenWork,
 } from './open_discovery_core';
-import { escapeHtml } from './ui_modal';
+import { html, safeUrl, setHtml } from './html_util';
 
 const CACHE_KEY = 'folio_open_discovery_v1';
 
@@ -137,29 +137,29 @@ export function renderOpenDiscoveryTab(container: HTMLElement, ctx: OpenDiscover
   const total = Object.keys(cache.works).length;
   const isDoiQuery = /^\s*(https?:\/\/(dx\.)?doi\.org\/|doi:)?10\.\d{4,9}\//i.test(view.query);
 
-  container.innerHTML = `
+  setHtml(container, html`
     <div class="od-root" style="display:flex;flex-direction:column;height:100%;min-height:0;background:var(--q-surface);color:var(--q-text);">
       <div class="aug-toolbar-tray od-toolbar">
         <form id="od-search-form" class="od-search" role="search" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;flex:1 1 340px;min-width:0;max-width:100%;">
           <label for="od-q" class="sr-only">Search open scholarly sources</label>
-          <input id="od-q" value="${escapeHtml(view.query)}" placeholder="Topic, title, author… or a DOI" style="flex:1 1 200px;min-width:0;padding:6px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);" />
+          <input id="od-q" value="${view.query}" placeholder="Topic, title, author… or a DOI" style="flex:1 1 200px;min-width:0;padding:6px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);" />
           <button type="submit" class="aug-small-btn primary" style="white-space:nowrap;" ${view.busy ? 'disabled' : ''}>${view.busy ? 'Searching…' : 'Search sources'}</button>
         </form>
         <div style="display:flex;gap:8px;flex-wrap:wrap;font-size:12px;align-items:center;">
           ${OPEN_SOURCES.map(
-            (s) => `<label title="${escapeHtml(s.license)}" style="display:inline-flex;gap:4px;align-items:center;">
-              <input type="checkbox" data-od-src="${s.id}" ${view.sources.includes(s.id) ? 'checked' : ''} ${s.needsEmail && !cache.unpaywallEmail ? 'disabled' : ''}/>${escapeHtml(s.label)}</label>${s.needsEmail && !cache.unpaywallEmail ? ' <button type="button" class="q-hyperlink" data-od-set-email>Set email to enable</button>' : ''}`
-          ).join('')}
+            (s) => html`<label title="${s.license}" style="display:inline-flex;gap:4px;align-items:center;">
+              <input type="checkbox" data-od-src="${s.id}" ${view.sources.includes(s.id) ? 'checked' : ''} ${s.needsEmail && !cache.unpaywallEmail ? 'disabled' : ''}/>${s.label}</label>${s.needsEmail && !cache.unpaywallEmail ? html` <button type="button" class="q-hyperlink" data-od-set-email>Set email to enable</button>` : ''}`
+          )}
         </div>
       </div>
       <div role="status" aria-live="polite" style="padding:6px 10px;font-size:12px;color:var(--q-muted);">
-        ${escapeHtml(view.status || 'Network is used only when you press Search sources. Filters below run over the local cache.')}
+        ${view.status || 'Network is used only when you press Search sources. Filters below run over the local cache.'}
         ${isDoiQuery ? ' DOI detected: DOI and Unpaywall lookups apply.' : ''}
       </div>
       <div class="od-filters" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:4px 10px 8px;border-bottom:1px solid var(--q-verydark);font-size:12px;">
         <label for="od-filter">Filter cache</label>
-        <input id="od-filter" value="${escapeHtml(view.filter.text)}" placeholder="words in title, authors, venue, abstract" style="min-width:180px;flex:1;padding:4px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);" />
-        <label>Source <select id="od-fsrc"><option value="all">All</option>${OPEN_SOURCES.map((s) => `<option value="${s.id}" ${view.filter.source === s.id ? 'selected' : ''}>${escapeHtml(s.label)}</option>`).join('')}</select></label>
+        <input id="od-filter" value="${view.filter.text}" placeholder="words in title, authors, venue, abstract" style="min-width:180px;flex:1;padding:4px;border:1px solid var(--q-veryverydark);border-radius:4px;background:var(--q-surface);color:var(--q-text);" />
+        <label>Source <select id="od-fsrc"><option value="all">All</option>${OPEN_SOURCES.map((s) => html`<option value="${s.id}" ${view.filter.source === s.id ? 'selected' : ''}>${s.label}</option>`)}</select></label>
         <label>From year <input id="od-year" type="number" min="1900" max="2100" value="${view.filter.yearMin ?? ''}" style="width:72px;"/></label>
         <label><input type="checkbox" id="od-oa" ${view.filter.oaOnly ? 'checked' : ''}/> Open-access PDF only</label>
         <label>Sort <select id="od-sort">
@@ -170,7 +170,7 @@ export function renderOpenDiscoveryTab(container: HTMLElement, ctx: OpenDiscover
       </div>
       <details id="od-email-details" style="padding:4px 10px;font-size:12px;">
         <summary>Unpaywall email (required by Unpaywall’s terms; stored only in your vault, sent only with Unpaywall lookups)</summary>
-        <input id="od-email" aria-label="Email for Unpaywall" type="email" value="${escapeHtml(cache.unpaywallEmail)}" placeholder="you@university.edu" style="margin:4px 0;padding:4px;min-width:240px;" />
+        <input id="od-email" aria-label="Email for Unpaywall" type="email" value="${cache.unpaywallEmail}" placeholder="you@university.edu" style="margin:4px 0;padding:4px;min-width:240px;" />
         <button class="aug-small-btn" id="od-email-save">Save</button>
       </details>
       <ol class="od-results" style="list-style:none;margin:0;padding:6px 10px;overflow:auto;flex:1;min-height:0;">
@@ -180,25 +180,24 @@ export function renderOpenDiscoveryTab(container: HTMLElement, ctx: OpenDiscover
                 .slice(0, 200)
                 .map((w) => {
                   const inLib = Boolean(w.doi && ctx.libraryDois.has(w.doi));
-                  return `<li class="od-item" style="padding:8px 0;border-bottom:1px dashed var(--q-verydark);">
-                  <div style="font-weight:700;font-size:13px;">${escapeHtml(w.title)}</div>
-                  <div style="font-size:12px;color:var(--q-muted);">${escapeHtml(w.authors.slice(0, 4).join(', '))}${w.authors.length > 4 ? ' et al.' : ''} · ${escapeHtml(w.venue || '—')} · ${w.year ?? 'n.d.'}${w.citedBy !== null ? ` · cited ${w.citedBy}` : ''}${w.doi ? ` · doi:${escapeHtml(w.doi)}` : ''}</div>
-                  <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-top:2px;">Sources: ${w.sources.map((s) => `<span class="od-src-chip">${escapeHtml(OPEN_SOURCES.find((x) => x.id === s)?.label ?? s)}</span>`).join(' ')}
-                    ${w.oaPdfUrl ? '<span class="od-src-chip" style="font-weight:700;">Open-access PDF ✓</span>' : ''}</div>
-                  ${w.abstract ? `<details style="font-size:12px;margin-top:3px;"><summary>Abstract</summary>${escapeHtml(w.abstract.slice(0, 1600))}</details>` : ''}
+                  return html`<li class="od-item" style="padding:8px 0;border-bottom:1px dashed var(--q-verydark);">
+                  <div style="font-weight:700;font-size:13px;">${w.title}</div>
+                  <div style="font-size:12px;color:var(--q-muted);">${w.authors.slice(0, 4).join(', ')}${w.authors.length > 4 ? ' et al.' : ''} · ${w.venue || '—'} · ${w.year ?? 'n.d.'}${w.citedBy !== null ? html` · cited ${w.citedBy}` : ''}${w.doi ? html` · doi:${w.doi}` : ''}</div>
+                  <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-top:2px;">Sources: ${w.sources.map((s) => html`<span class="od-src-chip">${OPEN_SOURCES.find((x) => x.id === s)?.label ?? s}</span> `)}
+                    ${w.oaPdfUrl ? html`<span class="od-src-chip" style="font-weight:700;">Open-access PDF ✓</span>` : ''}</div>
+                  ${w.abstract ? html`<details style="font-size:12px;margin-top:3px;"><summary>Abstract</summary>${w.abstract.slice(0, 1600)}</details>` : ''}
                   <div style="display:flex;gap:6px;margin-top:4px;flex-wrap:wrap;">
-                    <button class="aug-small-btn ${inLib ? '' : 'primary'}" data-od-import="${escapeHtml(w.key)}" ${inLib ? 'disabled' : ''}>${inLib ? 'In library ✓' : '+ Add to library'}</button>
-                    ${w.doi && !w.oaPdfUrl && cache.unpaywallEmail ? `<button class="aug-small-btn" data-od-oa="${escapeHtml(w.doi)}">Find open PDF (Unpaywall)</button>` : ''}
-                    ${w.oaPdfUrl ? `<a class="aug-small-btn" href="${escapeHtml(w.oaPdfUrl)}" target="_blank" rel="noopener noreferrer">Open PDF ↗</a>` : ''}
-                    ${w.url ? `<a class="aug-small-btn" href="${escapeHtml(w.url)}" target="_blank" rel="noopener noreferrer">Landing page ↗</a>` : ''}
+                    <button class="aug-small-btn ${inLib ? '' : 'primary'}" data-od-import="${w.key}" ${inLib ? 'disabled' : ''}>${inLib ? 'In library ✓' : '+ Add to library'}</button>
+                    ${w.doi && !w.oaPdfUrl && cache.unpaywallEmail ? html`<button class="aug-small-btn" data-od-oa="${w.doi}">Find open PDF (Unpaywall)</button>` : ''}
+                    ${safeUrl(w.oaPdfUrl) ? html`<a class="aug-small-btn" href="${safeUrl(w.oaPdfUrl)}" target="_blank" rel="noopener noreferrer">Open PDF ↗</a>` : ''}
+                    ${safeUrl(w.url) ? html`<a class="aug-small-btn" href="${safeUrl(w.url)}" target="_blank" rel="noopener noreferrer">Landing page ↗</a>` : ''}
                   </div>
                 </li>`;
                 })
-                .join('')
-            : `<li style="color:var(--q-muted);padding:16px 0;">${total ? 'No cached works match these filters.' : 'Your open discovery cache is empty. Search a topic or paste a DOI to enrich it.'}</li>`
+            : html`<li style="color:var(--q-muted);padding:16px 0;">${total ? 'No cached works match these filters.' : 'Your open discovery cache is empty. Search a topic or paste a DOI to enrich it.'}</li>`
         }
       </ol>
-    </div>`;
+    </div>`);
 
   const rerender = () => renderOpenDiscoveryTab(container, ctx);
   container.querySelector('#od-search-form')?.addEventListener('submit', async (e) => {

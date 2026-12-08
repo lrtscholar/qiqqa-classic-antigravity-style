@@ -1,3 +1,4 @@
+import { escapeHtml } from './html_util';
 import { checkCitationLink } from './citation_link';
 // Fully Customizable Multi-Pane Split Workspace (Halves, 3-Pane, Quarters 2x2)
 // with Pointer/Touch Drag-to-Resize Dividers, Multi-Monitor Pop-Out Windows,
@@ -76,13 +77,6 @@ export interface SplitWorkspaceHostCtx {
   onPersistState: () => void;
 }
 
-function escapeHtml(s: string): string {
-  return s
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
 
 export function createDefaultSplitWorkspaceState(
   docs: DocRecord[],

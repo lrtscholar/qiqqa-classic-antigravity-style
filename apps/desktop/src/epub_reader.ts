@@ -1,3 +1,4 @@
+import { escapeHtml } from './html_util';
 // Clean-sheet EPUB 2/3 Reflowable Reader & Canonical EPUB CFI 1.1 Selection Anchoring
 
 export interface EpubChapterPayload {
@@ -22,13 +23,6 @@ export interface ComputedEpubAnchor {
   spineIndex: number;
 }
 
-function escapeHtml(s: string): string {
-  return s
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
 
 /// Renders an EPUB spine chapter as clean, reflowable, typographically styled HTML paragraphs
 /// tagged with deterministic paragraph indices (`data-para-idx`) for durable EPUB CFI generation.

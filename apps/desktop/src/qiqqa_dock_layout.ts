@@ -449,6 +449,12 @@ export function renderDualTabbedLayout(
       let btn = tabstrip.querySelector<HTMLButtonElement>(':scope > .dtl-tab-list-btn');
       const tabs = Array.from(strip.querySelectorAll<HTMLElement>('.dtl-tab'));
       const overflowing = strip.scrollWidth > strip.clientWidth + 2;
+      // A tab is shown whole or not at all: tabs only partly inside the strip are hidden (they stay in the "N more" list).
+      for (const t of tabs) {
+        const l = t.offsetLeft - strip.offsetLeft - strip.scrollLeft;
+        const partial = overflowing && !t.classList.contains('active') && (l < -1 || l + t.offsetWidth > strip.clientWidth + 1);
+        t.classList.toggle('dtl-tab-partial', partial);
+      }
       strip.classList.toggle('is-overflowing', overflowing && strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 2);
       if (!overflowing) {
         btn?.remove();

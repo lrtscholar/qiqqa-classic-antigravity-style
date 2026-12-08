@@ -1,6 +1,7 @@
 // Interactive Local Citation Network (petgraph PageRank + Leiden communities + co-citation +
 // bibliographic coupling) & Real Rust Expedition c-TF-IDF + YAKE AutoTags Renderers.
 
+import { escapeHtml } from './html_util';
 import type { CitationNetworkDto, DocRecord, ExpeditionDto } from './bridge';
 import type { AutoTagRuleState } from './settings';
 
@@ -14,13 +15,6 @@ const COMMUNITY_PALETTE = [
   '#be123c',
 ];
 
-function escapeHtml(s: string): string {
-  return s
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
 
 export interface RenderedGraphNode {
   work_key: string;

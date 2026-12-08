@@ -186,6 +186,12 @@ window.__folioAudit = function () {
   // The active tab of every tab strip must be shown whole, never under the strip's edge or the "more" button.
   const tabsCut=[];
   for(const strip of document.querySelectorAll('.dtl-tabs-scroll')){const sr=strip.getBoundingClientRect();const a=strip.querySelector('.dtl-tab.active');if(!a||sr.width<40)continue;const ar=a.getBoundingClientRect();if(ar.left<sr.left-1||ar.right>sr.right+1)tabsCut.push((a.textContent||'').trim().slice(0,30));}
+  // Tabs are shown whole or not at all: no sliver of a scrolled-off tab (a lone "×" or letter) at a strip edge.
+  const tabFragments=[];
+  for(const strip of document.querySelectorAll('.dtl-tabs-scroll')){const sr=strip.getBoundingClientRect();if(sr.width<40)continue;for(const t of strip.querySelectorAll('.dtl-tab')){if(getComputedStyle(t).visibility==='hidden')continue;const tr=t.getBoundingClientRect();const vis=Math.min(tr.right,sr.right)-Math.max(tr.left,sr.left);if(vis>1&&(tr.left<sr.left-1||tr.right>sr.right+1))tabFragments.push((t.textContent||'').trim().slice(0,20)+' ('+Math.round(vis)+'px shown)');}}
+  // A button whose label is wider than the button must end in a real ellipsis (not possible on flex/grid buttons) with a tooltip.
+  const clippedButtons=[];
+  for(const el of document.querySelectorAll('button')){const r=el.getBoundingClientRect();if(r.width<2||r.bottom<0||r.top>innerHeight||r.right<0||r.left>innerWidth||el.closest('[data-audit-skip],svg'))continue;if(el.scrollWidth<=el.clientWidth+1)continue;const cs=getComputedStyle(el);const ell=cs.textOverflow==='ellipsis'&&!/flex|grid/.test(cs.display)&&(el.title||el.getAttribute('aria-label'));if(!ell)clippedButtons.push((el.textContent||'').trim().slice(0,30)+' '+el.clientWidth+'/'+el.scrollWidth);}
   const smallTargets=[];const wrappedButtons=[];
   // While an aria-modal dialog is open, controls behind it cannot be reached, so only the dialog's own targets count.
   const openModal=[...document.querySelectorAll('[aria-modal="true"]')].filter((m)=>m.getBoundingClientRect().width>0).pop();
@@ -211,7 +217,7 @@ window.__folioAudit = function () {
         if(wrapped)wrappedButtons.push(txt.slice(0,30));}}
   }
   const sb=document.querySelector('.qiqqa-statusbar');
-  return {dupIds:dupIds.slice(0,10),brokenRefs:brokenRefs.slice(0,10),badRoles:badRoles.slice(0,10),imgNoAlt:imgNoAlt.slice(0,10),smallTargets:smallTargets.slice(0,15),smallTargetCount:smallTargets.length,wrappedButtons:wrappedButtons.slice(0,10),tabsCut,checked,fails:fails.length,failSamples:fails.slice(0,10),clipped:clipped.slice(0,10),clippedCount:clipped.length,
+  return {dupIds:dupIds.slice(0,10),brokenRefs:brokenRefs.slice(0,10),badRoles:badRoles.slice(0,10),imgNoAlt:imgNoAlt.slice(0,10),smallTargets:smallTargets.slice(0,15),smallTargetCount:smallTargets.length,wrappedButtons:wrappedButtons.slice(0,10),tabsCut,tabFragments:tabFragments.slice(0,10),clippedButtons:clippedButtons.slice(0,10),checked,fails:fails.length,failSamples:fails.slice(0,10),clipped:clipped.slice(0,10),clippedCount:clipped.length,
     hOverflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+1,
     statusbarH:sb?Math.round(sb.getBoundingClientRect().height):0,
     svgOverlaps:svgOverlaps.slice(0,10),svgOverlapCount:svgOverlaps.length,aaa,
@@ -232,6 +238,8 @@ export interface AuditResult {
   smallTargetCount: number;
   wrappedButtons: string[];
   tabsCut: string[];
+  tabFragments: string[];
+  clippedButtons: string[];
   checked: number;
   fails: number;
   failSamples: { t: string; ratio: number; cls: string; id: string }[];
@@ -281,6 +289,8 @@ export function accessibilityProblems(r: AuditResult, where: string): string[] {
     [r.smallTargets, 'controls smaller than 24 x 24 px (WCAG 2.5.8)'],
     [r.wrappedButtons, 'short button labels wrapped onto several lines'],
     [r.tabsCut, 'active tab cut off by the tab strip edge'],
+    [r.tabFragments, 'partly shown tabs at a tab strip edge'],
+    [r.clippedButtons, 'button labels clipped without an ellipsis and tooltip'],
     [r.placeholderOnly, 'fields labelled only by a placeholder'],
   ];
   const out: string[] = [];

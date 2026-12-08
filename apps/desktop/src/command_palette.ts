@@ -2,17 +2,11 @@
 // Clean-sheet <2ms fzy-style subsequence + word-boundary + MRU scorer making every Qiqqa & Studio
 // feature, hidden option, theme, sidebar control, tag, stage, and paper effortlessly discoverable!
 
+import { escapeHtml } from './html_util';
 import type { DocRecord } from './bridge';
 import { icon, type IconName } from './icons';
 import { saveLocalJson } from './local_store';
 
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
 
 export interface PaletteActionItem {
   id: string;

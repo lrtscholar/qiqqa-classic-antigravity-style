@@ -631,9 +631,19 @@ textarea::placeholder {
 @media (min-width: 1100px) {
   .sd-root {
     grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) !important;
+    grid-template-rows: auto 1fr;
   }
   .sd-root > .sd-card:first-child {
-    grid-row: span 3;
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .sd-root > .sd-side {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .sd-root > .sd-card-refs {
+    grid-column: 1;
+    grid-row: 2;
   }
 }
 .sd-score {
@@ -660,8 +670,8 @@ textarea::placeholder {
 :has(> .sd-root) {
   container-type: inline-size;
 }
-/* Submission Desk on wide panes: three columns (settings | checks | planner and streak),
-   each card running the full pane height so the desk reads as one workspace instead of a strip. */
+/* Submission Desk on wide panes: three columns (settings | checks | planner, streak and journal fit),
+   with reference health under the checks; the side column stacks its cards with no gaps. */
 @container (min-width: 1800px) {
   .sd-root {
     grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr) minmax(0, 0.9fr) !important;
@@ -669,7 +679,7 @@ textarea::placeholder {
   }
   .sd-root > .sd-card:first-child {
     grid-column: 1 / 3;
-    grid-row: 1 / 3;
+    grid-row: 1;
     display: grid;
     grid-template-columns: subgrid;
     grid-template-rows: repeat(14, auto) 1fr;
@@ -696,8 +706,9 @@ textarea::placeholder {
     padding-top: 6px;
     padding-bottom: 6px;
   }
-  .sd-root > .sd-card:not(:first-child) {
+  .sd-root > .sd-side {
     grid-column: 3;
+    grid-row: 1 / span 2;
   }
   /* Narrow settings column: each labelled field takes its own line instead of squeezing two inputs. */
   .sd-root > .sd-card:first-child .sd-row label {
@@ -844,13 +855,99 @@ textarea::placeholder {
 @container (min-width: 1800px) {
   .sd-root > .sd-card.sd-card-refs {
     grid-column: 1 / 3;
-    grid-row: 3;
-  }
-  .sd-root > .sd-card.sd-card-fit {
-    grid-column: 3;
-    grid-row: 3;
+    grid-row: 2;
   }
   .sd-refs {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* Tab strips: a tab that is only partly inside the strip is hidden rather than shown as a sliver;
+   it stays reachable through the strip's "N more" list and by scrolling. */
+.dtl-tab.dtl-tab-partial {
+  visibility: hidden;
+}
+
+/* --- Round 18: labels never clipped inside buttons ------------------------ */
+/* InCite: text-overflow only works on a block-level box, so the Cite button is not a flex box. */
+.inc-row-actions .inc-cite-btn {
+  display: inline-block;
+  white-space: nowrap;
+}
+/* Writer Phrasebank: each phrase is a sentence; it wraps inside its button instead of running past the panel. */
+.aos-phrase-btn {
+  white-space: normal !important;
+  max-width: 100%;
+  height: auto;
+  overflow-wrap: anywhere;
+}
+/* Long action labels in narrow side panels wrap instead of being cut. */
+#ank-start-cram,
+#not-export-json {
+  white-space: normal;
+  height: auto;
+  text-align: left;
+  max-width: 100%;
+}
+/* Small row actions keep their natural width instead of being squeezed by the text beside them. */
+[data-fks-open-note],
+[data-fks-promote-anki],
+.sm-cell-foot .aug-small-btn {
+  flex-shrink: 0;
+}
+.sm-cell-foot [data-sm-status] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* Vertical side tabs: 1px side padding so the rotated label fits the rail's width. */
+.side-tab-btn {
+  padding-left: 1px;
+  padding-right: 1px;
+}
+/* InCite row checkbox: the label around it gives a 24 px target. */
+.inc-chk-hit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 4px;
+  cursor: pointer;
+}
+#snf-run-search,
+#snf-enrich-doi {
+  white-space: nowrap;
+}
+
+/* Submission Desk side column: planner, streak and journal fit stack tightly whatever the main card's height. */
+.sd-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+/* Home quote card on wide windows: the Focus Sprint box lays its controls out in fewer rows, so the card
+   is only as tall as the quote, and the quote itself reads at a size that suits a banner. */
+@media (min-width: 1600px) {
+  .q-quote-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(400px, 460px);
+    align-items: center;
+  }
+  .q-wisdom-blockquote {
+    font-size: 17px;
+  }
+}
+
+/* Configuration theme cards: the full theme name shows; a long name wraps onto a second line. */
+.q-theme-card-lbl {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  overflow-wrap: anywhere;
+}
+/* Notion sidebar: database names wrap instead of ending in an ellipsis. */
+[data-not-select-db] > span:first-child {
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }

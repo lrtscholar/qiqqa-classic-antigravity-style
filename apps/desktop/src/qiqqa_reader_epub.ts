@@ -1,4 +1,5 @@
 // EPUB reader card, safe EPUB highlights and the camera action chooser.
+import { safeUrl } from './html_util';
 import type { DocRecord } from './bridge';
 import { renderEpubChapterHtml } from './epub_reader';
 import type { EpubChapterPayload } from './epub_reader';
@@ -147,7 +148,7 @@ export function openCameraActionChooserDialog(
           <div style="text-align:center;background:var(--q-light);padding:6px;">
             ${
               snap.imageDataUrl
-                ? `<img src="${snap.imageDataUrl}" alt="Snapshot" style="max-width:100%;max-height:140px;border:1px solid #64748b;background:#fff;" />`
+                ? `<img src="${escapeHtml(safeUrl(snap.imageDataUrl, true))}" alt="Snapshot" style="max-width:100%;max-height:140px;border:1px solid #64748b;background:#fff;" />`
                 : `<div style="padding:24px;color:var(--q-muted);">Region captured</div>`
             }
           </div>

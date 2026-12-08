@@ -1,3 +1,4 @@
+import { escapeHtml } from './html_util';
 import { localYmd } from './date_local';
 // v1.0.0 Pre-Downloaded ABDC (A* & A) + Nature & Science Local Article Pool & Crossref Batch Sync
 // Downloads latest papers from ABDC A*, ABDC A, Nature, and Science journals into a persistent
@@ -11,13 +12,6 @@ import { saveLocalJson } from './local_store';
 import { icon } from './icons';
 import { copyTextReporting } from './copy_text';
 
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
 
 export type JournalRankTier = 'ABDC A*' | 'ABDC A' | 'Nature/Science';
 
