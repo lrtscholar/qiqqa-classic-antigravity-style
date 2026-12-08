@@ -4,6 +4,8 @@ import { resetLocalStoreForTests } from '../../src/local_store';
 import {
   MAX_CLIPS,
   addClip,
+  clipTimeFromEvent,
+  isNoopClipEdit,
   clearUnpinned,
   diffClipChange,
   mergeClips,
@@ -77,7 +79,7 @@ test('undo of a delete keeps pins, tags, order and captures made afterwards', ()
   commitClipStack(moveClipsTo(getClipStack(), [d], 0));
   const late = captureClip({ text: 'A later passage on search.' }, 9000).clip!.id;
 
-  assert.equal(undoClipStack(), 'delete clip');
+  assert.equal(undoClipStack()?.label, 'delete clip');
   const s = getClipStack();
   assert.deepEqual(ids(s), [d, a, b, c, late], 'b returns after its old neighbour a; the new order and capture stay');
   assert.equal(s.clips.find((x) => x.id === c)?.pinned, true, 'pin kept');
@@ -187,4 +189,50 @@ test('a re-captured duplicate keeps its page range', () => {
   const again = captureClip({ text: 'Span across pages.' }, 200).clip!;
   assert.equal(again.id, first.id);
   assert.equal(again.pageEnd, 4);
+});
+
+test('undo of an edit keeps the text when the edited passage was captured again since', () => {
+  const [a] = seed(1);
+  commitClipStack(updateClip(getClipStack(), a, { text: 'Edited passage Y.' }), 'edit clip');
+  const again = captureClip({ text: 'Edited passage Y.', citekey: 'k0', page: 1 }, 9000).clip!;
+  assert.equal(again.id, a, 'Skip duplicates merged the capture into the edited clip');
+  const res = undoClipStack();
+  assert.equal(res?.keptAsDuplicate, 1);
+  assert.equal(getClipStack().clips.find((x) => x.id === a)?.text, 'Edited passage Y.');
+});
+
+test('undo of an edit does not recreate a duplicate of a passage captured as a new clip', () => {
+  const [a] = seed(1);
+  commitClipStack(updateClip(getClipStack(), a, { text: 'Edited passage Y.' }), 'edit clip');
+  captureClip({ text: 'Passage number 1 about routines.', citekey: 'k0', page: 1 }, 9000);
+  undoClipStack();
+  const texts = getClipStack().clips.map((c) => c.text);
+  assert.equal(texts.filter((t) => t === 'Passage number 1 about routines.').length, 1);
+});
+
+test('undo of a delete folds the note and tags into a clip that re-captured the passage', () => {
+  const [, b] = seed(2);
+  commitClipStack(updateClip(getClipStack(), b, { note: 'key point', tags: ['method'] }));
+  commitClipStack(removeClips(getClipStack(), [b]), 'delete clip');
+  const again = captureClip({ text: 'Passage number 2 about routines.', citekey: 'k1', page: 2 }, 9000).clip!;
+  const res = undoClipStack();
+  assert.equal(res?.keptAsDuplicate, 1);
+  const twin = getClipStack().clips.find((x) => x.id === again.id)!;
+  assert.equal(twin.note, 'key point');
+  assert.deepEqual(twin.tags, ['method']);
+});
+
+test('an unchanged edit is a no-op; a changed note is not', () => {
+  const [a] = seed(1);
+  const clip = getClipStack().clips.find((x) => x.id === a)!;
+  assert.equal(isNoopClipEdit(clip, { text: clip.text, note: '', tags: [' '] }), true);
+  assert.equal(isNoopClipEdit(clip, { text: clip.text, note: 'x', tags: [] }), false);
+});
+
+test('folio:clip createdAt is used when valid and not in the future', () => {
+  const now = Date.parse('2026-12-08T09:00:00Z');
+  assert.equal(clipTimeFromEvent('2026-12-08T08:00:00Z', now), Date.parse('2026-12-08T08:00:00Z'));
+  assert.equal(clipTimeFromEvent('2027-01-01T00:00:00Z', now), now);
+  assert.equal(clipTimeFromEvent('not a date', now), now);
+  assert.equal(clipTimeFromEvent(12345, now), now);
 });

@@ -24,12 +24,20 @@ Benchmarks: Ditto, CopyQ, Paste (macOS), Raycast Clipboard History, LiquidText e
 Wave 1 (branch `claude/project-thread-pxt5cz`): `clip_stack_core.ts` (pure, unit-tested), `clip_stack_store.ts`,
 `clip_stack_list.ts`, `clip_stack_view.ts`, `clip_stack_picker.ts`, `main_clip_stack.ts`, `knowledge_clip_targets.ts`,
 `office_clip_target.ts`, `styles/clip_stack.css`. Tests: `tests/unit/clip_stack_core.test.ts` (12),
+`tests/unit/clip_stack_store.test.ts` (16: targeted undo, dedupe on undo, no-op edits, event times),
 `tests/unit/corrupt_stores.test.ts` (+1), `e2e/clipboard.spec.ts` (4 tests × 10 personas, incl. WCAG audit).
+
+`folio:clip` contract: `FOLIO_CLIP_EVENT` / `FolioClipDetail` exported from `clip_stack_core.ts` (`contentType`
+accepts `cite` as an alias of `citation`; `pageEnd`, `tableRows`, ISO `createdAt`; dispatch with `cancelable: true`,
+the stack calls `preventDefault()` once the clip is recorded).
+
+Judge rounds: r1 FAIL 7.8 (stale-snapshot undo, card keys, stale caret) → r2 FAIL 8.8 (undo lost later pins/tags)
+→ r3 FAIL 9.3 (edit undo wiped later tags) → r4 9.4–9.6, no blockers (undo vs re-capture edge cases) → r5 pending.
 
 | Capability | Benchmark | Status | Evidence | Judge |
 |---|---|---|---|---|
-| Capture stack: every in-app Ctrl+C (DOM `copy`) and every `copyText` call (citations, AI answers, notes) with paper/page from the pane | Ditto/CopyQ history | PARITY | `main_clip_stack.ts` `onCopyEvent`, `onProgrammaticCopy`; `copy_text.ts` `onTextCopied` | PENDING |
-| Reader/EPUB/equation-crop/snapshot clips via `folio:clip` events (contract agreed with Reader lane) | LiquidText excerpts | PARTIAL | `main_clip_stack.ts` `onClipEvent`; emitter lands with Reader lane PR | PENDING |
+| Capture stack: every in-app Ctrl+C (DOM `copy`) and every `copyText` call (citations, AI answers, notes) with paper/page from the pane. By design no OS-wide clipboard watcher (offline/privacy): copies made in other apps are not recorded | Ditto/CopyQ history | PARTIAL (by design) | `main_clip_stack.ts` `onCopyEvent`, `onProgrammaticCopy`; `copy_text.ts` `onTextCopied` | PENDING |
+| Reader/EPUB/equation-crop/snapshot/copilot clips via `folio:clip` events | LiquidText excerpts | PARITY | `main_clip_stack.ts` `onClipEvent`; emitters in PR 26 (Reader) and PR 29 (copilot) | PENDING |
 | Equations keep TeX (KaTeX annotation), tables keep tabs | CopyQ formats | PARITY | `texFromSelection`, `contextAt`, `normalizeClipText` | PENDING |
 | Explicit "Add to Clipboard Stack" `Ctrl+Shift+C` (does not touch system clipboard) | CopyQ "add to tab" | PARITY | `addSelectionToClipStackNow`; keymap `clipAdd` | PENDING |
 | Collection Mode: copies accumulate; Ctrl+V anywhere pastes the whole collection | Paste "paste stack" | PARITY | `onCopyEvent` sets `clipboardData`; `collectionClips`; e2e "Collection Mode" | PENDING |
@@ -43,10 +51,10 @@ Wave 1 (branch `claude/project-thread-pxt5cz`): `clip_stack_core.ts` (pure, unit
 | Paste-all → Sheet rows / Anki cloze deck `Clipboard::<citekey>` | — | PARITY | `clipsToRows` → `sendMatrixToIronCalcTab`; `addClipClozeCards` | PENDING |
 | Provenance: docId, citekey, authors, year, title, venue, page(+range), colour, type, tags, pinned, createdAt, origin, image | LiquidText excerpt links | PARITY | `Clip` in `clip_stack_core.ts` | PENDING |
 | 9 formats: plain, bulleted+citekeys, MD blockquote+`[[@key]]`, numbered outline, TSV, MD table, APA 7 + refs, IEEE + numbered refs, Chicago footnotes (short form on repeat) | Zotero Quick Copy | SURPASSED | `formatClips`; unit tests | PENDING |
-| `Ctrl+Shift+V` floating picker (filter, ↑↓, Enter, Space mark, Ctrl+Enter, 1–9) + dockable pane `Ctrl+Alt+V` | Raycast / Paste | PARITY | `clip_stack_picker.ts`; DockTabKind `clipboard` | PENDING |
+| `Ctrl+Shift+V` floating picker (filter, ↑↓, Enter, Space mark, Ctrl+Enter, 1–9) + dockable pane `Ctrl+Alt+V`. Overrides the WebView's paste-as-plain-text in fields; use the picker's "Plain joined" format or rebind `clipPicker` | Raycast / Paste | PARITY | `clip_stack_picker.ts`; DockTabKind `clipboard` | PENDING |
 | Search / filter by paper, type, tag, pinned | Ditto search | PARITY | `filterClips` | PENDING |
 | FIFO paste queue (auto-advance on in-app paste; Next/Prev for other apps) | Paste stack / CopyQ | PARITY | `startQueue`/`stepQueue`, `onPasteEvent`; e2e | PENDING |
-| Pin, inline edit (text/note/tags), merge (page ranges), dedupe toggle, undo (20 steps) | Ditto/CopyQ | PARITY | `updateClip`, `mergeClips`, `undoClipStack`; e2e | PENDING |
+| Pin, inline edit (text/note/tags), merge (page ranges), dedupe toggle, targeted undo (20 steps; reverts only what each change did) | Ditto/CopyQ | PARITY | `updateClip`, `mergeClips`, `diffClipChange`/`revertClipChange`; unit + e2e | PENDING |
 | Drag clips out onto Notes/Writer (text/plain) and canvas (`application/x-folio-clips+json`) | Paste drag-out | PARTIAL | `CLIP_DRAG_MIME`; canvas drop is in Knowledge lane | PENDING |
 | Click-to-jump to source page | LiquidText excerpt jump | PARITY | `onJump` → `openDocInReader(docId, page)`; e2e | PENDING |
 | Vault backup/restore + corrupt-data protection | — | PARITY | `folio_clip_stack_v1` in `SUITE_REGISTRY`; `loadLocalJson` | PENDING |

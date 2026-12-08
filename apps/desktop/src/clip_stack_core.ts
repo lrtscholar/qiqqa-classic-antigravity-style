@@ -319,9 +319,10 @@ export interface ClipChange {
 
 const EDIT_FIELDS = ['text', 'note', 'contentType', 'pinned', 'highlightColor'] as const;
 
-function revertEdit(cur: Clip, before: Clip, after: Clip): Clip {
+function revertEdit(cur: Clip, before: Clip, after: Clip, keepText: boolean): Clip {
   const out: Clip = { ...cur };
   for (const f of EDIT_FIELDS) {
+    if (f === 'text' && keepText) continue;
     if (before[f] !== after[f] && cur[f] === after[f]) (out as unknown as Record<string, unknown>)[f] = before[f];
   }
   const added = after.tags.filter((t) => !before.tags.includes(t));
@@ -358,21 +359,52 @@ export function diffClipChange(before: ClipStackState, after: ClipStackState): C
  * clip whose passage was captured again is not restored twice. Clips over MAX_CLIPS are trimmed
  * oldest-unpinned first, preferring clips that were not just restored.
  */
-export function revertClipChange(now: ClipStackState, change: ClipChange): { state: ClipStackState; restored: number } {
+export function revertClipChange(
+  now: ClipStackState,
+  change: ClipChange
+): { state: ClipStackState; restored: number; keptAsDuplicate: number } {
   const created = new Set(change.created);
   const editedById = new Map(change.edited.map((e) => [e.before.id, e]));
-  let clips = now.clips
-    .filter((c) => !created.has(c.id))
-    .map((c) => {
-      const e = editedById.get(c.id);
-      return e ? revertEdit(c, e.before, e.after) : c;
-    });
+  const keysOf = (cs: Clip[], except?: string) =>
+    new Set(cs.filter((c) => c.id !== except).map((c) => dedupeKey(c.text, c.sourceDocId)));
+  let keptAsDuplicate = 0;
+  let clips = now.clips.filter((c) => !created.has(c.id));
+  clips = clips.map((c, _i, all) => {
+    const e = editedById.get(c.id);
+    if (!e) return c;
+    // Keep the current text when the edited passage was captured again since (Skip duplicates
+    // merged that capture into this clip), or when the old text now lives in another clip.
+    const recaptured = c.createdAt > e.after.createdAt;
+    const oldTextElsewhere = now.dedupe && keysOf(all, c.id).has(dedupeKey(e.before.text, c.sourceDocId));
+    if (e.before.text !== e.after.text && (recaptured || oldTextElsewhere)) keptAsDuplicate++;
+    return revertEdit(c, e.before, e.after, recaptured || Boolean(oldTextElsewhere));
+  });
   const present = new Set(clips.map((c) => c.id));
-  const presentKeys = new Set(clips.map((c) => dedupeKey(c.text, c.sourceDocId)));
   const orderIdx = new Map(change.order.map((id, i) => [id, i]));
-  const back = change.removed.filter(
-    (c) => !present.has(c.id) && !(now.dedupe && presentKeys.has(dedupeKey(c.text, c.sourceDocId)))
-  );
+  const back: Clip[] = [];
+  for (const c of change.removed) {
+    if (present.has(c.id)) continue;
+    const key = dedupeKey(c.text, c.sourceDocId);
+    const twinIdx = now.dedupe ? clips.findIndex((x) => dedupeKey(x.text, x.sourceDocId) === key) : -1;
+    if (twinIdx < 0) {
+      back.push(c);
+      continue;
+    }
+    // The passage was captured again: fold the removed clip's note, tags and pin into that clip
+    // instead of adding a duplicate.
+    const twin = clips[twinIdx];
+    clips = clips.map((x, i) =>
+      i === twinIdx
+        ? {
+            ...twin,
+            note: twin.note || c.note,
+            tags: Array.from(new Set([...twin.tags, ...c.tags])),
+            pinned: twin.pinned || c.pinned,
+          }
+        : x
+    );
+    keptAsDuplicate++;
+  }
   for (const clip of back) {
     // Insert after the nearest earlier neighbour (in the old order) that is still here.
     const at = orderIdx.get(clip.id) ?? 0;
@@ -393,7 +425,19 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): { sta
     if (idx < 0) break;
     clips = clips.filter((_, i) => i !== idx);
   }
-  return { state: pruneQueue({ ...now, clips }), restored: back.length };
+  return { state: pruneQueue({ ...now, clips }), restored: back.length, keptAsDuplicate };
+}
+
+/** True when saving `patch` would leave the clip's text, note and tags as they are. */
+export function isNoopClipEdit(clip: Clip, patch: { text: string; note: string; tags: string[] }): boolean {
+  const next = updateClip({ ...createClipStackState(), clips: [clip] }, clip.id, patch).clips[0];
+  return next.text === clip.text && next.note === clip.note && next.tags.join('\u0000') === clip.tags.join('\u0000');
+}
+
+/** A `folio:clip` sender's ISO `createdAt` as epoch ms, when valid and not in the future; else `now`. */
+export function clipTimeFromEvent(v: unknown, now: number): number {
+  const t = typeof v === 'string' ? Date.parse(v) : NaN;
+  return Number.isFinite(t) && t <= now ? t : now;
 }
 
 /** Clears every clip except pinned ones. */

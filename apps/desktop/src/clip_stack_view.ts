@@ -22,6 +22,7 @@ import {
   setCollectionMode,
   startQueue,
   stepQueue,
+  isNoopClipEdit,
   updateClip,
   type Clip,
   type ClipContentType,
@@ -226,13 +227,10 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
       onSaveEdit: (id, patch) => {
         ui.editingId = null;
         const cur = getClipStack();
-        const next = updateClip(cur, id, patch);
         const was = cur.clips.find((c) => c.id === id);
-        const now = next.clips.find((c) => c.id === id);
-        const same = was && now && was.text === now.text && was.note === now.note && was.tags.join('\u0000') === now.tags.join('\u0000');
         // Saving without changes only closes the form; it adds no undo step.
-        if (same) render();
-        else commitClipStack(next, 'edit clip');
+        if (!was || isNoopClipEdit(was, patch)) render();
+        else commitClipStack(updateClip(cur, id, patch), 'edit clip');
       },
       onDelete: (ids) => {
         for (const id of ids) ui.selected.delete(id);
@@ -292,8 +290,14 @@ function wire(
   onChange('cs-capture', (el) => commitClipStack({ ...getClipStack(), captureAll: el.checked }));
   onChange('cs-dedupe', (el) => commitClipStack({ ...getClipStack(), dedupe: el.checked }));
   $('cs-undo')?.addEventListener('click', () => {
-    const label = undoClipStack();
-    if (label) ctx.onToast(`Undid: ${label}`);
+    const res = undoClipStack();
+    if (!res) return;
+    const n = res.keptAsDuplicate;
+    ctx.onToast(
+      n
+        ? `Undid: ${res.label}. ${n === 1 ? 'One passage was' : `${n} passages were`} captured again since, so ${n === 1 ? 'its' : 'their'} note and tags went to the newer clip instead of a duplicate.`
+        : `Undid: ${res.label}`
+    );
   });
   $('cs-clear')?.addEventListener('click', () => {
     const n = getClipStack().clips.filter((c) => !c.pinned).length;

@@ -11,6 +11,7 @@ import {
   paperLabel,
   queueCurrent,
   stepQueue,
+  clipTimeFromEvent,
   clipTypeFromEvent,
   FOLIO_CLIP_EVENT,
   type Clip,
@@ -243,13 +244,6 @@ type ReaderClipDetail = { [K in keyof FolioClipDetail]?: unknown };
 
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
 
-/** The sender's ISO `createdAt`, when it is a valid time not in the future; otherwise now. */
-function eventTime(v: unknown): number {
-  const now = Date.now();
-  const t = typeof v === 'string' ? Date.parse(v) : NaN;
-  return Number.isFinite(t) && t <= now ? t : now;
-}
-
 /** Clips announced by other modules (the reader's copy, equation crop and snapshot tools). */
 function onClipEvent(e: Event): void {
   const d = (e as CustomEvent<ReaderClipDetail>).detail;
@@ -283,7 +277,7 @@ function onClipEvent(e: Event): void {
       origin: str(d.origin) ?? 'Reader',
     },
     'event',
-    eventTime(d.createdAt)
+    clipTimeFromEvent(d.createdAt, Date.now())
   );
   // Tell the sender the clip was taken, so it does not also copy to the system clipboard.
   if (accepted) e.preventDefault();

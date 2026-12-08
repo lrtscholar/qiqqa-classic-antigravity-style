@@ -69,15 +69,23 @@ export function canUndoClipStack(): string | null {
   return undoStack.length ? undoStack[undoStack.length - 1].label : null;
 }
 
+export interface UndoOutcome {
+  label: string;
+  /** Clips that were not put back separately because the same passage was captured again
+   * since; their note, tags and pin were folded into that clip instead. */
+  keptAsDuplicate: number;
+}
+
 /**
  * Reverts the last destructive change, touching only the clips it affected (see
- * revertClipChange): pins, tags, order and captures made since are kept. Returns its label.
+ * revertClipChange): pins, tags, order and captures made since are kept.
  */
-export function undoClipStack(): string | null {
+export function undoClipStack(): UndoOutcome | null {
   const last = undoStack.pop();
   if (!last) return null;
-  commitClipStack(revertClipChange(getClipStack(), last.change).state);
-  return last.label;
+  const res = revertClipChange(getClipStack(), last.change);
+  commitClipStack(res.state);
+  return { label: last.label, keptAsDuplicate: res.keptAsDuplicate };
 }
 
 export type CaptureOutcome = AddClipResult & { saved: boolean };
