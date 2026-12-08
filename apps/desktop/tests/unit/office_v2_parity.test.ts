@@ -317,6 +317,8 @@ test('direct rows take the measure label’s scale, and the label follows the ro
   assert.equal(labelScale('Fisher z (from r)'), 'Fisher z');
   assert.equal(labelScale('log risk ratio'), null);
   assert.equal(labelScale('OR'), null, 'a bare OR is not enough');
+  assert.equal(labelScale('Mean difference (d)'), null, 'a raw mean difference is not an SMD');
+  assert.equal(labelScale('Standardised mean difference'), 'SMD');
   assert.equal(labelScale('Outcome score'), null);
   const st = createDefaultState([]).prismaStats;
   const base = { subgroup: '', included: true, yi: 0, sei: 0, m1: 0, sd1: 0, m2: 0, sd2: 0 };
@@ -393,7 +395,7 @@ test('meta-regression matches metafor (DL) on the BCG trials with latitude', asy
   assert.equal(trimAndFill(skew.slice(0, 2), 'fixed_iv', 0), null);
 });
 
-test('ROBINS-I overall follows the most severe domain and can only be raised', async () => {
+test('ROBINS-I overall: Serious/Critical first, then No information, then the worst domain; reviewers can only raise it', async () => {
   const { emptyRobinsRow, robinsCsv, robinsOverall } = await import('../../src/office_robins');
   const r = emptyRobinsRow('r1');
   assert.equal(robinsOverall(r), 'NI');

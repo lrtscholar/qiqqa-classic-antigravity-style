@@ -64,6 +64,8 @@ export const META_SCALE_LABEL: Record<MetaScale, string> = { SMD: 'SMD (g)', 'lo
 export function labelScale(label: string): MetaScale | null {
   // Anchored patterns: a bare "OR", "r" or "d" inside other text is not enough to name a scale.
   const l = label.trim().toLowerCase();
+  // A raw (unstandardised) mean difference is on the outcome's own units, never an SMD.
+  if (/mean diff/.test(l) && !/standardi[sz]ed/.test(l)) return null;
   if (/\bodds ratio|^log[- ]?or$|^lor$|\(log or\)/.test(l)) return 'log OR';
   if (/fisher|correlation|^r$|^z$|\(r\)|from r\b|\(z\)/.test(l)) return 'Fisher z';
   if (/\bsmd\b|hedges|cohen|standardi[sz]ed mean|^g$|^d$|\(g\)|\(d\)/.test(l)) return 'SMD';

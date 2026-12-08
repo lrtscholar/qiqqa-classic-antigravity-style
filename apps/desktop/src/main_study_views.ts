@@ -445,7 +445,8 @@ const workflow = (): ReviewWorkflow => {
   }
   return reviewWf.w;
 };
-const persistWorkflow = (w: ReviewWorkflow): boolean => saveWorkflow(reviewProject(), w);
+// Save to the project the workflow was loaded for, even if the library changed since.
+const persistWorkflow = (w: ReviewWorkflow): boolean => saveWorkflow(reviewWf?.w === w ? reviewWf.project : reviewProject(), w);
 const dualUndo: { id: string; reviewer: 0 | 1; prev: ReviewVote | null; prevFinal: ScreeningDecision; prevReason: string }[] = [];
 
 /** Records the active reviewer's vote; when both agree the decision is final, when they differ it is a conflict. */

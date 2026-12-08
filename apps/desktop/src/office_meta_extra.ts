@@ -27,7 +27,8 @@ export interface TrimFillResult {
 /**
  * Trim-and-fill (Duval & Tweedie, 2000) with the L0 estimator, following metafor's trimfill():
  * the side comes from the pooled model's regression of the effect on its SE (missing on the
- * right when the slope is negative; for random effects τ² is the method-of-moments residual); the k0 most extreme studies are
+ * right when the slope is negative; for random effects, REML included, τ² in that regression is
+ * the method-of-moments (DerSimonian–Laird type) residual estimate, not REML); the k0 most extreme studies are
  * trimmed, the centre re-estimated, and k0 recomputed from signed ranks until it settles; the
  * trimmed studies' mirror images are then added and the model refitted. Needs k ≥ 3.
  */
