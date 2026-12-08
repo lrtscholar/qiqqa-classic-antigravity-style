@@ -9,6 +9,7 @@ import {
   parseNbibRecords,
   parseRisRecords,
   recordToBibtex,
+  recordsToEndnoteXml,
   splitBibtexNames,
 } from '../../src/bib_formats';
 
@@ -177,4 +178,40 @@ test('recordToBibtex keeps the fields a file carried', () => {
   const round = parseBibtexRecords(out)[0];
   assert.equal(round.title, r.title);
   assert.deepEqual(round.authors, r.authors);
+});
+
+test('EndNote XML export round-trips through the importer, escaping markup', () => {
+  const rec = {
+    title: 'Trust & <Repair>',
+    authors: ['Kim, Peter H.', 'Dirks, Kurt T.'],
+    year: 2009,
+    venue: 'Academy of Management Review',
+    doi: '10.5465/amr.2009.0001',
+    abstract_text: 'We argue "blame" matters.',
+    entryType: 'article',
+    volume: '34',
+    issue: '3',
+    pages: '401–422',
+    publisher: 'AOM',
+    isbn: undefined,
+    url: 'https://example.org/a?b=1&c=2',
+    keywords: ['trust', 'repair'],
+    citekey: 'kim2009',
+  };
+  const xml = recordsToEndnoteXml([rec]);
+  assert.match(xml, /Trust &amp; &lt;Repair&gt;/);
+  assert.equal(detectBibFormat(xml, 'x.xml'), 'endnote-xml');
+  const [back] = parseEndnoteXmlRecords(xml);
+  assert.equal(back.title, rec.title);
+  assert.deepEqual(back.authors, rec.authors);
+  assert.equal(back.year, 2009);
+  assert.equal(back.venue, rec.venue);
+  assert.equal(back.doi, rec.doi);
+  assert.equal(back.volume, '34');
+  assert.equal(back.issue, '3');
+  assert.equal(back.pages, '401–422');
+  assert.equal(back.url, rec.url);
+  assert.deepEqual(back.keywords, ['trust', 'repair']);
+  assert.equal(back.citekey, 'kim2009');
+  assert.equal(back.abstract_text, rec.abstract_text);
 });

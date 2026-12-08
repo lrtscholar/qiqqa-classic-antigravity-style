@@ -53,6 +53,8 @@ export interface LibraryFilterState {
   checkedDocIds: string[];
   /** Nested tag paths ("Method::Survey") expanded in the Tags tree. */
   expandedTagPaths: string[];
+  /** Table view over large libraries: first rendered row and scroll offset (null = follow the selection). */
+  tableWindow: { start: number; scrollTop: number; total: number } | null;
   facets: Record<Exclude<FilterExplorerTab, 'sort'>, ExplorerFacetSelection>;
   metaPanel: DocumentMetadataPanelState;
 }
@@ -73,6 +75,7 @@ export function createDefaultLibraryFilters(): LibraryFilterState {
     expandedLookInsideIds: [],
     checkedDocIds: [],
     expandedTagPaths: [],
+    tableWindow: null,
     facets: {
       tags: emptyFacet(),
       autotags: emptyFacet(),

@@ -10,7 +10,7 @@ import type { QiqqaLibraryCtx } from './qiqqa_library';
 import { SEED_DOCUMENTS } from './data';
 import { html, rawHtml } from './html_util';
 import type { LibraryViewPrefs } from './library_view_prefs';
-import { renderLibraryTableHtml } from './library_table_view';
+import { renderLibraryTableHtml, tableWindow } from './library_table_view';
 
 const SEED_DOC_IDS = new Set(SEED_DOCUMENTS.map((d) => d.id));
 
@@ -253,7 +253,7 @@ export function renderLibraryCatalogHtml({
 
           <!-- LibraryCatalogControl ListView -->
           <div class="q-catalog-listview q-density-${view.density}" id="lc-listview">
-            ${view.mode === 'table' ? renderLibraryTableHtml({ rows, view, selectedId: sel?.id ?? null, checked: checkedSet, sortField: f.sortField, sortAsc: f.sortAsc, getExtra: ctx.getExtra }) : rawHtml('')}
+            ${view.mode === 'table' ? renderLibraryTableHtml({ rows, view, selectedId: sel?.id ?? null, checked: checkedSet, sortField: f.sortField, sortAsc: f.sortAsc, getExtra: ctx.getExtra, window: tableWindow(rows.length, rows.findIndex((r) => r.doc.id === sel?.id), f.tableWindow?.total === rows.length ? f.tableWindow.start : null) }) : rawHtml('')}
             ${view.mode === 'table' ? '' : rows
               .map(({ doc: d, score, origIdx }) => {
                 const isSel = sel?.id === d.id;

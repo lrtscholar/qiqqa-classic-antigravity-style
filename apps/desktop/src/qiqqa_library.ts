@@ -33,6 +33,7 @@ import { applyLibraryFilters, type FilterExplorerTab, type LibraryFilterState } 
 import { renderLibraryScreenFrame, renderLibraryCatalogHtml } from './qiqqa_library_layout';
 import { wireLibraryAddAndSyncMenus, wireLibraryExploreAndExportMenus } from './qiqqa_library_toolbar';
 import { loadLibraryViewPrefs } from './library_view_prefs';
+import { TABLE_ROW_HEIGHT, TABLE_WINDOW_ROWS, windowStartForScroll } from './library_table_view';
 import { applySavedFacets, captureSmartView } from './library_smart_ui';
 import { openCitekeyPatternNow, openRenamedExportNow, wireLibraryParityFeatures } from './qiqqa_library_parity';
 import type { ParsedBibRecord } from './bib_formats';
@@ -563,6 +564,42 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     })
   );
 
+  /** Scrolls a row into view; in a windowed table an off-window row is rendered first. */
+  function revealRow(id: string) {
+    const el = container.querySelector<HTMLElement>(`[data-cat-id="${CSS.escape(id)}"]`);
+    if (el) {
+      el.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    if (container.querySelector('table[data-lib-window]')) {
+      f.tableWindow = null;
+      ctx.onRerender();
+    }
+  }
+
+  /** Large libraries in the table view render a window of rows that follows the scroll. */
+  function wireTableWindow() {
+    const table = container.querySelector<HTMLTableElement>('table[data-lib-window]');
+    const list = container.querySelector<HTMLElement>('#lc-listview');
+    if (!table || !list) return;
+    const [start, end, total] = (table.dataset.libWindow ?? '').split(':').map(Number);
+    if (!(total > TABLE_WINDOW_ROWS)) return;
+    const rowH = TABLE_ROW_HEIGHT[loadLibraryViewPrefs().density];
+    if (f.tableWindow?.total === total) list.scrollTop = f.tableWindow.scrollTop;
+    else if (currentSelDoc) container.querySelector<HTMLElement>(`[data-cat-id="${CSS.escape(currentSelDoc.id)}"]`)?.scrollIntoView({ block: 'nearest' });
+    let raf = 0;
+    list.addEventListener('scroll', () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const headH = table.tHead?.offsetHeight ?? 0;
+        const next = windowStartForScroll(Math.max(0, list.scrollTop - headH), Math.ceil(list.clientHeight / rowH), rowH, { start, end }, total);
+        if (next === null || next === start) return;
+        f.tableWindow = { start: next, scrollTop: list.scrollTop, total };
+        ctx.onRerender();
+      });
+    });
+  }
+
   function moveSelection(delta: number) {
     if (filteredDocs.length === 0) return;
     const curIdx = currentSelDoc ? filteredDocs.findIndex((d) => d.id === currentSelDoc!.id) : -1;
@@ -570,8 +607,9 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     const nextDoc = filteredDocs[nextIdx];
     if (!nextDoc) return;
     selectRowInPlace(nextDoc.id);
-    container.querySelector<HTMLElement>(`[data-cat-id="${CSS.escape(nextDoc.id)}"]`)?.scrollIntoView({ block: 'nearest' });
+    revealRow(nextDoc.id);
   }
+  wireTableWindow();
   wireLibraryParityFeatures({
     container,
     ctx,
@@ -581,7 +619,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     currentSel: () => currentSelDoc,
     selectRow: (id) => {
       selectRowInPlace(id);
-      container.querySelector<HTMLElement>(`[data-cat-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
+      revealRow(id);
     },
     moveSelection,
   });

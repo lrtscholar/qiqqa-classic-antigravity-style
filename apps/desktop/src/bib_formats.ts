@@ -482,9 +482,57 @@ export function parseEndnoteXmlRecords(text: string): ParsedBibRecord[] {
       isbn: nonEmpty(xmlFirst(rec, 'isbn')),
       url: nonEmpty(xmlFirst(xmlAll(rec, 'urls')[0] ?? '', 'url')),
       keywords: keywords.length ? keywords : undefined,
+      citekey: nonEmpty(xmlFirst(rec, 'label')),
     });
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------- EndNote XML writer
+
+const ENDNOTE_TYPE_IDS: Record<string, [number, string]> = {
+  article: [17, 'Journal Article'], book: [6, 'Book'], incollection: [5, 'Book Section'],
+  inproceedings: [47, 'Conference Paper'], phdthesis: [32, 'Thesis'], techreport: [27, 'Report'], misc: [13, 'Generic'],
+};
+
+function xmlText(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function xmlEl(tag: string, value: string | null | undefined): string {
+  // EndNote wraps every value in a <style> element; readers that ignore it still get the text.
+  return value ? '<' + tag + '><style face="normal" font="default" size="100%">' + xmlText(value) + '</style></' + tag + '>' : '';
+}
+
+/** Writes records as EndNote XML (the format EndNote, Zotero and Mendeley import). */
+export function recordsToEndnoteXml(records: ParsedBibRecord[]): string {
+  const out = ['<?xml version="1.0" encoding="UTF-8"?>', '<xml><records>'];
+  records.forEach((r, i) => {
+    const [typeId, typeName] = ENDNOTE_TYPE_IDS[r.entryType ?? 'article'] ?? ENDNOTE_TYPE_IDS.misc;
+    const parts = [
+      '<record>',
+      '<rec-number>' + (i + 1) + '</rec-number>',
+      '<ref-type name="' + typeName + '">' + typeId + '</ref-type>',
+      r.authors.length ? '<contributors><authors>' + r.authors.map((a) => xmlEl('author', a)).join('') + '</authors></contributors>' : '',
+      '<titles>' + xmlEl('title', r.title) + xmlEl('secondary-title', r.venue) + '</titles>',
+      r.venue ? '<periodical>' + xmlEl('full-title', r.venue) + '</periodical>' : '',
+      xmlEl('pages', r.pages),
+      xmlEl('volume', r.volume),
+      xmlEl('number', r.issue),
+      r.keywords?.length ? '<keywords>' + r.keywords.map((k) => xmlEl('keyword', k)).join('') + '</keywords>' : '',
+      r.year ? '<dates>' + xmlEl('year', String(r.year)) + '</dates>' : '',
+      xmlEl('publisher', r.publisher),
+      xmlEl('isbn', r.isbn),
+      xmlEl('abstract', r.abstract_text),
+      xmlEl('electronic-resource-num', r.doi),
+      r.url ? '<urls><related-urls>' + xmlEl('url', r.url) + '</related-urls></urls>' : '',
+      xmlEl('label', r.citekey),
+      '</record>',
+    ];
+    out.push(parts.filter(Boolean).join(''));
+  });
+  out.push('</records></xml>');
+  return out.join('\n');
 }
 
 // ---------------------------------------------------------------------------- BibTeX writer

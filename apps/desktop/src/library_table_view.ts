@@ -50,6 +50,40 @@ function cell(id: LibraryColumnId, d: DocRecord, ex: DocExtraUserMeta): SafeHtml
   }
 }
 
+/** Rows rendered at once in the table; larger libraries render a sliding window of rows. */
+export const TABLE_WINDOW_ROWS = 240;
+/** Fixed row heights (px) per density, so off-window rows can be stood in for by spacers. */
+export const TABLE_ROW_HEIGHT: Record<LibraryViewPrefs['density'], number> = { compact: 22, comfortable: 28, spacious: 40 };
+
+/**
+ * Which rows to render. Small lists render whole. Otherwise a requested start (kept while the
+ * user scrolls) wins; without one the window centres on the selection.
+ */
+export function tableWindow(total: number, selectedIndex: number, requestedStart: number | null): { start: number; end: number } {
+  if (total <= TABLE_WINDOW_ROWS) return { start: 0, end: total };
+  const maxStart = total - TABLE_WINDOW_ROWS;
+  let start = requestedStart ?? Math.max(0, selectedIndex - Math.floor(TABLE_WINDOW_ROWS / 4));
+  start = Math.min(maxStart, Math.max(0, start));
+  return { start, end: start + TABLE_WINDOW_ROWS };
+}
+
+/** The window start that keeps a scroll position comfortably inside the window, or null if it is. */
+export function windowStartForScroll(
+  scrollTop: number,
+  viewportRows: number,
+  rowHeight: number,
+  current: { start: number; end: number },
+  total: number
+): number | null {
+  if (total <= TABLE_WINDOW_ROWS) return null;
+  const first = Math.max(0, Math.floor(scrollTop / rowHeight));
+  const margin = Math.floor(TABLE_WINDOW_ROWS / 6);
+  const tooHigh = current.start > 0 && first < current.start + margin;
+  const tooLow = current.end < total && first + viewportRows > current.end - margin;
+  if (!tooHigh && !tooLow) return null;
+  return Math.min(total - TABLE_WINDOW_ROWS, Math.max(0, first - Math.floor((TABLE_WINDOW_ROWS - viewportRows) / 2)));
+}
+
 export function renderLibraryTableHtml(opts: {
   rows: { doc: DocRecord }[];
   view: LibraryViewPrefs;
@@ -58,10 +92,16 @@ export function renderLibraryTableHtml(opts: {
   sortField: QiqqaSortField;
   sortAsc: boolean;
   getExtra: (d: DocRecord) => DocExtraUserMeta;
+  window?: { start: number; end: number };
 }): SafeHtml {
   const cols = opts.view.columns.map((id) => LIBRARY_COLUMNS.find((c) => c.id === id)!).filter(Boolean);
+  const win = opts.window ?? { start: 0, end: opts.rows.length };
+  const rowH = TABLE_ROW_HEIGHT[opts.view.density];
+  const spacer = (n: number) =>
+    n > 0 ? html`<tr class="q-lib-spacer" aria-hidden="true" style="height:${n * rowH}px;"><td colspan="${cols.length + 1}"></td></tr>` : html``;
   return html`
-    <table class="q-lib-table q-density-${opts.view.density}" aria-label="Library documents" aria-rowcount="${opts.rows.length + 1}">
+    <table class="q-lib-table q-density-${opts.view.density}" aria-label="Library documents" aria-rowcount="${opts.rows.length + 1}"
+      data-lib-window="${win.start}:${win.end}:${opts.rows.length}" style="--q-lib-row-h:${rowH}px;">
       <thead>
         <tr>
           <th class="q-lib-th-chk" scope="col"><span class="sr-only">Selected</span></th>
@@ -78,15 +118,17 @@ export function renderLibraryTableHtml(opts: {
         </tr>
       </thead>
       <tbody>
-        ${opts.rows.map(({ doc: d }) => {
+        ${spacer(win.start)}
+        ${opts.rows.slice(win.start, win.end).map(({ doc: d }, i) => {
           const ex = opts.getExtra(d);
           const sel = d.id === opts.selectedId;
-          return html`<tr class="q-cat-item q-lib-row ${sel ? 'selected' : ''}" data-cat-id="${d.id}" draggable="true" aria-selected="${sel ? 'true' : 'false'}"
+          return html`<tr class="q-cat-item q-lib-row ${sel ? 'selected' : ''}" data-cat-id="${d.id}" draggable="true" aria-selected="${sel ? 'true' : 'false'}" aria-rowindex="${win.start + i + 2}"
               style="${ex.colour ? `box-shadow: inset 4px 0 0 ${ex.colour};` : ''}">
             <td class="q-lib-td-chk"><label class="q-chk-hit"><input type="checkbox" data-cat-chk="${d.id}" ${opts.checked.has(d.id) ? 'checked' : ''} aria-label="Select ${d.title}" /></label></td>
             ${cols.map((c) => html`<td class="q-lib-td q-lib-td-${c.id}">${cell(c.id, d, ex)}</td>`)}
           </tr>`;
         })}
+        ${spacer(opts.rows.length - win.end)}
       </tbody>
     </table>
   `;

@@ -1,5 +1,6 @@
 import { audit, boot, expect, expectAccessible, runPaletteAction, test } from './fixtures';
 import type { Page } from '@playwright/test';
+import { writeFileSync } from 'node:fs';
 
 const BIB = `@article{weick2005,
   title = {Organizing and the Process of {Sensemaking}},
@@ -232,6 +233,87 @@ test('duplicates merge keeps one record with tags, fields and old citekey aliase
   await expect(page.locator('#status-toast')).toContainText('Merged 2 records');
   await expect(page.locator('[data-cat-id]', { hasText: /Organizing and the process of sense-?making/i })).toHaveCount(1);
   await expect(page.locator('#lc-listview')).toContainText('copy-tag');
+  expect(pageErrors).toEqual([]);
+});
+
+/** A one-page PDF PDF.js can parse (same builder as classic.spec.ts). */
+function makePdf(text: string): Buffer {
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    '',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  const stream = `BT /F1 24 Tf 72 700 Td (${text}) Tj ET`;
+  objs[3] = `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`;
+  let out = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objs.forEach((o, i) => {
+    offsets.push(out.length);
+    out += `${i + 1} 0 obj\n${o}\nendobj\n`;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (const off of offsets) out += `${String(off).padStart(10, '0')} 00000 n \n`;
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
+
+test('merging a reference with a PDF copy keeps the copy that has the file by default', async ({ page, pageErrors }, testInfo) => {
+  await boot(page);
+  await page.locator('#hidden-file-picker').setInputFiles([
+    { name: 'ref.ris', mimeType: 'text/plain', buffer: Buffer.from('TY  - JOUR\nTI  - Field Notes On Trust\nAU  - Kim, Peter\nPY  - 2009\nKW  - ref-tag\nER  - \n') },
+  ]);
+  await expect(page.locator('#status-toast')).toContainText('Imported 1 reference');
+  const file = testInfo.outputPath('Field_Notes_On_Trust.pdf');
+  writeFileSync(file, makePdf('Trust repair field notes 4471'));
+  await page.locator('#hidden-file-picker').setInputFiles(file);
+  await expect(page.locator('[data-pdf-text-layer="1"]').first()).toContainText('Trust repair field notes 4471', { timeout: 15000 });
+  await openLibrary(page);
+  const rows = page.locator('[data-cat-id]', { hasText: /Field Notes On Trust/i });
+  await expect(rows).toHaveCount(2);
+  for (const id of await rows.evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.catId!))) {
+    await page.locator(`[data-cat-chk="${id}"]`).check();
+  }
+  await page.locator('#lc-merge-checked').click();
+  const dlg = page.locator('#lc-dup-merge');
+  await expect(dlg).toBeVisible();
+  // The PDF copy is the default; the reference without a file is not.
+  await expect(dlg.locator('label', { hasText: 'PDF' }).locator('input[name="dm-keep"]')).toBeChecked();
+  await expect(dlg.locator('label', { hasText: 'no file' }).locator('input[name="dm-keep"]')).not.toBeChecked();
+  // Choosing the reference instead moves the PDF onto it rather than losing it.
+  await dlg.locator('label', { hasText: 'no file' }).locator('input[name="dm-keep"]').check();
+  await expect(dlg).toContainText('the kept record has no file, so it takes the PDF');
+  await expect(dlg.locator('[role="alert"]')).toHaveCount(0);
+  expectAccessible(await audit(page), 'Merge dialog with a file');
+  await dlg.locator('#dm-merge').click();
+  await expect(page.locator('#status-toast')).toContainText('the file moved to the kept record');
+  const left = page.locator('[data-cat-id]', { hasText: /Field Notes On Trust/i });
+  await expect(left).toHaveCount(1);
+  await expect(page.locator('#lc-listview')).toContainText('ref-tag');
+  await left.first().dblclick();
+  await expect(page.locator('[data-pdf-text-layer="1"]').first()).toContainText('Trust repair field notes 4471', { timeout: 15000 });
+  expect(pageErrors).toEqual([]);
+});
+
+test('table view renders a window of rows for a large library and follows the scroll', async ({ page, pageErrors }) => {
+  await boot(page);
+  const big = Array.from({ length: 1200 }, (_, i) => `@article{bulk${i},\n  title = {Bulk paper number ${String(i).padStart(4, '0')}},\n  author = {Writer, Ann},\n  year = {2001},\n  doi = {10.9999/bulk.${i}}\n}`).join('\n');
+  await page.locator('#hidden-file-picker').setInputFiles([{ name: 'big.bib', mimeType: 'text/plain', buffer: Buffer.from(big) }]);
+  await expect(page.locator('#status-toast')).toContainText('Imported 1200 references', { timeout: 30000 });
+  await openLibrary(page);
+  await page.locator('#lc-view-menu').click();
+  await page.locator('#lc-view-popover input[name="lcv-mode"][value="table"]').check();
+  await page.locator('#lcv-close').click();
+  const table = page.locator('table.q-lib-table');
+  await expect(table).toBeVisible();
+  const rendered = await table.locator('tr.q-lib-row').count();
+  expect(rendered).toBeLessThanOrEqual(240);
+  expect(Number(await table.getAttribute('aria-rowcount'))).toBeGreaterThanOrEqual(1201);
+  await page.locator('#lc-listview').evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect(page.locator('tr.q-lib-row').last()).toHaveAttribute('aria-rowindex', String(Number(await table.getAttribute('aria-rowcount'))));
+  expect(await page.locator('tr.q-lib-row').count()).toBeLessThanOrEqual(240);
   expect(pageErrors).toEqual([]);
 });
 

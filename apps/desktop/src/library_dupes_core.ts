@@ -4,6 +4,7 @@
 
 import type { DocRecord } from './bridge';
 import type { DocExtraUserMeta, PdfInkStrokeItem } from './qiqqa_doc_extra';
+import { familyNames } from './citekey_pattern';
 
 export interface LocalDuplicatePair {
   primary_id: string;
@@ -275,4 +276,21 @@ export function applyDuplicateMerge(
     if (oe.comments?.trim() && oe.comments !== ke.comments) ke.comments = [ke.comments, oe.comments].filter(Boolean).join('\n');
   }
   return { movedAnnotations: moved, notedAnnotations: noted, inkLeftBehind: inkLeft, fileMoved: !!fileFrom };
+}
+
+/**
+ * Import check for a record without a DOI: the same title alone is not enough (short or generic
+ * titles repeat, e.g. "Introduction"), so the year and first author must also agree where both
+ * records have them.
+ */
+export function sameWorkWithoutDoi(
+  existing: Pick<DocRecord, 'title' | 'year' | 'authors_display'>,
+  rec: { title: string; year: number | null; authors: string[] }
+): boolean {
+  if (!rec.title.trim() || normTitle(existing.title) !== normTitle(rec.title)) return false;
+  if (existing.year != null && rec.year != null && existing.year !== rec.year) return false;
+  const a = familyNames(existing.authors_display)[0]?.toLowerCase() ?? '';
+  const b = familyNames(rec.authors.join('; '))[0]?.toLowerCase() ?? '';
+  if (a && b && a !== b) return false;
+  return true;
 }

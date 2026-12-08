@@ -122,16 +122,18 @@ export function wireLibraryParityFeatures(opts: {
   container.querySelector<HTMLElement>('#lc-catalog-zone')?.addEventListener('keydown', (e) => {
     const tgt = e.target as HTMLElement | null;
     if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'SELECT' || tgt.isContentEditable)) return;
+    // Space and Delete on a focused button or link belong to that control, not the list.
+    const onControl = !!tgt?.closest('button, a[href], [role="button"], [role="menuitem"]');
     const mod = e.ctrlKey || e.metaKey;
     if (!mod && !e.altKey && (e.key === 'j' || e.key === 'k')) {
       e.preventDefault();
       opts.moveSelection(e.key === 'j' ? 1 : -1);
-    } else if (!mod && e.key === ' ') {
+    } else if (!mod && e.key === ' ' && !onControl) {
       const sel = opts.currentSel();
       if (!sel) return;
       e.preventDefault();
       openQuickLook({ docs: filteredDocs, startId: sel.id, onSelect: (id) => opts.selectRow(id), onOpen: (id) => ctx.onOpenDocTab(id) });
-    } else if (!mod && (e.key === 'Delete' || (e.key === 'Backspace' && /Mac/.test(navigator.platform)))) {
+    } else if (!mod && !onControl && (e.key === 'Delete' || (e.key === 'Backspace' && /Mac/.test(navigator.platform)))) {
       e.preventDefault();
       openDelete();
     } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'e') {

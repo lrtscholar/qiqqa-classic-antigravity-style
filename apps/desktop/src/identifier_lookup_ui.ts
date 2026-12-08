@@ -201,7 +201,11 @@ export function openIdentifierLookupDialog(ctx: IdentifierLookupCtx) {
         radio.addEventListener('change', () => {
           const row = rows.find((r) => `idl-${r.field}` === radio.name);
           if (row) row.useFound = radio.value === 'found';
+          const name = radio.name;
+          const value = radio.value;
           handle.rerender();
+          // Keep keyboard focus on the choice just made (the dialog body is re-rendered).
+          body.querySelector<HTMLInputElement>(`input[name="${CSS.escape(name)}"][value="${CSS.escape(value)}"]`)?.focus();
         })
       );
       body.querySelector('#idl-all-found')?.addEventListener('click', () => {

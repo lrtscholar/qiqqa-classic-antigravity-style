@@ -162,35 +162,18 @@ export async function handleImportBibRis() {
     extensions: ['bib', 'bibtex', 'ris', 'json', 'nbib', 'medline', 'xml', 'txt'],
   });
   if (!files || files.length === 0) return;
-  // BibTeX and RIS go through the vault's own importer; the other formats are parsed here.
-  const native = files.filter((f) => /\.(bib|bibtex|ris)$/i.test(f));
-  const others = files.filter((f) => !native.includes(f));
-  let nativeCount = 0;
-  for (const filePath of native) {
-    const imported = await desktopStep<NativeDocumentDto[]>(
-      'import_bibliography_file',
-      { libraryId: state.activeLibraryId, filePath },
-      `import ${filePath.split(/[\\/]/).pop()}`,
-      setToast
-    );
-    if (imported.ok) nativeCount += imported.value.length;
-  }
-  if (native.length) await shell.hydrateFromNativeDesktop(true);
-  if (others.length) {
-    await importBibliographyFiles(
-      others.map((p) => ({
-        name: p.split(/[\\/]/).pop() ?? p,
-        text: async () => {
-          const r = await desktopStep<string>('read_text_file', { inputPath: p }, 'read the file', () => {});
-          if (!r.ok) throw new Error(r.error);
-          return r.value;
-        },
-      })),
-      native.length ? { alreadyAdded: nativeCount, alreadyFormat: 'BibTeX/RIS' } : {}
-    );
-  } else if (native.length) {
-    setToast(`Imported ${nativeCount} reference${nativeCount === 1 ? '' : 's'}.`);
-  }
+  // Every format takes the same path as a dropped file: parsed here, checked against the library
+  // for duplicates, then saved to the vault with its BibTeX (volume, pages, ISBN… included).
+  await importBibliographyFiles(
+    files.map((p) => ({
+      name: p.split(/[\\/]/).pop() ?? p,
+      text: async () => {
+        const r = await desktopStep<string>('read_text_file', { inputPath: p }, 'read the file', () => {});
+        if (!r.ok) throw new Error(r.error);
+        return r.value;
+      },
+    }))
+  );
 }
 
 export async function handleExportBibOrRis(format: 'bib' | 'ris') {

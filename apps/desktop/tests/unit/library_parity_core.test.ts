@@ -12,7 +12,7 @@ import {
   parseLookupReply,
   recordToMergeValues,
 } from '../../src/identifier_core';
-import { applyDuplicateMerge, findLocalDuplicatePairs, pickDefaultKeep, planDuplicateMerge, titleSimilarity } from '../../src/library_dupes_core';
+import { applyDuplicateMerge, findLocalDuplicatePairs, pickDefaultKeep, planDuplicateMerge, sameWorkWithoutDoi, titleSimilarity } from '../../src/library_dupes_core';
 
 const doc = (over: Partial<DocRecord> = {}): DocRecord =>
   ({
@@ -66,6 +66,10 @@ test('identifiers: DOI, arXiv, PMID and ISBN with check digits', () => {
   assert.deepEqual(classifyIdentifier('https://arxiv.org/abs/hep-th/9901001'), { kind: 'arxiv', value: 'hep-th/9901001' });
   assert.deepEqual(classifyIdentifier('10.48550/arXiv.2101.00001'), { kind: 'arxiv', value: '2101.00001' });
   assert.deepEqual(classifyIdentifier('PMID: 31452104'), { kind: 'pmid', value: '31452104' });
+  assert.deepEqual(classifyIdentifier('31452104'), { kind: 'pmid', value: '31452104' });
+  assert.deepEqual(classifyIdentifier('pmid:42'), { kind: 'pmid', value: '42' });
+  assert.equal(classifyIdentifier('2009'), null);
+  assert.equal(classifyIdentifier('12345'), null);
   assert.deepEqual(classifyIdentifier('978-0-262-03384-8'), { kind: 'isbn', value: '9780262033848' });
   assert.equal(normalizeIsbn('0-262-03384-4'), '0262033844');
   assert.equal(normalizeIsbn('978-0-262-03384-9'), null);
@@ -224,4 +228,29 @@ test('merge: browser copies compare file bytes when there is no hash', () => {
   const differs = doc({ id: 'd', content_blake3: null, localPdfBytes: new Uint8Array([37, 80, 68, 70, 9]) });
   const plan = planDuplicateMerge(keep, [same, differs], () => extra());
   assert.deepEqual(plan.differentFileIds, ['d']);
+});
+
+test('import: a title match without a DOI also needs the year and first author to agree', () => {
+  const have = { title: 'Introduction', year: 2009, authors_display: 'Kim, Peter; Dirks, Kurt' };
+  assert.equal(sameWorkWithoutDoi(have, { title: 'introduction.', year: 2009, authors: ['Kim, P.'] }), true);
+  assert.equal(sameWorkWithoutDoi(have, { title: 'Introduction', year: 2015, authors: ['Kim, P.'] }), false);
+  assert.equal(sameWorkWithoutDoi(have, { title: 'Introduction', year: 2009, authors: ['Weick, Karl'] }), false);
+  assert.equal(sameWorkWithoutDoi(have, { title: 'Introduction', year: null, authors: [] }), true);
+  assert.equal(sameWorkWithoutDoi(have, { title: 'Conclusion', year: 2009, authors: ['Kim, P.'] }), false);
+});
+
+test('table view: large libraries render a window that follows the selection and the scroll', async () => {
+  const { tableWindow, windowStartForScroll, TABLE_WINDOW_ROWS } = await import('../../src/library_table_view');
+  assert.deepEqual(tableWindow(100, 50, null), { start: 0, end: 100 });
+  const w = tableWindow(100_000, 50_000, null);
+  assert.equal(w.end - w.start, TABLE_WINDOW_ROWS);
+  assert.ok(w.start <= 50_000 && 50_000 < w.end);
+  assert.deepEqual(tableWindow(100_000, 99_999, null), { start: 100_000 - TABLE_WINDOW_ROWS, end: 100_000 });
+  assert.equal(tableWindow(100_000, 5, 70_000).start, 70_000);
+  // Scrolling inside the window keeps it; scrolling near its edge moves it around the viewport.
+  const cur = { start: 1000, end: 1000 + TABLE_WINDOW_ROWS };
+  assert.equal(windowStartForScroll(1100 * 28, 20, 28, cur, 100_000), null);
+  const next = windowStartForScroll(5000 * 28, 20, 28, cur, 100_000);
+  assert.ok(next !== null && next <= 5000 && 5020 <= next + TABLE_WINDOW_ROWS);
+  assert.equal(windowStartForScroll(0, 20, 28, { start: 0, end: 100 }, 100), null);
 });

@@ -47,7 +47,9 @@ export function classifyIdentifier(input: string): ClassifiedIdentifier | null {
   const arxiv =
     /(?:arxiv(?:\.org\/(?:abs|pdf))?[:/]\s*)?(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[A-Z]{2})?\/\d{7}(?:v\d+)?)(?:\.pdf)?$/i.exec(raw);
   if (arxiv && (/arxiv/i.test(raw) || /^\d{4}\.\d{4,5}(v\d+)?$/.test(raw))) return { kind: 'arxiv', value: arxiv[1] };
-  const pmid = /^(?:pmid:?\s*|https?:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/)?(\d{1,8})\/?$/i.exec(raw);
+  // A PMID needs its prefix or PubMed URL unless it is a bare 6–8 digit number; shorter bare
+  // numbers (page counts, years, volume numbers) are far more likely to be something else.
+  const pmid = /^(?:pmid:?\s*|https?:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/)(\d{1,8})\/?$/i.exec(raw) ?? /^(\d{6,8})$/.exec(raw);
   if (pmid) return { kind: 'pmid', value: pmid[1] };
   const isbn = normalizeIsbn(raw);
   if (isbn) return { kind: 'isbn', value: isbn };

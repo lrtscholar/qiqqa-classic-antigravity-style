@@ -54,3 +54,6 @@ body.lc-dragging-docs [data-drop-stage] { outline: 1px dashed var(--q-link); out
   background: var(--q-light); border: 1px solid var(--q-verydark); font-size: 12px;
 }
 .q-merge-table input[type='radio'] { margin-top: 3px; }
+/* Fixed row height so the windowed table's spacer rows line up with real rows. */
+.q-lib-table tbody tr.q-lib-row { height: var(--q-lib-row-h, 28px); }
+.q-lib-table tbody tr.q-lib-spacer td { padding: 0; border: none; }

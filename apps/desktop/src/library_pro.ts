@@ -5,7 +5,7 @@ import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { loadLocalJson, saveLocalJson } from './local_store';
 import { downloadBlobFile } from './home_pro_util';
 import { escapeHtml } from './html_util';
-import { parseBibliographyText, type ParsedBibRecord } from './bib_formats';
+import { parseBibliographyText, recordsToEndnoteXml, splitBibtexNames, type ParsedBibRecord } from './bib_formats';
 
 // ============================================================================
 // 4. Library Pro: Smart Collections, Batch Citekey Formatter, CSL-JSON/RIS/BibTeX
@@ -213,6 +213,7 @@ export function openUniversalBibExchangeModal(opts: {
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button class="aug-small-btn primary" id="ubx-exp-html">🌐 Interactive Static HTML Portfolio (.html)</button>
             <button class="aug-small-btn" id="ubx-exp-csl">⬇ CSL-JSON for Pandoc/Typst (.json)</button>
+            <button class="aug-small-btn" id="ubx-exp-endnote">⬇ EndNote XML (.xml)</button>
             <button class="aug-small-btn" id="ubx-exp-csv">⬇ Spreadsheet Catalog (.csv)</button>
           </div>
         </div>
@@ -238,6 +239,10 @@ export function openUniversalBibExchangeModal(opts: {
   wrap.querySelector('#ubx-exp-csl')?.addEventListener('click', () => {
     downloadBlobFile('library_references.csl.json', exportDocsAsCslJson(opts.docs), 'application/json');
     opts.onToast(`Exported ${opts.docs.length} references as CSL-JSON`);
+  });
+  wrap.querySelector('#ubx-exp-endnote')?.addEventListener('click', () => {
+    downloadBlobFile('library_references.xml', recordsToEndnoteXml(opts.docs.map((d) => docToBibRecord(d, opts.getExtra(d)))), 'application/xml');
+    opts.onToast(`Exported ${opts.docs.length} references as EndNote XML`);
   });
   wrap.querySelector('#ubx-exp-csv')?.addEventListener('click', () => {
     const q = (s: string) => `"${(s ?? '').replace(/"/g, '""')}"`;
@@ -279,4 +284,29 @@ export function openUniversalBibExchangeModal(opts: {
     if (e.target === wrap) wrap.remove();
   });
   document.body.appendChild(wrap);
+}
+
+/** A library record as a bibliography record, for the EndNote XML writer. */
+export function docToBibRecord(d: DocRecord, ex: DocExtraUserMeta): ParsedBibRecord {
+  const custom = (k: string) => ex.customBibFields?.find((f) => f.key.toLowerCase() === k)?.value.trim() || undefined;
+  const authors = d.authors_display.includes(';')
+    ? d.authors_display.split(';').map((a) => a.trim()).filter(Boolean)
+    : splitBibtexNames(d.authors_display);
+  return {
+    title: d.title,
+    authors,
+    year: d.year,
+    venue: d.venue,
+    doi: d.doi ?? '',
+    abstract_text: d.abstract_text,
+    entryType: ex.bibType || 'article',
+    volume: ex.volume || undefined,
+    issue: ex.number || undefined,
+    pages: ex.pages || undefined,
+    publisher: ex.publisher || undefined,
+    isbn: custom('isbn'),
+    url: custom('url'),
+    keywords: d.tags.length ? d.tags : undefined,
+    citekey: d.citekey,
+  };
 }

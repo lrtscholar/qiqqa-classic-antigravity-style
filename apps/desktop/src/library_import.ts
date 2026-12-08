@@ -1,6 +1,6 @@
 // Imports bibliography records (BibTeX, RIS, CSL-JSON, PubMed .nbib, EndNote XML) from a dropped
-// or picked file or a paste. Records already in the library (same DOI, else same title) are
-// skipped; fields a file does not carry stay empty. Desktop records go to the vault database.
+// or picked file or a paste. Records already in the library (same DOI, else same title, year and
+// first author) are skipped; fields a file does not carry stay empty. Desktop records go to the vault database.
 
 import { setToast, state } from './app_state';
 import { desktopStep, isTauriRuntime, type DocRecord, type NativeDocumentDto } from './bridge';
@@ -13,7 +13,7 @@ import {
   type ParsedBibRecord,
 } from './bib_formats';
 import { expandKeyPattern, uniqueKey } from './citekey_pattern';
-import { normTitle } from './library_dupes_core';
+import { normTitle, sameWorkWithoutDoi } from './library_dupes_core';
 import { escapeHtml } from './html_util';
 import { newId } from './new_id';
 import { recordResearchActivityPulse } from './focus_productivity';
@@ -43,11 +43,16 @@ export async function importParsedRecords(records: ParsedBibRecord[]): Promise<I
   const out: ImportOutcome = { added: 0, skipped: 0, failed: 0, lastId: null };
   const usedKeys = new Set(state.docs.map((d) => (d.citekey || '').toLowerCase()).filter(Boolean));
   const dois = new Set(state.docs.map((d) => (d.doi ?? '').toLowerCase()).filter(Boolean));
-  const titles = new Set(state.docs.map((d) => normTitle(d.title)));
+  const byTitle = new Map<string, Pick<DocRecord, 'title' | 'year' | 'authors_display'>[]>();
+  const rememberTitle = (d: Pick<DocRecord, 'title' | 'year' | 'authors_display'>) => {
+    const k = normTitle(d.title);
+    (byTitle.get(k) ?? byTitle.set(k, []).get(k)!).push(d);
+  };
+  state.docs.forEach(rememberTitle);
   const desktop = isTauriRuntime();
   for (const r of records) {
     const doi = r.doi.toLowerCase();
-    if ((doi && dois.has(doi)) || (!doi && titles.has(normTitle(r.title)))) {
+    if ((doi && dois.has(doi)) || (!doi && (byTitle.get(normTitle(r.title)) ?? []).some((d) => sameWorkWithoutDoi(d, r)))) {
       out.skipped += 1;
       continue;
     }
@@ -117,7 +122,7 @@ export async function importParsedRecords(records: ParsedBibRecord[]): Promise<I
       if (val && !custom.some((c) => c.key === key)) custom.push({ key, value: val });
     }
     if (doi) dois.add(doi);
-    titles.add(normTitle(r.title));
+    rememberTitle({ title: r.title, year: r.year, authors_display: authors });
     out.added += 1;
     out.lastId = id;
   }
