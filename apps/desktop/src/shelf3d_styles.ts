@@ -115,17 +115,18 @@ export function ensureShelf3dGalaxyStyles(): void {
     }
     .s3g-cf-world {
       position: relative;
-      width: 190px;
-      height: 256px;
+      width: var(--s3g-cover-w, 190px);
+      height: var(--s3g-cover-h, 256px);
       transform-style: preserve-3d;
       transition: transform 0.34s cubic-bezier(0.22, 0.78, 0.24, 1);
     }
     .s3g-book-slot {
+      --s3g-card-w: var(--s3g-cover-w, 190px);
       position: absolute;
       left: 0;
       top: 0;
-      width: 190px;
-      height: 256px;
+      width: var(--s3g-cover-w, 190px);
+      height: var(--s3g-cover-h, 256px);
       transform-style: preserve-3d;
       transition: transform 0.38s cubic-bezier(0.2, 0.82, 0.25, 1), opacity 0.28s ease;
       cursor: pointer;
@@ -306,8 +307,9 @@ export function ensureShelf3dGalaxyStyles(): void {
       perspective: 950px;
     }
     .s3g-mini-book {
-      width: 112px;
-      height: 154px;
+      --s3g-card-w: var(--s3g-mini-w, 150px);
+      width: var(--s3g-mini-w, 150px);
+      height: calc(var(--s3g-mini-w, 150px) * 1.35);
       position: relative;
       transform-style: preserve-3d;
       transform: rotateY(-14deg) rotateX(4deg);
@@ -320,7 +322,7 @@ export function ensureShelf3dGalaxyStyles(): void {
     }
     .s3g-piles-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(265px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(max(265px, calc(var(--s3g-mini-w, 150px) * 2.2)), 1fr));
       gap: 16px;
     }
     .s3g-pile-mat {
@@ -341,7 +343,7 @@ export function ensureShelf3dGalaxyStyles(): void {
     .s3g-pile-stack-stage {
       position: relative;
       flex: 1;
-      min-height: 175px;
+      min-height: calc(var(--s3g-mini-w, 150px) * 1.35 + 40px);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -419,6 +421,67 @@ export function ensureShelf3dGalaxyStyles(): void {
       border-radius: 6px;
       margin: 8px 0;
       overflow: hidden;
+    }
+    /* Readable cover labels: the title sits on the cover in real text, sized with the cover. */
+    .s3g-book-front { transform: rotateX(var(--s3g-rx, 0deg)) rotateY(var(--s3g-ry, 0deg)); transition: transform 0.18s ease-out; }
+    .s3g-book-front canvas.s3g-cover-canvas { width: 100% !important; height: 100% !important; }
+    .s3g-title-band {
+      position: absolute; left: 0; right: 0; bottom: 0; z-index: 2;
+      padding: calc(var(--s3g-card-w) * 0.05) calc(var(--s3g-card-w) * 0.06);
+      background: var(--q-surface); color: var(--q-text);
+      border-top: 1px solid var(--q-veryverydark);
+      box-shadow: 0 -6px 14px rgba(0, 0, 0, 0.12);
+      display: flex; flex-direction: column; gap: 3px;
+    }
+    .s3g-cover-title {
+      font-family: var(--q-serif, Georgia, 'Times New Roman', serif);
+      font-weight: 700;
+      font-size: clamp(12px, calc(var(--s3g-card-w) * 0.085), 30px);
+      line-height: 1.2;
+      display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+      overflow-wrap: anywhere;
+    }
+    .s3g-cover-byline {
+      font-size: clamp(11px, calc(var(--s3g-card-w) * 0.055), 18px);
+      line-height: 1.25;
+      opacity: 0.9;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .s3g-jacket {
+      position: absolute; inset: 0; z-index: 1;
+      /* Room at the top for the rating badge and stage ribbon. */
+      padding: calc(var(--s3g-card-w) * 0.08 + 26px) calc(var(--s3g-card-w) * 0.09) calc(var(--s3g-card-w) * 0.08);
+      display: flex; flex-direction: column; gap: calc(var(--s3g-card-w) * 0.05);
+      color: #fdfbf7;
+      background:
+        linear-gradient(90deg, rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0) 9%),
+        linear-gradient(160deg, hsl(var(--s3g-jacket-hue, 210) 42% 22%), hsl(calc(var(--s3g-jacket-hue, 210) + 24) 46% 13%));
+    }
+    .s3g-jacket .s3g-cover-title { font-size: clamp(13px, calc(var(--s3g-card-w) * 0.1), 36px); -webkit-line-clamp: 6; }
+    .s3g-jacket .s3g-cover-byline { margin-top: auto; }
+    .s3g-jacket-venue {
+      font-size: clamp(11px, calc(var(--s3g-card-w) * 0.05), 15px);
+      letter-spacing: 0.08em; text-transform: uppercase;
+      padding-bottom: calc(var(--s3g-card-w) * 0.04);
+      border-bottom: 1px solid rgba(253, 251, 247, 0.45);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .s3g-label-band .s3g-foil-badges, .s3g-label-jacket .s3g-foil-badges {
+      top: 6px; bottom: auto; left: auto; right: 32px; justify-content: flex-end; z-index: 3;
+    }
+    .s3g-fav-pin { z-index: 3; }
+    /* Pointer tilt with a soft sheen. */
+    .s3g-book-front::after {
+      content: ''; position: absolute; inset: 0; z-index: 4; pointer-events: none; opacity: 0;
+      background: radial-gradient(circle at var(--s3g-sx, 50%) var(--s3g-sy, 30%), rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0) 55%);
+      transition: opacity 0.2s ease;
+    }
+    .s3g-book-front.s3g-tilting::after { opacity: 1; }
+    .s3g-book-slot.s3g-active .s3g-book-front { box-shadow: 0 22px 44px rgba(0, 0, 0, 0.34); }
+    .s3g-size-lbl span { min-width: 3.2em; font-variant-numeric: tabular-nums; }
+    @media (prefers-reduced-motion: reduce) {
+      .s3g-book-front { transform: none !important; }
+      .s3g-book-front::after { display: none; }
     }
     .s3g-home-hdr {
       display: flex;

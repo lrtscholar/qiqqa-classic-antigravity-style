@@ -1,6 +1,7 @@
 // Home (F1) Cover-Flow strip and mini bookshelf.
 import { build3dBookElement, stopAutoTourFor } from './shelf3d_shelf';
-import { loadState, saveState } from './shelf3d_state';
+import { COVER_SIZE_MAX, COVER_SIZE_MIN, clampSizePct, loadState, saveState } from './shelf3d_state';
+import { shelfCoverDims } from './shelf3d_geometry';
 import { ensureShelf3dGalaxyStyles } from './shelf3d_styles';
 import type { Shelf3dGalaxyCtx } from './shelf3d_types';
 import { clamp, effectiveDoc, esc } from './shelf3d_util';
@@ -20,6 +21,11 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
 
   const card = document.createElement('div');
   card.className = 's3g-home-card';
+  // Home covers start a little larger on tall screens; the shared Size setting scales them.
+  const homeBase = Math.round(Math.max(130, Math.min(200, (typeof window !== 'undefined' ? window.innerHeight : 900) * 0.15)));
+  const coverW = shelfCoverDims(state.coverSizePct, homeBase).w;
+  card.style.setProperty('--s3g-mini-w', `${coverW}px`);
+  const k = coverW / 112;
 
   const hdr = document.createElement('div');
   hdr.className = 's3g-home-hdr';
@@ -31,6 +37,7 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
     <div class="s3g-pill-group">
       <button class="s3g-btn ${state.homeStripMode === 'coverflow' ? 'active' : ''}" data-hmode="coverflow">Cover-Flow</button>
       <button class="s3g-btn ${state.homeStripMode === 'minishelf' ? 'active' : ''}" data-hmode="minishelf">3D Shelf</button>
+      <label class="s3g-slider-lbl s3g-size-lbl" title="Cover size (shared with the 3D Shelf)">Size <input type="range" data-hact="size" aria-label="Cover size" min="${COVER_SIZE_MIN}" max="${COVER_SIZE_MAX}" step="10" value="${state.coverSizePct}" /></label>
       <button class="s3g-btn" data-hact="toggle">${state.homeStripCollapsed ? 'Expand ▼' : 'Collapse ▲'}</button>
     </div>
   `;
@@ -43,6 +50,11 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
       saveState(state);
       renderHome3dCoverFlowStrip(container, ctx);
     });
+  });
+  hdr.querySelector<HTMLInputElement>('[data-hact="size"]')?.addEventListener('change', (ev) => {
+    state.coverSizePct = clampSizePct(Number((ev.target as HTMLInputElement).value));
+    saveState(state);
+    renderHome3dCoverFlowStrip(container, ctx);
   });
   hdr.querySelector('[data-hact="toggle"]')?.addEventListener('click', () => {
     state.homeStripCollapsed = !state.homeStripCollapsed;
@@ -59,9 +71,11 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
       const vp = document.createElement('div');
       vp.style.cssText =
         'flex:1;display:flex;align-items:center;justify-content:center;perspective:980px;overflow:hidden;';
+      // Overlapping 3D covers are the design here (as on the 3D Shelf stage); the caption row names the front paper.
+      vp.dataset.auditSkip = '1';
       const world = document.createElement('div');
       world.className = 'h3d-cf-world';
-      world.style.cssText = 'position:relative;width:112px;height:154px;transform-style:preserve-3d;';
+      world.style.cssText = 'position:relative;width:var(--s3g-mini-w);height:calc(var(--s3g-mini-w) * 1.35);transform-style:preserve-3d;';
       vp.appendChild(world);
 
       const slots: HTMLElement[] = [];
@@ -74,8 +88,8 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
         slots.forEach((el, idx) => {
           const off = idx - cIdx;
           const a = Math.abs(off);
-          const tx = off === 0 ? 0 : Math.sign(off) * (95 + (a - 1) * 64);
-          const tz = off === 0 ? 60 : -a * 45;
+          const tx = off === 0 ? 0 : Math.sign(off) * (95 + (a - 1) * 64) * k;
+          const tz = (off === 0 ? 60 : -a * 45) * k;
           const ry = off === 0 ? 0 : off < 0 ? 50 : -50;
           el.style.position = 'absolute';
           el.style.left = '0';
@@ -114,6 +128,7 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
         const raw = rawById.get(doc.id) ?? doc;
         const el = build3dBookElement(raw, doc, ctx, state, () => renderHome3dCoverFlowStrip(container, ctx), {
           compact: true,
+          coverW,
           onClickSelect: () => {
             if (state.activeIndex === idx) ctx.onOpenDoc(doc.id, 1);
             else {
@@ -142,6 +157,7 @@ export function renderHome3dCoverFlowStrip(container: HTMLElement, ctx: Shelf3dG
         wrap.appendChild(
           build3dBookElement(raw, doc, ctx, state, () => renderHome3dCoverFlowStrip(container, ctx), {
             compact: true,
+            coverW,
           })
         );
       });
