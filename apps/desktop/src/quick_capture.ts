@@ -45,7 +45,7 @@ export function openGlobalQuickCaptureModal(opts: {
               .join('')}
           </select>
         </div>
-        <textarea id="qcm-editor" style="width:100%;min-height:210px;padding:10px;font-family:inherit;font-size:12.5px;line-height:1.5;">${escapeHtml(st.quickScratchpad)}</textarea>
+        <textarea id="qcm-editor" aria-label="Quick research scratchpad" placeholder="Jot a fleeting thought, a question or a @citekey to follow up…" style="width:100%;min-height:210px;padding:10px;font-family:inherit;font-size:12.5px;line-height:1.5;">${escapeHtml(st.quickScratchpad)}</textarea>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
           <span id="qcm-wc" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);"></span>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
