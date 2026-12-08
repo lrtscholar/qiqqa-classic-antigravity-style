@@ -88,6 +88,8 @@ test('href and src values from data go through safeUrl', () => {
 //   raw          `${...}` values inside any HTML-looking untagged template (wherever it lives,
 //                including string-returning helpers) whose value is not provably safe: not
 //                escaped, not a number/boolean/enum, not SafeHtml, not a nested checked template.
+//                Consts are judged by their initializer and calls to functions in src/ by what
+//                they return, with each parameter as safe as the argument passed for it.
 //   assignments  innerHTML / outerHTML writes and insertAdjacentHTML calls that do not go
 //                through setHtml(el, html``...) and are not a fixed string.
 // New code builds markup with html`` and writes it with setHtml. Each file must match its
@@ -159,6 +161,23 @@ test('the scanner flags raw values and follows helpers', () => {
     s('declare const ns: number[];\nconst a = `<ul>${ns.map((x) => `<li>${x}</li>`).join("")}</ul>`;').raw,
     []
   );
+  // Consts and called functions are followed; parameters take the safety of each call's argument.
+  const decls =
+    'declare const d: { title: string }; declare function escapeHtml(v: string): string;\n' +
+    'const end = (s: string) => (s.endsWith(".") ? s : `${s}.`);\n' +
+    'const safeT = escapeHtml(d.title); const rawT = d.title;\n';
+  assert.deepEqual(s(decls + 'const a = `<b>${end(safeT)}</b>`;').raw, []);
+  assert.deepEqual(s(decls + 'const a = `<b>${safeT}</b><i>${rawT}</i>`;').raw, ['rawT']);
+  assert.deepEqual(
+    s(decls + 'const a = `<b>${end(safeT)}</b>`;\nconst b = `<i>${end(d.title)}</i>`;').raw,
+    ['end(d.title)']
+  );
+  assert.deepEqual(
+    s(decls + 'const b = `<i>${end(d.title)}</i>`;\nconst a = `<b>${end(safeT)}</b>`;').raw,
+    ['end(d.title)']
+  );
+  // A let can be reassigned, so it is judged by its type alone.
+  assert.deepEqual(s(decls + 'let v = safeT;\nconst a = `<b>${v}</b>`;').raw, ['v']);
   // innerHTML = variable counts as a raw write; setHtml and fixed strings do not.
   assert.deepEqual(
     s('declare const el: HTMLElement; declare const m: string;\nel.innerHTML = m;\nel.innerHTML = "";\nel.insertAdjacentHTML("beforeend", m);').assignments.length,

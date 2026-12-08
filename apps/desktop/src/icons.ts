@@ -1,6 +1,8 @@
 // Crisp 16px/20px/28px inline SVG desktop icon set for the 1-for-1 Classic Qiqqa UI.
 // Zero external dependencies, crisp at all DPIs, inherits `currentColor`.
 
+import { html, rawHtml, type SafeHtml } from './html_util';
+
 export type IconName =
   | 'home'
   | 'library'
@@ -196,6 +198,7 @@ const PATHS: Record<IconName, string> = {
     '<path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',
 };
 
-export function icon(name: IconName, size = 16, cls = ''): string {
-  return `<svg class="qi-icon ${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[name]}</svg>`;
+export function icon(name: IconName, size = 16, cls = ''): SafeHtml {
+  // PATHS holds fixed SVG markup from this file; size and class are escaped by html``.
+  return html`<svg class="qi-icon ${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${rawHtml(PATHS[name])}</svg>`;
 }
