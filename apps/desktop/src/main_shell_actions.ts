@@ -67,6 +67,7 @@ const DOCK_TAB_DEFAULTS: Record<
   office_stats: { title: 'Writer · Calc · PRISMA Lab', iconName: 'word' },
   open_discovery: { title: 'Open Discovery', iconName: 'globe' },
   submission_desk: { title: 'Submission Desk', iconName: 'lint' },
+  clipboard: { title: 'Clipboard Stack', iconName: 'copy' },
 };
 
 export function buildShelf3dCtx(): Shelf3dGalaxyCtx {
