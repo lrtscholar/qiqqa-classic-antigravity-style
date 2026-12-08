@@ -274,6 +274,8 @@ export interface AnkiCardExtraMeta {
   lastReviewMs?: number;
   /** Anki "type in the answer": the learner types the back before revealing it. */
   typeAnswer?: boolean;
+  /** GUID of the Anki note this card came from (.apkg import), so a re-import updates it. */
+  ankiGuid?: string;
   /** Anki note id once the card has been sent to or pulled from Anki through AnkiConnect. */
   ankiNoteId?: number;
   /** Anki note modification time (seconds) at the last AnkiConnect sync, to detect edits made in Anki. */

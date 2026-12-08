@@ -4,6 +4,11 @@
 
 use std::io::{Cursor, Read, Write};
 
+mod anki_package;
+pub use anki_package::{
+    PackageContents, PackageNote, cloze_numbers, read_anki_package, write_anki_package,
+};
+
 use folio_model::{CardKind, NormRect, SrsCard, SrsReviewLog, new_id, now_ms};
 use fsrs::{FSRS, MemoryState};
 use rusqlite::{Connection, params};

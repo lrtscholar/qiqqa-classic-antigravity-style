@@ -1,6 +1,6 @@
 // Anki studio centre sub-view markup: study, create, browse and stats.
 
-import type { SrsCardItem } from './bridge';
+import { isTauriRuntime, type SrsCardItem } from './bridge';
 import { computeFsrs6PreviewAllRatings } from './fsrs6_core';
 import { renderObsidianMarkdownToHtml } from './knowledge_markdown';
 import { isCardDueToday } from './knowledge_actions';
@@ -429,23 +429,35 @@ export function renderAnkiCenterHtml({
     // Export / Import & AnkiConnect (127.0.0.1:8765) Push ('sync')
     mainSubHtml = `<div style="flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:14px;">
       <div style="padding:14px;border-radius:8px;background:var(--q-surface);border:1px solid color-mix(in srgb,var(--q-veryverydark) 24%,transparent);">
-        <h3 style="margin-top:0;">📦 Anki Tab-Separated (.txt) &amp; JSON .apkg-Manifest Export / Import</h3>
-        <p style="font-size:12px;color:var(--q-muted);">Export decks as standard Anki Desktop tab-separated files or full FSRS-6 + Occlusion <code>.apkg.json</code> manifests.</p>
+        <h3 style="margin-top:0;">📦 Anki packages and text files</h3>
+        <p style="font-size:12px;color:var(--q-muted);">${
+          isTauriRuntime()
+            ? 'An .apkg package opens in Anki Desktop, AnkiMobile and AnkiDroid with decks, tags and cloze notes; cards arrive there as new cards. Importing an .apkg updates cards that came from the same Anki notes.'
+            : 'Anki .apkg packages are written and read by the desktop app. In the browser, use the tab-separated text file: Anki imports it with File › Import, and exports it as “Notes in Plain Text”.'
+        } The exports cover the deck picked on the left (“${escapeHtml(anki.selectedDeck === 'ALL' ? 'All Decks' : anki.selectedDeck)}”).</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="fks-btn fks-btn-primary" id="ank-export-tsv">⬇ Export Anki Tab-Separated (.txt)</button>
-          <button class="fks-btn fks-btn-primary" id="ank-export-apkg">⬇ Export .apkg-Manifest (.apkg.json)</button>
-          <button class="fks-btn" id="ank-import-tsv">⬆ Import TSV (.txt)</button>
-          <button class="fks-btn" id="ank-import-apkg">⬆ Import .apkg-Manifest (.json)</button>
+          ${isTauriRuntime() ? '<button class="fks-btn fks-btn-primary" id="ank-export-apkg">⬇ Export Anki package (.apkg)</button><button class="fks-btn" id="ank-import-apkg">⬆ Import Anki package (.apkg)</button>' : ''}
+          <button class="fks-btn ${isTauriRuntime() ? '' : 'fks-btn-primary'}" id="ank-export-tsv">⬇ Export tab-separated (.txt)</button>
+          <button class="fks-btn" id="ank-import-tsv">⬆ Import tab-separated (.txt)</button>
+        </div>
+        <p style="font-size:12px;color:var(--q-muted);margin-bottom:4px;">A Folio backup keeps FSRS review history, image-occlusion masks and flags, which Anki files cannot hold.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="fks-btn" id="ank-export-backup">⬇ Save Folio backup (.json)</button>
+          <button class="fks-btn" id="ank-import-backup">⬆ Restore Folio backup</button>
         </div>
       </div>
 
       <div style="padding:14px;border-radius:8px;background:var(--q-surface);border:1px solid color-mix(in srgb,var(--q-veryverydark) 24%,transparent);">
-        <h3 style="margin-top:0;">🔌 AnkiConnect (127.0.0.1:8765) Live JSON-RPC v6 Push</h3>
-        <p style="font-size:12px;color:var(--q-muted);">Pushes cards in the selected deck directly to a local Anki Desktop instance running the AnkiConnect add-on (<code>2055492159</code>).</p>
+        <h3 style="margin-top:0;">🔌 Sync with Anki through AnkiConnect</h3>
+        <p style="font-size:12px;color:var(--q-muted);">Works with Anki Desktop running on this computer with the AnkiConnect add-on (<code>2055492159</code>). Send adds new cards and updates cards sent before; Pull brings an Anki deck in and updates cards that came from it.</p>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <input class="fks-input" id="ank-connect-url" aria-label="AnkiConnect address" value="${escapeHtml(anki.ankiConnectUrl)}" style="width:230px;" />
-          <button class="fks-btn" id="ank-connect-ping">Ping AnkiConnect</button>
-          <button class="fks-btn fks-btn-primary" id="ank-connect-push">🚀 Push "${escapeHtml(anki.selectedDeck === 'ALL' ? 'All Decks' : anki.selectedDeck)}" to Anki</button>
+          <button class="fks-btn" id="ank-connect-ping">Check connection</button>
+          <button class="fks-btn fks-btn-primary" id="ank-connect-push">Send “${escapeHtml(anki.selectedDeck === 'ALL' ? 'All Decks' : anki.selectedDeck)}” to Anki</button>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;">
+          <input class="fks-input" id="ank-connect-pull-deck" aria-label="Anki deck to pull" placeholder="Anki deck name${anki.selectedDeck === 'ALL' ? '' : ` (default: ${escapeHtml(anki.selectedDeck)})`}" style="width:260px;" />
+          <button class="fks-btn" id="ank-connect-pull">⬇ Pull deck from Anki</button>
         </div>
         <pre style="margin-top:10px;padding:8px 10px;border-radius:6px;background:color-mix(in srgb,var(--q-veryverydark) 8%,var(--q-surface));font-size:max(11px, calc(11.5px * var(--q-fs, 1)));white-space:pre-wrap;">${escapeHtml(anki.lastAnkiConnectLog)}</pre>
       </div>

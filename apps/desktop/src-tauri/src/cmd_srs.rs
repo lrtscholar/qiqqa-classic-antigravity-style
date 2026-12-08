@@ -104,3 +104,52 @@ pub(crate) fn push_card_ankiconnect(
         .push_card_ankiconnect(addr, &deck_name, &card)
         .map_err(|e| e.to_string())
 }
+
+/// Writes the given notes as a real Anki `.apkg` package (schema-11 SQLite collection in a ZIP).
+#[tauri::command]
+pub(crate) fn export_anki_package(
+    notes: Vec<folio_srs::PackageNote>,
+    output_path: String,
+) -> Result<usize, String> {
+    let bytes = folio_srs::write_anki_package(&notes).map_err(|e| e.to_string())?;
+    fs::write(&output_path, &bytes).map_err(|e| e.to_string())?;
+    Ok(bytes.len())
+}
+
+/// Reads the notes of an Anki `.apkg` package without storing anything; the Anki studio merges them.
+#[tauri::command]
+pub(crate) fn read_anki_package(file_path: String) -> Result<folio_srs::PackageContents, String> {
+    let raw = fs::read(&file_path).map_err(|e| e.to_string())?;
+    folio_srs::read_anki_package(&raw).map_err(|e| e.to_string())
+}
+
+/// AnkiConnect actions the Anki studio may send. Anything else is refused, so the webview cannot
+/// use this proxy to delete notes or change Anki's settings.
+const ANKICONNECT_ACTIONS: &[&str] = &[
+    "version",
+    "deckNames",
+    "createDeck",
+    "addNotes",
+    "findNotes",
+    "notesInfo",
+    "updateNoteFields",
+];
+
+/// Sends one AnkiConnect v6 request to Anki on this computer (127.0.0.1 only). Going through the
+/// desktop engine avoids the webview's CORS and CSP limits.
+#[tauri::command]
+pub(crate) fn ankiconnect_call(
+    action: String,
+    params: Option<serde_json::Value>,
+    port: Option<u16>,
+) -> Result<serde_json::Value, String> {
+    if !ANKICONNECT_ACTIONS.contains(&action.as_str()) {
+        return Err(format!("AnkiConnect action '{action}' is not allowed"));
+    }
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port.unwrap_or(8765)));
+    let mut payload = serde_json::json!({ "action": action, "version": 6 });
+    if let Some(p) = params {
+        payload["params"] = p;
+    }
+    folio_srs::send_ankiconnect_request(addr, &payload).map_err(|e| e.to_string())
+}

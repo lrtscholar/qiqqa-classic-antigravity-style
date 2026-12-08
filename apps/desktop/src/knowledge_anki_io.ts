@@ -1,6 +1,22 @@
 // Anki studio browser controls, TSV/APKG export and import, and AnkiConnect push.
 
-import type { SrsCardItem } from './bridge';
+import {
+  desktopStep,
+  invokeDesktopOrThrow,
+  isTauriRuntime,
+  pickNativeFiles,
+  pickNativeSavePath,
+  type SrsCardItem,
+} from './bridge';
+import {
+  ankiConnectPort,
+  cardsToAnkiNotes,
+  describeMerge,
+  mergeAnkiNotes,
+  noteInfosToPackageNotes,
+  type AnkiConnectNoteInfo,
+  type AnkiPackageContents,
+} from './knowledge_anki_package';
 import { saveSuiteState } from './knowledge_state';
 import type {
   AnkiCardExtraMeta,
@@ -113,8 +129,12 @@ export function wireAnkiExportImport({
   });
 
   host.querySelector('#ank-export-apkg')?.addEventListener('click', () => {
-    const manifest = {
-      format: 'folio-apkg-manifest-v1',
+    void exportApkg(anki, ctx);
+  });
+
+  host.querySelector('#ank-export-backup')?.addEventListener('click', () => {
+    const backup = {
+      format: 'folio-anki-backup-v1',
       exportedAt: new Date().toISOString(),
       desiredRetention: anki.desiredRetention,
       decks: anki.decks,
@@ -122,12 +142,8 @@ export function wireAnkiExportImport({
       cardMeta: anki.cardMeta,
       reviewHistoryByDay: anki.reviewHistoryByDay,
     };
-    triggerTextDownload(
-      `folio-anki-package-${todayIsoDate()}.apkg.json`,
-      JSON.stringify(manifest, null, 2),
-      'application/json'
-    );
-    ctx.onToast('Exported JSON .apkg-manifest package.');
+    triggerTextDownload(`folio-anki-backup-${todayIsoDate()}.json`, JSON.stringify(backup, null, 2), 'application/json');
+    ctx.onToast(`Saved a Folio backup of ${anki.cards.length} card(s) with their review history.`);
   });
 
   host.querySelector('#ank-import-tsv')?.addEventListener('click', () => {
@@ -184,43 +200,47 @@ export function wireAnkiExportImport({
   });
 
   host.querySelector('#ank-import-apkg')?.addEventListener('click', () => {
+    void importApkg(anki, ctx, state, rerender);
+  });
+
+  host.querySelector('#ank-import-backup')?.addEventListener('click', () => {
     const inp = document.createElement('input');
     inp.type = 'file';
     inp.accept = '.json';
     inp.addEventListener('change', async () => {
       const file = inp.files?.[0];
       if (!file) return;
+      let parsed: { decks?: unknown; cards?: unknown; cardMeta?: unknown };
       try {
-        const parsed = JSON.parse(await file.text()) as {
-          decks?: string[];
-          cards?: SrsCardItem[];
-          cardMeta?: Record<string, AnkiCardExtraMeta>;
-        };
-        if (Array.isArray(parsed.decks)) {
-          for (const d of parsed.decks) {
-            if (!anki.decks.includes(d)) anki.decks.push(d);
-          }
-        }
-        let added = 0;
-        if (Array.isArray(parsed.cards)) {
-          const existingIds = new Set(anki.cards.map((c) => c.id));
-          for (const c of parsed.cards) {
-            if (!existingIds.has(c.id)) {
-              anki.cards.push(c);
-              added++;
-            }
-          }
-        }
-        if (parsed.cardMeta) {
-          Object.assign(anki.cardMeta, parsed.cardMeta);
-        }
-        saveSuiteState(state);
-        ctx.onMutateSrsCards?.([...anki.cards]);
-        ctx.onToast(`Imported ${added} card(s) from .apkg-manifest.`);
-        rerender();
+        parsed = JSON.parse(await file.text()) as typeof parsed;
       } catch {
-        ctx.onToast('Invalid .apkg.json manifest file.');
+        ctx.onToast(`${file.name} is not a Folio Anki backup (it is not valid JSON).`);
+        return;
       }
+      if (!Array.isArray(parsed.cards)) {
+        ctx.onToast(`${file.name} is not a Folio Anki backup (it has no card list).`);
+        return;
+      }
+      for (const d of Array.isArray(parsed.decks) ? parsed.decks : []) {
+        if (typeof d === 'string' && d.trim() && !anki.decks.includes(d)) anki.decks.push(d);
+      }
+      const existingIds = new Set(anki.cards.map((c) => c.id));
+      let added = 0;
+      for (const c of parsed.cards as SrsCardItem[]) {
+        if (!c || typeof c.id !== 'string' || typeof c.front !== 'string' || existingIds.has(c.id)) continue;
+        anki.cards.push(c);
+        existingIds.add(c.id);
+        added++;
+      }
+      if (parsed.cardMeta && typeof parsed.cardMeta === 'object') {
+        for (const [id, m] of Object.entries(parsed.cardMeta as Record<string, AnkiCardExtraMeta>)) {
+          if (existingIds.has(id) && !anki.cardMeta[id]) anki.cardMeta[id] = m;
+        }
+      }
+      saveSuiteState(state);
+      ctx.onMutateSrsCards?.([...anki.cards]);
+      ctx.onToast(`Restored ${added} card(s) from ${file.name}.`);
+      rerender();
     });
     inp.click();
   });
@@ -232,72 +252,179 @@ export function wireAnkiExportImport({
     saveSuiteState(state);
   });
 
-  host.querySelector('#ank-connect-ping')?.addEventListener('click', async () => {
-    const endpoint = anki.ankiConnectUrl || 'http://127.0.0.1:8765';
-    try {
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'version', version: 6 }),
-        signal: AbortSignal.timeout(8000),
-      });
-      const data = (await resp.json()) as { result?: number; error?: string | null };
-      if (!resp.ok || data.error || typeof data.result !== 'number') {
-        throw new Error(data.error || `HTTP ${resp.status}`);
-      }
-      anki.lastAnkiConnectLog = `Connected to AnkiConnect at ${endpoint} (API version ${data.result}).`;
-      ctx.onToast(anki.lastAnkiConnectLog);
-    } catch (err) {
-      anki.lastAnkiConnectLog = `AnkiConnect unreachable at ${endpoint} (${err instanceof Error ? err.message : 'offline'}). Ensure Anki Desktop + add-on 2055492159 is running.`;
-      ctx.onToast('AnkiConnect offline (start Anki Desktop on 127.0.0.1:8765).');
-    }
+  const log = (msg: string) => {
+    anki.lastAnkiConnectLog = msg;
+    ctx.onToast(msg);
     saveSuiteState(state);
     rerender();
+  };
+
+  host.querySelector('#ank-connect-ping')?.addEventListener('click', async () => {
+    try {
+      const version = await ankiConnect<number>(anki, 'version');
+      const decks = await ankiConnect<string[]>(anki, 'deckNames');
+      log(`Connected to Anki (AnkiConnect version ${version}). Anki decks: ${decks.join(', ') || 'none'}.`);
+    } catch (err) {
+      log(ankiConnectFailure(anki, err));
+    }
   });
 
   host.querySelector('#ank-connect-push')?.addEventListener('click', async () => {
-    const endpoint = anki.ankiConnectUrl || 'http://127.0.0.1:8765';
     const subset = anki.cards.filter((c) => cardBelongsToDeckFilter(c, anki.selectedDeck));
-    const uniqueDecks = Array.from(
-      new Set(subset.map((c) => c.deck_id || DEFAULT_ANKI_DECK))
-    );
-    const notesPayload = subset.map((c) => ({
-      deckName: c.deck_id || DEFAULT_ANKI_DECK,
-      modelName: c.card_kind === 'cloze' ? 'Cloze' : 'Basic',
-      fields:
-        c.card_kind === 'cloze'
-          ? { Text: c.front, 'Back Extra': c.back }
-          : { Front: c.front, Back: c.back },
-      tags: anki.cardMeta[c.id]?.tags || ['folio-studio'],
-      options: { allowDuplicate: false },
-    }));
-
+    const { notes, skippedOcclusion } = cardsToAnkiNotes(subset, anki.cardMeta);
+    if (notes.length === 0) {
+      log(skippedOcclusion ? 'Only image-occlusion cards are selected; they stay in Folio.' : 'There are no cards in this deck to send.');
+      return;
+    }
+    const cardFor = new Map(subset.filter((c) => c.card_kind !== 'image_occlusion').map((c, i) => [i, c]));
+    const fieldsOf = (n: (typeof notes)[number]) =>
+      n.cloze ? { Text: n.front, 'Back Extra': n.back } : { Front: n.front, Back: n.back };
     try {
-      for (const dk of uniqueDecks) {
-        await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'createDeck', version: 6, params: { deck: dk } }),
-          signal: AbortSignal.timeout(8000),
+      for (const dk of Array.from(new Set(notes.map((n) => n.deck)))) {
+        await ankiConnect(anki, 'createDeck', { deck: dk });
+      }
+      let updated = 0;
+      const toAdd: number[] = [];
+      for (let i = 0; i < notes.length; i++) {
+        const card = cardFor.get(i)!;
+        const noteId = anki.cardMeta[card.id]?.ankiNoteId;
+        if (!noteId) {
+          toAdd.push(i);
+          continue;
+        }
+        try {
+          await ankiConnect(anki, 'updateNoteFields', { note: { id: noteId, fields: fieldsOf(notes[i]) } });
+          updated++;
+        } catch {
+          // The note was deleted in Anki: send it again as a new note.
+          toAdd.push(i);
+        }
+      }
+      let added = 0;
+      if (toAdd.length) {
+        const ids = await ankiConnect<(number | null)[]>(anki, 'addNotes', {
+          notes: toAdd.map((i) => ({
+            deckName: notes[i].deck,
+            modelName: notes[i].cloze ? 'Cloze' : 'Basic',
+            fields: fieldsOf(notes[i]),
+            tags: notes[i].tags,
+            options: { allowDuplicate: false },
+          })),
+        });
+        toAdd.forEach((i, k) => {
+          const id = ids?.[k];
+          if (typeof id !== 'number') return;
+          const card = cardFor.get(i)!;
+          const meta = anki.cardMeta[card.id] ?? { tags: [], flag: 'none', suspended: false, buriedUntilDay: null, createdAtMs: Date.now() };
+          meta.ankiNoteId = id;
+          anki.cardMeta[card.id] = meta;
+          added++;
         });
       }
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'addNotes', version: 6, params: { notes: notesPayload } }),
-        signal: AbortSignal.timeout(15000),
-      });
-      const json = (await res.json()) as { result?: (number | null)[]; error?: string | null };
-      if (json.error && !Array.isArray(json.result)) throw new Error(json.error);
-      const createdCnt = (json.result || []).filter((x) => x !== null).length;
-      const skipped = notesPayload.length - createdCnt;
-      anki.lastAnkiConnectLog = `Sent ${notesPayload.length} card(s) in ${uniqueDecks.length} deck(s); Anki added ${createdCnt}${skipped ? ` and skipped ${skipped} (duplicates or errors)` : ''}.`;
-      ctx.onToast(anki.lastAnkiConnectLog);
-    } catch {
-      anki.lastAnkiConnectLog = `Prepared ${notesPayload.length} JSON-RPC v6 note payload(s) for ${endpoint}, but local Anki Desktop is currently closed. Export as TSV/.apkg.json or launch Anki.`;
-      ctx.onToast('Anki Desktop not running on 127.0.0.1:8765 — logged RPC payload.');
+      const skipped = toAdd.length - added;
+      log(
+        `Sent ${notes.length} card(s) to Anki: ${added} added, ${updated} updated` +
+          (skipped ? `, ${skipped} refused by Anki (duplicates or a missing note type)` : '') +
+          (skippedOcclusion ? `; ${skippedOcclusion} image-occlusion card(s) stay in Folio` : '') +
+          '.'
+      );
+    } catch (err) {
+      log(ankiConnectFailure(anki, err));
     }
-    saveSuiteState(state);
-    rerender();
   });
+
+  host.querySelector('#ank-connect-pull')?.addEventListener('click', async () => {
+    const deckInput = host.querySelector<HTMLInputElement>('#ank-connect-pull-deck');
+    const deck = (deckInput?.value || '').trim() || (anki.selectedDeck === 'ALL' ? '' : anki.selectedDeck);
+    if (!deck) {
+      log('Type the name of the Anki deck to pull, or pick a Folio deck first.');
+      return;
+    }
+    try {
+      const ids = await ankiConnect<number[]>(anki, 'findNotes', { query: `"deck:${deck.replace(/"/g, '')}"` });
+      if (!ids.length) {
+        log(`Anki has no notes in the deck "${deck}".`);
+        return;
+      }
+      const infos = await ankiConnect<AnkiConnectNoteInfo[]>(anki, 'notesInfo', { notes: ids });
+      const res = mergeAnkiNotes(anki, noteInfosToPackageNotes(infos, deck), `Anki: ${deck}`);
+      ctx.onMutateSrsCards?.([...anki.cards]);
+      log(describeMerge(res, `Pulled "${deck}" from Anki`));
+    } catch (err) {
+      log(ankiConnectFailure(anki, err));
+    }
+  });
+}
+
+async function exportApkg(anki: AnkiSuiteState, ctx: KnowledgeSuiteCtx): Promise<void> {
+  if (!isTauriRuntime()) {
+    ctx.onToast('Anki .apkg files are written by the desktop app. Here, use Export TSV: Anki imports it with File › Import.');
+    return;
+  }
+  const subset = anki.cards.filter((c) => cardBelongsToDeckFilter(c, anki.selectedDeck));
+  const { notes, skippedOcclusion } = cardsToAnkiNotes(subset, anki.cardMeta);
+  if (notes.length === 0) {
+    ctx.onToast(skippedOcclusion ? 'Only image-occlusion cards are selected; they cannot go into an .apkg yet.' : 'There are no cards in this deck to export.');
+    return;
+  }
+  const deckLabel = anki.selectedDeck === 'ALL' ? 'folio-decks' : anki.selectedDeck.replace(/[^\w-]+/g, '-');
+  const outputPath = await pickNativeSavePath({
+    title: 'Export Anki package (.apkg)',
+    defaultPath: `${deckLabel}-${todayIsoDate()}.apkg`,
+    extensions: ['apkg'],
+  });
+  if (!outputPath) return;
+  const res = await desktopStep<number>('export_anki_package', { notes, outputPath }, 'write the Anki package', ctx.onToast);
+  if (!res.ok) return;
+  ctx.onToast(
+    `Exported ${notes.length} card(s) to ${outputPath}. Open it with Anki (File › Import); cards arrive as new cards.` +
+      (skippedOcclusion ? ` ${skippedOcclusion} image-occlusion card(s) were left out.` : '')
+  );
+}
+
+async function importApkg(
+  anki: AnkiSuiteState,
+  ctx: KnowledgeSuiteCtx,
+  state: PersistedKnowledgeSuitesState,
+  rerender: () => void
+): Promise<void> {
+  if (!isTauriRuntime()) {
+    ctx.onToast('Anki .apkg files are read by the desktop app. Here, export the deck from Anki as "Notes in Plain Text" and use Import TSV.');
+    return;
+  }
+  const files = await pickNativeFiles({ title: 'Import Anki package (.apkg)', extensions: ['apkg'] });
+  if (!files?.length) return;
+  const res = await desktopStep<AnkiPackageContents>('read_anki_package', { filePath: files[0] }, 'read the Anki package', ctx.onToast);
+  if (!res.ok) return;
+  const name = files[0].split(/[\\/]/).pop() || 'Anki package';
+  const merged = mergeAnkiNotes(anki, res.value.notes, name);
+  saveSuiteState(state);
+  ctx.onMutateSrsCards?.([...anki.cards]);
+  ctx.onToast(
+    describeMerge(merged, `Imported ${name}`) +
+      (res.value.notesWithMedia ? ` ${res.value.notesWithMedia} note(s) refer to images or sounds, which are shown as [image: …] markers.` : '')
+  );
+  rerender();
+}
+
+async function ankiConnect<T = unknown>(anki: AnkiSuiteState, action: string, params?: Record<string, unknown>): Promise<T> {
+  const port = ankiConnectPort(anki.ankiConnectUrl);
+  if (port === null) throw new Error('the AnkiConnect address must be on this computer (127.0.0.1)');
+  if (isTauriRuntime()) {
+    return await invokeDesktopOrThrow<T>('ankiconnect_call', { action, params: params ?? null, port });
+  }
+  const resp = await fetch(`http://127.0.0.1:${port}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, version: 6, ...(params ? { params } : {}) }),
+    signal: AbortSignal.timeout(15000),
+  });
+  const data = (await resp.json()) as { result?: T; error?: string | null };
+  if (!resp.ok || data.error) throw new Error(data.error || `HTTP ${resp.status}`);
+  return data.result as T;
+}
+
+function ankiConnectFailure(anki: AnkiSuiteState, err: unknown): string {
+  const why = err instanceof Error ? err.message : String(err);
+  return `Could not reach Anki at ${anki.ankiConnectUrl || 'http://127.0.0.1:8765'} (${why}). Start Anki Desktop with the AnkiConnect add-on (2055492159) and try again.`;
 }
