@@ -2,6 +2,58 @@
 
 use super::*;
 
+/// Outcome of a suite snapshot save, including any backups written before it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SuiteSnapshotSaveReport {
+    pub written: usize,
+    pub unchanged: usize,
+    pub removed: usize,
+    /// Absolute paths of backup files written by this save (removed or overwritten suites).
+    pub backups: Vec<String>,
+}
+
+/// One file in `suite-backups/`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SuiteBackupInfo {
+    pub file_name: String,
+    pub path: String,
+    /// "removed" or "overwritten".
+    pub kind: String,
+    pub saved_at_ms: i64,
+    pub keys: Vec<String>,
+    /// Set when the file could not be read.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum SuiteBackupKind {
+    Removed,
+    Overwritten,
+}
+
+impl SuiteBackupKind {
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Removed => "removed-",
+            Self::Overwritten => "overwritten-",
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Removed => "removed",
+            Self::Overwritten => "overwritten",
+        }
+    }
+    fn from_file_name(name: &str) -> Option<Self> {
+        if !name.ends_with(".json") {
+            return None;
+        }
+        [Self::Removed, Self::Overwritten]
+            .into_iter()
+            .find(|k| name.starts_with(k.prefix()))
+    }
+}
+
 impl StudioEngine {
     /// Persists studio-suite payloads into SQLite (BLAKE3-deduplicated) and refreshes the portable
     /// `studio-suites.json` mirror atomically. `prune_missing` makes the snapshot authoritative:
@@ -11,17 +63,64 @@ impl StudioEngine {
         &mut self,
         entries: std::collections::BTreeMap<String, String>,
         prune_missing: bool,
-    ) -> Result<folio_store::SuiteStateWriteSummary> {
+    ) -> Result<SuiteSnapshotSaveReport> {
+        self.save_studio_suite_snapshot_guarded(entries, prune_missing, false)
+    }
+
+    /// `save_studio_suite_snapshot`, plus `back_up_overwritten`: stored payloads that `entries`
+    /// would replace with different text are first copied to `suite-backups/overwritten-<ms>.json`.
+    /// A window that could not load the vault saves this way, so a newer vault value it never saw
+    /// is kept in a backup instead of being lost.
+    pub fn save_studio_suite_snapshot_guarded(
+        &mut self,
+        entries: std::collections::BTreeMap<String, String>,
+        prune_missing: bool,
+        back_up_overwritten: bool,
+    ) -> Result<SuiteSnapshotSaveReport> {
         let hlc = self.clock.tick().to_sortable_string();
+        let stored: std::collections::BTreeMap<String, String> = self
+            .store
+            .list_suite_states()?
+            .into_iter()
+            .map(|r| (r.suite_key, r.payload_json))
+            .collect();
+        let mut backups = Vec::new();
         if prune_missing {
-            self.back_up_suites_missing_from(&entries, &hlc)?;
+            let removed: std::collections::BTreeMap<String, String> = stored
+                .iter()
+                .filter(|(k, _)| !entries.contains_key(*k))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            if let Some(p) = self.write_suite_backup(SuiteBackupKind::Removed, removed, &hlc)? {
+                backups.push(p);
+            }
+        }
+        if back_up_overwritten {
+            let overwritten: std::collections::BTreeMap<String, String> = stored
+                .iter()
+                .filter(|(k, v)| entries.get(*k).is_some_and(|new| new != *v))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            if let Some(p) =
+                self.write_suite_backup(SuiteBackupKind::Overwritten, overwritten, &hlc)?
+            {
+                backups.push(p);
+            }
         }
         let summary = self.store.put_suite_states(&entries, &hlc, prune_missing)?;
         if summary.written > 0 || summary.removed > 0 || !self.studio_suites_bundle_path().is_file()
         {
             self.write_studio_suites_mirror(&hlc)?;
         }
-        Ok(summary)
+        Ok(SuiteSnapshotSaveReport {
+            written: summary.written,
+            unchanged: summary.unchanged,
+            removed: summary.removed,
+            backups: backups
+                .into_iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect(),
+        })
     }
 
     /// Loads every persisted suite payload. When SQLite holds none (a vault restored from a
@@ -64,21 +163,14 @@ impl StudioEngine {
         })
     }
 
-    /// Copies every stored suite payload that `entries` lacks into a new prune backup file.
-    /// Returns the backup path, or `None` when nothing would be removed.
-    fn back_up_suites_missing_from(
+    /// Writes `entries` as a backup bundle of `kind`. Returns the path, or `None` when empty.
+    fn write_suite_backup(
         &self,
-        entries: &std::collections::BTreeMap<String, String>,
+        kind: SuiteBackupKind,
+        entries: std::collections::BTreeMap<String, String>,
         hlc: &str,
     ) -> Result<Option<PathBuf>> {
-        let removed: std::collections::BTreeMap<String, String> = self
-            .store
-            .list_suite_states()?
-            .into_iter()
-            .filter(|r| !entries.contains_key(&r.suite_key))
-            .map(|r| (r.suite_key, r.payload_json))
-            .collect();
-        if removed.is_empty() {
+        if entries.is_empty() {
             return Ok(None);
         }
         let dir = self.suite_prune_backup_dir();
@@ -90,25 +182,27 @@ impl StudioEngine {
             device_id: self.clock.device_id().to_string(),
             hlc: hlc.to_string(),
             saved_at_ms: now,
-            entries: removed,
+            entries,
         };
         let json = serde_json::to_vec_pretty(&bundle)
             .map_err(|e| AppError::Publish(format!("serialize suite backup: {e}")))?;
-        let mut path = dir.join(format!("removed-{now}.json"));
+        let prefix = kind.prefix();
+        let mut path = dir.join(format!("{prefix}{now}.json"));
         let mut n = 1;
         while path.exists() {
-            path = dir.join(format!("removed-{now}-{n}.json"));
+            path = dir.join(format!("{prefix}{now}-{n}.json"));
             n += 1;
         }
         let tmp = path.with_extension("json.tmp");
         fs::write(&tmp, json)?;
         fs::rename(&tmp, &path)?;
-        self.trim_suite_prune_backups(&dir);
+        self.trim_suite_backups(&dir, prefix);
         Ok(Some(path))
     }
 
-    /// Keeps the newest `SUITE_PRUNE_BACKUP_KEEP` backups. A failure here only leaves extra files.
-    fn trim_suite_prune_backups(&self, dir: &Path) {
+    /// Keeps the newest `SUITE_PRUNE_BACKUP_KEEP` backups of one kind. A failure here only leaves
+    /// extra files.
+    fn trim_suite_backups(&self, dir: &Path, prefix: &str) {
         let Ok(read) = fs::read_dir(dir) else { return };
         let mut files: Vec<(std::time::SystemTime, PathBuf)> = read
             .filter_map(|e| e.ok())
@@ -116,7 +210,7 @@ impl StudioEngine {
             .filter(|p| {
                 p.file_name()
                     .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("removed-") && n.ends_with(".json"))
+                    .is_some_and(|n| n.starts_with(prefix) && n.ends_with(".json"))
             })
             .map(|p| {
                 let t = fs::metadata(&p)
@@ -132,6 +226,76 @@ impl StudioEngine {
         for (_, p) in files.into_iter().skip(SUITE_PRUNE_BACKUP_KEEP) {
             let _ = fs::remove_file(p);
         }
+    }
+
+    /// Lists suite backups (removed and overwritten), newest first.
+    pub fn list_suite_backups(&self) -> Result<Vec<SuiteBackupInfo>> {
+        let dir = self.suite_prune_backup_dir();
+        let Ok(read) = fs::read_dir(&dir) else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        for entry in read.filter_map(|e| e.ok()) {
+            let path = entry.path();
+            let Some(name) = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            let Some(kind) = SuiteBackupKind::from_file_name(&name) else {
+                continue;
+            };
+            let bundle = match self.read_suite_backup(&name) {
+                Ok(b) => b,
+                Err(e) => {
+                    out.push(SuiteBackupInfo {
+                        file_name: name,
+                        path: path.to_string_lossy().into_owned(),
+                        kind: kind.label().to_string(),
+                        saved_at_ms: 0,
+                        keys: Vec::new(),
+                        error: Some(e.to_string()),
+                    });
+                    continue;
+                }
+            };
+            out.push(SuiteBackupInfo {
+                file_name: name,
+                path: path.to_string_lossy().into_owned(),
+                kind: kind.label().to_string(),
+                saved_at_ms: bundle.saved_at_ms,
+                keys: bundle.entries.into_keys().collect(),
+                error: None,
+            });
+        }
+        out.sort_by(|a, b| {
+            b.saved_at_ms
+                .cmp(&a.saved_at_ms)
+                .then_with(|| b.file_name.cmp(&a.file_name))
+        });
+        Ok(out)
+    }
+
+    /// Reads one backup by file name (no paths: only names listed by `list_suite_backups`).
+    pub fn read_suite_backup(&self, file_name: &str) -> Result<StudioSuitesBundle> {
+        if SuiteBackupKind::from_file_name(file_name).is_none()
+            || file_name.contains(['/', '\\'])
+            || file_name.contains("..")
+        {
+            return Err(AppError::NotFound(format!("suite backup {file_name}")));
+        }
+        let raw = fs::read_to_string(self.suite_prune_backup_dir().join(file_name))?;
+        let bundle: StudioSuitesBundle = serde_json::from_str(&raw)
+            .map_err(|e| AppError::Publish(format!("invalid suite backup {file_name}: {e}")))?;
+        if bundle.format != STUDIO_SUITES_BUNDLE_FORMAT {
+            return Err(AppError::Publish(format!(
+                "unexpected backup format {}",
+                bundle.format
+            )));
+        }
+        Ok(bundle)
     }
 
     pub fn suite_prune_backup_dir(&self) -> PathBuf {

@@ -440,8 +440,15 @@ export async function toggleKokoroReadAloud(doc: DocRecord, fullTextOverride?: s
       stopTimers();
       if (state.tab !== 'reader') shell.renderWorkspace();
     };
-    void ttsAudioEl.play().catch(() => {});
-    setToast(`Reading out loud via local Kokoro TTS (${synth.word_cues.length} word cues)`);
+    const cues = synth.word_cues.length;
+    ttsAudioEl.play().then(
+      () => setToast(`Reading out loud via local Kokoro TTS (${cues} word cues)`),
+      (err: unknown) => {
+        URL.revokeObjectURL(url);
+        stopTimers();
+        setToast(`Could not play the read-aloud audio: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    );
   } else if ('speechSynthesis' in window) {
     const utt = new SpeechSynthesisUtterance(speakText);
     utt.onend = () => {

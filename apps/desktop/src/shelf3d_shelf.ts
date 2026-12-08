@@ -1,4 +1,5 @@
 // 3D paper shelf views: Cover-Flow, bookshelf, tabletop and depth tunnel.
+import { sampleLibraryChip } from './sample_library';
 import type { DocRecord } from './bridge';
 import { COVER_SIZE_MAX, COVER_SIZE_MIN, clampSizePct, saveState } from './shelf3d_state';
 import type { BookshelfGroupBy, CoverLabelStyle, Shelf3dGalaxyState, Shelf3dSubMode } from './shelf3d_state';
@@ -300,6 +301,7 @@ export function renderShelf3dSubTab(
       ${modeBtn('tabletop', 'Tabletop Piles', 'Drag papers into stacks on a desk')}
       ${modeBtn('tunnel', 'Chrono Z-Tunnel', 'Newest papers in front, older ones recede into the distance')}
     </div>
+    ${sampleLibraryChip(filtered.map((d) => d.id))}
     <input class="is-76829b4 s3g-input" id="s3g-shelf-q" aria-label="Filter shelf papers" placeholder="Filter shelf papers..." value="${state.shelfSearch}" />
     <label class="s3g-slider-lbl"><input type="checkbox" id="s3g-fav-only" ${state.onlyFavourites ? 'checked' : ''} /> ♥ Only</label>
     <label class="s3g-slider-lbl s3g-size-lbl" title="Cover size (Ctrl + mouse wheel or + / − over the shelf)">Size

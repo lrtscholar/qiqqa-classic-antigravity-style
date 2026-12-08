@@ -1,4 +1,5 @@
 // Shell-level actions: BibTeX import, document extras, dock tab management, Crossref import, workspace presets and the command palette.
+import { newId } from './new_id';
 import { escapeHtml, setToast, state } from './app_state';
 import { setBibDetailsLookup } from './bib_details';
 import { desktopStep, invokeDesktopOrThrow, isTauriRuntime } from './bridge';
@@ -434,7 +435,7 @@ export async function importCrossrefJournalWork(
       return false;
     }
   } else {
-    const id = `doc-jwatch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const id = newId('doc-jwatch');
     state.docs.unshift({
       id,
       doc_kind: 'vanilla',
