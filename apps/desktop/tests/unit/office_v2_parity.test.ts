@@ -6,7 +6,7 @@ import { buildCalcXlsx, parseXlsxSheetXml, readXlsxFile, toExcelFormula } from '
 import { diffSpan, recordLiveEdit, resolveLiveChange } from '../../src/office_writer_track';
 import { moveSection, moveSectionTo, parseOutline } from '../../src/office_writer_binder';
 import { parseEffectSizeText, planMatrixImport } from '../../src/meta_import';
-import { computeMetaAnalysis, computeSubgroupAnalysis, isMetaStudyComplete, logOddsRatioFrom2x2, metaScaleConflict, metaStudyLabel, runPoolCore } from '../../src/office_meta';
+import { computeMetaAnalysis, computeSubgroupAnalysis, isMetaStudyComplete, logOddsRatioFrom2x2, metaScaleConflict, metaStudyLabel, runPoolCore, effectiveMeasureLabel, labelScale } from '../../src/office_meta';
 import { screeningCsv, screeningKeyAction, summarizeScreening } from '../../src/screening_core';
 import { syncPrismaFromScreening } from '../../src/office_prisma';
 import { buildGioiaMarkdown, countEvidenceByPaper, highlightCodedTo, linkTaggedHighlights } from '../../src/office_gioia';
@@ -298,7 +298,7 @@ test('rows on different scales are not pooled, and unknown years print n.d.', ()
     { ...base, id: 'a', studyLabel: 'Lee', year: 0, inputMode: 'raw_means', m1: 5, sd1: 1, n1: 30, m2: 4, sd2: 1, n2: 30 },
     { ...base, id: 'b', studyLabel: 'Kim', year: 2019, inputMode: 'binary_2x2', n1: 40, n2: 40, e1: 10, e2: 18 },
   ];
-  assert.match(metaScaleConflict(st.metaStudies) ?? '', /SMD and log OR/);
+  assert.match(metaScaleConflict(st.metaStudies, st.metaMeasureLabel) ?? '', /SMD and log OR/);
   const out = computeMetaAnalysis(st);
   assert.equal(out.k, 0);
   assert.ok(out.scaleConflict);
@@ -307,4 +307,28 @@ test('rows on different scales are not pooled, and unknown years print n.d.', ()
   assert.equal(one.k, 1);
   assert.equal(one.studies[0].label, 'Lee (n.d.)');
   assert.equal(metaStudyLabel({ studyLabel: 'Kim', year: 2019 }), 'Kim (2019)');
+});
+
+test('direct rows take the measure label’s scale, and the label follows the row types', () => {
+  assert.equal(labelScale("Hedges' g (SMD)"), 'SMD');
+  assert.equal(labelScale('log odds ratio'), 'log OR');
+  assert.equal(labelScale('Fisher z (from r)'), 'Fisher z');
+  assert.equal(labelScale('log risk ratio'), null);
+  const st = createDefaultState([]).prismaStats;
+  const base = { subgroup: '', included: true, yi: 0, sei: 0, m1: 0, sd1: 0, m2: 0, sd2: 0 };
+  const bin = (id: string, e1: number, e2: number): MetaStudyRow => ({ ...base, id, studyLabel: id, year: 2020, inputMode: 'binary_2x2', n1: 50, n2: 50, e1, e2 });
+  // An imported SMD row (direct, label "SMD (g)") next to 2×2 rows is a scale clash, not k = 3.
+  st.metaMeasureLabel = 'SMD (g)';
+  st.metaStudies = [{ ...base, id: 'd', studyLabel: 'Imported', year: 2018, inputMode: 'direct', yi: 0.4, sei: 0.1, n1: 0, n2: 0 }, bin('a', 10, 18), bin('b', 7, 12)];
+  const out = computeMetaAnalysis(st);
+  assert.equal(out.k, 0);
+  assert.match(out.scaleConflict ?? '', /log OR/);
+  // A pure 2×2 analysis is labelled as log odds ratios whatever the direct-row label says.
+  st.metaStudies[0].included = false;
+  assert.equal(computeMetaAnalysis(st).k, 2);
+  assert.equal(effectiveMeasureLabel(st.metaStudies, st.metaMeasureLabel), 'log odds ratio');
+  // Direct rows labelled as log odds ratios pool with 2×2 rows.
+  st.metaStudies[0].included = true;
+  st.metaMeasureLabel = 'log odds ratio';
+  assert.equal(computeMetaAnalysis(st).k, 3);
 });

@@ -6,7 +6,7 @@ import { SCREENING_REASONS, screeningKeyAction, summarizeScreening, type Screeni
 
 export function renderScreeningCard(nextDoc: ScreeningDoc, canUndo: boolean): SafeHtml {
   return html`
-    <div class="srs-card-box" id="screening-card" tabindex="0" data-screening-keys aria-label="Screening card. Keys work while it has focus: I include, M maybe, E exclude, 1 to 9 exclude with a reason, U undo.">
+    <div class="srs-card-box" id="screening-card" tabindex="0" data-screening-keys aria-label="Screening card" aria-keyshortcuts="I M E 1 2 3 4 5 6 7 8 9 U">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
         <span class="kind-chip kind-pdf">ELAS PRIORITY SCORE: ${(nextDoc.score * 100).toFixed(0)}%</span>
         <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">${nextDoc.venue} (${nextDoc.year || 'n.d.'})</span>

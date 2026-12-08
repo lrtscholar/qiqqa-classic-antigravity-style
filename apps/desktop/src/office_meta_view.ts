@@ -3,7 +3,7 @@
 import { downloadSvgAsPng, triggerBlobDownload } from './office_download';
 import { figurePushMessage, pushFigureToSlides } from './office_figure_push';
 import { fmtNum, fmtP } from './office_math';
-import { computeMetaAnalysis, computeSubgroupAnalysis, isMetaStudyComplete, metaRowScale, metaStudyLabel, resolveHedgesGFromRaw } from './office_meta';
+import { computeMetaAnalysis, computeSubgroupAnalysis, effectiveMeasureLabel, isMetaStudyComplete, META_SCALE_LABEL, metaRowScale, metaStudyLabel, resolveHedgesGFromRaw } from './office_meta';
 import { buildContourFunnelPlotSvg, buildForestPlotSvg } from './office_prisma_svg';
 import { isSampleContent, markSampleSvg, saveState } from './office_state';
 import type { AcademicOfficeStatsCtx, MetaStudyRow, OfficeStatsPersistedState } from './office_types';
@@ -11,28 +11,21 @@ import { uid } from './office_util';
 import { html, rawHtml, setHtml } from './html_util';
 import { planMatrixImport, rankMatrixColumns, type EffectFamily } from './meta_import';
 
-const MEASURE_LABEL: Record<EffectFamily, string> = { SMD: 'SMD (g)', 'Fisher z': 'Fisher z (from r)', 'log OR': 'log odds ratio' };
+const MEASURE_LABEL: Record<EffectFamily, string> = META_SCALE_LABEL;
 
 /** One of the built-in "Sample study A–H" rows (never a row the user typed or imported). */
 function isSampleStudy(s: MetaStudyRow): boolean {
   return !s.source && /^Sample study [A-Z]$/.test(s.studyLabel.trim());
 }
 
-/** The scale the user's own rows are on, 'unknown' for hand-typed direct rows, or null when there are none. */
+/** The scale the user's own rows are on, 'unknown' for direct rows under a label this app can't classify, or null when there are none. */
 function ownRowsScale(rows: MetaStudyRow[], measureLabel: string): EffectFamily | 'unknown' | 'mixed' | null {
   const own = rows.filter((r) => !isSampleStudy(r) && isMetaStudyComplete(r));
   if (own.length === 0) return null;
-  const scales = new Set<string>();
-  for (const r of own) {
-    const sc = metaRowScale(r);
-    if (sc) scales.add(sc);
-    else if (r.source) {
-      const fam = (Object.keys(MEASURE_LABEL) as EffectFamily[]).find((f) => MEASURE_LABEL[f] === measureLabel);
-      scales.add(fam ?? 'unknown');
-    } else scales.add('unknown');
-  }
+  const scales = new Set(own.map((r) => metaRowScale(r, measureLabel)));
   if (scales.size > 1) return 'mixed';
-  return [...scales][0] as EffectFamily | 'unknown';
+  const only = [...scales][0];
+  return only in META_SCALE_LABEL ? (only as EffectFamily) : 'unknown';
 }
 
 function yearOrZero(v: string): number {
@@ -53,14 +46,16 @@ export function renderMetaAnalysisTab(
       .filter((st) => !meta.scaleConflict && st.included && isMetaStudyComplete(st))
       .map((st) => ({ id: st.id, label: metaStudyLabel(st), subgroup: st.subgroup, ...resolveHedgesGFromRaw(st) })),
     ps.metaModel,
-    ps.metaNullValue
+    ps.metaNullValue,
+    ps.metaCi ?? 'z'
   );
   const isRandom = ps.metaModel === 'random_dl';
   const hk = isRandom && ps.metaCi === 'hk';
   const modelLabel = isRandom ? `DerSimonian–Laird Random-Effects${hk ? ', Knapp–Hartung CI' : ''}` : 'Inverse-Variance Fixed-Effect';
   const metaIsSample = isSampleContent();
   const hasSamples = metaIsSample && ps.metaStudies.some(isSampleStudy);
-  const forestSvg = markSampleSvg(buildForestPlotSvg(meta, ps.metaMeasureLabel, ps.metaNullValue, modelLabel, isRandom), metaIsSample);
+  const measureLabel = effectiveMeasureLabel(ps.metaStudies, ps.metaMeasureLabel);
+  const forestSvg = markSampleSvg(buildForestPlotSvg(meta, measureLabel, ps.metaNullValue, modelLabel, isRandom), metaIsSample);
   const funnelSvg = markSampleSvg(buildContourFunnelPlotSvg(meta), metaIsSample);
 
   setHtml(stage, html`
@@ -82,6 +77,10 @@ export function renderMetaAnalysisTab(
             <option value="random_dl" ${ps.metaModel === 'random_dl' ? 'selected' : ''}>DerSimonian–Laird Random-Effects</option>
             <option value="fixed_iv" ${ps.metaModel === 'fixed_iv' ? 'selected' : ''}>Inverse-Variance Fixed-Effect</option>
           </select>
+          <label class="aos-muted" style="display:flex;gap:4px;align-items:center;" title="The scale of rows entered as Direct (yi, SE). Two-group and 2×2 rows set their own scale.">Direct rows:
+            <input class="aos-input" id="aos-m-label" style="width:130px;padding:2px 5px;" list="aos-m-labels" value="${ps.metaMeasureLabel}" aria-label="Measure for direct rows"/>
+          </label>
+          <datalist id="aos-m-labels">${Object.values(META_SCALE_LABEL).map((l) => html`<option value="${l}"></option>`)}</datalist>
           ${isRandom ? html`<select class="aos-select" id="aos-m-ci" aria-label="Confidence interval method">
             <option value="z" ${hk ? '' : 'selected'}>Wald z CI</option>
             <option value="hk" ${hk ? 'selected' : ''}>Knapp–Hartung t CI</option>
@@ -268,6 +267,11 @@ export function renderMetaAnalysisTab(
     if (plan.otherScale.length) parts.push(`${plan.otherScale.length} on another scale ${plan.otherScale.length === 1 ? 'was' : 'were'} left out: ${plan.otherScale.slice(0, 3).join(', ')}.`);
     ctx.onToast(parts.join(' '));
   });
+  stage.querySelector<HTMLInputElement>('#aos-m-label')?.addEventListener('change', (e) => {
+    ps.metaMeasureLabel = (e.target as HTMLInputElement).value.trim() || ps.metaMeasureLabel;
+    saveState(state);
+    rerenderAll();
+  });
   stage.querySelector<HTMLSelectElement>('#aos-m-ci')?.addEventListener('change', (e) => {
     ps.metaCi = (e.target as HTMLSelectElement).value === 'hk' ? 'hk' : 'z';
     saveState(state);
@@ -354,7 +358,7 @@ export function renderMetaAnalysisTab(
     const pushed = pushFigureToSlides(state, {
       svg: forestSvg,
       title: 'Forest plot',
-      caption: `Pooled ${ps.metaMeasureLabel} = ${fmtNum(meta.pooled, 2)} [95% CI ${fmtNum(meta.ciLow, 2)}, ${fmtNum(meta.ciHigh, 2)}], k = ${meta.k}, ${modelLabel}`,
+      caption: `Pooled ${measureLabel} = ${fmtNum(meta.pooled, 2)} [95% CI ${fmtNum(meta.ciLow, 2)}, ${fmtNum(meta.ciHigh, 2)}], k = ${meta.k}, ${modelLabel}`,
     });
     saveState(state);
     ctx.onToast(figurePushMessage('the forest plot', pushed));

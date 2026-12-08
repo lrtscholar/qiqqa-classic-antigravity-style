@@ -55,11 +55,41 @@ export interface MetaAnalysisOutput {
   scaleConflict?: string;
 }
 
-/** The effect scale a row's input mode fixes (null for direct rows, which follow the measure label). */
-export function metaRowScale(s: MetaStudyRow): 'SMD' | 'log OR' | null {
+export type MetaScale = 'SMD' | 'log OR' | 'Fisher z';
+
+/** Label shown for each known scale (forest plot title, slide caption). */
+export const META_SCALE_LABEL: Record<MetaScale, string> = { SMD: 'SMD (g)', 'log OR': 'log odds ratio', 'Fisher z': 'Fisher z (from r)' };
+
+/** The known scale a measure label names, or null for a label this app can't classify. */
+export function labelScale(label: string): MetaScale | null {
+  const l = label.toLowerCase();
+  if (/odds|\bl?or\b/.test(l)) return 'log OR';
+  if (/fisher|correl|\br\b|\bz\b/.test(l)) return 'Fisher z';
+  if (/smd|hedges|cohen|standardi[sz]ed mean|\bg\b|\bd\b/.test(l)) return 'SMD';
+  return null;
+}
+
+/**
+ * The scale a row is on. Two-group means and 2×2 rows fix their own scale; a direct row is on the
+ * scale its measure label names, or on that label itself when the label is not one this app knows.
+ */
+export function metaRowScale(s: MetaStudyRow, measureLabel: string): string {
   if (s.inputMode === 'raw_means') return 'SMD';
   if (s.inputMode === 'binary_2x2') return 'log OR';
-  return null;
+  return labelScale(measureLabel) ?? (measureLabel.trim() || 'unlabelled');
+}
+
+/**
+ * Label for the pooled measure: when no direct row is included the row types fix it, otherwise
+ * it is the label the user set for their direct rows.
+ */
+export function effectiveMeasureLabel(studies: MetaStudyRow[], measureLabel: string): string {
+  const used = studies.filter((s) => s.included && isMetaStudyComplete(s));
+  if (used.length > 0 && used.every((s) => s.inputMode !== 'direct')) {
+    const sc = metaRowScale(used[0], measureLabel) as MetaScale;
+    return META_SCALE_LABEL[sc] ?? measureLabel;
+  }
+  return measureLabel;
 }
 
 /** "Author (Year)", with "n.d." when the year is unknown. */
@@ -68,15 +98,14 @@ export function metaStudyLabel(s: Pick<MetaStudyRow, 'studyLabel' | 'year'>): st
 }
 
 /** Explains why the included rows can't be pooled together, or returns null when they can. */
-export function metaScaleConflict(studies: MetaStudyRow[]): string | null {
+export function metaScaleConflict(studies: MetaStudyRow[], measureLabel: string): string | null {
   const scales = new Set<string>();
   for (const s of studies) {
     if (!s.included || !isMetaStudyComplete(s)) continue;
-    const sc = metaRowScale(s);
-    if (sc) scales.add(sc);
+    scales.add(metaRowScale(s, measureLabel));
   }
   if (scales.size < 2) return null;
-  return `The included studies mix ${[...scales].join(' and ')} rows. Pooling them would add numbers on different scales, so nothing is pooled until every included row uses one scale.`;
+  return `The included studies mix ${[...scales].join(' and ')} rows (direct rows count as “${measureLabel}”). Pooling them would add numbers on different scales, so nothing is pooled until every included row uses one scale.`;
 }
 
 /** True when a row has the numbers its input mode needs (an SE above 0, or two groups of 2+ with SDs). */
@@ -172,6 +201,8 @@ export function runPoolCore(
   const zStat = sePooled > 0 ? (pooled - nullValue) / sePooled : 0;
   const pValue = testKind === 't' ? tDistTwoTailedP(zStat, testDf) : normTwoTailedP(zStat);
 
+  // 95% prediction interval (Higgins, Thompson & Spiegelhalter, 2009): pooled ± t(k − 2) ×
+  // √(SE² + τ²). It needs k ≥ 3; with fewer studies the z critical value is a stand-in.
   const tPred = k >= 3 ? tCritTwoTailed(0.05, k - 2) : zCrit;
   const sdPred = Math.sqrt(sePooled * sePooled + tau2DL);
   const predLow = pooled - tPred * sdPred;
@@ -195,7 +226,7 @@ export function runPoolCore(
 }
 
 export function computeMetaAnalysis(state: PrismaStatsState): MetaAnalysisOutput {
-  const scaleConflict = metaScaleConflict(state.metaStudies);
+  const scaleConflict = metaScaleConflict(state.metaStudies, state.metaMeasureLabel);
   const active = state.metaStudies
     .filter((s) => !scaleConflict && s.included && isMetaStudyComplete(s))
     .map((s) => {
@@ -279,7 +310,8 @@ export interface SubgroupAnalysisOutput {
 export function computeSubgroupAnalysis(
   items: { id: string; label: string; subgroup: string; yi: number; sei: number }[],
   model: 'random_dl' | 'fixed_iv',
-  nullValue: number
+  nullValue: number,
+  ci: 'z' | 'hk' = 'z'
 ): SubgroupAnalysisOutput | null {
   const byName = new Map<string, typeof items>();
   for (const it of items) {
@@ -290,7 +322,7 @@ export function computeSubgroupAnalysis(
   }
   if (byName.size < 2) return null;
   const groups: SubgroupResult[] = [...byName.entries()].map(([name, list]) => {
-    const r = runPoolCore(list, model, nullValue);
+    const r = runPoolCore(list, model, nullValue, ci);
     return { name, k: r.k, pooled: r.pooled, sePooled: r.sePooled, ciLow: r.ciLow, ciHigh: r.ciHigh, i2Pct: r.i2Pct, tau2: r.tau2 };
   });
   const w = groups.map((g) => 1 / (g.sePooled * g.sePooled));

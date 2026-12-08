@@ -728,9 +728,10 @@ export function renderCalcSubSuite(
       const r = idx + 2;
       nextCells[`${r}:1`] = d.reading_stage || 'unread';
       nextCells[`${r}:2`] = `@${d.citekey}`;
-      nextCells[`${r}:3`] = String(d.year ?? 2024);
-      nextCells[`${r}:4`] = String(d.page_or_spine_cnt || 14);
-      nextCells[`${r}:5`] = String(d.rating || 4);
+      // Missing values stay blank so AVERAGE skips them instead of averaging made-up numbers.
+      nextCells[`${r}:3`] = d.year ? String(d.year) : '';
+      nextCells[`${r}:4`] = d.page_or_spine_cnt ? String(d.page_or_spine_cnt) : '';
+      nextCells[`${r}:5`] = d.rating ? String(d.rating) : '';
       nextCells[`${r}:6`] = String(d.title.length);
     });
     const sr = slice.length + 2;

@@ -87,6 +87,6 @@ export function screeningCsv(pool: ScreeningDoc[]): string {
   const label = (d: ScreeningDoc) => (d.decision === 1 ? 'include' : d.decision === -1 ? 'exclude' : d.decision === 2 ? 'maybe' : 'unscreened');
   return [
     'id,title,year,venue,score,decision,reason',
-    ...pool.map((d) => [q(d.id), q(d.title), d.year, q(d.venue), d.score.toFixed(4), label(d), q(d.reason ?? '')].join(',')),
+    ...pool.map((d) => [q(d.id), q(d.title), d.year ? d.year : '', q(d.venue), d.score.toFixed(4), label(d), q(d.reason ?? '')].join(',')),
   ].join('\n');
 }
