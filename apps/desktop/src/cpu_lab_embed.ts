@@ -113,7 +113,7 @@ const SCHOLARLY_CONCEPT_SYNSETS: readonly ConceptSynset[] = [
 ];
 
 // ============================================================================
-// Deterministic 768d Matryoshka CPU Embedding & Hybrid Retrieval Engine
+// Built-in hashed word vectors (768 numbers, nested so they can be cut to 128/256/512)
 // ============================================================================
 
 export const STOPWORDS = new Set<string>([
@@ -265,8 +265,8 @@ export function formatEmbeddingGemmaTaskPrefix(task: RetrievalTaskKind): string 
 }
 
 /**
- * EmbeddingGemma 2-inspired deterministic CPU Matryoshka projection.
- * Nested subspace layout ensures coarse-to-fine MRL fidelity when sliced to 128, 256, 512, or 768 dims:
+ * Built-in hashed feature vector (feature hashing, not a trained neural model). Its layout borrows the
+ * Matryoshka idea of nesting, so cutting it to 128, 256, 512 or 768 numbers keeps the coarse features first:
  *   [0..128):   Cross-disciplinary semantic concept synsets + highest-IDF root stems
  *   [128..256): Secondary stem projections + domain bigrams + task-steered discourse channels
  *   [256..512): Subword character 3-grams + morphological prefixes/suffixes + phrase shingles
@@ -358,7 +358,7 @@ export function computePaperMatryoshkaEmbedding(
     }
   }
 
-  // 5. EmbeddingGemma 2 Task-Steered Discourse Alignment Channels
+  // 5. Hand-written task-steering features (search / Q&A / claim check), keyed off the task prefix
   const hasQuantSignal = /\b\d+(?:\.\d+)?%|\bp\s*[<=>]\s*0\.\d+|\b(?:significant|effect|accuracy|recall|f1|latency|improvement|outperform)/i.test(coreText);
   const hasMechanismSignal = /\b(?:because|mechanism|architecture|algorithm|propose|formulate|derive|estimate|model|framework|theorem)/i.test(coreText);
   if (steeringMode === 'qa' || (steeringMode === 'doc' && hasMechanismSignal)) {
