@@ -2,8 +2,9 @@
 
 import type { DocRecord } from './bridge';
 import { escapeHtml, QIQQA_READING_STAGES } from './qiqqa_widgets';
+import { html, type SafeHtml } from './html_util';
 import type { QiqqaLibraryCtx } from './qiqqa_library';
-import { docFacetValues, type LibraryFilterState, type QiqqaSortField } from './qiqqa_library_filters';
+import { buildTagTree, docFacetValues, TAG_PATH_SEPARATOR, type LibraryFilterState, type QiqqaSortField } from './qiqqa_library_filters';
 
 export function renderActiveFilterTabHtml(f: LibraryFilterState, ctx: QiqqaLibraryCtx): string {
   if (f.activeSideTab === 'sort') {
@@ -42,6 +43,11 @@ export function renderActiveFilterTabHtml(f: LibraryFilterState, ctx: QiqqaLibra
 
   const tab = f.activeSideTab;
   const facet = f.facets[tab];
+  // Tags and reading stages accept papers dragged from the catalog (library_dnd.ts).
+  const dropKind = tab === 'tags' ? 'tag' : tab === 'stage' ? 'stage' : '';
+  const dropAttr = (val: string): SafeHtml =>
+    dropKind && !val.startsWith('(') ? html`data-drop-${dropKind}="${val}"` : html``;
+  const dropHint = dropKind ? (dropKind === 'tag' ? '; drop papers here to tag them' : '; drop papers here to set this stage') : '';
   const counts = new Map<string, number>();
   if (tab === 'stage') {
     for (const st of QIQQA_READING_STAGES) counts.set(st, 0);
@@ -99,13 +105,31 @@ export function renderActiveFilterTabHtml(f: LibraryFilterState, ctx: QiqqaLibra
       }
     }
     return `
-      <button class="explorer-item ${isSel ? 'selected' : ''}" data-exp-val="${escapeHtml(val)}" title="Click to filter; Ctrl+Click to combine multiple terms">
+      <button class="explorer-item ${isSel ? 'selected' : ''}" data-exp-val="${escapeHtml(val)}" ${dropAttr(val)} title="Click to filter; Ctrl+Click to combine multiple terms${dropHint}">
         <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${isSel && (tab === 'tags' || tab === 'autotags') ? '▾ ' : ''}${escapeHtml(val)}</span>
         <span style="color:var(--q-muted);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">(${cnt})</span>
       </button>
       ${childHtml}
     `;
   };
+
+  // Nested tags (A::B::C) show as a tree unless the keyword filter is in use.
+  const useTree = tab === 'tags' && !facet.termFilter.trim() && entries.some(([k]) => k.includes(TAG_PATH_SEPARATOR));
+  const treeHtml: SafeHtml = useTree
+    ? html`${buildTagTree(counts, new Set(f.expandedTagPaths), facet.sortAlpha).map((n) => {
+        const isSel = facet.selected.includes(n.path);
+        const open = f.expandedTagPaths.includes(n.path);
+        return html`<div class="tag-tree-row" style="padding-left:${n.depth * 14}px;" role="treeitem" aria-level="${n.depth + 1}" ${n.hasChildren ? html`aria-expanded="${String(open)}"` : ''}>
+          ${n.hasChildren
+            ? html`<button class="tag-tree-toggle" data-tag-toggle="${n.path}" aria-label="${open ? 'Collapse' : 'Expand'} ${n.path}" title="${open ? 'Collapse' : 'Expand'}">${open ? '▾' : '▸'}</button>`
+            : html`<span class="tag-tree-toggle" aria-hidden="true"></span>`}
+          <button class="explorer-item ${isSel ? 'selected' : ''}" data-exp-val="${n.path}" ${dropAttr(n.path)} title="${n.path}: click to filter (includes nested tags); Ctrl+Click to combine${dropHint}">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${n.label}</span>
+            <span style="color:var(--q-muted);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">(${n.count})</span>
+          </button>
+        </div>`;
+      })}`
+    : html``;
 
   return `
     <div class="explorer-bool-bar">
@@ -123,9 +147,10 @@ export function renderActiveFilterTabHtml(f: LibraryFilterState, ctx: QiqqaLibra
           </div>`
         : ''
     }
-    <div class="explorer-list">
-      ${entries.map(([val, cnt]) => renderEntryWithSubTree(val, cnt)).join('')}
+    <div class="explorer-list" ${useTree ? 'role="tree" aria-label="Tags"' : ''}>
+      ${treeHtml}${useTree ? '' : entries.map(([val, cnt]) => renderEntryWithSubTree(val, cnt)).join('')}
     </div>
+    ${tab === 'tags' || tab === 'stage' ? `<div class="explorer-drop-hint">Drag papers onto a ${tab === 'tags' ? 'tag to add it' : 'stage to set it'}.</div>` : ''}
     <div class="explorer-bottom-filter">
       <input id="exp-term-filter" aria-label="Filter Expedition terms" value="${escapeHtml(facet.termFilter)}" placeholder="Enter keywords to filter..." />
       ${
@@ -206,6 +231,15 @@ export function wireFilterExplorerEvents(
       } else {
         facet.selected.push(sub);
       }
+      ctx.onRerender();
+    })
+  );
+
+  container.querySelectorAll<HTMLButtonElement>('[data-tag-toggle]').forEach((btn) =>
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const p = btn.dataset.tagToggle!;
+      f.expandedTagPaths = f.expandedTagPaths.includes(p) ? f.expandedTagPaths.filter((x) => x !== p) : [...f.expandedTagPaths, p];
       ctx.onRerender();
     })
   );

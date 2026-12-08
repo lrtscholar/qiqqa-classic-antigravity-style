@@ -53,6 +53,9 @@ import {
 import { desktopStep, isTauriRuntime } from './bridge';
 import { mountSpreadsheetPane, mountWordEditorPane } from './office_panes';
 import { renderMassDuplicateCheckingView, renderQiqqaPivotView } from './qiqqa_discovery_modules';
+import { openDuplicateMergeDialog } from './library_dupes_ui';
+import type { DocRecord } from './bridge';
+import { applyMergeNow } from './main_library_actions';
 import { renderCrossLibrarySearchView, renderDualTabbedLayout, type DockTab } from './qiqqa_dock_layout';
 import {
   renderAnnotationReportViewerTab,
@@ -299,7 +302,12 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           setToast('Removed the duplicate from the library.');
           renderWorkspace();
         },
-        (docId) => openDocInReader(docId)
+        (docId) => openDocInReader(docId),
+        (primaryId, dupId) => {
+          const docs = [primaryId, dupId].map((id) => state.docs.find((d) => d.id === id)).filter((d): d is DocRecord => !!d);
+          if (docs.length < 2) return;
+          openDuplicateMergeDialog({ docs, getExtra: getDocExtra, onMerge: (plan, others) => void applyMergeNow(plan, others) });
+        }
       );
       break;
     case 'annreport':

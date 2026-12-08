@@ -116,6 +116,25 @@ impl StudioEngine {
         Ok(doc)
     }
 
+    /// Removes manual tags from a document; returns how many were removed.
+    pub fn remove_document_tags(&mut self, doc_id: &str, tags: &[String]) -> Result<usize> {
+        let doc = self
+            .store
+            .get_document(doc_id)?
+            .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
+        let mut removed = 0;
+        for t in tags {
+            removed += self.store.remove_document_tag(doc_id, t)?;
+        }
+        if removed > 0 {
+            let _ = self.append_op(
+                &doc.library_id,
+                OpPayload::UpsertDocument(Box::new(doc.clone())),
+            );
+        }
+        Ok(removed)
+    }
+
     /// Persists edited bibliographic metadata (Title, Authors, Year, Venue, DOI, CiteKey, Abstract, BibTeX)
     /// into SQLite WAL, Tantivy BM25F search index, and the local CRDT op-log.
     #[allow(clippy::too_many_arguments)]

@@ -1,0 +1,183 @@
+// v2.0 library wiring: View popover and table header, drag papers onto tags/stages/collections,
+// smart collection management, and the keyboard (J/K, Space Quick Look, Del, Ctrl+E batch edit,
+// Ctrl+Shift+M merge, Ctrl+L look up by identifier).
+
+import type { DocRecord } from './bridge';
+import type { QiqqaLibraryCtx } from './qiqqa_library';
+import type { LibraryFilterState } from './qiqqa_library_filters';
+import { loadSmartCollections } from './library_pro';
+import { openLibraryViewMenu, wireCatalogDragAndDrop, wireLibraryTableHeader } from './library_interactions';
+import { openBatchEditDialog, openDeleteDocsDialog, openKeyPatternDialog, openQuickLook } from './library_batch_ui';
+import { openSmartCollectionsManager, smartCollectionTag } from './library_smart_ui';
+import { openDuplicateMergeDialog } from './library_dupes_ui';
+
+export function wireLibraryParityFeatures(opts: {
+  container: HTMLElement;
+  ctx: QiqqaLibraryCtx;
+  f: LibraryFilterState;
+  filteredDocs: DocRecord[];
+  checkedDocs: DocRecord[];
+  currentSel: () => DocRecord | null;
+  selectRow: (id: string) => void;
+  moveSelection: (delta: number) => void;
+}) {
+  const { container, ctx, f, filteredDocs } = opts;
+  const targetDocs = () => {
+    const checked = ctx.allDocs.filter((d) => f.checkedDocIds.includes(d.id));
+    const sel = opts.currentSel();
+    return checked.length > 0 ? checked : sel ? [sel] : [];
+  };
+
+  const viewBtn = container.querySelector<HTMLElement>('#lc-view-menu');
+  viewBtn?.addEventListener('click', () => openLibraryViewMenu(viewBtn, ctx.onRerender));
+  wireLibraryTableHeader(container, f, ctx.onRerender);
+  container.querySelector('#lc-lookup-id')?.addEventListener('click', () => ctx.onLookupIdentifier(null));
+
+  // Smart collections: manage, right-click a chip to edit it.
+  const manage = (focusId?: string) =>
+    openSmartCollectionsManager({ query: ctx.searchQuery, filters: f, focusId, onChanged: ctx.onRerender, onToast: ctx.onToast });
+  container.querySelector('#lc-smart-manage')?.addEventListener('click', () => manage());
+  container.querySelectorAll<HTMLElement>('[data-lc-smart]').forEach((chip) =>
+    chip.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      manage(chip.dataset.lcSmart);
+    })
+  );
+
+  // Drag papers onto tags, stages and single-tag smart collections.
+  const addTag = (docs: DocRecord[], tag: string) => {
+    let n = 0;
+    for (const d of docs) {
+      if (d.tags.includes(tag)) continue;
+      d.tags = [...d.tags, tag];
+      ctx.onMutateDoc(d, [tag]);
+      n += 1;
+    }
+    ctx.onToast(n ? `Tagged ${n} paper${n === 1 ? '' : 's'} "${tag}".` : `Already tagged "${tag}".`);
+    ctx.onRerender();
+  };
+  wireCatalogDragAndDrop(container, {
+    docsForDrag: (rowId) => {
+      if (f.checkedDocIds.includes(rowId)) return ctx.allDocs.filter((d) => f.checkedDocIds.includes(d.id));
+      const d = ctx.allDocs.find((x) => x.id === rowId);
+      return d ? [d] : [];
+    },
+    findDocs: (ids) => ctx.allDocs.filter((d) => ids.includes(d.id)),
+    onDropOnTag: addTag,
+    onDropOnStage: (docs, stage) => {
+      for (const d of docs) {
+        d.reading_stage = stage;
+        ctx.onMutateDoc(d);
+      }
+      ctx.onToast(`Set ${docs.length} paper${docs.length === 1 ? '' : 's'} to "${stage}".`);
+      ctx.onRerender();
+    },
+    tagForSmartCollection: (id) => smartCollectionTag(loadSmartCollections().find((c) => c.id === id)),
+  });
+
+  const openBatchEdit = () => {
+    const docs = targetDocs();
+    if (!docs.length) return;
+    openBatchEditDialog({
+      docs,
+      onApply: (changes) => {
+        for (const c of changes) {
+          ctx.onMutateDoc(c.doc, c.added);
+          if (c.removed.length) ctx.onRemoveTags(c.doc, c.removed);
+        }
+        ctx.onToast(changes.length ? `Updated ${changes.length} paper${changes.length === 1 ? '' : 's'}.` : 'Nothing to change.');
+        ctx.onRerender();
+      },
+    });
+  };
+  const openDelete = () => {
+    const docs = targetDocs();
+    if (!docs.length) return;
+    openDeleteDocsDialog({
+      docs,
+      onConfirm: () => {
+        f.checkedDocIds = f.checkedDocIds.filter((id) => !docs.some((d) => d.id === id));
+        ctx.onDeleteDocs(docs);
+      },
+    });
+  };
+  const openMerge = () => {
+    const docs = ctx.allDocs.filter((d) => f.checkedDocIds.includes(d.id));
+    if (docs.length < 2) {
+      ctx.onToast('Check two or more copies of the same paper to merge them.');
+      return;
+    }
+    openDuplicateMergeDialog({
+      docs,
+      getExtra: ctx.getExtra,
+      onMerge: (plan, others) => {
+        f.checkedDocIds = [];
+        ctx.onApplyMerge(plan, others);
+      },
+    });
+  };
+  container.querySelector('#lc-batch-edit')?.addEventListener('click', openBatchEdit);
+  container.querySelector('#lc-merge-checked')?.addEventListener('click', openMerge);
+
+  container.querySelector<HTMLElement>('#lc-catalog-zone')?.addEventListener('keydown', (e) => {
+    const tgt = e.target as HTMLElement | null;
+    if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'SELECT' || tgt.isContentEditable)) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (!mod && !e.altKey && (e.key === 'j' || e.key === 'k')) {
+      e.preventDefault();
+      opts.moveSelection(e.key === 'j' ? 1 : -1);
+    } else if (!mod && e.key === ' ') {
+      const sel = opts.currentSel();
+      if (!sel) return;
+      e.preventDefault();
+      openQuickLook({ docs: filteredDocs, startId: sel.id, onSelect: (id) => opts.selectRow(id), onOpen: (id) => ctx.onOpenDocTab(id) });
+    } else if (!mod && (e.key === 'Delete' || (e.key === 'Backspace' && /Mac/.test(navigator.platform)))) {
+      e.preventDefault();
+      openDelete();
+    } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'e') {
+      e.preventDefault();
+      openBatchEdit();
+    } else if (mod && e.shiftKey && e.key.toLowerCase() === 'm') {
+      e.preventDefault();
+      openMerge();
+    } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'l') {
+      e.preventDefault();
+      ctx.onLookupIdentifier(opts.currentSel());
+    }
+  });
+}
+
+/** Citekey pattern dialog for the visible/checked papers (keys stay unique across the library). */
+export function openCitekeyPatternNow(ctx: QiqqaLibraryCtx, docs: DocRecord[]) {
+  const ids = new Set(docs.map((d) => d.id));
+  openKeyPatternDialog({
+    mode: 'citekey',
+    docs,
+    getExtra: ctx.getExtra,
+    otherKeys: ctx.allDocs.filter((d) => !ids.has(d.id)).map((d) => d.citekey),
+    onApply: (result) => {
+      for (const { doc, value } of result) {
+        doc.citekey = value;
+        ctx.onMutateDoc(doc);
+      }
+      ctx.onToast(`Gave ${result.length} paper${result.length === 1 ? '' : 's'} a new citekey.`);
+      ctx.onRerender();
+    },
+  });
+}
+
+/** File-name pattern dialog, then export the PDFs/EPUBs under those names. */
+export function openRenamedExportNow(ctx: QiqqaLibraryCtx, docs: DocRecord[]) {
+  const withFiles = docs.filter((d) => d.doc_kind !== 'vanilla');
+  if (!withFiles.length) {
+    ctx.onToast('None of these papers has a PDF or EPUB to export.');
+    return;
+  }
+  openKeyPatternDialog({
+    mode: 'filename',
+    docs: withFiles,
+    getExtra: ctx.getExtra,
+    otherKeys: [],
+    onApply: (result) => ctx.onExportRenamedFiles(result.map((r) => ({ doc: r.doc, fileName: r.value }))),
+  });
+}

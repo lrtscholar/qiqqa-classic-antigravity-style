@@ -36,7 +36,8 @@ export default defineConfig({
               'pdf_reader', 'epub_reader', 'office_panes', 'ink', 'discovery', 'scroll_cue',
               'qiqqa_widgets_core', 'qiqqa_lucene_help', 'qiqqa_doc_extra', 'qiqqa_annotation_editor', 'qiqqa_doc_metadata_panel', 'qiqqa_doc_metadata_html',
               'qiqqa_doc_metadata_preview', 'qiqqa_catalog_panels', 'office_models', 'office_word_pane', 'office_sheet_pane',
-              'date_local', 'synthetic_pdf_core', 'fit_textarea', 'citation_link', 'weekly_activity']],
+              'date_local', 'synthetic_pdf_core', 'fit_textarea', 'citation_link', 'weekly_activity',
+              'bib_formats', 'scholarly_fetch', 'citekey_pattern', 'identifier_core', 'library_dupes_core', 'library_view_prefs']],
             ['shell-services', ['journal_alerts', 'research_power_tools', 'home_library_reader_pro', 'suite_catalogs',
               'journal_catalog', 'journal_pool_state', 'journal_pool_filter', 'journal_pool_sync', 'journal_pool_export',
               'synthesis_matrix', 'discourse_ledger', 'bib_linter', 'reading_queue',
@@ -50,7 +51,8 @@ export default defineConfig({
               'qiqqa_start_hub_state', 'qiqqa_start_hub', 'qiqqa_start_hub_cards', 'qiqqa_start_format',
               'qiqqa_library_filters', 'qiqqa_library_explorer', 'qiqqa_library_layout', 'qiqqa_library_toolbar',
               'qiqqa_incite_state', 'qiqqa_incite_editors', 'qiqqa_incite_popup',
-              'qiqqa_expedition', 'qiqqa_brainstorm', 'qiqqa_pivot', 'qiqqa_pivot_core', 'qiqqa_duplicates']],
+              'qiqqa_expedition', 'qiqqa_brainstorm', 'qiqqa_pivot', 'qiqqa_pivot_core', 'qiqqa_duplicates',
+              'identifier_lookup_ui', 'library_table_view', 'library_interactions', 'library_batch_ui', 'library_smart_ui', 'library_dupes_ui', 'qiqqa_library_parity']],
           ];
           for (const [chunk, mods] of layers) if (mods.includes(mod)) return chunk;
           return undefined;

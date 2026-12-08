@@ -292,6 +292,7 @@ pub fn run() {
             cmd_library::add_watch_folder,
             cmd_library::scan_all_watch_folders,
             cmd_library::enrich_document_by_identifier,
+            cmd_library::remove_document_tags,
             cmd_publish::compile_typst_manuscript,
             cmd_files::write_base64_file,
             cmd_ml::synthesize_read_aloud_audio,

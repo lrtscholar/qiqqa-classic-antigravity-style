@@ -171,3 +171,32 @@ fn ink_transcripts_round_trip_and_rank_by_matched_terms() {
     assert_eq!(engine.search_ink_notes(&lib, "seminar").unwrap().len(), 2);
     assert!(engine.search_ink_notes(&lib, "quantum").unwrap().is_empty());
 }
+
+#[test]
+fn manual_tags_can_be_removed_and_others_stay() {
+    let (_dir, mut engine, lib) = engine();
+    let d = engine
+        .create_vanilla_reference(&lib, "Tagged", "Kim, P.", Some(2009), "AMR", None, "")
+        .unwrap();
+    engine
+        .update_document_meta(
+            &d.id,
+            "Unread",
+            0,
+            false,
+            &["Method::Survey".into(), "trust".into()],
+        )
+        .unwrap();
+    let removed = engine
+        .remove_document_tags(&d.id, &["Method::Survey".into(), "not-there".into()])
+        .unwrap();
+    assert_eq!(removed, 1);
+    let names: Vec<String> = engine
+        .store
+        .list_document_tags(&d.id)
+        .unwrap()
+        .into_iter()
+        .map(|(n, _, _)| n)
+        .collect();
+    assert_eq!(names, vec!["trust".to_string()]);
+}

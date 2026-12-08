@@ -90,6 +90,18 @@ pub(crate) fn update_document_meta(
 }
 
 #[tauri::command]
+pub(crate) fn remove_document_tags(
+    state: State<'_, AppState>,
+    doc_id: String,
+    tags: Vec<String>,
+) -> Result<usize, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .remove_document_tags(&doc_id, &tags)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_document_bibliographic_fields(
     state: State<'_, AppState>,

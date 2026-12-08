@@ -8,6 +8,9 @@ import { type LibraryFilterState } from './qiqqa_library_filters';
 import type { SmartLibraryCollection } from './home_library_reader_pro';
 import type { QiqqaLibraryCtx } from './qiqqa_library';
 import { SEED_DOCUMENTS } from './data';
+import { html, rawHtml } from './html_util';
+import type { LibraryViewPrefs } from './library_view_prefs';
+import { renderLibraryTableHtml } from './library_table_view';
 
 const SEED_DOC_IDS = new Set(SEED_DOCUMENTS.map((d) => d.id));
 
@@ -155,7 +158,9 @@ export function renderLibraryCatalogHtml({
   rows,
   sel,
   smartCols,
+  view,
 }: {
+  view: LibraryViewPrefs;
   activeFilterParts: string[];
   checkedSet: Set<string>;
   ctx: QiqqaLibraryCtx;
@@ -165,6 +170,7 @@ export function renderLibraryCatalogHtml({
   sel: DocRecord;
   smartCols: SmartLibraryCollection[];
 }): string {
+  const show = Object.fromEntries(view.columns.map((c) => [c, true])) as Partial<Record<LibraryViewPrefs['columns'][number], boolean>>;
   const centerCatalogHtml = `
         <div style="flex:1;width:100%;height:100%;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;" id="lc-catalog-zone" tabindex="0">
           <!-- Smart Dynamic Collections & Quick Batch Tools Bar -->
@@ -173,7 +179,7 @@ export function renderLibraryCatalogHtml({
             ${smartCols
               .map(
                 (sc) =>
-                  `<button class="aug-small-btn" data-lc-smart="${escapeHtml(sc.id)}" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">${escapeHtml(sc.name)}</button>`
+                  `<button class="aug-small-btn" data-lc-smart="${escapeHtml(sc.id)}" title="Show this smart collection (right-click to rename, update or delete; drop papers here to tag them when it filters by a tag)" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">${escapeHtml(sc.name)}</button>`
               )
               .join('')}
             ${
@@ -181,7 +187,12 @@ export function renderLibraryCatalogHtml({
                 ? `<button class="aug-small-btn primary" id="lc-save-smart" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">+ Save "${escapeHtml(ctx.searchQuery.trim().slice(0, 18))}"</button>`
                 : ''
             }
-            <div style="margin-left:auto;display:inline-flex;gap:4px;">
+            <button class="aug-small-btn" id="lc-smart-manage" title="Rename, update, reorder or delete smart collections" aria-label="Manage smart collections" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">✎ Manage</button>
+            <div style="margin-left:auto;display:inline-flex;gap:4px;flex-wrap:wrap;">
+              ${checkedSet.size > 0 ? `<button class="aug-small-btn primary" id="lc-batch-edit" title="Edit the checked papers together (Ctrl+E)" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">✎ Edit ${checkedSet.size} checked</button>` : ''}
+              ${checkedSet.size > 1 ? `<button class="aug-small-btn" id="lc-merge-checked" title="Merge the checked copies of one paper (Ctrl+Shift+M)" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">⧉ Merge ${checkedSet.size}</button>` : ''}
+              <button class="aug-small-btn" id="lc-lookup-id" title="Add or update a reference from a DOI, ISBN, PubMed ID or arXiv ID" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">🔎 Look up ID</button>
+              <button class="aug-small-btn" id="lc-view-menu" aria-haspopup="dialog" title="Cards or table, row density and columns" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">▦ View ▾</button>
               <button class="aug-small-btn" id="lc-batch-citekeys" title="Standardize BibTeX citekey patterns across visible/checked papers" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">🔑 Format Citekeys</button>
               <button class="aug-small-btn" id="lc-bib-exchange" title="Paste BibTeX/RIS/CSL-JSON or export Static HTML Portfolio" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">⇄ Import / HTML Portfolio</button>
             </div>
@@ -241,8 +252,9 @@ export function renderLibraryCatalogHtml({
           }
 
           <!-- LibraryCatalogControl ListView -->
-          <div class="q-catalog-listview" id="lc-listview">
-            ${rows
+          <div class="q-catalog-listview q-density-${view.density}" id="lc-listview">
+            ${view.mode === 'table' ? renderLibraryTableHtml({ rows, view, selectedId: sel?.id ?? null, checked: checkedSet, sortField: f.sortField, sortAsc: f.sortAsc, getExtra: ctx.getExtra }) : rawHtml('')}
+            ${view.mode === 'table' ? '' : rows
               .map(({ doc: d, score, origIdx }) => {
                 const isSel = sel?.id === d.id;
                 const isChecked = checkedSet.has(d.id);
@@ -260,6 +272,7 @@ export function renderLibraryCatalogHtml({
                     <div
                       class="q-cat-item ${isSel ? 'selected' : ''}"
                       data-cat-id="${escapeHtml(d.id)}"
+                      draggable="true"
                       style="${extra.colour ? `border-left:4px solid ${escapeHtml(extra.colour)};` : ''}"
                     >
                       ${
@@ -274,24 +287,32 @@ export function renderLibraryCatalogHtml({
                       <div class="q-cat-center">
                         <div class="q-cat-line1">
                           <span class="q-cat-title" title="${escapeHtml(d.title)}">${escapeHtml(d.title)}</span>
-                          <span class="q-cat-year">${d.year ?? ''}</span>
+                          ${show.year ? `<span class="q-cat-year">${d.year ?? ''}</span>` : ''}
                         </div>
-                        <div class="q-cat-line2">
-                          <span class="q-cat-authors" title="${escapeHtml(d.authors_display || 'Unknown authors')}">${escapeHtml(d.authors_display || 'Unknown authors')}</span>
-                          <span class="q-cat-pub" title="${escapeHtml(d.venue || '')}">${escapeHtml(d.venue || '')}</span>
-                        </div>
+                        ${
+                          show.authors || show.venue
+                            ? `<div class="q-cat-line2">
+                          ${show.authors ? `<span class="q-cat-authors" title="${escapeHtml(d.authors_display || 'Unknown authors')}">${escapeHtml(d.authors_display || 'Unknown authors')}</span>` : '<span></span>'}
+                          ${show.venue ? `<span class="q-cat-pub" title="${escapeHtml(d.venue || '')}">${escapeHtml(d.venue || '')}</span>` : ''}
+                        </div>`
+                            : ''
+                        }
                         <div class="q-cat-line3">
                           <div class="q-cat-left-meta">
                             <label class="q-chk-hit"><input type="checkbox" data-cat-chk="${escapeHtml(d.id)}" ${isChecked ? 'checked' : ''} title="Select for batch operations (Ctrl+A selects all)" /></label>
-                            <span class="q-cat-tags" title="Tags: ${escapeHtml([...d.tags, ...d.auto_tags.slice(0, 2).map((a) => `✦${a}`)].join('; '))}">${escapeHtml([...d.tags, ...d.auto_tags.slice(0, 2).map((a) => `✦${a}`)].join('; '))}</span>
+                            ${show.tags ? `<span class="q-cat-tags" title="Tags: ${escapeHtml([...d.tags, ...d.auto_tags.slice(0, 2).map((a) => `✦${a}`)].join('; '))}">${escapeHtml([...d.tags, ...d.auto_tags.slice(0, 2).map((a) => `✦${a}`)].join('; '))}</span>` : ''}
                           </div>
                           <div class="q-cat-right-meta">
-                            <span title="Reading stage">${escapeHtml(d.reading_stage || 'Unread')}</span>
-                            <span>-</span>
-                            <span title="BibTeX Key">${escapeHtml(d.citekey || 'nokey')}</span>
-                            ${d.rating > 0 ? `<span>-</span><span style="color:var(--q-star);" title="Rating">${'★'.repeat(d.rating)}</span>` : ''}
-                            <span>-</span>
-                            ${d.page_or_spine_cnt > 0 ? `<span title="Page count &amp; estimated reading duration">${d.page_or_spine_cnt} pp (~${estMins}m)</span>` : '<span>no pages</span>'}
+                            ${[
+                              show.stage ? html`<span title="Reading stage">${d.reading_stage || 'Unread'}</span>` : '',
+                              show.citekey ? html`<span title="BibTeX Key">${d.citekey || 'nokey'}</span>` : '',
+                              show.rating && d.rating > 0 ? html`<span style="color:var(--q-star);" title="Rating">${'★'.repeat(d.rating)}</span>` : '',
+                              show.pages ? (d.page_or_spine_cnt > 0 ? html`<span title="Page count &amp; estimated reading duration">${d.page_or_spine_cnt} pp (~${estMins}m)</span>` : html`<span>no pages</span>`) : '',
+                              show.added && extra.dateAdded ? html`<span title="Date added">${extra.dateAdded}</span>` : '',
+                              show.doi && d.doi ? html`<span title="DOI">${d.doi}</span>` : '',
+                            ]
+                              .filter((x) => x !== '')
+                              .join('<span aria-hidden="true">-</span>')}
                             <button class="q-fav-btn" data-cat-fav="${escapeHtml(d.id)}" aria-pressed="${d.is_favourite ? 'true' : 'false'}" aria-label="Favourite" style="color:${d.is_favourite ? 'var(--q-star)' : 'var(--q-muted)'};" title="Toggle Favourite">${d.is_favourite ? '★' : '☆'}</button>
                           </div>
                         </div>

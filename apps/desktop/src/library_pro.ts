@@ -5,6 +5,7 @@ import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { loadLocalJson, saveLocalJson } from './local_store';
 import { downloadBlobFile } from './home_pro_util';
 import { escapeHtml } from './html_util';
+import { parseBibliographyText, type ParsedBibRecord } from './bib_formats';
 
 // ============================================================================
 // 4. Library Pro: Smart Collections, Batch Citekey Formatter, CSL-JSON/RIS/BibTeX
@@ -19,6 +20,10 @@ export interface SmartLibraryCollection {
   onlyAnnotated?: boolean;
   onlyFavourites?: boolean;
   stage?: string;
+  /** Saved Filter Explorer state (v2.0): every facet's selection, AND/OR and NOT. */
+  facets?: Record<string, { selected: string[]; op: 'AND' | 'OR'; negate: boolean }>;
+  sortField?: string;
+  sortAsc?: boolean;
 }
 
 const SMART_COLLECTIONS_KEY = 'folio_smart_collections_v10';
@@ -98,102 +103,6 @@ export function formatDocCitekeyByPattern(
   return candidate;
 }
 
-export function openBatchCitekeyFormatterModal(opts: {
-  docs: DocRecord[];
-  onApply: (updated: { doc: DocRecord; newKey: string }[]) => void;
-  onToast: (msg: string) => void;
-}) {
-  document.getElementById('folio-citekey-formatter-modal')?.remove();
-  let pattern: CitekeyPatternId = 'auth_year_word';
-  const wrap = document.createElement('div');
-  wrap.id = 'folio-citekey-formatter-modal';
-  wrap.className = 'qiqqa-modal-backdrop';
-
-  const computePreview = () => {
-    const used = new Set<string>();
-    return opts.docs.map((doc) => ({
-      doc,
-      newKey: formatDocCitekeyByPattern(doc, pattern, used),
-    }));
-  };
-
-  const render = () => {
-    const preview = computePreview();
-    wrap.innerHTML = `
-      <div class="qiqqa-modal-window qiqqa-modal-card" style="width:min(650px,94vw);">
-        <div class="qiqqa-modal-titlebar">
-          <span>🔑 JabRef-Style Batch Citekey Pattern Formatter (${opts.docs.length} Documents)</span>
-          <button class="aug-small-btn" id="ckf-close" aria-label="Close dialog" title="Close dialog">✕</button>
-        </div>
-        <div style="padding:14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:10px;">
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            ${(
-              [
-                ['auth_year_word', '[auth][year][shorttitle] (smith2026causal)'],
-                ['auth_year', '[auth][year] (smith2026a)'],
-                ['auth_underscore_year_venue', '[auth]_[year]_[venue] (smith_2026_amj)'],
-                ['upper_auth_year', '[AUTH][year][word] (SMITH2026causal)'],
-              ] as const
-            )
-              .map(
-                ([id, lbl]) =>
-                  `<button class="aug-small-btn ${pattern === id ? 'primary' : ''}" data-ckf-pat="${id}">${escapeHtml(lbl)}</button>`
-              )
-              .join('')}
-          </div>
-          <div style="max-height:260px;overflow-y:auto;border:1px solid var(--q-verydark);border-radius:4px;background:var(--q-verylight);">
-            <table style="width:100%;border-collapse:collapse;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
-              <thead>
-                <tr style="background:var(--q-light);text-align:left;border-bottom:1px solid var(--q-verydark);">
-                  <th style="padding:6px 8px;">Document</th>
-                  <th style="padding:6px 8px;">Current Key</th>
-                  <th style="padding:6px 8px;">New Key</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${preview
-                  .slice(0, 60)
-                  .map(
-                    ({ doc, newKey }) => `
-                  <tr style="border-bottom:1px solid var(--q-verydark);">
-                    <td style="padding:5px 8px;max-width:290px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(doc.title)}</td>
-                    <td style="padding:5px 8px;color:var(--q-muted);"><code>@${escapeHtml(doc.citekey)}</code></td>
-                    <td style="padding:5px 8px;font-weight:700;color:var(--q-link);"><code>@${escapeHtml(newKey)}</code></td>
-                  </tr>`
-                  )
-                  .join('')}
-              </tbody>
-            </table>
-          </div>
-          <div style="display:flex;justify-content:flex-end;gap:6px;">
-            <button class="aug-small-btn" id="ckf-cancel">Cancel</button>
-            <button class="aug-small-btn primary" id="ckf-apply">✓ Apply Standardized Citekeys (${preview.length})</button>
-          </div>
-        </div>
-      </div>
-    `;
-    wrap.querySelectorAll<HTMLButtonElement>('[data-ckf-pat]').forEach((b) =>
-      b.addEventListener('click', () => {
-        pattern = b.dataset.ckfPat as CitekeyPatternId;
-        render();
-      })
-    );
-    wrap.querySelector('#ckf-close')?.addEventListener('click', () => wrap.remove());
-    wrap.querySelector('#ckf-cancel')?.addEventListener('click', () => wrap.remove());
-    wrap.querySelector('#ckf-apply')?.addEventListener('click', () => {
-      opts.onApply(preview);
-      opts.onToast(`Standardized ${preview.length} BibTeX citekeys with zero collisions`);
-      wrap.remove();
-    });
-  };
-
-  render();
-  wrap.addEventListener('click', (e) => {
-    if (e.target === wrap) wrap.remove();
-  });
-  document.body.appendChild(wrap);
-}
-
 export function exportDocsAsCslJson(docs: DocRecord[]): string {
   const items = docs.map((d) => ({
     id: d.citekey || d.id,
@@ -269,103 +178,13 @@ ${cards}
 </body></html>`;
 }
 
-export function parseUniversalBibliographyText(raw: string): {
-  title: string;
-  authors: string[];
-  year: number | null;
-  venue: string;
-  doi: string;
-  abstract_text: string;
-}[] {
-  const trimmed = raw.trim();
-  if (!trimmed) return [];
-  const out: {
-    title: string;
-    authors: string[];
-    year: number | null;
-    venue: string;
-    doi: string;
-    abstract_text: string;
-  }[] = [];
-
-  // 1. CSL-JSON Array
-  if (trimmed.startsWith('[')) {
-    try {
-      const arr = JSON.parse(trimmed) as Record<string, unknown>[];
-      for (const it of arr) {
-        const title = String(it.title ?? '').trim();
-        if (!title) continue;
-        const auArr = Array.isArray(it.author) ? (it.author as Record<string, string>[]) : [];
-        const authors = auArr
-          .map((a) => (a.family && a.given ? `${a.family}, ${a.given}` : a.family || a.literal || ''))
-          .filter(Boolean);
-        const dp = (it.issued as { 'date-parts'?: number[][] } | undefined)?.['date-parts'];
-        const year = dp?.[0]?.[0] ?? null;
-        out.push({
-          title,
-          authors: authors.length > 0 ? authors : ['Unknown'],
-          year,
-          venue: String(it['container-title'] ?? ''),
-          doi: String(it.DOI ?? ''),
-          abstract_text: String(it.abstract ?? ''),
-        });
-      }
-      if (out.length > 0) return out;
-    } catch {
-      // fall through
-    }
-  }
-
-  // 2. RIS (`TY  - ` ... `ER  -`)
-  if (/^TY\s+-/m.test(trimmed)) {
-    const blocks = trimmed.split(/\nER\s*-/);
-    for (const blk of blocks) {
-      const getField = (code: string) => {
-        const m = blk.match(new RegExp(`^${code}\\s+-\\s*(.+)$`, 'm'));
-        return m ? m[1].trim() : '';
-      };
-      const title = getField('TI') || getField('T1');
-      if (!title) continue;
-      const authors = Array.from(blk.matchAll(/^(?:AU|A1)\s+-\s*(.+)$/gm)).map((m) => m[1].trim());
-      const py = parseInt((getField('PY') || getField('Y1')).slice(0, 4), 10);
-      out.push({
-        title,
-        authors: authors.length > 0 ? authors : ['Unknown'],
-        year: Number.isFinite(py) ? py : null,
-        venue: getField('JO') || getField('T2') || getField('JF'),
-        doi: getField('DO'),
-        abstract_text: getField('AB'),
-      });
-    }
-    if (out.length > 0) return out;
-  }
-
-  // 3. BibTeX / BibLaTeX (`@article{...}`)
-  if (/@\w+\s*\{/.test(trimmed)) {
-    const entries = trimmed.split(/(?=@\w+\s*\{)/);
-    for (const ent of entries) {
-      const getBib = (field: string) => {
-        const m = ent.match(new RegExp(`${field}\\s*=\\s*[{"]([^}"]+)[}"]`, 'i'));
-        return m ? m[1].replace(/\s+/g, ' ').trim() : '';
-      };
-      const title = getBib('title');
-      if (!title) continue;
-      const authorRaw = getBib('author');
-      const authors = authorRaw
-        ? authorRaw.split(/\s+and\s+/i).map((s) => s.trim())
-        : ['Unknown'];
-      const yr = parseInt(getBib('year') || getBib('date').slice(0, 4), 10);
-      out.push({
-        title,
-        authors,
-        year: Number.isFinite(yr) ? yr : null,
-        venue: getBib('journal') || getBib('journaltitle') || getBib('booktitle'),
-        doi: getBib('doi'),
-        abstract_text: getBib('abstract'),
-      });
-    }
-  }
-  return out;
+/**
+ * Parses pasted BibTeX/BibLaTeX, RIS, CSL-JSON, PubMed (.nbib) or EndNote XML. Missing fields stay
+ * empty (an entry without authors gets no "Unknown" placeholder).
+ */
+export function parseUniversalBibliographyText(raw: string): ParsedBibRecord[] {
+  if (!raw.trim()) return [];
+  return parseBibliographyText(raw).records;
 }
 
 export function openUniversalBibExchangeModal(opts: {
@@ -399,8 +218,8 @@ export function openUniversalBibExchangeModal(opts: {
         </div>
 
         <div>
-          <div style="font-weight:700;font-size:12px;margin-bottom:4px;">Import Raw BibTeX / BibLaTeX, RIS, or CSL-JSON Paste</div>
-          <textarea id="ubx-paste" placeholder="Paste @article{...} BibTeX, TY  - JOUR RIS records, or [...] CSL-JSON array here..." style="width:100%;min-height:175px;padding:9px;font-family:monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"></textarea>
+          <div style="font-weight:700;font-size:12px;margin-bottom:4px;">Import Raw BibTeX / BibLaTeX, RIS, CSL-JSON, PubMed or EndNote XML Paste</div>
+          <textarea id="ubx-paste" placeholder="Paste @article{...} BibTeX, TY  - JOUR RIS, [...] CSL-JSON, PubMed MEDLINE (PMID- ...) or EndNote XML here..." style="width:100%;min-height:175px;padding:9px;font-family:monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"></textarea>
         </div>
 
         <div style="display:flex;justify-content:flex-end;gap:6px;">
@@ -447,7 +266,7 @@ export function openUniversalBibExchangeModal(opts: {
     const raw = wrap.querySelector<HTMLTextAreaElement>('#ubx-paste')?.value ?? '';
     const parsed = parseUniversalBibliographyText(raw);
     if (parsed.length === 0) {
-      opts.onToast('No valid BibTeX, RIS, or CSL-JSON entries detected in paste.');
+      opts.onToast('No BibTeX, RIS, CSL-JSON, PubMed or EndNote XML entries found in the pasted text.');
       return;
     }
     opts.onImportParsedRecords(parsed);

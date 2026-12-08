@@ -1,0 +1,183 @@
+// Imports bibliography records (BibTeX, RIS, CSL-JSON, PubMed .nbib, EndNote XML) from a dropped
+// or picked file or a paste. Records already in the library (same DOI, else same title) are
+// skipped; fields a file does not carry stay empty. Desktop records go to the vault database.
+
+import { setToast, state } from './app_state';
+import { desktopStep, isTauriRuntime, type DocRecord, type NativeDocumentDto } from './bridge';
+import { shell } from './app_shell';
+import {
+  BIB_FILE_EXTENSIONS,
+  BIB_FORMAT_LABELS,
+  parseBibliographyText,
+  recordToBibtex,
+  type ParsedBibRecord,
+} from './bib_formats';
+import { expandKeyPattern, uniqueKey } from './citekey_pattern';
+import { normTitle } from './library_dupes_core';
+import { escapeHtml } from './html_util';
+import { newId } from './new_id';
+import { recordResearchActivityPulse } from './focus_productivity';
+
+export function isBibliographyFileName(name: string): boolean {
+  const ext = name.toLowerCase().split('.').pop() ?? '';
+  return BIB_FILE_EXTENSIONS.includes(ext);
+}
+
+export interface ImportOutcome {
+  added: number;
+  skipped: number;
+  failed: number;
+  lastId: string | null;
+}
+
+function tagsFor(r: ParsedBibRecord): string[] {
+  const kw = (r.keywords ?? [])
+    .map((k) => k.trim().replace(/\s+/g, ' '))
+    .filter((k) => k.length > 0 && k.length <= 40)
+    .slice(0, 8);
+  return Array.from(new Set(['imported', ...kw]));
+}
+
+/** Adds records to the active library; returns counts (no toast, so callers can combine files). */
+export async function importParsedRecords(records: ParsedBibRecord[]): Promise<ImportOutcome> {
+  const out: ImportOutcome = { added: 0, skipped: 0, failed: 0, lastId: null };
+  const usedKeys = new Set(state.docs.map((d) => (d.citekey || '').toLowerCase()).filter(Boolean));
+  const dois = new Set(state.docs.map((d) => (d.doi ?? '').toLowerCase()).filter(Boolean));
+  const titles = new Set(state.docs.map((d) => normTitle(d.title)));
+  const desktop = isTauriRuntime();
+  for (const r of records) {
+    const doi = r.doi.toLowerCase();
+    if ((doi && dois.has(doi)) || (!doi && titles.has(normTitle(r.title)))) {
+      out.skipped += 1;
+      continue;
+    }
+    const authors = r.authors.join('; ');
+    const wanted = r.citekey && /^[A-Za-z0-9_:.-]+$/.test(r.citekey) && !usedKeys.has(r.citekey.toLowerCase()) ? r.citekey : '';
+    const citekey = wanted
+      ? uniqueKey(wanted, usedKeys)
+      : uniqueKey(expandKeyPattern('[auth][year][veryshorttitle]', { authors, year: r.year, title: r.title, venue: r.venue }), usedKeys);
+    const tags = tagsFor(r);
+    let id: string;
+    if (desktop) {
+      const made = await desktopStep<NativeDocumentDto>(
+        'create_vanilla_reference',
+        {
+          libraryId: state.activeLibraryId,
+          title: r.title,
+          authors,
+          year: r.year,
+          venue: r.venue,
+          doi: r.doi || null,
+          bibtexRaw: recordToBibtex(r, citekey),
+          abstractText: r.abstract_text || null,
+        },
+        `add "${r.title.slice(0, 40)}"`,
+        () => {}
+      );
+      if (!made.ok) {
+        out.failed += 1;
+        continue;
+      }
+      id = made.value.id;
+      if (tags.length) {
+        await desktopStep('update_document_meta', { docId: id, readingStage: 'Unread', rating: 0, isFavourite: false, addTags: tags }, 'tag the record', () => {});
+      }
+    } else {
+      id = newId('ref');
+      const doc: DocRecord = {
+        id,
+        doc_kind: 'vanilla',
+        title: r.title,
+        authors_display: authors,
+        year: r.year,
+        venue: r.venue,
+        reading_stage: 'Unread',
+        rating: 0,
+        is_favourite: false,
+        page_or_spine_cnt: 0,
+        citekey,
+        doi: r.doi || null,
+        tags,
+        auto_tags: [],
+        abstract_text: r.abstract_text,
+        excerpt_html: `<p>${escapeHtml(r.abstract_text || r.title)}</p>`,
+        portals: [],
+      };
+      state.docs.unshift(doc);
+    }
+    // Volume, issue, pages and publisher live in the extra details on both builds.
+    const ex = shell.getDocExtra({ id, venue: r.venue, doc_kind: 'vanilla' } as DocRecord);
+    ex.bibType = r.entryType && /^(article|book|incollection|inproceedings|phdthesis|techreport|misc)$/.test(r.entryType) ? r.entryType : ex.bibType;
+    if (r.volume) ex.volume = r.volume;
+    if (r.issue) ex.number = r.issue;
+    if (r.pages) ex.pages = r.pages;
+    if (r.publisher) ex.publisher = r.publisher;
+    const custom = ex.customBibFields ?? (ex.customBibFields = []);
+    for (const [key, val] of [['isbn', r.isbn], ['pmid', r.pmid], ['url', r.url]] as const) {
+      if (val && !custom.some((c) => c.key === key)) custom.push({ key, value: val });
+    }
+    if (doi) dois.add(doi);
+    titles.add(normTitle(r.title));
+    out.added += 1;
+    out.lastId = id;
+  }
+  if (out.added) {
+    shell.saveDocExtrasToStorage();
+    if (desktop) await shell.hydrateFromNativeDesktop(true);
+    recordResearchActivityPulse(out.added);
+  }
+  return out;
+}
+
+export function describeImport(o: ImportOutcome, what: string): string {
+  const n = (k: number) => `${k} reference${k === 1 ? '' : 's'}`;
+  const parts = [`Imported ${n(o.added)} from ${what}`];
+  if (o.skipped) parts.push(`${n(o.skipped)} already in the library (skipped)`);
+  if (o.failed) parts.push(`${n(o.failed)} could not be saved`);
+  return `${parts.join('; ')}.`;
+}
+
+/** Parses one bibliography file's text and imports it. */
+export async function importBibliographyFileText(text: string, fileName: string): Promise<ImportOutcome & { format: string | null; parsed: number }> {
+  const { format, records } = parseBibliographyText(text, fileName);
+  if (!format || records.length === 0) return { added: 0, skipped: 0, failed: 0, lastId: null, format: format ? BIB_FORMAT_LABELS[format] : null, parsed: 0 };
+  const res = await importParsedRecords(records);
+  return { ...res, format: BIB_FORMAT_LABELS[format], parsed: records.length };
+}
+
+/** Imports dropped/picked bibliography files and reports one combined result. */
+export async function importBibliographyFiles(
+  files: { name: string; text: () => Promise<string> }[],
+  opts: { alreadyAdded?: number; alreadyFormat?: string } = {}
+): Promise<ImportOutcome> {
+  const total: ImportOutcome = { added: opts.alreadyAdded ?? 0, skipped: 0, failed: 0, lastId: null };
+  const unreadable: string[] = [];
+  const formats = new Set<string>(opts.alreadyFormat ? [opts.alreadyFormat] : []);
+  for (const f of files) {
+    let text: string;
+    try {
+      text = await f.text();
+    } catch {
+      unreadable.push(f.name);
+      continue;
+    }
+    const res = await importBibliographyFileText(text, f.name);
+    if (!res.format || res.parsed === 0) {
+      unreadable.push(f.name);
+      continue;
+    }
+    formats.add(res.format);
+    total.added += res.added;
+    total.skipped += res.skipped;
+    total.failed += res.failed;
+    total.lastId = res.lastId ?? total.lastId;
+  }
+  const what = formats.size ? Array.from(formats).join(' + ') : 'the files';
+  const bad = unreadable.length
+    ? ` No references found in ${unreadable.slice(0, 3).join(', ')}${unreadable.length > 3 ? '…' : ''} (expected BibTeX, RIS, CSL-JSON, PubMed .nbib or EndNote XML).`
+    : '';
+  setToast((formats.size ? describeImport(total, what) : '') + bad);
+  if (total.lastId) state.selectedDocId = total.lastId;
+  shell.renderApp();
+  return total;
+}

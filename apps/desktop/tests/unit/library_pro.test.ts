@@ -59,7 +59,7 @@ test('parseUniversalBibliographyText reads RIS and BibTeX', () => {
   const r = parseUniversalBibliographyText(ris);
   assert.equal(r.length, 2);
   assert.deepEqual([r[0].title, r[0].authors, r[0].year, r[0].venue], ['Paper One', ['Smith, J'], 2021, 'AMJ']);
-  assert.deepEqual(r[1].authors, ['Unknown']);
+  assert.deepEqual(r[1].authors, []);
   const bib = '@article{a, title={Voice and Silence}, author={Morrison, E and Milliken, F}, year={2000}, journal={AMR}}';
   const [b] = parseUniversalBibliographyText(bib);
   assert.deepEqual([b.title, b.authors, b.year, b.venue], ['Voice and Silence', ['Morrison, E', 'Milliken, F'], 2000, 'AMR']);

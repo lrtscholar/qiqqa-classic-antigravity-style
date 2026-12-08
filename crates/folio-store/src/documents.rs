@@ -496,6 +496,17 @@ impl StudioStore {
         Ok(())
     }
 
+    /// Removes a manual tag from a document (the tag itself stays for other documents).
+    pub fn remove_document_tag(&self, doc_id: &str, tag_name: &str) -> Result<usize> {
+        let n = self.conn.execute(
+            "DELETE FROM document_tags WHERE doc_id = ?1 AND tag_id IN (
+                 SELECT t.id FROM tags t JOIN documents d ON d.library_id = t.library_id
+                 WHERE d.id = ?1 AND t.name = ?2 AND t.tag_kind = 'manual')",
+            params![doc_id, tag_name.trim()],
+        )?;
+        Ok(n)
+    }
+
     pub fn list_document_tags(&self, doc_id: &str) -> Result<Vec<(String, TagKind, f32)>> {
         let mut stmt = self.conn.prepare(
             "SELECT t.name, t.tag_kind, dt.score
