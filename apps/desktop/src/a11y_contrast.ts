@@ -119,9 +119,9 @@ export function isHighContrastPaletteId(id: string): boolean {
 }
 
 /** Lifts text, muted and link ink so every painted pair clears AA (AAA for high-contrast themes). */
-export function harmonizePaletteContrast<T extends ContrastPaletteLike>(p: T): T {
+export function harmonizePaletteContrast<T extends ContrastPaletteLike>(p: T, extraBgs: string[] = []): T {
   const target = isHighContrastPaletteId(p.id) ? WCAG_AAA_NORMAL : WCAG_AA_NORMAL;
-  const bgs = [p.surface, p.verylight, p.light, p.base];
+  const bgs = [p.surface, p.verylight, p.light, p.base, ...extraBgs];
   return {
     ...p,
     text: ensureContrast(p.text, bgs, target),

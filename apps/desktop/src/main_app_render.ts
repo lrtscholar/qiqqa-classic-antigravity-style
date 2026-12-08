@@ -19,7 +19,7 @@ import { icon } from './icons';
 import { describeVaultSyncStatus } from './studio_vault';
 import { chordLabel, loadUiCustomization, openToolbarModeMenu } from './ui_customization';
 import { TOOLBAR_MODES } from './ui_customization_core';
-import { applyAppearanceSettingsToDom, loadAppearanceSettings, saveAppearanceSettings } from './theme_and_layout';
+import { applyAppearanceSettingsToDom, loadAppearanceSettings, oppositeSchemeTheme, saveAppearanceSettings } from './theme_and_layout';
 import { openUnifiedVaultNow } from './main_suite_openers';
 import { renderWorkspace } from './main_workspace';
 import { hasChosenExperienceMode, persistQiqqaConfigIfChosen } from './main_experience_mode';
@@ -144,7 +144,10 @@ export function renderApp() {
   });
   document.getElementById('sb-dark-btn')?.addEventListener('click', () => {
     const cur = loadAppearanceSettings();
-    if (activePalette.looseleafStyle) {
+    const sibling = activePalette.id.startsWith('g-') ? oppositeSchemeTheme(activePalette) : undefined;
+    if (sibling) {
+      cur.themeId = sibling.id;
+    } else if (activePalette.looseleafStyle) {
       cur.themeId = activePalette.scheme === 'dark' ? 'looseleaf' : 'll-night-library';
     } else {
       cur.themeId = activePalette.scheme === 'dark' ? 'qiqqa-blue' : 'dark-slate';

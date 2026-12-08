@@ -1,5 +1,5 @@
 // Reader stage: floating sub-toolbar, page placeholders and the lazy PDF.js viewport.
-import { computeTargetScaleForStage, effectiveColumnsForStage, getActiveHighlightColor } from './qiqqa_reader_scale';
+import { MIN_MULTI_COLUMN_SCALE, computeTargetScaleForStage, effectiveColumnsForStage, getActiveHighlightColor } from './qiqqa_reader_scale';
 import type * as pdfjsLib from 'pdfjs-dist';
 import type { DocRecord } from './bridge';
 import type { EpubChapterPayload } from './epub_reader';
@@ -12,6 +12,8 @@ import {
   wireSingleSheetOverlayEvents,
 } from './qiqqa_reader_boxes';
 import { paintPageHighlightsInPlace } from './qiqqa_reader_highlights';
+import { applySheetCrop, pageInkMarginsFromCanvas, rememberDocCrop } from './reader_crop';
+import { rotateCrop, viewCrop, widenCropToFit } from './reader_view_core';
 import { QIQQA_HIGHLIGHT_COLOURS, escapeHtml, hexToRgba } from './qiqqa_widgets';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 
@@ -70,6 +72,12 @@ export function renderFloatingSubToolbarHtml(
             title="Toggle Highlighter Eraser — click any highlight on a page to erase it"
           >${icon('eraser', 13)} Eraser</button>
         </div>
+        <div class="pr-seg-group" role="group" aria-label="Markup style">
+          <button class="aug-small-btn" data-markup-style="highlight" title="Highlight selected text">Highlight</button>
+          <button class="aug-small-btn" data-markup-style="underline" title="Underline selected text">Underline</button>
+          <button class="aug-small-btn" data-markup-style="strike" title="Strike through selected text">Strike</button>
+          <button class="aug-small-btn" data-markup-style="squiggly" title="Squiggly underline (Acrobat-style) for selected text">Squiggly</button>
+        </div>
         <span class="q-semantic-pill ${rs.highlightEraseMode ? 'erase-active' : ''}" style="background:${rs.highlightEraseMode ? '' : hexToRgba(activeCol.hex, 0.35)};">
           ${rs.highlightEraseMode ? '🧹 Click any highlight to erase' : `Active: ${escapeHtml(activeCol.label)} — Select text on any page`}
         </span>
@@ -90,6 +98,10 @@ export function renderFloatingSubToolbarHtml(
                 title="${escapeHtml(c.name)} Box"
               ></button>`
           ).join('')}
+        </div>
+        <div class="pr-seg-group" role="group" aria-label="Box style">
+          <button class="aug-small-btn" data-box-style="box" title="Plain box note">Box</button>
+          <button class="aug-small-btn" data-box-style="callout" title="Callout: press on the spot to point at, drag to where the note goes">Callout</button>
         </div>
         <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">
           Drag anywhere on a PDF page to draw a semi-transparent <strong>${escapeHtml(curBoxCol.name)}</strong> box, type notes inside, or click <strong>Info</strong> for Tags/Rating!
@@ -176,7 +188,11 @@ export function renderContinuousPdfPlaceholdersHtml(
     for (let p = 1; p <= totalPages; p++) pageNumbers.push(p);
   }
 
-  return pageNumbers
+  const spreadSpacer =
+    pane === 'primary' && rs.zoomLayout === '2up' && rs.spreadCoverAlone
+      ? '<div class="pdf-spread-spacer" aria-hidden="true"></div>'
+      : '';
+  return spreadSpacer + pageNumbers
     .map(
       (pNum) => `
       <div
@@ -270,15 +286,68 @@ export async function setupLazyPdfViewport(opts: {
     rs.secondaryScale = effectiveScale;
   }
 
+  // Crop in screen orientation (the detected crop rotated with the page view).
+  const activeCrop = () => viewCrop(rs);
+  // A cropped sheet keeps its full geometry (calibrated text layer) and hides the margins with
+  // negative margins + clip-path. clip-path does not shrink scrollable overflow, so in fitted
+  // modes the hidden right margin would add a horizontal scrollbar: clip it on the grid instead.
+  // Manual zoom, and a fit clamped at the minimum legible scale, keep normal overflow so wide
+  // pages can still be panned.
+  const syncCropFit = () => {
+    const grid = stageEl.querySelector<HTMLElement>('.pdf-pages-grid');
+    if (!grid) return;
+    const fitMode = pane === 'secondary' ? rs.secondaryFitMode : rs.fitMode;
+    const cols = Number(grid.dataset.cols) || 1;
+    const floor = cols > 1 ? MIN_MULTI_COLUMN_SCALE : 0.42;
+    grid.classList.toggle('crop-fit', !!activeCrop() && fitMode !== 'manual' && effectiveScale > floor + 0.001);
+  };
+  // Safety net: when a rendered page has ink inside the document crop (a page the sample missed),
+  // narrow the crop on those sides and re-lay out every pane, so Auto Margin Crop never hides
+  // content. The canvas is in view orientation, so compare in view space and store un-rotated.
+  const CROP_WIDENED_EVENT = 'folio:reader-crop-widened';
+  let widenQueued = false;
+  const relayoutForCrop = () => {
+    if (widenQueued) return;
+    widenQueued = true;
+    window.requestAnimationFrame(() => {
+      widenQueued = false;
+      if (cleanupGroup.disposed || !stageEl.isConnected) return;
+      // Keep the reader's place: remember the page and offset under the top edge.
+      const anchorSheet = [...stageEl.querySelectorAll<HTMLElement>('[data-page-sheet]')].find(
+        (sh) => sh.offsetTop + sh.offsetHeight > stageEl.scrollTop
+      );
+      const frac = anchorSheet ? (stageEl.scrollTop - anchorSheet.offsetTop) / Math.max(1, anchorSheet.offsetHeight) : 0;
+      stageEl.querySelectorAll<HTMLElement>('[data-page-sheet]').forEach((sheet) => {
+        applySheetCrop(sheet, parseFloat(sheet.style.width) || sheet.offsetWidth, parseFloat(sheet.style.minHeight) || sheet.offsetHeight, activeCrop());
+      });
+      rescaleInPlace();
+      syncCropFit();
+      if (anchorSheet) stageEl.scrollTop = Math.round(anchorSheet.offsetTop + frac * anchorSheet.offsetHeight);
+    });
+  };
+  const guardCropAgainstPage = (cv: HTMLCanvasElement) => {
+    const shown = activeCrop();
+    if (!shown || !rs.marginCrop) return;
+    const nextView = widenCropToFit(shown, pageInkMarginsFromCanvas(cv));
+    if (!nextView) return;
+    const deg = ((rs.rotationDeg || 0) % 360 + 360) % 360;
+    rs.marginCrop = rotateCrop(nextView, (360 - deg) % 360);
+    if (rs.marginCropDocId) rememberDocCrop(rs.marginCropDocId, rs.marginCrop);
+    // Tell the other pane (same reader, same crop) to re-lay out too.
+    stageEl.closest('#pr-root-focus')?.dispatchEvent(new CustomEvent(CROP_WIDENED_EVENT));
+  };
+  stageEl.closest('#pr-root-focus')?.addEventListener(CROP_WIDENED_EVENT, relayoutForCrop, { signal: cleanupGroup.abort.signal });
   const renderedAtScale = new Map<number, number>();
   const renderingPages = new Set<number>();
 
   const applyPlaceholderGeometry = () => {
-    const exactW = Math.floor(basePageWidthPt * effectiveScale * (rs.columnCrop ? 1.14 : 1));
-    const exactH = Math.floor(basePageHeightPt * effectiveScale * (rs.columnCrop ? 1.14 : 1));
+    syncCropFit();
+    const exactW = Math.floor(basePageWidthPt * effectiveScale);
+    const exactH = Math.floor(basePageHeightPt * effectiveScale);
     stageEl.querySelectorAll<HTMLElement>('[data-page-sheet]').forEach((sheet) => {
       sheet.style.width = `${exactW}px`;
       sheet.style.minHeight = `${exactH}px`;
+      applySheetCrop(sheet, exactW, exactH, activeCrop());
       const cv = sheet.querySelector<HTMLCanvasElement>('[data-pdf-page-canvas]');
       if (cv && !renderedAtScale.has(Number(sheet.dataset.pageSheet) || 1)) {
         cv.style.width = `${exactW}px`;
@@ -309,12 +378,13 @@ export async function setupLazyPdfViewport(opts: {
       const dim = await renderPdfPageToCanvas(pdfDoc, pNum, cv, {
         scale: targetScaleSnapshot,
         rotation: rs.rotationDeg,
-        columnCrop: rs.columnCrop,
         textLayerHost: textHost,
         ocrOverride: extra.ocrPages?.[pNum] ?? null,
       });
       sheet.style.width = `${dim.width}px`;
       sheet.style.minHeight = `${dim.height}px`;
+      applySheetCrop(sheet, dim.width, dim.height, activeCrop());
+      guardCropAgainstPage(cv);
       drawPageInkOverlayInSheet(sheet, extra, pNum, dim.width, dim.height);
       paintPageHighlightsInPlace(sheet, pNum, ctx, extra, refreshRightMetadataInPlace);
       paintPageBoxesInPlace(sheet, pNum, ctx, extra, refreshRightMetadataInPlace);
@@ -366,7 +436,10 @@ export async function setupLazyPdfViewport(opts: {
         : 0;
     syncGridColumns();
     const nextScale = computeTargetScaleForStage(stageEl, rs, pane, basePageWidthPt, basePageHeightPt);
-    if (Math.abs(nextScale - effectiveScale) < 0.004) return;
+    if (Math.abs(nextScale - effectiveScale) < 0.004) {
+      syncCropFit();
+      return;
+    }
     effectiveScale = nextScale;
     if (pane === 'primary') {
       rs.scale = effectiveScale;
@@ -375,12 +448,14 @@ export async function setupLazyPdfViewport(opts: {
       rs.secondaryScale = effectiveScale;
     }
 
+    syncCropFit();
     // Instantly CSS-scale existing canvases & sheets so zooming/resizing feels 60fps smooth, then crisp-render visible pages!
-    const exactW = Math.floor(basePageWidthPt * effectiveScale * (rs.columnCrop ? 1.14 : 1));
-    const exactH = Math.floor(basePageHeightPt * effectiveScale * (rs.columnCrop ? 1.14 : 1));
+    const exactW = Math.floor(basePageWidthPt * effectiveScale);
+    const exactH = Math.floor(basePageHeightPt * effectiveScale);
     stageEl.querySelectorAll<HTMLElement>('[data-page-sheet]').forEach((sheet) => {
       sheet.style.width = `${exactW}px`;
       sheet.style.minHeight = `${exactH}px`;
+      applySheetCrop(sheet, exactW, exactH, activeCrop());
       const cv = sheet.querySelector<HTMLCanvasElement>('[data-pdf-page-canvas]');
       if (cv) {
         cv.style.width = `${exactW}px`;
@@ -392,10 +467,13 @@ export async function setupLazyPdfViewport(opts: {
         if (tl.dataset.ocrLayer === '1' && extra.ocrPages?.[pNum]) {
           injectOcrWordsIntoTextLayer(tl, extra.ocrPages[pNum], exactW, exactH);
         } else {
-          tl.style.width = `${exactW}px`;
-          tl.style.height = `${exactH}px`;
-          tl.style.setProperty('--scale-factor', `${effectiveScale * (rs.columnCrop ? 1.14 : 1)}`);
-          tl.style.setProperty('--total-scale-factor', `${effectiveScale * (rs.columnCrop ? 1.14 : 1)}`);
+          // A rotated PDF.js layer is laid out unrotated and turned by CSS (data-main-rotation),
+          // so its box is the unrotated page size.
+          const sideways = Number(tl.getAttribute('data-main-rotation')) % 180 !== 0;
+          tl.style.width = `${sideways ? exactH : exactW}px`;
+          tl.style.height = `${sideways ? exactW : exactH}px`;
+          tl.style.setProperty('--scale-factor', `${effectiveScale}`);
+          tl.style.setProperty('--total-scale-factor', `${effectiveScale}`);
         }
       }
       drawPageInkOverlayInSheet(sheet, extra, pNum, exactW, exactH);

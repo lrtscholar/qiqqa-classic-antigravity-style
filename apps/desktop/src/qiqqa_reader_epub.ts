@@ -5,6 +5,9 @@ import { renderEpubChapterHtml } from './epub_reader';
 import type { EpubChapterPayload } from './epub_reader';
 import type { PdfReaderTabState, QiqqaReaderCtx } from './qiqqa_reader_types';
 import { openHighlightInspectorPopover } from './qiqqa_reader_highlights';
+import { emitReaderClip } from './reader_clip_events';
+import { makeReaderClip } from './reader_copy';
+import { openEquationCropDialog } from './reader_equation';
 import { escapeHtml } from './qiqqa_widgets';
 import type { DocExtraUserMeta, PdfHighlightItem } from './qiqqa_widgets';
 import { setSynthesisCellValue } from './research_power_tools';
@@ -54,8 +57,15 @@ export function applySafeEpubHighlights(
       const before = document.createTextNode(val.slice(0, idx));
       const mark = document.createElement('mark');
       mark.dataset.hlId = hl.id;
-      mark.style.background = hl.color;
-      mark.style.color = '#0f172a';
+      const paintMark = () => {
+        const st = hl.style || 'highlight';
+        mark.dataset.markStyle = st;
+        mark.style.background = st === 'highlight' ? hl.color : 'transparent';
+        mark.style.textDecoration =
+          st === 'underline' ? `underline 2px ${hl.color}` : st === 'strike' ? `line-through 2px ${hl.color}` : st === 'squiggly' ? `underline wavy 1.5px ${hl.color}` : '';
+        mark.style.color = st === 'highlight' ? '#0f172a' : 'inherit';
+      };
+      paintMark();
       mark.style.padding = '1px 2px';
       mark.style.borderRadius = '2px';
       mark.style.cursor = 'pointer';
@@ -76,7 +86,14 @@ export function applySafeEpubHighlights(
             onRecolor: (hex, label) => {
               hl.color = hex;
               hl.semanticLabel = label;
-              mark.style.background = hex;
+              paintMark();
+              ctx.onMutateDoc(ctx.doc);
+              refreshRightMetadataInPlace?.();
+            },
+            onRestyle: (style) => {
+              if (style === 'highlight') delete hl.style;
+              else hl.style = style;
+              paintMark();
               ctx.onMutateDoc(ctx.doc);
               refreshRightMetadataInPlace?.();
             },
@@ -170,6 +187,14 @@ export function openCameraActionChooserDialog(
           <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:6px;background:var(--q-verylight);max-height:90px;overflow:auto;">${escapeHtml(rawText)}</div>
           <button class="aug-small-btn" id="cam-copy-raw">Copy extracted text for Word</button>
         </div>
+
+        <div style="display:grid;grid-template-columns:1fr 220px;gap:10px;align-items:center;padding:8px;border:1px solid var(--q-verydark);">
+          <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">Equation crop: turn this region into LaTeX you can check, preview and paste into Writer, Notes or Anki.</div>
+          <div style="display:flex;flex-direction:column;gap:5px;">
+            <button class="aug-small-btn primary" id="cam-equation">Equation → LaTeX…</button>
+            <button class="aug-small-btn" id="cam-stack">Add snapshot to Clipboard Stack</button>
+          </div>
+        </div>
       </div>
     </div>
   `;
@@ -188,6 +213,20 @@ export function openCameraActionChooserDialog(
   window.addEventListener('keydown', onEscCam, true);
 
   modal.querySelector('#cam-close')?.addEventListener('click', closeCam);
+  modal.querySelector('#cam-equation')?.addEventListener('click', () => {
+    closeCam();
+    openEquationCropDialog(doc, page, snap, ctx);
+  });
+  modal.querySelector('#cam-stack')?.addEventListener('click', () => {
+    const isTable = snap.tableRows.length > 1 && snap.tableRows.some((r) => r.length > 1);
+    emitReaderClip(
+      makeReaderClip(doc, false, isTable ? tsvText : rawText, page, isTable ? 'table' : 'image', {
+        imageDataUrl: snap.imageDataUrl || undefined,
+        tableRows: isTable ? snap.tableRows : undefined,
+      })
+    );
+    ctx.onToast(`Added the page ${page} snapshot to the Clipboard Stack`);
+  });
   modal.addEventListener('click', (e) => {
     if (e.target === modal) closeCam();
   });

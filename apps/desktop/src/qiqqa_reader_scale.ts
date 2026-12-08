@@ -1,6 +1,7 @@
 // Active highlight/box colours and the page scale for Fit Width, Fit Page and N-Up layouts.
 import type { PdfReaderTabState } from './qiqqa_reader_types';
 import { QIQQA_HIGHLIGHT_COLOURS } from './qiqqa_widgets';
+import { cropScaleMultipliers, viewCrop } from './reader_view_core';
 import {
   DEFAULT_STAGE_CHROME,
   MIN_MULTI_COLUMN_SCALE,
@@ -50,8 +51,8 @@ export function measureStageChrome(stageEl: HTMLElement): StageChrome {
 export function effectiveColumnsForStage(stageEl: HTMLElement, rs: PdfReaderTabState, baseW = 612): number {
   const requested = rs.zoomLayout === '4up' ? 4 : rs.zoomLayout === '2up' ? 2 : 1;
   if (requested === 1 || stageEl.clientWidth < 120) return requested;
-  const cropMul = rs.columnCrop ? 1.14 : 1.0;
-  return fitColumnCount(stageEl.clientWidth, requested, baseW * cropMul, measureStageChrome(stageEl));
+  const crop = cropScaleMultipliers(viewCrop(rs));
+  return fitColumnCount(stageEl.clientWidth, requested, baseW / crop.w, measureStageChrome(stageEl));
 }
 
 export function computeTargetScaleForStage(
@@ -73,12 +74,13 @@ export function computeTargetScaleForStage(
   const cols = pane === 'primary' ? effectiveColumnsForStage(stageEl, rs, baseW) : 1;
   const chrome = measureStageChrome(stageEl);
   const vertPad = rs.continuousScroll ? 40 : 44;
-  const cropMul = rs.columnCrop ? 1.14 : 1.0;
+  // Auto Margin Crop: the visible page is the cropped fraction of the full page, so fit that.
+  const crop = cropScaleMultipliers(viewCrop(rs));
   const minScale = cols > 1 ? MIN_MULTI_COLUMN_SCALE : 0.42;
-  const sw = widthScaleForColumns(stageW, cols, baseW * cropMul, chrome);
+  const sw = widthScaleForColumns(stageW, cols, baseW / crop.w, chrome);
 
   if (fitMode === 'page' || (pane === 'primary' && rs.zoomLayout === 'whole' && fitMode !== 'manual')) {
-    const sh = stageH > 120 ? (stageH - vertPad) / (Math.max(1, baseH) * cropMul) : sw;
+    const sh = stageH > 120 ? (stageH - vertPad) / (Math.max(1, baseH) / crop.h) : sw;
     return Number(Math.max(minScale, Math.min(4.2, Math.min(sw, sh))).toFixed(3));
   }
 

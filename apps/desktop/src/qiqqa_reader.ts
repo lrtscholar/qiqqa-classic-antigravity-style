@@ -28,6 +28,8 @@ import { updateSearchUiInPlace, wireSearchBox } from './qiqqa_reader_search';
 import { buildReaderLeftSidebar, wireLeftSidebarLinks } from './qiqqa_reader_sidebar';
 import { wireSubToolbarInPlace, wireToolButtons, wireZoomButtons } from './qiqqa_reader_tools';
 import type { QiqqaReaderCtx, ReaderSession } from './qiqqa_reader_types';
+import { wireReaderCopyProvenance } from './reader_copy';
+import { attachReadAloud } from './reader_tts';
 
 export {
   createDefaultPdfReaderTabState,
@@ -47,6 +49,7 @@ function hasGenuineOrSeedPdf(doc: DocRecord): boolean {
 
 export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCtx) {
   document.getElementById('qiqqa-row-hover-popup')?.remove();
+  document.getElementById('reader-portal-pop')?.remove();
   cleanupStageObservers(container);
 
   const prevActiveEl = document.activeElement as HTMLElement | null;
@@ -68,6 +71,12 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   if (!Array.isArray(rs.visitedHistory) || rs.visitedHistory.length === 0) rs.visitedHistory = [rs.page || 1];
   if (rs.visitedCursor === undefined) rs.visitedCursor = rs.visitedHistory.length - 1;
   if (rs.inPdfActiveIdx === undefined) rs.inPdfActiveIdx = 0;
+  if (!rs.markupStyle) rs.markupStyle = 'highlight';
+  if (!rs.boxStyle) rs.boxStyle = 'box';
+  if (rs.spreadCoverAlone === undefined) rs.spreadCoverAlone = false;
+  if (rs.marginCrop === undefined || (rs.marginCrop && rs.marginCropDocId !== doc.id)) rs.marginCrop = null;
+  if (rs.syncScroll === undefined) rs.syncScroll = false;
+  if (rs.hoverPortals === undefined) rs.hoverPortals = true;
 
   const extra = ensureDocExtraNormalized(ctx.getExtra(doc));
   // Migrate any legacy volatile strokes into persistent extra.inkStrokes
@@ -191,6 +200,8 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   );
 
   wireReaderKeyboard(rv);
+  wireReaderCopyProvenance(rv);
+  attachReadAloud(rv);
 
   // Restore search focus OR automatically focus #pr-stage so keyboard shortcuts & scrolling work immediately!
   window.requestAnimationFrame(() => {

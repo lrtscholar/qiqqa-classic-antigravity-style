@@ -14,8 +14,22 @@ import {
   type SplitLayoutPreset,
   type SplitPaneConfig,
   type SplitWorkspaceHostCtx,
+  type SplitWorkspaceState,
   visiblePaneCount,
 } from './split_workspace_state';
+import { html, setHtml } from './html_util';
+import {
+  applyLayout,
+  loadSplitLayouts,
+  propagatePageDelta,
+  removeLayout,
+  saveSplitLayouts,
+  snapshotLayout,
+  upsertLayout,
+  type NamedSplitLayout,
+} from './split_presets_core';
+/** The last deleted layout, kept briefly so Delete can be undone. */
+let recentlyDeletedLayout: { layout: NamedSplitLayout; at: number } | null = null;
 
 export function mountSplitWorkspace(host: HTMLElement, ctx: SplitWorkspaceHostCtx) {
   const ws = ctx.wsState;
@@ -31,9 +45,15 @@ export function mountSplitWorkspace(host: HTMLElement, ctx: SplitWorkspaceHostCt
   };
   ensurePaneDefaults();
 
+  let lastPages: Record<string, number> = {};
   const render = () => {
     const activeCount = visiblePaneCount(ws.preset);
     const panes = ws.panes.slice(0, activeCount);
+    if (ws.linkPages) {
+      const moved = propagatePageDelta(panes, lastPages, (id) => Math.max(1, ctx.docs.find((d) => d.id === id)?.page_or_spine_cnt || 1));
+      if (moved.length > 0) ctx.onPersistState();
+    }
+    lastPages = Object.fromEntries(panes.filter((p) => p.kind === 'doc').map((p) => [p.id, p.page]));
 
     let gridHtml = '';
     if (ws.preset === 'single') {
@@ -96,6 +116,8 @@ export function mountSplitWorkspace(host: HTMLElement, ctx: SplitWorkspaceHostCt
           <button class="btn" id="btn-split-pdf-word" title="PDF/EPUB on Left + Word (.docx) Manuscript on Right">PDF + Word</button>
           <button class="btn" id="btn-split-pdf-sheet" title="PDF/EPUB on Left + IronCalc Excel Matrix on Right">PDF + Excel</button>
           <button class="btn" id="btn-split-pdf-ink" title="PDF/EPUB on Left + Stylus Handwriting Pad on Right">PDF + Stylus Ink</button>
+          <button class="btn" id="btn-split-link-pages" aria-pressed="false" title="Linked navigation: turning a page in one document pane turns the other document panes by the same amount">🔗 Link Pages</button>
+          <span id="split-layouts-slot" class="split-layouts-slot"></span>
           <button class="btn" id="btn-split-reset-ratios" style="margin-left:auto;">Reset 50/50</button>
         </div>
         <div class="split-grid-stage">
@@ -103,6 +125,8 @@ export function mountSplitWorkspace(host: HTMLElement, ctx: SplitWorkspaceHostCt
         </div>
       </div>
     `;
+
+    wireSplitLayoutControls(host, ws, ctx, render);
 
     // Wire preset & quick-workflow buttons
     host.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
@@ -224,7 +248,29 @@ export function mountSplitWorkspace(host: HTMLElement, ctx: SplitWorkspaceHostCt
     });
   };
 
+  wireLinkedScroll(host, ws);
   render();
+}
+
+/** With Link Pages on, scrolling inside one document pane scrolls the others to the same depth. */
+function wireLinkedScroll(host: HTMLElement, ws: SplitWorkspaceState) {
+  let mirroring = false;
+  host.addEventListener(
+    'scroll',
+    (e) => {
+      const src = e.target;
+      if (!ws.linkPages || mirroring || !(src instanceof HTMLElement) || !src.classList.contains('split-doc-scroll')) return;
+      const ratio = src.scrollTop / Math.max(1, src.scrollHeight - src.clientHeight);
+      mirroring = true;
+      host.querySelectorAll<HTMLElement>('.split-doc-scroll').forEach((el) => {
+        if (el !== src) el.scrollTop = Math.round(ratio * Math.max(0, el.scrollHeight - el.clientHeight));
+      });
+      window.requestAnimationFrame(() => {
+        mirroring = false;
+      });
+    },
+    true
+  );
 }
 
 function wireDivider(
@@ -374,6 +420,93 @@ export function mountSingleWorkspacePane(
 }
 
 export * from './split_workspace_state';
+
+/** Link Pages toggle and the named-layout picker (save, load, delete) in the Split Studio bar. */
+function wireSplitLayoutControls(host: HTMLElement, ws: SplitWorkspaceState, ctx: SplitWorkspaceHostCtx, render: () => void) {
+  const linkBtn = host.querySelector<HTMLButtonElement>('#btn-split-link-pages');
+  if (linkBtn) {
+    linkBtn.classList.toggle('btn-primary', Boolean(ws.linkPages));
+    linkBtn.setAttribute('aria-pressed', String(Boolean(ws.linkPages)));
+    linkBtn.addEventListener('click', () => {
+      ws.linkPages = !ws.linkPages;
+      ctx.onPersistState();
+      ctx.onToast(ws.linkPages ? 'Document panes now turn pages together' : 'Document panes turn pages independently');
+      render();
+    });
+  }
+  const slot = host.querySelector<HTMLElement>('#split-layouts-slot');
+  if (!slot) return;
+  const layouts = loadSplitLayouts();
+  const undo = recentlyDeletedLayout && Date.now() - recentlyDeletedLayout.at < 15000 ? recentlyDeletedLayout.layout : null;
+  setHtml(
+    slot,
+    html`<select id="split-layout-sel" class="inline-select" aria-label="Saved layouts" title="Saved Split Studio layouts">
+        <option value="">${layouts.length === 0 ? 'No saved layouts' : `Saved layouts (${layouts.length})`}</option>
+        ${layouts.map((l) => html`<option value="${l.name}">${l.name}</option>`)}
+      </select>
+      <button class="btn" id="btn-split-layout-load" title="Open the selected layout">Load</button>
+      <button class="btn" id="btn-split-layout-del" title="Delete the selected layout (you can undo for 15 seconds)">Delete</button>
+      ${undo ? html`<button class="btn btn-primary" id="btn-split-layout-undo" title="Restore the layout you just deleted">Undo delete “${undo.name}”</button>` : ''}
+      <input id="split-layout-name" class="search-input" style="width:130px;" placeholder="Name this layout" aria-label="Layout name" maxlength="60" />
+      <button class="btn" id="btn-split-layout-save" title="Save the panes, their content and divider positions under this name">Save Layout</button>`
+  );
+  const sel = slot.querySelector<HTMLSelectElement>('#split-layout-sel')!;
+  const nameIn = slot.querySelector<HTMLInputElement>('#split-layout-name')!;
+  const save = () => {
+    const name = nameIn.value.trim();
+    if (!name) {
+      ctx.onToast('Type a name for this layout first.');
+      nameIn.focus();
+      return;
+    }
+    const existed = layouts.some((l) => l.name.toLowerCase() === name.toLowerCase());
+    if (saveSplitLayouts(upsertLayout(layouts, snapshotLayout(ws, name)))) {
+      ctx.onToast(`${existed ? 'Updated' : 'Saved'} layout "${name}"`);
+      render();
+    }
+  };
+  slot.querySelector('#btn-split-layout-save')?.addEventListener('click', save);
+  nameIn.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') save();
+  });
+  slot.querySelector('#btn-split-layout-load')?.addEventListener('click', () => {
+    const l = layouts.find((x) => x.name === sel.value);
+    if (!l) {
+      ctx.onToast('Pick a saved layout to load.');
+      return;
+    }
+    const replaced = applyLayout(ws, l, {
+      doc: (id) => ctx.docs.some((d) => d.id === id),
+      note: (id) => ctx.notes.some((n) => n.id === id),
+      notebook: (id) => ctx.notebooks.some((n) => n.id === id),
+    });
+    ctx.onPersistState();
+    ctx.onToast(`Loaded layout "${l.name}"${replaced > 0 ? ` (${replaced} missing item${replaced === 1 ? '' : 's'} kept as before)` : ''}`);
+    render();
+  });
+  slot.querySelector('#btn-split-layout-del')?.addEventListener('click', () => {
+    if (!sel.value) {
+      ctx.onToast('Pick a saved layout to delete.');
+      return;
+    }
+    const name = sel.value;
+    const removed = layouts.find((l) => l.name === name);
+    if (removed && saveSplitLayouts(removeLayout(layouts, name))) {
+      recentlyDeletedLayout = { layout: removed, at: Date.now() };
+      ctx.onToast(`Deleted layout "${name}" — press Undo delete to restore it`);
+      render();
+      slot.ownerDocument.querySelector<HTMLElement>('#btn-split-layout-undo')?.focus();
+    }
+  });
+  slot.querySelector('#btn-split-layout-undo')?.addEventListener('click', () => {
+    if (!undo) return;
+    if (saveSplitLayouts(upsertLayout(loadSplitLayouts(), undo))) {
+      recentlyDeletedLayout = null;
+      ctx.onToast(`Restored layout "${undo.name}"`);
+      render();
+    }
+  });
+}
 export * from './split_pane_doc';
 export * from './split_pane_note';
 export * from './split_pane_ink';

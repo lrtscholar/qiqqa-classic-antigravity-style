@@ -257,7 +257,7 @@ export function getOrBuildSyntheticPdfBytes(doc: DocRecord): Uint8Array {
       ops.push({ kind: 'text', x: 54, y, font: 'F4', size: 12.5, rgb: [0.08, 0.18, 0.34], text: sectionHeading });
       y -= 20;
 
-      const body1 = `Sample page ${secNum}. The box below is a placeholder drawing, not a figure from the work named on page 1. Drag a Box Annotation around it to try cropped snapshots in the Annotation Report.`;
+      const body1 = `Sample page ${secNum}. The box below is a placeholder drawing, not a figure from the work named on page 1. Drag a Box Annotation around it to try cropped snapshots in the Annotation Report. Hover a sample citation such as [1] or [2], or Figure ${p - 1}, to preview it; click to jump.`;
       for (const bl of wrapTextLines(body1, 86)) {
         ops.push({ kind: 'text', x: 54, y, font: 'F1', size: 11, text: bl });
         y -= 15.5;
@@ -281,7 +281,7 @@ export function getOrBuildSyntheticPdfBytes(doc: DocRecord): Uint8Array {
         font: 'F4',
         size: 10.5,
         rgb: [0.1, 0.25, 0.48],
-        text: `Placeholder drawing ${p - 1} (sample, not data)`,
+        text: `Figure ${p - 1}. Placeholder drawing (sample, not data)`,
       });
 
       // Mini bar/curve schematic inside the figure box so cropped PNG snapshots look genuinely visual!

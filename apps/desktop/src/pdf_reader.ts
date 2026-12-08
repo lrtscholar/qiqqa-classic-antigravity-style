@@ -109,6 +109,7 @@ export function injectOcrWordsIntoTextLayer(
   viewportWidth: number,
   viewportHeight: number
 ) {
+  textLayerHost.removeAttribute('data-main-rotation');
   textLayerHost.innerHTML = '';
   textLayerHost.dataset.ocrLayer = '1';
   textLayerHost.style.width = `${Math.floor(viewportWidth)}px`;
@@ -155,7 +156,6 @@ export async function renderPdfPageToCanvas(
   opts: {
     scale?: number;
     rotation?: number;
-    columnCrop?: boolean;
     textLayerHost?: HTMLElement | null;
     ocrOverride?: OcrPageData | null;
   } = {}
@@ -172,7 +172,7 @@ export async function renderPdfPageToCanvas(
 
   const safePage = Math.max(1, Math.min(doc.numPages, pageNumber1Based));
   const page = await doc.getPage(safePage);
-  const scale = (opts.scale ?? 1.35) * (opts.columnCrop ? 1.14 : 1.0);
+  const scale = opts.scale ?? 1.35;
   const baseRotation = page.rotate || 0;
   const totalRotation = (baseRotation + (opts.rotation ?? 0)) % 360;
   const viewport = page.getViewport({ scale, rotation: totalRotation });
@@ -238,6 +238,18 @@ export async function renderPdfPageToCanvas(
           const minFs = staging.style.getPropertyValue('--min-font-size');
           if (minFs) host.style.setProperty('--min-font-size', minFs);
           applyScaleVars(host);
+          // Rotated view: PDF.js lays the spans out on the unrotated page and marks the layer with
+          // data-main-rotation; reader_v2.css turns it. The layer box must be the unrotated size.
+          const mainRotation = staging.getAttribute('data-main-rotation');
+          if (mainRotation && mainRotation !== '0') {
+            host.setAttribute('data-main-rotation', mainRotation);
+            if (Number(mainRotation) % 180 !== 0) {
+              host.style.width = `${cssH}px`;
+              host.style.height = `${cssW}px`;
+            }
+          } else {
+            host.removeAttribute('data-main-rotation');
+          }
           host.replaceChildren(...Array.from(staging.childNodes));
           wireTextLayerSelectingGuard(host);
         };
@@ -252,6 +264,7 @@ export async function renderPdfPageToCanvas(
       } else {
         delete host.dataset.ocrLayer;
         applyScaleVars(host);
+        host.removeAttribute('data-main-rotation');
         host.innerHTML = '';
       }
     } catch {

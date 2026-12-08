@@ -31,6 +31,8 @@ export interface SplitWorkspaceState {
   splitYLeft: number; // 18..82 (%)
   splitYRight: number; // 18..82 (%)
   panes: SplitPaneConfig[];
+  /** Linked navigation: turning a page in one document pane turns the others by the same amount. */
+  linkPages?: boolean;
 }
 
 export interface SplitWorkspaceHostCtx {

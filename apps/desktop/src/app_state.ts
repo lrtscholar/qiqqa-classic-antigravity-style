@@ -11,7 +11,6 @@ import type {
   DuplicateClusterDto,
   ExpeditionDto,
   GroundedExcerptDto,
-  InkNoteHitDto,
   InkNotebookRecord,
   InkStrokeItem,
   LibraryRecord,
@@ -57,6 +56,7 @@ import type {
 import { createDefaultLibraryFilters } from './qiqqa_library_filters';
 import type { LibraryFilterState } from './qiqqa_library_filters';
 import type { PdfReaderTabState } from './qiqqa_reader_types';
+import type { InkHitWithLibrary } from './ink_view_actions';
 import { createDefaultStartPageState } from './qiqqa_start';
 import type { StartPageState } from './qiqqa_start';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
@@ -182,7 +182,8 @@ export interface AppState {
   inkPenOnly: boolean;
   inkPageTranscript: string;
   inkSearchQuery: string;
-  inkSearchHits: InkNoteHitDto[];
+  inkSearchHits: InkHitWithLibrary[];
+  inkSearchAllLibraries: boolean;
   inkTemplate: 'dot_grid' | 'ruled' | 'grid' | 'cornell' | 'blank';
   paperMode: PaperModeType;
   inkLayers: InkLayer[];
@@ -336,6 +337,7 @@ export const state: AppState = {
   inkPageTranscript: '',
   inkSearchQuery: '',
   inkSearchHits: [],
+  inkSearchAllLibraries: false,
   inkTemplate: 'dot_grid',
   paperMode: 'fixed',
   inkLayers: [
