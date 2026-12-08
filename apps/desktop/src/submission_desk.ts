@@ -336,6 +336,7 @@ export function renderSubmissionDeskTab(container: HTMLElement, ctx: SubmissionD
       <div class="sd-row"><button class="aug-small-btn" id="sd-open-writer">Open in Writer Pro</button><button class="aug-small-btn primary" id="sd-packet">⬇ Co-author review packet (.html)</button></div>
     </section>
 
+    <div class="sd-side">
     <section class="sd-card" aria-labelledby="sd-h-plan">
       <h2 id="sd-h-plan" class="sd-h">Milestone back-planner</h2>
       <form id="sd-plan-form" class="sd-row">
@@ -371,6 +372,7 @@ export function renderSubmissionDeskTab(container: HTMLElement, ctx: SubmissionD
     </section>
 
     <section class="sd-card sd-card-fit" aria-labelledby="sd-h-fit">${journalFitHtml(fit, profile.name, msWords)}</section>
+    </div>
 
     <section class="sd-card sd-card-refs" aria-labelledby="sd-h-refs">${referenceHealthHtml(refHealth, msWords, ms.isSample === true)}</section>
   </div>`;

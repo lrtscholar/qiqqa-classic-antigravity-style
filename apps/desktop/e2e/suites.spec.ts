@@ -17,6 +17,8 @@ const SURFACES: [string, string, RegExp][] = [
   ['Configuration', 'Configuration', /Configuration/],
   ['Submission Desk', 'Submission Desk', /Submission/],
   ['Open Discovery', 'Open Discovery', /Discovery/],
+  ['InCite', 'Open Qiqqa InCite Citation Manager', /InCite/],
+  ['BibTeX Sniffer', 'Open Qiqqa BibTeX Sniffer Wizard', /Sniffer/],
 ];
 
 test('every suite renders accessibly at this persona viewport', async ({ page, pageErrors }) => {
