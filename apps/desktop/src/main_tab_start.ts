@@ -9,6 +9,7 @@ import { renderQiqqaStartPage } from './qiqqa_start';
 import { mountSuite } from './suite_loader';
 import { openStudioModal } from './ui_modal';
 import { countOwnCards, countOwnWords } from './home_counts';
+import { html, setHtml } from './html_util';
 
 export function renderQiqqaStartTab(container: HTMLElement) {
   const unscreened = state.screeningPool.filter((x) => x.decision === 0).length;
@@ -103,7 +104,7 @@ export function renderQiqqaStartTab(container: HTMLElement) {
         title: 'About Folio Studio v1.1.0',
         width: '560px',
         render: (body) => {
-          body.innerHTML = `
+          setHtml(body, html`
             <p style="margin:0 0 8px;">Folio Studio is a local-first reference manager and reading workspace that keeps Classic Qiqqa's layout and shortcuts (F1 Home, Shift+F1 Configuration). It runs on your computer, needs no account and sends no telemetry.</p>
             <ul style="margin:0 0 8px;padding-left:18px;line-height:1.5;">
               <li>Library, PDF/EPUB reader with annotations, InCite, Sniffer, Expedition, Brainstorm and Pivot.</li>
@@ -112,7 +113,7 @@ export function renderQiqqaStartTab(container: HTMLElement) {
               <li>v1.1: Submission Desk, Open Discovery (OpenAlex, Semantic Scholar, arXiv, PubMed), unified backup and restore, and customizable toolbars, shortcuts and layouts.</li>
               <li>Obsidian-style notes, Notion-style databases, spaced-repetition flashcards, Writer/Calc and a PRISMA 2020 flow diagram.</li>
             </ul>
-            <p style="margin:0;color:var(--q-muted);font-size:12px;">Licensed MIT OR Apache-2.0. Optional model packs show their own licence before download.</p>`;
+            <p style="margin:0;color:var(--q-muted);font-size:12px;">Licensed MIT OR Apache-2.0. Optional model packs show their own licence before download.</p>`);
         },
       });
     },

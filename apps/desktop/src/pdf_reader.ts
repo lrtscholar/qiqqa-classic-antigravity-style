@@ -109,7 +109,7 @@ export function injectOcrWordsIntoTextLayer(
   viewportWidth: number,
   viewportHeight: number
 ) {
-  textLayerHost.innerHTML = '';
+  textLayerHost.replaceChildren();
   textLayerHost.dataset.ocrLayer = '1';
   textLayerHost.style.width = `${Math.floor(viewportWidth)}px`;
   textLayerHost.style.height = `${Math.floor(viewportHeight)}px`;
@@ -252,7 +252,7 @@ export async function renderPdfPageToCanvas(
       } else {
         delete host.dataset.ocrLayer;
         applyScaleVars(host);
-        host.innerHTML = '';
+        host.replaceChildren();
       }
     } catch {
       if (opts.ocrOverride && opts.ocrOverride.words.length > 0) {

@@ -1,5 +1,6 @@
 // Clean-sheet port of Classic Qiqqa Web Browser & 12 Scholarly Searchers (`WebBrowserHostControl.xaml` + `WebSearcherPreferenceControl.xaml`).
 
+import { openExternal } from './open_external';
 import { type ScholarlySniffCandidate } from './crossref_core';
 import { html, rawHtml, safeUrl, setHtml } from './html_util';
 import { renderToolbarButtonHtml } from './qiqqa_widgets';
@@ -212,9 +213,7 @@ export function renderQiqqaWebBrowserView(
   container.querySelector('#web-open-ext')?.addEventListener('click', () => {
     const curUrl =
       container.querySelector<HTMLInputElement>('#web-url-input')?.value || resolvedUrl;
-    const url = safeUrl(curUrl);
-    if (url) window.open(url, '_blank', 'noopener,noreferrer');
-    else onToast('Only http and https addresses can be opened.');
+    void openExternal(curUrl, onToast);
   });
   container.querySelector('#web-print')?.addEventListener('click', () => window.print());
   container.querySelector('#web-grab-doi')?.addEventListener('click', () => {

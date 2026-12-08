@@ -12,7 +12,7 @@ export function renderOcrBannerIfNeeded(rv: ReaderSession) {
   const hasOcrForCurrent = Boolean(extra.ocrPages?.[rs.page]?.words?.length);
   const currentIsScanned = rv.zeroTextPages.has(rs.page) || (rs.detectedScannedPdf && !hasOcrForCurrent);
   if (!currentIsScanned || hasOcrForCurrent || isEpub || !hasPdfPayload) {
-    slot.innerHTML = '';
+    slot.replaceChildren();
     return;
   }
   slot.innerHTML = `

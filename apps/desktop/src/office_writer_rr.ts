@@ -26,7 +26,7 @@ export function renderRrLetterMode({
     <div class="aos-card">
       <div class="aos-card-title">
         <span>Response-to-Reviewers (R&amp;R) Point-by-Point Letter Studio</span>
-        <div style="display:flex;gap:5px;flex-wrap:wrap;">
+        <div class="is-19c3646">
           <button class="aos-btn aos-btn-sm" id="aos-rr-add">+ Add Reviewer Point</button>
           <button class="aos-btn aos-btn-sm" data-rrexp="fodt">Export R&amp;R .fodt</button>
           <button class="aos-btn aos-btn-sm" data-rrexp="html">Export R&amp;R .html</button>
@@ -34,24 +34,24 @@ export function renderRrLetterMode({
           <button class="aos-btn aos-btn-sm" data-rrexp="tex">Export R&amp;R .tex</button>
         </div>
       </div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-bottom:8px;">
-        <label>Manuscript ID<br/><input class="aos-input" style="width:100%" id="aos-rr-msid" value="${w.rrManuscriptId}"/></label>
-        <label>Journal<br/><input class="aos-input" style="width:100%" id="aos-rr-jnl" value="${w.rrJournalName}"/></label>
-        <label>Action Editor<br/><input class="aos-input" style="width:100%" id="aos-rr-ed" value="${w.rrEditorName}"/></label>
-        <label>Revision Round<br/><input class="aos-input" style="width:100%" id="aos-rr-rnd" value="${w.rrRound}"/></label>
+      <div class="is-c202682">
+        <label>Manuscript ID<br/><input class="is-0466783 aos-input" id="aos-rr-msid" value="${w.rrManuscriptId}"/></label>
+        <label>Journal<br/><input class="is-0466783 aos-input" id="aos-rr-jnl" value="${w.rrJournalName}"/></label>
+        <label>Action Editor<br/><input class="is-0466783 aos-input" id="aos-rr-ed" value="${w.rrEditorName}"/></label>
+        <label>Revision Round<br/><input class="is-0466783 aos-input" id="aos-rr-rnd" value="${w.rrRound}"/></label>
       </div>
       <label>Opening Cover Note to Editor &amp; Reviewers<br/>
-        <textarea class="aos-textarea" id="aos-rr-intro" rows="2" style="width:100%">${w.rrIntroNote}</textarea>
+        <textarea class="is-0466783 aos-textarea" id="aos-rr-intro" rows="2">${w.rrIntroNote}</textarea>
       </label>
     </div>
 
-    <div style="display:flex;flex-direction:column;gap:10px;">
+    <div class="is-a56c85e">
       ${w.rrRows
         .map(
           (r, idx) => html`
-        <div class="aos-card" style="margin-bottom:0;">
-          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
-            <input class="aos-input" style="width:72px;font-weight:700;" data-rr-idx="${idx}" data-rr-field="code" value="${r.code}" />
+        <div class="is-ef0b7a1 aos-card">
+          <div class="is-b6fa728">
+            <input class="is-997a4a1 aos-input" data-rr-idx="${idx}" data-rr-field="code" value="${r.code}" />
             <select class="aos-select" data-rr-idx="${idx}" data-rr-field="reviewer">
               ${(['Editor', 'Reviewer #1', 'Reviewer #2', 'Reviewer #3'] as const)
                 .map((rv) => html`<option value="${rv}" ${r.reviewer === rv ? 'selected' : ''}>${rv}</option>`)
@@ -67,21 +67,21 @@ export function renderRrLetterMode({
                 .map((st) => html`<option value="${st}" ${r.status === st ? 'selected' : ''}>${st}</option>`)
                 }
             </select>
-            <input class="aos-input" style="width:170px;" placeholder="Location (e.g. Sec 3.2, p.14)" data-rr-idx="${idx}" data-rr-field="manuscriptLocation" value="${r.manuscriptLocation}" />
+            <input class="is-d52ddd0 aos-input" placeholder="Location (e.g. Sec 3.2, p.14)" data-rr-idx="${idx}" data-rr-field="manuscriptLocation" value="${r.manuscriptLocation}" />
             <span class="aos-badge ${r.status === 'Addressed' ? 'aos-badge-ok' : r.status === 'Partial' ? 'aos-badge-warn' : 'aos-badge-err'}">${r.status}</span>
-            <span style="flex:1"></span>
+            <span class="is-97445a8"></span>
             <button class="aos-btn aos-btn-sm" data-rr-polite="${idx}" title="Insert diplomatic scholarly response stem">+ Diplomatic Stem</button>
             <button class="aos-btn aos-btn-sm" data-rr-del="${idx}">Remove</button>
           </div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:8px;">
+          <div class="is-dd94d59">
             <label class="aos-muted">Reviewer Comment<br/>
-              <textarea class="aos-textarea" rows="3" style="width:100%" data-rr-idx="${idx}" data-rr-field="comment">${r.comment}</textarea>
+              <textarea class="is-0466783 aos-textarea" rows="3" data-rr-idx="${idx}" data-rr-field="comment">${r.comment}</textarea>
             </label>
             <label class="aos-muted">Author Diplomatic Response<br/>
-              <textarea class="aos-textarea" rows="3" style="width:100%" data-rr-idx="${idx}" data-rr-field="response">${r.response}</textarea>
+              <textarea class="is-0466783 aos-textarea" rows="3" data-rr-idx="${idx}" data-rr-field="response">${r.response}</textarea>
             </label>
             <label class="aos-muted">Revised Manuscript Excerpt<br/>
-              <textarea class="aos-textarea" rows="3" style="width:100%" data-rr-idx="${idx}" data-rr-field="revisedExcerpt">${r.revisedExcerpt}</textarea>
+              <textarea class="is-0466783 aos-textarea" rows="3" data-rr-idx="${idx}" data-rr-field="revisedExcerpt">${r.revisedExcerpt}</textarea>
             </label>
           </div>
         </div>`

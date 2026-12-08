@@ -125,7 +125,7 @@ export function renderReviewer2ToolHtml(state: CpuAiLabPersistedState, ctx: CpuS
                 .map((chk) => {
                   const done = Boolean(state.rev2CheckedIds[chk.id]);
                   return `
-              <label class="cai-card cai-card-alt" style="padding:8px 10px;cursor:pointer;opacity:${done ? '0.65' : '1'};">
+              <label class="cai-card cai-card-alt cai-check-row${done ? ' is-done' : ''}">
                 <div class="cai-row-between">
                   <span class="is-f57ef9f">
                     <input type="checkbox" data-rev2-chk="${escapeHtml(chk.id)}" ${done ? 'checked' : ''} />

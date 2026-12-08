@@ -48,7 +48,6 @@
     "split_pane_ink.ts": 1,
     "split_workspace.ts": 2,
     "studio_vault.ts": 1,
-    "suite_loader.ts": 3,
     "synthetic_pdf.ts": 2,
     "ui_customization.ts": 4,
     "ui_modal.ts": 2
@@ -78,7 +77,6 @@
     "main_notes_views.ts": 3,
     "main_publish_view.ts": 1,
     "main_tab_reader.ts": 1,
-    "main_workspace.ts": 1,
     "office_sheet_pane.ts": 1,
     "office_word_pane.ts": 1,
     "portal_window.ts": 3,
@@ -120,7 +118,6 @@
     "split_pane_ink.ts": 2,
     "split_workspace.ts": 2,
     "studio_vault.ts": 1,
-    "suite_loader.ts": 2,
     "synthesis_matrix.ts": 1,
     "synthetic_pdf.ts": 2,
     "ui_customization.ts": 3,

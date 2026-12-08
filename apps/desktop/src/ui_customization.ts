@@ -36,6 +36,7 @@ import {
   type UiCustomization,
 } from './ui_customization_core';
 import { setStyleSheet } from './style_sheets';
+import { html, setHtml } from './html_util';
 
 const UI_KEY = 'folio_ui_customization_v1';
 const LAYOUTS_KEY = 'folio_named_layouts_v1';
@@ -403,7 +404,7 @@ export function promptLayoutName(onSave: (name: string) => void) {
     title: 'Save current split layout',
     width: '420px',
     render: (body, h) => {
-      body.innerHTML = `
+      setHtml(body, html`
         <form id="slm-form" class="is-be26537">
           <label for="slm-name" class="is-6750b23">Layout name</label>
           <input id="slm-name" class="is-ef7509e aug-search-input" maxlength="60" placeholder="e.g. PDF + Writer R&amp;R" required />
@@ -411,7 +412,7 @@ export function promptLayoutName(onSave: (name: string) => void) {
             <button type="button" class="aug-small-btn" data-close-modal>Cancel</button>
             <button type="submit" class="aug-small-btn primary">Save layout</button>
           </div>
-        </form>`;
+        </form>`);
       body.querySelector('[data-close-modal]')?.addEventListener('click', () => h.close());
       body.querySelector('#slm-form')?.addEventListener('submit', (e) => {
         e.preventDefault();

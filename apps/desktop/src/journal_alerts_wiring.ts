@@ -1,5 +1,6 @@
 // Journal Alerts event wiring: filters, read/star state, watched authors and topics, directory search, batch import and Crossref sync.
 
+import { openExternal } from './open_external';
 import { copyTextReporting } from './copy_text';
 import {
   FLAGSHIP_JOURNALS,
@@ -427,7 +428,7 @@ export function wireJournalAlerts({
       saveJournalAlertsState(st);
       cb.onBadgeChanged?.();
       const url = `${cb.ezProxyPrefix || ''}${doiUrl(doi)}`;
-      window.open(url, '_blank', 'noopener,noreferrer');
+      void openExternal(url);
       renderInstant();
     })
   );
