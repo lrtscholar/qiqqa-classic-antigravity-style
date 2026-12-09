@@ -298,6 +298,12 @@ type IdleFn = (cb: (d?: IdleDeadline) => void, o?: { timeout: number }) => numbe
 
 const rankWeight = (r?: JournalRankTier): number => (r === 'Nature/Science' ? 3 : r === 'ABDC A*' ? 2 : 1);
 
+/** Packs a relevance score with the position as tie-breaker (ascending key = best first). */
+export function relevanceKey(score: number, i: number): number {
+  // Positions must stay below 65,536; the pool is capped far below that (MAX_POOL_ITEMS).
+  return -Math.round(score * 1000) * 65536 + i;
+}
+
 export interface PoolOrders {
   /** Positions sorted newest first, most cited first, and by rank then citations. */
   date: Uint32Array;
@@ -307,7 +313,7 @@ export interface PoolOrders {
   base: Float64Array;
   /** Positions by relevance base (no library words): built here, in idle time, not on the first keystroke. */
   relevance: Uint32Array;
-  /** Each position's packed relevance key (see relevanceKey in journal_pool_filter.ts). */
+  /** Each position's packed relevance key (see relevanceKey). */
   relevanceKey: Float64Array;
 }
 
@@ -348,7 +354,7 @@ export function poolOrders(pool: JournalWorkItemDto[]): PoolOrders {
       relevance: new Uint32Array(0),
       relevanceKey: new Float64Array(0),
     };
-    const key = Float64Array.from(o.base, (b, i) => -Math.round(b * 1000) * 65536 + i);
+    const key = Float64Array.from(o.base, (b, i) => relevanceKey(b, i));
     o.relevanceKey = key;
     const sorted = Float64Array.from(key).sort();
     o.relevance = Uint32Array.from(sorted, (k) => ((k % 65536) + 65536) % 65536);

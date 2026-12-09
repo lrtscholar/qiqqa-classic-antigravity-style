@@ -5,12 +5,10 @@
 // among already-downloaded articles & references!
 
 import type { DocRecord } from './bridge';
-import { type JournalAlertsPersistedState, type JournalWorkItemDto, RESEARCH_FIELDS } from './journal_catalog';
-import { sanitizeView } from './journal_saved_views';
+import { type JournalWorkItemDto, RESEARCH_FIELDS } from './journal_catalog';
 import { journalStateForEditing } from './journal_pool_state';
-import { filterDownloadedPoolSync, libraryFacts } from './journal_pool_filter';
 import { warmPoolIndex } from './journal_pool_index';
-import { watchlistNewCounts } from './journal_radar';
+import { presetNewCounter } from './journal_preset_counts';
 import { enhanceJournalStream, visitBoundary } from './journal_triage';
 import { wireJournalAlerts } from './journal_alerts_wiring';
 import { renderJournalAlertsView } from './journal_alerts_view';
@@ -47,47 +45,9 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
   const ui: JournalAlertsUiState = { syncingNow: false, draftAlertInput: '', draftAuthorWatch: '', dirSearch: '' };
 
   const fieldIds = RESEARCH_FIELDS.map((f) => f.id);
-  /**
-   * "New" counts per saved preset. Each preset counts by its own definition only (a view by its saved
-   * filters; a journal or keyword preset by its journals and keyword with no other filter), so the counts
-   * do not follow the search box, and they are computed again only when something they depend on changed.
-   */
-  // The library array changes in place, so its facts object (new whenever the library changes) is the key.
-  let countsMemo: { key: string; pool: unknown; lib: unknown; counts: Record<string, number> } | null = null;
-  const presetNewCounts = (since: number): Record<string, number> => {
-    const key = JSON.stringify([since, st.savedAlerts, st.dismissedDois, st.readDois, st.starredDois, st.watchedAuthors]);
-    if (countsMemo && countsMemo.key === key && countsMemo.pool === st.localPool && countsMemo.lib === libraryFacts(cb.docs)) return countsMemo.counts;
-    const counts = watchlistNewCounts(
-      st,
-      (id) => {
-        const saved = st.savedAlerts.find((a) => a.id === id)?.view;
-        const v = saved ? sanitizeView(saved, fieldIds) : null;
-        return v
-          ? filterDownloadedPoolSync(st, cb.docs, {
-              fieldId: v.fieldId as JournalAlertsPersistedState['activeFieldId'],
-              issn: v.issn,
-              query: v.query,
-              rankFilter: v.rankFilter,
-              statusFilter: v.statusFilter,
-              yearMin: v.yearMinFilter,
-              minCitations: v.minCitationsFilter,
-              sortBy: v.sortBy,
-            })
-          : filterDownloadedPoolSync({ ...st, activeAlertId: id }, cb.docs, {
-              fieldId: 'saved_alerts',
-              query: '',
-              rankFilter: 'ALL',
-              statusFilter: 'all',
-              yearMin: 0,
-              minCitations: 0,
-              sortBy: 'published',
-            });
-      },
-      since
-    );
-    countsMemo = { key, pool: st.localPool, lib: libraryFacts(cb.docs), counts };
-    return counts;
-  };
+  // "New" counts per saved preset, by each preset's own definition (see journal_preset_counts.ts).
+  const countPresets = presetNewCounter(fieldIds);
+  const presetNewCounts = (since: number): Record<string, number> => countPresets(st, cb.docs, since);
   const renderInstant = () => {
     const filtered = renderJournalAlertsView({ cb, container, selectedBatchDois, st, ui });
 

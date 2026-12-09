@@ -10,7 +10,7 @@ import type {
   ResearchFieldId,
 } from './journal_catalog';
 import { normalizeFieldId } from './journal_pool_state';
-import { addWordScores, itemsMatching, poolOrders, readyPoolIndex, scanMatches, type PoolIndex, type PoolOrders } from './journal_pool_index';
+import { addWordScores, itemsMatching, poolOrders, readyPoolIndex, relevanceKey, scanMatches, type PoolIndex, type PoolOrders } from './journal_pool_index';
 
 // ============================================================================
 // Pure In-Memory (< 1ms, Zero Network Calls!) Local Pool Filter Engine
@@ -89,12 +89,6 @@ function libraryOverlap(index: PoolIndex, libTerms: Set<string>): Float64Array {
 interface RelevanceBase {
   order: Uint32Array;
   key: Float64Array;
-}
-
-/** Packs a relevance score with the position as tie-breaker (ascending key = best first). */
-function relevanceKey(score: number, i: number): number {
-  // Positions must stay below 65,536; the pool is capped far below that (MAX_POOL_ITEMS).
-  return -Math.round(score * 1000) * 65536 + i;
 }
 
 const relevanceCache = new WeakMap<PoolOrders, { byLib: WeakMap<Float64Array, RelevanceBase> }>();

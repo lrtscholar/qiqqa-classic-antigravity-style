@@ -233,7 +233,7 @@ export type KeymapOverrides = Partial<Record<ShortcutActionId, string[]>>;
  */
 export function splitChordList(text: string): string[] {
   return text
-    .split(/(?<!\+\s*),\s*|(?<![+\s])\s+(?=(?:ctrl|cmd|meta|alt|option|shift)\s*\+|f\d{1,2}\b)/i)
+    .split(/(?<!\+\s*),\s*|(?<![+\s])\s+(?=(?:ctrl|control|cmd|command|meta|mod|alt|option|opt|shift)\s*\+|f\d{1,2}\b)/i)
     .map((x) => normalizeChord(x.trim()))
     .filter(Boolean);
 }

@@ -91,6 +91,10 @@ test('damaged shortcut overrides are dropped, so F1 and Shift+F1 keep working', 
   assert.deepEqual(splitChordList('Ctrl+,, Shift+F1'), ['Ctrl+,', 'Shift+F1']);
   assert.deepEqual(splitChordList('Ctrl+,'), ['Ctrl+,']);
   assert.deepEqual(splitChordList('F2,Ctrl+K'), ['F2', 'Ctrl+K']);
+  // Every modifier spelling normalizeChord accepts also starts a new chord after a space.
+  assert.deepEqual(splitChordList('Control+K Control+S'), ['Ctrl+K', 'Ctrl+S']);
+  assert.deepEqual(splitChordList('Command+K Mod+S'), ['Ctrl+K', 'Ctrl+S']);
+  assert.deepEqual(splitChordList('Opt+X Option+Y'), ['Alt+X', 'Alt+Y']);
 });
 
 test('an override whose chords are all damaged keeps the preset keys; an empty list still unbinds', async () => {

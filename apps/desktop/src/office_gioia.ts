@@ -63,12 +63,20 @@ export interface CountUndo {
   rowIds: string[];
   /** The columns the count made; once they are renamed or changed, Undo would overwrite that edit. */
   countedNames: string[];
+  /** The counts it wrote, per row of rowIds; a count typed over since then blocks Undo too. */
+  countedHits: number[][];
 }
 let countUndo: CountUndo | null = null;
 
 /** True while Undo count would put back exactly what the count replaced, and nothing edited since. */
-export function countUndoApplies(undo: CountUndo | null, ps: { axialCaseNames: string[] }): undo is CountUndo {
-  return !!undo && undo.owner === ps && JSON.stringify(ps.axialCaseNames) === JSON.stringify(undo.countedNames);
+export function countUndoApplies(undo: CountUndo | null, ps: { axialCaseNames: string[]; axialRows: AxialCodeRow[] }): undo is CountUndo {
+  if (!undo || undo.owner !== ps || JSON.stringify(ps.axialCaseNames) !== JSON.stringify(undo.countedNames)) return false;
+  return ps.axialRows.every((r) => {
+    const i = undo.rowIds.indexOf(r.id);
+    // A code added since the count has nothing to put back, so only a count typed into it matters.
+    const counted = i >= 0 ? undo.countedHits[i] : undo.countedNames.map(() => 0);
+    return JSON.stringify(r.caseHits) === JSON.stringify(counted);
+  });
 }
 
 /** Puts back the columns and counts from before the count; codes added since get zeros. */
@@ -251,6 +259,7 @@ export function renderGioiaCard(host: HTMLElement, state: OfficeStatsPersistedSt
       hits: ps.axialRows.map((r) => [...r.caseHits]),
       rowIds: ps.axialRows.map((r) => r.id),
       countedNames: caseNames.map((k) => `@${k}`),
+      countedHits: hits.map((h) => [...h]),
     };
     ps.axialCaseNames = caseNames.map((k) => `@${k}`);
     ps.axialRows.forEach((r, i) => {
