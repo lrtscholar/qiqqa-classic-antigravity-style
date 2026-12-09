@@ -103,6 +103,8 @@ test('a typed list with a piece that is not a chord is reported, not quietly sho
   assert.deepEqual(parseChordList('Ctrl+Shift F1'), { chords: ['F1'], unreadable: ['Ctrl+Shift'] });
   assert.deepEqual(parseChordList('Ctrl+Shift+F1'), { chords: ['Ctrl+Shift+F1'], unreadable: [] });
   assert.deepEqual(parseChordList('Ctrl+K, , Shift+F1'), { chords: ['Ctrl+K', 'Shift+F1'], unreadable: [] }, 'empty pieces are just spacing');
+  assert.deepEqual(parseChordList('Ctrl++, F2'), { chords: ['Ctrl++', 'F2'], unreadable: [] }, 'Ctrl with the plus key, as the box shows it');
+  assert.deepEqual(parseChordList('Ctrl+,, Ctrl++'), { chords: ['Ctrl+,', 'Ctrl++'], unreadable: [] });
   assert.deepEqual(parseChordList(''), { chords: [], unreadable: [] }, 'an empty box still unbinds');
 });
 

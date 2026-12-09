@@ -146,7 +146,9 @@ test('one preset at most is marked open', async () => {
   open.activeAlertId = 'k';
   assert.equal(openPresetId(open, []), 'k', 'the preset in use wins over a matching view');
   open.activeAlertId = 'gone';
-  assert.equal(openPresetId(open, []), null, 'a preset that no longer exists marks nothing');
+  assert.equal(openPresetId(open, []), a.id, 'a preset that no longer exists: the first preset is in effect, so it is marked');
+  open.savedAlerts = [];
+  assert.equal(openPresetId(open, []), null);
 });
 
 test('deleting the preset in use opens the next one, or all fields when none is left', async () => {
@@ -160,4 +162,17 @@ test('deleting the preset in use opens the next one, or all fields when none is 
   assert.equal(st.activeAlertId, 'b', 'deleting another preset leaves the open one alone');
   removePreset(st, 'b');
   assert.equal(st.activeFieldId, 'ALL_FIELDS');
+});
+
+test('a stale preset id from an older build: the first preset is the one marked, and deleting it leaves preset mode cleanly', async () => {
+  const { openPresetId, presetInUse, removePreset } = await import('../../src/journal_saved_views');
+  const p = (id: string) => ({ id, label: id, kind: 'keyword' as const, issns: [], createdAtMs: 1 });
+  const st = state({ activeFieldId: 'saved_alerts', activeAlertId: 'gone', savedAlerts: [p('a'), p('b')] } as never);
+  assert.equal(presetInUse(st)?.id, 'a', 'the filter falls back to the first preset');
+  assert.equal(openPresetId(st, []), 'a', 'so that is the one marked open');
+  removePreset(st, 'a');
+  assert.equal(st.activeAlertId, 'b');
+  const lone = state({ activeFieldId: 'saved_alerts', activeAlertId: 'gone', savedAlerts: [p('b')] } as never);
+  removePreset(lone, 'b');
+  assert.equal(lone.activeFieldId, 'ALL_FIELDS', 'no preset left: back to all fields, not an empty preset view');
 });

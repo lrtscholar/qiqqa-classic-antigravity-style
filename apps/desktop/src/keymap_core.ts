@@ -179,7 +179,10 @@ export function normalizeChord(chord: string): string {
   const raw = chord.trim();
   if (!raw) return '';
   if (raw === '+') return '+';
+  // "Ctrl++" is Ctrl with the plus key: the last "+" is the key, not a joiner.
+  const plusKey = /\+\s*\+$/.test(raw);
   const parts = raw.split(/\s*\+\s*/).filter((p) => p.length > 0);
+  if (plusKey) parts.push('+');
   let ctrl = false;
   let alt = false;
   let shift = false;
@@ -227,8 +230,8 @@ export function isBareChord(chord: string): boolean {
 
 export type KeymapOverrides = Partial<Record<ShortcutActionId, string[]>>;
 
-/** The pattern between chords in a typed list: a comma (not the "+," key) or a space before a new chord. */
-const CHORD_LIST_SEP = /(?<!\+\s*),\s*|(?<![+\s])\s+(?=(?:ctrl|control|cmd|command|meta|mod|alt|option|opt|shift)\s*\+|f\d{1,2}\b)/i;
+/** Between chords in a typed list: a comma (not the "Ctrl+," key; after "Ctrl++" it separates) or a space before a new chord. */
+const CHORD_LIST_SEP = /(?<!(?<!\+)\+\s*),\s*|(?<![+\s])\s+(?=(?:ctrl|control|cmd|command|meta|mod|alt|option|opt|shift)\s*\+|f\d{1,2}\b)/i;
 
 /**
  * A typed list of chords ("Ctrl+,, Shift+F1"): a comma right after "+" is the key itself, not a separator,
