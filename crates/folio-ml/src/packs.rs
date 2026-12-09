@@ -257,6 +257,12 @@ where
 
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(300)))
+        // The workspace builds ureq with native-tls only; the default (Rustls) panics on https.
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                .build(),
+        )
         .user_agent("FolioStudio/0.1 ModelPackManager")
         .build()
         .into();

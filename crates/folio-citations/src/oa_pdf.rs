@@ -52,6 +52,8 @@ pub fn is_public_ip(ip: IpAddr) -> bool {
                 || (s[0] & 0xffc0) == 0xfec0 // site local fec0::/10 (deprecated, still private)
                 || s[..6] == [0, 0, 0, 0, 0, 0] // IPv4-compatible ::/96 (and ::, ::1)
                 || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
+                || (s[0] == 0x2001 && s[1] == 0x0000) // Teredo 2001::/32 (tunnels to any v4)
+                || s[0] == 0x2002 // 6to4 2002::/16 (embeds a v4 address)
                 || (s[0] == 0x0064 && s[1] == 0xff9b) // NAT64 (could map to private v4)
                 || v6 == Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 1))
         }
@@ -176,6 +178,16 @@ pub fn resolve_redirect(current: &PublicUrl, location: &str) -> Result<String> {
     Ok(format!("{}{dir}/{loc}", current.origin))
 }
 
+/// Refuses a redirect from https to plain http (the file could be swapped on the way).
+pub fn check_no_downgrade(current: &PublicUrl, next: &PublicUrl) -> Result<()> {
+    if current.url.starts_with("https://") && next.url.starts_with("http://") {
+        return Err(http_err(
+            "refused: the link redirected from https to plain http",
+        ));
+    }
+    Ok(())
+}
+
 /// Resolves like the default resolver, then keeps only public addresses. The HTTP client connects
 /// only to what this returns, so no later lookup can swap in a private address.
 #[derive(Debug, Default)]
@@ -243,6 +255,12 @@ fn describe_ureq_error(e: &ureq::Error) -> String {
 fn fetch_pdf_with(url: &str, resolver: impl Resolver) -> Result<Vec<u8>> {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(45)))
+        // The workspace builds ureq with native-tls only; the default (Rustls) panics on https.
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                .build(),
+        )
         .user_agent(concat!("FolioStudio/", env!("CARGO_PKG_VERSION")))
         .max_redirects(0)
         // No proxy: through a proxy the proxy would resolve the host, and the public-address
@@ -264,7 +282,9 @@ fn fetch_pdf_with(url: &str, resolver: impl Resolver) -> Result<Vec<u8>> {
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("")
                 .to_string();
-            current = parse_public_url(&resolve_redirect(&current, &location)?)?;
+            let next = parse_public_url(&resolve_redirect(&current, &location)?)?;
+            check_no_downgrade(&current, &next)?;
+            current = next;
             continue;
         }
         let declared = resp
@@ -488,5 +508,29 @@ mod tests {
         assert!(e.contains("HTTP 404"), "{e}");
         let e = get("/huge").unwrap_err().to_string();
         assert!(e.contains("larger than 36 MB"), "{e}");
+    }
+
+    #[test]
+    fn https_uses_the_built_in_tls_provider_and_fails_cleanly() {
+        // A plain-text server answering an https request: the TLS handshake must fail as an
+        // error (the provider is the one the workspace enables), never as a panic.
+        let addr = serve(|_| http("200 OK", "", b"not tls"));
+        let r = std::panic::catch_unwind(|| {
+            fetch_pdf_with("https://pdf.example.org/paper.pdf", FixedResolver(addr))
+        });
+        assert!(r.is_ok(), "https request panicked");
+        assert!(r.unwrap().is_err());
+    }
+
+    #[test]
+    fn https_to_http_downgrades_and_v4_tunnels_are_refused() {
+        let secure = parse_public_url("https://repo.example.org/a.pdf").unwrap();
+        let plain = parse_public_url("http://repo.example.org/a.pdf").unwrap();
+        assert!(check_no_downgrade(&secure, &plain).is_err());
+        assert!(check_no_downgrade(&plain, &secure).is_ok());
+        assert!(check_no_downgrade(&secure, &secure).is_ok());
+        // 6to4 and Teredo embed IPv4 addresses that could be private.
+        assert!(!is_public_ip("2002:c0a8:0101::1".parse().unwrap()));
+        assert!(!is_public_ip("2001:0:4136:e378::1".parse().unwrap()));
     }
 }

@@ -49,10 +49,14 @@ export function wireIntentSuggestion(card: HTMLElement, docs: DocRecord[], onToa
       return;
     }
     btn.disabled = true;
+    const relAtStart = relSel?.value;
+    const stale = () => srcSel?.value !== src.id || dstSel?.value !== dst.id;
     show(html`<span class="lc-intent-note">Reading the PDF of "${src.title.slice(0, 60)}"…</span>`);
     try {
       const { probePdf } = await import('./pdf_text_probe');
       const probe = await probePdf(src, PAGES_READ);
+      // The user may have picked other papers while the PDF was read: drop this result then.
+      if (stale()) return;
       if (!probe) {
         show(html`<span class="lc-intent-note">The PDF could not be read, so there is no suggestion. Choose the link type yourself.</span>`);
         return;
@@ -64,15 +68,17 @@ export function wireIntentSuggestion(card: HTMLElement, docs: DocRecord[], onToa
       }
       const relation = relationForIntent(s.intent);
       pending = { srcDocId: src.id, dstDocId: dst.id, relation, suggestion: s };
-      if (relSel) relSel.value = relation;
-      show(html`<div class="lc-intent-box" role="status">
+      // Pre-select only if the user has not picked a type themselves while the PDF was read.
+      if (relSel && relSel.value === relAtStart) relSel.value = relation;
+      show(html`<div class="lc-intent-box">
         <div><strong class="lc-intent-badge lc-intent-${s.intent}">${s.intent}</strong> ${describeSuggestion(s).replace(/^Suggested: \w+ /, '')}</div>
         <blockquote class="lc-intent-quote">${s.evidence}</blockquote>
       </div>`);
     } catch (err) {
       pending = null;
+      if (stale()) return;
       const why = err instanceof Error ? err.message : String(err);
-      show(html`<span class="lc-intent-note" role="alert">The suggestion failed (${why}). Choose the link type yourself.</span>`);
+      show(html`<span class="lc-intent-note">The suggestion failed (${why}). Choose the link type yourself.</span>`);
       onToast(`Could not suggest a link type: ${why}`);
     } finally {
       btn.disabled = false;

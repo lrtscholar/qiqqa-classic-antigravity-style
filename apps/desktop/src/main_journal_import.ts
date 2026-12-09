@@ -10,26 +10,11 @@ import type { DocRecord, NativeDocumentDto } from './bridge';
 import type { JournalWorkItemDto } from './journal_alerts';
 import { shell } from './app_shell';
 import { downloadOaPdfInBrowser, oaPdfFileName } from './oa_pdf';
+import { describeBatch, emptyOutcome, makeInFlightGuard, runInTurn, workKey, type JournalAddOutcome, type PdfOutcome } from './main_journal_import_core';
 
-export type PdfOutcome = 'none' | 'attached' | 'failed' | 'not-saved';
+export { describeBatch, type JournalAddOutcome, type PdfOutcome };
 
-export interface JournalAddOutcome {
-  added: boolean;
-  /** Already in the library (nothing added). */
-  existed: boolean;
-  /** The same article is being added by an earlier click. */
-  busy: boolean;
-  pdf: PdfOutcome;
-  reason: string;
-}
-
-/** Articles being added right now, by DOI (or title when there is none). */
-const inFlight = new Set<string>();
-
-function workKey(work: JournalWorkItemDto): string {
-  const doi = (work.doi || '').trim().toLowerCase();
-  return doi ? `doi:${doi}` : `title:${work.title.trim().toLowerCase()}`;
-}
+const inFlight = makeInFlightGuard();
 
 const short = (t: string) => t.slice(0, 42);
 
@@ -38,25 +23,22 @@ const short = (t: string) => t.slice(0, 42);
  * invented. With `quiet`, no toast is shown (the caller reports a summary).
  */
 export async function addJournalWork(work: JournalWorkItemDto, opts: { quiet?: boolean } = {}): Promise<JournalAddOutcome> {
-  const out: JournalAddOutcome = { added: false, existed: false, busy: false, pdf: 'none', reason: '' };
-  const key = workKey(work);
-  if (inFlight.has(key)) {
-    if (!opts.quiet) setToast(`"${short(work.title)}" is already being added.`);
-    return { ...out, busy: true };
-  }
+  const out = emptyOutcome();
   const doi = (work.doi || '').trim() || null;
   const titleKey = work.title.trim().toLowerCase();
   const existing = state.docs.find((d) => (doi ? (d.doi ?? '').toLowerCase() === doi.toLowerCase() : d.title.trim().toLowerCase() === titleKey));
-  if (existing) {
+  if (existing && !inFlight.has(workKey(work))) {
     if (!opts.quiet) shell.openDocInReader(existing.id);
     return { ...out, added: true, existed: true };
   }
-  inFlight.add(key);
-  try {
-    return await addNew(work, doi, opts, out);
-  } finally {
-    inFlight.delete(key);
-  }
+  return inFlight.run(
+    workKey(work),
+    () => addNew(work, doi, opts, out),
+    () => {
+      if (!opts.quiet) setToast(`"${short(work.title)}" is already being added.`);
+      return { ...out, busy: true };
+    }
+  );
 }
 
 async function addNew(work: JournalWorkItemDto, doi: string | null, opts: { quiet?: boolean }, out: JournalAddOutcome): Promise<JournalAddOutcome> {
@@ -183,34 +165,13 @@ export async function importCrossrefJournalWork(work: JournalWorkItemDto, opts: 
   return (await addJournalWork(work, opts)).added;
 }
 
-/** One line for a batch of adds, including what happened to the PDFs. */
-export function describeBatch(results: JournalAddOutcome[]): string {
-  const n = (k: number, w: string) => `${k} ${w}${k === 1 ? '' : 's'}`;
-  const added = results.filter((r) => r.added && !r.existed).length;
-  const existed = results.filter((r) => r.existed).length;
-  const failed = results.filter((r) => !r.added && !r.busy);
-  const pdfs = results.filter((r) => r.pdf !== 'none');
-  const attached = pdfs.filter((r) => r.pdf === 'attached').length;
-  const missed = pdfs.filter((r) => r.pdf !== 'attached');
-  const parts = [`Added ${n(added, 'article')} to the library`];
-  if (existed) parts.push(`${existed} already there`);
-  if (failed.length) parts.push(`${failed.length} could NOT be added (${failed[0].reason || 'unknown reason'})`);
-  if (pdfs.length) {
-    parts.push(
-      `open-access PDFs: ${attached} of ${pdfs.length} attached` +
-        (missed.length ? `; ${missed.length} not (first reason: ${missed[0].reason}), their links are kept in the records` : '')
-    );
-  }
-  return `${parts.join('; ')}.`;
-}
-
 /** Adds several articles one after another (no parallel downloads), then reports once. */
 export async function importJournalWorksInTurn(works: JournalWorkItemDto[]): Promise<JournalAddOutcome[]> {
-  const results: JournalAddOutcome[] = [];
-  for (let i = 0; i < works.length; i++) {
-    setToast(`Adding ${i + 1} of ${works.length}: "${short(works[i].title)}"…`);
-    results.push(await addJournalWork(works[i], { quiet: true }));
-  }
+  const results = await runInTurn(
+    works,
+    (w) => addJournalWork(w, { quiet: true }),
+    (i, w) => setToast(`Adding ${i + 1} of ${works.length}: "${short(w.title)}"…`)
+  );
   setToast(describeBatch(results));
   shell.renderApp();
   return results;

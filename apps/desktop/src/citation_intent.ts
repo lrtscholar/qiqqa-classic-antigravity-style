@@ -89,6 +89,11 @@ function fold(s: string): string {
 
 const PARTICLES = new Set(['van', 'von', 'der', 'den', 'de', 'del', 'della', 'di', 'da', 'du', 'la', 'le', 'ten', 'ter', 'dos', 'das', 'bin', 'al', 'el', 'st', 'st.']);
 
+/** Initials as Vancouver writes them after the family name ("J", "JA", "J.A."). */
+function isInitials(w: string): boolean {
+  return /^(?:[A-Z]\.?-?){1,3}$/.test(w);
+}
+
 /** Placeholder author fields that name nobody. */
 const NO_AUTHOR = /^(?:unknown|anonymous|anon\.?|n\/?a|none|no authors?|various|et al\.?|\[?no author\]?)(?:\s+authors?)?$/i;
 
@@ -103,17 +108,29 @@ export function firstAuthorFamily(authors: string): string {
   let fam: string;
   if (entry.includes(',')) {
     const before = entry.split(',')[0].trim().split(/\s+/);
-    // "Family, Given": one word, or particles then one word. Otherwise "Given Family, Given Family".
-    const familyFirst = before.slice(0, -1).every((w) => PARTICLES.has(w.toLowerCase()));
-    fam = familyFirst ? before.join(' ') : before[before.length - 1];
+    if (before.length > 1 && isInitials(before[before.length - 1])) {
+      // Vancouver with commas between authors: "Smith JA, Doe B".
+      fam = before.slice(0, -1).join(' ');
+    } else {
+      // "Family, Given": one word, or particles then one word. Otherwise "Given Family, Given Family".
+      const familyFirst = before.slice(0, -1).every((w) => PARTICLES.has(w.toLowerCase()));
+      fam = familyFirst ? before.join(' ') : before[before.length - 1];
+    }
   } else {
-    fam = entry.split(/\s+/).pop() ?? '';
+    const words = entry.split(/\s+/);
+    // Vancouver "Smith J" / "van der Berg AM": the initials come last.
+    fam = words.length > 1 && isInitials(words[words.length - 1]) ? words.slice(0, -1).join(' ') : (words.pop() ?? '');
   }
   return fold(fam).replace(/[^A-Za-z' -]/g, '').trim();
 }
 
-/** A heading that starts the reference list (the last one in the text). */
-const REFERENCE_HEADING = /(?:^|\n|\s{2,}|\.\s)(references|bibliography|works cited|literature cited|reference list)\s*(?:\n|\s{2,}|$|(?=[A-Z]))/gi;
+/**
+ * A heading that starts the reference list: capitalised as a heading (no i flag, so "references
+ * to earlier work" in body text never matches), then a line break, wide gap, the end, or the first
+ * entry ("Kim, P. H."). The last such heading in the text counts.
+ */
+const REFERENCE_HEADING =
+  /(?:^|\n|\s{2,}|[.!?]\s)(References|REFERENCES|Bibliography|BIBLIOGRAPHY|Works Cited|WORKS CITED|Literature Cited|LITERATURE CITED|Reference List|REFERENCE LIST)(?=\s*(?:\n|$)|\s{2,}|\s+[A-Z][\p{L}'’-]+,\s*[A-Z]\.)/gu;
 
 /** The body text, without the reference list when a heading for one appears in the last 60%. */
 export function bodyBeforeReferences(text: string): string {

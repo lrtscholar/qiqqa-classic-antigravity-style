@@ -5,6 +5,12 @@ use super::*;
 fn scholarly_http_agent() -> ureq::Agent {
     let cfg = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(12)))
+        // The workspace builds ureq with native-tls only; the default (Rustls) panics on https.
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                .build(),
+        )
         .user_agent(concat!("FolioStudio/", env!("CARGO_PKG_VERSION")))
         .build();
     cfg.into()
@@ -74,6 +80,12 @@ pub fn fetch_open_scholarly_text(url: &str, accept: Option<&str>) -> Result<Stri
     // where doi.org points, and that must not reach other hosts or the local network.
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(12)))
+        // The workspace builds ureq with native-tls only; the default (Rustls) panics on https.
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                .build(),
+        )
         .user_agent(concat!("FolioStudio/", env!("CARGO_PKG_VERSION")))
         .max_redirects(0)
         .build()

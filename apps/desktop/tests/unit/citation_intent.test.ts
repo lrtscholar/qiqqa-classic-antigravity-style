@@ -129,3 +129,18 @@ test('reference-list entries are not citing sentences', () => {
   const early = 'References to trust are common. ' + 'Body text continues here at length. '.repeat(4);
   assert.equal(bodyBeforeReferences(early), early);
 });
+
+test('a reference-list heading counts only as a heading, and Vancouver names resolve', () => {
+  const body = 'References to earlier work on trust repair are common in this literature, and we rely on them here. '.repeat(1) +
+    'Consistent with Kim et al. (2004), apologies helped repair trust. '.repeat(3);
+  // "References to earlier work" is body text, even late in the paper: nothing is cut.
+  const late = 'Intro text that is long enough to push the phrase later. '.repeat(4) + body;
+  assert.equal(bodyBeforeReferences(late), late);
+  const withList = late + '\nReferences\nKim, P. H. (2004). Removing the shadow. Journal, 89(1), 104–118.';
+  assert.ok(!bodyBeforeReferences(withList).includes('Removing the shadow'));
+  const inline = late + ' REFERENCES Kim, P. H. (2004). Removing the shadow.';
+  assert.ok(!bodyBeforeReferences(inline).includes('Removing the shadow'));
+  assert.equal(firstAuthorFamily('Smith J'), 'Smith');
+  assert.equal(firstAuthorFamily('Smith JA, Doe B'), 'Smith');
+  assert.equal(firstAuthorFamily('van der Berg AM'), 'van der Berg');
+});
