@@ -29,7 +29,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "1.1.0"
+version = "2.0.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT OR Apache-2.0"
@@ -101,24 +101,24 @@ ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "n
 ironcalc = "0.9"
 
 # Internal workspace crates
-folio-model = { path = "crates/folio-model", version = "1.1.0" }
-folio-store = { path = "crates/folio-store", version = "1.1.0" }
-folio-sync = { path = "crates/folio-sync", version = "1.1.0" }
-folio-ingest = { path = "crates/folio-ingest", version = "1.1.0" }
-folio-pdf = { path = "crates/folio-pdf", version = "1.1.0" }
-folio-epub = { path = "crates/folio-epub", version = "1.1.0" }
-folio-search = { path = "crates/folio-search", version = "1.1.0" }
-folio-ink = { path = "crates/folio-ink", version = "1.1.0" }
-folio-notes = { path = "crates/folio-notes", version = "1.1.0" }
-folio-canvas = { path = "crates/folio-canvas", version = "1.1.0" }
-folio-srs = { path = "crates/folio-srs", version = "1.1.0" }
-folio-citations = { path = "crates/folio-citations", version = "1.1.0" }
-folio-review = { path = "crates/folio-review", version = "1.1.0" }
-folio-graph = { path = "crates/folio-graph", version = "1.1.0" }
-folio-publish = { path = "crates/folio-publish", version = "1.1.0" }
-folio-office = { path = "crates/folio-office", version = "1.1.0" }
-folio-ml = { path = "crates/folio-ml", version = "1.1.0" }
-folio-speech = { path = "crates/folio-speech", version = "1.1.0" }
-folio-import-qiqqa = { path = "crates/folio-import-qiqqa", version = "1.1.0" }
-folio-import-zotero = { path = "crates/folio-import-zotero", version = "1.1.0" }
-folio-app = { path = "crates/folio-app", version = "1.1.0" }
+folio-model = { path = "crates/folio-model", version = "2.0.0" }
+folio-store = { path = "crates/folio-store", version = "2.0.0" }
+folio-sync = { path = "crates/folio-sync", version = "2.0.0" }
+folio-ingest = { path = "crates/folio-ingest", version = "2.0.0" }
+folio-pdf = { path = "crates/folio-pdf", version = "2.0.0" }
+folio-epub = { path = "crates/folio-epub", version = "2.0.0" }
+folio-search = { path = "crates/folio-search", version = "2.0.0" }
+folio-ink = { path = "crates/folio-ink", version = "2.0.0" }
+folio-notes = { path = "crates/folio-notes", version = "2.0.0" }
+folio-canvas = { path = "crates/folio-canvas", version = "2.0.0" }
+folio-srs = { path = "crates/folio-srs", version = "2.0.0" }
+folio-citations = { path = "crates/folio-citations", version = "2.0.0" }
+folio-review = { path = "crates/folio-review", version = "2.0.0" }
+folio-graph = { path = "crates/folio-graph", version = "2.0.0" }
+folio-publish = { path = "crates/folio-publish", version = "2.0.0" }
+folio-office = { path = "crates/folio-office", version = "2.0.0" }
+folio-ml = { path = "crates/folio-ml", version = "2.0.0" }
+folio-speech = { path = "crates/folio-speech", version = "2.0.0" }
+folio-import-qiqqa = { path = "crates/folio-import-qiqqa", version = "2.0.0" }
+folio-import-zotero = { path = "crates/folio-import-zotero", version = "2.0.0" }
+folio-app = { path = "crates/folio-app", version = "2.0.0" }

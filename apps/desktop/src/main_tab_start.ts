@@ -100,7 +100,7 @@ export function renderQiqqaStartTab(container: HTMLElement) {
     onOpenAbout: () => {
       openStudioModal({
         id: 'folio-about-dialog',
-        title: 'About Folio Studio v1.1.0',
+        title: 'About Folio Studio v2.0.0',
         width: '560px',
         render: (body) => {
           setHtml(body, html`
