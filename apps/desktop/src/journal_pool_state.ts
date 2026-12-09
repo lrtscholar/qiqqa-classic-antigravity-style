@@ -9,6 +9,7 @@ import {
   type ResearchFieldId,
 } from './journal_catalog';
 import { doiUrl } from './doi_url';
+import { sanitizeSavedAlerts } from './journal_saved_views';
 
 /**
  * v1.1.0: the pool starts empty and is filled only with real records from Crossref (desktop: the
@@ -154,7 +155,7 @@ export function loadJournalAlertsState(): JournalAlertsPersistedState {
       ...parsed,
       activeFieldId: normalizeFieldId(parsed.activeFieldId as string | undefined),
       subscribedFieldIds: subIds.length > 0 ? Array.from(new Set(subIds)) : def.subscribedFieldIds,
-      savedAlerts: Array.isArray(parsed.savedAlerts) ? parsed.savedAlerts : def.savedAlerts,
+      savedAlerts: sanitizeSavedAlerts(parsed.savedAlerts, RESEARCH_FIELDS.map((f) => f.id)) ?? def.savedAlerts,
       watchedAuthors: Array.isArray(parsed.watchedAuthors)
         ? parsed.watchedAuthors
         : def.watchedAuthors,

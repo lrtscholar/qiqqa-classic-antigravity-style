@@ -227,11 +227,33 @@ export function isBareChord(chord: string): boolean {
 
 export type KeymapOverrides = Partial<Record<ShortcutActionId, string[]>>;
 
+/** A typed list of chords ("Ctrl+,, Shift+F1"): a comma right after "+" is the key itself, not a separator. */
+export function splitChordList(text: string): string[] {
+  return text.split(/(?<!\+),\s*/).map((x) => normalizeChord(x.trim())).filter(Boolean);
+}
+
+/**
+ * Overrides from disk or a vault restore: only known actions with a list of chord strings are kept,
+ * so a damaged file can never stop every shortcut (F1 and Shift+F1 included) from working.
+ */
+export function sanitizeKeymapOverrides(raw: unknown): KeymapOverrides {
+  const out: KeymapOverrides = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  const r = raw as Record<string, unknown>;
+  for (const a of SHORTCUT_ACTIONS) {
+    const v = r[a.id];
+    if (!Array.isArray(v)) continue;
+    out[a.id] = v.filter((x): x is string => typeof x === 'string').map(normalizeChord).filter(Boolean);
+  }
+  return out;
+}
+
 export function resolveKeymap(preset: KeymapPresetId, overrides: KeymapOverrides = {}): Keymap {
   const base = KEYMAP_PRESETS[preset]?.keymap ?? CLASSIC;
+  const clean = sanitizeKeymapOverrides(overrides);
   const out = {} as Keymap;
   for (const a of SHORTCUT_ACTIONS) {
-    const chosen = overrides[a.id] ?? base[a.id] ?? [];
+    const chosen = clean[a.id] ?? base[a.id] ?? [];
     out[a.id] = Array.from(new Set(chosen.map(normalizeChord).filter(Boolean)));
   }
   return out;

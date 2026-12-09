@@ -75,3 +75,20 @@ test('bare chords are recognized so they never fire while typing', () => {
   assert.equal(isBareChord('Shift+F1'), false);
   assert.equal(isBareChord('Alt+N'), false);
 });
+
+test('damaged shortcut overrides are dropped, so F1 and Shift+F1 keep working', async () => {
+  const { resolveKeymap: resolve, sanitizeKeymapOverrides, splitChordList } = await import('../../src/keymap_core');
+  const { normalizeUiCustomization } = await import('../../src/ui_customization_core');
+  const raw = { home: 'F1', config: [7, 'shift+f1', ''], palette: null, nope: ['Ctrl+Q'] };
+  assert.deepEqual(sanitizeKeymapOverrides(raw), { config: ['Shift+F1'] });
+  assert.deepEqual(sanitizeKeymapOverrides('junk'), {});
+  const km = resolve('classic', raw as never);
+  assert.equal(matchShortcut(km, 'F1'), 'home');
+  assert.equal(matchShortcut(km, 'Shift+F1'), 'config');
+  const c = normalizeUiCustomization({ keymapOverrides: raw });
+  assert.deepEqual(c.keymapOverrides, { config: ['Shift+F1'] });
+  // A typed list keeps "Ctrl+," (the comma is the key) and still splits on ", ".
+  assert.deepEqual(splitChordList('Ctrl+,, Shift+F1'), ['Ctrl+,', 'Shift+F1']);
+  assert.deepEqual(splitChordList('Ctrl+,'), ['Ctrl+,']);
+  assert.deepEqual(splitChordList('F2,Ctrl+K'), ['F2', 'Ctrl+K']);
+});

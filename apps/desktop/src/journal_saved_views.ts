@@ -39,18 +39,58 @@ export function newViewPreset(st: JournalAlertsPersistedState, label: string, no
 }
 
 /**
- * Restores a saved view into the state. Values from an older or hand-edited file that are not valid filters
- * fall back to the defaults instead of leaving the pool in a state the controls cannot show.
+ * A saved view with every value checked. Values from an older or hand-edited file that are not valid
+ * filters fall back to the defaults, so neither the stream nor the preset counts can be thrown off.
  */
-export function applyView(st: JournalAlertsPersistedState, v: SavedPoolView, knownFieldIds: readonly string[]): void {
-  const fieldOk = v.fieldId === 'ALL_FIELDS' || knownFieldIds.includes(v.fieldId);
-  st.activeFieldId = (fieldOk ? v.fieldId : 'ALL_FIELDS') as JournalAlertsPersistedState['activeFieldId'];
-  st.selectedJournalIssn = typeof v.issn === 'string' ? v.issn : '';
-  st.searchQuery = typeof v.query === 'string' ? v.query : '';
-  st.rankFilter = (RANKS as readonly string[]).includes(v.rankFilter) ? v.rankFilter : 'ALL';
-  st.statusFilter = (STATUSES as readonly string[]).includes(v.statusFilter) ? v.statusFilter : 'all';
-  st.yearMinFilter = Number.isFinite(v.yearMinFilter) && v.yearMinFilter >= 0 ? v.yearMinFilter : 0;
-  st.minCitationsFilter = Number.isFinite(v.minCitationsFilter) && v.minCitationsFilter >= 0 ? v.minCitationsFilter : 0;
-  st.sortBy = (SORTS as readonly string[]).includes(v.sortBy) ? v.sortBy : 'published';
+export function sanitizeView(raw: unknown, knownFieldIds: readonly string[]): SavedPoolView {
+  const v = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof SavedPoolView, unknown>>;
+  const str = (x: unknown) => (typeof x === 'string' ? x : '');
+  const count = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : 0);
+  const pick = <T extends string>(x: unknown, allowed: readonly T[], fallback: T): T =>
+    typeof x === 'string' && (allowed as readonly string[]).includes(x) ? (x as T) : fallback;
+  const fieldId = str(v.fieldId);
+  return {
+    fieldId: fieldId === 'ALL_FIELDS' || knownFieldIds.includes(fieldId) ? fieldId : 'ALL_FIELDS',
+    issn: str(v.issn).trim(),
+    query: str(v.query).trim(),
+    rankFilter: pick(v.rankFilter, RANKS, 'ALL'),
+    statusFilter: pick(v.statusFilter, STATUSES, 'all'),
+    yearMinFilter: count(v.yearMinFilter),
+    minCitationsFilter: count(v.minCitationsFilter),
+    sortBy: pick(v.sortBy, SORTS, 'published'),
+  };
+}
+
+/** Saved presets from disk: entries without an id, a label or a journal list are dropped; views are checked. */
+export function sanitizeSavedAlerts(raw: unknown, knownFieldIds: readonly string[]): SavedJournalAlert[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: SavedJournalAlert[] = [];
+  for (const a of raw as Partial<Record<keyof SavedJournalAlert, unknown>>[]) {
+    if (!a || typeof a !== 'object' || typeof a.id !== 'string' || typeof a.label !== 'string') continue;
+    const kind = a.kind === 'keyword' || a.kind === 'view' ? a.kind : 'journal';
+    out.push({
+      id: a.id,
+      label: a.label,
+      kind,
+      issns: Array.isArray(a.issns) ? a.issns.filter((x): x is string => typeof x === 'string') : [],
+      ...(typeof a.query === 'string' ? { query: a.query } : {}),
+      ...(kind === 'view' ? { view: sanitizeView(a.view, knownFieldIds) } : {}),
+      createdAtMs: typeof a.createdAtMs === 'number' && Number.isFinite(a.createdAtMs) ? a.createdAtMs : 0,
+    });
+  }
+  return out;
+}
+
+/** Restores a saved view into the state (checked first, see sanitizeView). */
+export function applyView(st: JournalAlertsPersistedState, raw: SavedPoolView, knownFieldIds: readonly string[]): void {
+  const v = sanitizeView(raw, knownFieldIds);
+  st.activeFieldId = v.fieldId as JournalAlertsPersistedState['activeFieldId'];
+  st.selectedJournalIssn = v.issn;
+  st.searchQuery = v.query;
+  st.rankFilter = v.rankFilter;
+  st.statusFilter = v.statusFilter;
+  st.yearMinFilter = v.yearMinFilter;
+  st.minCitationsFilter = v.minCitationsFilter;
+  st.sortBy = v.sortBy;
   st.subView = 'stream';
 }

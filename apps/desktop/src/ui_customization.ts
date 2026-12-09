@@ -9,7 +9,7 @@ import {
   findKeymapConflicts,
   formatChordsForDisplay,
   KEYMAP_PRESETS,
-  normalizeChord,
+  splitChordList,
   resolveKeymap,
   SHORTCUT_ACTIONS,
   type Keymap,
@@ -34,6 +34,7 @@ import {
   type NamedLayout,
   type ToolbarMode,
   type UiCustomization,
+  sanitizeNamedLayouts,
 } from './ui_customization_core';
 import { setStyleSheet } from './style_sheets';
 import { html, setHtml } from './html_util';
@@ -389,7 +390,7 @@ function shortPinLabel(a: PaletteActionItem): string {
 // ---------------------------------------------------------------------------
 
 export function loadNamedLayouts(): NamedLayout[] {
-  return loadLocalJson(LAYOUTS_KEY, 'saved layouts', (v) => (Array.isArray(v) ? (v as NamedLayout[]) : null), () => []);
+  return loadLocalJson(LAYOUTS_KEY, 'saved layouts', sanitizeNamedLayouts, () => []);
 }
 
 export function saveNamedLayout(name: string, layout: LayoutStateLike): NamedLayout[] {
@@ -623,7 +624,7 @@ export function openCustomizeWorkspaceDialog(ctx: CustomizeCtx, initialTab: Cust
       body.querySelectorAll<HTMLInputElement>('[data-key-input]').forEach((inp) =>
         inp.addEventListener('change', () => {
           const id = inp.dataset.keyInput as ShortcutActionId;
-          const chords = inp.value.split(',').map((x) => normalizeChord(x)).filter(Boolean);
+          const chords = splitChordList(inp.value);
           const cur = loadUiCustomization();
           commit({ ...cur, keymapOverrides: { ...cur.keymapOverrides, [id]: chords } }, h);
         })

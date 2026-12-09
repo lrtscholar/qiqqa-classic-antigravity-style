@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyView, captureView, describeView, newViewPreset } from '../../src/journal_saved_views';
+import { applyView, captureView, describeView, newViewPreset, sanitizeSavedAlerts, sanitizeView } from '../../src/journal_saved_views';
 import type { JournalAlertsPersistedState } from '../../src/journal_catalog';
 
 function state(over: Partial<JournalAlertsPersistedState> = {}): JournalAlertsPersistedState {
@@ -77,4 +77,30 @@ test('the label names what the view filters on', () => {
   const v = captureView(state({ searchQuery: 'routines', rankFilter: 'ABDC A', minCitationsFilter: 40, sortBy: 'is-referenced-by-count' }));
   assert.equal(describeView(v, (id) => id), 'View: “routines” · ABDC A · ≥40 cites · by citations');
   assert.equal(describeView(captureView(state()), (id) => id), 'View: everything');
+});
+
+test('a damaged saved view is checked the same way for its count and when it is opened', () => {
+  const bad = { fieldId: 42, issn: 7, query: null, rankFilter: 'S+', statusFilter: 'nope', yearMinFilter: -3, minCitationsFilter: 'x', sortBy: 'random' };
+  const v = sanitizeView(bad, ['abdc_mgmt']);
+  assert.deepEqual(v, { fieldId: 'ALL_FIELDS', issn: '', query: '', rankFilter: 'ALL', statusFilter: 'all', yearMinFilter: 0, minCitationsFilter: 0, sortBy: 'published' });
+  const st = state({ searchQuery: 'live search', selectedJournalIssn: '1234-5678' });
+  applyView(st, bad as never, ['abdc_mgmt']);
+  assert.equal(st.searchQuery, '');
+  assert.equal(st.selectedJournalIssn, '');
+  // Missing keys never fall through to the live search box.
+  assert.equal(sanitizeView(undefined, []).query, '');
+  assert.equal(sanitizeView({ query: ' trust ', issn: ' 0363-7425 ' }, []).issn, '0363-7425');
+});
+
+test('saved presets from disk drop broken entries and check each view', () => {
+  assert.equal(sanitizeSavedAlerts('not a list', []), null);
+  const out = sanitizeSavedAlerts(
+    [null, { label: 'no id' }, { id: 'a', label: 'AMR', issns: ['0363-7425', 5], createdAtMs: 1 }, { id: 'v', label: 'View', kind: 'view', view: { sortBy: 'rank', issn: 3 } }],
+    []
+  )!;
+  assert.equal(out.length, 2);
+  assert.deepEqual(out[0].issns, ['0363-7425']);
+  assert.equal(out[0].kind, 'journal');
+  assert.equal(out[1].view?.sortBy, 'rank');
+  assert.equal(out[1].view?.issn, '');
 });

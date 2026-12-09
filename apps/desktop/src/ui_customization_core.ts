@@ -1,7 +1,7 @@
 // v1.1.0 workspace customization state (pure, unit-tested): toolbar disclosure mode, pinned tools,
 // hidden suites, keymap preset + overrides, and saved named split layouts.
 
-import type { KeymapOverrides, KeymapPresetId } from './keymap_core';
+import { sanitizeKeymapOverrides, type KeymapOverrides, type KeymapPresetId } from './keymap_core';
 
 export type ToolbarMode = 'streamlined' | 'standard' | 'expert';
 
@@ -93,7 +93,7 @@ export function normalizeUiCustomization(raw: unknown, viewportWidth = 1920): Ui
       ? r.hiddenSuiteIds.filter((x): x is string => HIDEABLE_SUITES.some((s) => s.id === x))
       : [],
     keymapPreset: presets.includes(r.keymapPreset as KeymapPresetId) ? (r.keymapPreset as KeymapPresetId) : 'classic',
-    keymapOverrides: r.keymapOverrides && typeof r.keymapOverrides === 'object' ? r.keymapOverrides : {},
+    keymapOverrides: sanitizeKeymapOverrides(r.keymapOverrides),
     pinnedShowLabels: r.pinnedShowLabels !== false,
   };
 }
@@ -182,7 +182,7 @@ const clampRatio = (v: number, lo: number, hi: number, d: number) =>
  */
 export function sanitizeNamedLayout(layout: LayoutStateLike, knownDocIds: Set<string>): LayoutStateLike {
   const locs: LayoutLocation[] = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
-  const tabs = layout.tabs.filter((t) => locs.includes(t.location) && (!t.docId || knownDocIds.has(t.docId)));
+  const tabs = (Array.isArray(layout.tabs) ? layout.tabs : []).filter((t) => locs.includes(t.location) && (!t.docId || knownDocIds.has(t.docId)));
   if (!tabs.some((t) => t.kind === 'start')) {
     tabs.unshift({ id: 'start', kind: 'start', title: 'Home (F1)', iconName: 'home', canClose: false, location: 'top-left' });
   }
@@ -200,6 +200,15 @@ export function sanitizeNamedLayout(layout: LayoutStateLike, knownDocIds: Set<st
     bottomSplitRatio: clampRatio(layout.bottomSplitRatio, 0.18, 0.82, 0.5),
     rowSplitRatio: clampRatio(layout.rowSplitRatio, 0.2, 0.8, 0.56),
   };
+}
+
+/** Saved layouts from disk: entries without a name or a layout with a tab list are dropped. */
+export function sanitizeNamedLayouts(raw: unknown): NamedLayout[] | null {
+  if (!Array.isArray(raw)) return null;
+  return raw.filter(
+    (l): l is NamedLayout =>
+      !!l && typeof l === 'object' && typeof l.name === 'string' && !!l.layout && typeof l.layout === 'object' && Array.isArray(l.layout.tabs)
+  );
 }
 
 export function upsertNamedLayout(list: NamedLayout[], entry: NamedLayout, max = 12): NamedLayout[] {

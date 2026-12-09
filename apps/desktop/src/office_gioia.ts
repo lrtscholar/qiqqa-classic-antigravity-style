@@ -46,13 +46,16 @@ export function linkTaggedHighlights(row: AxialCodeRow, all: HighlightRef[]): nu
 }
 
 /** Case columns = papers with linked quotes; each row's counts = its quotes per paper. */
-export function countEvidenceByPaper(rows: AxialCodeRow[], maxCases = 8): { caseNames: string[]; hits: number[][] } {
+export function countEvidenceByPaper(rows: AxialCodeRow[], maxCases = 8): { caseNames: string[]; hits: number[][]; papersLeftOut: number } {
   const totals = new Map<string, number>();
   for (const r of rows) for (const e of r.evidence ?? []) totals.set(e.citekey, (totals.get(e.citekey) ?? 0) + 1);
   const caseNames = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, maxCases).map(([k]) => k);
   const hits = rows.map((r) => caseNames.map((k) => (r.evidence ?? []).filter((e) => e.citekey === k).length));
-  return { caseNames, hits };
+  return { caseNames, hits, papersLeftOut: Math.max(0, totals.size - caseNames.length) };
 }
+
+/** The case columns and counts before the last "Count by paper", for Undo (one step, this session). */
+let countUndo: { caseNames: string[]; hits: number[][]; rowIds: string[] } | null = null;
 
 function allHighlights(ctx: AcademicOfficeStatsCtx): HighlightRef[] {
   if (!ctx.getDocHighlights) return [];
@@ -86,6 +89,7 @@ export function renderGioiaCard(host: HTMLElement, state: OfficeStatsPersistedSt
           <button class="aos-btn aos-btn-sm" id="aos-ax-add">+ Code</button>
           <button class="aos-btn aos-btn-sm" id="aos-ax-link-all" title="Link every Reader highlight tagged with a concept's name (or code:name)">Link tagged highlights</button>
           <button class="aos-btn aos-btn-sm" id="aos-ax-count" title="Make the case columns the papers with linked quotes and count quotes per paper">Count by paper</button>
+          ${countUndo ? html`<button class="aos-btn aos-btn-sm" id="aos-ax-count-undo" title="Put back the case columns and counts from before the last Count by paper">Undo count</button>` : ''}
           <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-ax-exp">Export Gioia .md</button>
         </div>
       </div>
@@ -212,17 +216,33 @@ export function renderGioiaCard(host: HTMLElement, state: OfficeStatsPersistedSt
     ctx.onToast(added > 0 ? `Linked ${added} tagged highlight${added === 1 ? '' : 's'}.` : 'No new highlights are tagged with a concept name. Tag highlights in the Reader with the concept (or code:concept).');
   });
   host.querySelector<HTMLButtonElement>('#aos-ax-count')?.addEventListener('click', () => {
-    const { caseNames, hits } = countEvidenceByPaper(ps.axialRows);
+    const { caseNames, hits, papersLeftOut } = countEvidenceByPaper(ps.axialRows);
     if (caseNames.length === 0) {
       ctx.onToast('Link quotes to codes first; the counts come from them.');
       return;
     }
+    // Hand-entered columns and counts are replaced: keep them for Undo.
+    countUndo = { caseNames: [...ps.axialCaseNames], hits: ps.axialRows.map((r) => [...r.caseHits]), rowIds: ps.axialRows.map((r) => r.id) };
     ps.axialCaseNames = caseNames.map((k) => `@${k}`);
     ps.axialRows.forEach((r, i) => {
       r.caseHits = hits[i];
     });
     save();
-    ctx.onToast(`Counted linked quotes across ${caseNames.length} paper${caseNames.length === 1 ? '' : 's'}.`);
+    const left = papersLeftOut > 0 ? ` ${papersLeftOut} more paper${papersLeftOut === 1 ? ' has' : 's have'} linked quotes but no column (8 columns at most), so totals can be lower than the quote count.` : '';
+    ctx.onToast(`Counted linked quotes across ${caseNames.length} paper${caseNames.length === 1 ? '' : 's'}; the previous columns can be put back with Undo count.${left}`);
+  });
+  host.querySelector<HTMLButtonElement>('#aos-ax-count-undo')?.addEventListener('click', () => {
+    if (!countUndo) return;
+    const prev = countUndo;
+    countUndo = null;
+    ps.axialCaseNames = prev.caseNames;
+    ps.axialRows.forEach((r) => {
+      const i = prev.rowIds.indexOf(r.id);
+      // Codes added since the count get zeros for the restored columns.
+      r.caseHits = i >= 0 ? prev.hits[i] : prev.caseNames.map(() => 0);
+    });
+    save();
+    ctx.onToast('Restored the case columns and counts from before Count by paper.');
   });
   const pick = host.querySelector<HTMLInputElement>('#aos-ax-pick-q');
   pick?.addEventListener('change', () => {
