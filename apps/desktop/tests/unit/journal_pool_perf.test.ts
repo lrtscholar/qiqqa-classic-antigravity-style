@@ -177,24 +177,12 @@ test('after start-up and after a sync, idle slices stay short and the first keys
   await untilReady(st.localPool);
   const afterLoad = firstKeystroke('g');
   const loadSlices = warmStats.slices;
-  // A sync brings a new article: the pool becomes a new array, and the sync warms it. The first
-  // keystroke is one sample of about a millisecond, so a GC pause or the CI runner descheduling
-  // this process for that instant decides it on its own. Up to three syncs (each with a new
-  // article and a new first letter) are measured; the best must still be under 1 ms.
-  const syncs = [
-    { doi: '10.1000/pool.new', title: 'Kelp forests and governance', citekey: 'kelp2026', letter: 'k' },
-    { doi: '10.1000/pool.new2', title: 'Quokka habitats and stewardship', citekey: 'quokka2026', letter: 'q' },
-    { doi: '10.1000/pool.new3', title: 'Xylem transport in firms', citekey: 'xylem2026', letter: 'x' },
-  ];
-  let afterSync = Infinity;
-  for (const n of syncs) {
-    if (afterSync < 1) break;
-    const fresh = { ...st.localPool[9], doi: n.doi, title: n.title, citekey: n.citekey, published_date: '2026-12-01' };
-    st.localPool = mergeWorksIntoLocalPool(st.localPool, [fresh], 'crossref-live').merged;
-    warmPoolIndex(st.localPool);
-    await untilReady(st.localPool);
-    afterSync = Math.min(afterSync, firstKeystroke(n.letter));
-  }
+  // A sync brings a new article: the pool becomes a new array, and the sync warms it.
+  const fresh = { ...st.localPool[9], doi: '10.1000/pool.new', title: 'Kelp forests and governance', citekey: 'kelp2026', published_date: '2026-12-01' };
+  st.localPool = mergeWorksIntoLocalPool(st.localPool, [fresh], 'crossref-live').merged;
+  warmPoolIndex(st.localPool);
+  await untilReady(st.localPool);
+  const afterSync = firstKeystroke('k');
   console.log(
     `idle build: ${loadSlices} slices at start-up, ${warmStats.slices - loadSlices} after a sync, longest ${warmStats.longestSliceMs.toFixed(1)} ms, p95 ${pct(warmStats.sliceMs, 95).toFixed(1)} ms; ` +
       `first keystroke after load ${afterLoad.toFixed(3)} ms, after a sync ${afterSync.toFixed(3)} ms`
