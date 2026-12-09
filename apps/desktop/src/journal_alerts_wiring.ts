@@ -219,6 +219,8 @@ export function wireJournalAlerts({
       }
       st.activeFieldId = 'saved_alerts';
       st.activeAlertId = b.dataset.jwAlert!;
+      // The venue buttons are hidden in a preset, so a venue picked earlier must not narrow it unseen.
+      st.selectedJournalIssn = '';
       st.subView = 'stream';
       saveJournalAlertsState(st);
       renderInstant();

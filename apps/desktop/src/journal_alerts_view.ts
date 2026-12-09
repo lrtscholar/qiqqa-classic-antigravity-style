@@ -33,8 +33,10 @@ export function renderJournalAlertsView({
 }): JournalWorkItemDto[] {
   const filtered = filterDownloadedPoolSync(st, cb.docs);
   const fieldIds = RESEARCH_FIELDS.map((f) => f.id);
-  const presetIsOpen = (al: SavedJournalAlert) =>
-    (st.activeFieldId === 'saved_alerts' && st.activeAlertId === al.id) || viewIsOpen(st, al, fieldIds);
+  // One preset at most is marked open: the first that matches, even when two saved views are identical.
+  const openPresetId =
+    st.savedAlerts.find((al) => (st.activeFieldId === 'saved_alerts' && st.activeAlertId === al.id) || viewIsOpen(st, al, fieldIds))?.id ?? null;
+  const presetIsOpen = (al: SavedJournalAlert) => al.id === openPresetId;
   const readSet = new Set(st.readDois.map((d) => d.toLowerCase()));
   const starSet = new Set(st.starredDois.map((d) => d.toLowerCase()));
   const watchedLower = st.watchedAuthors.map((w) => w.toLowerCase());

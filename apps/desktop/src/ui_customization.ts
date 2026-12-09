@@ -9,7 +9,7 @@ import {
   findKeymapConflicts,
   formatChordsForDisplay,
   KEYMAP_PRESETS,
-  splitChordList,
+  parseChordList,
   resolveKeymap,
   SHORTCUT_ACTIONS,
   type Keymap,
@@ -624,7 +624,13 @@ export function openCustomizeWorkspaceDialog(ctx: CustomizeCtx, initialTab: Cust
       body.querySelectorAll<HTMLInputElement>('[data-key-input]').forEach((inp) =>
         inp.addEventListener('change', () => {
           const id = inp.dataset.keyInput as ShortcutActionId;
-          const chords = splitChordList(inp.value);
+          const { chords, unreadable } = parseChordList(inp.value);
+          if (unreadable.length > 0) {
+            // Binding only the readable part could hand an action a key the user never meant (a bare F1).
+            ctx.onToast(`Shortcuts not changed: "${unreadable[0]}" is not a key combination (for example Ctrl+Shift+F1).`);
+            h.rerender();
+            return;
+          }
           const cur = loadUiCustomization();
           commit({ ...cur, keymapOverrides: { ...cur.keymapOverrides, [id]: chords } }, h);
         })

@@ -227,15 +227,31 @@ export function isBareChord(chord: string): boolean {
 
 export type KeymapOverrides = Partial<Record<ShortcutActionId, string[]>>;
 
+/** The pattern between chords in a typed list: a comma (not the "+," key) or a space before a new chord. */
+const CHORD_LIST_SEP = /(?<!\+\s*),\s*|(?<![+\s])\s+(?=(?:ctrl|control|cmd|command|meta|mod|alt|option|opt|shift)\s*\+|f\d{1,2}\b)/i;
+
 /**
  * A typed list of chords ("Ctrl+,, Shift+F1"): a comma right after "+" is the key itself, not a separator,
- * and a new chord can also start after a space ("Ctrl+, Ctrl+K", "F2 Shift+F1").
+ * and a new chord can also start after a space ("Ctrl+, Ctrl+K", "F2 Shift+F1"). Pieces that are not a
+ * chord ("Ctrl+Shift" with no key, as in the typo "Ctrl+Shift F1") come back in `unreadable`, so the
+ * caller can refuse the list instead of quietly binding what is left (a bare F1).
  */
+export function parseChordList(text: string): { chords: string[]; unreadable: string[] } {
+  const chords: string[] = [];
+  const unreadable: string[] = [];
+  for (const piece of text.split(CHORD_LIST_SEP)) {
+    const t = piece.trim();
+    if (!t) continue;
+    const c = normalizeChord(t);
+    if (c) chords.push(c);
+    else unreadable.push(t);
+  }
+  return { chords, unreadable };
+}
+
+/** The chords of a typed list (see parseChordList); unreadable pieces are left out. */
 export function splitChordList(text: string): string[] {
-  return text
-    .split(/(?<!\+\s*),\s*|(?<![+\s])\s+(?=(?:ctrl|control|cmd|command|meta|mod|alt|option|opt|shift)\s*\+|f\d{1,2}\b)/i)
-    .map((x) => normalizeChord(x.trim()))
-    .filter(Boolean);
+  return parseChordList(text).chords;
 }
 
 /**

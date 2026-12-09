@@ -97,6 +97,15 @@ test('damaged shortcut overrides are dropped, so F1 and Shift+F1 keep working', 
   assert.deepEqual(splitChordList('Opt+X Option+Y'), ['Alt+X', 'Alt+Y']);
 });
 
+test('a typed list with a piece that is not a chord is reported, not quietly shortened', async () => {
+  const { parseChordList } = await import('../../src/keymap_core');
+  // The typo "Ctrl+Shift F1" must not end up binding a bare F1.
+  assert.deepEqual(parseChordList('Ctrl+Shift F1'), { chords: ['F1'], unreadable: ['Ctrl+Shift'] });
+  assert.deepEqual(parseChordList('Ctrl+Shift+F1'), { chords: ['Ctrl+Shift+F1'], unreadable: [] });
+  assert.deepEqual(parseChordList('Ctrl+K, , Shift+F1'), { chords: ['Ctrl+K', 'Shift+F1'], unreadable: [] }, 'empty pieces are just spacing');
+  assert.deepEqual(parseChordList(''), { chords: [], unreadable: [] }, 'an empty box still unbinds');
+});
+
 test('an override whose chords are all damaged keeps the preset keys; an empty list still unbinds', async () => {
   const { resolveKeymap: resolve } = await import('../../src/keymap_core');
   const km = resolve('classic', { home: [5], palette: [null, 3], config: [] } as never);
