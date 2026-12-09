@@ -109,9 +109,13 @@ export function renderHomeHubGrid(
   }
 
   // The heatmap opens on the current week (its right end) when the card is too narrow for a year.
-  host.querySelectorAll<HTMLElement>('[data-heat-scroll]').forEach((el) => {
-    el.scrollLeft = el.scrollWidth;
-  });
+  // Run again after layout: on first render the card may not have its final width yet.
+  const showCurrentWeek = () =>
+    host.querySelectorAll<HTMLElement>('[data-heat-scroll]').forEach((el) => {
+      el.scrollLeft = el.scrollWidth;
+    });
+  showCurrentWeek();
+  requestAnimationFrame(showCurrentWeek);
 
   // Two-way to-do sync with the Notion board runs after each render while it is switched on.
   bindTodoSyncHooks({

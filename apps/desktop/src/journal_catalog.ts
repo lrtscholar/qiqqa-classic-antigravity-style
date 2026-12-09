@@ -69,10 +69,24 @@ export interface JournalWorkItemDto {
 export interface SavedJournalAlert {
   id: string;
   label: string;
-  kind: 'journal' | 'keyword';
+  kind: 'journal' | 'keyword' | 'view';
   issns: string[];
   query?: string;
+  /** For kind 'view': the whole filter state, restored when the preset is opened. */
+  view?: SavedPoolView;
   createdAtMs: number;
+}
+
+/** Every filter a saved view restores. */
+export interface SavedPoolView {
+  fieldId: string;
+  issn: string;
+  query: string;
+  rankFilter: PoolRankFilter;
+  statusFilter: PoolStatusFilter;
+  yearMinFilter: number;
+  minCitationsFilter: number;
+  sortBy: PoolSortMode;
 }
 
 export type PoolSortMode = 'published' | 'is-referenced-by-count' | 'rank' | 'relevance';

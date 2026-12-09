@@ -170,6 +170,7 @@ test('after start-up and after a sync, idle slices stay short and the first keys
   };
   warmStats.slices = 0;
   warmStats.longestSliceMs = 0;
+  warmStats.sliceMs = [];
   warmPoolIndex(st.localPool); // what start-up (and opening the journal view) does
   await untilReady(st.localPool);
   const afterLoad = firstKeystroke('g');
@@ -181,11 +182,14 @@ test('after start-up and after a sync, idle slices stay short and the first keys
   await untilReady(st.localPool);
   const afterSync = firstKeystroke('k');
   console.log(
-    `idle build: ${loadSlices} slices at start-up, ${warmStats.slices - loadSlices} after a sync, longest ${warmStats.longestSliceMs.toFixed(1)} ms; ` +
+    `idle build: ${loadSlices} slices at start-up, ${warmStats.slices - loadSlices} after a sync, longest ${warmStats.longestSliceMs.toFixed(1)} ms, p95 ${pct(warmStats.sliceMs, 95).toFixed(1)} ms; ` +
       `first keystroke after load ${afterLoad.toFixed(3)} ms, after a sync ${afterSync.toFixed(3)} ms`
   );
-  // Slices aim at 2–8 ms; the margin absorbs garbage collection and other test files sharing the CPU.
-  assert.ok(warmStats.longestSliceMs < 20, `longest idle slice ${warmStats.longestSliceMs.toFixed(1)} ms (no long main-thread block)`);
+  // Slices aim at 2–8 ms. Nearly all must stay there; one slice may be stretched by garbage
+  // collection or by other test files sharing a busy CI runner, but never into a long block.
+  const p95Slice = pct(warmStats.sliceMs, 95);
+  assert.ok(p95Slice < 10, `p95 idle slice ${p95Slice.toFixed(1)} ms (slices aim at 2–8 ms)`);
+  assert.ok(warmStats.longestSliceMs < 50, `longest idle slice ${warmStats.longestSliceMs.toFixed(1)} ms (no long main-thread block)`);
   assert.ok(afterLoad < 1, `first keystroke after load ${afterLoad.toFixed(3)} ms`);
   assert.ok(afterSync < 1, `first keystroke after a sync ${afterSync.toFixed(3)} ms`);
   assert.ok(filterDownloadedPoolSync(st, [], { query: 'kelp' }).length === 1, 'the synced title is searchable');

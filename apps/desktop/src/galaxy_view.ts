@@ -76,16 +76,21 @@ function exportSvgElementAsPng(svgEl: SVGSVGElement, filename: string, onToast: 
   const url = URL.createObjectURL(svgBlob);
   const img = new Image();
   img.onload = () => {
+    // A true 2x snapshot: twice the chart's own size, keeping its aspect ratio.
+    const vb = svgEl.viewBox.baseVal;
+    const box = svgEl.getBoundingClientRect();
+    const baseW = vb && vb.width > 0 ? vb.width : box.width || 800;
+    const baseH = vb && vb.height > 0 ? vb.height : box.height || 480;
     const canvas = document.createElement('canvas');
-    canvas.width = 1600;
-    canvas.height = 960;
+    canvas.width = Math.round(baseW * 2);
+    canvas.height = Math.round(baseH * 2);
     const g = canvas.getContext('2d');
     if (g) {
       g.fillStyle = surfaceBg;
       g.fillRect(0, 0, canvas.width, canvas.height);
       g.drawImage(img, 0, 0, canvas.width, canvas.height);
       downloadDataUrl(filename, canvas.toDataURL('image/png'));
-      onToast(`Exported high-DPI PNG snapshot: ${filename}`);
+      onToast(`Exported a 2x PNG (${canvas.width}×${canvas.height}): ${filename}`);
     }
     URL.revokeObjectURL(url);
   };

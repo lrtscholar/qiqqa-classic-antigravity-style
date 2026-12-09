@@ -1003,3 +1003,60 @@ textarea::placeholder {
 .svm-bk-right { text-align: right; }
 .svm-bk-confirm { border: 1px solid var(--q-veryverydark); background: var(--q-verylight); padding: 8px; margin: 6px 0; border-radius: 4px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .svm-bk-confirm > p { flex-basis: 100%; margin: 0; }
+
+/* --- v2.0 persona round 2: knowledge suites in narrow panes --------------- */
+/* Below ~760px the deck/note sidebar sits above the main view instead of squeezing it to a sliver. */
+:has(> .fks-body) {
+  container-type: inline-size;
+}
+@container (max-width: 760px) {
+  .fks-body:not(#\#) {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .fks-body > .fks-sidebar:not(#\#),
+  .fks-body > .fks-inspector:not(#\#) {
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    max-height: 45%;
+    flex-shrink: 0;
+    border-right: none;
+    border-left: none;
+    border-bottom: 1px solid color-mix(in srgb, var(--q-veryverydark, #2a2420) 22%, transparent);
+  }
+  .fks-body > .fks-main:not(#\#) {
+    min-height: 420px;
+  }
+}
+/* Writer Phrasebank: phrases keep their full height inside the scrolling list instead of being squashed on top of each other. */
+.aos-phrase-btn {
+  flex-shrink: 0;
+}
+/* Select boxes in empty-state forms never run past their card. */
+.fks-empty-field .fks-select {
+  max-width: 100%;
+  min-width: 0;
+}
+/* The selected library row is marked by shape as well as colour (bar + outline), in every theme but Looseleaf,
+   which already draws a marker bar. */
+:root:not([data-ll-style='1']) .q-cat-item.selected {
+  box-shadow: inset 5px 0 0 var(--q-link);
+  outline: 2px solid var(--q-link);
+  outline-offset: -2px;
+}
+/* Anki deck counts: the letter (N, L, D) names the count and the text uses the body colour, so it reads in every
+   theme; the coloured underline is only a secondary cue. */
+.fks-deck-count {
+  color: var(--q-text);
+  border-bottom: 3px solid currentColor;
+  padding: 0 1px;
+}
+.fks-deck-new { border-bottom-color: #2563eb; }
+.fks-deck-learn { border-bottom-color: #d97706; }
+.fks-deck-due { border-bottom-color: #059669; }
+/* Ink lecture recorder: the record button keeps its label on one line beside the scrub bar. */
+#btn-toggle-record {
+  white-space: nowrap;
+  flex-shrink: 0;
+}

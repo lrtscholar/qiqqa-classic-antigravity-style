@@ -45,6 +45,21 @@ test('journal radar: New badges, keyboard triage, open-access link and a real 7-
   const md = page.getByLabel('Weekly digest in Markdown');
   await expect(md).toContainText('Routines and organizational memory');
   await expect(md).not.toContainText('Platform ecosystems');
+
+  // A saved view stores the whole filter state and restores it in one click.
+  await page.locator('[data-jw-subview="stream"]').click();
+  await page.locator('#jw-sort').selectOption('is-referenced-by-count');
+  await page.locator('#jw-status-filter').selectOption('starred');
+  await page.locator('#jw-save-view').click();
+  const view = page.locator('[data-jw-alert]').filter({ hasText: 'View:' }).first();
+  await expect(view).toContainText('starred');
+  await expect(view).toContainText('by citations');
+  await page.locator('#jw-sort').selectOption('published');
+  await page.locator('#jw-status-filter').selectOption('all');
+  await view.click();
+  await expect(page.locator('#jw-sort')).toHaveValue('is-referenced-by-count');
+  await expect(page.locator('#jw-status-filter')).toHaveValue('starred');
+  await expect(cards).toHaveCount(1);
   expect(externalRequests).toEqual([]);
   expect(pageErrors).toEqual([]);
 });

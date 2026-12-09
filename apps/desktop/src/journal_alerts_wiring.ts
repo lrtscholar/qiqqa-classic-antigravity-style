@@ -27,7 +27,8 @@ import {
 } from './journal_pool_sync';
 import { doiUrl } from './doi_url';
 import type { JournalAlertsUiState, JournalWatchCallbacks } from './journal_alerts';
-import type { JournalAlertsPersistedState } from './journal_catalog';
+import { RESEARCH_FIELDS, type JournalAlertsPersistedState } from './journal_catalog';
+import { applyView, describeView, newViewPreset } from './journal_saved_views';
 
 /** Wires the Journal Alerts tab rendered by renderJournalAlertsView. */
 export function wireJournalAlerts({
@@ -208,6 +209,14 @@ export function wireJournalAlerts({
   // Saved Filter Presets
   container.querySelectorAll<HTMLButtonElement>('[data-jw-alert]').forEach((b) =>
     b.addEventListener('click', () => {
+      const al = st.savedAlerts.find((a) => a.id === b.dataset.jwAlert);
+      if (al?.kind === 'view' && al.view) {
+        // A saved view restores every filter instead of narrowing the pool by itself.
+        applyView(st, al.view, RESEARCH_FIELDS.map((f) => f.id));
+        saveJournalAlertsState(st);
+        renderInstant();
+        return;
+      }
       st.activeFieldId = 'saved_alerts';
       st.activeAlertId = b.dataset.jwAlert!;
       st.subView = 'stream';
@@ -274,6 +283,16 @@ export function wireJournalAlerts({
   container.querySelector('#jw-add-alert')?.addEventListener('click', () => void saveNewPreset());
   newInputEl?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') void saveNewPreset();
+  });
+
+  container.querySelector('#jw-save-view')?.addEventListener('click', () => {
+    const fieldLabel = (id: string) => RESEARCH_FIELDS.find((f) => f.id === id)?.label ?? id;
+    const preset = newViewPreset(st, '', Date.now());
+    preset.label = describeView(preset.view!, fieldLabel);
+    st.savedAlerts.unshift(preset);
+    saveJournalAlertsState(st);
+    cb.onToast(`Saved "${preset.label}". Click it to restore these filters.`);
+    renderInstant();
   });
 
   container.querySelector('#jw-restore-dismissed')?.addEventListener('click', () => {
