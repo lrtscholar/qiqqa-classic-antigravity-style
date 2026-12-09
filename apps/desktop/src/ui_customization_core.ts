@@ -182,7 +182,15 @@ const clampRatio = (v: number, lo: number, hi: number, d: number) =>
  */
 export function sanitizeNamedLayout(layout: LayoutStateLike, knownDocIds: Set<string>): LayoutStateLike {
   const locs: LayoutLocation[] = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
-  const tabs = (Array.isArray(layout.tabs) ? layout.tabs : []).filter((t) => locs.includes(t.location) && (!t.docId || knownDocIds.has(t.docId)));
+  const tabs = (Array.isArray(layout.tabs) ? layout.tabs : []).filter(
+    (t) =>
+      !!t &&
+      typeof t === 'object' &&
+      typeof t.id === 'string' &&
+      typeof t.kind === 'string' &&
+      locs.includes(t.location) &&
+      (!t.docId || (typeof t.docId === 'string' && knownDocIds.has(t.docId)))
+  );
   if (!tabs.some((t) => t.kind === 'start')) {
     tabs.unshift({ id: 'start', kind: 'start', title: 'Home (F1)', iconName: 'home', canClose: false, location: 'top-left' });
   }
@@ -205,10 +213,12 @@ export function sanitizeNamedLayout(layout: LayoutStateLike, knownDocIds: Set<st
 /** Saved layouts from disk: entries without a name or a layout with a tab list are dropped. */
 export function sanitizeNamedLayouts(raw: unknown): NamedLayout[] | null {
   if (!Array.isArray(raw)) return null;
-  return raw.filter(
-    (l): l is NamedLayout =>
-      !!l && typeof l === 'object' && typeof l.name === 'string' && !!l.layout && typeof l.layout === 'object' && Array.isArray(l.layout.tabs)
-  );
+  return raw
+    .filter(
+      (l): l is NamedLayout =>
+        !!l && typeof l === 'object' && typeof l.name === 'string' && !!l.layout && typeof l.layout === 'object' && Array.isArray(l.layout.tabs)
+    )
+    .map((l) => (typeof l.savedAt === 'number' && Number.isFinite(l.savedAt) ? l : { ...l, savedAt: 0 }));
 }
 
 export function upsertNamedLayout(list: NamedLayout[], entry: NamedLayout, max = 12): NamedLayout[] {

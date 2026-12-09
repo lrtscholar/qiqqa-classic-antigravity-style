@@ -98,3 +98,11 @@ test('saved layouts without a name or a tab list are dropped instead of throwing
   const fixed = sanitizeNamedLayout({ ...ok.layout, tabs: undefined } as never, new Set());
   assert.ok(fixed.tabs.some((t) => t.kind === 'start'), 'Home tab kept');
 });
+
+test('damaged tab entries in a saved layout are dropped and a missing save date is zero', async () => {
+  const { sanitizeNamedLayouts, sanitizeNamedLayout } = await import('../../src/ui_customization_core');
+  const [l] = sanitizeNamedLayouts([{ name: 'x', layout: { tabs: [null, 3, { id: 'a', kind: 'library', location: 'top-left' }] } }])!;
+  assert.equal(l.savedAt, 0);
+  const fixed = sanitizeNamedLayout(l.layout, new Set());
+  assert.deepEqual(fixed.tabs.map((t) => t.id).sort(), ['a', 'start']);
+});

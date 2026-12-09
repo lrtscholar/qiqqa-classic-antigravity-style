@@ -243,7 +243,9 @@ export function sanitizeKeymapOverrides(raw: unknown): KeymapOverrides {
   for (const a of SHORTCUT_ACTIONS) {
     const v = r[a.id];
     if (!Array.isArray(v)) continue;
-    out[a.id] = v.filter((x): x is string => typeof x === 'string').map(normalizeChord).filter(Boolean);
+    const chords = v.filter((x): x is string => typeof x === 'string').map(normalizeChord).filter(Boolean);
+    // An empty list is a deliberate unbind; a list whose entries were all damaged keeps the preset's keys.
+    if (chords.length > 0 || v.length === 0) out[a.id] = chords;
   }
   return out;
 }

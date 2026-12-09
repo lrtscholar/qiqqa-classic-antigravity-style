@@ -92,3 +92,10 @@ test('damaged shortcut overrides are dropped, so F1 and Shift+F1 keep working', 
   assert.deepEqual(splitChordList('Ctrl+,'), ['Ctrl+,']);
   assert.deepEqual(splitChordList('F2,Ctrl+K'), ['F2', 'Ctrl+K']);
 });
+
+test('an override whose chords are all damaged keeps the preset keys; an empty list still unbinds', async () => {
+  const { resolveKeymap: resolve } = await import('../../src/keymap_core');
+  const km = resolve('classic', { home: [5], palette: [null, 3], config: [] } as never);
+  assert.equal(matchShortcut(km, 'F1'), 'home');
+  assert.deepEqual(km.config, []);
+});

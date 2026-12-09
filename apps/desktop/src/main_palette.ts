@@ -683,7 +683,7 @@ function buildV11PaletteActions(): PaletteActionItem[] {
       id: `v11:layout:${l.name}`,
       category: cat,
       title: `Restore layout: ${l.name}`,
-      subtitle: `${l.layout.tabs.length} tab(s) · saved ${new Date(l.savedAt).toLocaleDateString()}`,
+      subtitle: `${l.layout.tabs.length} tab(s) · ${l.savedAt > 0 ? `saved ${new Date(l.savedAt).toLocaleDateString()}` : 'save date unknown'}`,
       keywords: `layout restore ${l.name.toLowerCase()}`,
       iconName: 'split',
       onExecute: () => shell.applyNamedLayoutNow(l.name),
