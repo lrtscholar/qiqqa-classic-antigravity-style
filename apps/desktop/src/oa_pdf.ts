@@ -40,16 +40,67 @@ export function isLocalNetworkUrl(href: string): boolean {
   }
   if (host.startsWith('[')) host = host.slice(1, -1);
   if (host === 'localhost' || /\.(localhost|local|internal|lan|home\.arpa|intranet)$/.test(host)) return true;
-  if (!host.includes('.') && !host.includes(':')) return true;
-  const v4 = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
-  }
   if (host.includes(':')) {
-    return host === '::' || host === '::1' || /^f[cd]/.test(host) || /^fe[89ab]/.test(host) || host.startsWith('::ffff:');
+    const seg = expandV6(host);
+    return !seg || isReservedV6(seg);
   }
-  return false;
+  if (!host.includes('.')) return true;
+  const v4 = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  return v4 ? isReservedV4([1, 2, 3, 4].map((i) => Number(v4[i]))) : false;
+}
+
+/** The same reserved IPv4 ranges the desktop download refuses (folio-citations oa_pdf.rs). */
+function isReservedV4([a, b, c]: number[]): boolean {
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127) || // shared address space
+    (a === 192 && b === 0 && c === 0) || // protocol assignments
+    (a === 192 && b === 0 && c === 2) || // documentation
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113) ||
+    (a === 192 && b === 88 && c === 99) || // 6to4 relay anycast
+    (a === 198 && (b === 18 || b === 19)) || // benchmarking
+    a >= 224 // multicast, reserved and broadcast
+  );
+}
+
+/** An IPv6 literal as eight 16-bit groups (URL parsing has already validated and compressed it). */
+function expandV6(host: string): number[] | null {
+  let h = host;
+  const dotted = h.match(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (dotted) {
+    const [a, b, c, d] = [1, 2, 3, 4].map((i) => Number(dotted[i]));
+    h = `${h.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, tail] = h.split('::');
+  const parse = (part: string | undefined) => (part ? part.split(':').map((x) => parseInt(x, 16)) : []);
+  const front = parse(head);
+  const back = parse(tail);
+  const fill = h.includes('::') ? 8 - front.length - back.length : 0;
+  const seg = [...front, ...new Array(Math.max(0, fill)).fill(0), ...back];
+  return seg.length === 8 && seg.every((x) => Number.isInteger(x) && x >= 0 && x <= 0xffff) ? seg : null;
+}
+
+/** The same reserved IPv6 ranges the desktop download refuses. */
+function isReservedV6(s: number[]): boolean {
+  const v4 = [s[6] >> 8, s[6] & 0xff, s[7] >> 8, s[7] & 0xff];
+  if (s.slice(0, 5).every((x) => x === 0) && s[5] === 0xffff) return isReservedV4(v4); // IPv4-mapped
+  return (
+    s.slice(0, 6).every((x) => x === 0) || // ::, ::1 and IPv4-compatible ::/96 ([::127.0.0.1])
+    (s[0] & 0xfe00) === 0xfc00 || // unique local
+    (s[0] & 0xffc0) === 0xfe80 || // link local
+    (s[0] & 0xffc0) === 0xfec0 || // site local
+    (s[0] & 0xff00) === 0xff00 || // multicast
+    (s[0] === 0x2001 && s[1] === 0x0db8) || // documentation
+    (s[0] === 0x2001 && s[1] === 0) || // Teredo
+    s[0] === 0x2002 || // 6to4
+    (s[0] === 0x64 && s[1] === 0xff9b) // NAT64
+  );
 }
 
 /** Reads a response body up to `cap` bytes; null when it is larger. */
@@ -82,6 +133,61 @@ async function readCapped(resp: Response, cap: number): Promise<Uint8Array | nul
   return out;
 }
 
+/** Redirects followed before giving up, as on desktop. */
+const MAX_REDIRECTS = 8;
+
+/** Refuses a hop to the local network or from https down to plain http. */
+function checkHop(from: string, to: string): { ok: true } | { ok: false; reason: string } {
+  if (isLocalNetworkUrl(to)) return { ok: false, reason: 'the link redirected to this computer or the local network, so it was not fetched' };
+  if (from.startsWith('https:') && to.startsWith('http:')) return { ok: false, reason: 'the link redirected from https to plain http, so it was not fetched' };
+  return { ok: true };
+}
+
+/**
+ * Fetches `href`, following redirects one hop at a time and checking each target. Browsers hide
+ * the target of a cross-site redirect from the page (an "opaque redirect"); for that hop only the
+ * browser follows it, under its own private-network rules, and the address it ended at is checked
+ * before any byte is used.
+ */
+async function followCheckedRedirects(
+  href: string,
+  fetchImpl: typeof fetch,
+  signal: AbortSignal
+): Promise<{ ok: true; resp: Response } | { ok: false; reason: string }> {
+  const init = (redirect: RequestRedirect): RequestInit => ({ signal, credentials: 'omit', redirect, headers: { Accept: 'application/pdf,*/*;q=0.5' } });
+  let current = href;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const resp = await fetchImpl(current, init('manual'));
+    if (resp.type === 'opaqueredirect') {
+      const followed = await fetchImpl(current, init('follow'));
+      const landed = followed.url || current;
+      const check = checkHop(current, landed);
+      if (!check.ok) {
+        void followed.body?.cancel(); // not used; a failed cancel changes nothing
+        return check;
+      }
+      return { ok: true, resp: followed };
+    }
+    if (resp.status >= 300 && resp.status < 400) {
+      const loc = resp.headers.get('location');
+      if (!loc) return { ok: false, reason: `the site answered HTTP ${resp.status} without a target` };
+      let next: string;
+      try {
+        next = new URL(loc, current).href;
+      } catch {
+        return { ok: false, reason: 'the link redirected to a malformed address' };
+      }
+      if (!externalHttpUrl(next)) return { ok: false, reason: 'the link redirected to something other than an http(s) address' };
+      const check = checkHop(current, next);
+      if (!check.ok) return check;
+      current = next;
+      continue;
+    }
+    return { ok: true, resp };
+  }
+  return { ok: false, reason: `the link redirected more than ${MAX_REDIRECTS} times` };
+}
+
 /**
  * Browser build: downloads the PDF in the page. Many hosts do not allow other web pages to
  * download their files (no CORS header); that comes back as a plain reason, never as a PDF.
@@ -95,7 +201,9 @@ export async function downloadOaPdfInBrowser(url: string, fetchImpl: typeof fetc
   try {
     let resp: Response;
     try {
-      resp = await fetchImpl(href, { signal: ctl.signal, credentials: 'omit', redirect: 'follow', headers: { Accept: 'application/pdf,*/*;q=0.5' } });
+      const hop = await followCheckedRedirects(href, fetchImpl, ctl.signal);
+      if (!hop.ok) return hop;
+      resp = hop.resp;
     } catch (err) {
       if (ctl.signal.aborted) return { ok: false, reason: `the download took longer than ${Math.round(timeoutMs / 1000)} s` };
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return { ok: false, reason: 'you are offline' };

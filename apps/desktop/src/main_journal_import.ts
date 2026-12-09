@@ -10,13 +10,20 @@ import type { DocRecord, NativeDocumentDto } from './bridge';
 import type { JournalWorkItemDto } from './journal_alerts';
 import { shell } from './app_shell';
 import { downloadOaPdfInBrowser, oaPdfFileName } from './oa_pdf';
-import { describeBatch, emptyOutcome, makeInFlightGuard, runInTurn, workKey, type JournalAddOutcome, type PdfOutcome } from './main_journal_import_core';
+import { browserAttachRefusal, describeBatch, emptyOutcome, makeInFlightGuard, outcomeAfterError, settleRecordSave, runInTurn, workKey, type JournalAddOutcome, type PdfOutcome } from './main_journal_import_core';
 
 export { describeBatch, type JournalAddOutcome, type PdfOutcome };
 
 const inFlight = makeInFlightGuard();
 
 const short = (t: string) => t.slice(0, 42);
+
+/** The library record for an article: same DOI, or same title when it has none. */
+function findInLibrary(work: JournalWorkItemDto): DocRecord | undefined {
+  const doi = (work.doi || '').trim().toLowerCase();
+  const titleKey = work.title.trim().toLowerCase();
+  return state.docs.find((d) => (doi ? (d.doi ?? '').toLowerCase() === doi : d.title.trim().toLowerCase() === titleKey));
+}
 
 /**
  * Adds one article. Missing fields stay missing: no placeholder DOI, year or venue is ever
@@ -25,8 +32,7 @@ const short = (t: string) => t.slice(0, 42);
 export async function addJournalWork(work: JournalWorkItemDto, opts: { quiet?: boolean } = {}): Promise<JournalAddOutcome> {
   const out = emptyOutcome();
   const doi = (work.doi || '').trim() || null;
-  const titleKey = work.title.trim().toLowerCase();
-  const existing = state.docs.find((d) => (doi ? (d.doi ?? '').toLowerCase() === doi.toLowerCase() : d.title.trim().toLowerCase() === titleKey));
+  const existing = findInLibrary(work);
   if (existing && !inFlight.has(workKey(work))) {
     if (!opts.quiet) shell.openDocInReader(existing.id);
     return { ...out, added: true, existed: true };
@@ -119,6 +125,11 @@ async function addNew(work: JournalWorkItemDto, doi: string | null, opts: { quie
     const r = desktop ? await attachOnDesktop(id, oaUrl, work.citekey) : await attachInBrowser(id, oaUrl);
     out.pdf = r.pdf;
     out.reason = r.reason;
+    if (!desktop && out.recordNotSaved && !settleRecordSave(out).recordNotSaved) {
+      // The PDF's save stored the record too, so it is saved after all.
+      delete out.recordNotSaved;
+      browserNote = '';
+    }
     pdfNote =
       r.pdf === 'attached'
         ? desktop
@@ -155,11 +166,8 @@ async function attachInBrowser(docId: string, url: string): Promise<{ pdf: PdfOu
   const r = await downloadOaPdfInBrowser(url);
   if (!r.ok) return { pdf: 'failed', reason: r.reason };
   const doc = state.docs.find((d) => d.id === docId);
-  if (!doc) return { pdf: 'failed', reason: 'the record was removed while the PDF downloaded' };
-  // The user may have attached a file by hand while this downloaded: theirs wins.
-  if (doc.doc_kind !== 'vanilla' || doc.localPdfBytes || doc.browserStoredPdf) {
-    return { pdf: 'failed', reason: 'a file was attached meanwhile; the open-access PDF was not attached' };
-  }
+  const refused = browserAttachRefusal(doc);
+  if (refused || !doc) return { pdf: 'failed', reason: refused ?? '' };
   doc.doc_kind = 'pdf';
   doc.localPdfBytes = r.bytes;
   doc.browserStoredPdf = false;
@@ -177,7 +185,7 @@ export async function importJournalWorksInTurn(works: JournalWorkItemDto[]): Pro
   const results = await runInTurn(
     works,
     (w) => addJournalWork(w, { quiet: true }),
-    (_w, err) => ({ ...emptyOutcome(), reason: err instanceof Error ? err.message : String(err) }),
+    (w, err) => outcomeAfterError(err, findInLibrary(w) !== undefined, !!(w.oa_url || '').trim()),
     (i, w) => setToast(`Adding ${i + 1} of ${works.length}: "${short(w.title)}"…`)
   );
   setToast(describeBatch(results));

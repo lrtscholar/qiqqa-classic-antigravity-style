@@ -79,3 +79,47 @@ test('the browser never fetches links on this computer or the local network', as
   }
   for (const url of ['https://arxiv.org/pdf/2101.00001', 'https://8.8.8.8/x.pdf', 'https://[2606:4700::1111]/x.pdf']) assert.ok(!isLocalNetworkUrl(url), url);
 });
+
+test('the browser checks every redirect hop and refuses the same reserved addresses as desktop', async () => {
+  for (const url of ['http://[::127.0.0.1]/a.pdf', 'http://[fec0::1]/a.pdf', 'http://[64:ff9b::a00:1]/a.pdf', 'http://[2002:c0a8:101::1]/a.pdf', 'http://[2001:0:4136:e378::1]/a.pdf', 'http://[::ffff:10.0.0.1]/a.pdf', 'http://192.0.0.8/a.pdf', 'http://198.18.0.1/a.pdf', 'http://198.19.255.1/a.pdf', 'http://192.88.99.1/a.pdf'])
+    assert.ok(isLocalNetworkUrl(url), url);
+  assert.ok(!isLocalNetworkUrl('http://[::ffff:8.8.8.8]/a.pdf'));
+
+  const hops: string[] = [];
+  const site = (map: Record<string, Response | (() => Response)>) =>
+    (async (input: RequestInfo | URL) => {
+      const u = String(input);
+      hops.push(u);
+      const r = map[u];
+      return typeof r === 'function' ? r() : (r ?? new Response('', { status: 404 }));
+    }) as unknown as typeof fetch;
+  const redirect = (to: string) => new Response(null, { status: 302, headers: { location: to } });
+  const pdf = () => new Response(enc('%PDF-1.7\n%%EOF'), { status: 200 });
+
+  const ok = await downloadOaPdfInBrowser('https://a.example.org/p', site({ 'https://a.example.org/p': redirect('/q?x=1'), 'https://a.example.org/q?x=1': redirect('https://cdn.example.net/p.pdf'), 'https://cdn.example.net/p.pdf': pdf }));
+  assert.ok(ok.ok);
+  assert.deepEqual(hops, ['https://a.example.org/p', 'https://a.example.org/q?x=1', 'https://cdn.example.net/p.pdf']);
+
+  hops.length = 0;
+  const local = await downloadOaPdfInBrowser('https://a.example.org/p', site({ 'https://a.example.org/p': redirect('http://192.168.1.1/admin') }));
+  assert.ok(!local.ok && /redirected to this computer or the local network/.test(local.reason));
+  assert.deepEqual(hops, ['https://a.example.org/p'], 'the local address is never requested');
+
+  const down = await downloadOaPdfInBrowser('https://a.example.org/p', site({ 'https://a.example.org/p': redirect('http://a.example.org/p.pdf') }));
+  assert.ok(!down.ok && /https to plain http/.test(down.reason));
+
+  const loop = await downloadOaPdfInBrowser('https://a.example.org/p', site({ 'https://a.example.org/p': () => redirect('/p') }));
+  assert.ok(!loop.ok && /more than 8 times/.test(loop.reason));
+});
+
+test('a cross-site redirect the browser hides is checked where it ended', async () => {
+  const opaque = () => Object.defineProperty(new Response(null, { status: 200 }), 'type', { value: 'opaqueredirect' });
+  const landed = (url: string, body: Uint8Array) => Object.defineProperty(new Response(body, { status: 200 }), 'url', { value: url });
+  const fetchVia = (endUrl: string) =>
+    (async (_u: RequestInfo | URL, init?: RequestInit) => (init?.redirect === 'manual' ? opaque() : landed(endUrl, enc('%PDF-1.7\n%%EOF')))) as unknown as typeof fetch;
+  assert.ok((await downloadOaPdfInBrowser('https://a.example.org/p', fetchVia('https://cdn.example.net/p.pdf'))).ok);
+  const local = await downloadOaPdfInBrowser('https://a.example.org/p', fetchVia('http://10.0.0.7/p.pdf'));
+  assert.ok(!local.ok && /local network/.test(local.reason));
+  const down = await downloadOaPdfInBrowser('https://a.example.org/p', fetchVia('http://cdn.example.net/p.pdf'));
+  assert.ok(!down.ok && /plain http/.test(down.reason));
+});
