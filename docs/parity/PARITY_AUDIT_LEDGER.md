@@ -118,9 +118,9 @@ Benchmarks: BrowZine, ResearchRabbit, Semantic Scholar Feeds, Google Scholar Ale
 | Triage hotkeys J/K S I X C + dismissed state | PARITY | `journal_triage.ts:130` (J/K S I X C O), dismissed list + restore | | PASS (PR 21 @6184a33) |
 | Author watchlist | PARITY | `journal_alerts_view.ts:202`, per-watchlist new counts (`journal_radar.ts`) | | PASS (PR 21 @6184a33) |
 | Keyword watchlist alerts / new badge | PARITY | `journal_triage.ts` (New since last visit, `folio_journal_seen_v1`) | | PASS (PR 21 @6184a33) |
-| OA PDF 1-click fetch into library | PARTIAL | `journal_triage.ts:82` (1-click open-access PDF link per card); `open_discovery.ts:194` | download + attach into the record in one step | OPEN |
+| OA PDF 1-click fetch into library | PARITY | `main_journal_import.ts` (record saved first, in-flight guard, batch one at a time with a summary); desktop `folio_citations::fetch_open_access_pdf` (public hosts only at connect time, redirects re-checked, 36 MB, %PDF, native-tls); browser `oa_pdf.ts` into IndexedDB; a hand-attached file is never replaced | | PASS (PR 42 r4 @da5a58a) |
 | Relevance vs library | PARITY | `journal_pool_filter.ts` (library facts keyed on a DOI fingerprint) | | PASS (PR 21 @6184a33) |
-| Saved filter views (full state) | PARITY | `journal_saved_views.ts` (field/journal, search, rank, status, year, citations, sort; own new counts); `journal_saved_views.test.ts`, `e2e/journal_radar.spec.ts` | | PENDING (PR 43: views checked on load and for counts, `sanitizeView`) |
+| Saved filter views (full state) | PARITY | `journal_saved_views.ts` (field/journal, search, rank, status, year, citations, sort; own new counts); `journal_saved_views.test.ts`, `e2e/journal_radar.spec.ts` | | PASS (final r2, PR 43) |
 | 7-day digest MD/BibTeX | PARITY | `journal_radar.ts:94` (true 7-day window, .md + .bib) | | PASS (PR 21 @6184a33) |
 
 ## Domain 5 — 3D shelf, topic islands, citation galaxy
@@ -132,7 +132,7 @@ Benchmarks: Classic Qiqqa, Litmaps, Connected Papers, ResearchRabbit, VOSviewer,
 | Topic islands, contours, zoom/pan | PARITY | `shelf3d_landscape.ts:254-623` | | PASS (PR 21 @6184a33) |
 | Timeline replay | PARITY | `galaxy_view.ts:619-645` | | PASS (PR 21 @6184a33) |
 | 5 network modes on real references | PARITY | `citation_refs.ts` (OpenAlex referenced_works, cached `folio_citation_refs_v1`) feeding `galaxy_engine.ts` coupling/co-citation | | PASS (PR 21 @6184a33) |
-| Intent badges supporting/contrasting/mentioning | PARTIAL | `galaxy_view.ts:350` (manual) | mentioning + classification | FAIL |
+| Intent badges supporting/contrasting/mentioning | PARITY | `citation_intent.ts` (cue phrases in author-year citing sentences, reference list cut, negation), `galaxy_view_intent.ts` ("Suggest type from PDF", labelled a guess, suggested vs user source, every type editable) | numbered citations get no suggestion | PASS (PR 42 r4 @da5a58a) |
 | PageRank / betweenness / shortest path | PARITY | `galaxy_engine.ts:254,300,406` | | PASS (PR 21 @6184a33) |
 | Multi-seed snowballing (refs + citations) | PARITY | `citation_refs.ts:110` `snowballViaOpenAlex`, ranked by seeds linked (`citation_refs_core.ts:126`) | | PASS (PR 21 @6184a33) |
 | Legend, label de-overlap | PARITY | `galaxy_view_timeline.ts:171,243` | | PASS (PR 21 @6184a33) |
@@ -219,7 +219,7 @@ Benchmarks: Linear, Raycast, VS Code, Looseleaf, Classic Qiqqa, Freedom/Forest. 
 | Capability | Status | Evidence | Gap | Judge |
 |---|---|---|---|---|
 | Event bus, vault covers all `folio_*` keys (registry test) | PARITY | `studio_vault_core.ts`, `tests/unit/home_v2.test.ts` | | PASS (PR 25 @f6fec63) |
-| Toolbar modes, pinner, shortcut presets + conflicts, named layouts, floating sidebars | PARITY | `ui_customization*.ts`, `keymap_core.ts`, `adaptive_sidebar_stage.ts` (floating sidebars); damaged overrides/layouts are dropped on load (`sanitizeKeymapOverrides`, `sanitizeNamedLayouts`) | | PENDING (PR 43) |
+| Toolbar modes, pinner, shortcut presets + conflicts, named layouts, floating sidebars | PARITY | `ui_customization*.ts`, `keymap_core.ts`, `adaptive_sidebar_stage.ts` (floating sidebars); damaged overrides/layouts are dropped on load (`sanitizeKeymapOverrides`, `sanitizeNamedLayouts`) | | PASS (final r2, PR 43) |
 | Theme Gallery: 198 gallery + 40 curated themes, 24 skins, AA (hc-* AAA), Looseleaf default | SURPASSED | `theme_gallery.ts`, `theme_skin.ts`, `theme_picker.ts`, `theme_skins.css` | | PASS (PR 23 @2983d03) |
 | Home cards drag reorder + resize (4/6/8/12) | PARITY | `home_card_drag.ts`, `home_card_layout.ts` | | PASS (PR 25 @f6fec63) |
 | Distraction Parking Lot | PARITY | `focus_productivity.ts`, `home_hub_panels.ts` | | PASS (PR 25 @f6fec63) |
@@ -234,8 +234,9 @@ Benchmarks: Linear, Raycast, VS Code, Looseleaf, Classic Qiqqa, Freedom/Forest. 
 | 0 | 2026-12-08 | Baseline inventory (4 read-only auditors) | 0/11 domains pass; blockers listed above |
 | 1–10 | 2026-12-08 | Independent judge per lane PR (every category ≥ 9.5, no blockers) | PASS: D1 (PR 22, r10), D2 (PR 28, r6), D3 (PR 26, r5), D6 (PR 29), D7+D8 (PR 27), D9+D10 (PR 24), D11 Home (PR 25), D11 themes (PR 23, r4 + green CI) |
 | 11–16 | 2026-12-08 | Domains 4 + 5 + X1 (PR 21) | r1–r5 FAIL (false "saved" toast; PDF/notice DOIs adopted; stale pool index; keystrokes > 1 ms; 40–70 ms index block). r6 PASS at 6184a33: A 9.5, B 9.5, C 9.5, D 9.6, E 9.6, F 9.5, G 9.6 |
-| 17–19 | 2026-12-09 | PR 42 (lane C follow-up: OA PDF attach, intent suggestions) | r1 FAIL (DNS rebinding, duplicate adds, batch hid failures); r2 FAIL (ureq https panicked: no TLS provider); r3 9.3–9.6 (hand-attached PDF could be replaced; browser batch hid unsaved records) |
+| 17–19 | 2026-12-09 | PR 42 (lane C follow-up: OA PDF attach, intent suggestions) | r1 FAIL (DNS rebinding, duplicate adds, batch hid failures); r2 FAIL (ureq https panicked: no TLS provider); r3 9.3–9.6 (hand-attached PDF could be replaced; browser batch hid unsaved records); r4 PASS at da5a58a: A 9.6, B 9.5, C 9.6, D 9.5, E 9.6, F 9.5, G 9.6 |
 | F1 | 2026-12-09 | Final judge on release/v2.0 @ e79b30c: gates (cargo fmt/clippy/test 196, tsc, unit 561, build, e2e 106 runs) all green | FAIL on 2 blockers: unchecked saved views in preset counts; damaged keymap overrides could disable every shortcut incl. F1. Fixed in PR 43 |
+| F2 | 2026-12-09 | Final judge on PR 43 (eaadad1) over release/v2.0: tsc, unit 566, build, e2e 21/21 | PASS: A 9.5, B 9.7, C 9.5, D 9.5, E 9.7, F 9.5, G 9.6; its two should-fix notes (all-damaged shortcut list, null layout tabs) fixed in 06f9c38 |
 
 ## Work split (parallel threads, PRs into `release/v2.0`)
 
