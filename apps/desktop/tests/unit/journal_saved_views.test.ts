@@ -123,3 +123,41 @@ test('saving a view from a preset keeps its keyword and single journal, and an o
   assert.ok(!viewIsOpen(open, saved, []));
   assert.ok(!viewIsOpen(open, preset.kind === 'view' ? { ...preset, kind: 'keyword' } : preset, []));
 });
+
+test('opening a journal or keyword preset clears a venue picked earlier, on every path', async () => {
+  const { openFilterPreset } = await import('../../src/journal_saved_views');
+  const st = state({ activeFieldId: 'abdc_mgmt', selectedJournalIssn: '0363-7425', subView: 'directory' } as never);
+  openFilterPreset(st, 'k');
+  assert.equal(st.activeFieldId, 'saved_alerts');
+  assert.equal(st.activeAlertId, 'k');
+  assert.equal(st.selectedJournalIssn, '', 'the venue buttons are hidden in a preset, so the venue goes');
+  assert.equal(st.subView, 'stream');
+});
+
+test('one preset at most is marked open', async () => {
+  const { openPresetId } = await import('../../src/journal_saved_views');
+  const open = state({ sortBy: 'rank' });
+  const a = newViewPreset(open, 'Same', 1);
+  const b = { ...newViewPreset(open, 'Same', 2), id: 'b' };
+  const k = { id: 'k', label: 'K', kind: 'keyword' as const, issns: [], query: 'x', createdAtMs: 1 };
+  open.savedAlerts = [a, b, k];
+  assert.equal(openPresetId(open, []), a.id, 'two identical views: only the first');
+  open.activeFieldId = 'saved_alerts';
+  open.activeAlertId = 'k';
+  assert.equal(openPresetId(open, []), 'k', 'the preset in use wins over a matching view');
+  open.activeAlertId = 'gone';
+  assert.equal(openPresetId(open, []), null, 'a preset that no longer exists marks nothing');
+});
+
+test('deleting the preset in use opens the next one, or all fields when none is left', async () => {
+  const { removePreset } = await import('../../src/journal_saved_views');
+  const p = (id: string, kind: 'journal' | 'keyword' | 'view' = 'keyword') => ({ id, label: id, kind, issns: [], createdAtMs: 1 });
+  const st = state({ activeFieldId: 'saved_alerts', activeAlertId: 'a', savedAlerts: [p('v', 'view'), p('a'), p('b', 'journal')] } as never);
+  removePreset(st, 'a');
+  assert.deepEqual(st.savedAlerts.map((x) => x.id), ['v', 'b']);
+  assert.equal(st.activeAlertId, 'b', 'the next journal or keyword preset opens; a view is not one');
+  removePreset(st, 'v');
+  assert.equal(st.activeAlertId, 'b', 'deleting another preset leaves the open one alone');
+  removePreset(st, 'b');
+  assert.equal(st.activeFieldId, 'ALL_FIELDS');
+});

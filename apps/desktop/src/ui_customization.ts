@@ -627,7 +627,7 @@ export function openCustomizeWorkspaceDialog(ctx: CustomizeCtx, initialTab: Cust
           const { chords, unreadable } = parseChordList(inp.value);
           if (unreadable.length > 0) {
             // Binding only the readable part could hand an action a key the user never meant (a bare F1).
-            ctx.onToast(`Shortcuts not changed: "${unreadable[0]}" is not a key combination (for example Ctrl+Shift+F1).`);
+            ctx.onToast(`Shortcuts not changed: "${unreadable[0]}" is not a complete key combination. Join the keys of one shortcut with + (Ctrl+Shift+K) and separate shortcuts with a comma.`);
             h.rerender();
             return;
           }

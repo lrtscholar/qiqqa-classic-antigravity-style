@@ -15,7 +15,7 @@ import { filterDownloadedPoolSync } from './journal_pool_filter';
 import { enrichPoolItem } from './journal_pool_state';
 import type { JournalAlertsUiState, JournalWatchCallbacks } from './journal_alerts';
 import type { JournalAlertsPersistedState, SavedJournalAlert } from './journal_catalog';
-import { viewIsOpen } from './journal_saved_views';
+import { openPresetId } from './journal_saved_views';
 
 /** Renders the Journal Alerts tab into container and returns the filtered article list it shows. */
 export function renderJournalAlertsView({
@@ -33,10 +33,9 @@ export function renderJournalAlertsView({
 }): JournalWorkItemDto[] {
   const filtered = filterDownloadedPoolSync(st, cb.docs);
   const fieldIds = RESEARCH_FIELDS.map((f) => f.id);
-  // One preset at most is marked open: the first that matches, even when two saved views are identical.
-  const openPresetId =
-    st.savedAlerts.find((al) => (st.activeFieldId === 'saved_alerts' && st.activeAlertId === al.id) || viewIsOpen(st, al, fieldIds))?.id ?? null;
-  const presetIsOpen = (al: SavedJournalAlert) => al.id === openPresetId;
+  // One preset at most is marked open, even when two saved views are identical.
+  const openId = openPresetId(st, fieldIds);
+  const presetIsOpen = (al: SavedJournalAlert) => al.id === openId;
   const readSet = new Set(st.readDois.map((d) => d.toLowerCase()));
   const starSet = new Set(st.starredDois.map((d) => d.toLowerCase()));
   const watchedLower = st.watchedAuthors.map((w) => w.toLowerCase());

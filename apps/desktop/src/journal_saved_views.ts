@@ -32,6 +32,32 @@ export function viewIsOpen(st: JournalAlertsPersistedState, al: SavedJournalAler
   return JSON.stringify(captureView(st)) === JSON.stringify(sanitizeView(al.view, knownFieldIds));
 }
 
+/** The one preset marked open: the preset in use, or else the first saved view matching the filters. */
+export function openPresetId(st: JournalAlertsPersistedState, knownFieldIds: readonly string[]): string | null {
+  if (st.activeFieldId === 'saved_alerts') return st.savedAlerts.some((a) => a.id === st.activeAlertId) ? st.activeAlertId : null;
+  return st.savedAlerts.find((al) => viewIsOpen(st, al, knownFieldIds))?.id ?? null;
+}
+
+/**
+ * Opens a journal or keyword preset. The venue buttons are hidden inside a preset, so a venue picked
+ * earlier is cleared: it would otherwise narrow the list (and the pool sync) where nobody can see it.
+ */
+export function openFilterPreset(st: JournalAlertsPersistedState, id: string): void {
+  st.activeFieldId = 'saved_alerts';
+  st.activeAlertId = id;
+  st.selectedJournalIssn = '';
+  st.subView = 'stream';
+}
+
+/** Deletes a preset. When it was the one in use, the next preset opens, or all fields when none is left. */
+export function removePreset(st: JournalAlertsPersistedState, id: string): void {
+  st.savedAlerts = st.savedAlerts.filter((a) => a.id !== id);
+  if (st.activeFieldId !== 'saved_alerts' || st.activeAlertId !== id) return;
+  const next = st.savedAlerts.find((a) => a.kind !== 'view');
+  if (next) openFilterPreset(st, next.id);
+  else st.activeFieldId = 'ALL_FIELDS';
+}
+
 /** A short label naming what the view filters on. */
 export function describeView(v: SavedPoolView, fieldLabel: (id: string) => string): string {
   const parts: string[] = [];
