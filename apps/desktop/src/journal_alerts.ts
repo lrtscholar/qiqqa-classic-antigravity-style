@@ -5,12 +5,10 @@
 // among already-downloaded articles & references!
 
 import type { DocRecord } from './bridge';
-import { type JournalAlertsPersistedState, type JournalWorkItemDto, RESEARCH_FIELDS } from './journal_catalog';
-import { sanitizeView } from './journal_saved_views';
+import { type JournalWorkItemDto, RESEARCH_FIELDS } from './journal_catalog';
 import { journalStateForEditing } from './journal_pool_state';
-import { filterDownloadedPoolSync } from './journal_pool_filter';
 import { warmPoolIndex } from './journal_pool_index';
-import { watchlistNewCounts } from './journal_radar';
+import { presetNewCounter } from './journal_preset_counts';
 import { enhanceJournalStream, visitBoundary } from './journal_triage';
 import { wireJournalAlerts } from './journal_alerts_wiring';
 import { renderJournalAlertsView } from './journal_alerts_view';
@@ -47,6 +45,9 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
   const ui: JournalAlertsUiState = { syncingNow: false, draftAlertInput: '', draftAuthorWatch: '', dirSearch: '' };
 
   const fieldIds = RESEARCH_FIELDS.map((f) => f.id);
+  // "New" counts per saved preset, by each preset's own definition (see journal_preset_counts.ts).
+  const countPresets = presetNewCounter(fieldIds);
+  const presetNewCounts = (since: number): Record<string, number> => countPresets(st, cb.docs, since);
   const renderInstant = () => {
     const filtered = renderJournalAlertsView({ cb, container, selectedBatchDois, st, ui });
 
@@ -56,28 +57,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
       enhanceJournalStream(container, {
         items: st.localPool,
         st,
-        watchlistNew: watchlistNewCounts(
-          st,
-          (id) => {
-            const saved = st.savedAlerts.find((a) => a.id === id)?.view;
-            // A saved view counts what its own filters match (checked, as when it is opened); other presets
-            // narrow by journal or keyword.
-            const v = saved ? sanitizeView(saved, fieldIds) : null;
-            return v
-              ? filterDownloadedPoolSync(st, cb.docs, {
-                  fieldId: v.fieldId as JournalAlertsPersistedState['activeFieldId'],
-                  issn: v.issn,
-                  query: v.query,
-                  rankFilter: v.rankFilter,
-                  statusFilter: v.statusFilter,
-                  yearMin: v.yearMinFilter,
-                  minCitations: v.minCitationsFilter,
-                  sortBy: v.sortBy,
-                })
-              : filterDownloadedPoolSync({ ...st, activeAlertId: id }, cb.docs, { fieldId: 'saved_alerts' });
-          },
-          since
-        ),
+        watchlistNew: presetNewCounts(since),
       });
     }
   };

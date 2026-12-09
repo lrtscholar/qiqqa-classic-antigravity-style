@@ -227,9 +227,15 @@ export function isBareChord(chord: string): boolean {
 
 export type KeymapOverrides = Partial<Record<ShortcutActionId, string[]>>;
 
-/** A typed list of chords ("Ctrl+,, Shift+F1"): a comma right after "+" is the key itself, not a separator. */
+/**
+ * A typed list of chords ("Ctrl+,, Shift+F1"): a comma right after "+" is the key itself, not a separator,
+ * and a new chord can also start after a space ("Ctrl+, Ctrl+K", "F2 Shift+F1").
+ */
 export function splitChordList(text: string): string[] {
-  return text.split(/(?<!\+),\s*/).map((x) => normalizeChord(x.trim())).filter(Boolean);
+  return text
+    .split(/(?<!\+\s*),\s*|(?<![+\s])\s+(?=(?:ctrl|control|cmd|command|meta|mod|alt|option|opt|shift)\s*\+|f\d{1,2}\b)/i)
+    .map((x) => normalizeChord(x.trim()))
+    .filter(Boolean);
 }
 
 /**

@@ -104,3 +104,22 @@ test('saved presets from disk drop broken entries and check each view', () => {
   assert.equal(out[1].view?.sortBy, 'rank');
   assert.equal(out[1].view?.issn, '');
 });
+
+test('saving a view from a preset keeps its keyword and single journal, and an open view is recognised', async () => {
+  const { viewIsOpen } = await import('../../src/journal_saved_views');
+  const st = state({
+    activeFieldId: 'saved_alerts',
+    activeAlertId: 'k',
+    savedAlerts: [{ id: 'k', label: 'AMR trust', kind: 'keyword', issns: ['0363-7425'], query: 'trust', createdAtMs: 1 }],
+  } as never);
+  const v = captureView(st);
+  assert.equal(v.issn, '0363-7425');
+  assert.equal(v.query, 'trust');
+  const preset = newViewPreset(st, 'v', 2);
+  const open = state({ sortBy: 'rank' });
+  const saved = { ...newViewPreset(open, 'v', 3) };
+  assert.ok(viewIsOpen(open, saved, []));
+  open.sortBy = 'published';
+  assert.ok(!viewIsOpen(open, saved, []));
+  assert.ok(!viewIsOpen(open, preset.kind === 'view' ? { ...preset, kind: 'keyword' } : preset, []));
+});
