@@ -9,7 +9,8 @@ import {
   findKeymapConflicts,
   formatChordsForDisplay,
   KEYMAP_PRESETS,
-  splitChordList,
+  formatChordList,
+  parseChordList,
   resolveKeymap,
   SHORTCUT_ACTIONS,
   type Keymap,
@@ -560,7 +561,7 @@ export function openCustomizeWorkspaceDialog(ctx: CustomizeCtx, initialTab: Cust
                 const conflicting = conflicts.some((cf) => cf.actions.includes(a.id));
                 return `<tr>
                   <td>${escapeHtml(a.label)} <span class="is-8159b37">${escapeHtml(a.group)}</span></td>
-                  <td><input aria-label="Shortcuts for ${escapeHtml(a.label)}" data-key-input="${a.id}" value="${escapeHtml(km[a.id].join(', '))}" style="width:100%;padding:3px;border:1px solid ${conflicting ? 'var(--accent-danger)' : 'var(--q-veryverydark)'};border-radius:3px;background:var(--q-surface);color:var(--q-text);" />${conflicting ? '<span class="sr-only">conflict</span>' : ''}</td>
+                  <td><input aria-label="Shortcuts for ${escapeHtml(a.label)}" data-key-input="${a.id}" value="${escapeHtml(formatChordList(km[a.id]))}" style="width:100%;padding:3px;border:1px solid ${conflicting ? 'var(--accent-danger)' : 'var(--q-veryverydark)'};border-radius:3px;background:var(--q-surface);color:var(--q-text);" />${conflicting ? '<span class="sr-only">conflict</span>' : ''}</td>
                   <td><button class="aug-small-btn ${recording === a.id ? 'primary' : ''}" data-key-record="${a.id}">${recording === a.id ? 'Press keys…' : 'Record'}</button></td>
                 </tr>`;
               }).join('')}
@@ -624,7 +625,13 @@ export function openCustomizeWorkspaceDialog(ctx: CustomizeCtx, initialTab: Cust
       body.querySelectorAll<HTMLInputElement>('[data-key-input]').forEach((inp) =>
         inp.addEventListener('change', () => {
           const id = inp.dataset.keyInput as ShortcutActionId;
-          const chords = splitChordList(inp.value);
+          const { chords, unreadable } = parseChordList(inp.value);
+          if (unreadable.length > 0) {
+            // Binding only the readable part could hand an action a key the user never meant (a bare F1).
+            ctx.onToast(`Shortcuts not changed: "${unreadable[0]}" is not a complete key combination. Join the keys of one shortcut with + (Ctrl+Shift+K) and separate shortcuts with a comma.`);
+            h.rerender();
+            return;
+          }
           const cur = loadUiCustomization();
           commit({ ...cur, keymapOverrides: { ...cur.keymapOverrides, [id]: chords } }, h);
         })

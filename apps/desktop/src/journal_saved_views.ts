@@ -32,6 +32,47 @@ export function viewIsOpen(st: JournalAlertsPersistedState, al: SavedJournalAler
   return JSON.stringify(captureView(st)) === JSON.stringify(sanitizeView(al.view, knownFieldIds));
 }
 
+/**
+ * The preset filtering the list in preset mode: the one opened, or the first preset when that one is
+ * gone (the same fallback filterDownloadedPoolSync uses, so the marked preset is the one in effect).
+ */
+export function presetInUse(st: JournalAlertsPersistedState): SavedJournalAlert | undefined {
+  if (st.activeFieldId !== 'saved_alerts') return undefined;
+  return st.savedAlerts.find((a) => a.id === st.activeAlertId) ?? st.savedAlerts[0];
+}
+
+/** The one preset marked open: the preset in use, or else the first saved view matching the filters. */
+export function openPresetId(st: JournalAlertsPersistedState, knownFieldIds: readonly string[]): string | null {
+  if (st.activeFieldId === 'saved_alerts') return presetInUse(st)?.id ?? null;
+  return st.savedAlerts.find((al) => viewIsOpen(st, al, knownFieldIds))?.id ?? null;
+}
+
+/**
+ * Opens a journal or keyword preset. The venue buttons are hidden inside a preset, so a venue picked
+ * earlier is cleared: it would otherwise narrow the list (and the pool sync) where nobody can see it.
+ */
+export function openFilterPreset(st: JournalAlertsPersistedState, id: string): void {
+  st.activeFieldId = 'saved_alerts';
+  st.activeAlertId = id;
+  st.selectedJournalIssn = '';
+  st.subView = 'stream';
+}
+
+/**
+ * Deletes a preset. When it was the one in use (also through the first-preset fallback after an older
+ * build left a stale id), the next journal or keyword preset opens, or all fields when none is left.
+ */
+export function removePreset(st: JournalAlertsPersistedState, id: string): void {
+  const inUse = presetInUse(st);
+  st.savedAlerts = st.savedAlerts.filter((a) => a.id !== id);
+  if (st.activeFieldId !== 'saved_alerts') return;
+  const stillOpen = st.savedAlerts.find((a) => a.id === st.activeAlertId && a.kind !== 'view');
+  if (inUse && inUse.id !== id && stillOpen) return;
+  const next = st.savedAlerts.find((a) => a.kind !== 'view');
+  if (next) openFilterPreset(st, next.id);
+  else st.activeFieldId = 'ALL_FIELDS';
+}
+
 /** A short label naming what the view filters on. */
 export function describeView(v: SavedPoolView, fieldLabel: (id: string) => string): string {
   const parts: string[] = [];

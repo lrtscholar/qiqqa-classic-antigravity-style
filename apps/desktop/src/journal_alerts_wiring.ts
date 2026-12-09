@@ -28,7 +28,7 @@ import {
 import { doiUrl } from './doi_url';
 import type { JournalAlertsUiState, JournalWatchCallbacks } from './journal_alerts';
 import { RESEARCH_FIELDS, type JournalAlertsPersistedState } from './journal_catalog';
-import { applyView, describeView, newViewPreset } from './journal_saved_views';
+import { applyView, describeView, newViewPreset, openFilterPreset, removePreset } from './journal_saved_views';
 
 /** Wires the Journal Alerts tab rendered by renderJournalAlertsView. */
 export function wireJournalAlerts({
@@ -217,9 +217,7 @@ export function wireJournalAlerts({
         renderInstant();
         return;
       }
-      st.activeFieldId = 'saved_alerts';
-      st.activeAlertId = b.dataset.jwAlert!;
-      st.subView = 'stream';
+      openFilterPreset(st, b.dataset.jwAlert!);
       saveJournalAlertsState(st);
       renderInstant();
     })
@@ -228,10 +226,7 @@ export function wireJournalAlerts({
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       const id = b.dataset.jwDelAlert!;
-      st.savedAlerts = st.savedAlerts.filter((a) => a.id !== id);
-      if (st.activeFieldId === 'saved_alerts' && st.savedAlerts.length === 0) {
-        st.activeFieldId = 'ALL_FIELDS';
-      }
+      removePreset(st, id);
       saveJournalAlertsState(st);
       renderInstant();
     })
@@ -274,8 +269,7 @@ export function wireJournalAlerts({
           };
     }
     st.savedAlerts.unshift(newAlert);
-    st.activeFieldId = 'saved_alerts';
-    st.activeAlertId = newAlert.id;
+    openFilterPreset(st, newAlert.id);
     saveJournalAlertsState(st);
     cb.onToast(`Saved pool filter preset "${newAlert.label}"`);
     renderInstant();
