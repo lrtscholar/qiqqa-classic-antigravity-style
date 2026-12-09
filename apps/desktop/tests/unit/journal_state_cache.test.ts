@@ -134,3 +134,11 @@ test('a re-sync that changes nothing keeps the same article objects (their cache
   assert.ok(!pool.includes(a), 'a changed article is a new object');
   assert.ok(pool.includes(cited.find((x) => x.doi === '10.1/b')!), 'the unchanged one is kept');
 });
+
+test('a venue saved under a preset by an older build is dropped on load; outside a preset it stays', () => {
+  const al = { id: 'k', label: 'K', kind: 'keyword', issns: [], query: 'trust', createdAtMs: 1 };
+  saveLocalJson(KEY, { ...state.loadJournalAlertsState(), savedAlerts: [al], activeFieldId: 'saved_alerts', activeAlertId: 'k', selectedJournalIssn: '0363-7425' }, 'test');
+  assert.equal(state.loadJournalAlertsState().selectedJournalIssn, '');
+  saveLocalJson(KEY, { ...state.loadJournalAlertsState(), activeFieldId: 'ALL_FIELDS', selectedJournalIssn: '0363-7425' }, 'test');
+  assert.equal(state.loadJournalAlertsState().selectedJournalIssn, '0363-7425');
+});

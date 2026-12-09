@@ -9,6 +9,7 @@ import {
   findKeymapConflicts,
   formatChordsForDisplay,
   KEYMAP_PRESETS,
+  formatChordList,
   parseChordList,
   resolveKeymap,
   SHORTCUT_ACTIONS,
@@ -560,7 +561,7 @@ export function openCustomizeWorkspaceDialog(ctx: CustomizeCtx, initialTab: Cust
                 const conflicting = conflicts.some((cf) => cf.actions.includes(a.id));
                 return `<tr>
                   <td>${escapeHtml(a.label)} <span class="is-8159b37">${escapeHtml(a.group)}</span></td>
-                  <td><input aria-label="Shortcuts for ${escapeHtml(a.label)}" data-key-input="${a.id}" value="${escapeHtml(km[a.id].join(', '))}" style="width:100%;padding:3px;border:1px solid ${conflicting ? 'var(--accent-danger)' : 'var(--q-veryverydark)'};border-radius:3px;background:var(--q-surface);color:var(--q-text);" />${conflicting ? '<span class="sr-only">conflict</span>' : ''}</td>
+                  <td><input aria-label="Shortcuts for ${escapeHtml(a.label)}" data-key-input="${a.id}" value="${escapeHtml(formatChordList(km[a.id]))}" style="width:100%;padding:3px;border:1px solid ${conflicting ? 'var(--accent-danger)' : 'var(--q-veryverydark)'};border-radius:3px;background:var(--q-surface);color:var(--q-text);" />${conflicting ? '<span class="sr-only">conflict</span>' : ''}</td>
                   <td><button class="aug-small-btn ${recording === a.id ? 'primary' : ''}" data-key-record="${a.id}">${recording === a.id ? 'Press keys…' : 'Record'}</button></td>
                 </tr>`;
               }).join('')}

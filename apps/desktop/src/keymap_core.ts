@@ -160,6 +160,7 @@ const KEY_ALIASES: Record<string, string> = {
   enter: 'Enter',
   tab: 'Tab',
   comma: ',',
+  plus: '+',
 };
 
 function normalizeKeyName(key: string): string {
@@ -187,14 +188,19 @@ export function normalizeChord(chord: string): string {
   let alt = false;
   let shift = false;
   let key = '';
+  let keys = 0;
   for (const p of parts) {
     const l = p.toLowerCase();
     if (l === 'ctrl' || l === 'control' || l === 'cmd' || l === 'meta' || l === 'command' || l === 'mod') ctrl = true;
     else if (l === 'alt' || l === 'option' || l === 'opt') alt = true;
     else if (l === 'shift') shift = true;
-    else key = normalizeKeyName(p);
+    else {
+      key = normalizeKeyName(p);
+      keys++;
+    }
   }
-  if (!key) return '';
+  // One key per chord: "Ctrl+Shft+F1" or "Ctrl+F1+F2" is a typo, not a shortcut for its last key.
+  if (!key || keys > 1) return '';
   return [ctrl ? 'Ctrl' : '', alt ? 'Alt' : '', shift ? 'Shift' : '', key].filter(Boolean).join('+');
 }
 
@@ -230,8 +236,11 @@ export function isBareChord(chord: string): boolean {
 
 export type KeymapOverrides = Partial<Record<ShortcutActionId, string[]>>;
 
-/** Between chords in a typed list: a comma (not the "Ctrl+," key; after "Ctrl++" it separates) or a space before a new chord. */
-const CHORD_LIST_SEP = /(?<!(?<!\+)\+\s*),\s*|(?<![+\s])\s+(?=(?:ctrl|control|cmd|command|meta|mod|alt|option|opt|shift)\s*\+|f\d{1,2}\b)/i;
+/**
+ * Between chords in a typed list: a comma, unless it is the key of a chord ("Ctrl+,"), or a space before a
+ * new chord. A "+" that is itself a key ("Ctrl++", a bare "+") is followed by a separating comma.
+ */
+const CHORD_LIST_SEP = /(?<!(?<=[^+\s,]\s*)\+\s*),\s*|(?<![+\s])\s+(?=(?:ctrl|control|cmd|command|meta|mod|alt|option|opt|shift)\s*\+|f\d{1,2}\b)/i;
 
 /**
  * A typed list of chords ("Ctrl+,, Shift+F1"): a comma right after "+" is the key itself, not a separator,
@@ -250,6 +259,11 @@ export function parseChordList(text: string): { chords: string[]; unreadable: st
     else unreadable.push(t);
   }
   return { chords, unreadable };
+}
+
+/** A list of chords as the shortcut box shows it; the bare "+" and "," keys are spelled out so it reads back unchanged. */
+export function formatChordList(chords: readonly string[]): string {
+  return chords.map((c) => (c === '+' ? 'Plus' : c === ',' ? 'Comma' : c)).join(', ');
 }
 
 /** The chords of a typed list (see parseChordList); unreadable pieces are left out. */
