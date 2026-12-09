@@ -119,7 +119,8 @@ async function readCapped(resp: Response, cap: number): Promise<Uint8Array | nul
     if (done) break;
     total += value.length;
     if (total > cap) {
-      void reader.cancel(); // nothing more to read; a failed cancel changes nothing
+      // Nothing more to read; a failed cancel changes nothing.
+      void reader.cancel().catch(() => undefined);
       return null;
     }
     parts.push(value);
@@ -173,12 +174,14 @@ async function followCheckedRedirects(
     if (resp.type === 'opaqueredirect') {
       const followed = await fetchImpl(current, init('follow'));
       if (!followed.url) {
-        void followed.body?.cancel(); // not used; a failed cancel changes nothing
+        // Not used; a failed cancel changes nothing.
+        void followed.body?.cancel().catch(() => undefined);
         return { ok: false, reason: 'the browser did not say where the link redirected, so the download was stopped and nothing from it was used' };
       }
       const check = checkHop(current, followed.url, false);
       if (!check.ok) {
-        void followed.body?.cancel(); // not used; a failed cancel changes nothing
+        // Not used; a failed cancel changes nothing.
+        void followed.body?.cancel().catch(() => undefined);
         return check;
       }
       return { ok: true, resp: followed };

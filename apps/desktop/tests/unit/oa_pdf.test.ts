@@ -80,7 +80,7 @@ test('the browser never fetches links on this computer or the local network', as
   for (const url of ['https://arxiv.org/pdf/2101.00001', 'https://8.8.8.8/x.pdf', 'https://[2606:4700::1111]/x.pdf']) assert.ok(!isLocalNetworkUrl(url), url);
 });
 
-test('the browser checks every redirect hop and refuses the same reserved addresses as desktop', async () => {
+test('outside a browser, every visible redirect hop is checked, and the reserved addresses match desktop', async () => {
   for (const url of ['http://[::127.0.0.1]/a.pdf', 'http://[fec0::1]/a.pdf', 'http://[64:ff9b::a00:1]/a.pdf', 'http://[2002:c0a8:101::1]/a.pdf', 'http://[2001:0:4136:e378::1]/a.pdf', 'http://[::ffff:10.0.0.1]/a.pdf', 'http://192.0.0.8/a.pdf', 'http://198.18.0.1/a.pdf', 'http://198.19.255.1/a.pdf', 'http://192.88.99.1/a.pdf'])
     assert.ok(isLocalNetworkUrl(url), url);
   assert.ok(!isLocalNetworkUrl('http://[::ffff:8.8.8.8]/a.pdf'));
@@ -128,7 +128,7 @@ test('a cross-site redirect the browser hides is checked where it ended', async 
 });
 
 test('browser behaviour: every redirect is opaque, so only the landing address can be checked', async () => {
-  // A stand-in for a real browser: with redirect 'manual' any 3xx comes back opaque (status 0, no
+  // A stand-in for a real browser: with redirect 'manual' any 3xx comes back as an opaque redirect (no
   // Location); with 'follow' the browser walks the chain itself and reports where it ended.
   const chain: Record<string, string> = { 'https://a.example.org/p': 'https://b.example.net/q', 'https://b.example.net/q': 'https://cdn.example.net/p.pdf' };
   const requested: string[] = [];
