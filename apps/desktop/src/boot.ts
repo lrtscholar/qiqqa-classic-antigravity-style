@@ -1,17 +1,32 @@
 // v1.1.0 boot sequence: (1) paint styles, (2) hydrate every studio suite from the desktop vault so
 // suites never render stale browser-only state, (3) start vault autosave, (4) load the shell.
+import { installExternalLinkHandler } from './open_external';
 import './styles/studio.css';
 import './styles/qiqqa_classic.css';
+import './styles/home_v2.css';
 import './styles/studio_v11.css';
+import './styles/reader_v2.css';
+import './styles/clip_stack.css';
+import './styles/library_v2.css';
+import './styles/theme_skins.css';
+import './styles/inline_extracted.css';
+import './styles/journal_radar.css';
+import './styles/citation_intent.css';
+import { reportLocalStoreProblem } from './local_store';
 import { hydrateSuitesFromNativeVault, installSuiteAutosave } from './studio_vault';
 
 async function boot() {
   try {
+    // A slow or failed load is reported by the vault sync itself, and autosave then never prunes
+    // the vault, so suites the vault holds are not deleted by a save from this window.
     await hydrateSuitesFromNativeVault();
-  } catch {
-    // Vault hydration is best-effort: the shell still starts from local state.
+  } catch (err) {
+    reportLocalStoreProblem(
+      `Could not load the desktop vault (${err instanceof Error ? err.message : String(err)}). Suites show what this window had saved, and nothing in the vault will be deleted.`
+    );
   }
   installSuiteAutosave();
+  installExternalLinkHandler();
   await import('./main');
 }
 

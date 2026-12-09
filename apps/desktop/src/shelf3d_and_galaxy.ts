@@ -8,8 +8,8 @@ import { loadState, saveState } from './shelf3d_state';
 import type { MainStudioSubTab } from './shelf3d_state';
 import { ensureShelf3dGalaxyStyles } from './shelf3d_styles';
 import type { Shelf3dGalaxyCtx } from './shelf3d_types';
-import { esc } from './shelf3d_util';
 import { SHELF3D_GALAXY_FEATURE_CATALOG } from './suite_catalogs';
+import { html, setHtml } from './html_util';
 
 // Public API: the tools live in the modules above; these re-exports keep existing imports working.
 export type {
@@ -56,23 +56,23 @@ export function renderShelf3dAndCitationGalaxyTab(
   if (state.activeSubTab !== 'citation_galaxy') {
     stopReplayTimerFor(container);
   }
-  container.innerHTML = '';
+  container.replaceChildren();
 
   const root = document.createElement('div');
   root.className = 's3g-root';
 
   const topBar = document.createElement('div');
   topBar.className = 's3g-top-bar';
-  topBar.innerHTML = `
+  setHtml(topBar, html`
     <div class="s3g-subtab-group">
       <button class="s3g-btn ${state.activeSubTab === 'shelf3d' ? 'active' : ''}" data-main-tab="shelf3d">📚 3D Paper Shelf &amp; Cover-Flow</button>
       <button class="s3g-btn ${state.activeSubTab === 'topo_islands' ? 'active' : ''}" data-main-tab="topo_islands">⛰ Topographic Topic Islands</button>
       <button class="s3g-btn ${state.activeSubTab === 'citation_galaxy' ? 'active' : ''}" data-main-tab="citation_galaxy">🌌 Citation Galaxy &amp; Litmaps Suite</button>
     </div>
-    <div style="display:flex;align-items:center;gap:8px;">
+    <div class="is-015a5e7">
             <button class="s3g-btn" id="s3g-catalog-btn">✦ Feature Catalog</button>
     </div>
-  `;
+  `);
   root.appendChild(topBar);
 
   const bodyHost = document.createElement('div');
@@ -100,17 +100,17 @@ export function renderShelf3dAndCitationGalaxyTab(
     drawer.id = 's3g-cat-drawer';
     drawer.style.cssText =
       'padding:10px 14px;background:var(--q-light);border-bottom:1px solid var(--q-veryverydark);max-height:190px;overflow-y:auto;';
-    drawer.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+    setHtml(drawer, html`
+      <div class="is-02617c9">
         <strong>Implemented 3D Shelf, Topic Islands &amp; Citation Galaxy Capabilities (${SHELF3D_GALAXY_FEATURE_CATALOG.length})</strong>
         <button class="s3g-btn" id="s3g-cat-close">Close ✕</button>
       </div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(290px, 1fr));gap:4px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
+      <div class="is-0399e8b">
         ${SHELF3D_GALAXY_FEATURE_CATALOG.map(
-          (f, i) => `<div><strong>${i + 1}.</strong> ${esc(f.title)} <span style="color:var(--q-muted);">(${esc(f.category)})</span></div>`
-        ).join('')}
+          (f, i) => html`<div><strong>${i + 1}.</strong> ${f.title} <span class="is-81b933e">(${f.category})</span></div>`
+        )}
       </div>
-    `;
+    `);
     drawer.querySelector('#s3g-cat-close')?.addEventListener('click', () => drawer.remove());
     root.insertBefore(drawer, bodyHost);
   });

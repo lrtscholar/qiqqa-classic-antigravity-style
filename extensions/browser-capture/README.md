@@ -22,11 +22,14 @@ Folio Studio saves a page only when the extension sends the per-install connecto
 
 The Zotero Connector cannot send a token. Folio Studio refuses it unless you tick *Also accept the Zotero Connector* in the same section.
 
-## 4. Load Temporarily in Firefox
+## 4. Saving the PDF too
+With **Also save the PDF** ticked (the default), the extension downloads the article's PDF from the page's `citation_pdf_url` (or the open tab, when you are viewing a PDF) using your own browser session, so your library or publisher login applies. Folio Studio stores it only if it really is a PDF (at most 36 MB); a sign-in page served instead is refused and the popup says that only the reference was saved.
+
+## 5. Load Temporarily in Firefox
 1. Open `about:debugging#/runtime/this-firefox`.
 2. Click **Load Temporary Add-on...** and select `extensions/browser-capture/manifest.json`.
 
 ## Wire Protocol
 - `GET http://127.0.0.1:23119/connector/ping` with `X-Folio-Token` → `200 OK {"status":"ok","engine":"folio-studio","version":"…","tokenAccepted":true|false}`
-- `POST http://127.0.0.1:23119/connector/saveItems` with `X-Folio-Connector: 1`, `X-Folio-Token` and a JSON body (`{"items":[...]}`, Zotero item shape) → `201 Created {"saved":n,"doc_ids":[…]}`, persisted into Folio Studio's SQLite library, search index and op-log.
+- `POST http://127.0.0.1:23119/connector/saveItems` with `X-Folio-Connector: 1`, `X-Folio-Token` and a JSON body (`{"items":[...]}`, Zotero item shape; an item may carry `pdfBase64`, the base64 of its PDF; at most 48 MB per request) → `201 Created {"saved":n,"doc_ids":[…],"pdfs_attached":n,"pdfs_refused":n}`, persisted into Folio Studio's SQLite library, search index and op-log.
 - Refusals: `403` for website origins, `400` without the connector header or a JSON body, `401` without a valid token.

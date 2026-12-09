@@ -206,4 +206,81 @@ mod tests {
         assert!(peer_a.text().contains("[Note] "));
         assert!(peer_a.text().contains("from Windows"));
     }
+
+    #[test]
+    fn tags_are_deduplicated_and_need_a_leading_space_or_line_start() {
+        let sem = extract_note_semantics("#trust and #trust again, issue#12 and #a\n#repair/after");
+        assert_eq!(sem.tags, vec!["trust", "repair/after"]);
+    }
+
+    #[test]
+    fn display_math_is_not_read_twice_as_inline_math() {
+        let sem = extract_note_semantics("$$\\sum_i x_i$$ then $y$");
+        assert_eq!(sem.math_expressions, vec!["\\sum_i x_i", "y"]);
+    }
+
+    #[test]
+    fn block_refs_need_four_to_sixty_four_id_characters() {
+        let sem = extract_note_semantics("((abc)) ((abcd)) ((has space))");
+        assert_eq!(sem.block_refs, vec!["abcd"]);
+    }
+
+    #[test]
+    fn graph_edges_cover_wikilinks_then_block_refs() {
+        let sem = extract_note_semantics("See [[Kim 2009]] and ((anc_1234)).");
+        let edges = build_graph_edges_for_note("lib", "note-1", &sem);
+        assert_eq!(edges.len(), 2);
+        assert_eq!(
+            (
+                edges[0].relation.as_str(),
+                edges[0].dst_id.as_str(),
+                edges[0].dst_kind.as_str()
+            ),
+            ("wikilink", "Kim 2009", "note_or_doc")
+        );
+        assert_eq!(
+            (
+                edges[1].relation.as_str(),
+                edges[1].dst_id.as_str(),
+                edges[1].dst_kind.as_str()
+            ),
+            ("block_ref", "anc_1234", "anchor")
+        );
+        assert!(
+            edges
+                .iter()
+                .all(|e| e.src_id == "note-1" && e.library_id == "lib")
+        );
+        assert_ne!(edges[0].id, edges[1].id);
+    }
+
+    #[test]
+    fn markdown_renders_gfm_and_drops_raw_html() {
+        let html = render_markdown_html("~~old~~\n\n- [x] done\n\n<script>alert(1)</script>");
+        assert!(html.contains("<del>old</del>"), "{html}");
+        assert!(html.contains("type=\"checkbox\""), "{html}");
+        assert!(!html.contains("<script>"), "{html}");
+    }
+
+    #[test]
+    fn crdt_rejects_garbage_updates() {
+        assert!(CrdtNoteDoc::from_state_update(&[0xff, 0x00, 0x13]).is_none());
+        let doc = CrdtNoteDoc::new_with_text("keep");
+        assert!(!doc.merge_update(&[0xff, 0xff]));
+        assert_eq!(doc.text(), "keep");
+    }
+
+    #[test]
+    fn excerpt_clips_quote_every_line_and_link_back() {
+        let md = format_excerpt_clip_markdown(
+            "  line one\nline two ",
+            "Kim 2009",
+            "p. 4",
+            &"anc_1".to_string(),
+        );
+        assert_eq!(
+            md,
+            "> line one\n> line two\n> — [[Kim 2009]] (p. 4) ((anc_1))\n"
+        );
+    }
 }

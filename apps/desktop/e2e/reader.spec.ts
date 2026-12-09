@@ -1,4 +1,4 @@
-import { boot, clickToolbarButton, expect, runPaletteAction, test } from './fixtures';
+import { audit, boot, clickToolbarButton, expect, runPaletteAction, test } from './fixtures';
 
 // Exercises the reader wiring that lives in the qiqqa_reader_* modules: zoom and fit, tool modes,
 // in-PDF search, keyboard shortcuts, the split pane, the left InfoBar and the toolbar menus.
@@ -52,5 +52,47 @@ test('Reader toolbar, search, keyboard and split controls work without page erro
   await clickToolbarButton(page, '#pr-sec-close');
   await expect(page.locator('#pr-stage-secondary')).toHaveCount(0);
 
+  expect(pageErrors).toEqual([]);
+});
+
+// 4-Up shows every page whole (dropping a column on narrow panes), the fit/layout group stays on the
+// toolbar, and no orphan separators remain when other groups move into "More".
+test('Reader 4-Up fits the pane and the toolbar keeps fit and layout state visible', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Open Active Research Library');
+  await page.locator('[data-cat-open]').first().click();
+  await expect(page.locator('[data-pdf-text-layer="1"] span').first()).toBeVisible({ timeout: 15000 });
+
+  // The annotation tools and Fit Width outlast the other buttons when the toolbar overflows into "More".
+  for (const id of ['#pr-tool-hand', '#pr-tool-select', '#pr-tool-hl', '#pr-tool-annot', '#pr-tool-ink', '#pr-btn-fit-width']) {
+    await expect(page.locator(`.aug-toolbar-left > ${id}, .aug-toolbar-left > .pr-fit-width-group ${id}`), `${id} stays on the toolbar`).toBeVisible();
+  }
+  const more = page.locator('.aug-toolbar-left > .tb-more-wrap > .tb-more-btn');
+  if (await more.isVisible()) await expect(more, '"More" keeps its text label').toContainText(/More \(\d+\)/);
+  await clickToolbarButton(page, '#pr-layout-4up');
+  await expect(page.locator('#pr-pages-host.layout-4up')).toBeVisible();
+  await expect(page.locator('#pr-layout-4up')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#pr-btn-fit-width'), 'only 4-Up shows as active').toHaveAttribute('aria-pressed', 'false');
+  await page.waitForTimeout(400);
+
+  const spacers = await page.evaluate(() => {
+    const bar = document.querySelector('.aug-toolbar-left');
+    if (!bar) return 'no toolbar';
+    let prev = '';
+    let out = '';
+    for (const c of Array.from(bar.children)) {
+      const el = c as HTMLElement;
+      if (el.getBoundingClientRect().width < 1) continue;
+      const kind = el.classList.contains('aug-spacer') ? 'S' : 'I';
+      out += kind;
+      if (kind === 'S' && (prev === '' || prev === 'S')) return `orphan separator in ${out}`;
+      prev = kind;
+    }
+    return prev === 'S' ? `trailing separator in ${out}` : 'ok';
+  });
+  expect(spacers).toBe('ok');
+
+  const r = await audit(page);
+  expect(r.pageClips, 'reader pages cut off at the stage edge').toEqual([]);
   expect(pageErrors).toEqual([]);
 });

@@ -552,9 +552,17 @@
 [data-toolbar-mode='standard'] .aug-toolbar-left > * {
   flex-shrink: 0;
 }
-.aug-toolbar-left.tb-icons-only > .aug-tb-btn .aug-tb-caption,
-.aug-toolbar-left.tb-icons-only > .tb-more-wrap .aug-tb-caption {
+.aug-toolbar-left.tb-icons-only > .aug-tb-btn .aug-tb-caption {
   display: none;
+}
+/* Too narrow even for the labelled button: the icon alone, named "More tools (N)". */
+.tb-more-wrap.tb-more-compact .tb-more-btn .aug-tb-caption {
+  display: none;
+}
+/* The "More (N)" button keeps its label in icon-only toolbars, beside its icon, so it still reads as a menu. */
+.aug-toolbar-left.tb-icons-only > .tb-more-wrap > .tb-more-btn {
+  flex-direction: row;
+  gap: 4px;
 }
 .aug-toolbar-left.tb-icons-only > .aug-tb-btn,
 .aug-toolbar-left.tb-icons-only > .tb-more-wrap > .aug-tb-btn {
@@ -734,17 +742,8 @@ textarea::placeholder {
 }
 /* Home Cover-Flow grows with the window height so covers are not postage stamps on tall displays. */
 .h3d-cf-body {
-  height: clamp(235px, 26vh, 400px);
-}
-@media (min-height: 1000px) {
-  .h3d-cf-world {
-    scale: 1.3;
-  }
-}
-@media (min-height: 1300px) {
-  .h3d-cf-world {
-    scale: 1.6;
-  }
+  /* Tall enough for the front cover (sized by the shared cover Size setting) plus the caption row. */
+  height: max(clamp(235px, 26vh, 400px), calc(var(--s3g-mini-w, 130px) * 1.35 + 84px));
 }
 
 /* Crowded tab strips: a tab never shrinks below a readable title (about eight characters);
@@ -950,4 +949,114 @@ textarea::placeholder {
   white-space: normal !important;
   overflow-wrap: anywhere;
   min-width: 0;
+}
+
+/* Journals: the pool status pill keeps clear padding inside its border and ends in an ellipsis (full text in its tooltip). */
+.jw-pool-status {
+  display: inline-block;
+  max-width: 100%;
+  padding: 3px 10px !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+/* Library rows on narrow panes: when the tags would shrink to a few letters, the reading-stage and
+   rating group moves to its own line instead, so tags keep at least ~220px. */
+.q-cat-line3 {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.q-cat-line3 > .q-cat-left-meta {
+  flex: 1 1 min(100%, 220px);
+}
+.q-cat-line3 > .q-cat-right-meta {
+  margin-left: auto;
+}
+
+/* Toolbar separators that no longer sit between two visible groups (a group moved into "More"). */
+.aug-spacer.tb-spacer-idle{display:none}
+
+/* "Sample library" chip beside lists that may show the bundled sample records. */
+.q-sample-chip {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--q-verydark);
+  background: color-mix(in srgb, var(--q-star, #b45309) 12%, var(--q-surface));
+  color: var(--q-text);
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Vault & Backup: "Suite backups kept by the vault" section (studio_vault_backups.ts). */
+.svm-bk-title { font-size: 13px; margin: 12px 0 4px; }
+.svm-bk-intro { margin: 0 0 6px; font-size: 12px; }
+.svm-bk-note { font-size: 12px; }
+.svm-bk-error, .svm-bk-bad { color: var(--accent-danger); }
+.svm-bk-error { font-size: 12.5px; }
+.svm-bk-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.svm-bk-caption { text-align: left; font-weight: 700; padding-bottom: 4px; }
+.svm-bk-left { text-align: left; }
+.svm-bk-right { text-align: right; }
+.svm-bk-confirm { border: 1px solid var(--q-veryverydark); background: var(--q-verylight); padding: 8px; margin: 6px 0; border-radius: 4px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.svm-bk-confirm > p { flex-basis: 100%; margin: 0; }
+
+/* --- v2.0 persona round 2: knowledge suites in narrow panes --------------- */
+/* Below ~760px the deck/note sidebar sits above the main view instead of squeezing it to a sliver. */
+:has(> .fks-body) {
+  container-type: inline-size;
+}
+@container (max-width: 760px) {
+  .fks-body:not(#\#) {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .fks-body > .fks-sidebar:not(#\#),
+  .fks-body > .fks-inspector:not(#\#) {
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    max-height: 45%;
+    flex-shrink: 0;
+    border-right: none;
+    border-left: none;
+    border-bottom: 1px solid color-mix(in srgb, var(--q-veryverydark, #2a2420) 22%, transparent);
+  }
+  .fks-body > .fks-main:not(#\#) {
+    min-height: 420px;
+  }
+}
+/* Writer Phrasebank: phrases keep their full height inside the scrolling list instead of being squashed on top of each other. */
+.aos-phrase-btn {
+  flex-shrink: 0;
+}
+/* Select boxes in empty-state forms never run past their card. */
+.fks-empty-field .fks-select {
+  max-width: 100%;
+  min-width: 0;
+}
+/* The selected library row is marked by shape as well as colour (bar + outline), in every theme but Looseleaf,
+   which already draws a marker bar. */
+:root:not([data-ll-style='1']) .q-cat-item.selected {
+  box-shadow: inset 5px 0 0 var(--q-link);
+  outline: 2px solid var(--q-link);
+  outline-offset: -2px;
+}
+/* Anki deck counts: the letter (N, L, D) names the count and the text uses the body colour, so it reads in every
+   theme; the coloured underline is only a secondary cue. */
+.fks-deck-count {
+  color: var(--q-text);
+  border-bottom: 3px solid currentColor;
+  padding: 0 1px;
+}
+.fks-deck-new { border-bottom-color: #2563eb; }
+.fks-deck-learn { border-bottom-color: #d97706; }
+.fks-deck-due { border-bottom-color: #059669; }
+/* Ink lecture recorder: the record button keeps its label on one line beside the scrub bar. */
+#btn-toggle-record {
+  white-space: nowrap;
+  flex-shrink: 0;
 }

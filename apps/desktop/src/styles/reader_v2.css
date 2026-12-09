@@ -1,0 +1,206 @@
+/* v2.0 text markup styles drawn by the Highlight tool (underline, strikethrough, squiggly) */
+.pdf-hl-rect.pdf-mark-underline,
+.pdf-hl-rect.pdf-mark-strike,
+.pdf-hl-rect.pdf-mark-squiggly {
+  opacity: 0.95;
+  border-radius: 0;
+}
+.pdf-hl-rect.pdf-mark-underline {
+  background: linear-gradient(var(--mark-col), var(--mark-col)) left bottom / 100% 2px no-repeat;
+}
+.pdf-hl-rect.pdf-mark-strike {
+  background: linear-gradient(var(--mark-col), var(--mark-col)) left 58% / 100% 2px no-repeat;
+}
+.pdf-hl-rect.pdf-mark-squiggly {
+  background:
+    linear-gradient(135deg, transparent 40%, var(--mark-col) 40% 60%, transparent 60%) 0 100% / 6px 4px repeat-x,
+    linear-gradient(45deg, transparent 40%, var(--mark-col) 40% 60%, transparent 60%) 3px 100% / 6px 4px repeat-x;
+}
+
+/* v2.0 Reader parity: segmented style pickers, callouts, hover portals, jump flash, read-aloud
+   follow-along, auto margin crop and book spreads. */
+.pr-seg-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px;
+  border: 1px solid var(--q-verydark);
+  border-radius: 4px;
+}
+.pr-seg-group .aug-small-btn {
+  min-height: 24px;
+}
+
+.pdf-callout-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 0;
+}
+.pdf-callout-dot {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  margin: -4.5px 0 0 -4.5px;
+  border-radius: 50%;
+  border: 1.5px solid #fff;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.45);
+  pointer-events: none;
+  z-index: 3;
+}
+.pdf-callout-dot.interactive {
+  width: 24px;
+  height: 24px;
+  margin: -12px 0 0 -12px;
+  background-clip: content-box !important;
+  padding: 7px;
+  box-sizing: border-box;
+  border-color: transparent;
+  box-shadow: none;
+  cursor: move;
+  pointer-events: auto;
+}
+
+/* Hover reference portal (Sioyek-style preview) */
+.reader-portal-pop {
+  position: fixed;
+  z-index: 9000;
+  width: min(460px, calc(100vw - 24px));
+  max-height: min(420px, calc(100vh - 24px));
+  overflow: auto;
+  padding: 8px 10px;
+  background: var(--q-surface, #fff);
+  color: var(--q-text, #0f172a);
+  border: 1px solid var(--q-veryverydark, #64748b);
+  border-radius: 6px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.28);
+  font-size: max(11px, calc(12px * var(--q-fs, 1)));
+  line-height: 1.45;
+}
+.reader-portal-pop .rp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-weight: 700;
+}
+.reader-portal-pop .rp-entry {
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  border-left: 3px solid var(--q-link, #2563eb);
+  background: var(--q-verylight, #f1f5f9);
+  border-radius: 3px;
+}
+.reader-portal-pop .rp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.reader-portal-pop canvas {
+  display: block;
+  max-width: 100%;
+  border: 1px solid var(--q-verydark, #cbd5e1);
+  background: #fff;
+}
+.reader-portal-pop .rp-muted {
+  color: var(--q-muted, #475569);
+}
+.reader-portal-token-hover {
+  cursor: pointer !important;
+}
+.reader-jump-flash {
+  position: absolute;
+  left: 2%;
+  width: 96%;
+  z-index: 6;
+  pointer-events: none;
+  border-radius: 3px;
+  background: rgba(37, 99, 235, 0.18);
+  outline: 2px solid rgba(37, 99, 235, 0.75);
+  animation: reader-jump-flash 1.8s ease-out forwards;
+}
+@keyframes reader-jump-flash {
+  0%, 60% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reader-jump-flash { animation-duration: 3s; }
+}
+
+/* Read-aloud follow-along word highlight */
+.reader-tts-word {
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+  border-radius: 2px;
+  background: rgba(14, 165, 233, 0.32);
+  outline: 2px solid rgba(2, 132, 199, 0.85);
+}
+.reader-tts-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--q-veryverydark);
+  background: var(--q-base);
+  font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
+}
+.reader-tts-bar .rp-muted {
+  color: var(--q-muted);
+}
+.reader-tts-bar .reader-tts-now {
+  flex: 1;
+  min-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--q-muted);
+}
+
+/* Auto margin crop: the sheet keeps full-page geometry, margins are clipped away. */
+.pdf-pages-grid .pdf-page-sheet.margin-cropped {
+  align-self: center;
+}
+.pdf-page-sheet.margin-cropped .pdf-page-corner-badge {
+  right: calc(var(--crop-r, 0px) + 8px);
+  bottom: calc(var(--crop-b, 0px) + 6px);
+}
+
+/* Book spread: an empty slot before page 1 puts the cover on the right. */
+.pdf-spread-spacer {
+  visibility: hidden;
+  pointer-events: none;
+}
+.pdf-pages-grid:not(.layout-2up) .pdf-spread-spacer {
+  display: none;
+}
+
+.reader-sync-on {
+  outline: 2px solid var(--q-link);
+  outline-offset: -2px;
+}
+
+/* Fitted modes with Auto Margin Crop: the hidden margins of full-geometry sheets must not add
+   horizontal scroll. overflow-x: clip creates no scroll container, so vertical scroll is unchanged. */
+.pdf-pages-grid.crop-fit {
+  overflow-x: clip;
+}
+
+/* Rotated pages: PDF.js lays the text layer out unrotated and marks it with data-main-rotation,
+   expecting its viewer CSS to turn it (transform-origin 0 0 is set on .pdf-text-layer). Without
+   these rules the selectable text sat sideways over a rotated canvas. Same rules as pdf_viewer.css. */
+.pdf-text-layer[data-main-rotation='90'] {
+  transform: rotate(90deg) translateY(-100%);
+}
+.pdf-text-layer[data-main-rotation='180'] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+.pdf-text-layer[data-main-rotation='270'] {
+  transform: rotate(270deg) translateX(-100%);
+}

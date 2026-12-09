@@ -2,7 +2,7 @@
 import type { DocRecord } from './bridge';
 import type { OfficeStatsPersistedState, SlideDeckPresetId, SlideItem } from './office_types';
 import { uid } from './office_util';
-import { preserveUnreadable, saveLocalJson } from './local_store';
+import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
 
 export const STORAGE_KEY = 'folio_office_stats_lab_v1';
 // ============================================================================
@@ -78,7 +78,7 @@ export function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[
       },
       {
         id: uid('sl'), layout: 'bullets',
-        title: '1. Motivation & Central Research Question',
+        title: 'Motivation & Central Research Question',
         subtitle: 'Why knowledge synthesis bottlenecks slow cumulative science',
         bullets: [
           `Scientific output doubles every 9 years, creating severe screening overload.`,
@@ -90,7 +90,7 @@ export function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[
       },
       {
         id: uid('sl'), layout: 'equation',
-        title: '2. Staggered Difference-in-Differences Identification',
+        title: 'Staggered Difference-in-Differences Identification',
         subtitle: 'Event-study dynamic specification across institutional cohorts',
         bullets: [], rightColTitle: '', rightColBullets: [],
         equationTex: 'Y_{it} = \\alpha_i + \\lambda_{gt} + \\sum_{k = -5, k \\neq -1}^{6} \\delta_k \\cdot \\mathbb{1}[t - E_i = k] + \\mathbf{X}^\\prime_{it}\\boldsymbol{\\beta} + \\varepsilon_{it}',
@@ -100,7 +100,7 @@ export function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[
       },
       {
         id: uid('sl'), layout: 'two_col',
-        title: '3. Mechanism: Search Breadth vs. Verification Depth',
+        title: 'Mechanism: Search Breadth vs. Verification Depth',
         subtitle: 'Decomposing the productivity effect',
         bullets: ['Search Breadth Channel (+41%)', `Cross-field citation diversity rises sharply`, 'Strongest among early-career PIs'],
         rightColTitle: 'Verification Rigor Channel (+59%)',
@@ -170,7 +170,7 @@ export function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[
     },
     {
       id: uid('sl'), layout: 'bullets',
-      title: '1. Research Motivation',
+      title: 'Research Motivation',
       subtitle: 'The productivity puzzle in knowledge-intensive industries',
       bullets: [
         `Global R&D intensity reached historic highs while breakthrough patent yield plateaued.`,
@@ -182,7 +182,7 @@ export function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[
     },
     {
       id: uid('sl'), layout: 'bullets',
-      title: '2. Literature Gap & Positioning',
+      title: 'Literature Gap & Positioning',
       subtitle: 'Bridging innovation strategy and meta-science',
       bullets: [
         `Prior strategy work treats absorptive capacity as a black-box R&D stock.`,
@@ -194,7 +194,7 @@ export function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[
     },
     {
       id: uid('sl'), layout: 'two_col',
-      title: '3. Theoretical Framework & Hypotheses',
+      title: 'Theoretical Framework & Hypotheses',
       subtitle: 'Two complementary organizational mechanisms',
       bullets: ['H1 (Main Effect): Structured evidence synthesis positively moderates R&D-to-patent elasticity.', 'Reduces duplicate dead-end experiments'],
       rightColTitle: 'H2 (Boundary Condition)',
@@ -204,7 +204,7 @@ export function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[
     },
     {
       id: uid('sl'), layout: 'bullets',
-      title: '4. Empirical Setting & Panel Dataset',
+      title: 'Empirical Setting & Panel Dataset',
       subtitle: 'Balanced 10-year firm-unit panel (2015–2025)',
       bullets: [
         'N = 4,200 unit-year observations across Semiconductors, Biotech, CleanTech & Enterprise SaaS.',
@@ -216,7 +216,7 @@ export function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[
     },
     {
       id: uid('sl'), layout: 'equation',
-      title: '5. Econometric Specification',
+      title: 'Econometric Specification',
       subtitle: 'Two-way fixed effects panel regression',
       bullets: [], rightColTitle: '', rightColBullets: [],
       equationTex: '\\ln(\\text{Patents}_{it}) = \\alpha_i + \\lambda_t + \\beta_1 \\text{RD}_{it} + \\beta_2 (\\text{RD}_{it} \\times \\text{Synth}_{it}) + \\mathbf{Z}^\\prime_{it}\\boldsymbol{\\gamma} + \\varepsilon_{it}',
@@ -226,7 +226,7 @@ export function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[
     },
     {
       id: uid('sl'), layout: 'figure',
-      title: '6. Main Empirical Result: R&D Elasticity',
+      title: 'Main Empirical Result: R&D Elasticity',
       subtitle: 'Positive, statistically significant slope across sectors',
       bullets: ['Slope β̂ = +0.184 (SE = 0.014, t = 13.1, p < 0.0001)', 'Explains R² = 94% of cross-unit variance in benchmark subsample'],
       rightColTitle: '', rightColBullets: [], equationTex: '', equationCaption: '',
@@ -236,7 +236,7 @@ export function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[
     },
     {
       id: uid('sl'), layout: 'bullets',
-      title: '7. Meta-Analytic Replication Across 8 Sub-Studies',
+      title: 'Meta-Analytic Replication Across 8 Sub-Studies',
       subtitle: 'Synthesizing internal & external replications',
       bullets: [
         `DerSimonian–Laird pooled Hedges’ g = 0.46 [95% CI: 0.31, 0.61], p < 0.0001.`,
@@ -248,7 +248,7 @@ export function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[
     },
     {
       id: uid('sl'), layout: 'two_col',
-      title: '8. Mechanism & Heterogeneity Tests',
+      title: 'Mechanism & Heterogeneity Tests',
       subtitle: 'Where does synthesis matter most?',
       bullets: ['Multi-site distributed R&D labs: β₂ = +0.26***', 'High prior-literature volume fields: β₂ = +0.29***'],
       rightColTitle: 'Placebo & Falsification',
@@ -258,7 +258,7 @@ export function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[
     },
     {
       id: uid('sl'), layout: 'bullets',
-      title: '9. Robustness & Diagnostic Audits',
+      title: 'Robustness & Diagnostic Audits',
       subtitle: 'Instrumental variables, leave-one-out & StatCheck verification',
       bullets: [
         'R&D tax-credit IV 2SLS confirms causal direction (Kleibergen-Paap F = 34.8).',
@@ -270,7 +270,7 @@ export function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[
     },
     {
       id: uid('sl'), layout: 'bullets',
-      title: '10. Theoretical & Managerial Contributions',
+      title: 'Theoretical & Managerial Contributions',
       subtitle: 'Key takeaways for scholars and R&D leaders',
       bullets: [
         'Opens the cognitive & procedural micro-foundations of R&D absorptive capacity.',
@@ -282,7 +282,7 @@ export function createSlideBlueprint(preset: SlideDeckPresetId, docs: DocRecord[
     },
     {
       id: uid('sl'), layout: 'references',
-      title: '11. References & Contact',
+      title: 'References & Contact',
       subtitle: 'Auto-formatted from @citekey citations in this presentation',
       bullets: [], rightColTitle: '', rightColBullets: [], equationTex: '', equationCaption: '', figureSvg: '', figureCaption: '',
       speakerNotes: 'Thank the audience and open the floor for Q&A.', targetSec: 40, recordedSec: 0,
@@ -302,21 +302,22 @@ export function markSampleSvg(svg: string, isSample: boolean): string {
   if (!isSample) return svg;
   const w = Number(/\bwidth="([\d.]+)"/.exec(svg)?.[1] ?? 600);
   const h = Number(/\bheight="([\d.]+)"/.exec(svg)?.[1] ?? 400);
-  // Grow the canvas by one line so the mark never sits on top of the figure.
+  // Grow the canvas by one line so the mark never sits on top of the figure. 13 units stays >= 11px in
+  // figures that shrink to 940px without the label scaler (PRISMA).
   const H = h + 22;
   return svg
     .replace(/\bheight="[\d.]+"/, `height="${H}"`)
     .replace(/viewBox="0 0 ([\d.]+) [\d.]+"/, `viewBox="0 0 $1 ${H}"`)
     .replace(
       /<\/svg>\s*$/,
-      `<text x="${w - 10}" y="${H - 7}" text-anchor="end" font-size="12" font-weight="700" fill="#b91c1c">${SAMPLE_MARK_TEXT}</text></svg>`
+      `<text x="${w - 10}" y="${H - 7}" text-anchor="end" font-size="13" font-weight="700" fill="#b91c1c">${SAMPLE_MARK_TEXT}</text></svg>`
     );
 }
 /** File-name prefix for spreadsheet exports while the sheet still holds the sample cells. */
 export function calcFilePrefix(): string {
   return isSampleContent() ? 'SAMPLE_DATA_' : '';
 }
-export const SAMPLE_MARK_HTML = `<div style="position:fixed;bottom:6px;right:10px;z-index:9;padding:3px 8px;border:1px solid #b91c1c;border-radius:4px;background:#fff;color:#b91c1c;font:700 12px system-ui,sans-serif;">${SAMPLE_MARK_TEXT}</div>`;
+export const SAMPLE_MARK_HTML = `<div class="is-8a87820">${SAMPLE_MARK_TEXT}</div>`;
 
 export function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState {
   // Cite a sample paper only for what it is actually about, and only when it is in the library.
@@ -598,7 +599,7 @@ export function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState
       convSourceKind: 'd',
       convSourceVal: 0.52,
       convSampleN: 120,
-      axialCaseNames: ['Case A (BioLab)', 'Case B (SemiFab)', 'Case C (CleanGrid)', 'Case D (CloudAI)', 'Case E (MedTech)'],
+      axialCaseNames: ['Sample case A', 'Sample case B', 'Sample case C', 'Sample case D', 'Sample case E'],
       axialRows: [
         { id: uid('ax'), firstOrderConcept: 'Engineers skip contradictory preprints under deadline pressure', secondOrderTheme: 'Informal Screening Myopia', aggregateDimension: 'Epistemic Search Friction', caseHits: [6, 4, 5, 3, 5] },
         { id: uid('ax'), firstOrderConcept: 'Spreadsheet tracking of prior effect sizes & sample sizes', secondOrderTheme: 'Precision-Weighted Appraisal', aggregateDimension: 'Codified Synthesis Routines', caseHits: [8, 9, 4, 7, 6] },
@@ -632,10 +633,10 @@ function migrateSummaryRows(cells: Record<string, string>): Record<string, strin
 export function loadState(docs: DocRecord[]): OfficeStatsPersistedState {
   const fallback = createDefaultState(docs);
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = readLocal(STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<OfficeStatsPersistedState>;
-    if (!parsed || typeof parsed !== 'object') return fallback;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a saved Office state');
     // Older saves have no flag: treat them as samples if any tool still holds sample text.
     const legacySample =
       parsed.writer?.title === fallback.writer.title ||

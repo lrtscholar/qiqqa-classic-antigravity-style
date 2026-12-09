@@ -1,4 +1,5 @@
 // Reader tool modes (hand/select/highlight/box/ink/camera), the floating sub-toolbar and zoom/fit actions.
+import { newId } from './new_id';
 import type { EpubTypographyState } from './epub_reader';
 import { hexToRgba, openPopupBelowButton, QIQQA_HIGHLIGHT_COLOURS, type PdfHighlightItem } from './qiqqa_widgets';
 import { drawPageInkOverlayInSheet } from './qiqqa_reader_boxes';
@@ -8,7 +9,7 @@ import { computeNormalizedRectsOnSheet } from './qiqqa_reader_interactions';
 import { refreshRightMetadataInPlace } from './qiqqa_reader_nav';
 import { getActiveHighlightColor } from './qiqqa_reader_scale';
 import { renderFloatingSubToolbarHtml } from './qiqqa_reader_stage';
-import type { PdfToolMode, ReaderSession } from './qiqqa_reader_types';
+import type { PdfReaderTabState, PdfToolMode, ReaderSession } from './qiqqa_reader_types';
 
 export function commitActiveSelectionHighlightIfPresent(rv: ReaderSession): boolean {
   const { container, ctx, doc, rs, extra, isEpub } = rv;
@@ -31,7 +32,7 @@ export function commitActiveSelectionHighlightIfPresent(rv: ReaderSession): bool
   if (isEpub) {
     const chNum = rs.epubChapterIdx + 1;
     const newHl: PdfHighlightItem = {
-      id: `hl-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      id: newId('hl'),
       page: chNum,
       rects: [],
       color: activeCol.hex,
@@ -62,7 +63,7 @@ export function commitActiveSelectionHighlightIfPresent(rv: ReaderSession): bool
     const rects = computeNormalizedRectsOnSheet(range, sh);
     if (rects.length === 0) continue;
     extra.highlights.push({
-      id: `hl-${Date.now()}-${pNum}-${Math.floor(Math.random() * 1000)}`,
+      id: newId('hl'),
       page: pNum,
       rects,
       color: activeCol.hex,
@@ -71,6 +72,7 @@ export function commitActiveSelectionHighlightIfPresent(rv: ReaderSession): bool
       comment: '',
       tags: [],
       createdAt: new Date().toISOString(),
+      ...(rs.markupStyle && rs.markupStyle !== 'highlight' ? { style: rs.markupStyle } : {}),
     });
     createdPages.push(pNum);
     paintPageHighlightsInPlace(sh, pNum, ctx, extra, () => refreshRightMetadataInPlace(rv));
@@ -95,6 +97,11 @@ export function wireSubToolbarInPlace(rv: ReaderSession) {
       );
     });
     container.querySelector('#pr-hl-eraser')?.classList.toggle('primary', rs.highlightEraseMode);
+    container.querySelectorAll<HTMLButtonElement>('[data-markup-style]').forEach((b) => {
+      const on = (rs.markupStyle || 'highlight') === b.dataset.markupStyle;
+      b.classList.toggle('primary', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
     const pill = container.querySelector<HTMLElement>('.pdf-subtoolbar-strip .q-semantic-pill');
     if (pill) {
       pill.classList.toggle('erase-active', rs.highlightEraseMode);
@@ -123,6 +130,29 @@ export function wireSubToolbarInPlace(rv: ReaderSession) {
       rs.highlightEraseMode = false;
       syncHighlightSubToolbarUi();
       commitActiveSelectionHighlightIfPresent(rv);
+    })
+  );
+  container.querySelectorAll<HTMLButtonElement>('[data-markup-style]').forEach((b) => {
+    b.addEventListener('mousedown', (ev) => ev.preventDefault());
+    b.addEventListener('click', () => {
+      rs.markupStyle = (b.dataset.markupStyle as PdfReaderTabState['markupStyle']) || 'highlight';
+      rs.highlightEraseMode = false;
+      syncHighlightSubToolbarUi();
+      commitActiveSelectionHighlightIfPresent(rv);
+    });
+  });
+  syncHighlightSubToolbarUi();
+  const syncBoxStyleUi = () =>
+    container.querySelectorAll<HTMLButtonElement>('[data-box-style]').forEach((b) => {
+      const on = (rs.boxStyle || 'box') === b.dataset.boxStyle;
+      b.classList.toggle('primary', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+  syncBoxStyleUi();
+  container.querySelectorAll<HTMLButtonElement>('[data-box-style]').forEach((b) =>
+    b.addEventListener('click', () => {
+      rs.boxStyle = b.dataset.boxStyle === 'callout' ? 'callout' : 'box';
+      syncBoxStyleUi();
     })
   );
   container.querySelector<HTMLInputElement>('#pr-hl-custom-col')?.addEventListener('change', (e) => {
@@ -313,8 +343,8 @@ export function applyZoomDelta(rv: ReaderSession, delta: number) {
   rs.scale = Math.min(4.0, Math.max(0.45, Number((rs.scale + delta).toFixed(2))));
   if (rv.primaryViewportCtrl) {
     rv.primaryViewportCtrl.rescaleInPlace();
-    container.querySelector('#pr-btn-fit-width')?.classList.remove('primary');
-    container.querySelector('#pr-btn-fit-page')?.classList.remove('primary');
+    { const b = container.querySelector('#pr-btn-fit-width'); b?.classList.remove('primary'); b?.setAttribute('aria-pressed', 'false'); }
+    { const b = container.querySelector('#pr-btn-fit-page'); b?.classList.remove('primary'); b?.setAttribute('aria-pressed', 'false'); }
   } else {
     ctx.onRerender();
   }
@@ -328,8 +358,8 @@ export function applyFitWidthNow(rv: ReaderSession) {
   rs.continuousScroll = true;
   if (!layoutChanged && rv.primaryViewportCtrl) {
     rv.primaryViewportCtrl.rescaleInPlace();
-    container.querySelector('#pr-btn-fit-width')?.classList.add('primary');
-    container.querySelector('#pr-btn-fit-page')?.classList.remove('primary');
+    { const b = container.querySelector('#pr-btn-fit-width'); b?.classList.add('primary'); b?.setAttribute('aria-pressed', 'true'); }
+    { const b = container.querySelector('#pr-btn-fit-page'); b?.classList.remove('primary'); b?.setAttribute('aria-pressed', 'false'); }
   } else {
     ctx.onRerender();
   }
@@ -342,8 +372,8 @@ export function applyFitPageNow(rv: ReaderSession) {
   if (rs.zoomLayout === 'nup') rs.zoomLayout = '1up';
   if (!layoutChanged && rv.primaryViewportCtrl) {
     rv.primaryViewportCtrl.rescaleInPlace();
-    container.querySelector('#pr-btn-fit-page')?.classList.add('primary');
-    container.querySelector('#pr-btn-fit-width')?.classList.remove('primary');
+    { const b = container.querySelector('#pr-btn-fit-page'); b?.classList.add('primary'); b?.setAttribute('aria-pressed', 'true'); }
+    { const b = container.querySelector('#pr-btn-fit-width'); b?.classList.remove('primary'); b?.setAttribute('aria-pressed', 'false'); }
   } else {
     ctx.onRerender();
   }

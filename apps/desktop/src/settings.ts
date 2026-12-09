@@ -1,3 +1,4 @@
+import { escapeHtml } from './html_util';
 import { desktopStep, isTauriRuntime, type WatchFolderItem } from './bridge';
 
 export interface ModelPackRow {
@@ -133,13 +134,6 @@ export const DEFAULT_MODEL_PACKS: ModelPackRow[] = [
   },
 ];
 
-function escapeHtml(s: string): string {
-  return s
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
 
 export async function fetchModelPackDiagnostics(): Promise<ModelPackRow[]> {
   return (await checkModelPacks()).packs;

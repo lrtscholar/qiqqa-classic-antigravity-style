@@ -1,23 +1,21 @@
 // The app shell's in-memory state, its stored pieces (doc extras, Word document, workbook, Classic configuration) and tiny shared helpers.
+import { setOpenExternalReporter } from './open_external';
+import { escapeHtml } from './html_util';
 import { isTauriRuntime } from './bridge';
 import type {
   AudioRecordingItem,
   CanvasBoardEdge,
   CanvasBoardNode,
-  CanvasBoardRecord,
   CitationNetworkDto,
   CompiledTypstResult,
   DocRecord,
   DuplicateClusterDto,
   ExpeditionDto,
-  GraphEdgeDto,
   GroundedExcerptDto,
-  InkNoteHitDto,
   InkNotebookRecord,
   InkStrokeItem,
   LibraryRecord,
   NoteRecord,
-  SchedulePreviewDto,
   ScreeningDoc,
   SearchHitDto,
   SpreadsheetWorkbookDto,
@@ -27,12 +25,9 @@ import type {
   WordDocumentModelDto,
 } from './bridge';
 import {
-  INITIAL_NOTE_MARKDOWN,
-  SEED_CANVAS_EDGES,
-  SEED_CANVAS_NODES,
+  INITIAL_MANUSCRIPT_BODY,
   SEED_DOCUMENTS,
   SEED_SCREENING_POOL,
-  SEED_SRS_CARDS,
 } from './data';
 import type { RenderedGraphNode } from './discovery';
 import type { EpubTypographyState } from './epub_reader';
@@ -59,9 +54,10 @@ import type {
   QiqqaSnifferState,
   QiqqaWebBrowserState,
 } from './qiqqa_incite_sniffer_config';
-import { createDefaultLibraryFilters } from './qiqqa_library';
-import type { LibraryFilterState } from './qiqqa_library';
+import { createDefaultLibraryFilters } from './qiqqa_library_filters';
+import type { LibraryFilterState } from './qiqqa_library_filters';
 import type { PdfReaderTabState } from './qiqqa_reader_types';
+import type { InkHitWithLibrary } from './ink_view_actions';
 import { createDefaultStartPageState } from './qiqqa_start';
 import type { StartPageState } from './qiqqa_start';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
@@ -71,36 +67,32 @@ import { createDefaultSplitWorkspaceState } from './split_workspace';
 import type { SplitWorkspaceState } from './split_workspace';
 import { loadAppearanceSettings } from './theme_and_layout';
 import type { AppearanceSettings } from './theme_and_layout';
-import { onLocalStoreProblem, saveLocalJson } from './local_store';
+import { asRecord, loadLocalJson, onLocalStoreProblem, saveLocalJson } from './local_store';
 
 export const manualViewState = { activeChapterId: 'ch1', filterQuery: '' };
 
 type StudioTheme = 'qiqqa' | 'parchment' | 'dark';
 
 function loadSavedDocExtras(): Record<string, DocExtraUserMeta> {
-  try {
-    const raw = localStorage.getItem('folio_qiqqa_doc_extra_v5');
-    if (raw) return JSON.parse(raw) as Record<string, DocExtraUserMeta>;
-  } catch {
-    // ignore
-  }
-  return {};
+  return loadLocalJson(
+    'folio_qiqqa_doc_extra_v5',
+    'extra document details',
+    (v) => asRecord(v) as Record<string, DocExtraUserMeta> | null,
+    () => ({})
+  );
 }
 
 const WORD_DOC_STORAGE_KEY = 'folio_word_doc_v8';
 const WORKBOOK_STORAGE_KEY = 'folio_workbook_v8';
 
 function loadSavedWordDoc(docs: DocRecord[]): WordDocumentModelDto {
-  try {
-    const raw = localStorage.getItem(WORD_DOC_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as WordDocumentModelDto;
-      if (parsed && Array.isArray(parsed.blocks) && parsed.blocks.length > 0) return parsed;
-    }
-  } catch {
-    // ignore
-  }
-  return createDefaultWordDocument(docs);
+  // An empty document (no blocks) is a real saved state, not a reason to bring the sample back.
+  return loadLocalJson(
+    WORD_DOC_STORAGE_KEY,
+    'Word document',
+    (v) => (Array.isArray(asRecord(v)?.blocks) ? (v as WordDocumentModelDto) : null),
+    () => createDefaultWordDocument(docs)
+  );
 }
 
 export function saveWordDocToStorage(doc: WordDocumentModelDto) {
@@ -108,16 +100,16 @@ export function saveWordDocToStorage(doc: WordDocumentModelDto) {
 }
 
 function loadSavedWorkbook(docs: DocRecord[]): SpreadsheetWorkbookDto {
-  try {
-    const raw = localStorage.getItem(WORKBOOK_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as SpreadsheetWorkbookDto;
-      if (parsed && Array.isArray(parsed.sheets) && parsed.sheets.length > 0) return parsed;
-    }
-  } catch {
-    // ignore
-  }
-  return createDefaultSpreadsheet(docs);
+  // A workbook always has at least one sheet; anything else is kept aside as unreadable.
+  return loadLocalJson(
+    WORKBOOK_STORAGE_KEY,
+    'spreadsheet',
+    (v) => {
+      const sheets = asRecord(v)?.sheets;
+      return Array.isArray(sheets) && sheets.length > 0 ? (v as SpreadsheetWorkbookDto) : null;
+    },
+    () => createDefaultSpreadsheet(docs)
+  );
 }
 
 export function saveWorkbookToStorage(wb: SpreadsheetWorkbookDto) {
@@ -149,11 +141,10 @@ export interface AppState {
   notebooks: InkNotebookRecord[];
   activeNotebookId: string;
   activeInkPage: number;
+  /** Mirror of the vault's notes for the split-workspace note pane (the vault is the store). */
   notesList: NoteRecord[];
-  activeNoteId: string | null;
-  activeNoteTitle: string;
-  canvasesList: CanvasBoardRecord[];
-  activeCanvasId: string | null;
+  /** Words in the vault's notes, for the Home dashboard. */
+  vaultWordCount: number;
   usingNativeVaultDocs: boolean;
 
   wordDoc: WordDocumentModelDto;
@@ -192,7 +183,8 @@ export interface AppState {
   inkPenOnly: boolean;
   inkPageTranscript: string;
   inkSearchQuery: string;
-  inkSearchHits: InkNoteHitDto[];
+  inkSearchHits: InkHitWithLibrary[];
+  inkSearchAllLibraries: boolean;
   inkTemplate: 'dot_grid' | 'ruled' | 'grid' | 'cornell' | 'blank';
   paperMode: PaperModeType;
   inkLayers: InkLayer[];
@@ -210,9 +202,6 @@ export interface AppState {
   audioRecordings: AudioRecordingItem[];
   stylusTelemetry: StylusTelemetrySnapshot;
 
-  noteMarkdown: string;
-  incomingBacklinks: GraphEdgeDto[];
-
   canvasNodes: CanvasBoardNode[];
   canvasEdges: CanvasBoardEdge[];
   canvasZoom: number;
@@ -221,12 +210,8 @@ export interface AppState {
   canvasSelectedNodeId: string | null;
   canvasLinkFromId: string | null;
 
+  /** Mirror of the Anki studio's cards (the studio is the store). */
   srsCards: SrsCardItem[];
-  srsIdx: number;
-  srsShowAnswer: boolean;
-  srsShowCreator: boolean;
-  srsPreview: SchedulePreviewDto | null;
-  revealedOcclusions: Set<number>;
 
   reviewSubtab: 'elas' | 'citations' | 'expedition';
   screeningModelPreset: 'elas_ultra' | 'naive_bayes';
@@ -254,6 +239,11 @@ export interface AppState {
   connectorSettings: { token: string; allowZoteroConnector: boolean } | null;
   toast: string;
 }
+
+// Declared before `state` because building `state` loads the Configuration from this key. Declared
+// after it, the read hit the temporal dead zone, the error was swallowed, and saved Configuration
+// settings were never restored at startup.
+export const QCONFIG_KEY = 'folio_qiqqa_config_v1';
 
 export const state: AppState = {
   tab: 'start',
@@ -298,30 +288,15 @@ export const state: AppState = {
   notebooks: [{ id: 'default-notebook', title: 'Research Scratchpad', attached_doc_id: null }],
   activeNotebookId: 'default-notebook',
   activeInkPage: 0,
-  notesList: [
-    {
-      id: 'seed-note-1',
-      title: 'Research Synthesis Notes',
-      markdown_cache: INITIAL_NOTE_MARKDOWN,
-    },
-  ],
-  activeNoteId: 'seed-note-1',
-  activeNoteTitle: 'Research Synthesis Notes',
-  canvasesList: [],
-  activeCanvasId: null,
+  notesList: [],
+  vaultWordCount: 0,
   usingNativeVaultDocs: false,
 
   wordDoc: loadSavedWordDoc(SEED_DOCUMENTS),
   workbook: loadSavedWorkbook(SEED_DOCUMENTS),
   splitWorkspace: createDefaultSplitWorkspaceState(
     SEED_DOCUMENTS,
-    [
-      {
-        id: 'seed-note-1',
-        title: 'Research Synthesis Notes',
-        markdown_cache: INITIAL_NOTE_MARKDOWN,
-      },
-    ],
+    [],
     [{ id: 'default-notebook', title: 'Research Scratchpad', attached_doc_id: null }]
   ),
 
@@ -363,6 +338,7 @@ export const state: AppState = {
   inkPageTranscript: '',
   inkSearchQuery: '',
   inkSearchHits: [],
+  inkSearchAllLibraries: false,
   inkTemplate: 'dot_grid',
   paperMode: 'fixed',
   inkLayers: [
@@ -419,23 +395,16 @@ export const state: AppState = {
     palm_rejections: 0,
   },
 
-  noteMarkdown: INITIAL_NOTE_MARKDOWN,
-  incomingBacklinks: [],
 
-  canvasNodes: structuredClone(SEED_CANVAS_NODES),
-  canvasEdges: structuredClone(SEED_CANVAS_EDGES),
+  canvasNodes: [],
+  canvasEdges: [],
   canvasZoom: 1.0,
   canvasPanX: 0,
   canvasPanY: 0,
   canvasSelectedNodeId: null,
   canvasLinkFromId: null,
 
-  srsCards: structuredClone(SEED_SRS_CARDS),
-  srsIdx: 0,
-  srsShowAnswer: false,
-  srsShowCreator: false,
-  srsPreview: null,
-  revealedOcclusions: new Set(),
+  srsCards: [],
 
   reviewSubtab: 'elas',
   screeningModelPreset: 'elas_ultra',
@@ -455,8 +424,7 @@ export const state: AppState = {
   manuscriptTitle:
     'Offline-First Active Recall and Systematic Synthesis in Large Academic Libraries',
   manuscriptAuthor: 'Folio Studio Researcher',
-  manuscriptBody:
-    '= Introduction\n\nModern academic libraries routinely exceed 10,000 PDFs and EPUBs. Combining deterministic BM25F retrieval with FSRS spaced repetition and active-learning abstract screening enables a single subscription-free desktop studio.\n\n= Bidirectional Anchoring\n\nFollowing Zettelkasten principles, every PDF region and EPUB CFI links directly to flashcards, notes, vector ink strokes, and local citation graphs.',
+  manuscriptBody: INITIAL_MANUSCRIPT_BODY,
   compiledTypst: null,
   typstCompileError: null,
   rustCslBibLines: [],
@@ -467,7 +435,7 @@ export const state: AppState = {
     'Cloud-Folder Safe Mode: ops/<device>.jsonl append-only · 0 conflicts · BLAKE3 CAS intact',
   connectorSettings: null,
   daemonStatus: {
-    browserCapture: isTauriRuntime() ? 'Active on http://127.0.0.1:23119' : 'Not available in the browser preview (desktop app only)',
+    browserCapture: isTauriRuntime() ? 'Active on http://127.0.0.1:23119' : 'The extension needs the desktop app; in this browser, use the Save to Folio bookmarklet below',
     lanListener: 'Not running',
   },
   toast: isTauriRuntime()
@@ -484,6 +452,8 @@ export function setToast(msg: string) {
   }
 }
 
+setOpenExternalReporter((message) => setToast(message));
+
 // Failed local saves reach the status bar instead of being swallowed. Saves can run on every
 // keystroke, so the same message is shown at most every 30 seconds.
 let lastStoreProblem = { message: '', atMs: 0 };
@@ -495,30 +465,25 @@ onLocalStoreProblem((message) => {
   setToast(message);
 });
 
-export function escapeHtml(s: string): string {
-  return s
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
+export { escapeHtml };
 
 export function getSelectedDoc(): DocRecord {
   return state.docs.find((d) => d.id === state.selectedDocId) ?? state.docs[0];
 }
 
-export const QCONFIG_KEY = 'folio_qiqqa_config_v1';
 
 /** Classic Configuration (Novice/Expert, captions, startup options) persists across restarts. */
 function loadQiqqaConfig() {
   const base = createDefaultQiqqaConfigState();
-  try {
-    const raw = localStorage.getItem(QCONFIG_KEY);
-    if (raw) return { ...base, ...(JSON.parse(raw) as Partial<typeof base>) };
-  } catch {
-    /* fall back to defaults */
-  }
-  return base;
+  return loadLocalJson(
+    QCONFIG_KEY,
+    'Configuration settings',
+    (v) => {
+      const rec = asRecord(v);
+      return rec ? { ...base, ...(rec as Partial<typeof base>) } : null;
+    },
+    () => base
+  );
 }
 
 export function persistQiqqaConfig() {

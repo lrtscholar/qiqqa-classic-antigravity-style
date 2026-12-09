@@ -1,14 +1,9 @@
 // v1.1.0 shared accessible modal shell for new studio dialogs (role="dialog", aria-modal, labelled
 // title, Escape to close, Tab focus trap, focus restore). Reuses the Classic Qiqqa modal chrome so
 // Looseleaf hand-inked borders and Classic Powder Blue styling apply automatically.
+import { escapeHtml } from './html_util';
 
-export function escapeHtml(s: string): string {
-  return String(s)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+export { escapeHtml };
 
 export interface StudioModalHandle {
   root: HTMLElement;
@@ -37,11 +32,13 @@ export function openStudioModal(opts: {
         <span id="${titleId}">${escapeHtml(opts.title)}</span>
         <button class="aug-small-btn" data-close-modal aria-label="Close dialog">✕</button>
       </div>
-      <div class="studio-modal-body" style="padding:12px 14px;background:var(--q-surface);color:var(--q-text);overflow:auto;flex:1;min-height:0;"></div>
+      <div class="is-27e74ca studio-modal-body"></div>
     </div>`;
   const body = wrap.querySelector<HTMLElement>('.studio-modal-body')!;
 
   const onKey = (e: KeyboardEvent) => {
+    // The clipboard picker can open on top of this dialog; it handles its own keys.
+    if (document.getElementById('cs-picker')) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();

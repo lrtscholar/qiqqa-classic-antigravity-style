@@ -27,6 +27,16 @@ pub enum SearchError {
 
 pub type Result<T> = std::result::Result<T, SearchError>;
 
+/// An "access denied" from the file system: on Windows, a file another handle still holds.
+fn is_transient_lock(e: &SearchError) -> bool {
+    let io_kind = match e {
+        SearchError::Io(io) => Some(io.kind()),
+        SearchError::Tantivy(tantivy::TantivyError::IoError(io)) => Some(io.kind()),
+        _ => None,
+    };
+    io_kind == Some(std::io::ErrorKind::PermissionDenied)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexableChunk {
     pub chunk_id: String,
@@ -109,7 +119,24 @@ impl FullTextIndex {
         Ok(self.index.writer(heap_bytes.max(15_000_000))?)
     }
 
+    /// Adds or replaces chunks. On Windows a just-merged segment file can still be held open for a
+    /// moment (the reader's memory map, a virus scanner), so "access denied" is retried a few times;
+    /// the work is idempotent (delete then add by chunk id), so a retry never duplicates anything.
     pub fn index_chunks(&self, chunks: &[IndexableChunk]) -> Result<()> {
+        let mut delay_ms = 25;
+        for attempt in 1.. {
+            match self.index_chunks_once(chunks) {
+                Err(e) if attempt < 6 && is_transient_lock(&e) => {
+                    std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                    delay_ms *= 2;
+                }
+                other => return other,
+            }
+        }
+        unreachable!("the loop returns by the sixth attempt")
+    }
+
+    fn index_chunks_once(&self, chunks: &[IndexableChunk]) -> Result<()> {
         let mut writer = self.writer(64_000_000)?;
         for c in chunks {
             writer.delete_term(Term::from_field_text(self.f_chunk_id, &c.chunk_id));
@@ -128,6 +155,9 @@ impl FullTextIndex {
             ))?;
         }
         writer.commit()?;
+        // Let background merges (and their old-file clean-up) finish before the next writer opens,
+        // so two writers never race over the same segment files.
+        writer.wait_merging_threads()?;
         self.reader.reload()?;
         Ok(())
     }
@@ -461,5 +491,125 @@ mod tests {
         );
         assert_eq!(ans[0].location, "page:3");
         assert!(ans[0].sentence.contains("stability"));
+    }
+
+    fn chunk(id: &str, title: &str, body: &str) -> IndexableChunk {
+        IndexableChunk {
+            chunk_id: id.into(),
+            doc_id: format!("doc-{id}"),
+            library_id: "lib1".into(),
+            doc_kind: "pdf".into(),
+            title: title.into(),
+            authors: String::new(),
+            tags: String::new(),
+            notes: String::new(),
+            body: body.into(),
+            location: "page:1".into(),
+            year: 2020,
+        }
+    }
+
+    #[test]
+    fn reindexing_a_chunk_replaces_it_instead_of_duplicating_it() {
+        let idx = FullTextIndex::open_in_ram().unwrap();
+        idx.index_chunks(&[chunk("c1", "Old title", "trust repair after violations")])
+            .unwrap();
+        idx.index_chunks(&[chunk("c1", "New title", "trust repair after violations")])
+            .unwrap();
+        let hits = idx.search_bm25("trust", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "New title");
+        assert!(hits[0].snippet_html.contains("<b>trust</b>"));
+    }
+
+    #[test]
+    fn title_matches_outrank_body_matches() {
+        let idx = FullTextIndex::open_in_ram().unwrap();
+        idx.index_chunks(&[
+            chunk("body", "Unrelated heading", "a short note on legitimacy"),
+            chunk("title", "Legitimacy", "a short note on something else"),
+        ])
+        .unwrap();
+        let hits = idx.search_bm25("legitimacy", 10).unwrap();
+        assert_eq!(hits[0].chunk_id, "title");
+        assert_eq!(hits.len(), 2);
+    }
+
+    #[test]
+    fn only_access_denied_is_retried() {
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(is_transient_lock(&SearchError::Io(denied)));
+        let wrapped =
+            tantivy::TantivyError::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert!(is_transient_lock(&SearchError::Tantivy(wrapped)));
+        let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert!(!is_transient_lock(&SearchError::Io(missing)));
+    }
+
+    #[test]
+    fn malformed_queries_are_errors_not_panics() {
+        let idx = FullTextIndex::open_in_ram().unwrap();
+        assert!(idx.search_bm25("title:(unclosed", 5).is_err());
+    }
+
+    #[test]
+    fn vector_index_handles_empty_and_mismatched_queries() {
+        let mut v = CompactVectorIndex::new(3);
+        assert!(v.is_empty());
+        assert!(v.search(&[1.0, 0.0, 0.0], 5).is_empty());
+        v.insert("x", &[1.0, 0.0, 0.0]);
+        v.insert("y", &[0.0, 1.0, 0.0]);
+        assert_eq!(v.len(), 2);
+        assert!(v.search(&[1.0, 0.0], 5).is_empty(), "wrong dimension");
+        let hits = v.search(&[2.0, 0.0, 0.0], 1);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].0, "x");
+        // Quantised cosine of identical directions stays close to 1.
+        assert!((hits[0].1 - 1.0).abs() < 0.01, "{}", hits[0].1);
+    }
+
+    #[test]
+    fn rrf_rewards_items_found_by_both_rankers() {
+        let hit = |id: &str| SearchHit {
+            chunk_id: id.into(),
+            doc_id: String::new(),
+            title: String::new(),
+            location: String::new(),
+            snippet_html: String::new(),
+            score: 0.0,
+        };
+        let bm25 = vec![hit("a"), hit("b")];
+        let dense = vec![("c".to_string(), 0.9), ("b".to_string(), 0.8)];
+        let fused = reciprocal_rank_fusion(&bm25, &dense, 60.0);
+        assert_eq!(fused[0].0, "b");
+        let b = fused[0].1;
+        assert!((b - (1.0 / 62.0 + 1.0 / 62.0)).abs() < 1e-6);
+        assert_eq!(fused.len(), 3);
+    }
+
+    #[test]
+    fn sentence_splitting_and_tokens() {
+        assert_eq!(
+            split_sentences("One here. Two there! Three? tail"),
+            vec!["One here.", "Two there!", "Three?", "tail"]
+        );
+        assert_eq!(tokenize_lower("An FSRS-6 test, ok"), vec!["fsrs", "test"]);
+    }
+
+    #[test]
+    fn grounded_answers_skip_fragments_and_keep_verbatim_text() {
+        let passages = vec![(
+            "d".to_string(),
+            "page:2".to_string(),
+            "Too short. Psychological safety predicts team learning behaviour strongly."
+                .to_string(),
+        )];
+        let ans = grounded_extractive_answer("What predicts team learning?", &passages, 5);
+        assert_eq!(ans.len(), 1);
+        assert_eq!(
+            ans[0].sentence,
+            "Psychological safety predicts team learning behaviour strongly."
+        );
+        assert!(grounded_extractive_answer("anything", &[], 3).is_empty());
     }
 }

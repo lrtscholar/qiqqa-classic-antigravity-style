@@ -42,7 +42,8 @@ export type DockTabKind =
   | 'knowledge_suite'
   | 'office_stats'
   | 'open_discovery'
-  | 'submission_desk';
+  | 'submission_desk'
+  | 'clipboard';
 
 export interface DockTab {
   id: string;
@@ -168,10 +169,10 @@ export function renderDualTabbedLayout(
                   <div class="dtl-tab ${isActive ? 'active' : ''}" data-dtl-tab="${escapeHtml(t.id)}" style="${tintStyle}" title="${escapeHtml(t.title)} — Right-click to split Left/Right/Bottom or Float">
                     ${icon(t.iconName, 14)}
                     <span class="dtl-tab-title">${escapeHtml(t.title)}</span>
-                    ${t.badge ? `<span class="qiqqa-logo-sub" style="padding:0 4px;">${escapeHtml(t.badge)}</span>` : ''}
+                    ${t.badge ? `<span class="is-13ea1c4 qiqqa-logo-sub">${escapeHtml(t.badge)}</span>` : ''}
                     ${
                       t.canClose
-                        ? `<button class="dtl-tab-close" data-dtl-close="${escapeHtml(t.id)}" title="Close pane (Ctrl+W)">✕</button>`
+                        ? `<button aria-label="Close pane" class="dtl-tab-close" data-dtl-close="${escapeHtml(t.id)}" title="Close pane (Ctrl+W)">✕</button>`
                         : ''
                     }
                   </div>`;
@@ -184,7 +185,7 @@ export function renderDualTabbedLayout(
             <div class="dtl-quick-actions-cluster">
               ${
                 isSplitView && cb.onUnsplitAll
-                  ? `<button class="dtl-top-pill dtl-unsplit-pill" id="dtl-btn-unsplit" title="Merge all split panes back into a single full-width workspace (Alt+1)">
+                  ? `<button class="dtl-top-pill dtl-unsplit-pill" id="dtl-btn-unsplit" aria-label="Unsplit" title="Merge all split panes back into a single full-width workspace (Alt+1)">
                       ${icon('close', 12)} <span>Unsplit</span>
                     </button>`
                   : ''
@@ -612,27 +613,27 @@ export function renderCrossLibrarySearchView(
   onOpenDoc: (docId: string) => void
 ) {
   container.innerHTML = `
-    <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
+    <div class="is-e259c91">
       <div class="aug-toolbar-tray">
-        <div class="aug-toolbar-left" style="gap:8px;flex:1;">
+        <div class="is-2feacfa aug-toolbar-left">
           <strong>Cross-Library Full-Text &amp; Grounded Search:</strong>
-          <input id="cls-input" type="text" value="${escapeHtml(query)}" style="flex:1;max-width:460px;padding:4px 8px;border:1px solid var(--q-veryverydark);background:var(--q-surface);color:var(--q-text);" placeholder="Search across all libraries..." />
+          <input id="cls-input" type="text" value="${escapeHtml(query)}" class="is-4e3bc65" placeholder="Search across all libraries..." />
           <button class="aug-small-btn primary" id="cls-go">Search All Libraries</button>
         </div>
       </div>
 
-      <div style="flex:1;overflow-y:auto;padding:12px;background:var(--q-surface);color:var(--q-text);">
+      <div class="is-423c1b5">
         ${
           excerpts.length > 0
             ? `
-          <div style="padding:10px 12px;margin-bottom:12px;background:color-mix(in srgb, var(--q-accent) 16%, var(--q-surface));border:1px solid var(--q-accent);border-radius:5px;color:var(--q-text);">
-            <div style="font-weight:700;margin-bottom:6px;">Grounded Extractive Passages (${excerpts.length}):</div>
+          <div class="is-07ee9f1">
+            <div class="is-d3e5189">Grounded Extractive Passages (${excerpts.length}):</div>
             ${excerpts
               .map(
                 (ex) => `
-              <div style="margin-bottom:6px;padding-bottom:6px;border-bottom:1px dashed var(--q-verydark);">
+              <div class="is-7dcbafd">
                 <div>"${escapeHtml(ex.sentence)}"</div>
-                <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-top:2px;">
+                <div class="is-f18f218">
                   <button class="q-hyperlink" data-cls-open="${escapeHtml(ex.doc_id)}"><strong>${escapeHtml(ex.title ?? ex.location)}</strong></button>
                   · Score ${Math.round(ex.score * 100)}%
                 </div>
@@ -643,15 +644,15 @@ export function renderCrossLibrarySearchView(
             : ''
         }
 
-        <div style="font-weight:700;margin-bottom:8px;">Matching Documents (${hits.length}):</div>
+        <div class="is-05dcabb">Matching Documents (${hits.length}):</div>
         ${
           hits.length === 0
-            ? `<div style="padding:32px;text-align:center;color:var(--q-muted);">Enter a query above to search across all indexed PDFs, EPUBs, BibTeX fields, and annotations.</div>`
+            ? `<div class="is-010cbaa">Enter a query above to search across all indexed PDFs, EPUBs, BibTeX fields, and annotations.</div>`
             : hits
                 .map((h) => {
                   const d = docs.find((x) => x.id === h.doc_id);
                   return `
-                    <div class="q-cat-item" data-cls-open="${escapeHtml(h.doc_id)}" style="cursor:pointer;">
+                    <div class="is-3b6a3a6 q-cat-item" data-cls-open="${escapeHtml(h.doc_id)}">
                       <span class="q-cat-score-btn">${Math.min(99, Math.max(12, Math.round(h.score * 100)))}%</span>
                       <div class="q-cat-center">
                         <div class="q-cat-line1">

@@ -1,19 +1,14 @@
 // HTML helpers and the lab's theme-aware stylesheet.
+import { escapeHtml } from './html_util';
 import { tokenizeContentWords } from './cpu_lab_search';
 import { copyTextReporting } from './copy_text';
+import { ensureStyleSheet } from './style_sheets';
 
 // ============================================================================
 // HTML Helpers & Idempotent Theme-Aware Style Injection
 // ============================================================================
 
-export function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+export { escapeHtml };
 
 export function highlightQueryTermsHtml(text: string, query: string): string {
   const safe = escapeHtml(text);
@@ -31,10 +26,7 @@ export function copyTextToClipboard(text: string, onToast: (msg: string) => void
 
 export function ensureCpuAiLabStyles(): void {
   if (typeof document === 'undefined') return;
-  if (document.getElementById('folio-cpu-ai-lab-styles')) return;
-  const styleEl = document.createElement('style');
-  styleEl.id = 'folio-cpu-ai-lab-styles';
-  styleEl.textContent = `
+  ensureStyleSheet('folio-cpu-ai-lab-styles', () => `
     .cai-root {
       display: flex;
       flex-direction: column;
@@ -86,6 +78,7 @@ export function ensureCpuAiLabStyles(): void {
       min-height: 24px;
       min-width: 24px;
       white-space: nowrap;
+      flex-shrink: 0;
       appearance: none;
       background: var(--q-light);
       color: var(--q-text);
@@ -198,6 +191,8 @@ export function ensureCpuAiLabStyles(): void {
       flex-direction: column;
       gap: 8px;
     }
+    .cai-check-row { padding: 8px 10px; cursor: pointer; }
+    .cai-check-row.is-done { opacity: 0.65; }
     .cai-card-alt {
       background: var(--q-light);
     }
@@ -289,6 +284,9 @@ export function ensureCpuAiLabStyles(): void {
       font-weight: 600;
     }
     .cai-cite-link {
+      display: inline-block;
+      min-height: 24px;
+      line-height: 22px;
       color: var(--q-link);
       font-weight: 700;
       cursor: pointer;
@@ -359,6 +357,5 @@ export function ensureCpuAiLabStyles(): void {
       font-size: 12px;
       color: var(--q-text);
     }
-  `;
-  document.head.appendChild(styleEl);
+  `);
 }

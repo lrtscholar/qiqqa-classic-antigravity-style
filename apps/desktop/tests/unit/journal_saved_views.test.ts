@@ -1,0 +1,106 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { applyView, captureView, describeView, newViewPreset, sanitizeSavedAlerts, sanitizeView } from '../../src/journal_saved_views';
+import type { JournalAlertsPersistedState } from '../../src/journal_catalog';
+
+function state(over: Partial<JournalAlertsPersistedState> = {}): JournalAlertsPersistedState {
+  return {
+    activeFieldId: 'ALL_FIELDS',
+    selectedJournalIssn: '',
+    activeAlertId: '',
+    rankFilter: 'ALL',
+    statusFilter: 'all',
+    yearMinFilter: 0,
+    minCitationsFilter: 0,
+    searchQuery: '',
+    sortBy: 'published',
+    subView: 'stream',
+    subscribedFieldIds: [],
+    savedAlerts: [],
+    watchedAuthors: [],
+    readDois: [],
+    starredDois: [],
+    dismissedDois: [],
+    localPool: [],
+    lastPoolSyncMs: 0,
+    ...over,
+  } as JournalAlertsPersistedState;
+}
+
+test('a saved view captures and restores every filter', () => {
+  const st = state({
+    activeFieldId: 'management' as JournalAlertsPersistedState['activeFieldId'],
+    searchQuery: '  platform ecosystems ',
+    rankFilter: 'ABDC A*',
+    statusFilter: 'unread',
+    yearMinFilter: 2025,
+    minCitationsFilter: 15,
+    sortBy: 'relevance',
+  });
+  const preset = newViewPreset(st, 'x', 1000);
+  assert.equal(preset.kind, 'view');
+  assert.equal(preset.view?.query, 'platform ecosystems');
+  const other = state({ subView: 'digest' });
+  applyView(other, preset.view!, ['management']);
+  assert.equal(other.activeFieldId, 'management');
+  assert.equal(other.searchQuery, 'platform ecosystems');
+  assert.equal(other.rankFilter, 'ABDC A*');
+  assert.equal(other.statusFilter, 'unread');
+  assert.equal(other.yearMinFilter, 2025);
+  assert.equal(other.minCitationsFilter, 15);
+  assert.equal(other.sortBy, 'relevance');
+  assert.equal(other.subView, 'stream');
+});
+
+test('a view opened from a keyword preset does not save the preset pseudo-field', () => {
+  const v = captureView(state({ activeFieldId: 'saved_alerts', selectedJournalIssn: '0001-4273' }));
+  assert.equal(v.fieldId, 'ALL_FIELDS');
+  assert.equal(v.issn, '');
+});
+
+test('invalid values from an old or edited file fall back to defaults', () => {
+  const st = state();
+  applyView(
+    st,
+    { fieldId: 'gone', issn: '', query: 'q', rankFilter: 'B' as never, statusFilter: 'x' as never, yearMinFilter: -3, minCitationsFilter: Number.NaN, sortBy: 'y' as never },
+    ['management']
+  );
+  assert.equal(st.activeFieldId, 'ALL_FIELDS');
+  assert.equal(st.rankFilter, 'ALL');
+  assert.equal(st.statusFilter, 'all');
+  assert.equal(st.yearMinFilter, 0);
+  assert.equal(st.minCitationsFilter, 0);
+  assert.equal(st.sortBy, 'published');
+});
+
+test('the label names what the view filters on', () => {
+  const v = captureView(state({ searchQuery: 'routines', rankFilter: 'ABDC A', minCitationsFilter: 40, sortBy: 'is-referenced-by-count' }));
+  assert.equal(describeView(v, (id) => id), 'View: “routines” · ABDC A · ≥40 cites · by citations');
+  assert.equal(describeView(captureView(state()), (id) => id), 'View: everything');
+});
+
+test('a damaged saved view is checked the same way for its count and when it is opened', () => {
+  const bad = { fieldId: 42, issn: 7, query: null, rankFilter: 'S+', statusFilter: 'nope', yearMinFilter: -3, minCitationsFilter: 'x', sortBy: 'random' };
+  const v = sanitizeView(bad, ['abdc_mgmt']);
+  assert.deepEqual(v, { fieldId: 'ALL_FIELDS', issn: '', query: '', rankFilter: 'ALL', statusFilter: 'all', yearMinFilter: 0, minCitationsFilter: 0, sortBy: 'published' });
+  const st = state({ searchQuery: 'live search', selectedJournalIssn: '1234-5678' });
+  applyView(st, bad as never, ['abdc_mgmt']);
+  assert.equal(st.searchQuery, '');
+  assert.equal(st.selectedJournalIssn, '');
+  // Missing keys never fall through to the live search box.
+  assert.equal(sanitizeView(undefined, []).query, '');
+  assert.equal(sanitizeView({ query: ' trust ', issn: ' 0363-7425 ' }, []).issn, '0363-7425');
+});
+
+test('saved presets from disk drop broken entries and check each view', () => {
+  assert.equal(sanitizeSavedAlerts('not a list', []), null);
+  const out = sanitizeSavedAlerts(
+    [null, { label: 'no id' }, { id: 'a', label: 'AMR', issns: ['0363-7425', 5], createdAtMs: 1 }, { id: 'v', label: 'View', kind: 'view', view: { sortBy: 'rank', issn: 3 } }],
+    []
+  )!;
+  assert.equal(out.length, 2);
+  assert.deepEqual(out[0].issns, ['0363-7425']);
+  assert.equal(out[0].kind, 'journal');
+  assert.equal(out[1].view?.sortBy, 'rank');
+  assert.equal(out[1].view?.issn, '');
+});

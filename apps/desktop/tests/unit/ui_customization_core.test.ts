@@ -89,3 +89,20 @@ test('named layouts upsert by case-insensitive name', () => {
   assert.equal(list.length, 1);
   assert.equal(list[0].savedAt, 2);
 });
+
+test('saved layouts without a name or a tab list are dropped instead of throwing', async () => {
+  const { sanitizeNamedLayouts, sanitizeNamedLayout } = await import('../../src/ui_customization_core');
+  assert.equal(sanitizeNamedLayouts({}), null);
+  const ok = { name: 'Writing', savedAt: 1, layout: { tabs: [], activeTabByGroup: {}, focusedGroup: 'top-left', topSplitRatio: 0.5, bottomSplitRatio: 0.5, rowSplitRatio: 0.5 } };
+  assert.deepEqual(sanitizeNamedLayouts([null, { name: 3 }, { name: 'x', layout: { tabs: 'no' } }, ok]), [ok]);
+  const fixed = sanitizeNamedLayout({ ...ok.layout, tabs: undefined } as never, new Set());
+  assert.ok(fixed.tabs.some((t) => t.kind === 'start'), 'Home tab kept');
+});
+
+test('damaged tab entries in a saved layout are dropped and a missing save date is zero', async () => {
+  const { sanitizeNamedLayouts, sanitizeNamedLayout } = await import('../../src/ui_customization_core');
+  const [l] = sanitizeNamedLayouts([{ name: 'x', layout: { tabs: [null, 3, { id: 'a', kind: 'library', location: 'top-left' }] } }])!;
+  assert.equal(l.savedAt, 0);
+  const fixed = sanitizeNamedLayout(l.layout, new Set());
+  assert.deepEqual(fixed.tabs.map((t) => t.id).sort(), ['a', 'start']);
+});

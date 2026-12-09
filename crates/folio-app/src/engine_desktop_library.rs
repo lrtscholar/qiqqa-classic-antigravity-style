@@ -1,6 +1,9 @@
-//! Desktop commands for the library: attachments, deletion, bibliography import/export, duplicates, portals, reports, screening, citation networks, expeditions, spreadsheets, Word documents, ink transcripts and citation edges.
+//! Desktop commands for the library: attachments, deletion, bibliography import/export, duplicates, portals, reports, screening, citation networks, expeditions and citation edges.
 
 use super::*;
+
+/// Reason prefix that marks a stored `0` decision as "Maybe".
+const MAYBE_PREFIX: &str = "maybe:";
 
 impl StudioEngine {
     /// Attaches a real PDF or EPUB file to an existing Vanilla Reference in place (preserving its
@@ -16,11 +19,80 @@ impl StudioEngine {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("attachment.pdf");
+        self.attach_bytes_to_vanilla_doc(doc_id, fname, &bytes)
+    }
+
+    /// Attaches a PDF downloaded from an open-access link to a reference record. The bytes must
+    /// be a PDF within the captured-PDF size cap; anything else is refused before it is stored.
+    pub fn attach_downloaded_pdf(
+        &mut self,
+        doc_id: &str,
+        fname: &str,
+        bytes: &[u8],
+    ) -> Result<Document> {
+        if bytes.len() > crate::connector::MAX_CAPTURED_PDF
+            || !folio_citations::looks_like_pdf(bytes)
+        {
+            return Err(AppError::Citations(folio_citations::CitationError::Http(
+                "the download is not a PDF within the size limit".into(),
+            )));
+        }
+        // The download ran in the background: if the user attached a file by hand meanwhile,
+        // that file wins and the download is dropped.
+        let current = self
+            .store()
+            .get_document(doc_id)?
+            .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
+        if current.content_blake3.is_some() || current.doc_kind != DocKind::Vanilla {
+            return Err(AppError::Citations(folio_citations::CitationError::Http(
+                "a file is already attached; the open-access PDF was not attached".into(),
+            )));
+        }
+        // Always stored as a PDF, whatever name the caller passed.
+        let stem = fname
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("")
+            .trim_end_matches(".pdf")
+            .trim_end_matches(".PDF");
+        let stem = if stem.trim().is_empty() {
+            "open-access"
+        } else {
+            stem
+        };
+        self.attach_bytes_to_vanilla_doc(doc_id, &format!("{stem}.pdf"), bytes)
+    }
+
+    /// Like [`Self::attach_file_to_vanilla_doc`], for file bytes already in memory (for example a
+    /// PDF the browser extension downloaded with the user's own publisher session).
+    pub(crate) fn attach_bytes_to_vanilla_doc(
+        &mut self,
+        doc_id: &str,
+        fname: &str,
+        bytes: &[u8],
+    ) -> Result<Document> {
+        let (doc, full_text) = self.attach_bytes_in_store(doc_id, fname, bytes)?;
+        let _ = self.index_document_for_search(&doc, &full_text);
+        self.append_op(
+            &doc.library_id,
+            OpPayload::UpsertDocument(Box::new(doc.clone())),
+        )?;
+        Ok(doc)
+    }
+
+    /// The store half of an attach (no search index, no op), so it can run inside a
+    /// transaction. Returns the saved record and its extracted text.
+    pub(crate) fn attach_bytes_in_store(
+        &mut self,
+        doc_id: &str,
+        fname: &str,
+        bytes: &[u8],
+    ) -> Result<(Document, String)> {
         let mut doc =
-            folio_ingest::attach_file_to_vanilla(&self.store, &self.cas, doc_id, fname, &bytes)?;
+            folio_ingest::attach_file_to_vanilla(&self.store, &self.cas, doc_id, fname, bytes)?;
         let mut full_text = String::new();
         if doc.doc_kind == DocKind::Pdf {
-            if let Ok(ext) = extract_pdf_from_bytes(&bytes) {
+            if let Ok(ext) = extract_pdf_from_bytes(bytes) {
                 doc.page_or_spine_cnt = ext.page_count;
                 full_text = ext
                     .pages
@@ -30,7 +102,7 @@ impl StudioEngine {
                     .join("\n");
             }
         } else if matches!(doc.doc_kind, DocKind::EpubReflow | DocKind::EpubFixed)
-            && let Ok(parsed) = parse_epub_bytes(&bytes)
+            && let Ok(parsed) = parse_epub_bytes(bytes)
         {
             doc.doc_kind = parsed.doc_kind;
             doc.page_or_spine_cnt = parsed.chapters.len() as u32;
@@ -42,12 +114,7 @@ impl StudioEngine {
                 .join("\n");
         }
         self.store.upsert_document(&doc)?;
-        let _ = self.index_document_for_search(&doc, &full_text);
-        self.append_op(
-            &doc.library_id,
-            OpPayload::UpsertDocument(Box::new(doc.clone())),
-        )?;
-        Ok(doc)
+        Ok((doc, full_text))
     }
 
     /// Soft-deletes a document via HLC tombstone so cloud-folder sync stays conflict-free.
@@ -369,11 +436,20 @@ impl StudioEngine {
         }
         let decisions = self.store.list_review_decisions(&project_id)?;
         let mut dec_map: HashMap<String, i8> = HashMap::new();
+        let mut reason_map: HashMap<String, String> = HashMap::new();
         let mut sorted_dec = decisions.clone();
         sorted_dec.sort_by_key(|d| d.decided_at_ms.unwrap_or(0));
         let mut consecutive_excludes = 0usize;
         for d in &sorted_dec {
-            dec_map.insert(d.doc_id.clone(), d.decision);
+            // "Maybe" is stored as 0 with a "maybe:" reason so older builds and sync peers accept it.
+            let (decision, reason) = match d.reason.strip_prefix(MAYBE_PREFIX) {
+                Some(rest) if d.decision == 0 => (2, rest.to_string()),
+                _ => (d.decision, d.reason.clone()),
+            };
+            dec_map.insert(d.doc_id.clone(), decision);
+            reason_map.insert(d.doc_id.clone(), reason);
+            // Stopping rule: only excludes extend the run of irrelevant records and only
+            // includes reset it; Maybe and cleared decisions leave it as it is.
             if d.decision == -1 {
                 consecutive_excludes += 1;
             } else if d.decision == 1 {
@@ -381,9 +457,14 @@ impl StudioEngine {
             }
         }
 
-        let labels: Vec<i8> = docs
+        let decisions_by_doc: Vec<i8> = docs
             .iter()
             .map(|d| *dec_map.get(&d.id).unwrap_or(&0))
+            .collect();
+        // "Maybe" (2) records are undecided: the model neither learns from nor re-ranks them.
+        let labels: Vec<i8> = decisions_by_doc
+            .iter()
+            .map(|&d| if d == 1 || d == -1 { d } else { 0 })
             .collect();
         let model = if model_preset == "naive_bayes" {
             ScreeningModel::NaiveBayesTfIdf
@@ -404,7 +485,7 @@ impl StudioEngine {
 
         let mut items = Vec::with_capacity(docs.len());
         for (i, d) in docs.iter().enumerate() {
-            let decision = labels[i];
+            let decision = decisions_by_doc[i];
             let raw_score = *score_by_idx.get(&i).unwrap_or(&0.5);
             // Map linear margin cleanly to [0.05, 0.99] probability-style display score
             let prob = if (0.0..=1.0).contains(&raw_score) {
@@ -421,6 +502,7 @@ impl StudioEngine {
                 abstract_text: d.abstract_text.clone(),
                 score: prob,
                 decision,
+                reason: reason_map.get(&d.id).cloned().unwrap_or_default(),
             });
         }
 
@@ -445,6 +527,32 @@ impl StudioEngine {
         predicted_score: f32,
         model_preset: &str,
     ) -> Result<ScreeningQueueView> {
+        self.record_screening_decision_with_reason(
+            library_id,
+            doc_id,
+            decision,
+            predicted_score,
+            model_preset,
+            "",
+        )
+    }
+
+    /// Like [`Self::record_screening_decision`], also accepting Maybe (`2`) and storing an
+    /// exclusion reason (Covidence/Rayyan style) with the decision.
+    pub fn record_screening_decision_with_reason(
+        &mut self,
+        library_id: &str,
+        doc_id: &str,
+        decision: i8,
+        predicted_score: f32,
+        model_preset: &str,
+        reason: &str,
+    ) -> Result<ScreeningQueueView> {
+        if !matches!(decision, -1..=2) {
+            return Err(AppError::InvalidInput(format!(
+                "unknown screening decision {decision}"
+            )));
+        }
         let project_id = format!("review-{library_id}");
         self.store
             .upsert_review_project(&folio_model::ReviewProject {
@@ -454,13 +562,21 @@ impl StudioEngine {
                 model_preset: model_preset.to_string(),
                 created_at_ms: now_ms(),
             })?;
+        let reason: String = reason.chars().take(200).collect();
+        // Maybe (2) is stored as 0 + "maybe:" so the stored value stays inside the
+        // (-1, 0, 1) CHECK every existing database and older sync peer enforces.
+        let (stored, stored_reason) = if decision == 2 {
+            (0, format!("{MAYBE_PREFIX}{reason}"))
+        } else {
+            (decision, reason)
+        };
         let dec = folio_model::ReviewDecision {
             project_id: project_id.clone(),
             doc_id: doc_id.to_string(),
-            decision,
+            decision: stored,
             predicted_score,
             decided_at_ms: Some(now_ms()),
-            reason: String::new(),
+            reason: stored_reason,
         };
         self.store.upsert_review_decision(&dec)?;
         let _ = self.append_op(
@@ -640,232 +756,6 @@ impl StudioEngine {
         Ok(render_csl_bibliography(&bib, &keys, csl_xml, &[])?)
     }
 
-    /// Evaluates all Excel formulas in a [`SpreadsheetWorkbook`] via pure-Rust IronCalc (`MIT OR Apache-2.0`).
-    pub fn evaluate_spreadsheet_workbook(
-        &self,
-        wb: &SpreadsheetWorkbook,
-    ) -> Result<SpreadsheetWorkbook> {
-        Ok(evaluate_workbook(wb)?)
-    }
-
-    /// Imports an Excel `.xlsx` or `.csv` file from disk into an evaluated [`SpreadsheetWorkbook`].
-    pub fn import_spreadsheet_file(&self, path: impl AsRef<Path>) -> Result<SpreadsheetWorkbook> {
-        let p = path.as_ref();
-        let title = p
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Workbook.xlsx");
-        if title.to_ascii_lowercase().ends_with(".csv") {
-            let text = fs::read_to_string(p)?;
-            Ok(import_csv_text(title, &text)?)
-        } else {
-            let bytes = fs::read(p)?;
-            Ok(import_xlsx_bytes(&bytes, title)?)
-        }
-    }
-
-    /// Exports an evaluated [`SpreadsheetWorkbook`] to `.xlsx` or `.csv` on disk.
-    pub fn export_spreadsheet_file(
-        &self,
-        wb: &SpreadsheetWorkbook,
-        path: impl AsRef<Path>,
-    ) -> Result<usize> {
-        let p = path.as_ref();
-        let lower = p
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("workbook.xlsx")
-            .to_ascii_lowercase();
-        let bytes = if lower.ends_with(".csv") {
-            let evaluated = evaluate_workbook(wb)?;
-            let first = evaluated
-                .sheets
-                .first()
-                .cloned()
-                .unwrap_or(SpreadsheetSheet {
-                    name: "Sheet1".into(),
-                    rows: 1,
-                    cols: 1,
-                    cells: Vec::new(),
-                });
-            export_sheet_csv(&first).into_bytes()
-        } else {
-            export_xlsx_bytes(wb)?
-        };
-        fs::write(p, &bytes)?;
-        Ok(bytes.len())
-    }
-
-    /// Generates an IronCalc Research Evidence Matrix spreadsheet directly from all papers in `library_id`
-    /// with live Excel formulas (`=COUNTA`, `=AVERAGE`, `=MAX`, `=MIN`) pre-wired.
-    pub fn build_library_evidence_workbook(&self, library_id: &str) -> Result<SpreadsheetWorkbook> {
-        let page = self.query_library(&LibraryQuery {
-            library_id: library_id.into(),
-            limit: 250,
-            ..Default::default()
-        })?;
-        let mut cells = Vec::new();
-        let headers = [
-            "Citekey", "Title", "Authors", "Year", "Venue", "Stage", "Rating", "Pages", "DOI",
-        ];
-        for (c, h) in headers.iter().enumerate() {
-            cells.push(SpreadsheetCell {
-                row: 1,
-                col: (c + 1) as u32,
-                input: (*h).into(),
-                display: String::new(),
-            });
-        }
-
-        let mut row_cursor = 2u32;
-        for row in &page.rows {
-            if let Ok(Some(doc)) = self.store.get_document(&row.id) {
-                let ck = doc
-                    .citekey
-                    .clone()
-                    .unwrap_or_else(|| doc.id[..8.min(doc.id.len())].to_string());
-                let vals = [
-                    ck,
-                    doc.title.clone(),
-                    doc.authors_display.clone(),
-                    doc.year.map(|y| y.to_string()).unwrap_or_default(),
-                    doc.venue.clone(),
-                    doc.reading_stage.clone(),
-                    doc.rating.to_string(),
-                    doc.page_or_spine_cnt.to_string(),
-                    doc.doi.clone().unwrap_or_default(),
-                ];
-                for (c, v) in vals.into_iter().enumerate() {
-                    if !v.is_empty() {
-                        cells.push(SpreadsheetCell {
-                            row: row_cursor,
-                            col: (c + 1) as u32,
-                            input: v,
-                            display: String::new(),
-                        });
-                    }
-                }
-                row_cursor += 1;
-            }
-        }
-
-        let last_data_row = row_cursor.saturating_sub(1).max(2);
-        let summary_row = last_data_row + 1;
-        cells.push(SpreadsheetCell {
-            row: summary_row,
-            col: 1,
-            input: "SUMMARY".into(),
-            display: String::new(),
-        });
-        cells.push(SpreadsheetCell {
-            row: summary_row,
-            col: 2,
-            input: format!("=COUNTA(A2:A{last_data_row})"),
-            display: String::new(),
-        });
-        cells.push(SpreadsheetCell {
-            row: summary_row,
-            col: 4,
-            input: format!("=AVERAGE(D2:D{last_data_row})"),
-            display: String::new(),
-        });
-        cells.push(SpreadsheetCell {
-            row: summary_row,
-            col: 7,
-            input: format!("=AVERAGE(G2:G{last_data_row})"),
-            display: String::new(),
-        });
-        cells.push(SpreadsheetCell {
-            row: summary_row,
-            col: 8,
-            input: format!("=SUM(H2:H{last_data_row})"),
-            display: String::new(),
-        });
-
-        let wb = SpreadsheetWorkbook {
-            title: "LibraryEvidenceMatrix.xlsx".into(),
-            sheets: vec![SpreadsheetSheet {
-                name: "EvidenceMatrix".into(),
-                rows: (summary_row + 6).max(16),
-                cols: 10,
-                cells,
-            }],
-        };
-        evaluate_workbook(&wb).map_err(AppError::from)
-    }
-
-    /// Imports a Microsoft Word `.docx` file from disk into an editable [`WordDocumentModel`].
-    pub fn import_word_docx_file(&self, path: impl AsRef<Path>) -> Result<WordDocumentModel> {
-        let p = path.as_ref();
-        let fallback_title = p
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Untitled Document");
-        let bytes = fs::read(p)?;
-        Ok(import_docx_bytes(&bytes, fallback_title)?)
-    }
-
-    /// Exports an editable [`WordDocumentModel`] to a real `.docx` file on disk, optionally
-    /// formatting all inline `[@citekey]` citations and appending a Hayagriva CSL 1.0.2 bibliography.
-    pub fn export_word_docx_file(
-        &self,
-        library_id: &str,
-        doc: &WordDocumentModel,
-        format_csl: bool,
-        numeric: bool,
-        path: impl AsRef<Path>,
-    ) -> Result<usize> {
-        let raw_docx = export_docx_bytes(doc)?;
-        let final_bytes = if format_csl {
-            let mut keys: Vec<String> = Vec::new();
-            for block in &doc.blocks {
-                let text = match block {
-                    WordBlock::Heading { text, .. }
-                    | WordBlock::Paragraph { text, .. }
-                    | WordBlock::Bullet { text }
-                    | WordBlock::Quote { text } => text.clone(),
-                    WordBlock::Table { rows } => rows
-                        .iter()
-                        .map(|r| r.join(" "))
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                };
-                for (idx, _) in text.match_indices('@') {
-                    let prev_ch = text[..idx].chars().next_back().unwrap_or(' ');
-                    if prev_ch != '['
-                        && prev_ch != '('
-                        && prev_ch != ';'
-                        && !prev_ch.is_whitespace()
-                    {
-                        continue;
-                    }
-                    let after = &text[idx + 1..];
-                    let end = after
-                        .find(|c: char| {
-                            !(c.is_ascii_alphanumeric() || c == '_' || c == ':' || c == '-')
-                        })
-                        .unwrap_or(after.len());
-                    let candidate = &after[..end];
-                    if !candidate.is_empty() && !keys.iter().any(|k| k == candidate) {
-                        keys.push(candidate.to_string());
-                    }
-                }
-            }
-            if keys.is_empty() {
-                raw_docx
-            } else {
-                match self.format_docx_with_csl(library_id, &raw_docx, &keys, numeric) {
-                    Ok((formatted, _)) => formatted,
-                    Err(_) => raw_docx,
-                }
-            }
-        } else {
-            raw_docx
-        };
-        fs::write(path.as_ref(), &final_bytes)?;
-        Ok(final_bytes.len())
-    }
-
     /// Detects the 1-based page/chapter number where a PDF or EPUB's "References" / "Bibliography"
     /// section starts so Split View can jump directly to citations alongside your reading page.
     pub fn detect_references_page(&self, doc_id: &str) -> Result<Option<u32>> {
@@ -915,112 +805,6 @@ impl StudioEngine {
             }
             DocKind::Vanilla => Ok(None),
         }
-    }
-
-    /// Saves searchable handwritten/stylus transcript, keywords, or OCR text for an ink notebook
-    /// page and immediately indexes it into Tantivy so stylus notes can be searched and retrieved.
-    pub fn upsert_ink_page_transcript(
-        &mut self,
-        library_id: &str,
-        notebook_id: &str,
-        page_index: u32,
-        transcript: &str,
-    ) -> Result<Note> {
-        let note_id = format!("ink-transcript:{notebook_id}:{page_index}");
-        let nb_title = self
-            .store
-            .list_notebooks(library_id)?
-            .into_iter()
-            .find(|n| n.id == notebook_id)
-            .map(|n| n.title)
-            .unwrap_or_else(|| "Ink Notebook".into());
-        let title = format!("Ink · {nb_title} · p.{}", page_index + 1);
-        let note = self.save_note_markdown(Some(&note_id), library_id, &title, transcript)?;
-        let chunk = IndexableChunk {
-            chunk_id: note_id.clone(),
-            doc_id: notebook_id.to_string(),
-            library_id: library_id.to_string(),
-            title: title.clone(),
-            authors: "Handwritten Ink".into(),
-            tags: "ink handwriting stylus".into(),
-            notes: transcript.to_string(),
-            location: format!("ink:{notebook_id}:p{page_index}"),
-            body: transcript.to_string(),
-            doc_kind: "ink".into(),
-            year: 0,
-        };
-        let _ = self.search.index_chunks(&[chunk]);
-        let vec = self.embedder.embed(transcript);
-        self.vectors.insert(&note_id, &vec);
-        Ok(note)
-    }
-
-    /// Retrieves the saved searchable transcript / OCR text for an ink notebook page.
-    pub fn get_ink_page_transcript(&self, notebook_id: &str, page_index: u32) -> Result<String> {
-        let note_id = format!("ink-transcript:{notebook_id}:{page_index}");
-        Ok(self
-            .store
-            .get_note(&note_id)?
-            .map(|n| n.markdown_cache)
-            .unwrap_or_default())
-    }
-
-    /// Searches handwritten/stylus ink notebook pages by transcript, keywords, notebook title, or
-    /// attached document, returning direct `(notebook_id, page_index)` retrieval hits.
-    pub fn search_ink_notes(&self, library_id: &str, query: &str) -> Result<Vec<InkNoteHit>> {
-        let q = query.trim().to_ascii_lowercase();
-        let notebooks = self.store.list_notebooks(library_id)?;
-        let nb_titles: HashMap<String, String> = notebooks
-            .iter()
-            .map(|n| (n.id.clone(), n.title.clone()))
-            .collect();
-        let notes = self.store.list_notes(library_id)?;
-        let mut hits = Vec::new();
-
-        for note in notes {
-            let Some(rest) = note.id.strip_prefix("ink-transcript:") else {
-                continue;
-            };
-            let Some((nb_id, page_str)) = rest.rsplit_once(':') else {
-                continue;
-            };
-            let page_index: u32 = page_str.parse().unwrap_or(0);
-            let nb_title = nb_titles
-                .get(nb_id)
-                .cloned()
-                .unwrap_or_else(|| "Ink Notebook".into());
-            let haystack = format!("{} {}", nb_title, note.markdown_cache).to_ascii_lowercase();
-            let score = if q.is_empty() {
-                1.0
-            } else {
-                let terms: Vec<&str> = q.split_whitespace().collect();
-                let matched = terms.iter().filter(|t| haystack.contains(**t)).count();
-                if matched == 0 {
-                    continue;
-                }
-                matched as f32 / terms.len().max(1) as f32
-            };
-            let stroke_count = self
-                .store
-                .list_ink_strokes(nb_id, page_index)
-                .map(|v| v.len())
-                .unwrap_or(0);
-            hits.push(InkNoteHit {
-                notebook_id: nb_id.to_string(),
-                notebook_title: nb_title,
-                page_index,
-                snippet: note.markdown_cache.chars().take(160).collect(),
-                stroke_count,
-                score,
-            });
-        }
-        hits.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| b.stroke_count.cmp(&a.stroke_count))
-        });
-        Ok(hits)
     }
 
     /// Manually links a citing paper to a cited paper inside the Local Citation Network

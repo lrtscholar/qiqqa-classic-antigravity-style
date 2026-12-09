@@ -16,16 +16,15 @@ const READ_OR_FALLBACK = new Set([
   'get_document_detail',
   'get_ink_page_transcript',
   'get_screening_queue',
-  'list_entity_backlinks',
   'list_notebook_page_strokes',
-  'load_studio_suite_snapshot',
-  'preview_srs_card_intervals',
   'read_cas_blob_base64',
   // Background refresh of the Publish preview; the user-triggered preview reports failures.
   'render_library_csl_preview',
   // Commands with a browser fallback that gives the same answer when the desktop call fails.
   'evaluate_spreadsheet_workbook',
   'run_native_page_ocr',
+  // Reader follow-along Read Aloud falls back to the OS voice and names the engine in its bar.
+  'synthesize_read_aloud_audio',
 ]);
 
 const SRC = join(import.meta.dirname, '..', '..', 'src');
@@ -75,17 +74,18 @@ test('clipboard copies wait for the clipboard before reporting success', () => {
   assert.deepEqual(offenders, [], `use copyText or copyTextReporting from copy_text.ts: ${offenders.join(', ')}`);
 });
 
-// A swallowed storage error means a setting or document silently fails to persist, so every
-// localStorage write goes through local_store.ts, which reports failures.
+// A swallowed storage error means a setting or document silently fails to persist, and a silently
+// failed parse lets samples replace (then overwrite) the user's data. So every localStorage read,
+// write and remove goes through local_store.ts, which reports failures and keeps unreadable data.
 
-test('every localStorage write goes through local_store so failures are reported', () => {
+test('every localStorage read, write and remove goes through local_store', () => {
   const offenders: string[] = [];
   for (const name of readdirSync(SRC)) {
     if (!name.endsWith('.ts') || name === 'local_store.ts') continue;
     const text = readFileSync(join(SRC, name), 'utf8');
-    for (const m of text.matchAll(/localStorage\.setItem\(/g)) {
+    for (const m of text.matchAll(/localStorage\.(?:setItem|getItem|removeItem|clear)\(/g)) {
       offenders.push(`${name}:${text.slice(0, m.index).split('\n').length}`);
     }
   }
-  assert.deepEqual(offenders, [], `use saveLocal or saveLocalJson from local_store.ts: ${offenders.join(', ')}`);
+  assert.deepEqual(offenders, [], `use loadLocalJson, readLocal, saveLocal(Json) or removeLocal from local_store.ts: ${offenders.join(', ')}`);
 });

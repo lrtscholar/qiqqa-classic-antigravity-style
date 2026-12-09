@@ -2,17 +2,11 @@
 // Clean-sheet <2ms fzy-style subsequence + word-boundary + MRU scorer making every Qiqqa & Studio
 // feature, hidden option, theme, sidebar control, tag, stage, and paper effortlessly discoverable!
 
+import { escapeHtml, html, setHtml } from './html_util';
 import type { DocRecord } from './bridge';
 import { icon, type IconName } from './icons';
-import { saveLocalJson } from './local_store';
+import { loadLocalJson, saveLocalJson } from './local_store';
 
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
 
 export interface PaletteActionItem {
   id: string;
@@ -36,12 +30,12 @@ export interface PaletteActionItem {
 const MRU_STORAGE_KEY = 'folio_palette_mru_v7';
 
 function loadMruIds(): string[] {
-  try {
-    const raw = localStorage.getItem(MRU_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as string[]) : [];
-  } catch {
-    return [];
-  }
+  return loadLocalJson(
+    MRU_STORAGE_KEY,
+    'recently used commands',
+    (v) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : null),
+    () => []
+  );
 }
 
 function recordMruId(id: string) {
@@ -153,13 +147,14 @@ export function openUniversalCommandPalette(opts: {
   let activeIdx = 0;
   let currentMatches: PaletteActionItem[] = [];
 
-  backdrop.innerHTML = `
+  setHtml(backdrop, html`
     <div class="q-cmd-palette-win" role="dialog" aria-label="Universal Command, Option &amp; Paper Finder">
       <div class="q-cmd-input-row">
         ${icon('search', 17)}
         <input
           id="qcp-input"
-          value="${escapeHtml(query)}"
+          aria-label="Search commands, preferences, themes, papers and tags"
+          value="${query}"
           placeholder="Type any command, preference, theme, @paper, or #tag… (e.g. 'split', 'sepia', 'swap sidebar', 'matrix', 'crossref')"
           autocomplete="off"
         />
@@ -180,7 +175,7 @@ export function openUniversalCommandPalette(opts: {
         <span id="qcp-count"></span>
       </div>
     </div>
-  `;
+  `);
 
   const inputEl = backdrop.querySelector<HTMLInputElement>('#qcp-input')!;
   const resultsEl = backdrop.querySelector<HTMLElement>('#qcp-results')!;
@@ -236,7 +231,7 @@ export function openUniversalCommandPalette(opts: {
     computeMatches();
     countEl.textContent = `${currentMatches.length} result(s)`;
     if (currentMatches.length === 0) {
-      resultsEl.innerHTML = `<div style="padding:22px;text-align:center;color:var(--q-muted);">No matching commands, preferences, or papers for "${escapeHtml(query)}".</div>`;
+      setHtml(resultsEl, html`<div class="is-7016800">No matching commands, preferences, or papers for "${query}".</div>`);
       return;
     }
 

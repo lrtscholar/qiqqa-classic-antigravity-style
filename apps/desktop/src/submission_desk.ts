@@ -22,7 +22,8 @@ import {
 } from './submission_desk_core';
 import { triggerBrowserDownload } from './bridge';
 import { escapeHtml } from './ui_modal';
-import { saveLocalJson } from './local_store';
+import { html, rawHtml, setHtml } from './html_util';
+import { asRecord, loadLocalJson, readLocal, saveLocalJson } from './local_store';
 import { ABDC_2025_ANNOUNCEMENT_URL, FLAGSHIP_JOURNALS, RESEARCH_FIELDS } from './journal_alerts';
 import {
   assessJournalFit,
@@ -32,6 +33,7 @@ import {
   type JournalFit,
   type ReferenceHealth,
 } from './submission_desk_panels';
+import { doiUrl } from './doi_url';
 
 const DESK_KEY = 'folio_submission_desk_v1';
 
@@ -70,13 +72,15 @@ function defaultDesk(): DeskState {
 }
 
 export function loadDesk(): DeskState {
-  try {
-    const raw = JSON.parse(localStorage.getItem(DESK_KEY) || 'null') as Partial<DeskState> | null;
-    if (raw && raw.version === 1) return { ...defaultDesk(), ...raw };
-  } catch {
-    // ignore
-  }
-  return defaultDesk();
+  return loadLocalJson(
+    DESK_KEY,
+    'Submission Desk',
+    (v) => {
+      const raw = asRecord(v) as Partial<DeskState> | null;
+      return raw && raw.version === 1 ? { ...defaultDesk(), ...raw } : null;
+    },
+    defaultDesk
+  );
 }
 
 function saveDesk(d: DeskState) {
@@ -98,8 +102,9 @@ interface WriterProSnapshot {
 let writerProFallback: WriterProSnapshot | null = null;
 
 function loadWriterPro(): WriterProSnapshot | null {
+  // Read-only peek at the Office suite's data; that suite's own loader preserves unreadable data.
   try {
-    const raw = JSON.parse(localStorage.getItem('folio_office_stats_lab_v1') || 'null') as {
+    const raw = JSON.parse(readLocal('folio_office_stats_lab_v1') || 'null') as {
       writer?: WriterProSnapshot;
       sampleContent?: boolean;
     } | null;
@@ -187,14 +192,14 @@ function sparkline(days: { date: string; words: number }[]): string {
   const last = days.slice(-28);
   if (!last.length) return '<p class="sd-note">No writing logged yet. Word counts are logged automatically while you write.</p>';
   if (last.length < 2)
-    return `<p class="sd-note">Word logging started on ${last[0].date}. A daily bar chart appears after your second writing day.</p>`;
+    return `<p class="sd-note">Word logging started on ${escapeHtml(last[0].date)}. A daily bar chart appears after your second writing day.</p>`;
   const max = Math.max(1, ...last.map((d) => d.words));
   const bw = 10;
   return `<svg role="img" aria-label="Net words written per day, last ${last.length} days" viewBox="0 0 ${last.length * (bw + 2)} 48" preserveAspectRatio="none" width="100%" height="48" style="display:block;max-width:${last.length * 24}px;">
     ${last
       .map((d, i) => {
         const h = Math.max(1, Math.round((d.words / max) * 44));
-        return `<rect x="${i * (bw + 2)}" y="${46 - h}" width="${bw}" height="${h}" fill="var(--q-link)"><title>${d.date}: ${d.words} words</title></rect>`;
+        return `<rect x="${i * (bw + 2)}" y="${46 - h}" width="${bw}" height="${h}" fill="var(--q-link)"><title>${escapeHtml(d.date)}: ${d.words} words</title></rect>`;
       })
       .join('')}
   </svg>`;
@@ -212,8 +217,8 @@ export function buildReviewPacketHtml(d: DeskState, ctx: SubmissionDeskCtx): str
   ${report.checks.map((c) => `<tr><td>${escapeHtml(c.label)}</td><td>${statusGlyph(c.status)}</td><td>${escapeHtml(c.detail)}</td></tr>`).join('')}
   </tbody></table>
   ${report.anonymization.length ? `<h2>Anonymization items</h2><ul>${report.anonymization.map((f) => `<li><strong>${escapeHtml(f.kind)}</strong>: ${escapeHtml(f.excerpt)} — ${escapeHtml(f.advice)}</li>`).join('')}</ul>` : ''}
-  ${d.milestones.length ? `<h2>Milestones${d.project ? ` · ${escapeHtml(d.project)}` : ''}</h2><ol>${d.milestones.map((m) => `<li>${m.done ? '✓ ' : ''}${escapeHtml(m.label)} — ${m.due}</li>`).join('')}</ol>` : ''}
-  ${cited.length ? `<h2>Cited library papers (${cited.length})</h2><ul>${cited.map((c) => `<li>@${escapeHtml(c.citekey)} — ${escapeHtml(c.authors_display)} (${c.year ?? 'n.d.'}). ${escapeHtml(c.title)}${c.doi ? ` https://doi.org/${escapeHtml(c.doi)}` : ''}</li>`).join('')}</ul>` : ''}
+  ${d.milestones.length ? `<h2>Milestones${d.project ? ` · ${escapeHtml(d.project)}` : ''}</h2><ol>${d.milestones.map((m) => `<li>${m.done ? '✓ ' : ''}${escapeHtml(m.label)} — ${escapeHtml(m.due)}</li>`).join('')}</ol>` : ''}
+  ${cited.length ? `<h2>Cited library papers (${cited.length})</h2><ul>${cited.map((c) => `<li>@${escapeHtml(c.citekey)} — ${escapeHtml(c.authors_display)} (${c.year ?? 'n.d.'}). ${escapeHtml(c.title)}${c.doi ? ` ${escapeHtml(doiUrl(c.doi))}` : ''}</li>`).join('')}</ul>` : ''}
   <h2>Manuscript</h2><pre>${escapeHtml(ms.text)}</pre>
   <h2>Reviewer notes</h2><p>Add comments below or reply in your usual channel.</p></body></html>`;
 }
@@ -303,36 +308,36 @@ export function renderSubmissionDeskTab(container: HTMLElement, ctx: SubmissionD
           : ''
       }
 `;
-  container.innerHTML = `
+  setHtml(container, html`
   <div class="sd-root" style="height:100%;overflow:auto;background:var(--q-surface);color:var(--q-text);padding:10px 12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px;align-content:start;">
     <section class="sd-card" aria-labelledby="sd-h-compliance">
-      ${ms.isSample ? '<p class="sd-nudge" role="note"><strong>Sample manuscript.</strong> Writer Pro still holds the made-up example, so these results describe the sample, not your paper.</p>' : ''}
-      <h2 id="sd-h-compliance" class="sd-h">Journal compliance check ${msWords > 0 ? `<span class="sd-score" title="Information-only checks are not graded">${report.checks.filter((c) => c.status === 'pass').length} of ${report.checks.filter((c) => c.status !== 'info').length} graded checks passed</span>` : '<span class="sd-score">No text yet</span>'}</h2>
+      ${ms.isSample ? html`<p class="sd-nudge" role="note"><strong>Sample manuscript.</strong> Writer Pro still holds the made-up example, so these results describe the sample, not your paper.</p>` : ''}
+      <h2 id="sd-h-compliance" class="sd-h">Journal compliance check ${msWords > 0 ? html`<span class="sd-score" title="Information-only checks are not graded">${report.checks.filter((c) => c.status === 'pass').length} of ${report.checks.filter((c) => c.status !== 'info').length} graded checks passed</span>` : html`<span class="sd-score">No text yet</span>`}</h2>
       <div class="sd-row">
         <label>Manuscript <select id="sd-source">
           <option value="writer_pro" ${d.source === 'writer_pro' ? 'selected' : ''}>Academic Writer Pro</option>
           <option value="quick_word" ${d.source === 'quick_word' ? 'selected' : ''}>Quick Word (.docx)</option>
           <option value="manuscript" ${d.source === 'manuscript' ? 'selected' : ''}>InCite manuscript</option>
           <option value="paste" ${d.source === 'paste' ? 'selected' : ''}>Paste text…</option></select></label>
-        <label>Journal <select id="sd-profile">${JOURNAL_PROFILES.map((p) => `<option value="${p.id}" ${d.profileId === p.id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}</select></label>
+        <label>Journal <select id="sd-profile">${JOURNAL_PROFILES.map((p) => html`<option value="${p.id}" ${d.profileId === p.id ? 'selected' : ''}>${p.name}</option>`)}</select></label>
       </div>
-      ${d.source === 'paste' ? `<label for="sd-paste" class="sr-only">Manuscript text</label><textarea id="sd-paste" rows="6" style="width:100%;" placeholder="Paste Markdown, plain text or LaTeX">${escapeHtml(d.pasted)}</textarea>` : ''}
+      ${d.source === 'paste' ? html`<label for="sd-paste" class="sr-only">Manuscript text</label><textarea id="sd-paste" rows="6" style="width:100%;" placeholder="Paste Markdown, plain text or LaTeX">${d.pasted}</textarea>` : ''}
       ${
         d.profileId === 'custom'
-          ? `<div class="sd-row">
+          ? html`<div class="sd-row">
               <label>Max words <input type="number" id="sd-c-words" value="${d.customProfile.maxWords ?? ''}" style="width:80px;"/></label>
               <label>Max abstract <input type="number" id="sd-c-abs" value="${d.customProfile.maxAbstractWords ?? ''}" style="width:70px;"/></label>
               <label>Max keywords <input type="number" id="sd-c-kw" value="${d.customProfile.maxKeywords ?? ''}" style="width:60px;"/></label>
               <label><input type="checkbox" id="sd-c-blind" ${d.customProfile.doubleBlind ? 'checked' : ''}/> Double-blind</label></div>`
-          : `<p class="sd-note">${escapeHtml(profile.note)}</p>`
+          : html`<p class="sd-note">${profile.note}</p>`
       }
       <div class="sd-row">
-        <label>Author names to look for <input id="sd-authors" value="${escapeHtml(d.authorNames)}" placeholder="${escapeHtml(d.source === 'writer_pro' && loadWriterPro()?.authors ? 'Empty: the Writer Pro authors below are used' : 'e.g. Jane Doe, Ali Khan')}"/></label>
-        <label>Affiliations to look for <input id="sd-affs" value="${escapeHtml(d.affiliations)}" placeholder="${escapeHtml(d.source === 'writer_pro' && loadWriterPro()?.affiliation ? 'Empty: the Writer Pro affiliation below is used' : 'e.g. University of …')}"/></label>
+        <label>Author names to look for <input id="sd-authors" value="${d.authorNames}" placeholder="${d.source === 'writer_pro' && loadWriterPro()?.authors ? 'Empty: the Writer Pro authors below are used' : 'e.g. Jane Doe, Ali Khan'}"/></label>
+        <label>Affiliations to look for <input id="sd-affs" value="${d.affiliations}" placeholder="${d.source === 'writer_pro' && loadWriterPro()?.affiliation ? 'Empty: the Writer Pro affiliation below is used' : 'e.g. University of …'}"/></label>
       </div>
-      ${(() => { const w = d.source === 'writer_pro' ? loadWriterPro() : null; const used = [!d.authorNames.trim() ? w?.authors : '', !d.affiliations.trim() ? w?.affiliation : ''].filter(Boolean); return used.length ? `<p class="sd-note">Checking the blinded text for these Writer Pro details: ${escapeHtml(used.join(' · '))}</p>` : ''; })()}
-      <p class="sd-note">${escapeHtml(ms.label)} · ${msWords} words in total (${report.stats.bodyWords} in the main text) · ${report.stats.abstractWords}-word abstract · ${report.stats.keywordCount} keywords · ${report.stats.references > 0 ? `${report.stats.references} references` : citekeyTotal > 0 ? `reference list generated from ${citekeyTotal} @citekey(s)` : 'no reference list yet'}</p>
-      ${checksHtml}
+      ${(() => { const w = d.source === 'writer_pro' ? loadWriterPro() : null; const used = [!d.authorNames.trim() ? w?.authors : '', !d.affiliations.trim() ? w?.affiliation : ''].filter(Boolean); return used.length ? html`<p class="sd-note">Checking the blinded text for these Writer Pro details: ${used.join(' · ')}</p>` : ''; })()}
+      <p class="sd-note">${ms.label} · ${msWords} words in total (${report.stats.bodyWords} in the main text) · ${report.stats.abstractWords}-word abstract · ${report.stats.keywordCount} keywords · ${report.stats.references > 0 ? html`${report.stats.references} references` : citekeyTotal > 0 ? html`reference list generated from ${citekeyTotal} @citekey(s)` : 'no reference list yet'}</p>
+      ${rawHtml(checksHtml)}
       <div class="sd-row"><button class="aug-small-btn" id="sd-open-writer">Open in Writer Pro</button><button class="aug-small-btn primary" id="sd-packet">⬇ Co-author review packet (.html)</button></div>
     </section>
 
@@ -340,20 +345,20 @@ export function renderSubmissionDeskTab(container: HTMLElement, ctx: SubmissionD
     <section class="sd-card" aria-labelledby="sd-h-plan">
       <h2 id="sd-h-plan" class="sd-h">Milestone back-planner</h2>
       <form id="sd-plan-form" class="sd-row">
-        <label>Project <input id="sd-project" value="${escapeHtml(d.project)}" placeholder="Dissertation ch. 2 / AMR R&amp;R"/></label>
-        <label>Deadline <input id="sd-deadline" type="date" value="${escapeHtml(d.deadline)}" min="${today()}"/></label>
+        <label>Project <input id="sd-project" value="${d.project}" placeholder="Dissertation ch. 2 / AMR R&amp;R"/></label>
+        <label>Deadline <input id="sd-deadline" type="date" value="${d.deadline}" min="${today()}"/></label>
         <button class="aug-small-btn primary" type="submit">Back-plan</button>
       </form>
       ${
         d.milestones.length
-          ? `<ol class="sd-milestones">${d.milestones
+          ? html`<ol class="sd-milestones">${d.milestones
               .map((m, i) => {
                 const left = daysBetween(today(), m.due);
-                return `<li><label><input type="checkbox" data-sd-ms="${i}" ${m.done ? 'checked' : ''}/> ${escapeHtml(m.label)}</label> <span class="sd-detail">${m.due} · ${m.done ? 'done' : left < 0 ? `${-left} day(s) overdue` : `${left} day(s) left`}</span></li>`;
+                return html`<li><label><input type="checkbox" data-sd-ms="${i}" ${m.done ? 'checked' : ''}/> ${m.label}</label> <span class="sd-detail">${m.due} · ${m.done ? 'done' : left < 0 ? html`${-left} day(s) overdue` : html`${left} day(s) left`}</span></li>`;
               })
-              .join('')}</ol>
+              }</ol>
              <button class="aug-small-btn" id="sd-to-todos">Send to Home research to-dos</button>`
-          : '<p class="sd-note">Pick a deadline to spread seven milestones (literature map to submission) backwards across the time you have.</p>'
+          : html`<p class="sd-note">Pick a deadline to spread seven milestones (literature map to submission) backwards across the time you have.</p>`
       }
     </section>
 
@@ -365,17 +370,17 @@ export function renderSubmissionDeskTab(container: HTMLElement, ctx: SubmissionD
         <div><span class="sd-big">${analytics.avgDailyVelocity7}</span><span class="sd-detail">words/day (7d)</span></div>
         <div><span class="sd-big">${analytics.avgDailyVelocity28}</span><span class="sd-detail">words/day (28d)</span></div>
       </div>
-      ${sparkline(analytics.netWordsByDay)}
+      ${rawHtml(sparkline(analytics.netWordsByDay))}
       <div class="sd-row"><label>Target words <input id="sd-target" type="number" min="500" step="500" value="${d.targetWords}" style="width:90px;"/></label>
-      <span class="sd-detail">${analytics.projectedFinishDate ? `At this pace you reach ${d.targetWords} words by <strong>${analytics.projectedFinishDate}</strong>.` : 'Write a little each day to see a projected finish date.'}</span></div>
-      <p class="sd-nudge" role="note"><strong>Reading ↔ writing:</strong> ${escapeHtml(nudge.message)}</p>
+      <span class="sd-detail">${analytics.projectedFinishDate ? html`At this pace you reach ${d.targetWords} words by <strong>${analytics.projectedFinishDate}</strong>.` : 'Write a little each day to see a projected finish date.'}</span></div>
+      <p class="sd-nudge" role="note"><strong>Reading ↔ writing:</strong> ${nudge.message}</p>
     </section>
 
-    <section class="sd-card sd-card-fit" aria-labelledby="sd-h-fit">${journalFitHtml(fit, profile.name, msWords)}</section>
+    <section class="sd-card sd-card-fit" aria-labelledby="sd-h-fit">${rawHtml(journalFitHtml(fit, profile.name, msWords))}</section>
     </div>
 
-    <section class="sd-card sd-card-refs" aria-labelledby="sd-h-refs">${referenceHealthHtml(refHealth, msWords, ms.isSample === true)}</section>
-  </div>`;
+    <section class="sd-card sd-card-refs" aria-labelledby="sd-h-refs">${rawHtml(referenceHealthHtml(refHealth, msWords, ms.isSample === true))}</section>
+  </div>`);
 
   const rerender = () => renderSubmissionDeskTab(container, ctx);
   const patch = (p: Partial<DeskState>) => {

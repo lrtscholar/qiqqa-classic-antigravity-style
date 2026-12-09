@@ -1,4 +1,6 @@
-// Library and document actions behind the shell's buttons and menus: create/import/export, DOI enrichment, annotation reports, read-aloud, pop-outs, watch folders, sync and connector checks.
+// Library and document actions behind the shell's buttons and menus: create/import/export, DOI enrichment, annotation reports, flashcards, read-aloud and expeditions.
+import { openReferenceLookup } from './main_metadata_lookup';
+import { isDoi, normalizeDoi } from './metadata_resolve_core';
 import { getSelectedDoc, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
 import {
   base64ToBytes,
@@ -20,18 +22,24 @@ import type {
   ExpeditionDto,
   LibraryRecord,
   NativeDocumentDto,
+  SrsCardItem,
   SynthesizedAudioResult,
-  WatchFolderItem,
 } from './bridge';
 import { copyText, copyTextReporting } from './copy_text';
 import { localYmd } from './date_local';
 import { shell } from './app_shell';
 import { persistCanvasToVault } from './main_notes_views';
+import { newId } from './new_id';
+import { withSuite } from './suite_loader';
 import { insertTextIntoWordModelAtCursor } from './office_panes';
-import type { DockLocation, DockTab } from './qiqqa_dock_layout';
+import type { DockLocation } from './qiqqa_dock_layout';
 import { queryCrossrefCandidates } from './qiqqa_incite_sniffer_config';
 import type { ScholarlySniffCandidate } from './qiqqa_incite_sniffer_config';
 import { formatDocBibtex } from './qiqqa_widgets';
+import { describeImport, importBibliographyFiles, importParsedRecords } from './library_import';
+import { openIdentifierLookupDialog } from './identifier_lookup_ui';
+import { findBrowserDuplicateClusters } from './main_library_actions';
+import { doiUrl } from './doi_url';
 
 let ttsTimer: number | null = null;
 let ttsAudioEl: HTMLAudioElement | null = null;
@@ -150,25 +158,28 @@ export async function attachPdfOrEpubToVanilla(doc: DocRecord) {
 
 export async function handleImportBibRis() {
   if (!isTauriRuntime()) {
-    setToast('Native BibTeX (.bib) & RIS (.ris) importer runs inside Tauri Desktop');
+    // The browser picker accepts PDFs, EPUBs and bibliography files alike.
+    (document.getElementById('hidden-file-picker') as HTMLInputElement | null)?.click();
     return;
   }
   const files = await pickNativeFiles({
-    title: 'Import BibTeX (.bib) or RIS (.ris)',
-    multiple: false,
-    extensions: ['bib', 'bibtex', 'ris'],
+    title: 'Import BibTeX, RIS, CSL-JSON, PubMed (.nbib) or EndNote XML',
+    multiple: true,
+    extensions: ['bib', 'bibtex', 'ris', 'json', 'nbib', 'medline', 'xml', 'txt'],
   });
   if (!files || files.length === 0) return;
-  const imported = await desktopStep<NativeDocumentDto[]>(
-    'import_bibliography_file',
-    { libraryId: state.activeLibraryId, filePath: files[0] },
-    'import the bibliography file',
-    setToast
+  // Every format takes the same path as a dropped file: parsed here, checked against the library
+  // for duplicates, then saved to the vault with its BibTeX (volume, pages, ISBN… included).
+  await importBibliographyFiles(
+    files.map((p) => ({
+      name: p.split(/[\\/]/).pop() ?? p,
+      text: async () => {
+        const r = await desktopStep<string>('read_text_file', { inputPath: p }, 'read the file', () => {});
+        if (!r.ok) throw new Error(r.error);
+        return r.value;
+      },
+    }))
   );
-  if (!imported.ok) return;
-  await shell.hydrateFromNativeDesktop(true);
-  const n = imported.value.length;
-  setToast(`Imported ${n} reference${n === 1 ? '' : 's'}`);
 }
 
 export async function handleExportBibOrRis(format: 'bib' | 'ris') {
@@ -200,14 +211,41 @@ export async function handleExportBibOrRis(format: 'bib' | 'ris') {
   }
 }
 
+/** Opens the identifier lookup dialog (DOI / ISBN / PubMed ID / arXiv ID, field-by-field merge). */
+export function openIdentifierLookupNow(targetDoc?: DocRecord | null, initial?: string) {
+  openIdentifierLookupDialog({
+    doc: targetDoc ?? null,
+    initial,
+    getExtra: shell.getDocExtra,
+    onApplied: (doc, changed) => {
+      void shell.persistDocMutation(doc);
+      setToast(changed.length ? `Updated ${changed.join(', ')} of "${doc.title.slice(0, 40)}".` : 'No fields changed.');
+      shell.renderApp();
+    },
+    onCreate: async (rec) => {
+      const res = await importParsedRecords([rec]);
+      setToast(res.skipped ? `"${rec.title.slice(0, 40)}" is already in the library.` : describeImport(res, 'the identifier lookup'));
+      if (res.lastId) state.selectedDocId = res.lastId;
+      shell.renderApp();
+    },
+    onToast: setToast,
+  });
+}
+
 export async function handleEnrichDoi(targetDoc?: DocRecord, overrideIdent?: string) {
-  const ident =
-    overrideIdent ??
-    window.prompt(
-      'Enter DOI (e.g. 10.1145/3534678.3539081) or arXiv ID (e.g. 2504.10258) to resolve via Crossref / OpenAlex / Semantic Scholar / arXiv:',
-      targetDoc?.doi ?? ''
-    );
-  if (!ident || !ident.trim()) return;
+  if (targetDoc) {
+    // A record: look it up in Crossref and OpenAlex (its DOI, a DOI in its PDF, or its title)
+    // and let the user review every change.
+    openReferenceLookup(targetDoc, overrideIdent);
+    return;
+  }
+  if (!overrideIdent) {
+    // No record: the identifier dialog (DOI, ISBN, PubMed ID or arXiv ID) adds what it finds.
+    openIdentifierLookupNow(null);
+    return;
+  }
+  const ident = overrideIdent;
+  if (!ident.trim()) return;
   setToast(`Resolving ${ident.trim()} via Crossref / OpenAlex / S2 / arXiv...`);
   if (isTauriRuntime()) {
     try {
@@ -215,7 +253,7 @@ export async function handleEnrichDoi(targetDoc?: DocRecord, overrideIdent?: str
         'enrich_document_by_identifier',
         {
           libraryId: state.activeLibraryId,
-          docId: state.usingNativeVaultDocs && targetDoc ? targetDoc.id : null,
+          docId: null,
           identifier: ident.trim(),
         }
       );
@@ -227,19 +265,16 @@ export async function handleEnrichDoi(targetDoc?: DocRecord, overrideIdent?: str
       setToast(`Identifier lookup failed: ${String(err)}`);
     }
   } else {
-    const cands = await queryCrossrefCandidates(ident.trim());
-    if (cands[0] && targetDoc) {
-      targetDoc.title = cands[0].title;
-      targetDoc.authors_display = cands[0].authors;
-      targetDoc.year = cands[0].year;
-      targetDoc.venue = cands[0].venue;
-      targetDoc.doi = cands[0].doi;
-      targetDoc.citekey = cands[0].citekey;
-      setToast(`Matched "${cands[0].title}" via Crossref`);
-      shell.renderWorkspace();
-    } else if (cands[0]) {
-      await importSniffCandidateToLibrary(cands[0]);
+    // Only an exact DOI identifies one work; a title search needs the user to choose.
+    const doi = normalizeDoi(ident);
+    if (!isDoi(doi)) {
+      setToast('Enter a DOI here, or search by title in Open Discovery and add the work you mean.');
+      return;
     }
+    const cands = await queryCrossrefCandidates(doi);
+    const exact = cands.find((c) => c.doi && normalizeDoi(c.doi) === doi);
+    if (exact) await importSniffCandidateToLibrary(exact);
+    else setToast(`Crossref has no record for DOI ${doi} (or could not be reached).`);
   }
 }
 
@@ -256,7 +291,7 @@ export async function importSniffCandidateToLibrary(cand: ScholarlySniffCandidat
     work_type: 'journal-article',
     cited_by_count: 0,
     abstract_text: '',
-    url: cand.doi ? `https://doi.org/${cand.doi}` : '',
+    url: doiUrl(cand.doi),
     citekey: cand.citekey,
     bibtex: cand.bibtex || '',
   });
@@ -313,7 +348,7 @@ export async function handleRunDuplicateAudit() {
     if (!clusters.ok) return;
     state.duplicateClusters = clusters.value;
   } else {
-    state.duplicateClusters = [];
+    state.duplicateClusters = findBrowserDuplicateClusters();
   }
   setToast(`Duplicate audit finished: ${state.duplicateClusters.length} potential pair(s)`);
 }
@@ -391,28 +426,29 @@ export function saveHighlightAndNote(doc: DocRecord, quote: string, colorHex: st
 }
 
 export async function createFlashcardFromExcerpt(doc: DocRecord, front: string, back: string) {
-  let savedId = `card-${Date.now()}`;
-  if (isTauriRuntime()) {
-    const saved = await desktopStep<{ id: string }>(
-      'create_flashcard_simple',
-      { libraryId: state.activeLibraryId, sourceAnchorId: null, front, back, kind: 'basic' },
-      'save the flashcard',
-      setToast
-    );
-    if (!saved.ok) return;
-    savedId = saved.value.id;
-  }
-  state.srsCards.unshift({
-    id: savedId,
-    card_kind: 'basic',
+  const card: SrsCardItem = {
+    id: newId('srs'),
+    deck_id: 'Default',
+    source_anchor_id: null,
+    card_kind: front.includes('{{c') ? 'cloze' : 'basic',
     source_label: `@${doc.citekey}`,
     front,
     back,
     stability: 0,
     difficulty: 5.0,
     reps: 0,
-  });
-  setToast(`Created a flashcard from @${doc.citekey}.`);
+    lapses: 0,
+    state: 0,
+    due_at_ms: Date.now(),
+  };
+  try {
+    await withSuite('knowledge', (k) => k.addCardsToStudio([card], [doc.citekey]));
+  } catch (err) {
+    setToast(`Could not save the flashcard: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  state.srsCards = [card, ...state.srsCards];
+  setToast(`Created a flashcard from @${doc.citekey} in the Default deck.`);
 }
 
 export async function toggleKokoroReadAloud(doc: DocRecord, fullTextOverride?: string) {
@@ -440,8 +476,15 @@ export async function toggleKokoroReadAloud(doc: DocRecord, fullTextOverride?: s
       stopTimers();
       if (state.tab !== 'reader') shell.renderWorkspace();
     };
-    void ttsAudioEl.play().catch(() => {});
-    setToast(`Reading out loud via local Kokoro TTS (${synth.word_cues.length} word cues)`);
+    const cues = synth.word_cues.length;
+    ttsAudioEl.play().then(
+      () => setToast(`Reading out loud via local Kokoro TTS (${cues} word cues)`),
+      (err: unknown) => {
+        URL.revokeObjectURL(url);
+        stopTimers();
+        setToast(`Could not play the read-aloud audio: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    );
   } else if ('speechSynthesis' in window) {
     const utt = new SpeechSynthesisUtterance(speakText);
     utt.onend = () => {
@@ -577,298 +620,6 @@ export async function refreshExpeditionFromRust(numThemes: number) {
   shell.renderWorkspace();
 }
 
-export async function popOutDockTabFloating(tab: DockTab) {
-  if (tab.kind === 'reader' && tab.docId) {
-    const doc = state.docs.find((d) => d.id === tab.docId);
-    if (doc) await popOutDocFloating(doc, state.pdfPageByDoc[doc.id] || 1);
-    return;
-  }
-  const paneKind =
-    tab.kind === 'word' || tab.kind === 'sheet' || tab.kind === 'notes' || tab.kind === 'ink'
-      ? tab.kind === 'notes'
-        ? 'note'
-        : tab.kind
-      : 'citnet';
-  const opened = await invokeDesktopReporting<boolean>('open_workspace_pane_window', {
-    paneId: tab.id,
-    kind: paneKind,
-    libraryId: state.activeLibraryId,
-    docId: tab.docId ?? null,
-    page: 1,
-    noteId: state.activeNoteId ?? null,
-    notebookId: state.activeNotebookId ?? null,
-    title: `${tab.title} — Floating Qiqqa Window`,
-  }, setToast);
-  if (isTauriRuntime()) {
-    // A failure was already reported by invokeDesktopReporting.
-    if (opened) setToast(`Opened "${tab.title}" in its own window.`);
-    return;
-  }
-  const win = window.open(
-    `/?view=pane&kind=${paneKind}&lib=${encodeURIComponent(state.activeLibraryId)}`,
-    '_blank',
-    'width=980,height=740'
-  );
-  setToast(win ? `Opened "${tab.title}" in a new browser window.` : 'The browser blocked the new window. Allow pop-ups for this page and try again.');
-}
-
-export async function popOutDocFloating(doc: DocRecord, page: number) {
-  const opened = await invokeDesktopReporting<boolean>('open_workspace_pane_window', {
-    paneId: `float-${doc.id}`,
-    kind: 'doc',
-    libraryId: state.activeLibraryId,
-    docId: doc.id,
-    page,
-    noteId: null,
-    notebookId: null,
-    title: `${doc.title.slice(0, 42)} (p.${page})`,
-  }, setToast);
-  if (isTauriRuntime()) {
-    if (opened) setToast(`Opened "${doc.title.slice(0, 34)}" in its own window.`);
-    return;
-  }
-  const win = window.open(
-    `/?view=pane&kind=doc&lib=${encodeURIComponent(state.activeLibraryId)}&doc=${encodeURIComponent(doc.id)}&page=${page}`,
-    '_blank',
-    'width=960,height=760'
-  );
-  setToast(win ? `Opened "${doc.title.slice(0, 34)}" in a new browser window.` : 'The browser blocked the new window. Allow pop-ups for this page and try again.');
-}
-
-export async function popOutPortalWindow(doc: DocRecord, page: number) {
-  const res = await invokeDesktopReporting<boolean>('open_portal_window', {
-    portalId: `portal-${doc.id}-${page}`,
-    title: `${doc.title.slice(0, 38)} (p.${page})`,
-    targetDocId: doc.id,
-    page,
-  }, setToast);
-  if (isTauriRuntime()) {
-    if (res) setToast(`Opened a portal window on page ${page}.`);
-    return;
-  }
-  const win = window.open(
-    `/?view=portal&doc=${encodeURIComponent(doc.id)}&page=${page}`,
-    '_blank',
-    'width=860,height=720'
-  );
-  setToast(win ? `Opened a portal window on page ${page}.` : 'The browser blocked the new window. Allow pop-ups for this page and try again.');
-}
-
-export async function handleFormatExternalDocx() {
-  if (!isTauriRuntime()) {
-    setToast('External Word .docx CSL formatter runs natively inside Tauri Desktop');
-    return;
-  }
-  const picked = await pickNativeFiles({
-    title: 'Select Word .docx Manuscript',
-    multiple: false,
-    extensions: ['docx'],
-  });
-  if (!picked || picked.length === 0) return;
-  const outPath = await pickNativeSavePath({
-    title: 'Save Formatted Word .docx',
-    defaultPath: 'formatted-manuscript.docx',
-    extensions: ['docx'],
-  });
-  if (!outPath) return;
-  const count = await desktopStep<number>(
-    'format_docx_file',
-    {
-      libraryId: state.activeLibraryId,
-      inputPath: picked[0],
-      outputPath: outPath,
-      citekeys: state.docs.map((d) => d.citekey),
-      numeric: state.cslStyle === 'ieee' || state.cslStyle === 'nature',
-    },
-    'format the Word file',
-    setToast
-  );
-  if (!count.ok) return;
-  setToast(`Formatted ${count.value} citations and added the reference list in ${outPath}`);
-}
-
-export async function handleMigrateLegacyQiqqaDocx() {
-  if (!isTauriRuntime()) {
-    setToast('Classic Qiqqa MERGEFIELD .docx migrator runs natively inside Tauri Desktop');
-    return;
-  }
-  const files = await pickNativeFiles({
-    title: 'Select Classic Qiqqa InCite .docx',
-    multiple: false,
-    extensions: ['docx'],
-  });
-  if (!files || files.length === 0) return;
-  const outPath = await pickNativeSavePath({
-    title: 'Save Migrated Portable .docx',
-    defaultPath: 'migrated-manuscript.docx',
-    extensions: ['docx'],
-  });
-  if (!outPath) return;
-  const rep = await desktopStep<{ clusters_migrated: number }>(
-    'migrate_qiqqa_docx_file',
-    { libraryId: state.activeLibraryId, inputPath: files[0], outputPath: outPath },
-    'convert the Qiqqa Word file',
-    setToast
-  );
-  if (!rep.ok) return;
-  setToast(`Converted ${rep.value.clusters_migrated} Qiqqa citation fields in ${outPath}`);
-}
-
-export async function handleAddWatchFolder(recursive = true) {
-  if (!isTauriRuntime()) {
-    setToast('Native OS Watch Folder picker runs inside Tauri Desktop');
-    return;
-  }
-  const dir = await pickNativeFolder('Choose Local Folder (PDF & EPUB)');
-  if (!dir) return;
-  const updated = await desktopStep<WatchFolderItem[]>(
-    'add_watch_folder',
-    { libraryId: state.activeLibraryId, path: dir, autoTags: ['watch-folder'], recursive },
-    'add the watch folder',
-    setToast
-  );
-  if (!updated.ok) return;
-  state.watchFolders = updated.value;
-  const scanned = await desktopStep<number>(
-    'scan_all_watch_folders',
-    { libraryId: state.activeLibraryId },
-    'scan the watch folder',
-    setToast
-  );
-  await shell.hydrateFromNativeDesktop(true);
-  if (scanned.ok) {
-    setToast(`Watching ${dir}. The first scan added ${scanned.value} new file${scanned.value === 1 ? '' : 's'}.`);
-  }
-  shell.renderWorkspace();
-}
-
-export async function handleScanWatchFolders() {
-  if (!isTauriRuntime()) {
-    setToast('Watch folders are scanned by the desktop app; the browser preview cannot read local folders');
-    return;
-  }
-  try {
-    const added = await invokeDesktopOrThrow<number>('scan_all_watch_folders', { libraryId: state.activeLibraryId });
-    if (added > 0) await shell.hydrateFromNativeDesktop(true);
-    setToast(`Watch folder scan complete: ${added} new document(s) added`);
-  } catch (err) {
-    setToast(`Watch folder scan failed: ${String(err)}`);
-  }
-}
-
-export async function handleRunCloudSync() {
-  if (!isTauriRuntime()) {
-    state.lastSyncInfo = 'Not synced: folder sync runs in the desktop app only';
-    setToast(state.lastSyncInfo);
-    shell.renderWorkspace();
-    return;
-  }
-  try {
-    const rep = await invokeDesktopOrThrow<{ ops_applied: number; files_scanned: number }>('sync_cloud_folder_ops');
-    state.lastSyncInfo = `Synced at ${new Date().toLocaleTimeString()}: applied ${rep.ops_applied} change(s) from ${rep.files_scanned} device log(s)`;
-  } catch (err) {
-    state.lastSyncInfo = `Sync failed: ${String(err)}`;
-  }
-  setToast(state.lastSyncInfo);
-  shell.renderWorkspace();
-}
-
-export async function handleStartLanListener() {
-  if (!isTauriRuntime()) {
-    setToast('Not started: the LAN listener runs in the desktop app only');
-    return;
-  }
-  try {
-    // Started only on this explicit click. Peers must enter the pairing code shown in the result.
-    const msg = await invokeDesktopOrThrow<string>('start_lan_sync_listener', {
-      libraryId: state.activeLibraryId,
-      bindAddr: '0.0.0.0:24242',
-    });
-    state.daemonStatus.lanListener = msg;
-  } catch (err) {
-    state.daemonStatus.lanListener = `LAN listener failed to start: ${String(err)}`;
-  }
-  state.lastSyncInfo = state.daemonStatus.lanListener;
-  setToast(state.daemonStatus.lanListener);
-  shell.renderWorkspace();
-}
-
-export async function handleStopLanListener() {
-  if (!isTauriRuntime()) {
-    setToast('The LAN listener runs in the desktop app only');
-    return;
-  }
-  try {
-    state.daemonStatus.lanListener = await invokeDesktopOrThrow<string>('stop_lan_sync_listener');
-  } catch (err) {
-    state.daemonStatus.lanListener = `Could not stop the LAN listener: ${String(err)}`;
-  }
-  setToast(state.daemonStatus.lanListener);
-  shell.renderWorkspace();
-}
-
-export async function handleSyncLanPeer(peerAddr: string, pairingCode: string) {
-  if (!peerAddr) {
-    setToast('Enter a LAN peer address such as 192.168.1.42:24242');
-    return;
-  }
-  if (!pairingCode) {
-    setToast('Enter the pairing code shown on the other device');
-    return;
-  }
-  if (!isTauriRuntime()) {
-    setToast(`LAN P2P pull from ${peerAddr} runs natively inside Tauri Desktop`);
-    return;
-  }
-  try {
-    const sum = await invokeDesktopOrThrow<{ ops_applied: number; blobs_transferred: number }>(
-      'sync_with_lan_peer_addr',
-      { libraryId: state.activeLibraryId, peerAddr, pairingCode }
-    );
-    state.lastSyncInfo = `Pulled from ${peerAddr}: applied ${sum.ops_applied} change(s), copied ${sum.blobs_transferred} file(s)`;
-    await shell.hydrateFromNativeDesktop(true);
-    setToast(state.lastSyncInfo);
-    shell.renderWorkspace();
-  } catch (err) {
-    setToast(`LAN sync error: ${String(err)}`);
-  }
-}
-
-export async function handleTestBrowserCapture() {
-  if (!isTauriRuntime()) {
-    setToast('The browser connector runs only in the desktop app; nothing was tested in this browser preview.');
-    return;
-  }
-  // Asks the running connector over HTTP, the way the extension does; nothing is saved.
-  const step = await desktopStep<{ listening: boolean; tokenAccepted: boolean }>(
-    'ping_browser_connector',
-    {},
-    'check the browser connector',
-    setToast
-  );
-  if (!step.ok) return;
-  if (!step.value.listening) {
-    setToast('The connector is not answering on 127.0.0.1:23119. Another program may be using that port; restart Folio Studio.');
-  } else if (!step.value.tokenAccepted) {
-    setToast('The connector answers but refused the token. Make a new token and paste it into the extension.');
-  } else {
-    setToast('The connector is listening on 127.0.0.1:23119 and accepts the token shown here.');
-  }
-}
-
-export async function handlePingAnkiConnect() {
-  if (!isTauriRuntime()) {
-    setToast('AnkiConnect v6 live ping targets http://127.0.0.1:8765 inside Tauri Desktop');
-    return;
-  }
-  try {
-    const ver = await invokeDesktopOrThrow<number>('ping_ankiconnect');
-    setToast(`Connected to Anki Desktop! AnkiConnect API v${ver} online at 127.0.0.1:8765`);
-  } catch {
-    setToast('AnkiConnect not detected on 127.0.0.1:8765 (open Anki Desktop with AnkiConnect)');
-  }
-}
-
 export function stopTimers() {
   if (ttsTimer !== null) {
     window.clearInterval(ttsTimer);
@@ -883,3 +634,5 @@ export function stopTimers() {
   }
   state.ttsPlaying = false;
 }
+
+export * from './main_desktop_actions';

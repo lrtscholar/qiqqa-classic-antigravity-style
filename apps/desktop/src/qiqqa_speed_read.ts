@@ -2,6 +2,7 @@
 
 import { icon } from './icons';
 import { escapeHtml } from './qiqqa_widgets';
+import { html, setHtml } from './html_util';
 
 // ============================================================================
 // 5. QIQQA SPEEDREAD MODAL (`SpeedReadControl.xaml` — #FFFFEE Cream RSVP)
@@ -69,7 +70,7 @@ export function openSpeedReadModal(rawText: string, docTitle: string) {
       const orp = Math.min(w.length - 1, Math.floor(w.length * 0.35));
       curEl.innerHTML =
         w.length > 1
-          ? `${escapeHtml(w.slice(0, orp))}<span style="color:#dc2626;">${escapeHtml(w[orp])}</span>${escapeHtml(w.slice(orp + 1))}`
+          ? `${escapeHtml(w.slice(0, orp))}<span class="is-2056554">${escapeHtml(w[orp])}</span>${escapeHtml(w.slice(orp + 1))}`
           : escapeHtml(w);
       curEl.style.fontSize = `${fontSizePt}px`;
     }
@@ -105,46 +106,46 @@ export function openSpeedReadModal(rawText: string, docTitle: string) {
   window.addEventListener('keydown', onKey);
 
   const renderModal = () => {
-    backdrop.innerHTML = `
-      <div class="qiqqa-modal-window" style="width:720px;">
+    setHtml(backdrop, html`
+      <div class="is-38446a3 qiqqa-modal-window">
         <div class="qiqqa-modal-titlebar">
-          <span>${icon('play', 13)} Qiqqa SpeedRead — ${escapeHtml(docTitle.slice(0, 62))}</span>
-          <button class="dtl-tab-close" id="sr-close">✕</button>
+          <span>${icon('play', 13)} Qiqqa SpeedRead — ${docTitle.slice(0, 62)}</span>
+          <button class="dtl-tab-close" id="sr-close" aria-label="Close speed reader" title="Close speed reader">✕</button>
         </div>
 
         <!-- Top Word Position Slider -->
-        <div style="padding:6px 12px;display:flex;align-items:center;gap:10px;background:var(--q-light);">
-          <input id="sr-slider" type="range" min="0" max="${words.length - 1}" value="${idx}" style="flex:1;" />
-          <span id="sr-prog" style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));font-weight:700;min-width:125px;text-align:right;">Word ${idx + 1} of ${words.length}</span>
+        <div class="is-c3ddb42">
+          <input id="sr-slider" type="range" min="0" max="${words.length - 1}" value="${idx}" class="is-97445a8" />
+          <span id="sr-prog" class="is-13f1813">Word ${idx + 1} of ${words.length}</span>
         </div>
 
         <!-- Classic Qiqqa #FFFFEE Cream 3-Column RSVP Stage -->
         <div class="speedread-cream-stage">
-          <div id="sr-pre" style="text-align:right;color:#9ca3af;font-size:16px;overflow:hidden;white-space:nowrap;"></div>
-          <div id="sr-cur" style="font-weight:700;text-align:center;padding:0 10px;white-space:nowrap;"></div>
-          <div id="sr-post" style="text-align:left;color:#9ca3af;font-size:16px;overflow:hidden;white-space:nowrap;"></div>
+          <div id="sr-pre" class="is-4791b4f"></div>
+          <div id="sr-cur" class="is-f5c5c34"></div>
+          <div id="sr-post" class="is-d269d55"></div>
         </div>
 
         <!-- SpeedRead Controls -->
-        <div style="padding:10px 12px;background:var(--q-base);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
-          <div style="display:flex;gap:5px;align-items:center;">
-            <button class="aug-small-btn primary" id="sr-play" style="min-width:95px;">${playing ? '⏸ Stop (Space)' : '▶ Play (Space)'}</button>
+        <div class="is-0fa468f">
+          <div class="is-ea596aa">
+            <button class="is-1d10557 aug-small-btn primary" id="sr-play">${playing ? '⏸ Stop (Space)' : '▶ Play (Space)'}</button>
             <button class="aug-small-btn" id="sr-rew100" title="Backspace">⏮ -100</button>
             <button class="aug-small-btn" id="sr-slower">-20</button>
             <button class="aug-small-btn" id="sr-faster">+20</button>
           </div>
 
-          <div style="display:flex;gap:10px;align-items:center;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
+          <div class="is-11783af">
             <label><input type="radio" name="sr-mode" value="wpm" ${mode === 'wpm' ? 'checked' : ''} /> <strong>${wpm} WPM</strong></label>
             <label><input type="radio" name="sr-mode" value="cpm" ${mode === 'cpm' ? 'checked' : ''} /> <strong>${cpm} CPM</strong> (length-weighted)</label>
             <label><input type="checkbox" id="sr-ctx" ${showContext ? 'checked' : ''} /> Preamble/Postamble</label>
           </div>
         </div>
-        <div style="padding:4px 12px;background:var(--q-light);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-muted);border-top:1px solid var(--q-verydark);">
+        <div class="is-49a5abd">
           Shortcuts: <strong>Space</strong> Play/Pause · <strong>Backspace</strong> Rewind 100 words · Keys <strong>1–9</strong> Font Size (22pt–94pt) · <strong>Esc</strong> Close
         </div>
       </div>
-    `;
+    `);
 
     updateStageOnly();
 

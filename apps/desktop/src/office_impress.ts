@@ -13,6 +13,7 @@ import type {
   SlidesState,
 } from './office_types';
 import { escapeHtml, uid } from './office_util';
+import { html, rawHtml, setHtml, type SafeHtml } from './html_util';
 import { extractCitedKeysInOrder, resolveCitekeyEntry, safeRenderKatex } from './office_writer_core';
 import type { ResolvedBibEntry } from './office_writer_core';
 
@@ -39,20 +40,21 @@ function formatClock(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-function formatSlideInlineText(text: string, docs: DocRecord[]): string {
+// The text is escaped first; only citation spans and KaTeX are added after.
+function formatSlideInlineText(text: string, docs: DocRecord[]): SafeHtml {
   const mathSegs: string[] = [];
   const tokenized = text.replace(/\$([^$\n]+)\$/g, (_, expr: string) => {
     const i = mathSegs.length;
-    mathSegs.push(safeRenderKatex(expr, false));
+    mathSegs.push(safeRenderKatex(expr, false).toString());
     return `@@SM_${i}@@`;
   });
-  let html = escapeHtml(tokenized);
-  html = html.replace(/@([A-Za-z0-9_:-]+)/g, (_, key: string) => {
+  let out = escapeHtml(tokenized);
+  out = out.replace(/@([A-Za-z0-9_:-]+)/g, (_, key: string) => {
     const e = resolveCitekeyEntry(key, docs);
     return `<span style="font-weight:600;opacity:0.9;">(${escapeHtml(e.shortAuthor)}, ${escapeHtml(e.year)})</span>`;
   });
-  html = html.replace(/@@SM_(\d+)@@/g, (_, idx: string) => mathSegs[Number(idx)] ?? '');
-  return html;
+  out = out.replace(/@@SM_(\d+)@@/g, (_, idx: string) => mathSegs[Number(idx)] ?? '');
+  return rawHtml(out);
 }
 
 function collectDeckCitedEntries(slides: SlideItem[], docs: DocRecord[]): ResolvedBibEntry[] {
@@ -63,64 +65,64 @@ function collectDeckCitedEntries(slides: SlideItem[], docs: DocRecord[]): Resolv
   return keys.map((k) => resolveCitekeyEntry(k, docs));
 }
 
-function renderSingleSlideCanvasHtml(slide: SlideItem, idx: number, total: number, allSlides: SlideItem[], docs: DocRecord[]): string {
-  const header = `
+function renderSingleSlideCanvasHtml(slide: SlideItem, idx: number, total: number, allSlides: SlideItem[], docs: DocRecord[]): SafeHtml {
+  const header = html`
     <div>
       <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));opacity:0.7;text-transform:uppercase;letter-spacing:0.06em;">Slide ${idx + 1} of ${total} • ${slide.layout.toUpperCase()}</div>
       <h2 style="margin:4px 0 4px;font-size:23px;line-height:1.25;">${formatSlideInlineText(slide.title, docs)}</h2>
-      ${slide.subtitle ? `<div style="font-size:14px;opacity:0.82;margin-bottom:14px;">${formatSlideInlineText(slide.subtitle, docs)}</div>` : ''}
+      ${slide.subtitle ? html`<div style="font-size:14px;opacity:0.82;margin-bottom:14px;">${formatSlideInlineText(slide.subtitle, docs)}</div>` : ''}
     </div>
   `;
 
-  let body = '';
+  let body: SafeHtml = html``;
   if (slide.layout === 'title') {
-    body = `
+    body = html`
       <div style="margin:auto 0;text-align:center;padding:22px 10px;">
         <h1 style="font-size:28px;margin:0 0 10px;">${formatSlideInlineText(slide.title, docs)}</h1>
         <div style="font-size:16px;opacity:0.88;margin-bottom:18px;">${formatSlideInlineText(slide.subtitle, docs)}</div>
-        ${slide.bullets.map((b) => `<div style="font-size:14px;margin:4px 0;">${formatSlideInlineText(b, docs)}</div>`).join('')}
+        ${slide.bullets.map((b) => html`<div style="font-size:14px;margin:4px 0;">${formatSlideInlineText(b, docs)}</div>`)}
       </div>
     `;
     return body;
   }
 
   if (slide.layout === 'bullets') {
-    body = `<ul style="font-size:16px;line-height:1.7;margin:8px 0 0 20px;padding:0;">
-      ${slide.bullets.map((b) => `<li style="margin-bottom:8px;">${formatSlideInlineText(b, docs)}</li>`).join('')}
+    body = html`<ul style="font-size:16px;line-height:1.7;margin:8px 0 0 20px;padding:0;">
+      ${slide.bullets.map((b) => html`<li style="margin-bottom:8px;">${formatSlideInlineText(b, docs)}</li>`)}
     </ul>`;
   } else if (slide.layout === 'two_col') {
-    body = `<div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:6px;">
+    body = html`<div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:6px;">
       <div style="padding:12px;border-radius:8px;background:rgba(128,128,128,0.10);">
         <ul style="margin:0 0 0 18px;padding:0;font-size:14.5px;line-height:1.6;">
-          ${slide.bullets.map((b) => `<li style="margin-bottom:6px;">${formatSlideInlineText(b, docs)}</li>`).join('')}
+          ${slide.bullets.map((b) => html`<li style="margin-bottom:6px;">${formatSlideInlineText(b, docs)}</li>`)}
         </ul>
       </div>
       <div style="padding:12px;border-radius:8px;background:rgba(128,128,128,0.10);">
-        <div style="font-weight:700;margin-bottom:6px;">${escapeHtml(slide.rightColTitle || 'Comparison / Extension')}</div>
+        <div style="font-weight:700;margin-bottom:6px;">${slide.rightColTitle || 'Comparison / Extension'}</div>
         <ul style="margin:0 0 0 18px;padding:0;font-size:14.5px;line-height:1.6;">
-          ${slide.rightColBullets.map((b) => `<li style="margin-bottom:6px;">${formatSlideInlineText(b, docs)}</li>`).join('')}
+          ${slide.rightColBullets.map((b) => html`<li style="margin-bottom:6px;">${formatSlideInlineText(b, docs)}</li>`)}
         </ul>
       </div>
     </div>`;
   } else if (slide.layout === 'equation') {
-    body = `<div style="margin:16px 0;padding:18px;border-radius:8px;background:rgba(128,128,128,0.11);text-align:center;font-size:18px;overflow-x:auto;">
+    body = html`<div style="margin:16px 0;padding:18px;border-radius:8px;background:rgba(128,128,128,0.11);text-align:center;font-size:18px;overflow-x:auto;">
         ${safeRenderKatex(slide.equationTex || 'Y_{it} = \\alpha_i + \\lambda_t + \\beta D_{it} + \\varepsilon_{it}', true)}
       </div>
       <div style="font-size:13.5px;opacity:0.9;text-align:center;">${formatSlideInlineText(slide.equationCaption, docs)}</div>`;
   } else if (slide.layout === 'figure') {
-    body = `<div style="display:grid;grid-template-columns:${slide.bullets.length > 0 ? '1.35fr 1fr' : '1fr'};gap:14px;align-items:center;">
+    body = html`<div style="display:grid;grid-template-columns:${slide.bullets.length > 0 ? '1.35fr 1fr' : '1fr'};gap:14px;align-items:center;">
       <div style="background:#ffffff;color:#0f172a;padding:8px;border-radius:8px;text-align:center;overflow:hidden;">
         ${
           slide.figureSvg
-            ? slide.figureSvg
-            : '<div style="padding:36px 12px;font-size:13px;color:#475569;">[Figure Placeholder — Push any Chart from Calc or Forest/Funnel Plot from PRISMA Lab]</div>'
+            ? rawHtml(slide.figureSvg)
+            : html`<div style="padding:36px 12px;font-size:13px;color:#475569;">[Figure Placeholder — Push any Chart from Calc or Forest/Funnel Plot from PRISMA Lab]</div>`
         }
-        <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:#334155;margin-top:4px;">${escapeHtml(slide.figureCaption)}</div>
+        <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:#334155;margin-top:4px;">${slide.figureCaption}</div>
       </div>
       ${
         slide.bullets.length > 0
-          ? `<ul style="font-size:14px;line-height:1.55;margin:0 0 0 18px;padding:0;">
-              ${slide.bullets.map((b) => `<li style="margin-bottom:6px;">${formatSlideInlineText(b, docs)}</li>`).join('')}
+          ? html`<ul style="font-size:14px;line-height:1.55;margin:0 0 0 18px;padding:0;">
+              ${slide.bullets.map((b) => html`<li style="margin-bottom:6px;">${formatSlideInlineText(b, docs)}</li>`)}
             </ul>`
           : ''
       }
@@ -129,13 +131,13 @@ function renderSingleSlideCanvasHtml(slide: SlideItem, idx: number, total: numbe
     const entries = collectDeckCitedEntries(allSlides, docs);
     body =
       entries.length === 0
-        ? '<div style="opacity:0.75;">Add @citekey tags in any slide bullet to populate this bibliography slide automatically.</div>'
-        : `<div style="font-size:13px;line-height:1.55;display:flex;flex-direction:column;gap:7px;">
-            ${entries.map((e) => `<div>• <strong>${escapeHtml(e.shortAuthor)} (${escapeHtml(e.year)})</strong>. ${escapeHtml(e.title)}. <em>${escapeHtml(e.venue)}</em>.</div>`).join('')}
+        ? html`<div style="opacity:0.75;">Add @citekey tags in any slide bullet to populate this bibliography slide automatically.</div>`
+        : html`<div style="font-size:13px;line-height:1.55;display:flex;flex-direction:column;gap:7px;">
+            ${entries.map((e) => html`<div>• <strong>${e.shortAuthor} (${e.year})</strong>. ${e.title}. <em>${e.venue}</em>.</div>`)}
           </div>`;
   }
 
-  return `${header}<div style="flex:1;">${body}</div><div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));opacity:0.65;margin-top:14px;display:flex;justify-content:space-between;"><span>Folio Impress Academic Studio</span><span>Budget: ${slide.targetSec}s${slide.recordedSec > 0 ? ` • Last Lap: ${slide.recordedSec}s` : ''}</span></div>`;
+  return html`${header}<div style="flex:1;">${body}</div><div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));opacity:0.65;margin-top:14px;display:flex;justify-content:space-between;"><span>Folio Impress Academic Studio</span><span>Budget: ${slide.targetSec}s${slide.recordedSec > 0 ? html` • Last Lap: ${slide.recordedSec}s` : ''}</span></div>`;
 }
 
 function buildStandaloneHtml5Deck(s: SlidesState, docs: DocRecord[]): string {
@@ -287,16 +289,16 @@ export function renderSlidesSubSuite(
   const paceBadgeClass = paceRatio > 1 ? 'aos-badge-err' : paceRatio > 0.82 ? 'aos-badge-warn' : 'aos-badge-ok';
   const paceLabel = paceRatio > 1 ? 'OVER PACE' : paceRatio > 0.82 ? 'WRAP UP' : 'ON PACE';
 
-  host.innerHTML = `
-    <div class="aos-toolbar" style="justify-content:space-between;">
-      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+  setHtml(host, html`
+    <div class="is-a562f4f aos-toolbar">
+      <div class="is-8360799">
         <strong>Blueprint:</strong>
         <button class="aos-btn aos-btn-sm ${s.viewMode === 'deck' && s.presetId === 'conf_12' ? 'aos-btn-primary' : ''}" data-sgen="conf_12">12-Slide Conference Talk</button>
         <button class="aos-btn aos-btn-sm ${s.viewMode === 'deck' && s.presetId === 'jmp_seminar' ? 'aos-btn-primary' : ''}" data-sgen="jmp_seminar">Job Market Paper Seminar</button>
         <button class="aos-btn aos-btn-sm ${s.viewMode === 'deck' && s.presetId === 'thesis_defense' ? 'aos-btn-primary' : ''}" data-sgen="thesis_defense">Thesis Defense</button>
         <button class="aos-btn aos-btn-sm ${s.viewMode === 'poster' ? 'aos-btn-primary' : ''}" data-sgen="poster_3col">3-Column Research Poster</button>
       </div>
-      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+      <div class="is-8360799">
         <label class="aos-muted">Theme:</label>
         <select class="aos-select" id="aos-s-theme">
           <option value="looseleaf_paper" ${s.themeId === 'looseleaf_paper' ? 'selected' : ''}>Looseleaf Parchment</option>
@@ -310,8 +312,8 @@ export function renderSlidesSubSuite(
     </div>
 
     <!-- Presenter Rehearsal Timer Bar -->
-    <div class="aos-toolbar" style="justify-content:space-between;">
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+    <div class="is-a562f4f aos-toolbar">
+      <div class="is-532f7c9">
         <strong>Rehearsal Timer:</strong>
         <button class="aos-btn aos-btn-sm ${rehearsalRunning ? 'aos-btn-primary' : ''}" id="aos-s-timer-toggle">${rehearsalRunning ? 'Pause' : 'Start Rehearsal'}</button>
         <button class="aos-btn aos-btn-sm" id="aos-s-timer-lap" title="Record lap time on current slide & advance">Next Slide Lap →</button>
@@ -325,7 +327,7 @@ export function renderSlidesSubSuite(
     </div>
 
     <div id="aos-s-main"></div>
-  `;
+  `);
 
   // Blueprint buttons
   host.querySelectorAll<HTMLButtonElement>('[data-sgen]').forEach((btn) => {
@@ -411,29 +413,29 @@ export function renderSlidesSubSuite(
   // --- Poster Studio Mode ---
   if (s.viewMode === 'poster') {
     const p = s.poster;
-    mainArea.innerHTML = `
-      <div style="margin-bottom:12px;">
-        ${renderPosterMarkup(p, ctx.docs)}
+    setHtml(mainArea, html`
+      <div class="is-da12f28">
+        ${rawHtml(renderPosterMarkup(p, ctx.docs))}
       </div>
       <div class="aos-card">
         <div class="aos-card-title">
           <span>Edit 3-Column Academic Research Poster Content</span>
           <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-p-exp-html">Export Printable Poster .html</button>
         </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;">
-          <label>Poster Title<br/><input class="aos-input" style="width:100%" data-pfield="title" value="${escapeHtml(p.title)}"/></label>
-          <label>Authors<br/><input class="aos-input" style="width:100%" data-pfield="authors" value="${escapeHtml(p.authors)}"/></label>
-          <label>Institution<br/><input class="aos-input" style="width:100%" data-pfield="institution" value="${escapeHtml(p.institution)}"/></label>
-          <label>Conference &amp; Board #<br/><input class="aos-input" style="width:100%" data-pfield="conference" value="${escapeHtml(p.conference)}"/></label>
-          <label>Col 1: Motivation<br/><textarea class="aos-textarea" rows="3" style="width:100%" data-pfield="col1Intro">${escapeHtml(p.col1Intro)}</textarea></label>
-          <label>Col 1: Theory (@citekey)<br/><textarea class="aos-textarea" rows="3" style="width:100%" data-pfield="col1Theory">${escapeHtml(p.col1Theory)}</textarea></label>
-          <label>Col 2: Data &amp; Design<br/><textarea class="aos-textarea" rows="3" style="width:100%" data-pfield="col2Method">${escapeHtml(p.col2Method)}</textarea></label>
-          <label>Col 2: KaTeX Equation<br/><textarea class="aos-textarea" rows="3" style="width:100%;font-family:monospace;" data-pfield="col2EquationTex">${escapeHtml(p.col2EquationTex)}</textarea></label>
-          <label>Col 3: Empirical Results<br/><textarea class="aos-textarea" rows="3" style="width:100%" data-pfield="col3Results">${escapeHtml(p.col3Results)}</textarea></label>
-          <label>Col 3: Takeaways<br/><textarea class="aos-textarea" rows="3" style="width:100%" data-pfield="col3Takeaways">${escapeHtml(p.col3Takeaways)}</textarea></label>
+        <div class="is-7339cc1">
+          <label>Poster Title<br/><input class="is-0466783 aos-input" data-pfield="title" value="${p.title}"/></label>
+          <label>Authors<br/><input class="is-0466783 aos-input" data-pfield="authors" value="${p.authors}"/></label>
+          <label>Institution<br/><input class="is-0466783 aos-input" data-pfield="institution" value="${p.institution}"/></label>
+          <label>Conference &amp; Board #<br/><input class="is-0466783 aos-input" data-pfield="conference" value="${p.conference}"/></label>
+          <label>Col 1: Motivation<br/><textarea class="is-0466783 aos-textarea" rows="3" data-pfield="col1Intro">${p.col1Intro}</textarea></label>
+          <label>Col 1: Theory (@citekey)<br/><textarea class="is-0466783 aos-textarea" rows="3" data-pfield="col1Theory">${p.col1Theory}</textarea></label>
+          <label>Col 2: Data &amp; Design<br/><textarea class="is-0466783 aos-textarea" rows="3" data-pfield="col2Method">${p.col2Method}</textarea></label>
+          <label>Col 2: KaTeX Equation<br/><textarea class="is-c150871 aos-textarea" rows="3" data-pfield="col2EquationTex">${p.col2EquationTex}</textarea></label>
+          <label>Col 3: Empirical Results<br/><textarea class="is-0466783 aos-textarea" rows="3" data-pfield="col3Results">${p.col3Results}</textarea></label>
+          <label>Col 3: Takeaways<br/><textarea class="is-0466783 aos-textarea" rows="3" data-pfield="col3Takeaways">${p.col3Takeaways}</textarea></label>
         </div>
       </div>
-    `;
+    `);
     mainArea.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-pfield]').forEach((el) => {
       el.addEventListener('change', () => {
         const k = el.dataset.pfield as keyof PosterData;
@@ -446,7 +448,7 @@ export function renderSlidesSubSuite(
       const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(p.title)}</title>
       <style>/* Offline maths: show KaTeX's built-in MathML (rendered natively by the browser), no CDN. */ .katex-html{display:none} .katex-display{display:block;text-align:center;margin:0.6em 0}</style>
       <style>body{font-family:system-ui,sans-serif;margin:18px;background:#f8fafc;color:#0f172a;} .aos-poster-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;} .aos-card{background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px;} .aos-card-title{font-weight:700;margin-bottom:6px;color:#1e3a8a;}</style>
-      </head><body>${renderPosterMarkup(p, ctx.docs)}${isSampleContent() ? SAMPLE_MARK_HTML : ''}</body></html>`;
+      </head><body>${rawHtml(renderPosterMarkup(p, ctx.docs))}${isSampleContent() ? SAMPLE_MARK_HTML : ''}</body></html>`;
       triggerBlobDownload('research_poster_3col.html', html, 'text/html;charset=utf-8');
       ctx.onToast('Exported standalone 3-Column Academic Research Poster (.html)');
     });
@@ -455,40 +457,40 @@ export function renderSlidesSubSuite(
 
   // --- Deck Studio Mode ---
   if (!curSlide) return;
-  mainArea.innerHTML = `
-    <div style="display:grid;grid-template-columns:230px minmax(0,1fr);gap:12px;align-items:start;">
+  setHtml(mainArea, html`
+    <div class="is-74f4f4f">
       <!-- Left Slide Sorter -->
-      <div class="aos-card" style="padding:8px;">
-        <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px;">
+      <div class="is-e2c960f aos-card">
+        <div class="is-2995d27">
           <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-s-add">+ Slide</button>
           <button class="aos-btn aos-btn-sm" id="aos-s-dup">Dup</button>
-          <button class="aos-btn aos-btn-sm" id="aos-s-up">↑</button>
-          <button class="aos-btn aos-btn-sm" id="aos-s-dn">↓</button>
+          <button class="aos-btn aos-btn-sm" id="aos-s-up" aria-label="Move slide up" title="Move slide up">↑</button>
+          <button class="aos-btn aos-btn-sm" id="aos-s-dn" aria-label="Move slide down" title="Move slide down">↓</button>
           <button class="aos-btn aos-btn-sm" id="aos-s-del">Del</button>
         </div>
-        <div style="display:flex;flex-direction:column;gap:5px;max-height:540px;overflow-y:auto;">
+        <div class="is-2c57cf0">
           ${s.slides
             .map(
-              (sl, idx) => `
+              (sl, idx) => html`
             <button class="aos-btn" data-sidx="${idx}" style="justify-content:space-between;text-align:left;${idx === s.activeSlideIndex ? 'border-color:var(--q-link);background:color-mix(in srgb, var(--q-link) 16%, var(--q-surface));font-weight:700;' : ''}">
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${idx + 1}. ${escapeHtml(sl.title.slice(0, 22))}</span>
+              <span class="is-fb7680b">${idx + 1}. ${sl.title.slice(0, 22)}</span>
               <span class="aos-muted">${sl.targetSec}s</span>
             </button>`
             )
-            .join('')}
+            }
         </div>
       </div>
 
       <!-- Right Live Canvas & Slide Editor -->
       <div>
-        <div class="aos-slide-stage aos-slide-theme-${s.themeId}" style="margin-bottom:12px;">
+        <div class="is-da12f28 aos-slide-stage aos-slide-theme-${s.themeId}">
           ${renderSingleSlideCanvasHtml(curSlide, s.activeSlideIndex, s.slides.length, s.slides, ctx.docs)}
         </div>
 
         <div class="aos-card">
           <div class="aos-card-title">
             <span>Slide ${s.activeSlideIndex + 1} Inspector &amp; Speaker Notes</span>
-            <div style="display:flex;gap:6px;align-items:center;">
+            <div class="is-25b5288">
               <label class="aos-muted">Layout:
                 <select class="aos-select" id="aos-sl-layout">
                   <option value="title" ${curSlide.layout === 'title' ? 'selected' : ''}>Title Slide</option>
@@ -500,45 +502,45 @@ export function renderSlidesSubSuite(
                 </select>
               </label>
               <label class="aos-muted">Target Sec:
-                <input type="number" class="aos-input" id="aos-sl-sec" style="width:68px;" value="${curSlide.targetSec}" />
+                <input type="number" class="is-92670e9 aos-input" id="aos-sl-sec" value="${curSlide.targetSec}" />
               </label>
             </div>
           </div>
 
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
-            <label>Slide Title<br/><input class="aos-input" id="aos-sl-title" style="width:100%" value="${escapeHtml(curSlide.title)}"/></label>
-            <label>Subtitle / Takeaway Header<br/><input class="aos-input" id="aos-sl-sub" style="width:100%" value="${escapeHtml(curSlide.subtitle)}"/></label>
+          <div class="is-2a51d0f">
+            <label>Slide Title<br/><input class="is-0466783 aos-input" id="aos-sl-title" value="${curSlide.title}"/></label>
+            <label>Subtitle / Takeaway Header<br/><input class="is-0466783 aos-input" id="aos-sl-sub" value="${curSlide.subtitle}"/></label>
           </div>
 
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+          <div class="is-2a51d0f">
             <label>Primary Bullets (one per line; supports <code>$math$</code> &amp; <code>@citekey</code>)<br/>
-              <textarea class="aos-textarea" id="aos-sl-bullets" rows="4" style="width:100%">${escapeHtml(curSlide.bullets.join('\n'))}</textarea>
+              <textarea class="is-0466783 aos-textarea" id="aos-sl-bullets" rows="4">${curSlide.bullets.join('\n')}</textarea>
             </label>
             ${
               curSlide.layout === 'two_col'
-                ? `<label>Right Column Title &amp; Bullets<br/>
-                    <input class="aos-input" id="aos-sl-rtitle" style="width:100%;margin-bottom:4px;" value="${escapeHtml(curSlide.rightColTitle)}"/>
-                    <textarea class="aos-textarea" id="aos-sl-rbullets" rows="3" style="width:100%">${escapeHtml(curSlide.rightColBullets.join('\n'))}</textarea>
+                ? html`<label>Right Column Title &amp; Bullets<br/>
+                    <input class="is-17ddae7 aos-input" id="aos-sl-rtitle" value="${curSlide.rightColTitle}"/>
+                    <textarea class="is-0466783 aos-textarea" id="aos-sl-rbullets" rows="3">${curSlide.rightColBullets.join('\n')}</textarea>
                   </label>`
                 : curSlide.layout === 'equation'
-                  ? `<label>KaTeX Display Equation &amp; Intuition Note<br/>
-                      <input class="aos-input" id="aos-sl-eq" style="width:100%;font-family:monospace;margin-bottom:4px;" value="${escapeHtml(curSlide.equationTex)}"/>
-                      <textarea class="aos-textarea" id="aos-sl-eqcap" rows="3" style="width:100%">${escapeHtml(curSlide.equationCaption)}</textarea>
+                  ? html`<label>KaTeX Display Equation &amp; Intuition Note<br/>
+                      <input class="is-b4ee483 aos-input" id="aos-sl-eq" value="${curSlide.equationTex}"/>
+                      <textarea class="is-0466783 aos-textarea" id="aos-sl-eqcap" rows="3">${curSlide.equationCaption}</textarea>
                     </label>`
-                  : `<label>Speaker Notes &amp; Delivery Cues<br/>
-                      <textarea class="aos-textarea" id="aos-sl-notes" rows="4" style="width:100%">${escapeHtml(curSlide.speakerNotes)}</textarea>
+                  : html`<label>Speaker Notes &amp; Delivery Cues<br/>
+                      <textarea class="is-0466783 aos-textarea" id="aos-sl-notes" rows="4">${curSlide.speakerNotes}</textarea>
                     </label>`
             }
           </div>
           ${
             curSlide.layout === 'two_col' || curSlide.layout === 'equation'
-              ? `<label>Speaker Notes<br/><textarea class="aos-textarea" id="aos-sl-notes" rows="2" style="width:100%">${escapeHtml(curSlide.speakerNotes)}</textarea></label>`
+              ? html`<label>Speaker Notes<br/><textarea class="is-0466783 aos-textarea" id="aos-sl-notes" rows="2">${curSlide.speakerNotes}</textarea></label>`
               : ''
           }
         </div>
       </div>
     </div>
-  `;
+  `);
 
   mainArea.querySelectorAll<HTMLButtonElement>('[data-sidx]').forEach((btn) => {
     btn.addEventListener('click', () => {

@@ -1,5 +1,6 @@
-// Flashcard (FSRS-6) view and the Review tab (citation network, screening queue).
-import { escapeHtml, getSelectedDoc, setToast, state } from './app_state';
+// The Review tab (citation network, screening queue).
+import { getSelectedDoc, setToast, state } from './app_state';
+import { html, rawHtml, setHtml } from './html_util';
 import type { AppState } from './app_state';
 import { shell } from './app_shell';
 import {
@@ -8,372 +9,26 @@ import {
   invokeDesktopOrThrow,
   invokeDesktopReporting,
   isTauriRuntime,
-  pickNativeFiles,
   pickNativeSavePath,
   triggerBrowserDownload,
 } from './bridge';
 import type {
   CitationNetworkDto,
   ExpeditionDto,
-  SchedulePreviewDto,
+  ScreeningDoc,
   ScreeningQueueDto,
-  SrsCardItem,
 } from './bridge';
 import { checkCitationLink } from './citation_link';
 import { SEED_SCREENING_POOL } from './data';
+import { screeningCsv, type ScreeningDecision } from './screening_core';
+import { installScreeningKeys, renderScreeningCard, renderScreeningSidebar, wireScreeningCard, type ScreeningWiring } from './screening_panel';
+import { conflictsIn, loadWorkflow, queueFor, saveWorkflow, voteOutcome, type ReviewVote, type ReviewWorkflow } from './review_workflow';
+import { renderConflicts, renderDualBar, renderDualCardNote, renderExtraction, renderFullText, renderStageTabs, wireReviewPanels } from './review_panels';
+import { newId } from './new_id';
 import { drawLiveCitationNetwork, renderLiveExpeditionHtml } from './discovery';
 import type { RenderedGraphNode } from './discovery';
-import { computeFsrs6PreviewAllRatings } from './fsrs6_core';
 
 let renderedCitationNodes: RenderedGraphNode[] = [];
-// ============================================================================
-// Active Recall (FSRS-6 interval previews from the Rust fsrs crate + Card Creator + Anki .apkg Import)
-// ============================================================================
-
-function toNativeSrsCard(c: SrsCardItem) {
-  return {
-    id: c.id,
-    deck_id: c.deck_id ?? `deck-${state.activeLibraryId}`,
-    source_anchor_id: c.source_anchor_id ?? null,
-    card_kind: c.card_kind,
-    front_md: c.front,
-    back_md: c.back,
-    occlusion_json: null,
-    state: c.state ?? 0,
-    stability: c.stability,
-    difficulty: c.difficulty,
-    due_at_ms: c.due_at_ms ?? Date.now(),
-    last_review_ms: null,
-    reps: c.reps,
-    lapses: c.lapses ?? 0,
-    suspended: false,
-    anki_guid: null,
-    deleted_hlc: null,
-  };
-}
-
-export async function refreshSrsIntervalPreview() {
-  if (!isTauriRuntime() || state.srsCards.length === 0) return;
-  const card = state.srsCards[state.srsIdx % state.srsCards.length];
-  const prev = await invokeDesktop<SchedulePreviewDto>('preview_srs_card_intervals', {
-    card: toNativeSrsCard(card),
-  });
-  state.srsPreview = prev;
-  if (state.tab === 'srs' && state.srsShowAnswer) {
-    shell.renderWorkspace();
-  }
-}
-
-/** FSRS-6 interval preview computed in the webview, in days, for the four ratings. */
-function localSrsIntervalPreview(card: SrsCardItem) {
-  const all = computeFsrs6PreviewAllRatings(card, undefined, 0.9);
-  const days = (r: 1 | 2 | 3 | 4) => Math.max(0, all[r].intervalDays);
-  return { again_days: days(1), hard_days: days(2), good_days: days(3), easy_days: days(4) };
-}
-
-function fmtDays(days: number): string {
-  if (days < 0.5) return `${Math.max(5, Math.round(days * 24 * 60))} min`;
-  return `${Math.max(1, Math.round(days))} d`;
-}
-
-export function renderSrsView(container: HTMLElement) {
-  const card = state.srsCards[state.srsIdx % Math.max(1, state.srsCards.length)] ?? null;
-  // Interval labels come from the desktop scheduler when it answered, otherwise from the same
-  // FSRS-6 formulas run here, never from a made-up rule of thumb.
-  const prev = state.srsPreview ?? (card ? localSrsIntervalPreview(card) : null);
-  const againLbl = prev ? fmtDays(prev.again_days) : '';
-  const hardLbl = prev ? fmtDays(prev.hard_days) : '';
-  const goodLbl = prev ? fmtDays(prev.good_days) : '';
-  const easyLbl = prev ? fmtDays(prev.easy_days) : '';
-
-  container.innerHTML = `
-    <div class="workspace-header">
-      <div>
-        <h1 class="workspace-title">Active Recall &amp; Incremental Reading</h1>
-        <span class="workspace-subtitle">FSRS-6 scheduling · interval previews · Anki .apkg import and export · AnkiConnect</span>
-      </div>
-      <div class="toolbar">
-        <button class="btn btn-primary" id="btn-toggle-creator">${state.srsShowCreator ? 'Close Creator' : '+ New Card'}</button>
-        <button class="btn" id="btn-import-apkg">Import Anki .apkg</button>
-        <button class="btn" id="btn-export-apkg">Export Anki .apkg</button>
-        <button class="btn" id="btn-push-ankiconnect">Push via AnkiConnect</button>
-        ${card ? `<button class="btn" id="btn-next-card">Skip (${state.srsIdx + 1}/${state.srsCards.length})</button>` : ''}
-      </div>
-    </div>
-
-    <div class="srs-stage">
-      ${
-        state.srsShowCreator
-          ? `
-        <div class="inline-form-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:13px;">Create New FSRS Flashcard</strong>
-            <select id="new-card-kind" class="select-ctrl">
-              <option value="basic">Basic Q&amp;A</option>
-              <option value="cloze">Cloze Deletion</option>
-              <option value="math_formula">LaTeX Formula</option>
-              <option value="image_occlusion">Image Occlusion Labels</option>
-            </select>
-          </div>
-          <input id="new-card-front" class="enrich-input" placeholder="Front prompt / question..." />
-          <textarea id="new-card-back" rows="3" class="enrich-input" placeholder="Back answer (for Image Occlusion, comma-separated labels)..."></textarea>
-          <div style="display:flex;gap:8px;justify-content:flex-end;">
-            <button class="btn btn-primary" id="btn-save-new-card">Save FSRS Card</button>
-          </div>
-        </div>
-      `
-          : ''
-      }
-
-      ${
-        card
-          ? `
-        <div class="srs-card-box">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-            <span class="kind-chip kind-epub">${card.card_kind.replace('_', ' ')}</span>
-            <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--accent-portal);">
-              Anchor: ${escapeHtml(card.source_label)}
-            </span>
-          </div>
-
-          <div style="font-family:var(--font-serif);font-size:19px;line-height:1.5;margin-bottom:14px;">
-            ${escapeHtml(card.front)}
-          </div>
-
-          ${
-            card.occlusion_labels
-              ? `
-            <div class="occlusion-diagram">
-              <div style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);margin-bottom:10px;">
-                IMAGE OCCLUSION MASK (Click masked boxes to reveal labels):
-              </div>
-              <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
-                ${card.occlusion_labels
-                  .map((lbl, idx) => {
-                    const open = state.revealedOcclusions.has(idx) || state.srsShowAnswer;
-                    return `<span class="occlusion-mask ${open ? 'revealed' : ''}" data-occ="${idx}">${open ? escapeHtml(lbl) : `[ Occluded #${idx + 1} ]`}</span>`;
-                  })
-                  .join(' → ')}
-              </div>
-            </div>
-          `
-              : ''
-          }
-
-          ${
-            state.srsShowAnswer
-              ? `
-            <hr style="border:none;border-top:1px solid var(--border-hairline);margin:16px 0;" />
-            <div style="font-family:var(--font-serif);font-size:16px;color:var(--ink-secondary);line-height:1.6;">
-              ${escapeHtml(card.back)}
-            </div>
-            <div class="rating-bar">
-              <button class="rating-btn" data-rate="1"><strong>1 · Again</strong><span>${againLbl}</span></button>
-              <button class="rating-btn" data-rate="2"><strong>2 · Hard</strong><span>${hardLbl}</span></button>
-              <button class="rating-btn" data-rate="3"><strong>3 · Good</strong><span>${goodLbl}</span></button>
-              <button class="rating-btn" data-rate="4"><strong>4 · Easy</strong><span>${easyLbl}</span></button>
-            </div>
-          `
-              : `
-            <div style="margin-top:18px;">
-              <button class="btn btn-primary" id="btn-reveal-ans" style="width:100%;justify-content:center;padding:10px;">
-                Show answer and FSRS-6 intervals
-              </button>
-            </div>
-          `
-          }
-
-          <div style="margin-top:16px;font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);display:flex;justify-content:space-between;">
-            <span>Stability S = ${card.stability.toFixed(1)} d · Difficulty D = ${card.difficulty.toFixed(1)}</span>
-            <span>Reps: ${card.reps}</span>
-          </div>
-        </div>
-      `
-          : `<div class="srs-card-box">No flashcards are due right now. Click <strong>+ New Card</strong> or highlight a passage in the Reader to make one.</div>`
-      }
-    </div>
-  `;
-
-  document.getElementById('btn-toggle-creator')?.addEventListener('click', () => {
-    state.srsShowCreator = !state.srsShowCreator;
-    shell.renderWorkspace();
-  });
-
-  document.getElementById('btn-save-new-card')?.addEventListener('click', async () => {
-    const front = (document.getElementById('new-card-front') as HTMLInputElement | null)?.value.trim();
-    const back = (document.getElementById('new-card-back') as HTMLTextAreaElement | null)?.value.trim();
-    const kind = ((document.getElementById('new-card-kind') as HTMLSelectElement | null)?.value ||
-      'basic') as SrsCardItem['card_kind'];
-    if (!front || !back) {
-      setToast('Enter both Front and Back for the flashcard');
-      return;
-    }
-    let savedId = `card-new-${Date.now()}`;
-    if (isTauriRuntime()) {
-      const saved = await desktopStep<{ id: string }>(
-        'create_flashcard_simple',
-        { libraryId: state.activeLibraryId, sourceAnchorId: null, front, back, kind },
-        'save the flashcard',
-        setToast
-      );
-      if (!saved.ok) return;
-      savedId = saved.value.id;
-    }
-    state.srsCards.unshift({
-      id: savedId,
-      card_kind: kind,
-      source_label: 'Custom Studio Card',
-      front,
-      back,
-      stability: 0,
-      difficulty: 0,
-      reps: 0,
-      occlusion_labels:
-        kind === 'image_occlusion'
-          ? back
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean)
-          : undefined,
-    });
-    state.srsIdx = 0;
-    state.srsShowCreator = false;
-    state.srsShowAnswer = false;
-    setToast(isTauriRuntime() ? 'Created a new flashcard.' : 'Created a new flashcard for this browser session.');
-    shell.renderApp();
-  });
-
-  document.getElementById('btn-import-apkg')?.addEventListener('click', async () => {
-    if (!isTauriRuntime()) {
-      setToast('Anki .apkg deck import runs natively via SQLite inside Tauri Desktop');
-      return;
-    }
-    const files = await pickNativeFiles({
-      title: 'Import Anki Deck (.apkg)',
-      multiple: false,
-      extensions: ['apkg'],
-    });
-    if (!files || files.length === 0) return;
-    const imported = await desktopStep<unknown[]>(
-      'import_apkg_file',
-      { libraryId: state.activeLibraryId, filePath: files[0] },
-      'import the Anki deck',
-      setToast
-    );
-    if (!imported.ok) return;
-    await shell.hydrateFromNativeDesktop(true);
-    const n = imported.value.length;
-    setToast(`Imported ${n} flashcard${n === 1 ? '' : 's'} from the Anki deck.`);
-  });
-
-  document.getElementById('btn-reveal-ans')?.addEventListener('click', () => {
-    state.srsShowAnswer = true;
-    void refreshSrsIntervalPreview();
-    shell.renderWorkspace();
-  });
-
-  document.getElementById('btn-next-card')?.addEventListener('click', () => {
-    state.srsIdx = (state.srsIdx + 1) % state.srsCards.length;
-    state.srsShowAnswer = false;
-    state.srsPreview = null;
-    state.revealedOcclusions.clear();
-    void refreshSrsIntervalPreview();
-    shell.renderWorkspace();
-  });
-
-  document.getElementById('btn-export-apkg')?.addEventListener('click', async () => {
-    if (isTauriRuntime()) {
-      const outPath = await pickNativeSavePath({
-        title: 'Export Anki .apkg Deck',
-        defaultPath: 'folio-studio-deck.apkg',
-        extensions: ['apkg'],
-      });
-      if (!outPath) return;
-      const sz = await desktopStep<number>(
-        'export_library_apkg_to_file',
-        { deckName: 'Folio Studio Research', outputPath: outPath },
-        'export the Anki deck',
-        setToast
-      );
-      if (!sz.ok) return;
-      setToast(`Exported the Anki deck (${sz.value} bytes) to ${outPath}`);
-    } else {
-      setToast('Anki .apkg export runs in the desktop app; this browser preview cannot write the file.');
-    }
-  });
-
-  if (card) {
-    document.getElementById('btn-push-ankiconnect')?.addEventListener('click', async () => {
-      if (!isTauriRuntime()) {
-        setToast('Sending cards to Anki runs in the desktop app.');
-        return;
-      }
-      const res = await desktopStep<number>(
-        'push_card_ankiconnect',
-        { deckName: 'Folio Studio', card: toNativeSrsCard(card) },
-        'send the card to Anki (open Anki with the AnkiConnect add-on and try again)',
-        setToast
-      );
-      if (res.ok) setToast(`Sent the card to Anki (note ID ${res.value}).`);
-    });
-
-    container.querySelectorAll<HTMLElement>('[data-occ]').forEach((el) => {
-      el.addEventListener('click', () => {
-        const idx = Number(el.dataset.occ);
-        if (state.revealedOcclusions.has(idx)) state.revealedOcclusions.delete(idx);
-        else state.revealedOcclusions.add(idx);
-        shell.renderWorkspace();
-      });
-    });
-
-    container.querySelectorAll<HTMLButtonElement>('[data-rate]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const r = Number(btn.dataset.rate) as 1 | 2 | 3 | 4;
-        let where = 'in this browser session';
-        if (isTauriRuntime()) {
-          const res = await desktopStep<{
-            stability: number;
-            difficulty: number;
-            reps: number;
-            state: number;
-            due_at_ms: number;
-          }>(
-            'review_flashcard',
-            { card: toNativeSrsCard(card), rating: r, durationMs: 2400 },
-            'save the review',
-            setToast
-          );
-          if (!res.ok) return;
-          card.stability = res.value.stability;
-          card.difficulty = res.value.difficulty;
-          card.reps = res.value.reps;
-          card.state = res.value.state;
-          card.due_at_ms = res.value.due_at_ms;
-          where = 'to the library';
-        } else {
-          // Same FSRS-6 formulas as the desktop scheduler, kept only for this browser session.
-          const next = computeFsrs6PreviewAllRatings(card, undefined, 0.9)[r];
-          card.stability = next.nextStability;
-          card.difficulty = next.nextDifficulty;
-          card.reps = (card.reps ?? 0) + 1;
-          card.state = next.nextState;
-          card.due_at_ms = next.nextDueMs;
-          card.lapses = next.nextLapses;
-        }
-        state.srsIdx = (state.srsIdx + 1) % state.srsCards.length;
-        state.srsShowAnswer = false;
-        state.srsPreview = null;
-        state.revealedOcclusions.clear();
-        const days = Math.max(0, Math.round((card.due_at_ms ?? Date.now()) - Date.now()) / 86_400_000);
-        setToast(
-          `Review saved ${where}. Next review ${days < 1 ? 'later today' : `in about ${Math.round(days)} day${Math.round(days) === 1 ? '' : 's'}`}.`
-        );
-        shell.renderWorkspace();
-      });
-    });
-  }
-}
-
 // ============================================================================
 // Real ASReview ELAS + Local Citation Network + Expedition c-TF-IDF / AutoTags
 // ============================================================================
@@ -395,6 +50,7 @@ export async function refreshReviewTabFromRust() {
         abstract_text: it.abstract_text,
         score: it.score,
         decision: it.decision,
+        reason: it.reason ?? '',
       }));
       state.consecutiveExcludes = q.consecutive_irrelevant;
       state.stoppingSuggested = q.stopping_suggested;
@@ -423,14 +79,125 @@ export async function refreshReviewTabFromRust() {
   }
 }
 
+/** Decisions this session, newest last, so Undo (U) can restore the previous state. */
+const screeningUndo: { id: string; decision: ScreeningDecision; reason: string }[] = [];
+
+// Two-reviewer screening, full text and extraction (stored in folio_review_workflow_v1).
+// Kept per review project (one per library), on this device only.
+let reviewWf: { project: string; w: ReviewWorkflow } | null = null;
+const reviewProject = (): string => `review-${state.activeLibraryId}`;
+const workflow = (): ReviewWorkflow => {
+  const project = reviewProject();
+  if (reviewWf?.project !== project) {
+    reviewWf = { project, w: loadWorkflow(project) };
+    dualUndo.length = 0;
+  }
+  return reviewWf.w;
+};
+// Save to the project the workflow was loaded for, even if the library changed since.
+const persistWorkflow = (w: ReviewWorkflow): boolean => saveWorkflow(reviewWf?.w === w ? reviewWf.project : reviewProject(), w);
+const dualUndo: { id: string; reviewer: 0 | 1; prev: ReviewVote | null; prevFinal: ScreeningDecision; prevReason: string }[] = [];
+
+/** Records the active reviewer's vote; when both agree the decision is final, when they differ it is a conflict. */
+async function recordDualVote(w: ReviewWorkflow, doc: ScreeningDoc, dec: ScreeningDecision, reason: string): Promise<void> {
+  const r = w.dual.active;
+  const pair = (w.votes[doc.id] ??= [null, null]);
+  dualUndo.push({ id: doc.id, reviewer: r, prev: pair[r], prevFinal: doc.decision, prevReason: doc.reason ?? '' });
+  if (dualUndo.length > 50) dualUndo.shift();
+  pair[r] = dec === 0 ? null : { decision: dec, reason: dec === -1 ? reason : '', at: Date.now() };
+  if (!persistWorkflow(w)) return;
+  const out = voteOutcome(pair);
+  if (out.kind === 'agree') {
+    await saveScreeningDecision(doc, out.decision, out.reason);
+    return;
+  }
+  const other = w.dual.reviewers[1 - r];
+  setToast(out.kind === 'conflict' ? `The votes on "${doc.title.slice(0, 40)}" differ: resolve it under Conflicts.` : `Vote saved for ${w.dual.reviewers[r]}; waiting for ${other}.`);
+  shell.renderApp();
+}
+
+async function undoDualVote(w: ReviewWorkflow): Promise<void> {
+  const last = dualUndo.pop();
+  const doc = last ? state.screeningPool.find((d) => d.id === last.id) : undefined;
+  if (!last || !doc) {
+    setToast('Nothing to undo.');
+    return;
+  }
+  (w.votes[doc.id] ??= [null, null])[last.reviewer] = last.prev;
+  if (!persistWorkflow(w)) return;
+  if (doc.decision !== last.prevFinal) await saveScreeningDecision(doc, last.prevFinal, last.prevReason);
+  else shell.renderApp();
+  setToast(`Undid ${w.dual.reviewers[last.reviewer]}'s vote on "${doc.title.slice(0, 40)}".`);
+}
+
+async function saveReviewCsv(name: string, csv: string, what: string): Promise<void> {
+  if (isTauriRuntime()) {
+    const outPath = await pickNativeSavePath({ title: `Export ${what}`, defaultPath: name, extensions: ['csv'] });
+    if (!outPath) return;
+    const wrote = await desktopStep<number>('write_text_file', { outputPath: outPath, content: csv }, 'save the file', setToast);
+    if (wrote.ok) setToast(`Exported ${what} -> ${outPath}`);
+  } else {
+    triggerBrowserDownload(name, new TextEncoder().encode(csv), 'text/csv');
+    setToast(`Downloaded ${what}`);
+  }
+}
+
+/** Saves one screening decision (with its exclusion reason) and re-renders. Returns false when saving failed. */
+async function saveScreeningDecision(doc: ScreeningDoc, dec: ScreeningDecision, reason: string): Promise<boolean> {
+  if (isTauriRuntime() && state.usingNativeVaultDocs) {
+    const res = await desktopStep<ScreeningQueueDto>(
+      'record_screening_decision',
+      {
+        libraryId: state.activeLibraryId,
+        docId: doc.id,
+        decision: dec,
+        predictedScore: doc.score,
+        modelPreset: state.screeningModelPreset,
+        reason,
+      },
+      'save the screening decision',
+      setToast
+    );
+    if (!res.ok) return false;
+    const updated = res.value;
+    state.screeningPool = updated.items.map((it) => ({
+      id: it.doc_id,
+      title: it.title,
+      authors: it.authors,
+      year: it.year,
+      venue: it.venue,
+      abstract_text: it.abstract_text,
+      score: it.score,
+      decision: it.decision,
+      reason: it.reason ?? '',
+    }));
+    state.consecutiveExcludes = updated.consecutive_irrelevant;
+    state.stoppingSuggested = updated.stopping_suggested;
+  } else {
+    doc.decision = dec;
+    doc.reason = dec === -1 ? reason : '';
+    if (dec === 1) state.consecutiveExcludes = 0;
+    else if (dec === -1) state.consecutiveExcludes += 1;
+  }
+  const left = state.screeningPool.filter((d) => d.decision === 0).length;
+  const what = dec === 1 ? 'Included' : dec === -1 ? `Excluded${reason ? ` (${reason})` : ''}` : dec === 2 ? 'Marked maybe' : 'Cleared the decision on';
+  setToast(`${what}: "${doc.title.slice(0, 40)}". ${left} left to screen.`);
+  shell.renderApp();
+  return true;
+}
+
 export function renderReviewView(container: HTMLElement) {
   const included = state.screeningPool.filter((d) => d.decision === 1).length;
   const excluded = state.screeningPool.filter((d) => d.decision === -1).length;
+  const maybe = state.screeningPool.filter((d) => d.decision === 2).length;
   const unscreened = state.screeningPool
     .filter((d) => d.decision === 0)
     .sort((a, b) => b.score - a.score);
-  const nextDoc = unscreened[0] ?? null;
-  const pctDone = Math.round(((included + excluded) / Math.max(1, state.screeningPool.length)) * 100);
+  const wf = workflow();
+  const dualOn = wf.dual.on;
+  const nextDoc = (dualOn ? queueFor(wf, state.screeningPool)[0] : unscreened[0]) ?? null;
+  const canUndo = dualOn ? dualUndo.length > 0 : screeningUndo.length > 0;
+  const pctDone = Math.round(((included + excluded + maybe) / Math.max(1, state.screeningPool.length)) * 100);
   const selDoc = getSelectedDoc();
 
   const titleMap = {
@@ -444,7 +211,7 @@ export function renderReviewView(container: HTMLElement) {
     expedition: 'Deterministic Spherical K-Means + c-TF-IDF + YAKE Whitelist/Blacklist',
   };
 
-  container.innerHTML = `
+  setHtml(container, html`
     <div class="workspace-header">
       <div>
         <h1 class="workspace-title">${titleMap[state.reviewSubtab]}</h1>
@@ -453,7 +220,7 @@ export function renderReviewView(container: HTMLElement) {
       <div class="toolbar">
         ${
           state.reviewSubtab === 'elas'
-            ? `
+            ? html`
           <select id="elas-model-select" class="select-ctrl">
             <option value="elas_ultra" ${state.screeningModelPreset === 'elas_ultra' ? 'selected' : ''}>Model: ELAS-Ultra (Linear SVM)</option>
             <option value="naive_bayes" ${state.screeningModelPreset === 'naive_bayes' ? 'selected' : ''}>Model: TF-IDF Naive Bayes</option>
@@ -464,9 +231,9 @@ export function renderReviewView(container: HTMLElement) {
         }
         ${
           state.reviewSubtab === 'citations'
-            ? `<button class="btn" id="btn-link-manual-cit">+ Link Papers</button>${
+            ? html`<button class="btn" id="btn-link-manual-cit">+ Link Papers</button>${
                 selDoc
-                  ? `<button class="btn btn-primary" id="btn-fetch-live-cits">Fetch Citations for @${escapeHtml(selDoc.citekey)}</button>`
+                  ? html`<button class="btn btn-primary" id="btn-fetch-live-cits">Fetch Citations for @${selDoc.citekey}</button>`
                   : ''
               }`
             : ''
@@ -479,75 +246,76 @@ export function renderReviewView(container: HTMLElement) {
 
     ${
       state.reviewSubtab === 'elas'
-        ? `
+        ? html`
       <div class="split-library">
         <div class="pane" style="padding:20px 26px;">
+          ${renderStageTabs(wf, state.screeningPool)}
           ${
-            nextDoc
-              ? `
-            <div class="srs-card-box">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-                <span class="kind-chip kind-pdf">ELAS PRIORITY SCORE: ${(nextDoc.score * 100).toFixed(0)}%</span>
-                <span style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-muted);">${escapeHtml(nextDoc.venue)} (${nextDoc.year || 'n.d.'})</span>
-              </div>
-              <h2 style="font-family:var(--font-serif);margin:0 0 6px;">${escapeHtml(nextDoc.title)}</h2>
-              <div style="font-size:12px;color:var(--ink-muted);margin-bottom:12px;">${escapeHtml(nextDoc.authors)}</div>
-              <p style="font-family:var(--font-serif);font-size:15px;line-height:1.65;">${escapeHtml(nextDoc.abstract_text || 'No abstract extracted yet — inspect full PDF or enrich by DOI.')}</p>
-              <div style="display:flex;gap:10px;margin-top:18px;">
-                <button class="btn btn-primary" id="btn-screen-inc" style="flex:1;justify-content:center;padding:10px;">✓ Include (Relevant)</button>
-                <button class="btn" id="btn-screen-exc" style="flex:1;justify-content:center;padding:10px;">✕ Exclude (Irrelevant)</button>
-              </div>
-            </div>
+            wf.stage === 'conflicts' && dualOn
+              ? renderConflicts(wf, state.screeningPool)
+              : wf.stage === 'fulltext'
+                ? renderFullText(wf, state.screeningPool)
+                : wf.stage === 'extract'
+                  ? renderExtraction(wf, state.screeningPool)
+                  : nextDoc
+              ? html`
+            ${dualOn ? renderDualCardNote(wf, nextDoc) : ''}
+            ${renderScreeningCard(nextDoc, canUndo)}
           `
-              : `
+              : html`
             <div class="srs-card-box">
-              <h2 style="font-family:var(--font-serif);margin-top:0;">Screening Queue Complete</h2>
-              <p>Included ${included} records, excluded ${excluded} records. Export PRISMA CSV above or reset decisions.</p>
-              <button class="btn btn-primary" id="btn-reset-screen">Reset Screening Pool</button>
+              <h2 style="font-family:var(--font-serif);margin-top:0;">${dualOn ? `Nothing left for ${wf.dual.reviewers[wf.dual.active]} to screen` : 'Screening Queue Complete'}</h2>
+              <p>Included ${included}, maybe ${maybe}, excluded ${excluded}${dualOn ? `, ${conflictsIn(wf, state.screeningPool).length} conflict(s) to resolve` : ''}. Revisit the Maybe pile on the right, assess included records under Full text, or sync the counts into the PRISMA flow diagram (Office lab → PRISMA).</p>
+              <div style="display:flex;gap:8px;">
+                ${state.screeningPool.every((d) => d.id.startsWith('scr-')) ? html`<button class="btn btn-primary" id="btn-reset-screen">Reset practice records</button>` : ''}
+                <button class="btn" id="btn-screen-undo" ${canUndo ? '' : 'disabled'}>Undo last</button>
+              </div>
             </div>
           `
           }
         </div>
-        <div class="pane" style="background:var(--bg-surface);">
+        <div class="is-ca7d50c pane">
           <div class="inspector-section">
             <h4>Stopping Rule Diagnostics</h4>
-            <div style="margin-bottom:8px;">Screened: <strong>${included + excluded} / ${state.screeningPool.length}</strong> (${pctDone}%)</div>
+            <div style="margin-bottom:8px;">Screened: <strong>${included + excluded + maybe} / ${state.screeningPool.length}</strong> (${pctDone}%)</div>
             <div class="progress-track"><div class="progress-fill" style="width:${pctDone}%"></div></div>
             <div style="margin-top:10px;font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-secondary);">
-              <div>Included: ${included} · Excluded: ${excluded}</div>
+              <div>Included: ${included} · Maybe: ${maybe} · Excluded: ${excluded}</div>
               <div>Consecutive Excludes: ${state.consecutiveExcludes}${state.stoppingSuggested ? ' (STOPPING RULE REACHED)' : ''}</div>
-              <div>Engine: Rust folio-review (${escapeHtml(state.screeningModelPreset)})</div>
+              <div>Engine: Rust folio-review (${state.screeningModelPreset})</div>
             </div>
           </div>
+          ${renderDualBar(wf, state.screeningPool)}
+          ${renderScreeningSidebar(state.screeningPool)}
           <div class="inspector-section">
             <h4>Top Ranked Unscreened Queue</h4>
             ${unscreened
               .slice(0, 12)
               .map(
-                (u) => `
-              <div style="padding:6px 0;border-bottom:1px solid var(--border-hairline);font-size:12px;">
-                <span style="font-family:var(--font-mono);color:var(--accent-primary);">${(u.score * 100).toFixed(0)}%</span>
-                ${escapeHtml(u.title.slice(0, 52))}
+                (u) => html`
+              <div class="is-60aff8e">
+                <span class="is-c374158">${(u.score * 100).toFixed(0)}%</span>
+                ${u.title.slice(0, 52)}
               </div>`
               )
-              .join('')}
+              }
           </div>
         </div>
       </div>
     `
         : state.reviewSubtab === 'citations'
-          ? `
+          ? html`
       <div class="split-library">
-        <div class="pane" style="position:relative;overflow:hidden;">
+        <div class="is-1f99c96 pane">
           <canvas id="citation-canvas" class="board-canvas"></canvas>
         </div>
-        <div class="pane" style="background:var(--bg-surface);">
+        <div class="is-ca7d50c pane">
           <div class="inspector-section">
             <h4>Citation Graph Summary</h4>
-            <div style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-secondary);">
+            <div class="is-f42df83">
               ${
                 state.liveCitationNet
-                  ? `Nodes: ${state.liveCitationNet.analysis.nodes.length} · Edges: ${state.liveCitationNet.edges.length} · Leiden Communities: ${state.liveCitationNet.analysis.community_count}`
+                  ? html`Nodes: ${state.liveCitationNet.analysis.nodes.length} · Edges: ${state.liveCitationNet.edges.length} · Leiden Communities: ${state.liveCitationNet.analysis.community_count}`
                   : isTauriRuntime()
                     ? 'Not computed yet: the citation network has not loaded for this library.'
                     : 'Not computed: the citation network is built by the desktop app.'
@@ -556,54 +324,54 @@ export function renderReviewView(container: HTMLElement) {
           </div>
           ${
             state.selectedCitationNode
-              ? `
+              ? html`
             <div class="inspector-section">
               <h4>Selected Node Metrics</h4>
-              <div style="font-family:var(--font-serif);font-weight:600;margin-bottom:4px;">${escapeHtml(state.selectedCitationNode.label)}</div>
-              <div style="font-family:var(--font-mono);font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--ink-secondary);">
-                Key: ${escapeHtml(state.selectedCitationNode.work_key)}<br/>
+              <div class="is-8bcde71">${state.selectedCitationNode.label}</div>
+              <div class="is-f42df83">
+                Key: ${state.selectedCitationNode.work_key}<br/>
                 PageRank: ${state.selectedCitationNode.pagerank.toFixed(4)}<br/>
                 In-Degree (Cited By): ${state.selectedCitationNode.in_degree} · Out-Degree: ${state.selectedCitationNode.out_degree}<br/>
                 Leiden Community: #${state.selectedCitationNode.community_id + 1}
               </div>
             </div>
           `
-              : `<div class="inspector-section"><div style="font-size:12px;color:var(--ink-muted);">Click any node in the graph to inspect its PageRank, citation degrees, and Leiden community.</div></div>`
+              : html`<div class="inspector-section"><div class="is-24ae0a0">Click any node in the graph to inspect its PageRank, citation degrees, and Leiden community.</div></div>`
           }
           <div class="inspector-section">
             <h4>Top Co-Citations (Foundational Classics)</h4>
             ${
               (state.liveCitationNet?.analysis.top_cocitations ?? []).length === 0
-                ? '<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--ink-muted);">Enrich papers by DOI or click Fetch Citations above to populate co-citation pairs.</div>'
+                ? html`<div class="is-ace0f9a">Enrich papers by DOI or click Fetch Citations above to populate co-citation pairs.</div>`
                 : state.liveCitationNet!.analysis.top_cocitations
                     .slice(0, 5)
                     .map(
                       (p) =>
-                        `<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:3px 0;">• ${escapeHtml(p.work_a.slice(0, 22))} ↔ ${escapeHtml(p.work_b.slice(0, 22))} (${p.shared_count})</div>`
+                        html`<div class="is-7581e38">• ${p.work_a.slice(0, 22)} ↔ ${p.work_b.slice(0, 22)} (${p.shared_count})</div>`
                     )
-                    .join('')
+                    
             }
           </div>
           <div class="inspector-section">
             <h4>Top Bibliographic Coupling</h4>
             ${
               (state.liveCitationNet?.analysis.top_bib_coupling ?? []).length === 0
-                ? '<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--ink-muted);">Papers sharing outgoing references appear here automatically.</div>'
+                ? html`<div class="is-ace0f9a">Papers sharing outgoing references appear here automatically.</div>`
                 : state.liveCitationNet!.analysis.top_bib_coupling
                     .slice(0, 5)
                     .map(
                       (p) =>
-                        `<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:3px 0;">• ${escapeHtml(p.work_a.slice(0, 22))} ↔ ${escapeHtml(p.work_b.slice(0, 22))} (${p.shared_count})</div>`
+                        html`<div class="is-7581e38">• ${p.work_a.slice(0, 22)} ↔ ${p.work_b.slice(0, 22)} (${p.shared_count})</div>`
                     )
-                    .join('')
+                    
             }
           </div>
         </div>
       </div>
     `
-          : renderLiveExpeditionHtml(state.docs, state.autoTagRules, state.liveExpedition)
+          : rawHtml(renderLiveExpeditionHtml(state.docs, state.autoTagRules, state.liveExpedition))
     }
-  `;
+  `);
 
   document.getElementById('sub-elas')?.addEventListener('click', () => {
     state.reviewSubtab = 'elas';
@@ -628,13 +396,7 @@ export function renderReviewView(container: HTMLElement) {
   });
 
   document.getElementById('btn-export-prisma')?.addEventListener('click', async () => {
-    const csv = [
-      'doc_id,title,year,venue,score,decision',
-      ...state.screeningPool.map(
-        (d) =>
-          `"${d.id}","${d.title.replaceAll('"', '""')}",${d.year},"${d.venue.replaceAll('"', '""')}",${d.score.toFixed(4)},${d.decision === 1 ? 'include' : d.decision === -1 ? 'exclude' : 'unscreened'}`
-      ),
-    ].join('\n');
+    const csv = screeningCsv(state.screeningPool);
     if (isTauriRuntime()) {
       const outPath = await pickNativeSavePath({
         title: 'Export PRISMA Screening Decisions CSV',
@@ -702,51 +464,50 @@ export function renderReviewView(container: HTMLElement) {
     }
   });
 
-  if (nextDoc) {
-    const submitDecision = async (dec: 1 | -1) => {
-      if (isTauriRuntime() && state.usingNativeVaultDocs) {
-        const res = await desktopStep<ScreeningQueueDto>(
-          'record_screening_decision',
-          {
-            libraryId: state.activeLibraryId,
-            docId: nextDoc.id,
-            decision: dec,
-            predictedScore: nextDoc.score,
-            modelPreset: state.screeningModelPreset,
-          },
-          'save the screening decision',
-          setToast
-        );
-        if (!res.ok) return;
-        const updated = res.value;
-        {
-          state.screeningPool = updated.items.map((it) => ({
-            id: it.doc_id,
-            title: it.title,
-            authors: it.authors,
-            year: it.year,
-            venue: it.venue,
-            abstract_text: it.abstract_text,
-            score: it.score,
-            decision: it.decision,
-          }));
-          state.consecutiveExcludes = updated.consecutive_irrelevant;
-          state.stoppingSuggested = updated.stopping_suggested;
-          setToast(
-            `Saved. Re-ranked the ${state.screeningPool.filter((d) => d.decision === 0).length} records still to screen.`
-          );
-          shell.renderApp();
-          return;
-        }
+  const wiring: ScreeningWiring = {
+    nextDoc,
+    pool: state.screeningPool,
+    decide: async (doc, dec, reason) => {
+      if (wf.dual.on) {
+        await recordDualVote(wf, doc, dec, reason);
+        return;
       }
-      nextDoc.decision = dec;
-      state.consecutiveExcludes = dec === 1 ? 0 : state.consecutiveExcludes + 1;
-      setToast(dec === 1 ? `Included "${nextDoc.title.slice(0, 32)}..."` : `Excluded paper`);
+      const before = { id: doc.id, decision: doc.decision, reason: doc.reason ?? '' };
+      if (await saveScreeningDecision(doc, dec, reason)) {
+        if (dec !== 0) screeningUndo.push(before);
+        if (screeningUndo.length > 50) screeningUndo.shift();
+      }
+    },
+    undo: async () => {
+      if (wf.dual.on) {
+        await undoDualVote(wf);
+        return;
+      }
+      const last = screeningUndo.pop();
+      const doc = last ? state.screeningPool.find((d) => d.id === last.id) : undefined;
+      if (!last || !doc) {
+        setToast('Nothing to undo.');
+        return;
+      }
+      if (await saveScreeningDecision(doc, last.decision, last.reason)) setToast(`Undid the decision on "${doc.title.slice(0, 40)}".`);
+      else screeningUndo.push(last);
+    },
+  };
+  wireScreeningCard(container, wiring);
+  installScreeningKeys(() => (state.tab === 'review' && state.reviewSubtab === 'elas' && wf.stage === 'ta' ? wiring : null));
+  wireReviewPanels(container, {
+    w: wf,
+    pool: state.screeningPool,
+    commit: () => {
+      persistWorkflow(wf);
       shell.renderApp();
-    };
-    document.getElementById('btn-screen-inc')?.addEventListener('click', () => void submitDecision(1));
-    document.getElementById('btn-screen-exc')?.addEventListener('click', () => void submitDecision(-1));
-  }
+    },
+    decideFinal: (doc, dec, reason) => saveScreeningDecision(doc, dec, reason),
+    openDoc: (id) => shell.openDocInReader(id),
+    download: (name, text) => void saveReviewCsv(name, text, 'the extraction table'),
+    toast: setToast,
+    newId: () => newId('exf'),
+  });
 
   document.getElementById('btn-reset-screen')?.addEventListener('click', () => {
     state.screeningPool = structuredClone(SEED_SCREENING_POOL);

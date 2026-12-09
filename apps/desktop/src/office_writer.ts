@@ -1,26 +1,29 @@
 // Academic Writer UI.
 import { localYmdHm } from './date_local';
 import { fitTextareaToLines } from './fit_textarea';
-import { triggerBlobDownload } from './office_download';
+import { triggerBinaryDownload, triggerBlobDownload } from './office_download';
+import { buildWriterDocx, readDocxFile } from './office_docx';
+import { renderWriterBinder } from './office_writer_binder';
+import { renderRrLetterStudio } from './office_writer_rr';
+import { recordLiveEdit, resolveLiveChange } from './office_writer_track';
 import { fmtNum } from './office_math';
 import { SAMPLE_MARK_TEXT, isSampleContent, saveState } from './office_state';
 import type {
   AcademicOfficeStatsCtx,
   CitationStyleId,
   OfficeStatsPersistedState,
-  ReviewerResponseRow,
   TrackedChangeItem,
   WriterModeTab,
   WriterTemplateId,
 } from './office_types';
-import { escapeHtml, uid } from './office_util';
+import { uid } from './office_util';
+import { html, rawHtml, setHtml } from './html_util';
 import {
   ACADEMIC_PHRASEBANK,
   FALLBACK_SCHOLARLY_REFS,
   KATEX_PALETTE_GROUPS,
   WRITER_TEMPLATES,
   analyzeAcademicProse,
-  buildRrResponseExports,
   buildWriterFodtXml,
   buildWriterLatex,
   buildWriterTypst,
@@ -33,6 +36,21 @@ import {
 // ============================================================================
 // Sub-Workbench 1 UI: Academic Writer Pro
 // ============================================================================
+
+/** Text the next margin comment is anchored on, captured when "+ Margin Comment" is pressed. */
+let pendingCommentAnchor = '';
+/** Last selection in the manuscript editor, kept across re-renders so comments can anchor on it. */
+let lastEditorSelection = { start: 0, end: 0 };
+
+function anchorFromSelection(body: string, ta: HTMLTextAreaElement | null): string {
+  const start = ta ? ta.selectionStart : lastEditorSelection.start;
+  const end = ta ? ta.selectionEnd : lastEditorSelection.end;
+  if (end > start) return body.slice(start, end).trim().slice(0, 200);
+  // No selection: anchor on the line at the cursor.
+  const ls = body.lastIndexOf('\n', start - 1) + 1;
+  const le = body.indexOf('\n', start);
+  return body.slice(ls, le < 0 ? body.length : le).replace(/^#+\s*/, '').trim().slice(0, 200);
+}
 
 export function renderWriterSubSuite(
   host: HTMLElement,
@@ -61,20 +79,20 @@ export function renderWriterSubSuite(
           label: `@${k} — ${v.title} (${v.year})`,
         }));
 
-  host.innerHTML = `
+  setHtml(host, html`
     <div class="aos-toolbar">
       <strong>Mode:</strong>
       <button class="aos-btn ${w.mode === 'manuscript' ? 'aos-btn-primary' : ''}" data-wmode="manuscript">Manuscript &amp; Redlines</button>
       <button class="aos-btn ${w.mode === 'rr_letter' ? 'aos-btn-primary' : ''}" data-wmode="rr_letter">R&amp;R Point-by-Point (${addressedRr}/${w.rrRows.length})</button>
       <button class="aos-btn ${w.mode === 'preview' ? 'aos-btn-primary' : ''}" data-wmode="preview">Typeset &amp; Print Preview</button>
-      <span style="flex:1"></span>
-      <span style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;"><label class="aos-muted" for="aos-w-tpl">Journal template:</label>
+      <span class="is-97445a8"></span>
+      <span class="is-2772006"><label class="aos-muted" for="aos-w-tpl">Journal template:</label>
       <select class="aos-select" id="aos-w-tpl">
-        ${WRITER_TEMPLATES.map((t) => `<option value="${t.id}" ${t.id === w.templateId ? 'selected' : ''}>${escapeHtml(t.label)}</option>`).join('')}
+        ${WRITER_TEMPLATES.map((t) => html`<option value="${t.id}" ${t.id === w.templateId ? 'selected' : ''}>${t.label}</option>`)}
       </select>
       <button class="aos-btn aos-btn-sm" id="aos-w-apply-tpl" title="Insert the template's section headings">Load Scaffold</button></span>
-      <span style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;"><label class="aos-muted" for="aos-w-cstyle">Citation style:</label>
-      <select class="aos-select" id="aos-w-cstyle">
+      <span class="is-2772006"><label class="aos-muted" for="aos-w-cstyle">Citation style:</label>
+      <select class="aos-select" id="aos-w-cstyle" title="Built-in formatters for these seven styles. They follow each style's main rules but are not a CSL processor; for any .csl style use Publish → CSL bibliography preview.">
         <option value="apa7" ${w.citationStyle === 'apa7' ? 'selected' : ''}>APA 7th</option>
         <option value="amj" ${w.citationStyle === 'amj' ? 'selected' : ''}>Academy of Management</option>
         <option value="chicago" ${w.citationStyle === 'chicago' ? 'selected' : ''}>Chicago Author-Date</option>
@@ -85,28 +103,29 @@ export function renderWriterSubSuite(
       </select></span>
     </div>
 
-    <div class="aos-toolbar" style="justify-content:space-between;">
-      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+    <div class="is-a562f4f aos-toolbar">
+      <div class="is-8360799">
         <button class="aos-btn ${w.trackChangesEnabled ? 'aos-btn-primary' : ''}" id="aos-w-toggle-tc">
           Track Changes: ${w.trackChangesEnabled ? 'ON' : 'OFF'} (${pendingChanges.length} pending)
         </button>
-        <input class="aos-input" id="aos-w-author" value="${escapeHtml(w.currentAuthor)}" style="width:145px;" title="Reviewer / Co-Author Name" />
+        <input class="is-76829b4 aos-input" id="aos-w-author" value="${w.currentAuthor}" title="Reviewer / Co-Author Name" />
         <button class="aos-btn aos-btn-sm" id="aos-w-snap-diff" title="Compare edits against baseline snapshot & record tracked change">Detect Diff vs Snapshot</button>
-        <button class="aos-btn aos-btn-sm" id="aos-w-add-comment">+ Margin Comment</button>
+        <button class="aos-btn aos-btn-sm" id="aos-w-add-comment" title="Comment on the selected text (Ctrl+Alt+M)">+ Margin Comment</button>
       </div>
-      <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
+      <div class="is-a3fa526">
         <span class="aos-muted">Export:</span>
         <button class="aos-btn aos-btn-sm" data-wexp="fodt">LibreOffice .fodt</button>
-        <button class="aos-btn aos-btn-sm" data-wexp="doc">Word .doc</button>
+        <button class="aos-btn aos-btn-sm" data-wexp="docx" title="Word document with your open comments and pending tracked changes">Word .docx</button>
         <button class="aos-btn aos-btn-sm" data-wexp="tex">LaTeX .tex</button>
         <button class="aos-btn aos-btn-sm" data-wexp="typ">Typst .typ</button>
         <button class="aos-btn aos-btn-sm" data-wexp="md">Markdown .md</button>
-        ${ctx.onExportToMainWord ? '<button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-w-push-word" title="Copy this manuscript into the Word (.docx) editor tab">Copy to Word editor</button>' : ''}
+        <label class="aos-btn aos-btn-sm" title="Add the text of a Word .docx file to the end of this manuscript">Import .docx<input class="is-6b99de8" type="file" id="aos-w-docx-in" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" /></label>
+        ${ctx.onExportToMainWord ? html`<button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-w-push-word" title="Copy this manuscript into the Word (.docx) editor tab">Copy to Word editor</button>` : ''}
       </div>
     </div>
 
     <div id="aos-w-stage"></div>
-  `;
+  `);
 
   const stage = host.querySelector<HTMLElement>('#aos-w-stage');
   if (!stage) return;
@@ -205,24 +224,17 @@ export function renderWriterSubSuite(
     rerenderAll();
   });
 
-  // Add margin comment from current selection
+  // Add margin comment: anchor on the selected text (or the line at the cursor) and type it in the composer.
   host.querySelector<HTMLButtonElement>('#aos-w-add-comment')?.addEventListener('click', () => {
-    const ta = host.querySelector<HTMLTextAreaElement>('#aos-w-body-ta');
-    const selected = ta && ta.selectionStart !== ta.selectionEnd
-      ? w.bodyMarkdown.slice(ta.selectionStart, ta.selectionEnd).trim()
-      : w.title.slice(0, 52);
-    w.marginComments.unshift({
-      id: uid('mc'),
-      anchorQuote: selected.slice(0, 80) || 'General Manuscript Note',
-      author: w.currentAuthor,
-      comment: 'Verify construct validity and cross-check table numbers prior to submission.',
-      createdAt: localYmdHm(),
-      resolved: false,
-      replies: [],
-    });
+    pendingCommentAnchor = anchorFromSelection(w.bodyMarkdown, host.querySelector<HTMLTextAreaElement>('#aos-w-body-ta'));
+    if (w.mode !== 'manuscript') w.mode = 'manuscript';
     saveState(state);
-    ctx.onToast('Anchored new reviewer margin comment thread.');
     rerenderAll();
+    requestAnimationFrame(() => {
+      const box = document.querySelector<HTMLTextAreaElement>('#aos-w-mc-new');
+      box?.scrollIntoView({ block: 'nearest' });
+      box?.focus();
+    });
   });
 
   // Manuscript exporters
@@ -234,10 +246,17 @@ export function renderWriterSubSuite(
       if (fmt === 'fodt') {
         triggerBlobDownload(`${slug}.fodt`, buildWriterFodtXml(w, ctx.docs), 'application/vnd.oasis.opendocument.text+xml');
         ctx.onToast('Exported LibreOffice Writer Flat OpenDocument (.fodt)');
-      } else if (fmt === 'doc') {
-        const htmlDoc = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>${escapeHtml(w.title)}</title></head><body style="font-family:Georgia,serif;line-height:1.8;max-width:760px;margin:32px auto;">${isSample ? `<p style="color:#b91c1c;font-weight:700;">${SAMPLE_MARK_TEXT}</p>` : ''}<h1>${escapeHtml(w.title)}</h1><p><strong>${escapeHtml(w.authors)}</strong><br/><em>${escapeHtml(w.affiliation)}</em></p><h3>Abstract</h3><p>${escapeHtml(w.abstractText)}</p><hr/>${renderedPreview.bodyHtml}<h2>References</h2>${renderedPreview.referencesHtml}</body></html>`;
-        triggerBlobDownload(`${slug}.doc`, htmlDoc, 'application/msword');
-        ctx.onToast('Exported Word-compatible .doc manuscript');
+      } else if (fmt === 'docx') {
+        const out = buildWriterDocx(w, ctx.docs, isSample ? SAMPLE_MARK_TEXT : '');
+        triggerBinaryDownload(`${slug}.docx`, out.bytes, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+        const extras = [
+          out.comments ? `${out.comments} comment${out.comments === 1 ? '' : 's'}` : '',
+          out.insertions + out.deletions ? `${out.insertions + out.deletions} tracked change${out.insertions + out.deletions === 1 ? '' : 's'}` : '',
+        ].filter(Boolean).join(' and ');
+        ctx.onToast(
+          `Exported Word .docx${extras ? ` with ${extras}` : ''}.` +
+            (out.unplaced ? ` ${out.unplaced} comment or change no longer matches the text, so it is attached to the title or left out.` : '')
+        );
       } else if (fmt === 'tex') {
         triggerBlobDownload(`${slug}.tex`, `${isSample ? `% ${SAMPLE_MARK_TEXT}\n` : ''}${buildWriterLatex(w, ctx.docs)}`, 'application/x-tex');
         ctx.onToast('Exported journal-formatted LaTeX (.tex)');
@@ -250,6 +269,32 @@ export function renderWriterSubSuite(
         ctx.onToast('Exported Markdown (.md) manuscript');
       }
     });
+  });
+
+  host.querySelector<HTMLInputElement>('#aos-w-docx-in')?.addEventListener('change', async (ev) => {
+    const input = ev.target as HTMLInputElement;
+    const f = input.files?.[0];
+    input.value = '';
+    if (!f) return;
+    try {
+      const imp = await readDocxFile(new Uint8Array(await f.arrayBuffer()));
+      if (!imp.markdown.trim() && !imp.title) {
+        ctx.onToast(`${f.name} has no text paragraphs to import.`);
+        return;
+      }
+      const wasEmpty = !w.bodyMarkdown.trim();
+      if (wasEmpty && imp.title) w.title = imp.title;
+      const added = imp.title && !wasEmpty ? `# ${imp.title}\n\n${imp.markdown}` : imp.markdown;
+      const next = wasEmpty ? added : `${w.bodyMarkdown.replace(/\s*$/, '')}\n\n${added}\n`;
+      if (w.trackChangesEnabled) recordLiveEdit(w.trackedChanges, w.bodyMarkdown, next, w.currentAuthor, localYmdHm(), () => uid('tc'));
+      w.bodyMarkdown = next;
+      if (!w.trackChangesEnabled) w.baselineSnapshot = next;
+      saveState(state);
+      ctx.onToast(`Imported ${imp.paragraphs} paragraph${imp.paragraphs === 1 ? '' : 's'} from ${f.name}${wasEmpty ? '' : ' at the end of the manuscript'}.`);
+      rerenderAll();
+    } catch (err) {
+      ctx.onToast(`Could not import ${f.name}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   });
 
   host.querySelector<HTMLButtonElement>('#aos-w-push-word')?.addEventListener('click', () => {
@@ -277,197 +322,55 @@ export function renderWriterSubSuite(
 
   // --- Sub-view A: R&R Point-by-Point Letter Builder ---
   if (w.mode === 'rr_letter') {
-    stage.innerHTML = `
-      <div class="aos-card">
-        <div class="aos-card-title">
-          <span>Response-to-Reviewers (R&amp;R) Point-by-Point Letter Studio</span>
-          <div style="display:flex;gap:5px;flex-wrap:wrap;">
-            <button class="aos-btn aos-btn-sm" id="aos-rr-add">+ Add Reviewer Point</button>
-            <button class="aos-btn aos-btn-sm" data-rrexp="fodt">Export R&amp;R .fodt</button>
-            <button class="aos-btn aos-btn-sm" data-rrexp="html">Export R&amp;R .html</button>
-            <button class="aos-btn aos-btn-sm" data-rrexp="md">Export R&amp;R .md</button>
-            <button class="aos-btn aos-btn-sm" data-rrexp="tex">Export R&amp;R .tex</button>
-          </div>
-        </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-bottom:8px;">
-          <label>Manuscript ID<br/><input class="aos-input" style="width:100%" id="aos-rr-msid" value="${escapeHtml(w.rrManuscriptId)}"/></label>
-          <label>Journal<br/><input class="aos-input" style="width:100%" id="aos-rr-jnl" value="${escapeHtml(w.rrJournalName)}"/></label>
-          <label>Action Editor<br/><input class="aos-input" style="width:100%" id="aos-rr-ed" value="${escapeHtml(w.rrEditorName)}"/></label>
-          <label>Revision Round<br/><input class="aos-input" style="width:100%" id="aos-rr-rnd" value="${escapeHtml(w.rrRound)}"/></label>
-        </div>
-        <label>Opening Cover Note to Editor &amp; Reviewers<br/>
-          <textarea class="aos-textarea" id="aos-rr-intro" rows="2" style="width:100%">${escapeHtml(w.rrIntroNote)}</textarea>
-        </label>
-      </div>
-
-      <div style="display:flex;flex-direction:column;gap:10px;">
-        ${w.rrRows
-          .map(
-            (r, idx) => `
-          <div class="aos-card" style="margin-bottom:0;">
-            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
-              <input class="aos-input" style="width:72px;font-weight:700;" data-rr-idx="${idx}" data-rr-field="code" value="${escapeHtml(r.code)}" />
-              <select class="aos-select" data-rr-idx="${idx}" data-rr-field="reviewer">
-                ${(['Editor', 'Reviewer #1', 'Reviewer #2', 'Reviewer #3'] as const)
-                  .map((rv) => `<option value="${rv}" ${r.reviewer === rv ? 'selected' : ''}>${rv}</option>`)
-                  .join('')}
-              </select>
-              <select class="aos-select" data-rr-idx="${idx}" data-rr-field="priority">
-                ${(['Critical', 'Major', 'Minor'] as const)
-                  .map((pr) => `<option value="${pr}" ${r.priority === pr ? 'selected' : ''}>${pr}</option>`)
-                  .join('')}
-              </select>
-              <select class="aos-select" data-rr-idx="${idx}" data-rr-field="status">
-                ${(['Addressed', 'Partial', 'Pending'] as const)
-                  .map((st) => `<option value="${st}" ${r.status === st ? 'selected' : ''}>${st}</option>`)
-                  .join('')}
-              </select>
-              <input class="aos-input" style="width:170px;" placeholder="Location (e.g. Sec 3.2, p.14)" data-rr-idx="${idx}" data-rr-field="manuscriptLocation" value="${escapeHtml(r.manuscriptLocation)}" />
-              <span class="aos-badge ${r.status === 'Addressed' ? 'aos-badge-ok' : r.status === 'Partial' ? 'aos-badge-warn' : 'aos-badge-err'}">${r.status}</span>
-              <span style="flex:1"></span>
-              <button class="aos-btn aos-btn-sm" data-rr-polite="${idx}" title="Insert diplomatic scholarly response stem">+ Diplomatic Stem</button>
-              <button class="aos-btn aos-btn-sm" data-rr-del="${idx}">Remove</button>
-            </div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:8px;">
-              <label class="aos-muted">Reviewer Comment<br/>
-                <textarea class="aos-textarea" rows="3" style="width:100%" data-rr-idx="${idx}" data-rr-field="comment">${escapeHtml(r.comment)}</textarea>
-              </label>
-              <label class="aos-muted">Author Diplomatic Response<br/>
-                <textarea class="aos-textarea" rows="3" style="width:100%" data-rr-idx="${idx}" data-rr-field="response">${escapeHtml(r.response)}</textarea>
-              </label>
-              <label class="aos-muted">Revised Manuscript Excerpt<br/>
-                <textarea class="aos-textarea" rows="3" style="width:100%" data-rr-idx="${idx}" data-rr-field="revisedExcerpt">${escapeHtml(r.revisedExcerpt)}</textarea>
-              </label>
-            </div>
-          </div>`
-          )
-          .join('')}
-      </div>
-    `;
-
-    stage.querySelector<HTMLInputElement>('#aos-rr-msid')?.addEventListener('change', (e) => { w.rrManuscriptId = (e.target as HTMLInputElement).value; saveState(state); });
-    stage.querySelector<HTMLInputElement>('#aos-rr-jnl')?.addEventListener('change', (e) => { w.rrJournalName = (e.target as HTMLInputElement).value; saveState(state); });
-    stage.querySelector<HTMLInputElement>('#aos-rr-ed')?.addEventListener('change', (e) => { w.rrEditorName = (e.target as HTMLInputElement).value; saveState(state); });
-    stage.querySelector<HTMLInputElement>('#aos-rr-rnd')?.addEventListener('change', (e) => { w.rrRound = (e.target as HTMLInputElement).value; saveState(state); });
-    stage.querySelector<HTMLTextAreaElement>('#aos-rr-intro')?.addEventListener('change', (e) => { w.rrIntroNote = (e.target as HTMLTextAreaElement).value; saveState(state); });
-
-    stage.querySelector<HTMLButtonElement>('#aos-rr-add')?.addEventListener('click', () => {
-      const n = w.rrRows.length + 1;
-      w.rrRows.push({
-        id: uid('rr'),
-        reviewer: 'Reviewer #3',
-        code: `R3.${n}`,
-        priority: 'Major',
-        comment: 'Clarify subgroup robustness and potential attrition.',
-        response: 'We thank Reviewer #3 for this suggestion and have added Subgroup Table A4.',
-        revisedExcerpt: 'Across all industry subsamples, estimates remain statistically significant (p < .01).',
-        manuscriptLocation: 'Appendix A4, p. 31',
-        status: 'Pending',
-      });
-      saveState(state);
-      rerenderAll();
-    });
-
-    stage.querySelectorAll<HTMLElement>('[data-rr-field]').forEach((el) => {
-      el.addEventListener('change', () => {
-        const idx = Number(el.dataset.rrIdx);
-        const field = el.dataset.rrField as keyof ReviewerResponseRow | undefined;
-        const row = w.rrRows[idx];
-        if (!row || !field) return;
-        const val = (el as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement).value;
-        if (field === 'reviewer') row.reviewer = val as ReviewerResponseRow['reviewer'];
-        else if (field === 'priority') row.priority = val as ReviewerResponseRow['priority'];
-        else if (field === 'status') {
-          row.status = val as ReviewerResponseRow['status'];
-          saveState(state);
-          rerenderAll();
-          return;
-        } else if (field === 'code') row.code = val;
-        else if (field === 'comment') row.comment = val;
-        else if (field === 'response') row.response = val;
-        else if (field === 'revisedExcerpt') row.revisedExcerpt = val;
-        else if (field === 'manuscriptLocation') row.manuscriptLocation = val;
-        saveState(state);
-      });
-    });
-
-    stage.querySelectorAll<HTMLButtonElement>('[data-rr-polite]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = Number(btn.dataset.rrPolite);
-        const row = w.rrRows[idx];
-        if (!row) return;
-        const phrases = ACADEMIC_PHRASEBANK[7].phrases;
-        const pick = phrases[idx % phrases.length];
-        row.response = `${pick} ${row.response}`.trim();
-        saveState(state);
-        rerenderAll();
-      });
-    });
-
-    stage.querySelectorAll<HTMLButtonElement>('[data-rr-del]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = Number(btn.dataset.rrDel);
-        w.rrRows.splice(idx, 1);
-        saveState(state);
-        rerenderAll();
-      });
-    });
-
-    stage.querySelectorAll<HTMLButtonElement>('[data-rrexp]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const fmt = btn.dataset.rrexp as 'md' | 'html' | 'tex' | 'fodt';
-        const out = buildRrResponseExports(w, fmt);
-        triggerBlobDownload(`RR_${w.rrManuscriptId.replace(/[^A-Za-z0-9_-]/g, '_')}.${fmt}`, out);
-        ctx.onToast(`Exported Point-by-Point R&R Letter (.${fmt})`);
-      });
-    });
+    renderRrLetterStudio(stage, state, ctx, rerenderAll);
     return;
   }
 
   // --- Sub-view B: Live Typeset & Print Preview ---
   if (w.mode === 'preview') {
-    stage.innerHTML = `
+    setHtml(stage, html`
       <div class="aos-paper-preview tpl-${w.templateId}">
-        <div style="text-align:center;margin-bottom:20px;">
-          <div class="aos-badge" style="margin-bottom:6px;">${escapeHtml(tplMeta.label)} • ${w.citationStyle.toUpperCase()}</div>
-          <h1 style="margin:4px 0 6px;font-size:22px;">${escapeHtml(w.title)}</h1>
-          <div style="font-size:14px;opacity:0.88;">${escapeHtml(w.subtitle)}</div>
-          <div style="margin-top:8px;font-weight:600;">${escapeHtml(w.authors)}</div>
-          <div class="aos-muted">${escapeHtml(w.affiliation)}</div>
+        <div class="is-4fc8983">
+          <div class="is-4e420af aos-badge">${tplMeta.label} • ${w.citationStyle.toUpperCase()}</div>
+          <h1 class="is-b675689">${w.title}</h1>
+          <div class="is-013b566">${w.subtitle}</div>
+          <div class="is-38b958d">${w.authors}</div>
+          <div class="aos-muted">${w.affiliation}</div>
         </div>
-        <div style="border:1px solid rgba(128,128,128,0.28);padding:12px 16px;border-radius:6px;margin-bottom:18px;">
-          <strong>Abstract.</strong> ${escapeHtml(w.abstractText)}
-          <div style="margin-top:6px;font-size:12px;"><strong>Keywords:</strong> <em>${escapeHtml(w.keywords)}</em></div>
+        <div class="is-c0987a3">
+          <strong>Abstract.</strong> ${w.abstractText}
+          <div class="is-b2a9e0c"><strong>Keywords:</strong> <em>${w.keywords}</em></div>
         </div>
         <div class="aos-paper-columns">
-          ${renderedPreview.bodyHtml}
-          <h2 style="margin:20px 0 8px;border-bottom:1px solid rgba(128,128,128,0.25);">References</h2>
-          ${renderedPreview.referencesHtml}
+          ${rawHtml(renderedPreview.bodyHtml)}
+          <h2 class="is-a5153ec">References</h2>
+          ${rawHtml(renderedPreview.referencesHtml)}
         </div>
       </div>
-    `;
+    `);
     return;
   }
 
   // --- Sub-view C: Main Scholarly Writer & Diagnostics Workbench ---
   const phraseCat = ACADEMIC_PHRASEBANK[w.selectedPhraseCategory] ?? ACADEMIC_PHRASEBANK[0];
 
-  stage.innerHTML = `
+  setHtml(stage, html`
     <div class="aos-grid-2">
       <div>
+        <div id="aos-w-binder"></div>
         <div class="aos-card">
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
-            <label style="grid-column:1 / -1;">Manuscript Title<br/>
-              <input class="aos-input" id="aos-w-title" style="width:100%;font-weight:700;font-size:14px;" value="${escapeHtml(w.title)}" />
+          <div class="is-2a51d0f">
+            <label class="is-4ddcfbe">Manuscript Title<br/>
+              <input class="is-2100fad aos-input" id="aos-w-title" value="${w.title}" />
             </label>
-            <label>Authors<br/><input class="aos-input" id="aos-w-authors" style="width:100%" value="${escapeHtml(w.authors)}" /></label>
-            <label>Affiliation &amp; Grant Note<br/><input class="aos-input" id="aos-w-affil" style="width:100%" value="${escapeHtml(w.affiliation)}" /></label>
-            <label style="grid-column:1 / -1;">Structured Abstract<br/>
-              <textarea class="aos-textarea" id="aos-w-abs" rows="2" style="width:100%;resize:vertical;line-height:1.45;">${escapeHtml(w.abstractText)}</textarea>
+            <label>Authors<br/><input class="is-0466783 aos-input" id="aos-w-authors" value="${w.authors}" /></label>
+            <label>Affiliation &amp; Grant Note<br/><input class="is-0466783 aos-input" id="aos-w-affil" value="${w.affiliation}" /></label>
+            <label class="is-4ddcfbe">Structured Abstract<br/>
+              <textarea class="is-fdf3e31 aos-textarea" id="aos-w-abs" rows="2">${w.abstractText}</textarea>
             </label>
           </div>
-          <div class="aos-muted" style="margin-bottom:5px;">${escapeHtml(tplMeta.summary)}</div>
-          <textarea class="aos-ms-editor" id="aos-w-body-ta" spellcheck="true">${escapeHtml(w.bodyMarkdown)}</textarea>
+          <div class="is-2e00326 aos-muted">${tplMeta.summary}</div>
+          <textarea class="aos-ms-editor" id="aos-w-body-ta" aria-label="Manuscript body (Markdown)" spellcheck="true">${w.bodyMarkdown}</textarea>
         </div>
 
         <!-- Visual KaTeX Equation Builder Palette -->
@@ -476,18 +379,18 @@ export function renderWriterSubSuite(
             <span>Visual KaTeX Equation Builder Palette</span>
             <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-w-ins-eq">Insert $$Equation$$ at Cursor</button>
           </div>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+          <div class="is-63bf048">
             ${KATEX_PALETTE_GROUPS.map((grp) =>
               grp.items
                 .map(
                   (it) =>
-                    `<button class="aos-btn aos-btn-sm" data-ktex="${escapeHtml(it.tex)}" title="${escapeHtml(grp.group)}">${escapeHtml(it.label)}</button>`
+                    html`<button class="aos-btn aos-btn-sm" data-ktex="${it.tex}" title="${grp.group}">${it.label}</button>`
                 )
-                .join('')
-            ).join('')}
+                
+            )}
           </div>
-          <input class="aos-input" id="aos-w-ktex-in" aria-label="LaTeX equation source" style="width:100%;font-family:monospace;margin-bottom:8px;" value="${escapeHtml(w.katexDraft)}" />
-          <div id="aos-w-ktex-prev" style="padding:8px;background:var(--q-surface);border-radius:6px;text-align:center;overflow-x:auto;">
+          <input class="is-1b1ea6d aos-input" id="aos-w-ktex-in" aria-label="LaTeX equation source" value="${w.katexDraft}" />
+          <div id="aos-w-ktex-prev" class="is-d24383e">
             ${safeRenderKatex(w.katexDraft, true)}
           </div>
         </div>
@@ -497,7 +400,7 @@ export function renderWriterSubSuite(
           <div class="aos-card-title">
             <span>Auto-Formatted References (${renderedPreview.orderedEntries.length} cited • ${w.citationStyle.toUpperCase()})</span>
           </div>
-          ${renderedPreview.referencesHtml}
+          ${rawHtml(renderedPreview.referencesHtml)}
         </div>
       </div>
 
@@ -508,12 +411,12 @@ export function renderWriterSubSuite(
           <div class="aos-card-title">
             <span>Academic Style, Readability &amp; Rhythm</span>
             <label class="aos-muted">Target:
-              <input type="number" class="aos-input" id="aos-w-target" value="${w.targetWords}" style="width:74px;padding:2px 5px;" /> w
+              <input type="number" class="is-97016f2 aos-input" id="aos-w-target" value="${w.targetWords}" /> w
             </label>
           </div>
-          <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px;">
-            ${renderTargetRingSvg(diag.words, w.targetWords)}
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;font-size:12px;flex:1;">
+          <div class="is-d4f38df">
+            ${rawHtml(renderTargetRingSvg(diag.words, w.targetWords))}
+            <div class="is-4c9887d">
               <div><strong>${diag.words}</strong> words</div>
               <div><strong>~${diag.pagesEst}</strong> pages</div>
               <div>Flesch Ease: <strong>${fmtNum(diag.fleschEase, 1)}</strong></div>
@@ -522,22 +425,22 @@ export function renderWriterSubSuite(
               <div>Hedges: <strong>${diag.hedgingHits.reduce((a, b) => a + b.count, 0)}</strong> flags</div>
             </div>
           </div>
-          <div class="aos-muted" style="margin-bottom:3px;">Sentence-Length Rhythm Sparkline (blue &lt;12w, green 12–30w, amber &gt;30w):</div>
-          ${renderSentenceSparklineSvg(diag.sentenceWordCounts)}
+          <div class="is-d44f6d7 aos-muted">Sentence-Length Rhythm Sparkline (blue &lt;12w, green 12–30w, amber &gt;30w):</div>
+          ${rawHtml(renderSentenceSparklineSvg(diag.sentenceWordCounts))}
           ${
             diag.passiveSentences.length > 0
-              ? `<div style="margin-top:7px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"><strong>Passive-Voice Highlights:</strong>
-                  <ul style="margin:3px 0 0 16px;padding:0;">
-                    ${diag.passiveSentences.slice(0, 3).map((raw) => raw.replace(/[*_`#>]+/g, '').replace(/\[@[^\]]+\]/g, '').replace(/\s+/g, ' ').trim()).map((s) => `<li>${escapeHtml(s.slice(0, 95))}${s.length > 95 ? '…' : ''}</li>`).join('')}
+              ? html`<div class="is-cc6b3a8"><strong>Passive-Voice Highlights:</strong>
+                  <ul class="is-fa781a4">
+                    ${diag.passiveSentences.slice(0, 3).map((raw) => raw.replace(/[*_\x60#>]+/g, '').replace(/\[@[^\]]+\]/g, '').replace(/\s+/g, ' ').trim()).map((s) => html`<li>${s.slice(0, 95)}${s.length > 95 ? '…' : ''}</li>`)}
                   </ul></div>`
               : ''
           }
           ${
             diag.hedgingHits.length > 0
-              ? `<div style="margin-top:7px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));"><strong>Weasel / Over-Hedging Detector:</strong>
-                  ${diag.hedgingHits.map((h) => `<div class="aos-muted">• <span class="aos-badge aos-badge-warn">${escapeHtml(h.term)} ×${h.count}</span> ${escapeHtml(h.advice)}</div>`).join('')}
+              ? html`<div class="is-cc6b3a8"><strong>Weasel / Over-Hedging Detector:</strong>
+                  ${diag.hedgingHits.map((h) => html`<div class="aos-muted">• <span class="aos-badge aos-badge-warn">${h.term} ×${h.count}</span> ${h.advice}</div>`)}
                 </div>`
-              : '<div class="aos-muted" style="margin-top:6px;">Zero over-hedging or weasel expressions detected.</div>'
+              : html`<div class="is-fe7b497 aos-muted">Zero over-hedging or weasel expressions detected.</div>`
           }
         </div>
 
@@ -547,35 +450,35 @@ export function renderWriterSubSuite(
             <span>Live Citation Cluster Picker</span>
             <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-w-ins-cite">Insert Cluster [@...]</button>
           </div>
-          <div data-snap-rows="5" style="max-height:140px;overflow-y:auto;margin-bottom:6px;display:flex;flex-direction:column;gap:4px;">
+          <div data-snap-rows="5" class="is-bf28563">
             ${vaultDocsList
               .map(
-                (d, idx) => `
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
-                <label style="display:flex;align-items:center;gap:5px;cursor:pointer;min-width:0;flex:1;" title="${escapeHtml(d.label)}">
-                  <input type="checkbox" class="aos-cite-chk" value="${escapeHtml(d.citekey)}" ${idx === 0 ? 'checked' : ''} />
-                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">${escapeHtml(d.label)}</span>
+                (d, idx) => html`
+              <div class="is-5adf054">
+                <label class="is-b7c4550" title="${d.label}">
+                  <input type="checkbox" class="aos-cite-chk" value="${d.citekey}" ${idx === 0 ? 'checked' : ''} />
+                  <span class="is-0c8216f">${d.label}</span>
                 </label>
-                ${d.id ? `<button class="aos-btn aos-btn-sm" data-open-doc="${escapeHtml(d.id)}" title="Open PDF in Reader">PDF</button>` : ''}
+                ${d.id ? html`<button class="aos-btn aos-btn-sm" data-open-doc="${d.id}" title="Open PDF in Reader">PDF</button>` : ''}
               </div>`
               )
-              .join('')}
+              }
           </div>
         </div>
 
         <!-- 8-Category Academic Phrasebank -->
         <div class="aos-card">
           <div class="aos-card-title"><span>Academic Phrasebank (8 Categories)</span></div>
-          <select class="aos-select" id="aos-w-phrase-cat" style="width:100%;margin-bottom:7px;">
-            ${ACADEMIC_PHRASEBANK.map((c, idx) => `<option value="${idx}" ${idx === w.selectedPhraseCategory ? 'selected' : ''}>${escapeHtml(c.category)}</option>`).join('')}
+          <select class="is-ebaf775 aos-select" id="aos-w-phrase-cat">
+            ${ACADEMIC_PHRASEBANK.map((c, idx) => html`<option value="${idx}" ${idx === w.selectedPhraseCategory ? 'selected' : ''}>${c.category}</option>`)}
           </select>
-          <div style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;">
+          <div class="is-cdc71f5">
             ${phraseCat.phrases
               .map(
                 (p) =>
-                  `<button class="aos-btn aos-phrase-btn" style="text-align:left;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.35;" data-phrase="${escapeHtml(p)}">+ ${escapeHtml(p)}</button>`
+                  html`<button class="is-7b510f2 aos-btn aos-phrase-btn" data-phrase="${p}">+ ${p}</button>`
               )
-              .join('')}
+              }
           </div>
         </div>
 
@@ -583,35 +486,35 @@ export function renderWriterSubSuite(
         <div class="aos-card">
           <div class="aos-card-title">
             <span>Track Changes (${pendingChanges.length} pending)</span>
-            <div style="display:flex;gap:4px;">
+            <div class="is-74cac98">
               <button class="aos-btn aos-btn-sm" id="aos-tc-accept-all">Accept All</button>
               <button class="aos-btn aos-btn-sm" id="aos-tc-reject-all">Reject All</button>
             </div>
           </div>
-          <div style="display:flex;gap:4px;margin-bottom:7px;">
+          <div class="is-43a1ae0">
             <button class="aos-btn aos-btn-sm" id="aos-tc-rec-ins" title="Mark selected manuscript text as tracked insertion">+ Mark Selection Insert</button>
             <button class="aos-btn aos-btn-sm" id="aos-tc-rec-del" title="Mark selected manuscript text as tracked deletion">− Mark Selection Delete</button>
           </div>
-          <div style="display:flex;flex-direction:column;gap:6px;max-height:185px;overflow-y:auto;">
+          <div class="is-11770fe">
             ${
               pendingChanges.length === 0
-                ? '<div class="aos-muted">All tracked changes resolved.</div>'
+                ? html`<div class="aos-muted">All tracked changes resolved.</div>`
                 : pendingChanges
                     .map(
-                      (tc) => `
-                  <div style="border:1px solid rgba(128,128,128,0.22);border-radius:5px;padding:6px 8px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
-                    <div style="display:flex;justify-content:space-between;gap:4px;">
-                      <strong>${tc.kind === 'insert' ? 'INSERT' : 'DELETE'} • ${escapeHtml(tc.author)}</strong>
-                      <span class="aos-muted">${escapeHtml(tc.createdAt)}</span>
+                      (tc) => html`
+                  <div class="is-8716be6">
+                    <div class="is-82c0773">
+                      <strong>${tc.kind === 'insert' ? 'INSERT' : 'DELETE'} • ${tc.author}</strong>
+                      <span class="aos-muted">${tc.createdAt}</span>
                     </div>
-                    <div class="${tc.kind === 'insert' ? 'aos-ins' : 'aos-del'}" style="margin:4px 0;">${escapeHtml(tc.text)}</div>
-                    <div style="display:flex;gap:5px;">
+                    <div class="is-557d84c ${tc.kind === 'insert' ? 'aos-ins' : 'aos-del'}">${tc.text}</div>
+                    <div class="is-31a824a">
                       <button class="aos-btn aos-btn-sm" data-tc-act="accept" data-tc-id="${tc.id}">Accept</button>
                       <button class="aos-btn aos-btn-sm" data-tc-act="reject" data-tc-id="${tc.id}">Reject</button>
                     </div>
                   </div>`
                     )
-                    .join('')
+                    
             }
           </div>
         </div>
@@ -621,65 +524,113 @@ export function renderWriterSubSuite(
           <div class="aos-card-title">
             <span>Reviewer Margin Comments (${openComments.length} open)</span>
           </div>
-          <div style="display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;">
+          <div class="is-7fc479a">
+            <div class="aos-muted" id="aos-w-mc-anchor">${pendingCommentAnchor ? html`Commenting on: &ldquo;${pendingCommentAnchor.slice(0, 80)}${pendingCommentAnchor.length > 80 ? '…' : ''}&rdquo;` : 'Select text in the manuscript, then write your comment here.'}</div>
+            <textarea class="is-0466783 aos-textarea" id="aos-w-mc-new" rows="2" placeholder="Write a comment…" aria-label="New margin comment"></textarea>
+            <div style="display:flex;gap:4px;justify-content:flex-end;">
+              <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-w-mc-post">Add comment</button>
+            </div>
+          </div>
+          <div class="is-56a7c5d">
             ${w.marginComments
               .map(
-                (mc) => `
+                (mc) => html`
               <div style="border:1px solid rgba(128,128,128,0.24);border-radius:6px;padding:7px 9px;opacity:${mc.resolved ? '0.62' : '1'};">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
-                  <strong>${escapeHtml(mc.author)}</strong>
-                  <button class="aos-btn aos-btn-sm" data-mc-toggle="${mc.id}">${mc.resolved ? 'Reopen' : 'Resolve'}</button>
+                <div class="is-f480a3d">
+                  <strong>${mc.author}</strong>
+                  <span class="is-74cac98">
+                    <button class="aos-btn aos-btn-sm" data-mc-toggle="${mc.id}">${mc.resolved ? 'Reopen' : 'Resolve'}</button>
+                    <button class="aos-btn aos-btn-sm" data-mc-del="${mc.id}" aria-label="Delete this comment thread">Delete</button>
+                  </span>
                 </div>
-                <div class="aos-muted" style="font-style:italic;margin:3px 0;">&ldquo;${escapeHtml(mc.anchorQuote)}&rdquo;</div>
-                <div style="margin-bottom:5px;">${escapeHtml(mc.comment)}</div>
+                <div class="is-0f2aa62 aos-muted">&ldquo;${mc.anchorQuote}&rdquo;</div>
+                <div class="is-2e00326">${mc.comment}</div>
                 ${mc.replies
                   .map(
                     (rp) =>
-                      `<div style="padding-left:8px;border-left:2px solid var(--q-link);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-bottom:4px;"><strong>${escapeHtml(rp.author)}:</strong> ${escapeHtml(rp.text)}</div>`
+                      html`<div class="is-c663b05"><strong>${rp.author}:</strong> ${rp.text}</div>`
                   )
-                  .join('')}
-                <div style="display:flex;gap:4px;margin-top:4px;">
-                  <input class="aos-input" style="flex:1;padding:3px 6px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" placeholder="Reply to thread…" aria-label="Reply to this comment thread" data-mc-reply-in="${mc.id}" />
+                  }
+                <div class="is-18c18b3">
+                  <input class="is-d3d5258 aos-input" placeholder="Reply to thread…" aria-label="Reply to this comment thread" data-mc-reply-in="${mc.id}" />
                   <button class="aos-btn aos-btn-sm" data-mc-reply-btn="${mc.id}">Reply</button>
                 </div>
               </div>`
               )
-              .join('')}
+              }
           </div>
         </div>
       </div>
     </div>
-  `;
+  `);
 
   // Wire manuscript inputs
   const bodyTa = stage.querySelector<HTMLTextAreaElement>('#aos-w-body-ta');
-  const insertAtCursor = (snippet: string) => {
-    if (!bodyTa) {
-      w.bodyMarkdown += `\n${snippet}`;
-    } else {
-      const start = bodyTa.selectionStart ?? w.bodyMarkdown.length;
-      const end = bodyTa.selectionEnd ?? start;
-      w.bodyMarkdown = w.bodyMarkdown.slice(0, start) + snippet + w.bodyMarkdown.slice(end);
-    }
+  /** Replaces the manuscript text, recording tracked changes when Track Changes is on. */
+  const setBody = (next: string) => {
     if (w.trackChangesEnabled) {
-      w.trackedChanges.unshift({
-        id: uid('tc'),
-        kind: 'insert',
-        text: snippet.trim().slice(0, 100),
-        beforeContext: 'Inserted in editor',
-        author: w.currentAuthor,
-        createdAt: localYmdHm(),
-        status: 'pending',
-      });
+      recordLiveEdit(w.trackedChanges, w.bodyMarkdown, next, w.currentAuthor, localYmdHm(), () => uid('tc'));
     }
+    w.bodyMarkdown = next;
     saveState(state);
     rerenderAll();
   };
+  const insertAtCursor = (snippet: string) => {
+    const start = bodyTa ? bodyTa.selectionStart : w.bodyMarkdown.length;
+    const end = bodyTa ? bodyTa.selectionEnd : start;
+    lastEditorSelection = { start: start + snippet.length, end: start + snippet.length };
+    setBody(w.bodyMarkdown.slice(0, start) + snippet + w.bodyMarkdown.slice(end));
+  };
 
   bodyTa?.addEventListener('input', () => {
+    if (w.trackChangesEnabled) {
+      recordLiveEdit(w.trackedChanges, w.bodyMarkdown, bodyTa.value, w.currentAuthor, localYmdHm(), () => uid('tc'));
+    }
     w.bodyMarkdown = bodyTa.value;
     saveState(state);
   });
+  const rememberSelection = () => {
+    if (bodyTa) lastEditorSelection = { start: bodyTa.selectionStart, end: bodyTa.selectionEnd };
+  };
+  bodyTa?.addEventListener('select', rememberSelection);
+  bodyTa?.addEventListener('keyup', rememberSelection);
+  bodyTa?.addEventListener('mouseup', rememberSelection);
+  bodyTa?.addEventListener('keydown', (e) => {
+    if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'm') {
+      e.preventDefault();
+      rememberSelection();
+      host.querySelector<HTMLButtonElement>('#aos-w-add-comment')?.click();
+    }
+  });
+  if (bodyTa) {
+    bodyTa.setSelectionRange(lastEditorSelection.start, lastEditorSelection.end);
+  }
+
+  // Binder: outline with word counts, jump, and section moves.
+  const binderHost = stage.querySelector<HTMLElement>('#aos-w-binder');
+  if (binderHost) {
+    renderWriterBinder(
+      binderHost,
+      {
+        getBody: () => w.bodyMarkdown,
+        setBody: (md, note) => {
+          setBody(md);
+          ctx.onToast(note);
+        },
+        jumpTo: (start, end) => {
+          if (!bodyTa) return;
+          bodyTa.focus();
+          bodyTa.setSelectionRange(start, end);
+          lastEditorSelection = { start, end };
+          // Scroll the heading into view: measure the text above it with a hidden mirror line count.
+          const linesAbove = w.bodyMarkdown.slice(0, start).split('\n').length - 1;
+          const lh = parseFloat(getComputedStyle(bodyTa).lineHeight) || 20;
+          bodyTa.scrollTop = Math.max(0, linesAbove * lh - lh * 2);
+        },
+      },
+      w.targetWords
+    );
+  }
   bodyTa?.addEventListener('blur', () => rerenderAll());
 
   stage.querySelector<HTMLInputElement>('#aos-w-title')?.addEventListener('change', (e) => { w.title = (e.target as HTMLInputElement).value; saveState(state); });
@@ -718,13 +669,13 @@ export function renderWriterSubSuite(
       const tex = btn.dataset.ktex ?? '';
       w.katexDraft = tex;
       if (ktexIn) ktexIn.value = tex;
-      if (ktexPrev) ktexPrev.innerHTML = safeRenderKatex(tex, true);
+      if (ktexPrev) setHtml(ktexPrev, safeRenderKatex(tex, true));
       saveState(state);
     });
   });
   ktexIn?.addEventListener('input', () => {
     w.katexDraft = ktexIn.value;
-    if (ktexPrev) ktexPrev.innerHTML = safeRenderKatex(w.katexDraft, true);
+    if (ktexPrev) setHtml(ktexPrev, safeRenderKatex(w.katexDraft, true));
     saveState(state);
   });
   stage.querySelector<HTMLButtonElement>('#aos-w-ins-eq')?.addEventListener('click', () => {
@@ -765,6 +716,11 @@ export function renderWriterSubSuite(
 
   // Track changes actions
   const applyTcDecision = (tc: TrackedChangeItem, decision: 'accept' | 'reject') => {
+    if (tc.live) {
+      w.bodyMarkdown = resolveLiveChange(w.trackedChanges, tc, decision, w.bodyMarkdown);
+      w.baselineSnapshot = w.bodyMarkdown;
+      return;
+    }
     tc.status = decision === 'accept' ? 'accepted' : 'rejected';
     if (tc.kind === 'insert' && decision === 'reject') {
       w.bodyMarkdown = w.bodyMarkdown.replace(tc.text, '');
@@ -833,6 +789,48 @@ export function renderWriterSubSuite(
     });
     saveState(state);
     rerenderAll();
+  });
+
+  // New margin comment from the composer.
+  const postComment = () => {
+    const box = stage.querySelector<HTMLTextAreaElement>('#aos-w-mc-new');
+    const text = box?.value.trim() ?? '';
+    if (!text) {
+      ctx.onToast('Write the comment first.');
+      box?.focus();
+      return;
+    }
+    const anchor = pendingCommentAnchor || anchorFromSelection(w.bodyMarkdown, null);
+    w.marginComments.unshift({
+      id: uid('mc'),
+      anchorQuote: anchor.slice(0, 200) || w.title.slice(0, 80),
+      author: w.currentAuthor,
+      comment: text,
+      createdAt: localYmdHm(),
+      resolved: false,
+      replies: [],
+    });
+    pendingCommentAnchor = '';
+    saveState(state);
+    ctx.onToast('Added the comment.');
+    rerenderAll();
+  };
+  stage.querySelector<HTMLButtonElement>('#aos-w-mc-post')?.addEventListener('click', postComment);
+  stage.querySelector<HTMLTextAreaElement>('#aos-w-mc-new')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      postComment();
+    }
+  });
+  stage.querySelectorAll<HTMLButtonElement>('[data-mc-del]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const i = w.marginComments.findIndex((m) => m.id === btn.dataset.mcDel);
+      if (i < 0) return;
+      const [removed] = w.marginComments.splice(i, 1);
+      saveState(state);
+      rerenderAll();
+      ctx.onToast(`Deleted the comment by ${removed.author}.`);
+    });
   });
 
   // Margin comments resolve & reply

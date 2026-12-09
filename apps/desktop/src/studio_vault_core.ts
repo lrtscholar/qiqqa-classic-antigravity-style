@@ -16,6 +16,12 @@ const DEVICE_LOCAL_KEYS = new Set<string>([
   'folio_palette_mru_v7',
   'folio_studio_vault_meta_v1',
   'folio_pending_bundle_mount_v1',
+  // "New since your last visit" in the journal pool is about this device's visits.
+  'folio_journal_seen_v1',
+  // The journal search box's text: this device's UI state (saved apart from the ~2.7 MB pool).
+  'folio_journal_query_v1',
+  // Holds a contact email and an OpenAlex API key: stays on this device, never in vault bundles.
+  'folio_scholarly_api_v1',
 ]);
 
 export interface SuiteRegistryEntry {
@@ -28,25 +34,37 @@ export interface SuiteRegistryEntry {
 export const SUITE_REGISTRY: SuiteRegistryEntry[] = [
   { key: 'folio_qiqqa_doc_extra_v5', label: 'Highlights, ink, box notes, OCR & per-paper metadata', group: 'Library & Reader' },
   { key: 'folio_smart_collections_v10', label: 'Smart Collections', group: 'Library & Reader' },
+  { key: 'folio_qiqqa_search_history_v6', label: 'Library search history', group: 'Library & Reader' },
+  { key: 'folio_qiqqa_intranet_cfg_v6', label: 'Intranet & bundle library sync settings', group: 'Library & Reader' },
+  { key: 'folio_dm_preview_cols_v1', label: 'Document Preview columns (1-Up / 2-Up / 4-Up)', group: 'Library & Reader' },
+  { key: 'folio_deep_ocr_v1', label: 'Deep OCR (local PaddleOCR-VL) settings', group: 'Library & Reader' },
+  { key: 'folio_library_view_v1', label: 'Library view: cards or table, density & columns', group: 'Library & Reader' },
   { key: 'folio_knowledge_suites_v1', label: 'Obsidian vault, Dataview, JSONCanvas, Notion DBs & Anki decks', group: 'Knowledge Suites' },
   { key: 'folio_synthesis_matrix_v7', label: 'Literature Synthesis Matrix', group: 'Knowledge Suites' },
   { key: 'folio_discourse_qce_v7', label: 'Discourse QCE / CiTO ledger', group: 'Knowledge Suites' },
   { key: 'folio_office_stats_lab_v1', label: 'Writer Pro manuscripts, Calc sheets, Slides, PRISMA & meta-analysis', group: 'Writing & Office' },
   { key: 'folio_word_doc_v8', label: 'Quick Word (.docx) document', group: 'Writing & Office' },
   { key: 'folio_workbook_v8', label: 'Quick Sheet (.xlsx) workbook', group: 'Writing & Office' },
+  { key: 'folio_review_workflow_v1', label: 'Systematic review: dual-screening votes, full-text decisions & extraction forms', group: 'Writing & Office' },
   { key: 'folio_submission_desk_v1', label: 'Submission Desk: milestones, writing log & compliance profiles', group: 'Writing & Office' },
+  { key: 'folio_citation_refs_v1', label: 'Reference lists fetched from OpenAlex for citation maps', group: 'Discovery' },
   { key: 'folio_journal_alerts_v10', label: 'ABDC A*/A + Nature/Science local pool & watch lists', group: 'Discovery' },
+  { key: 'folio_journal_alerts_v7', label: 'Journal pool from builds before v1.0 (read once to upgrade)', group: 'Discovery' },
   { key: 'folio_open_discovery_v1', label: 'OpenAlex / Semantic Scholar / arXiv / PubMed enrichment cache', group: 'Discovery' },
   { key: 'folio_shelf3d_galaxy_v1', label: '3D Shelf & Citation Galaxy', group: 'Discovery' },
   { key: 'folio_cpu_ai_lab_v1', label: 'CPU semantic lab & copilot sessions', group: 'Discovery' },
-  { key: 'folio_home_hub_v10', label: 'Home (F1) hub: to-dos, quotes, focus sprints', group: 'Workspace & UI' },
-  { key: 'folio_focus_productivity_v10', label: 'Focus & productivity log', group: 'Workspace & UI' },
+  { key: 'folio_home_hub_v10', label: 'Home (F1) hub: card layout, to-dos & Notion board sync, quotes, focus sprints', group: 'Workspace & UI' },
+  { key: 'folio_home_hub_v7', label: 'Home (F1) hub from builds before v1.0 (read once to upgrade)', group: 'Workspace & UI' },
+  { key: 'folio_focus_productivity_v10', label: 'Focus log: 365-day activity, sprint goal & Distraction Parking Lot', group: 'Workspace & UI' },
+  { key: 'folio_qiqqa_config_v1', label: 'Configuration (Shift+F1) settings', group: 'Workspace & UI' },
   { key: 'folio_appearance_v7', label: 'Theme, paper & typography', group: 'Workspace & UI' },
   { key: 'folio_looseleaf_default_v090', label: 'Looseleaf default-theme setting', group: 'Workspace & UI' },
   { key: 'folio_sidebar_layouts_v7', label: 'Sidebar layouts', group: 'Workspace & UI' },
   { key: 'folio_split_workspace_v1', label: 'Split workspace', group: 'Workspace & UI' },
+  { key: 'folio_split_layouts_v1', label: 'Split Studio saved layouts', group: 'Workspace & UI' },
   { key: 'folio_ui_customization_v1', label: 'Toolbar mode, pinned tools, hidden suites & keymap', group: 'Workspace & UI' },
   { key: 'folio_named_layouts_v1', label: 'Saved named split layouts', group: 'Workspace & UI' },
+  { key: 'folio_clip_stack_v1', label: 'Clipboard Stack: collected clips with provenance', group: 'Knowledge Suites' },
   { key: 'folio_research_bus_v1', label: 'Cross-suite sync rules & provenance journal', group: 'Workspace & UI' },
 ];
 
@@ -148,34 +166,76 @@ export async function validateStudioBundle(raw: unknown): Promise<BundleValidati
   return errors.length > 0 ? { ok: false, errors } : { ok: true, errors, bundle: b as StudioSuitesBundle };
 }
 
+/** Result of `applyBundleToStore`. `error` is set when a write failed and the store was rolled back. */
+export interface ApplyBundleResult {
+  written: number;
+  removed: number;
+  error?: string;
+  /** True when a failed apply could not put every earlier value back. */
+  rollbackIncomplete?: boolean;
+}
+
 /**
  * Writes bundle entries into storage. `replace` also removes syncable keys absent from the bundle
  * (full restore); `merge` keeps them. Returns the number of keys written / removed.
+ *
+ * The apply is all-or-nothing: the syncable entries are snapshotted first, and if any write or
+ * remove throws (for example a full storage area) every syncable key is put back as it was and the
+ * result carries `error`, so a restore never leaves suites half old and half new.
  */
 export function applyBundleToStore(
   store: KeyValueStore,
   bundle: Pick<StudioSuitesBundle, 'entries'>,
   mode: 'merge' | 'replace'
-): { written: number; removed: number } {
+): ApplyBundleResult {
+  const before = collectSuiteEntries(store);
   let written = 0;
   let removed = 0;
-  if (mode === 'replace') {
-    const existing = Object.keys(collectSuiteEntries(store));
-    for (const k of existing) {
-      if (!(k in bundle.entries)) {
-        store.removeItem(k);
-        removed++;
+  try {
+    if (mode === 'replace') {
+      for (const k of Object.keys(before)) {
+        if (!(k in bundle.entries)) {
+          store.removeItem(k);
+          removed++;
+        }
       }
     }
+    for (const [k, v] of Object.entries(bundle.entries)) {
+      if (!isSyncableSuiteKey(k)) continue;
+      if (store.getItem(k) !== v) {
+        store.setItem(k, v);
+        written++;
+      }
+    }
+    return { written, removed };
+  } catch (err) {
+    const error = err instanceof Error && err.name === 'QuotaExceededError' ? 'the storage area is full' : String((err as Error)?.message ?? err);
+    return { written: 0, removed: 0, error, rollbackIncomplete: !restoreSuiteEntries(store, before) };
   }
-  for (const [k, v] of Object.entries(bundle.entries)) {
-    if (!isSyncableSuiteKey(k)) continue;
-    if (store.getItem(k) !== v) {
-      store.setItem(k, v);
-      written++;
+}
+
+/**
+ * Puts the syncable entries of `store` back to exactly `snapshot` (removing keys added since).
+ * Returns false if any write or remove failed.
+ */
+export function restoreSuiteEntries(store: KeyValueStore, snapshot: Record<string, string>): boolean {
+  let ok = true;
+  for (const k of Object.keys(collectSuiteEntries(store))) {
+    if (k in snapshot) continue;
+    try {
+      store.removeItem(k);
+    } catch {
+      ok = false;
     }
   }
-  return { written, removed };
+  for (const [k, v] of Object.entries(snapshot)) {
+    try {
+      if (store.getItem(k) !== v) store.setItem(k, v);
+    } catch {
+      ok = false;
+    }
+  }
+  return ok;
 }
 
 export interface SuiteInventoryRow {

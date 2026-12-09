@@ -20,7 +20,10 @@ export type ShortcutActionId =
   | 'submissionDesk'
   | 'cycleToolbarMode'
   | 'customizeWorkspace'
-  | 'saveNamedLayout';
+  | 'saveNamedLayout'
+  | 'clipAdd'
+  | 'clipPicker'
+  | 'clipPane';
 
 export type KeymapPresetId = 'classic' | 'vim' | 'obsidian' | 'zotero';
 
@@ -42,6 +45,9 @@ export const SHORTCUT_ACTIONS: ShortcutActionMeta[] = [
   { id: 'find', label: 'Find in active pane', group: 'Navigation' },
   { id: 'closeTab', label: 'Close active tab', group: 'Navigation' },
   { id: 'quickCapture', label: 'Quick-Capture scratchpad', group: 'Writing & Backup' },
+  { id: 'clipAdd', label: 'Add selection to Clipboard Stack', group: 'Writing & Backup' },
+  { id: 'clipPicker', label: 'Paste from Clipboard Stack (picker)', group: 'Writing & Backup' },
+  { id: 'clipPane', label: 'Open Clipboard Stack pane', group: 'Writing & Backup' },
   { id: 'submissionDesk', label: 'Submission Desk', group: 'Writing & Backup' },
   { id: 'unifiedVault', label: 'Unified vault & backup', group: 'Writing & Backup' },
   { id: 'preset1', label: 'Workspace preset 1 · Balanced', group: 'Workspace' },
@@ -72,6 +78,9 @@ const CLASSIC: Keymap = {
   cycleToolbarMode: ['Ctrl+Alt+M'],
   customizeWorkspace: ['Ctrl+Alt+K'],
   saveNamedLayout: ['Ctrl+Alt+S'],
+  clipAdd: ['Ctrl+Shift+C'],
+  clipPicker: ['Ctrl+Shift+V'],
+  clipPane: ['Ctrl+Alt+V'],
 };
 
 export const KEYMAP_PRESETS: Record<KeymapPresetId, { label: string; description: string; keymap: Keymap }> = {
@@ -218,11 +227,35 @@ export function isBareChord(chord: string): boolean {
 
 export type KeymapOverrides = Partial<Record<ShortcutActionId, string[]>>;
 
+/** A typed list of chords ("Ctrl+,, Shift+F1"): a comma right after "+" is the key itself, not a separator. */
+export function splitChordList(text: string): string[] {
+  return text.split(/(?<!\+),\s*/).map((x) => normalizeChord(x.trim())).filter(Boolean);
+}
+
+/**
+ * Overrides from disk or a vault restore: only known actions with a list of chord strings are kept,
+ * so a damaged file can never stop every shortcut (F1 and Shift+F1 included) from working.
+ */
+export function sanitizeKeymapOverrides(raw: unknown): KeymapOverrides {
+  const out: KeymapOverrides = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  const r = raw as Record<string, unknown>;
+  for (const a of SHORTCUT_ACTIONS) {
+    const v = r[a.id];
+    if (!Array.isArray(v)) continue;
+    const chords = v.filter((x): x is string => typeof x === 'string').map(normalizeChord).filter(Boolean);
+    // An empty list is a deliberate unbind; a list whose entries were all damaged keeps the preset's keys.
+    if (chords.length > 0 || v.length === 0) out[a.id] = chords;
+  }
+  return out;
+}
+
 export function resolveKeymap(preset: KeymapPresetId, overrides: KeymapOverrides = {}): Keymap {
   const base = KEYMAP_PRESETS[preset]?.keymap ?? CLASSIC;
+  const clean = sanitizeKeymapOverrides(overrides);
   const out = {} as Keymap;
   for (const a of SHORTCUT_ACTIONS) {
-    const chosen = overrides[a.id] ?? base[a.id] ?? [];
+    const chosen = clean[a.id] ?? base[a.id] ?? [];
     out[a.id] = Array.from(new Set(chosen.map(normalizeChord).filter(Boolean)));
   }
   return out;

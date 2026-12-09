@@ -1,10 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default desktop capabilities for Folio Studio main window, multi-monitor Sioyek Portal windows, and native file/folder dialogs",
+  "description": "Default desktop capabilities for Folio Studio main window, multi-monitor Sioyek Portal windows, native file/folder dialogs, and opening http(s) links in the default browser",
   "windows": ["main", "portal_*"],
   "permissions": [
     "core:default",
-    "dialog:default"
+    "dialog:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "https://*" }, { "url": "http://*" }]
+    }
   ]
 }

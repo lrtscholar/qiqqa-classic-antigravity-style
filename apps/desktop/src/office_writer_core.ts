@@ -12,13 +12,15 @@ import {
 import type { PersonName } from './citation_format';
 import type { CitationStyleId, TrackedChangeItem, WriterState, WriterTemplateId } from './office_types';
 import { escapeHtml, escapeXml } from './office_util';
+import { html as safeHtml, rawHtml, type SafeHtml } from './html_util';
 import { countWords as countWordsShared } from './submission_desk_core';
+import { doiUrl } from './doi_url';
 
 // ============================================================================
 // Academic Writer Pro: Templates, Phrasebank, Citations, Diagnostics & Exports
 // ============================================================================
 
-interface WriterTemplateMeta {
+export interface WriterTemplateMeta {
   id: WriterTemplateId;
   label: string;
   defaultTargetWords: number;
@@ -319,7 +321,7 @@ export function extractCitedKeysInOrder(text: string): string[] {
   return ordered;
 }
 
-function formatInlineCitationCluster(
+export function formatInlineCitationCluster(
   keys: string[],
   style: CitationStyleId,
   docs: DocRecord[],
@@ -340,13 +342,13 @@ function formatInlineCitationCluster(
     case 'nature':
       return `<sup>${entries.map((e) => keyOrderMap.get(e.citekey) ?? 1).join(',')}</sup>`;
     case 'biblatex':
-      return `<code>\\autocite{${entries.map((e) => e.citekey).join(',')}}</code>`;
+      return `<code>\\autocite{${escapeHtml(entries.map((e) => e.citekey).join(','))}}</code>`;
   }
 }
 
-function formatBibliographyEntryHtml(entry: ResolvedBibEntry, idx: number, style: CitationStyleId): string {
+export function formatBibliographyEntryHtml(entry: ResolvedBibEntry, idx: number, style: CitationStyleId): string {
   if (entry.missing) return `<span class="aos-ref-missing">${escapeHtml(entry.title)}</span>`;
-  const doiUrl = entry.doi ? `https://doi.org/${escapeHtml(entry.doi)}` : '';
+  const doiLink = escapeHtml(doiUrl(entry.doi));
   const nameStyle = style === 'biblatex' ? 'apa7' : style;
   const who = entry.people && entry.people.length ? formatReferenceAuthors(entry.people, nameStyle) : entry.authors;
   const a = escapeHtml(who);
@@ -362,17 +364,17 @@ function formatBibliographyEntryHtml(entry: ResolvedBibEntry, idx: number, style
   const plainLoc = `${vol ? `, ${vol}` : ''}${iss ? `(${iss})` : ''}${pg ? `, ${pg}` : ''}`;
   switch (style) {
     case 'apa7':
-      return `${a ? `${end(a)} ` : ''}(${y}). ${end(escapeHtml(toSentenceCase(entry.title)))}${v ? ` ${v}${apaLoc}.` : ''}${doiUrl ? ` ${doiUrl}` : ''}`;
+      return `${a ? `${end(a)} ` : ''}(${y}). ${end(escapeHtml(toSentenceCase(entry.title)))}${v ? ` ${v}${apaLoc}.` : ''}${doiLink ? ` ${doiLink}` : ''}`;
     case 'amj':
-      return `${a ? `${end(a)} ` : ''}${y}. ${end(t)}${v ? ` ${v}${plainLoc}.` : ''}${doiUrl ? ` ${doiUrl}` : ''}`;
+      return `${a ? `${end(a)} ` : ''}${y}. ${end(t)}${v ? ` ${v}${plainLoc}.` : ''}${doiLink ? ` ${doiLink}` : ''}`;
     case 'chicago':
-      return `${a ? `${end(a)} ` : ''}${y}. &ldquo;${end(t)}&rdquo;${v ? ` ${v}${vol ? ` ${vol}` : ''}${iss ? ` (${iss})` : ''}${pg ? `: ${pg}` : ''}.` : ''}${doiUrl ? ` ${doiUrl}.` : ''}`;
+      return `${a ? `${end(a)} ` : ''}${y}. &ldquo;${end(t)}&rdquo;${v ? ` ${v}${vol ? ` ${vol}` : ''}${iss ? ` (${iss})` : ''}${pg ? `: ${pg}` : ''}.` : ''}${doiLink ? ` ${doiLink}.` : ''}`;
     case 'harvard':
-      return `${a ? `${a} ` : ''}(${y}) &lsquo;${t}&rsquo;${v ? `, ${v}${plainLoc}` : ''}.${doiUrl ? ` doi:${escapeHtml(entry.doi!)}.` : ''}`;
+      return `${a ? `${a} ` : ''}(${y}) &lsquo;${t}&rsquo;${v ? `, ${v}${plainLoc}` : ''}.${doiLink ? ` doi:${escapeHtml(entry.doi!)}.` : ''}`;
     case 'ieee':
       return `[${idx}] ${a ? `${a}, ` : ''}&ldquo;${t},&rdquo; ${v ? `${v}, ` : ''}${vol ? `vol. ${vol}, ` : ''}${iss ? `no. ${iss}, ` : ''}${pg ? `pp. ${pg}, ` : ''}${y}${entry.doi ? `, doi: ${escapeHtml(entry.doi)}` : ''}.`;
     case 'nature':
-      return `${idx}. ${a ? `${a} ` : ''}${end(t)}${v ? ` ${v}` : ''}${vol ? ` <strong>${vol}</strong>` : ''}${pg ? `, ${pg}` : ''} (${y}).${doiUrl ? ` ${doiUrl}` : ''}`;
+      return `${idx}. ${a ? `${a} ` : ''}${end(t)}${v ? ` ${v}` : ''}${vol ? ` <strong>${vol}</strong>` : ''}${pg ? `, ${pg}` : ''} (${y}).${doiLink ? ` ${doiLink}` : ''}`;
     case 'biblatex':
       {
         const type = inferBibType(entry.venue || '', '');
@@ -383,11 +385,12 @@ function formatBibliographyEntryHtml(entry: ResolvedBibEntry, idx: number, style
   }
 }
 
-export function safeRenderKatex(tex: string, displayMode: boolean): string {
+export function safeRenderKatex(tex: string, displayMode: boolean): SafeHtml {
   try {
-    return katex.renderToString(tex.trim(), { displayMode, throwOnError: false, output: 'htmlAndMathml' });
+    // KaTeX escapes the source and, with `trust` off (the default), emits no links or raw HTML.
+    return rawHtml(katex.renderToString(tex.trim(), { displayMode, throwOnError: false, output: 'htmlAndMathml' }));
   } catch {
-    return `<code>${escapeHtml(tex)}</code>`;
+    return safeHtml`<code>${tex}</code>`;
   }
 }
 
@@ -405,12 +408,13 @@ export function renderRichScholarlyMarkdown(
     orderedEntries.sort((a, b) => a.authors.localeCompare(b.authors));
   }
 
-  const formatLineInline = (rawLine: string): string => {
+  // The line is escaped first; only fixed tags, citation markup and KaTeX are added after.
+  const formatLineInline = (rawLine: string): SafeHtml => {
     // Protect math segments first
     const mathPlaceholders: string[] = [];
     const withMathTokens = rawLine.replace(/\$([^$\n]+)\$/g, (_, expr: string) => {
       const idx = mathPlaceholders.length;
-      mathPlaceholders.push(safeRenderKatex(expr, false));
+      mathPlaceholders.push(safeRenderKatex(expr, false).toString());
       return `@@MATH_${idx}@@`;
     });
 
@@ -442,7 +446,7 @@ export function renderRichScholarlyMarkdown(
 
     // Restore math tokens
     html = html.replace(/@@MATH_(\d+)@@/g, (_, idxStr: string) => mathPlaceholders[Number(idxStr)] ?? '');
-    return html;
+    return rawHtml(html);
   };
 
   // Handle display math blocks $$...$$
@@ -480,7 +484,7 @@ export function renderRichScholarlyMarkdown(
 }
 
 // --- Academic Style, Readability, Passive Voice & Hedging Diagnostics ---
-interface ProseDiagnostics {
+export interface ProseDiagnostics {
   words: number;
   chars: number;
   pagesEst: number;

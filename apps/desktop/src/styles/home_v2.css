@@ -1,0 +1,299 @@
+/* Home (F1) v2.0: card drag and resize, 365-day heatmap, Distraction Parking Lot and the
+   to-do card's Notion board sync. The base card styles stay in qiqqa_classic.css. */
+
+/* Cards are size containers so their insides follow the card's width, not the window's. */
+.q-hub-card {
+  position: relative;
+  container-type: inline-size;
+  min-width: 0;
+}
+
+/* A third- or half-width quotes card stacks the focus timer under the quote. */
+@container (max-width: 620px) {
+  .q-quote-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* A narrow card puts its tools on their own line under the title. */
+@container (max-width: 380px) {
+  .q-hub-card-head {
+    flex-wrap: wrap;
+  }
+}
+
+/* Home card drag-reorder and edge resize */
+.q-hub-drag {
+  cursor: grab;
+  touch-action: none;
+}
+.q-hub-dragging {
+  opacity: 0.55;
+  outline: 2px dashed var(--q-link);
+  outline-offset: 2px;
+}
+.q-hub-dragging .q-hub-drag {
+  cursor: grabbing;
+}
+.q-hub-drop-before {
+  box-shadow: inset 4px 0 0 var(--q-link), 0 -3px 0 var(--q-link);
+}
+.q-hub-drop-after {
+  box-shadow: inset -4px 0 0 var(--q-link), 0 3px 0 var(--q-link);
+}
+.q-hub-span-btn {
+  min-width: 34px;
+  font-variant-numeric: tabular-nums;
+  font-size: max(11px, calc(10.5px * var(--q-fs, 1)));
+}
+.q-hub-resize {
+  position: absolute;
+  top: 0;
+  right: -6px;
+  width: 12px;
+  height: 100%;
+  cursor: ew-resize;
+  touch-action: none;
+  z-index: 2;
+}
+.q-hub-resize::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  width: 4px;
+  height: 28px;
+  transform: translateY(-50%);
+  border-radius: 2px;
+  background: var(--q-veryverydark);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.q-hub-card:hover > .q-hub-resize::after,
+.q-hub-resizing > .q-hub-resize::after {
+  opacity: 1;
+}
+.q-hub-resizing {
+  outline: 2px solid var(--q-link);
+  outline-offset: 2px;
+}
+.q-hub-resizing::before {
+  content: attr(data-hub-resize-label);
+  position: absolute;
+  top: 6px;
+  right: 14px;
+  z-index: 3;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--q-link);
+  color: var(--q-surface);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* 365-day research activity heatmap (53 weeks, Sunday first) */
+.q-heat-card {
+  padding: 8px 10px;
+  background: var(--q-verylight);
+  border: 1px solid var(--q-verydark);
+  border-radius: 4px;
+}
+.q-heat-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 6px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
+}
+.q-heat-stats {
+  color: var(--q-muted);
+}
+.q-heat-stats strong {
+  color: var(--q-link);
+}
+.q-heat-scroll {
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+.q-heat-grid {
+  display: grid;
+  grid-template-columns: 26px repeat(53, minmax(8px, 1fr));
+  grid-template-rows: 14px repeat(7, auto);
+  gap: 2px;
+  min-width: 480px;
+  max-width: 900px;
+}
+.q-heat-cell {
+  display: block;
+  aspect-ratio: 1;
+  border-radius: 2px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+}
+.q-heat-out {
+  visibility: hidden;
+}
+.q-heat-month,
+.q-heat-dow {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--q-muted);
+  white-space: nowrap;
+  align-self: center;
+}
+.q-heat-legend-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--q-muted);
+}
+.q-heat-legend {
+  width: 10px;
+}
+.q-heat-scroll:focus-visible {
+  outline: 2px solid var(--q-link);
+  outline-offset: 2px;
+}
+.q-heat-days {
+  margin-top: 4px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
+  color: var(--q-text);
+}
+.q-heat-days summary {
+  display: list-item;
+  cursor: pointer;
+  color: var(--q-muted);
+  min-height: 24px;
+  line-height: 24px;
+}
+.q-heat-days-scroll {
+  margin-top: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.q-heat-days-scroll:focus-visible {
+  outline: 2px solid var(--q-link);
+  outline-offset: 2px;
+}
+.q-heat-days table {
+  border-collapse: collapse;
+}
+.q-heat-days caption {
+  text-align: left;
+  color: var(--q-muted);
+  padding-bottom: 3px;
+}
+.q-heat-days th,
+.q-heat-days td {
+  padding: 1px 10px 1px 0;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Distraction Parking Lot */
+.q-park-hint {
+  margin: 0 0 7px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
+  color: var(--q-muted);
+}
+.q-park-add {
+  display: flex;
+  gap: 5px;
+  margin-bottom: 7px;
+}
+.q-park-add input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--q-veryverydark);
+  border-radius: 4px;
+  background: var(--q-verylight);
+  color: var(--q-text);
+  font-size: 12px;
+}
+.q-park-undo,
+.q-park-empty {
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
+  color: var(--q-muted);
+  margin-bottom: 6px;
+}
+.q-park-empty {
+  padding: 10px;
+  text-align: center;
+}
+.q-park-list,
+.q-todo-removed ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.q-park-item,
+.q-todo-removed li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  background: var(--q-verylight);
+  border: 1px solid var(--q-verydark);
+  border-radius: 4px;
+}
+.q-park-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--q-text);
+  overflow-wrap: anywhere;
+}
+.q-park-date {
+  font-size: 11px;
+  color: var(--q-muted);
+  white-space: nowrap;
+}
+
+/* To-do card: two-way sync with the Notion "Research To-Dos" board */
+.q-todo-sync {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+  font-size: max(11px, calc(11px * var(--q-fs, 1)));
+}
+.q-todo-sync-state {
+  color: var(--q-muted);
+  flex: 1 1 180px;
+}
+.q-todo-sync-warn {
+  flex-basis: 100%;
+  color: var(--q-text);
+  padding: 4px 6px;
+  border-left: 3px solid var(--accent-warning, #b45309);
+  background: var(--q-verylight);
+}
+.q-todo-removed {
+  flex-basis: 100%;
+}
+.q-todo-removed summary {
+  display: list-item;
+  cursor: pointer;
+  color: var(--q-muted);
+  min-height: 24px;
+  line-height: 24px;
+}
+
+/* Quote card actions wrap as whole buttons in a narrow (split) Home pane, never mid-label. */
+.sp-q-actions {
+  flex-wrap: wrap;
+}
+.sp-q-actions .aug-small-btn {
+  white-space: nowrap;
+}

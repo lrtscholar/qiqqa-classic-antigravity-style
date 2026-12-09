@@ -4,12 +4,16 @@
  * Every failure here reaches the listeners (the shell shows it in the status bar), and a key whose
  * stored data could not be read or backed up is locked, so samples never overwrite it.
  */
-type StorageLike = Pick<Storage, 'getItem' | 'setItem'>;
+type StorageLike = Pick<Storage, 'getItem' | 'setItem'> & Partial<Pick<Storage, 'removeItem'>>;
 
 const listeners = new Set<(message: string) => void>();
 const lockedKeys = new Map<string, string>();
 /** Messages raised before any listener was registered (for example during boot). */
 const pending: string[] = [];
+/** Raw text already preserved per key this session, so a loader called on every render copies it once. */
+const preservedRaw = new Map<string, { raw: string; result: { recoveryKey: string | null; locked: boolean } }>();
+/** Listeners told which key changed after every successful write or remove made here. */
+const changeListeners = new Set<(key: string) => void>();
 
 function defaultStorage(): StorageLike | null {
   try {
@@ -32,6 +36,30 @@ function notify(message: string): void {
     return;
   }
   for (const cb of listeners) cb(message);
+}
+
+/** Reports a problem through the same listeners as a failed save (for callers outside this module). */
+export function reportLocalStoreProblem(message: string): void {
+  notify(message);
+}
+
+/**
+ * Registers a listener called with the key after every successful write or remove made through
+ * this module (the vault autosave uses it instead of patching Storage). Returns a remover.
+ */
+export function onLocalStoreChange(cb: (key: string) => void): () => void {
+  changeListeners.add(cb);
+  return () => changeListeners.delete(cb);
+}
+
+function changed(key: string): void {
+  for (const cb of changeListeners) {
+    try {
+      cb(key);
+    } catch (err) {
+      notify(`A change listener failed for "${key}": ${describe(err)}`);
+    }
+  }
 }
 
 /** Registers a listener for save problems. Returns a function that removes it. */
@@ -57,6 +85,7 @@ export function saveLocal(key: string, text: string, what: string, storage: Stor
   }
   try {
     storage.setItem(key, text);
+    changed(key);
     return true;
   } catch (err) {
     notify(`Could not save ${what}: ${describe(err)}. Recent changes will be lost when the app closes.`);
@@ -72,6 +101,7 @@ export function tryWriteLocal(key: string, text: string, storage: StorageLike | 
   if (lockedKeys.has(key) || !storage) return false;
   try {
     storage.setItem(key, text);
+    changed(key);
     return true;
   } catch {
     return false;
@@ -110,25 +140,106 @@ export function preserveUnreadable(
     return { recoveryKey: null, locked: true };
   }
   if (!raw) return { recoveryKey: null, locked: false };
+  const seen = preservedRaw.get(key);
+  if (seen && seen.raw === raw) return seen.result;
   const recoveryKey = `${key}__unreadable_${now}`;
   try {
     storage!.setItem(recoveryKey, raw);
+    changed(recoveryKey);
     notify(
       `Could not read the saved ${what}, so the starting content is shown. A copy of the unreadable data is kept under "${recoveryKey}"; restore a Vault backup to get it back.`
     );
-    return { recoveryKey, locked: false };
+    const result = { recoveryKey, locked: false };
+    preservedRaw.set(key, { raw, result });
+    return result;
   } catch (err) {
     lockedKeys.set(key, `the saved ${what} could not be read or backed up, so it is left untouched`);
     notify(
       `Could not read the saved ${what}, and could not back it up (${describe(err)}). It is left untouched and changes in this session will not be saved. Free some space or restore a Vault backup.`
     );
-    return { recoveryKey: null, locked: true };
+    const result = { recoveryKey: null, locked: true };
+    preservedRaw.set(key, { raw, result });
+    return result;
   }
+}
+
+/** Reads the raw text under `key`, or null when nothing is stored or storage cannot be read. */
+export function readLocal(key: string, storage: StorageLike | null = defaultStorage()): string | null {
+  try {
+    return storage?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Removes `key`, reporting a failure. A locked key (unreadable data kept on purpose) is left alone. */
+export function removeLocal(key: string, what: string, storage: StorageLike | null = defaultStorage()): boolean {
+  const locked = lockedKeys.get(key);
+  if (locked) {
+    notify(`Did not remove ${what}: ${locked}`);
+    return false;
+  }
+  try {
+    storage?.removeItem?.(key);
+    changed(key);
+    return true;
+  } catch (err) {
+    notify(`Could not remove ${what}: ${describe(err)}`);
+    return false;
+  }
+}
+
+/**
+ * Loads a JSON value saved under `key`. Nothing stored gives `fallback()`. Text that does not parse,
+ * or that `validate` rejects (returns null), is preserved through `preserveUnreadable` (copied to a
+ * recovery key, or the key is locked so it is never overwritten) and the user is told, before
+ * `fallback()` is returned. Sample content therefore never silently replaces a user's data.
+ */
+export function loadLocalJson<T>(
+  key: string,
+  what: string,
+  validate: (parsed: unknown) => T | null,
+  fallback: () => T,
+  storage: StorageLike | null = defaultStorage()
+): T {
+  let raw: string | null;
+  try {
+    raw = storage?.getItem(key) ?? null;
+  } catch {
+    preserveUnreadable(key, what, storage);
+    return fallback();
+  }
+  if (raw === null || raw === '') return fallback();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    preserveUnreadable(key, what, storage);
+    return fallback();
+  }
+  let value: T | null = null;
+  try {
+    value = validate(parsed);
+  } catch {
+    value = null;
+  }
+  if (value === null) {
+    preserveUnreadable(key, what, storage);
+    return fallback();
+  }
+  return value;
+}
+
+/** Shape check helper for `loadLocalJson`: a plain object (not an array or null). */
+export function asRecord(v: unknown): Record<string, unknown> | null {
+  return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 }
 
 /** Test hook: forget locks and listeners. */
 export function resetLocalStoreForTests(): void {
   lockedKeys.clear();
+  preservedRaw.clear();
   listeners.clear();
+  changeListeners.clear();
   pending.length = 0;
 }

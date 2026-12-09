@@ -1,16 +1,12 @@
 // Small helpers shared by the Academic Office & Stats Lab: ids and HTML/XML escaping.
+import { newId } from './new_id';
+import { escapeHtml } from './html_util';
 
 export function uid(prefix: string): string {
-  return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
+  return newId(prefix, '_');
 }
 
-export function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+export { escapeHtml };
 
 export function escapeXml(s: string): string {
   return escapeHtml(s).replace(/'/g, '&apos;');

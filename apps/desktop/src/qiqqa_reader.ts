@@ -11,6 +11,8 @@
 // renderQiqqaReaderView builds a ReaderSession for one render and hands it to the qiqqa_reader_* modules:
 // layout (markup), sidebar, nav, search, ocr, loader (PDF stream), tools, menus and keyboard.
 
+import { ensureBrowserPdfBytes } from './browser_library_store';
+import { openExternal } from './open_external';
 import { isTauriRuntime, type DocRecord } from './bridge';
 import type { EpubChapterPayload } from './epub_reader';
 import { ensureDocExtraNormalized } from './qiqqa_widgets';
@@ -28,6 +30,8 @@ import { updateSearchUiInPlace, wireSearchBox } from './qiqqa_reader_search';
 import { buildReaderLeftSidebar, wireLeftSidebarLinks } from './qiqqa_reader_sidebar';
 import { wireSubToolbarInPlace, wireToolButtons, wireZoomButtons } from './qiqqa_reader_tools';
 import type { QiqqaReaderCtx, ReaderSession } from './qiqqa_reader_types';
+import { wireReaderCopyProvenance } from './reader_copy';
+import { attachReadAloud } from './reader_tts';
 
 export {
   createDefaultPdfReaderTabState,
@@ -35,6 +39,7 @@ export {
   type QiqqaReaderCtx,
   type StageCleanupGroup,
 } from './qiqqa_reader_types';
+import { doiUrl } from './doi_url';
 
 function hasGenuineOrSeedPdf(doc: DocRecord): boolean {
   if (doc.doc_kind !== 'pdf') return false;
@@ -47,6 +52,7 @@ function hasGenuineOrSeedPdf(doc: DocRecord): boolean {
 
 export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCtx) {
   document.getElementById('qiqqa-row-hover-popup')?.remove();
+  document.getElementById('reader-portal-pop')?.remove();
   cleanupStageObservers(container);
 
   const prevActiveEl = document.activeElement as HTMLElement | null;
@@ -57,6 +63,18 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
       : null;
 
   const { doc, rState: rs } = ctx;
+  if (doc.browserStoredPdf && !doc.localPdfBytes) {
+    // Browser build: the PDF is in this browser's storage; read it, then draw the reader.
+    container.textContent = 'Opening the PDF saved in this browser…';
+    void ensureBrowserPdfBytes(doc).then((r) => {
+      if (!container.isConnected) return;
+      if (r.ok) renderQiqqaReaderView(container, ctx);
+      else if (r.missing)
+        container.textContent = 'This browser no longer has the PDF for this record (its storage may have been cleared). Attach the file again.';
+      else container.textContent = `This browser could not read the saved PDF (${r.reason}). Reload the page to try again; the file has not been deleted.`;
+    });
+    return;
+  }
   if (rs.continuousScroll === undefined) rs.continuousScroll = true;
   if (!rs.fitMode) rs.fitMode = 'width';
   if (!rs.secondaryFitMode) rs.secondaryFitMode = 'width';
@@ -68,6 +86,12 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   if (!Array.isArray(rs.visitedHistory) || rs.visitedHistory.length === 0) rs.visitedHistory = [rs.page || 1];
   if (rs.visitedCursor === undefined) rs.visitedCursor = rs.visitedHistory.length - 1;
   if (rs.inPdfActiveIdx === undefined) rs.inPdfActiveIdx = 0;
+  if (!rs.markupStyle) rs.markupStyle = 'highlight';
+  if (!rs.boxStyle) rs.boxStyle = 'box';
+  if (rs.spreadCoverAlone === undefined) rs.spreadCoverAlone = false;
+  if (rs.marginCrop === undefined || (rs.marginCrop && rs.marginCropDocId !== doc.id)) rs.marginCrop = null;
+  if (rs.syncScroll === undefined) rs.syncScroll = false;
+  if (rs.hoverPortals === undefined) rs.hoverPortals = true;
 
   const extra = ensureDocExtraNormalized(ctx.getExtra(doc));
   // Migrate any legacy volatile strokes into persistent extra.inkStrokes
@@ -147,7 +171,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   if (!isEpub && !hasPdfPayload) {
     container.querySelector('#pr-vanilla-doi')?.addEventListener('click', () => {
       if (doc.doi) {
-        window.open(`https://doi.org/${encodeURIComponent(doc.doi.replace(/^https?:\/\/doi\.org\//i, ''))}`, '_blank', 'noopener');
+        void openExternal(doiUrl(doc.doi));
       } else {
         ctx.onOpenWebSearch(doc.title, 'scholar');
       }
@@ -191,6 +215,8 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   );
 
   wireReaderKeyboard(rv);
+  wireReaderCopyProvenance(rv);
+  attachReadAloud(rv);
 
   // Restore search focus OR automatically focus #pr-stage so keyboard shortcuts & scrolling work immediately!
   window.requestAnimationFrame(() => {

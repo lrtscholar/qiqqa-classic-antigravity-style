@@ -29,6 +29,8 @@ export interface DocRecord {
   content_blake3?: string | null;
   ocr_status?: 'none' | 'embedded' | 'ocr_done' | 'failed';
   localPdfBytes?: Uint8Array;
+  /** Browser build: this record's PDF is kept in the browser's own storage (see browser_library_store.ts). */
+  browserStoredPdf?: boolean;
   epubChapters?: EpubChapterPayload[];
 }
 
@@ -57,7 +59,10 @@ export interface ScreeningDoc {
   venue: string;
   abstract_text: string;
   score: number;
-  decision: -1 | 0 | 1;
+  /** 1 include, -1 exclude, 2 maybe, 0 not screened. */
+  decision: -1 | 0 | 1 | 2;
+  /** Exclusion reason, when one was chosen. */
+  reason?: string;
 }
 
 export interface InkSample {
@@ -248,7 +253,10 @@ export interface ScreeningQueueDto {
     venue: string;
     abstract_text: string;
     score: number;
-    decision: -1 | 0 | 1;
+    /** 1 include, -1 exclude, 2 maybe, 0 not screened. */
+    decision: -1 | 0 | 1 | 2;
+    /** Exclusion reason recorded with the decision (older desktop builds omit it). */
+    reason?: string;
   }[];
 }
 

@@ -1,0 +1,250 @@
+// Pure in-memory (zero network) filter engine for the downloaded Journal Watch pool.
+
+import type { DocRecord } from './bridge';
+import type {
+  JournalAlertsPersistedState,
+  JournalWorkItemDto,
+  PoolRankFilter,
+  PoolSortMode,
+  PoolStatusFilter,
+  ResearchFieldId,
+} from './journal_catalog';
+import { normalizeFieldId } from './journal_pool_state';
+import { addWordScores, itemsMatching, poolOrders, readyPoolIndex, scanMatches, type PoolIndex, type PoolOrders } from './journal_pool_index';
+
+// ============================================================================
+// Pure In-Memory (< 1ms, Zero Network Calls!) Local Pool Filter Engine
+// ============================================================================
+
+export interface LibraryFacts {
+  dois: Set<string>;
+  terms: Set<string>;
+}
+
+/** How many leading records give the library vocabulary used by relevance. */
+const LIB_TERM_DOCS = 60;
+
+interface LibrarySnapshot {
+  facts: LibraryFacts;
+  /** The values the facts were built from, to notice records added, removed or edited in place. */
+  dois: (string | null | undefined)[];
+  titles: string[];
+  tags: (string[] | undefined)[];
+  tagCounts: number[];
+}
+
+/**
+ * Library DOIs and vocabulary. The library array is changed in place (imports, captures, DOI
+ * edits), so the cache is checked against the DOI of every record and the titles and tags of the
+ * first records: a reference comparison per record, about 10 microseconds for 5,000 records.
+ */
+const libCache = new WeakMap<DocRecord[], LibrarySnapshot>();
+
+function snapshotHolds(snap: LibrarySnapshot, docs: DocRecord[]): boolean {
+  if (snap.dois.length !== docs.length) return false;
+  for (let i = 0; i < docs.length; i++) if (docs[i].doi !== snap.dois[i]) return false;
+  for (let i = 0; i < snap.titles.length; i++) {
+    const d = docs[i];
+    if (d.title !== snap.titles[i] || d.tags !== snap.tags[i] || (d.tags?.length ?? 0) !== snap.tagCounts[i]) return false;
+  }
+  return true;
+}
+
+/** The library's DOIs and leading vocabulary. The same object comes back until the library changes. */
+export function libraryFacts(docs: DocRecord[]): LibraryFacts {
+  const cached = libCache.get(docs);
+  if (cached && snapshotHolds(cached, docs)) return cached.facts;
+  const lead = docs.slice(0, LIB_TERM_DOCS);
+  const terms = new Set<string>();
+  for (const d of lead) {
+    for (const tok of `${d.title} ${d.tags?.join(' ') ?? ''}`.toLowerCase().split(/[^a-z0-9]+/)) if (tok.length >= 5) terms.add(tok);
+  }
+  const facts = { dois: new Set(docs.map((d) => (d.doi ?? '').toLowerCase()).filter(Boolean)), terms };
+  libCache.set(docs, {
+    facts,
+    dois: docs.map((d) => d.doi),
+    titles: lead.map((d) => d.title),
+    tags: lead.map((d) => d.tags),
+    tagCounts: lead.map((d) => d.tags?.length ?? 0),
+  });
+  return facts;
+}
+
+/** 2.5 points per occurrence of a library word in an item's title and abstract, cached per index and library. */
+const overlapCache = new WeakMap<Set<string>, WeakMap<PoolIndex, Float64Array>>();
+
+function libraryOverlap(index: PoolIndex, libTerms: Set<string>): Float64Array {
+  let byIndex = overlapCache.get(libTerms);
+  if (!byIndex) overlapCache.set(libTerms, (byIndex = new WeakMap()));
+  let v = byIndex.get(index);
+  if (!v) {
+    v = new Float64Array(index.size);
+    for (const w of libTerms) addWordScores(index, w, 2.5, v);
+    byIndex.set(index, v);
+  }
+  return v;
+}
+
+/** Relevance before the query: positions in sort-key order, and each position's packed key. */
+interface RelevanceBase {
+  order: Uint32Array;
+  key: Float64Array;
+}
+
+/** Packs a relevance score with the position as tie-breaker (ascending key = best first). */
+function relevanceKey(score: number, i: number): number {
+  // Positions must stay below 65,536; the pool is capped far below that (MAX_POOL_ITEMS).
+  return -Math.round(score * 1000) * 65536 + i;
+}
+
+const relevanceCache = new WeakMap<PoolOrders, { none?: RelevanceBase; byLib: WeakMap<Float64Array, RelevanceBase> }>();
+
+/**
+ * The pool sorted by rank, citations and library overlap, computed once per pool and library, so a
+ * keystroke walks matches already in order and re-sorts only the items its query words boost.
+ */
+function relevanceBase(orders: PoolOrders, lib: Float64Array | null): RelevanceBase {
+  let slot = relevanceCache.get(orders);
+  if (!slot) relevanceCache.set(orders, (slot = { byLib: new WeakMap() }));
+  const hit = lib ? slot.byLib.get(lib) : slot.none;
+  if (hit) return hit;
+  const n = orders.base.length;
+  const key = new Float64Array(n);
+  for (let i = 0; i < n; i++) key[i] = relevanceKey(orders.base[i] + (lib ? lib[i] : 0), i);
+  const sorted = Float64Array.from(key).sort();
+  const order = new Uint32Array(n);
+  for (let k = 0; k < n; k++) order[k] = ((sorted[k] % 65536) + 65536) % 65536;
+  const made = { order, key };
+  if (lib) slot.byLib.set(lib, made);
+  else slot.none = made;
+  return made;
+}
+
+/** Reused, zeroed buffers for relevance scoring: allocating them per keystroke fed the garbage collector. */
+const scratchBufs: Float64Array[] = [new Float64Array(0), new Float64Array(0)];
+function scratch(slot: 0 | 1, n: number): Float64Array {
+  if (scratchBufs[slot].length < n) scratchBufs[slot] = new Float64Array(Math.max(n, scratchBufs[slot].length * 2));
+  const view = scratchBufs[slot].subarray(0, n);
+  view.fill(0);
+  return view;
+}
+
+export function filterDownloadedPoolSync(
+  st: JournalAlertsPersistedState,
+  docs: DocRecord[],
+  overrides?: Partial<{
+    rankFilter: PoolRankFilter;
+    fieldId: ResearchFieldId | 'ALL_FIELDS' | 'saved_alerts';
+    issn: string;
+    query: string;
+    statusFilter: PoolStatusFilter;
+    yearMin: number;
+    minCitations: number;
+    sortBy: PoolSortMode;
+  }>
+): JournalWorkItemDto[] {
+  const rankFilter = overrides?.rankFilter ?? st.rankFilter;
+  const fieldId = overrides?.fieldId ?? st.activeFieldId;
+  const issn = (overrides?.issn ?? st.selectedJournalIssn).trim().toUpperCase();
+  const statusFilter = overrides?.statusFilter ?? st.statusFilter;
+  const yearMin = overrides?.yearMin ?? st.yearMinFilter;
+  const minCitations = overrides?.minCitations ?? st.minCitationsFilter;
+  const sortBy = overrides?.sortBy ?? st.sortBy;
+
+  let activeQuery = (overrides?.query ?? st.searchQuery).trim();
+  let alertIssns: Set<string> | null = null;
+  if (fieldId === 'saved_alerts') {
+    const al = st.savedAlerts.find((a) => a.id === st.activeAlertId) ?? st.savedAlerts[0];
+    if (al) {
+      if (al.issns.length > 0) alertIssns = new Set(al.issns.map((x) => x.toUpperCase()));
+      if (al.query && !activeQuery) activeQuery = al.query;
+    }
+  }
+
+  const dismissedSet = new Set(st.dismissedDois.map((d) => d.toLowerCase()));
+  const readSet = new Set(st.readDois.map((d) => d.toLowerCase()));
+  const starSet = new Set(st.starredDois.map((d) => d.toLowerCase()));
+  const { dois: libDois, terms: libTerms } = libraryFacts(docs);
+  const watchedLower = st.watchedAuthors.map((a) => a.toLowerCase()).filter(Boolean);
+
+  // Parse simple Boolean/exclude query tokens (`-exclude`, `OR`, space-separated terms)
+  const rawParts = activeQuery.toLowerCase().split(/\s+/).filter(Boolean);
+  const excludeTerms = rawParts.filter((p) => p.startsWith('-') && p.length > 1).map((p) => p.slice(1));
+  const hasOr = rawParts.includes('or');
+  const posTerms = rawParts.filter((p) => !p.startsWith('-') && p !== 'or' && p !== 'and');
+
+  const normalizedTarget = fieldId !== 'ALL_FIELDS' && fieldId !== 'saved_alerts' ? normalizeFieldId(fieldId) : 'ALL_FIELDS';
+  const pool = st.localPool;
+  const needsText = posTerms.length > 0 || excludeTerms.length > 0 || sortBy === 'relevance';
+  // The word index answers text terms. Until its idle-time build has run, a search falls back to
+  // a plain substring scan (a few ms once), never to building the index on the keystroke.
+  const index = needsText ? readyPoolIndex(pool) : null;
+  const termBits = (t: string): Uint8Array => (index ? itemsMatching(index, t) : scanMatches(pool, t));
+  const excludeBits = excludeTerms.map(termBits);
+  const posBits = posTerms.map(termBits);
+
+  const orders = poolOrders(pool);
+  // No library words means no overlap: skip it, so the cached base order is reused.
+  const lib = sortBy === 'relevance' && index && libTerms.size > 0 ? libraryOverlap(index, libTerms) : null;
+  const rel = sortBy === 'relevance' ? relevanceBase(orders, lib) : null;
+  // Walk the pool in the requested order, so the matches come out already sorted.
+  const walk = rel ? rel.order : sortBy === 'is-referenced-by-count' ? orders.cites : sortBy === 'rank' ? orders.rank : orders.date;
+  const anyDoiSets = dismissedSet.size > 0 || statusFilter === 'unread' || statusFilter === 'starred' || statusFilter === 'in_library';
+  const matchIdx: number[] = [];
+  for (let k = 0; k < walk.length; k++) {
+    const i = walk[k];
+    // Live objects: citations, rank, dates and links are always the pool's current values.
+    const it = pool[i];
+    if (rankFilter !== 'ALL' && it.rank !== rankFilter) continue;
+    if (normalizedTarget !== 'ALL_FIELDS' && it.fieldId !== normalizedTarget) continue;
+    if (yearMin > 0 && (it.year ?? 0) < yearMin) continue;
+    if (minCitations > 0 && (it.cited_by_count ?? 0) < minCitations) continue;
+    if (excludeBits.length && excludeBits.some((b) => b[i] === 1)) continue;
+    if (posBits.length > 0 && !(hasOr ? posBits.some((b) => b[i] === 1) : posBits.every((b) => b[i] === 1))) continue;
+    if (alertIssns && alertIssns.size > 0 && !it.issns.some((x) => alertIssns!.has(x.toUpperCase()))) continue;
+    if (issn && !it.issns.some((x) => x.toUpperCase() === issn)) continue;
+    if (anyDoiSets) {
+      const doiLower = it.doi.toLowerCase();
+      if (dismissedSet.has(doiLower)) continue;
+      if (statusFilter === 'unread' && (readSet.has(doiLower) || libDois.has(doiLower))) continue;
+      if (statusFilter === 'starred' && !starSet.has(doiLower)) continue;
+      if (statusFilter === 'in_library' && !libDois.has(doiLower)) continue;
+    }
+    if (statusFilter === 'watched_authors') {
+      const a = it.authors_display.toLowerCase();
+      if (!watchedLower.some((w) => a.includes(w))) continue;
+    }
+    matchIdx.push(i);
+  }
+
+  if (rel) {
+    // Matches are already in base-relevance order. Query words (6 points per occurrence) and
+    // watched authors (10 points) raise some items: sort just those, then merge them back in.
+    const termScore = scratch(0, pool.length);
+    if (index) for (const t of new Set(posTerms)) addWordScores(index, t, 6, termScore);
+    const boosted = scratch(1, matchIdx.length);
+    let nb = 0;
+    let w = 0;
+    for (let k = 0; k < matchIdx.length; k++) {
+      const i = matchIdx[k];
+      let extra = termScore[i];
+      if (watchedLower.length) {
+        const a = pool[i].authors_display.toLowerCase();
+        if (watchedLower.some((x) => a.includes(x))) extra += 10;
+      }
+      if (extra > 0) boosted[nb++] = relevanceKey(orders.base[i] + (lib ? lib[i] : 0) + extra, i);
+      else matchIdx[w++] = i;
+    }
+    if (nb > 0) {
+      const top = boosted.subarray(0, nb).sort();
+      const rest = matchIdx.slice(0, w);
+      let a = 0;
+      let b = 0;
+      for (let k = 0; k < matchIdx.length; k++) {
+        if (b >= nb || (a < w && rel.key[rest[a]] < top[b])) matchIdx[k] = rest[a++];
+        else matchIdx[k] = ((top[b++] % 65536) + 65536) % 65536;
+      }
+    }
+  }
+  return matchIdx.map((i) => pool[i]);
+}

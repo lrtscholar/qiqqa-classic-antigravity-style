@@ -1,11 +1,12 @@
 // Command palette (Ctrl+K) actions for the app shell, including the v1.1 tools and saved layouts.
+import { lookupDetailsForIncompleteRecords, openReferenceLookup } from './main_metadata_lookup';
 import { getSelectedDoc, setToast, state } from './app_state';
 import { shell } from './app_shell';
 import type { PaletteActionItem } from './command_palette';
 import type { PopupMenuEntry } from './qiqqa_widgets';
 import { openResearchSyncPanel } from './research_bus';
 import {
-  CURATED_THEMES,
+  ALL_THEMES,
   loadAppearanceSettings,
   resetAllSidebarLayouts,
   saveAppearanceSettings,
@@ -18,6 +19,7 @@ import {
   loadUiCustomization,
 } from './ui_customization';
 import { TOOLBAR_MODES } from './ui_customization_core';
+import { addSelectionToClipStackNow, openClipPickerNow, openClipStackPaneNow } from './main_clip_stack';
 
 /** Every Ctrl+K action; also feeds the pinned toolbar, hidden-suite filter and keymap customizer. */
 export function buildPaletteActions(): PaletteActionItem[] {
@@ -47,6 +49,36 @@ export function buildPaletteActions(): PaletteActionItem[] {
       keywords: 'atlas features catalog 300 347 guide help tour',
       iconName: 'sparkles',
       onExecute: () => shell.openFeatureAtlasNow(),
+    },
+    {
+      id: 'power:clip-stack',
+      category: 'Research Suites',
+      title: 'Clipboard Stack: collect many passages, paste them all at once',
+      subtitle: 'Multi-copy history with paper, page and citekey; batch paste as quotes, tables or APA/IEEE/Chicago',
+      shortcut: 'Ctrl+Alt+V',
+      keywords: 'clipboard stack multi copy paste history ditto excerpts collection queue batch',
+      iconName: 'copy',
+      onExecute: () => openClipStackPaneNow(),
+    },
+    {
+      id: 'power:clip-picker',
+      category: 'Research Suites',
+      title: 'Paste from Clipboard Stack (quick picker)',
+      subtitle: 'Filter clips, paste one or several at the caret',
+      shortcut: 'Ctrl+Shift+V',
+      keywords: 'clipboard paste picker clips history',
+      iconName: 'copy',
+      onExecute: () => openClipPickerNow(),
+    },
+    {
+      id: 'power:clip-add',
+      category: 'Research Suites',
+      title: 'Add selection to Clipboard Stack',
+      subtitle: 'Keeps the passage with its paper and page without replacing the clipboard',
+      shortcut: 'Ctrl+Shift+C',
+      keywords: 'clipboard add selection collect excerpt',
+      iconName: 'copy',
+      onExecute: () => addSelectionToClipStackNow(),
     },
     {
       id: 'power:quick-capture',
@@ -152,7 +184,7 @@ export function buildPaletteActions(): PaletteActionItem[] {
       category: 'Research Suites',
       title: 'PRISMA 2020, Meta-Analysis Forest/Funnel & StatCheck Lab',
       subtitle: 'DerSimonian–Laird random-effects, Egger test, Cochrane RoB 2, GRIM & exact StatCheck p-auditor',
-      keywords: 'prisma meta-analysis forest plot funnel egger grim statcheck kappa power',
+      keywords: 'prisma meta-analysis forest plot funnel egger grim statcheck kappa power qualitative axial coding gioia data structure',
       iconName: 'chart',
       onExecute: ({ shiftKey }) =>
         shell.openOfficeStatsLabNow('prisma_stats', shiftKey ? 'top-right' : undefined),
@@ -226,6 +258,14 @@ export function buildPaletteActions(): PaletteActionItem[] {
       subtitle: 'Visual concept mapping with live PDF & citation nodes',
       iconName: 'brainstorm',
       onExecute: () => shell.openToolMdiTab('canvas'),
+    },
+    {
+      id: 'nav:split-studio',
+      category: 'Quick Navigation',
+      title: 'Open Split Studio (multi-pane workspace)',
+      subtitle: 'Papers, Word, Excel, notes and ink side by side; save named layouts and link pages',
+      iconName: 'split',
+      onExecute: () => shell.openToolMdiTab('workspace'),
     },
     {
       id: 'nav:word',
@@ -493,13 +533,13 @@ export function buildPaletteActions(): PaletteActionItem[] {
         setToast(`Applied ${label}`);
       },
     })),
-    // All 16 Curated Themes!
-    ...CURATED_THEMES.map((t) => ({
+    // Every theme: Looseleaf, Classic and the Theme Gallery.
+    ...ALL_THEMES.map((t) => ({
       id: `theme:${t.id}`,
       category: 'Themes & Appearance' as const,
       title: `Switch Theme: ${t.name}`,
       subtitle: `${t.category} · ${t.scheme === 'dark' ? 'Dark Low-Light' : 'Daylight / Warm'}`,
-      keywords: `theme color appearance ${t.name.toLowerCase()} ${t.category.toLowerCase()}`,
+      keywords: `theme color appearance ${t.name.toLowerCase()} ${t.category.toLowerCase()} ${t.skin ?? ''} ${(t.blurb ?? '').toLowerCase()}`,
       iconName: 'palette' as const,
       onExecute: () => {
         const cur = loadAppearanceSettings();
@@ -561,11 +601,33 @@ function buildV11PaletteActions(): PaletteActionItem[] {
     {
       id: 'v11:open-discovery',
       category: cat,
-      title: 'Open Discovery: OpenAlex, Semantic Scholar, arXiv, PubMed, Unpaywall',
+      title: 'Open Discovery: OpenAlex, Crossref, Semantic Scholar, arXiv, PubMed, Unpaywall',
       subtitle: 'Search only on demand; results cached locally and filterable offline',
       keywords: 'openalex semantic scholar arxiv pubmed unpaywall doi enrich discovery open access',
       iconName: 'globe',
       onExecute: (ev) => shell.openOpenDiscoveryNow(ev.shiftKey ? 'top-right' : undefined),
+    },
+    {
+      id: 'v11:lookup-details',
+      category: cat,
+      title: 'Look up details of the selected record (Crossref + OpenAlex)',
+      subtitle: 'By its DOI, a DOI printed in its PDF, or its title; review before applying',
+      keywords: 'find metadata enrich doi crossref openalex bibtex details lookup',
+      iconName: 'globe',
+      onExecute: () => {
+        const doc = getSelectedDoc();
+        if (doc) openReferenceLookup(doc);
+        else setToast('Select a record in the Library first.');
+      },
+    },
+    {
+      id: 'v11:lookup-incomplete',
+      category: cat,
+      title: 'Fill in missing details for incomplete records',
+      subtitle: 'Fills only empty fields, only for exact DOI or near-certain title matches',
+      keywords: 'bulk metadata missing doi year authors crossref openalex enrich all',
+      iconName: 'globe',
+      onExecute: () => void lookupDetailsForIncompleteRecords(),
     },
     {
       id: 'v11:research-sync',
@@ -621,7 +683,7 @@ function buildV11PaletteActions(): PaletteActionItem[] {
       id: `v11:layout:${l.name}`,
       category: cat,
       title: `Restore layout: ${l.name}`,
-      subtitle: `${l.layout.tabs.length} tab(s) · saved ${new Date(l.savedAt).toLocaleDateString()}`,
+      subtitle: `${l.layout.tabs.length} tab(s) · ${l.savedAt > 0 ? `saved ${new Date(l.savedAt).toLocaleDateString()}` : 'save date unknown'}`,
       keywords: `layout restore ${l.name.toLowerCase()}`,
       iconName: 'split',
       onExecute: () => shell.applyNamedLayoutNow(l.name),

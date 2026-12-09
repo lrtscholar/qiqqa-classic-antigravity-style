@@ -1,10 +1,12 @@
 // Clean-sheet port of Classic Qiqqa BibTeX Sniffer (`GoogleBibTexSnifferControl.xaml`, Ctrl+B).
 
+import { fetchScholarlyJson } from './scholarly_fetch';
 import { crossrefItemToCandidate, type ScholarlySniffCandidate } from './crossref_core';
 import { isTauriRuntime, studioCasUrl, type DocRecord } from './bridge';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
 import { escapeHtml, formatDocBibtex, renderToolbarButtonHtml, type DocExtraUserMeta } from './qiqqa_widgets';
 import { getOrBuildSyntheticPdfBytes } from './synthetic_pdf';
+import { html, setHtml } from './html_util';
 
 // ============================================================================
 // 2. QIQQA BIBTEX SNIFFER (`GoogleBibTexSnifferControl.xaml`, Ctrl+B)
@@ -53,13 +55,20 @@ export async function searchCrossref(
   if (!q) return { candidates: [], error: null };
   try {
     const url = `https://api.crossref.org/works?query=${encodeURIComponent(q)}&rows=6`;
-    const resp = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
-    if (!resp.ok) return { candidates: [], error: `Crossref answered with HTTP ${resp.status}` };
-    const data = (await resp.json()) as { message?: { items?: Parameters<typeof crossrefItemToCandidate>[0][] } };
+    const data = await fetchScholarlyJson<{ message?: { items?: Parameters<typeof crossrefItemToCandidate>[0][] } }>(url, {
+      timeoutMs: 8000,
+    });
     const used = new Set(existingCitekeys);
     return { candidates: (data.message?.items ?? []).map((it) => crossrefItemToCandidate(it, used)), error: null };
-  } catch {
-    return { candidates: [], error: 'Crossref could not be reached (offline or blocked)' };
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err);
+    // Say what actually went wrong: offline, a timeout, rate limiting and an error answer need different next steps.
+    const error = /^HTTP \d+/.test(why)
+      ? `Crossref answered with ${why}`
+      : /could not be reached|offline|fetch/i.test(why) || !why
+        ? 'Crossref could not be reached (offline or blocked)'
+        : `Crossref: ${why}`;
+    return { candidates: [], error };
   }
 }
 
@@ -97,7 +106,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
   }
   const doc = effectivePool[poolIdx] ?? ctx.docs[0] ?? null;
   if (!doc) {
-    container.innerHTML = `<div style="padding:32px;text-align:center;color:var(--q-muted);">No documents in library to sniff.</div>`;
+    setHtml(container, html`<div class="is-010cbaa">No documents in library to sniff.</div>`);
     return;
   }
 
@@ -120,7 +129,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
   };
 
   container.innerHTML = `
-    <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
+    <div class="is-e259c91">
       <!-- Top Sniffer Wizard Bar -->
       <div class="aug-toolbar-tray">
         <div class="aug-toolbar-left">
@@ -136,9 +145,9 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
             caption: 'Next\nDoc',
             tooltip: 'Next document in Sniffer pool.',
           })}
-          <div style="padding:0 10px;display:flex;flex-direction:column;justify-content:center;">
-            <div style="font-weight:700;">Document ${poolIdx + 1} of ${effectivePool.length} in Sniffer Pool</div>
-            <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);">Select any title/author text on the left to auto-sniff BibTeX below!</div>
+          <div class="is-f187c2d">
+            <div class="is-e3ec02a">Document ${poolIdx + 1} of ${effectivePool.length} in Sniffer Pool</div>
+            <div class="is-775ec20">Select any title/author text on the left to auto-sniff BibTeX below!</div>
           </div>
           <span class="aug-spacer"></span>
           ${renderToolbarButtonHtml({
@@ -174,7 +183,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
           })}
         </div>
 
-        <div class="aug-toolbar-right" style="gap:8px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
+        <div class="is-5e98d40 aug-toolbar-right">
           <label><input type="checkbox" id="snf-f-missing" ${st.poolMissing ? 'checked' : ''} /> Missing</label>
           <label><input type="checkbox" id="snf-f-valid" ${st.poolValidated ? 'checked' : ''} /> Populated</label>
           <label><input type="checkbox" id="snf-f-skip" ${st.poolSkipped ? 'checked' : ''} /> Skipped (#)</label>
@@ -183,38 +192,38 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
       </div>
 
       <!-- Upper Half: PDF Header/Text Selector with Surname Goodness-of-Fit Highlights (Left) | Green BibTeX Editor (Right) -->
-      <div style="flex:1.15;min-height:0;display:grid;grid-template-columns:1.1fr 0.9fr;border-bottom:2px solid var(--q-veryverydark);overflow:hidden;" id="snf-focus-zone" tabindex="0">
+      <div class="is-df5cc8e" id="snf-focus-zone" tabindex="0">
         <!-- Upper-Left: PDF Page + Selectable Text (Selecting text auto-queries Sniffer!) -->
-        <div style="display:flex;flex-direction:column;border-right:1px solid var(--q-veryverydark);overflow:hidden;background:var(--q-base);">
-          <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 8px;background:var(--q-light);border-bottom:1px solid var(--q-verydark);font-size:max(11px, calc(11px * var(--q-fs, 1)));">
-            <span><strong>Step 1:</strong> Select title/author text to query · <span style="background:#fecdd3;padding:0 4px;border-radius:2px;color:#4c0519;">Author Surnames</span> highlight when BibTeX matches!</span>
-            <span style="display:inline-flex;gap:4px;align-items:center;flex:0 0 auto;white-space:nowrap;">
-              <button class="aug-small-btn" id="snf-pg-prev">◀</button>
-              <span style="white-space:nowrap;">p.&nbsp;${st.pdfPage}</span>
-              <button class="aug-small-btn" id="snf-pg-next">▶</button>
+        <div class="is-4f6e92a">
+          <div class="is-df54b14">
+            <span><strong>Step 1:</strong> Select title/author text to query · <span class="is-e3ff45f">Author Surnames</span> highlight when BibTeX matches!</span>
+            <span class="is-000f955">
+              <button class="aug-small-btn" id="snf-pg-prev" aria-label="Previous page" title="Previous page">◀</button>
+              <span class="is-86abdab">p.&nbsp;${st.pdfPage}</span>
+              <button class="aug-small-btn" id="snf-pg-next" aria-label="Next page" title="Next page">▶</button>
             </span>
           </div>
-          <div class="snf-page-and-text" style="flex:1;overflow:auto;padding:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px;align-items:start;">
-            <canvas id="snf-pdf-canvas" class="snf-pdf-canvas" style="background:#fff;border:1px solid #64748b;max-width:100%;height:auto;box-shadow:0 2px 6px rgba(0,0,0,0.18);"></canvas>
-            <div id="snf-selectable-text" class="qiqqa-selectable" style="min-width:0;overflow-wrap:anywhere;padding:10px;background:var(--q-surface);border:1px solid var(--q-veryverydark);line-height:1.55;font-size:max(12.5px, calc(12.5px * var(--q-fs, 1)));">
-              <div style="font-size:15px;font-weight:700;margin-bottom:4px;">${highlightGoodnessOfFitHtml(doc.title, doc)}</div>
-              <div style="color:var(--q-link);margin-bottom:6px;">${highlightGoodnessOfFitHtml(doc.authors_display, doc)} (${doc.year ? `<span style="background:#fef08a;padding:0 3px;border-radius:2px;color:#713f12;">${doc.year}</span>` : 'n.d.'}) — <em>${escapeHtml(doc.venue)}</em></div>
-              ${doc.doi ? `<div style="font-family:Consolas,monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));margin-bottom:6px;">DOI: ${escapeHtml(doc.doi)}</div>` : ''}
-              <p style="margin:0;">${highlightGoodnessOfFitHtml(doc.abstract_text, doc)}</p>
+          <div class="is-8df7fb1 snf-page-and-text">
+            <canvas id="snf-pdf-canvas" class="is-16fe636 snf-pdf-canvas"></canvas>
+            <div id="snf-selectable-text" class="is-a0bd138 qiqqa-selectable">
+              <div class="is-df12ea9">${highlightGoodnessOfFitHtml(doc.title, doc)}</div>
+              <div class="is-a14d158">${highlightGoodnessOfFitHtml(doc.authors_display, doc)} (${doc.year ? `<span class="is-c2167a0">${doc.year}</span>` : 'n.d.'}) — <em>${escapeHtml(doc.venue)}</em></div>
+              ${doc.doi ? `<div class="is-2f8208f">DOI: ${escapeHtml(doc.doi)}</div>` : ''}
+              <p class="is-1169661">${highlightGoodnessOfFitHtml(doc.abstract_text, doc)}</p>
             </div>
           </div>
         </div>
 
         <!-- Upper-Right: Goodness-of-Fit Green BibTeXEditorControl -->
-        <div style="display:flex;flex-direction:column;overflow:auto;padding:8px;background:var(--q-surface);">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-bottom:4px;">
-            <strong style="white-space:nowrap;">Step 2: BibTeX ${bibComplete ? '✓ complete' : '· fields missing'}</strong>
+        <div class="is-d259657">
+          <div class="is-4ec05c6">
+            <strong class="is-86abdab">Step 2: BibTeX ${bibComplete ? '✓ complete' : '· fields missing'}</strong>
             <button class="aug-small-btn" id="snf-toggle-raw">${st.rawMode ? 'Switch to Form Grid' : '⇄ Raw BibTeX'}</button>
           </div>
-          <div class="bibtex-editor-box ${bibComplete ? '' : 'missing'}" style="flex:1;display:flex;flex-direction:column;">
+          <div class="is-ab3f1e3 bibtex-editor-box ${bibComplete ? '' : 'missing'}">
             ${
               st.rawMode
-                ? `<textarea id="snf-raw-bib" spellcheck="false" style="flex:1;width:100%;font-family:Consolas,monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));background:transparent;color:var(--q-text);border:none;resize:none;">${escapeHtml(rawBib)}</textarea>`
+                ? `<textarea id="snf-raw-bib" spellcheck="false" class="is-5ceb26f">${escapeHtml(rawBib)}</textarea>`
                 : `
               <div class="bibtex-grid-row"><label for="snf-f-key"><strong>CiteKey</strong></label><input id="snf-f-key" value="${escapeHtml(doc.citekey)}" /></div>
               <div class="bibtex-grid-row"><label for="snf-f-title"><strong>Title</strong></label><input id="snf-f-title" value="${escapeHtml(doc.title)}" /></div>
@@ -228,30 +237,30 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
       </div>
 
       <!-- Bottom Half: Live Crossref / OpenAlex / DOI Scholarly BibTeX Search & 1-Click Import -->
-      <div style="flex:0.95;min-height:0;display:flex;flex-direction:column;background:var(--q-verylight);overflow:hidden;">
-        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;background:var(--q-base);border-bottom:1px solid var(--q-veryverydark);">
-          <strong style="white-space:nowrap;">Crossref search:</strong>
-          <input id="snf-query-input" type="text" aria-label="Crossref search terms" value="${escapeHtml(st.query)}" style="flex:1 1 220px;min-width:0;padding:4px 7px;border:1px solid var(--q-veryverydark);background:var(--q-surface);" placeholder="Title, authors, DOI, or arXiv ID..." />
-          <button class="aug-small-btn primary" id="snf-run-search" style="flex-shrink:0;">${st.loading ? 'Searching Crossref…' : 'Search Crossref'}</button>
-          <button class="aug-small-btn" id="snf-enrich-doi" style="flex-shrink:0;" title="Run Rust TLS Crossref/OpenAlex/S2/arXiv identifier resolver">Resolve Exact DOI/arXiv</button>
+      <div class="is-1da754b">
+        <div class="is-07373b3">
+          <strong class="is-86abdab">Crossref search:</strong>
+          <input id="snf-query-input" type="text" aria-label="Crossref search terms" value="${escapeHtml(st.query)}" class="is-b1d899f" placeholder="Title, authors, DOI, or arXiv ID..." />
+          <button class="is-6ee0661 aug-small-btn primary" id="snf-run-search">${st.loading ? 'Searching Crossref…' : 'Search Crossref'}</button>
+          <button class="is-6ee0661 aug-small-btn" id="snf-enrich-doi" title="Run Rust TLS Crossref/OpenAlex/S2/arXiv identifier resolver">Resolve Exact DOI/arXiv</button>
         </div>
 
-        <div style="flex:1;overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:6px;">
+        <div class="is-3deebe9">
           ${
             st.candidates.length === 0
-              ? `<div style="padding:18px;text-align:center;color:var(--q-muted);">
+              ? `<div class="is-1da94c8">
                   Click <strong>Search Crossref</strong> (or select text on the PDF above) to fetch live BibTeX candidates for <em>${escapeHtml(doc.title)}</em>.
                 </div>`
               : st.candidates
                   .map(
                     (c, idx) => `
-                <div style="display:grid;grid-template-columns:1fr auto;gap:10px;padding:8px 10px;border:1px solid var(--q-veryverydark);background:var(--q-surface);align-items:start;">
+                <div class="is-1fef72b">
                   <div>
-                    <div style="font-weight:700;font-size:12.5px;">${escapeHtml(c.title)} (${c.year ?? 'n.d.'}) <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));color:var(--q-link);">[${escapeHtml(c.source)}]</span></div>
-                    <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);margin-bottom:4px;">${escapeHtml(c.authors)} — <em>${escapeHtml(c.venue)}</em> ${c.doi ? `· DOI: ${escapeHtml(c.doi)}` : ''}</div>
-                    <pre style="margin:0;padding:5px;background:var(--q-light);border:1px solid var(--q-verydark);font-size:max(11px, calc(10.5px * var(--q-fs, 1)));white-space:pre-wrap;">${escapeHtml(c.bibtex)}</pre>
+                    <div class="is-30e789c">${escapeHtml(c.title)} (${c.year ?? 'n.d.'}) <span class="is-e62a7e1">[${escapeHtml(c.source)}]</span></div>
+                    <div class="is-c09e3f6">${escapeHtml(c.authors)} — <em>${escapeHtml(c.venue)}</em> ${c.doi ? `· DOI: ${escapeHtml(c.doi)}` : ''}</div>
+                    <pre class="is-70f8721">${escapeHtml(c.bibtex)}</pre>
                   </div>
-                  <button class="aug-small-btn primary" data-snf-import="${idx}" style="padding:6px 10px;">Import into BibTeX ↑</button>
+                  <button class="is-7aab68d aug-small-btn primary" data-snf-import="${idx}">Import into BibTeX ↑</button>
                 </div>`
                   )
                   .join('')
@@ -479,7 +488,6 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
 
 // Qiqqa Exhibit image020 #7: Highlight matched author surnames in warm coral/amber on PDF preview!
 function highlightGoodnessOfFitHtml(raw: string, doc: DocRecord): string {
-  let html = escapeHtml(raw);
   const surnames = doc.authors_display
     .split(/;| and /i)
     .map((part) => {
@@ -488,16 +496,19 @@ function highlightGoodnessOfFitHtml(raw: string, doc: DocRecord): string {
       return trimmed.includes(',') ? trimmed.split(',')[0].trim() : trimmed.split(/\s+/).pop() || '';
     })
     .filter((s) => s.length >= 2);
+  if (!surnames.length) return escapeHtml(raw);
 
+  // Match on the raw text and escape each piece, so a surname can never match inside an
+  // entity or inside markup added for an earlier surname.
   const palette = ['#fecdd3', '#fde68a', '#bae6fd', '#bbf7d0'];
-  surnames.forEach((surname, idx) => {
-    const safe = escapeHtml(surname).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (!safe) return;
-    const col = palette[idx % palette.length];
-    html = html.replace(
-      new RegExp(`\\b(${safe})\\b`, 'gi'),
-      `<span style="background:${col};padding:0 3px;border-radius:2px;color:#0f172a;font-weight:600;">$1</span>`
-    );
-  });
-  return html;
+  const lower = surnames.map((s) => s.toLowerCase());
+  const pattern = surnames.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  return raw
+    .split(new RegExp(`\\b(${pattern})\\b`, 'i'))
+    .map((part, i) => {
+      if (i % 2 === 0) return escapeHtml(part);
+      const col = palette[Math.max(0, lower.indexOf(part.toLowerCase())) % palette.length];
+      return `<span style="background:${col};padding:0 3px;border-radius:2px;color:#0f172a;font-weight:600;">${escapeHtml(part)}</span>`;
+    })
+    .join('');
 }

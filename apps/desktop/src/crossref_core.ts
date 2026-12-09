@@ -11,7 +11,7 @@ export interface ScholarlySniffCandidate {
   source: string;
 }
 
-const CROSSREF_TYPE_TO_BIBTEX: Record<string, string> = {
+export const CROSSREF_TYPE_TO_BIBTEX: Record<string, string> = {
   'journal-article': 'article',
   'proceedings-article': 'inproceedings',
   'book-chapter': 'incollection',

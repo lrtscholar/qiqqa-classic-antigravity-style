@@ -1,6 +1,7 @@
 // Interactive Local Citation Network (petgraph PageRank + Leiden communities + co-citation +
 // bibliographic coupling) & Real Rust Expedition c-TF-IDF + YAKE AutoTags Renderers.
 
+import { escapeHtml } from './html_util';
 import type { CitationNetworkDto, DocRecord, ExpeditionDto } from './bridge';
 import type { AutoTagRuleState } from './settings';
 
@@ -14,13 +15,6 @@ const COMMUNITY_PALETTE = [
   '#be123c',
 ];
 
-function escapeHtml(s: string): string {
-  return s
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
 
 export interface RenderedGraphNode {
   work_key: string;
@@ -209,17 +203,17 @@ export function renderLiveExpeditionHtml(
     ? liveExpedition.themes
         .map(
           (t, i) => `
-        <div class="portal-figure-card" style="margin:0;">
-          <div style="font-family:var(--font-mono);font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--accent-primary);margin-bottom:4px;">
+        <div class="is-1169661 portal-figure-card">
+          <div class="is-bdcedc4">
             RUST c-TF-IDF CLUSTER #${i + 1} · ${t.doc_indices.length} DOCS
           </div>
-          <div style="font-family:var(--font-serif);font-size:15.5px;font-weight:600;margin-bottom:8px;">
+          <div class="is-9619132">
             ${escapeHtml(t.label || `Theme ${i + 1}`)}
           </div>
-          <div style="margin-bottom:10px;">
+          <div class="is-761d3ad">
             ${t.top_terms.map(([kw]) => `<span class="tag-pill auto">✦ ${escapeHtml(kw)}</span>`).join('')}
           </div>
-          <div style="font-size:12px;color:var(--ink-secondary);display:flex;flex-direction:column;gap:4px;">
+          <div class="is-1b74cd8">
             ${t.doc_indices
               .slice(0, 5)
               .map((docIdx) => {
@@ -234,9 +228,9 @@ export function renderLiveExpeditionHtml(
         </div>`
         )
         .join('')
-    : `<div class="portal-figure-card" style="margin:0;grid-column:1 / -1;" data-expedition-empty>
-        <div style="font-family:var(--font-serif);font-size:15px;font-weight:600;margin-bottom:6px;">No themes computed yet</div>
-        <div style="font-size:12.5px;color:var(--ink-secondary);line-height:1.5;">
+    : `<div class="is-6e7c0b9 portal-figure-card" data-expedition-empty>
+        <div class="is-c2a4a6b">No themes computed yet</div>
+        <div class="is-8c79ed1">
           ${
             docs.length === 0
               ? 'Add papers to this library, then press <strong>Recompute Themes &amp; YAKE AutoTags</strong>.'
@@ -247,50 +241,50 @@ export function renderLiveExpeditionHtml(
 
   return `
     <div class="split-library">
-      <div class="pane" style="padding:18px 22px;">
-        <div class="inspector-section" style="padding:0 0 14px;border-bottom:1px solid var(--border-hairline);">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-            <h4 style="margin:0;">Expedition Topic Themes (Spherical K-Means + c-TF-IDF · Zero Cloud LLMs)</h4>
+      <div class="is-6f3d7fe pane">
+        <div class="is-2060f72 inspector-section">
+          <div class="is-ba5de79">
+            <h4 class="is-1169661">Expedition Topic Themes (Spherical K-Means + c-TF-IDF · Zero Cloud LLMs)</h4>
             <button class="btn btn-primary" id="btn-run-expedition-rust">Recompute Themes &amp; YAKE AutoTags</button>
           </div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;">
+          <div class="is-77aacd0">
             ${cardsHtml}
           </div>
         </div>
       </div>
 
-      <div class="pane" style="background:var(--bg-surface);">
+      <div class="is-ca7d50c pane">
         <div class="inspector-section">
           <h4>AutoTags Whitelist (Always Promote)</h4>
-          <p style="margin:0 0 8px;font-size:12px;color:var(--ink-muted);">
+          <p class="is-0d8b489">
             Classic Qiqqa AutoTags upgraded with YAKE statistical extraction + deterministic domain whitelists.
           </p>
-          <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">
+          <div class="is-a6f47a8">
             ${rules.whitelist
               .map(
                 (w) =>
-                  `<span class="tag-pill" style="background:var(--accent-success-soft);color:var(--accent-success);">+ ${escapeHtml(w)}</span>`
+                  `<span class="is-3b24baa tag-pill">+ ${escapeHtml(w)}</span>`
               )
               .join('')}
           </div>
-          <div style="display:flex;gap:6px;">
-            <input id="input-whitelist-term" class="search-input" style="border:1px solid var(--border-hairline);padding:5px 8px;border-radius:4px;" placeholder="Add whitelist keyword..." />
+          <div class="is-49cd092">
+            <input id="input-whitelist-term" class="is-dae59b7 search-input" placeholder="Add whitelist keyword..." />
             <button class="btn" id="btn-add-whitelist">Add</button>
           </div>
         </div>
 
         <div class="inspector-section">
           <h4>AutoTags Blacklist (Always Suppress)</h4>
-          <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">
+          <div class="is-a6f47a8">
             ${rules.blacklist
               .map(
                 (b) =>
-                  `<span class="tag-pill" style="text-decoration:line-through;opacity:0.75;">− ${escapeHtml(b)}</span>`
+                  `<span class="is-7b9f4ff tag-pill">− ${escapeHtml(b)}</span>`
               )
               .join('')}
           </div>
-          <div style="display:flex;gap:6px;">
-            <input id="input-blacklist-term" class="search-input" style="border:1px solid var(--border-hairline);padding:5px 8px;border-radius:4px;" placeholder="Suppress noisy term..." />
+          <div class="is-49cd092">
+            <input id="input-blacklist-term" class="is-dae59b7 search-input" placeholder="Suppress noisy term..." />
             <button class="btn" id="btn-add-blacklist">Suppress</button>
           </div>
         </div>
