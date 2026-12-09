@@ -22,6 +22,47 @@ impl StudioEngine {
         self.attach_bytes_to_vanilla_doc(doc_id, fname, &bytes)
     }
 
+    /// Attaches a PDF downloaded from an open-access link to a reference record. The bytes must
+    /// be a PDF within the captured-PDF size cap; anything else is refused before it is stored.
+    pub fn attach_downloaded_pdf(
+        &mut self,
+        doc_id: &str,
+        fname: &str,
+        bytes: &[u8],
+    ) -> Result<Document> {
+        if bytes.len() > crate::connector::MAX_CAPTURED_PDF
+            || !folio_citations::looks_like_pdf(bytes)
+        {
+            return Err(AppError::Citations(folio_citations::CitationError::Http(
+                "the download is not a PDF within the size limit".into(),
+            )));
+        }
+        // The download ran in the background: if the user attached a file by hand meanwhile,
+        // that file wins and the download is dropped.
+        let current = self
+            .store()
+            .get_document(doc_id)?
+            .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
+        if current.content_blake3.is_some() || current.doc_kind != DocKind::Vanilla {
+            return Err(AppError::Citations(folio_citations::CitationError::Http(
+                "a file is already attached; the open-access PDF was not attached".into(),
+            )));
+        }
+        // Always stored as a PDF, whatever name the caller passed.
+        let stem = fname
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("")
+            .trim_end_matches(".pdf")
+            .trim_end_matches(".PDF");
+        let stem = if stem.trim().is_empty() {
+            "open-access"
+        } else {
+            stem
+        };
+        self.attach_bytes_to_vanilla_doc(doc_id, &format!("{stem}.pdf"), bytes)
+    }
+
     /// Like [`Self::attach_file_to_vanilla_doc`], for file bytes already in memory (for example a
     /// PDF the browser extension downloaded with the user's own publisher session).
     pub(crate) fn attach_bytes_to_vanilla_doc(
