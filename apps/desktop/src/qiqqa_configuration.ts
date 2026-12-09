@@ -127,7 +127,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
             <div style="font-size:18px;font-weight:700;color:var(--q-link);">Qiqqa Configuration (Shift+F1)</div>
             <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Preferences for toolbars, themes, sync, importers and optional on-device model packs</div>
           </div>
-          <span class="qiqqa-logo-sub" style="flex:0 1 300px;text-align:right;">v1.1.0 · no cloud services unless you choose to sync or look something up online</span>
+          <span class="qiqqa-logo-sub" style="flex:0 1 300px;text-align:right;">v2.0.0 · no cloud services unless you choose to sync or look something up online</span>
         </div>
 
         ${section(
