@@ -81,10 +81,12 @@ fn is_public_v4(v4: Ipv4Addr) -> bool {
 /// name, a usual web port, and (for an IP literal) a public address. DNS is checked separately.
 pub fn parse_public_url(url: &str) -> Result<PublicUrl> {
     let url = url.trim();
-    let (scheme, rest, default_port) = if let Some(r) = url.strip_prefix("https://") {
-        ("https", r, 443)
-    } else if let Some(r) = url.strip_prefix("http://") {
-        ("http", r, 80)
+    // Schemes are case-insensitive ("HTTPS://" is https).
+    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+    let (scheme, rest, default_port) = if lower.starts_with("https://") {
+        ("https", &url[8..], 443)
+    } else if lower.starts_with("http://") {
+        ("http", &url[7..], 80)
     } else {
         return Err(http_err(
             "refused: only http and https links can be downloaded",
@@ -148,7 +150,8 @@ pub fn parse_public_url(url: &str) -> Result<PublicUrl> {
         format!("{scheme}://{host}")
     };
     Ok(PublicUrl {
-        url: url.to_string(),
+        // The scheme is written in lower case, so later checks compare like with like.
+        url: format!("{scheme}://{rest}"),
         host,
         port,
         origin,
@@ -159,8 +162,14 @@ pub fn parse_public_url(url: &str) -> Result<PublicUrl> {
 /// Resolves a redirect `location` against the current URL (absolute, scheme-relative or a path).
 pub fn resolve_redirect(current: &PublicUrl, location: &str) -> Result<String> {
     let loc = location.trim();
-    if loc.starts_with("https://") || loc.starts_with("http://") {
+    let head = loc.get(..8).unwrap_or(loc).to_ascii_lowercase();
+    if head.starts_with("https://") || head.starts_with("http://") {
         return Ok(loc.to_string());
+    }
+    if loc.starts_with('?') {
+        // Same path, new query.
+        let path = current.path.split(['?', '#']).next().unwrap_or("");
+        return Ok(format!("{}{path}{loc}", current.origin));
     }
     if let Some(r) = loc.strip_prefix("//") {
         let scheme = current.origin.split("://").next().unwrap_or("https");
@@ -252,15 +261,21 @@ fn describe_ureq_error(e: &ureq::Error) -> String {
     }
 }
 
+/// The whole download, every redirect included, must finish within this time.
+const OA_PDF_DEADLINE: std::time::Duration = std::time::Duration::from_secs(45);
+
 fn fetch_pdf_with(url: &str, resolver: impl Resolver) -> Result<Vec<u8>> {
+    fetch_pdf_within(url, resolver, OA_PDF_DEADLINE)
+}
+
+fn fetch_pdf_within(
+    url: &str,
+    resolver: impl Resolver,
+    limit: std::time::Duration,
+) -> Result<Vec<u8>> {
+    let deadline = std::time::Instant::now() + limit;
     let config = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(45)))
-        // The workspace builds ureq with native-tls only; the default (Rustls) panics on https.
-        .tls_config(
-            ureq::tls::TlsConfig::builder()
-                .provider(ureq::tls::TlsProvider::NativeTls)
-                .build(),
-        )
+        .tls_config(crate::native_tls())
         .user_agent(concat!("FolioStudio/", env!("CARGO_PKG_VERSION")))
         .max_redirects(0)
         // No proxy: through a proxy the proxy would resolve the host, and the public-address
@@ -270,8 +285,18 @@ fn fetch_pdf_with(url: &str, resolver: impl Resolver) -> Result<Vec<u8>> {
     let agent = ureq::Agent::with_parts(config, DefaultConnector::new(), resolver);
     let mut current = parse_public_url(url)?;
     for _ in 0..=OA_PDF_MAX_REDIRECTS {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(http_err(format!(
+                "the download took longer than {} s",
+                limit.as_secs()
+            )));
+        }
         let mut resp = agent
             .get(&current.url)
+            .config()
+            .timeout_global(Some(left))
+            .build()
             .header("Accept", "application/pdf,*/*;q=0.5")
             .call()
             .map_err(|e| http_err(describe_ureq_error(&e)))?;
@@ -392,6 +417,18 @@ mod tests {
             resolve_redirect(&cur, "v2.pdf").unwrap(),
             "https://repo.example.org/bitstream/1/v2.pdf"
         );
+        assert_eq!(
+            resolve_redirect(&cur, "?x=2").unwrap(),
+            "https://repo.example.org/bitstream/1/paper.pdf?x=2"
+        );
+        let up = resolve_redirect(&cur, "HTTPS://Cdn.Example.net/p.pdf").unwrap();
+        let parsed = parse_public_url(&up).unwrap();
+        assert_eq!(parsed.host, "cdn.example.net");
+        assert!(parsed.url.starts_with("https://"), "{}", parsed.url);
+        let down =
+            parse_public_url(&resolve_redirect(&cur, "HTTP://cdn.example.net/p.pdf").unwrap())
+                .unwrap();
+        assert!(check_no_downgrade(&cur, &down).is_err());
         // A redirect into the local network is refused when the next hop is parsed.
         let next = resolve_redirect(&cur, "http://192.168.0.10/admin").unwrap();
         assert!(parse_public_url(&next).is_err());
@@ -520,6 +557,27 @@ mod tests {
         });
         assert!(r.is_ok(), "https request panicked");
         assert!(r.unwrap().is_err());
+    }
+
+    #[test]
+    fn one_deadline_covers_every_redirect() {
+        // Each hop answers slowly; together they pass the limit, so the fetch stops.
+        let addr = serve(|path| {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            match path {
+                "/a" => http("302 Found", "Location: /b\r\n", b""),
+                "/b" => http("302 Found", "Location: /c\r\n", b""),
+                _ => http("200 OK", "", b"%PDF-1.7\n"),
+            }
+        });
+        let e = fetch_pdf_within(
+            "http://pdf.example.org:8080/a",
+            FixedResolver(addr),
+            std::time::Duration::from_millis(700),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("took longer") || e.contains("too long"), "{e}");
     }
 
     #[test]

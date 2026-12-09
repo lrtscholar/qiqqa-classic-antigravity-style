@@ -255,17 +255,7 @@ where
     let part_path = models_dir.join(format!("{}.part", pack.filename));
     let final_path = models_dir.join(&pack.filename);
 
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(300)))
-        // The workspace builds ureq with native-tls only; the default (Rustls) panics on https.
-        .tls_config(
-            ureq::tls::TlsConfig::builder()
-                .provider(ureq::tls::TlsProvider::NativeTls)
-                .build(),
-        )
-        .user_agent("FolioStudio/0.1 ModelPackManager")
-        .build()
-        .into();
+    let agent = pack_agent();
 
     let mut resp = agent
         .get(url)
@@ -325,5 +315,47 @@ pub fn uninstall_model_pack(models_dir: &Path, pack: &ModelPackManifest) -> Resu
         Ok(true)
     } else {
         Ok(false)
+    }
+}
+
+/// The HTTP agent for model downloads. The workspace builds ureq with native-tls only; its
+/// default provider (Rustls) is not compiled in and would panic on the first https request.
+fn pack_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(300)))
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                .build(),
+        )
+        .user_agent("FolioStudio/0.1 ModelPackManager")
+        .build()
+        .into()
+}
+
+#[cfg(test)]
+mod tls_tests {
+    #[test]
+    fn https_downloads_use_the_built_in_tls_provider_and_fail_cleanly() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for mut c in listener.incoming().flatten() {
+                let mut b = [0u8; 1024];
+                let _ = c.read(&mut b);
+                let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+            }
+        });
+        let r = std::panic::catch_unwind(|| {
+            super::pack_agent()
+                .get(format!("https://{addr}/m.onnx"))
+                .call()
+        });
+        assert!(r.is_ok(), "https request panicked");
+        assert!(
+            r.unwrap().is_err(),
+            "a plain-text server cannot complete a TLS handshake"
+        );
     }
 }

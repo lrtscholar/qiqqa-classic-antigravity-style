@@ -5,12 +5,7 @@ use super::*;
 fn scholarly_http_agent() -> ureq::Agent {
     let cfg = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(12)))
-        // The workspace builds ureq with native-tls only; the default (Rustls) panics on https.
-        .tls_config(
-            ureq::tls::TlsConfig::builder()
-                .provider(ureq::tls::TlsProvider::NativeTls)
-                .build(),
-        )
+        .tls_config(crate::native_tls())
         .user_agent(concat!("FolioStudio/", env!("CARGO_PKG_VERSION")))
         .build();
     cfg.into()
@@ -80,12 +75,7 @@ pub fn fetch_open_scholarly_text(url: &str, accept: Option<&str>) -> Result<Stri
     // where doi.org points, and that must not reach other hosts or the local network.
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(12)))
-        // The workspace builds ureq with native-tls only; the default (Rustls) panics on https.
-        .tls_config(
-            ureq::tls::TlsConfig::builder()
-                .provider(ureq::tls::TlsProvider::NativeTls)
-                .build(),
-        )
+        .tls_config(crate::native_tls())
         .user_agent(concat!("FolioStudio/", env!("CARGO_PKG_VERSION")))
         .max_redirects(0)
         .build()
@@ -230,4 +220,28 @@ pub fn enrich_reference_online(identifier: &str) -> Result<(ScholarlyReference, 
     }
     let (r, refs, _cits) = fetch_semantic_scholar_by_doi(trimmed)?;
     Ok((r, refs))
+}
+
+#[cfg(test)]
+mod tls_tests {
+    #[test]
+    fn scholarly_https_uses_the_built_in_tls_provider_and_fails_cleanly() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for mut c in listener.incoming().flatten() {
+                let mut b = [0u8; 1024];
+                let _ = c.read(&mut b);
+                let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+            }
+        });
+        let r = std::panic::catch_unwind(|| {
+            super::scholarly_http_agent()
+                .get(format!("https://{addr}/works"))
+                .call()
+        });
+        assert!(r.is_ok(), "https request panicked");
+        assert!(r.unwrap().is_err());
+    }
 }

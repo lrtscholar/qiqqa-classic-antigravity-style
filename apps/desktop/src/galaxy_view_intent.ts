@@ -72,7 +72,7 @@ export function wireIntentSuggestion(card: HTMLElement, docs: DocRecord[], onToa
       if (relSel && relSel.value === relAtStart) relSel.value = relation;
       show(html`<div class="lc-intent-box">
         <div><strong class="lc-intent-badge lc-intent-${s.intent}">${s.intent}</strong> ${describeSuggestion(s).replace(/^Suggested: \w+ /, '')}</div>
-        <blockquote class="lc-intent-quote">${s.evidence}</blockquote>
+        <blockquote class="lc-intent-quote" tabindex="0">${s.evidence}</blockquote>
       </div>`);
     } catch (err) {
       pending = null;

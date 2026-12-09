@@ -16,6 +16,14 @@ mod bibtex;
 mod interchange;
 mod journal_feed;
 mod lint;
+/// TLS settings for every HTTP agent here. The workspace builds ureq with native-tls only; its
+/// default provider (Rustls) is not compiled in and would panic on the first https request.
+pub fn native_tls() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::NativeTls)
+        .build()
+}
+
 mod oa_pdf;
 mod online;
 mod sources;

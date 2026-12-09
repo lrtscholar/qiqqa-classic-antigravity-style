@@ -96,7 +96,10 @@ async function addNew(work: JournalWorkItemDto, doi: string | null, opts: { quie
       portals: [],
     });
     const saved = await saveBrowserLibraryNow();
-    if (!saved.saved) browserNote = `, but NOT saved in this browser (${saved.reason}); it will be gone when this tab closes`;
+    if (!saved.saved) {
+      browserNote = `, but NOT saved in this browser (${saved.reason}); it will be gone when this tab closes`;
+      out.recordNotSaved = saved.reason || 'unknown reason';
+    }
   }
   state.selectedDocId = id;
   out.added = true;
@@ -153,6 +156,10 @@ async function attachInBrowser(docId: string, url: string): Promise<{ pdf: PdfOu
   if (!r.ok) return { pdf: 'failed', reason: r.reason };
   const doc = state.docs.find((d) => d.id === docId);
   if (!doc) return { pdf: 'failed', reason: 'the record was removed while the PDF downloaded' };
+  // The user may have attached a file by hand while this downloaded: theirs wins.
+  if (doc.doc_kind !== 'vanilla' || doc.localPdfBytes || doc.browserStoredPdf) {
+    return { pdf: 'failed', reason: 'a file was attached meanwhile; the open-access PDF was not attached' };
+  }
   doc.doc_kind = 'pdf';
   doc.localPdfBytes = r.bytes;
   doc.browserStoredPdf = false;
@@ -170,6 +177,7 @@ export async function importJournalWorksInTurn(works: JournalWorkItemDto[]): Pro
   const results = await runInTurn(
     works,
     (w) => addJournalWork(w, { quiet: true }),
+    (_w, err) => ({ ...emptyOutcome(), reason: err instanceof Error ? err.message : String(err) }),
     (i, w) => setToast(`Adding ${i + 1} of ${works.length}: "${short(w.title)}"…`)
   );
   setToast(describeBatch(results));

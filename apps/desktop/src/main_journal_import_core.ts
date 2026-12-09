@@ -12,6 +12,8 @@ export interface JournalAddOutcome {
   busy: boolean;
   pdf: PdfOutcome;
   reason: string;
+  /** Browser build: why the added record could NOT be saved (it is gone when the tab closes). */
+  recordNotSaved?: string;
 }
 
 export const emptyOutcome = (): JournalAddOutcome => ({ added: false, existed: false, busy: false, pdf: 'none', reason: '' });
@@ -42,12 +44,24 @@ export function makeInFlightGuard() {
   };
 }
 
-/** Adds items strictly one after another (the next starts when the previous settled). */
-export async function runInTurn<W, R>(items: W[], addOne: (item: W, index: number) => Promise<R>, onProgress?: (index: number, item: W) => void): Promise<R[]> {
+/**
+ * Adds items strictly one after another (the next starts when the previous settled). A throw
+ * for one item becomes that item's result via `onError`; the rest of the batch still runs.
+ */
+export async function runInTurn<W, R>(
+  items: W[],
+  addOne: (item: W, index: number) => Promise<R>,
+  onError: (item: W, err: unknown) => R,
+  onProgress?: (index: number, item: W) => void
+): Promise<R[]> {
   const out: R[] = [];
   for (let i = 0; i < items.length; i++) {
     onProgress?.(i, items[i]);
-    out.push(await addOne(items[i], i));
+    try {
+      out.push(await addOne(items[i], i));
+    } catch (err) {
+      out.push(onError(items[i], err));
+    }
   }
   return out;
 }
@@ -62,14 +76,22 @@ export function describeBatch(results: JournalAddOutcome[]): string {
   const pdfs = results.filter((r) => r.pdf !== 'none');
   const attached = pdfs.filter((r) => r.pdf === 'attached').length;
   const missed = pdfs.filter((r) => r.pdf !== 'attached');
+  const notSavedPdf = pdfs.filter((r) => r.pdf === 'not-saved').length;
+  const unsaved = results.filter((r) => r.added && !r.existed && r.recordNotSaved);
   const parts = [`Added ${n(added, 'article')} to the library`];
+  if (unsaved.length) {
+    parts.push(`${unsaved.length} of them NOT saved in this browser (${unsaved[0].recordNotSaved}); they will be gone when this tab closes`);
+  }
   if (existed) parts.push(`${existed} already there`);
   if (busy) parts.push(`${busy} still being added by an earlier click`);
   if (failed.length) parts.push(`${failed.length} could NOT be added (${failed[0].reason || 'unknown reason'})`);
   if (pdfs.length) {
     parts.push(
       `open-access PDFs: ${attached} of ${pdfs.length} attached` +
-        (missed.length ? `; ${missed.length} not (first reason: ${missed[0].reason}), their links are kept in the records` : '')
+        (notSavedPdf ? `; ${notSavedPdf} downloaded but NOT saved in this browser` : '') +
+        (missed.length > notSavedPdf
+          ? `; ${missed.length - notSavedPdf} not attached (first reason: ${missed.find((r) => r.pdf !== 'not-saved')?.reason}), their links are kept in the records`
+          : '')
     );
   }
   return `${parts.join('; ')}.`;

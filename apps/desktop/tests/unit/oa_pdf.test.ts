@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { downloadOaPdfInBrowser, looksLikePdf, MAX_OA_PDF_BYTES, oaPdfFileName } from '../../src/oa_pdf';
+import { downloadOaPdfInBrowser, isLocalNetworkUrl, looksLikePdf, MAX_OA_PDF_BYTES, oaPdfFileName } from '../../src/oa_pdf';
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const respond = (body: BodyInit | null, init: ResponseInit = {}) => (async () => new Response(body, init)) as unknown as typeof fetch;
@@ -64,4 +64,18 @@ test('a slow host times out with a reason', async () => {
   const r = await downloadOaPdfInBrowser('https://slow.example.org/a.pdf', hang, 30);
   assert.equal(r.ok, false);
   assert.match(!r.ok ? r.reason : '', /longer than/);
+});
+
+test('the browser never fetches links on this computer or the local network', async () => {
+  for (const url of ['http://localhost/a.pdf', 'http://printer.local/a.pdf', 'http://10.0.0.5/a.pdf', 'http://192.168.1.1/a.pdf', 'http://127.0.0.1:8080/a.pdf', 'http://[::1]/a.pdf', 'http://[fd00::1]/a.pdf', 'http://intranet/a.pdf', 'http://169.254.169.254/latest']) {
+    assert.ok(isLocalNetworkUrl(url), url);
+    let called = false;
+    const r = await downloadOaPdfInBrowser(url, (async () => {
+      called = true;
+      throw new Error('should not fetch');
+    }) as unknown as typeof fetch);
+    assert.equal(called, false, url);
+    assert.ok(!r.ok && /local network/.test(r.reason), url);
+  }
+  for (const url of ['https://arxiv.org/pdf/2101.00001', 'https://8.8.8.8/x.pdf', 'https://[2606:4700::1111]/x.pdf']) assert.ok(!isLocalNetworkUrl(url), url);
 });

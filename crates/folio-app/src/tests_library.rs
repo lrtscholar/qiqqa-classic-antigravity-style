@@ -563,4 +563,19 @@ fn a_downloaded_open_access_file_is_attached_only_when_it_is_a_pdf() {
         still.title, "Open Paper",
         "the record is kept when the file is refused"
     );
+
+    // A file the user attached by hand while the download ran is never replaced.
+    let mine = b"%PDF-1.7\n% the user's own copy\n%%EOF\n";
+    let attached = engine
+        .attach_bytes_to_vanilla_doc(&doc.id, "mine.pdf", mine)
+        .unwrap();
+    let hash = attached.content_blake3.clone();
+    assert!(hash.is_some());
+    let e = engine
+        .attach_downloaded_pdf(&doc.id, "open.pdf", b"%PDF-1.7\n% downloaded\n%%EOF\n")
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("a file is already attached"), "{e}");
+    let after = engine.store().get_document(&doc.id).unwrap().unwrap();
+    assert_eq!(after.content_blake3, hash, "the user's file stays attached");
 }

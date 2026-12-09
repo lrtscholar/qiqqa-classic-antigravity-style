@@ -26,6 +26,32 @@ export function oaPdfFileName(citekey: string): string {
   return `${base || 'open-access'}.pdf`;
 }
 
+/**
+ * True for links that point at this computer or the local network (localhost, .local names,
+ * private and link-local IP literals). The page never fetches those: an article link should be
+ * a public site, and a crafted one must not probe the user's network.
+ */
+export function isLocalNetworkUrl(href: string): boolean {
+  let host: string;
+  try {
+    host = new URL(href).hostname.toLowerCase().replace(/\.$/, '');
+  } catch {
+    return true;
+  }
+  if (host.startsWith('[')) host = host.slice(1, -1);
+  if (host === 'localhost' || /\.(localhost|local|internal|lan|home\.arpa|intranet)$/.test(host)) return true;
+  if (!host.includes('.') && !host.includes(':')) return true;
+  const v4 = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+  }
+  if (host.includes(':')) {
+    return host === '::' || host === '::1' || /^f[cd]/.test(host) || /^fe[89ab]/.test(host) || host.startsWith('::ffff:');
+  }
+  return false;
+}
+
 /** Reads a response body up to `cap` bytes; null when it is larger. */
 async function readCapped(resp: Response, cap: number): Promise<Uint8Array | null> {
   const declared = Number(resp.headers.get('content-length') ?? '');
@@ -63,6 +89,7 @@ async function readCapped(resp: Response, cap: number): Promise<Uint8Array | nul
 export async function downloadOaPdfInBrowser(url: string, fetchImpl: typeof fetch = fetch, timeoutMs = 45_000): Promise<OaPdfResult> {
   const href = externalHttpUrl(url);
   if (!href) return { ok: false, reason: 'the open-access link is not an http(s) address' };
+  if (isLocalNetworkUrl(href)) return { ok: false, reason: 'the open-access link points at this computer or the local network, so it was not fetched' };
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {

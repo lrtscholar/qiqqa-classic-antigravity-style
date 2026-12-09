@@ -41,6 +41,7 @@ test('batch adds run strictly one at a time, in order', async () => {
       running--;
       return w.toUpperCase();
     },
+    () => 'ERR',
     (i) => progress.push(i)
   );
   assert.equal(maxRunning, 1);
@@ -63,6 +64,29 @@ test('the batch summary counts every outcome and gives the first PDF reason', ()
   assert.match(line, /1 already there/);
   assert.match(line, /1 still being added by an earlier click/);
   assert.match(line, /1 could NOT be added \(the library is read-only\)/);
-  assert.match(line, /open-access PDFs: 1 of 2 attached; 1 not \(first reason: the link gave a web page, not a PDF\), their links are kept/);
+  assert.match(line, /open-access PDFs: 1 of 2 attached; 1 not attached \(first reason: the link gave a web page, not a PDF\), their links are kept/);
   assert.equal(describeBatch([o({ added: true })]), 'Added 1 article to the library.');
+});
+
+test('one failing item does not end the batch', async () => {
+  const out = await runInTurn(
+    ['a', 'b', 'c'],
+    async (w) => {
+      if (w === 'b') throw new Error('disk full');
+      return w;
+    },
+    (w, err) => `${w}: ${(err as Error).message}`
+  );
+  assert.deepEqual(out, ['a', 'b: disk full', 'c']);
+});
+
+test('the summary says when records or PDFs were not saved in this browser', () => {
+  const o = (p: Partial<JournalAddOutcome>): JournalAddOutcome => ({ ...emptyOutcome(), ...p });
+  const line = describeBatch([
+    o({ added: true, recordNotSaved: 'storage is full', pdf: 'not-saved', reason: 'storage is full' }),
+    o({ added: true, pdf: 'failed', reason: 'a file was attached meanwhile; the open-access PDF was not attached' }),
+    o({ added: true, pdf: 'attached' }),
+  ]);
+  assert.match(line, /Added 3 articles to the library; 1 of them NOT saved in this browser \(storage is full\); they will be gone when this tab closes/);
+  assert.match(line, /open-access PDFs: 1 of 3 attached; 1 downloaded but NOT saved in this browser; 1 not attached \(first reason: a file was attached meanwhile/);
 });

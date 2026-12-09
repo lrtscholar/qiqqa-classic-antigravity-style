@@ -37,6 +37,17 @@ impl StudioEngine {
                 "the download is not a PDF within the size limit".into(),
             )));
         }
+        // The download ran in the background: if the user attached a file by hand meanwhile,
+        // that file wins and the download is dropped.
+        let current = self
+            .store()
+            .get_document(doc_id)?
+            .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
+        if current.content_blake3.is_some() || current.doc_kind != DocKind::Vanilla {
+            return Err(AppError::Citations(folio_citations::CitationError::Http(
+                "a file is already attached; the open-access PDF was not attached".into(),
+            )));
+        }
         // Always stored as a PDF, whatever name the caller passed.
         let stem = fname
             .rsplit(['/', '\\'])
