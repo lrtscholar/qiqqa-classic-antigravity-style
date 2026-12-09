@@ -9,6 +9,7 @@ import {
   type ResearchFieldId,
 } from './journal_catalog';
 import { doiUrl } from './doi_url';
+import { sanitizeSavedAlerts, sanitizeView } from './journal_saved_views';
 
 /**
  * v1.1.0: the pool starts empty and is filled only with real records from Crossref (desktop: the
@@ -157,12 +158,32 @@ function loadSavedJournalState(): JournalAlertsPersistedState {
           .filter((x): x is ResearchFieldId => x !== 'ALL_FIELDS' && x !== 'saved_alerts')
       : def.subscribedFieldIds;
 
+    // The filters themselves are checked like a saved view, so a damaged value cannot throw while filtering.
+    const f = sanitizeView(
+      {
+        issn: parsed.selectedJournalIssn,
+        query: parsed.searchQuery,
+        rankFilter: parsed.rankFilter,
+        statusFilter: parsed.statusFilter,
+        yearMinFilter: parsed.yearMinFilter,
+        minCitationsFilter: parsed.minCitationsFilter,
+        sortBy: parsed.sortBy,
+      },
+      []
+    );
     return {
       ...def,
       ...parsed,
+      selectedJournalIssn: f.issn,
+      searchQuery: f.query,
+      rankFilter: f.rankFilter,
+      statusFilter: f.statusFilter,
+      yearMinFilter: f.yearMinFilter,
+      minCitationsFilter: f.minCitationsFilter,
+      sortBy: f.sortBy,
       activeFieldId: normalizeFieldId(parsed.activeFieldId as string | undefined),
       subscribedFieldIds: subIds.length > 0 ? Array.from(new Set(subIds)) : def.subscribedFieldIds,
-      savedAlerts: Array.isArray(parsed.savedAlerts) ? parsed.savedAlerts : def.savedAlerts,
+      savedAlerts: sanitizeSavedAlerts(parsed.savedAlerts, RESEARCH_FIELDS.map((f) => f.id)) ?? def.savedAlerts,
       watchedAuthors: Array.isArray(parsed.watchedAuthors)
         ? parsed.watchedAuthors
         : def.watchedAuthors,

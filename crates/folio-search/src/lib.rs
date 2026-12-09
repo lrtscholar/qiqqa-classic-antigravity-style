@@ -27,6 +27,16 @@ pub enum SearchError {
 
 pub type Result<T> = std::result::Result<T, SearchError>;
 
+/// An "access denied" from the file system: on Windows, a file another handle still holds.
+fn is_transient_lock(e: &SearchError) -> bool {
+    let io_kind = match e {
+        SearchError::Io(io) => Some(io.kind()),
+        SearchError::Tantivy(tantivy::TantivyError::IoError(io)) => Some(io.kind()),
+        _ => None,
+    };
+    io_kind == Some(std::io::ErrorKind::PermissionDenied)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexableChunk {
     pub chunk_id: String,
@@ -109,7 +119,24 @@ impl FullTextIndex {
         Ok(self.index.writer(heap_bytes.max(15_000_000))?)
     }
 
+    /// Adds or replaces chunks. On Windows a just-merged segment file can still be held open for a
+    /// moment (the reader's memory map, a virus scanner), so "access denied" is retried a few times;
+    /// the work is idempotent (delete then add by chunk id), so a retry never duplicates anything.
     pub fn index_chunks(&self, chunks: &[IndexableChunk]) -> Result<()> {
+        let mut delay_ms = 25;
+        for attempt in 1.. {
+            match self.index_chunks_once(chunks) {
+                Err(e) if attempt < 6 && is_transient_lock(&e) => {
+                    std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                    delay_ms *= 2;
+                }
+                other => return other,
+            }
+        }
+        unreachable!("the loop returns by the sixth attempt")
+    }
+
+    fn index_chunks_once(&self, chunks: &[IndexableChunk]) -> Result<()> {
         let mut writer = self.writer(64_000_000)?;
         for c in chunks {
             writer.delete_term(Term::from_field_text(self.f_chunk_id, &c.chunk_id));
@@ -128,6 +155,9 @@ impl FullTextIndex {
             ))?;
         }
         writer.commit()?;
+        // Let background merges (and their old-file clean-up) finish before the next writer opens,
+        // so two writers never race over the same segment files.
+        writer.wait_merging_threads()?;
         self.reader.reload()?;
         Ok(())
     }
@@ -503,6 +533,17 @@ mod tests {
         let hits = idx.search_bm25("legitimacy", 10).unwrap();
         assert_eq!(hits[0].chunk_id, "title");
         assert_eq!(hits.len(), 2);
+    }
+
+    #[test]
+    fn only_access_denied_is_retried() {
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(is_transient_lock(&SearchError::Io(denied)));
+        let wrapped =
+            tantivy::TantivyError::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert!(is_transient_lock(&SearchError::Tantivy(wrapped)));
+        let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert!(!is_transient_lock(&SearchError::Io(missing)));
     }
 
     #[test]

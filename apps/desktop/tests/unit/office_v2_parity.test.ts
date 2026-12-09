@@ -421,3 +421,12 @@ test('ROBINS-I overall: Serious/Critical first, then No information, then the wo
   r.study = '=cmd';
   assert.match(robinsCsv([r]), /^"Study","D1 Confounding",.*\n"'=cmd","Serious","No info","No info","No info","Moderate","No info","No info","Critical"$/);
 });
+
+test('Count by paper says how many papers did not get a column', () => {
+  const evidence = Array.from({ length: 10 }, (_, i) => ({ citekey: `p${i}`, page: 1, quote: 'q', highlightId: `h${i}` }));
+  const row = { id: 'r', firstOrderConcept: 'a', secondOrderTheme: 'b', aggregateDimension: 'c', caseHits: [], evidence } as never;
+  const c = countEvidenceByPaper([row]);
+  assert.equal(c.caseNames.length, 8);
+  assert.equal(c.papersLeftOut, 2);
+  assert.equal(countEvidenceByPaper([row], 20).papersLeftOut, 0);
+});
