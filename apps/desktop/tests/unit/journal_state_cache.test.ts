@@ -34,6 +34,7 @@ const state = await import('../../src/journal_pool_state');
 const sync = await import('../../src/journal_pool_sync');
 
 const KEY = 'folio_journal_alerts_v10';
+const QUERY_KEY = 'folio_journal_query_v1';
 const item = (doi: string) => ({
   doi,
   title: `Paper ${doi}`,
@@ -49,29 +50,33 @@ test('typing in the journal search saves once after a pause, not on every keystr
   const before = storage.writes;
   for (const q of ['r', 'ro', 'rou', 'rout', 'routines']) {
     st.searchQuery = q;
-    state.saveJournalAlertsStateSoon(st, 20);
+    state.saveJournalQuerySoon(st, 20);
   }
   assert.equal(storage.writes, before, 'nothing written while typing');
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(storage.writes, before + 1, 'one write after the pause');
-  assert.equal(JSON.parse(readLocal(KEY)!).searchQuery, 'routines');
+  assert.deepEqual(JSON.parse(readLocal(QUERY_KEY)!), { q: 'routines' }, 'only the query is written');
+  assert.ok(readLocal(QUERY_KEY)!.length < 100, 'a few bytes, not the pool');
+  assert.equal(state.loadJournalAlertsState().searchQuery, 'routines', 'the query comes back on load');
+  assert.equal(state.journalStateForEditing().searchQuery, 'routines', 'and in the journal view');
 });
 
 test('an immediate save replaces a pending one, and flush writes what is pending', async () => {
   const st = state.loadJournalAlertsState();
   st.searchQuery = 'pending';
-  state.saveJournalAlertsStateSoon(st, 1000);
+  state.saveJournalQuerySoon(st, 1000);
   const before = storage.writes;
   state.flushJournalAlertsSave();
   assert.equal(storage.writes, before + 1);
   state.flushJournalAlertsSave();
   assert.equal(storage.writes, before + 1, 'nothing left to flush');
   st.searchQuery = 'soon';
-  state.saveJournalAlertsStateSoon(st, 20);
+  state.saveJournalQuerySoon(st, 20);
   st.searchQuery = 'now';
   state.saveJournalAlertsState(st);
   await new Promise((r) => setTimeout(r, 60));
-  assert.equal(JSON.parse(readLocal(KEY)!).searchQuery, 'now', 'the cancelled pending save does not run later');
+  assert.equal(JSON.parse(readLocal(KEY)!).searchQuery, 'now');
+  assert.deepEqual(JSON.parse(readLocal(QUERY_KEY)!), { q: 'now' }, 'the cancelled pending save does not run later');
 });
 
 test('Home parses the saved pool once per change and sees every change', () => {
@@ -97,6 +102,7 @@ test('Home parses the saved pool once per change and sees every change', () => {
 
 test('"In library" and Home follow records added to, or edited in, the same library array', async () => {
   const { filterDownloadedPoolSync } = await import('../../src/journal_pool_filter');
+  saveLocalJson(QUERY_KEY, { q: '' }, 'test');
   saveLocalJson(KEY, { ...state.loadJournalAlertsState(), searchQuery: '', readDois: [], localPool: [item('10.1/a'), item('10.1/b'), item('10.1/c')] }, 'test');
   const st = state.loadJournalAlertsState();
   const docs = [{ id: 'd1', title: 'Unrelated', doi: '10.9/x', tags: [] }] as unknown as Parameters<typeof filterDownloadedPoolSync>[1];
@@ -116,4 +122,15 @@ test('"In library" and Home follow records added to, or edited in, the same libr
 
   docs.splice(1, 1);
   assert.equal(inLibrary(), 1, 'a removed record stops counting');
+});
+
+test('a re-sync that changes nothing keeps the same article objects (their cached text survives)', () => {
+  const pool = state.mergeWorksIntoLocalPool([], [item('10.1/a'), item('10.1/b')], 'crossref-live').merged;
+  const again = state.mergeWorksIntoLocalPool(pool, [item('10.1/a'), item('10.1/b')], 'openalex-live').merged;
+  assert.ok(again.every((x) => pool.includes(x)), 'same objects when nothing changed');
+  const cited = state.mergeWorksIntoLocalPool(pool, [{ ...item('10.1/a'), cited_by_count: 12 }], 'openalex-live').merged;
+  const a = cited.find((x) => x.doi === '10.1/a')!;
+  assert.equal(a.cited_by_count, 12);
+  assert.ok(!pool.includes(a), 'a changed article is a new object');
+  assert.ok(pool.includes(cited.find((x) => x.doi === '10.1/b')!), 'the unchanged one is kept');
 });

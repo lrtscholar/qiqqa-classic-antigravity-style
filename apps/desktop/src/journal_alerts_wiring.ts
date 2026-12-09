@@ -17,7 +17,7 @@ import {
   formatPoolAsCsv,
   formatPoolAsRis,
 } from './journal_pool_export';
-import { saveJournalAlertsState, saveJournalAlertsStateSoon } from './journal_pool_state';
+import { saveJournalAlertsState, saveJournalQuerySoon } from './journal_pool_state';
 import { formatWeeklyDigestMarkdown, weeklyDigest } from './journal_radar';
 import {
   describePoolSyncFailure,
@@ -72,7 +72,7 @@ export function wireJournalAlerts({
   searchEl?.addEventListener('input', () => {
     const pos = searchEl.selectionStart ?? searchEl.value.length;
     st.searchQuery = searchEl.value;
-    saveJournalAlertsStateSoon(st);
+    saveJournalQuerySoon(st);
     renderInstant();
     const nextEl = container.querySelector<HTMLInputElement>('#jw-instant-search');
     if (nextEl) {
@@ -342,20 +342,32 @@ export function wireJournalAlerts({
     })
   );
   container.querySelector('#jw-batch-import')?.addEventListener('click', () => {
-    let imported = 0;
-    for (const doi of Array.from(selectedBatchDois)) {
-      const work = st.localPool.find((x) => x.doi === doi);
-      if (work) {
-        cb.onAddWorkToLibrary(work);
-        if (!st.readDois.includes(doi.toLowerCase())) st.readDois.push(doi.toLowerCase());
-        imported++;
-      }
-    }
+    const works = Array.from(selectedBatchDois)
+      .map((doi) => st.localPool.find((x) => x.doi === doi))
+      .filter((w): w is JournalWorkItemDto => !!w);
     selectedBatchDois.clear();
-    saveJournalAlertsState(st);
-    cb.onBadgeChanged?.();
-    cb.onToast(`Imported ${imported} selected ABDC / Nature / Science papers into Library`);
     renderInstant();
+    if (!works.length) return;
+    const markRead = (done: JournalWorkItemDto[]) => {
+      for (const w of done) {
+        const d = w.doi.toLowerCase();
+        if (!st.readDois.includes(d)) st.readDois.push(d);
+      }
+      saveJournalAlertsState(st);
+      cb.onBadgeChanged?.();
+      if (container.isConnected) renderInstant();
+    };
+    if (cb.onAddWorksToLibrary) {
+      // Added one at a time; the callback reports progress and one summary. Only articles that
+      // made it into the library are marked read.
+      cb.onAddWorksToLibrary(works)
+        .then((results) => markRead(works.filter((_, i) => results[i]?.added)))
+        .catch((err) => cb.onToast(`Batch import stopped: ${err instanceof Error ? err.message : String(err)}`));
+      return;
+    }
+    for (const work of works) cb.onAddWorkToLibrary(work);
+    markRead(works);
+    cb.onToast(`Adding ${works.length} selected papers to the Library`);
   });
 
   // Exports & Digest

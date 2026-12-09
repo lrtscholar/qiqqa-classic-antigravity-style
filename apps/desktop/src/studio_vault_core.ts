@@ -18,6 +18,8 @@ const DEVICE_LOCAL_KEYS = new Set<string>([
   'folio_pending_bundle_mount_v1',
   // "New since your last visit" in the journal pool is about this device's visits.
   'folio_journal_seen_v1',
+  // The journal search box's text: this device's UI state (saved apart from the ~2.7 MB pool).
+  'folio_journal_query_v1',
   // Holds a contact email and an OpenAlex API key: stays on this device, never in vault bundles.
   'folio_scholarly_api_v1',
 ]);

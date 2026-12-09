@@ -33,6 +33,10 @@ export interface ManualCitationEdge {
   relation: SemanticEdgeRelation;
   note: string;
   createdAt: number;
+  /** 'suggested' when the type came from cue phrases in the citing sentence and was kept as is. */
+  intentSource?: 'suggested' | 'user';
+  /** The citing sentence a suggestion came from. */
+  evidence?: string;
 }
 
 export interface TabletopPile {

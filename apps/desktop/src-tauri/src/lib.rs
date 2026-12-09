@@ -247,6 +247,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             cmd_studio::save_studio_suite_snapshot,
             cmd_online::fetch_open_scholarly_text,
+            cmd_online::attach_open_access_pdf,
             cmd_studio::load_studio_suite_snapshot,
             cmd_studio::list_suite_backups,
             cmd_studio::read_suite_backup,

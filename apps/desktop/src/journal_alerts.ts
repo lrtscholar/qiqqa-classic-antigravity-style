@@ -19,6 +19,8 @@ export interface JournalWatchCallbacks {
   docs: DocRecord[];
   ezProxyPrefix?: string;
   onAddWorkToLibrary: (work: JournalWorkItemDto) => void;
+  /** Adds several works one after another (downloads in turn) and reports one summary. */
+  onAddWorksToLibrary?: (works: JournalWorkItemDto[]) => Promise<Array<{ added: boolean }>>;
   onOpenExistingDoc: (docId: string) => void;
   onToast: (msg: string) => void;
   onBadgeChanged?: () => void;

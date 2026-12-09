@@ -46,7 +46,12 @@ export function normalizeFieldId(fid: string | undefined): ResearchFieldId | 'AL
   return 'ALL_FIELDS';
 }
 
+/**
+ * Fills rank, field, download time and source from the catalog. Returns the same object when
+ * nothing was missing, so a sync keeps unchanged articles (and their cached search text).
+ */
 export function enrichPoolItem(it: JournalWorkItemDto): JournalWorkItemDto {
+  if (it.rank && it.fieldId && it.downloadedAtMs != null && it.syncSource) return it;
   const matched = lookupCatalogJournal(it.issns ?? [], it.venue);
   return {
     ...it,
@@ -81,15 +86,18 @@ export function mergeWorksIntoLocalPool(
       byDoi.set(key, enriched);
     } else {
       const prev = byDoi.get(key)!;
-      byDoi.set(key, {
-        ...prev,
+      const next = {
         cited_by_count: Math.max(prev.cited_by_count || 0, enriched.cited_by_count || 0),
         abstract_text: prev.abstract_text || enriched.abstract_text,
         oa_url: prev.oa_url || enriched.oa_url,
         volume: prev.volume || enriched.volume,
         issue: prev.issue || enriched.issue,
         pages: prev.pages || enriched.pages,
-      });
+      };
+      // Keep the same object when the update changes nothing (most of a re-sync).
+      // (Empty, missing and zero count as the same value, as the merge treats them.)
+      const changed = (Object.keys(next) as (keyof typeof next)[]).some((k) => (prev[k] || undefined) !== (next[k] || undefined));
+      if (changed) byDoi.set(key, { ...prev, ...next });
     }
   }
   const merged = Array.from(byDoi.values()).sort((a, b) =>
@@ -100,7 +108,7 @@ export function mergeWorksIntoLocalPool(
   return { merged: merged.slice(0, MAX_POOL_ITEMS), addedCount };
 }
 
-export function loadJournalAlertsState(): JournalAlertsPersistedState {
+function loadSavedJournalState(): JournalAlertsPersistedState {
   const def: JournalAlertsPersistedState = {
     activeFieldId: 'ALL_FIELDS',
     selectedJournalIssn: '',
@@ -192,28 +200,58 @@ export function loadJournalAlertsState(): JournalAlertsPersistedState {
   }
 }
 
-let pendingSave: { st: JournalAlertsPersistedState; timer: ReturnType<typeof setTimeout> } | null = null;
+/** The search box's text, saved on its own: tiny, so typing never rewrites the ~2.7 MB pool. */
+const JOURNAL_QUERY_KEY = 'folio_journal_query_v1';
+
+/** The query saved after the last typing pause, or null when none was saved on its own. */
+function savedQuery(): string | null {
+  const raw = readLocal(JOURNAL_QUERY_KEY);
+  if (raw === null) return null;
+  try {
+    const v = JSON.parse(raw) as { q?: unknown };
+    return typeof v?.q === 'string' ? v.q : null;
+  } catch {
+    return null; // an unreadable query only loses the search text; the full state still has one
+  }
+}
+
+function saveQueryNow(query: string): void {
+  saveLocalJson(JOURNAL_QUERY_KEY, { q: query }, 'the journal search text');
+}
+
+export function loadJournalAlertsState(): JournalAlertsPersistedState {
+  const st = loadSavedJournalState();
+  const q = savedQuery();
+  if (q !== null) st.searchQuery = q;
+  return st;
+}
+
+let pendingQuery: { query: string; timer: ReturnType<typeof setTimeout> } | null = null;
 
 export function saveJournalAlertsState(st: JournalAlertsPersistedState) {
-  if (pendingSave) {
-    clearTimeout(pendingSave.timer);
-    pendingSave = null;
+  if (pendingQuery) {
+    clearTimeout(pendingQuery.timer);
+    pendingQuery = null;
   }
   saveLocalJson(JOURNAL_STORAGE_KEY, st, 'the journal watch list and saved articles');
+  saveQueryNow(st.searchQuery);
 }
 
 /**
- * Saves after typing pauses. The state holds the whole article pool (about 2 MB), so writing it on
- * every keystroke made typing slow. A later immediate save, leaving the page or `flushJournalAlertsSave`
- * writes the pending state at once, and so does hiding the tab (visibilitychange).
+ * Saves the search text after typing pauses, on its own key (a few bytes, not the whole pool).
+ * A later full save, `flushJournalAlertsSave`, leaving the page or hiding the tab writes it at once.
  */
-export function saveJournalAlertsStateSoon(st: JournalAlertsPersistedState, delayMs = 600): void {
-  if (pendingSave) clearTimeout(pendingSave.timer);
-  pendingSave = { st, timer: setTimeout(() => flushJournalAlertsSave(), delayMs) };
+export function saveJournalQuerySoon(st: JournalAlertsPersistedState, delayMs = 600): void {
+  if (pendingQuery) clearTimeout(pendingQuery.timer);
+  pendingQuery = { query: st.searchQuery, timer: setTimeout(() => flushJournalAlertsSave(), delayMs) };
 }
 
 export function flushJournalAlertsSave(): void {
-  if (pendingSave) saveJournalAlertsState(pendingSave.st);
+  if (!pendingQuery) return;
+  clearTimeout(pendingQuery.timer);
+  const { query } = pendingQuery;
+  pendingQuery = null;
+  saveQueryNow(query);
 }
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -395,6 +433,7 @@ export function journalStateForEditing(): JournalAlertsPersistedState {
   const st = peekJournalAlertsState();
   return {
     ...st,
+    searchQuery: savedQuery() ?? st.searchQuery,
     subscribedFieldIds: [...st.subscribedFieldIds],
     savedAlerts: [...st.savedAlerts],
     watchedAuthors: [...st.watchedAuthors],

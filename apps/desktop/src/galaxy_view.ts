@@ -23,6 +23,9 @@ import { drawCoauthorshipNetwork, drawKeywordHeatmap } from './galaxy_view_netwo
 import { appendReferenceListsButton, findRelatedWork } from './galaxy_view_refs';
 import { loadRefCache } from './citation_refs';
 import { html, setHtml } from './html_util';
+import { edgeIntentFields, wireIntentSuggestion } from './galaxy_view_intent';
+
+const EDGE_RELATIONS: SemanticEdgeRelation[] = ['cites', 'supports', 'contrasts', 'extends', 'uses_method', 'replicates'];
 
 // ============================================================================
 // SECTION C (UI): CITATION GALAXY, CO-AUTHORSHIP, HEATMAP, SNOWBALL & PATHS
@@ -366,6 +369,8 @@ export function renderCitationGalaxySubTab(
         <option value="replicates">replicates findings</option>
       </select>
       <select class="s3g-select" id="s3g-edge-dst">${docOptionsHtml('')}</select>
+      <button class="s3g-btn lc-intent-suggest" id="s3g-edge-suggest" title="Read the first paper's PDF and suggest supporting, contrasting or mentioning from the sentences that cite the second">Suggest type from PDF</button>
+      <div id="s3g-edge-suggestion" aria-live="polite"></div>
       <input class="s3g-input" id="s3g-edge-note" aria-label="Note for this link (optional)" placeholder="Optional note (e.g. Compares calibration on p.7)" />
       <button class="s3g-btn active" id="s3g-edge-add" style="justify-content:center;">+ Link Papers</button>
     </div>
@@ -377,8 +382,8 @@ export function renderCitationGalaxySubTab(
                 const sKey = allDocs.find((d) => d.id === me.srcDocId)?.citekey || me.srcDocId;
                 const tKey = allDocs.find((d) => d.id === me.dstDocId)?.citekey || me.dstDocId;
                 return html`<div style="display:flex;align-items:center;justify-content:space-between;font-size:max(11px, calc(10px * var(--q-fs, 1)));padding:3px 5px;background:var(--q-light);border-radius:3px;">
-                  <span><code>@${sKey}</code> <strong>${me.relation}</strong> <code>@${tKey}</code></span>
-                  <button class="s3g-btn" data-del-edge="${me.id}" style="padding:0 4px;font-size:max(11px, calc(9.5px * var(--q-fs, 1)));" aria-label="Remove this citation link" title="Remove this citation link">✕</button>
+                  <span><code>@${sKey}</code> <select class="s3g-select lc-intent-rel" data-edge-rel="${me.id}" aria-label="${`Link type for @${sKey} to @${tKey}`}">${EDGE_RELATIONS.map((r) => html`<option value="${r}" ${r === me.relation ? 'selected' : ''}>${r}</option>`)}</select>${me.intentSource === 'suggested' ? html` <span class="lc-intent-tag" title="Suggested from cue words in the citing sentence below. Not certain: change the type if it is wrong.">suggested</span>` : ''} <code>@${tKey}</code>${me.evidence ? html`<q class="lc-intent-edge-quote" tabindex="0">${me.evidence}</q>` : ''}</span>
+                  <button class="s3g-btn" data-del-edge="${me.id}" style="padding:0 4px;font-size:max(11px, calc(9.5px * var(--q-fs, 1)));" aria-label="${`Remove the link @${sKey} to @${tKey}`}" title="${`Remove the link @${sKey} to @${tKey}`}">✕</button>
                 </div>`;
               })
               }
@@ -386,6 +391,17 @@ export function renderCitationGalaxySubTab(
         : ''
     }
   `);
+  const currentSuggestion = wireIntentSuggestion(edgeCard, allDocs, ctx.onToast);
+  edgeCard.querySelectorAll<HTMLSelectElement>('[data-edge-rel]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const edge = state.manualEdges.find((e) => e.id === sel.dataset.edgeRel);
+      if (!edge) return;
+      edge.relation = sel.value as SemanticEdgeRelation;
+      if (edge.intentSource) edge.intentSource = 'user';
+      saveState(state);
+      onFullRerender();
+    });
+  });
   edgeCard.querySelector('#s3g-edge-add')?.addEventListener('click', () => {
     const src = edgeCard.querySelector<HTMLSelectElement>('#s3g-edge-src')?.value || '';
     const dst = edgeCard.querySelector<HTMLSelectElement>('#s3g-edge-dst')?.value || '';
@@ -403,6 +419,7 @@ export function renderCitationGalaxySubTab(
       relation: rel,
       note,
       createdAt: Date.now(),
+      ...edgeIntentFields(currentSuggestion(), src, dst, rel),
     });
     saveState(state);
     ctx.onToast(`Added "${rel}" semantic link.`);
