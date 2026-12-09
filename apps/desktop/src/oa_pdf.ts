@@ -136,18 +136,30 @@ async function readCapped(resp: Response, cap: number): Promise<Uint8Array | nul
 /** Redirects followed before giving up, as on desktop. */
 const MAX_REDIRECTS = 8;
 
-/** Refuses a hop to the local network or from https down to plain http. */
-function checkHop(from: string, to: string): { ok: true } | { ok: false; reason: string } {
-  if (isLocalNetworkUrl(to)) return { ok: false, reason: 'the link redirected to this computer or the local network, so it was not fetched' };
-  if (from.startsWith('https:') && to.startsWith('http:')) return { ok: false, reason: 'the link redirected from https to plain http, so it was not fetched' };
+/**
+ * Refuses a hop to the local network or from https down to plain http. `before` says whether the
+ * target is checked before it is requested (a visible Location) or only after the browser already
+ * followed it (an opaque redirect): the message must say which.
+ */
+function checkHop(from: string, to: string, before: boolean): { ok: true } | { ok: false; reason: string } {
+  const outcome = before ? 'so it was not fetched' : 'so the download was stopped and nothing from it was used';
+  if (isLocalNetworkUrl(to)) return { ok: false, reason: `the link redirected to this computer or the local network, ${outcome}` };
+  if (from.startsWith('https:') && to.startsWith('http:')) return { ok: false, reason: `the link redirected from https to plain http, ${outcome}` };
   return { ok: true };
 }
 
 /**
- * Fetches `href`, following redirects one hop at a time and checking each target. Browsers hide
- * the target of a cross-site redirect from the page (an "opaque redirect"); for that hop only the
- * browser follows it, under its own private-network rules, and the address it ended at is checked
- * before any byte is used.
+ * Fetches `href` and checks where redirects lead.
+ *
+ * In a real browser, `redirect: 'manual'` turns EVERY redirect into an opaque one (Fetch spec):
+ * the page never sees the Location header. So in the browser build the browser follows the
+ * redirects itself, under its own private-network and mixed-content rules, and this code can
+ * only check the address the download ended at. If that address is local or a downgrade, the
+ * response is dropped before any byte is read. Intermediate hops are not visible to the page
+ * and are not checked here; the desktop build checks every hop before requesting it.
+ *
+ * Where a redirect is visible (fetch outside a browser, as in the unit tests), each target is
+ * checked before it is requested.
  */
 async function followCheckedRedirects(
   href: string,
@@ -160,8 +172,11 @@ async function followCheckedRedirects(
     const resp = await fetchImpl(current, init('manual'));
     if (resp.type === 'opaqueredirect') {
       const followed = await fetchImpl(current, init('follow'));
-      const landed = followed.url || current;
-      const check = checkHop(current, landed);
+      if (!followed.url) {
+        void followed.body?.cancel(); // not used; a failed cancel changes nothing
+        return { ok: false, reason: 'the browser did not say where the link redirected, so the download was stopped and nothing from it was used' };
+      }
+      const check = checkHop(current, followed.url, false);
       if (!check.ok) {
         void followed.body?.cancel(); // not used; a failed cancel changes nothing
         return check;
@@ -178,7 +193,7 @@ async function followCheckedRedirects(
         return { ok: false, reason: 'the link redirected to a malformed address' };
       }
       if (!externalHttpUrl(next)) return { ok: false, reason: 'the link redirected to something other than an http(s) address' };
-      const check = checkHop(current, next);
+      const check = checkHop(current, next, true);
       if (!check.ok) return check;
       current = next;
       continue;

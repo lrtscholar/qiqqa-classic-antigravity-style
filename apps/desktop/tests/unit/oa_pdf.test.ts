@@ -103,7 +103,7 @@ test('the browser checks every redirect hop and refuses the same reserved addres
   hops.length = 0;
   const local = await downloadOaPdfInBrowser('https://a.example.org/p', site({ 'https://a.example.org/p': redirect('http://192.168.1.1/admin') }));
   assert.ok(!local.ok && /redirected to this computer or the local network/.test(local.reason));
-  assert.deepEqual(hops, ['https://a.example.org/p'], 'the local address is never requested');
+  assert.deepEqual(hops, ['https://a.example.org/p'], 'outside a browser (visible Location), the local address is never requested');
 
   const down = await downloadOaPdfInBrowser('https://a.example.org/p', site({ 'https://a.example.org/p': redirect('http://a.example.org/p.pdf') }));
   assert.ok(!down.ok && /https to plain http/.test(down.reason));
@@ -119,7 +119,31 @@ test('a cross-site redirect the browser hides is checked where it ended', async 
     (async (_u: RequestInfo | URL, init?: RequestInit) => (init?.redirect === 'manual' ? opaque() : landed(endUrl, enc('%PDF-1.7\n%%EOF')))) as unknown as typeof fetch;
   assert.ok((await downloadOaPdfInBrowser('https://a.example.org/p', fetchVia('https://cdn.example.net/p.pdf'))).ok);
   const local = await downloadOaPdfInBrowser('https://a.example.org/p', fetchVia('http://10.0.0.7/p.pdf'));
-  assert.ok(!local.ok && /local network/.test(local.reason));
+  // The browser already followed this one, so the reason must not claim it was never fetched.
+  assert.ok(!local.ok && /local network, so the download was stopped and nothing from it was used/.test(local.reason), !local.ok ? local.reason : '');
   const down = await downloadOaPdfInBrowser('https://a.example.org/p', fetchVia('http://cdn.example.net/p.pdf'));
-  assert.ok(!down.ok && /plain http/.test(down.reason));
+  assert.ok(!down.ok && /plain http, so the download was stopped/.test(down.reason));
+  const unknown = await downloadOaPdfInBrowser('https://a.example.org/p', fetchVia(''));
+  assert.ok(!unknown.ok && /did not say where the link redirected/.test(unknown.reason));
+});
+
+test('browser behaviour: every redirect is opaque, so only the landing address can be checked', async () => {
+  // A stand-in for a real browser: with redirect 'manual' any 3xx comes back opaque (status 0, no
+  // Location); with 'follow' the browser walks the chain itself and reports where it ended.
+  const chain: Record<string, string> = { 'https://a.example.org/p': 'https://b.example.net/q', 'https://b.example.net/q': 'https://cdn.example.net/p.pdf' };
+  const requested: string[] = [];
+  const browserFetch = (endBody: Uint8Array, chainMap: Record<string, string>) =>
+    (async (input: RequestInfo | URL, init?: RequestInit) => {
+      let u = String(input);
+      requested.push(`${init?.redirect}:${u}`);
+      if (chainMap[u] && init?.redirect === 'manual') return Object.defineProperty(new Response(null, { status: 200 }), 'type', { value: 'opaqueredirect' });
+      while (chainMap[u]) u = chainMap[u];
+      return Object.defineProperty(new Response(endBody, { status: 200 }), 'url', { value: u });
+    }) as unknown as typeof fetch;
+  const ok = await downloadOaPdfInBrowser('https://a.example.org/p', browserFetch(enc('%PDF-1.7\n%%EOF'), chain));
+  assert.ok(ok.ok);
+  assert.deepEqual(requested, ['manual:https://a.example.org/p', 'follow:https://a.example.org/p']);
+  const toPrivate = { 'https://a.example.org/p': 'https://b.example.net/q', 'https://b.example.net/q': 'http://192.168.1.10/p.pdf' };
+  const r = await downloadOaPdfInBrowser('https://a.example.org/p', browserFetch(enc('%PDF-1.7\n%%EOF'), toPrivate));
+  assert.ok(!r.ok && /stopped and nothing from it was used/.test(r.reason) && !/not fetched/.test(r.reason));
 });
