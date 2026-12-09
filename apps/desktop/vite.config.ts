@@ -43,7 +43,7 @@ export default defineConfig({
               'clip_stack_core', 'clip_stack_store',
               'browser_library_store', 'scholarly_api_settings', 'metadata_resolve_core', 'web_capture', 'web_search_links']],
             ['shell-services', ['journal_alerts', 'journal_alerts_view', 'journal_alerts_wiring', 'research_power_tools', 'home_library_reader_pro', 'suite_catalogs',
-              'journal_catalog', 'journal_pool_state', 'journal_pool_filter', 'journal_pool_sync', 'journal_pool_export',
+              'journal_catalog', 'journal_pool_state', 'journal_pool_filter', 'journal_pool_sync', 'journal_pool_export', 'journal_saved_views',
               'synthesis_matrix', 'matrix_column_fill', 'cpu_lab_model', 'cpu_lab_state', 'cpu_lab_prompts', 'discourse_ledger', 'bib_linter', 'reading_queue',
               'home_pro_util', 'focus_soundscape', 'focus_productivity', 'quick_capture', 'library_pro', 'reader_pro_inspector', 'feature_atlas',
               'clip_stack_list', 'clip_stack_view', 'clip_stack_picker', 'journal_radar', 'journal_triage', 'journal_pool_index']],

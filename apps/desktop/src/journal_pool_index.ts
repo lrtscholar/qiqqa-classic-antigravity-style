@@ -347,8 +347,8 @@ export function poolOrders(pool: JournalWorkItemDto[]): PoolOrders {
   return o;
 }
 
-/** Slice counts and the longest slice, for the perf test. */
-export const warmStats = { slices: 0, longestSliceMs: 0 };
+/** Slice counts and durations, for the perf test. */
+export const warmStats = { slices: 0, longestSliceMs: 0, sliceMs: [] as number[] };
 
 /** The idle-time job for one pool array: hash, search text, word lists, then assembly. */
 let building: { pool: JournalWorkItemDto[]; steps: Generator<void, void> } | null = null;
@@ -415,8 +415,10 @@ export function warmPoolIndex(pool: JournalWorkItemDto[]): void {
         break;
       }
     }
+    const took = performance.now() - start;
     warmStats.slices++;
-    warmStats.longestSliceMs = Math.max(warmStats.longestSliceMs, performance.now() - start);
+    warmStats.longestSliceMs = Math.max(warmStats.longestSliceMs, took);
+    if (warmStats.sliceMs.length < 2000) warmStats.sliceMs.push(took);
     if (finished) {
       if (building === job) building = null;
       return;

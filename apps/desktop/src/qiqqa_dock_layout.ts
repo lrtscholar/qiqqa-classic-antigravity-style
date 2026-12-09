@@ -185,7 +185,7 @@ export function renderDualTabbedLayout(
             <div class="dtl-quick-actions-cluster">
               ${
                 isSplitView && cb.onUnsplitAll
-                  ? `<button class="dtl-top-pill dtl-unsplit-pill" id="dtl-btn-unsplit" title="Merge all split panes back into a single full-width workspace (Alt+1)">
+                  ? `<button class="dtl-top-pill dtl-unsplit-pill" id="dtl-btn-unsplit" aria-label="Unsplit" title="Merge all split panes back into a single full-width workspace (Alt+1)">
                       ${icon('close', 12)} <span>Unsplit</span>
                     </button>`
                   : ''
