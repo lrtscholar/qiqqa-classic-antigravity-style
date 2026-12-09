@@ -55,7 +55,30 @@ export function countEvidenceByPaper(rows: AxialCodeRow[], maxCases = 8): { case
 }
 
 /** The case columns and counts before the last "Count by paper", for Undo (one step, this session). */
-let countUndo: { caseNames: string[]; hits: number[][]; rowIds: string[] } | null = null;
+export interface CountUndo {
+  /** The state the count was made in: a vault restore or reload replaces it, and Undo no longer applies. */
+  owner: object;
+  caseNames: string[];
+  hits: number[][];
+  rowIds: string[];
+  /** The columns the count made; once they are renamed or changed, Undo would overwrite that edit. */
+  countedNames: string[];
+}
+let countUndo: CountUndo | null = null;
+
+/** True while Undo count would put back exactly what the count replaced, and nothing edited since. */
+export function countUndoApplies(undo: CountUndo | null, ps: { axialCaseNames: string[] }): undo is CountUndo {
+  return !!undo && undo.owner === ps && JSON.stringify(ps.axialCaseNames) === JSON.stringify(undo.countedNames);
+}
+
+/** Puts back the columns and counts from before the count; codes added since get zeros. */
+export function restoreCountedColumns(ps: { axialCaseNames: string[]; axialRows: AxialCodeRow[] }, undo: CountUndo): void {
+  ps.axialCaseNames = [...undo.caseNames];
+  for (const r of ps.axialRows) {
+    const i = undo.rowIds.indexOf(r.id);
+    r.caseHits = i >= 0 ? [...undo.hits[i]] : undo.caseNames.map(() => 0);
+  }
+}
 
 function allHighlights(ctx: AcademicOfficeStatsCtx): HighlightRef[] {
   if (!ctx.getDocHighlights) return [];
@@ -89,7 +112,7 @@ export function renderGioiaCard(host: HTMLElement, state: OfficeStatsPersistedSt
           <button class="aos-btn aos-btn-sm" id="aos-ax-add">+ Code</button>
           <button class="aos-btn aos-btn-sm" id="aos-ax-link-all" title="Link every Reader highlight tagged with a concept's name (or code:name)">Link tagged highlights</button>
           <button class="aos-btn aos-btn-sm" id="aos-ax-count" title="Make the case columns the papers with linked quotes and count quotes per paper">Count by paper</button>
-          ${countUndo ? html`<button class="aos-btn aos-btn-sm" id="aos-ax-count-undo" title="Put back the case columns and counts from before the last Count by paper">Undo count</button>` : ''}
+          ${countUndoApplies(countUndo, ps) ? html`<button class="aos-btn aos-btn-sm" id="aos-ax-count-undo" title="Put back the case columns and counts from before the last Count by paper">Undo count</button>` : ''}
           <button class="aos-btn aos-btn-sm aos-btn-primary" id="aos-ax-exp">Export Gioia .md</button>
         </div>
       </div>
@@ -222,7 +245,13 @@ export function renderGioiaCard(host: HTMLElement, state: OfficeStatsPersistedSt
       return;
     }
     // Hand-entered columns and counts are replaced: keep them for Undo.
-    countUndo = { caseNames: [...ps.axialCaseNames], hits: ps.axialRows.map((r) => [...r.caseHits]), rowIds: ps.axialRows.map((r) => r.id) };
+    countUndo = {
+      owner: ps,
+      caseNames: [...ps.axialCaseNames],
+      hits: ps.axialRows.map((r) => [...r.caseHits]),
+      rowIds: ps.axialRows.map((r) => r.id),
+      countedNames: caseNames.map((k) => `@${k}`),
+    };
     ps.axialCaseNames = caseNames.map((k) => `@${k}`);
     ps.axialRows.forEach((r, i) => {
       r.caseHits = hits[i];
@@ -232,15 +261,9 @@ export function renderGioiaCard(host: HTMLElement, state: OfficeStatsPersistedSt
     ctx.onToast(`Counted linked quotes across ${caseNames.length} paper${caseNames.length === 1 ? '' : 's'}; the previous columns can be put back with Undo count.${left}`);
   });
   host.querySelector<HTMLButtonElement>('#aos-ax-count-undo')?.addEventListener('click', () => {
-    if (!countUndo) return;
-    const prev = countUndo;
+    if (!countUndoApplies(countUndo, ps)) return;
+    restoreCountedColumns(ps, countUndo);
     countUndo = null;
-    ps.axialCaseNames = prev.caseNames;
-    ps.axialRows.forEach((r) => {
-      const i = prev.rowIds.indexOf(r.id);
-      // Codes added since the count get zeros for the restored columns.
-      r.caseHits = i >= 0 ? prev.hits[i] : prev.caseNames.map(() => 0);
-    });
     save();
     ctx.onToast('Restored the case columns and counts from before Count by paper.');
   });

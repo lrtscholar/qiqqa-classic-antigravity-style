@@ -6,18 +6,30 @@ const RANKS = ['ALL', 'ABDC A*', 'ABDC A', 'Nature/Science'] as const;
 const STATUSES = ['all', 'unread', 'starred', 'in_library', 'watched_authors'] as const;
 const SORTS = ['published', 'is-referenced-by-count', 'rank', 'relevance'] as const;
 
-/** The current filter state as a saved view. A view opened from a preset keeps that preset's own filters. */
+/**
+ * The current filter state as a saved view. With a journal or keyword preset open, its keyword and
+ * (when it names one journal) its journal are kept; a preset of several journals cannot be expressed
+ * as one view, so the view then covers every journal and its label says so.
+ */
 export function captureView(st: JournalAlertsPersistedState): SavedPoolView {
+  const fromPreset = st.activeFieldId === 'saved_alerts';
+  const al = fromPreset ? st.savedAlerts.find((a) => a.id === st.activeAlertId) ?? st.savedAlerts[0] : undefined;
   return {
-    fieldId: st.activeFieldId === 'saved_alerts' ? 'ALL_FIELDS' : st.activeFieldId,
-    issn: st.activeFieldId === 'saved_alerts' ? '' : st.selectedJournalIssn,
-    query: st.searchQuery.trim(),
+    fieldId: fromPreset ? 'ALL_FIELDS' : st.activeFieldId,
+    issn: fromPreset ? (al?.issns.length === 1 ? al.issns[0] : '') : st.selectedJournalIssn,
+    query: st.searchQuery.trim() || (fromPreset ? al?.query?.trim() ?? '' : ''),
     rankFilter: st.rankFilter,
     statusFilter: st.statusFilter,
     yearMinFilter: st.yearMinFilter,
     minCitationsFilter: st.minCitationsFilter,
     sortBy: st.sortBy,
   };
+}
+
+/** True when the pool shows exactly what this saved view restores (so the list can mark it as open). */
+export function viewIsOpen(st: JournalAlertsPersistedState, al: SavedJournalAlert, knownFieldIds: readonly string[]): boolean {
+  if (al.kind !== 'view' || !al.view || st.activeFieldId === 'saved_alerts') return false;
+  return JSON.stringify(captureView(st)) === JSON.stringify(sanitizeView(al.view, knownFieldIds));
 }
 
 /** A short label naming what the view filters on. */

@@ -97,7 +97,7 @@ function relevanceKey(score: number, i: number): number {
   return -Math.round(score * 1000) * 65536 + i;
 }
 
-const relevanceCache = new WeakMap<PoolOrders, { none?: RelevanceBase; byLib: WeakMap<Float64Array, RelevanceBase> }>();
+const relevanceCache = new WeakMap<PoolOrders, { byLib: WeakMap<Float64Array, RelevanceBase> }>();
 
 /**
  * The pool sorted by rank, citations and library overlap, computed once per pool and library, so a
@@ -106,7 +106,8 @@ const relevanceCache = new WeakMap<PoolOrders, { none?: RelevanceBase; byLib: We
 function relevanceBase(orders: PoolOrders, lib: Float64Array | null): RelevanceBase {
   let slot = relevanceCache.get(orders);
   if (!slot) relevanceCache.set(orders, (slot = { byLib: new WeakMap() }));
-  const hit = lib ? slot.byLib.get(lib) : slot.none;
+  if (!lib) return { order: orders.relevance, key: orders.relevanceKey }; // built with the pool's sort orders
+  const hit = slot.byLib.get(lib);
   if (hit) return hit;
   const n = orders.base.length;
   const key = new Float64Array(n);
@@ -115,8 +116,7 @@ function relevanceBase(orders: PoolOrders, lib: Float64Array | null): RelevanceB
   const order = new Uint32Array(n);
   for (let k = 0; k < n; k++) order[k] = ((sorted[k] % 65536) + 65536) % 65536;
   const made = { order, key };
-  if (lib) slot.byLib.set(lib, made);
-  else slot.none = made;
+  slot.byLib.set(lib, made);
   return made;
 }
 

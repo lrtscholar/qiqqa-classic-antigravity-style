@@ -430,3 +430,16 @@ test('Count by paper says how many papers did not get a column', () => {
   assert.equal(c.papersLeftOut, 2);
   assert.equal(countEvidenceByPaper([row], 20).papersLeftOut, 0);
 });
+
+test('Undo count applies only to the same state with the counted columns untouched, and maps rows by id', async () => {
+  const { countUndoApplies, restoreCountedColumns } = await import('../../src/office_gioia');
+  const row = (id: string, hits: number[]) => ({ id, firstOrderConcept: '', secondOrderTheme: '', aggregateDimension: '', caseHits: hits, evidence: [] }) as never;
+  const ps = { axialCaseNames: ['@a', '@b'], axialRows: [row('r2', [1, 0]), row('r3', [0, 2])] };
+  const undo = { owner: ps, caseNames: ['Hand A'], hits: [[4], [5]], rowIds: ['r1', 'r2'], countedNames: ['@a', '@b'] };
+  assert.ok(countUndoApplies(undo, ps));
+  assert.ok(!countUndoApplies(undo, { ...ps }), 'a restored or reloaded state is a different object');
+  assert.ok(!countUndoApplies(undo, { axialCaseNames: ['@a', 'Renamed'] } as never), 'renamed columns block Undo');
+  restoreCountedColumns(ps, undo);
+  assert.deepEqual(ps.axialCaseNames, ['Hand A']);
+  assert.deepEqual((ps.axialRows as { caseHits: number[] }[]).map((r) => r.caseHits), [[5], [0]]);
+});

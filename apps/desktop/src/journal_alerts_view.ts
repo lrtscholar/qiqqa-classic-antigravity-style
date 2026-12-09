@@ -14,7 +14,8 @@ import { formatWeeklyDigestMarkdown, weeklyDigest } from './journal_radar';
 import { filterDownloadedPoolSync } from './journal_pool_filter';
 import { enrichPoolItem } from './journal_pool_state';
 import type { JournalAlertsUiState, JournalWatchCallbacks } from './journal_alerts';
-import type { JournalAlertsPersistedState } from './journal_catalog';
+import type { JournalAlertsPersistedState, SavedJournalAlert } from './journal_catalog';
+import { viewIsOpen } from './journal_saved_views';
 
 /** Renders the Journal Alerts tab into container and returns the filtered article list it shows. */
 export function renderJournalAlertsView({
@@ -31,6 +32,9 @@ export function renderJournalAlertsView({
   ui: JournalAlertsUiState;
 }): JournalWorkItemDto[] {
   const filtered = filterDownloadedPoolSync(st, cb.docs);
+  const fieldIds = RESEARCH_FIELDS.map((f) => f.id);
+  const presetIsOpen = (al: SavedJournalAlert) =>
+    (st.activeFieldId === 'saved_alerts' && st.activeAlertId === al.id) || viewIsOpen(st, al, fieldIds);
   const readSet = new Set(st.readDois.map((d) => d.toLowerCase()));
   const starSet = new Set(st.starredDois.map((d) => d.toLowerCase()));
   const watchedLower = st.watchedAuthors.map((w) => w.toLowerCase());
@@ -228,7 +232,8 @@ export function renderJournalAlertsView({
                   (al) => `
                 <div class="is-df0dcfa">
                   <button
-                    class="is-6fa4650 explorer-item ${st.activeFieldId === 'saved_alerts' && st.activeAlertId === al.id ? 'selected' : ''}"
+                    class="is-6fa4650 explorer-item ${presetIsOpen(al) ? 'selected' : ''}"
+                    ${presetIsOpen(al) ? 'aria-current="true"' : ''}
                     data-jw-alert="${escapeHtml(al.id)}"
                    
                   >

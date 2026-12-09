@@ -305,6 +305,10 @@ export interface PoolOrders {
   rank: Uint32Array;
   /** Relevance base per position: rank weight and citations. */
   base: Float64Array;
+  /** Positions by relevance base (no library words): built here, in idle time, not on the first keystroke. */
+  relevance: Uint32Array;
+  /** Each position's packed relevance key (see relevanceKey in journal_pool_filter.ts). */
+  relevanceKey: Float64Array;
 }
 
 /**
@@ -341,7 +345,13 @@ export function poolOrders(pool: JournalWorkItemDto[]): PoolOrders {
       cites: orderBy(n, (i) => cites[i]),
       rank: orderBy(n, (i) => rw[i] * 1e7 + cites[i]),
       base: Float64Array.from(rw, (w, i) => w * 4 + Math.min(15, Math.log1p(cites[i]) * 3)),
+      relevance: new Uint32Array(0),
+      relevanceKey: new Float64Array(0),
     };
+    const key = Float64Array.from(o.base, (b, i) => -Math.round(b * 1000) * 65536 + i);
+    o.relevanceKey = key;
+    const sorted = Float64Array.from(key).sort();
+    o.relevance = Uint32Array.from(sorted, (k) => ((k % 65536) + 65536) % 65536);
     orderCache.set(pool, o);
   }
   return o;

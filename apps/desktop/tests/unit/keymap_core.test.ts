@@ -99,3 +99,11 @@ test('an override whose chords are all damaged keeps the preset keys; an empty l
   assert.equal(matchShortcut(km, 'F1'), 'home');
   assert.deepEqual(km.config, []);
 });
+
+test('typed chord lists split on commas and on a space before a new chord, never inside one', async () => {
+  const { splitChordList } = await import('../../src/keymap_core');
+  assert.deepEqual(splitChordList('Ctrl+, Ctrl+K'), ['Ctrl+,', 'Ctrl+K']);
+  assert.deepEqual(splitChordList('F2 Shift+F1'), ['F2', 'Shift+F1']);
+  assert.deepEqual(splitChordList('Ctrl + , , F2'), ['Ctrl+,', 'F2']);
+  assert.deepEqual(splitChordList('ctrl + shift + p'), ['Ctrl+Shift+P']);
+});
