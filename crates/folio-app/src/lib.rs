@@ -6,6 +6,7 @@
 //! exclusively into [`StudioEngine`], preserving a strict zero-UI core boundary.
 
 pub mod connector;
+mod engine_desktop_collections;
 mod engine_desktop_docs;
 mod engine_desktop_ink;
 mod engine_desktop_library;
@@ -15,6 +16,7 @@ mod engine_ingest_search;
 mod engine_io_sync;
 mod engine_research;
 mod engine_suites;
+pub use engine_desktop_collections::{LibraryModelState, TrashedDocument};
 pub use engine_suites::{SuiteBackupInfo, SuiteSnapshotSaveReport};
 #[cfg(test)]
 mod tests;
@@ -44,11 +46,11 @@ use folio_ml::{
     curated_model_catalog, diagnose_installed_packs, rerank_passages_cpu,
 };
 use folio_model::{
-    Anchor, AnchorLocator, Annotation, AnnotationKind, CanvasRecord, CitationEdge, DocKind,
-    Document, EntityId, InkNotebook, InkPoint, InkStrokeRecord, KeysetPage, Library, LibraryQuery,
-    NormRect, Note, OcrStatus, OpLogEntry, OpPayload, PaperMode, PaperTemplate, Portal, SrsCard,
-    SrsDeck, SrsReviewLog, StrokeTool, TagKind, TextQuoteSelector, WatchFolderSpec, new_device_id,
-    new_id, now_ms,
+    Anchor, AnchorLocator, Annotation, AnnotationKind, CanvasRecord, CitationEdge, Collection,
+    DocKind, Document, EntityId, InkNotebook, InkPoint, InkStrokeRecord, KeysetPage, Library,
+    LibraryQuery, NormRect, Note, OcrStatus, OpLogEntry, OpPayload, PaperMode, PaperTemplate,
+    Portal, SrsCard, SrsDeck, SrsReviewLog, StrokeTool, TagKind, TextQuoteSelector,
+    WatchFolderSpec, new_device_id, new_id, now_ms,
 };
 use folio_notes::{build_graph_edges_for_note, extract_note_semantics};
 use folio_office::{
@@ -366,6 +368,15 @@ impl StudioEngine {
                     &e.hlc.to_sortable_string(),
                     false,
                 )?,
+                // Collections, membership, relations and purges are written here, with the op's
+                // own HLC, so later ops from other devices resolve last-writer-wins against them.
+                OpPayload::UpsertCollection(_)
+                | OpPayload::SetCollectionMembership { .. }
+                | OpPayload::SetItemRelation { .. }
+                | OpPayload::PurgeDocument { .. }
+                | OpPayload::PurgeCollection { .. } => self
+                    .store
+                    .apply_library_model_op(&e.payload, &e.hlc.to_sortable_string())?,
                 _ => {}
             }
         }

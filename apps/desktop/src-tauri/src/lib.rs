@@ -4,6 +4,7 @@
 //! pure-Rust Typst v0.15 SVG/PDF compilation, stylus cadence telemetry, multi-window
 //! Sioyek Portals (`WebviewWindowBuilder`), and zero-copy `studio-pdf://` streaming.
 
+mod cmd_collections;
 mod cmd_connector;
 mod cmd_files;
 mod cmd_library;
@@ -255,6 +256,20 @@ pub fn run() {
             cmd_studio::bootstrap_studio_state,
             cmd_studio::bootstrap_library_state,
             cmd_studio::create_library,
+            cmd_collections::get_library_model_state,
+            cmd_collections::create_collection,
+            cmd_collections::rename_collection,
+            cmd_collections::move_collection,
+            cmd_collections::trash_collection,
+            cmd_collections::restore_collection,
+            cmd_collections::purge_collection,
+            cmd_collections::set_collection_membership,
+            cmd_collections::set_item_relation,
+            cmd_collections::list_trashed_documents,
+            cmd_collections::restore_document,
+            cmd_collections::purge_document,
+            cmd_collections::empty_trash,
+            cmd_collections::update_document_csl,
             cmd_library::attach_file_to_vanilla,
             cmd_library::soft_delete_document,
             cmd_library::merge_duplicate_into,

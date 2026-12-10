@@ -718,3 +718,47 @@ fn a_lan_pull_reports_waiting_and_skipped_changes() {
     assert!(second.held_logs.is_empty());
     assert_eq!(second.skipped_ops, 1);
 }
+
+#[test]
+fn collections_membership_and_relations_replay_into_another_store() {
+    let shared = tempfile::tempdir().unwrap();
+    let ops = OpLogDir::open(shared.path()).unwrap();
+    let mut a = HlcClock::new("DEV_A");
+    let doc = Document::new_minimal("lib1", DocKind::Vanilla, "Filed");
+    let doc_id = doc.id.clone();
+    let mut col = folio_model::Collection::new("lib1", None, "Reading list");
+    let first = op(&mut a, OpPayload::UpsertDocument(Box::new(doc)));
+    let made = op(&mut a, OpPayload::UpsertCollection(Box::new(col.clone())));
+    col.name = "Renamed".into();
+    let renamed = op(&mut a, OpPayload::UpsertCollection(Box::new(col.clone())));
+    let filed = op(
+        &mut a,
+        OpPayload::SetCollectionMembership {
+            collection_id: col.id.clone(),
+            doc_id: doc_id.clone(),
+            present: true,
+        },
+    );
+    let related = op(
+        &mut a,
+        OpPayload::SetItemRelation {
+            doc_a: doc_id.clone(),
+            doc_b: "other".into(),
+            present: true,
+        },
+    );
+    // The rename is delivered before the creation: the newer name still wins.
+    ops.append_batch("DEV_A", &[first, renamed, made, filed, related])
+        .unwrap();
+    let store = StudioStore::open_in_memory().unwrap();
+    let mut b = HlcClock::new("DEV_B");
+    replay_ops_into_store(&ops, &store, &mut b).unwrap();
+    let cols = store.list_collections("lib1").unwrap();
+    assert_eq!(cols.len(), 1);
+    assert_eq!(cols[0].name, "Renamed");
+    assert_eq!(
+        store.list_collection_memberships("lib1").unwrap(),
+        vec![(col.id.clone(), doc_id.clone())]
+    );
+    assert_eq!(store.list_item_relations("lib1").unwrap().len(), 1);
+}

@@ -13,16 +13,17 @@ use std::path::{Path, PathBuf};
 
 use folio_model::{
     Anchor, AnchorLocator, Annotation, AnnotationKind, AudioRecording, CanvasRecord, CardKind,
-    CitationEdge, DocKind, Document, DocumentRowSummary, EntityId, GraphEdge, InkNotebook,
-    InkStrokeRecord, KeysetPage, Library, LibraryQuery, Note, OcrStatus, PaperMode, PaperTemplate,
-    Portal, ReviewDecision, ReviewProject, SortDir, SortField, SrsCard, SrsDeck, SrsReviewLog,
-    StrokeTool, TagKind, TextQuoteSelector, now_ms,
+    CitationEdge, Collection, DocKind, Document, DocumentRowSummary, EntityId, GraphEdge,
+    InkNotebook, InkStrokeRecord, KeysetPage, Library, LibraryQuery, Note, OcrStatus, PaperMode,
+    PaperTemplate, Portal, ReviewDecision, ReviewProject, SortDir, SortField, SrsCard, SrsDeck,
+    SrsReviewLog, StrokeTool, TagKind, TextQuoteSelector, now_ms,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use thiserror::Error;
 
 mod annotations;
 mod blob;
+mod collections;
 mod documents;
 mod notes_ink;
 mod research;

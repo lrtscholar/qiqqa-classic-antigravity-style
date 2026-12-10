@@ -412,6 +412,13 @@ pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
         }
         // Ink strokes don't sync yet, so only a notebook this device already has is updated.
         OpPayload::UpsertInkNotebook(nb) => store.update_notebook_if_present(nb)?,
+        OpPayload::UpsertCollection(_)
+        | OpPayload::SetCollectionMembership { .. }
+        | OpPayload::SetItemRelation { .. }
+        | OpPayload::PurgeDocument { .. }
+        | OpPayload::PurgeCollection { .. } => {
+            store.apply_library_model_op(&op.payload, &op.hlc.to_sortable_string())?;
+        }
         // Written by a newer build; nothing this build can apply.
         OpPayload::Unknown => {}
     }

@@ -92,6 +92,41 @@ CREATE TABLE IF NOT EXISTS tag_membership_clock (
     PRIMARY KEY (doc_id, tag_name)
 );
 
+-- Manual, nested collections. `hlc` is the last change applied (last writer wins across devices).
+CREATE TABLE IF NOT EXISTS collections (
+    id              TEXT PRIMARY KEY,
+    library_id      TEXT NOT NULL,
+    parent_id       TEXT,
+    name            TEXT NOT NULL,
+    sort_order      INTEGER NOT NULL DEFAULT 0,
+    created_at_ms   INTEGER NOT NULL,
+    modified_at_ms  INTEGER NOT NULL,
+    deleted_hlc     TEXT,
+    hlc             TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_collections_lib ON collections(library_id, parent_id);
+
+-- Which documents sit in which collections (many-to-many). `present = 0` rows are removals kept
+-- so an older add replayed later from another device cannot bring the item back.
+CREATE TABLE IF NOT EXISTS collection_items (
+    collection_id   TEXT NOT NULL,
+    doc_id          TEXT NOT NULL,
+    present         INTEGER NOT NULL,
+    hlc             TEXT NOT NULL,
+    PRIMARY KEY (collection_id, doc_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_collection_items_doc ON collection_items(doc_id, collection_id);
+
+-- Two-way "related" links between documents (doc_a < doc_b), last writer wins per pair.
+CREATE TABLE IF NOT EXISTS item_relations (
+    doc_a           TEXT NOT NULL,
+    doc_b           TEXT NOT NULL,
+    present         INTEGER NOT NULL,
+    hlc             TEXT NOT NULL,
+    PRIMARY KEY (doc_a, doc_b)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_item_relations_b ON item_relations(doc_b, doc_a);
+
 CREATE TABLE IF NOT EXISTS anchors (
     id            TEXT PRIMARY KEY,
     library_id    TEXT NOT NULL,

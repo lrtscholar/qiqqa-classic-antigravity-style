@@ -1,0 +1,534 @@
+//! Desktop commands for library organisation: nested collections, membership, related items,
+//! the trash (restore, delete permanently, empty, auto-empty) and structured item data (CSL).
+//!
+//! Every change goes through the op-log as an extension op, so it syncs to other devices.
+
+use super::*;
+
+/// Collections, memberships and related pairs of one library, for the library sidebar.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LibraryModelState {
+    /// Every collection, trashed ones included (`deleted_hlc` set).
+    pub collections: Vec<Collection>,
+    /// (collection id, document id).
+    pub memberships: Vec<(String, String)>,
+    /// Two-way related pairs (doc_a < doc_b).
+    pub relations: Vec<(String, String)>,
+}
+
+/// A document in the trash and when it was deleted (milliseconds since the epoch).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrashedDocument {
+    pub document: Document,
+    pub deleted_at_ms: i64,
+}
+
+/// Wall time of a stored sortable HLC (0 when it cannot be read).
+fn hlc_wall_ms(hlc: &str) -> i64 {
+    folio_model::HlcTimestamp::parse(hlc)
+        .map(|h| h.wall_ms as i64)
+        .unwrap_or(0)
+}
+
+impl StudioEngine {
+    pub fn library_model_state(&self, library_id: &str) -> Result<LibraryModelState> {
+        Ok(LibraryModelState {
+            collections: self.store.list_collections(library_id)?,
+            memberships: self.store.list_collection_memberships(library_id)?,
+            relations: self.store.list_item_relations(library_id)?,
+        })
+    }
+
+    fn live_collection(&self, id: &str) -> Result<Collection> {
+        self.store
+            .get_collection(id)?
+            .filter(|c| c.deleted_hlc.is_none())
+            .ok_or_else(|| AppError::NotFound(format!("collection {id}")))
+    }
+
+    fn write_collection(&mut self, c: Collection) -> Result<Collection> {
+        let lib = c.library_id.clone();
+        let id = c.id.clone();
+        self.append_op(&lib, OpPayload::UpsertCollection(Box::new(c)))?;
+        self.store
+            .get_collection(&id)?
+            .ok_or_else(|| AppError::NotFound(format!("collection {id}")))
+    }
+
+    /// Creates a collection under `parent_id` (or at the top level), placed after its siblings.
+    pub fn create_collection(
+        &mut self,
+        library_id: &str,
+        parent_id: Option<&str>,
+        name: &str,
+    ) -> Result<Collection> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(AppError::InvalidInput("a collection needs a name".into()));
+        }
+        if let Some(p) = parent_id {
+            let parent = self.live_collection(p)?;
+            if parent.library_id != library_id {
+                return Err(AppError::InvalidInput(
+                    "the parent collection is in another library".into(),
+                ));
+            }
+        }
+        let next = self
+            .store
+            .list_collections(library_id)?
+            .iter()
+            .filter(|c| c.parent_id.as_deref() == parent_id)
+            .map(|c| c.sort_order)
+            .max()
+            .map_or(0, |m| m + 1);
+        let mut c = Collection::new(library_id, parent_id.map(str::to_string), name);
+        c.sort_order = next;
+        self.write_collection(c)
+    }
+
+    /// Renames a collection.
+    pub fn rename_collection(&mut self, id: &str, name: &str) -> Result<Collection> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(AppError::InvalidInput("a collection needs a name".into()));
+        }
+        let mut c = self.live_collection(id)?;
+        c.name = name.to_string();
+        c.modified_at_ms = now_ms();
+        self.write_collection(c)
+    }
+
+    /// Moves a collection under `new_parent` (None = top level), optionally to a sibling position.
+    /// Refuses to move a collection into itself or one of its own subcollections.
+    pub fn move_collection(
+        &mut self,
+        id: &str,
+        new_parent: Option<&str>,
+        sort_order: Option<i32>,
+    ) -> Result<Collection> {
+        let mut c = self.live_collection(id)?;
+        if let Some(p) = new_parent {
+            let parent = self.live_collection(p)?;
+            if parent.library_id != c.library_id {
+                return Err(AppError::InvalidInput(
+                    "collections can only move within their library".into(),
+                ));
+            }
+            let all = self.store.list_collections(&c.library_id)?;
+            let by_id: HashMap<&str, &Collection> =
+                all.iter().map(|x| (x.id.as_str(), x)).collect();
+            let mut cur = Some(p);
+            let mut steps = 0;
+            while let Some(at) = cur {
+                if at == id {
+                    return Err(AppError::InvalidInput(
+                        "a collection cannot go inside itself or one of its subcollections".into(),
+                    ));
+                }
+                steps += 1;
+                if steps > all.len() {
+                    break;
+                }
+                cur = by_id.get(at).and_then(|x| x.parent_id.as_deref());
+            }
+        }
+        c.parent_id = new_parent.map(str::to_string);
+        if let Some(o) = sort_order {
+            c.sort_order = o;
+        }
+        c.modified_at_ms = now_ms();
+        self.write_collection(c)
+    }
+
+    /// Ids of `root` and every collection below it (live or trashed).
+    fn collection_subtree(&self, library_id: &str, root: &str) -> Result<Vec<String>> {
+        let all = self.store.list_collections(library_id)?;
+        let mut out = vec![root.to_string()];
+        let mut i = 0;
+        while i < out.len() {
+            let parent = out[i].clone();
+            for c in &all {
+                if c.parent_id.as_deref() == Some(parent.as_str()) && !out.contains(&c.id) {
+                    out.push(c.id.clone());
+                }
+            }
+            i += 1;
+        }
+        Ok(out)
+    }
+
+    /// Moves a collection and its subcollections to the trash. Their items stay in the library.
+    /// Returns how many collections were trashed.
+    pub fn trash_collection(&mut self, id: &str) -> Result<usize> {
+        let root = self.live_collection(id)?;
+        let mut n = 0;
+        for cid in self.collection_subtree(&root.library_id, id)? {
+            let Some(mut c) = self.store.get_collection(&cid)? else {
+                continue;
+            };
+            if c.deleted_hlc.is_some() {
+                continue;
+            }
+            c.deleted_hlc = Some(self.clock.tick().to_sortable_string());
+            c.modified_at_ms = now_ms();
+            self.write_collection(c)?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    /// Restores a trashed collection with its subcollections and any trashed parents above it.
+    pub fn restore_collection(&mut self, id: &str) -> Result<usize> {
+        let root = self
+            .store
+            .get_collection(id)?
+            .ok_or_else(|| AppError::NotFound(format!("collection {id}")))?;
+        let mut ids = self.collection_subtree(&root.library_id, id)?;
+        let mut up = root.parent_id.clone();
+        let mut guard = 0;
+        while let Some(p) = up {
+            guard += 1;
+            if guard > 10_000 {
+                break;
+            }
+            match self.store.get_collection(&p)? {
+                Some(pc) => {
+                    up = pc.parent_id.clone();
+                    ids.push(pc.id);
+                }
+                None => up = None,
+            }
+        }
+        let mut n = 0;
+        for cid in ids {
+            let Some(mut c) = self.store.get_collection(&cid)? else {
+                continue;
+            };
+            if c.deleted_hlc.is_none() {
+                continue;
+            }
+            c.deleted_hlc = None;
+            c.modified_at_ms = now_ms();
+            self.write_collection(c)?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    /// Deletes a trashed collection and its subcollections for good (items are not touched).
+    pub fn purge_collection(&mut self, id: &str) -> Result<usize> {
+        let Some(root) = self.store.get_collection(id)? else {
+            return Ok(0);
+        };
+        if root.deleted_hlc.is_none() {
+            return Err(AppError::InvalidInput(
+                "move the collection to the trash before deleting it permanently".into(),
+            ));
+        }
+        let mut n = 0;
+        for cid in self.collection_subtree(&root.library_id, id)? {
+            self.append_op(
+                &root.library_id,
+                OpPayload::PurgeCollection {
+                    collection_id: cid.clone(),
+                },
+            )?;
+            if self.store.get_collection(&cid)?.is_none() {
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+
+    /// Adds documents to (`present`) or removes them from a collection. Returns how many changed.
+    pub fn set_collection_membership(
+        &mut self,
+        collection_id: &str,
+        doc_ids: &[String],
+        present: bool,
+    ) -> Result<usize> {
+        let c = self.live_collection(collection_id)?;
+        let current: std::collections::HashSet<String> = self
+            .store
+            .list_collection_memberships(&c.library_id)?
+            .into_iter()
+            .filter(|(cid, _)| cid == collection_id)
+            .map(|(_, d)| d)
+            .collect();
+        let ops: Vec<OpPayload> = doc_ids
+            .iter()
+            .filter(|d| current.contains(*d) != present)
+            .map(|d| OpPayload::SetCollectionMembership {
+                collection_id: collection_id.to_string(),
+                doc_id: d.clone(),
+                present,
+            })
+            .collect();
+        let n = ops.len();
+        self.append_ops(&c.library_id, ops)?;
+        Ok(n)
+    }
+
+    /// Links (or unlinks) two documents as related, both ways.
+    pub fn set_item_relation(&mut self, doc_a: &str, doc_b: &str, present: bool) -> Result<()> {
+        if doc_a == doc_b {
+            return Err(AppError::InvalidInput(
+                "an item cannot be related to itself".into(),
+            ));
+        }
+        let a = self
+            .store
+            .get_document(doc_a)?
+            .ok_or_else(|| AppError::NotFound(format!("document {doc_a}")))?;
+        self.append_op(
+            &a.library_id,
+            OpPayload::SetItemRelation {
+                doc_a: doc_a.to_string(),
+                doc_b: doc_b.to_string(),
+                present,
+            },
+        )
+    }
+
+    /// Documents in the trash, most recently deleted first.
+    pub fn list_trashed_documents(&self, library_id: &str) -> Result<Vec<TrashedDocument>> {
+        let mut out = Vec::new();
+        for id in self.store.list_trashed_document_ids(library_id)? {
+            if let Some(doc) = self.store.get_document(&id)? {
+                let deleted_at_ms = doc.deleted_hlc.as_deref().map_or(0, hlc_wall_ms);
+                out.push(TrashedDocument {
+                    document: doc,
+                    deleted_at_ms,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Takes a document out of the trash and back into the library.
+    pub fn restore_document(&mut self, doc_id: &str) -> Result<Document> {
+        let mut doc = self
+            .store
+            .get_document(doc_id)?
+            .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
+        if doc.deleted_hlc.is_none() {
+            return Ok(doc);
+        }
+        doc.deleted_hlc = None;
+        doc.modified_at_ms = now_ms();
+        self.store.upsert_document(&doc).map_err(|e| {
+            match e {
+            folio_store::StoreError::Sqlite(rusqlite_err)
+                if rusqlite_err.to_string().contains("UNIQUE") =>
+            {
+                AppError::InvalidInput(
+                    "the same file is already in the library again, so this copy cannot be restored"
+                        .into(),
+                )
+            }
+            other => AppError::Store(other),
+        }
+        })?;
+        let _ = self.index_document_for_search(&doc, &doc.abstract_text);
+        self.append_op(
+            &doc.library_id,
+            OpPayload::UpsertDocument(Box::new(doc.clone())),
+        )?;
+        Ok(doc)
+    }
+
+    /// Deletes a trashed document for good. Refuses a document that is not in the trash.
+    pub fn purge_document(&mut self, doc_id: &str) -> Result<bool> {
+        let Some(doc) = self.store.get_document(doc_id)? else {
+            return Ok(false);
+        };
+        if doc.deleted_hlc.is_none() {
+            return Err(AppError::InvalidInput(
+                "move the item to the trash before deleting it permanently".into(),
+            ));
+        }
+        self.append_op(
+            &doc.library_id,
+            OpPayload::PurgeDocument {
+                doc_id: doc_id.to_string(),
+            },
+        )?;
+        Ok(self.store.get_document(doc_id)?.is_none())
+    }
+
+    /// Empties the trash: every trashed document and collection, or only those deleted before
+    /// `older_than_ms` (the auto-empty rule). Returns (documents, collections) removed.
+    pub fn empty_trash(
+        &mut self,
+        library_id: &str,
+        older_than_ms: Option<i64>,
+    ) -> Result<(usize, usize)> {
+        let old_enough = |hlc: &str| older_than_ms.is_none_or(|cut| hlc_wall_ms(hlc) < cut);
+        let mut docs = 0;
+        for t in self.list_trashed_documents(library_id)? {
+            if t.document.deleted_hlc.as_deref().is_some_and(old_enough)
+                && self.purge_document(&t.document.id)?
+            {
+                docs += 1;
+            }
+        }
+        let mut cols = 0;
+        for c in self.store.list_collections(library_id)? {
+            let Some(h) = c.deleted_hlc.as_deref() else {
+                continue;
+            };
+            // A subcollection purged with its parent earlier in this loop is gone already.
+            if old_enough(h) && self.store.get_collection(&c.id)?.is_some() {
+                cols += self.purge_collection(&c.id)?;
+            }
+        }
+        Ok((docs, cols))
+    }
+
+    /// Saves structured item data (CSL-JSON: item type, creators with roles, full date, the
+    /// type-specific fields) with the display fields derived from it, and syncs the record.
+    pub fn update_document_csl(
+        &mut self,
+        doc_id: &str,
+        csl_json: serde_json::Value,
+        authors_display: &str,
+        year: Option<i32>,
+        venue: &str,
+    ) -> Result<Document> {
+        if !csl_json.is_object() {
+            return Err(AppError::InvalidInput(
+                "the item data must be a CSL-JSON object".into(),
+            ));
+        }
+        let mut doc = self
+            .store
+            .get_document(doc_id)?
+            .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
+        doc.csl_json = csl_json;
+        doc.authors_display = authors_display.trim().to_string();
+        doc.year = year;
+        doc.venue = venue.trim().to_string();
+        doc.modified_at_ms = now_ms();
+        self.store.upsert_document(&doc)?;
+        let _ = self.index_document_for_search(&doc, &doc.abstract_text);
+        self.append_op(
+            &doc.library_id,
+            OpPayload::UpsertDocument(Box::new(doc.clone())),
+        )?;
+        Ok(doc)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn engine() -> (tempfile::TempDir, StudioEngine, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = StudioEngine::open(dir.path()).unwrap();
+        let lib = engine.ensure_default_library().unwrap().id;
+        (dir, engine, lib)
+    }
+
+    fn vanilla(engine: &mut StudioEngine, lib: &str, title: &str) -> String {
+        engine
+            .create_vanilla_reference_with_abstract(
+                lib,
+                title,
+                "Doe, Jane",
+                Some(2020),
+                "",
+                None,
+                "",
+                None,
+            )
+            .unwrap()
+            .id
+    }
+
+    #[test]
+    fn nested_collections_create_move_and_refuse_cycles() {
+        let (_d, mut e, lib) = engine();
+        let a = e.create_collection(&lib, None, "Theory").unwrap();
+        let b = e.create_collection(&lib, Some(&a.id), "Trust").unwrap();
+        let c = e.create_collection(&lib, Some(&b.id), "Repair").unwrap();
+        assert!(e.create_collection(&lib, None, "  ").is_err());
+        assert!(e.move_collection(&a.id, Some(&c.id), None).is_err());
+        assert!(e.move_collection(&a.id, Some(&a.id), None).is_err());
+        let moved = e.move_collection(&c.id, None, Some(5)).unwrap();
+        assert_eq!(moved.parent_id, None);
+        assert_eq!(moved.sort_order, 5);
+        let renamed = e.rename_collection(&b.id, "Trust repair").unwrap();
+        assert_eq!(renamed.name, "Trust repair");
+        assert_eq!(e.library_model_state(&lib).unwrap().collections.len(), 3);
+    }
+
+    #[test]
+    fn membership_relations_and_trash_round_trip() {
+        let (_d, mut e, lib) = engine();
+        let d1 = vanilla(&mut e, &lib, "One");
+        let d2 = vanilla(&mut e, &lib, "Two");
+        let top = e.create_collection(&lib, None, "Top").unwrap();
+        let sub = e.create_collection(&lib, Some(&top.id), "Sub").unwrap();
+        assert_eq!(
+            e.set_collection_membership(&sub.id, &[d1.clone(), d2.clone()], true)
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            e.set_collection_membership(&sub.id, std::slice::from_ref(&d1), true)
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            e.set_collection_membership(&sub.id, std::slice::from_ref(&d2), false)
+                .unwrap(),
+            1
+        );
+        e.set_item_relation(&d2, &d1, true).unwrap();
+        assert!(e.set_item_relation(&d1, &d1, true).is_err());
+        let st = e.library_model_state(&lib).unwrap();
+        assert_eq!(st.memberships, vec![(sub.id.clone(), d1.clone())]);
+        assert_eq!(st.relations.len(), 1);
+
+        // Trashing the parent trashes the child; restoring the child restores the parent.
+        assert_eq!(e.trash_collection(&top.id).unwrap(), 2);
+        assert_eq!(e.restore_collection(&sub.id).unwrap(), 2);
+        assert!(e.purge_collection(&top.id).is_err());
+
+        e.soft_delete_document(&d1).unwrap();
+        let trash = e.list_trashed_documents(&lib).unwrap();
+        assert_eq!(trash.len(), 1);
+        assert!(trash[0].deleted_at_ms > 0);
+        let back = e.restore_document(&d1).unwrap();
+        assert!(back.deleted_hlc.is_none());
+        assert!(e.purge_document(&d1).is_err());
+
+        e.soft_delete_document(&d1).unwrap();
+        e.trash_collection(&top.id).unwrap();
+        // Auto-empty with a cut-off in the past removes nothing; a full empty removes all.
+        assert_eq!(e.empty_trash(&lib, Some(1)).unwrap(), (0, 0));
+        assert_eq!(e.empty_trash(&lib, None).unwrap(), (1, 2));
+        assert!(e.list_trashed_documents(&lib).unwrap().is_empty());
+        let st = e.library_model_state(&lib).unwrap();
+        assert!(st.collections.is_empty() && st.memberships.is_empty() && st.relations.is_empty());
+    }
+
+    #[test]
+    fn csl_update_keeps_display_fields_in_sync() {
+        let (_d, mut e, lib) = engine();
+        let d = vanilla(&mut e, &lib, "Book");
+        let csl = serde_json::json!({"type": "book", "author": [{"family": "Roe", "given": "Ann"}],
+            "editor": [{"family": "Poe", "given": "Ed"}], "issued": {"date-parts": [[2019, 4]]}});
+        let doc = e
+            .update_document_csl(&d, csl.clone(), "Roe, Ann", Some(2019), "Press")
+            .unwrap();
+        assert_eq!(doc.csl_json, csl);
+        assert_eq!(doc.year, Some(2019));
+        assert!(
+            e.update_document_csl(&d, serde_json::json!([1]), "", None, "")
+                .is_err()
+        );
+    }
+}

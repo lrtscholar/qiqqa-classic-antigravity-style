@@ -739,6 +739,42 @@ pub struct AudioRecording {
     pub deleted_hlc: Option<String>,
 }
 
+/// A manual collection (folder) in a library. Collections nest through `parent_id`; an item can
+/// sit in many collections (see [`OpPayload::SetCollectionMembership`]). Deleting a collection
+/// moves it to the trash (`deleted_hlc` set) and keeps its items in the library.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Collection {
+    pub id: EntityId,
+    pub library_id: EntityId,
+    pub parent_id: Option<EntityId>,
+    pub name: String,
+    /// Position among siblings (ascending); ties sort by name.
+    pub sort_order: i32,
+    pub created_at_ms: i64,
+    pub modified_at_ms: i64,
+    pub deleted_hlc: Option<String>,
+}
+
+impl Collection {
+    pub fn new(
+        library_id: impl Into<String>,
+        parent_id: Option<EntityId>,
+        name: impl Into<String>,
+    ) -> Self {
+        let now = now_ms();
+        Self {
+            id: new_id(),
+            library_id: library_id.into(),
+            parent_id,
+            name: name.into(),
+            sort_order: 0,
+            created_at_ms: now,
+            modified_at_ms: now,
+            deleted_hlc: None,
+        }
+    }
+}
+
 /// Keyset cursor pagination query for 100k+ virtualized desktop tables.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -833,6 +869,31 @@ pub enum OpPayload {
     RecordScreeningDecision(Box<ReviewDecision>),
     /// Extension op: an ink notebook's record (title, template, attached document).
     UpsertInkNotebook(Box<InkNotebook>),
+    /// Extension op: a collection's record (name, parent, order, trash state). Last writer wins
+    /// by HLC per collection.
+    UpsertCollection(Box<Collection>),
+    /// Extension op: puts a document in a collection (`present`) or takes it out. Last writer
+    /// wins by HLC per (collection, document).
+    SetCollectionMembership {
+        collection_id: EntityId,
+        doc_id: EntityId,
+        present: bool,
+    },
+    /// Extension op: a two-way "related" link between two documents (order does not matter).
+    /// Last writer wins by HLC per pair.
+    SetItemRelation {
+        doc_a: EntityId,
+        doc_b: EntityId,
+        present: bool,
+    },
+    /// Extension op: removes a trashed document for good ("Delete permanently", "Empty trash").
+    PurgeDocument {
+        doc_id: EntityId,
+    },
+    /// Extension op: removes a trashed collection (and its memberships) for good.
+    PurgeCollection {
+        collection_id: EntityId,
+    },
     /// Any op this build does not know (written by a newer build). Decoding it never fails, so
     /// replay skips it instead of stopping; it is never written.
     #[serde(other)]
@@ -846,7 +907,14 @@ impl OpPayload {
     pub fn is_extension(&self) -> bool {
         matches!(
             self,
-            Self::RemoveTag { .. } | Self::UpsertInkNotebook(_) | Self::Unknown
+            Self::RemoveTag { .. }
+                | Self::UpsertInkNotebook(_)
+                | Self::UpsertCollection(_)
+                | Self::SetCollectionMembership { .. }
+                | Self::SetItemRelation { .. }
+                | Self::PurgeDocument { .. }
+                | Self::PurgeCollection { .. }
+                | Self::Unknown
         )
     }
 }
@@ -863,6 +931,44 @@ mod tests {
         assert!(a.to_sortable_string() < b.to_sortable_string());
         assert!(b.to_sortable_string() < c.to_sortable_string());
         assert_eq!(HlcTimestamp::parse(&b.to_sortable_string()), Some(b));
+    }
+
+    #[test]
+    fn library_model_ops_are_extension_ops_and_roundtrip() {
+        let c = Collection::new("lib1", None, "Methods");
+        let ops = vec![
+            OpPayload::UpsertCollection(Box::new(c.clone())),
+            OpPayload::SetCollectionMembership {
+                collection_id: c.id.clone(),
+                doc_id: "d1".into(),
+                present: true,
+            },
+            OpPayload::SetItemRelation {
+                doc_a: "d1".into(),
+                doc_b: "d2".into(),
+                present: true,
+            },
+            OpPayload::PurgeDocument {
+                doc_id: "d1".into(),
+            },
+            OpPayload::PurgeCollection {
+                collection_id: c.id.clone(),
+            },
+        ];
+        for op in ops {
+            assert!(op.is_extension());
+            let json = serde_json::to_string(&op).unwrap();
+            let back: OpPayload = serde_json::from_str(&json).unwrap();
+            assert_eq!(serde_json::to_string(&back).unwrap(), json);
+        }
+        let back: OpPayload = serde_json::from_str(
+            &serde_json::to_string(&OpPayload::UpsertCollection(Box::new(c.clone()))).unwrap(),
+        )
+        .unwrap();
+        match back {
+            OpPayload::UpsertCollection(b) => assert_eq!(*b, c),
+            _ => panic!("wrong op"),
+        }
     }
 
     #[test]
