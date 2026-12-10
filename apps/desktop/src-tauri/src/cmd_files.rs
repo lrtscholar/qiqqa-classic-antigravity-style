@@ -14,6 +14,23 @@ pub(crate) fn write_base64_file(
     Ok(bytes.len())
 }
 
+/// Writes a copy of a PDF with Folio's annotations added as standard PDF annotations
+/// (crates/folio-pdf annot_export). The source bytes come from the reader's loaded PDF.
+#[tauri::command]
+pub(crate) fn export_annotated_pdf(
+    pdf_base64: String,
+    annotations: Vec<folio_pdf::annot_export::ExportAnnotation>,
+    output_path: String,
+) -> Result<folio_pdf::annot_export::ExportReport, String> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&pdf_base64)
+        .map_err(|e| e.to_string())?;
+    let (out, report) = folio_pdf::annot_export::write_annotations(&bytes, &annotations)
+        .map_err(|e| e.to_string())?;
+    fs::write(&output_path, &out).map_err(|e| e.to_string())?;
+    Ok(report)
+}
+
 #[tauri::command]
 pub(crate) fn write_text_file(output_path: String, content: String) -> Result<usize, String> {
     fs::write(&output_path, content.as_bytes()).map_err(|e| e.to_string())?;

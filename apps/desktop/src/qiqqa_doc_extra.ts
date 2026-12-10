@@ -65,6 +65,15 @@ export interface PersistedOcrPage {
   words: { text: string; left: number; top: number; width: number; height: number }[];
 }
 
+/** A reader outline entry the user added (for PDFs without their own outline, or extra marks). */
+export interface UserOutlineEntry {
+  id: string;
+  title: string;
+  page: number;
+  /** 0 = top level; each step indents one level. */
+  level: number;
+}
+
 export interface DocExtraUserMeta {
   bibType: string;
   volume: string;
@@ -85,6 +94,10 @@ export interface DocExtraUserMeta {
   /** Optional Deep OCR (local PaddleOCR-VL) Markdown per page; separate from the Tesseract text layer. */
   deepOcrPages?: Record<number, PersistedDeepOcrPage>;
   customBibFields?: { key: string; value: string }[];
+  /** Outline entries the user added in the reader sidebar. */
+  userOutline?: UserOutlineEntry[];
+  /** Keys (`page:ref`) of annotations already imported from the PDF file, so a second import adds nothing twice. */
+  importedPdfAnnots?: string[];
 }
 
 export function ensureDocExtraNormalized(ex: DocExtraUserMeta): DocExtraUserMeta {

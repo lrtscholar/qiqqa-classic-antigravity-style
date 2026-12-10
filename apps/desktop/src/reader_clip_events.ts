@@ -20,6 +20,8 @@ export interface ReaderClip {
   imageDataUrl?: string;
   latex?: string;
   tableRows?: string[][];
+  /** The user's comment and tags on an annotation, kept as the clip's note. */
+  note?: string;
   /** folio://doc/<id>?page=N deep link back to the source page. */
   provenanceUrl: string;
   createdAt: string;

@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { DocExtraUserMeta } from '../../src/qiqqa_doc_extra.ts';
+import {
+  addUserOutlineEntry,
+  annotationDeepLink,
+  annotationFacets,
+  annotationsToNoteMarkdown,
+  collectReaderAnnotations,
+  countOutline,
+  deleteAnnotationsByKey,
+  emptyAnnotFilter,
+  filterOutline,
+  filterReaderAnnotations,
+  indentUserOutlineEntry,
+  normalizeUserOutline,
+  removeUserOutlineEntry,
+  toggleFacet,
+  updateUserOutlineEntry,
+  userOutlineTree,
+  type OutlineNode,
+} from '../../src/reader_annot_core.ts';
+import { parseProvenanceUrl } from '../../src/research_bus_core.ts';
+
+function sampleExtra(): DocExtraUserMeta {
+  return {
+    bibType: 'article', volume: '', number: '', pages: '', publisher: '', comments: '', colour: '',
+    dateAdded: '', dateLastRead: '', dateLastCited: '',
+    highlights: [
+      { id: 'h1', page: 2, rects: [{ left: 0.1, top: 0.5, width: 0.3, height: 0.02 }], color: '#FFD400', semanticLabel: 'Key', text: 'Trust is a résumé of expectations', comment: 'central claim', tags: ['trust'], createdAt: '2026-01-01' },
+      { id: 'h2', page: 1, rects: [{ left: 0.1, top: 0.2, width: 0.3, height: 0.02 }], color: '#2ea8e5', semanticLabel: 'Method', text: 'We ran a survey', comment: '', tags: ['method', 'trust'], createdAt: '', style: 'underline' },
+      { id: 'e1', page: 3, cfi: '/6/2!', rects: [], color: '#ffd400', semanticLabel: '', text: 'epub', comment: '', tags: [], createdAt: '' },
+    ],
+    boxAnnotations: [{ id: 'b1', page: 1, left: 0.5, top: 0.6, width: 0.2, height: 0.1, color: '#5fb236', text: 'Figure 2 is key', tags: [] }],
+    inkStrokes: { 2: [{ color: '#dc2626', width: 2, points: [{ x: 0.1, y: 0.1 }, { x: 0.2, y: 0.15 }] }, { color: '#000', points: [{ x: 0.3, y: 0.3 }] }] },
+  };
+}
+
+test('collects highlights, box notes and ink in page order and skips EPUB and one-point strokes', () => {
+  const list = collectReaderAnnotations(sampleExtra());
+  assert.deepEqual(list.map((a) => a.key), ['hl:h2', 'box:b1', 'ink:2:0', 'hl:h1']);
+  assert.equal(list[0].kind, 'underline');
+  assert.equal(list[3].color, '#ffd400', 'colours are lower-cased');
+  assert.equal(list[1].kind, 'box');
+});
+
+test('filters by words (accent-insensitive), colour, tag and kind; facets count each', () => {
+  const list = collectReaderAnnotations(sampleExtra());
+  const f = emptyAnnotFilter();
+  assert.equal(filterReaderAnnotations(list, f).length, 4);
+  assert.deepEqual(filterReaderAnnotations(list, { ...f, query: 'resume central' }).map((a) => a.key), ['hl:h1']);
+  assert.deepEqual(filterReaderAnnotations(list, { ...f, colors: ['#FFD400'] }).map((a) => a.key), ['hl:h1']);
+  assert.deepEqual(filterReaderAnnotations(list, { ...f, tags: ['TRUST'] }).map((a) => a.key), ['hl:h2', 'hl:h1']);
+  assert.deepEqual(filterReaderAnnotations(list, { ...f, kinds: ['ink', 'box'] }).map((a) => a.key), ['box:b1', 'ink:2:0']);
+  assert.deepEqual(filterReaderAnnotations(list, { ...f, tags: ['trust'], kinds: ['underline'] }).map((a) => a.key), ['hl:h2']);
+  const facets = annotationFacets(list);
+  assert.deepEqual(facets.tags, [{ tag: 'trust', count: 2 }, { tag: 'method', count: 1 }]);
+  assert.deepEqual(facets.kinds.map((k) => k.kind), ['highlight', 'underline', 'box', 'ink']);
+  assert.deepEqual(toggleFacet(['a'], 'a'), []);
+  assert.deepEqual(toggleFacet(['a'], 'b'), ['a', 'b']);
+});
+
+test('annotation links use the app provenance format and parse back', () => {
+  const a = collectReaderAnnotations(sampleExtra()).find((x) => x.key === 'hl:h1')!;
+  const url = annotationDeepLink('doc 1', a);
+  const p = parseProvenanceUrl(url)!;
+  assert.equal(p.docId, 'doc 1');
+  assert.equal(p.page, 2);
+  assert.equal(p.annotationId, 'h1');
+  assert.deepEqual(p.rect, { x: 0.1, y: 0.5, w: 0.3, h: 0.02 });
+});
+
+test('note Markdown quotes the text with page, comment, tags and a link', () => {
+  const list = collectReaderAnnotations(sampleExtra()).filter((a) => a.key === 'hl:h1' || a.key === 'ink:2:0');
+  const md = annotationsToNoteMarkdown({ id: 'd1', citekey: 'kim2020', title: 'Trust' }, list);
+  assert.match(md, /^## Annotations from \[\[@kim2020\]\] — Trust/);
+  assert.match(md, /> Trust is a résumé of expectations\n> — \[Highlight, p\. 2\]\(folio:\/\/doc\/d1\?page=2/);
+  assert.match(md, /central claim/);
+  assert.match(md, /#trust/);
+  assert.match(md, /- \[Ink, p\. 2\]\(folio:\/\/doc\/d1\?page=2&rect=/);
+});
+
+test('deleting by key removes highlights, boxes and ink strokes', () => {
+  const ex = sampleExtra();
+  assert.equal(deleteAnnotationsByKey(ex, ['hl:h1', 'box:b1', 'ink:2:1', 'missing']), 3);
+  assert.deepEqual(ex.highlights!.map((h) => h.id), ['h2', 'e1']);
+  assert.equal(ex.boxAnnotations.length, 0);
+  assert.equal(ex.inkStrokes![2].length, 1);
+});
+
+test('user outline: insert in page order, edit, move, indent within one level, remove', () => {
+  let o = normalizeUserOutline([{ id: 'x', title: '  ', page: 0, level: 3 }, { bad: true }]);
+  assert.deepEqual(o, [{ id: 'x', title: 'Page 1', page: 1, level: 0 }]);
+  o = addUserOutlineEntry(o, { id: 'c', title: 'Results', page: 9, level: 0 });
+  o = addUserOutlineEntry(o, { id: 'b', title: 'Method', page: 4, level: 0 });
+  assert.deepEqual(o.map((e) => e.id), ['x', 'b', 'c']);
+  o = indentUserOutlineEntry(o, 'b', 1);
+  o = indentUserOutlineEntry(o, 'b', 1);
+  assert.equal(o[1].level, 1, 'at most one level deeper than the entry above');
+  o = updateUserOutlineEntry(o, 'b', { title: 'Methods' });
+  assert.equal(o[1].title, 'Methods');
+  o = updateUserOutlineEntry(o, 'b', { page: 12 });
+  assert.deepEqual(o.map((e) => e.id), ['x', 'c', 'b']);
+  const tree = userOutlineTree([
+    { id: '1', title: 'Intro', page: 1, level: 0 },
+    { id: '2', title: 'Background', page: 2, level: 1 },
+    { id: '3', title: 'Theory', page: 3, level: 0 },
+  ]);
+  assert.equal(tree.length, 2);
+  assert.equal(tree[0].children[0].userId, '2');
+  assert.deepEqual(removeUserOutlineEntry(o, 'c').map((e) => e.id), ['x', 'b']);
+});
+
+test('outline search keeps ancestors of matches and whole matching subtrees', () => {
+  const t: OutlineNode[] = [
+    { title: 'Introduction', page: 1, children: [] },
+    { title: 'Methods', page: 3, children: [{ title: 'Survey design', page: 4, children: [] }, { title: 'Sample', page: 5, children: [] }] },
+    { title: 'Résults', page: 7, children: [{ title: 'Table 2', page: 8, children: [] }] },
+  ];
+  const hit = filterOutline(t, 'survey');
+  assert.equal(hit.length, 1);
+  assert.equal(hit[0].title, 'Methods');
+  assert.deepEqual(hit[0].children.map((c) => c.title), ['Survey design']);
+  assert.equal(countOutline(filterOutline(t, 'results')), 2, 'accents fold; the subtree stays');
+  assert.equal(filterOutline(t, ''), t);
+});

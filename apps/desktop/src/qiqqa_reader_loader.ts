@@ -90,7 +90,10 @@ export function mountPdfStream(rv: ReaderSession) {
           cleanupGroup,
           refreshRightMetadataInPlace: () => refreshRightMetadataInPlace(rv),
           paintSearchHighlightsOnSheet: (sheet, pageNum) => paintSearchHighlightsOnSheet(rv, sheet, pageNum),
-          onPageChanged: () => renderOcrBannerIfNeeded(rv),
+          onPageChanged: (p) => {
+            renderOcrBannerIfNeeded(rv);
+            rv.onPageShown?.(p);
+          },
           onPageHydratedInfo: (pNum, textItemCount) => {
             if (textItemCount === 0 && !extra.ocrPages?.[pNum]?.words?.length) {
               rv.zeroTextPages.add(pNum);

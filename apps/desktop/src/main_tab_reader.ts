@@ -8,6 +8,8 @@ import type { DockTab } from './qiqqa_dock_layout';
 import { openAnnotationReportOptionsModal, openSpeedReadModal } from './qiqqa_incite_sniffer_config';
 import { createDefaultPdfReaderTabState, renderQiqqaReaderView } from './qiqqa_reader';
 import { withSuite } from './suite_loader';
+import { lookupIdentifier } from './identifier_lookup_ui';
+import { describeImport, importParsedRecords } from './library_import';
 
 export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
   const doc = state.docs.find((d) => d.id === tab.docId) ?? getSelectedDoc();
@@ -157,6 +159,24 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
         setToast(`Created ${newCards.length} flashcard${newCards.length === 1 ? '' : 's'} from @${d.citekey}.`);
       });
     },
+    onCreateNoteFromMarkdown: (d, md) => {
+      shell.appendQuickCaptureToVaultLazy(md, 'fleeting_note');
+      recordResearchActivityPulse(1);
+      setToast(`Added the annotations with [[@${d.citekey}]] links to a new note in 00 Inbox / Fleeting.`);
+      shell.openToolMdiTab('notes', undefined, 'notes', 'top-right');
+    },
+    onAddReferenceByIdentifier: (identifier) => addReferenceByIdentifier(identifier),
+    onOpenLocalModelSettings: () => shell.openCpuAiLabNow('top-right'),
     onToast: setToast,
   });
+}
+
+/** Looks the identifier up (Crossref, OpenAlex, PubMed, arXiv…) and adds only what the lookup returns. */
+async function addReferenceByIdentifier(identifier: string): Promise<{ ok: boolean; message: string }> {
+  const found = await lookupIdentifier(identifier);
+  if (!found.ok) return { ok: false, message: found.error };
+  const res = await importParsedRecords([found.rec]);
+  shell.renderApp();
+  if (res.skipped) return { ok: true, message: `"${found.rec.title.slice(0, 50)}" is already in the library.` };
+  return { ok: res.added > 0, message: describeImport(res, 'the reference lookup') };
 }

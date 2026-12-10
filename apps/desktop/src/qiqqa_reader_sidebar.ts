@@ -3,6 +3,7 @@ import { escapeHtml, getQiqqaTopicColour } from './qiqqa_widgets';
 import type { SidebarSectionMeta } from './theme_and_layout';
 import { runInPdfSearch } from './qiqqa_reader_search';
 import type { ReaderSession } from './qiqqa_reader_types';
+import { SIDE_PANEL_SECTION, sidePanelHostHtml } from './reader_side_panel';
 
 export function buildReaderLeftSidebar(rv: ReaderSession): { sectionsMeta: SidebarSectionMeta[]; accordionMap: Record<string, string> } {
   const { ctx, doc, rs } = rv;
@@ -106,6 +107,9 @@ export function buildReaderLeftSidebar(rv: ReaderSession): { sectionsMeta: Sideb
     { id: 'relevant', label: 'Relevant other PDFs' },
     { id: 'portals', label: `Sioyek Portals (${doc.portals.length})` },
   ];
+  // Annotations, pages, outline and references (PDFs only).
+  const withSidePanel = !rv.isEpub && rv.hasPdfPayload;
+  if (withSidePanel) readerLeftSectionsMeta.unshift(SIDE_PANEL_SECTION);
 
   const readerAccordionMap: Record<string, string> = {
     duplicates: infoAcc(
@@ -218,6 +222,7 @@ export function buildReaderLeftSidebar(rv: ReaderSession): { sectionsMeta: Sideb
       </div>`
     ),
   };
+  if (withSidePanel) readerAccordionMap[SIDE_PANEL_SECTION.id] = sidePanelHostHtml();
     return { sectionsMeta: readerLeftSectionsMeta, accordionMap: readerAccordionMap };
 }
 
