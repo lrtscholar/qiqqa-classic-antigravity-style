@@ -70,7 +70,7 @@ export default defineConfig({
               'qiqqa_expedition', 'qiqqa_brainstorm', 'qiqqa_pivot', 'qiqqa_pivot_core', 'qiqqa_duplicates',
               'identifier_lookup_ui', 'library_table_view', 'library_interactions', 'library_batch_ui', 'library_smart_ui', 'library_dupes_ui', 'qiqqa_library_parity',
               'library_tree_ui', 'library_trash_ui', 'item_editor_ui', 'library_item_pane',
-              'attachment_viewer', 'attachments_ui', 'fulltext_ui', 'file_rename_ui', 'files_settings_ui',
+              'attachment_viewer', 'attachments_ui', 'fulltext_ui', 'file_rename_ui', 'file_rename_on_edit', 'files_settings_ui',
               'quick_search_ui', 'adv_search_ui', 'integration_settings_ui', 'zotero_import_ui', 'zotero_layout_ui',
               'library_item_pane_links', 'preprint_upgrade_ui']],
           ];

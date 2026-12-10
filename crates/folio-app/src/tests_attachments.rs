@@ -238,7 +238,15 @@ fn snapshots_are_cleaned_and_keep_highlights() {
     };
     let a = e.set_snapshot_highlights(&a.id, vec![h.clone()]).unwrap();
     assert_eq!(a.highlights, vec![h]);
-    assert!(e.attachment_open_path(&a.id, None).unwrap().is_file());
+    // The copy opened in another app forbids scripts even if the cleaning missed one.
+    let opened = e.attachment_open_path(&a.id, None).unwrap();
+    let text = std::fs::read_to_string(&opened).unwrap();
+    assert!(
+        text.starts_with(
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'"
+        )
+    );
+    assert!(text.ends_with("<p>Hi</p>"));
 }
 
 #[test]
@@ -306,6 +314,79 @@ fn attachment_ops_replay_into_a_second_device() {
     assert_eq!(
         store.attachment_blob_keys(&lib).unwrap(),
         vec![(att.content_blake3.clone().unwrap(), "pdf".into())]
+    );
+}
+
+#[test]
+fn merging_duplicates_moves_attachments_and_keeps_a_different_file() {
+    let (_d, mut e, lib, keep) = engine_with_doc();
+    e.attach_bytes_to_vanilla_doc(&keep, "k.pdf", PDF_A)
+        .unwrap();
+    let from = e
+        .create_vanilla_reference(
+            &lib,
+            "A paper (preprint)",
+            "Smith",
+            Some(2020),
+            "J",
+            None,
+            "",
+        )
+        .unwrap()
+        .id;
+    e.attach_bytes_to_vanilla_doc(&from, "f.pdf", PDF_B)
+        .unwrap();
+    let supp = e
+        .add_attachment_bytes(&from, "Supp.xlsx", b"PK\x03\x04 supp", None, None)
+        .unwrap();
+    let trashed = e
+        .add_attachment_bytes(&from, "old.txt", b"old notes", None, None)
+        .unwrap();
+    e.trash_attachment(&trashed.id).unwrap();
+    let from_hash = e
+        .store()
+        .get_document(&from)
+        .unwrap()
+        .unwrap()
+        .content_blake3
+        .unwrap();
+
+    let out = e.merge_duplicate_into(&keep, &from).unwrap();
+    assert_eq!(out.attachments_moved, 1);
+    assert!(out.file_kept_as_attachment);
+    let on_keep = e.list_doc_attachments(&keep, false, None).unwrap();
+    assert_eq!(on_keep.len(), 2);
+    assert!(on_keep.iter().any(|v| v.attachment.id == supp.id));
+    let kept_file = on_keep
+        .iter()
+        .find(|v| v.attachment.content_blake3.as_deref() == Some(from_hash.as_str()))
+        .expect("the copy's PDF is a stored attachment of the kept record");
+    assert_eq!(kept_file.attachment.ext, "pdf");
+    assert_eq!(kept_file.attachment.file_name, "A paper (preprint).pdf");
+    assert!(kept_file.exists);
+    // The trashed attachment stays with the copy.
+    assert_eq!(
+        e.store()
+            .list_attachments_for_doc(&from, true)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Emptying the trash (purging the copy) leaves every moved file in place.
+    assert!(e.purge_document(&from).unwrap());
+    for v in e.list_doc_attachments(&keep, false, None).unwrap() {
+        assert!(v.exists, "{} survives the purge", v.attachment.file_name);
+    }
+
+    // The moves are synced: a second store replaying the logs has them on the kept record.
+    let store = StudioStore::open_in_memory().unwrap();
+    let ops = folio_sync::OpLogDir::open(e.root()).unwrap();
+    let mut clock = folio_sync::HlcClock::new("DEV_B");
+    folio_sync::replay_ops_into_store(&ops, &store, &mut clock).unwrap();
+    assert_eq!(
+        store.list_attachments_for_doc(&keep, false).unwrap().len(),
+        2
     );
 }
 

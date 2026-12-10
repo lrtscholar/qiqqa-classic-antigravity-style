@@ -35,6 +35,7 @@ import {
 } from './theme_and_layout';
 import type { WorkspacePresetId } from './theme_and_layout';
 import { doiUrl } from './doi_url';
+import { scheduleRenameAfterEdit } from './file_rename_on_edit';
 
 const DOCK_TAB_DEFAULTS: Record<
   Exclude<DockTabKind, 'start' | 'library' | 'reader'>,
@@ -157,6 +158,13 @@ export function saveDocExtrasToStorage() {
 
 /** Saves an edited record. Returns false when the save failed (the failure is already reported). */
 export async function persistDocMutation(doc: DocRecord, addTags: string[] = []): Promise<boolean> {
+  const ok = await persistDocMutationNow(doc, addTags);
+  // Files named from the item's details follow an edit of them (when that setting is on).
+  if (ok) scheduleRenameAfterEdit(doc);
+  return ok;
+}
+
+async function persistDocMutationNow(doc: DocRecord, addTags: string[]): Promise<boolean> {
   saveDocExtrasToStorage();
   if (!isTauriRuntime()) {
     const r = await saveBrowserLibraryNow();

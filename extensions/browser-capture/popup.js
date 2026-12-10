@@ -168,9 +168,11 @@ async function markExisting() {
     const r = await desktopPost('checkExisting', { items });
     if (r.status !== 200 || !r.json) return;
     for (const e of r.json.existing || []) {
+      // Items marked before (an earlier page) keep the choice the user made since.
+      const known = existing.has(e.key);
       existing.set(e.key, e);
       const p = picks.get(e.key);
-      if (p) p.on = false;
+      if (p && !known) p.on = false;
     }
     if (existing.size) showStatus(`${existing.size} of these ${existing.size === 1 ? 'is' : 'are'} already in your library and ${existing.size === 1 ? 'was' : 'were'} unselected.`);
     await renderPicker();
@@ -262,6 +264,58 @@ async function startSave() {
   showProgress(r.job);
 }
 
+// ---------------------------------------------------------------- more result pages
+
+// Pages read so far for the picker: { pages, next, items } (items is page.items).
+let walk = null;
+let walkStop = false;
+let walking = false;
+
+function renderPages(cap, text) {
+  const box = $('pages-box');
+  box.hidden = !(page && page.mode === 'multiple' && (walk.next || walk.pages > 1));
+  const full = page.items.length >= cap;
+  $('more-next').disabled = walking || !walk.next || full;
+  $('more-all').disabled = walking || !walk.next || full;
+  $('more-stop').hidden = !walking;
+  $('more-next').title = full ? `The batch limit of ${cap} items is reached (Settings).` : walk.next ? '' : 'This is the last page.';
+  $('pages-info').textContent = text || `${walk.pages} page${walk.pages === 1 ? '' : 's'} loaded · ${page.items.length} results`;
+}
+
+/** Reads the next result page, or all of them, with pauses between pages. */
+async function addPages(all) {
+  if (walking || !walk || !walk.next) return;
+  const cap = await batchCap();
+  walking = true;
+  walkStop = false;
+  renderPages(cap, all ? 'Reading the next pages…' : 'Reading the next page…');
+  const before = page.items.length;
+  const res = await FC.walkPages(walk, {
+    all,
+    cap,
+    pacing: page.pacing,
+    wait: (ms) => new Promise((r) => setTimeout(r, ms)),
+    shouldStop: () => walkStop,
+    load: async (url) => {
+      const r = await chrome.tabs.sendMessage(activeTab.id, { type: 'FOLIO_LIST_PAGE', adapterId: page.adapterId, url }).catch(() => null);
+      if (!r) throw new Error('the results tab did not answer; reload it');
+      if (r.error) throw Object.assign(new Error(r.error), { code: r.challenge ? 'challenge' : r.throttle ? 'throttle' : '' });
+      return r;
+    },
+    onPage: (state) => {
+      for (const it of state.items) if (!picks.has(it.key)) picks.set(it.key, { on: true, pdf: true });
+      renderPages(cap, `Reading page ${state.pages + 1}… ${state.items.length} results so far`);
+    },
+  });
+  walking = false;
+  const stopText = FC.walkStopText(res, walk, cap);
+  renderPages(cap, stopText);
+  $('page-info').textContent = `${page.items.length} results found (${page.label}). Pick the ones to save.`;
+  await renderPicker();
+  if (page.items.length > before) markExisting();
+  showStatus(stopText, ['challenge', 'throttle', 'error'].includes(res.why));
+}
+
 async function showPicker() {
   $('progress').hidden = true;
   if (!activeTab || !activeTab.id) return;
@@ -280,6 +334,8 @@ async function showPicker() {
   const n = page.items.length;
   $('page-info').textContent = n > 1 ? `${n} results found (${page.label}). Pick the ones to save.` : `${page.label}: ${page.items[0].title || page.items[0].key}`;
   $('picker').hidden = false;
+  walk = { pages: 1, next: page.nextPage || '', items: page.items };
+  renderPages(await batchCap());
   await renderPicker();
   markExisting();
 }
@@ -317,7 +373,8 @@ function renderJob(job) {
   const s = FC.Job.summary(job);
   const doneCount = s.total - s.left;
   $('bar-fill').style.width = `${s.total ? Math.round((100 * doneCount) / s.total) : 0}%`;
-  const head = job.status === 'running' ? `Saving from ${job.adapterLabel}: ${doneCount} of ${s.total} done. Pausing between items so the site is not overloaded.` : job.status === 'paused' ? `Paused: ${doneCount} of ${s.total} done.` : job.status === 'cancelled' ? `Cancelled. ${FC.Job.summaryText(job)}.` : `Finished. ${FC.Job.summaryText(job)}.`;
+  const backoffText = job.status === 'running' && job.backoffNote && job.backoffUntil > Date.now() ? ` ${job.backoffNote}` : '';
+  const head = job.status === 'running' ? `Saving from ${job.adapterLabel}: ${doneCount} of ${s.total} done. Pausing between items so the site is not overloaded.${backoffText}` : job.status === 'paused' ? `Paused: ${doneCount} of ${s.total} done.` : job.status === 'cancelled' ? `Cancelled. ${FC.Job.summaryText(job)}.` : `Finished. ${FC.Job.summaryText(job)}.`;
   $('job-head').textContent = head + (job.truncated ? ' (Only the first items were taken: the batch limit is set in Settings.)' : '');
   $('job-pause').hidden = !(job.status === 'paused' && job.pauseReason);
   $('job-pause').textContent = job.pauseReason || '';
@@ -501,6 +558,15 @@ $('sel-none').addEventListener('click', async () => {
 $('sel-new').addEventListener('click', async () => {
   for (const [k, p] of picks) p.on = !existing.has(k);
   await renderPicker();
+});
+$('more-next').addEventListener('click', () => {
+  addPages(false).catch((err) => showStatus(`The next page could not be read (${err.message}).`, true));
+});
+$('more-all').addEventListener('click', () => {
+  addPages(true).catch((err) => showStatus(`The pages could not be read (${err.message}).`, true));
+});
+$('more-stop').addEventListener('click', () => {
+  walkStop = true;
 });
 $('save-btn').addEventListener('click', () => {
   startSave().catch((err) => showStatus(`The save could not start (${err.message}).`, true));

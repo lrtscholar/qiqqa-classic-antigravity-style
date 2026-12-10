@@ -66,14 +66,22 @@ pub(crate) fn capture_browser_json(
 /// session's progress.
 #[tauri::command]
 pub(crate) fn connector_bind_items(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     session_id: String,
     bindings: Vec<folio_app::connector_hub::Binding>,
 ) -> Result<serde_json::Value, String> {
-    let mut hub = state.connector_hub.lock().map_err(|e| e.to_string())?;
-    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
-    hub.bind(&mut engine, &session_id, &bindings)
-        .map_err(|e| e.to_string())
+    let (progress, events) = {
+        let mut hub = state.connector_hub.lock().map_err(|e| e.to_string())?;
+        let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+        hub.bind_with_events(&mut engine, &session_id, &bindings)
+            .map_err(|e| e.to_string())?
+    };
+    // Waiting PDFs attached on bind are named with the file-name template like any other.
+    for ev in events {
+        let _ = app.emit(ev.name, ev.payload);
+    }
+    Ok(progress)
 }
 
 /// Tells the connector the collection selected in the library (the default target of the

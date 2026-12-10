@@ -2,10 +2,14 @@
 //! none, and the annotations, ink notebooks and notes follow the file so nothing is lost when the
 //! copy is deleted. Annotations and ink made on a different file can't be re-anchored: their
 //! text is returned for the caller to keep in the record's comments, and they stay with the copy
-//! (soft-deleted, so a restore brings them back). Every store change runs in one transaction;
-//! sync ops are written only after it commits.
+//! (soft-deleted, so a restore brings them back). The copy's extra attachments (supplements,
+//! snapshots, linked files) move to the kept record, and a primary file of the copy that differs
+//! from the kept record's own is kept on it as a stored attachment, so emptying the trash never
+//! purges a merged file. Every store change runs in one transaction; sync ops are written only
+//! after it commits.
 
 use super::*;
+use folio_model::{Attachment, AttachmentKind};
 
 /// What a merge moved onto the kept record.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -22,6 +26,12 @@ pub struct DuplicateMergeOutcome {
     pub ink_notebooks_left: usize,
     /// Annotations from a copy with a different file, as text lines ("p.3: quote — note").
     pub unanchored: Vec<String>,
+    /// Extra attachments (stored, linked, snapshots) moved to the kept record.
+    #[serde(default)]
+    pub attachments_moved: usize,
+    /// The copy's own file differed from the kept record's and is now a stored attachment of it.
+    #[serde(default)]
+    pub file_kept_as_attachment: bool,
 }
 
 fn file_ext(kind: DocKind) -> Option<&'static str> {
@@ -54,6 +64,38 @@ struct MergeChanges {
     anchors: Vec<Anchor>,
     note_ids: Vec<String>,
     notebook_ids: Vec<String>,
+    /// Attachments now on the kept record (moved ones, and the copy's file when it differed).
+    attachments: Vec<Attachment>,
+    file_kept_as_attachment: bool,
+}
+
+/// The copy's primary file as a stored attachment of the kept record (the blob is already in
+/// the content store, so nothing is copied).
+fn primary_as_attachment(keep: &Document, from: &Document, ext: &str, now: i64) -> Attachment {
+    let title: String = if from.title.trim().is_empty() {
+        "File from merged duplicate".to_string()
+    } else {
+        from.title.trim().chars().take(300).collect()
+    };
+    Attachment {
+        id: new_id(),
+        library_id: keep.library_id.clone(),
+        doc_id: keep.id.clone(),
+        kind: AttachmentKind::Stored,
+        file_name: crate::engine_attachments::safe_file_name(&title, ext),
+        title,
+        content_blake3: from.content_blake3.clone(),
+        ext: ext.to_string(),
+        link_path: None,
+        link_relative: false,
+        mime: crate::engine_attachments::mime_of(ext).to_string(),
+        size_bytes: from.file_size_bytes,
+        source_url: String::new(),
+        highlights: Vec::new(),
+        added_at_ms: now,
+        modified_at_ms: now,
+        deleted_hlc: None,
+    }
 }
 
 impl StudioEngine {
@@ -102,7 +144,20 @@ impl StudioEngine {
         let hlc = self.clock.tick().to_sortable_string();
 
         self.store.begin()?;
-        let changes = match self.merge_in_store(keep_id, from_id, &hlc, moving, anchors_follow) {
+        // The copy's own file stays with the kept record when it differs from the kept one.
+        let keep_copy_file = match (&keep.content_blake3, &from.content_blake3) {
+            (Some(k), Some(f)) if k != f => file_ext(from.doc_kind)
+                .map(|ext| primary_as_attachment(&keep, &from, ext, now_ms())),
+            _ => None,
+        };
+        let changes = match self.merge_in_store(
+            keep_id,
+            from_id,
+            &hlc,
+            moving,
+            anchors_follow,
+            keep_copy_file,
+        ) {
             Ok(c) => c,
             Err(e) => {
                 self.store.rollback()?;
@@ -157,6 +212,15 @@ impl StudioEngine {
             }
         }
         out.ink_notebooks_moved = changes.notebook_ids.len();
+        out.file_kept_as_attachment = changes.file_kept_as_attachment;
+        out.attachments_moved =
+            changes.attachments.len() - usize::from(changes.file_kept_as_attachment);
+        ops.extend(
+            changes
+                .attachments
+                .into_iter()
+                .map(|a| OpPayload::UpsertAttachment(Box::new(a))),
+        );
         self.append_ops(&lib, ops)?;
         Ok(out)
     }
@@ -168,6 +232,7 @@ impl StudioEngine {
         hlc: &str,
         moving: Option<(Vec<u8>, String)>,
         anchors_follow: bool,
+        keep_copy_file: Option<Attachment>,
     ) -> Result<MergeChanges> {
         // The CAS hash is unique among live records, so the copy is deleted before its file is
         // attached to the kept record.
@@ -185,11 +250,27 @@ impl StudioEngine {
             (Vec::new(), Vec::new())
         };
         let note_ids = self.store.reattach_document_notes(from_id, keep_id)?;
+        // Live attachments follow the record (trashed ones stay with the copy, as in its trash).
+        let now = now_ms();
+        let mut attachments = Vec::new();
+        for mut a in self.store.list_attachments_for_doc(from_id, false)? {
+            a.doc_id = keep_id.to_string();
+            a.modified_at_ms = now;
+            self.store.apply_attachment_upsert(&a, hlc)?;
+            attachments.push(a);
+        }
+        let file_kept_as_attachment = keep_copy_file.is_some();
+        if let Some(a) = keep_copy_file {
+            self.store.apply_attachment_upsert(&a, hlc)?;
+            attachments.push(a);
+        }
         Ok(MergeChanges {
             attached,
             anchors,
             note_ids,
             notebook_ids,
+            attachments,
+            file_kept_as_attachment,
         })
     }
 }

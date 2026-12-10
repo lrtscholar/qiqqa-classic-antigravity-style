@@ -615,3 +615,204 @@ fn not_duplicate_records_do_not_match_by_title() {
     );
     assert_eq!(json["items"][0]["status"], "saved");
 }
+
+#[test]
+fn a_duplicate_without_a_file_takes_the_pdf_and_one_with_a_file_does_not() {
+    let env = env();
+    let (bare, with_file) = {
+        let mut engine = env.engine.lock().unwrap();
+        let bare = engine
+            .create_vanilla_reference(
+                &env.lib,
+                "Bare record",
+                "",
+                None,
+                "",
+                Some("10.1/bare".into()),
+                "",
+            )
+            .unwrap()
+            .id;
+        let full = engine
+            .create_vanilla_reference(
+                &env.lib,
+                "Full record",
+                "",
+                None,
+                "",
+                Some("10.1/full".into()),
+                "",
+            )
+            .unwrap()
+            .id;
+        engine
+            .attach_bytes_to_vanilla_doc(&full, "f.pdf", b"%PDF-1.4 the old file")
+            .unwrap();
+        (bare, full)
+    };
+    let (_, json, _) = post_json(
+        &env,
+        "/connector/saveItems",
+        json!({"sessionID": "d1", "items": [
+            {"key": "b", "title": "Bare record", "DOI": "10.1/bare"},
+            {"key": "f", "title": "Full record", "DOI": "10.1/full"},
+        ]}),
+    );
+    assert_eq!(json["items"][0]["status"], "duplicate");
+    assert_eq!(json["items"][0]["hasFile"], false);
+    assert_eq!(json["items"][1]["hasFile"], true);
+
+    // The missing PDF is attached to the record already in the library, and named later.
+    let (code, json, events) = post_pdf(&env, json!({"sessionID": "d1", "itemKey": "b"}), PDF);
+    assert_eq!(code, 201, "{json}");
+    assert_eq!(events[0].name, "folio://connector-attachment");
+    assert_eq!(events[0].payload["docId"], bare);
+    // A record that has a file keeps it.
+    let before = env
+        .engine
+        .lock()
+        .unwrap()
+        .store()
+        .get_document(&with_file)
+        .unwrap()
+        .unwrap()
+        .content_blake3;
+    let (code, json, events) = post_pdf(&env, json!({"sessionID": "d1", "itemKey": "f"}), PDF);
+    assert_eq!((code, json["pdf"].as_str()), (200, Some("skipped")));
+    assert!(events.is_empty());
+    let after = env
+        .engine
+        .lock()
+        .unwrap()
+        .store()
+        .get_document(&with_file)
+        .unwrap()
+        .unwrap()
+        .content_blake3;
+    assert_eq!(before, after);
+}
+
+#[test]
+fn bind_reports_attached_waiting_pdfs_as_events_and_fills_bare_duplicates() {
+    let env = env();
+    let ris = "TY  - JOUR\nTI  - Waiting\nER  - \n";
+    post_json(
+        &env,
+        "/connector/saveItems",
+        json!({"sessionID": "w1", "items": [
+            {"key": "n", "title": "New", "raw": {"format": "ris", "text": ris}},
+            {"key": "d", "title": "Dup", "raw": {"format": "ris", "text": ris}},
+        ]}),
+    );
+    for (key, bytes) in [("n", PDF), ("d", b"%PDF-1.4 another file".as_slice())] {
+        let (code, _, _) = post_pdf(&env, json!({"sessionID": "w1", "itemKey": key}), bytes);
+        assert_eq!(code, 202);
+    }
+    let (fresh, dup) = {
+        let mut engine = env.engine.lock().unwrap();
+        (
+            engine
+                .create_vanilla_reference(&env.lib, "New", "", None, "", None, "")
+                .unwrap()
+                .id,
+            engine
+                .create_vanilla_reference(&env.lib, "Dup", "", None, "", None, "")
+                .unwrap()
+                .id,
+        )
+    };
+    let (progress, events) = {
+        let mut hub = env.hub.lock().unwrap();
+        let mut engine = env.engine.lock().unwrap();
+        hub.bind_with_events(
+            &mut engine,
+            "w1",
+            &[
+                Binding {
+                    key: "n".into(),
+                    doc_id: Some(fresh.clone()),
+                    status: "saved".into(),
+                    message: None,
+                },
+                Binding {
+                    key: "d".into(),
+                    doc_id: Some(dup.clone()),
+                    status: "duplicate".into(),
+                    message: None,
+                },
+            ],
+        )
+        .unwrap()
+    };
+    assert_eq!(progress["items"][0]["pdf"], "attached");
+    assert_eq!(progress["items"][1]["pdf"], "attached");
+    assert_eq!(progress["items"][1]["hasFile"], false);
+    let ids: Vec<&str> = events
+        .iter()
+        .filter(|e| e.name == "folio://connector-attachment")
+        .filter_map(|e| e.payload["docId"].as_str())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert!(ids.contains(&fresh.as_str()) && ids.contains(&dup.as_str()));
+}
+
+#[test]
+fn zotero_mode_skips_the_token_only_on_the_zotero_connectors_own_endpoints() {
+    let env = env();
+    let zotero = "X-Zotero-Connector-API-Version: 3\r\nContent-Type: application/json\r\n";
+    let json_body = |b: Value| b.to_string().into_bytes();
+    // What the Zotero Connector calls works without the token while the opt-in is on.
+    let (code, _, _) = call(
+        &env,
+        "POST",
+        "/connector/saveItems",
+        zotero,
+        &json_body(json!({"sessionID": "z", "items": [{"id": "i", "title": "Saved by Zotero"}]})),
+    );
+    assert_eq!(code, 201);
+    let (code, _, _) = call(
+        &env,
+        "POST",
+        "/connector/getSelectedCollection",
+        zotero,
+        b"{}",
+    );
+    assert_eq!(code, 200);
+    let (code, _, _) = call(
+        &env,
+        "POST",
+        "/connector/updateSession",
+        zotero,
+        &json_body(json!({"sessionID": "z", "tags": ["x"]})),
+    );
+    assert_eq!(code, 200);
+    // Folio's own endpoints still need the token.
+    for (method, path, body) in [
+        (
+            "POST",
+            "/connector/checkExisting",
+            json_body(json!({"items": []})),
+        ),
+        (
+            "POST",
+            "/connector/sessionProgress",
+            json_body(json!({"sessionID": "z"})),
+        ),
+        (
+            "POST",
+            "/connector/proxies",
+            json_body(json!({"proxies": []})),
+        ),
+        (
+            "POST",
+            "/connector/saveSnapshot",
+            json_body(json!({"html": "<p>x</p>", "url": "https://example.org/"})),
+        ),
+        ("GET", "/connector/proxies", Vec::new()),
+        ("GET", "/connector/collections", Vec::new()),
+    ] {
+        let (code, _, events) = call(&env, method, path, zotero, &body);
+        assert_eq!(code, 401, "{method} {path} without the token");
+        assert!(events.is_empty());
+    }
+}

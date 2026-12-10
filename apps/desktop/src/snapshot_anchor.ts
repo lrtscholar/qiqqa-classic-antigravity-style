@@ -63,6 +63,48 @@ export function segmentsFor(nodeLengths: number[], start: number, end: number): 
 }
 
 /** What a snapshot frame may do: nothing active, no network; inline styles and data: images. */
+/** The parts of a DOM Range that offset counting needs (a real Range fits). */
+export interface RangeLike<N> {
+  startContainer: unknown;
+  startOffset: number;
+  endContainer: unknown;
+  endOffset: number;
+  intersectsNode(node: N): boolean;
+}
+
+/**
+ * Character offsets of a selection in the page text (the text nodes in document order, marks
+ * of earlier highlights included, since they hold text like any other element). A boundary on
+ * an element rather than in a text node falls back to the text nodes the range touches.
+ */
+export function rangeTextOffsets<N extends { data: string }>(nodes: N[], range: RangeLike<N>): { start: number; end: number; text: string } | null {
+  let pos = 0;
+  let start = -1;
+  let end = -1;
+  for (const n of nodes) {
+    if (n === range.startContainer) start = pos + range.startOffset;
+    if (n === range.endContainer) end = pos + range.endOffset;
+    pos += n.data.length;
+  }
+  if (start < 0 || end < 0) {
+    pos = 0;
+    let s = -1;
+    let e = -1;
+    for (const n of nodes) {
+      if (range.intersectsNode(n)) {
+        if (s < 0) s = pos + (n === range.startContainer ? range.startOffset : 0);
+        e = pos + (n === range.endContainer ? range.endOffset : n.data.length);
+      }
+      pos += n.data.length;
+    }
+    if (start < 0) start = s;
+    if (end < 0) end = e;
+  }
+  const text = nodes.map((n) => n.data).join('');
+  if (start < 0 || end <= start) return null;
+  return { start, end, text };
+}
+
 export const SNAPSHOT_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; media-src data:; form-action 'none'; base-uri 'none'";
 /** The frame's sandbox: same origin only so Folio can read the selection; never allow-scripts. */
 export const SNAPSHOT_SANDBOX = 'allow-same-origin';

@@ -319,8 +319,8 @@ test('custom resolver addresses are validated', () => {
   assert.match(validateResolverUrl('https://r.example/') ?? '', /\{doi\}/);
   const p = validateFullTextPrefs({ resolvers: [{ name: 'A', url: 'https://a/{doi}' }, { url: 'javascript:{doi}' }, 'junk'] });
   assert.deepEqual(p?.resolvers, [{ name: 'A', url: 'https://a/{doi}' }]);
-  assert.deepEqual(validateFileRenamePrefs({ template: '{bad}', renameNewFiles: false }), { template: DEFAULT_RENAME_TEMPLATE, renameNewFiles: false });
-  assert.deepEqual(validateFileRenamePrefs({}), { template: DEFAULT_RENAME_TEMPLATE, renameNewFiles: true });
+  assert.deepEqual(validateFileRenamePrefs({ template: '{bad}', renameNewFiles: false }), { template: DEFAULT_RENAME_TEMPLATE, renameNewFiles: false, renameOnEdit: true });
+  assert.deepEqual(validateFileRenamePrefs({}), { template: DEFAULT_RENAME_TEMPLATE, renameNewFiles: true, renameOnEdit: true });
 });
 
 // ------------------------------------------------------------------ snapshots

@@ -89,6 +89,7 @@ async function workerPdf(url) {
   } catch (err) {
     return { error: `the PDF could not be downloaded (${err.message})`, kind: 'network' };
   }
+  if (resp.status === 429 || resp.status === 503) return { error: `the site answered HTTP ${resp.status} (it is limiting requests)`, kind: 'throttle', status: resp.status, retryAfterMs: FC.retryAfterMs(resp.headers.get('retry-after'), Date.now()) };
   if (!resp.ok) return { error: `the publisher answered HTTP ${resp.status}`, kind: resp.status === 401 || resp.status === 403 ? 'html' : 'http' };
   const buf = new Uint8Array(await resp.arrayBuffer());
   if (buf.length > PDF_LIMIT) return { error: 'the PDF is larger than 36 MB', kind: 'size' };
@@ -111,11 +112,19 @@ async function pauseWith(reason) {
   await setBadgeForJob(job);
 }
 
+/** The site is limiting requests: wait longer before the next one, or pause after several. */
+async function backOff(info) {
+  const job = await mutateJob((j) => FC.Job.throttled(j, info, Date.now()));
+  await setBadgeForJob(job);
+}
+
 async function stepRecord(job, i) {
   const it = job.items[i];
   const res = await sendTab(job.tabId, { type: 'FOLIO_FETCH_RECORD', adapterId: job.adapterId, key: it.key, meta: it.meta });
   if (!res) return pauseWith('The results page is not open any more. Open it again in the same tab, then press Resume.');
   if (res.challenge) return pauseWith(`${res.error} Folio stopped here so your library access is not blocked.`);
+  if (res.throttle) return backOff(res);
+  await mutateJob((j) => FC.Job.siteAnswered(j));
   if (res.error || !res.raw) return mutateJob((j) => FC.Job.recordFailed(j, i, res.error || 'no record came back'));
   const { folioProxies } = await chrome.storage.local.get('folioProxies');
   const source = FC.unproxyUrl(it.meta.url || (/^https?:/.test(it.key) ? it.key : job.pageUrl), folioProxies || []);
@@ -140,6 +149,7 @@ async function stepPdf(job, i) {
     const res = await sendTab(job.tabId, { type: 'FOLIO_FIND_PDF', adapterId: job.adapterId, key: it.key, meta: it.meta });
     if (!res) return pauseWith('The results page is not open any more. Open it again in the same tab, then press Resume.');
     if (res.challenge) return pauseWith(`${res.error} Folio stopped here so your library access is not blocked.`);
+    if (res.throttle) return backOff(res);
     if (res.error) return mutateJob((j) => FC.Job.pdfResult(j, i, 'failed', { error: res.error }));
     if (!res.url) return mutateJob((j) => FC.Job.pdfResult(j, i, 'not-found'));
     url = res.url;
@@ -150,6 +160,8 @@ async function stepPdf(job, i) {
     got = await workerPdf(url);
     bytes = got.bytes || null;
   }
+  if (got && got.kind === 'throttle') return backOff(got);
+  await mutateJob((j) => FC.Job.siteAnswered(j));
   if (!bytes) {
     // A sign-in, terms or robot-check page: the user opens it and saves the PDF with one click.
     const outcome = got && (got.kind === 'html' || got.kind === 'network') ? 'needs-click' : 'failed';
@@ -193,7 +205,7 @@ async function runJob() {
       if (!act) break;
       await setBadgeForJob(job);
       if (act.type === 'finish') {
-        await mutateJob((j) => FC.Job.finish(j));
+        await mutateJob((j) => FC.Job.finish(j, Date.now()));
         // Records sent as RIS/BibTeX are made by the app a moment later: read back the result.
         for (let n = 0; n < 3; n += 1) {
           await sleep(2000);
@@ -250,7 +262,8 @@ async function learnProxy(rule) {
 
 /**
  * "Save snapshot": the tab's page as one HTML file, sent to Folio Studio. When the last save in
- * this tab was the single item of this page, the snapshot goes to that record.
+ * this tab was the single item of this very page, finished in the last 30 minutes, the snapshot
+ * goes to that record; otherwise the desktop matches it by DOI or makes a web page record.
  */
 async function saveSnapshot(tabId) {
   const snap = await sendTab(tabId, { type: 'FOLIO_SNAPSHOT' });
@@ -258,10 +271,8 @@ async function saveSnapshot(tabId) {
   if (snap.error) return { error: `Not saved: ${snap.error}.` };
   const job = await loadJob();
   const body = { html: snap.html, url: snap.url, title: snap.title, doi: snap.doi || undefined };
-  if (job && job.tabId === tabId && job.items.length === 1) {
-    body.sessionID = job.sessionId;
-    body.itemKey = job.items[0].key;
-  }
+  const link = FC.Job.snapshotTarget(job, tabId, snap.url, Date.now());
+  if (link) Object.assign(body, link);
   let reply;
   try {
     reply = await desktop('saveSnapshot', body);

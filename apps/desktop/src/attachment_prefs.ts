@@ -14,10 +14,13 @@ export interface FileRenamePrefs {
   /** Rename files saved from the web (connector, Find Full Text, open-access downloads) and
    * the first file added to an item. Files already in the library are never touched by this. */
   renameNewFiles: boolean;
+  /** After an item's details are edited, rename the files that carry the template name of the
+   * old details. Stored files are renamed at once; linked files only after the user confirms. */
+  renameOnEdit: boolean;
 }
 
 export function defaultFileRenamePrefs(): FileRenamePrefs {
-  return { template: DEFAULT_RENAME_TEMPLATE, renameNewFiles: true };
+  return { template: DEFAULT_RENAME_TEMPLATE, renameNewFiles: true, renameOnEdit: true };
 }
 
 export function validateFileRenamePrefs(v: unknown): FileRenamePrefs | null {
@@ -25,7 +28,11 @@ export function validateFileRenamePrefs(v: unknown): FileRenamePrefs | null {
   if (!r) return null;
   const d = defaultFileRenamePrefs();
   const t = typeof r.template === 'string' && r.template.trim() && parseRenameTemplate(r.template).ok ? r.template : d.template;
-  return { template: t, renameNewFiles: typeof r.renameNewFiles === 'boolean' ? r.renameNewFiles : d.renameNewFiles };
+  return {
+    template: t,
+    renameNewFiles: typeof r.renameNewFiles === 'boolean' ? r.renameNewFiles : d.renameNewFiles,
+    renameOnEdit: typeof r.renameOnEdit === 'boolean' ? r.renameOnEdit : d.renameOnEdit,
+  };
 }
 
 export function loadFileRenamePrefs(): FileRenamePrefs {

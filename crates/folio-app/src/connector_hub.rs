@@ -126,8 +126,46 @@ pub struct SessionItem {
     pub doc_id: Option<String>,
     pub message: Option<String>,
     pub pdf: PdfStatus,
+    /// Duplicates only: whether the record already in the library has a file. When it has
+    /// none, the extension still sends the PDF and it is attached to that record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_file: Option<bool>,
     #[serde(skip)]
     waiting_pdf: Option<PathBuf>,
+}
+
+/// True when the record exists and already has its own file (PDF or EPUB).
+fn doc_has_file(engine: &StudioEngine, doc_id: &str) -> Result<bool> {
+    Ok(engine
+        .store()
+        .get_document(doc_id)?
+        .is_some_and(|d| d.content_blake3.is_some()))
+}
+
+/// Attaches a captured PDF to `doc` when the record may take it: one saved by this session, or
+/// a duplicate that has no file yet (only the missing file is added; an existing one is never
+/// replaced). `None` when the record already has a file.
+fn attach_captured_pdf(
+    engine: &mut StudioEngine,
+    status: ItemStatus,
+    doc: &str,
+    title: &str,
+    bytes: &[u8],
+) -> Option<Result<()>> {
+    let allowed = match status {
+        ItemStatus::Saved => true,
+        ItemStatus::Duplicate => !doc_has_file(engine, doc).unwrap_or(true),
+        _ => false,
+    };
+    if !allowed {
+        return None;
+    }
+    let name = format!("{}.pdf", safe_file_part(title));
+    Some(
+        engine
+            .attach_bytes_to_vanilla_doc(doc, &name, bytes)
+            .map(|_| ()),
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -180,78 +218,6 @@ impl Session {
             self.order.push(item.key.clone());
         }
         self.items.insert(item.key.clone(), item);
-    }
-}
-
-/// A library proxy (EZproxy or OpenAthens) learned by the extension from pages the user
-/// visited, used to open DOI links and full text through the user's library.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProxyRule {
-    /// `ezproxy` or `openathens`.
-    pub kind: String,
-    /// The proxy server, e.g. `ezproxy.univ.edu` or `go.openathens.net`.
-    pub proxy_host: String,
-    /// EZproxy rewrites hosts with dashes (`www-jstor-org.ezproxy.univ.edu`).
-    #[serde(default)]
-    pub hyphens: bool,
-    /// Prefix that starts a visit through the proxy: the target URL is appended, encoded or
-    /// not as the proxy expects (`https://ezproxy.univ.edu/login?url=`).
-    #[serde(default)]
-    pub login_prefix: String,
-    /// Publisher hosts seen through this proxy.
-    #[serde(default)]
-    pub hosts: Vec<String>,
-    #[serde(default)]
-    pub learned_at_ms: i64,
-    /// The user asked the extension to offer reopening these sites through the proxy.
-    #[serde(default)]
-    pub auto_redirect: bool,
-}
-
-fn valid_host(h: &str) -> bool {
-    !h.is_empty()
-        && h.len() <= 253
-        && h.contains('.')
-        && h.bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
-        && !h.starts_with('.')
-        && !h.starts_with('-')
-}
-
-fn url_host(url: &str) -> Option<&str> {
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))?;
-    let end = rest.find(['/', '?', '#', ':']).unwrap_or(rest.len());
-    Some(&rest[..end])
-}
-
-impl ProxyRule {
-    /// Checks and normalises a rule sent by the extension; `None` when it is not usable.
-    pub fn validated(v: &Value) -> Option<ProxyRule> {
-        let mut r: ProxyRule = serde_json::from_value(v.clone()).ok()?;
-        r.kind = r.kind.to_ascii_lowercase();
-        r.proxy_host = r.proxy_host.trim().to_ascii_lowercase();
-        if !matches!(r.kind.as_str(), "ezproxy" | "openathens") || !valid_host(&r.proxy_host) {
-            return None;
-        }
-        r.login_prefix = r.login_prefix.trim().to_string();
-        if !r.login_prefix.is_empty() {
-            let host = url_host(&r.login_prefix)?.to_ascii_lowercase();
-            let same = host == r.proxy_host || host.ends_with(&format!(".{}", r.proxy_host));
-            if r.login_prefix.len() > 500 || !same || r.login_prefix.contains(char::is_whitespace) {
-                return None;
-            }
-        }
-        let mut hosts: Vec<String> = Vec::new();
-        for h in r.hosts.iter().map(|h| h.trim().to_ascii_lowercase()) {
-            if valid_host(&h) && !hosts.contains(&h) && hosts.len() < 500 {
-                hosts.push(h);
-            }
-        }
-        r.hosts = hosts;
-        Some(r)
     }
 }
 
@@ -427,9 +393,22 @@ impl ConnectorHub {
         session_id: &str,
         bindings: &[Binding],
     ) -> Result<Value> {
+        self.bind_with_events(engine, session_id, bindings)
+            .map(|(v, _)| v)
+    }
+
+    /// [`ConnectorHub::bind`], plus a `folio://connector-attachment` event for every waiting
+    /// PDF it attached (the app names those files with the file-name template).
+    pub fn bind_with_events(
+        &mut self,
+        engine: &mut StudioEngine,
+        session_id: &str,
+        bindings: &[Binding],
+    ) -> Result<(Value, Vec<ConnectorEvent>)> {
         let now = now_ms();
+        let mut events = Vec::new();
         let Some(session) = self.sessions.get_mut(session_id) else {
-            return Ok(json!({ "error": "SESSION_NOT_FOUND" }));
+            return Ok((json!({ "error": "SESSION_NOT_FOUND" }), events));
         };
         session.touched_ms = now;
         for b in bindings {
@@ -445,49 +424,36 @@ impl ConnectorHub {
                 ("duplicate", Some(doc)) => {
                     item.status = ItemStatus::Duplicate;
                     item.doc_id = Some(doc.clone());
+                    item.has_file = Some(doc_has_file(engine, doc)?);
                 }
                 _ => item.status = ItemStatus::Failed,
             }
             if let Some(path) = item.waiting_pdf.take() {
                 let bytes = std::fs::read(&path).ok();
                 let _ = std::fs::remove_file(&path);
-                item.pdf = match (item.status, &item.doc_id, bytes) {
-                    (ItemStatus::Saved, Some(doc), Some(bytes)) => {
-                        let name = format!("{}.pdf", safe_file_part(&item.title));
-                        match engine.attach_bytes_to_vanilla_doc(doc, &name, &bytes) {
-                            Ok(_) => PdfStatus::Attached,
-                            Err(_) => PdfStatus::Refused,
-                        }
+                let attached = match (&item.doc_id, bytes) {
+                    (Some(doc), Some(bytes)) => {
+                        attach_captured_pdf(engine, item.status, doc, &item.title, &bytes)
+                    }
+                    _ => None,
+                };
+                item.pdf = match attached {
+                    Some(Ok(())) => {
+                        events.push(ConnectorEvent {
+                            name: "folio://connector-attachment",
+                            payload: json!({ "sessionId": session_id, "key": item.key, "docId": item.doc_id }),
+                        });
+                        PdfStatus::Attached
                     }
                     _ => PdfStatus::Refused,
                 };
             }
         }
-        Ok(session.progress_json())
+        Ok((session.progress_json(), events))
     }
 
     pub fn proxies(&self) -> &[ProxyRule] {
         &self.proxies
-    }
-
-    /// Replaces the proxy rules with the valid ones in `list` and saves them.
-    pub fn set_proxies(&mut self, list: &[Value]) -> Result<&[ProxyRule]> {
-        let mut rules: Vec<ProxyRule> = Vec::new();
-        for r in list.iter().filter_map(ProxyRule::validated) {
-            if rules.len() < MAX_PROXY_RULES
-                && !rules
-                    .iter()
-                    .any(|x| x.proxy_host == r.proxy_host && x.kind == r.kind)
-            {
-                rules.push(r);
-            }
-        }
-        std::fs::create_dir_all(&self.data_dir)?;
-        let json = serde_json::to_string_pretty(&rules)
-            .map_err(|e| crate::AppError::Io(std::io::Error::other(e.to_string())))?;
-        std::fs::write(self.data_dir.join(PROXIES_FILE), json)?;
-        self.proxies = rules;
-        Ok(&self.proxies)
     }
 
     fn waiting_path(&self, session: &str, key: &str) -> PathBuf {
@@ -672,6 +638,7 @@ impl ConnectorBackend for HubBackend<'_> {
                 doc_id: None,
                 message: None,
                 pdf: PdfStatus::None,
+                has_file: None,
                 waiting_pdf: None,
             };
             if item["raw"].is_object() {
@@ -707,6 +674,7 @@ impl ConnectorBackend for HubBackend<'_> {
                 let year = year_of(&item["date"]);
                 if let Some((doc, _)) = find_existing(rows, doi, &title, year, &not_dups) {
                     entry.status = ItemStatus::Duplicate;
+                    entry.has_file = Some(doc_has_file(&engine, &doc)?);
                     entry.doc_id = Some(doc);
                 } else {
                     let res = capture_browser_items(
@@ -801,15 +769,19 @@ impl ConnectorBackend for HubBackend<'_> {
             return Ok(Reply::ok(json!({ "pdf": "attached" })));
         }
         match (item.status, item.doc_id.clone()) {
-            (ItemStatus::Saved, Some(doc)) => {
-                let name = format!("{}.pdf", safe_file_part(&item.title));
+            (status @ (ItemStatus::Saved | ItemStatus::Duplicate), Some(doc)) => {
                 let res = {
                     let mut engine = self.engine.lock().map_err(|_| poisoned())?;
-                    engine.attach_bytes_to_vanilla_doc(&doc, &name, bytes)
+                    attach_captured_pdf(&mut engine, status, &doc, &item.title, bytes)
                 };
                 match res {
-                    Ok(_) => {
+                    None => Ok(Reply::ok(json!({
+                        "pdf": "skipped",
+                        "reason": "The record already in the library has a file."
+                    }))),
+                    Some(Ok(())) => {
                         item.pdf = PdfStatus::Attached;
+                        item.has_file = item.has_file.map(|_| true);
                         drop(hub);
                         self.emit(
                             "folio://connector-attachment",
@@ -817,7 +789,7 @@ impl ConnectorBackend for HubBackend<'_> {
                         );
                         Ok(Reply::new("201 Created", json!({ "pdf": "attached" })))
                     }
-                    Err(e) => {
+                    Some(Err(e)) => {
                         item.pdf = PdfStatus::Refused;
                         Ok(Reply::new(
                             "500 Internal Server Error",
@@ -837,9 +809,6 @@ impl ConnectorBackend for HubBackend<'_> {
                 item.pdf = PdfStatus::Waiting;
                 Ok(Reply::new("202 Accepted", json!({ "pdf": "waiting" })))
             }
-            (ItemStatus::Duplicate, _) => Ok(Reply::ok(
-                json!({ "pdf": "skipped", "reason": "The item was already in the library." }),
-            )),
             _ => Ok(Reply::error("409 Conflict", "ITEM_NOT_SAVED")),
         }
     }
@@ -953,102 +922,21 @@ impl ConnectorBackend for HubBackend<'_> {
     }
 
     fn selected_collection(&mut self) -> Result<Reply> {
-        // The Zotero Connector asks where it is saving before it uploads anything: the
-        // collection selected in the app, else the library.
-        let selected = self
-            .hub
-            .lock()
-            .map_err(|_| poisoned())?
-            .selected_collection
-            .clone();
-        let list = self.live_collections()?;
-        let current = selected.and_then(|id| list.iter().find(|c| c.0 == id).cloned());
-        let mut targets = vec![
-            json!({ "id": "L1", "name": "Folio Studio library", "level": 0, "filesEditable": true }),
-        ];
-        for (id, name, _, level) in &list {
-            targets.push(json!({ "id": format!("C{id}"), "name": name, "level": level + 1, "filesEditable": true }));
-        }
-        Ok(Reply::ok(json!({
-            "libraryID": 1,
-            "libraryName": "Folio Studio",
-            "libraryEditable": true,
-            "filesEditable": true,
-            "editable": true,
-            "id": current.as_ref().map(|c| c.0.clone()),
-            "name": current.as_ref().map(|c| c.1.clone()).unwrap_or_else(|| "Folio Studio library".into()),
-            "targets": targets,
-            "tags": {},
-        })))
+        self.selected_collection_reply()
     }
 
     fn collections(&mut self) -> Result<Reply> {
-        let selected = self
-            .hub
-            .lock()
-            .map_err(|_| poisoned())?
-            .selected_collection
-            .clone();
-        let list = self.live_collections()?;
-        let selected = selected.filter(|id| list.iter().any(|c| &c.0 == id));
-        let collections: Vec<Value> = list
-            .into_iter()
-            .map(|(id, name, parent, level)| json!({ "id": id, "name": name, "parentId": parent, "level": level }))
-            .collect();
-        Ok(Reply::ok(
-            json!({ "collections": collections, "selectedId": selected }),
-        ))
+        self.collections_reply()
     }
 }
 
-impl HubBackend<'_> {
-    /// Collections not in the trash, in tree order: (id, name, parent id, depth).
-    fn live_collections(&self) -> Result<Vec<CollectionRow>> {
-        let all = {
-            let engine = self.engine.lock().map_err(|_| poisoned())?;
-            engine.store().list_collections(self.library_id)?
-        };
-        Ok(collection_tree(&all))
-    }
-}
+#[path = "connector_hub_proxies.rs"]
+mod proxies;
+pub use proxies::ProxyRule;
 
-/// (id, name, parent id, depth) of a collection in the connector's list.
-pub type CollectionRow = (String, String, Option<String>, usize);
-
-/// Live collections in tree order (siblings by sort order, then name), each with its depth.
-/// A collection under a trashed or missing parent is left out, as in the app's tree.
-pub fn collection_tree(
-    all: &[folio_model::Collection],
-) -> Vec<(String, String, Option<String>, usize)> {
-    let live: Vec<&folio_model::Collection> =
-        all.iter().filter(|c| c.deleted_hlc.is_none()).collect();
-    let mut out = Vec::new();
-    fn walk(
-        live: &[&folio_model::Collection],
-        parent: Option<&str>,
-        depth: usize,
-        out: &mut Vec<CollectionRow>,
-    ) {
-        if depth > 32 {
-            return;
-        }
-        let mut kids: Vec<&&folio_model::Collection> = live
-            .iter()
-            .filter(|c| c.parent_id.as_deref() == parent)
-            .collect();
-        kids.sort_by(|a, b| {
-            a.sort_order
-                .cmp(&b.sort_order)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        });
-        for c in kids {
-            out.push((c.id.clone(), c.name.clone(), c.parent_id.clone(), depth));
-            walk(live, Some(&c.id), depth + 1, out);
-        }
-    }
-    walk(&live, None, 0, &mut out);
-    out
-}
+#[path = "connector_hub_collections.rs"]
+mod collections;
+pub use collections::{CollectionRow, collection_tree};
 
 #[cfg(test)]
 #[path = "connector_hub_tests.rs"]

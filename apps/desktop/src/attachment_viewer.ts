@@ -9,7 +9,7 @@ import { loadAttachmentBaseDir } from './attachment_prefs';
 import { html, setHtml } from './html_util';
 import { newId } from './new_id';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
-import { SNAPSHOT_SANDBOX, locateQuote, quoteFromOffsets, segmentsFor, snapshotSrcdoc } from './snapshot_anchor';
+import { SNAPSHOT_SANDBOX, locateQuote, quoteFromOffsets, rangeTextOffsets, segmentsFor, snapshotSrcdoc } from './snapshot_anchor';
 import { openStudioModal } from './ui_modal';
 import type { EpubChapterPayload } from './epub_reader';
 
@@ -207,30 +207,7 @@ function paintHighlights(doc: Document, list: SnapshotHighlightRec[]): string[] 
 function selectionOffsets(doc: Document): { start: number; end: number; text: string } | null {
   const sel = doc.getSelection();
   if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
-  const range = sel.getRangeAt(0);
-  const nodes = textNodesOf(doc);
-  let pos = 0;
-  let start = -1;
-  let end = -1;
-  for (const n of nodes) {
-    if (n === range.startContainer) start = pos + range.startOffset;
-    if (n === range.endContainer) end = pos + range.endOffset;
-    pos += n.data.length;
-  }
-  // A selection that starts or ends on an element (not a text node): use the nodes inside it.
-  if (start < 0 || end < 0) {
-    pos = 0;
-    for (const n of nodes) {
-      if (range.intersectsNode(n)) {
-        if (start < 0) start = pos + (n === range.startContainer ? range.startOffset : 0);
-        end = pos + (n === range.endContainer ? range.endOffset : n.data.length);
-      }
-      pos += n.data.length;
-    }
-  }
-  const text = nodes.map((n) => n.data).join('');
-  if (start < 0 || end <= start) return null;
-  return { start, end, text };
+  return rangeTextOffsets<Text>(textNodesOf(doc), sel.getRangeAt(0));
 }
 
 /** Applies the snapshot's own <style> rules (the inherited app policy blocks <style> elements). */
@@ -307,7 +284,8 @@ function openSnapshotViewer(a: AttachmentRecord, parentTitle: string): void {
       body.querySelector('#att-hl-add')?.addEventListener('click', async () => {
         const doc = frame.contentDocument;
         if (!doc) return;
-        clearMarks(doc);
+        // Read the selection as it is: offsets count text, not marks, so earlier highlights
+        // need no unwrapping (unwrapping first would move the selection's boundaries).
         const sel = selectionOffsets(doc);
         if (!sel) {
           msg.textContent = 'Select some text in the page first.';

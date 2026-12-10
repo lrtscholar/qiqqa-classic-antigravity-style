@@ -204,7 +204,7 @@
       if (!res.ok) return null;
       return FC.sniffRecord(res.text, kind);
     } catch (err) {
-      if (err && err.code === 'challenge') throw err;
+      if (err && (err.code === 'challenge' || err.code === 'throttle')) throw err;
       return null; // Cross-origin or offline export link: fall back to the page's own tags.
     }
   }
@@ -263,7 +263,7 @@
             if (rec) return rec;
           }
         } catch (err) {
-          if (err && err.code === 'challenge') throw err;
+          if (err && (err.code === 'challenge' || err.code === 'throttle')) throw err;
           // The unAPI server did not answer: fall back to the next source.
         }
       }

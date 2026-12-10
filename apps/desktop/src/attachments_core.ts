@@ -296,6 +296,35 @@ export async function purgeBrowserAttachmentsOf(docId: string): Promise<void> {
   changed();
 }
 
+/**
+ * Browser build, duplicate merge: moves the live attachments of the merged copies to the kept
+ * record (file bytes stay under the same id, so nothing is copied). Trashed ones stay with
+ * their copy. Returns how many moved. The desktop engine does this inside its merge step.
+ */
+export async function moveBrowserAttachments(fromIds: string[], keepId: string, report: Report): Promise<number> {
+  if (isTauriRuntime()) return 0;
+  let n = 0;
+  for (const id of fromIds) {
+    for (const a of attachmentsOf(id)) {
+      const moved: AttachmentRecord = { ...a, doc_id: keepId, modified_at_ms: Date.now() };
+      try {
+        await putBrowserAttachment(moved);
+      } catch (e) {
+        report(`An attachment of the merged copy could not be moved (${e instanceof Error ? e.message : String(e)}); it stays with the copy in the trash.`);
+        continue;
+      }
+      n++;
+    }
+  }
+  if (n) {
+    const all = [...byDoc.values(), ...trashedByDoc.values()].flat();
+    const ids = new Set(fromIds);
+    setIndex(all.map((x) => (ids.has(x.doc_id) && !x.deleted_hlc ? { ...x, doc_id: keepId } : x)), Object.fromEntries(primaryBytes));
+    changed();
+  }
+  return n;
+}
+
 /** The attachment's file bytes (for the viewer and for "Set as primary" in the browser). */
 export async function readAttachmentBytes(a: AttachmentRecord): Promise<OpResult<Uint8Array>> {
   if (isTauriRuntime()) {
@@ -391,6 +420,11 @@ let hostImpl: AttachmentHost | null = null;
 
 export function configureAttachmentHost(h: AttachmentHost): void {
   hostImpl = h;
+}
+
+/** True once start-up has connected the attachment screens to the app. */
+export function attachmentHostReady(): boolean {
+  return hostImpl !== null;
 }
 
 export function attachmentHost(): AttachmentHost {
