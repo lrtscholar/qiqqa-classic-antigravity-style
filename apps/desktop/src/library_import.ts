@@ -17,6 +17,8 @@ import { normTitle, sameWorkWithoutDoi } from './library_dupes_core';
 import { escapeHtml } from './html_util';
 import { newId } from './new_id';
 import { recordResearchActivityPulse } from './focus_productivity';
+import { recordToCsl } from './csl_formats';
+import { displayFieldsOf } from './csl_item';
 
 export function isBibliographyFileName(name: string): boolean {
   const ext = name.toLowerCase().split('.').pop() ?? '';
@@ -87,6 +89,9 @@ export async function importParsedRecords(records: ParsedBibRecord[]): Promise<I
       if (tags.length) {
         await desktopStep('update_document_meta', { docId: id, readingStage: 'Unread', rating: 0, isFavourite: false, addTags: tags }, 'tag the record', () => {});
       }
+      // The structured item data (type, creators with roles, full date, every field) from the file.
+      const item = recordToCsl(r);
+      await desktopStep('update_document_csl', { docId: id, cslJson: item, authorsDisplay: authors, year: r.year, venue: r.venue || displayFieldsOf(item).venue }, 'save the item data', () => {});
     } else {
       id = newId('ref');
       const doc: DocRecord = {
@@ -107,6 +112,8 @@ export async function importParsedRecords(records: ParsedBibRecord[]): Promise<I
         abstract_text: r.abstract_text,
         excerpt_html: `<p>${escapeHtml(r.abstract_text || r.title)}</p>`,
         portals: [],
+        csl: recordToCsl(r),
+        modified_at_ms: Date.now(),
       };
       state.docs.unshift(doc);
     }

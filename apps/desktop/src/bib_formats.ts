@@ -21,6 +21,12 @@ export interface ParsedBibRecord {
   url?: string;
   keywords?: string[];
   citekey?: string;
+  /** BibTeX: the entry's raw fields (lower-case names), kept for lossless item data (csl_formats.ts). */
+  bibFields?: Record<string, string>;
+  /** RIS: the record's tags and values, kept for lossless item data. */
+  risTags?: Record<string, string[]>;
+  /** CSL-JSON: the item as read from the file. */
+  cslRaw?: Record<string, unknown>;
 }
 
 export const BIB_FORMAT_LABELS: Record<BibFormat, string> = {
@@ -262,6 +268,7 @@ export function parseBibtexRecords(text: string): ParsedBibRecord[] {
             .filter(Boolean)
         : undefined,
       citekey: citekey || undefined,
+      bibFields: f,
     });
   }
   return out;
@@ -301,6 +308,7 @@ export function parseRisRecords(text: string): ParsedBibRecord[] {
         isbn: nonEmpty(g('SN')),
         url: nonEmpty(g('UR', 'L2')),
         keywords: (cur.KW ?? []).map((k) => k.trim()).filter(Boolean),
+        risTags: cur,
       });
     }
     cur = null;
@@ -366,6 +374,7 @@ export function cslItemToRecord(it: Record<string, unknown>): ParsedBibRecord | 
     url: nonEmpty(String(it.URL ?? '')),
     keywords: kw,
     citekey: nonEmpty(String(it['citation-key'] ?? it.id ?? '')),
+    cslRaw: it,
   };
 }
 

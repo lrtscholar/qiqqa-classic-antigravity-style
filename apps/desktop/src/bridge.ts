@@ -32,6 +32,12 @@ export interface DocRecord {
   /** Browser build: this record's PDF is kept in the browser's own storage (see browser_library_store.ts). */
   browserStoredPdf?: boolean;
   epubChapters?: EpubChapterPayload[];
+  /** Structured item data (CSL-JSON: type, creators with roles, full date, type fields); see csl_item.ts. */
+  csl?: import('./csl_item').CslItem;
+  /** Last change to the record (ms since the epoch), when known. */
+  modified_at_ms?: number;
+  /** Browser build: when the record went to the trash (ms); trashed records are kept apart from state.docs. */
+  trashed_at_ms?: number;
 }
 
 export interface SrsCardItem {
@@ -159,6 +165,8 @@ export interface NativeDocumentDto {
   rating: number;
   is_favourite: boolean;
   ocr_status?: 'none' | 'embedded' | 'ocr_done' | 'failed';
+  csl_json?: unknown;
+  modified_at_ms?: number;
 }
 
 export interface LibraryRecord {
@@ -517,6 +525,11 @@ export function argbToHex(argb: number): string {
   return `#${rgb.toString(16).padStart(6, '0')}`;
 }
 
+/** Stored CSL item data worth carrying: an object with a non-empty type. */
+function nativeCsl(v: unknown): boolean {
+  return Boolean(v && typeof v === 'object' && !Array.isArray(v) && typeof (v as { type?: unknown }).type === 'string' && (v as { type: string }).type);
+}
+
 export function mapNativeDocToRecord(
   dto: NativeDocumentDto,
   tags: [string, string, number][]
@@ -558,6 +571,8 @@ export function mapNativeDocToRecord(
         : [],
     content_blake3: dto.content_blake3,
     ocr_status: dto.ocr_status,
+    ...(nativeCsl(dto.csl_json) ? { csl: dto.csl_json as DocRecord['csl'] } : {}),
+    ...(typeof dto.modified_at_ms === 'number' ? { modified_at_ms: dto.modified_at_ms } : {}),
   };
 }
 
