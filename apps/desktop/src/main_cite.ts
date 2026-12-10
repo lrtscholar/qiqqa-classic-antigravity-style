@@ -112,12 +112,10 @@ export function mountCiteSettings(host: HTMLElement): void {
     onToast: setToast,
     smartCollections: () => loadSmartCollections().map((c) => ({ id: c.id, name: c.name })),
     tags: () => [...new Set(state.docs.flatMap((d) => d.tags))].sort((a, b) => a.localeCompare(b)),
-    connectorToken: async () => {
-      if (state.connectorSettings?.token) return state.connectorSettings.token;
+    apiToken: async () => {
       try {
-        const s = await invokeDesktopOrThrow<{ token: string; allowZoteroConnector: boolean }>('get_connector_settings');
-        state.connectorSettings = s;
-        return s.token;
+        const s = await invokeDesktopOrThrow<{ token: string }>('get_local_api_settings');
+        return s.token || null;
       } catch {
         // The caller tells the user the token could not be read.
         return null;

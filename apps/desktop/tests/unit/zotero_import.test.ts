@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import type { DocExtraUserMeta } from '../../src/qiqqa_doc_extra';
 import {
   attachmentsSidecarJson,
+  importConflictLines,
+  importProgressText,
   importReportLines,
   importReportWarnings,
   mergeImportedAnnotations,
@@ -28,13 +30,13 @@ const ANN: ZoteroDocAnnotations = {
 test('annotations merge by id and ink by key, so a re-import adds nothing twice', () => {
   const ex = extra();
   ex.highlights = [{ ...ANN.highlights[0], id: 'mine', text: 'my own' }];
-  assert.deepEqual(mergeImportedAnnotations(ex, ANN), { added: 3, updated: 0 });
+  assert.deepEqual(mergeImportedAnnotations(ex, ANN), { added: 3, updated: 0, conflicts: [] });
   assert.equal(ex.highlights!.length, 2);
   assert.equal(ex.boxAnnotations.length, 1);
   assert.equal(ex.inkStrokes![1].length, 1);
   assert.deepEqual(ex.importedPdfAnnots, ['zotero:C']);
   const changed: ZoteroDocAnnotations = { ...ANN, highlights: [{ ...ANN.highlights[0], comment: 'edited in Zotero' }] };
-  assert.deepEqual(mergeImportedAnnotations(ex, changed), { added: 0, updated: 2 });
+  assert.deepEqual(mergeImportedAnnotations(ex, changed), { added: 0, updated: 1, conflicts: [] }, 'the unchanged box is not counted');
   assert.equal(ex.highlights!.length, 2);
   assert.equal(ex.highlights!.find((h) => h.id === 'zotero-A')!.comment, 'edited in Zotero');
   assert.equal(ex.inkStrokes![1].length, 1);
@@ -97,4 +99,53 @@ test('report lines and warnings', () => {
   const json = JSON.parse(attachmentsSidecarJson({ extra_attachments: [], linked_base_dir: '/b' }));
   assert.equal(json.source, 'zotero');
   assert.equal(json.linked_base_dir, '/b');
+});
+
+test('a re-import keeps annotations edited in Folio and reports them', () => {
+  const ex = extra();
+  mergeImportedAnnotations(ex, ANN);
+  assert.ok(ex.highlights![0].zoteroHash, 'the imported values are remembered');
+  // The user recolours the highlight and rewrites the box note in Folio.
+  ex.highlights![0].color = '#00ff00';
+  ex.boxAnnotations[0].text = 'my words';
+  // Zotero changed the comment of both.
+  const next: ZoteroDocAnnotations = {
+    ...ANN,
+    highlights: [{ ...ANN.highlights[0], comment: 'from Zotero' }],
+    boxes: [{ ...ANN.boxes[0], text: 'Zotero text' }],
+  };
+  const r = mergeImportedAnnotations(ex, next);
+  assert.equal(r.updated, 0);
+  assert.equal(r.conflicts.length, 2);
+  assert.deepEqual(r.conflicts.map((c) => c.key), ['A', 'B']);
+  assert.equal(ex.highlights![0].color, '#00ff00');
+  assert.equal(ex.highlights![0].comment, '');
+  assert.equal(ex.boxAnnotations[0].text, 'my words');
+  // Untouched in Folio, changed in Zotero: follows Zotero.
+  const ex2 = extra();
+  mergeImportedAnnotations(ex2, ANN);
+  assert.equal(mergeImportedAnnotations(ex2, next).updated, 2);
+  assert.equal(ex2.boxAnnotations[0].text, 'Zotero text');
+  // Marks imported before hashes were kept: a difference is a conflict, never an overwrite.
+  const old = extra();
+  old.highlights = [{ ...ANN.highlights[0] }];
+  assert.equal(mergeImportedAnnotations(old, next).conflicts.length, 1);
+  assert.equal(old.highlights[0].comment, '');
+  const lines = importConflictLines(r.conflicts);
+  assert.match(lines[0], /^Annotation "x": kept your Folio edits/);
+});
+
+test('imported notes carry the hash of what was imported', () => {
+  const [n] = vaultNotesFromImport(
+    [{ id: 'zotero-note-1-N1', doc_id: null, zotero_key: 'N1', title: 'T', markdown: 'Body', tags: [], created_at: '', updated_at: '' }],
+    () => undefined,
+    () => ''
+  );
+  assert.match(n.importHash, /^[0-9a-f]{16}$/);
+});
+
+test('import progress lines', () => {
+  assert.match(importProgressText({ phase: 'reading', done: 0, total: 1 }), /copy of Zotero's database/);
+  assert.equal(importProgressText({ phase: 'files', done: 20, total: 300 }), 'Importing from Zotero: copying PDFs and EPUBs (20 of 300)…');
+  assert.equal(importProgressText({ phase: 'items', done: 400, total: 300 }), 'Importing from Zotero: saving items (300 of 300)…');
 });

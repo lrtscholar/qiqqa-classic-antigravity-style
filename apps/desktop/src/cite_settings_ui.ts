@@ -48,8 +48,8 @@ export interface CiteSettingsCtx {
   onToast: (msg: string) => void;
   smartCollections: () => { id: string; name: string }[];
   tags: () => string[];
-  /** The browser connector token (desktop), for the curl examples. */
-  connectorToken: () => Promise<string | null>;
+  /** The local API token (desktop), for the curl examples. */
+  apiToken: () => Promise<string | null>;
   /** Current chords for Quick Copy, for the help text. */
   quickCopyShortcuts: () => { bibliography: string; citation: string };
   onScanManuscript: () => void;
@@ -276,8 +276,9 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
         <div class="cite-section">Pull export and cite-as-you-write for editors</div>
         ${desktop
           ? html`<p class="cite-note">
-                While Folio runs, editors and scripts can fetch exports and citations from the local connector (127.0.0.1:23119). Each request
-                needs the connector token, sent as the <code>X-Folio-Token</code> header or a <code>token=</code> parameter. A
+                While Folio runs, editors and scripts can fetch exports and citations from the local connector (127.0.0.1:23119). They are part
+                of the local API: turn it on in Configuration, Search, feeds and integrations, and send its token (not the browser connector's)
+                as the <code>X-Folio-Token</code> header or a <code>token=</code> parameter. A
                 <code>/folio/cayw</code> request brings Folio to the front with a picker and returns the citation in the chosen format
                 (pandoc, latex, biblatex, natbib, typst, mmd or scannable-cite).
               </p>
@@ -445,9 +446,9 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
       })
     );
     q('#cs-show-curl')?.addEventListener('click', () =>
-      void ctx.connectorToken().then((t) => {
+      void ctx.apiToken().then((t) => {
         token = t;
-        if (!t) say('Could not read the connector token.');
+        if (!t) say('Could not read the local API token.');
         paint();
       })
     );

@@ -240,10 +240,7 @@ impl StudioEngine {
     }
 
     /// Imports (or re-imports) a local Zotero data directory (`zotero.sqlite` + `storage/`) into
-    /// this library. Documents and tags are written directly; collections, memberships, related
-    /// items, documents and tags are also logged as ops so the import syncs; items and
-    /// collections in Zotero's trash go to Folio's trash. The list of attachments not imported
-    /// yet is saved as JSON under `<studio>/imports/`.
+    /// this library. See [`Self::import_zotero_prepared`].
     pub fn import_zotero(
         &mut self,
         zotero_dir: impl AsRef<Path>,
@@ -252,23 +249,35 @@ impl StudioEngine {
     ) -> Result<ZoteroImportOutcome> {
         let opts = ZoteroImportOptions {
             linked_base_dir: linked_base_dir.map(Path::to_path_buf),
+            ..Default::default()
         };
-        let mut out =
-            import_zotero_directory(zotero_dir, library_id, &self.store, &self.cas, &opts)?;
-        let ops = std::mem::take(&mut out.ops);
-        self.append_ops(library_id, ops)?;
-        for id in std::mem::take(&mut out.trash_doc_ids) {
-            self.soft_delete_document(&id)?;
-        }
-        for id in std::mem::take(&mut out.trash_collection_ids) {
-            // Already gone or trashed: nothing to do.
-            if self
-                .store
-                .get_collection(&id)?
-                .is_some_and(|c| c.deleted_hlc.is_none())
-            {
-                self.trash_collection(&id)?;
+        let prepared = prepare_zotero_import(zotero_dir, &self.cas, &opts)?;
+        self.import_zotero_prepared(prepared, library_id)
+    }
+
+    /// Finishes a Zotero import whose database was read and files copied by
+    /// [`folio_import_zotero::prepare_zotero_import`] (which needs no engine, so an app can run
+    /// it without holding the engine). Documents and tags are written, and collections,
+    /// memberships, related items, documents and tags are logged as ops, in one store
+    /// transaction: if anything fails nothing is kept, so no row is left that never syncs.
+    /// Items and collections in Zotero's trash go to Folio's trash. The list of attachments not
+    /// imported yet is saved as JSON under `<studio>/imports/`.
+    pub fn import_zotero_prepared(
+        &mut self,
+        prepared: PreparedZoteroImport,
+        library_id: &str,
+    ) -> Result<ZoteroImportOutcome> {
+        self.store.begin()?;
+        let mut out = match self.import_zotero_in_transaction(prepared, library_id) {
+            Ok(o) => o,
+            Err(e) => {
+                self.store.rollback()?;
+                return Err(e);
             }
+        };
+        if let Err(e) = self.store.commit() {
+            self.store.rollback()?;
+            return Err(e.into());
         }
         if !out.extra_attachments.is_empty() {
             let dir = self.root.join("imports");
@@ -283,6 +292,30 @@ impl StudioEngine {
             let bytes = serde_json::to_vec_pretty(&body).map_err(|e| AppError::InvalidInput(e.to_string()))?;
             std::fs::write(&path, bytes)?;
             out.attachments_sidecar_path = Some(path.display().to_string());
+        }
+        Ok(out)
+    }
+
+    fn import_zotero_in_transaction(
+        &mut self,
+        prepared: PreparedZoteroImport,
+        library_id: &str,
+    ) -> Result<ZoteroImportOutcome> {
+        let mut out = import_prepared(prepared, library_id, &self.store, &self.cas)?;
+        let ops = std::mem::take(&mut out.ops);
+        self.append_ops(library_id, ops)?;
+        for id in std::mem::take(&mut out.trash_doc_ids) {
+            self.soft_delete_document(&id)?;
+        }
+        for id in std::mem::take(&mut out.trash_collection_ids) {
+            // Already gone or trashed: nothing to do.
+            if self
+                .store
+                .get_collection(&id)?
+                .is_some_and(|c| c.deleted_hlc.is_none())
+            {
+                self.trash_collection(&id)?;
+            }
         }
         Ok(out)
     }

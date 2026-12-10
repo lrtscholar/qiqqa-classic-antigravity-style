@@ -4,9 +4,14 @@
 //! live on publisher and society sites, so they get their own list: a host is added only when the
 //! user confirms it in the app ("Allow Folio Studio to download feeds from journals.example.org?"),
 //! and every download, including every redirect hop, must stay on an approved host. Addresses on
-//! the local network, IP literals, ports and credentials are always refused.
+//! the local network, IP literals, ports and credentials are always refused. An approved name
+//! is also checked where it leads: the HTTP client connects only to the public addresses the
+//! name resolves to ([`PublicOnlyResolver`]), so a name that points (or is re-pointed) at a
+//! loopback, private or link-local address is refused before any connection.
 
 use super::*;
+use ureq::unversioned::resolver::{DefaultResolver, Resolver};
+use ureq::unversioned::transport::DefaultConnector;
 
 /// File in the app data folder that holds the approved feed hosts.
 pub const FEED_HOSTS_FILE: &str = "feed_hosts.json";
@@ -181,23 +186,34 @@ pub fn next_feed_hop(current: &str, location: &str, approved: &FeedHostAllowList
     Ok(next)
 }
 
-/// Downloads a feed document from an approved host (redirects checked hop by hop, at most
-/// [`MAX_FEED_BYTES`]).
+/// Downloads a feed document from an approved host (redirects checked hop by hop, every
+/// connection only to a public address, at most [`MAX_FEED_BYTES`]).
 pub fn fetch_feed_text(url: &str, approved: &FeedHostAllowList) -> Result<String> {
+    fetch_feed_text_with(url, approved, PublicOnlyResolver::new(DefaultResolver::default()))
+}
+
+fn fetch_feed_text_with(
+    url: &str,
+    approved: &FeedHostAllowList,
+    resolver: impl Resolver,
+) -> Result<String> {
     let host = feed_host_of(url)?;
     if !approved.allows(&host) {
         return Err(CitationError::Http(format!(
             "refused: {host} is not on your approved feed hosts"
         )));
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(15)))
         .tls_config(crate::native_tls())
         .user_agent(concat!("FolioStudio/", env!("CARGO_PKG_VERSION"), " (feed reader)"))
         .max_redirects(0)
         .http_status_as_error(false)
-        .build()
-        .into();
+        // No proxy: through a proxy the proxy would resolve the name, and the address check
+        // could not hold.
+        .proxy(None)
+        .build();
+    let agent = ureq::Agent::with_parts(config, DefaultConnector::new(), resolver);
     let mut current = url.trim().to_string();
     for _ in 0..=MAX_FEED_REDIRECTS {
         let mut resp = agent
@@ -237,6 +253,41 @@ pub fn fetch_feed_text(url: &str, approved: &FeedHostAllowList) -> Result<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use ureq::config::Config;
+    use ureq::http::Uri;
+    use ureq::unversioned::resolver::ResolvedSocketAddrs;
+    use ureq::unversioned::transport::NextTimeout;
+
+    /// Answers every name with one fixed address (a DNS answer the test controls).
+    #[derive(Debug)]
+    struct FixedResolver(std::net::SocketAddr);
+
+    impl Resolver for FixedResolver {
+        fn resolve(
+            &self,
+            _uri: &Uri,
+            _config: &Config,
+            _timeout: NextTimeout,
+        ) -> std::result::Result<ResolvedSocketAddrs, ureq::Error> {
+            let mut v = self.empty();
+            v.push(self.0);
+            Ok(v)
+        }
+    }
+
+    #[test]
+    fn an_approved_name_that_resolves_to_a_private_address_is_refused() {
+        let mut list = FeedHostAllowList::default();
+        list.approve("journals.example.org").unwrap();
+        for addr in ["127.0.0.1:443", "10.1.2.3:443", "169.254.169.254:443", "[::1]:443", "[fd00::5]:443", "[fe80::1]:443"] {
+            let guarded = PublicOnlyResolver::new(FixedResolver(addr.parse().unwrap()));
+            let err = fetch_feed_text_with("https://journals.example.org/rss", &list, guarded)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("not a public address"), "{addr}: {err}");
+        }
+    }
 
     #[test]
     fn host_names_are_checked() {

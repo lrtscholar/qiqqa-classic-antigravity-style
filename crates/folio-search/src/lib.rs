@@ -523,6 +523,22 @@ mod tests {
     }
 
     #[test]
+    fn a_query_can_be_limited_to_one_document() {
+        // The local API's per-item full-text search: `+doc_id:"…"` keeps only that paper's
+        // passages, however many better matches other papers have.
+        let idx = FullTextIndex::open_in_ram().unwrap();
+        let mut many: Vec<IndexableChunk> = (0..30)
+            .map(|i| chunk(&format!("x{i}"), "Trust", "trust trust trust in teams"))
+            .collect();
+        many.push(chunk("mine", "Other", "a passing remark on trust"));
+        idx.index_chunks(&many).unwrap();
+        assert!(!idx.search_bm25("+trust", 5).unwrap().iter().any(|h| h.doc_id == "doc-mine"));
+        let hits = idx.search_bm25("+doc_id:\"doc-mine\" +trust", 5).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].doc_id, "doc-mine");
+    }
+
+    #[test]
     fn title_matches_outrank_body_matches() {
         let idx = FullTextIndex::open_in_ram().unwrap();
         idx.index_chunks(&[

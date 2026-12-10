@@ -8,13 +8,15 @@
 import { invokeDesktopOrThrow, isTauriRuntime, type DocRecord } from './bridge';
 import { describeDesktopError } from './desktop_step';
 import { loadPdfDocument } from './pdf_reader';
-import { loadStoredPdf } from './browser_library_store';
+import { loadStoredDocs, loadStoredPdf } from './browser_library_store';
 import {
   foldForSearch,
   hitList,
   hitsByDoc,
   searchFoldedPages,
   toFullTextIndexQuery,
+  indexQueryForDoc,
+  staleIndexKeys,
   type FoldedPages,
   type FullTextHit,
   type IndexSearchHit,
@@ -96,19 +98,25 @@ async function runSearch(q: string, libraryId: string): Promise<FullTextResult> 
 }
 
 /** Full-text hits for the local API: desktop index chunks, or this browser's page text. */
-export async function fullTextHitsForApi(q: string, libraryId: string, limit: number): Promise<FullTextHit[] | { error: string }> {
+export async function fullTextHitsForApi(q: string, libraryId: string, limit: number, docId?: string): Promise<FullTextHit[] | { error: string }> {
   if (isTauriRuntime()) {
-    const indexQuery = toFullTextIndexQuery(q);
-    if (!indexQuery) return [];
+    const base = toFullTextIndexQuery(q);
+    if (!base) return [];
+    const indexQuery = docId ? indexQueryForDoc(base, docId) : base;
     try {
       const hits = await invokeDesktopOrThrow<IndexSearchHit[]>('search_library_hybrid', { libraryId, query: indexQuery, limit });
-      return hitList(hits ?? []);
+      const list = hitList(hits ?? []);
+      return docId ? list.filter((h) => h.docId === docId) : list;
     } catch (e) {
       return { error: `the full-text index could not be searched: ${describeDesktopError(e)}` };
     }
   }
   const index = await loadBrowserIndex();
   if (index.size === 0) return { error: 'this browser has not indexed the text of its PDFs (Library, search mode Everything, Index PDF text)' };
+  if (docId) {
+    const pages = index.get(docId);
+    return pages ? [...searchFoldedPages(new Map([[docId, pages]]), q, limit).values()] : [];
+  }
   return [...searchFoldedPages(index, q, limit).values()];
 }
 
@@ -191,14 +199,39 @@ async function extractPages(doc: DocRecord): Promise<FoldedPages | null> {
 }
 
 /**
- * Extracts and saves the page text of every stored PDF not indexed yet. Reports progress, keeps
- * going past a PDF that cannot be read, and returns the counts.
+ * Drops the page text of papers this browser no longer keeps (deleted, here or in another tab),
+ * so their text is neither searched nor left taking space. `docs` are records held in memory
+ * that may not be saved yet. Returns how many entries were removed.
+ */
+async function pruneBrowserIndex(index: Map<string, FoldedPages>, docs: DocRecord[]): Promise<number> {
+  const { docs: stored } = await loadStoredDocs();
+  const live = new Set<string>([...stored.map((d) => d.id), ...docs.map((d) => d.id)]);
+  const stale = staleIndexKeys(index.keys(), live);
+  if (!stale.length) return 0;
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    for (const id of stale) tx.objectStore(STORE).delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('the old page text could not be removed'));
+    tx.onabort = () => reject(tx.error ?? new Error('removing the old page text was cancelled'));
+  });
+  for (const id of stale) index.delete(id);
+  current = null;
+  return stale.length;
+}
+
+/**
+ * Extracts and saves the page text of every stored PDF not indexed yet, after removing the text
+ * of papers that are gone. Reports progress, keeps going past a PDF that cannot be read, and
+ * returns the counts.
  */
 export async function buildBrowserFullTextIndex(
   docs: DocRecord[],
   onProgress: (done: number, total: number) => void
-): Promise<{ indexed: number; failed: number }> {
+): Promise<{ indexed: number; failed: number; removed: number }> {
   const index = await loadBrowserIndex();
+  const removed = await pruneBrowserIndex(index, docs);
   const todo = docs.filter((d) => (d.browserStoredPdf || (d.localPdfBytes?.byteLength ?? 0) > 0) && !index.has(d.id));
   const db = await openDb();
   let indexed = 0;
@@ -228,5 +261,5 @@ export async function buildBrowserFullTextIndex(
   onProgress(todo.length, todo.length);
   // Results for the current query were computed without these pages.
   current = null;
-  return { indexed, failed };
+  return { indexed, failed, removed };
 }

@@ -491,18 +491,21 @@ pub fn serve_connector_request<B: ConnectorBackend + ?Sized>(
             content_length,
             is_json,
         },
-        &settings.token,
     )? {
         return Ok(());
     }
 
-    // Pull export and cite-as-you-write (`/folio/...`), answered on their own thread.
+    // Pull export and cite-as-you-write (`/folio/...`), answered on their own thread. The
+    // extension uses the connector token; scripts and editors use the local API token.
     if crate::connector_cite::try_spawn_cite_route(
         &stream,
         &method,
         &path,
         token.as_deref(),
-        &settings.token,
+        crate::connector_cite::CiteAuth {
+            connector_token: &settings.token,
+            from_extension: origin.is_some() || has_connector_header,
+        },
         &cors,
     )? {
         return Ok(());

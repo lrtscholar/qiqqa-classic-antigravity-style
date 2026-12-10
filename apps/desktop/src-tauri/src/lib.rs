@@ -266,6 +266,7 @@ pub fn run() {
             cmd_integrations::resolve_local_api_request,
             cmd_integrations::get_local_api_settings,
             cmd_integrations::set_local_api_settings,
+            cmd_integrations::regenerate_local_api_token,
             cmd_integrations::list_feed_hosts,
             cmd_integrations::approve_feed_host,
             cmd_integrations::remove_feed_host,

@@ -27,6 +27,8 @@ export interface PdfHighlightItem {
   createdAt: string;
   /** How the mark is drawn; missing means a classic highlight. */
   style?: PdfMarkupStyle;
+  /** For a mark imported from Zotero: hash of the values it was imported with (see import_merge_core). */
+  zoteroHash?: string;
 }
 
 export type PdfMarkupStyle = 'highlight' | 'underline' | 'strike' | 'squiggly';
@@ -52,6 +54,8 @@ export interface PdfBoxAnnotationItem {
   createdAt?: string;
   /** Callout leader-line anchor (page fractions); present only on callout boxes. */
   calloutAnchor?: { x: number; y: number };
+  /** For a note imported from Zotero: hash of the values it was imported with (see import_merge_core). */
+  zoteroHash?: string;
 }
 
 export interface PdfInkStrokeItem {

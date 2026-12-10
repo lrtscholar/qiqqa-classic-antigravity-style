@@ -220,6 +220,27 @@ mod tests {
     }
 
     #[test]
+    fn blob_cas_streams_a_reader_like_put_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let cas = BlobCas::open(dir.path()).unwrap();
+        let body: Vec<u8> = (0..700_000u32).map(|i| (i % 251) as u8).collect();
+        let (h1, p1, n) = cas.put_reader(&body[..], "pdf").unwrap();
+        assert_eq!(n, body.len() as u64);
+        let (h2, p2) = cas.put_bytes(&body, "pdf").unwrap();
+        assert_eq!((h1.clone(), p1), (h2, p2));
+        assert_eq!(cas.get_verified(&h1, "pdf").unwrap(), body);
+        // Storing it again keeps one copy and leaves no temporary file behind.
+        cas.put_reader(&body[..], "pdf").unwrap();
+        assert_eq!(cas.list_blobs().unwrap().len(), 1);
+        let stray: Vec<_> = std::fs::read_dir(cas.root())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_type().unwrap().is_file())
+            .collect();
+        assert!(stray.is_empty());
+    }
+
+    #[test]
     fn blob_listing_and_removal() {
         let dir = tempfile::tempdir().unwrap();
         let cas = BlobCas::open(dir.path()).unwrap();

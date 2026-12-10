@@ -9,7 +9,7 @@ Folio Studio can answer questions about your library from other programs on the 
 3. Only if you want assistants to add tags and notes, tick **Allow write**. Write access covers adding tags to an item and adding a note linked to an item. Nothing can delete or change existing data.
 4. Folio must be running. The API is served by the connector server on port 23119.
 
-Every request needs the connector token (the same token the browser extension uses). The settings section can show and copy it. Send it as `X-Folio-Token: <token>` or `Authorization: Bearer <token>`. Requests that carry an `Origin` header (that is, from a web page) are refused, so websites you visit cannot read your library.
+Every request needs the **local API token**. It is the API's own token, separate from the browser extension's connector token, so a program you give it to can read (and, with Allow write, tag and annotate) but can never save items through the connector. The settings section shows it, copies it and makes a new one ("New token…"; programs holding the old one stop working). Send it as `X-Folio-Token: <token>` or `Authorization: Bearer <token>`. Requests that carry an `Origin` header (that is, from a web page) are refused, so websites you visit cannot read your library.
 
 ## MCP server (Claude Desktop, Claude Code, other MCP clients)
 
@@ -33,7 +33,7 @@ claude mcp add folio-studio -- folio-cli mcp
 
 Use the full path to `folio-cli` if it is not on your PATH. The settings section has buttons that copy both snippets.
 
-**Token.** The server finds the token in this order: `--token <token>`, the `FOLIO_TOKEN` environment variable, then `browser_connector.json` in the app's data folder (`--data-dir <folder>` overrides the default: `%APPDATA%\org.foliostudio.desktop` on Windows, `~/Library/Application Support/org.foliostudio.desktop` on macOS, `$XDG_DATA_HOME/org.foliostudio.desktop` or `~/.local/share/org.foliostudio.desktop` on Linux). `--addr` changes the connector address. It must be a loopback address.
+**Token.** The server finds the token in this order: `--token <token>`, the `FOLIO_TOKEN` environment variable, then the `token` in `local_api.json` in the app's data folder (made the first time the app starts; the connector's `browser_connector.json` is not read) (`--data-dir <folder>` overrides the default: `%APPDATA%\org.foliostudio.desktop` on Windows, `~/Library/Application Support/org.foliostudio.desktop` on macOS, `$XDG_DATA_HOME/org.foliostudio.desktop` or `~/.local/share/org.foliostudio.desktop` on Linux). `--addr` changes the connector address. It must be a loopback address.
 
 ### Tools
 
@@ -82,3 +82,13 @@ Errors use HTTP status codes with `{"error": CODE, "message": "..."}`: 401 (miss
 ## How it works
 
 The connector server (`crates/folio-app/src/local_api.rs`) checks the token, the switches and every parameter, then passes a typed request to the app window, which answers from the library it has loaded (`apps/desktop/src/local_api_core.ts`, `main_local_api.ts`). `folio-cli mcp` (`apps/cli/src/mcp.rs`) is a small JSON-RPC 2.0 server with no extra dependencies that calls those endpoints.
+
+## Fix round 1
+
+- **Own token.** The local API (and `folio-cli mcp`) use their own token, kept in `local_api.json` (mode 0600 on Unix), shown, copied and regenerated in Configuration. The connector token no longer opens `/api/`, and the API token cannot save items through `/connector/...`. Both are tested (`local_api` tests `the_api_token_and_the_connector_token_are_separate`, MCP end-to-end test).
+- **`/folio/` export and cite-as-you-write.** Called from scripts and editors, these now need the local API switched on and the local API token, like `/api/`. With the API off they answer 403 with a plain explanation. The browser extension (extension `Origin` or `X-Folio-Connector` header) may still use its connector token there.
+- **Tool list changes.** The server declares `tools.listChanged: true`. When the "Allow write" switch has flipped since the client last listed the tools, the server sends `notifications/tools/list_changed` before its next reply. A call to a write tool that is not currently offered is refused with JSON-RPC error -32602 (before any request reaches the app).
+- **Batches.** JSON-RPC batches are refused (error -32600, id null) once protocol 2025-06-18 is agreed, as that revision removed them. They still work for 2025-03-26 and 2024-11-05.
+- **Notes from `add_note`** are saved (and linked to the item by `docId` and citation key) before the tool reports success, and `get_annotations` returns them at once. If saving fails, the tool reports an error.
+- **Tags from `add_tag`** that cannot be saved are taken back off the item in the window.
+- **`get_fulltext_passages` with `id`** searches that item's passages only, so passages are not missed when other papers match better.

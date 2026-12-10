@@ -28,7 +28,9 @@ fn bridge() -> &'static ApiBridge {
 /// Applies the saved switches and lets `/api/...` ask the main window: emits
 /// `folio://local-api-request` and waits up to 30 seconds for `resolve_local_api_request`.
 pub(crate) fn install_local_api_bridge(handle: tauri::AppHandle, data_dir: &std::path::Path) {
-    folio_app::local_api::set_local_api_settings(LocalApiSettings::load(data_dir));
+    // Makes the API's own token on first start (the API itself stays off until turned on).
+    let settings = LocalApiSettings::load_or_create(data_dir).unwrap_or_else(|_| LocalApiSettings::load(data_dir));
+    folio_app::local_api::set_local_api_settings(settings);
     set_api_responder(move |req: ApiRequest| {
         let b = bridge();
         let id = b.next.fetch_add(1, Ordering::Relaxed);
@@ -68,26 +70,36 @@ pub(crate) fn resolve_local_api_request(
         .unwrap_or(false))
 }
 
-/// The local API switches.
+/// The local API switches and its token (shown in Configuration).
 #[tauri::command]
-pub(crate) fn get_local_api_settings(state: State<'_, AppState>) -> LocalApiSettings {
-    LocalApiSettings::load(&state.data_dir)
+pub(crate) fn get_local_api_settings(state: State<'_, AppState>) -> Result<LocalApiSettings, String> {
+    LocalApiSettings::load_or_create(&state.data_dir).map_err(|e| e.to_string())
 }
 
-/// Saves the switches and applies them at once.
+/// Saves the switches (the token is kept) and applies them at once.
 #[tauri::command]
 pub(crate) fn set_local_api_settings(
     state: State<'_, AppState>,
     enabled: bool,
     allow_write: bool,
 ) -> Result<LocalApiSettings, String> {
-    let s = LocalApiSettings {
-        enabled,
-        // Writing needs the API itself.
-        allow_write: enabled && allow_write,
-    };
+    let mut s = LocalApiSettings::load_or_create(&state.data_dir).map_err(|e| e.to_string())?;
+    s.enabled = enabled;
+    // Writing needs the API itself.
+    s.allow_write = enabled && allow_write;
     s.save(&state.data_dir).map_err(|e| e.to_string())?;
-    folio_app::local_api::set_local_api_settings(s);
+    folio_app::local_api::set_local_api_settings(s.clone());
+    Ok(s)
+}
+
+/// Replaces the local API token: programs holding the old one (MCP clients, scripts, editors)
+/// must be given the new one.
+#[tauri::command]
+pub(crate) fn regenerate_local_api_token(state: State<'_, AppState>) -> Result<LocalApiSettings, String> {
+    let mut s = LocalApiSettings::load_or_create(&state.data_dir).map_err(|e| e.to_string())?;
+    s.regenerate_token();
+    s.save(&state.data_dir).map_err(|e| e.to_string())?;
+    folio_app::local_api::set_local_api_settings(s.clone());
     Ok(s)
 }
 

@@ -26,6 +26,8 @@ import type { QiqqaLibraryCtx } from './qiqqa_library';
 import type { LibraryFilterState, QiqqaSortField } from './qiqqa_library_filters';
 import { openPopupMenuAt, type PopupMenuEntry } from './qiqqa_widgets_core';
 import { withSuite } from './suite_loader';
+import { currentQuickSearchMode, quickSearchModeSelectHtml } from './quick_search_ui';
+import { quickSearchPlaceholder } from './quick_search_core';
 import {
   ITEM_PANE_SECTIONS,
   ZOTERO_SORT_FIELDS,
@@ -68,6 +70,7 @@ const PRIMARY_OF: Partial<Record<QiqqaSortField, ZoteroSortField>> = { title: 't
 function toolbarHtml(o: ZoteroFrameOpts): SafeHtml {
   const { ctx, sel } = o;
   const canAttach = !!sel && sel.doc_kind === 'vanilla';
+  const mode = currentQuickSearchMode();
   return html`
     <div class="zl-toolbar" role="toolbar" aria-label="Library toolbar">
       <button type="button" class="zl-tb" id="zl-new-item" aria-haspopup="menu" title="New item: a reference, PDFs or an import">${icon('plus', 15)}<span>New item ▾</span></button>
@@ -79,9 +82,11 @@ function toolbarHtml(o: ZoteroFrameOpts): SafeHtml {
       <button type="button" class="zl-tb" id="zl-folio-tools" aria-haspopup="menu" title="Every other Folio library tool">${icon('sparkles', 15)}<span>Folio tools ▾</span></button>
       <span class="zl-spacer"></span>
       <div class="zl-search">
+        ${quickSearchModeSelectHtml(mode)}
         ${icon('search', 14)}
-        <input id="lc-quick-search" type="search" aria-label="Search the library" value="${ctx.searchQuery}" placeholder="All fields and tags" />
+        <input id="lc-quick-search" type="search" aria-label="Search the library" value="${ctx.searchQuery}" placeholder="${quickSearchPlaceholder(mode)}" />
         ${ctx.searchQuery ? html`<button type="button" class="zl-tb zl-tb-small" id="lc-reset-all">Clear</button>` : ''}
+        <button type="button" class="zl-tb zl-tb-small" id="lc-adv-search" title="Build a search from conditions and save it as a smart collection">Advanced</button>
       </div>
     </div>`;
 }
@@ -278,6 +283,7 @@ function wireToolbar(container: HTMLElement, o: ZoteroFrameOpts) {
   const opt = (label: string, fn: (() => void) | undefined): PopupMenuEntry[] => (fn ? [{ label, onClick: fn }] : []);
   below('#zl-folio-tools', [
     { kind: 'header', label: 'Find and check' },
+    { label: 'Advanced search…', onClick: () => container.querySelector<HTMLButtonElement>('#lc-adv-search')?.click() },
     { label: 'BibTeX Sniffer…', onClick: () => ctx.onOpenSniffer(sel ?? undefined) },
     { label: 'Find duplicates', onClick: ctx.onOpenDuplicateChecker },
     { label: 'Find references between papers', onClick: ctx.onFindReferences },

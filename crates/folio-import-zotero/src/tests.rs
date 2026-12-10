@@ -167,6 +167,7 @@ fn imports_every_part_of_a_zotero_library() {
     let cas = BlobCas::open(dir.path().join("cas")).unwrap();
     let opts = ZoteroImportOptions {
         linked_base_dir: Some(base.clone()),
+        ..Default::default()
     };
     let out = import_zotero_directory(dir.path(), "lib", &store, &cas, &opts).unwrap();
     apply_outcome_locally(&store, &out).unwrap();
@@ -220,6 +221,8 @@ fn imports_every_part_of_a_zotero_library() {
         .find(|d| d.title == "solo.pdf" || d.csl_json["custom"]["zoteroKey"] == "SOLO60KY")
         .unwrap();
     assert_eq!(solo.doc_kind, DocKind::Pdf);
+    // No annotations on it: the page count comes from the PDF's metadata, without the geometry.
+    assert_eq!(solo.page_or_spine_cnt, 1);
 
     // Trash: the chapter (with its Zotero 8 citation key) is in Folio's trash.
     assert_eq!(r.items_trashed, 1);
@@ -422,7 +425,16 @@ fn reimport_updates_in_place_without_duplicates() {
     let second = import_zotero_directory(dir.path(), "lib", &store, &cas, &opts).unwrap();
     apply_outcome_locally(&store, &second).unwrap();
     assert_eq!(second.report.documents_imported, 0);
-    assert_eq!(second.report.documents_updated, 5);
+    assert_eq!(second.report.documents_updated, 1, "only the retitled article changed");
+    assert_eq!(second.report.documents_unchanged, 4);
+    assert!(second.report.conflicts.is_empty());
+    // Only the changed document is sent again.
+    let upserts: Vec<&OpPayload> = second
+        .ops
+        .iter()
+        .filter(|o| matches!(o, OpPayload::UpsertDocument(_)))
+        .collect();
+    assert_eq!(upserts.len(), 1);
     assert_eq!(second.report.collections_created, 0);
     assert_eq!(second.report.collections_updated, 1);
     assert_eq!(second.report.items_trashed, 0, "already in the trash");
@@ -495,4 +507,110 @@ fn tolerates_a_minimal_older_schema() {
     let d = &docs(&store, "lib")[0];
     assert_eq!(d.authors_display, "Author, A");
     assert_eq!(store.list_collection_memberships("lib").unwrap().len(), 1);
+}
+
+#[test]
+fn reimport_keeps_folio_edits_and_lists_them_as_conflicts() {
+    let dir = tempfile::tempdir().unwrap();
+    build(dir.path());
+    let store = StudioStore::open_in_memory().unwrap();
+    let cas = BlobCas::open(dir.path().join("cas")).unwrap();
+    let opts = ZoteroImportOptions::default();
+    let first = import_zotero_directory(dir.path(), "lib", &store, &cas, &opts).unwrap();
+    apply_outcome_locally(&store, &first).unwrap();
+    let art_id = docs(&store, "lib")
+        .into_iter()
+        .find(|d| d.title.starts_with("Sensemaking"))
+        .unwrap()
+        .id;
+    let hashes = store.get_document(&art_id).unwrap().unwrap().csl_json["custom"]["zoteroHash"].clone();
+    assert!(hashes["title"].is_string() && hashes["csl"].is_string(), "{hashes}");
+
+    // A third import with nothing changed anywhere sends nothing and touches nothing.
+    let same = import_zotero_directory(dir.path(), "lib", &store, &cas, &opts).unwrap();
+    assert_eq!(same.report.documents_updated, 0);
+    assert!(!same.ops.iter().any(|o| matches!(o, OpPayload::UpsertDocument(_))));
+
+    // In Folio: the abstract and the volume (a CSL field) are edited. In Zotero: the abstract,
+    // the volume and the title change.
+    let mut d = store.get_document(&art_id).unwrap().unwrap();
+    d.abstract_text = "My own summary.".into();
+    d.csl_json["volume"] = json!("16 (corrected)");
+    store.upsert_document(&d).unwrap();
+    let conn = Connection::open(dir.path().join("zotero.sqlite")).unwrap();
+    conn.execute_batch(
+        "UPDATE itemDataValues SET value = 'Zotero abstract' WHERE valueID = 5;
+         UPDATE itemDataValues SET value = '17' WHERE valueID = 7;
+         UPDATE itemDataValues SET value = 'Sensemaking, revised' WHERE valueID = 1;",
+    )
+    .unwrap();
+    drop(conn);
+
+    let next = import_zotero_directory(dir.path(), "lib", &store, &cas, &opts).unwrap();
+    apply_outcome_locally(&store, &next).unwrap();
+    let art = store.get_document(&art_id).unwrap().unwrap();
+    assert_eq!(art.title, "Sensemaking, revised", "unchanged in Folio: follows Zotero");
+    assert_eq!(art.abstract_text, "My own summary.", "edited in Folio: kept");
+    assert_eq!(art.csl_json["volume"], "16 (corrected)");
+    assert_eq!(art.csl_json["custom"]["zoteroKey"], "ART10KEY");
+    assert_eq!(next.report.conflicts.len(), 1);
+    let c = &next.report.conflicts[0];
+    assert_eq!((c.kind.as_str(), c.key.as_str()), ("item", "ART10KEY"));
+    assert_eq!(c.fields, ["abstract", "other fields"]);
+
+    // The conflict stays visible on the next import (the old hash is kept).
+    let again = import_zotero_directory(dir.path(), "lib", &store, &cas, &opts).unwrap();
+    assert_eq!(again.report.conflicts.len(), 1);
+    assert_eq!(store.get_document(&art_id).unwrap().unwrap().abstract_text, "My own summary.");
+}
+
+#[test]
+fn progress_is_reported_by_phase() {
+    use std::sync::{Arc, Mutex};
+    let dir = tempfile::tempdir().unwrap();
+    build(dir.path());
+    let store = StudioStore::open_in_memory().unwrap();
+    let cas = BlobCas::open(dir.path().join("cas")).unwrap();
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = seen.clone();
+    let opts = ZoteroImportOptions {
+        progress: Some(Arc::new(move |p| sink.lock().unwrap().push(p.phase.clone()))),
+        ..Default::default()
+    };
+    import_zotero_directory(dir.path(), "lib", &store, &cas, &opts).unwrap();
+    let phases = seen.lock().unwrap().clone();
+    for want in ["reading", "files", "items", "done"] {
+        assert!(phases.iter().any(|p| p == want), "{phases:?}");
+    }
+    assert_eq!(phases.last().map(String::as_str), Some("done"));
+}
+
+/// A file that exists but cannot be read is skipped with a reason; the import goes on.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_unreadable_file_is_skipped_not_fatal() {
+    let dir = tempfile::tempdir().unwrap();
+    build(dir.path());
+    // /proc/self/mem is a regular file that cannot be read from its start, even as root.
+    let conn = Connection::open(dir.path().join("zotero.sqlite")).unwrap();
+    conn.execute(
+        "UPDATE itemAttachments SET linkMode = 2, path = '/proc/self/mem' WHERE itemID = 11",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let store = StudioStore::open_in_memory().unwrap();
+    let cas = BlobCas::open(dir.path().join("cas")).unwrap();
+    let out =
+        import_zotero_directory(dir.path(), "lib", &store, &cas, &ZoteroImportOptions::default())
+            .unwrap();
+    assert_eq!(out.report.documents_imported, 5);
+    assert!(
+        out.report
+            .skipped
+            .iter()
+            .any(|s| s.key == "ATT11KEY" && s.reason.contains("could not be read")),
+        "{:?}",
+        out.report.skipped
+    );
 }

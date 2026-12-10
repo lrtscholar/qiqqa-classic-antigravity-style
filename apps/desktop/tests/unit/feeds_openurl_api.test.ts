@@ -230,3 +230,15 @@ test('local API: search, item, annotations, full text, bibliography, export, wri
   assert.equal((await answerApiRequest({ kind: 'addNote', id: 'a', text: 'Hello' }, data)).status, 200);
   assert.ok(data.notes[0].includes('[[@lee2021graph]]') && data.notes[0].includes('Hello'));
 });
+
+test('local API: full text for one item asks the index for that item only', async () => {
+  const data = apiData();
+  const asked: (string | undefined)[] = [];
+  data.fullText = async (_q, _limit, docId) => {
+    asked.push(docId);
+    return [{ docId: 'a', page: 7, where: 'page', score: 1, snippet: [{ text: 'flux', mark: true }] }];
+  };
+  const res = (await answerApiRequest({ kind: 'fulltext', q: 'flux', item: 'a', limit: 5 }, data)).body as { passages: { id: string; page: number }[] };
+  assert.deepEqual(asked, ['a']);
+  assert.deepEqual(res.passages.map((p) => [p.id, p.page]), [['a', 7]]);
+});

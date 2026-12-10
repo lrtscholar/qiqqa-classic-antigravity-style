@@ -13,6 +13,11 @@ export const QUICK_SEARCH_MODES: { id: QuickSearchMode; label: string; hint: str
   { id: 'everything', label: 'Everything', hint: 'All fields and tags, plus the full text of your PDFs.' },
 ];
 
+/** The search box's placeholder for a mode (its label, as Zotero's box shows the mode in use). */
+export function quickSearchPlaceholder(mode: QuickSearchMode): string {
+  return QUICK_SEARCH_MODES.find((m) => m.id === mode)?.label ?? 'Search';
+}
+
 const PREFS_KEY = 'folio_quick_search_v1';
 
 export interface QuickSearchPrefs {
@@ -88,6 +93,17 @@ export function toFullTextIndexQuery(query: string): string {
   const { words, phrases } = queryTerms(query);
   const parts = [...phrases.map((p) => `+"${p.replace(/"/g, '')}"`), ...words.filter((w) => w.length > 1 || /\d/.test(w)).map((w) => `+${w}`)];
   return parts.slice(0, 24).join(' ');
+}
+
+/** Keys of the browser's page-text store whose paper is gone (deleted, or not kept in this browser any more). */
+export function staleIndexKeys(keys: Iterable<string>, live: Set<string>): string[] {
+  return [...keys].filter((k) => !live.has(k));
+}
+
+/** Limits a full-text index query (from `toFullTextIndexQuery`) to one paper's passages. */
+export function indexQueryForDoc(indexQuery: string, docId: string): string {
+  const id = docId.replace(/["\\]/g, '');
+  return `+doc_id:"${id}" ${indexQuery}`.trim();
 }
 
 /** One part of a snippet; `mark` parts are the matched words. */

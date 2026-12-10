@@ -51,7 +51,80 @@ fn zotero_import_logs_library_ops_trashes_and_saves_the_attachment_list() {
     // A second import changes nothing and duplicates nothing.
     let again = engine.import_zotero(z.path(), &lib, None).unwrap();
     assert_eq!(again.report.documents_imported, 0);
-    assert_eq!(again.report.documents_updated, 2);
+    assert_eq!(again.report.documents_updated, 0);
+    assert_eq!(again.report.documents_unchanged, 2);
     assert_eq!(engine.list_trashed_documents(&lib).unwrap().len(), 1);
     assert_eq!(engine.library_model_state(&lib).unwrap().collections.len(), 2);
+}
+
+fn logged_ops(engine: &StudioEngine) -> Vec<OpPayload> {
+    let mut out = Vec::new();
+    for (_, path) in engine
+        .ops
+        .list_device_logs()
+        .unwrap()
+        .into_iter()
+        .chain(engine.ops.list_ext_logs().unwrap())
+    {
+        let (entries, _) = engine.ops.read_frames_from(&path, 0).unwrap();
+        out.extend(entries.into_iter().map(|e| e.payload));
+    }
+    out
+}
+
+#[test]
+fn every_imported_row_is_logged_and_a_re_import_logs_nothing_new() {
+    let studio = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(studio.path()).unwrap();
+    let lib = engine.ensure_default_library().unwrap().id;
+    let z = zotero_dir();
+    engine.import_zotero(z.path(), &lib, None).unwrap();
+    let ops = logged_ops(&engine);
+    let logged: std::collections::HashSet<String> = ops
+        .iter()
+        .filter_map(|o| match o {
+            OpPayload::UpsertDocument(d) => Some(d.id.clone()),
+            _ => None,
+        })
+        .collect();
+    let rows: Vec<String> = engine
+        .store
+        .connection()
+        .prepare("SELECT id FROM documents WHERE library_id = ?1")
+        .unwrap()
+        .query_map([&lib], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|id| logged.contains(id)), "{rows:?} {logged:?}");
+    let n = ops.len();
+    engine.import_zotero(z.path(), &lib, None).unwrap();
+    assert_eq!(logged_ops(&engine).len(), n, "nothing changed, nothing logged");
+}
+
+#[test]
+fn a_failed_import_leaves_no_rows_behind() {
+    let studio = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(studio.path()).unwrap();
+    let lib = engine.ensure_default_library().unwrap().id;
+    let z = zotero_dir();
+    let prepared = folio_import_zotero::prepare_zotero_import(
+        z.path(),
+        &engine.cas,
+        &ZoteroImportOptions::default(),
+    )
+    .unwrap();
+    // The op-log cannot be written: the import fails and its rows are rolled back with it.
+    let log_dir = engine.ops.path().to_path_buf();
+    std::fs::remove_dir_all(&log_dir).unwrap();
+    std::fs::write(&log_dir, b"not a folder").unwrap();
+    assert!(engine.import_zotero_prepared(prepared, &lib).is_err());
+    let count: i64 = engine
+        .store
+        .connection()
+        .query_row("SELECT COUNT(*) FROM documents", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+    assert!(engine.store.connection().is_autocommit(), "no transaction left open");
 }

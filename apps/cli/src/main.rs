@@ -85,7 +85,8 @@ enum Commands {
     /// Run an MCP (Model Context Protocol) server on stdin/stdout for Claude and other MCP
     /// clients. It uses the running app's local API; see docs/zotero/MCP.md.
     Mcp {
-        /// Connector token (default: FOLIO_TOKEN, else the app's browser_connector.json).
+        /// Local API token (default: FOLIO_TOKEN, else the app's local_api.json). Not the
+        /// browser connector's token.
         #[arg(long)]
         token: Option<String>,
         /// The app's data folder, to read the token from (default: the platform's app data folder).

@@ -6,7 +6,10 @@ use std::sync::Mutex;
 // Settings and the responder are process-wide; tests that use them run one at a time.
 static LOCK: Mutex<()> = Mutex::new(());
 
+/// The local API's own token.
 const TOKEN: &str = "0123456789abcdef0123";
+/// The browser connector's token (which can save items): never accepted by the API.
+const CONNECTOR_TOKEN: &str = "connector-secret-9876543210";
 
 struct NoSaves;
 impl ConnectorBackend for NoSaves {
@@ -17,7 +20,7 @@ impl ConnectorBackend for NoSaves {
 
 fn settings() -> ConnectorSettings {
     ConnectorSettings {
-        token: TOKEN.into(),
+        token: CONNECTOR_TOKEN.into(),
         allow_zotero_connector: false,
     }
 }
@@ -180,6 +183,7 @@ fn off_by_default_and_needs_the_token() {
     set_local_api_settings(LocalApiSettings {
         enabled: true,
         allow_write: false,
+        token: TOKEN.into(),
     });
     let (code, body) = roundtrip(get("/api/collections", ""));
     assert_eq!((code, body["error"].as_str()), (401, Some("UNAUTHORIZED")));
@@ -217,6 +221,7 @@ fn writes_need_the_allow_write_switch() {
     set_local_api_settings(LocalApiSettings {
         enabled: true,
         allow_write: false,
+        token: TOKEN.into(),
     });
     let (code, body) = roundtrip(post(
         "/api/items/doc-9/tags",
@@ -228,6 +233,7 @@ fn writes_need_the_allow_write_switch() {
     set_local_api_settings(LocalApiSettings {
         enabled: true,
         allow_write: true,
+        token: TOKEN.into(),
     });
     let (code, body) = roundtrip(post(
         "/api/items/doc-9/tags",
@@ -258,6 +264,7 @@ fn reports_a_missing_responder_and_passes_replies_through() {
     set_local_api_settings(LocalApiSettings {
         enabled: true,
         allow_write: false,
+        token: TOKEN.into(),
     });
     clear_api_responder();
     let (code, body) = roundtrip(get("/api/items/x", &token_header()));
@@ -284,7 +291,86 @@ fn settings_persist() {
     let s = LocalApiSettings {
         enabled: true,
         allow_write: true,
+        token: TOKEN.into(),
     };
     s.save(dir.path()).unwrap();
     assert_eq!(LocalApiSettings::load(dir.path()), s);
+}
+
+#[test]
+fn the_api_token_and_the_connector_token_are_separate() {
+    let _g = LOCK.lock().unwrap();
+    echo_responder();
+    set_local_api_settings(LocalApiSettings {
+        enabled: true,
+        allow_write: true,
+        token: TOKEN.into(),
+    });
+    // The connector's token does not open the API.
+    let (code, _) = roundtrip(get(
+        "/api/collections",
+        &format!("X-Folio-Token: {CONNECTOR_TOKEN}\r\n"),
+    ));
+    assert_eq!(code, 401);
+    // The API's token does not save items through the connector.
+    let (code, _) = roundtrip(post(
+        "/connector/saveItems",
+        &format!("{}X-Folio-Connector: 1\r\n", token_header()),
+        r#"{"items":[{"itemType":"journalArticle","title":"x"}]}"#,
+    ));
+    assert_eq!(code, 401);
+    // Scripts reach /folio/... exports with the API token, not with the connector token.
+    set_local_api_settings(LocalApiSettings {
+        enabled: false,
+        allow_write: false,
+        token: TOKEN.into(),
+    });
+    let raw = roundtrip_raw(get("/folio/export?format=bibtex", &token_header()));
+    assert!(raw.starts_with("HTTP/1.1 403"), "{raw}");
+    assert!(raw.contains("local API"), "{raw}");
+    set_local_api_settings(LocalApiSettings::default());
+    clear_api_responder();
+}
+
+/// Like `roundtrip`, but returns the raw response (for plain-text routes).
+fn roundtrip_raw(raw: String) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let client = std::thread::spawn(move || {
+        let mut s = std::net::TcpStream::connect(addr).unwrap();
+        s.write_all(raw.as_bytes()).unwrap();
+        let mut buf = String::new();
+        s.read_to_string(&mut buf).unwrap();
+        buf
+    });
+    let (stream, _) = listener.accept().unwrap();
+    serve_connector_request(
+        stream,
+        &settings(),
+        &mut NoSaves,
+        std::time::Duration::from_secs(5),
+    )
+    .unwrap();
+    client.join().unwrap()
+}
+
+#[test]
+fn the_api_token_is_made_once_kept_private_and_can_be_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = LocalApiSettings::load_or_create(dir.path()).unwrap();
+    assert!(first.token.len() >= 16);
+    assert!(!first.enabled);
+    assert_eq!(LocalApiSettings::load_or_create(dir.path()).unwrap(), first);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir.path().join(LOCAL_API_SETTINGS_FILE))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    let mut next = first.clone();
+    next.regenerate_token();
+    assert_ne!(next.token, first.token);
 }

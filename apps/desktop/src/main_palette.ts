@@ -20,7 +20,8 @@ import {
 } from './ui_customization';
 import { TOOLBAR_MODES } from './ui_customization_core';
 import { loadZoteroLayoutPrefs } from './zotero_layout_core';
-import { toggleLibraryLayout } from './main_zotero_layout';
+import { openAdvancedSearchNow, setQuickSearchModeNow, toggleLibraryLayout } from './main_zotero_layout';
+import { QUICK_SEARCH_MODES, loadQuickSearchPrefs } from './quick_search_core';
 import { addSelectionToClipStackNow, openClipPickerNow, openClipStackPaneNow } from './main_clip_stack';
 
 /** Every Ctrl+K action; also feeds the pinned toolbar, hidden-suite filter and keymap customizer. */
@@ -659,6 +660,24 @@ function buildV11PaletteActions(): PaletteActionItem[] {
       iconName: 'settings',
       onExecute: () => void toggleLibraryLayout(),
     },
+    {
+      id: 'v11:advanced-search',
+      category: cat,
+      title: 'Advanced search…',
+      subtitle: 'Build a library search from conditions (any field, tags, collections, full text) and save it as a smart collection',
+      keywords: 'advanced search conditions saved search smart collection zotero query builder',
+      iconName: 'search',
+      onExecute: () => openAdvancedSearchNow(),
+    },
+    ...QUICK_SEARCH_MODES.map((m): PaletteActionItem => ({
+      id: `v11:search-mode-${m.id}`,
+      category: cat,
+      title: `Library search mode: ${m.label}${loadQuickSearchPrefs().mode === m.id ? ' (in use)' : ''}`,
+      subtitle: m.hint,
+      keywords: 'search mode quick search everything full text all fields title creator year zotero',
+      iconName: 'search',
+      onExecute: () => setQuickSearchModeNow(m.id),
+    })),
     {
       id: 'v11:keyboard-shortcuts',
       category: cat,

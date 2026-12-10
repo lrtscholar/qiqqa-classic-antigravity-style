@@ -48,7 +48,10 @@ use folio_graph::{CitationNetworkAnalysis, analyze_citation_network};
 use folio_import_qiqqa::{
     DocxInCiteMigrationReport, QiqqaImportReport, import_qiqqa_library, migrate_legacy_qiqqa_docx,
 };
-use folio_import_zotero::{ZoteroImportOptions, ZoteroImportOutcome, import_zotero_directory};
+use folio_import_zotero::{
+    PreparedZoteroImport, ZoteroImportOptions, ZoteroImportOutcome, import_prepared,
+    prepare_zotero_import,
+};
 use folio_ingest::{IngestOutcome, ingest_bytes, scan_watch_folder};
 use folio_ink::{
     SnappedShape, compute_bbox, decode_points_zstd, encode_points_zstd, recognize_shape,

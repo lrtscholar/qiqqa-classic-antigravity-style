@@ -7,6 +7,7 @@ import { shell } from './app_shell';
 import { askConfirm } from './library_tree_ui';
 import { loadUiCustomization, saveUiCustomization } from './ui_customization';
 import { LIBRARY_LAYOUTS, loadZoteroLayoutPrefs, updateZoteroLayoutPrefs, type LibraryLayoutId } from './zotero_layout_core';
+import { QUICK_SEARCH_MODES, loadQuickSearchPrefs, saveQuickSearchPrefs, type QuickSearchMode } from './quick_search_core';
 
 export async function setLibraryLayout(id: LibraryLayoutId): Promise<void> {
   if (loadZoteroLayoutPrefs().layout === id) return;
@@ -28,4 +29,30 @@ export async function setLibraryLayout(id: LibraryLayoutId): Promise<void> {
 
 export function toggleLibraryLayout(): Promise<void> {
   return setLibraryLayout(loadZoteroLayoutPrefs().layout === 'zotero' ? 'folio' : 'zotero');
+}
+
+/** Opens the library and its Advanced search dialog (both layouts have the button). */
+export function openAdvancedSearchNow(): void {
+  shell.openToolMdiTab('library');
+  shell.renderWorkspace();
+  // The library draws on the next frame; try a few frames before saying it could not open.
+  let tries = 0;
+  const attempt = () => {
+    const btn = document.querySelector<HTMLButtonElement>('#lc-adv-search');
+    if (btn) {
+      btn.click();
+      return;
+    }
+    if (++tries < 10) requestAnimationFrame(attempt);
+    else setToast('Open the library to use Advanced search.');
+  };
+  requestAnimationFrame(attempt);
+}
+
+/** Sets the quick search mode (the menu before the library's search box) and shows the library. */
+export function setQuickSearchModeNow(mode: QuickSearchMode): void {
+  saveQuickSearchPrefs({ ...loadQuickSearchPrefs(), mode });
+  setToast(`Library search: ${QUICK_SEARCH_MODES.find((m) => m.id === mode)?.label ?? mode}`);
+  shell.openToolMdiTab('library');
+  shell.renderWorkspace();
 }

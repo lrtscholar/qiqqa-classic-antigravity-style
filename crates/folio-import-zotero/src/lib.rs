@@ -1,12 +1,14 @@
 //! Clean-sheet **Zotero** interoperability crate (strictly MIT/Apache-2.0 — zero AGPL code).
 //!
 //! Supports:
-//! 1. Lossless, repeatable import from a local Zotero data directory (`zotero.sqlite`, opened
-//!    read-only, + `storage/`): every field mapped to CSL-JSON with creator roles and full dates,
+//! 1. Lossless, repeatable import from a local Zotero data directory (`zotero.sqlite`, read from
+//!    a private copy so a running Zotero is never locked or changed, + `storage/`): every field mapped to CSL-JSON with creator roles and full dates,
 //!    citation keys, manual and automatic tags, coloured tags, nested collections, saved searches
 //!    (as smart collections where their conditions translate), child notes (HTML → Markdown),
 //!    PDF annotations, related items, the trash, and a list of the attachments not imported yet.
-//!    Re-importing matches documents by their Zotero item key and updates them in place.
+//!    Re-importing matches documents by their Zotero item key and updates them in place: only
+//!    values Folio has not changed since the last import are replaced (a per-field hash of the
+//!    imported values is kept in `custom.zoteroHash`), and only real changes are logged as ops.
 //! 2. Two-way **CSL-JSON**, **BibTeX / BibLaTeX**, and **RIS** exchange compatible with
 //!    Zotero, Better BibTeX, JabRef, and browser connector payloads.
 //!
@@ -15,7 +17,9 @@
 
 pub mod annotations;
 pub mod csl_map;
+mod files;
 mod import;
+mod merge;
 pub mod note_html;
 pub mod searches;
 pub mod snapshot;
@@ -23,6 +27,7 @@ pub mod snapshot;
 mod tests;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use folio_citations::{
     ScholarlyReference, export_ris, parse_bibtex_entries, parse_ris, to_csl_json,
@@ -33,7 +38,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-pub use import::{apply_outcome_locally, import_zotero_directory};
+pub use import::{
+    PreparedZoteroImport, apply_outcome_locally, import_prepared, import_zotero_directory,
+    prepare_zotero_import,
+};
 pub use searches::SkippedSearch;
 
 #[derive(Debug, Error)]
@@ -48,16 +56,56 @@ pub enum ZoteroImportError {
     Json(#[from] serde_json::Error),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+    /// Zotero's database could not be read as it is (Zotero is running and writing to it, or
+    /// the folder holds no database). The message is for the user as it stands.
+    #[error("{0}")]
+    Unavailable(String),
 }
 
 pub type Result<T> = std::result::Result<T, ZoteroImportError>;
 
+/// How far an import has got, for a progress line.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ZoteroImportProgress {
+    /// "reading" (copying and reading Zotero's database), "files" (copying PDFs and EPUBs),
+    /// "items" (writing records), "done".
+    pub phase: String,
+    pub done: usize,
+    pub total: usize,
+}
+
+/// Called with each progress step (from the importing thread).
+pub type ZoteroProgressFn = Arc<dyn Fn(&ZoteroImportProgress) + Send + Sync>;
+
 /// Options for [`import_zotero_directory`].
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct ZoteroImportOptions {
     /// Zotero's linked-attachment base directory, for linked files stored relative to it
     /// (`attachments:` paths). Without it those files are listed but not resolved.
     pub linked_base_dir: Option<PathBuf>,
+    /// Progress reports (optional).
+    pub progress: Option<ZoteroProgressFn>,
+}
+
+impl std::fmt::Debug for ZoteroImportOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ZoteroImportOptions")
+            .field("linked_base_dir", &self.linked_base_dir)
+            .field("progress", &self.progress.is_some())
+            .finish()
+    }
+}
+
+/// A Zotero value that changed since the last import while Folio's copy was edited too: Folio's
+/// copy is kept, and the import report lists it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ImportConflict {
+    /// "item", "note" or "annotation".
+    pub kind: String,
+    pub key: String,
+    pub title: String,
+    /// The fields kept as they are in Folio (e.g. "title", "abstract", "other fields").
+    pub fields: Vec<String>,
 }
 
 /// Something the import left out, and why.
@@ -77,6 +125,12 @@ pub struct ZoteroImportReport {
     pub documents_imported: usize,
     /// Documents that were already imported (matched by Zotero item key) and were updated.
     pub documents_updated: usize,
+    /// Documents that were already imported and had nothing new.
+    #[serde(default)]
+    pub documents_unchanged: usize,
+    /// Values changed in Zotero and in Folio since the last import (Folio's copy was kept).
+    #[serde(default)]
+    pub conflicts: Vec<ImportConflict>,
     pub attachments_linked: usize,
     /// Attachments beyond each item's primary PDF/EPUB (listed in `extra_attachments`).
     pub extra_attachments: usize,
