@@ -1,6 +1,7 @@
 // Classic Qiqqa Configuration tab: wires settings, appearance, sync and maintenance actions.
 
 import { setToast, state } from './app_state';
+import { setLibraryLayout } from './main_zotero_layout';
 import { desktopStep, invokeDesktopOrThrow, isTauriRuntime } from './bridge';
 import { shell } from './app_shell';
 import { renderQiqqaConfigurationView } from './qiqqa_incite_sniffer_config';
@@ -143,6 +144,7 @@ export function renderQiqqaConfigTab(container: HTMLElement) {
       shell.renderWorkspace();
     },
     onOpenAppearanceDrawer: () => shell.openQuickAppearanceDrawerNow(),
+    onSetLibraryLayout: (id) => void setLibraryLayout(id),
     onMountCiteSettings: (host) => mountCiteSettings(host),
     onMountFilesSettings: (host) => mountFilesSettings(host),
     onMountIntegrationSettings: (host) => mountIntegrationSettings(host, { onToast: setToast }),

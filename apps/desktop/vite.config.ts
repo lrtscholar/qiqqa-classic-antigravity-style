@@ -46,7 +46,7 @@ export default defineConfig({
               'csl_item', 'csl_formats', 'library_collections', 'library_model_prefs', 'library_trash', 'retraction_check', 'library_columns',
               'connector_proxies', 'connector_receiver_core',
               'rename_template', 'attachment_prefs', 'browser_attachments_store', 'attachments_core', 'fulltext_core', 'snapshot_anchor', 'file_rename_plan', 'oa_pdf',
-              'quick_search_core', 'adv_search_core', 'feed_core', 'openurl_core', 'local_api_core']],
+              'quick_search_core', 'adv_search_core', 'feed_core', 'openurl_core', 'local_api_core', 'zotero_import_core', 'zotero_layout_core']],
             ['shell-services', ['journal_alerts', 'journal_alerts_view', 'journal_alerts_wiring', 'research_power_tools', 'home_library_reader_pro', 'suite_catalogs',
               'journal_catalog', 'journal_pool_state', 'journal_pool_filter', 'journal_pool_sync', 'journal_pool_export', 'journal_saved_views',
               'synthesis_matrix', 'matrix_column_fill', 'citation_refs_core', 'citation_refs', 'cpu_lab_model', 'cpu_lab_state', 'cpu_lab_prompts', 'discourse_ledger', 'bib_linter', 'reading_queue',
@@ -71,7 +71,7 @@ export default defineConfig({
               'identifier_lookup_ui', 'library_table_view', 'library_interactions', 'library_batch_ui', 'library_smart_ui', 'library_dupes_ui', 'qiqqa_library_parity',
               'library_tree_ui', 'library_trash_ui', 'item_editor_ui', 'library_item_pane',
               'attachment_viewer', 'attachments_ui', 'fulltext_ui', 'file_rename_ui', 'files_settings_ui',
-              'quick_search_ui', 'adv_search_ui', 'integration_settings_ui']],
+              'quick_search_ui', 'adv_search_ui', 'integration_settings_ui', 'zotero_import_ui', 'zotero_layout_ui']],
           ];
           for (const [chunk, mods] of layers) if (mods.includes(mod)) return chunk;
           return undefined;

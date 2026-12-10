@@ -38,6 +38,7 @@ export {
   readNotionDatabase,
   showNotionDatabase,
   writeNotionDatabase,
+  upsertVaultNotes,
 } from './knowledge_actions';
 export {
   BRAINSTORM_CANVAS_ID,

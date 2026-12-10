@@ -60,6 +60,8 @@ import { removeDocsFromCollection, getCollection } from './library_collections';
 import { advancedContext, advancedPredicate, openAdvancedSearchDialog } from './adv_search_ui';
 import { compileToQuery, describeGroup, newGroup, normalizeGroup, parseQueryToGroup } from './adv_search_core';
 import { decorateFullTextRows, mountQuickSearchStatus, quickSearchOptions, scheduleQuickSearch, wireQuickSearch } from './quick_search_ui';
+import { isZoteroLayout } from './zotero_layout_core';
+import { mountZoteroItemPane, renderZoteroLibraryFrame, type ZoteroFrameOpts } from './zotero_layout_ui';
 
 export interface QiqqaLibraryCtx {
   isNovice: boolean;
@@ -208,14 +210,22 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     { id: 'theme', label: 'Theme' },
     { id: 'type', label: 'Type' },
   ].filter((t) => modelPrefs.showAutomaticTags || t.id !== 'autotags') as { id: FilterExplorerTab; label: string }[];
-  renderLibraryScreenFrame({ activeFilterParts, container, ctx });
-  const centerCatalogHtml = renderLibraryCatalogHtml({ activeFilterParts, checkedSet, ctx, f, missingBibCount, rows, sel, smartCols, view: loadLibraryViewPrefs() });
-
   let rightVisibleTabs: ('properties' | 'annotations' | 'preview')[] = [
     'properties',
     'annotations',
     'preview',
   ];
+  // The optional Zotero-familiar layout draws its own panes; the wiring below is shared.
+  const zotero = isZoteroLayout();
+  const zoteroOpts: ZoteroFrameOpts = {
+    ctx, f, rows, sel, checkedSet, setScope, lm, filteredDocs,
+    duplicateCount: [...lm.duplicateIds()].filter((id) => ctx.allDocs.some((d) => d.id === id)).length,
+    mountTrash: (host) => mountTrashView(host, lm, setScope),
+  };
+  if (zotero) renderZoteroLibraryFrame(container, zoteroOpts);
+  else {
+  renderLibraryScreenFrame({ activeFilterParts, container, ctx });
+  const centerCatalogHtml = renderLibraryCatalogHtml({ activeFilterParts, checkedSet, ctx, f, missingBibCount, rows, sel, smartCols, view: loadLibraryViewPrefs() });
   const stageRoot = container.querySelector<HTMLElement>('#lc-adaptive-stage')!;
   mountAdaptiveSidebarStage(stageRoot, {
     viewKind: 'library',
@@ -300,6 +310,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
       },
     ],
   });
+  }
 
   function mountRightInspector(rightHost: HTMLElement | null, targetDoc: DocRecord | null) {
     if (!rightHost) return;
@@ -360,7 +371,8 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
       el.classList.toggle('selected', el.dataset.catId === id);
     });
     ctx.onSelectDoc(id, true);
-    mountRightInspector(container.querySelector<HTMLElement>('#lc-right-meta-host'), doc);
+    if (zotero) mountZoteroItemPane(container, doc, zoteroOpts);
+    else mountRightInspector(container.querySelector<HTMLElement>('#lc-right-meta-host'), doc);
   };
 
   const openBibExchangeNow = () => {

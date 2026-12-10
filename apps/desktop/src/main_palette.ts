@@ -19,6 +19,8 @@ import {
   loadUiCustomization,
 } from './ui_customization';
 import { TOOLBAR_MODES } from './ui_customization_core';
+import { loadZoteroLayoutPrefs } from './zotero_layout_core';
+import { toggleLibraryLayout } from './main_zotero_layout';
 import { addSelectionToClipStackNow, openClipPickerNow, openClipStackPaneNow } from './main_clip_stack';
 
 /** Every Ctrl+K action; also feeds the pinned toolbar, hidden-suite filter and keymap customizer. */
@@ -647,6 +649,15 @@ function buildV11PaletteActions(): PaletteActionItem[] {
       shortcut: chordLabel('customizeWorkspace'),
       iconName: 'settings',
       onExecute: () => shell.openCustomizeWorkspaceNow('toolbar'),
+    },
+    {
+      id: 'v11:library-layout',
+      category: cat,
+      title: loadZoteroLayoutPrefs().layout === 'zotero' ? 'Library layout: switch to Folio (default)' : 'Library layout: switch to Zotero-familiar',
+      subtitle: 'Collections tree with tag selector, items with child rows, and an item pane with sections',
+      keywords: 'zotero layout three pane collections tag selector item pane familiar switch folio',
+      iconName: 'settings',
+      onExecute: () => void toggleLibraryLayout(),
     },
     {
       id: 'v11:keyboard-shortcuts',

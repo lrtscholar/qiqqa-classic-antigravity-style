@@ -322,24 +322,7 @@ export async function handleImportQiqqa() {
   );
 }
 
-export async function handleImportZotero() {
-  if (!isTauriRuntime()) {
-    setToast('Zotero directory importer runs natively inside Tauri Desktop');
-    return;
-  }
-  const dir = await pickNativeFolder('Select Zotero Data Directory (zotero.sqlite + storage/)');
-  if (!dir) return;
-  const rep = await desktopStep<{ items_imported: number }>(
-    'import_zotero_local',
-    { zoteroDir: dir, libraryId: state.activeLibraryId },
-    'import the Zotero library',
-    setToast
-  );
-  if (!rep.ok) return;
-  await shell.hydrateFromNativeDesktop(true);
-  shell.openToolMdiTab('library');
-  setToast(`Imported ${rep.value.items_imported} Zotero reference${rep.value.items_imported === 1 ? '' : 's'}.`);
-}
+export { handleImportZotero } from './main_zotero_import';
 
 export async function handleRunDuplicateAudit() {
   if (isTauriRuntime()) {

@@ -555,3 +555,25 @@ export function showNotionDatabase(id: string): void {
   saveSuiteState(state);
   refreshActiveMountIfConnected();
 }
+
+/** Adds notes made elsewhere (e.g. a Zotero import) to the vault, replacing ones with the same id. */
+export function upsertVaultNotes(notes: VaultNote[], activeId?: string): { added: number; updated: number } {
+  const state = loadSuiteState();
+  let added = 0;
+  let updated = 0;
+  for (const n of notes) {
+    if (!state.obsidian.folders.includes(n.folder)) state.obsidian.folders.push(n.folder);
+    const i = state.obsidian.notes.findIndex((x) => x.id === n.id);
+    if (i >= 0) {
+      state.obsidian.notes[i] = { ...state.obsidian.notes[i], ...n, pinned: state.obsidian.notes[i].pinned };
+      updated++;
+    } else {
+      state.obsidian.notes.push(n);
+      added++;
+    }
+  }
+  if (activeId && state.obsidian.notes.some((n) => n.id === activeId)) state.obsidian.activeNoteId = activeId;
+  saveSuiteState(state);
+  refreshActiveMountUnlessEditing();
+  return { added, updated };
+}
