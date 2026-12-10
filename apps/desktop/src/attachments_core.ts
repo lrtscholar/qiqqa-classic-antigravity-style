@@ -412,6 +412,8 @@ export interface AttachmentHost {
   hydrate: () => Promise<void>;
   openInReader: (docId: string) => void;
   toast: (message: string) => void;
+  /** A message with one action button (Undo); without it, the plain message is shown. */
+  toastAction?: (message: string, label: string, run: () => void) => void;
   rerender: () => void;
   proxies: () => ProxyRule[];
 }

@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { EXT_DIR, fakeFetch, loadExtension, makeEnv, parseHtml } from './ext_harness';
+import { startWorker } from './ext_worker_harness';
 
 const FC = await loadExtension();
 
@@ -74,19 +75,36 @@ test('throttling backs off exponentially with jitter, honours Retry-After, and p
   assert.match(long.pauseReason, /about 30 minutes/);
 });
 
-test('the worker and content script turn throttling answers into backoff, PDFs included', () => {
-  const worker = readFileSync(join(EXT_DIR, 'background.js'), 'utf8');
-  assert.match(worker, /if \(res\.throttle\) return backOff\(res\);/);
-  assert.match(worker, /got\.kind === 'throttle'\) return backOff\(got\)/);
-  assert.match(worker, /FC\.Job\.siteAnswered/);
-  const content = readFileSync(join(EXT_DIR, 'content.js'), 'utf8');
-  assert.match(content, /err\.code === 'throttle'\) return \{ error: err\.message, throttle: true/);
-  assert.match(content, /resp\.status === 429 \|\| resp\.status === 503\) return \{ error: [^\n]*kind: 'throttle'/);
-  // Adapters that catch errors let throttling through to the job.
-  for (const f of ['adapters/ebsco.js', 'adapters/publishers.js', 'lib/generic.js']) {
-    const src = readFileSync(join(EXT_DIR, f), 'utf8');
-    assert.doesNotMatch(src, /err\.code === 'challenge'\) throw err/, f);
-  }
+test('the worker turns throttling answers into backoff, PDFs included, and adapters let 429/503 through', async () => {
+  // A record lookup answered 503 by the site (through the real adapter): the job backs off.
+  const site = fakeFetch(() => ({ status: 503, text: 'Busy' }));
+  const page = 'https://journals.example.org/article/1';
+  const tab = (msg: { type: string }) => (msg.type === 'FETCH_FOLIO_PDF' ? { error: 'the site answered HTTP 429 (it is limiting requests)', kind: 'throttle', status: 429, retryAfterMs: 0 } : FC.pageRequest(msg, () => makeEnv(FC, site.fn, null, page)));
+  const job = FC.Job.create({ id: 'j', tabId: 1, adapterId: 'generic', pageUrl: page, items: [{ key: page, title: 'A', wantPdf: true, meta: { exportLinks: [{ href: `${page}.ris`, kind: 'ris' }], csl: { title: 'A' } } }] });
+  // Held (paused) so the worker does not run it by itself: the steps are driven one by one.
+  const w = startWorker({ tab, storage: { folioToken: 't', folioJob: { ...job, status: 'paused' } } });
+  await w.ctx.stepRecord(w.store.folioJob, 0);
+  let j = w.store.folioJob;
+  assert.equal(j.throttles, 1, 'a 503 on the export link is not swallowed by the fallback');
+  assert.equal(j.items[0].state, 'queued');
+  assert.equal(j.items[0].attempts, 0);
+  assert.ok(j.backoffUntil > 0);
+  assert.equal(w.desktopCalls.length, 0, 'nothing was saved from the page tags meanwhile');
+  // A PDF download answered 429: backoff too, and the PDF stays to do.
+  FC.Job.recordSaved(j, 0, { status: 'saved', docId: 'd' });
+  j.items[0].pdfUrl = `${page}.pdf`;
+  w.store.folioJob = j;
+  await w.ctx.stepPdf(w.store.folioJob, 0);
+  j = w.store.folioJob;
+  assert.equal(j.throttles, 2);
+  assert.equal(j.items[0].state, 'saved');
+  assert.equal(j.items[0].pdf, 'todo');
+  // Every adapter that catches errors lets 429 through to the job.
+  const busy = fakeFetch(() => ({ status: 429, text: 'Too many' }));
+  const env = makeEnv(FC, busy.fn, null, 'https://onlinelibrary.wiley.com/');
+  await assert.rejects(FC.adapterById('atypon').fetchRecord('10.1/a', { base: 'https://onlinelibrary.wiley.com/' }, env), (e: { code: string }) => e.code === 'throttle');
+  await assert.rejects(FC.adapterById('generic').fetchRecord('x', { exportLinks: [{ href: 'https://x.example/a.ris', kind: 'ris' }], csl: { title: 'T' } }, env), (e: { code: string }) => e.code === 'throttle');
+  assert.deepEqual(await FC.pageRequest({ type: 'FOLIO_FETCH_RECORD', adapterId: 'atypon', key: '10.1/a', meta: { base: 'https://onlinelibrary.wiley.com/' } }, () => env), { error: 'the site answered HTTP 429 (it is limiting requests)', throttle: true, status: 429, retryAfterMs: 0 });
 });
 
 test('a snapshot goes to the last save only for the same page, in the same tab, within 30 minutes', () => {
@@ -103,9 +121,23 @@ test('a snapshot goes to the last save only for the same page, in the same tab, 
   J.finish(batch, 1000);
   assert.equal(J.snapshotTarget(batch, 3, 'https://pub.example/list', 2000), null, 'a batch has no single record');
   assert.equal(J.snapshotTarget(null, 3, 'https://x/', 0), null);
-  const worker = readFileSync(join(EXT_DIR, 'background.js'), 'utf8');
-  assert.match(worker, /FC\.Job\.snapshotTarget\(job, tabId, snap\.url, Date\.now\(\)\)/);
-  assert.doesNotMatch(worker, /job\.items\.length === 1\) \{/);
+});
+
+test('the worker files a snapshot on the last save only when it is the same page', async () => {
+  const job = FC.Job.create({ id: 's1', tabId: 3, pageUrl: 'https://pub.example/article/1', items: [{ key: 'k', title: 'A' }] });
+  FC.Job.recordSaved(job, 0, { status: 'saved', docId: 'd' });
+  FC.Job.finish(job, Date.now());
+  let url = 'https://pub.example/article/1#refs';
+  const desktop = (path: string) => (path === 'saveSnapshot' ? { status: 201, json: { createdRecord: false, sizeBytes: 10 } } : undefined);
+  const w = startWorker({ tab: () => ({ html: '<p>x</p>', url, title: 'A' }), desktop, storage: { folioToken: 't', folioJob: job } });
+  assert.equal((await w.send({ type: 'FOLIO_SAVE_SNAPSHOT', tabId: 3 })).ok, true);
+  assert.equal(w.desktopCalls[0].body.sessionID, 's1');
+  assert.equal(w.desktopCalls[0].body.itemKey, 'k');
+  // A link followed in the same tab: no session hint (the desktop matches by DOI instead).
+  url = 'https://pub.example/article/2';
+  await w.send({ type: 'FOLIO_SAVE_SNAPSHOT', tabId: 3 });
+  assert.equal(w.desktopCalls[1].body.sessionID, undefined);
+  assert.equal(w.desktopCalls[1].body.itemKey, undefined);
 });
 
 test('a duplicate whose record has no file still gets its PDF; one with a file does not', () => {
@@ -200,14 +232,17 @@ test('all pages: walks next links with paced waits, keeps new items only, and st
   assert.equal(st.pages, 3);
 });
 
-test('the popup offers "Add next page" and "Add all pages" with a page count and Stop', () => {
+test('the popup offers "Add next page" and "Add all pages" with a page count, Stop and the new-results tick', async () => {
   const html = readFileSync(join(EXT_DIR, 'popup.html'), 'utf8');
-  for (const id of ['more-next', 'more-all', 'more-stop', 'pages-info']) assert.match(html, new RegExp(`id="${id}"`));
-  assert.match(html, /<script src="lib\/pages\.js"><\/script>\s*<script src="popup\.js">/);
-  const popup = readFileSync(join(EXT_DIR, 'popup.js'), 'utf8');
-  assert.match(popup, /FC\.walkPages\(walk, \{/);
-  assert.match(popup, /type: 'FOLIO_LIST_PAGE'/);
-  const content = readFileSync(join(EXT_DIR, 'content.js'), 'utf8');
-  assert.match(content, /msg\.type === 'FOLIO_LIST_PAGE'/);
-  assert.match(content, /nextPage = mode === 'multiple' \? FC\.nextPageUrl\(document, location\.href, hit\.adapter\)/);
+  for (const id of ['more-next', 'more-all', 'more-stop', 'pages-info', 'select-new-pages']) assert.match(html, new RegExp(`id="${id}"`));
+  // The results tab reads a further page with the adapter and finds the page after it.
+  const at = 'https://db.example/search?q=x&page=2';
+  const ff = fakeFetch({ [at]: '<html><body><span class="Z3988" title="ctx_ver=Z39.88-2004&amp;rft.atitle=First+one&amp;rft.genre=article"></span><span class="Z3988" title="ctx_ver=Z39.88-2004&amp;rft.atitle=Second+one&amp;rft.genre=article"></span><a rel="next" href="?q=x&amp;page=3">Next</a></body></html>' });
+  const r = await FC.pageRequest({ type: 'FOLIO_LIST_PAGE', adapterId: 'generic', url: at }, () => makeEnv(FC, ff.fn, null, 'https://db.example/search?q=x&page=1'));
+  assert.deepEqual(r.items.map((i: { title: string }) => i.title), ['First one', 'Second one']);
+  assert.equal(r.next, 'https://db.example/search?q=x&page=3');
+  // A robot check on that page is reported as such, so the walk stops.
+  const captcha = fakeFetch({ [at]: { status: 429, text: '<div id="gs_captcha_f"></div>' } });
+  const c = await FC.pageRequest({ type: 'FOLIO_LIST_PAGE', adapterId: 'generic', url: at }, () => makeEnv(FC, captcha.fn, null, at));
+  assert.equal(c.challenge, true);
 });

@@ -122,6 +122,16 @@
     return !!res && (res.status === 429 || res.status === 503 || res.status === 403) && !FC.isChallenge(res);
   };
 
+  /**
+   * True when an error means the site pushes back on the whole session: a robot check, or a
+   * rate limit (429/503). A 403 is not: many sites refuse one record the user has no access to
+   * while the rest load, so adapters try their next source for it, and the job counts it as one
+   * of that item's tries.
+   */
+  FC.isPushBack = function (err) {
+    return !!err && (err.code === 'challenge' || (err.code === 'throttle' && err.status !== 403));
+  };
+
   /** Error thrown when a site limits requests: the job waits longer, then pauses. */
   class ThrottleError extends Error {
     constructor(status, retryAfterMs) {
@@ -315,6 +325,39 @@
       pacing: opts.pacing || { minMs: 1000, maxMs: 2000 },
     };
     return env;
+  };
+
+  /** The reply a page sends back for an error: robot check, throttling, or a plain failure. */
+  FC.failureReply = function (err) {
+    if (err && err.code === 'challenge') return { error: err.message, challenge: true };
+    if (err && err.code === 'throttle') return { error: err.message, throttle: true, status: err.status, retryAfterMs: err.retryAfterMs || 0 };
+    return { error: (err && err.message) || String(err) };
+  };
+
+  /**
+   * Runs a request the service worker sends to the results page (FOLIO_FETCH_RECORD,
+   * FOLIO_FIND_PDF or FOLIO_LIST_PAGE) with the page's adapter. `envFor(adapter)` builds the
+   * fetch helpers (the content script's own fetch, so the user's login applies). Always
+   * resolves with the reply to send back.
+   */
+  FC.pageRequest = async function (msg, envFor) {
+    const adapter = FC.adapterById(msg && msg.adapterId);
+    if (!adapter) return { error: msg && msg.type === 'FOLIO_LIST_PAGE' ? 'this page has changed; open the results page again' : 'this page has changed; go back to the results page and resume' };
+    try {
+      if (msg.type === 'FOLIO_FETCH_RECORD') {
+        const raw = FC.recordToRaw(await adapter.fetchRecord(msg.key, msg.meta || {}, envFor(adapter)));
+        return raw ? { raw } : { error: 'no citation data came back' };
+      }
+      if (msg.type === 'FOLIO_FIND_PDF') return { url: (await adapter.findPdf(msg.key, msg.meta || {}, envFor(adapter))) || '' };
+      if (msg.type === 'FOLIO_LIST_PAGE') {
+        const env = envFor(adapter);
+        const doc = await env.fetchDoc(msg.url);
+        return { items: adapter.listItems(doc, msg.url) || [], next: FC.nextPageUrl ? FC.nextPageUrl(doc, msg.url, adapter) : '' };
+      }
+      return { error: 'unknown request' };
+    } catch (err) {
+      return FC.failureReply(err);
+    }
   };
 
   /**

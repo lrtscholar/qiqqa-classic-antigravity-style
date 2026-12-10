@@ -456,6 +456,26 @@ export function setToast(msg: string) {
   }
 }
 
+/**
+ * A status message with one action button in front of it (for example Undo). The next message
+ * replaces both; the button works once.
+ */
+export function setToastAction(msg: string, label: string, run: () => void) {
+  setToast(msg);
+  const el = document.getElementById('status-toast');
+  if (!el) return;
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'aug-small-btn status-toast-action';
+  b.textContent = label;
+  b.setAttribute('aria-label', `${label}: ${msg}`);
+  b.addEventListener('click', () => {
+    b.remove();
+    run();
+  }, { once: true });
+  el.prepend(b);
+}
+
 setOpenExternalReporter((message) => setToast(message));
 
 // Failed local saves reach the status bar instead of being swallowed. Saves can run on every

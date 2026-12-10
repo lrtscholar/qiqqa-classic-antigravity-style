@@ -3,7 +3,7 @@
 // saved from the web with the file-name template, and reports web snapshots saved by the
 // browser extension.
 
-import { setToast, state } from './app_state';
+import { setToast, setToastAction, state } from './app_state';
 import { shell } from './app_shell';
 import { isTauriRuntime, listenDesktopEvent } from './bridge';
 import { saveBrowserLibraryNow } from './browser_library';
@@ -31,6 +31,7 @@ function configure(): void {
     hydrate: () => shell.hydrateFromNativeDesktop(true),
     openInReader: (id) => shell.openDocInReader(id),
     toast: setToast,
+    toastAction: setToastAction,
     rerender: () => shell.renderWorkspace(),
     proxies: () => state.connectorProxies,
   });

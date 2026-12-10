@@ -6,8 +6,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { AttachmentRecord } from '../../src/attachments_core';
-import { defaultFileRenamePrefs, validateFileRenamePrefs } from '../../src/attachment_prefs';
+import type { DocRecord } from '../../src/bridge';
+import type { DocExtraUserMeta } from '../../src/qiqqa_doc_extra';
+import { attachmentHost, configureAttachmentHost, setAttachmentIndexForTests, type AttachmentRecord } from '../../src/attachments_core';
+import { defaultFileRenamePrefs, saveFileRenamePrefs, validateFileRenamePrefs } from '../../src/attachment_prefs';
+import { editRenameRows, rememberRenameStems, scheduleRenameAfterEdit } from '../../src/file_rename_on_edit';
+import { keepDifferentFiles, planDuplicateMerge } from '../../src/library_dupes_core';
+import { resetLocalStoreForTests } from '../../src/local_store';
 import { isTemplateName, pendingNameRound, planEditRenames } from '../../src/file_rename_plan';
 import { rangeTextOffsets } from '../../src/snapshot_anchor';
 
@@ -90,17 +95,167 @@ test('an edit renames only the files named from the old details; linked ones are
   assert.deepEqual(kept.map((r) => r.to), ['New (2).pdf']);
 });
 
-test('the rename after an edit is wired into saving, start-up and Settings', () => {
+function docOf(over: Partial<DocRecord>): DocRecord {
+  return {
+    id: 'd1',
+    doc_kind: 'pdf',
+    title: 'Old title',
+    authors_display: 'Smith, Jane',
+    year: 2020,
+    venue: 'Journal',
+    reading_stage: '',
+    rating: 0,
+    is_favourite: false,
+    page_or_spine_cnt: 1,
+    citekey: 'smith2020',
+    doi: null,
+    tags: [],
+    auto_tags: [],
+    abstract_text: '',
+    excerpt_html: '',
+    portals: [],
+    ...over,
+  };
+}
+
+/** The app around the attachment screens, recorded: messages, Undo actions and saves. */
+function fakeHost(docs: DocRecord[]) {
+  const extras = new Map<string, DocExtraUserMeta>();
+  const log = { toasts: [] as string[], actions: [] as { message: string; label: string; run: () => void }[], saves: 0 };
+  configureAttachmentHost({
+    libraryId: () => 'lib',
+    docs: () => docs,
+    getExtra: (d) => {
+      if (!extras.has(d.id)) extras.set(d.id, { bibType: 'article', volume: '', number: '', pages: '', publisher: '', comments: '', colour: '', dateAdded: '', dateLastRead: '', dateLastCited: '', boxAnnotations: [], highlights: [], customBibFields: [] } as unknown as DocExtraUserMeta);
+      return extras.get(d.id)!;
+    },
+    saveExtras: () => void log.saves++,
+    persistDoc: async () => true,
+    hydrate: async () => {},
+    openInReader: () => {},
+    toast: (m) => void log.toasts.push(m),
+    toastAction: (message, label, run) => void log.actions.push({ message, label, run }),
+    rerender: () => {},
+    proxies: () => [],
+  });
+  return { extras, log };
+}
+
+const settle = async () => {
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+};
+
+test('an edit renames the template-named file once the edits settle, and Undo puts the name back', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const doc = docOf({});
+  const { extras, log } = fakeHost([doc]);
+  setAttachmentIndexForTests([]);
+  attachmentHost().getExtra(doc);
+  const ex = extras.get('d1')!;
+  rememberRenameStems([doc]);
+  // The primary file carries the template name of the details as loaded.
+  ex.primaryFileName = 'Smith - 2020 - Old title.pdf';
+  assert.deepEqual(editRenameRows(doc, 'Smith - 2020 - Old title'), [], 'no change, nothing to rename');
+  // Two edits in a row (title, then year): one rename, after the edits settle.
+  doc.title = 'New title';
+  scheduleRenameAfterEdit(doc);
+  t.mock.timers.tick(600);
+  doc.year = 2021;
+  scheduleRenameAfterEdit(doc);
+  t.mock.timers.tick(1199);
+  await settle();
+  assert.equal(ex.primaryFileName, 'Smith - 2020 - Old title.pdf', 'nothing happens while edits keep coming');
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(ex.primaryFileName, 'Smith - 2021 - New title.pdf');
+  assert.equal(log.actions.length, 1);
+  assert.equal(log.actions[0].label, 'Undo');
+  assert.match(log.actions[0].message, /^Renamed 1 file to match the edited details \("Smith - 2021 - New title\.pdf"\)/);
+  // Undo puts the old name back and says so.
+  log.actions[0].run();
+  await settle();
+  assert.equal(ex.primaryFileName, 'Smith - 2020 - Old title.pdf');
+  assert.deepEqual(log.toasts, ['Put back the old file name.']);
+  // A file named by hand never follows an edit.
+  ex.primaryFileName = 'My annotated copy.pdf';
+  doc.title = 'Third title';
+  scheduleRenameAfterEdit(doc);
+  t.mock.timers.tick(1200);
+  await settle();
+  assert.equal(ex.primaryFileName, 'My annotated copy.pdf');
+  assert.equal(log.actions.length, 1);
+});
+
+test('editing a template field kept only in the extra details (volume) renames too, and the setting can turn it off', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const doc = docOf({ id: 'd2' });
+  const { extras, log } = fakeHost([doc]);
+  setAttachmentIndexForTests([]);
+  const data = new Map<string, string>();
+  (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, String(v)), removeItem: (k: string) => void data.delete(k), key: () => null, length: 0, clear: () => data.clear() };
+  resetLocalStoreForTests();
+  const template = '{author|suffix= - }{volume|suffix= - }{title}';
+  assert.ok(saveFileRenamePrefs({ ...defaultFileRenamePrefs(), template }));
+  try {
+    attachmentHost().getExtra(doc).volume = '12';
+    rememberRenameStems([doc]);
+    const ex = extras.get('d2')!;
+    ex.primaryFileName = 'Smith - 12 - Old title.pdf';
+    ex.volume = '13';
+    scheduleRenameAfterEdit(doc);
+    t.mock.timers.tick(1200);
+    await settle();
+    assert.equal(ex.primaryFileName, 'Smith - 13 - Old title.pdf');
+    assert.equal(log.actions.length, 1);
+    // Turned off: an edit leaves the names alone.
+    saveFileRenamePrefs({ ...defaultFileRenamePrefs(), template, renameOnEdit: false });
+    ex.volume = '14';
+    scheduleRenameAfterEdit(doc);
+    t.mock.timers.tick(1200);
+    await settle();
+    assert.equal(ex.primaryFileName, 'Smith - 13 - Old title.pdf');
+  } finally {
+    delete (globalThis as { localStorage?: unknown }).localStorage;
+    resetLocalStoreForTests();
+  }
+});
+
+test('every save of an item\'s details, merges included, goes through the save that renames files', () => {
+  // main_* modules load the PDF reader and cannot be imported in Node: the wiring is checked here,
+  // the behaviour above.
   const actions = readFileSync(join(SRC, 'main_shell_actions.ts'), 'utf8');
   assert.match(actions, /if \(ok\) scheduleRenameAfterEdit\(doc\);/);
-  const glue = readFileSync(join(SRC, 'main_attachments.ts'), 'utf8');
-  assert.match(glue, /rememberRenameStems\(state\.docs\)/);
-  const onEdit = readFileSync(join(SRC, 'file_rename_on_edit.ts'), 'utf8');
-  assert.match(onEdit, /askConfirm\(\s*'Rename linked files on disk\?'/);
-  assert.match(onEdit, /loadFileRenamePrefs\(\)\.renameOnEdit/);
-  const settings = readFileSync(join(SRC, 'files_settings_ui.ts'), 'utf8');
-  assert.match(settings, /id="fs-on-edit"/);
-  assert.match(settings, /renameOnEdit: \(e\.target as HTMLInputElement\)\.checked/);
+  const merge = readFileSync(join(SRC, 'main_library_actions.ts'), 'utf8');
+  assert.doesNotMatch(merge, /'update_document_bibliographic_fields'/, 'the merge no longer saves around persistDocMutation');
+  assert.equal((merge.match(/shell\.persistDocMutation\(plan\.keep/g) ?? []).length, 2, 'desktop and browser merges');
+  const panel = readFileSync(join(SRC, 'qiqqa_doc_metadata_panel.ts'), 'utf8');
+  const typeEdit = panel.slice(panel.indexOf("bindChange('#dm-bib-type'"), panel.indexOf("bindChange('#dm-bib-key'"));
+  assert.match(typeEdit, /cb\.onMutateDoc\(doc\)/, 'the item type (a template field) is saved like the others');
+});
+
+test('browser merge: a copy\'s different PDF becomes an attachment of the kept record; one that cannot be kept stays unmerged', async () => {
+  const keep = docOf({ id: 'k', title: 'Kept', content_blake3: null, localPdfBytes: new Uint8Array([1]) });
+  const same = docOf({ id: 's', title: 'Same file', citekey: 'same', localPdfBytes: new Uint8Array([1]) });
+  const other = docOf({ id: 'o', title: 'Other file', citekey: 'other', localPdfBytes: new Uint8Array([9, 9]) });
+  const epub = docOf({ id: 'e', title: 'An EPUB', doc_kind: 'epub_reflow', epubChapters: [{} as never] });
+  const lost = docOf({ id: 'l', title: 'Gone', citekey: 'gone', browserStoredPdf: true });
+  const noFile = docOf({ id: 'v', title: 'Reference only', doc_kind: 'vanilla' });
+  const getExtra = () => ({ highlights: [], boxAnnotations: [] }) as unknown as DocExtraUserMeta;
+  const plan = planDuplicateMerge(keep, [same, other, epub, lost, noFile], getExtra);
+  assert.deepEqual(plan.differentFileIds, ['o', 'e', 'l']);
+  const added: { keep: string; name: string; bytes: number[]; title: string }[] = [];
+  const r = await keepDifferentFiles(plan, [same, other, epub, lost, noFile], {
+    bytesOf: async (d) => d.localPdfBytes ?? null,
+    add: async (k, name, bytes, title) => (added.push({ keep: k.id, name, bytes: [...bytes], title }), true),
+    fileNameOf: (d) => `${d.title}.pdf`,
+  });
+  assert.deepEqual(added, [{ keep: 'k', name: 'Other file.pdf', bytes: [9, 9], title: 'File of merged copy @other' }]);
+  assert.equal(r.kept, 1);
+  assert.deepEqual([...r.failedIds], ['e', 'l']);
+  assert.match(r.reasons.join('; '), /"An EPUB" holds an EPUB.*the PDF of "Gone" could not be read/);
+  // A refused store keeps that copy out of the merge too.
+  const refused = await keepDifferentFiles(plan, [other], { bytesOf: async (d) => d.localPdfBytes ?? null, add: async () => false, fileNameOf: () => 'x.pdf' });
+  assert.deepEqual([...refused.failedIds], ['o']);
 });
 
 test('files saved from the web wait for their record to have its file before they are named', () => {

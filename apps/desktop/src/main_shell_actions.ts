@@ -156,15 +156,24 @@ export function saveDocExtrasToStorage() {
   observeResearchGraph();
 }
 
-/** Saves an edited record. Returns false when the save failed (the failure is already reported). */
-export async function persistDocMutation(doc: DocRecord, addTags: string[] = []): Promise<boolean> {
-  const ok = await persistDocMutationNow(doc, addTags);
+/** How a save stores the record's BibTeX: `bibtexRaw` replaces the user's own override. */
+export interface PersistDocOptions {
+  bibtexRaw?: string | null;
+}
+
+/**
+ * Saves an edited record. Returns false when the save failed (the failure is already reported).
+ * Every edit of an item's details (the item pane, a merge, a lookup) goes through here, so files
+ * named from those details follow them.
+ */
+export async function persistDocMutation(doc: DocRecord, addTags: string[] = [], opts: PersistDocOptions = {}): Promise<boolean> {
+  const ok = await persistDocMutationNow(doc, addTags, opts);
   // Files named from the item's details follow an edit of them (when that setting is on).
   if (ok) scheduleRenameAfterEdit(doc);
   return ok;
 }
 
-async function persistDocMutationNow(doc: DocRecord, addTags: string[]): Promise<boolean> {
+async function persistDocMutationNow(doc: DocRecord, addTags: string[], opts: PersistDocOptions): Promise<boolean> {
   saveDocExtrasToStorage();
   if (!isTauriRuntime()) {
     const r = await saveBrowserLibraryNow();
@@ -189,7 +198,7 @@ async function persistDocMutationNow(doc: DocRecord, addTags: string[]): Promise
     doi: doc.doi,
     citekey: doc.citekey,
     abstractText: doc.abstract_text,
-    bibtexRaw: getDocExtra(doc).rawBibtexOverride ?? null,
+    bibtexRaw: opts.bibtexRaw !== undefined ? opts.bibtexRaw : (getDocExtra(doc).rawBibtexOverride ?? null),
   }, 'save the reference details to the library database', setToast);
   return bibSaved.ok;
 }
