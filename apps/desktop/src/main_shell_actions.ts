@@ -204,7 +204,11 @@ async function persistDocMutationNow(doc: DocRecord, addTags: string[], opts: Pe
   const saved = await writeNativeDocument(doc, { fields, addTags: tags }, async (write) => {
     const reading = write.values();
     const metaSaved = await desktopStep<NativeDocumentDto | null>('update_document_meta', {
-      docId, readingStage: reading.reading_stage, rating: reading.rating, isFavourite: reading.is_favourite, addTags: tags,
+      docId,
+      readingStage: write.changed('reading_stage') ? reading.reading_stage : null,
+      rating: write.changed('rating') ? reading.rating : null,
+      isFavourite: write.changed('is_favourite') ? reading.is_favourite : null,
+      addTags: tags,
     }, 'save the change to the library database', setToast);
     if (!metaSaved.ok) return false;
     let native = liveResponse(metaSaved.value);

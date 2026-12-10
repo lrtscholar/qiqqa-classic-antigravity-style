@@ -275,6 +275,7 @@ declare global {
       holdMetadata: () => void;
       finishMetadata: () => void;
       metadataWrites: number;
+      lastReadingWrite?: { readingStage?: string | null; rating?: number | null; isFavourite?: boolean | null };
       metadataReturnsRecord: boolean;
       applyBibliographyWrites: boolean;
       failNextBibliography: boolean;
@@ -372,6 +373,7 @@ async function mockNativeHydration(page: Page, large = false, remoteCatalogDetai
         invoke: async (cmd: string, args: {
           event?: string; handler?: number; libraryId?: string; docIds?: string[];
           title?: string; tag?: string; abstractText?: string;
+          readingStage?: string | null; rating?: number | null; isFavourite?: boolean | null;
         }) => {
           if (cmd === 'plugin:event|listen' && args.event && args.handler) {
             const callback = callbacks.get(args.handler);
@@ -409,6 +411,7 @@ async function mockNativeHydration(page: Page, large = false, remoteCatalogDetai
           }
           if (cmd === 'update_document_meta') {
             controls.metadataWrites++;
+            controls.lastReadingWrite = { readingStage: args.readingStage, rating: args.rating, isFavourite: args.isFavourite };
             if (waitingForMetadata) await waitingForMetadata;
             if (controls.metadataReturnsRecord) return { ...newest.document };
           }
@@ -818,6 +821,9 @@ test('desktop tag saves cannot resubmit a rejected title or overwrite a newer na
   await expect(row).toContainText('A newer native title');
   await expect(pane).toContainText('A newer native abstract.');
   expect(await page.evaluate(() => window.__folioHydrationTest.bibliographyWrites.length)).toBe(1);
+  expect(await page.evaluate(() => window.__folioHydrationTest.lastReadingWrite)).toEqual({
+    readingStage: null, rating: null, isFavourite: null,
+  });
 
   // A real bibliography edit keeps unchanged fields from the record returned by the first write.
   await page.evaluate(() => window.__folioHydrationTest.updateNativePaper({ abstract_text: 'A native abstract newer than the window.' }));
