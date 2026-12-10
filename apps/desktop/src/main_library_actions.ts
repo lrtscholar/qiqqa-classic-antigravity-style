@@ -23,10 +23,12 @@ export async function removeDocTags(doc: DocRecord, tags: string[]) {
   doc.tags = doc.tags.filter((t) => !tags.includes(t));
   if (!isTauriRuntime() || !state.usingNativeVaultDocs) return;
   const removeTags = [...tags];
-  await writeNativeDocument(doc, { fields: [], removeTags }, async (write) => {
+  const saved = await writeNativeDocument(doc, { fields: [], removeTags }, async (write) => {
     const result = await desktopStep('remove_document_tags', { docId: doc.id, tags: removeTags }, 'remove the tags', setToast);
     if (result.ok) write.confirm([], true);
+    return result.ok;
   });
+  if (!saved && state.docs.includes(doc)) shell.renderWorkspace();
 }
 
 /** Moves records to the trash (already confirmed by the user); returns how many were moved. */

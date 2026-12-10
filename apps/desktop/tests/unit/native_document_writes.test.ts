@@ -61,8 +61,10 @@ test('a partial failure releases uncommitted fields and preserves applied tag ch
       return false;
     });
     assert.equal(saved, false);
+    assert.equal(live.title, 'Original title');
     const stale = { ...paper(live.id), tags: ['original', 'remote'] };
-    reconcileNativeDocumentWrites(stale, live, writes);
+    const owned = reconcileNativeDocumentWrites(stale, live, writes);
+    assert.equal(owned.fields.has('title'), true);
     assert.equal(stale.title, 'Original title');
     assert.deepEqual(stale.tags, ['original', 'remote', 'local']);
   });
@@ -71,4 +73,23 @@ test('a partial failure releases uncommitted fields and preserves applied tag ch
     reconcileNativeDocumentWrites(fresh, live, writes);
     assert.deepEqual(fresh.tags, ['original', 'remote']);
   });
+});
+
+test('a failed stage rolls back its own optimistic tags and leaves newer queued edits intact', async () => {
+  const live = paper('rejected-native-write');
+  rememberNativeDocument(live);
+  live.title = 'First attempted edit';
+  live.tags = ['rejected-tag'];
+  const rejected = writeNativeDocument(live, {
+    fields: bibliographyWriteFields, addTags: ['rejected-tag'], removeTags: ['original'],
+  }, async () => false);
+  live.title = 'A newer queued edit';
+  const second = writeNativeDocument(live, { fields: bibliographyWriteFields }, async (write) => {
+    assert.equal(live.title, 'A newer queued edit');
+    assert.deepEqual(live.tags, ['original']);
+    assert.equal(write.values().title, 'A newer queued edit');
+    write.confirm(bibliographyWriteFields);
+  });
+  assert.equal(await rejected, false);
+  await second;
 });
