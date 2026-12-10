@@ -352,6 +352,7 @@ pub fn run() {
             cmd_library::ingest_dropped_bytes,
             cmd_library::create_vanilla_reference,
             cmd_library::update_document_meta,
+            cmd_library::tag_library_documents,
             cmd_library::get_document_detail,
             cmd_library::add_document_annotation,
             cmd_notes_ink::save_note_markdown,

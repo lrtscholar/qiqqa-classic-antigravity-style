@@ -13,6 +13,7 @@ export interface KeyMatch {
   docId: string | null;
   /** True when only a case-insensitive match was found. */
   caseMismatch: boolean;
+  ambiguous?: true;
 }
 
 /** Picks the parser from the file name, falling back to the content. */
@@ -84,18 +85,22 @@ export function scanManuscriptKeys(text: string, fileName = ''): { kind: Manuscr
 
 /** Matches scanned keys to library records by citekey (exact first, then ignoring case). */
 export function matchKeysToLibrary(keys: ScannedKey[], docs: { id: string; citekey: string }[]): KeyMatch[] {
-  const exact = new Map<string, string>();
-  const folded = new Map<string, string>();
+  const exact = new Map<string, string | null>();
+  const folded = new Map<string, string | null>();
   for (const d of docs) {
     const k = (d.citekey || '').trim();
     if (!k) continue;
-    if (!exact.has(k)) exact.set(k, d.id);
-    if (!folded.has(k.toLowerCase())) folded.set(k.toLowerCase(), d.id);
+    exact.set(k, exact.has(k) ? null : d.id);
+    const lower = k.toLowerCase();
+    folded.set(lower, folded.has(lower) ? null : d.id);
   }
   return keys.map(({ key }) => {
     const hit = exact.get(key);
-    if (hit) return { key, docId: hit, caseMismatch: false };
+    if (hit !== undefined) return hit === null
+      ? { key, docId: null, caseMismatch: false, ambiguous: true }
+      : { key, docId: hit, caseMismatch: false };
     const loose = folded.get(key.toLowerCase());
+    if (loose === null) return { key, docId: null, caseMismatch: false, ambiguous: true };
     return { key, docId: loose ?? null, caseMismatch: !!loose };
   });
 }

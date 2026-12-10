@@ -569,6 +569,66 @@ fn a_local_tag_add_is_not_undone_by_an_older_removal_from_another_device() {
 }
 
 #[test]
+fn manuscript_tags_scope_to_live_ids_and_preserve_metadata_on_retry() {
+    let (_dir, mut engine, library) = engine();
+    let other = engine.create_library("Other library", "").unwrap().id;
+    let create = |engine: &mut StudioEngine, library_id: &str, title: &str| {
+        engine
+            .create_vanilla_reference(library_id, title, "Lee, A.", Some(2024), "", None, "")
+            .unwrap()
+            .id
+    };
+    let paper = create(&mut engine, &library, "Manuscript reference");
+    let foreign = create(&mut engine, &other, "Different library");
+    let trashed = create(&mut engine, &library, "Removed reference");
+    engine.soft_delete_document(&trashed).unwrap();
+    engine
+        .update_document_meta(&paper, "Read", 4, true, &["Theory".into()])
+        .unwrap();
+    let ids = [
+        paper.clone(),
+        foreign.clone(),
+        trashed.clone(),
+        paper.clone(),
+    ];
+
+    for _ in 0..2 {
+        assert_eq!(
+            engine
+                .tag_library_documents(&library, &ids, " cited: thesis ")
+                .unwrap(),
+            [paper.clone()]
+        );
+    }
+    let [row] = engine
+        .read_library_document_summaries(&library, &[&paper])
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let row: HydratedDocSummary = row;
+    assert_eq!(row.document.reading_stage, "Read");
+    assert_eq!(row.document.rating, 4);
+    assert!(row.document.is_favourite);
+    assert_eq!(
+        row.tags
+            .iter()
+            .filter(|(name, _, _)| name == "cited: thesis")
+            .count(),
+        1
+    );
+    assert!(row.tags.iter().any(|(name, _, _)| name == "Theory"));
+    for excluded in [foreign, trashed] {
+        assert!(
+            engine
+                .store()
+                .list_document_tags(&excluded)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
 fn a_downloaded_open_access_file_is_attached_only_when_it_is_a_pdf() {
     let (_dir, mut engine, lib) = engine();
     let doc = engine

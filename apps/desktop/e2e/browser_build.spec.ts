@@ -268,6 +268,7 @@ declare global {
     __folioHydrationTest: {
       bootstraps: (string | null)[];
       exactReads: { libraryId: string; docIds: string[] }[];
+      manuscriptTags: { libraryId: string; docIds: string[]; tag: string }[];
       watchIngested: () => void;
       finishSwitch: () => void;
       archiveTrashed: boolean;
@@ -303,6 +304,7 @@ async function mockNativeHydration(page: Page): Promise<void> {
     const controls: Window['__folioHydrationTest'] = {
       bootstraps: [],
       exactReads: [],
+      manuscriptTags: [],
       watchIngested: () => events.get('folio://watch-ingested')?.({ payload: 1 }),
       finishSwitch,
       archiveTrashed: false,
@@ -316,7 +318,7 @@ async function mockNativeHydration(page: Page): Promise<void> {
           callbacks.set(id, cb);
           return id;
         },
-        invoke: async (cmd: string, args: { event?: string; handler?: number; libraryId?: string; docIds?: string[]; title?: string }) => {
+        invoke: async (cmd: string, args: { event?: string; handler?: number; libraryId?: string; docIds?: string[]; title?: string; tag?: string }) => {
           if (cmd === 'plugin:event|listen' && args.event && args.handler) {
             const callback = callbacks.get(args.handler);
             if (callback) events.set(args.event, callback);
@@ -346,6 +348,13 @@ async function mockNativeHydration(page: Page): Promise<void> {
           if (cmd === 'read_library_document_summaries' && args.libraryId && args.docIds) {
             controls.exactReads.push({ libraryId: args.libraryId, docIds: args.docIds });
             return !controls.archiveTrashed && args.libraryId === libraryA.id && args.docIds.includes(archived.document.id) ? [archived] : [];
+          }
+          if (cmd === 'read_citation_export_snapshot' && args.libraryId === libraryA.id) {
+            return { library_id: libraryA.id, documents: [newest, archived], collections: [], memberships: [] };
+          }
+          if (cmd === 'tag_library_documents' && args.libraryId && args.docIds && args.tag) {
+            controls.manuscriptTags.push({ libraryId: args.libraryId, docIds: args.docIds, tag: args.tag });
+            return args.docIds;
           }
           if (cmd === 'read_cas_blob_base64') return pdf;
           return null;
@@ -416,5 +425,40 @@ test('desktop watch refresh retains a search-only reader tab and shows when its 
   await expect(page.getByText('This document is unavailable in the current library.')).toBeVisible();
   await expect(page.locator('[data-dtl-tab="doc:old-native-paper"]')).toHaveClass(/active/);
   await expect(page.locator('[data-dtl-content="top-left"]')).not.toContainText('Different current study');
+  expect(pageErrors).toEqual([]);
+});
+
+test('desktop manuscript scan tags a citation omitted from library hydration', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page);
+  await boot(page);
+  await runPaletteAction(page, 'Open Active Research Library');
+  await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
+  await page.locator('#lm-confirm-cancel').click();
+  const layout = page.locator('[data-zotero-layout]');
+  await expect(layout.locator('[data-cat-id="old-native-paper"]')).toHaveCount(0);
+
+  await layout.getByRole('button', { name: 'Folio tools' }).click();
+  await page.getByText('Scan a manuscript for citekeys…', { exact: true }).click();
+  const modal = page.getByRole('dialog', { name: 'Scan a manuscript for citations' });
+  await expect(modal).toContainText('Original library');
+  await modal.getByRole('textbox', { name: 'Manuscript text' }).fill('See [@old-native-paper].');
+  await modal.getByRole('button', { name: 'Scan pasted text' }).click();
+  await expect(modal.getByRole('table')).toContainText('An archived study');
+  await modal.getByRole('button', { name: 'Tag 1 paper and save a smart collection' }).click();
+  await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.manuscriptTags)).toEqual([
+    { libraryId: 'library-a', docIds: ['old-native-paper'], tag: 'cited: pasted manuscript' },
+  ]);
+  await expect(page.locator('#status-toast')).toContainText('and saved the smart collection');
+
+  await page.evaluate(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'folio_smart_collections_v10') throw new DOMException('Test write denied', 'QuotaExceededError');
+      setItem.call(this, key, value);
+    };
+  });
+  await modal.getByRole('textbox', { name: 'Tag' }).fill('cited: failed saved view');
+  await modal.getByRole('button', { name: 'Tag 1 paper and save a smart collection' }).click();
+  await expect(page.locator('#status-toast')).toContainText('Tagged 1 paper “cited: failed saved view”. The smart collection could not be saved.');
   expect(pageErrors).toEqual([]);
 });

@@ -43,6 +43,63 @@ impl StudioEngine {
         Ok(documents)
     }
 
+    /// Adds a manual tag to live records in one library without rewriting their metadata.
+    /// Returns the matching IDs on which the tag is now saved, including earlier successful calls.
+    pub fn tag_library_documents(
+        &mut self,
+        library_id: &str,
+        doc_ids: &[String],
+        tag: &str,
+    ) -> Result<Vec<String>> {
+        let tag = tag.trim();
+        if tag.is_empty() {
+            return Err(AppError::InvalidInput("A tag is required".into()));
+        }
+        self.store.begin()?;
+        let saved = (|| -> Result<_> {
+            let mut seen = HashSet::new();
+            let mut ids = Vec::new();
+            let mut ops = Vec::new();
+            for id in doc_ids {
+                if !seen.insert(id) {
+                    continue;
+                }
+                let live = self
+                    .store
+                    .get_document(id)?
+                    .is_some_and(|doc| doc.library_id == library_id && doc.deleted_hlc.is_none());
+                if !live {
+                    continue;
+                }
+                ids.push(id.clone());
+                if self
+                    .store
+                    .list_document_tags(id)?
+                    .iter()
+                    .any(|(name, kind, _)| name == tag && *kind == TagKind::Manual)
+                {
+                    continue;
+                }
+                self.store
+                    .add_document_tag(library_id, id, tag, TagKind::Manual, 1.0)?;
+                ops.push(OpPayload::AddTag {
+                    doc_id: id.clone(),
+                    name: tag.into(),
+                    kind: TagKind::Manual,
+                    score: 1.0,
+                });
+            }
+            let entries = self.op_entries(library_id, ops);
+            self.record_op_entries(&entries)?;
+            self.append_then_commit(&entries)?;
+            Ok(ids)
+        })();
+        if saved.is_err() && !self.store.connection().is_autocommit() {
+            self.store.rollback()?;
+        }
+        saved
+    }
+
     pub fn citation_export_snapshot(&self, library_id: &str) -> Result<CitationExportSnapshot> {
         // All pages and collection memberships share one read snapshot, even if a
         // background capture or sync writes to the WAL through a separate connection.
