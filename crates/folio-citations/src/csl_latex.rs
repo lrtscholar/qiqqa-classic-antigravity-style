@@ -717,9 +717,24 @@ mod tests {
             "<span class=\"nocase\">DNA</span> and <b>bold <i>both</i></b>",
             "<span style=\"font-variant:small-caps;\">Caps</span> H<sub>2</sub>O x<sup>3</sup>",
             "Ünïcödé — “quotes” a--b ``c'' 1-2",
+            "1 < 2 <i>it</i>",
+            "<i>a < b</i>",
+            "p < 0.05 in <i>E. coli</i>",
         ] {
             let latex = rich_to_latex(title);
             assert_eq!(latex_to_rich(&latex, true), title, "via {latex}");
         }
+        // A stray `<` before or inside a real tag leaves the tag as markup.
+        assert_eq!(rich_to_latex("1 < 2 <i>it</i>"), "1 < 2 \\textit{it}");
+        assert_eq!(rich_to_latex("<i>a < b</i>"), "\\textit{a < b}");
+        assert_eq!(
+            rich_to_latex("p < 0.05 in <i>E. coli</i>"),
+            "p < 0.05 in \\textit{E. coli}"
+        );
+        // An opening tag with no closing tag after it, and upper-case tags, are text.
+        assert_eq!(rich_to_latex("use the <b> tag"), "use the <b> tag");
+        assert_eq!(rich_to_latex("<i>a</i> <i>open"), "\\textit{a} <i>open");
+        assert_eq!(rich_to_latex("Mixed <I>caps</I>"), "Mixed <I>caps</I>");
+        assert_eq!(rich_to_latex("<i>x</em>"), "\\textit{x}");
     }
 }

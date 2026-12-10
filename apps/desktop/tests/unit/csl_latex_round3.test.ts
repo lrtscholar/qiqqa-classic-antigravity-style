@@ -48,3 +48,29 @@ test('raw BibTeX stored on import keeps case protection and markup in every fiel
   assert.ok(/journal(title)? = \{Annals of \{RNA\} \\textit\{Studies\}\}/.test(raw), raw);
   assert.ok(raw.includes('\\textbf{bold}'), raw);
 });
+
+test('a stray < before or inside a real tag leaves the tag as markup', () => {
+  const cases: [string, string, string][] = [
+    ['1 < 2 <i>it</i>', '1 < 2 \\textit{it}', '1 < 2 it'],
+    ['<i>a < b</i>', '\\textit{a < b}', 'a < b'],
+    ['p < 0.05 in <i>E. coli</i>', 'p < 0.05 in \\textit{E. coli}', 'p < 0.05 in E. coli'],
+  ];
+  for (const [title, latex, plain] of cases) {
+    assert.equal(richToLatex(title), latex, title);
+    assert.equal(latexToRich(latex, true), title, `via ${latex}`);
+    assert.equal(richToPlain(title), plain, title);
+    const bib = cslToBibtex({ type: 'article-journal', title } as CslItem, 'k');
+    assert.ok(bib.includes(`title = {${latex}}`), bib);
+    const ris = cslToRis({ type: 'article-journal', title } as CslItem);
+    assert.ok(ris.includes(`TI  - ${plain}\n`) || ris.includes(`TI  - ${plain}\r\n`), ris);
+  }
+});
+
+test('an opening tag is markup only when its closing tag follows, and only in lower case', () => {
+  assert.equal(richToLatex('use the <b> tag'), 'use the <b> tag');
+  assert.equal(richToPlain('use the <b> tag'), 'use the <b> tag');
+  assert.equal(richToLatex('<i>a</i> <i>open'), '\\textit{a} <i>open');
+  assert.equal(richToLatex('Mixed <I>caps</I>'), 'Mixed <I>caps</I>');
+  assert.equal(richToLatex('<i>x</em>'), '\\textit{x}');
+  assert.equal(richToLatex(`${NC}a < b</span>`), '{a < b}');
+});

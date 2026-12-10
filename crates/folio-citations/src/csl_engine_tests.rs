@@ -387,3 +387,29 @@ fn nocase_survives_a_text_case_transform() {
     assert!(e.text.contains("the DNA story"), "{}", e.text);
     assert!(e.html.contains("the DNA story"), "{}", e.html);
 }
+
+#[test]
+fn a_stray_less_than_keeps_the_next_tag_as_markup() {
+    let out = render_csl_items(&CslRenderRequest {
+        style_xml: TEST_STYLE.into(),
+        items: vec![serde_json::json!({
+            "id": "p", "type": "article-journal",
+            "title": "p < 0.05 in <i>E. coli</i> and <i>a < b</i>, use the <b> tag",
+            "author": [{"family": "Ray"}], "issued": {"date-parts": [[2022]]}
+        })],
+        bibliography: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let e = &out.bibliography[0];
+    assert!(e.html.contains("0.05 in <i>E. coli</i>"), "{}", e.html);
+    assert!(e.html.contains("<i>a &lt; b</i>"), "{}", e.html);
+    assert!(e.html.contains("use the &lt;b&gt; tag"), "{}", e.html);
+    assert!(!e.html.contains("&lt;i&gt;") && !e.html.contains("&lt;/i&gt;"));
+    assert!(
+        e.text
+            .contains("0.05 in E. coli and a < b, use the <b> tag"),
+        "{}",
+        e.text
+    );
+}

@@ -18,38 +18,70 @@ export type RichNode = string | { kind: RichKind; children: RichNode[] };
 
 type Frame = { kind: RichKind | 'plain' | null; children: RichNode[]; tag: string };
 
-/** Only exact CSL tags are markup: `< b >` (as in `a < b > c`) has whitespace at an end and stays literal. */
-function isExactTag(tag: string): boolean {
-  return tag.length > 0 && !/^\s|\s$/.test(tag);
-}
-
-/** The kind a CSL rich-text opening tag starts, or null when it is not CSL rich text. */
-function openKind(tag: string): RichKind | 'plain' | null {
-  if (!isExactTag(tag)) return null;
-  const t = tag.toLowerCase();
-  if (t === 'i' || t === 'em') return 'i';
-  if (t === 'b' || t === 'strong') return 'b';
-  if (t === 'sup') return 'sup';
-  if (t === 'sub') return 'sub';
-  if (t === 'sc') return 'sc';
-  if (t === 'span' || t.startsWith('span ')) {
-    const compact = t.replace(/\s+/g, '');
-    if (compact.includes('class="nocase"') || compact.includes("class='nocase'")) return 'nocase';
-    if (compact.includes('font-variant:small-caps')) return 'sc';
-    return 'plain';
+/**
+ * The pairing class of a CSL rich-text tag (`i`, `b`, `sup`, `sub`, `sc` or `span`) and its
+ * kind, or null when the text between `<` and `>` is not one. Only exact lower-case tags are
+ * markup, as in citeproc-js: `< b >` (as in `a < b > c`) and `<I>` stay literal.
+ */
+function tagInfo(tag: string): { close: boolean; cls: string; kind: RichKind | 'plain' | null } | null {
+  if (!tag || /^\s|\s$/.test(tag)) return null;
+  if (tag.startsWith('/')) {
+    const cls = CLOSE_CLASS[tag.slice(1)];
+    return cls ? { close: true, cls, kind: null } : null;
+  }
+  if (tag === 'i' || tag === 'em') return { close: false, cls: 'i', kind: 'i' };
+  if (tag === 'b' || tag === 'strong') return { close: false, cls: 'b', kind: 'b' };
+  if (tag === 'sup' || tag === 'sub' || tag === 'sc') return { close: false, cls: tag, kind: tag };
+  if (tag === 'span' || /^span\s/.test(tag)) {
+    const compact = tag.toLowerCase().replace(/\s+/g, '');
+    if (compact.includes('class="nocase"') || compact.includes("class='nocase'")) return { close: false, cls: 'span', kind: 'nocase' };
+    if (compact.includes('font-variant:small-caps')) return { close: false, cls: 'span', kind: 'sc' };
+    return { close: false, cls: 'span', kind: 'plain' };
   }
   return null;
 }
 
-/** The closing tag name each kind is closed by. */
-function closesKind(tag: string, frame: Frame): boolean {
-  if (!isExactTag(tag)) return false;
-  const t = tag.toLowerCase();
-  if (frame.tag === 'span') return t === '/span';
-  return t === `/${frame.tag}`;
+const CLOSE_CLASS: Record<string, string> = { i: 'i', em: 'i', b: 'b', strong: 'b', sup: 'sup', sub: 'sub', sc: 'sc', span: 'span' };
+
+type Tag = { start: number; end: number; close: boolean; cls: string; kind: RichKind | 'plain' | null; matched: boolean };
+
+/**
+ * The CSL rich-text tags in a string. A `<` whose candidate tag holds another `<` (as in
+ * `1 < 2 <i>`) is literal, and scanning goes on from the next character. An opening tag is
+ * markup only when a closing tag of its class follows it (`use the <b> tag` stays literal).
+ * The Rust encoder (crates/folio-citations/src/csl_rich_text.rs) reads tags the same way.
+ */
+function scanTags(s: string): Tag[] {
+  const tags: Tag[] = [];
+  let i = 0;
+  for (;;) {
+    const lt = s.indexOf('<', i);
+    if (lt < 0) break;
+    const gt = s.indexOf('>', lt + 1);
+    if (gt < 0) break;
+    const inner = s.slice(lt + 1, gt);
+    if (inner.includes('<')) {
+      i = lt + 1;
+      continue;
+    }
+    const info = tagInfo(inner);
+    if (info) tags.push({ start: lt, end: gt + 1, ...info, matched: info.close });
+    i = gt + 1;
+  }
+  // Pair each opening tag with the next unpaired closing tag of its class.
+  const open: Record<string, Tag[]> = {};
+  for (const t of tags) {
+    const list = (open[t.cls] ??= []);
+    if (!t.close) list.push(t);
+    else {
+      const o = list.pop();
+      if (o) o.matched = true;
+    }
+  }
+  return tags;
 }
 
-/** Parses CSL rich text into nodes. Tags that are not CSL rich text, and unmatched closing tags, stay literal. */
+/** Parses CSL rich text into nodes. Tags that are not CSL rich text, and unmatched tags, stay literal. */
 export function parseRich(s: string): RichNode[] {
   const root: Frame = { kind: null, children: [], tag: '' };
   const stack: Frame[] = [root];
@@ -66,37 +98,23 @@ export function parseRich(s: string): RichNode[] {
     else top().children.push({ kind: f.kind, children: f.children });
   };
   let i = 0;
-  while (i < s.length) {
-    const lt = s.indexOf('<', i);
-    if (lt < 0) {
-      pushText(s.slice(i));
-      break;
-    }
-    pushText(s.slice(i, lt));
-    const gt = s.indexOf('>', lt);
-    if (gt < 0) {
-      pushText(s.slice(lt));
-      break;
-    }
-    const tag = s.slice(lt + 1, gt);
+  for (const t of scanTags(s)) {
+    pushText(s.slice(i, t.start));
     let consumed = false;
-    if (tag.startsWith('/')) {
-      if (stack.length > 1 && closesKind(tag, top())) {
+    if (t.close) {
+      if (stack.length > 1 && top().tag === t.cls) {
         close();
         consumed = true;
       }
-    } else {
-      const kind = openKind(tag);
-      if (kind) {
-        const name = tag.toLowerCase().split(/\s/)[0];
-        stack.push({ kind, children: [], tag: name });
-        consumed = true;
-      }
+    } else if (t.matched && t.kind) {
+      stack.push({ kind: t.kind, children: [], tag: t.cls });
+      consumed = true;
     }
-    if (!consumed) pushText(s.slice(lt, gt + 1));
-    i = gt + 1;
+    if (!consumed) pushText(s.slice(t.start, t.end));
+    i = t.end;
   }
-  // Close whatever was left open.
+  pushText(s.slice(i));
+  // Close whatever was left open (a closing tag that came out of order).
   while (stack.length > 1) close();
   return root.children;
 }

@@ -12,24 +12,40 @@ fn raw_bibtex_fields(
     let Ok(raw) = biblatex::RawBibliography::parse(bib_src) else {
         return out;
     };
+    // `@string` values as LaTeX source, each resolved from the definitions before it.
+    let mut strings: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
+    for def in &raw.abbreviations {
+        if let Some(text) = raw_chunks_text(&def.value.v, &strings) {
+            strings.insert(def.key.v, text);
+        }
+    }
     for entry in &raw.entries {
         let mut fields = std::collections::HashMap::new();
         for pair in &entry.v.fields {
-            let mut text = String::new();
-            let mut literal = true;
-            for chunk in &pair.value.v {
-                match &chunk.v {
-                    biblatex::RawChunk::Normal(s) => text.push_str(s),
-                    biblatex::RawChunk::Abbreviation(_) => literal = false,
-                }
-            }
-            if literal {
+            if let Some(text) = raw_chunks_text(&pair.value.v, &strings) {
                 fields.insert(pair.key.v.to_ascii_lowercase(), text);
             }
         }
         out.insert(entry.v.key.v.to_string(), fields);
     }
     out
+}
+
+/// The LaTeX source of a field value, with `@string` abbreviations replaced by their source.
+/// `None` when it uses an abbreviation that is not defined (such as a month name), so the
+/// caller falls back to the parsed value.
+fn raw_chunks_text(
+    chunks: &[biblatex::Spanned<biblatex::RawChunk<'_>>],
+    strings: &std::collections::HashMap<&str, String>,
+) -> Option<String> {
+    let mut text = String::new();
+    for chunk in chunks {
+        match &chunk.v {
+            biblatex::RawChunk::Normal(s) => text.push_str(s),
+            biblatex::RawChunk::Abbreviation(a) => text.push_str(strings.get(a)?),
+        }
+    }
+    Some(text)
 }
 
 /// The title of each entry as CSL rich text (citekey, title): `\textit{}`/`\emph{}`,
@@ -102,10 +118,27 @@ pub fn bibtex_entry_sources(bib_src: &str) -> std::collections::HashMap<String, 
                 }
             }
         }
-        for a in used {
-            if let Some(def) = raw.abbreviations.iter().find(|p| p.key.v == a) {
-                text.push_str(&format!("@string{{{} = {}}}\n", a, slice(&def.value.span)));
+        // Definitions can use other definitions: collect them until nothing new is found.
+        let mut i = 0;
+        while i < used.len() {
+            if let Some(def) = raw.abbreviations.iter().find(|p| p.key.v == used[i]) {
+                for chunk in &def.value.v {
+                    if let biblatex::RawChunk::Abbreviation(a) = &chunk.v
+                        && !used.contains(a)
+                    {
+                        used.push(a);
+                    }
+                }
             }
+            i += 1;
+        }
+        // Written in definition order, so each one is defined before it is used.
+        for def in raw.abbreviations.iter().filter(|p| used.contains(&p.key.v)) {
+            text.push_str(&format!(
+                "@string{{{} = {}}}\n",
+                def.key.v,
+                slice(&def.value.span)
+            ));
         }
         // The entry's span stops before its closing delimiter: take that too.
         let mut end = entry.span.end;

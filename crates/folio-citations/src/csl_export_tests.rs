@@ -298,3 +298,35 @@ fn entry_sources_keep_every_field_as_written() {
     assert_eq!(k1_rich["abstract"], "About <i>E. coli</i>");
     assert!(!rich.iter().any(|(k, _)| k == "k2"));
 }
+
+#[test]
+fn entry_sources_carry_nested_string_definitions() {
+    let bib = "@string{jn = {Journal of {DNA}}}\n\
+               @string{unused = {x}}\n\
+               @string{pub = \"Quoted \" # jn}\n\
+               @article{k1, title = {T}, publisher = pub, journal = jn, year = 2020}\n\
+               @misc{k2, title = {U}, publisher = pub}";
+    let src = crate::bibtex_entry_sources(bib);
+    for key in ["k1", "k2"] {
+        let text = &src[key];
+        // Both definitions, in definition order, and not the unused one.
+        let jn = text.find("@string{jn = {Journal of {DNA}}}").expect(text);
+        let p = text.find("@string{pub = \"Quoted \" # jn}").expect(text);
+        assert!(jn < p && !text.contains("unused"), "{text}");
+        // The stored text parses on its own.
+        crate::parse_bibtex_entries(text).unwrap();
+    }
+    // Abbreviations are resolved before the rich text is read: `{DNA}` keeps its protection.
+    let rich = crate::bibtex_rich_fields(bib);
+    let k1: std::collections::HashMap<_, _> = rich
+        .iter()
+        .find(|(k, _)| k == "k1")
+        .map(|(_, f)| f.iter().cloned().collect())
+        .unwrap();
+    assert_eq!(
+        k1["container-title"],
+        "Journal of <span class=\"nocase\">DNA</span>"
+    );
+    let parsed = crate::parse_bibtex_entries(bib).unwrap();
+    assert_eq!(parsed[0].venue, "Journal of DNA");
+}

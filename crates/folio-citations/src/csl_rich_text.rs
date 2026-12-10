@@ -41,98 +41,157 @@ enum Open {
     Plain,
 }
 
+/// One CSL rich-text tag found in a field value.
+struct Tag {
+    start: usize,
+    end: usize,
+    close: bool,
+    /// Pairing class: `i` (and `em`), `b` (and `strong`), `sup`, `sub`, `sc` or `span`.
+    class: &'static str,
+    /// What an opening tag starts (unused for closing tags).
+    open: Open,
+    matched: bool,
+}
+
+/// The class and kind of the text between `<` and `>`, or `None` when it is not a CSL tag.
+/// Only exact lower-case tags are markup, as in citeproc-js: `< b >` (as in `a < b > c`) and
+/// `<I>` stay literal.
+fn tag_info(tag: &str) -> Option<(bool, &'static str, Open)> {
+    if tag.is_empty() || tag.starts_with(char::is_whitespace) || tag.ends_with(char::is_whitespace)
+    {
+        return None;
+    }
+    if let Some(name) = tag.strip_prefix('/') {
+        let class = match name {
+            "i" | "em" => "i",
+            "b" | "strong" => "b",
+            "sup" => "sup",
+            "sub" => "sub",
+            "sc" => "sc",
+            "span" => "span",
+            _ => return None,
+        };
+        return Some((true, class, Open::Plain));
+    }
+    Some(match tag {
+        "i" | "em" => (false, "i", Open::Format(0)),
+        "b" | "strong" => (false, "b", Open::Format(1)),
+        "sup" => (false, "sup", Open::Format(2)),
+        "sub" => (false, "sub", Open::Format(3)),
+        "sc" => (false, "sc", Open::Format(4)),
+        t if t == "span"
+            || t.strip_prefix("span")
+                .is_some_and(|r| r.starts_with(char::is_whitespace)) =>
+        {
+            let compact: String = t
+                .to_ascii_lowercase()
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            let kind = if compact.contains("class=\"nocase\"") || compact.contains("class='nocase'")
+            {
+                Open::NoCase
+            } else if compact.contains("font-variant:small-caps") {
+                Open::Format(4)
+            } else {
+                Open::Plain
+            };
+            (false, "span", kind)
+        }
+        _ => return None,
+    })
+}
+
+/// The CSL rich-text tags in a value. A `<` whose candidate tag holds another `<` (as in
+/// `1 < 2 <i>`) is literal, and scanning goes on from the next character. An opening tag is
+/// markup only when a closing tag of its class follows it (`use the <b> tag` stays literal).
+/// The desktop reader (apps/desktop/src/csl_latex.ts `scanTags`) reads tags the same way.
+fn scan_tags(s: &str) -> Vec<Tag> {
+    let mut tags = Vec::new();
+    let mut i = 0;
+    while let Some(lt) = s[i..].find('<').map(|p| p + i) {
+        let Some(gt) = s[lt + 1..].find('>').map(|p| p + lt + 1) else {
+            break;
+        };
+        let inner = &s[lt + 1..gt];
+        if inner.contains('<') {
+            i = lt + 1;
+            continue;
+        }
+        if let Some((close, class, open)) = tag_info(inner) {
+            tags.push(Tag {
+                start: lt,
+                end: gt + 1,
+                close,
+                class,
+                open,
+                matched: close,
+            });
+        }
+        i = gt + 1;
+    }
+    // Pair each opening tag with the next unpaired closing tag of its class.
+    let mut open: Vec<(&'static str, Vec<usize>)> = Vec::new();
+    for idx in 0..tags.len() {
+        let class = tags[idx].class;
+        let pos = match open.iter().position(|(c, _)| *c == class) {
+            Some(p) => p,
+            None => {
+                open.push((class, Vec::new()));
+                open.len() - 1
+            }
+        };
+        if !tags[idx].close {
+            open[pos].1.push(idx);
+        } else if let Some(o) = open[pos].1.pop() {
+            tags[o].matched = true;
+        }
+    }
+    tags
+}
+
 impl RichText {
-    /// Replaces rich-text markup in one field value with marks. Tags that are not CSL rich text
-    /// stay as literal text (and are escaped on output).
+    /// Replaces rich-text markup in one field value with marks. Tags that are not CSL rich text,
+    /// and unmatched tags, stay as literal text (and are escaped on output).
     pub(crate) fn encode(&mut self, s: &str) -> String {
         if !s.contains('<') {
             return s.chars().filter(|c| !is_mark(*c)).collect();
         }
         let mut out = String::with_capacity(s.len());
-        let mut stack: Vec<(Open, usize)> = Vec::new();
-        let mut rest = s;
-        while let Some(lt) = rest.find('<') {
-            out.extend(rest[..lt].chars().filter(|c| !is_mark(*c)));
-            let after = &rest[lt..];
-            let Some(gt) = after.find('>') else {
-                out.push_str(after);
-                rest = "";
-                break;
-            };
-            let tag = &after[1..gt];
-            // Only exact CSL tags are markup: `< b >` (as in `a < b > c`) is literal text.
-            let exact =
-                !tag.starts_with(char::is_whitespace) && !tag.ends_with(char::is_whitespace);
-            let lower = tag.to_ascii_lowercase();
-            let consumed = exact
-                && match lower.as_str() {
-                    "i" | "em" => self.open(&mut out, &mut stack, Open::Format(0)),
-                    "b" | "strong" => self.open(&mut out, &mut stack, Open::Format(1)),
-                    "sup" => self.open(&mut out, &mut stack, Open::Format(2)),
-                    "sub" => self.open(&mut out, &mut stack, Open::Format(3)),
-                    "sc" => self.open(&mut out, &mut stack, Open::Format(4)),
-                    "/i" | "/em" => self.close(&mut out, &mut stack, 0),
-                    "/b" | "/strong" => self.close(&mut out, &mut stack, 1),
-                    "/sup" => self.close(&mut out, &mut stack, 2),
-                    "/sub" => self.close(&mut out, &mut stack, 3),
-                    "/sc" => self.close(&mut out, &mut stack, 4),
-                    "/span" => self.close_span(&mut out, &mut stack),
-                    t if t.starts_with("span") && (t.len() == 4 || t.as_bytes()[4] == b' ') => {
-                        let compact: String = t.chars().filter(|c| !c.is_whitespace()).collect();
-                        let kind = if compact.contains("class=\"nocase\"")
-                            || compact.contains("class='nocase'")
-                        {
-                            Open::NoCase
-                        } else if compact.contains("font-variant:small-caps") {
-                            Open::Format(4)
-                        } else {
-                            Open::Plain
-                        };
-                        self.open(&mut out, &mut stack, kind)
+        let mut stack: Vec<(Open, usize, &'static str)> = Vec::new();
+        let mut i = 0;
+        for t in scan_tags(s) {
+            out.extend(s[i..t.start].chars().filter(|c| !is_mark(*c)));
+            let consumed = if t.close {
+                match stack.last() {
+                    Some((_, _, class)) if *class == t.class => {
+                        if let Some((open, start, _)) = stack.pop() {
+                            self.finish(&mut out, open, start);
+                        }
+                        true
                     }
                     _ => false,
-                };
+                }
+            } else if t.matched {
+                if let Open::Format(k) = t.open {
+                    out.push(MARKS[k].0);
+                }
+                stack.push((t.open, out.len(), t.class));
+                true
+            } else {
+                false
+            };
             if !consumed {
-                out.push_str(&after[..=gt]);
+                out.push_str(&s[t.start..t.end]);
             }
-            rest = &after[gt + 1..];
+            i = t.end;
         }
-        out.extend(rest.chars().filter(|c| !is_mark(*c)));
-        // Close whatever was left open so marks always pair up.
-        while let Some((open, start)) = stack.pop() {
+        out.extend(s[i..].chars().filter(|c| !is_mark(*c)));
+        // Close whatever was left open (a closing tag that came out of order) so marks pair up.
+        while let Some((open, start, _)) = stack.pop() {
             self.finish(&mut out, open, start);
         }
         out
-    }
-
-    fn open(&mut self, out: &mut String, stack: &mut Vec<(Open, usize)>, kind: Open) -> bool {
-        if let Open::Format(k) = kind {
-            out.push(MARKS[k].0);
-        }
-        stack.push((kind, out.len()));
-        true
-    }
-
-    fn close(&mut self, out: &mut String, stack: &mut Vec<(Open, usize)>, k: usize) -> bool {
-        match stack.last() {
-            Some((Open::Format(top), _)) if *top == k => {
-                let (open, start) = stack.pop().unwrap_or((Open::Plain, 0));
-                self.finish(out, open, start);
-                true
-            }
-            _ => false,
-        }
-    }
-
-    fn close_span(&mut self, out: &mut String, stack: &mut Vec<(Open, usize)>) -> bool {
-        match stack.last() {
-            Some((Open::NoCase | Open::Plain | Open::Format(4), _)) => {
-                let (open, start) = stack.pop().unwrap_or((Open::Plain, 0));
-                self.finish(out, open, start);
-                true
-            }
-            _ => false,
-        }
     }
 
     fn finish(&mut self, out: &mut String, open: Open, start: usize) {
@@ -330,7 +389,7 @@ mod tests {
     fn unknown_tags_stay_literal_and_unbalanced_tags_close() {
         let mut r = RichText::default();
         let e = r.encode("a <script>x</script> <i>open");
-        assert_eq!(r.decode_html(&e, esc), "a <script>x</script> <i>open</i>");
+        assert_eq!(r.decode_html(&e, esc), "a <script>x</script> <i>open");
         assert!(e.contains("<script>"), "left for the escaper: {e}");
         // A stray private-use character in input is dropped, not read as a mark.
         assert_eq!(r.encode("x\u{E000}y"), "xy");
