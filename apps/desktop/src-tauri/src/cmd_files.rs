@@ -48,7 +48,8 @@ pub(crate) async fn export_annotated_pdf(
         )
         .map_err(|e| e.to_string())?;
         progress("saving");
-        fs::write(&output_path, &out).map_err(|e| e.to_string())?;
+        folio_citations::write_file_atomically(std::path::Path::new(&output_path), &out)
+            .map_err(|e| e.to_string())?;
         Ok(report)
     })
     .await
