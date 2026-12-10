@@ -84,6 +84,12 @@ All in `src/csl/`. Each change carries a "Vendored change (Folio)" comment in th
     uses a minimal author-date style. The Annual Reviews Author-Date style was verified with
     the official XML in a temporary folder.
 
+16. **Compare effective cite text** (`mod.rs`, `finish_with_cite_comparison`). Folio supplies
+    the comparison text after applying its title-case rules for the cited item's language.
+    Cite grouping compares plain names and substitutes. The ambiguity check compares the
+    same formatted output it used before, after casing. Sorting and the returned render
+    tree keep their existing behavior, and `finish` still provides the default comparison.
+
 ## Checked against the CSL test suite
 
 With upstream's `tests/citeproc.rs` harness and the CSL processor test suite (run outside the

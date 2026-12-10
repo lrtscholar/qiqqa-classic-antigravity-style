@@ -8,7 +8,7 @@
 //! No third-party style or locale file is bundled: the official CSL repositories are CC BY-SA, so
 //! users install what they need (from a file, pasted XML or a URL they give).
 
-use hayagriva::citationberg::json::Item as CslJsonItem;
+use hayagriva::citationberg::json::{Item as CslJsonItem, Value as CslJsonValue};
 use hayagriva::citationberg::{
     IndependentStyle, InfoLinkRel, Locale, LocaleCode, LocaleFile, Style, StyleClass,
 };
@@ -263,19 +263,46 @@ pub struct CslRenderOutput {
 struct Post<'a> {
     rich: &'a RichText,
     punct: PunctOptions,
-    /// Per item: whether title case applies (English or unknown language in an English locale).
-    english: Vec<bool>,
+    locale_english: bool,
 }
 
 impl Post<'_> {
-    fn citation(&self, mut citation: ElemChildren, items: &[usize]) -> CslRenderedText {
+    fn is_english(&self, item: &CslJsonItem) -> bool {
+        match item.0.get("language") {
+            Some(CslJsonValue::String(tag)) if !tag.trim().is_empty() => is_english_tag(Some(tag)),
+            _ => self.locale_english,
+        }
+    }
+
+    fn compare_cite_text(
+        &self,
+        item: &CslJsonItem,
+        rendered: &ElemChildren,
+        format: BufWriteFormat,
+    ) -> String {
+        let mut text = String::new();
+        let _ = rendered.write_buf(&mut text, format);
+        if text.chars().any(csl_case::is_marker) {
+            let mut rendered = rendered.clone();
+            csl_case::apply_marked(&mut rendered, self.is_english(item));
+            text.clear();
+            let _ = rendered.write_buf(&mut text, format);
+        }
+        if format == BufWriteFormat::Plain {
+            self.rich.decode_text(&text)
+        } else {
+            text
+        }
+    }
+
+    fn citation(&self, mut citation: ElemChildren, items: &[&CslJsonItem]) -> CslRenderedText {
         // The engine tags each cite with its index in the original request, even after
         // reordering and collapsing it. Equal text can belong to different languages.
         for child in &mut citation.0 {
             if let ElemChild::Elem(entry) = child
                 && let Some(ElemMeta::Entry(idx)) = entry.meta
             {
-                csl_case::apply_marked(&mut entry.children, self.english[items[idx]]);
+                csl_case::apply_marked(&mut entry.children, self.is_english(items[idx]));
             }
         }
         self.render(citation)
@@ -515,7 +542,6 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
     // Rich-text markup in field values (<i>, <sup>, nocase…) is carried through as marks.
     let mut rich = RichText::default();
     let mut items: Vec<CslJsonItem> = Vec::with_capacity(req.items.len());
-    let mut english: Vec<bool> = Vec::with_capacity(req.items.len());
     for (i, v) in req.items.iter().enumerate() {
         let mut v = v.clone();
         strip_markers(&mut v);
@@ -528,11 +554,6 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
             keep_french_spacing(&mut v);
         }
         rich.encode_value(&mut v);
-        let is_en = match v.get("language").and_then(|l| l.as_str()) {
-            Some(l) if !l.trim().is_empty() => is_english_tag(Some(l)),
-            _ => locale_english,
-        };
-        english.push(is_en);
         let item: CslJsonItem = serde_json::from_value(v).map_err(|e| {
             CitationError::CslStyle(format!("item {} is not valid CSL-JSON: {e}", i + 1))
         })?;
@@ -566,17 +587,18 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
     let mut missing = Vec::new();
     let mut driver: BibliographyDriver<CslJsonItem> = BibliographyDriver::new();
     let mut rendered_clusters = 0usize;
-    let mut cluster_items: Vec<Vec<usize>> = Vec::new();
+    let mut cluster_items: Vec<Vec<&CslJsonItem>> = Vec::new();
     for cluster in &clusters {
         let mut cites = Vec::new();
-        let mut idxs = Vec::new();
+        let mut entries = Vec::new();
         for r in cluster {
             let Some(idx) = index_of(&r.id) else {
                 missing.push(r.id.clone());
                 continue;
             };
-            idxs.push(idx);
-            let mut ci = CitationItem::with_entry(&items[idx]);
+            let item = &items[idx];
+            entries.push(item);
+            let mut ci = CitationItem::with_entry(item);
             if let Some(loc) = r.locator.as_deref().filter(|l| !l.trim().is_empty()) {
                 let label = r
                     .label
@@ -591,7 +613,7 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
             continue;
         }
         rendered_clusters += 1;
-        cluster_items.push(idxs);
+        cluster_items.push(entries);
         let note = is_note.then_some(rendered_clusters);
         driver.citation(CitationRequest::new(
             cites,
@@ -601,21 +623,24 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
             note,
         ));
     }
-    let rendered = driver.finish(BibliographyRequest {
-        style: &style,
-        locale: locale.clone(),
-        locale_files: &locales,
-    });
     let post = Post {
         rich: &rich,
         punct: punct_options(&style, &lang),
-        english,
+        locale_english,
     };
+    let rendered = driver.finish_with_cite_comparison(
+        BibliographyRequest {
+            style: &style,
+            locale,
+            locale_files: &locales,
+        },
+        |item, cite, format| post.compare_cite_text(item, cite, format),
+    );
     let citations = rendered
         .citations
-        .iter()
-        .zip(cluster_items.iter())
-        .map(|(c, idxs)| post.citation(c.citation.clone(), idxs))
+        .into_iter()
+        .zip(&cluster_items)
+        .map(|(c, entries)| post.citation(c.citation, entries))
         .collect();
     let (bibliography, hanging_indent) = match (&rendered.bibliography, req.bibliography) {
         (Some(b), true) => (
@@ -634,7 +659,8 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
                         joined.0.extend(content.0);
                         content = joined;
                     }
-                    let english = index_of(&it.key).map_or(locale_english, |i| post.english[i]);
+                    let english =
+                        index_of(&it.key).map_or(locale_english, |i| post.is_english(&items[i]));
                     csl_case::apply_marked(&mut content, english);
                     let r = post.render(content);
                     CslRenderedEntry {

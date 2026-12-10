@@ -109,7 +109,24 @@ impl<'a, T: EntryLike> BibliographyDriver<'a, T> {
 /// Implementations for finishing the bibliography.
 impl<T: EntryLike + Hash + PartialEq + Eq + Debug> BibliographyDriver<'_, T> {
     /// Render the bibliography.
-    pub fn finish(mut self, request: BibliographyRequest<'_>) -> Rendered {
+    pub fn finish(self, request: BibliographyRequest<'_>) -> Rendered {
+        self.finish_with_cite_comparison(request, |_, rendered, format| {
+            let mut text = String::new();
+            let _ = rendered.write_buf(&mut text, format);
+            text
+        })
+    }
+
+    /// Vendored change (Folio): let a caller supply comparison text when its
+    /// output applies transformations (such as language-specific casing) to
+    /// the rendered cite. Plain comparisons group rendered names, including
+    /// substitutes. Formatted comparisons identify ambiguous citations.
+    /// Sorting and the returned render tree are unaffected.
+    pub fn finish_with_cite_comparison(
+        mut self,
+        request: BibliographyRequest<'_>,
+        compare_text: impl Fn(&T, &ElemChildren, BufWriteFormat) -> String,
+    ) -> Rendered {
         // 1.  Assign citation numbers by bibliography ordering or by citation
         //     order and render them a first time without their locators.
         let bib_style = request.style();
@@ -241,7 +258,7 @@ impl<T: EntryLike + Hash + PartialEq + Eq + Debug> BibliographyDriver<'_, T> {
         // If we have set the disambiguation state for an item, we need to set
         // the same state for all entries referencing that item.
         for _ in 0..4 {
-            let ambiguous = find_ambiguous_sets(&res);
+            let ambiguous = find_ambiguous_sets(&res, &compare_text);
             if ambiguous.is_empty() {
                 break;
             }
@@ -352,7 +369,7 @@ impl<T: EntryLike + Hash + PartialEq + Eq + Debug> BibliographyDriver<'_, T> {
                 let key = item
                     .rendered
                     .find_names()
-                    .map(|e| format!("{:#}", e.children))
+                    .map(|e| compare_text(item.entry, &e.children, BufWriteFormat::Plain))
                     .filter(|k| !k.trim().is_empty());
                 let found = key
                     .as_ref()
@@ -1333,6 +1350,7 @@ fn disambiguate_given_names<T: EntryLike + Debug>(
 /// cite and item index.
 fn find_ambiguous_sets<T: EntryLike + PartialEq>(
     cites: &[SpeculativeCiteRender<'_, '_, T>],
+    compare_text: &impl Fn(&T, &ElemChildren, BufWriteFormat) -> String,
 ) -> Vec<AmbiguousGroup> {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum PotentialDisambiguation {
@@ -1357,7 +1375,7 @@ fn find_ambiguous_sets<T: EntryLike + PartialEq>(
                 continue;
             }
 
-            let buf = format!("{}", item.rendered);
+            let buf = compare_text(item.entry, &item.rendered, BufWriteFormat::VT100);
             match map.entry(buf) {
                 HmEntry::Occupied(entry) => match *entry.get() {
                     PotentialDisambiguation::Single(pos) => {
