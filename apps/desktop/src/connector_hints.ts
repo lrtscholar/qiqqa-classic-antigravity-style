@@ -4,8 +4,7 @@
 // make a captured item a duplicate). Sent only when it changes.
 
 import { invokeDesktop, isTauriRuntime } from './bridge';
-import { notDuplicateIds, NOT_DUPLICATES_KEY } from './library_marks';
-import { onLocalStoreChange } from './local_store';
+import { notDuplicateIds, onLibraryMarksChange } from './library_marks';
 
 let last = '';
 let selected: string | null = null;
@@ -27,7 +26,5 @@ export function pushConnectorHints(selectedCollectionId?: string | null): void {
   void invokeDesktop('connector_set_library_hints', { selectedCollectionId: current, notDuplicateDocIds });
 }
 
-// A change to the "not duplicates" list (here or from a vault sync) is sent at once.
-onLocalStoreChange((key) => {
-  if (key === NOT_DUPLICATES_KEY) queueMicrotask(() => pushConnectorHints());
-});
+// A change to the marks (here, from the vault or from a sync) is sent at once.
+onLibraryMarksChange(() => queueMicrotask(() => pushConnectorHints()));

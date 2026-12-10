@@ -843,9 +843,31 @@ pub struct Collection {
     pub created_at_ms: i64,
     pub modified_at_ms: i64,
     pub deleted_hlc: Option<String>,
+    /// The fields this change sets, for per-field last-writer-wins: any of
+    /// [`Collection::FIELD_NAME`], [`Collection::FIELD_PARENT`] (parent and position) and
+    /// [`Collection::FIELD_TRASH`]. Empty means every field (a new collection, or an op written
+    /// before fields were merged one by one). Never stored; only carried by the op.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<String>,
 }
 
 impl Collection {
+    pub const FIELD_NAME: &'static str = "name";
+    pub const FIELD_PARENT: &'static str = "parent";
+    pub const FIELD_TRASH: &'static str = "trash";
+    pub const FIELDS: [&'static str; 3] = [Self::FIELD_NAME, Self::FIELD_PARENT, Self::FIELD_TRASH];
+
+    /// Whether this change sets `field` (see [`Collection::changed`]).
+    pub fn sets(&self, field: &str) -> bool {
+        self.changed.is_empty() || self.changed.iter().any(|f| f == field)
+    }
+
+    /// This record as a change of `fields` only.
+    pub fn changing(mut self, fields: &[&str]) -> Self {
+        self.changed = fields.iter().map(|f| f.to_string()).collect();
+        self
+    }
+
     pub fn new(
         library_id: impl Into<String>,
         parent_id: Option<EntityId>,
@@ -861,9 +883,15 @@ impl Collection {
             created_at_ms: now,
             modified_at_ms: now,
             deleted_hlc: None,
+            changed: Vec::new(),
         }
     }
 }
+
+/// "My publications": records the user authored (key: the document id).
+pub const LIBRARY_MARK_MY_PUBLICATION: &str = "my-publication";
+/// "Not duplicates": two records the user says are different works (key: `a|b`, a < b).
+pub const LIBRARY_MARK_NOT_DUPLICATE: &str = "not-duplicate";
 
 /// Keyset cursor pagination query for 100k+ virtualized desktop tables.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -991,6 +1019,15 @@ pub enum OpPayload {
     PurgeAttachment {
         attachment_id: EntityId,
     },
+    /// Extension op: puts a mark on (`present`) or takes it off one library key, last writer
+    /// wins by HLC per (library, mark, key), so marks made on two devices at once all survive.
+    /// Marks: [`LIBRARY_MARK_MY_PUBLICATION`] (key: a document id) and
+    /// [`LIBRARY_MARK_NOT_DUPLICATE`] (key: two document ids, sorted, joined by `|`).
+    SetLibraryMark {
+        mark: String,
+        key: String,
+        present: bool,
+    },
     /// Any op this build does not know (written by a newer build). Decoding it never fails, so
     /// replay skips it instead of stopping; it is never written.
     #[serde(other)]
@@ -1013,6 +1050,7 @@ impl OpPayload {
                 | Self::PurgeCollection { .. }
                 | Self::UpsertAttachment(_)
                 | Self::PurgeAttachment { .. }
+                | Self::SetLibraryMark { .. }
                 | Self::Unknown
         )
     }
@@ -1053,6 +1091,12 @@ mod tests {
             OpPayload::PurgeCollection {
                 collection_id: c.id.clone(),
             },
+            OpPayload::SetLibraryMark {
+                mark: LIBRARY_MARK_NOT_DUPLICATE.into(),
+                key: "d1|d2".into(),
+                present: true,
+            },
+            OpPayload::UpsertCollection(Box::new(c.clone().changing(&[Collection::FIELD_NAME]))),
         ];
         for op in ops {
             assert!(op.is_extension());
@@ -1068,6 +1112,13 @@ mod tests {
             OpPayload::UpsertCollection(b) => assert_eq!(*b, c),
             _ => panic!("wrong op"),
         }
+        // A whole-record change carries no field list (older builds read it unchanged), and a
+        // record written before field lists existed reads as a change of every field.
+        let json = serde_json::to_string(&c).unwrap();
+        assert!(!json.contains("changed"));
+        let renamed = c.clone().changing(&[Collection::FIELD_NAME]);
+        assert!(renamed.sets("name") && !renamed.sets("parent"));
+        assert!(c.sets("trash"));
     }
 
     #[test]

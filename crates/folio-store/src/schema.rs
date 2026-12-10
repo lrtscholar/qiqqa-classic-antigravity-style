@@ -106,6 +106,40 @@ CREATE TABLE IF NOT EXISTS collections (
 );
 CREATE INDEX IF NOT EXISTS idx_collections_lib ON collections(library_id, parent_id);
 
+-- Per-field clocks of a collection: the HLC of the last change applied to its name, its place
+-- (parent and position) and its trash state, so a rename on one device and a move or trash on
+-- another both survive. Rows without clocks fall back to `collections.hlc`.
+CREATE TABLE IF NOT EXISTS collection_field_clock (
+    collection_id   TEXT NOT NULL,
+    field           TEXT NOT NULL,
+    hlc             TEXT NOT NULL,
+    PRIMARY KEY (collection_id, field)
+) WITHOUT ROWID;
+
+-- Documents deleted for good, with the HLC of the purge, so an older change to the record that
+-- arrives later from another device cannot bring it back.
+CREATE TABLE IF NOT EXISTS purged_documents (
+    doc_id          TEXT PRIMARY KEY,
+    hlc             TEXT NOT NULL
+) WITHOUT ROWID;
+
+-- The newest HLC of a synced change to a document's record (an edit, a trash or a restore).
+CREATE TABLE IF NOT EXISTS document_clock (
+    doc_id          TEXT PRIMARY KEY,
+    hlc             TEXT NOT NULL
+) WITHOUT ROWID;
+
+-- Marks on library records ("my-publication": key = document id; "not-duplicate": key = "a|b").
+-- `present = 0` rows are removals kept so an older add replayed later cannot bring a mark back.
+CREATE TABLE IF NOT EXISTS library_marks (
+    library_id      TEXT NOT NULL,
+    mark            TEXT NOT NULL,
+    key             TEXT NOT NULL,
+    present         INTEGER NOT NULL,
+    hlc             TEXT NOT NULL,
+    PRIMARY KEY (library_id, mark, key)
+) WITHOUT ROWID;
+
 -- Which documents sit in which collections (many-to-many). `present = 0` rows are removals kept
 -- so an older add replayed later from another device cannot bring the item back.
 CREATE TABLE IF NOT EXISTS collection_items (

@@ -17,7 +17,7 @@ import { preprintIdsOf } from './preprint_upgrade_core';
 import { openPreprintUpgrade } from './preprint_upgrade_ui';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
 import { describeNotice } from './retraction_check';
-import { checkCitedRetractions, type CitedRetractionReport } from './retraction_cited';
+import { checkCitedRetractions, citedReportSummary, type CitedRetractionReport } from './retraction_cited';
 import type { LibraryModelActions } from './library_tree_ui';
 import { openStudioModal } from './ui_modal';
 
@@ -120,7 +120,7 @@ export function mountItemPaneLinks(host: HTMLElement, o: {
     try {
       const rep = await checkCitedRetractions(doc.doi, { onProgress: act.toast });
       openCitedReport(doc, rep);
-      act.toast(rep.problem ?? `Checked ${rep.checked} cited works: ${rep.flagged.length} flagged.`);
+      act.toast(rep.problem ?? `Checked ${rep.checked} of ${rep.withDoi} cited works with a DOI: ${rep.flagged.length} flagged${rep.failed ? `, ${rep.failed} could not be checked` : ''}.`);
     } catch (err) {
       act.toast(`The cited works could not be checked: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -137,15 +137,18 @@ function openCitedReport(doc: DocRecord, rep: CitedRetractionReport): void {
     title: `Retractions among the works "${doc.title.slice(0, 50)}" cites`,
     width: '640px',
     render: (body, handle) => {
+      const sum = citedReportSummary(rep);
       setHtml(body, html`
         ${rep.problem
           ? html`<p>${rep.problem}</p>`
-          : html`<p>${rep.cited} references; ${rep.withDoi} with a DOI were checked with Crossref (which includes Retraction Watch data)${rep.notInCrossref ? `, ${rep.notInCrossref} are not in Crossref` : ''}${rep.failed ? `, ${rep.failed} could not be checked` : ''}.</p>
+          : html`<p>${sum.intro}</p>
             ${rep.flagged.length
               ? html`<ul class="lm-cited-list">${rep.flagged.map((f) => html`<li><strong>${f.work.title || f.work.doi}</strong>${f.work.year ? ` (${f.work.year})` : ''}
                   <div>${f.notices.map((n) => describeNotice(n)).join('; ')}</div>
                   <button type="button" class="q-hyperlink" data-cited-doi="${f.work.doi}">${f.work.doi}</button></li>`)}</ul>`
-              : html`<p>None of the checked works is retracted or under an expression of concern.</p>`}`}
+              : sum.allClear
+                ? html`<p>${sum.allClear}</p>`
+                : ''}`}
         <div class="lm-actions"><button type="button" class="aug-small-btn" id="lm-cited-close">Close</button></div>`);
       body.querySelectorAll<HTMLButtonElement>('[data-cited-doi]').forEach((b) => b.addEventListener('click', () => void openExternal(doiUrl(b.dataset.citedDoi!))));
       body.querySelector('#lm-cited-close')?.addEventListener('click', () => handle.close());

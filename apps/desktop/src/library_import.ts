@@ -19,18 +19,15 @@ import { newId } from './new_id';
 import { recordResearchActivityPulse } from './focus_productivity';
 import { recordToCsl } from './csl_formats';
 import { displayFieldsOf } from './csl_item';
+import { describeImport, type ImportOutcome } from './library_import_core';
+
+export { describeImport, type ImportOutcome };
 
 export function isBibliographyFileName(name: string): boolean {
   const ext = name.toLowerCase().split('.').pop() ?? '';
   return BIB_FILE_EXTENSIONS.includes(ext);
 }
 
-export interface ImportOutcome {
-  added: number;
-  skipped: number;
-  failed: number;
-  lastId: string | null;
-}
 
 function tagsFor(r: ParsedBibRecord): string[] {
   const kw = (r.keywords ?? [])
@@ -86,12 +83,20 @@ export async function importParsedRecords(records: ParsedBibRecord[]): Promise<I
         continue;
       }
       id = made.value.id;
+      // Failures of the follow-up steps are counted and reported once with the import result.
+      let stepError: string | null = null;
       if (tags.length) {
-        await desktopStep('update_document_meta', { docId: id, readingStage: 'Unread', rating: 0, isFavourite: false, addTags: tags }, 'tag the record', () => {});
+        const tagged = await desktopStep('update_document_meta', { docId: id, readingStage: 'Unread', rating: 0, isFavourite: false, addTags: tags }, 'tag the record', () => {});
+        if (!tagged.ok) stepError = tagged.error;
       }
       // The structured item data (type, creators with roles, full date, every field) from the file.
       const item = recordToCsl(r);
-      await desktopStep('update_document_csl', { docId: id, cslJson: item, authorsDisplay: authors, year: r.year, venue: r.venue || displayFieldsOf(item).venue }, 'save the item data', () => {});
+      const saved = await desktopStep('update_document_csl', { docId: id, cslJson: item, authorsDisplay: authors, year: r.year, venue: r.venue || displayFieldsOf(item).venue }, 'save the item data', () => {});
+      if (!saved.ok) stepError ??= saved.error;
+      if (stepError !== null) {
+        out.incomplete = (out.incomplete ?? 0) + 1;
+        out.incompleteError ??= stepError;
+      }
     } else {
       id = newId('ref');
       const doc: DocRecord = {
@@ -141,13 +146,6 @@ export async function importParsedRecords(records: ParsedBibRecord[]): Promise<I
   return out;
 }
 
-export function describeImport(o: ImportOutcome, what: string): string {
-  const n = (k: number) => `${k} reference${k === 1 ? '' : 's'}`;
-  const parts = [`Imported ${n(o.added)} from ${what}`];
-  if (o.skipped) parts.push(`${n(o.skipped)} already in the library (skipped)`);
-  if (o.failed) parts.push(`${n(o.failed)} could not be saved`);
-  return `${parts.join('; ')}.`;
-}
 
 /** Parses one bibliography file's text and imports it. */
 export async function importBibliographyFileText(text: string, fileName: string): Promise<ImportOutcome & { format: string | null; parsed: number }> {
@@ -182,6 +180,10 @@ export async function importBibliographyFiles(
     total.added += res.added;
     total.skipped += res.skipped;
     total.failed += res.failed;
+    if (res.incomplete) {
+      total.incomplete = (total.incomplete ?? 0) + res.incomplete;
+      total.incompleteError ??= res.incompleteError;
+    }
     total.lastId = res.lastId ?? total.lastId;
   }
   const what = formats.size ? Array.from(formats).join(' + ') : 'the files';

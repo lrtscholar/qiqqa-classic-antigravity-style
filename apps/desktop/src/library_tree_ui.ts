@@ -1,8 +1,10 @@
 // Collections pane at the top of the library sidebar: My library, nested collections (create,
-// rename, move by drag, move to trash, add items by drag), saved searches (smart collections),
+// rename, move by drag or with "Move to…", move to trash, add items by drag), saved searches (smart collections),
 // and the special views Unfiled, Duplicate items, Retracted items, Recently read, My publications
 // and Trash. Below the tree:
 // "Show items from subcollections", "Display automatic tags", tag colours and the retraction check.
+// The tree is one tab stop: arrow keys move between rows, Right/Left expand and collapse, Home
+// and End go to the ends, Enter opens, F2 renames, Delete trashes, Shift+F10 opens the menu.
 
 import type { DocRecord } from './bridge';
 import { DOC_IDS_MIME } from './drag_mime';
@@ -26,6 +28,7 @@ import { loadLibraryModelPrefs, updateLibraryModelPrefs, type LibraryModelPrefs 
 import { loadSmartCollections } from './library_pro';
 import { isMyPublication, isRecentlyRead, RECENTLY_READ_DAYS } from './library_marks';
 import { openPopupMenuAt } from './qiqqa_widgets_core';
+import { treeKeyAction, type TreeNavItem } from './library_tree_keys';
 import { retractionStatus } from './retraction_check';
 import { openStudioModal } from './ui_modal';
 
@@ -134,8 +137,8 @@ export function renderLibraryTreeHtml(opts: { scope: LibraryScope | undefined; d
     const active = sameScope(cur, scope);
     const dataAttrs = Object.entries(attrs).map(([k, v]) => html` ${k}="${v}"`);
     return html`<li role="none" class="lm-li">
-      <button type="button" role="treeitem" class="lm-row ${active ? 'active' : ''}" aria-current="${active ? 'true' : 'false'}"
-        data-lm-scope="${scope.kind}"${dataAttrs}>${extra}<span class="lm-label">${label}</span>${count !== null ? html`<span class="lm-count" aria-label="${count} items">${count}</span>` : ''}</button>
+      <button type="button" role="treeitem" class="lm-row ${active ? 'active' : ''}" aria-current="${active ? 'true' : 'false'}" aria-level="1" tabindex="-1"
+        data-lm-key="${scope.kind}" data-lm-scope="${scope.kind}"${dataAttrs}>${extra}<span class="lm-label">${label}</span>${count !== null ? html`<span class="lm-count" aria-label="${count} items">${count}</span>` : ''}</button>
     </li>`;
   };
   const unfiled = opts.docs.filter((d) => isUnfiled(d.id)).length;
@@ -153,11 +156,12 @@ export function renderLibraryTreeHtml(opts: { scope: LibraryScope | undefined; d
     return html`<li role="none" class="lm-li lm-depth-${Math.min(depth, 8)}">
       <div class="lm-row-wrap">
         ${hasChildren
-          ? html`<button type="button" class="lm-toggle" data-lm-toggle="${c.id}" aria-expanded="${open ? 'true' : 'false'}" aria-label="${open ? 'Collapse' : 'Expand'} ${c.name}">${open ? '▾' : '▸'}</button>`
+          ? html`<button type="button" class="lm-toggle" tabindex="-1" data-lm-toggle="${c.id}" aria-expanded="${open ? 'true' : 'false'}" aria-label="${open ? 'Collapse' : 'Expand'} ${c.name}">${open ? '▾' : '▸'}</button>`
           : html`<span class="lm-toggle-spacer" aria-hidden="true"></span>`}
-        <button type="button" role="treeitem" class="lm-row ${active ? 'active' : ''}" aria-current="${active ? 'true' : 'false'}" aria-level="${depth + 1}"
+        <button type="button" role="treeitem" class="lm-row ${active ? 'active' : ''}" aria-current="${active ? 'true' : 'false'}" aria-level="${depth + 2}" tabindex="-1"
+          ${hasChildren ? html`aria-expanded="${open ? 'true' : 'false'}"` : ''} data-lm-key="col:${c.id}"
           data-lm-scope="collection" data-lm-col="${c.id}" data-lm-drop="${c.id}" draggable="true"
-          title="${c.name}: drop papers here to add them, drag onto another collection to move it. F2 renames, Delete moves to the trash.">
+          title="${c.name}: drop papers here to add them, drag onto another collection to move it. F2 renames, Delete moves to the trash, Shift+F10 opens the menu (Move to…).">
           <span class="lm-icon" aria-hidden="true">🗀</span><span class="lm-label">${c.name}</span><span class="lm-count" aria-label="${n} items">${n}</span>
         </button>
       </div>
@@ -177,7 +181,7 @@ export function renderLibraryTreeHtml(opts: { scope: LibraryScope | undefined; d
         ${rows.length === 0 ? html`<li role="none" class="lm-empty">No collections yet. Use + New, then drag papers onto it.</li>` : ''}
         ${smart.length
           ? html`<li role="none" class="lm-section">Saved searches</li>
-            ${smart.map((s) => html`<li role="none" class="lm-li"><button type="button" role="treeitem" class="lm-row" data-lm-smart="${s.id}" title="Saved search: show its results (right-click to edit)"><span class="lm-icon" aria-hidden="true">🔎</span><span class="lm-label">${s.name}</span></button></li>`)}`
+            ${smart.map((s) => html`<li role="none" class="lm-li"><button type="button" role="treeitem" class="lm-row" aria-level="1" tabindex="-1" data-lm-key="smart:${s.id}" data-lm-smart="${s.id}" title="Saved search: show its results (right-click to edit)"><span class="lm-icon" aria-hidden="true">🔎</span><span class="lm-label">${s.name}</span></button></li>`)}`
           : ''}
         <li role="none" class="lm-section">Views</li>
         ${row({ kind: 'unfiled' }, 'Unfiled items', unfiled, html`<span class="lm-icon" aria-hidden="true">▭</span>`)}
@@ -278,6 +282,120 @@ async function renameFlow(id: string, act: Pick<LibraryModelActions, 'rerender'>
   if (name && name !== c.name && (await renameCollection(id, name))) act.rerender();
 }
 
+/** "Move to…": pick the new parent of a collection (or the top level) from the tree. */
+export function openMoveCollectionDialog(id: string, act: Pick<LibraryModelActions, 'rerender' | 'toast'>) {
+  const c = getCollection(id);
+  if (!c) return;
+  const all = listCollections();
+  const blocked = new Set(descendantIds(all, id));
+  const rows = buildCollectionTree(all, new Set(all.map((x) => x.id))).filter((r) => !blocked.has(r.collection.id));
+  openStudioModal({
+    id: 'lm-move-col',
+    title: `Move "${c.name.slice(0, 50)}" to…`,
+    width: '460px',
+    render: (body, handle) => {
+      setHtml(body, html`
+        <div class="lm-pick">
+          <ul class="lm-pick-list" role="listbox" aria-label="New place for the collection">
+            <li role="none"><button type="button" role="option" class="lm-row" data-move-to="" ${c.parent_id === null ? 'disabled' : ''}><span class="lm-icon" aria-hidden="true">📚</span><span class="lm-label">Top level${c.parent_id === null ? ' (here now)' : ''}</span></button></li>
+            ${rows.map((r) => {
+              const here = r.collection.id === c.parent_id;
+              return html`<li role="none" class="lm-depth-${Math.min(r.depth + 1, 8)}"><button type="button" role="option" class="lm-row" data-move-to="${r.collection.id}" ${here ? 'disabled' : ''}><span class="lm-icon" aria-hidden="true">🗀</span><span class="lm-label">${r.collection.name}${here ? ' (here now)' : ''}</span></button></li>`;
+            })}
+          </ul>
+          <div class="lm-actions"><button type="button" class="aug-small-btn" id="lm-move-cancel">Cancel</button></div>
+        </div>`);
+      const opts = [...body.querySelectorAll<HTMLButtonElement>('[data-move-to]:not([disabled])')];
+      opts.forEach((b, i) => {
+        b.addEventListener('click', () => {
+          handle.close();
+          const target = b.dataset.moveTo || null;
+          void moveCollection(id, target).then((ok) => {
+            if (!ok) return;
+            const name = target ? getCollection(target)?.name ?? 'the collection' : 'the top level';
+            if (target) {
+              const p = loadLibraryModelPrefs();
+              if (!p.expandedCollections.includes(target)) updateLibraryModelPrefs({ expandedCollections: [...p.expandedCollections, target] });
+            }
+            act.toast(`Moved "${c.name}" to ${target ? `"${name}"` : name}.`);
+            act.rerender();
+          });
+        });
+        b.addEventListener('keydown', (e) => {
+          const next = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? opts.length - 1 : -2;
+          if (next === -2) return;
+          e.preventDefault();
+          opts[Math.max(0, Math.min(opts.length - 1, next))]?.focus();
+        });
+      });
+      body.querySelector('#lm-move-cancel')?.addEventListener('click', () => handle.close());
+      setTimeout(() => opts[0]?.focus(), 0);
+    },
+  });
+}
+
+/** The row to focus after the tree re-renders (kept across a keyboard expand or collapse). */
+let pendingTreeFocus: string | null = null;
+
+/**
+ * Roving tabindex and arrow-key navigation over the tree's rows. `menu` opens a row's context
+ * menu (Shift+F10 / the Menu key).
+ */
+function wireTreeKeys(root: HTMLElement, act: Pick<LibraryModelActions, 'rerender'>, menu: (row: HTMLElement) => void) {
+  const tree = root.querySelector<HTMLElement>('[role="tree"]');
+  if (!tree) return;
+  const rows = () => [...tree.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+  const all = rows();
+  if (!all.length) return;
+  const start = all.find((r) => r.dataset.lmKey === pendingTreeFocus) ?? all.find((r) => r.getAttribute('aria-current') === 'true') ?? all[0];
+  for (const r of all) r.tabIndex = r === start ? 0 : -1;
+  if (pendingTreeFocus && start.dataset.lmKey === pendingTreeFocus) start.focus();
+  pendingTreeFocus = null;
+  const moveTo = (from: HTMLElement, to: HTMLElement) => {
+    from.tabIndex = -1;
+    to.tabIndex = 0;
+    to.focus();
+  };
+  const setExpanded = (id: string, open: boolean) => {
+    const p = loadLibraryModelPrefs();
+    const set = new Set(p.expandedCollections);
+    if (open) set.add(id);
+    else set.delete(id);
+    updateLibraryModelPrefs({ expandedCollections: [...set] });
+  };
+  tree.addEventListener('focusin', (e) => {
+    const row = (e.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]');
+    if (!row) return;
+    for (const r of rows()) r.tabIndex = r === row ? 0 : -1;
+  });
+  tree.addEventListener('keydown', (e) => {
+    const row = (e.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]');
+    if (!row || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+      e.preventDefault();
+      menu(row);
+      return;
+    }
+    const list = rows();
+    const items: TreeNavItem[] = list.map((r) => ({
+      level: Number(r.getAttribute('aria-level')) || 1,
+      expandable: r.hasAttribute('aria-expanded'),
+      expanded: r.getAttribute('aria-expanded') === 'true',
+    }));
+    const a = treeKeyAction(items, list.indexOf(row), e.key);
+    if (a.kind === 'none') return;
+    e.preventDefault();
+    const target = list[a.index];
+    if (a.kind === 'focus') moveTo(row, target);
+    else if (a.kind === 'activate') target.click();
+    else if (target.dataset.lmCol) {
+      setExpanded(target.dataset.lmCol, a.kind === 'expand');
+      pendingTreeFocus = target.dataset.lmKey ?? null;
+      act.rerender();
+    }
+  });
+}
+
 async function trashFlow(id: string, act: Pick<LibraryModelActions, 'rerender' | 'toast'>, setScope: (s: LibraryScope) => void) {
   const c = getCollection(id);
   if (!c) return;
@@ -346,28 +464,40 @@ export function wireLibraryTree(root: HTMLElement, o: {
     });
     b.addEventListener('contextmenu', (e) => {
       e.preventDefault();
-      const kind = b.dataset.lmScope;
-      const id = b.dataset.lmCol;
-      const checked = o.checkedDocs();
-      if (kind === 'collection' && id) {
-        openPopupMenuAt(e.clientX, e.clientY, [
-          { label: 'New subcollection…', iconName: 'plus', onClick: () => void newCollectionFlow(id, act) },
-          { label: 'Rename…', shortcut: 'F2', onClick: () => void renameFlow(id, act) },
-          ...(checked.length
-            ? [{ label: `Add ${checked.length} checked paper${checked.length === 1 ? '' : 's'}`, onClick: () => void addFlow(id, checked.map((d) => d.id), act) }]
-            : []),
-          { label: 'Move to top level', onClick: () => void moveCollection(id, null).then((ok) => ok && act.rerender()) },
-          { kind: 'separator' as const },
-          { label: 'Move collection to trash', iconName: 'trash', shortcut: 'Del', onClick: () => void trashFlow(id, act, o.setScope) },
-        ]);
-      } else if (kind === 'library') {
-        openPopupMenuAt(e.clientX, e.clientY, [{ label: 'New collection…', iconName: 'plus', onClick: () => void newCollectionFlow(null, act) }]);
-      } else if (kind === 'trash') {
-        openPopupMenuAt(e.clientX, e.clientY, [{ label: 'Empty trash…', iconName: 'trash', onClick: () => void act.emptyTrash() }]);
-      } else if (kind === 'retracted') {
-        openPopupMenuAt(e.clientX, e.clientY, [{ label: 'Check the whole library for retractions', onClick: () => void act.checkRetractions(o.allDocs()) }]);
-      }
+      openRowMenu(b, e.clientX, e.clientY);
     });
+  });
+  function openRowMenu(b: HTMLElement, x: number, y: number) {
+    const kind = b.dataset.lmScope;
+    const id = b.dataset.lmCol;
+    const checked = o.checkedDocs();
+    if (kind === 'collection' && id) {
+      openPopupMenuAt(x, y, [
+        { label: 'New subcollection…', iconName: 'plus', onClick: () => void newCollectionFlow(id, act) },
+        { label: 'Rename…', shortcut: 'F2', onClick: () => void renameFlow(id, act) },
+        ...(checked.length
+          ? [{ label: `Add ${checked.length} checked paper${checked.length === 1 ? '' : 's'}`, onClick: () => void addFlow(id, checked.map((d) => d.id), act) }]
+          : []),
+        { label: 'Move to…', onClick: () => openMoveCollectionDialog(id, act) },
+        ...(getCollection(id)?.parent_id ? [{ label: 'Move to top level', onClick: () => void moveCollection(id, null).then((ok) => ok && act.rerender()) }] : []),
+        { kind: 'separator' as const },
+        { label: 'Move collection to trash', iconName: 'trash', shortcut: 'Del', onClick: () => void trashFlow(id, act, o.setScope) },
+      ]);
+    } else if (kind === 'library') {
+      openPopupMenuAt(x, y, [{ label: 'New collection…', iconName: 'plus', onClick: () => void newCollectionFlow(null, act) }]);
+    } else if (kind === 'trash') {
+      openPopupMenuAt(x, y, [{ label: 'Empty trash…', iconName: 'trash', onClick: () => void act.emptyTrash() }]);
+    } else if (kind === 'retracted') {
+      openPopupMenuAt(x, y, [{ label: 'Check the whole library for retractions', onClick: () => void act.checkRetractions(o.allDocs()) }]);
+    } else if (b.dataset.lmSmart) {
+      b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+    }
+  }
+  wireTreeKeys(root, act, (row) => {
+    const r = row.getBoundingClientRect();
+    openRowMenu(row, r.left + 16, r.bottom);
+  });
+  root.querySelectorAll<HTMLButtonElement>('[data-lm-scope]').forEach((b) => {
     b.addEventListener('keydown', (e) => {
       const id = b.dataset.lmCol;
       if (!id) return;

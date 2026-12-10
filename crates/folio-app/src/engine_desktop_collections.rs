@@ -14,6 +14,10 @@ pub struct LibraryModelState {
     pub memberships: Vec<(String, String)>,
     /// Two-way related pairs (doc_a < doc_b).
     pub relations: Vec<(String, String)>,
+    /// (mark, key) for every library mark that is on ("my-publication": a document id;
+    /// "not-duplicate": "a|b" with a < b).
+    #[serde(default)]
+    pub marks: Vec<(String, String)>,
 }
 
 /// A document in the trash and when it was deleted (milliseconds since the epoch).
@@ -23,11 +27,14 @@ pub struct TrashedDocument {
     pub deleted_at_ms: i64,
 }
 
-/// Wall time of a stored sortable HLC (0 when it cannot be read).
+/// Wall time of a stored sortable HLC. One that cannot be read counts as now, so a trash
+/// cut-off ("older than 30 days") never removes an item whose deletion time is unknown (the
+/// browser build reads it the same way).
 fn hlc_wall_ms(hlc: &str) -> i64 {
     folio_model::HlcTimestamp::parse(hlc)
         .map(|h| h.wall_ms as i64)
-        .unwrap_or(0)
+        .filter(|ms| *ms > 0)
+        .unwrap_or_else(now_ms)
 }
 
 impl StudioEngine {
@@ -36,7 +43,71 @@ impl StudioEngine {
             collections: self.store.list_collections(library_id)?,
             memberships: self.store.list_collection_memberships(library_id)?,
             relations: self.store.list_item_relations(library_id)?,
+            marks: self.store.list_library_marks(library_id)?,
         })
+    }
+
+    /// Puts a library mark on (`present`) or off keys: "my-publication" on document ids,
+    /// "not-duplicate" on pairs written "a|b" (either order). Each key is its own op, so marks
+    /// made on two devices at once all survive. Returns how many keys changed.
+    pub fn set_library_marks(
+        &mut self,
+        library_id: &str,
+        mark: &str,
+        keys: &[String],
+        present: bool,
+    ) -> Result<usize> {
+        let pair = match mark {
+            folio_model::LIBRARY_MARK_MY_PUBLICATION => false,
+            folio_model::LIBRARY_MARK_NOT_DUPLICATE => true,
+            other => {
+                return Err(AppError::InvalidInput(format!(
+                    "unknown library mark \"{other}\""
+                )));
+            }
+        };
+        let mut wanted: Vec<String> = Vec::new();
+        for raw in keys {
+            let key = if pair {
+                let Some((a, b)) = raw.split_once('|') else {
+                    return Err(AppError::InvalidInput(format!("\"{raw}\" is not a pair")));
+                };
+                let (a, b) = (a.trim(), b.trim());
+                if a.is_empty() || b.is_empty() || a == b || b.contains('|') {
+                    return Err(AppError::InvalidInput(format!("\"{raw}\" is not a pair")));
+                }
+                let (x, y) = if a <= b { (a, b) } else { (b, a) };
+                format!("{x}|{y}")
+            } else {
+                let k = raw.trim();
+                if k.is_empty() || k.contains('|') {
+                    return Err(AppError::InvalidInput("a record id is missing".into()));
+                }
+                k.to_string()
+            };
+            if !wanted.contains(&key) {
+                wanted.push(key);
+            }
+        }
+        let current: std::collections::HashSet<String> = self
+            .store
+            .list_library_marks(library_id)?
+            .into_iter()
+            .filter(|(m, _)| m == mark)
+            .map(|(_, k)| k)
+            .collect();
+        let ops: Vec<OpPayload> = wanted
+            .into_iter()
+            .filter(|k| current.contains(k) != present)
+            .map(|key| OpPayload::SetLibraryMark {
+                mark: mark.to_string(),
+                key,
+                present,
+            })
+            .collect();
+        let n = ops.len();
+        self.append_ops(library_id, ops)?;
+        Ok(n)
     }
 
     fn live_collection(&self, id: &str) -> Result<Collection> {
@@ -96,7 +167,7 @@ impl StudioEngine {
         let mut c = self.live_collection(id)?;
         c.name = name.to_string();
         c.modified_at_ms = now_ms();
-        self.write_collection(c)
+        self.write_collection(c.changing(&[Collection::FIELD_NAME]))
     }
 
     /// Moves a collection under `new_parent` (None = top level), optionally to a sibling position.
@@ -138,7 +209,7 @@ impl StudioEngine {
             c.sort_order = o;
         }
         c.modified_at_ms = now_ms();
-        self.write_collection(c)
+        self.write_collection(c.changing(&[Collection::FIELD_PARENT]))
     }
 
     /// Ids of `root` and every collection below it (live or trashed).
@@ -172,7 +243,7 @@ impl StudioEngine {
             }
             c.deleted_hlc = Some(self.clock.tick().to_sortable_string());
             c.modified_at_ms = now_ms();
-            self.write_collection(c)?;
+            self.write_collection(c.changing(&[Collection::FIELD_TRASH]))?;
             n += 1;
         }
         Ok(n)
@@ -185,20 +256,20 @@ impl StudioEngine {
             .get_collection(id)?
             .ok_or_else(|| AppError::NotFound(format!("collection {id}")))?;
         let mut ids = self.collection_subtree(&root.library_id, id)?;
-        let mut up = root.parent_id.clone();
-        let mut guard = 0;
+        // Parents come from the listing, where loops from concurrent moves are already cut.
+        let all = self.store.list_collections(&root.library_id)?;
+        let parent_of = |cid: &str| {
+            all.iter()
+                .find(|c| c.id == cid)
+                .and_then(|c| c.parent_id.clone())
+        };
+        let mut up = parent_of(id);
         while let Some(p) = up {
-            guard += 1;
-            if guard > 10_000 {
+            if ids.contains(&p) {
                 break;
             }
-            match self.store.get_collection(&p)? {
-                Some(pc) => {
-                    up = pc.parent_id.clone();
-                    ids.push(pc.id);
-                }
-                None => up = None,
-            }
+            up = parent_of(&p);
+            ids.push(p);
         }
         let mut n = 0;
         for cid in ids {
@@ -210,7 +281,7 @@ impl StudioEngine {
             }
             c.deleted_hlc = None;
             c.modified_at_ms = now_ms();
-            self.write_collection(c)?;
+            self.write_collection(c.changing(&[Collection::FIELD_TRASH]))?;
             n += 1;
         }
         Ok(n)
@@ -552,5 +623,178 @@ mod tests {
             ris.contains("TY  - BOOK") && ris.contains("AU  - Roe, Ann"),
             "{ris}"
         );
+    }
+
+    #[test]
+    fn exports_follow_edits_to_the_flat_fields() {
+        let (_d, mut e, lib) = engine();
+        let d = vanilla(&mut e, &lib, "Old title");
+        let csl = serde_json::json!({"type": "chapter", "title": "Old title",
+            "author": [{"family": "Doe", "given": "Jane"}],
+            "editor": [{"family": "Poe", "given": "Ed"}],
+            "issued": {"date-parts": [[2020, 6, 1]]}, "container-title": "The book",
+            "publisher": "Press", "page": "3-9"});
+        e.update_document_csl(&d, csl, "Doe, Jane", Some(2020), "The book")
+            .unwrap();
+        // The usual edit path (item pane, metadata lookup) changes the flat fields only.
+        let doc = e
+            .update_document_bibliographic_fields(
+                &d,
+                "Corrected title",
+                "Doe, Jane; Roe, Ann",
+                Some(2021),
+                "The book",
+                Some("10.1000/fixed".into()),
+                Some("doe2021".into()),
+                "",
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            doc.csl_json["title"], "Corrected title",
+            "item data patched"
+        );
+        assert_eq!(
+            doc.csl_json["editor"],
+            serde_json::json!([{"family": "Poe", "given": "Ed"}])
+        );
+        let bib = e.export_library_bibtex(&lib).unwrap();
+        for want in [
+            "@incollection{doe2021,",
+            "title = {Corrected title}",
+            "author = {Doe, Jane and Roe, Ann}",
+            "editor = {Poe, Ed}",
+            "booktitle = {The book}",
+            "publisher = {Press}",
+            "pages = {3--9}",
+            "doi = {10.1000/fixed}",
+            "year = {2021}",
+        ] {
+            assert!(bib.contains(want), "{want} missing in\n{bib}");
+        }
+        assert!(!bib.contains("Old title"), "{bib}");
+        let ris = e.export_library_ris(&lib).unwrap();
+        for want in [
+            "TY  - CHAP",
+            "TI  - Corrected title",
+            "A2  - Poe, Ed",
+            "DO  - 10.1000/fixed",
+            "PY  - 2021",
+        ] {
+            assert!(ris.contains(want), "{want} missing in\n{ris}");
+        }
+    }
+
+    #[test]
+    fn an_edited_book_exports_its_editors_and_book_fields() {
+        let (_d, mut e, lib) = engine();
+        let d = vanilla(&mut e, &lib, "Edited volume");
+        let csl = serde_json::json!({"type": "book", "title": "Edited volume",
+            "editor": [{"family": "Poe", "given": "Ed"}],
+            "translator": [{"family": "Tran", "given": "Sue"}],
+            "container-author": [{"family": "Roe", "given": "Ann"}],
+            "publisher": "Press", "publisher-place": "Oslo", "edition": "3",
+            "ISBN": "978-3-16-148410-0", "issued": {"date-parts": [[2018, 2]]}});
+        e.update_document_csl(&d, csl, "Poe, Ed", Some(2018), "Press")
+            .unwrap();
+        let bib = e.export_library_bibtex(&lib).unwrap();
+        for want in [
+            "@book{",
+            "editor = {Poe, Ed}",
+            "translator = {Tran, Sue}",
+            "bookauthor = {Roe, Ann}",
+            "publisher = {Press}",
+            "address = {Oslo}",
+            "edition = {3}",
+            "isbn = {978-3-16-148410-0}",
+            "date = {2018-02}",
+        ] {
+            assert!(bib.contains(want), "{want} missing in\n{bib}");
+        }
+        assert!(!bib.contains("  author = "), "no authors invented: {bib}");
+        let ris = e.export_library_ris(&lib).unwrap();
+        for want in [
+            "A2  - Poe, Ed",
+            "A4  - Tran, Sue",
+            "PB  - Press",
+            "CY  - Oslo",
+            "SN  - 978-3-16-148410-0",
+            "DA  - 2018-02",
+        ] {
+            assert!(ris.contains(want), "{want} missing in\n{ris}");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_deletion_time_is_never_old_enough_to_purge() {
+        let now = now_ms();
+        assert!(hlc_wall_ms("garbage") >= now);
+        assert!(hlc_wall_ms("") >= now);
+        let h = folio_model::HlcTimestamp::new(1_000, 0, "D").to_sortable_string();
+        assert_eq!(hlc_wall_ms(&h), 1_000);
+    }
+
+    #[test]
+    fn library_marks_round_trip_and_validate() {
+        let (_d, mut e, lib) = engine();
+        let pubs = folio_model::LIBRARY_MARK_MY_PUBLICATION;
+        let nd = folio_model::LIBRARY_MARK_NOT_DUPLICATE;
+        assert_eq!(
+            e.set_library_marks(&lib, pubs, &["d1".into(), "d1".into()], true)
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            e.set_library_marks(&lib, pubs, &["d1".into()], true)
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            e.set_library_marks(&lib, nd, &["b|a".into()], true)
+                .unwrap(),
+            1
+        );
+        assert!(
+            e.set_library_marks(&lib, nd, &["a|a".into()], true)
+                .is_err()
+        );
+        assert!(e.set_library_marks(&lib, nd, &["a".into()], true).is_err());
+        assert!(
+            e.set_library_marks(&lib, "other", &["a".into()], true)
+                .is_err()
+        );
+        let st = e.library_model_state(&lib).unwrap();
+        assert_eq!(
+            st.marks,
+            vec![
+                (pubs.to_string(), "d1".to_string()),
+                (nd.to_string(), "a|b".to_string())
+            ]
+        );
+        assert_eq!(
+            e.set_library_marks(&lib, nd, &["a|b".into()], false)
+                .unwrap(),
+            1
+        );
+        assert_eq!(e.library_model_state(&lib).unwrap().marks.len(), 1);
+    }
+
+    #[test]
+    fn a_rename_does_not_undo_a_trash_or_move() {
+        let (_d, mut e, lib) = engine();
+        let a = e.create_collection(&lib, None, "A").unwrap();
+        let p = e.create_collection(&lib, None, "P").unwrap();
+        // The rename op carries the record as it was before the move and trash.
+        let stale = e.store.get_collection(&a.id).unwrap().unwrap();
+        e.move_collection(&a.id, Some(&p.id), None).unwrap();
+        e.trash_collection(&a.id).unwrap();
+        let mut renamed = stale.changing(&[Collection::FIELD_NAME]);
+        renamed.name = "A renamed".into();
+        e.append_op(&lib, OpPayload::UpsertCollection(Box::new(renamed)))
+            .unwrap();
+        let c = e.store.get_collection(&a.id).unwrap().unwrap();
+        assert_eq!(c.name, "A renamed");
+        assert_eq!(c.parent_id.as_deref(), Some(p.id.as_str()));
+        assert!(c.deleted_hlc.is_some());
     }
 }

@@ -186,50 +186,15 @@ impl StudioEngine {
     }
 
     /// Exports all documents in `library_id` as standard RIS (`.ris`) text.
+    /// Every item type, creator role, full date and field of the structured item data is
+    /// written (the browser build writes the same records).
     pub fn export_library_ris(&self, library_id: &str) -> Result<String> {
-        let refs = self.collect_library_references(library_id)?;
-        Ok(folio_citations::export_ris(&refs))
-    }
-
-    pub(crate) fn collect_library_references(
-        &self,
-        library_id: &str,
-    ) -> Result<Vec<folio_citations::ScholarlyReference>> {
-        let page = self.query_library(&LibraryQuery {
-            library_id: library_id.into(),
-            limit: 100_000,
-            ..Default::default()
-        })?;
-        let mut refs = Vec::new();
-        for row in page.rows {
-            if let Ok(Some(doc)) = self.store.get_document(&row.id) {
-                refs.push(folio_citations::ScholarlyReference {
-                    citekey: doc.citekey.unwrap_or(doc.id),
-                    entry_type: "article".into(),
-                    title: doc.title,
-                    authors: doc
-                        .authors_display
-                        .split(';')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect(),
-                    year: doc.year,
-                    venue: doc.venue,
-                    doi: doc.doi,
-                    arxiv_id: doc.arxiv_id,
-                    abstract_text: if doc.abstract_text.is_empty() {
-                        None
-                    } else {
-                        Some(doc.abstract_text)
-                    },
-                    ..Default::default()
-                });
-                if let Some(r) = refs.last_mut() {
-                    folio_citations::apply_csl_json(r, &doc.csl_json);
-                }
-            }
-        }
-        Ok(refs)
+        let items = self.library_export_items(library_id)?;
+        Ok(items
+            .iter()
+            .map(|(_, item, kw)| folio_citations::csl_to_ris(item, kw))
+            .collect::<Vec<_>>()
+            .join("\n\n"))
     }
 
     /// Audits `library_id` for exact (BLAKE3 / DOI / normalized title) and near (64-bit SimHash

@@ -113,6 +113,22 @@ pub(crate) fn set_item_relation(
         .map_err(|e| e.to_string())
 }
 
+/// Puts a library mark ("my-publication" on document ids, "not-duplicate" on "a|b" pairs) on
+/// or off. Returns how many keys changed.
+#[tauri::command]
+pub(crate) fn set_library_marks(
+    state: State<'_, AppState>,
+    library_id: String,
+    mark: String,
+    keys: Vec<String>,
+    present: bool,
+) -> Result<usize, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .set_library_marks(&library_id, &mark, &keys, present)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub(crate) fn list_trashed_documents(
     state: State<'_, AppState>,

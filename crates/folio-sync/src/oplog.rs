@@ -267,6 +267,22 @@ pub fn replay_ops_into_store(
             *passes >= SYNC_HOLD_MAX_PASSES || now - *first >= SYNC_HOLD_MAX_MS
         })
     };
+    // How far each device's core log has been read (stored watermark, or this pass's newest
+    // op): a purge from that device can wait for its soft delete only while the core log is
+    // behind the purge.
+    let mut core_read: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for (dev, _) in logs.iter().take(core_count) {
+        core_read.insert(dev.clone(), store.get_sync_watermark(dev)?.1);
+    }
+    for (idx, op) in &all_ops {
+        if *idx < core_count {
+            let h = op.hlc.to_sortable_string();
+            let slot = core_read.entry(logs[*idx].0.clone()).or_default();
+            if h > *slot {
+                *slot = h;
+            }
+        }
+    }
     let mut held: std::collections::HashSet<usize> = std::collections::HashSet::new();
     let mut applied_upto: std::collections::HashMap<usize, String> =
         std::collections::HashMap::new();
@@ -278,13 +294,18 @@ pub fn replay_ops_into_store(
         if held.contains(idx) {
             continue;
         }
-        if *idx >= core_count && !ext_op_ready(store, op)? {
-            if expired(*idx) {
+        if *idx >= core_count && !ext_op_ready(store, op, &core_read)? {
+            // A purge that waited long enough still applies: its tombstone keeps an older copy
+            // from coming back, and a record restored here is kept (see purge_applies).
+            let purge = matches!(op.payload, OpPayload::PurgeDocument { .. });
+            if expired(*idx) && !purge {
                 skipped += 1;
                 continue;
             }
-            held.insert(*idx);
-            continue;
+            if !expired(*idx) {
+                held.insert(*idx);
+                continue;
+            }
         }
         clock.observe(&op.hlc);
         let hlc = op.hlc.to_sortable_string();
@@ -342,16 +363,50 @@ pub fn replay_ops_into_store(
 }
 
 /// Whether an extension op's document is already here (see the hold-back in replay).
-fn ext_op_ready(store: &StudioStore, op: &OpLogEntry) -> Result<bool> {
+fn ext_op_ready(
+    store: &StudioStore,
+    op: &OpLogEntry,
+    core_read: &std::collections::HashMap<String, String>,
+) -> Result<bool> {
     // A tag removal needs no document: it is recorded in the tag clock either way, so a later
     // (older) AddTag for that document can't bring the tag back.
     let doc = match &op.payload {
         OpPayload::UpsertInkNotebook(nb) => nb.attached_doc_id.as_deref(),
+        OpPayload::PurgeDocument { doc_id } => return purge_ready(store, op, doc_id, core_read),
         _ => None,
     };
     Ok(match doc {
         Some(id) => store.get_document(id)?.is_some(),
         None => true,
+    })
+}
+
+/// A purge ("Delete permanently") waits while the purging device's core log, which holds the
+/// record and its move to the trash, is still behind the purge here: the record is missing, or
+/// it is live and has not changed since before the purge. Once that log has caught up (or the
+/// record is trashed, already purged, or changed after the purge) it is applied.
+fn purge_ready(
+    store: &StudioStore,
+    op: &OpLogEntry,
+    doc_id: &str,
+    core_read: &std::collections::HashMap<String, String>,
+) -> Result<bool> {
+    let hlc = op.hlc.to_sortable_string();
+    if store.document_purge_hlc(doc_id)?.is_some() {
+        return Ok(true);
+    }
+    let caught_up = core_read
+        .get(&op.hlc.device_id)
+        .is_some_and(|read| *read > hlc);
+    if caught_up {
+        return Ok(true);
+    }
+    Ok(match store.get_document(doc_id)? {
+        None => false,
+        Some(d) if d.deleted_hlc.is_some() => true,
+        Some(_) => store
+            .document_change_hlc(doc_id)?
+            .is_some_and(|changed| changed > hlc),
     })
 }
 
@@ -369,9 +424,24 @@ fn is_check_violation(e: &SyncError) -> bool {
 
 pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
     match &op.payload {
-        OpPayload::UpsertDocument(doc) => store.upsert_document(doc)?,
+        OpPayload::UpsertDocument(doc) => {
+            // A record deleted for good after this change stays deleted.
+            let hlc = op.hlc.to_sortable_string();
+            if store
+                .document_purge_hlc(&doc.id)?
+                .is_some_and(|purged| purged > hlc)
+            {
+                return Ok(());
+            }
+            store.upsert_document(doc)?;
+            store.record_document_change(&doc.id, &hlc)?;
+        }
         OpPayload::SoftDeleteDocument { doc_id } => {
-            store.soft_delete_document(doc_id, &op.hlc.to_sortable_string())?;
+            let hlc = op.hlc.to_sortable_string();
+            store.soft_delete_document(doc_id, &hlc)?;
+            if store.get_document(doc_id)?.is_some() {
+                store.record_document_change(doc_id, &hlc)?;
+            }
         }
         OpPayload::AddTag {
             doc_id,
@@ -418,6 +488,15 @@ pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
         | OpPayload::PurgeDocument { .. }
         | OpPayload::PurgeCollection { .. } => {
             store.apply_library_model_op(&op.payload, &op.hlc.to_sortable_string())?;
+        }
+        OpPayload::SetLibraryMark { mark, key, present } => {
+            store.apply_library_mark(
+                &op.library_id,
+                mark,
+                key,
+                *present,
+                &op.hlc.to_sortable_string(),
+            )?;
         }
         OpPayload::UpsertAttachment(_) | OpPayload::PurgeAttachment { .. } => {
             store.apply_attachment_op(&op.payload, &op.hlc.to_sortable_string())?;

@@ -1,5 +1,6 @@
-// Structured item data in CSL-JSON: item types with their own field sets, creators with roles
-// (author, editor, translator, series editor, contributor, reviewed author), full dates as
+// Structured item data in CSL-JSON: item types with their own field sets, creators with every
+// CSL 1.0.2 name role (author, book author, editor, series editor, translator, director,
+// interviewer, recipient, composer, illustrator…), full dates as
 // EDTF-style strings, and the extra Zotero-style fields (URL, accessed, ISSN, language, edition,
 // place, series, short title, journal abbreviation, archive, call number, rights, extra).
 //
@@ -12,7 +13,39 @@ import type { DocExtraUserMeta } from './qiqqa_doc_extra';
 
 export type CslName = { family?: string; given?: string; literal?: string };
 
-export type CreatorRole = 'author' | 'editor' | 'translator' | 'collection-editor' | 'contributor' | 'reviewed-author';
+/**
+ * The CSL 1.0.2 name variables. Zotero's creator types map onto these (its "book author" is
+ * `container-author`; its "inventor", "cartographer", "programmer", "artist", "podcaster",
+ * "presenter", "sponsor" and "cosponsor" are CSL `author`, so they are entered as authors).
+ */
+export type CreatorRole =
+  | 'author'
+  | 'container-author'
+  | 'editor'
+  | 'collection-editor'
+  | 'editorial-director'
+  | 'editor-translator'
+  | 'translator'
+  | 'contributor'
+  | 'reviewed-author'
+  | 'original-author'
+  | 'director'
+  | 'producer'
+  | 'executive-producer'
+  | 'script-writer'
+  | 'series-creator'
+  | 'host'
+  | 'guest'
+  | 'narrator'
+  | 'performer'
+  | 'composer'
+  | 'illustrator'
+  | 'interviewer'
+  | 'recipient'
+  | 'chair'
+  | 'compiler'
+  | 'curator'
+  | 'organizer';
 
 export interface Creator {
   family: string;
@@ -39,14 +72,41 @@ export interface CslItem {
   [key: string]: unknown;
 }
 
+/** Every role, in display order (the desktop exporter, folio-citations csl_export.rs, keeps the same list). */
 export const CREATOR_ROLES: { id: CreatorRole; label: string }[] = [
   { id: 'author', label: 'Author' },
+  { id: 'container-author', label: 'Book author' },
   { id: 'editor', label: 'Editor' },
   { id: 'translator', label: 'Translator' },
   { id: 'collection-editor', label: 'Series editor' },
   { id: 'contributor', label: 'Contributor' },
   { id: 'reviewed-author', label: 'Reviewed author' },
+  { id: 'editorial-director', label: 'Editorial director' },
+  { id: 'editor-translator', label: 'Editor and translator' },
+  { id: 'original-author', label: 'Original author' },
+  { id: 'director', label: 'Director' },
+  { id: 'producer', label: 'Producer' },
+  { id: 'executive-producer', label: 'Executive producer' },
+  { id: 'script-writer', label: 'Scriptwriter' },
+  { id: 'series-creator', label: 'Series creator' },
+  { id: 'host', label: 'Host' },
+  { id: 'guest', label: 'Guest' },
+  { id: 'narrator', label: 'Narrator' },
+  { id: 'performer', label: 'Performer' },
+  { id: 'composer', label: 'Composer' },
+  { id: 'illustrator', label: 'Illustrator' },
+  { id: 'interviewer', label: 'Interviewer' },
+  { id: 'recipient', label: 'Recipient' },
+  { id: 'chair', label: 'Chair' },
+  { id: 'compiler', label: 'Compiler' },
+  { id: 'curator', label: 'Curator' },
+  { id: 'organizer', label: 'Organizer' },
 ];
+
+/** True for a CSL name variable the app knows. */
+export function isCreatorRole(v: unknown): v is CreatorRole {
+  return typeof v === 'string' && ROLE_IDS.has(v);
+}
 
 const ROLE_IDS = new Set<string>(CREATOR_ROLES.map((r) => r.id));
 
@@ -368,7 +428,7 @@ const normName = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
  */
 function reconcileItem(item: CslItem, doc: DocRecord, extra?: DocExtraUserMeta | null): CslItem {
   let next: CslItem = { ...item };
-  if (doc.title && fieldText(next, 'title') !== doc.title) next.title = doc.title;
+  if (doc.title && stripNocase(fieldText(next, 'title')) !== doc.title) next.title = doc.title;
   const creators = creatorsOf(next);
   const shown = creatorsDisplay(creators);
   const display = /^unknown author$/i.test(doc.authors_display.trim()) ? '' : doc.authors_display;
@@ -391,6 +451,15 @@ function reconcileItem(item: CslItem, doc: DocRecord, extra?: DocExtraUserMeta |
     }
   }
   return next;
+}
+
+/** CSL case protection: text inside stays as written when a style changes title case. */
+export const NOCASE_OPEN = '<span class="nocase">';
+export const NOCASE_CLOSE = '</span>';
+
+/** Plain text of a title with CSL case-protection markup (`<span class="nocase">DNA</span>` → `DNA`). */
+export function stripNocase(s: string): string {
+  return s.split(NOCASE_OPEN).join('').split(NOCASE_CLOSE).join('');
 }
 
 /** A text field's value ("" when absent). */
@@ -424,7 +493,7 @@ export function withItemType(item: CslItem, type: string): CslItem {
 export function displayFieldsOf(item: CslItem): { title: string; authors_display: string; year: number | null; venue: string; doi: string | null } {
   const venue = fieldText(item, 'container-title') || fieldText(item, 'publisher') || '';
   return {
-    title: fieldText(item, 'title'),
+    title: stripNocase(fieldText(item, 'title')),
     authors_display: creatorsDisplay(creatorsOf(item)),
     year: yearOfItemDate(item.issued),
     venue,

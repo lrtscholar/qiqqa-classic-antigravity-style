@@ -89,9 +89,12 @@ fn csl_text(v: &serde_json::Value) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-/// Overlays a record's structured item data (`csl_json`, as the item editor and imports store
-/// it) on a reference built from the record's flat fields. Fields the item lacks keep their
-/// flat value; an empty or non-object `csl` changes nothing.
+/// Fills a reference built from a record's flat fields from its structured item data
+/// (`csl_json`). The flat title, authors, year, venue and DOI win when they are set (other parts
+/// of the app edit them directly, so the item data can be older); the item fills the ones that
+/// are empty and the fields the flat record lacks. An empty or non-object `csl` changes
+/// nothing. Exports use [`csl_item_for_record`] and [`csl_to_bibtex`]/[`csl_to_ris`], which keep
+/// every creator role and field.
 pub fn apply_csl_json(r: &mut ScholarlyReference, csl: &serde_json::Value) {
     let Some(obj) = csl.as_object() else { return };
     if obj.is_empty() {
@@ -100,10 +103,16 @@ pub fn apply_csl_json(r: &mut ScholarlyReference, csl: &serde_json::Value) {
     if let Some(t) = obj.get("type").and_then(|t| t.as_str()) {
         r.entry_type = bibtex_type_for_csl(t).into();
     }
-    if let Some(t) = obj.get("title").and_then(csl_text) {
-        r.title = t;
+    if let Some(t) = obj.get("title").and_then(csl_text)
+        && r.title.trim().is_empty()
+    {
+        r.title = strip_nocase(&t);
     }
-    if let Some(list) = obj.get("author").and_then(|a| a.as_array()) {
+    if let Some(list) = obj
+        .get("author")
+        .and_then(|a| a.as_array())
+        .filter(|_| r.authors.is_empty())
+    {
         let names: Vec<String> = list
             .iter()
             .filter_map(|a| {
@@ -130,21 +139,28 @@ pub fn apply_csl_json(r: &mut ScholarlyReference, csl: &serde_json::Value) {
                 .or_else(|| y.as_str().and_then(|s| s.trim().parse().ok()))
         })
         .filter(|y| (1..=9999).contains(y))
+        && r.year.is_none()
     {
         r.year = Some(y as i32);
     }
-    if let Some(v) = obj.get("container-title").and_then(csl_text) {
+    if let Some(v) = obj.get("container-title").and_then(csl_text)
+        && r.venue.trim().is_empty()
+    {
         r.venue = v;
     }
     let opt = |key: &str, slot: &mut Option<String>| {
-        if let Some(v) = obj.get(key).and_then(csl_text) {
+        if let Some(v) = obj.get(key).and_then(csl_text)
+            && slot.as_deref().is_none_or(|s| s.trim().is_empty())
+        {
             *slot = Some(v);
         }
     };
     opt("volume", &mut r.volume);
     opt("issue", &mut r.issue);
     opt("page", &mut r.pages);
-    opt("DOI", &mut r.doi);
+    if r.doi.as_deref().is_none_or(|d| d.trim().is_empty()) {
+        opt("DOI", &mut r.doi);
+    }
     opt("URL", &mut r.url);
     opt("abstract", &mut r.abstract_text);
 }
@@ -304,18 +320,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn structured_item_data_overrides_flat_fields_in_exports() {
+    fn flat_fields_win_and_item_data_fills_the_rest() {
+        let mut edited = ScholarlyReference {
+            title: "Corrected title".into(),
+            authors: vec!["Flat, Author".into()],
+            year: Some(1999),
+            venue: "Flat venue".into(),
+            doi: Some("10.1/flat".into()),
+            ..Default::default()
+        };
+        apply_csl_json(
+            &mut edited,
+            &serde_json::json!({"type": "article-journal", "title": "Stale title",
+                "author": [{"family": "Stale"}], "issued": {"date-parts": [[1990]]},
+                "container-title": "Stale venue", "DOI": "10.1/stale", "volume": "3"}),
+        );
+        assert_eq!(edited.title, "Corrected title");
+        assert_eq!(edited.authors, vec!["Flat, Author".to_string()]);
+        assert_eq!(edited.year, Some(1999));
+        assert_eq!(edited.venue, "Flat venue");
+        assert_eq!(edited.doi.as_deref(), Some("10.1/flat"));
+        assert_eq!(edited.volume.as_deref(), Some("3"));
+    }
+
+    #[test]
+    fn structured_item_data_fills_empty_flat_fields_in_exports() {
         let mut r = ScholarlyReference {
             citekey: "k".into(),
             entry_type: "article".into(),
-            title: "Flat title".into(),
-            authors: vec!["Flat Author".into()],
-            year: Some(1999),
-            venue: "Flat venue".into(),
             ..Default::default()
         };
         apply_csl_json(&mut r, &serde_json::json!({}));
-        assert_eq!(r.title, "Flat title");
+        assert_eq!(r.title, "");
         apply_csl_json(
             &mut r,
             &serde_json::json!({

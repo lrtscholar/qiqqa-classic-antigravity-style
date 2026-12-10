@@ -89,3 +89,28 @@ export async function checkCitedRetractions(doi: string | null | undefined, deps
   }
   return { cited: ids.length, withDoi: withDoi.length, checked: res.checked, flagged, notInCrossref: res.notInCrossref.length, failed: res.failed.length, problem: null };
 }
+
+/**
+ * The words for a cited-works report: what was checked (only works Crossref answered for count
+ * as checked), and an all-clear sentence only when every work with a DOI was checked and none is
+ * flagged. Null `allClear` when there is nothing to say (flags are listed instead, or some works
+ * could not be checked).
+ */
+export function citedReportSummary(rep: CitedRetractionReport): { intro: string; allClear: string | null } {
+  const extras = [
+    rep.notInCrossref ? `${rep.notInCrossref} ${rep.notInCrossref === 1 ? 'is' : 'are'} not in Crossref` : '',
+    rep.failed ? `${rep.failed} could not be checked` : '',
+  ].filter(Boolean);
+  const intro =
+    rep.checked === 0
+      ? `${rep.cited} references, ${rep.withDoi} with a DOI. None of them could be checked with Crossref${extras.length ? ` (${extras.join(', ')})` : ''}.`
+      : `${rep.cited} references, ${rep.withDoi} with a DOI. ${rep.checked} ${rep.checked === 1 ? 'was' : 'were'} checked with Crossref (which includes Retraction Watch data)${extras.length ? `; ${extras.join(', ')}` : ''}.`;
+  let allClear: string | null = null;
+  if (!rep.flagged.length && rep.checked > 0) {
+    allClear = rep.failed
+      ? `None of the ${rep.checked} checked works is retracted or under an expression of concern, but ${rep.failed} could not be checked, so try again later for those.`
+      : 'None of the checked works is retracted or under an expression of concern.';
+  }
+  return { intro, allClear };
+}
+

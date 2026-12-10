@@ -194,3 +194,5 @@ mod tests;
 mod tests_ext;
 #[cfg(test)]
 mod tests_op_skip;
+#[cfg(test)]
+mod tests_purge;

@@ -190,6 +190,16 @@ impl StudioEngine {
         if let Some(bib) = bibtex_raw.map(str::trim).filter(|b| !b.is_empty()) {
             doc.bibtex_raw = bib.to_string();
         }
+        // Stored item data follows the edit, so exports, citations and other devices see the
+        // corrected title, authors, year, venue and DOI.
+        if doc
+            .csl_json
+            .get("type")
+            .and_then(|t| t.as_str())
+            .is_some_and(|t| !t.is_empty())
+        {
+            doc.csl_json = csl_item_for_doc(&doc);
+        }
         doc.modified_at_ms = now_ms();
         self.store.upsert_document(&doc)?;
         let _ = self.index_document_for_search(&doc, &doc.abstract_text);
@@ -743,38 +753,56 @@ impl StudioEngine {
         Ok(doc)
     }
 
-    /// Exports all documents in `library_id` as a clean BibTeX/BibLaTeX bibliography string.
+    /// Exports all documents in `library_id` as BibTeX/BibLaTeX: every item type, creator role,
+    /// full date and field of the structured item data, with the flat fields winning where they
+    /// were edited since (the browser build writes the same entries).
     pub fn export_library_bibtex(&self, library_id: &str) -> Result<String> {
+        let items = self.library_export_items(library_id)?;
+        Ok(items
+            .iter()
+            .map(|(key, item, kw)| folio_citations::csl_to_bibtex(item, key, kw))
+            .collect::<Vec<_>>()
+            .join("\n\n"))
+    }
+
+    /// (citekey, CSL item, manual tags) for every live document of a library, in library order.
+    pub(crate) fn library_export_items(
+        &self,
+        library_id: &str,
+    ) -> Result<Vec<(String, serde_json::Value, Vec<String>)>> {
         let page = self.query_library(&LibraryQuery {
             library_id: library_id.into(),
             limit: 100_000,
             ..Default::default()
         })?;
-        let mut refs = Vec::new();
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for row in page.rows {
-            if let Ok(Some(doc)) = self.store.get_document(&row.id) {
-                refs.push(folio_citations::ScholarlyReference {
-                    citekey: doc.citekey.unwrap_or(doc.id),
-                    entry_type: "article".into(),
-                    title: doc.title,
-                    authors: doc
-                        .authors_display
-                        .split(';')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect(),
-                    year: doc.year,
-                    venue: doc.venue,
-                    doi: doc.doi,
-                    arxiv_id: doc.arxiv_id,
-                    ..Default::default()
-                });
-                if let Some(r) = refs.last_mut() {
-                    folio_citations::apply_csl_json(r, &doc.csl_json);
-                }
+            let Ok(Some(doc)) = self.store.get_document(&row.id) else {
+                continue;
+            };
+            let item = csl_item_for_doc(&doc);
+            let mut key = doc
+                .citekey
+                .clone()
+                .filter(|k| !k.trim().is_empty())
+                .unwrap_or_else(|| doc.id.clone());
+            // Two records with one key would make the second unreachable in a .bib file.
+            if !seen.insert(key.clone()) {
+                key = format!("{key}-{}", &doc.id[..doc.id.len().min(8)]);
+                seen.insert(key.clone());
             }
+            let keywords: Vec<String> = self
+                .store
+                .list_document_tags(&doc.id)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(_, kind, _)| *kind == TagKind::Manual)
+                .map(|(n, _, _)| n)
+                .collect();
+            out.push((key, item, keywords));
         }
-        Ok(export_bibtex(&refs))
+        Ok(out)
     }
 
     /// Compiles a Typst manuscript directly in-process (pure Rust `typst` v0.15) using the
@@ -851,4 +879,20 @@ impl StudioEngine {
             &pack,
         )?)
     }
+}
+
+/// A document's item data for export and citation: its stored CSL item brought in step with
+/// its flat fields (which win where they differ), or one built from the flat fields.
+pub(crate) fn csl_item_for_doc(doc: &Document) -> serde_json::Value {
+    folio_citations::csl_item_for_record(
+        &doc.csl_json,
+        &folio_citations::FlatRecord {
+            title: &doc.title,
+            authors_display: &doc.authors_display,
+            year: doc.year,
+            venue: &doc.venue,
+            doi: doc.doi.as_deref(),
+            abstract_text: &doc.abstract_text,
+        },
+    )
 }

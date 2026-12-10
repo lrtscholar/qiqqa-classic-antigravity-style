@@ -11,7 +11,6 @@ pub mod connector_hub;
 pub mod connector_snapshot;
 mod engine_attachments;
 mod engine_desktop_collections;
-pub mod local_api;
 mod engine_desktop_docs;
 mod engine_desktop_ink;
 mod engine_desktop_library;
@@ -21,6 +20,7 @@ mod engine_ingest_search;
 mod engine_io_sync;
 mod engine_research;
 mod engine_suites;
+pub mod local_api;
 pub use engine_attachments::{
     AttachmentIndex, AttachmentView, DocFileStats, IntegrityItem, IntegrityReport, OrphanBlob,
 };
@@ -392,6 +392,23 @@ impl StudioEngine {
                 OpPayload::UpsertAttachment(_) | OpPayload::PurgeAttachment { .. } => self
                     .store
                     .apply_attachment_op(&e.payload, &e.hlc.to_sortable_string())?,
+                OpPayload::SetLibraryMark { mark, key, present } => {
+                    self.store.apply_library_mark(
+                        &e.library_id,
+                        mark,
+                        key,
+                        *present,
+                        &e.hlc.to_sortable_string(),
+                    )?;
+                }
+                // The record's change clock decides whether a purge from another device
+                // still applies here (a restore or edit after it keeps the record).
+                OpPayload::UpsertDocument(doc) => self
+                    .store
+                    .record_document_change(&doc.id, &e.hlc.to_sortable_string())?,
+                OpPayload::SoftDeleteDocument { doc_id } => self
+                    .store
+                    .record_document_change(doc_id, &e.hlc.to_sortable_string())?,
                 _ => {}
             }
         }

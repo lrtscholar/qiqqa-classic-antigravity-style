@@ -3,8 +3,15 @@
 //   duplicate check pairs them. The Duplicate items view, the duplicate audit and duplicate
 //   checks when the browser extension saves respect them.
 // - "My publications": records the user authored (Zotero's My Publications view).
+//
+// Desktop vault library: each mark is its own synced op (last writer wins per record or pair,
+// so marks made on two devices at once all survive); the in-memory copy is loaded with the
+// library model (library_collections.ts). Browser build and the sample library: kept in local
+// storage under the keys below. Marks a vault library still has in local storage from older
+// builds are moved into the vault once.
 
-import { asRecord, loadLocalJson, onLocalStoreChange, saveLocalJson } from './local_store';
+import { desktopStep } from './bridge';
+import { asRecord, loadLocalJson, onLocalStoreChange, removeLocal, saveLocalJson } from './local_store';
 
 const NOT_DUP_KEY = 'folio_not_duplicates_v1';
 export const NOT_DUPLICATES_KEY = NOT_DUP_KEY;
@@ -24,10 +31,83 @@ const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 let notDup: { pairs: Set<string>; ids: Set<string> } | null = null;
 let myPubs: Set<string> | null = null;
 
+/** Mark names in the vault (folio-model LIBRARY_MARK_*). */
+export const MARK_MY_PUBLICATION = 'my-publication';
+export const MARK_NOT_DUPLICATE = 'not-duplicate';
+
+/** The vault library whose marks are loaded (null: marks live in local storage). */
+let native: { libraryId: string; pairs: Set<string>; pubs: Set<string>; report: (m: string) => void } | null = null;
+const markListeners = new Set<() => void>();
+
+/** Called after any change to the marks (here, from a vault reload or from local storage). */
+export function onLibraryMarksChange(cb: () => void): () => void {
+  markListeners.add(cb);
+  return () => markListeners.delete(cb);
+}
+
+function marksChanged(): void {
+  for (const cb of markListeners) cb();
+}
+
 onLocalStoreChange((key) => {
   if (key === NOT_DUP_KEY) notDup = null;
   if (key === MY_PUBS_KEY) myPubs = null;
+  if (!native && (key === NOT_DUP_KEY || key === MY_PUBS_KEY)) marksChanged();
 });
+
+/**
+ * Makes the marks of a vault library current (`libraryId` null: back to local storage). Marks
+ * this window still holds in local storage are moved into the vault first, then cleared there.
+ */
+export async function adoptNativeMarks(libraryId: string | null, marks: [string, string][], report: (m: string) => void): Promise<void> {
+  notDup = null;
+  myPubs = null;
+  if (libraryId === null) {
+    native = null;
+    marksChanged();
+    return;
+  }
+  const pairs = new Set(marks.filter(([m]) => m === MARK_NOT_DUPLICATE).map(([, k]) => k));
+  const pubs = new Set(marks.filter(([m]) => m === MARK_MY_PUBLICATION).map(([, k]) => k));
+  native = { libraryId, pairs, pubs, report };
+  const oldPairs = localPairs().filter((k) => !pairs.has(k));
+  const oldPubs = localPubs().filter((k) => !pubs.has(k));
+  let moved = true;
+  if (oldPairs.length) moved = (await sendMarks(MARK_NOT_DUPLICATE, oldPairs, true)) && moved;
+  if (oldPubs.length) moved = (await sendMarks(MARK_MY_PUBLICATION, oldPubs, true)) && moved;
+  if (moved) {
+    // Moved (or nothing to move): the vault holds them now, so a later removal is not undone.
+    if (localPairs().length) removeLocal(NOT_DUP_KEY, 'the "not duplicates" list');
+    if (localPubs().length) removeLocal(MY_PUBS_KEY, 'the My publications list');
+  }
+  marksChanged();
+}
+
+function localPairs(): string[] {
+  return loadLocalJson(NOT_DUP_KEY, 'the "not duplicates" list', validateNotDup, () => ({ pairs: [] })).pairs;
+}
+
+function localPubs(): string[] {
+  return loadLocalJson(MY_PUBS_KEY, 'the My publications list', validateMyPubs, () => ({ ids: [] })).ids;
+}
+
+/** Applies a change to the vault copy now and sends it; a failure is reported and undone here. */
+async function sendMarks(mark: string, keys: string[], present: boolean): Promise<boolean> {
+  const n = native;
+  if (!n || !keys.length) return true;
+  const set = mark === MARK_NOT_DUPLICATE ? n.pairs : n.pubs;
+  const before = keys.map((k) => set.has(k));
+  for (const k of keys) {
+    if (present) set.add(k);
+    else set.delete(k);
+  }
+  const r = await desktopStep<number>('set_library_marks', { libraryId: n.libraryId, mark, keys, present }, present ? 'save the mark' : 'remove the mark', n.report);
+  if (!r.ok && native === n) {
+    keys.forEach((k, i) => (before[i] ? set.add(k) : set.delete(k)));
+    marksChanged();
+  }
+  return r.ok;
+}
 
 function validateNotDup(v: unknown): NotDupStore | null {
   const o = asRecord(v);
@@ -42,6 +122,11 @@ function validateMyPubs(v: unknown): MyPubsStore | null {
 }
 
 function loadNotDup(): { pairs: Set<string>; ids: Set<string> } {
+  if (native) {
+    const ids = new Set<string>();
+    for (const p of native.pairs) for (const id of p.split('|')) ids.add(id);
+    return { pairs: native.pairs, ids };
+  }
   if (!notDup) {
     const s = loadLocalJson(NOT_DUP_KEY, 'the "not duplicates" list', validateNotDup, () => ({ pairs: [] }));
     const pairs = new Set(s.pairs);
@@ -82,24 +167,35 @@ export function notDuplicatesOf(id: string): string[] {
 export function markNotDuplicates(ids: string[]): number {
   const uniq = [...new Set(ids.filter(Boolean))];
   const pairs = new Set(loadNotDup().pairs);
-  let n = 0;
+  const added: string[] = [];
   for (let i = 0; i < uniq.length; i++) {
     for (let j = i + 1; j < uniq.length; j++) {
       const k = pairKey(uniq[i], uniq[j]);
       if (!pairs.has(k)) {
         pairs.add(k);
-        n++;
+        added.push(k);
       }
     }
   }
-  if (n && !saveNotDup(pairs)) return 0;
-  return n;
+  if (!added.length) return 0;
+  if (native) {
+    void sendMarks(MARK_NOT_DUPLICATE, added, true);
+    marksChanged();
+    return added.length;
+  }
+  if (!saveNotDup(pairs)) return 0;
+  return added.length;
 }
 
 /** Takes the "not duplicates" mark off the pair. */
 export function unmarkNotDuplicates(a: string, b: string): boolean {
   const pairs = new Set(loadNotDup().pairs);
   if (!pairs.delete(pairKey(a, b))) return false;
+  if (native) {
+    void sendMarks(MARK_NOT_DUPLICATE, [pairKey(a, b)], false);
+    marksChanged();
+    return true;
+  }
   return saveNotDup(pairs);
 }
 
@@ -113,6 +209,7 @@ export function withoutNotDuplicates<P extends { primary_id: string; duplicate_i
 // ---------------------------------------------------------------------------- my publications
 
 function loadMyPubs(): Set<string> {
+  if (native) return native.pubs;
   myPubs ??= new Set(loadLocalJson(MY_PUBS_KEY, 'the My publications list', validateMyPubs, () => ({ ids: [] })).ids);
   return myPubs;
 }
@@ -127,6 +224,15 @@ export function myPublicationIds(): Set<string> {
 
 /** Adds the records to (or removes them from) My publications. Returns false when not saved. */
 export function setMyPublication(ids: string[], on: boolean): boolean {
+  if (native) {
+    const cur = native.pubs;
+    const keys = [...new Set(ids.filter(Boolean))].filter((id) => cur.has(id) !== on);
+    if (keys.length) {
+      void sendMarks(MARK_MY_PUBLICATION, keys, on);
+      marksChanged();
+    }
+    return true;
+  }
   const next = new Set(loadMyPubs());
   for (const id of ids) {
     if (on) next.add(id);
@@ -140,6 +246,7 @@ export function setMyPublication(ids: string[], on: boolean): boolean {
 export function resetLibraryMarksForTests(): void {
   notDup = null;
   myPubs = null;
+  native = null;
 }
 
 // ---------------------------------------------------------------------------- recently read

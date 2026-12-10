@@ -58,8 +58,24 @@ test('collection tree: nesting, expansion, descendants and cycle refusal', () =>
   assert.equal(lc.wouldCycle(list, 'a', 'a'), true);
   assert.equal(lc.wouldCycle(list, 'a1', 'b'), false);
   // A parent loop in synced data still shows every collection.
-  const loop = lc.buildCollectionTree([col('x', 'y'), col('y', 'x')], new Set());
+  const loop = lc.buildCollectionTree([col('x', 'y'), col('y', 'x')], new Set(['x', 'y']));
   assert.equal(loop.length, 2);
+});
+
+test('a parent loop from concurrent moves is cut in one place for the tree, descendants and trash', () => {
+  // y moved under x last, so y loses its move and goes to the top; x stays under y.
+  const x = { ...col('x', 'y'), modified_at_ms: 5 };
+  const y = { ...col('y', 'x'), modified_at_ms: 9 };
+  const z = col('z', 'x');
+  for (const list of [[x, y, z], [z, y, x]]) {
+    const rows = lc.buildCollectionTree(list, new Set(['x', 'y']));
+    assert.deepEqual(rows.map((r) => [r.collection.id, r.depth]), [['y', 0], ['x', 1], ['z', 2]]);
+    assert.deepEqual(lc.descendantIds(list, 'x').sort(), ['x', 'z'], 'trashing x leaves y alone');
+    assert.deepEqual(lc.descendantIds(list, 'y').sort(), ['x', 'y', 'z']);
+    assert.equal(lc.effectiveParents(list).get('y'), null);
+  }
+  // Equal times: the larger id goes to the top, on every device.
+  assert.equal(lc.effectiveParents([col('a', 'b'), col('b', 'a')]).get('b'), null);
 });
 
 test('HLC wall time is read as hex milliseconds', () => {

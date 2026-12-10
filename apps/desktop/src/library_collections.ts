@@ -10,6 +10,7 @@
 // reported through the reporter set with configureLibraryModel().
 
 import { desktopStep, invokeDesktop } from './bridge';
+import { adoptNativeMarks } from './library_marks';
 import { loadLocalJson, saveLocalJson } from './local_store';
 import { newId } from './new_id';
 
@@ -41,6 +42,8 @@ interface NativeModelState {
   collections: NativeCollection[];
   memberships: [string, string][];
   relations: [string, string][];
+  /** (mark, key): "my-publication" on record ids, "not-duplicate" on "a|b" pairs. */
+  marks?: [string, string][];
 }
 
 interface LocalModel {
@@ -142,6 +145,7 @@ export async function loadLibraryModel(next: LibraryModelBackend): Promise<boole
   if (next.kind === 'local') {
     const m = loadLocalJson(LOCAL_KEY, 'the collections', normalizeLocal, () => ({ collections: [], members: {}, relations: [] }));
     adopt(m.collections, Object.entries(m.members).flatMap(([c, ids]) => ids.map((d) => [c, d] as [string, string])), m.relations);
+    await adoptNativeMarks(null, [], report);
     changed();
     return true;
   }
@@ -152,6 +156,7 @@ export async function loadLibraryModel(next: LibraryModelBackend): Promise<boole
     return false;
   }
   adopt(st.collections.map(fromNative), st.memberships, st.relations);
+  await adoptNativeMarks(next.libraryId, st.marks ?? [], report);
   changed();
   return true;
 }
@@ -183,10 +188,44 @@ export function sortCollections(cols: LibraryCollection[]): LibraryCollection[] 
   return [...cols].sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
 }
 
-/** Ids of `rootId` and every collection under it (cycles from concurrent moves are cut). */
+/**
+ * Each collection's parent as the tree shows it: a parent that is missing stays as given (the
+ * tree shows the collection at the top), and a parent loop (two devices each moving a
+ * collection under the other) is cut in one fixed place: the collection in the loop that changed
+ * last (then the larger id) goes to the top. The desktop engine cuts loops the same way (by the
+ * HLC of the last move), so it never sends one; this keeps the browser build's synced copy safe.
+ */
+export function effectiveParents(cols: LibraryCollection[]): Map<string, string | null> {
+  const parent = new Map<string, string | null>(cols.map((c) => [c.id, c.parent_id]));
+  const byId = new Map(cols.map((c) => [c.id, c]));
+  const done = new Set<string>();
+  for (const c of cols) {
+    const path: string[] = [];
+    let at: string | null | undefined = c.id;
+    while (at && byId.has(at) && !done.has(at)) {
+      const pos = path.indexOf(at);
+      if (pos >= 0) {
+        const loop = path.slice(pos).map((id) => byId.get(id)!);
+        const victim = loop.reduce((v, x) => (x.modified_at_ms > v.modified_at_ms || (x.modified_at_ms === v.modified_at_ms && x.id > v.id) ? x : v));
+        parent.set(victim.id, null);
+        break;
+      }
+      path.push(at);
+      at = parent.get(at);
+    }
+    for (const id of path) done.add(id);
+  }
+  return parent;
+}
+
+/** Ids of `rootId` and every collection under it, in the tree with loops cut (see effectiveParents). */
 export function descendantIds(cols: LibraryCollection[], rootId: string): string[] {
+  const parents = effectiveParents(cols);
   const kids = new Map<string, string[]>();
-  for (const c of cols) if (c.parent_id) (kids.get(c.parent_id) ?? kids.set(c.parent_id, []).get(c.parent_id)!).push(c.id);
+  for (const c of cols) {
+    const p = parents.get(c.id);
+    if (p) (kids.get(p) ?? kids.set(p, []).get(p)!).push(c.id);
+  }
   const out: string[] = [];
   const seen = new Set<string>();
   const stack = [rootId];
@@ -213,24 +252,16 @@ export interface CollectionTreeRow {
 
 /**
  * Flattens live collections into display rows (children of expanded collections only). A
- * collection whose parent is missing or trashed, or that sits in a parent loop, shows at the top.
+ * collection whose parent is missing or trashed shows at the top; parent loops are cut the
+ * same way everywhere (see effectiveParents).
  */
 export function buildCollectionTree(cols: LibraryCollection[], expanded: Set<string>): CollectionTreeRow[] {
   const live = cols.filter((c) => c.deleted_at_ms === null);
   const ids = new Set(live.map((c) => c.id));
+  const parents = effectiveParents(live);
   const parentOf = (c: LibraryCollection): string | null => {
-    if (!c.parent_id || !ids.has(c.parent_id)) return null;
-    // Walk up; a loop means the chain never reaches the top, so show it at the top.
-    const byId = new Map(live.map((x) => [x.id, x]));
-    const seen = new Set<string>([c.id]);
-    let at: string | null = c.parent_id;
-    while (at) {
-      if (seen.has(at)) return null;
-      seen.add(at);
-      const p = byId.get(at);
-      at = p?.parent_id && ids.has(p.parent_id) ? p.parent_id : null;
-    }
-    return c.parent_id;
+    const p = parents.get(c.id) ?? null;
+    return p && ids.has(p) ? p : null;
   };
   const kids = new Map<string | null, LibraryCollection[]>();
   for (const c of live) {

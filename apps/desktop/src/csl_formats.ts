@@ -2,12 +2,16 @@
 // and RIS. Item types, creator roles, full dates and the extra fields survive a round trip:
 //
 // - BibTeX: the closest entry type, with `entrysubtype` holding the CSL type when several CSL
-//   types share one entry type; editors in `editor`, translators in `translator`, series
-//   editors / contributors / reviewed authors in `editora`/`editorb`/`editorc` with their
-//   `editor?type`; the date as EDTF text in `date` (plus `year`); access date in `urldate`.
-// - RIS: the closest TY; types RIS has no tag for use GEN with the CSL type in M3; fields RIS
-//   has no tag for are written as "key: value" lines in N1 (the convention citation processors
-//   read from a note) and read back from there.
+//   types share one entry type; authors, editors and translators in their own fields, book
+//   authors in `bookauthor`; the other CSL roles (series editor, director, interviewer,
+//   recipient, composer…) in `editora`/`editorb`/`editorc` with their `editor?type`, and past
+//   three in a field named after the role; the date as EDTF text in `date` (plus `year`); access
+//   date in `urldate`. Case-protected words ({DNA}) become CSL `<span class="nocase">` and back.
+// - RIS: the closest TY; types RIS has no tag for use GEN with the CSL type in M3; fields and
+//   roles RIS has no tag for are written as "CSL: key: value" lines in N1 and only those lines
+//   are read back, so a note of the user's own ("volume: 99") stays a note.
+//
+// The desktop exporter (crates/folio-citations/src/csl_export.rs) writes the same mapping.
 //
 // Pure functions, no DOM.
 
@@ -15,6 +19,10 @@ import { balanceBraces, latexToText, type ParsedBibRecord } from './bib_formats'
 import {
   CREATOR_ROLES,
   DATE_FIELDS,
+  NOCASE_CLOSE,
+  NOCASE_OPEN,
+  isCreatorRole,
+  stripNocase,
   ITEM_FIELDS,
   creatorsOf,
   fieldText,
@@ -139,11 +147,76 @@ const BIB_SIMPLE: [string, string][] = [
   ['PMCID', 'pmcid'],
 ];
 
-const EXTRA_ROLES: [CreatorRole, string, string][] = [
-  ['collection-editor', 'editora', 'collectioneditor'],
-  ['contributor', 'editorb', 'contributor'],
-  ['reviewed-author', 'editorc', 'reviewedauthor'],
+/** Roles with a BibTeX field of their own. Every other role goes to editora/b/c (then to a field named after the role). */
+const BIB_ROLE_FIELDS: [CreatorRole, string][] = [
+  ['author', 'author'],
+  ['editor', 'editor'],
+  ['translator', 'translator'],
+  ['container-author', 'bookauthor'],
 ];
+const EDITOR_SLOTS = ['editora', 'editorb', 'editorc'];
+
+/** The `editor?type` label for a role: the CSL name without hyphens ("collectioneditor"). */
+export function bibRoleLabel(role: CreatorRole): string {
+  return role.replace(/-/g, '');
+}
+
+/** The role an `editor?type` label names (BibLaTeX's own "collaborator" reads as contributor). */
+function roleFromBibLabel(label: string): CreatorRole {
+  const l = label.trim().toLowerCase();
+  if (l === 'editor') return 'editor';
+  if (l === 'collaborator') return 'contributor';
+  return CREATOR_ROLES.find((r) => bibRoleLabel(r.id) === l)?.id ?? 'contributor';
+}
+
+/** Title-like fields where BibTeX braces protect case. */
+const PROTECTED_FIELDS = new Set(['title', 'shorttitle', 'booktitle', 'journal', 'journaltitle', 'series', 'eventtitle']);
+
+/** CSL case protection as BibTeX braces: `<span class="nocase">DNA</span>` → `{DNA}`. */
+function nocaseToBraces(v: string): string {
+  return v.split(NOCASE_OPEN).join('{').split(NOCASE_CLOSE).join('}');
+}
+
+/**
+ * Reads a BibTeX title, keeping case protection: a brace group that is not a command argument
+ * or an accent ({DNA}, {Bayes}) becomes `<span class="nocase">DNA</span>`; the rest is plain text.
+ */
+export function bibTitleToCsl(raw: string): string {
+  const groups: string[] = [];
+  let out = '';
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === '\\') {
+      out += ch + (raw[i + 1] ?? '');
+      i++;
+      continue;
+    }
+    if (ch !== '{' || /\\[A-Za-z]+\s*$|\\[`'"^~cv=.]\s*$/.test(out)) {
+      out += ch;
+      continue;
+    }
+    let depth = 0;
+    let j = i;
+    for (; j < raw.length; j++) {
+      if (raw[j] === '\\') {
+        j++;
+        continue;
+      }
+      if (raw[j] === '{') depth++;
+      else if (raw[j] === '}' && --depth === 0) break;
+    }
+    const inner = raw.slice(i + 1, j);
+    // An accent or command group ({\"o}, {\ss}) is a character, not protection.
+    if (inner.startsWith('\\') || j >= raw.length) {
+      out += raw.slice(i, j + 1);
+    } else {
+      groups.push(latexToText(inner));
+      out += `\u0000${groups.length - 1}\u0000`;
+    }
+    i = j;
+  }
+  return latexToText(out).replace(/\u0000(\d+)\u0000/g, (_m, n: string) => `${NOCASE_OPEN}${groups[Number(n)]}${NOCASE_CLOSE}`);
+}
 
 /** Fields written under their CSL name (no BibTeX equivalent). */
 const BIB_RAW = ['section', 'authority', 'dimensions', 'scale', 'archive', 'archive_location', 'call-number', 'license'];
@@ -153,7 +226,7 @@ function bibName(c: Creator): string {
   return c.given ? `${c.family}, ${c.given}` : c.family;
 }
 
-const field = (k: string, v: string) => `  ${k} = {${balanceBraces(v)}},`;
+const field = (k: string, v: string) => `  ${k} = {${balanceBraces(nocaseToBraces(v))}},`;
 
 /** Writes an item as one BibTeX/BibLaTeX entry. */
 export function cslToBibtex(item: CslItem, citekey: string, opts: { keywords?: string[] } = {}): string {
@@ -170,13 +243,20 @@ export function cslToBibtex(item: CslItem, citekey: string, opts: { keywords?: s
     done.add(csl);
   }
   const creators = creatorsOf(item);
-  for (const role of ['author', 'editor', 'translator'] as const) {
+  for (const [role, key] of BIB_ROLE_FIELDS) {
     const names = creators.filter((c) => c.role === role).map(bibName);
-    if (names.length) lines.push(field(role, names.join(' and ')));
+    if (names.length) lines.push(field(key, names.join(' and ')));
   }
-  for (const [role, key, label] of EXTRA_ROLES) {
+  let slot = 0;
+  for (const { id: role } of CREATOR_ROLES) {
+    if (BIB_ROLE_FIELDS.some(([r]) => r === role)) continue;
     const names = creators.filter((c) => c.role === role).map(bibName);
-    if (names.length) lines.push(field(key, names.join(' and ')), field(`${key}type`, label));
+    if (!names.length) continue;
+    const key = EDITOR_SLOTS[slot];
+    if (key) {
+      lines.push(field(key, names.join(' and ')), field(`${key}type`, bibRoleLabel(role)));
+      slot++;
+    } else lines.push(field(role, names.join(' and ')));
   }
   const container = fieldText(item, 'container-title');
   if (container) lines.push(field(IN_BOOK.has(type) ? 'booktitle' : 'journal', container));
@@ -248,7 +328,7 @@ export function bibtexFieldsToCsl(entryType: string, f: Record<string, string>):
   const type = sub && subType === sub ? subType : normalizeItemType(BIB_TO_CSL[bt] ?? 'document');
   let item: CslItem = { type };
   const used = new Set(['entrysubtype', 'year', 'month', 'date', 'urldate', 'keywords', 'number', 'pages', 'journal', 'journaltitle', 'booktitle']);
-  const txt = (k: string) => latexToText(f[k] ?? '');
+  const txt = (k: string) => (PROTECTED_FIELDS.has(k) ? bibTitleToCsl(f[k] ?? '') : latexToText(f[k] ?? ''));
   for (const [csl, bib] of BIB_SIMPLE) {
     used.add(bib);
     const v = bib === 'url' || bib === 'doi' ? (f[bib] ?? '').trim() : txt(bib);
@@ -277,16 +357,20 @@ export function bibtexFieldsToCsl(entryType: string, f: Record<string, string>):
   const accessed = parseItemDate(f.urldate ?? '');
   if (accessed) item.accessed = accessed;
   const creators: Creator[] = [];
-  for (const role of ['author', 'editor', 'translator'] as const) {
-    used.add(role);
-    creators.push(...bibCreators(f[role], role));
+  for (const [role, key] of BIB_ROLE_FIELDS) {
+    used.add(key);
+    creators.push(...bibCreators(f[key], role));
   }
-  for (const [role, key, label] of EXTRA_ROLES) {
+  for (const key of EDITOR_SLOTS) {
     used.add(key).add(`${key}type`);
     if (!f[key]) continue;
-    const declared = (f[`${key}type`] ?? '').trim().toLowerCase();
-    const r = EXTRA_ROLES.find(([, , l]) => l === declared)?.[0] ?? (declared === label ? role : 'contributor');
-    creators.push(...bibCreators(f[key], r));
+    creators.push(...bibCreators(f[key], roleFromBibLabel(f[`${key}type`] ?? '')));
+  }
+  // Roles past the three editor slots are written under their CSL name.
+  for (const { id } of CREATOR_ROLES) {
+    if (BIB_ROLE_FIELDS.some(([r]) => r === id) || !f[id]) continue;
+    used.add(id);
+    creators.push(...bibCreators(f[id], id));
   }
   if (creators.length) item = setCreators(item, creators);
   for (const k of BIB_RAW) {
@@ -383,7 +467,9 @@ const RIS_ROLES: [CreatorRole, string][] = [
   ['translator', 'A4'],
 ];
 
-const NOTE_LINE = /^([a-z][a-zA-Z_-]*):\s+(.+)$/;
+/** Note lines written for fields and roles RIS has no tag for; only these are read back. */
+export const RIS_NOTE_PREFIX = 'CSL: ';
+const NOTE_LINE = /^CSL:\s+([a-zA-Z][a-zA-Z_-]*):\s+(.+)$/;
 const ISSN_RE = /^\d{4}-?\d{3}[\dXx]$/;
 
 /** Writes an item as one RIS record. */
@@ -397,11 +483,11 @@ export function cslToRis(item: CslItem, opts: { keywords?: string[] } = {}): str
   for (const [csl, tag] of RIS_SIMPLE) {
     done.add(csl);
     const v = fieldText(item, csl);
-    if (v) lines.push(`${tag}  - ${v.replace(/\s*\n\s*/g, ' ')}`);
+    if (v) lines.push(`${tag}  - ${stripNocase(v).replace(/\s*\n\s*/g, ' ')}`);
   }
   const genre = fieldText(item, 'genre');
   if (genre) {
-    if (ty === 'GEN') noteLines.push(`genre: ${genre}`);
+    if (ty === 'GEN') noteLines.push(`${RIS_NOTE_PREFIX}genre: ${genre}`);
     else lines.push(`M3  - ${genre}`);
   }
   const creators = creatorsOf(item);
@@ -409,8 +495,8 @@ export function cslToRis(item: CslItem, opts: { keywords?: string[] } = {}): str
     // Two-field names always carry a comma, so a name without one reads back as one field.
     for (const c of creators.filter((x) => x.role === role)) lines.push(`${tag}  - ${c.literal ? c.literal : `${c.family}, ${c.given}`.replace(/, $/, ',')}`);
   }
-  for (const c of creators.filter((x) => x.role === 'contributor' || x.role === 'reviewed-author')) {
-    noteLines.push(`${c.role}: ${c.literal ? c.literal : c.given ? `${c.family} || ${c.given}` : c.family}`);
+  for (const c of creators.filter((x) => !RIS_ROLES.some(([r]) => r === x.role))) {
+    noteLines.push(`${RIS_NOTE_PREFIX}${c.role}: ${c.literal ? c.literal : c.given ? `${c.family} || ${c.given}` : c.family}`);
   }
   const page = fieldText(item, 'page');
   if (page) {
@@ -433,7 +519,7 @@ export function cslToRis(item: CslItem, opts: { keywords?: string[] } = {}): str
   for (const k of Object.keys(ITEM_FIELDS)) {
     if (done.has(k)) continue;
     const v = fieldText(item, k);
-    if (v) noteLines.push(`${k}: ${v}`);
+    if (v) noteLines.push(`${RIS_NOTE_PREFIX}${k}: ${stripNocase(v).replace(/\s*\n\s*/g, ' ')}`);
   }
   for (const kw of opts.keywords ?? []) lines.push(`KW  - ${kw}`);
   const note = fieldText(item, 'note');
@@ -488,7 +574,7 @@ export function risTagsToCsl(tags: Record<string, string[]>): CslItem {
   const noteRest: string[] = [];
   for (const line of tags.N1 ?? []) {
     const m = NOTE_LINE.exec(line.trim());
-    if (m && (m[1] === 'contributor' || m[1] === 'reviewed-author')) {
+    if (m && isCreatorRole(m[1])) {
       const [fam, giv] = m[2].split(' || ');
       creators.push(giv !== undefined ? { family: fam.trim(), given: giv.trim(), role: m[1] } : { family: '', given: '', literal: fam.trim(), role: m[1] });
     } else if (m && (m[1] in ITEM_FIELDS || m[1] === 'genre') && !(m[1] in DATE_FIELDS) && !item[m[1]] && m[1] !== 'note') {
