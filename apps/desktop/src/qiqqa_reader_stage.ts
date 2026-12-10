@@ -375,10 +375,15 @@ export async function setupLazyPdfViewport(opts: {
 
   applyPlaceholderGeometry();
 
+  // Pages asked for again while a render was running: rendered again once it ends.
+  const hydrateAgain = new Set<number>();
   const hydratePage = async (pNum: number, force = false) => {
     if (pNum < 1 || pNum > pdfDoc.numPages) return;
     if (!force && renderedAtScale.get(pNum) === effectiveScale) return;
-    if (renderingPages.has(pNum)) return;
+    if (renderingPages.has(pNum)) {
+      hydrateAgain.add(pNum);
+      return;
+    }
     const sheet = stageEl.querySelector<HTMLElement>(`[data-page-sheet="${pNum}"]`);
     const cv = sheet?.querySelector<HTMLCanvasElement>(`[data-pdf-page-canvas="${pNum}"]`);
     if (!sheet || !cv) return;
@@ -393,6 +398,12 @@ export async function setupLazyPdfViewport(opts: {
         textLayerHost: textHost,
         ocrOverride: extra.ocrPages?.[pNum] ?? null,
       });
+      if (targetScaleSnapshot !== effectiveScale) {
+        // Zoomed while this page was drawing: keep the sheet at the new scale and draw it again.
+        sizeSheetInPlace(sheet);
+        hydrateAgain.add(pNum);
+        return;
+      }
       sheet.style.width = `${dim.width}px`;
       sheet.style.minHeight = `${dim.height}px`;
       applySheetCrop(sheet, dim.width, dim.height, activeCrop());
@@ -407,6 +418,7 @@ export async function setupLazyPdfViewport(opts: {
       // ignore cancelled render
     } finally {
       renderingPages.delete(pNum);
+      if (hydrateAgain.delete(pNum) && !cleanupGroup.disposed && stageEl.isConnected) void hydratePage(pNum, true);
     }
   };
 
@@ -439,6 +451,36 @@ export async function setupLazyPdfViewport(opts: {
     cleanupGroup.observers.push(observer);
   }
 
+  // Sizes a sheet, its canvas and its text layer to the current scale by CSS alone (no re-render).
+  const sizeSheetInPlace = (sheet: HTMLElement) => {
+    const exactW = Math.floor(basePageWidthPt * effectiveScale);
+    const exactH = Math.floor(basePageHeightPt * effectiveScale);
+    sheet.style.width = `${exactW}px`;
+    sheet.style.minHeight = `${exactH}px`;
+    applySheetCrop(sheet, exactW, exactH, activeCrop());
+    const cv = sheet.querySelector<HTMLCanvasElement>('[data-pdf-page-canvas]');
+    if (cv) {
+      cv.style.width = `${exactW}px`;
+      cv.style.height = `${exactH}px`;
+    }
+    const pNum = Number(sheet.dataset.pageSheet) || 1;
+    const tl = sheet.querySelector<HTMLElement>('[data-pdf-text-layer]');
+    if (tl) {
+      if (tl.dataset.ocrLayer === '1' && extra.ocrPages?.[pNum]) {
+        injectOcrWordsIntoTextLayer(tl, extra.ocrPages[pNum], exactW, exactH);
+      } else {
+        // A rotated PDF.js layer is laid out unrotated and turned by CSS (data-main-rotation),
+        // so its box is the unrotated page size.
+        const sideways = Number(tl.getAttribute('data-main-rotation')) % 180 !== 0;
+        tl.style.width = `${sideways ? exactH : exactW}px`;
+        tl.style.height = `${sideways ? exactW : exactH}px`;
+        tl.style.setProperty('--scale-factor', `${effectiveScale}`);
+        tl.style.setProperty('--total-scale-factor', `${effectiveScale}`);
+      }
+    }
+    drawPageInkOverlayInSheet(sheet, extra, pNum, exactW, exactH);
+  };
+
   // Smooth In-Place Rescale (used by Fit Width, Fit Page, ResizeObserver, +/- Buttons, & Ctrl+Wheel!)
   let hydrateTimer = 0;
   const rescaleInPlace = () => {
@@ -462,34 +504,7 @@ export async function setupLazyPdfViewport(opts: {
 
     syncCropFit();
     // Instantly CSS-scale existing canvases & sheets so zooming/resizing feels 60fps smooth, then crisp-render visible pages!
-    const exactW = Math.floor(basePageWidthPt * effectiveScale);
-    const exactH = Math.floor(basePageHeightPt * effectiveScale);
-    stageEl.querySelectorAll<HTMLElement>('[data-page-sheet]').forEach((sheet) => {
-      sheet.style.width = `${exactW}px`;
-      sheet.style.minHeight = `${exactH}px`;
-      applySheetCrop(sheet, exactW, exactH, activeCrop());
-      const cv = sheet.querySelector<HTMLCanvasElement>('[data-pdf-page-canvas]');
-      if (cv) {
-        cv.style.width = `${exactW}px`;
-        cv.style.height = `${exactH}px`;
-      }
-      const pNum = Number(sheet.dataset.pageSheet) || 1;
-      const tl = sheet.querySelector<HTMLElement>('[data-pdf-text-layer]');
-      if (tl) {
-        if (tl.dataset.ocrLayer === '1' && extra.ocrPages?.[pNum]) {
-          injectOcrWordsIntoTextLayer(tl, extra.ocrPages[pNum], exactW, exactH);
-        } else {
-          // A rotated PDF.js layer is laid out unrotated and turned by CSS (data-main-rotation),
-          // so its box is the unrotated page size.
-          const sideways = Number(tl.getAttribute('data-main-rotation')) % 180 !== 0;
-          tl.style.width = `${sideways ? exactH : exactW}px`;
-          tl.style.height = `${sideways ? exactW : exactH}px`;
-          tl.style.setProperty('--scale-factor', `${effectiveScale}`);
-          tl.style.setProperty('--total-scale-factor', `${effectiveScale}`);
-        }
-      }
-      drawPageInkOverlayInSheet(sheet, extra, pNum, exactW, exactH);
-    });
+    stageEl.querySelectorAll<HTMLElement>('[data-page-sheet]').forEach(sizeSheetInPlace);
 
     if (prevScrollRatio > 0 && stageEl.scrollHeight > stageEl.clientHeight) {
       stageEl.scrollTop = Math.round(prevScrollRatio * (stageEl.scrollHeight - stageEl.clientHeight));

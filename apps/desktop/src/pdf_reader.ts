@@ -184,8 +184,13 @@ export async function renderPdfPageToCanvas(
 
   canvas.width = Math.floor(viewport.width * dpr);
   canvas.height = Math.floor(viewport.height * dpr);
-  canvas.style.width = `${cssW}px`;
-  canvas.style.height = `${cssH}px`;
+  // The canvas takes its new on-screen size together with its text layer (below), so the
+  // selectable text never sits over a page drawn at another size while the text is laid out.
+  const commitCanvasSize = () => {
+    canvas.style.width = `${cssW}px`;
+    canvas.style.height = `${cssH}px`;
+  };
+  if (!opts.textLayerHost) commitCanvasSize();
 
   const ctx = canvas.getContext('2d');
   if (ctx) {
@@ -241,6 +246,7 @@ export async function renderPdfPageToCanvas(
         staging.appendChild(endDiv);
 
         const commitSwap = () => {
+          commitCanvasSize();
           delete host.dataset.ocrLayer;
           const minFs = staging.style.getPropertyValue('--min-font-size');
           if (minFs) host.style.setProperty('--min-font-size', minFs);
@@ -266,15 +272,18 @@ export async function renderPdfPageToCanvas(
           commitSwap();
         }
       } else if (opts.ocrOverride && opts.ocrOverride.words.length > 0) {
+        commitCanvasSize();
         injectOcrWordsIntoTextLayer(host, opts.ocrOverride, cssW, cssH);
         textItemCount = opts.ocrOverride.words.length;
       } else {
+        commitCanvasSize();
         delete host.dataset.ocrLayer;
         applyScaleVars(host);
         host.removeAttribute('data-main-rotation');
         host.replaceChildren();
       }
     } catch {
+      commitCanvasSize();
       if (opts.ocrOverride && opts.ocrOverride.words.length > 0) {
         injectOcrWordsIntoTextLayer(host, opts.ocrOverride, cssW, cssH);
         textItemCount = opts.ocrOverride.words.length;
