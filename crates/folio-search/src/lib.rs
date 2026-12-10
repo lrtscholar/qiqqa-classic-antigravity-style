@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use tantivy::collector::TopDocs;
-use tantivy::query::QueryParser;
+use tantivy::query::{BooleanQuery, QueryParser, TermQuery};
 use tantivy::schema::{
     FAST, Field, INDEXED, IndexRecordOption, STORED, STRING, Schema, TextFieldIndexing,
     TextOptions, Value,
@@ -164,6 +164,25 @@ impl FullTextIndex {
 
     /// BM25F multi-field search boosted by scholarly relevance (`title 3.0 > authors/tags 2.0 > notes 1.8 > body 1.0`).
     pub fn search_bm25(&self, query_str: &str, top_k: usize) -> Result<Vec<SearchHit>> {
+        self.search_bm25_filtered(query_str, top_k, None)
+    }
+
+    /// Limits the candidate set to one exact library ID before ranking and applying the hit cap.
+    pub fn search_bm25_in_library(
+        &self,
+        library_id: &str,
+        query_str: &str,
+        top_k: usize,
+    ) -> Result<Vec<SearchHit>> {
+        self.search_bm25_filtered(query_str, top_k, Some(library_id))
+    }
+
+    fn search_bm25_filtered(
+        &self,
+        query_str: &str,
+        top_k: usize,
+        library_id: Option<&str>,
+    ) -> Result<Vec<SearchHit>> {
         let searcher = self.reader.searcher();
         let mut parser = QueryParser::for_index(
             &self.index,
@@ -181,7 +200,14 @@ impl FullTextIndex {
         parser.set_field_boost(self.f_notes, 1.8);
         parser.set_field_boost(self.f_body, 1.0);
 
-        let query = parser.parse_query(query_str)?;
+        let mut query = parser.parse_query(query_str)?;
+        if let Some(id) = library_id {
+            let library = TermQuery::new(
+                Term::from_field_text(self.f_library_id, id),
+                IndexRecordOption::Basic,
+            );
+            query = Box::new(BooleanQuery::intersection(vec![query, Box::new(library)]));
+        }
         let top_docs = searcher.search(&query, &TopDocs::with_limit(top_k).order_by_score())?;
         let snippet_gen = SnippetGenerator::create(&searcher, &*query, self.f_body)?;
 

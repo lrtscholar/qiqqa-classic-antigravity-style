@@ -377,6 +377,7 @@ pub fn run() {
             cmd_publish::format_docx_file,
             cmd_library::get_pivot_matrix,
             cmd_ml::search_library_hybrid,
+            cmd_ml::search_library_fulltext,
             cmd_ml::search_grounded_qa,
             cmd_publish::render_pdf_page_svg,
             cmd_notes_ink::snap_ink_stroke,

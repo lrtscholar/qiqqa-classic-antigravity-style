@@ -208,3 +208,56 @@ test('Zotero-familiar Everything search indexes PDFs, opens the match and respec
   await expect(page.locator('#pr-page-input')).toHaveValue('2');
   expect(pageErrors).toEqual([]);
 });
+
+test('desktop Everything opens a hit omitted from library hydration', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Open Active Research Library');
+  await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
+  await page.locator('#lm-confirm-cancel').click();
+  const layout = page.locator('[data-zotero-layout]');
+  const hitId = 'archived-native-record';
+  const row = layout.locator('[data-cat-id="archived-native-record"]');
+  await expect(row).toHaveCount(0);
+
+  const pdf = Buffer.from(pdfWithText('Archived study\fThe basaltstamp marker is on page two.')).toString('base64');
+  // Start in browser preview, then substitute only the native index and file commands for an
+  // otherwise real library and reader. The engine test covers the 500-record hydration limit.
+  await page.evaluate(({ hitId, pdf }) => {
+    const nativeRecord = {
+      id: hitId, doc_kind: 'pdf', content_blake3: 'a'.repeat(64), page_or_spine_cnt: 2,
+      title: 'Archived study', authors_display: 'Kim, Sara', year: 2024, venue: 'Field journal',
+      doi: null, arxiv_id: null, citekey: 'kim2024archive', abstract_text: '', reading_stage: 'Read',
+      rating: 4, is_favourite: false, ocr_status: 'embedded',
+    };
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      configurable: true,
+      value: {
+        invoke: async (cmd: string, args: { libraryId?: string; docId?: string; query?: string }) => {
+          if (cmd === 'search_library_fulltext' && args.query === '+basaltstamp') {
+            const document = { ...nativeRecord, library_id: args.libraryId };
+            return [[{
+              chunk_id: hitId + ':p2', doc_id: hitId, title: document.title, location: 'page:2',
+              snippet_html: 'The <b>basaltstamp</b> marker', score: 1,
+            }], [{ document, tags: [['Archive', 'manual', 1]] }]];
+          }
+          if (cmd === 'read_cas_blob_base64') return pdf;
+          if (cmd === 'get_document_detail' && args.docId === hitId) return { annotations: [], portals: [], epub_chapters: [] };
+          return null;
+        },
+      },
+    });
+  }, { hitId, pdf });
+
+  await layout.getByRole('combobox', { name: 'Search mode' }).selectOption('everything');
+  const search = layout.getByRole('searchbox', { name: 'Search the library' });
+  await search.fill('basaltstamp');
+  await expect(row).toContainText('Archived study');
+  await expect(row.locator('mark')).toHaveText('basaltstamp');
+  await expect(layout.locator('.qs-status')).toContainText('1 paper matched');
+
+  // Opening directly from the page link exercises the hit promotion without preselecting it.
+  await row.getByRole('button', { name: 'Open at page 2' }).press('Enter');
+  await expect(page.locator('[data-pdf-text-layer="2"]')).toContainText('basaltstamp', { timeout: 20000 });
+  await expect(page.locator('#pr-page-input')).toHaveValue('2');
+  expect(pageErrors).toEqual([]);
+});

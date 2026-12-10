@@ -61,6 +61,7 @@ import { removeDocsFromCollection, getCollection } from './library_collections';
 import { advancedContext, advancedPredicate, openAdvancedSearchDialog } from './adv_search_ui';
 import { compileToQuery, describeGroup, newGroup, normalizeGroup, parseQueryToGroup } from './adv_search_core';
 import { decorateFullTextRows, mountQuickSearchStatus, quickSearchOptions, scheduleQuickSearch, wireQuickSearch } from './quick_search_ui';
+import { withFullTextDocuments } from './fulltext_search';
 import { isZoteroLayout } from './zotero_layout_core';
 import { mountZoteroItemPane, renderZoteroLibraryFrame, type ZoteroFrameOpts } from './zotero_layout_ui';
 
@@ -165,6 +166,8 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   const smartCols = loadSmartCollections();
   const inScope = scopePredicate(f.scope, modelPrefs, lm);
   const search = quickSearchOptions(ctx.searchQuery, ctx.activeLibrary?.id, ctx.onRerender);
+  const docs = withFullTextDocuments(ctx.allDocs, search.result);
+  if (docs !== ctx.allDocs) ctx = { ...ctx, allDocs: docs };
   const mountSearchResults = (host: HTMLElement) => {
     if (!search.result) return;
     decorateFullTextRows(host, search.result.hits, ctx.onOpenDocTab);

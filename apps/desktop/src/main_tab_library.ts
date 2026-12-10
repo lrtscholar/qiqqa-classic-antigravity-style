@@ -16,6 +16,7 @@ import { buildOpenUrl, loadOpenUrlPrefs } from './openurl_core';
 import { itemOf } from './csl_item';
 import { proxiedUrl } from './connector_proxies';
 import { openExternal } from './open_external';
+import { fullTextResultFor } from './fulltext_search';
 
 /** Library lookup: opens the item at the library's OpenURL resolver (through the learned proxy if asked). */
 function libraryLookupNow(doc: Parameters<typeof itemOf>[0]): void {
@@ -28,6 +29,13 @@ function libraryLookupNow(doc: Parameters<typeof itemOf>[0]): void {
   }
   const proxy = prefs.useProxy ? state.connectorProxies.find((r) => r.loginPrefix) : undefined;
   void openExternal(proxy ? proxiedUrl(link, proxy) : link);
+}
+
+/** Keep an explicitly selected search result available to the reader and shell actions. */
+function retainSearchDocument(docId: string): void {
+  if (state.docs.some((d) => d.id === docId)) return;
+  const doc = fullTextResultFor(state.searchQuery, state.activeLibraryId)?.documents?.get(docId);
+  if (doc) state.docs.push(doc);
 }
 
 export function renderQiqqaLibraryTab(container: HTMLElement) {
@@ -61,10 +69,14 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
       shell.renderWorkspace();
     },
     onSelectDoc: (docId, silent) => {
+      retainSearchDocument(docId);
       state.selectedDocId = docId;
       if (!silent) shell.renderWorkspace();
     },
-    onOpenDocTab: (docId, page) => shell.openDocInReader(docId, page),
+    onOpenDocTab: (docId, page) => {
+      retainSearchDocument(docId);
+      shell.openDocInReader(docId, page);
+    },
     onMutateDoc: (doc, addTags) => void shell.persistDocMutation(doc, addTags),
 
     onAddFiles: () => void shell.handleAddFiles(),
