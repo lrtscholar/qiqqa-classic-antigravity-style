@@ -96,3 +96,33 @@ export function describeBatch(results: JournalAddOutcome[]): string {
   }
   return `${parts.join('; ')}.`;
 }
+
+/** Why a downloaded PDF must not be attached to the record as it is now, or null when it may. */
+export function browserAttachRefusal(doc: { doc_kind: string; localPdfBytes?: unknown; browserStoredPdf?: boolean } | undefined): string | null {
+  if (!doc) return 'the record was removed while the PDF downloaded';
+  // The user may have attached a file by hand while this downloaded: theirs wins.
+  if (doc.doc_kind !== 'vanilla' || doc.localPdfBytes || doc.browserStoredPdf) return 'a file was attached meanwhile; the open-access PDF was not attached';
+  return null;
+}
+
+/**
+ * The outcome of an add that threw. If the record is already in the library by then, it was
+ * added and only the PDF step failed (when there was a link); otherwise nothing was added.
+ */
+export function outcomeAfterError(err: unknown, recordExists: boolean, hadPdfLink: boolean): JournalAddOutcome {
+  const reason = err instanceof Error ? err.message : String(err);
+  if (!recordExists) return { ...emptyOutcome(), reason };
+  return { ...emptyOutcome(), added: true, pdf: hadPdfLink ? 'failed' : 'none', reason };
+}
+
+/**
+ * Browser build: the record's first save failed, but a later save (with its PDF) went through, so
+ * the record is saved after all. Returns the outcome with the warning dropped in that case.
+ */
+export function settleRecordSave(out: JournalAddOutcome): JournalAddOutcome {
+  if (out.recordNotSaved && out.pdf === 'attached') {
+    const { recordNotSaved: _dropped, ...rest } = out;
+    return rest;
+  }
+  return out;
+}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { describeBatch, emptyOutcome, makeInFlightGuard, runInTurn, workKey, type JournalAddOutcome } from '../../src/main_journal_import_core';
+import { browserAttachRefusal, describeBatch, emptyOutcome, makeInFlightGuard, outcomeAfterError, runInTurn, settleRecordSave, workKey, type JournalAddOutcome } from '../../src/main_journal_import_core';
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
@@ -89,4 +89,30 @@ test('the summary says when records or PDFs were not saved in this browser', () 
   ]);
   assert.match(line, /Added 3 articles to the library; 1 of them NOT saved in this browser \(storage is full\); they will be gone when this tab closes/);
   assert.match(line, /open-access PDFs: 1 of 3 attached; 1 downloaded but NOT saved in this browser; 1 not attached \(first reason: a file was attached meanwhile/);
+});
+
+test('a downloaded PDF never replaces a file attached meanwhile, or lands on a removed record', () => {
+  assert.equal(browserAttachRefusal({ doc_kind: 'vanilla' }), null);
+  assert.match(browserAttachRefusal(undefined)!, /removed while the PDF downloaded/);
+  assert.match(browserAttachRefusal({ doc_kind: 'pdf' })!, /a file was attached meanwhile/);
+  assert.match(browserAttachRefusal({ doc_kind: 'vanilla', localPdfBytes: new Uint8Array([1]) })!, /a file was attached meanwhile/);
+  assert.match(browserAttachRefusal({ doc_kind: 'vanilla', browserStoredPdf: true })!, /a file was attached meanwhile/);
+});
+
+test('an add that throws after its record exists counts as added with the PDF failed', () => {
+  const after = outcomeAfterError(new Error('disk full'), true, true);
+  assert.deepEqual([after.added, after.pdf, after.reason], [true, 'failed', 'disk full']);
+  assert.equal(outcomeAfterError('x', true, false).pdf, 'none');
+  const before = outcomeAfterError(new Error('offline'), false, true);
+  assert.deepEqual([before.added, before.pdf], [false, 'none']);
+  const line = describeBatch([after, before]);
+  assert.match(line, /^Added 1 article to the library; 1 could NOT be added \(offline\); open-access PDFs: 0 of 1 attached; 1 not attached \(first reason: disk full\)/);
+});
+
+test('a record whose later PDF save went through is no longer reported as not saved', () => {
+  const base = { ...emptyOutcome(), added: true, recordNotSaved: 'quota' };
+  assert.equal(settleRecordSave({ ...base, pdf: 'attached' }).recordNotSaved, undefined);
+  assert.equal(settleRecordSave({ ...base, pdf: 'not-saved' }).recordNotSaved, 'quota');
+  assert.equal(settleRecordSave({ ...base, pdf: 'failed' }).recordNotSaved, 'quota');
+  assert.doesNotMatch(describeBatch([settleRecordSave({ ...base, pdf: 'attached' })]), /NOT saved/);
 });
