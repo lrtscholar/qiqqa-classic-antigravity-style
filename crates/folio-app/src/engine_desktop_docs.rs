@@ -270,6 +270,36 @@ impl StudioEngine {
         self.ingest_document_bytes(library_id, fname, &bytes, tags)
     }
 
+    /// Updates only the supplied reading fields, preserving current values when adding tags.
+    pub fn patch_document_reading_meta(
+        &mut self,
+        doc_id: &str,
+        reading_stage: Option<&str>,
+        rating: Option<u8>,
+        is_favourite: Option<bool>,
+        add_tags: &[String],
+    ) -> Result<Document> {
+        let current = self
+            .store
+            .get_document(doc_id)?
+            .filter(|doc| doc.deleted_hlc.is_none())
+            .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
+        if reading_stage.is_none()
+            && rating.is_none()
+            && is_favourite.is_none()
+            && add_tags.is_empty()
+        {
+            return Ok(current);
+        }
+        self.update_document_meta(
+            doc_id,
+            reading_stage.unwrap_or(&current.reading_stage),
+            rating.unwrap_or(current.rating),
+            is_favourite.unwrap_or(current.is_favourite),
+            add_tags,
+        )
+    }
+
     /// Updates user reading stage, star rating, favourite flag, and optional tags on a document.
     pub fn update_document_meta(
         &mut self,

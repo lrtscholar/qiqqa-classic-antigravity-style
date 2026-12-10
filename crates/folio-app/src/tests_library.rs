@@ -569,6 +569,47 @@ fn a_local_tag_add_is_not_undone_by_an_older_removal_from_another_device() {
 }
 
 #[test]
+fn tagging_and_partial_reading_updates_preserve_the_omitted_native_fields() {
+    let (_dir, mut engine, library) = engine();
+    let doc = engine
+        .create_vanilla_reference(
+            &library,
+            "Synced paper",
+            "Lee, A.",
+            Some(2024),
+            "",
+            None,
+            "",
+        )
+        .unwrap();
+    engine
+        .update_document_meta(&doc.id, "Read", 4, true, &[])
+        .unwrap();
+
+    let tagged = engine
+        .patch_document_reading_meta(&doc.id, None, None, None, &["New tag".into()])
+        .unwrap();
+    assert_eq!(tagged.reading_stage, "Read");
+    assert_eq!(tagged.rating, 4);
+    assert!(tagged.is_favourite);
+    assert!(
+        engine
+            .store()
+            .list_document_tags(&doc.id)
+            .unwrap()
+            .iter()
+            .any(|(name, _, _)| name == "New tag")
+    );
+
+    let rated = engine
+        .patch_document_reading_meta(&doc.id, None, Some(5), None, &[])
+        .unwrap();
+    assert_eq!(rated.reading_stage, "Read");
+    assert_eq!(rated.rating, 5);
+    assert!(rated.is_favourite);
+}
+
+#[test]
 fn manuscript_tags_scope_to_live_ids_and_preserve_metadata_on_retry() {
     let (_dir, mut engine, library) = engine();
     let other = engine.create_library("Other library", "").unwrap().id;

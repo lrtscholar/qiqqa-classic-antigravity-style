@@ -107,14 +107,20 @@ pub(crate) fn create_vanilla_reference(
 pub(crate) fn update_document_meta(
     state: State<'_, AppState>,
     doc_id: String,
-    reading_stage: String,
-    rating: u8,
-    is_favourite: bool,
+    reading_stage: Option<String>,
+    rating: Option<u8>,
+    is_favourite: Option<bool>,
     add_tags: Vec<String>,
 ) -> Result<Document, String> {
     let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
     engine
-        .update_document_meta(&doc_id, &reading_stage, rating, is_favourite, &add_tags)
+        .patch_document_reading_meta(
+            &doc_id,
+            reading_stage.as_deref(),
+            rating,
+            is_favourite,
+            &add_tags,
+        )
         .map_err(|e| e.to_string())
 }
 
