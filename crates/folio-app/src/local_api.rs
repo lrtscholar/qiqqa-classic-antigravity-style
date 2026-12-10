@@ -158,11 +158,17 @@ pub enum ApiRequest {
         tag: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
-    GetItem { id: String },
+    GetItem {
+        id: String,
+    },
     #[serde(rename_all = "camelCase")]
-    ItemAnnotations { id: String },
+    ItemAnnotations {
+        id: String,
+    },
     #[serde(rename_all = "camelCase")]
-    ItemNotes { id: String },
+    ItemNotes {
+        id: String,
+    },
     #[serde(rename_all = "camelCase")]
     Fulltext {
         q: String,
@@ -188,15 +194,24 @@ pub enum ApiRequest {
         tag: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
-    AddTags { id: String, tags: Vec<String> },
+    AddTags {
+        id: String,
+        tags: Vec<String>,
+    },
     #[serde(rename_all = "camelCase")]
-    AddNote { id: String, text: String },
+    AddNote {
+        id: String,
+        text: String,
+    },
 }
 
 impl ApiRequest {
     /// True for the requests that change the library.
     pub fn is_write(&self) -> bool {
-        matches!(self, ApiRequest::AddTags { .. } | ApiRequest::AddNote { .. })
+        matches!(
+            self,
+            ApiRequest::AddTags { .. } | ApiRequest::AddNote { .. }
+        )
     }
 }
 
@@ -321,7 +336,11 @@ fn bad(msg: &str) -> ApiReply {
 }
 
 fn not_found() -> ApiReply {
-    ApiReply::error(404, "NOT_FOUND", "no such API address; GET /api/ lists them")
+    ApiReply::error(
+        404,
+        "NOT_FOUND",
+        "no such API address; GET /api/ lists them",
+    )
 }
 
 fn method_not_allowed(allowed: &str) -> ApiReply {
@@ -361,7 +380,11 @@ fn limit_param(pairs: &[(String, String)], default: usize, max: usize) -> Result
     }
 }
 
-fn text_param(pairs: &[(String, String)], key: &str, max: usize) -> Result<Option<String>, ApiReply> {
+fn text_param(
+    pairs: &[(String, String)],
+    key: &str,
+    max: usize,
+) -> Result<Option<String>, ApiReply> {
     match param(pairs, key) {
         None => Ok(None),
         Some(v) if v.chars().count() > max || v.chars().any(char::is_control) => Err(bad(
@@ -416,9 +439,8 @@ pub fn parse_api_route(method: &str, target: &str) -> Result<ApiRoute, ApiReply>
             }
             let mode = match param(&pairs, "mode") {
                 None => SearchMode::All,
-                Some(m) => SearchMode::parse(m).ok_or_else(|| {
-                    bad("mode must be titleCreatorYear, all or everything")
-                })?,
+                Some(m) => SearchMode::parse(m)
+                    .ok_or_else(|| bad("mode must be titleCreatorYear, all or everything"))?,
             };
             ready(ApiRequest::SearchItems {
                 q: text_param(&pairs, "q", 500)?.unwrap_or_default(),
@@ -470,7 +492,9 @@ pub fn parse_api_route(method: &str, target: &str) -> Result<ApiRoute, ApiReply>
             if items.is_empty() {
                 return Err(bad("name the items as items=id1,id2"));
             }
-            let format = param(&pairs, "format").unwrap_or("text").to_ascii_lowercase();
+            let format = param(&pairs, "format")
+                .unwrap_or("text")
+                .to_ascii_lowercase();
             if format != "text" && format != "html" {
                 return Err(bad("format must be text or html"));
             }
@@ -492,7 +516,9 @@ pub fn parse_api_route(method: &str, target: &str) -> Result<ApiRoute, ApiReply>
             if method != "GET" {
                 return Err(method_not_allowed("GET"));
             }
-            let format = param(&pairs, "format").unwrap_or("bibtex").to_ascii_lowercase();
+            let format = param(&pairs, "format")
+                .unwrap_or("bibtex")
+                .to_ascii_lowercase();
             let format = match format.as_str() {
                 "bibtex" | "bib" => "bibtex",
                 "biblatex" => "biblatex",
@@ -585,7 +611,10 @@ pub struct ApiHead<'a> {
 
 /// Checks one API request and decides what to do: `Err` is an answer to send at once (refusals
 /// are decided from the head alone, before any body is read); `Ok` is the route to complete.
-pub fn check_api_request(head: &ApiHead<'_>, settings: &LocalApiSettings) -> Result<ApiRoute, ApiReply> {
+pub fn check_api_request(
+    head: &ApiHead<'_>,
+    settings: &LocalApiSettings,
+) -> Result<ApiRoute, ApiReply> {
     if head.origin.is_some() {
         return Err(ApiReply::error(
             403,
@@ -640,7 +669,11 @@ pub fn check_api_request(head: &ApiHead<'_>, settings: &LocalApiSettings) -> Res
 }
 
 /// Asks the responder (or answers `Info` here).
-pub fn answer(route: ApiRoute, body: Option<&serde_json::Value>, settings: &LocalApiSettings) -> ApiReply {
+pub fn answer(
+    route: ApiRoute,
+    body: Option<&serde_json::Value>,
+    settings: &LocalApiSettings,
+) -> ApiReply {
     let pending = match route {
         ApiRoute::Info => return ApiReply::ok(info_body(settings)),
         ApiRoute::Request(p) => p,

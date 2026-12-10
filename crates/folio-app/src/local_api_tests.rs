@@ -81,20 +81,25 @@ fn parses_routes_and_validates_parameters() {
     assert_eq!(parse_api_route("GET", "/api/"), Ok(ApiRoute::Info));
     assert_eq!(parse_api_route("GET", "/api"), Ok(ApiRoute::Info));
     assert_eq!(
-        parse_api_route("GET", "/api/items?q=deep%20learning&mode=everything&limit=500&tag=ml"),
-        Ok(ApiRoute::Request(PendingRequest::Ready(ApiRequest::SearchItems {
-            q: "deep learning".into(),
-            mode: SearchMode::Everything,
-            limit: MAX_API_ITEMS,
-            collection: None,
-            tag: Some("ml".into()),
-        })))
+        parse_api_route(
+            "GET",
+            "/api/items?q=deep%20learning&mode=everything&limit=500&tag=ml"
+        ),
+        Ok(ApiRoute::Request(PendingRequest::Ready(
+            ApiRequest::SearchItems {
+                q: "deep learning".into(),
+                mode: SearchMode::Everything,
+                limit: MAX_API_ITEMS,
+                collection: None,
+                tag: Some("ml".into()),
+            }
+        )))
     );
     assert_eq!(
         parse_api_route("GET", "/api/items/doc-1/annotations"),
-        Ok(ApiRoute::Request(PendingRequest::Ready(ApiRequest::ItemAnnotations {
-            id: "doc-1".into()
-        })))
+        Ok(ApiRoute::Request(PendingRequest::Ready(
+            ApiRequest::ItemAnnotations { id: "doc-1".into() }
+        )))
     );
     assert_eq!(
         parse_api_route("POST", "/api/items/doc-1/tags"),
@@ -105,32 +110,54 @@ fn parses_routes_and_validates_parameters() {
             "GET",
             "/api/bibliography?items=a,b&style=apa&format=html&mode=citation"
         ),
-        Ok(ApiRoute::Request(PendingRequest::Ready(ApiRequest::Bibliography {
-            items: vec!["a".into(), "b".into()],
-            style: Some("apa".into()),
-            locale: None,
-            format: "html".into(),
-            mode: "citation".into(),
-        })))
+        Ok(ApiRoute::Request(PendingRequest::Ready(
+            ApiRequest::Bibliography {
+                items: vec!["a".into(), "b".into()],
+                style: Some("apa".into()),
+                locale: None,
+                format: "html".into(),
+                mode: "citation".into(),
+            }
+        )))
     );
     assert_eq!(
         parse_api_route("GET", "/api/export?format=csl-json&collection=Thesis"),
-        Ok(ApiRoute::Request(PendingRequest::Ready(ApiRequest::Export {
-            format: "csljson".into(),
-            items: vec![],
-            collection: Some("Thesis".into()),
-            tag: None,
-        })))
+        Ok(ApiRoute::Request(PendingRequest::Ready(
+            ApiRequest::Export {
+                format: "csljson".into(),
+                items: vec![],
+                collection: Some("Thesis".into()),
+                tag: None,
+            }
+        )))
     );
     let status = |r: Result<ApiRoute, ApiReply>| r.err().map(|e| e.status);
-    assert_eq!(status(parse_api_route("GET", "/api/items?mode=weird")), Some(400));
-    assert_eq!(status(parse_api_route("GET", "/api/items?limit=0")), Some(400));
-    assert_eq!(status(parse_api_route("GET", "/api/items/a%20b")), Some(400));
-    assert_eq!(status(parse_api_route("GET", "/api/items/x/tags")), Some(405));
+    assert_eq!(
+        status(parse_api_route("GET", "/api/items?mode=weird")),
+        Some(400)
+    );
+    assert_eq!(
+        status(parse_api_route("GET", "/api/items?limit=0")),
+        Some(400)
+    );
+    assert_eq!(
+        status(parse_api_route("GET", "/api/items/a%20b")),
+        Some(400)
+    );
+    assert_eq!(
+        status(parse_api_route("GET", "/api/items/x/tags")),
+        Some(405)
+    );
     assert_eq!(status(parse_api_route("DELETE", "/api/items/x")), Some(405));
     assert_eq!(status(parse_api_route("GET", "/api/fulltext")), Some(400));
-    assert_eq!(status(parse_api_route("GET", "/api/bibliography")), Some(400));
-    assert_eq!(status(parse_api_route("GET", "/api/export?format=docx")), Some(400));
+    assert_eq!(
+        status(parse_api_route("GET", "/api/bibliography")),
+        Some(400)
+    );
+    assert_eq!(
+        status(parse_api_route("GET", "/api/export?format=docx")),
+        Some(400)
+    );
     assert_eq!(status(parse_api_route("GET", "/api/nothing")), Some(404));
     assert!(is_api_path("/api/items?q=x"));
     assert!(!is_api_path("/apix"));
@@ -161,7 +188,11 @@ fn write_bodies_are_checked() {
             .is_err()
     );
     let note = PendingRequest::NoteFor("d".into());
-    assert!(note.clone().complete(&serde_json::json!({ "text": "  " })).is_err());
+    assert!(
+        note.clone()
+            .complete(&serde_json::json!({ "text": "  " }))
+            .is_err()
+    );
     assert_eq!(
         note.complete(&serde_json::json!({ "text": "Read **this**" })),
         Ok(ApiRequest::AddNote {
@@ -187,7 +218,10 @@ fn off_by_default_and_needs_the_token() {
     });
     let (code, body) = roundtrip(get("/api/collections", ""));
     assert_eq!((code, body["error"].as_str()), (401, Some("UNAUTHORIZED")));
-    let (code, _) = roundtrip(get("/api/collections", "X-Folio-Token: wrong-token-wrong-tok\r\n"));
+    let (code, _) = roundtrip(get(
+        "/api/collections",
+        "X-Folio-Token: wrong-token-wrong-tok\r\n",
+    ));
     assert_eq!(code, 401);
 
     // Browser extensions get past the connector's origin check, but not into the API.
@@ -228,7 +262,10 @@ fn writes_need_the_allow_write_switch() {
         &token_header(),
         r#"{"tags":["to-read"]}"#,
     ));
-    assert_eq!((code, body["error"].as_str()), (403, Some("WRITE_NOT_ALLOWED")));
+    assert_eq!(
+        (code, body["error"].as_str()),
+        (403, Some("WRITE_NOT_ALLOWED"))
+    );
 
     set_local_api_settings(LocalApiSettings {
         enabled: true,
@@ -277,7 +314,10 @@ fn reports_a_missing_responder_and_passes_replies_through() {
         _ => ApiReply::error(404, "NOT_FOUND", "no such item"),
     });
     let (code, body) = roundtrip(get("/api/items/known", &token_header()));
-    assert_eq!((code, body["type"].as_str()), (200, Some("article-journal")));
+    assert_eq!(
+        (code, body["type"].as_str()),
+        (200, Some("article-journal"))
+    );
     let (code, _) = roundtrip(get("/api/items/missing", &token_header()));
     assert_eq!(code, 404);
     set_local_api_settings(LocalApiSettings::default());
@@ -287,7 +327,10 @@ fn reports_a_missing_responder_and_passes_replies_through() {
 #[test]
 fn settings_persist() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(LocalApiSettings::load(dir.path()), LocalApiSettings::default());
+    assert_eq!(
+        LocalApiSettings::load(dir.path()),
+        LocalApiSettings::default()
+    );
     let s = LocalApiSettings {
         enabled: true,
         allow_write: true,

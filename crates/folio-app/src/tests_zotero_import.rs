@@ -40,8 +40,16 @@ fn zotero_import_logs_library_ops_trashes_and_saves_the_attachment_list() {
     assert_eq!(out.report.items_trashed, 1);
     assert_eq!(engine.list_trashed_documents(&lib).unwrap().len(), 1);
     let state = engine.library_model_state(&lib).unwrap();
-    let child = state.collections.iter().find(|c| c.name == "Child").unwrap();
-    let parent = state.collections.iter().find(|c| c.name == "Parent").unwrap();
+    let child = state
+        .collections
+        .iter()
+        .find(|c| c.name == "Child")
+        .unwrap();
+    let parent = state
+        .collections
+        .iter()
+        .find(|c| c.name == "Parent")
+        .unwrap();
     assert_eq!(child.parent_id.as_deref(), Some(parent.id.as_str()));
     assert_eq!(state.memberships.len(), 1);
     let sidecar = out.attachments_sidecar_path.expect("sidecar written");
@@ -54,7 +62,10 @@ fn zotero_import_logs_library_ops_trashes_and_saves_the_attachment_list() {
     assert_eq!(again.report.documents_updated, 0);
     assert_eq!(again.report.documents_unchanged, 2);
     assert_eq!(engine.list_trashed_documents(&lib).unwrap().len(), 1);
-    assert_eq!(engine.library_model_state(&lib).unwrap().collections.len(), 2);
+    assert_eq!(
+        engine.library_model_state(&lib).unwrap().collections.len(),
+        2
+    );
 }
 
 fn logged_ops(engine: &StudioEngine) -> Vec<OpPayload> {
@@ -97,10 +108,17 @@ fn every_imported_row_is_logged_and_a_re_import_logs_nothing_new() {
         .map(|r| r.unwrap())
         .collect();
     assert_eq!(rows.len(), 2);
-    assert!(rows.iter().all(|id| logged.contains(id)), "{rows:?} {logged:?}");
+    assert!(
+        rows.iter().all(|id| logged.contains(id)),
+        "{rows:?} {logged:?}"
+    );
     let n = ops.len();
     engine.import_zotero(z.path(), &lib, None).unwrap();
-    assert_eq!(logged_ops(&engine).len(), n, "nothing changed, nothing logged");
+    assert_eq!(
+        logged_ops(&engine).len(),
+        n,
+        "nothing changed, nothing logged"
+    );
 }
 
 #[test]
@@ -126,5 +144,8 @@ fn a_failed_import_leaves_no_rows_behind() {
         .query_row("SELECT COUNT(*) FROM documents", [], |r| r.get(0))
         .unwrap();
     assert_eq!(count, 0);
-    assert!(engine.store.connection().is_autocommit(), "no transaction left open");
+    assert!(
+        engine.store.connection().is_autocommit(),
+        "no transaction left open"
+    );
 }

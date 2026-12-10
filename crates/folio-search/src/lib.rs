@@ -532,7 +532,12 @@ mod tests {
             .collect();
         many.push(chunk("mine", "Other", "a passing remark on trust"));
         idx.index_chunks(&many).unwrap();
-        assert!(!idx.search_bm25("+trust", 5).unwrap().iter().any(|h| h.doc_id == "doc-mine"));
+        assert!(
+            !idx.search_bm25("+trust", 5)
+                .unwrap()
+                .iter()
+                .any(|h| h.doc_id == "doc-mine")
+        );
         let hits = idx.search_bm25("+doc_id:\"doc-mine\" +trust", 5).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].doc_id, "doc-mine");

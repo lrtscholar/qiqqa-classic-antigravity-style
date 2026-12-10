@@ -20,10 +20,14 @@ impl LocalApi for FakeApi {
     fn get(&self, path: &str) -> Result<(u16, Value), String> {
         self.calls.borrow_mut().push(format!("GET {path}"));
         Ok(match path {
-            "/api/" => (200, json!({ "version": 1, "allowWrite": self.allow_write.get() })),
-            p if p.starts_with("/api/items/missing") => {
-                (404, json!({ "error": "NOT_FOUND", "message": "no such item" }))
-            }
+            "/api/" => (
+                200,
+                json!({ "version": 1, "allowWrite": self.allow_write.get() }),
+            ),
+            p if p.starts_with("/api/items/missing") => (
+                404,
+                json!({ "error": "NOT_FOUND", "message": "no such item" }),
+            ),
             p if p.ends_with("/annotations") => (200, json!([{ "page": 3, "text": "quoted" }])),
             p if p.ends_with("/notes") => (200, json!([{ "markdown": "a note" }])),
             _ => (200, json!({ "ok": true })),
@@ -85,7 +89,10 @@ fn handshake_lists_read_tools_only_unless_writing_is_on() {
     assert_eq!(out[3]["error"]["code"], -32601);
 
     let writer = FakeApi::new(true);
-    let out = run(&writer, &[json!({ "jsonrpc": "2.0", "id": "a", "method": "tools/list" })]);
+    let out = run(
+        &writer,
+        &[json!({ "jsonrpc": "2.0", "id": "a", "method": "tools/list" })],
+    );
     let names: Vec<&str> = out[0]["result"]["tools"]
         .as_array()
         .unwrap()
@@ -126,8 +133,14 @@ fn tools_call_the_local_api() {
         ],
     );
     assert_eq!(out[0]["result"]["isError"], false);
-    assert_eq!(out[1]["result"]["structuredContent"]["annotations"][0]["page"], 3);
-    assert_eq!(out[1]["result"]["structuredContent"]["notes"][0]["markdown"], "a note");
+    assert_eq!(
+        out[1]["result"]["structuredContent"]["annotations"][0]["page"],
+        3
+    );
+    assert_eq!(
+        out[1]["result"]["structuredContent"]["notes"][0]["markdown"],
+        "a note"
+    );
     assert_eq!(out[3]["result"]["isError"], true);
     assert!(
         out[3]["result"]["content"][0]["text"]
@@ -138,7 +151,10 @@ fn tools_call_the_local_api() {
     assert_eq!(out[5]["result"]["isError"], true);
     assert_eq!(out[6]["error"]["code"], -32602);
     let calls = api.calls.borrow();
-    assert_eq!(calls[0], "GET /api/items?q=graph%20neural%20nets&mode=everything&limit=5");
+    assert_eq!(
+        calls[0],
+        "GET /api/items?q=graph%20neural%20nets&mode=everything&limit=5"
+    );
     assert_eq!(calls[1], "GET /api/items/doc%201/annotations");
     assert_eq!(calls[2], "GET /api/items/doc%201/notes");
     assert_eq!(calls[3], "GET /api/bibliography?items=a%2Cb&style=apa");
@@ -152,7 +168,10 @@ fn the_client_hears_when_the_tool_list_changes() {
     let init = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } });
     let mut session = Session::default();
     let reply = handle_in_session(&mut session, &api, &init).unwrap();
-    assert_eq!(reply["result"]["capabilities"]["tools"]["listChanged"], true);
+    assert_eq!(
+        reply["result"]["capabilities"]["tools"]["listChanged"],
+        true
+    );
 
     // Through `serve`: list (read only), the user turns writing on, the next request is preceded
     // by notifications/tools/list_changed, and the new list has the write tools.
@@ -183,7 +202,10 @@ fn the_client_hears_when_the_tool_list_changes() {
         ],
     );
     assert_eq!(out[1]["result"]["tools"].as_array().unwrap().len(), 6);
-    assert_eq!(out[2], json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" }));
+    assert_eq!(
+        out[2],
+        json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" })
+    );
     assert_eq!(out[3]["id"], 3);
     assert_eq!(out[4]["result"]["tools"].as_array().unwrap().len(), 8);
     assert_eq!(out[5]["id"], 5, "no second notice while nothing changed");
@@ -232,17 +254,22 @@ fn token_comes_from_the_flag_or_the_settings_file() {
     let dir = tempfile::tempdir().unwrap();
     // The connector's token file is not read: the MCP server uses the local API's own token.
     std::fs::write(
-        dir.path().join(folio_app::connector::CONNECTOR_SETTINGS_FILE),
+        dir.path()
+            .join(folio_app::connector::CONNECTOR_SETTINGS_FILE),
         r#"{"token":"connector-token-not-this","allowZoteroConnector":false}"#,
     )
     .unwrap();
     std::fs::write(
-        dir.path().join(folio_app::local_api::LOCAL_API_SETTINGS_FILE),
+        dir.path()
+            .join(folio_app::local_api::LOCAL_API_SETTINGS_FILE),
         r#"{"enabled":true,"allowWrite":false,"token":"0123456789abcdef0123"}"#,
     )
     .unwrap();
     // FOLIO_TOKEN may be set by the person running the tests; only check the file when it is not.
-    if std::env::var("FOLIO_TOKEN").map(|t| t.trim().is_empty()).unwrap_or(true) {
+    if std::env::var("FOLIO_TOKEN")
+        .map(|t| t.trim().is_empty())
+        .unwrap_or(true)
+    {
         assert_eq!(
             resolve_token(None, Some(dir.path().to_path_buf())).unwrap(),
             "0123456789abcdef0123"
@@ -256,7 +283,9 @@ fn token_comes_from_the_flag_or_the_settings_file() {
 /// responder stands in for the app's window.
 #[test]
 fn end_to_end_against_the_connector() {
-    use folio_app::connector::{ConnectorBackend, ConnectorSettings, Reply, serve_connector_request};
+    use folio_app::connector::{
+        ConnectorBackend, ConnectorSettings, Reply, serve_connector_request,
+    };
     use folio_app::local_api::{
         ApiReply, ApiRequest, LocalApiSettings, set_api_responder, set_local_api_settings,
     };
@@ -314,7 +343,11 @@ fn end_to_end_against_the_connector() {
         ],
     );
     assert_eq!(out[0]["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(out[1]["result"]["tools"].as_array().unwrap().len(), 6, "writing is off");
+    assert_eq!(
+        out[1]["result"]["tools"].as_array().unwrap().len(),
+        6,
+        "writing is off"
+    );
     assert_eq!(out[2]["result"]["isError"], false, "{}", out[2]);
     assert_eq!(
         out[2]["result"]["structuredContent"]["items"][0]["title"],
@@ -324,10 +357,18 @@ fn end_to_end_against_the_connector() {
         out[2]["result"]["structuredContent"]["items"][0]["matchedIn"],
         "TitleCreatorYear"
     );
-    assert_eq!(out[3]["result"]["structuredContent"]["collections"], json!([]));
+    assert_eq!(
+        out[3]["result"]["structuredContent"]["collections"],
+        json!([])
+    );
     // A tool that was not offered is refused, and the app would refuse the write too.
     assert_eq!(out[4]["error"]["code"], -32602);
-    assert!(out[4]["error"]["message"].as_str().unwrap().contains("writing is off"));
+    assert!(
+        out[4]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("writing is off")
+    );
     let direct = call_tool(&api, "add_tag", &json!({ "id": "d1", "tags": ["x"] })).unwrap_err();
     assert!(direct.contains("403"), "{direct}");
 

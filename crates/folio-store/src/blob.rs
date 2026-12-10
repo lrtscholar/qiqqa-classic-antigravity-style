@@ -37,7 +37,11 @@ impl BlobCas {
 
     /// Streams `reader` into the store (hashing while it copies, so a large file is never held in
     /// memory) and returns `(hash, path, size in bytes)`. A blob that is already stored is kept.
-    pub fn put_reader(&self, mut reader: impl std::io::Read, ext: &str) -> Result<(String, PathBuf, u64)> {
+    pub fn put_reader(
+        &self,
+        mut reader: impl std::io::Read,
+        ext: &str,
+    ) -> Result<(String, PathBuf, u64)> {
         use std::io::Write;
         // Written at the top of the store (not in a shard), so `list_blobs` never sees it.
         let tmp = self

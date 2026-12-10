@@ -5,8 +5,8 @@
 //! Sioyek Portals (`WebviewWindowBuilder`), and zero-copy `studio-pdf://` streaming.
 
 mod cmd_attachments;
-mod cmd_collections;
 mod cmd_cite;
+mod cmd_collections;
 mod cmd_connector;
 mod cmd_files;
 mod cmd_integrations;

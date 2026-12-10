@@ -20,9 +20,8 @@ use crate::snapshot::{
     ZSnapshot, link_mode_name,
 };
 use crate::{
-    DocAnnotations, ExtraAttachment, ImportConflict, ImportedNote, InkImport, Result,
-    SkippedEntry, TagColor, ZoteroImportOptions, ZoteroImportOutcome, ZoteroImportProgress,
-    ZoteroProgressFn,
+    DocAnnotations, ExtraAttachment, ImportConflict, ImportedNote, InkImport, Result, SkippedEntry,
+    TagColor, ZoteroImportOptions, ZoteroImportOutcome, ZoteroImportProgress, ZoteroProgressFn,
 };
 
 /// "2024-01-02 03:04:05" (UTC) → epoch milliseconds.

@@ -425,7 +425,10 @@ fn reimport_updates_in_place_without_duplicates() {
     let second = import_zotero_directory(dir.path(), "lib", &store, &cas, &opts).unwrap();
     apply_outcome_locally(&store, &second).unwrap();
     assert_eq!(second.report.documents_imported, 0);
-    assert_eq!(second.report.documents_updated, 1, "only the retitled article changed");
+    assert_eq!(
+        second.report.documents_updated, 1,
+        "only the retitled article changed"
+    );
     assert_eq!(second.report.documents_unchanged, 4);
     assert!(second.report.conflicts.is_empty());
     // Only the changed document is sent again.
@@ -523,13 +526,22 @@ fn reimport_keeps_folio_edits_and_lists_them_as_conflicts() {
         .find(|d| d.title.starts_with("Sensemaking"))
         .unwrap()
         .id;
-    let hashes = store.get_document(&art_id).unwrap().unwrap().csl_json["custom"]["zoteroHash"].clone();
-    assert!(hashes["title"].is_string() && hashes["csl"].is_string(), "{hashes}");
+    let hashes =
+        store.get_document(&art_id).unwrap().unwrap().csl_json["custom"]["zoteroHash"].clone();
+    assert!(
+        hashes["title"].is_string() && hashes["csl"].is_string(),
+        "{hashes}"
+    );
 
     // A third import with nothing changed anywhere sends nothing and touches nothing.
     let same = import_zotero_directory(dir.path(), "lib", &store, &cas, &opts).unwrap();
     assert_eq!(same.report.documents_updated, 0);
-    assert!(!same.ops.iter().any(|o| matches!(o, OpPayload::UpsertDocument(_))));
+    assert!(
+        !same
+            .ops
+            .iter()
+            .any(|o| matches!(o, OpPayload::UpsertDocument(_)))
+    );
 
     // In Folio: the abstract and the volume (a CSL field) are edited. In Zotero: the abstract,
     // the volume and the title change.
@@ -549,8 +561,14 @@ fn reimport_keeps_folio_edits_and_lists_them_as_conflicts() {
     let next = import_zotero_directory(dir.path(), "lib", &store, &cas, &opts).unwrap();
     apply_outcome_locally(&store, &next).unwrap();
     let art = store.get_document(&art_id).unwrap().unwrap();
-    assert_eq!(art.title, "Sensemaking, revised", "unchanged in Folio: follows Zotero");
-    assert_eq!(art.abstract_text, "My own summary.", "edited in Folio: kept");
+    assert_eq!(
+        art.title, "Sensemaking, revised",
+        "unchanged in Folio: follows Zotero"
+    );
+    assert_eq!(
+        art.abstract_text, "My own summary.",
+        "edited in Folio: kept"
+    );
     assert_eq!(art.csl_json["volume"], "16 (corrected)");
     assert_eq!(art.csl_json["custom"]["zoteroKey"], "ART10KEY");
     assert_eq!(next.report.conflicts.len(), 1);
@@ -561,7 +579,10 @@ fn reimport_keeps_folio_edits_and_lists_them_as_conflicts() {
     // The conflict stays visible on the next import (the old hash is kept).
     let again = import_zotero_directory(dir.path(), "lib", &store, &cas, &opts).unwrap();
     assert_eq!(again.report.conflicts.len(), 1);
-    assert_eq!(store.get_document(&art_id).unwrap().unwrap().abstract_text, "My own summary.");
+    assert_eq!(
+        store.get_document(&art_id).unwrap().unwrap().abstract_text,
+        "My own summary."
+    );
 }
 
 #[test]
@@ -574,7 +595,9 @@ fn progress_is_reported_by_phase() {
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
     let sink = seen.clone();
     let opts = ZoteroImportOptions {
-        progress: Some(Arc::new(move |p| sink.lock().unwrap().push(p.phase.clone()))),
+        progress: Some(Arc::new(move |p| {
+            sink.lock().unwrap().push(p.phase.clone())
+        })),
         ..Default::default()
     };
     import_zotero_directory(dir.path(), "lib", &store, &cas, &opts).unwrap();
@@ -601,9 +624,14 @@ fn an_unreadable_file_is_skipped_not_fatal() {
     drop(conn);
     let store = StudioStore::open_in_memory().unwrap();
     let cas = BlobCas::open(dir.path().join("cas")).unwrap();
-    let out =
-        import_zotero_directory(dir.path(), "lib", &store, &cas, &ZoteroImportOptions::default())
-            .unwrap();
+    let out = import_zotero_directory(
+        dir.path(),
+        "lib",
+        &store,
+        &cas,
+        &ZoteroImportOptions::default(),
+    )
+    .unwrap();
     assert_eq!(out.report.documents_imported, 5);
     assert!(
         out.report

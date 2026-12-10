@@ -317,7 +317,5 @@ pub(crate) fn remove_orphan_blobs(
     keys: Vec<(String, String)>,
 ) -> Result<(usize, u64), String> {
     let engine = state.engine.lock().map_err(|e| e.to_string())?;
-    engine
-        .remove_orphan_blobs(&keys)
-        .map_err(|e| e.to_string())
+    engine.remove_orphan_blobs(&keys).map_err(|e| e.to_string())
 }

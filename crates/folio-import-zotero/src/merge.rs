@@ -96,7 +96,8 @@ impl<'a> FieldMerger<'a> {
         // Changed in Folio (or imported before hashes were kept, so there is no way to tell):
         // keep Folio's value and the old hash, so the next import still sees the edit.
         if let Some(l) = last {
-            self.hashes.insert(name.into(), Value::String(l.to_string()));
+            self.hashes
+                .insert(name.into(), Value::String(l.to_string()));
         }
         self.conflicts.push(label.into());
         FieldOutcome::Conflict

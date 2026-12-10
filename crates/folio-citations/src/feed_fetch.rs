@@ -43,8 +43,11 @@ impl FeedHostAllowList {
     /// Writes the list to `data_dir`.
     pub fn save(&self, data_dir: &std::path::Path) -> Result<()> {
         std::fs::create_dir_all(data_dir).map_err(|e| CitationError::Http(e.to_string()))?;
-        std::fs::write(data_dir.join(FEED_HOSTS_FILE), serde_json::to_string_pretty(self)?)
-            .map_err(|e| CitationError::Http(e.to_string()))
+        std::fs::write(
+            data_dir.join(FEED_HOSTS_FILE),
+            serde_json::to_string_pretty(self)?,
+        )
+        .map_err(|e| CitationError::Http(e.to_string()))
     }
 
     fn normalize(&mut self) {
@@ -95,8 +98,7 @@ impl FeedHostAllowList {
 /// literal and no local-network name.
 pub fn valid_feed_host(host: &str) -> bool {
     let h = host.to_ascii_lowercase();
-    if h.is_empty() || h.len() > 253 || !h.contains('.') || h.starts_with('.') || h.ends_with('.')
-    {
+    if h.is_empty() || h.len() > 253 || !h.contains('.') || h.starts_with('.') || h.ends_with('.') {
         return false;
     }
     if !h
@@ -164,7 +166,11 @@ pub fn feed_host_of(url: &str) -> Result<String> {
 }
 
 /// Resolves a redirect `location` against `current` and checks that it stays on an approved host.
-pub fn next_feed_hop(current: &str, location: &str, approved: &FeedHostAllowList) -> Result<String> {
+pub fn next_feed_hop(
+    current: &str,
+    location: &str,
+    approved: &FeedHostAllowList,
+) -> Result<String> {
     let location = location.trim();
     let next = if location.starts_with("https://") || location.starts_with("http://") {
         location.to_string()
@@ -189,7 +195,11 @@ pub fn next_feed_hop(current: &str, location: &str, approved: &FeedHostAllowList
 /// Downloads a feed document from an approved host (redirects checked hop by hop, every
 /// connection only to a public address, at most [`MAX_FEED_BYTES`]).
 pub fn fetch_feed_text(url: &str, approved: &FeedHostAllowList) -> Result<String> {
-    fetch_feed_text_with(url, approved, PublicOnlyResolver::new(DefaultResolver::default()))
+    fetch_feed_text_with(
+        url,
+        approved,
+        PublicOnlyResolver::new(DefaultResolver::default()),
+    )
 }
 
 fn fetch_feed_text_with(
@@ -206,7 +216,11 @@ fn fetch_feed_text_with(
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(15)))
         .tls_config(crate::native_tls())
-        .user_agent(concat!("FolioStudio/", env!("CARGO_PKG_VERSION"), " (feed reader)"))
+        .user_agent(concat!(
+            "FolioStudio/",
+            env!("CARGO_PKG_VERSION"),
+            " (feed reader)"
+        ))
         .max_redirects(0)
         .http_status_as_error(false)
         // No proxy: through a proxy the proxy would resolve the name, and the address check
@@ -280,7 +294,14 @@ mod tests {
     fn an_approved_name_that_resolves_to_a_private_address_is_refused() {
         let mut list = FeedHostAllowList::default();
         list.approve("journals.example.org").unwrap();
-        for addr in ["127.0.0.1:443", "10.1.2.3:443", "169.254.169.254:443", "[::1]:443", "[fd00::5]:443", "[fe80::1]:443"] {
+        for addr in [
+            "127.0.0.1:443",
+            "10.1.2.3:443",
+            "169.254.169.254:443",
+            "[::1]:443",
+            "[fd00::5]:443",
+            "[fe80::1]:443",
+        ] {
             let guarded = PublicOnlyResolver::new(FixedResolver(addr.parse().unwrap()));
             let err = fetch_feed_text_with("https://journals.example.org/rss", &list, guarded)
                 .unwrap_err()
@@ -291,7 +312,12 @@ mod tests {
 
     #[test]
     fn host_names_are_checked() {
-        for ok in ["journals.example.org", "feeds.nature.com", "www.tandfonline.com", "xn--bcher-kva.example"] {
+        for ok in [
+            "journals.example.org",
+            "feeds.nature.com",
+            "www.tandfonline.com",
+            "xn--bcher-kva.example",
+        ] {
             assert!(valid_feed_host(ok), "{ok}");
         }
         for bad in [
@@ -339,10 +365,33 @@ mod tests {
             next_feed_hop("https://journals.example.org/a", "/b?x=1", &list).unwrap(),
             "https://journals.example.org/b?x=1"
         );
-        assert!(next_feed_hop("https://journals.example.org/a", "https://other.example.com/rss", &list).is_err());
-        assert!(next_feed_hop("https://journals.example.org/a", "http://journals.example.org/rss", &list).is_err());
-        assert!(next_feed_hop("https://journals.example.org/a", "https://127.0.0.1/x", &list).is_err());
-        assert!(next_feed_hop("https://journals.example.org/a", "//evil.example/x", &list).is_err());
+        assert!(
+            next_feed_hop(
+                "https://journals.example.org/a",
+                "https://other.example.com/rss",
+                &list
+            )
+            .is_err()
+        );
+        assert!(
+            next_feed_hop(
+                "https://journals.example.org/a",
+                "http://journals.example.org/rss",
+                &list
+            )
+            .is_err()
+        );
+        assert!(
+            next_feed_hop(
+                "https://journals.example.org/a",
+                "https://127.0.0.1/x",
+                &list
+            )
+            .is_err()
+        );
+        assert!(
+            next_feed_hop("https://journals.example.org/a", "//evil.example/x", &list).is_err()
+        );
 
         // A download from a host that was never approved is refused before any network use.
         let err = fetch_feed_text("https://other.example.com/rss", &list).unwrap_err();

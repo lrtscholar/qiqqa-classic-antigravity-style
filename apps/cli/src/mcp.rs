@@ -45,7 +45,12 @@ pub struct HttpLocalApi {
 }
 
 impl HttpLocalApi {
-    fn request(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value), String> {
+    fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<(u16, Value), String> {
         let not_running = |e: std::io::Error| {
             format!(
                 "Folio Studio is not reachable at {} ({e}). Start the app and turn on the local API in Configuration.",
@@ -283,7 +288,10 @@ pub fn call_tool(api: &dyn LocalApi, name: &str, args: &Value) -> Result<Value, 
                 ("q", Some(need(args, "query")?.to_string())),
                 ("mode", str_arg(args, "mode").map(str::to_string)),
                 ("limit", num_arg(args, "limit")),
-                ("collection", str_arg(args, "collection").map(str::to_string)),
+                (
+                    "collection",
+                    str_arg(args, "collection").map(str::to_string),
+                ),
                 ("tag", str_arg(args, "tag").map(str::to_string)),
             ]);
             api_result(api.get(&format!("/api/items{q}")))
@@ -308,7 +316,11 @@ pub fn call_tool(api: &dyn LocalApi, name: &str, args: &Value) -> Result<Value, 
             let ids: Vec<String> = args
                 .get("ids")
                 .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
                 .unwrap_or_default();
             if ids.is_empty() {
                 return Err("\"ids\" must list at least one item id".into());
@@ -394,10 +406,13 @@ pub fn handle_in_session(session: &mut Session, api: &dyn LocalApi, msg: &Value)
         }
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             let known = tool_list(true).iter().any(|t| t["name"] == name);
-            let offered = known
-                && (tool_list(false).iter().any(|t| t["name"] == name) || write_allowed(api));
+            let offered =
+                known && (tool_list(false).iter().any(|t| t["name"] == name) || write_allowed(api));
             if !known {
                 rpc_error(&id, -32602, &format!("Unknown tool: {name}"))
             } else if !offered {
@@ -449,7 +464,11 @@ fn list_change(session: &mut Session, api: &dyn LocalApi, msg: &Value) -> Option
 }
 
 /// Reads messages line by line from `input` and writes one reply line per request to `output`.
-pub fn serve(api: &dyn LocalApi, input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
+pub fn serve(
+    api: &dyn LocalApi,
+    input: impl BufRead,
+    mut output: impl Write,
+) -> std::io::Result<()> {
     let mut session = Session::default();
     for line in input.lines() {
         let line = line?;
@@ -505,7 +524,11 @@ pub fn serve(api: &dyn LocalApi, input: impl BufRead, mut output: impl Write) ->
 /// The app's data folder, as the desktop app names it on this platform.
 pub fn default_app_data_dir() -> Option<std::path::PathBuf> {
     const ID: &str = "org.foliostudio.desktop";
-    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(std::path::PathBuf::from);
+    let env = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+    };
     if cfg!(target_os = "windows") {
         env("APPDATA").map(|p| p.join(ID))
     } else if cfg!(target_os = "macos") {
@@ -518,7 +541,10 @@ pub fn default_app_data_dir() -> Option<std::path::PathBuf> {
 }
 
 /// The local API token: `--token`, else `FOLIO_TOKEN`, else the app's local API settings file.
-pub fn resolve_token(flag: Option<String>, data_dir: Option<std::path::PathBuf>) -> Result<String, String> {
+pub fn resolve_token(
+    flag: Option<String>,
+    data_dir: Option<std::path::PathBuf>,
+) -> Result<String, String> {
     if let Some(t) = flag.filter(|t| !t.trim().is_empty()) {
         return Ok(t.trim().to_string());
     }

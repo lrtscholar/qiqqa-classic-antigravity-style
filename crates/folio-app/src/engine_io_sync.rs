@@ -289,7 +289,8 @@ impl StudioEngine {
                 "linked_base_dir": out.linked_base_dir,
                 "attachments": out.extra_attachments,
             });
-            let bytes = serde_json::to_vec_pretty(&body).map_err(|e| AppError::InvalidInput(e.to_string()))?;
+            let bytes = serde_json::to_vec_pretty(&body)
+                .map_err(|e| AppError::InvalidInput(e.to_string()))?;
             std::fs::write(&path, bytes)?;
             out.attachments_sidecar_path = Some(path.display().to_string());
         }

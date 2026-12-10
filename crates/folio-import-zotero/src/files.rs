@@ -54,9 +54,9 @@ fn copy_or_explain(from: &Path, to: &Path) -> Result<()> {
             format!("There is no Zotero database at {}.", from.display()),
         )),
         // On Windows a running Zotero's lock can stop the copy.
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            Err(ZoteroImportError::Unavailable(format!("{CLOSE_ZOTERO} ({e})")))
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Err(
+            ZoteroImportError::Unavailable(format!("{CLOSE_ZOTERO} ({e})")),
+        ),
         Err(e) => match e.raw_os_error() {
             // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
             Some(32) | Some(33) => Err(ZoteroImportError::Unavailable(CLOSE_ZOTERO.into())),

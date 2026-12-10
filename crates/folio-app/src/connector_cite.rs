@@ -711,13 +711,28 @@ mod tests {
             ..script
         };
         // A script: the API token, only while the API is on; the connector token never.
-        assert_eq!(cite_access(Some("api-token-0123456789"), script, &api_on), CiteAccess::Allowed);
-        assert_eq!(cite_access(Some("connector-token-0123"), script, &api_on), CiteAccess::BadToken);
+        assert_eq!(
+            cite_access(Some("api-token-0123456789"), script, &api_on),
+            CiteAccess::Allowed
+        );
+        assert_eq!(
+            cite_access(Some("connector-token-0123"), script, &api_on),
+            CiteAccess::BadToken
+        );
         assert_eq!(cite_access(None, script, &api_on), CiteAccess::BadToken);
-        assert_eq!(cite_access(Some("api-token-0123456789"), script, &api_off), CiteAccess::ApiOff);
+        assert_eq!(
+            cite_access(Some("api-token-0123456789"), script, &api_off),
+            CiteAccess::ApiOff
+        );
         // The extension: its connector token, whatever the API switch says.
-        assert_eq!(cite_access(Some("connector-token-0123"), ext, &api_off), CiteAccess::Allowed);
-        assert_eq!(cite_access(Some("api-token-0123456789"), ext, &api_on), CiteAccess::BadToken);
+        assert_eq!(
+            cite_access(Some("connector-token-0123"), ext, &api_off),
+            CiteAccess::Allowed
+        );
+        assert_eq!(
+            cite_access(Some("api-token-0123456789"), ext, &api_on),
+            CiteAccess::BadToken
+        );
     }
 
     #[test]

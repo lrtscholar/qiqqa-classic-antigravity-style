@@ -29,7 +29,8 @@ fn bridge() -> &'static ApiBridge {
 /// `folio://local-api-request` and waits up to 30 seconds for `resolve_local_api_request`.
 pub(crate) fn install_local_api_bridge(handle: tauri::AppHandle, data_dir: &std::path::Path) {
     // Makes the API's own token on first start (the API itself stays off until turned on).
-    let settings = LocalApiSettings::load_or_create(data_dir).unwrap_or_else(|_| LocalApiSettings::load(data_dir));
+    let settings = LocalApiSettings::load_or_create(data_dir)
+        .unwrap_or_else(|_| LocalApiSettings::load(data_dir));
     folio_app::local_api::set_local_api_settings(settings);
     set_api_responder(move |req: ApiRequest| {
         let b = bridge();
@@ -40,9 +41,10 @@ pub(crate) fn install_local_api_bridge(handle: tauri::AppHandle, data_dir: &std:
         }
         let payload = serde_json::json!({ "id": id, "request": req });
         let reply = if handle.emit("folio://local-api-request", payload).is_ok() {
-            rx.recv_timeout(Duration::from_secs(30)).unwrap_or_else(|_| {
-                ApiReply::error(504, "TIMEOUT", "Folio Studio did not answer in time")
-            })
+            rx.recv_timeout(Duration::from_secs(30))
+                .unwrap_or_else(|_| {
+                    ApiReply::error(504, "TIMEOUT", "Folio Studio did not answer in time")
+                })
         } else {
             ApiReply::error(503, "NO_WINDOW", "Folio Studio's window is not open")
         };
@@ -72,7 +74,9 @@ pub(crate) fn resolve_local_api_request(
 
 /// The local API switches and its token (shown in Configuration).
 #[tauri::command]
-pub(crate) fn get_local_api_settings(state: State<'_, AppState>) -> Result<LocalApiSettings, String> {
+pub(crate) fn get_local_api_settings(
+    state: State<'_, AppState>,
+) -> Result<LocalApiSettings, String> {
     LocalApiSettings::load_or_create(&state.data_dir).map_err(|e| e.to_string())
 }
 
@@ -95,7 +99,9 @@ pub(crate) fn set_local_api_settings(
 /// Replaces the local API token: programs holding the old one (MCP clients, scripts, editors)
 /// must be given the new one.
 #[tauri::command]
-pub(crate) fn regenerate_local_api_token(state: State<'_, AppState>) -> Result<LocalApiSettings, String> {
+pub(crate) fn regenerate_local_api_token(
+    state: State<'_, AppState>,
+) -> Result<LocalApiSettings, String> {
     let mut s = LocalApiSettings::load_or_create(&state.data_dir).map_err(|e| e.to_string())?;
     s.regenerate_token();
     s.save(&state.data_dir).map_err(|e| e.to_string())?;
