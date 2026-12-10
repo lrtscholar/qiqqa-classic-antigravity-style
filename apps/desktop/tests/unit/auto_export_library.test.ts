@@ -14,7 +14,8 @@ import { CAYW_FORMATS, caywKeyCounts, docsForPicks, isRenderedCayw, pullExportUr
 import { renderedCaywAnswer, textCaywAnswer } from '../../src/cayw_answer.ts';
 import { mapNativeDocToRecord, type DocRecord, type NativeDocumentDto } from '../../src/bridge.ts';
 import { resolveCitationKey } from '../../src/citation_link.ts';
-import { docsForKeys } from '../../src/cite_csl_bridge.ts';
+import { docsForKeys, renderKeyClustersWithCsl } from '../../src/cite_csl_bridge.ts';
+import { loadCitePrefs } from '../../src/csl_style_store.ts';
 import { findDocByCitekeyOrId } from '../../src/knowledge_md_frontmatter.ts';
 import { matchKeysToLibrary, scanManuscriptKeys } from '../../src/manuscript_scan_core.ts';
 import { resolveCitekeyEntry } from '../../src/office_writer_core.ts';
@@ -163,6 +164,14 @@ test('live native records, CAYW and export round-trip the same key, with safe ol
     reading_stage: 'Unread', rating: 0, is_favourite: false,
   };
   desktop(t, async (cmd, args) => {
+    if (cmd === 'csl_store_list') return [];
+    if (cmd === 'render_csl_items') {
+      const request = args.request as { items: { id: string }[]; clusters: { id: string }[][] };
+      assert.deepEqual(request.items.map((item) => item.id), [id]);
+      assert.deepEqual(request.clusters, [[{ id }], [{ id }], [{ id }]]);
+      const cite = { text: '[1]', html: '[1]' };
+      return { citations: [cite, cite, cite], bibliography: [{ ...cite, id }], hangingIndent: false, missingIds: [] };
+    }
     assert.equal(cmd, 'read_citation_export_snapshot');
     assert.deepEqual(args, { libraryId: 'A' });
     return { library_id: 'A', documents: [{ document, tags: [] }], collections: [], memberships: [] };
@@ -193,6 +202,11 @@ test('live native records, CAYW and export round-trip the same key, with safe ol
   assert.deepEqual(matchKeysToLibrary(legacy, [provisional]), [{ key: oldKey, docId: null, caseMismatch: false }]);
   assert.deepEqual(matchKeysToLibrary(legacy, [exported]), [{ key: oldKey, docId: id, caseMismatch: false, legacyAlias: true }]);
   assert.deepEqual(docsForKeys([id, oldKey], [live]), { found: [live], unknown: [], ambiguous: [] });
+  const rendered = await renderKeyClustersWithCsl([[oldKey, id], [id], [oldKey], ['gone']], [live],
+    () => null, loadCitePrefs().defaultStyle, true);
+  assert.deepEqual(rendered.citations.map(({ text }) => text), ['[1]', '[1]', '[1]', '']);
+  assert.deepEqual(rendered.entries.map((entry) => entry.id), [id]);
+  assert.deepEqual(rendered.unknownKeys, ['gone']);
   assert.equal(resolveCitekeyEntry(oldKey, [live]).docId, id);
   assert.equal(resolveCitekeyEntry(oldKey, [live]).citekey, oldKey, 'an old manuscript keeps its key in Writer’s bibliography');
   assert.equal(findDocByCitekeyOrId([live], `@${oldKey}|An old link`), live);
