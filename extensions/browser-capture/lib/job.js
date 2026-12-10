@@ -18,9 +18,10 @@
    * such answer in a row, from 5 s up to 60 s (with jitter, and never less than the site's
    * Retry-After), and pause the job after this many in a row. A 403 also counts as one of the
    * item's tries, so a record the user cannot open fails after `MAX_ATTEMPTS` and the rest of
-   * the batch goes on.
+   * the batch goes on. Its 403s then stop counting as throttling (the site answered, just not
+   * for that record); the job pauses only after `refusedItemsPause` records in a row were refused.
    */
-  FC.THROTTLE = { baseMs: 5000, maxMs: 60000, pauseAfter: 4, maxRetryAfterMs: 10 * 60000 };
+  FC.THROTTLE = { baseMs: 5000, maxMs: 60000, pauseAfter: 4, maxRetryAfterMs: 10 * 60000, refusedItemsPause: 3 };
   /** A snapshot goes to the last save's record only within this time after that save. */
   FC.SNAPSHOT_LINK_MS = 30 * 60000;
 
@@ -102,6 +103,7 @@
     if (it) {
       const pdf = at.type === 'pdf';
       const tries = pdf ? (it.pdfTries = (it.pdfTries || 0) + 1) : (it.attempts = (it.attempts || 0) + 1);
+      it.refusals = (it.refusals || 0) + 1;
       if (tries >= FC.MAX_ATTEMPTS) {
         const msg = `the site refused this ${pdf ? 'PDF link' : 'record'} (HTTP 403) ${tries} times; you may have no access to it`;
         if (pdf) Job.pdfResult(job, at.index, 'failed', { error: msg });
@@ -109,6 +111,24 @@
           it.state = 'failed';
           it.error = msg;
         }
+        // That record is settled: its 403s no longer count towards pausing for throttling.
+        // Records refused one after another do, per record.
+        job.throttles = Math.max(0, job.throttles - it.refusals);
+        it.refusals = 0;
+        job.refusedInRow = (job.refusedInRow || 0) + 1;
+        if (job.refusedInRow >= t.refusedItemsPause) {
+          Job.pause(
+            job,
+            `The site refused ${job.refusedInRow} records in a row (HTTP 403). You may have no access to them, or the site may be blocking Folio. Folio paused so your library access is not locked. Check that you can open a record in the tab, then press Resume.`
+          );
+          job.backoffUntil = 0;
+          return 0;
+        }
+        // A short wait before the next record, as after one throttling answer.
+        const wait = FC.jitter(Math.round(t.baseMs / 2), t.baseMs, rnd);
+        job.backoffUntil = now + wait;
+        job.backoffNote = `The site refused that ${pdf ? 'PDF link' : 'record'} (HTTP 403); waiting ${Math.round(wait / 1000)} s before the next request.`;
+        return wait;
       }
     }
     const what = status === 429 ? 'is limiting how fast Folio may ask (HTTP 429)' : status === 503 ? 'is overloaded or limiting requests (HTTP 503)' : status ? `refused the request (HTTP ${status})` : 'is limiting requests';
@@ -128,6 +148,7 @@
   /** A normal answer from the site: throttling backoff starts over. */
   Job.siteAnswered = function (job) {
     job.throttles = 0;
+    job.refusedInRow = 0;
     job.backoffUntil = 0;
     job.backoffNote = '';
   };

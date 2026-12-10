@@ -7,10 +7,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { DocRecord } from '../../src/bridge';
-import type { DocExtraUserMeta } from '../../src/qiqqa_doc_extra';
+import { applyItemTypeEdit, type DocExtraUserMeta } from '../../src/qiqqa_doc_extra';
 import { attachmentHost, configureAttachmentHost, setAttachmentIndexForTests, type AttachmentRecord } from '../../src/attachments_core';
 import { defaultFileRenamePrefs, saveFileRenamePrefs, validateFileRenamePrefs } from '../../src/attachment_prefs';
-import { editRenameRows, rememberRenameStems, scheduleRenameAfterEdit } from '../../src/file_rename_on_edit';
+import { editRenameRows, rememberRenameStems, savingWithRename, scheduleRenameAfterEdit } from '../../src/file_rename_on_edit';
 import { keepDifferentFiles, planDuplicateMerge } from '../../src/library_dupes_core';
 import { resetLocalStoreForTests } from '../../src/local_store';
 import { isTemplateName, pendingNameRound, planEditRenames } from '../../src/file_rename_plan';
@@ -220,17 +220,42 @@ test('editing a template field kept only in the extra details (volume) renames t
   }
 });
 
-test('every save of an item\'s details, merges included, goes through the save that renames files', () => {
-  // main_* modules load the PDF reader and cannot be imported in Node: the wiring is checked here,
-  // the behaviour above.
-  const actions = readFileSync(join(SRC, 'main_shell_actions.ts'), 'utf8');
-  assert.match(actions, /if \(ok\) scheduleRenameAfterEdit\(doc\);/);
-  const merge = readFileSync(join(SRC, 'main_library_actions.ts'), 'utf8');
-  assert.doesNotMatch(merge, /'update_document_bibliographic_fields'/, 'the merge no longer saves around persistDocMutation');
-  assert.equal((merge.match(/shell\.persistDocMutation\(plan\.keep/g) ?? []).length, 2, 'desktop and browser merges');
-  const panel = readFileSync(join(SRC, 'qiqqa_doc_metadata_panel.ts'), 'utf8');
-  const typeEdit = panel.slice(panel.indexOf("bindChange('#dm-bib-type'"), panel.indexOf("bindChange('#dm-bib-key'"));
-  assert.match(typeEdit, /cb\.onMutateDoc\(doc\)/, 'the item type (a template field) is saved like the others');
+test('a save of an item\'s details that worked renames its files; a failed save leaves them', async (t) => {
+  // persistDocMutation (the save every edit path uses, merges included) is this wrapper around
+  // the store's save; the merge's own use of it is tested in attachments_fix3.test.ts.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const doc = docOf({ id: 'd3' });
+  const { extras } = fakeHost([doc]);
+  setAttachmentIndexForTests([]);
+  attachmentHost().getExtra(doc);
+  const ex = extras.get('d3')!;
+  rememberRenameStems([doc]);
+  ex.primaryFileName = 'Smith - 2020 - Old title.pdf';
+  let ok = false;
+  const saves: [string, string[]][] = [];
+  const save = savingWithRename(async (d: DocRecord, tags: string[]) => (saves.push([d.id, tags]), ok));
+  doc.title = 'Failed title';
+  assert.equal(await save(doc, ['x']), false);
+  t.mock.timers.tick(1200);
+  await settle();
+  assert.equal(ex.primaryFileName, 'Smith - 2020 - Old title.pdf', 'a failed save renames nothing');
+  ok = true;
+  doc.title = 'Saved title';
+  assert.equal(await save(doc, ['y']), true);
+  t.mock.timers.tick(1200);
+  await settle();
+  assert.equal(ex.primaryFileName, 'Smith - 2020 - Saved title.pdf');
+  assert.deepEqual(saves, [['d3', ['x']], ['d3', ['y']]]);
+});
+
+test('the item-type edit is saved like the other fields, with the BibTeX rebuilt from them', () => {
+  const doc = docOf({ id: 'd4' });
+  const extra = { bibType: 'article', rawBibtexOverride: '@article{old,}' } as unknown as DocExtraUserMeta;
+  const saved: string[] = [];
+  applyItemTypeEdit(doc, extra, 'inproceedings', (d) => void saved.push(d.id));
+  assert.deepEqual(saved, ['d4']);
+  assert.equal(extra.bibType, 'inproceedings');
+  assert.equal(extra.rawBibtexOverride, undefined);
 });
 
 test('browser merge: a copy\'s different PDF becomes an attachment of the kept record; one that cannot be kept stays unmerged', async () => {

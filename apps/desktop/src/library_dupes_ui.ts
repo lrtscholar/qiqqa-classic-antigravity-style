@@ -6,6 +6,7 @@ import type { DocExtraUserMeta } from './qiqqa_doc_extra';
 import { html, setHtml } from './html_util';
 import { openStudioModal } from './ui_modal';
 import { annotationCount, hasFile, pickDefaultKeep, planDuplicateMerge, type MergePlan } from './library_dupes_core';
+import { ensureBrowserPdfBytes } from './browser_library_store';
 
 const FIELD_LABELS: Record<string, string> = {
   authors_display: 'Authors',
@@ -19,11 +20,19 @@ const FIELD_LABELS: Record<string, string> = {
   publisher: 'Publisher',
 };
 
-export function openDuplicateMergeDialog(opts: {
+/**
+ * Opens the merge dialog. Stored PDFs (browser build) are loaded first, so two copies of the same
+ * PDF are recognised as the same file and their annotations move with their positions.
+ */
+export async function openDuplicateMergeDialog(opts: {
   docs: DocRecord[];
   getExtra: (d: DocRecord) => DocExtraUserMeta;
   onMerge: (plan: MergePlan, others: DocRecord[]) => void;
+  /** Loads a record's stored PDF into memory (defaults to this browser's storage; a no-op on desktop). */
+  loadPdf?: (d: DocRecord) => Promise<unknown>;
 }) {
+  const loadPdf = opts.loadPdf ?? ensureBrowserPdfBytes;
+  await Promise.all(opts.docs.map((d) => loadPdf(d)));
   let keepId = pickDefaultKeep(opts.docs, opts.getExtra)?.id ?? opts.docs[0]?.id ?? '';
   let confirmedLoss = false;
   openStudioModal({
@@ -35,7 +44,8 @@ export function openDuplicateMergeDialog(opts: {
       const others = opts.docs.filter((d) => d.id !== keep.id);
       const plan = planDuplicateMerge(keep, others, opts.getExtra);
       const fileFrom = others.find((d) => d.id === plan.fileFromId);
-      const lossDocs = others.filter((d) => plan.differentFileIds.includes(d.id) && hasFile(d));
+      const lossDocs = others.filter((d) => plan.differentFileIds.includes(d.id) && !plan.uncheckedFileIds.includes(d.id) && hasFile(d));
+      const uncheckedDocs = others.filter((d) => plan.uncheckedFileIds.includes(d.id));
       const filled = [...Object.keys(plan.fill), ...Object.keys(plan.extraFill)].map((k) => FIELD_LABELS[k] ?? k);
       setHtml(
         body,
@@ -64,6 +74,12 @@ export function openDuplicateMergeDialog(opts: {
             <div><strong>Annotations:</strong> ${plan.annotationsMoved} move across with their page positions${plan.annotationsAsText ? `; ${plan.annotationsAsText} made on a different file are copied into the kept record's comments as text (ink drawings can't be copied)` : ''}.</div>
             <div><strong>Removed afterwards:</strong> ${others.length} record${others.length === 1 ? '' : 's'}.</div>
           </div>
+          ${uncheckedDocs.length
+            ? html`<p role="status" class="dm-unchecked">
+                The PDF of ${uncheckedDocs.map((d) => `@${d.citekey}`).join(', ')} could not be read from this browser's storage, so it can't be compared with the kept file.
+                If it still can't be read when you merge, ${uncheckedDocs.length === 1 ? 'that copy stays' : 'those copies stay'} in the library.
+              </p>`
+            : ''}
           ${lossDocs.length
             ? html`<div role="alert" style="margin-top:8px;padding:8px;border:1px solid var(--q-danger, #b3261e);border-radius:4px;font-size:12.5px;">
                 <strong>${lossDocs.map((d) => `@${d.citekey}`).join(', ')} ha${lossDocs.length === 1 ? 's' : 've'} a different file from the one you keep.</strong>
