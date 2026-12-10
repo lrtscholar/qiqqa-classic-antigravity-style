@@ -1,6 +1,8 @@
 // Manuscript scanning (pure, unit-tested): lists the citekeys a LaTeX .aux file, a LaTeX source or a
 // Markdown/Pandoc manuscript cites, and matches them against the library.
 
+import { citeIdOf } from './csl_items_core';
+
 export type ManuscriptKind = 'aux' | 'latex' | 'markdown';
 
 export interface ScannedKey {
@@ -88,8 +90,7 @@ export function matchKeysToLibrary(keys: ScannedKey[], docs: { id: string; citek
   const exact = new Map<string, string | null>();
   const folded = new Map<string, string | null>();
   for (const d of docs) {
-    const k = (d.citekey || '').trim();
-    if (!k) continue;
+    const k = citeIdOf(d);
     exact.set(k, exact.has(k) ? null : d.id);
     const lower = k.toLowerCase();
     folded.set(lower, folded.has(lower) ? null : d.id);

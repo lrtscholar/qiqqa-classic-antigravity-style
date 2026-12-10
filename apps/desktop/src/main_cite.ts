@@ -6,7 +6,7 @@ import { setToast, state } from './app_state';
 import type { DocRecord } from './bridge';
 import { desktopStep, invokeDesktopOrThrow, isTauriRuntime, listenDesktopEvent } from './bridge';
 import { getDocExtra, openToolMdiTab, saveDocExtrasToStorage } from './main_shell_actions';
-import { saveBrowserLibraryNow } from './browser_library';
+import { saveBrowserLibraryNow, userDocs } from './browser_library';
 import { shell } from './app_shell';
 import { copyRichText, copyText } from './copy_text';
 import { onLocalStoreChange } from './local_store';
@@ -148,13 +148,14 @@ async function tagManuscriptDocs(library: AutoExportLibrary, ids: string[], tag:
     if (citationExportLibrary()?.id === library.id) await shell.hydrateFromNativeDesktop(false, libraryId, true);
     return result.value.length;
   }
+  if (library.id !== 'browser') return null;
   const targets = new Set(ids);
-  const docs = state.docs.filter((doc) => targets.has(doc.id));
+  const docs = userDocs().filter((doc) => targets.has(doc.id));
   const changes = docs.filter((doc) => !doc.tags.includes(tag)).map((doc) => ({
     doc, before: doc.tags, after: [...doc.tags, tag],
   }));
   for (const { doc, after } of changes) doc.tags = after;
-  if (!isTauriRuntime() && changes.length) {
+  if (changes.length) {
     const result = await saveBrowserLibraryNow();
     if (!result.saved) {
       for (const { doc, before, after } of changes) if (doc.tags === after) doc.tags = before;
@@ -163,7 +164,25 @@ async function tagManuscriptDocs(library: AutoExportLibrary, ids: string[], tag:
     }
   }
   shell.renderWorkspace();
-  return state.docs.filter((doc) => targets.has(doc.id)).length;
+  return userDocs().filter((doc) => targets.has(doc.id)).length;
+}
+
+function saveManuscriptCollection(tag: string): string | null {
+  const collections = loadSmartCollections();
+  const byName = new Map(collections.map((view) => [view.name, view]));
+  let available = tag;
+  for (let suffix = 2; ; suffix++) {
+    const existing = byName.get(available);
+    if (!existing) break;
+    const tags = existing.facets?.tags;
+    const isTagView = !existing.query && Object.keys(existing.facets ?? {}).length === 1 &&
+      tags?.selected.length === 1 && tags.selected[0] === tag && tags.op === 'OR' && !tags.negate &&
+      Object.keys(existing).every((key) => ['id', 'name', 'query', 'facets'].includes(key));
+    if (isTagView) return existing.name;
+    available = `${tag} (${suffix})`;
+  }
+  const view: SmartLibraryCollection = { id: newId('sc'), name: available, query: '', facets: { tags: { selected: [tag], op: 'OR', negate: false } } };
+  return saveSmartCollections([...collections, view]) ? available : null;
 }
 
 export function openManuscriptScanNow(): void {
@@ -176,12 +195,11 @@ export function openManuscriptScanNow(): void {
     openManuscriptScanDialog({
       docs,
       libraryTitle: library.title,
+      taggableIds: library.id.startsWith('vault:') ? undefined
+        : new Set(library.id === 'browser' ? userDocs(docs).map((doc) => doc.id) : []),
       onToast: setToast,
       onTagDocs: (ids, tag) => tagManuscriptDocs(library, ids, tag),
-      onSaveSmartCollection: (name, tag) => {
-        const cols = loadSmartCollections().filter((c) => c.name !== name);
-        return saveSmartCollections([...cols, { id: newId('sc'), name, query: '', facets: { tags: { selected: [tag], op: 'OR', negate: false } } }]);
-      },
+      onSaveSmartCollection: saveManuscriptCollection,
     });
   }, (error) => setToast(`Could not read the library for this scan: ${describeDesktopError(error)}`));
 }

@@ -213,13 +213,15 @@ test('manuscript scans resolve older citekeys and leave ambiguous keys untagged'
     { id: 'duplicate-b', citekey: 'duplicate' },
     { id: 'exact-case', citekey: 'Case' },
     { id: 'lower-case', citekey: 'case' },
+    { id: 'native-id-no-key', citekey: '' },
   ];
-  const scanned = scanManuscriptKeys('[@older2020; @duplicate; @Case; @CASE; @absent]').keys;
+  const scanned = scanManuscriptKeys('[@older2020; @duplicate; @Case; @CASE; @native-id-no-key; @absent]').keys;
   assert.deepEqual(matchKeysToLibrary(scanned, docs), [
     { key: 'older2020', docId: 'older', caseMismatch: false },
     { key: 'duplicate', docId: null, caseMismatch: false, ambiguous: true },
     { key: 'Case', docId: 'exact-case', caseMismatch: false },
     { key: 'CASE', docId: null, caseMismatch: false, ambiguous: true },
+    { key: 'native-id-no-key', docId: 'native-id-no-key', caseMismatch: false },
     { key: 'absent', docId: null, caseMismatch: false },
   ]);
 });

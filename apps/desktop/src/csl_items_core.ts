@@ -47,7 +47,7 @@ const CSL_TYPE_BY_BIB: Record<string, string> = {
 };
 
 /** The citekey used to cite a record (its id when it has none). */
-export function citeIdOf(doc: DocRecord): string {
+export function citeIdOf(doc: Pick<DocRecord, 'citekey' | 'id'>): string {
   return (doc.citekey || '').trim() || doc.id;
 }
 
