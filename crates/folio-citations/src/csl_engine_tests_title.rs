@@ -303,6 +303,80 @@ fn equal_titles_keep_their_languages_when_cites_are_sorted() {
     );
 }
 
+fn render_title_year_pair(items: [serde_json::Value; 2]) -> CslRenderOutput {
+    let names_and_date = r#"<group delimiter=" ">
+      <names variable="author"><name form="short"/>
+        <substitute><text variable="title" text-case="title"/></substitute>
+      </names>
+      <date variable="issued"><date-part name="year"/></date>
+    </group>"#;
+    let style_xml = style_with(
+        "en-US",
+        "",
+        r#"collapse="year" disambiguate-add-year-suffix="true""#,
+        names_and_date,
+        "",
+        names_and_date,
+    );
+    let cluster = items
+        .iter()
+        .map(|item| CslCiteRef {
+            id: item["id"].as_str().unwrap().into(),
+            ..Default::default()
+        })
+        .collect();
+    render_csl_items(&CslRenderRequest {
+        style_xml,
+        items: items.into(),
+        clusters: vec![cluster],
+        bibliography: true,
+        ..Default::default()
+    })
+    .unwrap()
+}
+
+fn title_only(id: &str, title: &str, language: &str, year: i32) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "type": "book", "title": title,
+        "language": language, "issued": {"date-parts": [[year]]}
+    })
+}
+
+#[test]
+fn year_collapse_compares_the_cased_substituted_titles() {
+    let english = title_only("en", "a common phrase and", "en-US", 2021);
+    let french = title_only("fr", "a common phrase and", "fr-FR", 2020);
+    let out = render_title_year_pair([english.clone(), french]);
+    assert_eq!(
+        out.citations[0].text,
+        "(A Common Phrase And 2021; a common phrase and 2020)"
+    );
+
+    let french = title_only("fr", "A <i>Common</i> Phrase And", "fr-FR", 2020);
+    let out = render_title_year_pair([english, french]);
+    assert_eq!(out.citations[0].text, "(A Common Phrase And 2021, 2020)");
+}
+
+#[test]
+fn ambiguous_substituted_titles_are_compared_after_casing() {
+    let out = render_title_year_pair([
+        title_only("a", "a common phrase and", "en-US", 2021),
+        title_only("b", "A Common Phrase And", "en-US", 2021),
+    ]);
+    assert_eq!(out.citations[0].text, "(A Common Phrase And 2021a, 2021b)");
+    assert_eq!(out.bibliography[0].text, "A Common Phrase And 2021a");
+    assert_eq!(out.bibliography[1].text, "A Common Phrase And 2021b");
+
+    let distinct = render_title_year_pair([
+        title_only("a", "a common phrase and", "en-US", 2021),
+        title_only("b", "a common phrase and", "fr-FR", 2021),
+    ]);
+    assert_eq!(
+        distinct.citations[0].text,
+        "(A Common Phrase And 2021; a common phrase and 2021)"
+    );
+}
+
 #[test]
 fn engine_cased_terms_and_groups_still_behave() {
     // NLM: a group whose only variable is empty is left out even though it holds a cased
