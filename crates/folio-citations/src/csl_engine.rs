@@ -14,7 +14,7 @@ use hayagriva::citationberg::{
 };
 use hayagriva::{
     BibliographyDriver, BibliographyRequest, BufWriteFormat, CitationItem, CitationRequest,
-    ElemChildren, LocatorPayload, SpecificLocator,
+    ElemChild, ElemChildren, ElemMeta, LocatorPayload, SpecificLocator,
 };
 use serde::{Deserialize, Serialize};
 
@@ -265,38 +265,25 @@ struct Post<'a> {
     punct: PunctOptions,
     /// Per item: whether title case applies (English or unknown language in an English locale).
     english: Vec<bool>,
-    /// Per item: its encoded string values (only kept for items that are not English).
-    values: Vec<Vec<String>>,
 }
 
 impl Post<'_> {
-    /// Whether title case applies to a span rendered for the given items.
-    fn english_for(&self, items: &[usize], span: &str) -> bool {
-        let flags: Vec<bool> = items
-            .iter()
-            .filter_map(|&i| self.english.get(i).copied())
-            .collect();
-        if flags.iter().all(|&e| e) {
-            return true;
+    fn citation(&self, mut citation: ElemChildren, items: &[usize]) -> CslRenderedText {
+        // The engine tags each cite with its index in the original request, even after
+        // reordering and collapsing it. Equal text can belong to different languages.
+        for child in &mut citation.0 {
+            if let ElemChild::Elem(entry) = child
+                && let Some(ElemMeta::Entry(idx)) = entry.meta
+            {
+                csl_case::apply_marked(&mut entry.children, self.english[items[idx]]);
+            }
         }
-        if flags.iter().all(|&e| !e) {
-            return false;
-        }
-        // A cluster that mixes languages: the span belongs to the item whose value holds it.
-        let span = span.trim();
-        !items.iter().filter(|&&i| !self.english[i]).any(|&i| {
-            self.values[i]
-                .iter()
-                .any(|v| !span.is_empty() && (v.contains(span) || span.contains(v.as_str())))
-        })
+        self.render(citation)
     }
 
-    /// Writes rendered output as HTML and plain text: applies the text cases taken from the
-    /// engine (see `csl_style_prep`), nests quotation marks, then collapses doubled
-    /// punctuation (`csl_punct`).
-    fn render(&self, c: &ElemChildren, items: &[usize]) -> CslRenderedText {
-        let mut c = c.clone();
-        csl_case::apply_marked(&mut c, &|span| self.english_for(items, span));
+    /// Writes cased output as HTML and plain text, nesting quotation marks and collapsing
+    /// doubled punctuation across cite boundaries.
+    fn render(&self, mut c: ElemChildren) -> CslRenderedText {
         csl_case::edit_runs(&mut c, csl_punct::nest_quotes);
         let mut html = String::new();
         write_safe_html(&c, &mut html);
@@ -385,15 +372,6 @@ fn strip_markers(v: &mut serde_json::Value) {
         }
         serde_json::Value::Array(a) => a.iter_mut().for_each(strip_markers),
         serde_json::Value::Object(o) => o.values_mut().for_each(strip_markers),
-        _ => {}
-    }
-}
-
-fn collect_strings(v: &serde_json::Value, out: &mut Vec<String>) {
-    match v {
-        serde_json::Value::String(s) => out.push(s.clone()),
-        serde_json::Value::Array(a) => a.iter().for_each(|x| collect_strings(x, out)),
-        serde_json::Value::Object(o) => o.values().for_each(|x| collect_strings(x, out)),
         _ => {}
     }
 }
@@ -538,7 +516,6 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
     let mut rich = RichText::default();
     let mut items: Vec<CslJsonItem> = Vec::with_capacity(req.items.len());
     let mut english: Vec<bool> = Vec::with_capacity(req.items.len());
-    let mut values: Vec<Vec<String>> = Vec::with_capacity(req.items.len());
     for (i, v) in req.items.iter().enumerate() {
         let mut v = v.clone();
         strip_markers(&mut v);
@@ -555,12 +532,7 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
             Some(l) if !l.trim().is_empty() => is_english_tag(Some(l)),
             _ => locale_english,
         };
-        let mut strings = Vec::new();
-        if !is_en {
-            collect_strings(&v, &mut strings);
-        }
         english.push(is_en);
-        values.push(strings);
         let item: CslJsonItem = serde_json::from_value(v).map_err(|e| {
             CitationError::CslStyle(format!("item {} is not valid CSL-JSON: {e}", i + 1))
         })?;
@@ -638,13 +610,12 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
         rich: &rich,
         punct: punct_options(&style, &lang),
         english,
-        values,
     };
     let citations = rendered
         .citations
         .iter()
         .zip(cluster_items.iter())
-        .map(|(c, idxs)| post.render(&c.citation, idxs))
+        .map(|(c, idxs)| post.citation(c.citation.clone(), idxs))
         .collect();
     let (bibliography, hanging_indent) = match (&rendered.bibliography, req.bibliography) {
         (Some(b), true) => (
@@ -663,8 +634,9 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
                         joined.0.extend(content.0);
                         content = joined;
                     }
-                    let idxs: Vec<usize> = index_of(&it.key).into_iter().collect();
-                    let r = post.render(&content, &idxs);
+                    let english = index_of(&it.key).map_or(locale_english, |i| post.english[i]);
+                    csl_case::apply_marked(&mut content, english);
+                    let r = post.render(content);
                     CslRenderedEntry {
                         id: it.key.clone(),
                         html: r.html,

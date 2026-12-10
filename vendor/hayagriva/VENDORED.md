@@ -77,6 +77,13 @@ All in `src/csl/`. Each change carries a "Vendored change (Folio)" comment in th
 14. `#![allow(clippy::all)]` in `lib.rs`: the upstream code is kept as published, and newer
     clippy versions flag a few of its lines.
 
+15. **Year-suffix ranges and locators** (`mod.rs`, `collapse_year_suffix_ranges`). Runs of at
+    least three consecutive suffixes in one cite group use an en dash. A gap, another year
+    or a locator ends the run. A cite with a locator keeps its year and the next cite starts
+    with the full year. Undated items keep their rendered date terms. The Folio regression
+    uses a minimal author-date style. The Annual Reviews Author-Date style was verified with
+    the official XML in a temporary folder.
+
 ## Checked against the CSL test suite
 
 With upstream's `tests/citeproc.rs` harness and the CSL processor test suite (run outside the
