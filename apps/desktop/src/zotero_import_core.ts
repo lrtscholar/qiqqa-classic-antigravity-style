@@ -9,7 +9,7 @@
 // and the import report's text.
 
 import type { DocExtraUserMeta, PdfBoxAnnotationItem, PdfHighlightItem, PdfInkStrokeItem } from './qiqqa_doc_extra';
-import type { ColoredTag } from './library_model_prefs';
+import { TAG_COLOR_PALETTE, type ColoredTag } from './library_model_prefs';
 import type { SmartLibraryCollection } from './library_pro';
 
 export interface ZoteroSkipped {
@@ -165,6 +165,23 @@ export function vaultNotesFromImport(
   });
 }
 
+/** The nearest colour of Folio's tag palette (Folio draws tag dots from its own palette). */
+export function nearestPaletteColor(hex: string): string {
+  const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [r, g, b] = rgb(hex);
+  let best = TAG_COLOR_PALETTE[0].hex;
+  let bestD = Infinity;
+  for (const c of TAG_COLOR_PALETTE) {
+    const [r2, g2, b2] = rgb(c.hex);
+    const d = (r - r2) ** 2 + (g - g2) ** 2 + (b - b2) ** 2;
+    if (d < bestD) {
+      bestD = d;
+      best = c.hex;
+    }
+  }
+  return best;
+}
+
 /** Adds Zotero's coloured tags after the ones already set, up to nine; existing colours win. */
 export function mergeTagColors(existing: ColoredTag[], imported: { name: string; color: string }[]): { list: ColoredTag[]; added: number } {
   const list = [...existing];
@@ -172,7 +189,7 @@ export function mergeTagColors(existing: ColoredTag[], imported: { name: string;
   for (const t of imported) {
     if (list.length >= 9) break;
     if (!/^#[0-9a-f]{6}$/i.test(t.color) || list.some((x) => x.name.toLowerCase() === t.name.toLowerCase())) continue;
-    list.push({ name: t.name, color: t.color.toLowerCase() });
+    list.push({ name: t.name, color: nearestPaletteColor(t.color.toLowerCase()) });
     added++;
   }
   return { list, added };

@@ -17,6 +17,7 @@ import {
   saveAppearanceSettings,
   type ThemeId,
 } from './theme_and_layout';
+import { LIBRARY_LAYOUTS, loadZoteroLayoutPrefs, type LibraryLayoutId } from './zotero_layout_core';
 
 /** Theme Gallery search, filter and open families, kept while the configuration screen re-renders. */
 const cfgGalleryState: ThemeGalleryState = { query: '', scheme: 'all', openGroups: new Set<string>() };
@@ -105,6 +106,8 @@ export interface QiqqaConfigurationCtx {
   onDownloadModelPack: (packId: string, url: string) => void;
   onUninstallModelPack: (packId: string) => void;
   onOpenAppearanceDrawer?: () => void;
+  /** Folio's library layout or the Zotero-familiar one. */
+  onSetLibraryLayout?: (id: LibraryLayoutId) => void;
   onToast: (msg: string) => void;
   /** Mounts the Citing and writing settings (style manager, Quick Copy, auto-export). */
   onMountCiteSettings?: (host: HTMLElement) => void;
@@ -165,6 +168,10 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
               <label><input type="checkbox" id="cfg-dark" ${resolveActivePalette(appSettings).scheme === 'dark' ? 'checked' : ''} /> <strong>Dark mode</strong></label>
               <label><input type="checkbox" id="cfg-invert" ${c.smartDarkInvert ? 'checked' : ''} /> Smart dark-mode ink &amp; paper inversion</label>
             </div>
+            <fieldset class="cfg-layout" id="cfg-layout">
+              <legend>Library layout</legend>
+              ${LIBRARY_LAYOUTS.map((l) => `<label class="cfg-layout-opt"><input type="radio" name="cfg-layout" value="${l.id}" ${loadZoteroLayoutPrefs().layout === l.id ? 'checked' : ''} /> <strong>${escapeHtml(l.label)}</strong> <span class="cfg-layout-desc">${escapeHtml(l.description)}</span></label>`).join('')}
+            </fieldset>
           </div>`
         )}
 
@@ -440,6 +447,11 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
     ctx.onSyncLanPeer(addr, code);
   });
 
+  container.querySelectorAll<HTMLInputElement>('input[name="cfg-layout"]').forEach((r) =>
+    r.addEventListener('change', () => {
+      if (r.checked) ctx.onSetLibraryLayout?.(r.value === 'zotero' ? 'zotero' : 'folio');
+    })
+  );
   container.querySelector('#cfg-imp-qiqqa')?.addEventListener('click', ctx.onImportQiqqa);
   container.querySelector('#cfg-imp-zotero')?.addEventListener('click', ctx.onImportZotero);
   container.querySelector('#cfg-mig-docx')?.addEventListener('click', ctx.onMigrateQiqqaDocx);

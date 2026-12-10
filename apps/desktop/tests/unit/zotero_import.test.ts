@@ -67,7 +67,7 @@ test('tag colours: existing ones win, at most nine', () => {
   ]);
   assert.equal(r.added, 1);
   assert.equal(r.list.length, 9);
-  assert.deepEqual(r.list[8], { name: 'new', color: '#ff6666' });
+  assert.deepEqual(r.list[8], { name: 'new', color: '#d93025' }, 'mapped to the nearest palette colour');
 });
 
 test('smart collections are added or replaced by id and named as from Zotero', () => {

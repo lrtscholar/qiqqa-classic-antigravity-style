@@ -44,7 +44,7 @@ export default defineConfig({
               'csl_style_core', 'csl_items_core', 'cayw_core', 'manuscript_scan_core', 'auto_export_core', 'bib_lint_fixes_core', 'quick_copy_drag',
               'browser_library_store', 'scholarly_api_settings', 'metadata_resolve_core', 'web_capture', 'web_search_links',
               'csl_item', 'csl_formats', 'library_collections', 'library_model_prefs', 'library_trash', 'retraction_check', 'library_columns',
-              'connector_proxies', 'connector_receiver_core', 'zotero_import_core']],
+              'connector_proxies', 'connector_receiver_core', 'zotero_import_core', 'zotero_layout_core']],
             ['shell-services', ['journal_alerts', 'journal_alerts_view', 'journal_alerts_wiring', 'research_power_tools', 'home_library_reader_pro', 'suite_catalogs',
               'journal_catalog', 'journal_pool_state', 'journal_pool_filter', 'journal_pool_sync', 'journal_pool_export', 'journal_saved_views',
               'synthesis_matrix', 'matrix_column_fill', 'citation_refs_core', 'citation_refs', 'cpu_lab_model', 'cpu_lab_state', 'cpu_lab_prompts', 'discourse_ledger', 'bib_linter', 'reading_queue',
@@ -66,7 +66,7 @@ export default defineConfig({
               'qiqqa_incite_state', 'qiqqa_incite_editors', 'qiqqa_incite_popup',
               'qiqqa_expedition', 'qiqqa_brainstorm', 'qiqqa_pivot', 'qiqqa_pivot_core', 'qiqqa_duplicates',
               'identifier_lookup_ui', 'library_table_view', 'library_interactions', 'library_batch_ui', 'library_smart_ui', 'library_dupes_ui', 'qiqqa_library_parity',
-              'library_tree_ui', 'library_trash_ui', 'item_editor_ui', 'library_item_pane', 'zotero_import_ui']],
+              'library_tree_ui', 'library_trash_ui', 'item_editor_ui', 'library_item_pane', 'zotero_import_ui', 'zotero_layout_ui']],
           ];
           for (const [chunk, mods] of layers) if (mods.includes(mod)) return chunk;
           return undefined;
