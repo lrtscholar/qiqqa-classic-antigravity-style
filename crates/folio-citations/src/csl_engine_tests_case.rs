@@ -186,7 +186,7 @@ fn disambiguate_condition_reaches_every_ambiguous_item() {
     })
     .unwrap();
     let texts: Vec<&str> = out.citations.iter().map(|c| c.text.as_str()).collect();
-    assert_eq!(texts.len(), 2, "the probe cluster is not shown: {texts:?}");
+    assert_eq!(texts.len(), 2, "one rendering per cluster: {texts:?}");
     assert_eq!(texts[0], "(Smith, “First of two”; Smith, “Second of two”)");
     assert_eq!(texts[1], "(Other)");
     assert!(out.missing_ids.is_empty());

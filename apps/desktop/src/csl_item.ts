@@ -12,7 +12,14 @@ import type { DocRecord } from './bridge';
 import { richToPlain } from './csl_latex';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
 
-export type CslName = { family?: string; given?: string; literal?: string };
+export type CslName = {
+  family?: string;
+  given?: string;
+  literal?: string;
+  'non-dropping-particle'?: string;
+  'dropping-particle'?: string;
+  'parse-names'?: boolean;
+};
 
 /**
  * The CSL 1.0.2 name variables. Zotero's creator types map onto these (its "book author" is
@@ -304,8 +311,11 @@ export function itemDateSortKey(d: CslDate | undefined | null): string {
 function toCreator(n: unknown, role: CreatorRole): Creator | null {
   if (!n || typeof n !== 'object') return null;
   const o = n as CslName;
-  const family = String(o.family ?? '').trim();
-  const given = String(o.given ?? '').trim();
+  // Structured particles (from imported CSL-JSON) are folded back into the two fields the
+  // editor keeps, so they are not lost: `van der` + `Berg`, `Ludwig` + `van`.
+  const join = (a: unknown, b: unknown) => [String(a ?? '').trim(), String(b ?? '').trim()].filter(Boolean).join(' ');
+  const family = join(o['non-dropping-particle'], o.family);
+  const given = join(o.given, o['dropping-particle']);
   const literal = String(o.literal ?? '').trim();
   if (!family && !given && !literal) return null;
   return literal && !family && !given ? { family: '', given: '', literal, role } : { family, given, role };
@@ -340,6 +350,56 @@ export function setCreators(item: CslItem, creators: Creator[]): CslItem {
     next[c.role] = list;
   }
   return next;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Name particles
+// ---------------------------------------------------------------------------------------------
+
+/** Lowercase name particles (Dutch, German, French, Italian, Spanish, Portuguese, Arabic). */
+const NAME_PARTICLES = new Set([
+  'al', 'bin', 'da', 'dal', 'das', 'de', 'degli', 'dei', 'del', 'della', 'delle', 'den', 'der', 'des', 'di', 'do', 'dos', 'du',
+  'el', 'het', 'ibn', 'la', 'las', 'le', 'les', 'lo', 'los', 'op', 'te', 'ten', 'ter', 'van', 'vom', 'von', 'y', 'zu', 'zum', 'zur',
+]);
+
+const isParticle = (w: string) => /^\p{Ll}/u.test(w) && NAME_PARTICLES.has(w);
+
+/**
+ * Splits name particles the way citeproc-js (and so Zotero) reads a two-field name: leading
+ * lowercase particles of the family name become the `non-dropping-particle` (`van der Berg`
+ * gives `van der` + `Berg`), trailing ones of the given name the `dropping-particle`
+ * (`Ludwig van` gives `Ludwig` + `van`). Names that are already structured (a particle field,
+ * a literal or `parse-names: false`), a family name made only of particles and one joined by an
+ * apostrophe (`d'Alembert`) are returned unchanged. The Rust renderer applies the same rule.
+ */
+export function splitNameParticles(n: CslName): CslName {
+  if (n.literal || n['non-dropping-particle'] !== undefined || n['dropping-particle'] !== undefined || n['parse-names'] === false) return n;
+  const out: CslName = { ...n };
+  const fam = String(n.family ?? '').trim().split(/\s+/).filter(Boolean);
+  let lead = 0;
+  while (lead < fam.length && isParticle(fam[lead])) lead++;
+  if (lead > 0 && lead < fam.length && !/^\p{Ll}/u.test(fam[lead])) {
+    out['non-dropping-particle'] = fam.slice(0, lead).join(' ');
+    out.family = fam.slice(lead).join(' ');
+  }
+  const giv = String(n.given ?? '').trim().split(/\s+/).filter(Boolean);
+  let tail = 0;
+  while (tail < giv.length && isParticle(giv[giv.length - 1 - tail])) tail++;
+  if (tail > 0 && tail < giv.length) {
+    out['dropping-particle'] = giv.slice(giv.length - tail).join(' ');
+    out.given = giv.slice(0, giv.length - tail).join(' ');
+  }
+  return out;
+}
+
+/** A copy of a CSL-JSON item with name particles split in every name variable (for rendering). */
+export function withNameParticles<T extends Record<string, unknown>>(item: T): T {
+  const out: Record<string, unknown> = { ...item };
+  for (const { id } of CREATOR_ROLES) {
+    const list = out[id];
+    if (Array.isArray(list)) out[id] = list.map((n) => (n && typeof n === 'object' ? splitNameParticles(n as CslName) : n));
+  }
+  return out as T;
 }
 
 export function creatorName(c: Pick<Creator, 'family' | 'given' | 'literal'>): string {

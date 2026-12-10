@@ -21,6 +21,7 @@ mod csl_export_bibtex;
 mod csl_export_ris;
 mod csl_latex;
 mod csl_locale_en_us;
+mod csl_names;
 mod csl_punct;
 mod csl_rich_text;
 mod csl_sources;

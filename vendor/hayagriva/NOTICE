@@ -1,0 +1,5 @@
+Licenses for third party components used by this project can be found below.
+
+The upstream hayagriva release also ships CSL styles and locales (in `archive/` and
+`tests/data/`) under the Creative Commons BY-SA 3.0 license. This vendored copy does not include
+them; see VENDORED.md.

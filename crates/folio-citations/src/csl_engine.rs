@@ -2,6 +2,9 @@
 //! items through `hayagriva` with any installed style and locale, a clean-sheet en-US locale, and a
 //! narrow fetcher for user-requested style and locale files.
 //!
+//! `hayagriva` is the patched copy in `vendor/hayagriva` (see its `VENDORED.md`): disambiguation,
+//! year suffixes, cite grouping, collapsing and substitutes are fixed in the engine there.
+//!
 //! No third-party style or locale file is bundled: the official CSL repositories are CC BY-SA, so
 //! users install what they need (from a file, pasted XML or a URL they give).
 
@@ -17,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::csl_case;
 use crate::csl_locale_en_us::CLEAN_SHEET_EN_US_LOCALE;
+use crate::csl_names;
 use crate::csl_punct::{self, PunctOptions};
 use crate::csl_rich_text::RichText;
 use crate::csl_style_prep;
@@ -309,6 +313,44 @@ impl Post<'_> {
     }
 }
 
+/// Whether a language tag is French.
+fn is_french_tag(tag: &str) -> bool {
+    let t = tag.trim().to_ascii_lowercase();
+    t == "fr" || t.starts_with("fr-") || t.starts_with("fr_")
+}
+
+/// Marks the spaces a French item's own text puts before `:`, `;`, `!` and `?`
+/// (`La distinction : critique`), so the clean-up for an English locale keeps them. The
+/// marker is turned back into a space after the clean-up (`csl_punct::KEPT_SPACE`).
+fn keep_french_spacing(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::String(s)
+            if s.contains(" :") || s.contains(" ;") || s.contains(" !") || s.contains(" ?") =>
+        {
+            let mut out = String::with_capacity(s.len());
+            let mut chars = s.chars().peekable();
+            while let Some(c) = chars.next() {
+                if c == ' '
+                    && chars
+                        .peek()
+                        .is_some_and(|n| matches!(n, ':' | ';' | '!' | '?'))
+                {
+                    out.push(csl_punct::KEPT_SPACE);
+                } else {
+                    out.push(c);
+                }
+            }
+            *s = out;
+        }
+        serde_json::Value::Array(a) => a.iter_mut().for_each(keep_french_spacing),
+        serde_json::Value::Object(o) => o
+            .iter_mut()
+            .filter(|(k, _)| !matches!(k.as_str(), "URL" | "DOI" | "id"))
+            .for_each(|(_, x)| keep_french_spacing(x)),
+        _ => {}
+    }
+}
+
 /// Whether a language tag is English (no tag counts as English).
 fn is_english_tag(tag: Option<&str>) -> bool {
     tag.map(|l| l.trim().to_ascii_lowercase())
@@ -333,11 +375,13 @@ fn punct_options(style: &IndependentStyle, lang: &str) -> PunctOptions {
     }
 }
 
-/// Removes the characters used as case markers from every string of a CSL-JSON value.
+/// Removes the characters used as case and spacing markers from every string of a CSL-JSON
+/// value.
 fn strip_markers(v: &mut serde_json::Value) {
+    let is_marker = |c: char| csl_case::is_marker(c) || c == csl_punct::KEPT_SPACE;
     match v {
-        serde_json::Value::String(s) if s.chars().any(csl_case::is_marker) => {
-            s.retain(|c| !csl_case::is_marker(c));
+        serde_json::Value::String(s) if s.chars().any(is_marker) => {
+            s.retain(|c| !is_marker(c));
         }
         serde_json::Value::Array(a) => a.iter_mut().for_each(strip_markers),
         serde_json::Value::Object(o) => o.values_mut().for_each(strip_markers),
@@ -351,65 +395,6 @@ fn collect_strings(v: &serde_json::Value, out: &mut Vec<String>) {
         serde_json::Value::Array(a) => a.iter().for_each(|x| collect_strings(x, out)),
         serde_json::Value::Object(o) => o.values().for_each(|x| collect_strings(x, out)),
         _ => {}
-    }
-}
-
-/// hayagriva 0.10 writes the `cite-group-delimiter` between two author groups when the first
-/// group has a single cite (`(O'Reilly and Tushman, 2013, Roe, 2001)` for Elsevier Harvard).
-/// Between groups the layout delimiter belongs; a cite whose names are shown starts a group.
-fn fix_group_delimiters(c: &mut ElemChildren, style: &IndependentStyle) {
-    use hayagriva::citationberg::Collapse;
-    let cit = &style.citation;
-    let (Some(group), Some(layout)) = (
-        cit.cite_group_delimiter.as_deref(),
-        cit.layout.delimiter.as_deref(),
-    ) else {
-        return;
-    };
-    if group == layout
-        || !matches!(
-            cit.collapse,
-            Some(Collapse::Year | Collapse::YearSuffix | Collapse::YearSuffixRanged)
-        )
-    {
-        return;
-    }
-    fn is_entry(c: &hayagriva::ElemChild) -> bool {
-        matches!(c, hayagriva::ElemChild::Elem(e) if matches!(e.meta, Some(hayagriva::ElemMeta::Entry(_))))
-    }
-    fn shows_names(c: &hayagriva::ElemChild) -> bool {
-        let hayagriva::ElemChild::Elem(e) = c else {
-            return false;
-        };
-        e.children.find_names().is_some_and(|n| {
-            let mut s = String::new();
-            let _ = n.children.write_buf(&mut s, BufWriteFormat::Plain);
-            !s.trim().is_empty()
-        })
-    }
-    if !c.0.iter().any(is_entry) {
-        for child in c.0.iter_mut() {
-            if let hayagriva::ElemChild::Elem(e) = child {
-                fix_group_delimiters(&mut e.children, style);
-            }
-        }
-        return;
-    }
-    let mut group_size = 0usize;
-    for i in 0..c.0.len() {
-        if !is_entry(&c.0[i]) {
-            continue;
-        }
-        let starts_group = shows_names(&c.0[i]);
-        if starts_group
-            && group_size == 1
-            && i > 0
-            && let hayagriva::ElemChild::Text(t) = &mut c.0[i - 1]
-            && t.text == group
-        {
-            t.text = layout.to_string();
-        }
-        group_size = if starts_group { 1 } else { group_size + 1 };
     }
 }
 
@@ -548,6 +533,7 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
         .or_else(|| style.default_locale.as_ref().map(|l| l.0.clone()))
         .unwrap_or_else(|| "en-US".into());
     let locale_english = is_english_tag(Some(&lang));
+    let french_locale = is_french_tag(&lang);
     // Rich-text markup in field values (<i>, <sup>, nocase…) is carried through as marks.
     let mut rich = RichText::default();
     let mut items: Vec<CslJsonItem> = Vec::with_capacity(req.items.len());
@@ -556,6 +542,14 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
     for (i, v) in req.items.iter().enumerate() {
         let mut v = v.clone();
         strip_markers(&mut v);
+        csl_names::split_particles(&mut v);
+        if !french_locale
+            && v.get("language")
+                .and_then(|l| l.as_str())
+                .is_some_and(is_french_tag)
+        {
+            keep_french_spacing(&mut v);
+        }
         rich.encode_value(&mut v);
         let is_en = match v.get("language").and_then(|l| l.as_str()) {
             Some(l) if !l.trim().is_empty() => is_english_tag(Some(l)),
@@ -601,16 +595,12 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
     let mut driver: BibliographyDriver<CslJsonItem> = BibliographyDriver::new();
     let mut rendered_clusters = 0usize;
     let mut cluster_items: Vec<Vec<usize>> = Vec::new();
-    let probe = disambiguation_probe(style_xml, &clusters, |id| index_of(id).is_some());
-    let real_clusters = clusters.len();
-    for (ci, cluster) in clusters.iter().chain(probe.iter()).enumerate() {
+    for cluster in &clusters {
         let mut cites = Vec::new();
         let mut idxs = Vec::new();
         for r in cluster {
             let Some(idx) = index_of(&r.id) else {
-                if ci < real_clusters {
-                    missing.push(r.id.clone());
-                }
+                missing.push(r.id.clone());
                 continue;
             };
             idxs.push(idx);
@@ -644,8 +634,6 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
         locale: locale.clone(),
         locale_files: &locales,
     });
-    // The probe cluster (if any) is the last one and is not shown.
-    let shown = rendered_clusters - usize::from(probe.is_some() && rendered_clusters > 0);
     let post = Post {
         rich: &rich,
         punct: punct_options(&style, &lang),
@@ -656,12 +644,7 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
         .citations
         .iter()
         .zip(cluster_items.iter())
-        .take(shown)
-        .map(|(c, idxs)| {
-            let mut cite = c.citation.clone();
-            fix_group_delimiters(&mut cite, &style);
-            post.render(&cite, idxs)
-        })
+        .map(|(c, idxs)| post.render(&c.citation, idxs))
         .collect();
     let (bibliography, hanging_indent) = match (&rendered.bibliography, req.bibliography) {
         (Some(b), true) => (
@@ -702,51 +685,6 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
     })
 }
 
-/// An extra, hidden cluster that cites every cited item once more, for styles that test
-/// `disambiguate="true"`.
-///
-/// hayagriva gives the `disambiguate` condition to every item of an ambiguous set except the
-/// first one it meets, so MLA writes `(Smith; Smith, "Second")` where CSL (and citeproc-js)
-/// give `(Smith, "First"; Smith, "Second")`. It marks items by entry, so citing each entry a
-/// second time after all real clusters makes the first one qualify as well. The probe comes
-/// last, so positions, citation numbers and year suffixes of the real clusters do not change,
-/// and its own rendering is dropped. Its first item differs from the last real cite so it is
-/// never an "ibid".
-fn disambiguation_probe(
-    style_xml: &str,
-    clusters: &[Vec<CslCiteRef>],
-    known: impl Fn(&str) -> bool,
-) -> Option<Vec<CslCiteRef>> {
-    if !style_xml.contains("disambiguate=\"true\"") {
-        return None;
-    }
-    let mut ids: Vec<&str> = Vec::new();
-    for r in clusters.iter().flatten() {
-        if known(&r.id) && !ids.contains(&r.id.as_str()) {
-            ids.push(&r.id);
-        }
-    }
-    if ids.len() < 2 {
-        return None;
-    }
-    let last = clusters
-        .iter()
-        .rev()
-        .find_map(|c| c.iter().rev().find(|r| known(&r.id)))
-        .map(|r| r.id.as_str());
-    if ids.first().copied() == last {
-        ids.rotate_left(1);
-    }
-    Some(
-        ids.into_iter()
-            .map(|id| CslCiteRef {
-                id: id.to_string(),
-                ..Default::default()
-            })
-            .collect(),
-    )
-}
-
 #[cfg(test)]
 #[path = "csl_engine_tests.rs"]
 mod tests;
@@ -758,3 +696,7 @@ mod tests_case;
 #[cfg(test)]
 #[path = "csl_engine_tests_title.rs"]
 mod tests_title;
+
+#[cfg(test)]
+#[path = "csl_engine_tests_probe.rs"]
+mod tests_probe;

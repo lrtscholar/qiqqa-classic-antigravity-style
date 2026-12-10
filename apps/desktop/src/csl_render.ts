@@ -5,6 +5,7 @@
 import { invokeDesktopOrThrow, isTauriRuntime } from './bridge';
 import { BROWSER_STYLES, effectiveLocale, resolveRenderableStyle, type CitePrefs, type InstalledLocale, type InstalledStyle } from './csl_style_core';
 import { citeIdOf, docToCslItem, type DocWithExtra } from './csl_items_core';
+import { withNameParticles } from './csl_item';
 import { html, rawHtml } from './html_util';
 
 export interface CiteRef {
@@ -84,7 +85,7 @@ async function renderWithCsl(job: RenderJob, styles: InstalledStyle[], locales: 
       styleXml: renderable.xml,
       localeXmls: localeFilesFor(locales, locale),
       locale,
-      items: job.items.map((i) => docToCslItem(i.doc, i.extra)),
+      items: job.items.map((i) => withNameParticles(docToCslItem(i.doc, i.extra))),
       clusters: job.clusters ?? [],
       bibliography: job.bibliography,
     },

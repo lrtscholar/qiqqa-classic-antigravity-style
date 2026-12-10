@@ -19,8 +19,16 @@
 //! - where the locale puts punctuation inside quotation marks (US English), a period or comma
 //!   that follows a closing `”` moves inside it (`“Second of Two”.` becomes `“Second of Two.”`).
 //!
+//! Runs of spaces left where an empty part sat between two spaced affixes (`[Online].  Available`)
+//! are written as one space.
+//!
 //! `nest_quotes` turns straight double quotes inside a curly-quoted title into single curly
 //! quotes (`“The "Real" NHS”` becomes `“The ‘Real’ NHS”`).
+
+/// Stands for a space that must stay before `:`, `;`, `!` or `?` (French text in an
+/// English-locale render); `collapse` writes it back as a plain space. A Unicode tag
+/// character outside the range used for case markers.
+pub(crate) const KEPT_SPACE: char = '\u{E0001}';
 
 /// Locale-dependent behaviour of `collapse`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -58,6 +66,8 @@ pub(crate) fn collapse(s: &str, html: bool, opts: PunctOptions) -> String {
     // Byte offsets in `out` of the visible characters written so far (tags skipped).
     let mut visible: Vec<usize> = Vec::new();
     let mut in_link = 0usize;
+    // Offset in `out` of the last space written for `KEPT_SPACE`.
+    let mut kept_at: Option<usize> = None;
     let mut rest = s;
     while let Some(c) = rest.chars().next() {
         if html && c == '<' {
@@ -73,7 +83,20 @@ pub(crate) fn collapse(s: &str, html: bool, opts: PunctOptions) -> String {
             continue;
         }
         rest = &rest[c.len_utf8()..];
-        if in_link == 0 && matches!(c, ':' | ';') && !opts.space_before_colon {
+        if c == KEPT_SPACE {
+            kept_at = Some(out.len());
+            visible.push(out.len());
+            out.push(' ');
+            continue;
+        }
+        if c == ' ' && in_link == 0 && visible.last().is_some_and(|&p| out[p..].starts_with(' ')) {
+            continue;
+        }
+        if in_link == 0
+            && matches!(c, ':' | ';')
+            && !opts.space_before_colon
+            && kept_at != visible.last().copied()
+        {
             drop_space_before(&mut out, &mut visible, html);
         }
         if in_link == 0
