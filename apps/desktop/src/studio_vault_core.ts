@@ -24,6 +24,8 @@ const DEVICE_LOCAL_KEYS = new Set<string>([
   'folio_scholarly_api_v1',
   // Auto-exports hold file paths on this computer.
   'folio_auto_exports_v1',
+  // The quick-search mode picker is this device's UI state.
+  'folio_quick_search_v1',
 ]);
 
 export interface SuiteRegistryEntry {
@@ -56,10 +58,12 @@ export const SUITE_REGISTRY: SuiteRegistryEntry[] = [
   { key: 'folio_submission_desk_v1', label: 'Submission Desk: milestones, writing log & compliance profiles', group: 'Writing & Office' },
   { key: 'folio_cite_prefs_v1', label: 'Citation style, language and Quick Copy settings', group: 'Writing & Office' },
   { key: 'folio_csl_styles_v1', label: 'Installed CSL citation styles and locales (browser build)', group: 'Writing & Office' },
+  { key: 'folio_openurl_v1', label: 'OpenURL library resolver and proxy setting', group: 'Writing & Office' },
   { key: 'folio_journal_abbrev_v1', label: 'Journal abbreviation list', group: 'Writing & Office' },
   { key: 'folio_citation_refs_v1', label: 'Reference lists fetched from OpenAlex for citation maps', group: 'Discovery' },
   { key: 'folio_journal_alerts_v10', label: 'ABDC A*/A + Nature/Science local pool & watch lists', group: 'Discovery' },
   { key: 'folio_journal_alerts_v7', label: 'Journal pool from builds before v1.0 (read once to upgrade)', group: 'Discovery' },
+  { key: 'folio_feeds_v1', label: 'RSS and Atom feed subscriptions and read state', group: 'Discovery' },
   { key: 'folio_open_discovery_v1', label: 'OpenAlex / Semantic Scholar / arXiv / PubMed enrichment cache', group: 'Discovery' },
   { key: 'folio_shelf3d_galaxy_v1', label: '3D Shelf & Citation Galaxy', group: 'Discovery' },
   { key: 'folio_cpu_ai_lab_v1', label: 'CPU semantic lab & copilot sessions', group: 'Discovery' },

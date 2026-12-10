@@ -3,6 +3,7 @@
 import type { DocRecord, ExpeditionThemeDto } from './bridge';
 import type { DocExtraUserMeta, DocumentMetadataPanelState } from './qiqqa_widgets';
 import type { LibraryScope } from './library_collections';
+import type { AdvGroup } from './adv_search_core';
 import { evaluateQiqqaAdvancedQuery } from './synthetic_pdf';
 import { ITEM_COLUMN_IDS, itemColumnSortKey, type ItemColumnId } from './library_columns';
 import { naturalCompare } from './csl_item';
@@ -63,6 +64,8 @@ export interface LibraryFilterState {
   metaPanel: DocumentMetadataPanelState;
   /** My library, a collection, or a special view (collections pane). */
   scope?: LibraryScope;
+  /** Advanced search conditions applied as a filter (when the query language cannot express them). */
+  advanced?: AdvGroup;
 }
 
 function emptyFacet(): ExplorerFacetSelection {
@@ -194,8 +197,12 @@ export function buildTagTree(counts: Map<string, number>, expanded: Set<string>,
   return out;
 }
 
-function scoreDocQuery(d: DocRecord, query: string, extra?: DocExtraUserMeta): number {
-  return evaluateQiqqaAdvancedQuery(d, query, extra);
+/** Quick search options: the field unfielded words search, and extra matches (full text). */
+export interface QuickSearchOptions {
+  /** `all` (default) or `quick` (title, creators, year, citation key). */
+  defaultField?: string;
+  /** Score (0 = no match) for papers found outside the metadata, such as in their full text. */
+  extraScore?: (d: DocRecord) => number;
 }
 
 export function applyLibraryFilters(
@@ -203,7 +210,8 @@ export function applyLibraryFilters(
   query: string,
   f: LibraryFilterState,
   getExtra: (d: DocRecord) => DocExtraUserMeta,
-  themes?: ExpeditionThemeDto[]
+  themes?: ExpeditionThemeDto[],
+  search: QuickSearchOptions = {}
 ): { doc: DocRecord; score: number; origIdx: number }[] {
   const facetKeys = Object.keys(f.facets) as Exclude<FilterExplorerTab, 'sort'>[];
   const out: { doc: DocRecord; score: number; origIdx: number }[] = [];
@@ -221,7 +229,8 @@ export function applyLibraryFilters(
       const pass = sel.negate ? !rawMatch : rawMatch;
       if (!pass) return;
     }
-    const sc = scoreDocQuery(d, query, extra);
+    let sc = evaluateQiqqaAdvancedQuery(d, query, extra, search.defaultField);
+    if (query.trim() && sc <= 0 && search.extraScore) sc = search.extraScore(d);
     if (query.trim() && sc <= 0) return;
     out.push({ doc: d, score: sc, origIdx });
   });

@@ -58,6 +58,7 @@ import {
 import { mountSplitWorkspace } from './split_workspace';
 import { renderQiqqaManualView } from './synthetic_pdf';
 import { renderJournalAlertsTab } from './journal_alerts';
+import { addReferenceByIdentifier } from './main_tab_reader';
 import { loadSynthesisMatrixState, renderDiscourseLedgerTab, renderSynthesisMatrixTab, setSynthesisCellValue } from './research_power_tools';
 import { summarizeScreening } from './screening_core';
 import { extractionEffectPapers, loadWorkflow, reviewSummaryExtras } from './review_workflow';
@@ -389,6 +390,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         ezProxyPrefix: state.qConfig.ezProxyPrefix,
         onAddWorkToLibrary: (work) => void importCrossrefJournalWork(work),
         onAddWorksToLibrary: (works) => importJournalWorksInTurn(works),
+        onAddByIdentifier: (identifier) => addReferenceByIdentifier(identifier),
         onOpenExistingDoc: (docId) => openDocInReader(docId),
         onToast: setToast,
         onBadgeChanged: () => renderWorkspace(),

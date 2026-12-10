@@ -1,0 +1,113 @@
+// The window's side of the local read API: answers `folio://local-api-request` events from the
+// connector (desktop) with the library's data. The Rust side has already checked the token, the
+// "local API" and "allow write" switches and every parameter.
+
+import { setToast, state } from './app_state';
+import type { DocRecord } from './bridge';
+import { invokeDesktopOrThrow, listenDesktopEvent } from './bridge';
+import { getDocExtra, persistDocMutation } from './main_shell_actions';
+import { shell } from './app_shell';
+import { describeDesktopError } from './desktop_step';
+import { answerApiRequest, type ApiRequest, type LocalApiData } from './local_api_core';
+import { collectionIdsOfDoc, docIdsInCollection, listCollections } from './library_collections';
+import { loadSmartCollections } from './library_pro';
+import { describeSmartCollection } from './library_smart_ui';
+import { docsInSmartCollection } from './main_cite';
+import { fullTextHitsForApi } from './fulltext_search';
+import { exportDocs } from './csl_items_core';
+import { loadCitePrefs, loadCslLibrary } from './csl_style_store';
+import { renderCitations } from './csl_render';
+
+function notesFor(d: DocRecord): { id: string; title: string; markdown: string }[] {
+  if (!d.citekey) return [];
+  const re = new RegExp(`@${d.citekey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_:.-]*[A-Za-z0-9_])`, 'i');
+  return state.notesList.filter((n) => re.test(n.markdown_cache)).map((n) => ({ id: n.id, title: n.title, markdown: n.markdown_cache }));
+}
+
+async function renderBibliography(docs: DocRecord[], opts: { style: string | null; locale: string | null; mode: 'bibliography' | 'citation' }) {
+  const prefs = loadCitePrefs();
+  const lib = await loadCslLibrary();
+  let styleKey = prefs.defaultStyle;
+  if (opts.style) {
+    const want = opts.style.trim().toLowerCase();
+    const found = lib.styles.find((s) => s.key.toLowerCase() === want || s.meta.id.toLowerCase() === want || s.meta.title.toLowerCase() === want || s.meta.id.toLowerCase().endsWith(`/${want}`));
+    if (!found) return { error: `no installed style "${opts.style}"; installed: ${lib.styles.map((s) => s.key).join(', ')}` };
+    styleKey = found.key;
+  }
+  const items = docs.map((doc) => ({ doc, extra: getDocExtra(doc) }));
+  const res = await renderCitations(
+    {
+      items,
+      styleKey,
+      locale: opts.locale ?? prefs.locale,
+      clusters: opts.mode === 'citation' ? [items.map((i) => ({ id: i.doc.citekey?.trim() || i.doc.id }))] : [],
+      bibliography: opts.mode === 'bibliography',
+    },
+    lib.styles,
+    lib.locales,
+    prefs
+  );
+  const pieces = opts.mode === 'bibliography' ? res.entries : res.citations;
+  return { style: res.styleTitle, pieces: pieces.map((p) => ({ text: p.text, html: p.html })) };
+}
+
+function apiData(): LocalApiData {
+  const smart = loadSmartCollections();
+  return {
+    docs: state.docs,
+    getExtra: getDocExtra,
+    collections: listCollections(),
+    docIdsInCollection: (id) => docIdsInCollection(id, true),
+    collectionIdsOfDoc,
+    savedSearches: smart.map((s) => ({ id: s.id, name: s.name, description: describeSmartCollection(s) })),
+    docsInSavedSearch: (id) => {
+      const sc = smart.find((s) => s.id === id);
+      return sc ? docsInSmartCollection(sc) : null;
+    },
+    notesFor,
+    fullText: (q, limit) => fullTextHitsForApi(q, state.activeLibraryId, limit),
+    renderBibliography,
+    exportText: (docs, format) => exportDocs(docs.map((doc) => ({ doc, extra: getDocExtra(doc) })), format),
+    addTags: async (d, tags) => {
+      d.tags = [...d.tags, ...tags];
+      const saved = await persistDocMutation(d, tags);
+      shell.renderWorkspace();
+      if (saved) setToast(`A tool on this computer tagged "${d.title.slice(0, 50)}" with ${tags.join(', ')}.`);
+      return saved;
+    },
+    addNote: async (d, markdown) => {
+      shell.appendQuickCaptureToVaultLazy(markdown, 'fleeting_note');
+      setToast(`A tool on this computer added a note on "${d.title.slice(0, 50)}" to 00 Inbox / Fleeting.`);
+      return true;
+    },
+  };
+}
+
+interface LocalApiEvent {
+  id: number;
+  request: ApiRequest;
+}
+
+async function handle(ev: LocalApiEvent): Promise<void> {
+  let status = 500;
+  let body: unknown = { error: 'INTERNAL', message: 'the request failed' };
+  try {
+    const res = await answerApiRequest(ev.request, apiData());
+    status = res.status;
+    body = res.body;
+  } catch (e) {
+    body = { error: 'INTERNAL', message: e instanceof Error ? e.message : String(e) };
+  }
+  try {
+    await invokeDesktopOrThrow('resolve_local_api_request', { id: ev.id, status, body });
+  } catch (e) {
+    setToast(`Could not answer a local API request: ${describeDesktopError(e)}`);
+  }
+}
+
+/** Called once at boot (main window only). */
+export function installLocalApiWiring(): void {
+  void listenDesktopEvent<LocalApiEvent>('folio://local-api-request', (ev) => {
+    void handle(ev);
+  });
+}

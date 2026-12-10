@@ -9,6 +9,7 @@ pub mod connector;
 mod engine_desktop_collections;
 pub mod connector_hub;
 pub mod connector_cite;
+pub mod local_api;
 mod engine_desktop_docs;
 mod engine_desktop_ink;
 mod engine_desktop_library;

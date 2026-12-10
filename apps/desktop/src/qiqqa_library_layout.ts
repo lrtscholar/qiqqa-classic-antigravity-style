@@ -1,5 +1,6 @@
 // Qiqqa Library screen markup: toolbar, filter explorer frame and centre catalog.
 
+import { currentQuickSearchMode, quickSearchModeSelectHtml } from './quick_search_ui';
 import type { DocRecord } from './bridge';
 import { icon } from './icons';
 import { estimateReadingMinutes } from './home_library_reader_pro';
@@ -122,6 +123,7 @@ export function renderLibraryScreenFrame({
         </div>
 
         <div class="aug-toolbar-right">
+          ${quickSearchModeSelectHtml(currentQuickSearchMode())}
           <div class="aug-search-border">
             ${icon('search', 14)}
             <input
@@ -133,6 +135,7 @@ export function renderLibraryScreenFrame({
             />
             <button class="is-f2d6bd2 aug-small-btn" id="lc-ask-qa" title="Grounded Extractive Q&amp;A across library">Ask</button>
             <button aria-label="Search Syntax Help" class="is-0e0653f aug-small-btn" id="lc-search-help" title="Search Syntax Help">?</button>
+            <button class="aug-small-btn" id="lc-adv-search" title="Build a search from conditions and save it as a smart collection">Advanced</button>
             ${
               ctx.searchQuery || activeFilterParts.length > 0
                 ? `<button class="is-f2d6bd2 aug-small-btn" id="lc-reset-all">Reset</button>`

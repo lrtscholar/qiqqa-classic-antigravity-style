@@ -436,6 +436,7 @@ pub fn serve_connector_request<B: ConnectorBackend + ?Sized>(
         is_json,
         content_type,
         metadata,
+        bearer,
     } = head;
 
     let allowed = connector_origin_allowed(origin.as_deref());
@@ -461,6 +462,23 @@ pub fn serve_connector_request<B: ConnectorBackend + ?Sized>(
     if method == "OPTIONS" {
         let resp = format!("HTTP/1.1 204 No Content\r\n{cors}Content-Length: 0\r\n\r\n");
         stream.write_all(resp.as_bytes())?;
+        return Ok(());
+    }
+
+    // Local read API (`/api/...`, off unless the user turns it on), answered on its own thread.
+    if crate::local_api::try_serve_api_route(
+        &stream,
+        &mut reader,
+        crate::local_api::ApiHead {
+            method: &method,
+            target: &path,
+            origin: origin.as_deref(),
+            token: token.as_deref().or(bearer.as_deref()),
+            content_length,
+            is_json,
+        },
+        &settings.token,
+    )? {
         return Ok(());
     }
 
@@ -657,6 +675,8 @@ struct RequestHead {
     content_type: Option<String>,
     /// `X-Metadata` header (JSON naming the session and item of an uploaded PDF).
     metadata: Option<String>,
+    /// `Authorization: Bearer …` value (accepted by the local API only).
+    bearer: Option<String>,
 }
 
 /// Reads one line of at most `MAX_HEADER_LINE` bytes. `Ok(None)` means the line was too long.
@@ -711,6 +731,7 @@ fn read_request_head<R: BufRead>(
         is_json: false,
         content_type: None,
         metadata: None,
+        bearer: None,
     };
     let mut content_length: Option<usize> = None;
     let mut ended = false;
@@ -759,6 +780,12 @@ fn read_request_head<R: BufRead>(
                 head.content_type = Some(val.to_string());
             }
             "x-metadata" => head.metadata = Some(val.to_string()),
+            "authorization" => {
+                head.bearer = val
+                    .strip_prefix("Bearer ")
+                    .or_else(|| val.strip_prefix("bearer "))
+                    .map(|t| t.trim().to_string());
+            }
             _ => {}
         }
     }

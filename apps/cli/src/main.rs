@@ -24,6 +24,8 @@ use folio_search::{FullTextIndex, IndexableChunk};
 use folio_srs::{ReviewRating, SrsScheduler};
 use folio_store::StudioStore;
 
+mod mcp;
+
 #[derive(Parser)]
 #[command(
     name = "folio-cli",
@@ -79,6 +81,19 @@ enum Commands {
     Connector {
         #[arg(long, default_value = "127.0.0.1:23119")]
         bind: String,
+    },
+    /// Run an MCP (Model Context Protocol) server on stdin/stdout for Claude and other MCP
+    /// clients. It uses the running app's local API; see docs/zotero/MCP.md.
+    Mcp {
+        /// Connector token (default: FOLIO_TOKEN, else the app's browser_connector.json).
+        #[arg(long)]
+        token: Option<String>,
+        /// The app's data folder, to read the token from (default: the platform's app data folder).
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        /// Address of the app's connector server.
+        #[arg(long, default_value = "127.0.0.1:23119")]
+        addr: String,
     },
     /// Listen for one incoming Local LAN P2P sync peer over TCP.
     LanServe {
@@ -281,6 +296,23 @@ fn main() -> Result<()> {
                     println!("{}", serde_json::to_string_pretty(&res)?);
                 }
             }
+        }
+        Commands::Mcp {
+            token,
+            data_dir,
+            addr,
+        } => {
+            let addr: std::net::SocketAddr = addr
+                .parse()
+                .with_context(|| format!("{addr} is not an address such as 127.0.0.1:23119"))?;
+            anyhow::ensure!(
+                addr.ip().is_loopback(),
+                "the MCP server only talks to Folio Studio on this computer (127.0.0.1)"
+            );
+            let token = mcp::resolve_token(token, data_dir).map_err(anyhow::Error::msg)?;
+            let api = mcp::HttpLocalApi { addr, token };
+            let stdin = std::io::stdin();
+            mcp::serve(&api, stdin.lock(), std::io::stdout())?;
         }
         Commands::LanServe { bind } => {
             let mut engine = StudioEngine::open(&cli.studio)?;

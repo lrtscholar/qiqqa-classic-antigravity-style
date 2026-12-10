@@ -108,6 +108,7 @@ export interface QiqqaConfigurationCtx {
   onToast: (msg: string) => void;
   /** Mounts the Citing and writing settings (style manager, Quick Copy, auto-export). */
   onMountCiteSettings?: (host: HTMLElement) => void;
+  onMountIntegrationSettings?: (host: HTMLElement) => void;
 }
 
 export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaConfigurationCtx) {
@@ -310,6 +311,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
         )}
 
         ${section('citing', '11. Citing and writing (citation styles, Quick Copy, auto-export)', '<div id="cfg-cite-mount"></div>')}
+        ${section('integrations', '12. Search, feeds and integrations (OpenURL, local API, MCP)', '<div id="cfg-integrations-mount"></div>')}
 
         ${section(
           'models',
@@ -343,6 +345,8 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
 
   const citeHost = container.querySelector<HTMLElement>('#cfg-cite-mount');
   if (citeHost) ctx.onMountCiteSettings?.(citeHost);
+  const integrationsHost = container.querySelector<HTMLElement>('#cfg-integrations-mount');
+  if (integrationsHost) ctx.onMountIntegrationSettings?.(integrationsHost);
 
   container.querySelectorAll<HTMLButtonElement>('[data-cfg-sec]').forEach((btn) =>
     btn.addEventListener('click', () => {

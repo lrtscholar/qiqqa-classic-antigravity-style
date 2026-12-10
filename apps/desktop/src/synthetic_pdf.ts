@@ -7,6 +7,7 @@ import { icon } from './icons';
 import { escapeHtml } from './html_util';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { asRecord, loadLocalJson, saveLocalJson } from './local_store';
+import { foldForSearch } from './quick_search_core';
 
 export { getOrBuildSyntheticPdfBytes } from './synthetic_pdf_core';
 
@@ -51,6 +52,9 @@ function getFieldTextForDoc(doc: DocRecord, extra: DocExtraUserMeta | undefined,
     .map((p) => p.text)
     .join(' ');
   switch (f) {
+    case 'quick':
+      // Quick search "Title, creator, year": also citation keys and editors/translators.
+      return `${doc.title} ${doc.authors_display} ${doc.year ?? ''} ${doc.citekey}`;
     case 'title':
       return doc.title;
     case 'author':
@@ -109,7 +113,9 @@ interface ParsedQueryClause {
 export function evaluateQiqqaAdvancedQuery(
   doc: DocRecord,
   query: string,
-  extra?: DocExtraUserMeta
+  extra?: DocExtraUserMeta,
+  /** Field that words without a `field:` prefix search (`all`, or `quick` for title/creator/year). */
+  defaultField = 'all'
 ): number {
   const trimmed = query.trim();
   if (!trimmed) return 100;
@@ -124,7 +130,7 @@ export function evaluateQiqqaAdvancedQuery(
   let m: RegExpExecArray | null;
   while ((m = tokenRegex.exec(trimmed)) !== null) {
     const prefix = m[1] || '';
-    const field = m[2] || 'all';
+    const field = m[2] || defaultField;
     const phrase = m[3];
     const prox = m[4] ? Number(m[4]) : undefined;
     const rangeExpr = m[5];
@@ -176,7 +182,7 @@ export function evaluateQiqqaAdvancedQuery(
       clauses.push({
         mode,
         field,
-        rawTerm: phrase.toLowerCase(),
+        rawTerm: foldForSearch(phrase),
         isPhrase: true,
         proximity: prox,
         boost,
@@ -201,7 +207,7 @@ export function evaluateQiqqaAdvancedQuery(
       clauses.push({
         mode,
         field,
-        rawTerm: term.toLowerCase().replace(/^"+|"+$/g, ''),
+        rawTerm: foldForSearch(term).replace(/^"+|"+$/g, ''),
         isPhrase: false,
         fuzzyThreshold,
         boost: localBoost,
@@ -220,7 +226,8 @@ export function evaluateQiqqaAdvancedQuery(
 
   const matchSingleClause = (c: ParsedQueryClause): boolean => {
     const rawHay = getFieldTextForDoc(doc, extra, c.field);
-    const hay = rawHay.toLowerCase();
+    // Accents and typographic quotes/dashes are ignored ("cafe" finds "Café").
+    const hay = foldForSearch(rawHay);
 
     if (c.range) {
       const val = hay.trim();

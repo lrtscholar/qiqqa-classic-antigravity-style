@@ -24,6 +24,8 @@ export interface SmartLibraryCollection {
   facets?: Record<string, { selected: string[]; op: 'AND' | 'OR'; negate: boolean }>;
   sortField?: string;
   sortAsc?: boolean;
+  /** Advanced search conditions (adv_search_core.ts); applied as a filter when no query can express them. */
+  advanced?: import('./adv_search_core').AdvGroup;
 }
 
 const SMART_COLLECTIONS_KEY = 'folio_smart_collections_v10';

@@ -84,6 +84,8 @@ import { renderApp } from './main_app_render';
 import { handleGlobalKeydown, rewriteCitekeyInMemory } from './main_shortcuts';
 import { installClipStackCapture } from './main_clip_stack';
 import { installCiteWiring } from './main_cite';
+import { installLocalApiWiring } from './main_local_api';
+import { startFeedAutoRefresh } from './feeds_store';
 import { renderWorkspace } from './main_workspace';
 import {
   applyNamedLayoutNow,
@@ -189,6 +191,9 @@ if (isPortalWindowMode()) {
   window.addEventListener('keydown', handleGlobalKeydown);
   installClipStackCapture();
   installCiteWiring();
+  installLocalApiWiring();
+  // Feeds with a refresh interval (off unless the user picks one) refresh while the app is open.
+  startFeedAutoRefresh();
 
   setupGlobalDragAndDrop();
   installSvgTextScaler();
