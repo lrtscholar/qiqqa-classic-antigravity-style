@@ -14,6 +14,8 @@ export type CslJsonItem = Record<string, unknown>;
 export interface DocWithExtra {
   doc: DocRecord;
   extra: DocExtraUserMeta | null;
+  /** CSL identifier for this render or JSON export when the ordinary key collides. */
+  cslId?: string;
 }
 
 const CSL_TYPE_BY_BIB: Record<string, string> = {
@@ -73,7 +75,7 @@ const asNames = (raw: string) => parseAuthors(raw).map((p) => (p.given ? { famil
  * older extra-detail fields (editor, month, address, edition, URL, ISBN, ISSN, journal
  * abbreviation) fill only what the item lacks. Fields the record lacks stay out.
  */
-export function docToCslItem(doc: DocRecord, extra: DocExtraUserMeta | null): CslJsonItem {
+export function docToCslItem(doc: DocRecord, extra: DocExtraUserMeta | null, cslId = citeIdOf(doc)): CslJsonItem {
   let item: CslItem;
   if (isCslItem(doc.csl)) item = itemOf(doc, extra);
   else {
@@ -84,7 +86,7 @@ export function docToCslItem(doc: DocRecord, extra: DocExtraUserMeta | null): Cs
     item = itemOf({ ...doc, csl: { type } }, extra);
     if (!fieldText(item, 'title')) item.title = doc.title || '';
   }
-  const out: CslJsonItem = { ...item, id: citeIdOf(doc) };
+  const out: CslJsonItem = { ...item, id: cslId };
   const fill = (key: string, value: unknown) => {
     const empty = out[key] === undefined || out[key] === '' || (Array.isArray(out[key]) && !(out[key] as unknown[]).length);
     if (empty && value !== undefined && value !== '' && !(Array.isArray(value) && !value.length)) out[key] = value;
@@ -155,7 +157,7 @@ function risLines(doc: DocRecord, extra: DocExtraUserMeta | null): string {
 export function exportDocs(items: DocWithExtra[], format: ExportFormatId): string {
   switch (format) {
     case 'csljson':
-      return `${JSON.stringify(items.map((i) => docToCslItem(i.doc, i.extra)), null, 2)}\n`;
+      return `${JSON.stringify(items.map((i) => docToCslItem(i.doc, i.extra, i.cslId)), null, 2)}\n`;
     case 'ris':
       return items.length ? `${items.map((i) => risLines(i.doc, i.extra)).join('\r\n\r\n')}\r\n` : '';
     case 'bibtex':

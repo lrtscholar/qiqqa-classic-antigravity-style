@@ -85,7 +85,7 @@ async function renderWithCsl(job: RenderJob, styles: InstalledStyle[], locales: 
       styleXml: renderable.xml,
       localeXmls: localeFilesFor(locales, locale),
       locale,
-      items: job.items.map((i) => withNameParticles(docToCslItem(i.doc, i.extra))),
+      items: job.items.map((i) => withNameParticles(docToCslItem(i.doc, i.extra, i.cslId))),
       clusters: job.clusters ?? [],
       bibliography: job.bibliography,
     },
@@ -103,7 +103,7 @@ async function renderWithCsl(job: RenderJob, styles: InstalledStyle[], locales: 
 
 async function renderWithBuiltin(job: RenderJob, prefs: CitePrefs): Promise<RenderResult> {
   const core = await import('./office_writer_core');
-  const docs = job.items.map((i) => ({ ...i.doc, citekey: citeIdOf(i.doc) }));
+  const docs = job.items.map((i) => ({ ...i.doc, citekey: i.cslId ?? citeIdOf(i.doc) }));
   const style = prefs.browserStyle;
   const ids = docs.map((d) => d.citekey);
   const order = new Map(ids.map((k, i) => [k, i + 1] as [string, number]));

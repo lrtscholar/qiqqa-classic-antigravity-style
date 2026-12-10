@@ -5,12 +5,13 @@ import type { DocRecord } from './bridge';
 import { html, setHtml } from './html_util';
 import { openStudioModal } from './ui_modal';
 import { formatInTextAuthors, parseAuthors } from './citation_format';
-import { CAYW_FORMATS, LOCATOR_LABELS, formatCayw, isRenderedCayw, type CaywFormat, type CaywOptions, type CaywPick } from './cayw_core';
+import { CAYW_FORMATS, LOCATOR_LABELS, caywKeyConflict, formatCayw, isRenderedCayw, type CaywFormat, type CaywOptions, type CaywPick } from './cayw_core';
 import { citeIdOf } from './csl_items_core';
 
 export interface CaywPickerOpts {
   docs: DocRecord[];
   libraryTitle?: string;
+  keyCounts?: ReadonlyMap<string, number>;
   format: CaywFormat;
   options?: CaywOptions;
   /** Called once: the picks, or null when the picker was closed without inserting. */
@@ -26,6 +27,7 @@ export interface CaywPickerOpts {
 /** A pick for a library paper (also used to answer `selected=1` without the picker). */
 export function caywPickFor(d: DocRecord): CaywPick {
   return {
+    docId: d.id,
     citekey: citeIdOf(d),
     shortAuthor: formatInTextAuthors(parseAuthors(d.authors_display)) || d.title.split(/\s+/).slice(0, 3).join(' '),
     year: d.year ? String(d.year) : '',
@@ -52,14 +54,17 @@ export function openCaywPicker(opts: CaywPickerOpts): void {
   const picks: CaywPick[] = [];
   let finished = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  const keyConflict = () => !isRenderedCayw(opts.format) && opts.keyCounts ? caywKeyConflict(picks, opts.keyCounts) : null;
   const finish = (accepted: boolean) => {
     if (finished) return;
     finished = true;
     if (timer !== null) clearTimeout(timer);
-    const text = accepted ? formatCayw(picks, opts.format, opts.options) : '';
+    const text = accepted && !keyConflict() ? formatCayw(picks, opts.format, opts.options) : '';
     opts.onDone(accepted && picks.length ? picks : null, text);
   };
   const previewText = () => {
+    const conflict = keyConflict();
+    if (conflict) return conflict;
     const keys = formatCayw(picks, opts.format, opts.options);
     if (!keys) return 'Pick at least one paper.';
     // Rendered formats are written when you insert (locators are kept; prefixes, suffixes and
@@ -189,7 +194,7 @@ export function openCaywPicker(opts: CaywPickerOpts): void {
       if (finished) return;
       finished = true;
       timer = null;
-      const text = picks.length ? formatCayw(picks, opts.format, opts.options) : '';
+      const text = picks.length && !keyConflict() ? formatCayw(picks, opts.format, opts.options) : '';
       handle.close();
       opts.onExpired?.(text, picks);
     }, opts.expiresInMs);

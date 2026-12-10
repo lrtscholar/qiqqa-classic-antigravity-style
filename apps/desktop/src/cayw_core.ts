@@ -42,6 +42,8 @@ export const LOCATOR_LABELS: { id: string; short: string }[] = [
 ];
 
 export interface CaywPick {
+  /** Picker identity. The citekey is the external editor label. */
+  docId?: string;
   citekey: string;
   /** "Smith", "Smith & Jones" or "Smith et al." for scannable cites. */
   shortAuthor?: string;
@@ -157,11 +159,17 @@ export function formatCayw(picks: CaywPick[], format: CaywFormat, opts: CaywOpti
  * their locators), or a bibliography of them. Prefixes, suffixes and "omit author" are not part
  * of a CSL render and are left out. `null` for CSL-JSON and the text formats.
  */
-export function caywRenderPlan(picks: CaywPick[], format: CaywFormat): { clusters: { id: string; locator?: string; label?: string }[][]; bibliography: boolean } | null {
+export function caywRenderPlan(
+  picks: CaywPick[], format: CaywFormat, itemIds?: ReadonlyMap<string, string>,
+): { clusters: { id: string; locator?: string; label?: string }[][]; bibliography: boolean } | null {
   const items = picks.filter((p) => has(p.citekey));
   if (format === 'formatted-citation') {
     return {
-      clusters: [items.map((p) => (has(p.locator) ? { id: p.citekey, locator: p.locator!.trim(), label: p.label || 'page' } : { id: p.citekey }))],
+      clusters: [items.map((p) => {
+        const id = (p.docId && itemIds?.get(p.docId)) || p.citekey;
+        const locator = p.locator?.trim();
+        return locator ? { id, locator, label: p.label || 'page' } : { id };
+      })],
       bibliography: false,
     };
   }
@@ -176,10 +184,51 @@ export function uniquePickKeys(picks: CaywPick[]): string[] {
 
 /** The library records for the picks, in pick order, each once. */
 export function docsForPicks(docs: DocRecord[], picks: CaywPick[]): DocRecord[] {
-  const byKey = new Map(docs.map((d) => [citeIdOf(d), d] as [string, DocRecord]));
-  return uniquePickKeys(picks)
-    .map((k) => byKey.get(k))
-    .filter((d): d is DocRecord => !!d);
+  const byId = new Map(docs.map((doc) => [doc.id, doc]));
+  const byKey = new Map<string, DocRecord | null>();
+  for (const doc of docs) {
+    const key = citeIdOf(doc);
+    byKey.set(key, byKey.has(key) ? null : doc);
+  }
+  const picked = new Map<string, DocRecord>();
+  for (const pick of picks) {
+    const doc = pick.docId ? byId.get(pick.docId) : byKey.get(pick.citekey.trim());
+    if (doc) picked.set(doc.id, doc);
+  }
+  return [...picked.values()];
+}
+
+export function caywKeyCounts(docs: DocRecord[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const doc of docs) {
+    const key = citeIdOf(doc);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+export function caywKeyConflict(picks: CaywPick[], counts: ReadonlyMap<string, number>): string | null {
+  const conflicts = uniquePickKeys(picks).filter((key) => (counts.get(key) ?? 0) > 1);
+  if (!conflicts.length) return null;
+  const keys = conflicts.map((key) => `“${key}”`).join(', ');
+  return `Multiple papers share the citation key ${keys}. Assign and pin unique citation keys in the library, then try again.`;
+}
+
+/** CSL can identify each exact paper even when the user's external editor keys collide. */
+export function caywCslIds(docs: DocRecord[], counts: ReadonlyMap<string, number>): Map<string, string> {
+  const reserved = new Set(counts.keys());
+  const ids = new Map<string, string>();
+  for (const doc of docs) {
+    const key = citeIdOf(doc);
+    let id = key;
+    if ((counts.get(key) ?? 0) > 1) {
+      id = `folio:${doc.id}`;
+      while (reserved.has(id)) id = `folio:${id}`;
+      reserved.add(id);
+    }
+    ids.set(doc.id, id);
+  }
+  return ids;
 }
 
 export const CONNECTOR_BASE = 'http://127.0.0.1:23119';
