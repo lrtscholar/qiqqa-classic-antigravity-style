@@ -50,21 +50,25 @@ export async function syncLibraryModel(): Promise<void> {
 let notesCache: { list: unknown; counts: Map<string, number> } | null = null;
 
 /** Vault notes that link the paper by citekey ([[@key]] or @key). */
-function notesCountFor(docId: string): number {
-  if (!notesCache || notesCache.list !== state.notesList) {
-    const counts = new Map<string, number>();
-    const byKey = new Map(state.docs.filter((d) => d.citekey).map((d) => [d.citekey.toLowerCase(), d.id]));
-    for (const n of state.notesList) {
-      const seen = new Set<string>();
-      for (const m of n.markdown_cache.matchAll(/@([A-Za-z0-9_:.-]+[A-Za-z0-9_])/g)) {
-        const id = byKey.get(m[1].toLowerCase());
-        if (id && !seen.has(id)) {
-          seen.add(id);
-          counts.set(id, (counts.get(id) ?? 0) + 1);
-        }
+export function libraryNotesCounts(docs: DocRecord[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  const byKey = new Map(docs.filter((d) => d.citekey).map((d) => [d.citekey.toLowerCase(), d.id]));
+  for (const n of state.notesList) {
+    const seen = new Set<string>();
+    for (const m of n.markdown_cache.matchAll(/@([A-Za-z0-9_:.-]+[A-Za-z0-9_])/g)) {
+      const id = byKey.get(m[1].toLowerCase());
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        counts.set(id, (counts.get(id) ?? 0) + 1);
       }
     }
-    notesCache = { list: state.notesList, counts };
+  }
+  return counts;
+}
+
+function notesCountFor(docId: string): number {
+  if (!notesCache || notesCache.list !== state.notesList) {
+    notesCache = { list: state.notesList, counts: libraryNotesCounts(state.docs) };
   }
   return notesCache.counts.get(docId) ?? 0;
 }

@@ -25,6 +25,7 @@ pub use engine_attachments::{
     AttachmentIndex, AttachmentView, DocFileStats, IntegrityItem, IntegrityReport, OrphanBlob,
 };
 pub use engine_desktop_collections::{LibraryModelState, TrashedDocument};
+pub use engine_desktop_docs::CitationExportSnapshot;
 pub use engine_suites::{SuiteBackupInfo, SuiteSnapshotSaveReport};
 #[cfg(test)]
 mod tests;

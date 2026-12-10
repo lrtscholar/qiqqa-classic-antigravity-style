@@ -24,13 +24,18 @@ import { applyStructuredCaptureTarget, setConnectorVisibleLibrary, setupConnecto
 import { normalizeProxyRules } from './connector_proxies';
 import { pushConnectorHints } from './connector_hints';
 import { cancelFullTextSearch } from './fulltext_search';
+import { scheduleAutoExportsOnChange } from './auto_export';
 
 // ============================================================================
 // Live SQLite / CAS Multi-Library Hydration & Background Daemon Subscriptions
 // ============================================================================
 
+let citationHydration = 0;
+
 export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?: string) {
   if (!isTauriRuntime()) return;
+  const citationLoad = ++citationHydration;
+  state.citationLibraryLoad = null;
   const boot = await invokeDesktop<NativeBootstrapPayload>('bootstrap_library_state', {
     libraryId: targetLibraryId ?? (state.usingNativeVaultDocs ? state.activeLibraryId : null),
   });
@@ -112,7 +117,11 @@ export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?:
       `Vault hydrated (${boot.libraries.length} libraries · ${boot.documents.length} docs · ${boot.due_cards.length} FSRS cards)`
     );
   }
-  // A hydration may bring newly indexed records into the same library.
+  // A hydration can change references beyond the first page shown in the window.
+  if (citationLoad === citationHydration) {
+    state.citationLibraryLoad = { libraryId: boot.active_library_id, native: state.usingNativeVaultDocs };
+    scheduleAutoExportsOnChange();
+  }
   cancelFullTextSearch();
   shell.renderApp();
   rebaselineResearchGraph();

@@ -27,7 +27,7 @@ export interface LibraryCollection {
 
 export type LibraryModelBackend = { kind: 'native'; libraryId: string } | { kind: 'local' };
 
-interface NativeCollection {
+export interface NativeCollection {
   id: string;
   library_id: string;
   parent_id: string | null;
@@ -55,6 +55,7 @@ interface LocalModel {
 const LOCAL_KEY = 'folio_library_collections_v1';
 
 let backend: LibraryModelBackend = { kind: 'local' };
+let localReady = false;
 let collections: LibraryCollection[] = [];
 let members = new Map<string, Set<string>>();
 let relations = new Set<string>();
@@ -81,6 +82,10 @@ export function libraryModelBackend(): LibraryModelBackend {
   return backend;
 }
 
+export function localLibraryModelReady(): boolean {
+  return backend.kind === 'local' && localReady;
+}
+
 const pairKey = (a: string, b: string) => (a <= b ? `${a}\u0000${b}` : `${b}\u0000${a}`);
 
 /** Wall time of a sortable HLC ("<16 hex digits ms>-<counter>-<device>"), or now when unreadable. */
@@ -90,7 +95,7 @@ export function hlcWallMs(hlc: string): number {
   return Number.isFinite(n) && n > 0 ? n : Date.now();
 }
 
-function fromNative(c: NativeCollection): LibraryCollection {
+export function fromNativeCollection(c: NativeCollection): LibraryCollection {
   return {
     id: c.id,
     parent_id: c.parent_id,
@@ -204,6 +209,7 @@ export async function loadLibraryModel(next: LibraryModelBackend): Promise<boole
   backend = next;
   if (next.kind === 'local') {
     adoptLocal(loadLocalJson(LOCAL_KEY, 'the collections', normalizeLocal, emptyLocalModel));
+    localReady = true;
     await adoptNativeMarks(null, [], report);
     changed();
     return true;
@@ -214,7 +220,7 @@ export async function loadLibraryModel(next: LibraryModelBackend): Promise<boole
     changed();
     return false;
   }
-  adopt(st.collections.map(fromNative), st.memberships, st.relations);
+  adopt(st.collections.map(fromNativeCollection), st.memberships, st.relations);
   await adoptNativeMarks(next.libraryId, st.marks ?? [], report);
   changed();
   return true;
@@ -390,7 +396,7 @@ export async function createCollection(name: string, parentId: string | null = n
   }
   if (backend.kind === 'native') {
     const made = await nativeStep<NativeCollection>('create_collection', { libraryId: backend.libraryId, parentId, name: clean }, 'create the collection');
-    return made ? fromNative(made) : null;
+    return made ? fromNativeCollection(made) : null;
   }
   return editLocalModel<LibraryCollection | null>(null, ({ collections: saved }) => {
     if (parentId && !existsLive(saved, parentId)) {

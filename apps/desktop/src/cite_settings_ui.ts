@@ -35,12 +35,13 @@ import {
 } from './csl_style_store';
 import {
   autoExportPathProblem,
+  autoExportPauseReason,
   describeAutoExportScope,
   suggestedExportFileName,
   type AutoExport,
   type AutoExportScope,
 } from './auto_export_core';
-import { loadAutoExports, onAutoExportsChanged, runAutoExport, saveAutoExports } from './auto_export';
+import { currentAutoExportLibrary, loadAutoExports, onAutoExportsChanged, runAutoExport, saveAutoExports } from './auto_export';
 import { caywCurlExamples, pullCurlCommand, pullExportUrl, type PullScope } from './cayw_core';
 import { parseAbbreviationList } from './bib_lint_fixes_core';
 
@@ -145,6 +146,7 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
   const paint = () => {
     const styles = lib ? sortStyles(lib.styles) : [];
     const exports = desktop ? loadAutoExports() : [];
+    const exportLibrary = desktop ? currentAutoExportLibrary() : null;
     const sc = ctx.quickCopyShortcuts();
     const abbrevText = loadJournalAbbrevText();
     const abbrev = parseAbbreviationList(abbrevText);
@@ -258,20 +260,24 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
                       <thead><tr><th scope="col">What</th><th scope="col">File</th><th scope="col">Last run</th><th scope="col">Actions</th></tr></thead>
                       <tbody>
                         ${exports.map(
-                          (a) => html`<tr>
-                            <td>${describeAutoExportScope(a.scope)} · ${EXPORT_FORMATS.find((f) => f.id === a.format)?.label ?? a.format} · ${a.trigger === 'change' ? 'on change' : 'on demand'}</td>
-                            <td class="cite-mono">${a.path}</td>
-                            <td>${a.lastError ? html`<span class="cite-missing">${a.lastError}</span>` : a.lastExportAt ? `${new Date(a.lastExportAt).toLocaleString()} (${a.lastCount ?? 0} items)` : 'Not yet'}</td>
-                            <td class="cite-actions-cell">
-                              <button class="aug-small-btn" data-ae-run="${a.id}">Export now</button>
-                              <button class="aug-small-btn" data-ae-del="${a.id}">Remove</button>
-                            </td>
-                          </tr>`
+                          (a) => {
+                            const pause = autoExportPauseReason(a, exportLibrary);
+                            return html`<tr>
+                              <td>${a.library?.title ?? 'Library unassigned'} · ${describeAutoExportScope(a.scope)} · ${EXPORT_FORMATS.find((f) => f.id === a.format)?.label ?? a.format} · ${a.trigger === 'change' ? 'on change' : 'on demand'}</td>
+                              <td class="cite-mono">${a.path}</td>
+                              <td>${pause || a.lastError ? html`<span class="cite-missing">${pause ?? a.lastError}</span>` : a.lastExportAt ? `${new Date(a.lastExportAt).toLocaleString()} (${a.lastCount ?? 0} items)` : 'Not yet'}</td>
+                              <td class="cite-actions-cell">
+                                <button class="aug-small-btn" data-ae-run="${a.id}" ${pause ? 'disabled' : ''}>Export now</button>
+                                <button class="aug-small-btn" data-ae-del="${a.id}">Remove</button>
+                              </td>
+                            </tr>`;
+                          }
                         )}
                       </tbody>
                     </table>
                   </div>`
                 : html`<p class="cite-note">No auto-exports yet.</p>`}
+              <p class="cite-note">${exportLibrary ? `New rules belong to “${exportLibrary.title}”.` : 'Auto-export is available when the library has loaded.'}</p>
               <div class="cite-row">
                 <label>Export
                   <select id="ae-scope">
@@ -298,7 +304,7 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
                 <label for="ae-path">File</label>
                 <input id="ae-path" type="text" class="cite-grow cite-mono" value="${draft.path}" spellcheck="false" />
                 <button class="aug-small-btn" id="ae-browse">Browse…</button>
-                <button class="aug-small-btn primary" id="ae-add">Add auto-export</button>
+                <button class="aug-small-btn primary" id="ae-add" ${exportLibrary ? '' : 'disabled'}>Add auto-export</button>
               </div>
             `
           : html`<p class="cite-note">Auto-export writes files on your computer, so it is available in the desktop app.</p>`}
@@ -466,9 +472,11 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
     q('#ae-browse')?.addEventListener('click', () => {
       syncDraft();
       const scope = scopeFromDraft();
+      const library = currentAutoExportLibrary();
+      if (!library) return say('Wait for the library to finish loading.');
       const fmt = EXPORT_FORMATS.find((f) => f.id === draft.format)!;
       void pickNativeSavePath({ title: `Auto-export ${fmt.label}`, defaultPath: suggestedExportFileName(scope ?? { kind: 'library' }, draft.format), extensions: [fmt.ext] }).then((p) => {
-        if (p) {
+        if (p && currentAutoExportLibrary()?.id === library.id) {
           draft.path = p;
           paint();
         }
@@ -480,8 +488,11 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
       if (!scope) return say('That collection no longer exists.');
       const problem = autoExportPathProblem(draft.path, draft.format);
       if (problem) return say(problem);
+      const library = currentAutoExportLibrary();
+      if (!library) return say('Wait for the library to finish loading.');
       const ae: AutoExport = {
         id: newId('ae'),
+        library,
         scope,
         format: draft.format,
         path: draft.path,
@@ -494,14 +505,14 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
       if (!saveAutoExports([...loadAutoExports(), ae])) return;
       draft.path = '';
       void runAutoExport(ae, true).then((r) => {
-        if (!r.lastError) say(`Exported ${r.lastCount ?? 0} items to ${r.path}.`);
+        say(r.ok ? `Exported ${r.count} items to ${ae.path}.` : r.error);
         paint();
       });
     });
     host.querySelectorAll<HTMLButtonElement>('[data-ae-run]').forEach((b) =>
       b.addEventListener('click', () => {
         const ae = loadAutoExports().find((a) => a.id === b.dataset.aeRun);
-        if (ae) void runAutoExport(ae, true).then((r) => (r.lastError ? undefined : say(`Exported ${r.lastCount ?? 0} items to ${r.path}.`)));
+        if (ae) void runAutoExport(ae, true).then((r) => say(r.ok ? `Exported ${r.count} items to ${ae.path}.` : r.error));
       })
     );
     host.querySelectorAll<HTMLButtonElement>('[data-ae-del]').forEach((b) =>

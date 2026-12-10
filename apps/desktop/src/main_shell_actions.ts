@@ -127,7 +127,7 @@ setBibDetailsLookup((docId) => {
 });
 
 /** The user's extra bibliographic details for a record, created with an inferred BibTeX type on first use. */
-export function getDocExtra(doc: DocRecord): DocExtraUserMeta {
+export function getDocExtra(doc: DocRecord, remember = true): DocExtraUserMeta {
   let ex = state.docExtras[doc.id];
   if (!ex) {
     ex = {
@@ -146,7 +146,7 @@ export function getDocExtra(doc: DocRecord): DocExtraUserMeta {
       highlights: [],
       customBibFields: [],
     };
-    state.docExtras[doc.id] = ex;
+    if (remember) state.docExtras[doc.id] = ex;
   }
   return ensureDocExtraNormalized(ex);
 }

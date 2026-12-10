@@ -212,14 +212,16 @@ test('auto-export: validation, parsing and change detection', () => {
   assert.match(autoExportPathProblem('/x/refs.txt', 'ris')!, /\.ris/);
   assert.match(autoExportPathProblem('', 'ris')!, /Choose/);
   const list = parseAutoExports([
-    { id: 'a', scope: { kind: 'library' }, format: 'bibtex', path: '/x/a.bib' },
+    { id: 'a', library: { id: 'vault:one', title: 'One' }, scope: { kind: 'library' }, format: 'bibtex', path: '/x/a.bib' },
     { id: 'b', scope: { kind: 'tag', tag: 'ml' }, format: 'ris', path: '/x/b.ris', trigger: 'manual' },
     { id: 'c', scope: { kind: 'smart' }, format: 'bibtex', path: '/x' },
     { id: 'd', scope: { kind: 'library' }, format: 'docx', path: '/x' },
     'junk',
   ]);
   assert.deepEqual(list.map((a) => a.id), ['a', 'b']);
-  assert.deepEqual(exportsForChange(list).map((a) => a.id), ['a']);
+  assert.deepEqual(exportsForChange(list, 'vault:one').map((a) => a.id), ['a']);
+  assert.deepEqual(exportsForChange(list, 'vault:two'), []);
+  assert.equal(list[1].library, null);
   const ae: AutoExport = list[0];
   assert.equal(needsWrite(ae, 'x', false), true);
   const done = withRunResult(ae, { ok: true, text: 'x', count: 1, at: 5 });
