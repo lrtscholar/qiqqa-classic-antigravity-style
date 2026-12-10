@@ -63,7 +63,8 @@ jobs:
           npm run build
       - name: Frontend unit tests (contrast, keymap, research bus, vault, submission desk)
         working-directory: apps/desktop
-        run: npm run test:unit
+        # The Journal Radar latency tests measure real time and share this runner's CPUs.
+        run: node --import ./tests/unit/register.mjs --test --test-concurrency=1 "tests/unit/*.test.ts"
       - name: Prepare Chromium for Playwright
         working-directory: apps/desktop
         run: |
