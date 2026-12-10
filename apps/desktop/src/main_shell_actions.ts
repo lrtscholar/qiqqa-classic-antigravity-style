@@ -36,6 +36,8 @@ import {
 import type { WorkspacePresetId } from './theme_and_layout';
 import { doiUrl } from './doi_url';
 import { savingWithRename } from './file_rename_on_edit';
+import type { CslItem } from './csl_item';
+import { bibliographyWriteFields, itemWriteFields, readingWriteFields, writeNativeDocument } from './native_document_writes';
 
 const DOCK_TAB_DEFAULTS: Record<
   Exclude<DockTabKind, 'start' | 'library' | 'reader'>,
@@ -168,6 +170,7 @@ export function saveDocExtrasToStorage(replacements?: Record<string, DocExtraUse
 /** How a save stores the record's BibTeX: `bibtexRaw` replaces the user's own override. */
 export interface PersistDocOptions {
   bibtexRaw?: string | null;
+  csl?: CslItem;
 }
 
 /**
@@ -188,26 +191,34 @@ async function persistDocMutationNow(doc: DocRecord, addTags: string[], opts: Pe
     return r.saved;
   }
   if (!state.usingNativeVaultDocs) return true;
-  const metaSaved = await desktopStep('update_document_meta', {
-    docId: doc.id,
-    readingStage: doc.reading_stage,
-    rating: doc.rating,
-    isFavourite: doc.is_favourite,
-    addTags,
-  }, 'save the change to the library database', setToast);
-  if (!metaSaved.ok) return false;
-  const bibSaved = await desktopStep('update_document_bibliographic_fields', {
-    docId: doc.id,
-    title: doc.title,
-    authorsDisplay: doc.authors_display,
-    year: doc.year,
-    venue: doc.venue,
-    doi: doc.doi,
-    citekey: doc.citekey,
-    abstractText: doc.abstract_text,
-    bibtexRaw: opts.bibtexRaw !== undefined ? opts.bibtexRaw : (getDocExtra(doc).rawBibtexOverride ?? null),
-  }, 'save the reference details to the library database', setToast);
-  return bibSaved.ok;
+  const docId = doc.id;
+  const { csl, bibtexRaw = getDocExtra(doc).rawBibtexOverride ?? null } = opts;
+  const tags = [...addTags];
+  const fields = [...readingWriteFields, ...bibliographyWriteFields, ...(csl ? itemWriteFields : [])];
+  return writeNativeDocument(doc, { fields, addTags: tags }, async (write) => {
+    const reading = write.values();
+    const metaSaved = await desktopStep('update_document_meta', {
+      docId, readingStage: reading.reading_stage, rating: reading.rating, isFavourite: reading.is_favourite, addTags: tags,
+    }, 'save the change to the library database', setToast);
+    if (!metaSaved.ok) return false;
+    write.confirm(readingWriteFields, true);
+
+    const bib = write.values();
+    const bibSaved = await desktopStep('update_document_bibliographic_fields', {
+      docId, title: bib.title, authorsDisplay: bib.authors_display, year: bib.year,
+      venue: bib.venue, doi: bib.doi, citekey: bib.citekey, abstractText: bib.abstract_text, bibtexRaw,
+    }, 'save the reference details to the library database', setToast);
+    if (!bibSaved.ok) return false;
+    write.confirm(bibliographyWriteFields);
+    if (!csl) return true;
+
+    const item = write.values();
+    const itemSaved = await desktopStep('update_document_csl', {
+      docId, cslJson: csl, authorsDisplay: item.authors_display, year: item.year, venue: item.venue,
+    }, 'save the item data', setToast);
+    if (itemSaved.ok) write.confirm(itemWriteFields);
+    return itemSaved.ok;
+  });
 }
 
 export function openToolMdiTab(

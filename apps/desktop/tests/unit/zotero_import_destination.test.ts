@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { highlightImportHash } from '../../src/import_merge_core';
 import type { DocExtraUserMeta } from '../../src/qiqqa_doc_extra';
 import * as core from '../../src/zotero_import_core';
+import * as nativeDocumentWrites from '../../src/native_document_writes';
 import type { openZoteroImportReport } from '../../src/zotero_import_ui';
 
 type Report = Parameters<typeof openZoteroImportReport>;
@@ -218,6 +219,7 @@ test('a guarded native refresh leaves a newly selected library visible after its
   let finishSettings!: () => void;
   const pendingSettings = new Promise<void>((resolve) => { finishSettings = resolve; });
   const { hydrateFromNativeDesktop } = loadModule<typeof import('../../src/main_native')>('main_native', {
+    './native_document_writes': nativeDocumentWrites,
     './app_state': { state },
     './bridge': {
       isTauriRuntime: () => true,

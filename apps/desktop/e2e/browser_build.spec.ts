@@ -272,6 +272,11 @@ declare global {
       finishCatalog: (succeed?: boolean) => void;
       holdBootstrap: () => void;
       finishBootstrap: () => void;
+      holdMetadata: () => void;
+      finishMetadata: () => void;
+      metadataWrites: number;
+      applyBibliographyWrites: boolean;
+      updateNativePaper: (fields: { title?: string; abstract_text?: string }) => void;
       bibliographyWrites: { title?: string; abstractText?: string }[];
       manuscriptTags: { libraryId: string; docIds: string[]; tag: string }[];
       watchIngested: () => void;
@@ -321,6 +326,8 @@ async function mockNativeHydration(page: Page, large = false, remoteCatalogDetai
     const pendingCatalogReads: ((succeed: boolean) => void)[] = [];
     let waitingForBootstrap: Promise<void> | undefined;
     let resumeBootstrap: (() => void) | undefined;
+    let waitingForMetadata: Promise<void> | undefined;
+    let resumeMetadata: (() => void) | undefined;
     const newLibraryPaper = summary('library-b', 'new-library-paper', 'Paper in the new library');
     const events = new Map<string, (e: { payload: number }) => void>();
     const callbacks = new Map<number, (e: { payload: number }) => void>();
@@ -335,6 +342,14 @@ async function mockNativeHydration(page: Page, large = false, remoteCatalogDetai
         resumeBootstrap?.();
         waitingForBootstrap = undefined;
       },
+      holdMetadata: () => { waitingForMetadata = new Promise((resolve) => { resumeMetadata = resolve; }); },
+      finishMetadata: () => {
+        resumeMetadata?.();
+        waitingForMetadata = undefined;
+      },
+      metadataWrites: 0,
+      applyBibliographyWrites: false,
+      updateNativePaper: (fields) => Object.assign(newest.document, fields),
       bibliographyWrites: [],
       manuscriptTags: [],
       watchIngested: () => events.get('folio://watch-ingested')?.({ payload: 1 }),
@@ -367,11 +382,12 @@ async function mockNativeHydration(page: Page, large = false, remoteCatalogDetai
           if (cmd === 'bootstrap_library_state') {
             controls.bootstraps.push(args.libraryId ?? null);
             if (args.libraryId === libraryB.id) await blockedSwitch;
-            if (waitingForBootstrap) await waitingForBootstrap;
             const target = args.libraryId === libraryB.id ? libraryB : libraryA;
+            const documents = structuredClone(target === libraryB ? [newLibraryPaper] : startupDocs);
+            if (waitingForBootstrap) await waitingForBootstrap;
             return {
               active_library_id: target.id, libraries: [...libraries],
-              documents: target === libraryB ? [newLibraryPaper] : startupDocs,
+              documents,
               ...(large ? { document_count: target === libraryB ? 1 : controls.archiveTrashed ? 500 : 501 } : {}),
               notebooks: [], default_notebook_id: 'scratchpad', due_cards: [],
             };
@@ -387,8 +403,16 @@ async function mockNativeHydration(page: Page, large = false, remoteCatalogDetai
             if (!succeed) throw new Error('Mocked catalog read failure');
             return rows;
           }
+          if (cmd === 'update_document_meta') {
+            controls.metadataWrites++;
+            if (waitingForMetadata) await waitingForMetadata;
+          }
           if (cmd === 'update_document_bibliographic_fields') {
             controls.bibliographyWrites.push({ title: args.title, abstractText: args.abstractText });
+            if (controls.applyBibliographyWrites) {
+              newest.document.title = args.title ?? newest.document.title;
+              newest.document.abstract_text = args.abstractText ?? newest.document.abstract_text;
+            }
           }
           if (cmd === 'get_library_model_state' && large) {
             return args.libraryId === libraryA.id ? {
@@ -680,5 +704,58 @@ test('desktop catalog keeps local edits and drafts while adopting unrelated nati
   await expect(loading).toHaveCount(0);
   await expect(row).toContainText('A title edited during bootstrap');
   await expect(itemPane).toContainText('Abstract updated by another device.');
+  expect(pageErrors).toEqual([]);
+});
+
+test('desktop catalog cannot revert a title while its native save is pending or just committed', async ({ page, pageErrors }) => {
+  const title = 'Title saved through a pending metadata write';
+  const remoteAbstract = 'First unrelated native abstract.';
+  await mockNativeHydration(page);
+  await boot(page);
+  await runPaletteAction(page, 'Open Active Research Library');
+  await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
+  await page.locator('#lm-confirm-cancel').click();
+  const layout = page.locator('[data-zotero-layout]');
+  const row = layout.locator('[data-cat-id="current-native-paper"]');
+  const pane = layout.locator('#zl-item-pane');
+  await row.click();
+
+  await page.evaluate(() => {
+    window.__folioHydrationTest.holdMetadata();
+    window.__folioHydrationTest.applyBibliographyWrites = true;
+  });
+  await pane.getByRole('button', { name: 'Edit item…' }).click();
+  const editor = page.locator('#lm-item-editor');
+  await editor.locator('[data-ed-field="title"]').fill(title);
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.metadataWrites)).toBe(1);
+  // The edit is in memory and the bibliography command has not started.
+  await page.evaluate((abstract_text) => {
+    window.__folioHydrationTest.updateNativePaper({ abstract_text });
+    window.__folioHydrationTest.watchIngested();
+  }, remoteAbstract);
+  await expect(pane).toContainText(remoteAbstract);
+  await expect(row).toContainText(title);
+  expect(await page.evaluate(() => window.__folioHydrationTest.bibliographyWrites)).toEqual([]);
+
+  await page.evaluate(() => {
+    window.__folioHydrationTest.holdBootstrap();
+    window.__folioHydrationTest.updateNativePaper({ abstract_text: 'Abstract in the delayed response.' });
+    window.__folioHydrationTest.watchIngested();
+  });
+  await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.bootstraps)).toEqual([null, 'library-a', 'library-a']);
+  await page.evaluate(() => window.__folioHydrationTest.finishMetadata());
+  await expect(editor).toHaveCount(0);
+  expect(await page.evaluate(() => window.__folioHydrationTest.bibliographyWrites)).toEqual([{ title, abstractText: remoteAbstract }]);
+  // This reply took its snapshot before the edit committed, but reaches the window afterward.
+  await page.evaluate(() => window.__folioHydrationTest.finishBootstrap());
+  await expect(pane).toContainText('Abstract in the delayed response.');
+  await expect(row).toContainText(title);
+
+  await page.evaluate(() => {
+    window.__folioHydrationTest.updateNativePaper({ title: 'A later title from another device' });
+    window.__folioHydrationTest.watchIngested();
+  });
+  await expect(row).toContainText('A later title from another device');
   expect(pageErrors).toEqual([]);
 });
