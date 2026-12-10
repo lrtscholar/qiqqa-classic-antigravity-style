@@ -461,4 +461,6 @@ export type LibraryScope =
   | { kind: 'unfiled' }
   | { kind: 'duplicates' }
   | { kind: 'retracted' }
+  | { kind: 'recent' }
+  | { kind: 'mypubs' }
   | { kind: 'trash' };

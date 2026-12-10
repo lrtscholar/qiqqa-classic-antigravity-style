@@ -130,6 +130,79 @@
     return u.href;
   };
 
+  /** How long after "Reopen through the proxy" a return to the publisher's own address counts as the proxy sending the user back. */
+  FC.PROXY_BOUNCE_MS = 30 * 60 * 1000;
+
+  function sameSite(host, learned) {
+    const strip = (h) => String(h).toLowerCase().replace(/^www\./, '');
+    const a = strip(host);
+    const b = strip(learned);
+    return a === b || a.endsWith(`.${b}`);
+  }
+
+  /**
+   * Whether to offer "Reopen through <proxy>" for a page: only for rules the user turned the
+   * offer on for, only on a publisher host seen through that proxy, never when the page is
+   * already proxied, never while "on campus" is set, and not when the user reopened this host
+   * through the proxy within PROXY_BOUNCE_MS and is back on the publisher's own address (the
+   * proxy sent them back, so offering again would loop). Returns null, `{ bounced, rule }`, or
+   * `{ rule, url }` with the proxied address.
+   */
+  FC.proxyOffer = function (url, rules, opts) {
+    const o = opts || {};
+    if (o.onCampus) return null;
+    let u;
+    try {
+      u = new URL(url);
+    } catch (_) {
+      return null;
+    }
+    if (!/^https?:$/.test(u.protocol)) return null;
+    const host = u.hostname.toLowerCase();
+    const all = rules || [];
+    const proxyHosts = all.map((r) => r.proxyHost);
+    if (host === 'go.openathens.net' || proxyHosts.some((p) => host === p || host.endsWith(`.${p}`))) return null;
+    if (FC.splitProxiedHost(host, proxyHosts)) return null;
+    const rule = all.find((r) => r.autoRedirect && r.loginPrefix && (r.hosts || []).some((h) => sameSite(host, h)));
+    if (!rule) return null;
+    const last = (o.reopened || {})[host];
+    if (typeof last === 'number' && (o.now || Date.now()) - last < FC.PROXY_BOUNCE_MS) return { bounced: true, rule };
+    return { rule, url: FC.proxiedUrl(u.href, rule) };
+  };
+
+  /** Records that the user reopened `host` through a proxy (kept for PROXY_BOUNCE_MS, at most 50 hosts). */
+  FC.noteProxyReopen = function (reopened, host, now) {
+    const t = now || Date.now();
+    const out = {};
+    for (const [h, at] of Object.entries(reopened || {})) if (typeof at === 'number' && t - at < FC.PROXY_BOUNCE_MS) out[h] = at;
+    out[String(host).toLowerCase()] = t;
+    const keys = Object.keys(out).sort((a, b) => out[b] - out[a]).slice(0, 50);
+    return Object.fromEntries(keys.map((k) => [k, out[k]]));
+  };
+
+  /**
+   * A host that may be EZproxy-rewritten with dashes but has no label naming a proxy
+   * ("www-jstor-org.ez.lib.univ.edu"): the publisher host and proxy host to confirm with the
+   * page's `Server` header, or null.
+   */
+  FC.hyphenProxyCandidate = function (host, knownProxyHosts) {
+    const h = String(host || '').toLowerCase();
+    if (FC.splitProxiedHost(h, knownProxyHosts)) return null;
+    const labels = h.split('.');
+    if (labels.length < 3 || !labels[0].includes('-')) return null;
+    const original = FC.decodeHyphenHost(labels[0]);
+    const proxyHost = labels.slice(1).join('.');
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(original) || !/\.[a-z]{2,}$/.test(original)) return null;
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(proxyHost)) return null;
+    return { original, proxyHost };
+  };
+
+  /** A rule from a candidate host when the page's `Server` response header names EZproxy. */
+  FC.ezproxyFromHeader = function (cand, serverHeader) {
+    if (!cand || !/\bezproxy\b/i.test(String(serverHeader || ''))) return null;
+    return { kind: 'ezproxy', proxyHost: cand.proxyHost, hyphens: true, loginPrefix: `https://${cand.proxyHost}/login?url=`, hosts: [cand.original] };
+  };
+
   /** `url` opened through `rule` (the login prefix with the address appended). */
   FC.proxiedUrl = function (url, rule) {
     if (!rule || !rule.loginPrefix) return url;

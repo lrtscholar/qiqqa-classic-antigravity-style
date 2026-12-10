@@ -72,10 +72,40 @@ function readTarget(prefix) {
   const tags = $(`${prefix}tags`).value.split(',').map((t) => t.trim()).filter(Boolean);
   const stage = $(`${prefix}stage`).value;
   const note = $(`${prefix}note`).value.trim();
+  const collection = $(`${prefix}collection`).value;
   const t = { tags };
+  if (collection) t.collectionId = collection;
   if (stage) t.readingStage = stage;
   if (note) t.note = note;
   return t;
+}
+
+// Collections of the Folio Studio library, fetched once per popup: { list, selectedId } or null.
+let collections = null;
+
+async function loadCollections() {
+  if (collections) return collections;
+  try {
+    const resp = await fetch(`${CONNECTOR}/collections`, { headers: { 'X-Folio-Connector': '1', 'X-Folio-Token': await getToken() } });
+    if (!resp.ok) return null;
+    const json = await resp.json();
+    collections = FC.collectionOptions(json);
+  } catch (_) {
+    collections = null;
+  }
+  return collections;
+}
+
+/** Fills a collection picker; `value` undefined means "the collection selected in Folio Studio". */
+async function fillCollections(select, value) {
+  const got = await loadCollections();
+  const want = value === undefined ? (got && got.selectedId) || '' : value || '';
+  const opts = [el('option', { value: '', text: 'My library (no collection)', selected: want === '' })];
+  for (const c of (got && got.list) || []) opts.push(el('option', { value: c.id, text: c.label, selected: c.id === want }));
+  if (want && !(got && got.list.some((c) => c.id === want))) opts.push(el('option', { value: want, text: '(a collection Folio Studio no longer lists)', selected: true }));
+  select.replaceChildren(...opts);
+  select.disabled = !got;
+  select.title = got ? '' : 'Folio Studio is not running or refused the token, so its collections cannot be listed.';
 }
 
 async function batchCap() {
@@ -337,6 +367,7 @@ function showProgress(job) {
     $('rt-tags').value = (job.target.tags || []).join(', ');
     fillStages($('rt-stage'), job.target.readingStage);
     $('rt-note').value = job.target.note || '';
+    fillCollections($('rt-collection'), job.target.collectionId || '');
   }
   renderJob(job);
 }
@@ -369,8 +400,9 @@ async function attachOpenPdf() {
 // ---------------------------------------------------------------- settings
 
 async function renderProxies() {
-  const { folioProxies, folioLearnProxies } = await chrome.storage.local.get(['folioProxies', 'folioLearnProxies']);
+  const { folioProxies, folioLearnProxies, folioProxyOnCampus } = await chrome.storage.local.get(['folioProxies', 'folioLearnProxies', 'folioProxyOnCampus']);
   $('learn-proxies').checked = !!folioLearnProxies;
+  $('proxy-campus').checked = !!folioProxyOnCampus;
   const list = folioProxies || [];
   $('proxy-list').replaceChildren(
     ...list.map((r, i) =>
@@ -378,6 +410,24 @@ async function renderProxies() {
         'li',
         {},
         el('span', { text: `${r.kind === 'openathens' ? 'OpenAthens' : 'EZproxy'}: ${r.proxyHost} (${(r.hosts || []).length} site${(r.hosts || []).length === 1 ? '' : 's'})` }),
+        r.loginPrefix
+          ? el(
+              'label',
+              { class: 'check' },
+              el('input', {
+                type: 'checkbox',
+                checked: !!r.autoRedirect,
+                onchange: async (e) => {
+                  const next = list.map((x, j) => (j === i ? Object.assign({}, x, { autoRedirect: e.target.checked }) : x));
+                  await chrome.storage.local.set({ folioProxies: next });
+                  await syncProxies(next);
+                  showStatus(e.target.checked ? `On the sites you reached through ${r.proxyHost}, this popup offers to reopen the page through it.` : `No more offers to reopen pages through ${r.proxyHost}.`);
+                  renderProxies();
+                },
+              }),
+              'Offer to reopen these sites through it'
+            )
+          : null,
         el('button', {
           type: 'button',
           class: 'secondary small',
@@ -403,6 +453,40 @@ async function syncProxies(list) {
     // Folio Studio is closed: the list is sent again the next time the popup opens.
   }
 }
+
+// ---------------------------------------------------------------- proxy offer
+
+let offer = null;
+
+async function showProxyOffer() {
+  $('proxy-offer').hidden = true;
+  if (!activeTab || !activeTab.url) return;
+  const s = await chrome.storage.local.get(['folioProxies', 'folioProxyOnCampus', 'folioProxyReopened']);
+  offer = FC.proxyOffer(activeTab.url, s.folioProxies || [], { onCampus: !!s.folioProxyOnCampus, reopened: s.folioProxyReopened || {} });
+  if (!offer) return;
+  $('proxy-offer').hidden = false;
+  $('proxy-offer-go').hidden = !!offer.bounced;
+  $('proxy-offer-text').textContent = offer.bounced
+    ? `You reopened this site through ${offer.rule.proxyHost} a moment ago and are back on the publisher's own page, so the proxy probably sent you here (for example because you are on campus). Folio will not offer it again for this site for 30 minutes.`
+    : `You reached this site through your library proxy before. Reopen this page through ${offer.rule.proxyHost} for your library's access?`;
+}
+
+$('proxy-offer-go').addEventListener('click', async () => {
+  if (!offer || !offer.url || !activeTab) return;
+  const host = new URL(activeTab.url).hostname;
+  const { folioProxyReopened } = await chrome.storage.local.get('folioProxyReopened');
+  await chrome.storage.local.set({ folioProxyReopened: FC.noteProxyReopen(folioProxyReopened || {}, host) });
+  await chrome.tabs.update(activeTab.id, { url: offer.url });
+  window.close();
+});
+$('proxy-offer-no').addEventListener('click', () => {
+  $('proxy-offer').hidden = true;
+});
+$('proxy-campus').addEventListener('change', async (e) => {
+  await chrome.storage.local.set({ folioProxyOnCampus: e.target.checked });
+  showStatus(e.target.checked ? 'On campus: no offers to reopen pages through your proxy until you clear this.' : 'Off campus: offers to reopen pages through your proxy are back on for the proxies you chose.');
+  showProxyOffer();
+});
 
 // ---------------------------------------------------------------- wiring
 
@@ -437,13 +521,17 @@ $('attach-btn').addEventListener('click', () => {
 });
 $('rt-apply').addEventListener('click', async () => {
   const r = await control('retarget', { target: readTarget('rt-') });
-  if (r && r.ok) showStatus('Every item in this save now uses these tags, stage and note.');
+  if (r && r.ok) showStatus('Every item in this save now uses this collection, tags, stage and note.');
 });
 $('token-save').addEventListener('click', async () => {
   const token = $('token-input').value.trim();
   await chrome.storage.local.set({ folioToken: token });
   const result = await checkToken(token);
-  if (result === 'ok') showStatus('Token accepted. You can save pages now.');
+  if (result === 'ok') {
+    showStatus('Token accepted. You can save pages now.');
+    collections = null;
+    fillCollections($('collection'));
+  }
   else if (result === 'refused') showStatus('Folio Studio refused this token. Copy it again from Configuration, section 5.', true);
   else showStatus('Folio Studio is not running, so the token could not be checked.', true);
 });
@@ -480,6 +568,7 @@ async function init() {
   $('token-input').value = token;
   $('cap-input').value = String(await batchCap());
   fillStages($('stage'), '');
+  if (token) fillCollections($('collection'));
   if (!token) {
     $('settings-box').open = true;
     showStatus('Paste the connector token from Folio Studio to start saving.', true);
@@ -489,6 +578,7 @@ async function init() {
   const { folioProxies, folioLearnProxies } = await chrome.storage.local.get(['folioProxies', 'folioLearnProxies']);
   if (token && folioLearnProxies && (folioProxies || []).length) syncProxies(folioProxies);
   [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  showProxyOffer();
   const { folioJob } = await chrome.storage.local.get('folioJob');
   // A finished save from another page is put away, unless a PDF still waits for a click.
   const finished = folioJob && (folioJob.status === 'done' || folioJob.status === 'cancelled');

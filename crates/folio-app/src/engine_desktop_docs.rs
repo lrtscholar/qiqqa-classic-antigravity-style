@@ -769,6 +769,9 @@ impl StudioEngine {
                     arxiv_id: doc.arxiv_id,
                     ..Default::default()
                 });
+                if let Some(r) = refs.last_mut() {
+                    folio_citations::apply_csl_json(r, &doc.csl_json);
+                }
             }
         }
         Ok(export_bibtex(&refs))

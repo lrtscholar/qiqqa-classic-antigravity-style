@@ -47,6 +47,7 @@ import { desktopStep, isTauriRuntime } from './bridge';
 import { mountSpreadsheetPane, mountWordEditorPane } from './office_panes';
 import { renderMassDuplicateCheckingView, renderQiqqaPivotView } from './qiqqa_discovery_modules';
 import { openDuplicateMergeDialog } from './library_dupes_ui';
+import { isNotDuplicatePair, markNotDuplicates, withoutNotDuplicates } from './library_marks';
 import type { DocRecord } from './bridge';
 import { applyMergeNow } from './main_library_actions';
 import { renderCrossLibrarySearchView, renderDualTabbedLayout, type DockTab } from './qiqqa_dock_layout';
@@ -302,7 +303,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
       renderMassDuplicateCheckingView(
         container,
         state.libraries.find((l) => l.id === state.activeLibraryId)?.title ?? 'Research Library',
-        state.duplicateClusters,
+        withoutNotDuplicates(state.duplicateClusters),
         state.docs,
         (docId) => {
           const d = state.docs.find((x) => x.id === docId);
@@ -332,6 +333,12 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           const docs = [primaryId, dupId].map((id) => state.docs.find((d) => d.id === id)).filter((d): d is DocRecord => !!d);
           if (docs.length < 2) return;
           openDuplicateMergeDialog({ docs, getExtra: getDocExtra, onMerge: (plan, others) => void applyMergeNow(plan, others) });
+        },
+        (primaryId, dupId) => {
+          if (markNotDuplicates([primaryId, dupId]) || isNotDuplicatePair(primaryId, dupId)) {
+            setToast('Marked as not duplicates. Undo from the item pane of either paper.');
+            renderWorkspace();
+          }
         }
       );
       break;
@@ -604,6 +611,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
             setToast('Exported Academic Writer Pro manuscript blocks into Main Word (.docx).');
           },
           getSynthesisMatrix: () => loadSynthesisMatrixState(),
+          getExtra: getDocExtra,
           getExtractionEffects: () => extractionEffectPapers(state.screeningPool, loadWorkflow(`review-${state.activeLibraryId}`)),
           getDocHighlights: (docId) => {
             const d = state.docs.find((x) => x.id === docId);

@@ -16,6 +16,9 @@ const READ_OR_FALLBACK = new Set([
   'get_library_model_state',
   'list_trashed_documents',
   'get_connector_proxies',
+  // Background hint for the browser extension (selected collection, "not duplicates"); without it
+  // the extension's picker starts at My library and duplicate checks match titles as before.
+  'connector_set_library_hints',
   'get_document_detail',
   'get_ink_page_transcript',
   'get_screening_queue',

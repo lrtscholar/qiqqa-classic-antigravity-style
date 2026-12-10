@@ -3,16 +3,18 @@
 // stage and note, later changes to them ("retarget"), PDFs attached to saved records, and the
 // library proxies the extension learned. Each record made is reported back to the connector
 // (`connector_bind_items`) so a PDF that arrived first is attached to it.
-//
-// Collections: the target's `collectionId` arrives here unchanged. Folio has no collections
-// yet; when they exist, applyCaptureTarget is the one place to put the records into it.
+// The target's collection (picked in the extension, by default the one selected in the
+// library) is applied here too: records are filed into it, and a retarget moves them.
 
 import { setToast, state } from './app_state';
 import { desktopStep, isTauriRuntime, listenDesktopEvent, type DocRecord } from './bridge';
 import { shell } from './app_shell';
 import { importParsedRecords } from './library_import';
 import { normalizeProxyRules } from './connector_proxies';
+import { addDocsToCollection, getCollection, removeDocsFromCollection } from './library_collections';
+import { notDuplicateIds } from './library_marks';
 import {
+  collectionMove,
   commentsWithNote,
   describeReceived,
   findExistingDoc,
@@ -40,11 +42,28 @@ function hydrateSoon(): void {
   }, 800);
 }
 
+/** Files the records into the target's collection, or moves them on a retarget. */
+async function applyCollection(docIds: string[], target: ConnectorTarget, previous: ConnectorTarget | null): Promise<void> {
+  const { leave, join } = collectionMove(previous, target);
+  if (!docIds.length || (!leave && !join)) return;
+  if (leave && getCollection(leave)) await removeDocsFromCollection(leave, docIds);
+  if (!join) return;
+  const col = getCollection(join);
+  if (!col) {
+    setToast('The collection picked in the browser extension is no longer in the library, so the saved records stay unfiled.');
+    return;
+  }
+  const n = await addDocsToCollection(join, docIds);
+  if (n !== null && previous) setToast(`Moved ${docIds.length} record${docIds.length === 1 ? '' : 's'} from the browser save to "${col.name}".`);
+}
+
 /**
- * Applies a save's tags, reading stage and note to records it made. With `previous`, tags the
- * session set before and no longer wants are removed, and its earlier note is replaced.
+ * Applies a save's tags, reading stage, note and collection to records it made. With
+ * `previous`, tags the session set before and no longer wants are removed, its earlier note is
+ * replaced, and records move from its earlier collection to the new one.
  */
 export async function applyCaptureTarget(docIds: string[], target: ConnectorTarget, previous: ConnectorTarget | null = null): Promise<void> {
+  await applyCollection(docIds, target, previous);
   const { add, remove } = tagDiff(previous, target);
   const stageChanged = !!target.readingStage && target.readingStage !== previous?.readingStage;
   const noteChanged = (target.note ?? '') !== (previous?.note ?? '');
@@ -79,13 +98,14 @@ async function receiveItems(ev: ConnectorItemsEvent): Promise<void> {
   const target = normalizeTarget(ev.target);
   const bindings: ConnectorBinding[] = [];
   const made: string[] = [];
+  const notDuplicates = notDuplicateIds();
   for (const item of ev.items ?? []) {
     const rec = recordFromCapturedItem(item);
     if (!rec) {
       bindings.push({ key: item.key, status: 'failed', message: `Folio Studio could not read the ${item.format.toUpperCase()} record.` });
       continue;
     }
-    const dup = findExistingDoc(state.docs, rec);
+    const dup = findExistingDoc(state.docs, rec, notDuplicates);
     if (dup) {
       bindings.push({ key: item.key, docId: dup.id, status: 'duplicate' });
       continue;
@@ -114,7 +134,7 @@ export async function setupConnectorReceiver(): Promise<void> {
   await listenDesktopEvent<ConnectorSessionUpdatedEvent>('folio://connector-session-updated', (ev) =>
     enqueue(async () => {
       await applyCaptureTarget(ev.docIds ?? [], normalizeTarget(ev.target), normalizeTarget(ev.previous));
-      setToast(`Updated the tags, stage and note of ${ev.docIds?.length ?? 0} record${ev.docIds?.length === 1 ? '' : 's'} from the browser save.`);
+      setToast(`Updated the tags, stage, note and collection of ${ev.docIds?.length ?? 0} record${ev.docIds?.length === 1 ? '' : 's'} from the browser save.`);
     })
   );
   await listenDesktopEvent<{ sessionId: string; key: string; docId: string }>('folio://connector-attachment', () => hydrateSoon());

@@ -311,6 +311,11 @@ pub trait ConnectorBackend {
     fn selected_collection(&mut self) -> Result<Reply> {
         Ok(not_offered())
     }
+    /// `GET /connector/collections`: the library's collections (for the extension's target
+    /// picker) and the one selected in the app.
+    fn collections(&mut self) -> Result<Reply> {
+        Ok(not_offered())
+    }
 }
 
 fn not_offered() -> Reply {
@@ -342,6 +347,7 @@ fn route(method: &str, path: &str) -> Option<(&'static str, BodyKind)> {
         }
         ("POST", "/connector/checkExisting") => ("checkExisting", BodyKind::Json(MAX_SMALL_BODY)),
         ("GET", "/connector/proxies") => ("proxiesGet", BodyKind::None),
+        ("GET", "/connector/collections") => ("collections", BodyKind::None),
         ("POST", "/connector/proxies") => ("proxiesSet", BodyKind::Json(MAX_SMALL_BODY)),
         ("POST", "/connector/getSelectedCollection") => {
             ("selectedCollection", BodyKind::Json(MAX_SMALL_BODY))
@@ -484,7 +490,7 @@ pub fn serve_connector_request<B: ConnectorBackend + ?Sized>(
         // Tells the extension whether its saved token is right, without revealing the token,
         // and which endpoints this version offers.
         let json = format!(
-            r#"{{"status":"ok","engine":"folio-studio","version":"{}","tokenAccepted":{},"capabilities":["saveItems","sessions","saveAttachment","updateSession","sessionProgress","checkExisting","proxies"]}}"#,
+            r#"{{"status":"ok","engine":"folio-studio","version":"{}","tokenAccepted":{},"capabilities":["saveItems","sessions","saveAttachment","updateSession","sessionProgress","checkExisting","proxies","collections"]}}"#,
             env!("CARGO_PKG_VERSION"),
             token_ok
         );
@@ -596,6 +602,7 @@ pub fn serve_connector_request<B: ConnectorBackend + ?Sized>(
                 "proxiesGet" => backend.proxies(None)?,
                 "proxiesSet" => backend.proxies(Some(&payload))?,
                 "selectedCollection" => backend.selected_collection()?,
+                "collections" => backend.collections()?,
                 _ => not_offered(),
             },
         }

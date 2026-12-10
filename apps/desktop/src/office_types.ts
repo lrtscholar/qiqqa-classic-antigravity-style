@@ -11,6 +11,8 @@ export interface AcademicOfficeStatsCtx {
   /** The Synthesis Matrix as saved (meta-analysis imports effect sizes typed into it). */
   /** Effect-size fields from Review → Extraction, one entry per included study (same shape as matrix papers). */
   getExtractionEffects?: () => { docId: string; label: string; year: number | null; cells: { column: string; text: string }[] }[];
+  /** Per-paper extra fields (volume, pages, …) for CSL rendering. */
+  getExtra?: (d: DocRecord) => import('./qiqqa_doc_extra').DocExtraUserMeta | null;
   getSynthesisMatrix?: () => {
     columns: { id: string; label: string }[];
     cells: Record<string, Record<string, { value: string }>>;
@@ -111,6 +113,8 @@ export interface WriterState {
   mode: WriterModeTab;
   templateId: WriterTemplateId;
   citationStyle: CitationStyleId;
+  /** Installed CSL style for the Word (.docx) export (desktop); unset = the citation style above. */
+  docxCslStyle?: string;
   title: string;
   subtitle: string;
   authors: string;

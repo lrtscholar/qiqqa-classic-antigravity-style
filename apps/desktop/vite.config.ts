@@ -44,13 +44,13 @@ export default defineConfig({
               'csl_style_core', 'csl_items_core', 'cayw_core', 'manuscript_scan_core', 'auto_export_core', 'bib_lint_fixes_core', 'quick_copy_drag',
               'browser_library_store', 'scholarly_api_settings', 'metadata_resolve_core', 'web_capture', 'web_search_links',
               'csl_item', 'csl_formats', 'library_collections', 'library_model_prefs', 'library_trash', 'retraction_check', 'library_columns',
-              'connector_proxies', 'connector_receiver_core']],
+              'connector_proxies', 'connector_receiver_core', 'library_marks', 'connector_hints', 'preprint_upgrade_core', 'reader_zotero_palette']],
             ['shell-services', ['journal_alerts', 'journal_alerts_view', 'journal_alerts_wiring', 'research_power_tools', 'home_library_reader_pro', 'suite_catalogs',
               'journal_catalog', 'journal_pool_state', 'journal_pool_filter', 'journal_pool_sync', 'journal_pool_export', 'journal_saved_views',
               'synthesis_matrix', 'matrix_column_fill', 'citation_refs_core', 'citation_refs', 'cpu_lab_model', 'cpu_lab_state', 'cpu_lab_prompts', 'discourse_ledger', 'bib_linter', 'reading_queue',
               'home_pro_util', 'focus_soundscape', 'focus_productivity', 'quick_capture', 'library_pro', 'reader_pro_inspector', 'feature_atlas',
               'clip_stack_list', 'clip_stack_view', 'clip_stack_picker', 'journal_radar', 'journal_triage', 'journal_pool_index', 'journal_preset_counts',
-              'csl_style_store', 'csl_render', 'cite_output', 'bibliography_dialog', 'cite_settings_ui', 'auto_export', 'cayw_picker', 'manuscript_scan_ui']],
+              'csl_style_store', 'csl_render', 'cite_output', 'bibliography_dialog', 'cite_settings_ui', 'auto_export', 'cayw_picker', 'manuscript_scan_ui', 'retraction_cited', 'cite_csl_bridge']],
             ['shell-reader', ['qiqqa_reader', 'qiqqa_reader_deep_ocr', 'qiqqa_reader_scale', 'qiqqa_reader_fit', 'qiqqa_reader_stage', 'qiqqa_reader_highlights', 'qiqqa_reader_boxes', 'qiqqa_reader_interactions', 'qiqqa_reader_epub',
               'qiqqa_reader_types', 'qiqqa_reader_nav', 'qiqqa_reader_search', 'qiqqa_reader_ocr', 'qiqqa_reader_loader', 'qiqqa_reader_tools',
               'qiqqa_reader_menus', 'qiqqa_reader_sidebar', 'qiqqa_reader_layout', 'qiqqa_reader_keyboard', 'split_workspace', 'portal_window',
@@ -58,7 +58,7 @@ export default defineConfig({
               'reader_copy', 'reader_callout', 'reader_portals', 'reader_crop', 'reader_sync_scroll', 'reader_tts', 'reader_pdf_extras',
               'reader_equation', 'split_presets_core',
               'reader_annot_core', 'reader_annot_pdf_core', 'reader_annot_paint', 'reader_annot_io', 'reader_side_styles', 'reader_side_panel',
-              'reader_side_pages', 'reader_side_refs', 'reader_refs_core', 'reader_translate']],
+              'reader_side_pages', 'reader_side_refs', 'reader_refs_core', 'reader_translate', 'reader_retraction_banner']],
             ['shell-views', ['qiqqa_start', 'deep_ocr_settings_ui', 'qiqqa_library', 'qiqqa_incite_sniffer_config', 'qiqqa_incite', 'qiqqa_sniffer', 'qiqqa_web_browser',
               'qiqqa_annotation_report', 'qiqqa_speed_read', 'qiqqa_configuration', 'qiqqa_discovery_modules',
               'qiqqa_start_hub_state', 'qiqqa_start_hub', 'qiqqa_start_hub_cards', 'qiqqa_start_format', 'home_todo_sync_wiring',
@@ -66,7 +66,7 @@ export default defineConfig({
               'qiqqa_incite_state', 'qiqqa_incite_editors', 'qiqqa_incite_popup',
               'qiqqa_expedition', 'qiqqa_brainstorm', 'qiqqa_pivot', 'qiqqa_pivot_core', 'qiqqa_duplicates',
               'identifier_lookup_ui', 'library_table_view', 'library_interactions', 'library_batch_ui', 'library_smart_ui', 'library_dupes_ui', 'qiqqa_library_parity',
-              'library_tree_ui', 'library_trash_ui', 'item_editor_ui', 'library_item_pane']],
+              'library_tree_ui', 'library_trash_ui', 'item_editor_ui', 'library_item_pane', 'library_item_pane_links', 'preprint_upgrade_ui']],
           ];
           for (const [chunk, mods] of layers) if (mods.includes(mod)) return chunk;
           return undefined;

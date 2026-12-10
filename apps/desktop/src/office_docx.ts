@@ -32,13 +32,31 @@ function htmlToPlain(h: string): string {
   );
 }
 
-function citationSeg(keys: string[], style: CitationStyleId, docs: DocRecord[], order: Map<string, number>): Seg {
+/** Citations and bibliography already rendered with an installed CSL style (desktop). */
+export interface DocxCslOutput {
+  /** Rendered text per cluster, keyed by the cluster's citekeys joined with ";". */
+  citations: Map<string, string>;
+  /** Bibliography entries as plain text, in the style's order. */
+  entries: string[];
+}
+
+/** Every citation cluster in a writer text, as citekey lists (same syntax as inlineSegments). */
+export function citationClustersOf(text: string): string[][] {
+  const out: string[][] = [];
+  const re = /\[((?:@[A-Za-z0-9_:-]+(?:\s*[;,]\s*)?)+)\]|(?<![\w@])@([A-Za-z0-9_:-]+)/g;
+  for (const m of text.matchAll(re)) out.push(m[1] !== undefined ? Array.from(m[1].matchAll(/@([A-Za-z0-9_:-]+)/g)).map((k) => k[1]) : [m[2]]);
+  return out;
+}
+
+function citationSeg(keys: string[], style: CitationStyleId, docs: DocRecord[], order: Map<string, number>, csl?: DocxCslOutput): Seg {
+  const pre = csl?.citations.get(keys.join(';'));
+  if (pre) return { text: pre };
   const raw = formatInlineCitationCluster(keys, style, docs, order);
   return { text: htmlToPlain(raw), sup: raw.startsWith('<sup>') };
 }
 
 /** Turns one markdown line into formatted runs: **bold**, *italic*, $math$ and [@citations]. */
-export function inlineSegments(line: string, style: CitationStyleId, docs: DocRecord[], order: Map<string, number>): Seg[] {
+export function inlineSegments(line: string, style: CitationStyleId, docs: DocRecord[], order: Map<string, number>, csl?: DocxCslOutput): Seg[] {
   const out: Seg[] = [];
   const re = /\*\*([^*]+)\*\*|\*([^*]+)\*|\$([^$\n]+)\$|\[((?:@[A-Za-z0-9_:-]+(?:\s*[;,]\s*)?)+)\]|(?<![\w@])@([A-Za-z0-9_:-]+)/g;
   let last = 0;
@@ -50,8 +68,8 @@ export function inlineSegments(line: string, style: CitationStyleId, docs: DocRe
     else if (m[3] !== undefined) out.push({ text: m[3], math: true, italic: true });
     else if (m[4] !== undefined) {
       const keys = Array.from(m[4].matchAll(/@([A-Za-z0-9_:-]+)/g)).map((k) => k[1]);
-      out.push(citationSeg(keys, style, docs, order));
-    } else if (m[5] !== undefined) out.push(citationSeg([m[5]], style, docs, order));
+      out.push(citationSeg(keys, style, docs, order, csl));
+    } else if (m[5] !== undefined) out.push(citationSeg([m[5]], style, docs, order, csl));
     last = m.index + m[0].length;
   }
   if (last < line.length) out.push({ text: line.slice(last) });
@@ -160,12 +178,12 @@ export interface DocxBuildResult {
 }
 
 /** Builds a Word .docx of the manuscript with its open comments and pending tracked changes. */
-export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = ''): DocxBuildResult {
+export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = '', csl?: DocxCslOutput): DocxBuildResult {
   const keys = extractCitedKeysInOrder(w.bodyMarkdown);
   const order = new Map<string, number>();
   keys.forEach((k, i) => order.set(k, i + 1));
   const style = w.citationStyle;
-  const seg = (line: string) => inlineSegments(line, style, docs, order);
+  const seg = (line: string) => inlineSegments(line, style, docs, order, csl);
 
   const paras: Para[] = [];
   if (sampleNote) paras.push({ kind: 'Normal', segs: [{ text: sampleNote, bold: true }] });
@@ -192,7 +210,10 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
   }
   const entries = keys.map((k) => resolveCitekeyEntry(k, docs));
   if (style === 'apa7' || style === 'amj' || style === 'chicago' || style === 'harvard') entries.sort((a, b) => a.authors.localeCompare(b.authors));
-  if (entries.length > 0) {
+  if (csl && csl.entries.length) {
+    paras.push({ kind: 'Heading1', segs: [{ text: 'References' }] });
+    for (const text of csl.entries) paras.push({ kind: 'Bibliography', segs: [{ text }] });
+  } else if (entries.length > 0) {
     paras.push({ kind: 'Heading1', segs: [{ text: 'References' }] });
     entries.forEach((e, i) => paras.push({ kind: 'Bibliography', segs: [{ text: htmlToPlain(formatBibliographyEntryHtml(e, i + 1, style)) }] }));
   }

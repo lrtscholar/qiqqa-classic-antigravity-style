@@ -530,5 +530,14 @@ mod tests {
             e.update_document_csl(&d, serde_json::json!([1]), "", None, "")
                 .is_err()
         );
+        // The bibliography exporters write the structured item data.
+        let bib = e.export_library_bibtex(&lib).unwrap();
+        assert!(bib.contains("@book{"), "{bib}");
+        assert!(bib.contains("author = {Roe, Ann}"), "{bib}");
+        let ris = e.export_library_ris(&lib).unwrap();
+        assert!(
+            ris.contains("TY  - BOOK") && ris.contains("AU  - Roe, Ann"),
+            "{ris}"
+        );
     }
 }

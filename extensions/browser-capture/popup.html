@@ -8,6 +8,13 @@
 <body>
   <h1>Folio Studio Capture</h1>
   <div id="page-info" class="meta" role="status">Reading this page…</div>
+  <div id="proxy-offer" class="offer" hidden>
+    <span id="proxy-offer-text"></span>
+    <div class="row">
+      <button type="button" id="proxy-offer-go" class="small">Reopen through proxy</button>
+      <button type="button" id="proxy-offer-no" class="secondary small">Not now</button>
+    </div>
+  </div>
 
   <!-- Pick items from the page -->
   <section id="picker" hidden>
@@ -21,6 +28,8 @@
     <label class="check"><input type="checkbox" id="pdf-all" checked /> Save PDFs where the site offers them (downloaded with your own login)</label>
     <fieldset class="target">
       <legend>Save with</legend>
+      <label for="collection">Collection</label>
+      <select id="collection"></select>
       <label for="tags">Tags (comma separated)</label>
       <input id="tags" type="text" autocomplete="off" />
       <label for="stage">Reading stage</label>
@@ -51,7 +60,9 @@
     </div>
     <ul id="job-list" class="items" aria-label="Items being saved"></ul>
     <details id="retarget-box">
-      <summary>Change tags, stage or note for this save</summary>
+      <summary>Change collection, tags, stage or note for this save</summary>
+      <label for="rt-collection">Collection</label>
+      <select id="rt-collection"></select>
       <label for="rt-tags">Tags (comma separated)</label>
       <input id="rt-tags" type="text" autocomplete="off" />
       <label for="rt-stage">Reading stage</label>
@@ -73,6 +84,7 @@
     <input id="cap-input" type="number" min="1" max="500" step="1" />
     <label class="check"><input type="checkbox" id="pdf-servers" /> Download PDFs from publisher file servers too (Chrome asks once for access to all sites)</label>
     <label class="check"><input type="checkbox" id="learn-proxies" /> Learn my library proxy (EZproxy, OpenAthens) from pages I visit</label>
+    <label class="check"><input type="checkbox" id="proxy-campus" /> I am on the campus network: do not offer to reopen pages through my library proxy</label>
     <ul id="proxy-list" class="proxies" aria-label="Library proxies learned"></ul>
   </details>
   <script src="lib/core.js"></script>

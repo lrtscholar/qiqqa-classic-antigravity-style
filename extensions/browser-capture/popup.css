@@ -39,3 +39,6 @@ details { margin-top: 10px; font-size: 12px; }
 summary { cursor: pointer; min-height: 24px; line-height: 24px; font-weight: 600; }
 .proxies { list-style: none; padding: 0; margin: 4px 0 0; }
 .proxies li { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 3px 0; font-size: 11px; }
+
+.offer { border: 1px solid #2563eb; border-radius: 6px; padding: 6px 8px; margin: 6px 0; background: #eff6ff; }
+.proxies .check { font-size: 12px; margin: 2px 0 6px 0; }

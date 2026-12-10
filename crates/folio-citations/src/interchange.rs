@@ -63,6 +63,92 @@ pub fn parse_ris(ris_text: &str) -> Vec<ScholarlyReference> {
     refs
 }
 
+/// BibTeX entry type for a CSL item type.
+pub fn bibtex_type_for_csl(csl_type: &str) -> &'static str {
+    match csl_type {
+        "article-journal" | "article-magazine" | "article-newspaper" | "review" | "review-book" => {
+            "article"
+        }
+        "book" => "book",
+        "chapter" | "entry-encyclopedia" | "entry-dictionary" => "incollection",
+        "paper-conference" => "inproceedings",
+        "thesis" => "phdthesis",
+        "report" => "techreport",
+        "manuscript" => "unpublished",
+        _ => "misc",
+    }
+}
+
+fn csl_text(v: &serde_json::Value) -> Option<String> {
+    let s = match v {
+        serde_json::Value::String(s) => s.trim().to_string(),
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::Array(a) => return a.first().and_then(csl_text),
+        _ => return None,
+    };
+    (!s.is_empty()).then_some(s)
+}
+
+/// Overlays a record's structured item data (`csl_json`, as the item editor and imports store
+/// it) on a reference built from the record's flat fields. Fields the item lacks keep their
+/// flat value; an empty or non-object `csl` changes nothing.
+pub fn apply_csl_json(r: &mut ScholarlyReference, csl: &serde_json::Value) {
+    let Some(obj) = csl.as_object() else { return };
+    if obj.is_empty() {
+        return;
+    }
+    if let Some(t) = obj.get("type").and_then(|t| t.as_str()) {
+        r.entry_type = bibtex_type_for_csl(t).into();
+    }
+    if let Some(t) = obj.get("title").and_then(csl_text) {
+        r.title = t;
+    }
+    if let Some(list) = obj.get("author").and_then(|a| a.as_array()) {
+        let names: Vec<String> = list
+            .iter()
+            .filter_map(|a| {
+                let fam = a.get("family").and_then(csl_text);
+                let giv = a.get("given").and_then(csl_text);
+                match (fam, giv) {
+                    (Some(f), Some(g)) => Some(format!("{f}, {g}")),
+                    (Some(f), None) => Some(f),
+                    _ => a.get("literal").and_then(csl_text),
+                }
+            })
+            .collect();
+        if !names.is_empty() {
+            r.authors = names;
+        }
+    }
+    if let Some(y) = obj
+        .get("issued")
+        .and_then(|d| d.get("date-parts"))
+        .and_then(|p| p.get(0))
+        .and_then(|p| p.get(0))
+        .and_then(|y| {
+            y.as_i64()
+                .or_else(|| y.as_str().and_then(|s| s.trim().parse().ok()))
+        })
+        .filter(|y| (1..=9999).contains(y))
+    {
+        r.year = Some(y as i32);
+    }
+    if let Some(v) = obj.get("container-title").and_then(csl_text) {
+        r.venue = v;
+    }
+    let opt = |key: &str, slot: &mut Option<String>| {
+        if let Some(v) = obj.get(key).and_then(csl_text) {
+            *slot = Some(v);
+        }
+    };
+    opt("volume", &mut r.volume);
+    opt("issue", &mut r.issue);
+    opt("page", &mut r.pages);
+    opt("DOI", &mut r.doi);
+    opt("URL", &mut r.url);
+    opt("abstract", &mut r.abstract_text);
+}
+
 /// Serializes normalized references back to clean RIS format.
 pub fn export_ris(refs: &[ScholarlyReference]) -> String {
     let mut out = String::new();
@@ -71,6 +157,10 @@ pub fn export_ris(refs: &[ScholarlyReference]) -> String {
             "article" => "JOUR",
             "book" => "BOOK",
             "inproceedings" => "CONF",
+            "incollection" => "CHAP",
+            "phdthesis" => "THES",
+            "techreport" => "RPRT",
+            "unpublished" => "UNPB",
             _ => "GEN",
         };
         out.push_str(&format!("TY  - {ty}\n"));
@@ -86,8 +176,24 @@ pub fn export_ris(refs: &[ScholarlyReference]) -> String {
         if !r.venue.is_empty() {
             out.push_str(&format!("JO  - {}\n", r.venue));
         }
+        if let Some(v) = &r.volume {
+            out.push_str(&format!("VL  - {v}\n"));
+        }
+        if let Some(v) = &r.issue {
+            out.push_str(&format!("IS  - {v}\n"));
+        }
+        if let Some(p) = &r.pages {
+            let (sp, ep) = p.split_once(['-', '\u{2013}']).unwrap_or((p.as_str(), ""));
+            out.push_str(&format!("SP  - {}\n", sp.trim()));
+            if !ep.trim().is_empty() {
+                out.push_str(&format!("EP  - {}\n", ep.trim()));
+            }
+        }
         if let Some(doi) = &r.doi {
             out.push_str(&format!("DO  - {doi}\n"));
+        }
+        if let Some(u) = &r.url {
+            out.push_str(&format!("UR  - {u}\n"));
         }
         if let Some(abs) = &r.abstract_text {
             out.push_str(&format!("AB  - {abs}\n"));
@@ -163,7 +269,7 @@ pub fn export_bibtex(refs: &[ScholarlyReference]) -> String {
             let _ = writeln!(out, "  year = {{{y}}},");
         }
         if !r.venue.is_empty() {
-            let field = if etype == "inproceedings" {
+            let field = if etype == "inproceedings" || etype == "incollection" {
                 "booktitle"
             } else {
                 "journal"
@@ -172,6 +278,9 @@ pub fn export_bibtex(refs: &[ScholarlyReference]) -> String {
         }
         if let Some(ref v) = r.volume {
             let _ = writeln!(out, "  volume = {{{v}}},");
+        }
+        if let Some(ref n) = r.issue {
+            let _ = writeln!(out, "  number = {{{n}}},");
         }
         if let Some(ref p) = r.pages {
             let _ = writeln!(out, "  pages = {{{p}}},");
@@ -193,6 +302,56 @@ pub fn export_bibtex(refs: &[ScholarlyReference]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn structured_item_data_overrides_flat_fields_in_exports() {
+        let mut r = ScholarlyReference {
+            citekey: "k".into(),
+            entry_type: "article".into(),
+            title: "Flat title".into(),
+            authors: vec!["Flat Author".into()],
+            year: Some(1999),
+            venue: "Flat venue".into(),
+            ..Default::default()
+        };
+        apply_csl_json(&mut r, &serde_json::json!({}));
+        assert_eq!(r.title, "Flat title");
+        apply_csl_json(
+            &mut r,
+            &serde_json::json!({
+                "type": "chapter",
+                "title": "A chapter",
+                "author": [{"family": "Doe", "given": "Jane"}, {"literal": "WHO"}],
+                "editor": [{"family": "Ed"}],
+                "issued": {"date-parts": [["2021", 3]]},
+                "container-title": "The book",
+                "volume": 2, "issue": "4", "page": "10-20",
+                "DOI": "10.1/x", "URL": "https://example.org/x"
+            }),
+        );
+        assert_eq!(r.entry_type, "incollection");
+        assert_eq!(r.authors, vec!["Doe, Jane".to_string(), "WHO".to_string()]);
+        assert_eq!(r.year, Some(2021));
+        assert_eq!(r.volume.as_deref(), Some("2"));
+        let bib = export_bibtex(std::slice::from_ref(&r));
+        assert!(bib.starts_with("@incollection{k,"), "{bib}");
+        assert!(bib.contains("booktitle = {The book}"), "{bib}");
+        assert!(bib.contains("number = {4}"));
+        let ris = export_ris(&[r]);
+        for line in [
+            "TY  - CHAP",
+            "AU  - Doe, Jane",
+            "PY  - 2021",
+            "VL  - 2",
+            "IS  - 4",
+            "SP  - 10",
+            "EP  - 20",
+            "UR  - https://example.org/x",
+        ] {
+            assert!(ris.contains(line), "{line} missing in {ris}");
+        }
+        assert_eq!(bibtex_type_for_csl("article"), "misc");
+    }
 
     #[test]
     fn ris_export_round_trips_through_the_parser() {
