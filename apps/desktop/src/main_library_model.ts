@@ -2,7 +2,7 @@
 // the trash (move, restore, delete permanently, empty, auto-empty), the retraction check, item
 // data saves and tag toggles, and hands the library screen its LibraryModelActions.
 
-import { setToast, state } from './app_state';
+import { setToast, setToastAction, state } from './app_state';
 import { shell } from './app_shell';
 import { desktopStep, isTauriRuntime, type DocRecord } from './bridge';
 import { applyItemToDoc, type CslItem } from './csl_item';
@@ -14,7 +14,7 @@ import { loadLibraryModelPrefs, updateLibraryModelPrefs } from './library_model_
 import { addToBrowserTrash, autoEmptyCutoff, browserTrashDocs, loadNativeTrash, takeFromBrowserTrash, trashEntries } from './library_trash';
 import { askConfirm, type LibraryModelActions } from './library_tree_ui';
 import { checkRetractions, weeklyCheckDue } from './retraction_check';
-import { saveBrowserLibraryNow } from './browser_library';
+import { purgeBrowserLibraryTrash, saveBrowserLibraryNow, waitForBrowserLibraryWrite } from './browser_library';
 import { purgeBrowserAttachmentsOf } from './attachments_core';
 import { syncAttachmentIndex } from './main_attachments';
 
@@ -24,7 +24,8 @@ let started = false;
 
 /** Called once at start-up and after every desktop hydrate: loads collections for the active library. */
 export async function syncLibraryModel(): Promise<void> {
-  if (!started) {
+  const first = !started;
+  if (first) {
     started = true;
     configureLibraryModel({ report: setToast });
     setNotesCounter(notesCountFor);
@@ -32,7 +33,7 @@ export async function syncLibraryModel(): Promise<void> {
   const want = native() ? { kind: 'native' as const, libraryId: state.activeLibraryId } : { kind: 'local' as const };
   const cur = libraryModelBackend();
   const same = cur.kind === want.kind && (cur.kind === 'local' || (want.kind === 'native' && cur.libraryId === want.libraryId));
-  if (!same || want.kind === 'native') await loadLibraryModel(want);
+  if (first || !same || want.kind === 'native') await loadLibraryModel(want);
   if (want.kind === 'native') await loadNativeTrash(want.libraryId);
   await autoEmptyTrash();
   void weeklyRetractionCheck();
@@ -98,6 +99,7 @@ async function restoreDocs(ids: string[]): Promise<void> {
     await shell.hydrateFromNativeDesktop(true);
     await loadNativeTrash(state.activeLibraryId);
   } else {
+    if (!isTauriRuntime()) await waitForBrowserLibraryWrite();
     const back = takeFromBrowserTrash(ids);
     state.docs = [...back, ...state.docs.filter((d) => !ids.includes(d.id))];
     n = back.length;
@@ -105,6 +107,29 @@ async function restoreDocs(ids: string[]): Promise<void> {
   }
   if (n) setToast(`Restored ${n} paper${n === 1 ? '' : 's'} to the library.`);
   shell.renderWorkspace();
+}
+
+/** Cleans separate stores only once the record and its primary PDF have been removed. */
+async function cleanPurgedPapers(ids: string[]): Promise<boolean> {
+  const failures: string[] = [];
+  if (!forgetDocsLocally(ids)) failures.push('collection links');
+  if (ids.some((id) => Object.hasOwn(state.docExtras, id))) {
+    const extras = { ...state.docExtras };
+    for (const id of ids) delete extras[id];
+    if (!shell.saveDocExtrasToStorage(extras)) failures.push('annotations and extra details');
+  }
+  try {
+    await purgeBrowserAttachmentsOf(ids);
+  } catch (err) {
+    failures.push(`extra attachments (${err instanceof Error ? err.message : String(err)})`);
+  }
+  if (!failures.length) return true;
+  setToastAction(`Papers were deleted, but some data still needs cleanup: ${failures.join(', ')}.`, 'Retry cleanup', () => {
+    void cleanPurgedPapers(ids).then((cleaned) => {
+      if (cleaned) setToast('Finished cleaning up the deleted papers.');
+    });
+  });
+  return false;
 }
 
 async function purgeDocs(ids: string[], quiet = false): Promise<number | null> {
@@ -118,15 +143,26 @@ async function purgeDocs(ids: string[], quiet = false): Promise<number | null> {
     // The engine deleted the items' files with them; refresh the attachment columns.
     if (n) void syncAttachmentIndex();
   } else {
-    const requested = new Set(ids);
-    const existingIds = browserTrashDocs().filter((doc) => requested.has(doc.id)).map((doc) => doc.id);
-    if (!forgetDocsLocally(existingIds)) return null;
-    n = takeFromBrowserTrash(existingIds).length;
-    // The items' extra files go with them (the PDF goes with the record itself).
-    for (const id of existingIds) await purgeBrowserAttachmentsOf(id);
-    for (const id of existingIds) delete state.docExtras[id];
-    shell.saveDocExtrasToStorage();
-    if (!isTauriRuntime()) await saveBrowserLibraryNow();
+    if (isTauriRuntime()) {
+      // The desktop's sample library has no persistent records.
+      const requested = new Set(ids);
+      const existing = browserTrashDocs().filter((doc) => requested.has(doc.id)).map((doc) => doc.id);
+      if (!forgetDocsLocally(existing)) return null;
+      n = takeFromBrowserTrash(existing).length;
+      for (const id of existing) delete state.docExtras[id];
+      shell.saveDocExtrasToStorage();
+    } else {
+      const result = await purgeBrowserLibraryTrash(ids);
+      if (!result.saved) {
+        setToast(`Could not delete the papers permanently (${result.reason}). They are still in the trash.`);
+        return null;
+      }
+      n = result.ids.length;
+      if (n && !(await cleanPurgedPapers(result.ids))) {
+        shell.renderWorkspace();
+        return null;
+      }
+    }
   }
   if (n && !quiet) setToast(`Deleted ${n} paper${n === 1 ? '' : 's'} permanently.`);
   shell.renderWorkspace();
@@ -151,8 +187,9 @@ async function emptyTrashOlderThan(cutoff: number | null, quiet: boolean): Promi
   } else {
     const docs = trashEntries(false).filter((e) => cutoff === null || (e.deletedAtMs > 0 && e.deletedAtMs < cutoff));
     const n = docs.length ? await purgeDocs(docs.map((e) => e.doc.id), true) : 0;
+    if (n === null) return;
     const c = emptyLocalCollectionTrash(cutoff);
-    if (n !== null && c !== null && (n || c || !quiet)) setToast(`${quiet ? 'Auto-empty removed' : 'Removed'} ${n} paper${n === 1 ? '' : 's'} and ${c} collection${c === 1 ? '' : 's'} from the trash.`);
+    if (c !== null && (n || c || !quiet)) setToast(`${quiet ? 'Auto-empty removed' : 'Removed'} ${n} paper${n === 1 ? '' : 's'} and ${c} collection${c === 1 ? '' : 's'} from the trash.`);
   }
   shell.renderWorkspace();
 }

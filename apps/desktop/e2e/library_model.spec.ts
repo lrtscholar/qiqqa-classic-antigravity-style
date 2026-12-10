@@ -120,3 +120,101 @@ test('the collections tree and the Move to… list work from the keyboard alone'
   await expect(item(/^Trash/)).toBeFocused();
   expect(pageErrors).toEqual([]);
 });
+
+test('browser permanent deletion keeps Trash intact when IndexedDB fails and retries safely', async ({ page, pageErrors }) => {
+  await boot(page);
+  await page.locator('#hidden-file-picker').setInputFiles([{ name: 'refs.bib', mimeType: 'text/plain', buffer: Buffer.from(BIB) }]);
+  await expect(page.locator('#status-toast')).toContainText('Imported 2 references');
+  await runPaletteAction(page, 'Open Active Research Library');
+
+  await page.locator('#lm-new-col').click();
+  await page.locator('#lm-ask-input').fill('Theory');
+  await page.locator('#lm-ask-input').press('Enter');
+  const list = page.locator('#lc-listview');
+  const paper = list.getByText('Organizing and the Process of Sensemaking').first();
+  await paper.click({ button: 'right' });
+  await page.getByText('Add to collection…').first().click();
+  await page.locator('[data-pick]', { hasText: 'Theory' }).click();
+  await expect(page.locator('[data-lm-col]', { hasText: 'Theory' }).locator('.lm-count')).toHaveText('1');
+  await paper.click({ button: 'right' });
+  await page.getByText('Move to trash').first().click();
+  const confirmMove = page.locator('#del-ok');
+  if (await confirmMove.isVisible()) await confirmMove.click();
+  await expect(page.locator('#status-toast')).toContainText('Moved 1 paper to the trash');
+  await page.reload();
+  await expect(page.locator('#status-toast')).toContainText('Loaded 2 references');
+  await runPaletteAction(page, 'Open Active Research Library');
+  await expect(page.locator('[data-lm-col]', { hasText: 'Theory' })).toBeVisible();
+  await page.locator('[data-lm-scope="trash"]').click();
+  const purge = page.locator('[data-purge-doc]');
+  const docId = (await purge.getAttribute('data-purge-doc'))!;
+  type TestStorage = {
+    failNextPurge(store: string): void;
+    readPurgeState(): Promise<boolean[]>;
+  };
+  await page.evaluate(async (id) => {
+    const attachmentId = 'purge-test-attachment';
+    const read = <T>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const db = await read(indexedDB.open('folio-studio-browser-library'));
+    const attachments = await read(indexedDB.open('folio-studio-browser-attachments'));
+    const pdf = new Uint8Array([37, 80, 68, 70]);
+    await read(db.transaction('pdfs', 'readwrite').objectStore('pdfs').put(pdf, id));
+    const attachmentWrite = attachments.transaction(['meta', 'files'], 'readwrite');
+    await Promise.all([
+      read(attachmentWrite.objectStore('meta').put({ id: attachmentId, doc_id: id, kind: 'pdf' })),
+      read(attachmentWrite.objectStore('files').put(pdf, attachmentId)),
+    ]);
+
+    let failStore = '';
+    const originalDelete = IDBObjectStore.prototype.delete;
+    IDBObjectStore.prototype.delete = function (key) {
+      const request = originalDelete.call(this, key);
+      if (this.name === failStore && (key === id || key === attachmentId)) {
+        failStore = '';
+        queueMicrotask(() => this.transaction.abort());
+      }
+      return request;
+    };
+    Object.assign(window, {
+      failNextPurge(store: string) { failStore = store; },
+      async readPurgeState() {
+        const library = db.transaction(['docs', 'pdfs'], 'readonly');
+        const files = attachments.transaction(['meta', 'files'], 'readonly');
+        const collections = localStorage.getItem('folio_library_collections_v1') ?? '';
+        const extras = localStorage.getItem('folio_qiqqa_doc_extra_v5') ?? '';
+        const records = await Promise.all([
+          read(library.objectStore('docs').get(id)),
+          read(library.objectStore('pdfs').get(id)),
+          read(files.objectStore('meta').get(attachmentId)),
+          read(files.objectStore('files').get(attachmentId)),
+        ]);
+        return [...records.map(Boolean), collections.includes(id), extras.includes(id)];
+      },
+    } satisfies TestStorage);
+  }, docId);
+  const readState = () => page.evaluate(() => (window as unknown as TestStorage).readPurgeState());
+  const deletePaper = async (failStore: string) => {
+    await page.evaluate((store) => (window as unknown as TestStorage).failNextPurge(store), failStore);
+    await purge.click();
+    await page.locator('#lm-confirm-ok').click();
+  };
+
+  await expect.poll(readState).toEqual([true, true, true, true, true, true]);
+  await deletePaper('docs');
+  await expect(page.locator('#status-toast')).toContainText('They are still in the trash');
+  await expect(purge).toHaveCount(1);
+  expect(await readState()).toEqual([true, true, true, true, true, true]);
+
+  await deletePaper('meta');
+  const retry = page.getByRole('button', { name: /^Retry cleanup:/ });
+  await expect(retry).toBeVisible();
+  await expect(purge).toHaveCount(0);
+  expect(await readState()).toEqual([false, false, true, true, false, false]);
+  await retry.click();
+  await expect(page.locator('#status-toast')).toContainText('Finished cleaning up the deleted papers');
+  expect(await readState()).toEqual([false, false, false, false, false, false]);
+  expect(pageErrors).toEqual([]);
+});
