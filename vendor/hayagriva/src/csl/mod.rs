@@ -1495,6 +1495,8 @@ fn collapse_items<'a, T: EntryLike>(cite: &mut SpeculativeCiteRender<'a, '_, T>)
             let year = |item: &SpeculativeItemRender<'a, T>| {
                 item.entry.resolve_date_variable(DateVariable::Issued).map(|d| d.year)
             };
+            let collapse_suffix =
+                c != Collapse::Year && style.citation.disambiguate_add_year_suffix;
             let mut group_len = 0usize;
             for i in 0..cite.items.len() {
                 let same_group = i > 0
@@ -1508,23 +1510,27 @@ fn collapse_items<'a, T: EntryLike>(cite: &mut SpeculativeCiteRender<'a, '_, T>)
                     continue;
                 }
                 group_len += 1;
-                let after_suffix_run = cite.items[i - 1].collapse_verdict
-                    == Some(CollapseVerdict::YearSuffix);
-                let suffix =
-                    cite.items[i].cite_props.speculative.disambiguation.year_suffix;
-                let prev_suffix =
-                    cite.items[i - 1].cite_props.speculative.disambiguation.year_suffix;
-                if c != Collapse::Year
-                    && suffix.is_some()
-                    && prev_suffix.is_some()
-                    && year(&cite.items[i]) == year(&cite.items[i - 1])
+                let prev = &cite.items[i - 1];
+                let item = &cite.items[i];
+                let after_suffix_run =
+                    prev.collapse_verdict == Some(CollapseVerdict::YearSuffix);
+                let prev_year = year(prev);
+                let same_year = prev_year.is_some() && year(item) == prev_year;
+                // Vendored change (Folio): use full years on locators and when
+                // restarting a suffix run after a locator.
+                if collapse_suffix
+                    && same_year
+                    && prev.locator.is_none()
+                    && item.locator.is_none()
+                    && prev.cite_props.speculative.disambiguation.year_suffix.is_some()
+                    && item.cite_props.speculative.disambiguation.year_suffix.is_some()
                 {
                     cite.items[i].delim_override = year_suffix_delimiter;
                     cite.items[i].collapse_verdict = Some(CollapseVerdict::YearSuffix);
                 } else {
                     // After a run of collapsed year suffixes (`2000a,b`), the
                     // after-collapse delimiter follows (`;2001`).
-                    cite.items[i].delim_override = if after_suffix_run {
+                    cite.items[i].delim_override = if after_suffix_run && !same_year {
                         after_collapse_delim
                     } else {
                         group_delimiter
@@ -1533,9 +1539,34 @@ fn collapse_items<'a, T: EntryLike>(cite: &mut SpeculativeCiteRender<'a, '_, T>)
                 }
             }
 
-            // TODO: Year ranged.
+            if c == Collapse::YearSuffixRanged {
+                collapse_year_suffix_ranges(&mut cite.items);
+            }
         }
         None => {}
+    }
+}
+
+/// Vendored change (Folio): increasing runs of three or more suffixes are
+/// rendered as an en-dash range. Year changes, locators, and gaps break a run.
+fn collapse_year_suffix_ranges<T: EntryLike>(items: &mut [SpeculativeItemRender<'_, T>]) {
+    let suffix = |item: &SpeculativeItemRender<'_, T>| {
+        item.cite_props.speculative.disambiguation.year_suffix
+    };
+    for range in items.chunk_by_mut(|prev, next| {
+        !prev.hidden
+            && !next.hidden
+            && next.collapse_verdict == Some(CollapseVerdict::YearSuffix)
+            && matches!((suffix(prev), suffix(next)), (Some(a), Some(b)) if a.checked_add(1) == Some(b))
+    }) {
+        if let [_, middle @ .., last] = range
+            && !middle.is_empty()
+        {
+            last.delim_override = Some("–");
+            for item in middle {
+                item.hidden = true;
+            }
+        }
     }
 }
 

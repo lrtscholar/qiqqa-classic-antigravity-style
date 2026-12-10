@@ -227,12 +227,12 @@ fn words(chars: &[Ch]) -> Vec<Word> {
     out
 }
 
-/// Parts of a word split at hyphens and dashes (`self-organising` has two parts).
+/// Parts of a word split at hyphens, dashes and subtitle colons.
 fn parts(chars: &[Ch], w: &Word) -> Vec<Word> {
     let mut out = Vec::new();
     let mut s = w.start;
     for (i, ch) in chars.iter().enumerate().take(w.end).skip(w.start) {
-        if matches!(ch.c, '-' | '–' | '—') {
+        if matches!(ch.c, '-' | '–' | '—' | ':') {
             if i > s {
                 out.push(Word { start: s, end: i });
             }
@@ -343,7 +343,7 @@ fn keep_as_typed(word: &str) -> bool {
         || cs
             .iter()
             .enumerate()
-            .any(|(i, &c)| matches!(c, '.' | ':' | '/') && inner(i))
+            .any(|(i, &c)| matches!(c, '.' | '/') && inner(i))
         || word
             .trim_matches(|c: char| !c.is_alphanumeric())
             .eq_ignore_ascii_case("etc")
@@ -384,13 +384,14 @@ fn title_case(chars: &mut [Ch]) {
                     }
                 }
             }
-            let stop = is_stop_word(&core_lower(chars, p), &raw(chars, p));
-            let part_edge = (first && pi == 0) || (last && pi + 1 == np);
-            if stop && !part_edge {
-                // Lowercase stop words, but leave a capital single letter ("Vitamin A",
-                // "Type A") alone unless the whole title was in capitals.
-                let len = p.end - p.start;
-                if upper_string || k == WordKind::Lower || (k == WordKind::Mixed && len > 1) {
+            let core = core_lower(chars, p);
+            let part_edge = (first && pi == 0)
+                || (p.start > w.start && chars[p.start - 1].c == ':')
+                || (last && pi + 1 == np);
+            if !part_edge && is_stop_word(&core, &raw(chars, p)) {
+                // Keep short uppercase labels and acronyms such as "Vitamin A" and
+                // "Teaching OR" in mixed-case titles. Longer stop words follow CSL.
+                if upper_string || k != WordKind::Upper || core.len() > 2 {
                     chars[p.start..p.end].iter_mut().for_each(set_lower);
                 }
                 continue;
@@ -456,8 +457,8 @@ pub(crate) fn apply(case: TextCase, s: &str, english: bool) -> String {
 }
 
 /// Cases every marked span of rendered output (see `csl_style_prep`) and removes the markers.
-/// `english` says whether title case applies to a span, given its text.
-pub(crate) fn apply_marked(c: &mut hayagriva::ElemChildren, english: &dyn Fn(&str) -> bool) {
+/// `english` is the language of the item to which the output belongs.
+pub(crate) fn apply_marked(c: &mut hayagriva::ElemChildren, english: bool) {
     edit_runs(c, |chars| {
         // Spans are cased innermost first; each opening marker waits for its closing one.
         let mut open: Vec<(usize, TextCase)> = Vec::new();
@@ -471,7 +472,7 @@ pub(crate) fn apply_marked(c: &mut hayagriva::ElemChildren, english: &dyn Fn(&st
                     let (start, _) = open.remove(at);
                     open.truncate(at);
                     let span: String = chars[start + 1..i].iter().collect();
-                    let cased = apply(case, &span, english(&span));
+                    let cased = apply(case, &span, english);
                     for (slot, ch) in chars[start + 1..i].iter_mut().zip(cased.chars()) {
                         *slot = ch;
                     }

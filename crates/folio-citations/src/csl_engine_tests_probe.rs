@@ -309,6 +309,48 @@ fn particles_typed_in_the_family_name_are_not_demoted() {
 }
 
 #[test]
+fn year_suffix_ranges_require_consecutive_suffixes_and_break_on_locators() {
+    let style_xml = style(
+        r#"collapse="year-suffix-ranged" disambiguate-add-year-suffix="true" year-suffix-delimiter=",""#,
+        SORT_MACROS,
+        r#"<group delimiter=", ">
+          <group delimiter=" ">
+            <names variable="author"><name form="short"/></names>
+            <date variable="issued"><date-part name="year"/></date>
+          </group>
+          <group delimiter=" "><label variable="locator" form="short"/><text variable="locator"/></group>
+        </group>"#,
+        r#"<text variable="title"/>"#,
+    );
+    let mut located = cites(&["s1", "s2", "s3"]);
+    located[1].locator = Some("105".into());
+    let out = render_csl_items(&CslRenderRequest {
+        style_xml,
+        items: probe_items(),
+        clusters: vec![
+            cites(&["s1", "s2", "s3"]),
+            cites(&["s1", "s3"]),
+            cites(&["s1", "s2"]),
+            located,
+        ],
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(
+        out.citations
+            .into_iter()
+            .map(|cite| cite.text)
+            .collect::<Vec<_>>(),
+        [
+            "(Smith 2020a–c)",
+            "(Smith 2020a,c)",
+            "(Smith 2020a,b)",
+            "(Smith 2020a, 2020b, p. 105, 2020c)",
+        ]
+    );
+}
+
+#[test]
 fn french_titles_keep_their_spacing_and_double_spaces_collapse() {
     let out = run(apa_like(), subset(&["fr"]), &[&["fr"]]);
     assert_eq!(

@@ -116,6 +116,14 @@ fn stop_words_follow_csl_and_the_longer_preposition_list() {
             "Strategy: An Introduction to the Field.",
         ),
         ("A study of IBM: the end", "A Study of IBM: The End."),
+        (
+            "a study:the second topic to",
+            "A Study:The Second Topic To.",
+        ),
+        (
+            "how THE iPhone AND IBM moved to",
+            "How the iPhone and IBM Moved To.",
+        ),
         ("What it is for", "What It Is For."),
         (
             "Firms vs. markets in the U.S.",
@@ -249,6 +257,49 @@ fn title_case_skips_items_in_other_languages_even_in_a_shared_cluster() {
         out.bibliography[0].text.contains("the theory of the firm"),
         "{}",
         out.bibliography[0].text
+    );
+}
+
+#[test]
+fn equal_titles_keep_their_languages_when_cites_are_sorted() {
+    let style_xml = r#"
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">
+  <info><title>Mixed title languages</title><id>http://folio-studio.local/styles/mixed-titles</id><updated>2026-01-01T00:00:00Z</updated></info>
+  <citation>
+    <sort><key variable="issued"/></sort>
+    <layout prefix="(" suffix=")" delimiter="; ">
+      <group delimiter=", ">
+        <text variable="title" text-case="title"/>
+        <date variable="issued"><date-part name="year"/></date>
+      </group>
+    </layout>
+  </citation>
+</style>"#.into();
+    let title = "a common phrase and";
+    let mut french = item(0, title);
+    french["issued"] = serde_json::json!({"date-parts": [[2021]]});
+    french["language"] = "fr-FR".into();
+    let mut english = item(1, title);
+    english["language"] = "en-US".into();
+    let out = render_csl_items(&CslRenderRequest {
+        style_xml,
+        items: vec![french, english],
+        clusters: vec![
+            ["missing", "i0", "i1"]
+                .map(|id| CslCiteRef {
+                    id: id.into(),
+                    ..Default::default()
+                })
+                .into(),
+        ],
+        bibliography: true,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(out.missing_ids, ["missing"]);
+    assert_eq!(
+        out.citations[0].text,
+        "(A Common Phrase And, 2020; a common phrase and, 2021)"
     );
 }
 
