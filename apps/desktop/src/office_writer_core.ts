@@ -1,3 +1,4 @@
+import { citeIdOf, findCitationKey } from './citation_keys';
 // Academic Writer data and logic: templates, phrasebank, citations, diagnostics and exports.
 import katex from 'katex';
 import { getBibDetails } from './bib_details';
@@ -271,14 +272,12 @@ export const FALLBACK_SCHOLARLY_REFS: Record<string, Omit<ResolvedBibEntry, 'cit
 
 export function resolveCitekeyEntry(citekey: string, docs: DocRecord[]): ResolvedBibEntry {
   const cleanKey = citekey.replace(/^@/, '').trim();
-  const exact = docs.filter((d) => d.citekey === cleanKey);
-  const folded = cleanKey.toLowerCase();
-  const matches = exact.length ? exact : docs.filter((d) => d.citekey.toLowerCase() === folded);
-  const found = matches.length === 1 ? matches[0] : undefined;
+  const match = findCitationKey(docs, cleanKey, true);
+  const found = match.doc;
   if (found) {
     const people = parseAuthors(found.authors_display);
     return {
-      citekey: found.citekey,
+      citekey: match.legacyAlias ? cleanKey : citeIdOf(found),
       docId: found.id,
       people,
       authors: found.authors_display,
@@ -291,7 +290,7 @@ export function resolveCitekeyEntry(citekey: string, docs: DocRecord[]): Resolve
     };
   }
   const fb = FALLBACK_SCHOLARLY_REFS[cleanKey];
-  if (!matches.length && fb) {
+  if (!match.ambiguous && fb) {
     return { citekey: cleanKey, docId: null, ...fb };
   }
   // Unknown key: say so instead of inventing a reference.
@@ -302,7 +301,7 @@ export function resolveCitekeyEntry(citekey: string, docs: DocRecord[]): Resolve
     authors: '',
     shortAuthor: `@${cleanKey}?`,
     year: '',
-    title: matches.length ? `Multiple papers use this citation key: @${cleanKey}` : `Reference not found in your library: @${cleanKey}`,
+    title: match.ambiguous ? `Multiple papers use this citation key: @${cleanKey}` : `Reference not found in your library: @${cleanKey}`,
     venue: '',
     doi: null,
   };

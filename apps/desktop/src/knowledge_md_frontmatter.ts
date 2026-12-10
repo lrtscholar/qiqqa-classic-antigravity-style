@@ -1,3 +1,4 @@
+import { findCitationKey } from './citation_keys';
 // Vault note YAML frontmatter serialisation and parsing, and note/document lookups for wiki links.
 
 import type { DocRecord } from './bridge';
@@ -78,12 +79,11 @@ export function findNoteByTarget(notes: VaultNote[], rawTarget: string): VaultNo
 }
 
 export function findDocByCitekeyOrId(docs: DocRecord[], token: string): DocRecord | undefined {
-  const clean = token.replace(/^@/, '').split('#')[0].split('|')[0].trim().toLowerCase();
+  const clean = token.trim().replace(/^@/, '').split('#')[0].split('|')[0].trim();
   if (!clean) return undefined;
-  return docs.find(
-    (d) =>
-      (d.citekey && d.citekey.toLowerCase() === clean) ||
-      d.id.toLowerCase() === clean ||
-      d.title.toLowerCase() === clean
-  );
+  const match = findCitationKey(docs, clean, true);
+  if (match.doc) return match.doc;
+  if (match.ambiguous) return undefined;
+  const title = clean.toLowerCase();
+  return docs.find((doc) => doc.title.toLowerCase() === title);
 }

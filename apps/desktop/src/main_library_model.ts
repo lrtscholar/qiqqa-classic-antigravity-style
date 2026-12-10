@@ -1,3 +1,4 @@
+import { buildCitationKeyLookup } from './citation_keys';
 // Library organisation glue: picks where collections live (desktop vault or this browser), runs
 // the trash (move, restore, delete permanently, empty, auto-empty), the retraction check, item
 // data saves and tag toggles, and hands the library screen its LibraryModelActions.
@@ -52,11 +53,11 @@ let notesCache: { list: unknown; docs: DocRecord[]; counts: Map<string, number> 
 /** Vault notes that link the paper by citekey ([[@key]] or @key). */
 export function libraryNotesCounts(docs: DocRecord[]): Map<string, number> {
   const counts = new Map<string, number>();
-  const byKey = new Map(docs.filter((d) => d.citekey).map((d) => [d.citekey.toLowerCase(), d.id]));
+  const lookup = buildCitationKeyLookup(docs, true);
   for (const n of state.notesList) {
     const seen = new Set<string>();
     for (const m of n.markdown_cache.matchAll(/@([A-Za-z0-9_:.-]+[A-Za-z0-9_])/g)) {
-      const id = byKey.get(m[1].toLowerCase());
+      const id = lookup(m[1]).doc?.id;
       if (id && !seen.has(id)) {
         seen.add(id);
         counts.set(id, (counts.get(id) ?? 0) + 1);

@@ -309,6 +309,7 @@ async function mockNativeHydration(page: Page, large = false): Promise<void> {
     });
     const archived = summary('library-a', 'old-native-paper', 'An archived study', 2, 'a'.repeat(64));
     const newest = summary('library-a', 'current-native-paper', 'Different current study');
+    archived.document.citekey = '';
     archived.document.authors_display = 'Mira Sato';
     archived.document.year = 1982;
     const catalogArchive = { ...archived, tags: [['archivemethod', 'manual', 1]] };
@@ -476,9 +477,11 @@ test('desktop manuscript scan tags a citation omitted from library hydration', a
   await page.getByText('Scan a manuscript for citekeys…', { exact: true }).click();
   const modal = page.getByRole('dialog', { name: 'Scan a manuscript for citations' });
   await expect(modal).toContainText('Original library');
-  await modal.getByRole('textbox', { name: 'Manuscript text' }).fill('See [@old-native-paper].');
+  await modal.getByRole('textbox', { name: 'Manuscript text' }).fill('See [@old-native-p; @old-native-paper].');
   await modal.getByRole('button', { name: 'Scan pasted text' }).click();
   await expect(modal.getByRole('table')).toContainText('An archived study');
+  await expect(modal.getByText('2 matched', { exact: true })).toBeVisible();
+  await expect(modal.getByText('(legacy key: use @old-native-paper for new citations)', { exact: true })).toBeVisible();
   await modal.getByRole('button', { name: 'Tag 1 paper and save a smart collection' }).click();
   await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.manuscriptTags)).toEqual([
     { libraryId: 'library-a', docIds: ['old-native-paper'], tag: 'cited: pasted manuscript' },

@@ -1,3 +1,4 @@
+import { nativeCitationKeys, type CitationKeyRecord } from './citation_keys';
 import { runDesktopStep, type DesktopStepResult } from './desktop_step';
 // Dual-mode bridge: calls native Tauri v2 Rust commands, native OS file dialogs, and
 // Tauri background daemon events when inside the desktop binary, and degrades cleanly to
@@ -8,8 +9,7 @@ import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialo
 import type { EpubChapterPayload } from './epub_reader';
 import type { ModelPackRow } from './settings';
 
-export interface DocRecord {
-  id: string;
+export interface DocRecord extends CitationKeyRecord {
   doc_kind: 'pdf' | 'epub_reflow' | 'epub_fixed' | 'vanilla';
   title: string;
   authors_display: string;
@@ -19,7 +19,6 @@ export interface DocRecord {
   rating: number;
   is_favourite: boolean;
   page_or_spine_cnt: number;
-  citekey: string;
   doi: string | null;
   tags: string[];
   auto_tags: string[];
@@ -535,7 +534,8 @@ function nativeCsl(v: unknown): boolean {
 
 export function mapNativeDocToRecord(
   dto: NativeDocumentDto,
-  tags: [string, string, number][]
+  tags: [string, string, number][],
+  completeLibrary = false,
 ): DocRecord {
   const userTags = tags.filter(([, k]) => k !== 'auto').map(([n]) => n);
   const autoTags = tags.filter(([, k]) => k === 'auto').map(([n]) => n);
@@ -552,7 +552,7 @@ export function mapNativeDocToRecord(
     rating: dto.rating ?? 0,
     is_favourite: dto.is_favourite ?? false,
     page_or_spine_cnt: dto.page_or_spine_cnt || 1,
-    citekey: dto.citekey || dto.id.slice(0, 12),
+    ...nativeCitationKeys(dto.id, dto.citekey, completeLibrary),
     doi: dto.doi,
     tags: userTags,
     auto_tags: autoTags,

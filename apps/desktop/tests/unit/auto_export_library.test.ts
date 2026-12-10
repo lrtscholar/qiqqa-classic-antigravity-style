@@ -12,7 +12,12 @@ import { parseAutoExports, type AutoExportLibrary } from '../../src/auto_export_
 import { exportDocs, type DocWithExtra } from '../../src/csl_items_core.ts';
 import { CAYW_FORMATS, caywKeyCounts, docsForPicks, isRenderedCayw, pullExportUrl } from '../../src/cayw_core.ts';
 import { renderedCaywAnswer, textCaywAnswer } from '../../src/cayw_answer.ts';
-import type { DocRecord } from '../../src/bridge.ts';
+import { mapNativeDocToRecord, type DocRecord, type NativeDocumentDto } from '../../src/bridge.ts';
+import { resolveCitationKey } from '../../src/citation_link.ts';
+import { docsForKeys } from '../../src/cite_csl_bridge.ts';
+import { findDocByCitekeyOrId } from '../../src/knowledge_md_frontmatter.ts';
+import { matchKeysToLibrary, scanManuscriptKeys } from '../../src/manuscript_scan_core.ts';
+import { resolveCitekeyEntry } from '../../src/office_writer_core.ts';
 import { caywPickFor, searchDocsForCayw } from '../../src/cayw_picker.ts';
 
 function desktop(t: TestContext, invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown>): void {
@@ -146,6 +151,67 @@ test('the native export source uses all rows, same-library membership and the re
   response = { ...snapshot, library_id: 'B' };
   await assert.rejects(readNativeCitationExportSource('A'), /different library/);
   await assert.rejects(readConnectorCitationSource('sample', fromOpenLibrary), /open the named library/i);
+});
+
+test('live native records, CAYW and export round-trip the same key, with safe old aliases', async (t) => {
+  const id = '019493ab-acde-7fac-aaaa-0123456789ab';
+  const oldKey = '019493ab-acd';
+  const document: NativeDocumentDto = {
+    id, library_id: 'A', doc_kind: 'vanilla', content_blake3: null, page_or_spine_cnt: 1,
+    title: 'Paper with no stored key', authors_display: 'Sato, Mira', year: 2020,
+    venue: 'Research Journal', doi: null, arxiv_id: null, citekey: null, abstract_text: '',
+    reading_stage: 'Unread', rating: 0, is_favourite: false,
+  };
+  desktop(t, async (cmd, args) => {
+    assert.equal(cmd, 'read_citation_export_snapshot');
+    assert.deepEqual(args, { libraryId: 'A' });
+    return { library_id: 'A', documents: [{ document, tags: [] }], collections: [], memberships: [] };
+  });
+  const provisional = mapNativeDocToRecord(document, []);
+  const live = mapNativeDocToRecord(document, [], true);
+  const [exported] = (await readNativeCitationExportSource('A')).docs;
+  assert.equal(provisional.citekey, id);
+  assert.equal(provisional.legacyNativeCitekey, undefined, 'a partial catalog cannot prove a short key is unique');
+  assert.equal(live.citekey, id);
+  assert.equal(live.legacyNativeCitekey, oldKey);
+  assert.equal(exported.citekey, id);
+  assert.equal(exported.legacyNativeCitekey, oldKey);
+  assert.equal(mapNativeDocToRecord({ ...document, citekey: id }, [], true).legacyNativeCitekey, oldKey);
+  assert.equal(mapNativeDocToRecord({ ...document, citekey: 'PinnedKey' }, [], true).legacyNativeCitekey, undefined);
+
+  const picks = [caywPickFor(exported)];
+  assert.equal(caywPickFor(live).citekey, picks[0].citekey);
+  const reply = textCaywAnswer(picks, 'pandoc', {}, caywKeyCounts([exported]));
+  assert.equal(reply.body, `[@${id}]`);
+  assert.equal(JSON.parse(exportDocs([{ doc: live, extra: null }], 'csljson'))[0].id, id);
+  assert.match(exportDocs([{ doc: exported, extra: null }], 'bibtex'), new RegExp(`{${id},`));
+  assert.deepEqual(matchKeysToLibrary(scanManuscriptKeys(reply.body).keys, [exported]), [
+    { key: id, docId: id, caseMismatch: false },
+  ]);
+
+  const legacy = [{ key: oldKey, count: 1 }];
+  assert.deepEqual(matchKeysToLibrary(legacy, [provisional]), [{ key: oldKey, docId: null, caseMismatch: false }]);
+  assert.deepEqual(matchKeysToLibrary(legacy, [exported]), [{ key: oldKey, docId: id, caseMismatch: false, legacyAlias: true }]);
+  assert.deepEqual(docsForKeys([id, oldKey], [live]), { found: [live], unknown: [], ambiguous: [] });
+  assert.equal(resolveCitekeyEntry(oldKey, [live]).docId, id);
+  assert.equal(resolveCitekeyEntry(oldKey, [live]).citekey, oldKey, 'an old manuscript keeps its key in Writer’s bibliography');
+  assert.equal(findDocByCitekeyOrId([live], `@${oldKey}|An old link`), live);
+  assert.equal(resolveCitationKey([live], oldKey), live);
+
+  const collision = mapNativeDocToRecord({ ...document, id: '019493ab-acdf-7200-bbbb-0123456789ab' }, [], true);
+  const collidingDocs = [live, collision];
+  assert.deepEqual(matchKeysToLibrary(legacy, collidingDocs), [{ key: oldKey, docId: null, caseMismatch: false, ambiguous: true }]);
+  assert.deepEqual(docsForKeys([oldKey], collidingDocs), { found: [], unknown: [], ambiguous: [oldKey] });
+  assert.equal(resolveCitekeyEntry(oldKey, collidingDocs).missing, true);
+  assert.equal(findDocByCitekeyOrId(collidingDocs, oldKey), undefined);
+  assert.equal(resolveCitationKey(collidingDocs, oldKey), null);
+  const pinned = mapNativeDocToRecord({ ...document, id: 'other-doc', citekey: oldKey.toUpperCase() }, [], true);
+  const exact = mapNativeDocToRecord({ ...document, id: 'explicit-old-key', citekey: oldKey }, [], true);
+  assert.equal(matchKeysToLibrary(legacy, [...collidingDocs, pinned])[0].docId, pinned.id);
+  assert.equal(matchKeysToLibrary(legacy, [...collidingDocs, pinned, exact])[0].docId, exact.id);
+  assert.equal(resolveCitekeyEntry(oldKey, [...collidingDocs, pinned, exact]).docId, exact.id);
+  assert.equal(resolveCitekeyEntry(pinned.id, [...collidingDocs, pinned, exact]).docId, pinned.id);
+  assert.equal(findDocByCitekeyOrId([...collidingDocs, pinned, exact], pinned.id), pinned);
 });
 
 test('CAYW resolves duplicate keys by the selected document, keeps locators, and refuses ambiguous editor keys', async (t) => {
