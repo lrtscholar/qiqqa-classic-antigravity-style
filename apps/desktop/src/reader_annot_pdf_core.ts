@@ -82,6 +82,10 @@ export interface PdfJsAnnotLike {
   creationDate?: string | null;
   borderStyle?: { width?: number } | null;
   annotationFlags?: number;
+  /** A reply's original (`/IRT`), as a PDF.js id. */
+  inReplyTo?: string | null;
+  /** A pop-up's annotation (`/Parent`), as a PDF.js id. */
+  parentId?: string | null;
 }
 
 export type ImportKind = 'highlight' | 'underline' | 'strike' | 'squiggly' | 'note' | 'box' | 'ink';
@@ -401,19 +405,59 @@ export function importedOriginals(extra: DocExtraUserMeta): ImportedOriginals {
 }
 
 /**
- * The document data without the marks that came from the PDF itself, for drawing over a page
- * the PDF viewer already renders with its own annotations (print with annotations). Edited
- * imports are left out too: the page shows the PDF's version of them.
+ * The document data without the imported marks the user left unchanged, for printing: the page
+ * shows the PDF's own version of those. Folio's own marks and the Folio version of edited
+ * imports are drawn over the page.
  */
-export function withoutPdfOriginals(extra: DocExtraUserMeta): DocExtraUserMeta {
+export function withoutUntouchedOriginals(extra: DocExtraUserMeta, origin: ImportedOriginals = importedOriginals(extra)): DocExtraUserMeta {
+  const keep = (t: PdfSourceTag | undefined) => !t?.key || !origin.untouched.has(t.key);
   const ink: Record<number, PdfInkStrokeItem[]> = {};
-  for (const [page, list] of Object.entries(extra.inkStrokes ?? {})) ink[Number(page)] = (list ?? []).filter((s) => !s.pdfSource);
+  for (const [page, list] of Object.entries(extra.inkStrokes ?? {})) ink[Number(page)] = (list ?? []).filter((s) => keep(s.pdfSource));
   return {
     ...extra,
-    highlights: (extra.highlights ?? []).filter((h) => !h.pdfSource),
-    boxAnnotations: (extra.boxAnnotations ?? []).filter((b) => !b.pdfSource),
+    highlights: (extra.highlights ?? []).filter((h) => keep(h.pdfSource)),
+    boxAnnotations: (extra.boxAnnotations ?? []).filter((b) => keep(b.pdfSource)),
     inkStrokes: ink,
   };
+}
+
+/** Pages whose PDF annotations include an original the user edited or deleted in Folio. */
+export function pagesWithReplacedOriginals(origin: ImportedOriginals): Set<number> {
+  const pages = new Set<number>();
+  for (const key of [...origin.edited, ...origin.gone]) {
+    const page = Number(key.slice(0, key.indexOf(':')));
+    if (Number.isInteger(page) && page > 0) pages.add(page);
+  }
+  return pages;
+}
+
+/**
+ * The rectangles (PDF user space) of a page's annotations that still print as the PDF has
+ * them: all but the originals the user edited or deleted, with their pop-ups and replies.
+ * Print renders such a page without annotations and copies these areas back from a render
+ * with annotations, so nothing else on the page is lost.
+ */
+export function keptAnnotationRects(page: number, annots: PdfJsAnnotLike[], origin: ImportedOriginals): [number, number, number, number][] {
+  const replaced = new Set<string>();
+  for (const key of [...origin.edited, ...origin.gone]) if (key.startsWith(`${page}:`)) replaced.add(refOfImportKey(key));
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const a of annots) {
+      if (!a.id || replaced.has(a.id)) continue;
+      if ((a.inReplyTo && replaced.has(a.inReplyTo)) || (a.parentId && replaced.has(a.parentId))) {
+        replaced.add(a.id);
+        grew = true;
+      }
+    }
+  }
+  const out: [number, number, number, number][] = [];
+  for (const a of annots) {
+    if ((a.id && replaced.has(a.id)) || !a.rect || a.rect.length < 4) continue;
+    const [x1, y1, x2, y2] = [a.rect[0], a.rect[1], a.rect[2], a.rect[3]];
+    if ([x1, y1, x2, y2].every(Number.isFinite)) out.push([Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)]);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------

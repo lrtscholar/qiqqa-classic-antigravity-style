@@ -4,7 +4,7 @@
 
 import { setToast, state } from './app_state';
 import type { DocRecord } from './bridge';
-import { invokeDesktopOrThrow, isTauriRuntime, listenDesktopEvent } from './bridge';
+import { desktopStep, invokeDesktopOrThrow, isTauriRuntime, listenDesktopEvent } from './bridge';
 import { getDocExtra, openToolMdiTab, persistDocMutation, saveDocExtrasToStorage } from './main_shell_actions';
 import { shell } from './app_shell';
 import { copyRichText, copyText } from './copy_text';
@@ -17,7 +17,8 @@ import { applyLibraryFilters, createDefaultLibraryFilters } from './qiqqa_librar
 import { openBibliographyDialog } from './bibliography_dialog';
 import { renderCiteSettings } from './cite_settings_ui';
 import { openManuscriptScanDialog } from './manuscript_scan_ui';
-import { openCaywPicker } from './cayw_picker';
+import { caywPickFor, openCaywPicker } from './cayw_picker';
+import { renderedCaywAnswer, type CaywAnswer } from './cayw_answer';
 import { setQuickCopyDragProvider } from './quick_copy_drag';
 import { exportDocs, type DocWithExtra } from './csl_items_core';
 import { EXPORT_FORMATS, parseQuickCopy, type ExportFormatId } from './csl_style_core';
@@ -26,7 +27,7 @@ import { clipboardHtml, renderCitations, type RenderedPiece } from './csl_render
 import { scheduleAutoExportsOnChange, setAutoExportSource, loadAutoExports } from './auto_export';
 import { exportsForChange, findCollectionByRef, textHash, type AutoExportScope } from './auto_export_core';
 import { buildCollectionTree, docIdsInCollection, getCollection, listCollections, onLibraryModelChange } from './library_collections';
-import { CAYW_PICKER_MS, caywOutcome, type CaywFormat } from './cayw_core';
+import { CAYW_PICKER_MS, caywOutcome, docsForPicks, formatCayw, isRenderedCayw, type CaywFormat, type CaywPick } from './cayw_core';
 import { describeDesktopError } from './desktop_step';
 import { advancedContext, advancedPredicate } from './adv_search_ui';
 import { compileToQuery, normalizeGroup } from './adv_search_core';
@@ -123,14 +124,24 @@ export function mountCiteSettings(host: HTMLElement): void {
     smartCollections: () => loadSmartCollections().map((c) => ({ id: c.id, name: c.name })),
     collections: () => buildCollectionTree(listCollections(), new Set(listCollections().map((c) => c.id))).map((r) => ({ id: r.collection.id, name: r.collection.name, depth: r.depth })),
     tags: () => [...new Set(state.docs.flatMap((d) => d.tags))].sort((a, b) => a.localeCompare(b)),
-    apiToken: async () => {
+    apiSettings: async () => {
       try {
-        const s = await invokeDesktopOrThrow<{ token: string }>('get_local_api_settings');
-        return s.token || null;
+        const s = await invokeDesktopOrThrow<{ enabled: boolean; token: string }>('get_local_api_settings');
+        return { enabled: s.enabled === true, token: s.token || '' };
       } catch {
-        // The caller tells the user the token could not be read.
+        // The section shows that the setting could not be read.
         return null;
       }
+    },
+    setApiEnabled: async (on) => {
+      let allowWrite = false;
+      try {
+        allowWrite = on && (await invokeDesktopOrThrow<{ allowWrite: boolean }>('get_local_api_settings')).allowWrite === true;
+      } catch {
+        // Keep write access off when the current setting cannot be read.
+      }
+      const res = await desktopStep<{ enabled: boolean; token: string }>('set_local_api_settings', { enabled: on, allowWrite }, 'change the local API setting', setToast);
+      return res.ok ? { enabled: res.value.enabled === true, token: res.value.token || '' } : null;
     },
     quickCopyShortcuts: () => ({ bibliography: chordLabel('quickCopyBibliography'), citation: chordLabel('quickCopyCitation') }),
     onScanManuscript: openManuscriptScanNow,
@@ -228,7 +239,7 @@ interface CiteRequestEvent {
   id: number;
   request:
     | { kind: 'export'; format: ExportFormatId; collection: string | null; subcollections?: boolean; tag: string | null }
-    | { kind: 'cayw'; format: CaywFormat; brackets: boolean; command: string | null; clipboard: boolean };
+    | { kind: 'cayw'; format: CaywFormat; brackets: boolean; command: string | null; clipboard: boolean; selected?: boolean; style?: string | null; html?: boolean };
 }
 
 /** Answers a pending connector request. False when the editor is no longer waiting. */
@@ -284,6 +295,33 @@ async function handleCiteRequest(ev: CiteRequestEvent): Promise<void> {
     await reply(ev.id, 200, body, type);
     return;
   }
+  // The answer for a set of picks: the citation syntax, or a rendered citation, bibliography or
+  // CSL-JSON (formatted by the CSL engine from the library records).
+  const answerFor = async (picks: CaywPick[]): Promise<CaywAnswer> => {
+    if (!isRenderedCayw(req.format)) return { status: 200, body: formatCayw(picks, req.format, { brackets: req.brackets, command: req.command ?? undefined }), contentType: 'text/plain; charset=utf-8' };
+    if (picks.length === 0) return { status: 200, body: '', contentType: 'text/plain; charset=utf-8' };
+    try {
+      return await renderedCaywAnswer(withExtra(docsForPicks(state.docs, picks)), picks, req.format, { style: req.style, html: req.html });
+    } catch (e) {
+      return { status: 500, body: `Could not format the citation: ${describeDesktopError(e)}`, contentType: 'text/plain; charset=utf-8' };
+    }
+  };
+  if (req.selected) {
+    // selected=1: the papers checked or selected in the library, without a picker.
+    const docs = selectedPapers();
+    if (docs.length === 0) {
+      await reply(ev.id, 404, 'No papers are selected in the Folio Studio library');
+      return;
+    }
+    const ans = await answerFor(docs.map(caywPickFor));
+    const delivered = await reply(ev.id, ans.status, ans.body, ans.contentType);
+    if (ans.status === 200 && req.clipboard) {
+      const r = await copyText(ans.body);
+      if (!r.ok) setToast(`Could not copy the citation: ${r.error}`);
+    }
+    if (!delivered) setToast('An editor asked for the selected papers but stopped waiting.');
+    return;
+  }
   // One picker at a time; later requests wait their turn. Each picker's time limit starts when
   // it is shown (the desktop is told so), and the picker closes before the editor gives up.
   caywChain = caywChain.then(async () => {
@@ -309,16 +347,19 @@ async function handleCiteRequest(ev: CiteRequestEvent): Promise<void> {
         format: req.format,
         options: { brackets: req.brackets, command: req.command ?? undefined },
         expiresInMs: CAYW_PICKER_MS,
-        onExpired: (text) => {
+        onExpired: (_text, picks) => {
           void (async () => {
             await reply(ev.id, 504, 'No citation was picked in time');
-            await settle(text, false, 'expired');
+            const ans = await answerFor(picks);
+            await settle(ans.status === 200 ? ans.body : '', false, 'expired');
           })();
         },
-        onDone: (_picks, text) => {
+        onDone: (picks) => {
           void (async () => {
-            const delivered = await reply(ev.id, 200, text);
-            await settle(text, delivered, 'done');
+            const ans = await answerFor(picks ?? []);
+            const delivered = await reply(ev.id, ans.status, ans.body, ans.contentType);
+            if (ans.status !== 200) setToast(ans.body);
+            await settle(ans.status === 200 ? ans.body : '', delivered, 'done');
           })();
         },
       });

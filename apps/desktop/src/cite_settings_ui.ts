@@ -41,7 +41,7 @@ import {
   type AutoExportScope,
 } from './auto_export_core';
 import { loadAutoExports, onAutoExportsChanged, runAutoExport, saveAutoExports } from './auto_export';
-import { caywCurlExamples } from './cayw_core';
+import { caywCurlExamples, pullCurlCommand, pullExportUrl, type PullScope } from './cayw_core';
 import { parseAbbreviationList } from './bib_lint_fixes_core';
 
 export interface CiteSettingsCtx {
@@ -50,11 +50,18 @@ export interface CiteSettingsCtx {
   /** Collections in tree order (depth 0 = top level). */
   collections: () => { id: string; name: string; depth: number }[];
   tags: () => string[];
-  /** The local API token (desktop), for the curl examples. */
-  apiToken: () => Promise<string | null>;
+  /** The local API's state (desktop): whether it is on, and its token. Null when it could not be read. */
+  apiSettings: () => Promise<LocalApiState | null>;
+  /** Turns the local API on or off; reports failures itself and returns the new state or null. */
+  setApiEnabled: (on: boolean) => Promise<LocalApiState | null>;
   /** Current chords for Quick Copy, for the help text. */
   quickCopyShortcuts: () => { bibliography: string; citation: string };
   onScanManuscript: () => void;
+}
+
+export interface LocalApiState {
+  enabled: boolean;
+  token: string;
 }
 
 let unsubscribe: (() => void) | null = null;
@@ -67,7 +74,10 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
   let busy = '';
   let lastWarnings: string[] = [];
   let pasteOpen = false;
-  let token: string | null = null;
+  let api: LocalApiState | null = null;
+  let apiLoaded = false;
+  let showToken = false;
+  let pull: { scope: string; format: ExportFormatId } = { scope: 'library', format: 'bibtex' };
   let draft: { scope: string; format: ExportFormatId; path: string; trigger: 'change' | 'manual' } = {
     scope: 'library',
     format: 'bibtex',
@@ -121,6 +131,16 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
     if (draft.scope.startsWith('tag:')) return { kind: 'tag', tag: draft.scope.slice(4) };
     return null;
   };
+
+  const pullScope = (): PullScope | null => {
+    if (pull.scope === 'library') return { kind: 'library' };
+    if (pull.scope.startsWith('smart:')) return { kind: 'smart', id: pull.scope.slice(6) };
+    if (pull.scope.startsWith('colsub:')) return { kind: 'collection', id: pull.scope.slice(7), subcollections: true };
+    if (pull.scope.startsWith('col:')) return { kind: 'collection', id: pull.scope.slice(4), subcollections: false };
+    if (pull.scope.startsWith('tag:')) return { kind: 'tag', tag: pull.scope.slice(4) };
+    return null;
+  };
+  const pullFileName = () => `${pull.scope === 'library' ? 'library' : 'export'}.${EXPORT_FORMATS.find((f) => f.id === pull.format)?.ext ?? 'txt'}`;
 
   const paint = () => {
     const styles = lib ? sortStyles(lib.styles) : [];
@@ -286,16 +306,52 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
         <div class="cite-section">Pull export and cite-as-you-write for editors</div>
         ${desktop
           ? html`<p class="cite-note">
-                While Folio runs, editors and scripts can fetch exports and citations from the local connector (127.0.0.1:23119). They are part
-                of the local API: turn it on in Configuration, Search, feeds and integrations, and send its token (not the browser connector's)
-                as the <code>X-Folio-Token</code> header or a <code>token=</code> parameter. A
+                Auto-export (above) writes files directly and needs no token. Pull export and cite-as-you-write are for editors and
+                scripts that fetch from Folio while it runs (127.0.0.1:23119). They are part of the local API and need its token (not
+                the browser connector's), sent as the <code>X-Folio-Token</code> header or a <code>token=</code> parameter. A
                 <code>/folio/cayw</code> request brings Folio to the front with a picker and returns the citation in the chosen format
-                (pandoc, latex, biblatex, natbib, typst, mmd or scannable-cite).
+                (pandoc, latex, biblatex, natbib, typst, mmd, scannable-cite, formatted-citation, formatted-bibliography or json; add
+                <code>selected=1</code> to use the papers selected in the library without a picker).
               </p>
-              ${token
-                ? html`<pre class="cite-mono cite-scroll">${caywCurlExamples(token).join('\n')}</pre>
+              <div class="cite-row">
+                <label><input type="checkbox" role="switch" id="cs-api-on" ${api?.enabled ? 'checked' : ''} ${apiLoaded && api ? '' : 'disabled'} /> Local API on</label>
+                <span class="cite-note" id="cs-api-state" role="status">${!apiLoaded ? 'Reading the local API setting…' : !api ? 'Could not read the local API setting.' : api.enabled ? 'On: editors and scripts with the token can read your library.' : 'Off: pull export and cite-as-you-write answer 403 until you turn it on.'}</span>
+              </div>
+              <div class="cite-row">
+                <label>Pull
+                  <select id="cs-pull-scope">
+                    <option value="library" ${pull.scope === 'library' ? 'selected' : ''}>Whole library</option>
+                    ${ctx.collections().map((c) => html`<option value="col:${c.id}" ${pull.scope === `col:${c.id}` ? 'selected' : ''}>Collection: ${'– '.repeat(c.depth)}${c.name}</option>`)}
+                    ${ctx.collections().map((c) => html`<option value="colsub:${c.id}" ${pull.scope === `colsub:${c.id}` ? 'selected' : ''}>Collection with subcollections: ${'– '.repeat(c.depth)}${c.name}</option>`)}
+                    ${ctx.smartCollections().map((c) => html`<option value="smart:${c.id}" ${pull.scope === `smart:${c.id}` ? 'selected' : ''}>Smart collection: ${c.name}</option>`)}
+                    ${ctx.tags().map((t) => html`<option value="tag:${t}" ${pull.scope === `tag:${t}` ? 'selected' : ''}>Tag: ${t}</option>`)}
+                  </select>
+                </label>
+                <label>as
+                  <select id="cs-pull-format">
+                    ${EXPORT_FORMATS.map((f) => html`<option value="${f.id}" ${pull.format === f.id ? 'selected' : ''}>${f.label}</option>`)}
+                  </select>
+                </label>
+              </div>
+              <pre class="cite-mono cite-scroll" id="cs-pull-url">${(() => {
+                const sc = pullScope();
+                return sc ? pullExportUrl(sc, pull.format) : '';
+              })()}</pre>
+              <div class="cite-actions">
+                <button class="aug-small-btn" id="cs-pull-copy">Copy pull URL</button>
+                <button class="aug-small-btn" id="cs-pull-curl">Copy curl command</button>
+                <button class="aug-small-btn" id="cs-pull-token" ${api ? '' : 'disabled'}>Copy URL with token</button>
+              </div>
+              <p class="cite-warn">
+                The token lets anyone who has it read your whole library while Folio runs. Keep it out of files you commit to git or
+                share (Overleaf projects, Makefiles, <code>\\addbibresource[location=remote]</code> lines, editor settings): send it as the
+                <code>X-Folio-Token</code> header from an environment variable, as the curl command does with <code>$FOLIO_TOKEN</code>.
+                Use the URL with the token only in files that stay on this computer.
+              </p>
+              ${showToken && api
+                ? html`<pre class="cite-mono cite-scroll">${caywCurlExamples(api.token).join('\n')}</pre>
                     <button class="aug-small-btn" id="cs-copy-curl">Copy examples</button>`
-                : html`<button class="aug-small-btn" id="cs-show-curl">Show examples with my token</button>`}`
+                : html`<button class="aug-small-btn" id="cs-show-curl" ${api ? '' : 'disabled'}>Show examples with my token</button>`}`
           : html`<p class="cite-note">The local connector runs in the desktop app.</p>`}
         <div class="cite-actions">
           <button class="aug-small-btn" id="cs-scan">Scan a manuscript (.aux, .tex or Markdown) for citations…</button>
@@ -455,14 +511,46 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
         paint();
       })
     );
-    q('#cs-show-curl')?.addEventListener('click', () =>
-      void ctx.apiToken().then((t) => {
-        token = t;
-        if (!t) say('Could not read the local API token.');
+    q('#cs-show-curl')?.addEventListener('click', () => {
+      showToken = true;
+      paint();
+    });
+    q('#cs-copy-curl')?.addEventListener('click', () => void copyTextReporting(caywCurlExamples(api?.token ?? '').join('\n'), 'Copied the examples.', say));
+    q<HTMLInputElement>('#cs-api-on')?.addEventListener('change', (e) => {
+      const on = (e.currentTarget as HTMLInputElement).checked;
+      void ctx.setApiEnabled(on).then((next) => {
+        if (next) {
+          api = next;
+          say(next.enabled ? 'The local API is on.' : 'The local API is off.');
+        }
         paint();
+      });
+    });
+    q<HTMLSelectElement>('#cs-pull-scope')?.addEventListener('change', (e) => {
+      pull = { ...pull, scope: (e.currentTarget as HTMLSelectElement).value };
+      paint();
+    });
+    q<HTMLSelectElement>('#cs-pull-format')?.addEventListener('change', (e) => {
+      pull = { ...pull, format: (e.currentTarget as HTMLSelectElement).value as ExportFormatId };
+      paint();
+    });
+    const withPullScope = (run: (sc: PullScope) => void) => {
+      const sc = pullScope();
+      if (sc) run(sc);
+      else say('Choose what to export first.');
+    };
+    q('#cs-pull-copy')?.addEventListener('click', () =>
+      withPullScope((sc) => void copyTextReporting(pullExportUrl(sc, pull.format), 'Copied the pull URL. Send the local API token as the X-Folio-Token header.', say))
+    );
+    q('#cs-pull-curl')?.addEventListener('click', () =>
+      withPullScope((sc) => void copyTextReporting(pullCurlCommand(sc, pull.format, pullFileName()), 'Copied the curl command. Set FOLIO_TOKEN to the local API token before you run it.', say))
+    );
+    q('#cs-pull-token')?.addEventListener('click', () =>
+      withPullScope((sc) => {
+        if (!api) return;
+        void copyTextReporting(pullExportUrl(sc, pull.format, api.token), api.enabled ? 'Copied the URL with your token. Keep it out of shared files.' : 'Copied the URL with your token. Turn the local API on for it to work.', say);
       })
     );
-    q('#cs-copy-curl')?.addEventListener('click', () => void copyTextReporting(caywCurlExamples(token ?? '').join('\n'), 'Copied the examples.', say));
     q('#cs-scan')?.addEventListener('click', () => ctx.onScanManuscript());
     q('#cs-abbrev-save')?.addEventListener('click', () => {
       const text = q<HTMLTextAreaElement>('#cs-abbrev')?.value ?? '';
@@ -481,4 +569,10 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
   });
   paint();
   void refresh();
+  if (desktop)
+    void ctx.apiSettings().then((a) => {
+      api = a;
+      apiLoaded = true;
+      if (host.isConnected) paint();
+    });
 }

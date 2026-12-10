@@ -1,8 +1,20 @@
 // Cite-as-you-write formatting (pure, unit-tested): turns picked references into the citation
 // syntax an editor plugin asks for over GET /folio/cayw (Pandoc, LaTeX, BibLaTeX, natbib, Typst,
-// MultiMarkdown and scannable cites).
+// MultiMarkdown and scannable cites), and plans the rendered answers (a formatted citation or
+// bibliography in a CSL style, or CSL-JSON) that cayw_answer.ts produces.
 
-export type CaywFormat = 'pandoc' | 'latex' | 'biblatex' | 'natbib' | 'typst' | 'mmd' | 'scannable-cite';
+import type { DocRecord } from './bridge';
+import { citeIdOf } from './csl_items_core';
+
+/** Formats written from the picks alone. */
+export type CaywTextFormat = 'pandoc' | 'latex' | 'biblatex' | 'natbib' | 'typst' | 'mmd' | 'scannable-cite';
+/** Formats that need the library records (rendered by the CSL engine, or CSL-JSON). */
+export type CaywRenderedFormat = 'formatted-citation' | 'formatted-bibliography' | 'json';
+export type CaywFormat = CaywTextFormat | CaywRenderedFormat;
+
+export function isRenderedCayw(format: CaywFormat): format is CaywRenderedFormat {
+  return format === 'formatted-citation' || format === 'formatted-bibliography' || format === 'json';
+}
 
 export const CAYW_FORMATS: { id: CaywFormat; label: string }[] = [
   { id: 'pandoc', label: 'Pandoc Markdown ([@key])' },
@@ -12,6 +24,9 @@ export const CAYW_FORMATS: { id: CaywFormat; label: string }[] = [
   { id: 'typst', label: 'Typst (@key)' },
   { id: 'mmd', label: 'MultiMarkdown ([#key][])' },
   { id: 'scannable-cite', label: 'Scannable cite ({ | Author, Year | | |folio:key})' },
+  { id: 'formatted-citation', label: 'Formatted citation (your default citation style)' },
+  { id: 'formatted-bibliography', label: 'Formatted bibliography (your default citation style)' },
+  { id: 'json', label: 'CSL-JSON' },
 ];
 
 export const LOCATOR_LABELS: { id: string; short: string }[] = [
@@ -77,10 +92,14 @@ function typstLabel(key: string): string {
   return /^[A-Za-z0-9_][A-Za-z0-9_:.-]*$/.test(key) && !/[.:]$/.test(key) ? `@${key}` : `#cite(label("${key.replace(/["\\]/g, '')}"))`;
 }
 
-/** Formats the picks for an editor. Returns '' when nothing was picked. */
+/**
+ * Formats the picks for an editor. Returns '' when nothing was picked. For the rendered formats
+ * this is only the list of citekeys (the picker's preview); cayw_answer.ts writes the answer.
+ */
 export function formatCayw(picks: CaywPick[], format: CaywFormat, opts: CaywOptions = {}): string {
   const items = picks.filter((p) => has(p.citekey));
   if (items.length === 0) return '';
+  if (isRenderedCayw(format)) return items.map((p) => `@${p.citekey}`).join('; ');
   const command = (opts.command ?? '').replace(/[^A-Za-z*]/g, '');
   const anyExtras = items.some((p) => has(p.locator) || has(p.prefix) || has(p.suffix));
   switch (format) {
@@ -131,6 +150,60 @@ export function formatCayw(picks: CaywPick[], format: CaywFormat, opts: CaywOpti
         })
         .join('');
   }
+}
+
+/**
+ * What the CSL engine renders for a rendered format: one citation cluster of the picks (with
+ * their locators), or a bibliography of them. Prefixes, suffixes and "omit author" are not part
+ * of a CSL render and are left out. `null` for CSL-JSON and the text formats.
+ */
+export function caywRenderPlan(picks: CaywPick[], format: CaywFormat): { clusters: { id: string; locator?: string; label?: string }[][]; bibliography: boolean } | null {
+  const items = picks.filter((p) => has(p.citekey));
+  if (format === 'formatted-citation') {
+    return {
+      clusters: [items.map((p) => (has(p.locator) ? { id: p.citekey, locator: p.locator!.trim(), label: p.label || 'page' } : { id: p.citekey }))],
+      bibliography: false,
+    };
+  }
+  if (format === 'formatted-bibliography') return { clusters: [], bibliography: true };
+  return null;
+}
+
+/** The picks' citekeys, each once, in order (a bibliography lists a paper once). */
+export function uniquePickKeys(picks: CaywPick[]): string[] {
+  return [...new Set(picks.map((p) => p.citekey.trim()).filter(Boolean))];
+}
+
+/** The library records for the picks, in pick order, each once. */
+export function docsForPicks(docs: DocRecord[], picks: CaywPick[]): DocRecord[] {
+  const byKey = new Map(docs.map((d) => [citeIdOf(d), d] as [string, DocRecord]));
+  return uniquePickKeys(picks)
+    .map((k) => byKey.get(k))
+    .filter((d): d is DocRecord => !!d);
+}
+
+export const CONNECTOR_BASE = 'http://127.0.0.1:23119';
+
+/** What a pull URL exports: the library, a collection (by id; optionally with its subcollections), a smart collection or a tag. */
+export type PullScope = { kind: 'library' } | { kind: 'collection'; id: string; subcollections: boolean } | { kind: 'smart'; id: string } | { kind: 'tag'; tag: string };
+
+/**
+ * The /folio/export address for a scope and format. Without `token` the address is meant for a
+ * client that sends the X-Folio-Token header; with it, for tools that can only fetch a URL
+ * (biber's `location=remote`), which puts the token in the file.
+ */
+export function pullExportUrl(scope: PullScope, format: string, token?: string | null): string {
+  const q = new URLSearchParams({ format });
+  if (scope.kind === 'collection' || scope.kind === 'smart') q.set('collection', scope.id);
+  if (scope.kind === 'collection' && scope.subcollections) q.set('subcollections', '1');
+  if (scope.kind === 'tag') q.set('tag', scope.tag);
+  if (token) q.set('token', token);
+  return `${CONNECTOR_BASE}/folio/export?${q.toString()}`;
+}
+
+/** A curl command for a pull URL that reads the token from an environment variable, so the command can be shared or committed. */
+export function pullCurlCommand(scope: PullScope, format: string, outFile: string): string {
+  return `curl -sf -H "X-Folio-Token: $FOLIO_TOKEN" "${pullExportUrl(scope, format)}" -o ${/^[\w.\/-]+$/.test(outFile) ? outFile : `'${outFile.replace(/'/g, '')}'`}`;
 }
 
 /** Ready-to-copy curl lines for the Settings help text. */

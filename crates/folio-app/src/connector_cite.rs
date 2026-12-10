@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! GET /folio/export?format=bibtex|biblatex|csljson|ris[&collection=<collection id, name or Parent/Child path, or smart collection id or name>][&subcollections=1][&tag=<tag>]
-//! GET /folio/cayw?format=pandoc|latex|biblatex|natbib|typst|mmd|scannable-cite[&brackets=1][&command=citep][&probe=1][&clipboard=1]
+//! GET /folio/cayw?format=pandoc|latex|biblatex|natbib|typst|mmd|scannable-cite|formatted-citation|formatted-bibliography|json[&brackets=1][&command=citep][&probe=1][&clipboard=1][&selected=1][&style=<installed CSL style key or id>][&html=1]
 //! ```
 //!
 //! Scripts and editors need the local API turned on and its token (the same switch and token as
@@ -50,6 +50,12 @@ pub enum CaywFormat {
     Typst,
     Mmd,
     ScannableCite,
+    /// The citation in a CSL style (the user's default style, or `style=`).
+    FormattedCitation,
+    /// The bibliography entries of the picked papers in a CSL style.
+    FormattedBibliography,
+    /// The picked papers as CSL-JSON.
+    Json,
 }
 
 impl CaywFormat {
@@ -62,6 +68,9 @@ impl CaywFormat {
             "typst" => Some(Self::Typst),
             "mmd" | "multimarkdown" => Some(Self::Mmd),
             "scannable-cite" | "scannablecite" => Some(Self::ScannableCite),
+            "formatted-citation" => Some(Self::FormattedCitation),
+            "formatted-bibliography" => Some(Self::FormattedBibliography),
+            "json" | "csljson" | "csl-json" => Some(Self::Json),
             _ => None,
         }
     }
@@ -91,6 +100,15 @@ pub enum CiteRequest {
         command: Option<String>,
         /// Also put the result on the clipboard.
         clipboard: bool,
+        /// Answer with the papers selected in the library, without a picker.
+        #[serde(default)]
+        selected: bool,
+        /// Formatted outputs: an installed CSL style (key or id) instead of the default style.
+        #[serde(default)]
+        style: Option<String>,
+        /// Formatted outputs: answer with HTML instead of plain text.
+        #[serde(default)]
+        html: bool,
     },
 }
 
@@ -275,7 +293,7 @@ pub fn parse_cite_route(
         return Some(Err((
             "400 Bad Request",
             format!(
-                "Unknown format \"{fmt}\": use pandoc, latex, biblatex, natbib, typst, mmd or scannable-cite"
+                "Unknown format \"{fmt}\": use pandoc, latex, biblatex, natbib, typst, mmd, scannable-cite, formatted-citation, formatted-bibliography or json"
             ),
         )));
     };
@@ -293,6 +311,9 @@ pub fn parse_cite_route(
         brackets: flag(&pairs, "brackets", true),
         command,
         clipboard: flag(&pairs, "clipboard", false),
+        selected: flag(&pairs, "selected", false),
+        style: param(&pairs, "style").map(str::to_string),
+        html: flag(&pairs, "html", false),
     })))
 }
 
@@ -525,6 +546,9 @@ mod tests {
                 brackets: true,
                 command: Some("citep".into()),
                 clipboard: true,
+                selected: false,
+                style: None,
+                html: false,
             })))
         );
         assert_eq!(
@@ -534,8 +558,39 @@ mod tests {
                 brackets: false,
                 command: None,
                 clipboard: false,
+                selected: false,
+                style: None,
+                html: false,
             })))
         );
+        assert_eq!(
+            parse_cite_route(
+                "GET",
+                "/folio/cayw?format=formatted-bibliography&selected=1&style=apa&html=1"
+            ),
+            Some(Ok(CiteRoute::Request(CiteRequest::Cayw {
+                format: CaywFormat::FormattedBibliography,
+                brackets: true,
+                command: None,
+                clipboard: false,
+                selected: true,
+                style: Some("apa".into()),
+                html: true,
+            })))
+        );
+        for (name, f) in [
+            ("formatted-citation", CaywFormat::FormattedCitation),
+            ("json", CaywFormat::Json),
+        ] {
+            let got = parse_cite_route("GET", &format!("/folio/cayw?format={name}"));
+            assert!(
+                matches!(&got, Some(Ok(CiteRoute::Request(CiteRequest::Cayw { format, .. }))) if *format == f),
+                "{got:?}"
+            );
+        }
+        // The window gets the formats in the spelling the picker knows.
+        let json = serde_json::to_value(CaywFormat::FormattedCitation).unwrap();
+        assert_eq!(json, "formatted-citation");
         assert!(matches!(
             parse_cite_route("GET", "/folio/cayw?format=latex&command=cite%7D%5Cinput"),
             Some(Err(("400 Bad Request", _)))

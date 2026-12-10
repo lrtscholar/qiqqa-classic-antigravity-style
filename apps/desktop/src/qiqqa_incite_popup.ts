@@ -4,7 +4,7 @@
 
 import { type DocRecord } from './bridge';
 import { icon } from './icons';
-import { escapeHtml } from './qiqqa_widgets';
+import { html, setHtml } from './html_util';
 import { formatClusterPreview } from './qiqqa_incite_state';
 import { cslStyleChoices, renderKeyClustersWithCsl, type CslStyleChoice } from './cite_csl_bridge';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
@@ -16,7 +16,9 @@ export function openPopupInCiteModal(
   docs: DocRecord[],
   cslStyle: 'apa' | 'ieee' | 'chicago' | 'nature',
   onCite: (formatted: string, citekeys: string[]) => void,
-  getExtra: (d: DocRecord) => DocExtraUserMeta | null = () => null
+  getExtra: (d: DocRecord) => DocExtraUserMeta | null = () => null,
+  /** The shortcut that opens the popup in the current keymap ('' when none), for the title. */
+  shortcut = ''
 ) {
   document.getElementById('qiqqa-popup-incite')?.remove();
   const backdrop = document.createElement('div');
@@ -68,44 +70,53 @@ export function openPopupInCiteModal(
       .slice(0, 12);
     selIdx = Math.min(Math.max(0, selIdx), Math.max(0, hits.length - 1));
 
-    backdrop.innerHTML = `
-      <div class="is-90e6742 qiqqa-modal-window">
-        <div class="qiqqa-modal-titlebar">
-          <span>${icon('quote', 14)} Qiqqa Popup InCite (Ctrl+Shift+Z) — Quick Citation Insertion</span>
-          <button class="dtl-tab-close" id="pop-inc-close" aria-label="Close InCite popup" title="Close InCite popup">✕</button>
-        </div>
-        <div class="is-0e7a007">
-          <div class="is-25b5288">
-            <input id="pop-inc-input" type="text" value="${escapeHtml(query)}" placeholder="Type author, title, year, or @citekey and press Enter..." class="is-79b228f" />
-            <label class="is-3707422">
-              <input type="checkbox" id="pop-inc-narr" ${separateAuthor ? 'checked' : ''} ${styleKey ? 'disabled title="Only the built-in style writes Author (Year)"' : ''} /> Author (Year)
-            </label>
-            ${cslChoices.length
-              ? `<label class="is-3707422">Style <select id="pop-inc-style" aria-label="Citation style">
-                  <option value="" ${styleKey === '' ? 'selected' : ''}>Built-in ${escapeHtml(cslStyle.toUpperCase())}</option>
-                  ${cslChoices.map((c) => `<option value="${escapeHtml(c.key)}" ${c.key === styleKey ? 'selected' : ''}>${escapeHtml(c.title)}</option>`).join('')}
-                </select></label>`
+    const builtinLabel = cslStyle.toUpperCase();
+    // A dialog with a combobox and listbox, like the cite-as-you-write picker: the search field
+    // owns focus and points at the highlighted paper with aria-activedescendant.
+    setHtml(
+      backdrop,
+      html`
+        <div class="is-90e6742 qiqqa-modal-window" role="dialog" aria-modal="true" aria-labelledby="pop-inc-title">
+          <div class="qiqqa-modal-titlebar">
+            <span id="pop-inc-title">${icon('quote', 14)} Insert a citation${shortcut ? ` (${shortcut})` : ''}</span>
+            <button class="dtl-tab-close" id="pop-inc-close" aria-label="Close" title="Close">✕</button>
+          </div>
+          <div class="is-0e7a007">
+            <div class="is-25b5288">
+              <input id="pop-inc-input" type="search" value="${query}" placeholder="Author, title, year or citekey" class="is-79b228f"
+                role="combobox" aria-expanded="${String(hits.length > 0)}" aria-autocomplete="list" aria-controls="pop-inc-results"
+                aria-activedescendant="${hits.length ? `pop-inc-r${selIdx}` : ''}" aria-label="Search the library" />
+              <label class="is-3707422">
+                <input type="checkbox" id="pop-inc-narr" ${separateAuthor ? 'checked' : ''} ${styleKey ? 'disabled' : ''} /> Author (Year)
+              </label>
+              ${styleKey ? html`<span class="is-775ec20">Only the built-in style writes Author (Year).</span>` : ''}
+              ${cslChoices.length
+                ? html`<label class="is-3707422">Style <select id="pop-inc-style">
+                    <option value="" ${styleKey === '' ? 'selected' : ''}>Built-in ${builtinLabel}</option>
+                    ${cslChoices.map((c) => html`<option value="${c.key}" ${c.key === styleKey ? 'selected' : ''}>${c.title}</option>`)}
+                  </select></label>`
+                : ''}
+            </div>
+            ${note
+              ? html`<div class="is-775ec20" role="alert">${note}${fallbackDoc ? html` <button class="aug-small-btn" id="pop-inc-fallback">Insert with built-in ${builtinLabel}</button>` : ''}</div>`
               : ''}
-          </div>
-          ${note ? `<div class="is-775ec20" role="alert">${escapeHtml(note)}${fallbackDoc ? ` <button class="aug-small-btn" id="pop-inc-fallback">Insert with built-in ${escapeHtml(cslStyle.toUpperCase())}</button>` : ''}</div>` : ''}
-          <div class="is-73427bc">
-            ${hits
-              .map(
-                (d, idx) => `
-              <div data-pop-idx="${idx}" style="padding:6px 10px;border-bottom:1px solid var(--q-verydark);cursor:pointer;background:${idx === selIdx ? 'var(--q-verydark)' : 'transparent'};">
-                <div class="is-e3ec02a">${escapeHtml(d.title)} (${d.year ?? 'n.d.'})</div>
-                <div class="is-775ec20">${escapeHtml(d.authors_display)} · <strong>@${escapeHtml(d.citekey)}</strong></div>
-              </div>`
-              )
-              .join('')}
-          </div>
-          <div class="is-e60c021">
-            <span>↑/↓ select · Enter insert citation · Esc close</span>
-            <button class="aug-small-btn primary" id="pop-inc-go">Insert Selected Citation</button>
+            <ul id="pop-inc-results" class="cite-picker-list" role="listbox" aria-label="Matching papers">
+              ${hits.map(
+                (d, idx) => html`<li id="pop-inc-r${idx}" role="option" aria-selected="${String(idx === selIdx)}" data-pop-idx="${idx}">
+                  <div class="is-e3ec02a">${d.title} (${d.year ?? 'n.d.'})</div>
+                  <div class="is-775ec20">${d.authors_display} · <strong>@${d.citekey}</strong></div>
+                </li>`
+              )}
+              ${hits.length === 0 ? html`<li role="presentation">No paper matches.</li>` : ''}
+            </ul>
+            <div class="is-e60c021">
+              <span>Up and down arrows choose a paper, Enter inserts the citation, Esc closes.</span>
+              <button class="aug-small-btn primary" id="pop-inc-go" ${hits.length ? '' : 'disabled'}>Insert selected citation</button>
+            </div>
           </div>
         </div>
-      </div>
-    `;
+      `
+    );
 
     const commit = async (d: DocRecord | undefined, builtin = false) => {
       if (!d) return;

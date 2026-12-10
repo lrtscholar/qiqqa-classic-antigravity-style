@@ -15,7 +15,9 @@ use hayagriva::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::csl_case::{self, CaseFixes};
 use crate::csl_locale_en_us::CLEAN_SHEET_EN_US_LOCALE;
+use crate::csl_punct;
 use crate::csl_rich_text::RichText;
 use crate::{CitationError, Result};
 
@@ -252,14 +254,18 @@ pub struct CslRenderOutput {
     pub missing_ids: Vec<String>,
 }
 
-fn render_children(c: &ElemChildren, rich: &RichText) -> CslRenderedText {
+/// Writes rendered output as HTML and plain text, after correcting hayagriva's text-case
+/// results for rich text (see `csl_case`) and collapsing doubled punctuation (`csl_punct`).
+fn render_children(c: &ElemChildren, rich: &RichText, fixes: &CaseFixes) -> CslRenderedText {
+    let mut c = c.clone();
+    csl_case::fix_children(&mut c, fixes);
     let mut html = String::new();
-    write_safe_html(c, &mut html);
+    write_safe_html(&c, &mut html);
     let mut text = String::new();
     let _ = c.write_buf(&mut text, BufWriteFormat::Plain);
     CslRenderedText {
-        html: rich.decode_html(&html, escape_html_into),
-        text: rich.decode_text(&text),
+        html: csl_punct::collapse(&rich.decode_html(&html, escape_html_into), true),
+        text: csl_punct::collapse(&rich.decode_text(&text), false),
     }
 }
 
@@ -393,9 +399,11 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
     // Rich-text markup in field values (<i>, <sup>, nocase…) is carried through as marks.
     let mut rich = RichText::default();
     let mut items: Vec<CslJsonItem> = Vec::with_capacity(req.items.len());
+    let mut case_fixes: Vec<CaseFixes> = Vec::with_capacity(req.items.len());
     for (i, v) in req.items.iter().enumerate() {
         let mut v = v.clone();
         rich.encode_value(&mut v);
+        case_fixes.push(CaseFixes::for_item(&v));
         let item: CslJsonItem = serde_json::from_value(v).map_err(|e| {
             CitationError::CslStyle(format!("item {} is not valid CSL-JSON: {e}", i + 1))
         })?;
@@ -429,13 +437,20 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
     let mut missing = Vec::new();
     let mut driver: BibliographyDriver<CslJsonItem> = BibliographyDriver::new();
     let mut rendered_clusters = 0usize;
-    for cluster in &clusters {
+    let mut cluster_fixes: Vec<CaseFixes> = Vec::new();
+    let probe = disambiguation_probe(style_xml, &clusters, |id| index_of(id).is_some());
+    let real_clusters = clusters.len();
+    for (ci, cluster) in clusters.iter().chain(probe.iter()).enumerate() {
         let mut cites = Vec::new();
+        let mut fixes = CaseFixes::default();
         for r in cluster {
             let Some(idx) = index_of(&r.id) else {
-                missing.push(r.id.clone());
+                if ci < real_clusters {
+                    missing.push(r.id.clone());
+                }
                 continue;
             };
+            fixes.extend(&case_fixes[idx]);
             let mut ci = CitationItem::with_entry(&items[idx]);
             if let Some(loc) = r.locator.as_deref().filter(|l| !l.trim().is_empty()) {
                 let label = r
@@ -451,6 +466,7 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
             continue;
         }
         rendered_clusters += 1;
+        cluster_fixes.push(fixes);
         let note = is_note.then_some(rendered_clusters);
         driver.citation(CitationRequest::new(
             cites,
@@ -465,10 +481,14 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
         locale: locale.clone(),
         locale_files: &locales,
     });
+    // The probe cluster (if any) is the last one and is not shown.
+    let shown = rendered_clusters - usize::from(probe.is_some() && rendered_clusters > 0);
     let citations = rendered
         .citations
         .iter()
-        .map(|c| render_children(&c.citation, &rich))
+        .zip(cluster_fixes.iter())
+        .take(shown)
+        .map(|(c, fixes)| render_children(&c.citation, &rich, fixes))
         .collect();
     let (bibliography, hanging_indent) = match (&rendered.bibliography, req.bibliography) {
         (Some(b), true) => (
@@ -487,7 +507,11 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
                         joined.0.extend(content.0);
                         content = joined;
                     }
-                    let r = render_children(&content, &rich);
+                    let fixes = index_of(&it.key)
+                        .and_then(|i| case_fixes.get(i))
+                        .cloned()
+                        .unwrap_or_default();
+                    let r = render_children(&content, &rich, &fixes);
                     CslRenderedEntry {
                         id: it.key.clone(),
                         html: r.html,
@@ -508,6 +532,55 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
     })
 }
 
+/// An extra, hidden cluster that cites every cited item once more, for styles that test
+/// `disambiguate="true"`.
+///
+/// hayagriva gives the `disambiguate` condition to every item of an ambiguous set except the
+/// first one it meets, so MLA writes `(Smith; Smith, "Second")` where CSL (and citeproc-js)
+/// give `(Smith, "First"; Smith, "Second")`. It marks items by entry, so citing each entry a
+/// second time after all real clusters makes the first one qualify as well. The probe comes
+/// last, so positions, citation numbers and year suffixes of the real clusters do not change,
+/// and its own rendering is dropped. Its first item differs from the last real cite so it is
+/// never an "ibid".
+fn disambiguation_probe(
+    style_xml: &str,
+    clusters: &[Vec<CslCiteRef>],
+    known: impl Fn(&str) -> bool,
+) -> Option<Vec<CslCiteRef>> {
+    if !style_xml.contains("disambiguate=\"true\"") {
+        return None;
+    }
+    let mut ids: Vec<&str> = Vec::new();
+    for r in clusters.iter().flatten() {
+        if known(&r.id) && !ids.contains(&r.id.as_str()) {
+            ids.push(&r.id);
+        }
+    }
+    if ids.len() < 2 {
+        return None;
+    }
+    let last = clusters
+        .iter()
+        .rev()
+        .find_map(|c| c.iter().rev().find(|r| known(&r.id)))
+        .map(|r| r.id.as_str());
+    if ids.first().copied() == last {
+        ids.rotate_left(1);
+    }
+    Some(
+        ids.into_iter()
+            .map(|id| CslCiteRef {
+                id: id.to_string(),
+                ..Default::default()
+            })
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 #[path = "csl_engine_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "csl_engine_tests_case.rs"]
+mod tests_case;

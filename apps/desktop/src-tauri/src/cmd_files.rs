@@ -57,7 +57,10 @@ pub(crate) async fn export_annotated_pdf(
 
 #[tauri::command]
 pub(crate) fn write_text_file(output_path: String, content: String) -> Result<usize, String> {
-    fs::write(&output_path, content.as_bytes()).map_err(|e| e.to_string())?;
+    // Atomic (temporary file, fsync, rename): biber or latexmk reading an auto-exported .bib
+    // never sees a half-written file.
+    folio_citations::write_file_atomically(std::path::Path::new(&output_path), content.as_bytes())
+        .map_err(|e| e.to_string())?;
     Ok(content.len())
 }
 

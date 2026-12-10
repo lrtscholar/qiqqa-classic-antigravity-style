@@ -158,6 +158,8 @@ export async function renderPdfPageToCanvas(
     rotation?: number;
     textLayerHost?: HTMLElement | null;
     ocrOverride?: OcrPageData | null;
+    /** Leave the PDF's own annotations off the page (print draws its own versions). */
+    withoutAnnotations?: boolean;
   } = {}
 ): Promise<{ width: number; height: number; pageNumber: number; textItemCount: number }> {
   const prevTask = activeCanvasRenderTasks.get(canvas);
@@ -189,7 +191,12 @@ export async function renderPdfPageToCanvas(
   if (ctx) {
     ctx.save();
     ctx.scale(dpr, dpr);
-    const renderTask = page.render({ canvas, canvasContext: ctx, viewport });
+    const renderTask = page.render({
+      canvas,
+      canvasContext: ctx,
+      viewport,
+      ...(opts.withoutAnnotations ? { annotationMode: pdfjsLib.AnnotationMode.DISABLE } : {}),
+    });
     activeCanvasRenderTasks.set(canvas, renderTask);
     try {
       await renderTask.promise;

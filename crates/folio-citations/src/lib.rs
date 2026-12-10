@@ -12,10 +12,13 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+mod atomic_write;
 mod bibtex;
+mod csl_case;
 mod csl_engine;
 mod csl_export;
 mod csl_locale_en_us;
+mod csl_punct;
 mod csl_rich_text;
 mod csl_sources;
 mod feed_fetch;
@@ -35,6 +38,7 @@ mod online;
 mod sources;
 mod styles;
 
+pub use atomic_write::write_file_atomically;
 pub use bibtex::*;
 pub use csl_engine::*;
 pub use csl_export::*;
