@@ -1,6 +1,8 @@
 // Classic Qiqqa Library tab: wires the library screen to import, edit, tag, export and sync actions.
 
 import { getSelectedDoc, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
+import { openBibliographyForDocs, openManuscriptScanNow } from './main_cite';
+import { desktopStep, isTauriRuntime } from './bridge';
 import { shell } from './app_shell';
 import { handleImportBibRis, openIdentifierLookupNow } from './main_actions';
 import { applyMergeNow, deleteDocsNow, exportRenamedFilesNow, removeDocTags } from './main_library_actions';
@@ -121,6 +123,8 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     onOpenSynthesisMatrix: () => shell.openToolMdiTab('matrix', 'Synthesis Matrix', 'matrix'),
     onOpenDiscourseLedger: () => shell.openToolMdiTab('discourse', 'Discourse QCE Ledger', 'discourse'),
     onOpenBibLinter: () => shell.openBibtexLinterNow(),
+    onCreateBibliography: (docs, label) => openBibliographyForDocs(docs, label),
+    onScanManuscript: () => openManuscriptScanNow(),
     onOpenJournalsTab: () => shell.openToolMdiTab('journals', 'ABDC & Nature/Science Pool', 'journal'),
     onOpenShelf3dTab: () => shell.openShelf3dSuiteNow('shelf3d'),
     onOpenCpuAiTab: () => shell.openCpuAiLabNow(),

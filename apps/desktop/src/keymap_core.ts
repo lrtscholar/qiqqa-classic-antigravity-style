@@ -23,7 +23,9 @@ export type ShortcutActionId =
   | 'saveNamedLayout'
   | 'clipAdd'
   | 'clipPicker'
-  | 'clipPane';
+  | 'clipPane'
+  | 'quickCopyBibliography'
+  | 'quickCopyCitation';
 
 export type KeymapPresetId = 'classic' | 'vim' | 'obsidian' | 'zotero';
 
@@ -48,6 +50,8 @@ export const SHORTCUT_ACTIONS: ShortcutActionMeta[] = [
   { id: 'clipAdd', label: 'Add selection to Clipboard Stack', group: 'Writing & Backup' },
   { id: 'clipPicker', label: 'Paste from Clipboard Stack (picker)', group: 'Writing & Backup' },
   { id: 'clipPane', label: 'Open Clipboard Stack pane', group: 'Writing & Backup' },
+  { id: 'quickCopyBibliography', label: 'Quick Copy: bibliography of selected papers', group: 'Writing & Backup' },
+  { id: 'quickCopyCitation', label: 'Quick Copy: citation of selected papers', group: 'Writing & Backup' },
   { id: 'submissionDesk', label: 'Submission Desk', group: 'Writing & Backup' },
   { id: 'unifiedVault', label: 'Unified vault & backup', group: 'Writing & Backup' },
   { id: 'preset1', label: 'Workspace preset 1 · Balanced', group: 'Workspace' },
@@ -81,6 +85,8 @@ const CLASSIC: Keymap = {
   clipAdd: ['Ctrl+Shift+C'],
   clipPicker: ['Ctrl+Shift+V'],
   clipPane: ['Ctrl+Alt+V'],
+  quickCopyBibliography: ['Ctrl+Alt+Shift+C'],
+  quickCopyCitation: ['Ctrl+Alt+Shift+A'],
 };
 
 export const KEYMAP_PRESETS: Record<KeymapPresetId, { label: string; description: string; keymap: Keymap }> = {
@@ -113,10 +119,15 @@ export const KEYMAP_PRESETS: Record<KeymapPresetId, { label: string; description
   },
   zotero: {
     label: 'Zotero',
-    description: 'Ctrl+Shift+A add citation, Ctrl+Shift+L library, Ctrl+Shift+N new note.',
+    description:
+      'Ctrl+Shift+C copies a bibliography and Ctrl+Shift+A a citation of the selected papers (Quick Copy), Ctrl+Shift+Z PopupInCite, Ctrl+Alt+C adds a selection to the Clipboard Stack, Ctrl+Shift+L library, Ctrl+Shift+N new note.',
     keymap: {
       ...CLASSIC,
-      popupInCite: ['Ctrl+Shift+A', 'Ctrl+Shift+Z'],
+      // Zotero's own Quick Copy keys; the Clipboard Stack's add moves to Ctrl+Alt+C.
+      quickCopyBibliography: ['Ctrl+Shift+C', 'Ctrl+Alt+Shift+C'],
+      quickCopyCitation: ['Ctrl+Shift+A', 'Ctrl+Alt+Shift+A'],
+      clipAdd: ['Ctrl+Alt+C'],
+      popupInCite: ['Ctrl+Shift+Z'],
       library: ['Ctrl+Shift+L', 'Alt+L'],
       quickCapture: ['Ctrl+Shift+N', 'Alt+N'],
     },

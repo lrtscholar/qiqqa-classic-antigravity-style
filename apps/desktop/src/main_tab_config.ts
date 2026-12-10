@@ -7,6 +7,7 @@ import { renderQiqqaConfigurationView } from './qiqqa_incite_sniffer_config';
 import { checkModelPacks, fetchModelPackDiagnostics } from './settings';
 import { copyTextReporting } from './copy_text';
 import { plainPrefixFor } from './connector_proxies';
+import { mountCiteSettings } from './main_cite';
 
 export function renderQiqqaConfigTab(container: HTMLElement) {
   renderQiqqaConfigurationView(container, {
@@ -140,6 +141,7 @@ export function renderQiqqaConfigTab(container: HTMLElement) {
       shell.renderWorkspace();
     },
     onOpenAppearanceDrawer: () => shell.openQuickAppearanceDrawerNow(),
+    onMountCiteSettings: (host) => mountCiteSettings(host),
     onToast: setToast,
   });
 }

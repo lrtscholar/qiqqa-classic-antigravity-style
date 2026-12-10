@@ -157,13 +157,21 @@ export function openCitekeyPatternNow(ctx: QiqqaLibraryCtx, docs: DocRecord[]) {
     docs,
     getExtra: ctx.getExtra,
     otherKeys: ctx.allDocs.filter((d) => !ids.has(d.id)).map((d) => d.citekey),
-    onApply: (result) => {
+    onApply: (result, _pattern, pin) => {
       for (const { doc, value } of result) {
         doc.citekey = value;
+        if (pin) ctx.getExtra(doc).citekeyPinned = true;
         ctx.onMutateDoc(doc);
       }
-      ctx.onToast(`Gave ${result.length} paper${result.length === 1 ? '' : 's'} a new citekey.`);
+      ctx.onToast(`Gave ${result.length} paper${result.length === 1 ? '' : 's'} a new citekey${pin ? ' and pinned it' : ''}.`);
       ctx.onRerender();
+    },
+    onSetPinned: (list, pinned) => {
+      for (const doc of list) {
+        ctx.getExtra(doc).citekeyPinned = pinned || undefined;
+        ctx.onMutateDoc(doc);
+      }
+      ctx.onToast(`${pinned ? 'Pinned' : 'Unpinned'} ${list.length} citekey${list.length === 1 ? '' : 's'}.`);
     },
   });
 }

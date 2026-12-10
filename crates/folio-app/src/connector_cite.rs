@@ -1,0 +1,559 @@
+//! Pull export and cite-as-you-write (CAYW) routes on the local connector (`127.0.0.1:23119`).
+//!
+//! ```text
+//! GET /folio/export?format=bibtex|biblatex|csljson|ris[&collection=<smart collection id or name>][&tag=<tag>]
+//! GET /folio/cayw?format=pandoc|latex|biblatex|natbib|typst|mmd|scannable-cite[&brackets=1][&command=citep][&probe=1][&clipboard=1]
+//! ```
+//!
+//! Both need the connector token, sent as `X-Folio-Token` or as `?token=`. The library lives in
+//! the app's window, so the desktop shell registers a responder ([`set_cite_responder`]) that
+//! asks the window and waits for its answer; each request is answered on its own thread so a
+//! picker left open does not hold up browser captures.
+
+use std::io::Write;
+use std::sync::{Arc, RwLock};
+
+use serde::{Deserialize, Serialize};
+
+/// Export formats served by `/folio/export`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CiteExportFormat {
+    Bibtex,
+    Biblatex,
+    Csljson,
+    Ris,
+}
+
+impl CiteExportFormat {
+    fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "bibtex" | "bib" => Some(Self::Bibtex),
+            "biblatex" => Some(Self::Biblatex),
+            "csljson" | "csl-json" | "json" => Some(Self::Csljson),
+            "ris" => Some(Self::Ris),
+            _ => None,
+        }
+    }
+}
+
+/// Citation formats served by `/folio/cayw`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CaywFormat {
+    Pandoc,
+    Latex,
+    Biblatex,
+    Natbib,
+    Typst,
+    Mmd,
+    ScannableCite,
+}
+
+impl CaywFormat {
+    fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "pandoc" | "" => Some(Self::Pandoc),
+            "latex" => Some(Self::Latex),
+            "biblatex" => Some(Self::Biblatex),
+            "natbib" => Some(Self::Natbib),
+            "typst" => Some(Self::Typst),
+            "mmd" | "multimarkdown" => Some(Self::Mmd),
+            "scannable-cite" | "scannablecite" => Some(Self::ScannableCite),
+            _ => None,
+        }
+    }
+}
+
+/// A request the window answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CiteRequest {
+    #[serde(rename_all = "camelCase")]
+    Export {
+        format: CiteExportFormat,
+        /// Smart collection id or name; `None` exports the whole library.
+        collection: Option<String>,
+        tag: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Cayw {
+        format: CaywFormat,
+        /// Pandoc: wrap in `[...]` (default on).
+        brackets: bool,
+        /// LaTeX command name such as `cite`, `citep`, `autocite` (letters and `*` only).
+        command: Option<String>,
+        /// Also put the result on the clipboard.
+        clipboard: bool,
+    },
+}
+
+/// The window's answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CiteReply {
+    pub status: u16,
+    pub content_type: String,
+    pub body: String,
+}
+
+impl CiteReply {
+    pub fn text(status: u16, body: impl Into<String>) -> Self {
+        Self {
+            status,
+            content_type: "text/plain; charset=utf-8".into(),
+            body: body.into(),
+        }
+    }
+}
+
+type Responder = Arc<dyn Fn(CiteRequest) -> CiteReply + Send + Sync>;
+
+static RESPONDER: RwLock<Option<Responder>> = RwLock::new(None);
+
+/// Registers the function that answers export and CAYW requests (the desktop shell's bridge to
+/// the window). Replaces any earlier responder.
+pub fn set_cite_responder(f: impl Fn(CiteRequest) -> CiteReply + Send + Sync + 'static) {
+    if let Ok(mut slot) = RESPONDER.write() {
+        *slot = Some(Arc::new(f));
+    }
+}
+
+/// Removes the responder (used by tests and on shutdown).
+pub fn clear_cite_responder() {
+    if let Ok(mut slot) = RESPONDER.write() {
+        *slot = None;
+    }
+}
+
+fn current_responder() -> Option<Responder> {
+    RESPONDER.read().ok().and_then(|g| g.clone())
+}
+
+/// Decodes `%XX` escapes and `+` in a query component.
+pub fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok();
+                match hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                    Some(b) => {
+                        out.push(b);
+                        i += 2;
+                    }
+                    None => out.push(b'%'),
+                }
+            }
+            b => out.push(b),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Splits a request target into its path and decoded query pairs.
+pub fn split_target(target: &str) -> (&str, Vec<(String, String)>) {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let pairs = query
+        .split('&')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let (k, v) = p.split_once('=').unwrap_or((p, ""));
+            (percent_decode(k), percent_decode(v))
+        })
+        .collect();
+    (path, pairs)
+}
+
+fn flag(pairs: &[(String, String)], key: &str, default: bool) -> bool {
+    match pairs.iter().find(|(k, _)| k == key) {
+        None => default,
+        Some((_, v)) => !matches!(
+            v.to_ascii_lowercase().as_str(),
+            "0" | "false" | "no" | "off"
+        ),
+    }
+}
+
+fn param<'a>(pairs: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    pairs
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.trim())
+        .filter(|v| !v.is_empty())
+}
+
+/// What a `/folio/...` route asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CiteRoute {
+    /// `cayw?probe=1`: answers `ready` without opening the picker.
+    Probe,
+    Request(CiteRequest),
+}
+
+/// Parses a `/folio/...` route. `None` when the path is not one of ours; `Some(Err)` for a bad
+/// request (status line and message).
+pub fn parse_cite_route(
+    method: &str,
+    target: &str,
+) -> Option<Result<CiteRoute, (&'static str, String)>> {
+    let (path, pairs) = split_target(target);
+    let path = path.trim_end_matches('/');
+    if path != "/folio/export" && path != "/folio/cayw" {
+        return None;
+    }
+    if method != "GET" {
+        return Some(Err((
+            "405 Method Not Allowed",
+            "Use GET for this address".into(),
+        )));
+    }
+    if path == "/folio/export" {
+        let fmt = param(&pairs, "format").unwrap_or("bibtex");
+        let Some(format) = CiteExportFormat::parse(fmt) else {
+            return Some(Err((
+                "400 Bad Request",
+                format!("Unknown format \"{fmt}\": use bibtex, biblatex, csljson or ris"),
+            )));
+        };
+        return Some(Ok(CiteRoute::Request(CiteRequest::Export {
+            format,
+            collection: param(&pairs, "collection").map(str::to_string),
+            tag: param(&pairs, "tag").map(str::to_string),
+        })));
+    }
+    if flag(&pairs, "probe", false) {
+        return Some(Ok(CiteRoute::Probe));
+    }
+    let fmt = param(&pairs, "format").unwrap_or("pandoc");
+    let Some(format) = CaywFormat::parse(fmt) else {
+        return Some(Err((
+            "400 Bad Request",
+            format!(
+                "Unknown format \"{fmt}\": use pandoc, latex, biblatex, natbib, typst, mmd or scannable-cite"
+            ),
+        )));
+    };
+    let command = param(&pairs, "command").map(str::to_string);
+    if let Some(c) = &command
+        && (c.len() > 32 || !c.chars().all(|ch| ch.is_ascii_alphabetic() || ch == '*'))
+    {
+        return Some(Err((
+            "400 Bad Request",
+            "The command may hold only letters and *".into(),
+        )));
+    }
+    Some(Ok(CiteRoute::Request(CiteRequest::Cayw {
+        format,
+        brackets: flag(&pairs, "brackets", true),
+        command,
+        clipboard: flag(&pairs, "clipboard", false),
+    })))
+}
+
+/// The token sent as `?token=`, if any.
+pub fn query_token(target: &str) -> Option<String> {
+    let (_, pairs) = split_target(target);
+    param(&pairs, "token").map(str::to_string)
+}
+
+fn same_secret(given: &str, expected: &str) -> bool {
+    let (a, b) = (given.as_bytes(), expected.as_bytes());
+    if a.len() != b.len() || b.is_empty() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+fn status_line(code: u16) -> &'static str {
+    match code {
+        200 => "200 OK",
+        204 => "204 No Content",
+        400 => "400 Bad Request",
+        401 => "401 Unauthorized",
+        404 => "404 Not Found",
+        409 => "409 Conflict",
+        503 => "503 Service Unavailable",
+        504 => "504 Gateway Timeout",
+        _ => "500 Internal Server Error",
+    }
+}
+
+fn write_reply(
+    stream: &mut impl Write,
+    status: &str,
+    cors: &str,
+    content_type: &str,
+    body: &str,
+) -> std::io::Result<()> {
+    let resp = format!(
+        "HTTP/1.1 {status}\r\n{cors}Content-Type: {content_type}\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(resp.as_bytes())?;
+    stream.flush()
+}
+
+/// Answers one `/folio/...` request on `stream` (already checked for Origin and Host by the
+/// connector). Returns the reply that was sent.
+pub fn answer_cite_route(
+    stream: &mut impl Write,
+    route: Result<CiteRoute, (&'static str, String)>,
+    token_ok: bool,
+    cors: &str,
+) -> std::io::Result<CiteReply> {
+    let plain = "text/plain; charset=utf-8";
+    let route = match route {
+        Ok(r) => r,
+        Err((status, msg)) => {
+            write_reply(stream, status, cors, plain, &msg)?;
+            return Ok(CiteReply::text(400, msg));
+        }
+    };
+    if !token_ok {
+        let msg = "Unauthorized: send the connector token from Folio Studio Settings as X-Folio-Token or ?token=";
+        write_reply(stream, "401 Unauthorized", cors, plain, msg)?;
+        return Ok(CiteReply::text(401, msg));
+    }
+    let Some(responder) = current_responder() else {
+        let msg = "Folio Studio is starting; try again in a moment";
+        write_reply(stream, "503 Service Unavailable", cors, plain, msg)?;
+        return Ok(CiteReply::text(503, msg));
+    };
+    let reply = match route {
+        CiteRoute::Probe => CiteReply::text(200, "ready"),
+        CiteRoute::Request(req) => responder(req),
+    };
+    write_reply(
+        stream,
+        status_line(reply.status),
+        cors,
+        &reply.content_type,
+        &reply.body,
+    )?;
+    Ok(reply)
+}
+
+/// Hook for the connector: when `target` is a `/folio/...` route, answers it on its own thread
+/// (a CAYW picker can stay open for minutes) and returns `true`.
+pub fn try_spawn_cite_route(
+    stream: &std::net::TcpStream,
+    method: &str,
+    target: &str,
+    header_token: Option<&str>,
+    expected_token: &str,
+    cors: &str,
+) -> std::io::Result<bool> {
+    let Some(route) = parse_cite_route(method, target) else {
+        return Ok(false);
+    };
+    let given = header_token
+        .map(str::to_string)
+        .or_else(|| query_token(target));
+    let token_ok = given.is_some_and(|t| same_secret(&t, expected_token));
+    let mut owned = stream.try_clone()?;
+    // The picker may take a while; the reply must still be written once the user is done.
+    owned.set_write_timeout(Some(std::time::Duration::from_secs(10)))?;
+    let cors = cors.to_string();
+    std::thread::Builder::new()
+        .name("folio-cite-route".into())
+        .spawn(move || {
+            let _ = answer_cite_route(&mut owned, route, token_ok, &cors);
+            let _ = owned.shutdown(std::net::Shutdown::Write);
+        })?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    // The responder is process-wide; tests that set it run one at a time.
+    static LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn parses_export_routes() {
+        assert_eq!(
+            parse_cite_route("GET", "/folio/export?format=csljson&collection=My%20Thesis"),
+            Some(Ok(CiteRoute::Request(CiteRequest::Export {
+                format: CiteExportFormat::Csljson,
+                collection: Some("My Thesis".into()),
+                tag: None,
+            })))
+        );
+        assert_eq!(
+            parse_cite_route("GET", "/folio/export/"),
+            Some(Ok(CiteRoute::Request(CiteRequest::Export {
+                format: CiteExportFormat::Bibtex,
+                collection: None,
+                tag: None,
+            })))
+        );
+        assert!(matches!(
+            parse_cite_route("GET", "/folio/export?format=docx"),
+            Some(Err(("400 Bad Request", _)))
+        ));
+        assert!(matches!(
+            parse_cite_route("POST", "/folio/export"),
+            Some(Err(("405 Method Not Allowed", _)))
+        ));
+        assert_eq!(parse_cite_route("GET", "/connector/ping"), None);
+        assert_eq!(parse_cite_route("GET", "/folio/exports"), None);
+    }
+
+    #[test]
+    fn parses_cayw_routes() {
+        assert_eq!(
+            parse_cite_route("GET", "/folio/cayw?probe=true"),
+            Some(Ok(CiteRoute::Probe))
+        );
+        assert_eq!(
+            parse_cite_route("GET", "/folio/cayw?format=latex&command=citep&clipboard=1"),
+            Some(Ok(CiteRoute::Request(CiteRequest::Cayw {
+                format: CaywFormat::Latex,
+                brackets: true,
+                command: Some("citep".into()),
+                clipboard: true,
+            })))
+        );
+        assert_eq!(
+            parse_cite_route("GET", "/folio/cayw?format=pandoc&brackets=0"),
+            Some(Ok(CiteRoute::Request(CiteRequest::Cayw {
+                format: CaywFormat::Pandoc,
+                brackets: false,
+                command: None,
+                clipboard: false,
+            })))
+        );
+        assert!(matches!(
+            parse_cite_route("GET", "/folio/cayw?format=latex&command=cite%7D%5Cinput"),
+            Some(Err(("400 Bad Request", _)))
+        ));
+        assert!(matches!(
+            parse_cite_route("GET", "/folio/cayw?format=word"),
+            Some(Err(("400 Bad Request", _)))
+        ));
+    }
+
+    #[test]
+    fn decodes_queries_and_tokens() {
+        assert_eq!(percent_decode("a%20b+c%2"), "a b c%2");
+        assert_eq!(percent_decode("%E2%80%93"), "–");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(
+            query_token("/folio/cayw?token=abc&format=typst").as_deref(),
+            Some("abc")
+        );
+        assert_eq!(query_token("/folio/cayw"), None);
+        assert!(same_secret("abc", "abc"));
+        assert!(!same_secret("abd", "abc"));
+        assert!(!same_secret("", ""));
+    }
+
+    #[test]
+    fn answers_need_the_token_and_the_responder() {
+        let _g = LOCK.lock().unwrap();
+        clear_cite_responder();
+        let route = || parse_cite_route("GET", "/folio/cayw?format=typst").unwrap();
+
+        let mut out = Vec::new();
+        let r = answer_cite_route(&mut out, route(), false, "").unwrap();
+        assert_eq!(r.status, 401);
+        assert!(String::from_utf8_lossy(&out).starts_with("HTTP/1.1 401 Unauthorized"));
+
+        let mut out = Vec::new();
+        assert_eq!(
+            answer_cite_route(&mut out, route(), true, "")
+                .unwrap()
+                .status,
+            503
+        );
+
+        set_cite_responder(|req| match req {
+            CiteRequest::Cayw {
+                format: CaywFormat::Typst,
+                ..
+            } => CiteReply::text(200, "@smith2020"),
+            CiteRequest::Export { format, .. } => CiteReply {
+                status: 200,
+                content_type: "application/json".into(),
+                body: format!("{format:?}"),
+            },
+            _ => CiteReply::text(400, "no"),
+        });
+        let mut out = Vec::new();
+        let r = answer_cite_route(&mut out, route(), true, "Vary: Origin\r\n").unwrap();
+        assert_eq!(r.body, "@smith2020");
+        let text = String::from_utf8_lossy(&out).into_owned();
+        assert!(
+            text.starts_with("HTTP/1.1 200 OK\r\nVary: Origin\r\n"),
+            "{text}"
+        );
+        assert!(text.ends_with("\r\n\r\n@smith2020"));
+        assert!(text.contains("Content-Length: 10\r\n"));
+
+        let mut out = Vec::new();
+        let probe = parse_cite_route("GET", "/folio/cayw?probe=1").unwrap();
+        assert_eq!(
+            answer_cite_route(&mut out, probe, true, "").unwrap().body,
+            "ready"
+        );
+
+        let mut out = Vec::new();
+        let bad = parse_cite_route("GET", "/folio/export?format=x").unwrap();
+        assert_eq!(
+            answer_cite_route(&mut out, bad, true, "").unwrap().status,
+            400
+        );
+        clear_cite_responder();
+    }
+
+    #[test]
+    fn serves_over_tcp_on_its_own_thread() {
+        use std::io::Read;
+        let _g = LOCK.lock().unwrap();
+        set_cite_responder(|req| match req {
+            CiteRequest::Export { tag, .. } => {
+                CiteReply::text(200, format!("tag={}", tag.unwrap_or_default()))
+            }
+            _ => CiteReply::text(400, "no"),
+        });
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::thread::spawn(move || {
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            s.write_all(b"GET /folio/export?tag=ml&token=t0k HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                .unwrap();
+            let mut buf = String::new();
+            s.read_to_string(&mut buf).unwrap();
+            buf
+        });
+        let (stream, _) = listener.accept().unwrap();
+        let mut head = [0u8; 256];
+        let n = (&stream).read(&mut head).unwrap();
+        let line = String::from_utf8_lossy(&head[..n]).into_owned();
+        let target = line.split_whitespace().nth(1).unwrap().to_string();
+        assert!(try_spawn_cite_route(&stream, "GET", &target, None, "t0k", "").unwrap());
+        drop(stream);
+        let resp = client.join().unwrap();
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "{resp}");
+        assert!(resp.ends_with("tag=ml"));
+        assert!(
+            !try_spawn_cite_route(
+                &std::net::TcpStream::connect(addr).unwrap_or_else(|_| panic!()),
+                "GET",
+                "/connector/ping",
+                None,
+                "t0k",
+                ""
+            )
+            .unwrap()
+        );
+        clear_cite_responder();
+    }
+}

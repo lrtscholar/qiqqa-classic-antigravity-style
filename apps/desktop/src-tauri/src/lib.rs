@@ -5,6 +5,7 @@
 //! Sioyek Portals (`WebviewWindowBuilder`), and zero-copy `studio-pdf://` streaming.
 
 mod cmd_collections;
+mod cmd_cite;
 mod cmd_connector;
 mod cmd_files;
 mod cmd_library;
@@ -183,6 +184,9 @@ pub fn run() {
                 lan_pairing_code: Mutex::new(String::new()),
             });
 
+            // /folio/export and /folio/cayw on the connector ask this window for their answers.
+            cmd_cite::install_cite_bridge(app.handle().clone());
+
             // Background Daemon #1: Auto-spawn localhost Browser Capture Connector (127.0.0.1:23119)
             {
                 let eng = Arc::clone(&shared_engine);
@@ -247,6 +251,14 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             cmd_studio::save_studio_suite_snapshot,
             cmd_online::fetch_open_scholarly_text,
+            cmd_cite::csl_inspect_style,
+            cmd_cite::csl_inspect_locale,
+            cmd_cite::csl_fetch_source,
+            cmd_cite::render_csl_items,
+            cmd_cite::csl_store_list,
+            cmd_cite::csl_store_save,
+            cmd_cite::csl_store_remove,
+            cmd_cite::resolve_cite_request,
             cmd_online::attach_open_access_pdf,
             cmd_studio::load_studio_suite_snapshot,
             cmd_studio::list_suite_backups,

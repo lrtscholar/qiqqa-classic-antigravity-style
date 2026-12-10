@@ -8,6 +8,7 @@
 // - Right CollapsibleRegion (300px): DocumentMetadataControlsPanel (Properties | Annotations | Preview)
 //   OR MultipleDocumentsSelectedPanel when 2+ documents are checked!
 import { DOC_IDS_MIME } from './drag_mime';
+import { quickCopyDragData, warmQuickCopyDrag } from './quick_copy_drag';
 import type { DocRecord, ExpeditionThemeDto, GroundedExcerptDto, LibraryRecord } from './bridge';
 import {
   loadSmartCollections,
@@ -108,6 +109,10 @@ export interface QiqqaLibraryCtx {
   onOpenSynthesisMatrix?: () => void;
   onOpenDiscourseLedger?: () => void;
   onOpenBibLinter?: () => void;
+  /** Create Bibliography dialog for these papers (label describes them). */
+  onCreateBibliography?: (docs: DocRecord[], label: string) => void;
+  /** Scan a LaTeX .aux / .tex or Markdown manuscript for citekeys. */
+  onScanManuscript?: () => void;
   onOpenJournalsTab?: () => void;
   onOpenShelf3dTab?: () => void;
   onOpenCpuAiTab?: () => void;
@@ -563,13 +568,18 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     // Rows drag onto a canvas board, a note or any drop target that reads DOC_IDS_MIME; a checked
     // row carries every checked document.
     rowEl.draggable = true;
+    const dragIds = () => (checkedSet.has(id) && f.checkedDocIds.length > 1 ? [...f.checkedDocIds] : [id]);
+    // Formatting runs ahead of the drag so a drop into a word processor gets the bibliography.
+    rowEl.addEventListener('pointerdown', () => warmQuickCopyDrag(dragIds()));
     rowEl.addEventListener('dragstart', (ev) => {
       if (!ev.dataTransfer) return;
       removeHoverPopup();
-      const ids = checkedSet.has(id) && f.checkedDocIds.length > 1 ? [...f.checkedDocIds] : [id];
+      const ids = dragIds();
       const keys = ids.map((x) => ctx.allDocs.find((d) => d.id === x)).filter((d) => d !== undefined).map((d) => `[[@${d.citekey || d.id}]]`);
       ev.dataTransfer.setData(DOC_IDS_MIME, JSON.stringify(ids));
       ev.dataTransfer.setData('text/plain', keys.join(' '));
+      const formatted = quickCopyDragData(ids);
+      if (formatted) ev.dataTransfer.setData('text/html', formatted.html);
       ev.dataTransfer.effectAllowed = 'copy';
     });
     rowEl.addEventListener('contextmenu', (ev) => {

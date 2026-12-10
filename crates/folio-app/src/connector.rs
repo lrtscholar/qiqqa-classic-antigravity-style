@@ -464,6 +464,18 @@ pub fn serve_connector_request<B: ConnectorBackend + ?Sized>(
         return Ok(());
     }
 
+    // Pull export and cite-as-you-write (`/folio/...`), answered on their own thread.
+    if crate::connector_cite::try_spawn_cite_route(
+        &stream,
+        &method,
+        &path,
+        token.as_deref(),
+        &settings.token,
+        &cors,
+    )? {
+        return Ok(empty);
+    }
+
     let token_ok = token
         .as_deref()
         .is_some_and(|t| tokens_match(t, &settings.token));

@@ -85,6 +85,8 @@ export interface DocExtraUserMeta {
   /** Optional Deep OCR (local PaddleOCR-VL) Markdown per page; separate from the Tesseract text layer. */
   deepOcrPages?: Record<number, PersistedDeepOcrPage>;
   customBibFields?: { key: string; value: string }[];
+  /** Better BibTeX-style pinned citekey: pattern runs and clash fixes never change it. */
+  citekeyPinned?: boolean;
 }
 
 export function ensureDocExtraNormalized(ex: DocExtraUserMeta): DocExtraUserMeta {

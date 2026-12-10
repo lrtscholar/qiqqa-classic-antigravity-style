@@ -58,7 +58,19 @@ test('every preset is conflict-free and keeps F1 / Shift+F1', () => {
 test('presets switch palette chords (Obsidian Ctrl+P, Vim :)', () => {
   assert.equal(matchShortcut(resolveKeymap('obsidian'), 'Ctrl+P'), 'palette');
   assert.equal(matchShortcut(resolveKeymap('vim'), ':'), 'palette');
-  assert.equal(matchShortcut(resolveKeymap('zotero'), 'Ctrl+Shift+A'), 'popupInCite');
+  assert.equal(matchShortcut(resolveKeymap('zotero'), 'Ctrl+Shift+Z'), 'popupInCite');
+});
+
+test('Zotero preset uses Zotero Quick Copy keys without clashing with the Clipboard Stack', () => {
+  const z = resolveKeymap('zotero');
+  assert.equal(matchShortcut(z, 'Ctrl+Shift+C'), 'quickCopyBibliography');
+  assert.equal(matchShortcut(z, 'Ctrl+Shift+A'), 'quickCopyCitation');
+  assert.equal(matchShortcut(z, 'Ctrl+Alt+C'), 'clipAdd');
+  assert.equal(matchShortcut(resolveKeymap('classic'), 'Ctrl+Shift+C'), 'clipAdd');
+  assert.equal(matchShortcut(resolveKeymap('classic'), 'Ctrl+Alt+Shift+C'), 'quickCopyBibliography');
+  for (const id of Object.keys(KEYMAP_PRESETS) as (keyof typeof KEYMAP_PRESETS)[]) {
+    assert.deepEqual(findKeymapConflicts(resolveKeymap(id)), [], id);
+  }
 });
 
 test('conflict detection flags duplicates and reserved editing chords', () => {
