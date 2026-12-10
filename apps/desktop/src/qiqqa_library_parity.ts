@@ -107,7 +107,7 @@ export function wireLibraryParityFeatures(opts: {
       ctx.onToast('Check two or more copies of the same paper to merge them.');
       return;
     }
-    openDuplicateMergeDialog({
+    void openDuplicateMergeDialog({
       docs,
       getExtra: ctx.getExtra,
       onMerge: (plan, others) => {

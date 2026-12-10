@@ -333,7 +333,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         (primaryId, dupId) => {
           const docs = [primaryId, dupId].map((id) => state.docs.find((d) => d.id === id)).filter((d): d is DocRecord => !!d);
           if (docs.length < 2) return;
-          openDuplicateMergeDialog({ docs, getExtra: getDocExtra, onMerge: (plan, others) => void applyMergeNow(plan, others) });
+          void openDuplicateMergeDialog({ docs, getExtra: getDocExtra, onMerge: (plan, others) => void applyMergeNow(plan, others) });
         },
         (primaryId, dupId) => {
           if (markNotDuplicates([primaryId, dupId]) || isNotDuplicatePair(primaryId, dupId)) {

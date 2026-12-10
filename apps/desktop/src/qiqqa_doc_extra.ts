@@ -159,3 +159,13 @@ export function formatDocBibtex(doc: DocRecord, extra: DocExtraUserMeta): string
   lines.push('}');
   return lines.join('\n');
 }
+
+/**
+ * The item pane's item-type edit: the type is saved like every other field (it can be part of
+ * file names), and the BibTeX is rebuilt from the fields.
+ */
+export function applyItemTypeEdit(doc: DocRecord, extra: DocExtraUserMeta, bibType: string, save: (doc: DocRecord) => void): void {
+  extra.bibType = bibType;
+  extra.rawBibtexOverride = undefined;
+  save(doc);
+}

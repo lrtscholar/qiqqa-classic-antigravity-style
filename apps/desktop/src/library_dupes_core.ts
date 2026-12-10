@@ -104,12 +104,22 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   return true;
 }
 
+/**
+ * Whether two records hold the same file: compared by vault hash, else by the bytes in memory.
+ * 'unknown' when both have a file but it can't be compared yet (browser: a stored PDF that is not
+ * loaded); callers load the bytes first (ensureBrowserPdfBytes) and must not call that different.
+ */
+export function fileRelation(a: DocRecord, b: DocRecord): 'same' | 'different' | 'unknown' {
+  if (!hasFile(a) || !hasFile(b)) return 'different';
+  if (a.content_blake3 && b.content_blake3) return a.content_blake3 === b.content_blake3 ? 'same' : 'different';
+  if (a.localPdfBytes && b.localPdfBytes) return bytesEqual(a.localPdfBytes, b.localPdfBytes) ? 'same' : 'different';
+  if (a.doc_kind !== b.doc_kind) return 'different';
+  return 'unknown';
+}
+
 /** Same file on both records, so page anchors on one are valid on the other. */
 export function sameFile(a: DocRecord, b: DocRecord): boolean {
-  if (!hasFile(a) || !hasFile(b)) return false;
-  if (a.content_blake3 && b.content_blake3) return a.content_blake3 === b.content_blake3;
-  if (a.localPdfBytes && b.localPdfBytes) return bytesEqual(a.localPdfBytes, b.localPdfBytes);
-  return false;
+  return fileRelation(a, b) === 'same';
 }
 
 export function annotationCount(ex: DocExtraUserMeta): number {
@@ -144,6 +154,11 @@ export interface MergePlan {
   fileFromId: string | null;
   /** Copies whose own, different file is removed with them (annotations kept as text). */
   differentFileIds: string[];
+  /**
+   * Copies among `differentFileIds` whose file could not be compared (a stored PDF that could not
+   * be loaded). Not called a different file in the dialog; the browser merge leaves them out.
+   */
+  uncheckedFileIds: string[];
   /** Annotations that move across with their page positions. */
   annotationsMoved: number;
   /** Annotations on a different file, copied into the kept record's comments as text. */
@@ -180,13 +195,15 @@ export function planDuplicateMerge(
   let annotationsMoved = 0;
   let annotationsAsText = 0;
   const differentFileIds: string[] = [];
+  const uncheckedFileIds: string[] = [];
   for (const o of others) {
     const n = annotationCount(getExtra(o));
-    const follows = o.id === fileFromId || (!!fileHolder && sameFile(fileHolder, o)) || !hasFile(o);
-    if (follows) annotationsMoved += n;
+    const rel = fileHolder && o.id !== fileFromId && hasFile(o) ? fileRelation(fileHolder, o) : 'same';
+    if (rel === 'same') annotationsMoved += n;
     else {
       annotationsAsText += n;
       differentFileIds.push(o.id);
+      if (rel === 'unknown') uncheckedFileIds.push(o.id);
     }
   }
   return {
@@ -199,6 +216,7 @@ export function planDuplicateMerge(
     aliases,
     fileFromId,
     differentFileIds,
+    uncheckedFileIds,
     annotationsMoved,
     annotationsAsText,
     removeIds: others.map((o) => o.id),

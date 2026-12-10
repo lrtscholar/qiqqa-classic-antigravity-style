@@ -35,7 +35,7 @@ import {
 } from './theme_and_layout';
 import type { WorkspacePresetId } from './theme_and_layout';
 import { doiUrl } from './doi_url';
-import { scheduleRenameAfterEdit } from './file_rename_on_edit';
+import { savingWithRename } from './file_rename_on_edit';
 
 const DOCK_TAB_DEFAULTS: Record<
   Exclude<DockTabKind, 'start' | 'library' | 'reader'>,
@@ -167,10 +167,8 @@ export interface PersistDocOptions {
  * named from those details follow them.
  */
 export async function persistDocMutation(doc: DocRecord, addTags: string[] = [], opts: PersistDocOptions = {}): Promise<boolean> {
-  const ok = await persistDocMutationNow(doc, addTags, opts);
   // Files named from the item's details follow an edit of them (when that setting is on).
-  if (ok) scheduleRenameAfterEdit(doc);
-  return ok;
+  return savingWithRename(persistDocMutationNow)(doc, addTags, opts);
 }
 
 async function persistDocMutationNow(doc: DocRecord, addTags: string[], opts: PersistDocOptions): Promise<boolean> {

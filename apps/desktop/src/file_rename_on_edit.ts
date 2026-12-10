@@ -46,6 +46,19 @@ export function editRenameRows(doc: DocRecord, oldStem: string): RenameRow[] {
   });
 }
 
+/**
+ * Wraps the save of an item's details: after a save that worked, files named from those details
+ * follow them (see scheduleRenameAfterEdit). Every edit path (item pane, merge, lookup) saves
+ * through the wrapped function.
+ */
+export function savingWithRename<R extends unknown[]>(save: (doc: DocRecord, ...rest: R) => Promise<boolean>): (doc: DocRecord, ...rest: R) => Promise<boolean> {
+  return async (doc, ...rest) => {
+    const ok = await save(doc, ...rest);
+    if (ok) scheduleRenameAfterEdit(doc);
+    return ok;
+  };
+}
+
 /** Called after an item's details were saved. */
 export function scheduleRenameAfterEdit(doc: DocRecord): void {
   if (!attachmentHostReady() || !loadFileRenamePrefs().renameOnEdit) return;

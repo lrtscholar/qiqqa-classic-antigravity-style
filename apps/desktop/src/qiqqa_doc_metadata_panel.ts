@@ -5,7 +5,7 @@ import { html, setHtml } from './html_util';
 import { copyTextReporting } from './copy_text';
 import { renderDmPanelHtml } from './qiqqa_doc_metadata_html';
 import { wireDmPreviewTab } from './qiqqa_doc_metadata_preview';
-import { type DocExtraUserMeta, ensureDocExtraNormalized, formatDocBibtex } from './qiqqa_doc_extra';
+import { type DocExtraUserMeta, applyItemTypeEdit, ensureDocExtraNormalized, formatDocBibtex } from './qiqqa_doc_extra';
 import type { PdfHighlightItem } from './qiqqa_doc_extra';
 import { readLocal, saveLocal } from './local_store';
 import { openWebSearch, recordSearchQuery } from './web_search_links';
@@ -246,10 +246,7 @@ export function renderDocumentMetadataControlsPanel(
     cb.onMutateDoc(doc);
   });
   bindChange('#dm-bib-type', (v) => {
-    extra.bibType = v;
-    extra.rawBibtexOverride = undefined;
-    // Saved like every other field (the item type can be part of file names).
-    cb.onMutateDoc(doc);
+    applyItemTypeEdit(doc, extra, v, (d) => cb.onMutateDoc(d));
     rerender();
   });
   bindChange('#dm-bib-key', (v) => {
