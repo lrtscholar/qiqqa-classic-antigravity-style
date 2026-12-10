@@ -230,6 +230,32 @@ export function loadLocalJson<T>(
   return value;
 }
 
+/** Edits selected fields of the most recently saved object without replacing other tabs' data. */
+export function editSavedLocalRecord(
+  key: string,
+  what: string,
+  edit: (record: Record<string, unknown>) => boolean,
+  storage: StorageLike | null = defaultStorage(),
+): boolean {
+  if (!storage) {
+    notify(`Could not read the saved ${what}: this window has no local storage.`);
+    return false;
+  }
+  let value: Record<string, unknown> | null;
+  try {
+    const raw = storage.getItem(key);
+    if (raw === null) return true;
+    value = asRecord(JSON.parse(raw));
+  } catch {
+    value = null;
+  }
+  if (value === null) {
+    preserveUnreadable(key, what, storage);
+    return false;
+  }
+  return !edit(value) || saveLocalJson(key, value, what, storage);
+}
+
 /** Shape check helper for `loadLocalJson`: a plain object (not an array or null). */
 export function asRecord(v: unknown): Record<string, unknown> | null {
   return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;

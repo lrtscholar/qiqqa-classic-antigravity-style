@@ -11,7 +11,7 @@
 
 import { desktopStep, invokeDesktop } from './bridge';
 import { adoptNativeMarks } from './library_marks';
-import { loadLocalJson, saveLocalJson } from './local_store';
+import { asRecord, editSavedLocalRecord, loadLocalJson, saveLocalJson } from './local_store';
 import { newId } from './new_id';
 
 export interface LibraryCollection {
@@ -486,6 +486,27 @@ export async function setItemsRelated(docA: string, docB: string, present: boole
 export function forgetDocsLocally(docIds: string[]): boolean {
   if (backend.kind !== 'local' || !docIds.length) return true;
   const gone = new Set(docIds);
+  const removed = (id: unknown) => typeof id === 'string' && gone.has(id);
+  if (!editSavedLocalRecord(LOCAL_KEY, 'the collections', (model) => {
+    let changed = false;
+    const savedMembers = asRecord(model.members);
+    for (const [key, ids] of Object.entries(savedMembers ?? {})) {
+      if (!savedMembers || !Array.isArray(ids)) continue;
+      const kept = ids.filter((id) => !removed(id));
+      if (kept.length === ids.length) continue;
+      if (kept.length) savedMembers[key] = kept;
+      else delete savedMembers[key];
+      changed = true;
+    }
+    if (Array.isArray(model.relations)) {
+      const kept = model.relations.filter((pair) => !Array.isArray(pair) || !pair.some(removed));
+      if (kept.length !== model.relations.length) {
+        model.relations = kept;
+        changed = true;
+      }
+    }
+    return changed;
+  })) return false;
   const nextMembers = new Map(members);
   let removedMembership = false;
   for (const [id, docs] of members) {
@@ -494,8 +515,12 @@ export function forgetDocsLocally(docIds: string[]): boolean {
     removedMembership = true;
   }
   const nextRelations = new Set([...relations].filter((key) => !key.split('\u0000').some((docId) => gone.has(docId))));
-  if (!removedMembership && nextRelations.size === relations.size) return true;
-  return saveLocalModel({ members: nextMembers, relations: nextRelations });
+  if (removedMembership || nextRelations.size !== relations.size) {
+    members = nextMembers;
+    relations = nextRelations;
+    changed();
+  }
+  return true;
 }
 
 /** Trashed collections, most recently trashed first. */

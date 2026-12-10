@@ -74,9 +74,11 @@ export const manualViewState = { activeChapterId: 'ch1', filterQuery: '' };
 
 type StudioTheme = 'qiqqa' | 'parchment' | 'dark';
 
+export const DOC_EXTRAS_STORAGE_KEY = 'folio_qiqqa_doc_extra_v5';
+
 function loadSavedDocExtras(): Record<string, DocExtraUserMeta> {
   return loadLocalJson(
-    'folio_qiqqa_doc_extra_v5',
+    DOC_EXTRAS_STORAGE_KEY,
     'extra document details',
     (v) => asRecord(v) as Record<string, DocExtraUserMeta> | null,
     () => ({})

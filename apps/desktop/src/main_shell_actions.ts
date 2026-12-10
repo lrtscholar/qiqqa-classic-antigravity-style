@@ -1,6 +1,6 @@
 // Shell-level actions: BibTeX import, document extras, dock tab management, Crossref import, workspace presets and the command palette.
 import { saveBrowserLibraryNow } from './browser_library';
-import { setToast, state } from './app_state';
+import { DOC_EXTRAS_STORAGE_KEY, setToast, state } from './app_state';
 import { setBibDetailsLookup } from './bib_details';
 import { desktopStep, isTauriRuntime } from './bridge';
 import type { DocRecord } from './bridge';
@@ -151,11 +151,9 @@ export function getDocExtra(doc: DocRecord): DocExtraUserMeta {
   return ensureDocExtraNormalized(ex);
 }
 
-export function saveDocExtrasToStorage(extras = state.docExtras): boolean {
-  const saved = saveLocalJson('folio_qiqqa_doc_extra_v5', extras, 'the extra document details');
-  if (saved) state.docExtras = extras;
+export function saveDocExtrasToStorage() {
+  saveLocalJson(DOC_EXTRAS_STORAGE_KEY, state.docExtras, 'the extra document details');
   observeResearchGraph();
-  return saved;
 }
 
 /** How a save stores the record's BibTeX: `bibtexRaw` replaces the user's own override. */

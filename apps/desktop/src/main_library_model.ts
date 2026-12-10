@@ -2,7 +2,7 @@
 // the trash (move, restore, delete permanently, empty, auto-empty), the retraction check, item
 // data saves and tag toggles, and hands the library screen its LibraryModelActions.
 
-import { setToast, setToastAction, state } from './app_state';
+import { DOC_EXTRAS_STORAGE_KEY, setToast, setToastAction, state } from './app_state';
 import { shell } from './app_shell';
 import { desktopStep, isTauriRuntime, type DocRecord } from './bridge';
 import { applyItemToDoc, type CslItem } from './csl_item';
@@ -18,6 +18,8 @@ import { browserLibraryStatus, purgeBrowserLibraryTrash, restoreBrowserLibraryTr
 import { completeBrowserPurges, pendingBrowserPurges } from './browser_library_store';
 import { purgeBrowserAttachmentsOf } from './attachments_core';
 import { syncAttachmentIndex } from './main_attachments';
+import { editSavedLocalRecord } from './local_store';
+import { observeResearchGraph } from './research_bus';
 
 const native = () => isTauriRuntime() && state.usingNativeVaultDocs;
 
@@ -131,10 +133,16 @@ async function cleanPurgedPapers(ids?: readonly string[]): Promise<boolean> {
     if (!work.length) return true;
     const purged = work.map((item) => item.id);
     if (!forgetDocsLocally(purged)) failures.push('collection links');
-    if (purged.some((id) => Object.hasOwn(state.docExtras, id))) {
-      const extras = { ...state.docExtras };
-      for (const id of purged) delete extras[id];
-      if (!shell.saveDocExtrasToStorage(extras)) failures.push('annotations and extra details');
+    const savedExtras = editSavedLocalRecord(DOC_EXTRAS_STORAGE_KEY, 'the extra document details', (extras) => {
+      const found = purged.filter((id) => Object.hasOwn(extras, id));
+      for (const id of found) delete extras[id];
+      return found.length > 0;
+    });
+    if (savedExtras) {
+      for (const id of purged) delete state.docExtras[id];
+      observeResearchGraph();
+    } else {
+      failures.push('annotations and extra details');
     }
     try {
       await purgeBrowserAttachmentsOf(purged);

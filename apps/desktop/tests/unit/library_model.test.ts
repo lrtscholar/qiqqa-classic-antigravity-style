@@ -182,6 +182,34 @@ test('failed local collection writes leave the visible and persisted model intac
   assert.equal(await lc.addDocsToCollection(top.id, ['p3']), 1, 'filing succeeds on retry');
 });
 
+test('permanent document cleanup leaves newer saved collection data from another tab intact', async () => {
+  const key = 'folio_library_collections_v1';
+  const saved = storage.getItem(key);
+  try {
+    const first = col('c1', null);
+    const second = col('c2', null);
+    storage.setItem(key, JSON.stringify({
+      collections: [first], members: { c1: ['gone'] }, relations: [['gone', 'kept']],
+    }));
+    await lc.loadLibraryModel({ kind: 'local' });
+
+    storage.setItem(key, JSON.stringify({
+      collections: [first, second],
+      members: { c1: ['gone'], c2: ['gone', 'kept'] },
+      relations: [['gone', 'kept'], ['kept', 'unrelated']],
+    }));
+    assert.equal(lc.forgetDocsLocally(['gone']), true);
+    assert.deepEqual(JSON.parse(storage.getItem(key)!), {
+      collections: [first, second], members: { c2: ['kept'] }, relations: [['kept', 'unrelated']],
+    });
+    assert.deepEqual([...lc.docIdsInCollection('c1')], []);
+  } finally {
+    if (saved === null) storage.removeItem(key);
+    else storage.setItem(key, saved);
+    await lc.loadLibraryModel({ kind: 'local' });
+  }
+});
+
 test('automatic trash cleanup keeps a younger subcollection and its items', async () => {
   const key = 'folio_library_collections_v1';
   const saved = storage.getItem(key);

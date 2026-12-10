@@ -153,6 +153,7 @@ test('browser permanent deletion keeps Trash intact when IndexedDB fails and ret
     rearmNextCleanup(): void;
     setPaperTrashed(trashed: boolean): Promise<void>;
     readPurgeState(): Promise<boolean[]>;
+    readSavedDetails(title: string): Promise<string>;
   };
   await page.evaluate(async (id) => {
     const attachmentId = 'purge-test-attachment';
@@ -178,7 +179,9 @@ test('browser permanent deletion keeps Trash intact when IndexedDB fails and ret
       const request = originalDelete.call(this, key);
       if (rearmNext && this.name === 'meta' && key === attachmentId) {
         rearmNext = false;
-        localStorage.setItem('folio_qiqqa_doc_extra_v5', savedExtras);
+        const extras = JSON.parse(localStorage.getItem('folio_qiqqa_doc_extra_v5') ?? '{}');
+        extras[id] = JSON.parse(savedExtras)[id];
+        localStorage.setItem('folio_qiqqa_doc_extra_v5', JSON.stringify(extras));
         const purges = db.transaction('purges', 'readwrite').objectStore('purges');
         const get = purges.get(id);
         get.onsuccess = () => purges.put({ id, pending: true, revision: get.result.revision + 1 });
@@ -199,6 +202,12 @@ test('browser permanent deletion keeps Trash intact when IndexedDB fails and ret
         if (trashed) record.trashed_at_ms = Date.now();
         else delete record.trashed_at_ms;
         await read(store.put(record));
+      },
+      async readSavedDetails(title: string) {
+        const docs = await read(db.transaction('docs', 'readonly').objectStore('docs').getAll());
+        const doc = docs.find((record) => record.title === title);
+        const extras = JSON.parse(localStorage.getItem('folio_qiqqa_doc_extra_v5') ?? '{}');
+        return JSON.stringify(doc ? extras[doc.id] ?? {} : {});
       },
       async readPurgeState() {
         const library = db.transaction(['docs', 'pdfs'], 'readonly');
@@ -245,6 +254,16 @@ test('browser permanent deletion keeps Trash intact when IndexedDB fails and ret
     await expect(tab.locator('[data-restore-doc]')).toHaveCount(1);
     return tab;
   };
+  const writer = await openStale();
+  const newBib = '@book{simon1947, title={Administrative Behavior}, author={Simon, Herbert A.}, year={1947}, publisher={Macmillan}}';
+  await writer.locator('#hidden-file-picker').setInputFiles([
+    { name: 'from-another-tab.bib', mimeType: 'text/plain', buffer: Buffer.from(newBib) },
+  ]);
+  await expect(writer.locator('#status-toast')).toContainText('Imported 1 reference');
+  const savedDetails = () => page.evaluate(() => (window as unknown as TestStorage).readSavedDetails('Administrative Behavior'));
+  await expect.poll(savedDetails).toContain('Macmillan');
+  await writer.close();
+
   const stale = await openStale();
   const staleAutosave = await openStale();
   const staleRestore = stale.locator('[data-restore-doc]');
@@ -254,6 +273,7 @@ test('browser permanent deletion keeps Trash intact when IndexedDB fails and ret
   await expect(retry).toBeVisible();
   await expect(purge).toHaveCount(0);
   expect(await readState()).toEqual([false, false, true, true, false, false]);
+  expect(await savedDetails()).toContain('Macmillan');
   await staleRestore.click();
   await expect(stale.locator('#status-toast')).toContainText('permanently deleted in another tab');
   await expect(staleRestore).toHaveCount(0);
@@ -261,7 +281,7 @@ test('browser permanent deletion keeps Trash intact when IndexedDB fails and ret
   await stale.close();
 
   // An unrelated import saves this tab's library without writing back the retired paper.
-  const extraBib = '@book{simon1947, title={Administrative Behavior}, author={Simon, Herbert A.}, year={1947}}';
+  const extraBib = '@book{cyertmarch1963, title={A Behavioral Theory of the Firm}, author={Cyert, Richard M. and March, James G.}, year={1963}}';
   await staleAutosave.locator('#hidden-file-picker').setInputFiles([
     { name: 'another.bib', mimeType: 'text/plain', buffer: Buffer.from(extraBib) },
   ]);
@@ -277,6 +297,7 @@ test('browser permanent deletion keeps Trash intact when IndexedDB fails and ret
   const reopened = await page.context().newPage();
   await boot(reopened);
   await expect.poll(readState).toEqual([false, false, false, false, false, false]);
+  expect(await savedDetails()).toContain('Macmillan');
   await reopened.close();
   await retry.click();
   await expect(page.locator('#status-toast')).toContainText('Finished cleaning up the deleted papers');
