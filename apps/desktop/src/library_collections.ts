@@ -404,33 +404,60 @@ export async function restoreCollection(id: string): Promise<boolean> {
 /** Deletes a trashed collection and its subcollections for good (items are not touched). */
 export async function purgeCollection(id: string): Promise<boolean> {
   if (backend.kind === 'native') return ((await nativeStep<number>('purge_collection', { collectionId: id }, 'delete the collection')) ?? 0) > 0;
-  const root = getCollection(id);
-  if (!root) return false;
-  if (root.deleted_at_ms === null) {
-    report('Move the collection to the trash before deleting it permanently.');
-    return false;
-  }
-  const subtree = new Set(descendantIds(collections, id));
-  const gone = new Set(trashedCollections().filter((c) => subtree.has(c.id)).map((c) => c.id));
-  return purgeLocalCollections(gone);
+  return (purgeLocalCollections((saved) => {
+    const root = saved.find((c) => c.id === id);
+    if (!root) return [];
+    if (root.deleted_at_ms === null) {
+      report('Move the collection to the trash before deleting it permanently.');
+      return [];
+    }
+    const subtree = new Set(descendantIds(saved, id));
+    return saved.filter((c) => c.deleted_at_ms !== null && subtree.has(c.id)).map((c) => c.id);
+  }) ?? 0) > 0;
 }
 
 /** Browser: empty only collections that meet the cutoff themselves; keep younger subcollections. */
 export function emptyLocalCollectionTrash(olderThanMs: number | null): number | null {
-  const gone = new Set(collections
+  return purgeLocalCollections((saved) => saved
     .filter(({ deleted_at_ms: deletedAt }) =>
       deletedAt !== null && (olderThanMs === null || (deletedAt > 0 && deletedAt < olderThanMs)))
     .map((c) => c.id));
-  if (gone.size === 0) return 0;
-  return purgeLocalCollections(gone) ? gone.size : null;
 }
 
-function purgeLocalCollections(gone: Set<string>): boolean {
-  const nextMembers = new Map(members);
-  for (const id of gone) nextMembers.delete(id);
-  const remaining = collections.filter((c) => !gone.has(c.id))
-    .map((c) => c.parent_id && gone.has(c.parent_id) ? { ...c, parent_id: null } : c);
-  return saveLocalModel({ collections: remaining, members: nextMembers });
+function purgeLocalCollections(select: (saved: LibraryCollection[]) => string[]): number | null {
+  let latest: LocalModel = { collections: [], members: {}, relations: [] };
+  let count = 0;
+  const ok = editSavedLocalRecord(LOCAL_KEY, 'the collections', (raw) => {
+    const saved = normalizeLocal(raw);
+    if (!saved) return false;
+    const gone = new Set(select(saved.collections));
+    const remaining = saved.collections.filter((c) => !gone.has(c.id))
+      .map((c) => c.parent_id && gone.has(c.parent_id) ? { ...c, parent_id: null } : c);
+    const savedMembers = asRecord(raw.members);
+    for (const id of gone) {
+      delete saved.members[id];
+      if (savedMembers) delete savedMembers[id];
+    }
+    latest = { ...saved, collections: remaining };
+    count = gone.size;
+    if (count && Array.isArray(raw.collections)) {
+      raw.collections = raw.collections.filter((value) => {
+        const collection = asRecord(value);
+        return typeof collection?.id !== 'string' || !gone.has(collection.id);
+      }).map((value) => {
+        const collection = asRecord(value);
+        return typeof collection?.parent_id === 'string' && gone.has(collection.parent_id)
+          ? { ...collection, parent_id: null }
+          : value;
+      });
+    }
+    return count > 0;
+  });
+  if (!ok) return null;
+  adopt(latest.collections, Object.entries(latest.members).flatMap(([id, docs]) =>
+    docs.map((doc) => [id, doc] as [string, string])), latest.relations);
+  changed();
+  return count;
 }
 
 /** Adds documents to a collection. Returns how many were added (already-filed ones count 0), or null on failure. */

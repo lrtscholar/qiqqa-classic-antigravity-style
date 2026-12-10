@@ -210,6 +210,35 @@ test('permanent document cleanup leaves newer saved collection data from another
   }
 });
 
+test('collection cleanup reads current saved trash before deleting in a stale tab', async () => {
+  const key = 'folio_library_collections_v1';
+  const saved = storage.getItem(key);
+  try {
+    const trashed = col('c1', null, 'Restored elsewhere', 0, 2);
+    const deleted = col('c2', null, 'Old trash', 1, 2);
+    const newCollection = col('c3', null, 'Created elsewhere', 2);
+    storage.setItem(key, JSON.stringify({ collections: [trashed, deleted], members: { c1: ['first'] }, relations: [] }));
+    await lc.loadLibraryModel({ kind: 'local' });
+
+    const restored = { ...trashed, deleted_at_ms: null };
+    storage.setItem(key, JSON.stringify({
+      collections: [restored, deleted, newCollection],
+      members: { c1: ['first'], c2: ['second'], c3: ['third'] },
+      relations: [],
+    }));
+    assert.equal(await lc.purgeCollection('c1'), false);
+    assert.equal(lc.emptyLocalCollectionTrash(null), 1);
+    assert.deepEqual(JSON.parse(storage.getItem(key)!), {
+      collections: [restored, newCollection], members: { c1: ['first'], c3: ['third'] }, relations: [],
+    });
+    assert.deepEqual([...lc.docIdsInCollection('c3')], ['third']);
+  } finally {
+    if (saved === null) storage.removeItem(key);
+    else storage.setItem(key, saved);
+    await lc.loadLibraryModel({ kind: 'local' });
+  }
+});
+
 test('automatic trash cleanup keeps a younger subcollection and its items', async () => {
   const key = 'folio_library_collections_v1';
   const saved = storage.getItem(key);
