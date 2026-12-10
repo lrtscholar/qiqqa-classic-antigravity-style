@@ -280,18 +280,30 @@ impl Post<'_> {
         rendered: &ElemChildren,
         format: BufWriteFormat,
     ) -> String {
+        let plain = format == BufWriteFormat::Plain;
+        let write = |content: &ElemChildren, out: &mut String| {
+            if plain {
+                let _ = content.write_buf(out, BufWriteFormat::Plain);
+            } else {
+                // Compare the visible link label independently of its destination.
+                write_safe_html(content, out, false);
+            }
+        };
         let mut text = String::new();
-        let _ = rendered.write_buf(&mut text, format);
+        write(rendered, &mut text);
         if text.chars().any(csl_case::is_marker) {
             let mut rendered = rendered.clone();
             csl_case::apply_marked(&mut rendered, self.is_english(item));
             text.clear();
-            let _ = rendered.write_buf(&mut text, format);
+            write(&rendered, &mut text);
         }
-        if format == BufWriteFormat::Plain {
+        if plain {
             self.rich.decode_text(&text)
         } else {
-            text
+            // Decode internal marks using the same formatting rules as the output.
+            // Case protection has no appearance of its own, but italics and the
+            // other visible styles must remain in the comparison.
+            self.rich.decode_html(&text, escape_html_into)
         }
     }
 
@@ -313,7 +325,7 @@ impl Post<'_> {
     fn render(&self, mut c: ElemChildren) -> CslRenderedText {
         csl_case::edit_runs(&mut c, csl_punct::nest_quotes);
         let mut html = String::new();
-        write_safe_html(&c, &mut html);
+        write_safe_html(&c, &mut html, true);
         let mut text = String::new();
         let _ = c.write_buf(&mut text, BufWriteFormat::Plain);
         CslRenderedText {
@@ -468,7 +480,7 @@ fn write_formatted(t: &hayagriva::Formatted, out: &mut String) {
 
 /// Writes rendered CSL output as HTML with every text run escaped (hayagriva's own HTML writer
 /// passes text through unescaped).
-fn write_safe_html(c: &ElemChildren, out: &mut String) {
+fn write_safe_html(c: &ElemChildren, out: &mut String, include_links: bool) {
     for child in &c.0 {
         match child {
             hayagriva::ElemChild::Text(t) => write_formatted(t, out),
@@ -477,21 +489,22 @@ fn write_safe_html(c: &ElemChildren, out: &mut String) {
                 if block {
                     out.push_str("<div class=\"csl-block\">");
                 }
-                write_safe_html(&e.children, out);
+                write_safe_html(&e.children, out, include_links);
                 if block {
                     out.push_str("</div>");
                 }
             }
             hayagriva::ElemChild::Markup(m) => escape_html_into(m, out),
             hayagriva::ElemChild::Link { text, url } => {
-                let safe = url.starts_with("https://") || url.starts_with("http://");
-                if safe {
+                let linked =
+                    include_links && (url.starts_with("https://") || url.starts_with("http://"));
+                if linked {
                     out.push_str("<a href=\"");
                     escape_html_into(url, out);
                     out.push_str("\">");
                 }
                 write_formatted(text, out);
-                if safe {
+                if linked {
                     out.push_str("</a>");
                 }
             }

@@ -378,6 +378,55 @@ fn ambiguous_substituted_titles_are_compared_after_casing() {
 }
 
 #[test]
+fn nocase_has_no_appearance_in_citation_ambiguity() {
+    let out = render_title_year_pair([
+        title_only(
+            "a",
+            r#"a common <span class="nocase">Phrase</span> and"#,
+            "en-US",
+            2021,
+        ),
+        title_only("b", "A Common Phrase And", "en-US", 2021),
+    ]);
+    assert_eq!(out.citations[0].text, "(A Common Phrase And 2021a, 2021b)");
+    assert_eq!(out.bibliography[0].text, "A Common Phrase And 2021a");
+    assert_eq!(out.bibliography[1].text, "A Common Phrase And 2021b");
+}
+
+#[test]
+fn citation_ambiguity_compares_visible_rich_text_styles() {
+    let italics = title_only(
+        "a",
+        r#"a common <span class="nocase"><i>Phrase</i></span> and"#,
+        "en-US",
+        2021,
+    );
+    let same = render_title_year_pair([
+        italics.clone(),
+        title_only("b", "A Common <i>Phrase</i> And", "en-US", 2021),
+    ]);
+    assert_eq!(same.citations[0].text, "(A Common Phrase And 2021a, 2021b)");
+    assert_eq!(
+        same.bibliography[0].html,
+        "A Common <i>Phrase</i> And 2021a"
+    );
+    assert_eq!(
+        same.bibliography[1].html,
+        "A Common <i>Phrase</i> And 2021b"
+    );
+
+    let distinct = render_title_year_pair([
+        italics,
+        title_only("b", "A Common Phrase And", "en-US", 2021),
+    ]);
+    assert_eq!(
+        distinct.bibliography[0].html,
+        "A Common <i>Phrase</i> And 2021"
+    );
+    assert_eq!(distinct.bibliography[1].html, "A Common Phrase And 2021");
+}
+
+#[test]
 fn engine_cased_terms_and_groups_still_behave() {
     // NLM: a group whose only variable is empty is left out even though it holds a cased
     // value; the "In" term keeps its capital.

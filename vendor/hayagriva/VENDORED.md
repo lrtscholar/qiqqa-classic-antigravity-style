@@ -86,9 +86,11 @@ All in `src/csl/`. Each change carries a "Vendored change (Folio)" comment in th
 
 16. **Compare effective cite text** (`mod.rs`, `finish_with_cite_comparison`). Folio supplies
     the comparison text after applying its title-case rules for the cited item's language.
-    Cite grouping compares plain names and substitutes. The ambiguity check compares the
-    same formatted output it used before, after casing. Sorting and the returned render
-    tree keep their existing behavior, and `finish` still provides the default comparison.
+    Cite grouping compares plain names and substitutes. Folio checks ambiguity using the
+    rendered text and its visible formatting after decoding rich text. A `nocase` span
+    protects the case of its text and contributes no formatting to the comparison.
+    Sorting and the returned render tree keep their existing behavior, and `finish`
+    still provides the default comparison.
 
 ## Checked against the CSL test suite
 
