@@ -24,6 +24,7 @@ mod csl_locale_en_us;
 mod csl_punct;
 mod csl_rich_text;
 mod csl_sources;
+mod csl_style_prep;
 mod feed_fetch;
 mod interchange;
 mod journal_feed;

@@ -1,27 +1,93 @@
 //! CSL 1.0.2 text-case transforms that read rich text the way citeproc-js does.
 //!
-//! hayagriva runs its own case folder over field values. It sees the private-use marks that
-//! carry rich text (see `csl_rich_text`) as letters, so a word after `<i>` or `<sub>` is
-//! lowercased, and it lowercases every non-initial letter in title case (`H2O` becomes `H2o`,
-//! `And` after a comma stays capitalised). This module computes, for each field value, what
-//! hayagriva would write under each `text-case` and what the CSL specification asks for, so
-//! the rendered output can be corrected after the fact:
+//! hayagriva cases text piece by piece while it renders and reads the private-use marks that
+//! carry rich text (see `csl_rich_text`) as letters. So `csl_style_prep` takes every
+//! `text-case` away from the engine and wraps the text it applied to in a pair of invisible
+//! markers; `apply_marked` then cases each marked span here, as a whole:
 //!
 //! - marks are transparent: they neither start nor split a word;
 //! - letters inside `<sub>`, `<sup>`, small caps and `nocase` spans never change case;
-//! - title case only capitalises lowercase words, keeps mixed and uppercase words, and
-//!   lowercases stop words unless they are first, last or follow a colon (or `?`, `!`);
-//! - title case is left out for items whose `language` is not English, as the spec says.
+//! - title case only capitalises lowercase words, keeps words that already hold a capital
+//!   (unless the whole string is in capitals), and lowercases stop words (articles,
+//!   conjunctions and prepositions) unless they are first, last or follow a colon (or `?`,
+//!   `!`); hyphenated compounds are cased part by part;
+//! - abbreviations and addresses (`i.e.`, `www.example.com`, `doi:10.1/x`, `et al.`, `etc.`)
+//!   are left as typed;
+//! - title case is left out for items that are not in English, as the spec says.
 
-use hayagriva::lang::{Case, SentenceCase, TitleCase};
-
-/// The CSL 1.0.2 stop words (lowercase).
-const STOP_WORDS: [&str; 26] = [
-    "a", "an", "and", "as", "at", "but", "by", "down", "for", "from", "in", "into", "nor", "of",
-    "on", "onto", "or", "over", "so", "the", "till", "to", "up", "via", "with", "yet",
+/// Words title case keeps in lowercase inside a title (lowercase, letters only): the CSL
+/// 1.0.2 stop words plus the other common English prepositions, as Chicago and MLA ask.
+const STOP_WORDS: &[&str] = &[
+    // CSL 1.0.2
+    "a",
+    "an",
+    "and",
+    "as",
+    "at",
+    "but",
+    "by",
+    "down",
+    "for",
+    "from",
+    "in",
+    "into",
+    "nor",
+    "of",
+    "on",
+    "onto",
+    "or",
+    "over",
+    "so",
+    "the",
+    "till",
+    "to",
+    "up",
+    "via",
+    "with",
+    "yet",
+    // Other prepositions
+    "about",
+    "above",
+    "across",
+    "after",
+    "against",
+    "along",
+    "amid",
+    "amidst",
+    "among",
+    "amongst",
+    "around",
+    "before",
+    "behind",
+    "below",
+    "beneath",
+    "beside",
+    "besides",
+    "between",
+    "beyond",
+    "despite",
+    "during",
+    "except",
+    "inside",
+    "outside",
+    "per",
+    "than",
+    "through",
+    "throughout",
+    "toward",
+    "towards",
+    "under",
+    "underneath",
+    "until",
+    "unto",
+    "upon",
+    "versus",
+    "vs",
+    "within",
+    "without",
 ];
 
-/// The text-case values hayagriva can apply, most common in styles first.
+/// The text-case values of CSL 1.0.2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextCase {
     Title,
@@ -41,19 +107,40 @@ const ALL_CASES: [TextCase; 6] = [
     TextCase::Lower,
 ];
 
-fn hayagriva_case(c: TextCase) -> Case {
-    match c {
-        TextCase::Title => Case::Title(TitleCase::default()),
-        TextCase::Sentence => Case::Sentence(SentenceCase::default()),
-        TextCase::CapitalizeFirst => Case::FirstUpper,
-        TextCase::CapitalizeAll => Case::AllUpper,
-        TextCase::Upper => Case::Uppercase,
-        TextCase::Lower => Case::Lowercase,
+/// First of the Unicode tag characters used as markers (U+E0020..U+E007F): invisible, never
+/// letters or spaces, and ignored by collation.
+const MARKER_BASE: u32 = 0xE0020;
+const MARKER_SLOTS: u32 = 48;
+
+/// The opening and closing marker for the `n`-th cased text of a style. Markers repeat after a
+/// few uses; only adjacent identical markers could be merged by the engine, and nested texts
+/// never share `n`.
+pub(crate) fn marker_pair(n: usize, case: TextCase) -> (char, char) {
+    let kind = ALL_CASES.iter().position(|c| *c == case).unwrap_or(0) as u32;
+    let round = (n as u32) % (MARKER_SLOTS / 6);
+    let slot = round * 6 + kind;
+    let open = char::from_u32(MARKER_BASE + 2 * slot).unwrap_or('\u{E0020}');
+    let close = char::from_u32(MARKER_BASE + 2 * slot + 1).unwrap_or('\u{E0021}');
+    (open, close)
+}
+
+/// True for a marker character.
+pub(crate) fn is_marker(c: char) -> bool {
+    (MARKER_BASE..MARKER_BASE + 2 * MARKER_SLOTS).contains(&(c as u32))
+}
+
+/// Whether a marker opens a span, and the case it asks for.
+fn decode_marker(c: char) -> Option<(bool, TextCase)> {
+    if !is_marker(c) {
+        return None;
     }
+    let off = c as u32 - MARKER_BASE;
+    let kind = ((off / 2) % 6) as usize;
+    Some((off.is_multiple_of(2), ALL_CASES[kind]))
 }
 
 fn is_mark(c: char) -> bool {
-    ('\u{E000}'..='\u{EFFF}').contains(&c)
+    ('\u{E000}'..='\u{EFFF}').contains(&c) || is_marker(c)
 }
 
 /// Marks that open or close a span whose letters keep their case: sup, sub, small caps and
@@ -217,6 +304,8 @@ fn ends_clause(chars: &[Ch], w: &Word) -> bool {
         .is_some_and(|c| matches!(c.c, ':' | '?' | '!'))
 }
 
+/// True when every free letter is a capital and there are at least two words with letters (a
+/// lone acronym such as `NHS` or `SMJ` is not a title written in capitals).
 fn is_uppercase_string(chars: &[Ch]) -> bool {
     let mut any_upper = false;
     for ch in chars.iter().filter(|c| c.free) {
@@ -226,17 +315,65 @@ fn is_uppercase_string(chars: &[Ch]) -> bool {
         any_upper |= ch.c.is_uppercase();
     }
     any_upper
+        && words(chars)
+            .iter()
+            .filter(|w| chars[w.start..w.end].iter().any(|c| c.c.is_alphabetic()))
+            .count()
+            > 1
+}
+
+/// The raw text of a word part, marks left out.
+fn raw(chars: &[Ch], w: &Word) -> String {
+    chars[w.start..w.end]
+        .iter()
+        .filter(|c| !is_mark(c.c))
+        .map(|c| c.c)
+        .collect()
+}
+
+/// Words title case leaves exactly as typed: addresses, DOIs and dotted abbreviations
+/// (`www.example.com`, `doi:10.1/x`, `i.e.`, `e.g.`) and `etc.`.
+fn keep_as_typed(word: &str) -> bool {
+    let cs: Vec<char> = word.chars().collect();
+    let inner = |i: usize| {
+        i > 0 && i + 1 < cs.len() && cs[i - 1].is_alphanumeric() && cs[i + 1].is_alphanumeric()
+    };
+    word.contains("://")
+        || word.contains('@')
+        || cs
+            .iter()
+            .enumerate()
+            .any(|(i, &c)| matches!(c, '.' | ':' | '/') && inner(i))
+        || word
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .eq_ignore_ascii_case("etc")
+}
+
+fn is_stop_word(core: &str, raw: &str) -> bool {
+    // A bare "v" is a letter ("Type V"); "v." is "versus".
+    STOP_WORDS.contains(&core) || (core == "v" && raw.trim_end_matches([',', ';']).ends_with("v."))
 }
 
 fn title_case(chars: &mut [Ch]) {
     let upper_string = is_uppercase_string(chars);
     let ws = words(chars);
     let n = ws.len();
+    let raws: Vec<String> = ws.iter().map(|w| raw(chars, w)).collect();
     let mut after_colon = false;
     for (wi, w) in ws.iter().enumerate() {
-        let edge = wi == 0 || wi + 1 == n || after_colon;
+        let first = wi == 0 || after_colon;
+        let last = wi + 1 == n;
         after_colon = ends_clause(chars, w);
-        for (pi, p) in parts(chars, w).iter().enumerate() {
+        let word = &raws[wi];
+        // "et al." stays as typed, and so do addresses and dotted abbreviations.
+        let et_al = (word == "et" && raws.get(wi + 1).is_some_and(|r| r.starts_with("al.")))
+            || (word.starts_with("al.") && wi > 0 && raws[wi - 1] == "et");
+        if et_al || keep_as_typed(word) {
+            continue;
+        }
+        let ps = parts(chars, w);
+        let np = ps.len();
+        for (pi, p) in ps.iter().enumerate() {
             let k = kind(chars, p);
             if upper_string {
                 // Every word keeps its first capital; the rest is lowercased.
@@ -247,8 +384,8 @@ fn title_case(chars: &mut [Ch]) {
                     }
                 }
             }
-            let stop = STOP_WORDS.contains(&core_lower(chars, p).as_str());
-            let part_edge = edge && pi == 0;
+            let stop = is_stop_word(&core_lower(chars, p), &raw(chars, p));
+            let part_edge = (first && pi == 0) || (last && pi + 1 == np);
             if stop && !part_edge {
                 // Lowercase stop words, but leave a capital single letter ("Vitamin A",
                 // "Type A") alone unless the whole title was in capitals.
@@ -318,100 +455,62 @@ pub(crate) fn apply(case: TextCase, s: &str, english: bool) -> String {
     to_string(&chars)
 }
 
-/// Pairs of (what hayagriva writes, what CSL asks for) for one item, longest first.
-#[derive(Debug, Default, Clone)]
-pub(crate) struct CaseFixes(Vec<(String, String)>);
-
-impl CaseFixes {
-    /// Collects the fixes for every string in an encoded CSL-JSON item.
-    pub(crate) fn for_item(item: &serde_json::Value) -> Self {
-        let english = item
-            .get("language")
-            .and_then(|l| l.as_str())
-            .map(|l| {
-                let l = l.trim().to_ascii_lowercase();
-                l.is_empty() || l.starts_with("en")
-            })
-            .unwrap_or(true);
-        let mut values = Vec::new();
-        collect_strings(item, &mut values);
-        let mut fixes: Vec<(String, String)> = Vec::new();
-        for v in values {
-            let v = v.trim();
-            if v.chars().filter(|c| c.is_alphabetic()).take(2).count() < 2 {
-                continue;
-            }
-            let pairs: Vec<(String, String)> = ALL_CASES
-                .iter()
-                .map(|&case| (hayagriva_case(case).transform(v), apply(case, v, english)))
-                .collect();
-            // Only text hayagriva actually changed can be recognised in the output. When two
-            // cases give the same text (title and capitalize-all both write "Past, And
-            // Future"), the more common one, earlier in `ALL_CASES`, decides; a later case
-            // never adds a fix for text an earlier one has claimed.
-            let mut claimed: Vec<&String> = Vec::new();
-            for (theirs, ours) in &pairs {
-                if theirs == v || theirs.is_empty() || claimed.contains(&theirs) {
-                    continue;
+/// Cases every marked span of rendered output (see `csl_style_prep`) and removes the markers.
+/// `english` says whether title case applies to a span, given its text.
+pub(crate) fn apply_marked(c: &mut hayagriva::ElemChildren, english: &dyn Fn(&str) -> bool) {
+    edit_runs(c, |chars| {
+        // Spans are cased innermost first; each opening marker waits for its closing one.
+        let mut open: Vec<(usize, TextCase)> = Vec::new();
+        for i in 0..chars.len() {
+            match decode_marker(chars[i]) {
+                Some((true, case)) => open.push((i, case)),
+                Some((false, case)) => {
+                    let Some(at) = open.iter().rposition(|o| o.1 == case) else {
+                        continue;
+                    };
+                    let (start, _) = open.remove(at);
+                    open.truncate(at);
+                    let span: String = chars[start + 1..i].iter().collect();
+                    let cased = apply(case, &span, english(&span));
+                    for (slot, ch) in chars[start + 1..i].iter_mut().zip(cased.chars()) {
+                        *slot = ch;
+                    }
                 }
-                claimed.push(theirs);
-                if theirs != ours && !fixes.iter().any(|f| &f.0 == theirs) {
-                    fixes.push((theirs.clone(), ours.clone()));
-                }
+                None => {}
             }
         }
-        fixes.sort_by_key(|f| std::cmp::Reverse(f.0.len()));
-        Self(fixes)
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// Rewrites every place in a text run where hayagriva's version of a value appears.
-    pub(crate) fn fix(&self, text: &mut String) {
-        for (theirs, ours) in &self.0 {
-            if text.contains(theirs.as_str()) {
-                *text = text.replace(theirs.as_str(), ours);
-            }
-        }
-    }
-
-    pub(crate) fn extend(&mut self, other: &CaseFixes) {
-        for f in &other.0 {
-            if !self.0.iter().any(|x| x.0 == f.0) {
-                self.0.push(f.clone());
-            }
-        }
-        self.0.sort_by_key(|f| std::cmp::Reverse(f.0.len()));
-    }
+    });
 }
 
-fn collect_strings<'a>(v: &'a serde_json::Value, out: &mut Vec<&'a str>) {
-    match v {
-        serde_json::Value::String(s) => out.push(s),
-        serde_json::Value::Array(a) => a.iter().for_each(|x| collect_strings(x, out)),
-        serde_json::Value::Object(o) => {
-            for (k, x) in o {
-                if !matches!(k.as_str(), "id" | "URL" | "DOI" | "type" | "language") {
-                    collect_strings(x, out);
-                }
+/// Runs `f` over the text of all text runs of rendered output, joined (link texts are left
+/// out). `f` may change characters but not their number; markers are dropped afterwards.
+pub(crate) fn edit_runs(c: &mut hayagriva::ElemChildren, f: impl FnOnce(&mut [char])) {
+    fn collect<'a>(c: &'a mut hayagriva::ElemChildren, out: &mut Vec<&'a mut String>) {
+        for child in c.0.iter_mut() {
+            match child {
+                hayagriva::ElemChild::Text(t) => out.push(&mut t.text),
+                hayagriva::ElemChild::Elem(e) => collect(&mut e.children, out),
+                _ => {}
             }
         }
-        _ => {}
     }
-}
-
-/// Applies the fixes to every text run of rendered output (links are left alone).
-pub(crate) fn fix_children(c: &mut hayagriva::ElemChildren, fixes: &CaseFixes) {
-    if fixes.is_empty() {
-        return;
+    let mut runs: Vec<&mut String> = Vec::new();
+    collect(c, &mut runs);
+    let mut chars: Vec<char> = Vec::new();
+    let mut owner: Vec<usize> = Vec::new();
+    for (ri, r) in runs.iter().enumerate() {
+        for ch in r.chars() {
+            chars.push(ch);
+            owner.push(ri);
+        }
     }
-    for child in c.0.iter_mut() {
-        match child {
-            hayagriva::ElemChild::Text(t) => fixes.fix(&mut t.text),
-            hayagriva::ElemChild::Elem(e) => fix_children(&mut e.children, fixes),
-            _ => {}
+    f(&mut chars);
+    for r in runs.iter_mut() {
+        r.clear();
+    }
+    for (ch, ri) in chars.into_iter().zip(owner) {
+        if !is_marker(ch) {
+            runs[ri].push(ch);
         }
     }
 }
@@ -499,18 +598,5 @@ mod tests {
             apply(TextCase::Title, "la vie en rose", false),
             "la vie en rose"
         );
-    }
-
-    #[test]
-    fn fixes_list_what_hayagriva_gets_wrong() {
-        let mut r = RichText::default();
-        let mut item = serde_json::json!({"id": "x", "title": "First of <i>Two</i>"});
-        r.encode_value(&mut item);
-        let fixes = CaseFixes::for_item(&item);
-        assert!(!fixes.is_empty());
-        let mut theirs =
-            Case::Title(TitleCase::default()).transform(item["title"].as_str().unwrap());
-        fixes.fix(&mut theirs);
-        assert_eq!(r.decode_text(&theirs), "First of Two");
     }
 }

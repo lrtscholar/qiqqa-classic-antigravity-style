@@ -20,6 +20,16 @@ test('InCite popup is an accessible dialog with a combobox and listbox', () => {
   assert.doesNotMatch(src, /\.innerHTML\s*=/);
 });
 
+test('InCite popup updates the list in place and traps Tab inside the dialog', () => {
+  // Typing and arrow keys redraw only the result list, so the search field keeps focus; the
+  // behaviour of the list, the arrow keys and the Tab wrap is tested in incite_popup_core.
+  const onInput = src.slice(src.indexOf("addEventListener('input'"), src.indexOf("addEventListener('keydown', (e) => {\n      const moved"));
+  assert.match(onInput, /renderList\(\)/);
+  assert.doesNotMatch(onInput, /renderModal\(\)/);
+  assert.match(src, /if \(e\.key !== 'Tab'\) return;[\s\S]{0,400}tabTarget\(/);
+  assert.match(src, /from '\.\/qiqqa_incite_popup_core'/);
+});
+
 test('callers pass the current chord for the popup', () => {
   for (const f of ['main_shortcuts.ts', 'main_tab_incite_expedition.ts']) {
     const text = readFileSync(join(import.meta.dirname, '../../src', f), 'utf8');
