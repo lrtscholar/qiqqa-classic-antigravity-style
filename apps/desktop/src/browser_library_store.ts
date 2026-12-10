@@ -111,6 +111,34 @@ export async function saveStoredDocs(docs: DocRecord[], deletedIds: string[] = [
   return written;
 }
 
+/** Deletes records and PDFs only if no candidate has already been restored by another tab. */
+export async function purgeStoredTrash(ids: readonly string[]): Promise<void> {
+  if (!ids.length) return;
+  const db = await openDb();
+  const tx = db.transaction([DOCS, PDFS], 'readwrite');
+  const docs = tx.objectStore(DOCS);
+  const pdfs = tx.objectStore(PDFS);
+  let alreadyRestored = false;
+  for (const id of ids) {
+    const get = docs.get(id);
+    get.onsuccess = () => {
+      if (get.result && typeof get.result.trashed_at_ms !== 'number') {
+        alreadyRestored = true;
+        tx.abort();
+        return;
+      }
+      docs.delete(id);
+      pdfs.delete(id);
+    };
+  }
+  try {
+    await done(tx);
+  } catch (error) {
+    if (alreadyRestored) throw new Error('A paper is no longer in the saved trash. Reload to see the current library.');
+    throw error;
+  }
+}
+
 export async function loadStoredPdf(docId: string): Promise<Uint8Array | null> {
   const db = await openDb();
   const v = await request(db.transaction(PDFS, 'readonly').objectStore(PDFS).get(docId));

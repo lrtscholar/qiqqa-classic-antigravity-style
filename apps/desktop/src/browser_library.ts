@@ -9,6 +9,7 @@ import {
   browserStorageAvailable,
   loadStoredDocs,
   mergeRestoredDocs,
+  purgeStoredTrash,
   requestPersistentStorage,
   saveStoredDocs,
   idsDeletedByThisTab,
@@ -160,17 +161,14 @@ export function purgeBrowserLibraryTrash(ids: readonly string[]): Promise<Browse
   const purged = browserTrashDocs().filter((d) => requested.has(d.id) && !live.has(d.id)).map((d) => d.id);
   if (!purged.length) return Promise.resolve({ saved: true, ids: [] });
 
-  // Only delete records this tab has held in storage. Session-only records can leave Trash
-  // after the transaction too. The write cannot fail because of an unrelated pending import.
-  const deleted = purged.filter((id) => knownIds.has(id));
-  const run = saveStoredDocs([], deleted)
+  const run = purgeStoredTrash(purged)
     .then(
       (): BrowserPurgeResult => {
         const unchanged = fingerprint() === lastFingerprint;
         takeFromBrowserTrash(purged);
-        for (const id of deleted) knownIds.delete(id);
+        for (const id of purged) knownIds.delete(id);
         if (unchanged) lastFingerprint = fingerprint();
-        if (deleted.length) channel?.postMessage({ deleted });
+        channel?.postMessage({ deleted: purged });
         return { saved: true, ids: purged };
       },
       (err: unknown): BrowserPurgeResult => ({

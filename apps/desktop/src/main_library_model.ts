@@ -154,7 +154,7 @@ async function purgeDocs(ids: string[], quiet = false): Promise<number | null> {
     } else {
       const result = await purgeBrowserLibraryTrash(ids);
       if (!result.saved) {
-        setToast(`Could not delete the papers permanently (${result.reason}). They are still in the trash.`);
+        setToast(`Could not delete the papers permanently. ${result.reason}`);
         return null;
       }
       n = result.ids.length;

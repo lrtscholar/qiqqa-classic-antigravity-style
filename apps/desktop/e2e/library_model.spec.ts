@@ -150,6 +150,7 @@ test('browser permanent deletion keeps Trash intact when IndexedDB fails and ret
   const docId = (await purge.getAttribute('data-purge-doc'))!;
   type TestStorage = {
     failNextPurge(store: string): void;
+    setPaperTrashed(trashed: boolean): Promise<void>;
     readPurgeState(): Promise<boolean[]>;
   };
   await page.evaluate(async (id) => {
@@ -180,6 +181,14 @@ test('browser permanent deletion keeps Trash intact when IndexedDB fails and ret
     };
     Object.assign(window, {
       failNextPurge(store: string) { failStore = store; },
+      async setPaperTrashed(trashed: boolean) {
+        const transaction = db.transaction('docs', 'readwrite');
+        const store = transaction.objectStore('docs');
+        const record = await read(store.get(id));
+        if (trashed) record.trashed_at_ms = Date.now();
+        else delete record.trashed_at_ms;
+        await read(store.put(record));
+      },
       async readPurgeState() {
         const library = db.transaction(['docs', 'pdfs'], 'readonly');
         const files = attachments.transaction(['meta', 'files'], 'readonly');
@@ -204,9 +213,16 @@ test('browser permanent deletion keeps Trash intact when IndexedDB fails and ret
 
   await expect.poll(readState).toEqual([true, true, true, true, true, true]);
   await deletePaper('docs');
-  await expect(page.locator('#status-toast')).toContainText('They are still in the trash');
+  await expect(page.locator('#status-toast')).toContainText('Could not delete the papers permanently');
   await expect(purge).toHaveCount(1);
   expect(await readState()).toEqual([true, true, true, true, true, true]);
+
+  // A second tab can restore the stored paper before this tab receives the update.
+  await page.evaluate(() => (window as unknown as TestStorage).setPaperTrashed(false));
+  await deletePaper('');
+  await expect(page.locator('#status-toast')).toContainText('A paper is no longer in the saved trash');
+  expect(await readState()).toEqual([true, true, true, true, true, true]);
+  await page.evaluate(() => (window as unknown as TestStorage).setPaperTrashed(true));
 
   await deletePaper('meta');
   const retry = page.getByRole('button', { name: /^Retry cleanup:/ });
