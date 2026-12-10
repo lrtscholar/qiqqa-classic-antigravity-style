@@ -315,19 +315,31 @@ impl StudioEngine {
                 "move the collection to the trash before deleting it permanently".into(),
             ));
         }
-        let mut n = 0;
+        let mut trashed = Vec::new();
         for cid in self.collection_subtree(&root.library_id, id)? {
-            self.append_op(
-                &root.library_id,
-                OpPayload::PurgeCollection {
-                    collection_id: cid.clone(),
-                },
-            )?;
-            if self.store.get_collection(&cid)?.is_none() {
-                n += 1;
+            if self
+                .store
+                .get_collection(&cid)?
+                .is_some_and(|c| c.deleted_hlc.is_some())
+            {
+                trashed.push(cid);
             }
         }
-        Ok(n)
+        self.purge_trashed_collections(&root.library_id, trashed)
+    }
+
+    fn purge_trashed_collections(&mut self, library_id: &str, ids: Vec<String>) -> Result<usize> {
+        let count = ids.len();
+        self.append_ops(
+            library_id,
+            ids.into_iter()
+                .map(|collection_id| OpPayload::PurgeCollection {
+                    collection_id,
+                    confirmed_trashed: true,
+                })
+                .collect(),
+        )?;
+        Ok(count)
     }
 
     /// Adds documents to (`present`) or removes them from a collection. Returns how many changed.
@@ -475,16 +487,14 @@ impl StudioEngine {
                 self.purge_attachment(&a.id)?;
             }
         }
-        let mut cols = 0;
-        for c in self.store.list_collections(library_id)? {
-            let Some(h) = c.deleted_hlc.as_deref() else {
-                continue;
-            };
-            // A subcollection purged with its parent earlier in this loop is gone already.
-            if old_enough(h) && self.store.get_collection(&c.id)?.is_some() {
-                cols += self.purge_collection(&c.id)?;
-            }
-        }
+        let collection_ids = self
+            .store
+            .list_collections(library_id)?
+            .into_iter()
+            .filter(|c| c.deleted_hlc.as_deref().is_some_and(old_enough))
+            .map(|c| c.id)
+            .collect();
+        let cols = self.purge_trashed_collections(library_id, collection_ids)?;
         Ok((docs, cols))
     }
 
@@ -615,6 +625,37 @@ mod tests {
         assert!(e.list_trashed_documents(&lib).unwrap().is_empty());
         let st = e.library_model_state(&lib).unwrap();
         assert!(st.collections.is_empty() && st.memberships.is_empty() && st.relations.is_empty());
+    }
+
+    #[test]
+    fn auto_empty_keeps_a_younger_trashed_child_and_its_membership() {
+        let (_dir, mut engine, lib) = engine();
+        let parent = engine.create_collection(&lib, None, "Parent").unwrap();
+        let child = engine
+            .create_collection(&lib, Some(&parent.id), "Child")
+            .unwrap();
+        let paper = vanilla(&mut engine, &lib, "Filed");
+        engine
+            .set_collection_membership(&child.id, std::slice::from_ref(&paper), true)
+            .unwrap();
+
+        for (mut collection, wall_ms) in [(parent.clone(), 1), (child.clone(), 3)] {
+            collection.deleted_hlc = Some(format!("{wall_ms:016x}-0000-DEV"));
+            let hlc = engine.clock.tick().to_sortable_string();
+            engine
+                .store
+                .apply_collection_upsert(&collection.changing(&[Collection::FIELD_TRASH]), &hlc)
+                .unwrap();
+        }
+
+        assert_eq!(engine.empty_trash(&lib, Some(2)).unwrap(), (0, 1));
+        assert!(engine.store.get_collection(&parent.id).unwrap().is_none());
+        assert_eq!(engine.restore_collection(&child.id).unwrap(), 1);
+        let state = engine.library_model_state(&lib).unwrap();
+        assert_eq!(state.collections.len(), 1);
+        assert_eq!(state.collections[0].id, child.id);
+        assert_eq!(state.collections[0].parent_id, None);
+        assert_eq!(state.memberships, vec![(child.id, paper)]);
     }
 
     #[test]

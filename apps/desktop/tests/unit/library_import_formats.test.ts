@@ -158,6 +158,21 @@ test('EndNote XML: style wrappers, entities, ref-type and DOI', () => {
   assert.equal(recs[1].entryType, 'book');
 });
 
+test('quoted parentheses in a parenthesized BibTeX entry keep all fields and later entries', () => {
+  const bib = [
+    '@book(k, title="A study of ) and ( in sequence", publisher="An {imprint )} name", year=2021)',
+    '@article{next, title={The next study}, year={2024}}',
+    '@comment(This comment has an unmatched " quote)',
+    '@misc(third, title={Quotes " inside a braced value}, year=2025)',
+  ].join('\n');
+  const { records } = parseBibliographyText(bib, 'sample.bib');
+  assert.deepEqual(records.map((record) => [record.title, record.publisher, record.year]), [
+    ['A study of ) and ( in sequence', 'An imprint ) name', 2021],
+    ['The next study', undefined, 2024],
+    ['Quotes " inside a braced value', undefined, 2025],
+  ]);
+});
+
 test('CSL-JSON via parseBibliographyText (single object and array)', () => {
   const one = parseBibliographyText(
     JSON.stringify({ title: 'X', author: [{ family: 'Doe', given: 'J' }], issued: { 'date-parts': [[2021]] }, page: '1-9', volume: 3 }),

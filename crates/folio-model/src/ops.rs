@@ -64,6 +64,10 @@ pub enum OpPayload {
     /// Extension op: removes a trashed collection (and its memberships) for good.
     PurgeCollection {
         collection_id: EntityId,
+        /// Older writers also emitted purges for live descendants, which were skipped locally.
+        /// Only a sender that checked the collection is in the trash can retire an unseen ID.
+        #[serde(default)]
+        confirmed_trashed: bool,
     },
     /// Extension op: an extra attachment's record (title, file, link, highlights, trash state).
     /// Last writer wins by HLC per attachment.

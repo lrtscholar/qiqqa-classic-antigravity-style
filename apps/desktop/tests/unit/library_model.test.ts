@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { resetLocalStoreForTests } from '../../src/local_store';
+import { onLocalStoreProblem, resetLocalStoreForTests } from '../../src/local_store';
 
 class MemoryStorage {
   data = new Map<string, string>();
+  failWrites = false;
   get length() {
     return this.data.size;
   }
@@ -14,6 +15,7 @@ class MemoryStorage {
     return this.data.get(k) ?? null;
   }
   setItem(k: string, v: string) {
+    if (this.failWrites) throw new DOMException('Storage is full', 'QuotaExceededError');
     this.data.set(k, String(v));
   }
   removeItem(k: string) {
@@ -126,6 +128,82 @@ test('local backend: create, nest, file items, subcollection view, trash, restor
   lc.forgetDocsLocally(['d1']);
   assert.deepEqual([...lc.docIdsInCollection(top.id)], ['d2']);
   assert.deepEqual(lc.relatedDocIds('d2'), []);
+});
+
+test('failed local collection writes leave the visible and persisted model intact', async () => {
+  storage.clear();
+  await lc.loadLibraryModel({ kind: 'local' });
+  const top = await lc.createCollection('Reading');
+  assert.ok(top);
+  const child = await lc.createCollection('Methods', top.id);
+  assert.ok(child);
+  assert.equal(await lc.addDocsToCollection(top.id, ['p1']), 1);
+  assert.equal(await lc.addDocsToCollection(child.id, ['p2']), 1);
+  assert.equal(await lc.setItemsRelated('p1', 'p2', true), true);
+  assert.equal(await lc.trashCollection(child.id), true);
+  const before = storage.getItem('folio_library_collections_v1');
+  const reports: string[] = [];
+  const stopReporting = onLocalStoreProblem((message) => reports.push(message));
+  let changes = 0;
+  const stopListening = lc.onLibraryModelChange(() => { changes++; });
+  storage.failWrites = true;
+  try {
+    assert.equal(await lc.createCollection('Unsaved'), null);
+    assert.equal(await lc.renameCollection(top.id, 'Renamed'), false);
+    assert.equal(await lc.moveCollection(child.id, null), false);
+    assert.equal(await lc.trashCollection(top.id), false);
+    assert.equal(await lc.restoreCollection(child.id), false);
+    assert.equal(await lc.purgeCollection(child.id), false);
+    assert.equal(await lc.addDocsToCollection(top.id, ['p3']), null);
+    assert.equal(await lc.removeDocsFromCollection(top.id, ['p1']), null);
+    assert.equal(await lc.setItemsRelated('p1', 'p2', false), false);
+    assert.equal(lc.forgetDocsLocally(['p1']), false);
+    assert.equal(changes, 0, 'failed writes do not publish model changes');
+    assert.ok(reports.some((message) => message.includes('the storage area is full')));
+  } finally {
+    storage.failWrites = false;
+    stopListening();
+    stopReporting();
+  }
+
+  const assertUnchanged = () => {
+    assert.equal(lc.getCollection(top.id)?.name, 'Reading');
+    assert.equal(lc.getCollection(top.id)?.deleted_at_ms, null);
+    assert.equal(lc.getCollection(child.id)?.parent_id, top.id);
+    assert.deepEqual(lc.trashedCollections().map((c) => c.id), [child.id]);
+    assert.deepEqual([...lc.docIdsInCollection(top.id)], ['p1']);
+    assert.deepEqual(lc.relatedDocIds('p1'), ['p2']);
+    assert.equal(lc.listCollections({ includeTrashed: true }).length, 2);
+  };
+  assertUnchanged();
+  assert.equal(storage.getItem('folio_library_collections_v1'), before);
+  await lc.loadLibraryModel({ kind: 'local' });
+  assertUnchanged();
+  assert.equal(await lc.addDocsToCollection(top.id, ['p3']), 1, 'filing succeeds on retry');
+});
+
+test('automatic trash cleanup keeps a younger subcollection and its items', async () => {
+  const key = 'folio_library_collections_v1';
+  const saved = storage.getItem(key);
+  try {
+    storage.setItem(key, JSON.stringify({
+      collections: [col('parent', null, 'Old', 0, 2), col('child', 'parent', 'Young', 0, 4)],
+      members: { child: ['paper'] },
+      relations: [],
+    }));
+    await lc.loadLibraryModel({ kind: 'local' });
+
+    assert.equal(lc.emptyLocalCollectionTrash(3), 1);
+    await lc.loadLibraryModel({ kind: 'local' });
+    assert.deepEqual(lc.trashedCollections().map((c) => [c.id, c.parent_id]), [['child', null]]);
+    assert.equal(await lc.restoreCollection('child'), true);
+    assert.deepEqual([...lc.docIdsInCollection('child')], ['paper']);
+    assert.equal(await lc.purgeCollection('child'), false, 'permanent deletion refuses a live collection');
+  } finally {
+    if (saved === null) storage.removeItem(key);
+    else storage.setItem(key, saved);
+    await lc.loadLibraryModel({ kind: 'local' });
+  }
 });
 
 test('coloured tags: nine positions, reorder, toggle plan, emoji tags', () => {

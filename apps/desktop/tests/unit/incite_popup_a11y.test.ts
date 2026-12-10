@@ -6,7 +6,7 @@ import { test } from 'node:test';
 // The InCite popup has no DOM test harness here, so its markup contract is checked in the
 // source: a labelled modal dialog, a combobox that points at a listbox of options, the chord
 // from the keymap (not a fixed one) and sentence-case labels.
-const src = readFileSync(join(import.meta.dirname, '../../src/qiqqa_incite_popup.ts'), 'utf8');
+const src = readFileSync(join(import.meta.dirname, '../../src/qiqqa_incite_popup.ts'), 'utf8').replace(/\r\n/g, '\n');
 
 test('InCite popup is an accessible dialog with a combobox and listbox', () => {
   assert.match(src, /role="dialog" aria-modal="true" aria-labelledby="pop-inc-title"/);
@@ -23,7 +23,10 @@ test('InCite popup is an accessible dialog with a combobox and listbox', () => {
 test('InCite popup updates the list in place and traps Tab inside the dialog', () => {
   // Typing and arrow keys redraw only the result list, so the search field keeps focus; the
   // behaviour of the list, the arrow keys and the Tab wrap is tested in incite_popup_core.
-  const onInput = src.slice(src.indexOf("addEventListener('input'"), src.indexOf("addEventListener('keydown', (e) => {\n      const moved"));
+  const start = src.indexOf("addEventListener('input'");
+  const end = src.indexOf("addEventListener('keydown', (e) => {\n      const moved");
+  assert.ok(start >= 0 && end > start, 'the input handler precedes the keyboard handler');
+  const onInput = src.slice(start, end);
   assert.match(onInput, /renderList\(\)/);
   assert.doesNotMatch(onInput, /renderModal\(\)/);
   assert.match(src, /if \(e\.key !== 'Tab'\) return;[\s\S]{0,400}tabTarget\(/);

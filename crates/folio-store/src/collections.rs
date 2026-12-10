@@ -3,7 +3,8 @@
 //!
 //! Every change carries the HLC of the op that made it. A change is applied only when its HLC is
 //! newer than the one already stored, so ops replayed from other devices in any order converge
-//! (last writer wins per collection, per membership pair and per relation pair).
+//! (last writer wins per collection field, membership pair and relation pair).
+//! Permanent collection deletion retires the collection's ID across all devices.
 
 use super::*;
 
@@ -34,6 +35,18 @@ impl StudioStore {
     /// and trash state is last-writer-wins on its own clock, and a change only touches the
     /// fields it sets ([`Collection::changed`]). Returns whether any field changed.
     pub fn apply_collection_upsert(&self, c: &Collection, hlc: &str) -> Result<bool> {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let purged: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM purged_collections WHERE collection_id = ?1)",
+            params![c.id],
+            |r| r.get(0),
+        )?;
+        if purged {
+            return Ok(false);
+        }
         let row: Option<(Collection, String)> = self
             .conn
             .query_row(
@@ -111,6 +124,7 @@ impl StudioStore {
                 params![c.id, f, h],
             )?;
         }
+        tx.commit()?;
         Ok(true)
     }
 
@@ -166,6 +180,12 @@ impl StudioStore {
         ))?;
         let rows = stmt.query_map(params![library_id], row_to_collection)?;
         let mut cols = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        let ids: std::collections::HashSet<_> = cols.iter().map(|c| c.id.clone()).collect();
+        for c in &mut cols {
+            if c.parent_id.as_ref().is_some_and(|id| !ids.contains(id)) {
+                c.parent_id = None;
+            }
+        }
         while let Some(cycle) = find_parent_cycle(&cols) {
             let mut victim: Option<(String, String)> = None;
             for id in cycle {
@@ -194,7 +214,9 @@ impl StudioStore {
         hlc: &str,
     ) -> Result<bool> {
         let n = self.conn.execute(
-            "INSERT INTO collection_items (collection_id, doc_id, present, hlc) VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO collection_items (collection_id, doc_id, present, hlc)
+             SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS
+                 (SELECT 1 FROM purged_collections WHERE collection_id = ?1)
              ON CONFLICT(collection_id, doc_id) DO UPDATE SET present = excluded.present, hlc = excluded.hlc
              WHERE excluded.hlc > collection_items.hlc",
             params![collection_id, doc_id, i32::from(present), hlc],
@@ -428,20 +450,40 @@ impl StudioStore {
             .map_err(Into::into)
     }
 
-    /// Removes a collection row and its memberships for good. Returns whether a row was deleted.
-    pub fn purge_collection(&self, collection_id: &str) -> Result<bool> {
-        self.conn.execute(
+    /// Retires a collection ID and removes its metadata and memberships atomically.
+    /// Older ops are applied only when the receiver can see the collection in the trash.
+    fn purge_collection(&self, collection_id: &str, confirmed_trashed: bool) -> Result<bool> {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        if !confirmed_trashed {
+            let trashed: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM collections WHERE id = ?1 AND deleted_hlc IS NOT NULL)",
+                params![collection_id],
+                |r| r.get(0),
+            )?;
+            if !trashed {
+                return Ok(false);
+            }
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO purged_collections (collection_id) VALUES (?1)",
+            params![collection_id],
+        )?;
+        tx.execute(
             "DELETE FROM collection_items WHERE collection_id = ?1",
             params![collection_id],
         )?;
-        self.conn.execute(
+        tx.execute(
             "DELETE FROM collection_field_clock WHERE collection_id = ?1",
             params![collection_id],
         )?;
-        let n = self.conn.execute(
+        let n = tx.execute(
             "DELETE FROM collections WHERE id = ?1",
             params![collection_id],
         )?;
+        tx.commit()?;
         Ok(n > 0)
     }
 }
@@ -512,13 +554,11 @@ impl StudioStore {
                 }
             },
 
-            P::PurgeCollection { collection_id } => {
-                let trashed = self
-                    .get_collection(collection_id)?
-                    .is_some_and(|c| c.deleted_hlc.is_some());
-                if trashed {
-                    self.purge_collection(collection_id)?;
-                }
+            P::PurgeCollection {
+                collection_id,
+                confirmed_trashed,
+            } => {
+                self.purge_collection(collection_id, *confirmed_trashed)?;
             }
             _ => {}
         }
@@ -596,7 +636,9 @@ mod tests {
         assert!(s.get_document("d1").unwrap().is_none());
         assert!(s.list_collection_memberships("lib").unwrap().is_empty());
         assert!(s.list_item_relations("lib").unwrap().is_empty());
-        assert!(s.purge_collection(&c.id).unwrap());
+        assert!(!s.purge_collection(&c.id, false).unwrap());
+        assert!(s.get_collection(&c.id).unwrap().is_some());
+        assert!(s.purge_collection(&c.id, true).unwrap());
         assert!(s.list_collections("lib").unwrap().is_empty());
     }
 
