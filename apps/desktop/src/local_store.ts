@@ -235,8 +235,9 @@ export function editSavedLocalRecord(
   key: string,
   what: string,
   edit: (record: Record<string, unknown>) => boolean,
-  storage: StorageLike | null = defaultStorage(),
+  options: { storage?: StorageLike | null; createIfMissing?: boolean } = {},
 ): boolean {
+  const { storage = defaultStorage(), createIfMissing = false } = options;
   if (!storage) {
     notify(`Could not read the saved ${what}: this window has no local storage.`);
     return false;
@@ -244,8 +245,8 @@ export function editSavedLocalRecord(
   let value: Record<string, unknown> | null;
   try {
     const raw = storage.getItem(key);
-    if (raw === null) return true;
-    value = asRecord(JSON.parse(raw));
+    if (raw === null && !createIfMissing) return true;
+    value = raw === null ? {} : asRecord(JSON.parse(raw));
   } catch {
     value = null;
   }
