@@ -216,9 +216,11 @@ pub fn map_annotation(a: &ZAnnotation, pdf: &PdfPages) -> Result<Mapped, SkipRea
                             let xs: Vec<f64> =
                                 p.as_array()?.iter().filter_map(Value::as_f64).collect();
                             let pts: Vec<Value> = xs
-                                .chunks_exact(2)
-                                .map(|c| {
-                                    let (x, y) = user_to_norm(g, c[0], c[1]);
+                                .as_chunks::<2>()
+                                .0
+                                .iter()
+                                .map(|&[cx, cy]| {
+                                    let (x, y) = user_to_norm(g, cx, cy);
                                     json!({ "x": round6(clamp01(x)), "y": round6(clamp01(y)) })
                                 })
                                 .collect();
