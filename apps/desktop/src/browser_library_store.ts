@@ -8,9 +8,15 @@
 import type { DocRecord } from './bridge';
 
 const DB_NAME = 'folio-studio-browser-library';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const DOCS = 'docs';
 const PDFS = 'pdfs';
+const PURGES = 'purges';
+
+interface StoredPurge {
+  id: string;
+  pending: boolean;
+}
 
 export type StoredDoc = Omit<DocRecord, 'localPdfBytes'>;
 
@@ -32,8 +38,16 @@ function openDb(): Promise<IDBDatabase> {
       const db = req.result;
       if (!db.objectStoreNames.contains(DOCS)) db.createObjectStore(DOCS, { keyPath: 'id' });
       if (!db.objectStoreNames.contains(PDFS)) db.createObjectStore(PDFS);
+      if (!db.objectStoreNames.contains(PURGES)) db.createObjectStore(PURGES, { keyPath: 'id' });
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      resolve(db);
+    };
     req.onerror = () => reject(req.error ?? new Error('IndexedDB could not be opened'));
     req.onblocked = () => reject(new Error('another Folio Studio tab is upgrading the browser library; close it and reload'));
   });
@@ -84,40 +98,54 @@ export async function loadStoredDocs(): Promise<{ docs: StoredDoc[]; skipped: nu
   return { docs, skipped: all.length - docs.length };
 }
 
-/**
- * Writes the given records (and any PDF bytes not stored yet) and removes the records in
- * `deletedIds`. Records this tab never saw (added in another tab) are left alone. Returns the
- * ids whose PDFs were written in this call.
- */
-export async function saveStoredDocs(docs: DocRecord[], deletedIds: string[] = []): Promise<string[]> {
+/** Writes the document and any new PDF bytes, returning whether this write stored a PDF. */
+function storeDocument(doc: DocRecord, docs: IDBObjectStore, pdfs: IDBObjectStore): boolean {
+  const writePdf = Boolean(doc.localPdfBytes && doc.localPdfBytes.byteLength > 0 && !doc.browserStoredPdf);
+  if (writePdf) pdfs.put(doc.localPdfBytes!.slice(), doc.id);
+  docs.put(toStoredDoc(doc, writePdf));
+  return writePdf;
+}
+
+/** Saves the local library snapshot while respecting IDs permanently deleted by another tab. */
+export async function saveStoredDocs(
+  docs: DocRecord[], deletedIds: string[] = [],
+): Promise<{ written: string[]; purged: string[] }> {
   const db = await openDb();
-  const tx = db.transaction([DOCS, PDFS], 'readwrite');
+  const tx = db.transaction([DOCS, PDFS, PURGES], 'readwrite');
   const docStore = tx.objectStore(DOCS);
   const pdfStore = tx.objectStore(PDFS);
   const written: string[] = [];
-  for (const d of docs) {
-    const writePdf = Boolean(d.localPdfBytes && d.localPdfBytes.byteLength > 0 && !d.browserStoredPdf);
-    if (writePdf) {
-      pdfStore.put(d.localPdfBytes!.slice(), d.id);
-      written.push(d.id);
+  const purged: string[] = [];
+  const purges = tx.objectStore(PURGES);
+  const ids = purges.getAllKeys();
+  ids.onsuccess = () => {
+    const retired = new Set(ids.result);
+    for (const doc of docs) {
+      if (retired.has(doc.id)) {
+        purged.push(doc.id);
+        // A stale tab can have written extra details separately before saving the record.
+        purges.put({ id: doc.id, pending: true } satisfies StoredPurge);
+      } else if (storeDocument(doc, docStore, pdfStore)) {
+        written.push(doc.id);
+      }
     }
-    docStore.put(toStoredDoc(d, writePdf));
-  }
-  for (const id of deletedIds) {
-    docStore.delete(id);
-    pdfStore.delete(id);
-  }
+    for (const id of deletedIds) {
+      docStore.delete(id);
+      pdfStore.delete(id);
+    }
+  };
   await done(tx);
-  return written;
+  return { written, purged };
 }
 
 /** Deletes records and PDFs only if no candidate has already been restored by another tab. */
 export async function purgeStoredTrash(ids: readonly string[]): Promise<void> {
   if (!ids.length) return;
   const db = await openDb();
-  const tx = db.transaction([DOCS, PDFS], 'readwrite');
+  const tx = db.transaction([DOCS, PDFS, PURGES], 'readwrite');
   const docs = tx.objectStore(DOCS);
   const pdfs = tx.objectStore(PDFS);
+  const purges = tx.objectStore(PURGES);
   let alreadyRestored = false;
   for (const id of ids) {
     const get = docs.get(id);
@@ -129,6 +157,10 @@ export async function purgeStoredTrash(ids: readonly string[]): Promise<void> {
       }
       docs.delete(id);
       pdfs.delete(id);
+      const prior = purges.get(id);
+      prior.onsuccess = () => {
+        if (!prior.result) purges.put({ id, pending: true } satisfies StoredPurge);
+      };
     };
   }
   try {
@@ -137,6 +169,51 @@ export async function purgeStoredTrash(ids: readonly string[]): Promise<void> {
     if (alreadyRestored) throw new Error('A paper is no longer in the saved trash. Reload to see the current library.');
     throw error;
   }
+}
+
+/** Restores only candidates whose IDs have not been permanently deleted. */
+export async function restoreStoredTrash(
+  docs: readonly DocRecord[],
+): Promise<{ restored: DocRecord[]; purged: string[] }> {
+  const db = await openDb();
+  const tx = db.transaction([DOCS, PDFS, PURGES], 'readwrite');
+  const docStore = tx.objectStore(DOCS);
+  const pdfStore = tx.objectStore(PDFS);
+  const purges = tx.objectStore(PURGES);
+  const restored: DocRecord[] = [];
+  const purged: string[] = [];
+  for (const doc of docs) {
+    const check = purges.getKey(doc.id);
+    check.onsuccess = () => {
+      if (check.result !== undefined) {
+        purged.push(doc.id);
+        return;
+      }
+      const get = docStore.get(doc.id);
+      get.onsuccess = () => {
+        const { trashed_at_ms: _trashed, ...next } = isStoredDoc(get.result) ? get.result : doc;
+        if (storeDocument(next, docStore, pdfStore)) next.browserStoredPdf = true;
+        restored.push(next);
+      };
+    };
+  }
+  await done(tx);
+  return { restored, purged };
+}
+
+/** Related asset cleanup can resume after the browser closes or the process exits. */
+export async function pendingBrowserPurges(): Promise<string[]> {
+  const db = await openDb();
+  const rows: StoredPurge[] = await request(db.transaction(PURGES, 'readonly').objectStore(PURGES).getAll());
+  return rows.filter((row) => row.pending).map((row) => row.id);
+}
+
+export async function completeBrowserPurges(ids: readonly string[]): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(PURGES, 'readwrite');
+  const purges = tx.objectStore(PURGES);
+  for (const id of ids) purges.put({ id, pending: false } satisfies StoredPurge);
+  await done(tx);
 }
 
 export async function loadStoredPdf(docId: string): Promise<Uint8Array | null> {

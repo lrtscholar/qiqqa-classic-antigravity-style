@@ -14,7 +14,8 @@ import { loadLibraryModelPrefs, updateLibraryModelPrefs } from './library_model_
 import { addToBrowserTrash, autoEmptyCutoff, browserTrashDocs, loadNativeTrash, takeFromBrowserTrash, trashEntries } from './library_trash';
 import { askConfirm, type LibraryModelActions } from './library_tree_ui';
 import { checkRetractions, weeklyCheckDue } from './retraction_check';
-import { purgeBrowserLibraryTrash, saveBrowserLibraryNow, waitForBrowserLibraryWrite } from './browser_library';
+import { browserLibraryStatus, purgeBrowserLibraryTrash, restoreBrowserLibraryTrash, saveBrowserLibraryNow } from './browser_library';
+import { completeBrowserPurges, pendingBrowserPurges } from './browser_library_store';
 import { purgeBrowserAttachmentsOf } from './attachments_core';
 import { syncAttachmentIndex } from './main_attachments';
 
@@ -35,7 +36,17 @@ export async function syncLibraryModel(): Promise<void> {
   const same = cur.kind === want.kind && (cur.kind === 'local' || (want.kind === 'native' && cur.libraryId === want.libraryId));
   if (first || !same || want.kind === 'native') await loadLibraryModel(want);
   if (want.kind === 'native') await loadNativeTrash(want.libraryId);
-  await autoEmptyTrash();
+  let cleanupReady = true;
+  if (first && browserLibraryStatus() === 'ready') {
+    try {
+      const pending = await pendingBrowserPurges();
+      if (pending.length) cleanupReady = await cleanPurgedPapers(pending);
+    } catch (error) {
+      setToast(`Could not resume Trash cleanup (${String(error)}).`);
+      cleanupReady = false;
+    }
+  }
+  if (cleanupReady) await autoEmptyTrash();
   void weeklyRetractionCheck();
   void syncAttachmentIndex();
   shell.renderWorkspace();
@@ -98,12 +109,24 @@ async function restoreDocs(ids: string[]): Promise<void> {
     }
     await shell.hydrateFromNativeDesktop(true);
     await loadNativeTrash(state.activeLibraryId);
-  } else {
-    if (!isTauriRuntime()) await waitForBrowserLibraryWrite();
+  } else if (isTauriRuntime()) {
     const back = takeFromBrowserTrash(ids);
     state.docs = [...back, ...state.docs.filter((d) => !ids.includes(d.id))];
     n = back.length;
-    if (!isTauriRuntime()) await saveBrowserLibraryNow();
+  } else {
+    const result = await restoreBrowserLibraryTrash(ids);
+    if (!result.saved) {
+      setToast(`Could not restore the papers. ${result.reason}`);
+      return;
+    }
+    n = result.restored;
+    if (result.purged) {
+      const skipped = result.purged === 1 ? 'A paper was permanently deleted in another tab.'
+        : `${result.purged} papers were permanently deleted in another tab.`;
+      setToast(n ? `Restored ${n} paper${n === 1 ? '' : 's'}. ${skipped}` : skipped);
+      shell.renderWorkspace();
+      return;
+    }
   }
   if (n) setToast(`Restored ${n} paper${n === 1 ? '' : 's'} to the library.`);
   shell.renderWorkspace();
@@ -123,8 +146,15 @@ async function cleanPurgedPapers(ids: string[]): Promise<boolean> {
   } catch (err) {
     failures.push(`extra attachments (${err instanceof Error ? err.message : String(err)})`);
   }
-  if (!failures.length) return true;
-  setToastAction(`Papers were deleted, but some data still needs cleanup: ${failures.join(', ')}.`, 'Retry cleanup', () => {
+  if (!failures.length) {
+    try {
+      await completeBrowserPurges(ids);
+      return true;
+    } catch {
+      failures.push('cleanup status');
+    }
+  }
+  setToastAction(`Papers were deleted, but some data still needs cleanup: ${failures.join(', ')}. Folio retries when you reopen the library.`, 'Retry cleanup', () => {
     void cleanPurgedPapers(ids).then((cleaned) => {
       if (cleaned) setToast('Finished cleaning up the deleted papers.');
     });

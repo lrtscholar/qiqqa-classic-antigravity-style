@@ -224,11 +224,45 @@ test('browser permanent deletion keeps Trash intact when IndexedDB fails and ret
   expect(await readState()).toEqual([true, true, true, true, true, true]);
   await page.evaluate(() => (window as unknown as TestStorage).setPaperTrashed(true));
 
+  const openStale = async () => {
+    const tab = await page.context().newPage();
+    // Reproduce a stale view while a backgrounded tab has not processed its updates.
+    await tab.addInitScript(() => Object.defineProperty(window, 'BroadcastChannel', { value: undefined }));
+    await boot(tab);
+    await runPaletteAction(tab, 'Open Active Research Library');
+    await tab.locator('[data-lm-scope="trash"]').click();
+    await expect(tab.locator('[data-restore-doc]')).toHaveCount(1);
+    return tab;
+  };
+  const stale = await openStale();
+  const staleAutosave = await openStale();
+  const staleRestore = stale.locator('[data-restore-doc]');
+
   await deletePaper('meta');
   const retry = page.getByRole('button', { name: /^Retry cleanup:/ });
   await expect(retry).toBeVisible();
   await expect(purge).toHaveCount(0);
   expect(await readState()).toEqual([false, false, true, true, false, false]);
+  await staleRestore.click();
+  await expect(stale.locator('#status-toast')).toContainText('permanently deleted in another tab');
+  await expect(staleRestore).toHaveCount(0);
+  expect(await readState()).toEqual([false, false, true, true, false, false]);
+  await stale.close();
+
+  // An unrelated import saves this tab's library without writing back the retired paper.
+  const extraBib = '@book{simon1947, title={Administrative Behavior}, author={Simon, Herbert A.}, year={1947}}';
+  await staleAutosave.locator('#hidden-file-picker').setInputFiles([
+    { name: 'another.bib', mimeType: 'text/plain', buffer: Buffer.from(extraBib) },
+  ]);
+  await expect(staleAutosave.locator('#status-toast')).toContainText('Imported 1 reference');
+  expect((await readState()).slice(0, 2)).toEqual([false, false]);
+  await staleAutosave.close();
+
+  // Startup can finish cleanup after the status action or the original tab is gone.
+  const reopened = await page.context().newPage();
+  await boot(reopened);
+  await expect.poll(readState).toEqual([false, false, false, false, false, false]);
+  await reopened.close();
   await retry.click();
   await expect(page.locator('#status-toast')).toContainText('Finished cleaning up the deleted papers');
   expect(await readState()).toEqual([false, false, false, false, false, false]);

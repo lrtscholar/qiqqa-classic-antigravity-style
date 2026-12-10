@@ -11,6 +11,7 @@ import {
   mergeRestoredDocs,
   purgeStoredTrash,
   requestPersistentStorage,
+  restoreStoredTrash,
   saveStoredDocs,
   idsDeletedByThisTab,
   toStoredDoc,
@@ -144,9 +145,39 @@ function notSavedReason(): string {
   return 'the saved library is still loading';
 }
 
-/** Waits for a pending write before the caller changes which records belong in Trash. */
-export async function waitForBrowserLibraryWrite(): Promise<void> {
-  while (saving) await saving;
+type BrowserRestoreResult = { saved: true; restored: number; purged: number } | Extract<BrowserSaveResult, { saved: false }>;
+
+/** Commits a restore before publishing it, and respects permanent deletes by another tab. */
+export function restoreBrowserLibraryTrash(ids: readonly string[]): Promise<BrowserRestoreResult> {
+  if (saving) return saving.then(() => restoreBrowserLibraryTrash(ids));
+  const requested = new Set(ids);
+  const candidates = browserTrashDocs().filter((doc) => requested.has(doc.id));
+  if (!restored) {
+    const back = takeFromBrowserTrash(candidates.map((doc) => doc.id));
+    state.docs = [...back, ...state.docs.filter((doc) => !requested.has(doc.id))];
+    return Promise.resolve({ saved: true, restored: back.length, purged: 0 });
+  }
+  if (!candidates.length) return Promise.resolve({ saved: true, restored: 0, purged: 0 });
+  const run = restoreStoredTrash(candidates).then(
+    ({ restored: back, purged }): BrowserRestoreResult => {
+      const unchanged = fingerprint() === lastFingerprint;
+      takeFromBrowserTrash(candidates.map((doc) => doc.id));
+      state.docs = [...back, ...state.docs.filter((doc) => !requested.has(doc.id))];
+      for (const doc of back) knownIds.add(doc.id);
+      for (const id of purged) knownIds.delete(id);
+      if (unchanged) lastFingerprint = fingerprint();
+      if (back.length) channel?.postMessage({ deleted: [] });
+      return { saved: true, restored: back.length, purged: purged.length };
+    },
+    (err: unknown): BrowserRestoreResult => ({
+      saved: false,
+      reason: err instanceof Error ? err.message : String(err),
+    }),
+  ).finally(() => {
+    saving = null;
+  });
+  saving = run.then(() => undefined);
+  return run;
 }
 
 type BrowserPurgeResult = { saved: true; ids: string[] } | Extract<BrowserSaveResult, { saved: false }>;
@@ -193,9 +224,16 @@ export function saveBrowserLibraryNow(): Promise<BrowserSaveResult> {
   const deleted = idsDeletedByThisTab(knownIds, current);
   const snapshot = fingerprint();
   const run: Promise<BrowserSaveResult> = saveStoredDocs(docs, deleted)
-    .then(async (written): Promise<BrowserSaveResult> => {
+    .then(async ({ written, purged }): Promise<BrowserSaveResult> => {
       // Edits made while saving leave the fingerprint stale, so the next check saves them.
       const unchanged = fingerprint() === snapshot;
+      if (purged.length) {
+        const retired = new Set(purged);
+        takeFromBrowserTrash(purged);
+        state.docs = state.docs.filter((d) => !retired.has(d.id));
+        for (const id of purged) current.delete(id);
+        shell.renderApp();
+      }
       for (const id of written) {
         const d = state.docs.find((x) => x.id === id);
         if (d) d.browserStoredPdf = true;
