@@ -1,0 +1,10 @@
+/* Zotero import report (zotero_import_ui.ts). */
+.zi-report { display: flex; flex-direction: column; gap: 10px; font-size: 13px; color: var(--q-text); }
+.zi-h { margin: 0 0 4px; font-size: 14px; }
+.zi-list { margin: 0; padding-left: 20px; line-height: 1.5; }
+.zi-muted { color: var(--q-muted); margin: 0; overflow-wrap: anywhere; }
+.zi-details summary { cursor: pointer; min-height: 24px; display: flex; align-items: center; }
+.zi-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.zi-table th, .zi-table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--q-veryverydark); vertical-align: top; overflow-wrap: anywhere; }
+.zi-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.zi-actions .aug-small-btn { min-height: 26px; }
