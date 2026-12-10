@@ -102,9 +102,20 @@ async function handle(ev: LocalApiEvent): Promise<void> {
   let status = 500;
   let body: unknown = { error: 'INTERNAL', message: 'the request failed' };
   try {
-    const res = await answerApiRequest(ev.request, apiData());
-    status = res.status;
-    body = res.body;
+    const catalog = state.nativeCatalogLoad;
+    if (catalog === 'loading' || catalog === 'error') {
+      status = 503;
+      body = {
+        error: 'LIBRARY_UNAVAILABLE',
+        message: catalog === 'loading'
+          ? 'The library is loading. Retry the request shortly.'
+          : 'The library did not finish loading. Retry the library load in Folio Studio.',
+      };
+    } else {
+      const res = await answerApiRequest(ev.request, apiData());
+      status = res.status;
+      body = res.body;
+    }
   } catch (e) {
     body = { error: 'INTERNAL', message: e instanceof Error ? e.message : String(e) };
   }

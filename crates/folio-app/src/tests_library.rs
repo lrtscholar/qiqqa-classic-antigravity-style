@@ -720,3 +720,66 @@ fn document_summaries_only_include_requested_live_records_in_the_library() {
             .is_err()
     );
 }
+
+#[test]
+fn library_catalog_reads_past_bootstrap_with_live_scoped_metadata_and_tags() {
+    let (_dir, mut engine, library) = engine();
+    let other = engine.create_library("Another vault", "").unwrap().id;
+    let store = engine.store();
+    let mut old = Document::new_minimal(&library, DocKind::Vanilla, "An archived study");
+    old.added_at_ms = 1;
+    old.authors_display = "Mira Sato".into();
+    old.year = Some(1982);
+    old.csl_json = serde_json::json!({ "type": "book" });
+    store.upsert_document(&old).unwrap();
+    store
+        .add_document_tag(&library, &old.id, "archivemethod", TagKind::Manual, 1.0)
+        .unwrap();
+    store
+        .add_document_tag(&library, &old.id, "topics", TagKind::Auto, 0.5)
+        .unwrap();
+    for n in 0..500 {
+        let mut doc = Document::new_minimal(&library, DocKind::Vanilla, format!("Paper {n}"));
+        doc.added_at_ms = 2;
+        store.upsert_document(&doc).unwrap();
+    }
+    let foreign = Document::new_minimal(&other, DocKind::Vanilla, "Other vault's paper");
+    store.upsert_document(&foreign).unwrap();
+    let mut deleted = Document::new_minimal(&library, DocKind::Vanilla, "Trashed paper");
+    deleted.deleted_hlc = Some("deleted".into());
+    store.upsert_document(&deleted).unwrap();
+
+    let boot = engine.bootstrap_library_state(Some(&library)).unwrap();
+    assert_eq!(boot.document_count, 501);
+    assert_eq!(boot.documents.len(), 500);
+    assert!(boot.documents.iter().all(|row| row.document.id != old.id));
+
+    let rows = engine.read_library_catalog(&library).unwrap();
+    assert_eq!(rows.len(), 501);
+    assert!(
+        rows.iter()
+            .all(|row| row.document.library_id == library && row.document.deleted_hlc.is_none())
+    );
+    assert!(
+        rows.iter()
+            .zip(boot.documents)
+            .all(|(row, boot)| row.document.id == boot.document.id)
+    );
+    let archived = rows.last().unwrap();
+    assert_eq!(archived.document.id, old.id);
+    assert_eq!(archived.document.authors_display, "Mira Sato");
+    assert_eq!(archived.document.year, Some(1982));
+    assert_eq!(archived.document.csl_json["type"], "book");
+    assert_eq!(
+        archived.tags,
+        vec![
+            ("topics".into(), TagKind::Auto, 0.5),
+            ("archivemethod".into(), TagKind::Manual, 1.0)
+        ]
+    );
+    assert_eq!(
+        engine.read_library_catalog(&other).unwrap()[0].document.id,
+        foreign.id
+    );
+    assert!(engine.read_library_catalog("unknown-vault").is_err());
+}

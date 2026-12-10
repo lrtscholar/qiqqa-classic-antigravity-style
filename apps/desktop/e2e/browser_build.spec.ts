@@ -267,7 +267,8 @@ declare global {
   interface Window {
     __folioHydrationTest: {
       bootstraps: (string | null)[];
-      exactReads: { libraryId: string; docIds: string[] }[];
+      catalogReads: string[];
+      finishCatalog: (succeed?: boolean) => void;
       manuscriptTags: { libraryId: string; docIds: string[]; tag: string }[];
       watchIngested: () => void;
       finishSwitch: () => void;
@@ -276,9 +277,9 @@ declare global {
   }
 }
 
-async function mockNativeHydration(page: Page): Promise<void> {
+async function mockNativeHydration(page: Page, large = false): Promise<void> {
   const pdf = Buffer.from(pdfWithText('The archive has two pages.The archived basaltmarker is on page two.')).toString('base64');
-  await page.addInitScript((pdf) => {
+  await page.addInitScript(({ pdf, large }) => {
     const library = (id: string, title: string) => ({ id, title, description: '', watch_folders: [], created_at_ms: 1 });
     const libraryA = library('library-a', 'Original library');
     const libraryB = library('library-b', 'New native library');
@@ -296,6 +297,12 @@ async function mockNativeHydration(page: Page): Promise<void> {
     });
     const archived = summary('library-a', 'old-native-paper', 'An archived study', 2, 'a'.repeat(64));
     const newest = summary('library-a', 'current-native-paper', 'Different current study');
+    archived.document.authors_display = 'Mira Sato';
+    archived.document.year = 1982;
+    const catalogArchive = { ...archived, tags: [['archivemethod', 'manual', 1]] };
+    const startupDocs = large ? [newest, ...Array.from({ length: 499 }, (_, i) =>
+      summary('library-a', `first-native-${i}`, `Recent test paper ${i}`))] : [newest];
+    const pendingCatalogReads: ((succeed: boolean) => void)[] = [];
     const newLibraryPaper = summary('library-b', 'new-library-paper', 'Paper in the new library');
     const events = new Map<string, (e: { payload: number }) => void>();
     const callbacks = new Map<number, (e: { payload: number }) => void>();
@@ -303,7 +310,8 @@ async function mockNativeHydration(page: Page): Promise<void> {
     const blockedSwitch = new Promise<void>((resolve) => { finishSwitch = resolve; });
     const controls: Window['__folioHydrationTest'] = {
       bootstraps: [],
-      exactReads: [],
+      catalogReads: [],
+      finishCatalog: (succeed = true) => pendingCatalogReads.shift()?.(succeed),
       manuscriptTags: [],
       watchIngested: () => events.get('folio://watch-ingested')?.({ payload: 1 }),
       finishSwitch,
@@ -335,19 +343,30 @@ async function mockNativeHydration(page: Page): Promise<void> {
             const target = args.libraryId === libraryB.id ? libraryB : libraryA;
             return {
               active_library_id: target.id, libraries: [...libraries],
-              documents: target === libraryB ? [newLibraryPaper] : [newest],
+              documents: target === libraryB ? [newLibraryPaper] : startupDocs,
+              ...(large ? { document_count: target === libraryB ? 1 : controls.archiveTrashed ? 500 : 501 } : {}),
               notebooks: [], default_notebook_id: 'scratchpad', due_cards: [],
             };
+          }
+          if (cmd === 'read_library_catalog' && args.libraryId === libraryA.id) {
+            controls.catalogReads.push(libraryA.id);
+            const rows = controls.archiveTrashed ? startupDocs : [...startupDocs, catalogArchive];
+            const succeed = await new Promise<boolean>((resolve) => pendingCatalogReads.push(resolve));
+            if (!succeed) throw new Error('Mocked catalog read failure');
+            return rows;
+          }
+          if (cmd === 'get_library_model_state' && large) {
+            return args.libraryId === libraryA.id ? {
+              collections: [{ id: 'archive-shelf', library_id: libraryA.id, name: 'Archive shelf',
+                parent_id: null, sort_order: 0, created_at_ms: 1, modified_at_ms: 1, deleted_hlc: null }],
+              memberships: [['archive-shelf', archived.document.id]], relations: [], marks: [],
+            } : { collections: [], memberships: [], relations: [], marks: [] };
           }
           if (cmd === 'search_library_fulltext' && args.libraryId === libraryA.id) {
             return [[{
               chunk_id: 'archive:page:2', doc_id: archived.document.id, title: archived.document.title,
               snippet_html: 'The archived <b>basaltmarker</b>', location: 'page:2', score: 1,
             }], [archived]];
-          }
-          if (cmd === 'read_library_document_summaries' && args.libraryId && args.docIds) {
-            controls.exactReads.push({ libraryId: args.libraryId, docIds: args.docIds });
-            return !controls.archiveTrashed && args.libraryId === libraryA.id && args.docIds.includes(archived.document.id) ? [archived] : [];
           }
           if (cmd === 'read_citation_export_snapshot' && args.libraryId === libraryA.id) {
             return { library_id: libraryA.id, documents: [newest, archived], collections: [], memberships: [] };
@@ -361,7 +380,7 @@ async function mockNativeHydration(page: Page): Promise<void> {
         },
       },
     });
-  }, pdf);
+  }, { pdf, large });
 }
 
 async function createNativeTestLibrary(page: Page, title: string): Promise<void> {
@@ -397,7 +416,7 @@ test('desktop watch refresh waits for a library switch and failed switches repor
 });
 
 test('desktop watch refresh retains a search-only reader tab and shows when its paper is gone', async ({ page, pageErrors }) => {
-  await mockNativeHydration(page);
+  await mockNativeHydration(page, true);
   await boot(page);
   await runPaletteAction(page, 'Open Active Research Library');
   await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
@@ -412,9 +431,11 @@ test('desktop watch refresh retains a search-only reader tab and shows when its 
   await expect(page.locator('[data-pdf-text-layer="2"]')).toContainText('basaltmarker', { timeout: 20000 });
 
   await page.evaluate(() => window.__folioHydrationTest.watchIngested());
-  await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.exactReads)).toEqual([
-    { libraryId: 'library-a', docIds: ['old-native-paper'] },
-  ]);
+  await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.catalogReads)).toEqual(['library-a', 'library-a']);
+  await page.evaluate(() => {
+    window.__folioHydrationTest.finishCatalog(); // Superseded startup read.
+    window.__folioHydrationTest.finishCatalog(); // Current catalog read.
+  });
   await expect(page.locator('[data-pdf-text-layer="2"]')).toContainText('basaltmarker', { timeout: 20000 });
   await expect(page.locator('#pr-page-input')).toHaveValue('2');
 
@@ -488,5 +509,70 @@ test('browser manuscript scan finds sample citations and labels their tagging av
   await expect(modal.getByRole('table')).toContainText('A Stochastic Shortest Path Algorithm');
   await expect(modal.getByText('Tags are available for papers saved in your own library.')).toBeVisible();
   await expect(modal.getByRole('button', { name: /Tag .* paper/ })).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
+test('desktop complete catalog covers older search, collection and saved-search records', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page, true);
+  await page.addInitScript(() => localStorage.setItem('folio_smart_collections_v10', JSON.stringify([
+    { id: 'archive-saved', name: 'Archive method', query: 'tag:archivemethod', sortField: 'year' },
+  ])));
+  await boot(page);
+  await runPaletteAction(page, 'Open Active Research Library');
+  const list = page.locator('#lc-listview');
+  const archived = list.locator('[data-cat-id="old-native-paper"]');
+  await expect(list).toContainText('Different current study');
+  await expect(page.getByText('Loading the rest of the library…')).toBeVisible();
+  await expect(archived).toHaveCount(0);
+  await page.evaluate(() => window.__folioHydrationTest.finishCatalog(false));
+  await expect(page.getByText('The full library could not be loaded. Results may be incomplete.')).toBeVisible();
+  await page.getByRole('button', { name: 'Retry library load' }).click();
+  await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.catalogReads)).toEqual(['library-a', 'library-a']);
+  await page.evaluate(() => window.__folioHydrationTest.finishCatalog());
+
+  await page.getByRole('button', { name: 'Next papers' }).click();
+  await expect(archived).toBeVisible();
+  await expect(list.locator('[data-cat-id]')).toHaveCount(1);
+  const search = page.locator('#lc-quick-search');
+  await search.fill('Mira Sato 1982');
+  await expect(archived).toBeVisible();
+  await expect(list).not.toContainText('Different current study');
+  await search.fill('');
+  await page.locator('[data-lm-col="archive-shelf"]').click();
+  await expect(archived).toBeVisible();
+  await expect(list.locator('[data-cat-id]')).toHaveCount(1);
+  await page.locator('[data-lm-scope="library"]').click();
+  await page.locator('[data-lm-smart="archive-saved"]').click();
+  await expect(archived).toBeVisible();
+  await expect(list.locator('[data-cat-id]')).toHaveCount(1);
+
+  await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
+  await page.locator('#lm-confirm-cancel').click();
+  const layout = page.locator('[data-zotero-layout]');
+  await expect(layout.locator('[data-cat-id="old-native-paper"]')).toBeVisible();
+  await layout.getByRole('searchbox', { name: 'Search the library' }).fill('An archived study');
+  await expect(layout.locator('[data-cat-id="old-native-paper"]')).toBeVisible();
+  await expect(list.locator('[data-cat-id]')).toHaveCount(1);
+  await layout.getByRole('searchbox', { name: 'Search the library' }).fill('');
+  await layout.locator('[data-lm-col="archive-shelf"]').click();
+  await expect(archived).toBeVisible();
+  await expect(list.locator('[data-cat-id]')).toHaveCount(1);
+  expect(pageErrors).toEqual([]);
+});
+
+test('desktop complete catalog ignores a former vault response after switching', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page, true);
+  await boot(page);
+  await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.catalogReads)).toEqual(['library-a']);
+  await createNativeTestLibrary(page, 'New native library');
+  await page.evaluate(() => window.__folioHydrationTest.finishSwitch());
+  const list = page.locator('#lc-listview');
+  await expect(list).toContainText('Paper in the new library');
+  await page.evaluate(() => window.__folioHydrationTest.finishCatalog());
+  await page.locator('#lc-quick-search').fill('archived');
+  await expect(list.locator('[data-cat-id]')).toHaveCount(0);
+  await page.locator('#lc-quick-search').fill('');
+  await expect(list).toContainText('Paper in the new library');
+  await expect(list.locator('[data-cat-id]')).toHaveCount(1);
   expect(pageErrors).toEqual([]);
 });

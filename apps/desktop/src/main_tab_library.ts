@@ -44,6 +44,8 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     isNovice: state.qConfig.isNovice,
     activeLibrary: activeLib,
     allDocs: state.docs,
+    catalogLoad: state.nativeCatalogLoad,
+    onRetryCatalog: () => void shell.hydrateFromNativeDesktop(true, state.activeLibraryId, true),
     selectedDocId: state.selectedDocId,
     searchQuery: state.searchQuery,
     filters: state.libFilters,
