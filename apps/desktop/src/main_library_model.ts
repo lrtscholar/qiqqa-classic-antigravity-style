@@ -47,7 +47,7 @@ export async function syncLibraryModel(): Promise<void> {
 
 // ------------------------------------------------------------------------------------- notes
 
-let notesCache: { list: unknown; counts: Map<string, number> } | null = null;
+let notesCache: { list: unknown; docs: DocRecord[]; counts: Map<string, number> } | null = null;
 
 /** Vault notes that link the paper by citekey ([[@key]] or @key). */
 export function libraryNotesCounts(docs: DocRecord[]): Map<string, number> {
@@ -67,8 +67,8 @@ export function libraryNotesCounts(docs: DocRecord[]): Map<string, number> {
 }
 
 function notesCountFor(docId: string): number {
-  if (!notesCache || notesCache.list !== state.notesList) {
-    notesCache = { list: state.notesList, counts: libraryNotesCounts(state.docs) };
+  if (!notesCache || notesCache.list !== state.notesList || notesCache.docs !== state.docs) {
+    notesCache = { list: state.notesList, docs: state.docs, counts: libraryNotesCounts(state.docs) };
   }
   return notesCache.counts.get(docId) ?? 0;
 }
