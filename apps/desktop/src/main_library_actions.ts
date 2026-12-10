@@ -17,11 +17,16 @@ import { ensureBrowserPdfBytes } from './browser_library_store';
 import { findLocalDuplicatePairs, type MergePlan } from './library_dupes_core';
 import { runDuplicateMerge, type DesktopMergeOutcome, type MergeFlowDeps } from './library_merge_flow';
 import { trashDocsNow } from './main_library_model';
+import { writeNativeDocument } from './native_document_writes';
 
 export async function removeDocTags(doc: DocRecord, tags: string[]) {
   doc.tags = doc.tags.filter((t) => !tags.includes(t));
   if (!isTauriRuntime() || !state.usingNativeVaultDocs) return;
-  await desktopStep('remove_document_tags', { docId: doc.id, tags }, 'remove the tags', setToast);
+  const removeTags = [...tags];
+  await writeNativeDocument(doc, { fields: [], removeTags }, async (write) => {
+    const result = await desktopStep('remove_document_tags', { docId: doc.id, tags: removeTags }, 'remove the tags', setToast);
+    if (result.ok) write.confirm([], true);
+  });
 }
 
 /** Moves records to the trash (already confirmed by the user); returns how many were moved. */

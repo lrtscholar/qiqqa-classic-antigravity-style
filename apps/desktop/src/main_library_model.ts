@@ -286,18 +286,8 @@ async function saveItem(doc: DocRecord, item: CslItem): Promise<boolean> {
   const extra = shell.getDocExtra(doc);
   applyItemToDoc(doc, item, extra);
   doc.modified_at_ms = Date.now();
-  const ok = await shell.persistDocMutation(doc);
+  const ok = await shell.persistDocMutation(doc, [], { csl: item });
   if (!ok) return false;
-  if (native()) {
-    const r = await desktopStep('update_document_csl', {
-      docId: doc.id,
-      cslJson: item,
-      authorsDisplay: doc.authors_display,
-      year: doc.year,
-      venue: doc.venue,
-    }, 'save the item data', setToast);
-    if (!r.ok) return false;
-  }
   setToast(`Saved "${doc.title.slice(0, 50)}".`);
   shell.renderWorkspace();
   return true;

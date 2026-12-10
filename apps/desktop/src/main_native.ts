@@ -26,6 +26,7 @@ import { pushConnectorHints } from './connector_hints';
 import { cancelFullTextSearch } from './fulltext_search';
 import { scheduleAutoExportsOnChange } from './auto_export';
 import { nativeCitationKeys } from './citation_keys';
+import { reconcileNativeDocumentWrites, withNativeCatalogRead, type CatalogWrites } from './native_document_writes';
 
 // ============================================================================
 // Live SQLite / CAS Multi-Library Hydration & Background Daemon Subscriptions
@@ -92,6 +93,7 @@ function reconcileCatalog(
   rows: NativeDocSummaries,
   baseline: Map<string, DocRecord>,
   currentDocs: DocRecord[],
+  writes: CatalogWrites,
   options: { partial?: boolean; completeReadBaseline?: Map<string, DocRecord> } = {},
 ): DocRecord[] {
   const previous = new Map(currentDocs.map((doc) => [doc.id, doc]));
@@ -103,6 +105,7 @@ function reconcileCatalog(
     if (before && !live) continue; // Locally removed while native was reading.
     const fresh = mapNativeDocToRecord(document, tags);
     options.completeReadBaseline?.set(fresh.id, snapshotDocument(fresh));
+    reconcileNativeDocumentWrites(fresh, live, writes);
     if (before && live) {
       for (const key of CATALOG_FIELDS) mergeCatalogField(fresh, before, live, key);
       fresh.tags = mergeCatalogTags(fresh.tags, before.tags, live.tags);
@@ -168,7 +171,11 @@ function refreshCatalogView(refreshMissingReader = false): void {
   renderKeepingCatalogInput(() => shell.renderWorkspace());
 }
 
-async function finishNativeCatalog(libraryId: string, load: number, baseline = snapshotCatalog()): Promise<void> {
+function finishNativeCatalog(libraryId: string, load: number, baseline = snapshotCatalog()): Promise<void> {
+  return withNativeCatalogRead((writes) => readNativeCatalog(libraryId, load, baseline, writes));
+}
+
+async function readNativeCatalog(libraryId: string, load: number, baseline: Map<string, DocRecord>, writes: CatalogWrites): Promise<void> {
   const current = () => load === citationHydration && state.activeLibraryId === libraryId;
   let rows: NativeDocSummaries;
   try {
@@ -183,13 +190,17 @@ async function finishNativeCatalog(libraryId: string, load: number, baseline = s
     refreshCatalogView();
     return;
   }
-  adoptCatalog(reconcileCatalog(rows, baseline, state.docs), true);
+  adoptCatalog(reconcileCatalog(rows, baseline, state.docs, writes), true);
   state.nativeCatalogLoad = 'ready';
   rebaselineResearchGraph();
   refreshCatalogView(true);
 }
 
-async function applyNativeHydration(silent: boolean, targetLibraryId?: string): Promise<boolean> {
+function applyNativeHydration(silent: boolean, targetLibraryId?: string): Promise<boolean> {
+  return withNativeCatalogRead((writes) => applyNativeHydrationRead(silent, targetLibraryId, writes));
+}
+
+async function applyNativeHydrationRead(silent: boolean, targetLibraryId: string | undefined, writes: CatalogWrites): Promise<boolean> {
   const citationLoad = ++citationHydration;
   const previousLibraryId = state.activeLibraryId;
   const isCurrent = () => citationLoad === citationHydration && state.activeLibraryId === previousLibraryId;
@@ -243,7 +254,7 @@ async function applyNativeHydration(silent: boolean, targetLibraryId?: string): 
   if (boot.documents.length || targetLibraryId || state.usingNativeVaultDocs) {
     // An empty native library is distinct from the desktop's startup sample library.
     state.usingNativeVaultDocs = true;
-    const docs = reconcileCatalog(boot.documents, bootBaseline, sameNativeLibrary ? state.docs : [], {
+    const docs = reconcileCatalog(boot.documents, bootBaseline, sameNativeLibrary ? state.docs : [], writes, {
       partial: needsCatalog,
       completeReadBaseline,
     });

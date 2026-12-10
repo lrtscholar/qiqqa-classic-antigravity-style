@@ -1,5 +1,6 @@
 import { nativeCitationKeys, type CitationKeyRecord } from './citation_keys';
 import { runDesktopStep, type DesktopStepResult } from './desktop_step';
+import { rememberNativeDocument } from './native_document_writes';
 // Dual-mode bridge: calls native Tauri v2 Rust commands, native OS file dialogs, and
 // Tauri background daemon events when inside the desktop binary, and degrades cleanly to
 // local browser preview helpers when opened outside Tauri.
@@ -541,7 +542,7 @@ export function mapNativeDocToRecord(
   const autoTags = tags.filter(([, k]) => k === 'auto').map(([n]) => n);
   const kind: DocRecord['doc_kind'] =
     dto.doc_kind === 'vanilla_reference' ? 'vanilla' : dto.doc_kind;
-  return {
+  const record: DocRecord = {
     id: dto.id,
     doc_kind: kind,
     title: dto.title || 'Untitled Document',
@@ -577,6 +578,8 @@ export function mapNativeDocToRecord(
     ...(nativeCsl(dto.csl_json) ? { csl: dto.csl_json as DocRecord['csl'] } : {}),
     ...(typeof dto.modified_at_ms === 'number' ? { modified_at_ms: dto.modified_at_ms } : {}),
   };
+  rememberNativeDocument(record);
+  return record;
 }
 
 /// Builds the custom `studio-pdf://` URL for zero-copy streaming of verified CAS blobs in Tauri v2.
