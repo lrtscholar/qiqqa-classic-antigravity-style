@@ -27,11 +27,12 @@ export async function removeDocTags(doc: DocRecord, tags: string[]) {
 /** Moves records to the trash (already confirmed by the user); returns how many were moved. */
 export async function deleteDocsNow(docs: DocRecord[], opts: { quiet?: boolean } = {}): Promise<number> {
   const deleted = await trashDocsNow(docs);
-  const gone = new Set(docs.map((d) => d.id));
+  const live = new Set(state.docs.map((d) => d.id));
+  const gone = new Set(docs.filter((d) => deleted === docs.length || !live.has(d.id)).map((d) => d.id));
   state.openTabDocIds = state.openTabDocIds.filter((id) => !gone.has(id));
   state.duplicateClusters = state.duplicateClusters.filter((c) => !gone.has(c.duplicate_id) && !gone.has(c.primary_id));
   if (gone.has(state.selectedDocId)) state.selectedDocId = state.docs[0]?.id ?? '';
-  if (!opts.quiet) {
+  if (!opts.quiet && deleted > 0) {
     setToast(
       deleted === docs.length
         ? `Moved ${deleted} paper${deleted === 1 ? '' : 's'} to the trash. Restore from Trash in the collections pane.`

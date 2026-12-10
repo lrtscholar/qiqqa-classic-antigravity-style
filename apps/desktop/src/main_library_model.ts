@@ -14,7 +14,7 @@ import { loadLibraryModelPrefs, updateLibraryModelPrefs } from './library_model_
 import { addToBrowserTrash, autoEmptyCutoff, browserTrashDocs, loadNativeTrash, takeFromBrowserTrash, trashEntries } from './library_trash';
 import { askConfirm, type LibraryModelActions } from './library_tree_ui';
 import { checkRetractions, weeklyCheckDue } from './retraction_check';
-import { browserLibraryStatus, purgeBrowserLibraryTrash, restoreBrowserLibraryTrash, saveBrowserLibraryNow } from './browser_library';
+import { browserLibraryStatus, purgeBrowserLibraryTrash, setBrowserLibraryTrash } from './browser_library';
 import { completeBrowserPurges, pendingBrowserPurges } from './browser_library_store';
 import { purgeBrowserAttachmentsOf } from './attachments_core';
 import { syncAttachmentIndex } from './main_attachments';
@@ -82,13 +82,20 @@ export async function trashDocsNow(docs: DocRecord[]): Promise<number> {
     }
     await shell.hydrateFromNativeDesktop(true);
     await loadNativeTrash(state.activeLibraryId);
-  } else {
+  } else if (isTauriRuntime()) {
     const ids = new Set(docs.map((d) => d.id));
     const live = state.docs.filter((d) => ids.has(d.id));
     state.docs = state.docs.filter((d) => !ids.has(d.id));
     addToBrowserTrash(live);
     moved = live.length;
-    if (!isTauriRuntime()) await saveBrowserLibraryNow();
+  } else {
+    const result = await setBrowserLibraryTrash(docs.map((d) => d.id), Date.now());
+    if (!result.saved) {
+      setToast(`Could not move the papers to the trash. ${result.reason}`);
+      return 0;
+    }
+    if (result.purged && !result.count) setToast('The papers were permanently deleted in another tab.');
+    moved = result.count;
   }
   return moved;
 }
@@ -107,12 +114,12 @@ async function restoreDocs(ids: string[]): Promise<void> {
     state.docs = [...back, ...state.docs.filter((d) => !ids.includes(d.id))];
     n = back.length;
   } else {
-    const result = await restoreBrowserLibraryTrash(ids);
+    const result = await setBrowserLibraryTrash(ids, null);
     if (!result.saved) {
       setToast(`Could not restore the papers. ${result.reason}`);
       return;
     }
-    n = result.restored;
+    n = result.count;
     if (result.purged) {
       const skipped = result.purged === 1 ? 'A paper was permanently deleted in another tab.'
         : `${result.purged} papers were permanently deleted in another tab.`;

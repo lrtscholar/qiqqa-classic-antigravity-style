@@ -5,6 +5,7 @@
 import { setToast, state } from './app_state';
 import { desktopStep, isTauriRuntime, mapNativeDocToRecord, type DocRecord, type NativeDocumentDto } from './bridge';
 import { shell } from './app_shell';
+import { saveBrowserLibraryNow } from './browser_library';
 import {
   BIB_FILE_EXTENSIONS,
   BIB_FORMAT_LABELS,
@@ -147,7 +148,12 @@ export async function importParsedRecords(
   }
   if (out.added) {
     shell.saveDocExtrasToStorage();
-    if (desktop && (!target || target.libraryId === state.activeLibraryId)) await shell.hydrateFromNativeDesktop(true);
+    if (desktop) {
+      if (!target || target.libraryId === state.activeLibraryId) await shell.hydrateFromNativeDesktop(true);
+    } else {
+      const saved = await saveBrowserLibraryNow();
+      if (!saved.saved) out.browserSaveError = saved.reason;
+    }
     recordResearchActivityPulse(out.added);
   }
   return out;
@@ -187,6 +193,7 @@ export async function importBibliographyFiles(
     total.added += res.added;
     total.skipped += res.skipped;
     total.failed += res.failed;
+    if (res.added) total.browserSaveError = res.browserSaveError;
     if (res.incomplete) {
       total.incomplete = (total.incomplete ?? 0) + res.incomplete;
       total.incompleteError ??= res.incompleteError;

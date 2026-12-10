@@ -176,16 +176,17 @@ export async function purgeStoredTrash(ids: readonly string[]): Promise<void> {
   }
 }
 
-/** Restores only candidates whose IDs have not been permanently deleted. */
-export async function restoreStoredTrash(
+/** Commits moves into and out of Trash without writing retired IDs or unrelated records. */
+export async function setStoredTrashState(
   docs: readonly DocRecord[],
-): Promise<{ restored: DocRecord[]; purged: string[] }> {
+  deletedAtMs: number | null,
+): Promise<{ changedDocs: DocRecord[]; purged: string[] }> {
   const db = await openDb();
   const tx = db.transaction([DOCS, PDFS, PURGES], 'readwrite');
   const docStore = tx.objectStore(DOCS);
   const pdfStore = tx.objectStore(PDFS);
   const purges = tx.objectStore(PURGES);
-  const restored: DocRecord[] = [];
+  const changedDocs: DocRecord[] = [];
   const purged: string[] = [];
   for (const doc of docs) {
     const check = purges.getKey(doc.id);
@@ -196,14 +197,15 @@ export async function restoreStoredTrash(
       }
       const get = docStore.get(doc.id);
       get.onsuccess = () => {
-        const { trashed_at_ms: _trashed, ...next } = isStoredDoc(get.result) ? get.result : doc;
-        if (storeDocument(next, docStore, pdfStore)) next.browserStoredPdf = true;
-        restored.push(next);
+        const { trashed_at_ms: prior, ...next } = isStoredDoc(get.result) ? get.result : doc;
+        const updated = deletedAtMs === null ? next : { ...next, trashed_at_ms: prior ?? deletedAtMs };
+        if (storeDocument(updated, docStore, pdfStore)) updated.browserStoredPdf = true;
+        changedDocs.push(updated);
       };
     };
   }
   await done(tx);
-  return { restored, purged };
+  return { changedDocs, purged };
 }
 
 /** Related asset cleanup can resume after the browser closes or the process exits. */

@@ -11,7 +11,7 @@ import {
   mergeRestoredDocs,
   purgeStoredTrash,
   requestPersistentStorage,
-  restoreStoredTrash,
+  setStoredTrashState,
   saveStoredDocs,
   idsDeletedByThisTab,
   toStoredDoc,
@@ -49,7 +49,7 @@ function fingerprintOf(docs: DocRecord[]): string {
 
 /** What this browser keeps: the user's records plus the ones in the trash (until deleted for good). */
 function persistedDocs(): DocRecord[] {
-  return [...userDocs(), ...browserTrashDocs()];
+  return [...userDocs(), ...userDocs(browserTrashDocs())];
 }
 
 function fingerprint(): string {
@@ -145,31 +145,37 @@ function notSavedReason(): string {
   return 'the saved library is still loading';
 }
 
-type BrowserRestoreResult = { saved: true; restored: number; purged: number } | Extract<BrowserSaveResult, { saved: false }>;
+type BrowserTrashStateResult = { saved: true; count: number; purged: number } | Extract<BrowserSaveResult, { saved: false }>;
 
-/** Commits a restore before publishing it, and respects permanent deletes by another tab. */
-export function restoreBrowserLibraryTrash(ids: readonly string[]): Promise<BrowserRestoreResult> {
-  if (saving) return saving.then(() => restoreBrowserLibraryTrash(ids));
+/** Saves the requested move before changing the visible library or Trash. */
+export function setBrowserLibraryTrash(ids: readonly string[], deletedAtMs: number | null): Promise<BrowserTrashStateResult> {
+  if (saving) return saving.then(() => setBrowserLibraryTrash(ids, deletedAtMs));
   const requested = new Set(ids);
-  const candidates = browserTrashDocs().filter((doc) => requested.has(doc.id));
-  if (!restored) {
-    const back = takeFromBrowserTrash(candidates.map((doc) => doc.id));
-    state.docs = [...back, ...state.docs.filter((doc) => !requested.has(doc.id))];
-    return Promise.resolve({ saved: true, restored: back.length, purged: 0 });
-  }
-  if (!candidates.length) return Promise.resolve({ saved: true, restored: 0, purged: 0 });
-  const run = restoreStoredTrash(candidates).then(
-    ({ restored: back, purged }): BrowserRestoreResult => {
-      const unchanged = fingerprint() === lastFingerprint;
-      takeFromBrowserTrash(candidates.map((doc) => doc.id));
-      state.docs = [...back, ...state.docs.filter((doc) => !requested.has(doc.id))];
-      for (const doc of back) knownIds.add(doc.id);
-      for (const id of purged) knownIds.delete(id);
-      if (unchanged) lastFingerprint = fingerprint();
-      if (back.length) channel?.postMessage({ deleted: [] });
-      return { saved: true, restored: back.length, purged: purged.length };
-    },
-    (err: unknown): BrowserRestoreResult => ({
+  const source = deletedAtMs === null ? browserTrashDocs() : state.docs;
+  const candidates = source.filter((doc) => requested.has(doc.id));
+  const stored = restored ? candidates.filter((doc) => !SEED_IDS.has(doc.id)) : [];
+  const sessionOnly = candidates.filter((doc) => !restored || SEED_IDS.has(doc.id));
+  const update = ({ changedDocs, purged }: { changedDocs: DocRecord[]; purged: string[] }): BrowserTrashStateResult => {
+    const unchanged = fingerprint() === lastFingerprint;
+    const session = sessionOnly.map(({ trashed_at_ms: prior, ...doc }) =>
+      deletedAtMs === null ? doc : { ...doc, trashed_at_ms: prior ?? deletedAtMs });
+    const updated = [...changedDocs, ...session];
+    const gone = new Set([...updated.map((doc) => doc.id), ...purged]);
+    takeFromBrowserTrash([...gone]);
+    state.docs = state.docs.filter((doc) => !gone.has(doc.id));
+    if (deletedAtMs === null) state.docs = [...updated, ...state.docs];
+    else setBrowserTrash([...updated, ...browserTrashDocs()]);
+    for (const doc of changedDocs) knownIds.add(doc.id);
+    for (const id of purged) knownIds.delete(id);
+    if (unchanged) lastFingerprint = fingerprint();
+    if (changedDocs.length) channel?.postMessage({ deleted: [] });
+    return { saved: true, count: updated.length, purged: purged.length };
+  };
+  if (!stored.length) return Promise.resolve(update({ changedDocs: [], purged: [] }));
+
+  const run = setStoredTrashState(stored, deletedAtMs).then(
+    update,
+    (err: unknown): BrowserTrashStateResult => ({
       saved: false,
       reason: err instanceof Error ? err.message : String(err),
     }),

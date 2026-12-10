@@ -137,10 +137,28 @@ test('browser permanent deletion keeps Trash intact when IndexedDB fails and ret
   await page.getByText('Add to collection…').first().click();
   await page.locator('[data-pick]', { hasText: 'Theory' }).click();
   await expect(page.locator('[data-lm-col]', { hasText: 'Theory' }).locator('.lm-count')).toHaveText('1');
-  await paper.click({ button: 'right' });
-  await page.getByText('Move to trash').first().click();
-  const confirmMove = page.locator('#del-ok');
-  if (await confirmMove.isVisible()) await confirmMove.click();
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    let abortMove = true;
+    IDBObjectStore.prototype.put = function (value, key) {
+      const request = put.call(this, value, key);
+      if (abortMove && this.name === 'docs' && value?.trashed_at_ms) {
+        abortMove = false;
+        queueMicrotask(() => this.transaction.abort());
+      }
+      return request;
+    };
+  });
+  const moveToTrash = async () => {
+    await paper.click({ button: 'right' });
+    await page.getByText('Move to trash').first().click();
+    const confirmMove = page.locator('#del-ok');
+    if (await confirmMove.isVisible()) await confirmMove.click();
+  };
+  await moveToTrash();
+  await expect(page.locator('#status-toast')).toContainText('Could not move the papers to the trash');
+  await expect(paper).toBeVisible();
+  await moveToTrash();
   await expect(page.locator('#status-toast')).toContainText('Moved 1 paper to the trash');
   await page.reload();
   await expect(page.locator('#status-toast')).toContainText('Loaded 2 references');
