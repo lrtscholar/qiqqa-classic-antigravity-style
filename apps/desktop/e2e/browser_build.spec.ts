@@ -430,6 +430,8 @@ test('desktop watch refresh retains a search-only reader tab and shows when its 
 
 test('desktop manuscript scan tags a citation omitted from library hydration', async ({ page, pageErrors }) => {
   await mockNativeHydration(page);
+  const existing = { id: 'my-original-view', name: 'cited: pasted manuscript', query: 'original query', sortField: 'year' };
+  await page.addInitScript((view) => localStorage.setItem('folio_smart_collections_v10', JSON.stringify([view])), existing);
   await boot(page);
   await runPaletteAction(page, 'Open Active Research Library');
   await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
@@ -448,7 +450,17 @@ test('desktop manuscript scan tags a citation omitted from library hydration', a
   await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.manuscriptTags)).toEqual([
     { libraryId: 'library-a', docIds: ['old-native-paper'], tag: 'cited: pasted manuscript' },
   ]);
-  await expect(page.locator('#status-toast')).toContainText('and saved the smart collection');
+  const toast = page.locator('#status-toast');
+  await expect(toast).toContainText('and saved the smart collection “cited: pasted manuscript (2)”');
+  const savedViews = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_smart_collections_v10') || '[]'));
+  const afterFirstSave = await savedViews();
+  expect(afterFirstSave).toHaveLength(2);
+  expect(afterFirstSave[0]).toEqual(existing);
+
+  await modal.getByRole('button', { name: 'Tag 1 paper and save a smart collection' }).click();
+  await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.manuscriptTags.length)).toBe(2);
+  await expect(modal.getByRole('button', { name: 'Tag 1 paper and save a smart collection' })).toBeEnabled();
+  expect(await savedViews()).toEqual(afterFirstSave);
 
   await page.evaluate(() => {
     const setItem = Storage.prototype.setItem;
@@ -459,6 +471,22 @@ test('desktop manuscript scan tags a citation omitted from library hydration', a
   });
   await modal.getByRole('textbox', { name: 'Tag' }).fill('cited: failed saved view');
   await modal.getByRole('button', { name: 'Tag 1 paper and save a smart collection' }).click();
-  await expect(page.locator('#status-toast')).toContainText('Tagged 1 paper “cited: failed saved view”. The smart collection could not be saved.');
+  await expect(toast).toContainText('Tagged 1 paper “cited: failed saved view”. The smart collection could not be saved.');
+  expect(pageErrors).toEqual([]);
+});
+
+test('browser manuscript scan finds sample citations and labels their tagging availability', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Open Active Research Library');
+  await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
+  await page.locator('#lm-confirm-cancel').click();
+  await page.getByRole('button', { name: 'Folio tools' }).click();
+  await page.getByText('Scan a manuscript for citekeys…', { exact: true }).click();
+  const modal = page.getByRole('dialog', { name: 'Scan a manuscript for citations' });
+  await modal.getByRole('textbox', { name: 'Manuscript text' }).fill('See [@ye2022stochastic].');
+  await modal.getByRole('button', { name: 'Scan pasted text' }).click();
+  await expect(modal.getByRole('table')).toContainText('A Stochastic Shortest Path Algorithm');
+  await expect(modal.getByText('Tags are available for papers saved in your own library.')).toBeVisible();
+  await expect(modal.getByRole('button', { name: /Tag .* paper/ })).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });

@@ -5,16 +5,18 @@ import type { DocRecord } from './bridge';
 import { html, setHtml } from './html_util';
 import { openStudioModal } from './ui_modal';
 import { copyTextReporting } from './copy_text';
+import { citeIdOf } from './csl_items_core';
 import { citedTagName, matchKeysToLibrary, scanManuscriptKeys, type KeyMatch, type ManuscriptKind } from './manuscript_scan_core';
 
 export interface ManuscriptScanOpts {
   docs: DocRecord[];
   libraryTitle: string;
+  taggableIds?: ReadonlySet<string>;
   onToast: (msg: string) => void;
   /** Adds `tag` to the papers; null indicates a reported failure. */
   onTagDocs: (docIds: string[], tag: string) => Promise<number | null>;
-  /** Saves a smart collection that shows papers with `tag`. */
-  onSaveSmartCollection: (name: string, tag: string) => boolean;
+  /** Returns the saved smart collection's name, or null when the save failed. */
+  onSaveSmartCollection: (tag: string) => string | null;
 }
 
 const KIND_LABEL: Record<ManuscriptKind, string> = { aux: 'LaTeX .aux file', latex: 'LaTeX source', markdown: 'Markdown / Pandoc' };
@@ -40,7 +42,8 @@ export function openManuscriptScanDialog(opts: ManuscriptScanOpts): void {
     const found = matches.filter((m) => m.docId);
     const missing = matches.filter((m) => !m.docId && !m.ambiguous);
     const ambiguous = matches.filter((m) => m.ambiguous).length;
-    const foundCount = new Set(found.map((m) => m.docId)).size;
+    const taggable = [...new Set(found.map((m) => m.docId!))].filter((id) => opts.taggableIds?.has(id) ?? true);
+    const samplesFound = found.some((m) => opts.taggableIds && !opts.taggableIds.has(m.docId!));
     const byId = new Map(opts.docs.map((d) => [d.id, d]));
     setHtml(
       body,
@@ -70,7 +73,7 @@ export function openManuscriptScanDialog(opts: ManuscriptScanOpts): void {
                             <td class="cite-mono">${m.key}</td>
                             <td>${counts.get(m.key) ?? 1}×</td>
                             <td>${d
-                              ? html`<span class="cite-ok">✓</span> ${d.title}${m.caseMismatch ? html` <span class="cite-missing">(key differs in case: @${d.citekey})</span>` : ''}`
+                              ? html`<span class="cite-ok">✓</span> ${d.title}${m.caseMismatch ? html` <span class="cite-missing">(key differs in case: @${citeIdOf(d)})</span>` : ''}`
                               : html`<span class="cite-missing">${m.ambiguous ? 'Multiple papers use this key' : 'Missing'}</span>`}</td>
                           </tr>`;
                         })}
@@ -78,11 +81,12 @@ export function openManuscriptScanDialog(opts: ManuscriptScanOpts): void {
                     </table>
                   </div>`
                 : html`<p class="cite-note">No citations were found.</p>`}
-              ${found.length
+              ${samplesFound ? html`<p class="cite-note">Tags are available for papers saved in your own library.</p>` : ''}
+              ${taggable.length
                 ? html`<div class="cite-row">
                     <label for="ms-tag">Tag</label>
                     <input id="ms-tag" type="text" class="cite-grow" value="${tag}" />
-                    <button class="aug-small-btn primary" id="ms-apply">Tag ${foundCount} paper${foundCount === 1 ? '' : 's'} and save a smart collection</button>
+                    <button class="aug-small-btn primary" id="ms-apply">Tag ${taggable.length} paper${taggable.length === 1 ? '' : 's'} and save a smart collection</button>
                   </div>`
                 : ''}
               ${missing.length ? html`<div class="cite-actions"><button class="aug-small-btn" id="ms-copy-missing">Copy missing keys</button></div>` : ''}
@@ -110,16 +114,16 @@ export function openManuscriptScanDialog(opts: ManuscriptScanOpts): void {
     apply?.addEventListener('click', () => {
       const t = tag.trim();
       if (!t) return opts.onToast('Type a tag first.');
-      const ids = [...new Set(found.map((m) => m.docId!))];
       apply.disabled = true;
-      void opts.onTagDocs(ids, t).then((n) => {
+      void opts.onTagDocs(taggable, t).then((n) => {
         if (n === null) return;
         if (!n) return opts.onToast('The matched papers are no longer available in this library.');
-        const tagged = n === ids.length
+        const tagged = n === taggable.length
           ? `Tagged ${n} paper${n === 1 ? '' : 's'} “${t}”`
-          : `Tagged ${n} of ${ids.length} papers “${t}”`;
-        opts.onToast(opts.onSaveSmartCollection(t, t)
-          ? `${tagged} and saved the smart collection “${t}”.`
+          : `Tagged ${n} of ${taggable.length} papers “${t}”`;
+        const savedName = opts.onSaveSmartCollection(t);
+        opts.onToast(savedName
+          ? `${tagged} and saved the smart collection “${savedName}”.`
           : `${tagged}. The smart collection could not be saved.`);
       }, () => opts.onToast('The manuscript tag could not be saved.')).finally(() => { apply.disabled = false; });
     });
