@@ -22,6 +22,7 @@ import { syncLibraryModel } from './main_library_model';
 import { setupAttachmentListeners } from './main_attachments';
 import { applyStructuredCaptureTarget, setupConnectorReceiver } from './connector_receiver';
 import { normalizeProxyRules } from './connector_proxies';
+import { cancelFullTextSearch } from './fulltext_search';
 
 // ============================================================================
 // Live SQLite / CAS Multi-Library Hydration & Background Daemon Subscriptions
@@ -107,6 +108,8 @@ export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?:
       `Vault hydrated (${boot.libraries.length} libraries · ${boot.documents.length} docs · ${boot.due_cards.length} FSRS cards)`
     );
   }
+  // A hydration may bring newly indexed records into the same library.
+  cancelFullTextSearch();
   shell.renderApp();
   rebaselineResearchGraph();
   void syncLibraryModel();

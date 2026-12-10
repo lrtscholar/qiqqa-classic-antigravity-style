@@ -7,7 +7,6 @@
 
 import { invokeDesktopOrThrow, isTauriRuntime, type DocRecord } from './bridge';
 import { describeDesktopError } from './desktop_step';
-import { loadPdfDocument } from './pdf_reader';
 import { loadStoredDocs, loadStoredPdf } from './browser_library_store';
 import {
   foldForSearch,
@@ -26,6 +25,7 @@ export type FullTextStatus = 'searching' | 'done' | 'error' | 'not-indexed';
 
 export interface FullTextResult {
   query: string;
+  libraryId: string;
   status: FullTextStatus;
   hits: Map<string, FullTextHit>;
   /** Plain words for the hint line (errors and the browser build's limit). */
@@ -37,9 +37,9 @@ let current: FullTextResult | null = null;
 let generation = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 
-/** The latest result for `query` (null when nothing was asked for it yet). */
-export function fullTextResultFor(query: string): FullTextResult | null {
-  return current && current.query === query.trim() ? current : null;
+/** The latest result for this query in the active library. */
+export function fullTextResultFor(query: string, libraryId: string): FullTextResult | null {
+  return current?.query === query.trim() && current.libraryId === libraryId ? current : null;
 }
 
 /** Drops pending work (the mode changed or the box was cleared). */
@@ -60,41 +60,40 @@ export function requestFullTextSearch(query: string, libraryId: string, onUpdate
     cancelFullTextSearch();
     return;
   }
-  if (current && current.query === q && current.status !== 'searching') return;
+  if (fullTextResultFor(q, libraryId)) return;
   const gen = ++generation;
   if (timer) clearTimeout(timer);
-  current = { query: q, status: 'searching', hits: current?.query === q ? current.hits : new Map(), message: '' };
+  current = { query: q, libraryId, status: 'searching', hits: new Map(), message: '' };
   timer = setTimeout(() => {
     timer = null;
     void runSearch(q, libraryId).then((res) => {
       if (gen !== generation) return;
-      current = res;
+      current = { query: q, libraryId, ...res };
       onUpdate();
     });
   }, DEBOUNCE_MS);
 }
 
-async function runSearch(q: string, libraryId: string): Promise<FullTextResult> {
+async function runSearch(q: string, libraryId: string): Promise<Omit<FullTextResult, 'query' | 'libraryId'>> {
   if (isTauriRuntime()) {
     const indexQuery = toFullTextIndexQuery(q);
-    if (!indexQuery) return { query: q, status: 'done', hits: new Map(), message: '' };
+    if (!indexQuery) return { status: 'done', hits: new Map(), message: '' };
     try {
       const hits = await invokeDesktopOrThrow<IndexSearchHit[]>('search_library_hybrid', { libraryId, query: indexQuery, limit: 200 });
-      return { query: q, status: 'done', hits: hitsByDoc(hits ?? []), message: '' };
+      return { status: 'done', hits: hitsByDoc(hits ?? []), message: '' };
     } catch (e) {
-      return { query: q, status: 'error', hits: new Map(), message: `The full-text index could not be searched: ${describeDesktopError(e)}` };
+      return { status: 'error', hits: new Map(), message: `The full-text index could not be searched: ${describeDesktopError(e)}` };
     }
   }
   const index = await loadBrowserIndex();
   if (index.size === 0) {
     return {
-      query: q,
       status: 'not-indexed',
       hits: new Map(),
       message: 'This browser has not indexed the text of your PDFs, so only fields, tags, annotations and OCR text are searched.',
     };
   }
-  return { query: q, status: 'done', hits: searchFoldedPages(index, q), message: '' };
+  return { status: 'done', hits: searchFoldedPages(index, q), message: '' };
 }
 
 /** Full-text hits for the local API: desktop index chunks, or this browser's page text. */
@@ -186,6 +185,7 @@ export async function browserIndexCoverage(docs: DocRecord[]): Promise<{ stored:
 async function extractPages(doc: DocRecord): Promise<FoldedPages | null> {
   const bytes = doc.localPdfBytes && doc.localPdfBytes.byteLength > 0 ? doc.localPdfBytes : await loadStoredPdf(doc.id);
   if (!bytes) return null;
+  const { loadPdfDocument } = await import('./pdf_reader');
   const handle = await loadPdfDocument(`fulltext:${doc.id}`, { data: bytes });
   const pages: FoldedPages = [];
   const n = Math.min(handle.numPages, MAX_PAGES);
@@ -217,7 +217,7 @@ async function pruneBrowserIndex(index: Map<string, FoldedPages>, docs: DocRecor
     tx.onabort = () => reject(tx.error ?? new Error('removing the old page text was cancelled'));
   });
   for (const id of stale) index.delete(id);
-  current = null;
+  cancelFullTextSearch();
   return stale.length;
 }
 
@@ -259,7 +259,7 @@ export async function buildBrowserFullTextIndex(
     }
   }
   onProgress(todo.length, todo.length);
-  // Results for the current query were computed without these pages.
-  current = null;
+  // Results and pending requests may have been computed without these pages.
+  cancelFullTextSearch();
   return { indexed, failed, removed };
 }

@@ -165,6 +165,11 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   const smartCols = loadSmartCollections();
   const inScope = scopePredicate(f.scope, modelPrefs, lm);
   const search = quickSearchOptions(ctx.searchQuery, ctx.activeLibrary?.id, ctx.onRerender);
+  const mountSearchResults = (host: HTMLElement) => {
+    if (!search.result) return;
+    decorateFullTextRows(host, search.result.hits, ctx.onOpenDocTab);
+    mountQuickSearchStatus(host, search.result, ctx.allDocs, { rerender: ctx.onRerender, onToast: ctx.onToast });
+  };
   const rows = applyLibraryFilters(
     ctx.allDocs,
     ctx.searchQuery,
@@ -224,8 +229,11 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     duplicateCount: [...lm.duplicateIds()].filter((id) => ctx.allDocs.some((d) => d.id === id)).length,
     mountTrash: (host) => mountTrashView(host, lm, setScope),
   };
-  if (zotero) renderZoteroLibraryFrame(container, zoteroOpts);
-  else {
+  if (zotero) {
+    renderZoteroLibraryFrame(container, zoteroOpts);
+    const center = container.querySelector<HTMLElement>('#lc-catalog-zone');
+    if (center && f.scope?.kind !== 'trash') mountSearchResults(center);
+  } else {
   renderLibraryScreenFrame({ activeFilterParts, container, ctx });
   const centerCatalogHtml = renderLibraryCatalogHtml({ activeFilterParts, checkedSet, ctx, f, missingBibCount, rows, sel, smartCols, view: loadLibraryViewPrefs() });
   const stageRoot = container.querySelector<HTMLElement>('#lc-adaptive-stage')!;
@@ -236,8 +244,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
       if (f.scope?.kind === 'trash') mountTrashView(centerHost, lm, setScope);
       else {
         centerHost.innerHTML = centerCatalogHtml;
-        decorateFullTextRows(centerHost, search.hits, ctx.onOpenDocTab);
-        mountQuickSearchStatus(centerHost.querySelector<HTMLElement>('#lc-catalog-zone') ?? centerHost, ctx.searchQuery, ctx.allDocs, { rerender: ctx.onRerender, onToast: ctx.onToast });
+        mountSearchResults(centerHost.querySelector<HTMLElement>('#lc-catalog-zone') ?? centerHost);
       }
     },
     sidebars: [
@@ -410,7 +417,8 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
       if (sc.facets) applySavedFacets(sc, f);
       // Conditions the query language cannot express are applied as a filter.
       const adv = normalizeGroup(sc.advanced);
-      f.advanced = adv && compileToQuery(adv) === null ? adv : undefined;
+      const advancedQuery = adv ? compileToQuery(adv) : null;
+      f.advanced = adv && advancedQuery === null ? adv : undefined;
       if (sc.minYear) {
         const yrs = Array.from(
           new Set(
@@ -440,7 +448,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         f.checkedDocIds = Array.from(annotIds);
         ctx.onToast(`Checked ${annotIds.size} annotated documents in library`);
       }
-      ctx.onSearchChange(sc.query || '');
+      ctx.onSearchChange(advancedQuery ?? (sc.query || ''));
       ctx.onRerender();
     })
   );

@@ -71,7 +71,7 @@ const TEXT_OPS: AdvOp[] = ['contains', 'not_contains', 'is', 'is_not'];
 const FLAG_OPS: AdvOp[] = ['is_true', 'is_false'];
 
 export const ADV_FIELDS: AdvFieldDef[] = [
-  { id: 'any', label: 'Any field', ops: ['contains', 'not_contains'], value: 'text', queryField: '' },
+  { id: 'any', label: 'Any field', ops: ['contains', 'not_contains'], value: 'text', queryField: 'all' },
   { id: 'title', label: 'Title', ops: TEXT_OPS, value: 'text', queryField: 'title' },
   { id: 'creator', label: 'Creator', ops: TEXT_OPS, value: 'text', queryField: 'author' },
   { id: 'year', label: 'Year', ops: ['is', 'is_not', 'before', 'after'], value: 'year', queryField: 'year' },
@@ -379,6 +379,7 @@ export function compileToQuery(raw: AdvGroup): string | null {
 }
 
 const QUERY_FIELD_TO_ADV: Record<string, AdvFieldId> = {
+  all: 'any',
   title: 'title',
   author: 'creator',
   authors: 'creator',

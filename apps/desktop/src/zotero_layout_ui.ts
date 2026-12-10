@@ -159,10 +159,12 @@ function itemsHtml(o: ZoteroFrameOpts, notes: Map<string, LinkedNote[]>, rows: Z
     body.push(html`<tr role="row" class="q-cat-item zl-row ${sel ? 'selected' : ''} ${o.checkedSet.has(d.id) ? 'zl-checked' : ''}" data-cat-id="${d.id}" aria-level="1"
         aria-selected="${String(sel || o.checkedSet.has(d.id))}" ${kids ? rawHtml(`aria-expanded="${open}"`) : ''} aria-rowindex="${win.start + i + 2}">
       <td role="gridcell" class="zl-td zl-td-title">
-        ${kids
-          ? html`<button type="button" class="zl-twisty" data-zl-toggle="${d.id}" aria-label="${open ? 'Collapse' : 'Expand'} ${d.title.slice(0, 60)}">${open ? '▾' : '▸'}</button>`
-          : html`<span class="zl-twisty-spacer" aria-hidden="true"></span>`}
-        ${tagDecorHtml(d.tags)}<span class="zl-title" title="${d.title}">${d.title}</span>
+        <div class="zl-title-row">
+          ${kids
+            ? html`<button type="button" class="zl-twisty" data-zl-toggle="${d.id}" aria-label="${open ? 'Collapse' : 'Expand'} ${d.title.slice(0, 60)}">${open ? '▾' : '▸'}</button>`
+            : html`<span class="zl-twisty-spacer" aria-hidden="true"></span>`}
+          ${tagDecorHtml(d.tags)}<span class="zl-title" title="${d.title}">${d.title}</span>
+        </div>
       </td>
       <td role="gridcell" class="zl-td"><span title="${d.authors_display}">${creatorSummary(d, ex)}</span></td>
       <td role="gridcell" class="zl-td">${dateSummary(d, ex)}</td>
