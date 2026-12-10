@@ -24,4 +24,3 @@ Reviewed commit `4541796a9aa44e58139a7416aa0c093c0dd4b3f1` against the Z4 and Z5
 - Windows Rust stable 1.100. All 97 citation tests and 12 PDF tests passed. All 60 targeted Node 22 CSL, CAYW, InCite and reader annotation tests passed on the CRLF checkout.
 - Rendered the repository's 23-item, 22-cluster fixture with all eleven official styles in a scratch directory. Annual Reviews author-date renders consecutive suffixes as `2020a–c`, keeps a gap as `2020a,c`, and keeps a full year with an intervening locator. Chicago renders the corrected attached subtitle colon and longer interior stop words.
 - Exercised the exact file helper used by annotated PDF export on Windows with a destination open without delete sharing. Replacement failed, the previous file remained intact and the temporary file was removed. Once the handle closed, replacement succeeded. The CRLF InCite test now checks that both source boundaries were found.
-
