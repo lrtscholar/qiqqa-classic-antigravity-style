@@ -59,9 +59,9 @@ export async function hydrateFromNativeDesktop(
 type NativeDocSummaries = NativeBootstrapPayload['documents'];
 
 /** Preserves reader caches for unchanged files when fresh catalog metadata arrives. */
-function mapCatalog(rows: NativeDocSummaries, previous: Map<string, DocRecord>): DocRecord[] {
+function mapCatalog(rows: NativeDocSummaries, previous: Map<string, DocRecord>, completeLibrary: boolean): DocRecord[] {
   return rows.map(({ document, tags }) => {
-    const doc = mapNativeDocToRecord(document, tags);
+    const doc = mapNativeDocToRecord(document, tags, completeLibrary);
     const cached = previous.get(doc.id);
     if (cached && cached.content_blake3 === doc.content_blake3 && cached.doc_kind === doc.doc_kind) {
       doc.epubChapters = cached.epubChapters;
@@ -120,7 +120,7 @@ async function finishNativeCatalog(libraryId: string, load: number): Promise<voi
   const previous = new Map(state.docs.map((doc) => [doc.id, doc]));
   // Keep additions and removals made in the window while the desktop read was in flight.
   const liveRows = rows.filter(({ document }) => !startupIds.has(document.id) || previous.has(document.id));
-  const docs = mapCatalog(liveRows, previous);
+  const docs = mapCatalog(liveRows, previous, true);
   const seen = new Set(docs.map((doc) => doc.id));
   for (const doc of previous.values()) {
     if (!startupIds.has(doc.id) && !seen.has(doc.id)) docs.push(doc);
@@ -181,11 +181,11 @@ async function applyNativeHydration(silent: boolean, targetLibraryId?: string): 
     // An empty native library is distinct from the desktop's startup sample library.
     state.usingNativeVaultDocs = true;
     const previous = new Map(sameNativeLibrary ? state.docs.map((doc) => [doc.id, doc]) : []);
-    const docs = mapCatalog(boot.documents, previous);
+    const docs = mapCatalog(boot.documents, previous, !needsCatalog);
     if (sameNativeLibrary && needsCatalog) {
       const included = new Set(docs.map((doc) => doc.id));
       for (const doc of previous.values()) {
-        if (!included.has(doc.id)) docs.push(doc);
+        if (!included.has(doc.id)) docs.push(doc.legacyNativeCitekey ? { ...doc, legacyNativeCitekey: undefined } : doc);
       }
     }
     adoptCatalog(docs, !sameNativeLibrary || !needsCatalog);

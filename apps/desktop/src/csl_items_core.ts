@@ -1,3 +1,4 @@
+import { citeIdOf } from './citation_keys';
 // Library records → CSL-JSON items and BibTeX / BibLaTeX / CSL-JSON / RIS exports (pure, unit-tested).
 // Used by Create Bibliography, Quick Copy, auto-export and the /folio/export pull route.
 
@@ -48,10 +49,7 @@ const CSL_TYPE_BY_BIB: Record<string, string> = {
   standard: 'standard',
 };
 
-/** The citekey used to cite a record (its id when it has none). */
-export function citeIdOf(doc: Pick<DocRecord, 'citekey' | 'id'>): string {
-  return (doc.citekey || '').trim() || doc.id;
-}
+export { citeIdOf };
 
 /** Gives every selected paper its own ID, reserving known keys even outside this selection. */
 export function allocateCitationIds(

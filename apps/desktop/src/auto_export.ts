@@ -51,11 +51,10 @@ export async function readNativeCitationExportSource(libraryId: string): Promise
     throw new Error('The desktop returned records for a different library.');
   }
   const docs = snapshot.documents.map(({ document, tags }) => ({
-    ...mapNativeDocToRecord(document, tags),
+    ...mapNativeDocToRecord(document, tags, true),
     // Bibliographies use the recorded fields instead of the reader's display placeholders.
     title: document.title,
     authors_display: document.authors_display,
-    citekey: document.citekey ?? '',
     venue: document.venue,
     abstract_text: document.abstract_text,
   }));

@@ -1,7 +1,7 @@
 // Manuscript scanning (pure, unit-tested): lists the citekeys a LaTeX .aux file, a LaTeX source or a
 // Markdown/Pandoc manuscript cites, and matches them against the library.
 
-import { citeIdOf } from './csl_items_core';
+import { buildCitationKeyLookup, type CitationKeyRecord } from './citation_keys';
 
 export type ManuscriptKind = 'aux' | 'latex' | 'markdown';
 
@@ -16,6 +16,7 @@ export interface KeyMatch {
   /** True when only a case-insensitive match was found. */
   caseMismatch: boolean;
   ambiguous?: true;
+  legacyAlias?: true;
 }
 
 /** Picks the parser from the file name, falling back to the content. */
@@ -85,24 +86,13 @@ export function scanManuscriptKeys(text: string, fileName = ''): { kind: Manuscr
   return { kind, keys };
 }
 
-/** Matches scanned keys to library records by citekey (exact first, then ignoring case). */
-export function matchKeysToLibrary(keys: ScannedKey[], docs: { id: string; citekey: string }[]): KeyMatch[] {
-  const exact = new Map<string, string | null>();
-  const folded = new Map<string, string | null>();
-  for (const d of docs) {
-    const k = citeIdOf(d);
-    exact.set(k, exact.has(k) ? null : d.id);
-    const lower = k.toLowerCase();
-    folded.set(lower, folded.has(lower) ? null : d.id);
-  }
+/** Matches a current citekey, or a uniquely identifiable old native key. */
+export function matchKeysToLibrary(keys: ScannedKey[], docs: CitationKeyRecord[]): KeyMatch[] {
+  const lookup = buildCitationKeyLookup(docs);
   return keys.map(({ key }) => {
-    const hit = exact.get(key);
-    if (hit !== undefined) return hit === null
-      ? { key, docId: null, caseMismatch: false, ambiguous: true }
-      : { key, docId: hit, caseMismatch: false };
-    const loose = folded.get(key.toLowerCase());
-    if (loose === null) return { key, docId: null, caseMismatch: false, ambiguous: true };
-    return { key, docId: loose ?? null, caseMismatch: !!loose };
+    const hit = lookup(key);
+    if (!hit.doc) return { key, docId: null, caseMismatch: false, ...(hit.ambiguous ? { ambiguous: true } : {}) };
+    return { key, docId: hit.doc.id, caseMismatch: hit.caseMismatch, ...(hit.legacyAlias ? { legacyAlias: true } : {}) };
   });
 }
 

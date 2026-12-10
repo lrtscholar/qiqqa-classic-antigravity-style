@@ -73,7 +73,8 @@ export function openManuscriptScanDialog(opts: ManuscriptScanOpts): void {
                             <td class="cite-mono">${m.key}</td>
                             <td>${counts.get(m.key) ?? 1}×</td>
                             <td>${d
-                              ? html`<span class="cite-ok">✓</span> ${d.title}${m.caseMismatch ? html` <span class="cite-missing">(key differs in case: @${citeIdOf(d)})</span>` : ''}`
+                              ? html`<span class="cite-ok">✓</span> ${d.title}${m.legacyAlias ? html` <span class="cite-note">(legacy key: use @${citeIdOf(d)} for new citations)</span>`
+                              : m.caseMismatch ? html` <span class="cite-missing">(key differs in case: @${citeIdOf(d)})</span>` : ''}`
                               : html`<span class="cite-missing">${m.ambiguous ? 'Multiple papers use this key' : 'Missing'}</span>`}</td>
                           </tr>`;
                         })}
