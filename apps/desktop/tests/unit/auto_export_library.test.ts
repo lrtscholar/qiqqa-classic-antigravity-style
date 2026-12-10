@@ -10,8 +10,9 @@ import {
 } from '../../src/auto_export.ts';
 import { parseAutoExports, type AutoExportLibrary } from '../../src/auto_export_core.ts';
 import { exportDocs, type DocWithExtra } from '../../src/csl_items_core.ts';
-import { docsForPicks, pullExportUrl } from '../../src/cayw_core.ts';
-import { renderedCaywAnswer } from '../../src/cayw_answer.ts';
+import { CAYW_FORMATS, caywKeyCounts, docsForPicks, isRenderedCayw, pullExportUrl } from '../../src/cayw_core.ts';
+import { renderedCaywAnswer, textCaywAnswer } from '../../src/cayw_answer.ts';
+import type { DocRecord } from '../../src/bridge.ts';
 import { caywPickFor, searchDocsForCayw } from '../../src/cayw_picker.ts';
 
 function desktop(t: TestContext, invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown>): void {
@@ -144,4 +145,75 @@ test('the native export source uses all rows, same-library membership and the re
   response = { ...snapshot, library_id: 'B' };
   await assert.rejects(readNativeCitationExportSource('A'), /different library/);
   await assert.rejects(readConnectorCitationSource('sample', fromOpenLibrary), /open the named library/i);
+});
+
+test('CAYW resolves duplicate keys by the selected document, keeps locators, and refuses ambiguous editor keys', async (t) => {
+  function paper(id: string, title: string, citekey: string): DocRecord {
+    return {
+      id, title, citekey, doc_kind: 'vanilla',
+      authors_display: 'Scholar, Jane', year: 2020, venue: 'Research Journal',
+      reading_stage: 'Unread', rating: 0, is_favourite: false, page_or_spine_cnt: 1,
+      doi: null, tags: [], auto_tags: [], abstract_text: '', excerpt_html: '', portals: [],
+    };
+  }
+  const first = paper('a', 'Earlier study', 'same-key');
+  const last = paper('b', 'Later study', 'same-key');
+  const unique = paper('c', 'Independent study', 'folio:a');
+  const library = [first, unique, last];
+  const counts = caywKeyCounts(library);
+  const makeItems = (picks: ReturnType<typeof caywPickFor>[]) => docsForPicks(library, picks).map((doc) => ({ doc, extra: null }));
+
+  // selected=1 and the picker both build picks from a particular DocRecord.
+  const [selected] = library.filter((p) => p.id === 'a').map(caywPickFor);
+  const [picked] = searchDocsForCayw(library, 'earlier').map(caywPickFor);
+  assert.deepEqual(selected, picked);
+  assert.deepEqual(docsForPicks(library, [picked]), [first]);
+  assert.deepEqual(docsForPicks(library, [{ citekey: 'same-key' }]), []);
+  assert.deepEqual(docsForPicks(library, [{ docId: 'missing', citekey: 'folio:a' }]), []);
+
+  for (const { id } of CAYW_FORMATS) {
+    if (isRenderedCayw(id)) continue;
+    const reply = textCaywAnswer([selected], id, {}, counts);
+    assert.equal(reply.status, 409, id);
+    assert.match(reply.body, /assign and pin unique citation keys/i);
+  }
+  assert.deepEqual(textCaywAnswer([caywPickFor(unique)], 'pandoc', {}, counts), {
+    status: 200, body: '[@folio:a]', contentType: 'text/plain; charset=utf-8',
+  });
+
+  const group = [
+    { ...picked, locator: ' 5 ' },
+    { ...caywPickFor(last), locator: '2', label: 'chapter' },
+    { ...caywPickFor(first), locator: '19' },
+    caywPickFor(unique),
+  ];
+  desktop(t, async (cmd, args) => {
+    if (cmd === 'csl_store_list') return [];
+    assert.equal(cmd, 'render_csl_items');
+    const request = args.request as { items: { id: string; title: string }[]; clusters: { id: string }[][] };
+    assert.deepEqual(request.items.map(({ id, title }) => ({ id, title })), [
+      { id: 'folio:folio:a', title: 'Earlier study' },
+      { id: 'folio:b', title: 'Later study' },
+      { id: 'folio:a', title: 'Independent study' },
+    ]);
+    assert.deepEqual(request.clusters, [[
+      { id: 'folio:folio:a', locator: '5', label: 'page' },
+      { id: 'folio:b', locator: '2', label: 'chapter' },
+      { id: 'folio:folio:a', locator: '19', label: 'page' },
+      { id: 'folio:a' },
+    ]]);
+    return { citations: [{ text: '(Grouped citations)', html: '(Grouped citations)' }], bibliography: [], hangingIndent: false, missingIds: [] };
+  });
+
+  const json = await renderedCaywAnswer(makeItems(group), group, 'json', { keyCounts: counts });
+  assert.deepEqual(JSON.parse(json.body).map(({ id, title }: { id: string; title: string }) => ({ id, title })), [
+    { id: 'folio:folio:a', title: 'Earlier study' },
+    { id: 'folio:b', title: 'Later study' },
+    { id: 'folio:a', title: 'Independent study' },
+  ]);
+  const single = await renderedCaywAnswer(makeItems([selected]), [selected], 'json', { keyCounts: counts });
+  assert.equal(JSON.parse(single.body)[0].id, 'folio:folio:a');
+  assert.equal(JSON.parse(single.body)[0].title, first.title);
+  assert.equal((await renderedCaywAnswer(makeItems(group), group, 'formatted-citation', { keyCounts: counts })).body, '(Grouped citations)');
+  assert.equal(first.citekey, 'same-key');
 });
