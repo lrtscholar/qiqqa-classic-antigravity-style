@@ -246,6 +246,10 @@ test('citekeys map to records for CSL rendering', () => {
   const r = bridge.docsForKeys(['doe2020', 'x2', 'missing', 'doe2020'], docs);
   assert.deepEqual(r.found.map((d) => d.id), ['x1', 'x2']);
   assert.deepEqual(r.unknown, ['missing']);
+  const duplicate = { ...docs[0], id: 'x3' };
+  const collision = bridge.docsForKeys(['doe2020', 'x3'], [...docs, duplicate]);
+  assert.deepEqual(collision.found.map((d) => d.id), ['x3']);
+  assert.deepEqual(collision.ambiguous, ['doe2020']);
 });
 
 test('the Word export takes citations and references rendered with a CSL style', async () => {

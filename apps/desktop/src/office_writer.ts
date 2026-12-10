@@ -3,7 +3,7 @@ import { localYmdHm } from './date_local';
 import { fitTextareaToLines } from './fit_textarea';
 import { triggerBinaryDownload, triggerBlobDownload } from './office_download';
 import { buildWriterDocx, citationClustersOf, readDocxFile, type DocxCslOutput } from './office_docx';
-import { cslStyleChoices, renderKeyClustersWithCsl } from './cite_csl_bridge';
+import { AmbiguousCitationKeyError, cslStyleChoices, renderKeyClustersWithCsl } from './cite_csl_bridge';
 import { cslEngineAvailable } from './csl_render';
 import { renderWriterBinder } from './office_writer_binder';
 import { renderRrLetterStudio } from './office_writer_rr';
@@ -278,6 +278,10 @@ export function renderWriterSubSuite(
         csl = { citations, entries: r.entries.map((e) => e.text.trim()).filter(Boolean) };
         via = ` in ${r.styleTitle}${r.unknownKeys.length ? ` (${r.unknownKeys.length} citekey${r.unknownKeys.length === 1 ? '' : 's'} not in the library left as written)` : ''}`;
       } catch (e) {
+        if (e instanceof AmbiguousCitationKeyError) {
+          ctx.onToast(e.message);
+          return;
+        }
         via = ` with the built-in ${w.citationStyle.toUpperCase()} style, because the CSL style could not render (${e instanceof Error ? e.message : String(e)})`;
       }
     }

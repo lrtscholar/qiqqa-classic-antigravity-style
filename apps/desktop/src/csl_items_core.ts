@@ -4,7 +4,7 @@
 import type { DocRecord } from './bridge';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
 import { parseAuthors } from './citation_format';
-import { balanceBraces } from './bib_formats';
+import { balanceBraces, bibtexEntryKeys } from './bib_formats';
 import { fieldText, isCslItem, itemOf, type CslItem } from './csl_item';
 import { cslToBibtex, cslToRis } from './csl_formats';
 import type { ExportFormatId } from './csl_style_core';
@@ -195,8 +195,8 @@ export function exportDocs(items: DocWithExtra[], format: ExportFormatId): strin
       const ids = new Set<string>();
       const records = items.map(({ doc, extra }) => {
         const entry = docToBibtexEntry(doc, extra, format);
-        const exportedKey = /^\s*@\w+\s*[{(]\s*([^,\s]+)\s*,/.exec(entry)?.[1] ?? bibKeyOf(doc);
-        checkExportKey(ids, exportedKey);
+        const keys = format === 'bibtex' && extra?.rawBibtexOverride?.trim() ? bibtexEntryKeys(entry) : [bibKeyOf(doc)];
+        for (const key of keys) checkExportKey(ids, key);
         return entry;
       });
       return records.length ? `${records.join('\n\n')}\n` : '';
