@@ -165,24 +165,29 @@ test('after start-up and after a sync, idle slices stay short and the first keys
       await new Promise((r) => setTimeout(r, 2));
     }
   };
-  const firstKeystroke = (q: string) => {
-    const t = performance.now();
-    filterDownloadedPoolSync(st, [], { query: q, sortBy: 'relevance' });
-    return performance.now() - t;
+  // The first keystrokes after the build (three different letters, none typed before): the median, so one
+  // keystroke delayed by the runner's scheduler does not decide the result, while a slow path still fails.
+  const firstKeystroke = (letters: string) => {
+    const times = [...letters].map((q) => {
+      const t = performance.now();
+      filterDownloadedPoolSync(st, [], { query: q, sortBy: 'relevance' });
+      return performance.now() - t;
+    });
+    return pct(times, 50);
   };
   warmStats.slices = 0;
   warmStats.longestSliceMs = 0;
   warmStats.sliceMs = [];
   warmPoolIndex(st.localPool); // what start-up (and opening the journal view) does
   await untilReady(st.localPool);
-  const afterLoad = firstKeystroke('g');
+  const afterLoad = firstKeystroke('gqx');
   const loadSlices = warmStats.slices;
   // A sync brings a new article: the pool becomes a new array, and the sync warms it.
   const fresh = { ...st.localPool[9], doi: '10.1000/pool.new', title: 'Kelp forests and governance', citekey: 'kelp2026', published_date: '2026-12-01' };
   st.localPool = mergeWorksIntoLocalPool(st.localPool, [fresh], 'crossref-live').merged;
   warmPoolIndex(st.localPool);
   await untilReady(st.localPool);
-  const afterSync = firstKeystroke('k');
+  const afterSync = firstKeystroke('kvz');
   console.log(
     `idle build: ${loadSlices} slices at start-up, ${warmStats.slices - loadSlices} after a sync, longest ${warmStats.longestSliceMs.toFixed(1)} ms, p95 ${pct(warmStats.sliceMs, 95).toFixed(1)} ms; ` +
       `first keystroke after load ${afterLoad.toFixed(3)} ms, after a sync ${afterSync.toFixed(3)} ms`

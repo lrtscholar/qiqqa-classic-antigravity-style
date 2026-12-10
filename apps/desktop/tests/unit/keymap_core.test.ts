@@ -91,6 +91,21 @@ test('damaged shortcut overrides are dropped, so F1 and Shift+F1 keep working', 
   assert.deepEqual(splitChordList('Ctrl+,, Shift+F1'), ['Ctrl+,', 'Shift+F1']);
   assert.deepEqual(splitChordList('Ctrl+,'), ['Ctrl+,']);
   assert.deepEqual(splitChordList('F2,Ctrl+K'), ['F2', 'Ctrl+K']);
+  // Every modifier spelling normalizeChord accepts also starts a new chord after a space.
+  assert.deepEqual(splitChordList('Control+K Control+S'), ['Ctrl+K', 'Ctrl+S']);
+  assert.deepEqual(splitChordList('Command+K Mod+S'), ['Ctrl+K', 'Ctrl+S']);
+  assert.deepEqual(splitChordList('Opt+X Option+Y'), ['Alt+X', 'Alt+Y']);
+});
+
+test('a typed list with a piece that is not a chord is reported, not quietly shortened', async () => {
+  const { parseChordList } = await import('../../src/keymap_core');
+  // The typo "Ctrl+Shift F1" must not end up binding a bare F1.
+  assert.deepEqual(parseChordList('Ctrl+Shift F1'), { chords: ['F1'], unreadable: ['Ctrl+Shift'] });
+  assert.deepEqual(parseChordList('Ctrl+Shift+F1'), { chords: ['Ctrl+Shift+F1'], unreadable: [] });
+  assert.deepEqual(parseChordList('Ctrl+K, , Shift+F1'), { chords: ['Ctrl+K', 'Shift+F1'], unreadable: [] }, 'empty pieces are just spacing');
+  assert.deepEqual(parseChordList('Ctrl++, F2'), { chords: ['Ctrl++', 'F2'], unreadable: [] }, 'Ctrl with the plus key, as the box shows it');
+  assert.deepEqual(parseChordList('Ctrl+,, Ctrl++'), { chords: ['Ctrl+,', 'Ctrl++'], unreadable: [] });
+  assert.deepEqual(parseChordList(''), { chords: [], unreadable: [] }, 'an empty box still unbinds');
 });
 
 test('an override whose chords are all damaged keeps the preset keys; an empty list still unbinds', async () => {
@@ -98,4 +113,42 @@ test('an override whose chords are all damaged keeps the preset keys; an empty l
   const km = resolve('classic', { home: [5], palette: [null, 3], config: [] } as never);
   assert.equal(matchShortcut(km, 'F1'), 'home');
   assert.deepEqual(km.config, []);
+});
+
+test('typed chord lists split on commas and on a space before a new chord, never inside one', async () => {
+  const { splitChordList } = await import('../../src/keymap_core');
+  assert.deepEqual(splitChordList('Ctrl+, Ctrl+K'), ['Ctrl+,', 'Ctrl+K']);
+  assert.deepEqual(splitChordList('F2 Shift+F1'), ['F2', 'Shift+F1']);
+  assert.deepEqual(splitChordList('Ctrl + , , F2'), ['Ctrl+,', 'F2']);
+  assert.deepEqual(splitChordList('ctrl + shift + p'), ['Ctrl+Shift+P']);
+});
+
+test('every shortcut box reads back unchanged: all presets, and every chord the record button can make', async () => {
+  const { KEYMAP_PRESETS, eventToChord, formatChordList, parseChordList } = await import('../../src/keymap_core');
+  const roundTrip = (chords: string[]) => {
+    const text = formatChordList(chords);
+    assert.deepEqual(parseChordList(text), { chords, unreadable: [] }, `box "${text}"`);
+  };
+  for (const p of Object.values(KEYMAP_PRESETS)) for (const chords of Object.values(p.keymap)) roundTrip(chords as string[]);
+  const recorded: string[] = [];
+  for (const key of ['+', ',', '=', '-', '/', ':', 'a', 'F1', 'F12', 'Escape', 'ArrowUp', ' '])
+    for (let m = 0; m < 16; m++) {
+      const c = eventToChord({ key, ctrlKey: !!(m & 1), metaKey: !!(m & 2), altKey: !!(m & 4), shiftKey: !!(m & 8) } as never);
+      if (c) recorded.push(c);
+    }
+  // A recorded key goes first in its list, next to others: each must survive both positions.
+  for (const c of recorded) {
+    roundTrip([c]);
+    roundTrip([c, 'F1']);
+    roundTrip(['G', c, 'F2']);
+  }
+  roundTrip(['+', ',', 'Ctrl++', 'Ctrl+,']);
+});
+
+test('a chord with two keys is a typo, not a shortcut for its last key', async () => {
+  const { normalizeChord, parseChordList } = await import('../../src/keymap_core');
+  assert.equal(normalizeChord('Ctrl+Shft+F1'), '');
+  assert.equal(normalizeChord('Ctrl+Shift+F1+F2'), '');
+  assert.equal(normalizeChord('Ctrl+Plus'), 'Ctrl++');
+  assert.deepEqual(parseChordList('Ctrl+Shft+F1').unreadable, ['Ctrl+Shft+F1']);
 });

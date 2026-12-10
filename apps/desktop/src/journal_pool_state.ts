@@ -174,7 +174,8 @@ function loadSavedJournalState(): JournalAlertsPersistedState {
     return {
       ...def,
       ...parsed,
-      selectedJournalIssn: f.issn,
+      // An older build could keep a venue under a preset, where it narrowed the list unseen.
+      selectedJournalIssn: normalizeFieldId(parsed.activeFieldId as string | undefined) === 'saved_alerts' ? '' : f.issn,
       searchQuery: f.query,
       rankFilter: f.rankFilter,
       statusFilter: f.statusFilter,

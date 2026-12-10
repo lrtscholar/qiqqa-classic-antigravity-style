@@ -43,6 +43,12 @@ impl StudioEngine {
             .store()
             .get_document(doc_id)?
             .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
+        if current.deleted_hlc.is_some() {
+            return Err(AppError::Citations(folio_citations::CitationError::Http(
+                "the record was deleted while the PDF downloaded; the open-access PDF was not attached"
+                    .into(),
+            )));
+        }
         if current.content_blake3.is_some() || current.doc_kind != DocKind::Vanilla {
             return Err(AppError::Citations(folio_citations::CitationError::Http(
                 "a file is already attached; the open-access PDF was not attached".into(),

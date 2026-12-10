@@ -578,4 +578,17 @@ fn a_downloaded_open_access_file_is_attached_only_when_it_is_a_pdf() {
     assert!(e.contains("a file is already attached"), "{e}");
     let after = engine.store().get_document(&doc.id).unwrap().unwrap();
     assert_eq!(after.content_blake3, hash, "the user's file stays attached");
+
+    // A record deleted while the download ran gets no file.
+    let gone = engine
+        .create_vanilla_reference(&lib, "Deleted Paper", "Lee, A.", Some(2024), "", None, "")
+        .unwrap();
+    engine.soft_delete_document(&gone.id).unwrap();
+    let e = engine
+        .attach_downloaded_pdf(&gone.id, "open.pdf", b"%PDF-1.7\n%%EOF\n")
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("deleted while the PDF downloaded"), "{e}");
+    let still_gone = engine.store().get_document(&gone.id).unwrap().unwrap();
+    assert!(still_gone.content_blake3.is_none());
 }

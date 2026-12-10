@@ -9,7 +9,8 @@ import {
   findKeymapConflicts,
   formatChordsForDisplay,
   KEYMAP_PRESETS,
-  splitChordList,
+  formatChordList,
+  parseChordList,
   resolveKeymap,
   SHORTCUT_ACTIONS,
   type Keymap,
@@ -171,6 +172,11 @@ let barSeq = 0;
 
 function processToolbar(bar: HTMLElement, mode: ToolbarMode) {
   if (!bar.dataset.tbBarId) bar.dataset.tbBarId = `tb${++barSeq}`;
+  // A pass can run while this bar's More menu is open (fonts finish loading, the pane resizes): it opens again.
+  const openBefore = bar.querySelector<HTMLElement>(':scope > .tb-more-wrap > .tb-more-panel:not([hidden])');
+  const wasOpen = !!openBefore;
+  // Moving the focused button out and back drops focus; it is put back below, so Escape still closes the menu.
+  const focused = openBefore && document.activeElement instanceof HTMLElement && openBefore.contains(document.activeElement) ? document.activeElement : null;
   restoreOverflow(bar);
   const items = Array.from(bar.children).filter(
     (c): c is HTMLElement => c instanceof HTMLElement && !c.classList.contains('tb-more-wrap')
@@ -256,19 +262,26 @@ function processToolbar(bar: HTMLElement, mode: ToolbarMode) {
     moreBtn.setAttribute('aria-label', `More tools (${panel.children.length})`);
     moreBtn.title = moreLabel.replace(' ▾', '');
   }
-  moreBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const open = panel.hidden;
-    closeAllMorePanels();
-    if (!open) return;
+  const openPanel = (focusFirst: boolean) => {
     const r = moreBtn.getBoundingClientRect();
     panel.hidden = false;
     panel.style.top = `${Math.round(r.bottom + 2)}px`;
     const left = Math.min(r.left, window.innerWidth - Math.max(panel.offsetWidth, 200) - 8);
     panel.style.left = `${Math.max(4, Math.round(left))}px`;
     moreBtn.setAttribute('aria-expanded', 'true');
-    (panel.querySelector('button') as HTMLButtonElement | null)?.focus();
+    if (focusFirst) (panel.querySelector('button') as HTMLButtonElement | null)?.focus();
+  };
+  moreBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const open = panel.hidden;
+    closeAllMorePanels();
+    if (open) openPanel(true);
   });
+  if (wasOpen) {
+    openPanel(false);
+    if (focused && panel.contains(focused)) focused.focus();
+    else if (focused) moreBtn.focus();
+  }
   panel.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
     const btn = t.closest('button');
@@ -293,8 +306,12 @@ function closeAllMorePanels() {
 }
 
 function processAllToolbars() {
+  processToolbars(Array.from(document.querySelectorAll<HTMLElement>('.aug-toolbar-left')));
+}
+
+function processToolbars(bars: HTMLElement[]) {
   const mode = loadUiCustomization().toolbarMode;
-  document.querySelectorAll<HTMLElement>('.aug-toolbar-left').forEach((bar) => {
+  bars.forEach((bar) => {
     if (!observedToolbars.has(bar)) {
       observedToolbars.add(bar);
       resizeObserver?.observe(bar.parentElement ?? bar);
@@ -322,16 +339,19 @@ export function installToolbarDisclosureEngine() {
     lastWidths = new WeakMap();
   }
   const mo = new MutationObserver((records) => {
+    const added = new Set<HTMLElement>();
     for (const r of records) {
       for (const n of Array.from(r.addedNodes)) {
-        if (n instanceof HTMLElement && (n.classList.contains('aug-toolbar-left') || n.querySelector?.('.aug-toolbar-left'))) {
-          scheduleToolbarPass();
-          refreshChordLabels(n);
-          return;
-        }
-        if (n instanceof HTMLElement && n.querySelector?.('[data-chord-for]')) refreshChordLabels(n);
+        if (!(n instanceof HTMLElement)) continue;
+        if (n.classList.contains('aug-toolbar-left')) added.add(n);
+        n.querySelectorAll?.<HTMLElement>('.aug-toolbar-left').forEach((b) => added.add(b));
+        if (n.classList.contains('aug-toolbar-left') || n.querySelector?.('.aug-toolbar-left, [data-chord-for]')) refreshChordLabels(n);
       }
     }
+    // A re-rendered toolbar is laid out here, before the browser paints it, so it never shows clipped
+    // buttons for a frame (the pass only moves buttons and adds "More", which add no new toolbars).
+    const bars = [...added].filter((b) => b.isConnected);
+    if (bars.length) processToolbars(bars);
   });
   mo.observe(document.body, { childList: true, subtree: true });
   document.addEventListener('mousedown', (e) => {
@@ -560,7 +580,7 @@ export function openCustomizeWorkspaceDialog(ctx: CustomizeCtx, initialTab: Cust
                 const conflicting = conflicts.some((cf) => cf.actions.includes(a.id));
                 return `<tr>
                   <td>${escapeHtml(a.label)} <span class="is-8159b37">${escapeHtml(a.group)}</span></td>
-                  <td><input aria-label="Shortcuts for ${escapeHtml(a.label)}" data-key-input="${a.id}" value="${escapeHtml(km[a.id].join(', '))}" style="width:100%;padding:3px;border:1px solid ${conflicting ? 'var(--accent-danger)' : 'var(--q-veryverydark)'};border-radius:3px;background:var(--q-surface);color:var(--q-text);" />${conflicting ? '<span class="sr-only">conflict</span>' : ''}</td>
+                  <td><input aria-label="Shortcuts for ${escapeHtml(a.label)}" data-key-input="${a.id}" value="${escapeHtml(formatChordList(km[a.id]))}" style="width:100%;padding:3px;border:1px solid ${conflicting ? 'var(--accent-danger)' : 'var(--q-veryverydark)'};border-radius:3px;background:var(--q-surface);color:var(--q-text);" />${conflicting ? '<span class="sr-only">conflict</span>' : ''}</td>
                   <td><button class="aug-small-btn ${recording === a.id ? 'primary' : ''}" data-key-record="${a.id}">${recording === a.id ? 'Press keys…' : 'Record'}</button></td>
                 </tr>`;
               }).join('')}
@@ -624,7 +644,13 @@ export function openCustomizeWorkspaceDialog(ctx: CustomizeCtx, initialTab: Cust
       body.querySelectorAll<HTMLInputElement>('[data-key-input]').forEach((inp) =>
         inp.addEventListener('change', () => {
           const id = inp.dataset.keyInput as ShortcutActionId;
-          const chords = splitChordList(inp.value);
+          const { chords, unreadable } = parseChordList(inp.value);
+          if (unreadable.length > 0) {
+            // Binding only the readable part could hand an action a key the user never meant (a bare F1).
+            ctx.onToast(`Shortcuts not changed: "${unreadable[0]}" is not a complete key combination. Join the keys of one shortcut with + (Ctrl+Shift+K) and separate shortcuts with a comma.`);
+            h.rerender();
+            return;
+          }
           const cur = loadUiCustomization();
           commit({ ...cur, keymapOverrides: { ...cur.keymapOverrides, [id]: chords } }, h);
         })

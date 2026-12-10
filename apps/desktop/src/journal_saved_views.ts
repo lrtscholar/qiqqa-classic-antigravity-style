@@ -6,18 +6,71 @@ const RANKS = ['ALL', 'ABDC A*', 'ABDC A', 'Nature/Science'] as const;
 const STATUSES = ['all', 'unread', 'starred', 'in_library', 'watched_authors'] as const;
 const SORTS = ['published', 'is-referenced-by-count', 'rank', 'relevance'] as const;
 
-/** The current filter state as a saved view. A view opened from a preset keeps that preset's own filters. */
+/**
+ * The current filter state as a saved view. With a journal or keyword preset open, its keyword and
+ * (when it names one journal) its journal are kept; a preset of several journals cannot be expressed
+ * as one view, so the view then covers every journal and its label says so.
+ */
 export function captureView(st: JournalAlertsPersistedState): SavedPoolView {
+  const fromPreset = st.activeFieldId === 'saved_alerts';
+  const al = fromPreset ? st.savedAlerts.find((a) => a.id === st.activeAlertId) ?? st.savedAlerts[0] : undefined;
   return {
-    fieldId: st.activeFieldId === 'saved_alerts' ? 'ALL_FIELDS' : st.activeFieldId,
-    issn: st.activeFieldId === 'saved_alerts' ? '' : st.selectedJournalIssn,
-    query: st.searchQuery.trim(),
+    fieldId: fromPreset ? 'ALL_FIELDS' : st.activeFieldId,
+    issn: fromPreset ? (al?.issns.length === 1 ? al.issns[0] : '') : st.selectedJournalIssn,
+    query: st.searchQuery.trim() || (fromPreset ? al?.query?.trim() ?? '' : ''),
     rankFilter: st.rankFilter,
     statusFilter: st.statusFilter,
     yearMinFilter: st.yearMinFilter,
     minCitationsFilter: st.minCitationsFilter,
     sortBy: st.sortBy,
   };
+}
+
+/** True when the pool shows exactly what this saved view restores (so the list can mark it as open). */
+export function viewIsOpen(st: JournalAlertsPersistedState, al: SavedJournalAlert, knownFieldIds: readonly string[]): boolean {
+  if (al.kind !== 'view' || !al.view || st.activeFieldId === 'saved_alerts') return false;
+  return JSON.stringify(captureView(st)) === JSON.stringify(sanitizeView(al.view, knownFieldIds));
+}
+
+/**
+ * The preset filtering the list in preset mode: the one opened, or the first preset when that one is
+ * gone (the same fallback filterDownloadedPoolSync uses, so the marked preset is the one in effect).
+ */
+export function presetInUse(st: JournalAlertsPersistedState): SavedJournalAlert | undefined {
+  if (st.activeFieldId !== 'saved_alerts') return undefined;
+  return st.savedAlerts.find((a) => a.id === st.activeAlertId) ?? st.savedAlerts[0];
+}
+
+/** The one preset marked open: the preset in use, or else the first saved view matching the filters. */
+export function openPresetId(st: JournalAlertsPersistedState, knownFieldIds: readonly string[]): string | null {
+  if (st.activeFieldId === 'saved_alerts') return presetInUse(st)?.id ?? null;
+  return st.savedAlerts.find((al) => viewIsOpen(st, al, knownFieldIds))?.id ?? null;
+}
+
+/**
+ * Opens a journal or keyword preset. The venue buttons are hidden inside a preset, so a venue picked
+ * earlier is cleared: it would otherwise narrow the list (and the pool sync) where nobody can see it.
+ */
+export function openFilterPreset(st: JournalAlertsPersistedState, id: string): void {
+  st.activeFieldId = 'saved_alerts';
+  st.activeAlertId = id;
+  st.selectedJournalIssn = '';
+  st.subView = 'stream';
+}
+
+/**
+ * Deletes a preset. When it was the one in use (also through the first-preset fallback after an older
+ * build left a stale id), the next journal or keyword preset opens, or all fields when none is left.
+ */
+export function removePreset(st: JournalAlertsPersistedState, id: string): void {
+  const inUse = presetInUse(st);
+  st.savedAlerts = st.savedAlerts.filter((a) => a.id !== id);
+  if (st.activeFieldId !== 'saved_alerts') return;
+  const stillOpen = st.savedAlerts.find((a) => a.id === st.activeAlertId && a.kind !== 'view');
+  if (inUse && inUse.id !== id && stillOpen) return;
+  const next = st.savedAlerts.find((a) => a.kind !== 'view');
+  if (next) openFilterPreset(st, next.id);
+  else st.activeFieldId = 'ALL_FIELDS';
 }
 
 /** A short label naming what the view filters on. */
