@@ -150,7 +150,7 @@ export function exportDocsAsStaticHtmlPortfolio(
 </style></head><body>
 <header>
   <h1 style="margin:0;font-size:21px;">${escapeHtml(libraryTitle)} — Static Literature Portfolio (${docs.length} Papers)</h1>
-  <div style="font-size:12.5px;margin-top:4px;">Generated locally by Folio Studio v2.0.0 · Zero external dependencies</div>
+  <div style="font-size:12.5px;margin-top:4px;">Generated locally by Folio Studio v2.0.1 · Zero external dependencies</div>
   <input id="q" placeholder="Filter portfolio instantaneously by title, author, venue, or tag..." oninput="const v=this.value.toLowerCase();document.querySelectorAll('.card').forEach(c=>c.style.display=c.dataset.search.includes(v)?'':'none')"/>
 </header>
 ${cards}
