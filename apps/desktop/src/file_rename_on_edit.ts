@@ -8,7 +8,7 @@ import type { DocRecord } from './bridge';
 import { attachmentHost, attachmentHostReady, attachmentsOf, primaryFileNameOf } from './attachments_core';
 import { loadFileRenamePrefs } from './attachment_prefs';
 import { planEditRenames, type RenameRow } from './file_rename_plan';
-import { applyRenameRow } from './file_rename_ui';
+import { applyRenameRow, undoRenames, type Applied } from './file_rename_ui';
 import { askConfirm } from './library_tree_ui';
 import { parseRenameTemplate, renameFieldsOf, renderRenameTemplate } from './rename_template';
 
@@ -81,17 +81,25 @@ async function renameAfterEdit(docId: string, oldStem: string): Promise<void> {
     linked = [];
   }
   const byId = new Map([[doc.id, doc]]);
-  let ok = 0;
+  const done: Applied[] = [];
   const failed: string[] = [];
   for (const r of [...stored, ...linked]) {
     const res = await applyRenameRow(r, byId);
-    if (res.ok) ok++;
+    if (res.ok) done.push(res);
     else failed.push(`${r.from}: ${res.error ?? 'failed'}`);
   }
   h.saveExtras();
+  const ok = done.length;
+  const notDone = failed.length ? `Could not rename ${failed.length} file(s): ${failed.join('; ').slice(0, 300)}` : '';
   if (ok) {
-    h.toast(`Renamed ${ok} file${ok === 1 ? '' : 's'} to match the edited details${ok === 1 ? ` ("${rows[0].to}")` : ''}. Turn this off in Settings → Files and attachments.`);
     h.rerender();
-  }
-  if (failed.length) h.toast(`Could not rename ${failed.length} file(s): ${failed.join('; ').slice(0, 300)}`);
+    const msg = `Renamed ${ok} file${ok === 1 ? '' : 's'} to match the edited details${ok === 1 ? ` ("${done[0].row.to}")` : ''}.${notDone ? ` ${notDone}.` : ''} Turn this off in Settings → Files and attachments.`;
+    const undo = async () => {
+      const n = await undoRenames(done, byId);
+      h.toast(n === ok ? `Put back the old file name${ok === 1 ? '' : 's'}.` : `Put back ${n} of ${ok} old file names; the others could not be renamed.`);
+      h.rerender();
+    };
+    if (h.toastAction) h.toastAction(msg, 'Undo', () => void undo());
+    else h.toast(msg);
+  } else if (notDone) h.toast(notDone);
 }

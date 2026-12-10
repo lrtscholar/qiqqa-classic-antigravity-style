@@ -49,36 +49,49 @@
     return '';
   };
 
-  /** Adds `more` to `items`, skipping keys already there. Returns how many were new. */
-  FC.mergePageItems = function (items, more) {
+  /**
+   * Adds `more` to `items`, skipping keys already there, until `items` holds `limit` entries.
+   * Returns how many were added and how many new ones did not fit.
+   */
+  FC.mergePageItems = function (items, more, limit) {
+    const max = typeof limit === 'number' ? limit : Infinity;
     const seen = new Set(items.map((i) => i.key));
     let added = 0;
+    let left = 0;
     for (const it of more || []) {
       if (!it || seen.has(it.key)) continue;
       seen.add(it.key);
+      if (items.length >= max) {
+        left += 1;
+        continue;
+      }
       items.push(it);
       added += 1;
     }
-    return added;
+    return { added, left };
   };
 
   /**
    * Reads further result pages. `state` is {items, pages, next}; `load(url)` returns
    * {items, next} for one page (or throws, with code 'challenge' or 'throttle' when the site
    * pushes back). `all` keeps going until the end; otherwise one page is read. Waits a paced,
-   * jittered gap before every page. Returns why it stopped: 'one', 'end', 'cap', 'limit',
-   * 'stopped', 'empty', 'challenge', 'throttle' or 'error' (with `error`).
+   * jittered gap before every page. The list never grows past `cap`: a page that does not fit
+   * whole adds only what fits, and the walk stops there. `shouldStop` and `onPage` may be
+   * async (the service worker keeps the walk in storage after every page). Returns why it
+   * stopped: 'one', 'end', 'cap', 'limit', 'stopped', 'empty', 'challenge', 'throttle' or
+   * 'error' (with `error`).
    */
   FC.walkPages = async function (state, o) {
     const pacing = o.pacing && o.pacing.minMs >= 0 ? o.pacing : { minMs: 1000, maxMs: 2000 };
     const maxPages = o.maxPages || FC.MAX_RESULT_PAGES;
+    const stop = async () => !!(o.shouldStop && (await o.shouldStop()));
     for (;;) {
       if (!state.next) return { why: 'end' };
       if (state.items.length >= o.cap) return { why: 'cap' };
       if (state.pages >= maxPages) return { why: 'limit' };
-      if (o.shouldStop && o.shouldStop()) return { why: 'stopped' };
+      if (await stop()) return { why: 'stopped' };
       await o.wait(FC.jitter(pacing.minMs, Math.max(pacing.minMs, pacing.maxMs)));
-      if (o.shouldStop && o.shouldStop()) return { why: 'stopped' };
+      if (await stop()) return { why: 'stopped' };
       let got;
       try {
         got = await o.load(state.next);
@@ -86,13 +99,28 @@
         const code = err && (err.code === 'challenge' || err.code === 'throttle') ? err.code : 'error';
         return { why: code, error: (err && err.message) || String(err) };
       }
-      const added = FC.mergePageItems(state.items, (got && got.items) || []);
+      const m = FC.mergePageItems(state.items, (got && got.items) || [], o.cap);
       state.pages += 1;
       state.next = (got && got.next) || '';
-      if (o.onPage) o.onPage(state, added);
-      if (!added) return { why: 'empty' };
+      if (o.onPage) await o.onPage(state, m.added);
+      if (m.left || (state.items.length >= o.cap && state.next)) return { why: 'cap' };
+      if (!m.added) return { why: 'empty' };
       if (!o.all) return { why: state.next ? 'one' : 'end' };
     }
+  };
+
+  /**
+   * Ticks for a list that grew: keys already in `picks` (a Map key -> {on, pdf}) keep the
+   * user's choice; new keys are ticked when `selectNew` is on. Returns how many were added.
+   */
+  FC.pickNewItems = function (items, picks, selectNew) {
+    let added = 0;
+    for (const it of items || []) {
+      if (!it || picks.has(it.key)) continue;
+      picks.set(it.key, { on: !!selectNew, pdf: true });
+      added += 1;
+    }
+    return added;
   };
 
   /** The popup's line for a walk that stopped. */

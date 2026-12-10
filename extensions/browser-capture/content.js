@@ -59,12 +59,6 @@
     };
   }
 
-  /** One further page of a result list (the user asked for it in the popup). */
-  async function listPage(adapter, url) {
-    const doc = await env(adapter).fetchDoc(url);
-    return { items: adapter.listItems(doc, url) || [], next: FC.nextPageUrl(doc, url, adapter) };
-  }
-
   /** Downloads a PDF in the page's own context (cookies of this site apply). */
   async function fetchPdfAsBase64(url, maxBytes) {
     let resp;
@@ -129,40 +123,15 @@
     };
   }
 
-  function failure(err) {
-    if (err && err.code === 'challenge') return { error: err.message, challenge: true };
-    if (err && err.code === 'throttle') return { error: err.message, throttle: true, status: err.status, retryAfterMs: err.retryAfterMs || 0 };
-    return { error: (err && err.message) || String(err) };
-  }
-
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || typeof msg.type !== 'string') return false;
     if (msg.type === 'FOLIO_DETECT') {
       sendResponse(describePage());
       return false;
     }
-    if (msg.type === 'FOLIO_FETCH_RECORD' || msg.type === 'FOLIO_FIND_PDF') {
-      const adapter = FC.adapterById(msg.adapterId);
-      if (!adapter) {
-        sendResponse({ error: 'this page has changed; go back to the results page and resume' });
-        return false;
-      }
-      const run = msg.type === 'FOLIO_FETCH_RECORD'
-        ? adapter.fetchRecord(msg.key, msg.meta || {}, env(adapter)).then((rec) => {
-            const raw = FC.recordToRaw(rec);
-            return raw ? { raw } : { error: 'no citation data came back' };
-          })
-        : adapter.findPdf(msg.key, msg.meta || {}, env(adapter)).then((url) => ({ url: url || '' }));
-      run.then(sendResponse, (err) => sendResponse(failure(err)));
-      return true;
-    }
-    if (msg.type === 'FOLIO_LIST_PAGE' && typeof msg.url === 'string') {
-      const adapter = FC.adapterById(msg.adapterId);
-      if (!adapter) {
-        sendResponse({ error: 'this page has changed; open the results page again' });
-        return false;
-      }
-      listPage(adapter, msg.url).then(sendResponse, (err) => sendResponse(failure(err)));
+    if (msg.type === 'FOLIO_FETCH_RECORD' || msg.type === 'FOLIO_FIND_PDF' || (msg.type === 'FOLIO_LIST_PAGE' && typeof msg.url === 'string')) {
+      // Record, PDF address or a further result page, with this page's adapter and login.
+      FC.pageRequest(msg, env).then(sendResponse);
       return true;
     }
     if (msg.type === 'FOLIO_SNAPSHOT') {

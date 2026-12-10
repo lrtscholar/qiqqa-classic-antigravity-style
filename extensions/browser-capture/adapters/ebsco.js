@@ -293,7 +293,7 @@
         }
         listsPdf = listsPdf || FC.ebscoDetailsListPdf(details);
       } catch (err) {
-        if (err && (err.code === 'challenge' || err.code === 'throttle')) throw err;
+        if (FC.isPushBack(err)) throw err;
         // No viewer details for this record: only a record known to have a PDF goes on below.
       }
       // The download link processor answers for any record, with a web page when there is no

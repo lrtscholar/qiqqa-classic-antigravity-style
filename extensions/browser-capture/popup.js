@@ -137,14 +137,14 @@ async function renderPicker() {
       return el(
         'li',
         {},
-        el('input', { type: 'checkbox', id, checked: p.on, onchange: (e) => { p.on = e.target.checked; renderCount(cap); } }),
+        el('input', { type: 'checkbox', id, checked: p.on, onchange: (e) => { p.on = e.target.checked; renderCount(cap); savePicks(); } }),
         el(
           'label',
           { for: id, class: 'main' },
           el('span', { class: 'title' }, ex ? el('span', { class: 'badge dup', text: 'In library' }) : null, it.title || it.key),
           el('span', { class: 'sub', text: subLine(it) })
         ),
-        el('label', { class: 'pdf', title: pdfOk ? 'Also save the PDF' : 'The page shows no PDF for this item' }, el('input', { type: 'checkbox', checked: p.pdf && pdfOk, disabled: !pdfOk, 'aria-label': `Save the PDF of ${it.title || it.key}`, onchange: (e) => { p.pdf = e.target.checked; } }), 'PDF')
+        el('label', { class: 'pdf', title: pdfOk ? 'Also save the PDF' : 'The page shows no PDF for this item' }, el('input', { type: 'checkbox', checked: p.pdf && pdfOk, disabled: !pdfOk, 'aria-label': `Save the PDF of ${it.title || it.key}`, onchange: (e) => { p.pdf = e.target.checked; savePicks(); } }), 'PDF')
       );
     })
   );
@@ -169,11 +169,13 @@ async function markExisting() {
     if (r.status !== 200 || !r.json) return;
     for (const e of r.json.existing || []) {
       // Items marked before (an earlier page) keep the choice the user made since.
-      const known = existing.has(e.key);
+      // So do items whose choice was kept from before this window opened (a page walk).
+      const known = existing.has(e.key) || decided.has(e.key);
       existing.set(e.key, e);
       const p = picks.get(e.key);
       if (p && !known) p.on = false;
     }
+    savePicks();
     if (existing.size) showStatus(`${existing.size} of these ${existing.size === 1 ? 'is' : 'are'} already in your library and ${existing.size === 1 ? 'was' : 'were'} unselected.`);
     await renderPicker();
   } catch (_) {
@@ -266,10 +268,34 @@ async function startSave() {
 
 // ---------------------------------------------------------------- more result pages
 
-// Pages read so far for the picker: { pages, next, items } (items is page.items).
-let walk = null;
-let walkStop = false;
+// The service worker reads further pages (it keeps going when this window closes) and keeps
+// the list in storage as `folioWalk`; the ticks are kept as `folioWalkPicks`, so a walk that
+// finished while the window was closed comes back with the user's choices.
+let walk = null; // { pages, next } of the list shown
+let walkRun = null; // the worker's walk for this page, when there is one
 let walking = false;
+let selectNew = true; // tick for results from new pages (follows the last Select all / none)
+const decided = new Set(); // keys whose tick was restored from an earlier window
+let startedHere = ''; // id of the walk this window started
+let announced = ''; // id of the finished walk whose result was shown
+
+function walkIsMine(w) {
+  return !!(w && activeTab && page && w.tabId === activeTab.id && w.pageUrl === page.pageUrl && w.adapterId === page.adapterId);
+}
+
+/** Keeps the ticks of the list a walk belongs to (nothing to keep without a walk). */
+function savePicks() {
+  if (!walkRun) return;
+  chrome.storage.local.set({ folioWalkPicks: { walkId: walkRun.id, picks: Object.fromEntries(picks) } }).catch(() => {
+    // Storage is full or gone: the ticks stay in this window only.
+  });
+}
+
+async function setSelectNew(on) {
+  selectNew = on;
+  $('select-new-pages').checked = on;
+  await chrome.storage.local.set({ folioSelectNew: on });
+}
 
 function renderPages(cap, text) {
   const box = $('pages-box');
@@ -282,38 +308,40 @@ function renderPages(cap, text) {
   $('pages-info').textContent = text || `${walk.pages} page${walk.pages === 1 ? '' : 's'} loaded · ${page.items.length} results`;
 }
 
-/** Reads the next result page, or all of them, with pauses between pages. */
-async function addPages(all) {
-  if (walking || !walk || !walk.next) return;
+/** Shows the worker's walk: its list, with new results ticked as the user chose. */
+async function showWalk(w) {
+  const was = walking;
+  walkRun = w;
+  page.items = w.items;
+  walk = { pages: w.pages, next: w.next };
+  if (FC.pickNewItems(page.items, picks, selectNew)) savePicks();
+  walking = w.status === 'running';
   const cap = await batchCap();
-  walking = true;
-  walkStop = false;
-  renderPages(cap, all ? 'Reading the next pages…' : 'Reading the next page…');
-  const before = page.items.length;
-  const res = await FC.walkPages(walk, {
-    all,
-    cap,
-    pacing: page.pacing,
-    wait: (ms) => new Promise((r) => setTimeout(r, ms)),
-    shouldStop: () => walkStop,
-    load: async (url) => {
-      const r = await chrome.tabs.sendMessage(activeTab.id, { type: 'FOLIO_LIST_PAGE', adapterId: page.adapterId, url }).catch(() => null);
-      if (!r) throw new Error('the results tab did not answer; reload it');
-      if (r.error) throw Object.assign(new Error(r.error), { code: r.challenge ? 'challenge' : r.throttle ? 'throttle' : '' });
-      return r;
-    },
-    onPage: (state) => {
-      for (const it of state.items) if (!picks.has(it.key)) picks.set(it.key, { on: true, pdf: true });
-      renderPages(cap, `Reading page ${state.pages + 1}… ${state.items.length} results so far`);
-    },
-  });
-  walking = false;
-  const stopText = FC.walkStopText(res, walk, cap);
-  renderPages(cap, stopText);
+  renderPages(cap, walking ? `Reading page ${w.pages + 1}… ${page.items.length} results so far. You can close this window; Folio keeps reading.` : w.text);
   $('page-info').textContent = `${page.items.length} results found (${page.label}). Pick the ones to save.`;
   await renderPicker();
-  if (page.items.length > before) markExisting();
-  showStatus(stopText, ['challenge', 'throttle', 'error'].includes(res.why));
+  // A walk seen running here (or started here) that is over: say why, and mark known items.
+  if (!walking && w.id !== announced && (was || w.id === startedHere)) {
+    announced = w.id;
+    showStatus(w.text, ['challenge', 'throttle', 'error'].includes(w.why));
+    markExisting();
+  }
+}
+
+/** Asks the worker to read the next result page, or all of them, with pauses between pages. */
+async function addPages(all) {
+  if (walking || !walk || !walk.next) return;
+  const r = await chrome.runtime.sendMessage({
+    type: 'FOLIO_WALK_START',
+    walk: { tabId: activeTab.id, adapterId: page.adapterId, label: page.label, pageUrl: page.pageUrl, pacing: page.pacing, pages: walk.pages, next: walk.next, items: page.items, all },
+  });
+  if (!r || r.error) return showStatus((r && r.error) || 'The extension did not answer.', true);
+  walkRun = r.walk;
+  startedHere = r.walk.id;
+  savePicks();
+  // Pages may have come in while the worker answered: show the stored walk as it is now.
+  const { folioWalk } = await chrome.storage.local.get('folioWalk');
+  await showWalk(walkIsMine(folioWalk) && folioWalk.id === r.walk.id ? folioWalk : r.walk);
 }
 
 async function showPicker() {
@@ -330,13 +358,30 @@ async function showPicker() {
     return;
   }
   picks.clear();
+  decided.clear();
   for (const it of page.items) picks.set(it.key, { on: page.items.length === 1 || page.mode === 'multiple', pdf: true });
   const n = page.items.length;
   $('page-info').textContent = n > 1 ? `${n} results found (${page.label}). Pick the ones to save.` : `${page.label}: ${page.items[0].title || page.items[0].key}`;
   $('picker').hidden = false;
-  walk = { pages: 1, next: page.nextPage || '', items: page.items };
-  renderPages(await batchCap());
-  await renderPicker();
+  walk = { pages: 1, next: page.nextPage || '' };
+  walkRun = null;
+  walking = false;
+  const { folioWalk, folioWalkPicks, folioSelectNew } = await chrome.storage.local.get(['folioWalk', 'folioWalkPicks', 'folioSelectNew']);
+  selectNew = folioSelectNew !== false;
+  $('select-new-pages').checked = selectNew;
+  if (walkIsMine(folioWalk)) {
+    // Pages read for this list earlier (perhaps after this window closed), with the ticks kept.
+    if (folioWalkPicks && folioWalkPicks.walkId === folioWalk.id) {
+      for (const [k, p] of Object.entries(folioWalkPicks.picks || {})) {
+        picks.set(k, { on: !!p.on, pdf: p.pdf !== false });
+        decided.add(k);
+      }
+    }
+    await showWalk(folioWalk);
+  } else {
+    renderPages(await batchCap());
+    await renderPicker();
+  }
   markExisting();
 }
 
@@ -549,15 +594,23 @@ $('proxy-campus').addEventListener('change', async (e) => {
 
 $('sel-all').addEventListener('click', async () => {
   for (const p of picks.values()) p.on = true;
+  savePicks();
+  await setSelectNew(true);
   await renderPicker();
 });
 $('sel-none').addEventListener('click', async () => {
   for (const p of picks.values()) p.on = false;
+  savePicks();
+  await setSelectNew(false);
   await renderPicker();
 });
 $('sel-new').addEventListener('click', async () => {
   for (const [k, p] of picks) p.on = !existing.has(k);
+  savePicks();
   await renderPicker();
+});
+$('select-new-pages').addEventListener('change', (e) => {
+  setSelectNew(e.target.checked);
 });
 $('more-next').addEventListener('click', () => {
   addPages(false).catch((err) => showStatus(`The next page could not be read (${err.message}).`, true));
@@ -566,7 +619,9 @@ $('more-all').addEventListener('click', () => {
   addPages(true).catch((err) => showStatus(`The pages could not be read (${err.message}).`, true));
 });
 $('more-stop').addEventListener('click', () => {
-  walkStop = true;
+  chrome.runtime.sendMessage({ type: 'FOLIO_WALK_STOP' }).catch(() => {
+    // The worker is restarting; it reads the stored walk again and Stop can be pressed again.
+  });
 });
 $('save-btn').addEventListener('click', () => {
   startSave().catch((err) => showStatus(`The save could not start (${err.message}).`, true));
@@ -639,7 +694,9 @@ $('learn-proxies').addEventListener('change', async (e) => {
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== 'local' || !changes.folioJob) return;
+  if (area !== 'local') return;
+  if (changes.folioWalk && walkIsMine(changes.folioWalk.newValue) && !$('picker').hidden) showWalk(changes.folioWalk.newValue);
+  if (!changes.folioJob) return;
   const job = changes.folioJob.newValue;
   if (job) showProgress(job);
 });

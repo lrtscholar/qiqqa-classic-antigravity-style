@@ -57,7 +57,8 @@ export async function applyRenameRow(row: RenameRow, docs: Map<string, DocRecord
   return r.ok ? { row, ok: true, before: a } : { row, ok: false, error: error || r.error };
 }
 
-async function undo(applied: Applied[], docs: Map<string, DocRecord>): Promise<number> {
+/** Puts back the names a batch of renames changed (newest first); returns how many. */
+export async function undoRenames(applied: Applied[], docs: Map<string, DocRecord>): Promise<number> {
   const h = attachmentHost();
   let n = 0;
   for (const a of [...applied].reverse()) {
@@ -156,7 +157,7 @@ export function openRenameFromMetadataDialog(docs: DocRecord[]): void {
         if (!applied) return;
         busy = true;
         handle.rerender();
-        const n = await undo(applied, byId);
+        const n = await undoRenames(applied, byId);
         h.toast(`Undid ${n} rename${n === 1 ? '' : 's'}.`);
         applied = null;
         busy = false;

@@ -93,7 +93,8 @@
           body: form.toString(),
         });
       } catch (err) {
-        if (err && (err.code === 'challenge' || err.code === 'throttle')) throw err;
+        if (FC.isPushBack(err)) throw err;
+        // Refused (403) or failed: the GET form of the same export below.
         text = '';
       }
       if (!FC.looksLikeRis(text)) text = await env.fetchOk(`${origin}/action/downloadCitation?${form.toString()}`);

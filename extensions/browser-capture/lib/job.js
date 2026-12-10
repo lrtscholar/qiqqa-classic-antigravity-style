@@ -16,7 +16,9 @@
   /**
    * Throttling (HTTP 429, 503, or 403 without a robot check): wait twice as long after each
    * such answer in a row, from 5 s up to 60 s (with jitter, and never less than the site's
-   * Retry-After), and pause the job after this many in a row.
+   * Retry-After), and pause the job after this many in a row. A 403 also counts as one of the
+   * item's tries, so a record the user cannot open fails after `MAX_ATTEMPTS` and the rest of
+   * the batch goes on.
    */
   FC.THROTTLE = { baseMs: 5000, maxMs: 60000, pauseAfter: 4, maxRetryAfterMs: 10 * 60000 };
   /** A snapshot goes to the last save's record only within this time after that save. */
@@ -83,16 +85,32 @@
   };
 
   /**
-   * The site answered with a throttling status. The item stays where it was (this is not one of
-   * its tries); the next request waits longer each time, and after `FC.THROTTLE.pauseAfter`
-   * answers in a row, or a Retry-After longer than ten minutes, the job pauses with a message.
-   * Returns the wait in ms (0 when paused).
+   * The site answered with a throttling status while working on item `at` ({type: 'record' |
+   * 'pdf', index}). For 429/503 the item stays where it was (this is not one of its tries). A
+   * 403 counts as a try of that item: after `FC.MAX_ATTEMPTS` of them the item is left as failed
+   * (the user probably has no access to that one record) and the next item runs. Either way the
+   * next request waits longer each time, and after `FC.THROTTLE.pauseAfter` answers in a row, or
+   * a Retry-After longer than ten minutes, the job pauses with a message. Returns the wait in ms
+   * (0 when paused).
    */
-  Job.throttled = function (job, info, now, rnd) {
+  Job.throttled = function (job, info, now, rnd, at) {
     const t = FC.THROTTLE;
     const status = (info && info.status) || 0;
     const retryAfterMs = Math.max(0, Number(info && info.retryAfterMs) || 0);
     job.throttles = (job.throttles || 0) + 1;
+    const it = status === 403 && at ? job.items[at.index] : null;
+    if (it) {
+      const pdf = at.type === 'pdf';
+      const tries = pdf ? (it.pdfTries = (it.pdfTries || 0) + 1) : (it.attempts = (it.attempts || 0) + 1);
+      if (tries >= FC.MAX_ATTEMPTS) {
+        const msg = `the site refused this ${pdf ? 'PDF link' : 'record'} (HTTP 403) ${tries} times; you may have no access to it`;
+        if (pdf) Job.pdfResult(job, at.index, 'failed', { error: msg });
+        else {
+          it.state = 'failed';
+          it.error = msg;
+        }
+      }
+    }
     const what = status === 429 ? 'is limiting how fast Folio may ask (HTTP 429)' : status === 503 ? 'is overloaded or limiting requests (HTTP 503)' : status ? `refused the request (HTTP ${status})` : 'is limiting requests';
     if (job.throttles >= t.pauseAfter || retryAfterMs > t.maxRetryAfterMs) {
       const mins = retryAfterMs > 60000 ? ` It asked to wait about ${Math.ceil(retryAfterMs / 60000)} minutes.` : '';
@@ -217,6 +235,7 @@
       } else if (it.state === 'done' && it.pdf === 'failed') {
         it.state = 'saved';
         it.pdf = 'todo';
+        it.pdfTries = 0;
         it.error = '';
         n += 1;
       }

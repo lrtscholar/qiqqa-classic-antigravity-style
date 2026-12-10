@@ -248,6 +248,8 @@ export function renderDocumentMetadataControlsPanel(
   bindChange('#dm-bib-type', (v) => {
     extra.bibType = v;
     extra.rawBibtexOverride = undefined;
+    // Saved like every other field (the item type can be part of file names).
+    cb.onMutateDoc(doc);
     rerender();
   });
   bindChange('#dm-bib-key', (v) => {

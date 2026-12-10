@@ -90,9 +90,12 @@ export function findLocalDuplicatePairs(docs: DocRecord[], threshold = 0.9): Loc
   return out;
 }
 
-/** True when the record carries a PDF/EPUB (desktop: a vault hash; browser: bytes in memory). */
+/**
+ * True when the record carries a PDF/EPUB (desktop: a vault hash; browser: bytes in memory, or a
+ * PDF kept in this browser's storage that is not loaded yet).
+ */
 export function hasFile(d: DocRecord): boolean {
-  return d.doc_kind !== 'vanilla' && (!!d.content_blake3 || !!d.localPdfBytes || !!d.epubChapters?.length);
+  return d.doc_kind !== 'vanilla' && (!!d.content_blake3 || !!d.localPdfBytes || !!d.browserStoredPdf || !!d.epubChapters?.length);
 }
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
@@ -293,4 +296,47 @@ export function sameWorkWithoutDoi(
   const a = familyNames(existing.authors_display)[0]?.toLowerCase() ?? '';
   const b = familyNames(rec.authors.join('; '))[0]?.toLowerCase() ?? '';
   return !!a && a === b;
+}
+
+export interface KeepFileDeps {
+  /** The copy's PDF bytes (loaded from this browser when needed), or null. */
+  bytesOf: (d: DocRecord) => Promise<Uint8Array | null>;
+  /** Stores `bytes` as an attachment of the kept record; false when that failed (reported). */
+  add: (keep: DocRecord, fileName: string, bytes: Uint8Array, title: string) => Promise<boolean>;
+  fileNameOf: (d: DocRecord) => string;
+}
+
+/**
+ * Browser build: before the copies go, each copy's own, different PDF becomes a stored
+ * attachment of the kept record (the desktop merge step does the same in its database). A copy
+ * whose file cannot be kept (unreadable, an EPUB, or the browser refused to store it) is left out
+ * of the merge, so no file is lost when the trash is emptied.
+ */
+export async function keepDifferentFiles(plan: MergePlan, others: DocRecord[], deps: KeepFileDeps): Promise<{ kept: number; failedIds: Set<string>; reasons: string[] }> {
+  const differs = new Set(plan.differentFileIds);
+  const failedIds = new Set<string>();
+  const reasons: string[] = [];
+  let kept = 0;
+  for (const o of others) {
+    if (!differs.has(o.id) || !hasFile(o)) continue;
+    const label = `"${o.title.slice(0, 40)}"`;
+    if (o.doc_kind.startsWith('epub')) {
+      failedIds.add(o.id);
+      reasons.push(`${label} holds an EPUB, which this browser cannot keep as an attachment`);
+      continue;
+    }
+    const bytes = await deps.bytesOf(o);
+    if (!bytes || !bytes.byteLength) {
+      failedIds.add(o.id);
+      reasons.push(`the PDF of ${label} could not be read`);
+      continue;
+    }
+    if (!(await deps.add(plan.keep, deps.fileNameOf(o), bytes, `File of merged copy @${o.citekey || o.id}`))) {
+      failedIds.add(o.id);
+      reasons.push(`the PDF of ${label} could not be stored`);
+      continue;
+    }
+    kept++;
+  }
+  return { kept, failedIds, reasons };
 }

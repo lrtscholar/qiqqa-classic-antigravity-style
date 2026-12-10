@@ -23,6 +23,7 @@
       "lib/core.js",
       "lib/proxy.js",
       "lib/job.js",
+      "lib/pages.js",
       "background.js"
     ]
   },
