@@ -288,11 +288,15 @@ export async function purgeAttachment(a: AttachmentRecord, report: Report): Prom
 }
 
 /** Removes an item's attachments from this browser for good (browser build "Delete permanently"). */
-export async function purgeBrowserAttachmentsOf(docId: string): Promise<void> {
+export async function purgeBrowserAttachmentsOf(docIds: readonly string[]): Promise<void> {
   if (isTauriRuntime()) return;
-  const mine = [...attachmentsOf(docId), ...trashedAttachmentsOf(docId)];
-  for (const a of mine) await deleteBrowserAttachment(a.id);
-  setIndex([...byDoc.values(), ...trashedByDoc.values()].flat().filter((x) => x.doc_id !== docId), Object.fromEntries(primaryBytes));
+  const gone = new Set(docIds);
+  // Auto-empty can run before the in-memory attachment index has loaded.
+  const stored = await loadBrowserAttachments();
+  for (const a of stored) {
+    if (gone.has(a.doc_id)) await deleteBrowserAttachment(a.id);
+  }
+  setIndex([...byDoc.values(), ...trashedByDoc.values()].flat().filter((a) => !gone.has(a.doc_id)), Object.fromEntries(primaryBytes));
   changed();
 }
 

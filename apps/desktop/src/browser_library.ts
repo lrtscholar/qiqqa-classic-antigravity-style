@@ -15,7 +15,7 @@ import {
   toStoredDoc,
 } from './browser_library_store';
 import { SEED_DOCUMENTS } from './data';
-import { browserTrashDocs, setBrowserTrash } from './library_trash';
+import { browserTrashDocs, setBrowserTrash, takeFromBrowserTrash } from './library_trash';
 
 const SEED_IDS = new Set(SEED_DOCUMENTS.map((d) => d.id));
 const CHECK_EVERY_MS = 5000;
@@ -141,6 +141,48 @@ function notSavedReason(): string {
   if (status === 'unavailable') return 'this browser cannot store data for Folio Studio';
   if (status === 'failed') return 'this browser could not open its saved library';
   return 'the saved library is still loading';
+}
+
+/** Waits for a pending write before the caller changes which records belong in Trash. */
+export async function waitForBrowserLibraryWrite(): Promise<void> {
+  while (saving) await saving;
+}
+
+type BrowserPurgeResult = { saved: true; ids: string[] } | Extract<BrowserSaveResult, { saved: false }>;
+
+/** Commits a permanent deletion of records and primary PDFs before publishing it in this tab. */
+export function purgeBrowserLibraryTrash(ids: readonly string[]): Promise<BrowserPurgeResult> {
+  if (!restored) return Promise.resolve({ saved: false, reason: notSavedReason() });
+  if (saving) return saving.then(() => purgeBrowserLibraryTrash(ids));
+
+  const requested = new Set(ids);
+  const live = new Set(state.docs.map((d) => d.id));
+  const purged = browserTrashDocs().filter((d) => requested.has(d.id) && !live.has(d.id)).map((d) => d.id);
+  if (!purged.length) return Promise.resolve({ saved: true, ids: [] });
+
+  // Only delete records this tab has held in storage. Session-only records can leave Trash
+  // after the transaction too. The write cannot fail because of an unrelated pending import.
+  const deleted = purged.filter((id) => knownIds.has(id));
+  const run = saveStoredDocs([], deleted)
+    .then(
+      (): BrowserPurgeResult => {
+        const unchanged = fingerprint() === lastFingerprint;
+        takeFromBrowserTrash(purged);
+        for (const id of deleted) knownIds.delete(id);
+        if (unchanged) lastFingerprint = fingerprint();
+        if (deleted.length) channel?.postMessage({ deleted });
+        return { saved: true, ids: purged };
+      },
+      (err: unknown): BrowserPurgeResult => ({
+        saved: false,
+        reason: err instanceof Error ? err.message : String(err),
+      }),
+    )
+    .finally(() => {
+      saving = null;
+    });
+  saving = run.then(() => undefined);
+  return run;
 }
 
 /** Saves now and says whether it worked, so callers never claim a save that did not happen. */

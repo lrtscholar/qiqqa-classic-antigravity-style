@@ -151,9 +151,11 @@ export function getDocExtra(doc: DocRecord): DocExtraUserMeta {
   return ensureDocExtraNormalized(ex);
 }
 
-export function saveDocExtrasToStorage() {
-  saveLocalJson('folio_qiqqa_doc_extra_v5', state.docExtras, 'the extra document details');
+export function saveDocExtrasToStorage(extras = state.docExtras): boolean {
+  const saved = saveLocalJson('folio_qiqqa_doc_extra_v5', extras, 'the extra document details');
+  if (saved) state.docExtras = extras;
   observeResearchGraph();
+  return saved;
 }
 
 /** How a save stores the record's BibTeX: `bibtexRaw` replaces the user's own override. */
