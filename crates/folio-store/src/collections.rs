@@ -283,6 +283,10 @@ impl StudioStore {
             "DELETE FROM document_content_clock WHERE doc_id = ?1",
             params![doc_id],
         )?;
+        self.conn.execute(
+            "DELETE FROM document_pending_trash WHERE doc_id = ?1",
+            params![doc_id],
+        )?;
         let n = self
             .conn
             .execute("DELETE FROM documents WHERE id = ?1", params![doc_id])?;
@@ -354,6 +358,35 @@ impl StudioStore {
                 |r| r.get(0),
             )
             .optional()?)
+    }
+
+    /// Keeps a move to the trash at `hlc` for a record that is not here yet (the newest kept).
+    pub fn record_pending_trash(&self, doc_id: &str, hlc: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO document_pending_trash (doc_id, hlc) VALUES (?1, ?2)
+             ON CONFLICT(doc_id) DO UPDATE SET hlc = excluded.hlc WHERE excluded.hlc > document_pending_trash.hlc",
+            params![doc_id, hlc],
+        )?;
+        Ok(())
+    }
+
+    /// Takes the move to the trash kept for a record that was not here yet, if any.
+    pub fn take_pending_trash(&self, doc_id: &str) -> Result<Option<String>> {
+        let hlc: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT hlc FROM document_pending_trash WHERE doc_id = ?1",
+                params![doc_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if hlc.is_some() {
+            self.conn.execute(
+                "DELETE FROM document_pending_trash WHERE doc_id = ?1",
+                params![doc_id],
+            )?;
+        }
+        Ok(hlc)
     }
 
     /// Whether a purge at `hlc` removes the document here. With a known change clock it is

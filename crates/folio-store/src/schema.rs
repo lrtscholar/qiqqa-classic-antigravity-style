@@ -136,6 +136,13 @@ CREATE TABLE IF NOT EXISTS document_content_clock (
     hlc             TEXT NOT NULL
 ) WITHOUT ROWID;
 
+-- A move to the trash that arrived before its record: the record is created trashed when an
+-- older upsert of it arrives later (the same result as one sorted replay).
+CREATE TABLE IF NOT EXISTS document_pending_trash (
+    doc_id          TEXT PRIMARY KEY,
+    hlc             TEXT NOT NULL
+) WITHOUT ROWID;
+
 -- Marks on library records ("my-publication": key = document id; "not-duplicate": key = "a|b").
 -- `present = 0` rows are removals kept so an older add replayed later cannot bring a mark back.
 CREATE TABLE IF NOT EXISTS library_marks (

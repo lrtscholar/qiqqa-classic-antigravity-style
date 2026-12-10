@@ -1,7 +1,7 @@
 //! BibTeX/BibLaTeX export of structured item data (the browser build's `cslToBibtex`).
 
 use crate::csl_export::*;
-use crate::csl_latex::rich_to_latex;
+use crate::csl_latex::{rich_to_latex, rich_to_plain};
 use serde_json::Value;
 
 fn csl_to_bib_type(t: &str) -> &'static str {
@@ -182,6 +182,10 @@ pub fn bib_field_value(key: &str, v: &str) -> String {
 fn bib_name(c: &Creator) -> String {
     if !c.literal.is_empty() {
         format!("{{{}}}", rich_to_latex(&c.literal))
+    } else if c.given.is_empty() && rich_to_plain(&c.family).contains(char::is_whitespace) {
+        // A family-only name with spaces ("World Health Organization") is braced, so BibTeX
+        // does not split it into a given and a family name.
+        format!("{{{}}}", rich_to_latex(&c.family))
     } else if c.given.is_empty() {
         rich_to_latex(&c.family)
     } else {

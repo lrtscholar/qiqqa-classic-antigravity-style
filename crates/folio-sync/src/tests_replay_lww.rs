@@ -140,6 +140,78 @@ fn an_older_edit_never_overwrites_a_newer_one() {
 }
 
 #[test]
+fn a_trash_read_before_its_record_is_kept_until_the_record_arrives() {
+    // Judge J2r3 #1: B's log (B trashed X at 2) is read in pass 1, A's log (A created X at 1)
+    // in pass 2. X must end up trashed, as after one sorted pass.
+    let doc = Document::new_minimal("lib1", DocKind::Vanilla, "Created on A");
+    let id = doc.id.clone();
+    let a = vec![at("DEV_A", 1, upsert(&doc))];
+    let b = vec![at("DEV_C", 2, trash(&id))];
+    for trash_first in [true, false] {
+        let (first, second) = if trash_first {
+            (vec![("DEV_C", b.clone())], vec![("DEV_A", a.clone())])
+        } else {
+            (vec![("DEV_A", a.clone())], vec![("DEV_C", b.clone())])
+        };
+        let (split, together) = two_passes_and_one(&first, &second, &id);
+        assert_eq!(
+            split,
+            ("Created on A".to_string(), true),
+            "trash first: {trash_first}"
+        );
+        assert_eq!(split, together, "trash first: {trash_first}");
+    }
+}
+
+#[test]
+fn a_trash_read_before_its_record_loses_to_a_newer_create() {
+    // The pending trash is older than the create (made after the trash on another device):
+    // the record stays live, as after one sorted pass.
+    let doc = Document::new_minimal("lib1", DocKind::Vanilla, "Recreated on A");
+    let id = doc.id.clone();
+    let a = vec![at("DEV_A", 3, upsert(&doc))];
+    let b = vec![at("DEV_C", 2, trash(&id))];
+    for trash_first in [true, false] {
+        let (first, second) = if trash_first {
+            (vec![("DEV_C", b.clone())], vec![("DEV_A", a.clone())])
+        } else {
+            (vec![("DEV_A", a.clone())], vec![("DEV_C", b.clone())])
+        };
+        let (split, together) = two_passes_and_one(&first, &second, &id);
+        assert_eq!(
+            split,
+            ("Recreated on A".to_string(), false),
+            "trash first: {trash_first}"
+        );
+        assert_eq!(split, together, "trash first: {trash_first}");
+    }
+}
+
+#[test]
+fn a_trash_before_its_record_then_an_edit_between_keeps_the_newest_fields_trashed() {
+    // Trash (3) read first; then the create (1) and an edit (2) from two later passes.
+    let doc = Document::new_minimal("lib1", DocKind::Vanilla, "Original");
+    let id = doc.id.clone();
+    let mut edited = doc.clone();
+    edited.title = "Edited at 2".into();
+    let dir = tempfile::tempdir().unwrap();
+    let s = OpLogDir::open(dir.path()).unwrap();
+    let store = StudioStore::open_in_memory().unwrap();
+    let mut me = HlcClock::new("DEV_B");
+    for (dev, ops) in [
+        ("DEV_C", vec![at("DEV_C", 3, trash(&id))]),
+        ("DEV_A", vec![at("DEV_A", 1, upsert(&doc))]),
+        ("DEV_D", vec![at("DEV_D", 2, upsert(&edited))]),
+    ] {
+        s.append_batch(dev, &ops).unwrap();
+        replay_ops_into_store(&s, &store, &mut me).unwrap();
+    }
+    let d = store.get_document(&id).unwrap().unwrap();
+    assert_eq!(d.title, "Edited at 2");
+    assert!(d.deleted_hlc.is_some());
+}
+
+#[test]
 fn a_waiting_purge_holds_only_itself() {
     let writer = tempfile::tempdir().unwrap();
     let w = OpLogDir::open(writer.path()).unwrap();

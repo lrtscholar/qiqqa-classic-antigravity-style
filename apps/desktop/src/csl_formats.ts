@@ -186,9 +186,18 @@ export function bibTitleToCsl(raw: string): string {
 /** Fields written under their CSL name (no BibTeX equivalent). */
 const BIB_RAW = ['section', 'authority', 'dimensions', 'scale', 'archive', 'archive_location', 'call-number', 'license'];
 
+/** One RIS name: "Family, Given", "Family," (one word, no given name), or one field (a literal, or a family-only name with spaces). */
+function risName(c: Creator): string {
+  if (c.literal) return c.literal;
+  if (!c.given) return /\s/.test(richToPlain(c.family)) ? c.family : `${c.family},`;
+  return `${c.family}, ${c.given}`;
+}
+
 /** One name as LaTeX ("Family, Given", or a one-field name in braces). */
 function bibName(c: Creator): string {
   if (c.literal) return `{${richToLatex(c.literal)}}`;
+  // A family-only name with spaces ("World Health Organization") is braced, so BibTeX does not split it.
+  if (!c.given && /\s/.test(richToPlain(c.family))) return `{${richToLatex(c.family)}}`;
   return c.given ? `${richToLatex(c.family)}, ${richToLatex(c.given)}` : richToLatex(c.family);
 }
 
@@ -489,7 +498,7 @@ export function cslToRis(item: CslItem, opts: { keywords?: string[] } = {}): str
   const creators = creatorsOf(item);
   for (const [role, tag] of RIS_ROLES) {
     // Two-field names always carry a comma, so a name without one reads back as one field.
-    for (const c of creators.filter((x) => x.role === role)) lines.push(`${tag}  - ${oneLine(c.literal ? c.literal : `${c.family}, ${c.given}`.replace(/, $/, ','))}`);
+    for (const c of creators.filter((x) => x.role === role)) lines.push(`${tag}  - ${oneLine(risName(c))}`);
   }
   for (const c of creators.filter((x) => !RIS_ROLES.some(([r]) => r === x.role))) {
     noteLines.push(`${RIS_NOTE_PREFIX}${c.role}: ${oneLine(c.literal ? c.literal : c.given ? `${c.family} || ${c.given}` : c.family)}`);

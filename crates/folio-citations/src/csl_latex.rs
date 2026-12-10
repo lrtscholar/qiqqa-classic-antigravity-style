@@ -342,6 +342,9 @@ struct LatexReader {
     c: Vec<char>,
     i: usize,
     protect: bool,
+    /// Brace depths at which a plain group is case protection: the top level, and the
+    /// argument of formatting at the top level (`\textit{a {B} c}`).
+    protect_at: Vec<usize>,
 }
 
 impl LatexReader {
@@ -434,16 +437,31 @@ impl LatexReader {
             let name = self.command_name();
             if let Some(kind) = declaration(&name) {
                 self.skip_spaces();
-                return vec![Node::Group(kind, self.seq(depth + 1, math))];
+                let inner = self.formatted(depth, |r| r.seq(depth + 1, math));
+                return vec![Node::Group(kind, inner)];
             }
             self.i = save;
         }
         let inner = self.seq(depth + 1, math);
-        if self.protect && depth == 0 && !starts_with_command && !math {
+        if self.protect && self.protect_at.contains(&depth) && !starts_with_command && !math {
             vec![Node::Group(Kind::NoCase, inner)]
         } else {
             inner
         }
+    }
+
+    /// Reads formatted text one brace level down; at a protecting level its brace groups
+    /// protect case too.
+    fn formatted(&mut self, depth: usize, read: impl FnOnce(&mut Self) -> Vec<Node>) -> Vec<Node> {
+        let nested = self.protect_at.contains(&depth) && !self.protect_at.contains(&(depth + 1));
+        if nested {
+            self.protect_at.push(depth + 1);
+        }
+        let out = read(self);
+        if nested {
+            self.protect_at.retain(|d| *d != depth + 1);
+        }
+        out
     }
 
     fn command_name(&mut self) -> String {
@@ -496,7 +514,14 @@ impl LatexReader {
             _ => {}
         }
         if let Some(kind) = format_command(&name) {
-            return vec![Node::Group(kind, self.argument(depth, math))];
+            let arg = self.formatted(depth, |r| r.argument(depth, math));
+            return vec![Node::Group(kind, arg)];
+        }
+        if name == "mkbibquote" || name == "enquote" {
+            let mut nodes = vec![Node::Text("“".into())];
+            nodes.extend(self.formatted(depth, |r| r.argument(depth, math)));
+            nodes.push(Node::Text("”".into()));
+            return nodes;
         }
         if let Some(mark) = accent_mark(&name) {
             let base = rich_plain_of(&self.argument(depth, math));
@@ -588,6 +613,7 @@ pub fn latex_to_rich(raw: &str, protect: bool) -> String {
         c: raw.chars().collect(),
         i: 0,
         protect,
+        protect_at: vec![0],
     };
     let nodes = r.seq(0, false);
     let mut out = String::with_capacity(raw.len());
@@ -664,8 +690,28 @@ mod tests {
     }
 
     #[test]
+    fn case_protection_inside_formatting_is_kept() {
+        assert_eq!(
+            latex_to_rich("\\emph{The {DNA} book}", true),
+            "<i>The <span class=\"nocase\">DNA</span> book</i>"
+        );
+        assert_eq!(
+            latex_to_rich("{\\em a {B} c} \\textbf{\\textit{x {Y}}}", true),
+            "<i>a <span class=\"nocase\">B</span> c</i> <b><i>x <span class=\"nocase\">Y</span></i></b>"
+        );
+        assert_eq!(latex_to_rich("\\textit{a {B} c}", false), "<i>a B c</i>");
+        assert_eq!(
+            latex_to_rich("\\mkbibquote{Quoted {RNA}} x", true),
+            "“Quoted <span class=\"nocase\">RNA</span>” x"
+        );
+    }
+
+    #[test]
     fn hostile_titles_round_trip() {
         for title in [
+            "a < b > c",
+            "x<y and z>w",
+            "<i>The <span class=\"nocase\">DNA</span> book</i>",
             "Profit & loss: 50% of <i>E. coli</i>",
             "a_b #1 $5 ~ ^ \\ {braces} }{",
             "<span class=\"nocase\">DNA</span> and <b>bold <i>both</i></b>",

@@ -729,7 +729,11 @@ mod tests {
         assert_eq!((r.status, at), (504, 460));
         // A second Shown does not restart the limit.
         let (r, at) = scripted_wait(
-            vec![(10, CiteSignal::Shown), (300, CiteSignal::Shown), (150, late())],
+            vec![
+                (10, CiteSignal::Shown),
+                (300, CiteSignal::Shown),
+                (150, late()),
+            ],
             80,
             400,
         );

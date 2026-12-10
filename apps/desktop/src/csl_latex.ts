@@ -18,9 +18,15 @@ export type RichNode = string | { kind: RichKind; children: RichNode[] };
 
 type Frame = { kind: RichKind | 'plain' | null; children: RichNode[]; tag: string };
 
+/** Only exact CSL tags are markup: `< b >` (as in `a < b > c`) has whitespace at an end and stays literal. */
+function isExactTag(tag: string): boolean {
+  return tag.length > 0 && !/^\s|\s$/.test(tag);
+}
+
 /** The kind a CSL rich-text opening tag starts, or null when it is not CSL rich text. */
 function openKind(tag: string): RichKind | 'plain' | null {
-  const t = tag.trim().toLowerCase();
+  if (!isExactTag(tag)) return null;
+  const t = tag.toLowerCase();
   if (t === 'i' || t === 'em') return 'i';
   if (t === 'b' || t === 'strong') return 'b';
   if (t === 'sup') return 'sup';
@@ -37,7 +43,8 @@ function openKind(tag: string): RichKind | 'plain' | null {
 
 /** The closing tag name each kind is closed by. */
 function closesKind(tag: string, frame: Frame): boolean {
-  const t = tag.trim().toLowerCase();
+  if (!isExactTag(tag)) return false;
+  const t = tag.toLowerCase();
   if (frame.tag === 'span') return t === '/span';
   return t === `/${frame.tag}`;
 }
@@ -73,7 +80,7 @@ export function parseRich(s: string): RichNode[] {
     }
     const tag = s.slice(lt + 1, gt);
     let consumed = false;
-    if (tag.trim().startsWith('/')) {
+    if (tag.startsWith('/')) {
       if (stack.length > 1 && closesKind(tag, top())) {
         close();
         consumed = true;
@@ -81,7 +88,7 @@ export function parseRich(s: string): RichNode[] {
     } else {
       const kind = openKind(tag);
       if (kind) {
-        const name = tag.trim().toLowerCase().split(/\s/)[0];
+        const name = tag.toLowerCase().split(/\s/)[0];
         stack.push({ kind, children: [], tag: name });
         consumed = true;
       }
@@ -193,6 +200,8 @@ class LatexReader {
   i = 0;
   private readonly s: string;
   private readonly protect: boolean;
+  /** Brace depths at which a plain group is case protection: the top level, and the argument of formatting at the top level (\textit{a {B} c}). */
+  private readonly protectAt = new Set<number>([0]);
   constructor(s: string, protect: boolean) {
     this.s = s;
     this.protect = protect;
@@ -260,12 +269,23 @@ class LatexReader {
       const kind = DECLARATIONS[name];
       if (kind && has(DECLARATIONS, name)) {
         this.skipSpaces();
-        return [{ kind, children: this.seq(depth + 1, math) }];
+        return [{ kind, children: this.formatted(depth, () => this.seq(depth + 1, math)) }];
       }
       this.i = save;
     }
     const inner = this.seq(depth + 1, math);
-    return this.protect && depth === 0 && !startsWithCommand && !math ? [{ kind: 'nocase', children: inner }] : inner;
+    return this.protect && this.protectAt.has(depth) && !startsWithCommand && !math ? [{ kind: 'nocase', children: inner }] : inner;
+  }
+
+  /** Reads formatted text one brace level down; at a protecting level its brace groups protect case too. */
+  private formatted(depth: number, read: () => RichNode[]): RichNode[] {
+    const nested = this.protectAt.has(depth) && !this.protectAt.has(depth + 1);
+    if (nested) this.protectAt.add(depth + 1);
+    try {
+      return read();
+    } finally {
+      if (nested) this.protectAt.delete(depth + 1);
+    }
   }
 
   private commandName(): string {
@@ -301,7 +321,8 @@ class LatexReader {
     if (!name || name === '!') return [];
     if ('&%$#_{}'.includes(name)) return [name];
     if (['\\', ' ', '\n', '\r', '\t', ',', ';', ':'].includes(name)) return [' '];
-    if (has(FORMAT_COMMANDS, name)) return [{ kind: FORMAT_COMMANDS[name], children: this.argument(depth, math) }];
+    if (has(FORMAT_COMMANDS, name)) return [{ kind: FORMAT_COMMANDS[name], children: this.formatted(depth, () => this.argument(depth, math)) }];
+    if (name === 'mkbibquote' || name === 'enquote') return ['“', ...this.formatted(depth, () => this.argument(depth, math)), '”'];
     if (has(ACCENT_MARKS, name)) {
       const base = plainOf(this.argument(depth, math));
       // \~{} and \^{} are the characters themselves.

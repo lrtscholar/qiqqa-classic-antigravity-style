@@ -68,6 +68,42 @@ fn bibtex_import_keeps_citekeys_and_exports_as_ris() {
 }
 
 #[test]
+fn bibtex_import_keeps_case_protection_and_markup_in_every_field() {
+    // Judge J2r3 #5: the stored raw BibTeX is the entry as written, and the item data keeps
+    // the container title's and abstract's markup, not only the title's.
+    let bib = "@article{k, title = {The {DNA} of \\textit{E. coli}},\n\
+               journal = {Annals of {RNA} \\emph{Studies}}, year = {2020},\n\
+               abstract = {About \\textbf{bold} claims}}";
+    let (_dir, mut engine, lib) = engine();
+    let docs = engine
+        .import_bibliography_text(&lib, "rich.bib", bib)
+        .unwrap();
+    let d = &docs[0];
+    assert!(
+        d.bibtex_raw
+            .contains("title = {The {DNA} of \\textit{E. coli}}"),
+        "{}",
+        d.bibtex_raw
+    );
+    assert!(
+        d.bibtex_raw
+            .contains("journal = {Annals of {RNA} \\emph{Studies}}"),
+        "{}",
+        d.bibtex_raw
+    );
+    assert_eq!(
+        d.csl_json["title"],
+        "The <span class=\"nocase\">DNA</span> of <i>E. coli</i>"
+    );
+    assert_eq!(
+        d.csl_json["container-title"],
+        "Annals of <span class=\"nocase\">RNA</span> <i>Studies</i>"
+    );
+    assert_eq!(d.csl_json["abstract"], "About <b>bold</b> claims");
+    assert_eq!(d.title, "The DNA of E. coli");
+}
+
+#[test]
 fn malformed_bibtex_is_reported_and_imports_nothing() {
     let (_dir, mut engine, lib) = engine();
     let res =

@@ -512,6 +512,20 @@ pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
             {
                 return Ok(());
             }
+            // A move to the trash that arrived before the record (from another device's log
+            // read in an earlier pass) applies once the record is here.
+            let pending_trash = match store.get_document(&doc.id)? {
+                Some(_) => None,
+                None => store.take_pending_trash(&doc.id)?,
+            };
+            if let Some(trashed) = pending_trash.filter(|t| t.as_str() > hlc.as_str()) {
+                let mut next = (**doc).clone();
+                next.deleted_hlc = Some(trashed.clone());
+                store.upsert_document(&next)?;
+                store.record_document_change(&doc.id, &trashed)?;
+                store.record_document_content_change(&doc.id, &hlc)?;
+                return Ok(());
+            }
             if older_than_change(store, &doc.id, &hlc)? {
                 // A newer change is here. When it was only a move to the trash (or restore) and
                 // this edit is newer than the content here, the fields still update and the
@@ -538,10 +552,14 @@ pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
             if older_than_change(store, doc_id, &hlc)? {
                 return Ok(());
             }
-            store.soft_delete_document(doc_id, &hlc)?;
             if store.get_document(doc_id)?.is_some() {
-                store.record_document_change(doc_id, &hlc)?;
+                store.soft_delete_document(doc_id, &hlc)?;
+            } else {
+                // The record has not arrived yet (its create sits in a log read later): keep the
+                // trash so the older create lands trashed rather than live.
+                store.record_pending_trash(doc_id, &hlc)?;
             }
+            store.record_document_change(doc_id, &hlc)?;
         }
         OpPayload::AddTag {
             doc_id,

@@ -49,6 +49,85 @@ pub fn bibtex_rich_titles(bib_src: &str) -> Vec<(String, String)> {
     out
 }
 
+/// Rich-text CSL fields of each entry (citekey → [(CSL field, rich text)]): the title, the
+/// container title (`journal`, `journaltitle`, `booktitle`) and the abstract, read from their
+/// LaTeX source with formatting and (in title-like fields) case protection kept. Fields whose
+/// value has no markup are left out (the flat values already say the same).
+pub fn bibtex_rich_fields(bib_src: &str) -> Vec<(String, Vec<(String, String)>)> {
+    const FIELDS: [(&str, &[&str], bool); 3] = [
+        ("title", &["title"], true),
+        (
+            "container-title",
+            &["journaltitle", "journal", "booktitle"],
+            true,
+        ),
+        ("abstract", &["abstract"], false),
+    ];
+    let mut out: Vec<(String, Vec<(String, String)>)> = raw_bibtex_fields(bib_src)
+        .into_iter()
+        .filter_map(|(key, f)| {
+            let rich: Vec<(String, String)> = FIELDS
+                .iter()
+                .filter_map(|(csl, names, protect)| {
+                    let src = names.iter().find_map(|n| f.get(*n))?;
+                    let rich = latex_to_rich(src, *protect);
+                    rich.contains('<').then(|| (csl.to_string(), rich))
+                })
+                .collect();
+            (!rich.is_empty()).then_some((key, rich))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The source text of each entry (citekey → text), exactly as written, so stored raw BibTeX
+/// keeps every field's case protection and markup. An entry that uses `@string`
+/// abbreviations gets the definitions it uses written before it, so the text stands alone.
+pub fn bibtex_entry_sources(bib_src: &str) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    let Ok(raw) = biblatex::RawBibliography::parse(bib_src) else {
+        return out;
+    };
+    let slice = |r: &std::ops::Range<usize>| bib_src.get(r.clone()).unwrap_or("");
+    for entry in &raw.entries {
+        let mut text = String::new();
+        let mut used: Vec<&str> = Vec::new();
+        for pair in &entry.v.fields {
+            for chunk in &pair.value.v {
+                if let biblatex::RawChunk::Abbreviation(a) = &chunk.v
+                    && !used.contains(a)
+                {
+                    used.push(a);
+                }
+            }
+        }
+        for a in used {
+            if let Some(def) = raw.abbreviations.iter().find(|p| p.key.v == a) {
+                text.push_str(&format!("@string{{{} = {}}}\n", a, slice(&def.value.span)));
+            }
+        }
+        // The entry's span stops before its closing delimiter: take that too.
+        let mut end = entry.span.end;
+        if let Some(rest) = bib_src.get(end..) {
+            let ws = rest.len() - rest.trim_start().len();
+            if rest.trim_start().starts_with(['}', ')']) {
+                end += ws + 1;
+            }
+        }
+        let body = slice(&(entry.span.start..end)).trim();
+        if body.is_empty() {
+            continue;
+        }
+        if !body.starts_with('@') {
+            text.push('@');
+        }
+        text.push_str(body);
+        out.insert(entry.v.key.v.to_string(), text);
+    }
+    out
+}
+
 /// Parses BibTeX / BibLaTeX via `hayagriva` + `biblatex` into normalized `ScholarlyReference`s.
 pub fn parse_bibtex_entries(bib_src: &str) -> Result<Vec<ScholarlyReference>> {
     let parsed = biblatex::Bibliography::parse(bib_src)

@@ -9,7 +9,6 @@ import {
   BIB_FILE_EXTENSIONS,
   BIB_FORMAT_LABELS,
   parseBibliographyText,
-  recordToBibtex,
   type ParsedBibRecord,
 } from './bib_formats';
 import { expandKeyPattern, uniqueKey } from './citekey_pattern';
@@ -17,7 +16,7 @@ import { normTitle, sameWorkWithoutDoi } from './library_dupes_core';
 import { escapeHtml } from './html_util';
 import { newId } from './new_id';
 import { recordResearchActivityPulse } from './focus_productivity';
-import { recordToCsl } from './csl_formats';
+import { cslToBibtex, recordToCsl } from './csl_formats';
 import { displayFieldsOf } from './csl_item';
 import { describeImport, type ImportOutcome } from './library_import_core';
 
@@ -63,6 +62,8 @@ export async function importParsedRecords(records: ParsedBibRecord[]): Promise<I
     const tags = tagsFor(r);
     let id: string;
     if (desktop) {
+      // The structured item data (type, creators with roles, full date, every field) from the file.
+      const item = recordToCsl(r);
       const made = await desktopStep<NativeDocumentDto>(
         'create_vanilla_reference',
         {
@@ -72,7 +73,8 @@ export async function importParsedRecords(records: ParsedBibRecord[]): Promise<I
           year: r.year,
           venue: r.venue,
           doi: r.doi || null,
-          bibtexRaw: recordToBibtex(r, citekey),
+          // Written from the item data, so case protection and markup in every field are kept.
+          bibtexRaw: cslToBibtex(item, citekey, { keywords: r.keywords }),
           abstractText: r.abstract_text || null,
         },
         `add "${r.title.slice(0, 40)}"`,
@@ -89,8 +91,6 @@ export async function importParsedRecords(records: ParsedBibRecord[]): Promise<I
         const tagged = await desktopStep('update_document_meta', { docId: id, readingStage: 'Unread', rating: 0, isFavourite: false, addTags: tags }, 'tag the record', () => {});
         if (!tagged.ok) stepError = tagged.error;
       }
-      // The structured item data (type, creators with roles, full date, every field) from the file.
-      const item = recordToCsl(r);
       const saved = await desktopStep('update_document_csl', { docId: id, cslJson: item, authorsDisplay: authors, year: r.year, venue: r.venue || displayFieldsOf(item).venue }, 'save the item data', () => {});
       if (!saved.ok) stepError ??= saved.error;
       if (stepError !== null) {

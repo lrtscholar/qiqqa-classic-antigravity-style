@@ -1,6 +1,7 @@
 //! RIS export of structured item data (the browser build's `cslToRis`).
 
 use crate::csl_export::*;
+use crate::csl_latex::rich_to_plain;
 use serde_json::Value;
 
 fn csl_to_ris_type(t: &str) -> &'static str {
@@ -104,6 +105,9 @@ pub fn csl_to_ris(item: &Value, keywords: &[String]) -> String {
         for c in creators.iter().filter(|c| c.role == *role) {
             let name = if !c.literal.is_empty() {
                 c.literal.clone()
+            } else if c.given.is_empty() && rich_to_plain(&c.family).contains(char::is_whitespace) {
+                // A family-only name with spaces ("World Health Organization") is one field.
+                c.family.clone()
             } else if c.given.is_empty() {
                 format!("{},", c.family)
             } else {

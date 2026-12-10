@@ -60,34 +60,38 @@ impl RichText {
                 break;
             };
             let tag = &after[1..gt];
-            let lower = tag.trim().to_ascii_lowercase();
-            let consumed = match lower.as_str() {
-                "i" | "em" => self.open(&mut out, &mut stack, Open::Format(0)),
-                "b" | "strong" => self.open(&mut out, &mut stack, Open::Format(1)),
-                "sup" => self.open(&mut out, &mut stack, Open::Format(2)),
-                "sub" => self.open(&mut out, &mut stack, Open::Format(3)),
-                "sc" => self.open(&mut out, &mut stack, Open::Format(4)),
-                "/i" | "/em" => self.close(&mut out, &mut stack, 0),
-                "/b" | "/strong" => self.close(&mut out, &mut stack, 1),
-                "/sup" => self.close(&mut out, &mut stack, 2),
-                "/sub" => self.close(&mut out, &mut stack, 3),
-                "/sc" => self.close(&mut out, &mut stack, 4),
-                "/span" => self.close_span(&mut out, &mut stack),
-                t if t.starts_with("span") && (t.len() == 4 || t.as_bytes()[4] == b' ') => {
-                    let compact: String = t.chars().filter(|c| !c.is_whitespace()).collect();
-                    let kind = if compact.contains("class=\"nocase\"")
-                        || compact.contains("class='nocase'")
-                    {
-                        Open::NoCase
-                    } else if compact.contains("font-variant:small-caps") {
-                        Open::Format(4)
-                    } else {
-                        Open::Plain
-                    };
-                    self.open(&mut out, &mut stack, kind)
-                }
-                _ => false,
-            };
+            // Only exact CSL tags are markup: `< b >` (as in `a < b > c`) is literal text.
+            let exact =
+                !tag.starts_with(char::is_whitespace) && !tag.ends_with(char::is_whitespace);
+            let lower = tag.to_ascii_lowercase();
+            let consumed = exact
+                && match lower.as_str() {
+                    "i" | "em" => self.open(&mut out, &mut stack, Open::Format(0)),
+                    "b" | "strong" => self.open(&mut out, &mut stack, Open::Format(1)),
+                    "sup" => self.open(&mut out, &mut stack, Open::Format(2)),
+                    "sub" => self.open(&mut out, &mut stack, Open::Format(3)),
+                    "sc" => self.open(&mut out, &mut stack, Open::Format(4)),
+                    "/i" | "/em" => self.close(&mut out, &mut stack, 0),
+                    "/b" | "/strong" => self.close(&mut out, &mut stack, 1),
+                    "/sup" => self.close(&mut out, &mut stack, 2),
+                    "/sub" => self.close(&mut out, &mut stack, 3),
+                    "/sc" => self.close(&mut out, &mut stack, 4),
+                    "/span" => self.close_span(&mut out, &mut stack),
+                    t if t.starts_with("span") && (t.len() == 4 || t.as_bytes()[4] == b' ') => {
+                        let compact: String = t.chars().filter(|c| !c.is_whitespace()).collect();
+                        let kind = if compact.contains("class=\"nocase\"")
+                            || compact.contains("class='nocase'")
+                        {
+                            Open::NoCase
+                        } else if compact.contains("font-variant:small-caps") {
+                            Open::Format(4)
+                        } else {
+                            Open::Plain
+                        };
+                        self.open(&mut out, &mut stack, kind)
+                    }
+                    _ => false,
+                };
             if !consumed {
                 out.push_str(&after[..=gt]);
             }
