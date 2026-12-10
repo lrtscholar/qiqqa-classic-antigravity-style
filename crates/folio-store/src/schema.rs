@@ -129,6 +129,13 @@ CREATE TABLE IF NOT EXISTS document_clock (
     hlc             TEXT NOT NULL
 ) WITHOUT ROWID;
 
+-- The newest HLC of a synced edit of a document's content (an upsert; a trash is not one), so
+-- an older edit that arrives after a newer trash still updates the fields it is newest for.
+CREATE TABLE IF NOT EXISTS document_content_clock (
+    doc_id          TEXT PRIMARY KEY,
+    hlc             TEXT NOT NULL
+) WITHOUT ROWID;
+
 -- Marks on library records ("my-publication": key = document id; "not-duplicate": key = "a|b").
 -- `present = 0` rows are removals kept so an older add replayed later cannot bring a mark back.
 CREATE TABLE IF NOT EXISTS library_marks (

@@ -154,6 +154,15 @@ impl StudioEngine {
         } else {
             folio_citations::parse_bibtex_entries(raw_text)?
         };
+        // Italics, bold, small caps, super/subscripts and case protection in BibTeX titles are
+        // kept as CSL rich text in the item data (the flat title is plain text).
+        let rich_titles: std::collections::HashMap<String, String> = if is_ris {
+            Default::default()
+        } else {
+            folio_citations::bibtex_rich_titles(raw_text)
+                .into_iter()
+                .collect()
+        };
         let mut imported = Vec::with_capacity(refs.len());
         let ts = now_ms();
         for r in refs {
@@ -172,6 +181,11 @@ impl StudioEngine {
             doc.citekey = Some(r.citekey.clone());
             doc.bibtex_raw = export_bibtex(std::slice::from_ref(&r));
             doc.csl_json = folio_citations::to_csl_json(&r);
+            if let (Some(rich), Some(obj)) =
+                (rich_titles.get(&r.citekey), doc.csl_json.as_object_mut())
+            {
+                obj.insert("title".into(), serde_json::Value::String(rich.clone()));
+            }
             doc.simhash64 = Some(folio_ingest::compute_text_simhash(
                 &doc.title,
                 &doc.authors_display,

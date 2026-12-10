@@ -279,6 +279,10 @@ impl StudioStore {
             "DELETE FROM document_clock WHERE doc_id = ?1",
             params![doc_id],
         )?;
+        self.conn.execute(
+            "DELETE FROM document_content_clock WHERE doc_id = ?1",
+            params![doc_id],
+        )?;
         let n = self
             .conn
             .execute("DELETE FROM documents WHERE id = ?1", params![doc_id])?;
@@ -324,6 +328,28 @@ impl StudioStore {
             .conn
             .query_row(
                 "SELECT hlc FROM document_clock WHERE doc_id = ?1",
+                params![doc_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Records a synced edit of the document's content (an upsert) at `hlc`.
+    pub fn record_document_content_change(&self, doc_id: &str, hlc: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO document_content_clock (doc_id, hlc) VALUES (?1, ?2)
+             ON CONFLICT(doc_id) DO UPDATE SET hlc = excluded.hlc WHERE excluded.hlc > document_content_clock.hlc",
+            params![doc_id, hlc],
+        )?;
+        Ok(())
+    }
+
+    /// The newest HLC of a synced edit of the document's content (None when unknown).
+    pub fn document_content_hlc(&self, doc_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT hlc FROM document_content_clock WHERE doc_id = ?1",
                 params![doc_id],
                 |r| r.get(0),
             )

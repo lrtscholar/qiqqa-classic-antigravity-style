@@ -406,9 +406,11 @@ impl StudioEngine {
                 }
                 // The record's change clock decides whether a purge from another device
                 // still applies here (a restore or edit after it keeps the record).
-                OpPayload::UpsertDocument(doc) => self
-                    .store
-                    .record_document_change(&doc.id, &e.hlc.to_sortable_string())?,
+                OpPayload::UpsertDocument(doc) => {
+                    let hlc = e.hlc.to_sortable_string();
+                    self.store.record_document_change(&doc.id, &hlc)?;
+                    self.store.record_document_content_change(&doc.id, &hlc)?;
+                }
                 OpPayload::SoftDeleteDocument { doc_id } => self
                     .store
                     .record_document_change(doc_id, &e.hlc.to_sortable_string())?,

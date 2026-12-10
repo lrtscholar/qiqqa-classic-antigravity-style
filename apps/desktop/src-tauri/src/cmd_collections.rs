@@ -130,6 +130,18 @@ pub(crate) fn set_library_marks(
 }
 
 #[tauri::command]
+pub(crate) fn library_records_present(
+    state: State<'_, AppState>,
+    library_id: String,
+    ids: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .library_records_present(&library_id, &ids)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub(crate) fn list_trashed_documents(
     state: State<'_, AppState>,
     library_id: String,

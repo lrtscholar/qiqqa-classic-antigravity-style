@@ -65,7 +65,8 @@ test("a RIS note of the user's own is kept as a note, not read as a field", () =
 
 test('BibTeX case protection survives import and export', () => {
   assert.equal(bibTitleToCsl('The {DNA} of {B}ayes'), 'The <span class="nocase">DNA</span> of <span class="nocase">B</span>ayes');
-  assert.equal(bibTitleToCsl('M{\\"u}ller and \\emph{Nature}'), 'Müller and Nature');
+  // Fix round 2: \emph is read as CSL italics, not dropped.
+  assert.equal(bibTitleToCsl('M{\\"u}ller and \\emph{Nature}'), 'Müller and <i>Nature</i>');
   assert.equal(bibTitleToCsl('{Whole title kept}'), '<span class="nocase">Whole title kept</span>');
   const [rec] = parseBibtexRecords('@article{k, title={A {DNA} study}, journal={{IEEE} Transactions}, year={2001}}');
   const it = recordToCsl(rec);

@@ -2,6 +2,8 @@
 // PubMed MEDLINE (.nbib) and EndNote XML. Pure functions with no DOM, so unit tests run in Node.
 // Fields a file does not carry stay empty: nothing is guessed or filled in.
 
+import { escapeLatex, latexToPlain } from './csl_latex';
+
 export type BibFormat = 'bibtex' | 'ris' | 'csl-json' | 'nbib' | 'endnote-xml';
 
 export interface ParsedBibRecord {
@@ -95,31 +97,9 @@ export function parseBibliographyText(text: string, fileName = ''): { format: Bi
 
 // ---------------------------------------------------------------------------- BibTeX
 
-const LATEX_ACCENTS: Record<string, Record<string, string>> = {
-  "'": { a: 'á', e: 'é', i: 'í', o: 'ó', u: 'ú', y: 'ý', c: 'ć', n: 'ń', s: 'ś', z: 'ź', A: 'Á', E: 'É', I: 'Í', O: 'Ó', U: 'Ú' },
-  '`': { a: 'à', e: 'è', i: 'ì', o: 'ò', u: 'ù', A: 'À', E: 'È' },
-  '"': { a: 'ä', e: 'ë', i: 'ï', o: 'ö', u: 'ü', y: 'ÿ', A: 'Ä', E: 'Ë', O: 'Ö', U: 'Ü' },
-  '^': { a: 'â', e: 'ê', i: 'î', o: 'ô', u: 'û', A: 'Â', E: 'Ê' },
-  '~': { a: 'ã', n: 'ñ', o: 'õ', A: 'Ã', N: 'Ñ', O: 'Õ' },
-  c: { c: 'ç', C: 'Ç', s: 'ş', S: 'Ş' },
-  v: { c: 'č', s: 'š', z: 'ž', r: 'ř', e: 'ě', C: 'Č', S: 'Š', Z: 'Ž' },
-};
-
-/** Turns common LaTeX escapes into Unicode and drops protective braces. */
+/** Turns LaTeX into plain Unicode text: escapes, accent macros and formatting commands read, protective braces dropped (csl_latex.ts). */
 export function latexToText(s: string): string {
-  return s
-    .replace(/\\([`'"^~cv])\s*\{?\\?([A-Za-z])\}?/g, (m, acc: string, ch: string) => LATEX_ACCENTS[acc]?.[ch] ?? m)
-    .replace(/\\(ss)\b\s*/g, 'ß')
-    .replace(/\\(o|O)\b\s*/g, (_m, c: string) => (c === 'o' ? 'ø' : 'Ø'))
-    .replace(/\\(aa|AA)\b\s*/g, (_m, c: string) => (c === 'aa' ? 'å' : 'Å'))
-    .replace(/\\&/g, '&')
-    .replace(/\\%/g, '%')
-    .replace(/\\_/g, '_')
-    .replace(/\\textendash\b\s*|--/g, '–')
-    .replace(/\\(?:emph|textit|textbf|textsc|mkbibemph)\s*\{([^{}]*)\}/g, '$1')
-    .replace(/[{}]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return latexToPlain(s);
 }
 
 /** Reads `key = value` pairs from the body of one BibTeX entry, honouring nested braces and quotes. */
@@ -587,19 +567,21 @@ export function recordToBibtex(r: ParsedBibRecord, citekey: string): string {
         ? 'inproceedings'
         : 'article';
   const venueField = type === 'inproceedings' || type === 'incollection' ? 'booktitle' : 'journal';
-  const esc = balanceBraces;
+  // Parsed fields are plain text: LaTeX's specials are escaped; identifiers are verbatim.
+  const esc = escapeLatex;
+  const verbatim = balanceBraces;
   const lines = [`@${type}{${citekey},`, `  title = {${esc(r.title)}},`];
-  if (r.authors.length) lines.push(`  author = {${esc(r.authors.join(' and '))}},`);
+  if (r.authors.length) lines.push(`  author = {${r.authors.map(esc).join(' and ')}},`);
   if (r.year) lines.push(`  year = {${r.year}},`);
   if (r.venue) lines.push(`  ${venueField} = {${esc(r.venue)}},`);
   if (r.volume) lines.push(`  volume = {${esc(r.volume)}},`);
   if (r.issue) lines.push(`  number = {${esc(r.issue)}},`);
-  if (r.pages) lines.push(`  pages = {${esc(r.pages).replace(/–/g, '--')}},`);
+  if (r.pages) lines.push(`  pages = {${esc(r.pages.replace(/–/g, '-')).replace(/-+/g, '--')}},`);
   if (r.publisher) lines.push(`  publisher = {${esc(r.publisher)}},`);
-  if (r.doi) lines.push(`  doi = {${esc(r.doi)}},`);
+  if (r.doi) lines.push(`  doi = {${verbatim(r.doi)}},`);
   if (r.isbn) lines.push(`  isbn = {${esc(r.isbn)}},`);
   if (r.pmid) lines.push(`  pmid = {${esc(r.pmid)}},`);
-  if (r.url) lines.push(`  url = {${esc(r.url)}},`);
+  if (r.url) lines.push(`  url = {${verbatim(r.url)}},`);
   if (r.keywords?.length) lines.push(`  keywords = {${esc(r.keywords.join(', '))}},`);
   if (r.abstract_text) lines.push(`  abstract = {${esc(r.abstract_text)}},`);
   lines.push('}');

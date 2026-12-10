@@ -47,6 +47,24 @@ impl StudioEngine {
         })
     }
 
+    /// The ids among `ids` of records stored in `library_id` (trashed ones included), in the
+    /// order given. Marks an older build kept in the window's local storage name records of any
+    /// library; only these move into this library.
+    pub fn library_records_present(&self, library_id: &str, ids: &[String]) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        for id in ids {
+            if self
+                .store
+                .get_document(id)?
+                .is_some_and(|d| d.library_id == library_id)
+                && !out.contains(id)
+            {
+                out.push(id.clone());
+            }
+        }
+        Ok(out)
+    }
+
     /// Puts a library mark on (`present`) or off keys: "my-publication" on document ids,
     /// "not-duplicate" on pairs written "a|b" (either order). Each key is its own op, so marks
     /// made on two devices at once all survive. Returns how many keys changed.
@@ -796,5 +814,24 @@ mod tests {
         assert_eq!(c.name, "A renamed");
         assert_eq!(c.parent_id.as_deref(), Some(p.id.as_str()));
         assert!(c.deleted_hlc.is_some());
+    }
+
+    #[test]
+    fn only_records_of_the_library_are_present() {
+        let (_d, mut e, lib) = engine();
+        let here = vanilla(&mut e, &lib, "Here");
+        let other_lib = e.create_library("Other", "").unwrap().id;
+        let there = vanilla(&mut e, &other_lib, "There");
+        let ids = vec![
+            there.clone(),
+            here.clone(),
+            "missing".to_string(),
+            here.clone(),
+        ];
+        assert_eq!(e.library_records_present(&lib, &ids).unwrap(), vec![here]);
+        assert_eq!(
+            e.library_records_present(&other_lib, &ids).unwrap(),
+            vec![there]
+        );
     }
 }

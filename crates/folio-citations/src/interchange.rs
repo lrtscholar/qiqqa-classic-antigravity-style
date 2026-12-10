@@ -276,10 +276,11 @@ pub fn export_bibtex(refs: &[ScholarlyReference]) -> String {
         };
         let _ = writeln!(out, "@{etype}{{{key},");
         if !r.title.is_empty() {
-            let _ = writeln!(out, "  title = {{{}}},", r.title);
+            let _ = writeln!(out, "  title = {{{}}},", escape_latex(&r.title));
         }
         if !r.authors.is_empty() {
-            let _ = writeln!(out, "  author = {{{}}},", r.authors.join(" and "));
+            let names: Vec<String> = r.authors.iter().map(|a| escape_latex(a)).collect();
+            let _ = writeln!(out, "  author = {{{}}},", names.join(" and "));
         }
         if let Some(y) = r.year {
             let _ = writeln!(out, "  year = {{{y}}},");
@@ -290,25 +291,25 @@ pub fn export_bibtex(refs: &[ScholarlyReference]) -> String {
             } else {
                 "journal"
             };
-            let _ = writeln!(out, "  {field} = {{{}}},", r.venue);
+            let _ = writeln!(out, "  {field} = {{{}}},", escape_latex(&r.venue));
         }
         if let Some(ref v) = r.volume {
-            let _ = writeln!(out, "  volume = {{{v}}},");
+            let _ = writeln!(out, "  volume = {{{}}},", escape_latex(v));
         }
         if let Some(ref n) = r.issue {
-            let _ = writeln!(out, "  number = {{{n}}},");
+            let _ = writeln!(out, "  number = {{{}}},", escape_latex(n));
         }
         if let Some(ref p) = r.pages {
-            let _ = writeln!(out, "  pages = {{{p}}},");
+            let _ = writeln!(out, "  pages = {{{}}},", escape_latex(p));
         }
         if let Some(ref d) = r.doi {
-            let _ = writeln!(out, "  doi = {{{d}}},");
+            let _ = writeln!(out, "  doi = {{{}}},", balance_braces(d));
         }
         if let Some(ref a) = r.arxiv_id {
-            let _ = writeln!(out, "  eprint = {{{a}}},");
+            let _ = writeln!(out, "  eprint = {{{}}},", balance_braces(a));
         }
         if let Some(ref u) = r.url {
-            let _ = writeln!(out, "  url = {{{u}}},");
+            let _ = writeln!(out, "  url = {{{}}},", balance_braces(u));
         }
         out.push_str("}\n\n");
     }

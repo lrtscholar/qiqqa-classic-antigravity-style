@@ -42,7 +42,7 @@ export default defineConfig({
               'suite_loader', 'notion_db_merge', 'year_heatmap', 'home_card_layout', 'home_card_drag', 'home_todo_sync', 'home_hub_panels',
               'clip_stack_core', 'clip_stack_store',
               'browser_library_store', 'scholarly_api_settings', 'metadata_resolve_core', 'web_capture', 'web_search_links',
-              'csl_item', 'retraction_check', 'library_columns',
+              'csl_latex', 'csl_item', 'retraction_check', 'library_columns',
               'rename_template', 'attachment_prefs', 'browser_attachments_store', 'attachments_core', 'oa_pdf',
               'quick_search_core', 'import_merge_core']],
             ['shell-services', [

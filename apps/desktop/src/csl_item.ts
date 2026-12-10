@@ -9,6 +9,7 @@
 // venue) are derived from it so the rest of the app keeps working. Pure functions, no DOM.
 
 import type { DocRecord } from './bridge';
+import { richToPlain } from './csl_latex';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
 
 export type CslName = { family?: string; given?: string; literal?: string };
@@ -457,9 +458,9 @@ function reconcileItem(item: CslItem, doc: DocRecord, extra?: DocExtraUserMeta |
 export const NOCASE_OPEN = '<span class="nocase">';
 export const NOCASE_CLOSE = '</span>';
 
-/** Plain text of a title with CSL case-protection markup (`<span class="nocase">DNA</span>` → `DNA`). */
+/** Plain text of a CSL rich-text value: case protection (`<span class="nocase">DNA</span>` → `DNA`) and every other tag removed by a parser. */
 export function stripNocase(s: string): string {
-  return s.split(NOCASE_OPEN).join('').split(NOCASE_CLOSE).join('');
+  return richToPlain(s);
 }
 
 /** A text field's value ("" when absent). */

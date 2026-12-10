@@ -59,12 +59,17 @@ fn a_purge_whose_extension_log_arrives_first_waits_for_the_trash_and_then_applie
     .unwrap();
     copy_log(&w, &s, true, "DEV_A");
     let rep = replay_ops_into_store(&s, &store, &mut me).unwrap();
-    assert_eq!(rep.held_logs, vec!["DEV_A".to_string()], "the purge waits");
+    assert_eq!(rep.waiting_purges, 1, "the purge waits");
+    assert!(
+        rep.held_logs.is_empty(),
+        "by itself, not with its whole log"
+    );
     assert!(store.get_document(&id).unwrap().is_some());
 
     copy_log(&w, &s, false, "DEV_A");
     let rep = replay_ops_into_store(&s, &store, &mut me).unwrap();
     assert!(rep.held_logs.is_empty());
+    assert_eq!(rep.waiting_purges, 0);
     assert!(
         store.get_document(&id).unwrap().is_none(),
         "purged once the trash arrived"

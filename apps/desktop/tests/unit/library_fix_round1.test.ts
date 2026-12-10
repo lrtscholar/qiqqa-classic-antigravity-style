@@ -33,11 +33,18 @@ resetLocalStoreForTests();
 type Call = { cmd: string; args?: Record<string, unknown> };
 const calls: Call[] = [];
 let fail = false;
+/** Records in each vault library (for library_records_present); null: every id is present. */
+let libraryRecords: Record<string, string[]> | null = null;
 (globalThis as { window?: unknown }).window = {
   __TAURI_INTERNALS__: {
     invoke: async (cmd: string, args?: Record<string, unknown>) => {
       calls.push({ cmd, args });
       if (fail) throw new Error('vault is read-only');
+      if (cmd === 'library_records_present') {
+        const ids = (args?.ids as string[] | undefined) ?? [];
+        const lib = libraryRecords?.[String(args?.libraryId)];
+        return libraryRecords ? ids.filter((id) => lib?.includes(id)) : ids;
+      }
       return (args?.keys as string[] | undefined)?.length ?? 0;
     },
   },
@@ -57,7 +64,7 @@ test('vault marks are sent one key at a time and local ones move into the vault 
   const reports: string[] = [];
   await marks.adoptNativeMarks('lib1', [['my-publication', 'p1']], (m) => reports.push(m));
   assert.deepEqual(
-    calls.map((c) => [c.cmd, c.args?.mark, c.args?.keys, c.args?.present]),
+    calls.filter((c) => c.cmd !== 'library_records_present').map((c) => [c.cmd, c.args?.mark, c.args?.keys, c.args?.present]),
     [
       ['set_library_marks', 'not-duplicate', ['a|b'], true],
       ['set_library_marks', 'my-publication', ['old1'], true],
@@ -108,6 +115,39 @@ test('a failed move from local storage keeps the local marks for the next try', 
   await marks.adoptNativeMarks('lib1', [], () => {});
   fail = false;
   assert.match(storage.getItem('folio_my_publications_v1') ?? '', /keep/);
+  await marks.adoptNativeMarks(null, [], () => {});
+});
+
+test('local marks move only into the library their records belong to (fix round 2)', async () => {
+  storage.setItem('folio_my_publications_v1', JSON.stringify({ ids: ['p1', 'p2'] }));
+  storage.setItem('folio_not_duplicates_v1', JSON.stringify({ pairs: ['a1|b1', 'a1|x2', 'a2|b2'] }));
+  resetLocalStoreForTests();
+  marks.resetLibraryMarksForTests();
+  libraryRecords = { lib1: ['p1', 'a1', 'b1'], lib2: ['p2', 'x2', 'a2', 'b2'] };
+  calls.length = 0;
+  await marks.adoptNativeMarks('lib1', [], () => {});
+  const sent = () => calls.filter((c) => c.cmd === 'set_library_marks').map((c) => [c.args?.libraryId, c.args?.mark, c.args?.keys]);
+  assert.deepEqual(sent(), [
+    ['lib1', 'not-duplicate', ['a1|b1']],
+    ['lib1', 'my-publication', ['p1']],
+  ]);
+  assert.ok(marks.isMyPublication('p1') && !marks.isMyPublication('p2'), 'lib1 shows only its own marks');
+  // The other library's marks wait in local storage.
+  assert.deepEqual(JSON.parse(storage.getItem('folio_my_publications_v1') ?? '{}').ids, ['p2']);
+  assert.deepEqual(JSON.parse(storage.getItem('folio_not_duplicates_v1') ?? '{}').pairs, ['a1|x2', 'a2|b2']);
+  calls.length = 0;
+  await marks.adoptNativeMarks('lib2', [], () => {});
+  assert.deepEqual(sent(), [
+    ['lib2', 'not-duplicate', ['a2|b2']],
+    ['lib2', 'my-publication', ['p2']],
+  ]);
+  assert.ok(marks.isMyPublication('p2'));
+  assert.equal(storage.getItem('folio_my_publications_v1'), null, 'all moved, so cleared');
+  // A pair across two libraries belongs to neither: it stays.
+  assert.deepEqual(JSON.parse(storage.getItem('folio_not_duplicates_v1') ?? '{}').pairs, ['a1|x2']);
+  libraryRecords = null;
+  storage.removeItem('folio_not_duplicates_v1');
+  resetLocalStoreForTests();
   await marks.adoptNativeMarks(null, [], () => {});
 });
 

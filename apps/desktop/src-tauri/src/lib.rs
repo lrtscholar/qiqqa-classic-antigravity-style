@@ -311,6 +311,7 @@ pub fn run() {
             cmd_collections::set_collection_membership,
             cmd_collections::set_item_relation,
             cmd_collections::set_library_marks,
+            cmd_collections::library_records_present,
             cmd_collections::list_trashed_documents,
             cmd_collections::restore_document,
             cmd_collections::purge_document,

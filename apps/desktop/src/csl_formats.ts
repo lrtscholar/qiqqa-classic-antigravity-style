@@ -6,7 +6,10 @@
 //   authors in `bookauthor`; the other CSL roles (series editor, director, interviewer,
 //   recipient, composer…) in `editora`/`editorb`/`editorc` with their `editor?type`, and past
 //   three in a field named after the role; the date as EDTF text in `date` (plus `year`); access
-//   date in `urldate`. Case-protected words ({DNA}) become CSL `<span class="nocase">` and back.
+//   date in `urldate`. Case-protected words ({DNA}) become CSL `<span class="nocase">` and back;
+//   italics, bold, small caps and super/subscripts become \textit{}, \textbf{}, \textsc{},
+//   \textsuperscript{}, \textsubscript{} and back; LaTeX's special characters are escaped on
+//   the way out and read back (with accent macros) as Unicode (csl_latex.ts).
 // - RIS: the closest TY; types RIS has no tag for use GEN with the CSL type in M3; fields and
 //   roles RIS has no tag for are written as "CSL: key: value" lines in N1 and only those lines
 //   are read back, so a note of the user's own ("volume: 99") stays a note.
@@ -16,13 +19,11 @@
 // Pure functions, no DOM.
 
 import { balanceBraces, latexToText, type ParsedBibRecord } from './bib_formats';
+import { latexToRich, richToLatex, richToPlain } from './csl_latex';
 import {
   CREATOR_ROLES,
   DATE_FIELDS,
-  NOCASE_CLOSE,
-  NOCASE_OPEN,
   isCreatorRole,
-  stripNocase,
   ITEM_FIELDS,
   creatorsOf,
   fieldText,
@@ -172,61 +173,36 @@ function roleFromBibLabel(label: string): CreatorRole {
 /** Title-like fields where BibTeX braces protect case. */
 const PROTECTED_FIELDS = new Set(['title', 'shorttitle', 'booktitle', 'journal', 'journaltitle', 'series', 'eventtitle']);
 
-/** CSL case protection as BibTeX braces: `<span class="nocase">DNA</span>` → `{DNA}`. */
-function nocaseToBraces(v: string): string {
-  return v.split(NOCASE_OPEN).join('{').split(NOCASE_CLOSE).join('}');
-}
 
 /**
- * Reads a BibTeX title, keeping case protection: a brace group that is not a command argument
- * or an accent ({DNA}, {Bayes}) becomes `<span class="nocase">DNA</span>`; the rest is plain text.
+ * Reads a BibTeX title, keeping case protection and formatting: a brace group that is not a
+ * command argument or an accent ({DNA}, {Bayes}) becomes `<span class="nocase">DNA</span>`,
+ * \textit{x} becomes `<i>x</i>` and so on; escapes and accents become Unicode.
  */
 export function bibTitleToCsl(raw: string): string {
-  const groups: string[] = [];
-  let out = '';
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i];
-    if (ch === '\\') {
-      out += ch + (raw[i + 1] ?? '');
-      i++;
-      continue;
-    }
-    if (ch !== '{' || /\\[A-Za-z]+\s*$|\\[`'"^~cv=.]\s*$/.test(out)) {
-      out += ch;
-      continue;
-    }
-    let depth = 0;
-    let j = i;
-    for (; j < raw.length; j++) {
-      if (raw[j] === '\\') {
-        j++;
-        continue;
-      }
-      if (raw[j] === '{') depth++;
-      else if (raw[j] === '}' && --depth === 0) break;
-    }
-    const inner = raw.slice(i + 1, j);
-    // An accent or command group ({\"o}, {\ss}) is a character, not protection.
-    if (inner.startsWith('\\') || j >= raw.length) {
-      out += raw.slice(i, j + 1);
-    } else {
-      groups.push(latexToText(inner));
-      out += `\u0000${groups.length - 1}\u0000`;
-    }
-    i = j;
-  }
-  return latexToText(out).replace(/\u0000(\d+)\u0000/g, (_m, n: string) => `${NOCASE_OPEN}${groups[Number(n)]}${NOCASE_CLOSE}`);
+  return latexToRich(raw, true);
 }
 
 /** Fields written under their CSL name (no BibTeX equivalent). */
 const BIB_RAW = ['section', 'authority', 'dimensions', 'scale', 'archive', 'archive_location', 'call-number', 'license'];
 
+/** One name as LaTeX ("Family, Given", or a one-field name in braces). */
 function bibName(c: Creator): string {
-  if (c.literal) return `{${c.literal}}`;
-  return c.given ? `${c.family}, ${c.given}` : c.family;
+  if (c.literal) return `{${richToLatex(c.literal)}}`;
+  return c.given ? `${richToLatex(c.family)}, ${richToLatex(c.given)}` : richToLatex(c.family);
 }
 
-const field = (k: string, v: string) => `  ${k} = {${balanceBraces(nocaseToBraces(v))}},`;
+/** Fields BibLaTeX reads verbatim: written as they are (braces kept balanced), never escaped. */
+const VERBATIM_FIELDS = new Set(['url', 'doi', 'eprint', 'file']);
+
+/** A field value as LaTeX: rich text as LaTeX commands, case protection as braces, specials escaped. */
+export function bibFieldValue(k: string, v: string): string {
+  return VERBATIM_FIELDS.has(k) ? balanceBraces(v) : richToLatex(v);
+}
+
+const field = (k: string, v: string) => `  ${k} = {${bibFieldValue(k, v)}},`;
+/** A field whose value is already LaTeX (name lists). */
+const latexField = (k: string, latex: string) => `  ${k} = {${latex}},`;
 
 /** Writes an item as one BibTeX/BibLaTeX entry. */
 export function cslToBibtex(item: CslItem, citekey: string, opts: { keywords?: string[] } = {}): string {
@@ -245,7 +221,7 @@ export function cslToBibtex(item: CslItem, citekey: string, opts: { keywords?: s
   const creators = creatorsOf(item);
   for (const [role, key] of BIB_ROLE_FIELDS) {
     const names = creators.filter((c) => c.role === role).map(bibName);
-    if (names.length) lines.push(field(key, names.join(' and ')));
+    if (names.length) lines.push(latexField(key, names.join(' and ')));
   }
   let slot = 0;
   for (const { id: role } of CREATOR_ROLES) {
@@ -254,14 +230,14 @@ export function cslToBibtex(item: CslItem, citekey: string, opts: { keywords?: s
     if (!names.length) continue;
     const key = EDITOR_SLOTS[slot];
     if (key) {
-      lines.push(field(key, names.join(' and ')), field(`${key}type`, bibRoleLabel(role)));
+      lines.push(latexField(key, names.join(' and ')), field(`${key}type`, bibRoleLabel(role)));
       slot++;
-    } else lines.push(field(role, names.join(' and ')));
+    } else lines.push(latexField(role, names.join(' and ')));
   }
   const container = fieldText(item, 'container-title');
   if (container) lines.push(field(IN_BOOK.has(type) ? 'booktitle' : 'journal', container));
   const pages = fieldText(item, 'page');
-  if (pages) lines.push(field('pages', pages.replace(/[–-]+/g, '--')));
+  if (pages) lines.push(latexField('pages', pages.split(/[–-]+/).filter(Boolean).map((p) => richToLatex(p)).join('--')));
   const pub = fieldText(item, 'publisher');
   if (pub) lines.push(field(bibPublisherKey(type), pub));
   const numSrc = bibNumberSource(type);
@@ -298,14 +274,27 @@ export function splitBibNamesKeepingBraces(raw: string): string[] {
       cur = '';
       continue;
     }
-    for (const ch of w) {
-      if (ch === '{') depth++;
-      else if (ch === '}') depth--;
+    for (let i = 0; i < w.length; i++) {
+      if (w[i] === '\\') i++;
+      else if (w[i] === '{') depth++;
+      else if (w[i] === '}') depth--;
     }
     cur += w;
   }
   if (cur.trim()) out.push(cur.trim());
   return out.filter((n) => n.toLowerCase() !== 'others');
+}
+
+/** Whether a value is one brace group from its first character to its last ({R\&D Group}). */
+function isWholeGroup(t: string): boolean {
+  if (!t.startsWith('{') || !t.endsWith('}')) return false;
+  let depth = 0;
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === '\\') i++;
+    else if (t[i] === '{') depth++;
+    else if (t[i] === '}' && --depth === 0) return i === t.length - 1;
+  }
+  return false;
 }
 
 function bibCreators(raw: string | undefined, role: CreatorRole): Creator[] {
@@ -314,7 +303,7 @@ function bibCreators(raw: string | undefined, role: CreatorRole): Creator[] {
     .map((n) => {
       const t = n.trim();
       // A whole-name group ({World Health Organization}) is one literal name.
-      if (/^\{[^{}]*\}$/.test(t)) return { family: '', given: '', literal: latexToText(t), role };
+      if (isWholeGroup(t)) return { family: '', given: '', literal: latexToText(t), role };
       return parseCreatorName(latexToText(t), role);
     })
     .filter((c): c is Creator => c !== null);
@@ -328,10 +317,12 @@ export function bibtexFieldsToCsl(entryType: string, f: Record<string, string>):
   const type = sub && subType === sub ? subType : normalizeItemType(BIB_TO_CSL[bt] ?? 'document');
   let item: CslItem = { type };
   const used = new Set(['entrysubtype', 'year', 'month', 'date', 'urldate', 'keywords', 'number', 'pages', 'journal', 'journaltitle', 'booktitle']);
-  const txt = (k: string) => (PROTECTED_FIELDS.has(k) ? bibTitleToCsl(f[k] ?? '') : latexToText(f[k] ?? ''));
+  const txt = (k: string) => latexToRich(f[k] ?? '', PROTECTED_FIELDS.has(k));
+  // Verbatim fields: a backslash before a special character is an escape no URL or DOI has.
+  const verbatim = (k: string) => (f[k] ?? '').trim().replace(/\\([_%&#$~])/g, '$1');
   for (const [csl, bib] of BIB_SIMPLE) {
     used.add(bib);
-    const v = bib === 'url' || bib === 'doi' ? (f[bib] ?? '').trim() : txt(bib);
+    const v = bib === 'url' || bib === 'doi' ? verbatim(bib) : txt(bib);
     if (v) item[csl] = v;
   }
   if (!item.genre && bt === 'mastersthesis') item.genre = "Master's thesis";
@@ -351,7 +342,7 @@ export function bibtexFieldsToCsl(entryType: string, f: Record<string, string>):
     if (f[k] && !item[csl]) item[csl] = txt(k);
     used.add(k);
   }
-  if (f.note) item.note = f.note.split('\n').map(latexToText).join('\n');
+  if (f.note) item.note = f.note.split('\n').map((l) => latexToRich(l)).join('\n');
   const date = parseItemDate(f.date ? latexToText(f.date) : f.year ? latexToText(f.year) + (f.month ? `-${monthNumber(f.month)}` : '') : '');
   if (date) item.issued = date;
   const accessed = parseItemDate(f.urldate ?? '');
@@ -381,7 +372,7 @@ export function bibtexFieldsToCsl(entryType: string, f: Record<string, string>):
   for (const [k, v] of Object.entries(f)) {
     if (used.has(k) || !v.trim()) continue;
     const csl = Object.keys(ITEM_FIELDS).find((x) => x.toLowerCase() === k);
-    if (csl && !item[csl]) item[csl] = latexToText(v);
+    if (csl && !item[csl]) item[csl] = latexToRich(v);
   }
   return item;
 }
@@ -472,6 +463,11 @@ export const RIS_NOTE_PREFIX = 'CSL: ';
 const NOTE_LINE = /^CSL:\s+([a-zA-Z][a-zA-Z_-]*):\s+(.+)$/;
 const ISSN_RE = /^\d{4}-?\d{3}[\dXx]$/;
 
+/** A value as one line of plain text (every rich-text tag removed). */
+function oneLine(v: string): string {
+  return richToPlain(v).replace(/\s*\n\s*/g, ' ').trim();
+}
+
 /** Writes an item as one RIS record. */
 export function cslToRis(item: CslItem, opts: { keywords?: string[] } = {}): string {
   const type = normalizeItemType(item.type);
@@ -483,20 +479,20 @@ export function cslToRis(item: CslItem, opts: { keywords?: string[] } = {}): str
   for (const [csl, tag] of RIS_SIMPLE) {
     done.add(csl);
     const v = fieldText(item, csl);
-    if (v) lines.push(`${tag}  - ${stripNocase(v).replace(/\s*\n\s*/g, ' ')}`);
+    if (v) lines.push(`${tag}  - ${oneLine(v)}`);
   }
   const genre = fieldText(item, 'genre');
   if (genre) {
-    if (ty === 'GEN') noteLines.push(`${RIS_NOTE_PREFIX}genre: ${genre}`);
-    else lines.push(`M3  - ${genre}`);
+    if (ty === 'GEN') noteLines.push(`${RIS_NOTE_PREFIX}genre: ${oneLine(genre)}`);
+    else lines.push(`M3  - ${oneLine(genre)}`);
   }
   const creators = creatorsOf(item);
   for (const [role, tag] of RIS_ROLES) {
     // Two-field names always carry a comma, so a name without one reads back as one field.
-    for (const c of creators.filter((x) => x.role === role)) lines.push(`${tag}  - ${c.literal ? c.literal : `${c.family}, ${c.given}`.replace(/, $/, ',')}`);
+    for (const c of creators.filter((x) => x.role === role)) lines.push(`${tag}  - ${oneLine(c.literal ? c.literal : `${c.family}, ${c.given}`.replace(/, $/, ','))}`);
   }
   for (const c of creators.filter((x) => !RIS_ROLES.some(([r]) => r === x.role))) {
-    noteLines.push(`${RIS_NOTE_PREFIX}${c.role}: ${c.literal ? c.literal : c.given ? `${c.family} || ${c.given}` : c.family}`);
+    noteLines.push(`${RIS_NOTE_PREFIX}${c.role}: ${oneLine(c.literal ? c.literal : c.given ? `${c.family} || ${c.given}` : c.family)}`);
   }
   const page = fieldText(item, 'page');
   if (page) {
@@ -519,11 +515,11 @@ export function cslToRis(item: CslItem, opts: { keywords?: string[] } = {}): str
   for (const k of Object.keys(ITEM_FIELDS)) {
     if (done.has(k)) continue;
     const v = fieldText(item, k);
-    if (v) noteLines.push(`${RIS_NOTE_PREFIX}${k}: ${stripNocase(v).replace(/\s*\n\s*/g, ' ')}`);
+    if (v) noteLines.push(`${RIS_NOTE_PREFIX}${k}: ${oneLine(v)}`);
   }
   for (const kw of opts.keywords ?? []) lines.push(`KW  - ${kw}`);
   const note = fieldText(item, 'note');
-  const n1 = [...noteLines, ...(note ? [note] : [])].join('\n');
+  const n1 = [...noteLines, ...(note ? [note.split('\n').map(richToPlain).join('\n')] : [])].join('\n');
   if (n1) lines.push(...n1.split('\n').map((l) => `N1  - ${l}`));
   lines.push('ER  - ');
   return lines.join('\n');

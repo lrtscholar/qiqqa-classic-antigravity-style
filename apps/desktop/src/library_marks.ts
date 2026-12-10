@@ -7,8 +7,8 @@
 // Desktop vault library: each mark is its own synced op (last writer wins per record or pair,
 // so marks made on two devices at once all survive); the in-memory copy is loaded with the
 // library model (library_collections.ts). Browser build and the sample library: kept in local
-// storage under the keys below. Marks a vault library still has in local storage from older
-// builds are moved into the vault once.
+// storage under the keys below. Marks an older build kept in local storage move into a vault
+// library once, and only those whose records are in that library.
 
 import { desktopStep } from './bridge';
 import { asRecord, loadLocalJson, onLocalStoreChange, removeLocal, saveLocalJson } from './local_store';
@@ -57,7 +57,9 @@ onLocalStoreChange((key) => {
 
 /**
  * Makes the marks of a vault library current (`libraryId` null: back to local storage). Marks
- * this window still holds in local storage are moved into the vault first, then cleared there.
+ * this window still holds in local storage from older builds name records of any library: only
+ * those whose records are in this library move into its vault (and leave local storage); the
+ * rest stay there until the library they belong to opens.
  */
 export async function adoptNativeMarks(libraryId: string | null, marks: [string, string][], report: (m: string) => void): Promise<void> {
   notDup = null;
@@ -70,17 +72,36 @@ export async function adoptNativeMarks(libraryId: string | null, marks: [string,
   const pairs = new Set(marks.filter(([m]) => m === MARK_NOT_DUPLICATE).map(([, k]) => k));
   const pubs = new Set(marks.filter(([m]) => m === MARK_MY_PUBLICATION).map(([, k]) => k));
   native = { libraryId, pairs, pubs, report };
-  const oldPairs = localPairs().filter((k) => !pairs.has(k));
-  const oldPubs = localPubs().filter((k) => !pubs.has(k));
-  let moved = true;
-  if (oldPairs.length) moved = (await sendMarks(MARK_NOT_DUPLICATE, oldPairs, true)) && moved;
-  if (oldPubs.length) moved = (await sendMarks(MARK_MY_PUBLICATION, oldPubs, true)) && moved;
-  if (moved) {
-    // Moved (or nothing to move): the vault holds them now, so a later removal is not undone.
-    if (localPairs().length) removeLocal(NOT_DUP_KEY, 'the "not duplicates" list');
-    if (localPubs().length) removeLocal(MY_PUBS_KEY, 'the My publications list');
-  }
+  await moveLocalMarks(native);
   marksChanged();
+}
+
+/** Moves the local-storage marks whose records belong to the vault library `n` into it. */
+async function moveLocalMarks(n: NonNullable<typeof native>): Promise<void> {
+  const localP = localPairs();
+  const localU = localPubs();
+  if (!localP.length && !localU.length) return;
+  const ids = [...new Set([...localU, ...localP.flatMap((p) => p.split('|'))])];
+  const r = await desktopStep<string[]>('library_records_present', { libraryId: n.libraryId, ids }, 'check which marked records are in this library', n.report);
+  if (!r.ok || native !== n) return; // Kept locally for the next try.
+  const here = new Set(r.value);
+  const movePairs = localP.filter((p) => p.split('|').every((id) => here.has(id)));
+  const movePubs = localU.filter((id) => here.has(id));
+  const sendP = movePairs.filter((k) => !n.pairs.has(k));
+  const sendU = movePubs.filter((k) => !n.pubs.has(k));
+  if (sendP.length && !(await sendMarks(MARK_NOT_DUPLICATE, sendP, true))) return;
+  if (sendU.length && !(await sendMarks(MARK_MY_PUBLICATION, sendU, true))) return;
+  // Moved: the vault holds them now (so a later removal is not undone); the rest stay here.
+  const restP = localP.filter((p) => !movePairs.includes(p));
+  const restU = localU.filter((id) => !movePubs.includes(id));
+  if (movePairs.length) {
+    if (restP.length) saveLocalJson(NOT_DUP_KEY, { pairs: restP }, 'the "not duplicates" list');
+    else removeLocal(NOT_DUP_KEY, 'the "not duplicates" list');
+  }
+  if (movePubs.length) {
+    if (restU.length) saveLocalJson(MY_PUBS_KEY, { ids: restU }, 'the My publications list');
+    else removeLocal(MY_PUBS_KEY, 'the My publications list');
+  }
 }
 
 function localPairs(): string[] {
