@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import type { SrsCardItem } from '../../src/bridge';
+import type { VaultNote } from '../../src/knowledge_types';
+import { upsertVaultNotes } from '../../src/knowledge_actions';
 import { invalidateKnowledgeSuiteCache, loadSuiteState, saveSuiteState } from '../../src/knowledge_state';
 import {
   BRAINSTORM_CANVAS_ID,
@@ -43,6 +45,32 @@ beforeEach(() => {
   resetLocalStoreForTests();
   (globalThis as { localStorage?: unknown }).localStorage = new MemoryStorage();
   invalidateKnowledgeSuiteCache();
+});
+
+test('failed Zotero note conflict save preserves the local edit for a Keep retry', (t) => {
+  const note: VaultNote = {
+    id: 'zotero-test-note',
+    title: 'A linked note',
+    folder: 'Zotero',
+    pinned: false,
+    frontmatter: { tags: [], aliases: [], status: 'seed', citekey: 'paper' },
+    body: 'Locally edited body',
+    createdAt: '2026-12-10',
+    updatedAt: '2026-12-10',
+    importHash: 'old-import',
+  };
+  assert.equal(upsertVaultNotes([note]).saved, true);
+  const incoming = { ...note, body: 'New Zotero body', importHash: 'new-import' };
+  const fail = t.mock.method(localStorage, 'setItem', () => { throw new Error('storage is full'); });
+  assert.equal(upsertVaultNotes([incoming], undefined, { [note.id]: true }).saved, false);
+  assert.equal(loadSuiteState().obsidian.notes.find((row) => row.id === note.id)?.body, note.body);
+
+  fail.mock.restore();
+  assert.equal(upsertVaultNotes([incoming], undefined, { [note.id]: false }).saved, true);
+  invalidateKnowledgeSuiteCache();
+  const retained = loadSuiteState().obsidian.notes.find((row) => row.id === note.id);
+  assert.equal(retained?.body, note.body);
+  assert.equal(retained?.importHash, incoming.importHash);
 });
 
 const card = (id: string): SrsCardItem => ({

@@ -570,7 +570,15 @@ export function upsertVaultNotes(
   activeId?: string,
   choices?: Record<string, boolean>
 ): { added: number; updated: number; conflicts: { id: string; title: string; reason: ConflictReason }[]; saved: boolean } {
-  const state = loadSuiteState();
+  const current = loadSuiteState();
+  const state = {
+    ...current,
+    obsidian: {
+      ...current.obsidian,
+      notes: current.obsidian.notes.map((note) => ({ ...note })),
+      folders: [...current.obsidian.folders],
+    },
+  };
   let added = 0;
   let updated = 0;
   const conflicts: { id: string; title: string; reason: ConflictReason }[] = [];
@@ -591,7 +599,7 @@ export function upsertVaultNotes(
       }
       if (outcome === 'kept') continue;
     }
-  if (!state.obsidian.folders.includes(n.folder)) state.obsidian.folders.push(n.folder);
+    if (!state.obsidian.folders.includes(n.folder)) state.obsidian.folders.push(n.folder);
     if (cur) {
       state.obsidian.notes[i] = { ...cur, ...n, pinned: cur.pinned };
       updated++;
@@ -601,7 +609,7 @@ export function upsertVaultNotes(
     }
   }
   if (activeId && state.obsidian.notes.some((n) => n.id === activeId)) state.obsidian.activeNoteId = activeId;
-  const saved = saveSuiteState(state);
-  refreshActiveMountUnlessEditing();
+  const saved = saveSuiteState(state, { publishAfterSave: true });
+  if (saved) refreshActiveMountUnlessEditing();
   return { added, updated, conflicts, saved };
 }
