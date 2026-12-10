@@ -1,7 +1,9 @@
 // Re-importing without losing the user's edits (pure, unit-tested). An imported note or
 // annotation keeps a hash of the values it was imported with. On the next import it is replaced
-// only while its values still have that hash (nobody edited it in Folio); otherwise Folio's copy
-// is kept and reported as a conflict.
+// only while its values still have that hash (nobody edited it in Folio). When only Folio's copy
+// changed (Zotero's still has the hash) Folio's copy stays quietly; when both changed, or there
+// is no hash to tell, Folio's copy is kept and reported as a conflict until the user picks
+// "Use Zotero's version" or "Keep Folio's".
 
 /** JSON with every object's keys sorted, so equal values always give the same text. */
 function canonicalJson(v: unknown): string {
@@ -30,7 +32,16 @@ export function stableHash(v: unknown): string {
   return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
 }
 
-export type MergeOutcome = 'added' | 'updated' | 'unchanged' | 'conflict';
+/** `kept`: only Folio changed it since the last import, so Folio's copy stays (not a conflict). */
+export type MergeOutcome = 'added' | 'updated' | 'unchanged' | 'kept' | 'conflict';
+
+/** Why a conflict's Folio copy was kept: edited in Folio, or imported before hashes were kept. */
+export type ConflictReason = 'edited' | 'no_fingerprint';
+
+/** The reason for a conflict, from the hash the last import left (none: an older import). */
+export function conflictReason(storedHash: string | undefined): ConflictReason {
+  return storedHash === undefined ? 'no_fingerprint' : 'edited';
+}
 
 /**
  * Decides what a re-import does with one record. `hashOf` reads the values that count (the ones
@@ -47,7 +58,9 @@ export function mergeImported<T>(
   const next = hashOf(incoming);
   if (now === next) return 'unchanged';
   if (storedHash !== undefined && storedHash === now) return 'updated';
-  // Edited in Folio (or imported before hashes were kept, so there is no way to tell).
+  // Edited in Folio while Zotero's value is what was imported: nothing new to apply.
+  if (storedHash !== undefined && storedHash === next) return 'kept';
+  // Edited on both sides (or imported before hashes were kept, so there is no way to tell).
   return 'conflict';
 }
 

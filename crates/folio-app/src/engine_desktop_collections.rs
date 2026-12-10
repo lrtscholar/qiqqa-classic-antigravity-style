@@ -231,7 +231,7 @@ impl StudioEngine {
     }
 
     /// Ids of `root` and every collection below it (live or trashed).
-    fn collection_subtree(&self, library_id: &str, root: &str) -> Result<Vec<String>> {
+    pub(crate) fn collection_subtree(&self, library_id: &str, root: &str) -> Result<Vec<String>> {
         let all = self.store.list_collections(library_id)?;
         let mut out = vec![root.to_string()];
         let mut i = 0;

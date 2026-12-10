@@ -357,16 +357,33 @@ impl StudioEngine {
         if payloads.is_empty() {
             return Ok(());
         }
+        let entries = self.op_entries(library_id, payloads);
+        self.record_op_entries(&entries)?;
         let dev_id = self.clock.device_id().to_string();
-        let entries: Vec<OpLogEntry> = payloads
+        self.ops.append_batch(&dev_id, &entries)?;
+        Ok(())
+    }
+
+    /// Gives each op its HLC (in order) without writing anything.
+    pub(crate) fn op_entries(
+        &mut self,
+        library_id: &str,
+        payloads: Vec<OpPayload>,
+    ) -> Vec<OpLogEntry> {
+        payloads
             .into_iter()
             .map(|payload| OpLogEntry {
                 hlc: self.clock.tick(),
                 library_id: library_id.to_string(),
                 payload,
             })
-            .collect();
-        for e in &entries {
+            .collect()
+    }
+
+    /// Writes what the store keeps of each op (the rows of library-model ops, and the change
+    /// clocks that later ops from other devices resolve against). The op-log is not written.
+    pub(crate) fn record_op_entries(&mut self, entries: &[OpLogEntry]) -> Result<()> {
+        for e in entries {
             match &e.payload {
                 OpPayload::AddTag {
                     doc_id,
@@ -417,7 +434,6 @@ impl StudioEngine {
                 _ => {}
             }
         }
-        self.ops.append_batch(&dev_id, &entries)?;
         Ok(())
     }
 }

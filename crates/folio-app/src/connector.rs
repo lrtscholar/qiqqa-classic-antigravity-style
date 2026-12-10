@@ -94,13 +94,8 @@ impl ConnectorSettings {
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| crate::AppError::Io(std::io::Error::other(e.to_string())))?;
         let path = data_dir.join(CONNECTOR_SETTINGS_FILE);
-        std::fs::write(&path, json)?;
-        // The token is a secret: keep it readable by this user only.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        }
+        // The token is a secret: readable by this user only, from the moment the file exists.
+        crate::local_api::write_private_file(&path, json.as_bytes())?;
         Ok(())
     }
 

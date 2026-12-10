@@ -8,6 +8,11 @@
 .zi-table th, .zi-table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--q-veryverydark); vertical-align: top; overflow-wrap: anywhere; }
 .zi-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .zi-actions .aug-small-btn { min-height: 26px; }
+.zi-conflicts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.zi-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding-bottom: 6px; border-bottom: 1px solid var(--q-veryverydark); }
+.zi-conflict-text { flex: 1 1 320px; overflow-wrap: anywhere; line-height: 1.4; }
+.zi-conflict .aug-small-btn, .zi-bulk .aug-small-btn { min-height: 26px; }
+.zi-bulk { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
 
 /* Zotero-familiar library layout (zotero_layout_ui.ts). Colours come from the theme variables, so
    high-contrast themes keep their contrast. */

@@ -512,6 +512,11 @@ fn tolerates_a_minimal_older_schema() {
     assert_eq!(store.list_collection_memberships("lib").unwrap().len(), 1);
 }
 
+fn set_zotero(dir: &Path, sql: &str) {
+    let conn = Connection::open(dir.join("zotero.sqlite")).unwrap();
+    conn.execute_batch(sql).unwrap();
+}
+
 #[test]
 fn reimport_keeps_folio_edits_and_lists_them_as_conflicts() {
     let dir = tempfile::tempdir().unwrap();
@@ -529,8 +534,11 @@ fn reimport_keeps_folio_edits_and_lists_them_as_conflicts() {
     let hashes =
         store.get_document(&art_id).unwrap().unwrap().csl_json["custom"]["zoteroHash"].clone();
     assert!(
-        hashes["title"].is_string() && hashes["csl"].is_string(),
-        "{hashes}"
+        hashes["title"].is_string()
+            && hashes["csl.volume"].is_string()
+            && hashes["csl.page"].is_string()
+            && hashes.get("csl").is_none(),
+        "one hash per CSL variable: {hashes}"
     );
 
     // A third import with nothing changed anywhere sends nothing and touches nothing.
@@ -543,20 +551,19 @@ fn reimport_keeps_folio_edits_and_lists_them_as_conflicts() {
             .any(|o| matches!(o, OpPayload::UpsertDocument(_)))
     );
 
-    // In Folio: the abstract and the volume (a CSL field) are edited. In Zotero: the abstract,
-    // the volume and the title change.
+    // In Folio: the abstract and the volume (a CSL variable) are edited. In Zotero: the
+    // abstract, the volume, the pages and the title change.
     let mut d = store.get_document(&art_id).unwrap().unwrap();
     d.abstract_text = "My own summary.".into();
     d.csl_json["volume"] = json!("16 (corrected)");
     store.upsert_document(&d).unwrap();
-    let conn = Connection::open(dir.path().join("zotero.sqlite")).unwrap();
-    conn.execute_batch(
+    set_zotero(
+        dir.path(),
         "UPDATE itemDataValues SET value = 'Zotero abstract' WHERE valueID = 5;
          UPDATE itemDataValues SET value = '17' WHERE valueID = 7;
+         UPDATE itemDataValues SET value = '409-430' WHERE valueID = 8;
          UPDATE itemDataValues SET value = 'Sensemaking, revised' WHERE valueID = 1;",
-    )
-    .unwrap();
-    drop(conn);
+    );
 
     let next = import_zotero_directory(dir.path(), "lib", &store, &cas, &opts).unwrap();
     apply_outcome_locally(&store, &next).unwrap();
@@ -570,11 +577,19 @@ fn reimport_keeps_folio_edits_and_lists_them_as_conflicts() {
         "edited in Folio: kept"
     );
     assert_eq!(art.csl_json["volume"], "16 (corrected)");
+    assert_eq!(
+        art.csl_json["page"], "409-430",
+        "an edit to the volume does not hold back the pages"
+    );
+    assert_eq!(art.csl_json["title"], "Sensemaking, revised");
     assert_eq!(art.csl_json["custom"]["zoteroKey"], "ART10KEY");
     assert_eq!(next.report.conflicts.len(), 1);
     let c = &next.report.conflicts[0];
     assert_eq!((c.kind.as_str(), c.key.as_str()), ("item", "ART10KEY"));
-    assert_eq!(c.fields, ["abstract", "other fields"]);
+    assert_eq!(c.fields, ["abstract", "volume"]);
+    assert_eq!(c.library_id, 1);
+    assert!(c.details.iter().all(|f| f.reason == "edited"));
+    assert_eq!(c.details[1].fields, ["csl.volume"]);
 
     // The conflict stays visible on the next import (the old hash is kept).
     let again = import_zotero_directory(dir.path(), "lib", &store, &cas, &opts).unwrap();
@@ -583,6 +598,105 @@ fn reimport_keeps_folio_edits_and_lists_them_as_conflicts() {
         store.get_document(&art_id).unwrap().unwrap().abstract_text,
         "My own summary."
     );
+
+    // From the report: "Use Zotero's version" for the abstract, "Keep Folio's" for the volume.
+    let choose = |field: &str, take_zotero: bool| crate::ZoteroFieldChoice {
+        library_id: 1,
+        key: "ART10KEY".into(),
+        field: field.into(),
+        take_zotero,
+    };
+    let chosen = ZoteroImportOptions {
+        choices: vec![choose("abstract", true), choose("csl.volume", false)],
+        ..Default::default()
+    };
+    let resolved = import_zotero_directory(dir.path(), "lib", &store, &cas, &chosen).unwrap();
+    assert!(resolved.report.conflicts.is_empty());
+    let art = store.get_document(&art_id).unwrap().unwrap();
+    assert_eq!(art.abstract_text, "Zotero abstract");
+    assert_eq!(art.csl_json["volume"], "16 (corrected)");
+    // Settled: the next import is quiet, until Zotero changes the volume again.
+    let quiet = import_zotero_directory(dir.path(), "lib", &store, &cas, &opts).unwrap();
+    assert!(quiet.report.conflicts.is_empty());
+    set_zotero(
+        dir.path(),
+        "UPDATE itemDataValues SET value = '18' WHERE valueID = 7;",
+    );
+    let later = import_zotero_directory(dir.path(), "lib", &store, &cas, &opts).unwrap();
+    assert_eq!(later.report.conflicts[0].fields, ["volume"]);
+}
+
+#[test]
+fn items_imported_before_fingerprints_follow_zotero_where_they_still_match() {
+    let dir = tempfile::tempdir().unwrap();
+    build(dir.path());
+    let store = StudioStore::open_in_memory().unwrap();
+    let cas = BlobCas::open(dir.path().join("cas")).unwrap();
+    let opts = ZoteroImportOptions::default();
+    import_zotero_directory(dir.path(), "lib", &store, &cas, &opts).unwrap();
+    let art_id = docs(&store, "lib")
+        .into_iter()
+        .find(|d| d.title.starts_with("Sensemaking"))
+        .unwrap()
+        .id;
+    // As an older Folio left it: no fingerprints at all, and the abstract edited in Folio.
+    let mut d = store.get_document(&art_id).unwrap().unwrap();
+    d.csl_json["custom"]
+        .as_object_mut()
+        .unwrap()
+        .remove("zoteroHash");
+    d.abstract_text = "Edited in Folio.".into();
+    store.upsert_document(&d).unwrap();
+    set_zotero(
+        dir.path(),
+        "UPDATE itemDataValues SET value = '409-430' WHERE valueID = 8;
+         UPDATE itemDataValues SET value = 'Zotero abstract' WHERE valueID = 5;",
+    );
+    let out = import_zotero_directory(dir.path(), "lib", &store, &cas, &opts).unwrap();
+    // Values equal to Zotero's are fingerprinted; a difference cannot be told apart from an
+    // edit, so it is reported with that reason (the pages and the abstract).
+    assert_eq!(out.report.conflicts.len(), 1);
+    let c = &out.report.conflicts[0];
+    assert_eq!(c.fields, ["abstract", "page"]);
+    assert!(c.details.iter().all(|f| f.reason == "no_fingerprint"));
+    let art = store.get_document(&art_id).unwrap().unwrap();
+    assert_eq!(art.abstract_text, "Edited in Folio.");
+    let hashes = &art.csl_json["custom"]["zoteroHash"];
+    assert!(hashes["title"].is_string() && hashes["csl.volume"].is_string());
+
+    // An import from the first fix round: one hash for all other fields, still matching.
+    let mut d = store.get_document(&art_id).unwrap().unwrap();
+    let mut csl = d.csl_json.as_object().unwrap().clone();
+    csl.remove("custom");
+    let old = crate::merge::value_hash(&serde_json::Value::Object(csl));
+    let h = d.csl_json["custom"]["zoteroHash"].as_object_mut().unwrap();
+    h.retain(|k, _| !k.starts_with("csl."));
+    h.insert("csl".into(), json!(old));
+    store.upsert_document(&d).unwrap();
+    let out = import_zotero_directory(dir.path(), "lib", &store, &cas, &opts).unwrap();
+    let art = store.get_document(&art_id).unwrap().unwrap();
+    assert_eq!(
+        art.csl_json["page"], "409-430",
+        "untouched CSL follows Zotero"
+    );
+    assert_eq!(out.report.conflicts[0].fields, ["abstract"]);
+}
+
+#[test]
+fn a_second_import_into_the_same_store_waits_for_the_first() {
+    let dir = tempfile::tempdir().unwrap();
+    build(dir.path());
+    let cas = BlobCas::open(dir.path().join("cas")).unwrap();
+    let opts = ZoteroImportOptions::default();
+    let first = crate::prepare_zotero_import(dir.path(), &cas, &opts).unwrap();
+    let err = crate::prepare_zotero_import(dir.path(), &cas, &opts)
+        .err()
+        .expect("a second import is refused")
+        .to_string();
+    assert_eq!(err, crate::import::ALREADY_RUNNING);
+    let store = StudioStore::open_in_memory().unwrap();
+    crate::import_prepared(first, "lib", &store, &cas).unwrap();
+    assert!(crate::prepare_zotero_import(dir.path(), &cas, &opts).is_ok());
 }
 
 #[test]

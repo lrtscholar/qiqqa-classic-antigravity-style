@@ -165,6 +165,8 @@ pub fn run() {
                 .app_data_dir()
                 .unwrap_or_else(|_| PathBuf::from("./folio-studio-data"));
             let mut engine = StudioEngine::open(&data_dir).map_err(|e| e.to_string())?;
+            // Copies of Zotero's database left by an import the app was killed during.
+            folio_import_zotero::remove_stale_import_copies();
             let default_lib = engine.ensure_default_library().map_err(|e| e.to_string())?;
             let lib_id = default_lib.id.clone();
 
