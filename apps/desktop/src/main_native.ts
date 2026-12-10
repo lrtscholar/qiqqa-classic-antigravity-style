@@ -25,6 +25,7 @@ import { normalizeProxyRules } from './connector_proxies';
 import { pushConnectorHints } from './connector_hints';
 import { cancelFullTextSearch } from './fulltext_search';
 import { scheduleAutoExportsOnChange } from './auto_export';
+import { nativeCitationKeys } from './citation_keys';
 
 // ============================================================================
 // Live SQLite / CAS Multi-Library Hydration & Background Daemon Subscriptions
@@ -58,17 +59,75 @@ export async function hydrateFromNativeDesktop(
 
 type NativeDocSummaries = NativeBootstrapPayload['documents'];
 
-/** Preserves reader caches for unchanged files when fresh catalog metadata arrives. */
-function mapCatalog(rows: NativeDocSummaries, previous: Map<string, DocRecord>, completeLibrary: boolean): DocRecord[] {
-  return rows.map(({ document, tags }) => {
-    const doc = mapNativeDocToRecord(document, tags, completeLibrary);
-    const cached = previous.get(doc.id);
-    if (cached && cached.content_blake3 === doc.content_blake3 && cached.doc_kind === doc.doc_kind) {
-      doc.epubChapters = cached.epubChapters;
-      if (cached.portals.length) doc.portals = cached.portals;
+const CATALOG_FIELDS = [
+  'doc_kind', 'title', 'authors_display', 'year', 'venue', 'reading_stage', 'rating', 'is_favourite',
+  'page_or_spine_cnt', 'citekey', 'doi', 'abstract_text', 'excerpt_html', 'content_blake3',
+  'ocr_status', 'csl', 'modified_at_ms',
+] as const satisfies readonly (keyof DocRecord)[];
+
+function snapshotDocument(doc: DocRecord): DocRecord {
+  // Tags can be changed in place. Document editors replace CSL and reader caches as units.
+  return { ...doc, tags: [...doc.tags], auto_tags: [...doc.auto_tags] };
+}
+
+function snapshotCatalog(): Map<string, DocRecord> {
+  return new Map(state.docs.map((doc) => [doc.id, snapshotDocument(doc)]));
+}
+
+function mergeCatalogField<K extends keyof DocRecord>(fresh: DocRecord, before: DocRecord, live: DocRecord, key: K): void {
+  if (before[key] !== live[key]) fresh[key] = live[key];
+}
+
+function mergeCatalogTags(fresh: string[], before: string[], live: string[]): string[] {
+  if (before.length === live.length && before.every((tag, i) => tag === live[i])) return fresh;
+  const existing = new Set(before);
+  const local = new Set(live);
+  const merged = new Set(fresh.filter((tag) => !existing.has(tag) || local.has(tag)));
+  for (const tag of live) if (!existing.has(tag)) merged.add(tag);
+  return [...merged];
+}
+
+/** Applies the native snapshot while keeping changes made in this window after the read began. */
+function reconcileCatalog(
+  rows: NativeDocSummaries,
+  baseline: Map<string, DocRecord>,
+  currentDocs: DocRecord[],
+  options: { partial?: boolean; completeReadBaseline?: Map<string, DocRecord> } = {},
+): DocRecord[] {
+  const previous = new Map(currentDocs.map((doc) => [doc.id, doc]));
+  const docs: DocRecord[] = [];
+  const included = new Set<string>();
+  for (const { document, tags } of rows) {
+    const before = baseline.get(document.id);
+    const live = previous.get(document.id);
+    if (before && !live) continue; // Locally removed while native was reading.
+    const fresh = mapNativeDocToRecord(document, tags);
+    options.completeReadBaseline?.set(fresh.id, snapshotDocument(fresh));
+    if (before && live) {
+      for (const key of CATALOG_FIELDS) mergeCatalogField(fresh, before, live, key);
+      fresh.tags = mergeCatalogTags(fresh.tags, before.tags, live.tags);
+      fresh.auto_tags = mergeCatalogTags(fresh.auto_tags, before.auto_tags, live.auto_tags);
     }
-    return doc;
-  });
+    if (live && live.content_blake3 === fresh.content_blake3 && live.doc_kind === fresh.doc_kind) {
+      fresh.localPdfBytes = live.localPdfBytes;
+      fresh.epubChapters = live.epubChapters;
+      if (live.portals.length) fresh.portals = live.portals;
+    }
+    // A legacy prefix is safe to expose only after the full library can check for collisions.
+    Object.assign(fresh, { legacyNativeCitekey: undefined }, nativeCitationKeys(fresh.id, fresh.citekey, !options.partial));
+    // Keep references held by an already open editor and clear optional fields omitted by native.
+    docs.push(live ? Object.assign(live, {
+      csl: undefined, modified_at_ms: undefined, localPdfBytes: undefined, epubChapters: undefined,
+    }, fresh) : fresh);
+    included.add(fresh.id);
+  }
+  for (const doc of currentDocs) {
+    if (!included.has(doc.id) && (options.partial || !baseline.has(doc.id))) {
+      Object.assign(doc, { legacyNativeCitekey: undefined }, nativeCitationKeys(doc.id, doc.citekey, !options.partial));
+      docs.push(doc);
+    }
+  }
+  return docs;
 }
 
 function adoptCatalog(docs: DocRecord[], complete: boolean): void {
@@ -80,30 +139,37 @@ function adoptCatalog(docs: DocRecord[], complete: boolean): void {
   if (!state.openTabDocIds.length && state.selectedDocId) state.openTabDocIds = [state.selectedDocId];
 }
 
+const CATALOG_INPUTS = new Set(['lc-quick-search', 'zl-tag-filter', 'zl-add-tag', 'dm-tag-input']);
+
+function renderKeepingCatalogInput(render: () => void): void {
+  const input = document.activeElement;
+  if (!(input instanceof HTMLInputElement) || !CATALOG_INPUTS.has(input.id)) {
+    render();
+    return;
+  }
+  const { id, value, selectionStart, selectionEnd, selectionDirection } = input;
+  const docId = input.dataset.catalogDoc;
+  render();
+  const next = document.getElementById(id);
+  if (!(next instanceof HTMLInputElement) || next.dataset.catalogDoc !== docId) return;
+  next.value = value;
+  next.focus({ preventScroll: true });
+  if (selectionStart !== null && selectionEnd !== null) {
+    next.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? undefined);
+  }
+}
+
 function refreshCatalogView(refreshMissingReader = false): void {
   const { tabs, activeTabByGroup } = state.dockLayout;
   const visible = tabs.filter((tab) => activeTabByGroup[tab.location] === tab.id);
   const missingReader = refreshMissingReader && visible.some((tab) =>
     tab.kind === 'reader' && !state.docs.some((doc) => doc.id === tab.docId));
   if (!missingReader && !visible.some((tab) => tab.kind === 'library' || tab.kind === 'start')) return;
-  const search = document.activeElement;
-  const hadSearchFocus = search instanceof HTMLInputElement && search.id === 'lc-quick-search';
-  shell.renderWorkspace();
-  if (hadSearchFocus) {
-    const next = document.querySelector<HTMLInputElement>('#lc-quick-search');
-    if (next) {
-      next.value = search.value;
-      next.focus({ preventScroll: true });
-      if (search.selectionStart !== null && search.selectionEnd !== null) {
-        next.setSelectionRange(search.selectionStart, search.selectionEnd);
-      }
-    }
-  }
+  renderKeepingCatalogInput(() => shell.renderWorkspace());
 }
 
-async function finishNativeCatalog(libraryId: string, load: number): Promise<void> {
+async function finishNativeCatalog(libraryId: string, load: number, baseline = snapshotCatalog()): Promise<void> {
   const current = () => load === citationHydration && state.activeLibraryId === libraryId;
-  const startupIds = new Set(state.docs.map((doc) => doc.id));
   let rows: NativeDocSummaries;
   try {
     rows = await invokeDesktopOrThrow<NativeDocSummaries>('read_library_catalog', { libraryId });
@@ -117,15 +183,7 @@ async function finishNativeCatalog(libraryId: string, load: number): Promise<voi
     refreshCatalogView();
     return;
   }
-  const previous = new Map(state.docs.map((doc) => [doc.id, doc]));
-  // Keep additions and removals made in the window while the desktop read was in flight.
-  const liveRows = rows.filter(({ document }) => !startupIds.has(document.id) || previous.has(document.id));
-  const docs = mapCatalog(liveRows, previous, true);
-  const seen = new Set(docs.map((doc) => doc.id));
-  for (const doc of previous.values()) {
-    if (!startupIds.has(doc.id) && !seen.has(doc.id)) docs.push(doc);
-  }
-  adoptCatalog(docs, true);
+  adoptCatalog(reconcileCatalog(rows, baseline, state.docs), true);
   state.nativeCatalogLoad = 'ready';
   rebaselineResearchGraph();
   refreshCatalogView(true);
@@ -135,6 +193,9 @@ async function applyNativeHydration(silent: boolean, targetLibraryId?: string): 
   const citationLoad = ++citationHydration;
   const previousLibraryId = state.activeLibraryId;
   const isCurrent = () => citationLoad === citationHydration && state.activeLibraryId === previousLibraryId;
+  const bootBaseline = state.usingNativeVaultDocs && (!targetLibraryId || targetLibraryId === previousLibraryId)
+    ? snapshotCatalog()
+    : new Map<string, DocRecord>();
   state.citationLibraryLoad = null;
   const boot = await invokeDesktop<NativeBootstrapPayload>('bootstrap_library_state', {
     libraryId: targetLibraryId ?? null,
@@ -153,6 +214,8 @@ async function applyNativeHydration(silent: boolean, targetLibraryId?: string): 
   if (!isCurrent()) return false;
   const sameNativeLibrary = state.usingNativeVaultDocs && boot.active_library_id === previousLibraryId;
   const needsCatalog = (boot.document_count ?? boot.documents.length) > boot.documents.length;
+  // Compare later catalog rows with the unmodified boot rows so a slow write survives both reads.
+  const completeReadBaseline = needsCatalog ? new Map(bootBaseline) : undefined;
 
   if (boot.libraries && boot.libraries.length > 0) {
     state.libraries = boot.libraries;
@@ -180,14 +243,10 @@ async function applyNativeHydration(silent: boolean, targetLibraryId?: string): 
   if (boot.documents.length || targetLibraryId || state.usingNativeVaultDocs) {
     // An empty native library is distinct from the desktop's startup sample library.
     state.usingNativeVaultDocs = true;
-    const previous = new Map(sameNativeLibrary ? state.docs.map((doc) => [doc.id, doc]) : []);
-    const docs = mapCatalog(boot.documents, previous, !needsCatalog);
-    if (sameNativeLibrary && needsCatalog) {
-      const included = new Set(docs.map((doc) => doc.id));
-      for (const doc of previous.values()) {
-        if (!included.has(doc.id)) docs.push(doc.legacyNativeCitekey ? { ...doc, legacyNativeCitekey: undefined } : doc);
-      }
-    }
+    const docs = reconcileCatalog(boot.documents, bootBaseline, sameNativeLibrary ? state.docs : [], {
+      partial: needsCatalog,
+      completeReadBaseline,
+    });
     adoptCatalog(docs, !sameNativeLibrary || !needsCatalog);
     state.nativeCatalogLoad = needsCatalog ? 'loading' : 'ready';
   } else {
@@ -232,10 +291,11 @@ async function applyNativeHydration(silent: boolean, targetLibraryId?: string): 
   state.citationLibraryLoad = completedCitationLoad;
   scheduleAutoExportsOnChange();
   cancelFullTextSearch();
-  shell.renderApp();
+  if (sameNativeLibrary) renderKeepingCatalogInput(() => shell.renderApp());
+  else shell.renderApp();
   rebaselineResearchGraph();
-  void syncLibraryModel();
-  if (state.nativeCatalogLoad === 'loading') void finishNativeCatalog(boot.active_library_id, citationLoad);
+  void syncLibraryModel(() => renderKeepingCatalogInput(() => shell.renderWorkspace()));
+  if (state.nativeCatalogLoad === 'loading') void finishNativeCatalog(boot.active_library_id, citationLoad, completeReadBaseline);
   return true;
 }
 

@@ -40,12 +40,12 @@ export function configure(): void {
 }
 
 /** Called at start-up and after every desktop hydrate (with the library model). */
-export async function syncAttachmentIndex(): Promise<void> {
+export async function syncAttachmentIndex(render = () => shell.renderWorkspace()): Promise<void> {
   configure();
   await loadAttachmentIndex(state.activeLibraryId);
   // The names files carry now, so a later edit of an item's details can rename them.
   rememberRenameStems(state.docs);
-  shell.renderWorkspace();
+  render();
 }
 
 // Records saved from the web get their file named once the records are loaded again with
