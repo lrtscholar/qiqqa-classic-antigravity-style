@@ -9,6 +9,8 @@ import { isTauriRuntime, listenDesktopEvent } from './bridge';
 import { saveBrowserLibraryNow } from './browser_library';
 import { configureAttachmentHost, loadAttachmentIndex } from './attachments_core';
 import { nameNewPrimaryFile } from './attachments_ui';
+import { rememberRenameStems } from './file_rename_on_edit';
+import { pendingNameRound } from './file_rename_plan';
 
 let configured = false;
 
@@ -38,27 +40,37 @@ function configure(): void {
 export async function syncAttachmentIndex(): Promise<void> {
   configure();
   await loadAttachmentIndex(state.activeLibraryId);
+  // The names files carry now, so a later edit of an item's details can rename them.
+  rememberRenameStems(state.docs);
   shell.renderWorkspace();
 }
 
-// Records saved from the web get their file named once the records are loaded again.
-const pendingNames = new Set<string>();
+// Records saved from the web get their file named once the records are loaded again with
+// their file (a PDF that waited for its record arrives a moment after the record).
+const pendingNames = new Map<string, number>();
 let nameTimer: ReturnType<typeof setTimeout> | null = null;
 
 function nameSoon(ids: string[]): void {
-  for (const id of ids) pendingNames.add(id);
+  for (const id of ids) pendingNames.set(id, 0);
   if (nameTimer) clearTimeout(nameTimer);
-  nameTimer = setTimeout(() => {
-    nameTimer = null;
-    let n = 0;
-    for (const id of [...pendingNames]) {
-      const doc = state.docs.find((d) => d.id === id);
-      if (!doc) continue;
-      pendingNames.delete(id);
-      if (nameNewPrimaryFile(doc)) n++;
+  nameTimer = setTimeout(nameRound, 2500);
+}
+
+function nameRound(): void {
+  nameTimer = null;
+  const r = pendingNameRound(
+    pendingNames,
+    (id) => {
+      const d = state.docs.find((x) => x.id === id);
+      return d ? { hasFile: d.doc_kind !== 'vanilla' } : undefined;
+    },
+    (id) => {
+      const d = state.docs.find((x) => x.id === id);
+      return d ? nameNewPrimaryFile(d) : false;
     }
-    if (n) shell.renderWorkspace();
-  }, 2500);
+  );
+  if (r.named) shell.renderWorkspace();
+  if (r.again) nameTimer = setTimeout(nameRound, 2500);
 }
 
 /** Desktop: listens for the connector's file events. */

@@ -11,7 +11,7 @@ import { askConfirm } from './library_tree_ui';
 import { parseRenameTemplate, renameFieldsOf, renderRenameTemplate } from './rename_template';
 import { openStudioModal } from './ui_modal';
 
-interface Applied {
+export interface Applied {
   row: RenameRow;
   ok: boolean;
   error?: string;
@@ -39,7 +39,8 @@ function buildRows(docs: DocRecord[], includeExtras: boolean): RenameRow[] {
   );
 }
 
-async function applyRow(row: RenameRow, docs: Map<string, DocRecord>): Promise<Applied> {
+/** Applies one planned rename (also used by the rename after an edit). */
+export async function applyRenameRow(row: RenameRow, docs: Map<string, DocRecord>): Promise<Applied> {
   const h = attachmentHost();
   let error = '';
   const report = (m: string) => (error = m);
@@ -142,7 +143,7 @@ export function openRenameFromMetadataDialog(docs: DocRecord[]): void {
         busy = true;
         handle.rerender();
         const out: Applied[] = [];
-        for (const r of active) out.push(await applyRow(r, byId));
+        for (const r of active) out.push(await applyRenameRow(r, byId));
         h.saveExtras();
         applied = out;
         busy = false;

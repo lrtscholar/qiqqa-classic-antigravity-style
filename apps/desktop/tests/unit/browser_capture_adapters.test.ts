@@ -39,11 +39,14 @@ test('EBSCOhost classic: result rows, RIS export in the session, PDF from the ri
 
   const exportUrl = `https://web-p-ebscohost-com.ezproxy.univ.edu/ehost/delivery/ExportPanelSave/${FC.base64Url('bth__12345678__AN')}?sid=abc-123&vid=2&theExportFormat=1`;
   const viewer = 'https://web-p-ebscohost-com.ezproxy.univ.edu/ehost/pdfviewer/pdfviewer?vid=4&sid=abc-123';
+  const detail = 'https://web-p-ebscohost-com.ezproxy.univ.edu/ehost/detail/detail?vid=3&sid=abc-123&db=bth&AN=12345678';
   const ff = fakeFetch({
     [exportUrl]: 'TY  - JOUR\nTI  - THE RESOURCE-BASED VIEW OF THE FIRM\nDI  - 10.1002/smj.4250050207\nAB  - Text. [ABSTRACT FROM AUTHOR]\nN1  - Accession Number: 12345678\nER  - \n',
+    [detail]: '<html><body><h1 class="title">THE RESOURCE-BASED VIEW</h1></body></html>',
     [viewer]: '<html><body><input type="hidden" data-an="12345678"><iframe id="pdfIframe" src="https://content.ebscohost.com/cds/retrieve?content=signed&amp;sig=1"></iframe></body></html>',
   });
-  const env = makeEnv(FC, ff.fn, null, url);
+  const waits: number[] = [];
+  const env = makeEnv(FC, ff.fn, null, url, waits);
   const rec = await hit.adapter.fetchRecord(items[0].key, items[0].meta, env);
   assert.equal(ff.calls[0].url, exportUrl);
   assert.match(rec.ris, /^TI {2}- The Resource-Based View of the Firm$/m);
@@ -51,9 +54,21 @@ test('EBSCOhost classic: result rows, RIS export in the session, PDF from the ri
   assert.match(rec.ris, /^AN {2}- 12345678$/m);
   assert.doesNotMatch(rec.ris, /N1|ABSTRACT FROM/);
   assert.equal(await hit.adapter.findPdf(items[0].key, items[0].meta, env), 'https://content.ebscohost.com/cds/retrieve?content=signed&sig=1');
+  // The record's page is opened first (the viewer serves the session's current record), with
+  // a paced wait before the viewer.
+  assert.deepEqual(ff.calls.slice(1).map((c) => c.url), [detail, viewer]);
+  assert.equal(waits.length, 1);
+  assert.ok(waits[0] >= 1000 && waits[0] <= 2000, String(waits[0]));
+  // A detail page whose own "PDF Full Text" link differs: that link is the one followed.
+  const fresh = 'https://web-p-ebscohost-com.ezproxy.univ.edu/ehost/pdfviewer/pdfviewer?vid=9&sid=abc-123';
+  const ff2 = fakeFetch({
+    [detail]: '<html><body><a class="pdf-ft" href="/ehost/pdfviewer/pdfviewer?vid=9&amp;sid=abc-123">PDF Full Text</a></body></html>',
+    [fresh]: '<html><body><input type="hidden" data-an="12345678"><embed id="pdfEmbed" src="https://content.ebscohost.com/fresh.pdf"></body></html>',
+  });
+  assert.equal(await hit.adapter.findPdf(items[0].key, items[0].meta, makeEnv(FC, ff2.fn, null, url)), 'https://content.ebscohost.com/fresh.pdf');
 
   // The viewer still showing another record's PDF is refused.
-  const wrong = fakeFetch({ [viewer]: '<html><body><input data-an="777"><iframe id="pdfIframe" src="https://content.ebscohost.com/x.pdf"></iframe></body></html>' });
+  const wrong = fakeFetch({ [detail]: '<html></html>', [viewer]: '<html><body><input data-an="777"><iframe id="pdfIframe" src="https://content.ebscohost.com/x.pdf"></iframe></body></html>' });
   await assert.rejects(hit.adapter.findPdf(items[0].key, items[0].meta, makeEnv(FC, wrong.fn, null, url)), /different record/);
 });
 
@@ -72,13 +87,31 @@ test('EBSCOhost classic: a detail page without row data reads the record from it
   // Not a RIS answer (a sign-in page): a clear error.
   const bad = fakeFetch({ [exportUrl]: '<html>Sign in</html>' });
   await assert.rejects(hit.adapter.fetchRecord(items[0].key, items[0].meta, makeEnv(FC, bad.fn, doc, url)), /RIS/);
+  // No PDF link on the record page: no PDF is offered.
+  assert.equal(items[0].meta.hasPdf, false);
+});
+
+test('EBSCOhost classic: saving from a detail page with PDF full text gets the PDF', async () => {
+  const url = 'https://search.ebscohost.com/ehost/detail/detail?vid=1&sid=s1&bdata=Yg%3d%3d';
+  const html = `<html><head><script>var ep = {clientData: {"currentRecord":{"Db":"buh","Term":"555","Tag":"AN"}}};</script></head><body><h1 class="title">Detail title</h1>
+    <a class="record-type pdf-ft" href="/ehost/pdfviewer/pdfviewer?vid=2&amp;sid=s1">PDF Full Text</a></body></html>`;
+  const { items, hit, doc } = pick(url, html);
+  const viewer = 'https://search.ebscohost.com/ehost/pdfviewer/pdfviewer?vid=2&sid=s1';
+  assert.equal(items[0].meta.hasPdf, true);
+  assert.equal(items[0].meta.pdfViewerUrl, viewer);
+  const ff = fakeFetch({ [viewer]: '<html><body><input data-an="555"><iframe id="pdfIframe" src="https://content.ebscohost.com/555.pdf"></iframe></body></html>' });
+  const waits: number[] = [];
+  assert.equal(await hit.adapter.findPdf(items[0].key, items[0].meta, makeEnv(FC, ff.fn, doc, url, waits)), 'https://content.ebscohost.com/555.pdf');
+  // The record page is the open page itself: nothing is fetched or awaited before the viewer.
+  assert.deepEqual(ff.calls.map((c) => c.url), [viewer]);
+  assert.equal(waits.length, 0);
 });
 
 test('EBSCO research interface: results list, link-processor RIS and the viewer PDF link', async () => {
   const url = 'https://research.ebsco.com/c/abc123/search/results?q=knowledge';
-  const html = `<html><body><div class="results">
+  const html = `<html><body><div id="page-container"><div class="results">
     <h2 class="result-item-title"><a href="/c/abc123/search/details/rec%2D1?q=knowledge">Knowledge and the firm</a></h2>
-    <h2 class="result-item-title"><a href="/c/abc123/search/details/rec-2">Routines</a></h2></div></body></html>`;
+    <h2 class="result-item-title"><a href="/c/abc123/search/details/rec-2">Routines</a></h2></div></div></body></html>`;
   const { id, mode, items, hit } = pick(url, html);
   assert.equal(id, 'ebsco-research');
   assert.equal(mode, 'multiple');
@@ -92,13 +125,35 @@ test('EBSCO research interface: results list, link-processor RIS and the viewer 
   const rec = await hit.adapter.fetchRecord('rec-1', items[0].meta, env);
   assert.doesNotMatch(rec.ris, /N1/);
   assert.equal(await hit.adapter.findPdf('rec-1', items[0].meta, env), 'https://pdf.ebsco.com/signed.pdf?t=1');
-  // No viewer details: the download link processor.
+  // No viewer details and nothing saying the record has a PDF: no PDF link (shown as
+  // "without a PDF link", not as a failed download or a click).
   const none = fakeFetch({});
-  assert.equal(await hit.adapter.findPdf('rec-2', items[1].meta, makeEnv(FC, none.fn, null, url)), 'https://research.ebsco.com/linkprocessor/v2-pdf?recordId=rec-2&sourceRecordId=rec-2&profileIdentifier=abc123&intent=download&lang=en');
+  assert.equal(await hit.adapter.findPdf('rec-2', items[1].meta, makeEnv(FC, none.fn, null, url)), null);
+  assert.equal(none.calls.length, 1);
+  // Details that list PDF full text without a download link: the download link processor.
+  const listed = fakeFetch({ 'https://research.ebsco.com/api/viewer/v6/details/rec-2?opid=abc123&includeHbrRestrictedLinks=true': JSON.stringify({ result: { record: { fullTextFormats: [{ type: 'PDF Full Text' }] } } }) });
+  const processor = 'https://research.ebsco.com/linkprocessor/v2-pdf?recordId=rec-2&sourceRecordId=rec-2&profileIdentifier=abc123&intent=download&lang=en';
+  assert.equal(await hit.adapter.findPdf('rec-2', items[1].meta, makeEnv(FC, listed.fn, null, url)), processor);
+  const htmlOnly = fakeFetch({ 'https://research.ebsco.com/api/viewer/v6/details/rec-2?opid=abc123&includeHbrRestrictedLinks=true': JSON.stringify({ result: { links: { downloadLinks: [{ type: 'html', url: '/h' }] }, hasPdf: false } }) });
+  assert.equal(await hit.adapter.findPdf('rec-2', items[1].meta, makeEnv(FC, htmlOnly.fn, null, url)), null);
   // A detail page is one item.
-  const single = pick('https://research.ebsco.com/c/abc123/search/details/rec-9?db=x', '<html><body><h1>One record</h1></body></html>');
+  const single = pick('https://research.ebsco.com/c/abc123/search/details/rec-9?db=x', '<html><head><title>One record - EBSCO</title></head><body><h1>One record</h1></body></html>');
   assert.equal(single.mode, 'single');
   assert.equal(single.items[0].key, 'rec-9');
+  assert.equal(single.items[0].meta.hasPdf, false);
+  // Saved from the PDF viewer: the record has a PDF even when the details cannot be read.
+  const fromViewer = pick('https://research.ebsco.com/c/abc123/viewer/pdf/rec-9', '<html><body><div id="page-container"><h1>One record</h1></div></body></html>');
+  assert.equal(fromViewer.items[0].meta.hasPdf, true);
+  assert.equal(await fromViewer.hit.adapter.findPdf('rec-9', fromViewer.items[0].meta, makeEnv(FC, fakeFetch({}).fn, null, url)), processor.replace(/rec-2/g, 'rec-9'));
+});
+
+test('EBSCO research needs EBSCO page markup, not only an EBSCO-like path', () => {
+  const other = pick('https://shop.example.com/c/shoes/details/boot-42', '<html><head><title>Boots</title></head><body><h1>Boot</h1><meta name="citation_title" content="Boot"></body></html>');
+  assert.notEqual(other.id, 'ebsco-research');
+  const list = pick('https://blog.example.org/c/news/search/results', '<html><body><h2 class="result-item-title"><a href="/c/news/search/details/p1">A post</a></h2><h2 class="result-item-title"><a href="/c/news/search/details/p2">Another post</a></h2></body></html>');
+  assert.notEqual(list.id, 'ebsco-research');
+  const viaAsset = pick('https://research-ebsco-com.ezproxy.univ.edu/c/abc/search/details/r1', '<html><head><script src="https://assets.ebsco.io/app.js"></script></head><body><h1>R</h1></body></html>');
+  assert.equal(viaAsset.id, 'ebsco-research');
 });
 
 test('PubMed: search results and MEDLINE export of each record', async () => {

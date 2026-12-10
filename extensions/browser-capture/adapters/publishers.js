@@ -93,7 +93,7 @@
           body: form.toString(),
         });
       } catch (err) {
-        if (err && err.code === 'challenge') throw err;
+        if (err && (err.code === 'challenge' || err.code === 'throttle')) throw err;
         text = '';
       }
       if (!FC.looksLikeRis(text)) text = await env.fetchOk(`${origin}/action/downloadCitation?${form.toString()}`);

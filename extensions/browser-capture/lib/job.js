@@ -13,6 +13,14 @@
   FC.DEFAULT_PACING = { minMs: 1000, maxMs: 2000 };
   /** Tries per item before it is left as failed. */
   FC.MAX_ATTEMPTS = 2;
+  /**
+   * Throttling (HTTP 429, 503, or 403 without a robot check): wait twice as long after each
+   * such answer in a row, from 5 s up to 60 s (with jitter, and never less than the site's
+   * Retry-After), and pause the job after this many in a row.
+   */
+  FC.THROTTLE = { baseMs: 5000, maxMs: 60000, pauseAfter: 4, maxRetryAfterMs: 10 * 60000 };
+  /** A snapshot goes to the last save's record only within this time after that save. */
+  FC.SNAPSHOT_LINK_MS = 30 * 60000;
 
   const Job = {};
 
@@ -46,6 +54,9 @@
       pauseReason: '',
       createdAt: o.now || Date.now(),
       lastStepAt: 0,
+      throttles: 0,
+      backoffUntil: 0,
+      finishedAt: 0,
       truncated: (o.items || []).length > items.length,
       items,
     };
@@ -68,7 +79,56 @@
   Job.delayFor = function (job, now, rnd) {
     const wait = FC.jitter(job.pacing.minMs, job.pacing.maxMs, rnd);
     const since = now - (job.lastStepAt || 0);
-    return Math.max(0, wait - since);
+    return Math.max(0, wait - since, (job.backoffUntil || 0) - now);
+  };
+
+  /**
+   * The site answered with a throttling status. The item stays where it was (this is not one of
+   * its tries); the next request waits longer each time, and after `FC.THROTTLE.pauseAfter`
+   * answers in a row, or a Retry-After longer than ten minutes, the job pauses with a message.
+   * Returns the wait in ms (0 when paused).
+   */
+  Job.throttled = function (job, info, now, rnd) {
+    const t = FC.THROTTLE;
+    const status = (info && info.status) || 0;
+    const retryAfterMs = Math.max(0, Number(info && info.retryAfterMs) || 0);
+    job.throttles = (job.throttles || 0) + 1;
+    const what = status === 429 ? 'is limiting how fast Folio may ask (HTTP 429)' : status === 503 ? 'is overloaded or limiting requests (HTTP 503)' : status ? `refused the request (HTTP ${status})` : 'is limiting requests';
+    if (job.throttles >= t.pauseAfter || retryAfterMs > t.maxRetryAfterMs) {
+      const mins = retryAfterMs > 60000 ? ` It asked to wait about ${Math.ceil(retryAfterMs / 60000)} minutes.` : '';
+      Job.pause(job, `The site ${what} ${job.throttles === 1 ? 'once' : `${job.throttles} times in a row`}. Folio paused so your library access is not locked.${mins} Wait a few minutes, check the site still works in the tab, then press Resume.`);
+      job.backoffUntil = 0;
+      return 0;
+    }
+    const exp = Math.min(t.maxMs, t.baseMs * 2 ** (job.throttles - 1));
+    const wait = Math.max(retryAfterMs, FC.jitter(Math.round(exp / 2), exp, rnd));
+    job.backoffUntil = now + wait;
+    job.backoffNote = `The site ${what}; waiting ${Math.round(wait / 1000)} s before the next request.`;
+    return wait;
+  };
+
+  /** A normal answer from the site: throttling backoff starts over. */
+  Job.siteAnswered = function (job) {
+    job.throttles = 0;
+    job.backoffUntil = 0;
+    job.backoffNote = '';
+  };
+
+  /**
+   * The save session and item a snapshot of `url` in tab `tabId` belongs to: the last job's
+   * single item, only when that job saved this very page (address without `#`) in this tab
+   * and finished less than 30 minutes ago. Null otherwise (the desktop then matches by DOI).
+   */
+  Job.snapshotTarget = function (job, tabId, url, now) {
+    if (!job || job.tabId !== tabId || job.items.length !== 1) return null;
+    if (job.status !== 'done') return null;
+    const bare = (u) => String(u || '').split('#')[0];
+    if (!url || bare(job.pageUrl) !== bare(url)) return null;
+    const at = job.finishedAt || job.lastStepAt || 0;
+    if (!at || now - at > FC.SNAPSHOT_LINK_MS) return null;
+    const it = job.items[0];
+    if (it.state === 'failed' || it.state === 'skipped') return null;
+    return { sessionID: job.sessionId, itemKey: it.key };
   };
 
   /** Records what the desktop said about a saved record ({status, docId}). */
@@ -83,6 +143,13 @@
       return;
     }
     if (it.docStatus === 'duplicate') {
+      // Only the missing file is added: a record already in the library that has no file
+      // still gets this PDF; one that has a file keeps it.
+      const missingFile = reply && reply.hasFile === false;
+      if (it.pdf === 'todo' && missingFile) {
+        it.state = 'saved';
+        return;
+      }
       it.state = 'done';
       if (it.pdf === 'todo') it.pdf = 'skipped';
       return;
@@ -119,6 +186,8 @@
     if (job.status === 'paused') {
       job.status = 'running';
       job.pauseReason = '';
+      // The user checked the site: start the backoff over.
+      Job.siteAnswered(job);
     }
   };
 
@@ -155,13 +224,17 @@
     if (n) {
       job.status = 'running';
       job.pauseReason = '';
+      Job.siteAnswered(job);
     }
     return n;
   };
 
   /** Marks the job finished once nothing is left to do. */
-  Job.finish = function (job) {
-    if (job.status === 'running') job.status = 'done';
+  Job.finish = function (job, now) {
+    if (job.status === 'running') {
+      job.status = 'done';
+      job.finishedAt = now || Date.now();
+    }
   };
 
   /** Copies the desktop's later view of items (pending records bound, waiting PDFs attached). */

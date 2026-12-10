@@ -28,6 +28,109 @@ fn lower(s: &str) -> String {
     s.to_ascii_lowercase()
 }
 
+/// Decodes HTML character references in an attribute value (`&#x73;`, `&#58;`, `&colon;`,
+/// with or without the closing `;`), as a browser does before it reads a URL, so an
+/// encoded `javascript:` or `data:` scheme is recognised.
+fn decode_char_refs(v: &str) -> String {
+    const NAMED: &[(&str, char)] = &[
+        ("colon", ':'),
+        ("tab", '\t'),
+        ("newline", '\n'),
+        ("lpar", '('),
+        ("rpar", ')'),
+        ("sol", '/'),
+        ("bsol", '\\'),
+        ("comma", ','),
+        ("period", '.'),
+        ("semi", ';'),
+        ("amp", '&'),
+        ("quot", '"'),
+        ("apos", '\''),
+        ("lt", '<'),
+        ("gt", '>'),
+        ("nbsp", ' '),
+    ];
+    let mut out = String::with_capacity(v.len());
+    let mut rest = v;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let (decoded, used) = if let Some(num) = after.strip_prefix('#') {
+            let (hex, digits) = match num.strip_prefix(['x', 'X']) {
+                Some(h) => (true, h),
+                None => (false, num),
+            };
+            let len = digits
+                .chars()
+                .take_while(|c| {
+                    if hex {
+                        c.is_ascii_hexdigit()
+                    } else {
+                        c.is_ascii_digit()
+                    }
+                })
+                .count();
+            let code = u32::from_str_radix(&digits[..len], if hex { 16 } else { 10 }).ok();
+            match code {
+                Some(c) if len > 0 => {
+                    let mut used = 1 + usize::from(hex) + len;
+                    if after[used..].starts_with(';') {
+                        used += 1;
+                    }
+                    (Some(char::from_u32(c).unwrap_or('\u{fffd}')), used)
+                }
+                _ => (None, 0),
+            }
+        } else {
+            let len = after
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric())
+                .count();
+            let name = after[..len].to_ascii_lowercase();
+            match NAMED.iter().find(|(n, _)| *n == name) {
+                Some((_, c)) => (Some(*c), len + usize::from(after[len..].starts_with(';'))),
+                None => (None, 0),
+            }
+        };
+        match decoded {
+            Some(c) => {
+                out.push(c);
+                rest = &after[used..];
+            }
+            None => {
+                out.push('&');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Adds a content policy that allows no scripts, frames, forms or network loads to a stored
+/// snapshot, for the copy opened in another app (the system browser would otherwise run
+/// anything the cleaning missed). Placed after `<head>` when there is one, else first.
+pub fn with_no_script_policy(html: &[u8]) -> Vec<u8> {
+    const META: &str = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline' data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'\">";
+    let text = String::from_utf8_lossy(html);
+    let low = text.to_ascii_lowercase();
+    let at = low
+        .find("<head")
+        .and_then(|h| tag_end(low.as_bytes(), h).map(|e| e + 1))
+        .or_else(|| {
+            low.trim_start()
+                .starts_with("<!doctype")
+                .then(|| low.find('>').map(|e| e + 1))
+                .flatten()
+        })
+        .unwrap_or(0);
+    let mut out = String::with_capacity(text.len() + META.len());
+    out.push_str(&text[..at]);
+    out.push_str(META);
+    out.push_str(&text[at..]);
+    out.into_bytes()
+}
+
 /// Finds the end of a tag starting at `start` (the `<`), honouring quoted attribute values.
 fn tag_end(b: &[u8], start: usize) -> Option<usize> {
     let mut q: Option<u8> = None;
@@ -117,7 +220,7 @@ fn clean_start_tag(tag: &str, name: &str) -> String {
             continue;
         }
         if let Some(v) = &value {
-            let squeezed: String = lower(v)
+            let squeezed: String = lower(&decode_char_refs(v))
                 .chars()
                 .filter(|c| !c.is_whitespace() && !c.is_control())
                 .collect();
@@ -386,6 +489,39 @@ mod tests {
                 "{good} lost: {clean}"
             );
         }
+    }
+
+    #[test]
+    fn entity_encoded_schemes_are_recognised() {
+        let dirty = r#"<a href="java&#x73;cript:alert(1)">a</a><a href="javascript&colon;x()">b</a><a href="&#106;avascript:y()">c</a><a href="jav&#x09;ascript:z()">d</a><iframe></iframe><img src="data&#58;text/html,<b>x</b>"><a href="data&#x3a;text/html;base64,PHNjcmlwdD4=">e</a><a href="https://ok.example/?a=1&amp;b=2">ok</a><img src="data&#58;image/png;base64,AAAA">"#;
+        let clean = sanitize_snapshot_html(dirty);
+        for bad in ["cript", "colon", "&#106;", "text/html"] {
+            assert!(!clean.contains(bad), "{bad} survived: {clean}");
+        }
+        assert!(
+            clean.contains("href=\"https://ok.example/?a=1&amp;b=2\""),
+            "{clean}"
+        );
+        assert!(clean.contains("image/png"), "{clean}");
+        assert_eq!(
+            decode_char_refs("a&#x41;&#66&lt;&unknown;&"),
+            "aAB<&unknown;&"
+        );
+    }
+
+    #[test]
+    fn opened_copies_carry_a_no_script_policy() {
+        let with_head = String::from_utf8(with_no_script_policy(
+            b"<!DOCTYPE html><html><HEAD><title>t</title></HEAD><body>x</body></html>",
+        ))
+        .unwrap();
+        assert!(with_head.starts_with("<!DOCTYPE html><html><HEAD><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none';"), "{with_head}");
+        let bare = String::from_utf8(with_no_script_policy(b"<p>x</p>")).unwrap();
+        assert!(bare.starts_with("<meta http-equiv=\"Content-Security-Policy\""));
+        assert!(bare.ends_with("<p>x</p>"));
+        let doctype_only =
+            String::from_utf8(with_no_script_policy(b"<!doctype html><p>x</p>")).unwrap();
+        assert!(doctype_only.starts_with("<!doctype html><meta http-equiv"));
     }
 
     #[test]

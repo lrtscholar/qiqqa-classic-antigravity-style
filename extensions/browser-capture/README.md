@@ -23,10 +23,11 @@ On a tab that shows a PDF, the popup saves the reference with the PDF in one ste
 
 On a result list (EBSCOhost, a PubMed search, JSTOR, Web of Science, Scopus, Google Scholar, …) the toolbar button shows a **count badge**. Click it:
 
-1. **Pick items.** Every result is listed with a checkbox. Use **Select all** / **Select none**; the counter shows how many are selected. Items **already in your library** (same DOI, or same title and year) are marked *In library* and unselected; **Only items not in my library** selects the rest.
-2. **PDF per item.** Each row has a **PDF** checkbox (greyed out when the page shows no PDF for that result). The **Save PDFs** box turns PDFs off for the whole batch.
-3. **Save with.** Tags, reading stage and a note apply to every item of this save.
-4. Press **Save N items**. The extension then works **one item at a time**, pausing 1–2 s (with random jitter) between requests, slower on sites that ask for it (Google Scholar 4–7 s, arXiv 3 s, ProQuest 2–3.5 s). Each item first fetches the database's **own citation export** (RIS, BibTeX or MEDLINE) in your logged-in session, sends it to Folio Studio, then fetches the PDF.
+1. **More pages.** On a result list with a next page, **Add next page** reads one more page and **Add all pages** keeps going (with the same 1–2 s pauses, or the site's slower pace) until the last page, the batch limit, **Stop**, or a robot check or throttling answer. The popup shows how many pages and results are loaded. Nothing is read until you press one of these. Sites that build their result pages in the browser (no next-page address in the page) cannot be read this way; open the next page in the tab instead.
+2. **Pick items.** Every result is listed with a checkbox. Use **Select all** / **Select none**; the counter shows how many are selected. Items **already in your library** (same DOI, or same title and year) are marked *In library* and unselected; **Only items not in my library** selects the rest.
+3. **PDF per item.** Each row has a **PDF** checkbox (greyed out when the page shows no PDF for that result). The **Save PDFs** box turns PDFs off for the whole batch.
+4. **Save with.** Tags, reading stage and a note apply to every item of this save.
+5. Press **Save N items**. The extension then works **one item at a time**, pausing 1–2 s (with random jitter) between requests, slower on sites that ask for it (Google Scholar 4–7 s, arXiv 3 s, ProQuest 2–3.5 s). Each item first fetches the database's **own citation export** (RIS, BibTeX or MEDLINE) in your logged-in session, sends it to Folio Studio, then fetches the PDF.
 
 While it runs you can close the popup: the save continues in the background. Reopen the popup to see **live progress**, and use:
 
@@ -40,7 +41,11 @@ At the end the popup shows a **summary**: saved, already in your library, failed
 
 **Robot checks stop the batch.** If a site (Google Scholar especially) shows a captcha or "unusual traffic" page, the batch pauses at once with a message. Solve it in the tab yourself, then press **Resume**. This protects your library's access: databases block whole institutions for automated bursts.
 
-**Limits.** At most 100 items per save by default (Settings → *Most items in one save*, up to 500). Every request the extension makes belongs to an item you selected; there is no crawling of further result pages.
+**Throttling slows the batch, then pauses it.** When a site answers HTTP 429 or 503, or 403 without a robot check (how many databases answer while they lock an account out), the item is not counted as failed: the next request waits 5 s, then 10, 20, up to 60 s (with jitter, and at least as long as the site's `Retry-After`). After four such answers in a row, or a `Retry-After` over ten minutes, the batch pauses with a message; **Resume** starts the waits over.
+
+**Already in your library.** A duplicate whose record has no file yet still gets the PDF (only the missing file is added); a record that has a file keeps it.
+
+**Limits.** At most 100 items per save by default (Settings → *Most items in one save*, up to 500). Every request the extension makes belongs to an item you selected or a result page you asked for; nothing is crawled on its own.
 
 ### Sites with their own adapter
 
@@ -72,10 +77,10 @@ RIS, BibTeX, CSL-JSON and MEDLINE records are parsed by Folio Studio itself, wit
 
 On any web page (not a PDF tab) the popup has **Save snapshot of this page**. It keeps a copy of the page as you see it now, as one HTML file attached to the page's record in Folio Studio:
 
-- The record is the one you just saved from this tab, else the library record with the page's DOI, else a new *web page* record.
+- The record is the one you just saved from this very page in this tab (within the last 30 minutes), else the library record with the page's DOI, else a new *web page* record.
 - Scripts, frames, plug-ins, event handlers and `javascript:` links are left out; links are made absolute.
 - Images are fetched once each, with your login, and put inside the file, up to 3 MB per image and 12 MB in all; the popup says how many were left out. The page's own stylesheets are copied in when the browser lets the page read them (stylesheets from other sites are left out and counted).
-- The whole file is at most 20 MB. Folio Studio cleans it again before storing it and shows it in a frame that runs no scripts and loads nothing from the network. You can highlight text in it there.
+- The whole file is at most 20 MB. Folio Studio cleans it again before storing it (character-encoded `javascript:` and `data:` links included) and shows it in a frame that runs no scripts and loads nothing from the network; a copy opened in another app carries a policy that forbids scripts. You can highlight text in it there.
 
 Nothing is sent until you press the button.
 
@@ -98,8 +103,8 @@ In **Settings**, tick **Learn my library proxy**. The extension then notes EZpro
 ## 6. Wire protocol (all calls need `X-Folio-Token` and `X-Folio-Connector: 1`)
 
 - `GET /connector/ping` → `{"status":"ok","engine":"folio-studio","version":"…","tokenAccepted":true|false,"capabilities":[…]}` (no token needed to ask).
-- `POST /connector/saveItems` `{sessionID?, uri?, target?:{tags[],readingStage?,note?,collectionId?}, items:[…]}`. Items are either Zotero-shape fields (saved at once; may carry `pdfBase64`) or `{key, title, raw:{format:"ris"|"bibtex"|"csl-json"|"nbib", text}, sourceUrl}` (parsed by the app). With a `sessionID`, items are keyed: sending an item again returns its earlier result instead of saving twice, and same-DOI or same-title-and-year records come back as `duplicate`. → `201 {saved, doc_ids, pdfs_attached, pdfs_refused, sessionID, items:[{key,status,docId,pdf,message}]}`.
-- `POST /connector/saveAttachment` — body: the PDF bytes (`Content-Type: application/pdf`), header `X-Metadata: {"sessionID","itemKey","url","title"}` (Zotero's `parentItemID` and `?sessionID=` also work). Must start with `%PDF-`, at most 36 MB. → `201` attached, `202` waiting for its record, `200` skipped (duplicate), `400 NOT_A_PDF / SESSION_NOT_FOUND / ITEM_NOT_FOUND / METADATA_NOT_PROVIDED`, `413`.
+- `POST /connector/saveItems` `{sessionID?, uri?, target?:{tags[],readingStage?,note?,collectionId?}, items:[…]}`. Items are either Zotero-shape fields (saved at once; may carry `pdfBase64`) or `{key, title, raw:{format:"ris"|"bibtex"|"csl-json"|"nbib", text}, sourceUrl}` (parsed by the app). With a `sessionID`, items are keyed: sending an item again returns its earlier result instead of saving twice, and same-DOI or same-title-and-year records come back as `duplicate`. → `201 {saved, doc_ids, pdfs_attached, pdfs_refused, sessionID, items:[{key,status,docId,pdf,message,hasFile?}]}` (`hasFile` on duplicates: whether the record already in the library has a file).
+- `POST /connector/saveAttachment` — body: the PDF bytes (`Content-Type: application/pdf`), header `X-Metadata: {"sessionID","itemKey","url","title"}` (Zotero's `parentItemID` and `?sessionID=` also work). Must start with `%PDF-`, at most 36 MB. → `201` attached, `202` waiting for its record, `200` skipped (a duplicate whose record already has a file; a duplicate without one takes the PDF, `201`), `400 NOT_A_PDF / SESSION_NOT_FOUND / ITEM_NOT_FOUND / METADATA_NOT_PROVIDED`, `413`.
 - `POST /connector/saveSnapshot` `{html, url, title?, doi?, docId?, sessionID?, itemKey?}` (JSON, at most 24 MB of HTML; `url` must be http(s)) → `201 {docId, attachmentId, title, createdRecord, sizeBytes}`; `400 SNAPSHOT_EMPTY / URL_NOT_HTTP`, `413 SNAPSHOT_TOO_LARGE`. Listed as `saveSnapshot` in the ping's capabilities.
 - `POST /connector/updateSession` `{sessionID, target:{…}}` (or Zotero's `tags`/`note`) → retags every record of the session, including ones still arriving.
 - `POST /connector/sessionProgress` `{sessionID}` → the session's items and their record and PDF state.
@@ -107,7 +112,7 @@ In **Settings**, tick **Learn my library proxy**. The extension then notes EZpro
 - `GET /connector/proxies` / `POST /connector/proxies {proxies:[…]}` → learned library proxies.
 - `POST /connector/getSelectedCollection` → the collection selected in Folio Studio and every collection as a target (for the Zotero Connector).
 - `GET /connector/collections` → `{collections:[{id,name,parentId,level}], selectedId}` for the popup's collection picker (defaults to the collection selected in Folio Studio).
-- Refusals: `403` for website origins and DNS-rebinding hosts, `400` without the connector header or the right body type, `401` without a valid token. The Zotero Connector (no token) is accepted only when *Also accept the Zotero Connector* is ticked in Folio Studio.
+- Refusals: `403` for website origins and DNS-rebinding hosts, `400` without the connector header or the right body type, `401` without a valid token. The Zotero Connector (no token) is accepted only when *Also accept the Zotero Connector* is ticked in Folio Studio, and then only on the endpoints it calls (`saveItems`, `saveAttachment`, `updateSession`, `getSelectedCollection`); every other endpoint still needs the token.
 
 ## 7. Development
 

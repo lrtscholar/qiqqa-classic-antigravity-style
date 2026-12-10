@@ -48,6 +48,7 @@ export function mountFilesSettings(el: HTMLElement): void {
         <p class="att-note">Examples: <code>${DEFAULT_RENAME_TEMPLATE}</code> · <code>{citekey}</code> · <code>{year}_{authors|max=3|form=family|join=_|and=_|etal=_etal}_{title|words=6|case=snake}</code> · <code>[{journalabbr} ]{year} {shorttitle}</code></p>
       </details>
       <label class="att-check"><input type="checkbox" id="fs-auto" ${prefs.renameNewFiles ? 'checked' : ''} /> Name files saved from the web (browser extension, Find full text) and the first file added to an item with this template. Files already in the library keep their names.</label>
+      <label class="att-check"><input type="checkbox" id="fs-on-edit" ${prefs.renameOnEdit ? 'checked' : ''} /> Rename files when an item's details change: files named with this template follow the new details. Stored files are renamed at once; linked files on disk only after you confirm. Files you named yourself keep their names.</label>
       <div class="lm-actions"><button type="button" class="aug-small-btn" id="fs-tpl-reset">Use the default</button><button type="button" class="aug-small-btn primary" id="fs-tpl-save" ${parsed.ok ? '' : 'disabled'}>Save template</button><span class="att-note" role="status">${saved}</span></div>
 
       <h4>Linked files</h4>
@@ -91,6 +92,9 @@ export function mountFilesSettings(el: HTMLElement): void {
     });
     el.querySelector<HTMLInputElement>('#fs-auto')?.addEventListener('change', (e) => {
       saveFileRenamePrefs({ ...loadFileRenamePrefs(), renameNewFiles: (e.target as HTMLInputElement).checked });
+    });
+    el.querySelector<HTMLInputElement>('#fs-on-edit')?.addEventListener('change', (e) => {
+      saveFileRenamePrefs({ ...loadFileRenamePrefs(), renameOnEdit: (e.target as HTMLInputElement).checked });
     });
     el.querySelector('#fs-base')?.addEventListener('click', async () => {
       const dir = await pickNativeFolder('Linked attachment base directory');

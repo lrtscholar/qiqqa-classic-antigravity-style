@@ -12,6 +12,11 @@
   FC.registerAdapter({
     id: 'pubmed',
     label: 'PubMed',
+    // The pager is a button carrying the next page's address, not a link.
+    nextPage(doc) {
+      const b = doc.querySelector('[data-next-page-url]');
+      return b ? b.getAttribute('data-next-page-url') : '';
+    },
     detect(doc, url) {
       if (!FC.hostMatches(url, /pubmed/i)) return null;
       if (doc.querySelector('a.docsum-title')) return 'multiple';

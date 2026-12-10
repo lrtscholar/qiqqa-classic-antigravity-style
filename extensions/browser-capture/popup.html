@@ -24,6 +24,12 @@
       <button type="button" id="sel-new" class="secondary small" hidden>Only items not in my library</button>
       <span id="sel-count" class="count" aria-live="polite"></span>
     </div>
+    <div id="pages-box" class="row" hidden>
+      <button type="button" id="more-next" class="secondary small">Add next page</button>
+      <button type="button" id="more-all" class="secondary small">Add all pages</button>
+      <button type="button" id="more-stop" class="secondary small" hidden>Stop</button>
+      <span id="pages-info" class="count" aria-live="polite"></span>
+    </div>
     <ul id="item-list" class="items" aria-label="Items on this page"></ul>
     <label class="check"><input type="checkbox" id="pdf-all" checked /> Save PDFs where the site offers them (downloaded with your own login)</label>
     <fieldset class="target">
@@ -95,6 +101,7 @@
   <script src="lib/core.js"></script>
   <script src="lib/proxy.js"></script>
   <script src="lib/job.js"></script>
+  <script src="lib/pages.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

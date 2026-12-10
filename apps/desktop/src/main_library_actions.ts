@@ -12,6 +12,7 @@ import {
 } from './bridge';
 import { shell } from './app_shell';
 import { formatDocBibtex } from './qiqqa_doc_extra';
+import { moveBrowserAttachments } from './attachments_core';
 import { applyDuplicateMerge, findLocalDuplicatePairs, type MergePlan } from './library_dupes_core';
 import { trashDocsNow } from './main_library_model';
 
@@ -46,6 +47,8 @@ interface DesktopMergeOutcome {
   ink_notebooks_moved: number;
   ink_notebooks_left: number;
   unanchored: string[];
+  attachments_moved?: number;
+  file_kept_as_attachment?: boolean;
 }
 
 /**
@@ -58,6 +61,7 @@ async function mergeOnDesktop(plan: MergePlan, others: DocRecord[]) {
   const mergedIds = new Set<string>();
   let dbAnnotations = 0;
   let inkLeft = 0;
+  let attachments = 0;
   const unanchored: string[] = [];
   for (const o of ordered) {
     const r = await desktopStep<DesktopMergeOutcome>(
@@ -70,9 +74,10 @@ async function mergeOnDesktop(plan: MergePlan, others: DocRecord[]) {
     mergedIds.add(o.id);
     dbAnnotations += r.value.annotations_moved;
     inkLeft += r.value.ink_notebooks_left;
+    attachments += (r.value.attachments_moved ?? 0) + (r.value.file_kept_as_attachment ? 1 : 0);
     if (r.value.unanchored.length) unanchored.push(`Annotations from merged copy @${o.citekey} (a different file):`, ...r.value.unanchored);
   }
-  return { mergedIds, dbAnnotations, unanchored, inkLeft };
+  return { mergedIds, dbAnnotations, unanchored, inkLeft, attachments };
 }
 
 export async function applyMergeNow(plan: MergePlan, others: DocRecord[]) {
@@ -81,6 +86,7 @@ export async function applyMergeNow(plan: MergePlan, others: DocRecord[]) {
   let dbAnnotations = 0;
   let unanchored: string[] = [];
   let inkNotebooksLeft = 0;
+  let attachmentsMoved = 0;
   if (desktop) {
     const desk = await mergeOnDesktop(plan, others);
     if (!desk.mergedIds.size) return; // desktopStep already reported why
@@ -88,6 +94,7 @@ export async function applyMergeNow(plan: MergePlan, others: DocRecord[]) {
     dbAnnotations = desk.dbAnnotations;
     unanchored = desk.unanchored;
     inkNotebooksLeft = desk.inkLeft;
+    attachmentsMoved = desk.attachments;
   }
   // Extras (highlights, box notes, ink, comments) move only for copies that were really merged.
   const res = applyDuplicateMerge({ ...plan, removeIds: mergedOthers.map((o) => o.id) }, mergedOthers, shell.getDocExtra);
@@ -127,6 +134,8 @@ export async function applyMergeNow(plan: MergePlan, others: DocRecord[]) {
     state.openTabDocIds = state.openTabDocIds.filter((id) => !gone.has(id));
   } else {
     shell.saveDocExtrasToStorage();
+    // Supplements and snapshots of the copies follow the kept record before the copies go.
+    attachmentsMoved = await moveBrowserAttachments(others.map((o) => o.id), plan.keep.id, setToast);
     removed = await deleteDocsNow(others, { quiet: true });
   }
   state.selectedDocId = plan.keep.id;
@@ -140,6 +149,7 @@ export async function applyMergeNow(plan: MergePlan, others: DocRecord[]) {
     inkNotebooksLeft
       ? `${inkNotebooksLeft} ink notebook${inkNotebooksLeft === 1 ? '' : 's'} drawn on a different file stay${inkNotebooksLeft === 1 ? 's' : ''} with the removed copy`
       : '',
+    attachmentsMoved ? `${attachmentsMoved} attached file${attachmentsMoved === 1 ? '' : 's'} moved to the kept record` : '',
     plan.aliases.length ? `old citekeys kept as aliases` : '',
   ].filter(Boolean);
   setToast(

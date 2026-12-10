@@ -6,7 +6,9 @@
 //! Settings. Websites are refused by Origin, DNS-rebinding pages by Host, and any other
 //! extension or local program that lacks the token is refused too, before its body is read.
 //! Users may opt in to accept the Zotero Connector, which cannot send the token; while that
-//! option is on, any extension that sends the Zotero header can save.
+//! option is on, any extension that sends the Zotero header can use the endpoints the Zotero
+//! Connector calls (save items, attachments, session updates, selected collection) and nothing
+//! else.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -364,6 +366,16 @@ fn route(method: &str, path: &str) -> Option<(&'static str, BodyKind)> {
     })
 }
 
+/// Endpoints the Zotero Connector itself calls, the only ones its opt-in skips the token on.
+/// Folio's own endpoints (proxies, collections, duplicate checks, progress, snapshots) always
+/// need the token, Zotero mode or not.
+fn zotero_endpoint(endpoint: &str) -> bool {
+    matches!(
+        endpoint,
+        "saveItems" | "saveAttachment" | "updateSession" | "selectedCollection"
+    )
+}
+
 /// Value of query parameter `name` in `path`, percent-decoding `%xx` and `+`.
 fn query_param(path: &str, name: &str) -> Option<String> {
     let query = path.split_once('?')?.1;
@@ -562,7 +574,9 @@ pub fn serve_connector_request<B: ConnectorBackend + ?Sized>(
                 "Bad request: send JSON with the X-Folio-Connector header"
             },
         ))
-    } else if !(token_ok || (is_zotero && settings.allow_zotero_connector)) {
+    } else if !(token_ok
+        || (is_zotero && settings.allow_zotero_connector && zotero_endpoint(endpoint)))
+    {
         Some((
             "401 Unauthorized",
             "Unauthorized: paste the connector token from Folio Studio Settings into the extension",

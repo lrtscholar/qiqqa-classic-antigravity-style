@@ -20,11 +20,12 @@
     });
   }
 
-  function env() {
+  function env(adapter) {
     return FC.makeEnv({
       doc: document,
       url: location.href,
       parseHtml,
+      pacing: (adapter && adapter.pacing) || FC.DEFAULT_PACING,
       fetch: (u, init) => (init && init.viaWorker ? workerFetch(u) : fetch(u, init)),
     });
   }
@@ -39,15 +40,29 @@
     } catch (_) {
       items = [];
     }
+    const mode = items.length > 1 ? 'multiple' : hit.mode;
+    let nextPage = '';
+    try {
+      nextPage = mode === 'multiple' ? FC.nextPageUrl(document, location.href, hit.adapter) : '';
+    } catch (_) {
+      nextPage = '';
+    }
     return {
       adapterId: hit.adapter.id,
       label: hit.adapter.label,
-      mode: items.length > 1 ? 'multiple' : hit.mode,
+      mode,
       pacing: hit.adapter.pacing || null,
       extraOrigins: hit.adapter.extraOrigins || [],
       pageUrl: location.href,
+      nextPage,
       items,
     };
+  }
+
+  /** One further page of a result list (the user asked for it in the popup). */
+  async function listPage(adapter, url) {
+    const doc = await env(adapter).fetchDoc(url);
+    return { items: adapter.listItems(doc, url) || [], next: FC.nextPageUrl(doc, url, adapter) };
   }
 
   /** Downloads a PDF in the page's own context (cookies of this site apply). */
@@ -59,6 +74,7 @@
       // Another site that sends no CORS headers: the extension itself has to fetch it.
       return { error: `the PDF could not be downloaded here (${err && err.message ? err.message : err})`, kind: 'network' };
     }
+    if (resp.status === 429 || resp.status === 503) return { error: `the site answered HTTP ${resp.status} (it is limiting requests)`, kind: 'throttle', status: resp.status, retryAfterMs: FC.retryAfterMs(resp.headers.get('retry-after'), Date.now()) };
     if (!resp.ok) return { error: `the publisher answered HTTP ${resp.status}`, kind: resp.status === 401 || resp.status === 403 ? 'html' : 'http' };
     const blob = await resp.blob();
     if (blob.size > maxBytes) return { error: `the PDF is larger than ${Math.round(maxBytes / 1048576)} MB`, kind: 'size' };
@@ -115,6 +131,7 @@
 
   function failure(err) {
     if (err && err.code === 'challenge') return { error: err.message, challenge: true };
+    if (err && err.code === 'throttle') return { error: err.message, throttle: true, status: err.status, retryAfterMs: err.retryAfterMs || 0 };
     return { error: (err && err.message) || String(err) };
   }
 
@@ -131,12 +148,21 @@
         return false;
       }
       const run = msg.type === 'FOLIO_FETCH_RECORD'
-        ? adapter.fetchRecord(msg.key, msg.meta || {}, env()).then((rec) => {
+        ? adapter.fetchRecord(msg.key, msg.meta || {}, env(adapter)).then((rec) => {
             const raw = FC.recordToRaw(rec);
             return raw ? { raw } : { error: 'no citation data came back' };
           })
-        : adapter.findPdf(msg.key, msg.meta || {}, env()).then((url) => ({ url: url || '' }));
+        : adapter.findPdf(msg.key, msg.meta || {}, env(adapter)).then((url) => ({ url: url || '' }));
       run.then(sendResponse, (err) => sendResponse(failure(err)));
+      return true;
+    }
+    if (msg.type === 'FOLIO_LIST_PAGE' && typeof msg.url === 'string') {
+      const adapter = FC.adapterById(msg.adapterId);
+      if (!adapter) {
+        sendResponse({ error: 'this page has changed; open the results page again' });
+        return false;
+      }
+      listPage(adapter, msg.url).then(sendResponse, (err) => sendResponse(failure(err)));
       return true;
     }
     if (msg.type === 'FOLIO_SNAPSHOT') {

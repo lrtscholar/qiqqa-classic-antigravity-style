@@ -97,12 +97,11 @@
     /px-captcha|captcha-delivery\.com/i,
   ];
 
-  /** True when a response is a robot check, block page or rate limit, not content. */
+  /** True when a response is a robot check or block page (a person has to act), not content. */
   FC.isChallenge = function (res) {
     if (!res) return false;
-    if (res.status === 429) return true;
     if (/\/sorry\/|\/captcha|validate\.perfdrive|\/cdn-cgi\/challenge/i.test(String(res.url || ''))) return true;
-    if ((res.status === 403 || res.status === 503 || res.status === 200) && res.text) {
+    if ((res.status === 403 || res.status === 429 || res.status === 503 || res.status === 200) && res.text) {
       const text = String(res.text);
       const head = text.slice(0, 40000);
       if (CHALLENGE_MARKERS.some((re) => re.test(head))) return true;
@@ -111,6 +110,40 @@
       return CAPTCHA_WIDGET.test(head) && (res.status !== 200 || text.length < 30000);
     }
     return false;
+  };
+
+  /**
+   * True when a response (that is not a robot check) means the site is limiting requests:
+   * 429 Too Many Requests, 503 Service Unavailable, or 403 Forbidden without a robot check
+   * (how many library databases answer while they lock an account out). The job then backs
+   * off and pauses after several in a row instead of moving on to the next item.
+   */
+  FC.isThrottle = function (res) {
+    return !!res && (res.status === 429 || res.status === 503 || res.status === 403) && !FC.isChallenge(res);
+  };
+
+  /** Error thrown when a site limits requests: the job waits longer, then pauses. */
+  class ThrottleError extends Error {
+    constructor(status, retryAfterMs) {
+      super(`the site answered HTTP ${status} (it is limiting requests)`);
+      this.name = 'ThrottleError';
+      this.code = 'throttle';
+      this.status = status;
+      this.retryAfterMs = retryAfterMs || 0;
+    }
+  }
+  FC.ThrottleError = ThrottleError;
+
+  /**
+   * Retry-After header value (seconds or an HTTP date) as milliseconds from `now`; 0 when
+   * absent or unreadable.
+   */
+  FC.retryAfterMs = function (value, now) {
+    const v = String(value || '').trim();
+    if (!v) return 0;
+    if (/^\d+$/.test(v)) return Number(v) * 1000;
+    const at = Date.parse(v);
+    return Number.isFinite(at) ? Math.max(0, at - (now || Date.now())) : 0;
   };
 
   /** Error thrown when a site shows a robot check: the job pauses instead of retrying. */
@@ -253,8 +286,10 @@
         const i = Object.assign({ credentials: 'include' }, init || {});
         const resp = await doFetch(url, i);
         const text = await resp.text();
-        const res = { ok: resp.ok, status: resp.status, url: resp.url || url, text, contentType: (resp.headers && resp.headers.get && resp.headers.get('content-type')) || '' };
+        const header = (name) => (resp.headers && resp.headers.get && resp.headers.get(name)) || '';
+        const res = { ok: resp.ok, status: resp.status, url: resp.url || url, text, contentType: header('content-type') };
         if (FC.isChallenge(res)) throw new ChallengeError(res.url);
+        if (FC.isThrottle(res)) throw new ThrottleError(res.status, FC.retryAfterMs(header('retry-after'), Date.now()));
         return res;
       },
       async fetchOk(url, init) {
@@ -273,6 +308,11 @@
       async fetchDoc(url, init) {
         return env.parseHtml(await env.fetchOk(url, init));
       },
+      /** Waits between two requests one step makes (the job paces the steps themselves). */
+      wait(ms) {
+        return (opts.sleep || ((n) => new Promise((r) => setTimeout(r, n))))(ms);
+      },
+      pacing: opts.pacing || { minMs: 1000, maxMs: 2000 },
     };
     return env;
   };

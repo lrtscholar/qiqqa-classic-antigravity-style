@@ -47,7 +47,8 @@ test('DOIs, titles and years are cleaned the same way everywhere', () => {
 });
 
 test('robot checks are recognised, ordinary pages with a comment captcha are not', () => {
-  assert.ok(FC.isChallenge({ status: 429, url: 'https://x/', text: '' }));
+  assert.equal(FC.isChallenge({ status: 429, url: 'https://x/', text: '' }), false, 'a bare 429 is throttling, not a robot check');
+  assert.ok(FC.isChallenge({ status: 429, url: 'https://x/', text: '<p>Please verify you are a human</p>' }));
   assert.ok(FC.isChallenge({ status: 200, url: 'https://scholar.google.com/sorry/index?continue=x', text: '' }));
   assert.ok(FC.isChallenge({ status: 200, url: 'https://scholar.google.com/scholar', text: '<div id="gs_captcha_ccl">' }));
   assert.ok(FC.isChallenge({ status: 403, url: 'https://x/', text: '<div class="g-recaptcha"></div>' }));
