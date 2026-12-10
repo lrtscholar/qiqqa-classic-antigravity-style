@@ -221,6 +221,7 @@ test('desktop Everything opens a hit omitted from library hydration', async ({ p
   await expect(row).toHaveCount(0);
 
   const pdf = Buffer.from(pdfWithText('Archived study\fThe basaltstamp marker is on page two.')).toString('base64');
+  await mockNativePdfProtocol(page, pdf);
   // Start in browser preview, then substitute only the native index and file commands for an
   // otherwise real library and reader. The engine test covers the 500-record hydration limit.
   await page.evaluate(({ hitId, pdf }) => {
@@ -277,8 +278,19 @@ declare global {
   }
 }
 
+async function mockNativePdfProtocol(page: Page, pdf: string): Promise<void> {
+  // The desktop webview handles this protocol in-process. The test browser needs the same response.
+  await page.route('http://studio-pdf.localhost/**', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/pdf',
+    headers: { 'access-control-allow-origin': '*' },
+    body: Buffer.from(pdf, 'base64'),
+  }));
+}
+
 async function mockNativeHydration(page: Page, large = false): Promise<void> {
   const pdf = Buffer.from(pdfWithText('The archive has two pages.The archived basaltmarker is on page two.')).toString('base64');
+  await mockNativePdfProtocol(page, pdf);
   await page.addInitScript(({ pdf, large }) => {
     const library = (id: string, title: string) => ({ id, title, description: '', watch_folders: [], created_at_ms: 1 });
     const libraryA = library('library-a', 'Original library');
