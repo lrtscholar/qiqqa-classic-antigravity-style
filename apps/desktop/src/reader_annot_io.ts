@@ -11,7 +11,10 @@ import {
   exportReportText,
   planAnnotatedExport,
   planCount,
-  withoutPdfOriginals,
+  importedOriginals,
+  keptAnnotationRects,
+  pagesWithReplacedOriginals,
+  withoutUntouchedOriginals,
   planPdfAnnotationImport,
   type ImportPlan,
   type PdfJsAnnotLike,
@@ -148,6 +151,33 @@ let exporting = false;
 
 let printing = false;
 
+/** Copies the areas of the annotations that still print from a render with annotations. */
+async function copyKeptAnnotations(
+  pdfDoc: pdfjsLib.PDFDocumentProxy,
+  pageNo: number,
+  g: CanvasRenderingContext2D,
+  target: HTMLCanvasElement,
+  scale: number,
+  rects: [number, number, number, number][]
+): Promise<void> {
+  if (!rects.length) return;
+  const full = document.createElement('canvas');
+  await renderPdfPageToCanvas(pdfDoc, pageNo, full, { scale });
+  const page = await pdfDoc.getPage(pageNo);
+  const viewport = page.getViewport({ scale, rotation: page.rotate || 0 });
+  const k = target.width / viewport.width;
+  for (const r of rects) {
+    const [ax, ay] = viewport.convertToViewportPoint(r[0], r[1]) as [number, number];
+    const [bx, by] = viewport.convertToViewportPoint(r[2], r[3]) as [number, number];
+    // A little margin for borders and anti-aliasing drawn just outside the rectangle.
+    const x = Math.max(0, Math.floor(Math.min(ax, bx) * k) - 2);
+    const y = Math.max(0, Math.floor(Math.min(ay, by) * k) - 2);
+    const w = Math.min(target.width - x, Math.ceil(Math.abs(bx - ax) * k) + 4);
+    const h = Math.min(target.height - y, Math.ceil(Math.abs(by - ay) * k) + 4);
+    if (w > 0 && h > 0) g.drawImage(full, x, y, w, h, x, y, w, h);
+  }
+}
+
 /** Renders every page with Folio's annotations drawn on it and opens the print dialog. */
 export async function printWithAnnotations(rv: ReaderSession): Promise<void> {
   const { ctx, extra } = rv;
@@ -165,16 +195,25 @@ export async function printWithAnnotations(rv: ReaderSession): Promise<void> {
   document.getElementById('rsp-print-root')?.remove();
   const root = document.createElement('div');
   root.id = 'rsp-print-root';
-  const overlay = withoutPdfOriginals(extra);
+  // The page shows the PDF's own annotations, including imports the user left unchanged; Folio
+  // draws its own marks and its version of edited imports over it. On pages where an imported
+  // original was edited or deleted, the page is rendered without annotations and every other
+  // annotation's area is copied back from a normal render, so the original does not print.
+  const origin = importedOriginals(extra);
+  const overlay = withoutUntouchedOriginals(extra, origin);
+  const replacedPages = pagesWithReplacedOriginals(origin);
   try {
+    // A failure here is reported below like any other page-preparation error.
+    const scanned = replacedPages.size ? await scanPdfAnnotations(pdfDoc) : [];
     for (let p = 1; p <= pdfDoc.numPages; p++) {
       if (p === 1 || p % 10 === 0) ctx.onToast(`Preparing page ${p} of ${pdfDoc.numPages} for printing…`);
       const cv = document.createElement('canvas');
       // About 150 dpi on paper; the device pixel ratio is applied by renderPdfPageToCanvas.
-      await renderPdfPageToCanvas(pdfDoc, p, cv, { scale: 2 / (window.devicePixelRatio || 1) });
+      const scale = 2 / (window.devicePixelRatio || 1);
+      const replaced = replacedPages.has(p);
+      await renderPdfPageToCanvas(pdfDoc, p, cv, { scale, withoutAnnotations: replaced });
       const g = cv.getContext('2d');
-      // The page already shows the PDF's own annotations, including the ones Folio imported;
-      // only Folio's own marks are drawn over it (an edited import prints as the PDF has it).
+      if (g && replaced) await copyKeptAnnotations(pdfDoc, p, g, cv, scale, keptAnnotationRects(p, scanned.find((x) => x.page === p)?.annots ?? [], origin));
       if (g) paintAnnotationsOnCanvas(g, overlay, p, cv.width, cv.height);
       const img = document.createElement('img');
       img.className = 'rsp-print-page';

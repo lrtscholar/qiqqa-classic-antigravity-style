@@ -12,6 +12,7 @@
 .cite-preview.cite-hanging .csl-entry { padding-left: 2em; text-indent: -2em; }
 .cite-preview .cite-empty { color: var(--q-muted); font-family: inherit; }
 .csl-sc { font-variant: small-caps; }
+.csl-roman { font-style: normal; }
 .cite-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .cite-actions .aug-small-btn, .cite-row .aug-small-btn { min-height: 26px; }
 .cite-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }

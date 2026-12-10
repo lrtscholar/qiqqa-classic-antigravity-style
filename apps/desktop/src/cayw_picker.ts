@@ -5,7 +5,7 @@ import type { DocRecord } from './bridge';
 import { html, setHtml } from './html_util';
 import { openStudioModal } from './ui_modal';
 import { formatInTextAuthors, parseAuthors } from './citation_format';
-import { CAYW_FORMATS, LOCATOR_LABELS, formatCayw, type CaywFormat, type CaywOptions, type CaywPick } from './cayw_core';
+import { CAYW_FORMATS, LOCATOR_LABELS, formatCayw, isRenderedCayw, type CaywFormat, type CaywOptions, type CaywPick } from './cayw_core';
 import { citeIdOf } from './csl_items_core';
 
 export interface CaywPickerOpts {
@@ -19,10 +19,11 @@ export interface CaywPickerOpts {
    * citation built so far (possibly empty) instead of `onDone`.
    */
   expiresInMs?: number;
-  onExpired?: (text: string) => void;
+  onExpired?: (text: string, picks: CaywPick[]) => void;
 }
 
-function pickFor(d: DocRecord): CaywPick {
+/** A pick for a library paper (also used to answer `selected=1` without the picker). */
+export function caywPickFor(d: DocRecord): CaywPick {
   return {
     citekey: citeIdOf(d),
     shortAuthor: formatInTextAuthors(parseAuthors(d.authors_display)) || d.title.split(/\s+/).slice(0, 3).join(' '),
@@ -53,11 +54,18 @@ export function openCaywPicker(opts: CaywPickerOpts): void {
     const text = accepted ? formatCayw(picks, opts.format, opts.options) : '';
     opts.onDone(accepted && picks.length ? picks : null, text);
   };
+  const previewText = () => {
+    const keys = formatCayw(picks, opts.format, opts.options);
+    if (!keys) return 'Pick at least one paper.';
+    // Rendered formats are written when you insert (locators are kept; prefixes, suffixes and
+    // "Omit author" are not part of a style's output).
+    return isRenderedCayw(opts.format) ? `${keys}\n(${CAYW_FORMATS.find((f) => f.id === opts.format)?.label ?? opts.format}, written when you insert)` : keys;
+  };
   // Updates the preview and the Insert button without rebuilding the form, so focus stays in
   // the locator, prefix or suffix field the user is editing (or tabbed to).
   const refreshPreview = (body: HTMLElement) => {
     const pre = body.querySelector<HTMLElement>('#cayw-preview');
-    if (pre) pre.textContent = formatCayw(picks, opts.format, opts.options) || 'Pick at least one paper.';
+    if (pre) pre.textContent = previewText();
     const ok = body.querySelector<HTMLButtonElement>('#cayw-ok');
     if (ok) ok.disabled = picks.length === 0;
   };
@@ -65,7 +73,7 @@ export function openCaywPicker(opts: CaywPickerOpts): void {
   const paint = (body: HTMLElement, focus: 'search' | 'none' = 'search') => {
     const results = searchDocsForCayw(opts.docs, query);
     if (active >= results.length) active = Math.max(0, results.length - 1);
-    const preview = formatCayw(picks, opts.format, opts.options);
+    const preview = previewText();
     setHtml(
       body,
       html`
@@ -75,7 +83,7 @@ export function openCaywPicker(opts: CaywPickerOpts): void {
         <ul id="cayw-results" class="cite-picker-list" role="listbox" aria-label="Matching papers">
           ${results.map(
             (d, i) => html`<li id="cayw-r${i}" role="option" aria-selected="${String(i === active)}" data-cayw-add="${d.id}">
-              <strong>${pickFor(d).shortAuthor}</strong> ${d.year ?? 'n.d.'} · ${d.title} <span class="cite-mono">@${citeIdOf(d)}</span>
+              <strong>${caywPickFor(d).shortAuthor}</strong> ${d.year ?? 'n.d.'} · ${d.title} <span class="cite-mono">@${citeIdOf(d)}</span>
             </li>`
           )}
           ${results.length === 0 ? html`<li role="presentation">No paper matches.</li>` : ''}
@@ -96,7 +104,7 @@ export function openCaywPicker(opts: CaywPickerOpts): void {
             </span>`
           )}
         </div>
-        <pre class="cite-mono" id="cayw-preview" aria-live="polite">${preview || 'Pick at least one paper.'}</pre>
+        <pre class="cite-mono" id="cayw-preview" aria-live="polite">${preview}</pre>
         <div class="cite-actions">
           <button class="aug-small-btn primary" id="cayw-ok" ${picks.length ? '' : 'disabled'}>Insert citation</button>
           <button class="aug-small-btn" id="cayw-cancel">Cancel</button>
@@ -126,7 +134,7 @@ export function openCaywPicker(opts: CaywPickerOpts): void {
         }
       } else if (e.key === 'Enter' && results[active]) {
         e.preventDefault();
-        picks.push(pickFor(results[active]));
+        picks.push(caywPickFor(results[active]));
         query = '';
         paint(body);
       }
@@ -134,7 +142,7 @@ export function openCaywPicker(opts: CaywPickerOpts): void {
     body.querySelectorAll<HTMLElement>('[data-cayw-add]').forEach((li) =>
       li.addEventListener('click', () => {
         const d = opts.docs.find((x) => x.id === li.dataset.caywAdd);
-        if (d) picks.push(pickFor(d));
+        if (d) picks.push(caywPickFor(d));
         paint(body);
       })
     );
@@ -178,7 +186,7 @@ export function openCaywPicker(opts: CaywPickerOpts): void {
       timer = null;
       const text = picks.length ? formatCayw(picks, opts.format, opts.options) : '';
       handle.close();
-      opts.onExpired?.(text);
+      opts.onExpired?.(text, picks);
     }, opts.expiresInMs);
   }
 }

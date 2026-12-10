@@ -9,7 +9,9 @@ import {
   importedOriginals,
   planAnnotatedExport,
   refOfImportKey,
-  withoutPdfOriginals,
+  keptAnnotationRects,
+  pagesWithReplacedOriginals,
+  withoutUntouchedOriginals,
   exportReportText,
   countKinds,
   mapPdfAnnotation,
@@ -152,7 +154,8 @@ test('round trip: the desktop exporter’s PDF re-imports with PDF.js to the sam
   assert.equal(untouched.records.length, 0);
   assert.deepEqual(untouched.removeRefs, []);
   assert.equal(untouched.keptOriginals, 7);
-  assert.equal(collectReaderAnnotations(withoutPdfOriginals(ex)).length, 0);
+  assert.equal(collectReaderAnnotations(withoutUntouchedOriginals(ex)).length, 0);
+  assert.equal(pagesWithReplacedOriginals(importedOriginals(ex)).size, 0);
   assert.ok([...(ex.highlights ?? []), ...(ex.boxAnnotations ?? [])].every((x) => x.pdfSource && /^\d+:\d+R/.test(x.pdfSource.key)));
   // Edit one highlight's comment and delete the box: the edited mark is written and replaces its
   // original (by object ref); the deleted box's original is taken out.
@@ -165,8 +168,18 @@ test('round trip: the desktop exporter’s PDF re-imports with PDF.js to the sam
   assert.equal(after.records[0].contents, 'changed');
   assert.deepEqual(after.removeRefs.sort(), [refOfImportKey(edited.pdfSource!.key), refOfImportKey(boxItem.pdfSource!.key)].sort());
   assert.equal(after.keptOriginals, 5);
-  // Print draws neither the untouched nor the edited import (the page shows the PDF's own).
-  assert.equal(withoutPdfOriginals(ex).highlights!.length, 0);
+  // Print draws Folio's version of the edited import; the untouched ones print as the PDF has
+  // them; the page with the edited and the deleted originals is printed without them.
+  const overlay = withoutUntouchedOriginals(ex);
+  assert.deepEqual(overlay.highlights!.map((h) => h.id), [edited.id]);
+  assert.equal(overlay.boxAnnotations!.length, 0);
+  const origin = importedOriginals(ex);
+  const editedPage = Number(edited.pdfSource!.key.split(':')[0]);
+  assert.ok(pagesWithReplacedOriginals(origin).has(editedPage));
+  const pageAnnots = pages.find((p) => p.page === editedPage)!.annots;
+  const kept = keptAnnotationRects(editedPage, pageAnnots, origin);
+  const replacedRefs = new Set([refOfImportKey(edited.pdfSource!.key), refOfImportKey(boxItem.pdfSource!.key)]);
+  assert.equal(kept.length, pageAnnots.filter((a) => !replacedRefs.has(a.id!)).length);
   // Deleting one of an ink annotation's strokes counts as an edit of that annotation.
   const inkPage = Number(Object.keys(ex.inkStrokes!).find((k) => ex.inkStrokes![Number(k)].length)!);
   const inkKey = ex.inkStrokes![inkPage][0].pdfSource!.key;
@@ -175,6 +188,24 @@ test('round trip: the desktop exporter’s PDF re-imports with PDF.js to the sam
   assert.equal(importedOriginals(ex).edited.has(inkKey), true);
   // Importing the same file again adds nothing.
   assert.equal(planCount(planPdfAnnotationImport(pages, ex, 'now')), 0);
+});
+
+test('print keeps every other annotation, and drops pop-ups and replies of a replaced original', () => {
+  const origin = { untouched: new Set<string>(), edited: new Set(['2:10R']), gone: new Set(['2:20R', '3:5R']) };
+  assert.deepEqual([...pagesWithReplacedOriginals(origin)].sort(), [2, 3]);
+  const rect = (x: number) => [x, 10, x + 5, 20];
+  const annots = [
+    { id: '10R', subtype: 'Highlight', rect: rect(0) },
+    { id: '11R', subtype: 'Popup', rect: rect(10), parentId: '10R' },
+    { id: '20R', subtype: 'Square', rect: rect(20) },
+    { id: '21R', subtype: 'Text', rect: rect(30), inReplyTo: '20R' },
+    { id: '22R', subtype: 'Text', rect: rect(40), inReplyTo: '21R' },
+    { id: '30R', subtype: 'FreeText', rect: [55, 30, 50, 10] },
+    { id: '31R', subtype: 'Ink' },
+  ];
+  assert.deepEqual(keptAnnotationRects(2, annots, origin), [[50, 10, 55, 30]]);
+  // On page 3 only 5R is replaced, so everything here prints.
+  assert.equal(keptAnnotationRects(3, annots, origin).length, 6);
 });
 
 test('annotated export report text names kept, replaced and skipped marks', () => {

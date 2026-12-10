@@ -62,7 +62,7 @@ function runShortcutAction(action: ShortcutActionId, isTyping: boolean): boolean
     case 'popupInCite':
       openPopupInCiteModal(state.docs, state.cslStyle, (formatted, keys) => {
         insertCitationIntoManuscriptAndWord(formatted, keys);
-      }, shell.getDocExtra);
+      }, shell.getDocExtra, getActiveKeymap().popupInCite?.[0] ?? '');
       return true;
     case 'sniffer':
       if (isTyping) return false;

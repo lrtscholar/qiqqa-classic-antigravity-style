@@ -2,6 +2,7 @@
 
 import { saveWordDocToStorage, setToast, state } from './app_state';
 import { isTauriRuntime } from './bridge';
+import { chordLabel } from './ui_customization';
 import { shell } from './app_shell';
 import { persistCanvasToVault } from './main_notes_views';
 import { refreshRustCslBibliography } from './main_publish_view';
@@ -109,7 +110,8 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
     onOpenPopupInCite: () =>
       openPopupInCiteModal(state.docs, state.cslStyle, (formatted, keys) =>
         shell.insertCitationIntoManuscriptAndWord(formatted, keys),
-        shell.getDocExtra
+        shell.getDocExtra,
+        chordLabel('popupInCite')
       ),
     onOpenDocTab: (docId, page) => shell.openDocInReader(docId, page),
     onMutateDoc: (doc, addTags) => void shell.persistDocMutation(doc, addTags),

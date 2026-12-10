@@ -180,7 +180,15 @@ pub(crate) fn install_cite_bridge(handle: tauri::AppHandle) {
         if let Ok(mut p) = b.pending.lock() {
             p.insert(id, tx);
         }
-        let (queued, shown) = if matches!(req, CiteRequest::Cayw { .. }) {
+        // `selected=1` answers from the library's selection without a picker: no focus change,
+        // and the export time limit.
+        let (queued, shown) = if matches!(
+            req,
+            CiteRequest::Cayw {
+                selected: false,
+                ..
+            }
+        ) {
             if let Some(w) = handle.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.show();

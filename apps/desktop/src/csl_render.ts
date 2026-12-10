@@ -137,12 +137,13 @@ export async function renderCitations(job: RenderJob, styles: InstalledStyle[], 
 
 /**
  * Rendered pieces as HTML for the clipboard and drag-and-drop. Word processors paste without the
- * app's stylesheet, so small caps get an inline font-variant (this markup is never put into the
- * app's own DOM, so the CSP does not apply to it).
+ * app's stylesheet, so small caps get an inline font-variant and roman text inside italics an
+ * inline font-style (this markup is never put into the app's own DOM, so the CSP does not apply to it).
  */
 export function clipboardHtml(pieces: RenderedPiece[]): string {
   const markup = html`${pieces.map((p) => html`<div class="csl-entry">${rawHtml(p.html)}</div>`)}`.toString();
-  return markup.replace(/<span class="csl-sc">/g, '<span class="csl-sc" style="font-variant:small-caps">');
+  const inline: Record<string, string> = { 'csl-sc': 'font-variant:small-caps', 'csl-roman': 'font-style:normal' };
+  return markup.replace(/<span class="(csl-sc|csl-roman)">/g, (_m, cls: string) => html`<span class="${cls}" style="${inline[cls]}">`.toString());
 }
 
 /** A standalone HTML document for saving a bibliography (renderer output is already escaped). */
@@ -151,7 +152,7 @@ export function bibliographyHtmlDocument(title: string, pieces: RenderedPiece[],
   return html`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>${title}</title>
 <style>body{font-family:Georgia,'Times New Roman',serif;font-size:12pt;line-height:1.6;max-width:46em;margin:2em auto;}
-.csl-entry{margin:0 0 .6em;${indent}} .csl-sc{font-variant:small-caps;}</style></head>
+.csl-entry{margin:0 0 .6em;${indent}} .csl-sc{font-variant:small-caps;} .csl-roman{font-style:normal;}</style></head>
 <body>
 ${pieces.map((p) => html`<div class="csl-entry">${rawHtml(p.html)}</div>
 `)}
@@ -163,7 +164,8 @@ ${pieces.map((p) => html`<div class="csl-entry">${rawHtml(p.html)}</div>
 export function bibliographyRtf(pieces: RenderedPiece[], hangingIndent: boolean): string {
   const rtfText = (html: string) => {
     let out = '';
-    const spans: boolean[] = [];
+    // Closing tags carry no class, so remember what each open span was.
+    const spans: Array<'sc' | 'roman' | ''> = [];
     const re = /<(\/?)(i|em|b|strong|u|sup|sub|span|div|a)\b[^>]*>|([^<]+)/g;
     for (const m of html.matchAll(re)) {
       if (m[3] !== undefined) {
@@ -186,10 +188,11 @@ export function bibliographyRtf(pieces: RenderedPiece[], hangingIndent: boolean)
       const on: Record<string, string> = { i: '\\i ', em: '\\i ', b: '\\b ', strong: '\\b ', u: '\\ul ', sup: '\\super ', sub: '\\sub ' };
       const off: Record<string, string> = { i: '\\i0 ', em: '\\i0 ', b: '\\b0 ', strong: '\\b0 ', u: '\\ulnone ', sup: '\\nosupersub ', sub: '\\nosupersub ' };
       if (tag === 'span') {
-        // Closing tags carry no class, so remember which open spans were small caps.
-        const smallCaps = close ? !!spans.pop() : /csl-sc/.test(m[0]);
-        if (!close) spans.push(smallCaps);
-        if (smallCaps) out += close ? '\\scaps0 ' : '\\scaps ';
+        const kind = close ? spans.pop() ?? '' : /csl-sc/.test(m[0]) ? 'sc' : /csl-roman/.test(m[0]) ? 'roman' : '';
+        if (!close) spans.push(kind);
+        if (kind === 'sc') out += close ? '\\scaps0 ' : '\\scaps ';
+        // Roman text inside italics: italics off, and back on after it.
+        if (kind === 'roman') out += close ? '\\i ' : '\\i0 ';
       }
       else if (close && off[tag]) out += off[tag];
       else if (!close && on[tag]) out += on[tag];

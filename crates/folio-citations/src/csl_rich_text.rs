@@ -16,6 +16,9 @@ const MARKS: [(char, char, &str, &str); 5] = [
     ('\u{E006}', '\u{E007}', "<sub>", "</sub>"),
     ('\u{E008}', '\u{E009}', "<span class=\"csl-sc\">", "</span>"),
 ];
+/// Italic text inside italic text is set roman (the window adds an inline style when copying).
+const ROMAN_OPEN: &str = "<span class=\"csl-roman\">";
+const ROMAN_CLOSE: &str = "</span>";
 const NOCASE_CLOSE: char = '\u{E0FF}';
 const NOCASE_FIRST: u32 = 0xE100;
 const NOCASE_LAST: u32 = 0xEFFF;
@@ -217,14 +220,34 @@ impl RichText {
             }
         }
         let mut out = String::with_capacity(restored.len() + 16);
-        for c in restored.chars() {
-            if let Some(m) = MARKS.iter().find(|m| m.0 == c) {
+        // Italics in a field that the style already sets in italics flip back to roman, as
+        // CSL asks: track the style's own <i> tags (text is escaped, so every tag is ours)
+        // and the italic marks that are open, each recording whether it wrote roman.
+        let mut style_italic = 0usize;
+        let mut italic_marks: Vec<bool> = Vec::new();
+        let mut rest = restored.as_str();
+        while let Some(c) = rest.chars().next() {
+            if rest.starts_with("<i>") {
+                style_italic += 1;
+            } else if rest.starts_with("</i>") {
+                style_italic = style_italic.saturating_sub(1);
+            }
+            let italic_now = italic_marks.last().map_or(style_italic > 0, |roman| !roman);
+            if c == MARKS[0].0 {
+                let roman = italic_now;
+                out.push_str(if roman { ROMAN_OPEN } else { MARKS[0].2 });
+                italic_marks.push(roman);
+            } else if c == MARKS[0].1 {
+                let roman = italic_marks.pop().unwrap_or(false);
+                out.push_str(if roman { ROMAN_CLOSE } else { MARKS[0].3 });
+            } else if let Some(m) = MARKS.iter().find(|m| m.0 == c) {
                 out.push_str(m.2);
             } else if let Some(m) = MARKS.iter().find(|m| m.1 == c) {
                 out.push_str(m.3);
             } else if !is_mark(c) {
                 out.push(c);
             }
+            rest = &rest[c.len_utf8()..];
         }
         out
     }
@@ -270,6 +293,22 @@ mod tests {
         assert_eq!(
             r.decode_html(&sc, esc),
             "<span class=\"csl-sc\">Small</span> caps"
+        );
+    }
+
+    #[test]
+    fn italics_inside_italics_turn_roman() {
+        let mut r = RichText::default();
+        let e = r.encode("Studies of <i>E. coli</i> growth");
+        let styled = format!("<i>{e}</i> and {e}");
+        assert_eq!(
+            r.decode_html(&styled, esc),
+            "<i>Studies of <span class=\"csl-roman\">E. coli</span> growth</i> and Studies of <i>E. coli</i> growth"
+        );
+        let nested = r.encode("<i>a <i>b</i> c</i>");
+        assert_eq!(
+            r.decode_html(&nested, esc),
+            "<i>a <span class=\"csl-roman\">b</span> c</i>"
         );
     }
 
