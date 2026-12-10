@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import {
   loadAutoExports,
+  readConnectorCitationSource,
   readNativeCitationExportSource,
   runAutoExport,
   saveAutoExports,
@@ -9,6 +10,9 @@ import {
 } from '../../src/auto_export.ts';
 import { parseAutoExports, type AutoExportLibrary } from '../../src/auto_export_core.ts';
 import { exportDocs, type DocWithExtra } from '../../src/csl_items_core.ts';
+import { docsForPicks, pullExportUrl } from '../../src/cayw_core.ts';
+import { renderedCaywAnswer } from '../../src/cayw_answer.ts';
+import { caywPickFor, searchDocsForCayw } from '../../src/cayw_picker.ts';
 
 function desktop(t: TestContext, invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown>): void {
   const storage = new Map<string, string>();
@@ -82,7 +86,8 @@ test('the native export source uses all rows, same-library membership and the re
     document: {
       id: `paper-${i}`, library_id: 'A', doc_kind: 'vanilla', content_blake3: null,
       page_or_spine_cnt: 1, title: `Paper ${i}`, authors_display: '', year: null,
-      venue: '', doi: null, arxiv_id: null, citekey: i === 502 ? null : `p${i}`, abstract_text: '',       reading_stage: 'Unread', rating: 0, is_favourite: false,
+      venue: '', doi: null, arxiv_id: null, citekey: i === 502 ? null : `p${i}`, abstract_text: '',
+      reading_stage: 'Unread', rating: 0, is_favourite: false,
     },
     tags: i === 502 ? [['thesis', 'manual', 1]] : [],
   }));
@@ -97,6 +102,13 @@ test('the native export source uses all rows, same-library membership and the re
   };
   let response: unknown = snapshot;
   desktop(t, async (cmd, args) => {
+    if (cmd === 'csl_store_list') return [];
+    if (cmd === 'render_csl_items') {
+      const request = args.request as { items: { id: string; title: string }[]; clusters: { id: string }[][] };
+      assert.deepEqual(request.items.map(({ id, title }) => ({ id, title })), [{ id: 'paper-502', title: 'Paper 502' }]);
+      assert.deepEqual(request.clusters, [[{ id: 'paper-502' }]]);
+      return { citations: [{ text: '(Paper 502)', html: '(Paper 502)' }], bibliography: [], hangingIndent: false, missingIds: [] };
+    }
     assert.equal(cmd, 'read_citation_export_snapshot');
     assert.deepEqual(args, { libraryId: 'A' });
     return response;
@@ -114,6 +126,22 @@ test('the native export source uses all rows, same-library membership and the re
   assert.equal(older.authors_display, '');
   assert.equal(JSON.parse(exportDocs([{ doc: older, extra: null }], 'csljson'))[0].id, 'paper-502');
 
+  // A picker that started in A and a pull URL built for A retain that library after a switch.
+  let active = first.id;
+  const fromOpenLibrary = (id: string) => (id === active ? source : null);
+  const pendingPicker = readConnectorCitationSource(active, fromOpenLibrary);
+  const pull = new URL(pullExportUrl({ kind: 'library' }, 'csljson', null, active));
+  active = second.id;
+  const picker = await pendingPicker;
+  const docs = searchDocsForCayw(picker.docs, 'Paper 502');
+  assert.equal(docs.length, 1);
+  const picks = docs.map(caywPickFor);
+  const items = docsForPicks(picker.docs, picks).map((doc) => ({ doc, extra: null }));
+  assert.equal((await renderedCaywAnswer(items, picks, 'formatted-citation', {})).body, '(Paper 502)');
+  assert.equal(JSON.parse((await renderedCaywAnswer(items, picks, 'json', {})).body)[0].id, 'paper-502');
+  assert.equal((await readConnectorCitationSource(pull.searchParams.get('library')!, fromOpenLibrary)).docs.length, 503);
+
   response = { ...snapshot, library_id: 'B' };
   await assert.rejects(readNativeCitationExportSource('A'), /different library/);
+  await assert.rejects(readConnectorCitationSource('sample', fromOpenLibrary), /open the named library/i);
 });

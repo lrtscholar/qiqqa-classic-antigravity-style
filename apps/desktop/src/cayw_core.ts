@@ -192,8 +192,9 @@ export type PullScope = { kind: 'library' } | { kind: 'collection'; id: string; 
  * client that sends the X-Folio-Token header; with it, for tools that can only fetch a URL
  * (biber's `location=remote`), which puts the token in the file.
  */
-export function pullExportUrl(scope: PullScope, format: string, token?: string | null): string {
+export function pullExportUrl(scope: PullScope, format: string, token?: string | null, library?: string): string {
   const q = new URLSearchParams({ format });
+  if (library) q.set('library', library);
   if (scope.kind === 'collection' || scope.kind === 'smart') q.set('collection', scope.id);
   if (scope.kind === 'collection' && scope.subcollections) q.set('subcollections', '1');
   if (scope.kind === 'tag') q.set('tag', scope.tag);
@@ -202,19 +203,19 @@ export function pullExportUrl(scope: PullScope, format: string, token?: string |
 }
 
 /** A curl command for a pull URL that reads the token from an environment variable, so the command can be shared or committed. */
-export function pullCurlCommand(scope: PullScope, format: string, outFile: string): string {
-  return `curl -sf -H "X-Folio-Token: $FOLIO_TOKEN" "${pullExportUrl(scope, format)}" -o ${/^[\w.\/-]+$/.test(outFile) ? outFile : `'${outFile.replace(/'/g, '')}'`}`;
+export function pullCurlCommand(scope: PullScope, format: string, outFile: string, library?: string): string {
+  return `curl -sf -H "X-Folio-Token: $FOLIO_TOKEN" "${pullExportUrl(scope, format, null, library)}" -o ${/^[\w.\/-]+$/.test(outFile) ? outFile : `'${outFile.replace(/'/g, '')}'`}`;
 }
 
 /** Ready-to-copy curl lines for the Settings help text. */
-export function caywCurlExamples(token: string): string[] {
+export function caywCurlExamples(token: string, library?: string): string[] {
   const t = token || '<token>';
   return [
     `curl -s -H "X-Folio-Token: ${t}" "http://127.0.0.1:23119/folio/cayw?format=pandoc"`,
     `curl -s "http://127.0.0.1:23119/folio/cayw?format=biblatex&token=${t}"`,
-    `curl -s -H "X-Folio-Token: ${t}" "http://127.0.0.1:23119/folio/export?format=bibtex" -o library.bib`,
-    `curl -s -H "X-Folio-Token: ${t}" "http://127.0.0.1:23119/folio/export?format=csljson&collection=Thesis" -o thesis.json`,
-    `curl -s -H "X-Folio-Token: ${t}" "http://127.0.0.1:23119/folio/export?format=biblatex&collection=Thesis&subcollections=1" -o thesis.bib`,
+    `curl -s -H "X-Folio-Token: ${t}" "${pullExportUrl({ kind: 'library' }, 'bibtex', null, library)}" -o library.bib`,
+    `curl -s -H "X-Folio-Token: ${t}" "${pullExportUrl({ kind: 'collection', id: 'Thesis', subcollections: false }, 'csljson', null, library)}" -o thesis.json`,
+    `curl -s -H "X-Folio-Token: ${t}" "${pullExportUrl({ kind: 'collection', id: 'Thesis', subcollections: true }, 'biblatex', null, library)}" -o thesis.bib`,
   ];
 }
 

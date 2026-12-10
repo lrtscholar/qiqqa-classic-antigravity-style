@@ -1,7 +1,7 @@
 //! Pull export and cite-as-you-write (CAYW) routes on the local connector (`127.0.0.1:23119`).
 //!
 //! ```text
-//! GET /folio/export?format=bibtex|biblatex|csljson|ris[&collection=<collection id, name or Parent/Child path, or smart collection id or name>][&subcollections=1][&tag=<tag>]
+//! GET /folio/export?format=bibtex|biblatex|csljson|ris[&library=vault:<id>|sample][&collection=<collection id, name or Parent/Child path, or smart collection id or name>][&subcollections=1][&tag=<tag>]
 //! GET /folio/cayw?format=pandoc|latex|biblatex|natbib|typst|mmd|scannable-cite|formatted-citation|formatted-bibliography|json[&brackets=1][&command=citep][&probe=1][&clipboard=1][&selected=1][&style=<installed CSL style key or id>][&html=1]
 //! ```
 //!
@@ -83,6 +83,9 @@ pub enum CiteRequest {
     #[serde(rename_all = "camelCase")]
     Export {
         format: CiteExportFormat,
+        /// Stable `vault:<id>` or `sample` choice. Older URLs use the active library.
+        #[serde(default)]
+        library: Option<String>,
         /// Collection id, name or `Parent/Child` path, or a smart collection id or name;
         /// `None` exports the whole library.
         collection: Option<String>,
@@ -294,8 +297,30 @@ pub fn parse_cite_route(
                 format!("Unknown format \"{fmt}\": use bibtex, biblatex, csljson or ris"),
             )));
         };
+        let mut libraries = pairs.iter().filter(|(key, _)| key == "library");
+        let library = if let Some((_, value)) = libraries.next() {
+            let value = value.trim();
+            let valid = value == "sample"
+                || value.strip_prefix("vault:").is_some_and(|id| {
+                    !id.is_empty()
+                        && id.len() <= 128
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+                });
+            if !valid || libraries.next().is_some() {
+                return Some(Err((
+                    "400 Bad Request",
+                    "Use a single library value: vault:<id> or sample".into(),
+                )));
+            }
+            Some(value.to_string())
+        } else {
+            None
+        };
         return Some(Ok(CiteRoute::Request(CiteRequest::Export {
             format,
+            library,
             collection: param(&pairs, "collection").map(str::to_string),
             subcollections: flag(&pairs, "subcollections", false),
             tag: param(&pairs, "tag").map(str::to_string),
@@ -522,6 +547,7 @@ mod tests {
         assert_eq!(
             parse_cite_route("GET", "/folio/export?format=csljson&collection=My%20Thesis"),
             Some(Ok(CiteRoute::Request(CiteRequest::Export {
+                library: None,
                 format: CiteExportFormat::Csljson,
                 collection: Some("My Thesis".into()),
                 subcollections: false,
@@ -531,6 +557,7 @@ mod tests {
         assert_eq!(
             parse_cite_route("GET", "/folio/export/"),
             Some(Ok(CiteRoute::Request(CiteRequest::Export {
+                library: None,
                 format: CiteExportFormat::Bibtex,
                 collection: None,
                 subcollections: false,
@@ -618,6 +645,38 @@ mod tests {
     }
 
     #[test]
+    fn parses_pinned_export_libraries_without_falling_back_on_bad_values() {
+        assert_eq!(
+            parse_cite_route(
+                "GET",
+                "/folio/export?format=ris&library=vault%3Alibrary-A&tag=review"
+            ),
+            Some(Ok(CiteRoute::Request(CiteRequest::Export {
+                format: CiteExportFormat::Ris,
+                library: Some("vault:library-A".into()),
+                collection: None,
+                subcollections: false,
+                tag: Some("review".into()),
+            })))
+        );
+        assert!(matches!(
+            parse_cite_route("GET", "/folio/export?library=sample"),
+            Some(Ok(CiteRoute::Request(CiteRequest::Export { library: Some(library), .. }))) if library == "sample"
+        ));
+        for query in [
+            "library=",
+            "library=unknown",
+            "library=vault:",
+            "library=vault:A&library=vault:B",
+        ] {
+            assert!(matches!(
+                parse_cite_route("GET", &format!("/folio/export?{query}")),
+                Some(Err(("400 Bad Request", _)))
+            ));
+        }
+    }
+
+    #[test]
     fn parses_subcollections_flag() {
         assert_eq!(
             parse_cite_route(
@@ -625,6 +684,7 @@ mod tests {
                 "/folio/export?collection=Thesis%2FCh%202&subcollections=1"
             ),
             Some(Ok(CiteRoute::Request(CiteRequest::Export {
+                library: None,
                 format: CiteExportFormat::Bibtex,
                 collection: Some("Thesis/Ch 2".into()),
                 subcollections: true,
