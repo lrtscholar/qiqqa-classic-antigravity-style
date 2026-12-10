@@ -14,6 +14,8 @@ import { addToBrowserTrash, autoEmptyCutoff, browserTrashDocs, loadNativeTrash, 
 import { askConfirm, type LibraryModelActions } from './library_tree_ui';
 import { checkRetractions, weeklyCheckDue } from './retraction_check';
 import { saveBrowserLibraryNow } from './browser_library';
+import { purgeBrowserAttachmentsOf } from './attachments_core';
+import { syncAttachmentIndex } from './main_attachments';
 
 const native = () => isTauriRuntime() && state.usingNativeVaultDocs;
 
@@ -33,6 +35,7 @@ export async function syncLibraryModel(): Promise<void> {
   if (want.kind === 'native') await loadNativeTrash(want.libraryId);
   await autoEmptyTrash();
   void weeklyRetractionCheck();
+  void syncAttachmentIndex();
   shell.renderWorkspace();
 }
 
@@ -111,9 +114,13 @@ async function purgeDocs(ids: string[], quiet = false): Promise<number> {
       if (r.ok && r.value) n += 1;
     }
     await loadNativeTrash(state.activeLibraryId);
+    // The engine deleted the items' files with them; refresh the attachment columns.
+    if (n) void syncAttachmentIndex();
   } else {
     n = takeFromBrowserTrash(ids).length;
     forgetDocsLocally(ids);
+    // The items' extra files go with them (the PDF goes with the record itself).
+    for (const id of ids) await purgeBrowserAttachmentsOf(id);
     for (const id of ids) delete state.docExtras[id];
     shell.saveDocExtrasToStorage();
     if (!isTauriRuntime()) await saveBrowserLibraryNow();
@@ -125,7 +132,7 @@ async function purgeDocs(ids: string[], quiet = false): Promise<number> {
 
 async function emptyTrash(): Promise<void> {
   const docs = trashEntries(native());
-  if (!(await askConfirm('Empty the trash?', `${docs.length} paper${docs.length === 1 ? '' : 's'} and every trashed collection are removed for good. This cannot be undone.`, 'Empty trash'))) return;
+  if (!(await askConfirm('Empty the trash?', `${docs.length} paper${docs.length === 1 ? '' : 's'} and every trashed collection are removed for good, with the papers' stored files and removed attachments (files another item still uses are kept; linked files on disk are never deleted). This cannot be undone.`, 'Empty trash'))) return;
   await emptyTrashOlderThan(null, false);
 }
 

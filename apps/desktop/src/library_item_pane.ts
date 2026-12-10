@@ -29,6 +29,7 @@ import type { DocExtraUserMeta } from './qiqqa_doc_extra';
 import { describeNotice, retractionRecord, statusOf } from './retraction_check';
 import { openAddToCollectionDialog, type LibraryModelActions } from './library_tree_ui';
 import { openStudioModal } from './ui_modal';
+import { mountAttachmentsSection } from './attachments_ui';
 
 export function mountItemPaneExtras(host: HTMLElement, o: {
   doc: DocRecord;
@@ -69,6 +70,7 @@ export function mountItemPaneExtras(host: HTMLElement, o: {
           ${fieldText(item, 'note') ? html`<dt>Extra</dt><dd class="lm-pre">${fieldText(item, 'note')}</dd>` : ''}
         </dl>
       </section>
+      <div id="lm-attachments-host"></div>
       <section class="lm-pane-sec" aria-label="Collections">
         <div class="lm-pane-head"><span class="lm-pane-title">Collections (${cols.length})</span>
           <button type="button" class="aug-small-btn" id="lm-add-to-col">Add to collection…</button></div>
@@ -85,6 +87,8 @@ export function mountItemPaneExtras(host: HTMLElement, o: {
         </ul>
       </section>
     </div>`);
+  const attHost = host.querySelector<HTMLElement>('#lm-attachments-host');
+  if (attHost) mountAttachmentsSection(attHost, doc);
   host.querySelectorAll<HTMLButtonElement>('[data-lm-notice]').forEach((b) => b.addEventListener('click', () => void openExternal(doiUrl(b.dataset.lmNotice!))));
   host.querySelector('#lm-edit-item')?.addEventListener('click', () => openItemEditor(doc, item, (next) => act.saveItem(doc, next)));
   host.querySelector('#lm-add-to-col')?.addEventListener('click', () => openAddToCollectionDialog([doc], act));

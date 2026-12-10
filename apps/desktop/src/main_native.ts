@@ -19,6 +19,7 @@ import { syncKnowledgeMirrors } from './main_knowledge_sync';
 import { rebaselineResearchGraph } from './research_bus';
 import { importBibliographyFiles, isBibliographyFileName } from './library_import';
 import { syncLibraryModel } from './main_library_model';
+import { setupAttachmentListeners } from './main_attachments';
 import { applyStructuredCaptureTarget, setupConnectorReceiver } from './connector_receiver';
 import { normalizeProxyRules } from './connector_proxies';
 
@@ -114,6 +115,7 @@ export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?:
 export async function setupNativeDaemonListeners() {
   if (!isTauriRuntime()) return;
   await setupConnectorReceiver();
+  await setupAttachmentListeners();
   await listenDesktopEvent<{ saved: number; doc_ids: string[]; pdfs_attached?: number; pdfs_refused?: number; target?: unknown }>('folio://capture-received', (cap) => {
     const pdfs = cap.pdfs_attached ? `, ${cap.pdfs_attached} with the PDF` : '';
     const refused = cap.pdfs_refused ? ` ${cap.pdfs_refused} PDF${cap.pdfs_refused === 1 ? ' was' : 's were'} not a usable PDF (often a sign-in page), so only the reference was saved.` : '';

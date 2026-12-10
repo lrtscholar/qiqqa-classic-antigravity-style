@@ -4,6 +4,7 @@
 //! pure-Rust Typst v0.15 SVG/PDF compilation, stylus cadence telemetry, multi-window
 //! Sioyek Portals (`WebviewWindowBuilder`), and zero-copy `studio-pdf://` streaming.
 
+mod cmd_attachments;
 mod cmd_collections;
 mod cmd_cite;
 mod cmd_connector;
@@ -267,6 +268,27 @@ pub fn run() {
             cmd_studio::bootstrap_studio_state,
             cmd_studio::bootstrap_library_state,
             cmd_studio::create_library,
+            cmd_attachments::list_doc_attachments,
+            cmd_attachments::get_attachment_index,
+            cmd_attachments::add_attachment_file,
+            cmd_attachments::add_attachment_bytes,
+            cmd_attachments::update_attachment_names,
+            cmd_attachments::set_snapshot_highlights,
+            cmd_attachments::trash_attachment,
+            cmd_attachments::restore_attachment,
+            cmd_attachments::purge_attachment,
+            cmd_attachments::relink_attachment,
+            cmd_attachments::find_moved_linked_files,
+            cmd_attachments::convert_linked_to_stored,
+            cmd_attachments::convert_stored_to_linked,
+            cmd_attachments::rename_linked_attachment_file,
+            cmd_attachments::set_attachment_primary,
+            cmd_attachments::read_attachment_base64,
+            cmd_attachments::get_attachment_epub_chapters,
+            cmd_attachments::open_attachment_externally,
+            cmd_attachments::show_attachment_file,
+            cmd_attachments::scan_attachment_integrity,
+            cmd_attachments::remove_orphan_blobs,
             cmd_collections::get_library_model_state,
             cmd_collections::create_collection,
             cmd_collections::rename_collection,

@@ -9,6 +9,7 @@ import './styles/reader_v2.css';
 import './styles/clip_stack.css';
 import './styles/library_v2.css';
 import './styles/library_model.css';
+import './styles/attachments.css';
 import './styles/theme_skins.css';
 import './styles/inline_extracted.css';
 import './styles/journal_radar.css';

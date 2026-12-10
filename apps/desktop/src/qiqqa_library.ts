@@ -53,6 +53,7 @@ import {
 } from './library_tree_ui';
 import { mountTrashView } from './library_trash_ui';
 import { mountItemPaneExtras, openRelatePicker, openTagColorDialog } from './library_item_pane';
+import { attachmentMenuItems } from './attachments_ui';
 import { openItemEditor } from './item_editor_ui';
 import { itemOf } from './csl_item';
 import { removeDocsFromCollection, getCollection } from './library_collections';
@@ -597,6 +598,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         { label: `Relate to…${many}`, onClick: () => openRelatePicker(targets, ctx.allDocs, lm) },
         { label: 'Edit item data…', onClick: () => openItemEditor(doc, itemOf(doc, ctx.getExtra(doc)), (next) => lm.saveItem(doc, next)) },
         { label: `Check for retractions${many}`, onClick: () => void lm.checkRetractions(targets) },
+        ...attachmentMenuItems(targets),
       ]);
     });
 

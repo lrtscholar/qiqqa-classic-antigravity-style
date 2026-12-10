@@ -7,6 +7,7 @@ import type { DocRecord } from './bridge';
 import { fieldText, itemDateSortKey, itemOf, itemTypeLabel, type CslItem } from './csl_item';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
 import { retractionStatus } from './retraction_check';
+import { attachmentBytes, attachmentCount, formatBytes } from './attachments_core';
 
 export type ItemColumnId =
   | 'itemtype'
@@ -27,7 +28,9 @@ export type ItemColumnId =
   | 'accessed'
   | 'annotations'
   | 'retracted'
-  | 'lastread';
+  | 'lastread'
+  | 'attcount'
+  | 'attsize';
 
 export const ITEM_COLUMNS: { id: ItemColumnId; label: string }[] = [
   { id: 'itemtype', label: 'Item type' },
@@ -49,6 +52,8 @@ export const ITEM_COLUMNS: { id: ItemColumnId; label: string }[] = [
   { id: 'annotations', label: 'Annotations' },
   { id: 'retracted', label: 'Retracted' },
   { id: 'lastread', label: 'Last read' },
+  { id: 'attcount', label: 'Files' },
+  { id: 'attsize', label: 'Files size' },
 ];
 
 export const ITEM_COLUMN_IDS = new Set<string>(ITEM_COLUMNS.map((c) => c.id));
@@ -112,6 +117,12 @@ export function itemColumnText(id: ItemColumnId, d: DocRecord, ex: DocExtraUserM
     }
     case 'lastread':
       return ex.dateLastRead || '';
+    case 'attcount': {
+      const n = attachmentCount(d);
+      return n ? String(n) : '';
+    }
+    case 'attsize':
+      return formatBytes(attachmentBytes(d));
     default:
       return '';
   }
@@ -136,6 +147,10 @@ export function itemColumnSortKey(id: ItemColumnId, d: DocRecord, ex: DocExtraUs
     }
     case 'attachment':
       return d.doc_kind === 'vanilla' ? 0 : 1;
+    case 'attcount':
+      return attachmentCount(d);
+    case 'attsize':
+      return attachmentBytes(d);
     default:
       return itemColumnText(id, d, ex);
   }

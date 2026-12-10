@@ -24,6 +24,8 @@ const DEVICE_LOCAL_KEYS = new Set<string>([
   'folio_scholarly_api_v1',
   // Auto-exports hold file paths on this computer.
   'folio_auto_exports_v1',
+  // The linked attachment base directory is a folder on this computer.
+  'folio_attachment_base_dir_v1',
 ]);
 
 export interface SuiteRegistryEntry {
@@ -45,6 +47,8 @@ export const SUITE_REGISTRY: SuiteRegistryEntry[] = [
   { key: 'folio_library_collections_v1', label: 'Collections, filed papers and related items (browser library)', group: 'Library & Reader' },
   { key: 'folio_library_model_prefs_v1', label: 'Collections pane, trash auto-empty and retraction check settings', group: 'Library & Reader' },
   { key: 'folio_tag_colors_v1', label: 'Tag colours (keys 1–9)', group: 'Library & Reader' },
+  { key: 'folio_file_rename_v1', label: 'File-name template for attachments', group: 'Library & Reader' },
+  { key: 'folio_fulltext_resolvers_v1', label: 'Find full text: custom resolvers', group: 'Library & Reader' },
   { key: 'folio_retractions_v1', label: 'Retraction check results (Crossref / Retraction Watch)', group: 'Library & Reader' },
   { key: 'folio_knowledge_suites_v1', label: 'Obsidian vault, Dataview, JSONCanvas, Notion DBs & Anki decks', group: 'Knowledge Suites' },
   { key: 'folio_synthesis_matrix_v7', label: 'Literature Synthesis Matrix', group: 'Knowledge Suites' },

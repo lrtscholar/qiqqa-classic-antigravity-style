@@ -100,6 +100,8 @@ export interface DocExtraUserMeta {
   userOutline?: UserOutlineEntry[];
   /** Keys (`page:ref`) of annotations already imported from the PDF file, so a second import adds nothing twice. */
   importedPdfAnnots?: string[];
+  /** Name of the primary file (used when it is opened in another app or exported); see rename_template.ts. */
+  primaryFileName?: string;
 }
 
 export function ensureDocExtraNormalized(ex: DocExtraUserMeta): DocExtraUserMeta {
