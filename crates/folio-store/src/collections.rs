@@ -188,6 +188,58 @@ impl StudioStore {
     }
 }
 
+impl StudioStore {
+    /// Applies one library-organisation op (collections, membership, relations, purges) with
+    /// its HLC. Used both for this device's own changes and for ops replayed from other devices,
+    /// so both paths resolve conflicts the same way. Other ops are ignored.
+    pub fn apply_library_model_op(
+        &self,
+        payload: &folio_model::OpPayload,
+        hlc: &str,
+    ) -> Result<()> {
+        use folio_model::OpPayload as P;
+        match payload {
+            P::UpsertCollection(c) => {
+                self.apply_collection_upsert(c, hlc)?;
+            }
+            P::SetCollectionMembership {
+                collection_id,
+                doc_id,
+                present,
+            } => {
+                self.apply_collection_membership(collection_id, doc_id, *present, hlc)?;
+            }
+            P::SetItemRelation {
+                doc_a,
+                doc_b,
+                present,
+            } => {
+                self.apply_item_relation(doc_a, doc_b, *present, hlc)?;
+            }
+            P::PurgeDocument { doc_id } => {
+                // Only a document that is in the trash here is purged: a restore made on this
+                // device after the other device emptied its trash keeps the record.
+                let trashed = self
+                    .get_document(doc_id)?
+                    .is_some_and(|d| d.deleted_hlc.is_some());
+                if trashed {
+                    self.purge_document(doc_id)?;
+                }
+            }
+            P::PurgeCollection { collection_id } => {
+                let trashed = self
+                    .get_collection(collection_id)?
+                    .is_some_and(|c| c.deleted_hlc.is_some());
+                if trashed {
+                    self.purge_collection(collection_id)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,57 +312,5 @@ mod tests {
         assert!(s.list_item_relations("lib").unwrap().is_empty());
         assert!(s.purge_collection(&c.id).unwrap());
         assert!(s.list_collections("lib").unwrap().is_empty());
-    }
-}
-
-impl StudioStore {
-    /// Applies one library-organisation op (collections, membership, relations, purges) with
-    /// its HLC. Used both for this device's own changes and for ops replayed from other devices,
-    /// so both paths resolve conflicts the same way. Other ops are ignored.
-    pub fn apply_library_model_op(
-        &self,
-        payload: &folio_model::OpPayload,
-        hlc: &str,
-    ) -> Result<()> {
-        use folio_model::OpPayload as P;
-        match payload {
-            P::UpsertCollection(c) => {
-                self.apply_collection_upsert(c, hlc)?;
-            }
-            P::SetCollectionMembership {
-                collection_id,
-                doc_id,
-                present,
-            } => {
-                self.apply_collection_membership(collection_id, doc_id, *present, hlc)?;
-            }
-            P::SetItemRelation {
-                doc_a,
-                doc_b,
-                present,
-            } => {
-                self.apply_item_relation(doc_a, doc_b, *present, hlc)?;
-            }
-            P::PurgeDocument { doc_id } => {
-                // Only a document that is in the trash here is purged: a restore made on this
-                // device after the other device emptied its trash keeps the record.
-                if self
-                    .get_document(doc_id)?
-                    .is_some_and(|d| d.deleted_hlc.is_some())
-                {
-                    self.purge_document(doc_id)?;
-                }
-            }
-            P::PurgeCollection { collection_id } => {
-                if self
-                    .get_collection(collection_id)?
-                    .is_some_and(|c| c.deleted_hlc.is_some())
-                {
-                    self.purge_collection(collection_id)?;
-                }
-            }
-            _ => {}
-        }
-        Ok(())
     }
 }
