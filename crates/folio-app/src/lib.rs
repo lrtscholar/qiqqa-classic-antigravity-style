@@ -560,6 +560,7 @@ pub struct StudioBootstrapPayload {
     pub libraries: Vec<Library>,
     pub active_library_id: String,
     pub default_notebook_id: String,
+    pub document_count: u64,
     pub documents: Vec<HydratedDocSummary>,
     pub notes: Vec<Note>,
     pub canvases: Vec<CanvasRecord>,

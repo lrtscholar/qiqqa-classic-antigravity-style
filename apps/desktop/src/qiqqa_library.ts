@@ -69,6 +69,8 @@ export interface QiqqaLibraryCtx {
   isNovice: boolean;
   activeLibrary: LibraryRecord | undefined;
   allDocs: DocRecord[];
+  catalogLoad?: 'loading' | 'ready' | 'error' | null;
+  onRetryCatalog?: () => void;
   selectedDocId: string;
   searchQuery: string;
   filters: LibraryFilterState;
@@ -173,7 +175,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     decorateFullTextRows(host, search.result.hits, ctx.onOpenDocTab);
     mountQuickSearchStatus(host, search.result, ctx.allDocs, { rerender: ctx.onRerender, onToast: ctx.onToast });
   };
-  const rows = applyLibraryFilters(
+  let rows = applyLibraryFilters(
     ctx.allDocs,
     ctx.searchQuery,
     f,
@@ -183,7 +185,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   ).filter((r) => !inScope || inScope(r.doc));
   const advCtx = advancedContext(ctx.getExtra, lm.notesCount);
   const advPred = advancedPredicate(f.advanced, advCtx);
-  if (advPred) rows.splice(0, rows.length, ...rows.filter((r) => advPred(r.doc)));
+  if (advPred) rows = rows.filter(({ doc }) => advPred(doc));
   const filteredDocs = rows.map((r) => r.doc);
   const sel =
     filteredDocs.find((d) => d.id === ctx.selectedDocId) ??
@@ -206,6 +208,8 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     }
   }
 
+  const duplicateIds = lm.duplicateIds();
+  const duplicateCount = ctx.allDocs.filter((doc) => duplicateIds.has(doc.id)).length;
   const missingBibCount = ctx.allDocs.filter((d) => !d.citekey || !d.year).length;
 
   const sideTabs: { id: FilterExplorerTab; label: string }[] = [
@@ -229,7 +233,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   const zotero = isZoteroLayout();
   const zoteroOpts: ZoteroFrameOpts = {
     ctx, f, rows, sel, checkedSet, setScope, lm, filteredDocs,
-    duplicateCount: [...lm.duplicateIds()].filter((id) => ctx.allDocs.some((d) => d.id === id)).length,
+    duplicateCount,
     mountTrash: (host) => mountTrashView(host, lm, setScope),
   };
   if (zotero) {
@@ -281,7 +285,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
             </div>`;
           setHtml(bodyHost, html`
             <div class="lm-left-col">
-              <div class="lm-tree-host" id="lm-tree-host">${renderLibraryTreeHtml({ scope: f.scope, docs: ctx.allDocs, trashCount: ctx.trashCount, duplicateCount: [...lm.duplicateIds()].filter((id) => ctx.allDocs.some((d) => d.id === id)).length, lastRead: lm.lastRead })}</div>
+              <div class="lm-tree-host" id="lm-tree-host">${renderLibraryTreeHtml({ scope: f.scope, docs: ctx.allDocs, trashCount: ctx.trashCount, duplicateCount, lastRead: lm.lastRead })}</div>
               <div class="is-2eda1da side-tabbed-layout">
                 ${stripOnRight ? rawHtml(explorerHtml + stripHtml) : rawHtml(stripHtml + explorerHtml)}
               </div>
@@ -748,11 +752,28 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     })
   );
 
+  if (ctx.catalogLoad === 'loading' || ctx.catalogLoad === 'error') {
+    const center = container.querySelector('#lc-catalog-zone');
+    const banner = document.createElement('div');
+    banner.className = 'q-sample-library-note';
+    setHtml(banner, ctx.catalogLoad === 'loading'
+      ? html`<span role="status">Loading the rest of the library…</span>`
+      : html`<span role="status">The full library could not be loaded. Results may be incomplete.</span>
+          <button class="aug-small-btn" type="button">Retry library load</button>`);
+    banner.querySelector('button')?.addEventListener('click', () => ctx.onRetryCatalog?.());
+    center?.prepend(banner);
+  }
+
   /** Scrolls a row into view; in a windowed table an off-window row is rendered first. */
   function revealRow(id: string) {
     const el = container.querySelector<HTMLElement>(`[data-cat-id="${CSS.escape(id)}"]`);
     if (el) {
       el.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    if (container.querySelector('.q-cat-card-page')) {
+      ctx.onRerender();
+      document.getElementById('lc-catalog-zone')?.focus({ preventScroll: true });
       return;
     }
     if (container.querySelector('table[data-lib-window]')) {
@@ -794,6 +815,15 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     revealRow(nextDoc.id);
   }
   wireTableWindow();
+  container.querySelectorAll<HTMLButtonElement>('[data-lc-card-page]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const doc = filteredDocs[Number(button.dataset.lcCardPage)];
+      if (!doc) return;
+      selectRowInPlace(doc.id);
+      ctx.onRerender();
+      document.getElementById('lc-catalog-zone')?.focus({ preventScroll: true });
+    });
+  });
   wireLibraryParityFeatures({
     container,
     ctx,

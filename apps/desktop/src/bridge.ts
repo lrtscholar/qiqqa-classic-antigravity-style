@@ -347,6 +347,7 @@ export interface NativeBootstrapPayload {
   libraries: LibraryRecord[];
   active_library_id: string;
   default_notebook_id: string;
+  document_count?: number;
   documents: { document: NativeDocumentDto; tags: [string, string, number][] }[];
   notes: NoteRecord[];
   canvases: CanvasBoardRecord[];

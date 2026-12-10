@@ -58,30 +58,77 @@ export async function hydrateFromNativeDesktop(
 
 type NativeDocSummaries = NativeBootstrapPayload['documents'];
 
-function activeDocumentIds(): Set<string> {
-  const ids = new Set([state.selectedDocId]);
-  for (const tab of state.dockLayout.tabs) {
-    if (tab.kind === 'reader' && tab.docId) ids.add(tab.docId);
-  }
-  ids.delete('');
-  return ids;
+/** Preserves reader caches for unchanged files when fresh catalog metadata arrives. */
+function mapCatalog(rows: NativeDocSummaries, previous: Map<string, DocRecord>): DocRecord[] {
+  return rows.map(({ document, tags }) => {
+    const doc = mapNativeDocToRecord(document, tags);
+    const cached = previous.get(doc.id);
+    if (cached && cached.content_blake3 === doc.content_blake3 && cached.doc_kind === doc.doc_kind) {
+      doc.epubChapters = cached.epubChapters;
+      if (cached.portals.length) doc.portals = cached.portals;
+    }
+    return doc;
+  });
 }
 
-/** Checks live selected and open records omitted by the startup page in bounded batches. */
-async function retainedNativeDocuments(boot: NativeBootstrapPayload, isCurrent: () => boolean): Promise<NativeDocSummaries> {
-  const checked = new Set(boot.documents.map(({ document }) => document.id));
-  const retained: NativeDocSummaries = [];
-  while (isCurrent()) {
-    const docIds = [...activeDocumentIds()].filter((id) => !checked.has(id)).slice(0, 200);
-    if (!docIds.length) break;
-    const rows = await invokeDesktop<NativeDocSummaries>('read_library_document_summaries', { libraryId: boot.active_library_id, docIds });
-    const requested = new Set(docIds);
-    for (const row of rows ?? []) {
-      if (row.document.library_id === boot.active_library_id && requested.delete(row.document.id)) retained.push(row);
+function adoptCatalog(docs: DocRecord[], complete: boolean): void {
+  state.docs = docs;
+  if (!complete) return;
+  const live = new Set(docs.map((doc) => doc.id));
+  if (!live.has(state.selectedDocId)) state.selectedDocId = docs[0]?.id ?? '';
+  state.openTabDocIds = state.openTabDocIds.filter((id) => live.has(id));
+  if (!state.openTabDocIds.length && state.selectedDocId) state.openTabDocIds = [state.selectedDocId];
+}
+
+function refreshCatalogView(refreshMissingReader = false): void {
+  const { tabs, activeTabByGroup } = state.dockLayout;
+  const visible = tabs.filter((tab) => activeTabByGroup[tab.location] === tab.id);
+  const missingReader = refreshMissingReader && visible.some((tab) =>
+    tab.kind === 'reader' && !state.docs.some((doc) => doc.id === tab.docId));
+  if (!missingReader && !visible.some((tab) => tab.kind === 'library' || tab.kind === 'start')) return;
+  const search = document.activeElement;
+  const hadSearchFocus = search instanceof HTMLInputElement && search.id === 'lc-quick-search';
+  shell.renderWorkspace();
+  if (hadSearchFocus) {
+    const next = document.querySelector<HTMLInputElement>('#lc-quick-search');
+    if (next) {
+      next.value = search.value;
+      next.focus({ preventScroll: true });
+      if (search.selectionStart !== null && search.selectionEnd !== null) {
+        next.setSelectionRange(search.selectionStart, search.selectionEnd);
+      }
     }
-    for (const id of docIds) checked.add(id);
   }
-  return retained;
+}
+
+async function finishNativeCatalog(libraryId: string, load: number): Promise<void> {
+  const current = () => load === citationHydration && state.activeLibraryId === libraryId;
+  const startupIds = new Set(state.docs.map((doc) => doc.id));
+  let rows: NativeDocSummaries;
+  try {
+    rows = await invokeDesktopOrThrow<NativeDocSummaries>('read_library_catalog', { libraryId });
+    if (!current()) return;
+    if (!Array.isArray(rows) || rows.some(({ document }) => document.library_id !== libraryId)) {
+      throw new Error('The catalog did not match the requested library.');
+    }
+  } catch {
+    if (!current()) return;
+    state.nativeCatalogLoad = 'error';
+    refreshCatalogView();
+    return;
+  }
+  const previous = new Map(state.docs.map((doc) => [doc.id, doc]));
+  // Keep additions and removals made in the window while the desktop read was in flight.
+  const liveRows = rows.filter(({ document }) => !startupIds.has(document.id) || previous.has(document.id));
+  const docs = mapCatalog(liveRows, previous);
+  const seen = new Set(docs.map((doc) => doc.id));
+  for (const doc of previous.values()) {
+    if (!startupIds.has(doc.id) && !seen.has(doc.id)) docs.push(doc);
+  }
+  adoptCatalog(docs, true);
+  state.nativeCatalogLoad = 'ready';
+  rebaselineResearchGraph();
+  refreshCatalogView(true);
 }
 
 async function applyNativeHydration(silent: boolean, targetLibraryId?: string): Promise<boolean> {
@@ -95,6 +142,7 @@ async function applyNativeHydration(silent: boolean, targetLibraryId?: string): 
   if (!isCurrent()) return false;
   if (!boot || (targetLibraryId && boot.active_library_id !== targetLibraryId)) {
     state.citationLibraryLoad = completedCitationLoad;
+    if (state.nativeCatalogLoad === 'loading') void finishNativeCatalog(previousLibraryId, citationLoad);
     if (!silent && targetLibraryId) setToast('Could not open the requested library.');
     return false;
   }
@@ -104,8 +152,7 @@ async function applyNativeHydration(silent: boolean, targetLibraryId?: string): 
   ]);
   if (!isCurrent()) return false;
   const sameNativeLibrary = state.usingNativeVaultDocs && boot.active_library_id === previousLibraryId;
-  const retained = sameNativeLibrary ? await retainedNativeDocuments(boot, isCurrent) : [];
-  if (!isCurrent()) return false;
+  const needsCatalog = (boot.document_count ?? boot.documents.length) > boot.documents.length;
 
   if (boot.libraries && boot.libraries.length > 0) {
     state.libraries = boot.libraries;
@@ -132,22 +179,18 @@ async function applyNativeHydration(silent: boolean, targetLibraryId?: string): 
   if (boot.documents.length || targetLibraryId || state.usingNativeVaultDocs) {
     // An empty native library is distinct from the desktop's startup sample library.
     state.usingNativeVaultDocs = true;
-    const active = activeDocumentIds();
-    const previousDocs = new Map(sameNativeLibrary ? state.docs.map((doc) => [doc.id, doc]) : []);
-    const rows = [...boot.documents, ...retained.filter(({ document }) => active.has(document.id))];
-    state.docs = rows.map(({ document, tags }) => {
-      const doc = mapNativeDocToRecord(document, tags);
-      const previous = previousDocs.get(doc.id);
-      if (previous && previous.content_blake3 === doc.content_blake3 && previous.doc_kind === doc.doc_kind) {
-        doc.epubChapters = previous.epubChapters;
-        if (previous.portals.length) doc.portals = previous.portals;
+    const previous = new Map(sameNativeLibrary ? state.docs.map((doc) => [doc.id, doc]) : []);
+    const docs = mapCatalog(boot.documents, previous);
+    if (sameNativeLibrary && needsCatalog) {
+      const included = new Set(docs.map((doc) => doc.id));
+      for (const doc of previous.values()) {
+        if (!included.has(doc.id)) docs.push(doc);
       }
-      return doc;
-    });
-    const live = new Set(state.docs.map((doc) => doc.id));
-    if (!live.has(state.selectedDocId)) state.selectedDocId = state.docs[0]?.id ?? '';
-    state.openTabDocIds = state.openTabDocIds.filter((id) => live.has(id));
-    if (!state.openTabDocIds.length && state.selectedDocId) state.openTabDocIds = [state.selectedDocId];
+    }
+    adoptCatalog(docs, !sameNativeLibrary || !needsCatalog);
+    state.nativeCatalogLoad = needsCatalog ? 'loading' : 'ready';
+  } else {
+    state.nativeCatalogLoad = null;
   }
 
   // Notes, cards and the Brainstorm board live in the vault and the Anki studio; anything an older
@@ -180,7 +223,7 @@ async function applyNativeHydration(silent: boolean, targetLibraryId?: string): 
 
   if (!silent) {
     setToast(
-      `Vault hydrated (${boot.libraries.length} libraries · ${boot.documents.length} docs · ${boot.due_cards.length} FSRS cards)`
+      `Vault hydrated (${boot.libraries.length} libraries · ${boot.document_count ?? boot.documents.length} docs · ${boot.due_cards.length} FSRS cards)`
     );
   }
   // A hydration can change references beyond the first page shown in the window.
@@ -191,6 +234,7 @@ async function applyNativeHydration(silent: boolean, targetLibraryId?: string): 
   shell.renderApp();
   rebaselineResearchGraph();
   void syncLibraryModel();
+  if (state.nativeCatalogLoad === 'loading') void finishNativeCatalog(boot.active_library_id, citationLoad);
   return true;
 }
 

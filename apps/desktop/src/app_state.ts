@@ -150,6 +150,7 @@ export interface AppState {
   vaultWordCount: number;
   usingNativeVaultDocs: boolean;
   /** Identity of the most recent completed desktop hydration, including its sample fallback. */
+  nativeCatalogLoad: 'loading' | 'ready' | 'error' | null;
   citationLibraryLoad: { libraryId: string; native: boolean } | null;
 
   wordDoc: WordDocumentModelDto;
@@ -298,6 +299,7 @@ export const state: AppState = {
   notesList: [],
   vaultWordCount: 0,
   usingNativeVaultDocs: false,
+  nativeCatalogLoad: null,
   citationLibraryLoad: null,
 
   wordDoc: loadSavedWordDoc(SEED_DOCUMENTS),

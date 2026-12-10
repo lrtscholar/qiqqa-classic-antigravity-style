@@ -12,16 +12,19 @@ pub(crate) fn query_library_page(
 }
 
 #[tauri::command]
-pub(crate) fn read_library_document_summaries(
+pub(crate) async fn read_library_catalog(
     state: State<'_, AppState>,
     library_id: String,
-    doc_ids: Vec<String>,
 ) -> Result<Vec<folio_app::HydratedDocSummary>, String> {
-    let engine = state.engine.lock().map_err(|e| e.to_string())?;
-    let ids: Vec<_> = doc_ids.iter().map(String::as_str).collect();
-    engine
-        .read_library_document_summaries(&library_id, &ids)
-        .map_err(|e| e.to_string())
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let engine = engine.lock().map_err(|e| e.to_string())?;
+        engine
+            .read_library_catalog(&library_id)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

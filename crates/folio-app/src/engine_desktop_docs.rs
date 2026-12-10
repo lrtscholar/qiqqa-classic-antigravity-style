@@ -100,6 +100,35 @@ impl StudioEngine {
         saved
     }
 
+    /// Reads all live library metadata and tags from one SQLite read snapshot.
+    pub fn read_library_catalog(&self, library_id: &str) -> Result<Vec<HydratedDocSummary>> {
+        let transaction = self
+            .store
+            .connection()
+            .unchecked_transaction()
+            .map_err(folio_store::StoreError::from)?;
+        if !self
+            .store
+            .list_libraries()?
+            .iter()
+            .any(|lib| lib.id == library_id)
+        {
+            return Err(AppError::NotFound(format!("library {library_id}")));
+        }
+        let documents = self.store.list_library_documents(library_id)?;
+        let mut tags = self.store.list_library_document_tags(library_id)?;
+        transaction
+            .commit()
+            .map_err(folio_store::StoreError::from)?;
+        Ok(documents
+            .into_iter()
+            .map(|document| {
+                let tags = tags.remove(&document.id).unwrap_or_default();
+                HydratedDocSummary { document, tags }
+            })
+            .collect())
+    }
+
     pub fn citation_export_snapshot(&self, library_id: &str) -> Result<CitationExportSnapshot> {
         // All pages and collection memberships share one read snapshot, even if a
         // background capture or sync writes to the WAL through a separate connection.
@@ -212,6 +241,7 @@ impl StudioEngine {
             libraries,
             active_library_id: lib.id,
             default_notebook_id: nb.id,
+            document_count: page.total_matching,
             documents,
             notes,
             canvases,

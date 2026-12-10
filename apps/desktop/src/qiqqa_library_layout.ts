@@ -13,6 +13,7 @@ import { html, rawHtml } from './html_util';
 import type { LibraryViewPrefs } from './library_view_prefs';
 import { renderLibraryTableHtml, tableWindow } from './library_table_view';
 
+const CARDS_PER_PAGE = 500;
 const SEED_DOC_IDS = new Set(SEED_DOCUMENTS.map((d) => d.id));
 
 /** Writes the library screen frame (toolbar, explorer, stage host) into the container. */
@@ -174,6 +175,17 @@ export function renderLibraryCatalogHtml({
   smartCols: SmartLibraryCollection[];
 }): string {
   const show = Object.fromEntries(view.columns.map((c) => [c, true])) as Partial<Record<LibraryViewPrefs['columns'][number], boolean>>;
+  const cardIndex = rows.findIndex((row) => row.doc.id === sel?.id);
+  const paged = view.mode === 'cards' && rows.length > CARDS_PER_PAGE;
+  const cardStart = paged ? Math.floor(Math.max(0, cardIndex) / CARDS_PER_PAGE) * CARDS_PER_PAGE : 0;
+  const cardEnd = Math.min(cardStart + CARDS_PER_PAGE, rows.length);
+  const cardRows = paged ? rows.slice(cardStart, cardEnd) : rows;
+  const cardPager = paged ? html`
+    <nav class="q-cat-card-page" aria-label="Catalog pages">
+      <button class="aug-small-btn" type="button" data-lc-card-page="${cardStart - CARDS_PER_PAGE}" ${cardStart === 0 ? 'disabled' : ''}>Previous papers</button>
+      <span role="status">Papers ${cardStart + 1}–${cardEnd} of ${rows.length}</span>
+      <button class="aug-small-btn" type="button" data-lc-card-page="${cardEnd}" ${cardEnd === rows.length ? 'disabled' : ''}>Next papers</button>
+    </nav>` : '';
   const centerCatalogHtml = `
         <div class="is-de91287" id="lc-catalog-zone" tabindex="0">
           <!-- Smart Dynamic Collections & Quick Batch Tools Bar -->
@@ -254,10 +266,11 @@ export function renderLibraryCatalogHtml({
               : ''
           }
 
+          ${cardPager}
           <!-- LibraryCatalogControl ListView -->
           <div class="q-catalog-listview q-density-${view.density}" id="lc-listview">
             ${view.mode === 'table' ? renderLibraryTableHtml({ rows, view, selectedId: sel?.id ?? null, checked: checkedSet, sortField: f.sortField, sortAsc: f.sortAsc, getExtra: ctx.getExtra, window: tableWindow(rows.length, rows.findIndex((r) => r.doc.id === sel?.id), f.tableWindow?.total === rows.length ? f.tableWindow.start : null) }) : rawHtml('')}
-            ${view.mode === 'table' ? '' : rows
+            ${view.mode === 'table' ? '' : cardRows
               .map(({ doc: d, score, origIdx }) => {
                 const isSel = sel?.id === d.id;
                 const isChecked = checkedSet.has(d.id);

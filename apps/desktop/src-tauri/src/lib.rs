@@ -347,7 +347,7 @@ pub fn run() {
             cmd_studio::get_stylus_telemetry,
             cmd_ml::get_model_pack_catalog,
             cmd_library::query_library_page,
-            cmd_library::read_library_document_summaries,
+            cmd_library::read_library_catalog,
             cmd_library::ingest_local_files,
             cmd_library::ingest_dropped_bytes,
             cmd_library::create_vanilla_reference,
