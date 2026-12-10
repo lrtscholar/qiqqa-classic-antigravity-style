@@ -29,12 +29,22 @@ import { cancelFullTextSearch } from './fulltext_search';
 // Live SQLite / CAS Multi-Library Hydration & Background Daemon Subscriptions
 // ============================================================================
 
-export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?: string) {
+/** Sets up the requested library; a background refresh may opt out after a library switch. */
+export async function hydrateFromNativeDesktop(
+  silent = false,
+  targetLibraryId?: string,
+  preserveActiveLibrary = false,
+) {
   if (!isTauriRuntime()) return;
   const boot = await invokeDesktop<NativeBootstrapPayload>('bootstrap_library_state', {
     libraryId: targetLibraryId ?? (state.usingNativeVaultDocs ? state.activeLibraryId : null),
   });
-  if (!boot) return;
+  if (!boot || (preserveActiveLibrary && boot.active_library_id !== state.activeLibraryId)) return;
+  const [connectorSettings, proxies] = await Promise.all([
+    invokeDesktop<{ token: string; allowZoteroConnector: boolean }>('get_connector_settings'),
+    invokeDesktop<unknown>('get_connector_proxies'),
+  ]);
+  if (preserveActiveLibrary && boot.active_library_id !== state.activeLibraryId) return;
 
   if (boot.libraries && boot.libraries.length > 0) {
     state.libraries = boot.libraries;
@@ -50,10 +60,8 @@ export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?:
     state.activeInkPage = 0;
   }
   state.watchFolders = boot.watch_folders ?? [];
-  state.connectorSettings =
-    (await invokeDesktop<{ token: string; allowZoteroConnector: boolean }>('get_connector_settings')) ?? state.connectorSettings;
+  state.connectorSettings = connectorSettings ?? state.connectorSettings;
   // Library proxies the browser extension learned (null when the call fails: keep what we had).
-  const proxies = await invokeDesktop<unknown>('get_connector_proxies');
   if (proxies) state.connectorProxies = normalizeProxyRules(proxies);
   state.audioRecordings = boot.audio_recordings ?? [];
   if (boot.model_packs && boot.model_packs.length > 0) {
