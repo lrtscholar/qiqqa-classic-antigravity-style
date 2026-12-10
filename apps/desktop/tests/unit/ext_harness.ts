@@ -8,7 +8,7 @@ import { parseHtml, type MiniDocument } from './ext_mini_dom';
 export const EXT_DIR = join(import.meta.dirname, '..', '..', '..', '..', 'extensions', 'browser-capture');
 
 /** Content-script files in manifest order (without content.js, which needs chrome.*). */
-export const EXT_LIBS = ['lib/core.js', 'lib/records.js', 'lib/proxy.js', 'lib/job.js', 'lib/generic.js', 'adapters/ebsco.js', 'adapters/databases.js', 'adapters/publishers.js'];
+export const EXT_LIBS = ['lib/core.js', 'lib/records.js', 'lib/proxy.js', 'lib/job.js', 'lib/generic.js', 'lib/snapshot.js', 'adapters/ebsco.js', 'adapters/databases.js', 'adapters/publishers.js'];
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type FCApi = any;

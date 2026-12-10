@@ -439,6 +439,21 @@ $('rt-apply').addEventListener('click', async () => {
   const r = await control('retarget', { target: readTarget('rt-') });
   if (r && r.ok) showStatus('Every item in this save now uses these tags, stage and note.');
 });
+$('snapshot-btn').addEventListener('click', async () => {
+  if (!activeTab || activeTab.id == null) return;
+  const btn = $('snapshot-btn');
+  btn.disabled = true;
+  showStatus('Saving a snapshot of this page…');
+  const r = await chrome.runtime.sendMessage({ type: 'FOLIO_SAVE_SNAPSHOT', tabId: activeTab.id }).catch((err) => ({ error: `Not saved: ${err.message}` }));
+  btn.disabled = false;
+  if (!r || r.error) return showStatus((r && r.error) || 'Not saved.', true);
+  const kb = Math.max(1, Math.round(r.sizeBytes / 1024));
+  const left = [];
+  if (r.imagesSkipped) left.push(`${r.imagesSkipped} image${r.imagesSkipped === 1 ? '' : 's'} left out (too large or not readable)`);
+  if (r.stylesSkipped) left.push(`${r.stylesSkipped} stylesheet${r.stylesSkipped === 1 ? '' : 's'} from other sites left out`);
+  showStatus(`Snapshot saved (${kb} KB${r.images ? `, ${r.images} image${r.images === 1 ? '' : 's'}` : ''})${r.createdRecord ? ' as a new web page record' : ''}.${left.length ? ` ${left.join('; ')}.` : ''}`);
+});
+
 $('token-save').addEventListener('click', async () => {
   const token = $('token-input').value.trim();
   await chrome.storage.local.set({ folioToken: token });
@@ -489,6 +504,7 @@ async function init() {
   const { folioProxies, folioLearnProxies } = await chrome.storage.local.get(['folioProxies', 'folioLearnProxies']);
   if (token && folioLearnProxies && (folioProxies || []).length) syncProxies(folioProxies);
   [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  $('snapshot-box').hidden = !(activeTab && /^https?:/i.test(activeTab.url || '') && !/\.pdf($|[?#])/i.test(activeTab.url || ''));
   const { folioJob } = await chrome.storage.local.get('folioJob');
   // A finished save from another page is put away, unless a PDF still waits for a click.
   const finished = folioJob && (folioJob.status === 'done' || folioJob.status === 'cancelled');

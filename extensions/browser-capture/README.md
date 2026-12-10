@@ -68,6 +68,17 @@ The generic reader takes, in order: FAIR **Signposting** links (`rel=describedby
 
 RIS, BibTeX, CSL-JSON and MEDLINE records are parsed by Folio Studio itself, with the same code as file import.
 
+## 3a. Save a snapshot of a page
+
+On any web page (not a PDF tab) the popup has **Save snapshot of this page**. It keeps a copy of the page as you see it now, as one HTML file attached to the page's record in Folio Studio:
+
+- The record is the one you just saved from this tab, else the library record with the page's DOI, else a new *web page* record.
+- Scripts, frames, plug-ins, event handlers and `javascript:` links are left out; links are made absolute.
+- Images are fetched once each, with your login, and put inside the file, up to 3 MB per image and 12 MB in all; the popup says how many were left out. The page's own stylesheets are copied in when the browser lets the page read them (stylesheets from other sites are left out and counted).
+- The whole file is at most 20 MB. Folio Studio cleans it again before storing it and shows it in a frame that runs no scripts and loads nothing from the network. You can highlight text in it there.
+
+Nothing is sent until you press the button.
+
 ## 4. Library proxy (optional)
 
 In **Settings**, tick **Learn my library proxy**. The extension then notes EZproxy and OpenAthens addresses of pages you open (for example `ezproxy.univ.edu/login?url=…` or `www-jstor-org.ezproxy.univ.edu`) and nothing else, and sends the list to Folio Studio. There, Configuration section 5 lists them with **Use for DOI links**, so DOI links open through your library. Saved records keep the publisher's own address, not the proxied one. Remove a proxy in the extension's Settings.
@@ -89,6 +100,7 @@ In **Settings**, tick **Learn my library proxy**. The extension then notes EZpro
 - `GET /connector/ping` → `{"status":"ok","engine":"folio-studio","version":"…","tokenAccepted":true|false,"capabilities":[…]}` (no token needed to ask).
 - `POST /connector/saveItems` `{sessionID?, uri?, target?:{tags[],readingStage?,note?,collectionId?}, items:[…]}`. Items are either Zotero-shape fields (saved at once; may carry `pdfBase64`) or `{key, title, raw:{format:"ris"|"bibtex"|"csl-json"|"nbib", text}, sourceUrl}` (parsed by the app). With a `sessionID`, items are keyed: sending an item again returns its earlier result instead of saving twice, and same-DOI or same-title-and-year records come back as `duplicate`. → `201 {saved, doc_ids, pdfs_attached, pdfs_refused, sessionID, items:[{key,status,docId,pdf,message}]}`.
 - `POST /connector/saveAttachment` — body: the PDF bytes (`Content-Type: application/pdf`), header `X-Metadata: {"sessionID","itemKey","url","title"}` (Zotero's `parentItemID` and `?sessionID=` also work). Must start with `%PDF-`, at most 36 MB. → `201` attached, `202` waiting for its record, `200` skipped (duplicate), `400 NOT_A_PDF / SESSION_NOT_FOUND / ITEM_NOT_FOUND / METADATA_NOT_PROVIDED`, `413`.
+- `POST /connector/saveSnapshot` `{html, url, title?, doi?, docId?, sessionID?, itemKey?}` (JSON, at most 24 MB of HTML; `url` must be http(s)) → `201 {docId, attachmentId, title, createdRecord, sizeBytes}`; `400 SNAPSHOT_EMPTY / URL_NOT_HTTP`, `413 SNAPSHOT_TOO_LARGE`. Listed as `saveSnapshot` in the ping's capabilities.
 - `POST /connector/updateSession` `{sessionID, target:{…}}` (or Zotero's `tags`/`note`) → retags every record of the session, including ones still arriving.
 - `POST /connector/sessionProgress` `{sessionID}` → the session's items and their record and PDF state.
 - `POST /connector/checkExisting` `{items:[{key, doi?, title?, year?}]}` → `{existing:[{key, docId, match:"doi"|"title"}]}`.

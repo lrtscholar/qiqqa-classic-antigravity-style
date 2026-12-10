@@ -39,3 +39,5 @@ details { margin-top: 10px; font-size: 12px; }
 summary { cursor: pointer; min-height: 24px; line-height: 24px; font-weight: 600; }
 .proxies { list-style: none; padding: 0; margin: 4px 0 0; }
 .proxies li { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 3px 0; font-size: 11px; }
+.snapshot { border-top: 1px solid #e7e2da; margin-top: 10px; padding-top: 8px; }
+.snapshot .meta { margin: 4px 0 0; }

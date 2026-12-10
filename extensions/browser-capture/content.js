@@ -74,6 +74,45 @@
     return { base64: dataUrl.slice(dataUrl.indexOf(',') + 1), bytes: blob.size, url: resp.url || url };
   }
 
+  /** Fetches one image in the page's own context as a data: URL (null when it cannot). */
+  async function imageAsDataUrl(url, maxBytes) {
+    let resp;
+    try {
+      resp = await fetch(url, { credentials: 'include' });
+    } catch (_) {
+      return null;
+    }
+    if (!resp.ok) return null;
+    const blob = await resp.blob();
+    if (!/^image\//i.test(blob.type) || blob.size > maxBytes) return null;
+    const dataUrl = await new Promise((resolve) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result));
+      r.onerror = () => resolve('');
+      r.readAsDataURL(blob);
+    });
+    return dataUrl ? { dataUrl, bytes: blob.size } : null;
+  }
+
+  /** The page as one HTML file, for "Save snapshot" (the user pressed it in the popup). */
+  async function takeSnapshot() {
+    const base = location.href;
+    const urls = FC.snapshotImageUrls(document, base);
+    const inl = await FC.inlineImages(urls, imageAsDataUrl);
+    const styles = FC.readableStyleText(document);
+    const html = FC.serializeSnapshot(document, { base, images: inl.map, css: styles.css });
+    if (html.length > FC.SNAPSHOT_LIMITS.total) return { error: `the page is larger than ${Math.round(FC.SNAPSHOT_LIMITS.total / 1048576)} MB even after leaving out images` };
+    return {
+      html,
+      url: base,
+      title: document.title || '',
+      doi: FC.snapshotDoi(document),
+      images: inl.map.size,
+      imagesSkipped: inl.skipped,
+      stylesSkipped: styles.unreadable,
+    };
+  }
+
   function failure(err) {
     if (err && err.code === 'challenge') return { error: err.message, challenge: true };
     return { error: (err && err.message) || String(err) };
@@ -98,6 +137,10 @@
           })
         : adapter.findPdf(msg.key, msg.meta || {}, env()).then((url) => ({ url: url || '' }));
       run.then(sendResponse, (err) => sendResponse(failure(err)));
+      return true;
+    }
+    if (msg.type === 'FOLIO_SNAPSHOT') {
+      takeSnapshot().then(sendResponse, (err) => sendResponse({ error: `the page could not be saved (${err && err.message ? err.message : err})` }));
       return true;
     }
     if (msg.type === 'FETCH_FOLIO_PDF' && typeof msg.url === 'string') {

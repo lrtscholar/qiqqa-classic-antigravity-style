@@ -248,6 +248,34 @@ async function learnProxy(rule) {
   }
 }
 
+/**
+ * "Save snapshot": the tab's page as one HTML file, sent to Folio Studio. When the last save in
+ * this tab was the single item of this page, the snapshot goes to that record.
+ */
+async function saveSnapshot(tabId) {
+  const snap = await sendTab(tabId, { type: 'FOLIO_SNAPSHOT' });
+  if (!snap) return { error: 'This page cannot be saved (browser pages and the extension store do not allow it). Reload the page and try again.' };
+  if (snap.error) return { error: `Not saved: ${snap.error}.` };
+  const job = await loadJob();
+  const body = { html: snap.html, url: snap.url, title: snap.title, doi: snap.doi || undefined };
+  if (job && job.tabId === tabId && job.items.length === 1) {
+    body.sessionID = job.sessionId;
+    body.itemKey = job.items[0].key;
+  }
+  let reply;
+  try {
+    reply = await desktop('saveSnapshot', body);
+  } catch (err) {
+    if (err instanceof DesktopOffline) return { error: 'Folio Studio is not running on this computer. Start it and press Save snapshot again.' };
+    throw err;
+  }
+  if (reply.status === 401) return { error: 'Folio Studio refused the connector token. Paste it again in Settings.' };
+  if (reply.status === 413) return { error: 'The page is too large to save as a snapshot.' };
+  if (reply.status === 404) return { error: 'This version of Folio Studio does not save snapshots yet. Update the app.' };
+  if (reply.status !== 201 || !reply.json) return { error: `Folio Studio answered HTTP ${reply.status}${reply.json && reply.json.error ? ` (${reply.json.error})` : ''}.` };
+  return { ok: true, createdRecord: !!reply.json.createdRecord, sizeBytes: reply.json.sizeBytes || snap.html.length, images: snap.images, imagesSkipped: snap.imagesSkipped, stylesSkipped: snap.stylesSkipped };
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg.type !== 'string' || sender.id !== chrome.runtime.id) return false;
   if (msg.type === 'FOLIO_PAGE_STATE' && sender.tab && sender.tab.id != null) {
@@ -328,6 +356,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       await setBadgeForJob(job);
       return { ok: true, job };
     })().then(sendResponse, (err) => sendResponse({ error: err.message }));
+    return true;
+  }
+  if (msg.type === 'FOLIO_SAVE_SNAPSHOT' && typeof msg.tabId === 'number') {
+    saveSnapshot(msg.tabId).then(sendResponse, (err) => sendResponse({ error: `Not saved: ${err.message}` }));
     return true;
   }
   if (msg.type === 'FOLIO_JOB_REFRESH') {

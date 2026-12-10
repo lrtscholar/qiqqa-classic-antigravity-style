@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Folio Studio Capture Connector",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Save the citations and PDFs you pick, one page or a whole result list, into your local Folio Studio library. Nothing leaves your computer.",
   "minimum_chrome_version": "120",
   "permissions": [
@@ -40,6 +40,7 @@
         "lib/records.js",
         "lib/proxy.js",
         "lib/generic.js",
+        "lib/snapshot.js",
         "adapters/ebsco.js",
         "adapters/databases.js",
         "adapters/publishers.js",
