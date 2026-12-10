@@ -1,11 +1,11 @@
 // "Everything" quick search: finds papers whose full text holds the query.
 //
-// Desktop: the Rust full-text index (Tantivy, every PDF page) through `search_library_hybrid`,
+// Desktop: the Rust full-text index (Tantivy, every PDF page) through `search_library_fulltext`,
 // asked once typing pauses; a newer query cancels the answer of an older one. Browser build: the
 // page text of PDFs kept in this browser, extracted with PDF.js only when the user asks ("Index
 // PDF text") and kept in its own IndexedDB database.
 
-import { invokeDesktopOrThrow, isTauriRuntime, type DocRecord } from './bridge';
+import { invokeDesktopOrThrow, isTauriRuntime, mapNativeDocToRecord, type DocRecord, type NativeBootstrapPayload } from './bridge';
 import { describeDesktopError } from './desktop_step';
 import { loadStoredDocs, loadStoredPdf } from './browser_library_store';
 import {
@@ -28,6 +28,7 @@ export interface FullTextResult {
   libraryId: string;
   status: FullTextStatus;
   hits: Map<string, FullTextHit>;
+  documents?: Map<string, DocRecord>;
   /** Plain words for the hint line (errors and the browser build's limit). */
   message: string;
 }
@@ -40,6 +41,13 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 /** The latest result for this query in the active library. */
 export function fullTextResultFor(query: string, libraryId: string): FullTextResult | null {
   return current?.query === query.trim() && current.libraryId === libraryId ? current : null;
+}
+
+/** Adds search-only records without replacing the library's already-loaded copies. */
+export function withFullTextDocuments(docs: DocRecord[], result: FullTextResult | null): DocRecord[] {
+  if (!result?.documents?.size) return docs;
+  const existing = new Set(docs.map((doc) => doc.id));
+  return [...docs, ...[...result.documents.values()].filter((doc) => !existing.has(doc.id))];
 }
 
 /** Drops pending work (the mode changed or the box was cleared). */
@@ -79,8 +87,16 @@ async function runSearch(q: string, libraryId: string): Promise<Omit<FullTextRes
     const indexQuery = toFullTextIndexQuery(q);
     if (!indexQuery) return { status: 'done', hits: new Map(), message: '' };
     try {
-      const hits = await invokeDesktopOrThrow<IndexSearchHit[]>('search_library_hybrid', { libraryId, query: indexQuery, limit: 200 });
-      return { status: 'done', hits: hitsByDoc(hits ?? []), message: '' };
+      const [passages, records] = await invokeDesktopOrThrow<[IndexSearchHit[], NativeBootstrapPayload['documents']]>('search_library_fulltext', { libraryId, query: indexQuery });
+      const hits = hitsByDoc(passages);
+      const documents = new Map<string, DocRecord>();
+      for (const { document, tags } of records) {
+        if (document.library_id === libraryId && hits.has(document.id)) {
+          documents.set(document.id, mapNativeDocToRecord(document, tags));
+        }
+      }
+      for (const id of hits.keys()) if (!documents.has(id)) hits.delete(id);
+      return { status: 'done', hits, documents, message: '' };
     } catch (e) {
       return { status: 'error', hits: new Map(), message: `The full-text index could not be searched: ${describeDesktopError(e)}` };
     }
