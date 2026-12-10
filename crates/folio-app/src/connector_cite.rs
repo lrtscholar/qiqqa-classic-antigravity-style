@@ -1,7 +1,7 @@
 //! Pull export and cite-as-you-write (CAYW) routes on the local connector (`127.0.0.1:23119`).
 //!
 //! ```text
-//! GET /folio/export?format=bibtex|biblatex|csljson|ris[&collection=<smart collection id or name>][&tag=<tag>]
+//! GET /folio/export?format=bibtex|biblatex|csljson|ris[&collection=<collection id, name or Parent/Child path, or smart collection id or name>][&subcollections=1][&tag=<tag>]
 //! GET /folio/cayw?format=pandoc|latex|biblatex|natbib|typst|mmd|scannable-cite[&brackets=1][&command=citep][&probe=1][&clipboard=1]
 //! ```
 //!
@@ -72,8 +72,12 @@ pub enum CiteRequest {
     #[serde(rename_all = "camelCase")]
     Export {
         format: CiteExportFormat,
-        /// Smart collection id or name; `None` exports the whole library.
+        /// Collection id, name or `Parent/Child` path, or a smart collection id or name;
+        /// `None` exports the whole library.
         collection: Option<String>,
+        /// Also export papers in the collection's subcollections.
+        #[serde(default)]
+        subcollections: bool,
         tag: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
@@ -103,6 +107,40 @@ impl CiteReply {
             status,
             content_type: "text/plain; charset=utf-8".into(),
             body: body.into(),
+        }
+    }
+}
+
+/// What the window sends back for a pending request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CiteSignal {
+    /// The picker for this request is now on screen: its own time limit starts now.
+    Shown,
+    /// The answer.
+    Reply(CiteReply),
+}
+
+/// Waits for the window's answer. A request first waits up to `queued` (a CAYW request may sit
+/// behind another open picker); once the window says the picker is shown, it gets `shown`
+/// from that moment. Times out with a 504.
+pub fn wait_for_cite_reply(
+    rx: &std::sync::mpsc::Receiver<CiteSignal>,
+    queued: std::time::Duration,
+    shown: std::time::Duration,
+) -> CiteReply {
+    let mut deadline = std::time::Instant::now() + queued;
+    let mut was_shown = false;
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match rx.recv_timeout(left) {
+            Ok(CiteSignal::Reply(r)) => return r,
+            Ok(CiteSignal::Shown) => {
+                if !was_shown {
+                    was_shown = true;
+                    deadline = std::time::Instant::now() + shown;
+                }
+            }
+            Err(_) => return CiteReply::text(504, "Folio Studio did not answer in time"),
         }
     }
 }
@@ -223,6 +261,7 @@ pub fn parse_cite_route(
         return Some(Ok(CiteRoute::Request(CiteRequest::Export {
             format,
             collection: param(&pairs, "collection").map(str::to_string),
+            subcollections: flag(&pairs, "subcollections", false),
             tag: param(&pairs, "tag").map(str::to_string),
         })));
     }
@@ -383,6 +422,7 @@ mod tests {
             Some(Ok(CiteRoute::Request(CiteRequest::Export {
                 format: CiteExportFormat::Csljson,
                 collection: Some("My Thesis".into()),
+                subcollections: false,
                 tag: None,
             })))
         );
@@ -391,6 +431,7 @@ mod tests {
             Some(Ok(CiteRoute::Request(CiteRequest::Export {
                 format: CiteExportFormat::Bibtex,
                 collection: None,
+                subcollections: false,
                 tag: None,
             })))
         );
@@ -438,6 +479,77 @@ mod tests {
             parse_cite_route("GET", "/folio/cayw?format=word"),
             Some(Err(("400 Bad Request", _)))
         ));
+    }
+
+    #[test]
+    fn parses_subcollections_flag() {
+        assert_eq!(
+            parse_cite_route(
+                "GET",
+                "/folio/export?collection=Thesis%2FCh%202&subcollections=1"
+            ),
+            Some(Ok(CiteRoute::Request(CiteRequest::Export {
+                format: CiteExportFormat::Bibtex,
+                collection: Some("Thesis/Ch 2".into()),
+                subcollections: true,
+                tag: None,
+            })))
+        );
+        // Older callers without the field still deserialize.
+        let req: CiteRequest = serde_json::from_str(
+            r#"{"kind":"export","format":"ris","collection":null,"tag":null}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            req,
+            CiteRequest::Export {
+                subcollections: false,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn waits_for_replies_with_a_queue_limit_and_a_shown_limit() {
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+        // An answer before any limit is returned as is.
+        let (tx, rx) = mpsc::channel();
+        tx.send(CiteSignal::Reply(CiteReply::text(200, "@a")))
+            .unwrap();
+        assert_eq!(
+            wait_for_cite_reply(&rx, Duration::from_millis(50), Duration::from_millis(50)).body,
+            "@a"
+        );
+        // Nothing arrives: 504 after the queue limit.
+        let (_tx, rx) = mpsc::channel::<CiteSignal>();
+        let t = Instant::now();
+        assert_eq!(
+            wait_for_cite_reply(&rx, Duration::from_millis(30), Duration::from_secs(5)).status,
+            504
+        );
+        assert!(t.elapsed() < Duration::from_secs(2));
+        // Shown late in the queue: the picker's own limit starts when shown.
+        let (tx, rx) = mpsc::channel();
+        let h = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            tx.send(CiteSignal::Shown).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            tx.send(CiteSignal::Reply(CiteReply::text(200, "@late")))
+                .unwrap();
+        });
+        let r = wait_for_cite_reply(&rx, Duration::from_millis(80), Duration::from_millis(400));
+        h.join().unwrap();
+        assert_eq!(r.body, "@late");
+        // A second Shown does not extend the limit again; the sender going away ends the wait.
+        let (tx, rx) = mpsc::channel();
+        tx.send(CiteSignal::Shown).unwrap();
+        tx.send(CiteSignal::Shown).unwrap();
+        drop(tx);
+        assert_eq!(
+            wait_for_cite_reply(&rx, Duration::from_secs(5), Duration::from_secs(5)).status,
+            504
+        );
     }
 
     #[test]

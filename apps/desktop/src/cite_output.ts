@@ -3,7 +3,7 @@
 import { desktopStep, isTauriRuntime, pickNativeSavePath, triggerBrowserDownload } from './bridge';
 import { copyRichText, copyText } from './copy_text';
 import { html, rawHtml, setHtml } from './html_util';
-import type { RenderedPiece } from './csl_render';
+import { clipboardHtml, type RenderedPiece } from './csl_render';
 
 /** Copies rendered pieces (one per line); rich text when `asHtml`. Reports the outcome. */
 export async function copyPieces(pieces: RenderedPiece[], asHtml: boolean, what: string, report: (m: string) => void): Promise<boolean> {
@@ -12,7 +12,7 @@ export async function copyPieces(pieces: RenderedPiece[], asHtml: boolean, what:
     return false;
   }
   const text = pieces.map((p) => p.text).join('\n');
-  const markup = html`${pieces.map((p) => html`<div class="csl-entry">${rawHtml(p.html)}</div>`)}`.toString();
+  const markup = clipboardHtml(pieces);
   const res = asHtml ? await copyRichText(markup, text) : await copyText(text);
   if (!res.ok) {
     report(`Could not copy to the clipboard: ${res.error}`);

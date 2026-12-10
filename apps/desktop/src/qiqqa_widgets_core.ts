@@ -59,6 +59,16 @@ export const QIQQA_BIBTEX_TYPES = [
   'techreport',
   'unpublished',
   'misc',
+  'online',
+  'dataset',
+  'software',
+  'patent',
+  'jurisdiction',
+  'legislation',
+  'movie',
+  'inreference',
+  'letter',
+  'standard',
 ];
 
 // Exact Qiqqa LDAAnalysisTools.GetTopicColour(i, num_topics) HSV -> Hex

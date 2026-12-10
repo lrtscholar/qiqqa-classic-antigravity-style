@@ -47,6 +47,8 @@ import { parseAbbreviationList } from './bib_lint_fixes_core';
 export interface CiteSettingsCtx {
   onToast: (msg: string) => void;
   smartCollections: () => { id: string; name: string }[];
+  /** Collections in tree order (depth 0 = top level). */
+  collections: () => { id: string; name: string; depth: number }[];
   tags: () => string[];
   /** The browser connector token (desktop), for the curl examples. */
   connectorToken: () => Promise<string | null>;
@@ -109,6 +111,12 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
       const id = draft.scope.slice(6);
       const sc = ctx.smartCollections().find((c) => c.id === id);
       return sc ? { kind: 'smart', id, name: sc.name } : null;
+    }
+    if (draft.scope.startsWith('col:') || draft.scope.startsWith('colsub:')) {
+      const sub = draft.scope.startsWith('colsub:');
+      const id = draft.scope.slice(sub ? 7 : 4);
+      const col = ctx.collections().find((c) => c.id === id);
+      return col ? { kind: 'collection', id, name: col.name, subcollections: sub } : null;
     }
     if (draft.scope.startsWith('tag:')) return { kind: 'tag', tag: draft.scope.slice(4) };
     return null;
@@ -248,6 +256,8 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
                 <label>Export
                   <select id="ae-scope">
                     <option value="library" ${draft.scope === 'library' ? 'selected' : ''}>Whole library</option>
+                    ${ctx.collections().map((c) => html`<option value="col:${c.id}" ${draft.scope === `col:${c.id}` ? 'selected' : ''}>Collection: ${'– '.repeat(c.depth)}${c.name}</option>`)}
+                    ${ctx.collections().map((c) => html`<option value="colsub:${c.id}" ${draft.scope === `colsub:${c.id}` ? 'selected' : ''}>Collection with subcollections: ${'– '.repeat(c.depth)}${c.name}</option>`)}
                     ${ctx.smartCollections().map((c) => html`<option value="smart:${c.id}" ${draft.scope === `smart:${c.id}` ? 'selected' : ''}>Smart collection: ${c.name}</option>`)}
                     ${ctx.tags().map((t) => html`<option value="tag:${t}" ${draft.scope === `tag:${t}` ? 'selected' : ''}>Tag: ${t}</option>`)}
                   </select>
@@ -410,7 +420,7 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
     q('#ae-add')?.addEventListener('click', () => {
       syncDraft();
       const scope = scopeFromDraft();
-      if (!scope) return say('That smart collection no longer exists.');
+      if (!scope) return say('That collection no longer exists.');
       const problem = autoExportPathProblem(draft.path, draft.format);
       if (problem) return say(problem);
       const ae: AutoExport = {

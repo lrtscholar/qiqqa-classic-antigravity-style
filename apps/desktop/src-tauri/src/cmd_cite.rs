@@ -7,7 +7,9 @@ use std::sync::OnceLock;
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc;
 
-use folio_app::connector_cite::{CiteReply, CiteRequest, set_cite_responder};
+use folio_app::connector_cite::{
+    CiteReply, CiteRequest, CiteSignal, set_cite_responder, wait_for_cite_reply,
+};
 use folio_citations::{CslRenderOutput, CslRenderRequest, CslStyleInfo};
 
 use super::*;
@@ -147,7 +149,7 @@ pub(crate) fn csl_store_remove(
 
 struct CiteBridge {
     next: AtomicU64,
-    pending: Mutex<HashMap<u64, mpsc::Sender<CiteReply>>>,
+    pending: Mutex<HashMap<u64, mpsc::Sender<CiteSignal>>>,
 }
 
 static CITE_BRIDGE: OnceLock<CiteBridge> = OnceLock::new();
@@ -159,8 +161,17 @@ fn bridge() -> &'static CiteBridge {
     })
 }
 
+/// How long a CAYW picker may stay open once it is on screen. The window closes its picker a
+/// few seconds before this (cayw_core.ts CAYW_PICKER_MS).
+const CAYW_SHOWN_LIMIT: Duration = Duration::from_secs(120);
+/// How long a CAYW request may wait behind another open picker before it is shown.
+const CAYW_QUEUE_LIMIT: Duration = Duration::from_secs(600);
+const EXPORT_LIMIT: Duration = Duration::from_secs(30);
+
 /// Lets the connector's `/folio/...` routes ask the main window: emits `folio://cite-request`
-/// and waits for `resolve_cite_request` (2 minutes for the picker, 30 seconds for exports).
+/// and waits for `resolve_cite_request`. A CAYW picker gets 2 minutes from the moment the window
+/// reports it shown (`cite_request_shown`), so requests queued behind another picker do not use
+/// up their time while they wait; exports get 30 seconds.
 pub(crate) fn install_cite_bridge(handle: tauri::AppHandle) {
     set_cite_responder(move |req: CiteRequest| {
         let b = bridge();
@@ -169,20 +180,19 @@ pub(crate) fn install_cite_bridge(handle: tauri::AppHandle) {
         if let Ok(mut p) = b.pending.lock() {
             p.insert(id, tx);
         }
-        let wait = if matches!(req, CiteRequest::Cayw { .. }) {
+        let (queued, shown) = if matches!(req, CiteRequest::Cayw { .. }) {
             if let Some(w) = handle.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.show();
                 let _ = w.set_focus();
             }
-            Duration::from_secs(120)
+            (CAYW_QUEUE_LIMIT, CAYW_SHOWN_LIMIT)
         } else {
-            Duration::from_secs(30)
+            (EXPORT_LIMIT, EXPORT_LIMIT)
         };
         let payload = serde_json::json!({ "id": id, "request": req });
         let reply = if handle.emit("folio://cite-request", payload).is_ok() {
-            rx.recv_timeout(wait)
-                .unwrap_or_else(|_| CiteReply::text(504, "Folio Studio did not answer in time"))
+            wait_for_cite_reply(&rx, queued, shown)
         } else {
             CiteReply::text(503, "Folio Studio's window is not open")
         };
@@ -191,6 +201,16 @@ pub(crate) fn install_cite_bridge(handle: tauri::AppHandle) {
         }
         reply
     });
+}
+
+/// The window shows the picker for a pending request: its time limit starts now. Returns false
+/// when the editor is no longer waiting (the request timed out in the queue).
+#[tauri::command]
+pub(crate) fn cite_request_shown(id: u64) -> Result<bool, String> {
+    let pending = bridge().pending.lock().map_err(|e| e.to_string())?;
+    Ok(pending
+        .get(&id)
+        .is_some_and(|tx| tx.send(CiteSignal::Shown).is_ok()))
 }
 
 /// The window's answer to a `folio://cite-request`.
@@ -208,11 +228,11 @@ pub(crate) fn resolve_cite_request(
         .remove(&id);
     Ok(sender
         .map(|tx| {
-            tx.send(CiteReply {
+            tx.send(CiteSignal::Reply(CiteReply {
                 status,
                 content_type,
                 body,
-            })
+            }))
             .is_ok()
         })
         .unwrap_or(false))

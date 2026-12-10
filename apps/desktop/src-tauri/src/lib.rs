@@ -263,6 +263,7 @@ pub fn run() {
             cmd_cite::csl_store_save,
             cmd_cite::csl_store_remove,
             cmd_cite::resolve_cite_request,
+            cmd_cite::cite_request_shown,
             cmd_integrations::resolve_local_api_request,
             cmd_integrations::get_local_api_settings,
             cmd_integrations::set_local_api_settings,

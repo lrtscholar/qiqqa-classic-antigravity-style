@@ -22,15 +22,16 @@ import { setQuickCopyDragProvider } from './quick_copy_drag';
 import { exportDocs, type DocWithExtra } from './csl_items_core';
 import { EXPORT_FORMATS, parseQuickCopy, type ExportFormatId } from './csl_style_core';
 import { loadCitePrefs, loadCslLibrary } from './csl_style_store';
-import { renderCitations, type RenderedPiece } from './csl_render';
+import { clipboardHtml, renderCitations, type RenderedPiece } from './csl_render';
 import { scheduleAutoExportsOnChange, setAutoExportSource, loadAutoExports } from './auto_export';
-import { exportsForChange, textHash, type AutoExportScope } from './auto_export_core';
-import type { CaywFormat } from './cayw_core';
+import { exportsForChange, findCollectionByRef, textHash, type AutoExportScope } from './auto_export_core';
+import { buildCollectionTree, docIdsInCollection, getCollection, listCollections, onLibraryModelChange } from './library_collections';
+import { CAYW_PICKER_MS, caywOutcome, type CaywFormat } from './cayw_core';
 import { describeDesktopError } from './desktop_step';
 import { advancedContext, advancedPredicate } from './adv_search_ui';
 import { compileToQuery, normalizeGroup } from './adv_search_core';
 import { libraryModelActions } from './main_library_model';
-import { html, rawHtml } from './html_util';
+import { html } from './html_util';
 
 const withExtra = (docs: DocRecord[]): DocWithExtra[] => docs.map((doc) => ({ doc, extra: getDocExtra(doc) }));
 
@@ -63,9 +64,18 @@ export function docsInSmartCollection(sc: SmartLibraryCollection): DocRecord[] {
   return docs;
 }
 
+/** Papers in a collection (and, when asked, its subcollections); null when it is gone or trashed. */
+function docsInCollection(id: string, subcollections: boolean): DocRecord[] | null {
+  const col = getCollection(id);
+  if (!col || col.deleted_at_ms !== null) return null;
+  const ids = docIdsInCollection(id, subcollections);
+  return state.docs.filter((d) => ids.has(d.id));
+}
+
 function resolveScope(scope: AutoExportScope): DocRecord[] | null {
   if (scope.kind === 'library') return state.docs;
   if (scope.kind === 'tag') return state.docs.filter((d) => d.tags.includes(scope.tag));
+  if (scope.kind === 'collection') return docsInCollection(scope.id, scope.subcollections);
   const sc = loadSmartCollections().find((c) => c.id === scope.id);
   return sc ? docsInSmartCollection(sc) : null;
 }
@@ -111,6 +121,7 @@ export function mountCiteSettings(host: HTMLElement): void {
   renderCiteSettings(host, {
     onToast: setToast,
     smartCollections: () => loadSmartCollections().map((c) => ({ id: c.id, name: c.name })),
+    collections: () => buildCollectionTree(listCollections(), new Set(listCollections().map((c) => c.id))).map((r) => ({ id: r.collection.id, name: r.collection.name, depth: r.depth })),
     tags: () => [...new Set(state.docs.flatMap((d) => d.tags))].sort((a, b) => a.localeCompare(b)),
     connectorToken: async () => {
       if (state.connectorSettings?.token) return state.connectorSettings.token;
@@ -168,7 +179,7 @@ export async function quickCopyNow(mode: 'bibliography' | 'citation'): Promise<v
       return;
     }
     const text = pieces.map((p) => p.text).join('\n');
-    const markup = html`${pieces.map((p) => html`<div class="csl-entry">${rawHtml(p.html)}</div>`)}`.toString();
+    const markup = clipboardHtml(pieces);
     const r = loadCitePrefs().copyAsHtml ? await copyRichText(markup, text) : await copyText(text);
     setToast(r.ok ? `Copied the ${mode} of ${what} (${label}).` : `Could not copy to the clipboard: ${r.error}`);
   } catch (e) {
@@ -195,7 +206,7 @@ function installDragProvider(): void {
           if (exportText !== null) dragCache.set(key, { html: html`<pre>${exportText}</pre>`.toString(), text: exportText });
           else
             dragCache.set(key, {
-              html: html`${pieces.map((p) => html`<div class="csl-entry">${rawHtml(p.html)}</div>`)}`.toString(),
+              html: clipboardHtml(pieces),
               text: pieces.map((p) => p.text).join('\n'),
             });
         })
@@ -218,28 +229,46 @@ function installDragProvider(): void {
 interface CiteRequestEvent {
   id: number;
   request:
-    | { kind: 'export'; format: ExportFormatId; collection: string | null; tag: string | null }
+    | { kind: 'export'; format: ExportFormatId; collection: string | null; subcollections?: boolean; tag: string | null }
     | { kind: 'cayw'; format: CaywFormat; brackets: boolean; command: string | null; clipboard: boolean };
 }
 
-async function reply(id: number, status: number, body: string, contentType = 'text/plain; charset=utf-8'): Promise<void> {
+/** Answers a pending connector request. False when the editor is no longer waiting. */
+async function reply(id: number, status: number, body: string, contentType = 'text/plain; charset=utf-8'): Promise<boolean> {
   try {
-    await invokeDesktopOrThrow('resolve_cite_request', { id, status, contentType, body });
+    return (await invokeDesktopOrThrow<boolean>('resolve_cite_request', { id, status, contentType, body })) === true;
   } catch (e) {
     setToast(`Could not answer the editor's request: ${describeDesktopError(e)}`);
+    return false;
   }
 }
 
-function exportScopeFor(collection: string | null, tag: string | null): { docs: DocRecord[] } | { error: string } {
+/** Tells the desktop the picker for a request is on screen. False when the request expired. */
+async function markShown(id: number): Promise<boolean> {
+  try {
+    return (await invokeDesktopOrThrow<boolean>('cite_request_shown', { id })) === true;
+  } catch (e) {
+    setToast(`Could not open the citation picker for your editor: ${describeDesktopError(e)}`);
+    return false;
+  }
+}
+
+/**
+ * The papers a pull export asks for. `collection` names a collection (id, name or
+ * "Parent/Child" path; with `subcollections`, papers in collections under it too) or, failing
+ * that, a smart collection (id or name).
+ */
+function exportScopeFor(collection: string | null, tag: string | null, subcollections = false): { docs: DocRecord[] } | { error: string } {
+  const byTag = (docs: DocRecord[]) => (tag ? docs.filter((d) => d.tags.includes(tag)) : docs);
   if (collection) {
+    const col = findCollectionByRef(listCollections(), collection);
+    if (col) return { docs: byTag(docsInCollection(col.id, subcollections) ?? []) };
     const want = collection.trim().toLowerCase();
     const sc = loadSmartCollections().find((c) => c.id === collection || c.name.trim().toLowerCase() === want);
-    if (!sc) return { error: `No smart collection named "${collection}"` };
-    const docs = docsInSmartCollection(sc);
-    return { docs: tag ? docs.filter((d) => d.tags.includes(tag)) : docs };
+    if (!sc) return { error: `No collection or smart collection named "${collection}" (or the name matches more than one collection; use its id or "Parent/Child" path)` };
+    return { docs: byTag(docsInSmartCollection(sc)) };
   }
-  if (tag) return { docs: state.docs.filter((d) => d.tags.includes(tag)) };
-  return { docs: state.docs };
+  return { docs: byTag(state.docs) };
 }
 
 let caywChain: Promise<void> = Promise.resolve();
@@ -247,31 +276,56 @@ let caywChain: Promise<void> = Promise.resolve();
 async function handleCiteRequest(ev: CiteRequestEvent): Promise<void> {
   const req = ev.request;
   if (req.kind === 'export') {
-    const scope = exportScopeFor(req.collection, req.tag);
-    if ('error' in scope) return reply(ev.id, 404, scope.error);
+    const scope = exportScopeFor(req.collection, req.tag, req.subcollections === true);
+    if ('error' in scope) {
+      await reply(ev.id, 404, scope.error);
+      return;
+    }
     const body = exportDocs(withExtra(scope.docs), req.format);
     const type = req.format === 'csljson' ? 'application/json; charset=utf-8' : req.format === 'ris' ? 'application/x-research-info-systems; charset=utf-8' : 'application/x-bibtex; charset=utf-8';
-    return reply(ev.id, 200, body, type);
+    await reply(ev.id, 200, body, type);
+    return;
   }
-  // One picker at a time; later requests wait their turn.
-  caywChain = caywChain.then(
-    () =>
-      new Promise<void>((resolve) => {
-        openCaywPicker({
-          docs: state.docs,
-          format: req.format,
-          options: { brackets: req.brackets, command: req.command ?? undefined },
-          onDone: (_picks, text) => {
-            void (async () => {
-              if (text && req.clipboard) await copyText(text);
-              await reply(ev.id, 200, text);
-              if (text) setToast('Sent the citation to your editor.');
-              resolve();
-            })();
-          },
-        });
-      })
-  );
+  // One picker at a time; later requests wait their turn. Each picker's time limit starts when
+  // it is shown (the desktop is told so), and the picker closes before the editor gives up.
+  caywChain = caywChain.then(async () => {
+    if (!(await markShown(ev.id))) {
+      setToast('An editor asked for a citation, but stopped waiting before the picker could open.');
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      const settle = async (text: string, delivered: boolean, reason: 'done' | 'expired') => {
+        const out = caywOutcome(text, delivered, reason);
+        if (text && (req.clipboard || out.copy)) {
+          const r = await copyText(text);
+          if (!r.ok && out.copy) {
+            setToast(`Your editor stopped waiting and the citation could not be copied: ${r.error}`);
+            return resolve();
+          }
+        }
+        if (out.message) setToast(out.message);
+        resolve();
+      };
+      openCaywPicker({
+        docs: state.docs,
+        format: req.format,
+        options: { brackets: req.brackets, command: req.command ?? undefined },
+        expiresInMs: CAYW_PICKER_MS,
+        onExpired: (text) => {
+          void (async () => {
+            await reply(ev.id, 504, 'No citation was picked in time');
+            await settle(text, false, 'expired');
+          })();
+        },
+        onDone: (_picks, text) => {
+          void (async () => {
+            const delivered = await reply(ev.id, 200, text);
+            await settle(text, delivered, 'done');
+          })();
+        },
+      });
+    });
+  });
   return caywChain;
 }
 
@@ -294,6 +348,8 @@ function installAutoExport(): void {
   onLocalStoreChange((key) => {
     if (key === 'folio_qiqqa_doc_extra_v5' || key === 'folio_smart_collections_v10') scheduleAutoExportsOnChange();
   });
+  // Collection membership, renames and moves live in the library model.
+  onLibraryModelChange(() => scheduleAutoExportsOnChange());
   // Imports, deletions and sync change the records without touching the extras; a cheap
   // signature check catches those too.
   let last = '';

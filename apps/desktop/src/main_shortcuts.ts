@@ -12,7 +12,7 @@ import { getSelectedDoc, saveWordDocToStorage, state } from './app_state';
 import { shell } from './app_shell';
 import { openPopupInCiteModal } from './qiqqa_incite_sniffer_config';
 import { getActiveKeymap } from './ui_customization';
-import { eventToChord, isBareChord, matchShortcut, type ShortcutActionId } from './keymap_core';
+import { eventToChord, isBareChord, matchShortcut, skipWhileTyping, type ShortcutActionId } from './keymap_core';
 import { type WorkspacePresetId } from './theme_and_layout';
 import { addSelectionToClipStackNow, openClipPickerNow, openClipStackPaneNow } from './main_clip_stack';
 import {
@@ -213,8 +213,9 @@ export function handleGlobalKeydown(e: KeyboardEvent) {
   }
 
   if (action) {
-    // Bare chords (":" "/" "Shift+L") never fire while the user is typing.
-    if (isTyping && isBareChord(chord)) return;
+    // Bare chords (":" "/" "Shift+L") and text-editing chords (Ctrl+Shift+Z = Redo) never fire
+    // while the user is typing.
+    if (isTyping && skipWhileTyping(chord)) return;
     if (runShortcutAction(action, isTyping)) {
       e.preventDefault();
       return;

@@ -234,3 +234,63 @@ test('auto-export: validation, parsing and change detection', () => {
   assert.equal(suggestedExportFileName({ kind: 'smart', id: 's', name: 'My Thesis!' }, 'biblatex'), 'my-thesis.bib');
   assert.equal(suggestedExportFileName({ kind: 'library' }, 'csljson'), 'library.json');
 });
+
+test('CSL items and exports come from the record item data (chapter with editor)', () => {
+  const chapter = doc({
+    citekey: 'smith2001chapter',
+    title: 'A chapter',
+    authors_display: 'Smith, Jane',
+    year: 2001,
+    venue: 'The Big Handbook',
+    csl: {
+      type: 'chapter',
+      title: 'A chapter',
+      author: [{ family: 'Smith', given: 'Jane' }],
+      editor: [{ family: 'Editor', given: 'Ed' }],
+      translator: [{ family: 'Trans', given: 'Tia' }],
+      'container-title': 'The Big Handbook',
+      publisher: 'Oxford University Press',
+      'publisher-place': 'Oxford',
+      page: '10-20',
+      issued: { 'date-parts': [[2001, 5, 3]] },
+    },
+  });
+  const ex = extra({ bibType: 'article', volume: '', number: '', pages: '' });
+  const it = docToCslItem(chapter, ex);
+  assert.equal(it.id, 'smith2001chapter');
+  assert.equal(it.type, 'chapter');
+  assert.deepEqual(it.editor, [{ family: 'Editor', given: 'Ed' }]);
+  assert.deepEqual(it.translator, [{ family: 'Trans', given: 'Tia' }]);
+  assert.equal(it.publisher, 'Oxford University Press');
+  assert.equal(it.page, '10-20');
+  assert.deepEqual(it.issued, { 'date-parts': [[2001, 5, 3]] });
+  const bib = exportDocs([{ doc: chapter, extra: ex }], 'bibtex');
+  assert.match(bib, /^@incollection\{smith2001chapter,/);
+  assert.match(bib, /booktitle = \{The Big Handbook\}/);
+  assert.match(bib, /editor = \{Editor, Ed\}/);
+  assert.match(bib, /translator = \{Trans, Tia\}/);
+  assert.match(bib, /publisher = \{Oxford University Press\}/);
+  assert.match(bib, /pages = \{10--20\}/);
+  assert.doesNotMatch(bib, /journal = /);
+  const blx = exportDocs([{ doc: chapter, extra: ex }], 'biblatex');
+  assert.match(blx, /location = \{Oxford\}/);
+  const ris = exportDocs([{ doc: chapter, extra: ex }], 'ris');
+  assert.match(ris, /^TY {2}- CHAP\r\nID {2}- smith2001chapter\r\n/);
+  assert.match(ris, /A2 {2}- Editor, Ed/);
+  assert.match(ris, /PB {2}- Oxford University Press/);
+  assert.match(ris, /DA {2}- 2001-05-03/);
+  const json = JSON.parse(exportDocs([{ doc: chapter, extra: ex }], 'csljson'));
+  assert.equal(json[0].type, 'chapter');
+  assert.equal(json[0].id, 'smith2001chapter');
+});
+
+test('every item type gets a BibTeX entry type when applied to a record', async () => {
+  const { applyItemToDoc, ITEM_TYPES } = await import('../../src/csl_item.ts');
+  for (const def of ITEM_TYPES) {
+    const d = doc();
+    const ex = extra();
+    applyItemToDoc(d, { type: def.id, title: 'T' }, ex);
+    assert.ok(ex.bibType, def.id);
+    if (!['speech', 'interview', 'map', 'broadcast', 'document', 'article'].includes(def.id)) assert.notEqual(ex.bibType, 'misc', def.id);
+  }
+});

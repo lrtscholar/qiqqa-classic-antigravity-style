@@ -27,6 +27,20 @@ export interface PdfHighlightItem {
   createdAt: string;
   /** How the mark is drawn; missing means a classic highlight. */
   style?: PdfMarkupStyle;
+  /** Set when the mark was imported from the PDF file itself (see reader_annot_pdf_core.ts). */
+  pdfSource?: PdfSourceTag;
+}
+
+/**
+ * Where an imported annotation came from: its import key (`page:ref`, ref = the PDF.js id of
+ * the annotation object) and a signature of the mark as imported, so export and print can tell
+ * an untouched original (left to the PDF) from one the user edited. `n`: how many Folio ink
+ * strokes the one PDF ink annotation became.
+ */
+export interface PdfSourceTag {
+  key: string;
+  sig: string;
+  n?: number;
 }
 
 export type PdfMarkupStyle = 'highlight' | 'underline' | 'strike' | 'squiggly';
@@ -52,12 +66,14 @@ export interface PdfBoxAnnotationItem {
   createdAt?: string;
   /** Callout leader-line anchor (page fractions); present only on callout boxes. */
   calloutAnchor?: { x: number; y: number };
+  pdfSource?: PdfSourceTag;
 }
 
 export interface PdfInkStrokeItem {
   color: string;
   width?: number;
   points: { x: number; y: number }[];
+  pdfSource?: PdfSourceTag;
 }
 
 export interface PersistedOcrPage {

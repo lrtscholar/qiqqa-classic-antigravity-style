@@ -14,13 +14,15 @@ import {
   annotationFacets,
   annotationsToNoteMarkdown,
   collectReaderAnnotations,
-  deleteAnnotationsByKey,
+  deleteAnnotationsWithUndo,
   emptyAnnotFilter,
   filterReaderAnnotations,
   toggleFacet,
+  undoAnnotationDeletion,
   type ReaderAnnot,
   type ReaderAnnotKind,
 } from './reader_annot_core';
+import { colourNameOf } from './reader_zotero_palette';
 import { exportAnnotatedPdf, importAnnotationsFromPdf, planImportFromPdf, printWithAnnotations } from './reader_annot_io';
 import { planCount } from './reader_annot_pdf_core';
 import { emitReaderClip, readerProvenanceUrl } from './reader_clip_events';
@@ -176,7 +178,7 @@ function renderAnnotationsTab(rv: ReaderSession, panel: HTMLElement): void {
         ${facets.colors.length
           ? html`<h4>Colour</h4><div class="rsp-row">${facets.colors.map(
               (c) => html`<button type="button" class="rsp-swatch" data-rsp-color="${c.color}" aria-pressed="${String(st.filter.colors.includes(c.color))}"
-                aria-label="Colour ${c.color} (${c.count})" title="${c.color} (${c.count})"></button>`
+                aria-label="${colourNameOf(c.color)} (${c.count})" title="${colourNameOf(c.color)} (${c.count})"></button>`
             )}</div>`
           : ''}
         <h4>Type</h4>
@@ -209,6 +211,9 @@ function renderAnnotationsTab(rv: ReaderSession, panel: HTMLElement): void {
         <button type="button" class="aug-small-btn rsp-btn" id="rsp-add-stack" ${selected.length ? '' : 'disabled'} title="Send the selected annotations to the Clipboard Stack">Add to Clipboard Stack</button>
         <button type="button" class="aug-small-btn rsp-btn" id="rsp-copy-links" ${selected.length ? '' : 'disabled'} title="Copy folio:// links that open this paper at each annotation">Copy link${selected.length > 1 ? 's' : ''}</button>
         <button type="button" class="aug-small-btn rsp-btn" id="rsp-delete" ${selected.length ? '' : 'disabled'}>Delete</button>
+        ${st.lastDeletion?.count && st.lastDeletion.docId === doc.id
+          ? html`<button type="button" class="aug-small-btn rsp-btn" id="rsp-undo-delete" title="Put back the annotations you just deleted">Undo delete (${String(st.lastDeletion.count)})</button>`
+          : ''}
       </div>
       <div class="rsp-list" role="list" aria-label="Annotations">
         ${shown.length
@@ -355,11 +360,21 @@ function renderAnnotationsTab(rv: ReaderSession, panel: HTMLElement): void {
   });
   panel.querySelector('#rsp-delete')?.addEventListener('click', () => {
     if (!selected.length) return;
-    if (!window.confirm(`Delete ${selected.length} annotation${selected.length === 1 ? '' : 's'}? This cannot be undone.`)) return;
-    const n = deleteAnnotationsByKey(extra, selected.map((a) => a.key));
+    if (!window.confirm(`Delete ${selected.length} annotation${selected.length === 1 ? '' : 's'}? You can undo this from the sidebar.`)) return;
+    const del = deleteAnnotationsWithUndo(extra, selected.map((a) => a.key));
     st.selected = [];
+    st.lastDeletion = { ...del, docId: doc.id };
     ctx.onMutateDoc(doc);
-    ctx.onToast(`Deleted ${n} annotation${n === 1 ? '' : 's'}.`);
+    ctx.onToast(`Deleted ${del.count} annotation${del.count === 1 ? '' : 's'}. Press Undo delete in the sidebar to put ${del.count === 1 ? 'it' : 'them'} back.`);
+    ctx.onRerender();
+  });
+  panel.querySelector('#rsp-undo-delete')?.addEventListener('click', () => {
+    const del = st.lastDeletion;
+    if (!del || del.docId !== doc.id) return;
+    st.lastDeletion = null;
+    const n = undoAnnotationDeletion(extra, del);
+    ctx.onMutateDoc(doc);
+    ctx.onToast(`Restored ${n} annotation${n === 1 ? '' : 's'}.`);
     ctx.onRerender();
   });
   panel.querySelector('#rsp-import')?.addEventListener('click', () => {

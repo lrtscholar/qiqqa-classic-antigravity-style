@@ -327,16 +327,19 @@ export function formatInlineCitationCluster(
   docs: DocRecord[],
   keyOrderMap: Map<string, number>
 ): string {
+  // Output is HTML: every name, year and key from the library is escaped (records can come from
+  // captured web pages).
   const entries = keys.map((k) => resolveCitekeyEntry(k, docs));
+  const esc = (v: string | number) => escapeHtml(String(v));
   switch (style) {
     case 'apa7':
-      return `(${entries.map((e) => (e.missing ? e.shortAuthor : `${e.shortAuthor}, ${e.year || 'n.d.'}`)).join('; ')})`;
+      return `(${entries.map((e) => (e.missing ? esc(e.shortAuthor) : `${esc(e.shortAuthor)}, ${esc(e.year || 'n.d.')}`)).join('; ')})`;
     case 'harvard':
-      return `(${entries.map((e) => (e.missing ? e.shortAuthor : `${e.people ? formatInTextAuthors(e.people, 'and') : e.shortAuthor} ${e.year || 'n.d.'}`)).join('; ')})`;
+      return `(${entries.map((e) => (e.missing ? esc(e.shortAuthor) : `${esc(e.people ? formatInTextAuthors(e.people, 'and') : e.shortAuthor)} ${esc(e.year || 'n.d.')}`)).join('; ')})`;
     case 'amj':
-      return `(${entries.map((e) => `${e.shortAuthor}, ${e.year}`).join('; ')})`;
+      return `(${entries.map((e) => `${esc(e.shortAuthor)}, ${esc(e.year)}`).join('; ')})`;
     case 'chicago':
-      return `(${entries.map((e) => `${e.shortAuthor} ${e.year}`).join('; ')})`;
+      return `(${entries.map((e) => `${esc(e.shortAuthor)} ${esc(e.year)}`).join('; ')})`;
     case 'ieee':
       return `[${entries.map((e) => keyOrderMap.get(e.citekey) ?? 1).join(', ')}]`;
     case 'nature':

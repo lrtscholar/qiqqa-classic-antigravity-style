@@ -83,6 +83,10 @@ pub struct ExportReport {
     pub written: usize,
     /// Annotations skipped because their page does not exist or they had no geometry.
     pub skipped: usize,
+    /// Annotations already in the file that were taken out (replaced by an edited version, or
+    /// deleted in Folio).
+    #[serde(default)]
+    pub removed: usize,
 }
 
 /// A page's CropBox (falling back to MediaBox) and rotation, as PDF.js reports them.
@@ -429,8 +433,9 @@ fn build_annotation(
         _ => 1.0,
     };
 
-    let mut gs0 =
-        dictionary! { "Type" => "ExtGState", "CA" => real(opacity), "ca" => real(opacity) };
+    // Opacity lives on the annotation (/CA) only: viewers apply it to the whole appearance, so
+    // the appearance itself draws opaque (a highlight still multiplies with the text below).
+    let mut gs0 = dictionary! { "Type" => "ExtGState" };
     if a.kind == ExportKind::Highlight {
         gs0.set("BM", Object::Name(b"Multiply".to_vec()));
     }
@@ -524,6 +529,65 @@ pub fn write_annotations(
     bytes: &[u8],
     annots: &[ExportAnnotation],
 ) -> Result<(Vec<u8>, ExportReport)> {
+    write_annotations_replacing(bytes, annots, &[])
+}
+
+/// Reads a PDF.js annotation id (`12R`, or `12R3` for generation 3) as an object id.
+pub fn parse_pdfjs_ref(id: &str) -> Option<ObjectId> {
+    let (num, generation) = id.trim().split_once('R')?;
+    let num: u32 = num.parse().ok()?;
+    let generation: u16 = if generation.is_empty() {
+        0
+    } else {
+        generation.parse().ok()?
+    };
+    (num > 0).then_some((num, generation))
+}
+
+/// Takes the annotations with these object ids out of every page's `/Annots`. Returns how many
+/// were removed.
+fn remove_from_pages(
+    doc: &mut Document,
+    pages: &std::collections::BTreeMap<u32, ObjectId>,
+    remove: &std::collections::HashSet<ObjectId>,
+) -> Result<usize> {
+    if remove.is_empty() {
+        return Ok(0);
+    }
+    let keep = |o: &Object| !matches!(o, Object::Reference(id) if remove.contains(id));
+    let mut removed = 0;
+    for &page_id in pages.values() {
+        let existing = doc.get_dictionary(page_id)?.get(b"Annots").ok().cloned();
+        match existing {
+            Some(Object::Reference(arr_id)) => {
+                if let Ok(Object::Array(a)) = doc.get_object_mut(arr_id) {
+                    let before = a.len();
+                    a.retain(keep);
+                    removed += before - a.len();
+                }
+            }
+            Some(Object::Array(mut a)) => {
+                let before = a.len();
+                a.retain(keep);
+                if a.len() != before {
+                    removed += before - a.len();
+                    doc.get_dictionary_mut(page_id)?.set("Annots", a);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(removed)
+}
+
+/// Like [`write_annotations`], but first takes out the existing annotations named by
+/// `remove_refs` (PDF.js ids such as `12R`): originals that Folio imported and the user then
+/// edited (the edited version is in `annots`) or deleted. Ids that do not parse are ignored.
+pub fn write_annotations_replacing(
+    bytes: &[u8],
+    annots: &[ExportAnnotation],
+    remove_refs: &[String],
+) -> Result<(Vec<u8>, ExportReport)> {
     let mut doc = Document::load_mem(bytes)?;
     if doc.was_encrypted() || doc.is_encrypted() {
         return Err(PdfError::Invalid(
@@ -532,6 +596,11 @@ pub fn write_annotations(
     }
     let pages = doc.get_pages();
     let mut report = ExportReport::default();
+    let remove: std::collections::HashSet<ObjectId> = remove_refs
+        .iter()
+        .filter_map(|r| parse_pdfjs_ref(r))
+        .collect();
+    report.removed = remove_from_pages(&mut doc, &pages, &remove)?;
     let mut by_page: std::collections::BTreeMap<u32, Vec<ObjectId>> =
         std::collections::BTreeMap::new();
     for a in annots {
@@ -747,7 +816,8 @@ mod tests {
             rep,
             ExportReport {
                 written: 7,
-                skipped: 1
+                skipped: 1,
+                removed: 0,
             }
         );
         let found = list_annotations(&out).unwrap();
@@ -800,6 +870,87 @@ mod tests {
             Object::String(s, _) => assert_eq!(decode_text(s), "Note with ünïcode"),
             _ => panic!("contents"),
         }
+    }
+
+    #[test]
+    fn highlight_opacity_is_set_once() {
+        let (out, _) =
+            write_annotations(&sample_pdf(), &[ann(1, ExportKind::Highlight, "folio-o")]).unwrap();
+        let doc = Document::load_mem(&out).unwrap();
+        let page = doc.get_pages()[&1];
+        let a = doc.get_page_annotations(page).unwrap()[0].clone();
+        assert!((num(a.get(b"CA").unwrap()).unwrap() - 0.4).abs() < 1e-6);
+        let ap = a
+            .get(b"AP")
+            .unwrap()
+            .as_dict()
+            .unwrap()
+            .get(b"N")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        let stream = doc.get_object(ap).unwrap().as_stream().unwrap();
+        let res = stream.dict.get(b"Resources").unwrap().as_dict().unwrap();
+        let gs0 = res
+            .get(b"ExtGState")
+            .unwrap()
+            .as_dict()
+            .unwrap()
+            .get(b"GS0")
+            .unwrap()
+            .as_dict()
+            .unwrap();
+        assert!(gs0.get(b"CA").is_err() && gs0.get(b"ca").is_err());
+        assert_eq!(gs0.get(b"BM").unwrap().as_name().unwrap(), b"Multiply");
+    }
+
+    #[test]
+    fn replaces_and_removes_existing_annotations_by_ref() {
+        assert_eq!(parse_pdfjs_ref("12R"), Some((12, 0)));
+        assert_eq!(parse_pdfjs_ref("7R2"), Some((7, 2)));
+        assert_eq!(parse_pdfjs_ref("x"), None);
+        assert_eq!(parse_pdfjs_ref("0R"), None);
+        // A file that already has two annotations on page 1.
+        let (first, _) = write_annotations(
+            &sample_pdf(),
+            &[
+                ann(1, ExportKind::Highlight, "orig-a"),
+                ann(1, ExportKind::Square, "orig-b"),
+            ],
+        )
+        .unwrap();
+        let doc = Document::load_mem(&first).unwrap();
+        let page = doc.get_pages()[&1];
+        let refs: Vec<String> = match doc.get_dictionary(page).unwrap().get(b"Annots").unwrap() {
+            Object::Array(a) => a
+                .iter()
+                .filter_map(|o| o.as_reference().ok())
+                .map(|(n, g)| {
+                    if g == 0 {
+                        format!("{n}R")
+                    } else {
+                        format!("{n}R{g}")
+                    }
+                })
+                .collect(),
+            other => panic!("annots {other:?}"),
+        };
+        assert_eq!(refs.len(), 2);
+        // Replace the first (edited in Folio) and keep the second.
+        let (out, rep) = write_annotations_replacing(
+            &first,
+            &[ann(1, ExportKind::Highlight, "folio-edited")],
+            &[refs[0].clone(), "nonsense".into()],
+        )
+        .unwrap();
+        assert_eq!(rep.removed, 1);
+        assert_eq!(rep.written, 1);
+        let nms: Vec<String> = list_annotations(&out)
+            .unwrap()
+            .into_iter()
+            .map(|a| a.nm)
+            .collect();
+        assert_eq!(nms, ["orig-b", "folio-edited"]);
     }
 
     #[test]

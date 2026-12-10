@@ -222,12 +222,17 @@ export interface KeyEventLike {
   metaKey: boolean;
   altKey: boolean;
   shiftKey: boolean;
+  /** DOM KeyboardEvent.getModifierState, used to spot AltGr. */
+  getModifierState?: (key: string) => boolean;
 }
 
 /** Converts a keyboard event into a canonical chord. Shifted punctuation (":" "?") keeps its glyph. */
 export function eventToChord(e: KeyEventLike): string {
   let key = e.key;
-  if (!key || key === 'Control' || key === 'Shift' || key === 'Alt' || key === 'Meta') return '';
+  if (!key || key === 'Control' || key === 'Shift' || key === 'Alt' || key === 'Meta' || key === 'AltGraph') return '';
+  // On Windows AltGr arrives as Ctrl+Alt: AltGr+C types "ć" on a Polish keyboard, so a Ctrl+Alt
+  // chord pressed with AltGr is typing, not a shortcut.
+  if (e.ctrlKey && e.altKey && e.getModifierState?.('AltGraph')) return '';
   // Alt+digit on macOS yields symbols; fall back to the physical key code.
   if (e.altKey && e.code && /^Digit\d$/.test(e.code)) key = e.code.slice(5);
   if (e.altKey && e.code && /^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);
@@ -238,6 +243,17 @@ export function eventToChord(e: KeyEventLike): string {
       .filter(Boolean)
       .join('+')
   );
+}
+
+/**
+ * Chords text fields use for editing that the shell may still bind outside them (Ctrl+Shift+Z is
+ * Redo in a text field and PopupInCite elsewhere).
+ */
+export const TEXT_EDITING_CHORDS = new Set<string>(['Ctrl+Shift+Z', 'Ctrl+Backspace', 'Ctrl+Delete', 'Ctrl+Left', 'Ctrl+Right', 'Ctrl+Shift+Left', 'Ctrl+Shift+Right', 'Ctrl+Home', 'Ctrl+End']);
+
+/** True when a chord must not fire while the user types in a text field. */
+export function skipWhileTyping(chord: string): boolean {
+  return isBareChord(chord) || TEXT_EDITING_CHORDS.has(chord);
 }
 
 /** True for chords without Ctrl/Alt (single keys like ":" or "Shift+L") that must not fire while typing. */
