@@ -403,11 +403,34 @@ export async function restoreCollection(id: string): Promise<boolean> {
 
 /** Deletes a trashed collection and its subcollections for good (items are not touched). */
 export async function purgeCollection(id: string): Promise<boolean> {
-  if (backend.kind === 'native') return (await nativeStep<number>('purge_collection', { collectionId: id }, 'delete the collection')) !== null;
-  const gone = new Set(descendantIds(collections, id));
+  if (backend.kind === 'native') return ((await nativeStep<number>('purge_collection', { collectionId: id }, 'delete the collection')) ?? 0) > 0;
+  const root = getCollection(id);
+  if (!root) return false;
+  if (root.deleted_at_ms === null) {
+    report('Move the collection to the trash before deleting it permanently.');
+    return false;
+  }
+  const subtree = new Set(descendantIds(collections, id));
+  const gone = new Set(trashedCollections().filter((c) => subtree.has(c.id)).map((c) => c.id));
+  return purgeLocalCollections(gone);
+}
+
+/** Browser: empty only collections that meet the cutoff themselves; keep younger subcollections. */
+export function emptyLocalCollectionTrash(olderThanMs: number | null): number | null {
+  const gone = new Set(collections
+    .filter(({ deleted_at_ms: deletedAt }) =>
+      deletedAt !== null && (olderThanMs === null || (deletedAt > 0 && deletedAt < olderThanMs)))
+    .map((c) => c.id));
+  if (gone.size === 0) return 0;
+  return purgeLocalCollections(gone) ? gone.size : null;
+}
+
+function purgeLocalCollections(gone: Set<string>): boolean {
   const nextMembers = new Map(members);
-  for (const g of gone) nextMembers.delete(g);
-  return saveLocalModel({ collections: collections.filter((c) => !gone.has(c.id)), members: nextMembers });
+  for (const id of gone) nextMembers.delete(id);
+  const remaining = collections.filter((c) => !gone.has(c.id))
+    .map((c) => c.parent_id && gone.has(c.parent_id) ? { ...c, parent_id: null } : c);
+  return saveLocalModel({ collections: remaining, members: nextMembers });
 }
 
 /** Adds documents to a collection. Returns how many were added (already-filed ones count 0), or null on failure. */

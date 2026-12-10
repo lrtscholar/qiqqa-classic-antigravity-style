@@ -6,7 +6,7 @@ import { setToast, state } from './app_state';
 import { shell } from './app_shell';
 import { desktopStep, isTauriRuntime, type DocRecord } from './bridge';
 import { applyItemToDoc, type CslItem } from './csl_item';
-import { configureLibraryModel, forgetDocsLocally, loadLibraryModel, libraryModelBackend, purgeCollection, trashedCollections } from './library_collections';
+import { configureLibraryModel, emptyLocalCollectionTrash, forgetDocsLocally, loadLibraryModel, libraryModelBackend, trashedCollections } from './library_collections';
 import { setNotesCounter } from './library_columns';
 import { findLocalDuplicatePairs } from './library_dupes_core';
 import { notDuplicateIds, withoutNotDuplicates } from './library_marks';
@@ -118,11 +118,13 @@ async function purgeDocs(ids: string[], quiet = false): Promise<number> {
     // The engine deleted the items' files with them; refresh the attachment columns.
     if (n) void syncAttachmentIndex();
   } else {
-    n = takeFromBrowserTrash(ids).length;
-    forgetDocsLocally(ids);
+    const requested = new Set(ids);
+    const existingIds = browserTrashDocs().filter((doc) => requested.has(doc.id)).map((doc) => doc.id);
+    if (!forgetDocsLocally(existingIds)) return 0;
+    n = takeFromBrowserTrash(existingIds).length;
     // The items' extra files go with them (the PDF goes with the record itself).
-    for (const id of ids) await purgeBrowserAttachmentsOf(id);
-    for (const id of ids) delete state.docExtras[id];
+    for (const id of existingIds) await purgeBrowserAttachmentsOf(id);
+    for (const id of existingIds) delete state.docExtras[id];
     shell.saveDocExtrasToStorage();
     if (!isTauriRuntime()) await saveBrowserLibraryNow();
   }
@@ -149,12 +151,8 @@ async function emptyTrashOlderThan(cutoff: number | null, quiet: boolean): Promi
   } else {
     const docs = trashEntries(false).filter((e) => cutoff === null || (e.deletedAtMs > 0 && e.deletedAtMs < cutoff));
     const n = docs.length ? await purgeDocs(docs.map((e) => e.doc.id), true) : 0;
-    let c = 0;
-    for (const col of trashedCollections()) {
-      if (cutoff !== null && !((col.deleted_at_ms ?? 0) < cutoff)) continue;
-      if (await purgeCollection(col.id)) c += 1;
-    }
-    if (n || c || !quiet) setToast(`${quiet ? 'Auto-empty removed' : 'Removed'} ${n} paper${n === 1 ? '' : 's'} and ${c} collection${c === 1 ? '' : 's'} from the trash.`);
+    const c = emptyLocalCollectionTrash(cutoff);
+    if (c !== null && (n || c || !quiet)) setToast(`${quiet ? 'Auto-empty removed' : 'Removed'} ${n} paper${n === 1 ? '' : 's'} and ${c} collection${c === 1 ? '' : 's'} from the trash.`);
   }
   shell.renderWorkspace();
 }
@@ -163,7 +161,10 @@ async function autoEmptyTrash(): Promise<void> {
   const cut = autoEmptyCutoff(loadLibraryModelPrefs().trashAutoEmptyDays);
   if (cut === null) return;
   const anyDocs = trashEntries(native()).some((e) => e.deletedAtMs > 0 && e.deletedAtMs < cut);
-  const anyCols = trashedCollections().some((c) => (c.deleted_at_ms ?? 0) < cut);
+  const anyCols = trashedCollections().some((c) => {
+    const deletedAt = c.deleted_at_ms ?? 0;
+    return deletedAt > 0 && deletedAt < cut;
+  });
   if (anyDocs || anyCols) await emptyTrashOlderThan(cut, true);
 }
 

@@ -182,6 +182,30 @@ test('failed local collection writes leave the visible and persisted model intac
   assert.equal(await lc.addDocsToCollection(top.id, ['p3']), 1, 'filing succeeds on retry');
 });
 
+test('automatic trash cleanup keeps a younger subcollection and its items', async () => {
+  const key = 'folio_library_collections_v1';
+  const saved = storage.getItem(key);
+  try {
+    storage.setItem(key, JSON.stringify({
+      collections: [col('parent', null, 'Old', 0, 2), col('child', 'parent', 'Young', 0, 4)],
+      members: { child: ['paper'] },
+      relations: [],
+    }));
+    await lc.loadLibraryModel({ kind: 'local' });
+
+    assert.equal(lc.emptyLocalCollectionTrash(3), 1);
+    await lc.loadLibraryModel({ kind: 'local' });
+    assert.deepEqual(lc.trashedCollections().map((c) => [c.id, c.parent_id]), [['child', null]]);
+    assert.equal(await lc.restoreCollection('child'), true);
+    assert.deepEqual([...lc.docIdsInCollection('child')], ['paper']);
+    assert.equal(await lc.purgeCollection('child'), false, 'permanent deletion refuses a live collection');
+  } finally {
+    if (saved === null) storage.removeItem(key);
+    else storage.setItem(key, saved);
+    await lc.loadLibraryModel({ kind: 'local' });
+  }
+});
+
 test('coloured tags: nine positions, reorder, toggle plan, emoji tags', () => {
   let list: import('../../src/library_model_prefs').ColoredTag[] = [];
   for (let i = 1; i <= 9; i++) {

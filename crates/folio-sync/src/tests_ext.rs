@@ -762,3 +762,62 @@ fn collections_membership_and_relations_replay_into_another_store() {
     );
     assert_eq!(store.list_item_relations("lib1").unwrap().len(), 1);
 }
+
+#[test]
+fn a_collection_purge_replayed_before_its_create_retires_the_id() {
+    let shared = tempfile::tempdir().unwrap();
+    let ops = OpLogDir::open(shared.path()).unwrap();
+    let mut a = HlcClock::new("DEV_A");
+    let mut b = HlcClock::new("DEV_B");
+    let mut receiver = HlcClock::new("DEV_RECEIVER");
+    let store = StudioStore::open_in_memory().unwrap();
+
+    let doc = Document::new_minimal("lib1", DocKind::Vanilla, "A paper");
+    let doc_id = doc.id.clone();
+    let collection = folio_model::Collection::new("lib1", None, "Reading");
+    let doc_op = op(&mut a, OpPayload::UpsertDocument(Box::new(doc)));
+    let created = op(
+        &mut a,
+        OpPayload::UpsertCollection(Box::new(collection.clone())),
+    );
+    let filed = op(
+        &mut a,
+        OpPayload::SetCollectionMembership {
+            collection_id: collection.id.clone(),
+            doc_id: doc_id.clone(),
+            present: true,
+        },
+    );
+    let mut trashed = collection
+        .clone()
+        .changing(&[folio_model::Collection::FIELD_TRASH]);
+    trashed.deleted_hlc = Some(a.tick().to_sortable_string());
+    let trashed = op(&mut a, OpPayload::UpsertCollection(Box::new(trashed)));
+    b.observe(&trashed.hlc);
+    let purge = op(
+        &mut b,
+        OpPayload::PurgeCollection {
+            collection_id: collection.id.clone(),
+            confirmed_trashed: true,
+        },
+    );
+    a.observe(&purge.hlc);
+    let restore = collection
+        .clone()
+        .changing(&[folio_model::Collection::FIELD_TRASH]);
+    let restore = op(&mut a, OpPayload::UpsertCollection(Box::new(restore)));
+    ops.append_batch("DEV_B", &[purge]).unwrap();
+    replay_ops_into_store(&ops, &store, &mut receiver).unwrap();
+    ops.append_batch("DEV_A", &[doc_op, created, filed, trashed, restore])
+        .unwrap();
+    replay_ops_into_store(&ops, &store, &mut receiver).unwrap();
+
+    assert!(store.get_collection(&collection.id).unwrap().is_none());
+    assert!(
+        store
+            .list_collection_memberships("lib1")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(store.get_document(&doc_id).unwrap().is_some());
+}

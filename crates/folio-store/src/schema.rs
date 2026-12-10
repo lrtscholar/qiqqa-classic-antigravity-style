@@ -116,6 +116,12 @@ CREATE TABLE IF NOT EXISTS collection_field_clock (
     PRIMARY KEY (collection_id, field)
 ) WITHOUT ROWID;
 
+-- Collection IDs permanently removed from the library. A late edit or restore cannot recreate
+-- an ID after its membership and metadata have been deleted.
+CREATE TABLE IF NOT EXISTS purged_collections (
+    collection_id   TEXT PRIMARY KEY
+) WITHOUT ROWID;
+
 -- Documents deleted for good, with the HLC of the purge, so an older change to the record that
 -- arrives later from another device cannot bring it back.
 CREATE TABLE IF NOT EXISTS purged_documents (

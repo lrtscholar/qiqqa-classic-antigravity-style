@@ -30,6 +30,7 @@ fn library_model_ops_are_extension_ops_and_roundtrip() {
         },
         OpPayload::PurgeCollection {
             collection_id: c.id.clone(),
+            confirmed_trashed: true,
         },
         OpPayload::SetLibraryMark {
             mark: LIBRARY_MARK_NOT_DUPLICATE.into(),
