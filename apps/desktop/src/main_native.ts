@@ -120,10 +120,11 @@ export async function setupNativeDaemonListeners() {
   if (!isTauriRuntime()) return;
   await setupConnectorReceiver();
   await setupAttachmentListeners();
-  await listenDesktopEvent<{ saved: number; doc_ids: string[]; pdfs_attached?: number; pdfs_refused?: number; libraryId?: string; target?: unknown }>('folio://capture-received', (cap) => {
+  await listenDesktopEvent<{ saved: number; doc_ids: string[]; pdfs_attached?: number; pdfs_refused?: number; libraryId?: string; filingError?: string; target?: unknown }>('folio://capture-received', (cap) => {
     const pdfs = cap.pdfs_attached ? `, ${cap.pdfs_attached} with the PDF` : '';
     const refused = cap.pdfs_refused ? ` ${cap.pdfs_refused} PDF${cap.pdfs_refused === 1 ? ' was' : 's were'} not a usable PDF (often a sign-in page), so only the reference was saved.` : '';
-    setToast(`The browser extension added ${cap.saved} reference${cap.saved === 1 ? '' : 's'}${pdfs}.${refused}`);
+    const filing = cap.filingError ? ` ${cap.filingError}` : '';
+    setToast(`The browser extension added ${cap.saved} reference${cap.saved === 1 ? '' : 's'}${pdfs}.${refused}${filing}`);
     void hydrateFromNativeDesktop(true);
     if (!cap.libraryId || cap.libraryId === state.activeLibraryId) lookupAfterImport(cap.doc_ids);
     applyStructuredCaptureTarget(cap.doc_ids, cap.target);

@@ -125,6 +125,8 @@ pub struct SessionItem {
     pub status: ItemStatus,
     pub doc_id: Option<String>,
     pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filing_error: Option<String>,
     pub pdf: PdfStatus,
     /// Duplicates only: whether the record already in the library has a file. When it has
     /// none, the extension still sends the PDF and it is attached to that record.
@@ -457,7 +459,7 @@ impl ConnectorHub {
                         None,
                         session.target.collection_id.as_deref(),
                     ) {
-                        item.message = Some(format!("Saved the item, but could not file it: {e}"));
+                        item.filing_error = Some(format!("Could not file the saved item: {e}"));
                     }
                 }
                 ("duplicate", Some(doc)) => {
@@ -612,7 +614,11 @@ impl<'a> HubBackend<'a> {
 
 impl ConnectorBackend for HubBackend<'_> {
     fn save_items(&mut self, payload: &Value) -> Result<Reply> {
+        let reserved = payload["reservedSession"].as_bool() == Some(true);
         let Some(sid) = Self::session_id_of(payload) else {
+            if reserved {
+                return Ok(Reply::error("409 Conflict", "SESSION_NOT_FOUND"));
+            }
             // No session: the original one-shot save (single page, Zotero Connector).
             let hub = self.hub.lock().map_err(|_| poisoned())?;
             let library = hub.active_library(self.library_id);
@@ -622,23 +628,24 @@ impl ConnectorBackend for HubBackend<'_> {
                 return Ok(no_capture_collection());
             }
             let res = capture_browser_items(&mut engine, library, payload)?;
-            engine.move_connector_collection(library, &res.doc_ids, None, target)?;
+            let mut result = serde_json::to_value(&res).unwrap_or_default();
+            result["libraryId"] = json!(library);
+            if let Err(e) = engine.move_connector_collection(library, &res.doc_ids, None, target) {
+                result["filingError"] = json!(format!("Could not file the saved items: {e}"));
+            }
             drop(engine);
             drop(hub);
             if res.saved > 0 {
-                self.emit(
-                    "folio://capture-received",
-                    serde_json::to_value(&res).unwrap_or_default(),
-                );
+                self.emit("folio://capture-received", result.clone());
             }
-            return Ok(Reply::new(
-                "201 Created",
-                serde_json::to_value(&res).unwrap_or_default(),
-            ));
+            return Ok(Reply::new("201 Created", result));
         };
         let now = now_ms();
         let mut hub = self.hub.lock().map_err(|_| poisoned())?;
         hub.expire(now);
+        if reserved && hub.session(&sid).is_none() {
+            return Ok(Reply::error("409 Conflict", "SESSION_NOT_FOUND"));
+        }
         let active = hub.active_library(self.library_id).to_owned();
         let library = hub
             .session(&sid)
@@ -700,6 +707,7 @@ impl ConnectorBackend for HubBackend<'_> {
                 status: ItemStatus::Failed,
                 doc_id: None,
                 message: None,
+                filing_error: None,
                 pdf: PdfStatus::None,
                 has_file: None,
                 waiting_pdf: None,
@@ -751,8 +759,8 @@ impl ConnectorBackend for HubBackend<'_> {
                             None,
                             target.collection_id.as_deref(),
                         ) {
-                            entry.message =
-                                Some(format!("Saved the item, but could not file it: {e}"));
+                            entry.filing_error =
+                                Some(format!("Could not file the saved item: {e}"));
                         }
                         rows.push((doc.clone(), Some(doi.to_string()), title.clone(), year));
                         if res.pdfs_attached > 0 {
@@ -883,6 +891,10 @@ impl ConnectorBackend for HubBackend<'_> {
         }
     }
 
+    fn reserve_session(&mut self, body: &Value) -> Result<Reply> {
+        self.reserve_capture_session(body)
+    }
+
     fn update_session(&mut self, body: &Value) -> Result<Reply> {
         self.update_session_target(body)
     }
@@ -961,8 +973,8 @@ impl ConnectorBackend for HubBackend<'_> {
         self.selected_collection_reply()
     }
 
-    fn collections(&mut self) -> Result<Reply> {
-        self.collections_reply()
+    fn collections(&mut self, session_id: Option<&str>) -> Result<Reply> {
+        self.collections_reply(session_id)
     }
 }
 

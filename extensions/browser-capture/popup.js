@@ -80,32 +80,49 @@ function readTarget(prefix) {
   return t;
 }
 
-// Collections of the Folio Studio library, fetched once per popup: { list, selectedId } or null.
-let collections = null;
+// Cache each request by scope. An unscoped response is only valid for the new-save picker.
+const collections = new Map();
+const collectionLoads = new WeakMap();
 
-async function loadCollections() {
-  if (collections) return collections;
-  try {
-    const resp = await fetch(`${CONNECTOR}/collections`, { headers: { 'X-Folio-Connector': '1', 'X-Folio-Token': await getToken() } });
-    if (!resp.ok) return null;
-    const json = await resp.json();
-    collections = FC.collectionOptions(json);
-  } catch (_) {
-    collections = null;
-  }
-  return collections;
+function loadCollections(sessionId = '') {
+  if (collections.has(sessionId)) return collections.get(sessionId);
+  const load = (async () => {
+    try {
+      const url = sessionId ? `${CONNECTOR}/collections?sessionID=${encodeURIComponent(sessionId)}` : `${CONNECTOR}/collections`;
+      const resp = await fetch(url, { headers: { 'X-Folio-Connector': '1', 'X-Folio-Token': await getToken() } });
+      if (!resp.ok) return null;
+      const json = await resp.json();
+      // Older desktop versions ignore the query parameter. Don't offer the active library's
+      // collections for a different job when the server hasn't confirmed its scope.
+      if (sessionId && json?.sessionID !== sessionId) return null;
+      return FC.collectionOptions(json);
+    } catch (_) {
+      return null;
+    }
+  })();
+  collections.set(sessionId, load);
+  void load.then((result) => {
+    if (!result && collections.get(sessionId) === load) collections.delete(sessionId);
+  });
+  return load;
 }
 
-/** Fills a collection picker; `value` undefined means "the collection selected in Folio Studio". */
-async function fillCollections(select, value) {
-  const got = await loadCollections();
+/** Fills a collection picker; `value` undefined means the current selection in Folio. */
+async function fillCollections(select, value, sessionId = '') {
+  select.disabled = true;
+  const load = loadCollections(sessionId);
+  collectionLoads.set(select, load);
+  const got = await load;
+  if (collectionLoads.get(select) !== load) return;
   const want = value === undefined ? (got && got.selectedId) || '' : value || '';
   const opts = [el('option', { value: '', text: 'My library (no collection)', selected: want === '' })];
   for (const c of (got && got.list) || []) opts.push(el('option', { value: c.id, text: c.label, selected: c.id === want }));
-  if (want && !(got && got.list.some((c) => c.id === want))) opts.push(el('option', { value: want, text: '(a collection Folio Studio no longer lists)', selected: true }));
+  if (want && !(got && got.list.some((c) => c.id === want))) opts.push(el('option', { value: want, text: got ? '(a collection Folio Studio no longer lists)' : 'Keep the current collection', selected: true }));
   select.replaceChildren(...opts);
   select.disabled = !got;
-  select.title = got ? '' : 'Folio Studio is not running or refused the token, so its collections cannot be listed.';
+  select.title = got ? '' : sessionId
+    ? 'The collections for this save are unavailable. The current collection will be kept.'
+    : 'Folio Studio is not running or refused the token, so its collections cannot be listed.';
 }
 
 async function batchCap() {
@@ -232,8 +249,10 @@ async function savePdfTab(item, withPdf) {
   if (r.status !== 201 || !r.json) return showStatus(`Folio Studio answered HTTP ${r.status}.`, true);
   const it = (r.json.items || [])[0] || {};
   if (it.status === 'duplicate') return showStatus('This is already in your library; nothing new was saved.');
-  const withFile = it.pdf === 'attached' ? ' with its PDF' : '';
-  showStatus(`Saved to your library${withFile}.${note}`, Boolean(note));
+  if (it.status !== 'saved' && !r.json.saved) return showStatus(it.message || 'Folio Studio could not save this record.', true);
+  const withFile = it.pdf === 'attached' || r.json.pdfs_attached ? ' with its PDF' : '';
+  const filing = it.filingError ? ` ${it.filingError}` : '';
+  showStatus(`Saved to your library${withFile}.${note}${filing}`, Boolean(note || filing));
 }
 
 async function startSave() {
@@ -442,6 +461,7 @@ function renderJob(job) {
           { class: 'main' },
           el('span', { class: 'title' }, badge, it.title || it.key),
           el('span', { class: `state${bad ? ' err' : ''}`, text: docText(it) }),
+          it.filingError ? el('span', { class: 'state err', text: `${it.filingError} Choose a collection and select Apply to retry.` }) : null,
           pt ? el('span', { class: `state${it.pdf === 'failed' ? ' err' : ''}`, text: pt }) : null
         ),
         it.pdf === 'needs-click' && it.pdfUrl ? el('button', { type: 'button', class: 'secondary small', text: 'Open PDF', 'aria-label': `Open the PDF of ${it.title}`, onclick: () => chrome.tabs.create({ url: it.pdfUrl }) }) : null
@@ -460,7 +480,9 @@ function renderJob(job) {
 }
 
 let shownJobId = '';
+let shownJob;
 function showProgress(job) {
+  shownJob = job;
   $('picker').hidden = true;
   $('progress').hidden = false;
   $('page-info').textContent = '';
@@ -469,7 +491,7 @@ function showProgress(job) {
     $('rt-tags').value = (job.target.tags || []).join(', ');
     fillStages($('rt-stage'), job.target.readingStage);
     $('rt-note').value = job.target.note || '';
-    fillCollections($('rt-collection'), job.target.collectionId || '');
+    fillCollections($('rt-collection'), job.target.collectionId || '', job.sessionId);
   }
   renderJob(job);
 }
@@ -634,15 +656,27 @@ $('job-clear-btn').addEventListener('click', async () => {
   const r = await control('clear');
   if (r && r.ok) {
     shownJobId = '';
+    shownJob = undefined;
     showPicker();
   }
 });
 $('attach-btn').addEventListener('click', () => {
   attachOpenPdf().catch((err) => showStatus(`Not attached (${err.message}).`, true));
 });
+$('retarget-box').addEventListener('toggle', () => {
+  if (!$('retarget-box').open || !shownJob) return;
+  collections.delete(shownJob.sessionId);
+  fillCollections($('rt-collection'), shownJob.target.collectionId || '', shownJob.sessionId);
+});
 $('rt-apply').addEventListener('click', async () => {
-  const r = await control('retarget', { target: readTarget('rt-') });
-  if (r && r.ok) showStatus('Every item in this save now uses this collection, tags, stage and note.');
+  if (!shownJob) return;
+  const target = readTarget('rt-');
+  if ($('rt-collection').disabled) {
+    if (shownJob.target.collectionId) target.collectionId = shownJob.target.collectionId;
+    else delete target.collectionId;
+  }
+  const r = await control('retarget', { target });
+  if (r && r.ok) showStatus('Save target updated.');
 });
 $('snapshot-btn').addEventListener('click', async () => {
   if (!activeTab || activeTab.id == null) return;
@@ -665,7 +699,7 @@ $('token-save').addEventListener('click', async () => {
   const result = await checkToken(token);
   if (result === 'ok') {
     showStatus('Token accepted. You can save pages now.');
-    collections = null;
+    collections.clear();
     fillCollections($('collection'));
   }
   else if (result === 'refused') showStatus('Folio Studio refused this token. Copy it again from Configuration, section 5.', true);

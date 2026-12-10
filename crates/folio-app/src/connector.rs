@@ -288,6 +288,10 @@ pub trait ConnectorBackend {
     ) -> Result<Reply> {
         Ok(not_offered())
     }
+    /// Reserves a Folio save session before the extension contacts the publisher.
+    fn reserve_session(&mut self, _body: &serde_json::Value) -> Result<Reply> {
+        Ok(not_offered())
+    }
     /// `POST /connector/updateSession`.
     fn update_session(&mut self, _body: &serde_json::Value) -> Result<Reply> {
         Ok(not_offered())
@@ -314,7 +318,7 @@ pub trait ConnectorBackend {
     }
     /// `GET /connector/collections`: the library's collections (for the extension's target
     /// picker) and the one selected in the app.
-    fn collections(&mut self) -> Result<Reply> {
+    fn collections(&mut self, _session_id: Option<&str>) -> Result<Reply> {
         Ok(not_offered())
     }
 }
@@ -343,6 +347,7 @@ fn route(method: &str, path: &str) -> Option<(&'static str, BodyKind)> {
         ("POST", "/connector/saveItems") => ("saveItems", BodyKind::Json(MAX_BODY)),
         ("POST", "/connector/saveAttachment") => ("saveAttachment", BodyKind::Pdf),
         ("POST", "/connector/updateSession") => ("updateSession", BodyKind::Json(MAX_SMALL_BODY)),
+        ("POST", "/connector/reserveSession") => ("reserveSession", BodyKind::Json(MAX_SMALL_BODY)),
         ("POST", "/connector/sessionProgress") => {
             ("sessionProgress", BodyKind::Json(MAX_SMALL_BODY))
         }
@@ -635,13 +640,14 @@ pub fn serve_connector_request<B: ConnectorBackend + ?Sized>(
             Some(payload) => match endpoint {
                 "saveItems" => backend.save_items(&payload)?,
                 "updateSession" => backend.update_session(&payload)?,
+                "reserveSession" => backend.reserve_session(&payload)?,
                 "sessionProgress" => backend.session_progress(&payload)?,
                 "checkExisting" => backend.check_existing(&payload)?,
                 "proxiesGet" => backend.proxies(None)?,
                 "proxiesSet" => backend.proxies(Some(&payload))?,
                 "selectedCollection" => backend.selected_collection()?,
                 "saveSnapshot" => backend.save_snapshot(&payload)?,
-                "collections" => backend.collections()?,
+                "collections" => backend.collections(query_param(&path, "sessionID").as_deref())?,
                 _ => not_offered(),
             },
         }
