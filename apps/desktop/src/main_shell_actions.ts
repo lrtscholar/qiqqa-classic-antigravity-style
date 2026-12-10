@@ -129,9 +129,9 @@ setBibDetailsLookup((docId) => {
 /** The user's extra bibliographic details for a record, created with an inferred BibTeX type on first use. */
 export function getDocExtra(
   doc: Pick<DocRecord, 'id' | 'venue' | 'doc_kind'>,
-  extras = state.docExtras,
+  extras: Record<string, DocExtraUserMeta> | null = state.docExtras,
 ): DocExtraUserMeta {
-  let ex = extras[doc.id];
+  let ex = (extras ?? state.docExtras)[doc.id];
   if (!ex) {
     ex = {
       bibType: inferBibType(doc.venue || '', doc.doc_kind || ''),
@@ -149,9 +149,9 @@ export function getDocExtra(
       highlights: [],
       customBibFields: [],
     };
-    extras[doc.id] = ex;
+    if (extras) extras[doc.id] = ex;
   }
-  return ensureDocExtraNormalized(ex);
+  return ensureDocExtraNormalized(extras ? ex : { ...ex });
 }
 
 export function saveDocExtrasToStorage(replacements?: Record<string, DocExtraUserMeta>): boolean {

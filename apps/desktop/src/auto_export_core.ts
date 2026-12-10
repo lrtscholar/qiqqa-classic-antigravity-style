@@ -10,8 +10,15 @@ export type AutoExportScope =
   | { kind: 'collection'; id: string; name: string; subcollections: boolean }
   | { kind: 'tag'; tag: string };
 
+export interface AutoExportLibrary {
+  id: string;
+  title: string;
+}
+
 export interface AutoExport {
   id: string;
+  /** Original library. Rules saved before this field existed are paused. */
+  library: AutoExportLibrary | null;
   scope: AutoExportScope;
   format: ExportFormatId;
   /** Absolute path the user chose. */
@@ -74,9 +81,14 @@ export function parseAutoExports(v: unknown): AutoExport[] {
     const scope = parseScope(o.scope);
     const format = EXPORT_FORMATS.some((f) => f.id === o.format) ? (o.format as ExportFormatId) : null;
     if (!scope || !format) continue;
+    const savedLibrary = o.library as Partial<AutoExportLibrary> | null | undefined;
+    const library = typeof savedLibrary?.id === 'string' && savedLibrary.id
+      ? { id: savedLibrary.id, title: typeof savedLibrary.title === 'string' ? savedLibrary.title : savedLibrary.id }
+      : null;
     const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
     out.push({
       id: o.id,
+      library,
       scope,
       format,
       path: o.path,
@@ -106,8 +118,15 @@ export function needsWrite(ae: AutoExport, text: string, force: boolean): boolea
 }
 
 /** The exports a library change should re-run. */
-export function exportsForChange(list: AutoExport[]): AutoExport[] {
-  return list.filter((a) => a.trigger === 'change');
+export function exportsForChange(list: AutoExport[], libraryId: string | null): AutoExport[] {
+  return list.filter((a) => a.trigger === 'change' && a.library?.id === libraryId);
+}
+
+export function autoExportPauseReason(rule: AutoExport, library: AutoExportLibrary | null): string | null {
+  if (!rule.library) return 'Paused. Recreate this rule from its library to resume it.';
+  if (!library) return 'Paused while the library loads.';
+  if (rule.library.id !== library.id) return `Paused. Open “${rule.library.title}” to run this rule.`;
+  return null;
 }
 
 /** Records the outcome of a run. */

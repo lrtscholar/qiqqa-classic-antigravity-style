@@ -149,6 +149,8 @@ export interface AppState {
   /** Words in the vault's notes, for the Home dashboard. */
   vaultWordCount: number;
   usingNativeVaultDocs: boolean;
+  /** Identity of the most recent completed desktop hydration, including its sample fallback. */
+  citationLibraryLoad: { libraryId: string; native: boolean } | null;
 
   wordDoc: WordDocumentModelDto;
   workbook: SpreadsheetWorkbookDto;
@@ -296,6 +298,7 @@ export const state: AppState = {
   notesList: [],
   vaultWordCount: 0,
   usingNativeVaultDocs: false,
+  citationLibraryLoad: null,
 
   wordDoc: loadSavedWordDoc(SEED_DOCUMENTS),
   workbook: loadSavedWorkbook(SEED_DOCUMENTS),

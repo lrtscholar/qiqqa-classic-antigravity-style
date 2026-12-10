@@ -14,6 +14,23 @@ use folio_citations::{CslRenderOutput, CslRenderRequest, CslStyleInfo};
 
 use super::*;
 
+/// Reads every live bibliography record and its collection memberships in one library.
+#[tauri::command]
+pub(crate) async fn read_citation_export_snapshot(
+    state: State<'_, AppState>,
+    library_id: String,
+) -> Result<folio_app::CitationExportSnapshot, String> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let engine = engine.lock().map_err(|e| e.to_string())?;
+        engine
+            .citation_export_snapshot(&library_id)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Checks a CSL style and returns its metadata (title, id, dependent or not, parent link).
 #[tauri::command]
 pub(crate) fn csl_inspect_style(xml: String) -> Result<CslStyleInfo, String> {

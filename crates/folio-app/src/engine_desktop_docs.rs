@@ -2,7 +2,82 @@
 
 use super::*;
 
+/// Complete read-only bibliography input for one explicit library.
+#[derive(Debug, Serialize)]
+pub struct CitationExportSnapshot {
+    pub library_id: String,
+    pub documents: Vec<HydratedDocSummary>,
+    pub collections: Vec<folio_model::Collection>,
+    pub memberships: Vec<(String, String)>,
+}
+
 impl StudioEngine {
+    pub fn citation_export_snapshot(&self, library_id: &str) -> Result<CitationExportSnapshot> {
+        // All pages and collection memberships share one read snapshot, even if a
+        // background capture or sync writes to the WAL through a separate connection.
+        let transaction = self
+            .store
+            .connection()
+            .unchecked_transaction()
+            .map_err(folio_store::StoreError::from)?;
+        if !self
+            .store
+            .list_libraries()?
+            .iter()
+            .any(|lib| lib.id == library_id)
+        {
+            return Err(AppError::NotFound(format!("library {library_id}")));
+        }
+        let documents = self.read_citation_documents(library_id)?;
+        let collections = self.store.list_collections(library_id)?;
+        let memberships = self.store.list_collection_memberships(library_id)?;
+        transaction
+            .commit()
+            .map_err(folio_store::StoreError::from)?;
+        Ok(CitationExportSnapshot {
+            library_id: library_id.into(),
+            documents,
+            collections,
+            memberships,
+        })
+    }
+
+    /// Reads every live document and its tags inside the caller's read transaction.
+    fn read_citation_documents(&self, library_id: &str) -> Result<Vec<HydratedDocSummary>> {
+        let mut query = LibraryQuery {
+            library_id: library_id.into(),
+            limit: 500,
+            ..Default::default()
+        };
+        let mut documents = Vec::new();
+        loop {
+            let page = self.query_library(&query)?;
+            for row in page.rows {
+                let document = self
+                    .store
+                    .get_document(&row.id)?
+                    .ok_or_else(|| AppError::NotFound(format!("document {}", row.id)))?;
+                let tags = self.store.list_document_tags(&row.id)?;
+                documents.push(HydratedDocSummary { document, tags });
+            }
+            if documents.len() as u64 == page.total_matching {
+                break;
+            }
+            match (page.next_sort_value, page.next_id) {
+                (Some(sort), Some(id)) if Some(&id) != query.after_id.as_ref() => {
+                    query.after_sort_value = Some(sort);
+                    query.after_id = Some(id);
+                }
+                _ => {
+                    return Err(AppError::InvalidInput(
+                        "Could not read the complete library export".into(),
+                    ));
+                }
+            }
+        }
+        Ok(documents)
+    }
+
     /// Bootstraps full hydrated desktop workspace state directly from local SQLite + CAS
     /// for the specified library (or the default library if `None`).
     pub fn bootstrap_state(&mut self) -> Result<StudioBootstrapPayload> {
@@ -770,17 +845,22 @@ impl StudioEngine {
         &self,
         library_id: &str,
     ) -> Result<Vec<(String, serde_json::Value, Vec<String>)>> {
-        let page = self.query_library(&LibraryQuery {
-            library_id: library_id.into(),
-            limit: 100_000,
-            ..Default::default()
-        })?;
-        let mut out = Vec::new();
+        let transaction = self
+            .store
+            .connection()
+            .unchecked_transaction()
+            .map_err(folio_store::StoreError::from)?;
+        let documents = self.read_citation_documents(library_id)?;
+        transaction
+            .commit()
+            .map_err(folio_store::StoreError::from)?;
+        let mut out = Vec::with_capacity(documents.len());
         let mut seen = std::collections::HashSet::new();
-        for row in page.rows {
-            let Ok(Some(doc)) = self.store.get_document(&row.id) else {
-                continue;
-            };
+        for HydratedDocSummary {
+            document: doc,
+            tags,
+        } in documents
+        {
             let item = csl_item_for_doc(&doc);
             let mut key = doc
                 .citekey
@@ -792,10 +872,7 @@ impl StudioEngine {
                 key = format!("{key}-{}", &doc.id[..doc.id.len().min(8)]);
                 seen.insert(key.clone());
             }
-            let keywords: Vec<String> = self
-                .store
-                .list_document_tags(&doc.id)
-                .unwrap_or_default()
+            let keywords: Vec<String> = tags
                 .into_iter()
                 .filter(|(_, kind, _)| *kind == TagKind::Manual)
                 .map(|(n, _, _)| n)

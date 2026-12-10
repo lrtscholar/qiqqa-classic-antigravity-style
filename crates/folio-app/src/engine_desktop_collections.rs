@@ -646,6 +646,66 @@ mod tests {
     }
 
     #[test]
+    fn citation_export_snapshot_includes_older_records_and_only_its_library() {
+        let (_dir, mut e, library) = engine();
+        let other = e.create_library("Another library", "").unwrap().id;
+        let other_doc = vanilla(&mut e, &other, "Outside this export");
+        let section = e.create_collection(&library, None, "Thesis").unwrap();
+        let mut older = Document::new_minimal(&library, DocKind::Vanilla, "First paper");
+        older.added_at_ms = 1;
+        e.store().upsert_document(&older).unwrap();
+        e.store()
+            .add_document_tag(&library, &older.id, "thesis", TagKind::Manual, 1.0)
+            .unwrap();
+        e.set_collection_membership(&section.id, std::slice::from_ref(&older.id), true)
+            .unwrap();
+        for i in 0..502 {
+            let mut doc = Document::new_minimal(&library, DocKind::Vanilla, format!("Paper {i}"));
+            doc.added_at_ms = 2;
+            e.store().upsert_document(&doc).unwrap();
+        }
+        let discarded = vanilla(&mut e, &library, "Trashed record");
+        e.soft_delete_document(&discarded).unwrap();
+
+        let snapshot = e.citation_export_snapshot(&library).unwrap();
+        assert_eq!(snapshot.library_id, library);
+        assert_eq!(snapshot.documents.len(), 503);
+        assert!(
+            snapshot
+                .documents
+                .iter()
+                .all(|row| row.document.library_id == library)
+        );
+        let last = snapshot.documents.last().unwrap();
+        assert_eq!(last.document.id, older.id);
+        assert_eq!(last.tags, vec![("thesis".into(), TagKind::Manual, 1.0)]);
+        assert_eq!(snapshot.memberships, vec![(section.id, older.id)]);
+        assert_eq!(
+            e.citation_export_snapshot(&other).unwrap().documents[0]
+                .document
+                .id,
+            other_doc
+        );
+        assert!(e.citation_export_snapshot("missing-library").is_err());
+
+        let bib = e.export_library_bibtex(&library).unwrap();
+        assert_eq!(
+            bib.lines().filter(|line| line.starts_with('@')).count(),
+            503
+        );
+        assert!(bib.contains("First paper"));
+        let ris = e.export_library_ris(&library).unwrap();
+        assert_eq!(
+            ris.lines()
+                .filter(|line| line.starts_with("TY  - "))
+                .count(),
+            503
+        );
+        assert!(ris.contains("First paper"));
+        assert!(!ris.contains("Trashed record") && !ris.contains("Outside this export"));
+    }
+
+    #[test]
     fn nested_collections_create_move_and_refuse_cycles() {
         let (_d, mut e, lib) = engine();
         let a = e.create_collection(&lib, None, "Theory").unwrap();

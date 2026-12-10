@@ -24,10 +24,13 @@ import { applyStructuredCaptureTarget, setConnectorVisibleLibrary, setupConnecto
 import { normalizeProxyRules } from './connector_proxies';
 import { pushConnectorHints } from './connector_hints';
 import { cancelFullTextSearch } from './fulltext_search';
+import { scheduleAutoExportsOnChange } from './auto_export';
 
 // ============================================================================
 // Live SQLite / CAS Multi-Library Hydration & Background Daemon Subscriptions
 // ============================================================================
+
+let citationHydration = 0;
 
 /** Sets up the requested library; a background refresh may opt out after a library switch. */
 export async function hydrateFromNativeDesktop(
@@ -35,16 +38,19 @@ export async function hydrateFromNativeDesktop(
   targetLibraryId?: string,
   preserveActiveLibrary = false,
 ) {
-  if (!isTauriRuntime()) return;
+  if (!isTauriRuntime() || (preserveActiveLibrary && targetLibraryId && targetLibraryId !== state.activeLibraryId)) return;
+  const citationLoad = ++citationHydration;
+  state.citationLibraryLoad = null;
   const boot = await invokeDesktop<NativeBootstrapPayload>('bootstrap_library_state', {
     libraryId: targetLibraryId ?? (state.usingNativeVaultDocs ? state.activeLibraryId : null),
   });
-  if (!boot || (preserveActiveLibrary && boot.active_library_id !== state.activeLibraryId)) return;
+  if (!boot || citationLoad !== citationHydration ||
+    (preserveActiveLibrary && boot.active_library_id !== state.activeLibraryId)) return;
   const [connectorSettings, proxies] = await Promise.all([
     invokeDesktop<{ token: string; allowZoteroConnector: boolean }>('get_connector_settings'),
     invokeDesktop<unknown>('get_connector_proxies'),
   ]);
-  if (preserveActiveLibrary && boot.active_library_id !== state.activeLibraryId) return;
+  if (citationLoad !== citationHydration || (preserveActiveLibrary && boot.active_library_id !== state.activeLibraryId)) return;
 
   if (boot.libraries && boot.libraries.length > 0) {
     state.libraries = boot.libraries;
@@ -79,8 +85,8 @@ export async function hydrateFromNativeDesktop(
     if (state.openTabDocIds.length === 0) {
       state.openTabDocIds = [state.selectedDocId];
     }
-  } else if (targetLibraryId) {
-    // Switching to a freshly created empty library
+  } else if (targetLibraryId || state.usingNativeVaultDocs) {
+    // An empty native library is distinct from the desktop's startup sample library.
     state.usingNativeVaultDocs = true;
     state.docs = [];
     setConnectorVisibleLibrary(boot.active_library_id);
@@ -120,7 +126,11 @@ export async function hydrateFromNativeDesktop(
       `Vault hydrated (${boot.libraries.length} libraries · ${boot.documents.length} docs · ${boot.due_cards.length} FSRS cards)`
     );
   }
-  // A hydration may bring newly indexed records into the same library.
+  // A hydration can change references beyond the first page shown in the window.
+  if (citationLoad === citationHydration) {
+    state.citationLibraryLoad = { libraryId: boot.active_library_id, native: state.usingNativeVaultDocs };
+    scheduleAutoExportsOnChange();
+  }
   cancelFullTextSearch();
   shell.renderApp();
   rebaselineResearchGraph();

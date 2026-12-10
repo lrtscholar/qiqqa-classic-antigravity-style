@@ -24,17 +24,19 @@ import { exportDocs, type DocWithExtra } from './csl_items_core';
 import { EXPORT_FORMATS, parseQuickCopy, type ExportFormatId } from './csl_style_core';
 import { loadCitePrefs, loadCslLibrary } from './csl_style_store';
 import { clipboardHtml, renderCitations, type RenderedPiece } from './csl_render';
-import { scheduleAutoExportsOnChange, setAutoExportSource, loadAutoExports } from './auto_export';
-import { exportsForChange, findCollectionByRef, textHash, type AutoExportScope } from './auto_export_core';
-import { buildCollectionTree, docIdsInCollection, getCollection, listCollections, onLibraryModelChange } from './library_collections';
+import { scheduleAutoExportsOnChange, setAutoExportSource, loadAutoExports, readNativeCitationExportSource, type CitationExportSource } from './auto_export';
+import { exportsForChange, findCollectionByRef, textHash, type AutoExportLibrary, type AutoExportScope } from './auto_export_core';
+import { buildCollectionTree, collectionIdsOfDoc, docIdsInCollection, listCollections, localLibraryModelReady, onLibraryModelChange } from './library_collections';
 import { CAYW_PICKER_MS, caywOutcome, docsForPicks, formatCayw, isRenderedCayw, type CaywFormat, type CaywPick } from './cayw_core';
 import { describeDesktopError } from './desktop_step';
 import { advancedContext, advancedPredicate } from './adv_search_ui';
 import { compileToQuery, normalizeGroup } from './adv_search_core';
-import { libraryModelActions } from './main_library_model';
+import { libraryModelActions, libraryNotesCounts } from './main_library_model';
 import { html } from './html_util';
 
 const withExtra = (docs: DocRecord[]): DocWithExtra[] => docs.map((doc) => ({ doc, extra: getDocExtra(doc) }));
+const exportExtra = (doc: DocRecord) => getDocExtra(doc, null);
+const withExportExtra = (docs: DocRecord[]): DocWithExtra[] => docs.map((doc) => ({ doc, extra: exportExtra(doc) }));
 
 /** The library's checked papers, else the selected one. */
 function selectedPapers(): DocRecord[] {
@@ -45,40 +47,67 @@ function selectedPapers(): DocRecord[] {
 }
 
 /** Papers a smart collection shows (same rules as clicking it in the library). */
-export function docsInSmartCollection(sc: SmartLibraryCollection): DocRecord[] {
+export function docsInSmartCollection(sc: SmartLibraryCollection, input?: CitationExportSource): DocRecord[] {
   const f = createDefaultLibraryFilters();
+  const records = input?.docs ?? state.docs;
+  const extra = input ? exportExtra : getDocExtra;
   if (sc.facets) applySavedFacets(sc, f);
-  if (sc.minYear) f.facets.year.selected = [...new Set(state.docs.map((d) => d.year).filter((y): y is number => typeof y === 'number' && y >= sc.minYear!).map(String))];
+  if (sc.minYear) f.facets.year.selected = [...new Set(records.map((d) => d.year).filter((y): y is number => typeof y === 'number' && y >= sc.minYear!).map(String))];
   if (sc.onlyFavourites) f.facets.rating.selected = ['★ Favourite'];
   if (sc.stage) f.facets.stage.selected = [sc.stage];
-  let docs = applyLibraryFilters(state.docs, sc.query || '', f, getDocExtra).map((r) => r.doc);
+  let docs = applyLibraryFilters(records, sc.query || '', f, extra).map((r) => r.doc);
   // Saved advanced searches the query language cannot express carry their conditions.
   const adv = normalizeGroup(sc.advanced);
-  const advPred = adv && compileToQuery(adv) === null ? advancedPredicate(adv, advancedContext(getDocExtra, libraryModelActions.notesCount)) : null;
-  if (advPred) docs = docs.filter(advPred);
+  if (adv && compileToQuery(adv) === null) {
+    const counts = input ? libraryNotesCounts(records) : null;
+    const ctx = advancedContext(extra, counts ? (id) => counts.get(id) ?? 0 : libraryModelActions.notesCount);
+    if (input) ctx.collectionIds = input.collectionIds;
+    const predicate = advancedPredicate(adv, ctx);
+    if (predicate) docs = docs.filter(predicate);
+  }
   if (sc.onlyAnnotated) {
     docs = docs.filter((d) => {
-      const ex = getDocExtra(d);
+      const ex = extra(d);
       return (ex.highlights?.length ?? 0) + (ex.boxAnnotations?.length ?? 0) > 0;
     });
   }
   return docs;
 }
 
-/** Papers in a collection (and, when asked, its subcollections); null when it is gone or trashed. */
-function docsInCollection(id: string, subcollections: boolean): DocRecord[] | null {
-  const col = getCollection(id);
-  if (!col || col.deleted_at_ms !== null) return null;
-  const ids = docIdsInCollection(id, subcollections);
-  return state.docs.filter((d) => ids.has(d.id));
+function citationExportLibrary(): AutoExportLibrary | null {
+  if (!isTauriRuntime()) return { id: 'browser', title: 'Browser library' };
+  const load = state.citationLibraryLoad;
+  if (!load || load.libraryId !== state.activeLibraryId) return null;
+  if (!load.native) return localLibraryModelReady() ? { id: 'sample', title: 'Sample library' } : null;
+  return {
+    id: `vault:${load.libraryId}`,
+    title: state.libraries.find((library) => library.id === load.libraryId)?.title ?? load.libraryId,
+  };
 }
 
-function resolveScope(scope: AutoExportScope): DocRecord[] | null {
-  if (scope.kind === 'library') return state.docs;
-  if (scope.kind === 'tag') return state.docs.filter((d) => d.tags.includes(scope.tag));
-  if (scope.kind === 'collection') return docsInCollection(scope.id, scope.subcollections);
+async function readCitationExportSource(library: AutoExportLibrary): Promise<CitationExportSource> {
+  if (citationExportLibrary()?.id !== library.id) throw new Error('The export library changed or is still loading.');
+  const load = state.citationLibraryLoad;
+  if (!isTauriRuntime() || !load?.native) {
+    return { docs: state.docs, collections: listCollections(), collectionDocs: docIdsInCollection, collectionIds: collectionIdsOfDoc };
+  }
+  const snapshot = await readNativeCitationExportSource(load.libraryId);
+  if (citationExportLibrary()?.id !== library.id) throw new Error('The export library changed while its records were loading.');
+  return snapshot;
+}
+
+function docsInCollection(input: CitationExportSource, id: string, subcollections: boolean): DocRecord[] | null {
+  if (!input.collections.some((col) => col.id === id && col.deleted_at_ms === null)) return null;
+  const ids = input.collectionDocs(id, subcollections);
+  return input.docs.filter((d) => ids.has(d.id));
+}
+
+function resolveScope(input: CitationExportSource, scope: AutoExportScope): DocRecord[] | null {
+  if (scope.kind === 'library') return input.docs;
+  if (scope.kind === 'tag') return input.docs.filter((d) => d.tags.includes(scope.tag));
+  if (scope.kind === 'collection') return docsInCollection(input, scope.id, scope.subcollections);
   const sc = loadSmartCollections().find((c) => c.id === scope.id);
-  return sc ? docsInSmartCollection(sc) : null;
+  return sc ? docsInSmartCollection(sc, input) : null;
 }
 
 export function openBibliographyForDocs(docs: DocRecord[], label: string): void {
@@ -267,17 +296,17 @@ async function markShown(id: number): Promise<boolean> {
  * "Parent/Child" path; with `subcollections`, papers in collections under it too) or, failing
  * that, a smart collection (id or name).
  */
-function exportScopeFor(collection: string | null, tag: string | null, subcollections = false): { docs: DocRecord[] } | { error: string } {
+function exportScopeFor(input: CitationExportSource, collection: string | null, tag: string | null, subcollections = false): { docs: DocRecord[] } | { error: string } {
   const byTag = (docs: DocRecord[]) => (tag ? docs.filter((d) => d.tags.includes(tag)) : docs);
   if (collection) {
-    const col = findCollectionByRef(listCollections(), collection);
-    if (col) return { docs: byTag(docsInCollection(col.id, subcollections) ?? []) };
+    const col = findCollectionByRef(input.collections, collection);
+    if (col) return { docs: byTag(docsInCollection(input, col.id, subcollections) ?? []) };
     const want = collection.trim().toLowerCase();
     const sc = loadSmartCollections().find((c) => c.id === collection || c.name.trim().toLowerCase() === want);
     if (!sc) return { error: `No collection or smart collection named "${collection}" (or the name matches more than one collection; use its id or "Parent/Child" path)` };
-    return { docs: byTag(docsInSmartCollection(sc)) };
+    return { docs: byTag(docsInSmartCollection(sc, input)) };
   }
-  return { docs: byTag(state.docs) };
+  return { docs: byTag(input.docs) };
 }
 
 let caywChain: Promise<void> = Promise.resolve();
@@ -285,14 +314,24 @@ let caywChain: Promise<void> = Promise.resolve();
 async function handleCiteRequest(ev: CiteRequestEvent): Promise<void> {
   const req = ev.request;
   if (req.kind === 'export') {
-    const scope = exportScopeFor(req.collection, req.tag, req.subcollections === true);
-    if ('error' in scope) {
-      await reply(ev.id, 404, scope.error);
+    const library = citationExportLibrary();
+    if (!library) {
+      await reply(ev.id, 503, 'The active library is still loading. Try the export again.');
       return;
     }
-    const body = exportDocs(withExtra(scope.docs), req.format);
-    const type = req.format === 'csljson' ? 'application/json; charset=utf-8' : req.format === 'ris' ? 'application/x-research-info-systems; charset=utf-8' : 'application/x-bibtex; charset=utf-8';
-    await reply(ev.id, 200, body, type);
+    try {
+      const input = await readCitationExportSource(library);
+      const scope = exportScopeFor(input, req.collection, req.tag, req.subcollections === true);
+      if ('error' in scope) {
+        await reply(ev.id, 404, scope.error);
+        return;
+      }
+      const body = exportDocs(withExportExtra(scope.docs), req.format);
+      const type = req.format === 'csljson' ? 'application/json; charset=utf-8' : req.format === 'ris' ? 'application/x-research-info-systems; charset=utf-8' : 'application/x-bibtex; charset=utf-8';
+      await reply(ev.id, 200, body, type);
+    } catch (e) {
+      await reply(ev.id, 503, `Could not read the complete export: ${describeDesktopError(e)}`);
+    }
     return;
   }
   // The answer for a set of picks: the citation syntax, or a rendered citation, bibliography or
@@ -379,9 +418,13 @@ function librarySignature(): string {
 }
 
 function installAutoExport(): void {
-  setAutoExportSource((scope) => {
-    const docs = resolveScope(scope);
-    return docs ? withExtra(docs) : null;
+  setAutoExportSource({
+    current: citationExportLibrary,
+    items: async (library, scope) => {
+      const input = await readCitationExportSource(library);
+      const docs = resolveScope(input, scope);
+      return docs === null ? null : withExportExtra(docs);
+    },
   }, setToast);
   if (!isTauriRuntime()) return;
   onLocalStoreChange((key) => {
@@ -393,8 +436,9 @@ function installAutoExport(): void {
   // signature check catches those too.
   let last = '';
   window.setInterval(() => {
-    if (exportsForChange(loadAutoExports()).length === 0) return;
-    const sig = librarySignature();
+    const libraryId = citationExportLibrary()?.id ?? null;
+    if (exportsForChange(loadAutoExports(), libraryId).length === 0) return;
+    const sig = `${libraryId}:${librarySignature()}`;
     if (last && sig !== last) scheduleAutoExportsOnChange();
     last = sig;
   }, 10_000);
