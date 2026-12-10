@@ -417,7 +417,7 @@ fn raw_references_match_older_papers_in_the_pinned_inactive_library() {
         engine.store().upsert_document(&old_doi).unwrap();
         let mut old_author =
             Document::new_minimal(&library, DocKind::Vanilla, "Décision & practice");
-        old_author.authors_display = "Dvořák, Anna".into();
+        old_author.authors_display = "García Márquez, Gabriel José; Su, Jingyong".into();
         old_author.year = Some(2002);
         old_author.added_at_ms = 2;
         engine.store().upsert_document(&old_author).unwrap();
@@ -425,6 +425,12 @@ fn raw_references_match_older_papers_in_the_pinned_inactive_library() {
             let mut recent =
                 Document::new_minimal(&library, DocKind::Vanilla, format!("Recent work {index}"));
             recent.added_at_ms = 10 + index;
+            recent.citekey = match index {
+                0 => Some("cafe2002".into()),
+                1..=26 => Some(format!("cafe2002{}", char::from(b'a' + (index - 1) as u8))),
+                27 => Some("cafe20021a".into()),
+                _ => None,
+            };
             engine.store().upsert_document(&recent).unwrap();
         }
         let mut other = Document::new_minimal(&env.lib, DocKind::Vanilla, "Active library copy");
@@ -488,10 +494,10 @@ fn raw_references_match_older_papers_in_the_pinned_inactive_library() {
     assert_eq!(status, 201);
     let structured_doc = structured["items"][0]["docId"].as_str().unwrap();
 
-    let raw = |title, author, doi| -> RawCaptureReference {
+    let raw = |title, authors: &str, doi| -> RawCaptureReference {
         serde_json::from_value(json!({
-            "title": title, "authors": [author], "year": 2002, "venue": "Journal of Practice",
-            "doi": doi, "abstractText": "The source abstract.", "citekey": "practice2002",
+            "title": title, "authors": authors.split("; ").collect::<Vec<_>>(), "year": 2002, "venue": "Journal of Practice",
+            "doi": doi, "abstractText": "The source abstract.", "citekey": "practice2002", "suggestedCitekey": "Cafe2002",
             "csl": {"type": "article-journal", "title": title, "URL": "https://example.org/paper"},
             "keywords": ["practice"], "tags": ["imported", "practice"]
         }))
@@ -507,12 +513,16 @@ fn raw_references_match_older_papers_in_the_pinned_inactive_library() {
         ),
         (
             "author",
-            raw("Decision practice", "Anna Dvorak", ""),
+            raw(
+                "Decision practice",
+                "García Márquez, Gabriel; Su, Jingyong",
+                "",
+            ),
             Some(old_author.clone()),
         ),
         (
             "different",
-            raw("Decision practice", "Harold de Vries", ""),
+            raw("Décision practice", "Márquez, Albert", ""),
             None,
         ),
         (
@@ -603,7 +613,11 @@ fn raw_references_match_older_papers_in_the_pinned_inactive_library() {
             &mut engine,
             "raw-target",
             "marked",
-            raw("Decision practice", "Anna Dvorak", ""),
+            raw(
+                "Décision practice",
+                "García Márquez, Gabriel; Su, Jingyong",
+                "",
+            ),
         )
         .unwrap();
     assert_eq!(
@@ -611,6 +625,13 @@ fn raw_references_match_older_papers_in_the_pinned_inactive_library() {
         ItemStatus::Saved,
         "the pinned library's not-duplicate mark stops the fallback"
     );
+    let marked_record = engine
+        .store()
+        .get_document(&marked.doc_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(marked_record.citekey.as_deref(), Some("Cafe20021b"));
+    assert!(marked_record.bibtex_raw.contains("{Cafe20021b,"));
     let marked_doi = hub
         .save_raw_reference(
             &mut engine,

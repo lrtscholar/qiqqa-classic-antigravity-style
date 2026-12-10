@@ -72,6 +72,9 @@ export async function importCapturedReference(
       doi: record.doi,
       abstractText: record.abstract_text,
       citekey: record.citekey ?? null,
+      suggestedCitekey: expandKeyPattern('[auth][year][veryshorttitle]', {
+        authors: record.authors.join('; '), year: record.year, title: record.title, venue: record.venue,
+      }),
       csl,
       keywords: record.keywords ?? [],
       tags: tagsFor(record),
