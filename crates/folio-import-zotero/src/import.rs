@@ -7,22 +7,56 @@ use std::path::{Path, PathBuf};
 
 use folio_model::{Collection, DocKind, Document, OpPayload, TagKind, now_ms};
 use folio_store::{BlobCas, StudioStore};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::annotations::{Mapped, PdfPages, iso_of, map_annotation};
 use crate::csl_map::map_item;
 use crate::files::{FileInfo, ingest_file, read_snapshot_from_copy};
-use crate::merge::FieldMerger;
+use crate::merge::{comparable, merge_fields};
 use crate::note_html::{html_to_markdown, note_title};
-use crate::searches::{SkippedSearch, translate_search};
-use crate::snapshot::{
-    LINK_IMPORTED_FILE, LINK_IMPORTED_URL, LINK_LINKED_FILE, LINK_LINKED_URL, ZAttachment, ZItem,
-    ZSnapshot, link_mode_name,
+use crate::primary::{
+    attachment_file, candidate_file, choose_primary, document_items, file_kind,
+    is_standalone_attachment, own_attachments, ranked,
 };
+use crate::searches::{SkippedSearch, translate_search};
+use crate::snapshot::{LINK_LINKED_URL, ZAttachment, ZItem, ZSnapshot, link_mode_name};
 use crate::{
     DocAnnotations, ExtraAttachment, ImportConflict, ImportedNote, InkImport, Result, SkippedEntry,
-    TagColor, ZoteroImportOptions, ZoteroImportOutcome, ZoteroImportProgress, ZoteroProgressFn,
+    TagColor, ZoteroImportError, ZoteroImportOptions, ZoteroImportOutcome, ZoteroImportProgress,
+    ZoteroProgressFn,
 };
+
+/// The user's conflict choices by item: (Zotero library, key) → field → take Zotero's.
+type Choices = HashMap<(i64, String), HashMap<String, bool>>;
+
+/// Stores that an import is writing into right now (by their blob folder), so a second import
+/// into the same store cannot start while the first runs.
+static RUNNING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Shown when an import is started while another one into the same library store runs.
+pub const ALREADY_RUNNING: &str = "A Zotero import is already running. Wait for it to finish.";
+
+/// Held for the whole of one import (prepare and write); frees the store when dropped.
+struct RunningImport(PathBuf);
+
+impl RunningImport {
+    fn start(cas: &BlobCas) -> Result<Self> {
+        let key = cas.root().to_path_buf();
+        let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+        if running.contains(&key) {
+            return Err(ZoteroImportError::Unavailable(ALREADY_RUNNING.into()));
+        }
+        running.push(key.clone());
+        Ok(Self(key))
+    }
+}
+
+impl Drop for RunningImport {
+    fn drop(&mut self) {
+        let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+        running.retain(|p| p != &self.0);
+    }
+}
 
 /// "2024-01-02 03:04:05" (UTC) → epoch milliseconds.
 fn sql_time_ms(s: &str) -> Option<i64> {
@@ -51,52 +85,6 @@ fn sql_time_ms(s: &str) -> Option<i64> {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
     Some(((days * 86_400) + hh * 3600 + mm * 60 + ss) * 1000)
-}
-
-/// Where an attachment's file is, when it has one.
-fn attachment_file(
-    a: &ZAttachment,
-    storage: &Path,
-    base: Option<&Path>,
-) -> (Option<PathBuf>, bool) {
-    let p = a.path.trim();
-    match a.link_mode {
-        LINK_IMPORTED_FILE | LINK_IMPORTED_URL => {
-            let rel = p.strip_prefix("storage:").unwrap_or(p);
-            if rel.is_empty() {
-                return (None, false);
-            }
-            (Some(storage.join(&a.key).join(rel)), false)
-        }
-        LINK_LINKED_FILE => {
-            if let Some(rel) = p.strip_prefix("attachments:") {
-                match base {
-                    Some(b) => (Some(b.join(rel)), true),
-                    None => (None, true),
-                }
-            } else if p.is_empty() {
-                (None, false)
-            } else {
-                (Some(PathBuf::from(p)), false)
-            }
-        }
-        _ => (None, false),
-    }
-}
-
-fn file_kind(a: &ZAttachment, path: &Path) -> Option<(DocKind, &'static str)> {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if ext == "pdf" || a.content_type.contains("pdf") {
-        Some((DocKind::Pdf, "pdf"))
-    } else if ext == "epub" || a.content_type.contains("epub") {
-        Some((DocKind::EpubReflow, "epub"))
-    } else {
-        None
-    }
 }
 
 /// The last path segment of a Zotero item URI (`…/items/KEY`).
@@ -136,22 +124,23 @@ fn existing_zotero_docs(
     Ok(out)
 }
 
-struct Ctx<'a> {
-    store: &'a StudioStore,
-    cas: &'a BlobCas,
-    library_id: &'a str,
-    storage: PathBuf,
-    base: Option<PathBuf>,
+pub(crate) struct Ctx<'a> {
+    pub(crate) store: &'a StudioStore,
+    pub(crate) cas: &'a BlobCas,
+    pub(crate) library_id: &'a str,
+    pub(crate) storage: PathBuf,
+    pub(crate) base: Option<PathBuf>,
     /// Attachments that carry Zotero annotations (their PDFs' page geometry is read).
-    annotated: HashSet<i64>,
+    pub(crate) annotated: HashSet<i64>,
     /// Attachment itemID → its file copied into the store (or why it could not be).
-    files: HashMap<i64, std::result::Result<FileInfo, String>>,
+    pub(crate) files: HashMap<i64, std::result::Result<FileInfo, String>>,
     progress: Option<ZoteroProgressFn>,
-    out: ZoteroImportOutcome,
+    choices: Choices,
+    pub(crate) out: ZoteroImportOutcome,
 }
 
 impl Ctx<'_> {
-    fn skip(&mut self, kind: &str, key: &str, title: &str, reason: impl Into<String>) {
+    pub(crate) fn skip(&mut self, kind: &str, key: &str, title: &str, reason: impl Into<String>) {
         self.out.report.skipped.push(SkippedEntry {
             kind: kind.into(),
             key: key.into(),
@@ -181,6 +170,9 @@ pub struct PreparedZoteroImport {
     annotated: HashSet<i64>,
     files: HashMap<i64, std::result::Result<FileInfo, String>>,
     progress: Option<ZoteroProgressFn>,
+    choices: Choices,
+    /// Keeps a second import into the same store out until this one is written or dropped.
+    _running: RunningImport,
 }
 
 fn db_path_of(dir: &Path) -> PathBuf {
@@ -191,73 +183,6 @@ fn db_path_of(dir: &Path) -> PathBuf {
     }
 }
 
-/// Every Folio document candidate: regular items, then standalone attachments as "document"s.
-fn document_items(snap: &ZSnapshot) -> Vec<ZItem> {
-    let standalone = snap
-        .attachments
-        .iter()
-        .filter(|a| a.parent_id.is_none())
-        .map(|a| ZItem {
-            item_id: a.item_id,
-            key: a.key.clone(),
-            library_id: a.library_id,
-            type_name: "document".into(),
-            date_added: a.date_added.clone(),
-            fields: vec![(
-                "title".into(),
-                if a.title.is_empty() {
-                    a.path.clone()
-                } else {
-                    a.title.clone()
-                },
-            )],
-            deleted: a.deleted,
-            ..Default::default()
-        });
-    snap.items.iter().cloned().chain(standalone).collect()
-}
-
-fn is_standalone_attachment(snap: &ZSnapshot, item: &ZItem) -> bool {
-    item.type_name == "document" && snap.attachments.iter().any(|a| a.item_id == item.item_id)
-}
-
-fn own_attachments<'s>(
-    snap: &'s ZSnapshot,
-    item: &ZItem,
-    by_parent: &HashMap<i64, Vec<&'s ZAttachment>>,
-) -> Vec<&'s ZAttachment> {
-    if is_standalone_attachment(snap, item) {
-        snap.attachments
-            .iter()
-            .filter(|a| a.item_id == item.item_id)
-            .collect()
-    } else {
-        by_parent.get(&item.item_id).cloned().unwrap_or_default()
-    }
-}
-
-/// An item's possible primary files: live attachments, PDFs first.
-fn ranked<'s>(atts: &[&'s ZAttachment]) -> Vec<&'s ZAttachment> {
-    let mut r: Vec<&ZAttachment> = atts.iter().copied().filter(|a| !a.deleted).collect();
-    r.sort_by_key(|a| {
-        let pdf = a.content_type.contains("pdf") || a.path.to_ascii_lowercase().ends_with(".pdf");
-        (!pdf, a.item_id)
-    });
-    r
-}
-
-/// The attachment's file, its kind and extension, when it is a PDF or EPUB that exists.
-fn candidate_file(
-    a: &ZAttachment,
-    storage: &Path,
-    base: Option<&Path>,
-) -> Option<(PathBuf, DocKind, &'static str)> {
-    let (path, _) = attachment_file(a, storage, base);
-    let path = path?;
-    let (kind, ext) = file_kind(a, &path)?;
-    path.is_file().then_some((path, kind, ext))
-}
-
 /// Reads Zotero's database from a private copy (Zotero may be running) and copies each item's
 /// primary PDF or EPUB into `cas`, one file at a time. Needs no library store.
 pub fn prepare_zotero_import(
@@ -265,6 +190,7 @@ pub fn prepare_zotero_import(
     cas: &BlobCas,
     options: &ZoteroImportOptions,
 ) -> Result<PreparedZoteroImport> {
+    let running = RunningImport::start(cas)?;
     let dir = zotero_dir.as_ref();
     let db_path = db_path_of(dir);
     let storage = db_path
@@ -310,6 +236,13 @@ pub fn prepare_zotero_import(
         }
     }
     report(&progress, "files", items.len(), items.len());
+    let mut choices: Choices = HashMap::new();
+    for c in &options.choices {
+        choices
+            .entry((c.library_id, c.key.clone()))
+            .or_default()
+            .insert(c.field.clone(), c.take_zotero);
+    }
     Ok(PreparedZoteroImport {
         snap,
         storage,
@@ -317,6 +250,8 @@ pub fn prepare_zotero_import(
         annotated,
         files,
         progress,
+        choices,
+        _running: running,
     })
 }
 
@@ -350,6 +285,8 @@ pub fn import_prepared(
         annotated,
         files,
         progress,
+        choices,
+        _running,
     } = prepared;
     let mut cx = Ctx {
         store,
@@ -364,6 +301,7 @@ pub fn import_prepared(
         annotated,
         files,
         progress,
+        choices,
     };
     run(&mut cx, &snap)?;
     report(&cx.progress, "done", 1, 1);
@@ -444,85 +382,6 @@ fn run(cx: &mut Ctx<'_>, snap: &ZSnapshot) -> Result<()> {
     Ok(())
 }
 
-/// The document as JSON without its modification time, to tell whether anything changed.
-fn comparable(doc: &Document) -> Value {
-    let mut v = serde_json::to_value(doc).unwrap_or(Value::Null);
-    if let Some(m) = v.as_object_mut() {
-        m.remove("modified_at_ms");
-    }
-    v
-}
-
-/// Merges Zotero's values into `doc` field by field (see [`crate::merge`]); returns the fields
-/// kept as they are in Folio.
-fn merge_fields(
-    doc: &mut Document,
-    fresh: bool,
-    mapped: &crate::csl_map::MappedItem,
-    title: &str,
-    zotero_csl: &Map<String, Value>,
-    zotero_custom: &Map<String, Value>,
-) -> Vec<String> {
-    let mut prior_custom = doc
-        .csl_json
-        .get("custom")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let last = prior_custom
-        .get("zoteroHash")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let mut m = FieldMerger::new(&last, fresh);
-    m.field("title", "title", &mut doc.title, &title.to_string());
-    m.field(
-        "authors",
-        "creators",
-        &mut doc.authors_display,
-        &mapped.authors_display,
-    );
-    m.field("year", "year", &mut doc.year, &mapped.year);
-    m.field("venue", "publication", &mut doc.venue, &mapped.venue);
-    m.field("doi", "DOI", &mut doc.doi, &mapped.doi);
-    m.field("isbn", "ISBN", &mut doc.isbn, &mapped.isbn);
-    if mapped.arxiv_id.is_some() {
-        m.field("arxiv", "arXiv ID", &mut doc.arxiv_id, &mapped.arxiv_id);
-    }
-    m.field(
-        "abstract",
-        "abstract",
-        &mut doc.abstract_text,
-        &mapped.abstract_text,
-    );
-    if mapped.citekey.is_some() {
-        m.field("citekey", "citation key", &mut doc.citekey, &mapped.citekey);
-    }
-    // Every other field, as CSL-JSON (Folio's own `custom` block aside).
-    let mut folio_csl = if fresh {
-        Map::new()
-    } else {
-        doc.csl_json.as_object().cloned().unwrap_or_default()
-    };
-    folio_csl.remove("custom");
-    let mut csl_value = Value::Object(folio_csl);
-    m.field(
-        "csl",
-        "other fields",
-        &mut csl_value,
-        &Value::Object(zotero_csl.clone()),
-    );
-    for (k, v) in zotero_custom {
-        prior_custom.insert(k.clone(), v.clone());
-    }
-    prior_custom.insert("zoteroHash".into(), Value::Object(m.hashes));
-    if let Value::Object(mut csl) = csl_value {
-        csl.insert("custom".into(), Value::Object(prior_custom));
-        doc.csl_json = Value::Object(csl);
-    }
-    m.conflicts
-}
-
 fn import_document(
     cx: &mut Ctx<'_>,
     snap: &ZSnapshot,
@@ -562,13 +421,16 @@ fn import_document(
         &title,
         &csl,
         custom.as_object().expect("an object"),
+        cx.choices.get(&(item.library_id, item.key.clone())),
     );
     if !conflicts.is_empty() {
         cx.out.report.conflicts.push(ImportConflict {
             kind: "item".into(),
             key: item.key.clone(),
             title: doc.title.clone(),
-            fields: conflicts,
+            fields: conflicts.iter().map(|c| c.label.clone()).collect(),
+            library_id: item.library_id,
+            details: conflicts,
         });
     }
     if mapped.citekey.is_some() {
@@ -580,58 +442,7 @@ fn import_document(
         doc.added_at_ms = ms;
     }
 
-    // The primary file: the first PDF (else EPUB) whose file is here and can be read.
-    let mut chosen: Option<i64> = None;
-    for a in ranked(atts) {
-        let Some((path, kind, ext)) = candidate_file(a, &cx.storage, cx.base.as_deref()) else {
-            continue;
-        };
-        if !cx.files.contains_key(&a.item_id) {
-            let annotated = cx.annotated.contains(&a.item_id);
-            let got = ingest_file(cx.cas, &path, kind, ext, annotated);
-            cx.files.insert(a.item_id, got);
-        }
-        let info = match &cx.files[&a.item_id] {
-            Ok(info) => info.clone(),
-            Err(reason) => {
-                let reason = reason.clone();
-                cx.skip("attachment", &a.key, &a.title, reason);
-                continue;
-            }
-        };
-        // Folio keeps one copy of a file per library: the same PDF under two Zotero items stays
-        // with the first one.
-        let owner: Option<String> = cx
-            .store
-            .connection()
-            .query_row(
-                "SELECT title FROM documents WHERE library_id = ?1 AND content_blake3 = ?2 AND id != ?3",
-                rusqlite::params![cx.library_id, info.hash, doc.id],
-                |r| r.get(0),
-            )
-            .ok();
-        if let Some(other) = owner {
-            cx.skip(
-                "attachment",
-                &a.key,
-                &a.title,
-                format!("the same file is already attached to \"{other}\""),
-            );
-            continue;
-        }
-        if doc.content_blake3.as_deref() != Some(info.hash.as_str()) {
-            doc.doc_kind = info.kind;
-            doc.content_blake3 = Some(info.hash.clone());
-            doc.file_size_bytes = info.size;
-        }
-        if let Some(n) = info.page_count.filter(|n| *n > 0) {
-            doc.page_or_spine_cnt = n;
-        }
-        cx.out.report.attachments_linked += 1;
-        chosen = Some(a.item_id);
-        primary_att.insert(item.item_id, (a.item_id, info.pages));
-        break;
-    }
+    let chosen = choose_primary(cx, &mut doc, item, atts, primary_att);
 
     let changed = prior.is_none_or(|p| comparable(p) != comparable(&doc));
     if changed {

@@ -149,3 +149,98 @@ fn a_failed_import_leaves_no_rows_behind() {
         "no transaction left open"
     );
 }
+
+fn log_sizes(engine: &StudioEngine) -> Vec<u64> {
+    let dev = engine.clock.device_id().to_string();
+    [
+        engine.ops.device_log_path(&dev),
+        engine.ops.ext_log_path(&dev),
+    ]
+    .iter()
+    .map(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
+    .collect()
+}
+
+fn document_rows(engine: &StudioEngine) -> i64 {
+    engine
+        .store
+        .connection()
+        .query_row("SELECT COUNT(*) FROM documents", [], |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn trash_moves_are_logged_with_the_rest_of_the_import() {
+    let studio = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(studio.path()).unwrap();
+    let lib = engine.ensure_default_library().unwrap().id;
+    let z = zotero_dir();
+    let out = engine.import_zotero(z.path(), &lib, None).unwrap();
+    assert_eq!(out.report.items_trashed, 1);
+    let ops = logged_ops(&engine);
+    let trashed = engine.list_trashed_documents(&lib).unwrap();
+    assert!(ops.iter().any(|o| matches!(
+        o,
+        OpPayload::SoftDeleteDocument { doc_id } if *doc_id == trashed[0].document.id
+    )));
+}
+
+#[test]
+fn a_commit_that_fails_after_the_ops_were_written_takes_the_ops_back() {
+    let studio = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(studio.path()).unwrap();
+    let lib = engine.ensure_default_library().unwrap().id;
+    let before = log_sizes(&engine);
+    let z = zotero_dir();
+    let prepared = folio_import_zotero::prepare_zotero_import(
+        z.path(),
+        &engine.cas,
+        &ZoteroImportOptions::default(),
+    )
+    .unwrap();
+    crate::engine_io_sync::FAIL_ZOTERO_COMMIT.with(|f| f.set(true));
+    let failed = engine.import_zotero_prepared(prepared, &lib);
+    crate::engine_io_sync::FAIL_ZOTERO_COMMIT.with(|f| f.set(false));
+    assert!(failed.is_err());
+    assert_eq!(document_rows(&engine), 0, "rows rolled back");
+    assert_eq!(log_sizes(&engine), before, "ops taken back");
+    assert!(logged_ops(&engine).is_empty());
+    assert!(engine.store.connection().is_autocommit());
+
+    // The next import writes both.
+    engine.import_zotero(z.path(), &lib, None).unwrap();
+    assert_eq!(document_rows(&engine), 2);
+    assert!(
+        logged_ops(&engine)
+            .iter()
+            .any(|o| matches!(o, OpPayload::SoftDeleteDocument { .. }))
+    );
+}
+
+#[test]
+fn a_half_written_batch_is_taken_back_with_the_rows() {
+    let studio = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(studio.path()).unwrap();
+    let lib = engine.ensure_default_library().unwrap().id;
+    let z = zotero_dir();
+    let prepared = folio_import_zotero::prepare_zotero_import(
+        z.path(),
+        &engine.cas,
+        &ZoteroImportOptions::default(),
+    )
+    .unwrap();
+    // The extension log (collections, memberships) can be written; the core log cannot.
+    let dev = engine.clock.device_id().to_string();
+    let core = engine.ops.device_log_path(&dev);
+    let _ = std::fs::remove_file(&core);
+    std::fs::create_dir_all(&core).unwrap();
+    assert!(engine.import_zotero_prepared(prepared, &lib).is_err());
+    assert_eq!(document_rows(&engine), 0);
+    let ext = engine.ops.ext_log_path(&dev);
+    assert_eq!(
+        std::fs::metadata(&ext).map(|m| m.len()).unwrap_or(0),
+        0,
+        "the extension ops written before the failure are taken back"
+    );
+    assert!(engine.store.connection().is_autocommit());
+}

@@ -338,6 +338,16 @@ fn settings_persist() {
     };
     s.save(dir.path()).unwrap();
     assert_eq!(LocalApiSettings::load(dir.path()), s);
+    // A file an older build left readable by others is made private on the next save.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.path().join(LOCAL_API_SETTINGS_FILE);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        s.save(dir.path()).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
 }
 
 #[test]

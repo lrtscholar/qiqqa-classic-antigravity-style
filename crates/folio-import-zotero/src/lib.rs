@@ -21,6 +21,7 @@ mod files;
 mod import;
 mod merge;
 pub mod note_html;
+mod primary;
 pub mod searches;
 pub mod snapshot;
 #[cfg(test)]
@@ -38,6 +39,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
+pub use files::remove_stale_import_copies;
 pub use import::{
     PreparedZoteroImport, apply_outcome_locally, import_prepared, import_zotero_directory,
     prepare_zotero_import,
@@ -85,6 +87,22 @@ pub struct ZoteroImportOptions {
     pub linked_base_dir: Option<PathBuf>,
     /// Progress reports (optional).
     pub progress: Option<ZoteroProgressFn>,
+    /// The user's answers to conflicts of an earlier import ("Use Zotero's version" or "Keep
+    /// Folio's"), applied by this one.
+    pub choices: Vec<ZoteroFieldChoice>,
+}
+
+/// The user's answer to one conflicting field of one item, from the import report.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ZoteroFieldChoice {
+    /// Zotero's library ID of the item.
+    pub library_id: i64,
+    /// Zotero's item key.
+    pub key: String,
+    /// The field's hash key, as in [`ConflictField::fields`].
+    pub field: String,
+    /// True: use Zotero's version. False: keep Folio's (until Zotero changes it again).
+    pub take_zotero: bool,
 }
 
 impl std::fmt::Debug for ZoteroImportOptions {
@@ -92,6 +110,7 @@ impl std::fmt::Debug for ZoteroImportOptions {
         f.debug_struct("ZoteroImportOptions")
             .field("linked_base_dir", &self.linked_base_dir)
             .field("progress", &self.progress.is_some())
+            .field("choices", &self.choices)
             .finish()
     }
 }
@@ -104,8 +123,26 @@ pub struct ImportConflict {
     pub kind: String,
     pub key: String,
     pub title: String,
-    /// The fields kept as they are in Folio (e.g. "title", "abstract", "other fields").
+    /// The fields kept as they are in Folio, as labels (e.g. "title", "abstract", "volume").
     pub fields: Vec<String>,
+    /// Zotero's library ID of the item (for [`ZoteroFieldChoice`]).
+    #[serde(default)]
+    pub library_id: i64,
+    /// Each kept field with its hash keys and why it was kept.
+    #[serde(default)]
+    pub details: Vec<ConflictField>,
+}
+
+/// One field of an [`ImportConflict`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConflictField {
+    /// Hash keys ("title", "csl.volume", …): what a [`ZoteroFieldChoice`] names.
+    pub fields: Vec<String>,
+    /// For the report.
+    pub label: String,
+    /// "edited" (changed in Folio and in Zotero since the last import) or "no_fingerprint"
+    /// (imported before Folio kept import fingerprints, so who changed it cannot be told).
+    pub reason: String,
 }
 
 /// Something the import left out, and why.

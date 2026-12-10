@@ -1,11 +1,15 @@
 // The Zotero import report: what came over (counts), what did not (skipped items, saved
 // searches that do not translate, attachments not imported yet), with "Save attachments list…"
 // and, when linked files are relative to Zotero's base directory, "Choose base folder and import
-// again" (the import is repeatable: it updates what it imported before).
+// again" (the import is repeatable: it updates what it imported before). Each value kept as it is
+// in Folio has "Use Zotero's version" and "Keep Folio's", and the section has both for all.
 
 import { html, setHtml } from './html_util';
 import { openStudioModal } from './ui_modal';
-import { importConflictLines, importReportLines, importReportWarnings, type ZoteroConflict, type ZoteroImportOutcome } from './zotero_import_core';
+import { conflictHasNoFingerprint, importConflictLines, importReportLines, importReportWarnings, type ZoteroConflict, type ZoteroImportOutcome } from './zotero_import_core';
+
+/** How many conflicts the report lists (the "for all" buttons still settle every one). */
+const CONFLICTS_SHOWN = 500;
 
 export function openZoteroImportReport(
   o: ZoteroImportOutcome,
@@ -14,12 +18,21 @@ export function openZoteroImportReport(
     saveAttachmentsList: () => void;
     chooseBaseAndReimport: () => void;
     openLibrary: () => void;
+    /** Settles conflicts: true uses Zotero's version, false keeps Folio's. */
+    resolveConflicts: (chosen: ZoteroConflict[], takeZotero: boolean) => void;
   }
 ) {
   const r = o.report;
   const lines = importReportLines(r);
   const warnings = importReportWarnings(r);
   const kept = importConflictLines(conflicts);
+  const allOld = conflicts.length > 0 && conflicts.every(conflictHasNoFingerprint);
+  const someOld = conflicts.some(conflictHasNoFingerprint);
+  const keptNote = allOld
+    ? "These differ from Zotero, but they were imported before Folio kept import fingerprints, so Folio cannot tell whether you or Zotero changed them. Folio's version was kept."
+    : someOld
+      ? "These changed in Zotero since the last import while you had edited them in Folio, or were imported before Folio kept import fingerprints (said on each line). Folio's version was kept."
+      : 'These changed in Zotero since the last import, but you had edited them in Folio, so your version was kept.';
   openStudioModal({
     id: 'zotero-import-report',
     title: 'Zotero import report',
@@ -39,10 +52,20 @@ export function openZoteroImportReport(
             : ''}
           ${kept.length
             ? html`<section aria-labelledby="zi-kept-h">
-                <h3 id="zi-kept-h" class="zi-h">Kept as edited in Folio (${kept.length})</h3>
-                <p class="zi-muted">These changed in Zotero since the last import, but you had edited them in Folio, so your version was kept.</p>
-                <ul class="zi-list">${kept.slice(0, 500).map((l) => html`<li>${l}</li>`)}</ul>
-                ${kept.length > 500 ? html`<p class="zi-muted">The first 500 are shown.</p>` : ''}
+                <h3 id="zi-kept-h" class="zi-h">Kept as they are in Folio (${kept.length})</h3>
+                <p class="zi-muted">${keptNote}</p>
+                <div class="zi-bulk" role="group" aria-label="For all kept values">
+                  <button type="button" class="aug-small-btn" id="zi-take-all">Use Zotero's version for all</button>
+                  <button type="button" class="aug-small-btn" id="zi-keep-all">Keep Folio's for all</button>
+                </div>
+                <ul class="zi-conflicts">${kept.slice(0, CONFLICTS_SHOWN).map(
+                  (l, i) => html`<li class="zi-conflict">
+                    <span class="zi-conflict-text" id="zi-c-${String(i)}">${l}</span>
+                    <button type="button" class="aug-small-btn" data-zi-take="${String(i)}" aria-describedby="zi-c-${String(i)}">Use Zotero's version</button>
+                    <button type="button" class="aug-small-btn" data-zi-keep="${String(i)}" aria-describedby="zi-c-${String(i)}">Keep Folio's</button>
+                  </li>`
+                )}</ul>
+                ${kept.length > CONFLICTS_SHOWN ? html`<p class="zi-muted">The first ${String(CONFLICTS_SHOWN)} are shown; the buttons for all settle every one.</p>` : ''}
               </section>`
             : ''}
           ${o.attachments_sidecar_path ? html`<p class="zi-muted">Attachments list saved to <code>${o.attachments_sidecar_path}</code>.</p>` : ''}
@@ -71,6 +94,19 @@ export function openZoteroImportReport(
         handle.close();
         actions.chooseBaseAndReimport();
       });
+      const settle = (chosen: ZoteroConflict[], takeZotero: boolean) => {
+        handle.close();
+        actions.resolveConflicts(chosen, takeZotero);
+      };
+      body.querySelector('#zi-take-all')?.addEventListener('click', () => settle(conflicts, true));
+      body.querySelector('#zi-keep-all')?.addEventListener('click', () => settle(conflicts, false));
+      body.querySelectorAll<HTMLButtonElement>('[data-zi-take],[data-zi-keep]').forEach((b) =>
+        b.addEventListener('click', () => {
+          const take = b.dataset.ziTake !== undefined;
+          const c = conflicts[Number(take ? b.dataset.ziTake : b.dataset.ziKeep)];
+          if (c) settle([c], take);
+        })
+      );
       body.querySelector('#zi-open')?.addEventListener('click', () => {
         handle.close();
         actions.openLibrary();

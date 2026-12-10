@@ -11,7 +11,7 @@
 import type { DocExtraUserMeta, PdfBoxAnnotationItem, PdfHighlightItem, PdfInkStrokeItem } from './qiqqa_doc_extra';
 import { TAG_COLOR_PALETTE, type ColoredTag } from './library_model_prefs';
 import type { SmartLibraryCollection } from './library_pro';
-import { boxImportHash, highlightImportHash, mergeImported, noteImportHash } from './import_merge_core';
+import { boxImportHash, conflictReason, highlightImportHash, mergeImported, noteImportHash, type ConflictReason } from './import_merge_core';
 
 export interface ZoteroSkipped {
   kind: string;
@@ -89,12 +89,79 @@ export interface ZoteroImportOutcome {
   attachments_sidecar_path: string | null;
 }
 
-/** Something kept as it is in Folio because it was edited there and changed in Zotero too. */
+/** One field of an item conflict: its hash keys (what a choice names), label and reason. */
+export interface ZoteroConflictField {
+  fields: string[];
+  label: string;
+  reason: ConflictReason;
+}
+
+/**
+ * Something kept as it is in Folio because it was edited there and changed in Zotero too (or
+ * was imported before Folio kept import fingerprints, so who changed it cannot be told).
+ */
 export interface ZoteroConflict {
+  /** "item", "note" or "annotation". */
   kind: string;
   key: string;
   title: string;
   fields: string[];
+  /** Items: Zotero's library ID and each field with its reason. */
+  library_id?: number;
+  details?: ZoteroConflictField[];
+  /** Notes and annotations: why, and which record. */
+  reason?: ConflictReason;
+  doc_id?: string;
+  record_id?: string;
+}
+
+/** The user's answer to one conflicting item field (sent back to the importer). */
+export interface ZoteroFieldChoice {
+  library_id: number;
+  key: string;
+  field: string;
+  take_zotero: boolean;
+}
+
+/** Whether every reason behind a conflict is a missing fingerprint. */
+export function conflictHasNoFingerprint(c: ZoteroConflict): boolean {
+  if (c.details?.length) return c.details.every((d) => d.reason === 'no_fingerprint');
+  return c.reason === 'no_fingerprint';
+}
+
+/** The importer's choices for the item conflicts among `conflicts`. */
+export function itemChoices(conflicts: ZoteroConflict[], takeZotero: boolean): ZoteroFieldChoice[] {
+  const out: ZoteroFieldChoice[] = [];
+  for (const c of conflicts) {
+    if (c.kind !== 'item') continue;
+    for (const d of c.details ?? []) {
+      for (const field of d.fields) out.push({ library_id: c.library_id ?? 1, key: c.key, field, take_zotero: takeZotero });
+    }
+  }
+  return out;
+}
+
+/**
+ * Settles one annotation conflict: "Use Zotero's version" replaces Folio's mark with the
+ * imported one; "Keep Folio's" keeps it and remembers Zotero's current values, so only a later
+ * change in Zotero is reported again. Returns false when the mark is not there any more.
+ */
+export function resolveAnnotationConflict(extra: DocExtraUserMeta, a: ZoteroDocAnnotations, recordId: string, takeZotero: boolean): boolean {
+  const h = a.highlights.find((x) => x.id === recordId);
+  const hi = h ? (extra.highlights ?? []).findIndex((x) => x.id === recordId) : -1;
+  if (h && hi >= 0 && extra.highlights) {
+    const hash = highlightImportHash(h);
+    extra.highlights[hi] = takeZotero ? { ...extra.highlights[hi], ...h, zoteroHash: hash } : { ...extra.highlights[hi], zoteroHash: hash };
+    return true;
+  }
+  const b = a.boxes.find((x) => x.id === recordId);
+  const bi = b ? extra.boxAnnotations.findIndex((x) => x.id === recordId) : -1;
+  if (b && bi >= 0) {
+    const hash = boxImportHash(b);
+    extra.boxAnnotations[bi] = takeZotero ? { ...extra.boxAnnotations[bi], ...b, zoteroHash: hash } : { ...extra.boxAnnotations[bi], zoteroHash: hash };
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -127,8 +194,8 @@ export function mergeImportedAnnotations(
       updated++;
     } else if (outcome === 'unchanged') {
       extra.highlights[i].zoteroHash = fresh.zoteroHash;
-    } else {
-      conflicts.push({ kind: 'annotation', key: keyOf(h.id), title: (h.text || h.comment).slice(0, 60), fields: ['highlight'] });
+    } else if (outcome === 'conflict') {
+      conflicts.push({ kind: 'annotation', key: keyOf(h.id), title: (h.text || h.comment).slice(0, 60), fields: ['highlight'], reason: conflictReason(cur?.zoteroHash), doc_id: a.doc_id, record_id: h.id });
     }
   }
   for (const b of a.boxes) {
@@ -144,8 +211,8 @@ export function mergeImportedAnnotations(
       updated++;
     } else if (outcome === 'unchanged') {
       extra.boxAnnotations[i].zoteroHash = fresh.zoteroHash;
-    } else {
-      conflicts.push({ kind: 'annotation', key: keyOf(b.id), title: b.text.slice(0, 60), fields: ['note'] });
+    } else if (outcome === 'conflict') {
+      conflicts.push({ kind: 'annotation', key: keyOf(b.id), title: b.text.slice(0, 60), fields: ['note'], reason: conflictReason(cur?.zoteroHash), doc_id: a.doc_id, record_id: b.id });
     }
   }
   for (const ink of a.ink) {
@@ -300,7 +367,17 @@ export function importProgressText(p: ZoteroImportProgress): string {
 /** One line per conflict for the report: what was kept as it is in Folio, and why. */
 export function importConflictLines(conflicts: ZoteroConflict[]): string[] {
   const kind = (k: string) => (k === 'item' ? 'Item' : k === 'note' ? 'Note' : k === 'annotation' ? 'Annotation' : k);
-  return conflicts.map((c) => `${kind(c.kind)} "${c.title || c.key}": kept your Folio edits (${c.fields.join(', ')}); Zotero's change was not applied.`);
+  return conflicts.map((c) => {
+    const what = `${kind(c.kind)} "${c.title || c.key}"`;
+    if (conflictHasNoFingerprint(c)) {
+      return `${what}: differs from Zotero (${c.fields.join(', ')}). It was imported before Folio kept import fingerprints, so Folio cannot tell which side changed it; Folio's version was kept.`;
+    }
+    const edited = (c.details ?? []).filter((d) => d.reason === 'edited').map((d) => d.label);
+    const older = (c.details ?? []).filter((d) => d.reason === 'no_fingerprint').map((d) => d.label);
+    const fields = edited.length ? edited : c.fields;
+    const tail = older.length ? ` Also different, imported before Folio kept import fingerprints: ${older.join(', ')}.` : '';
+    return `${what}: kept your Folio edits (${fields.join(', ')}); Zotero's change was not applied.${tail}`;
+  });
 }
 
 /** The attachments file the app offers to save (same content as the desktop's sidecar). */

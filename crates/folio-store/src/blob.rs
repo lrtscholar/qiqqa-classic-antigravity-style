@@ -2,6 +2,18 @@
 
 use super::*;
 
+/// Renames a file whose bytes are already synced to disk, then syncs the folder so the new
+/// name survives a crash too (on Unix; Windows has no folder handle to sync and NTFS journals
+/// the rename).
+fn durable_rename(tmp: &Path, path: &Path) -> std::io::Result<()> {
+    fs::rename(tmp, path)?;
+    #[cfg(unix)]
+    if let Some(dir) = path.parent() {
+        fs::File::open(dir)?.sync_all()?;
+    }
+    Ok(())
+}
+
 /// Immutable content-addressed blob storage (`<root>/blobs/<ab>/<blake3>.<ext>`).
 #[derive(Debug, Clone)]
 pub struct BlobCas {
@@ -30,8 +42,17 @@ impl BlobCas {
             fs::create_dir_all(parent)?;
         }
         let tmp = path.with_extension(format!("{ext}.tmp.{}", folio_model::new_id()));
-        fs::write(&tmp, bytes)?;
-        fs::rename(&tmp, &path)?;
+        let written = (|| -> std::io::Result<()> {
+            use std::io::Write;
+            let mut f = fs::File::create(&tmp)?;
+            f.write_all(bytes)?;
+            // On disk before it gets its name: a crash never leaves a short file under a hash.
+            f.sync_all()
+        })();
+        if let Err(e) = written.and_then(|()| durable_rename(&tmp, &path)) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e.into());
+        }
         Ok((hash, path))
     }
 
@@ -61,7 +82,8 @@ impl BlobCas {
                 out.write_all(&buf[..n])?;
                 size += n as u64;
             }
-            out.flush()?;
+            // Flushed and on disk before it is renamed to its hash (see `durable_rename`).
+            out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
             Ok((hasher.finalize().to_hex().to_string(), size))
         })();
         let (hash, size) = match copy {
@@ -79,7 +101,7 @@ impl BlobCas {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        if let Err(e) = fs::rename(&tmp, &path) {
+        if let Err(e) = durable_rename(&tmp, &path) {
             let _ = fs::remove_file(&tmp);
             return Err(e.into());
         }

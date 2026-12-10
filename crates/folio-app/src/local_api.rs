@@ -93,14 +93,30 @@ impl LocalApiSettings {
         std::fs::create_dir_all(data_dir)?;
         let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
         let path = data_dir.join(LOCAL_API_SETTINGS_FILE);
-        std::fs::write(&path, json)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        }
-        Ok(())
+        write_private_file(&path, json.as_bytes())
     }
+}
+
+/// Writes a file that holds a secret: on Unix it is created readable by this user only (so the
+/// secret is never readable by others, not even for a moment), and a file an older build left
+/// with a wider mode is narrowed before anything is written to it.
+pub(crate) fn write_private_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.mode(0o600);
+    }
+    let mut file = open.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 static SETTINGS: RwLock<LocalApiSettings> = RwLock::new(LocalApiSettings {

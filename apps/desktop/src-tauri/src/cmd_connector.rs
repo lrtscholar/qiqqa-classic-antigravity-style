@@ -128,7 +128,9 @@ pub(crate) fn import_classic_qiqqa(
 /// Imports a Zotero data directory without freezing the window: Zotero's database is read
 /// from a copy and the PDFs are copied into the store on a worker thread, without the engine
 /// lock; the engine is locked only to write the records. Progress is sent as
-/// `folio://zotero-import-progress` events (`{phase, done, total}`).
+/// `folio://zotero-import-progress` events (`{phase, done, total}`). `choices` are the user's
+/// answers to an earlier report's conflicts ("Use Zotero's version" / "Keep Folio's"). A second
+/// import into the same library while one runs is refused.
 #[tauri::command]
 pub(crate) async fn import_zotero_local(
     app: tauri::AppHandle,
@@ -136,6 +138,7 @@ pub(crate) async fn import_zotero_local(
     zotero_dir: String,
     library_id: String,
     linked_base_dir: Option<String>,
+    choices: Option<Vec<folio_import_zotero::ZoteroFieldChoice>>,
 ) -> Result<folio_import_zotero::ZoteroImportOutcome, String> {
     let engine = state.engine.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -150,6 +153,7 @@ pub(crate) async fn import_zotero_local(
                     let _ = handle.emit("folio://zotero-import-progress", p);
                 },
             )),
+            choices: choices.unwrap_or_default(),
         };
         let prepared = folio_import_zotero::prepare_zotero_import(&zotero_dir, &cas, &options)
             .map_err(|e| e.to_string())?;
