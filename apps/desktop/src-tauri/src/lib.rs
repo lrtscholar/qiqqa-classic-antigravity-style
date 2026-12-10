@@ -58,6 +58,8 @@ struct AppState {
     lan_listener_active: Arc<AtomicBool>,
     lan_pairing_code: Mutex<String>,
     connector: Arc<Mutex<folio_app::connector::ConnectorSettings>>,
+    /// Browser connector save sessions and learned library proxies.
+    connector_hub: Arc<Mutex<folio_app::connector_hub::ConnectorHub>>,
     data_dir: PathBuf,
 }
 
@@ -166,9 +168,13 @@ pub fn run() {
                 folio_app::connector::ConnectorSettings::load_or_create(&data_dir)
                     .map_err(|e| e.to_string())?,
             ));
+            let connector_hub = Arc::new(Mutex::new(folio_app::connector_hub::ConnectorHub::new(
+                &data_dir,
+            )));
             let shared_engine = Arc::new(Mutex::new(engine));
             app.manage(AppState {
                 connector: Arc::clone(&connector_settings),
+                connector_hub: Arc::clone(&connector_hub),
                 data_dir: data_dir.clone(),
                 engine: Arc::clone(&shared_engine),
                 stylus: StylusTelemetryRing::default(),
@@ -182,6 +188,7 @@ pub fn run() {
                 let handle = app.handle().clone();
                 let capture_lib = lib_id.clone();
                 let settings = Arc::clone(&connector_settings);
+                let hub = Arc::clone(&connector_hub);
                 let _ = std::thread::Builder::new()
                     .name("folio-browser-capture".into())
                     .spawn(move || {
@@ -191,29 +198,21 @@ pub fn run() {
                                 let Ok(current) = settings.lock().map(|s| s.clone()) else {
                                     continue;
                                 };
-                                // Read and check the request first; lock the engine only to save.
-                                let res =
-                                    folio_app::connector::handle_browser_connector_stream_with(
-                                        stream,
-                                        &current,
-                                        |payload| {
-                                            let mut guard = eng.lock().map_err(|_| {
-                                                folio_app::AppError::Io(std::io::Error::other(
-                                                    "engine lock poisoned",
-                                                ))
-                                            })?;
-                                            folio_app::connector::capture_browser_items(
-                                                &mut guard,
-                                                &capture_lib,
-                                                payload,
-                                            )
-                                        },
-                                    )
-                                    .ok();
-                                if let Some(cap) = res
-                                    && cap.saved > 0
-                                {
-                                    let _ = handle.emit("folio://capture-received", cap);
+                                // The request is read and checked first; the engine is locked
+                                // only by the endpoint that needs it.
+                                let mut backend = folio_app::connector_hub::HubBackend::new(
+                                    &hub,
+                                    &eng,
+                                    &capture_lib,
+                                );
+                                let _ = folio_app::connector::serve_connector_request(
+                                    stream,
+                                    &current,
+                                    &mut backend,
+                                    folio_app::connector::CONNECTOR_REQUEST_DEADLINE,
+                                );
+                                for ev in backend.take_events() {
+                                    let _ = handle.emit(ev.name, ev.payload);
                                 }
                             }
                         }
@@ -323,6 +322,8 @@ pub fn run() {
             cmd_publish::generate_pandoc_source,
             cmd_publish::generate_latex_source,
             cmd_connector::capture_browser_json,
+            cmd_connector::connector_bind_items,
+            cmd_connector::get_connector_proxies,
             cmd_connector::get_connector_settings,
             cmd_connector::ping_browser_connector,
             cmd_connector::regenerate_connector_token,

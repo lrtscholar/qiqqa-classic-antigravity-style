@@ -31,6 +31,7 @@ mod srs;
 mod suite_state;
 
 pub use blob::BlobCas;
+pub use documents::IdentityRow;
 pub use schema::SCHEMA_SQL;
 pub use suite_state::{SuiteStateRecord, SuiteStateWriteSummary, is_valid_suite_key};
 

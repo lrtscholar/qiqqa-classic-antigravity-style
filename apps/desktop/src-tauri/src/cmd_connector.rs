@@ -61,6 +61,34 @@ pub(crate) fn capture_browser_json(
         .map_err(|e| e.to_string())
 }
 
+/// Records the library records the app made from raw items of a browser save session
+/// (`folio://connector-items`), attaching any PDF that was waiting for them. Returns the
+/// session's progress.
+#[tauri::command]
+pub(crate) fn connector_bind_items(
+    state: State<'_, AppState>,
+    session_id: String,
+    bindings: Vec<folio_app::connector_hub::Binding>,
+) -> Result<serde_json::Value, String> {
+    let mut hub = state.connector_hub.lock().map_err(|e| e.to_string())?;
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    hub.bind(&mut engine, &session_id, &bindings)
+        .map_err(|e| e.to_string())
+}
+
+/// Library proxies (EZproxy, OpenAthens) the browser extension learned, for DOI links.
+#[tauri::command]
+pub(crate) fn get_connector_proxies(
+    state: State<'_, AppState>,
+) -> Result<Vec<folio_app::connector_hub::ProxyRule>, String> {
+    Ok(state
+        .connector_hub
+        .lock()
+        .map_err(|e| e.to_string())?
+        .proxies()
+        .to_vec())
+}
+
 #[tauri::command]
 pub(crate) fn import_classic_qiqqa(
     state: State<'_, AppState>,

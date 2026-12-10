@@ -7,6 +7,7 @@ import { icon } from './icons';
 import { findTheme, oppositeSchemeTheme } from './theme_gallery';
 import { bindThemeGallery, renderThemeGallery, type ThemeGalleryState } from './theme_picker';
 import { escapeHtml } from './qiqqa_widgets';
+import { describeProxyRule, plainPrefixFor, type ProxyRule } from './connector_proxies';
 import { DEFAULT_MODEL_PACK_URLS, type ModelPackRow } from './settings';
 import {
   applyAppearanceSettingsToDom,
@@ -74,6 +75,8 @@ export interface QiqqaConfigurationCtx {
   daemonStatus: { browserCapture: string; lanListener: string };
   /** Connector token and options; null in the browser preview, where no connector runs. */
   connector: { token: string; allowZoteroConnector: boolean } | null;
+  /** Library proxies the browser extension learned (connector_proxies.ts). */
+  learnedProxies: ProxyRule[];
 
   onRerender: () => void;
   onApplyAppearance: () => void;
@@ -95,6 +98,8 @@ export interface QiqqaConfigurationCtx {
   onCopyConnectorToken: () => void;
   onRegenerateConnectorToken: () => void;
   onSetAllowZoteroConnector: (allow: boolean) => void;
+  /** Uses learned proxy `index` as the prefix for DOI links. */
+  onUseProxyForDoi: (index: number) => void;
   onPingAnkiConnect: () => void;
   onRefreshModelPacks: () => void;
   onDownloadModelPack: (packId: string, url: string) => void;
@@ -211,6 +216,23 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
                 <input type="checkbox" id="cfg-conn-zotero" ${ctx.connector.allowZoteroConnector ? 'checked' : ''} />
                 Also accept the Zotero Connector (it cannot send a token, so any local program that claims to be it can save)
               </label>
+              <div class="cfg-learned-proxies" role="group" aria-label="Library proxies learned by the browser extension">
+                <strong>Library proxies learned by the browser extension</strong>
+                ${
+                  ctx.learnedProxies.length
+                    ? ctx.learnedProxies
+                        .map((r, i) => {
+                          const prefix = plainPrefixFor(r);
+                          const inUse = !!prefix && c.ezProxyPrefix === prefix;
+                          const action = prefix
+                            ? `<button class="aug-small-btn" data-proxy-use="${i}" ${inUse ? 'disabled' : ''}>${inUse ? 'Used for DOI links' : 'Use for DOI links'}</button>`
+                            : '<span>(OpenAthens: not used for DOI links)</span>';
+                          return `<div>${escapeHtml(describeProxyRule(r))} ${action}</div>`;
+                        })
+                        .join('')
+                    : '<div>None yet. In the extension, open Settings and tick <em>Learn my library proxy</em>, then open an article through your library.</div>'
+                }
+              </div>
             </div>`
                 : '<div id="cfg-web-capture"></div>'
             }
@@ -392,6 +414,9 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
   container.querySelector('#cfg-test-cap')?.addEventListener('click', ctx.onTestBrowserCapture);
   const webCapture = container.querySelector('#cfg-web-capture');
   if (webCapture) renderBookmarkletHelp(webCapture, window.location.href);
+  container.querySelectorAll<HTMLButtonElement>('[data-proxy-use]').forEach((b) =>
+    b.addEventListener('click', () => ctx.onUseProxyForDoi(Number(b.dataset.proxyUse)))
+  );
   container.querySelector('#cfg-conn-copy')?.addEventListener('click', ctx.onCopyConnectorToken);
   container.querySelector('#cfg-conn-new')?.addEventListener('click', ctx.onRegenerateConnectorToken);
   container.querySelector<HTMLInputElement>('#cfg-conn-zotero')?.addEventListener('change', (e) =>

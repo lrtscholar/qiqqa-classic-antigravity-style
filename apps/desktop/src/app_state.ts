@@ -29,6 +29,7 @@ import {
   SEED_DOCUMENTS,
   SEED_SCREENING_POOL,
 } from './data';
+import type { ProxyRule } from './connector_proxies';
 import type { RenderedGraphNode } from './discovery';
 import type { EpubTypographyState } from './epub_reader';
 import type { InkLayer, PaperModeType } from './ink';
@@ -237,6 +238,8 @@ export interface AppState {
   lastSyncInfo: string;
   daemonStatus: { browserCapture: string; lanListener: string };
   connectorSettings: { token: string; allowZoteroConnector: boolean } | null;
+  /** Library proxies (EZproxy, OpenAthens) the browser extension learned; see connector_proxies.ts. */
+  connectorProxies: ProxyRule[];
   toast: string;
 }
 
@@ -434,6 +437,7 @@ export const state: AppState = {
   lastSyncInfo:
     'Cloud-Folder Safe Mode: ops/<device>.jsonl append-only · 0 conflicts · BLAKE3 CAS intact',
   connectorSettings: null,
+  connectorProxies: [],
   daemonStatus: {
     browserCapture: isTauriRuntime() ? 'Active on http://127.0.0.1:23119' : 'The extension needs the desktop app; in this browser, use the Save to Folio bookmarklet below',
     lanListener: 'Not running',

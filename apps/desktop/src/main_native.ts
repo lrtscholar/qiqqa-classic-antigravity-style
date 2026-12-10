@@ -18,6 +18,8 @@ import { lookupAfterImport } from './main_metadata_lookup';
 import { syncKnowledgeMirrors } from './main_knowledge_sync';
 import { rebaselineResearchGraph } from './research_bus';
 import { importBibliographyFiles, isBibliographyFileName } from './library_import';
+import { applyStructuredCaptureTarget, setupConnectorReceiver } from './connector_receiver';
+import { normalizeProxyRules } from './connector_proxies';
 
 // ============================================================================
 // Live SQLite / CAS Multi-Library Hydration & Background Daemon Subscriptions
@@ -45,6 +47,9 @@ export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?:
   state.watchFolders = boot.watch_folders ?? [];
   state.connectorSettings =
     (await invokeDesktop<{ token: string; allowZoteroConnector: boolean }>('get_connector_settings')) ?? state.connectorSettings;
+  // Library proxies the browser extension learned (null when the call fails: keep what we had).
+  const proxies = await invokeDesktop<unknown>('get_connector_proxies');
+  if (proxies) state.connectorProxies = normalizeProxyRules(proxies);
   state.audioRecordings = boot.audio_recordings ?? [];
   if (boot.model_packs && boot.model_packs.length > 0) {
     state.modelPacks = boot.model_packs;
@@ -106,12 +111,14 @@ export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?:
 
 export async function setupNativeDaemonListeners() {
   if (!isTauriRuntime()) return;
-  await listenDesktopEvent<{ saved: number; doc_ids: string[]; pdfs_attached?: number; pdfs_refused?: number }>('folio://capture-received', (cap) => {
+  await setupConnectorReceiver();
+  await listenDesktopEvent<{ saved: number; doc_ids: string[]; pdfs_attached?: number; pdfs_refused?: number; target?: unknown }>('folio://capture-received', (cap) => {
     const pdfs = cap.pdfs_attached ? `, ${cap.pdfs_attached} with the PDF` : '';
     const refused = cap.pdfs_refused ? ` ${cap.pdfs_refused} PDF${cap.pdfs_refused === 1 ? ' was' : 's were'} not a usable PDF (often a sign-in page), so only the reference was saved.` : '';
     setToast(`The browser extension added ${cap.saved} reference${cap.saved === 1 ? '' : 's'}${pdfs}.${refused}`);
     void hydrateFromNativeDesktop(true);
     lookupAfterImport(cap.doc_ids);
+    applyStructuredCaptureTarget(cap.doc_ids, cap.target);
   });
   await listenDesktopEvent<number>('folio://watch-ingested', (count) => {
     setToast(`Added ${count} new document${count === 1 ? '' : 's'} from your watch folders.`);

@@ -334,6 +334,28 @@ impl StudioStore {
         Ok(out)
     }
 
+    /// Id, DOI, title and year of every live document in a library, for duplicate checks
+    /// before a browser capture saves (the connector's "already in library" marks).
+    pub fn list_identity_rows(&self, library_id: &str) -> Result<Vec<IdentityRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, doi, title, year FROM documents
+             WHERE library_id = ?1 AND deleted_hlc IS NULL",
+        )?;
+        let rows = stmt.query_map([library_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<i32>>(3)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
     /// Keyset-paginated library query optimized for 100,000+ virtualized desktop rows.
     pub fn query_documents_keyset(&self, q: &LibraryQuery) -> Result<KeysetPage> {
         let limit = q.limit.clamp(1, 500) as i64;
@@ -668,3 +690,6 @@ impl StudioStore {
         Ok(())
     }
 }
+
+/// Id, DOI, title and year of one document (see `list_identity_rows`).
+pub type IdentityRow = (String, Option<String>, String, Option<i32>);
