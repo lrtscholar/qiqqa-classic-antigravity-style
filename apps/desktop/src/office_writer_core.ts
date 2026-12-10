@@ -291,7 +291,7 @@ export function resolveCitekeyEntry(citekey: string, docs: DocRecord[]): Resolve
     };
   }
   const fb = FALLBACK_SCHOLARLY_REFS[cleanKey];
-  if (fb) {
+  if (!matches.length && fb) {
     return { citekey: cleanKey, docId: null, ...fb };
   }
   // Unknown key: say so instead of inventing a reference.
@@ -302,7 +302,7 @@ export function resolveCitekeyEntry(citekey: string, docs: DocRecord[]): Resolve
     authors: '',
     shortAuthor: `@${cleanKey}?`,
     year: '',
-    title: `Reference not found in your library: @${cleanKey}`,
+    title: matches.length ? `Multiple papers use this citation key: @${cleanKey}` : `Reference not found in your library: @${cleanKey}`,
     venue: '',
     doi: null,
   };

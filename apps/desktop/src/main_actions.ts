@@ -35,9 +35,8 @@ import { insertTextIntoWordModelAtCursor } from './office_panes';
 import type { DockLocation } from './qiqqa_dock_layout';
 import { queryCrossrefCandidates } from './qiqqa_incite_sniffer_config';
 import type { ScholarlySniffCandidate } from './qiqqa_incite_sniffer_config';
-import { itemOf } from './csl_item';
-import { cslToBibtex, cslToRis } from './csl_formats';
-import { formatDocBibtex } from './qiqqa_widgets';
+import { exportDocs } from './csl_items_core';
+import { describeDesktopError } from './desktop_step';
 import { describeImport, importBibliographyFiles, importParsedRecords } from './library_import';
 import { openIdentifierLookupDialog } from './identifier_lookup_ui';
 import { findBrowserDuplicateClusters } from './main_library_actions';
@@ -207,17 +206,14 @@ export async function handleExportBibOrRis(format: 'bib' | 'ris') {
     if (!bytes.ok) return;
     setToast(`Exported ${format.toUpperCase()} (${bytes.value} bytes) to ${outPath}`);
   } else {
-    // Full item data (type, creators with roles, date, every field) unless a raw BibTeX override is set.
-    const text = state.docs
-      .map((d) => {
-        const ex = shell.getDocExtra(d);
-        const item = itemOf(d, ex);
-        if (format === 'bib') return ex.rawBibtexOverride !== undefined ? formatDocBibtex(d, ex) : cslToBibtex({ ...item, abstract: d.abstract_text || undefined }, d.citekey || d.id, { keywords: d.tags });
-        return cslToRis({ ...item, abstract: d.abstract_text || undefined }, { keywords: d.tags });
-      })
-      .join('\n\n');
-    triggerBrowserDownload(`qiqqa-library.${format}`, new TextEncoder().encode(text), 'text/plain');
-    setToast(`Exported ${format.toUpperCase()} for ${state.docs.length} documents`);
+    try {
+      const items = state.docs.map((doc) => ({ doc, extra: shell.getDocExtra(doc) }));
+      const text = exportDocs(items, format === 'bib' ? 'bibtex' : 'ris');
+      triggerBrowserDownload(`qiqqa-library.${format}`, new TextEncoder().encode(text), 'text/plain');
+      setToast(`Exported ${format.toUpperCase()} for ${items.length} documents`);
+    } catch (error) {
+      setToast(`Could not export the ${format.toUpperCase()} file: ${describeDesktopError(error)}`);
+    }
   }
 }
 

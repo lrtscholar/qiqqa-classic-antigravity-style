@@ -67,7 +67,7 @@ test('bibliography and grouped Quick Copy keep distinct records with the same ci
     assert.match(exportDocs([items[0]], format), /shared/);
   }
   assert.throws(() => exportDocs([
-    { doc: first, extra: { rawBibtexOverride: '@article{override, title = {First evidence}}' } as DocExtraUserMeta },
+    { doc: first, extra: { rawBibtexOverride: '% Source note @article{pretend, title={A comment}}\n@comment{Archive metadata}\n@article{override, title = {First evidence}}' } as DocExtraUserMeta },
     { doc: { ...second, citekey: 'override' }, extra: null },
   ], 'bibtex'), /citation key “override”/);
 });

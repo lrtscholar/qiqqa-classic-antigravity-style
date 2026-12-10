@@ -4,7 +4,7 @@
 // these callers then keep their built-in formatters.
 
 import type { DocRecord } from './bridge';
-import { citeIdOf, type DocWithExtra } from './csl_items_core';
+import { citeIdOf, distinctCslItems } from './csl_items_core';
 import { cslEngineAvailable, renderCitations, type RenderedEntry, type RenderedPiece } from './csl_render';
 import { loadCitePrefs, loadCslLibrary, type CslLibrary } from './csl_style_store';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
@@ -13,6 +13,8 @@ export interface CslStyleChoice {
   key: string;
   title: string;
 }
+
+export class AmbiguousCitationKeyError extends Error {}
 
 let libMemo: Promise<CslLibrary> | null = null;
 
@@ -49,17 +51,28 @@ export interface CslClusterResult {
 }
 
 /** The library records cited by `keys` (by citekey, else by record id). */
-export function docsForKeys(keys: string[], docs: DocRecord[]): { found: DocRecord[]; unknown: string[] } {
-  const byKey = new Map(docs.map((d) => [citeIdOf(d), d]));
+export function docsForKeys(keys: string[], docs: DocRecord[]): { found: DocRecord[]; unknown: string[]; ambiguous: string[] } {
+  const byKey = new Map<string, DocRecord | null>();
+  const byId = new Map(docs.map((doc) => [doc.id, doc]));
+  for (const doc of docs) {
+    const key = citeIdOf(doc);
+    byKey.set(key, byKey.has(key) ? null : doc);
+  }
   const found: DocRecord[] = [];
   const unknown: string[] = [];
-  for (const k of keys) {
-    const d = byKey.get(k) ?? docs.find((x) => x.id === k);
+  const ambiguous: string[] = [];
+  for (const k of new Set(keys)) {
+    const exact = byKey.get(k);
+    if (exact === null) {
+      ambiguous.push(k);
+      continue;
+    }
+    const d = exact ?? byId.get(k);
     if (!d) {
-      if (!unknown.includes(k)) unknown.push(k);
+      unknown.push(k);
     } else if (!found.includes(d)) found.push(d);
   }
-  return { found, unknown };
+  return { found, unknown, ambiguous };
 }
 
 /**
@@ -73,9 +86,10 @@ export async function renderKeyClustersWithCsl(
   styleKey: string,
   bibliography: boolean
 ): Promise<CslClusterResult> {
-  const { found, unknown } = docsForKeys(clusters.flat(), docs);
-  const items: DocWithExtra[] = found.map((doc) => ({ doc, extra: getExtra(doc) }));
-  const ids = new Map(found.map((d) => [d.id, citeIdOf(d)]));
+  const { found, unknown, ambiguous } = docsForKeys(clusters.flat(), docs);
+  if (ambiguous.length) throw new AmbiguousCitationKeyError(`Multiple papers use these citation keys: ${ambiguous.join(', ')}. Assign unique citekeys and update the manuscript before exporting.`);
+  const items = distinctCslItems(found.map((doc) => ({ doc, extra: getExtra(doc) })));
+  const ids = new Map(items.map(({ doc, cslId }) => [doc.id, cslId]));
   const idOf = (k: string) => {
     const d = docsForKeys([k], found).found[0];
     return d ? ids.get(d.id) ?? null : null;

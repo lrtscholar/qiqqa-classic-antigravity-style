@@ -186,15 +186,11 @@ export function splitBibtexNames(raw: string): string[] {
   return names.map((n) => latexToText(n)).filter((n) => n && n.toLowerCase() !== 'others');
 }
 
-export function parseBibtexRecords(text: string): ParsedBibRecord[] {
-  const out: ParsedBibRecord[] = [];
-  const strings: Record<string, string> = {
-    jan: 'January', feb: 'February', mar: 'March', apr: 'April', may: 'May', jun: 'June',
-    jul: 'July', aug: 'August', sep: 'September', oct: 'October', nov: 'November', dec: 'December',
-  };
-  const re = /@(\w+)\s*([{(])/g;
+function* bibtexBlocks(text: string): Generator<{ type: string; inner: string }> {
+  const re = /%[^\r\n]*|@(\w+)\s*([{(])/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
+    if (!m[1]) continue;
     const type = m[1].toLowerCase();
     const open = m[2];
     // Braces always nest. In @type( ... ), parentheses belong to the entry delimiter only
@@ -217,6 +213,27 @@ export function parseBibtexRecords(text: string): ParsedBibRecord[] {
     }
     const inner = text.slice(re.lastIndex, j - 1);
     re.lastIndex = j;
+    yield { type, inner };
+  }
+}
+
+export function bibtexEntryKeys(text: string): string[] {
+  const keys: string[] = [];
+  for (const { type, inner } of bibtexBlocks(text)) {
+    if (type === 'comment' || type === 'preamble' || type === 'string') continue;
+    const key = inner.split(',', 1)[0].trim();
+    if (key) keys.push(key);
+  }
+  return keys;
+}
+
+export function parseBibtexRecords(text: string): ParsedBibRecord[] {
+  const out: ParsedBibRecord[] = [];
+  const strings: Record<string, string> = {
+    jan: 'January', feb: 'February', mar: 'March', apr: 'April', may: 'May', jun: 'June',
+    jul: 'July', aug: 'August', sep: 'September', oct: 'October', nov: 'November', dec: 'December',
+  };
+  for (const { type, inner } of bibtexBlocks(text)) {
     if (type === 'comment' || type === 'preamble') continue;
     if (type === 'string') {
       Object.assign(strings, readBibFields(inner, strings));
