@@ -167,4 +167,3 @@ test('the popup only offers collections from its job and preserves the target on
   await element('rt-apply').events.get('click')!();
   assert.equal(targets.at(-1)?.collectionId, 'original');
 });
-
