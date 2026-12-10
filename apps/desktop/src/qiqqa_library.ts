@@ -807,8 +807,8 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
 
   // Keyboard navigation in catalog: ArrowUp/ArrowDown select rows, Enter opens paper, Ctrl+A selects all
   container.querySelector<HTMLElement>('#lc-catalog-zone')?.addEventListener('keydown', (e) => {
-    const tgtTag = (e.target as HTMLElement | null)?.tagName;
-    if (tgtTag === 'INPUT' || tgtTag === 'TEXTAREA' || tgtTag === 'SELECT') return;
+    if (e.defaultPrevented || (e.target instanceof Element &&
+      e.target.closest('button, input, textarea, select, a[href], [contenteditable="true"]'))) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
       e.preventDefault();
       f.checkedDocIds = filteredDocs.map((d) => d.id);

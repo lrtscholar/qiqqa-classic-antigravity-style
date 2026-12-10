@@ -203,7 +203,7 @@ test('Zotero-familiar Everything search indexes PDFs, opens the match and respec
   await expect(layout.locator('#lc-listview')).toContainText('No items match this view.');
 
   await search.fill('"quartzsignal"');
-  await hit.getByRole('button', { name: 'Open at page 2' }).click();
+  await hit.getByRole('button', { name: 'Open at page 2' }).press('Enter');
   await expect(page.locator('[data-pdf-text-layer="2"]')).toContainText('quartzsignal', { timeout: 15000 });
   await expect(page.locator('#pr-page-input')).toHaveValue('2');
   expect(pageErrors).toEqual([]);
