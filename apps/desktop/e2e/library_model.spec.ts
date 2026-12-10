@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { boot, expect, runPaletteAction, test } from './fixtures';
 
 const BIB = `@article{weick2005,
@@ -302,5 +303,68 @@ test('browser permanent deletion keeps Trash intact when IndexedDB fails and ret
   await retry.click();
   await expect(page.locator('#status-toast')).toContainText('Finished cleaning up the deleted papers');
   expect(await readState()).toEqual([false, false, false, false, false, false]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('collection restore and permanent deletion rebase across browser tabs', async ({ page, pageErrors }) => {
+  const openLibrary = (tab: Page) => runPaletteAction(tab, 'Open Active Research Library');
+  const collection = (tab: Page, name: string) => tab.locator('[data-lm-col]', { hasText: name });
+  const trashRow = (tab: Page, name: string) => tab.locator('.lm-trash-row', { hasText: name });
+  const openTrash = (tab: Page) => tab.locator('[data-lm-scope="trash"]').click();
+  const create = async (tab: Page, name: string) => {
+    await tab.locator('#lm-new-col').click();
+    await tab.locator('#lm-ask-input').fill(name);
+    await tab.locator('#lm-ask-input').press('Enter');
+    await expect(collection(tab, name)).toBeVisible();
+  };
+
+  await boot(page);
+  await openLibrary(page);
+  for (const name of ['Delete one', 'Empty later', 'Keep this']) {
+    await create(page, name);
+    await collection(page, name).click({ button: 'right' });
+    await page.getByText('Move collection to trash', { exact: true }).click();
+    await expect(collection(page, name)).toHaveCount(0);
+  }
+  await openTrash(page);
+
+  const second = await page.context().newPage();
+  second.on('pageerror', (error) => pageErrors.push(error.message));
+  await boot(second);
+  await openLibrary(second);
+  await openTrash(second);
+  await trashRow(second, 'Keep this').locator('[data-restore-col]').click();
+  await expect(collection(second, 'Keep this')).toBeVisible();
+  await create(second, 'Added in the second tab');
+  await openTrash(second);
+
+  // The first tab still displays the newly restored collection in its old Trash view.
+  await expect(trashRow(page, 'Keep this')).toBeVisible();
+  await trashRow(page, 'Delete one').locator('[data-purge-col]').click();
+  await page.locator('#lm-confirm-ok').click();
+  await expect(trashRow(page, 'Delete one')).toHaveCount(0);
+  await expect(collection(page, 'Keep this')).toBeVisible();
+  await expect(collection(page, 'Added in the second tab')).toBeVisible();
+
+  // The second tab's old Restore control must rebase on the latest saved state.
+  await trashRow(second, 'Delete one').locator('[data-restore-col]').click();
+  await expect(second.locator('#status-toast')).toContainText('no longer in the trash');
+  await expect(trashRow(second, 'Delete one')).toHaveCount(0);
+  await create(second, 'Added before Empty trash');
+  await page.locator('#lm-trash-empty').click();
+  await page.locator('#lm-confirm-ok').click();
+  await expect(page.locator('.lm-trash-row')).toHaveCount(0);
+  await expect(collection(page, 'Added before Empty trash')).toBeVisible();
+
+  // Both pages can save unrelated collections while holding different views of the same data.
+  await Promise.all([create(page, 'Concurrent first'), create(second, 'Concurrent second')]);
+  await second.close();
+  await boot(page);
+  await openLibrary(page);
+  for (const name of ['Keep this', 'Added in the second tab', 'Added before Empty trash', 'Concurrent first', 'Concurrent second']) {
+    await expect(collection(page, name)).toBeVisible();
+  }
+  await openTrash(page);
+  await expect(page.locator('.lm-trash-row')).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });

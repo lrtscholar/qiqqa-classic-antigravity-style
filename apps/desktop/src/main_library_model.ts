@@ -132,7 +132,7 @@ async function cleanPurgedPapers(ids?: readonly string[]): Promise<boolean> {
     const work = await pendingBrowserPurges(ids);
     if (!work.length) return true;
     const purged = work.map((item) => item.id);
-    if (!forgetDocsLocally(purged)) failures.push('collection links');
+    if (!(await forgetDocsLocally(purged))) failures.push('collection links');
     const savedExtras = editSavedLocalRecord(DOC_EXTRAS_STORAGE_KEY, 'the extra document details', (extras) => {
       const found = purged.filter((id) => Object.hasOwn(extras, id));
       for (const id of found) delete extras[id];
@@ -179,7 +179,7 @@ async function purgeDocs(ids: string[], quiet = false): Promise<number | null> {
       // The desktop's sample library has no persistent records.
       const requested = new Set(ids);
       const existing = browserTrashDocs().filter((doc) => requested.has(doc.id)).map((doc) => doc.id);
-      if (!forgetDocsLocally(existing)) return null;
+      if (!(await forgetDocsLocally(existing))) return null;
       n = takeFromBrowserTrash(existing).length;
       for (const id of existing) delete state.docExtras[id];
       shell.saveDocExtrasToStorage();
@@ -220,7 +220,7 @@ async function emptyTrashOlderThan(cutoff: number | null, quiet: boolean): Promi
     const docs = trashEntries(false).filter((e) => cutoff === null || (e.deletedAtMs > 0 && e.deletedAtMs < cutoff));
     const n = docs.length ? await purgeDocs(docs.map((e) => e.doc.id), true) : 0;
     if (n === null) return;
-    const c = emptyLocalCollectionTrash(cutoff);
+    const c = await emptyLocalCollectionTrash(cutoff);
     if (c !== null && (n || c || !quiet)) setToast(`${quiet ? 'Auto-empty removed' : 'Removed'} ${n} paper${n === 1 ? '' : 's'} and ${c} collection${c === 1 ? '' : 's'} from the trash.`);
   }
   shell.renderWorkspace();

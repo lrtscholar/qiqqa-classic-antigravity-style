@@ -125,7 +125,7 @@ test('local backend: create, nest, file items, subcollection view, trash, restor
   assert.equal(await lc.purgeCollection(sub.id), true);
   assert.deepEqual(lc.listCollections({ includeTrashed: true }).map((c) => c.id), [top.id]);
 
-  lc.forgetDocsLocally(['d1']);
+  await lc.forgetDocsLocally(['d1']);
   assert.deepEqual([...lc.docIdsInCollection(top.id)], ['d2']);
   assert.deepEqual(lc.relatedDocIds('d2'), []);
 });
@@ -157,7 +157,7 @@ test('failed local collection writes leave the visible and persisted model intac
     assert.equal(await lc.addDocsToCollection(top.id, ['p3']), null);
     assert.equal(await lc.removeDocsFromCollection(top.id, ['p1']), null);
     assert.equal(await lc.setItemsRelated('p1', 'p2', false), false);
-    assert.equal(lc.forgetDocsLocally(['p1']), false);
+    assert.equal(await lc.forgetDocsLocally(['p1']), false);
     assert.equal(changes, 0, 'failed writes do not publish model changes');
     assert.ok(reports.some((message) => message.includes('the storage area is full')));
   } finally {
@@ -198,7 +198,7 @@ test('permanent document cleanup leaves newer saved collection data from another
       members: { c1: ['gone'], c2: ['gone', 'kept'] },
       relations: [['gone', 'kept'], ['kept', 'unrelated']],
     }));
-    assert.equal(lc.forgetDocsLocally(['gone']), true);
+    assert.equal(await lc.forgetDocsLocally(['gone']), true);
     assert.deepEqual(JSON.parse(storage.getItem(key)!), {
       collections: [first, second], members: { c2: ['kept'] }, relations: [['kept', 'unrelated']],
     });
@@ -227,7 +227,7 @@ test('collection cleanup reads current saved trash before deleting in a stale ta
       relations: [],
     }));
     assert.equal(await lc.purgeCollection('c1'), false);
-    assert.equal(lc.emptyLocalCollectionTrash(null), 1);
+    assert.equal(await lc.emptyLocalCollectionTrash(null), 1);
     assert.deepEqual(JSON.parse(storage.getItem(key)!), {
       collections: [restored, newCollection], members: { c1: ['first'], c3: ['third'] }, relations: [],
     });
@@ -235,6 +235,41 @@ test('collection cleanup reads current saved trash before deleting in a stale ta
   } finally {
     if (saved === null) storage.removeItem(key);
     else storage.setItem(key, saved);
+    await lc.loadLibraryModel({ kind: 'local' });
+  }
+});
+
+test('local collection mutations rebound from stale state and refuse a stale restore', async () => {
+  const key = 'folio_library_collections_v1';
+  const prior = storage.getItem(key);
+  try {
+    const old = col('old', null, 'Old trash', 0, 2);
+    const kept = col('kept', null, 'Keep');
+    storage.setItem(key, JSON.stringify({ collections: [old, kept], members: {}, relations: [] }));
+    await lc.loadLibraryModel({ kind: 'local' });
+
+    const newer = col('newer', null, 'Added elsewhere', 4);
+    const current = JSON.stringify({
+      collections: [kept, newer], members: { newer: ['third'] }, relations: [['first', 'third']],
+    });
+    storage.setItem(key, current);
+    assert.equal(await lc.restoreCollection(old.id), false);
+    assert.equal(storage.getItem(key), current);
+    assert.deepEqual(lc.trashedCollections(), []);
+    assert.deepEqual([...lc.docIdsInCollection(newer.id)], ['third']);
+
+    // An unrelated edit uses the latest names, memberships and relations from storage.
+    const renamedElsewhere = { ...newer, name: 'Renamed elsewhere' };
+    storage.setItem(key, JSON.stringify({
+      collections: [kept, renamedElsewhere], members: { newer: ['third', 'fourth'] }, relations: [['first', 'third']],
+    }));
+    assert.equal(await lc.renameCollection(kept.id, 'Renamed here'), true);
+    assert.equal(lc.getCollection(newer.id)?.name, 'Renamed elsewhere');
+    assert.deepEqual([...lc.docIdsInCollection(newer.id)], ['third', 'fourth']);
+    assert.deepEqual(lc.relatedDocIds('first'), ['third']);
+  } finally {
+    if (prior === null) storage.removeItem(key);
+    else storage.setItem(key, prior);
     await lc.loadLibraryModel({ kind: 'local' });
   }
 });
@@ -250,7 +285,7 @@ test('automatic trash cleanup keeps a younger subcollection and its items', asyn
     }));
     await lc.loadLibraryModel({ kind: 'local' });
 
-    assert.equal(lc.emptyLocalCollectionTrash(3), 1);
+    assert.equal(await lc.emptyLocalCollectionTrash(3), 1);
     await lc.loadLibraryModel({ kind: 'local' });
     assert.deepEqual(lc.trashedCollections().map((c) => [c.id, c.parent_id]), [['child', null]]);
     assert.equal(await lc.restoreCollection('child'), true);

@@ -84,16 +84,16 @@ export function mountTrashView(host: HTMLElement, act: LibraryModelActions, setS
   );
   host.querySelectorAll<HTMLButtonElement>('[data-restore-col]').forEach((b) =>
     b.addEventListener('click', async () => {
-      if (await restoreCollection(b.dataset.restoreCol!)) {
-        act.toast('Restored the collection.');
-        act.rerender();
-      }
+      const restored = await restoreCollection(b.dataset.restoreCol!);
+      if (restored) act.toast('Restored the collection.');
+      if (restored || !act.native()) act.rerender();
     })
   );
   host.querySelectorAll<HTMLButtonElement>('[data-purge-col]').forEach((b) =>
     b.addEventListener('click', async () => {
       if (!(await askConfirm('Delete collection permanently?', 'The collection and its trashed subcollections are removed for good. Their papers stay in the library.', 'Delete permanently'))) return;
-      if (await purgeCollection(b.dataset.purgeCol!)) act.rerender();
+      const purged = await purgeCollection(b.dataset.purgeCol!);
+      if (purged || !act.native()) act.rerender();
     })
   );
 }

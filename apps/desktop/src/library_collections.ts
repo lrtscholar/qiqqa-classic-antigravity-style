@@ -11,7 +11,7 @@
 
 import { desktopStep, invokeDesktop } from './bridge';
 import { adoptNativeMarks } from './library_marks';
-import { asRecord, editSavedLocalRecord, loadLocalJson, saveLocalJson } from './local_store';
+import { asRecord, editSavedLocalRecord, loadLocalJson } from './local_store';
 import { newId } from './new_id';
 
 export interface LibraryCollection {
@@ -58,6 +58,7 @@ let backend: LibraryModelBackend = { kind: 'local' };
 let collections: LibraryCollection[] = [];
 let members = new Map<string, Set<string>>();
 let relations = new Set<string>();
+let localFingerprint: string | null = null;
 let report: (message: string) => void = () => {};
 const listeners = new Set<() => void>();
 
@@ -101,51 +102,97 @@ function fromNative(c: NativeCollection): LibraryCollection {
   };
 }
 
+const emptyLocalModel = (): LocalModel => ({ collections: [], members: {}, relations: [] });
+
+function isLocalCollection(value: unknown): value is LibraryCollection {
+  const c = asRecord(value);
+  return typeof c?.id === 'string' && typeof c.name === 'string';
+}
+
+function isLocalRelation(value: unknown): value is [string, string] {
+  return Array.isArray(value) && value.length === 2 && value.every((part) => typeof part === 'string');
+}
+
 function normalizeLocal(v: unknown): LocalModel | null {
-  if (!v || typeof v !== 'object') return null;
-  const o = v as Partial<LocalModel>;
-  const cols = Array.isArray(o.collections)
-    ? o.collections.filter((c): c is LibraryCollection => !!c && typeof c.id === 'string' && typeof c.name === 'string').map((c) => ({
-        id: c.id,
+  const model = asRecord(v);
+  if (!model) return null;
+  const collections = Array.isArray(model.collections)
+    ? model.collections.filter(isLocalCollection).map((c) => ({
+        ...c,
         parent_id: typeof c.parent_id === 'string' ? c.parent_id : null,
-        name: c.name,
         sort_order: Number(c.sort_order) || 0,
         created_at_ms: Number(c.created_at_ms) || 0,
         modified_at_ms: Number(c.modified_at_ms) || 0,
         deleted_at_ms: typeof c.deleted_at_ms === 'number' ? c.deleted_at_ms : null,
       }))
     : [];
-  const mem: Record<string, string[]> = {};
-  if (o.members && typeof o.members === 'object') {
-    for (const [k, ids] of Object.entries(o.members)) if (Array.isArray(ids)) mem[k] = ids.filter((x) => typeof x === 'string');
-  }
-  const rel = Array.isArray(o.relations) ? o.relations.filter((p) => Array.isArray(p) && p.length === 2 && p.every((x) => typeof x === 'string')) : [];
-  return { collections: cols, members: mem, relations: rel as [string, string][] };
+  const members = Object.fromEntries(Object.entries(asRecord(model.members) ?? {})
+    .filter(([, ids]) => Array.isArray(ids))
+    .map(([id, ids]) => [id, (ids as unknown[]).filter((doc) => typeof doc === 'string')]));
+  const relations = Array.isArray(model.relations) ? model.relations.filter(isLocalRelation) : [];
+  return { collections, members, relations };
 }
 
-/** Saves a proposed model before readers can see its changes. */
-function saveLocalModel(next: {
-  collections?: LibraryCollection[];
-  members?: Map<string, Set<string>>;
-  relations?: Set<string>;
-}): boolean {
-  const nextCollections = next.collections ?? collections;
-  const nextMembers = next.members ?? members;
-  const nextRelations = next.relations ?? relations;
-  const data: LocalModel = {
-    collections: nextCollections,
-    members: Object.fromEntries([...nextMembers].filter(([, s]) => s.size).map(([k, s]) => [k, [...s].sort()])),
-    relations: [...nextRelations].map((k) => k.split('\u0000') as [string, string]),
-  };
-  if (!saveLocalJson(LOCAL_KEY, data, 'the collections')) return false;
-  collections = nextCollections;
-  members = nextMembers;
-  relations = nextRelations;
-  changed();
+/** Publishes the saved view only when it differs from the in-memory one. */
+function adoptLocal(saved: LocalModel): boolean {
+  const fingerprint = JSON.stringify(saved);
+  if (fingerprint === localFingerprint) return false;
+  adopt(saved.collections, Object.entries(saved.members).flatMap(([id, docs]) =>
+    docs.map((doc) => [id, doc] as [string, string])), saved.relations);
+  localFingerprint = fingerprint;
   return true;
 }
 
+/** Writes only changed parts of the collection record, leaving unrecognized data recoverable. */
+function patchLocalRecord(raw: Record<string, unknown>, patch: Partial<LocalModel>): void {
+  if (patch.collections) {
+    const unknown = Array.isArray(raw.collections) ? raw.collections.filter((c) => !isLocalCollection(c)) : [];
+    raw.collections = [...patch.collections, ...unknown];
+  }
+  if (patch.members) {
+    const unknown = Object.entries(asRecord(raw.members) ?? {}).filter(([, ids]) => !Array.isArray(ids));
+    raw.members = { ...Object.fromEntries(unknown), ...patch.members };
+  }
+  if (patch.relations) {
+    const unknown = Array.isArray(raw.relations) ? raw.relations.filter((pair) => !isLocalRelation(pair)) : [];
+    raw.relations = [...patch.relations, ...unknown];
+  }
+}
+
+type LocalEdit<T> = { value: T; patch?: Partial<LocalModel> };
+
+/** Runs a synchronous read, edit and write together under one lock shared by browser tabs. */
+async function editLocalModel<T>(failure: T, edit: (saved: LocalModel) => LocalEdit<T>): Promise<T> {
+  const run = (): T => {
+    // The active library can change while this action waits for a lock.
+    if (backend.kind !== 'local') return failure;
+    let latest = emptyLocalModel();
+    let result = failure;
+    const ok = editSavedLocalRecord(LOCAL_KEY, 'the collections', (raw) => {
+      const current = normalizeLocal(raw) ?? emptyLocalModel();
+      const { value, patch } = edit(current);
+      result = value;
+      latest = { ...current, ...patch };
+      if (!patch) return false;
+      patchLocalRecord(raw, patch);
+      return true;
+    }, { createIfMissing: true });
+    if (!ok) return failure;
+    if (adoptLocal(latest)) changed();
+    return result;
+  };
+
+  try {
+    const locks = globalThis.navigator?.locks;
+    return locks ? await locks.request(LOCAL_KEY, run) : run();
+  } catch (error) {
+    report(`Could not update the collections (${error instanceof Error ? error.message : String(error)}).`);
+    return failure;
+  }
+}
+
 function adopt(cols: LibraryCollection[], mem: Iterable<[string, string]>, rel: Iterable<[string, string]>): void {
+  localFingerprint = null;
   collections = cols;
   members = new Map();
   for (const [c, d] of mem) (members.get(c) ?? members.set(c, new Set()).get(c)!).add(d);
@@ -156,8 +203,7 @@ function adopt(cols: LibraryCollection[], mem: Iterable<[string, string]>, rel: 
 export async function loadLibraryModel(next: LibraryModelBackend): Promise<boolean> {
   backend = next;
   if (next.kind === 'local') {
-    const m = loadLocalJson(LOCAL_KEY, 'the collections', normalizeLocal, () => ({ collections: [], members: {}, relations: [] }));
-    adopt(m.collections, Object.entries(m.members).flatMap(([c, ids]) => ids.map((d) => [c, d] as [string, string])), m.relations);
+    adoptLocal(loadLocalJson(LOCAL_KEY, 'the collections', normalizeLocal, emptyLocalModel));
     await adoptNativeMarks(null, [], report);
     changed();
     return true;
@@ -326,9 +372,13 @@ export function relatedDocIds(docId: string): string[] {
 // Changes
 // ---------------------------------------------------------------------------------------------
 
-function nextSortOrder(parentId: string | null): number {
-  const sib = collections.filter((c) => c.parent_id === parentId);
-  return sib.length ? Math.max(...sib.map((c) => c.sort_order)) + 1 : 0;
+function nextSortOrder(saved: readonly LibraryCollection[], parentId: string | null): number {
+  const siblings = saved.filter((c) => c.parent_id === parentId);
+  return siblings.length ? Math.max(...siblings.map((c) => c.sort_order)) + 1 : 0;
+}
+
+function existsLive(saved: readonly LibraryCollection[], id: string): boolean {
+  return saved.some((c) => c.id === id && c.deleted_at_ms === null);
 }
 
 /** Creates a collection (at the top, or under `parentId`). Returns it, or null on failure. */
@@ -342,13 +392,15 @@ export async function createCollection(name: string, parentId: string | null = n
     const made = await nativeStep<NativeCollection>('create_collection', { libraryId: backend.libraryId, parentId, name: clean }, 'create the collection');
     return made ? fromNative(made) : null;
   }
-  if (parentId && !collections.some((c) => c.id === parentId && c.deleted_at_ms === null)) {
-    report('The parent collection is no longer there.');
-    return null;
-  }
-  const now = Date.now();
-  const c: LibraryCollection = { id: newId('col'), parent_id: parentId, name: clean, sort_order: nextSortOrder(parentId), created_at_ms: now, modified_at_ms: now, deleted_at_ms: null };
-  return saveLocalModel({ collections: [...collections, c] }) ? c : null;
+  return editLocalModel<LibraryCollection | null>(null, ({ collections: saved }) => {
+    if (parentId && !existsLive(saved, parentId)) {
+      report('The parent collection is no longer there.');
+      return { value: null };
+    }
+    const now = Date.now();
+    const c: LibraryCollection = { id: newId('col'), parent_id: parentId, name: clean, sort_order: nextSortOrder(saved, parentId), created_at_ms: now, modified_at_ms: now, deleted_at_ms: null };
+    return { value: c, patch: { collections: [...saved, c] } };
+  });
 }
 
 export async function renameCollection(id: string, name: string): Promise<boolean> {
@@ -358,106 +410,113 @@ export async function renameCollection(id: string, name: string): Promise<boolea
     return false;
   }
   if (backend.kind === 'native') return (await nativeStep('rename_collection', { collectionId: id, name: clean }, 'rename the collection')) !== null;
-  const c = collections.find((x) => x.id === id);
-  if (!c) return false;
-  const renamed = { ...c, name: clean, modified_at_ms: Date.now() };
-  return saveLocalModel({ collections: collections.map((x) => x === c ? renamed : x) });
+  return editLocalModel(false, ({ collections: saved }) => {
+    if (!existsLive(saved, id)) {
+      report('That collection is no longer in the library.');
+      return { value: false };
+    }
+    const next = saved.map((c) => c.id === id ? { ...c, name: clean, modified_at_ms: Date.now() } : c);
+    return { value: true, patch: { collections: next } };
+  });
 }
 
 /** Moves a collection under `parentId` (null = top level). Refuses moves into itself. */
 export async function moveCollection(id: string, parentId: string | null, sortOrder?: number): Promise<boolean> {
-  if (wouldCycle(collections, id, parentId)) {
-    report('A collection cannot go inside itself or one of its subcollections.');
-    return false;
-  }
+  const cycleMessage = 'A collection cannot go inside itself or one of its subcollections.';
   if (backend.kind === 'native') {
+    if (wouldCycle(collections, id, parentId)) {
+      report(cycleMessage);
+      return false;
+    }
     return (await nativeStep('move_collection', { collectionId: id, parentId, sortOrder: sortOrder ?? null }, 'move the collection')) !== null;
   }
-  const c = collections.find((x) => x.id === id);
-  if (!c) return false;
-  const moved = { ...c, parent_id: parentId, sort_order: sortOrder ?? nextSortOrder(parentId), modified_at_ms: Date.now() };
-  return saveLocalModel({ collections: collections.map((x) => x === c ? moved : x) });
+  return editLocalModel(false, ({ collections: saved }) => {
+    if (!existsLive(saved, id) || (parentId && !existsLive(saved, parentId))) {
+      report('The collection or its new parent is no longer in the library.');
+      return { value: false };
+    }
+    if (wouldCycle(saved, id, parentId)) {
+      report(cycleMessage);
+      return { value: false };
+    }
+    const order = sortOrder ?? nextSortOrder(saved, parentId);
+    const next = saved.map((c) => c.id === id ? { ...c, parent_id: parentId, sort_order: order, modified_at_ms: Date.now() } : c);
+    return { value: true, patch: { collections: next } };
+  });
 }
 
 /** Moves a collection and its subcollections to the trash; their items stay in the library. */
 export async function trashCollection(id: string): Promise<boolean> {
   if (backend.kind === 'native') return (await nativeStep<number>('trash_collection', { collectionId: id }, 'move the collection to the trash')) !== null;
-  const now = Date.now();
-  const ids = new Set(descendantIds(collections, id));
-  const next = collections.map((c) => ids.has(c.id) && c.deleted_at_ms === null ? { ...c, deleted_at_ms: now } : c);
-  return saveLocalModel({ collections: next });
+  return editLocalModel(false, ({ collections: saved }) => {
+    if (!existsLive(saved, id)) {
+      report('That collection is no longer in the library.');
+      return { value: false };
+    }
+    const now = Date.now();
+    const ids = new Set(descendantIds(saved, id));
+    const next = saved.map((c) => ids.has(c.id) && c.deleted_at_ms === null ? { ...c, deleted_at_ms: now } : c);
+    return { value: true, patch: { collections: next } };
+  });
 }
 
 /** Restores a trashed collection with its subcollections and any trashed parents. */
 export async function restoreCollection(id: string): Promise<boolean> {
   if (backend.kind === 'native') return (await nativeStep<number>('restore_collection', { collectionId: id }, 'restore the collection')) !== null;
-  const ids = new Set(descendantIds(collections, id));
-  let up = collections.find((c) => c.id === id)?.parent_id ?? null;
-  while (up && !ids.has(up)) {
-    ids.add(up);
-    up = collections.find((c) => c.id === up)?.parent_id ?? null;
-  }
-  const next = collections.map((c) => ids.has(c.id) ? { ...c, deleted_at_ms: null } : c);
-  return saveLocalModel({ collections: next });
+  return editLocalModel(false, ({ collections: saved }) => {
+    const root = saved.find((c) => c.id === id);
+    if (!root || root.deleted_at_ms === null) {
+      report('That collection is no longer in the trash.');
+      return { value: false };
+    }
+    const ids = new Set(descendantIds(saved, id));
+    const parents = effectiveParents(saved);
+    let up = parents.get(id);
+    while (up && !ids.has(up)) {
+      ids.add(up);
+      up = parents.get(up);
+    }
+    const next = saved.map((c) => ids.has(c.id) && c.deleted_at_ms !== null ? { ...c, deleted_at_ms: null } : c);
+    return { value: true, patch: { collections: next } };
+  });
 }
 
-/** Deletes a trashed collection and its subcollections for good (items are not touched). */
+/** Deletes a trashed collection and its trashed subcollections for good (items are not touched). */
 export async function purgeCollection(id: string): Promise<boolean> {
   if (backend.kind === 'native') return ((await nativeStep<number>('purge_collection', { collectionId: id }, 'delete the collection')) ?? 0) > 0;
-  return (purgeLocalCollections((saved) => {
+  const removed = await purgeLocalCollections((saved) => {
     const root = saved.find((c) => c.id === id);
-    if (!root) return [];
+    if (!root) {
+      report('That collection is no longer in the trash.');
+      return [];
+    }
     if (root.deleted_at_ms === null) {
       report('Move the collection to the trash before deleting it permanently.');
       return [];
     }
     const subtree = new Set(descendantIds(saved, id));
     return saved.filter((c) => c.deleted_at_ms !== null && subtree.has(c.id)).map((c) => c.id);
-  }) ?? 0) > 0;
+  });
+  return (removed ?? 0) > 0;
 }
 
 /** Browser: empty only collections that meet the cutoff themselves; keep younger subcollections. */
-export function emptyLocalCollectionTrash(olderThanMs: number | null): number | null {
+export function emptyLocalCollectionTrash(olderThanMs: number | null): Promise<number | null> {
   return purgeLocalCollections((saved) => saved
     .filter(({ deleted_at_ms: deletedAt }) =>
       deletedAt !== null && (olderThanMs === null || (deletedAt > 0 && deletedAt < olderThanMs)))
     .map((c) => c.id));
 }
 
-function purgeLocalCollections(select: (saved: LibraryCollection[]) => string[]): number | null {
-  let latest: LocalModel = { collections: [], members: {}, relations: [] };
-  let count = 0;
-  const ok = editSavedLocalRecord(LOCAL_KEY, 'the collections', (raw) => {
-    const saved = normalizeLocal(raw);
-    if (!saved) return false;
-    const gone = new Set(select(saved.collections));
-    const remaining = saved.collections.filter((c) => !gone.has(c.id))
+function purgeLocalCollections(select: (saved: LibraryCollection[]) => string[]): Promise<number | null> {
+  return editLocalModel<number | null>(null, ({ collections: saved, members: savedMembers }) => {
+    const gone = new Set(select(saved));
+    if (!gone.size) return { value: 0 };
+    const remaining = saved.filter((c) => !gone.has(c.id))
       .map((c) => c.parent_id && gone.has(c.parent_id) ? { ...c, parent_id: null } : c);
-    const savedMembers = asRecord(raw.members);
-    for (const id of gone) {
-      delete saved.members[id];
-      if (savedMembers) delete savedMembers[id];
-    }
-    latest = { ...saved, collections: remaining };
-    count = gone.size;
-    if (count && Array.isArray(raw.collections)) {
-      raw.collections = raw.collections.filter((value) => {
-        const collection = asRecord(value);
-        return typeof collection?.id !== 'string' || !gone.has(collection.id);
-      }).map((value) => {
-        const collection = asRecord(value);
-        return typeof collection?.parent_id === 'string' && gone.has(collection.parent_id)
-          ? { ...collection, parent_id: null }
-          : value;
-      });
-    }
-    return count > 0;
+    const nextMembers = Object.fromEntries(Object.entries(savedMembers).filter(([id]) => !gone.has(id)));
+    return { value: gone.size, patch: { collections: remaining, members: nextMembers } };
   });
-  if (!ok) return null;
-  adopt(latest.collections, Object.entries(latest.members).flatMap(([id, docs]) =>
-    docs.map((doc) => [id, doc] as [string, string])), latest.relations);
-  changed();
-  return count;
 }
 
 /** Adds documents to a collection. Returns how many were added (already-filed ones count 0), or null on failure. */
@@ -465,7 +524,7 @@ export async function addDocsToCollection(collectionId: string, docIds: string[]
   return setMembership(collectionId, docIds, true);
 }
 
-/** Takes documents out of a collection (they stay in the library). */
+/** Takes documents out of a collection (they stay in the library). Returns how many were removed, or null on failure. */
 export async function removeDocsFromCollection(collectionId: string, docIds: string[]): Promise<number | null> {
   return setMembership(collectionId, docIds, false);
 }
@@ -476,22 +535,25 @@ async function setMembership(collectionId: string, docIds: string[], present: bo
   if (backend.kind === 'native') {
     return nativeStep<number>('set_collection_membership', { collectionId, docIds: ids, present }, present ? 'add the items to the collection' : 'remove the items from the collection');
   }
-  if (!collections.some((c) => c.id === collectionId && c.deleted_at_ms === null)) {
-    report('That collection is no longer there.');
-    return null;
-  }
-  const set = new Set(members.get(collectionId));
-  let n = 0;
-  for (const d of ids) {
-    if (set.has(d) === present) continue;
-    if (present) set.add(d);
-    else set.delete(d);
-    n++;
-  }
-  if (n === 0) return 0;
-  const next = new Map(members);
-  next.set(collectionId, set);
-  return saveLocalModel({ members: next }) ? n : null;
+  return editLocalModel<number | null>(null, ({ collections: saved, members: savedMembers }) => {
+    if (!existsLive(saved, collectionId)) {
+      report('That collection is no longer there.');
+      return { value: null };
+    }
+    const next = new Map(Object.entries(savedMembers));
+    const set = new Set(next.get(collectionId));
+    let n = 0;
+    for (const id of ids) {
+      if (set.has(id) === present) continue;
+      if (present) set.add(id);
+      else set.delete(id);
+      n++;
+    }
+    if (!n) return { value: 0 };
+    if (set.size) next.set(collectionId, [...set].sort());
+    else next.delete(collectionId);
+    return { value: n, patch: { members: Object.fromEntries(next) } };
+  });
 }
 
 /** Links (or unlinks) two documents as related, both ways. */
@@ -503,51 +565,42 @@ export async function setItemsRelated(docA: string, docB: string, present: boole
   if (backend.kind === 'native') {
     return (await nativeStep('set_item_relation', { docA, docB, present }, present ? 'relate the items' : 'unrelate the items')) !== null;
   }
-  const next = new Set(relations);
-  if (present) next.add(pairKey(docA, docB));
-  else next.delete(pairKey(docA, docB));
-  return saveLocalModel({ relations: next });
+  return editLocalModel(false, ({ relations: saved }) => {
+    const key = pairKey(docA, docB);
+    const existing = saved.some(([a, b]) => key === pairKey(a, b));
+    if (present === existing) return { value: true };
+    const next: [string, string][] = present
+      ? [...saved, docA < docB ? [docA, docB] : [docB, docA]]
+      : saved.filter(([a, b]) => key !== pairKey(a, b));
+    return { value: true, patch: { relations: next } };
+  });
 }
 
 /** Browser build: drops memberships and relations of documents deleted for good. */
-export function forgetDocsLocally(docIds: string[]): boolean {
+export async function forgetDocsLocally(docIds: string[]): Promise<boolean> {
   if (backend.kind !== 'local' || !docIds.length) return true;
   const gone = new Set(docIds);
-  const removed = (id: unknown) => typeof id === 'string' && gone.has(id);
-  if (!editSavedLocalRecord(LOCAL_KEY, 'the collections', (model) => {
-    let changed = false;
-    const savedMembers = asRecord(model.members);
-    for (const [key, ids] of Object.entries(savedMembers ?? {})) {
-      if (!savedMembers || !Array.isArray(ids)) continue;
-      const kept = ids.filter((id) => !removed(id));
-      if (kept.length === ids.length) continue;
-      if (kept.length) savedMembers[key] = kept;
-      else delete savedMembers[key];
-      changed = true;
+  return editLocalModel(false, ({ members: savedMembers, relations: savedRelations }) => {
+    let removedMembership = false;
+    const nextMembers = { ...savedMembers };
+    for (const [id, docs] of Object.entries(savedMembers)) {
+      const kept = docs.filter((doc) => !gone.has(doc));
+      if (kept.length === docs.length) continue;
+      if (kept.length) nextMembers[id] = kept;
+      else delete nextMembers[id];
+      removedMembership = true;
     }
-    if (Array.isArray(model.relations)) {
-      const kept = model.relations.filter((pair) => !Array.isArray(pair) || !pair.some(removed));
-      if (kept.length !== model.relations.length) {
-        model.relations = kept;
-        changed = true;
-      }
-    }
-    return changed;
-  })) return false;
-  const nextMembers = new Map(members);
-  let removedMembership = false;
-  for (const [id, docs] of members) {
-    if (!docIds.some((docId) => docs.has(docId))) continue;
-    nextMembers.set(id, new Set([...docs].filter((docId) => !gone.has(docId))));
-    removedMembership = true;
-  }
-  const nextRelations = new Set([...relations].filter((key) => !key.split('\u0000').some((docId) => gone.has(docId))));
-  if (removedMembership || nextRelations.size !== relations.size) {
-    members = nextMembers;
-    relations = nextRelations;
-    changed();
-  }
-  return true;
+    const nextRelations = savedRelations.filter(([a, b]) => !gone.has(a) && !gone.has(b));
+    const removedRelation = savedRelations.length !== nextRelations.length;
+    if (!removedMembership && !removedRelation) return { value: true };
+    return {
+      value: true,
+      patch: {
+        ...(removedMembership ? { members: nextMembers } : {}),
+        ...(removedRelation ? { relations: nextRelations } : {}),
+      },
+    };
+  });
 }
 
 /** Trashed collections, most recently trashed first. */
