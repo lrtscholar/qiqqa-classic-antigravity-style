@@ -5,6 +5,8 @@
 //! - **Sioyek-inspired** Smart Jump target & callout detection (Figures, Tables, Equations, Citations)
 //! - Pluggable `PdfTileRenderer` trait ready for Chromium `pdfium-render` high-DPI tile streaming.
 
+pub mod annot_export;
+
 use std::collections::HashMap;
 use std::sync::LazyLock;
 

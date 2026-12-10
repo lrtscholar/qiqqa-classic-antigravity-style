@@ -40,6 +40,7 @@ export const SUITE_REGISTRY: SuiteRegistryEntry[] = [
   { key: 'folio_qiqqa_intranet_cfg_v6', label: 'Intranet & bundle library sync settings', group: 'Library & Reader' },
   { key: 'folio_dm_preview_cols_v1', label: 'Document Preview columns (1-Up / 2-Up / 4-Up)', group: 'Library & Reader' },
   { key: 'folio_deep_ocr_v1', label: 'Deep OCR (local PaddleOCR-VL) settings', group: 'Library & Reader' },
+  { key: 'folio_reader_prefs_v1', label: 'Reader preferences (translation language)', group: 'Library & Reader' },
   { key: 'folio_library_view_v1', label: 'Library view: cards or table, density & columns', group: 'Library & Reader' },
   { key: 'folio_library_collections_v1', label: 'Collections, filed papers and related items (browser library)', group: 'Library & Reader' },
   { key: 'folio_library_model_prefs_v1', label: 'Collections pane, trash auto-empty and retraction check settings', group: 'Library & Reader' },

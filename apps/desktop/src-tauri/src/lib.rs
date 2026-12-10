@@ -327,6 +327,7 @@ pub fn run() {
             cmd_library::remove_document_tags,
             cmd_publish::compile_typst_manuscript,
             cmd_files::write_base64_file,
+            cmd_files::export_annotated_pdf,
             cmd_ml::synthesize_read_aloud_audio,
             cmd_ml::download_model_pack,
             cmd_ml::uninstall_model_pack,

@@ -327,6 +327,9 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
         availableSections: readerLeftSectionsMeta,
         mountContent: (bodyHost, cfg) => {
           const ordered = orderAndFilterSections(readerLeftSectionsMeta, cfg);
+          // Layouts saved before the sidebar tabs existed do not list them yet: show them first.
+          const navIdx = ordered.findIndex((s) => s.id === 'navigator');
+          if (navIdx > 0 && !cfg.sectionOrder.includes('navigator')) ordered.unshift(...ordered.splice(navIdx, 1));
           setHtml(bodyHost, html`<div class="is-6226406 infobar-scroll">${ordered
             .map((s) => rawHtml(readerAccordionMap[s.id] ?? ''))
             }</div>`);

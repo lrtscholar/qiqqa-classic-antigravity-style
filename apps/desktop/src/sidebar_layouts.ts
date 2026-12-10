@@ -101,6 +101,7 @@ export function createDefaultSidebarLayouts(): Record<SidebarId, SidebarPanelCon
       bottomHeightPx: 215,
       floatRect: { x: 36, y: 104, w: 260, h: 540 },
       sectionOrder: [
+        'navigator',
         'duplicates',
         'online',
         'linked',
