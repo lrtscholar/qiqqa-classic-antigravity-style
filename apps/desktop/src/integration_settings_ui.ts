@@ -21,6 +21,8 @@ const STYLES = `
 interface ApiSettings {
   enabled: boolean;
   allowWrite: boolean;
+  /** The local API's own token (not the browser connector's). */
+  token: string;
 }
 
 /** Text for an MCP client's configuration file (Claude Desktop and others). */
@@ -32,13 +34,13 @@ export function mountIntegrationSettings(host: HTMLElement, opts: { onToast: (ms
   ensureStyleSheet('integration-settings', () => STYLES);
   const desktop = isTauriRuntime();
   let api: ApiSettings | null = null;
-  let token = '';
   let hosts: string[] = [];
   let loadError = '';
   let showToken = false;
 
   const render = () => {
     const prefs = loadOpenUrlPrefs();
+    const token = api?.token ?? '';
     const masked = token ? `${token.slice(0, 4)}${'•'.repeat(Math.max(0, token.length - 4))}` : '';
     setHtml(
       host,
@@ -61,15 +63,17 @@ export function mountIntegrationSettings(host: HTMLElement, opts: { onToast: (ms
                 : !api
                   ? html`<p class="int-muted">Loading…</p>`
                   : html`
-                    <p class="int-muted">Lets programs on this computer read your library at http://127.0.0.1:23119/api/ with the connector token: search (including full text), items as CSL-JSON, annotations, notes, formatted citations and exports. Web pages and browser extensions are always refused. Off until you turn it on.</p>
+                    <p class="int-muted">Lets programs on this computer read your library at http://127.0.0.1:23119/api/ with the local API token below: search (including full text), items as CSL-JSON, annotations, notes, formatted citations and exports. Editors and scripts also use it for exports and cite-as-you-write at /folio/. Web pages and browser extensions are always refused. Off until you turn it on.</p>
                     <label class="int-row"><input type="checkbox" id="int-api-on" ${api.enabled ? 'checked' : ''} /> Allow programs on this computer to read the library</label>
                     <label class="int-row"><input type="checkbox" id="int-api-write" ${api.allowWrite ? 'checked' : ''} ${api.enabled ? '' : 'disabled'} /> Also allow them to add tags and notes</label>
                     <div class="int-row">
-                      <span>Connector token: <code>${showToken ? token : masked}</code></span>
-                      <button class="aug-small-btn" id="int-token-show">${showToken ? 'Hide' : 'Show'}</button>
+                      <span>Local API token: <code>${showToken ? token : masked}</code></span>
+                      <button class="aug-small-btn" id="int-token-show" aria-label="${showToken ? 'Hide the local API token' : 'Show the local API token'}">${showToken ? 'Hide' : 'Show'}</button>
                       <button class="aug-small-btn" id="int-token-copy">Copy token</button>
+                      <button class="aug-small-btn" id="int-token-new">New token…</button>
                     </div>
-                    <p class="int-muted">MCP server for Claude Desktop, Claude Code and other MCP clients: run <code>folio-cli mcp</code> (it reads the token from this app's data folder; or set FOLIO_TOKEN). Claude Desktop configuration:</p>
+                    <p class="int-muted">This token is only for the local API. It cannot save items through the browser connector, which has its own token. If you gave it to a program you no longer trust, make a new one: programs holding the old token stop working.</p>
+                    <p class="int-muted">MCP server for Claude Desktop, Claude Code and other MCP clients: run <code>folio-cli mcp</code> (it reads the local API token from this app's data folder; or set FOLIO_TOKEN). Claude Desktop configuration:</p>
                     <pre class="int-code" id="int-mcp-config">${mcpClientConfig('folio-cli')}</pre>
                     <div class="int-row">
                       <button class="aug-small-btn" id="int-mcp-copy">Copy configuration</button>
@@ -95,7 +99,7 @@ export function mountIntegrationSettings(host: HTMLElement, opts: { onToast: (ms
     wire();
   };
 
-  const saveApi = async (next: ApiSettings) => {
+  const saveApi = async (next: { enabled: boolean; allowWrite: boolean }) => {
     const res = await desktopStep<ApiSettings>('set_local_api_settings', { enabled: next.enabled, allowWrite: next.allowWrite }, 'change the local API setting', opts.onToast);
     if (res.ok) {
       api = res.value;
@@ -130,7 +134,16 @@ export function mountIntegrationSettings(host: HTMLElement, opts: { onToast: (ms
       showToken = !showToken;
       render();
     });
-    host.querySelector('#int-token-copy')?.addEventListener('click', () => void copyTextReporting(token, 'Copied the connector token.', opts.onToast));
+    host.querySelector('#int-token-copy')?.addEventListener('click', () => void copyTextReporting(api?.token ?? '', 'Copied the local API token.', opts.onToast));
+    host.querySelector('#int-token-new')?.addEventListener('click', () => {
+      if (!window.confirm('Make a new local API token? Programs using the current one (MCP clients, scripts, editors) stop working until you give them the new one.')) return;
+      void desktopStep<ApiSettings>('regenerate_local_api_token', {}, 'make a new local API token', opts.onToast).then((res) => {
+        if (!res.ok) return;
+        api = res.value;
+        opts.onToast('Made a new local API token. Give it to the programs that use the local API.');
+        render();
+      });
+    });
     host.querySelector('#int-mcp-copy')?.addEventListener('click', () => void copyTextReporting(mcpClientConfig('folio-cli'), 'Copied the MCP configuration.', opts.onToast));
     host.querySelector('#int-mcp-code')?.addEventListener('click', () => void copyTextReporting('claude mcp add folio-studio -- folio-cli mcp', 'Copied the Claude Code command.', opts.onToast));
     host.querySelectorAll<HTMLButtonElement>('[data-int-host]').forEach((b) =>
@@ -151,13 +164,8 @@ export function mountIntegrationSettings(host: HTMLElement, opts: { onToast: (ms
   if (!desktop) return;
   void (async () => {
     try {
-      const [s, conn, list] = await Promise.all([
-        invokeDesktopOrThrow<ApiSettings>('get_local_api_settings'),
-        invokeDesktopOrThrow<{ token: string }>('get_connector_settings'),
-        approvedFeedHosts(),
-      ]);
+      const [s, list] = await Promise.all([invokeDesktopOrThrow<ApiSettings>('get_local_api_settings'), approvedFeedHosts()]);
       api = s;
-      token = conn?.token ?? '';
       hosts = list;
     } catch (e) {
       loadError = `Could not read these settings: ${describeDesktopError(e)}`;

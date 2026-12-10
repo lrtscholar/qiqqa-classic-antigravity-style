@@ -182,6 +182,8 @@ export interface NoteRecord {
   title: string;
   markdown_cache: string;
   modified_at_ms?: number;
+  /** The library record the note is about (vault notes with a `docId` in their frontmatter). */
+  doc_id?: string;
 }
 
 export interface CanvasBoardRecord {

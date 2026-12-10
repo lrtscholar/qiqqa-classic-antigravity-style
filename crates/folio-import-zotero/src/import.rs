@@ -2,25 +2,27 @@
 //! to the store, and returns the rest for the caller to apply (see [`ZoteroImportOutcome`]).
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
+
 use std::path::{Path, PathBuf};
 
 use folio_model::{Collection, DocKind, Document, OpPayload, TagKind, now_ms};
 use folio_store::{BlobCas, StudioStore};
-use rusqlite::{Connection, OpenFlags};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::annotations::{Mapped, PdfPages, iso_of, map_annotation};
 use crate::csl_map::map_item;
+use crate::files::{FileInfo, ingest_file, read_snapshot_from_copy};
+use crate::merge::FieldMerger;
 use crate::note_html::{html_to_markdown, note_title};
 use crate::searches::{SkippedSearch, translate_search};
 use crate::snapshot::{
     LINK_IMPORTED_FILE, LINK_IMPORTED_URL, LINK_LINKED_FILE, LINK_LINKED_URL, ZAttachment, ZItem,
-    ZSnapshot, link_mode_name, read_snapshot,
+    ZSnapshot, link_mode_name,
 };
 use crate::{
-    DocAnnotations, ExtraAttachment, ImportedNote, InkImport, Result, SkippedEntry, TagColor,
-    ZoteroImportOptions, ZoteroImportOutcome,
+    DocAnnotations, ExtraAttachment, ImportConflict, ImportedNote, InkImport, Result,
+    SkippedEntry, TagColor, ZoteroImportOptions, ZoteroImportOutcome, ZoteroImportProgress,
+    ZoteroProgressFn,
 };
 
 /// "2024-01-02 03:04:05" (UTC) → epoch milliseconds.
@@ -141,6 +143,11 @@ struct Ctx<'a> {
     library_id: &'a str,
     storage: PathBuf,
     base: Option<PathBuf>,
+    /// Attachments that carry Zotero annotations (their PDFs' page geometry is read).
+    annotated: HashSet<i64>,
+    /// Attachment itemID → its file copied into the store (or why it could not be).
+    files: HashMap<i64, std::result::Result<FileInfo, String>>,
+    progress: Option<ZoteroProgressFn>,
     out: ZoteroImportOutcome,
 }
 
@@ -155,68 +162,39 @@ impl Ctx<'_> {
     }
 }
 
-/// Imports a Zotero data directory (or a `zotero.sqlite` path) into `library_id`, read-only, so
-/// it never locks or changes a running Zotero. Running it again updates what it imported before.
-pub fn import_zotero_directory(
-    zotero_dir: impl AsRef<Path>,
-    library_id: &str,
-    store: &StudioStore,
-    cas: &BlobCas,
-    options: &ZoteroImportOptions,
-) -> Result<ZoteroImportOutcome> {
-    let dir = zotero_dir.as_ref();
-    let db_path = if dir.is_file() {
+fn report(progress: &Option<ZoteroProgressFn>, phase: &str, done: usize, total: usize) {
+    if let Some(f) = progress {
+        f(&ZoteroImportProgress {
+            phase: phase.into(),
+            done,
+            total,
+        });
+    }
+}
+
+/// A Zotero library read from a copy of its database, with its primary files already copied
+/// into Folio's store. Made without the library store, so an app can prepare it without holding
+/// its engine, then finish with [`import_prepared`].
+pub struct PreparedZoteroImport {
+    snap: ZSnapshot,
+    storage: PathBuf,
+    base: Option<PathBuf>,
+    annotated: HashSet<i64>,
+    files: HashMap<i64, std::result::Result<FileInfo, String>>,
+    progress: Option<ZoteroProgressFn>,
+}
+
+fn db_path_of(dir: &Path) -> PathBuf {
+    if dir.is_file() {
         dir.to_path_buf()
     } else {
         dir.join("zotero.sqlite")
-    };
-    let storage = db_path
-        .parent()
-        .map(|p| p.join("storage"))
-        .unwrap_or_else(|| dir.join("storage"));
-    let conn = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let snap = read_snapshot(&conn)?;
-    drop(conn);
-    let mut cx = Ctx {
-        store,
-        cas,
-        library_id,
-        storage,
-        base: options.linked_base_dir.clone(),
-        out: ZoteroImportOutcome {
-            linked_base_dir: options
-                .linked_base_dir
-                .as_ref()
-                .map(|p| p.display().to_string()),
-            ..Default::default()
-        },
-    };
-    run(&mut cx, &snap)?;
-    let mut out = cx.out;
-    out.report.skipped_items = out.report.skipped.len();
-    Ok(out)
-}
-
-fn is_feed(snap: &ZSnapshot, lib: i64) -> bool {
-    snap.libraries.get(&lib).is_some_and(|l| l.kind == "feed")
-}
-
-fn run(cx: &mut Ctx<'_>, snap: &ZSnapshot) -> Result<()> {
-    let existing = existing_zotero_docs(cx.store, cx.library_id)?;
-    // (zotero library, key) → Folio doc id, and Zotero itemID → Folio doc id.
-    let mut by_item: HashMap<i64, String> = HashMap::new();
-    let mut by_key: HashMap<(i64, String), String> = HashMap::new();
-    let mut primary_att: HashMap<i64, (i64, Option<Vec<u8>>)> = HashMap::new();
-
-    let mut atts_by_parent: HashMap<i64, Vec<&ZAttachment>> = HashMap::new();
-    for a in &snap.attachments {
-        if let Some(p) = a.parent_id {
-            atts_by_parent.entry(p).or_default().push(a);
-        }
     }
+}
 
-    // Documents: regular items, and standalone attachments with a PDF or EPUB.
-    let standalone: Vec<ZItem> = snap
+/// Every Folio document candidate: regular items, then standalone attachments as "document"s.
+fn document_items(snap: &ZSnapshot) -> Vec<ZItem> {
+    let standalone = snap
         .attachments
         .iter()
         .filter(|a| a.parent_id.is_none())
@@ -236,9 +214,190 @@ fn run(cx: &mut Ctx<'_>, snap: &ZSnapshot) -> Result<()> {
             )],
             deleted: a.deleted,
             ..Default::default()
-        })
+        });
+    snap.items.iter().cloned().chain(standalone).collect()
+}
+
+fn is_standalone_attachment(snap: &ZSnapshot, item: &ZItem) -> bool {
+    item.type_name == "document" && snap.attachments.iter().any(|a| a.item_id == item.item_id)
+}
+
+fn own_attachments<'s>(
+    snap: &'s ZSnapshot,
+    item: &ZItem,
+    by_parent: &HashMap<i64, Vec<&'s ZAttachment>>,
+) -> Vec<&'s ZAttachment> {
+    if is_standalone_attachment(snap, item) {
+        snap.attachments
+            .iter()
+            .filter(|a| a.item_id == item.item_id)
+            .collect()
+    } else {
+        by_parent.get(&item.item_id).cloned().unwrap_or_default()
+    }
+}
+
+/// An item's possible primary files: live attachments, PDFs first.
+fn ranked<'s>(atts: &[&'s ZAttachment]) -> Vec<&'s ZAttachment> {
+    let mut r: Vec<&ZAttachment> = atts.iter().copied().filter(|a| !a.deleted).collect();
+    r.sort_by_key(|a| {
+        let pdf = a.content_type.contains("pdf") || a.path.to_ascii_lowercase().ends_with(".pdf");
+        (!pdf, a.item_id)
+    });
+    r
+}
+
+/// The attachment's file, its kind and extension, when it is a PDF or EPUB that exists.
+fn candidate_file(
+    a: &ZAttachment,
+    storage: &Path,
+    base: Option<&Path>,
+) -> Option<(PathBuf, DocKind, &'static str)> {
+    let (path, _) = attachment_file(a, storage, base);
+    let path = path?;
+    let (kind, ext) = file_kind(a, &path)?;
+    path.is_file().then_some((path, kind, ext))
+}
+
+/// Reads Zotero's database from a private copy (Zotero may be running) and copies each item's
+/// primary PDF or EPUB into `cas`, one file at a time. Needs no library store.
+pub fn prepare_zotero_import(
+    zotero_dir: impl AsRef<Path>,
+    cas: &BlobCas,
+    options: &ZoteroImportOptions,
+) -> Result<PreparedZoteroImport> {
+    let dir = zotero_dir.as_ref();
+    let db_path = db_path_of(dir);
+    let storage = db_path
+        .parent()
+        .map(|p| p.join("storage"))
+        .unwrap_or_else(|| dir.join("storage"));
+    let progress = options.progress.clone();
+    report(&progress, "reading", 0, 1);
+    let snap = read_snapshot_from_copy(&db_path)?;
+    let base = options.linked_base_dir.clone();
+    let annotated: HashSet<i64> = snap
+        .annotations
+        .iter()
+        .filter(|a| !a.deleted)
+        .map(|a| a.parent_item_id)
         .collect();
-    for item in snap.items.iter().chain(standalone.iter()) {
+    let mut by_parent: HashMap<i64, Vec<&ZAttachment>> = HashMap::new();
+    for a in &snap.attachments {
+        if let Some(p) = a.parent_id {
+            by_parent.entry(p).or_default().push(a);
+        }
+    }
+    let items = document_items(&snap);
+    let mut files = HashMap::new();
+    for (i, item) in items.iter().enumerate() {
+        if i % 10 == 0 {
+            report(&progress, "files", i, items.len());
+        }
+        if is_feed(&snap, item.library_id) {
+            continue;
+        }
+        // The first file that can be copied; the rest are copied only if the import needs them.
+        for a in ranked(&own_attachments(&snap, item, &by_parent)) {
+            let Some((path, kind, ext)) = candidate_file(a, &storage, base.as_deref()) else {
+                continue;
+            };
+            let got = ingest_file(cas, &path, kind, ext, annotated.contains(&a.item_id));
+            let ok = got.is_ok();
+            files.insert(a.item_id, got);
+            if ok {
+                break;
+            }
+        }
+    }
+    report(&progress, "files", items.len(), items.len());
+    Ok(PreparedZoteroImport {
+        snap,
+        storage,
+        base,
+        annotated,
+        files,
+        progress,
+    })
+}
+
+/// Imports a Zotero data directory (or a `zotero.sqlite` path) into `library_id`. Zotero's
+/// database is read from a private copy, so a running Zotero is never locked or changed.
+/// Running it again updates what it imported before (see [`import_prepared`]).
+pub fn import_zotero_directory(
+    zotero_dir: impl AsRef<Path>,
+    library_id: &str,
+    store: &StudioStore,
+    cas: &BlobCas,
+    options: &ZoteroImportOptions,
+) -> Result<ZoteroImportOutcome> {
+    let prepared = prepare_zotero_import(zotero_dir, cas, options)?;
+    import_prepared(prepared, library_id, store, cas)
+}
+
+/// Writes a prepared import's documents and tags to `store` and returns the rest for the
+/// caller (see [`ZoteroImportOutcome`]). A document already imported is updated only where
+/// Folio's copy is unchanged since that import; ops are produced only for real changes.
+pub fn import_prepared(
+    prepared: PreparedZoteroImport,
+    library_id: &str,
+    store: &StudioStore,
+    cas: &BlobCas,
+) -> Result<ZoteroImportOutcome> {
+    let PreparedZoteroImport {
+        snap,
+        storage,
+        base,
+        annotated,
+        files,
+        progress,
+    } = prepared;
+    let mut cx = Ctx {
+        store,
+        cas,
+        library_id,
+        storage,
+        out: ZoteroImportOutcome {
+            linked_base_dir: base.as_ref().map(|p| p.display().to_string()),
+            ..Default::default()
+        },
+        base,
+        annotated,
+        files,
+        progress,
+    };
+    run(&mut cx, &snap)?;
+    report(&cx.progress, "done", 1, 1);
+    let mut out = cx.out;
+    out.report.skipped_items = out.report.skipped.len();
+    Ok(out)
+}
+
+fn is_feed(snap: &ZSnapshot, lib: i64) -> bool {
+    snap.libraries.get(&lib).is_some_and(|l| l.kind == "feed")
+}
+
+fn run(cx: &mut Ctx<'_>, snap: &ZSnapshot) -> Result<()> {
+    let existing = existing_zotero_docs(cx.store, cx.library_id)?;
+    // (zotero library, key) → Folio doc id, and Zotero itemID → Folio doc id.
+    let mut by_item: HashMap<i64, String> = HashMap::new();
+    let mut by_key: HashMap<(i64, String), String> = HashMap::new();
+    // item → (its primary attachment, that PDF's page geometry when it has annotations)
+    let mut primary_att: HashMap<i64, (i64, Option<PdfPages>)> = HashMap::new();
+
+    let mut atts_by_parent: HashMap<i64, Vec<&ZAttachment>> = HashMap::new();
+    for a in &snap.attachments {
+        if let Some(p) = a.parent_id {
+            atts_by_parent.entry(p).or_default().push(a);
+        }
+    }
+
+    // Documents: regular items, and standalone attachments with a PDF or EPUB.
+    let items = document_items(snap);
+    for (i, item) in items.iter().enumerate() {
+        if i % 25 == 0 {
+            report(&cx.progress, "items", i, items.len());
+        }
         if is_feed(snap, item.library_id) {
             cx.skip(
                 "item",
@@ -248,20 +407,8 @@ fn run(cx: &mut Ctx<'_>, snap: &ZSnapshot) -> Result<()> {
             );
             continue;
         }
-        let is_standalone_att = item.type_name == "document"
-            && snap.attachments.iter().any(|a| a.item_id == item.item_id);
-        let own_atts: Vec<&ZAttachment> = if is_standalone_att {
-            snap.attachments
-                .iter()
-                .filter(|a| a.item_id == item.item_id)
-                .collect()
-        } else {
-            atts_by_parent
-                .get(&item.item_id)
-                .cloned()
-                .unwrap_or_default()
-        };
-        if is_standalone_att {
+        let own_atts = own_attachments(snap, item, &atts_by_parent);
+        if is_standalone_attachment(snap, item) {
             // A standalone link or a file Folio cannot read is not a paper.
             let a = own_atts[0];
             let (path, _) = attachment_file(a, &cx.storage, cx.base.as_deref());
@@ -288,13 +435,93 @@ fn run(cx: &mut Ctx<'_>, snap: &ZSnapshot) -> Result<()> {
         by_item.insert(item.item_id, doc_id.clone());
         by_key.insert((item.library_id, item.key.clone()), doc_id);
     }
+    report(&cx.progress, "items", items.len(), items.len());
 
     import_collections(cx, snap, &by_item)?;
     import_notes(cx, snap, &by_item);
-    import_annotations(cx, snap, &by_item, &primary_att);
+    import_annotations(cx, snap, &by_item, primary_att);
     import_relations(cx, snap, &by_item, &by_key)?;
     import_searches_and_colours(cx, snap);
     Ok(())
+}
+
+/// The document as JSON without its modification time, to tell whether anything changed.
+fn comparable(doc: &Document) -> Value {
+    let mut v = serde_json::to_value(doc).unwrap_or(Value::Null);
+    if let Some(m) = v.as_object_mut() {
+        m.remove("modified_at_ms");
+    }
+    v
+}
+
+/// Merges Zotero's values into `doc` field by field (see [`crate::merge`]); returns the fields
+/// kept as they are in Folio.
+fn merge_fields(
+    doc: &mut Document,
+    fresh: bool,
+    mapped: &crate::csl_map::MappedItem,
+    title: &str,
+    zotero_csl: &Map<String, Value>,
+    zotero_custom: &Map<String, Value>,
+) -> Vec<String> {
+    let mut prior_custom = doc
+        .csl_json
+        .get("custom")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let last = prior_custom
+        .get("zoteroHash")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut m = FieldMerger::new(&last, fresh);
+    m.field("title", "title", &mut doc.title, &title.to_string());
+    m.field(
+        "authors",
+        "creators",
+        &mut doc.authors_display,
+        &mapped.authors_display,
+    );
+    m.field("year", "year", &mut doc.year, &mapped.year);
+    m.field("venue", "publication", &mut doc.venue, &mapped.venue);
+    m.field("doi", "DOI", &mut doc.doi, &mapped.doi);
+    m.field("isbn", "ISBN", &mut doc.isbn, &mapped.isbn);
+    if mapped.arxiv_id.is_some() {
+        m.field("arxiv", "arXiv ID", &mut doc.arxiv_id, &mapped.arxiv_id);
+    }
+    m.field(
+        "abstract",
+        "abstract",
+        &mut doc.abstract_text,
+        &mapped.abstract_text,
+    );
+    if mapped.citekey.is_some() {
+        m.field("citekey", "citation key", &mut doc.citekey, &mapped.citekey);
+    }
+    // Every other field, as CSL-JSON (Folio's own `custom` block aside).
+    let mut folio_csl = if fresh {
+        Map::new()
+    } else {
+        doc.csl_json.as_object().cloned().unwrap_or_default()
+    };
+    folio_csl.remove("custom");
+    let mut csl_value = Value::Object(folio_csl);
+    m.field(
+        "csl",
+        "other fields",
+        &mut csl_value,
+        &Value::Object(zotero_csl.clone()),
+    );
+    for (k, v) in zotero_custom {
+        prior_custom.insert(k.clone(), v.clone());
+    }
+    prior_custom.insert("zoteroHash".into(), Value::Object(m.hashes));
+    if let Value::Object(mut csl) = csl_value {
+        csl.insert("custom".into(), Value::Object(prior_custom));
+        doc.csl_json = Value::Object(csl);
+    }
+    m.conflicts
 }
 
 fn import_document(
@@ -303,7 +530,7 @@ fn import_document(
     item: &ZItem,
     atts: &[&ZAttachment],
     existing: &HashMap<(i64, String), Document>,
-    primary_att: &mut HashMap<i64, (i64, Option<Vec<u8>>)>,
+    primary_att: &mut HashMap<i64, (i64, Option<PdfPages>)>,
 ) -> Result<String> {
     let mapped = map_item(&item.type_name, &item.fields, &item.creators);
     let prior = existing.get(&(item.library_id, item.key.clone()));
@@ -323,55 +550,56 @@ fn import_document(
         .get(&item.library_id)
         .map(|l| l.name.clone())
         .unwrap_or_default();
-    csl.insert(
-        "custom".into(),
-        json!({
-            "zoteroKey": item.key,
-            "zoteroLibraryID": item.library_id,
-            "zoteroItemType": item.type_name,
-            "zoteroLibraryName": lib_name,
-        }),
+    let custom = json!({
+        "zoteroKey": item.key,
+        "zoteroLibraryID": item.library_id,
+        "zoteroItemType": item.type_name,
+        "zoteroLibraryName": lib_name,
+    });
+    let conflicts = merge_fields(
+        &mut doc,
+        prior.is_none(),
+        &mapped,
+        &title,
+        &csl,
+        custom.as_object().expect("an object"),
     );
-    doc.title = title;
-    doc.authors_display = mapped.authors_display.clone();
-    doc.year = mapped.year;
-    doc.venue = mapped.venue.clone();
-    doc.doi = mapped.doi.clone();
-    doc.isbn = mapped.isbn.clone();
-    if mapped.arxiv_id.is_some() {
-        doc.arxiv_id = mapped.arxiv_id.clone();
+    if !conflicts.is_empty() {
+        cx.out.report.conflicts.push(ImportConflict {
+            kind: "item".into(),
+            key: item.key.clone(),
+            title: doc.title.clone(),
+            fields: conflicts,
+        });
     }
-    doc.abstract_text = mapped.abstract_text.clone();
-    if let Some(k) = &mapped.citekey {
-        doc.citekey = Some(k.clone());
+    if mapped.citekey.is_some() {
         cx.out.report.citation_keys += 1;
     }
-    doc.csl_json = Value::Object(csl);
     if prior.is_none()
         && let Some(ms) = sql_time_ms(&item.date_added)
     {
         doc.added_at_ms = ms;
     }
-    doc.modified_at_ms = now_ms();
 
-    // The primary file: the first PDF (else EPUB) whose file is here.
-    let mut ranked: Vec<&ZAttachment> = atts.iter().copied().filter(|a| !a.deleted).collect();
-    ranked.sort_by_key(|a| {
-        let pdf = a.content_type.contains("pdf") || a.path.to_ascii_lowercase().ends_with(".pdf");
-        (!pdf, a.item_id)
-    });
+    // The primary file: the first PDF (else EPUB) whose file is here and can be read.
     let mut chosen: Option<i64> = None;
-    for a in &ranked {
-        let (path, _) = attachment_file(a, &cx.storage, cx.base.as_deref());
-        let Some(path) = path else { continue };
-        let Some((kind, ext)) = file_kind(a, &path) else {
+    for a in ranked(atts) {
+        let Some((path, kind, ext)) = candidate_file(a, &cx.storage, cx.base.as_deref()) else {
             continue;
         };
-        if !path.is_file() {
-            continue;
+        if !cx.files.contains_key(&a.item_id) {
+            let annotated = cx.annotated.contains(&a.item_id);
+            let got = ingest_file(cx.cas, &path, kind, ext, annotated);
+            cx.files.insert(a.item_id, got);
         }
-        let bytes = fs::read(&path)?;
-        let (hash, _) = cx.cas.put_bytes(&bytes, ext)?;
+        let info = match &cx.files[&a.item_id] {
+            Ok(info) => info.clone(),
+            Err(reason) => {
+                let reason = reason.clone();
+                cx.skip("attachment", &a.key, &a.title, reason);
+                continue;
+            }
+        };
         // Folio keeps one copy of a file per library: the same PDF under two Zotero items stays
         // with the first one.
         let owner: Option<String> = cx
@@ -379,7 +607,7 @@ fn import_document(
             .connection()
             .query_row(
                 "SELECT title FROM documents WHERE library_id = ?1 AND content_blake3 = ?2 AND id != ?3",
-                rusqlite::params![cx.library_id, hash, doc.id],
+                rusqlite::params![cx.library_id, info.hash, doc.id],
                 |r| r.get(0),
             )
             .ok();
@@ -392,32 +620,33 @@ fn import_document(
             );
             continue;
         }
-        doc.doc_kind = kind;
-        doc.content_blake3 = Some(hash);
-        doc.file_size_bytes = bytes.len() as u64;
-        if kind == DocKind::Pdf
-            && let Some(pages) = PdfPages::from_pdf_bytes(&bytes)
-        {
-            doc.page_or_spine_cnt = pages.pages.len() as u32;
+        if doc.content_blake3.as_deref() != Some(info.hash.as_str()) {
+            doc.doc_kind = info.kind;
+            doc.content_blake3 = Some(info.hash.clone());
+            doc.file_size_bytes = info.size;
+        }
+        if let Some(n) = info.page_count.filter(|n| *n > 0) {
+            doc.page_or_spine_cnt = n;
         }
         cx.out.report.attachments_linked += 1;
         chosen = Some(a.item_id);
-        primary_att.insert(
-            item.item_id,
-            (a.item_id, (kind == DocKind::Pdf).then_some(bytes)),
-        );
+        primary_att.insert(item.item_id, (a.item_id, info.pages));
         break;
     }
 
-    cx.store.upsert_document(&doc)?;
-    if prior.is_some() {
-        cx.out.report.documents_updated += 1;
-    } else {
-        cx.out.report.documents_imported += 1;
+    let changed = prior.is_none_or(|p| comparable(p) != comparable(&doc));
+    if changed {
+        doc.modified_at_ms = now_ms();
+        cx.store.upsert_document(&doc)?;
+        cx.out
+            .ops
+            .push(OpPayload::UpsertDocument(Box::new(doc.clone())));
     }
-    cx.out
-        .ops
-        .push(OpPayload::UpsertDocument(Box::new(doc.clone())));
+    match (prior.is_some(), changed) {
+        (false, _) => cx.out.report.documents_imported += 1,
+        (true, true) => cx.out.report.documents_updated += 1,
+        (true, false) => cx.out.report.documents_unchanged += 1,
+    }
 
     // Every other attachment is listed for later.
     for a in atts.iter().filter(|a| Some(a.item_id) != chosen) {
@@ -677,19 +906,13 @@ fn import_annotations(
     cx: &mut Ctx<'_>,
     snap: &ZSnapshot,
     by_item: &HashMap<i64, String>,
-    primary_att: &HashMap<i64, (i64, Option<Vec<u8>>)>,
+    primary_att: HashMap<i64, (i64, Option<PdfPages>)>,
 ) {
     // attachment itemID → (doc id, page geometry)
     let mut by_att: HashMap<i64, (String, Option<PdfPages>)> = HashMap::new();
-    for (item, (att, bytes)) in primary_att {
-        if let Some(doc) = by_item.get(item) {
-            by_att.insert(
-                *att,
-                (
-                    doc.clone(),
-                    bytes.as_deref().and_then(PdfPages::from_pdf_bytes),
-                ),
-            );
+    for (item, (att, pages)) in primary_att {
+        if let Some(doc) = by_item.get(&item) {
+            by_att.insert(att, (doc.clone(), pages));
         }
     }
     let mut per_doc: HashMap<String, DocAnnotations> = HashMap::new();

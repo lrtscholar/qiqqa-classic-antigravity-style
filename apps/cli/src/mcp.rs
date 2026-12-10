@@ -2,8 +2,12 @@
 //! per line) that lets Claude and other MCP clients use the Folio Studio library.
 //!
 //! It holds no library data itself: every tool calls the running app's local API
-//! (`http://127.0.0.1:23119/api/...`, see `folio_app::local_api`) with the connector token. The
-//! write tools (`add_note`, `add_tag`) are listed only while the app reports that writing is on.
+//! (`http://127.0.0.1:23119/api/...`, see `folio_app::local_api`) with the local API token (not
+//! the browser connector's token). The write tools (`add_note`, `add_tag`) are listed only while
+//! the app reports that writing is on: the server declares `tools.listChanged` and, when the
+//! switch has flipped since the client last listed the tools, sends
+//! `notifications/tools/list_changed` before its next reply. A call to a tool that is not in the
+//! current list is refused.
 
 use std::io::{BufRead, Read, Write};
 use std::time::Duration;
@@ -12,6 +16,18 @@ use serde_json::{Value, json};
 
 /// Protocol revisions this server speaks (newest first).
 pub const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
+
+/// Revisions that still allow JSON-RPC batches (2025-06-18 removed them).
+const BATCH_VERSIONS: &[&str] = &["2025-03-26", "2024-11-05"];
+
+/// What one client connection has agreed and seen.
+#[derive(Debug, Default)]
+pub struct Session {
+    /// The revision agreed at `initialize`.
+    pub protocol: Option<String>,
+    /// Whether the write tools were in the last list sent (None: no list sent yet).
+    pub listed_write: Option<bool>,
+}
 
 /// What the tools need from the app: an HTTP GET or POST against the local API.
 pub trait LocalApi {
@@ -338,7 +354,7 @@ fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
 }
 
 /// Handles one JSON-RPC message. `None` for notifications (no reply).
-pub fn handle_message(api: &dyn LocalApi, msg: &Value) -> Option<Value> {
+pub fn handle_in_session(session: &mut Session, api: &dyn LocalApi, msg: &Value) -> Option<Value> {
     let id = msg.get("id").cloned();
     let method = msg.get("method").and_then(Value::as_str);
     let (Some(id), Some(method)) = (id, method) else {
@@ -359,24 +375,39 @@ pub fn handle_message(api: &dyn LocalApi, msg: &Value) -> Option<Value> {
                 .find(|v| **v == asked)
                 .copied()
                 .unwrap_or(PROTOCOL_VERSIONS[0]);
+            session.protocol = Some(version.to_string());
             rpc_result(
                 &id,
                 json!({
                     "protocolVersion": version,
-                    "capabilities": { "tools": { "listChanged": false } },
+                    "capabilities": { "tools": { "listChanged": true } },
                     "serverInfo": { "name": "folio-studio", "title": "Folio Studio library", "version": env!("CARGO_PKG_VERSION") },
                     "instructions": "Tools for the user's Folio Studio research library. Search first (search_library, get_fulltext_passages), then read items (get_item, get_annotations). Cite with format_citation. Item ids come from search results. Quote passages with their page numbers."
                 }),
             )
         }
         "ping" => rpc_result(&id, json!({})),
-        "tools/list" => rpc_result(&id, json!({ "tools": tool_list(write_allowed(api)) })),
+        "tools/list" => {
+            let write = write_allowed(api);
+            session.listed_write = Some(write);
+            rpc_result(&id, json!({ "tools": tool_list(write) }))
+        }
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             let known = tool_list(true).iter().any(|t| t["name"] == name);
+            let offered = known
+                && (tool_list(false).iter().any(|t| t["name"] == name) || write_allowed(api));
             if !known {
                 rpc_error(&id, -32602, &format!("Unknown tool: {name}"))
+            } else if !offered {
+                rpc_error(
+                    &id,
+                    -32602,
+                    &format!(
+                        "Unknown tool: {name} (writing is off in Folio Studio; turn on \"Also allow them to add tags and notes\" in Configuration)"
+                    ),
+                )
             } else {
                 match call_tool(api, name, &args) {
                     Ok(v) => rpc_result(
@@ -400,25 +431,73 @@ pub fn handle_message(api: &dyn LocalApi, msg: &Value) -> Option<Value> {
     })
 }
 
+/// The `notifications/tools/list_changed` message, when the write switch has flipped since the
+/// client last listed the tools (checked before answering a request, not a notification).
+fn list_change(session: &mut Session, api: &dyn LocalApi, msg: &Value) -> Option<Value> {
+    let listed = session.listed_write?;
+    let is_request = msg.get("id").is_some() && msg.get("method").is_some();
+    let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+    if !is_request || method == "tools/list" || method == "initialize" {
+        return None;
+    }
+    let now = write_allowed(api);
+    if now == listed {
+        return None;
+    }
+    session.listed_write = Some(now);
+    Some(json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" }))
+}
+
 /// Reads messages line by line from `input` and writes one reply line per request to `output`.
 pub fn serve(api: &dyn LocalApi, input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
+    let mut session = Session::default();
     for line in input.lines() {
         let line = line?;
         if line.trim().is_empty() {
             continue;
         }
-        let reply = match serde_json::from_str::<Value>(&line) {
-            Err(_) => Some(rpc_error(&Value::Null, -32700, "Parse error")),
+        let mut lines: Vec<Value> = Vec::new();
+        match serde_json::from_str::<Value>(&line) {
+            Err(_) => lines.push(rpc_error(&Value::Null, -32700, "Parse error")),
             Ok(Value::Array(batch)) => {
-                let replies: Vec<Value> = batch.iter().filter_map(|m| handle_message(api, m)).collect();
-                (!replies.is_empty()).then_some(Value::Array(replies))
+                let allowed = session
+                    .protocol
+                    .as_deref()
+                    .is_none_or(|v| BATCH_VERSIONS.contains(&v));
+                if !allowed || batch.is_empty() {
+                    lines.push(rpc_error(
+                        &Value::Null,
+                        -32600,
+                        "Invalid request: JSON-RPC batches are not part of MCP 2025-06-18; send one message per line",
+                    ));
+                } else {
+                    let mut replies = Vec::new();
+                    for m in &batch {
+                        if let Some(n) = list_change(&mut session, api, m) {
+                            lines.push(n);
+                        }
+                        if let Some(r) = handle_in_session(&mut session, api, m) {
+                            replies.push(r);
+                        }
+                    }
+                    if !replies.is_empty() {
+                        lines.push(Value::Array(replies));
+                    }
+                }
             }
-            Ok(msg) => handle_message(api, &msg),
-        };
-        if let Some(r) = reply {
-            writeln!(output, "{r}")?;
-            output.flush()?;
+            Ok(msg) => {
+                if let Some(n) = list_change(&mut session, api, &msg) {
+                    lines.push(n);
+                }
+                if let Some(r) = handle_in_session(&mut session, api, &msg) {
+                    lines.push(r);
+                }
+            }
         }
+        for r in lines {
+            writeln!(output, "{r}")?;
+        }
+        output.flush()?;
     }
     Ok(())
 }
@@ -438,7 +517,7 @@ pub fn default_app_data_dir() -> Option<std::path::PathBuf> {
     }
 }
 
-/// The connector token: `--token`, else `FOLIO_TOKEN`, else the app's settings file.
+/// The local API token: `--token`, else `FOLIO_TOKEN`, else the app's local API settings file.
 pub fn resolve_token(flag: Option<String>, data_dir: Option<std::path::PathBuf>) -> Result<String, String> {
     if let Some(t) = flag.filter(|t| !t.trim().is_empty()) {
         return Ok(t.trim().to_string());
@@ -451,10 +530,10 @@ pub fn resolve_token(flag: Option<String>, data_dir: Option<std::path::PathBuf>)
     let dir = data_dir
         .or_else(default_app_data_dir)
         .ok_or("could not find the Folio Studio data folder; pass --token or set FOLIO_TOKEN")?;
-    let path = dir.join(folio_app::connector::CONNECTOR_SETTINGS_FILE);
+    let path = dir.join(folio_app::local_api::LOCAL_API_SETTINGS_FILE);
     let raw = std::fs::read_to_string(&path).map_err(|e| {
         format!(
-            "could not read the connector token from {} ({e}); pass --token or set FOLIO_TOKEN",
+            "could not read the local API token from {} ({e}); open Folio Studio once (Configuration, Search, feeds and integrations), or pass --token or set FOLIO_TOKEN",
             path.display()
         )
     })?;
@@ -463,7 +542,12 @@ pub fn resolve_token(flag: Option<String>, data_dir: Option<std::path::PathBuf>)
         .as_str()
         .map(str::to_string)
         .filter(|t| t.len() >= 16)
-        .ok_or_else(|| format!("{} holds no token", path.display()))
+        .ok_or_else(|| {
+            format!(
+                "{} holds no local API token; open Folio Studio once to make one",
+                path.display()
+            )
+        })
 }
 
 #[cfg(test)]

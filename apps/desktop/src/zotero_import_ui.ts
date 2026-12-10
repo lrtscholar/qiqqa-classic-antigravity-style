@@ -5,10 +5,11 @@
 
 import { html, setHtml } from './html_util';
 import { openStudioModal } from './ui_modal';
-import { importReportLines, importReportWarnings, type ZoteroImportOutcome } from './zotero_import_core';
+import { importConflictLines, importReportLines, importReportWarnings, type ZoteroConflict, type ZoteroImportOutcome } from './zotero_import_core';
 
 export function openZoteroImportReport(
   o: ZoteroImportOutcome,
+  conflicts: ZoteroConflict[],
   actions: {
     saveAttachmentsList: () => void;
     chooseBaseAndReimport: () => void;
@@ -18,6 +19,7 @@ export function openZoteroImportReport(
   const r = o.report;
   const lines = importReportLines(r);
   const warnings = importReportWarnings(r);
+  const kept = importConflictLines(conflicts);
   openStudioModal({
     id: 'zotero-import-report',
     title: 'Zotero import report',
@@ -33,6 +35,14 @@ export function openZoteroImportReport(
             ? html`<section aria-labelledby="zi-warn-h">
                 <h3 id="zi-warn-h" class="zi-h">Not imported</h3>
                 <ul class="zi-list">${warnings.map((l) => html`<li>${l}</li>`)}</ul>
+              </section>`
+            : ''}
+          ${kept.length
+            ? html`<section aria-labelledby="zi-kept-h">
+                <h3 id="zi-kept-h" class="zi-h">Kept as edited in Folio (${kept.length})</h3>
+                <p class="zi-muted">These changed in Zotero since the last import, but you had edited them in Folio, so your version was kept.</p>
+                <ul class="zi-list">${kept.slice(0, 500).map((l) => html`<li>${l}</li>`)}</ul>
+                ${kept.length > 500 ? html`<p class="zi-muted">The first 500 are shown.</p>` : ''}
               </section>`
             : ''}
           ${o.attachments_sidecar_path ? html`<p class="zi-muted">Attachments list saved to <code>${o.attachments_sidecar_path}</code>.</p>` : ''}

@@ -29,6 +29,8 @@ export interface PdfHighlightItem {
   style?: PdfMarkupStyle;
   /** Set when the mark was imported from the PDF file itself (see reader_annot_pdf_core.ts). */
   pdfSource?: PdfSourceTag;
+  /** For a mark imported from Zotero: hash of the values it was imported with (see import_merge_core). */
+  zoteroHash?: string;
 }
 
 /**
@@ -67,6 +69,8 @@ export interface PdfBoxAnnotationItem {
   /** Callout leader-line anchor (page fractions); present only on callout boxes. */
   calloutAnchor?: { x: number; y: number };
   pdfSource?: PdfSourceTag;
+  /** For a note imported from Zotero: hash of the values it was imported with (see import_merge_core). */
+  zoteroHash?: string;
 }
 
 export interface PdfInkStrokeItem {

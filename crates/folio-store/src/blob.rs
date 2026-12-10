@@ -35,6 +35,53 @@ impl BlobCas {
         Ok((hash, path))
     }
 
+    /// Streams `reader` into the store (hashing while it copies, so a large file is never held in
+    /// memory) and returns `(hash, path, size in bytes)`. A blob that is already stored is kept.
+    pub fn put_reader(&self, mut reader: impl std::io::Read, ext: &str) -> Result<(String, PathBuf, u64)> {
+        use std::io::Write;
+        // Written at the top of the store (not in a shard), so `list_blobs` never sees it.
+        let tmp = self
+            .root
+            .join(format!(".incoming-{}.{ext}.tmp", folio_model::new_id()));
+        let copy = (|| -> std::io::Result<(String, u64)> {
+            let mut out = std::io::BufWriter::new(fs::File::create(&tmp)?);
+            let mut hasher = blake3::Hasher::new();
+            let mut buf = vec![0u8; 256 * 1024];
+            let mut size = 0u64;
+            loop {
+                let n = reader.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+                out.write_all(&buf[..n])?;
+                size += n as u64;
+            }
+            out.flush()?;
+            Ok((hasher.finalize().to_hex().to_string(), size))
+        })();
+        let (hash, size) = match copy {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = fs::remove_file(&tmp);
+                return Err(e.into());
+            }
+        };
+        let path = self.blob_path(&hash, ext);
+        if path.exists() {
+            let _ = fs::remove_file(&tmp);
+            return Ok((hash, path, size));
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        if let Err(e) = fs::rename(&tmp, &path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+        Ok((hash, path, size))
+    }
+
     /// Reads and cryptographically verifies a blob by its BLAKE3 hash.
     pub fn get_verified(&self, hash: &str, ext: &str) -> Result<Vec<u8>> {
         let path = self.blob_path(hash, ext);

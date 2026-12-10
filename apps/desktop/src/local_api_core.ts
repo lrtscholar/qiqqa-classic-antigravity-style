@@ -2,7 +2,7 @@
 // which checks the token, the switches and the parameters before a request reaches the window).
 // Pure apart from the data source it is given, so every answer is unit-tested.
 
-import type { DocRecord } from './bridge';
+import type { DocRecord, NoteRecord } from './bridge';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
 import type { LibraryCollection } from './library_collections';
 import { docToCslItem } from './csl_items_core';
@@ -45,12 +45,40 @@ export interface LocalApiData {
   docsInSavedSearch: (id: string) => DocRecord[] | null;
   /** Notes linked to the record (vault notes that cite it). */
   notesFor: (d: DocRecord) => { id: string; title: string; markdown: string }[];
-  /** Full-text hits (one or more per paper), or an error message when the index cannot be searched. */
-  fullText: (q: string, limit: number) => Promise<FullTextHit[] | { error: string }>;
+  /**
+   * Full-text hits (one or more per paper), or an error message when the index cannot be
+   * searched. With `docId` the search itself is limited to that paper, so its passages are
+   * never crowded out by better matches elsewhere.
+   */
+  fullText: (q: string, limit: number, docId?: string) => Promise<FullTextHit[] | { error: string }>;
   renderBibliography: (docs: DocRecord[], opts: { style: string | null; locale: string | null; mode: 'bibliography' | 'citation' }) => Promise<{ style: string; pieces: { text: string; html: string }[] } | { error: string }>;
   exportText: (docs: DocRecord[], format: 'bibtex' | 'biblatex' | 'csljson' | 'ris') => string;
   addTags: (d: DocRecord, tags: string[]) => Promise<boolean>;
   addNote: (d: DocRecord, markdown: string) => Promise<boolean>;
+}
+
+/** The vault folder notes added through the API go to. */
+export const API_NOTES_FOLDER = '00 Inbox / Fleeting';
+
+/** A vault note for `POST /api/items/{id}/notes`, linked to the record by docId and citekey. */
+export function apiNoteFor(d: DocRecord, markdown: string, id: string, nowIso: string) {
+  return {
+    id,
+    title: `Note on ${d.title.slice(0, 60)}`,
+    folder: API_NOTES_FOLDER,
+    pinned: false,
+    frontmatter: { tags: [] as string[], aliases: [] as string[], status: 'seedling' as const, citekey: d.citekey ?? '', docId: d.id },
+    body: markdown,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+/** Notes about a record: linked by docId, or citing its citekey (`@key`). */
+export function notesLinkedTo(notes: NoteRecord[], d: DocRecord): NoteRecord[] {
+  const key = d.citekey?.trim();
+  const re = key ? new RegExp(`@${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_:.-]*[A-Za-z0-9_])`, 'i') : null;
+  return notes.filter((n) => n.doc_id === d.id || (re !== null && re.test(n.markdown_cache)));
 }
 
 const ok = (body: unknown): ApiAnswer => ({ status: 200, body });
@@ -210,7 +238,7 @@ export async function answerApiRequest(req: ApiRequest, data: LocalApiData): Pro
     }
     case 'fulltext': {
       if (req.item && !byId(req.item)) return noItem(req.item);
-      const res = await data.fullText(req.q, req.item ? 200 : req.limit * 3);
+      const res = req.item ? await data.fullText(req.q, req.limit * 3, req.item) : await data.fullText(req.q, req.limit * 3);
       if (!Array.isArray(res)) return fail(503, 'FULLTEXT_UNAVAILABLE', res.error);
       const titles = new Map(data.docs.map((d) => [d.id, d.title]));
       const passages = res
@@ -256,7 +284,7 @@ export async function answerApiRequest(req: ApiRequest, data: LocalApiData): Pro
       const key = d.citekey ? `[[@${d.citekey}]]` : `"${d.title}"`;
       const md = `## Note on ${key}\n\n${req.text}\n`;
       if (!(await data.addNote(d, md))) return fail(500, 'NOT_SAVED', 'the note could not be saved');
-      return ok({ id: d.id, saved: true, where: 'Notes, 00 Inbox / Fleeting' });
+      return ok({ id: d.id, saved: true, where: `Notes, ${API_NOTES_FOLDER}` });
     }
   }
 }

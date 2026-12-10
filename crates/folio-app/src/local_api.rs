@@ -5,7 +5,10 @@
 //! annotations and notes, format a bibliography in an installed style and export records.
 //!
 //! * Off by default: the user turns it on in Configuration ([`LocalApiSettings::enabled`]).
-//! * Every request needs the connector token (`X-Folio-Token: …` or `Authorization: Bearer …`).
+//! * Every request needs the local API token (`X-Folio-Token: …` or `Authorization: Bearer …`).
+//!   It is the API's own secret ([`LocalApiSettings::token`], shown and regenerated in
+//!   Configuration), separate from the browser connector's token, so a script or MCP client
+//!   given it can never save items through the connector's write routes.
 //! * Requests that carry an `Origin` header (web pages and browser extensions) are refused, so a
 //!   website can never read the library through the user's browser.
 //! * Read-only unless the user also turns on "allow write" ([`LocalApiSettings::allow_write`]);
@@ -45,8 +48,8 @@ pub const MAX_API_BODY: usize = 256 * 1024;
 /// Most items one request may name.
 pub const MAX_API_ITEMS: usize = 200;
 
-/// The user's local API switches (both off by default).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The user's local API switches (both off by default) and the API's token.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalApiSettings {
     /// Answer `/api/...` requests at all.
@@ -55,6 +58,10 @@ pub struct LocalApiSettings {
     /// Also accept the two write requests (add tags, add a note).
     #[serde(default)]
     pub allow_write: bool,
+    /// Secret every request must send. Also accepted by the `/folio/...` export and
+    /// cite-as-you-write routes from scripts and editors.
+    #[serde(default)]
+    pub token: String,
 }
 
 impl LocalApiSettings {
@@ -66,17 +73,40 @@ impl LocalApiSettings {
             .unwrap_or_default()
     }
 
-    /// Writes the settings to `data_dir`.
+    /// Like [`Self::load`], and makes (and saves) a token when there is none yet.
+    pub fn load_or_create(data_dir: &std::path::Path) -> std::io::Result<Self> {
+        let mut s = Self::load(data_dir);
+        if s.token.len() < 16 {
+            s.regenerate_token();
+            s.save(data_dir)?;
+        }
+        Ok(s)
+    }
+
+    /// Replaces the token; programs holding the old one can no longer use the API.
+    pub fn regenerate_token(&mut self) {
+        self.token = folio_sync::new_connector_token();
+    }
+
+    /// Writes the settings to `data_dir` (readable by this user only, as it holds the token).
     pub fn save(&self, data_dir: &std::path::Path) -> std::io::Result<()> {
         std::fs::create_dir_all(data_dir)?;
         let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(data_dir.join(LOCAL_API_SETTINGS_FILE), json)
+        let path = data_dir.join(LOCAL_API_SETTINGS_FILE);
+        std::fs::write(&path, json)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        }
+        Ok(())
     }
 }
 
 static SETTINGS: RwLock<LocalApiSettings> = RwLock::new(LocalApiSettings {
     enabled: false,
     allow_write: false,
+    token: String::new(),
 });
 
 /// Applies new switches at once (the desktop shell calls this at start-up and on every change).
@@ -88,7 +118,7 @@ pub fn set_local_api_settings(s: LocalApiSettings) {
 
 /// The switches in force.
 pub fn local_api_settings() -> LocalApiSettings {
-    SETTINGS.read().map(|g| *g).unwrap_or_default()
+    SETTINGS.read().map(|g| g.clone()).unwrap_or_default()
 }
 
 /// Quick search modes (as in the library's search box).
@@ -482,7 +512,7 @@ pub fn parse_api_route(method: &str, target: &str) -> Result<ApiRoute, ApiReply>
 }
 
 /// `GET /api/` body.
-pub fn info_body(settings: LocalApiSettings) -> serde_json::Value {
+pub fn info_body(settings: &LocalApiSettings) -> serde_json::Value {
     serde_json::json!({
         "name": "Folio Studio local API",
         "version": LOCAL_API_VERSION,
@@ -503,7 +533,7 @@ pub fn info_body(settings: LocalApiSettings) -> serde_json::Value {
     })
 }
 
-fn same_secret(given: &str, expected: &str) -> bool {
+pub(crate) fn same_secret(given: &str, expected: &str) -> bool {
     let (a, b) = (given.as_bytes(), expected.as_bytes());
     if a.len() != b.len() || b.is_empty() {
         return false;
@@ -555,11 +585,7 @@ pub struct ApiHead<'a> {
 
 /// Checks one API request and decides what to do: `Err` is an answer to send at once (refusals
 /// are decided from the head alone, before any body is read); `Ok` is the route to complete.
-pub fn check_api_request(
-    head: &ApiHead<'_>,
-    settings: LocalApiSettings,
-    expected_token: &str,
-) -> Result<ApiRoute, ApiReply> {
+pub fn check_api_request(head: &ApiHead<'_>, settings: &LocalApiSettings) -> Result<ApiRoute, ApiReply> {
     if head.origin.is_some() {
         return Err(ApiReply::error(
             403,
@@ -576,12 +602,12 @@ pub fn check_api_request(
     }
     let token_ok = head
         .token
-        .is_some_and(|t| same_secret(t.trim(), expected_token));
+        .is_some_and(|t| same_secret(t.trim(), &settings.token));
     if !token_ok {
         return Err(ApiReply::error(
             401,
             "UNAUTHORIZED",
-            "send the connector token from Folio Studio Configuration as X-Folio-Token or Authorization: Bearer",
+            "send the local API token from Folio Studio Configuration (Search, feeds and integrations) as X-Folio-Token or Authorization: Bearer",
         ));
     }
     let route = parse_api_route(head.method, head.target)?;
@@ -614,7 +640,7 @@ pub fn check_api_request(
 }
 
 /// Asks the responder (or answers `Info` here).
-pub fn answer(route: ApiRoute, body: Option<&serde_json::Value>, settings: LocalApiSettings) -> ApiReply {
+pub fn answer(route: ApiRoute, body: Option<&serde_json::Value>, settings: &LocalApiSettings) -> ApiReply {
     let pending = match route {
         ApiRoute::Info => return ApiReply::ok(info_body(settings)),
         ApiRoute::Request(p) => p,
@@ -640,14 +666,13 @@ pub fn try_serve_api_route<R: Read>(
     stream: &std::net::TcpStream,
     reader: &mut R,
     head: ApiHead<'_>,
-    expected_token: &str,
 ) -> std::io::Result<bool> {
     if !is_api_path(head.target) {
         return Ok(false);
     }
     let settings = local_api_settings();
     let mut owned = stream.try_clone()?;
-    let route = match check_api_request(&head, settings, expected_token) {
+    let route = match check_api_request(&head, &settings) {
         Ok(r) => r,
         Err(reply) => {
             write_api_reply(&mut owned, &reply)?;
@@ -673,7 +698,7 @@ pub fn try_serve_api_route<R: Read>(
     std::thread::Builder::new()
         .name("folio-local-api".into())
         .spawn(move || {
-            let reply = answer(route, body.as_ref(), settings);
+            let reply = answer(route, body.as_ref(), &settings);
             let _ = write_api_reply(&mut owned, &reply);
             let _ = owned.shutdown(std::net::Shutdown::Write);
         })?;

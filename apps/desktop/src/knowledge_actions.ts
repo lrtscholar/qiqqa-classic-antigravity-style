@@ -10,6 +10,7 @@ import {
 import type { AnkiCardExtraMeta, DbCellValue, ResearchDatabase, VaultNote } from './knowledge_types';
 import { offsetIsoDate, todayIsoDate, uid, DEFAULT_ANKI_DECK } from './knowledge_util';
 import { mergeDatabaseInPlace } from './notion_db_merge';
+import { mergeImported, noteImportHash } from './import_merge_core';
 
 // ============================================================================
 // REQUIRED PROGRAMMATIC EXPORTS (#4, #5, #6, #7)
@@ -556,16 +557,37 @@ export function showNotionDatabase(id: string): void {
   refreshActiveMountIfConnected();
 }
 
-/** Adds notes made elsewhere (e.g. a Zotero import) to the vault, replacing ones with the same id. */
-export function upsertVaultNotes(notes: VaultNote[], activeId?: string): { added: number; updated: number } {
+/**
+ * Adds notes made elsewhere (e.g. a Zotero import) to the vault, replacing ones with the same id.
+ * A note that carries an `importHash` is replaced only while the vault's copy still has the
+ * values it was imported with; one edited in Folio is kept and listed in `conflicts`. `saved` is
+ * false when the vault could not be written.
+ */
+export function upsertVaultNotes(
+  notes: VaultNote[],
+  activeId?: string
+): { added: number; updated: number; conflicts: { id: string; title: string }[]; saved: boolean } {
   const state = loadSuiteState();
   let added = 0;
   let updated = 0;
+  const conflicts: { id: string; title: string }[] = [];
   for (const n of notes) {
-    if (!state.obsidian.folders.includes(n.folder)) state.obsidian.folders.push(n.folder);
     const i = state.obsidian.notes.findIndex((x) => x.id === n.id);
-    if (i >= 0) {
-      state.obsidian.notes[i] = { ...state.obsidian.notes[i], ...n, pinned: state.obsidian.notes[i].pinned };
+    const cur = i >= 0 ? state.obsidian.notes[i] : undefined;
+    if (cur && n.importHash !== undefined) {
+      const outcome = mergeImported(cur, cur.importHash, n, noteImportHash);
+      if (outcome === 'conflict') {
+        conflicts.push({ id: cur.id, title: cur.title });
+        continue;
+      }
+      if (outcome === 'unchanged') {
+        cur.importHash = n.importHash;
+        continue;
+      }
+    }
+    if (!state.obsidian.folders.includes(n.folder)) state.obsidian.folders.push(n.folder);
+    if (cur) {
+      state.obsidian.notes[i] = { ...cur, ...n, pinned: cur.pinned };
       updated++;
     } else {
       state.obsidian.notes.push(n);
@@ -573,7 +595,7 @@ export function upsertVaultNotes(notes: VaultNote[], activeId?: string): { added
     }
   }
   if (activeId && state.obsidian.notes.some((n) => n.id === activeId)) state.obsidian.activeNoteId = activeId;
-  saveSuiteState(state);
+  const saved = saveSuiteState(state);
   refreshActiveMountUnlessEditing();
-  return { added, updated };
+  return { added, updated, conflicts, saved };
 }

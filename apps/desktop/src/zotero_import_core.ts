@@ -11,6 +11,7 @@
 import type { DocExtraUserMeta, PdfBoxAnnotationItem, PdfHighlightItem, PdfInkStrokeItem } from './qiqqa_doc_extra';
 import { TAG_COLOR_PALETTE, type ColoredTag } from './library_model_prefs';
 import type { SmartLibraryCollection } from './library_pro';
+import { boxImportHash, highlightImportHash, mergeImported, noteImportHash } from './import_merge_core';
 
 export interface ZoteroSkipped {
   kind: string;
@@ -22,6 +23,9 @@ export interface ZoteroSkipped {
 export interface ZoteroImportReport {
   documents_imported: number;
   documents_updated: number;
+  documents_unchanged?: number;
+  /** Items whose Zotero values changed while Folio's copy was edited too (Folio's copy kept). */
+  conflicts?: ZoteroConflict[];
   attachments_linked: number;
   extra_attachments: number;
   unresolved_linked_files: number;
@@ -85,32 +89,63 @@ export interface ZoteroImportOutcome {
   attachments_sidecar_path: string | null;
 }
 
-/** Puts one document's imported annotations into its reader data. */
-export function mergeImportedAnnotations(extra: DocExtraUserMeta, a: ZoteroDocAnnotations): { added: number; updated: number } {
+/** Something kept as it is in Folio because it was edited there and changed in Zotero too. */
+export interface ZoteroConflict {
+  kind: string;
+  key: string;
+  title: string;
+  fields: string[];
+}
+
+/**
+ * Puts one document's imported annotations into its reader data. A mark already imported is
+ * replaced only while it still has the values it was imported with; one edited in Folio is kept
+ * and returned as a conflict (when Zotero changed it too).
+ */
+export function mergeImportedAnnotations(
+  extra: DocExtraUserMeta,
+  a: ZoteroDocAnnotations
+): { added: number; updated: number; conflicts: ZoteroConflict[] } {
   let added = 0;
   let updated = 0;
+  const conflicts: ZoteroConflict[] = [];
   extra.highlights ??= [];
   extra.boxAnnotations ??= [];
   extra.inkStrokes ??= {};
   extra.importedPdfAnnots ??= [];
+  const keyOf = (id: string) => id.replace(/^zotero-/, '');
   for (const h of a.highlights) {
     const i = extra.highlights.findIndex((x) => x.id === h.id);
-    if (i >= 0) {
-      extra.highlights[i] = { ...extra.highlights[i], ...h };
-      updated++;
-    } else {
-      extra.highlights.push({ ...h });
+    const cur = i >= 0 ? extra.highlights[i] : undefined;
+    const outcome = mergeImported(cur, cur?.zoteroHash, h, highlightImportHash);
+    const fresh = { ...h, zoteroHash: highlightImportHash(h) };
+    if (outcome === 'added') {
+      extra.highlights.push(fresh);
       added++;
+    } else if (outcome === 'updated') {
+      extra.highlights[i] = { ...extra.highlights[i], ...fresh };
+      updated++;
+    } else if (outcome === 'unchanged') {
+      extra.highlights[i].zoteroHash = fresh.zoteroHash;
+    } else {
+      conflicts.push({ kind: 'annotation', key: keyOf(h.id), title: (h.text || h.comment).slice(0, 60), fields: ['highlight'] });
     }
   }
   for (const b of a.boxes) {
     const i = extra.boxAnnotations.findIndex((x) => x.id === b.id);
-    if (i >= 0) {
-      extra.boxAnnotations[i] = { ...extra.boxAnnotations[i], ...b };
-      updated++;
-    } else {
-      extra.boxAnnotations.push({ ...b });
+    const cur = i >= 0 ? extra.boxAnnotations[i] : undefined;
+    const outcome = mergeImported(cur, cur?.zoteroHash, b, boxImportHash);
+    const fresh = { ...b, zoteroHash: boxImportHash(b) };
+    if (outcome === 'added') {
+      extra.boxAnnotations.push(fresh);
       added++;
+    } else if (outcome === 'updated') {
+      extra.boxAnnotations[i] = { ...extra.boxAnnotations[i], ...fresh };
+      updated++;
+    } else if (outcome === 'unchanged') {
+      extra.boxAnnotations[i].zoteroHash = fresh.zoteroHash;
+    } else {
+      conflicts.push({ kind: 'annotation', key: keyOf(b.id), title: b.text.slice(0, 60), fields: ['note'] });
     }
   }
   for (const ink of a.ink) {
@@ -121,7 +156,7 @@ export function mergeImportedAnnotations(extra: DocExtraUserMeta, a: ZoteroDocAn
     extra.importedPdfAnnots.push(ink.key);
     added++;
   }
-  return { added, updated };
+  return { added, updated, conflicts };
 }
 
 /** The notes vault folder imported Zotero notes go to. */
@@ -141,6 +176,7 @@ export function vaultNotesFromImport(
   body: string;
   createdAt: string;
   updatedAt: string;
+  importHash: string;
 }[] {
   return notes.map((n) => {
     const paper = n.doc_id ? docTitle(n.doc_id) : undefined;
@@ -152,7 +188,7 @@ export function vaultNotesFromImport(
     };
     if (n.doc_id) fm.docId = n.doc_id;
     const body = paper && !n.markdown.startsWith('# ') ? `${n.markdown}\n\n*Zotero note on ${paper}*` : n.markdown;
-    return {
+    const note = {
       id: n.id,
       title: n.title || 'Zotero note',
       folder: ZOTERO_NOTES_FOLDER,
@@ -162,6 +198,7 @@ export function vaultNotesFromImport(
       createdAt: n.created_at || new Date().toISOString(),
       updatedAt: n.updated_at || n.created_at || new Date().toISOString(),
     };
+    return { ...note, importHash: noteImportHash(note) };
   });
 }
 
@@ -212,7 +249,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** The report's summary lines, in reading order (zero counts left out). */
 export function importReportLines(r: ZoteroImportReport): string[] {
   const lines: string[] = [];
-  lines.push(`${plural(r.documents_imported, 'new item')}, ${plural(r.documents_updated, 'item')} updated`);
+  lines.push(`${plural(r.documents_imported, 'new item')}, ${plural(r.documents_updated, 'item')} updated${r.documents_unchanged ? `, ${r.documents_unchanged} unchanged` : ''}`);
   if (r.attachments_linked) lines.push(`${plural(r.attachments_linked, 'PDF or EPUB file')} attached`);
   if (r.tags_applied || r.automatic_tags) lines.push(`${plural(r.tags_applied, 'manual tag')} and ${plural(r.automatic_tags, 'automatic tag')}`);
   if (r.coloured_tags) lines.push(`${plural(r.coloured_tags, 'coloured tag')}`);
@@ -234,6 +271,36 @@ export function importReportWarnings(r: ZoteroImportReport): string[] {
   if (r.saved_searches_skipped.length) out.push(`${plural(r.saved_searches_skipped.length, 'saved search', 'saved searches')} could not be translated.`);
   if (r.annotations_skipped) out.push(`${plural(r.annotations_skipped, 'annotation')} not imported.`);
   return out;
+}
+
+/** Progress of a running import, as the desktop sends it. */
+export interface ZoteroImportProgress {
+  phase: string;
+  done: number;
+  total: number;
+}
+
+/** The status line for an import's progress. */
+export function importProgressText(p: ZoteroImportProgress): string {
+  const of = p.total > 1 ? ` (${Math.min(p.done, p.total)} of ${p.total})` : '';
+  switch (p.phase) {
+    case 'reading':
+      return "Importing from Zotero: reading a copy of Zotero's database…";
+    case 'files':
+      return `Importing from Zotero: copying PDFs and EPUBs${of}…`;
+    case 'items':
+      return `Importing from Zotero: saving items${of}…`;
+    case 'done':
+      return 'Importing from Zotero: finishing…';
+    default:
+      return 'Importing from Zotero…';
+  }
+}
+
+/** One line per conflict for the report: what was kept as it is in Folio, and why. */
+export function importConflictLines(conflicts: ZoteroConflict[]): string[] {
+  const kind = (k: string) => (k === 'item' ? 'Item' : k === 'note' ? 'Note' : k === 'annotation' ? 'Annotation' : k);
+  return conflicts.map((c) => `${kind(c.kind)} "${c.title || c.key}": kept your Folio edits (${c.fields.join(', ')}); Zotero's change was not applied.`);
 }
 
 /** The attachments file the app offers to save (same content as the desktop's sidecar). */

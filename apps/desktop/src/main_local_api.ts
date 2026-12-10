@@ -8,7 +8,8 @@ import { invokeDesktopOrThrow, listenDesktopEvent } from './bridge';
 import { getDocExtra, persistDocMutation } from './main_shell_actions';
 import { shell } from './app_shell';
 import { describeDesktopError } from './desktop_step';
-import { answerApiRequest, type ApiRequest, type LocalApiData } from './local_api_core';
+import { answerApiRequest, apiNoteFor, notesLinkedTo, type ApiRequest, type LocalApiData } from './local_api_core';
+import { withSuite } from './suite_loader';
 import { collectionIdsOfDoc, docIdsInCollection, listCollections } from './library_collections';
 import { loadSmartCollections } from './library_pro';
 import { describeSmartCollection } from './library_smart_ui';
@@ -17,11 +18,10 @@ import { fullTextHitsForApi } from './fulltext_search';
 import { exportDocs } from './csl_items_core';
 import { loadCitePrefs, loadCslLibrary } from './csl_style_store';
 import { renderCitations } from './csl_render';
+import { newId } from './new_id';
 
 function notesFor(d: DocRecord): { id: string; title: string; markdown: string }[] {
-  if (!d.citekey) return [];
-  const re = new RegExp(`@${d.citekey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_:.-]*[A-Za-z0-9_])`, 'i');
-  return state.notesList.filter((n) => re.test(n.markdown_cache)).map((n) => ({ id: n.id, title: n.title, markdown: n.markdown_cache }));
+  return notesLinkedTo(state.notesList, d).map((n) => ({ id: n.id, title: n.title, markdown: n.markdown_cache }));
 }
 
 async function renderBibliography(docs: DocRecord[], opts: { style: string | null; locale: string | null; mode: 'bibliography' | 'citation' }) {
@@ -65,19 +65,29 @@ function apiData(): LocalApiData {
       return sc ? docsInSmartCollection(sc) : null;
     },
     notesFor,
-    fullText: (q, limit) => fullTextHitsForApi(q, state.activeLibraryId, limit),
+    fullText: (q, limit, docId) => fullTextHitsForApi(q, state.activeLibraryId, limit, docId),
     renderBibliography,
     exportText: (docs, format) => exportDocs(docs.map((doc) => ({ doc, extra: getDocExtra(doc) })), format),
     addTags: async (d, tags) => {
+      const before = d.tags;
       d.tags = [...d.tags, ...tags];
       const saved = await persistDocMutation(d, tags);
+      // Not saved: the record goes back to what is stored, so the window shows no unsaved tags.
+      if (!saved) d.tags = before;
       shell.renderWorkspace();
       if (saved) setToast(`A tool on this computer tagged "${d.title.slice(0, 50)}" with ${tags.join(', ')}.`);
       return saved;
     },
     addNote: async (d, markdown) => {
-      shell.appendQuickCaptureToVaultLazy(markdown, 'fleeting_note');
-      setToast(`A tool on this computer added a note on "${d.title.slice(0, 50)}" to 00 Inbox / Fleeting.`);
+      // Saved (and linked to the record by docId and citekey) before the tool is told it was.
+      const note = apiNoteFor(d, markdown, newId('note'), new Date().toISOString());
+      const r = await withSuite('knowledge', (k) => {
+        const res = k.upsertVaultNotes([note]);
+        state.notesList = k.vaultNoteRecords();
+        return res;
+      });
+      if (!r.saved) return false;
+      setToast(`A tool on this computer added a note on "${d.title.slice(0, 50)}" to ${note.folder}.`);
       return true;
     },
   };

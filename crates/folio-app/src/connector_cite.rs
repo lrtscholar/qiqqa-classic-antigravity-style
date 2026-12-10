@@ -5,7 +5,9 @@
 //! GET /folio/cayw?format=pandoc|latex|biblatex|natbib|typst|mmd|scannable-cite[&brackets=1][&command=citep][&probe=1][&clipboard=1]
 //! ```
 //!
-//! Both need the connector token, sent as `X-Folio-Token` or as `?token=`. The library lives in
+//! Scripts and editors need the local API turned on and its token (the same switch and token as
+//! `/api/...`, see [`crate::local_api`]); the browser extension may use its connector token.
+//! The token is sent as `X-Folio-Token` or as `?token=`. The library lives in
 //! the app's window, so the desktop shell registers a responder ([`set_cite_responder`]) that
 //! asks the window and waits for its answer; each request is answered on its own thread so a
 //! picker left open does not hold up browser captures.
@@ -294,6 +296,53 @@ pub fn parse_cite_route(
     })))
 }
 
+/// Who is asking: the connector's token, and whether the request came from the browser extension
+/// (an extension `Origin` or the `X-Folio-Connector` header).
+#[derive(Debug, Clone, Copy)]
+pub struct CiteAuth<'a> {
+    pub connector_token: &'a str,
+    pub from_extension: bool,
+}
+
+/// Whether a `/folio/...` request may be answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CiteAccess {
+    Allowed,
+    BadToken,
+    /// A script or editor while the local API is off.
+    ApiOff,
+}
+
+/// Said to scripts and editors while the local API is off.
+pub const API_OFF_MESSAGE: &str = "Forbidden: exports and cite-as-you-write for scripts and editors are part of the local API, which is off. Turn it on in Folio Studio Configuration (Search, feeds and integrations) and send its token.";
+
+/// The extension may use its connector token. Everyone else (scripts, editors, Pandoc filters)
+/// needs the local API on and the local API token, so the connector token, which can save
+/// items, never has to be handed to them, and the API switch covers every route that reads the
+/// library.
+pub fn cite_access(
+    given: Option<&str>,
+    auth: CiteAuth<'_>,
+    api: &crate::local_api::LocalApiSettings,
+) -> CiteAccess {
+    let matches = |expected: &str| given.is_some_and(|t| same_secret(t.trim(), expected));
+    if auth.from_extension {
+        return if matches(auth.connector_token) {
+            CiteAccess::Allowed
+        } else {
+            CiteAccess::BadToken
+        };
+    }
+    if !api.enabled {
+        return CiteAccess::ApiOff;
+    }
+    if matches(&api.token) {
+        CiteAccess::Allowed
+    } else {
+        CiteAccess::BadToken
+    }
+}
+
 /// The token sent as `?token=`, if any.
 pub fn query_token(target: &str) -> Option<String> {
     let (_, pairs) = split_target(target);
@@ -354,7 +403,7 @@ pub fn answer_cite_route(
         }
     };
     if !token_ok {
-        let msg = "Unauthorized: send the connector token from Folio Studio Settings as X-Folio-Token or ?token=";
+        let msg = "Unauthorized: send the local API token from Folio Studio Configuration (Search, feeds and integrations) as X-Folio-Token or ?token=";
         write_reply(stream, "401 Unauthorized", cors, plain, msg)?;
         return Ok(CiteReply::text(401, msg));
     }
@@ -384,7 +433,7 @@ pub fn try_spawn_cite_route(
     method: &str,
     target: &str,
     header_token: Option<&str>,
-    expected_token: &str,
+    auth: CiteAuth<'_>,
     cors: &str,
 ) -> std::io::Result<bool> {
     let Some(route) = parse_cite_route(method, target) else {
@@ -393,7 +442,23 @@ pub fn try_spawn_cite_route(
     let given = header_token
         .map(str::to_string)
         .or_else(|| query_token(target));
-    let token_ok = given.is_some_and(|t| same_secret(&t, expected_token));
+    let api = crate::local_api::local_api_settings();
+    let token_ok = match cite_access(given.as_deref(), auth, &api) {
+        CiteAccess::Allowed => true,
+        CiteAccess::BadToken => false,
+        CiteAccess::ApiOff => {
+            let mut owned = stream.try_clone()?;
+            write_reply(
+                &mut owned,
+                "403 Forbidden",
+                cors,
+                "text/plain; charset=utf-8",
+                API_OFF_MESSAGE,
+            )?;
+            let _ = owned.shutdown(std::net::Shutdown::Write);
+            return Ok(true);
+        }
+    };
     let mut owned = stream.try_clone()?;
     // The picker may take a while; the reply must still be written once the user is done.
     owned.set_write_timeout(Some(std::time::Duration::from_secs(10)))?;
@@ -626,6 +691,36 @@ mod tests {
     }
 
     #[test]
+    fn scripts_need_the_local_api_and_its_token_the_extension_its_own() {
+        use crate::local_api::LocalApiSettings;
+        let api_on = LocalApiSettings {
+            enabled: true,
+            allow_write: false,
+            token: "api-token-0123456789".into(),
+        };
+        let api_off = LocalApiSettings {
+            enabled: false,
+            ..api_on.clone()
+        };
+        let script = CiteAuth {
+            connector_token: "connector-token-0123",
+            from_extension: false,
+        };
+        let ext = CiteAuth {
+            from_extension: true,
+            ..script
+        };
+        // A script: the API token, only while the API is on; the connector token never.
+        assert_eq!(cite_access(Some("api-token-0123456789"), script, &api_on), CiteAccess::Allowed);
+        assert_eq!(cite_access(Some("connector-token-0123"), script, &api_on), CiteAccess::BadToken);
+        assert_eq!(cite_access(None, script, &api_on), CiteAccess::BadToken);
+        assert_eq!(cite_access(Some("api-token-0123456789"), script, &api_off), CiteAccess::ApiOff);
+        // The extension: its connector token, whatever the API switch says.
+        assert_eq!(cite_access(Some("connector-token-0123"), ext, &api_off), CiteAccess::Allowed);
+        assert_eq!(cite_access(Some("api-token-0123456789"), ext, &api_on), CiteAccess::BadToken);
+    }
+
+    #[test]
     fn serves_over_tcp_on_its_own_thread() {
         use std::io::Read;
         let _g = LOCK.lock().unwrap();
@@ -650,7 +745,11 @@ mod tests {
         let n = (&stream).read(&mut head).unwrap();
         let line = String::from_utf8_lossy(&head[..n]).into_owned();
         let target = line.split_whitespace().nth(1).unwrap().to_string();
-        assert!(try_spawn_cite_route(&stream, "GET", &target, None, "t0k", "").unwrap());
+        let ext = CiteAuth {
+            connector_token: "t0k",
+            from_extension: true,
+        };
+        assert!(try_spawn_cite_route(&stream, "GET", &target, None, ext, "").unwrap());
         drop(stream);
         let resp = client.join().unwrap();
         assert!(resp.starts_with("HTTP/1.1 200 OK"), "{resp}");
@@ -661,7 +760,7 @@ mod tests {
                 "GET",
                 "/connector/ping",
                 None,
-                "t0k",
+                ext,
                 ""
             )
             .unwrap()
