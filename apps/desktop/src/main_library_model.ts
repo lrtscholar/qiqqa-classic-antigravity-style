@@ -36,17 +36,8 @@ export async function syncLibraryModel(): Promise<void> {
   const same = cur.kind === want.kind && (cur.kind === 'local' || (want.kind === 'native' && cur.libraryId === want.libraryId));
   if (first || !same || want.kind === 'native') await loadLibraryModel(want);
   if (want.kind === 'native') await loadNativeTrash(want.libraryId);
-  let cleanupReady = true;
-  if (first && browserLibraryStatus() === 'ready') {
-    try {
-      const pending = await pendingBrowserPurges();
-      if (pending.length) cleanupReady = await cleanPurgedPapers(pending);
-    } catch (error) {
-      setToast(`Could not resume Trash cleanup (${String(error)}).`);
-      cleanupReady = false;
-    }
-  }
-  if (cleanupReady) await autoEmptyTrash();
+  const resumeCleanup = first && browserLibraryStatus() === 'ready';
+  if (!resumeCleanup || (await cleanPurgedPapers())) await autoEmptyTrash();
   void weeklyRetractionCheck();
   void syncAttachmentIndex();
   shell.renderWorkspace();
@@ -133,26 +124,29 @@ async function restoreDocs(ids: string[]): Promise<void> {
 }
 
 /** Cleans separate stores only once the record and its primary PDF have been removed. */
-async function cleanPurgedPapers(ids: string[]): Promise<boolean> {
+async function cleanPurgedPapers(ids?: readonly string[]): Promise<boolean> {
   const failures: string[] = [];
-  if (!forgetDocsLocally(ids)) failures.push('collection links');
-  if (ids.some((id) => Object.hasOwn(state.docExtras, id))) {
-    const extras = { ...state.docExtras };
-    for (const id of ids) delete extras[id];
-    if (!shell.saveDocExtrasToStorage(extras)) failures.push('annotations and extra details');
-  }
   try {
-    await purgeBrowserAttachmentsOf(ids);
-  } catch (err) {
-    failures.push(`extra attachments (${err instanceof Error ? err.message : String(err)})`);
-  }
-  if (!failures.length) {
-    try {
-      await completeBrowserPurges(ids);
-      return true;
-    } catch {
-      failures.push('cleanup status');
+    const work = await pendingBrowserPurges(ids);
+    if (!work.length) return true;
+    const purged = work.map((item) => item.id);
+    if (!forgetDocsLocally(purged)) failures.push('collection links');
+    if (purged.some((id) => Object.hasOwn(state.docExtras, id))) {
+      const extras = { ...state.docExtras };
+      for (const id of purged) delete extras[id];
+      if (!shell.saveDocExtrasToStorage(extras)) failures.push('annotations and extra details');
     }
+    try {
+      await purgeBrowserAttachmentsOf(purged);
+    } catch (err) {
+      failures.push(`extra attachments (${err instanceof Error ? err.message : String(err)})`);
+    }
+    if (!failures.length) {
+      if (await completeBrowserPurges(work)) return true;
+      failures.push('new data from another tab');
+    }
+  } catch (err) {
+    failures.push(`cleanup status (${String(err)})`);
   }
   setToastAction(`Papers were deleted, but some data still needs cleanup: ${failures.join(', ')}. Folio retries when you reopen the library.`, 'Retry cleanup', () => {
     void cleanPurgedPapers(ids).then((cleaned) => {

@@ -150,6 +150,7 @@ test('browser permanent deletion keeps Trash intact when IndexedDB fails and ret
   const docId = (await purge.getAttribute('data-purge-doc'))!;
   type TestStorage = {
     failNextPurge(store: string): void;
+    rearmNextCleanup(): void;
     setPaperTrashed(trashed: boolean): Promise<void>;
     readPurgeState(): Promise<boolean[]>;
   };
@@ -169,10 +170,19 @@ test('browser permanent deletion keeps Trash intact when IndexedDB fails and ret
       read(attachmentWrite.objectStore('files').put(pdf, attachmentId)),
     ]);
 
+    const savedExtras = localStorage.getItem('folio_qiqqa_doc_extra_v5') ?? '{}';
     let failStore = '';
+    let rearmNext = false;
     const originalDelete = IDBObjectStore.prototype.delete;
     IDBObjectStore.prototype.delete = function (key) {
       const request = originalDelete.call(this, key);
+      if (rearmNext && this.name === 'meta' && key === attachmentId) {
+        rearmNext = false;
+        localStorage.setItem('folio_qiqqa_doc_extra_v5', savedExtras);
+        const purges = db.transaction('purges', 'readwrite').objectStore('purges');
+        const get = purges.get(id);
+        get.onsuccess = () => purges.put({ id, pending: true, revision: get.result.revision + 1 });
+      }
       if (this.name === failStore && (key === id || key === attachmentId)) {
         failStore = '';
         queueMicrotask(() => this.transaction.abort());
@@ -181,6 +191,7 @@ test('browser permanent deletion keeps Trash intact when IndexedDB fails and ret
     };
     Object.assign(window, {
       failNextPurge(store: string) { failStore = store; },
+      rearmNextCleanup() { rearmNext = true; },
       async setPaperTrashed(trashed: boolean) {
         const transaction = db.transaction('docs', 'readwrite');
         const store = transaction.objectStore('docs');
@@ -257,6 +268,10 @@ test('browser permanent deletion keeps Trash intact when IndexedDB fails and ret
   await expect(staleAutosave.locator('#status-toast')).toContainText('Imported 1 reference');
   expect((await readState()).slice(0, 2)).toEqual([false, false]);
   await staleAutosave.close();
+  // An older cleanup cannot clear work created while it was deleting attachments.
+  await page.evaluate(() => (window as unknown as TestStorage).rearmNextCleanup());
+  await retry.click();
+  await expect(page.locator('#status-toast')).toContainText('new data from another tab');
 
   // Startup can finish cleanup after the status action or the original tab is gone.
   const reopened = await page.context().newPage();

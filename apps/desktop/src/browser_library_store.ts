@@ -13,8 +13,12 @@ const DOCS = 'docs';
 const PDFS = 'pdfs';
 const PURGES = 'purges';
 
-interface StoredPurge {
+export interface BrowserPurgeCleanup {
   id: string;
+  revision: number;
+}
+
+interface StoredPurge extends BrowserPurgeCleanup {
   pending: boolean;
 }
 
@@ -117,14 +121,15 @@ export async function saveStoredDocs(
   const written: string[] = [];
   const purged: string[] = [];
   const purges = tx.objectStore(PURGES);
-  const ids = purges.getAllKeys();
+  const ids = purges.getAll();
   ids.onsuccess = () => {
-    const retired = new Set(ids.result);
+    const retired = new Map<string, StoredPurge>(ids.result.map((row: StoredPurge) => [row.id, row]));
     for (const doc of docs) {
-      if (retired.has(doc.id)) {
+      const prior = retired.get(doc.id);
+      if (prior) {
         purged.push(doc.id);
         // A stale tab can have written extra details separately before saving the record.
-        purges.put({ id: doc.id, pending: true } satisfies StoredPurge);
+        purges.put({ id: doc.id, pending: true, revision: (prior.revision ?? 0) + 1 } satisfies StoredPurge);
       } else if (storeDocument(doc, docStore, pdfStore)) {
         written.push(doc.id);
       }
@@ -159,7 +164,7 @@ export async function purgeStoredTrash(ids: readonly string[]): Promise<void> {
       pdfs.delete(id);
       const prior = purges.get(id);
       prior.onsuccess = () => {
-        if (!prior.result) purges.put({ id, pending: true } satisfies StoredPurge);
+        if (!prior.result) purges.put({ id, pending: true, revision: 0 } satisfies StoredPurge);
       };
     };
   }
@@ -202,18 +207,35 @@ export async function restoreStoredTrash(
 }
 
 /** Related asset cleanup can resume after the browser closes or the process exits. */
-export async function pendingBrowserPurges(): Promise<string[]> {
+export async function pendingBrowserPurges(ids?: readonly string[]): Promise<BrowserPurgeCleanup[]> {
   const db = await openDb();
+  const wanted = ids && new Set(ids);
   const rows: StoredPurge[] = await request(db.transaction(PURGES, 'readonly').objectStore(PURGES).getAll());
-  return rows.filter((row) => row.pending).map((row) => row.id);
+  return rows
+    .filter((row) => row.pending && (!wanted || wanted.has(row.id)))
+    .map(({ id, revision }) => ({ id, revision: revision ?? 0 }));
 }
 
-export async function completeBrowserPurges(ids: readonly string[]): Promise<void> {
+/** Clears only the work this cleanup saw; another tab may have scheduled newer work. */
+export async function completeBrowserPurges(work: readonly BrowserPurgeCleanup[]): Promise<boolean> {
   const db = await openDb();
   const tx = db.transaction(PURGES, 'readwrite');
   const purges = tx.objectStore(PURGES);
-  for (const id of ids) purges.put({ id, pending: false } satisfies StoredPurge);
+  let newerWork = false;
+  for (const { id, revision } of work) {
+    const get = purges.get(id);
+    get.onsuccess = () => {
+      const marker: StoredPurge | undefined = get.result;
+      if (!marker?.pending) return;
+      if ((marker.revision ?? 0) === revision) {
+        purges.put({ id, pending: false, revision } satisfies StoredPurge);
+      } else {
+        newerWork = true;
+      }
+    };
+  }
   await done(tx);
+  return !newerWork;
 }
 
 export async function loadStoredPdf(docId: string): Promise<Uint8Array | null> {
