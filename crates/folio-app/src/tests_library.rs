@@ -730,6 +730,7 @@ fn library_catalog_reads_past_bootstrap_with_live_scoped_metadata_and_tags() {
     old.added_at_ms = 1;
     old.authors_display = "Mira Sato".into();
     old.year = Some(1982);
+    old.doi = Some("10.1234/archived".into());
     old.csl_json = serde_json::json!({ "type": "book" });
     store.upsert_document(&old).unwrap();
     store
@@ -741,6 +742,9 @@ fn library_catalog_reads_past_bootstrap_with_live_scoped_metadata_and_tags() {
     for n in 0..500 {
         let mut doc = Document::new_minimal(&library, DocKind::Vanilla, format!("Paper {n}"));
         doc.added_at_ms = 2;
+        if n == 0 {
+            doc.doi.clone_from(&old.doi);
+        }
         store.upsert_document(&doc).unwrap();
     }
     let foreign = Document::new_minimal(&other, DocKind::Vanilla, "Other vault's paper");
@@ -782,4 +786,8 @@ fn library_catalog_reads_past_bootstrap_with_live_scoped_metadata_and_tags() {
         foreign.id
     );
     assert!(engine.read_library_catalog("unknown-vault").is_err());
+    let audit = engine.find_duplicate_clusters(&library).unwrap();
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0].duplicate_id, old.id);
+    assert_eq!(audit[0].primary_title, "Paper 0");
 }

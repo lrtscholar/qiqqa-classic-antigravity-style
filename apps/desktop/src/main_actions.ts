@@ -328,13 +328,14 @@ export { handleImportZotero } from './main_zotero_import';
 
 export async function handleRunDuplicateAudit() {
   if (isTauriRuntime()) {
+    const libraryId = state.activeLibraryId;
     const clusters = await desktopStep<DuplicateClusterDto[]>(
       'find_duplicate_clusters',
-      { libraryId: state.activeLibraryId },
+      { libraryId },
       'run the duplicate check',
       setToast
     );
-    if (!clusters.ok) return;
+    if (!clusters.ok || state.activeLibraryId !== libraryId) return;
     state.duplicateClusters = clusters.value;
   } else {
     state.duplicateClusters = findBrowserDuplicateClusters();

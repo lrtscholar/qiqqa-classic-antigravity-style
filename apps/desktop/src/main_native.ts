@@ -157,6 +157,7 @@ async function applyNativeHydration(silent: boolean, targetLibraryId?: string): 
   if (boot.libraries && boot.libraries.length > 0) {
     state.libraries = boot.libraries;
   }
+  if (boot.active_library_id !== previousLibraryId) state.duplicateClusters = [];
   state.activeLibraryId = boot.active_library_id;
   pushConnectorHints(undefined, boot.active_library_id);
   state.notebooks =

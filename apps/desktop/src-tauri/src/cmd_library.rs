@@ -305,14 +305,19 @@ pub(crate) fn soft_delete_document(
 }
 
 #[tauri::command]
-pub(crate) fn find_duplicate_clusters(
+pub(crate) async fn find_duplicate_clusters(
     state: State<'_, AppState>,
     library_id: String,
 ) -> Result<Vec<DuplicateCluster>, String> {
-    let engine = state.engine.lock().map_err(|e| e.to_string())?;
-    engine
-        .find_duplicate_clusters(&library_id)
-        .map_err(|e| e.to_string())
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let engine = engine.lock().map_err(|e| e.to_string())?;
+        engine
+            .find_duplicate_clusters(&library_id)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

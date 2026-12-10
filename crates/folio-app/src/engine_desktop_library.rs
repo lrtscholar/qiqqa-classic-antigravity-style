@@ -222,17 +222,7 @@ impl StudioEngine {
     /// Audits `library_id` for exact (BLAKE3 / DOI / normalized title) and near (64-bit SimHash
     /// LSH Hamming distance <= 3) duplicate document clusters.
     pub fn find_duplicate_clusters(&self, library_id: &str) -> Result<Vec<DuplicateCluster>> {
-        let page = self.query_library(&LibraryQuery {
-            library_id: library_id.into(),
-            limit: 10_000,
-            ..Default::default()
-        })?;
-        let mut docs = Vec::with_capacity(page.rows.len());
-        for row in page.rows {
-            if let Ok(Some(d)) = self.store.get_document(&row.id) {
-                docs.push(d);
-            }
-        }
+        let docs = self.store.list_library_documents(library_id)?;
 
         let mut seen_pairs: std::collections::HashSet<(String, String)> =
             std::collections::HashSet::new();
