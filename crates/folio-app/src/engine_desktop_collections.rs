@@ -407,7 +407,8 @@ impl StudioEngine {
         previous: Option<&str>,
         target: Option<&str>,
     ) -> Result<()> {
-        if previous == target {
+        let previous = previous.filter(|id| Some(*id) != target);
+        if previous.is_none() && target.is_none() {
             return Ok(());
         }
         self.store.begin()?;

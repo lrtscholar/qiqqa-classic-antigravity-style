@@ -152,13 +152,16 @@ async function stepRecord(job, i) {
   const source = FC.unproxyUrl(it.meta.url || (/^https?:/.test(it.key) ? it.key : job.pageUrl), folioProxies || []);
   let reply;
   try {
-    reply = await desktop('saveItems', { sessionID: job.sessionId, uri: job.pageUrl, target: job.target, items: [{ key: it.key, title: it.title, raw: res.raw, sourceUrl: source }] });
+    reply = await desktop('saveItems', { sessionID: job.sessionId, reservedSession: !!job.reservedSession, uri: job.pageUrl, target: job.target, items: [{ key: it.key, title: it.title, raw: res.raw, sourceUrl: source }] });
   } catch (err) {
     if (err instanceof DesktopOffline) return pauseWith(err.message);
     throw err;
   }
   if (reply.status === 401) return pauseWith('Folio Studio refused the connector token. Paste it again (Connector token below), then press Resume.');
-  if (reply.status !== 201 || !reply.json) return mutateJob((j) => FC.Job.recordFailed(j, i, `Folio Studio answered HTTP ${reply.status}`));
+  if (job.reservedSession && reply.json?.error === 'SESSION_NOT_FOUND') {
+    return pauseWith('Folio Studio no longer has this save session. Cancel it and start a new save in the intended library.');
+  }
+  if (reply.status !== 201 || !reply.json) return mutateJob((j) => FC.Job.recordFailed(j, i, reply.json?.error || `Folio Studio answered HTTP ${reply.status}`));
   const items = reply.json.items || [];
   const item = items.find((x) => x.key === it.key) || items[0];
   return mutateJob((j) => FC.Job.recordSaved(j, i, item));
@@ -452,18 +455,29 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg.type === 'FOLIO_START_JOB') {
-    (async () => {
+    queued(async () => {
       const cur = await loadJob();
       if (cur && (cur.status === 'running' || cur.status === 'paused')) return { error: 'Another save is still running or paused. Finish or cancel it first.' };
       const id = `fc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
       const job = FC.Job.create(Object.assign({}, msg.job, { id, sessionId: id }));
+      if (!job.items.length) return { error: 'No items were selected.' };
+      const reserved = await desktop('reserveSession', { sessionID: id, target: job.target });
+      if (reserved.status === 200 && reserved.json?.sessionID === id) {
+        job.reservedSession = true;
+      } else if (reserved.status !== 404) {
+        return { error: reserved.json?.error || `Folio Studio could not start the save (HTTP ${reserved.status}).` };
+      }
+      // Desktop versions without reserveSession still accept the original saveItems body.
       await chrome.storage.local.set({ [JOB_KEY]: job });
-      // The picked list is saved now: a page walk for it is over.
-      await queued(() => chrome.storage.local.remove([WALK_KEY, 'folioWalkPicks']));
-      startWatchdog();
-      runJob();
+      await chrome.storage.local.remove([WALK_KEY, 'folioWalkPicks']);
       return { ok: true, job };
-    })().then(sendResponse, (err) => sendResponse({ error: err.message }));
+    }).then((result) => {
+      if (result.ok) {
+        startWatchdog();
+        runJob();
+      }
+      sendResponse(result);
+    }, (err) => sendResponse({ error: err.message }));
     return true;
   }
   if (msg.type === 'FOLIO_JOB_CONTROL') {
@@ -488,11 +502,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg.action === 'retarget' && msg.target) {
         const current = await loadJob();
         if (!current) return { error: 'There is no browser save to update.' };
-        const r = await desktop('updateSession', { sessionID: current.sessionId, target: msg.target }).catch((e) => ({ status: 0, error: e.message }));
-        if (r.status !== 200 && r.status !== 400) return { error: r.error || r.json?.error || 'Folio Studio could not update the save (HTTP ' + r.status + ').', job: current };
-        // 400 means nothing reached Folio yet: the new target goes with the first item.
+        const r = await desktop('updateSession', { sessionID: current.sessionId, reservedSession: !!current.reservedSession, target: msg.target }).catch((e) => ({ status: 0, error: e.message }));
+        if (current.reservedSession && r.json?.error === 'SESSION_NOT_FOUND') {
+          return { error: 'Folio Studio no longer has this save session.', job: current };
+        }
+        if (r.status !== 200 && (current.reservedSession || r.status !== 400)) {
+          return { error: r.error || r.json?.error || `Folio Studio could not update the save (HTTP ${r.status}).`, job: current };
+        }
+        // Older desktops return 400 before the first item. The new target goes with that item.
         job = await mutateJob((j) => {
-          if (j.sessionId === current.sessionId) j.target = msg.target;
+          if (j.sessionId !== current.sessionId) return;
+          j.target = r.json?.target || msg.target;
+          if (r.status === 200) FC.Job.applyProgress(j, r.json);
         });
       }
       if (job && job.status === 'running') {

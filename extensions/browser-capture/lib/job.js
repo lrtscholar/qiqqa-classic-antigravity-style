@@ -189,6 +189,7 @@
     const it = job.items[index];
     it.docStatus = (reply && reply.status) || 'pending';
     it.docId = (reply && reply.docId) || '';
+    it.filingError = (reply && reply.filingError) || '';
     it.error = '';
     // The record was fetched: its earlier 403s are behind it.
     it.refusals = 0;
@@ -298,6 +299,7 @@
     for (const p of (progress && progress.items) || []) {
       const it = job.items.find((i) => i.key === p.key);
       if (!it) continue;
+      if (p.status === 'saved') it.filingError = p.filingError || '';
       if (p.status && it.docStatus === 'pending' && p.status !== 'pending') {
         it.docStatus = p.status;
         it.docId = p.docId || it.docId;

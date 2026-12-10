@@ -31,16 +31,50 @@ impl HubBackend<'_> {
     }
 
     /// `GET /connector/collections`.
-    pub(super) fn collections_reply(&mut self) -> Result<Reply> {
-        let (list, selected) = self.live_collections()?;
+    pub(super) fn collections_reply(&mut self, session_id: Option<&str>) -> Result<Reply> {
+        let (list, selected) = if let Some(id) = session_id {
+            let mut hub = self.hub.lock().map_err(|_| poisoned())?;
+            hub.expire(now_ms());
+            let Some(session) = hub.session(id) else {
+                return Ok(Reply::error("404 Not Found", "SESSION_NOT_FOUND"));
+            };
+            let engine = self.engine.lock().map_err(|_| poisoned())?;
+            let all = engine.store().list_collections(&session.library_id)?;
+            (collection_tree(&all), session.target.collection_id.clone())
+        } else {
+            self.live_collections()?
+        };
         let selected = selected.filter(|id| list.iter().any(|c| &c.0 == id));
         let collections: Vec<Value> = list
             .into_iter()
             .map(|(id, name, parent, level)| json!({ "id": id, "name": name, "parentId": parent, "level": level }))
             .collect();
         Ok(Reply::ok(
-            json!({ "collections": collections, "selectedId": selected }),
+            json!({ "collections": collections, "selectedId": selected, "sessionID": session_id }),
         ))
+    }
+
+    pub(super) fn reserve_capture_session(&mut self, body: &Value) -> Result<Reply> {
+        let Some(sid) = Self::session_id_of(body) else {
+            return Ok(Reply::error("400 Bad Request", "SESSION_NOT_FOUND"));
+        };
+        let mut hub = self.hub.lock().map_err(|_| poisoned())?;
+        let now = now_ms();
+        hub.expire(now);
+        if let Some(session) = hub.sessions.get_mut(&sid) {
+            session.touched_ms = now;
+            return Ok(Reply::ok(
+                json!({ "sessionID": sid, "target": session.target }),
+            ));
+        }
+        let library_id = hub.active_library(self.library_id).to_owned();
+        let target = SessionTarget::from_json(&body["target"]);
+        let engine = self.engine.lock().map_err(|_| poisoned())?;
+        if !validate_capture_collection(&engine, &library_id, target.collection_id.as_deref())? {
+            return Ok(no_capture_collection());
+        }
+        hub.touch(&sid, &library_id, now).target = target.clone();
+        Ok(Reply::ok(json!({ "sessionID": sid, "target": target })))
     }
 
     pub(super) fn update_session_target(&mut self, body: &Value) -> Result<Reply> {
@@ -53,7 +87,9 @@ impl HubBackend<'_> {
         let session = hub.session(&sid);
         // A Folio job can be retargeted before the first save reaches the desktop. Reserve
         // that target so a record already in flight can't create the session with stale options.
-        if session.is_none() && !body["target"].is_object() {
+        if session.is_none()
+            && (!body["target"].is_object() || body["reservedSession"].as_bool() == Some(true))
+        {
             return Ok(Reply::error("400 Bad Request", "SESSION_NOT_FOUND"));
         }
         let library_id = session
@@ -95,14 +131,19 @@ impl HubBackend<'_> {
                 &format!("Could not move the saved items: {e}"),
             ));
         }
-        hub.touch(&sid, &library_id, now).target = target.clone();
+        let session = hub.touch(&sid, &library_id, now);
+        session.target = target.clone();
+        for item in session.items.values_mut() {
+            item.filing_error = None;
+        }
+        let progress = session.progress_json();
         drop(engine);
         drop(hub);
         self.emit(
             "folio://connector-session-updated",
             json!({ "sessionId": sid, "previous": previous, "target": target, "docIds": doc_ids }),
         );
-        Ok(Reply::ok(json!({ "sessionID": sid, "target": target })))
+        Ok(Reply::ok(progress))
     }
 
     /// Collections not in the trash, in tree order: (id, name, parent id, depth).
