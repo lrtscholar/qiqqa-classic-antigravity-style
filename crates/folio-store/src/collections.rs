@@ -50,12 +50,7 @@ impl StudioStore {
     /// fields it sets ([`Collection::changed`]). Returns whether any field changed.
     pub fn apply_collection_upsert(&self, c: &Collection, hlc: &str) -> Result<bool> {
         let tx = self.collection_write_transaction()?;
-        let purged: bool = self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM purged_collections WHERE collection_id = ?1)",
-            params![c.id],
-            |r| r.get(0),
-        )?;
-        if purged {
+        if self.collection_is_purged(&c.id)? {
             return Ok(false);
         }
         let row: Option<(Collection, String)> = self
@@ -166,6 +161,15 @@ impl StudioStore {
             )
             .optional()?
             .unwrap_or_default())
+    }
+
+    /// Whether this stable collection ID was permanently deleted.
+    pub fn collection_is_purged(&self, id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM purged_collections WHERE collection_id = ?1)",
+            params![id],
+            |r| r.get(0),
+        )?)
     }
 
     pub fn get_collection(&self, id: &str) -> Result<Option<Collection>> {

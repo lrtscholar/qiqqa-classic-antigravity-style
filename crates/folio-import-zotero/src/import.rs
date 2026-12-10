@@ -579,7 +579,29 @@ fn import_collections(
         }
         wanted.push(c);
     }
+    let mut purged = HashSet::new();
+    for c in &wanted {
+        if cx.store.collection_is_purged(&c.id)? {
+            purged.insert(c.id.clone());
+            cx.skip(
+                "collection",
+                &c.id,
+                &c.name,
+                "already deleted permanently in Folio",
+            );
+        }
+    }
+    group_roots.retain(|_, id| !purged.contains(id));
+    cx.out
+        .trash_collection_ids
+        .retain(|id| !purged.contains(id));
     for mut c in wanted {
+        if purged.contains(&c.id) {
+            continue;
+        }
+        if c.parent_id.as_ref().is_some_and(|id| purged.contains(id)) {
+            c.parent_id = None;
+        }
         match cx.store.get_collection(&c.id)? {
             Some(prev) => {
                 if prev.library_id != cx.library_id {
@@ -623,7 +645,7 @@ fn import_collections(
             continue;
         }
         let cid = col_id(c.library_id, &c.key);
-        if !seen.insert((cid.clone(), doc.clone())) {
+        if purged.contains(&cid) || !seen.insert((cid.clone(), doc.clone())) {
             continue;
         }
         cx.out.report.collection_memberships += 1;

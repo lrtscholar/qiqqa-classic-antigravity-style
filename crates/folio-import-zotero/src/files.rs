@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use folio_model::DocKind;
 use folio_store::BlobCas;
@@ -44,14 +45,13 @@ impl PrivateDir {
     fn create(root: &Path) -> std::io::Result<Self> {
         fs::create_dir_all(root)?;
         let path = root.join(format!("{COPY_PREFIX}{}", folio_model::new_id()));
-        let mut b = fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
-            b.mode(0o700);
+            fs::DirBuilder::new().mode(0o700).create(&path)?;
         }
-        // Not `recursive`: the folder must be new, never one someone else made first.
-        b.create(&path)?;
+        #[cfg(not(unix))]
+        fs::create_dir(&path)?;
         let mut dir = Self { path, lock: None };
         // `dir` removes the folder if taking the lock fails.
         let lock = private_file(&dir.path.join("lock"))?;
@@ -83,15 +83,23 @@ fn private_file(path: &Path) -> std::io::Result<fs::File> {
 }
 
 /// Removes copies left behind by an import that never finished (the app was killed): folders
-/// whose lock nobody holds. A folder without a lock file is removed once it is a minute old
-/// (younger, its import may be about to take the lock).
-fn remove_stale_copies(root: &Path) {
+/// whose lock nobody holds. Allow one minute for an import to initialize its copy: a new
+/// folder or lock file can already be visible while the importer is taking its lock.
+fn remove_stale_copies(root: &Path, now: SystemTime) {
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };
     for e in entries.flatten() {
         let name = e.file_name();
-        if !name.to_string_lossy().starts_with(COPY_PREFIX) {
+        if !name.to_string_lossy().starts_with(COPY_PREFIX)
+            || !e.file_type().is_ok_and(|t| t.is_dir())
+            || !e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| now.duration_since(t).ok())
+                .is_some_and(|age| age >= Duration::from_secs(60))
+        {
             continue;
         }
         let dir = e.path();
@@ -100,17 +108,9 @@ fn remove_stale_copies(root: &Path) {
             .write(true)
             .open(dir.join("lock"))
         {
-            Ok(f) => match f.try_lock() {
-                Ok(()) => true,
-                // Held: an import (here or in another Folio) is reading it.
-                Err(_) => false,
-            },
-            Err(_) => e
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.elapsed().ok())
-                .is_some_and(|age| age.as_secs() >= 60),
+            // A lock held by another import keeps the copy.
+            Ok(f) => f.try_lock().is_ok(),
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
         };
         if stale {
             // Another user's folder (shared temp) cannot be removed: nothing to do about it.
@@ -122,7 +122,7 @@ fn remove_stale_copies(root: &Path) {
 /// Removes private copies of Zotero's database that an import killed half-way left behind.
 /// Run by every import before it copies; an app may also call it at start-up.
 pub fn remove_stale_import_copies() {
-    remove_stale_copies(&copies_root());
+    remove_stale_copies(&copies_root(), SystemTime::now());
 }
 
 /// Plain words for an SQLite error met while reading the copy.
@@ -268,7 +268,7 @@ fn read_snapshot_from_copy_in(
             db_path.display()
         )));
     }
-    remove_stale_copies(root);
+    remove_stale_copies(root, SystemTime::now());
     for _ in 0..2 {
         if let Some(snap) = read_once(db_path, root, after_copy)? {
             return Ok(snap);
@@ -434,7 +434,10 @@ mod tests {
         // Not ours.
         let other = root.path().join("something-else");
         fs::create_dir(&other).unwrap();
-        remove_stale_copies(root.path());
+        let now = SystemTime::now();
+        remove_stale_copies(root.path(), now);
+        assert!(stale.exists(), "the lock might still be initializing");
+        remove_stale_copies(root.path(), now + Duration::from_secs(61));
         assert!(!stale.exists());
         assert!(busy.path.exists());
         assert!(other.exists());

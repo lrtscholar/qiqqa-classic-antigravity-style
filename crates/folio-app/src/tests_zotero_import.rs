@@ -68,6 +68,34 @@ fn zotero_import_logs_library_ops_trashes_and_saves_the_attachment_list() {
     );
 }
 
+#[test]
+fn a_reimport_reports_permanently_deleted_collections_without_counting_their_placements() {
+    let studio = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(studio.path()).unwrap();
+    let lib = engine.ensure_default_library().unwrap().id;
+    let zotero = zotero_dir();
+    engine.import_zotero(zotero.path(), &lib, None).unwrap();
+    let state = engine.library_model_state(&lib).unwrap();
+    let child = state
+        .collections
+        .iter()
+        .find(|c| c.name == "Child")
+        .unwrap();
+    let (_, paper) = &state.memberships[0];
+
+    engine.trash_collection(&child.id).unwrap();
+    engine.purge_collection(&child.id).unwrap();
+    let again = engine.import_zotero(zotero.path(), &lib, None).unwrap();
+
+    assert_eq!(again.report.collections_created, 0);
+    assert_eq!(again.report.collection_memberships, 0);
+    assert!(again.report.skipped.iter().any(|s| {
+        s.kind == "collection" && s.title == "Child" && s.reason.contains("deleted permanently")
+    }));
+    assert!(engine.store.get_collection(&child.id).unwrap().is_none());
+    assert!(engine.store.get_document(paper).unwrap().is_some());
+}
+
 fn logged_ops(engine: &StudioEngine) -> Vec<OpPayload> {
     let mut out = Vec::new();
     for (_, path) in engine
