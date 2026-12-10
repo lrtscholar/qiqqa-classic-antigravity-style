@@ -31,26 +31,81 @@ import { scheduleAutoExportsOnChange } from './auto_export';
 // ============================================================================
 
 let citationHydration = 0;
+let completedCitationLoad: typeof state.citationLibraryLoad = null;
+let pendingLibrarySwitch: Promise<boolean> | null = null;
 
-/** Sets up the requested library; a background refresh may opt out after a library switch. */
+/** An explicit switch takes priority over refreshes from background events. */
 export async function hydrateFromNativeDesktop(
   silent = false,
   targetLibraryId?: string,
   preserveActiveLibrary = false,
-) {
-  if (!isTauriRuntime() || (preserveActiveLibrary && targetLibraryId && targetLibraryId !== state.activeLibraryId)) return;
+): Promise<boolean> {
+  if (!isTauriRuntime() || (preserveActiveLibrary && targetLibraryId !== state.activeLibraryId)) return false;
+  if (targetLibraryId && !preserveActiveLibrary) {
+    if (!pendingLibrarySwitch && targetLibraryId === state.activeLibraryId) return true;
+    const request = applyNativeHydration(silent, targetLibraryId);
+    pendingLibrarySwitch = request;
+    try {
+      return await request;
+    } finally {
+      if (pendingLibrarySwitch === request) pendingLibrarySwitch = null;
+    }
+  }
+  while (pendingLibrarySwitch) await pendingLibrarySwitch;
+  if (preserveActiveLibrary && targetLibraryId !== state.activeLibraryId) return false;
+  return applyNativeHydration(silent, targetLibraryId ?? (state.usingNativeVaultDocs ? state.activeLibraryId : undefined));
+}
+
+type NativeDocSummaries = NativeBootstrapPayload['documents'];
+
+function activeDocumentIds(): Set<string> {
+  const ids = new Set([state.selectedDocId]);
+  for (const tab of state.dockLayout.tabs) {
+    if (tab.kind === 'reader' && tab.docId) ids.add(tab.docId);
+  }
+  ids.delete('');
+  return ids;
+}
+
+/** Checks live selected and open records omitted by the startup page in bounded batches. */
+async function retainedNativeDocuments(boot: NativeBootstrapPayload, isCurrent: () => boolean): Promise<NativeDocSummaries> {
+  const checked = new Set(boot.documents.map(({ document }) => document.id));
+  const retained: NativeDocSummaries = [];
+  while (isCurrent()) {
+    const docIds = [...activeDocumentIds()].filter((id) => !checked.has(id)).slice(0, 200);
+    if (!docIds.length) break;
+    const rows = await invokeDesktop<NativeDocSummaries>('read_library_document_summaries', { libraryId: boot.active_library_id, docIds });
+    const requested = new Set(docIds);
+    for (const row of rows ?? []) {
+      if (row.document.library_id === boot.active_library_id && requested.delete(row.document.id)) retained.push(row);
+    }
+    for (const id of docIds) checked.add(id);
+  }
+  return retained;
+}
+
+async function applyNativeHydration(silent: boolean, targetLibraryId?: string): Promise<boolean> {
   const citationLoad = ++citationHydration;
+  const previousLibraryId = state.activeLibraryId;
+  const isCurrent = () => citationLoad === citationHydration && state.activeLibraryId === previousLibraryId;
   state.citationLibraryLoad = null;
   const boot = await invokeDesktop<NativeBootstrapPayload>('bootstrap_library_state', {
-    libraryId: targetLibraryId ?? (state.usingNativeVaultDocs ? state.activeLibraryId : null),
+    libraryId: targetLibraryId ?? null,
   });
-  if (!boot || citationLoad !== citationHydration ||
-    (preserveActiveLibrary && boot.active_library_id !== state.activeLibraryId)) return;
+  if (!isCurrent()) return false;
+  if (!boot || (targetLibraryId && boot.active_library_id !== targetLibraryId)) {
+    state.citationLibraryLoad = completedCitationLoad;
+    if (!silent && targetLibraryId) setToast('Could not open the requested library.');
+    return false;
+  }
   const [connectorSettings, proxies] = await Promise.all([
     invokeDesktop<{ token: string; allowZoteroConnector: boolean }>('get_connector_settings'),
     invokeDesktop<unknown>('get_connector_proxies'),
   ]);
-  if (citationLoad !== citationHydration || (preserveActiveLibrary && boot.active_library_id !== state.activeLibraryId)) return;
+  if (!isCurrent()) return false;
+  const sameNativeLibrary = state.usingNativeVaultDocs && boot.active_library_id === previousLibraryId;
+  const retained = sameNativeLibrary ? await retainedNativeDocuments(boot, isCurrent) : [];
+  if (!isCurrent()) return false;
 
   if (boot.libraries && boot.libraries.length > 0) {
     state.libraries = boot.libraries;
@@ -74,23 +129,26 @@ export async function hydrateFromNativeDesktop(
     state.modelPacks = boot.model_packs;
   }
 
-  if (boot.documents && boot.documents.length > 0) {
-    state.usingNativeVaultDocs = true;
-    state.docs = boot.documents.map((entry) => mapNativeDocToRecord(entry.document, entry.tags));
-    setConnectorVisibleLibrary(boot.active_library_id);
-    if (!state.docs.some((d) => d.id === state.selectedDocId)) {
-      state.selectedDocId = state.docs[0].id;
-    }
-    state.openTabDocIds = state.openTabDocIds.filter((id) => state.docs.some((d) => d.id === id));
-    if (state.openTabDocIds.length === 0) {
-      state.openTabDocIds = [state.selectedDocId];
-    }
-  } else if (targetLibraryId || state.usingNativeVaultDocs) {
+  if (boot.documents.length || targetLibraryId || state.usingNativeVaultDocs) {
     // An empty native library is distinct from the desktop's startup sample library.
     state.usingNativeVaultDocs = true;
-    state.docs = [];
+    const active = activeDocumentIds();
+    const previousDocs = new Map(sameNativeLibrary ? state.docs.map((doc) => [doc.id, doc]) : []);
+    const rows = [...boot.documents, ...retained.filter(({ document }) => active.has(document.id))];
+    state.docs = rows.map(({ document, tags }) => {
+      const doc = mapNativeDocToRecord(document, tags);
+      const previous = previousDocs.get(doc.id);
+      if (previous && previous.content_blake3 === doc.content_blake3 && previous.doc_kind === doc.doc_kind) {
+        doc.epubChapters = previous.epubChapters;
+        if (previous.portals.length) doc.portals = previous.portals;
+      }
+      return doc;
+    });
+    const live = new Set(state.docs.map((doc) => doc.id));
     setConnectorVisibleLibrary(boot.active_library_id);
-    state.openTabDocIds = [];
+    if (!live.has(state.selectedDocId)) state.selectedDocId = state.docs[0]?.id ?? '';
+    state.openTabDocIds = state.openTabDocIds.filter((id) => live.has(id));
+    if (!state.openTabDocIds.length && state.selectedDocId) state.openTabDocIds = [state.selectedDocId];
   }
 
   // Notes, cards and the Brainstorm board live in the vault and the Anki studio; anything an older
@@ -127,14 +185,14 @@ export async function hydrateFromNativeDesktop(
     );
   }
   // A hydration can change references beyond the first page shown in the window.
-  if (citationLoad === citationHydration) {
-    state.citationLibraryLoad = { libraryId: boot.active_library_id, native: state.usingNativeVaultDocs };
-    scheduleAutoExportsOnChange();
-  }
+  completedCitationLoad = { libraryId: boot.active_library_id, native: state.usingNativeVaultDocs };
+  state.citationLibraryLoad = completedCitationLoad;
+  scheduleAutoExportsOnChange();
   cancelFullTextSearch();
   shell.renderApp();
   rebaselineResearchGraph();
   void syncLibraryModel();
+  return true;
 }
 
 export async function setupNativeDaemonListeners() {

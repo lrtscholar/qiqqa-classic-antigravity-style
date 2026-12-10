@@ -257,22 +257,8 @@ impl StudioEngine {
         query: &str,
     ) -> Result<(Vec<SearchHit>, Vec<HydratedDocSummary>)> {
         let mut hits = self.search.search_bm25_in_library(library_id, query, 200)?;
-        let mut checked = HashSet::new();
-        let mut documents = Vec::new();
-        for hit in &hits {
-            if !checked.insert(hit.doc_id.as_str()) {
-                continue;
-            }
-            let Some(document) = self
-                .store
-                .get_document(&hit.doc_id)?
-                .filter(|doc| doc.library_id == library_id && doc.deleted_hlc.is_none())
-            else {
-                continue;
-            };
-            let tags = self.store.list_document_tags(&document.id)?;
-            documents.push(HydratedDocSummary { document, tags });
-        }
+        let doc_ids: Vec<_> = hits.iter().map(|hit| hit.doc_id.as_str()).collect();
+        let documents = self.read_library_document_summaries(library_id, &doc_ids)?;
         let live_ids: HashSet<_> = documents
             .iter()
             .map(|row| row.document.id.as_str())

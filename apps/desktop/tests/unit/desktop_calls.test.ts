@@ -11,6 +11,7 @@ import { test } from 'node:test';
 const READ_OR_FALLBACK = new Set([
   // Read-only loaders: a null result renders an empty or "not computed" state.
   'bootstrap_library_state',
+  'read_library_document_summaries',
   'get_citation_network_view',
   'get_connector_settings',
   'get_library_model_state',

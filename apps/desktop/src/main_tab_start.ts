@@ -52,10 +52,11 @@ export function renderQiqqaStartTab(container: HTMLElement) {
       shell.openToolMdiTab('crosssearch', `Q&A: ${q.slice(0, 22)}`, 'sparkles');
       void shell.runGroundedSearchQa(true);
     },
-    onOpenLibraryTab: (libId) => {
-      if (libId !== state.activeLibraryId) {
+    onOpenLibraryTab: async (libId) => {
+      if (isTauriRuntime()) {
+        if (!await shell.hydrateFromNativeDesktop(false, libId) || state.activeLibraryId !== libId) return;
+      } else {
         state.activeLibraryId = libId;
-        if (isTauriRuntime()) void shell.hydrateFromNativeDesktop(false, libId);
       }
       shell.openToolMdiTab('library');
     },

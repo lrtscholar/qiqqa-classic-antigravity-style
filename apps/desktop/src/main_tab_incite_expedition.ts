@@ -34,10 +34,13 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
       void refreshRustCslBibliography();
       shell.renderWorkspace();
     },
-    onSwitchLibrary: (libId) => {
-      state.activeLibraryId = libId;
-      if (isTauriRuntime()) void shell.hydrateFromNativeDesktop(false, libId);
-      else shell.renderApp();
+    onSwitchLibrary: async (libId) => {
+      if (isTauriRuntime()) {
+        if (!await shell.hydrateFromNativeDesktop(false, libId)) shell.renderWorkspace();
+      } else {
+        state.activeLibraryId = libId;
+        shell.renderApp();
+      }
     },
     onInsertCitationIntoWord: (formatted, keys) =>
       shell.insertCitationIntoManuscriptAndWord(formatted, keys),

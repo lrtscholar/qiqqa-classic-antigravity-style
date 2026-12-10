@@ -628,3 +628,35 @@ fn a_downloaded_open_access_file_is_attached_only_when_it_is_a_pdf() {
     let still_gone = engine.store().get_document(&gone.id).unwrap().unwrap();
     assert!(still_gone.content_blake3.is_none());
 }
+
+#[test]
+fn document_summaries_only_include_requested_live_records_in_the_library() {
+    let (_dir, mut engine, library) = engine();
+    let other = engine.create_library("Other", "").unwrap().id;
+    let create = |engine: &mut StudioEngine, library_id: &str, title| {
+        engine
+            .create_vanilla_reference(library_id, title, "", None, "", None, "")
+            .unwrap()
+            .id
+    };
+    let paper = create(&mut engine, &library, "Open reader record");
+    let foreign = create(&mut engine, &other, "Paper in another library");
+    let trashed = create(&mut engine, &library, "Trashed record");
+    engine.soft_delete_document(&trashed).unwrap();
+    engine
+        .store()
+        .add_document_tag(&library, &paper, "Archive", TagKind::Manual, 1.0)
+        .unwrap();
+
+    let rows = engine
+        .read_library_document_summaries(&library, &[&paper, &foreign, &paper, "missing", &trashed])
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].document.id, paper);
+    assert_eq!(rows[0].tags[0].0, "Archive");
+    assert!(
+        engine
+            .read_library_document_summaries(&library, &["one"; 201])
+            .is_err()
+    );
+}

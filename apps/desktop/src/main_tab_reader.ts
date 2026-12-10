@@ -10,10 +10,14 @@ import { createDefaultPdfReaderTabState, renderQiqqaReaderView } from './qiqqa_r
 import { withSuite } from './suite_loader';
 import { lookupIdentifier } from './identifier_lookup_ui';
 import { describeImport, importParsedRecords } from './library_import';
+import { html, setHtml } from './html_util';
 
 export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
-  const doc = state.docs.find((d) => d.id === tab.docId) ?? getSelectedDoc();
-  if (!doc) return;
+  const doc = tab.docId === undefined ? getSelectedDoc() : state.docs.find((d) => d.id === tab.docId);
+  if (!doc) {
+    setHtml(container, html`<p role="status">This document is unavailable in the current library.</p>`);
+    return;
+  }
   if (!state.readerStateByTab[tab.id]) {
     state.readerStateByTab[tab.id] = createDefaultPdfReaderTabState(state.qConfig.isNovice);
     state.readerStateByTab[tab.id].page = state.pdfPageByDoc[doc.id] || 1;

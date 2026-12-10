@@ -236,11 +236,9 @@ function showReport(
       if (base) await runImport(destination, dir, base);
       else showReport(o, conflicts, destination, dir, linkedBaseDir, localWarnings);
     },
-    openLibrary: () => {
-      if (state.activeLibraryId !== destination.libraryId) {
-        state.activeLibraryId = destination.libraryId;
-        void shell.hydrateFromNativeDesktop(false, destination.libraryId, true);
-      }
+    openLibrary: async () => {
+      if (!await shell.hydrateFromNativeDesktop(false, destination.libraryId) ||
+        state.activeLibraryId !== destination.libraryId) return;
       shell.openToolMdiTab('library');
     },
     resolveConflicts: async (chosen, takeZotero) => {

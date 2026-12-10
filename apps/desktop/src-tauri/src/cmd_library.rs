@@ -12,6 +12,19 @@ pub(crate) fn query_library_page(
 }
 
 #[tauri::command]
+pub(crate) fn read_library_document_summaries(
+    state: State<'_, AppState>,
+    library_id: String,
+    doc_ids: Vec<String>,
+) -> Result<Vec<folio_app::HydratedDocSummary>, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    let ids: Vec<_> = doc_ids.iter().map(String::as_str).collect();
+    engine
+        .read_library_document_summaries(&library_id, &ids)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub(crate) fn ingest_local_files(
     state: State<'_, AppState>,
     library_id: String,

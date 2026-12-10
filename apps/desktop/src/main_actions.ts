@@ -58,9 +58,15 @@ export async function handleCreateLibrary(defaultDesc = 'Local Portable Qiqqa Va
       description: defaultDesc,
     }, setToast);
     if (created) {
-      await shell.hydrateFromNativeDesktop(false, created.id);
-      shell.openToolMdiTab('library');
-      setToast(`Created & switched to library "${created.title}"`);
+      const switched = await shell.hydrateFromNativeDesktop(false, created.id);
+      if (switched && state.activeLibraryId === created.id) {
+        shell.openToolMdiTab('library');
+        setToast(`Created & switched to library "${created.title}"`);
+      } else {
+        if (!state.libraries.some((library) => library.id === created.id)) state.libraries.push(created);
+        setToast(`Created library "${created.title}". Select it in Home to open it.`);
+        shell.renderApp();
+      }
     }
   } else {
     const lib: LibraryRecord = {

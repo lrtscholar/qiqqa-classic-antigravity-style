@@ -174,13 +174,10 @@ export function renderWorkspace() {
 
   const activeLib = state.libraries.find((l) => l.id === state.activeLibraryId);
   for (const t of state.dockLayout.tabs) {
-    if (t.kind === 'library') {
-      const lib =
-        state.libraries.find((l) => l.id === (t.libraryId || state.activeLibraryId)) ?? activeLib;
-      if (lib) {
-        t.title = lib.title;
-        t.badge = String(state.docs.length);
-      }
+    if (t.kind === 'library' && activeLib) {
+      t.libraryId = activeLib.id;
+      t.title = activeLib.title;
+      t.badge = String(state.docs.length);
     } else if (t.kind === 'reader' && t.docId) {
       const doc = state.docs.find((d) => d.id === t.docId);
       if (doc) {

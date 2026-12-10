@@ -311,10 +311,14 @@ export function renderInkView(container: HTMLElement) {
       const nb = btn.dataset.jumpInkNb || state.activeNotebookId;
       const pg = Number(btn.dataset.jumpInkPg || '0');
       const lib = btn.dataset.jumpInkLib;
-      if (lib && lib !== state.activeLibraryId) {
-        state.activeLibraryId = lib;
-        if (isTauriRuntime()) await shell.hydrateFromNativeDesktop(false, lib);
-        setToast(`Switched to library "${state.libraries.find((l) => l.id === lib)?.title ?? lib}"`);
+      if (lib) {
+        const switching = lib !== state.activeLibraryId;
+        if (isTauriRuntime()) {
+          if (!await shell.hydrateFromNativeDesktop(false, lib) || state.activeLibraryId !== lib) return;
+        } else {
+          state.activeLibraryId = lib;
+        }
+        if (switching) setToast(`Switched to library "${state.libraries.find((l) => l.id === lib)?.title ?? lib}"`);
       }
       void loadInkNotebookPage(nb, pg);
     });
