@@ -287,19 +287,27 @@ impl StudioEngine {
             }
         };
         if !out.extra_attachments.is_empty() {
-            let dir = self.root.join("imports");
-            std::fs::create_dir_all(&dir)?;
-            let path = dir.join(format!("zotero-attachments-{}.json", now_ms()));
-            let body = serde_json::json!({
-                "source": "zotero",
-                "library_id": library_id,
-                "linked_base_dir": out.linked_base_dir,
-                "attachments": out.extra_attachments,
-            });
-            let bytes = serde_json::to_vec_pretty(&body)
-                .map_err(|e| AppError::InvalidInput(e.to_string()))?;
-            std::fs::write(&path, bytes)?;
-            out.attachments_sidecar_path = Some(path.display().to_string());
+            // The library transaction has committed. A failed convenience export must still
+            // return the notes, annotations and attachment list for the caller to handle.
+            let sidecar = (|| -> Result<_> {
+                let dir = self.root.join("imports");
+                std::fs::create_dir_all(&dir)?;
+                let path = dir.join(format!("zotero-attachments-{}.json", now_ms()));
+                let body = serde_json::json!({
+                    "source": "zotero",
+                    "library_id": library_id,
+                    "linked_base_dir": out.linked_base_dir,
+                    "attachments": out.extra_attachments,
+                });
+                let bytes = serde_json::to_vec_pretty(&body)
+                    .map_err(|e| AppError::InvalidInput(e.to_string()))?;
+                folio_citations::write_file_atomically(&path, &bytes)?;
+                Ok(path.display().to_string())
+            })();
+            match sidecar {
+                Ok(path) => out.attachments_sidecar_path = Some(path),
+                Err(error) => out.attachments_sidecar_error = Some(error.to_string()),
+            }
         }
         Ok(out)
     }

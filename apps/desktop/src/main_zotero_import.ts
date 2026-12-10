@@ -104,8 +104,11 @@ async function applyZoteroOutcome(libraryId: string, o: ZoteroImportOutcome) {
     annotations = 0;
   }
   const colours = mergeTagColors(loadColoredTags(), o.tag_colors);
-  if (colours.added) saveColoredTags(colours.list);
-  if (o.smart_collections.length) saveSmartCollections(mergeSmartCollections(loadSmartCollections(), o.smart_collections));
+  const coloursSaved = colours.added === 0 || saveColoredTags(colours.list);
+  if (!coloursSaved) warnings.push('The imported tag colours could not be saved.');
+  const searchesSaved = !o.smart_collections.length ||
+    saveSmartCollections(mergeSmartCollections(loadSmartCollections(), o.smart_collections));
+  if (!searchesSaved) warnings.push('The converted saved searches could not be saved.');
   let notes = 0;
   const readableNotes = o.notes.filter((note) => !note.doc_id || byId.has(note.doc_id));
   const missingNotes = o.notes.length - readableNotes.length;
@@ -116,7 +119,11 @@ async function applyZoteroOutcome(libraryId: string, o: ZoteroImportOutcome) {
     else warnings.push('The imported Zotero notes could not be saved in the notes vault.');
     conflicts.push(...r.conflicts.map((c) => ({ kind: 'note', key: c.id, title: c.title, fields: ['note text'], reason: c.reason, record_id: c.id })));
   }
-  return { notes, annotations, conflicts, warnings };
+  return {
+    notes, annotations, conflicts, warnings,
+    colouredTags: coloursSaved ? colours.added : 0,
+    savedSearches: searchesSaved ? o.report.saved_searches_imported : 0,
+  };
 }
 
 /** Set while an import runs or a report choice is applied. */
@@ -202,7 +209,13 @@ async function importOnce(
   const applied = await applyZoteroOutcome(libraryId, rep.value);
   const o = {
     ...rep.value,
-    report: { ...rep.value.report, notes_imported: applied.notes, annotations_imported: applied.annotations },
+    report: {
+      ...rep.value.report,
+      notes_imported: applied.notes,
+      annotations_imported: applied.annotations,
+      coloured_tags: applied.colouredTags,
+      saved_searches_imported: applied.savedSearches,
+    },
   };
   if (state.activeLibraryId === libraryId) await shell.hydrateFromNativeDesktop(true, libraryId, true);
   shell.renderWorkspace();

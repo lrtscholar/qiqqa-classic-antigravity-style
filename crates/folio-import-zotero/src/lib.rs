@@ -268,6 +268,9 @@ pub struct ZoteroImportOutcome {
     pub linked_base_dir: Option<String>,
     /// Where the attachments list was saved as JSON (set by the app after the import).
     pub attachments_sidecar_path: Option<String>,
+    /// The optional automatic list could not be written; its entries remain in this outcome.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments_sidecar_error: Option<String>,
     #[serde(skip)]
     pub ops: Vec<OpPayload>,
     #[serde(skip)]

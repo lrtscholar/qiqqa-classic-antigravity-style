@@ -48,7 +48,7 @@ export function loadSmartCollections(): SmartLibraryCollection[] {
 }
 
 export function saveSmartCollections(cols: SmartLibraryCollection[]) {
-  saveLocalJson(SMART_COLLECTIONS_KEY, cols, 'the smart collections');
+  return saveLocalJson(SMART_COLLECTIONS_KEY, cols, 'the smart collections');
 }
 
 export function estimateReadingMinutes(doc: DocRecord): number {

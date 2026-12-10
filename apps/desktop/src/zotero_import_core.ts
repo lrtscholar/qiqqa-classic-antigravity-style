@@ -87,6 +87,7 @@ export interface ZoteroImportOutcome {
   extra_attachments: ZoteroExtraAttachment[];
   linked_base_dir: string | null;
   attachments_sidecar_path: string | null;
+  attachments_sidecar_error?: string | null;
 }
 
 /** One field of an item conflict: its hash keys (what a choice names), label and reason. */
@@ -333,7 +334,7 @@ export function importReportLines(r: ZoteroImportReport): string[] {
 /** The warning lines: what was not imported (yet). */
 export function importReportWarnings(r: ZoteroImportReport): string[] {
   const out: string[] = [];
-  if (r.extra_attachments) out.push(`${plural(r.extra_attachments, 'extra attachment')} not imported yet (only each item's first PDF or EPUB is attached). They are listed in the attachments file.`);
+  if (r.extra_attachments) out.push(`${plural(r.extra_attachments, 'extra attachment')} not imported yet (only each item's first PDF or EPUB is attached). Save their list from this report.`);
   if (r.unresolved_linked_files) out.push(`${plural(r.unresolved_linked_files, 'linked file')} are stored relative to Zotero's linked attachment base directory. Choose that folder and import again to find them.`);
   if (r.saved_searches_skipped.length) out.push(`${plural(r.saved_searches_skipped.length, 'saved search', 'saved searches')} could not be translated.`);
   if (r.annotations_skipped) out.push(`${plural(r.annotations_skipped, 'annotation')} not imported.`);

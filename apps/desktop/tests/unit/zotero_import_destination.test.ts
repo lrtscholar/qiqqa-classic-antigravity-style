@@ -67,7 +67,7 @@ function startImportFlow(incoming = outcome) {
   const reports: Report[] = [];
   const toasts: string[] = [];
   const notes = new Map<string, VaultNote>();
-  const storage = { writable: true };
+  const storage = { writable: true, preferencesWritable: true };
   const knowledge = {
     vaultNoteRecords: () => [...notes.values()].map((note) => ({ id: note.id, doc_id: note.frontmatter.docId })),
     upsertVaultNotes: (rows: VaultNote[]) => {
@@ -99,7 +99,14 @@ function startImportFlow(incoming = outcome) {
         return { ok: true, value: data.libraryId === 'destination' && data.docIds?.includes(target.id) ? [target] : [] };
       },
     },
-    './library_model_prefs': { loadColoredTags: () => [] },
+    './library_model_prefs': {
+      loadColoredTags: () => [],
+      saveColoredTags: () => storage.preferencesWritable,
+    },
+    './library_pro': {
+      loadSmartCollections: () => [],
+      saveSmartCollections: () => storage.preferencesWritable,
+    },
     './main_shell_actions': {
       getDocExtra: (doc: { id: string }, drafts: Record<string, DocExtraUserMeta>) => (drafts[doc.id] ??= emptyExtra()),
       saveDocExtrasToStorage: (drafts: Record<string, DocExtraUserMeta>) => {
@@ -172,6 +179,33 @@ test('unsaved reader marks are reported and failed conflict choices can be retri
   assert.ok(!f.reports[2][1].includes(conflict));
   assert.equal(f.state.docExtras[target.id].highlights?.[0].comment, 'new Zotero comment');
   assert.equal(f.state.activeLibraryId, 'other');
+});
+
+test('Zotero import reports failed preference writes and still finishes the other import steps', async () => {
+  const incoming = structuredClone(outcome);
+  incoming.report.coloured_tags = 1;
+  incoming.report.saved_searches_imported = 1;
+  incoming.tag_colors = [{ name: 'Read', color: '#123456', position: 0 }];
+  incoming.smart_collections = [{ id: 'zotero-search-1', name: 'Open papers', query: 'open' }];
+  incoming.attachments_sidecar_error = 'Access denied';
+  const f = startImportFlow(incoming);
+  f.storage.preferencesWritable = false;
+  await f.handleImportZotero();
+
+  const [result, , actions] = f.reports[0];
+  assert.equal(result.report.coloured_tags, 0);
+  assert.equal(result.report.saved_searches_imported, 0);
+  assert.equal(result.attachments_sidecar_error, 'Access denied');
+  assert.equal(result.report.notes_imported, 1);
+  assert.equal(result.report.annotations_imported, 1);
+  assert.match(actions.localWarnings.join('\n'), /tag colours could not be saved/);
+  assert.match(actions.localWarnings.join('\n'), /saved searches could not be saved/);
+
+  f.storage.preferencesWritable = true;
+  await actions.chooseBaseAndReimport();
+  assert.equal(f.reports[1][0].report.coloured_tags, 1);
+  assert.equal(f.reports[1][0].report.saved_searches_imported, 1);
+  assert.deepEqual([...f.reports[1][2].localWarnings], []);
 });
 
 test('a guarded native refresh leaves a newly selected library visible after its pending reads finish', async () => {

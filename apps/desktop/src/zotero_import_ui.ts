@@ -27,6 +27,9 @@ export function openZoteroImportReport(
   const r = o.report;
   const lines = importReportLines(r);
   const warnings = [...importReportWarnings(r), ...actions.localWarnings];
+  if (o.attachments_sidecar_error) {
+    warnings.push(`Folio could not write the attachments list automatically (${o.attachments_sidecar_error}).`);
+  }
   const kept = importConflictLines(conflicts);
   const allOld = conflicts.length > 0 && conflicts.every(conflictHasNoFingerprint);
   const someOld = conflicts.some(conflictHasNoFingerprint);

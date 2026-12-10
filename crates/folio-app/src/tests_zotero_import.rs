@@ -96,6 +96,23 @@ fn a_reimport_reports_permanently_deleted_collections_without_counting_their_pla
     assert!(engine.store.get_document(paper).unwrap().is_some());
 }
 
+#[test]
+fn failure_to_write_the_attachment_list_still_returns_the_committed_import() {
+    let studio = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(studio.path()).unwrap();
+    let lib = engine.ensure_default_library().unwrap().id;
+    let zotero = zotero_dir();
+    std::fs::write(studio.path().join("imports"), b"a file, not a folder").unwrap();
+
+    let out = engine.import_zotero(zotero.path(), &lib, None).unwrap();
+    assert_eq!(out.report.documents_imported, 2);
+    assert_eq!(out.extra_attachments.len(), 1);
+    assert!(out.attachments_sidecar_path.is_none());
+    assert!(out.attachments_sidecar_error.is_some());
+    assert_eq!(document_rows(&engine), 2);
+    assert!(!logged_ops(&engine).is_empty());
+}
+
 fn logged_ops(engine: &StudioEngine) -> Vec<OpPayload> {
     let mut out = Vec::new();
     for (_, path) in engine
