@@ -101,6 +101,8 @@ export interface QiqqaConfigurationCtx {
   onUninstallModelPack: (packId: string) => void;
   onOpenAppearanceDrawer?: () => void;
   onToast: (msg: string) => void;
+  /** Mounts the Citing and writing settings (style manager, Quick Copy, auto-export). */
+  onMountCiteSettings?: (host: HTMLElement) => void;
 }
 
 export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaConfigurationCtx) {
@@ -285,6 +287,8 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
           </div>`
         )}
 
+        ${section('citing', '11. Citing and writing (citation styles, Quick Copy, auto-export)', '<div id="cfg-cite-mount"></div>')}
+
         ${section(
           'models',
           '10. Optional on-device model packs (MIT / Apache-2.0 licensed)',
@@ -314,6 +318,9 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
       </div>
     </div>
   `;
+
+  const citeHost = container.querySelector<HTMLElement>('#cfg-cite-mount');
+  if (citeHost) ctx.onMountCiteSettings?.(citeHost);
 
   container.querySelectorAll<HTMLButtonElement>('[data-cfg-sec]').forEach((btn) =>
     btn.addEventListener('click', () => {

@@ -21,6 +21,7 @@ import {
   openUnifiedVaultNow,
   saveCurrentLayoutNow,
 } from './main_suite_openers';
+import { quickCopyNow } from './main_cite';
 
 export function rewriteCitekeyInMemory(from: string, to: string): number {
   const re = new RegExp(`@${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_:-])`, 'g');
@@ -114,6 +115,12 @@ function runShortcutAction(action: ShortcutActionId, isTyping: boolean): boolean
       return true;
     case 'clipPane':
       openClipStackPaneNow();
+      return true;
+    case 'quickCopyBibliography':
+      void quickCopyNow('bibliography');
+      return true;
+    case 'quickCopyCitation':
+      void quickCopyNow('citation');
       return true;
   }
   return false;

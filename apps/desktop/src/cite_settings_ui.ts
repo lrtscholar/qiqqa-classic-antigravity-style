@@ -1,0 +1,473 @@
+// Configuration → Citing and writing: CSL style manager, locales, Quick Copy, auto-export,
+// pull export and cite-as-you-write help, and the journal abbreviation list.
+
+import { html, setHtml } from './html_util';
+import { isTauriRuntime, pickNativeSavePath } from './bridge';
+import { openExternal } from './open_external';
+import { copyTextReporting } from './copy_text';
+import { describeDesktopError } from './desktop_step';
+import { newId } from './new_id';
+import {
+  BROWSER_STYLES,
+  EXPORT_FORMATS,
+  ZOTERO_STYLE_REPOSITORY,
+  dependentsOf,
+  localeDownloadUrl,
+  resolveRenderableStyle,
+  sortStyles,
+  styleKeyFromId,
+  type BrowserStyleId,
+  type CitePrefs,
+  type ExportFormatId,
+} from './csl_style_core';
+import {
+  fetchCslSource,
+  installLocaleXml,
+  installStyleXml,
+  loadCitePrefs,
+  loadCslLibrary,
+  loadJournalAbbrevText,
+  removeLocale,
+  removeStyle,
+  saveCitePrefs,
+  saveJournalAbbrevText,
+  type CslLibrary,
+} from './csl_style_store';
+import {
+  autoExportPathProblem,
+  describeAutoExportScope,
+  suggestedExportFileName,
+  type AutoExport,
+  type AutoExportScope,
+} from './auto_export_core';
+import { loadAutoExports, onAutoExportsChanged, runAutoExport, saveAutoExports } from './auto_export';
+import { caywCurlExamples } from './cayw_core';
+import { parseAbbreviationList } from './bib_lint_fixes_core';
+
+export interface CiteSettingsCtx {
+  onToast: (msg: string) => void;
+  smartCollections: () => { id: string; name: string }[];
+  tags: () => string[];
+  /** The browser connector token (desktop), for the curl examples. */
+  connectorToken: () => Promise<string | null>;
+  /** Current chords for Quick Copy, for the help text. */
+  quickCopyShortcuts: () => { bibliography: string; citation: string };
+  onScanManuscript: () => void;
+}
+
+let unsubscribe: (() => void) | null = null;
+
+/** Renders the section into `host` (a mount point inside Configuration). */
+export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): void {
+  const desktop = isTauriRuntime();
+  let lib: CslLibrary | null = null;
+  let prefs: CitePrefs = loadCitePrefs();
+  let busy = '';
+  let lastWarnings: string[] = [];
+  let pasteOpen = false;
+  let token: string | null = null;
+  let draft: { scope: string; format: ExportFormatId; path: string; trigger: 'change' | 'manual' } = {
+    scope: 'library',
+    format: 'bibtex',
+    path: '',
+    trigger: 'change',
+  };
+
+  const say = (m: string) => ctx.onToast(m);
+  const refresh = async () => {
+    lib = await loadCslLibrary();
+    paint();
+  };
+
+  const install = async (what: string, run: () => Promise<void>) => {
+    busy = what;
+    paint();
+    try {
+      await run();
+    } catch (e) {
+      say(`Could not ${what}: ${describeDesktopError(e)}`);
+    }
+    busy = '';
+    await refresh();
+  };
+
+  const installXml = (xml: string, from: string) =>
+    install('install the style', async () => {
+      const out = await installStyleXml(xml, lib?.styles ?? []);
+      lastWarnings = out.warnings;
+      const names = out.installed.map((s) => `“${s.meta.title}”`).join(' and ');
+      say(
+        out.parentMissing
+          ? `Installed ${names} from ${from}, but its parent style is missing: ${out.parentMissing}. Add the parent style to use it.`
+          : `Installed ${names} from ${from}.`
+      );
+    });
+
+  const scopeFromDraft = (): AutoExportScope | null => {
+    if (draft.scope === 'library') return { kind: 'library' };
+    if (draft.scope.startsWith('smart:')) {
+      const id = draft.scope.slice(6);
+      const sc = ctx.smartCollections().find((c) => c.id === id);
+      return sc ? { kind: 'smart', id, name: sc.name } : null;
+    }
+    if (draft.scope.startsWith('tag:')) return { kind: 'tag', tag: draft.scope.slice(4) };
+    return null;
+  };
+
+  const paint = () => {
+    const styles = lib ? sortStyles(lib.styles) : [];
+    const exports = desktop ? loadAutoExports() : [];
+    const sc = ctx.quickCopyShortcuts();
+    const abbrevText = loadJournalAbbrevText();
+    const abbrev = parseAbbreviationList(abbrevText);
+    setHtml(
+      host,
+      html`
+        <p class="cite-note">
+          ${desktop
+            ? 'Folio formats citations with the CSL engine (hayagriva) and any CSL 1.0.2 style you install. Styles and locales are stored in the app data folder.'
+            : 'This browser build stores installed styles in the browser, but formats with Folio’s built-in formatters; the desktop app runs the full CSL engine.'}
+          Folio ships two clean-sheet styles; install others from the Zotero style repository or any .csl file.
+        </p>
+        ${busy ? html`<p class="cite-note" role="status">Working: ${busy}…</p>` : ''}
+        ${lastWarnings.map((w) => html`<p class="cite-warn">${w}</p>`)}
+        ${(lib?.problems ?? []).map((p) => html`<p class="cite-warn">${p}</p>`)}
+        <div class="cite-section">Citation styles</div>
+        <div class="cite-scroll">
+          <table class="cite-table">
+            <thead><tr><th scope="col">Style</th><th scope="col">Kind</th><th scope="col">Actions</th></tr></thead>
+            <tbody>
+              ${styles.map((s) => {
+                const deps = dependentsOf(styles, s.key).length;
+                const parentOk = !s.meta.isDependent || resolveRenderableStyle(styles, s.key) !== null;
+                return html`<tr>
+                  <td>
+                    ${s.meta.title}${s.key === prefs.defaultStyle ? html`<span class="cite-badge">default</span>` : ''}
+                    ${s.builtIn ? html`<span class="cite-badge">built in</span>` : ''}
+                  </td>
+                  <td>
+                    ${s.meta.isDependent
+                      ? html`Dependent on <code>${styleKeyFromId(s.meta.parentId ?? '')}</code>${parentOk ? '' : html` <span class="cite-missing">(parent not installed)</span>`}`
+                      : html`${s.meta.styleClass === 'note' ? 'Notes' : 'In-text'}${s.meta.hasBibliography ? ', bibliography' : ''}${deps ? `, parent of ${deps}` : ''}`}
+                  </td>
+                  <td class="cite-actions-cell">
+                    <button class="aug-small-btn" data-cs-default="${s.key}" ${s.key === prefs.defaultStyle ? 'disabled' : ''} aria-label="Make ${s.meta.title} the default style">Set default</button>
+                    ${s.builtIn ? '' : html`<button class="aug-small-btn" data-cs-remove="${s.key}" aria-label="Remove ${s.meta.title}">Remove</button>`}
+                  </td>
+                </tr>`;
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div class="cite-actions">
+          <button class="aug-small-btn" id="cs-get-more">Get more styles…</button>
+          <button class="aug-small-btn" id="cs-add-file">Add from file…</button>
+          <input type="file" id="cs-style-file" accept=".csl,.xml,application/xml,text/xml" hidden />
+          <button class="aug-small-btn" id="cs-paste-toggle" aria-expanded="${String(pasteOpen)}">Paste style XML…</button>
+        </div>
+        ${desktop
+          ? html`<div class="cite-row">
+              <label for="cs-url" class="cite-grow">Install from the style repository (style id, zotero.org/styles link or GitHub link)
+                <input id="cs-url" type="text" class="cite-grow" placeholder="apa, or https://www.zotero.org/styles/nature" spellcheck="false" />
+              </label>
+              <button class="aug-small-btn primary" id="cs-url-go">Install</button>
+            </div>`
+          : html`<p class="cite-note">To install from the repository in the browser, download the .csl file and add it from a file.</p>`}
+        ${pasteOpen
+          ? html`<div>
+              <label for="cs-paste">CSL style XML</label>
+              <textarea id="cs-paste" class="cite-textarea cite-mono" spellcheck="false"></textarea>
+              <button class="aug-small-btn primary" id="cs-paste-go">Install pasted style</button>
+            </div>`
+          : ''}
+
+        <div class="cite-section">Languages (CSL locales)</div>
+        <p class="cite-note">English (US) terms are built in. Add other languages from a CSL locale file${desktop ? ' or by language code' : ''}.</p>
+        <ul>
+          <li>en-US <span class="cite-badge">built in</span></li>
+          ${(lib?.locales ?? []).map((l) => html`<li>${l.lang} <button class="aug-small-btn" data-cs-rmloc="${l.lang}" aria-label="Remove locale ${l.lang}">Remove</button></li>`)}
+        </ul>
+        <div class="cite-actions">
+          <button class="aug-small-btn" id="cs-add-locale">Add locale file…</button>
+          <input type="file" id="cs-locale-file" accept=".xml,application/xml,text/xml" hidden />
+          ${desktop
+            ? html`<label>Language code <input id="cs-locale-code" type="text" size="7" placeholder="de-DE" spellcheck="false" /></label>
+                <button class="aug-small-btn" id="cs-locale-go">Download locale</button>`
+            : ''}
+        </div>
+
+        <div class="cite-section">Quick Copy</div>
+        <div class="cite-row">
+          <label for="cs-qc">Item format</label>
+          <select id="cs-qc" class="cite-grow">
+            ${desktop
+              ? styles.map((s) => html`<option value="style:${s.key}" ${prefs.quickCopy === `style:${s.key}` ? 'selected' : ''}>Style: ${s.meta.title}</option>`)
+              : html`<option value="style:${prefs.defaultStyle}" ${prefs.quickCopy.startsWith('style:') ? 'selected' : ''}>Style: built-in formatter</option>`}
+            ${EXPORT_FORMATS.map((f) => html`<option value="export:${f.id}" ${prefs.quickCopy === `export:${f.id}` ? 'selected' : ''}>Export: ${f.label}</option>`)}
+          </select>
+          <label><input type="checkbox" id="cs-qc-html" ${prefs.copyAsHtml ? 'checked' : ''} /> Copy as rich text (HTML) too</label>
+        </div>
+        ${desktop
+          ? ''
+          : html`<div class="cite-row">
+              <label for="cs-browser-style">Built-in formatter</label>
+              <select id="cs-browser-style">
+                ${BROWSER_STYLES.map((b) => html`<option value="${b.id}" ${prefs.browserStyle === b.id ? 'selected' : ''}>${b.label}</option>`)}
+              </select>
+            </div>`}
+        <p class="cite-note">
+          Select papers in the library, then press <kbd>${sc.bibliography || 'unassigned'}</kbd> to copy bibliography entries or
+          <kbd>${sc.citation || 'unassigned'}</kbd> to copy citations. Dragging papers into a word processor drops the formatted
+          bibliography. Change the keys under Customize → Shortcuts.
+        </p>
+
+        <div class="cite-section">Auto-export (keep a .bib or CSL-JSON file up to date)</div>
+        ${desktop
+          ? html`
+              ${exports.length
+                ? html`<div class="cite-scroll">
+                    <table class="cite-table">
+                      <thead><tr><th scope="col">What</th><th scope="col">File</th><th scope="col">Last run</th><th scope="col">Actions</th></tr></thead>
+                      <tbody>
+                        ${exports.map(
+                          (a) => html`<tr>
+                            <td>${describeAutoExportScope(a.scope)} · ${EXPORT_FORMATS.find((f) => f.id === a.format)?.label ?? a.format} · ${a.trigger === 'change' ? 'on change' : 'on demand'}</td>
+                            <td class="cite-mono">${a.path}</td>
+                            <td>${a.lastError ? html`<span class="cite-missing">${a.lastError}</span>` : a.lastExportAt ? `${new Date(a.lastExportAt).toLocaleString()} (${a.lastCount ?? 0} items)` : 'Not yet'}</td>
+                            <td class="cite-actions-cell">
+                              <button class="aug-small-btn" data-ae-run="${a.id}">Export now</button>
+                              <button class="aug-small-btn" data-ae-del="${a.id}">Remove</button>
+                            </td>
+                          </tr>`
+                        )}
+                      </tbody>
+                    </table>
+                  </div>`
+                : html`<p class="cite-note">No auto-exports yet.</p>`}
+              <div class="cite-row">
+                <label>Export
+                  <select id="ae-scope">
+                    <option value="library" ${draft.scope === 'library' ? 'selected' : ''}>Whole library</option>
+                    ${ctx.smartCollections().map((c) => html`<option value="smart:${c.id}" ${draft.scope === `smart:${c.id}` ? 'selected' : ''}>Smart collection: ${c.name}</option>`)}
+                    ${ctx.tags().map((t) => html`<option value="tag:${t}" ${draft.scope === `tag:${t}` ? 'selected' : ''}>Tag: ${t}</option>`)}
+                  </select>
+                </label>
+                <label>as
+                  <select id="ae-format">
+                    ${EXPORT_FORMATS.map((f) => html`<option value="${f.id}" ${draft.format === f.id ? 'selected' : ''}>${f.label}</option>`)}
+                  </select>
+                </label>
+                <label>
+                  <select id="ae-trigger" aria-label="When to export">
+                    <option value="change" ${draft.trigger === 'change' ? 'selected' : ''}>whenever the library changes</option>
+                    <option value="manual" ${draft.trigger === 'manual' ? 'selected' : ''}>only when I click Export now</option>
+                  </select>
+                </label>
+              </div>
+              <div class="cite-row">
+                <label for="ae-path">File</label>
+                <input id="ae-path" type="text" class="cite-grow cite-mono" value="${draft.path}" spellcheck="false" />
+                <button class="aug-small-btn" id="ae-browse">Browse…</button>
+                <button class="aug-small-btn primary" id="ae-add">Add auto-export</button>
+              </div>
+            `
+          : html`<p class="cite-note">Auto-export writes files on your computer, so it is available in the desktop app.</p>`}
+
+        <div class="cite-section">Pull export and cite-as-you-write for editors</div>
+        ${desktop
+          ? html`<p class="cite-note">
+                While Folio runs, editors and scripts can fetch exports and citations from the local connector (127.0.0.1:23119). Each request
+                needs the connector token, sent as the <code>X-Folio-Token</code> header or a <code>token=</code> parameter. A
+                <code>/folio/cayw</code> request brings Folio to the front with a picker and returns the citation in the chosen format
+                (pandoc, latex, biblatex, natbib, typst, mmd or scannable-cite).
+              </p>
+              ${token
+                ? html`<pre class="cite-mono cite-scroll">${caywCurlExamples(token).join('\n')}</pre>
+                    <button class="aug-small-btn" id="cs-copy-curl">Copy examples</button>`
+                : html`<button class="aug-small-btn" id="cs-show-curl">Show examples with my token</button>`}`
+          : html`<p class="cite-note">The local connector runs in the desktop app.</p>`}
+        <div class="cite-actions">
+          <button class="aug-small-btn" id="cs-scan">Scan a manuscript (.aux, .tex or Markdown) for citations…</button>
+        </div>
+
+        <div class="cite-section">Journal abbreviations</div>
+        <p class="cite-note">
+          Your own list, one journal per line as <code>Full Journal Name = Abbrev. J. Name</code>. The linter offers these
+          abbreviations, and styles that use short journal titles print them. Folio does not ship a list.
+        </p>
+        <textarea id="cs-abbrev" class="cite-textarea cite-mono" spellcheck="false" aria-label="Journal abbreviation list">${abbrevText}</textarea>
+        ${abbrev.badLines.length ? html`<p class="cite-warn">Lines without “ = ”: ${abbrev.badLines.join(', ')}</p>` : ''}
+        <div class="cite-actions"><button class="aug-small-btn" id="cs-abbrev-save">Save list (${abbrev.entries.length} journals)</button></div>
+      `
+    );
+    wire();
+  };
+
+  const savePrefs = (next: CitePrefs, msg?: string) => {
+    prefs = next;
+    if (saveCitePrefs(prefs) && msg) say(msg);
+  };
+
+  const wire = () => {
+    const q = <T extends Element>(sel: string) => host.querySelector<T>(sel);
+    host.querySelectorAll<HTMLButtonElement>('[data-cs-default]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const key = b.dataset.csDefault!;
+        const quick = prefs.quickCopy === `style:${prefs.defaultStyle}` ? `style:${key}` : prefs.quickCopy;
+        savePrefs({ ...prefs, defaultStyle: key, quickCopy: quick }, 'Default style changed.');
+        paint();
+      })
+    );
+    host.querySelectorAll<HTMLButtonElement>('[data-cs-remove]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const key = b.dataset.csRemove!;
+        const deps = dependentsOf(lib?.styles ?? [], key);
+        void install('remove the style', async () => {
+          await removeStyle(key);
+          if (prefs.defaultStyle === key) savePrefs({ ...prefs, defaultStyle: 'folio-author-year' });
+          if (prefs.quickCopy === `style:${key}`) savePrefs({ ...prefs, quickCopy: `style:${prefs.defaultStyle}` });
+          say(deps.length ? `Removed. ${deps.length} dependent style(s) now need this parent again.` : 'Removed the style.');
+        });
+      })
+    );
+    q('#cs-get-more')?.addEventListener('click', () => void openExternal(ZOTERO_STYLE_REPOSITORY));
+    const fileInput = q<HTMLInputElement>('#cs-style-file');
+    q('#cs-add-file')?.addEventListener('click', () => fileInput?.click());
+    fileInput?.addEventListener('change', () => {
+      const f = fileInput.files?.[0];
+      if (f) void f.text().then((xml) => installXml(xml, f.name));
+    });
+    q('#cs-paste-toggle')?.addEventListener('click', () => {
+      pasteOpen = !pasteOpen;
+      paint();
+      q<HTMLTextAreaElement>('#cs-paste')?.focus();
+    });
+    q('#cs-paste-go')?.addEventListener('click', () => {
+      const xml = q<HTMLTextAreaElement>('#cs-paste')?.value ?? '';
+      pasteOpen = false;
+      void installXml(xml, 'pasted XML');
+    });
+    q('#cs-url-go')?.addEventListener('click', () => {
+      const url = q<HTMLInputElement>('#cs-url')?.value.trim() ?? '';
+      if (!url) return say('Type a style id (such as apa) or a style link first.');
+      void install('download the style', async () => {
+        const xml = await fetchCslSource(url);
+        const out = await installStyleXml(xml, lib?.styles ?? []);
+        lastWarnings = out.warnings;
+        say(
+          `Installed ${out.installed.map((s) => `“${s.meta.title}”`).join(' and ')}${out.parentMissing ? `; its parent is missing: ${out.parentMissing}` : ''}.`
+        );
+      });
+    });
+    const locInput = q<HTMLInputElement>('#cs-locale-file');
+    q('#cs-add-locale')?.addEventListener('click', () => locInput?.click());
+    locInput?.addEventListener('change', () => {
+      const f = locInput.files?.[0];
+      if (f)
+        void f.text().then((xml) =>
+          install('install the locale', async () => {
+            say(`Installed the ${await installLocaleXml(xml)} locale.`);
+          })
+        );
+    });
+    q('#cs-locale-go')?.addEventListener('click', () => {
+      const code = q<HTMLInputElement>('#cs-locale-code')?.value.trim() ?? '';
+      const url = localeDownloadUrl(code);
+      if (!url) return say('Type a language code such as de-DE or fr-FR.');
+      void install('download the locale', async () => {
+        say(`Installed the ${await installLocaleXml(await fetchCslSource(url))} locale.`);
+      });
+    });
+    host.querySelectorAll<HTMLButtonElement>('[data-cs-rmloc]').forEach((b) =>
+      b.addEventListener('click', () => void install('remove the locale', () => removeLocale(b.dataset.csRmloc!)))
+    );
+    q<HTMLSelectElement>('#cs-qc')?.addEventListener('change', (e) => savePrefs({ ...prefs, quickCopy: (e.target as HTMLSelectElement).value }, 'Quick Copy format saved.'));
+    q<HTMLInputElement>('#cs-qc-html')?.addEventListener('change', (e) => savePrefs({ ...prefs, copyAsHtml: (e.target as HTMLInputElement).checked }));
+    q<HTMLSelectElement>('#cs-browser-style')?.addEventListener('change', (e) =>
+      savePrefs({ ...prefs, browserStyle: (e.target as HTMLSelectElement).value as BrowserStyleId }, 'Formatter saved.')
+    );
+    // Auto-export form.
+    const syncDraft = () => {
+      draft = {
+        scope: q<HTMLSelectElement>('#ae-scope')?.value ?? 'library',
+        format: (q<HTMLSelectElement>('#ae-format')?.value ?? 'bibtex') as ExportFormatId,
+        path: q<HTMLInputElement>('#ae-path')?.value.trim() ?? '',
+        trigger: q<HTMLSelectElement>('#ae-trigger')?.value === 'manual' ? 'manual' : 'change',
+      };
+    };
+    ['#ae-scope', '#ae-format', '#ae-trigger', '#ae-path'].forEach((s) => q(s)?.addEventListener('change', syncDraft));
+    q('#ae-browse')?.addEventListener('click', () => {
+      syncDraft();
+      const scope = scopeFromDraft();
+      const fmt = EXPORT_FORMATS.find((f) => f.id === draft.format)!;
+      void pickNativeSavePath({ title: `Auto-export ${fmt.label}`, defaultPath: suggestedExportFileName(scope ?? { kind: 'library' }, draft.format), extensions: [fmt.ext] }).then((p) => {
+        if (p) {
+          draft.path = p;
+          paint();
+        }
+      });
+    });
+    q('#ae-add')?.addEventListener('click', () => {
+      syncDraft();
+      const scope = scopeFromDraft();
+      if (!scope) return say('That smart collection no longer exists.');
+      const problem = autoExportPathProblem(draft.path, draft.format);
+      if (problem) return say(problem);
+      const ae: AutoExport = {
+        id: newId('ae'),
+        scope,
+        format: draft.format,
+        path: draft.path,
+        trigger: draft.trigger,
+        lastExportAt: null,
+        lastHash: null,
+        lastError: null,
+        lastCount: null,
+      };
+      if (!saveAutoExports([...loadAutoExports(), ae])) return;
+      draft.path = '';
+      void runAutoExport(ae, true).then((r) => {
+        if (!r.lastError) say(`Exported ${r.lastCount ?? 0} items to ${r.path}.`);
+        paint();
+      });
+    });
+    host.querySelectorAll<HTMLButtonElement>('[data-ae-run]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const ae = loadAutoExports().find((a) => a.id === b.dataset.aeRun);
+        if (ae) void runAutoExport(ae, true).then((r) => (r.lastError ? undefined : say(`Exported ${r.lastCount ?? 0} items to ${r.path}.`)));
+      })
+    );
+    host.querySelectorAll<HTMLButtonElement>('[data-ae-del]').forEach((b) =>
+      b.addEventListener('click', () => {
+        saveAutoExports(loadAutoExports().filter((a) => a.id !== b.dataset.aeDel));
+        say('Removed the auto-export (the file itself is kept).');
+        paint();
+      })
+    );
+    q('#cs-show-curl')?.addEventListener('click', () =>
+      void ctx.connectorToken().then((t) => {
+        token = t;
+        if (!t) say('Could not read the connector token.');
+        paint();
+      })
+    );
+    q('#cs-copy-curl')?.addEventListener('click', () => void copyTextReporting(caywCurlExamples(token ?? '').join('\n'), 'Copied the examples.', say));
+    q('#cs-scan')?.addEventListener('click', () => ctx.onScanManuscript());
+    q('#cs-abbrev-save')?.addEventListener('click', () => {
+      const text = q<HTMLTextAreaElement>('#cs-abbrev')?.value ?? '';
+      if (saveJournalAbbrevText(text)) say(`Saved ${parseAbbreviationList(text).entries.length} journal abbreviations.`);
+      paint();
+    });
+  };
+
+  unsubscribe?.();
+  unsubscribe = onAutoExportsChanged(() => {
+    if (host.isConnected) paint();
+    else {
+      unsubscribe?.();
+      unsubscribe = null;
+    }
+  });
+  paint();
+  void refresh();
+}

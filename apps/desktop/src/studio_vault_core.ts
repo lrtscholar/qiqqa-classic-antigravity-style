@@ -22,6 +22,8 @@ const DEVICE_LOCAL_KEYS = new Set<string>([
   'folio_journal_query_v1',
   // Holds a contact email and an OpenAlex API key: stays on this device, never in vault bundles.
   'folio_scholarly_api_v1',
+  // Auto-exports hold file paths on this computer.
+  'folio_auto_exports_v1',
 ]);
 
 export interface SuiteRegistryEntry {
@@ -47,6 +49,9 @@ export const SUITE_REGISTRY: SuiteRegistryEntry[] = [
   { key: 'folio_workbook_v8', label: 'Quick Sheet (.xlsx) workbook', group: 'Writing & Office' },
   { key: 'folio_review_workflow_v1', label: 'Systematic review: dual-screening votes, full-text decisions & extraction forms', group: 'Writing & Office' },
   { key: 'folio_submission_desk_v1', label: 'Submission Desk: milestones, writing log & compliance profiles', group: 'Writing & Office' },
+  { key: 'folio_cite_prefs_v1', label: 'Citation style, language and Quick Copy settings', group: 'Writing & Office' },
+  { key: 'folio_csl_styles_v1', label: 'Installed CSL citation styles and locales (browser build)', group: 'Writing & Office' },
+  { key: 'folio_journal_abbrev_v1', label: 'Journal abbreviation list', group: 'Writing & Office' },
   { key: 'folio_citation_refs_v1', label: 'Reference lists fetched from OpenAlex for citation maps', group: 'Discovery' },
   { key: 'folio_journal_alerts_v10', label: 'ABDC A*/A + Nature/Science local pool & watch lists', group: 'Discovery' },
   { key: 'folio_journal_alerts_v7', label: 'Journal pool from builds before v1.0 (read once to upgrade)', group: 'Discovery' },

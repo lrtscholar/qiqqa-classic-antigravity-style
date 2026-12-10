@@ -6,6 +6,7 @@
 //! exclusively into [`StudioEngine`], preserving a strict zero-UI core boundary.
 
 pub mod connector;
+pub mod connector_cite;
 mod engine_desktop_docs;
 mod engine_desktop_ink;
 mod engine_desktop_library;

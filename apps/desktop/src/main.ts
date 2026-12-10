@@ -82,6 +82,7 @@ import { flashProvenanceRect, installResearchBus, rebaselineResearchGraph } from
 import { renderApp } from './main_app_render';
 import { handleGlobalKeydown, rewriteCitekeyInMemory } from './main_shortcuts';
 import { installClipStackCapture } from './main_clip_stack';
+import { installCiteWiring } from './main_cite';
 import { renderWorkspace } from './main_workspace';
 import {
   applyNamedLayoutNow,
@@ -186,6 +187,7 @@ if (isPortalWindowMode()) {
 } else {
   window.addEventListener('keydown', handleGlobalKeydown);
   installClipStackCapture();
+  installCiteWiring();
 
   setupGlobalDragAndDrop();
   installSvgTextScaler();

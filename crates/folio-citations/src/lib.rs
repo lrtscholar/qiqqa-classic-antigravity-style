@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 mod bibtex;
+mod csl_engine;
 mod interchange;
 mod journal_feed;
 mod lint;
@@ -30,6 +31,7 @@ mod sources;
 mod styles;
 
 pub use bibtex::*;
+pub use csl_engine::*;
 pub use interchange::*;
 pub use journal_feed::*;
 pub use lint::*;

@@ -7,6 +7,7 @@ import { html, setHtml } from './html_util';
 import { openStudioModal } from './ui_modal';
 import { QIQQA_READING_STAGES } from './qiqqa_widgets_core';
 import {
+  assignStableCitekeys,
   expandKeyPattern,
   FILE_NAME_PRESETS,
   KEY_PATTERN_PRESETS,
@@ -205,12 +206,35 @@ export function openKeyPatternDialog(opts: {
   getExtra: (d: DocRecord) => DocExtraUserMeta;
   /** Keys in use by papers outside `docs` (citekeys must stay unique across the library). */
   otherKeys: string[];
-  onApply: (result: { doc: DocRecord; value: string }[], pattern: string) => void;
+  onApply: (result: { doc: DocRecord; value: string }[], pattern: string, pin?: boolean) => void;
+  /** Citekey mode: pins or unpins keys (pinned keys never change). */
+  onSetPinned?: (docs: DocRecord[], pinned: boolean) => void;
   initialPattern?: string;
 }) {
   const presets = opts.mode === 'citekey' ? KEY_PATTERN_PRESETS : FILE_NAME_PRESETS;
   let pattern = opts.initialPattern ?? presets[0].pattern;
+  let onlyMissing = false;
+  let pinAfter = false;
+  const isPinned = (d: DocRecord) => !!opts.getExtra(d).citekeyPinned;
   const preview = () => {
+    if (opts.mode === 'citekey') {
+      // Stable keys: pinned keys stay, new keys never take a key in use anywhere in the library.
+      const assigned = assignStableCitekeys(
+        opts.docs.map((doc) => {
+          const ex = opts.getExtra(doc);
+          return {
+            id: doc.id,
+            citekey: doc.citekey || '',
+            pinned: !!ex.citekeyPinned,
+            fields: { authors: doc.authors_display, year: doc.year, title: doc.title, venue: doc.venue, pages: ex.pages, volume: ex.volume, doi: doc.doi, citekey: doc.citekey },
+          };
+        }),
+        opts.otherKeys,
+        pattern,
+        { onlyMissing }
+      );
+      return opts.docs.map((doc, i) => ({ doc, value: assigned[i].to }));
+    }
     const used = new Set(opts.otherKeys.map((k) => k.toLowerCase()));
     return opts.docs.map((doc) => {
       const ex = opts.getExtra(doc);
@@ -219,7 +243,7 @@ export function openKeyPatternDialog(opts: {
         { authors: doc.authors_display, year: doc.year, title: doc.title, venue: doc.venue, pages: ex.pages, volume: ex.volume, doi: doc.doi, citekey: doc.citekey },
         { forFileName: opts.mode === 'filename' }
       );
-      const value = opts.mode === 'citekey' ? uniqueKey(raw, used) : uniqueKey(raw || 'untitled', used);
+      const value = uniqueKey(raw || 'untitled', used);
       return { doc, value };
     });
   };
@@ -250,13 +274,24 @@ export function openKeyPatternDialog(opts: {
                 ${rows.slice(0, 200).map(
                   (r) => html`<tr style="border-top:1px solid var(--q-verydark);">
                     <td style="padding:3px 6px;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${r.doc.title}">${r.doc.title}</td>
-                    ${opts.mode === 'citekey' ? html`<td style="padding:3px 6px;"><code>${r.doc.citekey}</code></td>` : ''}
+                    ${opts.mode === 'citekey' ? html`<td style="padding:3px 6px;"><code>${r.doc.citekey}</code>${isPinned(r.doc) ? html`<span class="cite-badge">pinned</span>` : ''}</td>` : ''}
                     <td style="padding:3px 6px;font-weight:700;"><code>${opts.mode === 'filename' ? `${r.value}.${r.doc.doc_kind.startsWith('epub') ? 'epub' : 'pdf'}` : r.value}</code></td>
                   </tr>`
                 )}
               </tbody>
             </table>
           </div>
+          ${opts.mode === 'citekey'
+            ? html`<div class="cite-row cite-note">
+                <label><input type="checkbox" id="kp-only-missing" ${onlyMissing ? 'checked' : ''} /> Only papers without a key</label>
+                <label><input type="checkbox" id="kp-pin" ${pinAfter ? 'checked' : ''} /> Pin the new keys so they never change</label>
+                <span>${opts.docs.filter(isPinned).length} pinned key(s) are kept as they are.</span>
+                ${opts.onSetPinned
+                  ? html`<button class="aug-small-btn" id="kp-pin-now">Pin current keys</button>
+                      <button class="aug-small-btn" id="kp-unpin" ${opts.docs.some(isPinned) ? '' : 'disabled'}>Unpin</button>`
+                  : ''}
+              </div>`
+            : ''}
           <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:10px;">
             <button class="aug-small-btn" id="kp-cancel">Cancel</button>
             <button class="aug-small-btn primary" id="kp-apply" ${bad.length || changed === 0 ? 'disabled' : ''}>
@@ -285,10 +320,25 @@ export function openKeyPatternDialog(opts: {
         }
       });
       body.querySelector('#kp-cancel')?.addEventListener('click', () => handle.close());
+      body.querySelector<HTMLInputElement>('#kp-only-missing')?.addEventListener('change', (e) => {
+        onlyMissing = (e.target as HTMLInputElement).checked;
+        handle.rerender();
+      });
+      body.querySelector<HTMLInputElement>('#kp-pin')?.addEventListener('change', (e) => {
+        pinAfter = (e.target as HTMLInputElement).checked;
+      });
+      body.querySelector('#kp-pin-now')?.addEventListener('click', () => {
+        opts.onSetPinned?.(opts.docs.filter((d) => (d.citekey || '').trim()), true);
+        handle.rerender();
+      });
+      body.querySelector('#kp-unpin')?.addEventListener('click', () => {
+        opts.onSetPinned?.(opts.docs.filter(isPinned), false);
+        handle.rerender();
+      });
       body.querySelector('#kp-apply')?.addEventListener('click', () => {
         const result = preview();
         handle.close();
-        opts.onApply(opts.mode === 'citekey' ? result.filter((r) => r.value !== r.doc.citekey) : result, pattern);
+        opts.onApply(opts.mode === 'citekey' ? result.filter((r) => r.value !== r.doc.citekey) : result, pattern, pinAfter);
       });
     },
   });

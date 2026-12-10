@@ -11,6 +11,7 @@ import './styles/library_v2.css';
 import './styles/theme_skins.css';
 import './styles/inline_extracted.css';
 import './styles/journal_radar.css';
+import './styles/cite.css';
 import './styles/citation_intent.css';
 import { reportLocalStoreProblem } from './local_store';
 import { hydrateSuitesFromNativeVault, installSuiteAutosave } from './studio_vault';
