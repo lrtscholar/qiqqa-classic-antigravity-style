@@ -269,6 +269,9 @@ declare global {
       bootstraps: (string | null)[];
       catalogReads: string[];
       finishCatalog: (succeed?: boolean) => void;
+      holdBootstrap: () => void;
+      finishBootstrap: () => void;
+      bibliographyWrites: { title?: string; abstractText?: string }[];
       manuscriptTags: { libraryId: string; docIds: string[]; tag: string }[];
       watchIngested: () => void;
       finishSwitch: () => void;
@@ -277,9 +280,9 @@ declare global {
   }
 }
 
-async function mockNativeHydration(page: Page, large = false): Promise<void> {
+async function mockNativeHydration(page: Page, large = false, remoteCatalogDetails = false): Promise<void> {
   const pdf = Buffer.from(pdfWithText('The archive has two pages.The archived basaltmarker is on page two.')).toString('base64');
-  await page.addInitScript(({ pdf, large }) => {
+  await page.addInitScript(({ pdf, large, remoteCatalogDetails }) => {
     const library = (id: string, title: string) => ({ id, title, description: '', watch_folders: [], created_at_ms: 1 });
     const libraryA = library('library-a', 'Original library');
     const libraryB = library('library-b', 'New native library');
@@ -303,6 +306,8 @@ async function mockNativeHydration(page: Page, large = false): Promise<void> {
     const startupDocs = large ? [newest, ...Array.from({ length: 499 }, (_, i) =>
       summary('library-a', `first-native-${i}`, `Recent test paper ${i}`))] : [newest];
     const pendingCatalogReads: ((succeed: boolean) => void)[] = [];
+    let waitingForBootstrap: Promise<void> | undefined;
+    let resumeBootstrap: (() => void) | undefined;
     const newLibraryPaper = summary('library-b', 'new-library-paper', 'Paper in the new library');
     const events = new Map<string, (e: { payload: number }) => void>();
     const callbacks = new Map<number, (e: { payload: number }) => void>();
@@ -312,6 +317,12 @@ async function mockNativeHydration(page: Page, large = false): Promise<void> {
       bootstraps: [],
       catalogReads: [],
       finishCatalog: (succeed = true) => pendingCatalogReads.shift()?.(succeed),
+      holdBootstrap: () => { waitingForBootstrap = new Promise((resolve) => { resumeBootstrap = resolve; }); },
+      finishBootstrap: () => {
+        resumeBootstrap?.();
+        waitingForBootstrap = undefined;
+      },
+      bibliographyWrites: [],
       manuscriptTags: [],
       watchIngested: () => events.get('folio://watch-ingested')?.({ payload: 1 }),
       finishSwitch,
@@ -326,7 +337,10 @@ async function mockNativeHydration(page: Page, large = false): Promise<void> {
           callbacks.set(id, cb);
           return id;
         },
-        invoke: async (cmd: string, args: { event?: string; handler?: number; libraryId?: string; docIds?: string[]; title?: string; tag?: string }) => {
+        invoke: async (cmd: string, args: {
+          event?: string; handler?: number; libraryId?: string; docIds?: string[];
+          title?: string; tag?: string; abstractText?: string;
+        }) => {
           if (cmd === 'plugin:event|listen' && args.event && args.handler) {
             const callback = callbacks.get(args.handler);
             if (callback) events.set(args.event, callback);
@@ -340,6 +354,7 @@ async function mockNativeHydration(page: Page, large = false): Promise<void> {
           if (cmd === 'bootstrap_library_state') {
             controls.bootstraps.push(args.libraryId ?? null);
             if (args.libraryId === libraryB.id) await blockedSwitch;
+            if (waitingForBootstrap) await waitingForBootstrap;
             const target = args.libraryId === libraryB.id ? libraryB : libraryA;
             return {
               active_library_id: target.id, libraries: [...libraries],
@@ -350,10 +365,17 @@ async function mockNativeHydration(page: Page, large = false): Promise<void> {
           }
           if (cmd === 'read_library_catalog' && args.libraryId === libraryA.id) {
             controls.catalogReads.push(libraryA.id);
-            const rows = controls.archiveTrashed ? startupDocs : [...startupDocs, catalogArchive];
+            const current = remoteCatalogDetails
+              ? { document: { ...newest.document, abstract_text: 'Abstract updated by another device.' }, tags: [['remote-tag', 'manual', 1]] }
+              : newest;
+            const startup = [current, ...startupDocs.slice(1)];
+            const rows = controls.archiveTrashed ? startup : [...startup, catalogArchive];
             const succeed = await new Promise<boolean>((resolve) => pendingCatalogReads.push(resolve));
             if (!succeed) throw new Error('Mocked catalog read failure');
             return rows;
+          }
+          if (cmd === 'update_document_bibliographic_fields') {
+            controls.bibliographyWrites.push({ title: args.title, abstractText: args.abstractText });
           }
           if (cmd === 'get_library_model_state' && large) {
             return args.libraryId === libraryA.id ? {
@@ -380,7 +402,7 @@ async function mockNativeHydration(page: Page, large = false): Promise<void> {
         },
       },
     });
-  }, { pdf, large });
+  }, { pdf, large, remoteCatalogDetails });
 }
 
 async function createNativeTestLibrary(page: Page, title: string): Promise<void> {
@@ -574,5 +596,74 @@ test('desktop complete catalog ignores a former vault response after switching',
   await page.locator('#lc-quick-search').fill('');
   await expect(list).toContainText('Paper in the new library');
   await expect(list.locator('[data-cat-id]')).toHaveCount(1);
+  expect(pageErrors).toEqual([]);
+});
+
+test('desktop catalog keeps local edits and drafts while adopting unrelated native fields', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page, true, true);
+  await boot(page);
+  await runPaletteAction(page, 'Open Active Research Library');
+  await page.locator('#lc-listview [data-cat-id="current-native-paper"]').click();
+  await page.locator('[data-dm-tab="annotations"]').click();
+  const classicTag = page.getByRole('textbox', { name: 'Add a tag' });
+  await classicTag.fill('classic-tag');
+  await classicTag.press('Enter');
+  await expect(page.locator('[data-rm-tag="classic-tag"]')).toBeVisible();
+  await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
+  await page.locator('#lm-confirm-cancel').click();
+  const layout = page.locator('[data-zotero-layout]');
+  const row = layout.locator('[data-cat-id="current-native-paper"]');
+  const itemPane = layout.locator('#zl-item-pane');
+  const loading = page.getByText('Loading the rest of the library…');
+  const newTag = itemPane.getByRole('textbox', { name: 'New tag' });
+  const editTitle = async (title: string) => {
+    await itemPane.getByRole('button', { name: 'Edit item…' }).click();
+    const editor = page.locator('#lm-item-editor');
+    await editor.locator('[data-ed-field="title"]').fill(title);
+    await editor.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    await expect(row).toContainText(title);
+  };
+
+  await row.click();
+  await expect(loading).toBeVisible();
+  await editTitle('A title edited during the catalog read');
+  await newTag.fill('local-tag');
+  await newTag.press('Enter');
+  await expect(itemPane.getByRole('button', { name: 'Remove tag local-tag' })).toBeVisible();
+  await newTag.fill('draft-tag');
+  await newTag.evaluate((input: HTMLInputElement) => input.setSelectionRange(1, 4, 'backward'));
+
+  await page.evaluate(() => window.__folioHydrationTest.finishCatalog());
+  await expect(loading).toHaveCount(0);
+  await expect(row).toContainText('A title edited during the catalog read');
+  await expect(itemPane).toContainText('Abstract updated by another device.');
+  await expect(itemPane.getByRole('button', { name: 'Remove tag classic-tag' })).toBeVisible();
+  await expect(itemPane.getByRole('button', { name: 'Remove tag local-tag' })).toBeVisible();
+  await expect(itemPane.getByRole('button', { name: 'Remove tag remote-tag' })).toBeVisible();
+  await expect(newTag).toBeFocused();
+  await expect(newTag).toHaveValue('draft-tag');
+  expect(await newTag.evaluate((input: HTMLInputElement) => [
+    input.selectionStart, input.selectionEnd, input.selectionDirection,
+  ])).toEqual([1, 4, 'backward']);
+  await newTag.press('Enter');
+  await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.bibliographyWrites.at(-1))).toEqual({
+    title: 'A title edited during the catalog read', abstractText: 'Abstract updated by another device.',
+  });
+
+  await page.evaluate(() => {
+    window.__folioHydrationTest.holdBootstrap();
+    window.__folioHydrationTest.watchIngested();
+  });
+  await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.bootstraps)).toEqual([null, 'library-a']);
+  await editTitle('A title edited during bootstrap');
+  await page.evaluate(() => window.__folioHydrationTest.finishBootstrap());
+  await expect(loading).toBeVisible();
+  await expect(row).toContainText('A title edited during bootstrap');
+  await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.catalogReads)).toEqual(['library-a', 'library-a']);
+  await page.evaluate(() => window.__folioHydrationTest.finishCatalog());
+  await expect(loading).toHaveCount(0);
+  await expect(row).toContainText('A title edited during bootstrap');
+  await expect(itemPane).toContainText('Abstract updated by another device.');
   expect(pageErrors).toEqual([]);
 });

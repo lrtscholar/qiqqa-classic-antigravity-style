@@ -522,7 +522,7 @@ export function mountZoteroItemPane(container: HTMLElement, doc: DocRecord | nul
           html`<ul class="zl-ul">${doc.tags.map((t) => html`<li class="zl-chip-row"><span>${t}</span><button type="button" class="zl-x" data-zl-untag="${t}" aria-label="Remove tag ${t}">✕</button></li>`)}
             ${showAuto ? doc.auto_tags.map((t) => html`<li class="zl-chip-row zl-tag-auto"><span title="Automatic tag">${t}</span></li>`) : ''}</ul>
             ${doc.tags.length || (showAuto && doc.auto_tags.length) ? '' : html`<p class="zl-muted">No tags.</p>`}
-            <form class="zl-add-tag" id="zl-add-tag-form"><input type="text" id="zl-add-tag" aria-label="New tag" placeholder="New tag" /><button type="submit" class="zl-tb zl-tb-small">Add</button></form>`)}
+            <form class="zl-add-tag" id="zl-add-tag-form"><input type="text" id="zl-add-tag" data-catalog-doc="${doc.id}" aria-label="New tag" placeholder="New tag" /><button type="submit" class="zl-tb zl-tb-small">Add</button></form>`)}
         ${section('related', collapsed,
           related.length ? html`<ul class="zl-ul">${related.map((d) => html`<li class="zl-chip-row"><button type="button" class="q-hyperlink zl-link" data-zl-rel="${d.id}" title="${d.title}">${d.title.slice(0, 80)}</button><button type="button" class="zl-x" data-zl-unrel="${d.id}" aria-label="Unrelate ${d.title.slice(0, 40)}">✕</button></li>`)}</ul>` : html`<p class="zl-muted">No related items.</p>`,
           html`<button type="button" class="zl-tb zl-tb-small" id="zl-add-rel">Add related…</button>`)}

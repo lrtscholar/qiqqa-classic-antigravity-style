@@ -26,7 +26,7 @@ const native = () => isTauriRuntime() && state.usingNativeVaultDocs;
 let started = false;
 
 /** Called once at start-up and after every desktop hydrate: loads collections for the active library. */
-export async function syncLibraryModel(): Promise<void> {
+export async function syncLibraryModel(render = () => shell.renderWorkspace()): Promise<void> {
   const first = !started;
   if (first) {
     started = true;
@@ -41,8 +41,8 @@ export async function syncLibraryModel(): Promise<void> {
   const resumeCleanup = first && browserLibraryStatus() === 'ready';
   if (!resumeCleanup || (await cleanPurgedPapers())) await autoEmptyTrash();
   void weeklyRetractionCheck();
-  void syncAttachmentIndex();
-  shell.renderWorkspace();
+  void syncAttachmentIndex(render);
+  render();
 }
 
 // ------------------------------------------------------------------------------------- notes
