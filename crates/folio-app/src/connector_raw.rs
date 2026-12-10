@@ -15,6 +15,7 @@ pub struct RawCaptureReference {
     doi: String,
     abstract_text: String,
     citekey: Option<String>,
+    suggested_citekey: String,
     csl: Value,
     keywords: Vec<String>,
     tags: Vec<String>,
@@ -138,31 +139,55 @@ fn folded_title(title: &str) -> String {
     normalize_title(&decomposed)
 }
 
-/// First author in the same display strings accepted by the bibliography import.
+/// First recognized family name in the display styles accepted by the bibliography import.
 fn first_family_name(authors: &str) -> String {
-    let primary = authors
-        .split(';')
-        .map(str::trim)
-        .find(|a| !a.is_empty())
-        .unwrap_or("");
-    let before_list = if authors.contains(';') {
-        primary.to_owned()
-    } else {
-        primary
-            .split_whitespace()
-            .take_while(|word| !word.eq_ignore_ascii_case("and") && *word != "&")
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    let parts: Vec<_> = before_list
+    let authors = authors.trim();
+    if authors.contains(';') {
+        return authors
+            .split(';')
+            .map(fold_family_name)
+            .find(|name| !name.is_empty())
+            .unwrap_or_default();
+    }
+
+    let words: Vec<_> = authors.split_whitespace().collect();
+    let separators: Vec<_> = (1..words.len().saturating_sub(1))
+        .filter(|&i| words[i].eq_ignore_ascii_case("and") || words[i] == "&")
+        .collect();
+    if !separators.is_empty() {
+        let mut start = 0;
+        for end in separators.into_iter().chain(std::iter::once(words.len())) {
+            let name = fold_family_name(&words[start..end].join(" "));
+            if !name.is_empty() {
+                return name;
+            }
+            start = end + 1;
+        }
+        return String::new();
+    }
+
+    let parts: Vec<_> = authors
         .split(',')
         .map(str::trim)
         .filter(|p| !p.is_empty())
         .collect();
-    let family = if parts.len() > 1 && !parts.iter().all(|p| p.split_whitespace().count() >= 2) {
-        parts[0].to_string()
+    // A bare comma may separate natural names, as in “Ada Lovelace, Alan Turing”.
+    // Lists already split by semicolon, “and” or “&” never reapply this rule.
+    if parts.iter().all(|p| p.split_whitespace().count() >= 2) {
+        return parts
+            .into_iter()
+            .map(fold_family_name)
+            .find(|name| !name.is_empty())
+            .unwrap_or_default();
+    }
+    fold_family_name(authors)
+}
+
+fn fold_family_name(author: &str) -> String {
+    let family = if let Some((family, _)) = author.split_once(',') {
+        family.trim().to_owned()
     } else {
-        let words: Vec<_> = parts.first().unwrap_or(&"").split_whitespace().collect();
+        let words: Vec<_> = author.split_whitespace().collect();
         let mut start = words.len().saturating_sub(1);
         while start > 0
             && matches!(
@@ -194,6 +219,38 @@ fn first_family_name(authors: &str) -> String {
         .to_ascii_lowercase()
 }
 
+fn raw_citekey(requested: Option<String>, suggested: String, used: &HashSet<String>) -> String {
+    let valid = |key: &str| {
+        !key.is_empty()
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_:.-".contains(&b))
+    };
+    if let Some(key) = requested
+        && valid(&key)
+        && !used.contains(&key.to_ascii_lowercase())
+    {
+        return key;
+    }
+    let base = if valid(&suggested) {
+        suggested
+    } else {
+        "ref".into()
+    };
+    let mut candidate = base.clone();
+    let mut index = 0;
+    while used.contains(&candidate.to_ascii_lowercase()) {
+        let letter = char::from(b'a' + (index % 26) as u8);
+        candidate = if index < 26 {
+            format!("{base}{letter}")
+        } else {
+            format!("{base}{}{letter}", index / 26)
+        };
+        index += 1;
+    }
+    candidate
+}
+
 /// Writes the complete reference, import tags and their sync entries together.
 fn write_raw_reference(
     engine: &mut StudioEngine,
@@ -208,26 +265,7 @@ fn write_raw_reference(
         .into_iter()
         .map(|key| key.to_lowercase())
         .collect();
-    let citekey = reference
-        .citekey
-        .filter(|key| {
-            !key.is_empty()
-                && key
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_:.-".contains(&b))
-                && !used.contains(&key.to_lowercase())
-        })
-        .unwrap_or_else(|| {
-            folio_citations::generate_jabref_citekey(
-                &folio_citations::ScholarlyReference {
-                    title: reference.title.clone(),
-                    authors: reference.authors,
-                    year: reference.year,
-                    ..Default::default()
-                },
-                &used,
-            )
-        });
+    let citekey = raw_citekey(reference.citekey, reference.suggested_citekey, &used);
     let bib = folio_citations::csl_to_bibtex(&reference.csl, &citekey, &reference.keywords);
     let mut doc = folio_ingest::create_vanilla_reference(
         &engine.store,
@@ -261,4 +299,57 @@ fn write_raw_reference(
     // A search-index error must not turn a committed native reference into a failed capture.
     let _ = engine.index_document_for_search(&doc, &doc.abstract_text);
     Ok(doc)
+}
+
+#[cfg(test)]
+mod normalization_tests {
+    use super::*;
+
+    #[test]
+    fn first_family_matches_the_bibliography_display_rules() {
+        for (authors, family) in [
+            (
+                "García Márquez, Gabriel José; Su, Jingyong",
+                "garciamarquez",
+            ),
+            ("García Márquez, Gabriel; Su, Jingyong", "garciamarquez"),
+            (
+                "García Márquez, Gabriel José AND Su, Jingyong",
+                "garciamarquez",
+            ),
+            (
+                "García Márquez, Gabriel José & Su, Jingyong",
+                "garciamarquez",
+            ),
+            ("García Márquez, Gabriel", "garciamarquez"),
+            ("Márquez, Albert", "marquez"),
+            ("Gabriel van der Berg", "vanderberg"),
+            ("Ada Lovelace, Alan Turing", "lovelace"),
+            ("李白; Smith, Ada", "smith"),
+            ("李白", ""),
+            (" ; ", ""),
+        ] {
+            assert_eq!(first_family_name(authors), family, "{authors}");
+        }
+    }
+
+    #[test]
+    fn citekey_suggestions_remain_ascii_and_probe_every_suffix() {
+        let base = "cafe2002";
+        let mut used = HashSet::from([base.to_owned(), format!("{base}1a")]);
+        used.extend(('a'..='z').map(|suffix| format!("{base}{suffix}")));
+        assert_eq!(
+            raw_citekey(Some("Étude".into()), "Cafe2002".into(), &used),
+            "Cafe20021b"
+        );
+        assert_eq!(
+            raw_citekey(Some("CAFE2002Z".into()), "Cafe2002".into(), &used),
+            "Cafe20021b"
+        );
+        assert_eq!(raw_citekey(None, "Étude".into(), &used), "ref");
+        assert_eq!(
+            raw_citekey(Some("preferred".into()), "Cafe2002".into(), &used),
+            "preferred"
+        );
+    }
 }
