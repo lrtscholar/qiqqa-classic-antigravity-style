@@ -15,6 +15,7 @@ import {
   type AdvGroup,
 } from '../../src/adv_search_core';
 import {
+  allowsFullTextFallback,
   foldForSearch,
   hitsByDoc,
   queryTerms,
@@ -120,6 +121,16 @@ test('full-text queries for the index require every word and survive stray synta
   assert.equal(toFullTextIndexQuery('-only'), '');
 });
 
+test('only plain words and phrases can expand a metadata query to page text', () => {
+  for (const query of ['soil carbon', '"title: the AND operator"', 'non-linear effects', 'café "soil carbon"']) {
+    assert.equal(allowsFullTextFallback(query), true, query);
+  }
+  for (const query of ['title:"soil carbon"', 'all:"soil carbon"', 'creator:kim soil', 'year:[2019 TO 2024]',
+    'soil -carbon', 'soil !carbon', 'soil NOT carbon', 'soil OR carbon', 'soil && carbon', '+soil', 'soil~0.5', '"soil carbon"~2', 'soil*', '(soil OR carbon)']) {
+    assert.equal(allowsFullTextFallback(query), false, query);
+  }
+});
+
 test('index hits become one entry per paper with page and snippet, skipping vector-only hits', () => {
   const hits = hitsByDoc([
     { chunk_id: 'a:p3', doc_id: 'a', title: 'A', location: 'page:3', snippet_html: 'the <b>carbon</b> &amp; flux', score: 2 },
@@ -182,7 +193,8 @@ test('compiler writes the query language when it can, and agrees with the filter
     [newGroup('all', [cond('title', 'contains', 'carbon')]), 'title:"carbon"'],
     [newGroup('all', [cond('tag', 'contains', 'ml'), cond('title', 'not_contains', 'water')]), '+tag:"ml" -title:"water"'],
     [newGroup('any', [cond('creator', 'contains', 'smith'), cond('creator', 'contains', 'doe')]), 'author:"smith" OR author:"doe"'],
-    [newGroup('all', [cond('year', 'after', '2016'), cond('any', 'contains', 'soil carbon')]), '+year:{2016 TO 9999} +"soil carbon"'],
+    [newGroup('all', [cond('any', 'contains', 'soil carbon')]), 'all:"soil carbon"'],
+    [newGroup('all', [cond('year', 'after', '2016'), cond('any', 'contains', 'soil carbon')]), '+year:{2016 TO 9999} +all:"soil carbon"'],
     [newGroup('all', [cond('year', 'before', '2020'), cond('year', 'is_not', '2018')]), '+year:{0 TO 2020} -year:2018'],
   ];
   for (const [g, q] of cases) {

@@ -6,6 +6,7 @@ import { ensureStyleSheet } from './style_sheets';
 import { isTauriRuntime, type DocRecord } from './bridge';
 import {
   QUICK_SEARCH_MODES,
+  allowsFullTextFallback,
   defaultFieldFor,
   loadQuickSearchPrefs,
   saveQuickSearchPrefs,
@@ -19,6 +20,7 @@ import {
   cancelFullTextSearch,
   fullTextResultFor,
   requestFullTextSearch,
+  type FullTextResult,
 } from './fulltext_search';
 import type { QuickSearchOptions } from './qiqqa_library_filters';
 
@@ -28,8 +30,10 @@ const STYLES = `
 .qs-status[hidden]{display:none;}
 .qs-ft{display:flex;align-items:baseline;gap:6px;margin-top:2px;font-size:11.5px;color:var(--q-muted);min-width:0;}
 .qs-ft-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}
-.qs-ft mark{background:var(--q-highlight,#fde68a);color:inherit;padding:0 1px;}
+.qs-ft mark{background:Mark;color:MarkText;padding:0 1px;}
 .qs-ft-open{flex:none;min-height:24px;}
+.zl-td-title .qs-ft{flex-wrap:wrap;}
+.zl-td-title .qs-ft-text{flex:1 1 8ch;}
 `;
 
 export function currentQuickSearchMode(): QuickSearchMode {
@@ -47,17 +51,17 @@ export function quickSearchModeSelectHtml(mode: QuickSearchMode): SafeHtml {
  * Filter options for the current mode and query. In Everything mode this also asks for full-text
  * matches (after a pause in typing) and calls `rerender` when they arrive.
  */
-export function quickSearchOptions(query: string, libraryId: string | undefined, rerender: () => void): QuickSearchOptions & { hits: Map<string, FullTextHit> | null } {
+export function quickSearchOptions(query: string, libraryId: string | undefined, rerender: () => void): QuickSearchOptions & { result: FullTextResult | null } {
   const mode = currentQuickSearchMode();
-  if (mode !== 'everything' || !query.trim()) {
-    if (!query.trim()) cancelFullTextSearch();
-    return { defaultField: defaultFieldFor(mode), hits: null };
+  if (mode !== 'everything' || !query.trim() || !allowsFullTextFallback(query)) {
+    cancelFullTextSearch();
+    return { defaultField: defaultFieldFor(mode), result: null };
   }
-  requestFullTextSearch(query, libraryId ?? '', rerender);
-  const res = fullTextResultFor(query);
-  const hits = res?.hits ?? new Map<string, FullTextHit>();
+  const id = libraryId ?? '';
+  requestFullTextSearch(query, id, rerender);
+  const result = fullTextResultFor(query, id);
   // Full-text matches rank below strong metadata matches but are always shown.
-  return { defaultField: 'all', extraScore: (d: DocRecord) => (hits.has(d.id) ? 20 : 0), hits };
+  return { defaultField: 'all', extraScore: (d: DocRecord) => (result?.hits.has(d.id) ? 20 : 0), result };
 }
 
 let typingTimer: ReturnType<typeof setTimeout> | null = null;
@@ -109,7 +113,9 @@ export function decorateFullTextRows(container: HTMLElement, hits: Map<string, F
   container.querySelectorAll<HTMLElement>('[data-cat-id]').forEach((row) => {
     const hit = hits.get(row.dataset.catId ?? '');
     if (!hit) return;
-    const host = row.tagName === 'TR' ? row.querySelector<HTMLElement>('.q-lib-td-title') ?? row.querySelector<HTMLElement>('td:nth-child(2)') : row.querySelector<HTMLElement>('.q-cat-center');
+    const host = row.tagName === 'TR'
+      ? row.querySelector<HTMLElement>('.q-lib-td-title, .zl-td-title') ?? row.querySelector<HTMLElement>('td:nth-child(2)')
+      : row.querySelector<HTMLElement>('.q-cat-center');
     if (!host || host.querySelector('.qs-ft')) return;
     const line = document.createElement('div');
     line.className = 'qs-ft';
@@ -133,19 +139,17 @@ export function decorateFullTextRows(container: HTMLElement, hits: Map<string, F
 
 /** The status line above the list in Everything mode (searching, errors, the browser limit). */
 export function mountQuickSearchStatus(
-  host: HTMLElement | null,
-  query: string,
+  host: HTMLElement,
+  res: FullTextResult,
   docs: DocRecord[],
   opts: { rerender: () => void; onToast: (msg: string) => void }
 ): void {
-  if (!host || currentQuickSearchMode() !== 'everything' || !query.trim()) return;
   ensureStyleSheet('quick-search', () => STYLES);
-  const res = fullTextResultFor(query);
   const line = document.createElement('div');
   line.className = 'qs-status';
   line.setAttribute('role', 'status');
   host.prepend(line);
-  if (!res || res.status === 'searching') {
+  if (res.status === 'searching') {
     line.textContent = 'Searching the full text…';
     return;
   }
@@ -154,7 +158,7 @@ export function mountQuickSearchStatus(
     return;
   }
   if (res.status === 'done') {
-    const n = res.hits.size;
+    const n = docs.reduce((count, d) => count + Number(res.hits.has(d.id)), 0);
     line.textContent = n ? `${n} paper${n === 1 ? '' : 's'} matched in their full text.` : 'No matches in the full text of your PDFs.';
     if (isTauriRuntime()) return;
   }

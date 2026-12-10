@@ -66,6 +66,14 @@ export function foldForSearch(s: string): string {
     .toLowerCase();
 }
 
+/** Whether a page-text lookup can preserve the meaning of a quick search. */
+export function allowsFullTextFallback(query: string): boolean {
+  // Quoted text is literal. Field qualifiers, ranges, negation and other query
+  // operators have metadata semantics the page index's words-and-phrases query cannot enforce.
+  const syntax = query.replace(/"[^"]*"/g, 'phrase');
+  return !/(?:^|\s)(?:[+!-]|[A-Za-z0-9_]+:|(?:AND|OR|NOT|&&|\|\|)(?=\s|$))|[()[\]{}~^*?]/.test(syntax);
+}
+
 /** Words and "quoted phrases" of a query, without field prefixes, operators or excluded terms. */
 export function queryTerms(query: string): { words: string[]; phrases: string[] } {
   const words: string[] = [];

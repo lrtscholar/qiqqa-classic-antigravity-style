@@ -1,21 +1,23 @@
-import { boot, expect, runPaletteAction, test } from './fixtures';
+import { audit, boot, expect, expectAccessible, runPaletteAction, test } from './fixtures';
 
-/** A one-page PDF whose text holds a DOI, built with correct cross-reference offsets. */
+/** Builds a PDF with cross-reference offsets, with '\f' separating pages of text. */
 function pdfWithText(text: string): number[] {
-  // One line per '\n'; PDF.js drops text that runs off the page, so keep lines short.
-  // The first line is set larger, as a title is; PDF.js drops text that runs off the page.
-  const lines = text
-    .split('\n')
-    .map((l, i) => `${i === 0 ? '/F1 16 Tf' : '/F1 11 Tf'} (${l}) Tj 0 -20 Td`)
-    .join(' ');
-  const stream = `BT 54 740 Td ${lines} ET`;
+  const pages = text.split('\f');
+  const pageRefs = pages.map((_, i) => `${4 + 2 * i} 0 R`).join(' ');
   const objs = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
-    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    `<< /Type /Pages /Kids [${pageRefs}] /Count ${pages.length} >>`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ];
+  for (const [i, content] of pages.entries()) {
+    // Keep lines short so PDF.js extracts all the text.
+    const lines = content.split('\n').map((l, j) => `${j === 0 ? '/F1 16 Tf' : '/F1 11 Tf'} (${l}) Tj 0 -20 Td`).join(' ');
+    const stream = `BT 54 740 Td ${lines} ET`;
+    objs.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + 2 * i} 0 R >>`,
+      `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    );
+  }
   let out = '%PDF-1.4\n';
   const offsets: number[] = [];
   objs.forEach((o, i) => {
@@ -162,5 +164,47 @@ test('the browser build says plainly when an import could not be saved', async (
     window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
   }, pdfWithText('Unsaved paper'));
   await expect(page.locator('#status-toast')).toContainText('NOT saved in this browser');
+  expect(pageErrors).toEqual([]);
+});
+
+test('Zotero-familiar Everything search indexes PDFs, opens the match and respects explicit fields', async ({ page, pageErrors }) => {
+  await boot(page);
+  await page.evaluate((b) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(b)], 'research_notes.pdf', { type: 'application/pdf' }));
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, pdfWithText('Research notes\fThe quartzsignal marker is in the PDF text.'));
+  await expect(page.locator('#status-toast')).toContainText('saved in this browser');
+  await runPaletteAction(page, 'Open Active Research Library');
+  await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
+  await page.locator('#lm-confirm-cancel').click();
+  const layout = page.locator('[data-zotero-layout]');
+  const search = layout.getByRole('searchbox', { name: 'Search the library' });
+  const grid = layout.getByRole('treegrid', { name: 'Items' });
+  await layout.getByRole('combobox', { name: 'Search mode' }).selectOption('everything');
+  await search.fill('quartzsignal');
+  await layout.getByRole('button', { name: 'Index PDF text (1)' }).click();
+  const hit = grid.locator('.zl-td-title .qs-ft');
+  await expect(hit).toContainText('Matched in full text (page 2)');
+  await expect(hit.locator('mark')).toHaveText('quartzsignal');
+  await expect(layout.locator('.qs-status')).toContainText('1 paper matched');
+  expectAccessible(await audit(page), 'Zotero-familiar full-text results');
+
+  await layout.getByRole('button', { name: 'Advanced', exact: true }).click();
+  const builder = page.getByRole('dialog', { name: 'Advanced search' });
+  await builder.getByRole('combobox', { name: 'Field', exact: true }).selectOption('title');
+  await builder.getByRole('combobox', { name: 'Operator' }).selectOption('contains');
+  await builder.locator('input[data-adv-value]').fill('quartzsignal');
+  await builder.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(search).toHaveValue('title:"quartzsignal"');
+  await expect(grid.locator('tbody [data-cat-id]')).toHaveCount(0);
+  await expect(layout.locator('.qs-status')).toHaveCount(0);
+  await search.fill('all:"quartzsignal"');
+  await expect(layout.locator('#lc-listview')).toContainText('No items match this view.');
+
+  await search.fill('"quartzsignal"');
+  await hit.getByRole('button', { name: 'Open at page 2' }).click();
+  await expect(page.locator('[data-pdf-text-layer="2"]')).toContainText('quartzsignal', { timeout: 15000 });
+  await expect(page.locator('#pr-page-input')).toHaveValue('2');
   expect(pageErrors).toEqual([]);
 });
