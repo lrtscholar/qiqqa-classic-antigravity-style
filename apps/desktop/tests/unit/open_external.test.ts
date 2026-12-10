@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { test } from 'node:test';
-import { externalHttpUrl, openExternal } from '../../src/open_external';
+import { externalHttpUrl, installExternalLinkHandler, openExternal } from '../../src/open_external';
 
 test('externalHttpUrl accepts only absolute http(s) addresses', () => {
   assert.equal(externalHttpUrl('https://doi.org/10.1/x'), 'https://doi.org/10.1/x');
@@ -23,6 +23,7 @@ test('externalHttpUrl accepts only absolute http(s) addresses', () => {
 
 type FakeWindow = {
   __TAURI_INTERNALS__?: { invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> };
+  location?: { origin: string };
   open?: (...args: unknown[]) => unknown;
 };
 
@@ -67,6 +68,65 @@ test('in the browser build openExternal opens a noopener tab', async () => {
     assert.equal(await openExternal('https://example.org/x', () => assert.fail('no report expected')), true);
   });
   assert.deepEqual(opened, [['https://example.org/x', '_blank', 'noopener,noreferrer']]);
+});
+
+test('click interception cancels credential-bearing links and keeps normal navigation', async (t) => {
+  const appOrigin = 'http://tauri.localhost';
+  class Link {
+    readonly href: string;
+    readonly rawHref: string;
+    readonly target = '';
+
+    constructor(rawHref: string) {
+      this.rawHref = rawHref;
+      this.href = new URL(rawHref, appOrigin).href;
+    }
+
+    closest() { return this; }
+    hasAttribute() { return false; }
+    getAttribute() { return this.rawHref; }
+  }
+
+  const previousElement = Object.getOwnPropertyDescriptor(globalThis, 'Element');
+  Object.defineProperty(globalThis, 'Element', { configurable: true, value: Link });
+  t.after(() => {
+    if (previousElement) Object.defineProperty(globalThis, 'Element', previousElement);
+    else Reflect.deleteProperty(globalThis, 'Element');
+  });
+  const warn = t.mock.method(console, 'warn', () => {});
+  const handlers = new Map<string, (event: MouseEvent) => void>();
+  const doc = { addEventListener: (type: string, handler: (event: MouseEvent) => void) => handlers.set(type, handler) };
+  installExternalLinkHandler(doc as unknown as Document);
+
+  const click = (type: 'click' | 'auxclick', button: 0 | 1, href: string) => {
+    const event = {
+      button,
+      target: new Link(href),
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+    };
+    handlers.get(type)!(event as unknown as MouseEvent);
+    return event.defaultPrevented;
+  };
+
+  const opened: unknown[] = [];
+  await withWindow({
+    location: { origin: appOrigin },
+    __TAURI_INTERNALS__: { invoke: async (cmd, args) => opened.push([cmd, args]) },
+  }, async () => {
+    assert.equal(click('click', 0, '/library'), false);
+    assert.equal(click('click', 0, `${appOrigin}/library`), false);
+    assert.equal(click('click', 0, 'https://user@example.org/'), true);
+    assert.equal(click('auxclick', 1, 'https://example.org/paper'), true);
+  });
+  assert.deepEqual(opened, [['plugin:opener|open_url', { url: 'https://example.org/paper' }]]);
+
+  await withWindow({}, async () => {
+    assert.equal(click('auxclick', 1, 'https://user@example.org/'), true);
+    assert.equal(click('click', 0, 'https://example.org/paper'), false);
+  });
+  assert.equal(warn.mock.callCount(), 2);
+  assert.match(String(warn.mock.calls[0].arguments[0]), /username or password/);
 });
 
 // window.open is allowed only for windows that show this app itself (browser-build fallbacks

@@ -20,22 +20,28 @@ export function setOpenExternalReporter(report: Reporter) {
   reporter = report;
 }
 
-/** Returns the URL when it is an absolute http(s) address, otherwise ''. */
-export function externalHttpUrl(url: string | null | undefined): string {
-  if (!url) return '';
+function parseExternalHttpUrl(url: string | null | undefined): URL | null {
+  if (!url) return null;
   const raw = String(url).trim();
   // Browsers ignore control characters and spaces inside a scheme ("ht\ttps:").
   const scheme = raw.replace(/[\u0000- ]/g, '').toLowerCase();
-  if (!/^https?:\/\/[^/]/.test(scheme)) return '';
+  if (!/^https?:\/\/[^/]/.test(scheme)) return null;
   try {
     const parsed = new URL(raw);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
-    // Addresses carrying a user name or password are refused: they are a common phishing disguise.
-    if (parsed.username || parsed.password) return '';
-    return parsed.href;
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed : null;
   } catch {
-    return '';
+    return null;
   }
+}
+
+function hasUrlCredentials(url: URL): boolean {
+  return Boolean(url.username || url.password);
+}
+
+/** Returns an absolute http(s) address without credentials, or ''. */
+export function externalHttpUrl(url: string | null | undefined): string {
+  const parsed = parseExternalHttpUrl(url);
+  return parsed && !hasUrlCredentials(parsed) ? parsed.href : '';
 }
 
 /**
@@ -45,7 +51,7 @@ export function externalHttpUrl(url: string | null | undefined): string {
 export async function openExternal(url: string | null | undefined, report: Reporter = reporter): Promise<boolean> {
   const href = externalHttpUrl(url);
   if (!href) {
-    report('Only http and https addresses can be opened in the browser.');
+    report('Only http and https addresses without a username or password can be opened in the browser.');
     return false;
   }
   if (isTauriRuntime()) {
@@ -67,13 +73,14 @@ export async function openExternal(url: string | null | undefined, report: Repor
 let linkHandlerInstalled = false;
 
 /**
+ * Refuses links with credentials in either build.
  * Under Tauri, routes clicks on http(s) links that would open a new window (target="_blank") or
  * leave the app (another origin) through openExternal: the webview ignores the first and the
  * second would replace the app. Links aimed at a named iframe are left alone. The browser build
  * keeps its normal behaviour.
  */
 export function installExternalLinkHandler(doc: Document = document) {
-  if (linkHandlerInstalled || !isTauriRuntime()) return;
+  if (linkHandlerInstalled) return;
   linkHandlerInstalled = true;
   // Plain, modifier (Ctrl/Shift/Meta) and middle clicks all route through openExternal, so the
   // webview never opens a second app window or silently drops the click.
@@ -81,7 +88,14 @@ export function installExternalLinkHandler(doc: Document = document) {
     if (event.defaultPrevented || (event.button !== 0 && event.button !== 1)) return;
     const target = event.target instanceof Element ? event.target : null;
     const anchor = target?.closest<HTMLAnchorElement>('a[href]');
-    if (!anchor || anchor.hasAttribute('download')) return;
+    if (!anchor) return;
+    const destination = parseExternalHttpUrl(anchor.href);
+    if (destination && hasUrlCredentials(destination)) {
+      event.preventDefault();
+      reporter('Links containing a username or password cannot be opened.');
+      return;
+    }
+    if (!isTauriRuntime() || anchor.hasAttribute('download')) return;
     const href = externalHttpUrl(anchor.getAttribute('href'));
     if (!href) return;
     const frame = anchor.target;
