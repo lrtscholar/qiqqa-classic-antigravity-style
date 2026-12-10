@@ -6,6 +6,7 @@ import { loadLocalJson, saveLocalJson } from './local_store';
 import { downloadBlobFile } from './home_pro_util';
 import { escapeHtml } from './html_util';
 import { parseBibliographyText, recordsToEndnoteXml, splitBibtexNames, type ParsedBibRecord } from './bib_formats';
+import { docToCslItem } from './csl_items_core';
 
 // ============================================================================
 // 4. Library Pro: Smart Collections, Batch Citekey Formatter, CSL-JSON/RIS/BibTeX
@@ -105,33 +106,9 @@ export function formatDocCitekeyByPattern(
   return candidate;
 }
 
-export function exportDocsAsCslJson(docs: DocRecord[]): string {
-  const items = docs.map((d) => ({
-    id: d.citekey || d.id,
-    type: 'article-journal',
-    title: d.title,
-    'container-title': d.venue || '',
-    DOI: d.doi || undefined,
-    page: String(d.page_or_spine_cnt || ''),
-    abstract: d.abstract_text || '',
-    issued: d.year ? { 'date-parts': [[d.year]] } : undefined,
-    author: (d.authors_display || '')
-      .split(/;| and /i)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((name) => {
-        if (name.includes(',')) {
-          const [family, given] = name.split(',').map((p) => p.trim());
-          return { family, given };
-        }
-        const parts = name.split(/\s+/);
-        return {
-          family: parts.slice(-1)[0] || name,
-          given: parts.slice(0, -1).join(' '),
-        };
-      }),
-  }));
-  return JSON.stringify(items, null, 2);
+/** CSL-JSON for the records, built from their item data (type, every creator role, full dates). */
+export function exportDocsAsCslJson(docs: DocRecord[], getExtra: (d: DocRecord) => DocExtraUserMeta | null = () => null): string {
+  return JSON.stringify(docs.map((d) => docToCslItem(d, getExtra(d))), null, 2);
 }
 
 export function exportDocsAsStaticHtmlPortfolio(
@@ -239,7 +216,7 @@ export function openUniversalBibExchangeModal(opts: {
     opts.onToast(`Exported self-contained interactive HTML portfolio (${opts.docs.length} papers)`);
   });
   wrap.querySelector('#ubx-exp-csl')?.addEventListener('click', () => {
-    downloadBlobFile('library_references.csl.json', exportDocsAsCslJson(opts.docs), 'application/json');
+    downloadBlobFile('library_references.csl.json', exportDocsAsCslJson(opts.docs, opts.getExtra), 'application/json');
     opts.onToast(`Exported ${opts.docs.length} references as CSL-JSON`);
   });
   wrap.querySelector('#ubx-exp-endnote')?.addEventListener('click', () => {

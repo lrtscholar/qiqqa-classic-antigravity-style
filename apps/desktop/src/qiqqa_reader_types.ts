@@ -30,6 +30,8 @@ export interface ReaderSidePanelState {
   outlineQuery: string;
   /** User outline entry being edited, if any. */
   editingOutlineId: string | null;
+  /** The last delete from the sidebar, for Undo (kept until the next delete or reader change). */
+  lastDeletion?: import('./reader_annot_core').AnnotationDeletion | null;
 }
 
 export interface PdfReaderTabState {

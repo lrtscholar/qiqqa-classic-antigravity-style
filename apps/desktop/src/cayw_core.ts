@@ -141,5 +141,24 @@ export function caywCurlExamples(token: string): string[] {
     `curl -s "http://127.0.0.1:23119/folio/cayw?format=biblatex&token=${t}"`,
     `curl -s -H "X-Folio-Token: ${t}" "http://127.0.0.1:23119/folio/export?format=bibtex" -o library.bib`,
     `curl -s -H "X-Folio-Token: ${t}" "http://127.0.0.1:23119/folio/export?format=csljson&collection=Thesis" -o thesis.json`,
+    `curl -s -H "X-Folio-Token: ${t}" "http://127.0.0.1:23119/folio/export?format=biblatex&collection=Thesis&subcollections=1" -o thesis.bib`,
   ];
+}
+
+/**
+ * How long the picker stays open. The desktop gives up on the editor's request 120 seconds
+ * after the picker is shown (cmd_cite.rs CAYW_SHOWN_LIMIT); the picker closes a little earlier
+ * so the editor gets a clear answer instead of a timeout.
+ */
+export const CAYW_PICKER_MS = 115_000;
+
+/**
+ * What to tell the user after a picker closes. `delivered` is whether the editor was still
+ * waiting for the answer; when it was not, the citation goes to the clipboard instead.
+ */
+export function caywOutcome(text: string, delivered: boolean, reason: 'done' | 'expired' = 'done'): { copy: boolean; message: string | null } {
+  if (!text) return { copy: false, message: reason === 'expired' ? 'The citation picker closed: your editor stops waiting after two minutes.' : null };
+  if (reason === 'expired') return { copy: true, message: 'The citation picker closed after two minutes; the citation was copied to the clipboard.' };
+  if (!delivered) return { copy: true, message: 'Your editor stopped waiting; the citation was copied to the clipboard.' };
+  return { copy: false, message: 'Sent the citation to your editor.' };
 }

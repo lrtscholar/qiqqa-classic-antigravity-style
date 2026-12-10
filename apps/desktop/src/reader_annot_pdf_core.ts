@@ -6,7 +6,7 @@
 // Coordinates: Folio stores page fractions of the displayed page (origin top-left, after the
 // page's /Rotate, inside its CropBox). normToUser/userToNorm mirror annot_export.rs.
 
-import type { DocExtraUserMeta, NormalizedPageRect, PdfBoxAnnotationItem, PdfHighlightItem, PdfInkStrokeItem, PdfMarkupStyle } from './qiqqa_doc_extra';
+import type { DocExtraUserMeta, NormalizedPageRect, PdfBoxAnnotationItem, PdfHighlightItem, PdfInkStrokeItem, PdfMarkupStyle, PdfSourceTag } from './qiqqa_doc_extra';
 import { collectReaderAnnotations, normHex, unionRect, type ReaderAnnot } from './reader_annot_core';
 
 export interface PageGeom {
@@ -307,6 +307,35 @@ export function planCount(plan: ImportPlan): number {
   return plan.items.reduce((n, it) => n + (it.mapped.kind === 'ink' ? it.mapped.strokes.length : 1), 0);
 }
 
+// ---------------------------------------------------------------------------
+// Imported originals: a signature of each mark as imported, so export and print leave untouched
+// originals to the PDF and replace edited ones.
+// ---------------------------------------------------------------------------
+
+/** 32-bit FNV-1a as hex (change detection only). */
+function fnv(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
+const rectSig = (r: NormalizedPageRect) => [r.left, r.top, r.width, r.height].map(r4);
+
+/** Signature of what a user can change on a mark (geometry, colour, style, text and tags). */
+export function highlightSig(h: PdfHighlightItem): string {
+  return fnv(JSON.stringify([h.page, (h.rects ?? []).map(rectSig), normHex(h.color), h.style ?? 'highlight', h.comment ?? '', h.tags ?? []]));
+}
+export function boxSig(b: PdfBoxAnnotationItem): string {
+  return fnv(JSON.stringify([b.page, rectSig(b), normHex(b.color), b.text ?? '', b.tags ?? [], b.calloutAnchor ?? null]));
+}
+export function inkSig(s: PdfInkStrokeItem): string {
+  return fnv(JSON.stringify([normHex(s.color), r4(s.width ?? 0), (s.points ?? []).map((p) => [r4(p.x), r4(p.y)])]));
+}
+
 /** Adds the planned annotations to the document data; ids come from `makeId`. Returns the count added. */
 export function applyPdfAnnotationImport(extra: DocExtraUserMeta, plan: ImportPlan, makeId: (prefix: string) => string): number {
   extra.highlights = extra.highlights ?? [];
@@ -315,20 +344,76 @@ export function applyPdfAnnotationImport(extra: DocExtraUserMeta, plan: ImportPl
   const keys = new Set(extra.importedPdfAnnots ?? []);
   let n = 0;
   for (const { key, mapped } of plan.items) {
+    // Annotations without an object id cannot be found in the file again, so they get no tag.
+    const tagged = !key.endsWith(':');
+    const tag = (sig: string, extraFields: Partial<PdfSourceTag> = {}): { pdfSource?: PdfSourceTag } => (tagged ? { pdfSource: { key, sig, ...extraFields } } : {});
     if (mapped.kind === 'highlight') {
-      extra.highlights.push({ id: makeId('hl'), ...mapped.item });
+      const h: PdfHighlightItem = { id: makeId('hl'), ...mapped.item };
+      extra.highlights.push({ ...h, ...tag(highlightSig(h)) });
       n++;
     } else if (mapped.kind === 'box') {
-      extra.boxAnnotations.push({ id: makeId('box'), ...mapped.item });
+      const b: PdfBoxAnnotationItem = { id: makeId('box'), ...mapped.item };
+      extra.boxAnnotations.push({ ...b, ...tag(boxSig(b)) });
       n++;
     } else {
-      extra.inkStrokes[mapped.page] = [...(extra.inkStrokes[mapped.page] ?? []), ...mapped.strokes];
+      const strokes = mapped.strokes.map((st) => ({ ...st, ...tag(inkSig(st), { n: mapped.strokes.length }) }));
+      extra.inkStrokes[mapped.page] = [...(extra.inkStrokes[mapped.page] ?? []), ...strokes];
       n += mapped.strokes.length;
     }
-    if (!key.endsWith(':')) keys.add(key);
+    if (tagged) keys.add(key);
   }
   extra.importedPdfAnnots = [...keys];
   return n;
+}
+
+/** The PDF.js object id in an import key (`3:12R` → `12R`). */
+export function refOfImportKey(key: string): string {
+  const i = key.indexOf(':');
+  return i >= 0 ? key.slice(i + 1) : '';
+}
+
+export interface ImportedOriginals {
+  /** Import keys whose marks are all unchanged: the PDF's own annotation stays as it is. */
+  untouched: Set<string>;
+  /** Import keys whose marks were edited, or whose ink strokes were partly deleted. */
+  edited: Set<string>;
+  /** Keys imported earlier whose marks are gone from Folio (deleted, or imported before tagging). */
+  gone: Set<string>;
+}
+
+/** Sorts the document's imported marks by whether the user changed them since the import. */
+export function importedOriginals(extra: DocExtraUserMeta): ImportedOriginals {
+  const groups = new Map<string, { changed: boolean; count: number; n: number }>();
+  const note = (tag: PdfSourceTag | undefined, sig: string) => {
+    if (!tag?.key) return;
+    const g = groups.get(tag.key) ?? { changed: false, count: 0, n: tag.n ?? 1 };
+    g.count++;
+    if (tag.sig !== sig) g.changed = true;
+    groups.set(tag.key, g);
+  };
+  for (const h of extra.highlights ?? []) if (!h.cfi) note(h.pdfSource, highlightSig(h));
+  for (const b of extra.boxAnnotations ?? []) note(b.pdfSource, boxSig(b));
+  for (const list of Object.values(extra.inkStrokes ?? {})) for (const st of list ?? []) note(st.pdfSource, inkSig(st));
+  const out: ImportedOriginals = { untouched: new Set(), edited: new Set(), gone: new Set() };
+  for (const [key, g] of groups) (g.changed || g.count < g.n ? out.edited : out.untouched).add(key);
+  for (const key of extra.importedPdfAnnots ?? []) if (!groups.has(key) && refOfImportKey(key)) out.gone.add(key);
+  return out;
+}
+
+/**
+ * The document data without the marks that came from the PDF itself, for drawing over a page
+ * the PDF viewer already renders with its own annotations (print with annotations). Edited
+ * imports are left out too: the page shows the PDF's version of them.
+ */
+export function withoutPdfOriginals(extra: DocExtraUserMeta): DocExtraUserMeta {
+  const ink: Record<number, PdfInkStrokeItem[]> = {};
+  for (const [page, list] of Object.entries(extra.inkStrokes ?? {})) ink[Number(page)] = (list ?? []).filter((s) => !s.pdfSource);
+  return {
+    ...extra,
+    highlights: (extra.highlights ?? []).filter((h) => !h.pdfSource),
+    boxAnnotations: (extra.boxAnnotations ?? []).filter((b) => !b.pdfSource),
+    inkStrokes: ink,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -364,30 +449,54 @@ function safeColor(c: string): string {
   return /^#[0-9a-f]{6}$/.test(normHex(c)) ? normHex(c) : '#ffd400';
 }
 
-/** Folio's annotations of a PDF as standard-annotation records (EPUB highlights are left out). */
-export function buildExportAnnotations(extra: DocExtraUserMeta, author: string): ExportAnnotation[] {
+/**
+ * Folio's annotations of a PDF as standard-annotation records (EPUB highlights are left out).
+ * Marks imported from the PDF and left unchanged are not written (the original is still in the
+ * file); edited ones are written and their original is listed in `removeRefs`, as are originals
+ * whose marks were deleted in Folio, so the copy has each annotation once.
+ */
+export function planAnnotatedExport(extra: DocExtraUserMeta, author: string): { records: ExportAnnotation[]; removeRefs: string[]; keptOriginals: number } {
+  const origin = importedOriginals(extra);
+  const untouched = (tag: PdfSourceTag | undefined) => !!tag && origin.untouched.has(tag.key);
   const out: ExportAnnotation[] = [];
   for (const a of collectReaderAnnotations(extra)) {
     const base = { page: a.page, kind: EXPORT_KIND[a.kind], color: safeColor(a.color), author, nm: `folio-${a.sourceId}`, ...(a.createdAt ? { modified: a.createdAt } : {}) };
     if (a.kind === 'ink') {
       const [, pageStr, idxStr] = a.key.split(':');
       const stroke = extra.inkStrokes?.[Number(pageStr)]?.[Number(idxStr)];
-      if (!stroke) continue;
+      if (!stroke || untouched(stroke.pdfSource)) continue;
       out.push({ ...base, rects: [], ink: [stroke.points], contents: '', lineWidth: Math.max(0.5, Math.min(12, (stroke.width ?? 2.6) * 0.75)) });
       continue;
     }
     if (a.kind === 'box' || a.kind === 'callout') {
       if (!a.bbox) continue;
+      if (untouched(extra.boxAnnotations?.find((b) => b.id === a.sourceId)?.pdfSource)) continue;
       const tags = a.tags.length ? `\n\n${a.tags.map((t) => `#${t}`).join(' ')}` : '';
       out.push({ ...base, rects: [a.bbox], ink: [], contents: `${a.text}${tags}`.trim(), lineWidth: 1.5 });
       continue;
     }
     const h = extra.highlights?.find((x) => x.id === a.sourceId);
-    if (!h || !h.rects.length) continue;
+    if (!h || !h.rects.length || untouched(h.pdfSource)) continue;
     const tags = a.tags.length ? `\n\n${a.tags.map((t) => `#${t}`).join(' ')}` : '';
     out.push({ ...base, rects: h.rects, ink: [], contents: `${a.comment}${tags}`.trim() });
   }
-  return out;
+  const removeRefs = [...origin.edited, ...origin.gone].map(refOfImportKey).filter(Boolean);
+  return { records: out, removeRefs: [...new Set(removeRefs)], keptOriginals: origin.untouched.size };
+}
+
+/** The records planAnnotatedExport writes (kept for callers that only need the records). */
+export function buildExportAnnotations(extra: DocExtraUserMeta, author: string): ExportAnnotation[] {
+  return planAnnotatedExport(extra, author).records;
+}
+
+/** The message after an annotated copy is saved. */
+export function exportReportText(r: { written: number; skipped: number; removed?: number }, keptOriginals: number, outputPath: string): string {
+  const parts = [
+    r.skipped ? `${r.skipped} skipped: page not in the file` : '',
+    keptOriginals ? `${keptOriginals} imported from this PDF and unchanged, so kept as they were` : '',
+    r.removed ? `${r.removed} original${r.removed === 1 ? '' : 's'} you edited or deleted in Folio replaced or removed` : '',
+  ].filter(Boolean);
+  return `Saved a copy with ${r.written} annotation${r.written === 1 ? '' : 's'} written to ${outputPath}${parts.length ? ` (${parts.join('; ')})` : ''}.`;
 }
 
 /** How many of each Folio kind a list of exports or imports holds (for reports and tests). */

@@ -14,6 +14,12 @@ export interface CaywPickerOpts {
   options?: CaywOptions;
   /** Called once: the picks, or null when the picker was closed without inserting. */
   onDone: (picks: CaywPick[] | null, text: string) => void;
+  /**
+   * Closes the picker after this long (the editor stops waiting). `onExpired` then gets the
+   * citation built so far (possibly empty) instead of `onDone`.
+   */
+  expiresInMs?: number;
+  onExpired?: (text: string) => void;
 }
 
 function pickFor(d: DocRecord): CaywPick {
@@ -39,11 +45,21 @@ export function openCaywPicker(opts: CaywPickerOpts): void {
   let active = 0;
   const picks: CaywPick[] = [];
   let finished = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
   const finish = (accepted: boolean) => {
     if (finished) return;
     finished = true;
+    if (timer !== null) clearTimeout(timer);
     const text = accepted ? formatCayw(picks, opts.format, opts.options) : '';
     opts.onDone(accepted && picks.length ? picks : null, text);
+  };
+  // Updates the preview and the Insert button without rebuilding the form, so focus stays in
+  // the locator, prefix or suffix field the user is editing (or tabbed to).
+  const refreshPreview = (body: HTMLElement) => {
+    const pre = body.querySelector<HTMLElement>('#cayw-preview');
+    if (pre) pre.textContent = formatCayw(picks, opts.format, opts.options) || 'Pick at least one paper.';
+    const ok = body.querySelector<HTMLButtonElement>('#cayw-ok');
+    if (ok) ok.disabled = picks.length === 0;
   };
 
   const paint = (body: HTMLElement, focus: 'search' | 'none' = 'search') => {
@@ -80,7 +96,7 @@ export function openCaywPicker(opts: CaywPickerOpts): void {
             </span>`
           )}
         </div>
-        <pre class="cite-mono" aria-live="polite">${preview || 'Pick at least one paper.'}</pre>
+        <pre class="cite-mono" id="cayw-preview" aria-live="polite">${preview || 'Pick at least one paper.'}</pre>
         <div class="cite-actions">
           <button class="aug-small-btn primary" id="cayw-ok" ${picks.length ? '' : 'disabled'}>Insert citation</button>
           <button class="aug-small-btn" id="cayw-cancel">Cancel</button>
@@ -127,7 +143,7 @@ export function openCaywPicker(opts: CaywPickerOpts): void {
         el.addEventListener('change', () => {
           const p = picks[Number(el.getAttribute(attr))];
           if (p) apply(p, el);
-          paint(body, 'none');
+          refreshPreview(body);
         })
       );
     bind('data-cayw-prefix', (p, el) => (p.prefix = el.value));
@@ -155,4 +171,14 @@ export function openCaywPicker(opts: CaywPickerOpts): void {
     render: (body) => paint(body),
     onClose: () => finish(false),
   });
+  if (opts.expiresInMs && opts.expiresInMs > 0) {
+    timer = setTimeout(() => {
+      if (finished) return;
+      finished = true;
+      timer = null;
+      const text = picks.length ? formatCayw(picks, opts.format, opts.options) : '';
+      handle.close();
+      opts.onExpired?.(text);
+    }, opts.expiresInMs);
+  }
 }

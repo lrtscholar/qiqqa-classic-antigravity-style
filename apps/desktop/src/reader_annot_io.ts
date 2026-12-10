@@ -2,14 +2,16 @@
 // save a copy of the PDF with Folio's annotations written as standard PDF annotations (desktop:
 // crates/folio-pdf annot_export.rs), and print the document with its annotations.
 import type * as pdfjsLib from 'pdfjs-dist';
-import { bytesToBase64, desktopStep, isTauriRuntime, pickNativeSavePath } from './bridge';
+import { bytesToBase64, desktopStep, isTauriRuntime, listenDesktopEvent, pickNativeSavePath } from './bridge';
 import { newId } from './new_id';
 import { renderPdfPageToCanvas } from './pdf_reader';
 import { paintAnnotationsOnCanvas } from './reader_annot_paint';
 import {
   applyPdfAnnotationImport,
-  buildExportAnnotations,
+  exportReportText,
+  planAnnotatedExport,
   planCount,
+  withoutPdfOriginals,
   planPdfAnnotationImport,
   type ImportPlan,
   type PdfJsAnnotLike,
@@ -95,30 +97,54 @@ export async function exportAnnotatedPdf(rv: ReaderSession): Promise<void> {
     ctx.onToast('The PDF is still loading; try again in a moment.');
     return;
   }
-  const records = buildExportAnnotations(extra, '');
-  if (!records.length) {
-    ctx.onToast('This document has no highlights, box notes or ink to write into a PDF yet.');
+  const { records, removeRefs, keptOriginals } = planAnnotatedExport(extra, '');
+  if (!records.length && !removeRefs.length) {
+    ctx.onToast(
+      keptOriginals
+        ? 'All annotations of this document came from the PDF unchanged, so the file already has them.'
+        : 'This document has no highlights, box notes or ink to write into a PDF yet.'
+    );
     return;
   }
   const outputPath = await pickNativeSavePath({ title: 'Save a copy of the PDF with annotations', defaultPath: `${fileStem(rv)} (annotated).pdf`, extensions: ['pdf'] });
   if (!outputPath) return;
+  if (exporting) {
+    ctx.onToast('Already saving an annotated copy; wait for it to finish.');
+    return;
+  }
+  exporting = true;
+  ctx.onToast('Reading the PDF…');
   let bytes: Uint8Array;
   try {
     bytes = await rv.loadedPdfProxy.getData();
   } catch (err) {
+    exporting = false;
     ctx.onToast(`Could not read the PDF to copy it (${err instanceof Error ? err.message : String(err)}).`);
     return;
   }
-  const res = await desktopStep<{ written: number; skipped: number }>(
+  // The desktop writes the copy on a worker and reports each stage.
+  const stageText: Record<string, string> = {
+    reading: 'Preparing the PDF…',
+    writing: `Writing ${records.length} annotation${records.length === 1 ? '' : 's'}…`,
+    saving: 'Saving the copy…',
+  };
+  const unlisten = await listenDesktopEvent<{ stage: string }>('folio://annotated-pdf-progress', (p) => {
+    const msg = stageText[p.stage];
+    if (msg) ctx.onToast(msg);
+  });
+  const res = await desktopStep<{ written: number; skipped: number; removed?: number }>(
     'export_annotated_pdf',
-    { pdfBase64: bytesToBase64(bytes), annotations: records, outputPath },
+    { pdfBase64: bytesToBase64(bytes), annotations: records, removeRefs, outputPath },
     'save the annotated PDF',
     ctx.onToast
   );
+  unlisten?.();
+  exporting = false;
   if (!res.ok) return;
-  const { written, skipped } = res.value;
-  ctx.onToast(`Saved a copy with ${written} annotation${written === 1 ? '' : 's'} to ${outputPath}${skipped ? ` (${skipped} skipped: page not in the file)` : ''}.`);
+  ctx.onToast(exportReportText(res.value, keptOriginals, outputPath));
 }
+
+let exporting = false;
 
 let printing = false;
 
@@ -139,6 +165,7 @@ export async function printWithAnnotations(rv: ReaderSession): Promise<void> {
   document.getElementById('rsp-print-root')?.remove();
   const root = document.createElement('div');
   root.id = 'rsp-print-root';
+  const overlay = withoutPdfOriginals(extra);
   try {
     for (let p = 1; p <= pdfDoc.numPages; p++) {
       if (p === 1 || p % 10 === 0) ctx.onToast(`Preparing page ${p} of ${pdfDoc.numPages} for printing…`);
@@ -146,7 +173,9 @@ export async function printWithAnnotations(rv: ReaderSession): Promise<void> {
       // About 150 dpi on paper; the device pixel ratio is applied by renderPdfPageToCanvas.
       await renderPdfPageToCanvas(pdfDoc, p, cv, { scale: 2 / (window.devicePixelRatio || 1) });
       const g = cv.getContext('2d');
-      if (g) paintAnnotationsOnCanvas(g, extra, p, cv.width, cv.height);
+      // The page already shows the PDF's own annotations, including the ones Folio imported;
+      // only Folio's own marks are drawn over it (an edited import prints as the PDF has it).
+      if (g) paintAnnotationsOnCanvas(g, overlay, p, cv.width, cv.height);
       const img = document.createElement('img');
       img.className = 'rsp-print-page';
       img.alt = `Page ${p}`;

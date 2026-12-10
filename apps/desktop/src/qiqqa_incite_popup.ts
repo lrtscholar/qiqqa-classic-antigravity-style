@@ -30,6 +30,8 @@ export function openPopupInCiteModal(
   let cslChoices: CslStyleChoice[] = [];
   let styleKey = '';
   let note = '';
+  /** The paper the CSL style failed on: the note offers to insert it with the built-in style. */
+  let fallbackDoc: DocRecord | null = null;
   void cslStyleChoices()
     .then((r) => {
       if (!r || !r.choices.length) return;
@@ -85,7 +87,7 @@ export function openPopupInCiteModal(
                 </select></label>`
               : ''}
           </div>
-          ${note ? `<div class="is-775ec20" role="status">${escapeHtml(note)}</div>` : ''}
+          ${note ? `<div class="is-775ec20" role="alert">${escapeHtml(note)}${fallbackDoc ? ` <button class="aug-small-btn" id="pop-inc-fallback">Insert with built-in ${escapeHtml(cslStyle.toUpperCase())}</button>` : ''}</div>` : ''}
           <div class="is-73427bc">
             ${hits
               .map(
@@ -105,9 +107,12 @@ export function openPopupInCiteModal(
       </div>
     `;
 
-    const commit = async (d: DocRecord | undefined) => {
+    const commit = async (d: DocRecord | undefined, builtin = false) => {
       if (!d) return;
-      if (styleKey) {
+      if (styleKey && !builtin) {
+        // On failure the popup stays open and says why, with a button to use the built-in style,
+        // so nothing is inserted in a style the user did not choose without them seeing it.
+        let problem = '';
         try {
           const r = await renderKeyClustersWithCsl([[d.citekey || d.id]], docs, getExtra, styleKey, false);
           const text = r.citations[0]?.text.trim();
@@ -116,10 +121,14 @@ export function openPopupInCiteModal(
             closePopup();
             return;
           }
-          note = 'The CSL style gave no citation for this paper; inserted with the built-in style.';
+          problem = 'The CSL style gave no citation for this paper.';
         } catch (e) {
-          note = `The CSL style could not render (${e instanceof Error ? e.message : String(e)}); inserted with the built-in style.`;
+          problem = `The CSL style could not render this paper (${e instanceof Error ? e.message : String(e)}).`;
         }
+        note = problem;
+        fallbackDoc = d;
+        if (backdrop.isConnected) renderModal();
+        return;
       }
       const formatted = formatClusterPreview(
         [
@@ -143,9 +152,17 @@ export function openPopupInCiteModal(
     };
 
     backdrop.querySelector('#pop-inc-close')?.addEventListener('click', closePopup);
+    backdrop.querySelector('#pop-inc-fallback')?.addEventListener('click', () => {
+      const d = fallbackDoc;
+      fallbackDoc = null;
+      note = '';
+      if (d) void commit(d, true);
+    });
     backdrop.querySelector<HTMLSelectElement>('#pop-inc-style')?.addEventListener('change', (e) => {
       styleKey = (e.target as HTMLSelectElement).value;
       sessionStyle = styleKey;
+      fallbackDoc = null;
+      note = '';
       savedCaret = null;
       renderModal();
     });

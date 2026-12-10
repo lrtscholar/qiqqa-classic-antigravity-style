@@ -14,6 +14,9 @@ use thiserror::Error;
 
 mod bibtex;
 mod csl_engine;
+mod csl_locale_en_us;
+mod csl_rich_text;
+mod csl_sources;
 mod feed_fetch;
 mod interchange;
 mod journal_feed;
@@ -33,6 +36,8 @@ mod styles;
 
 pub use bibtex::*;
 pub use csl_engine::*;
+pub use csl_locale_en_us::*;
+pub use csl_sources::*;
 pub use feed_fetch::*;
 pub use interchange::*;
 pub use journal_feed::*;

@@ -7,6 +7,7 @@ import { EXPORT_FORMATS } from './csl_style_core';
 export type AutoExportScope =
   | { kind: 'library' }
   | { kind: 'smart'; id: string; name: string }
+  | { kind: 'collection'; id: string; name: string; subcollections: boolean }
   | { kind: 'tag'; tag: string };
 
 export interface AutoExport {
@@ -47,6 +48,7 @@ export function autoExportPathProblem(path: string, format: ExportFormatId): str
 export function describeAutoExportScope(s: AutoExportScope): string {
   if (s.kind === 'library') return 'Whole library';
   if (s.kind === 'smart') return `Smart collection “${s.name}”`;
+  if (s.kind === 'collection') return `Collection “${s.name}”${s.subcollections ? ' and its subcollections' : ''}`;
   return `Tag “${s.tag}”`;
 }
 
@@ -55,6 +57,9 @@ function parseScope(v: unknown): AutoExportScope | null {
   if (!o) return null;
   if (o.kind === 'library') return { kind: 'library' };
   if (o.kind === 'smart' && typeof o.id === 'string' && o.id) return { kind: 'smart', id: o.id, name: typeof o.name === 'string' ? o.name : o.id };
+  if (o.kind === 'collection' && typeof o.id === 'string' && o.id) {
+    return { kind: 'collection', id: o.id, name: typeof o.name === 'string' ? o.name : o.id, subcollections: o.subcollections === true };
+  }
   if (o.kind === 'tag' && typeof o.tag === 'string' && o.tag.trim()) return { kind: 'tag', tag: o.tag.trim() };
   return null;
 }
@@ -113,7 +118,43 @@ export function withRunResult(ae: AutoExport, res: { ok: true; text: string; cou
 
 /** A default file name for a new export. */
 export function suggestedExportFileName(scope: AutoExportScope, format: ExportFormatId): string {
-  const base = scope.kind === 'library' ? 'library' : scope.kind === 'smart' ? scope.name : scope.tag;
+  const base = scope.kind === 'library' ? 'library' : scope.kind === 'smart' || scope.kind === 'collection' ? scope.name : scope.tag;
   const slug = base.normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'export';
   return `${slug}.${EXT_BY_FORMAT[format][0]}`;
+}
+
+/** A collection as the pull route and auto-export see it. */
+export interface CollectionRefTarget {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  deleted_at_ms: number | null;
+}
+
+/**
+ * Finds a live collection by id, by name (case-insensitive) or by path ("Thesis/Chapter 2").
+ * Returns null when nothing matches or a name matches several collections.
+ */
+export function findCollectionByRef<T extends CollectionRefTarget>(cols: T[], ref: string): T | null {
+  const live = cols.filter((c) => c.deleted_at_ms === null);
+  const want = ref.trim();
+  if (!want) return null;
+  const byId = live.find((c) => c.id === want);
+  if (byId) return byId;
+  const norm = (s: string) => s.trim().toLowerCase();
+  const byIdMap = new Map(live.map((c) => [c.id, c]));
+  const pathOf = (c: T): string => {
+    const parts = [c.name];
+    const seen = new Set([c.id]);
+    let p = c.parent_id ? byIdMap.get(c.parent_id) : undefined;
+    while (p && !seen.has(p.id)) {
+      seen.add(p.id);
+      parts.unshift(p.name);
+      p = p.parent_id ? byIdMap.get(p.parent_id) : undefined;
+    }
+    return parts.map(norm).join('/');
+  };
+  const target = norm(want);
+  const hits = target.includes('/') ? live.filter((c) => pathOf(c) === target.split('/').map(norm).join('/')) : live.filter((c) => norm(c.name) === target);
+  return hits.length === 1 ? hits[0] : null;
 }

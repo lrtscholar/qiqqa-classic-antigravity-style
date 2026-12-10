@@ -6,6 +6,11 @@ import type { DocExtraUserMeta } from '../../src/qiqqa_doc_extra.ts';
 import {
   applyPdfAnnotationImport,
   buildExportAnnotations,
+  importedOriginals,
+  planAnnotatedExport,
+  refOfImportKey,
+  withoutPdfOriginals,
+  exportReportText,
   countKinds,
   mapPdfAnnotation,
   normToUser,
@@ -141,8 +146,50 @@ test('round trip: the desktop exporter’s PDF re-imports with PDF.js to the sam
   near(box.bbox!.left, 0.1, 0.01);
   assert.equal(box.text, 'Note with ünïcode');
   assert.equal(list.find((a) => a.page === 2)!.kind, 'highlight', 'rotated page maps back to the same spot');
-  // Exporting the re-imported marks gives as many records again, one per PDF annotation.
-  assert.equal(buildExportAnnotations(ex, 'Folio').length, 7);
+  // Marks that came from this PDF and were not changed are not written again: the copy keeps
+  // the originals, so nothing is doubled (the same rule keeps them out of the print overlay).
+  const untouched = planAnnotatedExport(ex, 'Folio');
+  assert.equal(untouched.records.length, 0);
+  assert.deepEqual(untouched.removeRefs, []);
+  assert.equal(untouched.keptOriginals, 7);
+  assert.equal(collectReaderAnnotations(withoutPdfOriginals(ex)).length, 0);
+  assert.ok([...(ex.highlights ?? []), ...(ex.boxAnnotations ?? [])].every((x) => x.pdfSource && /^\d+:\d+R/.test(x.pdfSource.key)));
+  // Edit one highlight's comment and delete the box: the edited mark is written and replaces its
+  // original (by object ref); the deleted box's original is taken out.
+  const edited = ex.highlights![0];
+  edited.comment = 'changed';
+  const boxItem = ex.boxAnnotations![0];
+  ex.boxAnnotations = [];
+  const after = planAnnotatedExport(ex, 'Folio');
+  assert.equal(after.records.length, 1);
+  assert.equal(after.records[0].contents, 'changed');
+  assert.deepEqual(after.removeRefs.sort(), [refOfImportKey(edited.pdfSource!.key), refOfImportKey(boxItem.pdfSource!.key)].sort());
+  assert.equal(after.keptOriginals, 5);
+  // Print draws neither the untouched nor the edited import (the page shows the PDF's own).
+  assert.equal(withoutPdfOriginals(ex).highlights!.length, 0);
+  // Deleting one of an ink annotation's strokes counts as an edit of that annotation.
+  const inkPage = Number(Object.keys(ex.inkStrokes!).find((k) => ex.inkStrokes![Number(k)].length)!);
+  const inkKey = ex.inkStrokes![inkPage][0].pdfSource!.key;
+  assert.equal(importedOriginals(ex).untouched.has(inkKey), true);
+  ex.inkStrokes![inkPage][0] = { ...ex.inkStrokes![inkPage][0], color: '#ff0000' };
+  assert.equal(importedOriginals(ex).edited.has(inkKey), true);
   // Importing the same file again adds nothing.
   assert.equal(planCount(planPdfAnnotationImport(pages, ex, 'now')), 0);
+});
+
+test('annotated export report text names kept, replaced and skipped marks', () => {
+  assert.equal(exportReportText({ written: 2, skipped: 0 }, 0, '/x.pdf'), 'Saved a copy with 2 annotations written to /x.pdf.');
+  const t = exportReportText({ written: 1, skipped: 1, removed: 2 }, 3, '/y.pdf');
+  assert.match(t, /1 skipped: page not in the file/);
+  assert.match(t, /3 imported from this PDF and unchanged/);
+  assert.match(t, /2 originals you edited or deleted in Folio replaced or removed/);
+});
+
+test('legacy imports without a source tag: their originals are replaced, not doubled', () => {
+  const ex = emptyExtra();
+  ex.importedPdfAnnots = ['1:12R', '1:'];
+  ex.highlights = [{ id: 'old', page: 1, rects: [{ left: 0.1, top: 0.1, width: 0.2, height: 0.02 }], color: '#ffd400', semanticLabel: 'Imported', text: '', comment: '', tags: [], createdAt: '' }];
+  const plan = planAnnotatedExport(ex, '');
+  assert.equal(plan.records.length, 1);
+  assert.deepEqual(plan.removeRefs, ['12R']);
 });

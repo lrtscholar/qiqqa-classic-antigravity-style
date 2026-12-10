@@ -3,7 +3,7 @@
 // search and facet filters over it, annotation deep links, the "Add to note" Markdown, and the
 // user's own outline entries for PDFs that have none.
 
-import type { DocExtraUserMeta, NormalizedPageRect, UserOutlineEntry } from './qiqqa_doc_extra';
+import type { DocExtraUserMeta, NormalizedPageRect, PdfBoxAnnotationItem, PdfHighlightItem, PdfInkStrokeItem, UserOutlineEntry } from './qiqqa_doc_extra';
 
 export type ReaderAnnotKind = 'highlight' | 'underline' | 'strike' | 'squiggly' | 'box' | 'callout' | 'ink';
 
@@ -217,20 +217,72 @@ export function annotationsToNoteMarkdown(
 
 /** Removes annotations by key from the document's stored data. Returns how many were removed. */
 export function deleteAnnotationsByKey(extra: DocExtraUserMeta, keys: string[]): number {
+  return deleteAnnotationsWithUndo(extra, keys).count;
+}
+
+/** What a delete removed, with each item's former position, so it can be put back. */
+export interface AnnotationDeletion {
+  count: number;
+  /** The document the annotations were deleted from (set by the caller). */
+  docId?: string;
+  highlights: { index: number; item: PdfHighlightItem }[];
+  boxes: { index: number; item: PdfBoxAnnotationItem }[];
+  ink: { page: number; index: number; item: PdfInkStrokeItem }[];
+}
+
+/** Deletes annotations by key and returns what was removed (for Undo). */
+export function deleteAnnotationsWithUndo(extra: DocExtraUserMeta, keys: string[]): AnnotationDeletion {
   const want = new Set(keys);
-  let n = 0;
+  const del: AnnotationDeletion = { count: 0, highlights: [], boxes: [], ink: [] };
   const hl = extra.highlights ?? [];
+  hl.forEach((h, index) => {
+    if (want.has(`hl:${h.id}`)) del.highlights.push({ index, item: h });
+  });
   extra.highlights = hl.filter((h) => !want.has(`hl:${h.id}`));
-  n += hl.length - extra.highlights.length;
   const bx = extra.boxAnnotations ?? [];
+  bx.forEach((b, index) => {
+    if (want.has(`box:${b.id}`)) del.boxes.push({ index, item: b });
+  });
   extra.boxAnnotations = bx.filter((b) => !want.has(`box:${b.id}`));
-  n += bx.length - extra.boxAnnotations.length;
   for (const [pageKey, strokes] of Object.entries(extra.inkStrokes ?? {})) {
     const page = Number(pageKey);
-    const kept = strokes.filter((_, i) => !want.has(`ink:${page}:${i}`));
-    n += strokes.length - kept.length;
-    extra.inkStrokes![page] = kept;
+    strokes.forEach((item, index) => {
+      if (want.has(`ink:${page}:${index}`)) del.ink.push({ page, index, item });
+    });
+    extra.inkStrokes![page] = strokes.filter((_, i) => !want.has(`ink:${page}:${i}`));
   }
+  del.count = del.highlights.length + del.boxes.length + del.ink.length;
+  return del;
+}
+
+/**
+ * Puts deleted annotations back at their former places (marks added since stay; a highlight or
+ * box whose id is back already is not added twice). Returns how many were restored.
+ */
+export function undoAnnotationDeletion(extra: DocExtraUserMeta, del: AnnotationDeletion): number {
+  let n = 0;
+  const hl = [...(extra.highlights ?? [])];
+  for (const { index, item } of del.highlights) {
+    if (hl.some((h) => h.id === item.id)) continue;
+    hl.splice(Math.min(index, hl.length), 0, item);
+    n++;
+  }
+  extra.highlights = hl;
+  const bx = [...(extra.boxAnnotations ?? [])];
+  for (const { index, item } of del.boxes) {
+    if (bx.some((b) => b.id === item.id)) continue;
+    bx.splice(Math.min(index, bx.length), 0, item);
+    n++;
+  }
+  extra.boxAnnotations = bx;
+  const ink = { ...(extra.inkStrokes ?? {}) };
+  for (const { page, index, item } of del.ink) {
+    const list = [...(ink[page] ?? [])];
+    list.splice(Math.min(index, list.length), 0, item);
+    ink[page] = list;
+    n++;
+  }
+  extra.inkStrokes = ink;
   return n;
 }
 

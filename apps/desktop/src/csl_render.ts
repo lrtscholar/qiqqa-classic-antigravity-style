@@ -135,6 +135,16 @@ export async function renderCitations(job: RenderJob, styles: InstalledStyle[], 
   return cslEngineAvailable() ? renderWithCsl(job, styles, locales) : renderWithBuiltin(job, prefs);
 }
 
+/**
+ * Rendered pieces as HTML for the clipboard and drag-and-drop. Word processors paste without the
+ * app's stylesheet, so small caps get an inline font-variant (this markup is never put into the
+ * app's own DOM, so the CSP does not apply to it).
+ */
+export function clipboardHtml(pieces: RenderedPiece[]): string {
+  const markup = html`${pieces.map((p) => html`<div class="csl-entry">${rawHtml(p.html)}</div>`)}`.toString();
+  return markup.replace(/<span class="csl-sc">/g, '<span class="csl-sc" style="font-variant:small-caps">');
+}
+
 /** A standalone HTML document for saving a bibliography (renderer output is already escaped). */
 export function bibliographyHtmlDocument(title: string, pieces: RenderedPiece[], hangingIndent: boolean): string {
   const indent = hangingIndent ? 'padding-left:2em;text-indent:-2em;' : '';
