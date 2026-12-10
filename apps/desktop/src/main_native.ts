@@ -20,8 +20,9 @@ import { rebaselineResearchGraph } from './research_bus';
 import { importBibliographyFiles, isBibliographyFileName } from './library_import';
 import { syncLibraryModel } from './main_library_model';
 import { setupAttachmentListeners } from './main_attachments';
-import { applyStructuredCaptureTarget, setupConnectorReceiver } from './connector_receiver';
+import { applyStructuredCaptureTarget, setConnectorVisibleLibrary, setupConnectorReceiver } from './connector_receiver';
 import { normalizeProxyRules } from './connector_proxies';
+import { pushConnectorHints } from './connector_hints';
 
 // ============================================================================
 // Live SQLite / CAS Multi-Library Hydration & Background Daemon Subscriptions
@@ -38,6 +39,7 @@ export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?:
     state.libraries = boot.libraries;
   }
   state.activeLibraryId = boot.active_library_id;
+  pushConnectorHints(undefined, boot.active_library_id);
   state.notebooks =
     boot.notebooks && boot.notebooks.length > 0
       ? boot.notebooks
@@ -60,6 +62,7 @@ export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?:
   if (boot.documents && boot.documents.length > 0) {
     state.usingNativeVaultDocs = true;
     state.docs = boot.documents.map((entry) => mapNativeDocToRecord(entry.document, entry.tags));
+    setConnectorVisibleLibrary(boot.active_library_id);
     if (!state.docs.some((d) => d.id === state.selectedDocId)) {
       state.selectedDocId = state.docs[0].id;
     }
@@ -71,6 +74,7 @@ export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?:
     // Switching to a freshly created empty library
     state.usingNativeVaultDocs = true;
     state.docs = [];
+    setConnectorVisibleLibrary(boot.active_library_id);
     state.openTabDocIds = [];
   }
 
@@ -116,12 +120,12 @@ export async function setupNativeDaemonListeners() {
   if (!isTauriRuntime()) return;
   await setupConnectorReceiver();
   await setupAttachmentListeners();
-  await listenDesktopEvent<{ saved: number; doc_ids: string[]; pdfs_attached?: number; pdfs_refused?: number; target?: unknown }>('folio://capture-received', (cap) => {
+  await listenDesktopEvent<{ saved: number; doc_ids: string[]; pdfs_attached?: number; pdfs_refused?: number; libraryId?: string; target?: unknown }>('folio://capture-received', (cap) => {
     const pdfs = cap.pdfs_attached ? `, ${cap.pdfs_attached} with the PDF` : '';
     const refused = cap.pdfs_refused ? ` ${cap.pdfs_refused} PDF${cap.pdfs_refused === 1 ? ' was' : 's were'} not a usable PDF (often a sign-in page), so only the reference was saved.` : '';
     setToast(`The browser extension added ${cap.saved} reference${cap.saved === 1 ? '' : 's'}${pdfs}.${refused}`);
     void hydrateFromNativeDesktop(true);
-    lookupAfterImport(cap.doc_ids);
+    if (!cap.libraryId || cap.libraryId === state.activeLibraryId) lookupAfterImport(cap.doc_ids);
     applyStructuredCaptureTarget(cap.doc_ids, cap.target);
   });
   await listenDesktopEvent<number>('folio://watch-ingested', (count) => {

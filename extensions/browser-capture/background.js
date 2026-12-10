@@ -486,12 +486,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         });
       }
       if (msg.action === 'retarget' && msg.target) {
-        job = await mutateJob((j) => {
-          j.target = msg.target;
-        });
-        const r = await desktop('updateSession', { sessionID: job.sessionId, target: msg.target }).catch((e) => ({ status: 0, error: e.message }));
-        if (r.status !== 200 && r.status !== 400) return { error: r.error || `Folio Studio answered HTTP ${r.status}`, job };
+        const current = await loadJob();
+        if (!current) return { error: 'There is no browser save to update.' };
+        const r = await desktop('updateSession', { sessionID: current.sessionId, target: msg.target }).catch((e) => ({ status: 0, error: e.message }));
+        if (r.status !== 200 && r.status !== 400) return { error: r.error || r.json?.error || 'Folio Studio could not update the save (HTTP ' + r.status + ').', job: current };
         // 400 means nothing reached Folio yet: the new target goes with the first item.
+        job = await mutateJob((j) => {
+          if (j.sessionId === current.sessionId) j.target = msg.target;
+        });
       }
       if (job && job.status === 'running') {
         startWatchdog();

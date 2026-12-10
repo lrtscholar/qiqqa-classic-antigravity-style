@@ -172,16 +172,18 @@ fn attach_captured_pdf(
 pub struct Session {
     pub id: String,
     pub target: SessionTarget,
+    pub library_id: String,
     items: BTreeMap<String, SessionItem>,
     order: Vec<String>,
     touched_ms: i64,
 }
 
 impl Session {
-    fn new(id: &str, now: i64) -> Self {
+    fn new(id: &str, library_id: &str, now: i64) -> Self {
         Session {
             id: id.to_string(),
             target: SessionTarget::default(),
+            library_id: library_id.to_owned(),
             items: BTreeMap::new(),
             order: Vec::new(),
             touched_ms: now,
@@ -306,6 +308,7 @@ pub struct ConnectorHub {
     data_dir: PathBuf,
     sessions: HashMap<String, Session>,
     proxies: Vec<ProxyRule>,
+    active_library: Option<String>,
     /// The collection selected in the app's library (Zotero's "selected collection"): the
     /// default target of the extension's picker and of Zotero Connector saves.
     selected_collection: Option<String>,
@@ -328,6 +331,7 @@ impl ConnectorHub {
             data_dir: data_dir.to_path_buf(),
             sessions: HashMap::new(),
             proxies,
+            active_library: None,
             selected_collection: None,
             not_duplicate_ids: HashSet::new(),
         }
@@ -344,6 +348,17 @@ impl ConnectorHub {
             .map(|s| s.trim().chars().take(200).collect::<String>())
             .filter(|s| !s.is_empty());
         self.not_duplicate_ids = not_duplicate_ids.into_iter().take(100_000).collect();
+    }
+
+    pub fn set_active_library(&mut self, library_id: String) {
+        if self.active_library.as_deref() != Some(&library_id) {
+            self.active_library = Some(library_id);
+            self.set_library_hints(None, Vec::new());
+        }
+    }
+
+    fn active_library<'a>(&'a self, fallback: &'a str) -> &'a str {
+        self.active_library.as_deref().unwrap_or(fallback)
     }
 
     pub fn selected_collection_id(&self) -> Option<&str> {
@@ -376,11 +391,11 @@ impl ConnectorHub {
         }
     }
 
-    fn touch(&mut self, id: &str, now: i64) -> &mut Session {
+    fn touch(&mut self, id: &str, library_id: &str, now: i64) -> &mut Session {
         let s = self
             .sessions
             .entry(id.to_string())
-            .or_insert_with(|| Session::new(id, now));
+            .or_insert_with(|| Session::new(id, library_id, now));
         s.touched_ms = now;
         s
     }
@@ -415,11 +430,35 @@ impl ConnectorHub {
             let Some(item) = session.items.get_mut(&b.key) else {
                 continue;
             };
+            if item.status != ItemStatus::Pending {
+                continue;
+            }
             item.message = b.message.clone().map(|m| m.chars().take(300).collect());
-            match (b.status.as_str(), &b.doc_id) {
+            let valid_doc = match &b.doc_id {
+                Some(id)
+                    if engine.store().get_document(id)?.is_some_and(|d| {
+                        d.library_id == session.library_id && d.deleted_hlc.is_none()
+                    }) =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            };
+            if b.doc_id.is_some() && valid_doc.is_none() {
+                item.message = Some("the saved item is not in the session's library".into());
+            }
+            match (b.status.as_str(), valid_doc) {
                 ("saved", Some(doc)) => {
                     item.status = ItemStatus::Saved;
                     item.doc_id = Some(doc.clone());
+                    if let Err(e) = engine.move_connector_collection(
+                        &session.library_id,
+                        std::slice::from_ref(doc),
+                        None,
+                        session.target.collection_id.as_deref(),
+                    ) {
+                        item.message = Some(format!("Saved the item, but could not file it: {e}"));
+                    }
                 }
                 ("duplicate", Some(doc)) => {
                     item.status = ItemStatus::Duplicate;
@@ -575,10 +614,17 @@ impl ConnectorBackend for HubBackend<'_> {
     fn save_items(&mut self, payload: &Value) -> Result<Reply> {
         let Some(sid) = Self::session_id_of(payload) else {
             // No session: the original one-shot save (single page, Zotero Connector).
-            let res = {
-                let mut engine = self.engine.lock().map_err(|_| poisoned())?;
-                capture_browser_items(&mut engine, self.library_id, payload)?
-            };
+            let hub = self.hub.lock().map_err(|_| poisoned())?;
+            let library = hub.active_library(self.library_id);
+            let mut engine = self.engine.lock().map_err(|_| poisoned())?;
+            let target = hub.selected_collection.as_deref();
+            if !validate_capture_collection(&engine, library, target)? {
+                return Ok(no_capture_collection());
+            }
+            let res = capture_browser_items(&mut engine, library, payload)?;
+            engine.move_connector_collection(library, &res.doc_ids, None, target)?;
+            drop(engine);
+            drop(hub);
             if res.saved > 0 {
                 self.emit(
                     "folio://capture-received",
@@ -593,18 +639,35 @@ impl ConnectorBackend for HubBackend<'_> {
         let now = now_ms();
         let mut hub = self.hub.lock().map_err(|_| poisoned())?;
         hub.expire(now);
-        let selected = hub.selected_collection.clone();
-        let not_dups = hub.not_duplicate_ids.clone();
+        let active = hub.active_library(self.library_id).to_owned();
+        let library = hub
+            .session(&sid)
+            .map_or_else(|| active.clone(), |s| s.library_id.clone());
+        let mut not_dups = if active == library {
+            hub.not_duplicate_ids.clone()
+        } else {
+            HashSet::new()
+        };
+        let mut engine = self.engine.lock().map_err(|_| poisoned())?;
+        not_dups.extend(library_not_duplicates(&engine, &library)?);
         let is_new = !hub.sessions.contains_key(&sid);
-        let session = hub.touch(&sid, now);
-        if payload["target"].is_object() {
-            session.target = SessionTarget::from_json(&payload["target"]);
-        } else if is_new {
-            // A save without a target (the Zotero Connector) goes where Zotero would put it:
-            // the collection selected in the app.
-            session.target.collection_id = selected;
+        let target = if let Some(session) = hub.session(&sid) {
+            session.target.clone()
+        } else if payload["target"].is_object() {
+            SessionTarget::from_json(&payload["target"])
+        } else {
+            SessionTarget {
+                collection_id: hub.selected_collection.clone(),
+                ..Default::default()
+            }
+        };
+        if is_new
+            && !validate_capture_collection(&engine, &library, target.collection_id.as_deref())?
+        {
+            return Ok(no_capture_collection());
         }
-        let target = session.target.clone();
+        let session = hub.touch(&sid, &library, now);
+        session.target = target.clone();
         let page_url = payload["uri"].as_str().unwrap_or("").to_string();
         let items = payload["items"].as_array().cloned().unwrap_or_default();
 
@@ -663,9 +726,8 @@ impl ConnectorBackend for HubBackend<'_> {
                     }));
                 }
             } else {
-                let mut engine = self.engine.lock().map_err(|_| poisoned())?;
                 if rows.is_none() {
-                    rows = Some(engine.store().list_identity_rows(self.library_id)?);
+                    rows = Some(engine.store().list_identity_rows(&library)?);
                 }
                 let Some(rows) = rows.as_mut() else {
                     continue;
@@ -677,15 +739,21 @@ impl ConnectorBackend for HubBackend<'_> {
                     entry.has_file = Some(doc_has_file(&engine, &doc)?);
                     entry.doc_id = Some(doc);
                 } else {
-                    let res = capture_browser_items(
-                        &mut engine,
-                        self.library_id,
-                        &json!({ "items": [item] }),
-                    )?;
+                    let res =
+                        capture_browser_items(&mut engine, &library, &json!({ "items": [item] }))?;
                     if let Some(doc) = res.doc_ids.first() {
                         entry.status = ItemStatus::Saved;
                         entry.doc_id = Some(doc.clone());
                         saved_ids.push(doc.clone());
+                        if let Err(e) = engine.move_connector_collection(
+                            &library,
+                            std::slice::from_ref(doc),
+                            None,
+                            target.collection_id.as_deref(),
+                        ) {
+                            entry.message =
+                                Some(format!("Saved the item, but could not file it: {e}"));
+                        }
                         rows.push((doc.clone(), Some(doi.to_string()), title.clone(), year));
                         if res.pdfs_attached > 0 {
                             entry.pdf = PdfStatus::Attached;
@@ -702,12 +770,13 @@ impl ConnectorBackend for HubBackend<'_> {
             replies.push(serde_json::to_value(&entry).unwrap_or_default());
             session.put(entry);
         }
+        drop(engine);
         drop(hub);
 
         if !raw_out.is_empty() {
             self.emit(
                 "folio://connector-items",
-                json!({ "sessionId": sid, "target": target, "items": raw_out }),
+                json!({ "sessionId": sid, "libraryId": library, "target": target, "items": raw_out }),
             );
         }
         if !saved_ids.is_empty() {
@@ -719,6 +788,7 @@ impl ConnectorBackend for HubBackend<'_> {
                     "pdfs_attached": pdfs_attached,
                     "pdfs_refused": pdfs_refused,
                     "sessionId": sid,
+                    "libraryId": library,
                     "target": target,
                 }),
             );
@@ -814,39 +884,7 @@ impl ConnectorBackend for HubBackend<'_> {
     }
 
     fn update_session(&mut self, body: &Value) -> Result<Reply> {
-        let Some(sid) = Self::session_id_of(body) else {
-            return Ok(Reply::error("400 Bad Request", "SESSION_NOT_FOUND"));
-        };
-        let mut hub = self.hub.lock().map_err(|_| poisoned())?;
-        let Some(session) = hub.sessions.get_mut(&sid) else {
-            return Ok(Reply::error("400 Bad Request", "SESSION_NOT_FOUND"));
-        };
-        session.touched_ms = now_ms();
-        // Folio sends {target:{tags, readingStage, note, collectionId}}; the Zotero Connector
-        // sends tags and note at the top level, with target naming one of its own collections.
-        let target = if body["target"].is_object() {
-            SessionTarget::from_json(&body["target"])
-        } else {
-            let mut t = SessionTarget::from_json(body);
-            // Zotero names a target "L1" (the library) or "C<collection id>".
-            t.collection_id = match body["target"].as_str() {
-                Some(z) if z.starts_with('C') && z.len() > 1 => {
-                    Some(z[1..].chars().take(200).collect())
-                }
-                Some(z) if z.starts_with('L') => None,
-                _ => session.target.collection_id.clone(),
-            };
-            t.reading_stage = session.target.reading_stage.clone();
-            t
-        };
-        let previous = std::mem::replace(&mut session.target, target.clone());
-        let doc_ids = session.saved_doc_ids();
-        drop(hub);
-        self.emit(
-            "folio://connector-session-updated",
-            json!({ "sessionId": sid, "previous": previous, "target": target, "docIds": doc_ids }),
-        );
-        Ok(Reply::ok(json!({ "sessionID": sid, "target": target })))
+        self.update_session_target(body)
     }
 
     fn session_progress(&mut self, body: &Value) -> Result<Reply> {
@@ -859,16 +897,17 @@ impl ConnectorBackend for HubBackend<'_> {
 
     fn check_existing(&mut self, body: &Value) -> Result<Reply> {
         let items = body["items"].as_array().cloned().unwrap_or_default();
-        let not_dups = self
-            .hub
-            .lock()
-            .map_err(|_| poisoned())?
-            .not_duplicate_ids
-            .clone();
-        let rows = {
-            let engine = self.engine.lock().map_err(|_| poisoned())?;
-            engine.store().list_identity_rows(self.library_id)?
-        };
+        let hub = self.hub.lock().map_err(|_| poisoned())?;
+        let active = hub.active_library(self.library_id);
+        let library = Self::session_id_of(body)
+            .and_then(|id| hub.session(&id))
+            .map_or(active, |s| s.library_id.as_str());
+        let engine = self.engine.lock().map_err(|_| poisoned())?;
+        let mut not_dups = library_not_duplicates(&engine, library)?;
+        if library == active {
+            not_dups.extend(hub.not_duplicate_ids.iter().cloned());
+        }
+        let rows = engine.store().list_identity_rows(library)?;
         let mut existing = Vec::new();
         for item in items.iter().take(MAX_CHECK_ITEMS) {
             let Some(key) = item_key(item) else { continue };
@@ -897,24 +936,21 @@ impl ConnectorBackend for HubBackend<'_> {
 
     fn save_snapshot(&mut self, body: &Value) -> Result<Reply> {
         // The record a save session made for this item, when the extension names one.
-        let hint = match (Self::session_id_of(body), body["itemKey"].as_str()) {
-            (Some(sid), Some(key)) => {
-                let hub = self.hub.lock().map_err(|_| poisoned())?;
-                hub.session(&sid)
-                    .and_then(|s| s.items().into_iter().find(|i| i.key == key))
-                    .and_then(|i| i.doc_id.clone())
-            }
-            _ => None,
-        };
+        let hub = self.hub.lock().map_err(|_| poisoned())?;
+        let sid = Self::session_id_of(body);
+        let session = sid.as_deref().and_then(|id| hub.session(id));
+        let library = session.map_or(hub.active_library(self.library_id), |s| {
+            s.library_id.as_str()
+        });
+        let hint = session.and_then(|s| {
+            let key = body["itemKey"].as_str()?;
+            s.items.get(key).and_then(|i| i.doc_id.clone())
+        });
         let (reply, event) = {
             let mut engine = self.engine.lock().map_err(|_| poisoned())?;
-            crate::connector_snapshot::save_snapshot_request(
-                &mut engine,
-                self.library_id,
-                body,
-                hint,
-            )?
+            crate::connector_snapshot::save_snapshot_request(&mut engine, library, body, hint)?
         };
+        drop(hub);
         if let Some(ev) = event {
             self.emit("folio://snapshot-saved", ev);
         }
@@ -937,6 +973,7 @@ pub use proxies::ProxyRule;
 #[path = "connector_hub_collections.rs"]
 mod collections;
 pub use collections::{CollectionRow, collection_tree};
+use collections::{library_not_duplicates, no_capture_collection, validate_capture_collection};
 
 #[cfg(test)]
 #[path = "connector_hub_tests.rs"]

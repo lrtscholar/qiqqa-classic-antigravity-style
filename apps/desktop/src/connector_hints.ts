@@ -8,22 +8,31 @@ import { notDuplicateIds, onLibraryMarksChange } from './library_marks';
 
 let last = '';
 let selected: string | null = null;
+let activeLibraryId: string | undefined;
+let pending = Promise.resolve();
 
 /**
  * Sends the hints when they differ from what was sent last (desktop app only). Without an
  * argument the last selected collection is kept (after a change to the "not duplicates" list).
  */
-export function pushConnectorHints(selectedCollectionId?: string | null): void {
+export function pushConnectorHints(selectedCollectionId?: string | null, libraryId?: string): void {
+  if (libraryId && libraryId !== activeLibraryId) {
+    activeLibraryId = libraryId;
+    selected = null;
+  }
   if (selectedCollectionId !== undefined) selected = selectedCollectionId;
   const current = selected;
   if (!isTauriRuntime()) return;
   const notDuplicateDocIds = [...notDuplicateIds()].sort();
-  const sig = `${current ?? ''}#${notDuplicateDocIds.join(',')}`;
+  const sig = `${activeLibraryId ?? ''}#${current ?? ''}#${notDuplicateDocIds.join(',')}`;
   if (sig === last) return;
   last = sig;
   // A background hint: when it fails the extension's picker starts at My library and the
   // duplicate check matches titles as before, which the user can still change in the popup.
-  void invokeDesktop('connector_set_library_hints', { selectedCollectionId: current, notDuplicateDocIds });
+  const hints = { libraryId: activeLibraryId, selectedCollectionId: current, notDuplicateDocIds };
+  pending = pending.then(async () => {
+    await invokeDesktop('connector_set_library_hints', hints);
+  });
 }
 
 // A change to the marks (here, from the vault or from a sync) is sent at once.

@@ -101,10 +101,17 @@ fn post_pdf(env: &Env, meta: Value, bytes: &[u8]) -> (u16, Value, Vec<ConnectorE
 fn raw_items_wait_for_the_app_and_a_pdf_waits_for_its_record() {
     let env = env();
     let ris = "TY  - JOUR\nTI  - Dynamic capabilities\nER  - \n";
+    let collection = env
+        .engine
+        .lock()
+        .unwrap()
+        .create_collection(&env.lib, None, "Captured sources")
+        .unwrap()
+        .id;
     let body = json!({
         "sessionID": "job-1",
         "uri": "https://search.example.edu/results",
-        "target": {"tags": ["batch", " batch ", "EBSCO"], "readingStage": "Unread", "note": "From my search", "collectionId": "c-9"},
+        "target": {"tags": ["batch", " batch ", "EBSCO"], "readingStage": "Unread", "note": "From my search", "collectionId": collection},
         "items": [{"key": "a1", "title": "Dynamic capabilities", "raw": {"format": "ris", "text": ris}, "sourceUrl": "https://x.example/a1"}],
     });
     let (code, json, events) = post_json(&env, "/connector/saveItems", body.clone());
@@ -117,7 +124,7 @@ fn raw_items_wait_for_the_app_and_a_pdf_waits_for_its_record() {
         events[0].payload["target"]["tags"],
         json!(["batch", "EBSCO"])
     );
-    assert_eq!(events[0].payload["target"]["collectionId"], "c-9");
+    assert_eq!(events[0].payload["target"]["collectionId"], collection);
 
     // Sent again (the extension resumed after a restart): no second event, same status.
     let (_, again, events) = post_json(&env, "/connector/saveItems", body);
@@ -338,10 +345,16 @@ fn update_session_retargets_saved_items_and_reports_the_old_target() {
     assert_eq!(ev.payload["previous"]["tags"], json!(["old"]));
     assert_eq!(ev.payload["docIds"].as_array().unwrap().len(), 1);
     // Zotero shape: comma-separated tags at the top level keep the stage.
+    let col = env
+        .engine
+        .lock()
+        .unwrap()
+        .create_collection(&env.lib, None, "Folder")
+        .unwrap();
     let (_, json, _) = post_json(
         &env,
         "/connector/updateSession",
-        json!({"sessionID": "u", "target": "C3", "tags": "x, y"}),
+        json!({"sessionID": "u", "target": format!("C{}", col.id), "tags": "x, y"}),
     );
     assert_eq!(json["target"]["tags"], json!(["x", "y"]));
     assert_eq!(json["target"]["readingStage"], "Reading");
@@ -533,51 +546,247 @@ fn collections_endpoint_lists_the_tree_and_the_selected_collection() {
 #[test]
 fn zotero_saves_default_to_the_selected_collection_and_retarget_by_zotero_id() {
     let env = env();
+    let (old, new) = {
+        let mut e = env.engine.lock().unwrap();
+        let old = e.create_collection(&env.lib, None, "Topic A").unwrap();
+        let new = e.create_collection(&env.lib, None, "Topic B").unwrap();
+        (old.id, new.id)
+    };
     env.hub
         .lock()
         .unwrap()
-        .set_library_hints(Some("col-1".into()), vec![]);
-    let (_, _, events) = post_json(
+        .set_library_hints(Some(old.clone()), vec![]);
+    let (code, body, events) = post_json(
         &env,
         "/connector/saveItems",
         json!({"sessionID": "zc", "items": [{"id": "z1", "title": "A paper saved by Zotero"}]}),
     );
-    let ev = events
-        .iter()
-        .find(|e| e.name == "folio://capture-received")
-        .unwrap();
-    assert_eq!(ev.payload["target"]["collectionId"], "col-1");
-    // A Folio save names its own target (here: the library).
-    let (_, _, events) = post_json(
-        &env,
-        "/connector/saveItems",
-        json!({"sessionID": "fc", "target": {"tags": []}, "items": [{"key": "f1", "title": "A paper saved by Folio"}]}),
-    );
-    let ev = events
-        .iter()
-        .find(|e| e.name == "folio://capture-received")
-        .unwrap();
-    assert!(ev.payload["target"]["collectionId"].is_null());
-    // Zotero retargets with "C<id>"; Folio with {target:{collectionId}}.
-    let (_, json, events) = post_json(
+    assert_eq!(code, 201);
+    let doc_id = body["items"][0]["docId"].as_str().unwrap().to_string();
+    assert_eq!(events[0].payload["target"]["collectionId"], old);
+    let memberships = || {
+        env.engine
+            .lock()
+            .unwrap()
+            .store()
+            .list_collection_memberships(&env.lib)
+            .unwrap()
+    };
+    assert_eq!(memberships(), vec![(old.clone(), doc_id.clone())]);
+
+    // A log failure must leave both the prior placement and the target available to retry.
+    let op_log = {
+        let engine = env.engine.lock().unwrap();
+        engine.ops.ext_log_path(engine.clock.device_id())
+    };
+    let backup = op_log.with_extension("bak");
+    std::fs::rename(&op_log, &backup).unwrap();
+    std::fs::create_dir(&op_log).unwrap();
+    let (code, _, events) = post_json(
         &env,
         "/connector/updateSession",
-        json!({"sessionID": "zc", "target": "Ccol-2", "tags": "x"}),
+        json!({"sessionID": "zc", "target": {"collectionId": new}}),
     );
-    assert_eq!(json["target"]["collectionId"], "col-2");
-    assert_eq!(events[0].payload["previous"]["collectionId"], "col-1");
-    let (_, json, _) = post_json(
+    assert_eq!(code, 409);
+    assert!(events.is_empty());
+    assert_eq!(memberships(), vec![(old.clone(), doc_id.clone())]);
+    assert_eq!(
+        env.hub
+            .lock()
+            .unwrap()
+            .session("zc")
+            .unwrap()
+            .target
+            .collection_id
+            .as_deref(),
+        Some(old.as_str())
+    );
+    std::fs::remove_dir(&op_log).unwrap();
+    std::fs::rename(&backup, &op_log).unwrap();
+
+    let (code, body, events) = post_json(
+        &env,
+        "/connector/updateSession",
+        json!({"sessionID": "zc", "target": format!("C{new}"), "tags": "x"}),
+    );
+    assert_eq!(code, 200);
+    assert_eq!(body["target"]["collectionId"], new);
+    assert_eq!(events[0].payload["previous"]["collectionId"], old);
+    assert_eq!(memberships(), vec![(new.clone(), doc_id.clone())]);
+
+    // A stale destination leaves the committed target and both membership sets alone.
+    env.engine.lock().unwrap().trash_collection(&old).unwrap();
+    let (code, _, events) = post_json(
+        &env,
+        "/connector/updateSession",
+        json!({"sessionID": "zc", "target": {"collectionId": old}}),
+    );
+    assert_eq!(code, 409);
+    assert!(events.is_empty());
+    assert_eq!(memberships(), vec![(new, doc_id)]);
+
+    let (code, body, _) = post_json(
         &env,
         "/connector/updateSession",
         json!({"sessionID": "zc", "target": "L1"}),
     );
-    assert!(json["target"]["collectionId"].is_null());
-    let (_, json, _) = post_json(
+    assert_eq!(code, 200);
+    assert!(body["target"]["collectionId"].is_null());
+    assert!(memberships().is_empty());
+}
+
+#[test]
+fn capture_uses_the_active_library_and_keeps_an_existing_batch_there_after_a_switch() {
+    let env = env();
+    let (working, active_col, default_col) = {
+        let mut e = env.engine.lock().unwrap();
+        let working = e.create_library("A second library", "").unwrap().id;
+        let active_col = e.create_collection(&working, None, "Reading").unwrap().id;
+        let default_col = e
+            .create_collection(&env.lib, None, "Default folder")
+            .unwrap()
+            .id;
+        (working, active_col, default_col)
+    };
+    {
+        let mut hub = env.hub.lock().unwrap();
+        hub.set_active_library(working.clone());
+        hub.set_library_hints(Some(active_col.clone()), vec![]);
+    }
+    let (code, collections) = get_json(&env, "/connector/collections");
+    assert_eq!(code, 200);
+    assert_eq!(collections["selectedId"], active_col);
+    assert_eq!(collections["collections"].as_array().unwrap().len(), 1);
+
+    let (code, initial, _) = post_json(
+        &env,
+        "/connector/saveItems",
+        json!({"sessionID": "active-batch", "items": [{"key": "p", "title": "First paper", "DOI": "10.1000/active"}]}),
+    );
+    assert_eq!(code, 201);
+    let first = initial["items"][0]["docId"].as_str().unwrap().to_string();
+    env.hub.lock().unwrap().set_active_library(env.lib.clone());
+    let check = |session: Value| {
+        post_json(
+            &env,
+            "/connector/checkExisting",
+            json!({
+                "sessionID": session, "items": [{"key": "x", "doi": "10.1000/active"}]
+            }),
+        )
+        .1["existing"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!(check(Value::Null), 0);
+    assert_eq!(check(json!("active-batch")), 1);
+
+    let (code, second, events) = post_json(
+        &env,
+        "/connector/saveItems",
+        json!({"sessionID": "active-batch", "items": [{"key": "q", "title": "Second paper"}]}),
+    );
+    assert_eq!(code, 201);
+    assert_eq!(events[0].payload["libraryId"], working);
+    let second = second["items"][0]["docId"].as_str().unwrap().to_string();
+    let (code, body, events) = post_json(
+        &env,
+        "/connector/saveItems",
+        json!({"sessionID": "active-batch", "items": [{"key": "raw", "title": "Third paper", "raw": {"format": "ris", "text": "TY  - JOUR\nTI  - Third paper\nER  - \n"}}]}),
+    );
+    assert_eq!(code, 201);
+    assert_eq!(body["items"][0]["status"], "pending");
+    assert_eq!(events[0].payload["libraryId"], working);
+    {
+        let mut hub = env.hub.lock().unwrap();
+        let mut engine = env.engine.lock().unwrap();
+        let made = engine
+            .create_vanilla_reference(&working, "Third paper", "", None, "", None, "")
+            .unwrap();
+        let progress = hub
+            .bind(
+                &mut engine,
+                "active-batch",
+                &[Binding {
+                    key: "raw".into(),
+                    doc_id: Some(made.id),
+                    status: "saved".into(),
+                    message: None,
+                }],
+            )
+            .unwrap();
+        assert_eq!(progress["items"][2]["status"], "saved");
+    }
+    {
+        let mut e = env.engine.lock().unwrap();
+        assert_eq!(
+            e.store().get_document(&first).unwrap().unwrap().library_id,
+            working
+        );
+        assert_eq!(
+            e.store().get_document(&second).unwrap().unwrap().library_id,
+            working
+        );
+        assert!(
+            e.set_collection_membership(&default_col, std::slice::from_ref(&first), true)
+                .is_err()
+        );
+    }
+    let (code, _, events) = post_json(
         &env,
         "/connector/updateSession",
-        json!({"sessionID": "fc", "target": {"collectionId": "col-3"}}),
+        json!({"sessionID": "active-batch", "target": {"collectionId": default_col}}),
     );
-    assert_eq!(json["target"]["collectionId"], "col-3");
+    assert_eq!(code, 409);
+    assert!(events.is_empty());
+    let e = env.engine.lock().unwrap();
+    assert_eq!(
+        e.store()
+            .list_collection_memberships(&working)
+            .unwrap()
+            .len(),
+        3
+    );
+    assert!(
+        e.store()
+            .list_collection_memberships(&env.lib)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_retarget_before_the_first_record_wins_over_an_in_flight_save() {
+    let env = env();
+    let selected = env
+        .engine
+        .lock()
+        .unwrap()
+        .create_collection(&env.lib, None, "New collection")
+        .unwrap()
+        .id;
+    let (code, _, _) = post_json(
+        &env,
+        "/connector/updateSession",
+        json!({"sessionID": "first-row", "target": {"collectionId": selected}}),
+    );
+    assert_eq!(code, 200);
+    let (code, body, _) = post_json(
+        &env,
+        "/connector/saveItems",
+        json!({"sessionID": "first-row", "target": {"tags": ["old"]}, "items": [{"key": "k", "title": "A paper"}]}),
+    );
+    assert_eq!(code, 201);
+    let doc_id = body["items"][0]["docId"].as_str().unwrap();
+    let engine = env.engine.lock().unwrap();
+    assert_eq!(
+        engine
+            .store()
+            .list_collection_memberships(&env.lib)
+            .unwrap(),
+        vec![(selected, doc_id.to_string())]
+    );
 }
 
 #[test]
