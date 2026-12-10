@@ -78,7 +78,11 @@ function startImportFlow(incoming = outcome) {
   const { handleImportZotero } = loadModule<typeof import('../../src/main_zotero_import')>('main_zotero_import', {
     './app_state': { state, setToast: (message: string) => toasts.push(message) },
     './app_shell': { shell: {
-      hydrateFromNativeDesktop: async (...args: unknown[]) => hydrations.push(args),
+      hydrateFromNativeDesktop: async (...args: unknown[]) => {
+        hydrations.push(args);
+        if (args[1]) state.activeLibraryId = String(args[1]);
+        return true;
+      },
       renderWorkspace: () => {},
       openToolMdiTab: () => {},
     } },
@@ -148,9 +152,9 @@ test('background Zotero import and report retries stay in their destination and 
   ]);
   assert.equal(f.notes.size, 2, 'report retries keep both vault note links stable');
   assert.deepEqual(f.hydrations, []);
-  f.reports[2][2].openLibrary();
+  await f.reports[2][2].openLibrary();
   assert.equal(f.state.activeLibraryId, 'destination');
-  assert.deepEqual(f.hydrations, [[false, 'destination', true]]);
+  assert.deepEqual(f.hydrations, [[false, 'destination']]);
 });
 
 test('unsaved reader marks are reported and failed conflict choices can be retried', async () => {

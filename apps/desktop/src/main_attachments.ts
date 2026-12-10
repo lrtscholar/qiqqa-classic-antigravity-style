@@ -30,7 +30,7 @@ export function configure(): void {
       if (!r.saved) setToast(`Not saved in this browser: ${r.reason}`);
       return r.saved;
     },
-    hydrate: () => shell.hydrateFromNativeDesktop(true),
+    hydrate: async () => { await shell.hydrateFromNativeDesktop(true); },
     openInReader: (id) => shell.openDocInReader(id),
     toast: setToast,
     toastAction: setToastAction,

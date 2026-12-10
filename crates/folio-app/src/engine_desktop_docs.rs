@@ -1,6 +1,7 @@
 //! Desktop commands for documents: bootstrap, metadata, annotations, notes, ink, audio, flashcards, watch folders, enrichment, BibTeX, Typst, read-aloud and model packs.
 
 use super::*;
+use std::collections::HashSet;
 
 /// Complete read-only bibliography input for one explicit library.
 #[derive(Debug, Serialize)]
@@ -12,6 +13,36 @@ pub struct CitationExportSnapshot {
 }
 
 impl StudioEngine {
+    /// Reads live metadata and tags for a batch of explicit IDs in one library.
+    pub fn read_library_document_summaries(
+        &self,
+        library_id: &str,
+        doc_ids: &[&str],
+    ) -> Result<Vec<HydratedDocSummary>> {
+        if doc_ids.len() > 200 {
+            return Err(AppError::InvalidInput(
+                "Request up to 200 document IDs at a time".into(),
+            ));
+        }
+        let mut seen = HashSet::new();
+        let mut documents = Vec::new();
+        for &id in doc_ids {
+            if !seen.insert(id) {
+                continue;
+            }
+            let Some(document) = self
+                .store
+                .get_document(id)?
+                .filter(|doc| doc.library_id == library_id && doc.deleted_hlc.is_none())
+            else {
+                continue;
+            };
+            let tags = self.store.list_document_tags(id)?;
+            documents.push(HydratedDocSummary { document, tags });
+        }
+        Ok(documents)
+    }
+
     pub fn citation_export_snapshot(&self, library_id: &str) -> Result<CitationExportSnapshot> {
         // All pages and collection memberships share one read snapshot, even if a
         // background capture or sync writes to the WAL through a separate connection.

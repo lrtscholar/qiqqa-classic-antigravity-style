@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { audit, boot, expect, expectAccessible, runPaletteAction, test } from './fixtures';
 
 /** Builds a PDF with cross-reference offsets, with '\f' separating pages of text. */
@@ -259,5 +260,161 @@ test('desktop Everything opens a hit omitted from library hydration', async ({ p
   await row.getByRole('button', { name: 'Open at page 2' }).press('Enter');
   await expect(page.locator('[data-pdf-text-layer="2"]')).toContainText('basaltstamp', { timeout: 20000 });
   await expect(page.locator('#pr-page-input')).toHaveValue('2');
+  expect(pageErrors).toEqual([]);
+});
+
+declare global {
+  interface Window {
+    __folioHydrationTest: {
+      bootstraps: (string | null)[];
+      exactReads: { libraryId: string; docIds: string[] }[];
+      watchIngested: () => void;
+      finishSwitch: () => void;
+      archiveTrashed: boolean;
+    };
+  }
+}
+
+async function mockNativeHydration(page: Page): Promise<void> {
+  const pdf = Buffer.from(pdfWithText('The archive has two pages.The archived basaltmarker is on page two.')).toString('base64');
+  await page.addInitScript((pdf) => {
+    const library = (id: string, title: string) => ({ id, title, description: '', watch_folders: [], created_at_ms: 1 });
+    const libraryA = library('library-a', 'Original library');
+    const libraryB = library('library-b', 'New native library');
+    const unavailable = library('unavailable', 'Unavailable native library');
+    const libraries = [libraryA];
+    const summary = (
+      libraryId: string, id: string, title: string, pages = 1, hash: string | null = null,
+    ) => ({
+      document: {
+        id, library_id: libraryId, doc_kind: hash ? 'pdf' : 'vanilla', content_blake3: hash,
+        title, authors_display: 'Test Author', year: 2024, venue: '', citekey: id,
+        reading_stage: 'Unread', rating: 0, page_or_spine_cnt: pages, abstract_text: '',
+      },
+      tags: [],
+    });
+    const archived = summary('library-a', 'old-native-paper', 'An archived study', 2, 'a'.repeat(64));
+    const newest = summary('library-a', 'current-native-paper', 'Different current study');
+    const newLibraryPaper = summary('library-b', 'new-library-paper', 'Paper in the new library');
+    const events = new Map<string, (e: { payload: number }) => void>();
+    const callbacks = new Map<number, (e: { payload: number }) => void>();
+    let finishSwitch!: () => void;
+    const blockedSwitch = new Promise<void>((resolve) => { finishSwitch = resolve; });
+    const controls: Window['__folioHydrationTest'] = {
+      bootstraps: [],
+      exactReads: [],
+      watchIngested: () => events.get('folio://watch-ingested')?.({ payload: 1 }),
+      finishSwitch,
+      archiveTrashed: false,
+    };
+    window.__folioHydrationTest = controls;
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {
+        metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
+        transformCallback: (cb: (e: { payload: number }) => void) => {
+          const id = callbacks.size + 1;
+          callbacks.set(id, cb);
+          return id;
+        },
+        invoke: async (cmd: string, args: { event?: string; handler?: number; libraryId?: string; docIds?: string[]; title?: string }) => {
+          if (cmd === 'plugin:event|listen' && args.event && args.handler) {
+            const callback = callbacks.get(args.handler);
+            if (callback) events.set(args.event, callback);
+            return args.handler;
+          }
+          if (cmd === 'create_library') {
+            const created = args.title === unavailable.title ? unavailable : libraryB;
+            libraries.push(created);
+            return created;
+          }
+          if (cmd === 'bootstrap_library_state') {
+            controls.bootstraps.push(args.libraryId ?? null);
+            if (args.libraryId === libraryB.id) await blockedSwitch;
+            const target = args.libraryId === libraryB.id ? libraryB : libraryA;
+            return {
+              active_library_id: target.id, libraries: [...libraries],
+              documents: target === libraryB ? [newLibraryPaper] : [newest],
+              notebooks: [], default_notebook_id: 'scratchpad', due_cards: [],
+            };
+          }
+          if (cmd === 'search_library_fulltext' && args.libraryId === libraryA.id) {
+            return [[{
+              chunk_id: 'archive:page:2', doc_id: archived.document.id, title: archived.document.title,
+              snippet_html: 'The archived <b>basaltmarker</b>', location: 'page:2', score: 1,
+            }], [archived]];
+          }
+          if (cmd === 'read_library_document_summaries' && args.libraryId && args.docIds) {
+            controls.exactReads.push({ libraryId: args.libraryId, docIds: args.docIds });
+            return !controls.archiveTrashed && args.libraryId === libraryA.id && args.docIds.includes(archived.document.id) ? [archived] : [];
+          }
+          if (cmd === 'read_cas_blob_base64') return pdf;
+          return null;
+        },
+      },
+    });
+  }, pdf);
+}
+
+async function createNativeTestLibrary(page: Page, title: string): Promise<void> {
+  page.once('dialog', (dialog) => dialog.accept(title));
+  await page.locator('#sp-btn-libraries').click();
+  await page.getByText('Create New Local Library', { exact: true }).click();
+}
+
+test('desktop watch refresh waits for a library switch and failed switches report the active state', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page);
+  await boot(page);
+  await expect(page.locator('#status-toast')).toContainText('Vault hydrated');
+  await createNativeTestLibrary(page, 'New native library');
+  await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.bootstraps)).toEqual([null, 'library-b']);
+  await page.evaluate(() => window.__folioHydrationTest.watchIngested());
+  await expect(page.locator('#status-toast')).toContainText('watch folders');
+  await expect(page.locator('[data-cat-id="new-library-paper"]')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__folioHydrationTest.bootstraps)).toEqual([null, 'library-b']);
+
+  await page.evaluate(() => window.__folioHydrationTest.finishSwitch());
+  await expect(page.locator('[data-cat-id="new-library-paper"]')).toBeVisible();
+  await expect(page.locator('[data-dtl-tab="library"]')).toContainText('New native library');
+  await expect(page.locator('#status-toast')).toContainText('Created & switched to library "New native library"');
+  await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.bootstraps)).toEqual([null, 'library-b', 'library-b']);
+
+  await page.locator('[data-dtl-tab="start"]').click();
+  await createNativeTestLibrary(page, 'Unavailable native library');
+  await expect(page.locator('#status-toast')).toContainText('Created library "Unavailable native library". Select it in Home to open it.');
+  await runPaletteAction(page, 'Open Active Research Library');
+  await expect(page.locator('[data-cat-id="new-library-paper"]')).toBeVisible();
+  await expect(page.locator('[data-cat-id="current-native-paper"]')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
+test('desktop watch refresh retains a search-only reader tab and shows when its paper is gone', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page);
+  await boot(page);
+  await runPaletteAction(page, 'Open Active Research Library');
+  await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
+  await page.locator('#lm-confirm-cancel').click();
+  const layout = page.locator('[data-zotero-layout]');
+  await expect(layout.locator('[data-cat-id="current-native-paper"]')).toBeVisible();
+  const row = layout.locator('[data-cat-id="old-native-paper"]');
+  await expect(row).toHaveCount(0);
+  await layout.getByRole('combobox', { name: 'Search mode' }).selectOption('everything');
+  await layout.getByRole('searchbox', { name: 'Search the library' }).fill('basaltmarker');
+  await row.getByRole('button', { name: 'Open at page 2' }).press('Enter');
+  await expect(page.locator('[data-pdf-text-layer="2"]')).toContainText('basaltmarker', { timeout: 20000 });
+
+  await page.evaluate(() => window.__folioHydrationTest.watchIngested());
+  await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.exactReads)).toEqual([
+    { libraryId: 'library-a', docIds: ['old-native-paper'] },
+  ]);
+  await expect(page.locator('[data-pdf-text-layer="2"]')).toContainText('basaltmarker', { timeout: 20000 });
+  await expect(page.locator('#pr-page-input')).toHaveValue('2');
+
+  await page.evaluate(() => {
+    window.__folioHydrationTest.archiveTrashed = true;
+    window.__folioHydrationTest.watchIngested();
+  });
+  await expect(page.getByText('This document is unavailable in the current library.')).toBeVisible();
+  await expect(page.locator('[data-dtl-tab="doc:old-native-paper"]')).toHaveClass(/active/);
+  await expect(page.locator('[data-dtl-content="top-left"]')).not.toContainText('Different current study');
   expect(pageErrors).toEqual([]);
 });
