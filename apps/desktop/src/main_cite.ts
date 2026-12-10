@@ -21,7 +21,7 @@ import { openManuscriptScanDialog } from './manuscript_scan_ui';
 import { caywPickFor, openCaywPicker } from './cayw_picker';
 import { renderedCaywAnswer, textCaywAnswer, type CaywAnswer } from './cayw_answer';
 import { setQuickCopyDragProvider } from './quick_copy_drag';
-import { exportDocs, type DocWithExtra } from './csl_items_core';
+import { distinctCslItems, DuplicateExportKeyError, exportDocs, type DocWithExtra } from './csl_items_core';
 import { EXPORT_FORMATS, parseQuickCopy, type ExportFormatId } from './csl_style_core';
 import { loadCitePrefs, loadCslLibrary } from './csl_style_store';
 import { clipboardHtml, renderCitations, type RenderedPiece } from './csl_render';
@@ -243,14 +243,14 @@ async function quickCopyPieces(docs: DocRecord[], mode: 'bibliography' | 'citati
     return { pieces: [], exportText: exportDocs(withExtra(docs), qc.format), label: EXPORT_FORMATS.find((f) => f.id === qc.format)?.label ?? qc.format };
   }
   const lib = await loadCslLibrary();
-  const items = withExtra(docs);
+  const items = distinctCslItems(withExtra(docs));
   const res = await renderCitations(
     {
       items,
       styleKey: lib.styles.some((s) => s.key === qc.key) ? qc.key : prefs.defaultStyle,
       locale: prefs.locale,
       // A citation of several papers is one cluster, as in a document.
-      clusters: mode === 'citation' ? [items.map((i) => ({ id: i.doc.citekey?.trim() || i.doc.id }))] : [],
+      clusters: mode === 'citation' ? [items.map((i) => ({ id: i.cslId }))] : [],
       bibliography: mode === 'bibliography',
     },
     lib.styles,
@@ -390,7 +390,9 @@ async function handleCiteRequest(ev: CiteRequestEvent): Promise<void> {
       const type = req.format === 'csljson' ? 'application/json; charset=utf-8' : req.format === 'ris' ? 'application/x-research-info-systems; charset=utf-8' : 'application/x-bibtex; charset=utf-8';
       await reply(ev.id, 200, body, type);
     } catch (e) {
-      await reply(ev.id, 503, `Could not read the complete export: ${describeDesktopError(e)}`);
+      const detail = describeDesktopError(e);
+      if (e instanceof DuplicateExportKeyError) await reply(ev.id, 409, detail);
+      else await reply(ev.id, 503, `Could not read the complete export: ${detail}`);
     }
     return;
   }

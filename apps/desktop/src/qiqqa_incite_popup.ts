@@ -8,6 +8,7 @@ import { html, setHtml } from './html_util';
 import { formatClusterPreview } from './qiqqa_incite_state';
 import { clampSelection, inciteHits, moveSelection, tabTarget } from './qiqqa_incite_popup_core';
 import { cslStyleChoices, renderKeyClustersWithCsl, type CslStyleChoice } from './cite_csl_bridge';
+import { citeIdOf } from './csl_items_core';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
 
 /** The popup's style for this app session: '' = the built-in style, else an installed CSL style key. */
@@ -68,10 +69,11 @@ export function openPopupInCiteModal(
       // so nothing is inserted in a style the user did not choose without them seeing it.
       let problem = '';
       try {
-        const r = await renderKeyClustersWithCsl([[d.citekey || d.id]], docs, getExtra, styleKey, false);
+        const key = citeIdOf(d);
+        const r = await renderKeyClustersWithCsl([[key]], [d], getExtra, styleKey, false);
         const text = r.citations[0]?.text.trim();
         if (text) {
-          onCite(text, [d.citekey]);
+          onCite(text, [key]);
           closePopup();
           return;
         }

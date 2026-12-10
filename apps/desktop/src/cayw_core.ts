@@ -4,7 +4,7 @@
 // bibliography in a CSL style, or CSL-JSON) that cayw_answer.ts produces.
 
 import type { DocRecord } from './bridge';
-import { citeIdOf } from './csl_items_core';
+import { allocateCitationIds, citeIdOf } from './csl_items_core';
 
 /** Formats written from the picks alone. */
 export type CaywTextFormat = 'pandoc' | 'latex' | 'biblatex' | 'natbib' | 'typst' | 'mmd' | 'scannable-cite';
@@ -216,19 +216,8 @@ export function caywKeyConflict(picks: CaywPick[], counts: ReadonlyMap<string, n
 
 /** CSL can identify each exact paper even when the user's external editor keys collide. */
 export function caywCslIds(docs: DocRecord[], counts: ReadonlyMap<string, number>): Map<string, string> {
-  const reserved = new Set(counts.keys());
-  const ids = new Map<string, string>();
-  for (const doc of docs) {
-    const key = citeIdOf(doc);
-    let id = key;
-    if ((counts.get(key) ?? 0) > 1) {
-      id = `folio:${doc.id}`;
-      while (reserved.has(id)) id = `folio:${id}`;
-      reserved.add(id);
-    }
-    ids.set(doc.id, id);
-  }
-  return ids;
+  const ids = allocateCitationIds(docs.map((doc) => ({ docId: doc.id, key: citeIdOf(doc) })), counts);
+  return new Map(docs.map((doc, i) => [doc.id, ids[i]]));
 }
 
 export const CONNECTOR_BASE = 'http://127.0.0.1:23119';

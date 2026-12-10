@@ -15,7 +15,7 @@ import { loadSmartCollections } from './library_pro';
 import { describeSmartCollection } from './library_smart_ui';
 import { docsInSmartCollection } from './main_cite';
 import { fullTextHitsForApi } from './fulltext_search';
-import { exportDocs } from './csl_items_core';
+import { distinctCslItems, exportDocs } from './csl_items_core';
 import { loadCitePrefs, loadCslLibrary } from './csl_style_store';
 import { renderCitations } from './csl_render';
 import { newId } from './new_id';
@@ -34,13 +34,13 @@ async function renderBibliography(docs: DocRecord[], opts: { style: string | nul
     if (!found) return { error: `no installed style "${opts.style}"; installed: ${lib.styles.map((s) => s.key).join(', ')}` };
     styleKey = found.key;
   }
-  const items = docs.map((doc) => ({ doc, extra: getDocExtra(doc) }));
+  const items = distinctCslItems(docs.map((doc) => ({ doc, extra: getDocExtra(doc) })));
   const res = await renderCitations(
     {
       items,
       styleKey,
       locale: opts.locale ?? prefs.locale,
-      clusters: opts.mode === 'citation' ? [items.map((i) => ({ id: i.doc.citekey?.trim() || i.doc.id }))] : [],
+      clusters: opts.mode === 'citation' ? [items.map((i) => ({ id: i.cslId }))] : [],
       bibliography: opts.mode === 'bibliography',
     },
     lib.styles,
