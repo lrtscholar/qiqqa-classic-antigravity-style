@@ -105,7 +105,8 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 /**
- * Whether two records hold the same file: compared by vault hash, else by the bytes in memory.
+ * Whether two records hold the same file: compared by vault hash, else by the bytes in memory,
+ * else (two browser EPUBs) by a hash of their chapters.
  * 'unknown' when both have a file but it can't be compared yet (browser: a stored PDF that is not
  * loaded); callers load the bytes first (ensureBrowserPdfBytes) and must not call that different.
  */
@@ -114,7 +115,46 @@ export function fileRelation(a: DocRecord, b: DocRecord): 'same' | 'different' |
   if (a.content_blake3 && b.content_blake3) return a.content_blake3 === b.content_blake3 ? 'same' : 'different';
   if (a.localPdfBytes && b.localPdfBytes) return bytesEqual(a.localPdfBytes, b.localPdfBytes) ? 'same' : 'different';
   if (a.doc_kind !== b.doc_kind) return 'different';
+  // Browser build: an EPUB has no hash or bytes here, only its chapters; compare their content.
+  if (isEpub(a) && isEpub(b) && a.epubChapters?.length && b.epubChapters?.length) {
+    return epubContentKey(a) === epubContentKey(b) ? 'same' : 'different';
+  }
   return 'unknown';
+}
+
+export function isEpub(d: DocRecord): boolean {
+  return d.doc_kind.startsWith('epub');
+}
+
+const epubKeys = new WeakMap<object, string>();
+
+/**
+ * A content hash of an EPUB's chapters (spine position, href and text), cached per chapter list.
+ * Two 32-bit FNV-1a passes with different seeds plus the text length, so equal keys mean equal
+ * content for any practical purpose.
+ */
+export function epubContentKey(d: DocRecord): string {
+  const chapters = d.epubChapters ?? [];
+  const cached = epubKeys.get(chapters);
+  if (cached !== undefined) return cached;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193 ^ 0x5bd1e995;
+  let len = 0;
+  const feed = (text: string) => {
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 0x01000193);
+      h2 = Math.imul(h2 ^ c, 0x01000193) ^ (h2 >>> 15);
+    }
+    len += text.length;
+  };
+  for (const ch of chapters) {
+    feed(`\u0000${ch?.spine_index ?? ''}\u0001${ch?.href ?? ''}\u0001`);
+    feed(ch?.plain_text ?? '');
+  }
+  const key = `${chapters.length}:${len}:${(h1 >>> 0).toString(16)}:${(h2 >>> 0).toString(16)}`;
+  epubKeys.set(chapters, key);
+  return key;
 }
 
 /** Same file on both records, so page anchors on one are valid on the other. */
@@ -338,7 +378,7 @@ export async function keepDifferentFiles(plan: MergePlan, others: DocRecord[], d
   for (const o of others) {
     if (!differs.has(o.id) || !hasFile(o)) continue;
     const label = `"${o.title.slice(0, 40)}"`;
-    if (o.doc_kind.startsWith('epub')) {
+    if (isEpub(o)) {
       failedIds.add(o.id);
       reasons.push(`${label} holds an EPUB, which this browser cannot keep as an attachment`);
       continue;

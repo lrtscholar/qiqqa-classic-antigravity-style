@@ -103,7 +103,10 @@
     if (it) {
       const pdf = at.type === 'pdf';
       const tries = pdf ? (it.pdfTries = (it.pdfTries || 0) + 1) : (it.attempts = (it.attempts || 0) + 1);
-      it.refusals = (it.refusals || 0) + 1;
+      // Record and PDF-link refusals are counted apart, so a settled PDF link takes off only
+      // its own 403s (not those of the record's earlier, later successful, fetch).
+      const key = pdf ? 'pdfRefusals' : 'refusals';
+      it[key] = (it[key] || 0) + 1;
       if (tries >= FC.MAX_ATTEMPTS) {
         const msg = `the site refused this ${pdf ? 'PDF link' : 'record'} (HTTP 403) ${tries} times; you may have no access to it`;
         if (pdf) Job.pdfResult(job, at.index, 'failed', { error: msg });
@@ -113,13 +116,14 @@
         }
         // That record is settled: its 403s no longer count towards pausing for throttling.
         // Records refused one after another do, per record.
-        job.throttles = Math.max(0, job.throttles - it.refusals);
-        it.refusals = 0;
+        job.throttles = Math.max(0, job.throttles - it[key]);
+        it[key] = 0;
         job.refusedInRow = (job.refusedInRow || 0) + 1;
+        if (pdf) job.refusedPdfsInRow = (job.refusedPdfsInRow || 0) + 1;
         if (job.refusedInRow >= t.refusedItemsPause) {
           Job.pause(
             job,
-            `The site refused ${job.refusedInRow} records in a row (HTTP 403). You may have no access to them, or the site may be blocking Folio. Folio paused so your library access is not locked. Check that you can open a record in the tab, then press Resume.`
+            `The site refused ${refusedWhat(job.refusedInRow - (job.refusedPdfsInRow || 0), job.refusedPdfsInRow || 0)} in a row (HTTP 403). You may have no access to them, or the site may be blocking Folio. Folio paused so your library access is not locked. Check that you can open a record in the tab, then press Resume.`
           );
           job.backoffUntil = 0;
           return 0;
@@ -145,10 +149,20 @@
     return wait;
   };
 
+  /** "3 records", "3 PDF links" or "2 records and 1 PDF link". */
+  function refusedWhat(records, pdfs) {
+    const n = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+    const parts = [];
+    if (records) parts.push(n(records, 'record', 'records'));
+    if (pdfs) parts.push(n(pdfs, 'PDF link', 'PDF links'));
+    return parts.join(' and ');
+  }
+
   /** A normal answer from the site: throttling backoff starts over. */
   Job.siteAnswered = function (job) {
     job.throttles = 0;
     job.refusedInRow = 0;
+    job.refusedPdfsInRow = 0;
     job.backoffUntil = 0;
     job.backoffNote = '';
   };
@@ -176,6 +190,8 @@
     it.docStatus = (reply && reply.status) || 'pending';
     it.docId = (reply && reply.docId) || '';
     it.error = '';
+    // The record was fetched: its earlier 403s are behind it.
+    it.refusals = 0;
     if (it.docStatus === 'failed') {
       it.state = 'failed';
       it.error = (reply && reply.message) || 'Folio Studio could not save this record.';
