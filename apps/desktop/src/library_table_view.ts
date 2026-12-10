@@ -8,6 +8,9 @@ import type { DocExtraUserMeta } from './qiqqa_doc_extra';
 import { html, rawHtml, type SafeHtml } from './html_util';
 import type { QiqqaSortField } from './qiqqa_library_filters';
 import { LIBRARY_COLUMNS, type LibraryColumnId, type LibraryViewPrefs } from './library_view_prefs';
+import { ITEM_COLUMNS, itemColumnText, type ItemColumnId } from './library_columns';
+import { itemOf } from './csl_item';
+import { tagDecorHtml } from './library_model_prefs';
 
 export const COLUMN_SORT_FIELD: Partial<Record<LibraryColumnId, QiqqaSortField>> = {
   title: 'title',
@@ -19,12 +22,13 @@ export const COLUMN_SORT_FIELD: Partial<Record<LibraryColumnId, QiqqaSortField>>
   rating: 'rating',
   pages: 'pages',
   added: 'added',
+  ...Object.fromEntries(ITEM_COLUMNS.map((c) => [c.id, c.id as QiqqaSortField])),
 };
 
 function cell(id: LibraryColumnId, d: DocRecord, ex: DocExtraUserMeta): SafeHtml {
   switch (id) {
     case 'title':
-      return html`<span class="q-lib-cell-title" title="${d.title}">${d.title}</span>`;
+      return html`<span class="q-lib-cell-title" title="${d.title}">${tagDecorHtml(d.tags)}${d.title}</span>`;
     case 'authors':
       return html`<span title="${d.authors_display}">${d.authors_display}</span>`;
     case 'year':
@@ -47,6 +51,18 @@ function cell(id: LibraryColumnId, d: DocRecord, ex: DocExtraUserMeta): SafeHtml
       return html`<span title="${d.doi ?? ''}">${d.doi ?? ''}</span>`;
     case 'type':
       return html`${d.doc_kind === 'vanilla' ? 'Reference' : d.doc_kind.startsWith('epub') ? 'EPUB' : 'PDF'}`;
+    case 'retracted': {
+      const t = itemColumnText(id, d, ex);
+      return t ? html`<span class="lm-flag" title="${t === 'Retracted' ? 'Retracted, withdrawn or removed (Crossref / Retraction Watch)' : 'Expression of concern'}">⚠ ${t}</span>` : html``;
+    }
+    case 'attachment': {
+      const t = itemColumnText(id, d, ex);
+      return t ? html`<span class="lm-attach" title="${t} attached" aria-label="${t} attached">${t === 'EPUB' ? '📖' : '📄'}</span>` : html``;
+    }
+    default: {
+      const t = itemColumnText(id as ItemColumnId, d, ex, itemOf(d, ex));
+      return html`<span title="${t}">${t}</span>`;
+    }
   }
 }
 

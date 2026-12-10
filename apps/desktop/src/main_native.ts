@@ -18,6 +18,7 @@ import { lookupAfterImport } from './main_metadata_lookup';
 import { syncKnowledgeMirrors } from './main_knowledge_sync';
 import { rebaselineResearchGraph } from './research_bus';
 import { importBibliographyFiles, isBibliographyFileName } from './library_import';
+import { syncLibraryModel } from './main_library_model';
 
 // ============================================================================
 // Live SQLite / CAS Multi-Library Hydration & Background Daemon Subscriptions
@@ -102,6 +103,7 @@ export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?:
   }
   shell.renderApp();
   rebaselineResearchGraph();
+  void syncLibraryModel();
 }
 
 export async function setupNativeDaemonListeners() {

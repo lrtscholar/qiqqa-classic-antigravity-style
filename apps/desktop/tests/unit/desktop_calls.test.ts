@@ -13,6 +13,8 @@ const READ_OR_FALLBACK = new Set([
   'bootstrap_library_state',
   'get_citation_network_view',
   'get_connector_settings',
+  'get_library_model_state',
+  'list_trashed_documents',
   'get_document_detail',
   'get_ink_page_transcript',
   'get_screening_queue',

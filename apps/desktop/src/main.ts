@@ -47,6 +47,7 @@ import { hydrateFromNativeDesktop, ingestBrowserFileObjects, setupGlobalDragAndD
 import { registerBrowserAppShell } from './pwa_register';
 import { installWebCaptureHandler } from './main_web_capture';
 import { startBrowserLibrary } from './browser_library';
+import { syncLibraryModel } from './main_library_model';
 import {
   appendQuickCaptureToVaultLazy,
   applyWorkspacePresetNow,
@@ -232,7 +233,7 @@ if (isPortalWindowMode()) {
   void hydrateFromNativeDesktop();
   // Fill the card and note mirrors from the vault (the desktop hydrate also adopts older data).
   void syncKnowledgeMirrors();
-  void startBrowserLibrary().then(installWebCaptureHandler);
+  void startBrowserLibrary().then(installWebCaptureHandler).then(() => syncLibraryModel());
   registerBrowserAppShell((files) => void ingestBrowserFileObjects(files));
   prefetchSuitesWhenIdle();
   // Index the saved journal pool in idle time, so its first filter is as fast as the rest.

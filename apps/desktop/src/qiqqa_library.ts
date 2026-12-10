@@ -40,6 +40,21 @@ import { openCitekeyPatternNow, openRenamedExportNow, wireLibraryParityFeatures 
 import type { ParsedBibRecord } from './bib_formats';
 import type { MergePlan } from './library_dupes_core';
 import { html, rawHtml, setHtml } from './html_util';
+import type { LibraryScope } from './library_collections';
+import { loadColoredTags, loadLibraryModelPrefs, toggleColoredTagPlan } from './library_model_prefs';
+import {
+  openAddToCollectionDialog,
+  renderLibraryTreeHtml,
+  scopeLabel,
+  scopePredicate,
+  wireLibraryTree,
+  type LibraryModelActions,
+} from './library_tree_ui';
+import { mountTrashView } from './library_trash_ui';
+import { mountItemPaneExtras, openRelatePicker, openTagColorDialog } from './library_item_pane';
+import { openItemEditor } from './item_editor_ui';
+import { itemOf } from './csl_item';
+import { removeDocsFromCollection, getCollection } from './library_collections';
 
 export interface QiqqaLibraryCtx {
   isNovice: boolean;
@@ -114,18 +129,33 @@ export interface QiqqaLibraryCtx {
 
   // Right-click context menu delegation
   catalogActions: CatalogContextActions;
+  /** Collections, special views, trash, retraction check and item data (main_library_model.ts). */
+  libraryModel: LibraryModelActions;
+  /** Papers in the trash (for the collections pane count). */
+  trashCount: number;
 }
 
 export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibraryCtx) {
   const f = ctx.filters;
+  const lm = ctx.libraryModel;
+  const modelPrefs = loadLibraryModelPrefs();
+  const scope: LibraryScope = f.scope ?? { kind: 'library' };
+  if (scope.kind === 'collection' && !getCollection(scope.id)) f.scope = { kind: 'library' };
+  const setScope = (next: LibraryScope) => {
+    f.scope = next;
+    f.tableWindow = null;
+    if (next.kind === 'trash') void lm.refreshTrash().then(ctx.onRerender);
+    ctx.onRerender();
+  };
   const smartCols = loadSmartCollections();
+  const inScope = scopePredicate(f.scope, modelPrefs, lm);
   const rows = applyLibraryFilters(
     ctx.allDocs,
     ctx.searchQuery,
     f,
     ctx.getExtra,
     ctx.themes
-  );
+  ).filter((r) => !inScope || inScope(r.doc));
   const filteredDocs = rows.map((r) => r.doc);
   const sel =
     filteredDocs.find((d) => d.id === ctx.selectedDocId) ??
@@ -137,6 +167,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   const checkedDocs = ctx.allDocs.filter((d) => checkedSet.has(d.id));
 
   const activeFilterParts: string[] = [];
+  if (f.scope && f.scope.kind !== 'library' && f.scope.kind !== 'trash') activeFilterParts.push(`In ${scopeLabel(f.scope)}`);
   if (ctx.searchQuery.trim()) activeFilterParts.push(`Query "${ctx.searchQuery.trim()}"`);
   for (const [k, v] of Object.entries(f.facets)) {
     if (v.selected.length > 0) {
@@ -159,7 +190,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     { id: 'rating', label: 'Rating' },
     { id: 'theme', label: 'Theme' },
     { id: 'type', label: 'Type' },
-  ];
+  ].filter((t) => modelPrefs.showAutomaticTags || t.id !== 'autotags') as { id: FilterExplorerTab; label: string }[];
   renderLibraryScreenFrame({ activeFilterParts, container, ctx });
   const centerCatalogHtml = renderLibraryCatalogHtml({ activeFilterParts, checkedSet, ctx, f, missingBibCount, rows, sel, smartCols, view: loadLibraryViewPrefs() });
 
@@ -173,7 +204,8 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     viewKind: 'library',
     onLayoutMutated: ctx.onRerender,
     mountCenter: (centerHost) => {
-      centerHost.innerHTML = centerCatalogHtml;
+      if (f.scope?.kind === 'trash') mountTrashView(centerHost, lm, setScope);
+      else centerHost.innerHTML = centerCatalogHtml;
     },
     sidebars: [
       {
@@ -205,9 +237,22 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
               ${renderActiveFilterTabHtml(f, ctx)}
             </div>`;
           setHtml(bodyHost, html`
-            <div class="is-2eda1da side-tabbed-layout">
-              ${stripOnRight ? rawHtml(explorerHtml + stripHtml) : rawHtml(stripHtml + explorerHtml)}
+            <div class="lm-left-col">
+              <div class="lm-tree-host" id="lm-tree-host">${renderLibraryTreeHtml({ scope: f.scope, docs: ctx.allDocs, trashCount: ctx.trashCount, duplicateCount: [...lm.duplicateIds()].filter((id) => ctx.allDocs.some((d) => d.id === id)).length })}</div>
+              <div class="is-2eda1da side-tabbed-layout">
+                ${stripOnRight ? rawHtml(explorerHtml + stripHtml) : rawHtml(stripHtml + explorerHtml)}
+              </div>
             </div>`);
+          wireLibraryTree(bodyHost.querySelector<HTMLElement>('#lm-tree-host')!, {
+            act: lm,
+            scope: f.scope,
+            setScope,
+            checkedDocs: () => ctx.allDocs.filter((d) => f.checkedDocIds.includes(d.id)),
+            docsInView: () => filteredDocs,
+            findDocs: (ids) => ctx.allDocs.filter((d) => ids.includes(d.id)),
+            allDocs: () => ctx.allDocs,
+            openTagColors: () => openTagColorDialog(Array.from(new Set(ctx.allDocs.flatMap((d) => d.tags))).sort(), ctx.onRerender),
+          });
         },
       },
       {
@@ -227,7 +272,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
             ],
             cfg
           ).map((s) => s.id as 'properties' | 'annotations' | 'preview');
-          setHtml(bodyHost, html`<div class="is-5839f64" id="lc-right-meta-host"></div>`);
+          setHtml(bodyHost, html`<div class="lm-right-col"><div id="lm-item-pane-host" class="lm-item-pane-host"></div><div class="is-5839f64" id="lc-right-meta-host"></div></div>`);
           const rightHost = bodyHost.querySelector<HTMLElement>('#lc-right-meta-host')!;
           mountRightInspector(rightHost, sel);
         },
@@ -251,6 +296,22 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         ctx.onRerender();
       });
     } else {
+      const paneHost = rightHost.parentElement?.querySelector<HTMLElement>('#lm-item-pane-host');
+      if (paneHost) {
+        if (targetDoc) {
+          mountItemPaneExtras(paneHost, {
+            doc: targetDoc,
+            allDocs: ctx.allDocs,
+            extra: ctx.getExtra(targetDoc),
+            act: lm,
+            setScope,
+            selectDoc: (id) => {
+              ctx.onSelectDoc(id, true);
+              ctx.onRerender();
+            },
+          });
+        } else setHtml(paneHost, html``);
+      }
       renderDocumentMetadataControlsPanel(rightHost, targetDoc, f.metaPanel, {
         getExtra: ctx.getExtra,
         marginNotes: ctx.marginNotes,
@@ -305,6 +366,8 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     btn.addEventListener('click', () => {
       const sc = smartCols.find((x) => x.id === btn.dataset.lcSmart);
       if (!sc) return;
+      // A saved search runs over the whole library.
+      f.scope = { kind: 'library' };
       for (const k of Object.keys(f.facets) as Exclude<FilterExplorerTab, 'sort'>[]) {
         f.facets[k].selected = [];
         f.facets[k].negate = false;
@@ -419,6 +482,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   );
 
   const resetAll = () => {
+    f.scope = { kind: 'library' };
     for (const k of Object.keys(f.facets) as Exclude<FilterExplorerTab, 'sort'>[]) {
       f.facets[k].selected = [];
       f.facets[k].negate = false;
@@ -512,7 +576,18 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
       ev.preventDefault();
       removeHoverPopup();
       selectRowInPlace(id);
-      openLibraryCatalogContextMenu(ev.clientX, ev.clientY, doc, ctx.catalogActions);
+      const targets = checkedSet.has(id) && f.checkedDocIds.length > 1 ? ctx.allDocs.filter((d) => checkedSet.has(d.id)) : [doc];
+      const many = targets.length > 1 ? ` (${targets.length})` : '';
+      const inCol = f.scope?.kind === 'collection' ? getCollection(f.scope.id) : undefined;
+      openLibraryCatalogContextMenu(ev.clientX, ev.clientY, doc, ctx.catalogActions, [
+        { label: `Add to collection…${many}`, iconName: 'plus', onClick: () => openAddToCollectionDialog(targets, lm) },
+        ...(inCol
+          ? [{ label: `Remove from "${inCol.name}"${many}`, onClick: () => void removeDocsFromCollection(inCol.id, targets.map((d) => d.id)).then((n) => n !== null && ctx.onRerender()) }]
+          : []),
+        { label: `Relate to…${many}`, onClick: () => openRelatePicker(targets, ctx.allDocs, lm) },
+        { label: 'Edit item data…', onClick: () => openItemEditor(doc, itemOf(doc, ctx.getExtra(doc)), (next) => lm.saveItem(doc, next)) },
+        { label: `Check for retractions${many}`, onClick: () => void lm.checkRetractions(targets) },
+      ]);
     });
 
     rowEl.addEventListener('mouseenter', (ev) => {
@@ -646,6 +721,16 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
       f.checkedDocIds = filteredDocs.map((d) => d.id);
       ctx.onToast(`Selected all ${filteredDocs.length} documents in view`);
       ctx.onRerender();
+      return;
+    }
+    // Keys 1–9 add or remove the coloured tag at that position on the checked (or selected) papers.
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+      const targets = f.checkedDocIds.length ? ctx.allDocs.filter((d) => f.checkedDocIds.includes(d.id)) : currentSelDoc ? [currentSelDoc] : [];
+      const plan = toggleColoredTagPlan(Number(e.key), loadColoredTags(), targets.map((d) => d.tags));
+      if (plan) {
+        e.preventDefault();
+        lm.setTag(targets, plan.tag, plan.add);
+      }
       return;
     }
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && filteredDocs.length > 0) {

@@ -1,7 +1,6 @@
 // Classic Qiqqa Library tab: wires the library screen to import, edit, tag, export and sync actions.
 
 import { getSelectedDoc, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
-import { desktopStep, isTauriRuntime } from './bridge';
 import { shell } from './app_shell';
 import { handleImportBibRis, openIdentifierLookupNow } from './main_actions';
 import { applyMergeNow, deleteDocsNow, exportRenamedFilesNow, removeDocTags } from './main_library_actions';
@@ -10,6 +9,7 @@ import { createDefaultSpreadsheet, createDefaultWordDocument } from './office_pa
 import { openAutoTagBlackWhiteListModal } from './qiqqa_discovery_modules';
 import { openAnnotationReportOptionsModal } from './qiqqa_incite_sniffer_config';
 import { renderQiqqaLibraryScreen } from './qiqqa_library';
+import { libraryModelActions, trashCount } from './main_library_model';
 import { copyTextReporting } from './copy_text';
 
 export function renderQiqqaLibraryTab(container: HTMLElement) {
@@ -141,6 +141,8 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     onAttachFileToVanilla: (doc) => void shell.attachPdfOrEpubToVanilla(doc),
     onAutoFindBibtex: (doc) => void shell.handleEnrichDoi(doc),
     onToast: setToast,
+    libraryModel: libraryModelActions,
+    trashCount: trashCount(),
 
     catalogActions: {
       onOpen: (doc) => shell.openDocInReader(doc.id),
@@ -202,17 +204,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
           doc.abstract_text.slice(0, 260)
         );
       },
-      onDelete: async (doc) => {
-        if (isTauriRuntime() && state.usingNativeVaultDocs) {
-          const del = await desktopStep('soft_delete_document', { docId: doc.id }, 'delete the record', setToast);
-          if (!del.ok) return;
-          await shell.hydrateFromNativeDesktop(true);
-        } else {
-          state.docs = state.docs.filter((d) => d.id !== doc.id);
-        }
-        setToast(`Deleted "${doc.title.slice(0, 32)}" from the library.`);
-        shell.renderApp();
-      },
+      onDelete: (doc) => void deleteDocsNow([doc]),
     },
   });
 }

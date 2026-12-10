@@ -15,6 +15,7 @@ import {
   toStoredDoc,
 } from './browser_library_store';
 import { SEED_DOCUMENTS } from './data';
+import { browserTrashDocs, setBrowserTrash } from './library_trash';
 
 const SEED_IDS = new Set(SEED_DOCUMENTS.map((d) => d.id));
 const CHECK_EVERY_MS = 5000;
@@ -44,8 +45,19 @@ function fingerprintOf(docs: DocRecord[]): string {
   return JSON.stringify(docs.map((d) => toStoredDoc(d, false)));
 }
 
+/** What this browser keeps: the user's records plus the ones in the trash (until deleted for good). */
+function persistedDocs(): DocRecord[] {
+  return [...userDocs(), ...browserTrashDocs()];
+}
+
 function fingerprint(): string {
-  return fingerprintOf(userDocs());
+  return fingerprintOf(persistedDocs());
+}
+
+/** Splits stored records into live ones and trashed ones (the trash keeps the latter). */
+function splitTrashed(docs: DocRecord[]): DocRecord[] {
+  setBrowserTrash(docs.filter((d) => typeof d.trashed_at_ms === 'number'));
+  return docs.filter((d) => typeof d.trashed_at_ms !== 'number');
 }
 
 export async function startBrowserLibrary(): Promise<void> {
@@ -57,14 +69,14 @@ export async function startBrowserLibrary(): Promise<void> {
   }
   try {
     const { docs, skipped } = await loadStoredDocs();
-    state.docs = mergeRestoredDocs(state.docs, docs as DocRecord[]);
+    state.docs = mergeRestoredDocs(state.docs, splitTrashed(docs as DocRecord[]));
     // Only what the browser actually holds counts as saved: a file dropped while the library was
     // still loading is in state.docs but not stored, so the fingerprint must not include it.
     const storedIds = new Set(docs.map((d) => d.id));
     knownIds = storedIds;
     restored = true;
     status = 'ready';
-    lastFingerprint = fingerprintOf(userDocs().filter((d) => storedIds.has(d.id)));
+    lastFingerprint = fingerprintOf(persistedDocs().filter((d) => storedIds.has(d.id)));
     saveBrowserLibraryIfChanged();
     if (docs.length || skipped) {
       setToast(
@@ -99,7 +111,10 @@ async function refreshFromOtherTab(deleted: string[]): Promise<void> {
     const hadUnsaved = fingerprint() !== lastFingerprint;
     const gone = new Set(deleted);
     const before = state.docs.length;
-    state.docs = mergeRestoredDocs(state.docs.filter((d) => !gone.has(d.id)), docs as DocRecord[]);
+    state.docs = mergeRestoredDocs(state.docs.filter((d) => !gone.has(d.id)), splitTrashed(docs as DocRecord[])).filter((d) => typeof d.trashed_at_ms !== 'number');
+    // A record the other tab moved to the trash leaves this tab's live list too.
+    const trashed = new Set(browserTrashDocs().map((d) => d.id));
+    state.docs = state.docs.filter((d) => !trashed.has(d.id));
     for (const d of docs) knownIds.add(d.id);
     for (const id of gone) knownIds.delete(id);
     // Keep unsaved edits of this tab pending; otherwise the merged list is what the browser holds.
@@ -133,7 +148,7 @@ export function saveBrowserLibraryNow(): Promise<BrowserSaveResult> {
   if (!restored) return Promise.resolve({ saved: false, reason: notSavedReason() });
   // A save is running: wait for it, then save again so this caller's changes are included.
   if (saving) return saving.then(() => saveBrowserLibraryNow());
-  const docs = userDocs();
+  const docs = persistedDocs();
   const current = new Set(docs.map((d) => d.id));
   const deleted = idsDeletedByThisTab(knownIds, current);
   const snapshot = fingerprint();

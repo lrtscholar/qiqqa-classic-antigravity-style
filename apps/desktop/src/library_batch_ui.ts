@@ -120,7 +120,7 @@ export function openDeleteDocsDialog(opts: { docs: DocRecord[]; onConfirm: () =>
   const n = opts.docs.length;
   openStudioModal({
     id: 'lc-delete-confirm',
-    title: `Delete ${n} paper${n === 1 ? '' : 's'} from the library?`,
+    title: `Move ${n} paper${n === 1 ? '' : 's'} to the trash?`,
     width: '520px',
     render: (body, handle) => {
       setHtml(
@@ -130,10 +130,10 @@ export function openDeleteDocsDialog(opts: { docs: DocRecord[]; onConfirm: () =>
             ${opts.docs.slice(0, 12).map((d) => html`<li>${d.title}</li>`)}
             ${n > 12 ? html`<li>…and ${n - 12} more</li>` : ''}
           </ul>
-          <p style="margin:0 0 10px;color:var(--q-muted);">Their highlights and notes go with them. To keep a copy but hide it, set the reading stage to Duplicate or Skip instead.</p>
+          <p style="margin:0 0 10px;color:var(--q-muted);">You can restore them from Trash in the collections pane until the trash is emptied. To keep a copy but hide it, set the reading stage to Duplicate or Skip instead.</p>
           <div style="display:flex;justify-content:flex-end;gap:6px;">
             <button class="aug-small-btn" id="del-cancel">Cancel</button>
-            <button class="aug-small-btn primary" id="del-ok" style="background:var(--accent-danger, #b91c1c);color:#fff;">Delete ${n}</button>
+            <button class="aug-small-btn primary" id="del-ok" style="background:var(--accent-danger, #b91c1c);color:#fff;">Move to trash</button>
           </div>`
       );
       body.querySelector('#del-cancel')?.addEventListener('click', () => handle.close());

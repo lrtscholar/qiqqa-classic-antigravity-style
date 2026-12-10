@@ -13,6 +13,7 @@ import {
 import { shell } from './app_shell';
 import { formatDocBibtex } from './qiqqa_doc_extra';
 import { applyDuplicateMerge, findLocalDuplicatePairs, type MergePlan } from './library_dupes_core';
+import { trashDocsNow } from './main_library_model';
 
 export async function removeDocTags(doc: DocRecord, tags: string[]) {
   doc.tags = doc.tags.filter((t) => !tags.includes(t));
@@ -20,21 +21,9 @@ export async function removeDocTags(doc: DocRecord, tags: string[]) {
   await desktopStep('remove_document_tags', { docId: doc.id, tags }, 'remove the tags', setToast);
 }
 
-/** Deletes records (already confirmed by the user); returns how many were deleted. */
+/** Moves records to the trash (already confirmed by the user); returns how many were moved. */
 export async function deleteDocsNow(docs: DocRecord[], opts: { quiet?: boolean } = {}): Promise<number> {
-  let deleted = 0;
-  if (isTauriRuntime() && state.usingNativeVaultDocs) {
-    for (const d of docs) {
-      const r = await desktopStep('soft_delete_document', { docId: d.id }, `delete "${d.title.slice(0, 32)}"`, setToast);
-      if (r.ok) deleted += 1;
-    }
-    await shell.hydrateFromNativeDesktop(true);
-  } else {
-    const ids = new Set(docs.map((d) => d.id));
-    const before = state.docs.length;
-    state.docs = state.docs.filter((d) => !ids.has(d.id));
-    deleted = before - state.docs.length;
-  }
+  const deleted = await trashDocsNow(docs);
   const gone = new Set(docs.map((d) => d.id));
   state.openTabDocIds = state.openTabDocIds.filter((id) => !gone.has(id));
   state.duplicateClusters = state.duplicateClusters.filter((c) => !gone.has(c.duplicate_id) && !gone.has(c.primary_id));
@@ -42,8 +31,8 @@ export async function deleteDocsNow(docs: DocRecord[], opts: { quiet?: boolean }
   if (!opts.quiet) {
     setToast(
       deleted === docs.length
-        ? `Deleted ${deleted} paper${deleted === 1 ? '' : 's'} from the library.`
-        : `Deleted ${deleted} of ${docs.length} papers; the others could not be deleted.`
+        ? `Moved ${deleted} paper${deleted === 1 ? '' : 's'} to the trash. Restore from Trash in the collections pane.`
+        : `Moved ${deleted} of ${docs.length} papers to the trash; the others could not be moved.`
     );
   }
   shell.renderApp();

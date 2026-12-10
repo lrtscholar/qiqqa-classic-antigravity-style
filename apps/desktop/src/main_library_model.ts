@@ -1,0 +1,283 @@
+// Library organisation glue: picks where collections live (desktop vault or this browser), runs
+// the trash (move, restore, delete permanently, empty, auto-empty), the retraction check, item
+// data saves and tag toggles, and hands the library screen its LibraryModelActions.
+
+import { setToast, state } from './app_state';
+import { shell } from './app_shell';
+import { desktopStep, isTauriRuntime, type DocRecord } from './bridge';
+import { applyItemToDoc, type CslItem } from './csl_item';
+import { configureLibraryModel, forgetDocsLocally, loadLibraryModel, libraryModelBackend, purgeCollection, trashedCollections } from './library_collections';
+import { setNotesCounter } from './library_columns';
+import { findLocalDuplicatePairs } from './library_dupes_core';
+import { loadLibraryModelPrefs, updateLibraryModelPrefs } from './library_model_prefs';
+import { addToBrowserTrash, autoEmptyCutoff, browserTrashDocs, loadNativeTrash, takeFromBrowserTrash, trashEntries } from './library_trash';
+import { askConfirm, type LibraryModelActions } from './library_tree_ui';
+import { checkRetractions, weeklyCheckDue } from './retraction_check';
+import { saveBrowserLibraryNow } from './browser_library';
+
+const native = () => isTauriRuntime() && state.usingNativeVaultDocs;
+
+let started = false;
+
+/** Called once at start-up and after every desktop hydrate: loads collections for the active library. */
+export async function syncLibraryModel(): Promise<void> {
+  if (!started) {
+    started = true;
+    configureLibraryModel({ report: setToast });
+    setNotesCounter(notesCountFor);
+  }
+  const want = native() ? { kind: 'native' as const, libraryId: state.activeLibraryId } : { kind: 'local' as const };
+  const cur = libraryModelBackend();
+  const same = cur.kind === want.kind && (cur.kind === 'local' || (want.kind === 'native' && cur.libraryId === want.libraryId));
+  if (!same || want.kind === 'native') await loadLibraryModel(want);
+  if (want.kind === 'native') await loadNativeTrash(want.libraryId);
+  await autoEmptyTrash();
+  void weeklyRetractionCheck();
+  shell.renderWorkspace();
+}
+
+// ------------------------------------------------------------------------------------- notes
+
+let notesCache: { list: unknown; counts: Map<string, number> } | null = null;
+
+/** Vault notes that link the paper by citekey ([[@key]] or @key). */
+function notesCountFor(docId: string): number {
+  if (!notesCache || notesCache.list !== state.notesList) {
+    const counts = new Map<string, number>();
+    const byKey = new Map(state.docs.filter((d) => d.citekey).map((d) => [d.citekey.toLowerCase(), d.id]));
+    for (const n of state.notesList) {
+      const seen = new Set<string>();
+      for (const m of n.markdown_cache.matchAll(/@([A-Za-z0-9_:.-]+[A-Za-z0-9_])/g)) {
+        const id = byKey.get(m[1].toLowerCase());
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          counts.set(id, (counts.get(id) ?? 0) + 1);
+        }
+      }
+    }
+    notesCache = { list: state.notesList, counts };
+  }
+  return notesCache.counts.get(docId) ?? 0;
+}
+
+// ------------------------------------------------------------------------------------- trash
+
+/** Moves records to the trash (desktop: soft delete; browser: kept apart until restored). */
+export async function trashDocsNow(docs: DocRecord[]): Promise<number> {
+  if (!docs.length) return 0;
+  let moved = 0;
+  if (native()) {
+    for (const d of docs) {
+      const r = await desktopStep('soft_delete_document', { docId: d.id }, `move "${d.title.slice(0, 32)}" to the trash`, setToast);
+      if (r.ok) moved += 1;
+    }
+    await shell.hydrateFromNativeDesktop(true);
+    await loadNativeTrash(state.activeLibraryId);
+  } else {
+    const ids = new Set(docs.map((d) => d.id));
+    const live = state.docs.filter((d) => ids.has(d.id));
+    state.docs = state.docs.filter((d) => !ids.has(d.id));
+    addToBrowserTrash(live);
+    moved = live.length;
+    if (!isTauriRuntime()) await saveBrowserLibraryNow();
+  }
+  return moved;
+}
+
+async function restoreDocs(ids: string[]): Promise<void> {
+  let n = 0;
+  if (native()) {
+    for (const id of ids) {
+      const r = await desktopStep('restore_document', { docId: id }, 'restore the paper', setToast);
+      if (r.ok) n += 1;
+    }
+    await shell.hydrateFromNativeDesktop(true);
+    await loadNativeTrash(state.activeLibraryId);
+  } else {
+    const back = takeFromBrowserTrash(ids);
+    state.docs = [...back, ...state.docs.filter((d) => !ids.includes(d.id))];
+    n = back.length;
+    if (!isTauriRuntime()) await saveBrowserLibraryNow();
+  }
+  if (n) setToast(`Restored ${n} paper${n === 1 ? '' : 's'} to the library.`);
+  shell.renderWorkspace();
+}
+
+async function purgeDocs(ids: string[], quiet = false): Promise<number> {
+  let n = 0;
+  if (native()) {
+    for (const id of ids) {
+      const r = await desktopStep<boolean>('purge_document', { docId: id }, 'delete the paper permanently', setToast);
+      if (r.ok && r.value) n += 1;
+    }
+    await loadNativeTrash(state.activeLibraryId);
+  } else {
+    n = takeFromBrowserTrash(ids).length;
+    forgetDocsLocally(ids);
+    for (const id of ids) delete state.docExtras[id];
+    shell.saveDocExtrasToStorage();
+    if (!isTauriRuntime()) await saveBrowserLibraryNow();
+  }
+  if (n && !quiet) setToast(`Deleted ${n} paper${n === 1 ? '' : 's'} permanently.`);
+  shell.renderWorkspace();
+  return n;
+}
+
+async function emptyTrash(): Promise<void> {
+  const docs = trashEntries(native());
+  if (!(await askConfirm('Empty the trash?', `${docs.length} paper${docs.length === 1 ? '' : 's'} and every trashed collection are removed for good. This cannot be undone.`, 'Empty trash'))) return;
+  await emptyTrashOlderThan(null, false);
+}
+
+/** Removes everything trashed before `cutoff` (null = everything). */
+async function emptyTrashOlderThan(cutoff: number | null, quiet: boolean): Promise<void> {
+  if (native()) {
+    const r = await desktopStep<[number, number]>('empty_trash', { libraryId: state.activeLibraryId, olderThanMs: cutoff }, 'empty the trash', setToast);
+    await loadLibraryModel({ kind: 'native', libraryId: state.activeLibraryId });
+    await loadNativeTrash(state.activeLibraryId);
+    if (r.ok && (r.value[0] || r.value[1] || !quiet)) {
+      setToast(`${quiet ? 'Auto-empty removed' : 'Removed'} ${r.value[0]} paper${r.value[0] === 1 ? '' : 's'} and ${r.value[1]} collection${r.value[1] === 1 ? '' : 's'} from the trash.`);
+    }
+  } else {
+    const docs = trashEntries(false).filter((e) => cutoff === null || (e.deletedAtMs > 0 && e.deletedAtMs < cutoff));
+    const n = docs.length ? await purgeDocs(docs.map((e) => e.doc.id), true) : 0;
+    let c = 0;
+    for (const col of trashedCollections()) {
+      if (cutoff !== null && !((col.deleted_at_ms ?? 0) < cutoff)) continue;
+      if (await purgeCollection(col.id)) c += 1;
+    }
+    if (n || c || !quiet) setToast(`${quiet ? 'Auto-empty removed' : 'Removed'} ${n} paper${n === 1 ? '' : 's'} and ${c} collection${c === 1 ? '' : 's'} from the trash.`);
+  }
+  shell.renderWorkspace();
+}
+
+async function autoEmptyTrash(): Promise<void> {
+  const cut = autoEmptyCutoff(loadLibraryModelPrefs().trashAutoEmptyDays);
+  if (cut === null) return;
+  const anyDocs = trashEntries(native()).some((e) => e.deletedAtMs > 0 && e.deletedAtMs < cut);
+  const anyCols = trashedCollections().some((c) => (c.deleted_at_ms ?? 0) < cut);
+  if (anyDocs || anyCols) await emptyTrashOlderThan(cut, true);
+}
+
+// ------------------------------------------------------------------------------- retractions
+
+async function runRetractionCheck(docs: DocRecord[], quietWhenClear = false): Promise<void> {
+  const withDoi = docs.filter((d) => d.doi);
+  if (!withDoi.length) {
+    if (!quietWhenClear) setToast('None of these papers has a DOI, so they cannot be checked for retractions.');
+    return;
+  }
+  setToast(`Checking ${withDoi.length} DOI${withDoi.length === 1 ? '' : 's'} with Crossref for retractions…`);
+  const res = await checkRetractions(withDoi.map((d) => d.doi), {
+    onProgress: (done, total) => {
+      if (total > 10 && done % 10 === 0) setToast(`Checking for retractions: ${done} of ${total}…`);
+    },
+  });
+  const parts = [`Checked ${res.checked} paper${res.checked === 1 ? '' : 's'} with Crossref`];
+  if (res.flagged.length) parts.push(`${res.flagged.length} retracted or under an expression of concern (see Retracted items)`);
+  else parts.push('none retracted');
+  if (res.notInCrossref.length) parts.push(`${res.notInCrossref.length} DOI${res.notInCrossref.length === 1 ? ' is' : 's are'} not in Crossref and could not be checked`);
+  if (res.failed.length) parts.push(`${res.failed.length} could not be checked (${res.failed[0].error})`);
+  if (res.skippedNoDoi) parts.push(`${res.skippedNoDoi} without a DOI skipped`);
+  if (!quietWhenClear || res.flagged.length || res.failed.length) setToast(`${parts.join('; ')}.`);
+  shell.renderWorkspace();
+}
+
+async function weeklyRetractionCheck(): Promise<void> {
+  const p = loadLibraryModelPrefs();
+  if (!weeklyCheckDue(p.weeklyRetractionCheck, p.lastRetractionCheckMs)) return;
+  updateLibraryModelPrefs({ lastRetractionCheckMs: Date.now() });
+  await runRetractionCheck(state.docs, true);
+}
+
+// --------------------------------------------------------------------------------- item data
+
+async function saveItem(doc: DocRecord, item: CslItem): Promise<boolean> {
+  const extra = shell.getDocExtra(doc);
+  applyItemToDoc(doc, item, extra);
+  doc.modified_at_ms = Date.now();
+  const ok = await shell.persistDocMutation(doc);
+  if (!ok) return false;
+  if (native()) {
+    const r = await desktopStep('update_document_csl', {
+      docId: doc.id,
+      cslJson: item,
+      authorsDisplay: doc.authors_display,
+      year: doc.year,
+      venue: doc.venue,
+    }, 'save the item data', setToast);
+    if (!r.ok) return false;
+  }
+  setToast(`Saved "${doc.title.slice(0, 50)}".`);
+  shell.renderWorkspace();
+  return true;
+}
+
+function setTag(docs: DocRecord[], tag: string, add: boolean): void {
+  let n = 0;
+  for (const d of docs) {
+    const has = d.tags.some((t) => t.toLowerCase() === tag.toLowerCase());
+    if (add && !has) {
+      d.tags = [...d.tags, tag];
+      void shell.persistDocMutation(d, [tag]);
+      n++;
+    } else if (!add && has) {
+      const removed = d.tags.filter((t) => t.toLowerCase() === tag.toLowerCase());
+      d.tags = d.tags.filter((t) => t.toLowerCase() !== tag.toLowerCase());
+      void import('./main_library_actions').then((m) => m.removeDocTags(d, removed));
+      if (!native()) void shell.persistDocMutation(d);
+      n++;
+    }
+  }
+  setToast(n ? `${add ? 'Added' : 'Removed'} "${tag}" ${add ? 'to' : 'from'} ${n} paper${n === 1 ? '' : 's'}.` : `Nothing to change for "${tag}".`);
+  shell.renderWorkspace();
+}
+
+// ------------------------------------------------------------------------------- duplicates
+
+let dupCache: { docs: DocRecord[]; clusters: unknown; ids: Set<string> } | null = null;
+
+/** Records in a duplicate pair: the duplicate audit's clusters, else the library's own DOI/title check. */
+function duplicateIds(): Set<string> {
+  if (dupCache && dupCache.docs === state.docs && dupCache.clusters === state.duplicateClusters) return dupCache.ids;
+  const ids = new Set<string>();
+  for (const c of state.duplicateClusters) {
+    ids.add(c.primary_id);
+    ids.add(c.duplicate_id);
+  }
+  for (const p of findLocalDuplicatePairs(state.docs)) {
+    ids.add(p.primary_id);
+    ids.add(p.duplicate_id);
+  }
+  dupCache = { docs: state.docs, clusters: state.duplicateClusters, ids };
+  return ids;
+}
+
+export const libraryModelActions: LibraryModelActions = {
+  native,
+  rerender: () => shell.renderWorkspace(),
+  toast: setToast,
+  trashDocs: async (docs) => {
+    const n = await trashDocsNow(docs);
+    if (n) setToast(`Moved ${n} paper${n === 1 ? '' : 's'} to the trash. Restore ${n === 1 ? 'it' : 'them'} from Trash in the collections pane.`);
+    shell.renderApp();
+  },
+  restoreDocs,
+  purgeDocs: async (ids) => {
+    await purgeDocs(ids);
+  },
+  emptyTrash,
+  refreshTrash: async () => {
+    if (native()) await loadNativeTrash(state.activeLibraryId);
+  },
+  duplicateIds,
+  checkRetractions: (docs) => runRetractionCheck(docs),
+  saveItem,
+  setTag,
+  notesCount: notesCountFor,
+};
+
+/** Trash size for the collections pane. */
+export function trashCount(): number {
+  return native() ? trashEntries(true).length : browserTrashDocs().length;
+}

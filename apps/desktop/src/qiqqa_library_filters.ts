@@ -2,7 +2,10 @@
 
 import type { DocRecord, ExpeditionThemeDto } from './bridge';
 import type { DocExtraUserMeta, DocumentMetadataPanelState } from './qiqqa_widgets';
+import type { LibraryScope } from './library_collections';
 import { evaluateQiqqaAdvancedQuery } from './synthetic_pdf';
+import { ITEM_COLUMN_IDS, itemColumnSortKey, type ItemColumnId } from './library_columns';
+import { naturalCompare } from './csl_item';
 
 export type FilterExplorerTab =
   | 'sort'
@@ -31,7 +34,8 @@ export type QiqqaSortField =
   | 'has_bibtex'
   | 'pages'
   | 'venue'
-  | 'citekey';
+  | 'citekey'
+  | ItemColumnId;
 
 export interface ExplorerFacetSelection {
   selected: string[];
@@ -57,6 +61,8 @@ export interface LibraryFilterState {
   tableWindow: { start: number; scrollTop: number; total: number } | null;
   facets: Record<Exclude<FilterExplorerTab, 'sort'>, ExplorerFacetSelection>;
   metaPanel: DocumentMetadataPanelState;
+  /** My library, a collection, or a special view (collections pane). */
+  scope?: LibraryScope;
 }
 
 function emptyFacet(): ExplorerFacetSelection {
@@ -76,6 +82,7 @@ export function createDefaultLibraryFilters(): LibraryFilterState {
     checkedDocIds: [],
     expandedTagPaths: [],
     tableWindow: null,
+    scope: { kind: 'library' },
     facets: {
       tags: emptyFacet(),
       autotags: emptyFacet(),
@@ -220,6 +227,18 @@ export function applyLibraryFilters(
   });
 
   const dir = f.sortAsc ? 1 : -1;
+  // Item columns: one key per record, compared as numbers or naturally ("2" before "10").
+  if (ITEM_COLUMN_IDS.has(f.sortField)) {
+    const field = f.sortField as ItemColumnId;
+    const keys = new Map(out.map((r) => [r.doc.id, itemColumnSortKey(field, r.doc, getExtra(r.doc))]));
+    out.sort((a, b) => {
+      const ka = keys.get(a.doc.id) ?? '';
+      const kb = keys.get(b.doc.id) ?? '';
+      const cmp = typeof ka === 'number' && typeof kb === 'number' ? ka - kb : naturalCompare(String(ka), String(kb));
+      return cmp * dir || naturalCompare(a.doc.title, b.doc.title);
+    });
+    return out;
+  }
   out.sort((a, b) => {
     const da = a.doc;
     const db = b.doc;
