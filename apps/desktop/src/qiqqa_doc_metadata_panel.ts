@@ -9,6 +9,7 @@ import { type DocExtraUserMeta, applyItemTypeEdit, ensureDocExtraNormalized, for
 import type { PdfHighlightItem } from './qiqqa_doc_extra';
 import { readLocal, saveLocal } from './local_store';
 import { openWebSearch, recordSearchQuery } from './web_search_links';
+import { markRawBibtexEdit } from './native_document_writes';
 
 export interface DocumentMetadataPanelState {
   activeTab: 'properties' | 'annotations' | 'preview';
@@ -243,6 +244,7 @@ export function renderDocumentMetadataControlsPanel(
 
   bindChange('#dm-bib-raw', (v) => {
     applyRawBibtexToDoc(v);
+    markRawBibtexEdit(doc);
     cb.onMutateDoc(doc);
   });
   bindChange('#dm-bib-type', (v) => {

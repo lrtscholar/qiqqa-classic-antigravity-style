@@ -2,8 +2,8 @@
 import { saveBrowserLibraryNow } from './browser_library';
 import { DOC_EXTRAS_STORAGE_KEY, setToast, state } from './app_state';
 import { setBibDetailsLookup } from './bib_details';
-import { desktopStep, isTauriRuntime } from './bridge';
-import type { DocRecord } from './bridge';
+import { desktopStep, isTauriRuntime, mapNativeDocToRecord } from './bridge';
+import type { DocRecord, NativeDocumentDto } from './bridge';
 import { inferBibType } from './citation_format';
 import { openUniversalCommandPalette } from './command_palette';
 import type { PaletteActionItem } from './command_palette';
@@ -36,8 +36,8 @@ import {
 import type { WorkspacePresetId } from './theme_and_layout';
 import { doiUrl } from './doi_url';
 import { savingWithRename } from './file_rename_on_edit';
-import type { CslItem } from './csl_item';
-import { bibliographyWriteFields, itemWriteFields, readingWriteFields, writeNativeDocument } from './native_document_writes';
+import { itemOf, type CslItem } from './csl_item';
+import { bibliographyWriteFields, itemWriteFields, readingWriteFields, takeRawBibtexEdit, writeNativeDocument } from './native_document_writes';
 
 const DOCK_TAB_DEFAULTS: Record<
   Exclude<DockTabKind, 'start' | 'library' | 'reader'>,
@@ -180,11 +180,14 @@ export interface PersistDocOptions {
  */
 export async function persistDocMutation(doc: DocRecord, addTags: string[] = [], opts: PersistDocOptions = {}): Promise<boolean> {
   // Files named from the item's details follow an edit of them (when that setting is on).
-  return savingWithRename(persistDocMutationNow)(doc, addTags, opts);
+  const saved = await savingWithRename(persistDocMutationNow)(doc, addTags, opts);
+  if (!saved && isTauriRuntime() && state.docs.includes(doc)) shell.renderWorkspace();
+  return saved;
 }
 
 async function persistDocMutationNow(doc: DocRecord, addTags: string[], opts: PersistDocOptions): Promise<boolean> {
   saveDocExtrasToStorage();
+  const rawEdit = takeRawBibtexEdit(doc) || opts.bibtexRaw !== undefined;
   if (!isTauriRuntime()) {
     const r = await saveBrowserLibraryNow();
     if (!r.saved) setToast(`The change is open in this tab but NOT saved in this browser (${r.reason}).`);
@@ -192,33 +195,55 @@ async function persistDocMutationNow(doc: DocRecord, addTags: string[], opts: Pe
   }
   if (!state.usingNativeVaultDocs) return true;
   const docId = doc.id;
-  const { csl, bibtexRaw = getDocExtra(doc).rawBibtexOverride ?? null } = opts;
+  const { csl } = opts;
+  const bibtexRaw = opts.bibtexRaw !== undefined ? opts.bibtexRaw : getDocExtra(doc).rawBibtexOverride ?? null;
   const tags = [...addTags];
   const fields = [...readingWriteFields, ...bibliographyWriteFields, ...(csl ? itemWriteFields : [])];
-  return writeNativeDocument(doc, { fields, addTags: tags }, async (write) => {
+  const liveResponse = (row: NativeDocumentDto | null) => row?.id === docId ? row : null;
+  let nativeChanged = false;
+  const saved = await writeNativeDocument(doc, { fields, addTags: tags }, async (write) => {
     const reading = write.values();
-    const metaSaved = await desktopStep('update_document_meta', {
+    const metaSaved = await desktopStep<NativeDocumentDto | null>('update_document_meta', {
       docId, readingStage: reading.reading_stage, rating: reading.rating, isFavourite: reading.is_favourite, addTags: tags,
     }, 'save the change to the library database', setToast);
     if (!metaSaved.ok) return false;
-    write.confirm(readingWriteFields, true);
-
-    const bib = write.values();
-    const bibSaved = await desktopStep('update_document_bibliographic_fields', {
-      docId, title: bib.title, authorsDisplay: bib.authors_display, year: bib.year,
-      venue: bib.venue, doi: bib.doi, citekey: bib.citekey, abstractText: bib.abstract_text, bibtexRaw,
-    }, 'save the reference details to the library database', setToast);
-    if (!bibSaved.ok) return false;
-    write.confirm(bibliographyWriteFields);
+    let native = liveResponse(metaSaved.value);
+    if (write.confirm(readingWriteFields, true, native ? mapNativeDocToRecord(native, []) : undefined)) nativeChanged = true;
+    const referenceFields = () => {
+      const local = write.values();
+      const value = <K extends typeof bibliographyWriteFields[number]>(key: K) =>
+        write.changed(key) || !native ? local[key] : native[key];
+      return {
+        title: value('title'), authors_display: value('authors_display'), year: value('year'),
+        venue: value('venue'), doi: value('doi'), citekey: value('citekey'), abstract_text: value('abstract_text'),
+      };
+    };
+    if (rawEdit || bibliographyWriteFields.some(write.changed)) {
+      const bib = referenceFields();
+      const bibSaved = await desktopStep<NativeDocumentDto | null>('update_document_bibliographic_fields', {
+        docId, title: bib.title, authorsDisplay: bib.authors_display, year: bib.year,
+        venue: bib.venue, doi: bib.doi, citekey: bib.citekey, abstractText: bib.abstract_text, bibtexRaw,
+      }, 'save the reference details to the library database', setToast);
+      if (!bibSaved.ok) return false;
+      const written = liveResponse(bibSaved.value);
+      native = written ?? native;
+      if (write.confirm(bibliographyWriteFields, false, written ? mapNativeDocToRecord(written, []) : undefined)) nativeChanged = true;
+    }
     if (!csl) return true;
 
-    const item = write.values();
-    const itemSaved = await desktopStep('update_document_csl', {
-      docId, cslJson: csl, authorsDisplay: item.authors_display, year: item.year, venue: item.venue,
+    const item = referenceFields();
+    const cslJson = itemOf({ ...doc, ...item, citekey: item.citekey ?? '', csl });
+    const itemSaved = await desktopStep<NativeDocumentDto | null>('update_document_csl', {
+      docId, cslJson, authorsDisplay: item.authors_display, year: item.year, venue: item.venue,
     }, 'save the item data', setToast);
-    if (itemSaved.ok) write.confirm(itemWriteFields);
+    if (itemSaved.ok) {
+      const written = liveResponse(itemSaved.value);
+      if (write.confirm(itemWriteFields, false, written ? mapNativeDocToRecord(written, []) : undefined)) nativeChanged = true;
+    }
     return itemSaved.ok;
   });
+  if (saved && nativeChanged && state.docs.includes(doc)) shell.renderWorkspace();
+  return saved;
 }
 
 export function openToolMdiTab(

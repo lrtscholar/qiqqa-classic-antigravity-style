@@ -275,7 +275,9 @@ declare global {
       holdMetadata: () => void;
       finishMetadata: () => void;
       metadataWrites: number;
+      metadataReturnsRecord: boolean;
       applyBibliographyWrites: boolean;
+      failNextBibliography: boolean;
       updateNativePaper: (fields: { title?: string; abstract_text?: string }) => void;
       bibliographyWrites: { title?: string; abstractText?: string }[];
       manuscriptTags: { libraryId: string; docIds: string[]; tag: string }[];
@@ -348,7 +350,9 @@ async function mockNativeHydration(page: Page, large = false, remoteCatalogDetai
         waitingForMetadata = undefined;
       },
       metadataWrites: 0,
+      metadataReturnsRecord: false,
       applyBibliographyWrites: false,
+      failNextBibliography: false,
       updateNativePaper: (fields) => Object.assign(newest.document, fields),
       bibliographyWrites: [],
       manuscriptTags: [],
@@ -406,9 +410,14 @@ async function mockNativeHydration(page: Page, large = false, remoteCatalogDetai
           if (cmd === 'update_document_meta') {
             controls.metadataWrites++;
             if (waitingForMetadata) await waitingForMetadata;
+            if (controls.metadataReturnsRecord) return { ...newest.document };
           }
           if (cmd === 'update_document_bibliographic_fields') {
             controls.bibliographyWrites.push({ title: args.title, abstractText: args.abstractText });
+            if (controls.failNextBibliography) {
+              controls.failNextBibliography = false;
+              throw new Error('Bibliography temporarily unavailable');
+            }
             if (controls.applyBibliographyWrites) {
               newest.document.title = args.title ?? newest.document.title;
               newest.document.abstract_text = args.abstractText ?? newest.document.abstract_text;
@@ -685,10 +694,10 @@ test('desktop catalog keeps local edits and drafts while adopting unrelated nati
   expect(await newTag.evaluate((input: HTMLInputElement) => [
     input.selectionStart, input.selectionEnd, input.selectionDirection,
   ])).toEqual([1, 4, 'backward']);
+  const writesBeforeTag = await page.evaluate(() => window.__folioHydrationTest.bibliographyWrites.length);
   await newTag.press('Enter');
-  await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.bibliographyWrites.at(-1))).toEqual({
-    title: 'A title edited during the catalog read', abstractText: 'Abstract updated by another device.',
-  });
+  await expect(itemPane.getByRole('button', { name: 'Remove tag draft-tag' })).toBeVisible();
+  expect(await page.evaluate(() => window.__folioHydrationTest.bibliographyWrites.length)).toBe(writesBeforeTag);
 
   await page.evaluate(() => {
     window.__folioHydrationTest.holdBootstrap();
@@ -757,5 +766,65 @@ test('desktop catalog cannot revert a title while its native save is pending or 
     window.__folioHydrationTest.watchIngested();
   });
   await expect(row).toContainText('A later title from another device');
+  expect(pageErrors).toEqual([]);
+});
+
+test('desktop tag saves cannot resubmit a rejected title or overwrite a newer native reference', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page);
+  await boot(page);
+  await runPaletteAction(page, 'Open Active Research Library');
+  await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
+  await page.locator('#lm-confirm-cancel').click();
+  const layout = page.locator('[data-zotero-layout]');
+  const row = layout.locator('[data-cat-id="current-native-paper"]');
+  const pane = layout.locator('#zl-item-pane');
+  const editor = page.locator('#lm-item-editor');
+  await row.click();
+  const newTag = pane.getByRole('textbox', { name: 'New tag' });
+  async function submitTitle(title: string) {
+    await pane.getByRole('button', { name: 'Edit item…' }).click();
+    await editor.locator('[data-ed-field="title"]').fill(title);
+    await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  }
+
+  // The read begins first, so the generic catalog overlay also sees this optimistic title change.
+  await page.evaluate(() => {
+    const hydration = window.__folioHydrationTest;
+    hydration.holdBootstrap();
+    hydration.updateNativePaper({ abstract_text: 'The overlapping refresh was applied.' });
+    hydration.failNextBibliography = true;
+    hydration.watchIngested();
+  });
+  await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.bootstraps)).toEqual([null, 'library-a']);
+  await submitTitle('A rejected title');
+  await expect(page.locator('#status-toast')).toContainText('Bibliography temporarily unavailable');
+  await expect(row).toContainText('Different current study');
+  await page.evaluate(() => window.__folioHydrationTest.finishBootstrap());
+  await expect(pane).toContainText('The overlapping refresh was applied.');
+  await expect(row).toContainText('Different current study');
+  await editor.getByRole('button', { name: 'Cancel' }).click();
+  await newTag.fill('tag-after-failure');
+  await newTag.press('Enter');
+  await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.metadataWrites)).toBe(2);
+  expect(await page.evaluate(() => window.__folioHydrationTest.bibliographyWrites.map((write) => write.title))).toEqual(['A rejected title']);
+  await expect(row).toContainText('Different current study');
+
+  await page.evaluate(() => {
+    window.__folioHydrationTest.metadataReturnsRecord = true;
+    window.__folioHydrationTest.updateNativePaper({ title: 'A newer native title', abstract_text: 'A newer native abstract.' });
+  });
+  await newTag.fill('tag-after-native-sync');
+  await newTag.press('Enter');
+  await expect(row).toContainText('A newer native title');
+  await expect(pane).toContainText('A newer native abstract.');
+  expect(await page.evaluate(() => window.__folioHydrationTest.bibliographyWrites.length)).toBe(1);
+
+  // A real bibliography edit keeps unchanged fields from the record returned by the first write.
+  await page.evaluate(() => window.__folioHydrationTest.updateNativePaper({ abstract_text: 'A native abstract newer than the window.' }));
+  await submitTitle('A deliberate new title');
+  await expect(editor).toHaveCount(0);
+  expect(await page.evaluate(() => window.__folioHydrationTest.bibliographyWrites.at(-1))).toEqual({
+    title: 'A deliberate new title', abstractText: 'A native abstract newer than the window.',
+  });
   expect(pageErrors).toEqual([]);
 });

@@ -79,12 +79,12 @@ function mergeCatalogField<K extends keyof DocRecord>(fresh: DocRecord, before: 
   if (before[key] !== live[key]) fresh[key] = live[key];
 }
 
-function mergeCatalogTags(fresh: string[], before: string[], live: string[]): string[] {
+function mergeCatalogTags(fresh: string[], before: string[], live: string[], owned?: ReadonlySet<string>): string[] {
   if (before.length === live.length && before.every((tag, i) => tag === live[i])) return fresh;
   const existing = new Set(before);
   const local = new Set(live);
-  const merged = new Set(fresh.filter((tag) => !existing.has(tag) || local.has(tag)));
-  for (const tag of live) if (!existing.has(tag)) merged.add(tag);
+  const merged = new Set(fresh.filter((tag) => owned?.has(tag) || !existing.has(tag) || local.has(tag)));
+  for (const tag of live) if (!owned?.has(tag) && !existing.has(tag)) merged.add(tag);
   return [...merged];
 }
 
@@ -105,10 +105,12 @@ function reconcileCatalog(
     if (before && !live) continue; // Locally removed while native was reading.
     const fresh = mapNativeDocToRecord(document, tags);
     options.completeReadBaseline?.set(fresh.id, snapshotDocument(fresh));
-    reconcileNativeDocumentWrites(fresh, live, writes);
+    const owned = reconcileNativeDocumentWrites(fresh, live, writes);
     if (before && live) {
-      for (const key of CATALOG_FIELDS) mergeCatalogField(fresh, before, live, key);
-      fresh.tags = mergeCatalogTags(fresh.tags, before.tags, live.tags);
+      for (const key of CATALOG_FIELDS) {
+        if (!owned.fields.has(key)) mergeCatalogField(fresh, before, live, key);
+      }
+      fresh.tags = mergeCatalogTags(fresh.tags, before.tags, live.tags, owned.tags);
       fresh.auto_tags = mergeCatalogTags(fresh.auto_tags, before.auto_tags, live.auto_tags);
     }
     if (live && live.content_blake3 === fresh.content_blake3 && live.doc_kind === fresh.doc_kind) {
