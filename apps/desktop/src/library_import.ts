@@ -3,7 +3,7 @@
 // first author) are skipped; fields a file does not carry stay empty. Desktop records go to the vault database.
 
 import { setToast, state } from './app_state';
-import { desktopStep, isTauriRuntime, type DocRecord, type NativeDocumentDto } from './bridge';
+import { desktopStep, isTauriRuntime, mapNativeDocToRecord, type DocRecord, type NativeDocumentDto } from './bridge';
 import { shell } from './app_shell';
 import {
   BIB_FILE_EXTENSIONS,
@@ -36,17 +36,23 @@ function tagsFor(r: ParsedBibRecord): string[] {
   return Array.from(new Set(['imported', ...kw]));
 }
 
-/** Adds records to the active library; returns counts (no toast, so callers can combine files). */
-export async function importParsedRecords(records: ParsedBibRecord[]): Promise<ImportOutcome> {
+/** Adds records to the active library, or to a connector session's pinned library. */
+export async function importParsedRecords(
+  records: ParsedBibRecord[],
+  target?: { libraryId: string; documents: DocRecord[]; notDuplicateIds: ReadonlySet<string> },
+): Promise<ImportOutcome> {
   const out: ImportOutcome = { added: 0, skipped: 0, failed: 0, lastId: null };
-  const usedKeys = new Set(state.docs.map((d) => (d.citekey || '').toLowerCase()).filter(Boolean));
-  const dois = new Set(state.docs.map((d) => (d.doi ?? '').toLowerCase()).filter(Boolean));
+  const documents = target?.documents ?? state.docs;
+  const usedKeys = new Set(documents.map((d) => (d.citekey || '').toLowerCase()).filter(Boolean));
+  const dois = new Set(documents.map((d) => (d.doi ?? '').toLowerCase()).filter(Boolean));
   const byTitle = new Map<string, Pick<DocRecord, 'title' | 'year' | 'authors_display'>[]>();
   const rememberTitle = (d: Pick<DocRecord, 'title' | 'year' | 'authors_display'>) => {
     const k = normTitle(d.title);
     (byTitle.get(k) ?? byTitle.set(k, []).get(k)!).push(d);
   };
-  state.docs.forEach(rememberTitle);
+  documents.forEach((d) => {
+    if (!target?.notDuplicateIds.has(d.id)) rememberTitle(d);
+  });
   const desktop = isTauriRuntime();
   for (const r of records) {
     const doi = r.doi.toLowerCase();
@@ -67,7 +73,7 @@ export async function importParsedRecords(records: ParsedBibRecord[]): Promise<I
       const made = await desktopStep<NativeDocumentDto>(
         'create_vanilla_reference',
         {
-          libraryId: state.activeLibraryId,
+          libraryId: target?.libraryId ?? state.activeLibraryId,
           title: r.title,
           authors,
           year: r.year,
@@ -85,6 +91,7 @@ export async function importParsedRecords(records: ParsedBibRecord[]): Promise<I
         continue;
       }
       id = made.value.id;
+      if (target) target.documents.push(mapNativeDocToRecord(made.value, []));
       // Failures of the follow-up steps are counted and reported once with the import result.
       let stepError: string | null = null;
       if (tags.length) {
@@ -140,7 +147,7 @@ export async function importParsedRecords(records: ParsedBibRecord[]): Promise<I
   }
   if (out.added) {
     shell.saveDocExtrasToStorage();
-    if (desktop) await shell.hydrateFromNativeDesktop(true);
+    if (desktop && (!target || target.libraryId === state.activeLibraryId)) await shell.hydrateFromNativeDesktop(true);
     recordResearchActivityPulse(out.added);
   }
   return out;

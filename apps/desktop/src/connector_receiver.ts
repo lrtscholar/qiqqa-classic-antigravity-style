@@ -3,18 +3,15 @@
 // stage and note, later changes to them ("retarget"), PDFs attached to saved records, and the
 // library proxies the extension learned. Each record made is reported back to the connector
 // (`connector_bind_items`) so a PDF that arrived first is attached to it.
-// The target's collection (picked in the extension, by default the one selected in the
-// library) is applied here too: records are filed into it, and a retarget moves them.
+// The desktop connector files items and moves them on retarget before confirming the request.
 
 import { setToast, state } from './app_state';
-import { desktopStep, isTauriRuntime, listenDesktopEvent, type DocRecord } from './bridge';
+import { desktopStep, isTauriRuntime, listenDesktopEvent, mapNativeDocToRecord, type DocRecord, type NativeBootstrapPayload, type NativeDocDetailPayload } from './bridge';
 import { shell } from './app_shell';
 import { importParsedRecords } from './library_import';
 import { normalizeProxyRules } from './connector_proxies';
-import { addDocsToCollection, getCollection, removeDocsFromCollection } from './library_collections';
-import { notDuplicateIds } from './library_marks';
+import { MARK_NOT_DUPLICATE, notDuplicateIds } from './library_marks';
 import {
-  collectionMove,
   commentsWithNote,
   describeReceived,
   findExistingDoc,
@@ -42,35 +39,22 @@ function hydrateSoon(): void {
   }, 800);
 }
 
-/** Files the records into the target's collection, or moves them on a retarget. */
-async function applyCollection(docIds: string[], target: ConnectorTarget, previous: ConnectorTarget | null): Promise<void> {
-  const { leave, join } = collectionMove(previous, target);
-  if (!docIds.length || (!leave && !join)) return;
-  if (leave && getCollection(leave)) await removeDocsFromCollection(leave, docIds);
-  if (!join) return;
-  const col = getCollection(join);
-  if (!col) {
-    setToast('The collection picked in the browser extension is no longer in the library, so the saved records stay unfiled.');
-    return;
-  }
-  const n = await addDocsToCollection(join, docIds);
-  if (n !== null && previous) setToast(`Moved ${docIds.length} record${docIds.length === 1 ? '' : 's'} from the browser save to "${col.name}".`);
-}
-
 /**
- * Applies a save's tags, reading stage, note and collection to records it made. With
- * `previous`, tags the session set before and no longer wants are removed, its earlier note is
- * replaced, and records move from its earlier collection to the new one.
+ * Applies a save's tags, reading stage and note to records it made. A retarget removes
+ * tags the session no longer wants and replaces its earlier note.
  */
 export async function applyCaptureTarget(docIds: string[], target: ConnectorTarget, previous: ConnectorTarget | null = null): Promise<void> {
-  await applyCollection(docIds, target, previous);
   const { add, remove } = tagDiff(previous, target);
   const stageChanged = !!target.readingStage && target.readingStage !== previous?.readingStage;
   const noteChanged = (target.note ?? '') !== (previous?.note ?? '');
   if (!add.length && !remove.length && !stageChanged && !noteChanged) return;
   for (const id of docIds) {
-    const doc = state.docs.find((d) => d.id === id);
-    if (add.length || stageChanged) {
+    let doc = state.docs.find((d) => d.id === id);
+    if ((add.length || stageChanged) && !doc) {
+      const detail = await desktopStep<NativeDocDetailPayload | null>('get_document_detail', { docId: id }, 'read the saved item', setToast);
+      if (detail.ok && detail.value) doc = mapNativeDocToRecord(detail.value.document, detail.value.tags);
+    }
+    if ((add.length || stageChanged) && doc) {
       await desktopStep(
         'update_document_meta',
         {
@@ -98,19 +82,23 @@ async function receiveItems(ev: ConnectorItemsEvent): Promise<void> {
   const target = normalizeTarget(ev.target);
   const bindings: ConnectorBinding[] = [];
   const made: string[] = [];
-  const notDuplicates = notDuplicateIds();
+  const context = await rawImportContext(ev.libraryId);
   for (const item of ev.items ?? []) {
+    if (!context) {
+      bindings.push({ key: item.key, status: 'failed', message: 'Folio could not read the library chosen for this save.' });
+      continue;
+    }
     const rec = recordFromCapturedItem(item);
     if (!rec) {
       bindings.push({ key: item.key, status: 'failed', message: `Folio Studio could not read the ${item.format.toUpperCase()} record.` });
       continue;
     }
-    const dup = findExistingDoc(state.docs, rec, notDuplicates);
+    const dup = findExistingDoc(context.documents, rec, context.notDuplicateIds);
     if (dup) {
       bindings.push({ key: item.key, docId: dup.id, status: 'duplicate' });
       continue;
     }
-    const res = await importParsedRecords([rec]);
+    const res = await importParsedRecords([rec], context);
     if (res.added && res.lastId) {
       made.push(res.lastId);
       bindings.push({ key: item.key, docId: res.lastId, status: 'saved' });
@@ -118,13 +106,38 @@ async function receiveItems(ev: ConnectorItemsEvent): Promise<void> {
       bindings.push({ key: item.key, status: 'failed', message: 'Folio Studio could not save the record.' });
     }
   }
-  if (made.length) await applyCaptureTarget(made, target);
-  await desktopStep('connector_bind_items', { sessionId: ev.sessionId, bindings }, 'finish the browser save', setToast);
+  const bound = await desktopStep<{ target?: ConnectorTarget }>('connector_bind_items', { sessionId: ev.sessionId, bindings }, 'finish the browser save', setToast);
+  if (!bound.ok) return;
+  if (made.length) await applyCaptureTarget(made, normalizeTarget(bound.value.target ?? target));
   const dups = bindings.filter((b) => b.status === 'duplicate').length;
   const failed = bindings.filter((b) => b.status === 'failed').length;
   setToast(describeReceived(made.length, dups, failed));
-  if (made.length) state.selectedDocId = made[made.length - 1];
+  if (made.length && ev.libraryId === state.activeLibraryId) state.selectedDocId = made[made.length - 1];
   hydrateSoon();
+}
+
+let visibleLibraryId: string | undefined;
+
+/** Records which library supplied the displayed documents after native hydration. */
+export function setConnectorVisibleLibrary(libraryId: string): void {
+  visibleLibraryId = libraryId;
+}
+
+async function rawImportContext(libraryId: string) {
+  if (libraryId === state.activeLibraryId && libraryId === visibleLibraryId) {
+    return { libraryId, documents: [...state.docs], notDuplicateIds: notDuplicateIds() };
+  }
+  const boot = await desktopStep<NativeBootstrapPayload>('bootstrap_library_state', { libraryId }, 'read the browser save’s library', setToast);
+  if (!boot.ok || boot.value.active_library_id !== libraryId) return null;
+  const model = await desktopStep<{ marks?: [string, string][] }>('get_library_model_state', { libraryId }, 'read the library marks', setToast);
+  if (!model.ok) return null;
+  return {
+    libraryId,
+    documents: boot.value.documents.map(({ document, tags }) => mapNativeDocToRecord(document, tags)),
+    notDuplicateIds: new Set((model.value.marks ?? [])
+      .filter(([mark]) => mark === MARK_NOT_DUPLICATE)
+      .flatMap(([, pair]) => pair.split('|'))),
+  };
 }
 
 /** Listens for the connector's events (desktop app only). */
@@ -134,7 +147,7 @@ export async function setupConnectorReceiver(): Promise<void> {
   await listenDesktopEvent<ConnectorSessionUpdatedEvent>('folio://connector-session-updated', (ev) =>
     enqueue(async () => {
       await applyCaptureTarget(ev.docIds ?? [], normalizeTarget(ev.target), normalizeTarget(ev.previous));
-      setToast(`Updated the tags, stage, note and collection of ${ev.docIds?.length ?? 0} record${ev.docIds?.length === 1 ? '' : 's'} from the browser save.`);
+      hydrateSoon();
     })
   );
   await listenDesktopEvent<{ sessionId: string; key: string; docId: string }>('folio://connector-attachment', () => hydrateSoon());

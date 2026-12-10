@@ -155,7 +155,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   const modelPrefs = loadLibraryModelPrefs();
   const scope: LibraryScope = f.scope ?? { kind: 'library' };
   if (scope.kind === 'collection' && !getCollection(scope.id)) f.scope = { kind: 'library' };
-  pushConnectorHints(f.scope?.kind === 'collection' ? f.scope.id : null);
+  pushConnectorHints(f.scope?.kind === 'collection' ? f.scope.id : null, ctx.activeLibrary?.id);
   const setScope = (next: LibraryScope) => {
     f.scope = next;
     f.tableWindow = null;

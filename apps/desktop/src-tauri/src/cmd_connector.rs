@@ -89,14 +89,15 @@ pub(crate) fn connector_bind_items(
 #[tauri::command]
 pub(crate) fn connector_set_library_hints(
     state: State<'_, AppState>,
+    library_id: Option<String>,
     selected_collection_id: Option<String>,
     not_duplicate_doc_ids: Vec<String>,
 ) -> Result<(), String> {
-    state
-        .connector_hub
-        .lock()
-        .map_err(|e| e.to_string())?
-        .set_library_hints(selected_collection_id, not_duplicate_doc_ids);
+    let mut hub = state.connector_hub.lock().map_err(|e| e.to_string())?;
+    if let Some(library_id) = library_id {
+        hub.set_active_library(library_id);
+    }
+    hub.set_library_hints(selected_collection_id, not_duplicate_doc_ids);
     Ok(())
 }
 

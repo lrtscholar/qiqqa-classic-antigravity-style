@@ -365,6 +365,19 @@ impl StudioEngine {
         present: bool,
     ) -> Result<usize> {
         let c = self.live_collection(collection_id)?;
+        if present {
+            for id in doc_ids {
+                let doc = self
+                    .store
+                    .get_document(id)?
+                    .ok_or_else(|| AppError::NotFound(format!("document {id}")))?;
+                if doc.library_id != c.library_id || doc.deleted_hlc.is_some() {
+                    return Err(AppError::InvalidInput(
+                        "only live items from this library can be filed in this collection".into(),
+                    ));
+                }
+            }
+        }
         let current: std::collections::HashSet<String> = self
             .store
             .list_collection_memberships(&c.library_id)?
@@ -384,6 +397,63 @@ impl StudioEngine {
         let n = ops.len();
         self.append_ops(&c.library_id, ops)?;
         Ok(n)
+    }
+
+    /// Applies a connector session's collection change and its sync log as one operation.
+    pub(crate) fn move_connector_collection(
+        &mut self,
+        library_id: &str,
+        doc_ids: &[String],
+        previous: Option<&str>,
+        target: Option<&str>,
+    ) -> Result<()> {
+        if previous == target {
+            return Ok(());
+        }
+        self.store.begin()?;
+        let result =
+            (|| {
+                if let Some(id) = target {
+                    let c = self.live_collection(id)?;
+                    if c.library_id != library_id {
+                        return Err(AppError::InvalidInput(
+                            "the selected collection is in another library".into(),
+                        ));
+                    }
+                }
+                let memberships: std::collections::HashSet<_> = self
+                    .store
+                    .list_collection_memberships(library_id)?
+                    .into_iter()
+                    .collect();
+                let mut ops = Vec::new();
+                for doc_id in doc_ids {
+                    if !self.store.get_document(doc_id)?.is_some_and(|doc| {
+                        doc.library_id == library_id && doc.deleted_hlc.is_none()
+                    }) {
+                        continue;
+                    }
+                    for (collection_id, present) in [(target, true), (previous, false)] {
+                        if let Some(collection_id) = collection_id
+                            && memberships.contains(&(collection_id.to_owned(), doc_id.clone()))
+                                != present
+                        {
+                            ops.push(OpPayload::SetCollectionMembership {
+                                collection_id: collection_id.to_owned(),
+                                doc_id: doc_id.clone(),
+                                present,
+                            });
+                        }
+                    }
+                }
+                let entries = self.op_entries(library_id, ops);
+                self.record_op_entries(&entries)?;
+                self.append_then_commit(&entries)
+            })();
+        if result.is_err() && !self.store.connection().is_autocommit() {
+            self.store.rollback()?;
+        }
+        result
     }
 
     /// Links (or unlinks) two documents as related, both ways.

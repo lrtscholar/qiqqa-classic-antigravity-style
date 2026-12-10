@@ -100,11 +100,6 @@ test('connector saves: duplicates respect "not duplicates", and collections are 
   const withDoi = [{ ...docs[0], doi: '10.1/x' }];
   assert.equal(core.findExistingDoc(withDoi, rec('Other', '10.1/X'), new Set(['d1']))?.id, 'd1', 'a DOI still matches');
 
-  assert.deepEqual(core.collectionMove(null, { tags: [], collectionId: 'c1' }), { leave: null, join: 'c1' });
-  assert.deepEqual(core.collectionMove(null, { tags: [] }), { leave: null, join: null });
-  assert.deepEqual(core.collectionMove({ tags: [], collectionId: 'c1' }, { tags: ['x'], collectionId: 'c1' }), { leave: null, join: null });
-  assert.deepEqual(core.collectionMove({ tags: [], collectionId: 'c1' }, { tags: [], collectionId: 'c2' }), { leave: 'c1', join: 'c2' });
-  assert.deepEqual(core.collectionMove({ tags: [], collectionId: 'c1' }, { tags: [] }), { leave: 'c1', join: null });
   assert.equal(core.normalizeTarget({ collectionId: '  c9 ' }).collectionId, 'c9');
 });
 

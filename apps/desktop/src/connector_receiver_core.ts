@@ -32,6 +32,7 @@ export interface CapturedRawItem {
 /** Payload of `folio://connector-items`. */
 export interface ConnectorItemsEvent {
   sessionId: string;
+  libraryId: string;
   target: ConnectorTarget;
   items: CapturedRawItem[];
 }
@@ -94,14 +95,6 @@ export function findExistingDoc<D extends { id: string; doi?: string | null; tit
   if (doi) return docs.find((d) => (d.doi ?? '').toLowerCase() === doi) ?? null;
   const t = normTitle(rec.title);
   return docs.find((d) => !notDuplicates.has(d.id) && normTitle(d.title) === t && sameWorkWithoutDoi(d, rec)) ?? null;
-}
-
-/** Collection changes for a target change: the collection to leave (if any) and the one to join. */
-export function collectionMove(previous: ConnectorTarget | null, next: ConnectorTarget): { leave: string | null; join: string | null } {
-  const before = previous?.collectionId ?? null;
-  const after = next.collectionId ?? null;
-  if (before === after) return { leave: null, join: previous ? null : after };
-  return { leave: previous ? before : null, join: after };
 }
 
 /** Tags to add and remove when a session's target changes from `previous` to `next`. */
