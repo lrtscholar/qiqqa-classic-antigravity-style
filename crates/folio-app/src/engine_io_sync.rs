@@ -307,7 +307,7 @@ impl StudioEngine {
     /// Appends `entries` to this device's op-logs in one batch, then commits the open store
     /// transaction. If either fails the logs are cut back to where they were (the caller rolls
     /// the store back).
-    fn append_then_commit(&mut self, entries: &[OpLogEntry]) -> Result<()> {
+    pub(crate) fn append_then_commit(&mut self, entries: &[OpLogEntry]) -> Result<()> {
         let dev_id = self.clock.device_id().to_string();
         let logs = [
             self.ops.device_log_path(&dev_id),

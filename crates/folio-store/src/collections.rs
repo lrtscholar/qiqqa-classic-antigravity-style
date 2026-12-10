@@ -31,15 +31,26 @@ const COLLECTION_COLS: &str =
     "id, library_id, parent_id, name, sort_order, created_at_ms, modified_at_ms, deleted_hlc";
 
 impl StudioStore {
+    /// Reuses an enclosing transaction, such as the Zotero import's transaction.
+    fn collection_write_transaction(&self) -> Result<Option<rusqlite::Transaction<'_>>> {
+        self.conn
+            .is_autocommit()
+            .then(|| {
+                rusqlite::Transaction::new_unchecked(
+                    &self.conn,
+                    rusqlite::TransactionBehavior::Immediate,
+                )
+            })
+            .transpose()
+            .map_err(Into::into)
+    }
+
     /// Applies a collection change field by field: each of name, place (parent and position)
     /// and trash state is last-writer-wins on its own clock, and a change only touches the
     /// fields it sets ([`Collection::changed`]). Returns whether any field changed.
     pub fn apply_collection_upsert(&self, c: &Collection, hlc: &str) -> Result<bool> {
-        let tx = rusqlite::Transaction::new_unchecked(
-            &self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        let purged: bool = tx.query_row(
+        let tx = self.collection_write_transaction()?;
+        let purged: bool = self.conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM purged_collections WHERE collection_id = ?1)",
             params![c.id],
             |r| r.get(0),
@@ -124,7 +135,9 @@ impl StudioStore {
                 params![c.id, f, h],
             )?;
         }
-        tx.commit()?;
+        if let Some(tx) = tx {
+            tx.commit()?;
+        }
         Ok(true)
     }
 
@@ -453,12 +466,9 @@ impl StudioStore {
     /// Retires a collection ID and removes its metadata and memberships atomically.
     /// Older ops are applied only when the receiver can see the collection in the trash.
     fn purge_collection(&self, collection_id: &str, confirmed_trashed: bool) -> Result<bool> {
-        let tx = rusqlite::Transaction::new_unchecked(
-            &self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
+        let tx = self.collection_write_transaction()?;
         if !confirmed_trashed {
-            let trashed: bool = tx.query_row(
+            let trashed: bool = self.conn.query_row(
                 "SELECT EXISTS (SELECT 1 FROM collections WHERE id = ?1 AND deleted_hlc IS NOT NULL)",
                 params![collection_id],
                 |r| r.get(0),
@@ -467,23 +477,25 @@ impl StudioStore {
                 return Ok(false);
             }
         }
-        tx.execute(
+        self.conn.execute(
             "INSERT OR IGNORE INTO purged_collections (collection_id) VALUES (?1)",
             params![collection_id],
         )?;
-        tx.execute(
+        self.conn.execute(
             "DELETE FROM collection_items WHERE collection_id = ?1",
             params![collection_id],
         )?;
-        tx.execute(
+        self.conn.execute(
             "DELETE FROM collection_field_clock WHERE collection_id = ?1",
             params![collection_id],
         )?;
-        let n = tx.execute(
+        let n = self.conn.execute(
             "DELETE FROM collections WHERE id = ?1",
             params![collection_id],
         )?;
-        tx.commit()?;
+        if let Some(tx) = tx {
+            tx.commit()?;
+        }
         Ok(n > 0)
     }
 }

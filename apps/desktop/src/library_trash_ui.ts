@@ -92,7 +92,7 @@ export function mountTrashView(host: HTMLElement, act: LibraryModelActions, setS
   );
   host.querySelectorAll<HTMLButtonElement>('[data-purge-col]').forEach((b) =>
     b.addEventListener('click', async () => {
-      if (!(await askConfirm('Delete collection permanently?', 'The collection and its subcollections are removed for good. Their papers stay in the library.', 'Delete permanently'))) return;
+      if (!(await askConfirm('Delete collection permanently?', 'The collection and its trashed subcollections are removed for good. Their papers stay in the library.', 'Delete permanently'))) return;
       if (await purgeCollection(b.dataset.purgeCol!)) act.rerender();
     })
   );

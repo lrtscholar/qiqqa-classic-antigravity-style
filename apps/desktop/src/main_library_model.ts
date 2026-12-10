@@ -107,7 +107,7 @@ async function restoreDocs(ids: string[]): Promise<void> {
   shell.renderWorkspace();
 }
 
-async function purgeDocs(ids: string[], quiet = false): Promise<number> {
+async function purgeDocs(ids: string[], quiet = false): Promise<number | null> {
   let n = 0;
   if (native()) {
     for (const id of ids) {
@@ -120,7 +120,7 @@ async function purgeDocs(ids: string[], quiet = false): Promise<number> {
   } else {
     const requested = new Set(ids);
     const existingIds = browserTrashDocs().filter((doc) => requested.has(doc.id)).map((doc) => doc.id);
-    if (!forgetDocsLocally(existingIds)) return 0;
+    if (!forgetDocsLocally(existingIds)) return null;
     n = takeFromBrowserTrash(existingIds).length;
     // The items' extra files go with them (the PDF goes with the record itself).
     for (const id of existingIds) await purgeBrowserAttachmentsOf(id);
@@ -152,7 +152,7 @@ async function emptyTrashOlderThan(cutoff: number | null, quiet: boolean): Promi
     const docs = trashEntries(false).filter((e) => cutoff === null || (e.deletedAtMs > 0 && e.deletedAtMs < cutoff));
     const n = docs.length ? await purgeDocs(docs.map((e) => e.doc.id), true) : 0;
     const c = emptyLocalCollectionTrash(cutoff);
-    if (c !== null && (n || c || !quiet)) setToast(`${quiet ? 'Auto-empty removed' : 'Removed'} ${n} paper${n === 1 ? '' : 's'} and ${c} collection${c === 1 ? '' : 's'} from the trash.`);
+    if (n !== null && c !== null && (n || c || !quiet)) setToast(`${quiet ? 'Auto-empty removed' : 'Removed'} ${n} paper${n === 1 ? '' : 's'} and ${c} collection${c === 1 ? '' : 's'} from the trash.`);
   }
   shell.renderWorkspace();
 }

@@ -315,31 +315,46 @@ impl StudioEngine {
                 "move the collection to the trash before deleting it permanently".into(),
             ));
         }
-        let mut trashed = Vec::new();
-        for cid in self.collection_subtree(&root.library_id, id)? {
-            if self
-                .store
-                .get_collection(&cid)?
-                .is_some_and(|c| c.deleted_hlc.is_some())
-            {
-                trashed.push(cid);
-            }
-        }
-        self.purge_trashed_collections(&root.library_id, trashed)
+        let ids = self.collection_subtree(&root.library_id, id)?;
+        self.purge_trashed_collections(&root.library_id, ids, None)
     }
 
-    fn purge_trashed_collections(&mut self, library_id: &str, ids: Vec<String>) -> Result<usize> {
-        let count = ids.len();
-        self.append_ops(
-            library_id,
-            ids.into_iter()
-                .map(|collection_id| OpPayload::PurgeCollection {
-                    collection_id,
-                    confirmed_trashed: true,
-                })
-                .collect(),
-        )?;
-        Ok(count)
+    fn purge_trashed_collections(
+        &mut self,
+        library_id: &str,
+        ids: Vec<String>,
+        older_than_ms: Option<i64>,
+    ) -> Result<usize> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        self.store.begin()?;
+        let result = (|| {
+            let mut ops = Vec::new();
+            for collection_id in ids {
+                let Some(c) = self.store.get_collection(&collection_id)? else {
+                    continue;
+                };
+                let old_enough = c
+                    .deleted_hlc
+                    .as_deref()
+                    .is_some_and(|hlc| older_than_ms.is_none_or(|cut| hlc_wall_ms(hlc) < cut));
+                if c.library_id == library_id && old_enough {
+                    ops.push(OpPayload::PurgeCollection {
+                        collection_id,
+                        confirmed_trashed: true,
+                    });
+                }
+            }
+            let entries = self.op_entries(library_id, ops);
+            self.record_op_entries(&entries)?;
+            self.append_then_commit(&entries)?;
+            Ok(entries.len())
+        })();
+        if result.is_err() && !self.store.connection().is_autocommit() {
+            self.store.rollback()?;
+        }
+        result
     }
 
     /// Adds documents to (`present`) or removes them from a collection. Returns how many changed.
@@ -494,7 +509,7 @@ impl StudioEngine {
             .filter(|c| c.deleted_hlc.as_deref().is_some_and(old_enough))
             .map(|c| c.id)
             .collect();
-        let cols = self.purge_trashed_collections(library_id, collection_ids)?;
+        let cols = self.purge_trashed_collections(library_id, collection_ids, older_than_ms)?;
         Ok((docs, cols))
     }
 
@@ -625,6 +640,41 @@ mod tests {
         assert!(e.list_trashed_documents(&lib).unwrap().is_empty());
         let st = e.library_model_state(&lib).unwrap();
         assert!(st.collections.is_empty() && st.memberships.is_empty() && st.relations.is_empty());
+    }
+
+    #[test]
+    fn a_collection_purge_can_retry_after_its_log_append_fails() {
+        let (_dir, mut engine, lib) = engine();
+        let collection = engine.create_collection(&lib, None, "Reading").unwrap();
+        let paper = vanilla(&mut engine, &lib, "Filed");
+        engine
+            .set_collection_membership(&collection.id, std::slice::from_ref(&paper), true)
+            .unwrap();
+        engine.trash_collection(&collection.id).unwrap();
+
+        let log = engine.ops.ext_log_path(engine.clock.device_id());
+        let backup = log.with_extension("backup");
+        std::fs::rename(&log, &backup).unwrap();
+        std::fs::create_dir(&log).unwrap();
+        assert!(engine.purge_collection(&collection.id).is_err());
+        let state = engine.library_model_state(&lib).unwrap();
+        assert!(state.collections[0].deleted_hlc.is_some());
+        assert_eq!(
+            state.memberships,
+            vec![(collection.id.clone(), paper.clone())]
+        );
+
+        std::fs::remove_dir(&log).unwrap();
+        std::fs::rename(&backup, &log).unwrap();
+        assert_eq!(engine.purge_collection(&collection.id).unwrap(), 1);
+        assert!(
+            engine
+                .store
+                .get_collection(&collection.id)
+                .unwrap()
+                .is_none()
+        );
+        assert!(engine.store.get_document(&paper).unwrap().is_some());
     }
 
     #[test]
