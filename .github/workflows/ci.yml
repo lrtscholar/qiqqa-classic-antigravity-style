@@ -64,9 +64,15 @@ jobs:
       - name: Frontend unit tests (contrast, keymap, research bus, vault, submission desk)
         working-directory: apps/desktop
         run: npm run test:unit
-      - name: Install Playwright Chromium
+      - name: Prepare Chromium for Playwright
         working-directory: apps/desktop
-        run: npx playwright install --with-deps chromium
+        run: |
+          if npx playwright install --with-deps chromium; then
+            exit 0
+          fi
+          chrome=$(command -v google-chrome || command -v chromium)
+          "$chrome" --version
+          printf 'PLAYWRIGHT_CHROME_PATH=%s\n' "$chrome" >> "$GITHUB_ENV"
       - name: Ten-persona Playwright suite (offline, WCAG AA, zero page errors)
         working-directory: apps/desktop
         run: npm run test:e2e

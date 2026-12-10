@@ -597,7 +597,7 @@ fn manuscript_tags_scope_to_live_ids_and_preserve_metadata_on_retry() {
             engine
                 .tag_library_documents(&library, &ids, " cited: thesis ")
                 .unwrap(),
-            [paper.clone()]
+            std::slice::from_ref(&paper)
         );
     }
     let [row] = engine
