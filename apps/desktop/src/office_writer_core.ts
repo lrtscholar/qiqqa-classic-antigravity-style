@@ -1,4 +1,4 @@
-import { citeIdOf, findCitationKey } from './citation_keys';
+import { buildCitationKeyLookup, citeIdOf, findCitationKey, type CitationKeyMatch } from './citation_keys';
 // Academic Writer data and logic: templates, phrasebank, citations, diagnostics and exports.
 import katex from 'katex';
 import { getBibDetails } from './bib_details';
@@ -272,7 +272,10 @@ export const FALLBACK_SCHOLARLY_REFS: Record<string, Omit<ResolvedBibEntry, 'cit
 
 export function resolveCitekeyEntry(citekey: string, docs: DocRecord[]): ResolvedBibEntry {
   const cleanKey = citekey.replace(/^@/, '').trim();
-  const match = findCitationKey(docs, cleanKey, true);
+  return bibliographyEntryForKey(cleanKey, findCitationKey(docs, cleanKey, true));
+}
+
+function bibliographyEntryForKey(cleanKey: string, match: CitationKeyMatch<DocRecord>): ResolvedBibEntry {
   const found = match.doc;
   if (found) {
     const people = parseAuthors(found.authors_display);
@@ -323,6 +326,28 @@ export function extractCitedKeysInOrder(text: string): string[] {
   return ordered;
 }
 
+/** Source spellings share a reference number when they identify the same paper. */
+export function writerReferenceOrder(text: string, docs: DocRecord[]): { entries: ResolvedBibEntry[]; order: Map<string, number> } {
+  const lookup = buildCitationKeyLookup(docs, true);
+  const byDoc = new Map<string, number>();
+  const order = new Map<string, number>();
+  const entries: ResolvedBibEntry[] = [];
+  for (const key of extractCitedKeysInOrder(text)) {
+    const match = lookup(key);
+    const docId = match.doc?.id;
+    const existingNumber = docId === undefined ? undefined : byDoc.get(docId);
+    if (existingNumber !== undefined) {
+      order.set(key, existingNumber);
+      continue;
+    }
+    const number = entries.length + 1;
+    order.set(key, number);
+    if (docId !== undefined) byDoc.set(docId, number);
+    entries.push(bibliographyEntryForKey(key, match));
+  }
+  return { entries, order };
+}
+
 export function formatInlineCitationCluster(
   keys: string[],
   style: CitationStyleId,
@@ -331,7 +356,18 @@ export function formatInlineCitationCluster(
 ): string {
   // Output is HTML: every name, year and key from the library is escaped (records can come from
   // captured web pages).
-  const entries = keys.map((k) => resolveCitekeyEntry(k, docs));
+  const seen = new Set<string>();
+  const entries: ResolvedBibEntry[] = [];
+  const numbers: number[] = [];
+  for (const key of keys) {
+    const entry = resolveCitekeyEntry(key, docs);
+    if (style !== 'biblatex' && entry.docId !== null) {
+      if (seen.has(entry.docId)) continue;
+      seen.add(entry.docId);
+    }
+    entries.push(entry);
+    numbers.push(keyOrderMap.get(key) ?? keyOrderMap.get(entry.citekey) ?? 1);
+  }
   const esc = (v: string | number) => escapeHtml(String(v));
   switch (style) {
     case 'apa7':
@@ -343,9 +379,9 @@ export function formatInlineCitationCluster(
     case 'chicago':
       return `(${entries.map((e) => `${esc(e.shortAuthor)} ${esc(e.year)}`).join('; ')})`;
     case 'ieee':
-      return `[${entries.map((e) => keyOrderMap.get(e.citekey) ?? 1).join(', ')}]`;
+      return `[${numbers.join(', ')}]`;
     case 'nature':
-      return `<sup>${entries.map((e) => keyOrderMap.get(e.citekey) ?? 1).join(',')}</sup>`;
+      return `<sup>${numbers.join(',')}</sup>`;
     case 'biblatex':
       return `<code>\\autocite{${escapeHtml(entries.map((e) => e.citekey).join(','))}}</code>`;
   }
@@ -405,10 +441,7 @@ export function renderRichScholarlyMarkdown(
   docs: DocRecord[],
   trackedChanges: TrackedChangeItem[]
 ): { bodyHtml: string; referencesHtml: string; orderedEntries: ResolvedBibEntry[] } {
-  const keys = extractCitedKeysInOrder(md);
-  const orderMap = new Map<string, number>();
-  keys.forEach((k, idx) => orderMap.set(k, idx + 1));
-  const orderedEntries = keys.map((k) => resolveCitekeyEntry(k, docs));
+  const { entries: orderedEntries, order: orderMap } = writerReferenceOrder(md, docs);
   if (style === 'apa7' || style === 'amj' || style === 'chicago' || style === 'harvard') {
     orderedEntries.sort((a, b) => a.authors.localeCompare(b.authors));
   }

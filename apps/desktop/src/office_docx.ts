@@ -3,10 +3,9 @@
 import type { DocRecord } from './bridge';
 import type { CitationStyleId, TrackedChangeItem, WriterState } from './office_types';
 import {
-  extractCitedKeysInOrder,
   formatBibliographyEntryHtml,
   formatInlineCitationCluster,
-  resolveCitekeyEntry,
+  writerReferenceOrder,
 } from './office_writer_core';
 import { html, rawHtml, type SafeHtml } from './html_util';
 import { buildZip, readZip, xmlText, xmlUnescape } from './ooxml_zip';
@@ -179,9 +178,7 @@ export interface DocxBuildResult {
 
 /** Builds a Word .docx of the manuscript with its open comments and pending tracked changes. */
 export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = '', csl?: DocxCslOutput): DocxBuildResult {
-  const keys = extractCitedKeysInOrder(w.bodyMarkdown);
-  const order = new Map<string, number>();
-  keys.forEach((k, i) => order.set(k, i + 1));
+  const { entries, order } = writerReferenceOrder(w.bodyMarkdown, docs);
   const style = w.citationStyle;
   const seg = (line: string) => inlineSegments(line, style, docs, order, csl);
 
@@ -208,7 +205,6 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
     else if (/^[-*] /.test(t)) paras.push({ kind: 'ListBullet', segs: [{ text: '•\t' }, ...seg(t.slice(2))] });
     else paras.push({ kind: 'Normal', segs: seg(t) });
   }
-  const entries = keys.map((k) => resolveCitekeyEntry(k, docs));
   if (style === 'apa7' || style === 'amj' || style === 'chicago' || style === 'harvard') entries.sort((a, b) => a.authors.localeCompare(b.authors));
   if (csl && csl.entries.length) {
     paras.push({ kind: 'Heading1', segs: [{ text: 'References' }] });

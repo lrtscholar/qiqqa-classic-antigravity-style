@@ -90,7 +90,10 @@ export async function renderKeyClustersWithCsl(
     const d = lookup(k).doc;
     return d ? ids.get(d.id) ?? null : null;
   };
-  const refClusters = clusters.map((c) => c.map(idOf).filter((x): x is string => !!x).map((id) => ({ id })));
+  const refClusters = clusters.map((keys) => {
+    const clusterIds = new Set(keys.map(idOf).filter((id): id is string => id !== null));
+    return [...clusterIds].map((id) => ({ id }));
+  });
   const lib = await library();
   const prefs = loadCitePrefs();
   const r = await renderCitations({ items, styleKey, locale: prefs.locale, clusters: refClusters.filter((c) => c.length), bibliography }, lib.styles, lib.locales, prefs);
