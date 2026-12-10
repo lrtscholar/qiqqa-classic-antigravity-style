@@ -117,9 +117,9 @@ body.lc-dragging-docs [data-lm-drop] { outline: 1px dashed var(--q-link); outlin
 .lm-attach { white-space: nowrap; }
 
 /* Item pane: automatic citation links, duplicates, preprint review (lane Z8) */
-.lm-sub { font-size: 0.85em; font-weight: 600; margin: 4px 0 2px; color: var(--text-muted, #555); }
+.lm-links-sub { font-size: 0.85em; font-weight: 600; margin: 4px 0 2px; color: var(--q-muted); }
 .lm-chip .aug-small-btn { margin-left: 4px; min-height: 24px; }
 .lm-diff { width: 100%; border-collapse: collapse; font-size: 0.9em; margin: 8px 0; }
-.lm-diff th, .lm-diff td { border: 1px solid var(--border-color, #ccc); padding: 4px 6px; text-align: left; vertical-align: top; }
+.lm-diff th, .lm-diff td { border: 1px solid var(--q-verydark); padding: 4px 6px; text-align: left; vertical-align: top; }
 .lm-cited-list { margin: 8px 0; padding-left: 18px; }
 .lm-cited-list li { margin-bottom: 6px; }

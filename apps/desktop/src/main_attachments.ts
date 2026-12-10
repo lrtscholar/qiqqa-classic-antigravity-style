@@ -14,7 +14,9 @@ import { pendingNameRound } from './file_rename_plan';
 
 let configured = false;
 
-function configure(): void {
+/** Connects the attachment screens to the app. Called before the first render, so a Reader or
+ *  item pane opened while the library is still loading can use them. */
+export function configure(): void {
   if (configured) return;
   configured = true;
   configureAttachmentHost({

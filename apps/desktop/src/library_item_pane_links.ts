@@ -62,18 +62,18 @@ export function mountItemPaneLinks(host: HTMLElement, o: {
           ? html`<p class="lm-muted">Needs a DOI: citation links come from OpenAlex reference lists.</p>`
           : html`
             <p class="lm-muted">From reference lists, not editable. ${links.known ? '' : 'This paper’s own list is not fetched yet, so "cites" may be incomplete.'}</p>
-            <div class="lm-sub">Cites (${cites.length})</div>
+            <div class="lm-links-sub">Cites (${cites.length})</div>
             <ul class="lm-chips">${cites.map((d) => chip(d, 'data-lm-cite'))}${cites.length ? '' : html`<li class="lm-muted">None in your library.</li>`}</ul>
-            <div class="lm-sub">Cited by (${citedBy.length})</div>
+            <div class="lm-links-sub">Cited by (${citedBy.length})</div>
             <ul class="lm-chips">${citedBy.map((d) => chip(d, 'data-lm-cite'))}${citedBy.length ? '' : html`<li class="lm-muted">None in your library.</li>`}</ul>`}
       </section>
       ${partners.length || notDup.length
         ? html`<section class="lm-pane-sec" aria-label="Duplicates">
             <div class="lm-pane-head"><span class="lm-pane-title">Duplicates</span>
               ${partners.length > 1 ? html`<button type="button" class="aug-small-btn" id="lm-notdup-all">None of these are duplicates</button>` : ''}</div>
-            ${partners.length ? html`<div class="lm-sub">Possible duplicates (${partners.length})</div>
+            ${partners.length ? html`<div class="lm-links-sub">Possible duplicates (${partners.length})</div>
               <ul class="lm-chips">${partners.map((d) => chip(d, 'data-lm-cite', html`<button type="button" class="aug-small-btn" data-lm-notdup="${d.id}">Not a duplicate</button>`))}</ul>` : ''}
-            ${notDup.length ? html`<div class="lm-sub">Marked as not duplicates (${notDup.length})</div>
+            ${notDup.length ? html`<div class="lm-links-sub">Marked as not duplicates (${notDup.length})</div>
               <ul class="lm-chips">${notDup.map((d) => chip(d, 'data-lm-cite', html`<button type="button" class="lm-chip-x" data-lm-undup="${d.id}" aria-label="Undo: ${d.title.slice(0, 40)} may be a duplicate">✕</button>`))}</ul>` : ''}
           </section>`
         : ''}

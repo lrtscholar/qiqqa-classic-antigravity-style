@@ -48,6 +48,7 @@ import { registerBrowserAppShell } from './pwa_register';
 import { installWebCaptureHandler } from './main_web_capture';
 import { startBrowserLibrary } from './browser_library';
 import { syncLibraryModel } from './main_library_model';
+import { configure as configureAttachmentScreens } from './main_attachments';
 import {
   appendQuickCaptureToVaultLazy,
   applyWorkspacePresetNow,
@@ -234,6 +235,7 @@ if (isPortalWindowMode()) {
     },
     onToast: setToast,
   });
+  configureAttachmentScreens();
   renderApp();
   rebaselineResearchGraph();
   void setupNativeDaemonListeners();

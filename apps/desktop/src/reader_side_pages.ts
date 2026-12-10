@@ -192,6 +192,10 @@ export function renderOutlineTab(rv: ReaderSession, panel: HTMLElement, pdfDoc: 
     const userList = normalizeUserOutline(extra.userOutline);
     const userTree = filterOutline(userOutlineTree(userList), st.outlineQuery);
     const pdfShown = pdfTree ? filterOutline(pdfTree, st.outlineQuery) : null;
+    // A redraw (the PDF's outline arriving, another entry saved) keeps a new entry being typed.
+    const oldTitle = panel.querySelector<HTMLInputElement>('#rsp-ol-new-title');
+    const oldPage = panel.querySelector<HTMLInputElement>('#rsp-ol-new-page');
+    const draft = oldTitle ? { title: oldTitle.value, page: oldPage?.value ?? '', focused: document.activeElement === oldTitle } : null;
     setHtml(
       panel,
       html`<div class="rsp-row">
@@ -215,6 +219,12 @@ export function renderOutlineTab(rv: ReaderSession, panel: HTMLElement, pdfDoc: 
         </form>`
     );
 
+    if (draft) {
+      const t = panel.querySelector<HTMLInputElement>('#rsp-ol-new-title')!;
+      t.value = draft.title;
+      if (draft.page) panel.querySelector<HTMLInputElement>('#rsp-ol-new-page')!.value = draft.page;
+      if (draft.focused) t.focus();
+    }
     const save = (list: typeof userList) => {
       extra.userOutline = list;
       ctx.onMutateDoc(doc);
@@ -245,6 +255,8 @@ export function renderOutlineTab(rv: ReaderSession, panel: HTMLElement, pdfDoc: 
         panel.querySelector<HTMLInputElement>('#rsp-ol-new-title')?.focus();
         return;
       }
+      panel.querySelector<HTMLInputElement>('#rsp-ol-new-title')!.value = '';
+      panel.querySelector<HTMLInputElement>('#rsp-ol-new-page')!.value = '';
       save(addUserOutlineEntry(userList, { id: newId('ol'), title, page, level: 0 }));
       panel.querySelector<HTMLInputElement>('#rsp-ol-new-title')?.focus();
     });

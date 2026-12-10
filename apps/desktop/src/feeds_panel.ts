@@ -29,7 +29,7 @@ const STYLES = `
 .fd-feed{border:1px solid var(--q-verydark);padding:6px;display:flex;flex-direction:column;gap:4px;}
 .fd-feed[aria-current="true"]{border-color:var(--q-link);background:var(--q-verylight);}
 .fd-feed-title{font-weight:600;text-align:left;background:none;border:none;padding:0;cursor:pointer;color:inherit;min-height:24px;}
-.fd-err{color:var(--q-danger,#b91c1c);font-size:11.5px;}
+.fd-err{color:var(--q-danger-text,#b91c1c);font-size:11.5px;}
 .fd-muted{color:var(--q-muted);font-size:11.5px;}
 .fd-item{border-bottom:1px solid var(--q-verydark);padding:6px 2px;display:flex;flex-direction:column;gap:3px;}
 .fd-item-title{font-weight:400;text-align:left;background:none;border:none;padding:0;cursor:pointer;color:var(--q-link);min-height:24px;}

@@ -148,16 +148,32 @@ pub fn wait_for_cite_reply(
     queued: std::time::Duration,
     shown: std::time::Duration,
 ) -> CiteReply {
-    let mut deadline = std::time::Instant::now() + queued;
+    wait_for_cite_reply_with(
+        |left| rx.recv_timeout(left),
+        std::time::Instant::now,
+        queued,
+        shown,
+    )
+}
+
+/// [`wait_for_cite_reply`] with the receive call and the clock passed in, so the limits can be
+/// checked without depending on how fast the machine is.
+fn wait_for_cite_reply_with(
+    mut recv: impl FnMut(std::time::Duration) -> Result<CiteSignal, std::sync::mpsc::RecvTimeoutError>,
+    now: impl Fn() -> std::time::Instant,
+    queued: std::time::Duration,
+    shown: std::time::Duration,
+) -> CiteReply {
+    let mut deadline = now() + queued;
     let mut was_shown = false;
     loop {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        match rx.recv_timeout(left) {
+        let left = deadline.saturating_duration_since(now());
+        match recv(left) {
             Ok(CiteSignal::Reply(r)) => return r,
             Ok(CiteSignal::Shown) => {
                 if !was_shown {
                     was_shown = true;
-                    deadline = std::time::Instant::now() + shown;
+                    deadline = now() + shown;
                 }
             }
             Err(_) => return CiteReply::text(504, "Folio Studio did not answer in time"),
@@ -649,18 +665,6 @@ mod tests {
             504
         );
         assert!(t.elapsed() < Duration::from_secs(2));
-        // Shown late in the queue: the picker's own limit starts when shown.
-        let (tx, rx) = mpsc::channel();
-        let h = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(60));
-            tx.send(CiteSignal::Shown).unwrap();
-            std::thread::sleep(Duration::from_millis(100));
-            tx.send(CiteSignal::Reply(CiteReply::text(200, "@late")))
-                .unwrap();
-        });
-        let r = wait_for_cite_reply(&rx, Duration::from_millis(80), Duration::from_millis(400));
-        h.join().unwrap();
-        assert_eq!(r.body, "@late");
         // A second Shown does not extend the limit again; the sender going away ends the wait.
         let (tx, rx) = mpsc::channel();
         tx.send(CiteSignal::Shown).unwrap();
@@ -670,6 +674,66 @@ mod tests {
             wait_for_cite_reply(&rx, Duration::from_secs(5), Duration::from_secs(5)).status,
             504
         );
+    }
+
+    /// Runs [`wait_for_cite_reply_with`] against a scripted window on a fake clock: each entry
+    /// is a signal and the time after the previous one at which it arrives. Returns the reply and
+    /// the fake time at which the wait ended.
+    fn scripted_wait(
+        script: Vec<(u64, CiteSignal)>,
+        queued_ms: u64,
+        shown_ms: u64,
+    ) -> (CiteReply, u64) {
+        use std::cell::Cell;
+        use std::sync::mpsc::RecvTimeoutError;
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let clock = Cell::new(start);
+        let mut events = std::collections::VecDeque::from(script);
+        let reply = wait_for_cite_reply_with(
+            |left| match events.front_mut() {
+                Some((after, _)) if Duration::from_millis(*after) <= left => {
+                    clock.set(clock.get() + Duration::from_millis(*after));
+                    Ok(events.pop_front().unwrap().1)
+                }
+                Some((after, _)) => {
+                    // The signal is still on its way when the limit runs out.
+                    *after -= left.as_millis() as u64;
+                    clock.set(clock.get() + left);
+                    Err(RecvTimeoutError::Timeout)
+                }
+                None => {
+                    clock.set(clock.get() + left);
+                    Err(RecvTimeoutError::Timeout)
+                }
+            },
+            || clock.get(),
+            Duration::from_millis(queued_ms),
+            Duration::from_millis(shown_ms),
+        );
+        (reply, clock.get().duration_since(start).as_millis() as u64)
+    }
+
+    #[test]
+    fn the_shown_limit_starts_when_the_picker_is_shown() {
+        let late = || CiteSignal::Reply(CiteReply::text(200, "@late"));
+        // Shown at 60 ms (inside the 80 ms queue limit), answered at 160 ms: past the queue
+        // limit but inside the 400 ms shown limit, so the answer is returned.
+        let (r, at) = scripted_wait(vec![(60, CiteSignal::Shown), (100, late())], 80, 400);
+        assert_eq!((r.status, r.body.as_str(), at), (200, "@late", 160));
+        // Never shown: the queue limit alone applies even though an answer comes later.
+        let (r, at) = scripted_wait(vec![(160, late())], 80, 400);
+        assert_eq!((r.status, at), (504, 80));
+        // Shown, then the answer comes after the shown limit: 504 exactly at shown + limit.
+        let (r, at) = scripted_wait(vec![(60, CiteSignal::Shown), (500, late())], 80, 400);
+        assert_eq!((r.status, at), (504, 460));
+        // A second Shown does not restart the limit.
+        let (r, at) = scripted_wait(
+            vec![(10, CiteSignal::Shown), (300, CiteSignal::Shown), (150, late())],
+            80,
+            400,
+        );
+        assert_eq!((r.status, at), (504, 410));
     }
 
     #[test]

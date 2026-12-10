@@ -326,6 +326,9 @@ export function installToolbarDisclosureEngine() {
     for (const r of records) {
       for (const n of Array.from(r.addedNodes)) {
         if (n instanceof HTMLElement && (n.classList.contains('aug-toolbar-left') || n.querySelector?.('.aug-toolbar-left'))) {
+          // Lay new toolbars out now, before anything can paint or read them unprocessed (their
+          // trailing buttons would show cut off for a frame); the frame pass then catches later changes.
+          processAllToolbars();
           scheduleToolbarPass();
           refreshChordLabels(n);
           return;
