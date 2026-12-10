@@ -2588,6 +2588,8 @@
 }
 .is-771ba55:not(#\#) {
   font-size:max(11px, calc(11.5px * var(--q-fs, 1)));
+  /* Long attributions wrap: lines need room so the glyphs of one line never reach into the next. */
+  line-height:1.6;
   color:var(--q-muted);
   margin-top:4px;
 }
