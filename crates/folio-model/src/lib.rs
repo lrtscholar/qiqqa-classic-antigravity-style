@@ -739,6 +739,96 @@ pub struct AudioRecording {
     pub deleted_hlc: Option<String>,
 }
 
+/// What an extra attachment of an item is. The item's own file (`Document::content_blake3`)
+/// is its primary attachment; these are the others (supplements, other versions, snapshots).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttachmentKind {
+    /// A file copied into the content store (synced like the primary file).
+    Stored,
+    /// A file left where it is on this computer; only its path is recorded (not synced).
+    Linked,
+    /// A self-contained HTML copy of a web page, kept in the content store.
+    Snapshot,
+}
+
+impl AttachmentKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stored => "stored",
+            Self::Linked => "linked",
+            Self::Snapshot => "snapshot",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "stored" => Some(Self::Stored),
+            "linked" => Some(Self::Linked),
+            "snapshot" => Some(Self::Snapshot),
+            _ => None,
+        }
+    }
+}
+
+/// A highlight in a web snapshot, anchored by the quoted text and its surroundings (a W3C
+/// text-quote selector), so it can be found again whatever the layout.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SnapshotHighlight {
+    pub id: EntityId,
+    pub exact: String,
+    #[serde(default)]
+    pub prefix: String,
+    #[serde(default)]
+    pub suffix: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub comment: String,
+    pub created_at_ms: i64,
+}
+
+/// An extra attachment of a document. Last writer wins by HLC per attachment; removing one moves
+/// it to the trash (`deleted_hlc`), and [`OpPayload::PurgeAttachment`] deletes it for good.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub id: EntityId,
+    pub library_id: EntityId,
+    pub doc_id: EntityId,
+    pub kind: AttachmentKind,
+    pub title: String,
+    /// File name shown, used when the file is opened in another app or exported, and the name
+    /// on disk for linked files (`Smith 2020 - Title.pdf`).
+    #[serde(default)]
+    pub file_name: String,
+    /// BLAKE3 key in the content store (stored files and snapshots).
+    #[serde(default)]
+    pub content_blake3: Option<String>,
+    /// Lower-case file extension (`pdf`, `epub`, `html`, `docx`...), also the content-store suffix.
+    #[serde(default)]
+    pub ext: String,
+    /// Linked files: the path, relative to the linked-attachment base directory when
+    /// `link_relative` is set, else absolute.
+    #[serde(default)]
+    pub link_path: Option<String>,
+    #[serde(default)]
+    pub link_relative: bool,
+    #[serde(default)]
+    pub mime: String,
+    #[serde(default)]
+    pub size_bytes: u64,
+    /// Where the file or snapshot came from (web address), when known.
+    #[serde(default)]
+    pub source_url: String,
+    /// Snapshot highlights (empty for other kinds).
+    #[serde(default)]
+    pub highlights: Vec<SnapshotHighlight>,
+    pub added_at_ms: i64,
+    pub modified_at_ms: i64,
+    #[serde(default)]
+    pub deleted_hlc: Option<String>,
+}
+
 /// A manual collection (folder) in a library. Collections nest through `parent_id`; an item can
 /// sit in many collections (see [`OpPayload::SetCollectionMembership`]). Deleting a collection
 /// moves it to the trash (`deleted_hlc` set) and keeps its items in the library.
@@ -894,6 +984,13 @@ pub enum OpPayload {
     PurgeCollection {
         collection_id: EntityId,
     },
+    /// Extension op: an extra attachment's record (title, file, link, highlights, trash state).
+    /// Last writer wins by HLC per attachment.
+    UpsertAttachment(Box<Attachment>),
+    /// Extension op: deletes an attachment record for good.
+    PurgeAttachment {
+        attachment_id: EntityId,
+    },
     /// Any op this build does not know (written by a newer build). Decoding it never fails, so
     /// replay skips it instead of stopping; it is never written.
     #[serde(other)]
@@ -914,6 +1011,8 @@ impl OpPayload {
                 | Self::SetItemRelation { .. }
                 | Self::PurgeDocument { .. }
                 | Self::PurgeCollection { .. }
+                | Self::UpsertAttachment(_)
+                | Self::PurgeAttachment { .. }
                 | Self::Unknown
         )
     }
@@ -967,6 +1066,49 @@ mod tests {
         .unwrap();
         match back {
             OpPayload::UpsertCollection(b) => assert_eq!(*b, c),
+            _ => panic!("wrong op"),
+        }
+    }
+
+    #[test]
+    fn attachment_ops_are_extension_ops_and_old_records_decode() {
+        let a = Attachment {
+            id: "a1".into(),
+            library_id: "lib".into(),
+            doc_id: "d1".into(),
+            kind: AttachmentKind::Snapshot,
+            title: "Snapshot".into(),
+            file_name: "page.html".into(),
+            content_blake3: Some("ab".repeat(32)),
+            ext: "html".into(),
+            link_path: None,
+            link_relative: false,
+            mime: "text/html".into(),
+            size_bytes: 3,
+            source_url: "https://example.org".into(),
+            highlights: vec![],
+            added_at_ms: 1,
+            modified_at_ms: 1,
+            deleted_hlc: None,
+        };
+        for op in [
+            OpPayload::UpsertAttachment(Box::new(a.clone())),
+            OpPayload::PurgeAttachment {
+                attachment_id: "a1".into(),
+            },
+        ] {
+            assert!(op.is_extension());
+            let json = serde_json::to_string(&op).unwrap();
+            let back: OpPayload = serde_json::from_str(&json).unwrap();
+            assert_eq!(serde_json::to_string(&back).unwrap(), json);
+        }
+        // A record written without the optional fields still decodes.
+        let minimal = r#"{"op":"upsert_attachment","id":"a2","library_id":"l","doc_id":"d","kind":"linked","title":"T","added_at_ms":1,"modified_at_ms":1}"#;
+        match serde_json::from_str::<OpPayload>(minimal).unwrap() {
+            OpPayload::UpsertAttachment(b) => {
+                assert_eq!(b.kind, AttachmentKind::Linked);
+                assert!(b.highlights.is_empty());
+            }
             _ => panic!("wrong op"),
         }
     }

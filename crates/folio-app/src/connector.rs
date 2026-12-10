@@ -311,6 +311,10 @@ pub trait ConnectorBackend {
     fn selected_collection(&mut self) -> Result<Reply> {
         Ok(not_offered())
     }
+    /// `POST /connector/saveSnapshot` (see `connector_snapshot.rs`).
+    fn save_snapshot(&mut self, _body: &serde_json::Value) -> Result<Reply> {
+        Ok(not_offered())
+    }
 }
 
 fn not_offered() -> Reply {
@@ -343,6 +347,10 @@ fn route(method: &str, path: &str) -> Option<(&'static str, BodyKind)> {
         ("POST", "/connector/checkExisting") => ("checkExisting", BodyKind::Json(MAX_SMALL_BODY)),
         ("GET", "/connector/proxies") => ("proxiesGet", BodyKind::None),
         ("POST", "/connector/proxies") => ("proxiesSet", BodyKind::Json(MAX_SMALL_BODY)),
+        ("POST", "/connector/saveSnapshot") => (
+            "saveSnapshot",
+            BodyKind::Json(crate::connector_snapshot::MAX_SNAPSHOT_BODY),
+        ),
         ("POST", "/connector/getSelectedCollection") => {
             ("selectedCollection", BodyKind::Json(MAX_SMALL_BODY))
         }
@@ -484,7 +492,7 @@ pub fn serve_connector_request<B: ConnectorBackend + ?Sized>(
         // Tells the extension whether its saved token is right, without revealing the token,
         // and which endpoints this version offers.
         let json = format!(
-            r#"{{"status":"ok","engine":"folio-studio","version":"{}","tokenAccepted":{},"capabilities":["saveItems","sessions","saveAttachment","updateSession","sessionProgress","checkExisting","proxies"]}}"#,
+            r#"{{"status":"ok","engine":"folio-studio","version":"{}","tokenAccepted":{},"capabilities":["saveItems","sessions","saveAttachment","updateSession","sessionProgress","checkExisting","proxies","saveSnapshot"]}}"#,
             env!("CARGO_PKG_VERSION"),
             token_ok
         );
@@ -596,6 +604,7 @@ pub fn serve_connector_request<B: ConnectorBackend + ?Sized>(
                 "proxiesGet" => backend.proxies(None)?,
                 "proxiesSet" => backend.proxies(Some(&payload))?,
                 "selectedCollection" => backend.selected_collection()?,
+                "saveSnapshot" => backend.save_snapshot(&payload)?,
                 _ => not_offered(),
             },
         }

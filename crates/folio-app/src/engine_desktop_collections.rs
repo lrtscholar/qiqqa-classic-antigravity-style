@@ -348,13 +348,20 @@ impl StudioEngine {
                 "move the item to the trash before deleting it permanently".into(),
             ));
         }
+        // The item's files (primary and stored attachments) go too, each one only when no
+        // other record still uses it. Linked files on disk are never deleted.
+        let blobs = self.document_blob_keys(doc_id)?;
         self.append_op(
             &doc.library_id,
             OpPayload::PurgeDocument {
                 doc_id: doc_id.to_string(),
             },
         )?;
-        Ok(self.store.get_document(doc_id)?.is_none())
+        let gone = self.store.get_document(doc_id)?.is_none();
+        if gone {
+            self.remove_unused_blobs(&blobs)?;
+        }
+        Ok(gone)
     }
 
     /// Empties the trash: every trashed document and collection, or only those deleted before
@@ -371,6 +378,12 @@ impl StudioEngine {
                 && self.purge_document(&t.document.id)?
             {
                 docs += 1;
+            }
+        }
+        // Attachments removed from items that stay in the library.
+        for a in self.store.list_library_attachments(library_id)? {
+            if a.deleted_hlc.as_deref().is_some_and(old_enough) {
+                self.purge_attachment(&a.id)?;
             }
         }
         let mut cols = 0;

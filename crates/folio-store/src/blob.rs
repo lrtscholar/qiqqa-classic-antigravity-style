@@ -49,6 +49,47 @@ impl BlobCas {
         Ok(bytes)
     }
 
+    /// Deletes a blob file. Returns whether a file was removed. The caller checks first that no
+    /// record still uses it ([`crate::StudioStore::blob_reference_count`]).
+    pub fn remove(&self, hash: &str, ext: &str) -> Result<bool> {
+        let path = self.blob_path(hash, ext);
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Every finished blob in the store: `(hash, ext, size in bytes)`. Temporary files from an
+    /// interrupted write and anything not named `<64 hex>[.<ext>]` are skipped.
+    pub fn list_blobs(&self) -> Result<Vec<(String, String, u64)>> {
+        let mut out = Vec::new();
+        for shard in fs::read_dir(&self.root)? {
+            let shard = shard?;
+            if !shard.file_type()?.is_dir() {
+                continue;
+            }
+            for f in fs::read_dir(shard.path())? {
+                let f = f?;
+                if !f.file_type()?.is_file() {
+                    continue;
+                }
+                let name = f.file_name().to_string_lossy().to_string();
+                let (hash, ext) = name.split_once('.').unwrap_or((name.as_str(), ""));
+                let valid_hash = hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit());
+                if !valid_hash
+                    || ext.contains('.')
+                    || !ext.chars().all(|c| c.is_ascii_alphanumeric())
+                {
+                    continue;
+                }
+                out.push((hash.to_string(), ext.to_string(), f.metadata()?.len()));
+            }
+        }
+        out.sort();
+        Ok(out)
+    }
+
     pub fn blob_path(&self, hash: &str, ext: &str) -> PathBuf {
         // Hashes and extensions can arrive from synced records or LAN peers. Keeping only hex
         // digits and alphanumerics means a value such as `../x` can never leave the store.

@@ -6,9 +6,11 @@
 //! exclusively into [`StudioEngine`], preserving a strict zero-UI core boundary.
 
 pub mod connector;
-mod engine_desktop_collections;
-pub mod connector_hub;
 pub mod connector_cite;
+pub mod connector_hub;
+pub mod connector_snapshot;
+mod engine_attachments;
+mod engine_desktop_collections;
 mod engine_desktop_docs;
 mod engine_desktop_ink;
 mod engine_desktop_library;
@@ -18,10 +20,15 @@ mod engine_ingest_search;
 mod engine_io_sync;
 mod engine_research;
 mod engine_suites;
+pub use engine_attachments::{
+    AttachmentIndex, AttachmentView, DocFileStats, IntegrityItem, IntegrityReport, OrphanBlob,
+};
 pub use engine_desktop_collections::{LibraryModelState, TrashedDocument};
 pub use engine_suites::{SuiteBackupInfo, SuiteSnapshotSaveReport};
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_attachments;
 #[cfg(test)]
 mod tests_library;
 
@@ -379,6 +386,9 @@ impl StudioEngine {
                 | OpPayload::PurgeCollection { .. } => self
                     .store
                     .apply_library_model_op(&e.payload, &e.hlc.to_sortable_string())?,
+                OpPayload::UpsertAttachment(_) | OpPayload::PurgeAttachment { .. } => self
+                    .store
+                    .apply_attachment_op(&e.payload, &e.hlc.to_sortable_string())?,
                 _ => {}
             }
         }

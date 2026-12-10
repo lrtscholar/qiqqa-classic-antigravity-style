@@ -1,0 +1,454 @@
+//! Tests for extra attachments (stored, linked, snapshots), the base directory, conversions,
+//! renaming, primary swaps, trash and file clean-up, the integrity scan, sync replay, and the
+//! `/connector/saveSnapshot` endpoint over real HTTP.
+
+use super::*;
+use crate::connector::{ConnectorSettings, serve_connector_request};
+use crate::connector_hub::{ConnectorEvent, ConnectorHub, HubBackend};
+use folio_model::{AttachmentKind, SnapshotHighlight};
+use std::io::{Read, Write};
+use std::sync::Mutex;
+
+const PDF_A: &[u8] = b"%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF primary";
+const PDF_B: &[u8] = b"%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF supplement";
+
+fn engine_with_doc() -> (tempfile::TempDir, StudioEngine, String, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path().join("studio")).unwrap();
+    let lib = engine.ensure_default_library().unwrap().id;
+    let doc = engine
+        .create_vanilla_reference(&lib, "A paper", "Smith", Some(2020), "J", None, "")
+        .unwrap();
+    (dir, engine, lib, doc.id)
+}
+
+#[test]
+fn stored_attachments_are_listed_renamed_trashed_and_purged_with_their_file() {
+    let (_d, mut e, _lib, doc) = engine_with_doc();
+    let a = e
+        .add_attachment_bytes(&doc, "Supp data.xlsx", b"PK\x03\x04 data", None, None)
+        .unwrap();
+    assert_eq!(a.kind, AttachmentKind::Stored);
+    assert_eq!(a.ext, "xlsx");
+    assert_eq!(a.title, "Supp data");
+    assert_eq!(a.file_name, "Supp data.xlsx");
+    let views = e.list_doc_attachments(&doc, false, None).unwrap();
+    assert_eq!(views.len(), 1);
+    assert!(views[0].exists);
+    let blob = PathBuf::from(views[0].path.clone().unwrap());
+
+    let a = e
+        .update_attachment_names(&a.id, Some("Dataset S1"), Some("Smith 2020 - data"))
+        .unwrap();
+    assert_eq!(a.title, "Dataset S1");
+    assert_eq!(a.file_name, "Smith 2020 - data.xlsx");
+
+    // Purging needs the trash first.
+    assert!(e.purge_attachment(&a.id).is_err());
+    e.trash_attachment(&a.id).unwrap();
+    assert!(
+        e.list_doc_attachments(&doc, false, None)
+            .unwrap()
+            .is_empty()
+    );
+    e.restore_attachment(&a.id).unwrap();
+    assert_eq!(e.list_doc_attachments(&doc, false, None).unwrap().len(), 1);
+    e.trash_attachment(&a.id).unwrap();
+    assert!(blob.is_file());
+    assert!(e.purge_attachment(&a.id).unwrap());
+    assert!(!blob.exists(), "the unused stored file is deleted");
+}
+
+#[test]
+fn a_shared_blob_survives_until_its_last_user_goes() {
+    let (_d, mut e, lib, doc) = engine_with_doc();
+    e.attach_bytes_to_vanilla_doc(&doc, "p.pdf", PDF_A).unwrap();
+    let other = e
+        .create_vanilla_reference(&lib, "Other", "Jones", None, "", None, "")
+        .unwrap();
+    // The same bytes as an extra attachment of another item.
+    let a = e
+        .add_attachment_bytes(&other.id, "copy.pdf", PDF_A, None, None)
+        .unwrap();
+    let supp = e
+        .add_attachment_bytes(&doc, "supp.pdf", PDF_B, None, None)
+        .unwrap();
+    let blob_a = e
+        .cas()
+        .blob_path(a.content_blake3.as_deref().unwrap(), "pdf");
+    let blob_b = e
+        .cas()
+        .blob_path(supp.content_blake3.as_deref().unwrap(), "pdf");
+    e.soft_delete_document(&doc).unwrap();
+    assert!(e.purge_document(&doc).unwrap());
+    assert!(
+        blob_a.is_file(),
+        "still used by the other item's attachment"
+    );
+    assert!(
+        !blob_b.exists(),
+        "the supplement only this item used is gone"
+    );
+    assert!(e.list_doc_attachments(&doc, true, None).unwrap().is_empty());
+    e.trash_attachment(&a.id).unwrap();
+    e.purge_attachment(&a.id).unwrap();
+    assert!(!blob_a.exists());
+}
+
+#[test]
+fn linked_files_use_the_base_directory_and_can_be_relinked_converted_and_renamed() {
+    let (dir, mut e, lib, doc) = engine_with_doc();
+    let base = dir.path().join("Papers");
+    fs::create_dir_all(base.join("2020")).unwrap();
+    let file = base.join("2020").join("smith.pdf");
+    fs::write(&file, PDF_B).unwrap();
+
+    // Base directory inside the data folder is refused.
+    assert!(
+        e.add_attachment_file(&doc, &file, true, None, Some(&dir.path().join("studio")))
+            .is_err()
+    );
+    let a = e
+        .add_attachment_file(&doc, &file, true, None, Some(&base))
+        .unwrap();
+    assert_eq!(a.kind, AttachmentKind::Linked);
+    assert!(a.link_relative);
+    assert_eq!(a.link_path.as_deref(), Some("2020/smith.pdf"));
+    assert_eq!(a.content_blake3, None);
+    let v = &e.list_doc_attachments(&doc, false, Some(&base)).unwrap()[0];
+    assert!(v.exists);
+    // Without the base directory the relative path cannot be found.
+    assert!(!e.list_doc_attachments(&doc, false, None).unwrap()[0].exists);
+
+    // Rename on disk.
+    let a = e
+        .rename_linked_attachment_file(&a.id, "Smith 2020 - A paper", Some(&base))
+        .unwrap();
+    assert_eq!(
+        a.link_path.as_deref(),
+        Some("2020/Smith 2020 - A paper.pdf")
+    );
+    assert!(base.join("2020/Smith 2020 - A paper.pdf").is_file());
+    assert!(!file.exists());
+
+    // The file moves; the scan finds it by name and Locate relinks it.
+    fs::create_dir_all(base.join("moved")).unwrap();
+    fs::rename(
+        base.join("2020/Smith 2020 - A paper.pdf"),
+        base.join("moved/Smith 2020 - A paper.pdf"),
+    )
+    .unwrap();
+    let report = e.scan_attachment_integrity(&lib, Some(&base)).unwrap();
+    assert_eq!(report.missing_linked.len(), 1);
+    let found = e.find_moved_linked_files(&lib, &base).unwrap();
+    assert_eq!(found.len(), 1);
+    let a = e
+        .relink_attachment(&a.id, Path::new(&found[0].1), Some(&base))
+        .unwrap();
+    assert_eq!(
+        a.link_path.as_deref(),
+        Some("moved/Smith 2020 - A paper.pdf")
+    );
+
+    // Linked → stored keeps the file on disk; stored → linked writes it out.
+    let a = e.convert_linked_to_stored(&a.id, Some(&base)).unwrap();
+    assert_eq!(a.kind, AttachmentKind::Stored);
+    assert!(base.join("moved/Smith 2020 - A paper.pdf").is_file());
+    let blob = e
+        .cas()
+        .blob_path(a.content_blake3.as_deref().unwrap(), "pdf");
+    assert!(blob.is_file());
+    let dest = base.join("out").join("copy.pdf");
+    let a = e
+        .convert_stored_to_linked(&a.id, &dest, Some(&base))
+        .unwrap();
+    assert_eq!(a.kind, AttachmentKind::Linked);
+    assert_eq!(fs::read(&dest).unwrap(), PDF_B);
+    assert!(
+        !blob.exists(),
+        "the stored copy no other record uses is removed"
+    );
+    // Never over an existing file.
+    let a2 = e
+        .add_attachment_bytes(&doc, "x.pdf", PDF_A, None, None)
+        .unwrap();
+    assert!(
+        e.convert_stored_to_linked(&a2.id, &dest, Some(&base))
+            .is_err()
+    );
+    // A relative path cannot climb out of the base directory.
+    let mut evil = a.clone();
+    evil.link_path = Some("../../etc/passwd".into());
+    evil.link_relative = true;
+    assert!(crate::engine_attachments::resolve_link(&evil, Some(&base)).is_none());
+}
+
+#[test]
+fn set_primary_swaps_files_and_keeps_the_old_one() {
+    let (_d, mut e, _lib, doc) = engine_with_doc();
+    e.attach_bytes_to_vanilla_doc(&doc, "p.pdf", PDF_A).unwrap();
+    let old_hash = e
+        .store()
+        .get_document(&doc)
+        .unwrap()
+        .unwrap()
+        .content_blake3;
+    let supp = e
+        .add_attachment_bytes(&doc, "accepted.pdf", PDF_B, None, None)
+        .unwrap();
+    let new_doc = e
+        .set_attachment_primary(&supp.id, Some("Published version"))
+        .unwrap();
+    assert_eq!(new_doc.content_blake3, supp.content_blake3);
+    assert_eq!(new_doc.doc_kind, DocKind::Pdf);
+    let list = e.list_doc_attachments(&doc, false, None).unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].attachment.content_blake3, old_hash);
+    assert_eq!(list[0].attachment.title, "Published version");
+    // Non-PDF files cannot be primary.
+    let x = e
+        .add_attachment_bytes(&doc, "t.txt", b"hello", None, None)
+        .unwrap();
+    assert!(e.set_attachment_primary(&x.id, None).is_err());
+}
+
+#[test]
+fn snapshots_are_cleaned_and_keep_highlights() {
+    let (_d, mut e, _lib, doc) = engine_with_doc();
+    let a = e
+        .save_web_snapshot(
+            &doc,
+            "Page",
+            "https://example.org/a",
+            "<p onclick=\"x()\">Hi</p><script>bad()</script>",
+        )
+        .unwrap();
+    assert_eq!(a.kind, AttachmentKind::Snapshot);
+    let (bytes, ext) = e.read_attachment_bytes(&a.id, None).unwrap();
+    assert_eq!(ext, "html");
+    assert_eq!(String::from_utf8(bytes).unwrap(), "<p>Hi</p>");
+    let h = SnapshotHighlight {
+        id: "h1".into(),
+        exact: "Hi".into(),
+        prefix: String::new(),
+        suffix: String::new(),
+        color: "yellow".into(),
+        comment: "note".into(),
+        created_at_ms: 1,
+    };
+    let a = e.set_snapshot_highlights(&a.id, vec![h.clone()]).unwrap();
+    assert_eq!(a.highlights, vec![h]);
+    assert!(e.attachment_open_path(&a.id, None).unwrap().is_file());
+}
+
+#[test]
+fn executables_are_never_opened() {
+    let (_d, mut e, _lib, doc) = engine_with_doc();
+    let a = e
+        .add_attachment_bytes(&doc, "run.exe", b"MZ", None, None)
+        .unwrap();
+    assert!(e.attachment_open_path(&a.id, None).is_err());
+}
+
+#[test]
+fn integrity_scan_reports_orphans_and_sizes_and_removes_orphans() {
+    let (_d, mut e, lib, doc) = engine_with_doc();
+    e.attach_bytes_to_vanilla_doc(&doc, "p.pdf", PDF_A).unwrap();
+    e.add_attachment_bytes(&doc, "s.pdf", PDF_B, None, None)
+        .unwrap();
+    let (orphan, _) = e.cas().put_bytes(b"nobody uses me", "pdf").unwrap();
+    let r = e.scan_attachment_integrity(&lib, None).unwrap();
+    assert_eq!(r.orphan_blobs.len(), 1);
+    assert_eq!(r.orphan_blobs[0].hash, orphan);
+    let stats = r.per_doc.iter().find(|s| s.doc_id == doc).unwrap();
+    assert_eq!(stats.files, 2);
+    assert_eq!(stats.bytes, (PDF_A.len() + PDF_B.len()) as u64);
+    let (n, bytes) = e
+        .remove_orphan_blobs(&[(orphan.clone(), "pdf".into())])
+        .unwrap();
+    assert_eq!((n, bytes), (1, 14));
+    assert!(
+        e.scan_attachment_integrity(&lib, None)
+            .unwrap()
+            .orphan_blobs
+            .is_empty()
+    );
+    let idx = e.attachment_index(&lib).unwrap();
+    assert_eq!(idx.attachments.len(), 1);
+    assert_eq!(
+        idx.primary_bytes.get(&doc).copied(),
+        Some(PDF_A.len() as u64)
+    );
+}
+
+#[test]
+fn attachment_ops_replay_into_a_second_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("studio");
+    let mut a = StudioEngine::open(&shared).unwrap();
+    let lib = a.ensure_default_library().unwrap().id;
+    let doc = a
+        .create_vanilla_reference(&lib, "P", "", None, "", None, "")
+        .unwrap();
+    let att = a
+        .add_attachment_bytes(&doc.id, "s.pdf", PDF_B, Some("Supplement"), None)
+        .unwrap();
+    a.update_attachment_names(&att.id, Some("Supplement S1"), None)
+        .unwrap();
+    // A second store replays the op logs.
+    let store = StudioStore::open_in_memory().unwrap();
+    let ops = folio_sync::OpLogDir::open(&shared).unwrap();
+    let mut clock = folio_sync::HlcClock::new("DEV_B");
+    folio_sync::replay_ops_into_store(&ops, &store, &mut clock).unwrap();
+    let got = store.list_attachments_for_doc(&doc.id, false).unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].title, "Supplement S1");
+    assert_eq!(
+        store.attachment_blob_keys(&lib).unwrap(),
+        vec![(att.content_blake3.clone().unwrap(), "pdf".into())]
+    );
+}
+
+// --- /connector/saveSnapshot over HTTP ---
+
+const TOKEN: &str = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+fn call(
+    hub: &Mutex<ConnectorHub>,
+    engine: &Mutex<StudioEngine>,
+    lib: &str,
+    headers: &str,
+    body: &[u8],
+) -> (u16, serde_json::Value, Vec<ConnectorEvent>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut raw = format!(
+        "POST /connector/saveSnapshot HTTP/1.1\r\nHost: 127.0.0.1:23119\r\n{headers}Content-Length: {}\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    raw.extend_from_slice(body);
+    let client = std::thread::spawn(move || {
+        let mut s = std::net::TcpStream::connect(addr).unwrap();
+        s.write_all(&raw).unwrap();
+        let mut resp = Vec::new();
+        let _ = s.read_to_end(&mut resp);
+        String::from_utf8_lossy(&resp).into_owned()
+    });
+    let (stream, _) = listener.accept().unwrap();
+    let mut backend = HubBackend::new(hub, engine, lib);
+    let settings = ConnectorSettings {
+        token: TOKEN.into(),
+        allow_zotero_connector: false,
+    };
+    serve_connector_request(
+        stream,
+        &settings,
+        &mut backend,
+        std::time::Duration::from_secs(5),
+    )
+    .unwrap();
+    let resp = client.join().unwrap();
+    let code: u16 = resp[9..12].parse().unwrap();
+    let body = resp.split_once("\r\n\r\n").map(|x| x.1).unwrap_or("");
+    (
+        code,
+        serde_json::from_str(body).unwrap_or(serde_json::Value::Null),
+        backend.take_events(),
+    )
+}
+
+fn json_headers(token: &str) -> String {
+    format!("X-Folio-Connector: 1\r\nX-Folio-Token: {token}\r\nContent-Type: application/json\r\n")
+}
+
+#[test]
+fn save_snapshot_endpoint_needs_the_token_and_stores_a_clean_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    let lib = engine.ensure_default_library().unwrap().id;
+    let existing = engine
+        .create_vanilla_reference(&lib, "Known", "", None, "", None, "")
+        .unwrap();
+    let hub = Mutex::new(ConnectorHub::new(dir.path()));
+    let engine = Mutex::new(engine);
+    let body = serde_json::json!({
+        "url": "https://news.example/article",
+        "title": "An article",
+        "html": "<html><body><h1>An article</h1><script>steal()</script><p onmouseover='x()'>Text</p></body></html>",
+    });
+
+    // Wrong token: refused before the body is read.
+    let (code, _, ev) = call(
+        &hub,
+        &engine,
+        &lib,
+        &json_headers("WRONGWRONGWRONGWRONGWRON"),
+        body.to_string().as_bytes(),
+    );
+    assert_eq!(code, 401);
+    assert!(ev.is_empty());
+
+    // New page: a web page record is made and the snapshot attached.
+    let (code, json, ev) = call(
+        &hub,
+        &engine,
+        &lib,
+        &json_headers(TOKEN),
+        body.to_string().as_bytes(),
+    );
+    assert_eq!(code, 201, "{json}");
+    assert_eq!(json["createdRecord"], true);
+    assert_eq!(ev.len(), 1);
+    assert_eq!(ev[0].name, "folio://snapshot-saved");
+    let doc_id = json["docId"].as_str().unwrap().to_string();
+    let att_id = json["attachmentId"].as_str().unwrap().to_string();
+    {
+        let e = engine.lock().unwrap();
+        let doc = e.store().get_document(&doc_id).unwrap().unwrap();
+        assert_eq!(doc.title, "An article");
+        let (bytes, _) = e.read_attachment_bytes(&att_id, None).unwrap();
+        let html = String::from_utf8(bytes).unwrap();
+        assert!(
+            html.contains("<p>Text</p>")
+                && !html.contains("steal")
+                && !html.contains("onmouseover")
+        );
+    }
+
+    // To a named record.
+    let mut to_known = body.clone();
+    to_known["docId"] = serde_json::json!(existing.id);
+    let (code, json, _) = call(
+        &hub,
+        &engine,
+        &lib,
+        &json_headers(TOKEN),
+        to_known.to_string().as_bytes(),
+    );
+    assert_eq!(code, 201);
+    assert_eq!(json["docId"], serde_json::json!(existing.id));
+    assert_eq!(json["createdRecord"], false);
+
+    // Not http(s), or empty: refused.
+    let mut bad = body.clone();
+    bad["url"] = serde_json::json!("file:///etc/passwd");
+    let (code, json, _) = call(
+        &hub,
+        &engine,
+        &lib,
+        &json_headers(TOKEN),
+        bad.to_string().as_bytes(),
+    );
+    assert_eq!((code, json["error"].as_str()), (400, Some("URL_NOT_HTTP")));
+    let mut empty = body.clone();
+    empty["html"] = serde_json::json!("   ");
+    let (code, _, _) = call(
+        &hub,
+        &engine,
+        &lib,
+        &json_headers(TOKEN),
+        empty.to_string().as_bytes(),
+    );
+    assert_eq!(code, 400);
+}

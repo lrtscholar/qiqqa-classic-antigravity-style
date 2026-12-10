@@ -22,6 +22,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use thiserror::Error;
 
 mod annotations;
+mod attachments;
 mod blob;
 mod collections;
 mod documents;
@@ -31,6 +32,7 @@ mod schema;
 mod srs;
 mod suite_state;
 
+pub use attachments::{PrimaryFileRow, primary_blob_ext};
 pub use blob::BlobCas;
 pub use documents::IdentityRow;
 pub use schema::SCHEMA_SQL;
@@ -215,6 +217,26 @@ mod tests {
             cas.get_verified(&h1, "pdf").unwrap(),
             b"%PDF-1.7 hello folio"
         );
+    }
+
+    #[test]
+    fn blob_listing_and_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let cas = BlobCas::open(dir.path()).unwrap();
+        let (h, _) = cas.put_bytes(b"<html>snap</html>", "html").unwrap();
+        // A stray temporary file is never listed.
+        std::fs::write(
+            cas.root().join(&h[..2]).join(format!("{h}.pdf.tmp.x")),
+            b"x",
+        )
+        .unwrap();
+        assert_eq!(
+            cas.list_blobs().unwrap(),
+            vec![(h.clone(), "html".into(), 17)]
+        );
+        assert!(cas.remove(&h, "html").unwrap());
+        assert!(!cas.remove(&h, "html").unwrap());
+        assert!(cas.list_blobs().unwrap().is_empty());
     }
 
     #[test]

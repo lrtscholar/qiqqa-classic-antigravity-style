@@ -127,6 +127,32 @@ CREATE TABLE IF NOT EXISTS item_relations (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_item_relations_b ON item_relations(doc_b, doc_a);
 
+-- Extra attachments of a document (the document's own file is its primary attachment).
+-- `hlc` is the last change applied (last writer wins across devices).
+CREATE TABLE IF NOT EXISTS attachments (
+    id              TEXT PRIMARY KEY,
+    library_id      TEXT NOT NULL,
+    doc_id          TEXT NOT NULL,
+    kind            TEXT NOT NULL CHECK (kind IN ('stored','linked','snapshot')),
+    title           TEXT NOT NULL DEFAULT '',
+    file_name       TEXT NOT NULL DEFAULT '',
+    content_blake3  TEXT,
+    ext             TEXT NOT NULL DEFAULT '',
+    link_path       TEXT,
+    link_relative   INTEGER NOT NULL DEFAULT 0,
+    mime            TEXT NOT NULL DEFAULT '',
+    size_bytes      INTEGER NOT NULL DEFAULT 0,
+    source_url      TEXT NOT NULL DEFAULT '',
+    highlights_json TEXT NOT NULL DEFAULT '[]',
+    added_at_ms     INTEGER NOT NULL,
+    modified_at_ms  INTEGER NOT NULL,
+    deleted_hlc     TEXT,
+    hlc             TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_attachments_doc ON attachments(doc_id, added_at_ms);
+CREATE INDEX IF NOT EXISTS idx_attachments_lib ON attachments(library_id);
+CREATE INDEX IF NOT EXISTS idx_attachments_blob ON attachments(content_blake3) WHERE content_blake3 IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS anchors (
     id            TEXT PRIMARY KEY,
     library_id    TEXT NOT NULL,

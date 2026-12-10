@@ -874,6 +874,32 @@ impl ConnectorBackend for HubBackend<'_> {
         Ok(Reply::ok(json!({ "proxies": rules })))
     }
 
+    fn save_snapshot(&mut self, body: &Value) -> Result<Reply> {
+        // The record a save session made for this item, when the extension names one.
+        let hint = match (Self::session_id_of(body), body["itemKey"].as_str()) {
+            (Some(sid), Some(key)) => {
+                let hub = self.hub.lock().map_err(|_| poisoned())?;
+                hub.session(&sid)
+                    .and_then(|s| s.items().into_iter().find(|i| i.key == key))
+                    .and_then(|i| i.doc_id.clone())
+            }
+            _ => None,
+        };
+        let (reply, event) = {
+            let mut engine = self.engine.lock().map_err(|_| poisoned())?;
+            crate::connector_snapshot::save_snapshot_request(
+                &mut engine,
+                self.library_id,
+                body,
+                hint,
+            )?
+        };
+        if let Some(ev) = event {
+            self.emit("folio://snapshot-saved", ev);
+        }
+        Ok(reply)
+    }
+
     fn selected_collection(&mut self) -> Result<Reply> {
         // The Zotero Connector asks where it is saving before it uploads PDFs. Folio saves
         // into the open library; collections are not offered here yet.

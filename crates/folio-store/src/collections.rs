@@ -150,10 +150,12 @@ impl StudioStore {
             .map_err(Into::into)
     }
 
-    /// Removes a document for good, with its annotations, tags, memberships and relations.
-    /// Returns whether a row was deleted. The file in the content store is left for the store's
-    /// own clean-up (another record may share it).
+    /// Removes a document for good, with its annotations, tags, memberships, relations and
+    /// extra attachments. Returns whether a row was deleted. Files in the content store are left
+    /// to the engine, which removes each one no other record still uses.
     pub fn purge_document(&self, doc_id: &str) -> Result<bool> {
+        self.conn
+            .execute("DELETE FROM attachments WHERE doc_id = ?1", params![doc_id])?;
         self.conn
             .execute("DELETE FROM anchors WHERE target_id = ?1", params![doc_id])?;
         self.conn.execute(

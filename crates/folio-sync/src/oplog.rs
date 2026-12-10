@@ -419,6 +419,9 @@ pub(crate) fn apply_op(store: &StudioStore, op: &OpLogEntry) -> Result<()> {
         | OpPayload::PurgeCollection { .. } => {
             store.apply_library_model_op(&op.payload, &op.hlc.to_sortable_string())?;
         }
+        OpPayload::UpsertAttachment(_) | OpPayload::PurgeAttachment { .. } => {
+            store.apply_attachment_op(&op.payload, &op.hlc.to_sortable_string())?;
+        }
         // Written by a newer build; nothing this build can apply.
         OpPayload::Unknown => {}
     }
