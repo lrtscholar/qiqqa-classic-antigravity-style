@@ -25,6 +25,19 @@ pub(crate) fn read_library_document_summaries(
 }
 
 #[tauri::command]
+pub(crate) fn tag_library_documents(
+    state: State<'_, AppState>,
+    library_id: String,
+    doc_ids: Vec<String>,
+    tag: String,
+) -> Result<Vec<String>, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .tag_library_documents(&library_id, &doc_ids, &tag)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub(crate) fn ingest_local_files(
     state: State<'_, AppState>,
     library_id: String,

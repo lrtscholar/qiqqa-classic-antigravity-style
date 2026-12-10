@@ -5,7 +5,8 @@
 import { setToast, state } from './app_state';
 import type { DocRecord } from './bridge';
 import { desktopStep, invokeDesktopOrThrow, isTauriRuntime, listenDesktopEvent } from './bridge';
-import { getDocExtra, openToolMdiTab, persistDocMutation, saveDocExtrasToStorage } from './main_shell_actions';
+import { getDocExtra, openToolMdiTab, saveDocExtrasToStorage } from './main_shell_actions';
+import { saveBrowserLibraryNow } from './browser_library';
 import { shell } from './app_shell';
 import { copyRichText, copyText } from './copy_text';
 import { onLocalStoreChange } from './local_store';
@@ -135,26 +136,54 @@ export function openBibliographyForSelectionNow(): void {
   openBibliographyForDocs(docs, `${docs.length} selected paper${docs.length === 1 ? '' : 's'}`);
 }
 
-async function tagDocs(ids: string[], tag: string): Promise<number> {
-  let n = 0;
-  for (const d of state.docs.filter((x) => ids.includes(x.id))) {
-    if (!d.tags.includes(tag)) d.tags = [...d.tags, tag];
-    if (await persistDocMutation(d, [tag])) n++;
+async function tagManuscriptDocs(library: AutoExportLibrary, ids: string[], tag: string): Promise<number | null> {
+  if (citationExportLibrary()?.id !== library.id) {
+    setToast(`Reopen ${library.title} to tag the papers from this scan.`);
+    return null;
+  }
+  if (library.id.startsWith('vault:')) {
+    const libraryId = library.id.slice('vault:'.length);
+    const result = await desktopStep<string[]>('tag_library_documents', { libraryId, docIds: ids, tag }, 'save the manuscript tag', setToast);
+    if (!result.ok) return null;
+    if (citationExportLibrary()?.id === library.id) await shell.hydrateFromNativeDesktop(false, libraryId, true);
+    return result.value.length;
+  }
+  const targets = new Set(ids);
+  const docs = state.docs.filter((doc) => targets.has(doc.id));
+  const changes = docs.filter((doc) => !doc.tags.includes(tag)).map((doc) => ({
+    doc, before: doc.tags, after: [...doc.tags, tag],
+  }));
+  for (const { doc, after } of changes) doc.tags = after;
+  if (!isTauriRuntime() && changes.length) {
+    const result = await saveBrowserLibraryNow();
+    if (!result.saved) {
+      for (const { doc, before, after } of changes) if (doc.tags === after) doc.tags = before;
+      setToast(`The manuscript tag could not be saved (${result.reason}).`);
+      return null;
+    }
   }
   shell.renderWorkspace();
-  return n;
+  return state.docs.filter((doc) => targets.has(doc.id)).length;
 }
 
 export function openManuscriptScanNow(): void {
-  openManuscriptScanDialog({
-    docs: state.docs,
-    onToast: setToast,
-    onTagDocs: tagDocs,
-    onSaveSmartCollection: (name, tag) => {
-      const cols = loadSmartCollections().filter((c) => c.name !== name);
-      saveSmartCollections([...cols, { id: newId('sc'), name, query: '', facets: { tags: { selected: [tag], op: 'OR', negate: false } } }]);
-    },
-  });
+  const library = citationExportLibrary();
+  if (!library) {
+    setToast('The library is still loading. Try scanning the manuscript again.');
+    return;
+  }
+  void readCitationExportSource(library).then(({ docs }) => {
+    openManuscriptScanDialog({
+      docs,
+      libraryTitle: library.title,
+      onToast: setToast,
+      onTagDocs: (ids, tag) => tagManuscriptDocs(library, ids, tag),
+      onSaveSmartCollection: (name, tag) => {
+        const cols = loadSmartCollections().filter((c) => c.name !== name);
+        return saveSmartCollections([...cols, { id: newId('sc'), name, query: '', facets: { tags: { selected: [tag], op: 'OR', negate: false } } }]);
+      },
+    });
+  }, (error) => setToast(`Could not read the library for this scan: ${describeDesktopError(error)}`));
 }
 
 /** Configuration → Citing and writing. */

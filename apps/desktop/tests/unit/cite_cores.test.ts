@@ -205,6 +205,25 @@ test('manuscript scanning: .aux, LaTeX and Pandoc Markdown', () => {
   assert.equal(citedTagName('/home/a/thesis.aux'), 'cited: thesis.aux');
 });
 
+test('manuscript scans resolve older citekeys and leave ambiguous keys untagged', () => {
+  const docs = [
+    ...Array.from({ length: 500 }, (_, i) => ({ id: `new-${i}`, citekey: `new${i}` })),
+    { id: 'older', citekey: 'older2020' },
+    { id: 'duplicate-a', citekey: 'duplicate' },
+    { id: 'duplicate-b', citekey: 'duplicate' },
+    { id: 'exact-case', citekey: 'Case' },
+    { id: 'lower-case', citekey: 'case' },
+  ];
+  const scanned = scanManuscriptKeys('[@older2020; @duplicate; @Case; @CASE; @absent]').keys;
+  assert.deepEqual(matchKeysToLibrary(scanned, docs), [
+    { key: 'older2020', docId: 'older', caseMismatch: false },
+    { key: 'duplicate', docId: null, caseMismatch: false, ambiguous: true },
+    { key: 'Case', docId: 'exact-case', caseMismatch: false },
+    { key: 'CASE', docId: null, caseMismatch: false, ambiguous: true },
+    { key: 'absent', docId: null, caseMismatch: false },
+  ]);
+});
+
 test('auto-export: validation, parsing and change detection', () => {
   assert.equal(autoExportPathProblem('/home/me/refs.bib', 'bibtex'), null);
   assert.equal(autoExportPathProblem('C:\\Users\\me\\refs.json', 'csljson'), null);
