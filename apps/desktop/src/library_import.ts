@@ -3,7 +3,7 @@
 // first author) are skipped; fields a file does not carry stay empty. Desktop records go to the vault database.
 
 import { setToast, state } from './app_state';
-import { desktopStep, isTauriRuntime, mapNativeDocToRecord, type DocRecord, type NativeDocumentDto } from './bridge';
+import { desktopStep, isTauriRuntime, type DocRecord, type NativeDocumentDto } from './bridge';
 import { shell } from './app_shell';
 import { saveBrowserLibraryNow } from './browser_library';
 import {
@@ -37,13 +37,61 @@ function tagsFor(r: ParsedBibRecord): string[] {
   return Array.from(new Set(['imported', ...kw]));
 }
 
-/** Adds records to the active library, or to a connector session's pinned library. */
-export async function importParsedRecords(
-  records: ParsedBibRecord[],
-  target?: { libraryId: string; documents: DocRecord[]; notDuplicateIds: ReadonlySet<string> },
-): Promise<ImportOutcome> {
+function saveBibliographyExtras(id: string, r: ParsedBibRecord): void {
+  // Volume, issue, pages and publisher live in the extra details on both builds.
+  const ex = shell.getDocExtra({ id, venue: r.venue, doc_kind: 'vanilla' } as DocRecord);
+  ex.bibType = r.entryType && /^(article|book|incollection|inproceedings|phdthesis|techreport|misc)$/.test(r.entryType) ? r.entryType : ex.bibType;
+  if (r.volume) ex.volume = r.volume;
+  if (r.issue) ex.number = r.issue;
+  if (r.pages) ex.pages = r.pages;
+  if (r.publisher) ex.publisher = r.publisher;
+  const custom = ex.customBibFields ?? (ex.customBibFields = []);
+  for (const [key, val] of [['isbn', r.isbn], ['pmid', r.pmid], ['url', r.url]] as const) {
+    if (val && !custom.some((c) => c.key === key)) custom.push({ key, value: val });
+  }
+}
+
+type CapturedReferenceOutcome =
+  | { status: 'saved' | 'duplicate'; docId: string }
+  | { status: 'failed'; message: string };
+
+/** Uses the native session's pinned library to resolve or save a parsed browser record. */
+export async function importCapturedReference(
+  sessionId: string,
+  key: string,
+  record: ParsedBibRecord,
+): Promise<CapturedReferenceOutcome> {
+  const csl = recordToCsl(record);
+  const result = await desktopStep<{ status: 'saved' | 'duplicate'; docId: string }>(
+    'connector_save_raw_reference',
+    { sessionId, key, reference: {
+      title: record.title,
+      authors: record.authors,
+      year: record.year,
+      venue: record.venue || displayFieldsOf(csl).venue,
+      doi: record.doi,
+      abstractText: record.abstract_text,
+      citekey: record.citekey ?? null,
+      csl,
+      keywords: record.keywords ?? [],
+      tags: tagsFor(record),
+    } },
+    'save the browser reference',
+    () => {}
+  );
+  if (!result.ok) return { status: 'failed', message: result.error };
+  if (result.value.status === 'saved') {
+    saveBibliographyExtras(result.value.docId, record);
+    shell.saveDocExtrasToStorage();
+    recordResearchActivityPulse(1);
+  }
+  return result.value;
+}
+
+/** Adds records to the active library; returns counts so callers can combine files. */
+export async function importParsedRecords(records: ParsedBibRecord[]): Promise<ImportOutcome> {
   const out: ImportOutcome = { added: 0, skipped: 0, failed: 0, lastId: null };
-  const documents = target?.documents ?? state.docs;
+  const documents = state.docs;
   const usedKeys = new Set(documents.map((d) => (d.citekey || '').toLowerCase()).filter(Boolean));
   const dois = new Set(documents.map((d) => (d.doi ?? '').toLowerCase()).filter(Boolean));
   const byTitle = new Map<string, Pick<DocRecord, 'title' | 'year' | 'authors_display'>[]>();
@@ -51,9 +99,7 @@ export async function importParsedRecords(
     const k = normTitle(d.title);
     (byTitle.get(k) ?? byTitle.set(k, []).get(k)!).push(d);
   };
-  documents.forEach((d) => {
-    if (!target?.notDuplicateIds.has(d.id)) rememberTitle(d);
-  });
+  documents.forEach(rememberTitle);
   const desktop = isTauriRuntime();
   for (const r of records) {
     const doi = r.doi.toLowerCase();
@@ -74,7 +120,7 @@ export async function importParsedRecords(
       const made = await desktopStep<NativeDocumentDto>(
         'create_vanilla_reference',
         {
-          libraryId: target?.libraryId ?? state.activeLibraryId,
+          libraryId: state.activeLibraryId,
           title: r.title,
           authors,
           year: r.year,
@@ -92,7 +138,6 @@ export async function importParsedRecords(
         continue;
       }
       id = made.value.id;
-      if (target) target.documents.push(mapNativeDocToRecord(made.value, []));
       // Failures of the follow-up steps are counted and reported once with the import result.
       let stepError: string | null = null;
       if (tags.length) {
@@ -130,17 +175,7 @@ export async function importParsedRecords(
       };
       state.docs.unshift(doc);
     }
-    // Volume, issue, pages and publisher live in the extra details on both builds.
-    const ex = shell.getDocExtra({ id, venue: r.venue, doc_kind: 'vanilla' } as DocRecord);
-    ex.bibType = r.entryType && /^(article|book|incollection|inproceedings|phdthesis|techreport|misc)$/.test(r.entryType) ? r.entryType : ex.bibType;
-    if (r.volume) ex.volume = r.volume;
-    if (r.issue) ex.number = r.issue;
-    if (r.pages) ex.pages = r.pages;
-    if (r.publisher) ex.publisher = r.publisher;
-    const custom = ex.customBibFields ?? (ex.customBibFields = []);
-    for (const [key, val] of [['isbn', r.isbn], ['pmid', r.pmid], ['url', r.url]] as const) {
-      if (val && !custom.some((c) => c.key === key)) custom.push({ key, value: val });
-    }
+    saveBibliographyExtras(id, r);
     if (doi) dois.add(doi);
     rememberTitle({ title: r.title, year: r.year, authors_display: authors });
     out.added += 1;
@@ -149,7 +184,7 @@ export async function importParsedRecords(
   if (out.added) {
     shell.saveDocExtrasToStorage();
     if (desktop) {
-      if (!target || target.libraryId === state.activeLibraryId) await shell.hydrateFromNativeDesktop(true);
+      await shell.hydrateFromNativeDesktop(true);
     } else {
       const saved = await saveBrowserLibraryNow();
       if (!saved.saved) out.browserSaveError = saved.reason;

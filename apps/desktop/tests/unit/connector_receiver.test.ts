@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import {
   commentsWithNote,
   describeReceived,
-  findExistingDoc,
   normalizeTarget,
   recordFromCapturedItem,
   tagDiff,
@@ -23,18 +22,6 @@ test('captured raw records are parsed with the file-import parsers', () => {
   assert.equal(nbib.pmid, '31234567');
   assert.equal(recordFromCapturedItem({ key: 'e', title: '', format: 'ris', text: '<html>Sign in</html>', sourceUrl: '' }), null);
   assert.equal(recordFromCapturedItem({ key: 'f', title: '', format: 'csl-json', text: '{broken', sourceUrl: '' }), null);
-});
-
-test('duplicates are found by DOI, else by title, year and first author', () => {
-  const docs = [
-    { id: '1', doi: '10.2307/2393553', title: 'Absorptive capacity', year: 1990, authors_display: 'Cohen, Wesley' },
-    { id: '2', doi: null, title: 'The Theory of the Firm', year: 1976, authors_display: 'Jensen, Michael' },
-  ];
-  const base = { authors: [], venue: '', abstract_text: '' };
-  assert.equal(findExistingDoc(docs, { ...base, title: 'x', year: null, doi: '10.2307/2393553' })?.id, '1');
-  assert.equal(findExistingDoc(docs, { ...base, title: 'Other', year: null, doi: '10.9/other' }), null);
-  assert.equal(findExistingDoc(docs, { ...base, title: 'The theory of the firm!', year: 1976, doi: '', authors: ['Jensen, M.'] })?.id, '2');
-  assert.equal(findExistingDoc(docs, { ...base, title: 'The theory of the firm', year: 1977, doi: '', authors: ['Jensen, M.'] }), null);
 });
 
 test('targets, tag changes and notes', () => {

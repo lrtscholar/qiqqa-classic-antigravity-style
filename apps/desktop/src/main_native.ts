@@ -20,7 +20,7 @@ import { rebaselineResearchGraph } from './research_bus';
 import { importBibliographyFiles, isBibliographyFileName } from './library_import';
 import { syncLibraryModel } from './main_library_model';
 import { setupAttachmentListeners } from './main_attachments';
-import { applyStructuredCaptureTarget, setConnectorVisibleLibrary, setupConnectorReceiver } from './connector_receiver';
+import { applyStructuredCaptureTarget, setupConnectorReceiver } from './connector_receiver';
 import { normalizeProxyRules } from './connector_proxies';
 import { pushConnectorHints } from './connector_hints';
 import { cancelFullTextSearch } from './fulltext_search';
@@ -145,7 +145,6 @@ async function applyNativeHydration(silent: boolean, targetLibraryId?: string): 
       return doc;
     });
     const live = new Set(state.docs.map((doc) => doc.id));
-    setConnectorVisibleLibrary(boot.active_library_id);
     if (!live.has(state.selectedDocId)) state.selectedDocId = state.docs[0]?.id ?? '';
     state.openTabDocIds = state.openTabDocIds.filter((id) => live.has(id));
     if (!state.openTabDocIds.length && state.selectedDocId) state.openTabDocIds = [state.selectedDocId];

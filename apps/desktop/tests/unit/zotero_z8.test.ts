@@ -79,27 +79,7 @@ test('My publications and Recently read', () => {
   assert.ok(!marks.isRecentlyRead('yesterday', now));
 });
 
-const rec = (title: string, doi = '', year = 2020, authors = ['Smith, A']) => ({
-  title,
-  doi,
-  year,
-  authors,
-  venue: '',
-  url: '',
-  abstract: '',
-  tags: [],
-  bibType: 'article',
-  citekey: '',
-} as unknown as import('../../src/bib_formats').ParsedBibRecord);
-
-test('connector saves: duplicates respect "not duplicates", and collections are joined or moved', () => {
-  const docs = [{ id: 'd1', doi: '', title: 'Organizational learning', year: 2020, authors_display: 'Smith, A' }];
-  const r = rec('Organizational Learning', '', 2020);
-  assert.equal(core.findExistingDoc(docs, r)?.id, 'd1');
-  assert.equal(core.findExistingDoc(docs, r, new Set(['d1'])), null, 'the user said this title is shared by different works');
-  const withDoi = [{ ...docs[0], doi: '10.1/x' }];
-  assert.equal(core.findExistingDoc(withDoi, rec('Other', '10.1/X'), new Set(['d1']))?.id, 'd1', 'a DOI still matches');
-
+test('connector targets can name a collection', () => {
   assert.equal(core.normalizeTarget({ collectionId: '  c9 ' }).collectionId, 'c9');
 });
 

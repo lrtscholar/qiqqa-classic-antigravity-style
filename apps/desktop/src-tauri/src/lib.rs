@@ -392,6 +392,7 @@ pub fn run() {
             cmd_publish::generate_latex_source,
             cmd_connector::capture_browser_json,
             cmd_connector::connector_bind_items,
+            cmd_connector::connector_save_raw_reference,
             cmd_connector::get_connector_proxies,
             cmd_connector::connector_set_library_hints,
             cmd_connector::get_connector_settings,
