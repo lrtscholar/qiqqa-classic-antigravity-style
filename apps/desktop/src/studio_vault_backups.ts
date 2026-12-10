@@ -29,9 +29,12 @@ export interface SuiteBackupsCtx {
 }
 
 let pendingFile: string | null = null;
-/** Where keyboard focus goes after the next render: the confirm button, or back to the button that opened it. */
-let focusAfterRender: { confirm: true } | { opener: string } | null = null;
+let focusAfterRender: 'cancel' | { opener: string } | null = null;
 let cached: { rows: SuiteBackupInfo[] | null; error: string | null; loading: boolean } = { rows: null, error: null, loading: false };
+
+function preventRepeatedEnter(event: KeyboardEvent): void {
+  if (event.key === 'Enter' && event.repeat) event.preventDefault();
+}
 
 function suiteLabel(key: string): string {
   return SUITE_REGISTRY.find((r) => r.key === key)?.label ?? key;
@@ -114,8 +117,8 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
         return p
           ? html`<div role="alertdialog" aria-label="Confirm restore" aria-describedby="svm-bk-question" class="svm-bk-confirm">
               <p class="svm-bk-note" id="svm-bk-question">${restoreQuestion(p)}</p>
-              <button class="aug-small-btn primary" data-svm-confirm="1">Restore now</button>
               <button class="aug-small-btn" data-svm-cancel="1">Cancel</button>
+              <button class="aug-small-btn primary" data-svm-confirm="1">Restore now</button>
             </div>`
           : '';
       })()}
@@ -137,14 +140,17 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
           </table>`
         : ''}`
   );
-  host.querySelectorAll<HTMLButtonElement>('[data-svm-backup]').forEach((btn) =>
+  host.querySelectorAll<HTMLButtonElement>('[data-svm-backup]').forEach((btn) => {
+    btn.addEventListener('keydown', preventRepeatedEnter);
     btn.addEventListener('click', () => {
       pendingFile = btn.dataset.svmBackup ?? null;
-      focusAfterRender = { confirm: true };
+      focusAfterRender = 'cancel';
       ctx.rerender();
-    })
-  );
-  host.querySelector<HTMLButtonElement>('[data-svm-cancel]')?.addEventListener('click', () => {
+    });
+  });
+  host.querySelector<HTMLElement>('.svm-bk-confirm')?.addEventListener('keydown', preventRepeatedEnter);
+  const cancel = host.querySelector<HTMLButtonElement>('[data-svm-cancel]');
+  cancel?.addEventListener('click', () => {
     if (pendingFile) focusAfterRender = { opener: pendingFile };
     pendingFile = null;
     ctx.rerender();
@@ -153,8 +159,8 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
     const want = focusAfterRender;
     focusAfterRender = null;
     const el =
-      'confirm' in want
-        ? host.querySelector<HTMLButtonElement>('[data-svm-confirm]')
+      want === 'cancel'
+        ? cancel
         : Array.from(host.querySelectorAll<HTMLButtonElement>('[data-svm-backup]')).find((b) => b.dataset.svmBackup === want.opener);
     el?.focus();
   }
