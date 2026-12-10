@@ -172,7 +172,7 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
 }
 
 /** Looks the identifier up (Crossref, OpenAlex, PubMed, arXiv…) and adds only what the lookup returns. */
-async function addReferenceByIdentifier(identifier: string): Promise<{ ok: boolean; message: string }> {
+export async function addReferenceByIdentifier(identifier: string): Promise<{ ok: boolean; message: string }> {
   const found = await lookupIdentifier(identifier);
   if (!found.ok) return { ok: false, message: found.error };
   const res = await importParsedRecords([found.rec]);

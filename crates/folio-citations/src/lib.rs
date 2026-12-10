@@ -14,6 +14,7 @@ use thiserror::Error;
 
 mod bibtex;
 mod csl_engine;
+mod feed_fetch;
 mod interchange;
 mod journal_feed;
 mod lint;
@@ -32,6 +33,7 @@ mod styles;
 
 pub use bibtex::*;
 pub use csl_engine::*;
+pub use feed_fetch::*;
 pub use interchange::*;
 pub use journal_feed::*;
 pub use lint::*;

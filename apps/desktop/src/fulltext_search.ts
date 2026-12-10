@@ -1,0 +1,232 @@
+// "Everything" quick search: finds papers whose full text holds the query.
+//
+// Desktop: the Rust full-text index (Tantivy, every PDF page) through `search_library_hybrid`,
+// asked once typing pauses; a newer query cancels the answer of an older one. Browser build: the
+// page text of PDFs kept in this browser, extracted with PDF.js only when the user asks ("Index
+// PDF text") and kept in its own IndexedDB database.
+
+import { invokeDesktopOrThrow, isTauriRuntime, type DocRecord } from './bridge';
+import { describeDesktopError } from './desktop_step';
+import { loadPdfDocument } from './pdf_reader';
+import { loadStoredPdf } from './browser_library_store';
+import {
+  foldForSearch,
+  hitList,
+  hitsByDoc,
+  searchFoldedPages,
+  toFullTextIndexQuery,
+  type FoldedPages,
+  type FullTextHit,
+  type IndexSearchHit,
+} from './quick_search_core';
+
+export type FullTextStatus = 'searching' | 'done' | 'error' | 'not-indexed';
+
+export interface FullTextResult {
+  query: string;
+  status: FullTextStatus;
+  hits: Map<string, FullTextHit>;
+  /** Plain words for the hint line (errors and the browser build's limit). */
+  message: string;
+}
+
+const DEBOUNCE_MS = 320;
+let current: FullTextResult | null = null;
+let generation = 0;
+let timer: ReturnType<typeof setTimeout> | null = null;
+
+/** The latest result for `query` (null when nothing was asked for it yet). */
+export function fullTextResultFor(query: string): FullTextResult | null {
+  return current && current.query === query.trim() ? current : null;
+}
+
+/** Drops pending work (the mode changed or the box was cleared). */
+export function cancelFullTextSearch(): void {
+  generation++;
+  if (timer) clearTimeout(timer);
+  timer = null;
+  current = null;
+}
+
+/**
+ * Asks for full-text matches of `query` once typing pauses. `onUpdate` runs when the answer
+ * arrives (and not at all if a newer query replaced this one).
+ */
+export function requestFullTextSearch(query: string, libraryId: string, onUpdate: () => void): void {
+  const q = query.trim();
+  if (!q) {
+    cancelFullTextSearch();
+    return;
+  }
+  if (current && current.query === q && current.status !== 'searching') return;
+  const gen = ++generation;
+  if (timer) clearTimeout(timer);
+  current = { query: q, status: 'searching', hits: current?.query === q ? current.hits : new Map(), message: '' };
+  timer = setTimeout(() => {
+    timer = null;
+    void runSearch(q, libraryId).then((res) => {
+      if (gen !== generation) return;
+      current = res;
+      onUpdate();
+    });
+  }, DEBOUNCE_MS);
+}
+
+async function runSearch(q: string, libraryId: string): Promise<FullTextResult> {
+  if (isTauriRuntime()) {
+    const indexQuery = toFullTextIndexQuery(q);
+    if (!indexQuery) return { query: q, status: 'done', hits: new Map(), message: '' };
+    try {
+      const hits = await invokeDesktopOrThrow<IndexSearchHit[]>('search_library_hybrid', { libraryId, query: indexQuery, limit: 200 });
+      return { query: q, status: 'done', hits: hitsByDoc(hits ?? []), message: '' };
+    } catch (e) {
+      return { query: q, status: 'error', hits: new Map(), message: `The full-text index could not be searched: ${describeDesktopError(e)}` };
+    }
+  }
+  const index = await loadBrowserIndex();
+  if (index.size === 0) {
+    return {
+      query: q,
+      status: 'not-indexed',
+      hits: new Map(),
+      message: 'This browser has not indexed the text of your PDFs, so only fields, tags, annotations and OCR text are searched.',
+    };
+  }
+  return { query: q, status: 'done', hits: searchFoldedPages(index, q), message: '' };
+}
+
+/** Full-text hits for the local API: desktop index chunks, or this browser's page text. */
+export async function fullTextHitsForApi(q: string, libraryId: string, limit: number): Promise<FullTextHit[] | { error: string }> {
+  if (isTauriRuntime()) {
+    const indexQuery = toFullTextIndexQuery(q);
+    if (!indexQuery) return [];
+    try {
+      const hits = await invokeDesktopOrThrow<IndexSearchHit[]>('search_library_hybrid', { libraryId, query: indexQuery, limit });
+      return hitList(hits ?? []);
+    } catch (e) {
+      return { error: `the full-text index could not be searched: ${describeDesktopError(e)}` };
+    }
+  }
+  const index = await loadBrowserIndex();
+  if (index.size === 0) return { error: 'this browser has not indexed the text of its PDFs (Library, search mode Everything, Index PDF text)' };
+  return [...searchFoldedPages(index, q, limit).values()];
+}
+
+// ------------------------------------------------------------------------------------------
+// Browser build: page text of stored PDFs.
+// ------------------------------------------------------------------------------------------
+
+const DB_NAME = 'folio-studio-fulltext';
+const STORE = 'pages';
+/** Pages read per PDF (very long books are indexed up to here). */
+const MAX_PAGES = 400;
+
+let dbPromise: Promise<IDBDatabase> | null = null;
+let memoryIndex: Map<string, FoldedPages> | null = null;
+
+function openDb(): Promise<IDBDatabase> {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('this browser has no IndexedDB storage'));
+      return;
+    }
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('the full-text store could not be opened'));
+  });
+  dbPromise.catch(() => {
+    dbPromise = null;
+  });
+  return dbPromise;
+}
+
+async function loadBrowserIndex(): Promise<Map<string, FoldedPages>> {
+  if (memoryIndex) return memoryIndex;
+  const out = new Map<string, FoldedPages>();
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const req = db.transaction(STORE, 'readonly').objectStore(STORE).openCursor();
+      req.onsuccess = () => {
+        const cur = req.result;
+        if (!cur) return resolve();
+        const v = cur.value as { pages?: unknown };
+        if (Array.isArray(v?.pages)) out.set(String(cur.key), v.pages.map(String));
+        cur.continue();
+      };
+      req.onerror = () => reject(req.error ?? new Error('the full-text store could not be read'));
+    });
+  } catch {
+    // No IndexedDB (private mode or blocked): nothing is indexed, which the hint line explains.
+  }
+  memoryIndex = out;
+  return out;
+}
+
+/** Papers whose PDF is kept in this browser, and how many of them are indexed. */
+export async function browserIndexCoverage(docs: DocRecord[]): Promise<{ stored: number; indexed: number }> {
+  const index = await loadBrowserIndex();
+  const stored = docs.filter((d) => d.browserStoredPdf || (d.localPdfBytes?.byteLength ?? 0) > 0);
+  return { stored: stored.length, indexed: stored.filter((d) => index.has(d.id)).length };
+}
+
+/** Reads the page text of one PDF with PDF.js (folded for searching). */
+async function extractPages(doc: DocRecord): Promise<FoldedPages | null> {
+  const bytes = doc.localPdfBytes && doc.localPdfBytes.byteLength > 0 ? doc.localPdfBytes : await loadStoredPdf(doc.id);
+  if (!bytes) return null;
+  const handle = await loadPdfDocument(`fulltext:${doc.id}`, { data: bytes });
+  const pages: FoldedPages = [];
+  const n = Math.min(handle.numPages, MAX_PAGES);
+  for (let p = 1; p <= n; p++) {
+    const page = await handle.doc.getPage(p);
+    const content = await page.getTextContent();
+    const text = content.items.map((it) => ('str' in it ? it.str : '')).join(' ');
+    pages.push(foldForSearch(text.replace(/\s+/g, ' ')));
+  }
+  return pages;
+}
+
+/**
+ * Extracts and saves the page text of every stored PDF not indexed yet. Reports progress, keeps
+ * going past a PDF that cannot be read, and returns the counts.
+ */
+export async function buildBrowserFullTextIndex(
+  docs: DocRecord[],
+  onProgress: (done: number, total: number) => void
+): Promise<{ indexed: number; failed: number }> {
+  const index = await loadBrowserIndex();
+  const todo = docs.filter((d) => (d.browserStoredPdf || (d.localPdfBytes?.byteLength ?? 0) > 0) && !index.has(d.id));
+  const db = await openDb();
+  let indexed = 0;
+  let failed = 0;
+  for (let i = 0; i < todo.length; i++) {
+    onProgress(i, todo.length);
+    try {
+      const pages = await extractPages(todo[i]);
+      if (!pages) {
+        failed++;
+        continue;
+      }
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).put({ pages, at: Date.now() }, todo[i].id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error('the browser refused to save the page text'));
+        tx.onabort = () => reject(tx.error ?? new Error('saving the page text was cancelled (storage may be full)'));
+      });
+      index.set(todo[i].id, pages);
+      indexed++;
+    } catch {
+      // A damaged or password-protected PDF is skipped; the summary counts it as not indexed.
+      failed++;
+    }
+  }
+  onProgress(todo.length, todo.length);
+  // Results for the current query were computed without these pages.
+  current = null;
+  return { indexed, failed };
+}

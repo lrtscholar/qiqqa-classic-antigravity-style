@@ -57,6 +57,9 @@ import { attachmentMenuItems } from './attachments_ui';
 import { openItemEditor } from './item_editor_ui';
 import { itemOf } from './csl_item';
 import { removeDocsFromCollection, getCollection } from './library_collections';
+import { advancedContext, advancedPredicate, openAdvancedSearchDialog } from './adv_search_ui';
+import { compileToQuery, describeGroup, newGroup, normalizeGroup, parseQueryToGroup } from './adv_search_core';
+import { decorateFullTextRows, mountQuickSearchStatus, quickSearchOptions, scheduleQuickSearch, wireQuickSearch } from './quick_search_ui';
 
 export interface QiqqaLibraryCtx {
   isNovice: boolean;
@@ -132,6 +135,8 @@ export interface QiqqaLibraryCtx {
   onAttachFileToVanilla: (doc: DocRecord) => void;
   onAutoFindBibtex: (doc: DocRecord) => void;
   onToast: (msg: string) => void;
+  /** Opens the item at the library's OpenURL resolver (Library lookup). */
+  onLibraryLookup?: (doc: DocRecord) => void;
 
   // Right-click context menu delegation
   catalogActions: CatalogContextActions;
@@ -155,13 +160,18 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   };
   const smartCols = loadSmartCollections();
   const inScope = scopePredicate(f.scope, modelPrefs, lm);
+  const search = quickSearchOptions(ctx.searchQuery, ctx.activeLibrary?.id, ctx.onRerender);
   const rows = applyLibraryFilters(
     ctx.allDocs,
     ctx.searchQuery,
     f,
     ctx.getExtra,
-    ctx.themes
+    ctx.themes,
+    search
   ).filter((r) => !inScope || inScope(r.doc));
+  const advCtx = advancedContext(ctx.getExtra, lm.notesCount);
+  const advPred = advancedPredicate(f.advanced, advCtx);
+  if (advPred) rows.splice(0, rows.length, ...rows.filter((r) => advPred(r.doc)));
   const filteredDocs = rows.map((r) => r.doc);
   const sel =
     filteredDocs.find((d) => d.id === ctx.selectedDocId) ??
@@ -175,6 +185,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   const activeFilterParts: string[] = [];
   if (f.scope && f.scope.kind !== 'library' && f.scope.kind !== 'trash') activeFilterParts.push(`In ${scopeLabel(f.scope)}`);
   if (ctx.searchQuery.trim()) activeFilterParts.push(`Query "${ctx.searchQuery.trim()}"`);
+  if (advPred && f.advanced) activeFilterParts.push(`Conditions: ${describeGroup(f.advanced)}`);
   for (const [k, v] of Object.entries(f.facets)) {
     if (v.selected.length > 0) {
       activeFilterParts.push(
@@ -211,7 +222,11 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     onLayoutMutated: ctx.onRerender,
     mountCenter: (centerHost) => {
       if (f.scope?.kind === 'trash') mountTrashView(centerHost, lm, setScope);
-      else centerHost.innerHTML = centerCatalogHtml;
+      else {
+        centerHost.innerHTML = centerCatalogHtml;
+        decorateFullTextRows(centerHost, search.hits, ctx.onOpenDocTab);
+        mountQuickSearchStatus(centerHost.querySelector<HTMLElement>('#lc-catalog-zone') ?? centerHost, ctx.searchQuery, ctx.allDocs, { rerender: ctx.onRerender, onToast: ctx.onToast });
+      }
     },
     sidebars: [
       {
@@ -379,6 +394,9 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         f.facets[k].negate = false;
       }
       if (sc.facets) applySavedFacets(sc, f);
+      // Conditions the query language cannot express are applied as a filter.
+      const adv = normalizeGroup(sc.advanced);
+      f.advanced = adv && compileToQuery(adv) === null ? adv : undefined;
       if (sc.minYear) {
         const yrs = Array.from(
           new Set(
@@ -420,6 +438,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
       id: `sc-${Date.now()}`,
       name: `🔖 ${(q || activeFilterParts.join(' · ')).slice(0, 22)}`,
       ...captureSmartView(q, f),
+      ...(f.advanced ? { advanced: f.advanced } : {}),
     });
     saveSmartCollections(cols);
     ctx.onToast(`Saved smart collection "${q || activeFilterParts.join(' · ')}" (search and filters).`);
@@ -452,14 +471,18 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
       qInput.parentElement?.appendChild(dl);
     }
   }
-  qInput?.addEventListener('input', (e) => {
-    if ((e as InputEvent).isComposing) return;
-    const val = qInput.value;
-    const selStart = qInput.selectionStart ?? val.length;
-    const selEnd = qInput.selectionEnd ?? val.length;
+  // The list refreshes once typing rests, so a large library never slows the keyboard down.
+  const applySearch = (val: string) => {
+    const live = document.getElementById('lc-quick-search') as HTMLInputElement | null;
+    const hadFocus = document.activeElement === live;
+    const selStart = live?.selectionStart ?? val.length;
+    const selEnd = live?.selectionEnd ?? val.length;
+    const typed = live?.value ?? val;
     ctx.onSearchChange(val);
     const nextInp = document.getElementById('lc-quick-search') as HTMLInputElement | null;
-    if (nextInp && document.activeElement !== nextInp) {
+    if (nextInp && hadFocus && document.activeElement !== nextInp) {
+      // Keep what was typed while the list refreshed.
+      if (nextInp.value !== typed) nextInp.value = typed;
       nextInp.focus();
       try {
         nextInp.setSelectionRange(selStart, selEnd);
@@ -467,9 +490,16 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         // ignore
       }
     }
+    if (nextInp && typed !== val) scheduleQuickSearch(typed, applySearch);
+  };
+  qInput?.addEventListener('input', (e) => {
+    if ((e as InputEvent).isComposing) return;
+    scheduleQuickSearch(qInput.value, applySearch);
   });
+  wireQuickSearch(container, ctx.onRerender);
   qInput?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
+      if (qInput.value !== ctx.searchQuery) scheduleQuickSearch(qInput.value, applySearch, true);
       recordSearchHistory(qInput.value);
       ctx.onRunGroundedQa(qInput.value);
     } else if (e.key === 'ArrowDown' && filteredDocs.length > 0) {
@@ -483,12 +513,40 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     if (qInput?.value) recordSearchHistory(qInput.value);
     ctx.onRunGroundedQa(qInput?.value);
   });
+  container.querySelector('#lc-adv-search')?.addEventListener('click', () => {
+    // Start from the conditions in force, else from the words in the search box.
+    const initial = f.advanced ?? parseQueryToGroup(ctx.searchQuery) ?? newGroup();
+    openAdvancedSearchDialog({
+      initial,
+      docs: ctx.allDocs,
+      ctx: advCtx,
+      smartCollections: loadSmartCollections(),
+      onSearch: (group) => {
+        const q = compileToQuery(group);
+        f.scope = { kind: 'library' };
+        f.advanced = q === null ? group : undefined;
+        ctx.onSearchChange(q ?? '');
+      },
+      onSave: (name, group, replaceId) => {
+        const q = compileToQuery(group);
+        const cols = loadSmartCollections();
+        const entry = { id: replaceId ?? `sc-${Date.now()}`, name, query: q ?? '', advanced: group };
+        const next = replaceId ? cols.map((c) => (c.id === replaceId ? entry : c)) : [...cols, entry];
+        saveSmartCollections(next);
+        f.advanced = q === null ? group : undefined;
+        ctx.onToast(`${replaceId ? 'Updated' : 'Saved'} the search "${name}". It is listed under saved searches.`);
+        ctx.onSearchChange(q ?? '');
+      },
+      onToast: ctx.onToast,
+    });
+  });
   container.querySelector('#lc-search-help')?.addEventListener('click', () =>
     openLuceneSearchHelpModal((q) => ctx.onRunGroundedQa(q))
   );
 
   const resetAll = () => {
     f.scope = { kind: 'library' };
+    f.advanced = undefined;
     for (const k of Object.keys(f.facets) as Exclude<FilterExplorerTab, 'sort'>[]) {
       f.facets[k].selected = [];
       f.facets[k].negate = false;
@@ -599,6 +657,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         { label: 'Edit item data…', onClick: () => openItemEditor(doc, itemOf(doc, ctx.getExtra(doc)), (next) => lm.saveItem(doc, next)) },
         { label: `Check for retractions${many}`, onClick: () => void lm.checkRetractions(targets) },
         ...attachmentMenuItems(targets),
+        ...(ctx.onLibraryLookup ? [{ label: 'Library lookup (OpenURL)', iconName: 'globe' as const, onClick: () => ctx.onLibraryLookup?.(doc) }] : []),
       ]);
     });
 

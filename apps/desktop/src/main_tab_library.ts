@@ -12,6 +12,23 @@ import { openAnnotationReportOptionsModal } from './qiqqa_incite_sniffer_config'
 import { renderQiqqaLibraryScreen } from './qiqqa_library';
 import { libraryModelActions, trashCount } from './main_library_model';
 import { copyTextReporting } from './copy_text';
+import { buildOpenUrl, loadOpenUrlPrefs } from './openurl_core';
+import { itemOf } from './csl_item';
+import { proxiedUrl } from './connector_proxies';
+import { openExternal } from './open_external';
+
+/** Library lookup: opens the item at the library's OpenURL resolver (through the learned proxy if asked). */
+function libraryLookupNow(doc: Parameters<typeof itemOf>[0]): void {
+  const prefs = loadOpenUrlPrefs();
+  const link = buildOpenUrl(prefs.resolver, itemOf(doc, shell.getDocExtra(doc)));
+  if (!link) {
+    setToast('Set your library\'s OpenURL resolver first: Configuration, Search, feeds and integrations.');
+    shell.openToolMdiTab('settings', 'Configuration (Shift-F1)', 'settings');
+    return;
+  }
+  const proxy = prefs.useProxy ? state.connectorProxies.find((r) => r.loginPrefix) : undefined;
+  void openExternal(proxy ? proxiedUrl(link, proxy) : link);
+}
 
 export function renderQiqqaLibraryTab(container: HTMLElement) {
   const activeLib = state.libraries.find((l) => l.id === state.activeLibraryId);
@@ -29,6 +46,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     getExtra: shell.getDocExtra,
 
     onRerender: () => shell.renderWorkspace(),
+    onLibraryLookup: (doc) => libraryLookupNow(doc),
     onSearchChange: (q) => {
       state.searchQuery = q;
       if (!q) state.groundedDrawerOpen = false;

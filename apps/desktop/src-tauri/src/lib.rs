@@ -9,6 +9,7 @@ mod cmd_collections;
 mod cmd_cite;
 mod cmd_connector;
 mod cmd_files;
+mod cmd_integrations;
 mod cmd_library;
 mod cmd_ml;
 mod cmd_notes_ink;
@@ -187,6 +188,8 @@ pub fn run() {
 
             // /folio/export and /folio/cayw on the connector ask this window for their answers.
             cmd_cite::install_cite_bridge(app.handle().clone());
+            // /api/... on the connector (off unless the user turns it on) asks this window too.
+            cmd_integrations::install_local_api_bridge(app.handle().clone(), &data_dir);
 
             // Background Daemon #1: Auto-spawn localhost Browser Capture Connector (127.0.0.1:23119)
             {
@@ -260,6 +263,13 @@ pub fn run() {
             cmd_cite::csl_store_save,
             cmd_cite::csl_store_remove,
             cmd_cite::resolve_cite_request,
+            cmd_integrations::resolve_local_api_request,
+            cmd_integrations::get_local_api_settings,
+            cmd_integrations::set_local_api_settings,
+            cmd_integrations::list_feed_hosts,
+            cmd_integrations::approve_feed_host,
+            cmd_integrations::remove_feed_host,
+            cmd_integrations::fetch_feed_text,
             cmd_online::attach_open_access_pdf,
             cmd_studio::load_studio_suite_snapshot,
             cmd_studio::list_suite_backups,

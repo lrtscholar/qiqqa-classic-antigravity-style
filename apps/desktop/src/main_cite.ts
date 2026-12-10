@@ -27,6 +27,9 @@ import { scheduleAutoExportsOnChange, setAutoExportSource, loadAutoExports } fro
 import { exportsForChange, textHash, type AutoExportScope } from './auto_export_core';
 import type { CaywFormat } from './cayw_core';
 import { describeDesktopError } from './desktop_step';
+import { advancedContext, advancedPredicate } from './adv_search_ui';
+import { compileToQuery, normalizeGroup } from './adv_search_core';
+import { libraryModelActions } from './main_library_model';
 import { html, rawHtml } from './html_util';
 
 const withExtra = (docs: DocRecord[]): DocWithExtra[] => docs.map((doc) => ({ doc, extra: getDocExtra(doc) }));
@@ -47,6 +50,10 @@ export function docsInSmartCollection(sc: SmartLibraryCollection): DocRecord[] {
   if (sc.onlyFavourites) f.facets.rating.selected = ['★ Favourite'];
   if (sc.stage) f.facets.stage.selected = [sc.stage];
   let docs = applyLibraryFilters(state.docs, sc.query || '', f, getDocExtra).map((r) => r.doc);
+  // Saved advanced searches the query language cannot express carry their conditions.
+  const adv = normalizeGroup(sc.advanced);
+  const advPred = adv && compileToQuery(adv) === null ? advancedPredicate(adv, advancedContext(getDocExtra, libraryModelActions.notesCount)) : null;
+  if (advPred) docs = docs.filter(advPred);
   if (sc.onlyAnnotated) {
     docs = docs.filter((d) => {
       const ex = getDocExtra(d);

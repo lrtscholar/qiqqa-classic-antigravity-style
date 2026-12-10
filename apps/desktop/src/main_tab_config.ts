@@ -9,6 +9,7 @@ import { copyTextReporting } from './copy_text';
 import { plainPrefixFor } from './connector_proxies';
 import { mountCiteSettings } from './main_cite';
 import { mountFilesSettings } from './files_settings_ui';
+import { mountIntegrationSettings } from './integration_settings_ui';
 
 export function renderQiqqaConfigTab(container: HTMLElement) {
   renderQiqqaConfigurationView(container, {
@@ -144,6 +145,7 @@ export function renderQiqqaConfigTab(container: HTMLElement) {
     onOpenAppearanceDrawer: () => shell.openQuickAppearanceDrawerNow(),
     onMountCiteSettings: (host) => mountCiteSettings(host),
     onMountFilesSettings: (host) => mountFilesSettings(host),
+    onMountIntegrationSettings: (host) => mountIntegrationSettings(host, { onToast: setToast }),
     onToast: setToast,
   });
 }
