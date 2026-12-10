@@ -4,7 +4,7 @@
 
 import { invokeDesktopOrThrow, isTauriRuntime } from './bridge';
 import { BROWSER_STYLES, effectiveLocale, resolveRenderableStyle, type CitePrefs, type InstalledLocale, type InstalledStyle } from './csl_style_core';
-import { citeIdOf, docToCslItem, type DocWithExtra } from './csl_items_core';
+import { citeIdOf, distinctCslItems, docToCslItem, type DocWithExtra } from './csl_items_core';
 import { withNameParticles } from './csl_item';
 import { html, rawHtml } from './html_util';
 
@@ -133,7 +133,15 @@ async function renderWithBuiltin(job: RenderJob, prefs: CitePrefs): Promise<Rend
 
 /** Renders with the installed CSL style on desktop, or the built-in formatter in the browser. */
 export async function renderCitations(job: RenderJob, styles: InstalledStyle[], locales: InstalledLocale[], prefs: CitePrefs): Promise<RenderResult> {
-  return cslEngineAvailable() ? renderWithCsl(job, styles, locales) : renderWithBuiltin(job, prefs);
+  const items = distinctCslItems(job.items);
+  const ambiguous = new Set(job.items.flatMap(({ doc, cslId }, i) => {
+    const key = cslId ?? citeIdOf(doc);
+    return key === items[i].cslId ? [] : [key];
+  }));
+  const collision = job.clusters?.flat().find(({ id }) => ambiguous.has(id));
+  if (collision) throw new Error(`Multiple papers use the citation key “${collision.id}”. Select the papers by record or assign unique keys.`);
+  const prepared = { ...job, items };
+  return cslEngineAvailable() ? renderWithCsl(prepared, styles, locales) : renderWithBuiltin(prepared, prefs);
 }
 
 /**

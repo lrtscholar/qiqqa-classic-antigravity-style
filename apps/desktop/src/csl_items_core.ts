@@ -11,6 +11,8 @@ import type { ExportFormatId } from './csl_style_core';
 
 export type CslJsonItem = Record<string, unknown>;
 
+export class DuplicateExportKeyError extends Error {}
+
 export interface DocWithExtra {
   doc: DocRecord;
   extra: DocExtraUserMeta | null;
@@ -49,6 +51,28 @@ const CSL_TYPE_BY_BIB: Record<string, string> = {
 /** The citekey used to cite a record (its id when it has none). */
 export function citeIdOf(doc: Pick<DocRecord, 'citekey' | 'id'>): string {
   return (doc.citekey || '').trim() || doc.id;
+}
+
+/** Gives every selected paper its own ID, reserving known keys even outside this selection. */
+export function allocateCitationIds(
+  entries: readonly { docId: string; key: string }[], libraryCounts?: ReadonlyMap<string, number>,
+): string[] {
+  const counts = new Map(libraryCounts);
+  if (!libraryCounts) for (const { key } of entries) counts.set(key, (counts.get(key) ?? 0) + 1);
+  const reserved = new Set(counts.keys());
+  return entries.map(({ docId, key }) => {
+    if ((counts.get(key) ?? 0) <= 1) return key;
+    let id = `folio:${docId}`;
+    while (reserved.has(id)) id = `folio:${id}`;
+    reserved.add(id);
+    return id;
+  });
+}
+
+/** Explicit IDs for renderers and callers that assemble a cluster from selected papers. */
+export function distinctCslItems(items: DocWithExtra[]): (DocWithExtra & { cslId: string })[] {
+  const ids = allocateCitationIds(items.map(({ doc, cslId }) => ({ docId: doc.id, key: cslId ?? citeIdOf(doc) })));
+  return items.map((item, i) => ({ ...item, cslId: ids[i] }));
 }
 
 function custom(extra: DocExtraUserMeta | null, ...keys: string[]): string {
@@ -157,11 +181,31 @@ function risLines(doc: DocRecord, extra: DocExtraUserMeta | null): string {
 export function exportDocs(items: DocWithExtra[], format: ExportFormatId): string {
   switch (format) {
     case 'csljson':
-      return `${JSON.stringify(items.map((i) => docToCslItem(i.doc, i.extra, i.cslId)), null, 2)}\n`;
-    case 'ris':
-      return items.length ? `${items.map((i) => risLines(i.doc, i.extra)).join('\r\n\r\n')}\r\n` : '';
+      return `${JSON.stringify(distinctCslItems(items).map((i) => docToCslItem(i.doc, i.extra, i.cslId)), null, 2)}\n`;
+    case 'ris': {
+      const ids = new Set<string>();
+      const records = items.map(({ doc, extra }) => {
+        checkExportKey(ids, citeIdOf(doc).replace(/\s+/g, ' '));
+        return risLines(doc, extra);
+      });
+      return records.length ? `${records.join('\r\n\r\n')}\r\n` : '';
+    }
     case 'bibtex':
-    case 'biblatex':
-      return items.length ? `${items.map((i) => docToBibtexEntry(i.doc, i.extra, format)).join('\n\n')}\n` : '';
+    case 'biblatex': {
+      const ids = new Set<string>();
+      const records = items.map(({ doc, extra }) => {
+        const entry = docToBibtexEntry(doc, extra, format);
+        const exportedKey = /^\s*@\w+\s*[{(]\s*([^,\s]+)\s*,/.exec(entry)?.[1] ?? bibKeyOf(doc);
+        checkExportKey(ids, exportedKey);
+        return entry;
+      });
+      return records.length ? `${records.join('\n\n')}\n` : '';
+    }
   }
+}
+
+function checkExportKey(seen: Set<string>, key: string): void {
+  const folded = key.toLowerCase();
+  if (seen.has(folded)) throw new DuplicateExportKeyError(`Multiple exported papers use the citation key “${key}”. Use unique keys in the library and any BibTeX overrides, then export again.`);
+  seen.add(folded);
 }

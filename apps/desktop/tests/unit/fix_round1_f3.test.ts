@@ -6,7 +6,7 @@ import type { DocExtraUserMeta } from '../../src/qiqqa_doc_extra.ts';
 import { bibliographyHtmlDocument, bibliographyRtf, clipboardHtml, renderCitations } from '../../src/csl_render.ts';
 import { parseCitePrefs } from '../../src/csl_style_core.ts';
 import { formatBibliographyEntryHtml, formatInlineCitationCluster, renderRichScholarlyMarkdown, resolveCitekeyEntry } from '../../src/office_writer_core.ts';
-import { exportDocs } from '../../src/csl_items_core.ts';
+import { distinctCslItems, DuplicateExportKeyError, exportDocs } from '../../src/csl_items_core.ts';
 import { CAYW_PICKER_MS, caywOutcome } from '../../src/cayw_core.ts';
 import { describeAutoExportScope, findCollectionByRef, parseAutoExports, suggestedExportFileName } from '../../src/auto_export_core.ts';
 import { eventToChord, skipWhileTyping } from '../../src/keymap_core.ts';
@@ -33,6 +33,44 @@ const noScript = (s: string, where: string) => {
   assert.doesNotMatch(s, /<script/i, where);
   assert.doesNotMatch(s, /<img/i, where);
 };
+
+test('bibliography and grouped Quick Copy keep distinct records with the same citekey', async () => {
+  const first = { ...hostileDoc(), id: 'first', citekey: 'shared', title: 'First evidence', authors_display: 'Sato, Chi' };
+  const second = { ...hostileDoc(), id: 'second', citekey: 'shared', title: 'Second evidence', authors_display: 'Lee, Rei' };
+  const reserved = { ...hostileDoc(), id: 'third', citekey: 'folio:first', title: 'Reserved key', authors_display: 'Patel, Davi' };
+  const items = [first, second, reserved].map((doc) => ({ doc, extra: null }));
+  const base = { items, styleKey: '', locale: '', bibliography: true };
+  const prefs = parseCitePrefs(null);
+  const bibliography = await renderCitations(base, [], [], prefs);
+  assert.deepEqual(new Set(bibliography.entries.map((entry) => entry.id)), new Set(['folio:folio:first', 'folio:second', 'folio:first']));
+  for (const title of ['First evidence', 'Second evidence', 'Reserved key']) {
+    assert.equal(bibliography.entries.filter((entry) => entry.text.includes(title)).length, 1);
+  }
+
+  const picked = distinctCslItems(items.slice(0, 2));
+  const cluster = await renderCitations({ ...base, items: picked, clusters: [picked.map(({ cslId: id }) => ({ id }))] }, [], [], prefs);
+  assert.match(cluster.citations[0].text, /Sato/);
+  assert.match(cluster.citations[0].text, /Lee/);
+  await assert.rejects(renderCitations({ ...base, clusters: [[{ id: 'shared' }]] }, [], [], prefs), /Multiple papers use the citation key/);
+
+  const caseDistinct = items.slice(0, 2).map((item, i) => ({ ...item, doc: { ...item.doc, citekey: i ? 'Shared' : 'shared' } }));
+  const byCase = await renderCitations({ ...base, items: caseDistinct }, [], [], prefs);
+  assert.ok(byCase.entries.some((entry) => entry.id === 'Shared' && entry.text.includes('Second evidence')));
+  assert.ok(byCase.entries.some((entry) => entry.id === 'shared' && entry.text.includes('First evidence')));
+
+  const json = JSON.parse(exportDocs(items, 'csljson'));
+  assert.deepEqual(json.map(({ id, title }) => [id, title]), [
+    ['folio:folio:first', 'First evidence'], ['folio:second', 'Second evidence'], ['folio:first', 'Reserved key'],
+  ]);
+  for (const format of ['bibtex', 'biblatex', 'ris'] as const) {
+    assert.throws(() => exportDocs(items, format), DuplicateExportKeyError);
+    assert.match(exportDocs([items[0]], format), /shared/);
+  }
+  assert.throws(() => exportDocs([
+    { doc: first, extra: { rawBibtexOverride: '@article{override, title = {First evidence}}' } as DocExtraUserMeta },
+    { doc: { ...second, citekey: 'override' }, extra: null },
+  ], 'bibtex'), /citation key “override”/);
+});
 
 test('hostile names and titles are escaped on every HTML output path', async () => {
   const docs = [hostileDoc()];

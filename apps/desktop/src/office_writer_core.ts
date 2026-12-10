@@ -271,7 +271,10 @@ export const FALLBACK_SCHOLARLY_REFS: Record<string, Omit<ResolvedBibEntry, 'cit
 
 export function resolveCitekeyEntry(citekey: string, docs: DocRecord[]): ResolvedBibEntry {
   const cleanKey = citekey.replace(/^@/, '').trim();
-  const found = docs.find((d) => d.citekey.toLowerCase() === cleanKey.toLowerCase());
+  const exact = docs.filter((d) => d.citekey === cleanKey);
+  const folded = cleanKey.toLowerCase();
+  const matches = exact.length ? exact : docs.filter((d) => d.citekey.toLowerCase() === folded);
+  const found = matches.length === 1 ? matches[0] : undefined;
   if (found) {
     const people = parseAuthors(found.authors_display);
     return {
