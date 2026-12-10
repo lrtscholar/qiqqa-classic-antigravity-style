@@ -66,7 +66,7 @@ export default defineConfig({
               'qiqqa_annotation_report', 'qiqqa_speed_read', 'qiqqa_configuration', 'qiqqa_discovery_modules',
               'qiqqa_start_hub_state', 'qiqqa_start_hub', 'qiqqa_start_hub_cards', 'qiqqa_start_format', 'home_todo_sync_wiring',
               'qiqqa_library_filters', 'qiqqa_library_explorer', 'qiqqa_library_layout', 'qiqqa_library_toolbar',
-              'qiqqa_incite_state', 'qiqqa_incite_editors', 'qiqqa_incite_popup',
+              'qiqqa_incite_state', 'qiqqa_incite_editors', 'qiqqa_incite_popup_core', 'qiqqa_incite_popup',
               'qiqqa_expedition', 'qiqqa_brainstorm', 'qiqqa_pivot', 'qiqqa_pivot_core', 'qiqqa_duplicates',
               'identifier_lookup_ui', 'library_table_view', 'library_interactions', 'library_batch_ui', 'library_smart_ui', 'library_dupes_ui', 'qiqqa_library_parity',
               'library_tree_ui', 'library_trash_ui', 'item_editor_ui', 'library_item_pane',

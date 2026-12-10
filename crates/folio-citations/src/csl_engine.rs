@@ -15,10 +15,11 @@ use hayagriva::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::csl_case::{self, CaseFixes};
+use crate::csl_case;
 use crate::csl_locale_en_us::CLEAN_SHEET_EN_US_LOCALE;
-use crate::csl_punct;
+use crate::csl_punct::{self, PunctOptions};
 use crate::csl_rich_text::RichText;
+use crate::csl_style_prep;
 use crate::{CitationError, Result};
 
 /// What the style manager needs to know about a CSL file.
@@ -254,18 +255,161 @@ pub struct CslRenderOutput {
     pub missing_ids: Vec<String>,
 }
 
-/// Writes rendered output as HTML and plain text, after correcting hayagriva's text-case
-/// results for rich text (see `csl_case`) and collapsing doubled punctuation (`csl_punct`).
-fn render_children(c: &ElemChildren, rich: &RichText, fixes: &CaseFixes) -> CslRenderedText {
-    let mut c = c.clone();
-    csl_case::fix_children(&mut c, fixes);
-    let mut html = String::new();
-    write_safe_html(&c, &mut html);
-    let mut text = String::new();
-    let _ = c.write_buf(&mut text, BufWriteFormat::Plain);
-    CslRenderedText {
-        html: csl_punct::collapse(&rich.decode_html(&html, escape_html_into), true),
-        text: csl_punct::collapse(&rich.decode_text(&text), false),
+/// What post-processing needs to know about a render job.
+struct Post<'a> {
+    rich: &'a RichText,
+    punct: PunctOptions,
+    /// Per item: whether title case applies (English or unknown language in an English locale).
+    english: Vec<bool>,
+    /// Per item: its encoded string values (only kept for items that are not English).
+    values: Vec<Vec<String>>,
+}
+
+impl Post<'_> {
+    /// Whether title case applies to a span rendered for the given items.
+    fn english_for(&self, items: &[usize], span: &str) -> bool {
+        let flags: Vec<bool> = items
+            .iter()
+            .filter_map(|&i| self.english.get(i).copied())
+            .collect();
+        if flags.iter().all(|&e| e) {
+            return true;
+        }
+        if flags.iter().all(|&e| !e) {
+            return false;
+        }
+        // A cluster that mixes languages: the span belongs to the item whose value holds it.
+        let span = span.trim();
+        !items.iter().filter(|&&i| !self.english[i]).any(|&i| {
+            self.values[i]
+                .iter()
+                .any(|v| !span.is_empty() && (v.contains(span) || span.contains(v.as_str())))
+        })
+    }
+
+    /// Writes rendered output as HTML and plain text: applies the text cases taken from the
+    /// engine (see `csl_style_prep`), nests quotation marks, then collapses doubled
+    /// punctuation (`csl_punct`).
+    fn render(&self, c: &ElemChildren, items: &[usize]) -> CslRenderedText {
+        let mut c = c.clone();
+        csl_case::apply_marked(&mut c, &|span| self.english_for(items, span));
+        csl_case::edit_runs(&mut c, csl_punct::nest_quotes);
+        let mut html = String::new();
+        write_safe_html(&c, &mut html);
+        let mut text = String::new();
+        let _ = c.write_buf(&mut text, BufWriteFormat::Plain);
+        CslRenderedText {
+            html: csl_punct::collapse(
+                &self.rich.decode_html(&html, escape_html_into),
+                true,
+                self.punct,
+            ),
+            text: csl_punct::collapse(&self.rich.decode_text(&text), false, self.punct),
+        }
+    }
+}
+
+/// Whether a language tag is English (no tag counts as English).
+fn is_english_tag(tag: Option<&str>) -> bool {
+    tag.map(|l| l.trim().to_ascii_lowercase())
+        .is_none_or(|l| l.is_empty() || l.starts_with("en"))
+}
+
+/// The locale-dependent punctuation repairs for a render job.
+fn punct_options(style: &IndependentStyle, lang: &str) -> PunctOptions {
+    let lang_lower = lang.to_ascii_lowercase();
+    let from_style = style
+        .locale
+        .iter()
+        .filter(|l| {
+            l.lang
+                .as_ref()
+                .is_none_or(|c| lang_lower.starts_with(&c.0.to_ascii_lowercase()))
+        })
+        .find_map(|l| l.style_options.as_ref()?.punctuation_in_quote);
+    PunctOptions {
+        punctuation_in_quote: from_style.unwrap_or(lang_lower == "en-us" || lang_lower == "en"),
+        space_before_colon: lang_lower.starts_with("fr"),
+    }
+}
+
+/// Removes the characters used as case markers from every string of a CSL-JSON value.
+fn strip_markers(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::String(s) if s.chars().any(csl_case::is_marker) => {
+            s.retain(|c| !csl_case::is_marker(c));
+        }
+        serde_json::Value::Array(a) => a.iter_mut().for_each(strip_markers),
+        serde_json::Value::Object(o) => o.values_mut().for_each(strip_markers),
+        _ => {}
+    }
+}
+
+fn collect_strings(v: &serde_json::Value, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::String(s) => out.push(s.clone()),
+        serde_json::Value::Array(a) => a.iter().for_each(|x| collect_strings(x, out)),
+        serde_json::Value::Object(o) => o.values().for_each(|x| collect_strings(x, out)),
+        _ => {}
+    }
+}
+
+/// hayagriva 0.10 writes the `cite-group-delimiter` between two author groups when the first
+/// group has a single cite (`(O'Reilly and Tushman, 2013, Roe, 2001)` for Elsevier Harvard).
+/// Between groups the layout delimiter belongs; a cite whose names are shown starts a group.
+fn fix_group_delimiters(c: &mut ElemChildren, style: &IndependentStyle) {
+    use hayagriva::citationberg::Collapse;
+    let cit = &style.citation;
+    let (Some(group), Some(layout)) = (
+        cit.cite_group_delimiter.as_deref(),
+        cit.layout.delimiter.as_deref(),
+    ) else {
+        return;
+    };
+    if group == layout
+        || !matches!(
+            cit.collapse,
+            Some(Collapse::Year | Collapse::YearSuffix | Collapse::YearSuffixRanged)
+        )
+    {
+        return;
+    }
+    fn is_entry(c: &hayagriva::ElemChild) -> bool {
+        matches!(c, hayagriva::ElemChild::Elem(e) if matches!(e.meta, Some(hayagriva::ElemMeta::Entry(_))))
+    }
+    fn shows_names(c: &hayagriva::ElemChild) -> bool {
+        let hayagriva::ElemChild::Elem(e) = c else {
+            return false;
+        };
+        e.children.find_names().is_some_and(|n| {
+            let mut s = String::new();
+            let _ = n.children.write_buf(&mut s, BufWriteFormat::Plain);
+            !s.trim().is_empty()
+        })
+    }
+    if !c.0.iter().any(is_entry) {
+        for child in c.0.iter_mut() {
+            if let hayagriva::ElemChild::Elem(e) = child {
+                fix_group_delimiters(&mut e.children, style);
+            }
+        }
+        return;
+    }
+    let mut group_size = 0usize;
+    for i in 0..c.0.len() {
+        if !is_entry(&c.0[i]) {
+            continue;
+        }
+        let starts_group = shows_names(&c.0[i]);
+        if starts_group
+            && group_size == 1
+            && i > 0
+            && let hayagriva::ElemChild::Text(t) = &mut c.0[i - 1]
+            && t.text == group
+        {
+            t.text = layout.to_string();
+        }
+        group_size = if starts_group { 1 } else { group_size + 1 };
     }
 }
 
@@ -374,12 +518,13 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
             "This is a dependent style: it only points to its parent. Install and use the independent parent style.".into(),
         ));
     }
-    let style = IndependentStyle::from_xml(style_xml).map_err(|e| {
+    let mut style = IndependentStyle::from_xml(style_xml).map_err(|e| {
         CitationError::CslStyle(friendly_style_error(
             &e,
             declared_csl_version(style_xml).as_deref(),
         ))
     })?;
+    csl_style_prep::prepare(&mut style);
     let mut locales: Vec<Locale> = Vec::new();
     for xml in &req.locale_xmls {
         match LocaleFile::from_xml(xml.trim_start_matches('\u{feff}').trim()) {
@@ -396,14 +541,32 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
         .map_err(|e| CitationError::CslStyle(friendly_xml_error(&e)))?;
     locales.push(fallback.into());
 
+    let lang = req
+        .locale
+        .clone()
+        .filter(|l| !l.trim().is_empty())
+        .or_else(|| style.default_locale.as_ref().map(|l| l.0.clone()))
+        .unwrap_or_else(|| "en-US".into());
+    let locale_english = is_english_tag(Some(&lang));
     // Rich-text markup in field values (<i>, <sup>, nocase…) is carried through as marks.
     let mut rich = RichText::default();
     let mut items: Vec<CslJsonItem> = Vec::with_capacity(req.items.len());
-    let mut case_fixes: Vec<CaseFixes> = Vec::with_capacity(req.items.len());
+    let mut english: Vec<bool> = Vec::with_capacity(req.items.len());
+    let mut values: Vec<Vec<String>> = Vec::with_capacity(req.items.len());
     for (i, v) in req.items.iter().enumerate() {
         let mut v = v.clone();
+        strip_markers(&mut v);
         rich.encode_value(&mut v);
-        case_fixes.push(CaseFixes::for_item(&v));
+        let is_en = match v.get("language").and_then(|l| l.as_str()) {
+            Some(l) if !l.trim().is_empty() => is_english_tag(Some(l)),
+            _ => locale_english,
+        };
+        let mut strings = Vec::new();
+        if !is_en {
+            collect_strings(&v, &mut strings);
+        }
+        english.push(is_en);
+        values.push(strings);
         let item: CslJsonItem = serde_json::from_value(v).map_err(|e| {
             CitationError::CslStyle(format!("item {} is not valid CSL-JSON: {e}", i + 1))
         })?;
@@ -437,12 +600,12 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
     let mut missing = Vec::new();
     let mut driver: BibliographyDriver<CslJsonItem> = BibliographyDriver::new();
     let mut rendered_clusters = 0usize;
-    let mut cluster_fixes: Vec<CaseFixes> = Vec::new();
+    let mut cluster_items: Vec<Vec<usize>> = Vec::new();
     let probe = disambiguation_probe(style_xml, &clusters, |id| index_of(id).is_some());
     let real_clusters = clusters.len();
     for (ci, cluster) in clusters.iter().chain(probe.iter()).enumerate() {
         let mut cites = Vec::new();
-        let mut fixes = CaseFixes::default();
+        let mut idxs = Vec::new();
         for r in cluster {
             let Some(idx) = index_of(&r.id) else {
                 if ci < real_clusters {
@@ -450,7 +613,7 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
                 }
                 continue;
             };
-            fixes.extend(&case_fixes[idx]);
+            idxs.push(idx);
             let mut ci = CitationItem::with_entry(&items[idx]);
             if let Some(loc) = r.locator.as_deref().filter(|l| !l.trim().is_empty()) {
                 let label = r
@@ -466,7 +629,7 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
             continue;
         }
         rendered_clusters += 1;
-        cluster_fixes.push(fixes);
+        cluster_items.push(idxs);
         let note = is_note.then_some(rendered_clusters);
         driver.citation(CitationRequest::new(
             cites,
@@ -483,12 +646,22 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
     });
     // The probe cluster (if any) is the last one and is not shown.
     let shown = rendered_clusters - usize::from(probe.is_some() && rendered_clusters > 0);
+    let post = Post {
+        rich: &rich,
+        punct: punct_options(&style, &lang),
+        english,
+        values,
+    };
     let citations = rendered
         .citations
         .iter()
-        .zip(cluster_fixes.iter())
+        .zip(cluster_items.iter())
         .take(shown)
-        .map(|(c, fixes)| render_children(&c.citation, &rich, fixes))
+        .map(|(c, idxs)| {
+            let mut cite = c.citation.clone();
+            fix_group_delimiters(&mut cite, &style);
+            post.render(&cite, idxs)
+        })
         .collect();
     let (bibliography, hanging_indent) = match (&rendered.bibliography, req.bibliography) {
         (Some(b), true) => (
@@ -507,11 +680,8 @@ pub fn render_csl_items(req: &CslRenderRequest) -> Result<CslRenderOutput> {
                         joined.0.extend(content.0);
                         content = joined;
                     }
-                    let fixes = index_of(&it.key)
-                        .and_then(|i| case_fixes.get(i))
-                        .cloned()
-                        .unwrap_or_default();
-                    let r = render_children(&content, &rich, &fixes);
+                    let idxs: Vec<usize> = index_of(&it.key).into_iter().collect();
+                    let r = post.render(&content, &idxs);
                     CslRenderedEntry {
                         id: it.key.clone(),
                         html: r.html,
@@ -584,3 +754,7 @@ mod tests;
 #[cfg(test)]
 #[path = "csl_engine_tests_case.rs"]
 mod tests_case;
+
+#[cfg(test)]
+#[path = "csl_engine_tests_title.rs"]
+mod tests_title;

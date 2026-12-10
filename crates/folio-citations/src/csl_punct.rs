@@ -7,10 +7,29 @@
 //!
 //! - a repeated `.`, `,`, `;` or `:` is written once (an ellipsis stays);
 //! - `,`, `;` or `:` right before a `.` gives way to the period;
-//! - `?` or `!` swallows a following period.
+//! - `?` or `!` swallows a following period or comma (`“Is Strategy Dead?”` in a note).
 //!
 //! The pass only acts where the pair ends a word (space, end of text, a tag or a closing quote
-//! follows), never inside a URL, a DOI or a link, and never on the `;` that ends an HTML entity.
+//! follows), never inside a URL or a link, and never on the `;` that ends an HTML entity.
+//!
+//! Two more repairs follow the locale (see `PunctOptions`):
+//!
+//! - a space the engine leaves before `:` or `;` after a word or number (`9 : 5–6` when a
+//!   journal has no issue, `2013 Nov ;27(4)`) is removed, except in French, which spaces them;
+//! - where the locale puts punctuation inside quotation marks (US English), a period or comma
+//!   that follows a closing `”` moves inside it (`“Second of Two”.` becomes `“Second of Two.”`).
+//!
+//! `nest_quotes` turns straight double quotes inside a curly-quoted title into single curly
+//! quotes (`“The "Real" NHS”` becomes `“The ‘Real’ NHS”`).
+
+/// Locale-dependent behaviour of `collapse`.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct PunctOptions {
+    /// Move a period or comma inside a closing double quotation mark.
+    pub punctuation_in_quote: bool,
+    /// Keep a space before `:` and `;` (French typography).
+    pub space_before_colon: bool,
+}
 
 fn is_punct(c: char) -> bool {
     matches!(c, '.' | ',' | ';' | ':' | '?' | '!')
@@ -27,14 +46,14 @@ fn decide(prev: char, next: char) -> Action {
     match (prev, next) {
         ('.', '.') | (',', ',') | (';', ';') | (':', ':') => Action::DropNext,
         (',' | ';' | ':', '.') => Action::DropPrev,
-        ('?' | '!', '.') => Action::DropNext,
+        ('?' | '!', '.' | ',') => Action::DropNext,
         _ => Action::Keep,
     }
 }
 
 /// Collapses punctuation collisions in rendered plain text (`html == false`) or in the escaped
 /// HTML the engine writes (`html == true`).
-pub(crate) fn collapse(s: &str, html: bool) -> String {
+pub(crate) fn collapse(s: &str, html: bool, opts: PunctOptions) -> String {
     let mut out = String::with_capacity(s.len());
     // Byte offsets in `out` of the visible characters written so far (tags skipped).
     let mut visible: Vec<usize> = Vec::new();
@@ -54,6 +73,17 @@ pub(crate) fn collapse(s: &str, html: bool) -> String {
             continue;
         }
         rest = &rest[c.len_utf8()..];
+        if in_link == 0 && matches!(c, ':' | ';') && !opts.space_before_colon {
+            drop_space_before(&mut out, &mut visible, html);
+        }
+        if in_link == 0
+            && matches!(c, '.' | ',')
+            && opts.punctuation_in_quote
+            && ends_word(rest, html)
+            && move_into_quote(&mut out, &mut visible, c)
+        {
+            continue;
+        }
         let prev_at = visible
             .last()
             .copied()
@@ -78,6 +108,73 @@ pub(crate) fn collapse(s: &str, html: bool) -> String {
     out
 }
 
+/// Removes the space before a `:` or `;` that follows a word or number (`9 : 5`).
+fn drop_space_before(out: &mut String, visible: &mut Vec<usize>, html: bool) {
+    let n = visible.len();
+    if n < 2 || !out[visible[n - 1]..].starts_with(' ') {
+        return;
+    }
+    let before = out[visible[n - 2]..].chars().next().unwrap_or(' ');
+    let ends_entity = html && before == ';';
+    if (before.is_alphanumeric() || before == ')')
+        && !ends_entity
+        && !in_url(out, &visible[..n - 1])
+    {
+        out.remove(visible[n - 1]);
+        // Tags written after the space moved back by one byte.
+        visible.pop();
+    }
+}
+
+/// Moves a `.` or `,` that follows a closing `”` inside it; returns false when there is no
+/// such quotation mark. Punctuation already before the mark wins as in `decide`.
+fn move_into_quote(out: &mut String, visible: &mut Vec<usize>, c: char) -> bool {
+    let Some(&q) = visible.last() else {
+        return false;
+    };
+    if !out[q..].starts_with('”') {
+        return false;
+    }
+    let before = visible
+        .len()
+        .checked_sub(2)
+        .and_then(|i| out[visible[i]..].chars().next());
+    match before.map(|p| (p, decide(p, c))) {
+        Some((p, Action::DropNext)) if is_punct(p) => {}
+        Some((p, Action::DropPrev)) if is_punct(p) => {
+            let at = visible[visible.len() - 2];
+            out.replace_range(at..at + p.len_utf8(), &c.to_string());
+        }
+        _ => {
+            out.insert(q, c);
+            let last = visible.len() - 1;
+            visible[last] += c.len_utf8();
+            visible.insert(last, q);
+        }
+    }
+    true
+}
+
+/// Turns straight double quotes inside curly double quotes into single curly quotes.
+pub(crate) fn nest_quotes(chars: &mut [char]) {
+    let mut depth = 0usize;
+    let mut prev = ' ';
+    for ch in chars.iter_mut() {
+        match *ch {
+            '“' => depth += 1,
+            '”' => depth = depth.saturating_sub(1),
+            '"' if depth > 0 => {
+                let opening = prev.is_whitespace() || matches!(prev, '“' | '(' | '[' | '—' | '–');
+                *ch = if opening { '‘' } else { '’' };
+            }
+            _ => {}
+        }
+        if !crate::csl_case::is_marker(*ch) && !('\u{E000}'..='\u{EFFF}').contains(ch) {
+            prev = *ch;
+        }
+    }
+}
+
 /// True when what follows is a space, the end, a tag or a closing quote or bracket.
 fn ends_word(rest: &str, html: bool) -> bool {
     match rest.chars().next() {
@@ -98,7 +195,9 @@ fn dot_run(out: &str, visible: &[usize]) -> usize {
         .count()
 }
 
-/// True when the word being written looks like a URL or a DOI.
+/// True when the word being written is a URL. Links are skipped as a whole in HTML; in plain
+/// text a full URL keeps its own periods, while a bare `www.` address or `doi:` in a title is
+/// ordinary text (`“See doi:10.1000/xyz.”`).
 fn in_url(out: &str, visible: &[usize]) -> bool {
     let mut start = 0;
     for &i in visible.iter().rev() {
@@ -109,9 +208,6 @@ fn in_url(out: &str, visible: &[usize]) -> bool {
     }
     let word = &out[start..];
     word.contains("://")
-        || word.contains("doi:")
-        || word.contains("www.")
-        || word.contains("10.") && word.contains('/')
 }
 
 /// True when the `;` at `at` closes an HTML entity such as `&amp;` or `&#39;`.
@@ -133,7 +229,68 @@ fn ends_entity(out: &str, at: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::collapse;
+    use super::{PunctOptions, nest_quotes};
+
+    fn collapse(s: &str, html: bool) -> String {
+        super::collapse(s, html, PunctOptions::default())
+    }
+
+    fn us(s: &str, html: bool) -> String {
+        let opts = PunctOptions {
+            punctuation_in_quote: true,
+            space_before_colon: false,
+        };
+        super::collapse(s, html, opts)
+    }
+
+    #[test]
+    fn removes_space_before_colon_and_semicolon() {
+        assert_eq!(
+            collapse("Harvard Business Review 9 : 5–6.", false),
+            "Harvard Business Review 9: 5–6."
+        );
+        assert_eq!(
+            collapse("BMJ. 2013 Nov ;27(4):1.", false),
+            "BMJ. 2013 Nov;27(4):1."
+        );
+        assert_eq!(collapse("<i>Review</i> 9 : 5", true), "<i>Review</i> 9: 5");
+        // A colon that starts a part, a URL and French spacing stay.
+        assert_eq!(collapse("Note : x", false), "Note: x");
+        assert_eq!(collapse("see — : x", false), "see — : x");
+        let fr = PunctOptions {
+            punctuation_in_quote: false,
+            space_before_colon: true,
+        };
+        assert_eq!(super::collapse("Paris : Seuil", false, fr), "Paris : Seuil");
+        assert_eq!(collapse("Harper &amp; Row", true), "Harper &amp; Row");
+    }
+
+    #[test]
+    fn moves_period_and_comma_inside_closing_quote() {
+        assert_eq!(
+            us("Smith, “Second of Two”.", false),
+            "Smith, “Second of Two.”"
+        );
+        assert_eq!(us("“First”, 12", false), "“First,” 12");
+        assert_eq!(us("“Is It Dead?”.", false), "“Is It Dead?”");
+        assert_eq!(us("“Done.”.", false), "“Done.”");
+        assert_eq!(us("<i>“Title”</i>. Next", true), "<i>“Title.”</i> Next");
+        // Only for locales that ask for it, and never after an apostrophe.
+        assert_eq!(collapse("“Title”.", false), "“Title”.");
+        assert_eq!(us("the firms’.", false), "the firms’.");
+    }
+
+    #[test]
+    fn nests_straight_quotes_inside_curly_ones() {
+        let run = |s: &str| {
+            let mut c: Vec<char> = s.chars().collect();
+            nest_quotes(&mut c);
+            c.into_iter().collect::<String>()
+        };
+        assert_eq!(run(r#"“The "Real" NHS.” x"#), "“The ‘Real’ NHS.” x");
+        assert_eq!(run(r#"“"Real" Data”"#), "“‘Real’ Data”");
+        assert_eq!(run(r#"The "Real" NHS"#), r#"The "Real" NHS"#);
+    }
 
     #[test]
     fn collapses_doubled_punctuation() {
@@ -154,6 +311,10 @@ mod tests {
             "“First of Two.” SMJ."
         );
         assert_eq!(collapse("Why?. Next", false), "Why? Next");
+        assert_eq!(
+            collapse("“Is It Dead?,” Review", false),
+            "“Is It Dead?” Review"
+        );
         assert_eq!(collapse("a,, b;; c", false), "a, b; c");
         assert_eq!(collapse("n.d., p. 5", false), "n.d., p. 5");
     }
@@ -165,7 +326,14 @@ mod tests {
             collapse("see https://x.org/a.. b", false),
             "see https://x.org/a.. b"
         );
-        assert_eq!(collapse("doi:10.1/x.. b", false), "doi:10.1/x.. b");
+        assert_eq!(
+            collapse("“See doi:10.1/x..” b", false),
+            "“See doi:10.1/x.” b"
+        );
+        assert_eq!(
+            collapse("Notes on www.example.com.. b", false),
+            "Notes on www.example.com. b"
+        );
         assert_eq!(collapse("v1..v2 range", false), "v1..v2 range");
     }
 
