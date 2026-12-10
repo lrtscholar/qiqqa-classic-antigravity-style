@@ -1,126 +1,157 @@
-// Extracts Highwire Press (`citation_*`), Dublin Core (`DC.*`), PRISM, JSON-LD ScholarlyArticle,
-// DOI, arXiv ID and PDF links from an academic publisher page, and downloads the article PDF with
-// the reader's own session when asked. Nothing is sent anywhere except the local Folio Studio app.
+// Folio Studio capture: the page side. Finds what the page offers (one record, a result list,
+// or plain page metadata) with the site adapters in adapters/ and the generic reader in
+// lib/generic.js, and runs record and PDF fetches in the page's own origin when the service
+// worker asks, so the user's own login (and library proxy) applies. Nothing is sent anywhere
+// except the local Folio Studio app, and only for items the user picked.
 
-const DOI_RE = /\b(10\.\d{4,9}\/[^\s"'<>]+)/i;
-const ARXIV_URL_RE = /arxiv\.org\/(?:abs|pdf)\/([0-9]{4}\.[0-9]{4,5}|[a-z-]+(?:\.[A-Z]{2})?\/[0-9]{7})/i;
+(function () {
+  const FC = globalThis.FolioCapture;
+  const PDF_LIMIT = 36 * 1048576;
 
-/** decodeURIComponent that keeps the raw text when an address holds a stray "%" (it would throw). */
-function safeDecode(s) {
-  try {
-    return decodeURIComponent(s);
-  } catch (_) {
-    return s;
+  function parseHtml(text) {
+    return new DOMParser().parseFromString(String(text || ''), 'text/html');
   }
-}
 
-function cleanDoi(raw) {
-  const m = DOI_RE.exec(String(raw || '').replace(/^(doi:|https?:\/\/(dx\.)?doi\.org\/)/i, ''));
-  return m ? m[1].replace(/[.,;)\]]+$/, '') : '';
-}
+  /** Asks the service worker to fetch an address a page script may not read (CORS). */
+  function workerFetch(url) {
+    return chrome.runtime.sendMessage({ type: 'FOLIO_SW_FETCH', url }).then((r) => {
+      if (!r || r.error) throw new Error((r && r.error) || 'the extension could not fetch the record');
+      return { ok: r.ok, status: r.status, url: r.url, text: async () => r.text, headers: { get: () => '' } };
+    });
+  }
 
-function jsonLdArticles() {
-  const out = [];
-  for (const el of document.querySelectorAll('script[type="application/ld+json"]')) {
+  function env() {
+    return FC.makeEnv({
+      doc: document,
+      url: location.href,
+      parseHtml,
+      fetch: (u, init) => (init && init.viaWorker ? workerFetch(u) : fetch(u, init)),
+    });
+  }
+
+  /** What the page offers: adapter, mode and the items to pick from. */
+  function describePage() {
+    const hit = FC.pickAdapter(document, location.href);
+    if (!hit) return { mode: null, items: [] };
+    let items = [];
     try {
-      const data = JSON.parse(el.textContent || 'null');
-      const nodes = Array.isArray(data) ? data : data && data['@graph'] ? data['@graph'] : [data];
-      for (const n of nodes) {
-        const type = [].concat(n && n['@type'] ? n['@type'] : []).join(' ');
-        if (/ScholarlyArticle|Article|Chapter|Book|Report|Thesis/.test(type)) out.push(n);
+      items = hit.adapter.listItems(document, location.href) || [];
+    } catch (_) {
+      items = [];
+    }
+    return {
+      adapterId: hit.adapter.id,
+      label: hit.adapter.label,
+      mode: items.length > 1 ? 'multiple' : hit.mode,
+      pacing: hit.adapter.pacing || null,
+      extraOrigins: hit.adapter.extraOrigins || [],
+      pageUrl: location.href,
+      items,
+    };
+  }
+
+  /** Downloads a PDF in the page's own context (cookies of this site apply). */
+  async function fetchPdfAsBase64(url, maxBytes) {
+    let resp;
+    try {
+      resp = await fetch(url, { credentials: 'include' });
+    } catch (err) {
+      // Another site that sends no CORS headers: the extension itself has to fetch it.
+      return { error: `the PDF could not be downloaded here (${err && err.message ? err.message : err})`, kind: 'network' };
+    }
+    if (!resp.ok) return { error: `the publisher answered HTTP ${resp.status}`, kind: resp.status === 401 || resp.status === 403 ? 'html' : 'http' };
+    const blob = await resp.blob();
+    if (blob.size > maxBytes) return { error: `the PDF is larger than ${Math.round(maxBytes / 1048576)} MB`, kind: 'size' };
+    const head = new Uint8Array(await blob.slice(0, 1024).arrayBuffer());
+    const text = String.fromCharCode(...head);
+    if (!text.includes('%PDF-')) return { error: 'the link returned a web page, not a PDF (a sign-in, terms or robot-check page)', kind: 'html' };
+    const dataUrl = await new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result));
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(blob);
+    });
+    return { base64: dataUrl.slice(dataUrl.indexOf(',') + 1), bytes: blob.size, url: resp.url || url };
+  }
+
+  function failure(err) {
+    if (err && err.code === 'challenge') return { error: err.message, challenge: true };
+    return { error: (err && err.message) || String(err) };
+  }
+
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (!msg || typeof msg.type !== 'string') return false;
+    if (msg.type === 'FOLIO_DETECT') {
+      sendResponse(describePage());
+      return false;
+    }
+    if (msg.type === 'FOLIO_FETCH_RECORD' || msg.type === 'FOLIO_FIND_PDF') {
+      const adapter = FC.adapterById(msg.adapterId);
+      if (!adapter) {
+        sendResponse({ error: 'this page has changed; go back to the results page and resume' });
+        return false;
       }
-    } catch {
-      // Malformed JSON-LD on the page: skip it.
+      const run = msg.type === 'FOLIO_FETCH_RECORD'
+        ? adapter.fetchRecord(msg.key, msg.meta || {}, env()).then((rec) => {
+            const raw = FC.recordToRaw(rec);
+            return raw ? { raw } : { error: 'no citation data came back' };
+          })
+        : adapter.findPdf(msg.key, msg.meta || {}, env()).then((url) => ({ url: url || '' }));
+      run.then(sendResponse, (err) => sendResponse(failure(err)));
+      return true;
     }
-  }
-  return out;
-}
-
-function extractScholarlyMetadata() {
-  const metas = Array.from(document.querySelectorAll('meta[name], meta[property]'));
-  const key = (el) => (el.getAttribute('name') || el.getAttribute('property') || '').toLowerCase();
-  const getOne = (names) => {
-    for (const n of names) {
-      const m = metas.find((el) => key(el) === n);
-      if (m && m.getAttribute('content')?.trim()) return m.getAttribute('content').trim();
+    if (msg.type === 'FETCH_FOLIO_PDF' && typeof msg.url === 'string') {
+      fetchPdfAsBase64(msg.url, msg.maxBytes || PDF_LIMIT)
+        .then(sendResponse)
+        .catch((err) => sendResponse({ error: `the PDF could not be downloaded (${err && err.message ? err.message : err})`, kind: 'network' }));
+      return true;
     }
-    return '';
-  };
-  const getAll = (names) =>
-    metas
-      .filter((el) => names.includes(key(el)))
-      .map((el) => (el.getAttribute('content') || '').trim())
-      .filter(Boolean);
-
-  const ld = jsonLdArticles()[0] || null;
-  const ldAuthors = ld
-    ? [].concat(ld.author || []).map((a) => (typeof a === 'string' ? a : a && a.name) || '').filter(Boolean)
-    : [];
-  const ldVenue = ld && ld.isPartOf ? [].concat(ld.isPartOf)[0] : null;
-
-  const title = getOne(['citation_title', 'dc.title', 'prism.title']) || (ld && (ld.headline || ld.name)) || getOne(['og:title']) || document.title;
-  const authors = getAll(['citation_author', 'dc.creator', 'dc.contributor']);
-  const date = getOne(['citation_publication_date', 'citation_online_date', 'citation_date', 'dc.date', 'prism.publicationdate']) || (ld && ld.datePublished) || '';
-  const venue = getOne(['citation_journal_title', 'citation_conference_title', 'citation_book_title', 'prism.publicationname']) || (ldVenue && (ldVenue.name || '')) || '';
-  // DOI: explicit tags first, then JSON-LD, then a doi.org link or the address itself.
-  const doiLink = document.querySelector('a[href*="doi.org/10."]');
-  const doi =
-    cleanDoi(getOne(['citation_doi', 'prism.doi', 'dc.identifier', 'bepress_citation_doi'])) ||
-    cleanDoi(ld && (ld.doi || ld.identifier || ld.sameAs)) ||
-    cleanDoi(doiLink && doiLink.getAttribute('href')) ||
-    cleanDoi(safeDecode(location.pathname));
-  const arxivFromUrl = ARXIV_URL_RE.exec(location.href);
-  const arxivId = getOne(['citation_arxiv_id']) || (arxivFromUrl ? arxivFromUrl[1] : '');
-  let pdfUrl = getOne(['citation_pdf_url']);
-  if (!pdfUrl && arxivId) pdfUrl = `https://arxiv.org/pdf/${arxivId}`;
-  const abstractNote = getOne(['citation_abstract', 'dc.description', 'description', 'og:description']) || (ld && ld.description) || '';
-
-  return {
-    items: [
-      {
-        itemType: 'journalArticle',
-        title: String(title).trim(),
-        authors: authors.length ? authors : ldAuthors,
-        date: String(date),
-        publicationTitle: venue || undefined,
-        DOI: doi || undefined,
-        arxivId: arxivId || undefined,
-        pdfUrl: pdfUrl || undefined,
-        url: window.location.href,
-        abstractNote: abstractNote ? String(abstractNote).slice(0, 6000) : undefined,
-      },
-    ],
-  };
-}
-
-/** Downloads the PDF in the page's own context, so the reader's publisher or library login applies. */
-async function fetchPdfAsBase64(url, maxBytes) {
-  const resp = await fetch(url, { credentials: 'include' });
-  if (!resp.ok) return { error: `the publisher answered HTTP ${resp.status}` };
-  const blob = await resp.blob();
-  if (blob.size > maxBytes) return { error: `the PDF is larger than ${Math.round(maxBytes / 1048576)} MB` };
-  const head = new Uint8Array(await blob.slice(0, 1024).arrayBuffer());
-  const text = String.fromCharCode(...head);
-  if (!text.includes('%PDF-')) return { error: 'the link returned a web page, not a PDF (sign in or open the PDF first)' };
-  const dataUrl = await new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result));
-    r.onerror = () => reject(r.error);
-    r.readAsDataURL(blob);
-  });
-  return { base64: dataUrl.slice(dataUrl.indexOf(',') + 1), bytes: blob.size };
-}
-
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg?.type === 'EXTRACT_FOLIO_META') {
-    sendResponse(extractScholarlyMetadata());
     return false;
+  });
+
+  // Tell the toolbar button what this page offers (a count badge for result lists).
+  let lastReport = '';
+  function report() {
+    let hit;
+    let count = 0;
+    try {
+      hit = FC.pickAdapter(document, location.href);
+      // Only result lists need their items counted; a single page is one item.
+      count = hit && hit.mode === 'multiple' ? hit.adapter.listItems(document, location.href).length : hit ? 1 : 0;
+    } catch (_) {
+      return;
+    }
+    const d = { adapterId: hit ? hit.adapter.id : '', label: hit ? hit.adapter.label : '', mode: hit ? hit.mode : null };
+    const sig = `${d.adapterId}|${d.mode}|${count}`;
+    if (sig === lastReport) return;
+    lastReport = sig;
+    chrome.runtime.sendMessage({ type: 'FOLIO_PAGE_STATE', adapterId: d.adapterId, label: d.label, mode: d.mode, count }).catch(() => {
+      // The service worker is starting or the extension was reloaded: the next change reports again.
+    });
   }
-  if (msg?.type === 'FETCH_FOLIO_PDF' && typeof msg.url === 'string') {
-    fetchPdfAsBase64(msg.url, msg.maxBytes || 36 * 1048576)
-      .then(sendResponse)
-      .catch((err) => sendResponse({ error: `the PDF could not be downloaded (${err && err.message ? err.message : err})` }));
-    return true;
-  }
-  return false;
-});
+
+  // Result lists of single-page apps (EBSCO research, Web of Science, Scopus) change without a
+  // page load: look again shortly after the page changes.
+  let timer = 0;
+  const started = Date.now();
+  const observer = new MutationObserver(() => {
+    clearTimeout(timer);
+    timer = setTimeout(report, 1200);
+    // Pages no adapter knows stop being watched after a minute.
+    if (Date.now() - started > 60000 && (!lastReport || lastReport.startsWith('generic|'))) observer.disconnect();
+  });
+  if (document.body) observer.observe(document.body, { childList: true, subtree: true });
+  report();
+
+  // Library proxies: only when the user turned learning on in the extension.
+  chrome.storage.local.get(['folioLearnProxies', 'folioProxies']).then((s) => {
+    if (!s.folioLearnProxies) return;
+    const known = (s.folioProxies || []).map((r) => r.proxyHost);
+    const cand = FC.detectProxy(location.href, known);
+    if (cand) chrome.runtime.sendMessage({ type: 'FOLIO_PROXY_SEEN', rule: cand }).catch(() => {
+      // Not critical: the proxy is seen again on the next page through it.
+    });
+  }, () => {
+    // Storage unavailable in this frame: nothing to learn here.
+  });
+})();

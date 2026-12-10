@@ -6,6 +6,7 @@ import { shell } from './app_shell';
 import { renderQiqqaConfigurationView } from './qiqqa_incite_sniffer_config';
 import { checkModelPacks, fetchModelPackDiagnostics } from './settings';
 import { copyTextReporting } from './copy_text';
+import { plainPrefixFor } from './connector_proxies';
 
 export function renderQiqqaConfigTab(container: HTMLElement) {
   renderQiqqaConfigurationView(container, {
@@ -18,6 +19,7 @@ export function renderQiqqaConfigTab(container: HTMLElement) {
     lastSyncInfo: state.lastSyncInfo,
     daemonStatus: state.daemonStatus,
     connector: state.connectorSettings,
+    learnedProxies: state.connectorProxies,
 
     onRerender: () => shell.renderWorkspace(),
     onApplyAppearance: () => {
@@ -86,6 +88,14 @@ export function renderQiqqaConfigTab(container: HTMLElement) {
             : 'The connector now accepts only the Folio extension with its token.'
           : 'The Zotero Connector setting was not changed.'
       );
+      shell.renderWorkspace();
+    },
+    onUseProxyForDoi: (index) => {
+      const rule = state.connectorProxies[index];
+      const prefix = rule ? plainPrefixFor(rule) : '';
+      if (!rule || !prefix) return;
+      state.qConfig.ezProxyPrefix = prefix;
+      setToast(`DOI links now open through your library proxy ${rule.proxyHost}.`);
       shell.renderWorkspace();
     },
     onPingAnkiConnect: () => void shell.handlePingAnkiConnect(),

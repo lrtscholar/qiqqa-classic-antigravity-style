@@ -1,16 +1,31 @@
 {
   "manifest_version": 3,
   "name": "Folio Studio Capture Connector",
-  "version": "0.3.0",
-  "description": "One-click scholarly metadata, DOI, arXiv, ISBN, and PDF capture into your local Folio Studio library. Nothing leaves your computer.",
+  "version": "0.4.0",
+  "description": "Save the citations and PDFs you pick, one page or a whole result list, into your local Folio Studio library. Nothing leaves your computer.",
+  "minimum_chrome_version": "120",
   "permissions": [
     "activeTab",
     "scripting",
-    "storage"
+    "storage",
+    "alarms"
   ],
   "host_permissions": [
     "http://127.0.0.1:23119/*"
   ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "scripts": [
+      "lib/core.js",
+      "lib/proxy.js",
+      "lib/job.js",
+      "background.js"
+    ]
+  },
   "action": {
     "default_title": "Save to Folio Studio",
     "default_popup": "popup.html"
@@ -21,6 +36,13 @@
         "<all_urls>"
       ],
       "js": [
+        "lib/core.js",
+        "lib/records.js",
+        "lib/proxy.js",
+        "lib/generic.js",
+        "adapters/ebsco.js",
+        "adapters/databases.js",
+        "adapters/publishers.js",
         "content.js"
       ],
       "run_at": "document_idle"

@@ -3,34 +3,81 @@
 <head>
   <meta charset="UTF-8" />
   <title>Save to Folio Studio</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; padding: 14px; width: 320px; background: #faf7f2; color: #1b1917; }
-    h1 { font-family: Georgia, serif; font-size: 16px; margin: 0 0 8px; }
-    .meta { font-size: 12px; color: #57524b; margin-bottom: 10px; line-height: 1.45; }
-    button { width: 100%; padding: 8px 12px; border: none; border-radius: 4px; background: #9a3412; color: #fff; font-weight: 600; cursor: pointer; }
-    .status { margin-top: 8px; font-family: monospace; font-size: 11px; color: #166534; }
-    .status.error { color: #9a3412; }
-    details { margin-top: 10px; font-size: 12px; }
-    summary { cursor: pointer; min-height: 24px; line-height: 24px; }
-    label { display: block; margin: 6px 0 4px; font-weight: 600; }
-    input { width: 100%; box-sizing: border-box; padding: 6px; font-family: monospace; border: 1px solid #57524b; border-radius: 4px; }
-    label.check { display: flex; gap: 6px; align-items: center; font-weight: 400; margin: 0 0 8px; min-height: 24px; }
-    label.check input { width: auto; }
-    .secondary { margin-top: 6px; background: #f1ebe1; color: #1b1917; border: 1px solid #57524b; }
-  </style>
+  <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
   <h1>Folio Studio Capture</h1>
-  <div id="preview" class="meta">Scanning page metadata...</div>
-  <label class="check"><input type="checkbox" id="with-pdf" checked /> Also save the PDF (downloaded with your own login)</label>
-  <button id="save-btn">Save Reference to Local Library</button>
+  <div id="page-info" class="meta" role="status">Reading this page…</div>
+
+  <!-- Pick items from the page -->
+  <section id="picker" hidden>
+    <div class="row">
+      <button type="button" id="sel-all" class="secondary small">Select all</button>
+      <button type="button" id="sel-none" class="secondary small">Select none</button>
+      <button type="button" id="sel-new" class="secondary small" hidden>Only items not in my library</button>
+      <span id="sel-count" class="count" aria-live="polite"></span>
+    </div>
+    <ul id="item-list" class="items" aria-label="Items on this page"></ul>
+    <label class="check"><input type="checkbox" id="pdf-all" checked /> Save PDFs where the site offers them (downloaded with your own login)</label>
+    <fieldset class="target">
+      <legend>Save with</legend>
+      <label for="tags">Tags (comma separated)</label>
+      <input id="tags" type="text" autocomplete="off" />
+      <label for="stage">Reading stage</label>
+      <select id="stage"></select>
+      <label for="note">Note</label>
+      <textarea id="note" rows="2"></textarea>
+    </fieldset>
+    <div id="cap-warning" class="warn" hidden></div>
+    <button type="button" id="save-btn">Save</button>
+  </section>
+
+  <!-- Progress of a batch save -->
+  <section id="progress" hidden>
+    <div id="job-head" class="meta" aria-live="polite"></div>
+    <div class="bar" aria-hidden="true"><div id="bar-fill"></div></div>
+    <div id="job-pause" class="warn" hidden></div>
+    <div class="row">
+      <button type="button" id="job-pause-btn" class="secondary small">Pause</button>
+      <button type="button" id="job-resume-btn" class="secondary small">Resume</button>
+      <button type="button" id="job-cancel-btn" class="secondary small">Cancel</button>
+      <button type="button" id="job-retry-btn" class="secondary small">Retry failed</button>
+      <button type="button" id="job-clear-btn" class="secondary small">New save</button>
+    </div>
+    <div id="attach-box" class="attach" hidden>
+      <label for="attach-item">Save the PDF open in this tab to</label>
+      <select id="attach-item"></select>
+      <button type="button" id="attach-btn" class="small">Attach this PDF</button>
+    </div>
+    <ul id="job-list" class="items" aria-label="Items being saved"></ul>
+    <details id="retarget-box">
+      <summary>Change tags, stage or note for this save</summary>
+      <label for="rt-tags">Tags (comma separated)</label>
+      <input id="rt-tags" type="text" autocomplete="off" />
+      <label for="rt-stage">Reading stage</label>
+      <select id="rt-stage"></select>
+      <label for="rt-note">Note</label>
+      <textarea id="rt-note" rows="2"></textarea>
+      <button type="button" id="rt-apply" class="secondary">Apply to every item in this save</button>
+    </details>
+  </section>
+
   <div id="status" class="status" role="status"></div>
-  <details id="token-box">
-    <summary>Connector token</summary>
-    <label for="token-input">Paste the token from Folio Studio (Configuration, section 5)</label>
+
+  <details id="settings-box">
+    <summary>Settings</summary>
+    <label for="token-input">Connector token (Folio Studio, Configuration, section 5)</label>
     <input id="token-input" type="password" autocomplete="off" spellcheck="false" />
-    <button id="token-save" class="secondary">Save token and check</button>
+    <button type="button" id="token-save" class="secondary">Save token and check</button>
+    <label for="cap-input">Most items in one save</label>
+    <input id="cap-input" type="number" min="1" max="500" step="1" />
+    <label class="check"><input type="checkbox" id="pdf-servers" /> Download PDFs from publisher file servers too (Chrome asks once for access to all sites)</label>
+    <label class="check"><input type="checkbox" id="learn-proxies" /> Learn my library proxy (EZproxy, OpenAthens) from pages I visit</label>
+    <ul id="proxy-list" class="proxies" aria-label="Library proxies learned"></ul>
   </details>
+  <script src="lib/core.js"></script>
+  <script src="lib/proxy.js"></script>
+  <script src="lib/job.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>
