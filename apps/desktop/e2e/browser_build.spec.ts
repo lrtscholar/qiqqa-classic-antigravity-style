@@ -281,6 +281,7 @@ declare global {
       failNextBibliography: boolean;
       updateNativePaper: (fields: { title?: string; abstract_text?: string }) => void;
       bibliographyWrites: { title?: string; abstractText?: string }[];
+      rawBibliographyWrites: (string | null)[];
       manuscriptTags: { libraryId: string; docIds: string[]; tag: string }[];
       watchIngested: () => void;
       finishSwitch: () => void;
@@ -356,6 +357,7 @@ async function mockNativeHydration(page: Page, large = false, remoteCatalogDetai
       failNextBibliography: false,
       updateNativePaper: (fields) => Object.assign(newest.document, fields),
       bibliographyWrites: [],
+      rawBibliographyWrites: [],
       manuscriptTags: [],
       watchIngested: () => events.get('folio://watch-ingested')?.({ payload: 1 }),
       finishSwitch,
@@ -373,6 +375,7 @@ async function mockNativeHydration(page: Page, large = false, remoteCatalogDetai
         invoke: async (cmd: string, args: {
           event?: string; handler?: number; libraryId?: string; docIds?: string[];
           title?: string; tag?: string; abstractText?: string;
+          bibtexRaw?: string | null;
           readingStage?: string | null; rating?: number | null; isFavourite?: boolean | null;
         }) => {
           if (cmd === 'plugin:event|listen' && args.event && args.handler) {
@@ -417,6 +420,7 @@ async function mockNativeHydration(page: Page, large = false, remoteCatalogDetai
           }
           if (cmd === 'update_document_bibliographic_fields') {
             controls.bibliographyWrites.push({ title: args.title, abstractText: args.abstractText });
+            controls.rawBibliographyWrites.push(args.bibtexRaw ?? null);
             if (controls.failNextBibliography) {
               controls.failNextBibliography = false;
               throw new Error('Bibliography temporarily unavailable');
@@ -774,6 +778,15 @@ test('desktop catalog cannot revert a title while its native save is pending or 
 
 test('desktop tag saves cannot resubmit a rejected title or overwrite a newer native reference', async ({ page, pageErrors }) => {
   await mockNativeHydration(page);
+  await page.addInitScript(() => {
+    localStorage.setItem('folio_qiqqa_doc_extra_v5', JSON.stringify({
+      'current-native-paper': {
+        bibType: '', volume: '', number: '', pages: '', publisher: '', comments: '', colour: '',
+        dateAdded: '', dateLastRead: '', dateLastCited: '', boxAnnotations: [],
+        rawBibtexOverride: '@article{rejecteddraft, title={Draft retained locally}}',
+      },
+    }));
+  });
   await boot(page);
   await runPaletteAction(page, 'Open Active Research Library');
   await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
@@ -832,5 +845,6 @@ test('desktop tag saves cannot resubmit a rejected title or overwrite a newer na
   expect(await page.evaluate(() => window.__folioHydrationTest.bibliographyWrites.at(-1))).toEqual({
     title: 'A deliberate new title', abstractText: 'A native abstract newer than the window.',
   });
+  expect(await page.evaluate(() => window.__folioHydrationTest.rawBibliographyWrites)).toEqual([null, null]);
   expect(pageErrors).toEqual([]);
 });

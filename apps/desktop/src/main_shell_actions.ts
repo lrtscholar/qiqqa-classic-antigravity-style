@@ -196,7 +196,7 @@ async function persistDocMutationNow(doc: DocRecord, addTags: string[], opts: Pe
   if (!state.usingNativeVaultDocs) return true;
   const docId = doc.id;
   const { csl } = opts;
-  const bibtexRaw = opts.bibtexRaw !== undefined ? opts.bibtexRaw : getDocExtra(doc).rawBibtexOverride ?? null;
+  const bibtexRaw = !rawEdit ? null : opts.bibtexRaw !== undefined ? opts.bibtexRaw : getDocExtra(doc).rawBibtexOverride ?? null;
   const tags = [...addTags];
   const fields = [...readingWriteFields, ...bibliographyWriteFields, ...(csl ? itemWriteFields : [])];
   const liveResponse = (row: NativeDocumentDto | null) => row?.id === docId ? row : null;
