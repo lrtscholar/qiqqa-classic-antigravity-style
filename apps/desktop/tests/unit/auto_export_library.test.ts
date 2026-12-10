@@ -136,6 +136,7 @@ test('the native export source uses all rows, same-library membership and the re
   const picker = await pendingPicker;
   const docs = searchDocsForCayw(picker.docs, 'Paper 502');
   assert.equal(docs.length, 1);
+  assert.deepEqual(searchDocsForCayw(picker.docs, '@paper-502'), docs);
   const picks = docs.map(caywPickFor);
   const items = docsForPicks(picker.docs, picks).map((doc) => ({ doc, extra: null }));
   assert.equal((await renderedCaywAnswer(items, picks, 'formatted-citation', {})).body, '(Paper 502)');

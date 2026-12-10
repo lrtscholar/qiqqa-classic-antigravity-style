@@ -35,9 +35,9 @@ export function caywPickFor(d: DocRecord): CaywPick {
 }
 
 export function searchDocsForCayw(docs: DocRecord[], query: string, limit = 40): DocRecord[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = query.toLowerCase().split(/\s+/).map((word) => word.replace(/^@/, '')).filter(Boolean);
   if (words.length === 0 || limit <= 0) return docs.slice(0, Math.max(0, limit));
-  const hay = (d: DocRecord) => `${d.title} ${d.authors_display} ${d.year ?? ''} ${d.citekey} ${d.venue} ${d.doi ?? ''}`.toLowerCase();
+  const hay = (d: DocRecord) => `${d.title} ${d.authors_display} ${d.year ?? ''} ${citeIdOf(d)} ${d.venue} ${d.doi ?? ''}`.toLowerCase();
   const matches: DocRecord[] = [];
   for (const doc of docs) {
     const h = hay(doc);
@@ -52,6 +52,7 @@ export function openCaywPicker(opts: CaywPickerOpts): void {
   let query = '';
   let active = 0;
   const picks: CaywPick[] = [];
+  const byId = new Map(opts.docs.map((doc) => [doc.id, doc]));
   let finished = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const keyConflict = () => !isRenderedCayw(opts.format) && opts.keyCounts ? caywKeyConflict(picks, opts.keyCounts) : null;
@@ -101,17 +102,22 @@ export function openCaywPicker(opts: CaywPickerOpts): void {
         <div class="cite-section">Citation (${picks.length})</div>
         <div>
           ${picks.map(
-            (p, i) => html`<span class="cite-chip">
+            (p, i) => {
+              const collides = (opts.keyCounts?.get(p.citekey) ?? 0) > 1;
+              const title = collides && p.docId ? byId.get(p.docId)?.title : undefined;
+              const label = collides ? `${title || p.citekey}, citation entry ${i + 1}` : p.citekey;
+              return html`<span class="cite-chip" role="group" aria-label="${label}">
               <label>Prefix <input data-cayw-prefix="${i}" value="${p.prefix ?? ''}" size="5" /></label>
-              <strong>@${p.citekey}</strong>
-              <select data-cayw-label="${i}" aria-label="Locator type for ${p.citekey}">
+              <strong>@${p.citekey}</strong>${title ? html` <span>${title}</span>` : ''}
+              <select data-cayw-label="${i}" aria-label="Locator type for ${label}">
                 ${LOCATOR_LABELS.map((l) => html`<option value="${l.id}" ${(p.label ?? 'page') === l.id ? 'selected' : ''}>${l.short}</option>`)}
               </select>
-              <input data-cayw-loc="${i}" value="${p.locator ?? ''}" placeholder="locator" aria-label="Locator for ${p.citekey}" />
+              <input data-cayw-loc="${i}" value="${p.locator ?? ''}" placeholder="locator" aria-label="Locator for ${label}" />
               <label>Suffix <input data-cayw-suffix="${i}" value="${p.suffix ?? ''}" size="5" /></label>
               <label><input type="checkbox" data-cayw-suppress="${i}" ${p.suppressAuthor ? 'checked' : ''} /> Omit author</label>
-              <button class="aug-small-btn" data-cayw-del="${i}" aria-label="Remove ${p.citekey}">✕</button>
-            </span>`
+              <button class="aug-small-btn" data-cayw-del="${i}" aria-label="Remove ${label}">✕</button>
+            </span>`;
+            }
           )}
         </div>
         <pre class="cite-mono" id="cayw-preview" aria-live="polite">${preview}</pre>
@@ -151,7 +157,7 @@ export function openCaywPicker(opts: CaywPickerOpts): void {
     });
     body.querySelectorAll<HTMLElement>('[data-cayw-add]').forEach((li) =>
       li.addEventListener('click', () => {
-        const d = opts.docs.find((x) => x.id === li.dataset.caywAdd);
+        const d = byId.get(li.dataset.caywAdd ?? '');
         if (d) picks.push(caywPickFor(d));
         paint(body);
       })
