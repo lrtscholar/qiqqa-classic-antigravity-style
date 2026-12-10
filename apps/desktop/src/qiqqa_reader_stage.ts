@@ -15,6 +15,7 @@ import { paintPageHighlightsInPlace } from './qiqqa_reader_highlights';
 import { applySheetCrop, pageInkMarginsFromCanvas, rememberDocCrop } from './reader_crop';
 import { rotateCrop, viewCrop, widenCropToFit } from './reader_view_core';
 import { QIQQA_HIGHLIGHT_COLOURS, escapeHtml, hexToRgba } from './qiqqa_widgets';
+import { loadHighlightPalette, ZOTERO_ANNOTATION_COLOURS } from './reader_zotero_palette';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 
 export function renderFloatingSubToolbarHtml(
@@ -46,11 +47,22 @@ export function renderFloatingSubToolbarHtml(
   }
   if (rs.toolMode === 'highlight') {
     const activeCol = getActiveHighlightColor(rs);
+    const palette = loadHighlightPalette();
     return `
       <div class="pdf-subtoolbar-strip">
-        <span class="is-f7979e6">Highlighter (12 Semantic Colours):</span>
+        <span class="is-f7979e6">Highlighter (${palette === 'zotero' ? 'Zotero colours' : '12 Semantic Colours'}):</span>
+        <select class="aos-select pr-hl-palette" id="pr-hl-palette" aria-label="Highlight palette">
+          <option value="folio" ${palette === 'folio' ? 'selected' : ''}>Folio palette (12)</option>
+          <option value="zotero" ${palette === 'zotero' ? 'selected' : ''}>Zotero palette (8)</option>
+        </select>
         <div class="is-f28d971">
-          ${QIQQA_HIGHLIGHT_COLOURS.map(
+          ${palette === 'zotero'
+            ? ZOTERO_ANNOTATION_COLOURS.map(
+                (c) =>
+                  `<button class="q-hl-swatch zp-${escapeHtml(c.id)} ${!rs.highlightEraseMode && rs.useCustomHighlightHex && rs.customHighlightHex.toLowerCase() === c.hex ? 'active' : ''}" data-hl-zotero="${escapeHtml(c.hex)}" data-hl-name="${escapeHtml(c.name)}" title="${escapeHtml(c.name)} (Zotero colour)" aria-label="${escapeHtml(c.name)} (Zotero colour)"></button>`
+              ).join('')
+            : ''}
+          ${(palette === 'zotero' ? [] : QIQQA_HIGHLIGHT_COLOURS).map(
             (c) =>
               `<button
                 class="q-hl-swatch ${!rs.highlightEraseMode && !rs.useCustomHighlightHex && rs.highlightColorIdx === c.idx ? 'active' : ''}"

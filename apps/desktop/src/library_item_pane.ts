@@ -30,6 +30,7 @@ import { describeNotice, retractionRecord, statusOf } from './retraction_check';
 import { openAddToCollectionDialog, type LibraryModelActions } from './library_tree_ui';
 import { openStudioModal } from './ui_modal';
 import { mountAttachmentsSection } from './attachments_ui';
+import { mountItemPaneLinks } from './library_item_pane_links';
 
 export function mountItemPaneExtras(host: HTMLElement, o: {
   doc: DocRecord;
@@ -86,9 +87,12 @@ export function mountItemPaneExtras(host: HTMLElement, o: {
           ${related.map((d) => html`<li class="lm-chip"><button type="button" class="q-hyperlink" data-lm-rel="${d.id}" title="${d.title}">${d.title.slice(0, 70)}</button><button type="button" class="lm-chip-x" data-lm-unrel="${d.id}" aria-label="Unrelate ${d.title.slice(0, 40)}">✕</button></li>`)}
         </ul>
       </section>
+      <div id="lm-pane-links"></div>
     </div>`);
   const attHost = host.querySelector<HTMLElement>('#lm-attachments-host');
   if (attHost) mountAttachmentsSection(attHost, doc);
+  const linksHost = host.querySelector<HTMLElement>('#lm-pane-links');
+  if (linksHost) mountItemPaneLinks(linksHost, { doc, allDocs: o.allDocs, extra: o.extra, act, selectDoc: o.selectDoc });
   host.querySelectorAll<HTMLButtonElement>('[data-lm-notice]').forEach((b) => b.addEventListener('click', () => void openExternal(doiUrl(b.dataset.lmNotice!))));
   host.querySelector('#lm-edit-item')?.addEventListener('click', () => openItemEditor(doc, item, (next) => act.saveItem(doc, next)));
   host.querySelector('#lm-add-to-col')?.addEventListener('click', () => openAddToCollectionDialog([doc], act));

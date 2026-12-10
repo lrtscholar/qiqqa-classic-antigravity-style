@@ -2,7 +2,9 @@
 import { localYmdHm } from './date_local';
 import { fitTextareaToLines } from './fit_textarea';
 import { triggerBinaryDownload, triggerBlobDownload } from './office_download';
-import { buildWriterDocx, readDocxFile } from './office_docx';
+import { buildWriterDocx, citationClustersOf, readDocxFile, type DocxCslOutput } from './office_docx';
+import { cslStyleChoices, renderKeyClustersWithCsl } from './cite_csl_bridge';
+import { cslEngineAvailable } from './csl_render';
 import { renderWriterBinder } from './office_writer_binder';
 import { renderRrLetterStudio } from './office_writer_rr';
 import { recordLiveEdit, resolveLiveChange } from './office_writer_track';
@@ -101,6 +103,13 @@ export function renderWriterSubSuite(
         <option value="nature" ${w.citationStyle === 'nature' ? 'selected' : ''}>Nature Superscript</option>
         <option value="biblatex" ${w.citationStyle === 'biblatex' ? 'selected' : ''}>BibLaTeX \\autocite{}</option>
       </select></span>
+      ${cslEngineAvailable()
+        ? html`<span class="is-2772006"><label class="aos-muted" for="aos-w-docx-style">Word export style:</label>
+      <select class="aos-select" id="aos-w-docx-style" title="Citations and references in the exported .docx: the built-in style above, or one of your installed CSL styles (rendered like Create Bibliography)">
+        <option value="">Same as citation style</option>
+        ${w.docxCslStyle ? html`<option value="${w.docxCslStyle}" selected>${w.docxCslStyle}</option>` : ''}
+      </select></span>`
+        : ''}
     </div>
 
     <div class="is-a562f4f aos-toolbar">
@@ -172,6 +181,22 @@ export function renderWriterSubSuite(
     rerenderAll();
   });
 
+  const docxStyleSel = host.querySelector<HTMLSelectElement>('#aos-w-docx-style');
+  if (docxStyleSel) {
+    void cslStyleChoices()
+      .then((r) => {
+        if (!r) return;
+        const opts = [new Option('Same as citation style', '', false, !w.docxCslStyle)];
+        for (const c of r.choices) opts.push(new Option(c.title, c.key, false, c.key === w.docxCslStyle));
+        docxStyleSel.replaceChildren(...opts);
+      })
+      .catch((e) => ctx.onToast(`Installed CSL styles could not be read: ${e instanceof Error ? e.message : String(e)}`));
+    docxStyleSel.addEventListener('change', () => {
+      w.docxCslStyle = docxStyleSel.value || undefined;
+      saveState(state);
+    });
+  }
+
   host.querySelector<HTMLButtonElement>('#aos-w-toggle-tc')?.addEventListener('click', () => {
     w.trackChangesEnabled = !w.trackChangesEnabled;
     if (w.trackChangesEnabled) w.baselineSnapshot = w.bodyMarkdown;
@@ -237,6 +262,37 @@ export function renderWriterSubSuite(
     });
   });
 
+  // Word export: with an installed CSL style when one is chosen (desktop), else the built-in style.
+  async function exportDocx(slug: string, isSample: boolean): Promise<void> {
+    let csl: DocxCslOutput | undefined;
+    let via = '';
+    if (w.docxCslStyle && cslEngineAvailable()) {
+      try {
+        const clusters = citationClustersOf(`${w.abstractText}\n${w.bodyMarkdown}`);
+        const r = await renderKeyClustersWithCsl(clusters, ctx.docs, ctx.getExtra ?? (() => null), w.docxCslStyle, true);
+        const citations = new Map<string, string>();
+        clusters.forEach((c, i) => {
+          const t = r.citations[i]?.text.trim();
+          if (t) citations.set(c.join(';'), t);
+        });
+        csl = { citations, entries: r.entries.map((e) => e.text.trim()).filter(Boolean) };
+        via = ` in ${r.styleTitle}${r.unknownKeys.length ? ` (${r.unknownKeys.length} citekey${r.unknownKeys.length === 1 ? '' : 's'} not in the library left as written)` : ''}`;
+      } catch (e) {
+        via = ` with the built-in ${w.citationStyle.toUpperCase()} style, because the CSL style could not render (${e instanceof Error ? e.message : String(e)})`;
+      }
+    }
+    const out = buildWriterDocx(w, ctx.docs, isSample ? SAMPLE_MARK_TEXT : '', csl);
+    triggerBinaryDownload(`${slug}.docx`, out.bytes, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    const extras = [
+      out.comments ? `${out.comments} comment${out.comments === 1 ? '' : 's'}` : '',
+      out.insertions + out.deletions ? `${out.insertions + out.deletions} tracked change${out.insertions + out.deletions === 1 ? '' : 's'}` : '',
+    ].filter(Boolean).join(' and ');
+    ctx.onToast(
+      `Exported Word .docx${via}${extras ? ` with ${extras}` : ''}.` +
+        (out.unplaced ? ` ${out.unplaced} comment or change no longer matches the text, so it is attached to the title or left out.` : '')
+    );
+  }
+
   // Manuscript exporters
   host.querySelectorAll<HTMLButtonElement>('[data-wexp]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -247,16 +303,7 @@ export function renderWriterSubSuite(
         triggerBlobDownload(`${slug}.fodt`, buildWriterFodtXml(w, ctx.docs), 'application/vnd.oasis.opendocument.text+xml');
         ctx.onToast('Exported LibreOffice Writer Flat OpenDocument (.fodt)');
       } else if (fmt === 'docx') {
-        const out = buildWriterDocx(w, ctx.docs, isSample ? SAMPLE_MARK_TEXT : '');
-        triggerBinaryDownload(`${slug}.docx`, out.bytes, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-        const extras = [
-          out.comments ? `${out.comments} comment${out.comments === 1 ? '' : 's'}` : '',
-          out.insertions + out.deletions ? `${out.insertions + out.deletions} tracked change${out.insertions + out.deletions === 1 ? '' : 's'}` : '',
-        ].filter(Boolean).join(' and ');
-        ctx.onToast(
-          `Exported Word .docx${extras ? ` with ${extras}` : ''}.` +
-            (out.unplaced ? ` ${out.unplaced} comment or change no longer matches the text, so it is attached to the title or left out.` : '')
-        );
+        void exportDocx(slug, isSample);
       } else if (fmt === 'tex') {
         triggerBlobDownload(`${slug}.tex`, `${isSample ? `% ${SAMPLE_MARK_TEXT}\n` : ''}${buildWriterLatex(w, ctx.docs)}`, 'application/x-tex');
         ctx.onToast('Exported journal-formatted LaTeX (.tex)');

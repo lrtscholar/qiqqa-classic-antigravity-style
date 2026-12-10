@@ -289,6 +289,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     });
     return false;
   }
+  if (msg.type === 'FOLIO_PROXY_OFFER' && sender.tab && sender.tab.id != null && typeof msg.proxyHost === 'string') {
+    const tabId = sender.tab.id;
+    // Only marks the button; the page is reopened when the user presses the popup's offer.
+    chrome.action.getBadgeText({ tabId }).then((text) => {
+      if (text) return null;
+      chrome.action.setBadgeText({ tabId, text: '↪' });
+      return chrome.action.setTitle({ tabId, title: `Save to Folio Studio. You can reopen this page through ${msg.proxyHost.slice(0, 100)}.` });
+    }).catch(() => {
+      // The tab closed meanwhile.
+    });
+    return false;
+  }
   if (msg.type === 'FOLIO_PROXY_SEEN' && msg.rule) {
     learnProxy(msg.rule);
     return false;

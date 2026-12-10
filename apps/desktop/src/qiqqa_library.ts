@@ -42,6 +42,7 @@ import type { ParsedBibRecord } from './bib_formats';
 import type { MergePlan } from './library_dupes_core';
 import { html, rawHtml, setHtml } from './html_util';
 import type { LibraryScope } from './library_collections';
+import { pushConnectorHints } from './connector_hints';
 import { loadColoredTags, loadLibraryModelPrefs, toggleColoredTagPlan } from './library_model_prefs';
 import {
   openAddToCollectionDialog,
@@ -154,6 +155,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   const modelPrefs = loadLibraryModelPrefs();
   const scope: LibraryScope = f.scope ?? { kind: 'library' };
   if (scope.kind === 'collection' && !getCollection(scope.id)) f.scope = { kind: 'library' };
+  pushConnectorHints(f.scope?.kind === 'collection' ? f.scope.id : null);
   const setScope = (next: LibraryScope) => {
     f.scope = next;
     f.tableWindow = null;
@@ -269,7 +271,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
             </div>`;
           setHtml(bodyHost, html`
             <div class="lm-left-col">
-              <div class="lm-tree-host" id="lm-tree-host">${renderLibraryTreeHtml({ scope: f.scope, docs: ctx.allDocs, trashCount: ctx.trashCount, duplicateCount: [...lm.duplicateIds()].filter((id) => ctx.allDocs.some((d) => d.id === id)).length })}</div>
+              <div class="lm-tree-host" id="lm-tree-host">${renderLibraryTreeHtml({ scope: f.scope, docs: ctx.allDocs, trashCount: ctx.trashCount, duplicateCount: [...lm.duplicateIds()].filter((id) => ctx.allDocs.some((d) => d.id === id)).length, lastRead: lm.lastRead })}</div>
               <div class="is-2eda1da side-tabbed-layout">
                 ${stripOnRight ? rawHtml(explorerHtml + stripHtml) : rawHtml(stripHtml + explorerHtml)}
               </div>

@@ -76,6 +76,22 @@ pub(crate) fn connector_bind_items(
         .map_err(|e| e.to_string())
 }
 
+/// Tells the connector the collection selected in the library (the default target of the
+/// extension's picker and of Zotero Connector saves) and the records marked "not duplicates".
+#[tauri::command]
+pub(crate) fn connector_set_library_hints(
+    state: State<'_, AppState>,
+    selected_collection_id: Option<String>,
+    not_duplicate_doc_ids: Vec<String>,
+) -> Result<(), String> {
+    state
+        .connector_hub
+        .lock()
+        .map_err(|e| e.to_string())?
+        .set_library_hints(selected_collection_id, not_duplicate_doc_ids);
+    Ok(())
+}
+
 /// Library proxies (EZproxy, OpenAthens) the browser extension learned, for DOI links.
 #[tauri::command]
 pub(crate) fn get_connector_proxies(

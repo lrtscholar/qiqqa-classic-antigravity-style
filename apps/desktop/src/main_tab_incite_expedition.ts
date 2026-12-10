@@ -108,7 +108,8 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
     onOpenTypstPublisher: () => shell.openToolMdiTab('publish', 'Typst & DOCX Publisher', 'pdf'),
     onOpenPopupInCite: () =>
       openPopupInCiteModal(state.docs, state.cslStyle, (formatted, keys) =>
-        shell.insertCitationIntoManuscriptAndWord(formatted, keys)
+        shell.insertCitationIntoManuscriptAndWord(formatted, keys),
+        shell.getDocExtra
       ),
     onOpenDocTab: (docId, page) => shell.openDocInReader(docId, page),
     onMutateDoc: (doc, addTags) => void shell.persistDocMutation(doc, addTags),

@@ -457,3 +457,161 @@ fn normalizers_ignore_case_punctuation_and_resolver_prefixes() {
         "the firm a re view"
     );
 }
+
+fn get_json(env: &Env, path: &str) -> (u16, Value) {
+    let (code, json, _) = call(
+        env,
+        "GET",
+        path,
+        &format!("X-Folio-Connector: 1\r\nX-Folio-Token: {TOKEN}\r\n"),
+        b"",
+    );
+    (code, json)
+}
+
+#[test]
+fn collections_endpoint_lists_the_tree_and_the_selected_collection() {
+    let env = env();
+    let (thesis, ch1, gone) = {
+        let mut e = env.engine.lock().unwrap();
+        let thesis = e.create_collection(&env.lib, None, "Thesis").unwrap();
+        let ch1 = e
+            .create_collection(&env.lib, Some(&thesis.id), "Chapter 1")
+            .unwrap();
+        let gone = e.create_collection(&env.lib, None, "Old").unwrap();
+        e.trash_collection(&gone.id).unwrap();
+        (thesis.id, ch1.id, gone.id)
+    };
+    // No token: refused like every other endpoint.
+    let (code, _, _) = call(
+        &env,
+        "GET",
+        "/connector/collections",
+        "X-Folio-Connector: 1\r\n",
+        b"",
+    );
+    assert_eq!(code, 401);
+
+    let (code, json) = get_json(&env, "/connector/collections");
+    assert_eq!(code, 200);
+    let list = json["collections"].as_array().unwrap();
+    assert_eq!(list.len(), 2, "trashed collections are not offered");
+    assert_eq!(list[0]["id"], thesis.as_str());
+    assert_eq!(list[1]["id"], ch1.as_str());
+    assert_eq!(list[1]["level"], 1);
+    assert_eq!(list[1]["parentId"], thesis.as_str());
+    assert!(json["selectedId"].is_null());
+
+    env.hub
+        .lock()
+        .unwrap()
+        .set_library_hints(Some(ch1.clone()), vec![]);
+    let (_, json) = get_json(&env, "/connector/collections");
+    assert_eq!(json["selectedId"], ch1.as_str());
+    // A selection that is no longer a live collection is not reported.
+    env.hub
+        .lock()
+        .unwrap()
+        .set_library_hints(Some(gone.clone()), vec![]);
+    let (_, json) = get_json(&env, "/connector/collections");
+    assert!(json["selectedId"].is_null());
+
+    // Zotero's getSelectedCollection names the selection and offers every collection.
+    env.hub
+        .lock()
+        .unwrap()
+        .set_library_hints(Some(thesis.clone()), vec![]);
+    let (code, json, _) = post_json(&env, "/connector/getSelectedCollection", json!({}));
+    assert_eq!(code, 200);
+    assert_eq!(json["id"], thesis.as_str());
+    assert_eq!(json["name"], "Thesis");
+    let targets = json["targets"].as_array().unwrap();
+    assert_eq!(targets.len(), 3);
+    assert_eq!(targets[2]["id"], format!("C{ch1}"));
+}
+
+#[test]
+fn zotero_saves_default_to_the_selected_collection_and_retarget_by_zotero_id() {
+    let env = env();
+    env.hub
+        .lock()
+        .unwrap()
+        .set_library_hints(Some("col-1".into()), vec![]);
+    let (_, _, events) = post_json(
+        &env,
+        "/connector/saveItems",
+        json!({"sessionID": "zc", "items": [{"id": "z1", "title": "A paper saved by Zotero"}]}),
+    );
+    let ev = events
+        .iter()
+        .find(|e| e.name == "folio://capture-received")
+        .unwrap();
+    assert_eq!(ev.payload["target"]["collectionId"], "col-1");
+    // A Folio save names its own target (here: the library).
+    let (_, _, events) = post_json(
+        &env,
+        "/connector/saveItems",
+        json!({"sessionID": "fc", "target": {"tags": []}, "items": [{"key": "f1", "title": "A paper saved by Folio"}]}),
+    );
+    let ev = events
+        .iter()
+        .find(|e| e.name == "folio://capture-received")
+        .unwrap();
+    assert!(ev.payload["target"]["collectionId"].is_null());
+    // Zotero retargets with "C<id>"; Folio with {target:{collectionId}}.
+    let (_, json, events) = post_json(
+        &env,
+        "/connector/updateSession",
+        json!({"sessionID": "zc", "target": "Ccol-2", "tags": "x"}),
+    );
+    assert_eq!(json["target"]["collectionId"], "col-2");
+    assert_eq!(events[0].payload["previous"]["collectionId"], "col-1");
+    let (_, json, _) = post_json(
+        &env,
+        "/connector/updateSession",
+        json!({"sessionID": "zc", "target": "L1"}),
+    );
+    assert!(json["target"]["collectionId"].is_null());
+    let (_, json, _) = post_json(
+        &env,
+        "/connector/updateSession",
+        json!({"sessionID": "fc", "target": {"collectionId": "col-3"}}),
+    );
+    assert_eq!(json["target"]["collectionId"], "col-3");
+}
+
+#[test]
+fn not_duplicate_records_do_not_match_by_title() {
+    let env = env();
+    let doc = env
+        .engine
+        .lock()
+        .unwrap()
+        .create_vanilla_reference(&env.lib, "Organizational learning", "", None, "", None, "")
+        .unwrap()
+        .id;
+    let check = |env: &Env| {
+        let (_, json, _) = post_json(
+            env,
+            "/connector/checkExisting",
+            json!({"items": [{"key": "k", "title": "Organizational Learning"}]}),
+        );
+        json["existing"].as_array().unwrap().len()
+    };
+    assert_eq!(check(&env), 1);
+    env.hub
+        .lock()
+        .unwrap()
+        .set_library_hints(None, vec![doc.clone()]);
+    assert_eq!(
+        check(&env),
+        0,
+        "the user said this title is shared by different works"
+    );
+    let (_, json, _) = post_json(
+        &env,
+        "/connector/saveItems",
+        json!({"sessionID": "nd", "target": {}, "items": [{"key": "n1", "title": "Organizational learning"}]}),
+    );
+    assert_eq!(json["items"][0]["status"], "saved");
+}

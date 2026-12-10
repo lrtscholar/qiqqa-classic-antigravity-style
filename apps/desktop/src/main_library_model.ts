@@ -9,6 +9,7 @@ import { applyItemToDoc, type CslItem } from './csl_item';
 import { configureLibraryModel, forgetDocsLocally, loadLibraryModel, libraryModelBackend, purgeCollection, trashedCollections } from './library_collections';
 import { setNotesCounter } from './library_columns';
 import { findLocalDuplicatePairs } from './library_dupes_core';
+import { notDuplicateIds, withoutNotDuplicates } from './library_marks';
 import { loadLibraryModelPrefs, updateLibraryModelPrefs } from './library_model_prefs';
 import { addToBrowserTrash, autoEmptyCutoff, browserTrashDocs, loadNativeTrash, takeFromBrowserTrash, trashEntries } from './library_trash';
 import { askConfirm, type LibraryModelActions } from './library_tree_ui';
@@ -242,22 +243,41 @@ function setTag(docs: DocRecord[], tag: string, add: boolean): void {
 
 // ------------------------------------------------------------------------------- duplicates
 
-let dupCache: { docs: DocRecord[]; clusters: unknown; ids: Set<string> } | null = null;
+let dupCache: { docs: DocRecord[]; clusters: unknown; marks: string; ids: Set<string>; partners: Map<string, string[]> } | null = null;
+
+function duplicateData(): { ids: Set<string>; partners: Map<string, string[]> } {
+  const marks = readMarksSig();
+  if (dupCache && dupCache.docs === state.docs && dupCache.clusters === state.duplicateClusters && dupCache.marks === marks) return dupCache;
+  const ids = new Set<string>();
+  const partners = new Map<string, string[]>();
+  const link = (a: string, b: string) => {
+    ids.add(a);
+    ids.add(b);
+    for (const [x, y] of [[a, b], [b, a]]) {
+      const l = partners.get(x) ?? [];
+      if (!l.includes(y)) l.push(y);
+      partners.set(x, l);
+    }
+  };
+  // Pairs the user marked "not duplicates" are left out.
+  for (const c of withoutNotDuplicates(state.duplicateClusters)) link(c.primary_id, c.duplicate_id);
+  for (const p of withoutNotDuplicates(findLocalDuplicatePairs(state.docs))) link(p.primary_id, p.duplicate_id);
+  dupCache = { docs: state.docs, clusters: state.duplicateClusters, marks, ids, partners };
+  return dupCache;
+}
+
+function readMarksSig(): string {
+  return [...notDuplicateIds()].sort().join(',');
+}
 
 /** Records in a duplicate pair: the duplicate audit's clusters, else the library's own DOI/title check. */
 function duplicateIds(): Set<string> {
-  if (dupCache && dupCache.docs === state.docs && dupCache.clusters === state.duplicateClusters) return dupCache.ids;
-  const ids = new Set<string>();
-  for (const c of state.duplicateClusters) {
-    ids.add(c.primary_id);
-    ids.add(c.duplicate_id);
-  }
-  for (const p of findLocalDuplicatePairs(state.docs)) {
-    ids.add(p.primary_id);
-    ids.add(p.duplicate_id);
-  }
-  dupCache = { docs: state.docs, clusters: state.duplicateClusters, ids };
-  return ids;
+  return duplicateData().ids;
+}
+
+/** The records a record is paired with as a likely duplicate. */
+export function duplicatePartners(docId: string): string[] {
+  return duplicateData().partners.get(docId) ?? [];
 }
 
 export const libraryModelActions: LibraryModelActions = {
@@ -282,6 +302,8 @@ export const libraryModelActions: LibraryModelActions = {
   saveItem,
   setTag,
   notesCount: notesCountFor,
+  duplicatePartners,
+  lastRead: (d) => shell.getDocExtra(d).dateLastRead || '',
 };
 
 /** Trash size for the collections pane. */

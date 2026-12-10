@@ -1,6 +1,7 @@
 // Collections pane at the top of the library sidebar: My library, nested collections (create,
 // rename, move by drag, move to trash, add items by drag), saved searches (smart collections),
-// and the special views Unfiled, Duplicate items, Retracted items and Trash. Below the tree:
+// and the special views Unfiled, Duplicate items, Retracted items, Recently read, My publications
+// and Trash. Below the tree:
 // "Show items from subcollections", "Display automatic tags", tag colours and the retraction check.
 
 import type { DocRecord } from './bridge';
@@ -23,6 +24,7 @@ import {
 } from './library_collections';
 import { loadLibraryModelPrefs, updateLibraryModelPrefs, type LibraryModelPrefs } from './library_model_prefs';
 import { loadSmartCollections } from './library_pro';
+import { isMyPublication, isRecentlyRead, RECENTLY_READ_DAYS } from './library_marks';
 import { openPopupMenuAt } from './qiqqa_widgets_core';
 import { retractionStatus } from './retraction_check';
 import { openStudioModal } from './ui_modal';
@@ -53,6 +55,10 @@ export interface LibraryModelActions {
   setTag: (docs: DocRecord[], tag: string, add: boolean) => void;
   /** Notes attached to a record. */
   notesCount: (docId: string) => number;
+  /** Records the duplicate check pairs with this one (pairs marked "not duplicates" left out). */
+  duplicatePartners: (docId: string) => string[];
+  /** When the record was last opened in the reader ("YYYY-MM-DD", or ""). */
+  lastRead: (doc: DocRecord) => string;
 }
 
 export function scopeLabel(scope: LibraryScope): string {
@@ -67,13 +73,17 @@ export function scopeLabel(scope: LibraryScope): string {
       return 'Duplicate items';
     case 'retracted':
       return 'Retracted items';
+    case 'recent':
+      return 'Recently read';
+    case 'mypubs':
+      return 'My publications';
     case 'trash':
       return 'Trash';
   }
 }
 
 /** A test for whether a record belongs in the scope (Trash is handled by its own view). */
-export function scopePredicate(scope: LibraryScope | undefined, prefs: LibraryModelPrefs, act: Pick<LibraryModelActions, 'duplicateIds'>): ((d: DocRecord) => boolean) | null {
+export function scopePredicate(scope: LibraryScope | undefined, prefs: LibraryModelPrefs, act: Pick<LibraryModelActions, 'duplicateIds' | 'lastRead'>): ((d: DocRecord) => boolean) | null {
   if (!scope) return null;
   switch (scope.kind) {
     case 'library':
@@ -95,6 +105,12 @@ export function scopePredicate(scope: LibraryScope | undefined, prefs: LibraryMo
         const s = retractionStatus(d.doi);
         return s === 'retracted' || s === 'concern';
       };
+    case 'recent': {
+      const now = Date.now();
+      return (d) => isRecentlyRead(act.lastRead(d), now);
+    }
+    case 'mypubs':
+      return (d) => isMyPublication(d.id);
   }
 }
 
@@ -107,7 +123,7 @@ function countIn(ids: Set<string>, live: Set<string>): number {
   return n;
 }
 
-export function renderLibraryTreeHtml(opts: { scope: LibraryScope | undefined; docs: DocRecord[]; trashCount: number; duplicateCount: number }): SafeHtml {
+export function renderLibraryTreeHtml(opts: { scope: LibraryScope | undefined; docs: DocRecord[]; trashCount: number; duplicateCount: number; lastRead?: (d: DocRecord) => string }): SafeHtml {
   const prefs = loadLibraryModelPrefs();
   const live = new Set(opts.docs.map((d) => d.id));
   const expanded = new Set(prefs.expandedCollections);
@@ -127,6 +143,9 @@ export function renderLibraryTreeHtml(opts: { scope: LibraryScope | undefined; d
     const s = retractionStatus(d.doi);
     return s === 'retracted' || s === 'concern';
   }).length;
+  const now = Date.now();
+  const recent = opts.lastRead ? opts.docs.filter((d) => isRecentlyRead(opts.lastRead!(d), now)).length : 0;
+  const mypubs = opts.docs.filter((d) => isMyPublication(d.id)).length;
   const colRows = rows.map(({ collection: c, depth, hasChildren }) => {
     const active = cur?.kind === 'collection' && cur.id === c.id;
     const n = countIn(docIdsInCollection(c.id, prefs.showSubcollectionItems), live);
@@ -164,6 +183,8 @@ export function renderLibraryTreeHtml(opts: { scope: LibraryScope | undefined; d
         ${row({ kind: 'unfiled' }, 'Unfiled items', unfiled, html`<span class="lm-icon" aria-hidden="true">▭</span>`)}
         ${row({ kind: 'duplicates' }, 'Duplicate items', opts.duplicateCount, html`<span class="lm-icon" aria-hidden="true">⧉</span>`)}
         ${row({ kind: 'retracted' }, 'Retracted items', retracted, html`<span class="lm-icon" aria-hidden="true">⚠</span>`)}
+        ${row({ kind: 'recent' }, 'Recently read', recent, html`<span class="lm-icon" aria-hidden="true">🕘</span>`, { title: `Papers you opened in the reader in the last ${RECENTLY_READ_DAYS} days` })}
+        ${row({ kind: 'mypubs' }, 'My publications', mypubs, html`<span class="lm-icon" aria-hidden="true">✎</span>`, { title: 'Papers you marked as your own work (item pane: "I am an author of this item")' })}
         ${row({ kind: 'trash' }, 'Trash', opts.trashCount, html`<span class="lm-icon" aria-hidden="true">🗑</span>`, { 'data-lm-drop': 'trash' })}
       </ul>
       <div class="lm-opts">

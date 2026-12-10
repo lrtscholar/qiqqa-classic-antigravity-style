@@ -384,6 +384,7 @@ pub fn run() {
             cmd_connector::capture_browser_json,
             cmd_connector::connector_bind_items,
             cmd_connector::get_connector_proxies,
+            cmd_connector::connector_set_library_hints,
             cmd_connector::get_connector_settings,
             cmd_connector::ping_browser_connector,
             cmd_connector::regenerate_connector_token,

@@ -204,3 +204,14 @@
 .pdf-text-layer[data-main-rotation='270'] {
   transform: rotate(270deg) translateX(-100%);
 }
+
+/* Zotero annotation palette swatches (reader_zotero_palette.ts) */
+.q-hl-swatch.zp-yellow { background: #ffd400; border-color: #c9a800; }
+.q-hl-swatch.zp-red { background: #ff6666; border-color: #cc4444; }
+.q-hl-swatch.zp-green { background: #5fb236; border-color: #46872a; }
+.q-hl-swatch.zp-blue { background: #2ea8e5; border-color: #1f80b0; }
+.q-hl-swatch.zp-purple { background: #a28ae5; border-color: #7a64b8; }
+.q-hl-swatch.zp-magenta { background: #e56eee; border-color: #b04fb8; }
+.q-hl-swatch.zp-orange { background: #f19837; border-color: #bf7425; }
+.q-hl-swatch.zp-gray { background: #aaaaaa; border-color: #808080; }
+.pr-hl-palette { min-height: 24px; margin-left: 6px; }

@@ -277,5 +277,21 @@
     return env;
   };
 
+  /**
+   * The desktop's collection list (`GET /connector/collections`) as picker options in tree
+   * order, each labelled with its path depth, plus the collection selected in Folio Studio.
+   */
+  FC.collectionOptions = function (json) {
+    const raw = (json && Array.isArray(json.collections) ? json.collections : []).slice(0, 2000);
+    const list = [];
+    for (const c of raw) {
+      if (!c || typeof c.id !== 'string' || !c.id || typeof c.name !== 'string') continue;
+      const level = Math.max(0, Math.min(12, Number(c.level) || 0));
+      list.push({ id: c.id, label: `${'\u00a0\u00a0'.repeat(level)}${level ? '\u21b3 ' : ''}${c.name.slice(0, 120)}` });
+    }
+    const sel = json && typeof json.selectedId === 'string' && list.some((c) => c.id === json.selectedId) ? json.selectedId : '';
+    return { list, selectedId: sel };
+  };
+
   if (typeof module !== 'undefined' && module.exports) module.exports = FC;
 })(typeof globalThis !== 'undefined' ? globalThis : self);

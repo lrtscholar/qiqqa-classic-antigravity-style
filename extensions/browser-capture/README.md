@@ -105,7 +105,8 @@ In **Settings**, tick **Learn my library proxy**. The extension then notes EZpro
 - `POST /connector/sessionProgress` `{sessionID}` → the session's items and their record and PDF state.
 - `POST /connector/checkExisting` `{items:[{key, doi?, title?, year?}]}` → `{existing:[{key, docId, match:"doi"|"title"}]}`.
 - `GET /connector/proxies` / `POST /connector/proxies {proxies:[…]}` → learned library proxies.
-- `POST /connector/getSelectedCollection` → the library target (for the Zotero Connector).
+- `POST /connector/getSelectedCollection` → the collection selected in Folio Studio and every collection as a target (for the Zotero Connector).
+- `GET /connector/collections` → `{collections:[{id,name,parentId,level}], selectedId}` for the popup's collection picker (defaults to the collection selected in Folio Studio).
 - Refusals: `403` for website origins and DNS-rebinding hosts, `400` without the connector header or the right body type, `401` without a valid token. The Zotero Connector (no token) is accepted only when *Also accept the Zotero Connector* is ticked in Folio Studio.
 
 ## 7. Development

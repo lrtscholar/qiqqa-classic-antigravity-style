@@ -9,6 +9,7 @@ import {
   openUniversalCommandPaletteNow,
 } from './main_shell_actions';
 import { getSelectedDoc, saveWordDocToStorage, state } from './app_state';
+import { shell } from './app_shell';
 import { openPopupInCiteModal } from './qiqqa_incite_sniffer_config';
 import { getActiveKeymap } from './ui_customization';
 import { eventToChord, isBareChord, matchShortcut, type ShortcutActionId } from './keymap_core';
@@ -61,7 +62,7 @@ function runShortcutAction(action: ShortcutActionId, isTyping: boolean): boolean
     case 'popupInCite':
       openPopupInCiteModal(state.docs, state.cslStyle, (formatted, keys) => {
         insertCitationIntoManuscriptAndWord(formatted, keys);
-      });
+      }, shell.getDocExtra);
       return true;
     case 'sniffer':
       if (isTyping) return false;

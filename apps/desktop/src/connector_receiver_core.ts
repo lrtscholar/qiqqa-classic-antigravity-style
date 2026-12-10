@@ -11,7 +11,7 @@ import {
 } from './bib_formats';
 import { normTitle, sameWorkWithoutDoi } from './library_dupes_core';
 
-/** Where the items of one browser save go. `collectionId` is passed through for collections. */
+/** Where the items of one browser save go: tags, reading stage, note and a collection to file them in. */
 export interface ConnectorTarget {
   tags: string[];
   readingStage?: string;
@@ -80,15 +80,28 @@ export function recordFromCapturedItem(item: CapturedRawItem): ParsedBibRecord |
   return rec;
 }
 
-/** An existing record that is the same work: same DOI, else same title, year and first author. */
+/**
+ * An existing record that is the same work: same DOI, else same title, year and first author.
+ * Records in `notDuplicates` (the user marked them "not duplicates" of a look-alike) never match
+ * by title alone: the user has said that title is shared by different works.
+ */
 export function findExistingDoc<D extends { id: string; doi?: string | null; title: string; year: number | null; authors_display: string }>(
   docs: D[],
-  rec: ParsedBibRecord
+  rec: ParsedBibRecord,
+  notDuplicates: ReadonlySet<string> = new Set()
 ): D | null {
   const doi = rec.doi.toLowerCase();
   if (doi) return docs.find((d) => (d.doi ?? '').toLowerCase() === doi) ?? null;
   const t = normTitle(rec.title);
-  return docs.find((d) => normTitle(d.title) === t && sameWorkWithoutDoi(d, rec)) ?? null;
+  return docs.find((d) => !notDuplicates.has(d.id) && normTitle(d.title) === t && sameWorkWithoutDoi(d, rec)) ?? null;
+}
+
+/** Collection changes for a target change: the collection to leave (if any) and the one to join. */
+export function collectionMove(previous: ConnectorTarget | null, next: ConnectorTarget): { leave: string | null; join: string | null } {
+  const before = previous?.collectionId ?? null;
+  const after = next.collectionId ?? null;
+  if (before === after) return { leave: null, join: previous ? null : after };
+  return { leave: previous ? before : null, join: after };
 }
 
 /** Tags to add and remove when a session's target changes from `previous` to `next`. */

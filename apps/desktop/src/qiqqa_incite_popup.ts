@@ -1,14 +1,22 @@
-// InCite popup modal (PopupInCiteControl) for citing from anywhere.
+// InCite popup modal (PopupInCiteControl) for citing from anywhere. On desktop the style list
+// also offers the installed CSL styles (rendered like Create Bibliography); the built-in style
+// is used in the browser build and whenever CSL rendering fails.
 
 import { type DocRecord } from './bridge';
 import { icon } from './icons';
 import { escapeHtml } from './qiqqa_widgets';
 import { formatClusterPreview } from './qiqqa_incite_state';
+import { cslStyleChoices, renderKeyClustersWithCsl, type CslStyleChoice } from './cite_csl_bridge';
+import type { DocExtraUserMeta } from './qiqqa_doc_extra';
+
+/** The popup's style for this app session: '' = the built-in style, else an installed CSL style key. */
+let sessionStyle: string | null = null;
 
 export function openPopupInCiteModal(
   docs: DocRecord[],
   cslStyle: 'apa' | 'ieee' | 'chicago' | 'nature',
-  onCite: (formatted: string, citekeys: string[]) => void
+  onCite: (formatted: string, citekeys: string[]) => void,
+  getExtra: (d: DocRecord) => DocExtraUserMeta | null = () => null
 ) {
   document.getElementById('qiqqa-popup-incite')?.remove();
   const backdrop = document.createElement('div');
@@ -19,6 +27,20 @@ export function openPopupInCiteModal(
   let selIdx = 0;
   let separateAuthor = false;
   let savedCaret: [number, number] | null = null;
+  let cslChoices: CslStyleChoice[] = [];
+  let styleKey = '';
+  let note = '';
+  void cslStyleChoices()
+    .then((r) => {
+      if (!r || !r.choices.length) return;
+      cslChoices = r.choices;
+      styleKey = sessionStyle ?? r.defaultKey;
+      if (backdrop.isConnected) renderModal();
+    })
+    .catch((e) => {
+      note = `Installed CSL styles could not be read (${e instanceof Error ? e.message : String(e)}); using ${cslStyle.toUpperCase()}.`;
+      if (backdrop.isConnected) renderModal();
+    });
 
   const closePopup = () => {
     window.removeEventListener('keydown', onEscGlobal, true);
@@ -54,9 +76,16 @@ export function openPopupInCiteModal(
           <div class="is-25b5288">
             <input id="pop-inc-input" type="text" value="${escapeHtml(query)}" placeholder="Type author, title, year, or @citekey and press Enter..." class="is-79b228f" />
             <label class="is-3707422">
-              <input type="checkbox" id="pop-inc-narr" ${separateAuthor ? 'checked' : ''} /> Author (Year)
+              <input type="checkbox" id="pop-inc-narr" ${separateAuthor ? 'checked' : ''} ${styleKey ? 'disabled title="Only the built-in style writes Author (Year)"' : ''} /> Author (Year)
             </label>
+            ${cslChoices.length
+              ? `<label class="is-3707422">Style <select id="pop-inc-style" aria-label="Citation style">
+                  <option value="" ${styleKey === '' ? 'selected' : ''}>Built-in ${escapeHtml(cslStyle.toUpperCase())}</option>
+                  ${cslChoices.map((c) => `<option value="${escapeHtml(c.key)}" ${c.key === styleKey ? 'selected' : ''}>${escapeHtml(c.title)}</option>`).join('')}
+                </select></label>`
+              : ''}
           </div>
+          ${note ? `<div class="is-775ec20" role="status">${escapeHtml(note)}</div>` : ''}
           <div class="is-73427bc">
             ${hits
               .map(
@@ -76,8 +105,22 @@ export function openPopupInCiteModal(
       </div>
     `;
 
-    const commit = (d: DocRecord | undefined) => {
+    const commit = async (d: DocRecord | undefined) => {
       if (!d) return;
+      if (styleKey) {
+        try {
+          const r = await renderKeyClustersWithCsl([[d.citekey || d.id]], docs, getExtra, styleKey, false);
+          const text = r.citations[0]?.text.trim();
+          if (text) {
+            onCite(text, [d.citekey]);
+            closePopup();
+            return;
+          }
+          note = 'The CSL style gave no citation for this paper; inserted with the built-in style.';
+        } catch (e) {
+          note = `The CSL style could not render (${e instanceof Error ? e.message : String(e)}); inserted with the built-in style.`;
+        }
+      }
       const formatted = formatClusterPreview(
         [
           {
@@ -100,6 +143,12 @@ export function openPopupInCiteModal(
     };
 
     backdrop.querySelector('#pop-inc-close')?.addEventListener('click', closePopup);
+    backdrop.querySelector<HTMLSelectElement>('#pop-inc-style')?.addEventListener('change', (e) => {
+      styleKey = (e.target as HTMLSelectElement).value;
+      sessionStyle = styleKey;
+      savedCaret = null;
+      renderModal();
+    });
     backdrop.querySelector<HTMLInputElement>('#pop-inc-narr')?.addEventListener('change', (e) => {
       separateAuthor = (e.target as HTMLInputElement).checked;
     });
@@ -127,15 +176,15 @@ export function openPopupInCiteModal(
         renderModal();
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        commit(hits[selIdx]);
+        void commit(hits[selIdx]);
       } else if (e.key === 'Escape') {
         e.preventDefault();
         closePopup();
       }
     });
-    backdrop.querySelector('#pop-inc-go')?.addEventListener('click', () => commit(hits[selIdx]));
+    backdrop.querySelector('#pop-inc-go')?.addEventListener('click', () => void commit(hits[selIdx]));
     backdrop.querySelectorAll<HTMLElement>('[data-pop-idx]').forEach((row) => {
-      row.addEventListener('click', () => commit(hits[Number(row.dataset.popIdx)]));
+      row.addEventListener('click', () => void commit(hits[Number(row.dataset.popIdx)]));
     });
   };
 

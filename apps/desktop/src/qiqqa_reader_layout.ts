@@ -12,6 +12,7 @@ import {
 } from './qiqqa_reader_stage';
 import type { ReaderSession } from './qiqqa_reader_types';
 import { html, rawHtml, setHtml } from './html_util';
+import { renderReaderRetractionBanner } from './reader_retraction_banner';
 
 export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: SidebarSectionMeta[]; accordionMap: Record<string, string> }) {
   const { container, ctx, doc, rs, extra, isEpub, hasPdfPayload, epubChapters } = rv;
@@ -214,6 +215,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
       setHtml(centerHost, html`
         <div class="is-44376d3">
           <div id="pr-subtoolbar-slot">${rawHtml(renderFloatingSubToolbarHtml(rs, isEpub, epubChapters))}</div>
+          <div id="pr-retraction-banner-slot"></div>
           <div id="pr-ocr-banner-slot"></div>
 
           <div
@@ -314,6 +316,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
           <div id="pr-search-hits-drawer" style="${rs.inPdfHits.length > 0 ? '' : 'display:none;'}height:142px;border-top:2px solid var(--q-veryverydark);background:var(--q-surface);flex-direction:column;"></div>
         </div>
       `);
+      renderReaderRetractionBanner(centerHost.querySelector<HTMLElement>('#pr-retraction-banner-slot'), doc);
     },
     sidebars: [
       {

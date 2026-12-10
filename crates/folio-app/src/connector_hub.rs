@@ -12,7 +12,7 @@
 //!   calls [`ConnectorHub::bind`] with the record it made. A PDF that arrives before that is
 //!   kept in a waiting file and attached on bind.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -40,8 +40,8 @@ pub const MAX_PROXY_RULES: usize = 20;
 const PENDING_DIR: &str = "connector_pending";
 const RAW_FORMATS: [&str; 4] = ["ris", "bibtex", "csl-json", "nbib"];
 
-/// Where the items of a session go: tags, reading stage, a note, and a collection id that
-/// the app applies once collections exist (it is passed through unchanged).
+/// Where the items of a session go: tags, reading stage, a note, and a collection the app
+/// files the saved records into.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionTarget {
@@ -204,6 +204,9 @@ pub struct ProxyRule {
     pub hosts: Vec<String>,
     #[serde(default)]
     pub learned_at_ms: i64,
+    /// The user asked the extension to offer reopening these sites through the proxy.
+    #[serde(default)]
+    pub auto_redirect: bool,
 }
 
 fn valid_host(h: &str) -> bool {
@@ -337,6 +340,12 @@ pub struct ConnectorHub {
     data_dir: PathBuf,
     sessions: HashMap<String, Session>,
     proxies: Vec<ProxyRule>,
+    /// The collection selected in the app's library (Zotero's "selected collection"): the
+    /// default target of the extension's picker and of Zotero Connector saves.
+    selected_collection: Option<String>,
+    /// Records the user marked as "not duplicates" of a record with the same title: a title
+    /// match on one of them does not make a captured item a duplicate (a DOI match still does).
+    not_duplicate_ids: HashSet<String>,
 }
 
 impl ConnectorHub {
@@ -353,7 +362,26 @@ impl ConnectorHub {
             data_dir: data_dir.to_path_buf(),
             sessions: HashMap::new(),
             proxies,
+            selected_collection: None,
+            not_duplicate_ids: HashSet::new(),
         }
+    }
+
+    /// What the app tells the connector about its library: the selected collection (`None`
+    /// for My library or a special view) and the records marked "not duplicates".
+    pub fn set_library_hints(
+        &mut self,
+        selected_collection: Option<String>,
+        not_duplicate_ids: Vec<String>,
+    ) {
+        self.selected_collection = selected_collection
+            .map(|s| s.trim().chars().take(200).collect::<String>())
+            .filter(|s| !s.is_empty());
+        self.not_duplicate_ids = not_duplicate_ids.into_iter().take(100_000).collect();
+    }
+
+    pub fn selected_collection_id(&self) -> Option<&str> {
+        self.selected_collection.as_deref()
     }
 
     pub fn session(&self, id: &str) -> Option<&Session> {
@@ -502,6 +530,7 @@ fn find_existing(
     doi: &str,
     title: &str,
     year: Option<i32>,
+    not_duplicates: &HashSet<String>,
 ) -> Option<(String, &'static str)> {
     let doi = normalize_doi(doi);
     if !doi.is_empty()
@@ -517,7 +546,8 @@ fn find_existing(
     }
     rows.iter()
         .find(|r| {
-            normalize_title(&r.2) == t
+            !not_duplicates.contains(&r.0)
+                && normalize_title(&r.2) == t
                 && match (year, r.3) {
                     (Some(a), Some(b)) => a == b,
                     _ => true,
@@ -597,9 +627,16 @@ impl ConnectorBackend for HubBackend<'_> {
         let now = now_ms();
         let mut hub = self.hub.lock().map_err(|_| poisoned())?;
         hub.expire(now);
+        let selected = hub.selected_collection.clone();
+        let not_dups = hub.not_duplicate_ids.clone();
+        let is_new = !hub.sessions.contains_key(&sid);
         let session = hub.touch(&sid, now);
         if payload["target"].is_object() {
             session.target = SessionTarget::from_json(&payload["target"]);
+        } else if is_new {
+            // A save without a target (the Zotero Connector) goes where Zotero would put it:
+            // the collection selected in the app.
+            session.target.collection_id = selected;
         }
         let target = session.target.clone();
         let page_url = payload["uri"].as_str().unwrap_or("").to_string();
@@ -668,7 +705,7 @@ impl ConnectorBackend for HubBackend<'_> {
                 };
                 let doi = item["DOI"].as_str().unwrap_or("");
                 let year = year_of(&item["date"]);
-                if let Some((doc, _)) = find_existing(rows, doi, &title, year) {
+                if let Some((doc, _)) = find_existing(rows, doi, &title, year, &not_dups) {
                     entry.status = ItemStatus::Duplicate;
                     entry.doc_id = Some(doc);
                 } else {
@@ -822,7 +859,14 @@ impl ConnectorBackend for HubBackend<'_> {
             SessionTarget::from_json(&body["target"])
         } else {
             let mut t = SessionTarget::from_json(body);
-            t.collection_id = session.target.collection_id.clone();
+            // Zotero names a target "L1" (the library) or "C<collection id>".
+            t.collection_id = match body["target"].as_str() {
+                Some(z) if z.starts_with('C') && z.len() > 1 => {
+                    Some(z[1..].chars().take(200).collect())
+                }
+                Some(z) if z.starts_with('L') => None,
+                _ => session.target.collection_id.clone(),
+            };
             t.reading_stage = session.target.reading_stage.clone();
             t
         };
@@ -846,6 +890,12 @@ impl ConnectorBackend for HubBackend<'_> {
 
     fn check_existing(&mut self, body: &Value) -> Result<Reply> {
         let items = body["items"].as_array().cloned().unwrap_or_default();
+        let not_dups = self
+            .hub
+            .lock()
+            .map_err(|_| poisoned())?
+            .not_duplicate_ids
+            .clone();
         let rows = {
             let engine = self.engine.lock().map_err(|_| poisoned())?;
             engine.store().list_identity_rows(self.library_id)?
@@ -855,7 +905,9 @@ impl ConnectorBackend for HubBackend<'_> {
             let Some(key) = item_key(item) else { continue };
             let doi = item["doi"].as_str().unwrap_or("");
             let title = item["title"].as_str().unwrap_or("");
-            if let Some((doc, how)) = find_existing(&rows, doi, title, year_of(&item["year"])) {
+            if let Some((doc, how)) =
+                find_existing(&rows, doi, title, year_of(&item["year"]), &not_dups)
+            {
                 existing.push(json!({ "key": key, "docId": doc, "match": how }));
             }
         }
@@ -901,20 +953,101 @@ impl ConnectorBackend for HubBackend<'_> {
     }
 
     fn selected_collection(&mut self) -> Result<Reply> {
-        // The Zotero Connector asks where it is saving before it uploads PDFs. Folio saves
-        // into the open library; collections are not offered here yet.
+        // The Zotero Connector asks where it is saving before it uploads anything: the
+        // collection selected in the app, else the library.
+        let selected = self
+            .hub
+            .lock()
+            .map_err(|_| poisoned())?
+            .selected_collection
+            .clone();
+        let list = self.live_collections()?;
+        let current = selected.and_then(|id| list.iter().find(|c| c.0 == id).cloned());
+        let mut targets = vec![
+            json!({ "id": "L1", "name": "Folio Studio library", "level": 0, "filesEditable": true }),
+        ];
+        for (id, name, _, level) in &list {
+            targets.push(json!({ "id": format!("C{id}"), "name": name, "level": level + 1, "filesEditable": true }));
+        }
         Ok(Reply::ok(json!({
             "libraryID": 1,
             "libraryName": "Folio Studio",
             "libraryEditable": true,
             "filesEditable": true,
             "editable": true,
-            "id": null,
-            "name": "Folio Studio library",
-            "targets": [{ "id": "L1", "name": "Folio Studio library", "level": 0, "filesEditable": true }],
+            "id": current.as_ref().map(|c| c.0.clone()),
+            "name": current.as_ref().map(|c| c.1.clone()).unwrap_or_else(|| "Folio Studio library".into()),
+            "targets": targets,
             "tags": {},
         })))
     }
+
+    fn collections(&mut self) -> Result<Reply> {
+        let selected = self
+            .hub
+            .lock()
+            .map_err(|_| poisoned())?
+            .selected_collection
+            .clone();
+        let list = self.live_collections()?;
+        let selected = selected.filter(|id| list.iter().any(|c| &c.0 == id));
+        let collections: Vec<Value> = list
+            .into_iter()
+            .map(|(id, name, parent, level)| json!({ "id": id, "name": name, "parentId": parent, "level": level }))
+            .collect();
+        Ok(Reply::ok(
+            json!({ "collections": collections, "selectedId": selected }),
+        ))
+    }
+}
+
+impl HubBackend<'_> {
+    /// Collections not in the trash, in tree order: (id, name, parent id, depth).
+    fn live_collections(&self) -> Result<Vec<CollectionRow>> {
+        let all = {
+            let engine = self.engine.lock().map_err(|_| poisoned())?;
+            engine.store().list_collections(self.library_id)?
+        };
+        Ok(collection_tree(&all))
+    }
+}
+
+/// (id, name, parent id, depth) of a collection in the connector's list.
+pub type CollectionRow = (String, String, Option<String>, usize);
+
+/// Live collections in tree order (siblings by sort order, then name), each with its depth.
+/// A collection under a trashed or missing parent is left out, as in the app's tree.
+pub fn collection_tree(
+    all: &[folio_model::Collection],
+) -> Vec<(String, String, Option<String>, usize)> {
+    let live: Vec<&folio_model::Collection> =
+        all.iter().filter(|c| c.deleted_hlc.is_none()).collect();
+    let mut out = Vec::new();
+    fn walk(
+        live: &[&folio_model::Collection],
+        parent: Option<&str>,
+        depth: usize,
+        out: &mut Vec<CollectionRow>,
+    ) {
+        if depth > 32 {
+            return;
+        }
+        let mut kids: Vec<&&folio_model::Collection> = live
+            .iter()
+            .filter(|c| c.parent_id.as_deref() == parent)
+            .collect();
+        kids.sort_by(|a, b| {
+            a.sort_order
+                .cmp(&b.sort_order)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        for c in kids {
+            out.push((c.id.clone(), c.name.clone(), c.parent_id.clone(), depth));
+            walk(live, Some(&c.id), depth + 1, out);
+        }
+    }
+    walk(&live, None, 0, &mut out);
+    out
 }
 
 #[cfg(test)]

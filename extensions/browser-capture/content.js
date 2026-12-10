@@ -187,14 +187,31 @@
   report();
 
   // Library proxies: only when the user turned learning on in the extension.
-  chrome.storage.local.get(['folioLearnProxies', 'folioProxies']).then((s) => {
-    if (!s.folioLearnProxies) return;
-    const known = (s.folioProxies || []).map((r) => r.proxyHost);
-    const cand = FC.detectProxy(location.href, known);
-    if (cand) chrome.runtime.sendMessage({ type: 'FOLIO_PROXY_SEEN', rule: cand }).catch(() => {
+  const seen = (rule) =>
+    chrome.runtime.sendMessage({ type: 'FOLIO_PROXY_SEEN', rule }).catch(() => {
       // Not critical: the proxy is seen again on the next page through it.
     });
-  }, () => {
-    // Storage unavailable in this frame: nothing to learn here.
+  chrome.storage.local.get(['folioLearnProxies', 'folioProxies', 'folioProxyHeaderChecked', 'folioProxyOnCampus', 'folioProxyReopened']).then(async (s) => {
+    const rules = s.folioProxies || [];
+    // A page on a site the user reached through a proxy that offers reopening: mark the button.
+    const offer = window.top === window && FC.proxyOffer(location.href, rules, { onCampus: !!s.folioProxyOnCampus, reopened: s.folioProxyReopened || {} });
+    if (offer && !offer.bounced) chrome.runtime.sendMessage({ type: 'FOLIO_PROXY_OFFER', proxyHost: offer.rule.proxyHost }).catch(() => {
+      // The service worker is starting: the popup still shows the offer.
+    });
+    if (!s.folioLearnProxies) return;
+    const known = rules.map((r) => r.proxyHost);
+    const cand = FC.detectProxy(location.href, known);
+    if (cand) return seen(cand);
+    // An EZproxy host without a "proxy" label: ask this same site once whether its Server
+    // header names EZproxy (a same-origin request, so no extra permission is needed).
+    const hc = window.top === window && FC.hyphenProxyCandidate(location.hostname, known);
+    const checked = Array.isArray(s.folioProxyHeaderChecked) ? s.folioProxyHeaderChecked : [];
+    if (!hc || checked.includes(location.hostname)) return;
+    await chrome.storage.local.set({ folioProxyHeaderChecked: [location.hostname, ...checked].slice(0, 200) });
+    const resp = await fetch(location.href, { method: 'HEAD', credentials: 'include', redirect: 'manual' });
+    const rule = FC.ezproxyFromHeader(hc, resp.headers.get('server'));
+    if (rule) seen(rule);
+  }).catch(() => {
+    // Storage or the header check failed in this frame: nothing to learn here.
   });
 })();
