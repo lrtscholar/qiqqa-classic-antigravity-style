@@ -6,15 +6,13 @@
 // The desktop connector files items and moves them on retarget before confirming the request.
 
 import { setToast, state } from './app_state';
-import { desktopStep, isTauriRuntime, listenDesktopEvent, mapNativeDocToRecord, type DocRecord, type NativeBootstrapPayload, type NativeDocDetailPayload } from './bridge';
+import { desktopStep, isTauriRuntime, listenDesktopEvent, mapNativeDocToRecord, type DocRecord, type NativeDocDetailPayload } from './bridge';
 import { shell } from './app_shell';
-import { importParsedRecords } from './library_import';
+import { importCapturedReference } from './library_import';
 import { normalizeProxyRules } from './connector_proxies';
-import { MARK_NOT_DUPLICATE, notDuplicateIds } from './library_marks';
 import {
   commentsWithNote,
   describeReceived,
-  findExistingDoc,
   normalizeTarget,
   recordFromCapturedItem,
   tagDiff,
@@ -82,29 +80,15 @@ async function receiveItems(ev: ConnectorItemsEvent): Promise<void> {
   const target = normalizeTarget(ev.target);
   const bindings: ConnectorBinding[] = [];
   const made: string[] = [];
-  const context = await rawImportContext(ev.libraryId);
   for (const item of ev.items ?? []) {
-    if (!context) {
-      bindings.push({ key: item.key, status: 'failed', message: 'Folio could not read the library chosen for this save.' });
+    const record = recordFromCapturedItem(item);
+    if (!record) {
+      bindings.push({ key: item.key, status: 'failed', message: 'Folio Studio could not read the ' + item.format.toUpperCase() + ' record.' });
       continue;
     }
-    const rec = recordFromCapturedItem(item);
-    if (!rec) {
-      bindings.push({ key: item.key, status: 'failed', message: `Folio Studio could not read the ${item.format.toUpperCase()} record.` });
-      continue;
-    }
-    const dup = findExistingDoc(context.documents, rec, context.notDuplicateIds);
-    if (dup) {
-      bindings.push({ key: item.key, docId: dup.id, status: 'duplicate' });
-      continue;
-    }
-    const res = await importParsedRecords([rec], context);
-    if (res.added && res.lastId) {
-      made.push(res.lastId);
-      bindings.push({ key: item.key, docId: res.lastId, status: 'saved' });
-    } else {
-      bindings.push({ key: item.key, status: 'failed', message: 'Folio Studio could not save the record.' });
-    }
+    const result = await importCapturedReference(ev.sessionId, item.key, record);
+    if (result.status === 'saved') made.push(result.docId);
+    bindings.push({ key: item.key, ...result });
   }
   const bound = await desktopStep<{ target?: ConnectorTarget }>('connector_bind_items', { sessionId: ev.sessionId, bindings }, 'finish the browser save', setToast);
   if (!bound.ok) return;
@@ -114,30 +98,6 @@ async function receiveItems(ev: ConnectorItemsEvent): Promise<void> {
   setToast(describeReceived(made.length, dups, failed));
   if (made.length && ev.libraryId === state.activeLibraryId) state.selectedDocId = made[made.length - 1];
   hydrateSoon();
-}
-
-let visibleLibraryId: string | undefined;
-
-/** Records which library supplied the displayed documents after native hydration. */
-export function setConnectorVisibleLibrary(libraryId: string): void {
-  visibleLibraryId = libraryId;
-}
-
-async function rawImportContext(libraryId: string) {
-  if (libraryId === state.activeLibraryId && libraryId === visibleLibraryId) {
-    return { libraryId, documents: [...state.docs], notDuplicateIds: notDuplicateIds() };
-  }
-  const boot = await desktopStep<NativeBootstrapPayload>('bootstrap_library_state', { libraryId }, 'read the browser save’s library', setToast);
-  if (!boot.ok || boot.value.active_library_id !== libraryId) return null;
-  const model = await desktopStep<{ marks?: [string, string][] }>('get_library_model_state', { libraryId }, 'read the library marks', setToast);
-  if (!model.ok) return null;
-  return {
-    libraryId,
-    documents: boot.value.documents.map(({ document, tags }) => mapNativeDocToRecord(document, tags)),
-    notDuplicateIds: new Set((model.value.marks ?? [])
-      .filter(([mark]) => mark === MARK_NOT_DUPLICATE)
-      .flatMap(([, pair]) => pair.split('|'))),
-  };
 }
 
 /** Listens for the connector's events (desktop app only). */

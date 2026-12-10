@@ -399,3 +399,229 @@ fn a_saved_record_reports_a_filing_failure_and_retrying_the_same_target_repairs_
         2
     );
 }
+
+#[test]
+fn raw_references_match_older_papers_in_the_pinned_inactive_library() {
+    use folio_model::{DocKind, Document};
+    let env = env();
+    let (library, collection, old_doi, old_author) = {
+        let mut engine = env.engine.lock().unwrap();
+        let library = engine.create_library("Pinned library", "").unwrap().id;
+        let collection = engine
+            .create_collection(&library, None, "Target")
+            .unwrap()
+            .id;
+        let mut old_doi = Document::new_minimal(&library, DocKind::Vanilla, "Older work");
+        old_doi.doi = Some("https://doi.org/10.2307/2393553".into());
+        old_doi.added_at_ms = 1;
+        engine.store().upsert_document(&old_doi).unwrap();
+        let mut old_author =
+            Document::new_minimal(&library, DocKind::Vanilla, "Décision & practice");
+        old_author.authors_display = "Dvořák, Anna".into();
+        old_author.year = Some(2002);
+        old_author.added_at_ms = 2;
+        engine.store().upsert_document(&old_author).unwrap();
+        for index in 0..500 {
+            let mut recent =
+                Document::new_minimal(&library, DocKind::Vanilla, format!("Recent work {index}"));
+            recent.added_at_ms = 10 + index;
+            engine.store().upsert_document(&recent).unwrap();
+        }
+        let mut other = Document::new_minimal(&env.lib, DocKind::Vanilla, "Active library copy");
+        other.doi = old_doi.doi.clone();
+        engine.store().upsert_document(&other).unwrap();
+        let rows = engine
+            .bootstrap_library_state(Some(&library))
+            .unwrap()
+            .documents;
+        assert_eq!(rows.len(), 500);
+        assert!(
+            !rows
+                .iter()
+                .any(|row| row.document.id == old_doi.id || row.document.id == old_author.id)
+        );
+        (library, collection, old_doi.id, old_author.id)
+    };
+    env.hub.lock().unwrap().set_active_library(library.clone());
+    assert_eq!(
+        post_json(
+            &env,
+            "/connector/reserveSession",
+            json!({
+                "sessionID": "raw-target", "target": {"collectionId": collection}
+            })
+        )
+        .0,
+        200
+    );
+    let keys = [
+        "doi",
+        "author",
+        "different",
+        "interleaved",
+        "marked",
+        "marked-doi",
+    ];
+    let items: Vec<_> = keys.into_iter().map(|key| json!({
+        "key": key, "title": key, "raw": {"format": "ris", "text": "TY  - JOUR\nTI  - Work\nER  - \n"}
+    })).collect();
+    let (status, _, events) = post_json(
+        &env,
+        "/connector/saveItems",
+        json!({
+            "sessionID": "raw-target", "reservedSession": true, "items": items
+        }),
+    );
+    assert_eq!(status, 201);
+    assert_eq!(events[0].payload["libraryId"], library);
+    env.hub.lock().unwrap().set_active_library(env.lib.clone());
+
+    // A structured request can create a record while a raw item is still waiting to be parsed.
+    let (status, structured, _) = post_json(
+        &env,
+        "/connector/saveItems",
+        json!({
+            "sessionID": "raw-target", "reservedSession": true,
+            "items": [{"key": "structured", "title": "The structured copy", "DOI": "10.1000/structured-test"}]
+        }),
+    );
+    assert_eq!(status, 201);
+    let structured_doc = structured["items"][0]["docId"].as_str().unwrap();
+
+    let raw = |title, author, doi| -> RawCaptureReference {
+        serde_json::from_value(json!({
+            "title": title, "authors": [author], "year": 2002, "venue": "Journal of Practice",
+            "doi": doi, "abstractText": "The source abstract.", "citekey": "practice2002",
+            "csl": {"type": "article-journal", "title": title, "URL": "https://example.org/paper"},
+            "keywords": ["practice"], "tags": ["imported", "practice"]
+        }))
+        .unwrap()
+    };
+    let mut hub = env.hub.lock().unwrap();
+    let mut engine = env.engine.lock().unwrap();
+    let matches = [
+        (
+            "doi",
+            raw("A different display title", "Someone", "10.2307/2393553"),
+            Some(old_doi.clone()),
+        ),
+        (
+            "author",
+            raw("Decision practice", "Anna Dvorak", ""),
+            Some(old_author.clone()),
+        ),
+        (
+            "different",
+            raw("Decision practice", "Harold de Vries", ""),
+            None,
+        ),
+        (
+            "interleaved",
+            raw("The structured copy", "Someone", "10.1000/structured-test"),
+            Some(structured_doc.to_string()),
+        ),
+    ];
+    let mut bindings = Vec::new();
+    let mut created = None;
+    for (key, reference, expected) in matches {
+        let saved = hub
+            .save_raw_reference(&mut engine, "raw-target", key, reference)
+            .unwrap();
+        let status = if let Some(id) = expected {
+            assert_eq!(saved.status, ItemStatus::Duplicate);
+            assert_eq!(saved.doc_id, id);
+            "duplicate"
+        } else {
+            assert_eq!(saved.status, ItemStatus::Saved);
+            created = Some(saved.doc_id.clone());
+            "saved"
+        };
+        bindings.push(Binding {
+            key: key.into(),
+            doc_id: Some(saved.doc_id),
+            status: status.into(),
+            message: None,
+        });
+    }
+    hub.bind(&mut engine, "raw-target", &bindings).unwrap();
+    let saved = engine
+        .store()
+        .get_document(created.as_deref().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.library_id, library);
+    assert_eq!(saved.citekey.as_deref(), Some("practice2002"));
+    assert_eq!(saved.venue, "Journal of Practice");
+    assert_eq!(saved.abstract_text, "The source abstract.");
+    assert_eq!(saved.csl_json["URL"], "https://example.org/paper");
+    assert!(saved.bibtex_raw.contains("practice2002"));
+    assert!(
+        engine
+            .store()
+            .list_document_tags(&saved.id)
+            .unwrap()
+            .iter()
+            .any(|(name, _, _)| name == "practice")
+    );
+
+    let mut memberships = engine
+        .store()
+        .list_collection_memberships(&library)
+        .unwrap();
+    memberships.sort();
+    let mut expected = vec![
+        (collection.clone(), saved.id),
+        (collection, structured_doc.to_string()),
+    ];
+    expected.sort();
+    assert_eq!(memberships, expected, "only newly saved records are filed");
+    assert!(
+        engine
+            .store()
+            .list_collection_memberships(&env.lib)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        engine.store().list_identity_rows(&library).unwrap().len(),
+        504
+    );
+    assert_eq!(
+        engine.store().list_identity_rows(&env.lib).unwrap().len(),
+        1
+    );
+    engine
+        .set_library_marks(
+            &library,
+            folio_model::LIBRARY_MARK_NOT_DUPLICATE,
+            &[format!("{old_doi}|{old_author}")],
+            true,
+        )
+        .unwrap();
+    let marked = hub
+        .save_raw_reference(
+            &mut engine,
+            "raw-target",
+            "marked",
+            raw("Decision practice", "Anna Dvorak", ""),
+        )
+        .unwrap();
+    assert_eq!(
+        marked.status,
+        ItemStatus::Saved,
+        "the pinned library's not-duplicate mark stops the fallback"
+    );
+    let marked_doi = hub
+        .save_raw_reference(
+            &mut engine,
+            "raw-target",
+            "marked-doi",
+            raw("A different title", "Other", "10.2307/2393553"),
+        )
+        .unwrap();
+    assert_eq!(marked_doi.status, ItemStatus::Duplicate);
+    assert_eq!(
+        marked_doi.doc_id, old_doi,
+        "a matching DOI remains authoritative"
+    );
+}

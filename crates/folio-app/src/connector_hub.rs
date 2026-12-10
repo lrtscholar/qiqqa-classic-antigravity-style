@@ -539,13 +539,8 @@ fn find_existing(
     year: Option<i32>,
     not_duplicates: &HashSet<String>,
 ) -> Option<(String, &'static str)> {
-    let doi = normalize_doi(doi);
-    if !doi.is_empty()
-        && let Some(r) = rows
-            .iter()
-            .find(|r| r.1.as_deref().map(normalize_doi).as_deref() == Some(doi.as_str()))
-    {
-        return Some((r.0.clone(), "doi"));
+    if let Some(id) = find_existing_doi(rows, &normalize_doi(doi)) {
+        return Some((id.to_owned(), "doi"));
     }
     let t = normalize_title(title);
     if t.len() < 8 {
@@ -561,6 +556,16 @@ fn find_existing(
                 }
         })
         .map(|r| (r.0.clone(), "title"))
+}
+
+/// Returns a live match for an already normalized DOI from the library's identity rows.
+fn find_existing_doi<'a>(rows: &'a [IdentityRow], doi: &str) -> Option<&'a str> {
+    if doi.is_empty() {
+        return None;
+    }
+    rows.iter()
+        .find(|r| r.1.as_deref().map(normalize_doi).as_deref() == Some(doi))
+        .map(|r| r.0.as_str())
 }
 
 fn year_of(v: &Value) -> Option<i32> {
@@ -986,6 +991,10 @@ pub use proxies::ProxyRule;
 mod collections;
 pub use collections::{CollectionRow, collection_tree};
 use collections::{library_not_duplicates, no_capture_collection, validate_capture_collection};
+
+#[path = "connector_raw.rs"]
+mod raw;
+pub use raw::{RawCaptureOutcome, RawCaptureReference};
 
 #[cfg(test)]
 #[path = "connector_hub_tests.rs"]

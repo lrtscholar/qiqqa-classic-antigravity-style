@@ -61,6 +61,20 @@ pub(crate) fn capture_browser_json(
         .map_err(|e| e.to_string())
 }
 
+/// Atomically checks the pending item's pinned library and saves any new reference.
+#[tauri::command]
+pub(crate) fn connector_save_raw_reference(
+    state: State<'_, AppState>,
+    session_id: String,
+    key: String,
+    reference: folio_app::connector_hub::RawCaptureReference,
+) -> Result<folio_app::connector_hub::RawCaptureOutcome, String> {
+    let mut hub = state.connector_hub.lock().map_err(|e| e.to_string())?;
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    hub.save_raw_reference(&mut engine, &session_id, &key, reference)
+        .map_err(|e| e.to_string())
+}
+
 /// Records the library records the app made from raw items of a browser save session
 /// (`folio://connector-items`), attaching any PDF that was waiting for them. Returns the
 /// session's progress.

@@ -356,6 +356,33 @@ impl StudioStore {
         Ok(out)
     }
 
+    /// The current library's live records in the candidate year, for strict reference matching.
+    pub fn list_reference_authors_in_year(
+        &self,
+        library_id: &str,
+        year: i32,
+    ) -> Result<Vec<(String, String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, title, authors_display FROM documents
+             WHERE library_id = ?1 AND year = ?2 AND deleted_hlc IS NULL
+             ORDER BY id DESC",
+        )?;
+        let rows = stmt.query_map(params![library_id, year], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Citekeys of every live record, used to preserve imported keys without collisions.
+    pub fn list_reference_citekeys(&self, library_id: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT citekey FROM documents
+             WHERE library_id = ?1 AND citekey IS NOT NULL AND deleted_hlc IS NULL",
+        )?;
+        let rows = stmt.query_map([library_id], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// Keyset-paginated library query optimized for 100,000+ virtualized desktop rows.
     pub fn query_documents_keyset(&self, q: &LibraryQuery) -> Result<KeysetPage> {
         let limit = q.limit.clamp(1, 500) as i64;
