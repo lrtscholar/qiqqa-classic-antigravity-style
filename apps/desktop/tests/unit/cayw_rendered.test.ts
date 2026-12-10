@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type { DocRecord } from '../../src/bridge.ts';
 import {
   CAYW_FORMATS,
+  caywCurlExamples,
   caywRenderPlan,
   docsForPicks,
   formatCayw,
@@ -53,5 +54,10 @@ test('pull URLs for a collection, a tag or the library; the token only on reques
   const curl = pullCurlCommand({ kind: 'collection', id: 'c1', subcollections: false }, 'bibtex', 'thesis.bib');
   assert.equal(curl, 'curl -sf -H "X-Folio-Token: $FOLIO_TOKEN" "http://127.0.0.1:23119/folio/export?format=bibtex&collection=c1" -o thesis.bib');
   assert.ok(!curl.includes('token='));
+  const pinned = pullExportUrl({ kind: 'collection', id: 'chapter 2', subcollections: true }, 'csljson', 'tok', 'vault:A');
+  assert.equal(pinned, 'http://127.0.0.1:23119/folio/export?format=csljson&library=vault%3AA&collection=chapter+2&subcollections=1&token=tok');
+  assert.match(pullCurlCommand({ kind: 'library' }, 'bibtex', 'refs.bib', 'vault:A'), /library=vault%3AA/);
+  assert.ok(caywCurlExamples('tok', 'vault:A').filter((line) => line.includes('/folio/export')).every((line) => line.includes('library=vault%3AA')));
+  assert.equal(new URL(pullExportUrl({ kind: 'library' }, 'bibtex', null, 'sample')).searchParams.get('library'), 'sample');
   assert.ok(pullCurlCommand({ kind: 'library' }, 'bibtex', "my file's.bib").endsWith("-o 'my files.bib'"));
 });

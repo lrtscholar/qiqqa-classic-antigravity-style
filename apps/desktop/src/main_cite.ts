@@ -24,9 +24,9 @@ import { exportDocs, type DocWithExtra } from './csl_items_core';
 import { EXPORT_FORMATS, parseQuickCopy, type ExportFormatId } from './csl_style_core';
 import { loadCitePrefs, loadCslLibrary } from './csl_style_store';
 import { clipboardHtml, renderCitations, type RenderedPiece } from './csl_render';
-import { scheduleAutoExportsOnChange, setAutoExportSource, loadAutoExports, readNativeCitationExportSource, type CitationExportSource } from './auto_export';
+import { citationSourceFromCollections, loadAutoExports, readConnectorCitationSource, scheduleAutoExportsOnChange, setAutoExportSource, type CitationExportSource } from './auto_export';
 import { exportsForChange, findCollectionByRef, textHash, type AutoExportLibrary, type AutoExportScope } from './auto_export_core';
-import { buildCollectionTree, collectionIdsOfDoc, docIdsInCollection, listCollections, localLibraryModelReady, onLibraryModelChange } from './library_collections';
+import { buildCollectionTree, docIdsInCollection, listCollections, localLibraryModelReady, onLibraryModelChange } from './library_collections';
 import { CAYW_PICKER_MS, caywOutcome, docsForPicks, formatCayw, isRenderedCayw, type CaywFormat, type CaywPick } from './cayw_core';
 import { describeDesktopError } from './desktop_step';
 import { advancedContext, advancedPredicate } from './adv_search_ui';
@@ -39,11 +39,13 @@ const exportExtra = (doc: DocRecord) => getDocExtra(doc, null);
 const withExportExtra = (docs: DocRecord[]): DocWithExtra[] => docs.map((doc) => ({ doc, extra: exportExtra(doc) }));
 
 /** The library's checked papers, else the selected one. */
-function selectedPapers(): DocRecord[] {
+function selectedPaperIds(): Set<string> {
   const checked = new Set(state.libFilters.checkedDocIds);
-  if (checked.size) return state.docs.filter((d) => checked.has(d.id));
-  const one = state.docs.find((d) => d.id === state.selectedDocId);
-  return one ? [one] : [];
+  return checked.size ? checked : new Set([state.selectedDocId]);
+}
+
+function selectedPapers(docs = state.docs, ids = selectedPaperIds()): DocRecord[] {
+  return docs.filter((doc) => ids.has(doc.id));
 }
 
 /** Papers a smart collection shows (same rules as clicking it in the library). */
@@ -85,13 +87,22 @@ function citationExportLibrary(): AutoExportLibrary | null {
   };
 }
 
+function captureLocalCitationSource(library: string): CitationExportSource | null {
+  if (citationExportLibrary()?.id !== library) return null;
+  const collections = listCollections();
+  const memberships = collections.flatMap(({ id }) => [...docIdsInCollection(id)].map((docId): [string, string] => [id, docId]));
+  const docs = state.docs.map((doc) => ({
+    ...doc,
+    tags: [...doc.tags],
+    auto_tags: [...doc.auto_tags],
+    csl: doc.csl && structuredClone(doc.csl),
+  }));
+  return citationSourceFromCollections(docs, collections, memberships);
+}
+
 async function readCitationExportSource(library: AutoExportLibrary): Promise<CitationExportSource> {
   if (citationExportLibrary()?.id !== library.id) throw new Error('The export library changed or is still loading.');
-  const load = state.citationLibraryLoad;
-  if (!isTauriRuntime() || !load?.native) {
-    return { docs: state.docs, collections: listCollections(), collectionDocs: docIdsInCollection, collectionIds: collectionIdsOfDoc };
-  }
-  const snapshot = await readNativeCitationExportSource(load.libraryId);
+  const snapshot = await readConnectorCitationSource(library.id, captureLocalCitationSource);
   if (citationExportLibrary()?.id !== library.id) throw new Error('The export library changed while its records were loading.');
   return snapshot;
 }
@@ -267,7 +278,7 @@ function installDragProvider(): void {
 interface CiteRequestEvent {
   id: number;
   request:
-    | { kind: 'export'; format: ExportFormatId; collection: string | null; subcollections?: boolean; tag: string | null }
+    | { kind: 'export'; format: ExportFormatId; library?: string | null; collection: string | null; subcollections?: boolean; tag: string | null }
     | { kind: 'cayw'; format: CaywFormat; brackets: boolean; command: string | null; clipboard: boolean; selected?: boolean; style?: string | null; html?: boolean };
 }
 
@@ -315,12 +326,14 @@ async function handleCiteRequest(ev: CiteRequestEvent): Promise<void> {
   const req = ev.request;
   if (req.kind === 'export') {
     const library = citationExportLibrary();
-    if (!library) {
+    if (!req.library && !library) {
       await reply(ev.id, 503, 'The active library is still loading. Try the export again.');
       return;
     }
     try {
-      const input = await readCitationExportSource(library);
+      const input = req.library
+        ? await readConnectorCitationSource(req.library, captureLocalCitationSource)
+        : await readCitationExportSource(library!);
       const scope = exportScopeFor(input, req.collection, req.tag, req.subcollections === true);
       if ('error' in scope) {
         await reply(ev.id, 404, scope.error);
@@ -334,25 +347,41 @@ async function handleCiteRequest(ev: CiteRequestEvent): Promise<void> {
     }
     return;
   }
-  // The answer for a set of picks: the citation syntax, or a rendered citation, bibliography or
-  // CSL-JSON (formatted by the CSL engine from the library records).
-  const answerFor = async (picks: CaywPick[]): Promise<CaywAnswer> => {
+  // Capture identity and selection at request arrival, before this picker waits its turn.
+  const library = citationExportLibrary();
+  if (!library) {
+    await reply(ev.id, 503, 'The active library is still loading. Try the citation again.');
+    return;
+  }
+  const readDocs = async (): Promise<DocRecord[] | null> => {
+    try {
+      return (await readConnectorCitationSource(library.id, captureLocalCitationSource)).docs;
+    } catch (e) {
+      await reply(ev.id, 503, `Could not read the citation library: ${describeDesktopError(e)}`);
+      return null;
+    }
+  };
+  // Render from the picker or selection's copy of the library records.
+  const answerFor = async (docs: DocRecord[], picks: CaywPick[]): Promise<CaywAnswer> => {
     if (!isRenderedCayw(req.format)) return { status: 200, body: formatCayw(picks, req.format, { brackets: req.brackets, command: req.command ?? undefined }), contentType: 'text/plain; charset=utf-8' };
     if (picks.length === 0) return { status: 200, body: '', contentType: 'text/plain; charset=utf-8' };
     try {
-      return await renderedCaywAnswer(withExtra(docsForPicks(state.docs, picks)), picks, req.format, { style: req.style, html: req.html });
+      return await renderedCaywAnswer(withExportExtra(docsForPicks(docs, picks)), picks, req.format, { style: req.style, html: req.html });
     } catch (e) {
       return { status: 500, body: `Could not format the citation: ${describeDesktopError(e)}`, contentType: 'text/plain; charset=utf-8' };
     }
   };
   if (req.selected) {
     // selected=1: the papers checked or selected in the library, without a picker.
-    const docs = selectedPapers();
+    const pickedIds = selectedPaperIds();
+    const records = await readDocs();
+    if (!records) return;
+    const docs = selectedPapers(records, pickedIds);
     if (docs.length === 0) {
       await reply(ev.id, 404, 'No papers are selected in the Folio Studio library');
       return;
     }
-    const ans = await answerFor(docs.map(caywPickFor));
+    const ans = await answerFor(docs, docs.map(caywPickFor));
     const delivered = await reply(ev.id, ans.status, ans.body, ans.contentType);
     if (ans.status === 200 && req.clipboard) {
       const r = await copyText(ans.body);
@@ -364,6 +393,8 @@ async function handleCiteRequest(ev: CiteRequestEvent): Promise<void> {
   // One picker at a time; later requests wait their turn. Each picker's time limit starts when
   // it is shown (the desktop is told so), and the picker closes before the editor gives up.
   caywChain = caywChain.then(async () => {
+    const docs = await readDocs();
+    if (!docs) return;
     if (!(await markShown(ev.id))) {
       setToast('An editor asked for a citation, but stopped waiting before the picker could open.');
       return;
@@ -382,20 +413,21 @@ async function handleCiteRequest(ev: CiteRequestEvent): Promise<void> {
         resolve();
       };
       openCaywPicker({
-        docs: state.docs,
+        docs,
+        libraryTitle: library.title,
         format: req.format,
         options: { brackets: req.brackets, command: req.command ?? undefined },
         expiresInMs: CAYW_PICKER_MS,
         onExpired: (_text, picks) => {
           void (async () => {
             await reply(ev.id, 504, 'No citation was picked in time');
-            const ans = await answerFor(picks);
+            const ans = await answerFor(docs, picks);
             await settle(ans.status === 200 ? ans.body : '', false, 'expired');
           })();
         },
         onDone: (picks) => {
           void (async () => {
-            const ans = await answerFor(picks ?? []);
+            const ans = await answerFor(docs, picks ?? []);
             const delivered = await reply(ev.id, ans.status, ans.body, ans.contentType);
             if (ans.status !== 200) setToast(ans.body);
             await settle(ans.status === 200 ? ans.body : '', delivered, 'done');

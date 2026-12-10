@@ -341,23 +341,26 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
               </div>
               <pre class="cite-mono cite-scroll" id="cs-pull-url">${(() => {
                 const sc = pullScope();
-                return sc ? pullExportUrl(sc, pull.format) : '';
+                return sc && exportLibrary ? pullExportUrl(sc, pull.format, null, exportLibrary.id) : '';
               })()}</pre>
               <div class="cite-actions">
-                <button class="aug-small-btn" id="cs-pull-copy">Copy pull URL</button>
-                <button class="aug-small-btn" id="cs-pull-curl">Copy curl command</button>
-                <button class="aug-small-btn" id="cs-pull-token" ${api ? '' : 'disabled'}>Copy URL with token</button>
+                <button class="aug-small-btn" id="cs-pull-copy" ${exportLibrary ? '' : 'disabled'}>Copy pull URL</button>
+                <button class="aug-small-btn" id="cs-pull-curl" ${exportLibrary ? '' : 'disabled'}>Copy curl command</button>
+                <button class="aug-small-btn" id="cs-pull-token" ${api && exportLibrary ? '' : 'disabled'}>Copy URL with token</button>
               </div>
+              <p class="cite-note">${exportLibrary?.id === 'sample'
+                ? 'This URL works while the sample library is open.'
+                : exportLibrary ? `This URL is for “${exportLibrary.title}”. Older URLs without a library parameter follow the open library.` : 'Wait for the library to load before copying a pull URL.'}</p>
               <p class="cite-warn">
-                The token lets anyone who has it read your whole library while Folio runs. Keep it out of files you commit to git or
+                The token lets anyone who has it read your libraries while Folio runs. Keep it out of files you commit to git or
                 share (Overleaf projects, Makefiles, <code>\\addbibresource[location=remote]</code> lines, editor settings): send it as the
                 <code>X-Folio-Token</code> header from an environment variable, as the curl command does with <code>$FOLIO_TOKEN</code>.
                 Use the URL with the token only in files that stay on this computer.
               </p>
-              ${showToken && api
-                ? html`<pre class="cite-mono cite-scroll">${caywCurlExamples(api.token).join('\n')}</pre>
+              ${showToken && api && exportLibrary
+                ? html`<pre class="cite-mono cite-scroll">${caywCurlExamples(api.token, exportLibrary.id).join('\n')}</pre>
                     <button class="aug-small-btn" id="cs-copy-curl">Copy examples</button>`
-                : html`<button class="aug-small-btn" id="cs-show-curl" ${api ? '' : 'disabled'}>Show examples with my token</button>`}`
+                : html`<button class="aug-small-btn" id="cs-show-curl" ${api && exportLibrary ? '' : 'disabled'}>Show examples with my token</button>`}`
           : html`<p class="cite-note">The local connector runs in the desktop app.</p>`}
         <div class="cite-actions">
           <button class="aug-small-btn" id="cs-scan">Scan a manuscript (.aux, .tex or Markdown) for citations…</button>
@@ -373,7 +376,7 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
         <div class="cite-actions"><button class="aug-small-btn" id="cs-abbrev-save">Save list (${abbrev.entries.length} journals)</button></div>
       `
     );
-    wire();
+    wire(exportLibrary);
   };
 
   const savePrefs = (next: CitePrefs, msg?: string) => {
@@ -381,7 +384,7 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
     if (saveCitePrefs(prefs) && msg) say(msg);
   };
 
-  const wire = () => {
+  const wire = (exportLibrary: ReturnType<typeof currentAutoExportLibrary>) => {
     const q = <T extends Element>(sel: string) => host.querySelector<T>(sel);
     host.querySelectorAll<HTMLButtonElement>('[data-cs-default]').forEach((b) =>
       b.addEventListener('click', () => {
@@ -526,7 +529,10 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
       showToken = true;
       paint();
     });
-    q('#cs-copy-curl')?.addEventListener('click', () => void copyTextReporting(caywCurlExamples(api?.token ?? '').join('\n'), 'Copied the examples.', say));
+    q('#cs-copy-curl')?.addEventListener('click', () => {
+      if (!exportLibrary || currentAutoExportLibrary()?.id !== exportLibrary.id) return say('Wait for the library to finish loading.');
+      void copyTextReporting(caywCurlExamples(api?.token ?? '', exportLibrary.id).join('\n'), 'Copied the examples.', say);
+    });
     q<HTMLInputElement>('#cs-api-on')?.addEventListener('change', (e) => {
       const on = (e.currentTarget as HTMLInputElement).checked;
       void ctx.setApiEnabled(on).then((next) => {
@@ -545,21 +551,22 @@ export function renderCiteSettings(host: HTMLElement, ctx: CiteSettingsCtx): voi
       pull = { ...pull, format: (e.currentTarget as HTMLSelectElement).value as ExportFormatId };
       paint();
     });
-    const withPullScope = (run: (sc: PullScope) => void) => {
+    const withPullScope = (run: (sc: PullScope, library: string) => void) => {
       const sc = pullScope();
-      if (sc) run(sc);
-      else say('Choose what to export first.');
+      if (!sc) return say('Choose what to export first.');
+      if (!exportLibrary || currentAutoExportLibrary()?.id !== exportLibrary.id) return say('Wait for the library to finish loading.');
+      run(sc, exportLibrary.id);
     };
     q('#cs-pull-copy')?.addEventListener('click', () =>
-      withPullScope((sc) => void copyTextReporting(pullExportUrl(sc, pull.format), 'Copied the pull URL. Send the local API token as the X-Folio-Token header.', say))
+      withPullScope((sc, library) => void copyTextReporting(pullExportUrl(sc, pull.format, null, library), 'Copied the pull URL. Send the local API token as the X-Folio-Token header.', say))
     );
     q('#cs-pull-curl')?.addEventListener('click', () =>
-      withPullScope((sc) => void copyTextReporting(pullCurlCommand(sc, pull.format, pullFileName()), 'Copied the curl command. Set FOLIO_TOKEN to the local API token before you run it.', say))
+      withPullScope((sc, library) => void copyTextReporting(pullCurlCommand(sc, pull.format, pullFileName(), library), 'Copied the curl command. Set FOLIO_TOKEN to the local API token before you run it.', say))
     );
     q('#cs-pull-token')?.addEventListener('click', () =>
-      withPullScope((sc) => {
+      withPullScope((sc, library) => {
         if (!api) return;
-        void copyTextReporting(pullExportUrl(sc, pull.format, api.token), api.enabled ? 'Copied the URL with your token. Keep it out of shared files.' : 'Copied the URL with your token. Turn the local API on for it to work.', say);
+        void copyTextReporting(pullExportUrl(sc, pull.format, api.token, library), api.enabled ? 'Copied the URL with your token. Keep it out of shared files.' : 'Copied the URL with your token. Turn the local API on for it to work.', say);
       })
     );
     q('#cs-scan')?.addEventListener('click', () => ctx.onScanManuscript());

@@ -10,6 +10,7 @@ import { citeIdOf } from './csl_items_core';
 
 export interface CaywPickerOpts {
   docs: DocRecord[];
+  libraryTitle?: string;
   format: CaywFormat;
   options?: CaywOptions;
   /** Called once: the picks, or null when the picker was closed without inserting. */
@@ -33,12 +34,16 @@ export function caywPickFor(d: DocRecord): CaywPick {
 
 export function searchDocsForCayw(docs: DocRecord[], query: string, limit = 40): DocRecord[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return docs.slice(0, limit);
+  if (words.length === 0 || limit <= 0) return docs.slice(0, Math.max(0, limit));
   const hay = (d: DocRecord) => `${d.title} ${d.authors_display} ${d.year ?? ''} ${d.citekey} ${d.venue} ${d.doi ?? ''}`.toLowerCase();
-  return docs.filter((d) => {
-    const h = hay(d);
-    return words.every((w) => h.includes(w));
-  }).slice(0, limit);
+  const matches: DocRecord[] = [];
+  for (const doc of docs) {
+    const h = hay(doc);
+    if (!words.every((w) => h.includes(w))) continue;
+    matches.push(doc);
+    if (matches.length >= limit) break;
+  }
+  return matches;
 }
 
 export function openCaywPicker(opts: CaywPickerOpts): void {
@@ -174,7 +179,7 @@ export function openCaywPicker(opts: CaywPickerOpts): void {
 
   const handle = openStudioModal({
     id: 'cite-cayw-picker',
-    title: 'Insert citation',
+    title: opts.libraryTitle ? `Insert citation from ${opts.libraryTitle}` : 'Insert citation',
     width: '720px',
     render: (body) => paint(body),
     onClose: () => finish(false),

@@ -59,11 +59,18 @@ export async function readNativeCitationExportSource(libraryId: string): Promise
     venue: document.venue,
     abstract_text: document.abstract_text,
   }));
-  const collections = snapshot.collections.map(fromNativeCollection).filter((c) => c.deleted_at_ms === null);
+  return citationSourceFromCollections(docs, snapshot.collections.map(fromNativeCollection), snapshot.memberships);
+}
+
+/** Captures the document and collection view that a connector request can use later. */
+export function citationSourceFromCollections(
+  docs: DocRecord[], allCollections: LibraryCollection[], memberships: [string, string][],
+): CitationExportSource {
+  const collections = allCollections.filter((c) => c.deleted_at_ms === null);
   const live = new Set(collections.map((c) => c.id));
   const members = new Map<string, string[]>();
   const docCollections = new Map<string, string[]>();
-  for (const [collectionId, docId] of snapshot.memberships) {
+  for (const [collectionId, docId] of memberships) {
     if (!live.has(collectionId)) continue;
     (members.get(collectionId) ?? members.set(collectionId, []).get(collectionId)!).push(docId);
     (docCollections.get(docId) ?? docCollections.set(docId, []).get(docId)!).push(collectionId);
@@ -76,6 +83,16 @@ export async function readNativeCitationExportSource(libraryId: string): Promise
     ),
     collectionIds: (docId) => docCollections.get(docId) ?? [],
   };
+}
+
+/** An explicitly identified native vault stays usable when another library is on screen. */
+export async function readConnectorCitationSource(
+  library: string, localSource: (library: string) => CitationExportSource | null,
+): Promise<CitationExportSource> {
+  if (library.startsWith('vault:')) return readNativeCitationExportSource(library.slice('vault:'.length));
+  const source = localSource(library);
+  if (!source) throw new Error('Open the named library in Folio Studio and try again.');
+  return source;
 }
 
 interface AutoExportSource {
