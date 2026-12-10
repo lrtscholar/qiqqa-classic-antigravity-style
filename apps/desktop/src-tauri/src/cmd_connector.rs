@@ -106,9 +106,14 @@ pub(crate) fn import_zotero_local(
     state: State<'_, AppState>,
     zotero_dir: String,
     library_id: String,
-) -> Result<folio_import_zotero::ZoteroImportReport, String> {
+    linked_base_dir: Option<String>,
+) -> Result<folio_import_zotero::ZoteroImportOutcome, String> {
     let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    let base = linked_base_dir
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(std::path::Path::new);
     engine
-        .import_zotero(&zotero_dir, &library_id)
+        .import_zotero(&zotero_dir, &library_id, base)
         .map_err(|e| e.to_string())
 }

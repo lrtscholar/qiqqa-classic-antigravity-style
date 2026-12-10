@@ -239,18 +239,52 @@ impl StudioEngine {
         )?)
     }
 
-    /// Migrates a local Zotero directory (`zotero.sqlite` + `storage/`) into this library.
+    /// Imports (or re-imports) a local Zotero data directory (`zotero.sqlite` + `storage/`) into
+    /// this library. Documents and tags are written directly; collections, memberships, related
+    /// items, documents and tags are also logged as ops so the import syncs; items and
+    /// collections in Zotero's trash go to Folio's trash. The list of attachments not imported
+    /// yet is saved as JSON under `<studio>/imports/`.
     pub fn import_zotero(
         &mut self,
         zotero_dir: impl AsRef<Path>,
         library_id: &str,
-    ) -> Result<ZoteroImportReport> {
-        Ok(import_zotero_directory(
-            zotero_dir,
-            library_id,
-            &self.store,
-            &self.cas,
-        )?)
+        linked_base_dir: Option<&Path>,
+    ) -> Result<ZoteroImportOutcome> {
+        let opts = ZoteroImportOptions {
+            linked_base_dir: linked_base_dir.map(Path::to_path_buf),
+        };
+        let mut out =
+            import_zotero_directory(zotero_dir, library_id, &self.store, &self.cas, &opts)?;
+        let ops = std::mem::take(&mut out.ops);
+        self.append_ops(library_id, ops)?;
+        for id in std::mem::take(&mut out.trash_doc_ids) {
+            self.soft_delete_document(&id)?;
+        }
+        for id in std::mem::take(&mut out.trash_collection_ids) {
+            // Already gone or trashed: nothing to do.
+            if self
+                .store
+                .get_collection(&id)?
+                .is_some_and(|c| c.deleted_hlc.is_none())
+            {
+                self.trash_collection(&id)?;
+            }
+        }
+        if !out.extra_attachments.is_empty() {
+            let dir = self.root.join("imports");
+            std::fs::create_dir_all(&dir)?;
+            let path = dir.join(format!("zotero-attachments-{}.json", now_ms()));
+            let body = serde_json::json!({
+                "source": "zotero",
+                "library_id": library_id,
+                "linked_base_dir": out.linked_base_dir,
+                "attachments": out.extra_attachments,
+            });
+            let bytes = serde_json::to_vec_pretty(&body).map_err(|e| AppError::InvalidInput(e.to_string()))?;
+            std::fs::write(&path, bytes)?;
+            out.attachments_sidecar_path = Some(path.display().to_string());
+        }
+        Ok(out)
     }
 
     /// Replays remote device op-logs synced via Dropbox/iCloud/OneDrive/Syncthing or LAN P2P.

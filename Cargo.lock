@@ -1442,6 +1442,7 @@ dependencies = [
  "folio-srs",
  "folio-store",
  "folio-sync",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
@@ -1543,7 +1544,9 @@ version = "2.0.0"
 dependencies = [
  "folio-citations",
  "folio-model",
+ "folio-pdf",
  "folio-store",
+ "lopdf",
  "rusqlite",
  "serde",
  "serde_json",

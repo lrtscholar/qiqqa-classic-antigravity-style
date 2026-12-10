@@ -221,7 +221,7 @@ fn main() -> Result<()> {
         Commands::ImportZotero { zotero_dir } => {
             let mut engine = StudioEngine::open(&cli.studio)?;
             let lib = engine.ensure_default_library()?;
-            let rep = engine.import_zotero(&zotero_dir, &lib.id)?;
+            let rep = engine.import_zotero(&zotero_dir, &lib.id, None)?;
             println!("{}", serde_json::to_string_pretty(&rep)?);
         }
         Commands::Search { query, limit } => {
