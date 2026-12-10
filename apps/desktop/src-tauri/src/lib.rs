@@ -397,6 +397,7 @@ pub fn run() {
             cmd_connector::set_connector_allow_zotero,
             cmd_connector::import_classic_qiqqa,
             cmd_connector::import_zotero_local,
+            cmd_connector::get_zotero_import_documents,
             cmd_sync::sync_cloud_folder_ops,
             cmd_ml::diagnose_model_packs,
             cmd_srs::push_card_ankiconnect,

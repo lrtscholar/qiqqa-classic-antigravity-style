@@ -15,16 +15,18 @@ export function openZoteroImportReport(
   o: ZoteroImportOutcome,
   conflicts: ZoteroConflict[],
   actions: {
+    libraryTitle: string;
+    localWarnings: string[];
     saveAttachmentsList: () => void;
-    chooseBaseAndReimport: () => void;
+    chooseBaseAndReimport: () => Promise<void>;
     openLibrary: () => void;
     /** Settles conflicts: true uses Zotero's version, false keeps Folio's. */
-    resolveConflicts: (chosen: ZoteroConflict[], takeZotero: boolean) => void;
+    resolveConflicts: (chosen: ZoteroConflict[], takeZotero: boolean) => Promise<void>;
   }
 ) {
   const r = o.report;
   const lines = importReportLines(r);
-  const warnings = importReportWarnings(r);
+  const warnings = [...importReportWarnings(r), ...actions.localWarnings];
   const kept = importConflictLines(conflicts);
   const allOld = conflicts.length > 0 && conflicts.every(conflictHasNoFingerprint);
   const someOld = conflicts.some(conflictHasNoFingerprint);
@@ -41,7 +43,7 @@ export function openZoteroImportReport(
       setHtml(body, html`
         <div class="zi-report">
           <section aria-labelledby="zi-done-h">
-            <h3 id="zi-done-h" class="zi-h">Imported</h3>
+            <h3 id="zi-done-h" class="zi-h">Imported into ${actions.libraryTitle}</h3>
             <ul class="zi-list">${lines.map((l) => html`<li>${l}</li>`)}</ul>
           </section>
           ${warnings.length
@@ -92,11 +94,11 @@ export function openZoteroImportReport(
       body.querySelector('#zi-save-atts')?.addEventListener('click', actions.saveAttachmentsList);
       body.querySelector('#zi-base')?.addEventListener('click', () => {
         handle.close();
-        actions.chooseBaseAndReimport();
+        void actions.chooseBaseAndReimport();
       });
       const settle = (chosen: ZoteroConflict[], takeZotero: boolean) => {
         handle.close();
-        actions.resolveConflicts(chosen, takeZotero);
+        void actions.resolveConflicts(chosen, takeZotero);
       };
       body.querySelector('#zi-take-all')?.addEventListener('click', () => settle(conflicts, true));
       body.querySelector('#zi-keep-all')?.addEventListener('click', () => settle(conflicts, false));

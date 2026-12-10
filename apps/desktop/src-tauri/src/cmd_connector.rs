@@ -101,6 +101,42 @@ pub(crate) fn connector_set_library_hints(
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct ZoteroImportDocument {
+    id: String,
+    title: String,
+    citekey: String,
+    venue: String,
+    doc_kind: &'static str,
+}
+
+/// Reads just the destination records needed to attach imported annotations and notes.
+#[tauri::command]
+pub(crate) fn get_zotero_import_documents(
+    state: State<'_, AppState>,
+    library_id: String,
+    doc_ids: Vec<String>,
+) -> Result<Vec<ZoteroImportDocument>, String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    let store = engine.store();
+    let mut documents = Vec::new();
+    for id in doc_ids {
+        let Some(doc) = store.get_document(&id).map_err(|e| e.to_string())? else {
+            continue;
+        };
+        if doc.library_id == library_id {
+            documents.push(ZoteroImportDocument {
+                id: doc.id,
+                title: doc.title,
+                citekey: doc.citekey.unwrap_or_default(),
+                venue: doc.venue,
+                doc_kind: doc.doc_kind.as_str(),
+            });
+        }
+    }
+    Ok(documents)
+}
+
 /// Library proxies (EZproxy, OpenAthens) the browser extension learned, for DOI links.
 #[tauri::command]
 pub(crate) fn get_connector_proxies(

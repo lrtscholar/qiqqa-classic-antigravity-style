@@ -127,8 +127,11 @@ setBibDetailsLookup((docId) => {
 });
 
 /** The user's extra bibliographic details for a record, created with an inferred BibTeX type on first use. */
-export function getDocExtra(doc: DocRecord): DocExtraUserMeta {
-  let ex = state.docExtras[doc.id];
+export function getDocExtra(
+  doc: Pick<DocRecord, 'id' | 'venue' | 'doc_kind'>,
+  extras = state.docExtras,
+): DocExtraUserMeta {
+  let ex = extras[doc.id];
   if (!ex) {
     ex = {
       bibType: inferBibType(doc.venue || '', doc.doc_kind || ''),
@@ -146,14 +149,20 @@ export function getDocExtra(doc: DocRecord): DocExtraUserMeta {
       highlights: [],
       customBibFields: [],
     };
-    state.docExtras[doc.id] = ex;
+    extras[doc.id] = ex;
   }
   return ensureDocExtraNormalized(ex);
 }
 
-export function saveDocExtrasToStorage() {
-  saveLocalJson(DOC_EXTRAS_STORAGE_KEY, state.docExtras, 'the extra document details');
+export function saveDocExtrasToStorage(replacements?: Record<string, DocExtraUserMeta>): boolean {
+  const extras = replacements ? { ...state.docExtras, ...replacements } : state.docExtras;
+  const saved = saveLocalJson(DOC_EXTRAS_STORAGE_KEY, extras, 'the extra document details');
+  if (replacements) {
+    if (!saved) return false;
+    Object.assign(state.docExtras, replacements);
+  }
   observeResearchGraph();
+  return saved;
 }
 
 /** How a save stores the record's BibTeX: `bibtexRaw` replaces the user's own override. */
