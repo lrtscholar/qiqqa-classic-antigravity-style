@@ -123,13 +123,26 @@ function normalizeLocal(v: unknown): LocalModel | null {
   return { collections: cols, members: mem, relations: rel as [string, string][] };
 }
 
-function saveLocalModel(): boolean {
+/** Saves a proposed model before readers can see its changes. */
+function saveLocalModel(next: {
+  collections?: LibraryCollection[];
+  members?: Map<string, Set<string>>;
+  relations?: Set<string>;
+}): boolean {
+  const nextCollections = next.collections ?? collections;
+  const nextMembers = next.members ?? members;
+  const nextRelations = next.relations ?? relations;
   const data: LocalModel = {
-    collections,
-    members: Object.fromEntries([...members].filter(([, s]) => s.size).map(([k, s]) => [k, [...s].sort()])),
-    relations: [...relations].map((k) => k.split('\u0000') as [string, string]),
+    collections: nextCollections,
+    members: Object.fromEntries([...nextMembers].filter(([, s]) => s.size).map(([k, s]) => [k, [...s].sort()])),
+    relations: [...nextRelations].map((k) => k.split('\u0000') as [string, string]),
   };
-  return saveLocalJson(LOCAL_KEY, data, 'the collections');
+  if (!saveLocalJson(LOCAL_KEY, data, 'the collections')) return false;
+  collections = nextCollections;
+  members = nextMembers;
+  relations = nextRelations;
+  changed();
+  return true;
 }
 
 function adopt(cols: LibraryCollection[], mem: Iterable<[string, string]>, rel: Iterable<[string, string]>): void {
@@ -335,10 +348,7 @@ export async function createCollection(name: string, parentId: string | null = n
   }
   const now = Date.now();
   const c: LibraryCollection = { id: newId('col'), parent_id: parentId, name: clean, sort_order: nextSortOrder(parentId), created_at_ms: now, modified_at_ms: now, deleted_at_ms: null };
-  collections = [...collections, c];
-  saveLocalModel();
-  changed();
-  return c;
+  return saveLocalModel({ collections: [...collections, c] }) ? c : null;
 }
 
 export async function renameCollection(id: string, name: string): Promise<boolean> {
@@ -350,11 +360,8 @@ export async function renameCollection(id: string, name: string): Promise<boolea
   if (backend.kind === 'native') return (await nativeStep('rename_collection', { collectionId: id, name: clean }, 'rename the collection')) !== null;
   const c = collections.find((x) => x.id === id);
   if (!c) return false;
-  c.name = clean;
-  c.modified_at_ms = Date.now();
-  saveLocalModel();
-  changed();
-  return true;
+  const renamed = { ...c, name: clean, modified_at_ms: Date.now() };
+  return saveLocalModel({ collections: collections.map((x) => x === c ? renamed : x) });
 }
 
 /** Moves a collection under `parentId` (null = top level). Refuses moves into itself. */
@@ -368,25 +375,17 @@ export async function moveCollection(id: string, parentId: string | null, sortOr
   }
   const c = collections.find((x) => x.id === id);
   if (!c) return false;
-  c.parent_id = parentId;
-  c.sort_order = sortOrder ?? nextSortOrder(parentId);
-  c.modified_at_ms = Date.now();
-  saveLocalModel();
-  changed();
-  return true;
+  const moved = { ...c, parent_id: parentId, sort_order: sortOrder ?? nextSortOrder(parentId), modified_at_ms: Date.now() };
+  return saveLocalModel({ collections: collections.map((x) => x === c ? moved : x) });
 }
 
 /** Moves a collection and its subcollections to the trash; their items stay in the library. */
 export async function trashCollection(id: string): Promise<boolean> {
   if (backend.kind === 'native') return (await nativeStep<number>('trash_collection', { collectionId: id }, 'move the collection to the trash')) !== null;
   const now = Date.now();
-  for (const cid of descendantIds(collections, id)) {
-    const c = collections.find((x) => x.id === cid);
-    if (c && c.deleted_at_ms === null) c.deleted_at_ms = now;
-  }
-  saveLocalModel();
-  changed();
-  return true;
+  const ids = new Set(descendantIds(collections, id));
+  const next = collections.map((c) => ids.has(c.id) && c.deleted_at_ms === null ? { ...c, deleted_at_ms: now } : c);
+  return saveLocalModel({ collections: next });
 }
 
 /** Restores a trashed collection with its subcollections and any trashed parents. */
@@ -398,21 +397,17 @@ export async function restoreCollection(id: string): Promise<boolean> {
     ids.add(up);
     up = collections.find((c) => c.id === up)?.parent_id ?? null;
   }
-  for (const c of collections) if (ids.has(c.id)) c.deleted_at_ms = null;
-  saveLocalModel();
-  changed();
-  return true;
+  const next = collections.map((c) => ids.has(c.id) ? { ...c, deleted_at_ms: null } : c);
+  return saveLocalModel({ collections: next });
 }
 
 /** Deletes a trashed collection and its subcollections for good (items are not touched). */
 export async function purgeCollection(id: string): Promise<boolean> {
   if (backend.kind === 'native') return (await nativeStep<number>('purge_collection', { collectionId: id }, 'delete the collection')) !== null;
   const gone = new Set(descendantIds(collections, id));
-  collections = collections.filter((c) => !gone.has(c.id));
-  for (const g of gone) members.delete(g);
-  saveLocalModel();
-  changed();
-  return true;
+  const nextMembers = new Map(members);
+  for (const g of gone) nextMembers.delete(g);
+  return saveLocalModel({ collections: collections.filter((c) => !gone.has(c.id)), members: nextMembers });
 }
 
 /** Adds documents to a collection. Returns how many were added (already-filed ones count 0), or null on failure. */
@@ -435,7 +430,7 @@ async function setMembership(collectionId: string, docIds: string[], present: bo
     report('That collection is no longer there.');
     return null;
   }
-  const set = members.get(collectionId) ?? members.set(collectionId, new Set()).get(collectionId)!;
+  const set = new Set(members.get(collectionId));
   let n = 0;
   for (const d of ids) {
     if (set.has(d) === present) continue;
@@ -443,9 +438,10 @@ async function setMembership(collectionId: string, docIds: string[], present: bo
     else set.delete(d);
     n++;
   }
-  saveLocalModel();
-  changed();
-  return n;
+  if (n === 0) return 0;
+  const next = new Map(members);
+  next.set(collectionId, set);
+  return saveLocalModel({ members: next }) ? n : null;
 }
 
 /** Links (or unlinks) two documents as related, both ways. */
@@ -457,21 +453,26 @@ export async function setItemsRelated(docA: string, docB: string, present: boole
   if (backend.kind === 'native') {
     return (await nativeStep('set_item_relation', { docA, docB, present }, present ? 'relate the items' : 'unrelate the items')) !== null;
   }
-  if (present) relations.add(pairKey(docA, docB));
-  else relations.delete(pairKey(docA, docB));
-  saveLocalModel();
-  changed();
-  return true;
+  const next = new Set(relations);
+  if (present) next.add(pairKey(docA, docB));
+  else next.delete(pairKey(docA, docB));
+  return saveLocalModel({ relations: next });
 }
 
 /** Browser build: drops memberships and relations of documents deleted for good. */
-export function forgetDocsLocally(docIds: string[]): void {
-  if (backend.kind !== 'local' || !docIds.length) return;
+export function forgetDocsLocally(docIds: string[]): boolean {
+  if (backend.kind !== 'local' || !docIds.length) return true;
   const gone = new Set(docIds);
-  for (const s of members.values()) for (const d of gone) s.delete(d);
-  for (const k of [...relations]) if (k.split('\u0000').some((x) => gone.has(x))) relations.delete(k);
-  saveLocalModel();
-  changed();
+  const nextMembers = new Map(members);
+  let removedMembership = false;
+  for (const [id, docs] of members) {
+    if (!docIds.some((docId) => docs.has(docId))) continue;
+    nextMembers.set(id, new Set([...docs].filter((docId) => !gone.has(docId))));
+    removedMembership = true;
+  }
+  const nextRelations = new Set([...relations].filter((key) => !key.split('\u0000').some((docId) => gone.has(docId))));
+  if (!removedMembership && nextRelations.size === relations.size) return true;
+  return saveLocalModel({ members: nextMembers, relations: nextRelations });
 }
 
 /** Trashed collections, most recently trashed first. */

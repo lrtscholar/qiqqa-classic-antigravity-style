@@ -197,10 +197,11 @@ export function parseBibtexRecords(text: string): ParsedBibRecord[] {
   while ((m = re.exec(text))) {
     const type = m[1].toLowerCase();
     const open = m[2];
-    // Find the matching close: braces always nest; for @type( ... ) the outer ")" counts only
-    // outside braces.
+    // Braces always nest. In @type( ... ), parentheses belong to the entry delimiter only
+    // outside braced and quoted values. Quotes inside a braced value are literal.
     let braces = open === '{' ? 1 : 0;
     let parens = open === '(' ? 1 : 0;
+    let quoted = false;
     let j = re.lastIndex;
     for (; j < text.length && braces + parens > 0; j++) {
       const ch = text[j];
@@ -208,10 +209,11 @@ export function parseBibtexRecords(text: string): ParsedBibRecord[] {
         j++;
         continue;
       }
-      if (ch === '{') braces++;
+      if (ch === '"' && open === '(' && braces === 0 && type !== 'comment') quoted = !quoted;
+      else if (ch === '{') braces++;
       else if (ch === '}') braces--;
-      else if (open === '(' && braces === 0 && ch === '(') parens++;
-      else if (open === '(' && braces === 0 && ch === ')') parens--;
+      else if (open === '(' && braces === 0 && !quoted && ch === '(') parens++;
+      else if (open === '(' && braces === 0 && !quoted && ch === ')') parens--;
     }
     const inner = text.slice(re.lastIndex, j - 1);
     re.lastIndex = j;
