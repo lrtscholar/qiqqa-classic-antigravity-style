@@ -473,7 +473,7 @@ pub fn serve_connector_request<B: ConnectorBackend + ?Sized>(
         &settings.token,
         &cors,
     )? {
-        return Ok(empty);
+        return Ok(());
     }
 
     let token_ok = token

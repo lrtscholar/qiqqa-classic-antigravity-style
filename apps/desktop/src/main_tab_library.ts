@@ -2,7 +2,6 @@
 
 import { getSelectedDoc, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
 import { openBibliographyForDocs, openManuscriptScanNow } from './main_cite';
-import { desktopStep, isTauriRuntime } from './bridge';
 import { shell } from './app_shell';
 import { handleImportBibRis, openIdentifierLookupNow } from './main_actions';
 import { applyMergeNow, deleteDocsNow, exportRenamedFilesNow, removeDocTags } from './main_library_actions';
