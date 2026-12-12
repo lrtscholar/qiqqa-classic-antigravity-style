@@ -18,12 +18,12 @@ import { triggerBinaryDownload } from './office_download';
 import { canStartOutline, outlineBlocks } from './word_outlines';
 import { wordWorkspace } from './word_workspace';
 import { mountSources, type WordSourceState } from './word_sources';
-import { reviewWordCitation } from './word_review';
+import { reviewWordCitation, type ReviewSite } from './word_review';
 import { WRITER_KEY } from './writing_citations';
-import { quotedText, setWordText, useWordHistory, verifiedCaptures, watchWritingInput, type WordCluster } from './writing_ranges';
+import { setWordText, useWordHistory, verifiedCaptures, watchWritingInput, type WordCluster } from './writing_ranges';
 import {
   canFormatWordReference, insideWordReference, pinWordReferences, wordCitationPlan, wordMarkerCopy, wordReviewWarning,
-  wordWithoutList, wordSourceIndex, type WordCitationPlan,
+  wordContexts, wordWithoutList, wordSourceIndex, type WordCitationPlan,
 } from './word_citation_plan';
 import { reformatWordReferences, wordFormattingReview } from './word_citations';
 
@@ -131,7 +131,8 @@ export function insertTextIntoWordModelAtCursor(
   // overwrite the selection or rewrite the inside of an existing marker.
   const at = Math.max(0, Math.min(caret.selectionEnd ?? current.length, current.length));
   const inside = (range: { start: number; text: string }) => range.start < at && at < range.start + range.text.length;
-  if (insideWordReference(block, at) || verifiedCaptures(current, block.captured).some(inside) || quotedText(current).some(inside)
+  const quotes = target ? wordContexts(docModel.blocks)[idx].quotes : [];
+  if (insideWordReference(block, at) || verifiedCaptures(current, block.captured).some(inside) || quotes.some(inside)
       || Array.isArray(block.formatted) && block.formatted.some((r) => r && typeof r.text === 'string' && inside(r))) return false;
   const left = current.slice(0, at);
   const right = current.slice(at);
@@ -145,7 +146,9 @@ export function insertTextIntoWordModelAtCursor(
     const ref = { start, text: snippet, keys: [...generatedKeys], docIds, ...(keepLabel && { keepLabel: true }),
       ...(typeof keepLabel === 'object' && { cluster: structuredClone(keepLabel) }) };
     (draft.formatted ??= []).push(ref);
-    if (!canFormatWordReference(draft, start, snippet)) return false;
+    const blocks = docModel.blocks.slice();
+    blocks[idx] = draft;
+    if (!canFormatWordReference(draft, start, snippet, wordContexts(blocks)[idx])) return false;
   }
   if (target) Object.assign(target, draft);
   else {
@@ -218,6 +221,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
         removed.length = 0;
         view.page = 0;
         view.last = undefined;
+        view.selected = undefined;
       }
       pristineOutline = undefined;
       resetPreview();
@@ -241,18 +245,23 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
     ctx.onMount?.(root);
     const sources = mountSources(root, model, ctx.docs, catalog, view, {
       insert: insertCitation,
+      changed: () => ctx.onToast('The selected citation changed. Go to the occurrence you want to edit.'),
       review: (site) => {
         const version = previewVersion;
         if (superseded()) return;
         const plan = wordCitationPlan(model, ctx.docs);
-        const latest = [...plan.unresolved, ...plan.spans].find((s) =>
-          s.block === site.block && s.start === site.start && s.text === site.text);
+        const latest = [...plan.unresolved, ...plan.spans].find((s: ReviewSite) =>
+          s.block === site.block && s.start === site.start && s.text === site.text &&
+          s.kind === site.kind && JSON.stringify(s.docIds ?? s.owners) === JSON.stringify(site.docIds ?? site.owners));
         if (!latest) return ctx.onToast('The citation changed. Select it again.');
         reviewWordCitation(model, latest, ctx.docs, numericStyle, () => !superseded() && version === previewVersion, (next) => {
           model.blocks = next.blocks;
           sources.returnToPaper();
           view.tab = 'cited';
           notifyEdit();
+          const updated = wordCitationPlan(model, ctx.docs).spans.find((s) => s.block === site.block && s.start === site.start);
+          const block = model.blocks[site.block];
+          if (updated && block.kind !== 'table') view.selected = { site: updated, block, text: block.text };
           render();
           focusBlock(site.block, site.start);
           ctx.onToast('Updated the citation in Quick Word.');
@@ -267,10 +276,11 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
         if (stale() || !target || target.kind === 'table' || !target.text.startsWith(text, start)) {
           ctx.onToast('This text changed. Select the citation again.');
           sources.refresh();
-          return;
+          return false;
         }
         sources.returnToPaper();
         focusBlock(block, start, start + text.length);
+        return true;
       },
     });
     updatePanel = sources.refresh;
@@ -460,6 +470,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       sources.returnToPaper();
       view.page = 0;
       view.last = undefined;
+      view.selected = undefined;
       view.tab = 'cited';
       ctx.docModel = loaded;
       lastWordCursorState = wordCursor(loaded);
@@ -481,7 +492,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
         if (pending.unresolved.some((s) => s.damaged)) return ctx.onToast(wordReviewWarning(pending)!);
       }
       const document = !formatCslOnSave && markerCopy ? wordMarkerCopy(draft) : structuredClone(draft);
-      if (formatCslOnSave) reformatWordReferences(document, ctx.docs, numericStyle ? 'ieee' : 'apa', true);
+      if (formatCslOnSave) reformatWordReferences(document, ctx.docs, numericStyle ? 'ieee' : 'apa', 'export');
       const plan = formatCslOnSave ? wordCitationPlan(document, ctx.docs) : undefined;
       if (plan?.issues.length) return ctx.onToast(wordReviewWarning(plan)!);
       const warning = plan && wordFormattingReview(plan, numericStyle);

@@ -74,6 +74,46 @@ fn read_visible_ranges_not_settings_or_deleted_runs() {
 }
 
 #[test]
+fn wrapped_blocks_and_table_cells_keep_visible_document_order() {
+    let model = parse_body(
+        r#"<w:p><w:r><w:t>Introduction</w:t></w:r></w:p>
+        <w:sdt><w:sdtPr><w:p><w:r><w:t>Property</w:t></w:r></w:p></w:sdtPr><w:sdtContent>
+          <w:p><w:r><w:t>The primary endpoint FAILED.</w:t></w:r></w:p>
+          <w:del><w:p><w:r><w:t>Deleted</w:t></w:r></w:p></w:del>
+          <w:customXml><w:tbl><w:sdt><w:sdtContent><w:tr>
+            <w:sdt><w:sdtContent><w:tc><w:p><w:r><w:t>Visible cell</w:t></w:r></w:p></w:tc></w:sdtContent></w:sdt>
+            <w:tc><w:p><w:r><w:t>Next cell</w:t></w:r></w:p></w:tc>
+          </w:tr></w:sdtContent></w:sdt></w:tbl></w:customXml>
+          <w:ins><w:sdt><w:sdtContent><w:p><w:r><w:t>Details</w:t></w:r></w:p></w:sdtContent></w:sdt></w:ins>
+        </w:sdtContent></w:sdt>
+        <w:moveFrom><w:p><w:r><w:t>Moved</w:t></w:r></w:p></w:moveFrom>
+        <w:p><w:r><w:t>Conclusion</w:t></w:r></w:p>"#,
+    )
+    .unwrap();
+    let paragraph = |text: &str| WordBlock::Paragraph {
+        text: text.into(),
+        bold: false,
+        italic: false,
+    };
+    assert_eq!(
+        model.blocks,
+        vec![
+            paragraph("Introduction"),
+            paragraph("The primary endpoint FAILED."),
+            WordBlock::Table {
+                rows: vec![vec!["Visible cell".into(), "Next cell".into()]]
+            },
+            paragraph("Details"),
+            paragraph("Conclusion"),
+        ]
+    );
+    assert_eq!(
+        import_docx_bytes(&export_docx_bytes(&model).unwrap(), "").unwrap(),
+        model
+    );
+}
+
+#[test]
 fn each_heading_references_a_defined_style_and_outline_level() {
     let model = WordDocumentModel {
         title: String::new(),

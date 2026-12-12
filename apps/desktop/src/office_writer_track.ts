@@ -4,7 +4,7 @@
 import type { TrackedChangeItem } from './office_types';
 import { anchorChange, changeRange, markUnplaced, rebaseTrackedChanges } from './writing_changes';
 import { writingCitations } from './writing_citations';
-import { bindCitations, matchesBinding, type citationScope } from './writing_bindings';
+import { bindDraftCitations, matchesBinding, type citationScope } from './writing_bindings';
 import { type CitationBinding, compactCaptures, moveCaptures, replaceWriterBody, sliceCaptures, verifiedCaptures, type Replacement, type TextRange } from './writing_ranges';
 
 const CONTEXT = 40;
@@ -284,5 +284,5 @@ export function resolveWriterChange(
     captured: restore ? verifiedCaptures(tc.text, tc.removedCaptures) : [],
     bindings: restore ? tc.removedBindings : undefined,
   });
-  if (scope) writer.bindings = bindCitations(next, writer.captured, writer.bindings, scope);
+  if (scope) writer.bindings = bindDraftCitations(next, writer.captured, writer.bindings, scope);
 }

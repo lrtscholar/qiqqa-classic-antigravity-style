@@ -1,6 +1,6 @@
 # Quick Word and source-linked writing
 
-Local branch `codex/research-native` for `codex/research-studio`. This lane covers findings 5 and 6 of the sixth writing review, the [first Quick Word review](judge-research-word-r1.md), the [second Quick Word review](judge-research-word-r2.md) and the Quick Word paths in findings 4 and 7 of the eighth Project Writing review. The latest repairs await independent review.
+Local branch `codex/research-native` for `codex/research-studio`. This lane covers findings 5 and 6 of the sixth writing review, the [first](judge-research-word-r1.md), [second](judge-research-word-r2.md) and [third](judge-research-word-r3.md) Quick Word reviews, and the Quick Word paths in findings 4 and 7 of the eighth Project Writing review. The latest repairs await independent review.
 
 ## Workflow
 
@@ -13,6 +13,29 @@ Local branch `codex/research-native` for `codex/research-studio`. This lane cove
 - Choose **Cited → Edit citation** to change a locator or affix. For a repeated source, jump to the desired occurrence first. Hand-editing a generated label or its separator pauses formatted export. Select **to check** in the footer, then **Review label**. Check the saved fields against the current text before applying them, or keep the exact passage as literal text.
 - If a key now identifies another paper, review the source titles. Restore the saved source under its current unique key or explicitly accept the current key owner. Missing or ambiguous sources can also be left literal. Text inside quotation marks or captured ranges stays literal.
 - **Annotation Report → Export to Word** writes a separate DOCX of the selected text. It leaves the Quick Word draft unchanged. The export includes requested comments, abstracts, visible box text, ink counts, highlights and BibTeX. Use Print / Save PDF for snapshots.
+
+## Third Word review repairs
+
+| Finding | Repair and verification path |
+| --- | --- |
+| 1 | **Done.** `writing_ranges.ts` keeps the original paper IDs and locator options when a paragraph revision moves or splits an InCite label. A changed label requires review. If its extent is unclear, select the marker and displayed text in the review dialog and confirm the selection. `word_review.ts` rejects a selection that would consume a neighboring citation or pasted evidence. Keeping the passage literal leaves the text intact. |
+| 2 | **Done.** `word_import.ts` and `word_citation_plan.ts` separate matching from conversion. Matching a standalone `{key}` or `{@key}` saves its current source before **Reformat Document**. A reassigned key requires an explicit choice. An ambiguous match cannot acquire an owner silently. |
+| 3 | **Done.** `writing_ranges.ts`, `writing_citations.ts`, `word_citation_plan.ts` and `research_bus_core.ts` identify quotations before splitting lines or renaming keys. Project Writing, Writer and Quick Word keep examples out of the cited list. `writing_bindings.ts` and `word_transfer.ts` retain existing IDs through temporary quotation and later editing. |
+| 4 | **Done.** `main_clip_stack.ts`, `writing_citations.ts`, `office_writer_core.ts`, `office_docx.ts` and the Word plan, transfer, review and formatting modules process the complete locator. Try a bulleted page-two clip directly, through the picker or via Project Writing and Writer. Changing the citation to page eight replaces one citation. The excerpt keeps its original page and file. The native export receives a detached copy with the complete display label and verified marker. |
+| 5 | **Done.** `word_sources.ts` and `office_word_pane.ts` store the exact occurrence selected by a chart bar or **Go to**. A changed paragraph prompts for a fresh jump. Editing a second occurrence leaves the first intact. |
+| 6 | **Done.** `word_citation_plan.ts` separates generated fields from author prose. `word_review.ts` verifies the formatted span before committing. A prefix such as `see “Results”` retains its source and bibliography. The browser and `engine_word_citations.rs` reject nested citation markers and multiline labels. |
+| 7 | **Done.** `word_xml.ts`, `word_browser.ts` and `folio-office/src/docx_import.rs` traverse visible Word content controls, inserted blocks, rows and cells in document order. The tests preserve “The primary endpoint FAILED.” between adjacent paragraphs through import and re-export. |
+| 8 | **Done.** `writing_citations.ts` protects balanced TeX arguments, including optional groups, comments, whitespace across soft breaks and inline verbatim examples. `word_transfer.ts` retains this protection when Writer turns separate lines into Word blocks. A separate standalone placeholder can still be converted. |
+
+## Third review checks
+
+- Local commits are `df69f45`, `870ee5a`, `9b0d2a8`, `8b419b6`, `ee3f093`, `b5478a4`, `fb7b292`, `c2081f3`, `2589d0d`, `5ed76da` and `54a6ae6`. No dependencies changed.
+- Node 22.24.0 passed all 1,318 frontend tests serially. The production build passed TypeScript and Vite. The final shell-core file measures 488,045 bytes. Vite reported the existing mixed static and dynamic import of `main_library_actions.ts`. The license check passed all 55 shipped npm packages.
+- An additional in-memory probe exercised 672 combinations of paragraph prefixes, endings and locator revisions after key reassignment. All required review. Restoring the saved source preserved every adjacent character.
+- Offline locked Rust suites passed all 135 `folio-app` and 10 `folio-office` tests, including DOCX readback of a bullet with a literal marker beside a reviewed page number and a quoted prefix. Formatting and all-target Clippy with warnings denied passed for both crates.
+- Chrome passed all 74 eligible cases in `word_citation_plan.spec.ts`, `word_integrity.spec.ts` and `word_roundtrip.spec.ts` against the production frontend at `2589d0d`. Mateo and Arthur ran serially on loopback port 45708. Tests inspected saved sources, inspector reassignments, undo and redo, blocked exports, review choices and downloaded XML.
+- A separate probe found that `\verb|{key}|` could still be converted. After the fix in `54a6ae6`, a fresh production build passed all eight targeted Chrome reruns across both layouts, including the expanded TeX example, DOCX matching, direct multiline quotation and Project Writing → Writer → Quick Word transfer.
+- Limits remain for live Word fields, tracked revision history, complex layouts and TeX macro expansion. This lane used synthetic library records and disposable profiles, blocked external requests and isolated InCite clipboard access. The real OS clipboard test was excluded. No Tauri session, native file picker, Microsoft Word or LibreOffice was used for these checks.
 
 ## Second Word review repairs
 

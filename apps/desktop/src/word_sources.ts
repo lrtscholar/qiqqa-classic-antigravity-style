@@ -7,6 +7,7 @@ import type { ReviewSite } from './word_review';
 
 type Tool = 'cited' | 'find' | 'outline';
 type Jump = { block: number; start: number; text: string };
+type Occurrence = WordCitationPlan['spans'][number];
 export type WordSourceState = {
   tab: Tool;
   query: string;
@@ -14,11 +15,13 @@ export type WordSourceState = {
   page: number;
   issuePage?: number;
   last?: { docId: string; index: number };
+  selected?: { site: Occurrence; block: WordDocumentModelDto['blocks'][number]; text: string };
 };
 interface Actions {
   insert: (doc: DocRecord) => void;
-  jump: (target: Jump) => void;
+  jump: (target: Jump) => boolean;
   review: (target: ReviewSite) => void;
+  changed: () => void;
   open?: (id: string) => void;
 }
 
@@ -42,7 +45,7 @@ export function wordDistribution(count: number, plan: WordCitationPlan) {
   const size = Math.ceil(count / 8);
   if (!size) return [];
   const groups = Array.from({ length: Math.ceil(count / size) }, (_, i) => ({
-    start: i * size, end: Math.min(count, (i + 1) * size) - 1, total: 0, first: undefined as Jump | undefined,
+    start: i * size, end: Math.min(count, (i + 1) * size) - 1, total: 0, first: undefined as Occurrence | undefined,
   }));
   for (const span of plan.spans) {
     const group = groups[Math.floor(span.block / size)];
@@ -84,11 +87,19 @@ function sourceLabel(doc: DocRecord) {
 }
 
 function showCited(host: HTMLElement, doc: WordDocumentModelDto, plan: WordCitationPlan, state: WordSourceState, actions: Actions) {
-  const sites = new Map<string, ReviewSite[]>();
+  const sites = new Map<string, Occurrence[]>();
   for (const span of plan.spans) for (const id of new Set(span.docIds)) {
     const entries = sites.get(id) ?? [];
     entries.push(span);
     sites.set(id, entries);
+  }
+  function select(site: Occurrence) {
+    const block = doc.blocks[site.block];
+    if (!actions.jump(site) || !block || block.kind === 'table') return false;
+    // A chart jump selects the entire cluster for every paper in it.
+    // Its identity is independent of the Go to button's cycling index.
+    state.selected = { site, block, text: block.text };
+    return true;
   }
   const start = Math.min(state.page * 15, Math.max(0, Math.ceil(plan.cited.length / 15) - 1) * 15);
   const shown = plan.cited.slice(start, start + 15);
@@ -147,8 +158,8 @@ function showCited(host: HTMLElement, doc: WordDocumentModelDto, plan: WordCitat
     const item = shown[index];
     const markers = sites.get(item.id)!;
     const i = state.last?.docId === item.id ? (state.last.index + 1) % markers.length : 0;
+    if (!select(markers[i])) return;
     state.last = { docId: item.id, index: i };
-    actions.jump(markers[i]);
     if (markers.length > 1) {
       const next = (i + 1) % markers.length + 1;
       b.setAttribute('aria-label', `Go to citation ${next} of ${markers.length} for ${name(item)}`);
@@ -164,11 +175,17 @@ function showCited(host: HTMLElement, doc: WordDocumentModelDto, plan: WordCitat
   host.querySelectorAll<HTMLButtonElement>('[data-ww-edit]').forEach((b, i) =>
     b.addEventListener('click', () => {
       const id = shown[i].id, markers = sites.get(id)!;
-      actions.review(markers[state.last?.docId === id ? state.last.index % markers.length : 0]);
+      const selected = state.selected;
+      if (!selected?.site.docIds.includes(id)) return actions.review(markers[0]);
+      const { site, block, text } = selected;
+      // The same marker may now occur at the same offset in a different
+      // paragraph. Never silently redirect an edit to that occurrence.
+      if (doc.blocks[site.block] !== block || block.kind === 'table' || block.text !== text) return actions.changed();
+      actions.review(site);
     }));
   const groups = wordDistribution(doc.blocks.length, plan);
   host.querySelectorAll<HTMLButtonElement>('[data-ww-bin]').forEach((b, i) =>
-    b.addEventListener('click', () => { if (groups[i].first) actions.jump(groups[i].first!); }));
+    b.addEventListener('click', () => { if (groups[i].first) select(groups[i].first!); }));
 }
 
 function showLibrary(host: HTMLElement, docs: DocRecord[], state: WordSourceState, actions: Actions) {

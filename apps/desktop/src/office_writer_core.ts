@@ -18,7 +18,7 @@ import { checkedWriter } from './writing_bindings';
 import { changeRange } from './writing_changes';
 import { countWords as countWordsShared, proseWithMathLabels } from './submission_desk_core';
 import { doiUrl } from './doi_url';
-import { WRITER_KEY, writingCitationGroups, writingCitations, writingInlineParts, writingLines } from './writing_citations';
+import { locatedLabel, locatorText, WRITER_KEY, writingCitationGroups, writingCitations, writingInlineParts, writingLines, writingLiterals } from './writing_citations';
 import { exportPassages, verifiedCaptures, type TextRange } from './writing_ranges';
 
 // ============================================================================
@@ -437,6 +437,8 @@ export function renderRichScholarlyMarkdown(
 ): { abstractHtml: SafeHtml; bodyHtml: string; referencesHtml: string; orderedEntries: ResolvedBibEntry[] } {
   const protectedText = verifiedCaptures(md, captured);
   const protectedAbstract = verifiedCaptures(abstractText, abstractCaptured);
+  const quotes = writingLiterals(md, protectedText);
+  const abstractQuotes = writingLiterals(abstractText, protectedAbstract);
   const { entries: orderedEntries, order: orderMap } = writerReferenceOrder(md, docs, abstractText, protectedText, protectedAbstract);
   const numbered = orderedEntries.slice();
   if (style === 'apa7' || style === 'amj' || style === 'chicago' || style === 'harvard') {
@@ -470,12 +472,13 @@ export function renderRichScholarlyMarkdown(
       output.push(text.slice(from));
       return safeHtml`${output}`;
     }
-    const pieces = writingInlineParts(rawLine, offset, abstract ? protectedAbstract : protectedText).map((part) => {
+    const pieces = writingInlineParts(rawLine, offset, abstract ? protectedAbstract : protectedText,
+      abstract ? abstractQuotes : quotes).map((part) => {
       let value: SafeHtml;
       if (part.citations?.every((cite) => cite.supported)) {
         const keys = part.citations.map((cite) => cite.key);
         // The formatter escapes imported names, dates, keys and title fallbacks.
-        value = rawHtml(formatInlineCitationCluster(keys, style, docs, orderMap, numbered));
+        value = rawHtml(locatedLabel(formatInlineCitationCluster(keys, style, docs, orderMap, numbered), part.locator));
       } else if (part.kind === 'math') value = safeRenderKatex(part.text, false);
       else if (part.kind === 'code') value = safeHtml`<code>${part.text}</code>`;
       else value = prose(part.text, part.start);
@@ -707,29 +710,37 @@ export function buildWriterLatex(w: WriterState, docs: DocRecord[]): string {
   const entries = [...new Map([...byKey.values()].map((entry) => [entry.citekey, entry])).values()];
   // Replace only source citation clusters. Names inside code, addresses and escaped
   // mentions must remain ordinary text when the author exports to LaTeX.
-  function markCitations(text: string, captured?: TextRange[]): string {
-    let marked = '';
-    let cursor = 0;
-    for (const group of writingCitationGroups(text, captured)) {
-      if (!group.citations?.every((cite) => cite.supported)) continue;
-      const names = [...new Set(group.citations.map((cite) => byKey.get(cite.key)!.citekey))];
-      marked += text.slice(cursor, group.start) + `\\cite{${names.join(',')}}`;
-      cursor = group.end;
-    }
-    return marked + text.slice(cursor);
-  }
   const literal = (text: string) => text.replace(/[\\%$#&_{}^~]/g, (character) => {
     if (character === '\\') return '\\textbackslash{}';
     if (character === '~') return '\\textasciitilde{}';
     if (character === '^') return '\\textasciicircum{}';
     return '\\' + character;
   });
-  const texBody = exportPassages(w.bodyMarkdown, w.captured, (text) => markCitations(text)
+  function texPassages(body: string, captured?: TextRange[], style = (s: string) => s) {
+    // Resolve before separating copied passages from prose. A quotation
+    // can straddle a passage, or a code fence can start on an earlier line.
+    const groups = writingCitationGroups(body, captured);
+    let at = 0, i = 0;
+    return exportPassages(body, captured, (text) => {
+      let marked = '', cursor = 0;
+      while (i < groups.length && groups[i].start < at + text.length) {
+        const group = groups[i++];
+        if (!group.citations?.every((cite) => cite.supported)) continue;
+        const names = [...new Set(group.citations.map((cite) => byKey.get(cite.key)!.citekey))];
+        const locator = group.locator ? '[' + locatorText(group.locator) + ']' : '';
+        marked += text.slice(cursor, group.start - at) + '\\cite' + locator + '{' + names.join(',') + '}';
+        cursor = group.end - at;
+      }
+      at += text.length;
+      return style(marked + text.slice(cursor));
+    }, (text) => { at += text.length; return literal(text); });
+  }
+  const texBody = texPassages(w.bodyMarkdown, w.captured, (text) => text
     .replace(/^# (.+)$/gm, '\\section{$1}')
     .replace(/^## (.+)$/gm, '\\subsection{$1}')
     .replace(/^### (.+)$/gm, '\\subsubsection{$1}')
     .replace(/\*\*([^*]+)\*\*/g, '\\textbf{$1}')
-    .replace(/\*(?!\s)([^*]+)(?<!\s)\*/g, '\\emph{$1}'), literal);
+    .replace(/\*(?!\s)([^*]+)(?<!\s)\*/g, '\\emph{$1}'));
 
   const bibItems = entries
     .map((e) => `\\bibitem{${e.citekey}} ${e.authors} (${e.year}). ${e.title}. \\emph{${e.venue}}.`)
@@ -743,7 +754,7 @@ export function buildWriterLatex(w: WriterState, docs: DocRecord[]): string {
 \\begin{document}
 \\maketitle
 \\begin{abstract}
-${exportPassages(w.abstractText, w.abstractCaptured, markCitations, literal)}
+${texPassages(w.abstractText, w.abstractCaptured)}
 \\end{abstract}
 \\noindent\\textbf{Keywords:} ${w.keywords}
 

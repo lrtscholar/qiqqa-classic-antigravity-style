@@ -172,6 +172,33 @@ test('Word reads visible ranges and their real tabs and keeps heading styles H4â
   expect(pageErrors).toEqual([]);
 });
 
+test('content controls keep visible blocks and wrapped table rows in order through two DOCX imports', async ({ page, pageErrors }) => {
+  await start(page);
+  const control = (text: string) => '<w:sdt><w:sdtPr>' + paragraph('Property') +
+    '</w:sdtPr><w:sdtContent>' + text + '</w:sdtContent></w:sdt>';
+  const cell = (text: string) => '<w:tc>' + paragraph(text) + '</w:tc>';
+  const table = '<w:tbl>' + control('<w:tr>' + control(cell('Visible cell')) + cell('Next cell') + '</w:tr>') + '</w:tbl>';
+  const result = 'The primary endpoint FAILED.';
+  let buffer = xml(paragraph('Introduction') + control(paragraph(result) +
+    '<w:del>' + paragraph('Deleted') + '</w:del><w:customXml>' + table + '</w:customXml>' +
+    '<w:ins>' + control(paragraph('Details')) + '</w:ins>') +
+    '<w:moveFrom>' + paragraph('Moved') + '</w:moveFrom>' + paragraph('Conclusion'));
+  for (let i = 0; i < 2; i++) {
+    await open(page, buffer);
+    await expect(page.locator('#ww-open')).toContainText('5 blocks');
+    await page.locator('[data-ww-replace]').click();
+    await expect(page.locator('[data-wact=doc-title]')).toBeFocused();
+    const blocks = (await draft(page)).blocks;
+    expect(blocks.map((b: { text?: string; rows?: string[][] }) => b.text ?? b.rows))
+      .toEqual(['Introduction', result, [['Visible cell', 'Next cell']], 'Details', 'Conclusion']);
+    const out = await download(page);
+    expect(out.source.split(result)).toHaveLength(2);
+    expect(out.source).not.toMatch(/Property|Deleted|Moved/);
+    buffer = out.buffer;
+  }
+  expect(pageErrors).toEqual([]);
+});
+
 test('table editing preserves runs, paragraph breaks, blank titles, whitespace and literal bullet characters', async ({ page, pageErrors }) => {
   await start(page);
   await open(page, xml('<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>A heading</w:t></w:r></w:p>' +
@@ -529,14 +556,52 @@ test('reviewing a changed locator and a deleted separator prevents duplicate for
   expect(pageErrors).toEqual([]);
 });
 
+test('a chart jump targets the selected occurrence for review and refuses a stale paragraph', async ({ page, pageErrors }) => {
+  await start(page);
+  await page.locator('[data-wact=toggle-num]').check();
+  await field(page).fill('First. ' + marker);
+  await page.locator('[data-wact=add-p]').click();
+  await field(page, 1).fill('Second. ' + marker);
+  const cite = page.locator('[data-ww-edit="0"]');
+  const reveal = async () => {
+    if (!await cite.isVisible()) await page.locator('[data-ww-toggle]').click();
+    await expect(cite).toBeVisible();
+  };
+  await expect(page.locator('[data-ww-count]')).toContainText('1 source');
+  await reveal();
+  await page.locator('[data-ww-bin="1"]').click();
+  await expect(field(page, 1)).toBeFocused();
+  await reveal();
+  await cite.click();
+  await expect(page.locator('#ww-review')).toContainText('Block 2');
+  await page.locator('[data-ww-locator]').fill('12');
+  await page.locator('[data-ww-choice=original]').click();
+  await expect(field(page, 1)).toHaveValue('Second. [1, page 12] ' + marker);
+  await expect(field(page)).toHaveValue('First. ' + marker);
+  const { source } = await download(page);
+  expect(source).toContain('First. [1]</w:t>');
+  expect(source).toContain('Second. [1, page 12]</w:t>');
+  await reveal();
+  await page.locator('[data-ww-bin="1"]').click();
+  await field(page, 1).press('Control+Home');
+  await field(page, 1).press('Space');
+  await reveal();
+  await cite.click();
+  await expect(page.locator('#status-toast')).toContainText('selected citation changed');
+  await expect(page.locator('#ww-review')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
 test('Reformat Document distinguishes standalone placeholders from command arguments', async ({ page, pageErrors }) => {
   await start(page);
-  const calls = '\\texttt{ye2022stochastic}, \\cite{ye2022stochastic}, \\cite[p. 2]{ye2022stochastic}';
+  const calls = '\\texttt{ye2022stochastic}, \\cite{ye2022stochastic}, \\cite[p. 2]{ye2022stochastic}, ' +
+    '\\texttt\n{ye2022stochastic}, \\href{https://example.org} {ye2022stochastic}, \\verb|{ye2022stochastic}|';
   await field(page).fill(calls + ' and {ye2022stochastic}.');
   await expect.poll(async () => (await draft(page))?.blocks[0]?.text).toContain('and {ye2022stochastic}');
   await runPaletteAction(page, 'Open Qiqqa InCite Citation Manager');
   await clickToolbarButton(page, '#inc-reformat');
-  await expect.poll(async () => (await draft(page)).blocks[0].formatted?.length).toBe(1);
+  await expect.poll(async () => (await draft(page)).blocks[0].text).toContain(marker + '.');
+  expect((await draft(page)).blocks[0].formatted).toHaveLength(1);
   const saved = (await draft(page)).blocks[0].text;
   expect(saved).toContain(calls + ' and ');
   expect(saved).toContain(marker + '.');

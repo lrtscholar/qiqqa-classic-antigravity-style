@@ -12,7 +12,7 @@ import { packageWordDocument } from './word_package';
 import { visibleWordParagraph, wordParagraphs } from './word_xml';
 import { html, type SafeHtml } from './html_util';
 import { readZip, xmlText, xmlUnescape } from './ooxml_zip';
-import { writingCitationGroups, writingInlineParts, writingLines } from './writing_citations';
+import { locatedLabel, writingCitationGroups, writingInlineParts, writingLines, writingLiterals } from './writing_citations';
 import { buildCitationKeyLookup } from './citation_keys';
 import { changeRange, commentRange } from './writing_changes';
 import { verifiedCaptures, type TextRange } from './writing_ranges';
@@ -61,11 +61,12 @@ function citationSeg(keys: string[], style: CitationStyleId, docs: DocRecord[], 
 
 /** Turns one markdown line into formatted runs: **bold**, *italic*, $math$ and [@citations]. */
 export function inlineSegments(line: string, style: CitationStyleId, docs: DocRecord[], order: Map<string, number>,
-  csl?: DocxCslOutput, start?: number, captured?: TextRange[]): Seg[] {
-  return writingInlineParts(line, start, captured).map((piece) => {
+  csl?: DocxCslOutput, start?: number, captured?: TextRange[], quotes?: TextRange[]): Seg[] {
+  return writingInlineParts(line, start, captured, quotes).map((piece) => {
     const seg: Seg = piece.citations?.every((c) => c.supported)
       ? citationSeg(piece.citations.map((c) => c.key), style, docs, order, csl)
       : { text: piece.text };
+    if (piece.citations) seg.text = locatedLabel(seg.text, piece.locator);
     if (piece.kind === 'math') { seg.math = true; seg.italic = true; }
     if (piece.bold) seg.bold = true;
     if (piece.italic) seg.italic = true;
@@ -176,9 +177,12 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
   w = checkedWriter(w, docs).writer;
   const captures = verifiedCaptures(w.bodyMarkdown, w.captured);
   const abstract = verifiedCaptures(w.abstractText, w.abstractCaptured);
+  const quotes = writingLiterals(w.bodyMarkdown, captures);
+  const abstractQuotes = writingLiterals(w.abstractText, abstract);
   const { entries, order } = writerReferenceOrder(w.bodyMarkdown, docs, w.abstractText, captures, abstract);
   const style = w.citationStyle;
-  const seg = (line: string, start?: number) => inlineSegments(line, style, docs, order, csl, start, start === undefined ? undefined : captures);
+  const seg = (line: string, start?: number) => inlineSegments(line, style, docs, order, csl, start,
+    start === undefined ? undefined : captures, start === undefined ? undefined : quotes);
 
   const paras: Para[] = [];
   if (sampleNote) paras.push({ kind: 'Normal', segs: [{ text: sampleNote, bold: true }] });
@@ -190,7 +194,7 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
     paras.push({ kind: 'Heading1', segs: [{ text: 'Abstract' }] });
     for (const { raw, code, start } of writingLines(w.abstractText, abstract)) {
       if (code !== 'fence' && raw.trim()) paras.push({ kind: 'Normal',
-        segs: code ? [{ text: raw }] : inlineSegments(raw, style, docs, order, csl, start, abstract) });
+        segs: code ? [{ text: raw }] : inlineSegments(raw, style, docs, order, csl, start, abstract, abstractQuotes) });
     }
   }
   if (w.keywords.trim()) paras.push({ kind: 'Normal', segs: [{ text: 'Keywords: ', bold: true }, { text: w.keywords, italic: true }] });
@@ -239,7 +243,7 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
     const { pi, start, raw } = src;
     if (at < start) return { pi, pos: 0 };
     if (src.code) return { pi, pos: at - start };
-    const parts = writingInlineParts(raw, start, captures);
+    const parts = writingInlineParts(raw, start, captures, quotes);
     const runs = paras[pi].segs;
     let pos = src.bullet ? 2 : 0;
     if (parts.length + Number(src.bullet) !== runs.length) return;

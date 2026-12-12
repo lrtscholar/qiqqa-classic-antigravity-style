@@ -5,7 +5,7 @@ import { triggerBinaryDownload, triggerBlobDownload } from './office_download';
 import { buildWriterDocx, citationClustersOf, matchImportedKeys, readDocxFile, type DocxCslOutput } from './office_docx';
 import { AmbiguousCitationKeyError, cslStyleChoices, renderKeyClustersWithCsl } from './cite_csl_bridge';
 import { cslEngineAvailable } from './csl_render';
-import { bindWriter, bindCitations, checkedWriter, citationScope } from './writing_bindings';
+import { bindWriter, bindDraftCitations, checkedWriter, citationScope } from './writing_bindings';
 import { commentAnchor, commentRange, rebaseComments, type CommentAnchor } from './writing_changes';
 import { moveWriterSection, renderWriterBinder } from './office_writer_binder';
 import { writerToWord } from './word_transfer';
@@ -659,7 +659,7 @@ export function renderWriterSubSuite(
     } else followUntrackedEdit(w.trackedChanges, w.bodyMarkdown, next, edit);
     if (cursor.pending) rebaseComments([cursor.pending], w.bodyMarkdown, next, edit ? [edit] : textEdit(w.bodyMarkdown, next));
     replaceWriterBody(w, next, event, edit && !event ? { edit, captured: [] } : undefined);
-    w.bindings = bindCitations(w.bodyMarkdown, w.captured, w.bindings, scope, true);
+    w.bindings = bindDraftCitations(w.bodyMarkdown, w.captured, w.bindings, scope, true);
     saveState(state);
     if (!event) rerenderAll();
   };
@@ -778,7 +778,7 @@ export function renderWriterSubSuite(
       const bindings = restored ? restored.bindings : editBindings(w.abstractText, absTa.value, w.abstractBindings, event, undefined, w.abstractCaptured);
       w.abstractCaptured = restored ? restored.captured : editCaptures(w.abstractText, absTa.value, w.abstractCaptured, event);
       w.abstractText = absTa.value;
-      w.abstractBindings = restored ? bindings : bindCitations(w.abstractText, w.abstractCaptured, bindings, scope, true);
+      w.abstractBindings = restored ? bindings : bindDraftCitations(w.abstractText, w.abstractCaptured, bindings, scope, true);
       fitTextareaToLines(absTa, 2, 10);
       saveState(state);
     });

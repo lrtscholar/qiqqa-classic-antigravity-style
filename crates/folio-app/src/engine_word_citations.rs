@@ -109,7 +109,13 @@ fn carries_keys(span: &WordCitationSpan) -> bool {
     {
         return false;
     }
-    if let Some(key) = span.text.strip_prefix('@') {
+    // The display prefix in a generated label may begin with @. It is
+    // checked against the exact saved label plus ordered markers below.
+    if let Some(key) = span
+        .text
+        .strip_prefix('@')
+        .filter(|_| span.keep_label.is_none())
+    {
         return span.keys.len() == 1 && span.keys[0] == key;
     }
     if let Some(group) = span
@@ -383,6 +389,29 @@ mod tests {
     }
 
     #[test]
+    fn generated_prefix_cannot_contribute_its_own_citation_marker() {
+        let label = "@editor “Results” [1, page 8]";
+        let custom = WordCitationSpan {
+            text: format!("{label} [@x]"),
+            keep_label: Some(label.into()),
+            ..span(0, 0, "x", "doc")
+        };
+        let labels = ["[1]".into()];
+        assert_eq!(
+            replace_spans(&custom.text, std::slice::from_ref(&custom), &labels).unwrap(),
+            label
+        );
+        for bad in ["@editor [@other]", "@editor\n[1]", "@editor\r[1]"] {
+            let invalid = WordCitationSpan {
+                text: format!("{bad} [@x]"),
+                keep_label: Some(bad.into()),
+                ..span(0, 0, "x", "doc")
+            };
+            assert!(replace_spans(&invalid.text, std::slice::from_ref(&invalid), &labels).is_err());
+        }
+    }
+
+    #[test]
     fn oversized_docx_is_rejected_at_the_file_boundary() {
         let dir = tempfile::tempdir().unwrap();
         let engine = StudioEngine::open(dir.path()).unwrap();
@@ -412,6 +441,13 @@ mod tests {
         let b = make("beta", "Second manuscript");
         make("unused", "Not in the paper");
         let original = "📝 [@beta] and ";
+        let excerpt = "📝 Example [@alpha] as printed. ";
+        let label = "@editor “Results” [1, page 8]";
+        let clip = WordCitationSpan {
+            text: format!("{label} [@beta]"),
+            keep_label: Some(label.into()),
+            ..span(5, excerpt.encode_utf16().count(), "beta", &b)
+        };
         let document = WordDocumentModel {
             title: "Study".into(),
             blocks: vec![
@@ -424,6 +460,9 @@ mod tests {
                 },
                 paragraph("[@alpha] then [@beta]"),
                 paragraph("[@beta; @alpha]"),
+                WordBlock::Bullet {
+                    text: format!("{excerpt}{}", clip.text),
+                },
             ],
         };
         let plan = vec![
@@ -438,6 +477,7 @@ mod tests {
                 doc_ids: vec![b.clone(), a.clone()],
                 keep_label: None,
             },
+            clip,
         ];
         let path = dir.path().join("word.docx");
         engine
@@ -452,22 +492,23 @@ mod tests {
             | WordBlock::Quote { text } => text.clone(),
             WordBlock::Table { rows } => rows[0][0].clone(),
         };
-        assert_eq!(imported.blocks.len(), 8);
+        assert_eq!(imported.blocks.len(), 9);
         assert_eq!(flat(0), format!("{original}[1]."));
         assert!(flat(1).contains("Literal [@beta]"));
         assert!(flat(2).contains("Example [@alpha]"));
         assert_eq!(flat(3), "[2] then [1]");
         assert_eq!(flat(4), "[1, 2]");
-        assert_eq!(flat(5), "References");
+        assert_eq!(flat(5), format!("{excerpt}{label}"));
+        assert_eq!(flat(6), "References");
         assert!(
-            flat(6).starts_with("[1]") && flat(6).contains("Second manuscript"),
-            "{}",
-            flat(6)
-        );
-        assert!(
-            flat(7).starts_with("[2]") && flat(7).contains("First manuscript"),
+            flat(7).starts_with("[1]") && flat(7).contains("Second manuscript"),
             "{}",
             flat(7)
+        );
+        assert!(
+            flat(8).starts_with("[2]") && flat(8).contains("First manuscript"),
+            "{}",
+            flat(8)
         );
 
         let previous = std::fs::read(&path).unwrap();

@@ -8,12 +8,12 @@ import { flashProvenanceRect } from './research_bus';
 import { parseProvenanceUrl } from './research_bus_core';
 import { saveWordDocToStorage, setToast, state } from './app_state';
 import type { DocRecord } from './bridge';
-import { clipWordBlocks } from './word_transfer';
+import { clipWordBlocks, wordPasteReferences } from './word_transfer';
 import { sourceVerifier } from './browser_library';
 import { activePdfId, pdfSourceAvailable, UNAVAILABLE_PDF, validPdfId } from './pdf_file_details';
 import { insertWritingText } from './writing_history';
 import { bindCitations, citationScope } from './writing_bindings';
-import { clipInputEvent, compactCaptures, protectExcept, type TextRange } from './writing_ranges';
+import { clipInputEvent, compactCaptures, protectExcept, registerWordPaste, type TextRange } from './writing_ranges';
 import {
   clipsToRows,
   clipCaptures,
@@ -118,7 +118,13 @@ function insertIntoField(text: string, captured: TextRange[] = [], clips: Clip[]
     }
     el.focus();
     el.setRangeText(text, start, end, 'end');
-    el.dispatchEvent(clipInputEvent({ start, end, replacement: text }, captured));
+    const edit = { start, end, replacement: text };
+    const event = clipInputEvent(edit, captured);
+    if (el.matches('[data-wblock]')) {
+      const bindings = bindCitations(text, captured, undefined, citationScope(state.docs, state.activeLibraryId), true);
+      registerWordPaste(event, { edit, captured, bindings }, wordPasteReferences(text, captured, bindings));
+    }
+    el.dispatchEvent(event);
     return true;
   }
   el.focus();
@@ -569,7 +575,9 @@ const TARGETS: ClipTarget[] = [
     run: async (clips, formatted, format) => {
       if (!checkWritingSources(clips)) return;
       const copy = structuredClone(state.wordDoc);
-      copy.blocks.push(...clipWordBlocks(formatted, format, clipCaptures(clips, format, formatted, getClipStack().separator)));
+      const captures = clipCaptures(clips, format, formatted, getClipStack().separator);
+      const bindings = bindCitations(formatted, captures, undefined, citationScope(state.docs, state.activeLibraryId), true);
+      copy.blocks.push(...clipWordBlocks(formatted, format, captures, bindings));
       if (!await saveWordDocToStorage(copy)) return;
       shell.openToolMdiTab('word', undefined, 'word', 'top-right');
       setToast(`Appended ${plural(clips.length)} to the Word (.docx) document.`);

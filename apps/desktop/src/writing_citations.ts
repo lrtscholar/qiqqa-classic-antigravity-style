@@ -1,6 +1,6 @@
 // One pass over the source, before formatting or injecting metadata. Keep absolute UTF-16
 // offsets so diagnostics, one-key repairs, renames and exports agree with the textarea.
-import { quotedText, verifiedCaptures, type TextRange } from './writing_ranges';
+import { compactCaptures, quotedText, sliceCaptures, verifiedCaptures, type TextRange } from './writing_ranges';
 export interface WritingCitation {
   key: string;
   /** Includes the @ sign. The end offset is exclusive. */
@@ -15,6 +15,7 @@ export interface WritingPart {
   start: number;
   end: number;
   citations?: WritingCitation[];
+  locator?: NonNullable<ReturnType<typeof citationLocator>>;
   bold?: boolean;
   italic?: boolean;
 }
@@ -29,6 +30,101 @@ export interface WritingLine {
 
 export const WRITER_KEY = /^[A-Za-z0-9_:-]+$/;
 
+/** A standalone {key} is InCite syntax. TeX commands may separate any of
+ * their arguments with spaces, comments or a soft break. Read balanced
+ * groups in order, without interpreting arbitrary TeX or expanding macros. */
+export function commandArguments(body: string, captured?: TextRange[], quotes?: TextRange[], lines?: WritingLine[]): TextRange[] {
+  if (!body.includes('\\')) return [];
+  // A copied or quoted command name, code sample or URL cannot consume
+  // an independently authored placeholder in the following prose.
+  const skip = [...(quotes ?? writingQuotes(body, captured, lines))];
+  for (const { raw, start, code } of lines ?? writingLines(body, captured)) {
+    if (!raw.includes('\\')) continue;
+    if (code) { skip.push({ start, text: raw }); continue; }
+    for (const part of parseParts(raw, start, captured)) {
+      if (part.kind !== 'text' && part.kind !== 'citation') skip.push({ start: part.start, text: body.slice(part.start, part.end) });
+    }
+  }
+  skip.sort((a, b) => a.start - b.start);
+  let cursor = 0;
+  const ranges: TextRange[] = [];
+  const command = /\\(?:([A-Za-z@]+)\*?|[\s\S])/g;
+  function skipSpace(at: number) {
+    let breaks = 0;
+    while (at < body.length) {
+      const c = body[at];
+      if (c === '%') {
+        const next = body.indexOf('\n', at);
+        if (next < 0) return body.length;
+        at = next + 1;
+        continue;
+      }
+      if (!/\s/.test(c) || c === '\n' && ++breaks === 2) break;
+      ++at;
+    }
+    return at;
+  }
+  for (let m = command.exec(body); m; m = command.exec(body)) {
+    if (!m[1]) continue; // Includes an escaped backslash.
+    while (cursor < skip.length && skip[cursor].start + skip[cursor].text.length <= m.index) cursor++;
+    if (cursor < skip.length && skip[cursor].start < command.lastIndex) continue;
+    const limit = /^(?:text(?:tt|it|bf|rm|sf|sc|sl|up|normal)|emph|url|label|ref|cite[pt]?|parencite|autocite|textcite|end|lstinline)$/.test(m[1])
+      ? 1 : /^(?:href|frac|textcolor)$/.test(m[1]) ? 2 : Infinity;
+    const verb = /^[vV]erb$/.test(m[1]);
+    let args = 0, pos = command.lastIndex;
+    while (args < limit) {
+      const start = verb ? pos : skipSpace(pos);
+      const open = body[start];
+      // TeX's inline verbatim form takes a delimiter selected by the
+      // author. It must close on this line, even when the example contains
+      // literal braces, backslashes or a command that takes more arguments.
+      if (open && !/\s/.test(open) && (verb ||
+          (m[1] === 'lstinline' || m[1] === 'mintinline' && args === 1) && open !== '[' && open !== '{')) {
+        pos = start + 1;
+        while (pos < body.length && body[pos] !== open && !/[\r\n]/.test(body[pos])) pos++;
+        if (body[pos] === open) pos++;
+        break;
+      }
+      if (open !== '[' && open !== '{') break;
+      if (open === '{') args++;
+      const closes = [open === '[' ? ']' : '}'];
+      pos = start + 1;
+      while (pos < body.length && closes.length) {
+        const token = body[pos++];
+        const close = closes.at(-1);
+        if (token === '\n' && /^[ \t]*\r?\n/.test(body.slice(pos))) break;
+        if (token === '\\' && pos < body.length) pos++;
+        else if (token === '%' && !/^(?:href|url)$/.test(m[1])) {
+          while (pos < body.length && body[pos] !== '\n') pos++;
+        } else if (token === '{') closes.push('}');
+        else if (token === '[' && close === ']') closes.push(']');
+        else if (token === close) closes.pop();
+      }
+      if (closes.length) break;
+      if (m[1] === 'begin' && args === 1) {
+        const environment = body.slice(start, pos);
+        if (/^\{(?:[vV]erbatim\*?|lstlisting|minted)\}$/.test(environment)) {
+          const closing = '\\end' + environment;
+          const finish = body.indexOf(closing, pos);
+          pos = finish < 0 ? body.length : finish + closing.length;
+          break;
+        }
+        if (environment === '{document}') break;
+      }
+    }
+    if (pos > command.lastIndex) ranges.push({ start: m.index, text: body.slice(m.index, pos) });
+    command.lastIndex = pos;
+  }
+  return ranges;
+}
+
+/** Use the same literal spans for the source list, preview and export. */
+export function writingLiterals(body: string, captured?: TextRange[], lines?: WritingLine[], quotes?: TextRange[]) {
+  quotes ??= writingQuotes(body, captured, lines);
+  const commands = commandArguments(body, captured, quotes, lines);
+  return commands.length ? compactCaptures(body, [...quotes, ...commands].sort((a, b) => a.start - b.start)) : quotes;
+}
+
 /** Parse the end of one authored citation. Studio appends a parenthetical
  * locator, whereas Clipboard Stack puts it inside the closing bracket.
  * Offsets include that bracket, so neither a bare key nor a cluster can
@@ -42,6 +138,24 @@ export function citationLocator(suffix: string) {
   const last = Number(match[3] ?? match[2]);
   if (!Number.isSafeInteger(page) || !Number.isSafeInteger(last) || last < page) return null;
   return { page, last, chapter: match[1] === 'ch', inside, length: match[0].length };
+}
+
+export function locatorValue({ page, last }: NonNullable<WritingPart['locator']>) {
+  return page === last ? String(page) : page + '–' + last;
+}
+
+export function locatorText(locator: NonNullable<WritingPart['locator']>) {
+  return (locator.chapter ? 'ch. ' : locator.last !== locator.page ? 'pp. ' : 'p. ') + locatorValue(locator);
+}
+
+/** Add one parsed numeric locator to the rendered cluster, including for
+ * styles whose output has no enclosing parentheses or square brackets. */
+export function locatedLabel(label: string, locator: WritingPart['locator']) {
+  if (!locator) return label;
+  const value = locatorText(locator);
+  if (!locator.inside) return label + ' (' + value + ')';
+  return label.startsWith('[') && label.endsWith(']') || label.startsWith('(') && label.endsWith(')')
+    ? label.slice(0, -1) + ', ' + value + label.slice(-1) : label + ' (' + value + ')';
 }
 
 /** Fenced and indented code must be recognized before a line is trimmed for display. */
@@ -110,26 +224,47 @@ function atBoundary(raw: string, at: number): boolean {
   return !at || /[\s[;(,]/.test(previous) || (previous === '-' && /[\s[;]/.test(raw[at - 2] ?? ''));
 }
 
+/** Pair quotation marks before splitting a manuscript into renderable lines.
+ * Quotes inside copied passages, code, links and math belong to those parts.
+ * Keep original offsets including CRLF and UTF-16 surrogate pairs. */
+export function writingQuotes(markdown: string, captured?: TextRange[], lines?: WritingLine[]): TextRange[] {
+  if (!/["'“‘«「『]/.test(markdown)) return [];
+  const spans = verifiedCaptures(markdown, captured);
+  let source = '', cursor = 0;
+  function mask(start: number, end: number) {
+    source += markdown.slice(cursor, start) + ' '.repeat(end - start);
+    cursor = end;
+  }
+  for (const { raw, start, code } of lines ?? writingLines(markdown, spans)) {
+    if (!/["'“”‘’«»「」『』]/.test(raw)) continue;
+    if (code) { mask(start, start + raw.length); continue; }
+    for (const part of parseParts(raw, start, spans)) {
+      if (part.kind !== 'citation' && part.kind !== 'text') mask(part.start, part.end);
+    }
+  }
+  return quotedText(source + markdown.slice(cursor)).map(({ start, text }) =>
+    ({ start, text: markdown.slice(start, start + text.length) }));
+}
+
 /** Tokenize one non-code line. Escaped mentions, addresses, inline code, links, and
  * formulas are never reparsed as citations, even when a renderer removes their delimiters. */
-export function writingInlineParts(raw: string, offset = 0, captured?: TextRange[]): WritingPart[] {
+export function writingInlineParts(raw: string, offset = 0, captured?: TextRange[], quotes?: TextRange[]): WritingPart[] {
   const parts = parseParts(raw, offset, captured);
-  // Match the entire line, even when emphasis splits a quoted example into
-  // several runs. A quote in a copied passage or code cannot close an author's
-  // quotation. Preserve every source character and offset for DOCX comments.
-  if (!raw.includes('@') || !/["'“‘«「『]/.test(raw)) return parts;
-  let source = '', cursor = 0;
-  for (const part of parts) {
-    if (part.kind === 'citation' || part.kind === 'text') continue;
-    source += raw.slice(cursor, part.start - offset) + ' '.repeat(part.end - part.start);
-    cursor = part.end - offset;
+  if (!raw.includes('@')) return parts;
+  if (!quotes) {
+    const ranges = captured && sliceCaptures(captured, offset, offset + raw.length);
+    quotes = writingLiterals(raw, ranges).map((q) => ({ ...q, start: offset + q.start }));
   }
-  const quotes = quotedText(source + raw.slice(cursor));
-  let q = 0;
+  let q = 0, high = quotes.length;
+  while (q < high) {
+    const mid = (q + high) >>> 1;
+    if (quotes[mid].start + quotes[mid].text.length <= offset) q = mid + 1;
+    else high = mid;
+  }
   for (const part of parts) {
     if (part.kind !== 'citation') continue;
-    while (q < quotes.length && quotes[q].start + quotes[q].text.length <= part.start - offset) q++;
-    if (q < quotes.length && quotes[q].start < part.end - offset) {
+    while (q < quotes.length && quotes[q].start + quotes[q].text.length <= part.start) q++;
+    if (q < quotes.length && quotes[q].start < part.end) {
       part.kind = 'literal';
       delete part.citations;
     }
@@ -167,7 +302,7 @@ function parseParts(raw: string, offset: number, captured?: TextRange[]): Writin
     if (end > cursor) parts.push({ kind: 'text', text: raw.slice(cursor, end), start: offset + cursor, end: offset + end });
   }
   for (const match of raw.matchAll(INLINE)) {
-    const at = match.index!;
+    let at = match.index!;
     const g = match.groups!;
     const start = offset + at;
     let end = start + match[0].length;
@@ -197,6 +332,22 @@ function parseParts(raw: string, offset: number, captured?: TextRange[]): Writin
       end = citation.end;
       part = { kind: 'citation', text: `@${key}`, start, end, citations: [citation] };
     }
+    // Only a single, bracketed key can own a locator. Parse within this
+    // uncaptured run, so an adjoining pasted page number is never consumed.
+    const token = part.citations?.length === 1 && part.citations[0];
+    if (token && token.supported && raw[token.start - offset - 1] === '[') {
+      const suffix = raw.slice(token.end - offset, token.end - offset + 48);
+      const locator = citationLocator(suffix);
+      if (locator && (locator.inside ? part.start === token.start : part.start === token.start - 1)) {
+        at = token.start - offset - 1;
+        end = token.end + locator.length;
+        part = { ...part, start: at + offset, end, text: raw.slice(at, end - offset), locator };
+      } else if (!locator && /^,\s*(?:pp?|ch)\./.test(suffix)) {
+        // A malformed locator is authored text, not a recoverable bare
+        // citation. Replacing just the key would leave a misleading label.
+        continue;
+      }
+    }
     textUntil(at);
     parts.push(part);
     cursor = end - offset;
@@ -208,9 +359,11 @@ function parseParts(raw: string, offset: number, captured?: TextRange[]): Writin
 export function writingCitationGroups(markdown: string, captured?: TextRange[]): WritingPart[] {
   const groups: WritingPart[] = [];
   const protectedText = verifiedCaptures(markdown, captured);
-  for (const { raw, start, code } of writingLines(markdown, protectedText)) {
+  const lines = writingLines(markdown, protectedText);
+  const quotes = writingLiterals(markdown, protectedText, lines);
+  for (const { raw, start, code } of lines) {
     if (code || !raw.includes('@')) continue;
-    for (const part of writingInlineParts(raw, start, protectedText)) {
+    for (const part of writingInlineParts(raw, start, protectedText, quotes)) {
       if (part.citations) groups.push(part);
     }
   }
