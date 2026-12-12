@@ -54,6 +54,7 @@ export interface ZoteroFrameOpts {
   rows: { doc: DocRecord; score: number; origIdx: number }[];
   /** Resolves the current visible row, including changes made without a render. */
   currentDoc: () => DocRecord | null;
+  selectRow: (id: string) => void;
   checkedSet: Set<string>;
   checked: () => DocRecord[];
   setScope: (s: LibraryScope) => void;
@@ -629,8 +630,13 @@ export function mountZoteroItemPane(container: HTMLElement, doc: DocRecord | nul
   });
   host.querySelectorAll<HTMLButtonElement>('[data-zl-rel]').forEach((b) =>
     b.addEventListener('click', () => {
-      ctx.onSelectDoc(b.dataset.zlRel!, true);
-      ctx.onRerender();
+      if (!b.isConnected || selectedPaper(o)?.id !== doc.id) return;
+      const id = b.dataset.zlRel!;
+      if (!o.filteredDocs.some((d) => d.id === id) || !ctx.resolveDocument(id)) {
+        return ctx.onToast('That paper is outside this view. Open My library and clear filters to find it.');
+      }
+      container.querySelector<HTMLElement>('#lc-catalog-zone')?.focus({ preventScroll: true });
+      o.selectRow(id);
     })
   );
   host.querySelectorAll<HTMLButtonElement>('[data-zl-unrel]').forEach((b) =>

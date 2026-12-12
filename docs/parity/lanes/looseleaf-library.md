@@ -41,6 +41,12 @@
 - Child notes use the draft source type. Generated Literature Notes are the dedicated target for synced highlights and Clipboard Stack. The follow-up regression in `tests/unit/clipboard_knowledge.test.ts` builds two child notes with the Library’s actual factory, saves both through the vault writer, adds a clip, refreshes highlights and adds another clip. Both drafts remain unchanged and all three passages reach one separate Literature Note. All 23 tests passed across `clipboard_knowledge` and `zotero_layout` for this follow-up.
 - Batch edit, merge and move-to-trash dialogs keep the selection they opened with. A replaced pane or changed tree selection cancels the operation. The range regression changes the layout while confirmation is open and verifies the original records remain in the test library. This follow-up passed 43 narrow Node checks across `library_model`, `library_parity_core`, `library_fix_round1` and `zotero_layout`, plus targeted TypeScript diagnostics on the changed source and test.
 
+## Third review follow-up
+
+- `a6aa949` sends Related links through the same selection, focus and scroll path as the item list. An item outside the current view leaves the filters and selection intact and explains how to find the paper. Changed files include `zotero_layout_ui.ts` and `qiqqa_library.ts`.
+- `library_batch_ui.ts` submits edit instructions only. In `qiqqa_library_parity.ts`, the originating catalog, selected records and active paper must still match before any batch mutation, merge or move to Trash. In `qiqqa_library_layout.ts`, the Classic Edit checked button has its own ID so opening and dismissing the dialog preserves the button.
+- Node 22.24.0 passed all 90 tests in the ten second-round suites above. A complete source typecheck and a separate strict check of `e2e/zotero_layout.spec.ts` with cached Node declarations passed. The two additional Playwright tests exercise both directions of a Related link, hidden targets, a changed selection during Batch Edit, switching layouts while edits are pending, and the Classic trigger after cancellation. Browser execution is with the integrated build.
+
 ## Integration and limits
 
 - Implementation commits `a0657dd` and `1401265` build on the shared Looseleaf foundation and shell at `5c0158a`. The integration branch owns the import in `boot.ts`.
