@@ -105,7 +105,6 @@ export function renderQiqqaStartTab(container: HTMLElement) {
     onAddFiles: () => void shell.handleAddFiles(),
     onOpenInCite: () => shell.openToolMdiTab('incite', 'Qiqqa InCite', 'quote'),
     onOpenExpedition: () => {
-      void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
       shell.openToolMdiTab('expedition', 'Expedition', 'expedition');
     },
     onOpenBrainstorm: () => shell.openToolMdiTab('canvas', 'Brainstorm', 'brainstorm'),

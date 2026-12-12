@@ -119,11 +119,11 @@ export function renderQiqqaExpeditionTab(container: HTMLElement) {
     getExtra: shell.getDocExtra,
 
     onRerender: () => shell.renderWorkspace(),
-    onRefreshExpedition: (numThemes) => void shell.refreshExpeditionFromRust(numThemes),
+    onRefreshExpedition: (numThemes) => void shell.refreshExpeditionFromRust(numThemes, 'update'),
     onSaveAutoTagRules: (rules) => {
       if (owner !== state.expeditionState) return setToast('Library changed. Reopen AutoTag rules to apply changes.');
       state.autoTagRules = rules;
-      void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
+      void shell.refreshExpeditionFromRust(state.expeditionState.numThemes, 'update');
     },
     onMutateDoc: (doc, addTags) => void shell.persistDocMutation(doc, addTags),
     onOpenDocTab: (docId, page) => shell.openDocInReader(docId, page),

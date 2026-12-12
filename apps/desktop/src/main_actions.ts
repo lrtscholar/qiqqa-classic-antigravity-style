@@ -655,7 +655,10 @@ export function dropDocsIntoBrainstorm(docs: DocRecord[]) {
   void persistCanvasToVault();
 }
 
-export async function refreshExpeditionFromRust(numThemes: number, updateTags = true) {
+/** Opening a tab never updates paper metadata. Only explicit refresh actions
+ * ask the native engine to persist AutoTags. */
+export async function refreshExpeditionFromRust(numThemes: number, mode: 'preview' | 'update') {
+  const updateTags = mode === 'update';
   const owner = state.expeditionState;
   if (!isTauriRuntime()) {
     setToast('Expedition runs in the desktop app. No themes or tags changed.');
@@ -668,7 +671,7 @@ export async function refreshExpeditionFromRust(numThemes: number, updateTags = 
   }
   const libraryId = state.activeLibraryId;
   const current = beginExpedition(state);
-  owner.busy = updateTags ? 'update' : 'preview';
+  owner.busy = mode;
   owner.numThemes = numThemes;
   if (updateTags) setToast('Finding themes and updating automatic tags locally…');
   try {

@@ -143,7 +143,6 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     onOpenAnnotationReportModal: (docs) => void shell.handleGenerateAnnotationReport(docs),
     onOpenExpedition: (doc) => {
       if (doc) state.expeditionState.selectedDocId = doc.id;
-      void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
       shell.openToolMdiTab('expedition', 'Expedition', 'expedition');
     },
     onOpenBrainstorm: (docs) => {
@@ -195,12 +194,12 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     onDeleteDocs: (docs) => void deleteDocsNow(docs),
     onApplyMerge: (plan, others) => void applyMergeNow(plan, others),
     onExportRenamedFiles: (items) => void exportRenamedFilesNow(items),
-    onRefreshAutoTags: () => void shell.refreshExpeditionFromRust(state.expeditionState.numThemes),
+    onRefreshAutoTags: () => void shell.refreshExpeditionFromRust(state.expeditionState.numThemes, 'update'),
     onOpenAutoTagListsModal: () =>
       openAutoTagBlackWhiteListModal(state.autoTagRules, (next) => {
         if (state.expeditionState !== expeditionOwner) return setToast('Library changed. Reopen AutoTag rules to apply changes.');
         state.autoTagRules = next;
-        void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
+        void shell.refreshExpeditionFromRust(state.expeditionState.numThemes, 'update');
       }),
     onAttachFileToVanilla: (doc, stillCurrent) => void shell.attachPdfOrEpubToVanilla(doc, stillCurrent),
     onAutoFindBibtex: (doc) => void shell.handleEnrichDoi(doc),
@@ -220,7 +219,6 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
       },
       onExploreExpedition: (doc) => {
         state.expeditionState.selectedDocId = doc.id;
-        void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
         shell.openToolMdiTab('expedition', 'Expedition', 'expedition');
       },
       onExplorePivot: () => shell.openToolMdiTab('pivot', 'Pivot Table', 'pivot'),

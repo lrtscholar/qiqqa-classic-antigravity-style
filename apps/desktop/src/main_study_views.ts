@@ -64,7 +64,7 @@ export async function refreshReviewTabFromRust() {
       if (state.tab === 'review') shell.renderWorkspace();
     }
   } else if (state.reviewSubtab === 'expedition') {
-    await shell.refreshExpeditionFromRust(state.expeditionState.numThemes, false);
+    await shell.refreshExpeditionFromRust(state.expeditionState.numThemes, 'preview');
   }
 }
 
@@ -506,7 +506,7 @@ export function renderReviewView(container: HTMLElement) {
   });
 
   document.getElementById('btn-run-expedition-rust')?.addEventListener('click', () => {
-    void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
+    void shell.refreshExpeditionFromRust(state.expeditionState.numThemes, 'update');
   });
 
   const addRule = (list: 'whitelist' | 'blacklist') => {
