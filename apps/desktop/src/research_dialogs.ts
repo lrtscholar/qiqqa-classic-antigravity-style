@@ -1,15 +1,17 @@
+import { isChapterSource } from './source_metadata';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { newId } from './new_id';
 import { openStudioModal } from './ui_modal';
 import { localYmd } from './date_local';
-import { loadHomeHubState, saveHomeHubState } from './qiqqa_start_hub_state';
+import { loadHomeHubState, persistHomeChanges } from './qiqqa_start_hub_state';
 import { scheduleTodoSync } from './home_todo_sync_wiring';
 import { isSampleDoc } from './sample_library';
 import {
   STANCES, addProject, createResearchProject, researchLibrary, saveEvidencePatch, saveResearchLayout,
   selectProject, type Evidence, type ResearchLayout, type Source, type Stance,
 } from './research_project';
+import { projectWrite } from './research_store_lock';
 import { clipText, formError, paperTitle, type Studio } from './research_shared';
 
 interface FormOptions {
@@ -17,16 +19,18 @@ interface FormOptions {
   body: SafeHtml;
   save: string;
   render?: (form: HTMLFormElement, close: () => void) => void;
-  submit: (data: FormData, form: HTMLFormElement) => boolean;
+  submit: (data: FormData, form: HTMLFormElement) => boolean | Promise<boolean>;
   afterSave?: () => void;
+  onClose?: () => void;
 }
 
 export function studioForm(studio: Studio, opts: FormOptions): void {
   openStudioModal({
-    id: 'rs-editor', title: opts.title, width: '570px',
+    id: 'rs-editor', title: opts.title, width: '570px', onClose: opts.onClose,
     render: (body, modal) => {
       body.classList.add('rs-scope', 'rs-dialog');
       body.dataset.accent = studio.layout.accent;
+      body.dataset.typeSize = studio.layout.typeSize;
       setHtml(body, html`<form class="rs-form">
         ${opts.body}
         <p data-rs-error role="alert" class="rs-error" hidden></p>
@@ -37,10 +41,14 @@ export function studioForm(studio: Studio, opts: FormOptions): void {
       </form>`);
       const form = body.querySelector('form')!;
       form.querySelector('[data-cancel]')!.addEventListener('click', modal.close);
-      form.addEventListener('submit', (event) => {
+      form.addEventListener('submit', async (event) => {
         event.preventDefault();
         if (!studio.options.isCurrent()) return formError(form, 'The library changed. Close this form and reopen it in the correct library.');
-        if (!opts.submit(new FormData(form), form)) return;
+        if (form.getAttribute('aria-busy') === 'true') return;
+        form.setAttribute('aria-busy', 'true');
+        const saved = await opts.submit(new FormData(form), form);
+        form.removeAttribute('aria-busy');
+        if (!saved || !form.isConnected) return;
         modal.close();
         opts.afterSave?.();
       });
@@ -73,10 +81,10 @@ export function projectEditor(studio: Studio, create = false, suggestion = ''): 
           <button type="button" class="rs-button" data-restore="${p.id}">Restore and open</button></div>`)}</details>`}
     `,
     render: (form, close) => {
-      const change = (id: string, archive: boolean) => {
+      const change = async (id: string, archive: boolean) => {
         if (!options.isCurrent()) return formError(form, 'The library changed. Reopen Research Studio.');
         if (archive && studio.hasPendingDraft()) return formError(form, 'Save the pending draft in Writing before archiving this project.');
-        if (!selectProject(options.libraryId, id, archive)) return formError(form, 'Could not update the project archive.');
+        if (!await projectWrite(() => selectProject(options.libraryId, id, archive), false)) return formError(form, 'Could not update the project archive.');
         close();
         studio.navigate('overview');
       };
@@ -84,7 +92,7 @@ export function projectEditor(studio: Studio, create = false, suggestion = ''): 
       form.querySelectorAll<HTMLButtonElement>('[data-restore]').forEach((b) =>
         b.addEventListener('click', () => change(b.dataset.restore!, false)));
     },
-    submit: (data, form) => {
+    submit: async (data, form) => {
       const nextTitle = field(data, 'title');
       if (!nextTitle) {
         formError(form, 'Give the project a name.');
@@ -93,8 +101,8 @@ export function projectEditor(studio: Studio, create = false, suggestion = ''): 
       const nextQuestion = field(data, 'question');
       const wordTarget = Number(field(data, 'target'));
       const ok = create
-        ? addProject(options.libraryId, { ...createResearchProject(nextTitle, nextQuestion), wordTarget })
-        : studio.save({ title: nextTitle, question: nextQuestion, wordTarget });
+        ? await projectWrite(() => addProject(options.libraryId, { ...createResearchProject(nextTitle, nextQuestion), wordTarget }), false)
+        : await studio.save({ title: nextTitle, question: nextQuestion, wordTarget });
       if (!ok) formError(form, 'Could not save these details. Your edits are still here.');
       return ok;
     },
@@ -102,34 +110,73 @@ export function projectEditor(studio: Studio, create = false, suggestion = ''): 
   });
 }
 
-export function layoutEditor(studio: Studio): void {
+export function layoutEditor(studio: Studio, root: HTMLElement): void {
   const { layout } = studio;
-  const choice = (name: 'layout' | 'accent', key: string, label: string) => html`
+  const original = { ...layout };
+  const preferences = (data: FormData): ResearchLayout => ({
+    home: data.has('home'), showTasks: data.has('showTasks'), showChart: data.has('showChart'), compact: data.has('compact'),
+    navigation: field(data, 'navigation') as ResearchLayout['navigation'], typeSize: field(data, 'typeSize') as ResearchLayout['typeSize'],
+    accent: field(data, 'accent') as ResearchLayout['accent'], layout: field(data, 'layout') as ResearchLayout['layout'],
+  });
+  const preview = (next: ResearchLayout) => {
+    root.dataset.accent = next.accent;
+    root.dataset.navigation = next.navigation;
+    root.dataset.typeSize = next.typeSize;
+    root.dataset.compact = String(next.compact);
+    const dashboard = root.querySelector<HTMLElement>('[data-arrangement]');
+    if (dashboard) dashboard.dataset.arrangement = next.layout;
+  };
+  const choice = (name: 'layout' | 'accent' | 'navigation' | 'typeSize', key: string, label: string) => html`
     <label class="rs-choice" data-tone="${key}">
       <input type="radio" name="${name}" value="${key}" ${layout[name] === key ? 'checked' : ''}>
-      ${name === 'accent' && html`<span class="rs-swatch" aria-hidden="true"></span>`}${label}
+      ${name === 'accent' && html`<span class="rs-swatch" aria-hidden="true"></span>`}
+      ${name === 'navigation' && html`<span aria-hidden="true" class="rs-nav-sample"></span>`}${label}
     </label>`;
   studioForm(studio, {
     title: 'Customize Research Studio', save: 'Apply layout',
-    body: html`<fieldset><legend>Dashboard layout</legend><div class="rs-choice-row">
+    body: html`<fieldset><legend>Navigation</legend><div class="rs-choice-row">
+      ${choice('navigation', 'tabs', 'Top tabs')}${choice('navigation', 'sidebar', 'Left sidebar')}
+    </div><small>The sidebar switches to tabs in narrow windows.</small></fieldset>
+    <fieldset><legend>Dashboard layout</legend><div class="rs-choice-row">
       ${choice('layout', 'balanced', 'Balanced')}${choice('layout', 'reading', 'Library first')}${choice('layout', 'focus', 'Focus first')}
     </div></fieldset>
     <fieldset><legend>Studio color</legend><div class="rs-choice-row">
       ${choice('accent', 'spruce', 'Spruce')}${choice('accent', 'blue', 'Ink blue')}
       ${choice('accent', 'plum', 'Mulberry')}${choice('accent', 'clay', 'Clay')}
+      ${choice('accent', 'ocean', 'Deep ocean')}
     </div></fieldset>
+    <fieldset><legend>Text size</legend><div class="rs-choice-row">
+      ${choice('typeSize', 'standard', 'Standard')}${choice('typeSize', 'large', 'Large')}
+    </div></fieldset>
+    <label class="rs-check"><input name="compact" type="checkbox" ${layout.compact ? 'checked' : ''}> Use compact spacing</label>
     <label class="rs-check"><input name="showChart" type="checkbox" ${layout.showChart ? 'checked' : ''}> Show the library chart</label>
     <label class="rs-check"><input name="showTasks" type="checkbox" ${layout.showTasks ? 'checked' : ''}> Show Home tasks</label>
     <label class="rs-check"><input name="home" type="checkbox" ${layout.home ? 'checked' : ''}> Open Research Studio when Folio starts</label>`,
-    submit: (data, form) => {
-      const ok = saveResearchLayout({
-        home: data.has('home'), showTasks: data.has('showTasks'), showChart: data.has('showChart'),
-        accent: field(data, 'accent') as ResearchLayout['accent'], layout: field(data, 'layout') as ResearchLayout['layout'],
+    render: (form) => {
+      form.addEventListener('change', () => {
+        const next = preferences(new FormData(form));
+        const dialog = form.closest<HTMLElement>('.rs-dialog');
+        if (dialog) dialog.dataset.accent = next.accent;
+        preview(next);
       });
-      if (!ok) formError(form, 'Could not save the layout.');
-      return ok;
     },
-    afterSave: studio.refresh,
+    submit: (data, form) => {
+      const next = preferences(data);
+      if (!saveResearchLayout(next)) {
+        formError(form, 'Could not save the layout.');
+        return false;
+      }
+      Object.assign(layout, next);
+      return true;
+    },
+    onClose: () => preview(layout),
+    // Preserve the current passage, draft selection, filters and practice response.
+    afterSave: () => {
+      if (root.dataset.section === 'overview' && (original.showChart !== layout.showChart || original.showTasks !== layout.showTasks)) {
+        studio.refresh();
+        document.querySelector<HTMLButtonElement>('.rs-root [data-customize]')?.focus({ preventScroll: true });
+      }
+    },
   });
 }
 
@@ -158,7 +205,7 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
       <label>${fixedText ? 'Source material' : 'Reading note'}<textarea name="text" rows="4" required ${fixedText ? 'readonly' : ''}
         placeholder="What did you find in this paper?">${input?.text ?? ''}</textarea></label>
       <div class="rs-form-grid">
-        <label><span data-locator>${knownDoc?.doc_kind.startsWith('epub') || existing?.locator === 'chapter' ? 'Chapter' : 'Page'} (optional)</span><input type="number" name="page" min="1" max="10000000" step="1" ${fixedPage ? 'readonly' : ''} value="${input?.page}"></label>
+        <label><span data-locator>${isChapterSource(knownDoc) || existing?.locator === 'chapter' ? 'Chapter' : 'Page'} (optional)</span><input type="number" name="page" min="1" max="10000000" step="1" ${fixedPage ? 'readonly' : ''} value="${input?.page}"></label>
         <label>Role in argument<select name="stance">
           ${Object.entries(STANCES).map(([key, label]) => html`<option value="${key}" ${(existing?.stance ?? 'context') === key ? 'selected' : ''}>${label}</option>`)}
         </select></label>
@@ -172,7 +219,7 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
       const select = form.querySelector<HTMLSelectElement>('[name=paper]')!;
       const search = form.querySelector<HTMLInputElement>('#rs-evidence-search')!;
       const updateLocator = () => {
-        form.querySelector('[data-locator]')!.textContent = byId.get(select.value)?.doc_kind.startsWith('epub') ? 'Chapter (optional)' : 'Page (optional)';
+        form.querySelector('[data-locator]')!.textContent = isChapterSource(byId.get(select.value)) ? 'Chapter (optional)' : 'Page (optional)';
       };
       select.addEventListener('change', updateLocator);
       const filter = () => {
@@ -189,7 +236,7 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
       search.addEventListener('input', filter);
       filter();
     },
-    submit: (data, form) => {
+    submit: async (data, form) => {
       const docId = input?.docId ?? field(data, 'paper');
       const doc = byId.get(docId);
       const text = fixedText ? input!.text : field(data, 'text');
@@ -201,12 +248,12 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
       const cleanKind = doc && isSampleDoc(doc.id) && !/^sample\b/i.test(kind) ? `Sample · ${kind}` : kind;
       const entry: Evidence = {
         id: existing?.id ?? newId('evidence'), docId, title: doc ? paperTitle(doc) : existing!.title, text,
-        kind: cleanKind, page, locator: doc ? (doc.doc_kind.startsWith('epub') ? 'chapter' : 'page') : existing?.locator,
+        kind: cleanKind, page, locator: doc ? (isChapterSource(doc) ? 'chapter' : 'page') : existing?.locator,
         claim: field(data, 'claim'), interpretation: field(data, 'interpretation'),
         stance: field(data, 'stance') as Stance, checked: data.has('checked'),
         createdAt: existing?.createdAt ?? new Date().toISOString(),
       };
-      if (!studio.save(saveEvidencePatch(project, entry))) {
+      if (!await studio.save(saveEvidencePatch(project, entry))) {
         formError(form, 'Could not save this evidence. Your changes are still here.');
         return false;
       }
@@ -232,7 +279,7 @@ export function taskEditor(studio: Studio, text: string, docIds: string[] = []):
         <label>Priority<select name="priority"><option value="medium">Medium</option><option value="high">High</option><option value="low">Low</option></select></label>
         <label>Due date (optional)<input name="due" type="date"></label>
       </div>`,
-    submit: (data, form) => {
+    submit: async (data, form) => {
       const entry = field(data, 'task');
       if (!entry) {
         formError(form, 'Enter a next step.');
@@ -246,7 +293,7 @@ export function taskEditor(studio: Studio, text: string, docIds: string[] = []):
         createdAt: localYmd(), milestone: projectMilestone(studio.project.title),
         linkedCitekeys: [...new Set([...keys, ...Array.from(entry.matchAll(/@([a-zA-Z0-9_-]+)/g), (m) => m[1])])],
       });
-      const ok = saveHomeHubState(hub);
+      const ok = await persistHomeChanges(hub);
       if (!ok) formError(form, 'Could not save this task.');
       return ok;
     },

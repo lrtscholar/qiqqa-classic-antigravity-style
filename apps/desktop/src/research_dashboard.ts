@@ -3,7 +3,7 @@ import { mountFocusPanel } from './focus_panel';
 import { bindTodoSyncHooks, scheduleTodoSync } from './home_todo_sync_wiring';
 import { html, setHtml } from './html_util';
 import { icon, type IconName } from './icons';
-import { loadHomeHubState, saveHomeHubState, type ResearchTodoItem } from './qiqqa_start_hub_state';
+import { loadHomeHubState, persistHomeChanges, type ResearchTodoItem } from './qiqqa_start_hub_state';
 import { computeSmartReadingQueue } from './reading_queue';
 import { mountLibraryChart } from './research_charts';
 import { clipText, paperButton, plural, sampleTag, wirePaperButtons, type ResearchTool, type Studio } from './research_shared';
@@ -119,14 +119,14 @@ function mountTasks(host: HTMLElement, studio: Studio): void {
       const task = tasks.find((t) => t.id === button.dataset.timeTask);
       if (task) studio.focus(task.text);
     }));
-    host.querySelectorAll<HTMLInputElement>('[data-task]').forEach((input, i) => input.addEventListener('change', () => {
+    host.querySelectorAll<HTMLInputElement>('[data-task]').forEach((input, i) => input.addEventListener('change', async () => {
       const current = loadHomeHubState();
       const task = current.todos.find((t) => t.id === input.dataset.task);
       if (!task || task.text !== tasks[i].text) {
         studio.options.onToast('The task changed in another window. The list has been refreshed.');
       } else {
         task.done = input.checked;
-        if (saveHomeHubState(current)) scheduleTodoSync();
+        if (await persistHomeChanges(current)) scheduleTodoSync();
         else studio.options.onToast('Could not save the task status.');
       }
       render();

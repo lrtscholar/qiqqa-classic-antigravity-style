@@ -62,7 +62,7 @@ export function ideaEditor(studio: Studio, input: { prompt?: string; paperIds?: 
       <label>Stage<select name="stage">
         ${Object.entries(STAGES).map(([value, label]) => html`<option value="${value}" ${existing?.stage === value ? 'selected' : ''}>${label}</option>`)}
       </select></label>`,
-    submit: (data, form) => {
+    submit: async (data, form) => {
       const text = field(data, 'idea');
       if (!text) {
         formError(form, 'Write your idea before saving.');
@@ -74,7 +74,7 @@ export function ideaEditor(studio: Studio, input: { prompt?: string; paperIds?: 
         stage: field(data, 'stage') as Idea['stage'],
       };
       const ideas = existing ? studio.project.ideas.map((i) => i.id === idea.id ? idea : i) : [idea, ...studio.project.ideas];
-      const ok = studio.save({ ideas });
+      const ok = await studio.save({ ideas });
       if (!ok) formError(form, 'Could not save this idea. Your text is still here.');
       return ok;
     },
@@ -138,13 +138,13 @@ function mountIdeaList(host: HTMLElement, studio: Studio): void {
       el.querySelector('[data-act=task]')!.addEventListener('click', () => studio.addTask(idea.nextStep || idea.text, idea.paperIds));
       el.querySelector('[data-act=note]')!.addEventListener('click', () =>
         studio.options.onNote(clipText(idea.text, 85), ideaNote(idea, studio)));
-      el.querySelector('[data-act=draft]')!.addEventListener('click', () => {
+      el.querySelector('[data-act=draft]')!.addEventListener('click', async () => {
         const draft = [studio.project.draft, idea.text].filter(Boolean).join('\n\n');
-        if (studio.save({ draft })) studio.navigate('writing');
+        if (await studio.save({ draft })) studio.navigate('writing');
       });
-      el.querySelector('[data-act=park]')!.addEventListener('click', () => {
+      el.querySelector('[data-act=park]')!.addEventListener('click', async () => {
         const stage = idea.stage === 'parked' ? 'open' : 'parked';
-        if (studio.save({ ideas: studio.project.ideas.map((i) => i.id === idea.id ? { ...i, stage } : i) })) studio.refresh();
+        if (await studio.save({ ideas: studio.project.ideas.map((i) => i.id === idea.id ? { ...i, stage } : i) })) studio.refresh();
       });
     });
   };

@@ -12,13 +12,19 @@ import {
   activeProject, addProject, createResearchProject, loadResearchLayout, patchProject, projectPapers, researchLibrary,
   selectProject, type ResearchSection,
 } from './research_project';
-import { formError, paperTitle, plural, type ResearchStudioOptions, type Studio } from './research_shared';
+import { formError, paperTitle, plural, type ResearchStudioOptions, type ResearchTool, type Studio } from './research_shared';
+import { projectWrite } from './research_store_lock';
 import { clearDraft, keepDraft, openDraftRecovery, pendingCount, pendingDraft } from './research_recovery';
 import { mountResearchWriting } from './research_writing';
 
 const SECTIONS: [ResearchSection, IconName, string][] = [
   ['overview', 'home', 'Overview'], ['papers', 'book', 'Papers'], ['atlas', 'chart', 'Atlas'],
   ['evidence', 'quote', 'Evidence'], ['ideas', 'sparkles', 'Ideas'], ['writing', 'ink', 'Writing'], ['practice', 'cards', 'Practice'],
+];
+
+const SHORTCUTS: [ResearchTool, IconName, string][] = [
+  ['commands', 'search', 'Find anything'], ['quick', 'plus', 'Quick capture'],
+  ['library', 'library', 'Full library'], ['notes', 'notes', 'Notes vault'], ['journals', 'journal', 'Journal Radar'],
 ];
 
 let lastAtlas: { key: string; filter: AtlasFilter } | undefined;
@@ -40,11 +46,13 @@ function mountWriter(host: HTMLElement, studio: Studio, key: string) {
     </aside><div data-workspace></div>`);
   const recovery = host.querySelector<HTMLElement>('[data-recovery]')!;
   recovery.hidden = !saved;
-  recovery.querySelector('[data-clone]')!.addEventListener('click', () => {
+  recovery.querySelector('[data-clone]')!.addEventListener('click', async () => {
     const entry = pendingDraft(key);
     if (!entry || !options.isCurrent()) return;
     const copy = createResearchProject(`${project.title.slice(0, 108)} (recovery)`);
-    if (!addProject(options.libraryId, { ...entry.base, ...entry.patch, id: copy.id, title: copy.title, archived: false })) {
+    const ok = await projectWrite(() => pendingDraft(key) === entry && addProject(options.libraryId,
+      { ...entry.base, ...entry.patch, id: copy.id, title: copy.title, archived: false }), false);
+    if (!ok || pendingDraft(key) !== entry) {
       options.onToast('Could not create a recovery project. Download your draft before closing this window.');
       return;
     }
@@ -55,22 +63,30 @@ function mountWriter(host: HTMLElement, studio: Studio, key: string) {
     projectId: key, title: project.title, question: project.question,
     draft: saved?.patch.draft ?? project.draft, wordTarget: saved?.patch.wordTarget ?? project.wordTarget,
     docs: options.docs, paperIds: project.paperIds, evidence: project.evidence, savePending: !!saved,
-    onSave: (draft, wordTarget) => {
+    onSave: async (draft, wordTarget) => {
       const patch = { draft, wordTarget };
       const base = pendingDraft(key)?.base ?? studio.project;
-      const result = options.isCurrent() && patchProject(options.libraryId, base, patch);
-      recovery.hidden = !!result && result.ok;
-      if (!result || !result.ok) {
-        keepDraft(key, base, patch);
-        refreshDraftNotice(host);
-        return false;
-      }
-      clearDraft(key);
+      const current = options.isCurrent();
+      keepDraft(key, base, patch);
+      const saved = current && await projectWrite(() => {
+        // Rapid typing can outrun a busy writer in another tab. Only the latest
+        // edit gets to compare and write. The original conflict base is retained.
+        if (pendingDraft(key)?.patch !== patch) return false;
+        const result = patchProject(options.libraryId, base, patch);
+        if (!result.ok) return false;
+        clearDraft(key);
+        studio.project = { ...studio.project, ...patch, updatedAt: result.project.updatedAt };
+        return true;
+      }, false);
+      recovery.hidden = !pendingDraft(key);
       refreshDraftNotice(host);
-      studio.project = { ...studio.project, ...patch };
-      return true;
+      if (!saved && pendingDraft(key)?.patch === patch && !host.isConnected) {
+        options.onToast('Your draft is unsaved. Reopen Writing to recover it.');
+        options.onRefresh();
+      }
+      return saved;
     },
-    onWriter: options.onWriter, onNote: (md) => options.onNote(`${project.title} — Draft`, md),
+    onWriter: options.onWriter, onNote: (md) => options.onNote(`${project.title} — Draft`, md, 'draft'),
     onOpen: options.onOpen, onEvidence: () => studio.navigate('evidence'),
     onIdeas: () => studio.navigate('ideas'), onToast: options.onToast,
   });
@@ -90,8 +106,8 @@ function confirmPapers(studio: Studio, incoming: string[]): void {
       <ul>${ids.slice(0, 5).map((id) => html`<li>${paperTitle(byId.get(id)!)}</li>`)}</ul>
       ${ids.length > 5 && html`<p>Plus ${plural(ids.length - 5, 'other paper')}.</p>`}
       <small>Your library and collections stay as they are.</small>`,
-    submit: (_data, form) => {
-      const ok = studio.save({ paperIds: projectPapers(project.paperIds, ids, true) });
+    submit: async (_data, form) => {
+      const ok = await studio.save({ paperIds: projectPapers(project.paperIds, ids, true) });
       if (!ok) formError(form, 'Could not add these papers to the project.');
       return ok;
     },
@@ -116,6 +132,8 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
   const resolve = (ids: string[]) => ids.map((id) => byId.get(id)).filter((d) => !!d);
   let section = options.section;
   let focusOnOpen = false;
+  // Window-only. Closing the Studio always restores the previous dock layout.
+  let expanded = false;
   const render = (docId?: string, focus = false) => {
     const lib = researchLibrary(libraryId);
     const project = activeProject(lib);
@@ -126,16 +144,17 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
     const studio: Studio = {
       options, project, layout, byId, paperDocs: papers,
       hasPendingDraft: () => !!pendingDraft(key),
-      save: (patch) => {
+      save: async (patch) => {
         if (!options.isCurrent()) {
           options.onToast('The library changed. Reopen Research Studio to continue.');
           return false;
         }
-        if (!!pendingDraft(key) && ('draft' in patch || 'wordTarget' in patch)) {
+        if (pendingDraft(key) && ('draft' in patch || 'wordTarget' in patch)) {
           options.onToast('Open Writing and save the pending draft before appending to it.');
           return false;
         }
-        const result = patchProject(libraryId, studio.project, patch);
+        const base = studio.project;
+        const result = await projectWrite(() => patchProject(libraryId, base, patch), { ok: false, conflict: false });
         if (!result.ok) return false;
         // Retain the rendered version of other fields for optimistic concurrency checks.
         studio.project = { ...studio.project, ...patch, updatedAt: result.project.updatedAt };
@@ -155,15 +174,16 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
       capture: (source, existing, claim) => evidenceEditor(studio, source, existing, claim),
       idea: (input, existing) => ideaEditor(studio, input, existing),
       addTask: (text, ids) => taskEditor(studio, text, ids),
-      focus: (goal) => {
-        if (!options.onFocus(goal)) return;
+      focus: async (goal) => {
+        if (!options.isCurrent() || !await options.onFocus(goal) || !body.isConnected || !options.isCurrent()) return;
         focusOnOpen = true;
         studio.navigate('overview');
       },
       editProject: () => projectEditor(studio),
     };
     const nav = section;
-    setHtml(container, html`<div class="rs-scope rs-root" data-accent="${layout.accent}" data-section="${section}">
+    setHtml(container, html`<div class="rs-scope rs-root" data-accent="${layout.accent}" data-section="${section}"
+      data-navigation="${layout.navigation}" data-expanded="${String(expanded)}" data-type-size="${layout.typeSize}" data-compact="${String(layout.compact)}">
       <div class="rs-toolbar">
         <div class="rs-identity">
           <span class="rs-symbol">${icon('expedition', 21)}</span><h1>Research Studio</h1>
@@ -176,33 +196,58 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
         </div>
         <div class="rs-actions">
           <button class="rs-button rs-unsaved" data-unsaved hidden>Review unsaved drafts</button>
-          <button class="rs-button is-quiet" data-customize>${icon('settings', 16)} Customize</button>
+          <button class="rs-button is-quiet" data-customize title="Customize Research Studio" aria-label="Customize Research Studio">${icon('settings', 16)} <span>Customize</span></button>
+          <button class="rs-button" data-expand-studio>${icon('fullscreen', 16)} <span></span></button>
           <button class="rs-button" data-classic>${icon('arrow_left', 15)} Classic Home</button>
         </div>
       </div>
-      <nav aria-label="Research Studio" class="rs-nav">
-        ${SECTIONS.map(([id, glyph, label]) => html`<button data-section-nav="${id}" aria-current="${nav === id ? 'page' : 'false'}">
-          ${icon(glyph, 17)}${label}
-        </button>`)}
-      </nav>
-      <div class="rs-scroll">
+      <div class="rs-frame">
+        <nav aria-label="Research Studio" class="rs-nav">
+          <span class="rs-rail-heading">Workspace</span>
+          ${SECTIONS.map(([id, glyph, label]) => html`<button data-section-nav="${id}" aria-current="${nav === id ? 'page' : 'false'}">
+            ${icon(glyph, 17)}${label}
+          </button>`)}
+          <div class="rs-rail-tools">
+            <span class="rs-rail-heading">Shortcuts</span>
+            ${SHORTCUTS.map(([tool, glyph, label]) => html`<button data-rail-tool="${tool}">${icon(glyph, 16)}${label}</button>`)}
+          </div>
+        </nav>
+        <div class="rs-scroll">
         <div class="rs-content"><div data-section-body></div>
           <footer class="rs-footer"><span>${icon('library', 15)} ${options.libraryTitle}</span>
             <button class="rs-link" data-theme>${icon('palette', 15)} Theme gallery</button>
           </footer>
         </div>
+        </div>
       </div>
     </div>`);
+    const root = container.querySelector<HTMLElement>('.rs-root')!;
+    const expand = root.querySelector<HTMLButtonElement>('[data-expand-studio]')!;
+    const updateExpand = () => {
+      root.dataset.expanded = String(expanded);
+      const label = expanded ? 'Restore tabs' : 'Expand studio';
+      expand.setAttribute('aria-label', label);
+      expand.title = expanded ? 'Restore tabs (Esc)' : 'Expand Research Studio and hide the dock';
+      expand.querySelector('span')!.textContent = label;
+    };
+    expand.addEventListener('click', () => {
+      expanded = !expanded;
+      updateExpand();
+    });
+    updateExpand();
+    root.querySelectorAll<HTMLButtonElement>('[data-rail-tool]').forEach((btn) =>
+      btn.addEventListener('click', () => options.onTool(btn.dataset.railTool as ResearchTool)));
     const body = container.querySelector<HTMLElement>('[data-section-body]')!;
     refreshDraftNotice(body);
     container.querySelector('[data-unsaved]')!.addEventListener('click', openDraftRecovery);
     const chooser = container.querySelector<HTMLSelectElement>('[data-project]')!;
-    chooser.addEventListener('change', () => {
-      if (options.isCurrent() && selectProject(libraryId, chooser.value)) studio.navigate('overview');
+    chooser.addEventListener('change', async () => {
+      const id = chooser.value;
+      if (options.isCurrent() && await projectWrite(() => selectProject(libraryId, id), false)) studio.navigate('overview');
       else chooser.value = project.id;
     });
     container.querySelector('[data-new-project]')!.addEventListener('click', () => projectEditor(studio, true));
-    container.querySelector('[data-customize]')!.addEventListener('click', () => layoutEditor(studio));
+    container.querySelector('[data-customize]')!.addEventListener('click', () => layoutEditor(studio, root));
     container.querySelector('[data-classic]')!.addEventListener('click', options.onClassic);
     container.querySelector('[data-theme]')!.addEventListener('click', () => options.onTool('themes'));
     container.querySelectorAll<HTMLButtonElement>('[data-section-nav]').forEach((button) =>
@@ -223,7 +268,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
           paperIds: [...project.paperIds], question: project.question, initialDocId: docId,
           onOpen: options.onOpen, onCapture: studio.capture, onToast: options.onToast,
           onCompareMatrix: () => options.onTool('matrix'), onOpenLibrary: () => options.onTool('library'),
-          onTogglePaper: (id, include) => byId.has(id) && studio.save({
+          onTogglePaper: async (id, include) => byId.has(id) && studio.save({
             paperIds: projectPapers(studio.project.paperIds, [id], include),
           }),
           onFocus: (id) => {
@@ -237,10 +282,19 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
       case 'writing': mountWriter(body, studio, key); break;
       case 'practice': mountPractice(body, studio); break;
     }
+    const active = root.querySelector<HTMLButtonElement>('.rs-nav [aria-current="page"]')!;
+    const navigation = root.querySelector<HTMLElement>('.rs-nav')!;
+    if (navigation.scrollWidth > navigation.clientWidth) {
+      const button = active.getBoundingClientRect();
+      const area = navigation.getBoundingClientRect();
+      if (button.right > area.right || button.left < area.left) {
+        navigation.scrollLeft += button.left - area.left - (area.width - button.width) / 2;
+      }
+    }
     if (focusOnOpen) {
       focusOnOpen = false;
       showFocusPanel(body);
-    } else if (focus) container.querySelector<HTMLButtonElement>('.rs-nav [aria-current="page"]')?.focus({ preventScroll: true });
+    } else if (focus) active.focus({ preventScroll: true });
     return studio;
   };
   const current = render(options.initialDocId);

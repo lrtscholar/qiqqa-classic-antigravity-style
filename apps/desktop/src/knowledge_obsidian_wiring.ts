@@ -118,7 +118,7 @@ export function wireObsidianVaultControls({
     const doc = ctx.docs.find((d) => d.id === litDocPicker.value);
     if (!doc) return;
     const hls = ctx.getDocHighlights ? ctx.getDocHighlights(doc.id) : undefined;
-    const res = createOrUpdateLiteratureNoteForDoc(doc, hls);
+    const res = createOrUpdateLiteratureNoteForDoc(doc, hls, { libraryId: ctx.libraryId });
     ctx.onToast(`Synced Literature Note: ${res.title}`);
   });
 
@@ -259,8 +259,8 @@ export function wireObsidianVaultControls({
     btn.addEventListener('click', () => {
       const raw = btn.dataset.fksPromoteAnki || '';
       if (raw) {
-        appendQuickCaptureToVault(raw, 'anki_card');
-        ctx.onToast('Promoted Callout claim into FSRS-6 Anki Studio.');
+        const saved = appendQuickCaptureToVault(raw, 'anki_card');
+        ctx.onToast(saved ? 'Promoted callout to Anki Studio.' : 'Flashcard not saved. Retry when storage is available.');
       }
     });
   });

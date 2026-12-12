@@ -34,10 +34,14 @@ export const JOURNAL_PROFILES: JournalProfile[] = [
 // ---------------------------------------------------------------------------
 
 /** Counts words the way Writer Pro does: display math = 1 word, inline math = 1, [@citekey] groups = 0. */
+export function proseWithMathLabels(text: string): string {
+  return text
+    .replace(/(?<!\\)\$\$[\s\S]*?(?<!\\)\$\$/g, ' equation ')
+    .replace(/(?<!\\)\$(?!\s)[^$\n]+(?<![\s\\])\$(?!\d)/g, ' formula ');
+}
+
 export function countWords(text: string): number {
-  const m = text
-    .replace(/\$\$[\s\S]*?\$\$/g, ' equation ')
-    .replace(/\$[^$\n]+\$/g, ' formula ')
+  const m = proseWithMathLabels(text)
     .replace(/\[@[A-Za-z0-9_;:\s@.-]+\]/g, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/[#>*_`~[\]()|]/g, ' ')

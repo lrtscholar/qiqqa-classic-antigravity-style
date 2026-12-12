@@ -169,7 +169,7 @@ export interface DocxBuildResult {
 
 /** Builds a Word .docx of the manuscript with its open comments and pending tracked changes. */
 export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = '', csl?: DocxCslOutput): DocxBuildResult {
-  const { entries, order } = writerReferenceOrder(`${w.abstractText}\n${w.bodyMarkdown}`, docs);
+  const { entries, order } = writerReferenceOrder(w.bodyMarkdown, docs, w.abstractText);
   const style = w.citationStyle;
   const seg = (line: string) => inlineSegments(line, style, docs, order, csl);
 
@@ -181,7 +181,9 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
   if (w.affiliation.trim()) paras.push({ kind: 'Normal', segs: [{ text: w.affiliation, italic: true }] });
   if (w.abstractText.trim()) {
     paras.push({ kind: 'Heading1', segs: [{ text: 'Abstract' }] });
-    paras.push({ kind: 'Normal', segs: seg(w.abstractText) });
+    for (const { raw, code } of writingLines(w.abstractText)) {
+      if (code !== 'fence' && raw.trim()) paras.push({ kind: 'Normal', segs: code ? [{ text: raw }] : seg(raw) });
+    }
   }
   if (w.keywords.trim()) paras.push({ kind: 'Normal', segs: [{ text: 'Keywords: ', bold: true }, { text: w.keywords, italic: true }] });
   const bodyStart = paras.length;

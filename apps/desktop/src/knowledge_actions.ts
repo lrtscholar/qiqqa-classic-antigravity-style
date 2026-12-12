@@ -10,24 +10,32 @@ import {
 import type { AnkiCardExtraMeta, DbCellValue, ResearchDatabase, VaultNote } from './knowledge_types';
 import { offsetIsoDate, todayIsoDate, uid, DEFAULT_ANKI_DECK } from './knowledge_util';
 import { mergeDatabaseInPlace } from './notion_db_merge';
+import { RESEARCH_TODOS_DB_ID, rowFromTodo } from './home_todo_sync';
+import type { ResearchTodoItem } from './qiqqa_start_hub_state';
+import { reportLocalStoreProblem } from './local_store';
 import { conflictReason, mergeImported, noteImportHash, type ConflictReason } from './import_merge_core';
 
 // ============================================================================
 // REQUIRED PROGRAMMATIC EXPORTS (#4, #5, #6, #7)
 // ============================================================================
 
-/** v1.1.0: true when a literature note already exists for this paper (by docId or citekey). */
-export function hasLiteratureNoteForDoc(doc: DocRecord): boolean {
-  const citekey = (doc.citekey || '').trim().toLowerCase();
-  return loadSuiteState().obsidian.notes.some(
-    (n) => n.frontmatter.docId === doc.id || (citekey.length > 0 && (n.frontmatter.citekey || '').toLowerCase() === citekey)
-  );
+// A library can have the same document IDs and keys as another library. Older
+// notes with no recorded origin remain available for explicit editing in Notes.
+function matchesLiteratureNote(note: VaultNote, doc: DocRecord, libraryId?: string): boolean {
+  if (libraryId !== note.citationLibraryId) return false;
+  if (libraryId) return note.citationSource === 'literature' && note.frontmatter.docId === doc.id;
+  if (note.frontmatter.docId) return note.frontmatter.docId === doc.id;
+  return !!doc.citekey && note.frontmatter.citekey?.toLowerCase() === doc.citekey.toLowerCase();
+}
+
+export function hasLiteratureNoteForDoc(doc: DocRecord, libraryId?: string): boolean {
+  return loadSuiteState().obsidian.notes.some((note) => matchesLiteratureNote(note, doc, libraryId));
 }
 
 export function createOrUpdateLiteratureNoteForDoc(
   doc: DocRecord,
   highlights?: { page: number; text: string; semanticLabel?: string; comment?: string; provUrl?: string }[],
-  opts: { silent?: boolean } = {}
+  opts: { silent?: boolean; libraryId?: string } = {}
 ): { noteId: string; title: string } {
   const state = loadSuiteState();
   const citekey = (doc.citekey || doc.id.slice(0, 10)).trim();
@@ -35,11 +43,7 @@ export function createOrUpdateLiteratureNoteForDoc(
   const targetTitle = `LitNote — @${citekey}: ${shortTitle}`;
   const nowIso = new Date().toISOString();
 
-  const existing = state.obsidian.notes.find(
-    (n) =>
-      n.frontmatter.docId === doc.id ||
-      (citekey.length > 0 && n.frontmatter.citekey.toLowerCase() === citekey.toLowerCase())
-  );
+  const existing = state.obsidian.notes.find((note) => matchesLiteratureNote(note, doc, opts.libraryId));
 
   const hlLines: string[] = [];
   if (highlights && highlights.length > 0) {
@@ -119,6 +123,8 @@ ${preservedPersonal}
 
   const created: VaultNote = {
     id: uid('litnote'),
+    citationLibraryId: opts.libraryId,
+    citationSource: 'literature',
     title: targetTitle,
     folder: '10 Literature Notes',
     pinned: false,
@@ -324,12 +330,15 @@ export function autoGenerateAnkiDeckFromDocHighlights(
 
 export function appendQuickCaptureToVault(
   text: string,
-  kind: 'fleeting_note' | 'kanban_task' | 'anki_card'
-): void {
+  kind: 'fleeting_note' | 'kanban_task' | 'anki_card',
+  homeTask?: ResearchTodoItem,
+): boolean {
   const trimmed = text.trim();
-  if (!trimmed) return;
+  if (!trimmed) return false;
   const state = loadSuiteState();
   const nowIso = new Date().toISOString();
+  // Keep live editors attached to the same objects. Undo just the staged insert on failure.
+  let undo: () => void;
 
   if (kind === 'fleeting_note') {
     const headline = trimmed.split('\n')[0].slice(0, 48).trim();
@@ -348,12 +357,27 @@ export function appendQuickCaptureToVault(
       createdAt: nowIso,
       updatedAt: nowIso,
     };
+    const previousNote = state.obsidian.activeNoteId;
     state.obsidian.notes.unshift(newNote);
     state.obsidian.activeNoteId = newNote.id;
+    undo = () => {
+      state.obsidian.notes.shift();
+      state.obsidian.activeNoteId = previousNote;
+    };
   } else if (kind === 'kanban_task') {
+    // A retry can follow a confirmed board save and failed Home acknowledgement.
+    if (homeTask) {
+      for (const database of state.notion.databases) {
+        const existing = database.rows.find((r) => r.id === homeTask.id);
+        if (existing) return existing.cells.title === trimmed;
+      }
+    }
     const targetDb =
       state.notion.databases.find((d) => d.id === state.notion.activeDbId) ?? state.notion.databases[0];
-    if (targetDb) {
+    if (!targetDb) return false;
+    if (homeTask && targetDb.id === RESEARCH_TODOS_DB_ID) {
+      targetDb.rows.unshift(rowFromTodo(homeTask, nowIso));
+    } else {
       const statusProp = targetDb.properties.find((p) => p.type === 'status');
       const prioProp = targetDb.properties.find((p) => p.type === 'priority');
       const dateProp = targetDb.properties.find((p) => p.type === 'date');
@@ -362,13 +386,14 @@ export function appendQuickCaptureToVault(
       if (prioProp) cells[prioProp.id] = 'High';
       if (dateProp) cells[dateProp.id] = offsetIsoDate(7);
       targetDb.rows.unshift({
-        id: uid('dbrow'),
+        id: homeTask?.id ?? uid('dbrow'),
         cells,
         notesMd: `Quick-captured task on ${todayIsoDate()}.`,
         checklist: [],
         createdAt: nowIso,
       });
     }
+    undo = () => { targetDb.rows.shift(); };
   } else {
     const now = Date.now();
     let front = trimmed;
@@ -406,14 +431,24 @@ export function appendQuickCaptureToVault(
       buriedUntilDay: null,
       createdAtMs: now,
     };
-    const mountedCtx = getActiveMountCtx();
-    if (mountedCtx) {
-      mountedCtx.onMutateSrsCards?.([...state.anki.cards]);
-    }
+    undo = () => {
+      state.anki.cards.shift();
+      delete state.anki.cardMeta[cid];
+    };
   }
 
-  saveSuiteState(state);
-  refreshActiveMountIfConnected();
+  if (!saveSuiteState(state)) {
+    undo();
+    return false;
+  }
+  try {
+    if (kind === 'anki_card') getActiveMountCtx()?.onMutateSrsCards?.([...state.anki.cards]);
+    refreshActiveMountIfConnected();
+  } catch (error) {
+    // The insert is durable. Never invite a duplicate retry for a display failure.
+    reportLocalStoreProblem(`Quick Capture saved, but the view could not refresh. ${String(error)}`);
+  }
+  return true;
 }
 
 export function computeAnkiStreakDays(historyByDay: Record<string, number>): number {

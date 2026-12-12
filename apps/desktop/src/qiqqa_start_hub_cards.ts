@@ -11,7 +11,7 @@ import {
   loadJournalAlertsState,
   RESEARCH_FIELDS,
 } from './journal_alerts';
-import { html, rawHtml, type SafeHtml } from './html_util';
+import { html, type SafeHtml } from './html_util';
 import { computeSmartReadingQueue } from './research_power_tools';
 import type { StartPageCtx, StartPageState } from './qiqqa_start';
 import { docKindLabel, renderLibraryStageChartHtml } from './qiqqa_start_format';
@@ -193,7 +193,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
                   </div>
                 </div>
 
-                ${isActive && showChart && libDocs.length > 0 ? rawHtml(renderLibraryStageChartHtml(libDocs)) : ''}
+                ${isActive && showChart && renderLibraryStageChartHtml(libDocs)}
 
                 ${
                   isActive && showCover && libDocs.length > 0

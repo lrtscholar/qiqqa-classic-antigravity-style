@@ -1,7 +1,9 @@
 // Home Hub persisted state: card layout, research wisdom quotes, to-dos and storage.
 
+import { withHomeKnowledgeWrite } from './knowledge_store_lock';
+import { newId } from './new_id';
 import { RESEARCH_FIELDS, type PoolRankFilter, type ResearchFieldId } from './journal_alerts';
-import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
+import { isLocalStoreLocked, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
 import { migrateCardOrder, normalizeSpan, type HomeCardSpan } from './home_card_layout';
 import { defaultTodoSyncState, normalizeTodoSyncState, type TodoSyncState } from './home_todo_sync';
 
@@ -90,9 +92,12 @@ export interface ResearchTodoItem {
   kanbanStatus?: string;
   /** The board's own priority label (e.g. "Critical"), kept while it agrees with `priority`. */
   notionPriority?: string;
+  /** Retry Quick Capture's board copy with the same row id after a partial save. */
+  quickCaptureBoardPending?: true;
 }
 
 export interface HomeHubPersistedState {
+  homeRevision?: string;
   cardOrder: HomeHubCardId[];
   hiddenCards: HomeHubCardId[];
   cardSpans: Record<HomeHubCardId, HomeCardSpan>;
@@ -105,6 +110,8 @@ export interface HomeHubPersistedState {
   focusMinutesLoggedToday: number;
   focusSessionsCompleted: number;
   focusDateYmd?: string;
+  /** Transient. Defaults shown during a failed read must never become migration data. */
+  focusHistoryUnavailable?: true;
   homeJournalField: ResearchFieldId | 'ALL_FIELDS';
   homeJournalRank: PoolRankFilter;
   homeJournalQuery: string;
@@ -153,7 +160,7 @@ export function dropSeededTodos<T extends { id?: unknown; text?: unknown }>(todo
 }
 const LEGACY_HOME_HUB_KEY = 'folio_home_hub_v7';
 
-export function loadHomeHubState(): HomeHubPersistedState {
+function readHome(): HomeHubPersistedState {
   const dayOfYear = Math.floor(
     (Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000
   );
@@ -176,9 +183,14 @@ export function loadHomeHubState(): HomeHubPersistedState {
     showHome3dShelf: true,
     todoSync: defaultTodoSyncState(),
   };
+  let source = HOME_HUB_STORAGE_KEY;
   try {
-    const raw = readLocal(HOME_HUB_STORAGE_KEY) ?? readLocal(LEGACY_HOME_HUB_KEY);
-    if (!raw) return def;
+    let raw = readLocal(source, undefined, 'Home settings');
+    if (raw === null && !isLocalStoreLocked(source)) {
+      source = LEGACY_HOME_HUB_KEY;
+      raw = readLocal(source, undefined, 'older Home settings');
+    }
+    if (!raw) return isLocalStoreLocked(source) ? { ...def, focusHistoryUnavailable: true } : def;
     const parsed = JSON.parse(raw) as Partial<HomeHubPersistedState>;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a Start page state');
     const order = migrateCardOrder(parsed.cardOrder, DEFAULT_CARD_ORDER);
@@ -194,6 +206,7 @@ export function loadHomeHubState(): HomeHubPersistedState {
       // Legacy fields now seed the weekly focus chart. Keep the recorded day even when
       // someone first opens this version the morning after their last sprint.
       focusDateYmd: typeof parsed.focusDateYmd === 'string' ? parsed.focusDateYmd : undefined,
+      focusHistoryUnavailable: undefined,
       cardOrder: order,
       hiddenCards: Array.isArray(parsed.hiddenCards)
         ? parsed.hiddenCards.filter((id) => DEFAULT_CARD_ORDER.includes(id))
@@ -206,15 +219,83 @@ export function loadHomeHubState(): HomeHubPersistedState {
         : def.bookmarkedQuoteIds,
     };
   } catch {
-    preserveUnreadable(
-      readLocal(HOME_HUB_STORAGE_KEY) !== null ? HOME_HUB_STORAGE_KEY : LEGACY_HOME_HUB_KEY,
-      'Start page settings'
-    );
-    return def;
+    preserveUnreadable(source, 'Start page settings');
+    return { ...def, focusHistoryUnavailable: true };
   }
 }
 
-/** Saves the Home state; false (and the user is told) when the write failed. */
+// A mounted dashboard can outlive changes made in another window. Keep a private
+// snapshot of what the user actually saw, outside the synced Home record.
+const snapshots = new WeakMap<HomeHubPersistedState, HomeHubPersistedState>();
+export function loadHomeHubState(): HomeHubPersistedState {
+  const home = readHome();
+  snapshots.set(home, structuredClone(home));
+  return home;
+}
+
+const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+function mergeTodos(before: ResearchTodoItem[], edited: ResearchTodoItem[], latest: ResearchTodoItem[]): ResearchTodoItem[] | null {
+  const original = new Map(before.map((todo) => [todo.id, todo]));
+  const desired = new Map(edited.map((todo) => [todo.id, todo]));
+  const current = new Map(latest.map((todo) => [todo.id, todo]));
+  if (original.size !== before.length || desired.size !== edited.length || current.size !== latest.length) return null;
+  const created: ResearchTodoItem[] = [];
+  for (const id of new Set([...original.keys(), ...desired.keys()])) {
+    const old = original.get(id);
+    const next = desired.get(id);
+    const saved = current.get(id);
+    if (equal(old, next) || equal(next, saved)) continue;
+    // A removed or edited task cannot be recreated, checked or deleted by a
+    // window still showing its former text. Other tasks merge independently.
+    if (!equal(old, saved)) return null;
+    if (!next) current.delete(id);
+    else if (!old) created.push(next);
+    else current.set(id, next);
+  }
+  return [...created, ...current.values()];
+}
+
+export function mergeHomeChanges(
+  before: HomeHubPersistedState, edited: HomeHubPersistedState, latest: HomeHubPersistedState,
+): HomeHubPersistedState | null {
+  if (equal(before, latest)) return { ...edited };
+  const output = { ...latest };
+  for (const key of Object.keys(edited) as (keyof HomeHubPersistedState)[]) {
+    if (key === 'homeRevision' || key === 'focusHistoryUnavailable' || equal(edited[key], before[key])) continue;
+    if (key === 'todos') {
+      const rows = mergeTodos(before.todos, edited.todos, latest.todos);
+      if (!rows) return null;
+      output.todos = rows;
+    } else {
+      if (!equal(before[key], latest[key]) && !equal(edited[key], latest[key])) return null;
+      Object.assign(output, { [key]: edited[key] });
+    }
+  }
+  return output;
+}
+
+/** Synchronous for a transaction already holding the Home/Knowledge lock.
+ * Standalone callers use persistHomeChanges below. */
 export function saveHomeHubState(st: HomeHubPersistedState): boolean {
-  return saveLocalJson(HOME_HUB_STORAGE_KEY, st, 'the Start page settings');
+  const latest = readHome();
+  if (st.focusHistoryUnavailable || latest.focusHistoryUnavailable) {
+    reportLocalStoreProblem('Home settings could not be read. Changes were not saved. Reopen Home to retry.');
+    return false;
+  }
+  const before = snapshots.get(st);
+  const merged = before ? mergeHomeChanges(before, st, latest) : { ...st };
+  if (!merged) {
+    reportLocalStoreProblem('Another window changed this part of Home. Your edit was not saved. Reopen Home to review the latest version.');
+    return false;
+  }
+  merged.homeRevision = newId('home');
+  if (!saveLocalJson(HOME_HUB_STORAGE_KEY, merged, 'the Start page settings')) return false;
+  Object.assign(st, merged);
+  snapshots.set(st, structuredClone(st));
+  return true;
+}
+
+export function persistHomeChanges(st: HomeHubPersistedState): Promise<boolean> {
+  return withHomeKnowledgeWrite(() => saveHomeHubState(st), false);
 }

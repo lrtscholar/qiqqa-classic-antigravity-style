@@ -22,7 +22,7 @@ const INBOX_FOLDER = '00 Inbox / Fleeting';
  * "Clipped excerpts" heading in that paper's literature note (created if missing); clips from
  * several papers become a new excerpt-collection note in the inbox.
  */
-export function appendClipsToVault(markdown: string, papers: ClipPaperRef[], clipCount: number): { noteTitle: string; created: boolean } {
+export function appendClipsToVault(markdown: string, papers: ClipPaperRef[], clipCount: number, libraryId?: string): { noteTitle: string; created: boolean } {
   const state = loadSuiteState();
   const now = new Date().toISOString();
   const day = todayIsoDate();
@@ -30,10 +30,8 @@ export function appendClipsToVault(markdown: string, papers: ClipPaperRef[], cli
   const section = `## Clipped excerpts — ${day} (${clipCount})\n\n${markdown.trim()}\n`;
 
   if (single) {
-    const key = single.citekey.toLowerCase();
-    const existing = state.obsidian.notes.find(
-      (n) => (single.docId && n.frontmatter.docId === single.docId) || (key && (n.frontmatter.citekey || '').toLowerCase() === key)
-    );
+    const existing = libraryId && single.docId && state.obsidian.notes.find((n) =>
+      n.citationLibraryId === libraryId && n.citationSource === 'literature' && n.frontmatter.docId === single.docId);
     if (existing) {
       existing.body = `${existing.body.replace(/\s+$/, '')}\n\n${section}`;
       existing.updatedAt = now;
@@ -45,6 +43,8 @@ export function appendClipsToVault(markdown: string, papers: ClipPaperRef[], cli
     const shortTitle = single.title.length > 58 ? `${single.title.slice(0, 55)}...` : single.title;
     const note: VaultNote = {
       id: uid('litnote'),
+      citationLibraryId: libraryId,
+      citationSource: libraryId ? 'literature' : undefined,
       title: `LitNote — @${single.citekey || 'untitled'}${shortTitle ? `: ${shortTitle}` : ''}`,
       folder: LIT_FOLDER,
       pinned: false,
@@ -55,7 +55,7 @@ export function appendClipsToVault(markdown: string, papers: ClipPaperRef[], cli
         citekey: single.citekey,
         ...(single.docId ? { docId: single.docId } : {}),
       },
-      body: `# ${single.title || `@${single.citekey}`}\n\n${single.citekey ? `Source: [[@${single.citekey}]]\n\n` : ''}${section}`,
+      body: `# ${single.title || `@${single.citekey}`}\n\n${single.citekey ? `> [!note] Bibliographic Provenance\n> **Citekey**: [[@${single.citekey}]]\n\n` : ''}## Personal Synthesis & Connections\n\n${section}`,
       createdAt: now,
       updatedAt: now,
     };

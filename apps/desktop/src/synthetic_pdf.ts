@@ -403,12 +403,12 @@ export function openIntranetLibraryDialog(
         <div class="is-ece4d1f">
           <div class="is-d3e5189">2. Qiqqa Bundle Libraries (<code>.qiqqa-bundle</code> Portable Snapshot)</div>
           <div class="is-6d318ae">
-            Package an entire library (references, BibTeX, 12-colour highlights, Box Annotations, and Brainstorms) into a single self-contained <code>.qiqqa-bundle.json</code> file for colleagues or teaching courses.
+            Share reference details, tags, reading notes, highlights and box text in a <code>.qiqqa-bundle.json</code> file. Check the contents before sharing. Books, PDFs, page OCR, images, passwords and your separate Brainstorm board stay here.
           </div>
           <div class="is-3de8f98">
             <button class="aug-small-btn primary" id="intr-export-bundle">${icon('export', 13)} Build &amp; Download Bundle Library</button>
             <label class="is-3b6a3a6 aug-small-btn">
-              ${icon('import', 13)} Open / Mount Bundle Library…
+              ${icon('import', 13)} Preview Bundle Library…
               <input type="file" id="intr-import-bundle" accept=".json,.qiqqa_bundle,.qiqqa-bundle" class="is-6b99de8" />
             </label>
           </div>

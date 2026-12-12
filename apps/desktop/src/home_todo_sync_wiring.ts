@@ -3,6 +3,7 @@
 // only while the user has it switched on.
 
 import { onLocalStoreChange } from './local_store';
+import { withHomeKnowledgeWrite } from './knowledge_store_lock';
 import { localYmd } from './date_local';
 import {
   boardIsUsable,
@@ -17,7 +18,7 @@ import {
   type TodoSyncFields,
 } from './home_todo_sync';
 import type { ResearchDatabase } from './knowledge_types';
-import { loadHomeHubState, saveHomeHubState, type HomeHubPersistedState } from './qiqqa_start_hub_state';
+import { loadHomeHubState, persistHomeChanges, saveHomeHubState, type HomeHubPersistedState } from './qiqqa_start_hub_state';
 import { loadSuite } from './suite_loader';
 
 const KNOWLEDGE_KEY = 'folio_knowledge_suites_v1';
@@ -58,6 +59,8 @@ export function scheduleTodoSync(delayMs = 250): void {
 
 /** What sync needs from the Notion suite (the knowledge suite module provides it). */
 export interface TodoBoardApi {
+  /** The loaded suite refreshes its cache inside the shared Home/Knowledge transaction. */
+  withKnowledgeWrite?: <T>(job: () => T, failure: T) => Promise<T>;
   readNotionDatabase: (id: string) => ResearchDatabase | null;
   writeNotionDatabase: (db: ResearchDatabase) => boolean;
   deleteNotionDatabase: (id: string) => boolean;
@@ -116,40 +119,12 @@ export async function runTodoSync(opts: { enable?: boolean } = {}): Promise<void
       hooks?.toast(`To-do sync could not load the Notion suite: ${err instanceof Error ? err.message : String(err)}`);
       return;
     }
-    // Read Home only now: the user may have added or changed to-dos while the suite was loading.
-    const hub = loadHomeHubState();
-    if (!hub.todoSync.enabled && !opts.enable) return;
-    const before = board.readNotionDatabase(RESEARCH_TODOS_DB_ID);
-    if (!before && !opts.enable) {
-      // Never read a missing board as "every to-do was deleted": stop and say so.
-      pause(`The "${RESEARCH_TODOS_DB_NAME}" board is gone from the Notion suite, so sync stopped. Your Home to-dos are unchanged.`);
-      return;
-    }
-    if (before && !boardIsUsable(before)) {
-      pause(`The "${RESEARCH_TODOS_DB_NAME}" board no longer has its Task and Status properties, so sync stopped. Nothing was changed.`);
-      return;
-    }
-    const db = before ? (JSON.parse(JSON.stringify(before)) as ResearchDatabase) : buildResearchTodosDatabase();
-    // Agreed values from an earlier board no longer apply to a new, empty one.
-    const state = before ? hub.todoSync : { ...hub.todoSync, base: {} };
-    const res = syncTodosWithBoard(hub.todos, db.rows, { ...state, enabled: true });
-    hub.todos = res.todos;
-    hub.todoSync = res.state;
-    db.rows = res.rows;
-    const saved = commit(hub, board, before, res.boardChanged || !before ? db : null);
-    if (saved !== 'ok') {
-      hooks?.toast(commitFailureMessage(saved));
-      return;
-    }
-    const msg = describeSyncReport(res.report);
-    if (opts.enable) {
-      hooks?.toast(
-        `Home to-dos now sync with the Notion "${RESEARCH_TODOS_DB_NAME}" board (${res.todos.length} to-do${res.todos.length === 1 ? '' : 's'}).${msg ? ` ${msg}` : ''}`
-      );
-    } else if (msg) {
-      hooks?.toast(msg);
-    }
-    if ((res.homeChanged || res.boardChanged || opts.enable) && hooks?.isShown()) hooks.rerender();
+    const write = board.withKnowledgeWrite ?? withHomeKnowledgeWrite;
+    const ok = await write(() => {
+      syncNow(board, opts);
+      return true;
+    }, false);
+    if (!ok) hooks?.toast('Could not open Home and the board for editing. Try syncing again.');
   } finally {
     running = false;
     if (again) {
@@ -159,12 +134,49 @@ export async function runTodoSync(opts: { enable?: boolean } = {}): Promise<void
   }
 }
 
+function syncNow(board: TodoBoardApi, opts: { enable?: boolean }) {
+  // Read inside the lock. Both stores may have changed while loading the suite.
+  const hub = loadHomeHubState();
+  if (!hub.todoSync.enabled && !opts.enable) return;
+  const before = board.readNotionDatabase(RESEARCH_TODOS_DB_ID);
+  if (!before && !opts.enable) {
+    // Never read a missing board as "every to-do was deleted": stop and say so.
+    pause(`The "${RESEARCH_TODOS_DB_NAME}" board is gone from the Notion suite, so sync stopped. Your Home to-dos are unchanged.`);
+    return;
+  }
+  if (before && !boardIsUsable(before)) {
+    pause(`The "${RESEARCH_TODOS_DB_NAME}" board no longer has its Task and Status properties, so sync stopped. Nothing was changed.`);
+    return;
+  }
+  const db = before ? (JSON.parse(JSON.stringify(before)) as ResearchDatabase) : buildResearchTodosDatabase();
+  // Agreed values from an earlier board no longer apply to a new, empty one.
+  const state = before ? hub.todoSync : { ...hub.todoSync, base: {} };
+  const res = syncTodosWithBoard(hub.todos, db.rows, { ...state, enabled: true });
+  hub.todos = res.todos;
+  hub.todoSync = res.state;
+  db.rows = res.rows;
+  const saved = commit(hub, board, before, res.boardChanged || !before ? db : null);
+  if (saved !== 'ok') {
+    hooks?.toast(commitFailureMessage(saved));
+    return;
+  }
+  const msg = describeSyncReport(res.report);
+  if (opts.enable) {
+    hooks?.toast(
+      `Home to-dos now sync with the Notion "${RESEARCH_TODOS_DB_NAME}" board (${res.todos.length} to-do${res.todos.length === 1 ? '' : 's'}).${msg ? ` ${msg}` : ''}`
+    );
+  } else if (msg) {
+    hooks?.toast(msg);
+  }
+  if ((res.homeChanged || res.boardChanged || opts.enable) && hooks?.isShown()) hooks.rerender();
+}
+
 /** Switches sync off; nothing on either side is removed. */
-export function stopTodoSync(): void {
+export function stopTodoSync(): Promise<boolean> {
   const hub = loadHomeHubState();
   hub.todoSync.enabled = false;
   hub.todoSync.pausedReason = '';
-  saveHomeHubState(hub);
+  return persistHomeChanges(hub);
 }
 
 /** Opens the board in the Notion suite. */
@@ -183,6 +195,14 @@ export type RestoreResult = 'ok' | 'missing' | 'save' | 'diverged';
 
 export async function restoreRemovedTodo(id: string): Promise<RestoreResult> {
   const board = await loadBoard();
+  const write = board.withKnowledgeWrite ?? withHomeKnowledgeWrite;
+  const saved = await write<RestoreResult | 'sync'>(() => restoreNow(id, board), 'save');
+  if (saved !== 'sync') return saved;
+  await runTodoSync();
+  return 'ok';
+}
+
+function restoreNow(id: string, board: TodoBoardApi): RestoreResult | 'sync' {
   const hub = loadHomeHubState();
   const before = board.readNotionDatabase(RESEARCH_TODOS_DB_ID);
   const useBoard = hub.todoSync.enabled && !!before;
@@ -199,25 +219,24 @@ export async function restoreRemovedTodo(id: string): Promise<RestoreResult> {
   const db = { ...(JSON.parse(JSON.stringify(before)) as ResearchDatabase), rows: res.rows };
   const saved = commit(hub, board, before, db);
   if (saved !== 'ok') return saved === 'diverged' ? 'diverged' : 'save';
-  await runTodoSync();
-  return 'ok';
+  return 'sync';
 }
 
 /** Settles an edit-on-both-sides conflict: take the board's value, or keep Home's. */
-export function resolveTodoConflict(id: string, field: keyof TodoSyncFields, useBoard: boolean): boolean {
+export async function resolveTodoConflict(id: string, field: keyof TodoSyncFields, useBoard: boolean): Promise<boolean> {
   const hub = loadHomeHubState();
   const res = resolveConflict(hub.todos, hub.todoSync, id, field, useBoard);
   if (!res) return false;
   hub.todos = res.todos;
   hub.todoSync = res.state;
-  if (!saveHomeHubState(hub)) return false;
+  if (!await persistHomeChanges(hub)) return false;
   scheduleTodoSync(0);
   return true;
 }
 
 /** Forgets one removed item for good (the user asked to). */
-export function forgetRemovedTodo(id: string): void {
+export function forgetRemovedTodo(id: string): Promise<boolean> {
   const hub = loadHomeHubState();
   hub.todoSync.tombstones = hub.todoSync.tombstones.filter((t) => t.id !== id);
-  saveHomeHubState(hub);
+  return persistHomeChanges(hub);
 }

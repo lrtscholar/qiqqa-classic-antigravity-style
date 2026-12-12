@@ -21,6 +21,7 @@ import './styles/research_studio.css';
 import './styles/research_dashboard.css';
 import './styles/research_charts.css';
 import './styles/research_workshop.css';
+import './styles/research_map.css';
 import './styles/research_papers.css';
 import './styles/research_writing.css';
 import { reportLocalStoreProblem } from './local_store';

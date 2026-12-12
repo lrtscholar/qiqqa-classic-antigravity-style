@@ -39,6 +39,8 @@ function classicHome(): void {
 
 function openTool(tool: ResearchTool) {
   switch (tool) {
+    case 'commands': return shell.openUniversalCommandPaletteNow();
+    case 'quick': return shell.openQuickCaptureNow();
     case 'library': return shell.openToolMdiTab('library');
     case 'matrix': return shell.openToolMdiTab('matrix');
     case 'discourse': return shell.openToolMdiTab('discourse');
@@ -60,10 +62,14 @@ function problem(action: string, error: unknown) {
   setToast(`Could not ${action}. ${error instanceof Error ? error.message : String(error)}`);
 }
 
-async function sendToNotes(title: string, text: string) {
+async function sendToNotes(title: string, text: string, libraryId: string, source?: 'draft') {
   try {
     const k = await loadSuite('knowledge');
-    if (!k.createResearchNote(title, text)) {
+    if (libraryId !== state.activeLibraryId) {
+      setToast('The library changed. Return to the project to create the note.');
+      return;
+    }
+    if (!k.createResearchNote(title, text, libraryId, source)) {
       setToast('Could not save a new note. The original project is unchanged.');
       return;
     }
@@ -89,10 +95,20 @@ async function makeCard(doc: DocRecord, front: string, back: string, evidenceId:
   }
 }
 
-async function offerWriterAppend(markdown: string) {
+async function offerWriterAppend(markdown: string, libraryId: string, docs: DocRecord[]) {
   try {
     const office = await loadSuite('office');
-    const snapshot = office.getWriterProSnapshot(state.docs);
+    const isCurrent = () => state.activeLibraryId === libraryId && docs === state.docs && researchCatalogStatus() === 'ready';
+    if (!isCurrent()) {
+      setToast('The library changed. Return to the project to send this draft.');
+      return;
+    }
+    const snapshot = office.getWriterProSnapshot(docs, libraryId);
+    if (!snapshot) {
+      shell.openOfficeStatsLabNow('writer');
+      setToast('Choose the Office file for this library, then send your project draft again.');
+      return;
+    }
     const title = snapshot.title || 'Untitled manuscript';
     openStudioModal({
       id: 'rs-send-to-writer', title: 'Append to Writer', width: '510px',
@@ -117,13 +133,13 @@ async function offerWriterAppend(markdown: string) {
         body.querySelector('[data-append]')!.addEventListener('click', () => {
           const error = body.querySelector<HTMLElement>('[data-error]')!;
           try {
-            const current = office.getWriterProSnapshot(state.docs);
-            if (current.bodyMarkdown !== snapshot.bodyMarkdown || current.title !== snapshot.title || current.isSample !== snapshot.isSample) {
+            const current = isCurrent() && office.getWriterProSnapshot(docs, libraryId);
+            if (!current || current.bodyMarkdown !== snapshot.bodyMarkdown || current.title !== snapshot.title || current.isSample !== snapshot.isSample) {
               error.textContent = 'The manuscript changed. Cancel and open this dialog again to check the latest version.';
               error.hidden = false;
               return;
             }
-            office.appendToWriterProManuscript(state.docs, markdown);
+            office.appendToWriterProManuscript(docs, markdown, libraryId);
           } catch {
             error.textContent = 'Could not save the Writer manuscript. Your project draft is still available.';
             error.hidden = false;
@@ -148,7 +164,7 @@ function jumpToPaper(libraryId: string, id: string, page?: number, quote?: strin
   }
   if (page && quote && doc.doc_kind === 'pdf') setPendingEvidence(id, page, quote);
   else clearPendingEvidence(id);
-  shell.openDocInReader(id, page);
+  shell.openDocInReader(id, doc.doc_kind === 'vanilla' ? undefined : page);
 }
 
 /** Do not compute a chart or allow a write against the startup page of a larger library. */
@@ -217,13 +233,13 @@ export function renderResearchHome(container: HTMLElement): boolean {
       onNavigate: (next) => { section = next; },
       onOpen: (id, page, quote) => jumpToPaper(libraryId, id, page, quote),
       onTool: openTool, onToast: setToast,
-      onWriter: (text) => void offerWriterAppend(text),
-      onNote: (title, text) => void sendToNotes(title, text),
+      onWriter: (text) => void offerWriterAppend(text, libraryId, docs),
+      onNote: (title, text, source) => void sendToNotes(title, text, libraryId, source),
       onCard: (doc, front, back, id) => void makeCard(doc, front, back, id),
       onTable: shell.sendMatrixToIronCalcTab,
-      onFocus: (goal) => {
-        if (!setFocusGoal(goal)) {
-          setToast('Could not save your focus goal.');
+      onFocus: async (goal) => {
+        if (!await setFocusGoal(goal)) {
+          setToast('Goal not saved. Check the Focus panel for a pending edit.');
           return false;
         }
         return true;

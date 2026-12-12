@@ -6,13 +6,14 @@ import { resetLocalStoreForTests } from '../../src/local_store.ts';
 import { appendToWriterProManuscript, appendWriterMarkdown } from '../../src/office_clip_target.ts';
 import { buildWriterDocx, citationClustersOf } from '../../src/office_docx.ts';
 import { createDefaultState, loadState, saveState } from '../../src/office_state.ts';
-import { buildWriterLatex, extractCitedKeysInOrder, renderRichScholarlyMarkdown } from '../../src/office_writer_core.ts';
+import { buildWriterLatex, buildWriterTypst, extractCitedKeysInOrder, renderRichScholarlyMarkdown } from '../../src/office_writer_core.ts';
 import { readZip } from '../../src/ooxml_zip.ts';
 import { renderWritingPreview } from '../../src/research_writing.ts';
 import {
   analyzeDraft, argumentPlan, evidenceMarkdown, markdownForNotes, sourceInsertionPoint, writingCatalog, writingCitation,
 } from '../../src/research_writing_core.ts';
 import { writingCitations } from '../../src/writing_citations.ts';
+import { countWords } from '../../src/submission_desk_core.ts';
 
 function paper(id: string, citekey: string, title: string, authors: string): DocRecord {
   return { ...SEED_DOCUMENTS[0], id, citekey, title, authors_display: authors, doi: null, venue: '', year: 2020 };
@@ -89,6 +90,12 @@ test('EPUB evidence labels the chapter, retains its reader position, and recogni
   assert.equal(writingCitation({ ...book, doc_kind: 'epub_fixed' }, catalog, 3), chapter);
   assert.ok(evidenceMarkdown(capture, catalog).endsWith(chapter));
   assert.ok(argumentPlan('', [capture], catalog).includes(chapter));
+  const missing = { ...capture, title: 'Missing book', locator: 'chapter' as const, page: 7 };
+  const removed = writingCatalog([docs[1]]);
+  for (const text of [evidenceMarkdown(missing, removed), argumentPlan('', [missing], removed)]) {
+    assert.match(text, /Check source · Missing book · ch\. 7/);
+    assert.doesNotMatch(text, /p\. 7/);
+  }
   assert.equal(sourceInsertionPoint(chapter, chapter.indexOf(']')), chapter.length);
   for (const text of [chapter, '[@SourceA] (p. 3)']) {
     const rendered = renderWritingPreview(text, catalog).toString();
@@ -166,13 +173,63 @@ test('Writer saves the exact previous ending, incoming indentation and hard brea
     if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
     else Reflect.deleteProperty(globalThis, 'localStorage');
   });
-  const state = createDefaultState(docs);
+  const state = loadState(docs, 'default');
   const before = 'Prior text  \n\n\n';
   const draft = '    indented code\n\nNew text  ';
   state.writer.bodyMarkdown = before;
   assert.equal(saveState(state), true);
-  appendToWriterProManuscript(docs, draft);
-  const saved = loadState(docs);
+  appendToWriterProManuscript(docs, draft, 'default');
+  const saved = loadState(docs, 'default');
   assert.equal(saved.activeSubSuite, 'writer');
   assert.equal(saved.writer.bodyMarkdown, before + draft);
+});
+
+test('captured and typed prices preserve both citations, bibliography entries and literal currency in Word', async () => {
+  const catalog = writingCatalog(docs);
+  const typed = '“Price $10.” [@SourceA] (p. 1) “Price $20.” [@SourceB] (p. 2)';
+  const generated = docs.map((doc, i) => evidenceMarkdown({
+    id: 'e' + i, docId: doc.id, text: 'Price $' + (i + 1) + '0.', page: i + 1, kind: 'Direct quote',
+    stance: 'context', claim: '', interpretation: '',
+  }, catalog)).join(' ');
+  assert.equal(generated, typed.replaceAll('$', '\\$'));
+  assert.equal(countWords('Price $10. [@SourceA] Price $20. [@SourceB]'), 4);
+  assert.equal(countWords('Price \\$10. [@SourceA] Price \\$20. [@SourceB]'), 4);
+  for (const prices of [typed, generated]) {
+    const md = prices + ' Compare $x + @formula$ and $$y + @display$$.';
+    assert.deepEqual(writingCitations(md).map((token) => token.key), ['SourceA', 'SourceB']);
+    assert.deepEqual([...analyzeDraft(md, catalog).citedIds], docs.map((doc) => doc.id));
+    const notes = markdownForNotes(md, catalog);
+    assert.match(notes, /folio:\/\/doc\/first-record\?page=1/);
+    assert.match(notes, /folio:\/\/doc\/second-record\?page=2/);
+    const preview = renderRichScholarlyMarkdown(md, 'ieee', docs, []);
+    const writer = { ...createDefaultState([]).writer, bodyMarkdown: md, abstractText: '',
+      citationStyle: 'ieee' as const, marginComments: [], trackedChanges: [] };
+    const zip = await readZip(buildWriterDocx(writer, docs).bytes);
+    const xml = new TextDecoder().decode(zip.get('word/document.xml'));
+    for (const output of [preview.bodyHtml, xml]) {
+      const text = output.replace(/<[^>]+>/g, '');
+      assert.match(text, /Price \$10\..*?\[1\].*?Price \$20\..*?\[2\]/s);
+      assert.doesNotMatch(text, /\\\$/);
+    }
+    assert.match(xml, /First article.*Second article/s);
+  }
+});
+
+test('IEEE preview and Word show the same ordered abstract and body, even with a trailing open fence', async () => {
+  const abstractText = 'Abstract <check> [@sourceB].\n```\n[@literal]';
+  const bodyMarkdown = 'Body [@SourceA] then [@SourceB].';
+  const view = renderRichScholarlyMarkdown(bodyMarkdown, 'ieee', docs, [], abstractText);
+  assert.match(view.abstractHtml.toString(), /Abstract &lt;check&gt; \[1\]\./);
+  assert.match(view.bodyHtml, /Body \[2\] then \[1\]\./);
+  assert.deepEqual(view.orderedEntries.map((e) => e.docId), ['second-record', 'first-record']);
+  assert.match(view.referencesHtml, /\[1\].*Second article.*\[2\].*First article/s);
+  const writer = { ...createDefaultState([]).writer, bodyMarkdown, abstractText,
+    citationStyle: 'ieee' as const, marginComments: [], trackedChanges: [] };
+  const zip = await readZip(buildWriterDocx(writer, docs).bytes);
+  const xml = new TextDecoder().decode(zip.get('word/document.xml')).replace(/<[^>]+>/g, '');
+  assert.match(xml, /Abstract &lt;check&gt; \[1\]\..*Body \[2\] then \[1\]\..*Second article.*First article/s);
+  const latex = buildWriterLatex(writer, docs);
+  assert.match(latex, /Abstract <check> \\cite\{SourceB\}\./);
+  assert.match(latex, /\\bibitem\{SourceB\}.*\\bibitem\{SourceA\}/s);
+  assert.match(buildWriterTypst(writer, docs), /Second article.*First article/s);
 });
