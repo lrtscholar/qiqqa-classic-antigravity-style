@@ -253,6 +253,78 @@ for (const change of ['withdrawn check', 'new preview']) {
   });
 }
 
+for (const action of ['rating after a peer correction', 'queued flashcard']) {
+  test('Practice keeps the answer available during a ' + action, async ({ page, pageErrors, externalRequests }) => {
+    await start(page, true);
+    await guide(page, 'recall', 'practice');
+    const text = 'My response <needs review> & a second line\nKeep this until review.';
+    const answer = page.locator('[data-answer]');
+    const card = page.locator('[data-solution] [data-card]');
+    const latest = page.locator('[data-review-latest]');
+    await answer.fill(text);
+    await page.locator('[data-show]').click();
+    const peer = await openPeer(page, pageErrors);
+    await section(peer, 'evidence');
+    await peer.locator('[data-evidence=support] [data-act=edit]').click();
+    await form(peer).locator('[name=text]').fill('Corrected finding');
+    const deck = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_knowledge_suites_v1') ?? '{}').anki?.cards ?? []);
+    const before = await deck();
+    if (action === 'queued flashcard') {
+      const writer = await holdWriter(page, 'folio-home-knowledge-writes');
+      try {
+        await card.click();
+        await writer.queued(1);
+        await expect(card).toHaveAttribute('aria-busy', 'true');
+        await card.click();
+        await save(peer);
+        await writer.queued(1);
+      } finally {
+        await writer.release();
+      }
+      await expect(card).not.toHaveAttribute('aria-busy', 'true');
+      await expect(latest).toHaveAccessibleDescription(/Could not create a flashcard/);
+    } else {
+      await save(peer);
+      await page.locator('button[data-rating=recalled]').press('Enter');
+      await expect(latest).toHaveAccessibleDescription(/Could not save this rating/);
+    }
+    expect(await deck()).toEqual(before);
+    expect((await saved(page)).projects[0].reviews).toEqual([]);
+    await expect(latest).toBeFocused();
+    await expect(answer).toHaveValue(text);
+    await expect(page.locator('[data-solution] .rs-passage')).toHaveText('Visible finding');
+    await page.getByRole('button', { name: 'Select answer', exact: true }).press('Enter');
+    await expect(answer).toBeFocused();
+    expect(await answer.evaluate((el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd))).toBe(text);
+    await latest.press('Enter');
+    await expect(answer).toBeFocused();
+    await expect(answer).toHaveValue('');
+    await page.getByText('Unsaved answer to the earlier passage', { exact: true }).click();
+    await expect(page.locator('[data-earlier-answer]')).toHaveValue(text);
+    await expect(page.locator('[data-earlier-answer]')).not.toBeEditable();
+    await page.locator('[data-show]').click();
+    await expect(page.locator('[data-solution] .rs-passage')).toHaveText('Corrected finding');
+    if (action === 'queued flashcard') {
+      await card.click();
+      await expect(page.locator('#status-toast')).toContainText('Created a flashcard');
+      const cards = await deck();
+      expect(cards).toHaveLength(before.length + 1);
+      expect(cards[0]).toMatchObject({ id: 'research-card-support', back: expect.stringContaining('Corrected finding') });
+      expect(cards[0].back).not.toContain('Visible finding');
+      await card.click();
+      await expect(page.locator('#status-toast')).toContainText('already exists');
+      expect(await deck()).toEqual(cards);
+    } else {
+      await page.locator('button[data-rating=recalled]').click();
+      await expect(page.locator('.rs-complete')).toBeVisible();
+      expect((await saved(page)).projects[0].reviews[0]).toMatchObject({ rating: 'recalled', answer: '' });
+    }
+    await peer.close();
+    expect(pageErrors).toEqual([]);
+    expect(externalRequests).toEqual([]);
+  });
+}
+
 for (const first of ['correction', 'rating']) {
   test('queued recall and a peer edit keep the answer with its own passage, ' + first + ' first', async ({ page, pageErrors }) => {
     await start(page, true);
