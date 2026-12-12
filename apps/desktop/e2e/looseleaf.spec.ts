@@ -52,6 +52,26 @@ test('Paper, pen and density carry across the workspace and leave Classic untouc
   expect(pageErrors).toEqual([]);
 });
 
+test('Escape cancels a pending theme preview even if the pointer stays still', async ({ page, pageErrors }) => {
+  await openDesktop(page);
+  await paper(page);
+  const root = page.locator('html');
+  const drawer = page.locator('.q-appearance-drawer');
+  await drawer.locator('[data-tg-search]').fill('latex article');
+  const sample = drawer.locator('[data-qad-gallery-theme="g-ed-latex"]');
+  await expect(sample).toBeVisible();
+  // Exercise the queued hover and close in one task, even on a slow runner.
+  await sample.evaluate((el) => {
+    el.dispatchEvent(new PointerEvent('pointerenter'));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  await expect(drawer).toHaveCount(0);
+  await page.waitForTimeout(360);
+  await expect(root).toHaveAttribute('data-q-theme', 'looseleaf');
+  await expect(page.locator('#dtl-btn-themes')).toBeFocused();
+  expect(pageErrors).toEqual([]);
+});
+
 test('a refused appearance save keeps the last paper on screen and on reopening', async ({ page, pageErrors }) => {
   await openDesktop(page);
   await paper(page);

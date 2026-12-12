@@ -505,6 +505,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         tab,
         docs: state.docs,
         libraryId: state.activeLibraryId,
+        currentDocs: (libraryId) => state.activeLibraryId === libraryId ? state.docs : [],
         getExtra: getDocExtra,
         onOpenDoc: (docId) => openDocInReader(docId),
         onSendOutlineToWord: async ({ markdown: markdownOutline, citekeys, blocks }) => {

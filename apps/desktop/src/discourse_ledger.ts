@@ -2,6 +2,7 @@
 
 import type { DocRecord, WordBlockDto } from './bridge';
 import { isChapterSource } from './source_metadata';
+import { activePdfId } from './pdf_file_details';
 import { icon } from './icons';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { copyTextReporting } from './copy_text';
@@ -35,6 +36,7 @@ export interface DiscourseEvidenceItem {
   id: string;
   sourceLibraryId?: string;
   docId: string;
+  pdfId?: string;
   citekey: string;
   pageOrLoc: string;
   quote: string;
@@ -111,6 +113,16 @@ export function saveDiscourseClaims(claims: DiscourseClaimItem[]) {
   return saveLocalJson(DISCOURSE_STORAGE_KEY, claims, 'the discourse claims');
 }
 
+// The same record can acquire a different primary file in another pane.
+// Older entries have no file identity and retain their document-level link.
+function sourceMatches(item: DiscourseEvidenceItem, doc: DocRecord) {
+  return doc.id === item.docId && (!item.pdfId || item.pdfId === activePdfId(doc));
+}
+
+function selectionKey(doc: DocRecord) {
+  return JSON.stringify([doc.id, doc.citekey, doc.doc_kind, activePdfId(doc) ?? doc.content_blake3, doc.browserPdfRevision]);
+}
+
 /** Emit Word blocks while the exact source boundaries are known. Re-parsing
  * Markdown cannot distinguish nested quotation marks or example citekeys. */
 export function discourseOutline(claims: DiscourseClaimItem[], docs: DocRecord[], libraryId: string) {
@@ -127,7 +139,7 @@ export function discourseOutline(claims: DiscourseClaimItem[], docs: DocRecord[]
       const content = `[${item.intent}] "${item.quote}" (${item.pageOrLoc})`;
       const text = `${content} [@${item.citekey}]`;
       const matching = docs.filter((doc) => doc.citekey.toLowerCase() === item.citekey.toLowerCase());
-      const linked = item.sourceLibraryId === libraryId && matching.length === 1 && matching[0].id === item.docId;
+      const linked = item.sourceLibraryId === libraryId && matching.length === 1 && sourceMatches(item, matching[0]);
       // Preserve an older entry's text but never bind its key to a new library.
       blocks.push({ kind: 'bullet', text, captured: [{ start: 0, text: linked ? content : text }] });
       if (linked) citekeys.add(item.citekey);
@@ -142,9 +154,9 @@ export function discourseOutline(claims: DiscourseClaimItem[], docs: DocRecord[]
 // Keep unfinished fields with their open tab. Theme changes and switching
 // tools replace its DOM. Nothing here is written to disk or copied into a
 // named layout, and another library cannot inherit a quotation.
-type LedgerWrite = 'changed' | 'saved' | 'failed';
+type LedgerWrite = 'changed' | 'saved' | 'failed' | 'source-changed';
 interface LedgerDrafts {
-  fields: Map<string, string[]>;
+  fields: Map<string, { values: string[]; source?: string }>;
   question: string;
   claim: string;
   saving?: Promise<LedgerWrite>;
@@ -173,6 +185,7 @@ export function renderDiscourseLedgerTab(
     docs: DocRecord[];
     libraryId: string;
     tab?: object;
+    currentDocs?: (libraryId: string) => DocRecord[];
     getExtra: (d: DocRecord) => DocExtraUserMeta;
     onOpenDoc: (docId: string) => void;
     onSendOutlineToWord: (outline: ReturnType<typeof discourseOutline>) => void;
@@ -180,6 +193,7 @@ export function renderDiscourseLedgerTab(
   }
 ) {
   const drafts = draftsFor(opts.tab ?? container, opts.libraryId);
+  const currentDocs = () => opts.currentDocs?.(opts.libraryId) ?? opts.docs;
   const read = () => readLocal(DISCOURSE_STORAGE_KEY, undefined, 'the discourse claims');
   let snapshot = read();
   let claims = loadDiscourseClaims(opts.docs);
@@ -213,6 +227,12 @@ export function renderDiscourseLedgerTab(
       const current = read();
       if (isLocalStoreLocked(DISCOURSE_STORAGE_KEY)) return 'failed';
       if (current !== snapshot) return 'changed';
+      if (linkedClaimId) {
+        const target = claims.find((claim) => claim.id === linkedClaimId);
+        const draft = target && drafts.fields.get(draftKey(target));
+        const selected = currentDocs().filter((d) => d.id === draft?.values[0]);
+        if (selected.length !== 1 || selectionKey(selected[0]) !== draft?.source) return 'source-changed';
+      }
       return saveDiscourseClaims(next) ? 'saved' : 'failed';
     }, 'failed');
     const result = await drafts.saving;
@@ -237,6 +257,11 @@ export function renderDiscourseLedgerTab(
       return true;
     }
     if (focused instanceof HTMLElement && ledger.contains(focused) && document.activeElement === document.body) focused.focus();
+    if (result === 'source-changed') {
+      renderDiscourseLedgerTab(container, { ...opts, docs: currentDocs() });
+      opts.onToast('The source paper changed. Review the passage and choose the paper again.');
+      return false;
+    }
     if (result === 'changed') {
       const raw = read();
       const latest = loadDiscourseClaims(opts.docs);
@@ -259,6 +284,7 @@ export function renderDiscourseLedgerTab(
   const counts = new Map<string, number>();
   for (const d of opts.docs) counts.set(d.id, (counts.get(d.id) ?? 0) + 1);
   const papers = opts.docs.filter((d) => counts.get(d.id) === 1);
+  const byId = new Map(papers.map((doc) => [doc.id, doc]));
   const intents = Object.keys(CITO_URI_BY_INTENT) as CitationIntentKind[];
   const relationship = (intent: CitationIntentKind) => intent === 'UsesMethod' ? 'Uses method'
     : intent === 'UsesData' ? 'Uses data' : intent;
@@ -288,7 +314,8 @@ export function renderDiscourseLedgerTab(
         <button class="aug-small-btn primary" data-dl-add-ev="${clm.id}">Link evidence</button>
       </div>`;
     const evidence = (clm: DiscourseClaimItem, ev: DiscourseEvidenceItem) => {
-      const local = ev.sourceLibraryId === opts.libraryId && counts.get(ev.docId) === 1;
+      const doc = byId.get(ev.docId);
+      const local = ev.sourceLibraryId === opts.libraryId && doc && sourceMatches(ev, doc);
       return html`
         <div class="dl-evidence">
           <div>
@@ -355,7 +382,7 @@ export function renderDiscourseLedgerTab(
                   ${count ? summary : 'No evidence linked yet'}
                 </div>
                 ${clm.evidence.map((ev) => evidence(clm, ev))}
-                ${papers.length ? fields(clm) : html`<p>Choose a library with papers to link new evidence.</p>`}
+                ${papers.length || drafts.fields.has(draftKey(clm)) ? fields(clm) : html`<p>Choose a library with papers to link new evidence.</p>`}
               </article>`;
           })}
         </div>
@@ -376,17 +403,27 @@ export function renderDiscourseLedgerTab(
       if (!key) return;
       const group = select.closest('.dl-fields')!;
       const controls = Array.from(group.querySelectorAll<HTMLInputElement | HTMLSelectElement>('select, input'));
-      const remember = () => {
+      const remember = (event: Event) => {
         const values = controls.map((el) => el.value);
-        if (values[0] || values[1] !== intents[0] || values[2] || values[3]) drafts.fields.set(key, values);
+        const doc = byId.get(values[0]);
+        // A location or quote edit cannot silently confirm a replacement PDF.
+        const source = event.target === select ? doc && selectionKey(doc) : drafts.fields.get(key)?.source;
+        if (values[0] || values[1] !== intents[0] || values[2] || values[3]) drafts.fields.set(key, { values, source });
         else drafts.fields.delete(key);
       };
       group.addEventListener('input', remember);
       group.addEventListener('change', remember);
       const draft = drafts.fields.get(key);
       if (!draft) return;
-      if (draft[0]) populate();
-      controls.forEach((el, i) => { el.value = draft[i]; });
+      if (draft.values[0]) {
+        const doc = byId.get(draft.values[0]);
+        if (!doc || selectionKey(doc) !== draft.source) {
+          draft.values[0] = '';
+          draft.source = undefined;
+          select.options[0].text = 'Source changed — choose again';
+        } else populate();
+      }
+      controls.forEach((el, i) => { el.value = draft.values[i]; });
     });
     const harvest = container.querySelector<HTMLSelectElement>('#dl-harvest-target');
     if (harvest && claims.some((claim) => claim.id === previousTarget)) harvest.value = previousTarget!;
@@ -425,11 +462,12 @@ export function renderDiscourseLedgerTab(
       for (const d of opts.docs) {
         const ex = opts.getExtra(d);
         for (const hl of ex.highlights ?? []) {
-          if (!collected.some((e) => e.sourceLibraryId === opts.libraryId && e.docId === d.id && e.quote === hl.text)) {
+          if (!collected.some((e) => e.sourceLibraryId === opts.libraryId && sourceMatches(e, d) && e.quote === hl.text)) {
             collected.push({
               sourceLibraryId: opts.libraryId,
               id: `ev-${Date.now()}-${added}`,
               docId: d.id,
+              pdfId: activePdfId(d),
               citekey: d.citekey,
               pageOrLoc: `${isChapterSource(d) ? 'ch.' : 'p.'} ${hl.page}`,
               quote: hl.text,
@@ -467,7 +505,7 @@ export function renderDiscourseLedgerTab(
         const fields = b.closest('.dl-fields')!;
         const paper = fields.querySelector<HTMLSelectElement>('[data-dl-ev-doc]')!;
         const content = fields.querySelector<HTMLInputElement>('[data-dl-ev-quote]')!;
-        const doc = papers.find((d) => d.id === paper.value);
+        const doc = byId.get(paper.value);
         const quote = content.value.trim();
         if (!doc || !quote) {
           (doc ? content : paper).focus();
@@ -480,6 +518,7 @@ export function renderDiscourseLedgerTab(
           sourceLibraryId: opts.libraryId,
           id: `ev-${Date.now()}`,
           docId: doc.id,
+          pdfId: activePdfId(doc),
           citekey: doc.citekey,
           pageOrLoc: locVal,
           quote,

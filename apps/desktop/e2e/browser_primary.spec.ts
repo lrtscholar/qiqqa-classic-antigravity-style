@@ -7,6 +7,49 @@ import {
   setup, saved, promote, checkSwap, details, otherWindow, papers, copyReaderText, underline, nativePdfPair,
 } from './browser_primary_fixture';
 
+test('a primary file change keeps pending evidence but requires a fresh source choice', async ({ page, pageErrors }) => {
+  await setup(page);
+  const before = await saved(page);
+  await page.evaluate(() => localStorage.setItem('folio_discourse_qce_v7', JSON.stringify([{
+    id: 'first', sourceLibraryId: 'default', questionText: 'Which file?', claimText: 'Compare both files.', evidence: [],
+  }])));
+  await runPaletteAction(page, 'QCE');
+  const sheet = page.locator('.dl-sheet').first();
+  const paper = sheet.getByRole('combobox', { name: 'Paper', exact: true });
+  const text = sheet.getByLabel('Quote or finding');
+  const loc = sheet.getByLabel('Page or section');
+  const add = sheet.locator('[data-dl-add-ev]');
+  await paper.focus();
+  await paper.selectOption(before.id);
+  await text.fill(originalText);
+  await add.click();
+  await expect(sheet.locator('[data-dl-open]')).toHaveCount(1);
+  await paper.focus();
+  await paper.selectOption(before.id);
+  await loc.fill('First page');
+  await text.fill('An unfinished reference');
+  await inspect(page);
+  await promote(page);
+  await expect(page.locator('#status-toast')).toContainText('now the primary file');
+  expect((await saved(page)).fileId).not.toBe(before.fileId);
+  await runPaletteAction(page, 'QCE');
+  await expect(paper).toHaveValue('');
+  await expect(paper.locator('option').first()).toHaveText(/Source changed/);
+  await expect(loc).toHaveValue('First page');
+  await expect(text).toHaveValue('An unfinished reference');
+  await expect(sheet.locator('.dl-evidence')).toContainText('Unlinked');
+  await expect(sheet.locator('blockquote')).toHaveText(originalText);
+  await add.click();
+  await expect(paper).toBeFocused();
+  await expect(sheet.locator('blockquote')).toHaveCount(1);
+  await paper.selectOption(before.id);
+  await text.fill(supplementText);
+  await add.click();
+  await expect(sheet.locator('blockquote')).toHaveText([originalText, supplementText]);
+  await expect(sheet.locator('[data-dl-open]')).toHaveCount(1);
+  expect(pageErrors).toEqual([]);
+});
+
 test('a page-three underline opens its real page in both warm and cold Readers', async ({ page, pageErrors }) => {
   await setup(page);
   const text = 'Cover sheet\fStudy methods\fPage three reference Indigo mountains';
