@@ -565,9 +565,10 @@ export function sendMatrixToIronCalcTab(sheetTitle: string, matrix: string[][]) 
     suffix += 1;
   }
   state.workbook.sheets.unshift({ name: uniqueName, rows, cols, cells });
-  saveWorkbookToStorage(state.workbook);
+  const saved = saveWorkbookToStorage(state.workbook);
   shell.openToolMdiTab('sheet', 'Excel (.xlsx)', 'sheet', 'top-right');
-  setToast(`Opened "${uniqueName}" as a new sheet in the spreadsheet tab.`);
+  setToast(saved ? `Opened "${uniqueName}" as a new sheet in the spreadsheet tab.`
+    : `"${uniqueName}" is open but could not be saved. Export the workbook before closing.`);
 }
 
 export function dropDocsIntoBrainstorm(docs: DocRecord[]) {

@@ -5,12 +5,14 @@ import { isTauriRuntime } from './bridge';
 import { shell } from './app_shell';
 import { refreshReviewTabFromRust } from './main_study_views';
 import { renderQiqqaStartPage } from './qiqqa_start';
+import { openResearchStudio, renderResearchHome } from './main_research';
 import { mountSuite, withSuite } from './suite_loader';
 import { openStudioModal } from './ui_modal';
 import { countOwnCards, countOwnWords } from './home_counts';
 import { html, setHtml } from './html_util';
 
 export function renderQiqqaStartTab(container: HTMLElement) {
+  if (renderResearchHome(container)) return;
   const unscreened = state.screeningPool.filter((x) => x.decision === 0).length;
   const wordCount = countOwnWords(state.vaultWordCount, state.manuscriptBody);
   renderQiqqaStartPage(container, {
@@ -129,6 +131,7 @@ export function renderQiqqaStartTab(container: HTMLElement) {
     onOpenSplitWorkspace: () => shell.openToolMdiTab('workspace'),
     onOpenJournalsTab: () => shell.openToolMdiTab('journals', 'ABDC & Nature/Science Pool', 'journal'),
     onOpenSynthesisMatrix: () => shell.openToolMdiTab('matrix', 'Synthesis Matrix', 'matrix'),
+    onOpenResearchStudio: () => openResearchStudio(),
     onOpenDiscourseLedger: () => shell.openToolMdiTab('discourse', 'Discourse QCE Ledger', 'discourse'),
     onOpenBibLinter: () => shell.openBibtexLinterNow(),
     onOpenAppearanceDrawer: () => shell.openQuickAppearanceDrawerNow(),

@@ -1,0 +1,193 @@
+import { localYmd } from './date_local';
+import { mountFocusPanel } from './focus_panel';
+import { bindTodoSyncHooks, scheduleTodoSync } from './home_todo_sync_wiring';
+import { html, setHtml } from './html_util';
+import { icon, type IconName } from './icons';
+import { loadHomeHubState, saveHomeHubState, type ResearchTodoItem } from './qiqqa_start_hub_state';
+import { computeSmartReadingQueue } from './reading_queue';
+import { mountLibraryChart } from './research_charts';
+import { clipText, paperButton, plural, sampleTag, wirePaperButtons, type ResearchTool, type Studio } from './research_shared';
+import type { ResearchSection } from './research_project';
+import { countWords } from './submission_desk_core';
+
+const TOOLS: [ResearchTool, IconName, string][] = [
+  ['discovery', 'globe', 'Open Discovery'], ['journals', 'journal', 'Journal Radar'],
+  ['matrix', 'matrix', 'Synthesis matrix'], ['discourse', 'discourse', 'Discourse ledger'],
+  ['copilot', 'sparkles', 'Research copilot'], ['review', 'review', 'Review lab'],
+  ['brainstorm', 'brainstorm', 'Brainstorm'], ['clips', 'copy', 'Clipboard Stack'],
+  ['notes', 'notes', 'Notes vault'], ['anki', 'cards', 'Flashcards'],
+  ['writer', 'word', 'Writer'], ['submission', 'lint', 'Submission Desk'],
+];
+
+function projectNextStep(studio: Studio): [ResearchSection, string, IconName] {
+  const { project } = studio;
+  if (!studio.paperDocs.length) return ['papers', 'Choose papers', 'book'];
+  if (!project.evidence.length) return ['papers', 'Collect evidence', 'quote'];
+  if (project.evidence.some((e) => !e.checked)) return ['evidence', 'Check evidence', 'review'];
+  if (!project.ideas.length && !project.draft.trim()) return ['ideas', 'Explore ideas', 'sparkles'];
+  if (!project.draft.trim()) return ['writing', 'Start writing', 'ink'];
+  return ['writing', 'Continue drafting', 'ink'];
+}
+
+/** Decorative field lines in the project header, separate from the quantitative chart. */
+function contours() {
+  return html`<svg class="rs-contours" viewBox="0 0 300 180" preserveAspectRatio="xMaxYMid slice" aria-hidden="true" focusable="false">
+    ${Array.from({ length: 25 }, (_, i) => html`<path d="M ${32 + i * 6} 212 C ${112 + i * 3} ${128 + i * 4}, ${80 + i * 5} ${50 + i * 3}, ${174 + i * 5} ${74 + i * 2} S ${270 + i * 4} ${-10 + i * 7}, 340 ${i * 4 - 56}"></path>`)}
+  </svg>`;
+}
+
+function projectCard(studio: Studio) {
+  const { project } = studio;
+  const [dest, action, glyph] = projectNextStep(studio);
+  const words = countWords(project.draft);
+  const checked = project.evidence.filter((e) => e.checked).length;
+  const active = project.ideas.filter((i) => i.stage !== 'parked').length;
+  const stats: [ResearchSection, string, IconName][] = [
+    ['papers', plural(studio.paperDocs.length, 'paper'), 'book'],
+    ['evidence', `${checked}/${project.evidence.length} checked`, 'quote'],
+    ['ideas', plural(active, 'active idea'), 'sparkles'],
+    ['writing', plural(words, 'word'), 'ink'],
+  ];
+  const started = project.paperIds.length + project.evidence.length + project.ideas.length + words > 0;
+  return html`<section class="rs-panel rs-project-card">
+    ${contours()}
+    <div class="rs-heading-row">
+      <span class="rs-kicker">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</span>
+      <button class="rs-link" data-project-editor>${icon('ink', 14)} Edit project</button>
+    </div>
+    <h2>${project.title}</h2>
+    ${project.question ? html`<p class="rs-current-question">${project.question}</p>` : html`<button class="rs-link rs-question-link" data-project-editor>
+      ${icon('plus', 15)} Set a research question</button>`}
+    <div class="rs-actions">
+      <button class="rs-button is-primary" data-go="${dest}">${icon(glyph, 16)} ${action}</button>
+      <button class="rs-button" data-capture-idea>${icon('sparkles', 16)} Capture idea</button>
+      ${started && html`<button class="rs-button is-quiet" data-go="practice">${icon('cards', 16)} Practice</button>`}
+    </div>
+    ${started && html`<div class="rs-milestones">
+      ${stats.map(([section, detail, name]) => html`<button class="rs-link" data-go="${section}">${icon(name, 15)} ${detail}</button>`)}
+    </div>`}
+  </section>`;
+}
+
+export function orderTasks(items: ResearchTodoItem[], done: boolean): ResearchTodoItem[] {
+  const rank = { high: 0, medium: 1, low: 2 };
+  return items.filter((t) => t.done === done).sort((a, b) =>
+    (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31') || rank[a.priority] - rank[b.priority]);
+}
+
+function mountTasks(host: HTMLElement, studio: Studio): void {
+  let done = false;
+  let limit = 4;
+  const render = () => {
+    const hub = loadHomeHubState();
+    const tasks = orderTasks(hub.todos, done);
+    const today = localYmd();
+    const finished = hub.todos.filter((t) => t.done).length;
+    setHtml(host, html`<div class="rs-heading-row">
+      <h2>Home tasks</h2><button class="rs-button" data-add-task>${icon('plus', 15)} Add task</button>
+    </div>
+    ${hub.todos.length ? html`<div class="rs-heading-row">
+      <span class="rs-muted">${finished} of ${hub.todos.length} complete</span>
+      <button class="rs-link" data-flip>${done ? 'Show open' : 'Show completed'}</button></div>
+      <progress class="rs-progress" aria-label="Completed Home tasks" value="${finished}" max="${hub.todos.length}"></progress>
+      <div class="rs-list">${tasks.slice(0, limit).map((task) => html`<div class="rs-task">
+        <label><input type="checkbox" data-task="${task.id}" ${task.done ? 'checked' : ''}>
+          <span>${task.text}
+          <small class="${!task.done && task.dueDate && task.dueDate < today ? 'rs-overdue' : ''}">
+            ${[task.dueDate && (task.dueDate === today ? 'Today' : task.dueDate), task.priority, task.milestone].filter(Boolean).join(' · ')}
+          </small></span></label>
+        ${!task.done && html`<button class="rs-button" data-time-task="${task.id}" title="Set as session goal"
+          aria-label="Set focus goal for ${clipText(task.text, 60)}">${icon('timer', 17)}</button>`}
+      </div>`)}</div>
+      ${tasks.length > limit && html`<button class="rs-link" data-expand>Show more tasks</button>`}
+      ${!tasks.length && html`<p class="rs-muted">${done ? 'No completed tasks yet.' : 'All tasks complete.'}</p>`}` :
+      html`<p class="rs-muted">Choose a next step. Add a task here or turn an idea into a test from your notebook.</p>`}`);
+    host.querySelector('[data-add-task]')!.addEventListener('click', () => studio.addTask(''));
+    host.querySelector('[data-flip]')?.addEventListener('click', () => {
+      done = !done;
+      limit = 4;
+      render();
+      host.querySelector<HTMLButtonElement>('[data-flip]')?.focus();
+    });
+    host.querySelector('[data-expand]')?.addEventListener('click', () => {
+      const previous = limit;
+      limit += 8;
+      render();
+      host.querySelectorAll<HTMLInputElement>('[data-task]')[previous]?.focus();
+    });
+    host.querySelectorAll<HTMLButtonElement>('[data-time-task]').forEach((button) => button.addEventListener('click', () => {
+      const task = tasks.find((t) => t.id === button.dataset.timeTask);
+      if (task) studio.focus(task.text);
+    }));
+    host.querySelectorAll<HTMLInputElement>('[data-task]').forEach((input, i) => input.addEventListener('change', () => {
+      const current = loadHomeHubState();
+      const task = current.todos.find((t) => t.id === input.dataset.task);
+      if (!task || task.text !== tasks[i].text) {
+        studio.options.onToast('The task changed in another window. The list has been refreshed.');
+      } else {
+        task.done = input.checked;
+        if (saveHomeHubState(current)) scheduleTodoSync();
+        else studio.options.onToast('Could not save the task status.');
+      }
+      render();
+      const next = host.querySelectorAll<HTMLInputElement>('[data-task]')[i] ?? host.querySelector<HTMLButtonElement>('[data-flip]');
+      next?.focus({ preventScroll: true });
+    }));
+  };
+  bindTodoSyncHooks({ rerender: render, isShown: () => host.isConnected, toast: studio.options.onToast });
+  scheduleTodoSync();
+  render();
+}
+
+function mountQueue(host: HTMLElement, studio: Studio) {
+  const linked = new Set(loadHomeHubState().todos.filter((t) => !t.done).flatMap((t) => t.linkedCitekeys.map((k) => k.toLowerCase())));
+  const project = !!studio.paperDocs.length;
+  const queue = computeSmartReadingQueue(project ? studio.paperDocs : studio.options.docs, linked).slice(0, 4);
+  setHtml(host, html`<div class="rs-heading-row"><h2>Read next</h2>
+    <button class="rs-link" data-papers>${project ? 'Project papers' : 'Browse papers'} ${icon('arrow_right', 15)}</button></div>
+    <div class="rs-list">
+    ${queue.map(({ doc, reasons }, i) => html`<div class="rs-result">
+      <span class="rs-position" aria-hidden="true">${String(i + 1).padStart(2, '0')}</span>
+      <div>${paperButton(doc)} ${sampleTag(doc.id)}
+        <p class="rs-muted">${reasons.join(' · ')}</p>
+      </div>
+      <button class="rs-button" data-inspect="${i}">Inspect</button>
+    </div>`)}
+    ${!queue.length && html`<p class="rs-muted">Import a paper or find sources through Open Discovery to start a reading queue.</p>
+      <div class="rs-actions"><button class="rs-button" data-tool="library">Open library</button>
+      <button class="rs-button" data-tool="discovery">Open Discovery</button></div>`}
+    </div>`);
+  wirePaperButtons(host, studio);
+  host.querySelector('[data-papers]')!.addEventListener('click', () => studio.navigate('papers'));
+  host.querySelectorAll('[data-inspect]').forEach((button, i) =>
+    button.addEventListener('click', () => studio.navigate('papers', queue[i].doc.id)));
+}
+
+export function mountDashboard(host: HTMLElement, studio: Studio): void {
+  const { layout } = studio;
+  setHtml(host, html`<div class="rs-dashboard" data-arrangement="${layout.layout}">
+    <div class="rs-dash-main">
+      ${projectCard(studio)}
+      ${layout.showChart && html`<section class="rs-panel rs-chart" data-library-chart></section>`}
+      <section class="rs-panel rs-queue" data-queue></section>
+      <section class="rs-panel rs-tools">
+        <h2>Research tools</h2>
+        <div class="rs-tool-grid">${TOOLS.map(([tool, glyph, name]) => html`<button data-tool="${tool}">${icon(glyph, 18)} ${name}</button>`)}</div>
+      </section>
+    </div>
+    <div class="rs-dash-side">
+      <div class="rs-panel rs-focus" data-focus-panel></div>
+      ${layout.showTasks && html`<section class="rs-panel" data-home-tasks></section>`}
+    </div>
+  </div>`);
+  if (layout.showChart) mountLibraryChart(host.querySelector<HTMLElement>('[data-library-chart]')!, studio);
+  mountFocusPanel(host.querySelector<HTMLElement>('[data-focus-panel]')!, studio.options.onToast);
+  if (layout.showTasks) mountTasks(host.querySelector<HTMLElement>('[data-home-tasks]')!, studio);
+  mountQueue(host.querySelector<HTMLElement>('[data-queue]')!, studio);
+  host.querySelectorAll('[data-project-editor]').forEach((button) => button.addEventListener('click', studio.editProject));
+  host.querySelector('[data-capture-idea]')!.addEventListener('click', () => studio.idea());
+  host.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((button) =>
+    button.addEventListener('click', () => studio.navigate(button.dataset.go as ResearchSection)));
+  host.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((button) =>
+    button.addEventListener('click', () => studio.options.onTool(button.dataset.tool as ResearchTool)));
+}

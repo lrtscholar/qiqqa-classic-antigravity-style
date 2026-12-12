@@ -310,6 +310,7 @@ export function openDocInReader(docId: string, page?: number, targetLocation?: D
   }
   if (page && state.readerStateByTab[existing.id]) {
     state.readerStateByTab[existing.id].page = page;
+    if (doc?.doc_kind.startsWith('epub')) state.readerStateByTab[existing.id].epubChapterIdx = page - 1;
   }
   state.dockLayout.activeTabByGroup[existing.location] = existing.id;
   state.dockLayout.focusedGroup = existing.location;

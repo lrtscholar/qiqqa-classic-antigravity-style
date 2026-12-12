@@ -91,6 +91,7 @@ export interface QiqqaLibraryCtx {
   onExportBundleLibrary?: () => void;
   onOpenManualTab?: () => void;
   onOpenSynthesisMatrix?: () => void;
+  onOpenResearchStudio?: (selected: DocRecord[]) => void;
   onOpenDiscourseLedger?: () => void;
   onOpenBibLinter?: () => void;
   onOpenJournalsTab?: () => void;

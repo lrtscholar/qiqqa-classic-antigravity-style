@@ -113,7 +113,7 @@ function loadSavedWorkbook(docs: DocRecord[]): SpreadsheetWorkbookDto {
 }
 
 export function saveWorkbookToStorage(wb: SpreadsheetWorkbookDto) {
-  saveLocalJson(WORKBOOK_STORAGE_KEY, wb, 'the spreadsheet');
+  return saveLocalJson(WORKBOOK_STORAGE_KEY, wb, 'the spreadsheet');
 }
 
 export interface AppState {

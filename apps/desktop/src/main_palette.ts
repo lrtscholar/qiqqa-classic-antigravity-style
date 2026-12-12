@@ -2,6 +2,7 @@
 import { lookupDetailsForIncompleteRecords, openReferenceLookup } from './main_metadata_lookup';
 import { getSelectedDoc, setToast, state } from './app_state';
 import { shell } from './app_shell';
+import { openResearchStudio } from './main_research';
 import type { PaletteActionItem } from './command_palette';
 import type { PopupMenuEntry } from './qiqqa_widgets';
 import { openResearchSyncPanel } from './research_bus';
@@ -40,6 +41,30 @@ export function buildPaletteActions(): PaletteActionItem[] {
       subtitle: `${state.docs.length} papers · Tags, Reading Stages, Authors, AutoTags`,
       iconName: 'library',
       onExecute: () => shell.openToolMdiTab('library'),
+    },
+    {
+      id: 'research:studio', category: 'Research Suites',
+      title: 'Research Studio', subtitle: 'Projects, reading queue, evidence, ideas, writing and practice',
+      keywords: 'research dashboard project research home', iconName: 'expedition',
+      onExecute: () => openResearchStudio(),
+    },
+    {
+      id: 'research:atlas', category: 'Research Suites',
+      title: 'Research Studio · Library atlas', subtitle: 'Explore publication years, reading stages, ratings and evidence',
+      keywords: 'charts visualizations sankey graph', iconName: 'chart',
+      onExecute: () => openResearchStudio('atlas'),
+    },
+    {
+      id: 'research:writing', category: 'Research Suites',
+      title: 'Research Studio · Project draft', subtitle: 'Write with evidence and check your argument',
+      keywords: 'writing outline manuscript references', iconName: 'ink',
+      onExecute: () => openResearchStudio('writing'),
+    },
+    {
+      id: 'research:focus', category: 'Research Suites',
+      title: 'Research Studio · Focus session', subtitle: 'Set a goal, start a timer or play background music',
+      keywords: 'pomodoro timer focus sprint music sounds', iconName: 'timer',
+      onExecute: () => openResearchStudio('overview', { focus: true }),
     },
     {
       id: 'power:feature-atlas',

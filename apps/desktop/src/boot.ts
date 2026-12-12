@@ -12,6 +12,13 @@ import './styles/theme_skins.css';
 import './styles/inline_extracted.css';
 import './styles/journal_radar.css';
 import './styles/citation_intent.css';
+import './styles/focus_panel.css';
+import './styles/research_studio.css';
+import './styles/research_dashboard.css';
+import './styles/research_charts.css';
+import './styles/research_workshop.css';
+import './styles/research_papers.css';
+import './styles/research_writing.css';
 import { reportLocalStoreProblem } from './local_store';
 import { hydrateSuitesFromNativeVault, installSuiteAutosave } from './studio_vault';
 

@@ -46,6 +46,7 @@ export {
   adoptLegacyCards,
   adoptLegacyNotes,
   appendToActiveVaultNote,
+  createResearchNote,
   pendingLegacyCardIds,
   loadBrainstormBoard,
   saveBrainstormBoard,

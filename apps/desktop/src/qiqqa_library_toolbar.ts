@@ -91,6 +91,11 @@ export function wireLibraryExploreAndExportMenus({
   btnExplore?.addEventListener('click', () => {
     openPopupBelowButton(btnExplore, [
       {
+        label: checkedDocs.length ? 'Add checked papers to a Research Studio project' : 'Inspect papers in Research Studio',
+        iconName: 'expedition',
+        onClick: () => ctx.onOpenResearchStudio?.(checkedDocs),
+      },
+      {
         label: '📚 Classic Qiqqa 3D Paper Shelf, Stacks & Citation Galaxy',
         iconName: 'book',
         onClick: () => ctx.onOpenShelf3dTab?.(),

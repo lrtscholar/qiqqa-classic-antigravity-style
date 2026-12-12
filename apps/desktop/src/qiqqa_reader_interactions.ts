@@ -295,6 +295,11 @@ export function wireStageLevelInteractions(
         { kind: 'separator' },
         { kind: 'header', label: 'Synthesis & Qiqqa Selection Actions' },
         {
+          label: 'Save as evidence in Research Studio',
+          iconName: 'quote',
+          onClick: () => ctx.onResearchStudio?.(doc, { text, page: clipPage }),
+        },
+        {
           label: 'Copy',
           iconName: 'copy',
           shortcut: 'Ctrl+C',

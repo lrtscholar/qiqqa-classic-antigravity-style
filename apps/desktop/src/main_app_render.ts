@@ -22,6 +22,8 @@ import { TOOLBAR_MODES } from './ui_customization_core';
 import { applyAppearanceSettingsToDom, loadAppearanceSettings, oppositeSchemeTheme, saveAppearanceSettings } from './theme_and_layout';
 import { openUnifiedVaultNow } from './main_suite_openers';
 import { renderWorkspace } from './main_workspace';
+import { openResearchStudio } from './main_research';
+import { mountFocusStatus } from './focus_panel';
 import { hasChosenExperienceMode, persistQiqqaConfigIfChosen } from './main_experience_mode';
 import { html, setHtml } from './html_util';
 
@@ -72,6 +74,7 @@ export function renderApp() {
 
       <!-- Row 2: Classic Qiqqa StatusBar.xaml & StatusBarItem boxes -->
       <footer class="qiqqa-statusbar">
+        <span id="sb-focus" data-sb-priority="1"></span>
         <button class="aug-small-btn" id="sb-version-btn" data-sb-priority="1" title="Click for v2.0.1 Manual &amp; Guide, or Shift+F1 for Configuration">
           <strong>Qiqqa · Folio v2.0.1</strong>
         </button>
@@ -112,6 +115,8 @@ export function renderApp() {
     </div>
   `;
 
+  mountFocusStatus(document.getElementById('sb-focus')!, setToast,
+    () => openResearchStudio('overview', { focus: true }), fitStatusBarByPriority);
   fitStatusBarByPriority();
   bindStatusBarResize();
   const hiddenPicker = document.getElementById('hidden-file-picker') as HTMLInputElement | null;

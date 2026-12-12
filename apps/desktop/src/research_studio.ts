@@ -1,0 +1,236 @@
+import { html, setHtml } from './html_util';
+import { icon, type IconName } from './icons';
+import { mountAtlas } from './research_atlas';
+import type { AtlasFilter } from './research_atlas_core';
+import { mountDashboard } from './research_dashboard';
+import { evidenceEditor, layoutEditor, projectEditor, studioForm, taskEditor } from './research_dialogs';
+import { mountEvidence } from './research_evidence';
+import { ideaEditor, mountIdeas } from './research_ideas';
+import { mountResearchPapers } from './research_papers';
+import { mountPractice } from './research_practice';
+import {
+  activeProject, addProject, createResearchProject, loadResearchLayout, patchProject, projectPapers, researchLibrary,
+  selectProject, type ResearchProject, type ResearchSection,
+} from './research_project';
+import { formError, paperTitle, plural, type ResearchStudioOptions, type Studio } from './research_shared';
+import { mountResearchWriting } from './research_writing';
+
+const SECTIONS: [ResearchSection, IconName, string][] = [
+  ['overview', 'home', 'Overview'], ['papers', 'book', 'Papers'], ['atlas', 'chart', 'Atlas'],
+  ['evidence', 'quote', 'Evidence'], ['ideas', 'sparkles', 'Ideas'], ['writing', 'ink', 'Writing'], ['practice', 'cards', 'Practice'],
+];
+
+type Draft = Pick<ResearchProject, 'draft' | 'wordTarget'>;
+// If the device runs out of space, changing tabs must not discard unsaved edits.
+// Keep the original base too, so retrying cannot overwrite a newer draft.
+const pending = new Map<string, { base: ResearchProject; patch: Draft }>();
+let lastAtlas: { key: string; filter: AtlasFilter } | undefined;
+
+function mountWriter(host: HTMLElement, studio: Studio, key: string) {
+  const { project, options } = studio;
+  const saved = pending.get(key);
+  setHtml(host, html`<aside class="rs-pending" data-recovery hidden>
+      <span>Unsaved draft in this window. Retry in the editor or preserve this version separately.</span>
+      <button class="rs-button" data-clone>Save as a new project</button>
+    </aside><div data-workspace></div>`);
+  const recovery = host.querySelector<HTMLElement>('[data-recovery]')!;
+  recovery.hidden = !saved;
+  recovery.querySelector('[data-clone]')!.addEventListener('click', () => {
+    const entry = pending.get(key);
+    if (!entry) return;
+    const copy = createResearchProject(`${project.title.slice(0, 108)} (recovery)`);
+    if (!addProject(options.libraryId, { ...entry.base, ...entry.patch, id: copy.id, title: copy.title, archived: false })) {
+      options.onToast('Could not create a recovery project. Download your draft before closing this window.');
+      return;
+    }
+    pending.delete(key);
+    studio.navigate('writing');
+  });
+  mountResearchWriting(host.querySelector<HTMLElement>('[data-workspace]')!, {
+    projectId: key, title: project.title, question: project.question,
+    draft: saved?.patch.draft ?? project.draft, wordTarget: saved?.patch.wordTarget ?? project.wordTarget,
+    docs: options.docs, paperIds: project.paperIds, evidence: project.evidence, savePending: !!saved,
+    onSave: (draft, wordTarget) => {
+      const patch = { draft, wordTarget };
+      const base = pending.get(key)?.base ?? studio.project;
+      const result = patchProject(options.libraryId, base, patch);
+      recovery.hidden = result.ok;
+      if (!result.ok) {
+        pending.set(key, { base, patch });
+        return false;
+      }
+      pending.delete(key);
+      studio.project = { ...studio.project, ...patch };
+      return true;
+    },
+    onWriter: options.onWriter, onNote: (md) => options.onNote(`${project.title} — Draft`, md),
+    onOpen: options.onOpen, onEvidence: () => studio.navigate('evidence'),
+    onIdeas: () => studio.navigate('ideas'), onToast: options.onToast,
+  });
+}
+
+function confirmPapers(studio: Studio, incoming: string[]): void {
+  const { project, byId } = studio;
+  const present = new Set(project.paperIds);
+  const ids = [...new Set(incoming)].filter((id) => byId.has(id) && !present.has(id));
+  if (!ids.length) {
+    studio.options.onToast(incoming.some((id) => byId.has(id)) ? 'These papers are already in this project.' : 'No matching papers in this library.');
+    return;
+  }
+  studioForm(studio, {
+    title: 'Add selected papers', save: 'Add to project',
+    body: html`<p>Add ${plural(ids.length, 'paper')} to <strong>${project.title}</strong>?</p>
+      <ul>${ids.slice(0, 5).map((id) => html`<li>${paperTitle(byId.get(id)!)}</li>`)}</ul>
+      ${ids.length > 5 && html`<p>Plus ${plural(ids.length - 5, 'other paper')}.</p>`}
+      <small>Your library and collections stay as they are.</small>`,
+    submit: (_data, form) => {
+      const ok = studio.save({ paperIds: projectPapers(project.paperIds, ids, true) });
+      if (!ok) formError(form, 'Could not add these papers to the project.');
+      return ok;
+    },
+    afterSave: () => {
+      studio.options.onToast(`Added ${plural(ids.length, 'paper')} to ${project.title}.`);
+      studio.navigate('papers', ids[0]);
+    },
+  });
+}
+
+export function showFocusPanel(host: HTMLElement) {
+  const target = host.querySelector<HTMLElement>('[data-ff-goal]');
+  if (target) {
+    target.scrollIntoView({ block: 'nearest' });
+    target.focus({ preventScroll: true });
+  }
+}
+
+export function mountResearchStudio(container: HTMLElement, options: ResearchStudioOptions): void {
+  const byId = new Map(options.docs.map((d) => [d.id, d]));
+  const { libraryId } = options;
+  const resolve = (ids: string[]) => ids.map((id) => byId.get(id)).filter((d) => !!d);
+  let section = options.section;
+  let focusOnOpen = false;
+  const render = (docId?: string, focus = false) => {
+    const lib = researchLibrary(libraryId);
+    const project = activeProject(lib);
+    const key = JSON.stringify([libraryId, project.id]);
+    const layout = loadResearchLayout();
+    const papers = resolve(project.paperIds);
+    const visible = lib.projects.filter((p) => !p.archived);
+    const studio: Studio = {
+      options, project, layout, byId, paperDocs: papers,
+      save: (patch) => {
+        if (pending.has(key) && ('draft' in patch || 'wordTarget' in patch)) {
+          options.onToast('Open Writing and save the pending draft before appending to it.');
+          return false;
+        }
+        const result = patchProject(libraryId, studio.project, patch);
+        if (!result.ok) return false;
+        // Retain the rendered version of other fields for optimistic concurrency checks.
+        studio.project = { ...studio.project, ...patch, updatedAt: result.project.updatedAt };
+        if (patch.paperIds) studio.paperDocs = resolve(patch.paperIds);
+        return true;
+      },
+      refresh: () => render(),
+      navigate: (next, initialId) => {
+        section = next;
+        options.onNavigate(section);
+        render(initialId, true);
+      },
+      atlas: (filter) => {
+        lastAtlas = { key, filter };
+        studio.navigate('atlas');
+      },
+      capture: (source, existing, claim) => evidenceEditor(studio, source, existing, claim),
+      idea: (input, existing) => ideaEditor(studio, input, existing),
+      addTask: (text, ids) => taskEditor(studio, text, ids),
+      focus: (goal) => {
+        if (!options.onFocus(goal)) return;
+        focusOnOpen = true;
+        studio.navigate('overview');
+      },
+      editProject: () => projectEditor(studio),
+    };
+    const nav = section;
+    setHtml(container, html`<div class="rs-scope rs-root" data-accent="${layout.accent}" data-section="${section}">
+      <div class="rs-toolbar">
+        <div class="rs-identity">
+          <span class="rs-symbol">${icon('expedition', 21)}</span><h1>Research Studio</h1>
+        </div>
+        <div class="rs-project-switch">
+          <select aria-label="Current research project" title="${options.libraryTitle} · ${project.title}" data-project>
+            ${visible.map((p) => html`<option value="${p.id}" ${p.id === project.id ? 'selected' : ''}>${p.title}</option>`)}
+          </select>
+          <button class="rs-button" data-new-project aria-label="New project" title="New project">${icon('plus', 17)}</button>
+        </div>
+        <div class="rs-actions">
+          <button class="rs-button is-quiet" data-customize>${icon('settings', 16)} Customize</button>
+          <button class="rs-button" data-classic>${icon('arrow_left', 15)} Classic Home</button>
+        </div>
+      </div>
+      <nav aria-label="Research Studio" class="rs-nav">
+        ${SECTIONS.map(([id, glyph, label]) => html`<button data-section-nav="${id}" aria-current="${nav === id ? 'page' : 'false'}">
+          ${icon(glyph, 17)}${label}${id === 'writing' && pending.has(key) ? ' •' : ''}
+        </button>`)}
+      </nav>
+      <div class="rs-scroll">
+        <div class="rs-content"><div data-section-body></div>
+          <footer class="rs-footer"><span>${icon('library', 15)} ${options.libraryTitle}</span>
+            <button class="rs-link" data-theme>${icon('palette', 15)} Theme gallery</button>
+          </footer>
+        </div>
+      </div>
+    </div>`);
+    const body = container.querySelector<HTMLElement>('[data-section-body]')!;
+    const chooser = container.querySelector<HTMLSelectElement>('[data-project]')!;
+    chooser.addEventListener('change', () => {
+      if (selectProject(libraryId, chooser.value)) studio.navigate('overview');
+      else chooser.value = project.id;
+    });
+    container.querySelector('[data-new-project]')!.addEventListener('click', () => projectEditor(studio, true));
+    container.querySelector('[data-customize]')!.addEventListener('click', () => layoutEditor(studio));
+    container.querySelector('[data-classic]')!.addEventListener('click', options.onClassic);
+    container.querySelector('[data-theme]')!.addEventListener('click', () => options.onTool('themes'));
+    container.querySelectorAll<HTMLButtonElement>('[data-section-nav]').forEach((button) =>
+      button.addEventListener('click', () => studio.navigate(button.dataset.sectionNav as ResearchSection)));
+    switch (section) {
+      case 'overview':
+        mountDashboard(body, studio);
+        break;
+      case 'atlas':
+        if (!lastAtlas || lastAtlas.key !== key) lastAtlas = { key, filter: {
+          scope: papers.length ? 'project' : 'library', left: 'year', right: 'stage',
+        } };
+        mountAtlas(body, studio, lastAtlas.filter);
+        break;
+      case 'papers':
+        mountResearchPapers(body, {
+          projectId: key, docs: options.docs, getExtra: options.getExtra,
+          paperIds: [...project.paperIds], question: project.question, initialDocId: docId,
+          onOpen: options.onOpen, onCapture: studio.capture, onToast: options.onToast,
+          onCompareMatrix: () => options.onTool('matrix'), onOpenLibrary: () => options.onTool('library'),
+          onTogglePaper: (id, include) => byId.has(id) && studio.save({
+            paperIds: projectPapers(studio.project.paperIds, [id], include),
+          }),
+          onFocus: (id) => {
+            const doc = byId.get(id);
+            if (doc) studio.focus(`Read ${paperTitle(doc)}`);
+          },
+        });
+        break;
+      case 'evidence': mountEvidence(body, studio, docId); break;
+      case 'ideas': mountIdeas(body, studio); break;
+      case 'writing': mountWriter(body, studio, key); break;
+      case 'practice': mountPractice(body, studio); break;
+    }
+    if (focusOnOpen) {
+      focusOnOpen = false;
+      showFocusPanel(body);
+    } else if (focus) container.querySelector<HTMLButtonElement>('.rs-nav [aria-current="page"]')?.focus({ preventScroll: true });
+    return studio;
+  };
+  const current = render(options.initialDocId);
+  if (options.initialSource) {
+    if (byId.has(options.initialSource.docId)) current.capture(options.initialSource);
+    else options.onToast('The selected paper is no longer in this library.');
+  } else if (options.incomingPapers?.length) confirmPapers(current, options.incomingPapers);
+}

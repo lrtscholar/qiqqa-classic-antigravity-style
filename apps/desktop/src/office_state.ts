@@ -667,9 +667,9 @@ export function loadState(docs: DocRecord[]): OfficeStatsPersistedState {
   }
 }
 
-export function saveState(state: OfficeStatsPersistedState): void {
+export function saveState(state: OfficeStatsPersistedState): boolean {
   setCurrentSampleContent(state.sampleContent);
-  saveLocalJson(STORAGE_KEY, state, 'the Writer, Calc, Slides and PRISMA data');
+  return saveLocalJson(STORAGE_KEY, state, 'the Writer, Calc, Slides and PRISMA data');
 }
 
 export function isSampleContent(): boolean {

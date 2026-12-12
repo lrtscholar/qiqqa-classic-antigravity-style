@@ -46,6 +46,7 @@ export default defineConfig({
               'journal_catalog', 'journal_pool_state', 'journal_pool_filter', 'journal_pool_sync', 'journal_pool_export', 'journal_saved_views',
               'synthesis_matrix', 'matrix_column_fill', 'cpu_lab_model', 'cpu_lab_state', 'cpu_lab_prompts', 'discourse_ledger', 'bib_linter', 'reading_queue',
               'home_pro_util', 'focus_soundscape', 'focus_productivity', 'quick_capture', 'library_pro', 'reader_pro_inspector', 'feature_atlas',
+              'focus_clock', 'focus_music', 'research_project', 'submission_desk_core',
               'clip_stack_list', 'clip_stack_view', 'clip_stack_picker', 'journal_radar', 'journal_triage', 'journal_pool_index', 'journal_preset_counts']],
             ['shell-reader', ['qiqqa_reader', 'qiqqa_reader_deep_ocr', 'qiqqa_reader_scale', 'qiqqa_reader_fit', 'qiqqa_reader_stage', 'qiqqa_reader_highlights', 'qiqqa_reader_boxes', 'qiqqa_reader_interactions', 'qiqqa_reader_epub',
               'qiqqa_reader_types', 'qiqqa_reader_nav', 'qiqqa_reader_search', 'qiqqa_reader_ocr', 'qiqqa_reader_loader', 'qiqqa_reader_tools',
@@ -56,10 +57,16 @@ export default defineConfig({
             ['shell-views', ['qiqqa_start', 'deep_ocr_settings_ui', 'qiqqa_library', 'qiqqa_incite_sniffer_config', 'qiqqa_incite', 'qiqqa_sniffer', 'qiqqa_web_browser',
               'qiqqa_annotation_report', 'qiqqa_speed_read', 'qiqqa_configuration', 'qiqqa_discovery_modules',
               'qiqqa_start_hub_state', 'qiqqa_start_hub', 'qiqqa_start_hub_cards', 'qiqqa_start_format', 'home_todo_sync_wiring',
+              'focus_panel',
               'qiqqa_library_filters', 'qiqqa_library_explorer', 'qiqqa_library_layout', 'qiqqa_library_toolbar',
               'qiqqa_incite_state', 'qiqqa_incite_editors', 'qiqqa_incite_popup',
               'qiqqa_expedition', 'qiqqa_brainstorm', 'qiqqa_pivot', 'qiqqa_pivot_core', 'qiqqa_duplicates',
               'identifier_lookup_ui', 'library_table_view', 'library_interactions', 'library_batch_ui', 'library_smart_ui', 'library_dupes_ui', 'qiqqa_library_parity']],
+            // Opened on demand by Home. Keep the atlas, explorer and editor out of the boot path.
+            ['shell-research', ['research_studio', 'research_shared', 'research_dialogs', 'research_dashboard',
+              'research_atlas_core', 'research_atlas', 'research_charts', 'research_flow',
+              'research_evidence', 'research_ideas', 'research_recall', 'research_practice',
+              'research_papers_core', 'research_papers_detail', 'research_papers', 'research_writing_core', 'research_writing']],
           ];
           for (const [chunk, mods] of layers) if (mods.includes(mod)) return chunk;
           return undefined;

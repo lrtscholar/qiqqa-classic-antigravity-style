@@ -3,6 +3,7 @@
 import { getSelectedDoc, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
 import { desktopStep, isTauriRuntime } from './bridge';
 import { shell } from './app_shell';
+import { openResearchStudio } from './main_research';
 import { handleImportBibRis, openIdentifierLookupNow } from './main_actions';
 import { applyMergeNow, deleteDocsNow, exportRenamedFilesNow, removeDocTags } from './main_library_actions';
 import { refreshReviewTabFromRust } from './main_study_views';
@@ -119,6 +120,9 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     onExportBundleLibrary: () => shell.exportBundleLibraryNow(),
     onOpenManualTab: () => shell.openToolMdiTab('manual', 'The Qiqqa Manual', 'book'),
     onOpenSynthesisMatrix: () => shell.openToolMdiTab('matrix', 'Synthesis Matrix', 'matrix'),
+    onOpenResearchStudio: (selected) => openResearchStudio('papers', {
+      incomingPapers: selected.map((doc) => doc.id), initialDocId: selected[0]?.id ?? state.selectedDocId ?? undefined,
+    }),
     onOpenDiscourseLedger: () => shell.openToolMdiTab('discourse', 'Discourse QCE Ledger', 'discourse'),
     onOpenBibLinter: () => shell.openBibtexLinterNow(),
     onOpenJournalsTab: () => shell.openToolMdiTab('journals', 'ABDC & Nature/Science Pool', 'journal'),

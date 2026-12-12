@@ -1,0 +1,103 @@
+import type { DocRecord } from './bridge';
+import type { DocExtraUserMeta } from './qiqqa_doc_extra';
+import { html, type SafeHtml } from './html_util';
+import { icon } from './icons';
+import { isSampleDoc } from './sample_library';
+import type { AtlasFilter } from './research_atlas_core';
+import type { Evidence, Idea, ProjectPatch, ResearchLayout, ResearchProject, ResearchSection, Source } from './research_project';
+
+export type ResearchTool = 'library' | 'matrix' | 'discourse' | 'discovery' | 'journals' | 'review' | 'copilot'
+  | 'brainstorm' | 'notes' | 'anki' | 'writer' | 'themes' | 'submission' | 'clips';
+
+export interface ResearchStudioOptions {
+  libraryId: string;
+  libraryTitle: string;
+  docs: DocRecord[];
+  getExtra: (doc: DocRecord) => DocExtraUserMeta;
+  section: ResearchSection;
+  initialDocId?: string;
+  incomingPapers?: string[];
+  initialSource?: Source;
+  onClassic: () => void;
+  onNavigate: (section: ResearchSection) => void;
+  onOpen: (docId: string, page?: number, quote?: string) => void;
+  onTool: (tool: ResearchTool) => void;
+  onToast: (message: string) => void;
+  onWriter: (text: string) => void;
+  onNote: (title: string, text: string) => void;
+  onCard: (doc: DocRecord, front: string, back: string, evidenceId: string) => void;
+  onTable: (title: string, rows: string[][]) => void;
+  onFocus: (goal: string) => boolean;
+  onRefresh: () => void;
+}
+
+export interface Studio {
+  options: ResearchStudioOptions;
+  project: ResearchProject;
+  layout: ResearchLayout;
+  /** All current sources keyed by their immutable library id. */
+  byId: Map<string, DocRecord>;
+  paperDocs: DocRecord[];
+  save: (patch: ProjectPatch) => boolean;
+  refresh: () => void;
+  navigate: (section: ResearchSection, docId?: string) => void;
+  atlas: (filter: AtlasFilter) => void;
+  capture: (source?: Source, existing?: Evidence, claim?: string) => void;
+  idea: (input?: { prompt?: string; paperIds?: string[]; text?: string }, existing?: Idea) => void;
+  addTask: (text: string, docIds?: string[]) => void;
+  focus: (goal: string) => void;
+  editProject: () => void;
+}
+
+export function paperLabel(doc: DocRecord): string {
+  return [doc.authors_display, doc.year, doc.venue].filter(Boolean).join(' · ');
+}
+
+export function paperTitle(doc: DocRecord): string {
+  return doc.title.trim() || doc.citekey || 'Untitled reference';
+}
+
+export function sampleTag(id: string): SafeHtml {
+  return isSampleDoc(id) ? html`<span class="rs-sample">Sample</span>` : html``;
+}
+
+export function paperButton(doc: DocRecord, page?: number): SafeHtml {
+  return html`<button type="button" class="rs-link rs-paper-link" data-rs-open="${doc.id}" data-page="${page}">
+    ${icon('book', 15)}<span>${paperTitle(doc)}${page ? ` · p. ${page}` : ''}</span>
+  </button>`;
+}
+
+export function wirePaperButtons(host: HTMLElement, studio: Studio): void {
+  host.querySelectorAll<HTMLButtonElement>('[data-rs-open]').forEach((el) => {
+    el.addEventListener('click', () => studio.options.onOpen(el.dataset.rsOpen!, Number(el.dataset.page) || undefined));
+  });
+}
+
+export function plural(count: number, singular: string, multiple = `${singular}s`): string {
+  return `${count.toLocaleString()} ${count === 1 ? singular : multiple}`;
+}
+
+export function emptyPanel(title: string, detail: string, actions: SafeHtml): SafeHtml {
+  return html`<div class="rs-empty">
+    <h3>${title}</h3><p>${detail}</p><div class="rs-actions">${actions}</div>
+  </div>`;
+}
+
+export function formError(host: HTMLElement, message: string): void {
+  const error = host.querySelector<HTMLElement>('[data-rs-error]');
+  if (error) {
+    error.textContent = message;
+    error.hidden = false;
+  }
+}
+
+/** Keep notes portable while preserving an exact Folio source link in the vault. */
+export function sourceLink(doc: DocRecord, page?: number): string {
+  const title = paperTitle(doc).replace(/[\\[\]]/g, '\\$&').replace(/[\r\n]+/g, ' ');
+  return `[${title}${page ? `, p. ${page}` : ''}](folio://doc/${encodeURIComponent(doc.id)}${page ? `?page=${page}` : ''})`;
+}
+
+export function clipText(value: string, length = 100): string {
+  const clean = value.replace(/\s+/g, ' ').trim();
+  return clean.length <= length ? clean : `${clean.slice(0, length - 1).trimEnd()}…`;
+}

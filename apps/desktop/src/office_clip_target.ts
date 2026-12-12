@@ -9,7 +9,7 @@ export function appendToWriterProManuscript(docs: DocRecord[], markdown: string)
   const body = st.writer.bodyMarkdown.replace(/\s+$/, '');
   st.writer.bodyMarkdown = body ? `${body}\n\n${markdown.trim()}\n` : `${markdown.trim()}\n`;
   st.activeSubSuite = 'writer';
-  saveState(st);
+  if (!saveState(st)) throw new Error('The Writer manuscript could not be saved.');
   const words = markdown.trim().split(/\s+/).filter(Boolean).length;
   return { title: st.writer.title, words };
 }

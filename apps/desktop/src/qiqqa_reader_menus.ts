@@ -220,6 +220,11 @@ export function wireToolbarMenus(rv: ReaderSession) {
   btnExplore?.addEventListener('click', () => {
     openPopupBelowButton(btnExplore, [
       {
+        label: 'Inspect this paper in Research Studio',
+        iconName: 'expedition',
+        onClick: () => ctx.onResearchStudio?.(doc),
+      },
+      {
         label: 'Run Qiqqa Expedition on this document',
         iconName: 'expedition',
         onClick: () => ctx.onOpenExpedition(doc),

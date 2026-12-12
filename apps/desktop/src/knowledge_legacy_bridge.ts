@@ -173,6 +173,8 @@ export function adoptLegacyCards(inputs: (LegacyCardInput | SrsCardItem)[]): num
 /** Adds new cards (from the Reader, InCite, the CPU lab...) to the Anki studio. */
 export function addCardsToStudio(cards: SrsCardItem[], tags: string[] = []): number {
   const st = loadSuiteState();
+  const before = st.anki;
+  st.anki = { ...before, decks: [...before.decks], cards: [...before.cards], cardMeta: { ...before.cardMeta } };
   const known = new Set(st.anki.cards.map((c) => c.id));
   let added = 0;
   const now = Date.now();
@@ -186,16 +188,34 @@ export function addCardsToStudio(cards: SrsCardItem[], tags: string[] = []): num
     added++;
   }
   if (added) {
-    saveSuiteState(st);
+    if (!saveSuiteState(st)) {
+      st.anki = before;
+      throw new Error('The flashcard store could not be saved.');
+    }
     notifyCards(st);
     refreshActiveMountIfConnected();
-  }
+  } else st.anki = before;
   return added;
 }
 
 /** Every card in the Anki studio (for counts and the command palette). */
 export function studioCards(): SrsCardItem[] {
   return loadSuiteState().anki.cards;
+}
+
+/** A project export always creates a new note. Never append to an unrelated
+ * active note or leave a failed write in the shared knowledge cache. */
+export function createResearchNote(title: string, markdown: string): boolean {
+  const st = loadSuiteState();
+  const before = st.obsidian;
+  const note = newVaultNote(title.trim().slice(0, 120) || 'Research note', markdown);
+  st.obsidian = { ...before, notes: [note, ...before.notes], activeNoteId: note.id };
+  if (!saveSuiteState(st)) {
+    st.obsidian = before;
+    return false;
+  }
+  refreshActiveMountIfConnected();
+  return true;
 }
 
 /**

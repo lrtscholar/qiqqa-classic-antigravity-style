@@ -1,0 +1,202 @@
+// The Studio shares the existing Home tab. F1 still selects it. The user can switch
+// between the two views for this window or make the Studio their startup view.
+import { shell } from './app_shell';
+import { setToast, state } from './app_state';
+import type { DocRecord } from './bridge';
+import { setFocusGoal } from './focus_panel';
+import { html, setHtml } from './html_util';
+import { clearPendingEvidence, setPendingEvidence } from './reader_evidence';
+import { loadResearchLayout, type ResearchSection, type Source } from './research_project';
+import type { ResearchTool } from './research_shared';
+import { loadSuite } from './suite_loader';
+import { openStudioModal } from './ui_modal';
+
+interface Request {
+  initialDocId?: string;
+  initialSource?: Source;
+  incomingPapers?: string[];
+  focus?: boolean;
+}
+
+let showStudio: boolean | undefined;
+let section: ResearchSection = 'overview';
+let pending: (Request & { libraryId: string }) | undefined;
+let moduleLoaded: typeof import('./research_studio') | undefined;
+
+export function openResearchStudio(page: ResearchSection = 'overview', request: Request = {}): void {
+  showStudio = true;
+  section = page;
+  pending = { ...request, libraryId: state.activeLibraryId };
+  shell.openToolMdiTab('start');
+}
+
+function classicHome(): void {
+  showStudio = false;
+  pending = undefined;
+  shell.openToolMdiTab('start');
+}
+
+function openTool(tool: ResearchTool) {
+  switch (tool) {
+    case 'library': return shell.openToolMdiTab('library');
+    case 'matrix': return shell.openToolMdiTab('matrix');
+    case 'discourse': return shell.openToolMdiTab('discourse');
+    case 'journals': return shell.openToolMdiTab('journals');
+    case 'review': return shell.openToolMdiTab('review');
+    case 'brainstorm': return shell.openToolMdiTab('canvas');
+    case 'clips': return shell.openToolMdiTab('clipboard');
+    case 'copilot': return shell.openCpuAiLabNow();
+    case 'discovery': return shell.openOpenDiscoveryNow();
+    case 'submission': return shell.openSubmissionDeskNow();
+    case 'notes': return shell.openKnowledgeSuiteNow('obsidian');
+    case 'anki': return shell.openKnowledgeSuiteNow('anki');
+    case 'writer': return shell.openOfficeStatsLabNow('writer');
+    case 'themes': return shell.openQuickAppearanceDrawerNow();
+  }
+}
+
+function problem(action: string, error: unknown) {
+  setToast(`Could not ${action}. ${error instanceof Error ? error.message : String(error)}`);
+}
+
+async function sendToNotes(title: string, text: string) {
+  try {
+    const k = await loadSuite('knowledge');
+    if (!k.createResearchNote(title, text)) {
+      setToast('Could not save a new note. The original project is unchanged.');
+      return;
+    }
+    setToast('Saved a new note in the vault inbox.');
+    shell.openKnowledgeSuiteNow('obsidian');
+  } catch (err) {
+    problem('create a note', err);
+  }
+}
+
+async function makeCard(doc: DocRecord, front: string, back: string, evidenceId: string) {
+  try {
+    const k = await loadSuite('knowledge');
+    const added = k.addCardsToStudio([{
+      id: `research-card-${evidenceId}`, deck_id: 'Default', card_kind: 'basic',
+      source_label: doc.citekey ? `@${doc.citekey}` : doc.title, source_anchor_id: null,
+      front, back, stability: 0, difficulty: 5, reps: 0, lapses: 0, state: 0, due_at_ms: Date.now(),
+    }], ['research-studio', doc.citekey].filter(Boolean));
+    state.srsCards = [...k.studioCards()];
+    setToast(added ? 'Created a flashcard in the Default deck.' : 'A flashcard for this entry already exists. Your review history is intact.');
+  } catch (err) {
+    problem('save the flashcard', err);
+  }
+}
+
+async function offerWriterAppend(markdown: string) {
+  try {
+    const office = await loadSuite('office');
+    const snapshot = office.getWriterProSnapshot(state.docs);
+    const title = snapshot.title || 'Untitled manuscript';
+    openStudioModal({
+      id: 'rs-send-to-writer', title: 'Append to Writer', width: '510px',
+      render: (body, modal) => {
+        body.classList.add('rs-scope', 'rs-dialog');
+        body.dataset.accent = loadResearchLayout().accent;
+        setHtml(body, html`<div class="rs-form">
+          <p>Append this draft to the end of <strong>${title}</strong>? Your project keeps its own copy.</p>
+          ${snapshot.isSample && html`<p class="rs-alert">The Office suite contains sample material. Check the manuscript before combining it with your work.</p>`}
+          <details><summary>Current manuscript ending</summary><p class="rs-passage">${snapshot.bodyMarkdown.slice(-500) || 'Empty manuscript'}</p></details>
+          <p role="alert" data-error class="rs-error" hidden></p>
+          <div class="rs-actions">
+            <button class="rs-button" data-cancel>Cancel</button>
+            <button class="rs-button" data-open>Open Writer first</button>
+            <button class="rs-button is-primary" data-append>Append draft</button>
+          </div></div>`);
+        body.querySelector('[data-cancel]')!.addEventListener('click', modal.close);
+        body.querySelector('[data-open]')!.addEventListener('click', () => {
+          modal.close();
+          shell.openOfficeStatsLabNow('writer');
+        });
+        body.querySelector('[data-append]')!.addEventListener('click', () => {
+          const error = body.querySelector<HTMLElement>('[data-error]')!;
+          try {
+            const current = office.getWriterProSnapshot(state.docs);
+            if (current.bodyMarkdown !== snapshot.bodyMarkdown || current.title !== snapshot.title || current.isSample !== snapshot.isSample) {
+              error.textContent = 'The manuscript changed. Cancel and open this dialog again to check the latest version.';
+              error.hidden = false;
+              return;
+            }
+            office.appendToWriterProManuscript(state.docs, markdown);
+          } catch {
+            error.textContent = 'Could not save the Writer manuscript. Your project draft is still available.';
+            error.hidden = false;
+            return;
+          }
+          modal.close();
+          shell.openOfficeStatsLabNow('writer');
+          setToast(`Appended the draft to “${title}”.`);
+        });
+      },
+    });
+  } catch (err) {
+    problem('open Writer', err);
+  }
+}
+
+function jumpToPaper(libraryId: string, id: string, page?: number, quote?: string) {
+  const doc = state.docs.find((d) => d.id === id);
+  if (state.activeLibraryId !== libraryId || !doc) {
+    setToast('That paper is unavailable in the current library.');
+    return;
+  }
+  if (page && quote && doc.doc_kind === 'pdf') setPendingEvidence(id, page, quote);
+  else clearPendingEvidence(id);
+  shell.openDocInReader(id, page);
+}
+
+/** A stale lazy load must never replace a different tab or consume the next
+ * reader selection if the user switches libraries during the first import. */
+export function renderResearchHome(container: HTMLElement): boolean {
+  if (!(showStudio ?? loadResearchLayout().home)) return false;
+  const libraryId = state.activeLibraryId;
+  const request = pending;
+  const mount = (module: typeof import('./research_studio')) => {
+    if (libraryId !== state.activeLibraryId || request !== pending) return;
+    const target = request?.libraryId === libraryId ? request : undefined;
+    pending = undefined;
+    module.mountResearchStudio(container, {
+      libraryId, libraryTitle: state.libraries.find((l) => l.id === libraryId)?.title ?? 'Current library',
+      docs: state.docs, getExtra: shell.getDocExtra, section,
+      initialDocId: target?.initialDocId, initialSource: target?.initialSource, incomingPapers: target?.incomingPapers,
+      onClassic: classicHome,
+      onNavigate: (next) => { section = next; },
+      onOpen: (id, page, quote) => jumpToPaper(libraryId, id, page, quote),
+      onTool: openTool, onToast: setToast,
+      onWriter: (text) => void offerWriterAppend(text),
+      onNote: (title, text) => void sendToNotes(title, text),
+      onCard: (doc, front, back, id) => void makeCard(doc, front, back, id),
+      onTable: shell.sendMatrixToIronCalcTab,
+      onFocus: (goal) => {
+        if (!setFocusGoal(goal)) {
+          setToast('Could not save your focus goal.');
+          return false;
+        }
+        return true;
+      },
+      onRefresh: () => shell.renderWorkspace(),
+    });
+    shell.mountFirstRunModeChoice(container);
+    if (target?.focus) module.showFocusPanel(container);
+  };
+  if (moduleLoaded) mount(moduleLoaded);
+  else {
+    const marker = document.createElement('p');
+    marker.textContent = 'Opening Research Studio…';
+    container.replaceChildren(marker);
+    void import('./research_studio').then((module) => {
+      moduleLoaded = module;
+      if (marker.isConnected && marker.parentElement === container) mount(module);
+    }).catch((err) => {
+      if (!marker.isConnected) return;
+      problem('open Research Studio', err);
+      classicHome();
+    });
+  }
+  return true;
+}

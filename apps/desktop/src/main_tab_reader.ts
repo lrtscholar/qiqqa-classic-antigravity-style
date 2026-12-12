@@ -4,6 +4,7 @@ import { escapeHtml, getSelectedDoc, setToast, state } from './app_state';
 import { invokeDesktopOrThrow, invokeDesktopReporting, isTauriRuntime } from './bridge';
 import { recordResearchActivityPulse } from './home_library_reader_pro';
 import { shell } from './app_shell';
+import { openResearchStudio } from './main_research';
 import type { DockTab } from './qiqqa_dock_layout';
 import { openAnnotationReportOptionsModal, openSpeedReadModal } from './qiqqa_incite_sniffer_config';
 import { createDefaultPdfReaderTabState, renderQiqqaReaderView } from './qiqqa_reader';
@@ -15,6 +16,7 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
   if (!state.readerStateByTab[tab.id]) {
     state.readerStateByTab[tab.id] = createDefaultPdfReaderTabState(state.qConfig.isNovice);
     state.readerStateByTab[tab.id].page = state.pdfPageByDoc[doc.id] || 1;
+    if (doc.doc_kind.startsWith('epub')) state.readerStateByTab[tab.id].epubChapterIdx = state.readerStateByTab[tab.id].page - 1;
   }
   const rs = state.readerStateByTab[tab.id];
 
@@ -35,6 +37,10 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
     onMutateDoc: (d, addTags) => void shell.persistDocMutation(d, addTags),
     onSaveHighlight: (d, quote, colorHex, loc) => shell.saveHighlightAndNote(d, quote, colorHex, loc),
     onCreateFlashcard: (d, front, back) => void shell.createFlashcardFromExcerpt(d, front, back),
+    onResearchStudio: (d, selection) => openResearchStudio(selection ? 'evidence' : 'papers', {
+      initialDocId: d.id,
+      initialSource: selection ? { ...selection, docId: d.id, kind: 'Direct quote' } : undefined,
+    }),
     onClipToNote: (d, passage, loc) => {
       shell.appendQuickCaptureToVaultLazy(`> [!evidence] Excerpt from [[@${d.citekey}]] (${loc})\n> "${passage}"`, 'fleeting_note');
       recordResearchActivityPulse(1);

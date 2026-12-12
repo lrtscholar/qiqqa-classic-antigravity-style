@@ -1,0 +1,267 @@
+// A research project belongs to one library. A source reference is always a document id,
+// never a mutable citekey. Save a small title snapshot so removed sources stay legible.
+import { asRecord, loadLocalJson, reportLocalStoreProblem, saveLocalJson } from './local_store';
+import { newId } from './new_id';
+
+export type ResearchSection = 'overview' | 'papers' | 'atlas' | 'evidence' | 'ideas' | 'writing' | 'practice';
+export type Stance = 'supports' | 'challenges' | 'context' | 'method';
+export const STANCES: Record<Stance, string> = {
+  supports: 'Supports', challenges: 'Challenges', context: 'Context', method: 'Method',
+};
+export type Source = { docId: string; text: string; page?: number; kind: string };
+export interface Evidence extends Source {
+  id: string;
+  title: string;
+  claim: string;
+  interpretation: string;
+  stance: Stance;
+  checked: boolean;
+  createdAt: string;
+}
+
+export interface Idea {
+  id: string;
+  text: string;
+  prompt: string;
+  paperIds: string[];
+  nextStep: string;
+  stage: 'open' | 'testing' | 'parked';
+  createdAt: string;
+}
+
+export type RecallRating = 'again' | 'partial' | 'recalled';
+export interface RecallReview {
+  evidenceId: string;
+  answer: string;
+  rating: RecallRating;
+  reviewedAt: string;
+  attempts: number;
+}
+
+export interface ResearchProject {
+  id: string;
+  title: string;
+  question: string;
+  archived: boolean;
+  paperIds: string[];
+  evidence: Evidence[];
+  ideas: Idea[];
+  reviews: RecallReview[];
+  draft: string;
+  wordTarget: number;
+  updatedAt: string;
+}
+
+export interface ResearchLibrary {
+  libraryId: string;
+  activeId: string;
+  projects: ResearchProject[];
+}
+
+export interface ResearchData {
+  version: 1;
+  libraries: ResearchLibrary[];
+}
+
+export interface ResearchLayout {
+  home: boolean;
+  accent: 'spruce' | 'blue' | 'plum' | 'clay';
+  layout: 'balanced' | 'reading' | 'focus';
+  showTasks: boolean;
+  showChart: boolean;
+}
+
+const PROJECTS_KEY = 'folio_research_projects_v1';
+const LAYOUT_KEY = 'folio_research_layout_v1';
+export const DEFAULT_RESEARCH_LAYOUT: ResearchLayout = {
+  home: false, accent: 'spruce', layout: 'balanced', showTasks: true, showChart: true,
+};
+
+export function loadResearchLayout(): ResearchLayout {
+  return loadLocalJson(LAYOUT_KEY, 'the Research Studio layout', (value) => {
+    const obj = asRecord(value);
+    if (!obj) return null;
+    const { accent, layout } = obj;
+    return {
+      home: obj.home === true,
+      accent: accent === 'blue' || accent === 'plum' || accent === 'clay' ? accent : 'spruce',
+      layout: layout === 'reading' || layout === 'focus' ? layout : 'balanced',
+      showTasks: obj.showTasks !== false,
+      showChart: obj.showChart !== false,
+    };
+  }, () => ({ ...DEFAULT_RESEARCH_LAYOUT }));
+}
+
+export function saveResearchLayout(layout: ResearchLayout): boolean {
+  return saveLocalJson(LAYOUT_KEY, layout, 'the Research Studio layout');
+}
+
+export function createResearchProject(title: string, question = '', id = newId('project')): ResearchProject {
+  return {
+    id, title: title.trim(), question: question.trim(), archived: false, paperIds: [],
+    evidence: [], ideas: [], reviews: [], draft: '', wordTarget: 1500, updatedAt: '',
+  };
+}
+
+function isText(value: unknown): value is string {
+  return typeof value === 'string';
+}
+
+function isId(value: unknown): value is string {
+  return isText(value) && !!value.trim();
+}
+
+function uniqueIds(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(isId) && new Set(value).size === value.length;
+}
+
+function isEvidence(input: unknown): input is Evidence {
+  const e = asRecord(input);
+  return !!e && isId(e.id) && isId(e.docId) && isText(e.title) && isId(e.kind) && isId(e.text)
+    && isText(e.claim) && isText(e.interpretation) && isText(e.createdAt)
+    && isText(e.stance) && Object.hasOwn(STANCES, e.stance) && typeof e.checked === 'boolean'
+    && (e.page === undefined || (typeof e.page === 'number' && Number.isSafeInteger(e.page) && e.page > 0));
+}
+
+function isIdea(input: unknown): input is Idea {
+  const i = asRecord(input);
+  return !!i && isId(i.id) && isId(i.text) && isText(i.prompt) && isText(i.nextStep) && isText(i.createdAt)
+    && uniqueIds(i.paperIds) && (i.stage === 'open' || i.stage === 'testing' || i.stage === 'parked');
+}
+
+function isReview(input: unknown): input is RecallReview {
+  const r = asRecord(input);
+  return !!r && isId(r.evidenceId) && isText(r.answer) && isText(r.reviewedAt)
+    && (r.rating === 'again' || r.rating === 'partial' || r.rating === 'recalled')
+    && typeof r.attempts === 'number' && Number.isSafeInteger(r.attempts) && r.attempts > 0;
+}
+
+function isProject(input: unknown): input is ResearchProject {
+  const p = asRecord(input);
+  if (!p || !isId(p.id) || !isId(p.title) || !isText(p.question) || !isText(p.updatedAt)
+    || !isText(p.draft) || typeof p.archived !== 'boolean' || !uniqueIds(p.paperIds)
+    || typeof p.wordTarget !== 'number' || !Number.isInteger(p.wordTarget) || p.wordTarget < 1 || p.wordTarget > 1_000_000
+    || !Array.isArray(p.evidence) || !p.evidence.every(isEvidence)
+    || !Array.isArray(p.ideas) || !p.ideas.every(isIdea)
+    || !Array.isArray(p.reviews) || !p.reviews.every(isReview)) return false;
+  return uniqueIds(p.evidence.map((e) => e.id)) && uniqueIds(p.ideas.map((i) => i.id))
+    && uniqueIds(p.reviews.map((r) => r.evidenceId));
+}
+
+function isLibrary(input: unknown): input is ResearchLibrary {
+  const lib = asRecord(input);
+  return !!lib && isId(lib.libraryId) && isId(lib.activeId) && Array.isArray(lib.projects)
+    && lib.projects.every(isProject) && uniqueIds(lib.projects.map((p) => p.id))
+    && lib.projects.some((p) => p.id === lib.activeId && !p.archived);
+}
+
+export function parseResearchData(input: unknown): ResearchData | null {
+  const data = asRecord(input);
+  if (data?.version !== 1 || !Array.isArray(data.libraries) || !data.libraries.every(isLibrary)
+    || !uniqueIds(data.libraries.map((lib) => lib.libraryId))) return null;
+  return { version: 1, libraries: data.libraries };
+}
+
+function loadProjects(): ResearchData {
+  return loadLocalJson(PROJECTS_KEY, 'Research Studio projects', parseResearchData, () => ({ version: 1, libraries: [] }));
+}
+
+export function researchLibrary(libraryId: string, data = loadProjects()): ResearchLibrary {
+  return data.libraries.find((lib) => lib.libraryId === libraryId) ?? {
+    libraryId, activeId: 'inbox', projects: [createResearchProject('My research', '', 'inbox')],
+  };
+}
+
+export function activeProject(library: ResearchLibrary): ResearchProject {
+  return library.projects.find((p) => p.id === library.activeId)!;
+}
+
+function saveLibrary(data: ResearchData, library: ResearchLibrary): boolean {
+  const libraries = data.libraries.filter((l) => l.libraryId !== library.libraryId);
+  libraries.push(library);
+  if (!isLibrary(library)) {
+    reportLocalStoreProblem('Could not save this research project. Check the project title, sources and word target.');
+    return false;
+  }
+  return saveLocalJson(PROJECTS_KEY, { version: 1, libraries }, 'your Research Studio projects');
+}
+
+export function addProject(libraryId: string, project: ResearchProject): boolean {
+  const data = loadProjects();
+  const lib = researchLibrary(libraryId, data);
+  lib.projects.push({ ...project, updatedAt: new Date().toISOString() });
+  lib.activeId = project.id;
+  return saveLibrary(data, lib);
+}
+
+/** Archive only changes visibility. Selecting a project also restores it from the archive. */
+export function selectProject(libraryId: string, projectId: string, archive = false): boolean {
+  const data = loadProjects();
+  const lib = researchLibrary(libraryId, data);
+  const target = lib.projects.find((p) => p.id === projectId);
+  if (!target) return false;
+  target.archived = archive;
+  const active = archive ? lib.projects.find((p) => !p.archived) : target;
+  if (!active) {
+    reportLocalStoreProblem('Keep one active project. Create another before archiving this one.');
+    return false;
+  }
+  lib.activeId = active.id;
+  return saveLibrary(data, lib);
+}
+
+export type ProjectPatch = Partial<Omit<ResearchProject, 'id' | 'updatedAt' | 'archived'>>;
+export type ProjectResult = { ok: true; project: ResearchProject } | { ok: false; conflict: boolean };
+
+/** Re-read before changing fields. A stale evidence pane can coexist with a newer draft,
+ * but two edits to the same draft must never silently replace one another. */
+export function patchProject(libraryId: string, base: ResearchProject, patch: ProjectPatch): ProjectResult {
+  const data = loadProjects();
+  const lib = researchLibrary(libraryId, data);
+  const current = lib.projects.find((p) => p.id === base.id);
+  const fields = Object.keys(patch) as (keyof ProjectPatch)[];
+  if (!current || current.archived || fields.some((key) =>
+    JSON.stringify(current[key]) !== JSON.stringify(base[key]) && JSON.stringify(current[key]) !== JSON.stringify(patch[key]))) {
+    reportLocalStoreProblem('This project changed in another window. Reopen the project to see the saved version.');
+    return { ok: false, conflict: true };
+  }
+  Object.assign(current, patch, { updatedAt: new Date().toISOString() });
+  if (!saveLibrary(data, lib)) return { ok: false, conflict: false };
+  return { ok: true, project: current };
+}
+
+export function projectPapers(paperIds: string[], ids: string[], include: boolean): string[] {
+  const next = new Set(paperIds);
+  for (const id of ids) {
+    if (include) next.add(id);
+    else next.delete(id);
+  }
+  return [...next];
+}
+
+export function saveEvidencePatch(project: ResearchProject, entry: Evidence): ProjectPatch {
+  const existing = project.evidence.find((e) => e.id === entry.id);
+  const evidence = existing ? project.evidence.map((e) => e.id === entry.id ? entry : e) : [entry, ...project.evidence];
+  const patch: ProjectPatch = { evidence };
+  if (!existing) patch.paperIds = projectPapers(project.paperIds, [entry.docId], true);
+  if (existing && (existing.text !== entry.text || existing.claim !== entry.claim || existing.interpretation !== entry.interpretation
+    || existing.stance !== entry.stance || existing.docId !== entry.docId)) {
+    patch.reviews = project.reviews.filter((r) => r.evidenceId !== entry.id);
+  }
+  return patch;
+}
+
+export function groupEvidence(evidence: Evidence[]): Map<string, Evidence[]> {
+  const groups = new Map<string, Evidence[]>();
+  for (const entry of evidence) {
+    const key = entry.claim.trim();
+    const items = groups.get(key) ?? [];
+    items.push(entry);
+    groups.set(key, items);
+  }
+  return groups;
+}
+
+export function uniqueSourceCount(evidence: Evidence[]): number {
+  return new Set(evidence.map((e) => e.docId)).size;
+}

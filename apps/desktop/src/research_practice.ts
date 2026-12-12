@@ -1,0 +1,124 @@
+import { html, setHtml } from './html_util';
+import { icon } from './icons';
+import { STANCES, type RecallRating, type RecallReview } from './research_project';
+import { rateRecall, recallAnswer, recallQuestion, recallQueue, RATING_LABELS } from './research_recall';
+import { emptyPanel, formError, paperTitle, plural, sampleTag, type Studio } from './research_shared';
+
+const ratings = Object.keys(RATING_LABELS) as RecallRating[];
+const attempts = new Map<string, string>();
+
+function progress(reviews: RecallReview[], total: number) {
+  const counts = ratings.map((key) => reviews.filter((r) => r.rating === key).length);
+  return html`<aside class="rs-panel rs-recall-summary">
+    <h3>Latest self-ratings</h3>
+    <div class="rs-stat"><strong>${reviews.length}</strong> of ${total} practiced</div>
+    ${ratings.map((rating, i) => html`<div class="rs-recall-count" data-rating="${rating}">
+      <span>${RATING_LABELS[rating]}</span><b>${counts[i]}</b>
+      <progress aria-label="${RATING_LABELS[rating]}" value="${counts[i]}" max="${total}"></progress>
+    </div>`)}
+    <small>Start with the hardest items. Give yourself credit when you can explain the evidence and how it bears on the question.</small>
+    <button class="rs-button" data-decks>${icon('cards', 17)} Open flashcard studio</button>
+  </aside>`;
+}
+
+/** Immediate, self-rated retrieval practice. Only the latest saved response is kept per
+ * entry. Scheduled reviews stay in the existing FSRS flashcard studio. */
+export function mountPractice(host: HTMLElement, studio: Studio): void {
+  const { options, project } = studio;
+  if (!project.evidence.length) {
+    setHtml(host, emptyPanel('Practice with your own evidence',
+      'Save a passage or a reading note. Test what you remember, then check it against the source.',
+      html`<button class="rs-button is-primary" data-evidence>${icon('quote', 17)} Go to Evidence</button>`));
+    host.querySelector('[data-evidence]')!.addEventListener('click', () => studio.navigate('evidence'));
+    return;
+  }
+  let queue = recallQueue(project.evidence, project.reviews);
+  let index = 0;
+  const render = (moveFocus = false) => {
+    const { reviews, evidence } = studio.project;
+    const missed = recallQueue(evidence, reviews, true);
+    const e = queue[index];
+    const summary = progress(reviews, evidence.length);
+    setHtml(host, html`<div class="rs-practice">
+      <div class="rs-heading-row"><h2>Recall practice</h2>
+        <button class="rs-button" data-evidence>Review evidence</button></div>
+      <div class="rs-practice-columns"><section class="rs-panel rs-recall" data-assess></section>${summary}</div>
+    </div>`);
+    host.querySelector('[data-evidence]')!.addEventListener('click', () => studio.navigate('evidence'));
+    host.querySelector('[data-decks]')!.addEventListener('click', () => options.onTool('anki'));
+    const panel = host.querySelector<HTMLElement>('[data-assess]')!;
+    if (!e) {
+      setHtml(panel, html`<div class="rs-complete">
+        <span class="rs-kicker">Session complete</span><h3 tabindex="-1">${plural(index, 'passage')} practiced</h3>
+        <p>${missed.length ? `${plural(missed.length, 'item')} rated Again or Partial in this project.`
+          : 'Every passage now has a Recalled rating. Try again later to check what stuck.'}</p>
+        <div class="rs-actions">
+          ${missed.length > 0 && html`<button class="rs-button is-primary" data-missed>Practice missed items</button>`}
+          <button class="rs-button" data-all>Practice all</button></div>
+      </div>`);
+      const restart = (onlyMissed: boolean) => {
+        queue = recallQueue(evidence, reviews, onlyMissed);
+        index = 0;
+        render(true);
+      };
+      panel.querySelector('[data-missed]')?.addEventListener('click', () => restart(true));
+      panel.querySelector('[data-all]')!.addEventListener('click', () => restart(false));
+      panel.querySelector('h3')?.focus();
+      return;
+    }
+    const doc = studio.byId.get(e.docId);
+    const title = doc ? paperTitle(doc) : e.title;
+    const prompt = recallQuestion(e, title);
+    const prior = reviews.find((r) => r.evidenceId === e.id);
+    const key = JSON.stringify([options.libraryId, project.id, e.id]);
+    setHtml(panel, html`<div class="rs-heading-row">
+      <span class="rs-kicker">Passage ${index + 1} of ${queue.length}</span>
+      <span class="rs-muted">${sampleTag(e.docId)} ${prior ? `${plural(prior.attempts, 'attempt')} · ${RATING_LABELS[prior.rating]}` : 'First attempt'}</span></div>
+      <progress class="rs-progress" value="${index}" max="${queue.length}" aria-label="Passages practiced in this session"></progress>
+      <h3 class="rs-prompt-text" tabindex="-1">${prompt}</h3>
+      <label>Your answer (optional)<textarea rows="4" data-answer placeholder="Recall the finding and one limitation, or answer aloud.">${attempts.get(key) ?? ''}</textarea></label>
+      <button class="rs-button is-primary" data-show>Reveal evidence ${icon('arrow_right', 16)}</button>
+      <div data-solution hidden></div>`);
+    const answer = panel.querySelector('textarea')!;
+    answer.addEventListener('input', () => {
+      if (answer.value) attempts.set(key, answer.value);
+      else attempts.delete(key);
+    });
+    const reveal = panel.querySelector<HTMLButtonElement>('[data-show]')!;
+    reveal.addEventListener('click', () => {
+      reveal.hidden = true;
+      answer.readOnly = true;
+      const solution = panel.querySelector<HTMLElement>('[data-solution]')!;
+      solution.hidden = false;
+      setHtml(solution, html`<article class="rs-entry" data-stance="${e.stance}">
+        <h4 tabindex="-1">${STANCES[e.stance]} · ${e.kind} · ${e.checked ? 'Source checked' : 'Source unchecked'}</h4>
+        <p class="rs-passage">${e.text}</p>
+        ${e.interpretation && html`<p class="rs-response"><strong>My interpretation</strong> ${e.interpretation}</p>`}
+        ${prior?.answer && html`<details><summary>Previous answer</summary><p>${prior.answer}</p></details>`}
+        ${doc ? html`<div class="rs-actions"><button class="rs-link" data-source>${icon('book', 15)} ${title}${e.page ? ` · p. ${e.page}` : ''}</button>
+          <button class="rs-button" data-card>Make flashcard</button></div>` : html`<small>Source no longer in this library</small>`}
+      </article>
+      <p>How much did you remember? Your rating saves this answer.</p>
+      <p data-rs-error hidden role="alert" class="rs-error"></p>
+      <div class="rs-actions">${ratings.map((r) => html`<button class="rs-button" data-rating="${r}">${RATING_LABELS[r]}</button>`)}</div>`);
+      solution.querySelector('h4')?.focus();
+      solution.querySelector('[data-source]')?.addEventListener('click', () => options.onOpen(e.docId, e.page, e.text));
+      solution.querySelector('[data-card]')?.addEventListener('click', () => {
+        if (doc) options.onCard(doc, prompt, recallAnswer(e), e.id);
+      });
+      solution.querySelectorAll<HTMLButtonElement>('button[data-rating]').forEach((button) =>
+        button.addEventListener('click', () => {
+          const updated = rateRecall(reviews, e.id, button.dataset.rating as RecallRating, answer.value);
+          if (!studio.save({ reviews: updated })) {
+            formError(solution, 'Could not save this answer. It stays in this window until you close it.');
+            return;
+          }
+          attempts.delete(key);
+          index++;
+          render(true);
+        }));
+    });
+    if (moveFocus) panel.querySelector('h3')?.focus();
+  };
+  render();
+}

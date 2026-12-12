@@ -13,6 +13,8 @@ export const SUITE_KEY_PREFIX = 'folio_';
 
 /** Keys that are machine-local caches and must never travel between devices. */
 const DEVICE_LOCAL_KEYS = new Set<string>([
+  // A running clock has a single device owner. Completed daily totals travel with the vault.
+  'folio_focus_run_v1',
   'folio_palette_mru_v7',
   'folio_studio_vault_meta_v1',
   'folio_pending_bundle_mount_v1',
@@ -56,6 +58,9 @@ export const SUITE_REGISTRY: SuiteRegistryEntry[] = [
   { key: 'folio_home_hub_v10', label: 'Home (F1) hub: card layout, to-dos & Notion board sync, quotes, focus sprints', group: 'Workspace & UI' },
   { key: 'folio_home_hub_v7', label: 'Home (F1) hub from builds before v1.0 (read once to upgrade)', group: 'Workspace & UI' },
   { key: 'folio_focus_productivity_v10', label: 'Focus log: 365-day activity, sprint goal & Distraction Parking Lot', group: 'Workspace & UI' },
+  { key: 'folio_focus_sessions_v1', label: 'Focus timer settings and daily totals', group: 'Workspace & UI' },
+  { key: 'folio_research_projects_v1', label: 'Research Studio projects, evidence, drafts and practice', group: 'Knowledge Suites' },
+  { key: 'folio_research_layout_v1', label: 'Research Studio layout and colors', group: 'Workspace & UI' },
   { key: 'folio_qiqqa_config_v1', label: 'Configuration (Shift+F1) settings', group: 'Workspace & UI' },
   { key: 'folio_appearance_v7', label: 'Theme, paper & typography', group: 'Workspace & UI' },
   { key: 'folio_looseleaf_default_v090', label: 'Looseleaf default-theme setting', group: 'Workspace & UI' },

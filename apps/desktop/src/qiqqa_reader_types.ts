@@ -149,6 +149,7 @@ export interface QiqqaReaderCtx {
   onSaveHighlight: (doc: DocRecord, quote: string, colorHex: string, pageOrCfi: string) => void;
   onCreateFlashcard: (doc: DocRecord, front: string, back: string) => void;
   onClipToNote: (doc: DocRecord, passage: string, loc: string) => void;
+  onResearchStudio?: (doc: DocRecord, selection?: { text: string; page: number }) => void;
   onOpenSpeedRead: (text: string, title: string) => void;
   onToggleReadAloud: (doc: DocRecord, fullTextOverride?: string) => void;
   onOpenSniffer: (doc: DocRecord, initialQuery?: string) => void;

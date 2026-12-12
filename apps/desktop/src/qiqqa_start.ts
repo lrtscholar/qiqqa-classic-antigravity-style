@@ -93,6 +93,7 @@ export interface StartPageCtx {
   onOpenSplitWorkspace: () => void;
   onOpenJournalsTab?: () => void;
   onOpenSynthesisMatrix?: () => void;
+  onOpenResearchStudio?: () => void;
   onOpenDiscourseLedger?: () => void;
   onOpenBibLinter?: () => void;
   onOpenAppearanceDrawer?: () => void;
@@ -139,6 +140,12 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
             caption: 'Libraries',
             tooltip: 'Access, create, sync, or bundle your libraries.',
             hasDropdown: true,
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'sp-btn-research',
+            iconName: 'expedition',
+            caption: 'Research Studio',
+            tooltip: 'Research Studio — projects, papers, charts, evidence, ideas, writing and focus.',
           })}
           ${renderToolbarButtonHtml({
             id: 'sp-btn-shelf3d',
@@ -407,6 +414,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
     ]);
   });
 
+  container.querySelector('#sp-btn-research')?.addEventListener('click', () => ctx.onOpenResearchStudio?.());
   container.querySelector('#sp-btn-shelf3d')?.addEventListener('click', () => ctx.onOpenShelf3dTab?.('shelf3d'));
   container.querySelector('#sp-btn-cpu-ai')?.addEventListener('click', () => ctx.onOpenCpuAiTab?.());
 
