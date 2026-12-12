@@ -381,15 +381,18 @@ function describeEvent(ev: ResearchEvent, location: string): string {
 }
 
 /** Draws a pulsing box over the provenance rectangle once the reader has rendered the page. */
-export function flashProvenanceRect(prov: Provenance, attempts = 30) {
-  const sheet = Array.from(document.querySelectorAll<HTMLElement>(`[data-page-sheet="${prov.page}"]`)).find(
-    (el) => el.offsetParent !== null
-  );
+export function flashProvenanceRect(prov: Provenance, libraryId: string, attempts = 30) {
+  const sheet = Array.from(document.querySelectorAll<HTMLElement>(`[data-page-sheet="${prov.page}"][data-pane="primary"]`)).find((el) => {
+    const reader = el.closest<HTMLElement>('[data-reader-document-id]');
+    return el.offsetParent !== null && reader?.dataset.readerDocumentId === prov.docId &&
+      reader.dataset.readerLibraryId === libraryId && (!prov.pdfId || prov.pdfId === reader.dataset.readerFileId);
+  });
   if (!sheet) {
-    if (attempts > 0) window.setTimeout(() => flashProvenanceRect(prov, attempts - 1), 120);
+    if (attempts > 0) window.setTimeout(() => flashProvenanceRect(prov, libraryId, attempts - 1), 120);
     return;
   }
-  sheet.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  const motion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  sheet.scrollIntoView({ block: 'center', behavior: motion ? 'instant' : 'smooth' });
   if (!prov.rect) return;
   const box = document.createElement('div');
   box.className = 'folio-prov-flash';

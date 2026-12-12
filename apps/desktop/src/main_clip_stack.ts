@@ -583,7 +583,7 @@ function clipCtx(): ClipStackCtx {
       const locator = clipLocator(link, { sourceDocId: docId, sourceLibraryId: libraryId, sourcePdfId: pdfId, page });
       const location = locator ? parseProvenanceUrl(locator) : null;
       shell.openDocInReader(docId, (location && location.page) || page || undefined);
-      if (location?.rect) flashProvenanceRect(location);
+      if (location?.rect) flashProvenanceRect({ ...location, pdfId }, libraryId);
     },
     copy: async (text, success) => {
       const ok = await writeInternal(text);

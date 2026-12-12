@@ -170,3 +170,68 @@ test('a rejected desktop restore cannot clear a new peer capture when neither sn
   await peer.close();
   expect(pageErrors).toEqual([]);
 });
+
+test('a clip highlights its own primary reader when another page bears the same number', async ({ page, pageErrors }) => {
+  await boot(page);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const accepted = await page.evaluate(() => {
+    // Stand-ins for already visible pages earlier in the dock. The destination
+    // opens in the real reader and must win even if it takes longer to render.
+    for (const [id, pane] of [['doc-asreview', 'primary'], ['doc-fsrs', 'secondary']]) {
+      const other = document.createElement('aside');
+      other.dataset.readerDocumentId = id;
+      other.dataset.readerLibraryId = 'another-library';
+      const sheet = document.createElement('div');
+      sheet.dataset.pageSheet = '2';
+      sheet.dataset.pane = pane;
+      other.append(sheet);
+      document.body.prepend(other);
+    }
+    return !window.dispatchEvent(new CustomEvent('folio:clip', {
+      cancelable: true,
+      detail: { text: 'Follow a precise annotation', contentType: 'quote', sourceDocId: 'doc-fsrs', page: 2,
+        provenanceUrl: 'folio://doc/doc-fsrs?page=2&rect=0.12%2C0.5%2C0.3%2C0.1&ann=second' },
+    }));
+  });
+  expect(accepted).toBe(true);
+  await expect.poll(() => pending(page)).toBe(0);
+  await stack(page);
+  await page.locator('.cs-card [data-act="jump"]').click();
+  const mark = page.locator('[data-reader-document-id="doc-fsrs"] [data-page-sheet="2"][data-pane="primary"] .folio-prov-flash');
+  await expect(mark).toBeVisible();
+  expect(await mark.evaluate((el) => [el.style.left, el.style.top, getComputedStyle(el).animationName])).toEqual(['12%', '50%', 'none']);
+  await expect(page.locator('[data-reader-library-id="another-library"] .folio-prov-flash')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
+test('a failed opt-out remains private after reload and can be saved again', async ({ page, pageErrors }) => {
+  await boot(page);
+  await stack(page);
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'folio_clip_stack_v1') throw new DOMException('Stack write refused', 'QuotaExceededError');
+      set.call(this, key, value);
+    };
+  });
+  await page.locator('#cs-capture').press('Space');
+  const retry = page.locator('[data-cs-retry-setting="captureAll"]');
+  await expect(retry).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  if (!await page.locator('.cs-pane').isVisible()) await stack(page);
+  await expect(page.locator('#cs-capture')).not.toBeChecked();
+  await expect(retry).toBeVisible();
+  await page.evaluate(() => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', 'Not for capture after restarting');
+    document.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, clipboardData }));
+  });
+  expect(await pending(page)).toBe(0);
+  await retry.click();
+  await expect.poll(async () => (await saved(page)).captureAll).toBe(false);
+  await expect(retry).toHaveCount(0);
+  expect((await saved(page)).clips).toEqual([]);
+  expect(await page.evaluate(() => localStorage.getItem('folio_clip_paused/captureAll'))).toBe(null);
+  expect(pageErrors).toEqual([]);
+});

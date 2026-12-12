@@ -245,7 +245,7 @@ if (isPortalWindowMode()) {
       }
       if (!prov.documentOnly && !pdfSourceAvailable(doc, prov)) return setToast(UNAVAILABLE_PDF);
       openDocInReader(doc.id, prov.documentOnly ? undefined : prov.page);
-      flashProvenanceRect(prov);
+      if (!prov.documentOnly) flashProvenanceRect({ ...prov, docId: doc.id }, state.activeLibraryId);
     },
     onToast: setToast,
   });
