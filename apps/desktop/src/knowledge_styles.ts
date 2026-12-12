@@ -89,7 +89,7 @@ export function ensureKnowledgeSuiteStyles(): void {
       background: var(--q-light, #f8f2de);
       border-bottom: 1px solid color-mix(in srgb, var(--q-veryverydark, #2a2420) 28%, transparent);
     }
-    .fks-suite-tabs {
+    .fks-suite-tabs, .fks-view-options {
       display: flex;
       align-items: center;
       gap: 6px;
@@ -297,6 +297,11 @@ export function ensureKnowledgeSuiteStyles(): void {
     }
     .fks-note-item {
       display: flex;
+      width: 100%;
+      min-height: 26px;
+      background: transparent;
+      text-align: start;
+      font-family: inherit;
       align-items: center;
       justify-content: space-between;
       gap: 4px;

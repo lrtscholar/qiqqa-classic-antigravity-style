@@ -5,6 +5,7 @@ import { buildObsidianNoteFromTemplate } from './knowledge_markdown';
 import { pickAndImportMarkdown, selectVaultView } from './knowledge_obsidian_wiring';
 import type { KnowledgeSuiteCtx, VaultNote } from './knowledge_types';
 import { html, setHtml } from './html_util';
+import { icon } from './icons';
 import { newId } from './new_id';
 
 export function blankVaultNote(title: string, folder: string): VaultNote {
@@ -53,11 +54,11 @@ export function renderObsidianEmptyVault(
               ${ctx.docs.map((d) => html`<option value="${d.id}">${d.citekey ? `@${d.citekey} — ` : ''}${d.title.slice(0, 60)}</option>`)}
             </select>
           </label>`}
-          <button class="fks-btn" id="obs-empty-import">⬆ Import Markdown or vault bundle</button>
+          <button class="fks-btn" id="obs-empty-import">${icon('import', 14)} Import Markdown or vault bundle</button>
         </div>
         <div class="fks-empty-actions">
-          <button class="fks-btn fks-btn-xs" data-obs-mode="canvas">🎨 Open canvas</button>
-          <button class="fks-btn fks-btn-xs" data-obs-mode="graph">🕸️ Open graph</button>
+          <button class="fks-btn fks-btn-xs" data-obs-mode="canvas">${icon('palette', 14)} Open canvas</button>
+          <button class="fks-btn fks-btn-xs" data-obs-mode="graph">${icon('brainstorm', 14)} Open graph</button>
         </div>
       </div>
     </section>`

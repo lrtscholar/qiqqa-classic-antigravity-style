@@ -31,6 +31,8 @@ test('the desktop CSP allows the app, the reader, local OCR and runtime styleshe
   // Suites that build their CSS in code mount it as adopted stylesheets.
   await runPaletteAction(page, 'Obsidian');
   await expect(page.locator('.fks-root').first()).toHaveCSS('display', 'flex');
+  await runPaletteAction(page, 'Writer Pro');
+  await expect(page.locator('.aos-root').first()).toHaveCSS('display', 'flex');
   await runPaletteAction(page, 'CPU Semantic');
   await expect(page.locator('.cai-root').first()).toHaveCSS('display', 'flex');
   await runPaletteAction(page, '3D Paper Shelf');

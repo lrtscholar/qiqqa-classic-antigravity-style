@@ -33,6 +33,7 @@ import {
   withKnowledgeWrite,
 } from './knowledge_state';
 import { html, setHtml } from './html_util';
+import { icon } from './icons';
 import { bindKnowledgeBackup } from './knowledge_backup';
 import { ensureKnowledgeSuiteStyles } from './knowledge_styles';
 import type { KnowledgeSubSuite, KnowledgeSuiteCtx, PersistedKnowledgeSuitesState } from './knowledge_types';
@@ -415,22 +416,24 @@ export function renderKnowledgeProductivitySuiteTab(
 
   const metrics = getKnowledgeSuiteSummaryMetrics();
 
-  container.innerHTML = `
+  setHtml(container, html`
     <div class="fks-root">
-      <!-- Unified Cross-Suite Header & Quick Capture Bar -->
       <header class="fks-topbar">
-        <div class="fks-suite-tabs">
-          <button class="fks-suite-tab ${state.activeSubSuite === 'obsidian' ? 'is-active' : ''}" data-fks-suite="obsidian">
-            <span>🔮 Obsidian Vault &amp; Dataview</span>
+        <div class="fks-suite-tabs" role="group" aria-label="Knowledge tools">
+          <button class="fks-suite-tab ${state.activeSubSuite === 'obsidian' ? 'is-active' : ''}" data-fks-suite="obsidian"
+              aria-pressed="${String(state.activeSubSuite === 'obsidian')}" title="Obsidian-compatible vault and Dataview">
+            ${icon('notes')} <span>Markdown notes</span>
             <span class="fks-badge">${metrics.noteCount} notes · ${metrics.wikiLinkCount} links</span>
           </button>
-          <button class="fks-suite-tab ${state.activeSubSuite === 'notion' ? 'is-active' : ''}" data-fks-suite="notion">
-            <span>🗂️ Notion / AFFiNE Databases</span>
+          <button class="fks-suite-tab ${state.activeSubSuite === 'notion' ? 'is-active' : ''}" data-fks-suite="notion"
+              aria-pressed="${String(state.activeSubSuite === 'notion')}" title="Notion-style research databases">
+            ${icon('matrix')} <span>Databases</span>
             <span class="fks-badge">${state.notion.databases.length} DBs · ${metrics.dbRowCount} rows</span>
           </button>
-          <button class="fks-suite-tab ${state.activeSubSuite === 'anki' ? 'is-active' : ''}" data-fks-suite="anki">
-            <span>🧠 Anki &amp; FSRS-6 Studio</span>
-            <span class="fks-badge ${metrics.dueAnkiCount > 0 ? 'fks-badge-warn' : 'fks-badge-ok'}">${metrics.dueAnkiCount} due · 🔥${metrics.streakDays}d</span>
+          <button class="fks-suite-tab ${state.activeSubSuite === 'anki' ? 'is-active' : ''}" data-fks-suite="anki"
+              aria-pressed="${String(state.activeSubSuite === 'anki')}" title="Anki decks and FSRS-6 review">
+            ${icon('cards')} <span>Anki study</span>
+            <span class="fks-badge ${metrics.dueAnkiCount > 0 ? 'fks-badge-warn' : 'fks-badge-ok'}">${metrics.dueAnkiCount} due · ${metrics.streakDays}d streak</span>
           </button>
         </div>
 
@@ -442,9 +445,9 @@ export function renderKnowledgeProductivitySuiteTab(
             <option value="anki_card">→ Anki Card</option>
           </select>
           <button class="fks-btn fks-btn-primary" id="fks-quick-submit">Capture ⏎</button>
-          <button class="fks-btn fks-btn-xs" id="fks-open-catalog" title="Inspect All Implemented Suite Features">✨ Feature guide</button>
-          <button class="fks-btn fks-btn-xs" id="fks-backup-export" title="Export Complete Vault + DBs + FSRS Snapshot">⬇ Backup</button>
-          <button class="fks-btn fks-btn-xs" id="fks-backup-restore" title="Restore Complete Vault + DBs + FSRS Snapshot">⬆ Restore</button>
+          <button class="fks-btn fks-btn-xs" id="fks-open-catalog" title="Explore Knowledge tools">${icon('help', 14)} Feature guide</button>
+          <button class="fks-btn fks-btn-xs" id="fks-backup-export" title="Export notes, databases and study decks">${icon('export', 14)} Backup</button>
+          <button class="fks-btn fks-btn-xs" id="fks-backup-restore" title="Restore notes, databases and study decks">${icon('import', 14)} Restore</button>
           <button class="fks-btn fks-btn-xs" id="fks-backup-recover" hidden>Before last restore</button>
         </div>
       </header>
@@ -459,7 +462,7 @@ export function renderKnowledgeProductivitySuiteTab(
         These are Folio Studio's own tools, compatible with Obsidian Markdown, Notion-style databases and Anki decks, and are not affiliated with or endorsed by Obsidian, Notion, AFFiNE or Anki.
       </footer>
     </div>
-  `;
+  `);
 
   // Wire Topbar Suite Tabs & Quick Capture
   container.querySelectorAll<HTMLElement>('[data-fks-suite]').forEach((tab) => {
@@ -467,7 +470,9 @@ export function renderKnowledgeProductivitySuiteTab(
       const nextSuite = tab.dataset.fksSuite as KnowledgeSubSuite;
       state.activeSubSuite = nextSuite;
       if (!await persistSuiteView(state)) return;
+      const refocus = document.activeElement === tab;
       rerender();
+      if (refocus) container.querySelector<HTMLButtonElement>('.fks-suite-tab.is-active')?.focus();
     });
   });
 

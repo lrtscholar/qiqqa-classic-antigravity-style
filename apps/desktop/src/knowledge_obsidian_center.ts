@@ -9,6 +9,7 @@ import type { KnowledgeSuiteCtx, ObsidianVaultState, VaultNote } from './knowled
 import { escapeHtml } from './knowledge_util';
 import { renderNotePropsGridHtml } from './knowledge_note_props';
 import { html } from './html_util';
+import { icon } from './icons';
 import { inNoteLibrary, notePaperIndex } from './note_sources';
 import { canvasClipPaper } from './knowledge_canvas_drop';
 
@@ -63,7 +64,7 @@ export function renderObsidianCenterHtml({
     centerHtml = `<div class="is-806bb34">
       <div class="fks-subbar">
         <div class="is-c87525a">
-          <strong>🕸️ Knowledge Force Graph</strong>
+          <strong>${icon('brainstorm', 15)} Knowledge graph</strong>
           <select class="fks-select" id="obs-graph-hops">
             <option value="all" ${obs.graphHops === 'all' ? 'selected' : ''}>Global Vault Graph</option>
             <option value="1" ${obs.graphHops === '1' ? 'selected' : ''}>Local 1-Hop Neighborhood</option>
@@ -172,7 +173,7 @@ export function renderObsidianCenterHtml({
             <span class="is-fb7680b">${escapeHtml(hdrTitle)}</span>
             <span class="is-db72d27">
               ${openDocId ? html`<button aria-label="Open the source paper" class="fks-btn fks-btn-xs" data-fks-open-doc="${openDocId}" title="Open the source paper">↗</button>` : ''}
-              <button aria-label="Cycle Card Color" class="fks-btn fks-btn-xs" data-cnode-color="${escapeHtml(cn.id)}" title="Cycle Card Color">🎨</button>
+              <button aria-label="Cycle Card Color" class="fks-btn fks-btn-xs" data-cnode-color="${escapeHtml(cn.id)}" title="Cycle Card Color">${icon('palette', 14)}</button>
               <button aria-label="Draw Labeled Arrow From This Card" class="fks-btn fks-btn-xs" data-cnode-connect="${escapeHtml(cn.id)}" title="Draw Labeled Arrow From This Card">→</button>
               <button aria-label="Remove Card" class="fks-btn fks-btn-xs" data-cnode-del="${escapeHtml(cn.id)}" title="Remove Card">×</button>
             </span>
@@ -186,7 +187,7 @@ export function renderObsidianCenterHtml({
     centerHtml = `<div class="is-806bb34">
       <div class="fks-subbar">
         <div class="is-a720e0b">
-          <strong>🎨 JSONCanvas 1.0</strong>
+          <strong>${icon('palette', 15)} JSON Canvas</strong>
           <select class="fks-select" id="obs-canvas-select">
             ${obs.canvases.map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === activeBoard.id ? 'selected' : ''}>${escapeHtml(c.title)}</option>`).join('')}
           </select>
@@ -235,7 +236,7 @@ export function renderObsidianCenterHtml({
     const previewHtml = renderObsidianMarkdownToHtml(activeNote.body, obs.notes, ctx.docs, 0,
       activeNote.citationLibraryId, { libraryId: ctx.libraryId, note: activeNote, index: papers });
 
-    centerHtml = `<div class="is-806bb34">
+    centerHtml = `<div class="is-806bb34 fks-manuscript">
       <!-- Frontmatter Property Bar -->
       <div class="fks-fm-box">
         <input class="is-af75ccf fks-input" id="obs-note-title" value="${escapeHtml(activeNote.title)}" title="Note Title" />
@@ -249,9 +250,9 @@ export function renderObsidianCenterHtml({
           <option value="literature" ${activeNote.frontmatter.status === 'literature' ? 'selected' : ''}>📖 Literature</option>
           <option value="log" ${activeNote.frontmatter.status === 'log' ? 'selected' : ''}>🗓️ Lab Log</option>
         </select>
-        <button class="fks-btn fks-btn-xs" id="obs-note-pin" title="Pin / Unpin Note">${activeNote.pinned ? '📌 Pinned' : '📍 Pin'}</button>
+        ${html`<button class="fks-btn fks-btn-xs" id="obs-note-pin" aria-pressed="${String(!!activeNote.pinned)}" title="Pin or unpin note">${icon('bookmark', 14)} ${activeNote.pinned ? 'Pinned' : 'Pin'}</button>`}
         <button class="fks-btn fks-btn-xs" id="obs-toggle-yaml" title="Toggle Raw YAML Frontmatter">${obs.showRawYaml ? 'Structured Props' : 'YAML ---'}</button>
-        <button aria-label="Delete Active Note" class="fks-btn fks-btn-xs" id="obs-delete-note" title="Delete Active Note">🗑️</button>
+        <button aria-label="Delete Active Note" class="fks-btn fks-btn-xs" id="obs-delete-note" title="Delete Active Note">${icon('trash', 14)}</button>
       </div>
       <div class="is-2f78684 fks-fm-box">
         <span class="is-d4dc73e">Tags:</span>
@@ -279,7 +280,7 @@ export function renderObsidianCenterHtml({
       </details>` : ''}
 
       <!-- Formatting & Slash Toolbar -->
-      <div class="is-b121b66 fks-subbar">
+      <div class="is-b121b66 fks-subbar fks-format">
         <div class="is-6a485a1">
           <button class="fks-btn fks-btn-xs" data-obs-fmt="bold" title="Bold"><b>B</b></button>
           <button class="fks-btn fks-btn-xs" data-obs-fmt="italic" title="Italic"><i>I</i></button>
@@ -292,7 +293,7 @@ export function renderObsidianCenterHtml({
           <button class="fks-btn fks-btn-xs" data-obs-fmt="callout-claim" title="Insert Claim Callout">[!claim]</button>
           <button class="fks-btn fks-btn-xs" data-obs-fmt="callout-evidence" title="Insert Evidence Callout">[!evidence]</button>
           <button class="fks-btn fks-btn-xs" data-obs-fmt="math" aria-label="Insert math block" title="Insert KaTeX Block">$$∑</button>
-          <button class="fks-btn fks-btn-xs" data-obs-fmt="dataview" title="Insert Live Dataview Query">📊 Dataview</button>
+          <button class="fks-btn fks-btn-xs" data-obs-fmt="dataview" title="Insert Live Dataview Query">${icon('chart', 14)} Dataview</button>
           <button class="fks-btn fks-btn-xs" id="obs-slash-btn" title="Open / Slash Command Menu">/ Slash</button>
         </div>
         <div class="is-c8a2088">
