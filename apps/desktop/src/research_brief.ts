@@ -480,6 +480,9 @@ export function mountBrief(host: HTMLElement, studio: Studio, start?: 'export' |
     button.click();
   } else {
     renderReview();
-    if (start === 'decision') editBrief(studio, 'context', 'decision');
+    if (start === 'decision') {
+      body.querySelector<HTMLButtonElement>('[data-edit-brief]')?.focus({ preventScroll: true });
+      editBrief(studio, 'context', 'decision');
+    }
   }
 }

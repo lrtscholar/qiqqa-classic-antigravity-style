@@ -3,8 +3,7 @@ import { icon } from './icons';
 import { reviewProject, type ProjectReview } from './research_brief_core';
 import { openClaimMap } from './research_evidence';
 import { GOALS, projectSteps, type GuideDestination, type GuideGoal } from './research_guide_core';
-import { activeProject, researchLibrary } from './research_project';
-import { clipText, plural, themeStudioModal, type Studio } from './research_shared';
+import { canFollowStep, clipText, plural, themeStudioModal, type Studio } from './research_shared';
 import { openStudioModal } from './ui_modal';
 
 // Remember the last explicit choice in this window alone. Opening the guide
@@ -13,12 +12,7 @@ let previous: { library: string; project: string; goal: GuideGoal } | undefined;
 
 function follow(studio: Studio, view: ProjectReview, to: GuideDestination) {
   const { options, paperDocs } = studio;
-  const live = activeProject(researchLibrary(options.libraryId));
-  if (!options.isCurrent() || live.id !== view.project.id || live.updatedAt !== view.project.updatedAt) {
-    options.onToast('The project or library changed. Reopen the guide to see the latest steps.');
-    if (options.isCurrent()) studio.refresh('[data-guide]');
-    return;
-  }
+  if (!canFollowStep(studio, view.project, '[data-guide]')) return;
   switch (to) {
     case 'question': return studio.editProject();
     case 'library': return options.onTool('library');
@@ -34,7 +28,7 @@ function follow(studio: Studio, view: ProjectReview, to: GuideDestination) {
     case 'missing':
     case 'decision':
     case 'export': return studio.navigate('brief', undefined, to);
-    case 'papers':
+    case 'papers': return studio.navigate(to, undefined, 'choose');
     case 'ideas':
     case 'writing':
     case 'practice': return studio.navigate(to);
@@ -44,6 +38,7 @@ function follow(studio: Studio, view: ProjectReview, to: GuideDestination) {
 export function openProjectGuide(studio: Studio) {
   if (document.getElementById('rs-guide')) return;
   const { project, options } = studio;
+  if (!canFollowStep(studio, project, '[data-guide]')) return;
   const view = reviewProject(project, options.docs);
   const goal = previous?.library === options.libraryId && previous.project === project.id ? previous.goal : 'read';
   const guide = openStudioModal({

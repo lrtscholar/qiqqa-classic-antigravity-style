@@ -77,13 +77,16 @@ export function projectSteps(view: ProjectReview, goal: GuideGoal): GuideStep[] 
   const ideas = project.ideas.length ? plan : jot;
   const evidence = entries ? verify : hasPapers ? note : undefined;
   const comparison = rows.length && !unassigned.length ? contrast : organize;
+  // Writing, decisions and recall already end in Brief review. If every
+  // source has been checked, describe that follow-up at the same stop.
+  const beforeReview = evidence?.to === 'review' ? undefined : evidence ?? choose;
   const steps: Record<GuideGoal, (GuideStep | undefined)[]> = {
     read: [question, choose, hasPapers ? inspect : undefined, hasPapers ? note : undefined],
     compare: [!hasPapers && !entries ? question : undefined, gather, evidence, entries ? organize : undefined, rows.length && unassigned.length ? contrast : undefined],
     idea: [hasPapers ? topics : question, entries ? comparison : choose, ideas, project.ideas.length ? jot : plan],
-    write: [project.question.trim() ? undefined : question, evidence ?? choose, draft, review],
-    decide: [decide, evidence ?? choose, entries ? comparison : undefined, review, pack],
-    recall: [gather, evidence, entries ? practice : undefined, review],
+    write: [project.question.trim() ? undefined : question, beforeReview, draft, review],
+    decide: [decide, beforeReview, entries ? comparison : undefined, review, pack],
+    recall: [gather, evidence?.to === 'review' ? undefined : evidence, entries ? practice : undefined, review],
   };
   return steps[goal].filter((step): step is GuideStep => !!step);
 }

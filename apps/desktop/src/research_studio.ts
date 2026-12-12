@@ -287,7 +287,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
       case 'papers':
         mountResearchPapers(body, {
           libraryId: options.libraryId, projectId: key, docs: options.docs, getExtra: options.getExtra,
-          paperIds: [...project.paperIds], question: project.question, initialDocId: docId,
+          paperIds: [...project.paperIds], question: project.question, initialDocId: docId, choosePaper: start === 'choose',
           onOpen: options.onOpen, onCapture: studio.capture, onToast: options.onToast,
           onCompareMatrix: () => options.onTool('matrix'), onOpenLibrary: () => options.onTool('library'),
           onTogglePaper: async (id, include) => byId.has(id) && studio.save({
@@ -321,7 +321,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
     if (focusOnOpen) {
       focusOnOpen = false;
       showFocusPanel(body);
-    } else if (focus) active.focus({ preventScroll: true });
+    } else if (focus && start !== 'decision') active.focus({ preventScroll: true });
     return studio;
   };
   const current = render(options.initialDocId);
