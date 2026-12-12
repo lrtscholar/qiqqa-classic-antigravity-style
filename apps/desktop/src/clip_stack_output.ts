@@ -44,7 +44,12 @@ export function canPasteInNote(
   // Re-render without the verified keys. This removes only generated tags
   // and fallback author labels. Grouping still uses the verified document
   // IDs. Identical tokens inside the passage, notes or title remain visible.
-  const literal = formatClips(clips.map((clip) => ({ ...clip, citekey: '' })), format);
+  const table = format === 'tsv' || format === 'mdtable';
+  const literal = formatClips(clips.map((clip) => ({
+    ...clip, citekey: '',
+    // Avoid introducing a previously hidden title as the table label.
+    title: table && clip.citekey ? '' : clip.title,
+  })), format);
   return !reference.test(literal);
 }
 
