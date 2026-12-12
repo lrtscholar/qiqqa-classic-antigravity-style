@@ -57,6 +57,8 @@ export interface LibraryFilterState {
   hideMissingBibBanner: boolean;
   expandedLookInsideIds: string[];
   checkedDocIds: string[];
+  /** Prevent prior Classic checks following reused IDs into another library. */
+  checkedLibraryId?: string;
   /** Transient, distinct from Classic's independent checkboxes. */
   treeSelection?: TreeSelection;
   /** The visible Classic row can differ from the last paper opened elsewhere. */

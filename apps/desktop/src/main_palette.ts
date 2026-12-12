@@ -1,6 +1,7 @@
 // Command palette (Ctrl+K) actions for the app shell, including the v1.1 tools and saved layouts.
 import { lookupDetailsForIncompleteRecords, openReferenceLookup } from './main_metadata_lookup';
-import { getSelectedDoc, setToast, state } from './app_state';
+import { setToast, state } from './app_state';
+import { requirePaper, runReaderCommand } from './main_paper_selection';
 import { shell } from './app_shell';
 import { openResearchStudio } from './main_research';
 import type { PaletteActionItem } from './command_palette';
@@ -408,14 +409,7 @@ export function buildPaletteActions(): PaletteActionItem[] {
       keywords: 'fit full width zoom expand page w',
       shortcut: 'W',
       iconName: 'zoom_in',
-      onExecute: () => {
-        const btn = document.getElementById('pr-btn-fit-width') as HTMLButtonElement | null;
-        if (btn) btn.click();
-        else {
-          for (const rs of Object.values(state.readerStateByTab)) rs.fitMode = 'width';
-          shell.openDocInReader(state.selectedDocId || state.docs[0]?.id || '');
-        }
-      },
+      onExecute: () => runReaderCommand('fit-width'),
     },
     {
       id: 'reader:fit-page',
@@ -425,14 +419,7 @@ export function buildPaletteActions(): PaletteActionItem[] {
       keywords: 'fit whole page height zoom f',
       shortcut: 'F',
       iconName: 'zoom_out',
-      onExecute: () => {
-        const btn = document.getElementById('pr-btn-fit-page') as HTMLButtonElement | null;
-        if (btn) btn.click();
-        else {
-          for (const rs of Object.values(state.readerStateByTab)) rs.fitMode = 'page';
-          shell.openDocInReader(state.selectedDocId || state.docs[0]?.id || '');
-        }
-      },
+      onExecute: () => runReaderCommand('fit-page'),
     },
     {
       id: 'reader:run-ocr',
@@ -441,21 +428,7 @@ export function buildPaletteActions(): PaletteActionItem[] {
       subtitle: 'Extracts word bounding boxes locally via Windows Native OCR or WASM Tesseract',
       keywords: 'ocr scanned pdf recognize text highlightable',
       iconName: 'search',
-      onExecute: () => {
-        const bannerBtn = document.getElementById('pr-banner-ocr-page') as HTMLButtonElement | null;
-        const tbBtn = document.getElementById('pr-btn-ocr') as HTMLButtonElement | null;
-        if (bannerBtn) bannerBtn.click();
-        else if (tbBtn) tbBtn.click();
-        else {
-          shell.openDocInReader(state.selectedDocId || state.docs[0]?.id || '');
-          setTimeout(() => {
-            const b =
-              (document.getElementById('pr-banner-ocr-page') as HTMLButtonElement | null) ||
-              (document.getElementById('pr-btn-ocr') as HTMLButtonElement | null);
-            b?.click();
-          }, 400);
-        }
-      },
+      onExecute: () => runReaderCommand('ocr'),
     },
     {
       id: 'split:unsplit',
@@ -475,7 +448,7 @@ export function buildPaletteActions(): PaletteActionItem[] {
       keywords: 'split references dual view side by side',
       iconName: 'split',
       onExecute: () => {
-        const doc = getSelectedDoc() ?? state.docs[0];
+        const doc = requirePaper();
         if (doc) void shell.handleOpenDocRefsSplit(doc.id);
       },
     },
@@ -679,9 +652,8 @@ function buildV11PaletteActions(): PaletteActionItem[] {
       keywords: 'find metadata enrich doi crossref openalex bibtex details lookup',
       iconName: 'globe',
       onExecute: () => {
-        const doc = getSelectedDoc();
+        const doc = requirePaper();
         if (doc) openReferenceLookup(doc);
-        else setToast('Select a record in the Library first.');
       },
     },
     {

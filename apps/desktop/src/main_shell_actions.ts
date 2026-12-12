@@ -15,6 +15,7 @@ import { shell } from './app_shell';
 import type { ParsedBibRecord } from './bib_formats';
 import { describeImport, importParsedRecords } from './library_import';
 import { buildPaletteActions } from './main_palette';
+import { requirePaper } from './main_paper_selection';
 import { refreshRustCslBibliography } from './main_publish_view';
 import { refreshReviewTabFromRust } from './main_study_views';
 import type { DockLocation, DockTabKind } from './qiqqa_dock_layout';
@@ -460,6 +461,9 @@ export function unsplitAllPanesNow(silentToast = false) {
 }
 
 export function applyWorkspacePresetNow(preset: WorkspacePresetId) {
+  const needsReader = preset === 'zen_reading' || preset === 'drafting_split';
+  const paper = needsReader ? requirePaper() : undefined;
+  if (needsReader && !paper) return;
   state.appearance = loadAppearanceSettings();
   state.appearance.activePreset = preset;
   const layouts = getSidebarLayouts();
@@ -481,7 +485,7 @@ export function applyWorkspacePresetNow(preset: WorkspacePresetId) {
     saveSidebarLayouts();
     saveAppearanceSettings(state.appearance);
     unsplitAllPanesNow(true);
-    openDocInReader(state.selectedDocId || state.docs[0]?.id || '', undefined, 'top-left');
+    if (paper) openDocInReader(paper.id, undefined, 'top-left');
     setToast('Applied Workspace Preset 2: Deep Reading Zen (Full Width + Focus Ruler)');
   } else if (preset === 'synthesis_matrix') {
     saveAppearanceSettings(state.appearance);
@@ -490,9 +494,7 @@ export function applyWorkspacePresetNow(preset: WorkspacePresetId) {
     setToast('Applied Workspace Preset 3: Synthesis Studio (Library + Literature Matrix Split)');
   } else if (preset === 'drafting_split') {
     saveAppearanceSettings(state.appearance);
-    if (state.docs[0]) {
-      openDocInReader(state.selectedDocId || state.docs[0].id, undefined, 'top-left');
-    }
+    if (paper) openDocInReader(paper.id, undefined, 'top-left');
     openToolMdiTab('word', 'Word (.docx)', 'word', 'top-right');
     setToast('Applied Workspace Preset 4: Manuscript Split (PDF Reader + Word .docx)');
   }

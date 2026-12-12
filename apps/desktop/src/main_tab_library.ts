@@ -21,6 +21,7 @@ import { itemOf } from './csl_item';
 import { proxiedUrl } from './connector_proxies';
 import { openExternal } from './open_external';
 import { fullTextResultFor } from './fulltext_search';
+import { runReaderCommand } from './main_paper_selection';
 
 /** Library lookup: opens the item at the library's OpenURL resolver (through the learned proxy if asked). */
 function libraryLookupNow(doc: Parameters<typeof itemOf>[0]): void {
@@ -241,15 +242,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
         const uri = `qiqqa://library/${state.activeLibraryId}/doc/${doc.id}`;
         void copyTextReporting(uri, `Copied ${uri}`, setToast);
       },
-      onReindexOcr: (doc) => {
-        shell.openDocInReader(doc.id);
-        setTimeout(() => {
-          const btn =
-            (document.getElementById('pr-banner-ocr-page') as HTMLButtonElement | null) ||
-            (document.getElementById('pr-btn-ocr') as HTMLButtonElement | null);
-          btn?.click();
-        }, 400);
-      },
+      onReindexOcr: (doc) => runReaderCommand('ocr', { doc, libraryId, fromCatalog: true }),
       onCreateFsrsCard: (doc) => {
         void shell.createFlashcardFromExcerpt(
           doc,
