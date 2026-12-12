@@ -2,7 +2,7 @@
 
 The Papers view uses the active library supplied by Research Studio. It adds no network requests,
 models, storage keys or background work. The host handles project writes, the evidence editor,
-Reader, Focus and the full synthesis matrix. The first review requested fixes. Independent re-review is pending.
+Reader, Focus and the full synthesis matrix. Two review rounds requested fixes. Independent re-review is pending.
 
 | Workflow | Implementation | Checks |
 | --- | --- | --- |
@@ -55,3 +55,33 @@ matrix suites. The 15 Papers tests include separate model and saved-text capture
 unpaged notes and both EPUB types. The new Playwright spec passed 30 cases across all ten personas
 against the production bundle in Chrome on port 45891. The lane’s browser tests do not exercise native
 library hydration or cold EPUB loading.
+
+## Round 2 browser catalog fix
+
+The second review found that a tab could overwrite another tab’s tag when saving an unrelated import.
+Finding 2 is addressed in `browser_library.ts` and `browser_library_store.ts` on top of `2f4a6fe`.
+The native bundle viewer in finding 1 belongs to the integration branch.
+
+- The browser records the version of each user paper actually read or saved. It snapshots only changed
+  records for a write. Loading PDF bytes alone leaves the metadata clean. A later edit remains pending
+  when an earlier write completes.
+- A notification refreshes unchanged local records and keeps local drafts. A notification with no
+  changes preserves the active catalog and its controls. An open Papers search and a pending tag keep
+  their text and selection when the view needs to redraw.
+- IndexedDB checks the prior version of each changed or deleted record in the same transaction as its
+  write. A concurrent edit to the same paper aborts that transaction and warns the user to copy the
+  unsaved edits before reloading. There is no automatic conflict resolution for competing edits.
+- Permanent deletion markers still take precedence, including when a stale tab imports another paper.
+  A partial read cannot by itself mark a damaged paper deleted.
+
+`tests/unit/browser_library_tabs.test.ts` covers pending imports, edits during a save, clean and dirty
+refreshes, cached PDF identity, partial reads, pending deletions and trash transitions.
+`e2e/browser_library_tabs.spec.ts` uses synthetic references in two tabs sharing the same browser
+storage. It checks search, project membership and persistence after reload, observes exactly which
+rows an import writes with broadcasts disabled, and verifies both a same-paper conflict and a draft
+tag that remains editable during a refresh.
+
+TypeScript and the production Vite build passed. All 73 targeted unit and guardrail checks passed.
+The four new Playwright tests passed in all ten personas on port 45891 (40 cases). Five existing
+Mateo checks also passed for PDF persistence across reloads, failed imports, trash and restore,
+permanent deletion and cleanup retries, and cross-tab collection recovery.

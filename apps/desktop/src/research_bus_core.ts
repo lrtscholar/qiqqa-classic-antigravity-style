@@ -7,6 +7,11 @@
 // Synthesis Matrix, Citation Galaxy and Writer Pro bibliographies, each carrying provenance back
 // to the exact PDF page and bounding box.
 
+import { asRecord } from './local_store';
+import type { WordDocumentModelDto } from './bridge';
+import { officeLibraryKey } from './studio_vault_core';
+import { WRITER_KEY, writingInlineParts, writingLines } from './writing_citations';
+
 export interface ProvenanceRect {
   x: number;
   y: number;
@@ -199,74 +204,160 @@ export function parseProvenanceUrl(url: string): Provenance | null {
 }
 
 // ---------------------------------------------------------------------------
-// Citekey rename propagation across every suite payload
+// Citation edits require both library ownership and a known editable field.
 // ---------------------------------------------------------------------------
 
-const CITEKEY_RE = /^[A-Za-z0-9_:.\-]+$/;
-
-function escapeRe(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-/**
- * Rewrites citekey references in Markdown/LaTeX/Typst/JSON text: `@old`, `[[@old]]`, `[@old; …]`,
- * `\cite{a,old}` / `\citep{old}` and JSON `"citekey":"old"` fields. Word boundaries prevent
- * `@smith2020` from touching `@smith2020b`.
- */
+/** Parse the author's Markdown before editing. A serialized store is never input
+ * to this function. Preserve literal passages, destinations, examples and code. */
 export function rewriteCitekeyInText(text: string, from: string, to: string): { text: string; count: number } {
-  if (!from || !to || from === to || !CITEKEY_RE.test(from) || !CITEKEY_RE.test(to)) return { text, count: 0 };
+  if (!WRITER_KEY.test(from) || !WRITER_KEY.test(to) || from === to) return { text, count: 0 };
+  const key = from.toLowerCase();
+  let out = '';
+  let cursor = 0;
   let count = 0;
-  const f = escapeRe(from);
-  let out = text.replace(new RegExp(`@${f}(?![A-Za-z0-9_:\\-]|\\.[A-Za-z0-9])`, 'g'), () => {
+  function change(start: number, end: number) {
+    if (text.slice(start, end) === to) return;
+    out += text.slice(cursor, start) + to;
+    cursor = end;
     count++;
-    return `@${to}`;
-  });
-  out = out.replace(/\\(cite[a-zA-Z]*|parencite|textcite|autocite)(\[[^\]]*\])*\{([^}]*)\}/g, (all, cmd: string, opts: string | undefined, keys: string) => {
-    const parts = keys.split(',');
-    let changed = false;
-    const next = parts.map((k) => {
-      if (k.trim() === from) {
-        changed = true;
-        count++;
-        return k.replace(from, to);
+  }
+  for (const { raw, start, code } of writingLines(text)) {
+    if (code || /^\s*>/.test(raw) || !(raw.includes('@') || raw.includes('\\'))) continue;
+    for (const part of writingInlineParts(raw, start)) {
+      if (part.kind === 'citation') {
+        for (const token of part.citations ?? []) {
+          if (token.supported && token.key.toLowerCase() === key) change(token.start + 1, token.end);
+        }
+      } else if (part.kind === 'text' && part.text.includes('\\')) {
+        // Allow explicit LaTeX citation commands in manuscripts, never an
+        // arbitrary JSON string, command argument, e-mail or linked filename.
+        for (const m of part.text.matchAll(/\\(?:cite[a-zA-Z]*|parencite|textcite|autocite)(?:\[[^\]]*\])*\{([^{}]+)\}/g)) {
+          // Optional arguments may contain their own braces.
+          const offset = part.start + m.index! + m[0].length - m[1].length - 1;
+          for (const item of m[1].matchAll(/[^,]+/g)) {
+            if (item[0].trim().toLowerCase() !== key) continue;
+            const at = offset + item.index! + item[0].search(/\S/);
+            change(at, at + from.length);
+          }
+        }
       }
-      return k;
-    });
-    return changed ? `\\${cmd}${opts ?? ''}{${next.join(',')}}` : all;
-  });
-  out = out.replace(new RegExp(`("citekey"\\s*:\\s*")${f}(")`, 'g'), (_m, a: string, b: string) => {
-    count++;
-    return `${a}${to}${b}`;
-  });
-  return { text: out, count };
+    }
+  }
+  return { text: out + text.slice(cursor), count };
 }
 
-/** Applies a citekey rename to every JSON/text payload; returns only the changed entries. */
+/** Edit only authored prose, never a Word quotation block or data table. */
+export function renameWordCitations(document: WordDocumentModelDto, from: string, to: string): number {
+  let count = 0;
+  for (const block of document.blocks) {
+    if (block.kind === 'table' || block.kind === 'quote') continue;
+    const result = rewriteCitekeyInText(block.text, from, to);
+    block.text = result.text;
+    count += result.count;
+  }
+  return count;
+}
+
+const NOTES = 'folio_knowledge_suites_v1';
+
+export function citationStores(libraryId: string) {
+  // The browser catalog suffix is used only for named browser libraries.
+  // Native UUIDs share the base matrix. The cell itself must prove ownership.
+  const browser = /^(?:lib|bundle|intranet)-[a-z0-9-]{1,45}$/.test(libraryId);
+  const matrix = 'folio_synthesis_matrix_v7' + (browser ? ':' + libraryId : '');
+  return { office: officeLibraryKey(libraryId), notes: NOTES, matrix };
+}
+
+/** Only private, library-owned writing and verified source metadata follow a
+ * rename. Never substitute into serialized snapshots or unowned vault notes. */
+export function renameSuiteCitations(
+  record: Record<string, unknown>,
+  storageKey: string,
+  libraryId: string,
+  change: { from: string; to: string; docId?: string },
+): number {
+  const { from, to, docId } = change;
+  if (!WRITER_KEY.test(from) || !WRITER_KEY.test(to) || from === to) return 0;
+  const stores = citationStores(libraryId);
+  let count = 0;
+  function edit(text: string) {
+    const result = rewriteCitekeyInText(text, from, to);
+    count += result.count;
+    return result.text;
+  }
+  function field(obj: Record<string, unknown> | null, name: string) {
+    if (obj && typeof obj[name] === 'string') obj[name] = edit(obj[name]);
+  }
+  if (storageKey === stores.office && record.libraryId === libraryId) {
+    const writer = asRecord(record.writer);
+    field(writer, 'bodyMarkdown');
+    field(writer, 'abstractText');
+    field(writer, 'baselineSnapshot');
+    const slides = asRecord(record.slides)?.slides;
+    if (Array.isArray(slides)) for (const item of slides) {
+      const slide = asRecord(item);
+      if (!slide) continue;
+      field(slide, 'speakerNotes');
+      for (const name of ['bullets', 'rightColBullets']) {
+        const items = slide[name];
+        if (Array.isArray(items)) slide[name] = items.map((v) => typeof v === 'string' ? edit(v) : v);
+      }
+    }
+  } else if (storageKey === stores.notes) {
+    const notes = asRecord(record.obsidian)?.notes;
+    if (Array.isArray(notes)) for (const item of notes) {
+      const note = asRecord(item);
+      if (!note || note.citationLibraryId !== libraryId) continue;
+      if (note.citationSource === 'draft') field(note, 'body');
+      if (note.citationSource !== 'literature') continue;
+      const meta = asRecord(note.frontmatter);
+      if (!meta || !docId || meta.docId !== docId || typeof meta.citekey !== 'string'
+        || meta.citekey.toLowerCase() !== from.toLowerCase()) continue;
+      const old = meta.citekey;
+      meta.citekey = to;
+      count++;
+      if (Array.isArray(meta.aliases)) meta.aliases = meta.aliases.map((s) => s === old ? to : s === '@' + old ? '@' + to : s);
+      if (typeof note.title === 'string' && note.title.startsWith('LitNote — @' + old + ': ')) {
+        note.title = note.title.replace('@' + old + ': ', '@' + to + ': ');
+      }
+      if (typeof note.body === 'string') {
+        // The source title, abstract, equations and synced highlight text are
+        // copied material. Touch just our own provenance line.
+        const marker = '> [!note] Bibliographic Provenance\n';
+        const start = note.body.indexOf(marker);
+        const end = note.body.indexOf('\n\n', start);
+        if (start >= 0 && end > start) {
+          const header = note.body.slice(start, end).replace('**Citekey**: [[@' + old + ']]', '**Citekey**: [[@' + to + ']]');
+          note.body = note.body.slice(0, start) + header + note.body.slice(end);
+        }
+      }
+    }
+  } else if (storageKey === stores.matrix) {
+    for (const row of Object.values(asRecord(record.cells) ?? {})) {
+      for (const value of Object.values(asRecord(row) ?? {})) {
+        const cell = asRecord(value);
+        if (cell?.citationLibraryId === libraryId && cell.autoExtracted === false && !cell.sourceQuote) field(cell, 'value');
+      }
+    }
+  }
+  return count;
+}
+
+/** Pure preview for imports, migrations and tests. No unrelated JSON is parsed. */
 export function rewriteCitekeyAcrossPayloads(
-  payloads: Record<string, string>,
-  from: string,
-  to: string,
-  libraryId = 'default'
+  payloads: Record<string, string>, from: string, to: string, libraryId = 'default', docId?: string
 ): { changed: Record<string, string>; total: number } {
   const changed: Record<string, string> = {};
   let total = 0;
-  for (const [k, v] of Object.entries(payloads)) {
-    // Project drafts have a typed per-library path. Recovery copies and exact
-    // source material (including original annotation text) are never rewritten.
-    if (k.includes('__unreadable_') || /^folio_(?:research_|focus_|clip_stack_|qiqqa_doc_extra_|browser_catalogs_)/.test(k)) continue;
-    const catalog = /:((?:lib|bundle|intranet)-[a-z0-9-]+)$/.exec(k)?.[1];
-    if (catalog && catalog !== libraryId) continue;
-    if (!catalog && libraryId !== 'default' && /^folio_(?:synthesis_matrix_|library_collections_|smart_collections_)/.test(k)) continue;
-    // Payloads are JSON: rewrite inside the serialized string, then verify it still parses.
-    const r = rewriteCitekeyInText(v, from, to);
-    if (r.count > 0) {
-      try {
-        JSON.parse(r.text);
-      } catch {
-        if (v.trim().startsWith('{') || v.trim().startsWith('[')) continue;
-      }
-      changed[k] = r.text;
-      total += r.count;
+  for (const key of Object.values(citationStores(libraryId))) {
+    if (!payloads[key]) continue;
+    let data: Record<string, unknown> | null;
+    try { data = asRecord(JSON.parse(payloads[key])); } catch { continue; }
+    if (!data) continue;
+    const count = renameSuiteCitations(data, key, libraryId, { from, to, docId });
+    if (count) {
+      changed[key] = JSON.stringify(data);
+      total += count;
     }
   }
   return { changed, total };

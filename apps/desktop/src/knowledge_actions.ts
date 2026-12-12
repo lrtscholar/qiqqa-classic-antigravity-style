@@ -19,18 +19,23 @@ import { conflictReason, mergeImported, noteImportHash, type ConflictReason } fr
 // REQUIRED PROGRAMMATIC EXPORTS (#4, #5, #6, #7)
 // ============================================================================
 
-/** v1.1.0: true when a literature note already exists for this paper (by docId or citekey). */
-export function hasLiteratureNoteForDoc(doc: DocRecord): boolean {
-  const citekey = (doc.citekey || '').trim().toLowerCase();
-  return loadSuiteState().obsidian.notes.some(
-    (n) => n.frontmatter.docId === doc.id || (citekey.length > 0 && (n.frontmatter.citekey || '').toLowerCase() === citekey)
-  );
+// A library can have the same document IDs and keys as another library. Older
+// notes with no recorded origin remain available for explicit editing in Notes.
+function matchesLiteratureNote(note: VaultNote, doc: DocRecord, libraryId?: string): boolean {
+  if (libraryId !== note.citationLibraryId) return false;
+  if (libraryId) return note.citationSource === 'literature' && note.frontmatter.docId === doc.id;
+  if (note.frontmatter.docId) return note.frontmatter.docId === doc.id;
+  return !!doc.citekey && note.frontmatter.citekey?.toLowerCase() === doc.citekey.toLowerCase();
+}
+
+export function hasLiteratureNoteForDoc(doc: DocRecord, libraryId?: string): boolean {
+  return loadSuiteState().obsidian.notes.some((note) => matchesLiteratureNote(note, doc, libraryId));
 }
 
 export function createOrUpdateLiteratureNoteForDoc(
   doc: DocRecord,
   highlights?: { page: number; text: string; semanticLabel?: string; comment?: string; provUrl?: string }[],
-  opts: { silent?: boolean } = {}
+  opts: { silent?: boolean; libraryId?: string } = {}
 ): { noteId: string; title: string } {
   const state = loadSuiteState();
   const citekey = (doc.citekey || doc.id.slice(0, 10)).trim();
@@ -38,11 +43,7 @@ export function createOrUpdateLiteratureNoteForDoc(
   const targetTitle = `LitNote — @${citekey}: ${shortTitle}`;
   const nowIso = new Date().toISOString();
 
-  const existing = state.obsidian.notes.find(
-    (n) =>
-      n.frontmatter.docId === doc.id ||
-      (citekey.length > 0 && n.frontmatter.citekey.toLowerCase() === citekey.toLowerCase())
-  );
+  const existing = state.obsidian.notes.find((note) => matchesLiteratureNote(note, doc, opts.libraryId));
 
   const hlLines: string[] = [];
   if (highlights && highlights.length > 0) {
@@ -122,6 +123,8 @@ ${preservedPersonal}
 
   const created: VaultNote = {
     id: uid('litnote'),
+    citationLibraryId: opts.libraryId,
+    citationSource: 'literature',
     title: targetTitle,
     folder: '10 Literature Notes',
     pinned: false,

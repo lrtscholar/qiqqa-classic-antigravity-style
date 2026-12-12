@@ -5,9 +5,10 @@ import { invokeDesktopOrThrow, isTauriRuntime } from './bridge';
 import type { DocRecord, LibraryRecord } from './bridge';
 import { shell } from './app_shell';
 import { catalogKey, catalogLibraries, changeBrowserDirectory } from './browser_catalog';
-import { openBrowserCatalog, userDocs } from './browser_library';
-import { isStoredDoc, saveStoredDocs } from './browser_library_store';
-import { asRecord, saveLocalJson } from './local_store';
+import { openBrowserCatalog } from './browser_library';
+import { saveStoredDocs } from './browser_library_store';
+import { parseBundle, shareBundle, type BundleArchive } from './bundle_archive';
+import { saveLocalJson } from './local_store';
 import { newId } from './new_id';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { consumePendingLibraryMount } from './studio_vault';
@@ -15,14 +16,15 @@ import { loadIntranetConfigs, openIntranetLibraryDialog, saveIntranetConfigs } f
 
 export function exportBundleLibraryNow() {
   const activeLib = state.libraries.find((l) => l.id === state.activeLibraryId);
-  const payload = {
-    format: 'qiqqa-bundle-v6',
-    exportedAt: new Date().toISOString(),
-    library: activeLib ?? { id: state.activeLibraryId, title: 'Bundle Library', description: '' },
-    docs: state.docs.map((d) => ({ ...d, localPdfBytes: undefined })),
-    docExtras: state.docExtras,
-    brainstorm: { nodes: state.canvasNodes, edges: state.canvasEdges },
-  };
+  if (state.nativeCatalogLoad === 'loading' || state.nativeCatalogLoad === 'error') {
+    setToast('Wait for the complete library before sharing a bundle.');
+    return;
+  }
+  const payload = shareBundle(activeLib ?? { id: state.activeLibraryId, title: 'Bundle Library' }, state.docs, state.docExtras);
+  if (!payload.docs.length) {
+    setToast('Add your own papers before sharing a bundle. Sample records stay on this device.');
+    return;
+  }
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -30,7 +32,7 @@ export function exportBundleLibraryNow() {
   a.download = `${(activeLib?.title || 'qiqqa-library').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.qiqqa-bundle.json`;
   a.click();
   URL.revokeObjectURL(url);
-  setToast(`Built & downloaded Bundle Library (${state.docs.length} documents)`);
+  setToast(`Downloaded a shareable bundle with ${payload.docs.length} references.`);
 }
 
 export function openIntranetSyncAndBundleDialog() {
@@ -128,65 +130,29 @@ export function openIntranetSyncAndBundleDialog() {
     exportBundleLibraryNow,
     async (file) => {
       try {
-        const txt = await file.text();
-        const parsed = JSON.parse(txt) as {
-          library?: { title?: string };
-          docs?: DocRecord[];
-          docExtras?: Record<string, DocExtraUserMeta>;
-        };
-        const newLibId = newId('bundle');
-        const bTitle = `[Bundle] ${parsed.library?.title || file.name.replace(/\.[^.]+$/, '')}`;
-        if (!isTauriRuntime()) {
-          if (!Array.isArray(parsed.docs) || !parsed.docs.every(isStoredDoc)) {
-            setToast('The bundle contains unreadable document records. Nothing was imported.');
-            return;
-          }
-          const records = userDocs(parsed.docs);
-          const ids = new Set(records.map((d) => d.id));
-          if (ids.size !== records.length) {
-            setToast('The bundle has repeated document identifiers. Nothing was imported.');
-            return;
-          }
-          const extras = Object.fromEntries(Object.entries(asRecord(parsed.docExtras) ?? {}).filter(([id]) => ids.has(id)));
-          const record = { id: newLibId, title: bTitle, description: 'Imported bundle references', watch_folders: [], created_at_ms: Date.now() };
-          try {
-            await saveStoredDocs(records.map((d) => ({ ...d, localPdfBytes: undefined, browserStoredPdf: false })), [], newLibId);
-          } catch (error) {
-            setToast(`Could not store the bundle. ${error instanceof Error ? error.message : String(error)}`);
-            return;
-          }
-          if (!saveLocalJson(catalogKey('folio_qiqqa_doc_extra_v5', newLibId), extras, 'the bundle annotations')) return;
-          if (!changeBrowserDirectory((dir) => {
-            dir.libraries.push(record);
-            return true;
-          })) return;
-          state.libraries = catalogLibraries();
-          await openBrowserCatalog(newLibId);
-          return;
-        }
-        state.libraries.push({
-          id: newLibId,
-          title: bTitle,
-          description: 'Mounted Read-Only Qiqqa Bundle Archive',
-          watch_folders: [],
-          created_at_ms: Date.now(),
-        });
-        if (Array.isArray(parsed.docs)) {
-          for (const d of parsed.docs) {
-            if (!state.docs.some((x) => x.id === d.id)) state.docs.push(d);
-          }
-        }
-        if (parsed.docExtras) {
-          Object.assign(state.docExtras, parsed.docExtras);
-          shell.saveDocExtrasToStorage();
-        }
-        setToast(`Mounted Bundle Library "${bTitle}" (${parsed.docs?.length ?? 0} references)`);
-        shell.renderApp();
-      } catch {
-        setToast('Could not parse .qiqqa-bundle archive');
+        const bundle = parseBundle(JSON.parse(await file.text()), file.name.replace(/\.[^.]+$/, ''));
+        const { openBundlePreview } = await import('./bundle_reader');
+        openBundlePreview(bundle, isTauriRuntime() ? undefined : () => saveBundleLibrary(bundle));
+      } catch (error) {
+        setToast(error instanceof Error ? `Could not open the bundle. ${error.message}` : 'Could not parse the bundle file.');
       }
     }
   );
+}
+
+async function saveBundleLibrary(bundle: BundleArchive) {
+  const id = newId('bundle');
+  const record = { id, title: `[Bundle] ${bundle.title}`, description: 'Imported bundle references', watch_folders: [], created_at_ms: Date.now() };
+  await saveStoredDocs(bundle.docs, [], id);
+  if (!saveLocalJson(catalogKey('folio_qiqqa_doc_extra_v5', id), bundle.extras, 'the bundle annotations')) {
+    throw new Error('Could not save the annotations. Make space and try again.');
+  }
+  if (!changeBrowserDirectory((dir) => {
+    dir.libraries.push(record);
+    return true;
+  })) throw new Error('Could not save the browser library list.');
+  state.libraries = catalogLibraries();
+  await openBrowserCatalog(id);
 }
 
 /** Re-mounts library references carried by a restored unified backup (see studio_vault.ts). */

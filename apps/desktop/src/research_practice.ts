@@ -1,3 +1,4 @@
+import { isChapterSource } from './source_metadata';
 import { html, setHtml } from './html_util';
 import { icon } from './icons';
 import { STANCES, type RecallRating, type RecallReview } from './research_project';
@@ -69,7 +70,7 @@ export function mountPractice(host: HTMLElement, studio: Studio): void {
     }
     const doc = studio.byId.get(e.docId);
     const title = doc ? paperTitle(doc) : e.title;
-    const prompt = recallQuestion(e, title, doc?.doc_kind.startsWith('epub') || e.locator === 'chapter');
+    const prompt = recallQuestion(e, title, isChapterSource(doc) || e.locator === 'chapter');
     const prior = reviews.find((r) => r.evidenceId === e.id);
     const key = JSON.stringify([options.libraryId, project.id, e.id]);
     setHtml(panel, html`<div class="rs-heading-row">
@@ -96,7 +97,7 @@ export function mountPractice(host: HTMLElement, studio: Studio): void {
         <p class="rs-passage">${e.text}</p>
         ${e.interpretation && html`<p class="rs-response"><strong>My interpretation</strong> ${e.interpretation}</p>`}
         ${prior?.answer && html`<details><summary>Previous answer</summary><p>${prior.answer}</p></details>`}
-        ${doc ? html`<div class="rs-actions"><button class="rs-link" data-source>${icon('book', 15)} ${title}${e.page ? ` · ${sourceLocator(e.page, doc.doc_kind.startsWith('epub'))}` : ''}</button>
+        ${doc ? html`<div class="rs-actions"><button class="rs-link" data-source>${icon('book', 15)} ${title}${e.page ? ` · ${sourceLocator(e.page, isChapterSource(doc))}` : ''}</button>
           <button class="rs-button" data-card>Make flashcard</button></div>` : html`<small>Source no longer in this library</small>`}
       </article>
       <p>How much did you remember? Your rating saves this answer.</p>
@@ -105,7 +106,7 @@ export function mountPractice(host: HTMLElement, studio: Studio): void {
       solution.querySelector('h4')?.focus();
       solution.querySelector('[data-source]')?.addEventListener('click', () => options.onOpen(e.docId, e.page, verbatimText(e)));
       solution.querySelector('[data-card]')?.addEventListener('click', () => {
-        if (doc) options.onCard(doc, prompt, recallAnswer(e, doc.doc_kind.startsWith('epub')), e.id);
+        if (doc) options.onCard(doc, prompt, recallAnswer(e, isChapterSource(doc)), e.id);
       });
       solution.querySelectorAll<HTMLButtonElement>('button[data-rating]').forEach((button) =>
         button.addEventListener('click', async () => {

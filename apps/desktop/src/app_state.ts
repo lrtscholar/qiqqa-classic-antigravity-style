@@ -34,7 +34,8 @@ import type { ProxyRule } from './connector_proxies';
 import type { RenderedGraphNode } from './discovery';
 import type { EpubTypographyState } from './epub_reader';
 import type { InkLayer, PaperModeType } from './ink';
-import { createDefaultSpreadsheet, createDefaultWordDocument } from './office_panes';
+import { createDefaultSpreadsheet } from './office_panes';
+import { wordFiles } from './office_word_state';
 import {
   createDefaultBrainstormState,
   createDefaultPivotState,
@@ -86,21 +87,32 @@ function loadSavedDocExtras(): Record<string, DocExtraUserMeta> {
   );
 }
 
-const WORD_DOC_STORAGE_KEY = 'folio_word_doc_v8';
 const WORKBOOK_STORAGE_KEY = 'folio_workbook_v8';
+const words = wordFiles();
+type PublishingState = Pick<AppState, 'manuscriptTitle' | 'manuscriptAuthor' | 'manuscriptBody'
+  | 'compiledTypst' | 'typstCompileError' | 'rustCslBibLines'>;
+const manuscripts = new Map<string, PublishingState>();
+function publishing(libraryId: string): PublishingState {
+  const current = manuscripts.get(libraryId);
+  if (current) return current;
+  const initial: PublishingState = {
+    manuscriptTitle: 'Offline-First Active Recall and Systematic Synthesis in Large Academic Libraries',
+    manuscriptAuthor: 'Folio Studio Researcher',
+    manuscriptBody: INITIAL_MANUSCRIPT_BODY,
+    compiledTypst: null,
+    typstCompileError: null,
+    rustCslBibLines: [],
+  };
+  manuscripts.set(libraryId, initial);
+  return initial;
+}
 
-function loadSavedWordDoc(docs: DocRecord[]): WordDocumentModelDto {
-  // An empty document (no blocks) is a real saved state, not a reason to bring the sample back.
-  return loadLocalJson(
-    WORD_DOC_STORAGE_KEY,
-    'Word document',
-    (v) => (Array.isArray(asRecord(v)?.blocks) ? (v as WordDocumentModelDto) : null),
-    () => createDefaultWordDocument(docs)
-  );
+export function previousWordDocument() {
+  return words.previous(state.activeLibraryId, state.docs);
 }
 
 export function saveWordDocToStorage(doc: WordDocumentModelDto) {
-  saveLocalJson(WORD_DOC_STORAGE_KEY, doc, 'the Word document');
+  return words.save(state.activeLibraryId, doc);
 }
 
 function loadSavedWorkbook(docs: DocRecord[]): SpreadsheetWorkbookDto {
@@ -305,7 +317,8 @@ export const state: AppState = {
   nativeCatalogLoad: null,
   citationLibraryLoad: null,
 
-  wordDoc: loadSavedWordDoc(initialPapers),
+  get wordDoc() { return words.open(this.activeLibraryId, this.docs).doc; },
+  set wordDoc(value) { words.open(this.activeLibraryId, this.docs).doc = value; },
   workbook: loadSavedWorkbook(initialPapers),
   splitWorkspace: createDefaultSplitWorkspaceState(
     initialPapers,
@@ -434,13 +447,18 @@ export const state: AppState = {
 
   cslStyle: 'apa',
   publishFormat: 'typst',
-  manuscriptTitle:
-    'Offline-First Active Recall and Systematic Synthesis in Large Academic Libraries',
-  manuscriptAuthor: 'Folio Studio Researcher',
-  manuscriptBody: INITIAL_MANUSCRIPT_BODY,
-  compiledTypst: null,
-  typstCompileError: null,
-  rustCslBibLines: [],
+  get manuscriptTitle() { return publishing(this.activeLibraryId).manuscriptTitle; },
+  set manuscriptTitle(value) { publishing(this.activeLibraryId).manuscriptTitle = value; },
+  get manuscriptAuthor() { return publishing(this.activeLibraryId).manuscriptAuthor; },
+  set manuscriptAuthor(value) { publishing(this.activeLibraryId).manuscriptAuthor = value; },
+  get manuscriptBody() { return publishing(this.activeLibraryId).manuscriptBody; },
+  set manuscriptBody(value) { publishing(this.activeLibraryId).manuscriptBody = value; },
+  get compiledTypst() { return publishing(this.activeLibraryId).compiledTypst; },
+  set compiledTypst(value) { publishing(this.activeLibraryId).compiledTypst = value; },
+  get typstCompileError() { return publishing(this.activeLibraryId).typstCompileError; },
+  set typstCompileError(value) { publishing(this.activeLibraryId).typstCompileError = value; },
+  get rustCslBibLines() { return publishing(this.activeLibraryId).rustCslBibLines; },
+  set rustCslBibLines(value) { publishing(this.activeLibraryId).rustCslBibLines = value; },
 
   watchFolders: [],
   modelPacks: structuredClone(DEFAULT_MODEL_PACKS),

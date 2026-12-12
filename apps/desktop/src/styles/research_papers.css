@@ -55,13 +55,15 @@
   flex: 1 1 245px;
   color: var(--rs-muted);
 }
-.rs-papers-search input {
+.rs-scope .rs-papers-search input[type="search"] {
   min-width: 0;
   width: 100%;
   padding: 0;
   color: var(--rs-ink);
-  border: 0;
-  background: transparent;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
   font: inherit;
 }
 .rs-papers-search input:focus-visible { outline: none !important; box-shadow: none !important; }

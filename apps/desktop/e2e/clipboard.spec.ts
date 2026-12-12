@@ -7,7 +7,9 @@ import type { Page } from '@playwright/test';
 test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 
 async function readClipboard(page: Page): Promise<string> {
-  return page.evaluate(() => navigator.clipboard.readText());
+  // Windows Chrome exposes native CRLF. Keep the exact text and number of
+  // line breaks identical for the APA and bulleted format assertions.
+  return (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n');
 }
 
 /** Clips as the reader announces them (copy, equation crop, snapshot). */

@@ -1,4 +1,5 @@
 // Reading and comparison panes share the same source, page and evidence actions.
+import { isChapterSource } from './source_metadata';
 import { html, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { docKindLabel } from './qiqqa_start_format';
@@ -79,7 +80,7 @@ function paperHeading(sheet: PaperSheet, options: DetailOptions): SafeHtml {
 
 function sourceCard(sheet: PaperSheet, source: PaperSource, register: DetailOptions['register'], cell?: PaperMatrixCell): SafeHtml {
   const action = cell?.unsupported ? undefined : register(source);
-  const unit = sheet.entry.doc.doc_kind.startsWith('epub') ? 'chapter' : 'p.';
+  const unit = isChapterSource(sheet.entry.doc) ? 'chapter' : 'p.';
   return html`<article class="rs-papers-source">
     <div class="rs-papers-source-label">
       <strong>${source.kind}</strong>
@@ -89,7 +90,7 @@ function sourceCard(sheet: PaperSheet, source: PaperSource, register: DetailOpti
       <p class="rs-papers-passage">${source.text}</p>
       ${cell?.unsupported && html`<p class="rs-papers-muted">The model could not match a quote. Check this answer in the matrix before using it.</p>`}
       <div class="rs-papers-actions">
-        ${source.page && html`<button type="button" class="rs-button" data-rp-open="${source.docId}" data-rp-page="${source.page}">Open ${unit} ${source.page}</button>`}
+        ${source.page && html`<button type="button" class="rs-button" data-rp-open="${source.docId}" data-rp-page="${source.page}">${sheet.entry.doc.doc_kind === 'vanilla' ? 'Open record' : 'Open'} ${unit} ${source.page}</button>`}
         ${action !== undefined && html`
           <button type="button" class="rs-button" data-rp-capture="${action}"
             title="Capture this text or the passage selected in it">${icon('quote', 15)} ${cell?.quote ? 'Capture answer' : 'Capture'}</button>`}

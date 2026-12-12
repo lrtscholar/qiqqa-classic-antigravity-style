@@ -18,6 +18,7 @@ export interface DocHighlightSnippet {
 
 export interface KnowledgeSuiteCtx {
   docs: DocRecord[];
+  libraryId?: string;
   getDocHighlights?: (
     docId: string
   ) => { page: number; text: string; color: string; semanticLabel?: string; comment?: string }[];
@@ -52,6 +53,9 @@ export interface VaultNoteFrontmatter {
 
 export interface VaultNote {
   id: string;
+  /** Present only when the source library is known. Never infer it from a citekey. */
+  citationLibraryId?: string;
+  citationSource?: 'draft' | 'snapshot' | 'literature';
   title: string;
   folder: string;
   pinned: boolean;

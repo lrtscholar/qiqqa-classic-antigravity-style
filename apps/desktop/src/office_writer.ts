@@ -9,7 +9,7 @@ import { renderWriterBinder } from './office_writer_binder';
 import { renderRrLetterStudio } from './office_writer_rr';
 import { recordLiveEdit, resolveLiveChange } from './office_writer_track';
 import { fmtNum } from './office_math';
-import { SAMPLE_MARK_TEXT, isSampleContent, saveState } from './office_state';
+import { SAMPLE_MARK_TEXT, saveState } from './office_state';
 import type {
   AcademicOfficeStatsCtx,
   CitationStyleId,
@@ -60,10 +60,12 @@ export function renderWriterSubSuite(
   ctx: AcademicOfficeStatsCtx,
   rerenderAll: () => void
 ): void {
+  const isCurrent = () => state.libraryId === ctx.libraryId && ctx.isCurrent();
+  if (!isCurrent()) return;
   const w = state.writer;
   const tplMeta = WRITER_TEMPLATES.find((t) => t.id === w.templateId) ?? WRITER_TEMPLATES[0];
   const diag = analyzeAcademicProse(w.bodyMarkdown);
-  const renderedPreview = renderRichScholarlyMarkdown(w.bodyMarkdown, w.citationStyle, ctx.docs, w.trackedChanges);
+  const renderedPreview = renderRichScholarlyMarkdown(w.bodyMarkdown, w.citationStyle, ctx.docs, w.trackedChanges, w.abstractText);
   const pendingChanges = w.trackedChanges.filter((c) => c.status === 'pending');
   const openComments = w.marginComments.filter((c) => !c.resolved);
   const addressedRr = w.rrRows.filter((r) => r.status === 'Addressed').length;
@@ -268,7 +270,7 @@ export function renderWriterSubSuite(
     let via = '';
     if (w.docxCslStyle && cslEngineAvailable()) {
       try {
-        const clusters = citationClustersOf(`${w.abstractText}\n${w.bodyMarkdown}`);
+        const clusters = [...citationClustersOf(w.abstractText), ...citationClustersOf(w.bodyMarkdown)];
         const r = await renderKeyClustersWithCsl(clusters, ctx.docs, ctx.getExtra ?? (() => null), w.docxCslStyle, true);
         const citations = new Map<string, string>();
         clusters.forEach((c, i) => {
@@ -285,6 +287,7 @@ export function renderWriterSubSuite(
         via = ` with the built-in ${w.citationStyle.toUpperCase()} style, because the CSL style could not render (${e instanceof Error ? e.message : String(e)})`;
       }
     }
+    if (!isCurrent()) return;
     const out = buildWriterDocx(w, ctx.docs, isSample ? SAMPLE_MARK_TEXT : '', csl);
     triggerBinaryDownload(`${slug}.docx`, out.bytes, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     const extras = [
@@ -301,7 +304,8 @@ export function renderWriterSubSuite(
   host.querySelectorAll<HTMLButtonElement>('[data-wexp]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const fmt = btn.dataset.wexp;
-      const isSample = isSampleContent();
+      if (!isCurrent()) return;
+      const isSample = state.sampleContent;
       const slug = `${isSample ? 'SAMPLE_' : ''}${w.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 36) || 'manuscript'}`;
       if (fmt === 'fodt') {
         triggerBlobDownload(`${slug}.fodt`, buildWriterFodtXml(w, ctx.docs), 'application/vnd.oasis.opendocument.text+xml');
@@ -329,6 +333,7 @@ export function renderWriterSubSuite(
     if (!f) return;
     try {
       const imp = await readDocxFile(new Uint8Array(await f.arrayBuffer()));
+      if (!isCurrent()) return;
       if (!imp.markdown.trim() && !imp.title) {
         ctx.onToast(`${f.name} has no text paragraphs to import.`);
         return;
@@ -349,7 +354,7 @@ export function renderWriterSubSuite(
   });
 
   host.querySelector<HTMLButtonElement>('#aos-w-push-word')?.addEventListener('click', () => {
-    if (!ctx.onExportToMainWord) return;
+    if (!ctx.onExportToMainWord || !isCurrent()) return;
     const blocks: { heading?: string; body: string }[] = [
       { heading: w.title, body: `${w.authors} (${w.affiliation})\n\nAbstract: ${w.abstractText}` },
     ];
@@ -368,7 +373,6 @@ export function renderWriterSubSuite(
     }
     if (curLines.length > 0) blocks.push({ heading: curHeading, body: curLines.join('\n').trim() });
     ctx.onExportToMainWord(blocks);
-    ctx.onToast('Sent manuscript sections to Main Folio Word Studio.');
   });
 
   // --- Sub-view A: R&R Point-by-Point Letter Builder ---
@@ -389,7 +393,7 @@ export function renderWriterSubSuite(
           <div class="aos-muted">${w.affiliation}</div>
         </div>
         <div class="is-c0987a3">
-          <strong>Abstract.</strong> ${w.abstractText}
+          <strong>Abstract.</strong> ${renderedPreview.abstractHtml}
           <div class="is-b2a9e0c"><strong>Keywords:</strong> <em>${w.keywords}</em></div>
         </div>
         <div class="aos-paper-columns">

@@ -10,6 +10,26 @@
 export const STUDIO_BUNDLE_FORMAT = 'folio-studio-suites';
 export const STUDIO_BUNDLE_VERSION = 1;
 export const SUITE_KEY_PREFIX = 'folio_';
+export const LEGACY_OFFICE_KEY = 'folio_office_stats_lab_v1';
+export const LEGACY_WORD_KEY = 'folio_word_doc_v8';
+
+/** Always qualify the default library too. The unsuffixed Office file predates
+ * ownership and may only be copied after the user chooses its destination. */
+export function officeLibraryKey(libraryId: string): string {
+  return ownedOfficeKey(LEGACY_OFFICE_KEY, libraryId);
+}
+
+export function wordLibraryKey(libraryId: string): string {
+  return ownedOfficeKey(LEGACY_WORD_KEY, libraryId);
+}
+
+function ownedOfficeKey(base: string, libraryId: string): string {
+  const key = `${base}:${libraryId}`;
+  if (!libraryId || libraryId.includes('__unreadable_') || !isSyncableSuiteKey(key)) {
+    throw new Error('Cannot identify this library for Office. Reopen the library before saving.');
+  }
+  return key;
+}
 
 /** Keys that are machine-local caches and must never travel between devices. */
 const DEVICE_LOCAL_KEYS = new Set<string>([
@@ -284,10 +304,11 @@ export interface SuiteInventoryRow {
 export function summarizeSuiteEntries(entries: Record<string, string>): SuiteInventoryRow[] {
   return Object.entries(entries)
     .map(([key, value]) => {
-      const reg = SUITE_REGISTRY.find((r) => r.key === key);
+      const base = [LEGACY_OFFICE_KEY, LEGACY_WORD_KEY].find((prefix) => key.startsWith(prefix + ':'));
+      const reg = SUITE_REGISTRY.find((r) => r.key === (base ?? key));
       return {
         key,
-        label: reg?.label ?? key,
+        label: base ? `${reg?.label} · ${key.slice(base.length + 1)}` : reg?.label ?? key,
         group: reg?.group ?? ('Other' as const),
         bytes: new TextEncoder().encode(value).length,
       };

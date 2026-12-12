@@ -2,7 +2,7 @@
 // end of the manuscript body (Markdown with [@citekey] tokens, which Writer Pro renders and cites).
 
 import type { DocRecord } from './bridge';
-import { loadState, saveState } from './office_state';
+import { loadState, previousOfficeFile, saveState } from './office_state';
 
 /** Keep both manuscripts byte-for-byte. Only complete the paragraph break between them. */
 export function appendWriterMarkdown(body: string, markdown: string): string {
@@ -13,8 +13,9 @@ export function appendWriterMarkdown(body: string, markdown: string): string {
   return body + newline.repeat(Math.max(0, 2 - before - after)) + markdown;
 }
 
-export function appendToWriterProManuscript(docs: DocRecord[], markdown: string): { title: string; words: number } {
-  const st = loadState(docs);
+export function appendToWriterProManuscript(docs: DocRecord[], markdown: string, libraryId: string): { title: string; words: number } {
+  if (previousOfficeFile(libraryId)) throw new Error('Open Writer and choose the Office file for this library before appending.');
+  const st = loadState(docs, libraryId);
   st.writer.bodyMarkdown = appendWriterMarkdown(st.writer.bodyMarkdown, markdown);
   st.activeSubSuite = 'writer';
   if (!saveState(st)) throw new Error('The Writer manuscript could not be saved.');

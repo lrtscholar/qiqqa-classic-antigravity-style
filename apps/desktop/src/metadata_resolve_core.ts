@@ -528,7 +528,8 @@ export const FIELD_LABEL: Record<FieldName, string> = {
 export function isPlaceholder(field: FieldName, value: string): boolean {
   const v = value.trim();
   if (!v) return true;
-  if (field === 'abstract') return /^Imported .+\(\d+ KB\)\./.test(v);
+  if (field === 'abstract') return /^Imported .+\(\d+ KB\)\./.test(v)
+    || v === 'Stored in local BLAKE3 CAS and indexed in Tantivy BM25F + SQLite WAL.';
   if (field === 'title') return /\.(pdf|epub)$/i.test(v) || (/^[\w-]+$/.test(v) && /[_-]/.test(v));
   return false;
 }

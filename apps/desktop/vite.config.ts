@@ -47,13 +47,14 @@ export default defineConfig({
               'rename_template', 'attachment_prefs', 'browser_attachments_store', 'attachments_core', 'oa_pdf',
               'quick_search_core', 'import_merge_core']],
             ['shell-services', [
+              'studio_vault_core', 'office_word_state',
               'adv_search_core', 'library_merge_flow', 'auto_export_core', 'bib_lint_fixes_core', 'cayw_core', 'connector_hints', 'connector_proxies', 'connector_receiver_core', 'csl_formats', 'csl_items_core', 'csl_style_core', 'feed_core', 'file_rename_plan', 'fulltext_core', 'library_collections', 'library_import_core', 'library_marks', 'library_tree_keys', 'library_model_prefs', 'library_trash', 'local_api_core', 'manuscript_scan_core', 'openurl_core', 'preprint_upgrade_core', 'quick_copy_drag', 'reader_zotero_palette', 'snapshot_anchor', 'zotero_import_core', 'zotero_layout_core',
               'journal_alerts', 'journal_alerts_view', 'journal_alerts_wiring', 'research_power_tools', 'home_library_reader_pro', 'suite_catalogs',
               'journal_catalog', 'journal_pool_state', 'journal_pool_filter', 'journal_pool_sync', 'journal_pool_export', 'journal_saved_views',
               'local_revision_lock',
               'synthesis_matrix', 'matrix_column_fill', 'citation_refs_core', 'citation_refs', 'cpu_lab_model', 'cpu_lab_state', 'cpu_lab_prompts', 'discourse_ledger', 'bib_linter', 'reading_queue',
               'home_pro_util', 'focus_soundscape', 'focus_productivity', 'quick_capture', 'library_pro', 'reader_pro_inspector', 'feature_atlas',
-              'focus_clock', 'focus_music', 'writing_citations', 'research_project', 'research_store_lock', 'research_renames', 'submission_desk_core',
+              'focus_clock', 'focus_music', 'writing_citations', 'research_project', 'source_metadata', 'bundle_archive', 'research_store_lock', 'research_renames', 'submission_desk_core',
               'clip_stack_list', 'clip_stack_view', 'clip_stack_picker', 'journal_radar', 'journal_triage', 'journal_pool_index', 'journal_preset_counts',
               'csl_style_store', 'csl_render', 'cite_output', 'bibliography_dialog', 'cite_settings_ui', 'auto_export', 'cayw_picker', 'cayw_answer', 'manuscript_scan_ui',
               'fulltext_search', 'feeds_store', 'feeds_panel', 'retraction_cited', 'cite_csl_bridge']],
@@ -78,9 +79,9 @@ export default defineConfig({
               'quick_search_ui', 'adv_search_ui', 'integration_settings_ui', 'zotero_import_ui', 'zotero_layout_ui',
               'library_item_pane_links', 'preprint_upgrade_ui']],
             // Opened on demand by Home. Keep the atlas, explorer and editor out of the boot path.
-            ['shell-research', ['research_studio', 'research_shared', 'research_dialogs', 'research_dashboard',
+            ['shell-research', ['bundle_reader', 'research_studio', 'research_shared', 'research_dialogs', 'research_dashboard',
               'research_atlas_core', 'research_atlas', 'research_charts', 'research_flow',
-              'research_recovery', 'research_evidence', 'research_ideas', 'research_recall', 'research_practice',
+              'research_map', 'research_map_core', 'research_recovery', 'research_evidence', 'research_ideas', 'research_recall', 'research_practice',
               'research_papers_core', 'research_papers_detail', 'research_papers', 'research_writing_core', 'research_writing']],
           ];
           for (const [chunk, mods] of layers) if (mods.includes(mod)) return chunk;

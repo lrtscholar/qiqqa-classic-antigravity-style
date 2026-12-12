@@ -422,36 +422,61 @@ function chooseNotionRow(clips: Clip[], formatted: string): void {
   });
 }
 
+// The clipboard spans libraries. Never turn a linked clip into a reference
+// to a different paper just because its old key is available here.
+function checkWritingSources(clips: Clip[]): boolean {
+  const mismatch = clips.some((clip) => {
+    if (!clip.sourceDocId || !clip.citekey) return false;
+    const record = state.docs.find((doc) => doc.id === clip.sourceDocId);
+    return !record || record.citekey.toLowerCase() !== clip.citekey.toLowerCase();
+  });
+  if (mismatch) setToast('One or more source papers have moved or changed key. Open their original library or copy the text without citations.');
+  return !mismatch;
+}
+
 const TARGETS: ClipTarget[] = [
   {
     id: 'vault',
     label: '💎 Obsidian note',
     title: 'One paper: append to its literature note. Several papers: a new excerpt-collection note.',
-    run: (clips, formatted) =>
-      withSuite('knowledge', (k) => {
-        const res = k.appendClipsToVault(formatted, papersOf(clips), clips.length);
+    run: (clips, formatted) => {
+      const libraryId = state.activeLibraryId;
+      const papers = papersOf(clips);
+      const linked = papers.length === 1 && state.docs.some((doc) => doc.id === papers[0].docId
+        && (!papers[0].citekey || doc.citekey.toLowerCase() === papers[0].citekey.toLowerCase()));
+      return withSuite('knowledge', (k) => {
+        if (libraryId !== state.activeLibraryId) return;
+        const res = k.appendClipsToVault(formatted, papers, clips.length, linked ? libraryId : undefined);
         setToast(`${res.created ? 'Created' : 'Appended to'} "${res.noteTitle}" in the Obsidian vault.`);
         shell.openKnowledgeSuiteNow('obsidian', 'top-right');
-      }).then(() => undefined),
+      }).then(() => undefined);
+    },
   },
   {
     id: 'writer',
     label: '✍ Writer Pro',
     title: 'Append to the end of the Academic Writer Pro manuscript',
-    run: (clips, formatted) =>
-      import('./academic_office_and_stats_lab').then((o) => {
-        const res = o.appendToWriterProManuscript(state.docs, formatted);
+    run: (clips, formatted) => {
+      if (!checkWritingSources(clips)) return;
+      const libraryId = state.activeLibraryId;
+      const docs = state.docs;
+      return import('./academic_office_and_stats_lab').then((o) => {
+        if (libraryId !== state.activeLibraryId || docs !== state.docs) throw new Error('The library changed. Paste again from the original library.');
+        const res = o.appendToWriterProManuscript(docs, formatted, libraryId);
         setToast(`Appended ${plural(clips.length)} (${res.words} words) to "${res.title}" in Writer Pro.`);
         shell.openOfficeStatsLabNow('writer', 'top-right');
-      }),
+      }).catch((error: unknown) => setToast(error instanceof Error ? error.message : 'Could not append to Writer.'));
+    },
   },
   {
     id: 'word',
     label: '📄 Word (.docx)',
     title: 'Append to the Word (.docx) document as quotes, bullets or a table',
     run: (clips, formatted, format) => {
-      state.wordDoc.blocks.push(...markdownToWordBlocks(formatted, format));
-      saveWordDocToStorage(state.wordDoc);
+      if (!checkWritingSources(clips)) return;
+      const copy = structuredClone(state.wordDoc);
+      copy.blocks.push(...markdownToWordBlocks(formatted, format));
+      if (!saveWordDocToStorage(copy)) return;
       shell.openToolMdiTab('word', undefined, 'word', 'top-right');
       setToast(`Appended ${plural(clips.length)} to the Word (.docx) document.`);
     },
