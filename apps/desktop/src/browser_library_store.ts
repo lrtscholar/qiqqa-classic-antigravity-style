@@ -182,6 +182,19 @@ export function mergeBrowserUpdate(
   return { docs: [...added, ...retained], baseline: next };
 }
 
+/** Check references once their project writer is ready. A suspended window
+ * can miss both a trash notification and a subsequent permanent deletion. */
+export async function storedSourcesAvailable(ids: string[]): Promise<boolean> {
+  if (!ids.length) return true;
+  const db = await openDb();
+  const docs = db.transaction(DOCS, 'readonly').objectStore(DOCS);
+  const available = await Promise.all(ids.map(async (id) => {
+    const doc = await request(docs.get(id));
+    return isStoredDoc(doc) && typeof doc.trashed_at_ms !== 'number';
+  }));
+  return available.every(Boolean);
+}
+
 export async function loadStoredDocs(): Promise<{ docs: StoredDoc[]; skipped: number }> {
   const db = await openDb();
   const all = await request(db.transaction(DOCS, 'readonly').objectStore(DOCS).getAll());

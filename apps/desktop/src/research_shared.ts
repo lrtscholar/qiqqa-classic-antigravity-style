@@ -13,7 +13,8 @@ export type ResearchTool = 'library' | 'matrix' | 'discourse' | 'discovery' | 'j
 
 export interface ResearchStudioOptions {
   libraryId: string;
-  isCurrent: () => boolean;
+  isCurrent: (sourceIds?: string[]) => boolean;
+  checkSources: (sourceIds: string[]) => Promise<boolean>;
   libraryTitle: string;
   docs: DocRecord[];
   getExtra: (doc: DocRecord) => DocExtraUserMeta;
@@ -42,7 +43,7 @@ export interface Studio {
   /** All current sources keyed by their immutable library id. */
   byId: Map<string, DocRecord>;
   paperDocs: DocRecord[];
-  save: (patch: ProjectPatch) => Promise<boolean>;
+  save: (patch: ProjectPatch, sourceIds?: string[]) => Promise<boolean>;
   refresh: () => void;
   navigate: (section: ResearchSection, docId?: string) => void;
   atlas: (filter: AtlasFilter) => void;

@@ -18,6 +18,7 @@ export function openStudioModal(opts: {
   width?: string;
   render: (body: HTMLElement, handle: StudioModalHandle) => void;
   onClose?: () => void;
+  canClose?: () => boolean;
 }): StudioModalHandle {
   document.getElementById(opts.id)?.remove();
   const previouslyFocused = document.activeElement as HTMLElement | null;
@@ -51,7 +52,10 @@ export function openStudioModal(opts: {
           'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
         )
       ).filter((el) => el.offsetParent !== null);
-      if (focusables.length === 0) return;
+      if (focusables.length === 0) {
+        e.preventDefault();
+        return;
+      }
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
       if (e.shiftKey && document.activeElement === first) {
@@ -68,6 +72,7 @@ export function openStudioModal(opts: {
     root: wrap,
     body,
     close: () => {
+      if (!wrap.isConnected || opts.canClose?.() === false) return;
       window.removeEventListener('keydown', onKey, true);
       wrap.remove();
       opts.onClose?.();

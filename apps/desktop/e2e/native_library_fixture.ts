@@ -149,11 +149,20 @@ export async function mockNativeHydration(page: Page, large = false, remoteCatal
       bookReady: false,
     };
     window.__folioHydrationTest = controls;
+    let nextHandler = 0;
+    Object.defineProperty(window, '__TAURI_EVENT_PLUGIN_INTERNALS__', {
+      value: {
+        unregisterListener(event: string, id: number) {
+          if (events.get(event) === callbacks.get(id)) events.delete(event);
+          callbacks.delete(id);
+        },
+      },
+    });
     Object.defineProperty(window, '__TAURI_INTERNALS__', {
       value: {
         metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
         transformCallback: (cb: (e: { payload: number }) => void) => {
-          const id = callbacks.size + 1;
+          const id = ++nextHandler;
           callbacks.set(id, cb);
           return id;
         },

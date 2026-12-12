@@ -74,7 +74,7 @@ export function ideaEditor(studio: Studio, input: { prompt?: string; paperIds?: 
         stage: field(data, 'stage') as Idea['stage'],
       };
       const ideas = existing ? studio.project.ideas.map((i) => i.id === idea.id ? idea : i) : [idea, ...studio.project.ideas];
-      const ok = await studio.save({ ideas });
+      const ok = await studio.save({ ideas }, existing ? [] : idea.paperIds);
       if (!ok) formError(form, 'Could not save this idea. Your text is still here.');
       return ok;
     },

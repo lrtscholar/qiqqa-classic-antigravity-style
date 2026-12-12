@@ -130,6 +130,12 @@ test('a bundle becomes an isolated browser catalog only on explicit save', async
   await form.getByRole('button', { name: 'Save evidence' }).click();
   await page.locator('[data-section-nav=evidence]').click();
   await expect(page.locator('[data-evidence]')).toContainText('ch. 2');
+  await page.locator('[data-section-nav=papers]').click();
+  await page.locator('[data-rp-view=outsider-b]').click();
+  await page.getByRole('button', { name: 'Annotations', exact: true }).click();
+  await source.locator('[data-rp-open]').click();
+  await page.locator('[data-dm-tab=annotations]').click();
+  await expect(page.locator('.doc-meta-panel')).toContainText('Chapter 2 · Highlight');
   await page.goto('/');
   await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
   await runPaletteAction(page, 'Research Studio');

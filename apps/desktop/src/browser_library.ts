@@ -19,6 +19,7 @@ import {
   setStoredTrashState,
   saveStoredDocs,
   idsDeletedByThisTab,
+  storedSourcesAvailable,
   storedVersion,
 } from './browser_library_store';
 import { SEED_DOCUMENTS } from './data';
@@ -47,6 +48,13 @@ export function browserLibraryStatus(): BrowserLibraryStatus {
 /** The records this browser keeps: everything except the built-in sample papers. */
 export function userDocs(docs: DocRecord[] = state.docs): DocRecord[] {
   return docs.filter((d) => !SEED_IDS.has(d.id));
+}
+
+export async function browserSourcesAvailable(ids: string[]): Promise<boolean> {
+  const stored = ids.filter((id) => !SEED_IDS.has(id));
+  if (!stored.length) return true;
+  if (saving) await saving;
+  return storedSourcesAvailable(stored);
 }
 
 /** What this browser keeps: the user's records plus the ones in the trash (until deleted for good). */
@@ -124,7 +132,9 @@ const restorable = '#lc-quick-search, #zl-tag-filter, #zl-add-tag, #dm-tag-input
  * destroy a live editor while the user's text is still only in the control. */
 function editing(): HTMLElement | null {
   const input = document.activeElement;
-  if (!(input instanceof HTMLElement) || input.matches(restorable)) return null;
+  // Research dialogs commit explicitly, independently from the catalog. Keep
+  // the live list current so the form can reject a removed source on save.
+  if (!(input instanceof HTMLElement) || input.matches(restorable) || input.closest('#rs-editor')) return null;
   if (input.isContentEditable || input instanceof HTMLTextAreaElement) return input;
   return input instanceof HTMLInputElement &&
     !input.matches('[type=button],[type=checkbox],[type=radio],[type=submit],[type=range]') ? input : null;
@@ -218,8 +228,25 @@ async function commitBrowserExtras(cleanup?: ReadonlySet<string>): Promise<boole
   return saved?.saved ?? false;
 }
 
+let deferredRedraw: MutationObserver | undefined;
+
 /** Keep a draft tag and the search cursor on their original control, never on a different paper. */
 function redrawBrowserCatalog(): void {
+  const dialog = document.getElementById('rs-editor');
+  if (dialog) {
+    // A refreshed array is not a new library. Keep the form's original project
+    // and source selection until Save or Cancel, then redraw from the live list.
+    if (!deferredRedraw) {
+      deferredRedraw = new MutationObserver(() => {
+        if (dialog.isConnected) return;
+        deferredRedraw?.disconnect();
+        deferredRedraw = undefined;
+        redrawBrowserCatalog();
+      });
+      deferredRedraw.observe(document.body, { childList: true });
+    }
+    return;
+  }
   const input = document.activeElement;
   const control = input instanceof HTMLInputElement && input.matches(restorable) ? input : null;
   const selection = control && [control.selectionStart, control.selectionEnd] as const;

@@ -1,3 +1,4 @@
+import { isTauriRuntime } from './bridge';
 import { isChapterSource } from './source_metadata';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
@@ -14,25 +15,47 @@ import {
 import { projectWrite } from './research_store_lock';
 import { clipText, formError, paperTitle, type Studio } from './research_shared';
 
+type Commit = (save: () => boolean | Promise<boolean>, done?: () => void) => Promise<void>;
+
 interface FormOptions {
   title: string;
   body: SafeHtml;
   save: string;
-  render?: (form: HTMLFormElement, close: () => void) => void;
+  render?: (form: HTMLFormElement, commit: Commit) => void;
   submit: (data: FormData, form: HTMLFormElement) => boolean | Promise<boolean>;
   afterSave?: () => void;
   onClose?: () => void;
 }
 
 export function studioForm(studio: Studio, opts: FormOptions): void {
+  if (document.getElementById('rs-editor')) return;
+  let saving = false;
+  let changed = false;
+  let closed = false;
+  let unlisten: (() => void) | undefined;
+  const guard = (event: BeforeUnloadEvent) => {
+    if (saving || changed) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  };
+  window.addEventListener('beforeunload', guard);
   openStudioModal({
-    id: 'rs-editor', title: opts.title, width: '570px', onClose: opts.onClose,
+    id: 'rs-editor', title: opts.title, width: '570px',
+    canClose: () => !saving,
+    onClose: () => {
+      closed = true;
+      window.removeEventListener('beforeunload', guard);
+      unlisten?.();
+      opts.onClose?.();
+    },
     render: (body, modal) => {
       body.classList.add('rs-scope', 'rs-dialog');
       body.dataset.accent = studio.layout.accent;
       body.dataset.typeSize = studio.layout.typeSize;
       setHtml(body, html`<form class="rs-form">
         ${opts.body}
+        <p data-saving role="status" tabindex="-1" hidden>Saving…</p>
         <p data-rs-error role="alert" class="rs-error" hidden></p>
         <div class="rs-actions rs-form-actions">
           <button type="button" class="rs-button" data-cancel>Cancel</button>
@@ -41,18 +64,61 @@ export function studioForm(studio: Studio, opts: FormOptions): void {
       </form>`);
       const form = body.querySelector('form')!;
       form.querySelector('[data-cancel]')!.addEventListener('click', modal.close);
-      form.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        if (!studio.options.isCurrent()) return formError(form, 'The library changed. Close this form and reopen it in the correct library.');
-        if (form.getAttribute('aria-busy') === 'true') return;
+      const progress = form.querySelector<HTMLParagraphElement>('[data-saving]')!;
+      const commit: Commit = async (save, done) => {
+        if (saving || closed) return;
+        if (!studio.options.isCurrent()) return formError(form, 'The library changed. Copy your changes before closing this form.');
+        saving = true;
+        const previous = document.activeElement as HTMLElement | null;
+        const controls = [...modal.root.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement | HTMLTextAreaElement>(
+          'input:enabled, button:enabled, select:enabled, textarea:enabled',
+        )];
+        form.querySelector<HTMLElement>('[data-rs-error]')!.hidden = true;
         form.setAttribute('aria-busy', 'true');
-        const saved = await opts.submit(new FormData(form), form);
-        form.removeAttribute('aria-busy');
-        if (!saved || !form.isConnected) return;
+        progress.hidden = false;
+        progress.focus();
+        for (const control of controls) control.disabled = true;
+        let saved = false;
+        try {
+          saved = await save();
+        } catch {
+          formError(form, 'Could not save these changes. Your edits are still here. Check storage and try again.');
+        } finally {
+          saving = false;
+          for (const control of controls) control.disabled = false;
+          form.removeAttribute('aria-busy');
+          progress.hidden = true;
+        }
+        if (!saved) {
+          previous?.focus();
+          return;
+        }
+        if (!form.isConnected) return;
         modal.close();
-        opts.afterSave?.();
+        done?.();
+      };
+      form.addEventListener('input', () => { changed = true; });
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (saving) return;
+        const data = new FormData(form);
+        void commit(() => opts.submit(data, form), opts.afterSave);
       });
-      opts.render?.(form, modal.close);
+      if (isTauriRuntime()) {
+        void import('@tauri-apps/api/window').then(async ({ getCurrentWindow }) => {
+          if (closed) return;
+          const off = await getCurrentWindow().onCloseRequested((event) => {
+            if (closed || (!changed && !saving)) return;
+            event.preventDefault();
+            if (!saving) formError(form, 'Save or cancel these edits before closing Folio.');
+          });
+          if (closed) off();
+          else unlisten = off;
+        }).catch(() => {
+          if (!closed) studio.options.onToast('Close protection is unavailable. Save your changes before closing Folio.');
+        });
+      }
+      opts.render?.(form, commit);
     },
   });
 }
@@ -80,13 +146,15 @@ export function projectEditor(studio: Studio, create = false, suggestion = ''): 
         ${archived.map((p) => html`<div class="rs-form-row"><span>${p.title}</span>
           <button type="button" class="rs-button" data-restore="${p.id}">Restore and open</button></div>`)}</details>`}
     `,
-    render: (form, close) => {
-      const change = async (id: string, archive: boolean) => {
+    render: (form, commit) => {
+      const change = (id: string, archive: boolean) => {
         if (!options.isCurrent()) return formError(form, 'The library changed. Reopen Research Studio.');
         if (archive && studio.hasPendingDraft()) return formError(form, 'Save the pending draft in Writing before archiving this project.');
-        if (!await projectWrite(() => selectProject(options.libraryId, id, archive), false)) return formError(form, 'Could not update the project archive.');
-        close();
-        studio.navigate('overview');
+        void commit(async () => {
+          const ok = await projectWrite(() => options.isCurrent() && selectProject(options.libraryId, id, archive), false);
+          if (!ok) formError(form, 'Could not update the project archive.');
+          return ok;
+        }, () => studio.navigate('overview'));
       };
       form.querySelector('[data-archive]')?.addEventListener('click', () => change(project.id, true));
       form.querySelectorAll<HTMLButtonElement>('[data-restore]').forEach((b) =>
@@ -101,7 +169,7 @@ export function projectEditor(studio: Studio, create = false, suggestion = ''): 
       const nextQuestion = field(data, 'question');
       const wordTarget = Number(field(data, 'target'));
       const ok = create
-        ? await projectWrite(() => addProject(options.libraryId, { ...createResearchProject(nextTitle, nextQuestion), wordTarget }), false)
+        ? await projectWrite(() => options.isCurrent() && addProject(options.libraryId, { ...createResearchProject(nextTitle, nextQuestion), wordTarget }), false)
         : await studio.save({ title: nextTitle, question: nextQuestion, wordTarget });
       if (!ok) formError(form, 'Could not save these details. Your edits are still here.');
       return ok;
@@ -253,8 +321,11 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
         stance: field(data, 'stance') as Stance, checked: data.has('checked'),
         createdAt: existing?.createdAt ?? new Date().toISOString(),
       };
-      if (!await studio.save(saveEvidencePatch(project, entry))) {
-        formError(form, 'Could not save this evidence. Your changes are still here.');
+      const required = doc ? [docId] : [];
+      if (!await studio.save(saveEvidencePatch(project, entry), required)) {
+        formError(form, studio.options.isCurrent(required)
+          ? 'Could not save this evidence. Check that the source is still in this library. Your changes are still here.'
+          : 'The source is no longer available in this library. Restore it or copy your changes before closing.');
         return false;
       }
       return true;

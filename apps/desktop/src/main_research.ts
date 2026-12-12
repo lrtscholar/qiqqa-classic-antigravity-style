@@ -3,7 +3,7 @@
 import { shell } from './app_shell';
 import { setToast, state } from './app_state';
 import { isTauriRuntime, type DocRecord } from './bridge';
-import { browserLibraryStatus } from './browser_library';
+import { browserLibraryStatus, browserSourcesAvailable } from './browser_library';
 import { setFocusGoal } from './focus_panel';
 import { html, setHtml } from './html_util';
 import { clearPendingEvidence, setPendingEvidence } from './reader_evidence';
@@ -225,7 +225,20 @@ export function renderResearchHome(container: HTMLElement): boolean {
     pending = undefined;
     const docs = state.docs;
     module.mountResearchStudio(container, {
-      isCurrent: () => container.isConnected && state.activeLibraryId === libraryId && docs === state.docs && researchCatalogStatus() === 'ready',
+      isCurrent: (ids) => {
+        if (!container.isConnected || state.activeLibraryId !== libraryId || researchCatalogStatus() !== 'ready') return false;
+        // The browser can receive unrelated rows while this dialog is open.
+        // The live catalog is authoritative even while its redraw is deferred.
+        if (docs !== state.docs && (isTauriRuntime() || !document.getElementById('rs-editor'))) return false;
+        if (!ids?.length) return true;
+        const missing = new Set(ids);
+        for (const doc of state.docs) {
+          missing.delete(doc.id);
+          if (!missing.size) return true;
+        }
+        return false;
+      },
+      checkSources: async (ids) => isTauriRuntime() || browserSourcesAvailable(ids),
       libraryId, libraryTitle: state.libraries.find((l) => l.id === libraryId)?.title ?? 'Current library',
       docs, getExtra: shell.getDocExtra, section,
       initialDocId: target?.initialDocId, initialSource: target?.initialSource, incomingPapers: target?.incomingPapers,
