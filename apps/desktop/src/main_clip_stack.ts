@@ -34,9 +34,9 @@ import {
 import type { ClipStackCtx, ClipTarget } from './clip_stack_list';
 import { openClipPicker } from './clip_stack_picker';
 import { nativeSaveWarning } from './native_close';
-import { advanceQueueCopy, captureClip, confirmQueueCopy, getClipStack, latestClipStack, clipClosePending, subscribeClipStack, unsavedClips } from './clip_stack_store';
-import { copyQueueHead, renderClipStackPane } from './clip_stack_view';
-import { stackOutput, StackOutputs, type StackOutput } from './clip_stack_output';
+import { advanceQueueCopy, captureClip, committedClipStack, confirmQueueCopy, getClipStack, clipClosePending, subscribeClipStack, unsavedClips } from './clip_stack_store';
+import { copyQueueHead, queueAction, renderClipStackPane } from './clip_stack_view';
+import { matchesQueueWrite, reservedQueueCopy, stackOutput, StackOutputs, type StackOutput } from './clip_stack_output';
 import { copyText, onTextCopied, type CopyOrigin } from './copy_text';
 import { readerCopies } from './reader_clip_events';
 import { openStudioModal } from './ui_modal';
@@ -434,21 +434,36 @@ export function addSelectionToClipStackNow(): void {
 }
 
 async function writeInternal(output: StackOutput): Promise<boolean> {
+  if (output.queue) {
+    const saved = committedClipStack();
+    if (!reservedQueueCopy(output, saved)) {
+      setToast('The saved queue has changed. Check the clips before restarting it. The clipboard is unchanged.');
+      return false;
+    }
+  }
   const accepted = outputs.begin(output);
   const res = await copyText(output.text, undefined, 'internal');
-  if (res.ok) {
-    accepted();
-    if (outputs.isCurrent(output)) await confirmQueueCopy(output);
+  if (!res.ok) {
+    setToast(`Could not copy to the clipboard: ${res.error}`);
+    return false;
   }
-  if (!res.ok) setToast(`Could not copy to the clipboard: ${res.error}`);
-  return res.ok;
+  accepted();
+  const ok = outputs.isCurrent(output) && await confirmQueueCopy(output);
+  if (output.queue) {
+    const saved = committedClipStack();
+    if (!ok || !saved.queue?.receipt?.confirmed || !matchesQueueWrite(output, saved)) {
+      setToast('The clipboard changed but the queue could not confirm this copy. Check the Stack and retry.');
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Identify a Stack write before the large-paste shortcut runs. At
  * the end of bubbling, respect cancellations and the actual destination. */
 function onPasteEvent(e: ClipboardEvent): void {
   if (e.defaultPrevented || !e.cancelable || !(e.target instanceof Element)) return;
-  const output = outputs.match(e.clipboardData?.getData('text/plain') ?? '', latestClipStack());
+  const output = outputs.match(e.clipboardData?.getData('text/plain') ?? '', committedClipStack(), getClipStack());
   if (!output) return;
   const target = editableOf(e.target);
   if (!target) return;
@@ -458,12 +473,12 @@ function onPasteEvent(e: ClipboardEvent): void {
     const { clips, format, text, separator } = output;
     const captured = clipCaptures(clips, format, text, separator);
     if (insertIntoField(text, captured, clips, { target, inputType: 'insertFromPaste' }) !== true) return;
-    const current = latestClipStack();
-    if (!outputs.mayAdvance(output, current)) return;
-    void advanceQueueCopy(output).then((next) => {
-      const latest = getClipStack();
-      if (!next || !outputs.isCurrent(output) || JSON.stringify(latest.queue) !== JSON.stringify(next.queue)) return;
-      if (next.queue) void copyQueueHead(clipCtx(), next);
+    if (!outputs.mayAdvance(output, committedClipStack())) return;
+    queueAction(clipCtx(), async () => {
+      if (!outputs.isCurrent(output)) return;
+      const next = await advanceQueueCopy(output);
+      if (!next || !outputs.isCurrent(output)) return;
+      if (next.queue) await copyQueueHead(clipCtx(), next);
       else setToast('Paste queue finished: every clip has been pasted.');
     });
   });

@@ -25,14 +25,16 @@ function sourceDigest(state: ClipStackState, revision: string, format: string) {
 
 /** Start a new revision even when Next/Previous returns to identical text.
  * Only a successful clipboard write can confirm this revision. */
-export function prepareQueue(state: ClipStackState): ClipStackState {
+export function prepareQueue(state: ClipStackState, before?: ClipStackState): ClipStackState {
   const clip = queueCurrent(state);
   if (!clip || !state.queue) return state;
   const revision = newId('queue');
   const { format, separator } = state;
   const text = formatClips([clip], format, separator);
+  const old = before?.queue?.receipt;
   const receipt = { revision, format, source: sourceDigest(state, revision, format),
-    digest: stableHash([revision, lines(text)]), confirmed: false };
+    digest: stableHash([revision, lines(text)]), confirmed: false,
+    ...(old && { prior: { revision: old.revision, digest: old.digest } }) };
   return { ...state, queue: { ...state.queue, receipt } };
 }
 
@@ -47,10 +49,23 @@ export function matchesQueueWrite(output: StackOutput, state: ClipStackState) {
     r.digest === stableHash([r.revision, lines(output.text)]) && sameHead(output, state) && sameQueueSource(state);
 }
 
+/** Both possible clipboard values must be protected before replacing either. */
+export function reservedQueueCopy(output: StackOutput, state: ClipStackState) {
+  const receipt = state.queue?.receipt;
+  const expected = output.queue?.receipt;
+  return !!receipt && !receipt.confirmed && receipt.prior?.revision === expected?.prior?.revision &&
+    receipt.prior?.digest === expected?.prior?.digest && matchesQueueWrite(output, state);
+}
+
+function unverified(text: string, head: Clip, state: ClipStackState) {
+  return stackOutput([{ ...head, text, sourceLibraryId: undefined }], { ...state, format: 'plain' });
+}
+
 function peerPaste(text: string, state: ClipStackState) {
   const head = queueCurrent(state);
   if (!head || !text) return;
   const r = state.queue?.receipt;
+  if (r?.prior && r.prior.digest === stableHash([r.prior.revision, text])) return unverified(text, head, state);
   const sameText = r && r.digest === stableHash([r.revision, text]);
   if (r?.confirmed && sameText && sameQueueSource(state)) {
     const restored = stackOutput([head], { ...state, format: r.format }, true);
@@ -61,7 +76,7 @@ function peerPaste(text: string, state: ClipStackState) {
   // even after a format change or a head edit, without linking or stepping.
   if (sameText || PASTE_FORMATS.some(({ id }) => (!r?.confirmed || id === r.format) &&
     lines(formatClips([head], id, state.separator)) === text)) {
-    return stackOutput([{ ...head, text, sourceLibraryId: undefined }], { ...state, format: 'plain' });
+    return unverified(text, head, state);
   }
 }
 
@@ -126,20 +141,27 @@ export class StackOutputs {
     if (this.eligible && !sameHead(this.eligible, state)) this.eligible = undefined;
   }
 
-  match(text: string, state?: ClipStackState) {
+  match(text: string, state?: ClipStackState, pending?: ClipStackState) {
     const normalized = lines(text);
     const local = this.recent.get(normalized);
-    if (!state?.queue || !normalized) return local;
-    if (local?.queue && local.queue.receipt?.revision === state.queue.receipt?.revision) return local;
+    if (!state || !normalized) return local;
     const peer = peerPaste(normalized, state);
-    if (!peer?.queue) return local ?? peer;
+    // A pending UI edit can still show a different queue. It can restrict
+    // attribution but only the committed queue may authorize a link or step.
+    if (pending?.queue && pending !== state && (!pending.queue.receipt ||
+        pending.queue.receipt.revision !== state.queue?.receipt?.revision)) {
+      const preview = peerPaste(normalized, pending);
+      if (preview) return unverified(normalized, preview.clips[0], pending);
+    }
+    if (local?.queue && sameHead(local, state)) return local;
+    if (!peer?.queue) return peer ?? local;
     if (local) {
       // The same visible bytes can come from two different libraries. When
       // provenance conflicts, preserve the text without assigning a paper.
       const a = local.clips[0], b = peer.clips[0];
       if (local.clips.length !== 1 || a.sourceLibraryId !== b.sourceLibraryId ||
           a.sourceDocId !== b.sourceDocId || a.citekey !== b.citekey) {
-        return stackOutput([{ ...b, text: normalized, sourceLibraryId: undefined }], { ...state, format: 'plain' });
+        return unverified(normalized, b, state);
       }
       if (local === this.current && !local.queue) return local;
     }
